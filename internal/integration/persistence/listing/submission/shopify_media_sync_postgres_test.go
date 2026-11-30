@@ -606,6 +606,11 @@ func testShopifyMediaConfirmationRoute(t *testing.T, ctx context.Context, db *go
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.JSONEq(t, fmt.Sprintf(`{"operationId":%q,"status":"complete"}`, plan.ID), response.Body.String())
 	trial.ReadOnly = true
+	trial.Fixture = listingapp.ShopifyMediaTrialFixture{
+		ActorID: plan.Owner.ActorID, MemberID: plan.Owner.MemberID, ProductKey: plan.SourceKey,
+		SourceVersion: plan.SourceVersion, ApprovalHash: plan.ApprovalHash, AppendHash: collection.Digest(plan.Images),
+		StartsAt: now.Add(-time.Minute), ExpiresAt: plan.ExpiresAt,
+	}
 	trial.Sync = submission.ShopifyMediaSync{}
 	trial.BuildPlan = nil
 	trial.PairedInstallation = &storecenter.ShopifyBinding{OrganizationID: plan.Owner.OrganizationID, StoreID: storeID, ShopKey: plan.ShopKey,
@@ -618,6 +623,12 @@ func testShopifyMediaConfirmationRoute(t *testing.T, ctx context.Context, db *go
 	readOnlyResponse := confirm(router, plan.ID, "44", proof)
 	require.Equal(t, http.StatusOK, readOnlyResponse.Code, readOnlyResponse.Body.String())
 	require.JSONEq(t, fmt.Sprintf(`{"operationId":%q,"status":"complete"}`, plan.ID), readOnlyResponse.Body.String())
+	trial.Fixture.MemberID = "different-member"
+	require.Equal(t, http.StatusForbidden, confirm(router, plan.ID, "44", proof).Code)
+	trial.Fixture.MemberID = plan.Owner.MemberID
+	trial.Fixture.AppendHash = collection.Digest("different-append")
+	require.Equal(t, http.StatusConflict, confirm(router, plan.ID, "44", proof).Code)
+	trial.Fixture.AppendHash = collection.Digest(plan.Images)
 	plan.BeforeHash = collection.Digest("Shopify has now appended")
 	response = confirm(router, plan.ID, "44", proof)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
