@@ -71,7 +71,7 @@ func execute() error {
 	shopifyPairingTrial := cfg.ShopifyPairingTrial
 	var previewImages imageapp.GeneratedMaterialByteReader
 	var previewOwnedImages listingapp.ShopifyOwnedSourceReader
-	if shopifyPairingTrial {
+	if shopifyPairingTrial || cfg.ShopifyMediaTrialPreparation != nil {
 		openRuntimeDB = platformdatabase.OpenExistingReadOnlyContext
 	}
 	if cfg.ShopifyPreviewOnly() {
@@ -170,8 +170,11 @@ func execute() error {
 		OpenMoneyOwner: func(ctx context.Context, cfg currentapplication.DatabaseConfig) (*gorm.DB, error) {
 			return openRuntimeDB(ctx, databaseConfig(cfg))
 		},
-		OpenProductAcquisition: func(ctx context.Context, cfg currentapplication.DatabaseConfig) (*gorm.DB, error) {
-			return openRuntimeDB(ctx, databaseConfig(cfg))
+		OpenProductAcquisition: func(ctx context.Context, db currentapplication.DatabaseConfig) (*gorm.DB, error) {
+			if cfg.ShopifyMediaTrialPreparation != nil {
+				return platformdatabase.OpenExistingWritableContext(ctx, databaseConfig(db))
+			}
+			return openRuntimeDB(ctx, databaseConfig(db))
 		},
 		OpenShopifyMediaInitializer: func(ctx context.Context, cfg currentapplication.DatabaseConfig) (*gorm.DB, error) {
 			return platformdatabase.OpenExistingWritableContext(ctx, databaseConfig(cfg))
@@ -193,8 +196,11 @@ func execute() error {
 			}
 			return current, func() error { current.Close(); return nil }, nil
 		},
-		OpenApprovedAssets: func(ctx context.Context, cfg currentapplication.DatabaseConfig) (*gorm.DB, error) {
-			return openRuntimeDB(ctx, databaseConfig(cfg))
+		OpenApprovedAssets: func(ctx context.Context, db currentapplication.DatabaseConfig) (*gorm.DB, error) {
+			if cfg.ShopifyMediaTrialPreparation != nil {
+				return platformdatabase.OpenExistingWritableContext(ctx, databaseConfig(db))
+			}
+			return openRuntimeDB(ctx, databaseConfig(db))
 		},
 		DialProductWorkflow:           dialCurrentWorkflow,
 		DialStoreObservationsWorkflow: dialCurrentWorkflow,
@@ -232,6 +238,9 @@ func execute() error {
 			return openRuntimeDB(ctx, databaseConfig(cfg))
 		},
 		NewApplicationWithFeatures: func(ctx context.Context, source *gorm.DB, features currentapplication.ApplicationFeatures, cfg *coreconfig.Config, logger *logrus.Logger) (*http.Server, error) {
+			if preparation := features.ShopifyMediaTrialPreparation; preparation != nil {
+				return httpapi.NewShopifyMediaTrialPreparation(ctx, cfg, logger, features.ProductAcquisitionDB, features.ApprovedAssetDB, features.MembershipDB, preparation.Scope(), preparation.SaveKey)
+			}
 			options := make([]httpapi.CurrentApplicationOption, 0, 6)
 			var isolatedShopifyBinding *storecenter.ShopifyBinding
 			if t := features.ShopifyMediaTrial; t != nil {

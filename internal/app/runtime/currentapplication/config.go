@@ -60,6 +60,7 @@ type Config struct {
 	StoreCenter                          *StoreCenterConfig                        `json:"storeCenter,omitempty"`
 	ShopifyPairingTrial                  bool                                      `json:"shopifyPairingTrial,omitempty"`
 	ShopifyMediaTrial                    *ShopifyMediaTrialConfig                  `json:"shopifyMediaTrial,omitempty"`
+	ShopifyMediaTrialPreparation         *ShopifyMediaTrialPreparationConfig       `json:"shopifyMediaTrialPreparation,omitempty"`
 	LocalTrial                           *LocalTrialConfig                         `json:"localTrial,omitempty"`
 	SchemaVersion                        int                                       `json:"schemaVersion"`
 	Listen                               ListenConfig                              `json:"listen"`
@@ -651,6 +652,9 @@ func (cfg *Config) validate() error {
 		return err
 	}
 	if err := cfg.validateShopifyMediaTrial(); err != nil {
+		return err
+	}
+	if err := cfg.validateShopifyMediaTrialPreparation(); err != nil {
 		return err
 	}
 	if err := cfg.LocalTrial.validate(cfg); err != nil {
