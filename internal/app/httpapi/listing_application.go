@@ -46,6 +46,7 @@ type ListingDependencies struct {
 	shopifyOwnedImages     listingapp.ShopifyOwnedSourceReader
 	shopifyPreviewOnly     bool
 	shopifyMediaTrial      *listingapp.ShopifyMediaConfirmation
+	shopifyMediaWindow     storecenter.ShopifyMediaTrialWindow
 }
 
 func (d ListingDependencies) shopifyMediaTrialEnabled() bool { return d.shopifyMediaTrial != nil }
@@ -58,10 +59,10 @@ func WithShopifyDraftPreview(assets *gorm.DB, images imageapp.GeneratedMaterialB
 	return WithListing(ListingDependencies{AssetDB: assets, shopifyGeneratedImages: images, shopifyPreviewOnly: true})
 }
 
-func WithShopifyMediaTrial(assets *gorm.DB, images imageapp.GeneratedMaterialByteReader, owned listingapp.ShopifyOwnedSourceReader, confirmation *listingapp.ShopifyMediaConfirmation) CurrentApplicationOption {
+func WithShopifyMediaTrial(assets *gorm.DB, images imageapp.GeneratedMaterialByteReader, owned listingapp.ShopifyOwnedSourceReader, confirmation *listingapp.ShopifyMediaConfirmation, window storecenter.ShopifyMediaTrialWindow) CurrentApplicationOption {
 	return func(o *currentApplicationOptions) {
 		o.listings++
-		o.listing = &ListingDependencies{AssetDB: assets, shopifyGeneratedImages: images, shopifyPreviewOnly: true, shopifyMediaTrial: confirmation, shopifyOwnedImages: owned}
+		o.listing = &ListingDependencies{AssetDB: assets, shopifyGeneratedImages: images, shopifyPreviewOnly: true, shopifyMediaTrial: confirmation, shopifyOwnedImages: owned, shopifyMediaWindow: window}
 		o.shopifyMediaTrial = true
 	}
 }
@@ -200,7 +201,14 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 		if !ok {
 			return empty, preparation.ErrUnavailable
 		}
-		app.ShopifyMedia = &listingapp.ShopifyMediaPreviewService{Store: access, Inventory: inventory, ReadImage: d.shopifyGeneratedImages, ReadSourceImage: d.shopifyOwnedImages}
+		mediaAccess := access
+		if d.shopifyMediaTrialEnabled() {
+			mediaAccess, e = storeapp.NewOfficialProductAccess(storeRepo.ShopifyMediaTrialReader(d.shopifyMediaWindow), executionAuth, apps)
+			if e != nil {
+				return empty, e
+			}
+		}
+		app.ShopifyMedia = &listingapp.ShopifyMediaPreviewService{Store: mediaAccess, Inventory: inventory, ReadImage: d.shopifyGeneratedImages, ReadSourceImage: d.shopifyOwnedImages}
 	}
 	if d.shopifyMediaTrial != nil {
 		app.ShopifyMediaConfirm = d.shopifyMediaTrial

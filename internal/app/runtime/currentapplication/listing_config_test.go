@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"github.com/DATA-DOG/go-sqlmock"
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	capacitystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/storagecapacity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/storagecapacity"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/mocks"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"net"
 	"net/http"
@@ -127,24 +129,24 @@ func shopifyMediaTrialManifestFixture(t *testing.T) Config {
 	t.Helper()
 	root := t.TempDir()
 	base := supplyRuntimeConfig(t)
-	store := StoreCenterConfig{Enabled: true, Database: DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "store_center_runtime", Password: "fixture", Database: "media_store", MaxConnections: 2}, Shopify: &ShopifyConfig{
+	store := StoreCenterConfig{Enabled: true, Database: DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "store_center_runtime", Password: "fixture", Database: "store_center_shopify_media_1639", MaxConnections: 2}, Shopify: &ShopifyConfig{
 		ApplicationGID: "gid://shopify/App/451916529665", ClientID: "fixture-app",
 		InstallURL: "https://admin.shopify.com/store/test/apps/fixture-app", CallbackURL: "https://127.0.0.1:36528/api/shopify/callback",
 		ClientSecret: filepath.Join(root, "secret"), PairingKey: filepath.Join(root, "pairing"), SigningKey: filepath.Join(root, "signing"),
 		PairingKeyID: "pairing-1", SigningKeyID: "signing-1", LifecycleNotifications: true,
 	}}
-	productInit := DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "acquisition_owner", Password: "fixture", Database: "media_product", MaxConnections: 2}
+	productInit := DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "acquisition_owner", Password: "fixture", Database: "product_shopify_media_1639", MaxConnections: 2}
 	trial := &ShopifyMediaTrialConfig{
 		ProductInitializer:  productInit,
-		ProductServing:      DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "source_acquisition_runtime", Password: "fixture", Database: "media_product", MaxConnections: 4},
-		ProductMediaServing: DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "shopify_media_runtime", Password: "fixture", Database: "media_product", MaxConnections: 4},
-		AssetDatabase:       DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "supply_asset_runtime", Password: "fixture", Database: "media_assets", MaxConnections: 4},
+		ProductServing:      DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "source_acquisition_runtime", Password: "fixture", Database: "product_shopify_media_1639", MaxConnections: 4},
+		ProductMediaServing: DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "shopify_media_runtime", Password: "fixture", Database: "product_shopify_media_1639", MaxConnections: 4},
+		AssetDatabase:       DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "supply_asset_runtime", Password: "fixture", Database: "product_assets_shopify_media_1639", MaxConnections: 4},
 		ImageArtifacts: coreconfig.ImageAgentArtifactStoreConfig{Enabled: true, Provider: "s3", PublicBase: "https://assets.example.test/media", IsolatedTrialGeneratedURLs: true,
 			S3: coreconfig.ImageAgentArtifactStoreS3Config{Bucket: "test-images", Region: "local", AccessKeyID: "fixture", SecretAccessKey: "fixture", UsePathStyle: true, ArtifactMode: "aws"}},
 		OrganizationID: "org-test", ActorID: "actor-test", MemberID: "member-test", SourceID: "source-test", ProductKey: "own-test", SourceVersion: 1,
-		ApprovedDigest: strings.Repeat("a", 64), StoreID: "store-test", ShopKey: "shop-key-test", Generation: 1,
+		ApprovedDigest: strings.Repeat("a", 64), StoreID: "e3bd1986-21bf-4188-b293-43c7fa1d52df", ShopKey: "e2f2482d-4630-4da3-919a-f972be37ca7d", Generation: 1,
 		ApplicationGID: store.Shopify.ApplicationGID, ShopGID: "gid://shopify/Shop/85113995426", InstallationGID: "gid://shopify/AppInstallation/783089041570",
-		Domain: "shuomi-upload-test-1613.myshopify.com", DraftProductGID: "gid://shopify/Product/123456",
+		Domain: "shuomi-upload-test-1613.myshopify.com", DraftProductGID: "gid://shopify/Product/10427342880930",
 		GalleryDigest: strings.Repeat("b", 64), AppendDigest: strings.Repeat("c", 64),
 		ServiceStartsAt: time.Now().UTC(), ServiceExpiresAt: time.Now().UTC().Add(time.Hour),
 	}
@@ -173,9 +175,18 @@ func TestShopifyMediaTrialManifestPinsFixtureAndRejectsUnsafeComposition(t *test
 		"pairing mode excluded":    func(c *Config) { c.ShopifyPairingTrial = true },
 		"media pool role is fixed": func(c *Config) { c.ShopifyMediaTrial.ProductMediaServing.User = "source_acquisition_runtime" },
 		"source copy rejected":     func(c *Config) { c.ShopifyMediaTrial.SourceID = "" },
-		"original coat rejected":   func(c *Config) { c.ShopifyMediaTrial.DraftProductGID = "gid://shopify/Product/10419372589218" },
-		"database collision":       func(c *Config) { c.ShopifyMediaTrial.AssetDatabase.Database = c.StoreCenter.Database.Database },
-		"expired fixture":          func(c *Config) { c.ShopifyMediaTrial.ServiceExpiresAt = c.ShopifyMediaTrial.ServiceStartsAt },
+		"different development draft": func(c *Config) {
+			c.ShopifyMediaTrial.DraftProductGID = "gid://shopify/Product/10419475480738"
+		},
+		"retained Store database": func(c *Config) {
+			c.StoreCenter.Database.Database = "store_center"
+		},
+		"different installation generation": func(c *Config) {
+			c.ShopifyMediaTrial.Generation++
+		},
+		"original coat rejected": func(c *Config) { c.ShopifyMediaTrial.DraftProductGID = "gid://shopify/Product/10419372589218" },
+		"database collision":     func(c *Config) { c.ShopifyMediaTrial.AssetDatabase.Database = c.StoreCenter.Database.Database },
+		"expired fixture":        func(c *Config) { c.ShopifyMediaTrial.ServiceExpiresAt = c.ShopifyMediaTrial.ServiceStartsAt },
 		"long fixture": func(c *Config) {
 			c.ShopifyMediaTrial.ServiceExpiresAt = c.ShopifyMediaTrial.ServiceStartsAt.Add(25 * time.Hour)
 		},
@@ -214,13 +225,12 @@ func TestShopifyMediaTrialPreservesConfiguredStorageCapacity(t *testing.T) {
 	require.Error(t, cfg.validateShopifyMediaTrial(), "the media sender must not mount a source upload provider")
 }
 
-func TestShopifyMediaTrialVerifiesCapacityBeforeOpeningProduct(t *testing.T) {
-	cfg := shopifyMediaTrialManifestFixture(t)
+func writeShopifyMediaTrialTestKeys(t *testing.T, shopify *ShopifyConfig) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	require.NoError(t, err)
-	shopify := cfg.StoreCenter.Shopify
 	for file, data := range map[string][]byte{
 		shopify.ClientSecret: []byte("synthetic-shopify-client-secret"),
 		shopify.PairingKey:   []byte(base64.StdEncoding.EncodeToString(make([]byte, 32))),
@@ -229,6 +239,11 @@ func TestShopifyMediaTrialVerifiesCapacityBeforeOpeningProduct(t *testing.T) {
 		require.NoError(t, os.WriteFile(file, data, 0600))
 		privatizeSyntheticTestFile(t, file)
 	}
+}
+
+func TestShopifyMediaTrialVerifiesCapacityBeforeOpeningProduct(t *testing.T) {
+	cfg := shopifyMediaTrialManifestFixture(t)
+	writeShopifyMediaTrialTestKeys(t, cfg.StoreCenter.Shopify)
 	owner := emptyStorageCommercialOwner(t)
 	repository, err := capacitystore.New(owner)
 	require.NoError(t, err)
@@ -264,6 +279,52 @@ func TestShopifyMediaTrialVerifiesCapacityBeforeOpeningProduct(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestShopifyMediaTrialStorePreflightStopsBeforeProductInitializer(t *testing.T) {
+	cfg := shopifyMediaTrialManifestFixture(t)
+	writeShopifyMediaTrialTestKeys(t, cfg.StoreCenter.Shopify)
+	cfg.ShopifyMediaTrial.ServiceStartsAt = time.Now().Add(-time.Minute)
+	newPool := func() (*gorm.DB, sqlmock.Sqlmock) {
+		pool, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = pool.Close() })
+		db, err := gorm.Open(postgres.New(postgres.Config{Conn: pool}), &gorm.Config{DisableAutomaticPing: true})
+		require.NoError(t, err)
+		return db, mock
+	}
+	inspection, inspectionMock := newPool()
+	inspectionMock.ExpectQuery("(?s)SELECT.*to_regclass").
+		WillReturnRows(sqlmock.NewRows([]string{"base", "frozen", "restricted", "dispatches", "plans", "steps"}).
+			AddRow(true, false, false, false, false, false))
+	store, storeMock := newPool()
+	storeMock.ExpectBegin()
+	storeMock.ExpectQuery(`SELECT .*FROM "workbench_stores"`).
+		WillReturnRows(sqlmock.NewRows([]string{"record_status", "service_status", "connection_ref"}).
+			AddRow("active", "pending_activation", "foreign-shop-key"))
+	storeMock.ExpectRollback()
+	prohibited := func(context.Context, DatabaseConfig) (*gorm.DB, error) {
+		t.Fatal("Product media write pool or initializer opened despite a Store mismatch")
+		return nil, nil
+	}
+	result := Run(context.Background(), &cfg, logrus.New(), Dependencies{
+		IdentityPreflight:           func(context.Context, IdentityConfig) error { return nil },
+		OpenSourceAccount:           func(context.Context, DatabaseConfig) (*gorm.DB, error) { return &gorm.DB{}, nil },
+		OpenCommercialOwner:         func(context.Context, DatabaseConfig) (*gorm.DB, error) { return emptyStorageCommercialOwner(t), nil },
+		OpenProductAcquisition:      func(context.Context, DatabaseConfig) (*gorm.DB, error) { return &gorm.DB{}, nil },
+		OpenStoreCenter:             func(context.Context, DatabaseConfig) (*gorm.DB, error) { return store, nil },
+		OpenShopifyMediaServingRO:   func(context.Context, DatabaseConfig) (*gorm.DB, error) { return inspection, nil },
+		OpenShopifyMediaServing:     prohibited,
+		OpenShopifyMediaInitializer: prohibited,
+		NewApplicationWithFeatures: func(context.Context, *gorm.DB, ApplicationFeatures, *coreconfig.Config, *logrus.Logger) (*http.Server, error) {
+			t.Fatal("application constructed despite a Store mismatch")
+			return nil, nil
+		},
+		CloseDatabase: func(*gorm.DB) error { return nil },
+	})
+	require.ErrorContains(t, result, "verify isolated Shopify Store service window before Product initialization")
+	require.NoError(t, inspectionMock.ExpectationsWereMet())
+	require.NoError(t, storeMock.ExpectationsWereMet())
 }
 
 func TestSupplyRuntimePassesCanonicalPoolsAndClosesWorkflowOnConstructionFailure(t *testing.T) {

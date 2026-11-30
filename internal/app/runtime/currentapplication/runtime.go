@@ -42,6 +42,7 @@ import (
 	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
 	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 
 type Dependencies struct {
@@ -447,6 +448,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			return fmt.Errorf("current application startup canceled: %w", err)
 		}
 	}
+	var storeDB *gorm.DB
 	var shopifyMediaDB *gorm.DB
 	var shopifyMediaFreezeDB *gorm.DB
 	var shopifyMediaLive *shopifyguard.LiveIsolation
@@ -455,6 +457,11 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		if dependencies.OpenShopifyMediaServingRO == nil || dependencies.OpenShopifyMediaServing == nil || dependencies.OpenShopifyMediaInitializer == nil || productDB == nil || dependencies.NewApplicationWithFeatures == nil {
 			return errors.New("isolated Shopify media runtime lifecycle unavailable")
 		}
+		storeDB, err = dependencies.OpenStoreCenter(startupContext, cfg.StoreCenter.Database)
+		if err != nil || storeDB == nil || storeDB == sourceAccountDB || storeDB == commercialOwnerDB || storeDB == moneyOwnerDB || storeDB == productDB {
+			return errors.New("isolated Shopify Store pool unavailable")
+		}
+		defer func() { resultErr = errors.Join(resultErr, dependencies.CloseDatabase(storeDB)) }()
 		inspectionDB, openErr := dependencies.OpenShopifyMediaServingRO(startupContext, trial.ProductMediaServing)
 		if openErr != nil || inspectionDB == nil || inspectionDB == productDB {
 			return errors.New("open Shopify media evidence reader failed")
@@ -475,6 +482,9 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		} else {
 			if err := dependencies.CloseDatabase(inspectionDB); err != nil {
 				return errors.New("close Shopify media inspection pool failed")
+			}
+			if err := storecenter.VerifyShopifyMediaTrialStartup(startupContext, storeDB, trial.StoreWindow(), time.Now()); err != nil {
+				return fmt.Errorf("verify isolated Shopify Store service window before Product initialization: %w", err)
 			}
 			shopifyMediaDB, err = dependencies.OpenShopifyMediaServing(startupContext, trial.ProductMediaServing)
 			if err != nil || shopifyMediaDB == nil || shopifyMediaDB == productDB {
@@ -681,8 +691,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 	}
 
-	var storeDB *gorm.DB
-	if cfg.StoreCenter != nil && cfg.StoreCenter.Enabled {
+	if cfg.StoreCenter != nil && cfg.StoreCenter.Enabled && storeDB == nil {
 		for _, target := range []struct {
 			config DatabaseConfig
 			open   func(context.Context, DatabaseConfig) (*gorm.DB, error)

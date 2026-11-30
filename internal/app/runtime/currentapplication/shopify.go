@@ -17,6 +17,7 @@ import (
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 
 type ShopifyConfig struct {
@@ -64,6 +65,21 @@ type ShopifyMediaTrialConfig struct {
 	OwnedSourceImages *coreconfig.ImageAgentArtifactStoreConfig `json:"ownedSourceImages,omitempty"`
 }
 
+func (t ShopifyMediaTrialConfig) StoreWindow() storecenter.ShopifyMediaTrialWindow {
+	return storecenter.ShopifyMediaTrialWindow{
+		Subject: storecenter.ProductExecutionSubject{
+			OrganizationID: t.OrganizationID, ActorID: t.ActorID, MemberID: t.MemberID, Purpose: storecenter.ProductPurposePublish,
+		},
+		Binding: storecenter.ShopifyBinding{
+			OrganizationID: t.OrganizationID, StoreID: t.StoreID, ShopKey: t.ShopKey, Generation: t.Generation,
+			ShopifyInstallation: storecenter.ShopifyInstallation{
+				AppID: t.ApplicationGID, ShopID: t.ShopGID, InstallationID: t.InstallationGID, Domain: t.Domain,
+			},
+		},
+		StartsAt: t.ServiceStartsAt, ExpiresAt: t.ServiceExpiresAt,
+	}
+}
+
 func (cfg *Config) validateShopifyMediaTrial() error {
 	if cfg.ShopifyMediaTrial == nil {
 		return nil
@@ -73,9 +89,14 @@ func (cfg *Config) validateShopifyMediaTrial() error {
 	store := cfg.StoreCenter
 	if cfg.ShopifyPairingTrial || store == nil || !store.Enabled || store.Shopify == nil ||
 		!net.ParseIP(cfg.Listen.Host).IsLoopback() || cfg.Identity.TenantDirectoryToken == "" ||
-		trial.SourceVersion < 1 || trial.Generation < 1 || trial.ServiceStartsAt.IsZero() || !trial.ServiceExpiresAt.After(trial.ServiceStartsAt) ||
+		trial.SourceVersion < 1 || trial.Generation != 1 || trial.ServiceStartsAt.IsZero() || !trial.ServiceExpiresAt.After(trial.ServiceStartsAt) ||
 		trial.ServiceExpiresAt.Sub(trial.ServiceStartsAt) > 24*time.Hour ||
-		trial.DraftProductGID == "gid://shopify/Product/10419372589218" {
+		trial.DraftProductGID != "gid://shopify/Product/10427342880930" ||
+		trial.ApplicationGID != "gid://shopify/App/451916529665" || trial.ShopGID != "gid://shopify/Shop/85113995426" ||
+		trial.InstallationGID != "gid://shopify/AppInstallation/783089041570" || trial.Domain != "shuomi-upload-test-1613.myshopify.com" ||
+		trial.StoreID != "e3bd1986-21bf-4188-b293-43c7fa1d52df" || trial.ShopKey != "e2f2482d-4630-4da3-919a-f972be37ca7d" ||
+		store.Database.Database != "store_center_shopify_media_1639" ||
+		trial.ProductServing.Database != "product_shopify_media_1639" || trial.AssetDatabase.Database != "product_assets_shopify_media_1639" {
 		return errors.New(message)
 	}
 	if !trial.ImageArtifacts.Enabled || !trial.ImageArtifacts.IsolatedTrialGeneratedURLs || trial.ImageArtifacts.Provider != "s3" ||
@@ -102,11 +123,6 @@ func (cfg *Config) validateShopifyMediaTrial() error {
 		trial.AssetDatabase.User != "supply_asset_runtime" ||
 		trial.ProductInitializer.User != "acquisition_owner" || !validTrialDigest(trial.ApprovedDigest) ||
 		!validTrialDigest(trial.GalleryDigest) || !validTrialDigest(trial.AppendDigest) ||
-		!strings.HasPrefix(trial.ApplicationGID, "gid://shopify/App/") ||
-		!strings.HasPrefix(trial.ShopGID, "gid://shopify/Shop/") ||
-		!strings.HasPrefix(trial.InstallationGID, "gid://shopify/AppInstallation/") ||
-		!strings.HasPrefix(trial.DraftProductGID, "gid://shopify/Product/") ||
-		!strings.HasSuffix(trial.Domain, ".myshopify.com") ||
 		store.Shopify.ApplicationGID != trial.ApplicationGID || store.Shopify.LifecycleNotifications != true ||
 		!boundedValue(trial.OrganizationID, 128) || !boundedValue(trial.ActorID, 128) ||
 		!boundedValue(trial.MemberID, 128) || !boundedValue(trial.SourceID, 128) ||

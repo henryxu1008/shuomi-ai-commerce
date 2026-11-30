@@ -459,7 +459,7 @@ func execute() error {
 					}
 					confirmation.Sync.Journal = journal
 				}
-				options = append(options, httpapi.WithShopifyMediaTrial(features.ApprovedAssetDB, previewImages, previewOwnedImages, confirmation))
+				options = append(options, httpapi.WithShopifyMediaTrial(features.ApprovedAssetDB, previewImages, previewOwnedImages, confirmation, t.StoreWindow()))
 			} else if previewImages != nil {
 				options = append(options, httpapi.WithShopifyDraftPreview(features.ApprovedAssetDB, previewImages))
 			} else if features.ListingWorkflow != nil {
