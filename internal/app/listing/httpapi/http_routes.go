@@ -73,6 +73,16 @@ func PrivateDraftReadRoutes(app *listingapp.Application, bind func(context.Conte
 }
 
 func ListingRoutes(app *listingapp.Application, bind func(context.Context, string) (context.Context, error)) []httproute.Descriptor {
+	return listingRoutes(app, bind, app.ShopifyMediaConfirmationEnabled())
+}
+
+// ListingRouteContracts describes the mounted routes for admission checks that
+// do not have a live application to evaluate.
+func ListingRouteContracts(shopifyMediaTrial bool) []httproute.Descriptor {
+	return listingRoutes(nil, nil, shopifyMediaTrial)
+}
+
+func listingRoutes(app *listingapp.Application, bind func(context.Context, string) (context.Context, error), shopifyMediaConfirmation bool) []httproute.Descriptor {
 	specs := []struct{ method, path, action, permission string }{
 		{"POST", "/upload-plans", "create-upload-plan", preparation.PermissionManage},
 		{"GET", "/upload-plans", "upload-plans", preparation.PermissionRead},
@@ -125,7 +135,7 @@ func ListingRoutes(app *listingapp.Application, bind func(context.Context, strin
 		if strings.HasPrefix(spec.path, "/amazon-listings/") && (app == nil || app.Amazon == nil) {
 			continue
 		}
-		if spec.action == "shopify-draft-media-confirm" && !app.ShopifyMediaConfirmationEnabled() {
+		if spec.action == "shopify-draft-media-confirm" && !shopifyMediaConfirmation {
 			continue
 		}
 		budget := 20 * time.Second

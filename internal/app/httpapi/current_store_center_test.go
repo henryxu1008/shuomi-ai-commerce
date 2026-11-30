@@ -202,6 +202,32 @@ func TestShopifyShopRedactReceiptAdmissionIsolatedToMediaTrial(t *testing.T) {
 	routes = append(routes, registry.Routes()...)
 	trialFeatures := currentApplicationOptionalRoutes{StoreCenter: true, Shopify: true, ShopifyLifecycle: true, ShopifyMediaTrial: true}
 	require.NoError(t, validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false, trialFeatures))
+	t.Run("media confirmation admission", func(t *testing.T) {
+		confirm := httproute.Descriptor{
+			Method: http.MethodPost, Path: listinghttp.ListingBasePath + "/shopify-draft-media-confirm",
+			Module: "supply-chain", Permission: authz.PermissionWorkbenchListingSubmit,
+			AuthPolicy: httproute.AuthPolicyVerifiedIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite,
+			RequestTimeout: 27 * time.Second, Handler: func(*gin.Context) {},
+		}
+		check := func(routes []httproute.Descriptor, enabled bool) error {
+			flags := trialFeatures
+			flags.SupplyChain = true
+			flags.ShopifyMediaTrial = enabled
+			bundle := append(append([]httproute.Descriptor(nil), routes...), listinghttp.ListingRoutes(nil, nil)...)
+			return validateCurrentApplicationRoutesInternal(bundle, false, false, false, false, false, false, false, flags)
+		}
+		trialRoutes := append(append([]httproute.Descriptor(nil), routes...), confirm)
+		require.NoError(t, check(trialRoutes, true))
+		trialRoutes[len(trialRoutes)-1].Permission = authz.PermissionWorkbenchListingRead
+		require.ErrorContains(t, check(trialRoutes, true), "supply route loses live private source boundary")
+		var ordinaryRoutes []httproute.Descriptor
+		for _, route := range routes {
+			if route.Path != storehttp.ShopifyShopRedactPath {
+				ordinaryRoutes = append(ordinaryRoutes, route)
+			}
+		}
+		require.ErrorContains(t, check(append(ordinaryRoutes, confirm), false), "supply route not admitted")
+	})
 	ordinaryFeatures := trialFeatures
 	ordinaryFeatures.ShopifyMediaTrial = false
 	require.Error(t, validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false, ordinaryFeatures))

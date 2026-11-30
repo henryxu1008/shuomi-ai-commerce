@@ -1959,7 +1959,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 		}
 	}
 	if optional.SupplyChain {
-		for _, r := range listinghttp.ListingRoutes(nil, nil) {
+		for _, r := range listinghttp.ListingRouteContracts(optional.ShopifyMediaTrial) {
 			admitted = append(admitted, currentApplicationRoute{Method: r.Method, Path: r.Path})
 		}
 		if optional.GoogleMerchant {
@@ -2452,7 +2452,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			if !optional.SupplyChain && !(optional.SourceMaterials && listinghttp.IsSourceMaterialRoute(descriptor.Method, descriptor.Path)) && (!(optional.AcquisitionPlans || optional.CompletionDrafts) || !listinghttp.IsPreparationRoute(descriptor.Method, descriptor.Path)) && (!optional.PrivateDraftTrial || !listinghttp.IsPrivateDraftReadRoute(descriptor.Method, descriptor.Path)) && (!optional.ControlledLocalDraft || !listinghttp.IsControlledLocalDraftRoute(descriptor.Method, descriptor.Path, optional.ControlledLocalWrites)) {
 				return errors.New("supply chain feature not admitted")
 			}
-			if e := validateListingDescriptor(descriptor); e != nil {
+			if e := validateListingDescriptor(descriptor, optional.ShopifyMediaTrial); e != nil {
 				return e
 			}
 		}

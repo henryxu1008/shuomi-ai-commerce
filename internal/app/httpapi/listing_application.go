@@ -422,8 +422,8 @@ func (a googleListingStoreAccess) AuthorizeStoreMember(ctx context.Context, org 
 	return a.member.AuthorizeStoreMember(authidentity.WithAuthenticatedIdentity(ctx, identity), org)
 }
 
-func validateListingDescriptor(route httproute.Descriptor) error {
-	for _, expected := range append(append(listinghttp.ListingRoutes(nil, nil), listinghttp.SourceMaterialRoutes(nil, nil)...), listinghttp.GoogleRoutes(nil, nil)...) {
+func validateListingDescriptor(route httproute.Descriptor, shopifyMediaTrial bool) error {
+	for _, expected := range append(append(listinghttp.ListingRouteContracts(shopifyMediaTrial), listinghttp.SourceMaterialRoutes(nil, nil)...), listinghttp.GoogleRoutes(nil, nil)...) {
 		if route.Method == expected.Method && route.Path == expected.Path {
 			if route.Module != expected.Module || route.Permission != expected.Permission || route.AuthPolicy != expected.AuthPolicy || route.OrganizationAccessPolicy != expected.OrganizationAccessPolicy || route.OrganizationTargetResolver != nil || route.RequestTimeout != expected.RequestTimeout || route.RejectUnreadRequestBody != expected.RejectUnreadRequestBody || route.Handler == nil {
 				return errors.New("supply route loses live private source boundary")
