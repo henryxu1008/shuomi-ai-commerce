@@ -1,7 +1,6 @@
 package currentapplication
 
 import (
-	"context"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
@@ -46,14 +45,4 @@ func NewSourceMediaStorage(c config.ImageAgentArtifactStoreConfig, isolatedTrial
 		return nil, err
 	}
 	return s3integration.NewUploaderWithOptions(client, s3integration.UploaderOptions{Bucket: c.S3.Bucket, PublicBase: c.PublicBase, ArtifactCapabilities: s3integration.ArtifactStorageCapabilities{Mode: s3integration.ArtifactStorageMode(c.S3.ArtifactMode), COSImmutableNonVersionedBucketPolicy: c.S3.COSImmutableNonVersionedBucketPolicy}})
-}
-
-// NewShopifyTrialOwnedSourceReader exposes only the authorized published
-// object read operation to the dedicated Shopify media trial.
-func NewShopifyTrialOwnedSourceReader(c config.ImageAgentArtifactStoreConfig) (func(context.Context, string, string, int64) ([]byte, bool, error), error) {
-	storage, err := NewSourceMediaStorage(c, true)
-	if err != nil {
-		return nil, err
-	}
-	return (productsourcing.SourceMedia{Storage: storage}).ReadAuthorizedPublished, nil
 }

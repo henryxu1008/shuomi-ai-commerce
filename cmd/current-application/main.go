@@ -88,11 +88,11 @@ func execute() error {
 	if trial := cfg.ShopifyMediaTrial; trial != nil {
 		openRuntimeDB = platformdatabase.OpenExistingReadOnlyContext
 		if trial.OwnedSourceImages != nil {
-			reader, err := currentapplication.NewShopifyTrialOwnedSourceReader(*trial.OwnedSourceImages)
+			storage, err := currentapplication.NewSourceMediaStorage(*trial.OwnedSourceImages, true)
 			if err != nil {
 				return fmt.Errorf("open Shopify media trial source reader: %w", err)
 			}
-			previewOwnedImages = reader
+			previewOwnedImages = httpapi.NewShopifyTrialOwnedSourceReader(storage)
 		}
 		artifactConfig := &coreconfig.Config{}
 		artifactConfig.ImageAgent.ArtifactStore = trial.ImageArtifacts
