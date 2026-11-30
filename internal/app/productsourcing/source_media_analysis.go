@@ -23,7 +23,12 @@ func (m SourceMedia) ReadOwnIntake(ctx context.Context, rawURL string, maximum i
 // originalActor from that fact, never HTTP input. No upload/manage grant,
 // storage accounting or public-URL fallback is acquired by this read port.
 func (m SourceMedia) ReadAuthorizedPublished(ctx context.Context, originalActor, rawURL string, maximum int64) ([]byte, bool, error) {
-	storage := m.Storage
+	return ReadAuthorizedPublishedSourceMedia(ctx, m.Storage, originalActor, rawURL, maximum)
+}
+
+// ReadAuthorizedPublishedSourceMedia consumes the original owner proof through
+// a port that does not grant a caller permission to write source media.
+func ReadAuthorizedPublishedSourceMedia(ctx context.Context, storage SourceMediaObjectReader, originalActor, rawURL string, maximum int64) ([]byte, bool, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, true, collection.ErrInvalid

@@ -30,6 +30,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/httpapi"
 	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	appruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
@@ -87,20 +88,11 @@ func execute() error {
 	}
 	if trial := cfg.ShopifyMediaTrial; trial != nil {
 		openRuntimeDB = platformdatabase.OpenExistingReadOnlyContext
-		if trial.OwnedSourceImages != nil {
-			storage, err := currentapplication.NewSourceMediaStorage(*trial.OwnedSourceImages, true)
-			if err != nil {
-				return fmt.Errorf("open Shopify media trial source reader: %w", err)
-			}
-			previewOwnedImages = httpapi.NewShopifyTrialOwnedSourceReader(storage)
-		}
-		artifactConfig := &coreconfig.Config{}
-		artifactConfig.ImageAgent.ArtifactStore = trial.ImageArtifacts
-		reader, err := imageworker.NewImageSetMaterialReader(artifactConfig)
+		reader, err := productsourcing.NewShopifyTrialSourceMediaReader(trial.OwnedSourcePublicBase)
 		if err != nil {
-			return fmt.Errorf("open Shopify media trial image reader: %w", err)
+			return fmt.Errorf("open Shopify media trial source reader: %w", err)
 		}
-		previewImages = reader.Read
+		previewOwnedImages = httpapi.NewShopifyTrialOwnedSourceReader(reader)
 	}
 	logger := logrus.New()
 	logger.SetFormatter(&logrus.JSONFormatter{})
@@ -459,7 +451,7 @@ func execute() error {
 					}
 					confirmation.Sync.Journal = journal
 				}
-				options = append(options, httpapi.WithShopifyMediaTrial(features.ApprovedAssetDB, previewImages, previewOwnedImages, confirmation, t.StoreWindow()))
+				options = append(options, httpapi.WithShopifyMediaTrial(features.ApprovedAssetDB, previewOwnedImages, confirmation, t.StoreWindow()))
 			} else if previewImages != nil {
 				options = append(options, httpapi.WithShopifyDraftPreview(features.ApprovedAssetDB, previewImages))
 			} else if features.ListingWorkflow != nil {

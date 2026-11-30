@@ -28,9 +28,10 @@ func (m *collectionSourceMediaDependencies) readAuthorizedPublished(ctx context.
 
 // NewShopifyTrialOwnedSourceReader exposes only the current authorized
 // published-object read to the dedicated Shopify media trial.
-func NewShopifyTrialOwnedSourceReader(storage productsourcing.SourceMediaStorage) func(context.Context, string, string, int64) ([]byte, bool, error) {
-	media := &collectionSourceMediaDependencies{Storage: storage}
-	return media.readAuthorizedPublished
+func NewShopifyTrialOwnedSourceReader(reader productsourcing.SourceMediaObjectReader) func(context.Context, string, string, int64) ([]byte, bool, error) {
+	return func(ctx context.Context, owner, rawURL string, maximum int64) ([]byte, bool, error) {
+		return productsourcing.ReadAuthorizedPublishedSourceMedia(ctx, reader, owner, rawURL, maximum)
+	}
 }
 
 func buildCurrentOwnIntake(parent *productAgentApplication, media *collectionSourceMediaDependencies, resolver organizationIdentityResolver, permissions *authz.ListingKitAuthorizer) (*ownIntakeApplication, error) {

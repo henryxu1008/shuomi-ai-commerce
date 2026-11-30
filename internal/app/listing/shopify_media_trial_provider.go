@@ -53,7 +53,7 @@ func (a *Application) newShopifyMediaTrialProvider(operation submission.ShopifyM
 		operation: operation,
 		startsAt:  fixture.StartsAt,
 		read: func(ctx context.Context, plan submission.ShopifyMediaPlan, gallery bool) (shopifyTrialDispatchEvidence, error) {
-			if service == nil || service.Store == nil || service.Inventory == nil || service.ReadImage == nil {
+			if service == nil || service.Store == nil || service.Inventory == nil || (service.ReadImage == nil && service.ReadSourceImage == nil) {
 				return shopifyTrialDispatchEvidence{}, preparation.ErrUnavailable
 			}
 			active, err := a.Authorization.Authorize(ctx, preparation.PermissionSubmit)

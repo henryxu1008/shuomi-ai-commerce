@@ -34,7 +34,7 @@ func (a *Application) canPreviewShopifyMediaTrial(ctx context.Context, input Sho
 // the same projection only to create a new operation.
 func (a *Application) readShopifyMediaTrial(ctx context.Context, input ShopifyMediaPreviewRequest, operation submission.ShopifyMediaOperation, item preparation.SourceItem, original catalog.PublishedSnapshot) (ShopifyMediaPreview, submission.ShopifyMediaPlan, error) {
 	service := a.ShopifyMedia
-	if service == nil || service.Store == nil || service.Inventory == nil || service.ReadImage == nil {
+	if service == nil || service.Store == nil || service.Inventory == nil || (service.ReadImage == nil && service.ReadSourceImage == nil) {
 		return ShopifyMediaPreview{}, submission.ShopifyMediaPlan{}, preparation.ErrUnavailable
 	}
 	selected, err := a.readShopifyMediaSource(ctx, operation.Owner, item, original)

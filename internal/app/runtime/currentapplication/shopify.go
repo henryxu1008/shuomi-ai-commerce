@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
@@ -37,32 +37,32 @@ type ShopifyConfig struct {
 // ShopifyMediaTrialConfig admits one fixed, loopback-only development-store
 // media synchronization trial. Every database owner is independently named.
 type ShopifyMediaTrialConfig struct {
-	ProductInitializer  DatabaseConfig                           `json:"productInitializer"`
-	ProductServing      DatabaseConfig                           `json:"productServing"`
-	ProductMediaServing DatabaseConfig                           `json:"productMediaServing"`
-	AssetDatabase       DatabaseConfig                           `json:"assetDatabase"`
-	ImageArtifacts      coreconfig.ImageAgentArtifactStoreConfig `json:"imageArtifacts"`
-	OrganizationID      string                                   `json:"organizationId"`
-	ActorID             string                                   `json:"actorId"`
-	MemberID            string                                   `json:"memberId"`
-	SourceID            string                                   `json:"sourceId"`
-	ProductKey          string                                   `json:"productKey"`
-	SourceVersion       int64                                    `json:"sourceVersion"`
-	ApprovedDigest      string                                   `json:"approvedDigest"`
-	StoreID             string                                   `json:"storeId"`
-	ShopKey             string                                   `json:"shopKey"`
-	Generation          int64                                    `json:"generation"`
-	ApplicationGID      string                                   `json:"applicationGid"`
-	ShopGID             string                                   `json:"shopGid"`
-	InstallationGID     string                                   `json:"installationGid"`
-	Domain              string                                   `json:"domain"`
-	DraftProductGID     string                                   `json:"draftProductGid"`
-	GalleryDigest       string                                   `json:"galleryDigest"`
-	AppendDigest        string                                   `json:"appendDigest"`
-	ServiceStartsAt     time.Time                                `json:"serviceStartsAt"`
-	ServiceExpiresAt    time.Time                                `json:"serviceExpiresAt"`
+	ProductInitializer  DatabaseConfig `json:"productInitializer"`
+	ProductServing      DatabaseConfig `json:"productServing"`
+	ProductMediaServing DatabaseConfig `json:"productMediaServing"`
+	AssetDatabase       DatabaseConfig `json:"assetDatabase"`
 
-	OwnedSourceImages *coreconfig.ImageAgentArtifactStoreConfig `json:"ownedSourceImages,omitempty"`
+	OrganizationID   string    `json:"organizationId"`
+	ActorID          string    `json:"actorId"`
+	MemberID         string    `json:"memberId"`
+	SourceID         string    `json:"sourceId"`
+	ProductKey       string    `json:"productKey"`
+	SourceVersion    int64     `json:"sourceVersion"`
+	ApprovedDigest   string    `json:"approvedDigest"`
+	StoreID          string    `json:"storeId"`
+	ShopKey          string    `json:"shopKey"`
+	Generation       int64     `json:"generation"`
+	ApplicationGID   string    `json:"applicationGid"`
+	ShopGID          string    `json:"shopGid"`
+	InstallationGID  string    `json:"installationGid"`
+	Domain           string    `json:"domain"`
+	DraftProductGID  string    `json:"draftProductGid"`
+	GalleryDigest    string    `json:"galleryDigest"`
+	AppendDigest     string    `json:"appendDigest"`
+	ServiceStartsAt  time.Time `json:"serviceStartsAt"`
+	ServiceExpiresAt time.Time `json:"serviceExpiresAt"`
+
+	OwnedSourcePublicBase string `json:"ownedSourcePublicBase"`
 }
 
 func (t ShopifyMediaTrialConfig) StoreWindow() storecenter.ShopifyMediaTrialWindow {
@@ -99,11 +99,7 @@ func (cfg *Config) validateShopifyMediaTrial() error {
 		trial.ProductServing.Database != "product_shopify_media_1639" || trial.AssetDatabase.Database != "product_assets_shopify_media_1639" {
 		return errors.New(message)
 	}
-	if !trial.ImageArtifacts.Enabled || !trial.ImageArtifacts.IsolatedTrialGeneratedURLs || trial.ImageArtifacts.Provider != "s3" ||
-		trial.ImageArtifacts.PublicBase == "" || trial.ImageArtifacts.S3.Bucket == "" || trial.ImageArtifacts.S3.AccessKeyID == "" || trial.ImageArtifacts.S3.SecretAccessKey == "" {
-		return errors.New(message)
-	}
-	if trial.OwnedSourceImages != nil && ValidateSourceMediaStorage(*trial.OwnedSourceImages, true) != nil {
+	if trial.OwnedSourcePublicBase != productsourcing.ShopifyTrialSourceMediaBase {
 		return errors.New(message)
 	}
 	for _, db := range []DatabaseConfig{trial.ProductInitializer, trial.ProductServing, trial.ProductMediaServing, trial.AssetDatabase, store.Database} {

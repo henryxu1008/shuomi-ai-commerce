@@ -137,13 +137,12 @@ func shopifyMediaTrialManifestFixture(t *testing.T) Config {
 	}}
 	productInit := DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "acquisition_owner", Password: "fixture", Database: "product_shopify_media_1639", MaxConnections: 2}
 	trial := &ShopifyMediaTrialConfig{
-		ProductInitializer:  productInit,
-		ProductServing:      DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "source_acquisition_runtime", Password: "fixture", Database: "product_shopify_media_1639", MaxConnections: 4},
-		ProductMediaServing: DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "shopify_media_runtime", Password: "fixture", Database: "product_shopify_media_1639", MaxConnections: 4},
-		AssetDatabase:       DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "supply_asset_runtime", Password: "fixture", Database: "product_assets_shopify_media_1639", MaxConnections: 4},
-		ImageArtifacts: coreconfig.ImageAgentArtifactStoreConfig{Enabled: true, Provider: "s3", PublicBase: "https://assets.example.test/media", IsolatedTrialGeneratedURLs: true,
-			S3: coreconfig.ImageAgentArtifactStoreS3Config{Bucket: "test-images", Region: "local", AccessKeyID: "fixture", SecretAccessKey: "fixture", UsePathStyle: true, ArtifactMode: "aws"}},
-		OrganizationID: "org-test", ActorID: "actor-test", MemberID: "member-test", SourceID: "source-test", ProductKey: "own-test", SourceVersion: 1,
+		ProductInitializer:    productInit,
+		ProductServing:        DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "source_acquisition_runtime", Password: "fixture", Database: "product_shopify_media_1639", MaxConnections: 4},
+		ProductMediaServing:   DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "shopify_media_runtime", Password: "fixture", Database: "product_shopify_media_1639", MaxConnections: 4},
+		AssetDatabase:         DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "supply_asset_runtime", Password: "fixture", Database: "product_assets_shopify_media_1639", MaxConnections: 4},
+		OwnedSourcePublicBase: "https://localhost:36520/source-media-assets/source-media-trial",
+		OrganizationID:        "org-test", ActorID: "actor-test", MemberID: "member-test", SourceID: "source-test", ProductKey: "own-test", SourceVersion: 1,
 		ApprovedDigest: strings.Repeat("a", 64), StoreID: "e3bd1986-21bf-4188-b293-43c7fa1d52df", ShopKey: "e2f2482d-4630-4da3-919a-f972be37ca7d", Generation: 1,
 		ApplicationGID: store.Shopify.ApplicationGID, ShopGID: "gid://shopify/Shop/85113995426", InstallationGID: "gid://shopify/AppInstallation/783089041570",
 		Domain: "shuomi-upload-test-1613.myshopify.com", DraftProductGID: "gid://shopify/Product/10427342880930",
@@ -160,14 +159,6 @@ func shopifyMediaTrialManifestFixture(t *testing.T) Config {
 func TestShopifyMediaTrialManifestPinsFixtureAndRejectsUnsafeComposition(t *testing.T) {
 	cfg := shopifyMediaTrialManifestFixture(t)
 	trial := cfg.ShopifyMediaTrial
-	require.NoError(t, cfg.validateShopifyMediaTrial())
-	trial.OwnedSourceImages = &coreconfig.ImageAgentArtifactStoreConfig{
-		Enabled: true, Provider: "s3", PublicBase: "https://localhost:36524/source-media-assets/source-products",
-		S3: coreconfig.ImageAgentArtifactStoreS3Config{
-			Region: "local", Endpoint: "http://127.0.0.1:9103", Bucket: "source-products",
-			AccessKeyID: "fixture", SecretAccessKey: "fixture", UsePathStyle: true, ArtifactMode: "aws",
-		},
-	}
 	require.NoError(t, cfg.validateShopifyMediaTrial())
 
 	for name, mutate := range map[string]func(*Config){
@@ -192,9 +183,7 @@ func TestShopifyMediaTrialManifestPinsFixtureAndRejectsUnsafeComposition(t *test
 		},
 		"bad digest": func(c *Config) { c.ShopifyMediaTrial.GalleryDigest = "not-a-digest" },
 		"unscoped source image storage": func(c *Config) {
-			media := *c.ShopifyMediaTrial.OwnedSourceImages
-			media.PublicBase = "https://assets.example.test/source-media-assets/source-products"
-			c.ShopifyMediaTrial.OwnedSourceImages = &media
+			c.ShopifyMediaTrial.OwnedSourcePublicBase = "https://assets.example.test/source-media-assets/source-products"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -209,6 +198,35 @@ func TestShopifyMediaTrialManifestPinsFixtureAndRejectsUnsafeComposition(t *test
 			require.Error(t, copy.validateShopifyMediaTrial())
 		})
 	}
+}
+
+func TestShopifyMediaTrialManifestUsesExactPublishedSourceBase(t *testing.T) {
+	fixture := shopifyMediaTrialManifestFixture(t)
+	data, err := json.Marshal(fixture)
+	require.NoError(t, err)
+	var document map[string]any
+	require.NoError(t, json.Unmarshal(data, &document))
+	trial := document["shopifyMediaTrial"].(map[string]any)
+	delete(trial, "imageArtifacts")
+	trial["ownedSourcePublicBase"] = "https://localhost:36520/source-media-assets/source-media-trial"
+	accept := func() error {
+		raw, err := json.Marshal(document)
+		require.NoError(t, err)
+		cfg, err := DecodeConfigDocument(raw)
+		if err != nil {
+			return err
+		}
+		return cfg.validateShopifyMediaTrial()
+	}
+	require.NoError(t, accept())
+	trial["imageArtifacts"] = map[string]any{}
+	require.Error(t, accept())
+	delete(trial, "imageArtifacts")
+	trial["ownedSourceImages"] = map[string]any{}
+	require.Error(t, accept())
+	delete(trial, "ownedSourceImages")
+	trial["ownedSourcePublicBase"] = "https://localhost:36521/source-media-assets/source-media-trial"
+	require.Error(t, accept())
 }
 
 func TestShopifyMediaTrialPreservesConfiguredStorageCapacity(t *testing.T) {

@@ -59,10 +59,10 @@ func WithShopifyDraftPreview(assets *gorm.DB, images imageapp.GeneratedMaterialB
 	return WithListing(ListingDependencies{AssetDB: assets, shopifyGeneratedImages: images, shopifyPreviewOnly: true})
 }
 
-func WithShopifyMediaTrial(assets *gorm.DB, images imageapp.GeneratedMaterialByteReader, owned listingapp.ShopifyOwnedSourceReader, confirmation *listingapp.ShopifyMediaConfirmation, window storecenter.ShopifyMediaTrialWindow) CurrentApplicationOption {
+func WithShopifyMediaTrial(assets *gorm.DB, owned listingapp.ShopifyOwnedSourceReader, confirmation *listingapp.ShopifyMediaConfirmation, window storecenter.ShopifyMediaTrialWindow) CurrentApplicationOption {
 	return func(o *currentApplicationOptions) {
 		o.listings++
-		o.listing = &ListingDependencies{AssetDB: assets, shopifyGeneratedImages: images, shopifyPreviewOnly: true, shopifyMediaTrial: confirmation, shopifyOwnedImages: owned, shopifyMediaWindow: window}
+		o.listing = &ListingDependencies{AssetDB: assets, shopifyPreviewOnly: true, shopifyMediaTrial: confirmation, shopifyOwnedImages: owned, shopifyMediaWindow: window}
 		o.shopifyMediaTrial = true
 	}
 }
@@ -88,7 +88,14 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 		return empty, preparation.ErrUnavailable
 	}
 	if d.shopifyPreviewOnly {
-		if !apps.ShopifyConfigured() || (!d.shopifyMediaTrialEnabled() && (capabilities.ShopifyLifecycle || capabilities.ShopifyStartedInstallation)) || d.shopifyGeneratedImages == nil {
+		if !apps.ShopifyConfigured() {
+			return empty, preparation.ErrUnavailable
+		}
+		if d.shopifyMediaTrialEnabled() {
+			if d.shopifyOwnedImages == nil || d.shopifyGeneratedImages != nil {
+				return empty, preparation.ErrUnavailable
+			}
+		} else if capabilities.ShopifyLifecycle || capabilities.ShopifyStartedInstallation || d.shopifyGeneratedImages == nil {
 			return empty, preparation.ErrUnavailable
 		}
 	} else if d.Starter == nil || d.NewWorker == nil || d.Worker == nil {
@@ -192,7 +199,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	}
 	stageProjection := core.app.StageProjection
 	app := &listingapp.Application{Preparations: preparations, Sources: sources, Operations: operations, Execution: listingapp.OperationApplication{Service: operations, Repository: operationsRepo, Starter: d.Starter}, Targets: targets, Records: records, Products: effective, Rules: rules, TemuRules: temuRules, TikTokRules: tiktokRules, TikTokCatalog: tiktokRules, TikTokStatusStores: listingapp.OfficialTikTokRuleStore{Access: access}, WalmartRules: walmartRules, WalmartCatalog: walmartRules, WalmartStatusStores: walmartStores, WalmartResults: official, Assets: assets, Approvals: approvals, Authorization: auth, PublicationReceipts: official, PublicationStores: listingapp.OfficialRuleStore{Access: access}, TargetMerchants: listingapp.OfficialTargetMerchantStore{Access: access}}
-	if apps.ShopifyConfigured() && d.shopifyGeneratedImages != nil {
+	if apps.ShopifyConfigured() && (d.shopifyGeneratedImages != nil || d.shopifyMediaTrialEnabled()) {
 		inventoryRepo, e := assetstore.NewRepository(d.AssetDB)
 		if e != nil {
 			return empty, e
