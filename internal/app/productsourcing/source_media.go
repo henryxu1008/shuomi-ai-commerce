@@ -18,12 +18,12 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
-type SourceMediaObjectReader interface {
+type sourceMediaObjectReader interface {
 	ReadObject(context.Context, string, int64) ([]byte, s3integration.ObjectInspection, error)
 	PublicURL(string) string
 }
 type SourceMediaStorage interface {
-	SourceMediaObjectReader
+	sourceMediaObjectReader
 	PutImmutable(context.Context, s3integration.ImmutableObjectPut) error
 }
 type SourceMedia struct {

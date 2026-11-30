@@ -30,7 +30,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/httpapi"
 	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	appruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
@@ -88,11 +87,10 @@ func execute() error {
 	}
 	if trial := cfg.ShopifyMediaTrial; trial != nil {
 		openRuntimeDB = platformdatabase.OpenExistingReadOnlyContext
-		reader, err := productsourcing.NewShopifyTrialSourceMediaReader(trial.OwnedSourcePublicBase)
+		previewOwnedImages, err = httpapi.NewShopifyTrialOwnedSourceReader(trial.OwnedSourcePublicBase)
 		if err != nil {
 			return fmt.Errorf("open Shopify media trial source reader: %w", err)
 		}
-		previewOwnedImages = httpapi.NewShopifyTrialOwnedSourceReader(reader)
 	}
 	logger := logrus.New()
 	logger.SetFormatter(&logrus.JSONFormatter{})

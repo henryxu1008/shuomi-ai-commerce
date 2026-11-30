@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
@@ -99,7 +99,7 @@ func (cfg *Config) validateShopifyMediaTrial() error {
 		trial.ProductServing.Database != "product_shopify_media_1639" || trial.AssetDatabase.Database != "product_assets_shopify_media_1639" {
 		return errors.New(message)
 	}
-	if trial.OwnedSourcePublicBase != productsourcing.ShopifyTrialSourceMediaBase {
+	if trial.OwnedSourcePublicBase != coreconfig.ShopifyTrialSourceMediaBase {
 		return errors.New(message)
 	}
 	for _, db := range []DatabaseConfig{trial.ProductInitializer, trial.ProductServing, trial.ProductMediaServing, trial.AssetDatabase, store.Database} {

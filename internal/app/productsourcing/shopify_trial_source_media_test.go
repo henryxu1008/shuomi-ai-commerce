@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
@@ -25,7 +26,7 @@ func (f shopifyTrialMediaRoundTrip) RoundTrip(req *http.Request) (*http.Response
 }
 
 func TestShopifyTrialSourceMediaReadsOnlyMatchingPublishedObject(t *testing.T) {
-	reader, err := NewShopifyTrialSourceMediaReader(ShopifyTrialSourceMediaBase)
+	reader, err := newShopifyTrialSourceMediaReader(config.ShopifyTrialSourceMediaBase)
 	require.NoError(t, err)
 	_, err = NewShopifyTrialSourceMediaReader("https://127.0.0.1:36520/source-media-assets/source-media-trial")
 	require.Error(t, err)
@@ -40,7 +41,7 @@ func TestShopifyTrialSourceMediaReadsOnlyMatchingPublishedObject(t *testing.T) {
 	ctx := authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{
 		UserID: "actor", TenantID: "isolated", EffectiveOrganizationID: "isolated", EffectiveMemberID: "member",
 	})
-	client := reader.(*shopifyTrialSourceMediaReader).client
+	client := reader.client
 	transport := client.Transport.(*http.Transport)
 	require.Nil(t, transport.Proxy)
 	require.True(t, transport.DisableCompression)
@@ -63,27 +64,27 @@ func TestShopifyTrialSourceMediaReadsOnlyMatchingPublishedObject(t *testing.T) {
 			Header: http.Header{"Content-Type": {"image/png"}, "Location": {redirectURL.String()}},
 			Body:   io.NopCloser(bytes.NewReader(body)), Request: request}, nil
 	})
-	got, handled, err := ReadAuthorizedPublishedSourceMedia(ctx, reader, "actor", published, 1024)
+	got, handled, err := readAuthorizedPublishedSourceMedia(ctx, reader, "actor", published, 1024)
 	require.NoError(t, err)
 	require.True(t, handled)
 	require.Equal(t, raw, got)
 	require.Equal(t, 1, calls)
 
-	_, _, err = ReadAuthorizedPublishedSourceMedia(ctx, reader, "different-actor", published, 1024)
+	_, _, err = readAuthorizedPublishedSourceMedia(ctx, reader, "different-actor", published, 1024)
 	require.ErrorIs(t, err, collection.ErrForbidden)
-	_, _, err = ReadAuthorizedPublishedSourceMedia(ctx, reader, "actor", published+"?unexpected=true", 1024)
+	_, _, err = readAuthorizedPublishedSourceMedia(ctx, reader, "actor", published+"?unexpected=true", 1024)
 	require.ErrorIs(t, err, collection.ErrForbidden)
 	require.Equal(t, 1, calls, "authorization and URL mismatch must precede network I/O")
 
 	status = http.StatusFound
-	_, _, err = ReadAuthorizedPublishedSourceMedia(ctx, reader, "actor", published, 1024)
+	_, _, err = readAuthorizedPublishedSourceMedia(ctx, reader, "actor", published, 1024)
 	require.Error(t, err)
 	require.Equal(t, 2, calls, "redirect must never dispatch a second request")
 
 	status, length = http.StatusOK, 1025
-	_, _, err = ReadAuthorizedPublishedSourceMedia(ctx, reader, "actor", published, 1024)
+	_, _, err = readAuthorizedPublishedSourceMedia(ctx, reader, "actor", published, 1024)
 	require.Error(t, err)
 	length, body = 3, []byte("bad")
-	_, _, err = ReadAuthorizedPublishedSourceMedia(ctx, reader, "actor", published, 1024)
+	_, _, err = readAuthorizedPublishedSourceMedia(ctx, reader, "actor", published, 1024)
 	require.ErrorIs(t, err, collection.ErrConflict)
 }

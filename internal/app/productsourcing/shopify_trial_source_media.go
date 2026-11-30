@@ -8,11 +8,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	s3integration "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
-
-const ShopifyTrialSourceMediaBase = "https://localhost:36520/source-media-assets/source-media-trial"
 
 type shopifyTrialSourceMediaReader struct {
 	client *http.Client
@@ -21,8 +20,18 @@ type shopifyTrialSourceMediaReader struct {
 // NewShopifyTrialSourceMediaReader consumes only the existing local trial's
 // anonymous object reads. The shared published-source port verifies ownership
 // and content integrity before these bytes can reach a Shopify request.
-func NewShopifyTrialSourceMediaReader(base string) (SourceMediaObjectReader, error) {
-	if base != ShopifyTrialSourceMediaBase {
+func NewShopifyTrialSourceMediaReader(base string) (func(context.Context, string, string, int64) ([]byte, bool, error), error) {
+	reader, err := newShopifyTrialSourceMediaReader(base)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, owner, rawURL string, maximum int64) ([]byte, bool, error) {
+		return readAuthorizedPublishedSourceMedia(ctx, reader, owner, rawURL, maximum)
+	}, nil
+}
+
+func newShopifyTrialSourceMediaReader(base string) (*shopifyTrialSourceMediaReader, error) {
+	if base != config.ShopifyTrialSourceMediaBase {
 		return nil, collection.ErrUnavailable
 	}
 	dialer := &net.Dialer{Timeout: 4 * time.Second}
@@ -42,7 +51,7 @@ func NewShopifyTrialSourceMediaReader(base string) (SourceMediaObjectReader, err
 }
 
 func (*shopifyTrialSourceMediaReader) PublicURL(key string) string {
-	return ShopifyTrialSourceMediaBase + "/" + key
+	return config.ShopifyTrialSourceMediaBase + "/" + key
 }
 
 func (r *shopifyTrialSourceMediaReader) ReadObject(ctx context.Context, key string, maximum int64) ([]byte, s3integration.ObjectInspection, error) {
