@@ -312,7 +312,7 @@ func TestShopifyMediaTrialStorePreflightStopsBeforeProductInitializer(t *testing
 		return db, mock
 	}
 	inspection, inspectionMock := newPool()
-	inspectionMock.ExpectQuery("(?s)SELECT.*to_regclass").
+	inspectionMock.ExpectQuery(`(?s)SELECT.*FROM pg_catalog\.pg_class`).
 		WillReturnRows(sqlmock.NewRows([]string{"base", "frozen", "restricted", "dispatches", "plans", "steps"}).
 			AddRow(true, false, false, false, false, false))
 	store, storeMock := newPool()

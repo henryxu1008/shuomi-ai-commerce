@@ -58,7 +58,6 @@ func TestIsolatedShopifyMediaServingPoolHandoff(t *testing.T) {
 		return db
 	}
 	install := func(owner *gorm.DB) *shopifyguard.LiveIsolation {
-		require.NoError(t, effects.InstallSchema(owner))
 		require.NoError(t, owner.Exec("CREATE TABLE public.listing_submission_official_intents (organization_id text, intent_key text, body_json jsonb)").Error)
 		isolation, err := shopifyguard.InstallIsolated(ctx, owner)
 		require.NoError(t, err)
@@ -66,16 +65,31 @@ func TestIsolatedShopifyMediaServingPoolHandoff(t *testing.T) {
 		return isolation
 	}
 	admin := openDatabase(dsn)
-	isolation := install(admin)
+	require.NoError(t, effects.InstallSchema(admin))
 	require.NoError(t, admin.Exec("CREATE ROLE shopify_media_runtime LOGIN PASSWORD 'isolated-serving-fixture'").Error)
-	require.NoError(t, shopifyguard.GrantIsolatedMediaServingPermissions(ctx, admin))
+	require.NoError(t, admin.Exec("REVOKE USAGE ON SCHEMA public FROM PUBLIC").Error)
 	servingURL, err := url.Parse(dsn)
 	require.NoError(t, err)
+	servingURL.User = url.UserPassword("shopify_media_runtime", "isolated-serving-fixture")
+	initialReader := openDatabase(servingURL.String())
+	var canReadSchema bool
+	require.NoError(t, initialReader.Raw("SELECT has_schema_privilege(current_user,'public','USAGE')").Row().Scan(&canReadSchema))
+	require.False(t, canReadSchema)
+	state, err := shopifyguard.InspectMediaTrialInstall(ctx, initialReader)
+	require.NoError(t, err)
+	require.Equal(t, shopifyguard.MediaTrialInstallFresh, state)
+
+	isolation := install(admin)
+	_, err = shopifyguard.InspectMediaTrialInstall(ctx, initialReader)
+	require.ErrorIs(t, err, shopifyguard.ErrUnavailable, "an installed journal still requires the existing serving permissions")
+	initialPool, err := initialReader.DB()
+	require.NoError(t, err)
+	require.NoError(t, initialPool.Close())
+	require.NoError(t, shopifyguard.GrantIsolatedMediaServingPermissions(ctx, admin))
 	require.NoError(t, admin.Exec("CREATE DATABASE shopify_media_other TEMPLATE shopify_media").Error)
 	require.NoError(t, admin.Exec("CREATE DATABASE shopify_media_pinned").Error)
-	servingURL.User = url.UserPassword("shopify_media_runtime", "isolated-serving-fixture")
 	serving := openDatabase(servingURL.String())
-	state, err := shopifyguard.InspectMediaTrialInstall(ctx, serving)
+	state, err = shopifyguard.InspectMediaTrialInstall(ctx, serving)
 	require.NoError(t, err)
 	require.Equal(t, shopifyguard.MediaTrialInstallExisting, state)
 	require.NoError(t, shopifyguard.VerifyIsolatedMediaServingPool(ctx, serving))
@@ -83,6 +97,7 @@ func TestIsolatedShopifyMediaServingPoolHandoff(t *testing.T) {
 	pinnedAdminURL.Path = "/shopify_media_pinned"
 	pinnedAdminURL.User = url.UserPassword("fixture", "isolated-fixture")
 	pinned := openDatabase(pinnedAdminURL.String())
+	require.NoError(t, effects.InstallSchema(pinned))
 	pinnedIsolation := install(pinned)
 	require.NoError(t, shopifyguard.GrantIsolatedMediaServingPermissions(ctx, pinned))
 	pinnedServingURL := *servingURL

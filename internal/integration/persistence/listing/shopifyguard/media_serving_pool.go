@@ -26,14 +26,20 @@ func InspectMediaTrialInstall(ctx context.Context, db *gorm.DB) (MediaTrialInsta
 	if ctx == nil || db == nil || db.Dialector.Name() != "postgres" {
 		return 0, ErrUnavailable
 	}
+	// A fresh serving role can connect before it is granted USAGE on public.
+	// Catalog visibility is enough for classification; an installed journal
+	// must still pass the original serving privilege verifier below.
 	var base, frozen, restricted, dispatches, plans, steps bool
 	if err := db.WithContext(ctx).Raw(`SELECT
-		to_regclass('public.listing_submission_execution_attempts') IS NOT NULL,
-		to_regclass('public.listing_shopify_frozen_generations') IS NOT NULL,
-		to_regclass('public.listing_shopify_restricted_sources') IS NOT NULL,
-		to_regclass('public.listing_shopify_dispatches') IS NOT NULL,
-		to_regclass(?) IS NOT NULL,
-		to_regclass(?) IS NOT NULL`, MediaSyncPlanTable, MediaSyncStepTable).Row().Scan(&base, &frozen, &restricted, &dispatches, &plans, &steps); err != nil || !base {
+		count(*) FILTER (WHERE c.relname='listing_submission_execution_attempts') > 0,
+		count(*) FILTER (WHERE c.relname='listing_shopify_frozen_generations') > 0,
+		count(*) FILTER (WHERE c.relname='listing_shopify_restricted_sources') > 0,
+		count(*) FILTER (WHERE c.relname='listing_shopify_dispatches') > 0,
+		count(*) FILTER (WHERE c.relname=?) > 0,
+		count(*) FILTER (WHERE c.relname=?) > 0
+		FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+		WHERE n.nspname='public'`, strings.TrimPrefix(MediaSyncPlanTable, "public."), strings.TrimPrefix(MediaSyncStepTable, "public.")).
+		Row().Scan(&base, &frozen, &restricted, &dispatches, &plans, &steps); err != nil || !base {
 		return 0, ErrUnavailable
 	}
 	installed := []bool{frozen, restricted, dispatches, plans, steps}
