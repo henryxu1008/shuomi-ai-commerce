@@ -117,7 +117,13 @@ func (cfg *Config) validateShopifyMediaTrial() error {
 		SourceAccountDatabase: cfg.SourceAccountDatabase, CommercialOwnerDatabase: cfg.CommercialOwnerDatabase,
 		ListingKitAuthorization: cfg.ListingKitAuthorization,
 		ProductCollections:      true, ProductAcquisitionDatabase: &trial.ProductServing,
-		StoreCenter: store, ShopifyMediaTrial: trial}
+		StoreCenter: store, ShopifyMediaTrial: trial, StorageCapacity: cfg.StorageCapacity}
+	if cfg.StorageCapacity {
+		if cfg.MoneyOwnerDatabase == nil || !net.ParseIP(cfg.MoneyOwnerDatabase.Host).IsLoopback() {
+			return errors.New(message)
+		}
+		allowed.MoneyOwnerDatabase = cfg.MoneyOwnerDatabase
+	}
 	if cfg.ProductAcquisitionDatabase == nil || !reflect.DeepEqual(*cfg.ProductAcquisitionDatabase, trial.ProductServing) {
 		return errors.New(message)
 	}

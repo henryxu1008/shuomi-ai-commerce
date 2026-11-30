@@ -422,6 +422,13 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 		defer func() { resultErr = errors.Join(resultErr, dependencies.CloseDatabase(moneyOwnerDB)) }()
 	}
+	// Fixed Shopify media serving has no capacity writers. Check the retained
+	// owner before the irreversible first-process journal installation.
+	if cfg.ShopifyMediaTrial != nil {
+		if err = prepareStorageCapacity(startupContext, cfg, commercialOwnerDB, nil, nil, nil, nil); err != nil {
+			return err
+		}
+	}
 	var productDB *gorm.DB
 	if cfg.ProductAcquisitionDatabase != nil {
 		productDB, err = dependencies.OpenProductAcquisition(startupContext, *cfg.ProductAcquisitionDatabase)
@@ -851,8 +858,10 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 	}
 	var customizationDB *gorm.DB
-	if err = prepareStorageCapacity(startupContext, cfg, commercialOwnerDB, knowledgeService, knowledgeProcessor, imageWorkerConfig, ecoservicesRuntime); err != nil {
-		return err
+	if cfg.ShopifyMediaTrial == nil {
+		if err = prepareStorageCapacity(startupContext, cfg, commercialOwnerDB, knowledgeService, knowledgeProcessor, imageWorkerConfig, ecoservicesRuntime); err != nil {
+			return err
+		}
 	}
 	chatImageStorage, err := prepareChatImageStorage(startupContext, cfg, commercialOwnerDB)
 	if err != nil {

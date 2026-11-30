@@ -2,10 +2,17 @@ package currentapplication
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	capacitystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/storagecapacity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/storagecapacity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
@@ -116,7 +123,8 @@ func TestShopifyPairingTrialManifestExcludesNonPairingCapabilities(t *testing.T)
 	require.Error(t, cfg.validateShopifyPairingTrial())
 }
 
-func TestShopifyMediaTrialManifestPinsFixtureAndRejectsUnsafeComposition(t *testing.T) {
+func shopifyMediaTrialManifestFixture(t *testing.T) Config {
+	t.Helper()
 	root := t.TempDir()
 	base := supplyRuntimeConfig(t)
 	store := StoreCenterConfig{Enabled: true, Database: DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "store_center_runtime", Password: "fixture", Database: "media_store", MaxConnections: 2}, Shopify: &ShopifyConfig{
@@ -144,6 +152,12 @@ func TestShopifyMediaTrialManifestPinsFixtureAndRejectsUnsafeComposition(t *test
 		ListingKitAuthorization: base.ListingKitAuthorization, ProductCollections: true, ProductAcquisitionDatabase: &trial.ProductServing,
 		SourceAccountDatabase: base.SourceAccountDatabase, CommercialOwnerDatabase: base.CommercialOwnerDatabase,
 		StoreCenter: &store, ShopifyMediaTrial: trial}
+	return cfg
+}
+
+func TestShopifyMediaTrialManifestPinsFixtureAndRejectsUnsafeComposition(t *testing.T) {
+	cfg := shopifyMediaTrialManifestFixture(t)
+	trial := cfg.ShopifyMediaTrial
 	require.NoError(t, cfg.validateShopifyMediaTrial())
 	trial.OwnedSourceImages = &coreconfig.ImageAgentArtifactStoreConfig{
 		Enabled: true, Provider: "s3", PublicBase: "https://localhost:36524/source-media-assets/source-products",
@@ -155,7 +169,7 @@ func TestShopifyMediaTrialManifestPinsFixtureAndRejectsUnsafeComposition(t *test
 	require.NoError(t, cfg.validateShopifyMediaTrial())
 
 	for name, mutate := range map[string]func(*Config){
-		"normal modules excluded":  func(c *Config) { c.SupplyChain = base.SupplyChain },
+		"normal modules excluded":  func(c *Config) { c.SupplyChain = &SupplyChainConfig{} },
 		"pairing mode excluded":    func(c *Config) { c.ShopifyPairingTrial = true },
 		"media pool role is fixed": func(c *Config) { c.ShopifyMediaTrial.ProductMediaServing.User = "source_acquisition_runtime" },
 		"source copy rejected":     func(c *Config) { c.ShopifyMediaTrial.SourceID = "" },
@@ -182,6 +196,72 @@ func TestShopifyMediaTrialManifestPinsFixtureAndRejectsUnsafeComposition(t *test
 			copy.StoreCenter = &storeCopy
 			mutate(&copy)
 			require.Error(t, copy.validateShopifyMediaTrial())
+		})
+	}
+}
+
+func TestShopifyMediaTrialPreservesConfiguredStorageCapacity(t *testing.T) {
+	cfg := shopifyMediaTrialManifestFixture(t)
+	money := &DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "money_owner_runtime", Password: "fixture", Database: "money", MaxConnections: 2}
+	cfg.MoneyOwnerDatabase = money
+	require.Error(t, cfg.validateShopifyMediaTrial(), "money is not admitted without storage capacity")
+	cfg.StorageCapacity = true
+	require.NoError(t, cfg.validate())
+	money.Host = "shared.example.test"
+	require.Error(t, cfg.validateShopifyMediaTrial(), "the new money pool is loopback only")
+	money.Host = "127.0.0.1"
+	cfg.SourceMedia = &coreconfig.ImageAgentArtifactStoreConfig{Enabled: true}
+	require.Error(t, cfg.validateShopifyMediaTrial(), "the media sender must not mount a source upload provider")
+}
+
+func TestShopifyMediaTrialVerifiesCapacityBeforeOpeningProduct(t *testing.T) {
+	cfg := shopifyMediaTrialManifestFixture(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	shopify := cfg.StoreCenter.Shopify
+	for file, data := range map[string][]byte{
+		shopify.ClientSecret: []byte("synthetic-shopify-client-secret"),
+		shopify.PairingKey:   []byte(base64.StdEncoding.EncodeToString(make([]byte, 32))),
+		shopify.SigningKey:   pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
+	} {
+		require.NoError(t, os.WriteFile(file, data, 0600))
+		privatizeSyntheticTestFile(t, file)
+	}
+	owner := emptyStorageCommercialOwner(t)
+	repository, err := capacitystore.New(owner)
+	require.NoError(t, err)
+	require.NoError(t, repository.EnsureNamespace(context.Background(), storagecapacity.Digest("retained-source-media"), "product-source/", func(context.Context) error { return nil }))
+	productOpen := errors.New("product open reached")
+	for _, enabled := range []bool{false, true} {
+		t.Run(map[bool]string{false: "reject incompatible capacity state", true: "verify retained capacity state"}[enabled], func(t *testing.T) {
+			trial := cfg
+			trial.StorageCapacity = enabled
+			if enabled {
+				trial.MoneyOwnerDatabase = &DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "money_owner_runtime", Password: "fixture", Database: "money", MaxConnections: 2}
+			}
+			result := Run(context.Background(), &trial, logrus.New(), Dependencies{
+				IdentityPreflight:      func(context.Context, IdentityConfig) error { return nil },
+				OpenSourceAccount:      func(context.Context, DatabaseConfig) (*gorm.DB, error) { return &gorm.DB{}, nil },
+				OpenCommercialOwner:    func(context.Context, DatabaseConfig) (*gorm.DB, error) { return owner, nil },
+				OpenMoneyOwner:         func(context.Context, DatabaseConfig) (*gorm.DB, error) { return &gorm.DB{}, nil },
+				OpenProductAcquisition: func(context.Context, DatabaseConfig) (*gorm.DB, error) { return nil, productOpen },
+				OpenStoreCenter: func(context.Context, DatabaseConfig) (*gorm.DB, error) {
+					t.Fatal("Store opened before Product")
+					return nil, nil
+				},
+				NewApplicationWithFeatures: func(context.Context, *gorm.DB, ApplicationFeatures, *coreconfig.Config, *logrus.Logger) (*http.Server, error) {
+					t.Fatal("application constructed before Product")
+					return nil, nil
+				},
+				CloseDatabase: func(*gorm.DB) error { return nil },
+			})
+			if enabled {
+				require.ErrorIs(t, result, productOpen)
+			} else {
+				require.ErrorContains(t, result, "enterprise storage cannot be disabled after capacity admission")
+			}
 		})
 	}
 }
