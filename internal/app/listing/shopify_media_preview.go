@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"image/png"
 	"slices"
 	"time"
 
@@ -21,10 +22,14 @@ import (
 
 const maxShopifyPreviewImages = 30
 
+// ShopifyOwnedSourceReader reads exact authorized SourceMedia objects.
+type ShopifyOwnedSourceReader func(context.Context, string, string, int64) ([]byte, bool, error)
+
 type ShopifyMediaPreviewService struct {
-	Store     *storeapp.OfficialProductAccess
-	Inventory asset.ImageSetInventoryReader
-	ReadImage func(context.Context, asset.SourceSelection, asset.ApprovedAsset, int64) ([]byte, error)
+	Store           *storeapp.OfficialProductAccess
+	Inventory       asset.ImageSetInventoryReader
+	ReadImage       func(context.Context, asset.SourceSelection, asset.ApprovedAsset, int64) ([]byte, error)
+	ReadSourceImage ShopifyOwnedSourceReader
 }
 
 type ShopifyMediaPreviewRequest struct {
@@ -45,14 +50,15 @@ type ShopifyMediaPreview struct {
 }
 
 type ShopifyMediaPreviewImage struct {
-	ID         string               `json:"id"`
-	URL        string               `json:"url"`
-	Color      string               `json:"color,omitempty"`
-	Role       asset.Role           `json:"role"`
-	State      wire.DraftMediaState `json:"state"`
-	mediaID    string
-	sourceID   string
-	uploadable bool
+	ID          string               `json:"id"`
+	URL         string               `json:"url"`
+	Color       string               `json:"color,omitempty"`
+	Role        asset.Role           `json:"role"`
+	State       wire.DraftMediaState `json:"state"`
+	mediaID     string
+	sourceID    string
+	uploadable  bool
+	ownedSource bool
 }
 
 type ShopifyMediaPreviewVariant struct {
@@ -196,17 +202,48 @@ func (s *ShopifyMediaPreviewService) previewImages(ctx context.Context, source a
 				view.Role = asset.RoleMain
 			}
 		}
-		if approved.GenerationEvidence != nil {
-			content, err := s.ReadImage(ctx, source, approved, wire.MaxStagedDraftImageBytes)
-			if err == nil && len(content) > 0 {
-				view.uploadable = bytes.HasPrefix(content, []byte("\x89PNG\r\n\x1a\n"))
-				proofs = append(proofs, wire.DraftMediaFingerprint{Size: int64(len(content)), Hash: sha256.Sum256(content)})
-				positions = append(positions, len(images))
-			}
+		content, err := s.readApprovedImage(ctx, source, approved)
+		if err == nil && len(content) > 0 {
+			view.uploadable = bytes.HasPrefix(content, []byte("\x89PNG\r\n\x1a\n"))
+			view.ownedSource = approved.SourceApproval != nil
+			proofs = append(proofs, wire.DraftMediaFingerprint{Size: int64(len(content)), Hash: sha256.Sum256(content)})
+			positions = append(positions, len(images))
 		}
 		images = append(images, view)
 	}
 	return images, proofs, positions, nil
+}
+
+// Only the owner of the persisted image provenance can supply bytes.
+func (s *ShopifyMediaPreviewService) readApprovedImage(ctx context.Context, source asset.SourceSelection, approved asset.ApprovedAsset) ([]byte, error) {
+	if approved.GenerationEvidence != nil {
+		if approved.SourceApproval != nil || s.ReadImage == nil {
+			return nil, preparation.ErrConflict
+		}
+		return s.ReadImage(ctx, source, approved, wire.MaxStagedDraftImageBytes)
+	}
+	proof := approved.SourceApproval
+	if s.ReadSourceImage == nil || proof == nil || proof.ManualMedia != nil {
+		return nil, preparation.ErrUnavailable
+	}
+	if proof.OriginalPublicationID != source.OriginalPublicationID || proof.OriginalSnapshotVersion != source.OriginalSnapshotVersion ||
+		proof.ActorID != source.ActorID || proof.MemberID != source.MemberID ||
+		proof.ReferenceHash != asset.ReferenceHash(approved.SourceAssetID, approved.URL) {
+		return nil, preparation.ErrConflict
+	}
+	if !slices.ContainsFunc(source.Images, func(original asset.SourceImage) bool {
+		return original.ID == approved.SourceAssetID && original.URL == approved.URL && original.ReferenceHash == proof.ReferenceHash
+	}) {
+		return nil, preparation.ErrConflict
+	}
+	content, handled, err := s.ReadSourceImage(ctx, proof.ActorID, approved.URL, wire.MaxStagedDraftImageBytes)
+	if err != nil || !handled || len(content) == 0 || len(content) > wire.MaxStagedDraftImageBytes {
+		return nil, preparation.ErrUnavailable
+	}
+	if _, err := png.DecodeConfig(bytes.NewReader(content)); err != nil {
+		return nil, preparation.ErrConflict
+	}
+	return content, nil
 }
 
 func previewShopifyVariants(local []catalog.Variant, remote []wire.DraftMediaVariant, images []ShopifyMediaPreviewImage, sources []asset.SourceImage) ([]ShopifyMediaPreviewVariant, bool) {
@@ -222,6 +259,16 @@ func previewShopifyVariants(local []catalog.Variant, remote []wire.DraftMediaVar
 	}
 	result := make([]ShopifyMediaPreviewVariant, 0, len(local))
 	colorOption := previewColorOption(local, images, sources)
+	for i := range images {
+		if images[i].ownedSource {
+			images[i].Color = ""
+			for _, group := range colorOption.Groups {
+				if isShopifyGroupMain(images[i], group) {
+					images[i].Color = group.Value
+				}
+			}
+		}
+	}
 	for _, variant := range local {
 		other, found := bySKU[variant.SKU]
 		if !found || !equalShopifyOptions(variant.Attributes, other.Options) {
@@ -280,7 +327,7 @@ func previewColorOption(variants []catalog.Variant, images []ShopifyMediaPreview
 }
 
 func isShopifyGroupMain(image ShopifyMediaPreviewImage, group imageagent.ImageColorGroup) bool {
-	return group.Value != "" && image.Role == asset.RoleMain && image.Color == group.Value &&
+	return group.Value != "" && image.Role == asset.RoleMain && (image.ownedSource || image.Color == group.Value) &&
 		slices.Contains(group.OriginalIDs, image.sourceID)
 }
 

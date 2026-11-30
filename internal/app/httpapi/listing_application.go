@@ -43,6 +43,7 @@ type ListingDependencies struct {
 	NewWorker              listingapp.OperationWorkerFactory
 	Worker                 *listingapp.OperationWorker
 	shopifyGeneratedImages imageapp.GeneratedMaterialByteReader
+	shopifyOwnedImages     listingapp.ShopifyOwnedSourceReader
 	shopifyPreviewOnly     bool
 	shopifyMediaTrial      *listingapp.ShopifyMediaConfirmation
 }
@@ -57,10 +58,10 @@ func WithShopifyDraftPreview(assets *gorm.DB, images imageapp.GeneratedMaterialB
 	return WithListing(ListingDependencies{AssetDB: assets, shopifyGeneratedImages: images, shopifyPreviewOnly: true})
 }
 
-func WithShopifyMediaTrial(assets *gorm.DB, images imageapp.GeneratedMaterialByteReader, confirmation *listingapp.ShopifyMediaConfirmation) CurrentApplicationOption {
+func WithShopifyMediaTrial(assets *gorm.DB, images imageapp.GeneratedMaterialByteReader, owned listingapp.ShopifyOwnedSourceReader, confirmation *listingapp.ShopifyMediaConfirmation) CurrentApplicationOption {
 	return func(o *currentApplicationOptions) {
 		o.listings++
-		o.listing = &ListingDependencies{AssetDB: assets, shopifyGeneratedImages: images, shopifyPreviewOnly: true, shopifyMediaTrial: confirmation}
+		o.listing = &ListingDependencies{AssetDB: assets, shopifyGeneratedImages: images, shopifyPreviewOnly: true, shopifyMediaTrial: confirmation, shopifyOwnedImages: owned}
 		o.shopifyMediaTrial = true
 	}
 }
@@ -199,7 +200,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 		if !ok {
 			return empty, preparation.ErrUnavailable
 		}
-		app.ShopifyMedia = &listingapp.ShopifyMediaPreviewService{Store: access, Inventory: inventory, ReadImage: d.shopifyGeneratedImages}
+		app.ShopifyMedia = &listingapp.ShopifyMediaPreviewService{Store: access, Inventory: inventory, ReadImage: d.shopifyGeneratedImages, ReadSourceImage: d.shopifyOwnedImages}
 	}
 	if d.shopifyMediaTrial != nil {
 		app.ShopifyMediaConfirm = d.shopifyMediaTrial

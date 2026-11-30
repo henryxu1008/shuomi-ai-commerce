@@ -60,6 +60,8 @@ type ShopifyMediaTrialConfig struct {
 	AppendDigest        string                                   `json:"appendDigest"`
 	ServiceStartsAt     time.Time                                `json:"serviceStartsAt"`
 	ServiceExpiresAt    time.Time                                `json:"serviceExpiresAt"`
+
+	OwnedSourceImages *coreconfig.ImageAgentArtifactStoreConfig `json:"ownedSourceImages,omitempty"`
 }
 
 func (cfg *Config) validateShopifyMediaTrial() error {
@@ -71,13 +73,16 @@ func (cfg *Config) validateShopifyMediaTrial() error {
 	store := cfg.StoreCenter
 	if cfg.ShopifyPairingTrial || store == nil || !store.Enabled || store.Shopify == nil ||
 		!net.ParseIP(cfg.Listen.Host).IsLoopback() || cfg.Identity.TenantDirectoryToken == "" ||
-		trial.SourceVersion < 1 || trial.Generation < 1 || !trial.ServiceExpiresAt.After(trial.ServiceStartsAt) ||
+		trial.SourceVersion < 1 || trial.Generation < 1 || trial.ServiceStartsAt.IsZero() || !trial.ServiceExpiresAt.After(trial.ServiceStartsAt) ||
 		trial.ServiceExpiresAt.Sub(trial.ServiceStartsAt) > 24*time.Hour ||
 		trial.DraftProductGID == "gid://shopify/Product/10419372589218" {
 		return errors.New(message)
 	}
 	if !trial.ImageArtifacts.Enabled || !trial.ImageArtifacts.IsolatedTrialGeneratedURLs || trial.ImageArtifacts.Provider != "s3" ||
 		trial.ImageArtifacts.PublicBase == "" || trial.ImageArtifacts.S3.Bucket == "" || trial.ImageArtifacts.S3.AccessKeyID == "" || trial.ImageArtifacts.S3.SecretAccessKey == "" {
+		return errors.New(message)
+	}
+	if trial.OwnedSourceImages != nil && ValidateSourceMediaStorage(*trial.OwnedSourceImages, true) != nil {
 		return errors.New(message)
 	}
 	for _, db := range []DatabaseConfig{trial.ProductInitializer, trial.ProductServing, trial.ProductMediaServing, trial.AssetDatabase, store.Database} {

@@ -56,6 +56,26 @@ func TestShopifyTrialPreviewAndPlanUseTheSameEvidence(t *testing.T) {
 	require.Len(t, plan.Covers, 6)
 	require.Len(t, plan.Images, 3)
 	require.Equal(t, []string{oldImage.ID}, plan.GalleryIDs)
+	fixture := shopifyMediaTrialFixtureForTest(plan, remote.Gallery)
+	require.True(t, fixture.matchesPlan(plan))
+	require.True(t, fixture.matchesGallery(remote.Gallery, plan.GalleryIDs))
+	bad := plan
+	bad.Owner.MemberID += "-wrong"
+	require.False(t, fixture.matchesPlan(bad))
+	bad = plan
+	bad.SourceVersion++
+	require.False(t, fixture.matchesPlan(bad))
+	bad = plan
+	bad.ApprovalHash = collection.Digest("another approval")
+	require.False(t, fixture.matchesPlan(bad))
+	bad = plan
+	bad.Images = slices.Clone(plan.Images)
+	bad.Images[0] = collection.Digest("another append")
+	require.False(t, fixture.matchesPlan(bad))
+	bad = plan
+	bad.ExpiresAt = fixture.ExpiresAt.Add(time.Second)
+	require.False(t, fixture.matchesPlan(bad))
+	require.False(t, fixture.active(fixture.ExpiresAt))
 	for i, v := range preview.Variants {
 		require.Equal(t, "different", v.State)
 		require.Equal(t, fmt.Sprintf("%x", selected.proofs[i/2].Hash), plan.Covers[i].ImageHash)
@@ -65,6 +85,7 @@ func TestShopifyTrialPreviewAndPlanUseTheSameEvidence(t *testing.T) {
 	latest := remote
 	latest.Gallery = slices.Clone(remote.Gallery)
 	latest.Gallery[0].Hash = sha256.Sum256([]byte("replaced old media"))
+	require.False(t, fixture.matchesGallery(latest.Gallery, plan.GalleryIDs))
 	_, changed, err := projectShopifyMediaEvidence(input, operation, selected, local, 1, latest, preview.AdminURL, time.Now().Add(time.Minute))
 	require.NoError(t, err)
 	require.NotEqual(t, plan.PreviewHash(), changed.PreviewHash())
@@ -213,4 +234,16 @@ func testShopifyMediaTrialProvider(t *testing.T, plan submission.ShopifyMediaPla
 	require.True(t, reply.OriginalResponse)
 	require.True(t, reply.Rejected)
 	require.Equal(t, 1, writer.associations)
+}
+
+func shopifyMediaTrialFixtureForTest(plan submission.ShopifyMediaPlan, gallery []wire.DraftGalleryEvidence) ShopifyMediaTrialFixture {
+	var hashes []string
+	for _, image := range gallery {
+		hashes = append(hashes, fmt.Sprintf("%x", image.Hash))
+	}
+	return ShopifyMediaTrialFixture{
+		ActorID: plan.Owner.ActorID, MemberID: plan.Owner.MemberID, ProductKey: plan.SourceKey,
+		SourceVersion: plan.SourceVersion, ApprovalHash: plan.ApprovalHash, GalleryHash: collection.Digest(hashes), AppendHash: collection.Digest(plan.Images),
+		StartsAt: plan.ExpiresAt.Add(-time.Minute), ExpiresAt: plan.ExpiresAt,
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
@@ -31,6 +32,7 @@ type shopifyTrialDispatchEvidence struct {
 // this invocation, and durable operation proofs never contain the forms.
 type shopifyMediaTrialProvider struct {
 	operation submission.ShopifyMediaOperation
+	startsAt  time.Time
 	read      func(context.Context, submission.ShopifyMediaPlan, bool) (shopifyTrialDispatchEvidence, error)
 	image     func(context.Context, shopifyMediaSourceEvidence, string) ([]byte, error)
 	writer    func(context.Context) (shopifyMediaTrialWriter, error)
@@ -45,15 +47,17 @@ type shopifyMediaTrialProvider struct {
 
 func (a *Application) newShopifyMediaTrialProvider(operation submission.ShopifyMediaOperation, binding storecenter.ShopifyBinding, sourceID string) *shopifyMediaTrialProvider {
 	service := a.ShopifyMedia
+	fixture := a.ShopifyMediaConfirm.Fixture
 	subject := shopifyProductSubject(operation.Owner, storecenter.ProductPurposePublish)
 	return &shopifyMediaTrialProvider{
 		operation: operation,
+		startsAt:  fixture.StartsAt,
 		read: func(ctx context.Context, plan submission.ShopifyMediaPlan, gallery bool) (shopifyTrialDispatchEvidence, error) {
 			if service == nil || service.Store == nil || service.Inventory == nil || service.ReadImage == nil {
 				return shopifyTrialDispatchEvidence{}, preparation.ErrUnavailable
 			}
 			active, err := a.Authorization.Authorize(ctx, preparation.PermissionSubmit)
-			if err != nil || active != operation.Owner {
+			if err != nil || active != operation.Owner || !fixture.matchesPlan(plan) {
 				return shopifyTrialDispatchEvidence{}, preparation.ErrForbidden
 			}
 			source, err := a.Sources.Select(ctx, sourceID)
@@ -78,6 +82,9 @@ func (a *Application) newShopifyMediaTrialProvider(operation submission.ShopifyM
 			if err != nil {
 				return shopifyTrialDispatchEvidence{}, shopifyMediaPreviewError(err)
 			}
+			if gallery && !fixture.matchesGallery(evidence.remote.Gallery, plan.GalleryIDs) {
+				return shopifyTrialDispatchEvidence{}, preparation.ErrConflict
+			}
 			if err := a.recheckShopifyMediaSource(ctx, selected); err != nil {
 				return shopifyTrialDispatchEvidence{}, err
 			}
@@ -91,7 +98,7 @@ func (a *Application) newShopifyMediaTrialProvider(operation submission.ShopifyM
 				imageID := evidence.images[evidence.positions[i]].ID
 				index := slices.IndexFunc(evidence.inventory.Assets, func(approved asset.ApprovedAsset) bool { return approved.ID == imageID })
 				if index >= 0 {
-					return service.ReadImage(ctx, evidence.source, evidence.inventory.Assets[index], wire.MaxStagedDraftImageBytes)
+					return service.readApprovedImage(ctx, evidence.source, evidence.inventory.Assets[index])
 				}
 			}
 			return nil, submission.ErrExecutionEvidenceRequired
@@ -108,6 +115,10 @@ func (a *Application) newShopifyMediaTrialProvider(operation submission.ShopifyM
 
 func (p *shopifyMediaTrialProvider) Verify(ctx context.Context, plan submission.ShopifyMediaPlan, phase submission.ShopifyMediaPhase) error {
 	p.verified = ""
+	now := time.Now()
+	if phase != submission.ShopifyMediaOpen && (now.Before(p.startsAt) || !now.Before(plan.ExpiresAt)) {
+		return submission.ErrExecutionEvidenceRequired
+	}
 	gallery := phase == submission.ShopifyMediaPrepare || phase == submission.ShopifyMediaAppend || phase == submission.ShopifyMediaAssociate
 	before := phase == submission.ShopifyMediaPrepare || phase == submission.ShopifyMediaAppend
 	evidence, err := p.current(ctx, plan, gallery, before)
@@ -211,6 +222,11 @@ func (p *shopifyMediaTrialProvider) Send(ctx context.Context, request submission
 		return submission.ShopifyMediaResponse{}, submission.ErrExecutionEvidenceRequired
 	}
 	p.verified = ""
+	ctx, cancel := context.WithDeadline(ctx, request.Plan.ExpiresAt)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return submission.ShopifyMediaResponse{}, err
+	}
 	var writer shopifyMediaTrialWriter
 	var err error
 	if request.Phase != submission.ShopifyMediaUpload {

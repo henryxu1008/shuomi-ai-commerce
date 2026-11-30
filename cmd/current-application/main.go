@@ -7,6 +7,7 @@ import (
 	"fmt"
 	fulfillmentmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/app/httpapi/fulfillment"
 	podapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/pod"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	dataservicesruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/dataservices"
 	fulfillmentruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/fulfillment"
 	listingoperation "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/listingoperation"
@@ -70,6 +71,7 @@ func execute() error {
 	openStoreDB := platformdatabase.OpenExistingWritableContext
 	shopifyPairingTrial := cfg.ShopifyPairingTrial
 	var previewImages imageapp.GeneratedMaterialByteReader
+	var previewOwnedImages listingapp.ShopifyOwnedSourceReader
 	if shopifyPairingTrial {
 		openRuntimeDB = platformdatabase.OpenExistingReadOnlyContext
 	}
@@ -84,10 +86,17 @@ func execute() error {
 		}
 		previewImages = reader.Read
 	}
-	if cfg.ShopifyMediaTrial != nil {
+	if trial := cfg.ShopifyMediaTrial; trial != nil {
 		openRuntimeDB = platformdatabase.OpenExistingReadOnlyContext
+		if trial.OwnedSourceImages != nil {
+			storage, err := currentapplication.NewSourceMediaStorage(*trial.OwnedSourceImages, true)
+			if err != nil {
+				return fmt.Errorf("open Shopify media trial source reader: %w", err)
+			}
+			previewOwnedImages = (productsourcing.SourceMedia{Storage: storage}).ReadAuthorizedPublished
+		}
 		artifactConfig := &coreconfig.Config{}
-		artifactConfig.ImageAgent.ArtifactStore = cfg.ShopifyMediaTrial.ImageArtifacts
+		artifactConfig.ImageAgent.ArtifactStore = trial.ImageArtifacts
 		reader, err := imageworker.NewImageSetMaterialReader(artifactConfig)
 		if err != nil {
 			return fmt.Errorf("open Shopify media trial image reader: %w", err)
@@ -424,6 +433,11 @@ func execute() error {
 					Organization: t.OrganizationID, SourceID: t.SourceID, StoreID: t.StoreID,
 					Domain: t.Domain, Product: productID, ShopKey: t.ShopKey, Generation: t.Generation,
 					PairedInstallation: isolatedShopifyBinding,
+					Fixture: listingapp.ShopifyMediaTrialFixture{
+						ActorID: t.ActorID, MemberID: t.MemberID, ProductKey: t.ProductKey, SourceVersion: uint64(t.SourceVersion),
+						ApprovalHash: t.ApprovedDigest, GalleryHash: t.GalleryDigest, AppendHash: t.AppendDigest,
+						StartsAt: t.ServiceStartsAt, ExpiresAt: t.ServiceExpiresAt,
+					},
 				}
 				if features.ShopifyMediaRestartReadOnly {
 					confirmation.ReadOnly = true
@@ -437,7 +451,7 @@ func execute() error {
 					}
 					confirmation.Sync.Journal = journal
 				}
-				options = append(options, httpapi.WithShopifyMediaTrial(features.ApprovedAssetDB, previewImages, confirmation))
+				options = append(options, httpapi.WithShopifyMediaTrial(features.ApprovedAssetDB, previewImages, previewOwnedImages, confirmation))
 			} else if previewImages != nil {
 				options = append(options, httpapi.WithShopifyDraftPreview(features.ApprovedAssetDB, previewImages))
 			} else if features.ListingWorkflow != nil {

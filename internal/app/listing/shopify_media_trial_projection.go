@@ -54,7 +54,18 @@ func (a *Application) readShopifyMediaTrial(ctx context.Context, input ShopifyMe
 	if err := a.recheckShopifyMediaSource(ctx, selected); err != nil {
 		return ShopifyMediaPreview{}, submission.ShopifyMediaPlan{}, err
 	}
-	return projectShopifyMediaEvidence(input, operation, selected, original.Snapshot.Variants, original.Version, remote, adminURL, time.Now().UTC().Add(5*time.Minute))
+	trial := a.ShopifyMediaConfirm
+	now := time.Now().UTC()
+	expires := now.Add(5 * time.Minute)
+	if trial.Fixture.ExpiresAt.Before(expires) {
+		expires = trial.Fixture.ExpiresAt
+	}
+	view, plan, err := projectShopifyMediaEvidence(input, operation, selected, original.Snapshot.Variants, original.Version, remote, adminURL, expires)
+	if err == nil && (trial.ReadOnly || !trial.Fixture.active(now) || !trial.Fixture.matchesPlan(plan) ||
+		!trial.Fixture.matchesGallery(remote.Gallery, plan.GalleryIDs)) {
+		plan = submission.ShopifyMediaPlan{}
+	}
+	return view, plan, err
 }
 
 func shopifyMediaPreviewError(err error) error {
@@ -141,6 +152,16 @@ func shopifyTrialGallery(media []wire.DraftGalleryEvidence) ([]string, bool) {
 		ids = append(ids, image.ID)
 	}
 	return ids, true
+}
+
+func (f ShopifyMediaTrialFixture) matchesGallery(gallery []wire.DraftGalleryEvidence, originalIDs []string) bool {
+	hashes := make([]string, 0, len(originalIDs))
+	for _, image := range gallery {
+		if slices.Contains(originalIDs, image.ID) {
+			hashes = append(hashes, hex.EncodeToString(image.Hash[:]))
+		}
+	}
+	return len(originalIDs) != 0 && len(hashes) == len(originalIDs) && collection.Digest(hashes) == f.GalleryHash
 }
 
 func shopifyTrialCovers(views []ShopifyMediaPreviewVariant, variants []wire.DraftMediaVariant, proofs map[string]string) ([]submission.ShopifyMediaCover, bool, bool) {

@@ -2,6 +2,7 @@ package listingapp
 
 import (
 	"context"
+	"time"
 
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
@@ -29,9 +30,33 @@ type ShopifyMediaConfirmation struct {
 	Generation               int64
 	Sync                     submission.ShopifyMediaSync
 	PairedInstallation       *storecenter.ShopifyBinding
+	Fixture                  ShopifyMediaTrialFixture
 	BuildPlan                func(context.Context, submission.ShopifyMediaOperation, preparation.SourceItem) (submission.ShopifyMediaPlan, error)
 	ReadOnly                 bool
 	ReadStatus               func(context.Context, submission.ShopifyMediaOperation) (submission.ShopifyMediaPlan, submission.ShopifyMediaStatus, bool, error)
+}
+
+// ShopifyMediaTrialFixture binds the configured operator, adopted bytes and
+// the original gallery before a paired development-store write can be planned.
+type ShopifyMediaTrialFixture struct {
+	ActorID, MemberID, ProductKey         string
+	SourceVersion                         uint64
+	ApprovalHash, GalleryHash, AppendHash string
+	StartsAt, ExpiresAt                   time.Time
+}
+
+func (f ShopifyMediaTrialFixture) active(now time.Time) bool {
+	return !now.Before(f.StartsAt) && now.Before(f.ExpiresAt)
+}
+
+func (f ShopifyMediaTrialFixture) matchesOwner(owner collection.Scope, productKey string) bool {
+	return owner.ActorID == f.ActorID && owner.MemberID == f.MemberID && productKey == f.ProductKey
+}
+
+func (f ShopifyMediaTrialFixture) matchesPlan(plan submission.ShopifyMediaPlan) bool {
+	return f.matchesOwner(plan.Owner, plan.SourceKey) && plan.SourceVersion == f.SourceVersion &&
+		plan.ApprovalHash == f.ApprovalHash && collection.Digest(plan.Images) == f.AppendHash &&
+		!plan.ExpiresAt.After(f.ExpiresAt)
 }
 
 func (a *Application) ShopifyMediaConfirmationEnabled() bool {
@@ -61,7 +86,8 @@ func (trial *ShopifyMediaConfirmation) scopeMatches(input ShopifyMediaPreviewReq
 
 func (trial *ShopifyMediaConfirmation) operation(input ShopifyMediaPreviewRequest, id string, scope collection.Scope, item preparation.SourceItem) (submission.ShopifyMediaOperation, error) {
 	if !trial.scopeMatches(input) || scope.OrganizationID != trial.Organization ||
-		item.ID != trial.SourceID || item.Source.Kind != "own" {
+		item.ID != trial.SourceID || item.Source.Kind != "own" ||
+		(trial.PairedInstallation != nil && !trial.Fixture.matchesOwner(scope, item.Source.ProductKey)) {
 		return submission.ShopifyMediaOperation{}, preparation.ErrForbidden
 	}
 	operation := submission.ShopifyMediaOperation{ID: id, Owner: scope, ShopKey: trial.ShopKey,
@@ -108,7 +134,8 @@ func (a *Application) ConfirmShopifyMedia(ctx context.Context, id string, input 
 		if !found {
 			return ShopifyMediaConfirmationResult{}, preparation.ErrUnavailable
 		}
-		if plan.Operation() != operation || plan.PreviewHash() != input.ConfirmationHash {
+		if plan.Operation() != operation || plan.PreviewHash() != input.ConfirmationHash ||
+			(trial.PairedInstallation != nil && !trial.Fixture.matchesPlan(plan)) {
 			return ShopifyMediaConfirmationResult{}, preparation.ErrConflict
 		}
 		return ShopifyMediaConfirmationResult{OperationID: id, Status: status}, nil
