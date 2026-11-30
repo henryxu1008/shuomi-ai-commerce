@@ -15,6 +15,7 @@ import type {AmazonListingResult} from "@/lib/contracts/amazon-listing";
 import {TemuCreatedProduct} from "./temu-created-product";
 import {ShopifyDraftEditor,ShopifyDraftResult} from "./shopify-draft";
 import {ShopifyMediaPreviewPanel} from "./shopify-media-preview";
+import type {ShopifyMediaPreviewInput} from "@/lib/contracts/shopify-media-preview";
 
 import { useEffect,useMemo,useState,useRef } from "react";
 import Link from "next/link";
@@ -43,12 +44,28 @@ import {isResearchFixtureProduct,type CollectionSourceKind} from "@/lib/contract
 const stages=["全部","待上传","待补全","待审核","已上传"] as const;
 const itemLabels:Record<string,string>={pending:"等待处理",running:"处理中",succeeded:"已完成",missing:"待补全",review:"待审核",unknown:"结果待核实",denied:"权限不足",failed:"处理失败",cancelled:"已取消"};
 const operationLabels:Record<string,string>={adapt:"适配",upload:"上传",optimize:"智能体优化",pending:"等待执行",running:"处理中",completed:"处理完成",cancelled:"已取消"};
-export function ListingPage({initialPreparation,initialStore,initialOperation,initialPlan,initialStage,initialRecord,reportSourcesAvailable=false,completionAvailable=false,materialsAvailable=false,sourceMaterialsAvailable=false,amazonAvailable=false,shopifyImagesAvailable=false}:{initialPreparation?:string;initialStore?:string;initialOperation?:string;initialPlan?:string;initialStage?:Stage;initialRecord?:string;reportSourcesAvailable?:boolean;completionAvailable?:boolean;materialsAvailable?:boolean;sourceMaterialsAvailable?:boolean;amazonAvailable?:boolean;shopifyImagesAvailable?:boolean}){
+export function ListingPage({initialPreparation,initialStore,initialOperation,initialPlan,initialStage,initialRecord,reportSourcesAvailable=false,completionAvailable=false,materialsAvailable=false,sourceMaterialsAvailable=false,amazonAvailable=false,shopifyImagesAvailable=false,shopifyMediaTrial}:{initialPreparation?:string;initialStore?:string;initialOperation?:string;initialPlan?:string;initialStage?:Stage;initialRecord?:string;reportSourcesAvailable?:boolean;completionAvailable?:boolean;materialsAvailable?:boolean;sourceMaterialsAvailable?:boolean;amazonAvailable?:boolean;shopifyImagesAvailable?:boolean;shopifyMediaTrial?:ShopifyMediaPreviewInput}){
  const context=useWorkbenchContext();const userId=context.user?.id,organizationId=context.effectiveOrganization?.id;
  const scope=useMemo(()=>userId&&organizationId?{userId,organizationId}:null,[userId,organizationId]);
  if(context.isLoading||context.isSwitching)return <ConsoleState kind="loading" title="正在确认当前企业"/>;
  if(!scope||context.selectionRequired||context.error||context.blockingError)return <ConsoleState kind="error" title="请先确认登录身份与当前企业"/>;
  if(!context.permissions.includes("workbench.supply.read"))return <ConsoleState kind="unavailable" title="当前身份没有供应链查看权限"/>;
+ if (shopifyMediaTrial) {
+  if (!context.permissions.includes("workbench.supply.manage") || !context.permissions.includes("workbench.store.read")) {
+   return <ConsoleState kind="unavailable" title="当前身份无法核对这份 Shopify 草稿"/>;
+  }
+  const {sourceId,storeId,product} = shopifyMediaTrial;
+  const disabled = !context.supplyIntentReady || !context.collectionIntentReady ||
+   !!context.pendingSupplyIntent || !!context.pendingCollectionIntent;
+  return <ConsolePage title="核对 Shopify 草稿图片">
+   <ShopifyMediaPreviewPanel
+    key={JSON.stringify([userId,organizationId,sourceId,storeId,product])}
+    scope={scope} sourceId={sourceId} storeId={storeId} storeName="Shopify 开发店"
+    disabled={disabled} canConfirm={context.permissions.includes("workbench.listing.submit")}
+    initialProduct={product} productReadOnly
+   />
+  </ConsolePage>;
+ }
  if(initialRecord)return <SavedListingRecord key={JSON.stringify([userId,organizationId,initialRecord,context.roles,context.permissions])} scope={scope} recordId={initialRecord} reportSourcesAvailable={reportSourcesAvailable}/>;
  return <ScopedListingPage key={`${userId}:${organizationId}:${initialStage??"all"}`} scope={scope} initialPreparation={initialPreparation} initialStore={initialStore} initialOperation={initialOperation} initialPlan={initialPlan} initialStage={initialStage} completionAvailable={completionAvailable} materialsAvailable={materialsAvailable} sourceMaterialsAvailable={sourceMaterialsAvailable} amazonAvailable={amazonAvailable} shopifyImagesAvailable={shopifyImagesAvailable}/>;
 }

@@ -39,7 +39,7 @@ function readSavedOperation(storageKey:string,sourceId:string,storeId:string,pro
  return operation;
 }
 
-export function ShopifyMediaPreviewPanel({scope, sourceId, storeId, storeName, disabled, canConfirm = false, initialProduct = ""}: {
+export function ShopifyMediaPreviewPanel({scope, sourceId, storeId, storeName, disabled, canConfirm = false, initialProduct = "", productReadOnly = false}: {
  scope: SupplyScope;
  sourceId: string;
  storeId: string;
@@ -47,6 +47,7 @@ export function ShopifyMediaPreviewPanel({scope, sourceId, storeId, storeName, d
  disabled: boolean;
  canConfirm?: boolean;
  initialProduct?: string;
+ productReadOnly?: boolean;
 }) {
  const [product, setProduct] = useState(initialProduct);
  const [preview, setPreview] = useState<ShopifyMediaPreview>();
@@ -167,8 +168,8 @@ export function ShopifyMediaPreviewPanel({scope, sourceId, storeId, storeName, d
  return <div>
   <form className="my-3 flex flex-wrap items-end gap-2" onSubmit={event => {event.preventDefault(); void load();}}>
    <label className="min-w-52 flex-1 space-y-1 text-sm">
-    <span>{storeName}的商品编号或 Shopify 后台链接</span>
-    <Input value={product} maxLength={512} disabled={disabled || loading || syncing} onChange={event => {
+    <span>{productReadOnly ? storeName+"的商品编号" : storeName+"的商品编号或 Shopify 后台链接"}</span>
+    <Input value={product} maxLength={512} disabled={disabled || loading || syncing} readOnly={productReadOnly} onChange={productReadOnly ? undefined : event => {
      setProduct(event.target.value);
      setPreview(undefined);
      setHasOperation(false);

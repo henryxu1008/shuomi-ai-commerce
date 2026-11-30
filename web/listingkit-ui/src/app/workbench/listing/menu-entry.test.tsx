@@ -47,6 +47,46 @@ it.each(["ready","missing","review","uploaded"])("explains admission for recogni
 it("does not admit unknown stage names", async () => {
  await expect(Stage({params:Promise.resolve({stage:"unknown"}),searchParams:Promise.resolve({})})).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
 });
+
+const mediaTrialTarget = {
+ sourceId: "550e8400-e29b-41d4-a716-446655440000",
+ storeId: "550e8400-e29b-41d4-a716-446655440001",
+ product: "10427342880930",
+};
+const mediaTrialOrigin = "https://127.0.0.1:36528";
+function openMediaTrial(stage = "waiting", extra: Record<string, string | string[]> = {}) {
+ return Stage({
+  params: Promise.resolve({stage}),
+  searchParams: Promise.resolve({mode: "shopify-media-trial", ...extra}),
+ });
+}
+
+it("opens the fixed media target on the private waiting page with ordinary listing disabled", async () => {
+ vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", mediaTrialOrigin);
+ vi.stubEnv("LISTINGKIT_SHOPIFY_MEDIA_TRIAL_TARGET", JSON.stringify(mediaTrialTarget));
+ vi.stubEnv("LISTINGKIT_SUPPLY_CHAIN_ENABLED", "false");
+ vi.stubEnv("LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED", "false");
+ render(await openMediaTrial());
+ expect(fixture.supply.mock.lastCall?.[0]).toMatchObject({shopifyMediaTrial: mediaTrialTarget});
+ expect(fixture.preparations).not.toHaveBeenCalled();
+});
+
+it("rejects unconfigured, invalid and browser-selected trial targets", async () => {
+ vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", mediaTrialOrigin);
+ vi.stubEnv("LISTINGKIT_SHOPIFY_MEDIA_TRIAL_TARGET", undefined);
+ await expect(openMediaTrial()).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
+ for (const config of ["{", JSON.stringify({...mediaTrialTarget, product: "https://dev-shop.myshopify.com/admin/products/10427342880930"})]) {
+  vi.stubEnv("LISTINGKIT_SHOPIFY_MEDIA_TRIAL_TARGET", config);
+  await expect(openMediaTrial()).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
+ }
+ vi.stubEnv("LISTINGKIT_SHOPIFY_MEDIA_TRIAL_TARGET", JSON.stringify(mediaTrialTarget));
+ await expect(openMediaTrial("uploaded")).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
+ await expect(openMediaTrial("waiting", {product: "10419372589218"})).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
+ await expect(openMediaTrial("waiting", {mode: ["shopify-media-trial"]})).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
+ vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "https://localhost:36524");
+ await expect(openMediaTrial()).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
+ expect(fixture.supply).not.toHaveBeenCalled();
+});
 it("opens native waiting and missing entries with drafts alone, keeping platform execution closed",async()=>{
  vi.stubEnv("LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED","true");vi.stubEnv("LISTINGKIT_SUPPLY_COMPLETION_DRAFTS_ENABLED","true");vi.stubEnv("LISTINGKIT_SUPPLY_CHAIN_ENABLED","false");vi.stubEnv("LISTINGKIT_ACQUISITION_PLANS_ENABLED","false");
  const preparation="550e8400-e29b-41d4-a716-446655440000",source="550e8400-e29b-41d4-a716-446655440001";
