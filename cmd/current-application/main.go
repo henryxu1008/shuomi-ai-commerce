@@ -7,7 +7,6 @@ import (
 	"fmt"
 	fulfillmentmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/app/httpapi/fulfillment"
 	podapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/pod"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	dataservicesruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/dataservices"
 	fulfillmentruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/fulfillment"
 	listingoperation "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/listingoperation"
@@ -89,11 +88,11 @@ func execute() error {
 	if trial := cfg.ShopifyMediaTrial; trial != nil {
 		openRuntimeDB = platformdatabase.OpenExistingReadOnlyContext
 		if trial.OwnedSourceImages != nil {
-			storage, err := currentapplication.NewSourceMediaStorage(*trial.OwnedSourceImages, true)
+			reader, err := currentapplication.NewShopifyTrialOwnedSourceReader(*trial.OwnedSourceImages)
 			if err != nil {
 				return fmt.Errorf("open Shopify media trial source reader: %w", err)
 			}
-			previewOwnedImages = (productsourcing.SourceMedia{Storage: storage}).ReadAuthorizedPublished
+			previewOwnedImages = reader
 		}
 		artifactConfig := &coreconfig.Config{}
 		artifactConfig.ImageAgent.ArtifactStore = trial.ImageArtifacts
