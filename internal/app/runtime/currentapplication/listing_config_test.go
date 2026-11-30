@@ -141,6 +141,7 @@ func shopifyMediaTrialManifestFixture(t *testing.T) Config {
 		ProductServing:        DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "source_acquisition_runtime", Password: "fixture", Database: "product_shopify_media_1639", MaxConnections: 4},
 		ProductMediaServing:   DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "shopify_media_runtime", Password: "fixture", Database: "product_shopify_media_1639", MaxConnections: 4},
 		AssetDatabase:         DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "supply_asset_runtime", Password: "fixture", Database: "product_assets_shopify_media_1639", MaxConnections: 4},
+		RolePolicyDatabase:    DatabaseConfig{Host: "127.0.0.1", Port: 5432, User: "organization_membership_runtime", Password: "fixture", Database: "membership_image_trial_1630", MaxConnections: 2},
 		OwnedSourcePublicBase: "https://localhost:36520/source-media-assets/source-media-trial",
 		OrganizationID:        "org-test", ActorID: "actor-test", MemberID: "member-test", SourceID: "source-test", ProductKey: "own-test", SourceVersion: 1,
 		ApprovedDigest: strings.Repeat("a", 64), StoreID: "e3bd1986-21bf-4188-b293-43c7fa1d52df", ShopKey: "e2f2482d-4630-4da3-919a-f972be37ca7d", Generation: 1,
@@ -162,10 +163,12 @@ func TestShopifyMediaTrialManifestPinsFixtureAndRejectsUnsafeComposition(t *test
 	require.NoError(t, cfg.validateShopifyMediaTrial())
 
 	for name, mutate := range map[string]func(*Config){
-		"normal modules excluded":  func(c *Config) { c.SupplyChain = &SupplyChainConfig{} },
-		"pairing mode excluded":    func(c *Config) { c.ShopifyPairingTrial = true },
-		"media pool role is fixed": func(c *Config) { c.ShopifyMediaTrial.ProductMediaServing.User = "source_acquisition_runtime" },
-		"source copy rejected":     func(c *Config) { c.ShopifyMediaTrial.SourceID = "" },
+		"normal modules excluded":   func(c *Config) { c.SupplyChain = &SupplyChainConfig{} },
+		"pairing mode excluded":     func(c *Config) { c.ShopifyPairingTrial = true },
+		"media pool role is fixed":  func(c *Config) { c.ShopifyMediaTrial.ProductMediaServing.User = "source_acquisition_runtime" },
+		"policy authority is fixed": func(c *Config) { c.ShopifyMediaTrial.RolePolicyDatabase.Database = "membership" },
+		"policy pool role is fixed": func(c *Config) { c.ShopifyMediaTrial.RolePolicyDatabase.User = "membership_owner" },
+		"source copy rejected":      func(c *Config) { c.ShopifyMediaTrial.SourceID = "" },
 		"different development draft": func(c *Config) {
 			c.ShopifyMediaTrial.DraftProductGID = "gid://shopify/Product/10419475480738"
 		},
@@ -227,6 +230,12 @@ func TestShopifyMediaTrialManifestUsesExactPublishedSourceBase(t *testing.T) {
 	delete(trial, "ownedSourceImages")
 	trial["ownedSourcePublicBase"] = "https://localhost:36521/source-media-assets/source-media-trial"
 	require.Error(t, accept())
+}
+
+func TestShopifyMediaTrialRequiresExistingRolePolicyOwner(t *testing.T) {
+	cfg := shopifyMediaTrialManifestFixture(t)
+	cfg.ShopifyMediaTrial.RolePolicyDatabase = DatabaseConfig{}
+	require.Error(t, cfg.validateShopifyMediaTrial())
 }
 
 func TestShopifyMediaTrialPreservesConfiguredStorageCapacity(t *testing.T) {
@@ -325,11 +334,12 @@ func TestShopifyMediaTrialStorePreflightStopsBeforeProductInitializer(t *testing
 		t.Fatal("Product media write pool or initializer opened despite a Store mismatch")
 		return nil, nil
 	}
-	result := Run(context.Background(), &cfg, logrus.New(), Dependencies{
+	dependencies := Dependencies{
 		IdentityPreflight:           func(context.Context, IdentityConfig) error { return nil },
 		OpenSourceAccount:           func(context.Context, DatabaseConfig) (*gorm.DB, error) { return &gorm.DB{}, nil },
 		OpenCommercialOwner:         func(context.Context, DatabaseConfig) (*gorm.DB, error) { return emptyStorageCommercialOwner(t), nil },
 		OpenProductAcquisition:      func(context.Context, DatabaseConfig) (*gorm.DB, error) { return &gorm.DB{}, nil },
+		OpenMembership:              func(context.Context, DatabaseConfig) (*gorm.DB, error) { return &gorm.DB{}, nil },
 		OpenStoreCenter:             func(context.Context, DatabaseConfig) (*gorm.DB, error) { return store, nil },
 		OpenShopifyMediaServingRO:   func(context.Context, DatabaseConfig) (*gorm.DB, error) { return inspection, nil },
 		OpenShopifyMediaServing:     prohibited,
@@ -339,7 +349,15 @@ func TestShopifyMediaTrialStorePreflightStopsBeforeProductInitializer(t *testing
 			return nil, nil
 		},
 		CloseDatabase: func(*gorm.DB) error { return nil },
-	})
+	}
+	roleFailure := dependencies
+	roleFailure.OpenMembership = func(_ context.Context, db DatabaseConfig) (*gorm.DB, error) {
+		require.Equal(t, cfg.ShopifyMediaTrial.RolePolicyDatabase, db)
+		return nil, errors.New("existing roles unavailable")
+	}
+	roleFailure.OpenStoreCenter = prohibited
+	require.ErrorContains(t, Run(context.Background(), &cfg, logrus.New(), roleFailure), "isolated Shopify organization role policy unavailable")
+	result := Run(context.Background(), &cfg, logrus.New(), dependencies)
 	require.ErrorContains(t, result, "verify isolated Shopify Store service window before Product initialization")
 	require.NoError(t, inspectionMock.ExpectationsWereMet())
 	require.NoError(t, storeMock.ExpectationsWereMet())

@@ -34,9 +34,11 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	imageworker "github.com/henryxu1008/shuomi-ai-commerce/internal/app/worker/imageagent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
+	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
 	submission "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
@@ -71,6 +73,7 @@ func execute() error {
 	shopifyPairingTrial := cfg.ShopifyPairingTrial
 	var previewImages imageapp.GeneratedMaterialByteReader
 	var previewOwnedImages listingapp.ShopifyOwnedSourceReader
+	var mediaRolePolicies authz.RolePolicyReader
 	if shopifyPairingTrial || cfg.ShopifyMediaTrialPreparation != nil {
 		openRuntimeDB = platformdatabase.OpenExistingReadOnlyContext
 	}
@@ -224,8 +227,21 @@ func execute() error {
 		OpenReferrals: func(ctx context.Context, cfg currentapplication.DatabaseConfig) (*gorm.DB, error) {
 			return platformdatabase.OpenExistingWritableContext(ctx, databaseConfig(cfg))
 		},
-		OpenMembership: func(ctx context.Context, cfg currentapplication.DatabaseConfig) (*gorm.DB, error) {
-			return openRuntimeDB(ctx, databaseConfig(cfg))
+		OpenMembership: func(ctx context.Context, config currentapplication.DatabaseConfig) (*gorm.DB, error) {
+			db, err := openRuntimeDB(ctx, databaseConfig(config))
+			if err != nil || cfg.ShopifyMediaTrial == nil {
+				return db, err
+			}
+			if err := memberstore.VerifyRuntimePermissions(ctx, db); err != nil {
+				_ = platformdatabase.Close(db)
+				return nil, err
+			}
+			mediaRolePolicies, err = memberstore.NewRepository(ctx, db, cfg.Identity.ProjectID)
+			if err != nil {
+				_ = platformdatabase.Close(db)
+				return nil, err
+			}
+			return db, nil
 		},
 		NewApplicationWithFeatures: func(ctx context.Context, source *gorm.DB, features currentapplication.ApplicationFeatures, cfg *coreconfig.Config, logger *logrus.Logger) (*http.Server, error) {
 			if preparation := features.ShopifyMediaTrialPreparation; preparation != nil {
@@ -237,7 +253,7 @@ func execute() error {
 				applications, bindErr := storeapp.WithIsolatedShopifyTrialLifecycle(ctx, features.OfficialStoreApplications,
 					features.StoreCenterDB, features.ShopifyMediaFreezeDB, features.ShopifyMediaLiveIsolation,
 					t.OrganizationID, t.StoreID, t.ShopKey, t.ApplicationGID, t.ShopGID, t.InstallationGID, t.Domain,
-					t.Generation, features.ShopifyMediaRestartReadOnly)
+					t.Generation, features.ShopifyMediaRestartReadOnly || features.ShopifyMediaUnusedRecovery != nil)
 				if bindErr != nil {
 					return nil, fmt.Errorf("bind isolated Shopify uninstall freeze: %w", bindErr)
 				}
@@ -442,6 +458,16 @@ func execute() error {
 					confirmation.ReadStatus = func(ctx context.Context, op submission.ShopifyMediaOperation) (submission.ShopifyMediaPlan, submission.ShopifyMediaStatus, bool, error) {
 						return submissionstore.ReadOnlyShopifyMediaStatus(ctx, features.ShopifyMediaLedgerDB, op)
 					}
+				} else if features.ShopifyMediaUnusedRecovery != nil {
+					target := submission.ShopifyMediaOperation{
+						Owner:   collection.Scope{OrganizationID: t.OrganizationID, ActorID: t.ActorID, MemberID: t.MemberID},
+						ShopKey: t.ShopKey, Generation: t.Generation, ProductID: t.DraftProductGID, SourceKey: t.ProductKey,
+					}
+					journal, journalErr := submissionstore.NewRecoveredIsolatedShopifyMediaJournal(ctx, features.ShopifyMediaLedgerDB, features.ShopifyMediaUnusedRecovery, target)
+					if journalErr != nil {
+						return nil, fmt.Errorf("open recovered Shopify media journal: %w", journalErr)
+					}
+					confirmation.Sync.Journal = journal
 				} else {
 					journal, journalErr := submissionstore.NewIsolatedShopifyMediaJournal(ctx, features.ShopifyMediaLedgerDB, features.ShopifyMediaLiveIsolation)
 					if journalErr != nil {
@@ -449,7 +475,7 @@ func execute() error {
 					}
 					confirmation.Sync.Journal = journal
 				}
-				options = append(options, httpapi.WithShopifyMediaTrial(features.ApprovedAssetDB, previewOwnedImages, confirmation, t.StoreWindow()))
+				options = append(options, httpapi.WithShopifyMediaTrial(features.ApprovedAssetDB, previewOwnedImages, confirmation, t.StoreWindow(), mediaRolePolicies))
 			} else if previewImages != nil {
 				options = append(options, httpapi.WithShopifyDraftPreview(features.ApprovedAssetDB, previewImages))
 			} else if features.ListingWorkflow != nil {
@@ -475,7 +501,7 @@ func execute() error {
 			if features.ReferralDB != nil {
 				options = append(options, httpapi.WithReferrals(features.ReferralDB), httpapi.WithReferralMaturityStop(features.ReferralMaturityStop))
 			}
-			if features.MembershipDB != nil {
+			if features.MembershipDB != nil && features.ShopifyMediaTrial == nil {
 				if features.Membership == nil {
 					return nil, fmt.Errorf("membership configuration unavailable")
 				}

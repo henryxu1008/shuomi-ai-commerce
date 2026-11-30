@@ -165,6 +165,7 @@ type ApplicationFeatures struct {
 	ShopifyMediaTrial                                    *ShopifyMediaTrialConfig
 	ShopifyMediaTrialPreparation                         *ShopifyMediaTrialPreparationConfig
 	ShopifyMediaLiveIsolation                            *shopifyguard.LiveIsolation
+	ShopifyMediaUnusedRecovery                           *shopifyguard.UnusedMediaRecovery
 	ShopifyMediaRestartReadOnly                          bool
 	ProductCollections                                   bool
 	AcquisitionPlans                                     bool
@@ -452,13 +453,21 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 	var shopifyMediaDB *gorm.DB
 	var shopifyMediaFreezeDB *gorm.DB
 	var shopifyMediaLive *shopifyguard.LiveIsolation
+	var shopifyMediaRecovery *shopifyguard.UnusedMediaRecovery
 	var shopifyMediaRestartReadOnly bool
+	var membershipDB *gorm.DB
 	if trial := cfg.ShopifyMediaTrial; trial != nil {
-		if dependencies.OpenShopifyMediaServingRO == nil || dependencies.OpenShopifyMediaServing == nil || dependencies.OpenShopifyMediaInitializer == nil || productDB == nil || dependencies.NewApplicationWithFeatures == nil {
+		if dependencies.OpenShopifyMediaServingRO == nil || dependencies.OpenShopifyMediaServing == nil || dependencies.OpenShopifyMediaInitializer == nil ||
+			dependencies.OpenMembership == nil || productDB == nil || dependencies.NewApplicationWithFeatures == nil {
 			return errors.New("isolated Shopify media runtime lifecycle unavailable")
 		}
+		membershipDB, err = dependencies.OpenMembership(startupContext, trial.RolePolicyDatabase)
+		if err != nil || membershipDB == nil || membershipDB == sourceAccountDB || membershipDB == commercialOwnerDB || membershipDB == moneyOwnerDB || membershipDB == productDB {
+			return errors.New("isolated Shopify organization role policy unavailable")
+		}
+		defer func() { resultErr = errors.Join(resultErr, dependencies.CloseDatabase(membershipDB)) }()
 		storeDB, err = dependencies.OpenStoreCenter(startupContext, cfg.StoreCenter.Database)
-		if err != nil || storeDB == nil || storeDB == sourceAccountDB || storeDB == commercialOwnerDB || storeDB == moneyOwnerDB || storeDB == productDB {
+		if err != nil || storeDB == nil || storeDB == sourceAccountDB || storeDB == commercialOwnerDB || storeDB == moneyOwnerDB || storeDB == productDB || storeDB == membershipDB {
 			return errors.New("isolated Shopify Store pool unavailable")
 		}
 		defer func() { resultErr = errors.Join(resultErr, dependencies.CloseDatabase(storeDB)) }()
@@ -471,6 +480,10 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			_ = dependencies.CloseDatabase(inspectionDB)
 			return errors.New("Shopify media journal is partial or unavailable; refusing to reinstall")
 		}
+		if trial.RecoverUnused && state != shopifyguard.MediaTrialInstallExisting {
+			_ = dependencies.CloseDatabase(inspectionDB)
+			return errors.New("unused Shopify media recovery requires the existing installed journal")
+		}
 		if state == shopifyguard.MediaTrialInstallExisting {
 			shopifyMediaDB = inspectionDB
 			shopifyMediaRestartReadOnly = true
@@ -478,6 +491,25 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			if openErr != nil || shopifyMediaFreezeDB == nil || shopifyMediaFreezeDB == shopifyMediaDB {
 				_ = dependencies.CloseDatabase(shopifyMediaDB)
 				return errors.New("open Shopify uninstall freeze pool failed")
+			}
+			if trial.RecoverUnused {
+				shopifyMediaRecovery, err = shopifyguard.InspectUnusedMediaRecovery(startupContext, shopifyMediaFreezeDB, trial.ProductMediaServing.Database)
+				if err == nil && shopifyMediaRecovery != nil {
+					err = storecenter.VerifyShopifyMediaTrialStartup(startupContext, storeDB, trial.StoreWindow(), time.Now())
+				}
+				if err != nil {
+					_ = dependencies.CloseDatabase(shopifyMediaDB)
+					_ = dependencies.CloseDatabase(shopifyMediaFreezeDB)
+					return fmt.Errorf("verify unused isolated Shopify media recovery: %w", err)
+				}
+				if shopifyMediaRecovery != nil {
+					if err := dependencies.CloseDatabase(shopifyMediaDB); err != nil {
+						_ = dependencies.CloseDatabase(shopifyMediaFreezeDB)
+						return errors.New("close Shopify media inspection pool before recovery failed")
+					}
+					shopifyMediaDB = shopifyMediaFreezeDB
+					shopifyMediaRestartReadOnly = false
+				}
 			}
 		} else {
 			if err := dependencies.CloseDatabase(inspectionDB); err != nil {
@@ -669,7 +701,6 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			return fmt.Errorf("current application startup canceled: %w", err)
 		}
 	}
-	var membershipDB *gorm.DB
 	var membershipDatabase *DatabaseConfig
 	if cfg.Membership != nil {
 		membershipDatabase = &cfg.Membership.Database
@@ -1275,7 +1306,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				stopCommercialBillingRecovery()
 			}
 		}()
-		server, err = dependencies.NewApplicationWithFeatures(startupContext, sourceAccountDB, ApplicationFeatures{TitlePilot: cfg.TitlePilot, RegisterTitlePilotOperator: registerOperator, VerifyTitlePilotIsolation: verifyOperator, ChannelCredentialManagement: credentialManager, ChannelModelQuery: modelQuery, ChannelCredentials: executionChannelSecrets, SHEINUSTrial: sheinTrial, AmazonFirstPage: amazonFirstPage, SheinOfflineRecords: cfg.SheinOfflineRecords != nil, BrowserKernelDB: browserKernelDB, BrowserKernel: cfg.BrowserKernel, SharedModels: sharedManager, PlatformChannels: platformChannels, Search: webSearch, OfficialModelPrices: priceManager, AutomaticFX: fxControl, CurrentTextPolicies: textReader, CurrentImagePolicies: imageReader, DataServicesDB: dataDB, DataServices: cfg.DataServices, DataServicesProvider: dataProvider, DataServicesWorkflow: dataWorkflow, DataServicesWorker: dataWorkerSlot, ReportCenterDB: reportDB, SheinTargetReportSources: cfg.ReportCenter != nil && cfg.ReportCenter.SheinTargetSourcesEnabled, MarketStorage: marketStorage, POD: cfg.POD, PODCredentials: podCredentials, PODAssetDB: podAssetDB, PODWorkflow: podWorkflow, PODWorker: &podWorker, AgentCustomizationDB: customizationDB, ProjectCenterDB: projectDB, MarketResearchDB: researchDB, ResearchFixture: cfg.ResearchFixture, ResearchManualOriginal: cfg.ResearchManualOriginal, MarketResearchSupplierReview: cfg.MarketResearch != nil && cfg.MarketResearch.SupplierReview, OperationsCockpit: cfg.StoreCenter != nil && cfg.StoreCenter.Enabled && cfg.StoreCenter.OperationsCockpit, ToolMarketDB: toolMarketDB, ToolMarket: cfg.ToolMarket, Ecoservices: ecoservicesRuntime, NotificationCenterDB: notificationDB, Knowledge: knowledgeService, OfficialStoreApplications: officialApplications, StoreCenterDB: storeDB, LocalTrialDB: trialDB, MoneyOwnerDB: moneyOwnerDB, CommercialBillingRecoveryStop: &stopCommercialBillingRecovery, ResourceConsumerRecoveryStop: &stopResourceConsumerRecovery, ProductAgentDB: agentDB, ProductReviewDB: agentReviewDB, ProductAgentAssetDB: agentAssetDB, ProductAgent: cfg.ProductAgent, AIWorkbenchDB: workbenchDB, AIWorkbench: cfg.AIWorkbench, ChatImageStorage: chatImageStorage, AIWorkbenchScheduleClient: workbenchScheduleClient, AIWorkbenchScheduleStop: &workbenchScheduleStop, CommercialOwnerDB: commercialOwnerDB, ProductAcquisitionDB: productDB, ShopifyMediaLedgerDB: shopifyMediaDB, ShopifyMediaFreezeDB: shopifyMediaFreezeDB, ShopifyMediaTrial: cfg.ShopifyMediaTrial, ShopifyMediaTrialPreparation: cfg.ShopifyMediaTrialPreparation, ShopifyMediaLiveIsolation: shopifyMediaLive, ShopifyMediaRestartReadOnly: shopifyMediaRestartReadOnly, ProductCollections: cfg.ProductCollections, AcquisitionPlans: cfg.AcquisitionPlans, SupplyCompletionDrafts: cfg.SupplyCompletionDrafts, SourceMaterials: cfg.SourceMaterials != nil, PrivateDraftTrial: cfg.PrivateDraftTrial, ControlledLocalDraft: cfg.ControlledLocalDraft, SourceMediaStorage: sourceMediaStorage, ApprovedAssetDB: approvedAssetDB, Fulfillment: fulfillmentConfiguration, FulfillmentWorkflow: fulfillmentWorkflow, FulfillmentLifecycle: &fulfillmentLifecycle, StoreObservationsWorkflow: observationWorkflow, StoreObservationsLifecycle: &observationLifecycle, StoreObservationsPreparationOnly: cfg.StoreCenter != nil && cfg.StoreCenter.Observations != nil && cfg.StoreCenter.Observations.PreparationOnly, ListingWorkflow: listingWorkflow, ListingWorker: &listingWorker, FullImageSet: cfg.ImageAgent != nil && cfg.ImageAgent.WorkerConfigFile != "", ImageAgentDB: imageDB, ImageSetAssetDB: imageAssetDB, ImageSetWorkerDB: imageWorkerDB, ImageSetWorkerConfig: imageWorkerConfig, ImageSetTemporal: imageTemporal, ImageSetWorker: &imageWorker, AccountAuditImageDB: auditImageDB, AccountAuditProductDB: auditProductDB, ImageAgentWorkflow: imageWorkflow, ReferralDB: referralDB, ReferralMaturityStop: &stopReferralMaturity, MembershipDB: membershipDB, Membership: cfg.Membership, RuntimeContext: ctx}, core, logger)
+		server, err = dependencies.NewApplicationWithFeatures(startupContext, sourceAccountDB, ApplicationFeatures{TitlePilot: cfg.TitlePilot, RegisterTitlePilotOperator: registerOperator, VerifyTitlePilotIsolation: verifyOperator, ChannelCredentialManagement: credentialManager, ChannelModelQuery: modelQuery, ChannelCredentials: executionChannelSecrets, SHEINUSTrial: sheinTrial, AmazonFirstPage: amazonFirstPage, SheinOfflineRecords: cfg.SheinOfflineRecords != nil, BrowserKernelDB: browserKernelDB, BrowserKernel: cfg.BrowserKernel, SharedModels: sharedManager, PlatformChannels: platformChannels, Search: webSearch, OfficialModelPrices: priceManager, AutomaticFX: fxControl, CurrentTextPolicies: textReader, CurrentImagePolicies: imageReader, DataServicesDB: dataDB, DataServices: cfg.DataServices, DataServicesProvider: dataProvider, DataServicesWorkflow: dataWorkflow, DataServicesWorker: dataWorkerSlot, ReportCenterDB: reportDB, SheinTargetReportSources: cfg.ReportCenter != nil && cfg.ReportCenter.SheinTargetSourcesEnabled, MarketStorage: marketStorage, POD: cfg.POD, PODCredentials: podCredentials, PODAssetDB: podAssetDB, PODWorkflow: podWorkflow, PODWorker: &podWorker, AgentCustomizationDB: customizationDB, ProjectCenterDB: projectDB, MarketResearchDB: researchDB, ResearchFixture: cfg.ResearchFixture, ResearchManualOriginal: cfg.ResearchManualOriginal, MarketResearchSupplierReview: cfg.MarketResearch != nil && cfg.MarketResearch.SupplierReview, OperationsCockpit: cfg.StoreCenter != nil && cfg.StoreCenter.Enabled && cfg.StoreCenter.OperationsCockpit, ToolMarketDB: toolMarketDB, ToolMarket: cfg.ToolMarket, Ecoservices: ecoservicesRuntime, NotificationCenterDB: notificationDB, Knowledge: knowledgeService, OfficialStoreApplications: officialApplications, StoreCenterDB: storeDB, LocalTrialDB: trialDB, MoneyOwnerDB: moneyOwnerDB, CommercialBillingRecoveryStop: &stopCommercialBillingRecovery, ResourceConsumerRecoveryStop: &stopResourceConsumerRecovery, ProductAgentDB: agentDB, ProductReviewDB: agentReviewDB, ProductAgentAssetDB: agentAssetDB, ProductAgent: cfg.ProductAgent, AIWorkbenchDB: workbenchDB, AIWorkbench: cfg.AIWorkbench, ChatImageStorage: chatImageStorage, AIWorkbenchScheduleClient: workbenchScheduleClient, AIWorkbenchScheduleStop: &workbenchScheduleStop, CommercialOwnerDB: commercialOwnerDB, ProductAcquisitionDB: productDB, ShopifyMediaLedgerDB: shopifyMediaDB, ShopifyMediaFreezeDB: shopifyMediaFreezeDB, ShopifyMediaTrial: cfg.ShopifyMediaTrial, ShopifyMediaTrialPreparation: cfg.ShopifyMediaTrialPreparation, ShopifyMediaLiveIsolation: shopifyMediaLive, ShopifyMediaUnusedRecovery: shopifyMediaRecovery, ShopifyMediaRestartReadOnly: shopifyMediaRestartReadOnly, ProductCollections: cfg.ProductCollections, AcquisitionPlans: cfg.AcquisitionPlans, SupplyCompletionDrafts: cfg.SupplyCompletionDrafts, SourceMaterials: cfg.SourceMaterials != nil, PrivateDraftTrial: cfg.PrivateDraftTrial, ControlledLocalDraft: cfg.ControlledLocalDraft, SourceMediaStorage: sourceMediaStorage, ApprovedAssetDB: approvedAssetDB, Fulfillment: fulfillmentConfiguration, FulfillmentWorkflow: fulfillmentWorkflow, FulfillmentLifecycle: &fulfillmentLifecycle, StoreObservationsWorkflow: observationWorkflow, StoreObservationsLifecycle: &observationLifecycle, StoreObservationsPreparationOnly: cfg.StoreCenter != nil && cfg.StoreCenter.Observations != nil && cfg.StoreCenter.Observations.PreparationOnly, ListingWorkflow: listingWorkflow, ListingWorker: &listingWorker, FullImageSet: cfg.ImageAgent != nil && cfg.ImageAgent.WorkerConfigFile != "", ImageAgentDB: imageDB, ImageSetAssetDB: imageAssetDB, ImageSetWorkerDB: imageWorkerDB, ImageSetWorkerConfig: imageWorkerConfig, ImageSetTemporal: imageTemporal, ImageSetWorker: &imageWorker, AccountAuditImageDB: auditImageDB, AccountAuditProductDB: auditProductDB, ImageAgentWorkflow: imageWorkflow, ReferralDB: referralDB, ReferralMaturityStop: &stopReferralMaturity, MembershipDB: membershipDB, Membership: cfg.Membership, RuntimeContext: ctx}, core, logger)
 	} else if membershipDB != nil {
 		server, err = dependencies.NewApplicationWithMembership(startupContext, sourceAccountDB, membershipDB, core, cfg.Membership, logger)
 	} else if referralDB != nil {

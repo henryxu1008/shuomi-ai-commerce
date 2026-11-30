@@ -41,6 +41,8 @@ type ShopifyMediaTrialConfig struct {
 	ProductServing      DatabaseConfig `json:"productServing"`
 	ProductMediaServing DatabaseConfig `json:"productMediaServing"`
 	AssetDatabase       DatabaseConfig `json:"assetDatabase"`
+	RolePolicyDatabase  DatabaseConfig `json:"rolePolicyDatabase"`
+	RecoverUnused       bool           `json:"recoverUnused,omitempty"`
 
 	OrganizationID   string    `json:"organizationId"`
 	ActorID          string    `json:"actorId"`
@@ -102,12 +104,19 @@ func (cfg *Config) validateShopifyMediaTrial() error {
 	if trial.OwnedSourcePublicBase != coreconfig.ShopifyTrialSourceMediaBase {
 		return errors.New(message)
 	}
-	for _, db := range []DatabaseConfig{trial.ProductInitializer, trial.ProductServing, trial.ProductMediaServing, trial.AssetDatabase, store.Database} {
+	for _, db := range []DatabaseConfig{trial.ProductInitializer, trial.ProductServing, trial.ProductMediaServing, trial.AssetDatabase, trial.RolePolicyDatabase, store.Database} {
 		if err := db.validate("shopifyMediaTrial.database"); err != nil || !net.ParseIP(db.Host).IsLoopback() {
 			return errors.New(message)
 		}
 	}
 	if err := cfg.validateAssetOwnerIsolation(trial.AssetDatabase); err != nil {
+		return errors.New(message)
+	}
+	rolePolicy := trial.RolePolicyDatabase
+	if rolePolicy.User != "organization_membership_runtime" || rolePolicy.Database != "membership_image_trial_1630" ||
+		rolePolicy.MaxConnections > 8 || rolePolicy.Database == cfg.SourceAccountDatabase.Database ||
+		cfg.CommercialOwnerDatabase != nil && rolePolicy.Database == cfg.CommercialOwnerDatabase.Database ||
+		cfg.MoneyOwnerDatabase != nil && rolePolicy.Database == cfg.MoneyOwnerDatabase.Database {
 		return errors.New(message)
 	}
 	if !sameDatabaseTarget(trial.ProductInitializer, trial.ProductServing) || !sameDatabaseTarget(trial.ProductInitializer, trial.ProductMediaServing) ||

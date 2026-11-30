@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,7 +58,33 @@ func InstallIsolatedShopifyMediaSchema(ctx context.Context, db *gorm.DB, live *s
 	})
 }
 
-type isolatedMediaJournal struct{ repository *Repository }
+type isolatedMediaJournal struct {
+	repository *Repository
+	recovery   *recoveredMediaPlan
+}
+
+type recoveredMediaPlan struct {
+	mu              sync.Mutex
+	target          submission.ShopifyMediaOperation
+	planHash        string
+	commitUncertain bool
+}
+
+// NewRecoveredIsolatedShopifyMediaJournal has no installation rights. It can
+// admit the first plan for its fixed target only while the existing ledger is unused.
+func NewRecoveredIsolatedShopifyMediaJournal(ctx context.Context, db *gorm.DB, proof *shopifyguard.UnusedMediaRecovery, target submission.ShopifyMediaOperation) (submission.ShopifyMediaJournal, error) {
+	if ctx == nil || target.ID != "" {
+		return nil, submission.ErrExecutionUnavailable
+	}
+	if err := proof.Consume(db); err != nil {
+		return nil, err
+	}
+	repository, err := NewOfficialEffectsRepository(shopifyguard.RequireIsolated(db))
+	if err != nil {
+		return nil, err
+	}
+	return &isolatedMediaJournal{repository: repository, recovery: &recoveredMediaPlan{target: target}}, nil
+}
 
 // ReadOnlyShopifyMediaStatus performs restart recovery by reading only the
 // original durable plan and status. It never acquires a lease or dispatches.
@@ -182,6 +209,26 @@ func (j *isolatedMediaJournal) Begin(ctx context.Context, plan submission.Shopif
 	if !plan.Valid() {
 		return submission.ShopifyMediaRun{}, submission.ErrExecutionInvalid
 	}
+	var firstRecoveredHash string
+	var firstRecoveryReadyToCommit bool
+	var txOptions *sql.TxOptions
+	if recovery := j.recovery; recovery != nil {
+		recovery.mu.Lock()
+		defer recovery.mu.Unlock()
+		if recovery.commitUncertain {
+			return submission.ShopifyMediaRun{}, submission.ErrExecutionEvidenceRequired
+		}
+		target := plan.Operation()
+		target.ID = ""
+		hash := plan.Fingerprint()
+		if target != recovery.target || recovery.planHash != "" && recovery.planHash != hash {
+			return submission.ShopifyMediaRun{}, submission.ErrExecutionIntentConflict
+		}
+		if recovery.planHash == "" {
+			firstRecoveredHash = hash
+			txOptions = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+		}
+	}
 	raw, err := json.Marshal(plan)
 	if err != nil {
 		return submission.ShopifyMediaRun{}, submission.ErrExecutionInvalid
@@ -190,6 +237,11 @@ func (j *isolatedMediaJournal) Begin(ctx context.Context, plan submission.Shopif
 	err = j.repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := shopifyguard.Check(tx, plan.Owner.OrganizationID, plan.ShopKey, plan.Generation, plan.SourceKey); err != nil {
 			return err
+		}
+		if firstRecoveredHash != "" {
+			if err := shopifyguard.CheckUnusedMediaRecovery(tx); err != nil {
+				return err
+			}
 		}
 		if err := expireUnusedMediaRuns(tx, plan); err != nil {
 			return err
@@ -237,10 +289,20 @@ func (j *isolatedMediaJournal) Begin(ctx context.Context, plan submission.Shopif
 			return err
 		}
 		result.Token = token.String()
-		return mediaRunUpdate(tx, plan, "token_hash=?, lease_until=?, cycle=?", submission.ExecutionClaimTokenHash(result.Token), now.Add(mediaRunLease), result.Cycle)
-	})
+		if err := mediaRunUpdate(tx, plan, "token_hash=?, lease_until=?, cycle=?", submission.ExecutionClaimTokenHash(result.Token), now.Add(mediaRunLease), result.Cycle); err != nil {
+			return err
+		}
+		firstRecoveryReadyToCommit = firstRecoveredHash != ""
+		return nil
+	}, txOptions)
 	if err != nil {
+		if firstRecoveryReadyToCommit {
+			j.recovery.commitUncertain = true
+		}
 		return submission.ShopifyMediaRun{}, err
+	}
+	if firstRecoveredHash != "" && result.Token != "" {
+		j.recovery.planHash = firstRecoveredHash
 	}
 	return result, nil
 }

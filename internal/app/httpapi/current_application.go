@@ -194,6 +194,7 @@ type currentApplicationOptions struct {
 	storeCenterDB                *gorm.DB
 	shopifyPairingTrial          bool
 	shopifyMediaTrial            bool
+	shopifyMediaRolePolicies     authz.RolePolicyReader
 	localTrials                  int
 	localTrialDB                 *gorm.DB
 	officialStoreApplications    *storeapp.OfficialApplicationRegistry
@@ -691,6 +692,12 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		factories.buildMembership = func(startup context.Context, authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (kernelmodule.Module, error) {
 			return buildMembershipModule(startup, cfg, membershipDeps, authorizer, dependencies)
 		}
+	}
+	if supplied.shopifyMediaTrial {
+		if supplied.shopifyMediaRolePolicies == nil || supplied.membership != nil || factories.buildMembership != nil {
+			return nil, errors.New("isolated Shopify media requires the existing read-only enterprise role policy")
+		}
+		authorizer.SetRolePolicyReader(supplied.shopifyMediaRolePolicies)
 	}
 	workbench, err := factories.buildWorkbench(cfg, logger)
 	if err != nil {

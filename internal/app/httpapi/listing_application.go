@@ -59,11 +59,12 @@ func WithShopifyDraftPreview(assets *gorm.DB, images imageapp.GeneratedMaterialB
 	return WithListing(ListingDependencies{AssetDB: assets, shopifyGeneratedImages: images, shopifyPreviewOnly: true})
 }
 
-func WithShopifyMediaTrial(assets *gorm.DB, owned listingapp.ShopifyOwnedSourceReader, confirmation *listingapp.ShopifyMediaConfirmation, window storecenter.ShopifyMediaTrialWindow) CurrentApplicationOption {
+func WithShopifyMediaTrial(assets *gorm.DB, owned listingapp.ShopifyOwnedSourceReader, confirmation *listingapp.ShopifyMediaConfirmation, window storecenter.ShopifyMediaTrialWindow, policies authz.RolePolicyReader) CurrentApplicationOption {
 	return func(o *currentApplicationOptions) {
 		o.listings++
 		o.listing = &ListingDependencies{AssetDB: assets, shopifyPreviewOnly: true, shopifyMediaTrial: confirmation, shopifyOwnedImages: owned, shopifyMediaWindow: window}
 		o.shopifyMediaTrial = true
+		o.shopifyMediaRolePolicies = policies
 	}
 }
 

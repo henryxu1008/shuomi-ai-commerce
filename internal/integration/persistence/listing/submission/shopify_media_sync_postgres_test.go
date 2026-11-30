@@ -117,6 +117,101 @@ func TestIsolatedShopifyMediaServingPoolHandoff(t *testing.T) {
 	other := openDatabase(otherURL.String())
 	require.NoError(t, admin.Exec("REVOKE TEMPORARY ON DATABASE shopify_media_other FROM PUBLIC").Error)
 	require.Error(t, shopifyguard.HandoffIsolatedMediaServingPool(ctx, admin, other, isolation))
+	t.Run("recover one unused plan on the existing database", func(t *testing.T) {
+		plan := fixtureMediaPlan("unused-recovery")
+		target := plan.Operation()
+		target.ID = ""
+		wrongDatabase, err := shopifyguard.InspectUnusedMediaRecovery(ctx, other, "shopify_media")
+		require.Error(t, err)
+		require.Nil(t, wrongDatabase)
+
+		// Force PostgreSQL to reject COMMIT after Begin has acquired a token.
+		// That process must not obtain a usable recovery binding.
+		otherOwnerURL := otherURL
+		otherOwnerURL.User = url.UserPassword("fixture", "isolated-fixture")
+		otherOwner := openDatabase(otherOwnerURL.String())
+		require.NoError(t, otherOwner.Exec(`
+			CREATE FUNCTION fail_recovered_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				RAISE EXCEPTION 'synthetic deferred failure';
+			END;
+			$$;
+			CREATE CONSTRAINT TRIGGER fail_recovered_commit AFTER INSERT ON public.listing_shopify_media_sync_plans
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_recovered_commit();
+		`).Error)
+		failedProof, err := shopifyguard.InspectUnusedMediaRecovery(ctx, other, "shopify_media_other")
+		require.NoError(t, err)
+		failedJournal, err := effects.NewRecoveredIsolatedShopifyMediaJournal(ctx, other, failedProof, target)
+		require.NoError(t, err)
+		rejected, err := failedJournal.Begin(ctx, plan)
+		require.Error(t, err)
+		require.Empty(t, rejected.Token)
+		require.NoError(t, otherOwner.Exec("DROP TRIGGER fail_recovered_commit ON public.listing_shopify_media_sync_plans; DROP FUNCTION fail_recovered_commit()").Error)
+		_, err = failedJournal.Begin(ctx, plan)
+		require.ErrorIs(t, err, submission.ErrExecutionEvidenceRequired)
+
+		recovered, err := shopifyguard.InspectUnusedMediaRecovery(ctx, other, "shopify_media_other")
+		require.NoError(t, err)
+		require.NotNil(t, recovered)
+		copiedProof := *recovered
+		_, err = effects.NewRecoveredIsolatedShopifyMediaJournal(ctx, serving, recovered, target)
+		require.Error(t, err, "a proof cannot move to a different pool")
+		first, err := effects.NewRecoveredIsolatedShopifyMediaJournal(ctx, other, recovered, target)
+		require.NoError(t, err)
+		_, err = effects.NewRecoveredIsolatedShopifyMediaJournal(ctx, other, recovered, target)
+		require.Error(t, err, "the same proof cannot construct a second journal")
+		_, err = effects.NewRecoveredIsolatedShopifyMediaJournal(ctx, other, &copiedProof, target)
+		require.Error(t, err, "copying the proof also preserves its consumed state")
+
+		competingPool := openDatabase(otherURL.String())
+		competingProof, err := shopifyguard.InspectUnusedMediaRecovery(ctx, competingPool, "shopify_media_other")
+		require.NoError(t, err)
+		second, err := effects.NewRecoveredIsolatedShopifyMediaJournal(ctx, competingPool, competingProof, target)
+		require.NoError(t, err)
+		wrongSource := plan
+		wrongSource.SourceKey = "wrong-source"
+		_, err = first.Begin(ctx, wrongSource)
+		require.Error(t, err, "recovery cannot begin for a different source")
+
+		// Even if both processes attempt the same idempotency key, only the
+		// process that inserted the first plan can continue its operation.
+		journals := []submission.ShopifyMediaJournal{first, second}
+		results := make(chan int, len(journals))
+		for i, journal := range journals {
+			go func() {
+				run, err := journal.Begin(ctx, plan)
+				if err == nil && run.Token != "" {
+					results <- i
+					return
+				}
+				results <- -1
+			}()
+		}
+		result := []int{<-results, <-results}
+		require.Contains(t, result, -1)
+		winner := result[0]
+		if winner < 0 {
+			winner = result[1]
+		}
+		require.GreaterOrEqual(t, winner, 0)
+		_, err = journals[1-winner].Begin(ctx, plan)
+		require.Error(t, err, "a process without the first committed plan cannot continue it")
+		_, err = journals[winner].Begin(ctx, plan)
+		require.NoError(t, err)
+		differentPlan := plan
+		differentPlan.ID = uuid.NewString()
+		_, err = journals[winner].Begin(ctx, differentPlan)
+		require.Error(t, err, "even the winning process cannot start a different plan")
+		var count int
+		require.NoError(t, other.Raw("SELECT count(*) FROM "+shopifyguard.MediaSyncPlanTable).Row().Scan(&count))
+		require.Equal(t, 1, count)
+		after, err := shopifyguard.InspectUnusedMediaRecovery(ctx, other, "shopify_media_other")
+		require.NoError(t, err)
+		require.Nil(t, after, "a persisted plan forces read-only restart even without a dispatch")
+		_, _, found, err := effects.ReadOnlyShopifyMediaStatus(ctx, other, plan.Operation())
+		require.NoError(t, err)
+		require.True(t, found)
+	})
 	require.NoError(t, admin.Exec("GRANT DELETE ON public.listing_shopify_media_sync_plans TO shopify_media_runtime").Error)
 	require.Error(t, shopifyguard.HandoffIsolatedMediaServingPool(ctx, admin, serving, isolation))
 	require.NoError(t, admin.Exec("REVOKE DELETE ON public.listing_shopify_media_sync_plans FROM shopify_media_runtime").Error)
