@@ -1,2 +1,6 @@
 import { CockpitPage } from "@/components/workbench/cockpit/cockpit-page";
-export default function GoalsPage() {return <CockpitPage mode="goals" />;}
+import theme from "@/components/workbench/cockpit/cockpit-theme.module.css";
+
+export default function GoalsPage() {
+  return <div className={theme.palette}><CockpitPage mode="goals" /></div>;
+}

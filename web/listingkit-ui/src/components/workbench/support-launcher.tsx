@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Headset, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { readBoundedStrictJSON } from "@/lib/api/strict-json-response";
 import { isSupportSubject, type SupportCollection, type SupportConversation, type SupportHistory, type SupportMessage } from "@/lib/contracts/platform-support";
+import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 
 type Phase = "closed" | "loading" | "open" | "checking" | "failed";
 async function api<T extends { subject: string }>(path: string, signal: AbortSignal, expected?: string, body?: FormData): Promise<T> {
@@ -17,7 +18,7 @@ async function api<T extends { subject: string }>(path: string, signal: AbortSig
 }
 const mergeMessages = (older: SupportMessage[], newer: SupportMessage[]) => [...new Map([...older, ...newer].map(message => [message.id, message])).values()].sort((a, b) => a.id - b.id);
 
-export function SupportLauncher({ available }: { available: boolean }) {
+export function SupportLauncher({ available, iconOnly = false }: { available: boolean; iconOnly?: boolean }) {
   const [phase, setPhase] = useState<Phase>("closed"); const [subject, setSubject] = useState("");
   const [conversations, setConversations] = useState<SupportConversation[]>([]); const [conversationId, setConversationId] = useState<number | null>(null);
   const [messages, setMessages] = useState<SupportMessage[]>([]); const [before, setBefore] = useState<number | null>(null);
@@ -100,8 +101,21 @@ export function SupportLauncher({ available }: { available: boolean }) {
   useEffect(() => { const focus = () => { void refreshFromEffect(true); }; const timer = setInterval(() => { void refreshFromEffect(); }, 5000); window.addEventListener("focus", focus); return () => { clearInterval(timer); window.removeEventListener("focus", focus); }; }, []);
   useEffect(() => () => discard(), [discard]);
 
+  const triggerProps = {
+    ref: trigger,
+    disabled: !available,
+    "aria-expanded": phase !== "closed",
+    "aria-controls": "platform-support-panel",
+    onClick: () => phase === "closed" ? void begin() : close(),
+  };
   return <>
-    <Button ref={trigger} disabled={!available} title={available ? "使用咨询、问题反馈与人工客服" : "客服服务暂未接入"} variant="outline" aria-expanded={phase !== "closed"} aria-controls="platform-support-panel" onClick={() => phase === "closed" ? void begin() : close()}>联系客服</Button>
+    {iconOnly ? (
+      <button {...triggerProps} type="button" className={cockpitTheme.toolbarIcon} aria-label="联系客服" title={available ? "联系客服" : "客服服务暂未接入"}>
+        <Headset size={19} aria-hidden="true" />
+      </button>
+    ) : (
+      <Button {...triggerProps} title={available ? "使用咨询、问题反馈与人工客服" : "客服服务暂未接入"} variant="outline">联系客服</Button>
+    )}
     {phase !== "closed" ? <section id="platform-support-panel" role="dialog" aria-modal="false" aria-labelledby="platform-support-title" onKeyDown={event => {
       if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(); }
     }} className="fixed bottom-4 right-4 z-50 flex h-[min(640px,calc(100dvh-32px))] w-[min(400px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-xl">
