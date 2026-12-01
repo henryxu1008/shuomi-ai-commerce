@@ -38,6 +38,9 @@ func (r *gormRepository) ReserveSlotProviderV3(ctx context.Context, reservation 
 			if policyErr != nil {
 				return policyErr
 			}
+			if err := allowGormImageSetProviderClaim(ctx, tx, lockedRun, reservation.Identity, decision.Acquired); err != nil {
+				return err
+			}
 			if persistErr := persistGormProviderReservation(ctx, tx, reservation.Identity.RunScope, existing, decision); persistErr != nil {
 				return persistErr
 			}
@@ -56,6 +59,9 @@ func (r *gormRepository) ReserveSlotProviderV3(ctx context.Context, reservation 
 		}
 		decision, err := effectpolicy.ReserveProvider(nil, reservation, accounting)
 		if err != nil {
+			return err
+		}
+		if err := allowGormImageSetProviderClaim(ctx, tx, lockedRun, reservation.Identity, decision.Acquired); err != nil {
 			return err
 		}
 		now, err := databaseNow(ctx, tx)
@@ -96,6 +102,9 @@ func (r *gormRepository) ReserveSlotProviderV3(ctx context.Context, reservation 
 		if policyErr != nil {
 			return policyErr
 		}
+		if err := allowGormImageSetProviderClaim(ctx, tx, lockedRun, reservation.Identity, collisionDecision.Acquired); err != nil {
+			return err
+		}
 		if persistErr := persistGormProviderReservation(ctx, tx, reservation.Identity.RunScope, result, collisionDecision); persistErr != nil {
 			return persistErr
 		}
@@ -104,6 +113,35 @@ func (r *gormRepository) ReserveSlotProviderV3(ctx context.Context, reservation 
 		return nil
 	})
 	return result, claimed, err
+}
+
+// The caller holds the same Run lock as CommitProjection, so a new claim
+// cannot race past a committed cancellation seen by the projection activity.
+func allowGormImageSetProviderClaim(ctx context.Context, tx *gorm.DB, run runRecord, identity imageagent.SlotExternalEffectIdentity, acquired bool) error {
+	if !acquired || len(run.AdmissionJSON) == 0 {
+		return nil
+	}
+	var row projectionRecord
+	err := scopedWhere(tx.WithContext(ctx), identity.RunScope).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return imageagent.ErrProjectionSnapshotMissing
+	}
+	if err != nil {
+		return err
+	}
+	var projection imageagent.RunProjection
+	if err := decodeProjection(row.SnapshotJSON, &projection); err != nil {
+		return err
+	}
+	if projection.Run.ID != run.ID || projection.Run.TenantID != run.TenantID ||
+		projection.Run.UserID != run.UserID || projection.Run.MemberID != run.MemberID ||
+		projection.Plan.Revision != run.ActivePlanRevision {
+		return imageagent.ErrRevisionConflict
+	}
+	if projection.StopsOwnProductImageDispatch(identity.PlanRevision) {
+		return imageagent.ErrCommandBlocked
+	}
+	return nil
 }
 
 func (r *gormRepository) SettleSlotProviderV3(ctx context.Context, reservation imageagent.SlotEffectV3Reservation, receipt imageagent.SlotUsageReceipt) (imageagent.SlotEffectV3Attempt, error) {

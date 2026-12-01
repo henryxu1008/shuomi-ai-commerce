@@ -27,6 +27,9 @@ func (r *memoryRepository) ReserveSlotProviderV3(_ context.Context, reservation 
 		if err != nil {
 			return imageagent.SlotEffectV3Attempt{}, false, err
 		}
+		if decision.Acquired && r.projections[runKey].StopsOwnProductImageDispatch(reservation.Identity.PlanRevision) {
+			return imageagent.SlotEffectV3Attempt{}, false, imageagent.ErrCommandBlocked
+		}
 		if err := r.persistMemoryProviderDecision(runKey, key, decision.AccountingDecision); err != nil {
 			return imageagent.SlotEffectV3Attempt{}, false, err
 		}
@@ -47,6 +50,9 @@ func (r *memoryRepository) ReserveSlotProviderV3(_ context.Context, reservation 
 	decision, err := effectpolicy.ReserveProvider(nil, reservation, accounting)
 	if err != nil {
 		return imageagent.SlotEffectV3Attempt{}, false, err
+	}
+	if decision.Acquired && r.projections[runKey].StopsOwnProductImageDispatch(reservation.Identity.PlanRevision) {
+		return imageagent.SlotEffectV3Attempt{}, false, imageagent.ErrCommandBlocked
 	}
 	if err := r.persistMemoryProviderDecision(runKey, key, decision.AccountingDecision); err != nil {
 		return imageagent.SlotEffectV3Attempt{}, false, err

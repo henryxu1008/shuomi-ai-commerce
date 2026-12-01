@@ -29,9 +29,10 @@ type imageSetSlotProof struct {
 }
 
 type localImageSetSlotInput struct {
-	Slot                 PersistSlotResultV3ActivityInput
-	Proofs               []imageSetSlotProof
-	VerificationFinished bool
+	Slot                            PersistSlotResultV3ActivityInput
+	Proofs                          []imageSetSlotProof
+	VerificationFinished            bool
+	CloseUnclaimedAfterCancellation bool
 }
 
 type localImageSetSlotResult struct {
@@ -40,10 +41,11 @@ type localImageSetSlotResult struct {
 }
 
 type imageSetSlotVerification struct {
-	canReadOutput    bool
-	canCloseCapacity bool
-	verifyOnly       bool
-	resolve          func(context.Context, imageSetProofKind, PersistSlotResultV3ActivityInput, imageagent.SlotExecutionInput, imageagent.GenerationFact, imageagent.SlotEffectV3Attempt) (imageSetProofStatus, error)
+	canReadOutput                   bool
+	canCloseCapacity                bool
+	verifyOnly                      bool
+	closeUnclaimedAfterCancellation bool
+	resolve                         func(context.Context, imageSetProofKind, PersistSlotResultV3ActivityInput, imageagent.SlotExecutionInput, imageagent.GenerationFact, imageagent.SlotEffectV3Attempt) (imageSetProofStatus, error)
 }
 
 type localImageSetSlotProjection struct {
@@ -55,6 +57,7 @@ type localImageSetSlotProjection struct {
 func (p localImageSetSlotProjection) persist(ctx context.Context, input localImageSetSlotInput) (localImageSetSlotResult, error) {
 	verification := imageSetSlotVerification{
 		canReadOutput: p.canReadOutput, canCloseCapacity: p.canCloseCapacity,
+		closeUnclaimedAfterCancellation: input.CloseUnclaimedAfterCancellation,
 		resolve: func(_ context.Context, kind imageSetProofKind, _ PersistSlotResultV3ActivityInput, _ imageagent.SlotExecutionInput, fact imageagent.GenerationFact, effect imageagent.SlotEffectV3Attempt) (imageSetProofStatus, error) {
 			fingerprint, err := imageSetVerificationFingerprint(kind, fact, effect)
 			if err != nil {

@@ -125,6 +125,8 @@ func runImageAgentWorkflow(ctx workflow.Context, input WorkflowInput) (WorkflowR
 	effects := newWorkflowEffectOwner(ctx)
 	effects.isolatedCancellation = input.Plan.Set != nil && input.Plan.Set.Source.OwnProduct &&
 		workflow.GetVersion(ctx, imageCancellationCapacityPatch, workflow.DefaultVersion, 1) == 1
+	effects.closeUnclaimedAfterCancellation = effects.isolatedCancellation &&
+		workflow.GetVersion(ctx, queuedCancellationClosurePatch, workflow.DefaultVersion, 1) == 1
 
 	projection := WorkflowResult{Status: imageagent.RunStatusPlanning, Plan: input.Plan, Slots: slotProjections(input.Plan, nil), CommandIngress: imageagent.CommandIngress{Limit: maxActionLedgerEntries}}
 	var updates *workflowUpdateState
@@ -434,9 +436,12 @@ type workflowEffectResult struct {
 }
 
 type workflowEffectOwner struct {
-	requests             workflow.Channel
-	isolatedCancellation bool
+	requests                        workflow.Channel
+	isolatedCancellation            bool
+	closeUnclaimedAfterCancellation bool
 }
+
+const queuedCancellationClosurePatch = "image-queued-cancellation-closure-v1"
 
 var errWorkflowEffectFenced = errors.New("workflow terminal effect fence rejected request")
 
@@ -544,7 +549,7 @@ func (o *workflowEffectOwner) persistImageSetCompletion(ctx workflow.Context, in
 }
 
 func (o *workflowEffectOwner) persistLocalImageSetSlot(ctx workflow.Context, slot PersistSlotResultV3ActivityInput) (imageagent.SlotProjection, error) {
-	input := localImageSetSlotInput{Slot: slot}
+	input := localImageSetSlotInput{Slot: slot, CloseUnclaimedAfterCancellation: o.closeUnclaimedAfterCancellation}
 	persist := func() (localImageSetSlotResult, error) {
 		var result localImageSetSlotResult
 		err := o.execute(ctx, "", func(ownerCtx workflow.Context) error {
@@ -1640,6 +1645,8 @@ func (s *workflowUpdateState) commandIngress() imageagent.CommandIngress {
 	}()}
 }
 
+const commandIngressExhaustedCommit = "command-ingress:exhausted"
+
 func (s *workflowUpdateState) persistIngressExhaustion(ctx workflow.Context) error {
 	if s.ingressExhausted {
 		return nil
@@ -1653,7 +1660,7 @@ func (s *workflowUpdateState) persistIngressExhaustion(ctx workflow.Context) err
 			receipt = s.pendingReceipt(s.pendingActionID, record)
 		}
 	}
-	if err := s.effects.persistPendingCommand(ctx, *s.input, receipt, ingress, "command-ingress:exhausted"); err != nil {
+	if err := s.effects.persistPendingCommand(ctx, *s.input, receipt, ingress, commandIngressExhaustedCommit); err != nil {
 		return err
 	}
 	s.ingressExhausted = true

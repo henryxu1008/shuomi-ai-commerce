@@ -173,6 +173,9 @@ func (a *Activities) ExecuteSlotV3(ctx context.Context, input ExecuteSlotV3Activ
 	}
 	effect, claimed, err := a.slotEffectsV3.ReserveSlotProviderV3(ctx, reservation)
 	if err != nil {
+		if errors.Is(err, imageagent.ErrCommandBlocked) {
+			return v3Result, sdktemporal.NewNonRetryableApplicationError("image set cancellation prevented provider dispatch", imageagent.SlotProviderNotDispatchedCode, err)
+		}
 		if errors.Is(err, imageagent.ErrBudgetExceeded) || errors.Is(err, imageagent.ErrBudgetOverflow) {
 			return v3Result, sdktemporal.NewNonRetryableApplicationError("image agent budget is exhausted", imageagent.BudgetExhaustedCode, err)
 		}
