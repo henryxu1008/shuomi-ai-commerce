@@ -1,0 +1,50 @@
+.palette {
+  --background: #25293c;
+  --foreground: #e2e2f0;
+  --card: #2f3349;
+  --card-foreground: var(--foreground);
+  --secondary: #393d55;
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: #bcbad2;
+  --primary: #685bd8;
+  --primary-foreground: #fff;
+  --accent: #45406f;
+  --accent-foreground: #e3deff;
+  --border: #484f68;
+  --input: #797e99;
+  --ring: #b4abff;
+  --console-purple: #c6beff;
+  --console-border: var(--border);
+  --control-background: var(--card);
+
+  display: flow-root;
+  min-inline-size: 0;
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+:global(.light) .palette {
+  --background: #f8f7fa;
+  --foreground: #444050;
+  --card: #fff;
+  --secondary: #f1eff7;
+  --muted-foreground: #6f6b7d;
+  --accent: #eeebff;
+  --accent-foreground: #5243b7;
+  --border: #e6e6f1;
+  --input: #817b94;
+  --ring: #685bd8;
+  --console-purple: #5748bc;
+}
+
+.heading,
+.palette :global(.console-page-header) h1 {
+  border-inline-start: 3px solid #7367f0;
+  padding-inline-start: 12px;
+}
+
+.palette :global(.console-page-header) {
+  flex-wrap: wrap;
+  row-gap: 12px;
+}

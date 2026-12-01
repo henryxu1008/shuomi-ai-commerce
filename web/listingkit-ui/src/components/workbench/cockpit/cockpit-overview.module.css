@@ -45,10 +45,14 @@
   gap: 8px;
   min-inline-size: 0;
   max-inline-size: 100%;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
 }
 
 .filters select { width: 120px; height: 36px; min-width: 0; }
-.periods { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--control-radius); background: var(--secondary); }
+.periods { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--control-radius); background: var(--secondary); }
 .periods button { min-width: 58px; }
 
 .metrics,
@@ -87,7 +91,7 @@
 .panelHeader { align-items: baseline; flex-wrap: wrap; }
 .panelHeader h2 { font-size: var(--card-title-size); font-weight: 700; }
 .panelNote { margin-block-start: 3px; }
-.textLink { color: color-mix(in srgb, var(--primary) 72%, var(--foreground)); font-size: var(--caption-text-size); text-decoration: underline; text-underline-offset: 3px; }
+.textLink { color: var(--console-purple); font-size: var(--caption-text-size); text-decoration: underline; text-underline-offset: 3px; }
 .textLink:hover { color: var(--foreground); }
 .empty { padding-block: 14px 4px; color: var(--muted-foreground); font-size: var(--body-text-size); }
 
@@ -201,7 +205,7 @@
   .filters select { width: 100%; }
   .periods { grid-column: 1 / -1; }
   .periods button { flex: 1; }
-  .filters > button { grid-column: 3; }
+  .filters > button { grid-column: 1 / -1; justify-self: end; }
   .metric { min-height: 96px; }
   .metric strong, .profit strong { font-size: var(--dialog-title-size); }
   .item { flex-wrap: wrap; }

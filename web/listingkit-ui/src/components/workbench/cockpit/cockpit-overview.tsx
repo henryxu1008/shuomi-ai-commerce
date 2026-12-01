@@ -20,6 +20,7 @@ import { CockpitTaskDistribution } from "./cockpit-task-distribution";
 import { SheinSupplyOrders } from "./shein-supply-orders";
 import { StoreOrderSync } from "./store-order-sync";
 import styles from "./cockpit-overview.module.css";
+import theme from "./cockpit-theme.module.css";
 
 type Matrix = z.infer<typeof cockpitMatrix>;
 type Rules = z.infer<typeof cockpitRules>;
@@ -394,13 +395,13 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
     ["店铺中心", "店铺与商品", "/workbench/store-center", "info"],
     ["套餐与权益", "资源使用", "/workbench/plans", "accent"],
   ] as const;
-  return <section className={styles.page} aria-labelledby="cockpit-home">
+  return <section className={`${styles.page} ${theme.palette}`} aria-labelledby="cockpit-home">
     <div className={styles.content}>
       <header className={styles.header}>
         <div>
           <p className={styles.eyebrow}>运营驾驶舱 / 经营总览</p>
-          <h1 id="cockpit-home">运营驾驶舱</h1>
-          <p className={styles.panelNote}>采集、AI 处理、上架与店铺经营一屏掌握</p>
+          <h1 id="cockpit-home" className={theme.heading}>运营驾驶舱</h1>
+          <p className={styles.panelNote}>按日期和店铺查看经营数据、任务进度与待办。</p>
         </div>
         {filters}
       </header>
@@ -412,6 +413,28 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
           <strong>{values[i] ?? "—"}</strong>
           <small>{notes[i] ?? note}</small>
         </Card>)}
+      </div>
+
+      <div className={styles.actions}>
+        <Panel title="经营风险与提醒" detail="基于已保存的人工经营事实" link={alertLink}>
+          {alerts ?? <p className={styles.empty}>{message}</p>}
+        </Panel>
+        <Panel title="待办与经营建议" detail="根据所选日期和店铺查看当前建议" link={adviceLink}>
+          {advice ?? <p className={styles.empty}>{message}</p>}
+        </Panel>
+        <div className={styles.quickPanel}>
+          <Panel title="快捷开始" detail="常用工作入口">
+            <ul className={styles.shortcuts}>{shortcuts.map(([title, note, href, tone]) => {
+              if (!href) return null;
+              return <li key={title}>
+                <Link href={href} className={styles.shortcut} prefetch={false}>
+                  <span className={styles.mark} data-tone={tone} aria-hidden="true">↗</span>
+                  <span><strong>{title}</strong><small>{note}</small></span>
+                </Link>
+              </li>;
+            })}</ul>
+          </Panel>
+        </div>
       </div>
 
       <SubmissionOverviewPanel data={submissionOverview} message={submissionOverviewMessage ?? message} />
@@ -428,35 +451,6 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
         <Panel title="执行状态分布" detail="期间创建的本人店铺任务 · 当前状态">
           <CockpitTaskDistribution counts={taskCounts} message={taskMessage ?? message} />
         </Panel>
-      </div>
-
-      <Panel title="跨境电商业务链路" detail="从采集到经营反馈">
-        <ol className={styles.stages}>{stages.map(([label, note, tone], i) => <li className={styles.item} key={label}>
-          <span className={styles.mark} data-tone={tone} aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
-          <div><strong>{label}</strong><p>{note}</p></div>
-        </li>)}</ol>
-      </Panel>
-
-      <div className={styles.actions}>
-        <Panel title="经营风险与提醒" detail="基于已保存的人工经营事实" link={alertLink}>
-          {alerts ?? <p className={styles.empty}>{message}</p>}
-        </Panel>
-        <Panel title="今日待办" detail="当前经营建议 · 由人工核查" link={adviceLink}>
-          {advice ?? <p className={styles.empty}>{message}</p>}
-        </Panel>
-        <div className={styles.quickPanel}>
-          <Panel title="快捷开始" detail="常用工作入口">
-            <ul className={styles.shortcuts}>{shortcuts.map(([title, note, href, tone]) => {
-              if (!href) return null;
-              return <li key={title}>
-                <Link href={href} className={styles.shortcut} prefetch={false}>
-                  <span className={styles.mark} data-tone={tone} aria-hidden="true">↗</span>
-                  <span><strong>{title}</strong><small>{note}</small></span>
-                </Link>
-              </li>;
-            })}</ul>
-          </Panel>
-        </div>
       </div>
 
       <div className={styles.split}>
@@ -482,6 +476,13 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
             </li>)}</ul> : <p className={styles.empty}>{message ?? "当前范围暂无平台来源"}</p>}
         </Panel>
       </div>
+
+      <Panel title="跨境电商业务链路" detail="从采集到经营反馈">
+        <ol className={styles.stages}>{stages.map(([label, note, tone], i) => <li className={styles.item} key={label}>
+          <span className={styles.mark} data-tone={tone} aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
+          <div><strong>{label}</strong><p>{note}</p></div>
+        </li>)}</ol>
+      </Panel>
       <p className={styles.footer}>经营事实以已保存的人工录入为准，店铺范围以当前授权为准。</p>
     </div>
   </section>;
