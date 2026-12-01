@@ -287,6 +287,56 @@ func TestNewImageSetPromptContainsVisualFactsWithoutInternalIdentityFields(t *te
 	require.Equal(t, prepared.Projection.Plan, replay.Projection.Plan, "a replay must preserve the original frozen prompt")
 }
 
+func TestNewGenericImageSetFreezesCompositionByTask(t *testing.T) {
+	s, _, _, config, _, _, ctx, input := imageSetServiceFixture(t)
+	config.template.Background = "White studio"
+	config.template.Carousel = []agentconfig.ContentTask{
+		{ID: "identity", Purpose: "product_identity"},
+		{ID: "scene", Purpose: "usage_scene", Brief: "Use a workshop bench as the background."},
+	}
+	config.template.Detail = []agentconfig.ContentTask{{ID: "closeup", Purpose: "detail_closeup"}}
+	prepared, err := s.PrepareImageSet(ctx, input)
+	require.NoError(t, err)
+	plan := prepared.Projection.Plan
+	require.Len(t, plan.Slots, 3)
+	require.Contains(t, plan.Slots[0].Recipe.Prompt, "Show the complete product")
+	require.Contains(t, plan.Slots[1].Recipe.Prompt, "Use a workshop bench as the background.")
+	require.Contains(t, plan.Slots[1].Recipe.Prompt, "a credible setting for the product's known use")
+	require.Contains(t, plan.Slots[2].Recipe.Prompt, "Let the rest of the product fall outside the frame")
+	for _, slot := range plan.Slots {
+		require.Contains(t, slot.Recipe.Prompt, "Template background default")
+		require.Contains(t, slot.Recipe.Prompt, "Preserve the actual product, shape, color, material and proportions.")
+		require.NotContains(t, slot.Recipe.Prompt, "One large product, generous whitespace.")
+	}
+
+	tampered := plan
+	tampered.Slots = append([]imageagent.Slot(nil), plan.Slots...)
+	tampered.Slots[2].Recipe = imageagent.CloneImageSlotRecipe(plan.Slots[2].Recipe)
+	tampered.Slots[2].Recipe.Prompt += " Show the whole product."
+	require.ErrorIs(t, imageagent.ValidatePlanAgainstCatalog(tampered, prepared.Projection.AssetCatalog), imageagent.ErrRevisionConflict)
+	tampered.Slots[2].Recipe.Prompt = plan.Slots[2].Recipe.Prompt
+	tampered.Slots[2].Recipe.PromptVersion = "unknown-prompt-version"
+	require.ErrorIs(t, imageagent.ValidatePlanAgainstCatalog(tampered, prepared.Projection.AssetCatalog), imageagent.ErrValidation)
+}
+
+func TestNewCustomImageSetUsesTheDeclaredBriefAcrossProductTypes(t *testing.T) {
+	s, _, _, config, _, _, ctx, input := imageSetServiceFixture(t)
+	config.template.Mode = "custom"
+	config.template.Carousel = []agentconfig.ContentTask{
+		{ID: "wide", Purpose: "custom", Brief: "Show the full product from above against a neutral background."},
+		{ID: "tight", Purpose: "custom", Brief: "Frame only a join visible in the reference."},
+	}
+	config.template.Detail = nil
+	prepared, err := s.PrepareImageSet(ctx, input)
+	require.NoError(t, err)
+	require.Len(t, prepared.Projection.Plan.Slots, 2)
+	for i, slot := range prepared.Projection.Plan.Slots {
+		require.Contains(t, slot.Recipe.Prompt, config.template.Carousel[i].Brief)
+		require.NotContains(t, slot.Recipe.Prompt, config.template.Carousel[1-i].Brief)
+		require.NotContains(t, slot.Recipe.Prompt, "Task-specific framing")
+	}
+}
+
 func TestRegenerationRequiresTheOriginalRunToHaveKnownClosedEffects(t *testing.T) {
 	s, _, _, _, _, _, ctx, input := imageSetServiceFixture(t)
 	first, err := s.PrepareImageSet(ctx, input)
@@ -652,6 +702,7 @@ func TestPrepareImageSetBindsExplicitOfficialPositionsToEachConfiguredTask(t *te
 			if mode == "exact" {
 				require.NoError(t, err)
 				require.Equal(t, &position, prepared.Projection.Plan.Slots[0].Recipe.OfficialPlacement)
+				require.Equal(t, imageagent.ImageSetSchema, prepared.Projection.Plan.Slots[0].Recipe.PromptVersion)
 			} else {
 				require.Error(t, err)
 			}
