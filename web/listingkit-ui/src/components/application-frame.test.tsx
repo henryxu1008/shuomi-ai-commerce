@@ -96,6 +96,24 @@ function atPath(path:string, children:ReactNode) {
 }
 
 describe("ApplicationFrame", () => {
+  it.each([
+    "/workbench",
+    "/workbench/account",
+    "/workbench/plans/usage",
+    "/workbench/stores/shein/callback",
+  ])("applies the shared Workbench palette to %s", (pathname) => {
+    render(atPath(pathname, <p>themed page</p>));
+    expect(screen.getByText("themed page").closest(".console-theme")).toHaveClass("workbench-theme");
+  });
+
+  it.each(["/capture/1688", "/capture/amazon", "/invitations/sample", "/login"])(
+    "keeps the Workbench palette out of %s",
+    (pathname) => {
+      render(atPath(pathname, <p>outside page</p>));
+      expect(screen.getByText("outside page").closest(".workbench-theme")).toBeNull();
+    },
+  );
+
   it("keeps the same-tab handoff across a keyed shell remount and clears it on member change", () => {
     const tree=(path:string)=>atPath(path,<WorkbenchLayout><HandoffProbe/></WorkbenchLayout>);
     const selection="/workbench/supply/selection/fixture-project";

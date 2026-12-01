@@ -9,6 +9,7 @@ const issuer = "https://account-popover-ui.invalid";
 const client = "account-popover-fixture";
 const userId = "123456789";
 const displayName = "陈小明";
+const workbenchDarkSurface = "rgb(47, 51, 73)";
 test.skip(process.env.AUTH_SECRET !== secret, "Requires the explicit synthetic account popover environment.");
 
 for (const width of [1440, 390]) {
@@ -66,7 +67,7 @@ for (const width of [1440, 390]) {
       await trigger.press("Enter");
       await expect(dialog).toBeVisible();
       await expect(keep).toBeFocused();
-      await expect(dialog).toHaveCSS("background-color", theme === "dark" ? "rgb(20, 34, 55)" : "rgb(255, 255, 255)");
+      await expect(dialog).toHaveCSS("background-color", theme === "dark" ? workbenchDarkSurface : "rgb(255, 255, 255)");
       expect(await dialog.evaluate(node => { const rect = node.getBoundingClientRect(); return rect.left >= 0 && rect.right <= document.documentElement.clientWidth && rect.top >= 0 && rect.bottom <= innerHeight; })).toBe(true);
       await page.screenshot({ path: info.outputPath(`unsaved-dialog-${width}-${theme}.png`) });
       await keep.press("Enter");
@@ -276,6 +277,40 @@ test("direct store and report URLs do not expose data to a restricted account", 
   await expect(page.getByRole("textbox", { name: "报告标题或商品关键词" })).toHaveCount(0);
 });
 
+test("shares the Workbench colors across modules and follows the system preference", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+  const readColors = () => page.locator(".console-frame").evaluate(frame => {
+    const root = getComputedStyle(document.documentElement);
+    const surface = getComputedStyle(frame);
+    return {
+      background: surface.getPropertyValue("--background").trim(),
+      card: surface.getPropertyValue("--card").trim(),
+      primary: surface.getPropertyValue("--primary").trim(),
+      portalCard: root.getPropertyValue("--card").trim(),
+    };
+  });
+
+  for (const route of ["/workbench", "/workbench/account", "/workbench/plans/usage", "/workbench/stores"]) {
+    await page.goto(route);
+    await expect.poll(readColors).toEqual({
+      background: "#25293c", card: "#2f3349", primary: "#685bd8", portalCard: "#2f3349",
+    });
+    await expect(page.locator(".console-sidebar")).toHaveCSS("background-color", workbenchDarkSurface);
+  }
+
+  await page.getByRole("combobox", { name: "显示主题" }).selectOption("system");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(readColors).toEqual({
+    background: "#f8f7fa", card: "#fff", primary: "#685bd8", portalCard: "#fff",
+  });
+  await page.goto("/workbench/plans/usage");
+  await expect.poll(readColors).toEqual({
+    background: "#f8f7fa", card: "#fff", primary: "#685bd8", portalCard: "#fff",
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
 test("applies a saved system theme before hydration", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.addInitScript(() => {
@@ -327,7 +362,7 @@ test.describe("workbench notification and store overlays", () => {
       await notice.press("Enter");
       await expect(panel).toHaveCSS("background-color", "rgb(255, 255, 255)");
       await page.emulateMedia({ colorScheme: "dark" });
-      await expect(panel).toHaveCSS("background-color", "rgb(20, 34, 55)");
+      await expect(panel).toHaveCSS("background-color", workbenchDarkSurface);
       await expect(noticeClose).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(notice).toBeFocused();
@@ -336,7 +371,7 @@ test.describe("workbench notification and store overlays", () => {
       const dialog = page.getByRole("dialog", { name: "分组管理", exact: true });
       await expect(groups).toBeEnabled();
       await groups.press("Enter");
-      await expect(dialog).toHaveCSS("background-color", "rgb(20, 34, 55)");
+      await expect(dialog).toHaveCSS("background-color", workbenchDarkSurface);
       await page.emulateMedia({ colorScheme: "light" });
       await expect(dialog).toHaveCSS("background-color", "rgb(255, 255, 255)");
       await expect(dialog.getByRole("button", { name: "关闭" })).toBeFocused();
@@ -371,7 +406,7 @@ test.describe("workbench notification and store overlays", () => {
         await notice.press("Enter");
         await expect(official).toBeVisible();
         await expect(close).toBeFocused();
-        const surface = theme === "dark" ? "rgb(20, 34, 55)" : "rgb(255, 255, 255)";
+        const surface = theme === "dark" ? workbenchDarkSurface : "rgb(255, 255, 255)";
         await expect(panel).toHaveCSS("background-color", surface);
         await page.keyboard.press("Tab");
         await expect(official).toBeFocused();

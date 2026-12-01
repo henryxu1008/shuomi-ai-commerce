@@ -87,7 +87,7 @@ describe("WorkspaceAppShell", () => {
   it.each([
     ["/workbench/plans", true],
     ["/workbench/plans/usage", false],
-  ])("selects the shared palette only for the plans overview (%s)", async (pathname, themed) => {
+  ])("preserves the plans overview shell layout and theme preferences (%s)", async (pathname, usesOverviewLayout) => {
     navigation.pathname = pathname;
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(ACTIVE_CONTEXT)));
     renderShell();
@@ -95,7 +95,7 @@ describe("WorkspaceAppShell", () => {
     const content = await screen.findByText("organization child");
     const frame = content.closest(".console-frame");
     expect(frame).not.toBeNull();
-    expect(frame?.classList.contains(cockpitTheme.chrome)).toBe(themed);
+    expect(frame?.classList.contains(cockpitTheme.chrome)).toBe(usesOverviewLayout);
     const themeSelect = within(screen.getByRole("banner")).getByRole("combobox", { name: "显示主题" });
     expect(within(themeSelect).getByRole("option", { name: "跟随系统" })).toBeInTheDocument();
   });

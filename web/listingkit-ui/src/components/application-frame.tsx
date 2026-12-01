@@ -25,11 +25,12 @@ export function isPublicRoute(pathname: string | null): boolean {
   return pathname !== null && publicRoutes.has(pathname);
 }
 
+function isWorkbenchPath(pathname: string | null): boolean {
+  return pathname === "/workbench" || pathname?.startsWith("/workbench/") === true;
+}
+
 export function isWorkbenchRoute(pathname: string | null): boolean {
-  return (
-    pathname !== null &&
-    (pathname === "/capture/1688" || pathname === "/capture/amazon" || pathname === "/workbench" || pathname.startsWith("/workbench/"))
-  );
+  return isWorkbenchPath(pathname) || pathname === "/capture/1688" || pathname === "/capture/amazon";
 }
 
 export function ApplicationFrame({ children, dataServicesAvailable = false, reportCenterAvailable = false, toolMarketAvailable = false, supplyMarketAvailable = false, productAcquisitionAvailable = false, productCollectionsAvailable = false, supplyChainAvailable = false, supplyPreparationAvailable = false, supplyCompletionDraftsAvailable = false, nativeRunsAvailable = false, productReviewAvailable = false, ecoservicesAvailable = false, sheinRecordsAvailable = false, notificationCenterAvailable = false, supportAvailable = false }: Readonly<{ children: React.ReactNode; dataServicesAvailable?: boolean; reportCenterAvailable?: boolean; toolMarketAvailable?: boolean; supplyMarketAvailable?: boolean; productAcquisitionAvailable?: boolean; productCollectionsAvailable?: boolean; supplyChainAvailable?: boolean; supplyPreparationAvailable?: boolean; supplyCompletionDraftsAvailable?: boolean; nativeRunsAvailable?: boolean; productReviewAvailable?: boolean; ecoservicesAvailable?: boolean; sheinRecordsAvailable?: boolean; notificationCenterAvailable?: boolean; supportAvailable?: boolean }>) {
@@ -43,14 +44,15 @@ export function ApplicationFrame({ children, dataServicesAvailable = false, repo
   if (pathname?.startsWith("/invitations/")) {
     return <ThemeProvider defaultTheme="dark"><div className="console-theme"><QueryProvider>{children}</QueryProvider></div></ThemeProvider>;
   }
+  const consoleTheme = isWorkbenchPath(pathname) ? "console-theme workbench-theme" : "console-theme";
   if(pathname === "/workbench/stores/shein/callback") {
-    return <ThemeProvider defaultTheme="dark"><div className="console-theme"><QueryProvider><WorkbenchContextProvider>{children}</WorkbenchContextProvider></QueryProvider></div></ThemeProvider>;
+    return <ThemeProvider defaultTheme="dark"><div className={consoleTheme}><QueryProvider><WorkbenchContextProvider>{children}</WorkbenchContextProvider></QueryProvider></div></ThemeProvider>;
   }
 
   if (isWorkbenchRoute(pathname)) {
     return (
       <ThemeProvider defaultTheme="dark">
-        <div className="console-theme">
+        <div className={consoleTheme}>
           <QueryProvider>
             <ToastProvider>
               <WorkbenchContextProvider>
