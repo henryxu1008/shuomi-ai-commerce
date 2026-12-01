@@ -50,6 +50,33 @@ func TestUsageOnlyImageFactUsesSupplierProofWithoutPointReceipts(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestUsageOnlyImageFactAcceptsTheNewCompositionPrompt(t *testing.T) {
+	intent := usageOnlyImageIntent()
+	original, err := NewGenerationFact(intent)
+	require.NoError(t, err)
+	intent.PromptVersion = "product-image-set-prompt-v2"
+	intent.InputDigest = strings.Repeat("b", 64)
+	fact, err := NewGenerationFact(intent)
+	require.NoError(t, err)
+	require.NotEqual(t, original.Fingerprint, fact.Fingerprint)
+
+	fact, won, err := fact.BeginDispatch()
+	require.NoError(t, err)
+	require.True(t, won)
+	fact, err = fact.RecordProviderTask("14-task-1", time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	fact, err = fact.MarkUnknown()
+	require.NoError(t, err)
+	require.Equal(t, "14-task-1", fact.ProviderTask.ID)
+	_, won, err = fact.BeginDispatch()
+	require.NoError(t, err)
+	require.False(t, won, "the new prompt revision must retain the original dispatch fence")
+
+	intent.PromptVersion = "unknown-prompt-version"
+	_, err = NewGenerationFact(intent)
+	require.ErrorIs(t, err, ErrValidation)
+}
+
 func TestToAPIsUsageOnlyFactBindsHighQualityAndKeepsUnknownDispatch(t *testing.T) {
 	intent := usageOnlyImageIntent()
 	intent.Provider = aicapability.ToAPIsProductImageProvider
