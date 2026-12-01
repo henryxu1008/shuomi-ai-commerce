@@ -1,4 +1,5 @@
 "use client";
+import { findConsoleRoute, purchaseManagementHref } from "@/lib/workbench/console-navigation";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -430,10 +431,7 @@ function ScopedPage({
     <ConsolePage
       title="订单履约"
       description="SHEIN 原单、原生 ERPNext 采购和库存、平台回执在同一流程中核对。真实平台联调待完成。"
-      breadcrumbs={[
-        { label: "订单管理", href: "/workbench/store-orders" },
-        { label: "原单履约" },
-      ]}
+      breadcrumbs={findConsoleRoute(step === "purchase" ? purchaseManagementHref : "/workbench/store-orders/fulfill")?.trail}
       actions={
         <Button
           variant="outline"

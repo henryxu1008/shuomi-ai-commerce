@@ -3,7 +3,7 @@ import {fulfillmentID} from "@/lib/api/fulfillment";
 import {canDiscoverNativeRuns} from "../ai-workbench/native-run-records";
 
 import Link from "next/link";
-import { Gauge, PanelsTopLeft, Package, Bot, Wrench, Network, Database, Store, Ticket, UserRound, Circle, ChevronDown, Target, LayoutGrid, BellRing, Lightbulb, MessageSquare, ListChecks, FolderKanban, BookOpen, Sparkles, FileChartColumn, ScanLine, Building2, Star, Boxes, GitBranch, ClipboardList, ClipboardCheck, BotMessageSquare, Settings2, BriefcaseBusiness, Handshake, UserPlus, Braces, FolderArchive, Truck, Layers, BadgeCheck, ChartNoAxesCombined, Wallet, ReceiptText, IdCard, Megaphone, type LucideIcon } from "lucide-react";
+import { Gauge, PanelsTopLeft, Package, Bot, Wrench, Network, Database, Store, Ticket, UserRound, Circle, ChevronDown, Target, LayoutGrid, BellRing, Lightbulb, MessageSquare, ListChecks, FolderKanban, BookOpen, Sparkles, FileChartColumn, ScanLine, Building2, Star, Boxes, GitBranch, ClipboardList, ClipboardCheck, BotMessageSquare, Settings2, BriefcaseBusiness, Handshake, UserPlus, Braces, FolderArchive, Truck, ShoppingCart, Layers, BadgeCheck, ChartNoAxesCombined, Wallet, ReceiptText, IdCard, Megaphone, type LucideIcon } from "lucide-react";
 
 const navigationIcons: Record<string, LucideIcon> = {
   "/workbench": Gauge, "/workbench/ai": PanelsTopLeft, "/workbench/supply": Package,
@@ -25,7 +25,7 @@ const navigationIcons: Record<string, LucideIcon> = {
   "/workbench/services/market": Handshake, "/workbench/services/mine": BriefcaseBusiness,
   "/workbench/services/join": UserPlus, "/workbench/services/review": ClipboardCheck,
   "/workbench/data/research": ChartNoAxesCombined,"/workbench/supply/selection": ClipboardCheck, "/workbench/data/market": Database, "/workbench/data/api": Braces, "/workbench/data/mine": FolderArchive,
-  "/workbench/stores": Store, "/workbench/store-products": Package, "/workbench/store-orders": Truck,
+  "/workbench/stores": Store, "/workbench/store-products": Package, "/workbench/store-orders": Truck, [purchaseManagementHref]: ShoppingCart,
   "/workbench/plans/options": Layers, "/workbench/plans/entitlements": BadgeCheck,
   "/workbench/plans/usage": ChartNoAxesCombined, "/workbench/plans/top-up": Wallet,
   "/workbench/plans/orders": ReceiptText,
@@ -40,7 +40,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/
 import { useQuery } from "@tanstack/react-query";
 import { ecoPageSchema, ecoRequest } from "@/lib/api/ecoservices";
 import { listMarketRecords } from "@/lib/api/supply-market";
-import { amazonRealtimeAcquisitionHref, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
+import { amazonRealtimeAcquisitionHref, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, purchaseManagementHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
 import { firstConnectedConsoleEntry, type ConsolePrimaryCapabilities } from "@/lib/workbench/console-primary-entry";
 import { researchLocation, researchNavigationHref, type ResearchLocation } from "@/lib/workbench/research-navigation";
 
@@ -110,10 +110,10 @@ function sidebarPages(access: SidebarAccess): Set<string> {
   include(access.productCollectionsAvailable && has("workbench.collection.read"), "data/mine");
   include(has("workbench.store.read"), "stores");
   include(access.storeObservationsAvailable && has("workbench.store.read") && has("workbench.store.products.read"), "store-products");
-  include(access.storeObservationsAvailable && has("workbench.store.read") && has("workbench.store.orders.read"), "store-center", "store-orders/records");
-  include(access.fulfillmentAvailable && has("workbench.fulfillment.read"),
-    "store-center", "store-orders/fulfill?step=source", "store-orders/fulfill?step=purchase",
-    "store-orders/fulfill?step=stock", "store-orders/fulfill?step=logistics");
+  const canReadOrders = access.storeObservationsAvailable && has("workbench.store.read") && has("workbench.store.orders.read");
+  const canReadFulfillment = access.fulfillmentAvailable && has("workbench.fulfillment.read");
+  include(canReadOrders || canReadFulfillment, "store-center", "store-orders");
+  if (canReadFulfillment) pages.add(purchaseManagementHref);
   include(has("workbench.commercial.read"), "plans/options", "plans/entitlements", "plans/usage", "plans/top-up", "plans/orders");
   include(access.hasOrganization, "account/organization");
   include(true, "account/profile", "account/referrals");
@@ -125,18 +125,18 @@ export function ConsoleNavigation({ pathname, ariaLabel, onNavigate, ...access }
   const research = researchLocation(pathname, new URLSearchParams(query?.toString()));
   const researchPath = research?.step ? `${research.workflow.root}?step=${research.step.id}` : pathname;
   const inListing = pathname === listingHome || pathname.startsWith(listingHome + "/");
-  const navigationPath = pathname.startsWith("/workbench/supply/catalogs/") ? "/workbench/supply/catalogs" : pathname.startsWith("/workbench/supply/applications/") ? "/workbench/supply/applications" : researchPath;
-  const trail = research ? ["/workbench/agents", "/workbench/agents/market"] : findConsoleRoute(navigationPath)?.trail.map(node=>node.href) ?? (inListing ? [listingHome] : []);
+  const requestedStep = query?.getAll("step");
+  const orderPath = pathname === "/workbench/store-orders/fulfill" && requestedStep?.length === 1 && requestedStep[0] === "purchase"
+    ? purchaseManagementHref : pathname;
+  const navigationPath = pathname.startsWith("/workbench/supply/catalogs/") ? "/workbench/supply/catalogs" : pathname.startsWith("/workbench/supply/applications/") ? "/workbench/supply/applications" : research ? researchPath : orderPath;
+  const route = findConsoleRoute(navigationPath) ?? (inListing ? findConsoleRoute(listingHome) : undefined);
+  const trail = research ? ["/workbench/agents", "/workbench/agents/market"] : route?.trail.map(node => node.href) ?? [];
   if(inListing){
     for(const key of ["preparation","store","operation","plan"]){
       const values=query?.getAll(key);
       if(values?.length===1 && collectionID.safeParse(values[0]).success)selection.set(key,values[0]);
     }
   }
-  const orderSteps=["source","purchase","stock","platform","logistics"];
-  const requestedStep=query?.getAll("step");
-  const orderStep=requestedStep?.length===1 && orderSteps.includes(requestedStep[0]) ? requestedStep[0] : "source";
-  const orderPath=pathname==="/workbench/store-orders/fulfill" ? `${pathname}?step=${orderStep==="platform"?"stock":orderStep}` : pathname;
   const orderSelection=new URLSearchParams();
   if(pathname==="/workbench/store-orders/fulfill"){
     for(const key of ["storeId","sourceId"]){const values=query?.getAll(key);if(values?.length===1&&fulfillmentID.safeParse(values[0]).success)orderSelection.set(key,values[0]);}
@@ -163,7 +163,7 @@ export function ConsoleNavigation({ pathname, ariaLabel, onNavigate, ...access }
     // Personal account links remain usable when the enterprise overview cannot open.
     const hasHome = entry.href === "/workbench/account"
       ? access.hasOrganization
-      : pages.has(entry.href) || children?.some(child => child.href !== "/workbench/agents/skills");
+      : pages.has(entry.href) || children?.some(child => child.href !== "/workbench/agents/skills" && child.href !== listingHome);
     const node: SidebarNode = {
       ...entry,
       availability: "connected",
@@ -178,9 +178,9 @@ export function ConsoleNavigation({ pathname, ariaLabel, onNavigate, ...access }
       return <EcoservicesBranch key={key} node={node} pathname={pathname} trail={trail} onNavigate={onNavigate} userId={access.userId} />;
     }
     if (!hasHome && !node.children) return null;
-    const isOrders = entry.href === "/workbench/store-orders";
-    const activePath = isOrders ? orderPath : researchPath;
-    return <NavBranch key={`${activePath}:${entry.href}`} node={node} pathname={activePath} research={research} trail={trail} depth={1} onNavigate={onNavigate} listingQuery={listingQuery} orderQuery={isOrders ? orderSelection.toString() : ""} />;
+    const isStoreCenter = entry.href === "/workbench/store-center";
+    const activePath = isStoreCenter ? orderPath : researchPath;
+    return <NavBranch key={`${activePath}:${entry.href}`} node={node} pathname={activePath} research={research} trail={trail} depth={1} onNavigate={onNavigate} listingQuery={listingQuery} orderQuery={isStoreCenter ? orderSelection.toString() : ""} />;
   })}</ul></nav>;
 }
 function MarketBranch({node,pathname,trail,onNavigate,userId}:{node:SidebarNode;pathname:string;trail:readonly string[];onNavigate?:()=>void;userId:string}){
