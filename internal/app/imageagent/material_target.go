@@ -19,6 +19,7 @@ type ImageSetMaterialTargetResolver struct {
 	Official           asset.ImageSetTargetResolver
 	ReadBytes          SourceByteReader
 	ReadGeneratedBytes GeneratedMaterialByteReader
+	ReadOwnedSource    func(context.Context, string, string, int64) ([]byte, bool, error)
 }
 
 func (r ImageSetMaterialTargetResolver) ResolveImageSetTarget(ctx context.Context, source asset.SourceSelection, target *asset.ImageSetTarget, selected []asset.ApprovedAsset) (asset.ImageSetTargetResolution, error) {
@@ -44,12 +45,18 @@ func (r ImageSetMaterialTargetResolver) ResolveImageSetTarget(ctx context.Contex
 		group.Go(func() error {
 			var content []byte
 			var err error
-			if item.GenerationEvidence != nil {
+			switch {
+			case item.GenerationEvidence != nil:
 				if r.ReadGeneratedBytes == nil {
 					return asset.ErrInvalidApproval
 				}
 				content, err = r.ReadGeneratedBytes(probeContext, source, item, productimage.MaxInlineArtifactBytes)
-			} else {
+			case item.SourceApproval != nil && item.SourceApproval.ManualMedia != nil:
+				content, err = r.readManualMaterial(probeContext, item)
+				if err != nil {
+					return err
+				}
+			default:
 				if _, err := imageagent.ValidateSafeImageURL(item.URL); err != nil {
 					return asset.ErrInvalidApproval
 				}
@@ -65,11 +72,13 @@ func (r ImageSetMaterialTargetResolver) ResolveImageSetTarget(ctx context.Contex
 			if _, _, err = image.Decode(bytes.NewReader(content)); err != nil || probeContext.Err() != nil {
 				return asset.ErrInvalidApproval
 			}
-			hash := sha256.Sum256(content)
-			if item.GenerationEvidence != nil && (hex.EncodeToString(hash[:]) != item.GenerationEvidence.ArtifactHash || configuration.Width != item.Width || configuration.Height != item.Height) {
-				return asset.ErrApprovalConflict
+			if item.GenerationEvidence != nil {
+				hash := sha256.Sum256(content)
+				if hex.EncodeToString(hash[:]) != item.GenerationEvidence.ArtifactHash || configuration.Width != item.Width || configuration.Height != item.Height {
+					return asset.ErrApprovalConflict
+				}
 			}
-			if item.SourceApproval == nil && (configuration.Width != item.Width || configuration.Height != item.Height) {
+			if (item.SourceApproval == nil || item.SourceApproval.ManualMedia != nil) && (configuration.Width != item.Width || configuration.Height != item.Height) {
 				return asset.ErrApprovalConflict
 			}
 			if item.SourceApproval != nil {
@@ -82,4 +91,23 @@ func (r ImageSetMaterialTargetResolver) ResolveImageSetTarget(ctx context.Contex
 		return asset.ImageSetTargetResolution{}, err
 	}
 	return asset.ImageSetTargetResolution{}, nil
+}
+
+func (r ImageSetMaterialTargetResolver) readManualMaterial(ctx context.Context, item asset.ApprovedAsset) ([]byte, error) {
+	approval := item.SourceApproval
+	ref := approval.ManualMedia
+	if r.ReadOwnedSource == nil || !ref.Valid() || item.SourceAssetID != "source-media-"+ref.Hash ||
+		approval.ReferenceHash != asset.ReferenceHash(item.SourceAssetID, item.URL) {
+		return nil, asset.ErrInvalidApproval
+	}
+	// Reusing an approved upload must read the original uploader's object.
+	content, owned, err := r.ReadOwnedSource(ctx, approval.ActorID, item.URL, ref.Bytes)
+	if err != nil || !owned {
+		return nil, asset.ErrInvalidApproval
+	}
+	hash := sha256.Sum256(content)
+	if int64(len(content)) != ref.Bytes || hex.EncodeToString(hash[:]) != ref.Hash {
+		return nil, asset.ErrApprovalConflict
+	}
+	return content, nil
 }
