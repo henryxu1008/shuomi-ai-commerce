@@ -42,18 +42,23 @@ it("preserves every linked store in the matrix and never opens an arbitrary firs
 });
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
-it.each(["alerts","advice"] as const)("%s shows full summary and sends bounded search while resetting pagination",async mode=>{
+it.each(["alerts","advice"] as const)("%s shows the full count and sends bounded search while resetting pagination",async mode=>{
  context.permissions=[`workbench.cockpit.${mode}.read`];
  const requests:string[]=[];
  vi.stubGlobal("fetch",vi.fn(async(url:string)=>{requests.push(url);return Response.json(url.endsWith("capabilities")?caps:rules);}));
  render(<QueryClientProvider client={client()}><CockpitPage mode={mode}/></QueryClientProvider>);
- for(const [label,count] of [["当前规则","61"],["目标异常","1"],["需关注","25"],["数据提醒","35"]]){
-  const card=(await screen.findByText(label,{selector:"span"})).closest<HTMLElement>("[data-stat]")!;
-  expect(within(card).getByText(count,{selector:"strong"})).toBeVisible();
+ if (mode === "alerts") {
+  for (const [label, count] of [["全部预警", "61"], ["目标异常", "1"], ["需关注", "25"], ["数据提醒", "35"]]) {
+   const card = await screen.findByRole("group", {name: label});
+   expect(within(card).getByText(count, {selector: "strong"})).toBeVisible();
+  }
+ } else {
+  const queue = await screen.findByRole("region", {name: "建议队列"});
+  expect(within(queue).getByText("61 条")).toBeVisible();
  }
  fireEvent.click(screen.getByRole("button",{name:"下一页"}));
  await waitFor(()=>expect(requests.at(-1)).toContain("page=2"));
- fireEvent.change(screen.getByLabelText("搜索规则或店铺"),{target:{value:"真实"}});
+ fireEvent.change(screen.getByLabelText(mode === "alerts" ? "搜索预警或店铺" : "搜索建议或店铺"),{target:{value:"真实"}});
  await waitFor(()=>{const q=new URL(requests.at(-1)!,"https://app.test").searchParams;expect(q.get("search")).toBe("真实");expect(q.get("page")).toBe("1");});
 });
 

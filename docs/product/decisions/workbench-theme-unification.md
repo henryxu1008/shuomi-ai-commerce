@@ -2,7 +2,9 @@
 
 ## 运营驾驶舱候选配色（2026-12-01 用户决定）
 
-经营总览、经营预警和经营建议的内容区采用用户选定的紫色主操作、蓝灰深色背景和灰白浅色背景。三页共用同一套配色，沿用工作台的明暗偏好和共享组件。主按钮使用同色系的 `#685BD8`，以提高白字对比度。该决定只适用于这三个页面的内容区。 [候选预览](https://zhonghaizhong.github.io/shuomi/) · [执行范围 #1652](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1652)
+经营总览、经营预警和经营建议采用用户选定的紫色主操作、蓝灰深色背景和灰白浅色背景。用户试看后要求跟原型一致，三页据此采用原型的总览双栏、预警统计与表格、建议队列与详情结构。三页沿用工作台的明暗偏好和共享组件，沿实际权限读取经营数据。主按钮使用同色系的 `#685BD8`，以提高白字对比度。 [候选预览](https://zhonghaizhong.github.io/shuomi/) · [执行范围 #1652](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1652)
+
+总览的地球图为 NASA Apollo 17 的 Blue Marble 照片，使用透明衍生版本的本地 WebP。 [NASA 原始照片](https://science.nasa.gov/resource/the-blue-marble/) · [透明版本](https://commons.wikimedia.org/wiki/File:Blue_Marble_transparent.png)
 
 ## V1.3 工作台适用范围
 

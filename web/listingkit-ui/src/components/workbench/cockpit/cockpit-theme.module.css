@@ -1,4 +1,5 @@
-.palette {
+.palette,
+.chrome {
   --background: #25293c;
   --foreground: #e2e2f0;
   --card: #2f3349;
@@ -17,14 +18,15 @@
   --console-purple: #c6beff;
   --console-border: var(--border);
   --control-background: var(--card);
+  --radius: 8px;
+  --control-radius: 6px;
 
-  display: flow-root;
   min-inline-size: 0;
   background-color: var(--background);
   color: var(--foreground);
 }
 
-:global(.light) .palette {
+:global(.light) :is(.palette, .chrome) {
   --background: #f8f7fa;
   --foreground: #444050;
   --card: #fff;
@@ -38,13 +40,44 @@
   --console-purple: #5748bc;
 }
 
-.heading,
+.palette { display: flow-root; }
+
+.chrome {
+  --console-sidebar-width: 256px;
+  --sidebar: var(--card);
+  --sidebar-foreground: var(--muted-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-ring: var(--ring);
+}
+
+.chrome :global(.console-nav-row):has(> a[aria-current="page"]),
+.chrome :global(.console-nav-level-1) > :global(.console-nav-row)[data-active] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
 .palette :global(.console-page-header) h1 {
-  border-inline-start: 3px solid #7367f0;
+  border-inline-start: 3px solid var(--console-blue);
   padding-inline-start: 12px;
 }
 
+.palette :global(.console-page) > :global(.console-breadcrumb) {
+  border: 1px solid var(--border);
+  border-block-end: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  padding: 18px 22px 4px;
+  margin-block-end: -16px;
+  background: var(--card);
+}
+
 .palette :global(.console-page-header) {
+  border: 1px solid var(--border);
+  border-block-start: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--card);
+  padding: 0 22px 18px;
   flex-wrap: wrap;
   row-gap: 12px;
 }

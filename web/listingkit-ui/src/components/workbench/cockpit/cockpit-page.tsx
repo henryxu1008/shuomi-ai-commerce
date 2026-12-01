@@ -2,7 +2,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
@@ -154,14 +154,30 @@ function GoalForm({ capabilities, data, commands }: { scope: CockpitScope; capab
  return <><div>{commands.canMaintain(data.head)&&<Panel title="原范围操作无权限回放"><p>原请求与编号保留，结果仍未知。可明确维护当前目标版本；新范围提交为独立操作，以当前版本检查冲突，不重发原请求。</p><Button disabled={commands.busy} onClick={()=>commands.beginMaintenance(data.head!)}>保留原操作并维护当前版本</Button></Panel>}</div><form onSubmit={event => void submit(event)}><div className={styles.settings}><Panel title="目标配置"><fieldset><legend>1　经营范围</legend><p>仅列出当前有权限的店铺；目标按所选店铺合计评判。</p><div className={styles.storeChoices}>{capabilities.stores.map(s => <label key={s.id}><input type="checkbox" checked={storeIds.includes(s.id)} onChange={e => setStoreIds(e.target.checked ? [...storeIds, s.id] : storeIds.filter(id => id !== s.id))} />{s.name} · {s.region}</label>)}</div>{!capabilities.stores.length && <p>暂无获授权店铺，请先在店铺中心创建或申请访问。</p>}</fieldset><fieldset><legend>2　目标周期与日期</legend><div className={styles.inline}>{(["day", "week", "month"] as const).map((v, i) => <Button key={v} type="button" variant={v === frequency ? "default" : "outline"} onClick={() => setFrequency(v)}>{["每日", "每周", "每月"][i]}</Button>)}<label>周期内日期<Input type="date" value={day} onChange={e => setDay(e.target.value)} required /></label></div><p>{period?.startDate} 至 {period?.endDate}；按自然日、周一开始的一周或完整自然月生效。</p></fieldset><fieldset><legend>3　利润目标</legend><label>目标净利润（人民币元）<Input inputMode="decimal" value={profit} onChange={e => setProfit(e.target.value)} placeholder="输入目标金额" required /></label></fieldset><fieldset><legend>4　利润率底线（可选）</legend><label>最低净利润率（%）<Input inputMode="decimal" value={margin} onChange={e => setMargin(e.target.value)} placeholder="不填写则不启用" /></label><div className={styles.inline}><label>正常阈值（%）<Input value={normal} onChange={e => setNormal(e.target.value)} inputMode="decimal" required /></label><label>关注阈值（%）<Input value={attention} onChange={e => setAttention(e.target.value)} inputMode="decimal" required /></label></div></fieldset></Panel><Panel title="配置结果预览"><dl><dt>经营店铺</dt><dd>{storeIds.map(id => capabilities.stores.find(s => s.id === id)?.name).join("、") || "尚未选择"}</dd><dt>目标期间</dt><dd>{period ? `${period.startDate} 至 ${period.endDate}` : "请选择日期"}</dd><dt>利润目标</dt><dd>{moneyCents(profit) != null ? moneyText(moneyCents(profit)!) : "待填写"}</dd><dt>利润率底线</dt><dd>{margin ? `${margin}%` : "未启用"}</dd></dl><div className={styles.previewNotice}><strong>保存后启用</strong><p>创建新版本，保留创建人及历史。目标设置不自动创建任务或修改平台商品。</p></div>{data.goalUnavailable && <p>旧范围不可访问。此次提交完整新范围和配置，以当前版本安全重配。</p>}</Panel></div>{error && <p role="alert">{error}</p>}<footer className={styles.footer}><p>修改仅为本页草稿；点击保存后才成为当前经营目标。</p><Link href="/workbench/overview/goals">取消</Link><Button type="submit" disabled={!canSave || commands.busy || !!commands.goalsPending.command || commands.goalsPending.error || !commands.goalsPending.ready}>保存并启用</Button></footer>{!canSave && <p>当前身份可查看目标。维护需创建人身份或当前目标管理权限。</p>}</form></>;
 }
 
-function PeriodToolbar({ period, setPeriod, today, children }: { period: Period; setPeriod: (value: Period) => void; today: string; children?: ReactNode }) {
+function PeriodToolbar({ period, setPeriod, today, searchControl, children }: { period: Period; setPeriod: (value: Period) => void; today: string; searchControl?: ReactNode; children?: ReactNode }) {
  const [custom, setCustom] = useState(false);
  const presets = [lastPeriod(today), { startDate: addDays(today, -30), endDate: addDays(today, -1) }, { startDate: today.slice(0,7)+"-01", endDate: addDays(today,-1) }];
  const active = custom ? -1 : presets.findIndex(p => p.startDate === period.startDate && p.endDate === period.endDate);
- return <Card className={styles.toolbar}>
-  <div className={styles.periodBar}><span>统计周期</span><div className={styles.segments}>{["近7个完整日","近30个完整日","本月至昨日"].map((label,i) => <button key={label} type="button" aria-pressed={active===i} disabled={presets[i].startDate>presets[i].endDate} onClick={()=>{setCustom(false);setPeriod(presets[i]);}}>{label}</button>)}<button type="button" aria-pressed={active<0} onClick={()=>setCustom(true)}>自定义</button></div><span className={styles.periodCaption}>{period.startDate} 至 {period.endDate}</span></div>
+ const labels = ["近7个完整日", "近30个完整日", "本月至昨日"];
+ function choosePreset(index: number) {
+  if (index < 0) {
+   setCustom(true);
+   return;
+  }
+  setCustom(false);
+  setPeriod(presets[index]);
+ }
+ return <Card className={searchControl ? styles.ruleToolbar : styles.toolbar}>
+  {searchControl ? <div className={styles.ruleFilters}>
+   {searchControl}
+   <label>统计周期<select value={active} onChange={event => choosePreset(Number(event.target.value))}>
+    {labels.map((label, index) => <option key={label} value={index} disabled={presets[index].startDate > presets[index].endDate}>{label}</option>)}
+    <option value={-1}>自定义</option>
+   </select></label>
+   {children}
+  </div> : <div className={styles.periodBar}><span>统计周期</span><div className={styles.segments}>{labels.map((label, i) => <button key={label} type="button" aria-pressed={active === i} disabled={presets[i].startDate > presets[i].endDate} onClick={() => choosePreset(i)}>{label}</button>)}<button type="button" aria-pressed={active < 0} onClick={() => choosePreset(-1)}>自定义</button></div><span className={styles.periodCaption}>{period.startDate} 至 {period.endDate}</span></div>}
   {(custom || active < 0) && <div className={styles.inline}><label>开始日期<Input type="date" max={period.endDate} value={period.startDate} onChange={e => setPeriod({ ...period, startDate: e.target.value })} /></label><label>结束日期<Input type="date" min={period.startDate} max={addDays(today,-1)} value={period.endDate} onChange={e => setPeriod({ ...period, endDate: e.target.value })} /></label></div>}
-  <div className={styles.filters}>{children}</div>
+  {!searchControl && <div className={styles.filters}>{children}</div>}
  </Card>;
 }
 function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope; capabilities: CockpitCapabilities; commands: Commands; linked: URLSearchParams }) {
@@ -221,16 +237,86 @@ function Rules({ mode, scope, capabilities, linked }: { mode: "alerts" | "advice
   if (rule.storeId) params.set("storeId", rule.storeId);
   return "/workbench/overview/" + target + "?" + params;
  }
- return <><PeriodToolbar today={capabilities.today} period={period} setPeriod={p => update(() => setPeriod(p))}><label>店铺<select value={storeId} onChange={e => update(() => setStoreId(e.target.value))}><option value="">全部当前授权店铺</option>{capabilities.stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>等级<select value={level} onChange={e => update(() => setLevel(e.target.value))}><option value="">全部等级</option><option value="critical">目标异常</option><option value="attention">需关注</option><option value="data">数据提醒</option></select></label><label>类型<select value={kind} onChange={e => update(() => setKind(e.target.value))}><option value="">全部类型</option><option value="period_loss">经营亏损</option><option value="goal_assessment">目标评判</option><option value="data_missing">录入缺失</option></select></label><label className={styles.search}>搜索规则或店铺<Input value={search} maxLength={100} placeholder={mode==="alerts"?"搜索预警标题或店铺":"搜索建议标题或店铺"} onChange={e=>update(()=>setSearch(e.target.value))}/></label><Button variant="outline" onClick={()=>update(()=>{setStoreId("");setKind("");setLevel("");setSearch("");})}>重置</Button></PeriodToolbar>
-  {rules.isPending ? <ConsoleState kind="loading" title="正在读取当前规则依据" /> : rules.error ? <ConsoleState kind="error" title={cockpitErrorText(rules.error)} /> : rules.data ? <>
-   {rules.data.goalUnavailable && <p>企业当前目标或关联店铺不可访问，目标评判暂不可用。</p>}
-   {mode === "alerts" && selected && !matchedRule && !rules.isFetching && <p role="status">当前结果中没有这条原预警。</p>}
-   <div className={styles.fourStats}>{[["当前规则",rules.data.summary.total,"当前筛选的全部结果"],["目标异常",rules.data.summary.critical,"优先核查目标依据"],["需关注",rules.data.summary.attention,"核查收入成本与进度"],["数据提醒",rules.data.summary.data,"先补齐经营数据"]].map(([label,count,note],i)=><Card data-stat key={label} className={styles.stat}><span><DesignDot asset={`stat-${i}`} size={8}/>{label}</span><div><strong>{count}</strong><small>{note}</small></div></Card>)}</div>
-   {mode === "advice" ? <div className={styles.advice}><Panel title="建议队列" className={styles.queue}><p>当前筛选共 {rules.data.total} 条 · 按规则等级排序</p>{rules.data.rules.map(rule => <button className={styles.queueItem} aria-pressed={current?.id === rule.id} key={rule.id} onClick={() => setSelected(rule.id)}><strong>{rule.title}</strong><small>{capabilities.stores.find(s => s.id === rule.storeId)?.name ?? "企业目标"} · 当前经营事实</small><Badge state={ruleState(rule.level)} /></button>)}{!rules.data.rules.length&&<p>当前筛选没有建议。</p>}</Panel><Panel title="经营建议 · 规则依据" className={styles.adviceDetail}>{current ? <>
-     {capabilities.access.alertsRead && <Button asChild variant="outline" size="sm"><Link href={linkedRulePath("alerts", current)} prefetch={false}>查看原预警</Link></Button>}
-     <RuleDetail rule={current} name={capabilities.stores.find(s => s.id === current.storeId)?.name} />
-    </> : <Empty title="当前范围没有触发经营规则">这仅表示已读取范围内没有规则结果；缺少平台观察仍按下方状态显示。</Empty>}</Panel></div> : <Panel title="预警处理列表"><div className={styles.listHeader}><span>当前筛选共 {rules.data.total} 条</span><small>按规则等级排序 · 点击查看判断依据</small></div>{rules.data.rules.map(rule => <div className={styles.alertRow} key={rule.id}><Badge state={ruleState(rule.level)} /><div><strong>{rule.title}</strong><p>{capabilities.stores.find(s => s.id === rule.storeId)?.name ?? "企业目标"} · {rule.period.startDate} 至 {rule.period.endDate}</p></div><div className={styles.alertReason}><small>{rule.reason}</small><p>{rule.profit!=null?`完整期间净利润 ${moneyText(rule.profit)}`:`当前记录 ${rule.recordCount??0} 条，缺口 ${rule.gapCount??0} 个`}</p></div><div className={styles.alertActions}><Button variant="outline" onClick={() => setSelected(selected === rule.id ? "" : rule.id)}>查看依据</Button><Link className={styles.secondaryLink} href={linkedRulePath("advice", rule)}>查看建议</Link></div>{selected === rule.id && <div className={styles.alertDetail}><RuleDetail rule={rule} name={capabilities.stores.find(s => s.id === rule.storeId)?.name} /></div>}</div>)}{!rules.data.rules.length && <div className={styles.emptyList}>当前已读取范围没有触发经营规则；这不代表缺失数据或不可读目标已经完成评判。</div>}</Panel>}
-   <div className={styles.pagination}><span>第{page}页</span><Button variant="outline" disabled={page === 1} onClick={() => { setPage(page - 1); setSelected(""); }}>上一页</Button><Button variant="outline" disabled={page * 50 >= rules.data.total} onClick={() => { setPage(page + 1); setSelected(""); }}>下一页</Button></div>
+ const searchControl = <label className={styles.search}>{mode === "alerts" ? "搜索预警或店铺" : "搜索建议或店铺"}<Input value={search} maxLength={100} placeholder="输入标题或店铺" onChange={event => update(() => setSearch(event.target.value))}/></label>;
+ const toolbar = <PeriodToolbar today={capabilities.today} period={period} setPeriod={p => update(() => setPeriod(p))} searchControl={searchControl}>
+  <label>店铺<select value={storeId} onChange={event => update(() => setStoreId(event.target.value))}><option value="">全部当前授权店铺</option>{capabilities.stores.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}</select></label>
+  <label>等级<select value={level} onChange={event => update(() => setLevel(event.target.value))}><option value="">全部等级</option><option value="critical">目标异常</option><option value="attention">需关注</option><option value="data">数据提醒</option></select></label>
+  <label>类型<select value={kind} onChange={event => update(() => setKind(event.target.value))}><option value="">全部类型</option><option value="period_loss">经营亏损</option><option value="goal_assessment">目标评判</option><option value="data_missing">录入缺失</option></select></label>
+  <Button variant="outline" onClick={() => update(() => {setStoreId("");setKind("");setLevel("");setSearch("");})}>重置</Button>
+ </PeriodToolbar>;
+ const data = rules.data;
+ const pagination = data && <div className={styles.pagination}><span>共 {data.total} 条 · 第 {page} 页</span>
+  <Button variant="outline" size="sm" disabled={page === 1} onClick={() => {setPage(page - 1);setSelected("");}}>上一页</Button>
+  <Button variant="outline" size="sm" disabled={page * 50 >= data.total} onClick={() => {setPage(page + 1);setSelected("");}}>下一页</Button>
+ </div>;
+ const storeName = (rule: CockpitRule) => capabilities.stores.find(store => store.id === rule.storeId)?.name ?? "企业目标";
+ return <>
+  {mode === "alerts" && data && !rules.error && <div className={styles.alertStats}>
+   {([
+    ["全部预警", data.summary.total, "当前筛选结果", "warning"],
+    ["目标异常", data.summary.critical, "优先核查判断依据", "danger"],
+    ["需关注", data.summary.attention, "核查收入成本和进度", "info"],
+    ["数据提醒", data.summary.data, "先补齐经营数据", "data"],
+   ] as const).map(([label, count, note, tone]) => <Card className={styles.alertStat} data-tone={tone} key={label} role="group" aria-label={label}>
+    <strong>{count}</strong><div><b>{label}</b><small>{note}</small></div>
+   </Card>)}
+  </div>}
+  {mode === "advice" && toolbar}
+  {mode === "alerts" && <div className={styles.alertPanel}>
+   {toolbar}
+   {data && !rules.error && <>
+    <header className={styles.listHeader}><div><h2>经营预警列表</h2><p>按规则等级排序 · 核对经营数据及判断依据</p></div><span>共 {data.total} 条预警</span></header>
+    {selected && !matchedRule && !rules.isFetching && <p className={styles.note} role="status">当前结果中没有这条原预警。</p>}
+    {data.rules.length ? <div className={styles.alertTableScroll} tabIndex={0} role="region" aria-label="经营预警表">
+     <table className={styles.alertTable}>
+      <thead><tr><th scope="col">风险等级</th><th scope="col">预警事项</th><th scope="col">所属店铺</th><th scope="col">关键指标</th><th scope="col">判断依据</th><th scope="col">依据期间</th><th scope="col">操作</th></tr></thead>
+      <tbody>{data.rules.map(rule => <Fragment key={rule.id}>
+       <tr>
+        <td><Badge state={ruleState(rule.level)} /></td>
+        <th scope="row">{rule.title}</th>
+        <td>{storeName(rule)}</td>
+        <td>{rule.profit != null ? `净利润 ${moneyText(rule.profit)}` : `记录 ${rule.recordCount ?? 0} 条，缺口 ${rule.gapCount ?? 0} 个`}</td>
+        <td>{rule.reason}</td>
+        <td className={styles.alertPeriod}><time>{rule.period.startDate}</time><span>至</span><time>{rule.period.endDate}</time></td>
+        <td><div className={styles.alertTableActions}><Button variant="outline" size="sm" aria-expanded={selected === rule.id} onClick={() => setSelected(selected === rule.id ? "" : rule.id)}>查看依据</Button>
+         <Button asChild variant="outline" size="sm"><Link href={linkedRulePath("advice", rule)}>查看建议</Link></Button></div></td>
+       </tr>
+       {selected === rule.id && <tr><td colSpan={7} className={styles.ruleExpansion}><RuleDetail rule={rule} name={storeName(rule)} /></td></tr>}
+      </Fragment>)}</tbody>
+     </table>
+    </div> : <div className={styles.emptyList}>当前已读取范围没有触发经营规则；这不代表缺失数据或不可读目标已经完成评判。</div>}
+    {pagination}
+   </>}
+  </div>}
+  {rules.isPending ? <ConsoleState kind="loading" title="正在读取当前规则依据" /> : rules.error ? <ConsoleState kind="error" title={cockpitErrorText(rules.error)} /> : data ? <>
+   {data.goalUnavailable && <p role="status">企业当前目标或关联店铺不可访问，目标评判暂不可用。</p>}
+   {mode === "advice" && <>
+    <div className={styles.advice}>
+     <section className={styles.advicePanel} aria-labelledby="advice-queue-label">
+      <header className={styles.adviceQueueHeader}><h2 id="advice-queue-label">建议队列</h2><span>{data.total} 条</span></header>
+      {data.rules.map(rule => <button className={styles.queueItem} aria-pressed={current?.id === rule.id} key={rule.id} onClick={() => setSelected(rule.id)}>
+       <strong>{rule.title}</strong><small>{storeName(rule)}</small><Badge state={ruleState(rule.level)} />
+      </button>)}
+      {!data.rules.length && <p className={styles.note}>当前筛选没有建议。</p>}
+     </section>
+     <section className={`${styles.advicePanel} ${styles.adviceDetail}`} aria-labelledby="advice-detail-label">
+      <header className={styles.adviceHeader}>
+       {current && <span className={styles.adviceStore}>{storeName(current)}</span>}
+       <h2 id="advice-detail-label">经营建议 · 规则依据</h2>
+       {current && <p>{current.title}</p>}
+      </header>
+      {current ? <>
+       {capabilities.access.alertsRead && <Button asChild variant="outline" size="sm"><Link href={linkedRulePath("alerts", current)} prefetch={false}>查看原预警</Link></Button>}
+       <div className={styles.adviceQuestion}>
+        <span>本次关注</span>
+        <p>{current.title} · {current.period.startDate} 至 {current.period.endDate}</p>
+       </div>
+       <div className={styles.adviceEvidence}><RuleDetail rule={current} name={storeName(current)} /></div>
+      </> : <Empty title="当前范围没有触发经营规则">这仅表示已读取范围内没有规则结果；缺少平台观察仍按下方状态显示。</Empty>}
+     </section>
+    </div>
+    {pagination}
+   </>}
    <Panel title="平台订单观察 · 独立于人工经营期间"><p>来源：已有 SHEIN 订单观察；这里只读保存事实。其观察日期和范围与上方经营期间独立。</p><p>观察状态：{{ unavailable: "当前未取得观察能力", permission_required: "需要订单观察 / 店铺权限", no_active_store: "暂无可观察的启用店铺", available: "已保存观察范围完整", incomplete: "已保存观察范围不完整", latest_incomplete: "最新获取未完成，已有事实保留原时间" }[rules.data.observations.state]}。</p>{["available", "incomplete", "latest_incomplete"].includes(rules.data.observations.state) && <p>已保存范围内平台异常订单：{rules.data.observations.exceptional}；{rules.data.observations.complete ? "范围完整" : "范围不完整，不代表店铺全部订单"}。</p>}<details><summary>查看来源、观察时间与范围</summary>{rules.data.observations.sources.map(source => <p key={source.syncId}>{capabilities.stores.find(s => s.id === source.storeId)?.name ?? "授权店铺"} · {source.status} · {source.observedAt ?? "无完成时间"}<br />{source.start ?? "范围未知"} 至 {source.end ?? "范围未知"} · 观察编号 {source.syncId}</p>)}{rules.data.observations.latest.map(source => <p key={"latest" + source.syncId}>最近获取：{source.status} {source.errorCode} · {source.observedAt ?? "尚无完成时间"}</p>)}</details><Link className={styles.secondaryLink} href={rules.data.observations.actionPath}>到订单履约核查，发货 / 售后由人到平台处理 →</Link></Panel><p className={styles.note}>人工经营事实读取时间：{rules.data.capturedAt} · AI方案与确认后自动创建任务尚未开放。</p>
   </> : null}
  </>;
