@@ -18,9 +18,8 @@ it.each([[true, false], [false, true], [false, false], [true, true]])(
       </FulfillmentNavigation>
     </QueryClientProvider>);
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-    if (fulfillment) expect(await screen.findByRole("link", { name: "订单处理" })).toBeVisible();
-    else expect(screen.queryByRole("link", { name: "订单处理" })).not.toBeInTheDocument();
-    expect(!!screen.queryByRole("link", { name: "平台订单记录" })).toBe(observation);
-    expect(!!screen.queryByRole("link", { name: "订单管理" })).toBe(observation || fulfillment);
+    if (fulfillment) expect(await screen.findByRole("link", { name: "采购管理" })).toBeVisible();
+    else expect(screen.queryByRole("link", { name: "采购管理" })).not.toBeInTheDocument();
+    expect(!!screen.queryByRole("link", { name: "订单履约" })).toBe(observation || fulfillment);
   },
 );

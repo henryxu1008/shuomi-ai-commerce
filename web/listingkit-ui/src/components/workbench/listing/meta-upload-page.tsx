@@ -1,5 +1,6 @@
 "use client";
 
+import { listingBreadcrumbs } from "@/lib/workbench/console-navigation";
 import Link from "next/link";
 import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
@@ -77,7 +78,7 @@ function MetaUploadForm({sourceId,initialPlan,preparation,scope,canSubmit}:Props
   }
 
   return <ConsolePage className="space-y-5" title="上传到 Meta 商品目录"
-    breadcrumbs={[{label:"商品刊登",href:back},{label:"上传到 Meta 商品目录"}]}
+    breadcrumbs={[...listingBreadcrumbs.map((item, index) => index === listingBreadcrumbs.length - 1 ? { ...item, href: back } : item),{label:"上传到 Meta 商品目录"}]}
     description="模拟上传同一个目录商品，并分别查询目录结果和 WhatsApp 绑定。">
     {options.isError&&<p role="alert">暂时无法读取此自有商品。</p>}
     {stores.isError&&<p role="alert">暂时无法读取店铺。</p>}
