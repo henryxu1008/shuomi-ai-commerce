@@ -538,7 +538,8 @@ describe("WorkspaceAppShell", () => {
     const sidebar = within(screen.getByRole("navigation", { name: "工作台导航" }));
     expect(sidebar.getByRole("button", { name: "展开我的账户" })).toBeVisible();
     expect(sidebar.queryByRole("link", { name: "我的账户" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("combobox")).toEqual([screen.getByRole("combobox", { name: "显示主题" })]);
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "切换浅色主题" })).toBeVisible();
 
     const dialog = await openSwitchDialog(user);
     const switcher = dialog.getByRole("combobox", { name: "选择企业" });

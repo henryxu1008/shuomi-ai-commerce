@@ -44,12 +44,70 @@
 
 .chrome {
   --console-sidebar-width: 256px;
+  --cockpit-toolbar-foreground: #cfcde4;
+  --cockpit-toolbar-active: #c6beff;
+  --cockpit-toolbar-highlight: #7367f022;
   --sidebar: var(--card);
   --sidebar-foreground: var(--muted-foreground);
   --sidebar-border: var(--border);
   --sidebar-accent: var(--accent);
   --sidebar-accent-foreground: var(--accent-foreground);
   --sidebar-ring: var(--ring);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+}
+
+:global(.light) .chrome {
+  --cockpit-toolbar-foreground: var(--foreground);
+  --cockpit-toolbar-active: #5144b0;
+  --cockpit-toolbar-highlight: #e9e5fb;
+}
+
+.chrome :global(.console-global-actions) {
+  gap: 9px;
+}
+
+.chrome :global(.console-global-actions) .toolbarIcon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--cockpit-toolbar-foreground);
+  transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+
+.chrome :global(.console-global-actions) .toolbarIcon:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.chrome .toolbarIcon:enabled:is(:hover, [aria-expanded="true"]) {
+  background: var(--cockpit-toolbar-highlight);
+  color: var(--cockpit-toolbar-active);
+}
+
+.chrome .toolbarIcon:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.toolbarDot {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 5px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--sidebar);
+  border-radius: 50%;
+  background: #ff4c51;
 }
 
 .chrome :global(.console-nav-row):has(> a[aria-current="page"]),
