@@ -113,6 +113,69 @@
   --console-purple: #5748bc;
 }
 
+/* Keep the palette attribute in the cascade on both the frame and its portals. */
+[data-workbench-palette="graphite-blue"] .workbench-theme,
+:root[data-workbench-palette="graphite-blue"]:has(.workbench-theme) {
+  --background: #20252d;
+  --card: #2a313d;
+  --foreground: #e9edf3;
+  --secondary: #333d4d;
+  --muted-foreground: #c0c9d6;
+  --primary: #a9c9ff;
+  --primary-action: #365e9d;
+  --accent: #354968;
+  --accent-foreground: #e5efff;
+  --border: #454f61;
+  --input: #808da2;
+  --ring: #a9c9ff;
+}
+
+:where(.light)[data-workbench-palette="graphite-blue"] .workbench-theme,
+:root:where(.light)[data-workbench-palette="graphite-blue"]:has(.workbench-theme) {
+  --background: #f2f5f8;
+  --card: #fff;
+  --foreground: #263345;
+  --secondary: #e9edf3;
+  --muted-foreground: #526071;
+  --primary: #254b88;
+  --accent: #dfe9f7;
+  --accent-foreground: #254b88;
+  --border: #d7dfe9;
+  --input: #758192;
+  --ring: #365e9d;
+}
+
+[data-workbench-palette="forest-green"] .workbench-theme,
+:root[data-workbench-palette="forest-green"]:has(.workbench-theme) {
+  --background: #202823;
+  --card: #2a342d;
+  --foreground: #edf1e9;
+  --secondary: #354239;
+  --muted-foreground: #bbcabc;
+  --primary: #a4d6b5;
+  --primary-action: #25694b;
+  --accent: #345044;
+  --accent-foreground: #e0f3e3;
+  --border: #45564b;
+  --input: #7b8d80;
+  --ring: #a4d6b5;
+}
+
+:where(.light)[data-workbench-palette="forest-green"] .workbench-theme,
+:root:where(.light)[data-workbench-palette="forest-green"]:has(.workbench-theme) {
+  --background: #f7f5ef;
+  --card: #fffdf8;
+  --foreground: #283a31;
+  --secondary: #eeefe6;
+  --muted-foreground: #4d6255;
+  --primary: #1c573e;
+  --accent: #e3ede1;
+  --accent-foreground: #1c573e;
+  --border: #dcdfd3;
+  --input: #73877a;
+  --ring: #25694b;
+}
+
 :root:has(.console-theme) body { font-size: var(--body-text-size); line-height: 1.6; }
 /* Tailwind's bare border uses currentColor. Keep the workspace default semantic;
    the base layer leaves explicit status utilities and component borders in charge. */

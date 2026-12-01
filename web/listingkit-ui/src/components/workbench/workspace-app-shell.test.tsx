@@ -96,8 +96,11 @@ describe("WorkspaceAppShell", () => {
     const frame = content.closest(".console-frame");
     expect(frame).not.toBeNull();
     expect(frame?.classList.contains(cockpitTheme.chrome)).toBe(usesOverviewLayout);
-    const themeSelect = within(screen.getByRole("banner")).getByRole("combobox", { name: "显示主题" });
+    await userEvent.setup().click(within(screen.getByRole("banner")).getByRole("button", { name: "显示主题" }));
+    const settings = within(screen.getByRole("dialog", { name: "显示主题设置" }));
+    const themeSelect = settings.getByRole("combobox", { name: "明暗模式" });
     expect(within(themeSelect).getByRole("option", { name: "跟随系统" })).toBeInTheDocument();
+    expect(settings.getByRole("combobox", { name: "配色方案" })).toHaveValue("blue-purple");
   });
 
   it("projects desktop and mobile navigation from the selected enterprise and clears old grants while switching", async () => {
@@ -558,7 +561,7 @@ describe("WorkspaceAppShell", () => {
     expect(sidebar.getByRole("button", { name: "展开我的账户" })).toBeVisible();
     expect(sidebar.queryByRole("link", { name: "我的账户" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "切换浅色主题" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "显示主题" })).toBeVisible();
 
     const dialog = await openSwitchDialog(user);
     const switcher = dialog.getByRole("combobox", { name: "选择企业" });

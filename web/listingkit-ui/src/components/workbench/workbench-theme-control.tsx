@@ -1,33 +1,26 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { MoonStar, Sun } from "lucide-react";
+import { useState, useSyncExternalStore } from "react";
+import * as Popover from "@radix-ui/react-popover";
+import { Palette } from "lucide-react";
 import { useTheme } from "next-themes";
+import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { applyWorkbenchPalette, defaultWorkbenchPalette, readWorkbenchPalette, workbenchPalettes, type WorkbenchPalette } from "@/lib/workbench-palette";
 import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 
 const subscribeToHydration = () => () => {};
 const getClientHydrationSnapshot = () => true;
 const getServerHydrationSnapshot = () => false;
 
-export function WorkbenchThemeControl({ iconOnly = false }: { iconOnly?: boolean }) {
-  const { theme, resolvedTheme, setTheme } = useTheme();
+export function WorkbenchThemeControl({ iconOnly = false, showPalettes }: { iconOnly?: boolean; showPalettes: boolean }) {
+  const { theme, setTheme } = useTheme();
   const mounted = useSyncExternalStore(subscribeToHydration, getClientHydrationSnapshot, getServerHydrationSnapshot);
-
-  if (iconOnly) {
-    const isLight = mounted && resolvedTheme === "light";
-    const label = mounted ? (isLight ? "切换深色主题" : "切换浅色主题") : "显示主题";
-    return (
-      <button type="button" className={cockpitTheme.toolbarIcon} aria-label={label} title={label} disabled={!mounted} onClick={() => setTheme(isLight ? "dark" : "light")}>
-        {isLight ? <Sun size={19} aria-hidden="true" /> : <MoonStar size={19} aria-hidden="true" />}
-      </button>
-    );
-  }
-
-  return (
+  const [palette, setPalette] = useState<WorkbenchPalette>(defaultWorkbenchPalette);
+  const modeSelect = (
     <Select
-      className="h-9 w-auto px-2 py-0"
-      aria-label="显示主题"
+      className={showPalettes ? "h-9" : "h-9 w-auto px-2 py-0"}
+      aria-label={showPalettes ? "明暗模式" : "显示主题"}
       disabled={!mounted}
       value={mounted ? (theme ?? "dark") : ""}
       onChange={event => setTheme(event.currentTarget.value)}
@@ -37,5 +30,46 @@ export function WorkbenchThemeControl({ iconOnly = false }: { iconOnly?: boolean
       <option value="dark">深色</option>
       <option value="system">跟随系统</option>
     </Select>
+  );
+
+  if (!showPalettes) return modeSelect;
+
+  return (
+    <Popover.Root onOpenChange={open => { if (open) setPalette(readWorkbenchPalette()); }}>
+      <Popover.Trigger asChild>
+        {iconOnly ? (
+          <button type="button" className={cockpitTheme.toolbarIcon} aria-label="显示主题" title="显示主题" disabled={!mounted}>
+            <Palette size={19} aria-hidden="true" />
+          </button>
+        ) : (
+          <Button type="button" size="icon" variant="outline" className="h-9 w-9 shrink-0" aria-label="显示主题" title="显示主题" disabled={!mounted}>
+            <Palette size={18} aria-hidden="true" />
+          </Button>
+        )}
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content className="console-user-popover grid gap-4" aria-label="显示主题设置" align="end" sideOffset={8} collisionPadding={12}>
+          <label className="grid gap-1.5">
+            <span className="text-sm font-medium">配色方案</span>
+            <Select
+              className="h-9"
+              value={palette}
+              onChange={event => {
+                const choice = workbenchPalettes.find(({ value }) => value === event.currentTarget.value);
+                if (!choice) return;
+                applyWorkbenchPalette(choice.value);
+                setPalette(choice.value);
+              }}
+            >
+              {workbenchPalettes.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </Select>
+          </label>
+          <label className="grid gap-1.5">
+            <span className="text-sm font-medium">明暗模式</span>
+            {modeSelect}
+          </label>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

@@ -2,6 +2,7 @@ import {createHash} from "node:crypto";
 import {encode} from "@auth/core/jwt";
 import AxeBuilder from "@axe-core/playwright";
 import {test,expect,type Locator} from "@playwright/test";
+import {selectColorMode} from "./workbench-theme";
 // Opt-in development UI fixture: normal Auth.js cipher and middleware, a
 // synthetic local secret, intercepted local APIs, no IdP/platform/model calls.
 // Run with RESEARCH_CENTERS_UI_FIXTURE=1, AUTH_SECRET set to the constant below,
@@ -91,11 +92,10 @@ test("the four native pages share a project and preserve evidence through analys
  await expect(querySelect.getByRole("option",{name:/desk organizer/})).toBeAttached();
  const screenshotStyle="nextjs-portal { visibility: hidden; }";
  const savedQuery=page.getByRole("region",{name:"从已保存的查询选择样本"});
- const theme=page.getByRole("combobox",{name:"显示主题"});
- await theme.selectOption("dark");
+ await selectColorMode(page,"dark");
  await expect(page.locator("html")).toHaveClass(/dark/);
  await savedQuery.screenshot({path:info.outputPath("research-saved-query.png"),style:screenshotStyle});
- await theme.selectOption("light");
+ await selectColorMode(page,"light");
  await querySelect.selectOption(jobId);
  await expect(page.getByText("本批已保存 2 件，当前选择 0 件。")).toBeVisible();
  await expectProductColumns(evidenceCards,"columns");
@@ -166,10 +166,10 @@ test("the four native pages share a project and preserve evidence through analys
  await page.screenshot({path:info.outputPath("selection-review-light-desktop.png"),fullPage:true});
  await page.setViewportSize({width:390,height:844});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);await page.screenshot({path:info.outputPath("selection-review-light-mobile.png"),fullPage:true});
  await expectProductColumns(decisionCards,"stack");
- await page.getByRole("combobox",{name:"显示主题"}).selectOption("dark");await expect(page.locator("html")).toHaveClass(/dark/);await page.screenshot({path:info.outputPath("selection-review-dark-mobile.png"),fullPage:true});
+ await selectColorMode(page,"dark");await expect(page.locator("html")).toHaveClass(/dark/);await page.screenshot({path:info.outputPath("selection-review-dark-mobile.png"),fullPage:true});
  const accessibility=await new AxeBuilder({page}).include(".console-page").withTags(["wcag2a","wcag2aa"]).analyze();expect(accessibility.violations.filter(v=>v.impact==="critical"||v.impact==="serious")).toEqual([]);
  await page.getByRole("button",{name:"开始评估"}).first().click();await page.getByLabel("选择理由").fill("已独立核对保存资料，批准进一步测试。");await page.getByRole("button",{name:"批准测试",exact:true}).click();await expect(page.getByText("批准测试",{exact:true}).first()).toBeVisible();
  const transfer=new URL((await page.getByRole("link",{name:"批次 1 · 核对 1 件商品"}).getAttribute("href"))!,origin);expect(JSON.parse(transfer.searchParams.get("transfer")!)).toEqual([candidates[0].observation.ref.selection]);expect(starts).toBe(1);
- await page.getByRole("combobox",{name:"显示主题"}).selectOption("light");await expect(page.locator("html")).toHaveClass(/light/);
+ await selectColorMode(page,"light");await expect(page.locator("html")).toHaveClass(/light/);
  await page.setViewportSize({width:1440,height:1000});await page.goto("/workbench/supply/selection");await expect(page.getByRole("heading",{name:"智能选品业务流程"})).toBeVisible();await page.screenshot({path:info.outputPath("selection-home-light-desktop.png"),fullPage:true});await page.getByRole("link",{name:/挑选重点商品/}).click();await expect(page.getByRole("heading",{name:"智能选品",level:1})).toBeVisible();await page.screenshot({path:info.outputPath("selection-list-light-desktop.png"),fullPage:true});
 });
