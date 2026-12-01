@@ -26,12 +26,16 @@ afterEach(() => {
 
 it("renders unified base and real service observations without a subscription gate", () => {
   render(<CommercialOverviewView data={commercialOverviewFixture()} />);
-  expect(screen.getByText("基础方案")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "基础方案 · 按需使用" })).toBeVisible();
   expect(screen.getByText("2 家生效中")).toBeVisible();
-  expect(screen.getByRole("link", { name: "购买资源" })).toHaveAttribute(
-    "href",
-    "/workbench/plans/options",
-  );
+  const links = within(screen.getByRole("region", { name: "管理入口" })).getAllByRole("link");
+  expect(links.map(link => [link.textContent, link.getAttribute("href")])).toEqual([
+    ["进入套餐方案", "/workbench/plans/options"],
+    ["进入我的权益", "/workbench/plans/entitlements"],
+    ["进入用量明细", "/workbench/plans/usage"],
+    ["进入充值中心", "/workbench/plans/top-up"],
+    ["进入账单与订单", "/workbench/plans/orders"],
+  ]);
   expect(screen.queryByText(/¥168|未提供|专业版/)).not.toBeInTheDocument();
 });
 it("filters actual resource ledger rows on the server and preserves exact resource units", async () => {

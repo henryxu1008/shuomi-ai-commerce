@@ -1,34 +1,175 @@
-import {formatMicropoints,parseDisplayPoints} from "@/lib/contracts/ai-points";
-import Image from "next/image";
+import { ArrowRight, BadgeCheck, ChartNoAxesCombined, Layers, ReceiptText, Wallet } from "lucide-react";
 import Link from "next/link";
-import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import type { CommercialOverview } from "@/lib/api/commercial";
-import styles from "../console/primary-overview.module.css";
+import type { CommercialResources } from "@/lib/api/commercial-billing";
+import type { getStorageSummary } from "@/lib/api/storage-capacity";
+import { formatMicropoints, parseDisplayPoints } from "@/lib/contracts/ai-points";
+import { formatStorageCapacity } from "@/lib/utils/format-storage-capacity";
+import { EntitlementTime } from "./entitlement-time";
+import { walletPath } from "./resource-catalog-display";
+import styles from "./plans-overview.module.css";
 
 const entries = [
-  ["套餐方案", "计费方案", "查看店铺基础服务与按需计费规则", "/workbench/plans/options", "teal"],
-  ["我的权益", "当前权益", "查看店铺服务状态与已开通能力", "/workbench/plans/entitlements", "blue"],
-  ["用量明细", "实际消耗", "查看AI点数、数据与服务使用记录", "/workbench/plans/usage", "purple"],
-  ["充值中心", "资源充值", "企业钱包充值与资源购买", "/workbench/plans/top-up", "orange"],
-  ["账单与订单", "费用记录", "查看充值、购买与续费订单", "/workbench/plans/orders", "green"],
-];
-export function PlansOverview({ data }: { data: CommercialOverview }) {
-  const stores = data.store_services.state === "available" ? data.store_services.value : null;
-  const balance = (type: string) => {
-    const value = data.resources.state === "available" ? data.resources.value.resources.find(r => r.resource_type === type) : null;
-    return value?.state === "recorded" ? (value.resource_type==="ai_point"?formatMicropoints(parseDisplayPoints(value.available)+parseDisplayPoints(value.allocated)):(BigInt(value.available)+BigInt(value.allocated)).toLocaleString("zh-CN")) : value?.state === "not_recorded" ? "尚无余额记录" : "暂不可用";
+  { title: "套餐方案", description: "查看店铺服务与按需计费规则。", href: "/workbench/plans/options", icon: Layers, tone: "purple" },
+  { title: "我的权益", description: "查看店铺服务期限和企业已购资源。", href: "/workbench/plans/entitlements", icon: BadgeCheck, tone: "blue" },
+  { title: "用量明细", description: "按时间查看 AI 点数、数据及店铺使用记录。", href: "/workbench/plans/usage", icon: ChartNoAxesCombined, tone: "purple" },
+  { title: "充值中心", description: "为企业钱包充值，按需购买资源。", href: walletPath, icon: Wallet, tone: "amber" },
+  { title: "账单与订单", description: "查看企业费用、充值和购买记录。", href: "/workbench/plans/orders", icon: ReceiptText, tone: "green" },
+] as const;
+
+type StorageSummary = Awaited<ReturnType<typeof getStorageSummary>>["summary"];
+export type PlansStorage =
+  | { state: "loading" }
+  | { state: "unavailable" }
+  | { state: "available"; summary: StorageSummary };
+
+function pointsAmount(value: string) {
+  const [whole, fraction] = formatMicropoints(parseDisplayPoints(value)).split(".");
+  const integer = BigInt(whole).toLocaleString("zh-CN");
+  return fraction ? `${integer}.${fraction} 点` : `${integer} 点`;
+}
+
+function wholeAmount(value: bigint, unit: "条" | "期") {
+  return `${value.toLocaleString("zh-CN")} ${unit}`;
+}
+
+function planBalances(resources: CommercialResources["resources"]) {
+  const periods = resources.find(resource => resource.resource_type === "store_renewal_period");
+  const points = resources.find(resource => resource.resource_type === "ai_point");
+  const data = resources.find(resource => resource.resource_type === "data_row");
+  const missing = (resource: CommercialResources["resources"][number] | undefined, label = "余额") =>
+    resource?.state === "not_recorded" ? `尚无${label}记录` : "暂不可用";
+
+  return {
+    periods: periods?.state === "recorded" ? {
+      balance: wholeAmount(BigInt(periods.available), "期"),
+      detail: `可分配 · 成员可用 ${wholeAmount(BigInt(periods.allocated), "期")}`,
+    } : { balance: missing(periods), detail: "店铺服务续费期数" },
+    points: points?.state === "recorded" ? {
+      balance: pointsAmount(points.available),
+      used: `累计已使用 ${pointsAmount(points.consumed)}`,
+    } : { balance: missing(points), used: missing(points, "用量") },
+    data: data?.state === "recorded" ? {
+      balance: wholeAmount(BigInt(data.available) + BigInt(data.allocated), "条"),
+      used: `累计已使用 ${wholeAmount(BigInt(data.consumed), "条")}`,
+    } : { balance: missing(data), used: missing(data, "用量") },
   };
-  return <div className={`${styles.stack} ${styles.plans}`}>
-    <Card className={`${styles.panel} ${styles.plan}`}><div className={styles.heroHeader}><div><p className={styles.label}>当前计费方式</p><h2>{data.base_plan.name}</h2><p className={styles.description}>按需使用 · 店铺服务按30天周期订购；AI点数与数据资源预付使用。</p></div><div className={styles.actions}><Button asChild variant="outline" size="sm"><Link href="/workbench/plans/entitlements" prefetch={false}>查看我的权益</Link></Button><Button asChild size="sm"><Link href="/workbench/plans/top-up" prefetch={false}>进入钱包</Link></Button></div></div>
-      <div className={styles.metrics}><div data-tone="blue"><span>店铺服务</span><strong>{stores ? `${stores.active} 家生效中` : "暂不可用"}</strong><small>{stores ? `${stores.expiring_soon} 家7天内到期` : "未取得店铺服务统计"}</small></div><div data-tone="teal"><span>AI点数余额</span><strong>{balance("ai_point")}</strong><small>企业可用余额 · 不按月清零</small></div><div data-tone="purple"><span>数据余额（条）</span><strong>{balance("data_row")}</strong><small>企业可用余额 · 按成功保存结果扣减</small></div></div>
-    </Card>
-    <header className={styles.sectionHeading}><h2>管理入口</h2><p>方案、权益、用量、充值和账单分别管理，避免信息混在一起。</p></header>
-    <div className={styles.entriesFive}>{entries.map(([title, subtitle, description, href, tone]) => <Card key={href} className={styles.entry} data-tone={tone}><h3>{title}</h3><p className={styles.entrySubtitle}>{subtitle}</p><p className={styles.description}>{description}</p><Button asChild variant="outline" size="sm"><Link href={href} prefetch={false}>{title === "套餐方案" ? "购买资源" : "进入"}</Link></Button></Card>)}</div>
-    <div className={styles.columns}>
-      <Card className={styles.panel}><header className={styles.heroHeader}><div><h2>近30天用量</h2><p className={styles.description}>周期汇总尚未接入，完整消费记录进入「用量明细」。</p></div><Link className={styles.textLink} href="/workbench/plans/usage" prefetch={false}>查看明细 →</Link></header><div className={styles.usage}>{[["AI点数", balance("ai_point"), "teal"], ["数据服务", balance("data_row"), "purple"]].map(([title, value, tone]) => <div key={title} data-tone={tone}><div><strong>{title}</strong><span>已使用 —</span></div><div className={styles.track} aria-label={`${title}近30天用量未接入`} /><small>当前余额 {value} · 未取得近30天用量汇总</small></div>)}<div data-tone="blue"><div><strong>店铺服务</strong><span>{stores ? `当前${stores.active}家生效中` : "暂不可用"}</span></div><small>{stores ? `${stores.expiring_soon}家7天内到期` : "未取得店铺服务统计"}</small></div></div></Card>
-      <Card className={styles.panel}><h2>费用与提醒</h2><p className={styles.description}>需要处理的权益与费用事项</p><div className={styles.notices}><div><Image src="/figma/primary-homepages/plans-imgEllipse.svg" width={8} height={8} alt="" /><div><strong>店铺服务</strong><p>{stores ? `${stores.expiring_soon}家店铺7天内到期` : "到期统计暂不可用"}</p></div><Link href="/workbench/plans/entitlements" prefetch={false}>查看</Link></div><div><Image src="/figma/primary-homepages/plans-imgEllipse1.svg" width={8} height={8} alt="" /><div><strong>资源余额</strong><p>按业务需要购买AI点数与数据额度</p></div><Link href="/workbench/plans/top-up" prefetch={false}>充值</Link></div></div><p className={styles.description}>最近订单请进入账单查看。</p><Link className={styles.textLink} href="/workbench/plans/orders" prefetch={false}>查看账单 →</Link></Card>
+}
+
+export function PlansOverview({ data, storage }: { data: CommercialOverview; storage?: PlansStorage }) {
+  const stores = data.store_services.state === "available" ? data.store_services.value : undefined;
+  const { periods, points, data: dataRows } = planBalances(
+    data.resources.state === "available" ? data.resources.value.resources : [],
+  );
+  const capacity = storage?.state === "available" ? storage.summary : undefined;
+  const storageStatus = storage?.state === "loading" ? "正在读取存储容量…" : "暂时无法读取存储容量";
+  const storageRemaining = capacity ? formatStorageCapacity(capacity.remaining_bytes) : storageStatus;
+
+  const metrics = [
+    { title: "店铺服务期数", value: periods.balance, detail: periods.detail, tone: "purple" },
+    { title: "AI 点数余额", value: points.balance, detail: "企业可用点数 · 不按月清零", tone: "blue" },
+    { title: "数据额度", value: dataRows.balance, detail: "企业可用条数 · 含成员可用额度", tone: "amber" },
+    ...(storage ? [{
+      title: "企业存储剩余容量",
+      value: storageRemaining,
+      detail: capacity
+        ? `总容量 ${formatStorageCapacity(capacity.quota_bytes)} · 预占 ${formatStorageCapacity(capacity.reserved_bytes)}`
+        : "前往「我的权益」查看容量详情。",
+      tone: "green",
+    }] : []),
+  ];
+
+  return (
+    <div className={styles.stack}>
+      <Card className={styles.panel} role="region" aria-labelledby="plans-billing-model">
+        <header>
+          <p className={styles.eyebrow}>当前计费方式</p>
+          <h2 id="plans-billing-model">{data.base_plan.name} · 按需使用</h2>
+          <p className={styles.description}>
+            店铺服务每 {data.base_plan.store_period_days} 天为一期，AI 点数和数据额度预付使用。
+            {storage ? "企业存储扩容单独计费。" : ""}
+          </p>
+        </header>
+        <dl className={styles.metrics}>
+          {metrics.map(({ title, value, detail, tone }) => (
+            <div className={styles.metric} key={title} data-tone={tone}>
+              <dt>{title}</dt>
+              <dd><strong>{value}</strong><small>{detail}</small></dd>
+            </div>
+          ))}
+        </dl>
+      </Card>
+
+      <Card className={styles.panel} role="region" aria-labelledby="plans-management">
+        <h2 id="plans-management">管理入口</h2>
+        <div className={styles.entries}>
+          {entries.map(({ title, description, href, icon: Icon, tone }) => (
+            <article className={styles.entry} key={href} data-tone={tone}>
+              <header>
+                <span className={styles.entryIcon}><Icon size={19} aria-hidden="true" /></span>
+                <h3>{title}</h3>
+              </header>
+              <p className={styles.description}>{description}</p>
+              <Button asChild size="sm" variant="outline">
+                <Link href={href} prefetch={false}>进入{title}<ArrowRight size={14} aria-hidden="true" /></Link>
+              </Button>
+            </article>
+          ))}
+        </div>
+      </Card>
+
+      <div className={styles.columns}>
+        <Card className={styles.panel} role="region" aria-labelledby="plans-usage">
+          <header className={styles.sectionActions}>
+            <div>
+              <h2 id="plans-usage">用量概览</h2>
+              <p className={styles.description}>近 30 天用量可在「用量明细」按日期查看。</p>
+            </div>
+            <Link className={styles.textLink} href="/workbench/plans/usage" prefetch={false}>查看用量明细</Link>
+          </header>
+          <dl className={styles.rows}>
+            <div><dt>AI 点数</dt><dd>{points.used}</dd></div>
+            <div><dt>数据服务</dt><dd>{dataRows.used}</dd></div>
+            <div>
+              <dt>店铺服务</dt>
+              <dd>{stores ? <><strong>{stores.active} 家生效中</strong><small>共 {stores.records} 家店铺</small></> : "暂不可用"}</dd>
+            </div>
+            {storage ? (
+              <div>
+                <dt>企业存储</dt>
+                <dd>{capacity ? `已占用 ${formatStorageCapacity(capacity.occupied_bytes)}` : storage.state === "loading" ? "读取中" : "暂不可用"}</dd>
+              </div>
+            ) : null}
+          </dl>
+        </Card>
+
+        <Card className={styles.panel} role="region" aria-labelledby="plans-reminders">
+          <h2 id="plans-reminders">费用与提醒</h2>
+          <ul className={styles.rows}>
+            <li>
+              <div>
+                <strong>店铺服务</strong>
+                <p>{stores ? `7 天内到期 ${stores.expiring_soon} 家 · 已到期 ${stores.expired} 家` : "暂时无法读取到期情况。"}</p>
+              </div>
+              <Link className={styles.textLink} href="/workbench/plans/entitlements" prefetch={false}>查看权益</Link>
+            </li>
+            <li>
+              <div><strong>资源补充</strong><p>可按需购买店铺期数、AI 点数或数据额度。</p></div>
+              <Link className={styles.textLink} href={walletPath} prefetch={false}>前往充值</Link>
+            </li>
+          </ul>
+          <Link className={styles.textLink} href="/workbench/plans/orders" prefetch={false}>查看账单与订单</Link>
+        </Card>
+      </div>
+
+      <details className={styles.details}>
+        <summary>计费规则与数据时间</summary>
+        <p>店铺服务需先连接平台，再开通或续费。企业已购预付资源不按月清零，成员 AI 点数月度上限按 UTC 自然月计算。</p>
+        <p>方案与店铺摘要读取于 <EntitlementTime value={data.observed_at} /></p>
+        {capacity ? <p>存储容量读取于 <EntitlementTime value={capacity.observed_at} /></p> : null}
+      </details>
     </div>
-    <details className={styles.description}><summary>计费规则与观察时间</summary><p>店铺1期为30天；购买后先完成平台连接，再开通或续费。企业已购资源不按月清零；成员AI月度上限按UTC自然月管理。</p><p>观察时间：{data.observed_at.replace("T", " ").replace("Z", " UTC")}</p></details>
-  </div>;
+  );
 }

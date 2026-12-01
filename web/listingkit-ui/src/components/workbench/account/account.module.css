@@ -202,12 +202,6 @@
 @media (max-width: 767px) { .overview, .overviewLinks { grid-template-columns: 1fr; } .overviewMetric { padding: 12px 0 0; border-left: 0; border-top: 1px solid var(--border); } .profileForm { grid-template-columns: 1fr; } .enterpriseResources { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 480px) { .status .fields { grid-template-columns: 1fr; } .status .fields > div { min-height: 80px; } }
 
-.alignedPage { min-width: 0; }
-.alignedPage :global(.console-breadcrumb), .alignedPage :global(.console-page-header) { background: var(--card); border: 1px solid var(--border); }
-.alignedPage :global(.console-breadcrumb) { padding: 18px 22px 6px; margin-bottom: 0; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; }
-.alignedPage :global(.console-page-header) { align-items: flex-start; min-height: 0; padding: 0 22px 18px; margin-bottom: 18px; border-top: 0; border-radius: 0 0 var(--radius) var(--radius); }
-.alignedPage :global(.console-page-header h1) { border-inline-start: 3px solid var(--console-blue); padding-inline-start: 11px; line-height: 1.25; letter-spacing: normal; }
-.alignedPage :global(.console-description) { margin-top: 6px; }
 .accountNavigation { display: flex; flex-wrap: wrap; min-width: 0; gap: 5px; padding: 7px; margin-bottom: 14px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
 .accountNavigation a { display: inline-flex; align-items: center; min-height: 38px; padding: 6px 12px; color: var(--muted-foreground); border-radius: var(--control-radius); font-size: var(--body-text-size); }
 .accountNavigation a:hover, .accountNavigation a:is([aria-current="page"], [aria-current="location"]) { background: var(--accent); color: var(--accent-foreground); }
@@ -239,7 +233,6 @@
   .summaryGrid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 490px) {
-  .alignedPage :global(.console-breadcrumb), .alignedPage :global(.console-page-header) { padding-inline: 14px; }
   .profileSummary, .summaryPanel { padding: 16px; }
   .summaryPanel .fields { grid-template-columns: minmax(0, 1fr); }
 }

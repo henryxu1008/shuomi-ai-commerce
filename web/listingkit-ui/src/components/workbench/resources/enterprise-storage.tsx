@@ -6,12 +6,12 @@ import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {getCommercialWallet} from "@/lib/api/commercial-billing";
 import {createStorageOrder,createStorageQuote,getStorageOffers,getStorageSummary,readStorageOrder,type StorageQuote} from "@/lib/api/storage-capacity";
+import {formatStorageCapacity as gib} from "@/lib/utils/format-storage-capacity";
 import {pendingSchema,readPending} from "../commercial/resource-purchase-panel";
 import {resourcePurchaseHref,walletBalanceId,walletPath} from "../commercial/resource-catalog-display";
 import { EntitlementTime } from "../commercial/entitlement-time";
 import styles from "./enterprise-storage.module.css";
 const subscribe=(f:()=>void)=>{window.addEventListener("storage-purchase-pending",f);window.addEventListener("storage",f);return()=>{window.removeEventListener("storage-purchase-pending",f);window.removeEventListener("storage",f)}};
-const gib=(v:string)=>{const n=BigInt(v),scaled=n*BigInt(100)/BigInt(1073741824);if(n>BigInt(0)&&scaled===BigInt(0))return "< 0.01 GiB";return `${scaled/BigInt(100)}.${(scaled%BigInt(100)).toString().padStart(2,"0")} GiB`};
 const money=(v:string)=>{const n=BigInt(v);return `¥${n/BigInt(100)}.${(n%BigInt(100)).toString().padStart(2,"0")}`};
 type Props={userId:string;organizationId:string;scope:string;sequence:number;canPurchase:boolean;readOnly?:boolean;purchaseHref?:string;inWallet?:boolean;emphasizeAvailability?:boolean};
 export function EnterpriseStorage(props:Props){return <ScopedStorage key={JSON.stringify([props.userId,props.organizationId,props.scope])} {...props}/>}

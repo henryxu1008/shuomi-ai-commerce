@@ -9,6 +9,6 @@ it("counts allocated free data in the enterprise usable balance",()=>{
  const balance=data.resources.value.resources.find(r=>r.resource_type==="data_row")!;
  Object.assign(balance,{state:"recorded",available:"0",allocated:"100",reserved:"15",consumed:"0"});
  render(<PlansOverview data={data}/>);
- const label=screen.getByText("数据余额（条）");
- expect(within(label.closest("article")??label.parentElement!).getByText("100")).toBeInTheDocument();
+ const label=screen.getByText("数据额度");
+ expect(within(label.parentElement!).getByText("100 条")).toBeInTheDocument();
 });
