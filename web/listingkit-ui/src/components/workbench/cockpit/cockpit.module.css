@@ -59,6 +59,15 @@
 .alertStat b { display: block; color: var(--stat-tone); }
 .alertStat small { display: block; margin-block-start: 3px; color: var(--muted-foreground); font-size: var(--caption-text-size); }
 
+.orderException { padding: 14px 16px; border: 1px solid var(--console-border, var(--border)); border-radius: var(--radius); background: var(--console-card, var(--card)); }
+.orderExceptionSummary, .orderExceptionAction { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.orderExceptionSummary { justify-content: space-between; }
+.orderExceptionSummary h2 { margin: 0; font-size: var(--section-title-size); font-weight: 650; }
+.orderExceptionAction strong { font-size: var(--section-title-size); font-variant-numeric: tabular-nums; }
+.orderExceptionScope, .orderExceptionDetails { margin: 5px 0 0; color: var(--muted-foreground); font-size: var(--caption-text-size); line-height: 1.65; overflow-wrap: anywhere; }
+.orderExceptionDetails summary { cursor: pointer; width: fit-content; color: var(--foreground); }
+.orderExceptionDetails ul { list-style: disc; margin: 4px 0 0; padding-inline-start: 18px; }
+
 .alertStats.goalMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .cockpitMetric { min-height: 86px; padding: 14px 16px; }
 .cockpitMetric[data-tone="goal"] { --stat-tone: var(--console-purple); }

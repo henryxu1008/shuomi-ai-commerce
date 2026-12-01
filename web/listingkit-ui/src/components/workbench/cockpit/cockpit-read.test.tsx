@@ -62,6 +62,42 @@ it.each(["alerts","advice"] as const)("%s shows the full count and sends bounded
  await waitFor(()=>{const q=new URL(requests.at(-1)!,"https://app.test").searchParams;expect(q.get("search")).toBe("真实");expect(q.get("page")).toBe("1");});
 });
 
+it("summarizes covered order exceptions separately and links to the same store's exceptional orders", async () => {
+ const source = { storeId: id, syncId: id, status: "completed", observedAt: "2026-10-10T01:00:00Z", start: "2026-09-10T00:00:00Z", end: "2026-10-10T00:00:00Z", errorCode: "" };
+ const observations = { ...rules.observations, state: "latest_incomplete", exceptional: 3, sources: [source] };
+ context.permissions = ["workbench.cockpit.alerts.read", "workbench.cockpit.advice.read"];
+ route.search = new URLSearchParams({ storeId: id }).toString();
+ vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("capabilities") ? caps : { ...visibleRules, observations })));
+ const queryClient = client();
+ const view = render(<QueryClientProvider client={queryClient}><CockpitPage mode="alerts" /></QueryClientProvider>);
+ const summary = await screen.findByRole("region", { name: "订单履约异常" });
+ expect(within(summary).getByText("3 笔")).toBeVisible();
+ expect(within(summary).getByText(/仅统计已同步的 SHEIN 订单/)).toBeVisible();
+ expect(within(summary).getByText(/最近同步未完成/)).toBeVisible();
+ fireEvent.click(within(summary).getByText("查看店铺与统计范围"));
+ expect(within(summary).getByText("真实店铺")).toBeVisible();
+ const link = within(summary).getByRole("link", { name: "查看异常订单" });
+ const destination = new URL(link.getAttribute("href")!, window.location.origin);
+ expect(destination.pathname).toBe("/workbench/store-orders/records");
+ expect(Object.fromEntries(destination.searchParams)).toEqual({ status: "exceptional", storeId: id });
+ expect(within(screen.getByRole("group", { name: "全部预警" })).getByText("2")).toBeVisible();
+
+ view.rerender(<QueryClientProvider client={queryClient}><CockpitPage mode="advice" /></QueryClientProvider>);
+ expect(await screen.findByRole("region", { name: "建议队列" })).toBeVisible();
+ expect(screen.queryByRole("region", { name: "订单履约异常" })).not.toBeInTheDocument();
+ expect(screen.queryByText(/平台订单观察/)).not.toBeInTheDocument();
+});
+
+it("does not present an incomplete sync with no saved sources as zero abnormal orders", async () => {
+ context.permissions = ["workbench.cockpit.alerts.read"];
+ const observations = { ...rules.observations, state: "incomplete" };
+ vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("capabilities") ? caps : { ...rules, observations })));
+ render(<QueryClientProvider client={client()}><CockpitPage mode="alerts" /></QueryClientProvider>);
+ const summary = await screen.findByRole("region", { name: "订单履约异常" });
+ expect(within(summary).getByText("暂无数据")).toBeVisible();
+ expect(within(summary).queryByText("0 笔")).not.toBeInTheDocument();
+});
+
 it.each([goalRule, storeRule])("opens the original $kind alert with its query period", async rule => {
  context.permissions = ["workbench.cockpit.alerts.read", "workbench.cockpit.advice.read"];
  route.search = new URLSearchParams(period).toString();

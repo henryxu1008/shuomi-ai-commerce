@@ -439,6 +439,74 @@ function FactForm({ record, storeId, period, today, commands, close }: { record:
 function RuleDetail({ rule, name }: { rule: CockpitRule; name?: string }) {
  return <><div className={styles.inline}><Badge state={ruleState(rule.level)} /><span>{name ?? "企业目标"} · 人工经营规则</span></div><h2>{rule.title}</h2><p>{rule.reason}</p><div className={styles.stats}><div>依据区间<strong>{rule.period.startDate} 至 {rule.period.endDate}</strong></div><div>完整净利润<strong>{rule.profit != null ? moneyText(rule.profit) : "待完整数据"}</strong></div></div>{rule.goalBasis && <p>目标 V{rule.goalRevision}：{moneyText(rule.goalBasis.target)}；正常阈值 {rule.goalBasis.normalBps / 100}%，关注阈值 {rule.goalBasis.attentionBps / 100}%，截至 {rule.goalBasis.evaluation.through} 的利润进度 {ratioText(rule.goalBasis.evaluation.completion)}，净利润率 {ratioText(rule.goalBasis.evaluation.totals.margin)}。</p>}{!rule.goalBasis && <p>当前保存记录 {rule.recordCount ?? 0} 条；缺口 {rule.gapCount ?? 0} 个，跨界排除 {rule.excludedCount ?? 0} 条。</p>}<div className={styles.previewNotice}><h3>建议处理</h3><p>{rule.advice}</p><Link className={styles.primaryLink} href={rule.actionPath}>{rule.actionLabel} →</Link></div><p className={styles.note}>依据读取时间：{rule.capturedAt}。规则不保存处理状态；核查后刷新当前事实。</p></>;
 }
+type OrderCoverage = z.infer<typeof cockpitRules>["observations"];
+const orderCoverageTime = new Intl.DateTimeFormat("zh-CN", {
+ timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short", hourCycle: "h23",
+});
+
+function OrderExceptionSummary({ coverage, stores, storeId }: {
+ coverage: OrderCoverage;
+ stores: CockpitCapabilities["stores"];
+ storeId: string;
+}) {
+ const { state, sources, latest, exceptional } = coverage;
+ const hasData = sources.length > 0 && (state === "available" || state === "incomplete" || state === "latest_incomplete");
+ const status = {
+  available: "已同步范围完整",
+  incomplete: hasData ? "统计范围不完整" : "当前范围暂无已同步订单",
+  latest_incomplete: hasData ? "最近同步未完成，显示已保存范围" : "最近同步未完成，暂无已保存订单数据",
+  unavailable: "暂时无法读取订单数据",
+  permission_required: "需要订单与店铺访问权限",
+  no_active_store: "当前范围没有已启用的 SHEIN 店铺",
+ }[state];
+ const formatTime = (value: string) => orderCoverageTime.format(new Date(value));
+ const range = (source: OrderCoverage["sources"][number]) =>
+  source.start && source.end ? `${formatTime(source.start)} 至 ${formatTime(source.end)}` : "平台未提供";
+ const ranges = new Set(sources.map(range));
+ const lastSync = Math.max(...sources.flatMap(source => source.observedAt ? [Date.parse(source.observedAt)] : []));
+ const coveredStores = new Set(sources.map(source => source.storeId)).size;
+ const storeNames = new Map(stores.map(store => [store.id, store.name]));
+ const incompleteStores = state === "latest_incomplete" ? new Set(
+  latest.filter(sync => ["failed", "suspended", "partial"].includes(sync.status))
+   .map(sync => storeNames.get(sync.storeId) ?? "授权店铺"),
+ ) : new Set<string>();
+ const params = new URLSearchParams({ status: "exceptional" });
+ if (storeId) params.set("storeId", storeId);
+
+ return (
+  <section className={styles.orderException} aria-labelledby="order-exception-heading">
+   <div className={styles.orderExceptionSummary}>
+    <div>
+     <h2 id="order-exception-heading">订单履约异常</h2>
+     <p className={styles.orderExceptionScope}>{hasData ? `仅统计已同步的 SHEIN 订单 · 覆盖 ${coveredStores} 家店铺` : "当前统计来源为 SHEIN"} · {status}</p>
+    </div>
+    <div className={styles.orderExceptionAction}>
+     <strong>{hasData ? `${exceptional.toLocaleString("zh-CN")} 笔` : "暂无数据"}</strong>
+     {hasData && <Button asChild size="sm" variant="outline"><Link href={coverage.actionPath + "/records?" + params} prefetch={false}>查看异常订单</Link></Button>}
+    </div>
+   </div>
+   {hasData && <>
+    <p className={styles.orderExceptionScope}>
+     订单统计区间 {ranges.size === 1 ? range(sources[0]) : "按店铺查看"} · 已保存数据最近同步 {Number.isFinite(lastSync) ? <time dateTime={new Date(lastSync).toISOString()}>{orderCoverageTime.format(lastSync)}（UTC+8）</time> : "平台未提供"}
+    </p>
+    <details className={styles.orderExceptionDetails}>
+     <summary>查看店铺与统计范围</summary>
+     <ul>
+      {sources.map(source => <li key={source.syncId}>
+       <strong>{storeNames.get(source.storeId) ?? "授权店铺"}</strong> · 订单区间 {range(source)} · 同步时间 {source.observedAt ? formatTime(source.observedAt) : "平台未提供"}
+      </li>)}
+     </ul>
+    </details>
+   </>}
+   {incompleteStores.size > 0 &&
+    <p className={styles.orderExceptionScope}>
+     最近同步未完成的店铺包括 {[...incompleteStores].join("、")}。
+    </p>
+   }
+  </section>
+ );
+}
+
 function Rules({ mode, scope, capabilities, linked }: { mode: "alerts" | "advice"; scope: CockpitScope; capabilities: CockpitCapabilities; linked: URLSearchParams }) {
  const [period, setPeriod] = useState(()=>linkedPeriod(capabilities.today, linked)), [page, setPage] = useState(1), [level, setLevel] = useState(()=>["critical","attention","data"].includes(linked.get("level")??"")?linked.get("level")!:""), [kind, setKind] = useState(()=>["period_loss","goal_assessment","data_missing"].includes(linked.get("kind")??"")?linked.get("kind")!:""), [storeId, setStoreId] = useState(()=>linked.get("storeId")??""), [search,setSearch]=useState(""), [selected, setSelected] = useState(()=>linked.get("ruleId")?.slice(0,250)??"");
  const query = new URLSearchParams({ ...period, page: String(page), level, kind, search }); if (storeId) query.append("storeId", storeId);
@@ -475,6 +543,7 @@ function Rules({ mode, scope, capabilities, linked }: { mode: "alerts" | "advice
     <strong>{count}</strong><div><b>{label}</b><small>{note}</small></div>
    </Card>)}
   </div>}
+  {mode === "alerts" && data && !rules.error && <OrderExceptionSummary coverage={data.observations} stores={capabilities.stores} storeId={storeId} />}
   {mode === "advice" && toolbar}
   {mode === "alerts" && <div className={styles.alertPanel}>
    {toolbar}
@@ -526,12 +595,12 @@ function Rules({ mode, scope, capabilities, linked }: { mode: "alerts" | "advice
         <p>{current.title} · {current.period.startDate} 至 {current.period.endDate}</p>
        </div>
        <div className={styles.adviceEvidence}><RuleDetail rule={current} name={storeName(current)} /></div>
-      </> : <Empty title="当前范围没有触发经营规则">这仅表示已读取范围内没有规则结果；缺少平台观察仍按下方状态显示。</Empty>}
+      </> : <Empty title="当前范围没有触发经营规则">可调整筛选条件查看其他经营期间或店铺。</Empty>}
      </section>
     </div>
     {pagination}
    </>}
-   <Panel title="平台订单观察 · 独立于人工经营期间"><p>来源：已有 SHEIN 订单观察；这里只读保存事实。其观察日期和范围与上方经营期间独立。</p><p>观察状态：{{ unavailable: "当前未取得观察能力", permission_required: "需要订单观察 / 店铺权限", no_active_store: "暂无可观察的启用店铺", available: "已保存观察范围完整", incomplete: "已保存观察范围不完整", latest_incomplete: "最新获取未完成，已有事实保留原时间" }[rules.data.observations.state]}。</p>{["available", "incomplete", "latest_incomplete"].includes(rules.data.observations.state) && <p>已保存范围内平台异常订单：{rules.data.observations.exceptional}；{rules.data.observations.complete ? "范围完整" : "范围不完整，不代表店铺全部订单"}。</p>}<details><summary>查看来源、观察时间与范围</summary>{rules.data.observations.sources.map(source => <p key={source.syncId}>{capabilities.stores.find(s => s.id === source.storeId)?.name ?? "授权店铺"} · {source.status} · {source.observedAt ?? "无完成时间"}<br />{source.start ?? "范围未知"} 至 {source.end ?? "范围未知"} · 观察编号 {source.syncId}</p>)}{rules.data.observations.latest.map(source => <p key={"latest" + source.syncId}>最近获取：{source.status} {source.errorCode} · {source.observedAt ?? "尚无完成时间"}</p>)}</details><Link className={styles.secondaryLink} href={rules.data.observations.actionPath}>到订单履约核查，发货 / 售后由人到平台处理 →</Link></Panel><p className={styles.note}>人工经营事实读取时间：{rules.data.capturedAt} · AI方案与确认后自动创建任务尚未开放。</p>
+   <p className={styles.note}>人工经营事实读取时间：{rules.data.capturedAt} · AI方案与确认后自动创建任务尚未开放。</p>
   </> : null}
  </>;
 }
