@@ -59,9 +59,16 @@ func (a *Activities) deriveImageSetSlotProjection(ctx context.Context, current i
 	}
 	fact, err := facts.ReadGenerationFact(ctx, reservation.Identity)
 	if errors.Is(err, imageagent.ErrRunNotFound) {
-		// Absence alone is not no-dispatch proof: an unknown activity may still
-		// be finishing. Only an explicit original pre-dispatch outcome qualifies.
-		if result.Slot.Status == imageagent.SlotStatusBlocked && input.Result.EffectPhase == imageagent.SlotEffectV3ProviderNotDispatched && terminalEffectPhaseForErrorCode(result.ErrorCode) == imageagent.SlotEffectV3ProviderNotDispatched && (errors.Is(effectErr, imageagent.ErrRunNotFound) || effect.Phase == imageagent.SlotEffectV3ProviderNotDispatched) {
+		// A saved cancellation fences new claims under the repository's Run
+		// lock. An existing claim still owns the original outcome.
+		cancelledWithoutClaim := verification != nil && current.StopsOwnProductImageDispatch(input.PlanRevision) && errors.Is(effectErr, imageagent.ErrRunNotFound)
+		knownPreDispatch := input.Result.EffectPhase == imageagent.SlotEffectV3ProviderNotDispatched &&
+			terminalEffectPhaseForErrorCode(result.ErrorCode) == imageagent.SlotEffectV3ProviderNotDispatched &&
+			(errors.Is(effectErr, imageagent.ErrRunNotFound) || effect.Phase == imageagent.SlotEffectV3ProviderNotDispatched)
+		if result.Slot.Status == imageagent.SlotStatusBlocked && (knownPreDispatch || cancelledWithoutClaim) {
+			if !knownPreDispatch {
+				result.ErrorCode = imageagent.SlotProviderNotDispatchedCode
+			}
 			result.Attempt = 0
 			result.Closure = &imageagent.ImageSlotClosure{UnitVersion: "ai-micropoint-v1", Kind: "not_dispatched"}
 			return result, nil

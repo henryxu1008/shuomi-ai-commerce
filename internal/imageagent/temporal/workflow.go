@@ -1640,6 +1640,8 @@ func (s *workflowUpdateState) commandIngress() imageagent.CommandIngress {
 	}()}
 }
 
+const commandIngressExhaustedCommit = "command-ingress:exhausted"
+
 func (s *workflowUpdateState) persistIngressExhaustion(ctx workflow.Context) error {
 	if s.ingressExhausted {
 		return nil
@@ -1653,7 +1655,7 @@ func (s *workflowUpdateState) persistIngressExhaustion(ctx workflow.Context) err
 			receipt = s.pendingReceipt(s.pendingActionID, record)
 		}
 	}
-	if err := s.effects.persistPendingCommand(ctx, *s.input, receipt, ingress, "command-ingress:exhausted"); err != nil {
+	if err := s.effects.persistPendingCommand(ctx, *s.input, receipt, ingress, commandIngressExhaustedCommit); err != nil {
 		return err
 	}
 	s.ingressExhausted = true
