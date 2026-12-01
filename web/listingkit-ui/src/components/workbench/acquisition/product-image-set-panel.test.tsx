@@ -1952,17 +1952,26 @@ it("keeps the accepted cancellation until it reads the original receipt",async()
  const key=`product-image-set:actor:org:acquisition:${operation}:intent`;
  const original=fetch.getMockImplementation()!;
  const cancellations:unknown[]=[];
+ let failNextRead=false;
  state=projection("executing",templateId);
  fetch.mockImplementation(async(url,init)=>{
+  if(String(url).endsWith(`/runs/${runId}`)&&failNextRead){
+   failNextRead=false;
+   return Response.json({code:"IMAGE_UNAVAILABLE"},{status:503});
+  }
   if(!String(url).endsWith("/cancel"))return original(url,init);
   cancellations.push(JSON.parse(String(init?.body)));
+  if(cancellations.length===1)failNextRead=true;
   return Response.json({runId,status:"accepted"},{status:202});
  });
- render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ const view=render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
  fireEvent.click(await screen.findByRole("button",{name:"取消剩余工作"}));
+ expect(await screen.findByText("当前图片执行或依赖不可用。")).toBeVisible();
  expect(await screen.findByText("已提交取消")).toBeVisible();
  expect(JSON.parse(localStorage.getItem(key)!).body).toEqual(cancellations[0]);
- fireEvent.click(screen.getByRole("button",{name:"继续原取消"}));
+ view.unmount();
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"继续原取消"}));
  await waitFor(()=>expect(cancellations).toEqual([cancellations[0],cancellations[0]]));
  const {actionId}=cancellations[0] as {actionId:string};
  const persisted={...state,pendingCommand:{ActionID:actionId,Kind:"cancel",Phase:"cancel.persist",Status:"pending"}};

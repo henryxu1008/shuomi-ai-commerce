@@ -162,6 +162,8 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
    setRunTemplate(undefined);runTemplateBinding.current="";
   }
   if(onVerifiedRead?.(p))return p;
+  const pending=savedIntentRaw.current?parseImageIntent(savedIntentRaw.current):undefined;
+  if(pending&&cancellationObserved(pending,p))clearIntent();
   const sourceBinding=JSON.stringify([p.runId,sourceIdentity(p.plan.Source)]);
   if(runSourceBinding.current!==sourceBinding){
    runSourceBinding.current="";setRunSources(undefined);setPreview(null);setSelected([]);
@@ -196,7 +198,7 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
   if(p.pendingCommand?.Phase==="approval.not_saved")setMessage("商品素材已更新，本次图片未保存。");
   if(p.status==="completed"){setMessage("本次批准已保存为正式商品素材。");if(notified.current!==p.runId){notified.current=p.runId;savedCallback.current?.()}}
   return p;
- },[stableScope,remember,fail,setPhoto,setPreview,setSelected,setRegenerate,setRegenerationTextDraft,setColorReworkDraft,setPositions]);
+ },[stableScope,remember,fail,clearIntent,setPhoto,setPreview,setSelected,setRegenerate,setRegenerationTextDraft,setColorReworkDraft,setPositions]);
  useEffect(()=>{
   const controller=new AbortController();abort.current=controller;
   void (async()=>{
@@ -250,9 +252,6 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
  const checkingCancellation=intent?.action==="cancel"&&intent.runId===run?.runId;
  const refreshingCancellation=checkingCancellation||!!cancellationReceipt&&!cancellationReceipt.FailureCode&&!cancellationReconciling;
  useEffect(()=>{
-  if(intent&&run&&cancellationObserved(intent,run))clearIntent();
- },[intent,run,clearIntent]);
- useEffect(()=>{
   if(!run||busy||!refreshingCancellation&&(!running||locked))return;
   const controller=new AbortController();const timer=setTimeout(()=>{void readRun(run.runId,controller.signal).catch(e=>{if(!controller.signal.aborted)fail(e)})},5000);
   return()=>{clearTimeout(timer);controller.abort()};
@@ -269,9 +268,13 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
     if(p.plan.Regeneration?.ColorRework)await readRun(p.runId,controller.signal);
    }else{
     await imageSetRequest(stableScope,command.action,imageSetAcceptedSchema,{...command,signal:controller.signal});if(controller.signal.aborted)return;
-    if(command.action==="cancel")setAcceptedCancellation(imageIntentRequestId(command));
-    else clearIntent();
-    setPreview(null);await readRun(command.runId!,controller.signal);
+    if(command.action==="cancel"){
+     setAcceptedCancellation(imageIntentRequestId(command));
+     setPreview(null);
+     try{await readRun(command.runId!,controller.signal)}catch(e){if(!controller.signal.aborted)fail(e)}
+     return;
+    }
+    clearIntent();setPreview(null);await readRun(command.runId!,controller.signal);
    }
   }catch(e){if(!controller.signal.aborted){
    fail(e);

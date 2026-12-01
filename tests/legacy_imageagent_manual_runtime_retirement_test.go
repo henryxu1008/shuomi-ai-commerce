@@ -37,6 +37,7 @@ func TestLegacyImageAgentHistoryProtocolClosureIsRetired(t *testing.T) {
 			"ImageAgentWorkflow":            {"commandIngressPlanPolicyPatch", "budgetAuthorizationPatch", "externalEffectFinalizationPatch", "projectionExecutionCommitPatch", "workflowFailureProjectionPatch"},
 			"assertCurrentWorkflowProtocol": {"slotExecutionWireV3Patch", "approvalActionIDV3Patch", "approvalPublicationWireV3Patch", "resultDigestV3Patch", "approvalPublicationScopePatch", "approvalPublicationKeyLengthPatch", "activityWireV2Patch", "effectRecoveryStartWireV1Patch"},
 			"newWorkflowEffectOwner":        {"externalEffectFinalizationPatch"},
+			"runImageAgentWorkflow":         {"imageCancellationCapacityPatch"},
 		},
 		"internal/imageagent/temporal/effect_recovery_workflow.go": {"reconcileEffectRecovery": {"effectRecoveryParentSignalPatch"}},
 	} {
@@ -69,7 +70,14 @@ func TestLegacyImageAgentHistoryProtocolClosureIsRetired(t *testing.T) {
 					return true
 				}
 				seen[f.Name.Name] = append(seen[f.Name.Name], id.Name)
-				for _, arg := range call.Args[2:] {
+				for index, arg := range call.Args[2:] {
+					if id.Name == "imageCancellationCapacityPatch" && index == 0 {
+						legacy, ok := arg.(*ast.SelectorExpr)
+						if !ok || legacy.Sel.Name != "DefaultVersion" {
+							t.Error("image cancellation capacity must replay histories without the new marker")
+						}
+						continue
+					}
 					if v, ok := arg.(*ast.BasicLit); !ok || v.Kind != token.INT || v.Value != "1" {
 						t.Errorf("%s must support only current version 1", id.Name)
 					}
@@ -103,6 +111,8 @@ func TestLegacyImageAgentHistoryProtocolClosureIsRetired(t *testing.T) {
 			switch f.Name.Name {
 			case "ImageAgentWorkflow":
 				order = []string{"runImageAgentWorkflow", "workflowFailureProjectionPatch", "persistWorkflowFailure"}
+			case "runImageAgentWorkflow":
+				order = []string{"newWorkflowEffectOwner", "imageCancellationCapacityPatch", "SetQueryHandler"}
 			case "newWorkflowEffectOwner":
 				order = []string{"NewChannel", "assertCurrentWorkflowProtocol", "externalEffectFinalizationPatch", "Go"}
 			case "reconcileEffectRecovery":
