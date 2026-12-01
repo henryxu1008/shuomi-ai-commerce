@@ -715,7 +715,7 @@ func TestCancelledOwnProductSlotClosesOnlyWithoutAnOriginalEffect(t *testing.T) 
 			}
 
 			persist := localImageSetSlotProjection{activities: a}
-			request := localImageSetSlotInput{Slot: PersistSlotResultV3ActivityInput{
+			request := localImageSetSlotInput{CloseUnclaimedAfterCancellation: true, Slot: PersistSlotResultV3ActivityInput{
 				RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: input.IdempotencyKey,
 				Result: SlotWorkflowV3Result{
 					Published: imageagent.SlotEffectV3PublishedResult{SlotID: input.Slot.ID, Attempt: 1},
@@ -771,6 +771,31 @@ func TestCancelledOwnProductSlotClosesOnlyWithoutAnOriginalEffect(t *testing.T) 
 			require.ErrorIs(t, err, imageagent.ErrRunNotFound)
 		})
 	}
+}
+
+func TestLegacyQueuedSlotRetryPreservesItsCommittedResult(t *testing.T) {
+	ctx := context.Background()
+	a, _, input := imageSetPersistenceFixtureWithSource(t, tinyPNGBytes(t), false, ownedImageMetadata())
+	receipt := &imageagent.PendingCommandReceipt{ActionID: "original-cancel", Kind: signalCancel, Status: "pending", PlanRevision: input.PlanRevision, Attempt: 1}
+	require.NoError(t, a.PersistPendingCommand(ctx, PersistPendingCommandActivityInput{
+		RunID: input.RunID, Identity: input.Identity, Receipt: receipt, CommitID: "original-cancel",
+	}))
+	request := PersistSlotResultV3ActivityInput{
+		RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: input.IdempotencyKey,
+		Result: SlotWorkflowV3Result{
+			Published: imageagent.SlotEffectV3PublishedResult{SlotID: input.Slot.ID, Attempt: 1},
+			Status:    imageagent.SlotStatusBlocked, ErrorCode: "slot_execution_failed",
+		},
+	}
+	// Seed the projection written by the previous worker, before Temporal
+	// acknowledged the activity. The original scheduled input has no new flag.
+	committed, err := a.PersistImageSetSlotResult(ctx, request)
+	require.NoError(t, err)
+	require.Nil(t, committed.Closure)
+	require.Equal(t, "slot_execution_failed", committed.ErrorCode)
+	retry, err := (localImageSetSlotProjection{activities: a}).persist(ctx, localImageSetSlotInput{Slot: request})
+	require.NoError(t, err)
+	require.Equal(t, committed, retry.Slot)
 }
 
 func TestExpiredImageSetProjectionPreservesPersistedBlockedEffectPolicy(t *testing.T) {

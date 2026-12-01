@@ -61,7 +61,8 @@ func (a *Activities) deriveImageSetSlotProjection(ctx context.Context, current i
 	if errors.Is(err, imageagent.ErrRunNotFound) {
 		// A saved cancellation fences new claims under the repository's Run
 		// lock. An existing claim still owns the original outcome.
-		cancelledWithoutClaim := verification != nil && current.StopsOwnProductImageDispatch(input.PlanRevision) && errors.Is(effectErr, imageagent.ErrRunNotFound)
+		cancelledWithoutClaim := verification != nil && verification.closeUnclaimedAfterCancellation &&
+			current.StopsOwnProductImageDispatch(input.PlanRevision) && errors.Is(effectErr, imageagent.ErrRunNotFound)
 		knownPreDispatch := input.Result.EffectPhase == imageagent.SlotEffectV3ProviderNotDispatched &&
 			terminalEffectPhaseForErrorCode(result.ErrorCode) == imageagent.SlotEffectV3ProviderNotDispatched &&
 			(errors.Is(effectErr, imageagent.ErrRunNotFound) || effect.Phase == imageagent.SlotEffectV3ProviderNotDispatched)
