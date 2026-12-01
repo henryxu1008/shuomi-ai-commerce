@@ -3,6 +3,7 @@ package shopify
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -25,6 +26,31 @@ const stagedFixture = `{
  {"name":"x-goog-algorithm","value":"GOOG4-RSA-SHA256"},
  {"name":"x-goog-signature","value":"fixture"},
  {"name":"policy","value":"fixture"}]}`
+
+func TestExpandedStagingBindsReorderedTargetsToTheOriginalPositions(t *testing.T) {
+	var inputs []stagedImageInput
+	var targets []json.RawMessage
+	for i := range 12 {
+		filename := fmt.Sprintf("image-%d.png", i+1)
+		inputs = append(inputs, stagedImageInput{Filename: filename})
+		targets = append([]json.RawMessage{json.RawMessage(strings.ReplaceAll(stagedFixture, "image-1.png", filename))}, targets...)
+	}
+	client := NewAdminClient(&http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		body, err := json.Marshal(map[string]any{"data": map[string]any{"stagedUploadsCreate": map[string]any{
+			"stagedTargets": targets, "userErrors": []string{},
+		}}})
+		require.NoError(t, err)
+		return fixtureResponse(http.StatusOK, string(body)), nil
+	})})
+	ordered, err := client.prepareStagedImages(context.Background(), productInstallation(), "fixture-token", inputs, true)
+	require.NoError(t, err)
+	for i, input := range inputs {
+		require.True(t, ordered[i].valid(input.Filename))
+	}
+	targets[0] = targets[1]
+	_, err = client.prepareStagedImages(context.Background(), productInstallation(), "fixture-token", inputs, true)
+	require.ErrorIs(t, err, errAdminResponse)
+}
 
 func TestStagedTargetBindsSignedObjectToApprovedFile(t *testing.T) {
 	var target stagedImageTarget

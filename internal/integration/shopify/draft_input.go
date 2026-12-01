@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	maxDraftOptions  = 3
-	maxDraftVariants = 30
-	maxDraftImages   = 10
+	maxDraftOptions     = 3
+	maxDraftVariants    = 30
+	maxDraftImages      = 12
+	expandedDraftImages = 11
 )
 
 var (

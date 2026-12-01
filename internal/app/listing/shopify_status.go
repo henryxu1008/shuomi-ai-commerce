@@ -22,6 +22,7 @@ type ShopifyStatusService struct {
 	Intents     submission.OfficialIntentRepository
 	Resolutions submission.OfficialResolutionRepository
 	Records     record.TargetRepository
+	Assets      record.ApprovedAssetReader
 }
 
 func (s *ShopifyStatusService) read(ctx context.Context, view PublicationView) (PublicationView, error) {
@@ -29,12 +30,23 @@ func (s *ShopifyStatusService) read(ctx context.Context, view PublicationView) (
 	defer cancel()
 	subject := shopifyProductSubject(view.shopifyScope, storecenter.ProductPurposeStatus)
 	if view.Shopify != nil {
+		saved, _ := s.Records.ReadTargetRecord(ctx, view.shopifyScope, view.RecordID)
+		expanded := expandedShopifyMediaRecord(view, saved)
+		if expanded {
+			view.ShopifyMediaCheck = &ShopifyDraftMediaCheck{Status: "unverified"}
+		}
 		readback, err := s.Store.ReadShopifyDraft(ctx, subject, view.binding, view.Shopify.ID, "")
 		if err != nil {
+			if expanded {
+				return view, nil
+			}
 			return view, record.ErrUnavailable
 		}
 		view.ShopifyStatus = &readback.Product
 		view.ShopifyAdminURL = readback.AdminURL
+		if expanded && readback.Product.Status == "DRAFT" {
+			view.ShopifyMediaCheck = s.checkDraftMedia(ctx, subject, view, saved)
+		}
 		return view, nil
 	}
 	scope := submission.ExecutionScope{OrganizationID: view.shopifyScope.OrganizationID}
@@ -86,6 +98,12 @@ func (s *ShopifyStatusService) read(ctx context.Context, view PublicationView) (
 	}
 	view.Shopify, view.ShopifyStatus, view.RecordID, view.ReceiptID, view.ObservedAt = retained.Shopify, &readback.Product, retained.RecordID, retained.ID, &retained.ObservedAt
 	view.ShopifyAdminURL = readback.AdminURL
+	if expandedShopifyMediaRecord(view, saved) {
+		view.ShopifyMediaCheck = &ShopifyDraftMediaCheck{Status: "unverified"}
+		if readback.Product.Status == "DRAFT" {
+			view.ShopifyMediaCheck = s.checkDraftMedia(ctx, subject, view, saved)
+		}
+	}
 	view.ShopifyAttemptStatus = submission.ExecutionSucceeded
 	return view, nil
 }

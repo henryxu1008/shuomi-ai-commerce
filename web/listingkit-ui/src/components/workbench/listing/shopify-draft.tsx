@@ -7,6 +7,7 @@ import {Input} from "@/components/ui/input";
 import {readSupplyPublicationStatus, shopifySupplyRules, supplyInventory, type SupplyScope} from "@/lib/api/supply-chain";
 import {inventorySchema, shopifyTargetInputSchema, type ShopifySupplyTarget, type SupplyPublication, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
+import {SHOPIFY_MAX_DRAFT_IMAGES} from "@/lib/contracts/shopify-model";
 import type {z} from "zod";
 import {ProductImageSetPanel} from "../acquisition/product-image-set-panel";
 import type {ListingCommandState} from "./use-listing-command";
@@ -70,11 +71,18 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const input = shopifyTargetInputSchema.safeParse({
   sourceId, storeId, expectedRevision: existing?.revision ?? currentRules?.priorRevision ?? 0, effectiveVersion: original.version, shopify: {currency, prices, imageIds, ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
  });
- const canSave = !!source.product.title?.trim() && input.success && !disabled && (images !== undefined || imageError && selectedImages.length === 0);
+ const staleSelection = images !== undefined &&
+  (imageIds.length !== selectedImages.length || variantImages.some(id => id && !imageIds.includes(id)));
+ const canSave = !!source.product.title?.trim() && input.success && !disabled && !staleSelection &&
+  (!imageError && images !== undefined || imageError && selectedImages.length === 0);
  return <div className="space-y-5">
  {imagesAvailable ? <ProductImageSetPanel colorGroupsAvailable kind="supply" contextId={sourceId}
   translationItemId={source.source.source.kind === "own" ? source.source.collectionItemId : undefined}
-  onSaved={() => setImageRefresh(value => value + 1)} /> : null}
+  onSaved={() => {
+   setImages(undefined);
+   setImageError(false);
+   setImageRefresh(value => value + 1);
+  }} /> : null}
  <form className="space-y-4" onSubmit={event => {
   event.preventDefault();
   if (canSave && input.success) void command.execute("save-target", input.data);
@@ -102,16 +110,24 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   </fieldset> : null}
   <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">随商品发送的图片（可选）</legend>
+   {staleSelection ? <div role="alert" className="flex flex-wrap items-center gap-2">
+    <p>部分已选图片或规格配图已失效，请核对后再保存。</p>
+    <Button type="button" variant="outline" size="sm" onClick={() => {
+     setSelectedImages(imageIds);
+     setVariantImages(variantImageIds);
+    }}>移除失效的选择</Button>
+   </div> : null}
    {imageError ? <p>暂时无法读取已批准图片。</p> : !images ? <p role="status">正在读取已批准图片…</p> :
     images.length === 0 ? <p>暂无可上传的已批准图片。</p> : <div className="flex flex-wrap gap-3">
      {images.map((image, index) => <label key={image.id} className="grid items-center justify-items-center gap-2 rounded border p-2">
       <Image src={image.url} alt="" width={64} height={64} unoptimized className="size-16 rounded object-cover"/>
       <input type="checkbox" aria-label={`选择图片 ${index + 1}`} checked={imageIds.includes(image.id)}
-       disabled={imageIds.length >= 10 && !imageIds.includes(image.id)}
+       disabled={selectedImages.length >= SHOPIFY_MAX_DRAFT_IMAGES && !imageIds.includes(image.id)}
        onChange={event => {
-        setSelectedImages(event.target.checked ? [...imageIds, image.id] : selectedImages.filter(id => id !== image.id));
+        setSelectedImages(event.target.checked ? [...selectedImages, image.id] : selectedImages.filter(id => id !== image.id));
         if (!event.target.checked) setVariantImages(values => values.map(id => id === image.id ? "" : id));
        }}/>
+      {image.presentation ? <span className="text-xs">{[image.presentation.color, image.presentation.group === "carousel" ? "主图 / 轮播" : "详情图"].filter(Boolean).join(" · ")}</span> : null}
       {imageIds.includes(image.id) ? <span className="text-xs">图库第 {imageIds.indexOf(image.id) + 1} 张</span> : null}
      </label>)}
     </div>}
@@ -148,6 +164,7 @@ export function ShopifyDraftResult({scope, sourceId, storeId, publication}: {
  useEffect(() => () => activeCheck.current?.abort(), []);
  const result = resultHidden ? undefined : latest ? latest.shopify : publication?.shopify;
  const current = latest?.shopifyStatus;
+ const gallery = latest?.shopifyMediaCheck;
  const media = current?.media ?? result?.media ?? [];
  async function check() {
   if (activeCheck.current) return;
@@ -172,7 +189,7 @@ export function ShopifyDraftResult({scope, sourceId, storeId, publication}: {
     setMessage("暂时没有可查看的 Shopify 结果。");
     return;
    }
-   setLatest(prior => prior ? {...prior, shopifyStatus: undefined, shopifyAdminUrl: undefined} : undefined);
+   setLatest(prior => prior ? {...prior, shopifyStatus: undefined, shopifyAdminUrl: undefined, shopifyMediaCheck: undefined} : undefined);
    setMessage("暂时无法核对 Shopify 结果。请检查店铺授权，或稍后再查。");
   } finally {
    activeCheck.current = null;
@@ -188,7 +205,9 @@ export function ShopifyDraftResult({scope, sourceId, storeId, publication}: {
     <a href={latest.shopifyAdminUrl} target="_blank" rel="noopener noreferrer">在 Shopify 后台打开商品</a>
    </Button> : null}
    {media.some(state => state === "FAILED") ? <p>部分图片处理失败，请到 Shopify 后台查看。</p> : null}
-   {media.some(state => state === "PROCESSING" || state === "UPLOADED") ? <p>图片正在处理。</p> : null}
+   {gallery?.status === "verified" ? <p>已核对 {gallery.imageCount} 张图片的顺序{gallery.variants ? `和 ${gallery.variants} 个规格的配图` : ""}。</p> : null}
+   {gallery?.status === "unverified" ? <p>草稿已创建，图片顺序或规格配图待核对。</p> : null}
+   {gallery?.status === "processing" || (!gallery && media.some(state => state === "PROCESSING" || state === "UPLOADED")) ? <p>图片正在处理。</p> : null}
   </> : null}
   <Button variant="outline" size="sm" onClick={() => void check()} disabled={checking}>
    {checking ? "正在查看…" : "查看 Shopify 结果"}
