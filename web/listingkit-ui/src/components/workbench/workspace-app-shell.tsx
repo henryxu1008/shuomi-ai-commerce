@@ -4,20 +4,18 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import * as Popover from "@radix-ui/react-popover";
-import { skipToken, useQuery } from "@tanstack/react-query";
 import { FulfillmentNavigation } from "./fulfillment/fulfillment-navigation";
-import { Bell, ChevronDown, Menu, X, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Bell, Menu, X, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { OrganizationSwitcher, workbenchErrorMessage } from "@/components/workbench/organization-switcher";
 import { AccountDialog } from "@/components/workbench/account/account-dialog";
 import { Button } from "@/components/ui/button";
 import { SupportLauncher } from "@/components/workbench/support-launcher";
 import { WorkbenchThemeControl } from "@/components/workbench/workbench-theme-control";
+import { WorkbenchAccountPopover } from "@/components/workbench/workbench-account-popover";
 import { ConsoleNavigation } from "@/components/workbench/console/console-navigation";
 import { parseCaptureEntry } from "@/app/capture/1688/capture-handoff";
 import { NotificationPopover } from "@/components/workbench/notifications/notification-center";
-import { getAccountProfile } from "@/lib/api/account";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 
@@ -213,31 +211,13 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
               </button>
             ) : <Button disabled title="通知中心尚未启用" variant="outline">通知</Button>}
             <WorkbenchThemeControl iconOnly={usesCockpitToolbar} />
-            <Popover.Root>
-              <Popover.Trigger ref={accountTrigger} className="console-user-trigger">
-                我的账户
-                <ChevronDown aria-hidden="true" className="console-user-chevron" size={16} strokeWidth={1.5} />
-              </Popover.Trigger>
-              <Popover.Portal>
-                <Popover.Content className="console-user-popover" aria-label="账户快捷操作" align="end" sideOffset={8} collisionPadding={12}>
-                  <p className="text-xs text-muted-foreground">已登录账号</p>
-                  <AccountDisplayName userId={contextConfirmed ? context.user?.id : undefined} />
-                  {currentOrganization ? (
-                    <div className="mt-3 border-t border-border pt-3">
-                      <p className="text-xs text-muted-foreground">当前企业</p>
-                      <p className="mt-1 break-words text-sm">{currentOrganization.name.trim() || "名称未提供"}</p>
-                    </div>
-                  ) : null}
-                  {canSwitchOrganization ? (
-                    <Popover.Close className="console-user-action" aria-haspopup="dialog" onClick={() => setOrganizationSwitcherOpen(true)}>
-                      切换企业
-                    </Popover.Close>
-                  ) : null}
-                  <Popover.Close asChild type={undefined}><Link href="/workbench/account/profile" prefetch={false}>账户资料</Link></Popover.Close>
-                  <a href="/api/zitadel-auth/logout">退出登录</a>
-                </Popover.Content>
-              </Popover.Portal>
-            </Popover.Root>
+            <WorkbenchAccountPopover
+              triggerRef={accountTrigger}
+              iconOnly={usesCockpitToolbar}
+              userId={contextConfirmed ? context.user?.id : undefined}
+              organizationName={currentOrganization?.name}
+              onSwitchOrganization={canSwitchOrganization ? () => setOrganizationSwitcherOpen(true) : undefined}
+            />
           </div>
         </header>
         {organizationSwitcherOpen ? (
@@ -259,24 +239,6 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
       </div>
     </div>
   </div>;
-}
-
-function AccountDisplayName({ userId }: { userId?: string }) {
-  const profile = useQuery({
-    queryKey: ["account", "popover-display-name", userId],
-    queryFn: userId ? async ({ signal }) => {
-      const account = await getAccountProfile({ expectedUserId: userId, signal });
-      return account.displayName?.trim() || null;
-    } : skipToken,
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-  const displayName = profile.isSuccess ? profile.data : null;
-  const fallback = userId && profile.isPending ? "正在读取姓名…" : "当前账户";
-
-  return <p className="mt-1 break-words text-sm" role="status">{displayName ?? fallback}</p>;
 }
 
 function DelegatedOperationIndicator({

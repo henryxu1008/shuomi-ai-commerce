@@ -168,7 +168,7 @@ describe("WorkspaceAppShell", () => {
     const userId = "123456789";
     const fetch = vi.fn((path: string) => Promise.resolve(Response.json(path === "/api/account/profile" ? {
       schemaVersion: "account-v1", userId: profileUserId, homeOrganizationId: "org-a", displayName,
-      email: null, emailVerified: null, phoneNumber: null, phoneNumberVerified: null,
+      email: "profile@example.invalid", emailVerified: true, phoneNumber: null, phoneNumberVerified: null,
       readAt: "2026-11-07T00:00:00Z", source: "zitadel_userinfo",
     } : { ...ACTIVE_CONTEXT, user: { id: userId } })));
     vi.stubGlobal("fetch", fetch);
@@ -180,6 +180,8 @@ describe("WorkspaceAppShell", () => {
     await user.click(trigger);
     const panel = within(screen.getByRole("dialog", { name: "账户快捷操作" }));
     expect(await panel.findByText(expectedName)).toBeVisible();
+    if (profileUserId === userId) expect(panel.getByText("profile@example.invalid")).toBeVisible();
+    else expect(panel.queryByText("profile@example.invalid")).not.toBeInTheDocument();
     expect(panel.queryByText(userId)).not.toBeInTheDocument();
     expect(panel.queryByText("其他账户姓名")).not.toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith("/api/account/profile", expect.objectContaining({ method: "GET" }));

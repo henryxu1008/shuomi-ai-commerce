@@ -1,5 +1,6 @@
 .palette,
-.chrome {
+.chrome,
+.accountPopover {
   --background: #25293c;
   --foreground: #e2e2f0;
   --card: #2f3349;
@@ -26,7 +27,7 @@
   color: var(--foreground);
 }
 
-:global(.light) :is(.palette, .chrome) {
+:global(.light) :is(.palette, .chrome, .accountPopover) {
   --background: #f8f7fa;
   --foreground: #444050;
   --card: #fff;
@@ -109,6 +110,124 @@
   border-radius: 50%;
   background: #ff4c51;
 }
+
+.chrome :global(.console-global-actions) .accountTrigger {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 2px solid #7367f0;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #535b80, #30364f);
+  color: #d9d6ff;
+  cursor: pointer;
+}
+
+.chrome :global(.console-global-actions) .accountTrigger:hover {
+  border-color: #9289ff;
+  background: linear-gradient(145deg, #606a94, #393f5e);
+}
+
+:global(.light) .chrome :global(.console-global-actions) .accountTrigger {
+  border-color: #7464d5;
+  background: #f0edff;
+  color: #5144b0;
+}
+
+:global(.light) .chrome :global(.console-global-actions) .accountTrigger:hover { background: #e8e3fa; }
+
+.accountTrigger[aria-expanded="true"] { box-shadow: 0 0 0 3px #7367f034; }
+
+.accountTrigger:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.accountSignedIn {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--sidebar);
+  border-radius: 50%;
+  background: #28c76f;
+}
+
+.accountPopover:global(.console-user-popover) {
+  z-index: 60;
+  width: 264px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--foreground);
+}
+
+.accountHeader {
+  display: grid;
+  gap: 3px;
+  padding: 4px 34px 12px 2px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.accountName { font-size: 15px; font-weight: 600; line-height: 20px; }
+.accountEmail, .accountOrganization { color: var(--muted-foreground); font-size: 12px; line-height: 18px; }
+.accountOrganization { display: flex; flex-wrap: wrap; column-gap: 6px; }
+.accountOrganization p:last-child { color: var(--foreground); }
+
+.accountActions {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.accountPopover .accountActions :is(a, button),
+.accountClose {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 39px;
+  margin: 0;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--secondary);
+  color: var(--foreground);
+  font-size: 14px;
+  text-align: start;
+}
+
+.accountActions svg { flex: none; color: var(--console-purple); }
+
+.accountPopover .accountActions :is(a, button):hover,
+.accountClose:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.accountPopover .accountActions .accountLogout {
+  color: #ffa4a9;
+}
+
+:global(.light) .accountPopover .accountActions .accountLogout { color: #b8304a; }
+.accountActions .accountLogout svg { color: currentColor; }
+
+.accountClose {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+  justify-content: center;
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.accountClose:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 .chrome :global(.console-nav-row):has(> a[aria-current="page"]),
 .chrome :global(.console-nav-level-1) > :global(.console-nav-row)[data-active] {
