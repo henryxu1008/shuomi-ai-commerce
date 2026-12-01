@@ -2,7 +2,6 @@
 import { readTemuOrderAmount } from "@/lib/api/temu-order-amount";
 
 import Link from "next/link";
-import Image from "next/image";
 import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
@@ -19,6 +18,7 @@ import type { SavedOrderAmountMetrics } from "@/lib/contracts/shein-order-amount
 import { readCockpitMetrics } from "@/lib/api/cockpit-metrics";
 import { listingMetrics, publicationMetrics, taskMetrics, storeSubmissionMetrics, submissionOverviewMetrics, type SubmissionOverview, type TaskCounts } from "@/lib/contracts/cockpit-metrics";
 import { CockpitTaskDistribution } from "./cockpit-task-distribution";
+import { CockpitEarth } from "./cockpit-earth";
 import { SheinSupplyOrders } from "./shein-supply-orders";
 import { StoreOrderSync } from "./store-order-sync";
 import styles from "./cockpit-overview.module.css";
@@ -414,7 +414,7 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
               <a href="#cockpit-store-performance">店铺表现</a>
             </div>
           </div>
-          <Image className={styles.earth} src="/figma/cockpit/earth-blue-marble.webp" alt="" width={500} height={502} />
+          <CockpitEarth />
         </header>
         <Card className={styles.taskPanel}>
           <header className={styles.taskHeader}><h2>AI 执行与待办</h2><span>店铺任务{periodLabel && ` · ${periodLabel}`}</span></header>

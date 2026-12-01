@@ -41,7 +41,55 @@
 .heroLinks { display: flex; flex-wrap: wrap; gap: 6px; }
 .heroLinks a { padding: 5px 8px; border: 1px solid #ffffff66; border-radius: 5px; background: #ffffff16; font-size: var(--caption-text-size); }
 .heroLinks a:hover { background: #ffffff28; }
-.earth { display: none; width: 36%; height: auto; max-width: 220px; position: absolute; inset-inline-end: 6%; inset-block-start: 50%; transform: translateY(-50%); filter: brightness(.83) saturate(1.15); }
+.earth {
+  display: none;
+  position: absolute;
+  inset-inline-end: 6%;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  width: 36%;
+  max-width: 220px;
+  aspect-ratio: 1;
+}
+
+.earth::before,
+.earthVideo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  filter: brightness(.9) saturate(1.1);
+}
+
+.earth::before {
+  content: "";
+  background: url("/figma/cockpit/earth-blue-marble.webp") center / cover;
+}
+
+.earthVideo[data-ready="false"] { visibility: hidden; }
+
+.earthToggle {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid #ffffff66;
+  background: #2e255b;
+  color: #fff;
+  cursor: pointer;
+}
+
+.earthToggle:hover { background: #3d3076; }
+.earthToggle:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .earthVideo, .earthToggle { display: none; }
+}
 
 .taskPanel { padding: clamp(16px, 2.15cqi, 24px); }
 .taskHeader { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
@@ -252,11 +300,14 @@
   .shortcuts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
+@container cockpit (min-width: 520px) {
+  .heroCopy { width: 59%; }
+  .earth { display: block; }
+}
+
 @container cockpit (min-width: 760px) {
   .heroGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hero { min-height: 330px; }
-  .heroCopy { width: 59%; }
-  .earth { display: block; }
 }
 
 @container cockpit (min-width: 970px) {

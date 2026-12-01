@@ -4,7 +4,7 @@
 
 经营总览、经营预警和经营建议采用用户选定的紫色主操作、蓝灰深色背景和灰白浅色背景。用户试看后要求跟原型一致，三页据此采用原型的总览双栏、预警统计与表格、建议队列与详情结构。三页沿用工作台的明暗偏好和共享组件，沿实际权限读取经营数据。主按钮使用同色系的 `#685BD8`，以提高白字对比度。 [候选预览](https://zhonghaizhong.github.io/shuomi/) · [执行范围 #1652](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1652)
 
-总览的地球图为 NASA Apollo 17 的 Blue Marble 照片，使用透明衍生版本的本地 WebP。 [NASA 原始照片](https://science.nasa.gov/resource/the-blue-marble/) · [透明版本](https://commons.wikimedia.org/wiki/File:Blue_Marble_transparent.png)
+总览的地球会约每 90 秒转一圈。素材来自 NASA Goddard Space Flight Center Scientific Visualization Studio 的「Rotating Blue Marble Globe with Clouds」，由 Lori Perkins 制作，Blue Marble 数据由 Reto Stockli 提供。页面使用裁剪和减速后的本地静音视频及其首帧。可手动暂停，系统启用减少动态效果时显示静态首帧。 [NASA 原始动画和署名](https://svs.gsfc.nasa.gov/2709)
 
 ## V1.3 工作台适用范围
 
