@@ -72,6 +72,75 @@ func TestGenericMaterialSelectionUsesVerifiedLocalGeneratedOwnerBytes(t *testing
 	require.Equal(t, 1, objects.reads)
 }
 
+func TestGenericMaterialSelectionReadsManualUploadWithoutFetchingItsURL(t *testing.T) {
+	var content bytes.Buffer
+	require.NoError(t, png.Encode(&content, image.NewRGBA(image.Rect(0, 0, 900, 900))))
+	hash := sha256.Sum256(content.Bytes())
+	digest := hex.EncodeToString(hash[:])
+	id := "source-media-" + digest
+	url := "https://localhost:36520/source-media-assets/product-source/" + strings.Repeat("a", 64) + "/" + digest
+	selected := []asset.ApprovedAsset{{
+		ID: "manual-selection", SourceAssetID: id, URL: url, Width: 900, Height: 900,
+		SourceApproval: &asset.SourceApprovalProvenance{
+			ActorID: "original-uploader", ReferenceHash: asset.ReferenceHash(id, url),
+			ManualMedia: &asset.ManualImageReference{Hash: digest, Bytes: int64(content.Len())},
+		},
+	}}
+	resolver := ImageSetMaterialTargetResolver{
+		ReadBytes: func(context.Context, imageagent.AuthorizedAsset, int64) ([]byte, error) {
+			t.Error("manual upload must not be fetched by URL as an external image")
+			return nil, asset.ErrInvalidApproval
+		},
+		ReadOwnedSource: func(_ context.Context, actor, address string, maximum int64) ([]byte, bool, error) {
+			if actor != "original-uploader" || address != url || maximum != int64(content.Len()) {
+				t.Errorf("unexpected owner read: %s %s %d", actor, address, maximum)
+				return nil, false, nil
+			}
+			return content.Bytes(), true, nil
+		},
+	}
+	source := asset.SourceSelection{TargetPlatform: "product", ActorID: "current-reviewer"}
+	_, err := resolver.ResolveImageSetTarget(context.Background(), source, nil, selected)
+	require.NoError(t, err)
+	require.Equal(t, 900, selected[0].Width)
+
+	t.Run("different source identity", func(t *testing.T) {
+		candidate := selected[0]
+		candidate.SourceAssetID = "source-media-" + strings.Repeat("b", 64)
+		_, err := resolver.ResolveImageSetTarget(context.Background(), source, nil, []asset.ApprovedAsset{candidate})
+		require.ErrorIs(t, err, asset.ErrInvalidApproval)
+	})
+	t.Run("different bytes", func(t *testing.T) {
+		bad := resolver
+		bad.ReadOwnedSource = func(context.Context, string, string, int64) ([]byte, bool, error) {
+			contents := bytes.Clone(content.Bytes())
+			contents[0] ^= 1
+			return contents, true, nil
+		}
+		_, err := bad.ResolveImageSetTarget(context.Background(), source, nil, selected)
+		require.ErrorIs(t, err, asset.ErrApprovalConflict)
+	})
+	t.Run("missing object", func(t *testing.T) {
+		bad := resolver
+		bad.ReadOwnedSource = func(context.Context, string, string, int64) ([]byte, bool, error) {
+			return nil, true, asset.ErrApprovedAssetsNotReady
+		}
+		_, err := bad.ResolveImageSetTarget(context.Background(), source, nil, selected)
+		require.ErrorIs(t, err, asset.ErrInvalidApproval)
+	})
+	t.Run("unregistered local URL", func(t *testing.T) {
+		candidate := selected[0]
+		candidate.SourceApproval = &asset.SourceApprovalProvenance{}
+		noOwnedRead := resolver
+		noOwnedRead.ReadOwnedSource = func(context.Context, string, string, int64) ([]byte, bool, error) {
+			t.Error("local URL without manual upload provenance must not reach the object reader")
+			return nil, false, nil
+		}
+		_, err := noOwnedRead.ResolveImageSetTarget(context.Background(), source, nil, []asset.ApprovedAsset{candidate})
+		require.ErrorIs(t, err, asset.ErrInvalidApproval)
+	})
+}
+
 type materialObjectsFixture struct {
 	base, key string
 	content   []byte

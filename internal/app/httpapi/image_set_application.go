@@ -121,11 +121,8 @@ func (a imageSourceScopeAuthority) AuthorizeImageExecution(ctx context.Context, 
 
 // The caller owns the API/worker, configuration, source, resource and Asset
 // pools. This assembly installs no schema and starts no provider or worker.
-func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB, configurationDB, resourceDB, assetDB *gorm.DB, workflows imageagent.WorkflowClient, products imageapp.EffectiveImageProductReader, live listingapp.OrganizationExecutionAuthorizer, supply *listingModule, preparationSources *preparation.SourceSelector, current, workerConfig *config.Config, collectionsEnabled bool, logger *logrus.Logger, currentPolicies d.SharedCategoryReader, channelCredentials credential.SecretReader, confirmedCopy imageagent.ImageTextReviewReader, mediaReaders ...asset.ManualImageReader) (*fullImageApplication, appruntime.ImageAgentTemporalDependencies, error) {
+func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB, configurationDB, resourceDB, assetDB *gorm.DB, workflows imageagent.WorkflowClient, products imageapp.EffectiveImageProductReader, live listingapp.OrganizationExecutionAuthorizer, supply *listingModule, preparationSources *preparation.SourceSelector, current, workerConfig *config.Config, collectionsEnabled bool, logger *logrus.Logger, currentPolicies d.SharedCategoryReader, channelCredentials credential.SecretReader, confirmedCopy imageagent.ImageTextReviewReader, sourceMedia *collectionSourceMediaDependencies) (*fullImageApplication, appruntime.ImageAgentTemporalDependencies, error) {
 	var empty appruntime.ImageAgentTemporalDependencies
-	if len(mediaReaders) > 1 {
-		return nil, empty, imageagent.ErrValidation
-	}
 	var manual asset.ManualImageReader
 	if ctx == nil || productDB == nil || imageDB == nil || configurationDB == nil || resourceDB == nil || assetDB == nil || assetDB == imageDB || assetDB == workerDB || products.Snapshots == nil || products.Applied == nil || live.Permissions == nil || current == nil {
 		return nil, empty, imageagent.ErrCommandBlocked
@@ -157,8 +154,8 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	if err != nil {
 		return nil, empty, err
 	}
-	if len(mediaReaders) == 1 {
-		manual = mediaReaders[0]
+	if sourceMedia != nil && current.ProductCollectionSourceMedia.Enabled {
+		manual = newImageSetManualMedia(sourceMedia, imageMediaScopeAuthority{current: live})
 	}
 	sourceLive := imageSourceScopeAuthority{current: live}
 	imageAuth := newFullImageWorkerAuthorizer(live)
@@ -286,6 +283,9 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		candidates.WithImageMethods(methods)
 		images := listingapp.NewPublicImageProbe()
 		targets := imageapp.ImageSetMaterialTargetResolver{ReadBytes: newImageSetSourceByteReader(), ReadGeneratedBytes: generatedMaterials.Read, Official: listingapp.ImageSetAssetTargetResolver{Rules: rules, Images: images, ReadGeneratedBytes: generatedMaterials.Read}}
+		if manual != nil {
+			targets.ReadOwnedSource = sourceMedia.readAuthorizedPublished
+		}
 		service, err := asset.NewImageSetService(sourceSelections, assetRepository, inventories, approvals, candidates, targets)
 		if err != nil {
 			return nil, err
