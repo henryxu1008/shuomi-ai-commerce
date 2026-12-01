@@ -23,6 +23,8 @@ vi.mock("@/lib/api/workbench-stores", async original => ({
     .fn()
     .mockResolvedValue({ items: [], pagination: { total: 0 } }),
 }));
+const route = vi.hoisted(() => ({ search: "" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.search) }));
 import { ObservationPage } from "./observation-page";
 import { listWorkbenchStores } from "@/lib/api/workbench-stores";
 const id = "d6f6ca0a-27e2-4c4a-b1aa-4505110ae635";
@@ -53,6 +55,7 @@ afterEach(() => {
   sessionStorage.clear();
 });
 beforeEach(() => {
+  route.search = "";
   context.storeObservationsAvailable=true;
   context.permissions = [
     "workbench.store.products.read",
@@ -93,6 +96,25 @@ function renderPage(kind: "products" | "orders" = "products", strict = false) {
   const view = render(strict ? <StrictMode>{page}</StrictMode> : page);
   return { ...view, client };
 }
+
+it("opens SHEIN order records with the linked exceptional filter already applied", async () => {
+  context.permissions = ["workbench.store.orders.read"];
+  route.search = "?status=exceptional";
+  const request = vi.fn(async (path: string) => Response.json({
+    organizationId: "org-a",
+    userId: "actor-a",
+    data: path.endsWith("/capabilities")
+      ? { available: true, runtimeReady: true, providerConfigured: true, canSync: false, kind: "orders", site: "shein-us", platformUrl: "https://sellerhub.shein.com/" }
+      : { items: [], next: "", summary: { total: 0, active: 0, offShelf: 0, today: 0, todayUnknown: 0, pending: 0, transit: 0, exceptional: 0, unknown: 0 }, syncs: [], latest: [], complete: true },
+  }));
+  vi.stubGlobal("fetch", request);
+  renderPage("orders");
+  expect(screen.getByLabelText("平台")).toHaveValue("shein");
+  expect(screen.getByLabelText("状态")).toHaveValue("exceptional");
+  await waitFor(() => expect(request.mock.calls.some(([url]) =>
+    url.includes("/orders?") && new URL(url, window.location.origin).searchParams.get("status") === "exceptional"
+  )).toBe(true));
+});
 
 it.each([{area:1,label:"本土销售"},{area:2,label:"跨境销售"},{area:99,label:"未识别 (99)"},{area:undefined,label:"未知"}])("shows preserved sales area $label without inferring shop identity",async({area,label})=>{
  context.permissions=["workbench.store.orders.read"];

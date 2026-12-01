@@ -3,29 +3,32 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import * as Popover from "@radix-ui/react-popover";
-import { skipToken, useQuery } from "@tanstack/react-query";
-import { useTheme } from "next-themes";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { FulfillmentNavigation } from "./fulfillment/fulfillment-navigation";
-import { ChevronDown, Menu, X, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Bell, Menu, X, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { OrganizationSwitcher, workbenchErrorMessage } from "@/components/workbench/organization-switcher";
 import { AccountDialog } from "@/components/workbench/account/account-dialog";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
 import { SupportLauncher } from "@/components/workbench/support-launcher";
+import { WorkbenchThemeControl } from "@/components/workbench/workbench-theme-control";
+import { WorkbenchAccountPopover } from "@/components/workbench/workbench-account-popover";
 import { ConsoleNavigation } from "@/components/workbench/console/console-navigation";
 import { parseCaptureEntry } from "@/app/capture/1688/capture-handoff";
 import { NotificationPopover } from "@/components/workbench/notifications/notification-center";
-import { getAccountProfile } from "@/lib/api/account";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
+import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 
 const NO_ORGANIZATION_ROUTE = "/workbench/no-organization";
 const MOBILE_NAVIGATION_ID = "workbench-mobile-navigation";
-const subscribeToHydration = () => () => {};
-const getClientHydrationSnapshot = () => true;
-const getServerHydrationSnapshot = () => false;
+const cockpitThemeRoutes = new Set([
+  "/workbench",
+  "/workbench/overview/goals",
+  "/workbench/overview/goals/settings",
+  "/workbench/overview/stores",
+  "/workbench/overview/alerts",
+  "/workbench/overview/advice",
+]);
 export function WorkspaceAppShell({ children, dataServicesAvailable = false, reportCenterAvailable = false, toolMarketAvailable = false, supplyMarketAvailable = false, productAcquisitionAvailable = false, productCollectionsAvailable = false, supplyChainAvailable = false, supplyPreparationAvailable = false, supplyCompletionDraftsAvailable = false, nativeRunsAvailable = false, productReviewAvailable = false, ecoservicesAvailable = false, sheinRecordsAvailable = false, notificationCenterAvailable = false, supportAvailable = false }: { children: ReactNode; dataServicesAvailable?: boolean; reportCenterAvailable?: boolean; toolMarketAvailable?: boolean; supplyMarketAvailable?: boolean; productAcquisitionAvailable?: boolean; productCollectionsAvailable?: boolean; supplyChainAvailable?: boolean; supplyPreparationAvailable?: boolean; supplyCompletionDraftsAvailable?: boolean; nativeRunsAvailable?: boolean; productReviewAvailable?: boolean; ecoservicesAvailable?: boolean; sheinRecordsAvailable?: boolean; notificationCenterAvailable?: boolean; supportAvailable?: boolean }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const pathname = usePathname() ?? "/workbench";
@@ -186,11 +189,12 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
     storeObservationsAvailable: context.storeObservationsAvailable,
   };
   const navigationKey = `${context.user?.id ?? ""}:${navigationOrganization?.id ?? ""}`;
+  const usesCockpitToolbar = cockpitThemeRoutes.has(pathname);
   function closeNavigation() { setMobileOpen(false); trigger.current?.focus(); }
   function closeOrganizationSwitcher() { setOrganizationSwitcherOpen(false); }
   return <div onKeyDown={(event) => { if (mobileOpen && !organizationSwitcherOpen && event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); closeNavigation(); } }}>
     <a className="sr-only focus:not-sr-only" href="#console-main">跳到页面内容</a>
-    <div className="console-frame" data-sidebar-collapsed={sidebarCollapsed || undefined}>
+    <div className={usesCockpitToolbar ? `console-frame ${cockpitTheme.chrome}` : "console-frame"} data-sidebar-collapsed={sidebarCollapsed || undefined}>
       <aside className="console-sidebar" id="workbench-desktop-navigation">
         <div className="console-sidebar-head"><Link href="/workbench" className="console-brand" aria-label="硕米智能引擎首页" prefetch={false}><Image src="/console/sumi-logo.png" alt="" width={42} height={42} unoptimized /><span className="console-brand-label"><strong>硕米智能引擎</strong><small>SUMI AI ENGINE</small></span></Link><Button className="console-sidebar-toggle" variant="ghost" size="icon" aria-label={sidebarCollapsed ? "展开侧栏" : "收窄侧栏"} title={sidebarCollapsed ? "展开侧栏" : "收窄侧栏"} aria-expanded={!sidebarCollapsed} aria-controls="workbench-desktop-navigation" onClick={onToggleSidebar}>{sidebarCollapsed ? <PanelLeftOpen aria-hidden="true" size={20} /> : <PanelLeftClose aria-hidden="true" size={20} />}</Button></div>
         <Suspense fallback={null}>
@@ -207,34 +211,20 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
             <p className="console-tagline">打造属于自己的AI电商团队</p>
           </div>
           <div className="console-global-actions">
-            <SupportLauncher available={supportAvailable && !context.isSwitching} key={`${context.user?.id ?? ""}:${context.effectiveOrganization?.id ?? ""}:${context.isSwitching}`} />
-            {notificationCenterAvailable ? <NotificationPopover /> : <Button disabled title="通知中心尚未启用" variant="outline">通知</Button>}
-            <WorkbenchThemeSelect />
-            <Popover.Root>
-              <Popover.Trigger ref={accountTrigger} className="console-user-trigger">
-                我的账户
-                <ChevronDown aria-hidden="true" className="console-user-chevron" size={16} strokeWidth={1.5} />
-              </Popover.Trigger>
-              <Popover.Portal>
-                <Popover.Content className="console-user-popover" aria-label="账户快捷操作" align="end" sideOffset={8} collisionPadding={12}>
-                  <p className="text-xs text-muted-foreground">已登录账号</p>
-                  <AccountDisplayName userId={contextConfirmed ? context.user?.id : undefined} />
-                  {currentOrganization ? (
-                    <div className="mt-3 border-t border-border pt-3">
-                      <p className="text-xs text-muted-foreground">当前企业</p>
-                      <p className="mt-1 break-words text-sm">{currentOrganization.name.trim() || "名称未提供"}</p>
-                    </div>
-                  ) : null}
-                  {canSwitchOrganization ? (
-                    <Popover.Close className="console-user-action" aria-haspopup="dialog" onClick={() => setOrganizationSwitcherOpen(true)}>
-                      切换企业
-                    </Popover.Close>
-                  ) : null}
-                  <Popover.Close asChild type={undefined}><Link href="/workbench/account/profile" prefetch={false}>账户资料</Link></Popover.Close>
-                  <a href="/api/zitadel-auth/logout">退出登录</a>
-                </Popover.Content>
-              </Popover.Portal>
-            </Popover.Root>
+            <SupportLauncher available={supportAvailable && !context.isSwitching} iconOnly={usesCockpitToolbar} key={`${context.user?.id ?? ""}:${context.effectiveOrganization?.id ?? ""}:${context.isSwitching}`} />
+            {notificationCenterAvailable ? <NotificationPopover iconOnly={usesCockpitToolbar} /> : usesCockpitToolbar ? (
+              <button type="button" className={cockpitTheme.toolbarIcon} disabled aria-label="通知" title="通知中心尚未启用">
+                <Bell size={19} aria-hidden="true" />
+              </button>
+            ) : <Button disabled title="通知中心尚未启用" variant="outline">通知</Button>}
+            <WorkbenchThemeControl iconOnly={usesCockpitToolbar} />
+            <WorkbenchAccountPopover
+              triggerRef={accountTrigger}
+              iconOnly={usesCockpitToolbar}
+              userId={contextConfirmed ? context.user?.id : undefined}
+              organizationName={currentOrganization?.name}
+              onSwitchOrganization={canSwitchOrganization ? () => setOrganizationSwitcherOpen(true) : undefined}
+            />
           </div>
         </header>
         {organizationSwitcherOpen ? (
@@ -256,43 +246,6 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
       </div>
     </div>
   </div>;
-}
-
-function WorkbenchThemeSelect() {
-  const { theme, setTheme } = useTheme();
-  const mounted = useSyncExternalStore(subscribeToHydration, getClientHydrationSnapshot, getServerHydrationSnapshot);
-  return (
-    <Select
-      className="h-9 w-auto px-2 py-0"
-      aria-label="显示主题"
-      disabled={!mounted}
-      value={mounted ? (theme ?? "dark") : ""}
-      onChange={event => setTheme(event.currentTarget.value)}
-    >
-      <option value="" disabled hidden>显示主题</option>
-      <option value="light">浅色</option>
-      <option value="dark">深色</option>
-      <option value="system">跟随系统</option>
-    </Select>
-  );
-}
-
-function AccountDisplayName({ userId }: { userId?: string }) {
-  const profile = useQuery({
-    queryKey: ["account", "popover-display-name", userId],
-    queryFn: userId ? async ({ signal }) => {
-      const account = await getAccountProfile({ expectedUserId: userId, signal });
-      return account.displayName?.trim() || null;
-    } : skipToken,
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-  const displayName = profile.isSuccess ? profile.data : null;
-  const fallback = userId && profile.isPending ? "正在读取姓名…" : "当前账户";
-
-  return <p className="mt-1 break-words text-sm" role="status">{displayName ?? fallback}</p>;
 }
 
 function DelegatedOperationIndicator({

@@ -278,7 +278,9 @@ test("direct store and report URLs do not expose data to a restricted account", 
 
 test("applies a saved system theme before hydration", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
-  await page.addInitScript(() => localStorage.setItem("listingkit-theme", "system"));
+  await page.addInitScript(() => {
+    if (localStorage.getItem("listingkit-theme") === null) localStorage.setItem("listingkit-theme", "system");
+  });
 
   // The inline theme script can run while the application scripts are held.
   let releaseScripts!: () => void;
@@ -290,11 +292,17 @@ test("applies a saved system theme before hydration", async ({ page }) => {
   try {
     await page.goto("/workbench", { waitUntil: "commit" });
     await expect(page.locator("html")).toHaveClass(/\blight\b/);
-    await expect(page.getByRole("combobox", { name: "显示主题" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "切换深色主题" })).toHaveCount(0);
   } finally {
     releaseScripts();
   }
-  await expect(page.getByRole("combobox", { name: "显示主题" })).toHaveValue("system");
+  const theme = page.getByRole("button", { name: "切换深色主题" });
+  await expect(theme).toBeEnabled();
+  expect(await page.evaluate(() => localStorage.getItem("listingkit-theme"))).toBe("system");
+  await theme.press("Enter");
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "切换浅色主题" })).toBeEnabled();
 });
 
 test.describe("workbench notification and store overlays", () => {

@@ -9,6 +9,10 @@ export function ResourceDialog({
   children,
   className,
   initialFocusRef,
+  returnFocusRef,
+  subtitle,
+  closeLabel = "关闭",
+  dismissOnBackdrop = false,
 }: {
   title: string;
   onClose: () => void;
@@ -16,12 +20,16 @@ export function ResourceDialog({
   children: ReactNode;
   className?: string;
   initialFocusRef?: RefObject<HTMLElement | null>;
+  returnFocusRef?: RefObject<HTMLElement | null>;
+  subtitle?: ReactNode;
+  closeLabel?: string;
+  dismissOnBackdrop?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    const trigger = document.activeElement;
+    const trigger = returnFocusRef?.current ?? document.activeElement;
     dialog.showModal();
     initialFocusRef?.current?.focus();
     return () => {
@@ -32,24 +40,29 @@ export function ResourceDialog({
         trigger.focus({ preventScroll: true });
       }
     };
-  }, [initialFocusRef]);
+  }, [initialFocusRef, returnFocusRef]);
   return (
     <dialog
       ref={ref}
       className={[styles.resourceDialog,className].filter(Boolean).join(" ")}
       aria-label={title}
+      onClick={dismissOnBackdrop && !locked ? event => {
+        if (event.target !== event.currentTarget) return;
+        const { top, right, bottom, left } = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) onClose();
+      } : undefined}
       onCancel={(event) => {
         event.preventDefault();
         if (!locked) onClose();
       }}
     >
-      <div className={styles.dialogHeading}>
-        <h2>{title}</h2>
+      <div className={styles.dialogHeading} data-slot="resource-dialog-heading">
+        {subtitle ? <div><h2>{title}</h2>{subtitle}</div> : <h2>{title}</h2>}
         <Button
           variant="outline"
           disabled={locked}
           onClick={onClose}
-          aria-label="关闭"
+          aria-label={closeLabel}
         >
           ×
         </Button>
