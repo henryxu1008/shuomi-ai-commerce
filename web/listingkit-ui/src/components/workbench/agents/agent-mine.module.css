@@ -22,8 +22,8 @@
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .configuration, .use { min-height: var(--control-height-sm); height: auto; padding: 5px 12px; border-radius: var(--control-radius); font-size: var(--body-text-size); }
 .configuration { color: var(--primary); }
-.use { min-width: 104px; background: var(--primary); color: var(--primary-foreground); }
-.use:hover { background: color-mix(in srgb, var(--primary) 88%, var(--foreground)); }
+.use { min-width: 104px; background: var(--primary-action); color: var(--primary-foreground); }
+.use:hover { background: color-mix(in srgb, var(--primary-action), black 8%); }
 .guide { padding: 22px; border-radius: var(--radius); min-height: 350px; box-shadow: none; }
 .guide h2 { font-size: var(--section-title-size); font-weight: 700; line-height: 24px; }
 .guide ol { list-style: none; counter-reset: steps; display: grid; gap: 20px; margin: 20px 0; }

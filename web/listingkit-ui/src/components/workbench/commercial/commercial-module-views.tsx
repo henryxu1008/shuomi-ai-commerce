@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import type { CommercialOverview } from "@/lib/api/commercial";
 import { readAcquisitionProduct, type AcquisitionContext } from "@/lib/api/product-acquisition";
 import {
   readResourceBusinessObject,
@@ -17,11 +16,7 @@ import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { AccountDialog } from "../account/account-dialog";
 import { resourceDefinitions } from "./resource-catalog-display";
 import styles from "./commercial.module.css";
-import { PlansOverview } from "./plans-overview";
-
-export function CommercialOverviewView({ data }: { data: CommercialOverview }) {
-  return <PlansOverview data={data} />;
-}
+export { PlansOverview as CommercialOverviewView } from "./plans-overview";
 
 const reasons: Record<string, string> = {
   purchase: "购买到账",

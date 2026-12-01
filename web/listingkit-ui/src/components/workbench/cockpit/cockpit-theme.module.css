@@ -1,44 +1,12 @@
 .palette,
 .chrome,
 .accountPopover {
-  --background: #25293c;
-  --foreground: #e2e2f0;
-  --card: #2f3349;
-  --card-foreground: var(--foreground);
-  --secondary: #393d55;
-  --secondary-foreground: var(--foreground);
-  --muted: var(--secondary);
-  --muted-foreground: #bcbad2;
-  --primary: #685bd8;
-  --primary-foreground: #fff;
-  --accent: #45406f;
-  --accent-foreground: #e3deff;
-  --border: #484f68;
-  --input: #797e99;
-  --ring: #b4abff;
-  --console-purple: #c6beff;
-  --console-border: var(--border);
-  --control-background: var(--card);
   --radius: 8px;
   --control-radius: 6px;
 
   min-inline-size: 0;
   background-color: var(--background);
   color: var(--foreground);
-}
-
-:global(.light) :is(.palette, .chrome, .accountPopover) {
-  --background: #f8f7fa;
-  --foreground: #444050;
-  --card: #fff;
-  --secondary: #f1eff7;
-  --muted-foreground: #6f6b7d;
-  --accent: #eeebff;
-  --accent-foreground: #5243b7;
-  --border: #e6e6f1;
-  --input: #817b94;
-  --ring: #685bd8;
-  --console-purple: #5748bc;
 }
 
 .palette { display: flow-root; }
@@ -48,14 +16,6 @@
   --cockpit-toolbar-foreground: #cfcde4;
   --cockpit-toolbar-active: #c6beff;
   --cockpit-toolbar-highlight: #7367f022;
-  --sidebar: var(--card);
-  --sidebar-foreground: var(--muted-foreground);
-  --sidebar-border: var(--border);
-  --sidebar-accent: var(--accent);
-  --sidebar-accent-foreground: var(--accent-foreground);
-  --sidebar-ring: var(--ring);
-  --popover: var(--card);
-  --popover-foreground: var(--foreground);
 }
 
 :global(.light) .chrome {
@@ -228,12 +188,6 @@
 }
 
 .accountClose:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-
-.chrome :global(.console-nav-row):has(> a[aria-current="page"]),
-.chrome :global(.console-nav-level-1) > :global(.console-nav-row)[data-active] {
-  background: var(--primary);
-  color: var(--primary-foreground);
-}
 
 .palette :global(.console-page-header) h1 {
   border-inline-start: 3px solid var(--console-blue);

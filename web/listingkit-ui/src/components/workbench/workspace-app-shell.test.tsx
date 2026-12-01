@@ -33,6 +33,7 @@ vi.mock(
 
 import { WorkbenchContextProvider } from "@/components/providers/workbench-context-provider";
 import { WorkspaceAppShell } from "@/components/workbench/workspace-app-shell";
+import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 
 const ACTIVE_CONTEXT = {
   user: { id: "user-1" },
@@ -83,6 +84,22 @@ async function openSwitchDialog(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("WorkspaceAppShell", () => {
+  it.each([
+    ["/workbench/plans", true],
+    ["/workbench/plans/usage", false],
+  ])("preserves the plans overview shell layout and theme preferences (%s)", async (pathname, usesOverviewLayout) => {
+    navigation.pathname = pathname;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(ACTIVE_CONTEXT)));
+    renderShell();
+
+    const content = await screen.findByText("organization child");
+    const frame = content.closest(".console-frame");
+    expect(frame).not.toBeNull();
+    expect(frame?.classList.contains(cockpitTheme.chrome)).toBe(usesOverviewLayout);
+    const themeSelect = within(screen.getByRole("banner")).getByRole("combobox", { name: "显示主题" });
+    expect(within(themeSelect).getByRole("option", { name: "跟随系统" })).toBeInTheDocument();
+  });
+
   it("projects desktop and mobile navigation from the selected enterprise and clears old grants while switching", async () => {
     navigation.pathname = "/workbench/ai/projects";
     const user = userEvent.setup();

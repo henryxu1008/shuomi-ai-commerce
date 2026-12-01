@@ -42,7 +42,7 @@
 .service{padding:16px;background:var(--application-accent-bg);border-radius: var(--radius);margin-top:20px;font-size: var(--label-text-size);line-height:18px}.service h3{font-weight:700}.service p{color:var(--application-copy);margin-top:8px}
 .disclosure{display:flex;align-items:flex-start;gap:8px;margin:16px 0;font-size: var(--label-text-size);line-height:20px;color:var(--application-copy)}.disclosure input{margin-top:3px;accent-color:var(--primary)}
 .footer{min-height:72px;border-radius: var(--radius);padding:16px 18px;display:flex;align-items:center;justify-content:space-between;gap:16px;font-size: var(--label-text-size);color:var(--application-copy)}.footer>div{display:flex;gap:12px;flex-shrink:0}
-.submit{background:var(--primary);color:var(--primary-foreground);min-width:128px;font-weight:700}.submit:hover{background:color-mix(in srgb, var(--primary) 88%, var(--foreground))}
+.submit{background:var(--primary-action);color:var(--primary-foreground);min-width:128px;font-weight:700}.submit:hover{background:color-mix(in srgb, var(--primary-action), black 8%)}
 .selectedItems{margin-top:16px;padding:12px 20px;border:1px solid var(--application-border);background:var(--application-panel)}.selectedItems>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .itemFields{min-width:0;border:0;padding:16px 0}.itemFields legend{font-weight:700;padding-top:16px}.formCard .check{display:flex;gap:8px;align-items:center;margin:16px 0}.check input{min-height:0;width:16px;height:16px;margin:0}
 .resultActions{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}

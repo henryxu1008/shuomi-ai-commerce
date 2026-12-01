@@ -15,6 +15,7 @@ import {
   type CommercialOrderFilters,
 } from "@/lib/api/commercial-billing";
 import { getResourceOffers } from "@/lib/api/resource-purchase";
+import { getStorageSummary } from "@/lib/api/storage-capacity";
 import {
   getResourceEvents,
   getOwnedModelUsage,
@@ -43,6 +44,7 @@ import styles from "./commercial.module.css";
 import entitlementStyles from "./entitlements.module.css";
 import overviewStyles from "../console/primary-overview.module.css";
 import { TopUpPaymentPanel } from "./wallet-topup";
+import type { PlansStorage } from "./plans-overview";
 
 export type PageKind =
   | "overview"
@@ -138,7 +140,7 @@ function PageFrame({
           ]
         : [{ label: "套餐与权益", href: "/workbench/plans" }, { label: title }];
   const descriptions: Record<Exclude<PageKind, "usage">, string> = {
-    overview: "统一基础方案、店铺服务及企业预付资源。",
+    overview: "查看当前企业的计费方式、资源余额和费用记录。",
     options: "查看各项服务的收费方式和当前价格。",
     entitlements: "查看店铺服务期限和企业已购资源。",
     "top-up": "查看企业钱包余额，充值或按需购买资源。",
@@ -147,7 +149,7 @@ function PageFrame({
   };
   return (
     <ConsolePage
-      className={page === "overview" ? overviewStyles.page : styles.page}
+      className={page === "overview" ? overviewStyles.alignedPage : styles.page}
       title={title}
       breadcrumbs={breadcrumbs}
       description={page !== "usage" ? descriptions[page] : undefined}
@@ -313,6 +315,15 @@ function CommercialRequest({
     refetchOnReconnect: false,
     refetchInterval: false,
   });
+  const showStorage = page === "overview" && storageAvailable && permissions.includes("workbench.commercial.read");
+  const storage = useQuery({
+    queryKey: ["workbench", userId, organizationId, scope, "storage", sequence],
+    queryFn: ({ signal }) => getStorageSummary(userId, organizationId, signal),
+    enabled: showStorage,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
   if (page === "options")
     return (
       <ResourceCatalog
@@ -333,8 +344,16 @@ function CommercialRequest({
   if (response.isError) return <ReadError error={response.error} />;
   if (!response.data || response.data.organization_id !== organizationId)
     return <ReadError error={{ code: "INVALID_UPSTREAM_RESPONSE" }} />;
-  if (page === "overview")
-    return <CommercialOverviewView data={response.data} />;
+  if (page === "overview") {
+    let capacity: PlansStorage | undefined;
+    if (showStorage) {
+      if (storage.isPending || storage.isFetching) capacity = { state: "loading" };
+      else if (!storage.isError && storage.data?.organization_id === organizationId)
+        capacity = { state: "available", summary: storage.data.summary };
+      else capacity = { state: "unavailable" };
+    }
+    return <CommercialOverviewView data={response.data} storage={capacity} />;
+  }
   return <EntitlementsOverview data={response.data} />;
 }
 
