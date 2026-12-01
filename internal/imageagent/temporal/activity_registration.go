@@ -75,6 +75,7 @@ func RegisterActivitiesForMode(registrar activityRegistrar, activities *Activiti
 	registrar.RegisterActivityWithOptions(activities.PrepareImageSetPolicyAdoption, sdkactivity.RegisterOptions{Name: activityPrepareImageSetPolicyAdoption})
 	registrar.RegisterActivityWithOptions(activities.PublishApprovedImageSet, sdkactivity.RegisterOptions{Name: activityPublishApprovedImageSet})
 	registrar.RegisterActivityWithOptions(activities.PersistImageSetSlotResult, sdkactivity.RegisterOptions{Name: activityPersistImageSetSlotResult})
+	registrar.RegisterActivityWithOptions(activities.verifyImageSetSlotProof, sdkactivity.RegisterOptions{Name: activityVerifyImageSetSlotProof})
 
 	registrar.RegisterActivityWithOptions(activities.PublishAcquisitionMain, sdkactivity.RegisterOptions{Name: activityPublishAcquisitionMain})
 

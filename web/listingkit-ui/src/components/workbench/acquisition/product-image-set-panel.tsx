@@ -119,6 +119,9 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
  const locked=busy||!!intent||mediaBlocked;
  const colorRework=run?.plan.Regeneration?.ColorRework;
  const colorReworkNotSaved=run?.pendingCommand?.Phase==="approval.not_saved";
+ const cancellationReceipt=run?.pendingCommand?.Kind==="cancel"?run.pendingCommand:null;
+ const cancellationReconciling=cancellationReceipt?.Phase==="cancel.recovery";
+ const [acceptedCancellation,setAcceptedCancellation]=useState<string>();
  const matchesReworkHead=colorRework&&inventory?.target.head.action_id===colorRework.Head.action_id&&
   inventory.target.head.payload_hash===colorRework.Head.payload_hash&&inventory.target.approval_action_id===colorRework.Head.action_id;
  const originRunId=colorRework?run?.plan.Regeneration?.RunID:undefined;
@@ -159,6 +162,8 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
    setRunTemplate(undefined);runTemplateBinding.current="";
   }
   if(onVerifiedRead?.(p))return p;
+  const pending=savedIntentRaw.current?parseImageIntent(savedIntentRaw.current):undefined;
+  if(pending&&cancellationObserved(pending,p))clearIntent();
   const sourceBinding=JSON.stringify([p.runId,sourceIdentity(p.plan.Source)]);
   if(runSourceBinding.current!==sourceBinding){
    runSourceBinding.current="";setRunSources(undefined);setPreview(null);setSelected([]);
@@ -193,7 +198,7 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
   if(p.pendingCommand?.Phase==="approval.not_saved")setMessage("商品素材已更新，本次图片未保存。");
   if(p.status==="completed"){setMessage("本次批准已保存为正式商品素材。");if(notified.current!==p.runId){notified.current=p.runId;savedCallback.current?.()}}
   return p;
- },[stableScope,remember,fail,setPhoto,setPreview,setSelected,setRegenerate,setRegenerationTextDraft,setColorReworkDraft,setPositions]);
+ },[stableScope,remember,fail,clearIntent,setPhoto,setPreview,setSelected,setRegenerate,setRegenerationTextDraft,setColorReworkDraft,setPositions]);
  useEffect(()=>{
   const controller=new AbortController();abort.current=controller;
   void (async()=>{
@@ -244,11 +249,13 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
   })();return()=>controller.abort();
  },[stableScope,storageKey,effectiveVersion,applyReceiptId,initialRunId,initialPreset,hasInitialSkill,readRun,fail]);
  const running=run&&["executing","evaluating","repairing"].includes(run.status);
+ const checkingCancellation=intent?.action==="cancel"&&intent.runId===run?.runId;
+ const refreshingCancellation=checkingCancellation||!!cancellationReceipt&&!cancellationReceipt.FailureCode&&!cancellationReconciling;
  useEffect(()=>{
-  if(!running||locked||!run)return;
+  if(!run||busy||!refreshingCancellation&&(!running||locked))return;
   const controller=new AbortController();const timer=setTimeout(()=>{void readRun(run.runId,controller.signal).catch(e=>{if(!controller.signal.aborted)fail(e)})},5000);
   return()=>{clearTimeout(timer);controller.abort()};
- },[run,locked,running,readRun,fail]);
+ },[run,locked,running,busy,refreshingCancellation,readRun,fail]);
  function acceptPreparation(p:ImageSetRun){remember(p);clearIntent();setInventory(undefined);setSelected([]);setPreview(null);setRegenerate([])}
  async function send(command:Intent,replay=false){
   if(flight.current||!active.current||executionDisabled)return;
@@ -260,7 +267,14 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
     const p=await imageSetRequest(stableScope,command.action,imageSetRunSchema,{...command,signal:controller.signal});if(controller.signal.aborted)return;acceptPreparation(p);
     if(p.plan.Regeneration?.ColorRework)await readRun(p.runId,controller.signal);
    }else{
-    await imageSetRequest(stableScope,command.action,imageSetAcceptedSchema,{...command,signal:controller.signal});if(controller.signal.aborted)return;clearIntent();setPreview(null);await readRun(command.runId!,controller.signal);
+    await imageSetRequest(stableScope,command.action,imageSetAcceptedSchema,{...command,signal:controller.signal});if(controller.signal.aborted)return;
+    if(command.action==="cancel"){
+     setAcceptedCancellation(imageIntentRequestId(command));
+     setPreview(null);
+     try{await readRun(command.runId!,controller.signal)}catch(e){if(!controller.signal.aborted)fail(e)}
+     return;
+    }
+    clearIntent();setPreview(null);await readRun(command.runId!,controller.signal);
    }
   }catch(e){if(!controller.signal.aborted){
    fail(e);
@@ -311,9 +325,8 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
     const confirmationObserved=["awaiting_final_approval","completed","cancelled"].includes(p.status)||["blocked","failed"].includes(p.status)&&(p.regenerationAvailable||!!p.recoverableEffects?.length);
     const confirmed=intent.action==="confirm"&&p.generationAdmitted&&p.confirmationActionId===body.actionId&&p.planRevision===body.planRevision&&p.planDigest===body.planDigest&&p.quoteDigest===body.quoteDigest&&confirmationObserved;
     const restarted=intent.action==="restart"&&p.generationAdmitted&&p.planRevision===body.planRevision&&p.planDigest===body.planDigest&&p.quoteDigest===body.quoteDigest&&!["failed","planning","awaiting_plan_approval"].includes(p.status);
-    const cancellationClosed=intent.action==="cancel"&&p.planRevision===body.planRevision&&["cancelled","completed","failed"].includes(p.status);
-    const pendingObserved=(intent.action==="resume"||intent.action==="cancel")&&p.pendingCommand?.ActionID===body.actionId;
-    if(recovered||confirmed||restarted||cancellationClosed||pendingObserved||intent.action==="resume"&&p.status==="cancelled")clearIntent();
+    const pendingObserved=intent.action==="resume"&&p.pendingCommand?.ActionID===body.actionId;
+    if(recovered||confirmed||restarted||cancellationObserved(intent,p)||pendingObserved||intent.action==="resume"&&p.status==="cancelled")clearIntent();
     else setMessage(intent.action==="confirm"&&p.modeUnavailableReason!=="EXECUTION_DISABLED"?(p.unitVersion===providerImageUsageUnit?"任务是否启动仍待核实。请继续核实同一请求编号。":"读取任务状态不能确认工作流已启动，请继续原确认；请求编号、计划和点数均沿用原值。"):"原操作尚未得到明确回执，请继续核实同一编号。");
    }
   }catch(e){if(!controller.signal.aborted)fail(e)}finally{flight.current=false;if(!controller.signal.aborted)setBusy(false)}
@@ -449,7 +462,8 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
   {error?<p role="alert" className="rounded-lg bg-warning p-3 text-sm">{reasons[error]??error}</p>:null}{message?<p role="status" className="text-sm text-success-foreground">{message}</p>:null}
   {loading?<p className="text-sm text-muted-foreground">正在读取企业配置与真实商品素材…</p>:!available&&!executionDisabled?<p className="text-sm text-muted-foreground">{entry?.agent.activation==="DISABLED"?"智能体已停用，已有任务仍可核实与审核。":generation?.reason||"当前无法生成商品图片。"}</p>:null}
   {!loading&&!executionDisabled&&entry?.agent.activation==="ENABLED"&&generation?.readiness==="NEEDS_CONFIGURATION"&&!(sources&&entry.canUse)&&<ModelServicesLink category="image-generation"/>}
-  {intent?<div className={readOnlyIntent?"rounded-lg border border-border bg-muted p-4 text-sm":"rounded-lg border border-warning-foreground bg-warning p-4 text-sm"}><p>保留原请求：{intent.requestKey??(intent.action==="restart"?intent.runId:(intent.body as {actionId:string}).actionId)}</p><p className="mt-1 text-xs">{releasedIntent?"该任务未生成，点数已释放。原请求和编号保留，仅支持只读核实。":executionDisabled?"原请求和编号保留，仅支持只读核实。":"继续操作沿用原编号与参数；暂未找到不能视为未执行。"}</p><Button className="mt-3" variant="outline" disabled={busy} onClick={()=>void verify()}>核实原请求</Button>{canReplayIntent&&intent.action==="confirm"&&run&&run.runId===intent.runId&&(!run.confirmationActionId||run.confirmationActionId===(intent.body as {actionId:string}).actionId)&&run.status!=="completed"&&run.status!=="cancelled"?<Button className="ml-2" variant="outline" disabled={busy} onClick={()=>void send(intent,true)}>继续原确认</Button>:null}{canReplayIntent&&intent.action!=="confirm"?<Button className="ml-2" variant="outline" disabled={busy} onClick={()=>void send(intent,true)}>继续原操作</Button>:null}</div>:null}
+  {checkingCancellation&&acceptedCancellation===imageIntentRequestId(intent)?<p role="status" className="text-sm">已提交取消</p>:null}
+  {intent?<div className={readOnlyIntent?"rounded-lg border border-border bg-muted p-4 text-sm":"rounded-lg border border-warning-foreground bg-warning p-4 text-sm"}><p>保留原请求：{intent.requestKey??(intent.action==="restart"?intent.runId:(intent.body as {actionId:string}).actionId)}</p><p className="mt-1 text-xs">{releasedIntent?"该任务未生成，点数已释放。原请求和编号保留，仅支持只读核实。":executionDisabled?"原请求和编号保留，仅支持只读核实。":"继续操作沿用原编号与参数；暂未找到不能视为未执行。"}</p><Button className="mt-3" variant="outline" disabled={busy} onClick={()=>void verify()}>核实原请求</Button>{canReplayIntent&&intent.action==="confirm"&&run&&run.runId===intent.runId&&(!run.confirmationActionId||run.confirmationActionId===(intent.body as {actionId:string}).actionId)&&run.status!=="completed"&&run.status!=="cancelled"?<Button className="ml-2" variant="outline" disabled={busy} onClick={()=>void send(intent,true)}>继续原确认</Button>:null}{canReplayIntent&&intent.action!=="confirm"?<Button className="ml-2" variant="outline" disabled={busy} onClick={()=>void send(intent,true)}>{checkingCancellation?"继续原取消":"继续原操作"}</Button>:null}</div>:null}
   {!loading&&sources&&retainedRequests.length?<section className="space-y-2 rounded-lg border border-border p-4 text-sm">
    <h3 className="font-semibold">已核实的原请求</h3>
    <p>{intent?"原请求与编号已保留。请先核实当前待处理请求。":"原请求与编号已保留，可切换任务或准备新计划。"}</p>
@@ -561,7 +575,8 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
     </div>;
    })}
    {colorReworkNotSaved?<p role="status" className="text-sm">商品素材已更新，本次图片未保存。</p>:null}
-   {!executionDisabled&&run.pendingCommand&&!colorReworkNotSaved?<Button variant="outline" disabled={locked} onClick={()=>void send({action:"resume",runId:run.runId,body:{actionId:run.pendingCommand!.ActionID}})}>继续核实原保存操作</Button>:null}
+   {cancellationReceipt?<p role="status" className="text-sm">{cancellationReconciling?"已停止派发，原结果待核实":cancellationReceipt.FailureCode?"取消尚未完成，可继续原取消":"正在取消"}</p>:null}
+   {!executionDisabled&&run.pendingCommand&&!colorReworkNotSaved&&!cancellationReconciling&&(!cancellationReceipt||cancellationReceipt.FailureCode)?<Button variant="outline" disabled={locked} onClick={()=>void send({action:"resume",runId:run.runId,body:{actionId:run.pendingCommand!.ActionID}})}>{cancellationReceipt?"继续原取消":"继续核实原保存操作"}</Button>:null}
    {!executionDisabled&&run.status==="failed"&&run.generationAdmitted&&!run.regenerationAvailable&&!run.pendingCommand?<div className="rounded-lg bg-warning p-3 text-sm"><p>{run.unitVersion===providerImageUsageUnit?"任务未完成。恢复会沿用原任务和期限，先核实已提交的生成请求。":"工作流未完成。恢复沿用原任务、点数预算和期限；原调用未明时先核实，超期后不派发新图片。"}</p><Button className="mt-2" variant="outline" disabled={locked} onClick={()=>void send({action:"restart",runId:run.runId,body:{planRevision:run.planRevision,planDigest:run.planDigest,quoteDigest:run.quoteDigest}})}>恢复原失败任务</Button></div>:null}
    {run.regenerationAvailable?<div><p className="mb-2 text-xs text-muted-foreground">{runTemplate?`重新生成沿用原任务模板 ${runTemplate.name} v${runTemplate.version} 和原始素材。${run.unitVersion===providerImageUsageUnit?`另行确认 ${imageRunProvider(run)} 调用次数。`:"另行确认点数。"}`:"原任务模板尚不可读取，暂不能重新生成。"}</p>{correctingRegeneration&&runTemplate&&runSources?<section aria-label="重新生成文案纠正" className="mb-4 space-y-3"><p className="text-sm text-warning-foreground">原审核译文已被明确拒绝。请按原任务模板和来源重新读取并确认文案，或明确选择不加文字；原计划、准确技能和原请求保留。取消重新生成勾选后可准备整套新计划。</p><ImageTextCopy key={regenerationTextKey} scope={scope} source={run.plan.Source} language={runTemplate.image.language} templateKey={`${runTemplate.templateId}:${runTemplate.version}`} taskIds={regenerate} taskLabels={Object.fromEntries([...runTemplate.image.carousel,...runTemplate.image.detail].map(t=>[t.id,labels.get(t.purpose)??t.brief??t.id]))} ownItemId={translationItemId} initialMode="reviewed" disabled={locked} onChange={value=>setRegenerationTextDraft({key:regenerationTextKey,value})}/></section>:null}{official&&requirements&&regenerate.length>0&&!regeneratePositionsReady?<p className="mb-2 text-sm text-warning-foreground">{positionHint}</p>:null}<Button variant="outline" disabled={locked||!canRegenerate} onClick={()=>newPreparation(run)}>准备所选 {regenerate.length} 项的新计划</Button></div>:null}
    {!executionDisabled&&run.status!=="completed"&&run.status!=="cancelled"&&run.status!=="failed"&&!run.pendingCommand?<Button variant="ghost" disabled={locked} onClick={()=>void send({action:"cancel",runId:run.runId,body:{actionId:crypto.randomUUID(),planRevision:run.planRevision}})}>{colorRework?run.status==="awaiting_plan_approval"?"取消本次报价":run.status==="awaiting_final_approval"?"保留当前图片":"取消剩余工作":"取消剩余工作"}</Button>:null}
@@ -637,6 +652,15 @@ function paidOutputLabel(run: ImageSetRun, slotId: string, attempt: number) {
  if (paid.unavailable) return "已结算，原结果不可用";
  if (run.modeUnavailableReason === "EXECUTION_DISABLED") return "已生成，已结算";
  return hasRecoveryEffect(run, slotId, attempt) ? "已生成，结果待恢复" : "已生成，结果待核实";
+}
+
+function cancellationObserved(intent:Intent,run:ImageSetRun){
+ if(intent.action!=="cancel"||intent.runId!==run.runId)return false;
+ const body=intent.body as {actionId:string;planRevision:number};
+ return run.planRevision===body.planRevision&&(
+  run.pendingCommand?.Kind==="cancel"&&run.pendingCommand.ActionID===body.actionId||
+  ["cancelled","failed","completed"].includes(run.status)
+ );
 }
 
 function imageIntentTargetsReleasedRun(intent:Intent,run:ImageSetRun|undefined){return !!run?.releaseSummary&&intent.runId===run.runId&&intent.action!=="regenerate"&&intent.action!=="prepare"}
