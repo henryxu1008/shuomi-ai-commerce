@@ -65,7 +65,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record"
 	notificationhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/notificationcenter/httpapi"
 	cockpithttp "github.com/henryxu1008/shuomi-ai-commerce/internal/operationscockpit/httpapi"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 	rh "github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
@@ -1279,10 +1278,6 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			if e != nil {
 				return nil, fmt.Errorf("build full image Product context: %w", e)
 			}
-			var sourceMedia asset.ManualImageReader
-			if supplied.collectionSourceMedia != nil && cfg.ProductCollectionSourceMedia.Enabled {
-				sourceMedia = newImageSetManualMedia(supplied.collectionSourceMedia, imageMediaScopeAuthority{current: live})
-			}
 			var imagePreparationSources *preparation.SourceSelector
 			if completionRuntime != nil && completionRuntime.app != nil {
 				imagePreparationSources = completionRuntime.app.Sources
@@ -1291,7 +1286,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			if productRuntime != nil && productRuntime.content != nil {
 				confirmedCopy = imageTextReviewReader{content: productRuntime.content}
 			}
-			full, dependencies, e := buildFullImageApplication(ctx, supplied.productAcquisitionDB, supplied.imageAgentDB, supplied.fullImages.WorkerDB, supplied.agentConfigurationDB, supplied.commercialOwnerDB, supplied.fullImages.AssetDB, supplied.imageAgentWorkflows, products, live, supplyRuntime, imagePreparationSources, cfg, supplied.fullImages.WorkerConfig, supplied.productCollections == 1, logger, supplied.fullImages.CurrentImagePolicies, supplied.fullImages.ChannelCredentials, confirmedCopy, sourceMedia)
+			full, dependencies, e := buildFullImageApplication(ctx, supplied.productAcquisitionDB, supplied.imageAgentDB, supplied.fullImages.WorkerDB, supplied.agentConfigurationDB, supplied.commercialOwnerDB, supplied.fullImages.AssetDB, supplied.imageAgentWorkflows, products, live, supplyRuntime, imagePreparationSources, cfg, supplied.fullImages.WorkerConfig, supplied.productCollections == 1, logger, supplied.fullImages.CurrentImagePolicies, supplied.fullImages.ChannelCredentials, confirmedCopy, supplied.collectionSourceMedia)
 			if e != nil {
 				return nil, fmt.Errorf("build full image application: %w", e)
 			}
