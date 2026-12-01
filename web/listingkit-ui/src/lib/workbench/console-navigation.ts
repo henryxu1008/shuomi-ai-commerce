@@ -2,6 +2,7 @@
 import { researchWorkflows } from "./research-navigation";
 import { listingHome, listingStages } from "./listing-navigation";
 export type ConsoleNavNode = { label: string; href: string; availability: "connected" | "unavailable"; children?: readonly ConsoleNavNode[]; disclosureOnly?: boolean };
+export const purchaseManagementHref = "/workbench/store-orders/fulfill?step=purchase";
 export const onlineAcquisitionHref = "/workbench/supply/acquisition";
 export const amazonRealtimeAcquisitionAnchor = "amazon-realtime-acquisition";
 export const amazonRealtimeAcquisitionHref = "/workbench/supply/acquisition/amazon";
@@ -38,14 +39,17 @@ export const consoleNavigation: readonly ConsoleNavNode[] = [
   pending("工具市场", "tools", [pending("官方工具", "tools/official"), pending("我的工具", "tools/mine"), pending("工具定制", "tools/custom")]),
   pending("生态服务", "services", [pending("服务市场", "services/market"), pending("我的服务", "services/mine"), pending("申请加入", "services/join")]),
   pending("数据服务", "data", [pending("数据市场", "data/market"), pending("API管理", "data/api"), pending("我的数据", "data/mine")]),
-  { label: "商品刊登", href: listingHome, availability: "unavailable" },
-  pending("店铺中心", "store-center", [{ label: "我的店铺", href: "/workbench/stores", availability: "connected" }, pending("店铺商品", "store-products")]),
-  pending("订单管理", "store-orders", [
-    pending("订单处理", "store-orders/fulfill?step=source"),
-    pending("采购与收货", "store-orders/fulfill?step=purchase"),
-    pending("装箱与发货", "store-orders/fulfill?step=stock"),
-    pending("交接与物流", "store-orders/fulfill?step=logistics"),
-    pending("平台订单记录", "store-orders/records"),
+  pending("店铺中心", "store-center", [
+    { label: "我的店铺", href: "/workbench/stores", availability: "connected" },
+    { label: "刊登管理", href: listingHome, availability: "unavailable" },
+    pending("店铺商品", "store-products"),
+    pending("订单履约", "store-orders", [
+      pending("订单处理", "store-orders/fulfill?step=source"),
+      pending("装箱与发货", "store-orders/fulfill?step=stock"),
+      pending("交接与物流", "store-orders/fulfill?step=logistics"),
+      pending("平台订单记录", "store-orders/records"),
+    ]),
+    { label: "采购管理", href: purchaseManagementHref, availability: "unavailable" },
   ]),
   { label: "套餐与权益", href: "/workbench/plans", availability: "connected", children: [
     { label: "套餐方案", href: "/workbench/plans/options", availability: "connected" },
@@ -236,3 +240,5 @@ export function findConsoleRoute(pathname: string): ConsoleRoute | undefined {
     return { node, trail: [node] };
   }
 }
+
+export const listingBreadcrumbs = findConsoleRoute(listingHome)!.trail;

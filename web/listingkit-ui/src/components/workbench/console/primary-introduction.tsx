@@ -84,7 +84,7 @@ const introductions = {
     ],
   },
   orders: {
-    label: "订单管理", title: "统一管理订单、采购与发货，让履约流程更清晰",
+    label: "订单履约", title: "统一管理订单、采购与发货，让履约流程更清晰",
     subtitle: "围绕原订单核对需求、采购收货、库存装箱和发货交接，让每一步都有原单据可查。",
     entries: [
       ["原单处理", "订单处理", "查看原单商品、数量与时限，关联内部履约需求，按当前条件继续办理。", "", "查看订单与需求", "/workbench/store-orders/fulfill?step=source"],
