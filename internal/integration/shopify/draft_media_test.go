@@ -49,6 +49,38 @@ func TestInspectDraftMediaReadsExactProductAndOriginal(t *testing.T) {
 	}
 }
 
+func TestNewDraftMediaRequestsPositionAndRejectsExtraPagesBeforeDownload(t *testing.T) {
+	calls := 0
+	admin := NewDevelopmentAdminClient(&http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			development := strings.Replace(installationFixture, `"currencyCode":"USD"`, `"currencyCode":"USD","plan":{"partnerDevelopment":true}`, 1)
+			return fixtureResponse(200, development), nil
+		}
+		var document struct {
+			Query     string
+			Variables struct {
+				ID         string
+				MediaLimit int
+			}
+		}
+		if json.NewDecoder(req.Body).Decode(&document) != nil ||
+			!strings.Contains(document.Query, "sortKey: POSITION") || document.Variables.MediaLimit != 12 ||
+			document.Variables.ID != "gid://shopify/Product/55" {
+			t.Fatal("expected the bounded position query for the original draft")
+		}
+		return fixtureResponse(200, strings.Replace(existingDraftMediaFixture(""), "false", "true", 1)), nil
+	})})
+	images := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("an incomplete gallery must fail before originals are read")
+		return nil, nil
+	})}
+	_, err := admin.readDraftMediaEvidenceBounded(context.Background(), productInstallation(), "fixture-token", "gid://shopify/Product/55", images, newDraftMediaQuery, maxDraftImages)
+	if err != ErrDraftUnverified || calls != 2 {
+		t.Fatalf("unexpected result: %v, queries = %d", err, calls)
+	}
+}
+
 func TestReadDraftMediaEvidenceRequiresOriginalsForEachGalleryImage(t *testing.T) {
 	const first = "https://shopify-shop-assets.storage.googleapis.com/shop/first?signature=fixture"
 	const second = "https://shopify-shop-assets.storage.googleapis.com/shop/second?signature=fixture"

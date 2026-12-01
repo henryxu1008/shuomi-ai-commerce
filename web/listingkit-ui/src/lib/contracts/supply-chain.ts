@@ -3,7 +3,7 @@ import {amazonListingActions,amazonListingRequest,amazonListingResponse,matchesA
 import {sheinSalesRequestSchema,sheinSalesBindingSchema} from "./shein-sales-mapping";
 import {aiPointUnit,positiveMicropoints} from "./ai-points";
 import * as plans from "./upload-plan";
-import {shopifyCurrency,shopifyDraft,shopifyPrice} from "./shopify-model";
+import {SHOPIFY_MAX_DRAFT_IMAGES,shopifyCurrency,shopifyDraft,shopifyPrice} from "./shopify-model";
 import { sourceProductInputsSchema } from "./source-materials";
 import { z } from "zod";
 import { listingMetrics, publicationMetrics, submissionOverviewMetrics, storeSubmissionMetrics } from "./cockpit-metrics";
@@ -76,7 +76,7 @@ export const shopifyTargetInputSchema = targetBase.extend({
  shopify: z.strictObject({
   currency: shopifyCurrency,
   prices: z.array(shopifyPrice).min(1).max(30),
-  imageIds: z.array(text(128).min(1)).max(10).optional(),
+  imageIds: z.array(text(128).min(1)).max(SHOPIFY_MAX_DRAFT_IMAGES).optional(),
   variantImageIds: z.array(text(128)).max(30).optional(),
  }),
 }).strict();
@@ -147,7 +147,7 @@ export const sourceSelectionSchema=z.object({itemId:collectionID,originalPublica
 const role=z.enum(["main","white_background","gallery","design"]);
 const imageApprovalSchema=z.object({actionId:collectionID.optional(),selection:sourceSelectionSchema,images:z.array(z.object({id:collectionID,role}).strict()).max(40),approved:z.array(z.object({actionId:text(128),assetId:text(128)}).strict()).max(40)}).strict().refine(v=>v.images.length+v.approved.length>0 && v.images.length+v.approved.length<=40);
 export const imageApprovalReceiptSchema=z.object({action_id:collectionID,asset_ids:z.array(text(128)).min(1).max(40)});
-export const inventorySchema=z.object({scope:z.object({tenant_id:text(128),product_key:text(128),target_platform:z.enum(["shein","temu","tiktokshop","walmart","product"]),source_snapshot_version:version}),assets:list(z.object({id:text(128).min(1),role,url:text(2048),width:integer.optional(),height:integer.optional(),source_asset_id:text(128).optional()}),40)});
+export const inventorySchema=z.object({scope:z.object({tenant_id:text(128),product_key:text(128),target_platform:z.enum(["shein","temu","tiktokshop","walmart","product"]),source_snapshot_version:version}),assets:list(z.object({id:text(128).min(1),role,url:text(2048),width:integer.optional(),height:integer.optional(),source_asset_id:text(128).optional(),presentation:z.object({group:z.enum(["carousel","detail"]),order:integer.min(1).max(40),color:text(192).optional()}).optional()}),40)});
 export const operationInputSchema=z.object({walmartApprovals:z.array(z.object({sourceId:collectionID,recordId:collectionID,revision:integer.min(1),wireHash:z.string().regex(/^[a-f0-9]{64}$/)}).strict()).max(1000).optional(),preparationId:collectionID,expectedRevision:revision,action:z.enum(["adapt","upload","optimize"]),storeId:collectionID,sourceIds:z.array(collectionID).max(1000).optional(),categoryId:integer.optional(),titleTemplateId:collectionID.optional(),titleTemplateRevision:version.optional(),titleQuoteHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),titleModeRevision:z.union([z.literal("0"),version]).optional(),imageTemplateId:text(128).optional()}).strict().refine(v=>v.action==="optimize"?!!(v.titleTemplateId||v.imageTemplateId):!v.titleTemplateId&&!v.imageTemplateId).refine(v=>v.action!=="upload"||!v.categoryId).refine(v=>v.titleTemplateId?!!v.titleTemplateRevision&&!!v.titleQuoteHash&&v.titleModeRevision!==undefined:!v.titleTemplateRevision&&!v.titleQuoteHash&&v.titleModeRevision===undefined);
 const operationResponseInputSchema=operationInputSchema.safeExtend({
  planId:collectionID.optional(),planCommandKey:collectionID.optional(),planRequestHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),
@@ -158,7 +158,8 @@ export const operationReceiptSchema=z.object({operation:operationSchema,replayed
 const shopifyProductObservation = z.strictObject({
  id: z.string().regex(/^gid:\/\/shopify\/Product\/[1-9][0-9]{0,23}$/),
  status: z.enum(["DRAFT","ACTIVE","ARCHIVED","UNLISTED"]),
- media: z.array(z.enum(["UPLOADED","PROCESSING","READY","FAILED","UNKNOWN"])).max(10).optional(),
+ media: z.array(z.enum(["UPLOADED","PROCESSING","READY","FAILED","UNKNOWN"])).max(SHOPIFY_MAX_DRAFT_IMAGES).optional(),
+ mediaIncomplete: z.boolean().optional(),
 });
 const operationItemSchema=z.object({sourceId:collectionID,recordId:collectionID.optional(),recordRevision:revision.optional(),status:z.enum(["pending","running","succeeded","missing","review","unknown","denied","failed","cancelled"]),resultReference:text(2048).optional(),note:text(8192).optional(),confirmedProduct:z.object({spu_name:text(128).min(1),skc_list:z.array(z.object({skc_name:text(128).min(1),sku_list:z.array(z.object({sku_code:text(128).min(1),supplier_sku:text(800).min(1)})).min(1).max(400)})).min(1).max(40)}).optional(),confirmedTemuProduct:temuCreatedGoodsSchema.optional(),confirmedWalmart:walmartReceiptSchema.optional(),confirmedTikTok:tiktokEffectSchema.optional(),confirmedShopify:shopifyProductObservation.optional()}).refine(v=>[v.confirmedProduct,v.confirmedTemuProduct,v.confirmedTikTok,v.confirmedWalmart,v.confirmedShopify].filter(Boolean).length<=1).refine(v=>!(v.confirmedProduct||v.confirmedTemuProduct||v.confirmedTikTok||v.confirmedWalmart||v.confirmedShopify)||v.status==="unknown"&&!!v.recordId&&!!v.recordRevision&&!!v.resultReference&&collectionID.safeParse(v.resultReference).success);
 type Category={category_id:number;product_type_id:number;parent_category_id:number;category_name:string;last_category:boolean|null;children:Category[]};
@@ -178,8 +179,14 @@ export const stagePageSchema=z.object({items:z.array(z.object({sourceId:collecti
 export const operationPageSchema=page(operationSchema);
 const shopifyAdminUrl = z.string().regex(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.myshopify\.com\/admin\/products\/[1-9][0-9]{0,19}$/);
 export const publicationSchema=z.object({shopify: shopifyProductObservation.optional(), shopifyStatus: shopifyProductObservation.optional(), shopifyAdminUrl: shopifyAdminUrl.optional(),
+ shopifyMediaCheck:z.discriminatedUnion("status",[
+  z.strictObject({status:z.literal("verified"),imageCount:integer.min(11).max(SHOPIFY_MAX_DRAFT_IMAGES),variants:integer.min(1).max(30).optional()}),
+  z.strictObject({status:z.literal("processing")}),
+  z.strictObject({status:z.literal("unverified")}),
+ ]).optional(),
  shopifyAttemptId: collectionID.optional(), shopifyAttemptStatus: z.enum(["not_started","claimed","outcome_unknown","succeeded","failed_definitive","cancelled","not_sent"]).optional(), sheinStatus:sheinPublicationStatusSchema.optional(),walmart:walmartReceiptSchema.optional(),walmartResults:z.array(walmartResultSchema).max(1000).optional(),sourceId:collectionID,storeId:collectionID,recordId:collectionID.optional(),receiptId:text(128).optional(),observedAt:time.optional(),product:z.object({version:text(128).optional(),traceId:text(128).optional(),spu_name:text(128).min(1),skc_list:list(z.object({skc_name:text(128).min(1),sku_list:list(z.object({sku_code:text(128).min(1),supplier_sku:text(200).min(1)}),400)}),40)}).optional(),temuProduct:temuCreatedGoodsSchema.optional(),tiktok:tiktokEffectSchema.optional(),tiktokStatus:z.object({productId:text(128).min(1),status:z.enum(["DRAFT","PENDING","FAILED","ACTIVATE","SELLER_DEACTIVATED","PLATFORM_DEACTIVATED","FREEZE","DELETED","SCHEDULED"]),auditStatus:z.enum(["NONE","AUDITING","FAILED","PRE_APPROVED","APPROVED"]),reasons:z.array(z.enum(["KYC_PENDING","RESTRICTED_CATEGORY_PENDING","PAYMENT_ACCOUNT_NOT_LINKED","SHOP_INACTIVE","W8_NOT_CONFIGURED"])).max(5),observedAt:time}).strict().optional()}).refine(v=>!v.sheinStatus||!!v.product&&v.sheinStatus.spu===v.product.spu_name&&v.sheinStatus.receiptId===v.receiptId&&v.sheinStatus.sourceId===v.sourceId&&v.sheinStatus.storeId===v.storeId).refine(v=>!v.tiktokStatus||!!v.tiktok&&(v.tiktokStatus.productId===(v.tiktok.local?.id??v.tiktok.publication?.productId))).refine(v=>[v.product,v.temuProduct,v.tiktok,v.walmart,v.shopify].filter(Boolean).length<=1).refine(v=>(v.product||v.temuProduct||v.tiktok||v.walmart||v.shopify)?!!v.receiptId&&!!v.observedAt:!v.receiptId&&!v.observedAt&&!v.recordId).refine(v => !v.shopifyStatus || v.shopify?.id === v.shopifyStatus.id)
- .refine(v => !v.shopifyAdminUrl || !!v.shopifyStatus && v.shopifyAdminUrl.endsWith("/" + v.shopifyStatus.id.split("/").at(-1)));
+ .refine(v => !v.shopifyAdminUrl || !!v.shopifyStatus && v.shopifyAdminUrl.endsWith("/" + v.shopifyStatus.id.split("/").at(-1)))
+ .refine(v => !v.shopifyMediaCheck || !!v.shopify);
 export const uploadAttemptSchema=z.object({recordId:collectionID,attemptId:collectionID,effectKind:z.enum(["publish","image","global_create"]),platform:z.enum(["temu","tiktokshop","walmart"]).optional(),status:z.enum(["claimed","outcome_unknown","succeeded","failed_definitive","cancelled","not_sent"]),message:text(8192),correlationId:z.uuid().optional(),wireHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),approvedAt:z.iso.datetime({offset:true}).optional()}).strict().refine(v=>v.status!=="not_sent"||v.platform==="tiktokshop");
 export const resolveUploadSchema=z.object({recordId:collectionID,attemptId:collectionID,spu:text(128).min(1)}).strict();
 export const uploadResolutionSchema=z.object({recordId:collectionID,publishedRecordId:collectionID.optional(),attemptId:collectionID,status:z.enum(["succeeded","outcome_unknown"]),currentRecordUploaded:z.boolean().optional(),message:text(8192).optional(),product:z.object({spu_name:text(128),skc_list:z.array(z.object({skc_name:text(128).min(1),sku_list:z.array(z.object({sku_code:text(128).min(1),supplier_sku:text(800).min(1)})).min(1).max(400)})).max(40).nullable()}).optional()}).refine(v=>v.status!=="succeeded"||!!v.product?.spu_name&&!!v.product.skc_list?.length&&v.publishedRecordId===v.recordId&&v.currentRecordUploaded===true);

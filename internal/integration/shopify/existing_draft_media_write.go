@@ -85,7 +85,7 @@ func (*StagedDraftMedia) String() string   { return "Shopify staged media [redac
 func (*StagedDraftMedia) GoString() string { return "Shopify staged media [redacted]" }
 
 func (w *DraftMediaWrite) Prepare(ctx context.Context, hashes [][32]byte) ([]*StagedDraftMedia, error) {
-	if len(hashes) == 0 || len(hashes) > maxDraftImages {
+	if len(hashes) == 0 || len(hashes) > maxExistingDraftMediaAppend {
 		return nil, ErrInvalidRequest
 	}
 	seen := make(map[[32]byte]bool, len(hashes))
@@ -101,7 +101,7 @@ func (w *DraftMediaWrite) Prepare(ctx context.Context, hashes [][32]byte) ([]*St
 	if !w.take(ctx) {
 		return nil, ErrInvalidRequest
 	}
-	targets, err := w.client.prepareStagedImages(ctx, w.installation, w.token, inputs)
+	targets, err := w.client.prepareStagedImages(ctx, w.installation, w.token, inputs, false)
 	if err != nil {
 		return nil, ErrDraftOutcomeUnknown
 	}
@@ -179,7 +179,7 @@ func (t stagedImageTarget) completeUpload(reply *http.Response) bool {
 }
 
 func (w *DraftMediaWrite) Append(ctx context.Context, images []*StagedDraftMedia) ([]string, error) {
-	if len(images) == 0 || len(images) > maxDraftImages {
+	if len(images) == 0 || len(images) > maxExistingDraftMediaAppend {
 		return nil, ErrInvalidRequest
 	}
 	type mediaInput struct {

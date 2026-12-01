@@ -28,7 +28,7 @@
 
 ## #1644 新建草稿完整图组设计候选
 
-[执行 Issue #1644](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1644) · Independent Architecture · **NOT_READY，待独立复核本次设计增量**。本节的候选参数和回读要求仅面向 #1644。上面的 #1634 独立准入和三图试用记录继续适用其原范围。初版代码核对基线为 `5edddae5834842e6c6d1aec4e654a2afa1405d93`，本次对照已含 #1640 的 main `68a6d00707614889c2c52c8e3a6be9d7b7cd1288`，依据[设计复核](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1648#pullrequestreview-6124709161)补齐时限和顺位读取。
+[执行 Issue #1644](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1644) · Independent Architecture · **IMPLEMENTATION_READY**。[独立架构评审](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1648#pullrequestreview-6124927322)绑定设计提交 `ef4f1479c955f0e426419de27bcb1c9edfb76dcf` 和已含 #1640 的主线 `68a6d00707614889c2c52c8e3a6be9d7b7cd1288`。本节的时限和回读要求适用于 #1644。上面的 #1634 独立准入和三图试用记录继续适用其原范围。
 
 ### 用户结果与证据
 

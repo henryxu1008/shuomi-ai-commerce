@@ -5,6 +5,7 @@ const text = (max: number) => z.string().refine(
 );
 
 export const shopifyCurrency = z.string().regex(/^[A-Z]{3}$/);
+export const SHOPIFY_MAX_DRAFT_IMAGES = 12;
 export const shopifyPrice = z.string().regex(/^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,4})?$/);
 export const shopifyDraft = z.strictObject({
   title: text(1024).min(1),
@@ -17,13 +18,13 @@ export const shopifyDraft = z.strictObject({
   variants: z.array(z.strictObject({
     sku: text(1024).optional(),
     price: shopifyPrice,
-    imageIndex: z.number().int().min(1).max(10).optional(),
+    imageIndex: z.number().int().min(1).max(SHOPIFY_MAX_DRAFT_IMAGES).optional(),
     values: z.array(text(1024)).max(3).optional(),
   })).min(1).max(30),
   images: z.array(z.strictObject({
     url: text(2048).min(1),
     alt: text(1024).optional(),
-  })).max(10).optional(),
+  })).max(SHOPIFY_MAX_DRAFT_IMAGES).optional(),
 });
 
 export const shopifyUploadConfirmation = shopifyDraft.omit({ descriptionHtml: true }).extend({
