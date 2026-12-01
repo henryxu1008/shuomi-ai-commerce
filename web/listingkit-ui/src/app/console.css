@@ -5,6 +5,7 @@
   --card: #142237; --card-foreground: #edf5ff;
   --popover: #142237; --popover-foreground: #edf5ff;
   --primary: #42d2b0; --primary-foreground: #052b25;
+  --primary-action: var(--primary);
   --secondary: #1c3047; --secondary-foreground: #dce9f7;
   --muted: #1c3047; --muted-foreground: #b5c8da;
   --accent: #123b32; --accent-foreground: #42d2b0;
@@ -74,7 +75,8 @@
   --card-foreground: var(--foreground);
   --popover: var(--card);
   --popover-foreground: var(--foreground);
-  --primary: #685bd8;
+  --primary: var(--console-purple);
+  --primary-action: #685bd8;
   --primary-foreground: #fff;
   --secondary: #393d55;
   --secondary-foreground: var(--foreground);
@@ -92,7 +94,7 @@
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
   --console-purple: #c6beff;
-  --console-nav-current: var(--primary);
+  --console-nav-current: var(--primary-action);
   --console-nav-current-foreground: var(--primary-foreground);
 }
 
@@ -245,7 +247,7 @@
 .console-store-card-footer { border-top: 1px solid var(--border); padding-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .console-store-card-footer dl { color: var(--muted-foreground); font-size: var(--label-text-size); }
 .console-store-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.console-store-detail { color: var(--primary-foreground); background: var(--primary); border-radius: 9px; padding: 10px 12px; font-size: var(--label-text-size); font-weight: 700; }
+.console-store-detail { color: var(--primary-foreground); background: var(--primary-action); border-radius: 9px; padding: 10px 12px; font-size: var(--label-text-size); font-weight: 700; }
 @media (max-width: 1150px) { .console-tagline { display: none; } }
 @media (max-width: 767px) {
   .console-theme, :root:has(.console-theme) { --page-gutter: 16px; }

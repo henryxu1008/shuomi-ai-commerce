@@ -240,7 +240,10 @@ for (const width of [1440, 390]) {
     await switchAction.click();
     await expect(switcher).toHaveValue("org");
     await switcher.selectOption("other-org");
-    await dialog.getByRole("button", { name: "确认切换" }).click();
+    const confirmSwitch = dialog.getByRole("button", { name: "确认切换" });
+    await expect(confirmSwitch).toHaveCSS("background-color", "rgb(104, 91, 216)");
+    await expect(confirmSwitch).toHaveCSS("color", "rgb(255, 255, 255)");
+    await confirmSwitch.click();
     await expect(dialog).toBeHidden();
     await expect(page.getByRole("status", { name: "企业代管状态" })).toContainText("正在代管另一家测试企业");
     if (width === 390) await page.getByRole("button", { name: "打开工作台导航" }).click();
@@ -286,7 +289,8 @@ test("shares the Workbench colors across modules and follows the system preferen
     return {
       background: surface.getPropertyValue("--background").trim(),
       card: surface.getPropertyValue("--card").trim(),
-      primary: surface.getPropertyValue("--primary").trim(),
+      link: surface.getPropertyValue("--primary").trim(),
+      action: surface.getPropertyValue("--primary-action").trim(),
       portalCard: root.getPropertyValue("--card").trim(),
     };
   });
@@ -294,19 +298,22 @@ test("shares the Workbench colors across modules and follows the system preferen
   for (const route of ["/workbench", "/workbench/account", "/workbench/plans/usage", "/workbench/stores"]) {
     await page.goto(route);
     await expect.poll(readColors).toEqual({
-      background: "#25293c", card: "#2f3349", primary: "#685bd8", portalCard: "#2f3349",
+      background: "#25293c", card: "#2f3349", link: "#c6beff", action: "#685bd8", portalCard: "#2f3349",
     });
     await expect(page.locator(".console-sidebar")).toHaveCSS("background-color", workbenchDarkSurface);
   }
+  const selectedMenu = page.locator(".console-sidebar .console-nav-row:has(> a[aria-current='page'])");
+  await expect(selectedMenu).toHaveCSS("background-color", "rgb(104, 91, 216)");
+  await expect(selectedMenu).toHaveCSS("color", "rgb(255, 255, 255)");
 
   await page.getByRole("combobox", { name: "显示主题" }).selectOption("system");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(readColors).toEqual({
-    background: "#f8f7fa", card: "#fff", primary: "#685bd8", portalCard: "#fff",
+    background: "#f8f7fa", card: "#fff", link: "#5748bc", action: "#685bd8", portalCard: "#fff",
   });
   await page.goto("/workbench/plans/usage");
   await expect.poll(readColors).toEqual({
-    background: "#f8f7fa", card: "#fff", primary: "#685bd8", portalCard: "#fff",
+    background: "#f8f7fa", card: "#fff", link: "#5748bc", action: "#685bd8", portalCard: "#fff",
   });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });

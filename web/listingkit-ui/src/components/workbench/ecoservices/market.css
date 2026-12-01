@@ -1,7 +1,7 @@
 /* Figma 431:323 / 431:525. Keep these tokens local to the service market. */
 .eco-market-page {
 
-  --eco-button: var(--primary);
+  --eco-button: var(--primary-action);
   --eco-enterprise-tag: var(--accent);
   --eco-shop-tag: var(--info);
   --eco-operation-tag: var(--purple-muted);
@@ -12,7 +12,7 @@
 }
 .light .eco-market-page {
 
-  --eco-button: var(--primary);
+  --eco-button: var(--primary-action);
   --eco-enterprise-tag: var(--accent);
   --eco-shop-tag: var(--info);
   --eco-operation-tag: var(--purple-muted);

@@ -6,7 +6,7 @@
 .flow span { color: var(--muted-foreground); }
 .cards { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; }
 .card { border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; background: var(--card); box-shadow: none; text-decoration: none; color: var(--foreground); }
-.accent { width: 32px; height: 2px; background: var(--primary); }
+.accent { width: 32px; height: 2px; background: var(--primary-action); }
 .card h2 { font-size: var(--card-title-size); line-height: 1.4; font-weight: 600; }
 .subtitle { color: var(--foreground); font-size: var(--body-text-size); font-weight: 500; }
 .action { color: var(--primary); font-size: var(--body-text-size); font-weight: 600; }

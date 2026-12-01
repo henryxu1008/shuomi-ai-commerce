@@ -46,7 +46,7 @@
 .serviceFooter p { background: var(--data-teal-soft); color: var(--accent-foreground); border-radius: var(--radius); padding: 11px 12px; font-size: var(--label-text-size); flex: 1; }
 .serviceFooter button { height: 38px; width: 172px; font-size: var(--body-text-size); border-radius: var(--control-radius); }
 .purple .serviceFooter p { background: var(--data-purple-soft); color: var(--data-purple); }
-.purple .serviceFooter button { background: var(--primary); color: var(--primary-foreground); }
+.purple .serviceFooter button { background: var(--primary-action); color: var(--primary-foreground); }
 .process { margin-top: 6px; min-height: 164px; }
 .cardHeading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .cardHeading h2 { font-size: var(--card-title-size); line-height: 24px; font-weight: 700; }
@@ -86,8 +86,8 @@
 .meter p { display: flex; justify-content: space-between; gap: 10px; color: var(--muted-foreground); font-size: var(--caption-text-size); }
 .meter progress { width: 100%; height: 6px; display: block; margin-top: 8px; appearance: none; }
 .meter progress::-webkit-progress-bar { background: var(--muted); border-radius: 6px; }
-.meter progress::-webkit-progress-value { background: var(--primary); border-radius: 6px; }
-.meter progress::-moz-progress-bar { background: var(--primary); border-radius: 6px; }
+.meter progress::-webkit-progress-value { background: var(--primary-action); border-radius: 6px; }
+.meter progress::-moz-progress-bar { background: var(--primary-action); border-radius: 6px; }
 .recent { min-height: 204px; border-radius: var(--radius); }
 .recent .table { margin-top: 16px; }
 .page a:focus-visible, .page button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
