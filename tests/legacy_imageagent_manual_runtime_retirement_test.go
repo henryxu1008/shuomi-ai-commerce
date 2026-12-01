@@ -37,7 +37,7 @@ func TestLegacyImageAgentHistoryProtocolClosureIsRetired(t *testing.T) {
 			"ImageAgentWorkflow":            {"commandIngressPlanPolicyPatch", "budgetAuthorizationPatch", "externalEffectFinalizationPatch", "projectionExecutionCommitPatch", "workflowFailureProjectionPatch"},
 			"assertCurrentWorkflowProtocol": {"slotExecutionWireV3Patch", "approvalActionIDV3Patch", "approvalPublicationWireV3Patch", "resultDigestV3Patch", "approvalPublicationScopePatch", "approvalPublicationKeyLengthPatch", "activityWireV2Patch", "effectRecoveryStartWireV1Patch"},
 			"newWorkflowEffectOwner":        {"externalEffectFinalizationPatch"},
-			"runImageAgentWorkflow":         {"imageCancellationCapacityPatch"},
+			"runImageAgentWorkflow":         {"imageCancellationCapacityPatch", "queuedCancellationClosurePatch"},
 		},
 		"internal/imageagent/temporal/effect_recovery_workflow.go": {"reconcileEffectRecovery": {"effectRecoveryParentSignalPatch"}},
 	} {
@@ -71,10 +71,10 @@ func TestLegacyImageAgentHistoryProtocolClosureIsRetired(t *testing.T) {
 				}
 				seen[f.Name.Name] = append(seen[f.Name.Name], id.Name)
 				for index, arg := range call.Args[2:] {
-					if id.Name == "imageCancellationCapacityPatch" && index == 0 {
+					if (id.Name == "imageCancellationCapacityPatch" || id.Name == "queuedCancellationClosurePatch") && index == 0 {
 						legacy, ok := arg.(*ast.SelectorExpr)
 						if !ok || legacy.Sel.Name != "DefaultVersion" {
-							t.Error("image cancellation capacity must replay histories without the new marker")
+							t.Errorf("%s must replay histories without its marker", id.Name)
 						}
 						continue
 					}
@@ -112,7 +112,7 @@ func TestLegacyImageAgentHistoryProtocolClosureIsRetired(t *testing.T) {
 			case "ImageAgentWorkflow":
 				order = []string{"runImageAgentWorkflow", "workflowFailureProjectionPatch", "persistWorkflowFailure"}
 			case "runImageAgentWorkflow":
-				order = []string{"newWorkflowEffectOwner", "imageCancellationCapacityPatch", "SetQueryHandler"}
+				order = []string{"newWorkflowEffectOwner", "imageCancellationCapacityPatch", "queuedCancellationClosurePatch", "SetQueryHandler"}
 			case "newWorkflowEffectOwner":
 				order = []string{"NewChannel", "assertCurrentWorkflowProtocol", "externalEffectFinalizationPatch", "Go"}
 			case "reconcileEffectRecovery":

@@ -330,11 +330,16 @@ func (a *Activities) PersistPendingCommand(ctx context.Context, input PersistPen
 			return err
 		}
 	}
-	if reflect.DeepEqual(current.PendingCommand, input.Receipt) && reflect.DeepEqual(current.CommandIngress, input.CommandIngress) {
+	receipt := input.Receipt
+	if input.CommitID == commandIngressExhaustedCommit && input.CommandIngress.Exhausted &&
+		current.StopsOwnProductImageDispatch(current.Plan.Revision) && current.PendingCommand != nil {
+		receipt = current.PendingCommand
+	}
+	if reflect.DeepEqual(current.PendingCommand, receipt) && reflect.DeepEqual(current.CommandIngress, input.CommandIngress) {
 		return nil
 	}
 	updated := current
-	updated.PendingCommand = clonePendingReceipt(input.Receipt)
+	updated.PendingCommand = clonePendingReceipt(receipt)
 	updated.CommandIngress = input.CommandIngress
 	eventType := "command.receipt.updated"
 	if input.CommandIngress.Exhausted && !current.CommandIngress.Exhausted {

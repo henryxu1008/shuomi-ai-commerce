@@ -687,6 +687,117 @@ func TestPersistImageSetSlotResultDistinguishesKnownUnstartedFromUnknown(t *test
 	}
 }
 
+func TestCancelledOwnProductSlotClosesOnlyWithoutAnOriginalEffect(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		saveCancel    bool
+		originalClaim bool
+	}{
+		{name: "queued_after_cancel", saveCancel: true},
+		{name: "claim_before_cancel", saveCancel: true, originalClaim: true},
+		{name: "missing_without_cancel"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			a, repo, input := imageSetPersistenceFixtureWithSource(t, tinyPNGBytes(t), false, ownedImageMetadata())
+			effects := repo.(imageagent.SlotExternalEffectV3Repository)
+			reservation := slotEffectReservationV3(slotExecutionInputV3(input))
+			if tc.originalClaim {
+				_, claimed, err := effects.ReserveSlotProviderV3(ctx, reservation)
+				require.NoError(t, err)
+				require.True(t, claimed)
+			}
+			if tc.saveCancel {
+				receipt := &imageagent.PendingCommandReceipt{ActionID: "original-cancel", Kind: signalCancel, Status: "pending", PlanRevision: input.PlanRevision, Attempt: 1}
+				require.NoError(t, a.PersistPendingCommand(ctx, PersistPendingCommandActivityInput{
+					RunID: input.RunID, Identity: input.Identity, Receipt: receipt, CommitID: "original-cancel",
+				}))
+			}
+
+			persist := localImageSetSlotProjection{activities: a}
+			request := localImageSetSlotInput{CloseUnclaimedAfterCancellation: true, Slot: PersistSlotResultV3ActivityInput{
+				RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: input.IdempotencyKey,
+				Result: SlotWorkflowV3Result{
+					Published: imageagent.SlotEffectV3PublishedResult{SlotID: input.Slot.ID, Attempt: 1},
+					Status:    imageagent.SlotStatusBlocked, ErrorCode: "slot_execution_failed",
+				},
+			}}
+			result, err := persist.persist(ctx, request)
+			require.NoError(t, err)
+			if !tc.saveCancel || tc.originalClaim {
+				require.Nil(t, result.Slot.Closure)
+				require.Equal(t, 1, result.Slot.Attempt)
+				if tc.originalClaim {
+					preserved, err := effects.GetSlotExternalEffectV3(ctx, reservation.Identity)
+					require.NoError(t, err)
+					require.Equal(t, imageagent.SlotEffectV3ProviderClaimed, preserved.Phase)
+					existing, claimed, err := effects.ReserveSlotProviderV3(ctx, reservation)
+					require.NoError(t, err)
+					require.False(t, claimed)
+					require.Equal(t, preserved, existing)
+					_, err = effects.RecordSlotProviderNotDispatchedV3(ctx, reservation)
+					require.NoError(t, err)
+					_, claimed, err = effects.ReserveSlotProviderV3(ctx, reservation)
+					require.ErrorIs(t, err, imageagent.ErrCommandBlocked)
+					require.False(t, claimed)
+				}
+				return
+			}
+			require.Equal(t, imageagent.SlotProviderNotDispatchedCode, result.Slot.ErrorCode)
+			require.Equal(t, &imageagent.ImageSlotClosure{UnitVersion: "ai-micropoint-v1", Kind: "not_dispatched"}, result.Slot.Closure)
+			require.Zero(t, result.Slot.Attempt)
+			replayed, err := persist.persist(ctx, request)
+			require.NoError(t, err)
+			require.Equal(t, result, replayed)
+
+			require.NoError(t, a.PersistPendingCommand(ctx, PersistPendingCommandActivityInput{
+				RunID: input.RunID, Identity: input.Identity, CommitID: commandIngressExhaustedCommit,
+				CommandIngress: imageagent.CommandIngress{Used: maxActionLedgerEntries, Limit: maxActionLedgerEntries, Exhausted: true, Reason: "command_capacity_exhausted"},
+			}))
+			snapshot, err := repo.GetProjection(ctx, reservation.Identity.RunScope)
+			require.NoError(t, err)
+			require.NotNil(t, snapshot.PendingCommand)
+			require.Equal(t, "original-cancel", snapshot.PendingCommand.ActionID)
+
+			_, claimed, err := effects.ReserveSlotProviderV3(ctx, reservation)
+			require.ErrorIs(t, err, imageagent.ErrCommandBlocked)
+			require.False(t, claimed)
+			_, err = a.PersistRecoveryBlockedEffectV3(ctx, EffectRecoveryWorkflowInput{
+				RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, Slot: input.Slot,
+				Attempt: 1, TargetPlatform: input.TargetPlatform, ImageSet: input.ImageSet, AssetCatalog: input.AssetCatalog,
+			})
+			require.ErrorIs(t, err, imageagent.ErrCommandBlocked)
+			_, err = effects.GetSlotExternalEffectV3(ctx, reservation.Identity)
+			require.ErrorIs(t, err, imageagent.ErrRunNotFound)
+		})
+	}
+}
+
+func TestLegacyQueuedSlotRetryPreservesItsCommittedResult(t *testing.T) {
+	ctx := context.Background()
+	a, _, input := imageSetPersistenceFixtureWithSource(t, tinyPNGBytes(t), false, ownedImageMetadata())
+	receipt := &imageagent.PendingCommandReceipt{ActionID: "original-cancel", Kind: signalCancel, Status: "pending", PlanRevision: input.PlanRevision, Attempt: 1}
+	require.NoError(t, a.PersistPendingCommand(ctx, PersistPendingCommandActivityInput{
+		RunID: input.RunID, Identity: input.Identity, Receipt: receipt, CommitID: "original-cancel",
+	}))
+	request := PersistSlotResultV3ActivityInput{
+		RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: input.IdempotencyKey,
+		Result: SlotWorkflowV3Result{
+			Published: imageagent.SlotEffectV3PublishedResult{SlotID: input.Slot.ID, Attempt: 1},
+			Status:    imageagent.SlotStatusBlocked, ErrorCode: "slot_execution_failed",
+		},
+	}
+	// Seed the projection written by the previous worker, before Temporal
+	// acknowledged the activity. The original scheduled input has no new flag.
+	committed, err := a.PersistImageSetSlotResult(ctx, request)
+	require.NoError(t, err)
+	require.Nil(t, committed.Closure)
+	require.Equal(t, "slot_execution_failed", committed.ErrorCode)
+	retry, err := (localImageSetSlotProjection{activities: a}).persist(ctx, localImageSetSlotInput{Slot: request})
+	require.NoError(t, err)
+	require.Equal(t, committed, retry.Slot)
+}
+
 func TestExpiredImageSetProjectionPreservesPersistedBlockedEffectPolicy(t *testing.T) {
 	for _, policy := range []struct {
 		phase imageagent.SlotEffectV3Phase
