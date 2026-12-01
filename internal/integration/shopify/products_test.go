@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,6 +13,42 @@ import (
 const sourceDefinitionFixture = `{"data":{"metafieldDefinition":{"type":{"name":"single_line_text_field"},"capabilities":{"uniqueValues":{"enabled":true}},"access":{"storefront":"NONE"}}}}`
 
 const fixtureSourceKey = "942d8383cde574aacd35cc667d0da6248521414e9f256a6c4502e72d8f037dc0"
+
+func TestDraftInputIncludesAllTwelveImagesAndVariantFiles(t *testing.T) {
+	draft := productDraft()
+	draft.Options[0].Values = []string{"Black", "Gray", "White"}
+	draft.Options = append(draft.Options, DraftOption{Name: "Size", Values: []string{"S", "M"}})
+	draft.Variants = nil
+	for i := range 12 {
+		draft.Images = append(draft.Images, DraftImage{URL: fmt.Sprintf("https://cdn.example.com/image-%d.png", i+1)})
+	}
+	for i, color := range draft.Options[0].Values {
+		for _, size := range draft.Options[1].Values {
+			draft.Variants = append(draft.Variants, DraftVariant{Price: "15.90", Values: []string{color, size}, ImageIndex: []int{1, 5, 12}[i]})
+		}
+	}
+	request, err := draft.input()
+	if err != nil {
+		t.Fatalf("a 12-image draft must be accepted: %v", err)
+	}
+	if len(request.Files) != 12 || len(request.Variants) != 6 {
+		t.Fatalf("unexpected draft shape: %d files, %d variants", len(request.Files), len(request.Variants))
+	}
+	for i, file := range request.Files {
+		if file.URL != draft.Images[i].URL {
+			t.Fatalf("file %d moved or changed", i+1)
+		}
+	}
+	for i, variant := range request.Variants {
+		if variant.File == nil || *variant.File != request.Files[draft.Variants[i].ImageIndex-1] {
+			t.Fatalf("variant %d does not reference its gallery file", i+1)
+		}
+	}
+	draft.Images = append(draft.Images, DraftImage{URL: "https://cdn.example.com/image-13.png"})
+	if _, err := draft.input(); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("thirteenth image must be rejected: %v", err)
+	}
+}
 
 func TestDraftWriteCreatesAndCorrelatesOnlyDraft(t *testing.T) {
 	ctx := context.Background()

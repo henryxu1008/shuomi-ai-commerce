@@ -15,6 +15,9 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/description"
 )
 
+const MaxDraftImages = 12
+const ExpandedDraftImages = 11
+
 var ErrDraft = errors.New("invalid Shopify draft")
 
 var pricePattern = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,4})?$`)
@@ -56,13 +59,14 @@ type DraftImage struct {
 }
 
 type ProductObservation struct {
-	ID     string   `json:"id"`
-	Status string   `json:"status"`
-	Media  []string `json:"media,omitempty"`
+	ID              string   `json:"id"`
+	Status          string   `json:"status"`
+	Media           []string `json:"media,omitempty"`
+	MediaIncomplete bool     `json:"mediaIncomplete,omitempty"`
 }
 
 func (p ProductObservation) Valid() bool {
-	if !productGID.MatchString(p.ID) || len(p.Media) > 10 {
+	if !productGID.MatchString(p.ID) || len(p.Media) > MaxDraftImages {
 		return false
 	}
 	switch p.Status {
@@ -83,7 +87,7 @@ func (p ProductObservation) Valid() bool {
 var productGID = regexp.MustCompile(`^gid://shopify/Product/[1-9][0-9]{0,19}$`)
 
 func BuildDraft(input Input, snapshot catalog.ProductSnapshot, inventory asset.ApprovedAssetInventory, currency string) (Draft, error) {
-	if currency == "" || input.Currency != currency || len(input.ImageIDs) > 10 || !draftText(snapshot.Title) {
+	if currency == "" || input.Currency != currency || len(input.ImageIDs) > MaxDraftImages || !draftText(snapshot.Title) {
 		return Draft{}, ErrDraft
 	}
 	variants := snapshot.Variants

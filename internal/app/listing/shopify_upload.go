@@ -6,6 +6,7 @@ import (
 	"time"
 
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
+	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
@@ -17,6 +18,7 @@ import (
 
 type ShopifyDraftWriter interface {
 	Create(context.Context, shopify.Draft) (shopify.ProductObservation, error)
+	StartDeadline() time.Time
 }
 
 type ShopifyExecutionStore interface {
@@ -133,6 +135,14 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 	}
 	ctx, cancel := context.WithDeadline(ctx, acquired.Attempt.LeaseExpiresAt)
 	defer cancel()
+	sendContext := ctx
+	expanded := len(draft.Images) >= shopify.ExpandedDraftImages
+	if expanded {
+		deadline, _ := ctx.Deadline()
+		preparation, closePreparation := context.WithDeadline(ctx, deadline.Add(-wire.DraftCreateTimeout))
+		defer closePreparation()
+		ctx = preparation
+	}
 	stop := func(reason string) (UploadResult, error) {
 		retention, close := context.WithTimeout(context.WithoutCancel(ctx), submission.ExecutionTimeout)
 		defer close()
@@ -141,6 +151,9 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 			return unknownUpload(saved.ID, acquired.Attempt.AttemptID), nil
 		}
 		return shopifyNotSent(saved.ID, attempt.AttemptID), nil
+	}
+	if expanded && ctx.Err() != nil {
+		return stop(submission.NoSendPreflightUnavailable)
 	}
 	_, inventory, err := s.shopifyDraftFacts(ctx, scope, saved)
 	if err != nil {
@@ -173,12 +186,22 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 			return stop(submission.NoSendAccessRecheckFailed)
 		}
 	}
-	permit, err := kernel.BeginShopifySend(ctx, acquired.Preparation)
+	permitContext := ctx
+	if expanded {
+		deadline := writer.StartDeadline()
+		if !time.Now().Before(deadline) || ctx.Err() != nil {
+			return stop(submission.NoSendPreflightUnavailable)
+		}
+		bounded, closePermit := context.WithDeadline(ctx, deadline)
+		defer closePermit()
+		permitContext = bounded
+	}
+	permit, err := kernel.BeginShopifySend(permitContext, acquired.Preparation)
 	if err != nil {
 		return stop(submission.NoSendPreflightUnavailable)
 	}
 	claim := uploadClaim(scope, permit)
-	outcome, err := writer.Create(ctx, draft)
+	outcome, err := writer.Create(sendContext, draft)
 	if err != nil {
 		return s.unknown(ctx, saved.ID, claim), nil
 	}

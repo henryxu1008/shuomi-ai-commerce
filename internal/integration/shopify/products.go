@@ -13,7 +13,7 @@ const (
 	sourceMetafield = "product_upload_source"
 	productFields   = `id status
   metafield(namespace: "$app", key: "` + sourceMetafield + `") { value }
-  media(first: 10) { nodes { status } }`
+  media(first: 12) { pageInfo { hasNextPage } nodes { status } }`
 	createDraftQuery = `mutation CreateShopifyDraft($input: ProductSetInput!) {
   productSet(input: $input, synchronous: true) {
     product { ` + productFields + ` }
@@ -31,7 +31,7 @@ const (
   productByIdentifier(identifier: $identifier) { ` + productFields + ` }
 }`
 	findByIDQuery = `query ReadKnownShopifyProduct($id: ID!) {
-  product(id: $id) { id status media(first: 10) { nodes { status } } }
+  product(id: $id) { id status media(first: 12) { pageInfo { hasNextPage } nodes { status } } }
 }`
 )
 
@@ -39,6 +39,8 @@ var (
 	ErrDraftOutcomeUnknown = errors.New("Shopify draft outcome is unknown")
 	ErrDraftUnverified     = errors.New("Shopify draft could not be verified")
 )
+
+const DraftCreateTimeout = adminTimeout
 
 // DraftWrite holds the exact token used to verify the shop, installation and
 // currency. A caller still needs live Store authorization and a Listing permit.
@@ -52,6 +54,9 @@ type DraftWrite struct {
 
 func (*DraftWrite) String() string   { return "Shopify draft write [redacted]" }
 func (*DraftWrite) GoString() string { return "Shopify draft write [redacted]" }
+
+// StartDeadline is the latest time a caller may start a write with this verified handle.
+func (w *DraftWrite) StartDeadline() time.Time { return w.expiresAt }
 
 func (c *AdminClient) VerifyDraftWrite(ctx context.Context, expected Installation, token string) (*DraftWrite, error) {
 	if !currencyPattern.MatchString(expected.Currency) {
@@ -112,9 +117,10 @@ func ProductAdminURL(shop, productID string) string {
 }
 
 type ProductObservation struct {
-	ID     string
-	Status string
-	Media  []string
+	ID              string
+	Status          string
+	Media           []string
+	MediaIncomplete bool
 }
 
 func (w *DraftWrite) Create(ctx context.Context, draft Draft) (ProductObservation, error) {
@@ -205,6 +211,9 @@ type remoteProduct struct {
 		Value string `json:"value"`
 	} `json:"metafield"`
 	Media struct {
+		PageInfo struct {
+			HasNextPage bool `json:"hasNextPage"`
+		} `json:"pageInfo"`
 		Nodes []struct {
 			Status string `json:"status"`
 		} `json:"nodes"`
@@ -220,8 +229,9 @@ func (p *remoteProduct) observation() (ProductObservation, bool) {
 	default:
 		return ProductObservation{}, false
 	}
-	result := ProductObservation{ID: p.ID, Status: p.Status}
+	result := ProductObservation{ID: p.ID, Status: p.Status, MediaIncomplete: p.Media.PageInfo.HasNextPage}
 	if len(p.Media.Nodes) > maxDraftImages {
+		result.MediaIncomplete = true
 		return result, true
 	}
 	for _, image := range p.Media.Nodes {

@@ -20,10 +20,11 @@ const (
 	draftMediaProofLimit   = 30
 )
 
-const inspectDraftMediaQuery = `query InspectDraftMedia($id: ID!, $mediaLimit: Int!, $variantLimit: Int!) {
+const draftMediaQueryStart = `query InspectDraftMedia($id: ID!, $mediaLimit: Int!, $variantLimit: Int!) {
   product(id: $id) {
     id status title
-    media(first: $mediaLimit) {
+    media(first: $mediaLimit`
+const draftMediaQueryEnd = `) {
       pageInfo { hasNextPage }
       nodes { id status mediaContentType ... on MediaImage { originalSource { url fileSize } } }
     }
@@ -36,6 +37,9 @@ const inspectDraftMediaQuery = `query InspectDraftMedia($id: ID!, $mediaLimit: I
     }
   }
 }`
+
+const inspectDraftMediaQuery = draftMediaQueryStart + draftMediaQueryEnd
+const newDraftMediaQuery = draftMediaQueryStart + `, sortKey: POSITION` + draftMediaQueryEnd
 
 type DraftMediaFingerprint struct {
 	Size int64
@@ -203,8 +207,22 @@ func (c *AdminClient) ReadDraftMediaEvidence(ctx context.Context, expected Insta
 	return c.readDraftMediaEvidence(ctx, expected, token, productID, images)
 }
 
+// ReadNewDraftMediaEvidence observes complete, position-ordered media for an existing creation receipt.
+func (c *AdminClient) ReadNewDraftMediaEvidence(ctx context.Context, expected Installation, token, productID string) (DraftMediaEvidence, error) {
+	if c == nil || !c.developmentStoresOnly {
+		return DraftMediaEvidence{}, ErrInvalidRequest
+	}
+	images := newDraftOriginalClient()
+	defer images.CloseIdleConnections()
+	return c.readDraftMediaEvidenceBounded(ctx, expected, token, productID, images, newDraftMediaQuery, maxDraftImages)
+}
+
 func (c *AdminClient) readDraftMediaEvidence(ctx context.Context, expected Installation, token, productID string, images *http.Client) (DraftMediaEvidence, error) {
-	view, gallery, err := c.readDraftMedia(ctx, expected, token, productID)
+	return c.readDraftMediaEvidenceBounded(ctx, expected, token, productID, images, inspectDraftMediaQuery, draftMediaLimit)
+}
+
+func (c *AdminClient) readDraftMediaEvidenceBounded(ctx context.Context, expected Installation, token, productID string, images *http.Client, query string, limit int) (DraftMediaEvidence, error) {
+	view, gallery, err := c.readDraftMedia(ctx, expected, token, productID, query, limit)
 	if err != nil {
 		return DraftMediaEvidence{}, err
 	}
@@ -227,7 +245,7 @@ func (c *AdminClient) inspectDraftMedia(ctx context.Context, expected Installati
 			return DraftMediaObservation{}, ErrInvalidRequest
 		}
 	}
-	observation, gallery, err := c.readDraftMedia(ctx, expected, token, productID)
+	observation, gallery, err := c.readDraftMedia(ctx, expected, token, productID, inspectDraftMediaQuery, draftMediaLimit)
 	if err != nil {
 		return DraftMediaObservation{}, err
 	}
@@ -235,7 +253,7 @@ func (c *AdminClient) inspectDraftMedia(ctx context.Context, expected Installati
 	return observation, nil
 }
 
-func (c *AdminClient) readDraftMedia(ctx context.Context, expected Installation, token, productID string) (DraftMediaObservation, []draftGalleryMedia, error) {
+func (c *AdminClient) readDraftMedia(ctx context.Context, expected Installation, token, productID, query string, limit int) (DraftMediaObservation, []draftGalleryMedia, error) {
 	if ctx == nil || !validGID(productID, "Product") {
 		return DraftMediaObservation{}, nil, ErrInvalidRequest
 	}
@@ -245,13 +263,13 @@ func (c *AdminClient) readDraftMedia(ctx context.Context, expected Installation,
 	var data struct {
 		Product *remoteDraftMedia `json:"product"`
 	}
-	variables := map[string]any{"id": productID, "mediaLimit": draftMediaLimit, "variantLimit": draftMediaVariantLimit}
-	if c.query(ctx, expected.Domain, token, inspectDraftMediaQuery, variables, &data) != nil {
+	variables := map[string]any{"id": productID, "mediaLimit": limit, "variantLimit": draftMediaVariantLimit}
+	if c.query(ctx, expected.Domain, token, query, variables, &data) != nil {
 		return DraftMediaObservation{}, nil, ErrDraftUnverified
 	}
 	product := data.Product
 	if product == nil || product.ID != productID || product.Status != "DRAFT" || product.Title == "" ||
-		!product.Media.complete(draftMediaLimit) || !product.Variants.complete(draftMediaVariantLimit) || len(product.Variants.Nodes) == 0 {
+		!product.Media.complete(limit) || !product.Variants.complete(draftMediaVariantLimit) || len(product.Variants.Nodes) == 0 {
 		return DraftMediaObservation{}, nil, ErrDraftUnverified
 	}
 	observation, ok := product.observation()

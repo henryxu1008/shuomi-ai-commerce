@@ -20,11 +20,12 @@ import (
 )
 
 const (
-	stagedHost               = "shopify-staged-uploads.storage.googleapis.com"
-	stagedPostURL            = "https://" + stagedHost + "/"
-	stagedMimeType           = "image/png"
-	MaxStagedDraftImageBytes = 3 << 20
-	stagedUploadsQuery       = `mutation StageShopifyDraftImages($input: [StagedUploadInput!]!) {
+	stagedHost                  = "shopify-staged-uploads.storage.googleapis.com"
+	stagedPostURL               = "https://" + stagedHost + "/"
+	stagedMimeType              = "image/png"
+	MaxStagedDraftImageBytes    = 3 << 20
+	maxExistingDraftMediaAppend = 10
+	stagedUploadsQuery          = `mutation StageShopifyDraftImages($input: [StagedUploadInput!]!) {
   stagedUploadsCreate(input: $input) {
     stagedTargets { url resourceUrl parameters { name value } }
     userErrors { field message }
@@ -67,7 +68,8 @@ func (w *DraftWrite) StageImages(ctx context.Context, contents [][]byte) ([]stri
 		}
 		inputs[i] = stagedImageInput{Filename: fmt.Sprintf("%s-%d.png", prefix, i+1), MIMEType: stagedMimeType, Method: "POST", Resource: "IMAGE"}
 	}
-	targets, err := w.client.prepareStagedImages(ctx, w.installation, w.token, inputs)
+	expanded := len(contents) >= expandedDraftImages
+	targets, err := w.client.prepareStagedImages(ctx, w.installation, w.token, inputs, expanded)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +80,11 @@ func (w *DraftWrite) StageImages(ctx context.Context, contents [][]byte) ([]stri
 	client := newStagedUploadClient()
 	defer client.CloseIdleConnections()
 	group, uploadContext := errgroup.WithContext(ctx)
-	group.SetLimit(3)
+	parallel := 3
+	if expanded {
+		parallel = 4
+	}
+	group.SetLimit(parallel)
 	for i, target := range targets {
 		group.Go(func() error {
 			return target.upload(uploadContext, client, inputs[i].Filename, contents[i])
@@ -90,7 +96,7 @@ func (w *DraftWrite) StageImages(ctx context.Context, contents [][]byte) ([]stri
 	return resources, nil
 }
 
-func (c *AdminClient) prepareStagedImages(ctx context.Context, installation Installation, token string, inputs []stagedImageInput) ([]stagedImageTarget, error) {
+func (c *AdminClient) prepareStagedImages(ctx context.Context, installation Installation, token string, inputs []stagedImageInput, matchByFilename bool) ([]stagedImageTarget, error) {
 	var data struct {
 		Result *struct {
 			Targets    []stagedImageTarget `json:"stagedTargets"`
@@ -101,12 +107,33 @@ func (c *AdminClient) prepareStagedImages(ctx context.Context, installation Inst
 		data.Result == nil || data.Result.UserErrors == nil || len(data.Result.UserErrors) != 0 || len(data.Result.Targets) != len(inputs) {
 		return nil, fmt.Errorf("prepare Shopify staged images: %w", errAdminResponse)
 	}
-	for i, target := range data.Result.Targets {
+	targets := data.Result.Targets
+	if matchByFilename {
+		positions := make(map[string]int, len(inputs))
+		for i, input := range inputs {
+			positions[input.Filename] = i
+		}
+		targets = make([]stagedImageTarget, len(inputs))
+		for _, target := range data.Result.Targets {
+			u, valid := stagedResource(target.ResourceURL)
+			if !valid {
+				return nil, errAdminResponse
+			}
+			name := path.Base(u.Path)
+			i, found := positions[name]
+			if !found {
+				return nil, errAdminResponse
+			}
+			targets[i] = target
+			delete(positions, name)
+		}
+	}
+	for i, target := range targets {
 		if !target.valid(inputs[i].Filename) {
 			return nil, fmt.Errorf("validate Shopify staged image target %d: %w", i+1, errAdminResponse)
 		}
 	}
-	return data.Result.Targets, nil
+	return targets, nil
 }
 
 func newStagedUploadClient() *http.Client {
