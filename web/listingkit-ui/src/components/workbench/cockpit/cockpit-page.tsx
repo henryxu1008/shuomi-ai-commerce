@@ -2,12 +2,13 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
-import { Fragment, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Plus, Target } from "lucide-react";
 import { z } from "zod";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { ConsolePage, ConsoleState } from "../console/console-page";
+import { ResourceDialog } from "../resources/resource-dialog";
 import { useResourcePending } from "../resources/resource-pending";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -69,6 +70,13 @@ function useCommands(scope: CockpitScope, object: "facts"|"goals") {
  return { busy, message, pending,goalPending,goalsPending:maintenanceGoal?goalPending:pending,canMaintain,beginMaintenance:(head:z.infer<typeof cockpitHead>)=>{if(stillCurrent()&&!running.current&&canMaintain(head))setMaintenanceGoal(head.goalId);}, lastSaved, execute, save: (path: Intent["path"], body: unknown) => execute({ path, key: crypto.randomUUID(), body: JSON.stringify(body) },path!=="facts" && (body as {id:string}).id===maintenanceGoal) };
 }
 type Commands = ReturnType<typeof useCommands>;
+function CommandFeedback({ commands }: { commands: Commands }) {
+ return <>
+  {commands.message && <p role="status" className={styles.message}>{commands.message}</p>}
+  {commands.pending.error && <ConsoleState kind="error" title="原操作无法读取，请保留本浏览器状态并联系管理员" />}
+  {commands.pending.command && <Panel title="保存结果待确认"><p>原操作及编号已保存在本浏览器当前身份、企业下。请重试确认原结果。</p><Button disabled={commands.busy} onClick={() => void commands.execute(commands.pending.command!)}>重试原操作</Button></Panel>}
+ </>;
+}
 function Panel({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) { return <Card className={`${styles.panel} ${className}`}><h2>{title}</h2>{children}</Card>; }
 function DesignDot({ asset, size }: { asset: string; size: number }) {
  return <span className={styles.designDot} aria-hidden="true"><Image className={styles.assetDark} src={`/figma/cockpit/${asset}-dark.svg`} alt="" width={size} height={size}/><Image className={styles.assetLight} src={`/figma/cockpit/${asset}-light.svg`} alt="" width={size} height={size}/></span>;
@@ -108,9 +116,7 @@ function ScopedCockpit({ mode, scope }: { mode: Mode; scope: CockpitScope }) {
   { label: names[mode] },
  ];
  const renderPage = (body: ReactNode, action?: ReactNode) => <ConsolePage className={styles.cockpit} title={names[mode]} description={{ settings: "选择店铺、周期和利润目标，保存后启用。金额均为人民币。", goals: "查看当前利润目标、完成进度和历史版本。", stores: "比较店铺在同一周期内的收入、利润和数据完整度。", alerts: "查看需要关注的经营问题、判断依据和对应建议。", advice: "核对经营问题的判断依据，再前往对应页面处理。" }[mode]} breadcrumbs={breadcrumbs} actions={<><Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId] })}>刷新数据</Button>{action}</>}>
-  {commands.message && <p role="status" className={styles.message}>{commands.message}</p>}
-  {commands.pending.error && <ConsoleState kind="error" title="原操作无法读取，请保留本浏览器状态并联系管理员" />}
-  {commands.pending.command && <Panel title="保存结果待确认"><p>原操作及编号已保存在本浏览器当前身份、企业下。请重试确认原结果。</p><Button disabled={commands.busy} onClick={() => void commands.execute(commands.pending.command!)}>重试原操作</Button></Panel>}
+  {mode !== "stores" && <CommandFeedback commands={commands} />}
   {commands.goalPending.error && <ConsoleState kind="error" title="当前目标维护操作无法读取，请保留本浏览器状态并联系管理员" />}
   {commands.goalPending.command && <Panel title="当前目标维护结果待确认"><p>此操作使用新范围与当时的目标版本，原未知操作仍单独保留。</p><Button disabled={commands.busy} onClick={()=>void commands.execute(commands.goalPending.command!,true)}>重试当前目标维护</Button></Panel>}
   {body}
@@ -130,9 +136,18 @@ function LinkedCockpit({ mode, scope, capabilities, commands }: {
   ? <Matrix key={search} scope={scope} capabilities={capabilities} commands={commands} linked={linked} />
   : <Rules key={search} mode={mode} scope={scope} capabilities={capabilities} linked={linked} />;
 }
+function useCockpitGoal(scope: CockpitScope, today: string, enabled = true) {
+ return useQuery({
+  queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "goals", today],
+  queryFn: ({ signal }) => cockpitRequest(scope, "goals?" + periodQuery(lastPeriod(today)), cockpitGoals, { signal }),
+  enabled,
+  retry: false,
+ });
+}
+
 function Goals({ mode, scope, capabilities, commands, renderPage }: { mode: "goals" | "settings"; scope: CockpitScope; capabilities: CockpitCapabilities; commands: Commands; renderPage: (body: ReactNode, action?: ReactNode) => ReactNode }) {
  const [before,setBefore]=useState("");
- const period = lastPeriod(capabilities.today), goals = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "goals"], queryFn: ({ signal }) => cockpitRequest(scope, "goals?" + periodQuery(period), cockpitGoals, { signal }), retry: false });
+ const goals = useCockpitGoal(scope, capabilities.today);
  const history = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "goal-history",before], queryFn: ({ signal }) => cockpitRequest(scope, "goals/history"+(before?"?beforeRevision="+before:""), z.array(cockpitGoal).max(20), { signal }), retry: false, enabled: mode === "goals" && !!goals.data?.goal });
  if (goals.isPending) return renderPage(<ConsoleState kind="loading" title="正在读取经营目标" />);
  if (goals.error) return renderPage(<ConsoleState kind="error" title={cockpitErrorText(goals.error)} />);
@@ -331,13 +346,10 @@ function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope
  function filter(action:()=>void) { action();setPage(1);setCompare(false);setSelected([]);setLinkedStores([]);setStoreId(""); }
  const { data } = matrix;
  const states = data?.states;
- const detailRegion = useRef<HTMLElement>(null);
  const detailTrigger = useRef<HTMLButtonElement | null>(null);
- useEffect(() => {
-  if (storeId && detailTrigger.current) detailRegion.current?.focus();
- }, [storeId]);
 
  return <>
+  {!storeId && <CommandFeedback commands={commands} />}
   {states && <div className={styles.alertStats} aria-label="店铺经营统计">
    <CockpitMetric label="当前授权店铺" value={Object.values(states).reduce((sum, value) => sum + value, 0)} note="所选平台与站点" tone="info" />
    <CockpitMetric label="录入完整" value={states.loss + states.break_even + states.recorded_complete} note="完整覆盖所选期间" tone="data" />
@@ -384,11 +396,10 @@ function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope
         <td data-number>{row.complete ? ratioText(row.totals.margin) : "—"}</td>
         <td data-number>{ratioText(row.growth)}</td>
         <td><Badge state={row.state} /></td>
-        <td><Button size="sm" variant="outline" onClick={event => {
-         detailTrigger.current = event.currentTarget;
-         if (storeId === row.store.id) detailRegion.current?.focus();
-         else setStoreId(row.store.id);
-        }}>{capabilities.access.factsWrite ? "查看 / 录入" : "查看明细"}</Button></td>
+        <td><Button size="sm" variant="outline" aria-haspopup="dialog" onClick={event => {
+          detailTrigger.current = event.currentTarget;
+          setStoreId(row.store.id);
+         }}>查看分析</Button></td>
        </tr>
       ))}</tbody>
      </table>
@@ -404,28 +415,116 @@ function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope
     <p className={styles.note}>数据读取时间：{data.capturedAt}。前一等长期间完整且利润为正时才提供变化比例。</p>
    </> : null}
   </section>
-  {storeId && <section ref={detailRegion} tabIndex={-1} aria-label="店铺经营明细" className={styles.storeDetailRegion}>
-   <StoreDetail key={storeId + period.startDate + period.endDate} scope={scope} storeId={storeId} period={period} today={capabilities.today} canWrite={capabilities.access.factsWrite} commands={commands} close={() => {
-    setStoreId("");
-    detailTrigger.current?.focus();
-    detailTrigger.current = null;
-   }} />
-  </section>}
+  {storeId && <StoreDetail
+   key={storeId + period.startDate + period.endDate}
+   scope={scope}
+   storeId={storeId}
+   storeHint={capabilities.stores.find(store => store.id === storeId)}
+   period={period}
+   today={capabilities.today}
+   canReadGoal={capabilities.access.goalsRead}
+   canWrite={capabilities.access.factsWrite}
+   commands={commands}
+   returnFocusRef={detailTrigger}
+   close={() => { detailTrigger.current = null; setStoreId(""); }}
+  />}
  </>;
 }
-function StoreDetail({ scope, storeId, period, today, canWrite, commands, close }: { scope: CockpitScope; storeId: string; period: Period; today: string; canWrite: boolean; commands: Commands; close: () => void }) {
+function StoreDetail({ scope, storeId, storeHint, period, today, canReadGoal, canWrite, commands, returnFocusRef, close }: {
+ scope: CockpitScope;
+ storeId: string;
+ storeHint?: CockpitCapabilities["stores"][number];
+ period: Period;
+ today: string;
+ canReadGoal: boolean;
+ canWrite: boolean;
+ commands: Commands;
+ returnFocusRef: RefObject<HTMLButtonElement | null>;
+ close: () => void;
+}) {
  const [recordPage, setRecordPage] = useState(1), [edit, setEdit] = useState<CockpitRecord | null>(null), [form, setForm] = useState(false), [formReceipt, setFormReceipt] = useState(commands.lastSaved), [historyID, setHistoryID] = useState(""), [before, setBefore] = useState("");
  const detail = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "store", storeId, period], queryFn: ({ signal }) => cockpitRequest(scope, `stores/${storeId}?${periodQuery(period)}`, cockpitDetail, { signal }), retry: false });
  const records = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "facts", storeId, recordPage], queryFn: ({ signal }) => cockpitRequest(scope, `facts?storeId=${storeId}&page=${recordPage}`, z.array(cockpitRecord).max(50), { signal }), retry: false });
  const history = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "fact-history", historyID, before], queryFn: ({ signal }) => cockpitRequest(scope, `facts/${historyID}/history${before ? "?beforeRevision=" + before : ""}`, z.array(cockpitRecord).max(20), { signal }), retry: false, enabled: !!historyID });
- return <Panel title={detail.data?.store.name ?? "经营明细"}><div className={styles.inline}><Button variant="outline" onClick={close}>关闭明细</Button>{canWrite && <Button disabled={commands.busy || !!commands.pending.command} onClick={() => { setEdit(null); setFormReceipt(commands.lastSaved); setForm(true); }}>录入经营数据</Button>}</div>{detail.isPending ? <p>正在读取经营期间…</p> : detail.error ? <p role="alert">{cockpitErrorText(detail.error)}</p> : detail.data ? <><p><Badge state={detail.data.aggregate.complete ? detail.data.aggregate.totals.netProfit < 0 ? "loss" : "recorded_complete" : "data_incomplete"} /> · {period.startDate} 至 {period.endDate}</p><div className={styles.stats}><div>已录入净收入<strong>{moneyText(detail.data.aggregate.totals.netRevenue)}</strong></div><div>已录入净利润<strong>{moneyText(detail.data.aggregate.totals.netProfit)}</strong></div></div><p>净利润 = 退款前收入 − 退款 − 本期售出采购成本 − 物流 − 平台费用 − 广告 − 其他成本。</p>{detail.data.aggregate.gaps.length > 0 && <p>未覆盖区间：{detail.data.aggregate.gaps.map(p => `${p.startDate} 至 ${p.endDate}`).join("；")}</p>}{detail.data.aggregate.excluded.length > 0 && <p>跨查询边界、未计入：{detail.data.aggregate.excluded.map(r => `${r.period.startDate} 至 ${r.period.endDate}（V${r.revision}）`).join("；")}</p>}<p className={styles.note}>读取时间：{detail.data.capturedAt}</p></> : null}
-  {form && formReceipt === commands.lastSaved && <FactForm key={edit?.id + ":" + edit?.revision + ":" + commands.lastSaved?.commandId} record={edit} storeId={storeId} period={period} today={today} commands={commands} close={() => setForm(false)} />}
-  <h3>当前已保存记录</h3><p>按录入区间显示，包含所选查询期间之外的记录；日期和金额修正会保留历史。</p>{records.isPending ? <p>正在读取记录…</p> : records.error ? <p role="alert">{cockpitErrorText(records.error)}</p> : records.data?.map(record => <div className={styles.version} key={record.id}><div><strong>{record.period.startDate} 至 {record.period.endDate} · V{record.revision}</strong><p>收入 {moneyText(record.amounts.revenue)}，退款 {moneyText(record.amounts.refunds)}；录入人 {record.updatedBy}</p><small>{record.updatedAt}</small></div><div className={styles.inline}>{canWrite && <Button variant="outline" disabled={commands.busy || !!commands.pending.command} onClick={() => { setEdit(record); setFormReceipt(commands.lastSaved); setForm(true); }}>修正</Button>}<Button variant="outline" onClick={() => { setHistoryID(record.id); setBefore(""); }}>历史</Button></div></div>)}<div className={styles.pagination}><span>记录第{recordPage}页</span><Button variant="outline" disabled={recordPage === 1} onClick={() => setRecordPage(recordPage - 1)}>上一页</Button><Button variant="outline" disabled={!records.data || records.data.length < 50} onClick={() => setRecordPage(recordPage + 1)}>下一页</Button></div>
-  {historyID && <div className={styles.history}><h3>历史版本</h3><Button variant="outline" onClick={() => setHistoryID("")}>收起</Button>{history.isPending ? <p>正在读取历史…</p> : history.error ? <p>{cockpitErrorText(history.error)}</p> : history.data?.map(v => <div key={v.revision}><strong>V{v.revision} · {v.period.startDate} 至 {v.period.endDate}</strong><p>{fields.map((key, i) => `${labels[i]} ${moneyText(v.amounts[key])}`).join("；")}</p><p>{v.note || "无备注"} · {v.updatedBy} · {v.updatedAt}</p></div>)}{history.data?.length === 20 && <Button variant="outline" onClick={() => setBefore(history.data!.at(-1)!.revision)}>更早版本</Button>}</div>}
- </Panel>;
+ const goals = useCockpitGoal(scope, today, canReadGoal);
+ const store = detail.data?.store ?? storeHint;
+ const aggregate = detail.data?.aggregate;
+ const totals = aggregate?.totals;
+ const amount = (value: number) => aggregate?.records.length ? moneyText(value) : "—";
+ const growth = detail.data?.growth;
+ const goal = goals.data?.goal;
+ const relatedGoal = goal?.config.storeIds.includes(storeId) ? goal : null;
+ const evaluation = goals.data?.evaluation;
+ const formOpen = form && formReceipt === commands.lastSaved;
+
+ return (
+  <ResourceDialog
+   title={store ? `${store.name} · 经营分析` : "店铺经营分析"}
+   subtitle={<p className={styles.storeAnalysisSubtitle}>{store ? `${store.platform.toUpperCase()} · ${store.region} · ` : ""}{period.startDate} 至 {period.endDate}</p>}
+   closeLabel="关闭经营分析"
+   className={styles.storeAnalysisDialog}
+   onClose={close}
+   locked={commands.busy}
+   dismissOnBackdrop={!formOpen}
+   returnFocusRef={returnFocusRef}
+  >
+   {detail.isPending ? <p role="status">正在读取经营数据…</p> : detail.error ? <p role="alert">{cockpitErrorText(detail.error)}</p> : aggregate && totals && <>
+    <dl className={styles.storeAnalysisMetrics}>
+     <div><dt>{aggregate.complete ? "净收入" : "已录入净收入"}</dt><dd>{amount(totals.netRevenue)}</dd></div>
+     <div><dt>{aggregate.complete ? "净利润" : "已录入净利润"}</dt><dd>{amount(totals.netProfit)}</dd></div>
+     <div><dt>净利率</dt><dd>{aggregate.complete ? ratioText(totals.margin) : "—"}</dd></div>
+     <div><dt>净利润环比</dt><dd>{ratioText(growth)}</dd></div>
+    </dl>
+    <div className={styles.storeAnalysisPanels}>
+     {canReadGoal && <section className={styles.storeAnalysisPanel}>
+      <h3>经营目标进度</h3>
+      {goals.isPending ? <p role="status">正在读取经营目标…</p> : goals.error || goals.data?.goalUnavailable ? <p>当前经营目标不可读取。</p> : relatedGoal ? (
+       <div className={styles.storeAnalysisGoal}>
+        <div><strong>目标净利润 {moneyText(relatedGoal.config.profit)}</strong><small>{relatedGoal.config.period.startDate} 至 {relatedGoal.config.period.endDate} · {relatedGoal.config.storeIds.length} 家店铺合计</small></div>
+        <div><strong>{ratioText(evaluation?.completion)}</strong><small>{evaluation?.through ? `截至 ${evaluation.through}` : "待完整数据"}</small></div>
+       </div>
+      ) : <p>暂无适用于这家店铺的经营目标。</p>}
+      <Button asChild variant="outline" size="sm"><Link href="/workbench/overview/goals" prefetch={false}>前往目标管理</Link></Button>
+     </section>}
+     <section className={styles.storeAnalysisPanel}>
+      <h3>经营趋势</h3>
+      <div className={styles.storeAnalysisTrend}>
+       {growth ? <p>净利润较前一等长期间 <strong>{ratioText(growth)}</strong></p> : <p>暂无可比较的净利润环比</p>}
+      </div>
+      <p className={styles.storeAnalysisNote}>所选期间和前一等长期间均完整，且前期净利润为正时，可比较环比。</p>
+     </section>
+    </div>
+    <dl className={styles.storeAnalysisMetrics} aria-label="已录入费用">
+     <div><dt>退款</dt><dd>{amount(totals.refunds)}</dd></div>
+     <div><dt>售出商品采购成本</dt><dd>{amount(totals.procurement)}</dd></div>
+     <div><dt>物流费用</dt><dd>{amount(totals.logistics)}</dd></div>
+     <div><dt>平台费用</dt><dd>{amount(totals.platform)}</dd></div>
+    </dl>
+    <details className={styles.storeAnalysisCoverage} open={!aggregate.complete || aggregate.excluded.length > 0}>
+     <summary><span>数据核算与覆盖</span><Badge state={aggregate.complete ? totals.netProfit < 0 ? "loss" : "recorded_complete" : "data_incomplete"} /></summary>
+     <p>净利润 = 退款前收入 − 退款 − 本期售出采购成本 − 物流 − 平台费用 − 广告 − 其他成本。</p>
+     {aggregate.gaps.length > 0 && <p>未覆盖区间 {aggregate.gaps.map(p => `${p.startDate} 至 ${p.endDate}`).join("、")}</p>}
+     {aggregate.excluded.length > 0 && <p>跨所选期间未计入 {aggregate.excluded.map(r => `${r.period.startDate} 至 ${r.period.endDate}（V${r.revision}）`).join("、")}</p>}
+    </details>
+   </>}
+   <section className={styles.storeAnalysisRecords} aria-label="当前已保存记录">
+    <header className={styles.storeAnalysisRecordHeader}>
+     <div><h3>当前已保存记录</h3><p>按录入区间显示，包含所选期间之外的记录。修正会保留旧版本。</p></div>
+     {canWrite && <Button size="sm" disabled={commands.busy || !!commands.pending.command} onClick={() => { setEdit(null); setFormReceipt(commands.lastSaved); setForm(true); }}>录入经营数据</Button>}
+    </header>
+    <CommandFeedback commands={commands} />
+  {formOpen && <FactForm key={edit?.id + ":" + edit?.revision + ":" + commands.lastSaved?.commandId} record={edit} storeId={storeId} period={period} today={today} commands={commands} close={() => setForm(false)} />}
+  {records.isPending ? <p>正在读取记录…</p> : records.error ? <p role="alert">{cockpitErrorText(records.error)}</p> : !records.data?.length ? <p>暂无已保存记录。</p> : records.data.map(record => <div className={styles.version} key={record.id}><div><strong>{record.period.startDate} 至 {record.period.endDate} · V{record.revision}</strong><p>收入 {moneyText(record.amounts.revenue)}，退款 {moneyText(record.amounts.refunds)}；录入人 {record.updatedBy}</p><small>{record.updatedAt}</small></div><div className={styles.inline}>{canWrite && <Button variant="outline" disabled={commands.busy || !!commands.pending.command} onClick={() => { setEdit(record); setFormReceipt(commands.lastSaved); setForm(true); }}>修正</Button>}<Button variant="outline" onClick={() => { setHistoryID(record.id); setBefore(""); }}>历史</Button></div></div>)}{(recordPage > 1 || (records.data?.length ?? 0) >= 50) && <div className={styles.pagination}><span>记录第{recordPage}页</span><Button variant="outline" disabled={recordPage === 1} onClick={() => setRecordPage(recordPage - 1)}>上一页</Button><Button variant="outline" disabled={!records.data || records.data.length < 50} onClick={() => setRecordPage(recordPage + 1)}>下一页</Button></div>}
+  {historyID && <div className={styles.history}><h3>历史版本</h3><Button variant="outline" onClick={() => setHistoryID("")}>收起</Button>{history.isPending ? <p>正在读取历史…</p> : history.error ? <p role="alert">{cockpitErrorText(history.error)}</p> : history.data?.map(v => <div key={v.revision}><strong>V{v.revision} · {v.period.startDate} 至 {v.period.endDate}</strong><p>{fields.map((key, i) => `${labels[i]} ${moneyText(v.amounts[key])}`).join("；")}</p><p>{v.note || "无备注"} · {v.updatedBy} · {v.updatedAt}</p></div>)}{history.data?.length === 20 && <Button variant="outline" onClick={() => setBefore(history.data!.at(-1)!.revision)}>更早版本</Button>}</div>}
+   </section>
+   {detail.data && <footer className={styles.storeAnalysisFooter}>数据读取时间 {detail.data.capturedAt}</footer>}
+  </ResourceDialog>
+ );
 }
 function FactForm({ record, storeId, period, today, commands, close }: { record: CockpitRecord | null; storeId: string; period: Period; today: string; commands: Commands; close: () => void }) {
  const id = useRef(crypto.randomUUID()), [start, setStart] = useState(record?.period.startDate ?? period.startDate), [end, setEnd] = useState(record?.period.endDate ?? (period.endDate < today ? period.endDate : addDays(today, -1))), [values, setValues] = useState(() => fields.map(key => record ? centsInput(record.amounts[key]) : "")), [note, setNote] = useState(record?.note ?? ""), [error, setError] = useState("");
+ const firstDate = useRef<HTMLInputElement>(null);
+ useEffect(() => { firstDate.current?.focus(); }, []);
  async function submit(event: FormEvent) {
   event.preventDefault(); const parsed = values.map(moneyCents);
   const days = (new Date(end + "T00:00:00Z").getTime() - new Date(start + "T00:00:00Z").getTime()) / 86400000 + 1;
@@ -433,7 +532,7 @@ function FactForm({ record, storeId, period, today, commands, close }: { record:
   setError(""); const amounts = Object.fromEntries(fields.map((field, index) => [field, parsed[index]]));
   if (await commands.save("facts", { id: record?.id ?? id.current, storeId, expectedRevision: record?.revision ?? "0", fact: { period: { startDate: start, endDate: end }, amounts, note } })) close();
  }
- return <form className={styles.factForm} onSubmit={e => void submit(e)}><h3>{record ? `修正记录 · 当前V${record.revision}` : "录入经营数据"}</h3><p>人民币元，人工录入。采购成本填写本期已经销售商品的成本。</p><div className={styles.inline}><label>开始日期<Input type="date" required value={start} onChange={e => setStart(e.target.value)} max={addDays(today, -1)} /></label><label>结束日期<Input type="date" required value={end} onChange={e => setEnd(e.target.value)} max={addDays(today, -1)} /></label></div><div className={styles.amountGrid}>{fields.map((key, i) => <label key={key}>{labels[i]}<Input inputMode="decimal" required value={values[i]} placeholder="未发生请填0" onChange={e => setValues(values.map((v, j) => i === j ? e.target.value : v))} /></label>)}</div><label>备注<textarea value={note} maxLength={2000} onChange={e => setNote(e.target.value)} /></label>{error && <p role="alert">{error}</p>}<div className={styles.inline}><Button type="button" variant="outline" onClick={close}>取消</Button><Button type="submit" disabled={commands.busy || !!commands.pending.command || !commands.pending.ready || commands.pending.error}>{record ? "保存为新版本" : "保存经营数据"}</Button></div></form>;
+ return <form className={styles.factForm} onSubmit={e => void submit(e)}><h3>{record ? `修正记录 · 当前V${record.revision}` : "录入经营数据"}</h3><p>人民币元，人工录入。采购成本填写本期已经销售商品的成本。</p><div className={styles.inline}><label>开始日期<Input ref={firstDate} type="date" required value={start} onChange={e => setStart(e.target.value)} max={addDays(today, -1)} /></label><label>结束日期<Input type="date" required value={end} onChange={e => setEnd(e.target.value)} max={addDays(today, -1)} /></label></div><div className={styles.amountGrid}>{fields.map((key, i) => <label key={key}>{labels[i]}<Input inputMode="decimal" required value={values[i]} placeholder="未发生请填0" onChange={e => setValues(values.map((v, j) => i === j ? e.target.value : v))} /></label>)}</div><label>备注<textarea value={note} maxLength={2000} onChange={e => setNote(e.target.value)} /></label>{error && <p role="alert">{error}</p>}<div className={styles.inline}><Button type="button" variant="outline" onClick={close}>取消</Button><Button type="submit" disabled={commands.busy || !!commands.pending.command || !commands.pending.ready || commands.pending.error}>{record ? "保存为新版本" : "保存经营数据"}</Button></div></form>;
 }
 
 function RuleDetail({ rule, name }: { rule: CockpitRule; name?: string }) {

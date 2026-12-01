@@ -129,8 +129,40 @@
 .matrixWorkspace .selection { background: var(--secondary); }
 .matrixTotal { display: grid; justify-items: end; gap: 4px; }
 .matrixTotal strong { color: var(--foreground); font-size: var(--body-text-size); font-variant-numeric: tabular-nums; }
-.matrixTable:focus-visible,.storeDetailRegion:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.storeDetailRegion { min-width: 0; scroll-margin-block-start: 12px; border-radius: var(--radius); }
+.matrixTable:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+dialog.storeAnalysisDialog { width: min(1088px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 24px; background: var(--console-card, var(--card)); border-color: var(--console-border, var(--border)); border-radius: 16px; overscroll-behavior: contain; }
+dialog.storeAnalysisDialog::backdrop { background: color-mix(in srgb, var(--overlay) 84%, transparent); }
+.storeAnalysisDialog > [data-slot="resource-dialog-heading"] h2 { font-size: var(--card-title-size); overflow-wrap: anywhere; }
+.storeAnalysisDialog > [data-slot="resource-dialog-heading"] button { width: 36px; height: 36px; flex: none; padding: 0; }
+.storeAnalysisSubtitle, .storeAnalysisNote, .storeAnalysisFooter, .storeAnalysisRecords p, .storeAnalysisCoverage p { color: var(--muted-foreground); font-size: var(--caption-text-size); line-height: 1.65; overflow-wrap: anywhere; }
+.storeAnalysisSubtitle { margin-top: 3px; }
+.storeAnalysisMetrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.storeAnalysisMetrics > div, .storeAnalysisPanel { min-width: 0; border: 1px solid var(--console-border, var(--border)); border-radius: 9px; background: color-mix(in srgb, var(--muted) 55%, var(--card)); padding: 14px; }
+.storeAnalysisMetrics dt { color: var(--muted-foreground); font-size: var(--label-text-size); }
+.storeAnalysisMetrics dd { margin: 10px 0 0; font-size: var(--section-title-size); font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.storeAnalysisPanels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+.storeAnalysisPanel { display: flex; flex-direction: column; gap: 10px; }
+.storeAnalysisPanel h3, .storeAnalysisRecords h3 { margin: 0; font-size: var(--card-title-size); font-weight: 650; }
+.storeAnalysisPanel > :is(p, a) { margin-top: auto; }
+.storeAnalysisGoal { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-height: 74px; font-size: var(--label-text-size); }
+.storeAnalysisGoal small { display: block; margin-top: 4px; color: var(--muted-foreground); }
+.storeAnalysisTrend { display: grid; flex: 1; place-items: center; min-height: 92px; padding: 12px; text-align: center; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted-foreground); font-size: var(--label-text-size); }
+.storeAnalysisTrend strong { color: var(--foreground); }
+.storeAnalysisCoverage, .storeAnalysisRecords { border-top: 1px solid var(--console-border, var(--border)); padding-top: 14px; }
+.storeAnalysisCoverage summary { cursor: pointer; font-size: var(--label-text-size); }
+.storeAnalysisCoverage summary > span + span { margin-inline-start: 8px; }
+.storeAnalysisCoverage p { margin-top: 8px; }
+.storeAnalysisRecordHeader, .storeAnalysisFooter { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; }
+.storeAnalysisRecordHeader + p { margin-top: 12px; }
+.storeAnalysisFooter { padding-top: 12px; border-top: 1px solid var(--console-border, var(--border)); }
+@media (max-width: 620px) {
+ dialog.storeAnalysisDialog { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); padding: 16px; border-radius: 12px; }
+ .storeAnalysisMetrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+ .storeAnalysisMetrics > div, .storeAnalysisPanel { padding: 12px; }
+ .storeAnalysisRecords .version { flex-wrap: wrap; }
+}
+
 
 @media(max-width: 850px) {
   .alertStats.goalMetrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

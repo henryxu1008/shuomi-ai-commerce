@@ -9,7 +9,10 @@ vi.mock("next/link", () => ({ default: ({ href, children, ...props }: React.Anch
 const capabilities = { access: { goalsRead: true, goalsCreate: true, goalsManage: false, storesRead: false, factsWrite: false, alertsRead: false, adviceRead: false }, today: "2026-10-10", stores: [{ id, name: "真实店铺", platform: "shein", region: "US", status: "active" }] };
 const emptyGoal = { goal: null, evaluation: null, head: null, goalUnavailable: false, capturedAt: "2026-10-10T01:00:00Z", basis: [] };
 function mount() { return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CockpitPage mode="settings" /></QueryClientProvider>); }
-beforeEach(() => { sessionStorage.clear(); window.history.replaceState(null,"","/"); context.effectiveOrganization = { id: "org-a" }; context.operationsCockpitAvailable = true;context.permissions=["workbench.cockpit.goals.read"]; });
+beforeEach(() => {
+ HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+ HTMLDialogElement.prototype.close = function () { this.open = false; };
+ sessionStorage.clear(); window.history.replaceState(null,"","/"); context.effectiveOrganization = { id: "org-a" }; context.operationsCockpitAvailable = true;context.permissions=["workbench.cockpit.goals.read"]; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals();vi.restoreAllMocks(); });
 it.each([
  ["critical", "异常"],
@@ -85,7 +88,7 @@ it("starts a fresh record after retrying an unknown financial save",async()=>{
   return Response.json({rows:[{store:capabilities.stores[0],complete:false,state:"data_incomplete",totals,growth:null,gapCount:1,excludedCount:0,recordCount:0}],total:1,page:1,summary:totals,summaryComplete:false,states:{loss:0,break_even:0,recorded_complete:0,data_incomplete:1},capturedAt:stamp});
  }));
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CockpitPage mode="stores" /></QueryClientProvider>);
- fireEvent.click(await screen.findByRole("button",{name:"查看 / 录入"}));fireEvent.click(await screen.findByRole("button",{name:"录入经营数据"}));
+ fireEvent.click(await screen.findByRole("button",{name:"查看分析"}));fireEvent.click(await screen.findByRole("button",{name:"录入经营数据"}));
  for(const label of ["销售收入（退款前）","退款","本期已销售商品采购成本","物流成本","平台费用","广告成本","其他成本"])fireEvent.change(screen.getByLabelText(label),{target:{value:"0"}});
  fireEvent.click(screen.getByRole("button",{name:"保存经营数据"}));fireEvent.click(await screen.findByRole("button",{name:"重试原操作"}));await screen.findByText("已保存，当前版本 V1。");
  expect(writes[1]).toEqual(writes[0]);expect(screen.queryByRole("button",{name:"保存经营数据"})).not.toBeInTheDocument();

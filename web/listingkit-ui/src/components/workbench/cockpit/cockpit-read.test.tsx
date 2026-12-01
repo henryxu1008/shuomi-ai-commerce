@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CockpitPage } from "./cockpit-page";
 const id = "123e4567-e89b-42d3-a456-426614174000";
@@ -25,7 +26,11 @@ const visibleRules = { ...rules, rules: [goalRule, storeRule], total: 2, summary
 const totals={revenue:0,refunds:0,procurement:0,logistics:0,platform:0,advertising:0,other:0,netRevenue:0,netProfit:0,margin:null};
 const matrix={rows:[{store:caps.stores[0],complete:false,state:"data_incomplete",totals,growth:null,gapCount:1,excludedCount:0,recordCount:0}],total:60,page:1,summary:totals,summaryComplete:false,states:{loss:10,break_even:10,recorded_complete:10,data_incomplete:30},capturedAt:rules.capturedAt};
 const client=()=>new QueryClient({defaultOptions:{queries:{retry:false}}});
-beforeEach(()=>{window.history.replaceState(null,"","/");route.search="";context.effectiveOrganization={id:"org-a"};});
+beforeEach(()=>{
+ window.history.replaceState(null,"","/");route.search="";context.effectiveOrganization={id:"org-a"};
+ HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector("button")?.focus(); };
+ HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
 it("preserves every linked store in the matrix and never opens an arbitrary first-store detail",async()=>{
  const other="123e4567-e89b-42d3-a456-426614174001";
  route.search = `storeId=${id}&storeId=${other}&startDate=2026-09-01&endDate=2026-09-30`;
@@ -40,7 +45,7 @@ it("preserves every linked store in the matrix and never opens an arbitrary firs
  fireEvent.click(screen.getByRole("button",{name:"重置"}));
  await waitFor(()=>expect(new URL(requests.at(-1)!,"https://app.test").searchParams.getAll("storeId")).toEqual([]));
 });
-afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 
 it.each(["alerts","advice"] as const)("%s shows the full count and sends bounded search while resetting pagination",async mode=>{
  context.permissions=[`workbench.cockpit.${mode}.read`];
@@ -145,6 +150,36 @@ it("reports that a linked alert is unavailable without opening another rule", as
  expect(await screen.findByText("当前结果中没有这条原预警。")).toBeVisible();
  expect(screen.queryByRole("heading", { name: goalRule.title })).not.toBeInTheDocument();
  expect(screen.queryByRole("heading", { name: storeRule.title })).not.toBeInTheDocument();
+});
+
+it("opens store analysis as a dialog and returns focus to the same filtered row", async () => {
+ context.permissions = ["workbench.cockpit.stores.read"];
+ vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  if (url.endsWith("capabilities")) return Response.json(caps);
+  if (url.includes("/facts?")) return Response.json([]);
+  if (url.includes(`/stores/${id}?`)) {
+   return Response.json({
+    store: caps.stores[0], growth: null, capturedAt: rules.capturedAt,
+    aggregate: { storeId: id, period: { startDate: "2026-10-03", endDate: "2026-10-09" }, complete: false, totals, gaps: [], records: [], excluded: [] },
+   });
+  }
+  return Response.json(matrix);
+ }));
+ const user = userEvent.setup();
+ render(<QueryClientProvider client={client()}><CockpitPage mode="stores" /></QueryClientProvider>);
+ const search = await screen.findByLabelText("搜索店铺");
+ await user.type(search, "真实");
+ const trigger = await screen.findByRole("button", { name: "查看分析" });
+ await user.click(trigger);
+ const dialog = await screen.findByRole("dialog", { name: "真实店铺 · 经营分析" });
+ expect(within(dialog).getByText(/SHEIN · US/)).toBeVisible();
+ expect(await within(dialog).findByText("经营趋势")).toBeVisible();
+ expect(within(dialog).getByRole("button", { name: "关闭经营分析" })).toHaveFocus();
+ expect(within(dialog).queryByRole("button", { name: "录入经营数据" })).not.toBeInTheDocument();
+ fireEvent(dialog, new Event("cancel", { cancelable: true }));
+ expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+ expect(trigger).toHaveFocus();
+ expect(search).toHaveValue("真实");
 });
 
 it("matrix platform and site selection uses capabilities, resets page and comparison",async()=>{
