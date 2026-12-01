@@ -75,7 +75,7 @@ export function PlansOverview({ data, storage }: { data: CommercialOverview; sto
       title: "企业存储剩余容量",
       value: storageRemaining,
       detail: capacity
-        ? `总容量 ${formatStorageCapacity(capacity.quota_bytes)} · 预占 ${formatStorageCapacity(capacity.reserved_bytes)}`
+        ? `总容量 ${formatStorageCapacity(capacity.quota_bytes)} · 为上传、生成等操作暂留 ${formatStorageCapacity(capacity.reserved_bytes)}`
         : "前往「我的权益」查看容量详情。",
       tone: "green",
     }] : []),

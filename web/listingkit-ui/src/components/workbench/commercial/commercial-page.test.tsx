@@ -127,6 +127,7 @@ it("shows only the current enterprise's read-only storage summary on the overvie
   state.read.mockResolvedValue(fixture("org-C"));
   view.rerender(tree("overview"));
   expect(await screen.findByText("3.00 GiB")).toBeVisible();
+  expect(screen.getByText("总容量 5.00 GiB · 为上传、生成等操作暂留 1.00 GiB")).toBeVisible();
   await act(async () => previous.resolve({
     organization_id: "org-B",
     summary: { quota_bytes: "59055800320", occupied_bytes: "0", reserved_bytes: "0", remaining_bytes: "59055800320" },
