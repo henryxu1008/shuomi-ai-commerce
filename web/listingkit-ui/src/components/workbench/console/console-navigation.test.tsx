@@ -12,42 +12,38 @@ function ConsoleNavigation(props: Omit<ComponentProps<typeof Sidebar>, "permissi
 }
 
 const query=vi.hoisted(()=>({value:""}));
-it("keeps the Orders overview on its parent with only the permitted platform records when fulfillment is unavailable",()=>{
- render(<ConsoleNavigation pathname="/workbench/store-orders" ariaLabel="主导航" storeObservationsAvailable permissions={["workbench.store.read", "workbench.store.orders.read"]}/>);
- expect(screen.getByRole("button",{name:"收起订单管理"})).toHaveAttribute("aria-expanded","true");
- expect(screen.queryByRole("link",{name:"订单概览"})).not.toBeInTheDocument();
- expect(screen.getByRole("link",{name:"订单管理"})).toHaveAttribute("aria-current","page");
- expect(screen.getByRole("link",{name:"平台订单记录"})).toHaveAttribute("title","平台订单记录");
- for(const name of ["订单处理","采购与收货","装箱与发货","交接与物流"])
-  expect(screen.queryByRole("link",{name})).not.toBeInTheDocument();
+it("selects order records under Store Center without showing unavailable fulfillment steps", () => {
+  render(<ConsoleNavigation pathname="/workbench/store-orders/records" ariaLabel="主导航" storeObservationsAvailable permissions={["workbench.store.read", "workbench.store.orders.read"]} />);
+  expect(screen.getByRole("button", { name: "收起店铺中心" })).toHaveAttribute("aria-expanded", "true");
+  const orders = screen.getByRole("link", { name: "订单履约" });
+  expect(orders).toHaveAttribute("href", "/workbench/store-orders");
+  expect(orders).toHaveAttribute("aria-current", "page");
+  expect(orders.closest("li")).toHaveClass("console-nav-level-2");
+  for (const name of ["订单管理", "平台订单记录", "订单处理", "采购管理", "装箱与发货", "交接与物流"]) {
+    expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
+  }
 });
-it("selects each Order view and keeps the original source when switching query-only steps",()=>{
- query.value="step=stock&storeId=store-1&sourceId=source-1&kind=platform_supply&ignored=value";
- const view=render(<ConsoleNavigation pathname="/workbench/store-orders/fulfill" ariaLabel="主导航" fulfillmentAvailable permissions={["workbench.fulfillment.read"]}/>);
- expect(screen.getByRole("link",{name:"装箱与发货"})).toHaveAttribute("aria-current","page");
- expect(screen.queryByRole("link",{name:"订单概览"})).not.toBeInTheDocument();
- expect(screen.getByRole("link",{name:"订单管理"})).not.toHaveAttribute("aria-current");
- for(const [name,step] of [["订单处理","source"],["采购与收货","purchase"],["装箱与发货","stock"],["交接与物流","logistics"]]){
-  const link=screen.getByRole("link",{name});
-  expect(link).toHaveAttribute("title",name);
-  const href=new URL(link.getAttribute("href")!,"https://test.invalid");
+it("selects Purchase Management only on its step and retains the original order context", () => {
+  query.value = "step=stock&storeId=store-1&sourceId=source-1&kind=platform_supply&ignored=value";
+  const sidebar = <ConsoleNavigation pathname="/workbench/store-orders/fulfill" ariaLabel="主导航" fulfillmentAvailable permissions={["workbench.fulfillment.read"]} />;
+  const view = render(sidebar);
+  const purchase = screen.getByRole("link", { name: "采购管理" });
+  expect(purchase.closest("li")).toHaveClass("console-nav-level-2");
+  expect(screen.getByRole("link", { name: "订单履约" })).toHaveAttribute("aria-current", "page");
+  expect(purchase).not.toHaveAttribute("aria-current");
+  const href = new URL(purchase.getAttribute("href")!, "https://test.invalid");
   expect(href.pathname).toBe("/workbench/store-orders/fulfill");
-  expect(Object.fromEntries(href.searchParams)).toEqual({step,storeId:"store-1",sourceId:"source-1",kind:"platform_supply"});
- }
- expect(screen.queryByRole("link",{name:"平台订单记录"})).not.toBeInTheDocument();
- query.value="step=logistics&storeId=store-1&sourceId=source-1&kind=platform_supply";
- view.rerender(<ConsoleNavigation pathname="/workbench/store-orders/fulfill" ariaLabel="主导航" fulfillmentAvailable permissions={["workbench.fulfillment.read"]}/>);
- expect(screen.getByRole("link",{name:"交接与物流"})).toHaveAttribute("aria-current","page");
- expect(screen.getByRole("link",{name:"装箱与发货"})).not.toHaveAttribute("aria-current");
- query.value="step=platform";
- view.rerender(<ConsoleNavigation pathname="/workbench/store-orders/fulfill" ariaLabel="主导航" fulfillmentAvailable permissions={["workbench.fulfillment.read"]}/>);
- expect(screen.getByRole("link",{name:"装箱与发货"})).toHaveAttribute("aria-current","page");
+  expect(Object.fromEntries(href.searchParams)).toEqual({ step: "purchase", storeId: "store-1", sourceId: "source-1", kind: "platform_supply" });
+  query.value = "step=purchase&storeId=store-1&sourceId=source-1&kind=platform_supply";
+  view.rerender(<ConsoleNavigation {...sidebar.props} />);
+  expect(screen.getByRole("link", { name: "采购管理" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("link", { name: "订单履约" })).not.toHaveAttribute("aria-current");
 });
-it("does not carry duplicate or malformed Order identity parameters into another step",()=>{
- query.value="step=stock&step=logistics&storeId=one&storeId=two&sourceId=bad%2Fid&kind=platform_supply&kind=consumer_order";
- render(<ConsoleNavigation pathname="/workbench/store-orders/fulfill" ariaLabel="主导航" fulfillmentAvailable permissions={["workbench.fulfillment.read"]}/>);
- expect(screen.getByRole("link",{name:"订单处理"})).toHaveAttribute("aria-current","page");
- expect(screen.getByRole("link",{name:"采购与收货"})).toHaveAttribute("href","/workbench/store-orders/fulfill?step=purchase");
+it("does not carry duplicate or malformed order identity parameters into Purchase Management", () => {
+  query.value = "step=purchase&step=logistics&storeId=one&storeId=two&sourceId=bad%2Fid&kind=platform_supply&kind=consumer_order";
+  render(<ConsoleNavigation pathname="/workbench/store-orders/fulfill" ariaLabel="主导航" fulfillmentAvailable permissions={["workbench.fulfillment.read"]} />);
+  expect(screen.getByRole("link", { name: "订单履约" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("link", { name: "采购管理" })).toHaveAttribute("href", "/workbench/store-orders/fulfill?step=purchase");
 });
 it("removes closing menu links from keyboard and accessibility access and supports immediate reopening", async () => {
   const user = userEvent.setup();
@@ -70,14 +66,15 @@ it("shows the task center independently of Chat using the existing run read perm
  expect(screen.queryByRole("button",{name:"展开任务中心"})).not.toBeInTheDocument();
  expect(screen.queryByRole("link",{name:"硕米Chat"})).not.toBeInTheDocument();
 });
-it("shows a single primary listing entry before Store Center and retains the selected context",()=>{
+it("groups Store Center entries in prototype order and retains listing context",()=>{
  const id="11111111-1111-4111-8111-111111111111";query.value=`preparation=${id}&store=${id}&operation=${id}&mode=platform`;
- render(<ConsoleNavigation pathname="/workbench/listing/missing" ariaLabel="主导航" supplyChainAvailable supplyCompletionDraftsAvailable permissions={["workbench.supply.read", "workbench.store.read"]}/>);
- const listing=screen.getByRole("link",{name:"商品刊登"});
- const store=screen.getByRole("link",{name:"店铺中心"});
- expect(listing.closest("li")).toHaveClass("console-nav-level-1");
- expect(listing).toHaveAttribute("aria-current","page");
- expect(listing.compareDocumentPosition(store)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ render(<ConsoleNavigation pathname="/workbench/listing/missing" ariaLabel="主导航" supplyChainAvailable storeObservationsAvailable fulfillmentAvailable permissions={["workbench.supply.read", "workbench.store.read", "workbench.store.products.read", "workbench.store.orders.read", "workbench.fulfillment.read"]} />);
+ const listing = screen.getByRole("link", { name: "刊登管理" });
+ const toggle = screen.getByRole("button", { name: "收起店铺中心" });
+ const group = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+ expect(within(group).getAllByRole("link").map(link => link.textContent)).toEqual(["我的店铺", "刊登管理", "店铺商品", "订单履约", "采购管理"]);
+ expect(listing.closest("li")).toHaveClass("console-nav-level-2");
+ expect(listing).toHaveAttribute("aria-current", "page");
  expect(Object.fromEntries(new URL(listing.getAttribute("href")!,"https://test.invalid").searchParams)).toEqual({preparation:id,store:id,operation:id});
  for(const name of ["待上传","待补全","待审核","已上传","我的供应链"])
   expect(screen.queryByRole("link",{name})).not.toBeInTheDocument();
@@ -196,10 +193,9 @@ it("advertises each Store observation entry only with ready runtime and its read
   const pathname = "/workbench/store-orders";
   const orders = ["workbench.store.read", "workbench.store.orders.read"];
   const view = render(<ConsoleNavigation pathname={pathname} ariaLabel="主导航" permissions={orders} />);
-  expect(screen.queryByRole("link", { name: "订单管理" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "订单履约" })).not.toBeInTheDocument();
   view.rerender(<ConsoleNavigation pathname={pathname} ariaLabel="主导航" storeObservationsAvailable permissions={orders} />);
-  expect(screen.getByRole("link", { name: "平台订单记录" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "展开店铺中心" }));
+  expect(screen.getByRole("link", { name: "订单履约" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "店铺商品" })).not.toBeInTheDocument();
   view.rerender(<ConsoleNavigation pathname={pathname} ariaLabel="主导航" storeObservationsAvailable permissions={[...orders, "workbench.store.products.read"]} />);
   expect(screen.getByRole("link", { name: "店铺商品" })).toBeVisible();
@@ -430,17 +426,19 @@ it("retains three-level route trails outside the plans module", () => {
   ]);
 });
 
-it("reflects installed capability on the primary listing entry",()=>{
+it("opens a listing-only Store Center group without linking to the Store Center home",()=>{
  const view=render(<ConsoleNavigation pathname="/workbench/listing/waiting" ariaLabel="主导航"/>);
- expect(screen.queryByRole("link",{name:"商品刊登"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("link",{name:"刊登管理"})).not.toBeInTheDocument();
  view.rerender(<ConsoleNavigation pathname="/workbench/listing/waiting" ariaLabel="主导航" supplyCompletionDraftsAvailable permissions={["workbench.supply.read"]}/>);
- expect(screen.getByRole("link",{name:"商品刊登"})).toHaveAttribute("title","商品刊登");
+ expect(screen.getByRole("link",{name:"刊登管理"})).toHaveAttribute("title","刊登管理");
+ expect(screen.getByRole("button",{name:"收起店铺中心"})).toBeVisible();
+ expect(screen.queryByRole("link",{name:"店铺中心"})).not.toBeInTheDocument();
 });
 it("preserves valid context and skips invalid or repeated listing parameters",()=>{
  const id="11111111-1111-4111-8111-111111111111";
  query.value="preparation="+id+"&store=bad&operation="+id+"&operation="+id;
  render(<ConsoleNavigation pathname="/workbench/listing/waiting" ariaLabel="主导航" supplyChainAvailable permissions={["workbench.supply.read"]}/>);
- expect(screen.getByRole("link",{name:"商品刊登"})).toHaveAttribute("href","/workbench/listing?preparation="+id);
+ expect(screen.getByRole("link",{name:"刊登管理"})).toHaveAttribute("href","/workbench/listing?preparation="+id);
  query.value="";
 });
 it.each(["official", "mine"]) ("keeps knowledge category %s under one second-level entry", category => {

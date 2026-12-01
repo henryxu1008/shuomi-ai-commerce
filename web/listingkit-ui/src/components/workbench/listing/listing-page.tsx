@@ -1,4 +1,5 @@
 "use client";
+import { listingBreadcrumbs } from "@/lib/workbench/console-navigation";
 import {ColorSplitLinks} from "./color-split-panel";
 import {formatMicropoints} from "@/lib/contracts/ai-points";
 import {ListingConfiguration,ListingConfigurationStep,ListingContinuationNotice} from "./listing-configuration";
@@ -80,7 +81,7 @@ function SavedListingRecord({scope,recordId,reportSourcesAvailable}:{scope:Suppl
   return ()=>{alive=false;controller.abort()};
  },[scope,recordId]);
  const mayReport=reportSourcesAvailable&&context.permissions.includes("workbench.report.read")&&context.permissions.includes("workbench.report.manage");
- return <ConsolePage title="已保存 SHEIN 资料" description="准确历史版本，只读查看；不代表当前上传或平台发布许可。" breadcrumbs={[{label:"商品刊登",href:"/workbench/listing"},{label:"已保存资料"}]}>
+ return <ConsolePage title="已保存 SHEIN 资料" description="准确历史版本，只读查看；不代表当前上传或平台发布许可。" breadcrumbs={[...listingBreadcrumbs,{label:"已保存资料"}]}>
   {error?<ConsoleState kind="error" title="原资料读取失败">{error}</ConsoleState>:!record?<ConsoleState kind="loading" title="正在读取原资料版本"/>:<Card className="space-y-4 p-5">
    <p className="break-all">资料记录：{record.id}</p><p>修订：{record.revision} · {record.source.source.productKey}</p><p className="break-all">店铺：{record.merchant.store_id} · {record.merchant.site}</p><p>保存时间：{record.createdAt}</p>
    {record.input.draft.product.multi_language_name_list.map((name,index)=><p key={index}>{name.name}</p>)}
