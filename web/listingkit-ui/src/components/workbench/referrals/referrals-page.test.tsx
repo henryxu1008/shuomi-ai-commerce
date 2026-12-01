@@ -32,12 +32,12 @@ describe("ReferralsPage", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({}, { status: 503 })));
     mount();
     await screen.findByRole("alert");
-    const nav = within(screen.getByRole("navigation", { name: "推广管理入口" }));
+    const nav = within(screen.getByRole("navigation", { name: "推广与收益业务导航" }));
     for (const [name, path] of [
-      ["查看推广", "center"],
-      ["查看收益明细", "earnings"],
-      ["管理提现", "withdrawals"],
-      ["查看推广规则", "rules"],
+      ["推广中心", "center"],
+      ["收益明细", "earnings"],
+      ["提现管理", "withdrawals"],
+      ["推广规则", "rules"],
     ]) {
       expect(nav.getByRole("link", { name })).toHaveAttribute("href", `/workbench/account/referrals/${path}`);
     }
@@ -68,10 +68,38 @@ describe("ReferralsPage", () => {
     expect(within(overview).getByText("推广码状态")).toBeVisible();
     expect(within(overview).getAllByText("暂不可用")).toHaveLength(2);
     expect(screen.getByRole("region", { name: "推广与收益管理" })).toBeVisible();
-    const activity = screen.getByRole("region", { name: "近期收益动态表格，可横向滚动" });
-    expect(within(activity).getByRole("columnheader", { name: "时间" })).toBeVisible();
-    expect(within(activity).getByRole("columnheader", { name: "金额" })).toBeVisible();
-    expect(within(activity).getByText("总览暂不显示近期收益记录。")).toBeVisible();
+    expect(await screen.findByText("近期收益暂时无法读取，请稍后重试。")).toBeVisible();
+  });
+
+  it.each([
+    ["subject-1", "subject-1"],
+    ["other-subject", "other-subject"],
+    ["subject-1", "other-subject"],
+  ])("shows the first five recent earnings only when owner %s and row owner %s match", async (referrer, rowOwner) => {
+    const entries = Array.from({ length: 6 }, (_, index) => ({
+      entryId: "entry-" + index, referrer: rowOwner, currency: "CNY", paymentId: "payment-" + index,
+      entryType: "COMMISSION", amountMinor: "10000", referenceId: "reference-" + index, occurredAt: "2026-09-13T10:00:00Z",
+    }));
+    const fetcher = vi.fn((input: string) => Promise.resolve(
+      input.endsWith("/referral-earnings")
+        ? Response.json({ schemaVersion: "referral-earnings-v1", referrer, currency: "CNY", pendingMinor: "0", availableMinor: "10000", reservedMinor: "0", adjustmentMinor: "0", version: "3", updatedAt: null, source: "referral_earnings_projection", entryLimit: 100, entries })
+        : input.endsWith("/referral-withdrawals")
+          ? Response.json({ schemaVersion: "referral-withdrawals-v1", withdrawals: [] })
+          : Response.json({ code: "", codeAvailability: "not_created", count: 2, generatedAt: "2026-09-13T10:00:00Z", earnings: { availability: "unavailable", amount: null } }),
+    ));
+    vi.stubGlobal("fetch", fetcher);
+    mount();
+    if (referrer !== "subject-1" || rowOwner !== "subject-1") {
+      expect(await screen.findByText("近期收益暂时无法读取，请稍后重试。")).toBeVisible();
+      expect(screen.queryByText("reference-0")).not.toBeInTheDocument();
+      return;
+    }
+    const region = await screen.findByRole("region", { name: "近期收益动态表格，可横向滚动" });
+    expect(within(region).getByRole("columnheader", { name: "金额" })).toBeVisible();
+    expect(within(region).getByText("reference-0")).toBeVisible();
+    expect(within(region).getByText("reference-4")).toBeVisible();
+    expect(within(region).queryByText("reference-5")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "查看全部收益明细" })).toHaveAttribute("href", "/workbench/account/referrals/earnings");
   });
 
   it("separates center summary facts from the promotion-code group", async () => {

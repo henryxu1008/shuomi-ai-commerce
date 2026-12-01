@@ -17,7 +17,7 @@ import { ConsoleNavigation } from "@/components/workbench/console/console-naviga
 import { parseCaptureEntry } from "@/app/capture/1688/capture-handoff";
 import { NotificationPopover } from "@/components/workbench/notifications/notification-center";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
-import { accountPagePath, isAccountProfilePath } from "./account/account-page-route";
+import { usesAlignedAccountChrome } from "./account/account-page-route";
 import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 
 const NO_ORGANIZATION_ROUTE = "/workbench/no-organization";
@@ -190,7 +190,7 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
     storeObservationsAvailable: context.storeObservationsAvailable,
   };
   const navigationKey = `${context.user?.id ?? ""}:${navigationOrganization?.id ?? ""}`;
-  const usesAlignedChrome = cockpitThemeRoutes.has(pathname) || pathname === accountPagePath("overview") || isAccountProfilePath(pathname);
+  const usesAlignedChrome = cockpitThemeRoutes.has(pathname) || usesAlignedAccountChrome(pathname);
   function closeNavigation() { setMobileOpen(false); trigger.current?.focus(); }
   function closeOrganizationSwitcher() { setOrganizationSwitcherOpen(false); }
   return <div onKeyDown={(event) => { if (mobileOpen && !organizationSwitcherOpen && event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); closeNavigation(); } }}>

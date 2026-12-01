@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { Megaphone } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
@@ -94,7 +95,7 @@ export function ReferralsPage({ mode, view = mode, expectedUserId, registrationA
   const content = <ScopedReferrals key={`${view}:${expectedUserId}`} mode={mode} view={view} expectedUserId={expectedUserId} registrationAvailable={registrationAvailable} />;
   return (
     <AccountShell pathname={pathname} title={title} description={description} actions={actions}>
-      {view === "overview" ? <div className={styles.pageBody}><ReferralManagementLinks />{content}</div> : content}
+      {content}
     </AccountShell>
   );
 }
@@ -117,13 +118,19 @@ function ScopedReferrals({ mode, view, expectedUserId, registrationAvailable }: 
   });
   const earnings = useQuery({
     queryKey: ["account", "referral-earnings", expectedUserId] as const,
-    queryFn: ({ signal }) => getReferralEarnings(expectedUserId, signal),
+    queryFn: async ({ signal }) => {
+      const result = await getReferralEarnings(expectedUserId, signal);
+      if (result.referrer !== expectedUserId || result.entries?.some(entry => entry.referrer !== expectedUserId)) {
+        throw new AccountReadError(502, "INVALID_UPSTREAM_RESPONSE");
+      }
+      return result;
+    },
     gcTime: 0,
     staleTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    enabled: view === "earnings",
+    enabled: view === "earnings" || (view === "overview" && projection.isSuccess),
   });
   const rules = useQuery({
     queryKey: ["account", "referral-rules"] as const,
@@ -277,6 +284,7 @@ function ScopedReferrals({ mode, view, expectedUserId, registrationAvailable }: 
   const showOverview = view === "overview" || view === "complete";
   const showCenter = view === "center";
   const showWithdrawals = view === "withdrawals";
+  const referralCount = <article className={styles.metric}><span>已建立推广关系</span><strong>{data.count}</strong><small>通过你的推广链接或推广码成功注册的人数</small></article>;
   return <div className={styles.pageBody}>
     {mode === "complete" ? <section className={styles.notice} aria-labelledby="complete-title">
       <h2 id="complete-title">确认注册时的邀请信息</h2>
@@ -284,20 +292,40 @@ function ScopedReferrals({ mode, view, expectedUserId, registrationAvailable }: 
       {receipt ? <div role="status"><strong>推广关系已确认</strong><p>确认时间：{formatTime(receipt.boundAt)}</p></div> : <Button type="button" onClick={() => complete.mutate()} disabled={complete.isPending}>{complete.isPending ? "正在确认…" : "确认邀请信息"}</Button>}
       {complete.isError ? <ReferralError error={complete.error} compact /> : null}
     </section> : null}
-    {showOverview || showCenter || showWithdrawals ? <section className={showCenter ? styles.centerMetrics : showWithdrawals ? styles.withdrawalMetrics : styles.overviewMetrics} aria-label={showCenter ? "推广数据摘要" : showWithdrawals ? "提现概览" : "推广与收益概览"}>
-      {showCenter || showOverview ? <article className={styles.metric}><span>已建立推广关系</span><strong>{data.count}</strong><small>通过你的推广链接或推广码成功注册的人数</small></article> : null}
+    {view === "overview" ? <section className={styles.overviewIdentity} aria-label="推广账户">
+      <div className={styles.referralMark} aria-hidden="true"><Megaphone size={22} /></div>
+      <div><h2>个人推广账户</h2><p>邀请、收益和提现记录按当前登录账户统计。</p></div>
+    </section> : null}
+    {showOverview || showCenter || showWithdrawals ? <section className={showCenter ? styles.centerMetrics : showWithdrawals ? styles.withdrawalMetrics : view === "overview" ? styles.referralSummary + " " + styles.overviewMetrics : styles.overviewMetrics} aria-label={showCenter ? "推广数据摘要" : showWithdrawals ? "提现概览" : "推广与收益概览"}>
+      {showCenter ? referralCount : null}
       {showCenter ? <article className={styles.metric}><span>有效注册</span><strong className={styles.unavailable}>未提供</strong><small>暂未提供有效注册人数</small></article> : null}
       {showCenter ? <article className={styles.metric}><span>付费用户</span><strong className={styles.unavailable}>未提供</strong><small>暂未提供付费人数</small></article> : null}
       {showOverview || showWithdrawals ? <article className={styles.metric}><span>可提现收益</span><strong className={data.earnings.availability === "available" ? undefined : styles.unavailable}>{effectiveAvailableMinor === null ? "暂不可用" : formatMinor(effectiveAvailableMinor)}</strong><small>{data.earnings.availability === "available" ? "已结算，已计入退款和拒付调整" : "暂时查不到可提现金额"}</small></article> : null}
       {showOverview || showCenter ? <article className={styles.metric}><span>待结算收益</span><strong className={data.earnings.availability === "available" ? undefined : styles.unavailable}>{data.earnings.availability === "available" ? formatMinor(data.earnings.pendingMinor) : "暂不可用"}</strong><small>{data.earnings.availability === "available" ? "等待结算的推广收益" : "暂时查不到待结算金额"}</small></article> : null}
+      {showOverview ? referralCount : null}
       {showOverview ? <article className={styles.metric}><span>推广码状态</span><strong className={styles.unavailable}>{data.codeAvailability === "available" ? "已创建" : data.codeAvailability === "not_created" ? "未创建" : "未提供"}</strong><small>前往推广中心查看或创建推广码</small></article> : null}
       {showWithdrawals ? <article className={styles.metric}><span>提现申请占用金额</span><strong className={data.earnings.availability === "available" ? undefined : styles.unavailable}>{data.earnings.availability === "available" ? formatMinor(data.earnings.reservedMinor) : "暂不可用"}</strong><small>{data.earnings.availability === "available" ? "已用于提现申请的收益" : "暂时查不到这笔金额"}</small></article> : null}
       {showWithdrawals ? <article className={styles.metric}><span>累计提现</span><strong className={styles.unavailable}>未提供</strong><small>暂未提供累计提现金额</small></article> : null}
     </section> : null}
     {showOverview ? <section className={styles.overviewSections} aria-label="推广与收益管理">
       {view === "complete" ? <ReferralManagementLinks /> : null}
-      <div className={styles.activityGrid} aria-label="收益和提现记录"><article className={styles.activityTableCard}><div><h2>近期收益动态</h2><p>收益明细最多显示最近 100 条记录。</p></div><div className={styles.earningsTableWrap} role="region" aria-label="近期收益动态表格，可横向滚动" tabIndex={0}><table className={styles.earningsTable}><thead><tr><th>时间</th><th>事件</th><th>来源</th><th>金额</th><th>状态</th></tr></thead><tbody><tr><td colSpan={5} className={styles.emptyCell}>总览暂不显示近期收益记录。</td></tr></tbody></table></div><Button asChild variant="outline"><Link href={referralPaths.earnings} prefetch={false}>查看收益</Link></Button></article>
-      {view !== "complete" ? <article className={styles.entryCard}><div><h2>提现状态</h2>{withdrawalHistory.isPending ? <p>正在加载提现记录…</p> : withdrawalHistory.isError ? <p role="alert">提现记录暂不可用，请稍后重试。</p> : withdrawalHistory.data?.withdrawals.length === 0 ? <p>暂无提现申请。</p> : <ul>{withdrawalHistory.data?.withdrawals.slice(0, 3).map(item => <li key={item.id}>{formatMinor(item.amountMinor)} · {withdrawalStatusLabel[item.status]} · {formatTime(item.updatedAt)}</li>)}</ul>}</div><Button asChild variant="outline"><Link href={referralPaths.withdrawals} prefetch={false}>管理提现</Link></Button></article> : null}</div>
+      {view === "overview" ? <section className={styles.overviewEntry} aria-labelledby="referral-entry-title">
+        <div><h2 id="referral-entry-title">推广入口与业务概览</h2><p>在推广中心查看推广码、邀请链接与推广关系。</p></div>
+        <Button asChild size="sm"><Link href={referralPaths.center} prefetch={false}>进入推广中心</Link></Button>
+      </section> : null}
+      <div className={styles.activityGrid} aria-label="收益和提现记录">
+        <article className={styles.activityTableCard}>
+          <div><h2>近期收益动态</h2><p>{view === "overview" ? "显示最近五条收益记录。" : "每笔收益可在收益明细查看。"}</p></div>
+          {view === "overview" ? earnings.isPending || earnings.isFetching ? <p role="status">正在读取近期收益…</p>
+            : earnings.isError || !earnings.data ? <p>近期收益暂时无法读取，请稍后重试。</p>
+            : <ReferralEarningsTable entries={earnings.data.entries?.slice(0, 5)} label="近期收益动态表格，可横向滚动" /> : null}
+          <Button asChild size="sm" variant="outline"><Link href={referralPaths.earnings} prefetch={false}>查看全部收益明细</Link></Button>
+        </article>
+        {view === "overview" ? <article className={styles.withdrawalActivity}>
+          <div><h2>提现状态</h2>{withdrawalHistory.isPending ? <p>正在加载提现记录…</p> : withdrawalHistory.isError ? <p role="alert">提现记录暂不可用，请稍后重试。</p> : withdrawalHistory.data?.withdrawals.length === 0 ? <p>暂无提现申请。</p> : <ul>{withdrawalHistory.data?.withdrawals.slice(0, 3).map(item => <li key={item.id}>{formatMinor(item.amountMinor)} · {withdrawalStatusLabel[item.status]} · {formatTime(item.updatedAt)}</li>)}</ul>}</div>
+          <Button asChild size="sm" variant="outline"><Link href={referralPaths.withdrawals} prefetch={false}>管理提现</Link></Button>
+        </article> : null}
+      </div>
     </section> : null}
     {showCenter ? <>
       <section className={styles.centerWorkspace} aria-label="推广中心信息">
@@ -348,7 +376,18 @@ function EarningsView({ data }: { data: ReferralEarnings }) {
       <article className={styles.metric}><span>冻结中</span><strong>{formatMinor(data.reservedMinor)}</strong><small>已用于提现申请</small></article>
       <article className={styles.metric}><span>退款 / 拒付调整</span><strong>{formatMinor(data.adjustmentMinor)}</strong><small>因退款或拒付而变动的金额</small></article>
     </section>
-    <section className={styles.codeCard} aria-labelledby="earnings-detail-title"><div><h2 id="earnings-detail-title">收益明细</h2><p>更新时间：{data.updatedAt ? formatTime(data.updatedAt) : "未提供"}</p><div className={styles.filters} role="group" aria-label="收益筛选"><label>时间范围<select disabled><option>暂不可用</option></select></label><label>收益类型<select disabled><option>暂不可用</option></select></label><span>暂不支持按时间或收益类型筛选。</span></div><div className={styles.earningsTableWrap} role="region" aria-label="逐笔收益记录，可横向滚动" tabIndex={0}><table className={styles.earningsTable}><thead><tr><th>时间</th><th>收益类型</th><th>金额</th><th>关联编号</th></tr></thead><tbody>{data.entries?.length ? data.entries.map(entry => <tr key={entry.entryId}><td>{formatTime(entry.occurredAt)}</td><td>{earningTypeLabel[entry.entryType]}</td><td>{formatMinor(entry.amountMinor)}</td><td>{entry.referenceId}</td></tr>) : <tr><td colSpan={4} className={styles.emptyCell}>暂无可显示的收益明细。</td></tr>}</tbody></table></div><p>明细最多显示最近 {data.entryLimit} 条记录。上方金额按全部记录汇总。</p></div></section>
+    <section className={styles.codeCard} aria-labelledby="earnings-detail-title"><div><h2 id="earnings-detail-title">收益明细</h2><p>更新时间：{data.updatedAt ? formatTime(data.updatedAt) : "未提供"}</p><div className={styles.filters} role="group" aria-label="收益筛选"><label>时间范围<select disabled><option>暂不可用</option></select></label><label>收益类型<select disabled><option>暂不可用</option></select></label><span>暂不支持按时间或收益类型筛选。</span></div><ReferralEarningsTable entries={data.entries} label="逐笔收益记录，可横向滚动" /><p>明细最多显示最近 {data.entryLimit} 条记录。上方金额按全部记录汇总。</p></div></section>
+  </div>;
+}
+
+function ReferralEarningsTable({ entries, label }: { entries?: readonly EarningEntry[]; label: string }) {
+  return <div className={styles.earningsTableWrap} role="region" aria-label={label} tabIndex={0}>
+    <table className={styles.earningsTable}>
+      <thead><tr><th>时间</th><th>收益类型</th><th>金额</th><th>关联编号</th></tr></thead>
+      <tbody>{entries?.length ? entries.map(entry => <tr key={entry.entryId}>
+        <td>{formatTime(entry.occurredAt)}</td><td>{earningTypeLabel[entry.entryType]}</td><td>{formatMinor(entry.amountMinor)}</td><td>{entry.referenceId}</td>
+      </tr>) : <tr><td colSpan={4} className={styles.emptyCell}>暂无可显示的收益明细。</td></tr>}</tbody>
+    </table>
   </div>;
 }
 

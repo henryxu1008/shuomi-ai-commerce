@@ -28,3 +28,13 @@ it.each([
   expect(navigation.getAllByRole("link").map(link => link.textContent)).toEqual(["账户概览", "账户设置", "经营画像", "认证信息"]);
   expect(navigation.getByRole("link", { current: "page", name: current })).toHaveAttribute("href", pathname);
 });
+
+it.each([
+  ["/workbench/account/organization/members", "企业空间业务导航", "成员与权限", ["企业空间", "成员与权限", "资源与额度", "操作记录"]],
+  ["/workbench/account/referrals/earnings", "推广与收益业务导航", "收益明细", ["推广与收益", "推广中心", "收益明细", "提现管理", "推广规则"]],
+])("uses the canonical business navigation on %s", (pathname, label, current, links) => {
+  render(<AccountShell pathname={pathname} title={current}><p>真实内容</p></AccountShell>);
+  const navigation = within(screen.getByRole("navigation", { name: label }));
+  expect(navigation.getAllByRole("link").map(link => link.textContent)).toEqual(links);
+  expect(navigation.getByRole("link", { current: "page", name: current })).toHaveAttribute("href", pathname);
+});

@@ -366,47 +366,54 @@ export function OrganizationView({ data, scope,platformMaintenance }: { data: Ac
   const stores = useQuery({queryKey:["enterprise-stores",data.userId,data.effectiveOrganizationId,scope],queryFn:({signal})=>listWorkbenchStores({page:1,pageSize:1},data.effectiveOrganizationId,signal),gcTime:0,staleTime:0,retry:false});
   const roles = accountRoleLabels(data.roles);
   const management = [
-    { title: "成员与权限", tone: "blue", description: "查看成员和角色，有权限的管理员可邀请成员", href: "/workbench/account/organization/members" },
-    { title: "资源与额度", tone: "purple", description: "查看企业余额和成员消费上限", href: "/workbench/account/organization/resources" },
-    { title: "操作记录", tone: "orange", description: "查看账户资料、成员、额度和源账号的变动", href: "/workbench/account/organization/audit" },
+    { title: "成员与权限", action: "管理成员", tone: "blue", description: "查看成员和角色，有权限的管理员可邀请成员", href: "/workbench/account/organization/members" },
+    { title: "资源与额度", action: "查看额度", tone: "purple", description: "查看企业余额和成员消费上限", href: "/workbench/account/organization/resources" },
+    { title: "操作记录", action: "查看记录", tone: "orange", description: "查看账户资料、成员、额度和源账号的变动", href: "/workbench/account/organization/audit" },
   ];
   const metrics = [
-    { label: "企业成员", tone: "blue", value: metric(members, members.data?.total, "暂不可用"), detail: activeMembers === undefined ? undefined : `有效成员 ${activeMembers} 人` },
-    { label: "已绑定店铺", tone: "teal", value: metric(stores, stores.data?.pagination.total, "暂不可用") },
-    { label: "待处理邀请", tone: "orange", value: metric(invites, invites.data?.pending, "暂不可用"), detail: "尚未结束且未过期" },
-    { label: "当前方案", tone: "purple", value: metric(commercial, commercial.data?.base_plan.name, "暂不可用"), detail: "店铺按期收费，AI 与数据资源预付使用" },
+    { label: "企业成员", tone: "purple", value: metric(members, members.data?.total, "暂不可用"), detail: activeMembers === undefined ? undefined : `有效成员 ${activeMembers} 人` },
+    { label: "已绑定店铺", tone: "blue", value: metric(stores, stores.data?.pagination.total, "暂不可用"), detail: "当前企业登记的店铺" },
+    { label: "待处理邀请", tone: "orange", value: metric(invites, invites.data?.pending, "暂不可用"), detail: "等待成员接受邀请" },
   ];
 
   return <div className={`${overviewStyles.stack} ${styles.enterpriseWorkspace}`}>
-    <Card role="region" aria-label="当前企业信息" className={overviewStyles.panel}>
-      <div className={styles.enterpriseHeader}>
+    <section className={styles.enterpriseSummary} aria-label="当前企业信息">
+      <Card className={styles.enterpriseHeader}>
         <div className={styles.organizationIdentity}>
           <Image src="/console/account/organization-avatar.svg" width={48} height={48} alt="" unoptimized />
           <div><h2>{provided(data.name)}</h2><p>当前角色：{roles.join("、") || "未提供"}</p></div>
         </div>
-        <details className={styles.enterpriseDetails}>
-          <summary>企业编号</summary>
-          <dl><div><dt>当前企业编号</dt><dd>{data.effectiveOrganizationId}</dd></div><div><dt>归属企业编号</dt><dd>{data.homeOrganizationId}</dd></div></dl>
-        </details>
-      </div>
-      <dl className={`${overviewStyles.metrics} ${overviewStyles.metricsFour}`}>
+        <div className={styles.enterpriseContext}>
+          <dl className={styles.enterprisePlan}>
+            <dt>当前方案</dt><dd>{metric(commercial, commercial.data?.base_plan.name, "暂不可用")}</dd>
+          </dl>
+          <details className={styles.enterpriseDetails}>
+            <summary>企业编号</summary>
+            <dl><div><dt>当前企业编号</dt><dd>{data.effectiveOrganizationId}</dd></div><div><dt>归属企业编号</dt><dd>{data.homeOrganizationId}</dd></div></dl>
+          </details>
+        </div>
+      </Card>
+      <dl className={styles.enterpriseMetrics}>
         {metrics.map(({ label, tone, value, detail }) => <div key={label} data-tone={tone}>
-          <dt>{label}</dt><dd><strong>{value}</strong>{detail ? <small>{detail}</small> : null}</dd>
+          <dt>{label}</dt>
+          <dd className={styles.enterpriseMetricValue}>{value}</dd>
+          {detail ? <dd className={styles.enterpriseMetricDetail}>{detail}</dd> : null}
         </div>)}
       </dl>
-    </Card>
+      <p className={styles.enterprisePlanNote}>店铺按期收费，AI 与数据资源预付使用</p>
+    </section>
+    <Panel title="企业资源"><EnterpriseResources userId={data.userId} organizationId={data.effectiveOrganizationId} scope={scope} sequence={0} hideActions /></Panel>
     <section aria-label="企业管理">
       <h2 className={styles.sectionTitle}>企业管理</h2>
       <div className={`${overviewStyles.entriesThree} ${overviewStyles.entriesCompact}`}>
-        {management.map(({ title, tone, description, href }) => <Card key={href} className={overviewStyles.entry} data-tone={tone}>
+        {management.map(({ title, action, tone, description, href }) => <Card key={href} className={overviewStyles.entry} data-tone={tone}>
           <h3>{title}</h3>
           <p className={overviewStyles.description}>{description}</p>
-          <Button asChild size="sm" variant="outline"><Link href={href} prefetch={false}>{title}</Link></Button>
+          <Button asChild size="sm" variant="outline"><Link href={href} prefetch={false}>{action}</Link></Button>
         </Card>)}
       </div>
     </section>
     {platformMaintenance}
-    <Panel title="企业资源"><EnterpriseResources userId={data.userId} organizationId={data.effectiveOrganizationId} scope={scope} sequence={0} hideActions /></Panel>
     <MemberAllocationPreview userId={data.userId} organizationId={data.effectiveOrganizationId} scope={scope} />
     <Provenance data={data} />
   </div>;
