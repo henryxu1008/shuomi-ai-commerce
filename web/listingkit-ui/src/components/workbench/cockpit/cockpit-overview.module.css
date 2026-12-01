@@ -69,26 +69,8 @@
 
 .earthVideo[data-ready="false"] { visibility: hidden; }
 
-.earthToggle {
-  position: absolute;
-  inset-inline-end: 0;
-  inset-block-end: 0;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  border: 1px solid #ffffff66;
-  background: #2e255b;
-  color: #fff;
-  cursor: pointer;
-}
-
-.earthToggle:hover { background: #3d3076; }
-.earthToggle:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-
 @media (prefers-reduced-motion: reduce) {
-  .earthVideo, .earthToggle { display: none; }
+  .earthVideo { display: none; }
 }
 
 .taskPanel { padding: clamp(16px, 2.15cqi, 24px); }
