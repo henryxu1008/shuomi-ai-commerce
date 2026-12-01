@@ -16,3 +16,25 @@ it.each([
   expect(breadcrumb.getByText(title)).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("heading", { level: 1, name: title })).toBeVisible();
 });
+
+it.each([
+  ["账户概览", "/workbench/account/profile"],
+  ["账户设置", "/workbench/account/profile/settings"],
+  ["经营画像", "/workbench/account/profile/business"],
+  ["认证信息", "/workbench/account/profile/verification"],
+])("links to each existing profile route and selects %s", (current, pathname) => {
+  render(<AccountShell pathname={pathname} title={current}><p>真实内容</p></AccountShell>);
+  const navigation = within(screen.getByRole("navigation", { name: "账户资料导航" }));
+  expect(navigation.getAllByRole("link").map(link => link.textContent)).toEqual(["账户概览", "账户设置", "经营画像", "认证信息"]);
+  expect(navigation.getByRole("link", { current: "page", name: current })).toHaveAttribute("href", pathname);
+});
+
+it.each([
+  ["/workbench/account/organization/members", "企业空间业务导航", "成员与权限", ["企业空间", "成员与权限", "资源与额度", "操作记录"]],
+  ["/workbench/account/referrals/earnings", "推广与收益业务导航", "收益明细", ["推广与收益", "推广中心", "收益明细", "提现管理", "推广规则"]],
+])("uses the canonical business navigation on %s", (pathname, label, current, links) => {
+  render(<AccountShell pathname={pathname} title={current}><p>真实内容</p></AccountShell>);
+  const navigation = within(screen.getByRole("navigation", { name: label }));
+  expect(navigation.getAllByRole("link").map(link => link.textContent)).toEqual(links);
+  expect(navigation.getByRole("link", { current: "page", name: current })).toHaveAttribute("href", pathname);
+});

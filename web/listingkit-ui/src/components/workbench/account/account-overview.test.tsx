@@ -9,7 +9,7 @@ const profile: AccountProfile = { schemaVersion: "account-v1", userId: "user-a",
 const organization: AccountOrganization = { schemaVersion: "account-v1", userId: "user-a", homeOrganizationId: "org-a", effectiveOrganizationId: "org-a", name: null, roles: [], readAt: profile.readAt, source: "zitadel_project_authorizations", authorizationMaxAgeSeconds: 60 };
 const earnings = { schemaVersion: "referral-earnings-v1" as const, referrer: "user-a", currency: "CNY" as const, pendingMinor: "158000", availableMinor: "326000", reservedMinor: "0", adjustmentMinor: "0", version: "1", updatedAt: null, source: "referral_earnings_projection" as const, entryLimit: 100 as const };
 const clients: QueryClient[] = [];
-function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); clients.push(client); return render(<QueryClientProvider client={client}><AccountOverview profile={profile} organization={organization} business={null} /></QueryClientProvider>); }
+function mount(accountOrganization = organization) { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); clients.push(client); return render(<QueryClientProvider client={client}><AccountOverview profile={profile} organization={accountOrganization} business={null} /></QueryClientProvider>); }
 afterEach(() => { cleanup(); clients.splice(0).forEach(c => c.clear()); vi.mocked(getReferralEarnings).mockReset(); });
 it("shows personal earnings without claiming KYC or withdrawal eligibility", async () => {
   vi.mocked(getReferralEarnings).mockResolvedValue(earnings); mount();
@@ -22,4 +22,12 @@ it("rejects another person's earnings", async () => {
   vi.mocked(getReferralEarnings).mockResolvedValue({ ...earnings, referrer: "user-b" }); mount();
   await waitFor(() => expect(screen.getByText("收益读取暂不可用，请进入收益页重试")).toBeVisible());
   expect(screen.queryByText("可用 ¥3,260")).not.toBeInTheDocument();
+});
+
+it("describes the current organization's roles without exposing permission keys", async () => {
+  vi.mocked(getReferralEarnings).mockResolvedValue(earnings);
+  mount({ ...organization, roles: ["listingkit_admin", "platform_admin"] });
+  expect(screen.getByText("企业管理员、平台管理员")).toBeVisible();
+  expect(screen.queryByText(/listingkit_admin|platform_admin/)).not.toBeInTheDocument();
+  await screen.findByText("可用 ¥3,260");
 });

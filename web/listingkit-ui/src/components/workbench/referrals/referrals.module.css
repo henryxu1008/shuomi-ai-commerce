@@ -45,6 +45,19 @@
 .codeCard label code { width: fit-content; max-width: 100%; margin: 0; font-size: var(--body-text-size, .9rem); font-weight: 550; letter-spacing: 0; }
 .withdrawalCard { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
 .withdrawalCard > .form { width: 100%; max-width: 40rem; }
+.overviewIdentity, .overviewEntry, .withdrawalActivity { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 16px 20px; }
+.overviewIdentity, .overviewEntry { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.overviewEntry { justify-content: space-between; }
+.overviewIdentity h2, .overviewEntry h2, .withdrawalActivity h2 { font-size: var(--section-title-size); font-weight: 700; }
+.overviewIdentity p, .overviewEntry p, .withdrawalActivity p, .withdrawalActivity li { color: var(--muted-foreground); font-size: var(--body-text-size); }
+.referralMark { display: grid; place-items: center; flex: 0 0 46px; height: 46px; color: var(--accent-foreground); background: var(--accent); border-radius: var(--radius); }
+.referralSummary .metric { --summary-accent: var(--console-blue); position: relative; min-width: 0; padding: 16px; border-radius: var(--radius); border-inline-start: 3px solid var(--summary-accent); }
+.referralSummary .metric:nth-child(2) { --summary-accent: var(--console-purple); }
+.referralSummary .metric:nth-child(3) { --summary-accent: var(--success-foreground); }
+.referralSummary .metric:nth-child(4) { --summary-accent: var(--warning-foreground); }
+.referralSummary .metric strong { font-size: var(--section-title-size); overflow-wrap: anywhere; }
+.withdrawalActivity { display: grid; align-content: start; gap: 12px; }
+.withdrawalActivity :global([data-slot="button"]) { justify-self: start; }
 .overviewSections { display: grid; gap: 1rem; }
 .entryGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
 .activityGrid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 1rem; }

@@ -51,14 +51,16 @@ describe("AccountPage read-only projection", () => {
   });
   it("shows all three entry cards without turning links into management authority", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(organization))); mount("organization");
+    await screen.findByRole("region", { name: "企业管理" });
     expect(await screen.findByRole("link", { name: "成员与权限" })).toHaveAttribute("href", "/workbench/account/organization/members");
     expect(screen.getByRole("link", { name: "资源与额度" })).toHaveAttribute("href", "/workbench/account/organization/resources");
     expect(screen.getByRole("link", { name: "操作记录" })).toHaveAttribute("href", "/workbench/account/organization/audit");
     for (const name of ["管理成员额度", "查看钱包与充值状态", "查看完整分配"]) {
       expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
     }
-    for (const name of ["成员与权限", "资源与额度", "操作记录"]) {
-      expect(screen.getByRole("link", { name })).toHaveAttribute("data-slot", "button");
+    const management = within(screen.getByRole("region", { name: "企业管理" }));
+    for (const name of ["管理成员", "查看额度", "查看记录"]) {
+      expect(management.getByRole("link", { name })).toHaveAttribute("data-slot", "button");
     }
     for (const name of ["模型与服务", "内核发行管理", "查看价格"]) {
       expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
@@ -90,6 +92,7 @@ describe("AccountPage read-only projection", () => {
   });
   it("links members with permission-qualified wording alongside delivered sibling cards", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(organization))); mount("organization");
+    await screen.findByRole("region", { name: "企业管理" });
     expect(await screen.findByRole("link", { name: "成员与权限" })).toHaveAttribute("href", "/workbench/account/organization/members");
     expect(screen.getByText("查看成员和角色，有权限的管理员可邀请成员")).toBeVisible();
     expect(screen.queryByText("暂未接入")).not.toBeInTheDocument();
@@ -99,6 +102,7 @@ describe("AccountPage read-only projection", () => {
   });
   it("keeps resources and bounded audit cards available together alongside the permission-qualified member entry", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(organization))); mount("organization");
+    await screen.findByRole("region", { name: "企业管理" });
     expect(await screen.findByRole("link", { name: "操作记录" })).toHaveAttribute("href", "/workbench/account/organization/audit");
     expect(screen.getByRole("link", { name: "资源与额度" })).toHaveAttribute("href", "/workbench/account/organization/resources");
     expect(screen.getByText("AI 点数按配置费率扣减；模型 Token 单独记录用量，钱包资金用于购买点数。")).toBeVisible();
@@ -107,6 +111,7 @@ describe("AccountPage read-only projection", () => {
   });
   it("links the delivered audit slice with its bounded scope and retains the member entry", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(organization))); mount("organization");
+    await screen.findByRole("region", { name: "企业管理" });
     expect(await screen.findByRole("link", { name: "操作记录" })).toHaveAttribute("href", "/workbench/account/organization/audit");
     expect(screen.getByText("查看账户资料、成员、额度和源账号的变动")).toBeVisible();
     expect(screen.queryByText("暂未接入")).not.toBeInTheDocument();
@@ -114,6 +119,7 @@ describe("AccountPage read-only projection", () => {
   });
   it("links the available resource page without claiming balances", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(organization))); mount("organization");
+    await screen.findByRole("region", { name: "企业管理" });
     expect(await screen.findByRole("link", { name: "资源与额度" })).toHaveAttribute("href", "/workbench/account/organization/resources");
     expect(screen.getByText("AI 点数按配置费率扣减；模型 Token 单独记录用量，钱包资金用于购买点数。")).toBeVisible();
     expect(screen.queryByText("暂未接入")).not.toBeInTheDocument();
@@ -283,8 +289,12 @@ describe("AccountPage read-only projection", () => {
   it("distinguishes undisclosed optional claims from a failed read", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...profile, displayName: null, phoneNumber: null, phoneNumberVerified: null }))); mount();
     expect(await screen.findByRole("heading", { name: "暂未提供个人资料" })).toBeVisible();
-    await userEvent.click(screen.getByText("查看账户编号与登录信息"));
-    expect(screen.getByText("账户 ID：u1")).toBeVisible();
+    const details = screen.getByText("查看账户编号与登录信息");
+    expect(screen.getByText("账户编号")).not.toBeVisible();
+    await userEvent.click(details);
+    const disclosed = within(details.closest("details")!);
+    expect(disclosed.getByText("账户编号")).toBeVisible();
+    expect(disclosed.getByText("u1")).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
   it("offers login recovery for an expired profile session", async () => {
@@ -473,7 +483,8 @@ describe("AccountPage read-only projection", () => {
   it.each([true, false, null])("renders nullable verification without inventing binding state: %s", async verified => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...profile, phoneNumberVerified: verified }))); mount();
     expect(await screen.findByRole("heading", { name: "本人甲" })).toBeVisible();
-    const field = screen.getByText("手机号码").parentElement!;
+    const status = within(screen.getByRole("region", { name: "联系方式状态" }));
+    const field = status.getByText("手机验证").parentElement!;
     expect(field).toHaveTextContent(verified === true ? "已验证" : verified === false ? "未验证" : "未提供");
     expect(screen.queryByText("未绑定")).not.toBeInTheDocument();
   });
