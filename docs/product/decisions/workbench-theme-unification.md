@@ -2,7 +2,7 @@
 
 ## 运营驾驶舱候选配色（2026-12-01 用户决定）
 
-经营总览、经营预警和经营建议采用用户选定的紫色主操作、蓝灰深色背景和灰白浅色背景。用户试看后要求跟原型一致，三页据此采用原型的总览双栏、预警统计与表格、建议队列与详情结构。三页沿用工作台的明暗偏好和共享组件，沿实际权限读取经营数据。主按钮使用同色系的 `#685BD8`，以提高白字对比度。 [候选预览](https://zhonghaizhong.github.io/shuomi/) · [执行范围 #1652](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1652)
+运营驾驶舱采用用户选定的紫色主操作、蓝灰深色背景和灰白浅色背景。经营总览使用双栏，经营预警使用统计卡和表格，经营建议使用队列和详情。目标管理、目标设置与店铺矩阵使用同一套页头、指标卡和控件。目标管理按实际产品展示一个当前利润目标与历史版本，目标设置使用独立页面，店铺矩阵展示可访问店铺的同周期经营记录。各页沿用工作台的明暗偏好和实际数据权限。主按钮使用同色系的 `#685BD8`，以提高白字对比度。 [候选预览](https://zhonghaizhong.github.io/shuomi/) · [执行范围 #1652](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1652)
 
 总览沿用候选原型的实时球面渲染方式。浏览器每帧根据时间计算地球朝向，每 90 秒转一圈。地表与云层使用 Three.js 示例提供的 Blue Marble 贴图合成的本地纹理。系统开启减少动态效果或浏览器无法渲染时，显示同一画面的静态版本。 [NASA Blue Marble](https://science.nasa.gov/earth/earth-observatory/the-blue-marble-true-color-global-imagery-at-1km-resolution/) · [Three.js 地表与云层贴图](https://github.com/mrdoob/three.js/tree/fef42018592918684b823f663274f3c24e5376d0/examples/textures/planets)
 

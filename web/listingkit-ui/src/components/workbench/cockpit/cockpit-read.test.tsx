@@ -143,7 +143,7 @@ it("unreadable existing goal is never presented as an unconfigured goal",async()
  const unavailable={goal:null,evaluation:null,head:{goalId:id,revision:"2",scopeValid:false,canReconfigure:true},goalUnavailable:true,capturedAt:rules.capturedAt,basis:[]};
  vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.endsWith("capabilities")?caps:unavailable)));
  render(<QueryClientProvider client={client()}><CockpitPage mode="goals"/></QueryClientProvider>);
- expect(await screen.findByText("不可访问",{selector:"span"})).toBeVisible();
+ expect(await screen.findByText("当前目标关联店铺不可访问")).toBeVisible();
  expect(screen.getAllByText("无法读取",{selector:"strong"})).toHaveLength(3);
  expect(screen.queryByText("尚未设置")).not.toBeInTheDocument();
  expect(screen.queryByText("尚未选择经营范围")).not.toBeInTheDocument();

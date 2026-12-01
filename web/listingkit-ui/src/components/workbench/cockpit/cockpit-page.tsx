@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Plus, Target } from "lucide-react";
 import { z } from "zod";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { ConsolePage, ConsoleState } from "../console/console-page";
@@ -75,6 +76,15 @@ function DesignDot({ asset, size }: { asset: string; size: number }) {
 function Badge({ state }: { state: string }) { return <span className={styles.badge} data-state={state}>{stateNames[state] ?? state}</span>; }
 function ruleState(level: CockpitRule["level"]) { return level === "critical" ? "abnormal" : level === "data" ? "data_incomplete" : "attention"; }
 function Empty({ title, children }: { title: string; children?: ReactNode }) { return <ConsoleState kind="empty" title={title}>{children}</ConsoleState>; }
+
+function CockpitMetric({ label, value, note, tone }: { label: string; value: ReactNode; note: string; tone: "info" | "data" | "danger" | "warning" | "goal" }) {
+ return (
+  <Card className={`${styles.alertStat} ${styles.cockpitMetric}`} data-tone={tone} role="group" aria-label={label}>
+   <strong>{value}</strong>
+   <div><b>{label}</b><small>{note}</small></div>
+  </Card>
+ );
+}
 export function CockpitPage({ mode }: { mode: Mode }) {
  const context = useWorkbenchContext();
  if (context.isLoading || context.isSwitching) return <ConsoleState kind="loading" title="正在确认当前企业" />;
@@ -92,18 +102,24 @@ function ScopedCockpit({ mode, scope }: { mode: Mode; scope: CockpitScope }) {
  if (capabilities.isPending) return <ConsoleState kind="loading" title="正在读取店铺与当前权限" />;
  if (capabilities.error) return <ConsoleState kind="error" title={cockpitErrorText(capabilities.error)}><Button onClick={() => void capabilities.refetch()}>重新读取</Button></ConsoleState>;
  if (!capabilities.data) return null;
- return <ConsolePage className={styles.cockpit} title={names[mode]} description={{ settings: "选择经营店铺、目标周期和利润目标，保存后启用。金额均为人民币。", goals: "设置经营目标、评判标准与人工处理方式，按当前生效规则核查目标进度。", stores: "统一比较不同店铺在同一周期内的经营表现，查看完整利润与数据缺口。", alerts: "查看需要关注的经营问题、判断依据和对应建议。", advice: "核对经营问题的判断依据，再前往对应页面处理。" }[mode]} breadcrumbs={[{ label: "运营驾驶舱" }, { label: names[mode] }]} actions={<Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId] })}>刷新数据</Button>}>
+ const breadcrumbs = [
+  { label: "运营驾驶舱", href: "/workbench" },
+  ...(mode === "settings" ? [{ label: "目标管理", href: "/workbench/overview/goals" }] : []),
+  { label: names[mode] },
+ ];
+ const renderPage = (body: ReactNode, action?: ReactNode) => <ConsolePage className={styles.cockpit} title={names[mode]} description={{ settings: "选择店铺、周期和利润目标，保存后启用。金额均为人民币。", goals: "查看当前利润目标、完成进度和历史版本。", stores: "比较店铺在同一周期内的收入、利润和数据完整度。", alerts: "查看需要关注的经营问题、判断依据和对应建议。", advice: "核对经营问题的判断依据，再前往对应页面处理。" }[mode]} breadcrumbs={breadcrumbs} actions={<><Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId] })}>刷新数据</Button>{action}</>}>
   {commands.message && <p role="status" className={styles.message}>{commands.message}</p>}
   {commands.pending.error && <ConsoleState kind="error" title="原操作无法读取，请保留本浏览器状态并联系管理员" />}
   {commands.pending.command && <Panel title="保存结果待确认"><p>原操作及编号已保存在本浏览器当前身份、企业下。请重试确认原结果。</p><Button disabled={commands.busy} onClick={() => void commands.execute(commands.pending.command!)}>重试原操作</Button></Panel>}
   {commands.goalPending.error && <ConsoleState kind="error" title="当前目标维护操作无法读取，请保留本浏览器状态并联系管理员" />}
   {commands.goalPending.command && <Panel title="当前目标维护结果待确认"><p>此操作使用新范围与当时的目标版本，原未知操作仍单独保留。</p><Button disabled={commands.busy} onClick={()=>void commands.execute(commands.goalPending.command!,true)}>重试当前目标维护</Button></Panel>}
-  {mode === "goals" || mode === "settings"
-   ? <Goals mode={mode} scope={scope} capabilities={capabilities.data} commands={commands} />
-   : <Suspense fallback={<ConsoleState kind="loading" title="正在读取经营范围" />}>
-      <LinkedCockpit mode={mode} scope={scope} capabilities={capabilities.data} commands={commands} />
-     </Suspense>}
+  {body}
  </ConsolePage>;
+ return mode === "goals" || mode === "settings"
+   ? <Goals mode={mode} scope={scope} capabilities={capabilities.data} commands={commands} renderPage={renderPage} />
+   : renderPage(<Suspense fallback={<ConsoleState kind="loading" title="正在读取经营范围" />}>
+      <LinkedCockpit mode={mode} scope={scope} capabilities={capabilities.data} commands={commands} />
+     </Suspense>);
 }
 function LinkedCockpit({ mode, scope, capabilities, commands }: {
  mode: "stores" | "alerts" | "advice"; scope: CockpitScope; capabilities: CockpitCapabilities; commands: Commands;
@@ -114,34 +130,98 @@ function LinkedCockpit({ mode, scope, capabilities, commands }: {
   ? <Matrix key={search} scope={scope} capabilities={capabilities} commands={commands} linked={linked} />
   : <Rules key={search} mode={mode} scope={scope} capabilities={capabilities} linked={linked} />;
 }
-function Goals({ mode, scope, capabilities, commands }: { mode: "goals" | "settings"; scope: CockpitScope; capabilities: CockpitCapabilities; commands: Commands }) {
+function Goals({ mode, scope, capabilities, commands, renderPage }: { mode: "goals" | "settings"; scope: CockpitScope; capabilities: CockpitCapabilities; commands: Commands; renderPage: (body: ReactNode, action?: ReactNode) => ReactNode }) {
  const [before,setBefore]=useState("");
  const period = lastPeriod(capabilities.today), goals = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "goals"], queryFn: ({ signal }) => cockpitRequest(scope, "goals?" + periodQuery(period), cockpitGoals, { signal }), retry: false });
  const history = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "goal-history",before], queryFn: ({ signal }) => cockpitRequest(scope, "goals/history"+(before?"?beforeRevision="+before:""), z.array(cockpitGoal).max(20), { signal }), retry: false, enabled: mode === "goals" && !!goals.data?.goal });
- if (goals.isPending) return <ConsoleState kind="loading" title="正在读取经营目标" />;
- if (goals.error) return <ConsoleState kind="error" title={cockpitErrorText(goals.error)} />;
+ if (goals.isPending) return renderPage(<ConsoleState kind="loading" title="正在读取经营目标" />);
+ if (goals.error) return renderPage(<ConsoleState kind="error" title={cockpitErrorText(goals.error)} />);
  const data = goals.data!;
- if (mode === "settings") return <GoalForm key={(data.goal?.revision ?? data.head?.revision ?? "new") + data.goalUnavailable} scope={scope} capabilities={capabilities} data={data} commands={commands} />;
- return <>
-  <Card className={styles.goalBanner}>
-   <div className={styles.bannerHeader}><div>{data.goal ? <Badge state={data.evaluation?.state ?? "pending_data"}/> : <span className={styles.badge}>{data.goalUnavailable?"不可访问":"未启用"}</span>}<strong>{data.goal ? `当前经营规则 V${data.goal.revision}` : data.goalUnavailable ? "当前目标关联店铺不可访问" : "尚未启用经营目标"}</strong></div>{data.head?.canReconfigure || !data.goal && !data.goalUnavailable && capabilities.access.goalsCreate ? <Link className={styles.primaryLink} href="/workbench/overview/goals/settings">{data.goal || data.head ? "维护经营目标" : "设置经营目标"}</Link> : null}</div>
-   <div className={styles.configSummary}>{[
-    ["当前目标",data.goal?moneyText(data.goal.config.profit):data.goalUnavailable?"无法读取":"尚未设置"],
-    ["适用范围",data.goal?data.goal.config.storeIds.map(id=>capabilities.stores.find(s=>s.id===id)?.name??"授权店铺").join("、"):"暂无可读目标范围"],
-    ["目标周期",data.goal?`${data.goal.config.period.startDate} 至 ${data.goal.config.period.endDate}`:data.goalUnavailable?"无法读取":"尚未设置"],
-    ["处理策略","规则提供依据，由人核查处理"],
-   ].map(([label,value])=><div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
-  </Card>
-  <div className={`${styles.twoColumns} ${styles.goalGrid}`}>
-   <Panel title="经营目标"><p>明确经营范围、目标周期和利润目标。</p><div className={styles.goalSteps}>{["管哪些店","多久完成","想赚多少"].map((s,i)=><span key={s}><b>{i+1}</b>{s}</span>)}</div><div className={styles.goalScope}><span>经营范围</span><strong>{data.goal?`已选 ${data.goal.config.storeIds.length} 家店铺`:data.goalUnavailable?"当前目标范围不可访问":"尚未选择经营范围"}</strong></div><div className={styles.stats}><div>利润目标<strong>{data.goal ? moneyText(data.goal.config.profit) : "—"}</strong></div><div>已完成期间净利润<strong>{data.evaluation && ["normal", "attention", "abnormal"].includes(data.evaluation.state) ? moneyText(data.evaluation.totals.netProfit) : data.goalUnavailable ? "无法读取" : "待完整数据"}</strong></div><div>利润进度<strong>{ratioText(data.evaluation?.completion)}</strong></div></div><p>评判截止日：{data.evaluation?.through || (data.goalUnavailable ? "无法读取" : "尚无已完成自然日")}。未完整覆盖期间时保留待判断状态。</p></Panel>
-   <Panel title="评判规则"><p>按截至当前已完成自然日应达成的利润进度判断。</p><div className={styles.ruleCaption}>{data.goal?"当前保存规则":data.goalUnavailable?"当前规则不可读取；下方为默认标准":"默认评判标准"}<span>完成度 = 实际利润 ÷ 期间应达利润</span></div><div className={styles.ruleLine}><span><DesignDot asset="goal-normal" size={7}/>正常</span><strong>≥ {data.goal ? data.goal.config.normalBps / 100 : 90}%</strong></div><div className={styles.ruleLine}><span><DesignDot asset="goal-attention" size={7}/>需关注</span><strong>≥ {data.goal ? data.goal.config.attentionBps / 100 : 70}%</strong></div><div className={styles.ruleLine}><span><DesignDot asset="goal-abnormal" size={7}/>异常</span><strong>低于 {data.goal ? data.goal.config.attentionBps / 100 : 70}%</strong></div><p className={styles.ruleNotice}>最低利润率：{data.goal?.config.minimumMarginBps != null ? `${data.goal.config.minimumMarginBps / 100}%` : "未启用"}；净收入≤0时不评价利润率。</p></Panel>
-   <Panel title="处理策略"><p>规则提供判断依据，经营操作由人核查后处理。</p><div className={styles.policyLine}><span>✓</span><div><strong>规则判断</strong><small>按已保存收入成本与目标计算</small></div><span className={styles.badge}>只读判断</span></div><div className={styles.policyLine}><span>↗</span><div><strong>人工处理</strong><small>查看依据后进入现有业务页面</small></div><span className={styles.badge}>人工确认</span></div><div className={styles.policyLine}><span>＋</span><div><strong>经营数据维护</strong><small>由有权限的人录入和修订区间数据</small></div><span className={styles.badge}>权限控制</span></div><Link className={styles.secondaryLink} href="/workbench/overview/stores">查看收入与成本明细 →</Link></Panel>
-   <Panel title="版本记录"><p>保留当前目标的真实版本，可由合法维护者恢复为新版本。</p>{history.isPending && data.goal ? <p>正在读取版本…</p> : history.error ? <p>{cockpitErrorText(history.error)}</p> : history.data?.length ? history.data.map(v => <div className={styles.version} data-current={v.revision === data.goal?.revision} key={v.revision}><div><strong>V{v.revision} · {moneyText(v.config.profit)}</strong><p>{v.config.period.startDate} 至 {v.config.period.endDate} · {v.updatedAt}</p></div>{v.revision === data.goal?.revision ? <span className={styles.badge}>当前生效</span> : data.head?.canReconfigure ? <Button variant="outline" disabled={commands.busy || !!commands.goalsPending.command || commands.goalsPending.error} onClick={() => void commands.save("goals/restore", { id: v.id, expectedRevision: data.head!.revision, sourceRevision: v.revision })}>恢复为新版本</Button> : null}</div>) : <div className={styles.emptyVersion}>{data.goalUnavailable?"版本记录不可读取，原目标仍保留。":"尚无版本记录。设置并保存目标后，可在这里查看修订。"}</div>}</Panel>
+ if (mode === "settings") return renderPage(<GoalForm key={(data.goal?.revision ?? data.head?.revision ?? "new") + data.goalUnavailable} scope={scope} capabilities={capabilities} data={data} commands={commands} />);
+ const goal = data.goal;
+ const evaluation = goal ? data.evaluation : null;
+ const canEdit = data.head?.canReconfigure || !goal && !data.goalUnavailable && capabilities.access.goalsCreate;
+ const goalAction = canEdit ? (
+  <Button asChild><Link href="/workbench/overview/goals/settings">
+   {goal || data.head ? <Target size={16} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
+   {goal || data.head ? "维护经营目标" : "设置经营目标"}
+  </Link></Button>
+ ) : null;
+ const completeProfit = evaluation && ["normal", "attention", "abnormal"].includes(evaluation.state)
+  ? moneyText(evaluation.totals.netProfit) : "—";
+ const missingValue = data.goalUnavailable ? "无法读取" : "—";
+ return renderPage(<>
+  <div className={`${styles.alertStats} ${styles.goalMetrics}`}>
+   <CockpitMetric label="适用店铺" value={goal?.config.storeIds.length ?? missingValue} note={goal ? "当前目标范围" : "暂无可读目标范围"} tone="info" />
+   <CockpitMetric label="已完成期间净利润" value={goal ? completeProfit : missingValue} note={evaluation?.through ? `截至 ${evaluation.through}` : "尚无完整评估期间"} tone="goal" />
+   <CockpitMetric label="利润进度" value={goal ? ratioText(evaluation?.completion) : missingValue} note={evaluation ? stateNames[evaluation.state] : "暂无可用进度"} tone="warning" />
   </div>
-  {(before||history.data?.length===20)&&<div className={styles.inline}><Button variant="outline" disabled={!before} onClick={()=>setBefore("")}>最新版本</Button><Button variant="outline" disabled={history.data?.length!==20} onClick={()=>setBefore(history.data!.at(-1)!.revision)}>更早版本</Button></div>}
-  <Panel title="目标所用经营事实">{data.basis.length ? data.basis.map(b=><details key={b.storeId}><summary>{capabilities.stores.find(s=>s.id===b.storeId)?.name??"授权店铺"} · {b.complete?"完整覆盖":"数据不完整"} · {b.period.startDate} 至 {b.period.endDate}</summary><p>已录入部分净利润 {moneyText(b.totals.netProfit)}；纳入 {b.recordCount} 条记录，缺口 {b.gapCount} 个，跨界排除 {b.excludedCount} 条。</p><p>纳入记录（最多展示20条）：{b.records.map(r=>`${r.period.startDate} 至 ${r.period.endDate} · V${r.revision} · ${r.id}`).join("；")||"无"}</p><p>缺口（最多展示20个）：{b.gaps.map(p=>`${p.startDate} 至 ${p.endDate}`).join("；")||"无"}</p><p>跨界记录（最多展示20条）：{b.excluded.map(r=>`${r.period.startDate} 至 ${r.period.endDate} · V${r.revision}`).join("；")||"无"}</p><Link className={styles.secondaryLink} href={`/workbench/overview/stores?storeId=${b.storeId}&${periodQuery(b.period)}`}>核查本店该期间的记录与历史 →</Link></details>):<p>目标尚未开始、尚未设置或范围不可访问时，暂无可用评判依据。</p>}</Panel>
-  <p className={styles.note}>数据读取时间：{data.capturedAt} · 经营事实保存在当前实例的专用数据库中。</p>
- </>;
+  <Panel title="当前经营目标" className={styles.goalTablePanel}>
+   {goal ? (
+    <div className={styles.alertTableScroll} role="region" aria-label="经营目标表" tabIndex={0}>
+     <table className={styles.goalTable}>
+      <thead><tr>{["目标", "适用店铺", "目标周期", "目标净利润", "评估状态"].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+      <tbody><tr>
+       <th scope="row">企业利润目标 <small>V{goal.revision}</small></th>
+       <td>{goal.config.storeIds.map(id => capabilities.stores.find(store => store.id === id)?.name ?? "授权店铺").join("、")}</td>
+       <td>{goal.config.period.startDate} 至 {goal.config.period.endDate}</td>
+       <td><strong>{moneyText(goal.config.profit)}</strong></td>
+       <td><Badge state={evaluation?.state ?? "pending_data"} /></td>
+      </tr></tbody>
+     </table>
+    </div>
+   ) : <div className={styles.emptyVersion}>{data.goalUnavailable ? "当前目标关联店铺不可访问" : "尚未启用经营目标"}</div>}
+  </Panel>
+  <div className={`${styles.twoColumns} ${styles.goalGrid}`}>
+   <Panel title="评判规则">
+    <div className={styles.ruleCaption}>
+     {goal ? "当前保存的规则" : data.goalUnavailable ? "当前规则不可读取，以下为默认标准" : "默认评判标准"}
+     <span>完成度 = 实际利润 ÷ 期间应达利润</span>
+    </div>
+    <div className={styles.ruleLine}><span><DesignDot asset="goal-normal" size={7} />正常</span><strong>≥ {goal ? goal.config.normalBps / 100 : 90}%</strong></div>
+    <div className={styles.ruleLine}><span><DesignDot asset="goal-attention" size={7} />需关注</span><strong>≥ {goal ? goal.config.attentionBps / 100 : 70}%</strong></div>
+    <div className={styles.ruleLine}><span><DesignDot asset="goal-abnormal" size={7} />异常</span><strong>低于 {goal ? goal.config.attentionBps / 100 : 70}%</strong></div>
+    <p className={styles.ruleNotice}>最低利润率 {goal?.config.minimumMarginBps != null ? `${goal.config.minimumMarginBps / 100}%` : "未启用"}。净收入不大于 0 时不评价利润率。</p>
+   </Panel>
+   <Panel title="如何核查">
+    <div className={styles.policyLine}><span aria-hidden="true">✓</span><div><strong>查看评估结果</strong><small>利润进度按已过去的完整自然日计算。</small></div></div>
+    <div className={styles.policyLine}><span aria-hidden="true">↗</span><div><strong>核对收入和成本</strong><small>打开店铺矩阵查看计算依据和缺失日期。</small></div></div>
+    <div className={styles.policyLine}><span aria-hidden="true">＋</span><div><strong>补齐经营记录</strong><small>有权限的成员可以录入或修正经营数据。</small></div></div>
+    <Link className={styles.secondaryLink} href="/workbench/overview/stores">查看收入与成本明细 →</Link>
+   </Panel>
+   <Panel title="版本记录">
+    {history.isPending && goal ? <p>正在读取版本…</p> : history.error ? <p role="alert">{cockpitErrorText(history.error)}</p> : history.data?.length ? history.data.map(version => (
+     <div className={styles.version} data-current={version.revision === goal?.revision} key={version.revision}>
+      <div><strong>V{version.revision} · {moneyText(version.config.profit)}</strong><p>{version.config.period.startDate} 至 {version.config.period.endDate} · {version.updatedAt}</p></div>
+      {version.revision === goal?.revision ? <span className={styles.badge}>当前生效</span> : data.head?.canReconfigure ? (
+       <Button variant="outline" disabled={commands.busy || !!commands.goalsPending.command || commands.goalsPending.error} onClick={() => void commands.save("goals/restore", { id: version.id, expectedRevision: data.head!.revision, sourceRevision: version.revision })}>恢复为新版本</Button>
+      ) : null}
+     </div>
+    )) : <div className={styles.emptyVersion}>{data.goalUnavailable ? "版本记录不可读取，原目标仍保留。" : "尚无版本记录。设置并保存目标后，可在这里查看修订。"}</div>}
+    {(before || history.data?.length === 20) && <div className={styles.inline}>
+     <Button variant="outline" disabled={!before} onClick={() => setBefore("")}>最新版本</Button>
+     <Button variant="outline" disabled={history.data?.length !== 20} onClick={() => setBefore(history.data!.at(-1)!.revision)}>更早版本</Button>
+    </div>}
+   </Panel>
+   <Panel title="评估依据" className={styles.goalEvidence}>
+    {data.basis.length ? data.basis.map(basis => (
+     <details key={basis.storeId}>
+      <summary>
+       <strong>{capabilities.stores.find(store => store.id === basis.storeId)?.name ?? "授权店铺"}</strong>
+       <Badge state={basis.complete ? "recorded_complete" : "data_incomplete"} />
+       <small>{basis.period.startDate} 至 {basis.period.endDate}</small>
+      </summary>
+      <p>已录入部分净利润 {moneyText(basis.totals.netProfit)}。计入 {basis.recordCount} 条记录，缺少 {basis.gapCount} 个区间，未计入跨期记录 {basis.excludedCount} 条。</p>
+      <p>计入的记录（最多 20 条）{basis.records.map(record => `${record.period.startDate} 至 ${record.period.endDate} · V${record.revision}`).join("、") || "无"}</p>
+      <p>缺少的日期（最多 20 个）{basis.gaps.map(gap => `${gap.startDate} 至 ${gap.endDate}`).join("、") || "无"}</p>
+      <p>跨期的记录（最多 20 条）{basis.excluded.map(record => `${record.period.startDate} 至 ${record.period.endDate} · V${record.revision}`).join("、") || "无"}</p>
+      <Link className={styles.secondaryLink} href={`/workbench/overview/stores?storeId=${basis.storeId}&${periodQuery(basis.period)}`}>查看该店铺的经营明细 →</Link>
+     </details>
+    )) : <div className={styles.emptyVersion}>当前暂无可查看的评估依据。</div>}
+   </Panel>
+  </div>
+  <p className={styles.note}>数据读取时间 {data.capturedAt}</p>
+ </>, goalAction);
 }
 function GoalForm({ capabilities, data, commands }: { scope: CockpitScope; capabilities: CockpitCapabilities; data: z.infer<typeof cockpitGoals>; commands: Commands }) {
  const current = data.goal?.config, id = useRef(crypto.randomUUID()), [storeIds, setStoreIds] = useState(current?.storeIds ?? []), [frequency, setFrequency] = useState<CockpitGoalConfig["frequency"]>(current?.frequency ?? "month"), [day, setDay] = useState(current?.period.startDate ?? capabilities.today), [profit, setProfit] = useState(current ? centsInput(current.profit) : ""), [margin, setMargin] = useState(current?.minimumMarginBps != null ? String(current.minimumMarginBps / 100) : ""), [normal, setNormal] = useState(String((current?.normalBps ?? 9000) / 100)), [attention, setAttention] = useState(String((current?.attentionBps ?? 7000) / 100)), [error, setError] = useState("");
@@ -151,10 +231,71 @@ function GoalForm({ capabilities, data, commands }: { scope: CockpitScope; capab
   if (!period || !storeIds.length || storeIds.length > 50 || amount == null || amount <= 0 || normalBps == null || attentionBps == null || attentionBps <= 0 || attentionBps >= normalBps || normalBps > 10000 || margin !== "" && (minimumMarginBps == null || minimumMarginBps > 10000)) { setError("请选择 1–50 家店铺，填写正利润目标及有效百分比；关注阈值须低于正常阈值。"); return; }
   setError(""); await commands.save("goals", { id: data.goal?.id ?? data.head?.goalId ?? id.current, expectedRevision: data.goal?.revision ?? data.head?.revision ?? "0", goal: { storeIds, frequency, period, profit: amount, minimumMarginBps, normalBps, attentionBps } });
  }
- return <><div>{commands.canMaintain(data.head)&&<Panel title="原范围操作无权限回放"><p>原请求与编号保留，结果仍未知。可明确维护当前目标版本；新范围提交为独立操作，以当前版本检查冲突，不重发原请求。</p><Button disabled={commands.busy} onClick={()=>commands.beginMaintenance(data.head!)}>保留原操作并维护当前版本</Button></Panel>}</div><form onSubmit={event => void submit(event)}><div className={styles.settings}><Panel title="目标配置"><fieldset><legend>1　经营范围</legend><p>仅列出当前有权限的店铺；目标按所选店铺合计评判。</p><div className={styles.storeChoices}>{capabilities.stores.map(s => <label key={s.id}><input type="checkbox" checked={storeIds.includes(s.id)} onChange={e => setStoreIds(e.target.checked ? [...storeIds, s.id] : storeIds.filter(id => id !== s.id))} />{s.name} · {s.region}</label>)}</div>{!capabilities.stores.length && <p>暂无获授权店铺，请先在店铺中心创建或申请访问。</p>}</fieldset><fieldset><legend>2　目标周期与日期</legend><div className={styles.inline}>{(["day", "week", "month"] as const).map((v, i) => <Button key={v} type="button" variant={v === frequency ? "default" : "outline"} onClick={() => setFrequency(v)}>{["每日", "每周", "每月"][i]}</Button>)}<label>周期内日期<Input type="date" value={day} onChange={e => setDay(e.target.value)} required /></label></div><p>{period?.startDate} 至 {period?.endDate}；按自然日、周一开始的一周或完整自然月生效。</p></fieldset><fieldset><legend>3　利润目标</legend><label>目标净利润（人民币元）<Input inputMode="decimal" value={profit} onChange={e => setProfit(e.target.value)} placeholder="输入目标金额" required /></label></fieldset><fieldset><legend>4　利润率底线（可选）</legend><label>最低净利润率（%）<Input inputMode="decimal" value={margin} onChange={e => setMargin(e.target.value)} placeholder="不填写则不启用" /></label><div className={styles.inline}><label>正常阈值（%）<Input value={normal} onChange={e => setNormal(e.target.value)} inputMode="decimal" required /></label><label>关注阈值（%）<Input value={attention} onChange={e => setAttention(e.target.value)} inputMode="decimal" required /></label></div></fieldset></Panel><Panel title="配置结果预览"><dl><dt>经营店铺</dt><dd>{storeIds.map(id => capabilities.stores.find(s => s.id === id)?.name).join("、") || "尚未选择"}</dd><dt>目标期间</dt><dd>{period ? `${period.startDate} 至 ${period.endDate}` : "请选择日期"}</dd><dt>利润目标</dt><dd>{moneyCents(profit) != null ? moneyText(moneyCents(profit)!) : "待填写"}</dd><dt>利润率底线</dt><dd>{margin ? `${margin}%` : "未启用"}</dd></dl><div className={styles.previewNotice}><strong>保存后启用</strong><p>创建新版本，保留创建人及历史。目标设置不自动创建任务或修改平台商品。</p></div>{data.goalUnavailable && <p>旧范围不可访问。此次提交完整新范围和配置，以当前版本安全重配。</p>}</Panel></div>{error && <p role="alert">{error}</p>}<footer className={styles.footer}><p>修改仅为本页草稿；点击保存后才成为当前经营目标。</p><Link href="/workbench/overview/goals">取消</Link><Button type="submit" disabled={!canSave || commands.busy || !!commands.goalsPending.command || commands.goalsPending.error || !commands.goalsPending.ready}>保存并启用</Button></footer>{!canSave && <p>当前身份可查看目标。维护需创建人身份或当前目标管理权限。</p>}</form></>;
+ return <>
+  {commands.canMaintain(data.head) && <Panel title="原操作的结果仍待确认">
+   <p>当前权限无法重试原操作。可以保留原操作记录，并用当前可访问的店铺重新设置目标。</p>
+   <Button disabled={commands.busy} onClick={() => commands.beginMaintenance(data.head!)}>保留原操作并维护当前版本</Button>
+  </Panel>}
+  <form className={styles.settingsForm} onSubmit={event => void submit(event)}>
+   <div className={styles.settings}>
+    <Panel title="目标配置">
+     <fieldset>
+      <legend>适用店铺</legend>
+      <p>目标按所选店铺的利润合计评估。</p>
+      {capabilities.stores.length ? <div className={styles.storeChoices}>
+       {capabilities.stores.map(store => <label key={store.id}>
+        <input type="checkbox" checked={storeIds.includes(store.id)} onChange={event => setStoreIds(event.target.checked ? [...storeIds, store.id] : storeIds.filter(id => id !== store.id))} />
+        <span>{store.name}<small>{store.platform.toUpperCase()} · {store.region}</small></span>
+       </label>)}
+      </div> : <p>没有可选店铺。请先在店铺中心创建或申请访问。</p>}
+     </fieldset>
+     <fieldset>
+      <legend>目标周期</legend>
+      <div className={styles.goalPeriod}>
+       <div className={styles.segments}>
+        {(["day", "week", "month"] as const).map((value, index) => (
+         <button key={value} type="button" aria-pressed={value === frequency} onClick={() => setFrequency(value)}>{["每日", "每周", "每月"][index]}</button>
+        ))}
+       </div>
+       <label>周期内日期<Input type="date" value={day} onChange={event => setDay(event.target.value)} required /></label>
+      </div>
+      <p>每周从周一开始，每月按自然月计算。</p>
+     </fieldset>
+     <fieldset>
+      <legend>利润目标</legend>
+      <label>目标净利润（人民币元）<Input inputMode="decimal" value={profit} onChange={event => setProfit(event.target.value)} placeholder="输入目标金额" required /></label>
+     </fieldset>
+     <fieldset>
+      <legend>评判标准</legend>
+      <div className={styles.goalThresholds}>
+       <label>正常阈值（%）<Input value={normal} onChange={event => setNormal(event.target.value)} inputMode="decimal" required /></label>
+       <label>关注阈值（%）<Input value={attention} onChange={event => setAttention(event.target.value)} inputMode="decimal" required /></label>
+       <label>最低净利润率（%）<Input inputMode="decimal" value={margin} onChange={event => setMargin(event.target.value)} placeholder="选填" /></label>
+      </div>
+     </fieldset>
+    </Panel>
+    <Panel title="目标预览" className={styles.goalPreview}>
+     <dl>
+      <dt>适用店铺</dt><dd>{storeIds.map(id => capabilities.stores.find(store => store.id === id)?.name).join("、") || "尚未选择"}</dd>
+      <dt>目标期间</dt><dd>{period ? `${period.startDate} 至 ${period.endDate}` : "请选择日期"}</dd>
+      <dt>目标净利润</dt><dd>{moneyCents(profit) != null ? moneyText(moneyCents(profit)!) : "待填写"}</dd>
+      <dt>最低净利润率</dt><dd>{margin ? `${margin}%` : "未启用"}</dd>
+     </dl>
+     <div className={styles.previewNotice}><strong>保存后启用</strong><p>新设置会成为当前目标，历史版本仍可查看。</p></div>
+     {data.goalUnavailable && <p>旧目标关联的店铺已无法访问。请完整选择新的店铺范围并填写目标。</p>}
+    </Panel>
+   </div>
+   {error && <p role="alert" className={styles.formError}>{error}</p>}
+   <footer className={styles.footer}>
+    <p>{canSave ? "保存后，配置将作为当前经营目标。" : "现有目标仅可由创建人或有目标管理权限的成员维护。"}</p>
+    <Button asChild variant="outline"><Link href="/workbench/overview/goals"><ArrowLeft size={15} aria-hidden="true" />取消</Link></Button>
+    <Button type="submit" disabled={!canSave || commands.busy || !!commands.goalsPending.command || commands.goalsPending.error || !commands.goalsPending.ready}>保存并启用</Button>
+   </footer>
+  </form>
+ </>;
 }
 
-function PeriodToolbar({ period, setPeriod, today, searchControl, children }: { period: Period; setPeriod: (value: Period) => void; today: string; searchControl?: ReactNode; children?: ReactNode }) {
+function PeriodToolbar({ period, setPeriod, today, searchControl, children }: { period: Period; setPeriod: (value: Period) => void; today: string; searchControl: ReactNode; children?: ReactNode }) {
  const [custom, setCustom] = useState(false);
  const presets = [lastPeriod(today), { startDate: addDays(today, -30), endDate: addDays(today, -1) }, { startDate: today.slice(0,7)+"-01", endDate: addDays(today,-1) }];
  const active = custom ? -1 : presets.findIndex(p => p.startDate === period.startDate && p.endDate === period.endDate);
@@ -167,17 +308,16 @@ function PeriodToolbar({ period, setPeriod, today, searchControl, children }: { 
   setCustom(false);
   setPeriod(presets[index]);
  }
- return <Card className={searchControl ? styles.ruleToolbar : styles.toolbar}>
-  {searchControl ? <div className={styles.ruleFilters}>
+ return <Card className={styles.ruleToolbar} role="group" aria-label="筛选经营范围">
+  <div className={styles.ruleFilters}>
    {searchControl}
    <label>统计周期<select value={active} onChange={event => choosePreset(Number(event.target.value))}>
     {labels.map((label, index) => <option key={label} value={index} disabled={presets[index].startDate > presets[index].endDate}>{label}</option>)}
     <option value={-1}>自定义</option>
    </select></label>
    {children}
-  </div> : <div className={styles.periodBar}><span>统计周期</span><div className={styles.segments}>{labels.map((label, i) => <button key={label} type="button" aria-pressed={active === i} disabled={presets[i].startDate > presets[i].endDate} onClick={() => choosePreset(i)}>{label}</button>)}<button type="button" aria-pressed={active < 0} onClick={() => choosePreset(-1)}>自定义</button></div><span className={styles.periodCaption}>{period.startDate} 至 {period.endDate}</span></div>}
+  </div>
   {(custom || active < 0) && <div className={styles.inline}><label>开始日期<Input type="date" max={period.endDate} value={period.startDate} onChange={e => setPeriod({ ...period, startDate: e.target.value })} /></label><label>结束日期<Input type="date" min={period.startDate} max={addDays(today,-1)} value={period.endDate} onChange={e => setPeriod({ ...period, endDate: e.target.value })} /></label></div>}
-  {!searchControl && <div className={styles.filters}>{children}</div>}
  </Card>;
 }
 function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope; capabilities: CockpitCapabilities; commands: Commands; linked: URLSearchParams }) {
@@ -189,14 +329,88 @@ function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope
  const matrix = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "matrix", query.toString()], queryFn: ({ signal }) => cockpitRequest(scope, "stores?" + query, cockpitMatrix, { signal }), retry: false });
  function changePeriod(p: Period) { setPeriod(p); setPage(1); setCompare(false); setSelected([]); }
  function filter(action:()=>void) { action();setPage(1);setCompare(false);setSelected([]);setLinkedStores([]);setStoreId(""); }
+ const { data } = matrix;
+ const states = data?.states;
+ const detailRegion = useRef<HTMLElement>(null);
+ const detailTrigger = useRef<HTMLButtonElement | null>(null);
+ useEffect(() => {
+  if (storeId && detailTrigger.current) detailRegion.current?.focus();
+ }, [storeId]);
+
  return <>
-  <PeriodToolbar today={capabilities.today} period={period} setPeriod={changePeriod}><label>平台<select value={platform} onChange={e=>filter(()=>setPlatform(e.target.value))}><option value="">全部平台</option>{[...new Set(capabilities.stores.map(s=>s.platform))].sort().map(v=><option value={v} key={v}>{v.toUpperCase()}</option>)}</select></label><label>站点<select value={region} onChange={e=>filter(()=>setRegion(e.target.value))}><option value="">全部站点</option>{[...new Set(capabilities.stores.map(s=>s.region))].sort().map(v=><option value={v} key={v}>{v}</option>)}</select></label><label>经营数据状态<select value={state} onChange={e => filter(()=>setState(e.target.value))}>{["", "loss", "break_even", "recorded_complete", "data_incomplete"].map(v => <option key={v} value={v}>{stateNames[v] ?? "全部状态"}</option>)}</select></label><label className={styles.search}>搜索店铺<Input value={search} onChange={e => filter(()=>setSearch(e.target.value))} maxLength={100} placeholder="搜索店铺名称" /></label><Button variant="outline" onClick={()=>filter(()=>{setPlatform("");setRegion("");setState("");setSearch("");})}>重置</Button></PeriodToolbar>
-  {matrix.isPending ? <ConsoleState kind="loading" title="正在读取同周期经营事实" /> : matrix.error ? <ConsoleState kind="error" title={cockpitErrorText(matrix.error)} /> : matrix.data ? <>
-   <div className={styles.fourStats}>{[ ["当前授权店铺", Object.values(matrix.data.states).reduce((a, b) => a + b, 0),"当前平台与站点范围"], ["录入完整", matrix.data.states.loss + matrix.data.states.break_even + matrix.data.states.recorded_complete,"完整覆盖所选期间"], ["本期亏损", matrix.data.states.loss,"完整数据下净利润为负"], ["数据不完整", matrix.data.states.data_incomplete,"补齐期间后再评判"] ].map(([label,value,note],i) => <Card data-stat key={label} className={styles.stat}><span><i className={styles.statDot} data-tone={i}/>{label}</span><div><strong>{value}</strong><small>{note}</small></div></Card>)}</div><p className={styles.scopeNote}>统计覆盖当前店铺、平台与站点范围；名称和数据状态筛选只影响下方列表。</p>
-   <Panel title={compare ? "已选店铺同周期比较" : "店铺经营对比"}><p>{matrix.data.summaryComplete ? "完整覆盖的所选店铺合计净利润" : "完整录入店铺部分的合计净利润"}：{moneyText(matrix.data.summary.netProfit)}。单店状态仅依据人工经营数据。</p><div className={`${styles.tableScroll} ${styles.matrixTable}`}><table><thead><tr><th>选择</th><th>店铺</th><th>平台 · 站点</th><th>净收入</th><th>净利润</th><th>利润率</th><th>较前一等长期间</th><th>经营数据状态</th><th>操作</th></tr></thead><tbody>{matrix.data.rows.map(row => <tr key={row.store.id}><td><input type="checkbox" aria-label={`选择${row.store.name}`} checked={selected.includes(row.store.id)} disabled={!selected.includes(row.store.id) && selected.length >= 5} onChange={e => { setCompare(false); setSelected(e.target.checked ? [...selected, row.store.id] : selected.filter(id => id !== row.store.id)); }} /></td><td><strong>{row.store.name}</strong><small>{row.store.status === "active" ? "店铺记录启用" : "店铺记录停用"}</small></td><td>{row.store.platform.toUpperCase()} · {row.store.region}</td><td>{row.complete ? moneyText(row.totals.netRevenue) : "已录入部分 " + moneyText(row.totals.netRevenue)}</td><td>{row.complete ? moneyText(row.totals.netProfit) : "待完整数据"}</td><td>{row.complete ? ratioText(row.totals.margin) : "—"}</td><td>{ratioText(row.growth)}</td><td><Badge state={row.state} /></td><td><Button variant="outline" onClick={() => setStoreId(row.store.id)}>查看 / 录入</Button></td></tr>)}</tbody></table></div>{!matrix.data.rows.length && <p>所选范围暂无店铺。</p>}<div className={styles.pagination}><span>共{matrix.data.total}家 · 第{page}页</span><Button variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>上一页</Button><Button variant="outline" disabled={page * 50 >= matrix.data.total} onClick={() => setPage(page + 1)}>下一页</Button></div></Panel>
-   <div className={styles.selection}><span>已选 {selected.length} 家店铺，支持 2–5 家比较。</span><Button variant="outline" onClick={() => { setSelected([]); setCompare(false); }}>取消选择</Button><Button disabled={selected.length < 2 || selected.length > 5} onClick={() => { setCompare(true); setSearch(""); setState(""); setPage(1); }}>开始对比</Button></div><p className={styles.note}>数据读取时间：{matrix.data.capturedAt} · 前一等长期间完整且利润为正时才提供变化比例。</p>
-  </> : null}
-  {storeId && <StoreDetail key={storeId + period.startDate + period.endDate} scope={scope} storeId={storeId} period={period} today={capabilities.today} canWrite={capabilities.access.factsWrite} commands={commands} close={() => setStoreId("")} />}
+  {states && <div className={styles.alertStats} aria-label="店铺经营统计">
+   <CockpitMetric label="当前授权店铺" value={Object.values(states).reduce((sum, value) => sum + value, 0)} note="所选平台与站点" tone="info" />
+   <CockpitMetric label="录入完整" value={states.loss + states.break_even + states.recorded_complete} note="完整覆盖所选期间" tone="data" />
+   <CockpitMetric label="数据不完整" value={states.data_incomplete} note="补齐期间后再评判" tone="warning" />
+   <CockpitMetric label="本期亏损" value={states.loss} note="完整数据下净利润为负" tone="danger" />
+  </div>}
+  <section className={styles.matrixWorkspace} aria-label="店铺经营表现">
+   <PeriodToolbar today={capabilities.today} period={period} setPeriod={changePeriod} searchControl={
+    <label className={styles.search}>搜索店铺<Input value={search} onChange={e => filter(() => setSearch(e.target.value))} maxLength={100} placeholder="搜索店铺名称" /></label>
+   }>
+    <label>平台<select value={platform} onChange={e => filter(() => setPlatform(e.target.value))}>
+     <option value="">全部平台</option>
+     {[...new Set(capabilities.stores.map(store => store.platform))].sort().map(value => <option value={value} key={value}>{value.toUpperCase()}</option>)}
+    </select></label>
+    <label>站点<select value={region} onChange={e => filter(() => setRegion(e.target.value))}>
+     <option value="">全部站点</option>
+     {[...new Set(capabilities.stores.map(store => store.region))].sort().map(value => <option value={value} key={value}>{value}</option>)}
+    </select></label>
+    <label>经营数据状态<select value={state} onChange={e => filter(() => setState(e.target.value))}>
+     {["", "loss", "break_even", "recorded_complete", "data_incomplete"].map(value => <option key={value} value={value}>{stateNames[value] ?? "全部状态"}</option>)}
+    </select></label>
+    <Button variant="outline" onClick={() => filter(() => { setPlatform(""); setRegion(""); setState(""); setSearch(""); })}>重置</Button>
+   </PeriodToolbar>
+   {matrix.isPending ? <ConsoleState kind="loading" title="正在读取同周期经营数据" /> : matrix.error ? <ConsoleState kind="error" title={cockpitErrorText(matrix.error)} /> : data ? <>
+    <header className={styles.listHeader}>
+     <div><h2>{compare ? "已选店铺同周期比较" : "店铺经营表现"}</h2><p>{period.startDate} 至 {period.endDate}</p></div>
+     <div className={styles.matrixTotal}><span>{data.summaryComplete ? "所选店铺合计净利润" : "完整录入店铺的合计净利润"}</span><strong>{moneyText(data.summary.netProfit)}</strong></div>
+    </header>
+    <div className={`${styles.tableScroll} ${styles.matrixTable}`} role="region" aria-label="店铺经营数据表" tabIndex={0}>
+     <table>
+      <thead><tr>{["选择", "店铺 / 平台 · 站点", "净收入", "净利润", "利润率", "较前一等长期间", "经营数据状态", "操作"].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+      <tbody>{data.rows.map(row => (
+       <tr key={row.store.id} data-selected={selected.includes(row.store.id)}>
+        <td><input type="checkbox" aria-label={`选择${row.store.name}`} checked={selected.includes(row.store.id)} disabled={!selected.includes(row.store.id) && selected.length >= 5} onChange={e => {
+         setCompare(false);
+         setSelected(e.target.checked ? [...selected, row.store.id] : selected.filter(id => id !== row.store.id));
+        }} /></td>
+        <th scope="row">
+         {row.store.name}
+         <small>{row.store.platform.toUpperCase()} · {row.store.region} · {row.store.status === "active" ? "已启用" : "已停用"}</small>
+        </th>
+        <td data-number>{row.complete ? moneyText(row.totals.netRevenue) : "已录入部分 " + moneyText(row.totals.netRevenue)}</td>
+        <td data-number>{row.complete ? moneyText(row.totals.netProfit) : "待完整数据"}</td>
+        <td data-number>{row.complete ? ratioText(row.totals.margin) : "—"}</td>
+        <td data-number>{ratioText(row.growth)}</td>
+        <td><Badge state={row.state} /></td>
+        <td><Button size="sm" variant="outline" onClick={event => {
+         detailTrigger.current = event.currentTarget;
+         if (storeId === row.store.id) detailRegion.current?.focus();
+         else setStoreId(row.store.id);
+        }}>{capabilities.access.factsWrite ? "查看 / 录入" : "查看明细"}</Button></td>
+       </tr>
+      ))}</tbody>
+     </table>
+    </div>
+    {!data.rows.length && <p className={styles.emptyList}>所选范围暂无店铺。</p>}
+    <div className={styles.pagination}><span>共 {data.total} 家 · 第 {page} 页</span><Button variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>上一页</Button><Button variant="outline" disabled={page * 50 >= data.total} onClick={() => setPage(page + 1)}>下一页</Button></div>
+    <div className={styles.selection}>
+     <span>已选 {selected.length} 家店铺，支持 2–5 家对比。</span>
+     <Button variant="outline" onClick={() => { setSelected([]); setCompare(false); }}>取消选择</Button>
+     <Button disabled={selected.length < 2 || selected.length > 5} onClick={() => { setCompare(true); setSearch(""); setState(""); setPage(1); }}>开始对比</Button>
+    </div>
+    <p className={styles.note}>统计覆盖当前店铺、平台与站点范围。名称和数据状态筛选只影响列表。单店状态依据已录入的经营数据。</p>
+    <p className={styles.note}>数据读取时间：{data.capturedAt}。前一等长期间完整且利润为正时才提供变化比例。</p>
+   </> : null}
+  </section>
+  {storeId && <section ref={detailRegion} tabIndex={-1} aria-label="店铺经营明细" className={styles.storeDetailRegion}>
+   <StoreDetail key={storeId + period.startDate + period.endDate} scope={scope} storeId={storeId} period={period} today={capabilities.today} canWrite={capabilities.access.factsWrite} commands={commands} close={() => {
+    setStoreId("");
+    detailTrigger.current?.focus();
+    detailTrigger.current = null;
+   }} />
+  </section>}
  </>;
 }
 function StoreDetail({ scope, storeId, period, today, canWrite, commands, close }: { scope: CockpitScope; storeId: string; period: Period; today: string; canWrite: boolean; commands: Commands; close: () => void }) {
@@ -207,7 +421,7 @@ function StoreDetail({ scope, storeId, period, today, canWrite, commands, close 
  return <Panel title={detail.data?.store.name ?? "经营明细"}><div className={styles.inline}><Button variant="outline" onClick={close}>关闭明细</Button>{canWrite && <Button disabled={commands.busy || !!commands.pending.command} onClick={() => { setEdit(null); setFormReceipt(commands.lastSaved); setForm(true); }}>录入经营数据</Button>}</div>{detail.isPending ? <p>正在读取经营期间…</p> : detail.error ? <p role="alert">{cockpitErrorText(detail.error)}</p> : detail.data ? <><p><Badge state={detail.data.aggregate.complete ? detail.data.aggregate.totals.netProfit < 0 ? "loss" : "recorded_complete" : "data_incomplete"} /> · {period.startDate} 至 {period.endDate}</p><div className={styles.stats}><div>已录入净收入<strong>{moneyText(detail.data.aggregate.totals.netRevenue)}</strong></div><div>已录入净利润<strong>{moneyText(detail.data.aggregate.totals.netProfit)}</strong></div></div><p>净利润 = 退款前收入 − 退款 − 本期售出采购成本 − 物流 − 平台费用 − 广告 − 其他成本。</p>{detail.data.aggregate.gaps.length > 0 && <p>未覆盖区间：{detail.data.aggregate.gaps.map(p => `${p.startDate} 至 ${p.endDate}`).join("；")}</p>}{detail.data.aggregate.excluded.length > 0 && <p>跨查询边界、未计入：{detail.data.aggregate.excluded.map(r => `${r.period.startDate} 至 ${r.period.endDate}（V${r.revision}）`).join("；")}</p>}<p className={styles.note}>读取时间：{detail.data.capturedAt}</p></> : null}
   {form && formReceipt === commands.lastSaved && <FactForm key={edit?.id + ":" + edit?.revision + ":" + commands.lastSaved?.commandId} record={edit} storeId={storeId} period={period} today={today} commands={commands} close={() => setForm(false)} />}
   <h3>当前已保存记录</h3><p>按录入区间显示，包含所选查询期间之外的记录；日期和金额修正会保留历史。</p>{records.isPending ? <p>正在读取记录…</p> : records.error ? <p role="alert">{cockpitErrorText(records.error)}</p> : records.data?.map(record => <div className={styles.version} key={record.id}><div><strong>{record.period.startDate} 至 {record.period.endDate} · V{record.revision}</strong><p>收入 {moneyText(record.amounts.revenue)}，退款 {moneyText(record.amounts.refunds)}；录入人 {record.updatedBy}</p><small>{record.updatedAt}</small></div><div className={styles.inline}>{canWrite && <Button variant="outline" disabled={commands.busy || !!commands.pending.command} onClick={() => { setEdit(record); setFormReceipt(commands.lastSaved); setForm(true); }}>修正</Button>}<Button variant="outline" onClick={() => { setHistoryID(record.id); setBefore(""); }}>历史</Button></div></div>)}<div className={styles.pagination}><span>记录第{recordPage}页</span><Button variant="outline" disabled={recordPage === 1} onClick={() => setRecordPage(recordPage - 1)}>上一页</Button><Button variant="outline" disabled={!records.data || records.data.length < 50} onClick={() => setRecordPage(recordPage + 1)}>下一页</Button></div>
-  {historyID && <div className={styles.history}><h3>不可变版本记录</h3><Button variant="outline" onClick={() => setHistoryID("")}>收起</Button>{history.isPending ? <p>正在读取历史…</p> : history.error ? <p>{cockpitErrorText(history.error)}</p> : history.data?.map(v => <div key={v.revision}><strong>V{v.revision} · {v.period.startDate} 至 {v.period.endDate}</strong><p>{fields.map((key, i) => `${labels[i]} ${moneyText(v.amounts[key])}`).join("；")}</p><p>{v.note || "无备注"} · {v.updatedBy} · {v.updatedAt}</p></div>)}{history.data?.length === 20 && <Button variant="outline" onClick={() => setBefore(history.data!.at(-1)!.revision)}>更早版本</Button>}</div>}
+  {historyID && <div className={styles.history}><h3>历史版本</h3><Button variant="outline" onClick={() => setHistoryID("")}>收起</Button>{history.isPending ? <p>正在读取历史…</p> : history.error ? <p>{cockpitErrorText(history.error)}</p> : history.data?.map(v => <div key={v.revision}><strong>V{v.revision} · {v.period.startDate} 至 {v.period.endDate}</strong><p>{fields.map((key, i) => `${labels[i]} ${moneyText(v.amounts[key])}`).join("；")}</p><p>{v.note || "无备注"} · {v.updatedBy} · {v.updatedAt}</p></div>)}{history.data?.length === 20 && <Button variant="outline" onClick={() => setBefore(history.data!.at(-1)!.revision)}>更早版本</Button>}</div>}
  </Panel>;
 }
 function FactForm({ record, storeId, period, today, commands, close }: { record: CockpitRecord | null; storeId: string; period: Period; today: string; commands: Commands; close: () => void }) {

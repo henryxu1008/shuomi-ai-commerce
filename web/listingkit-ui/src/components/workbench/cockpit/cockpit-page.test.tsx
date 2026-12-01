@@ -37,7 +37,7 @@ it("retains the identical original operation after an unknown save result", asyn
   }
   return Response.json(url.endsWith("capabilities") ? capabilities : emptyGoal);
  }));
- mount();await screen.findByText("目标配置");fireEvent.click(screen.getByLabelText("真实店铺 · US"));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"), { target: { value: "100.25" } });
+ mount();await screen.findByText("目标配置");fireEvent.click(screen.getByRole("checkbox", { name: /真实店铺/ }));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"), { target: { value: "100.25" } });
  await waitFor(() => expect(screen.getByRole("button", { name: "保存并启用" })).toBeEnabled());
  fireEvent.click(screen.getByRole("button", { name: "保存并启用" }));
  await screen.findByRole("button", { name: "重试原操作" });
@@ -54,7 +54,7 @@ it("counts complete loss stores across the entire matrix, including other pages"
  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("capabilities") ? { ...capabilities, access: { ...capabilities.access, storesRead: true } } : matrix)));
  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CockpitPage mode="stores" /></QueryClientProvider>);
  for (const [label, count] of [["当前授权店铺", "60"], ["录入完整", "36"], ["本期亏损", "12"], ["数据不完整", "24"]]) {
-  const card = (await screen.findByText(label, { selector: "span" })).parentElement!;
+  const card = await screen.findByRole("group", { name: label });
   expect(within(card).getByText(count, { selector: "strong" })).toBeVisible();
  }
  expect(screen.getByText("亏损", { selector: "span" })).toBeVisible();
@@ -107,9 +107,9 @@ it("keeps unknown old-scope evidence while explicitly reconfiguring the current 
  }));
  // Fix the goal ID so the authoritative head can identify the original unknown request.
  const random=vi.spyOn(crypto,"randomUUID").mockReturnValue(id);
- mount();await screen.findByText("目标配置");fireEvent.click(screen.getByLabelText("真实店铺 · US"));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"),{target:{value:"100"}});await waitFor(()=>expect(screen.getByRole("button",{name:"保存并启用"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"保存并启用"}));
+ mount();await screen.findByText("目标配置");fireEvent.click(screen.getByRole("checkbox",{name:/真实店铺/}));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"),{target:{value:"100"}});await waitFor(()=>expect(screen.getByRole("button",{name:"保存并启用"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"保存并启用"}));
  fireEvent.click(await screen.findByRole("button",{name:"重试原操作"}));
  fireEvent.click(await screen.findByRole("button",{name:"保留原操作并维护当前版本"}));
- fireEvent.click(await screen.findByLabelText("现授权店铺 · US"));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"),{target:{value:"200"}});random.mockRestore();fireEvent.click(screen.getByRole("button",{name:"保存并启用"}));
+ fireEvent.click(await screen.findByRole("checkbox",{name:/现授权店铺/}));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"),{target:{value:"200"}});random.mockRestore();fireEvent.click(screen.getByRole("button",{name:"保存并启用"}));
  await screen.findByText("已保存，当前版本 V2。");expect(writes[1]).toEqual(writes[0]);expect(JSON.parse(writes[2].body)).toMatchObject({id,expectedRevision:"1",goal:{profit:20000,storeIds:[newStore]}});expect(writes[2].key).not.toBe(writes[0].key);expect(sessionStorage.length).toBe(1);expect(sessionStorage.getItem(sessionStorage.key(0)!)).toContain(writes[0].key);
 });
