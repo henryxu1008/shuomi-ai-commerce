@@ -329,7 +329,7 @@ func (a *Activities) reconcileEffectRecoveryProjection(ctx context.Context, inpu
 			if published.SlotID == "" {
 				published.SlotID, published.Attempt = input.Slot.ID, input.Attempt
 			}
-			derived, err := a.deriveImageSetSlotProjection(ctx, current, PersistSlotResultV3ActivityInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: slotAttemptKey(input.PlanRevision, input.Slot, input.Attempt), Result: SlotWorkflowV3Result{Published: published, Status: imageagent.SlotStatusBlocked, ErrorCode: current.Slots[slotIndex].ErrorCode, EffectPhase: effect.Phase}}, current.Slots[slotIndex])
+			derived, err := a.deriveImageSetSlotProjection(ctx, current, PersistSlotResultV3ActivityInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: slotAttemptKey(input.PlanRevision, input.Slot, input.Attempt), Result: SlotWorkflowV3Result{Published: published, Status: imageagent.SlotStatusBlocked, ErrorCode: current.Slots[slotIndex].ErrorCode, EffectPhase: effect.Phase}}, current.Slots[slotIndex], nil)
 			if err != nil {
 				return err
 			}
@@ -395,7 +395,7 @@ func (a *Activities) reconcileEffectRecoveryProjection(ctx context.Context, inpu
 		if published.SlotID == "" {
 			published.SlotID, published.Attempt = input.Slot.ID, input.Attempt
 		}
-		derived, err := a.deriveImageSetSlotProjection(ctx, current, PersistSlotResultV3ActivityInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: slotAttemptKey(input.PlanRevision, input.Slot, input.Attempt), Result: SlotWorkflowV3Result{Published: published, Status: status, ErrorCode: updated.Slots[slotIndex].ErrorCode, EffectPhase: effect.Phase}}, updated.Slots[slotIndex])
+		derived, err := a.deriveImageSetSlotProjection(ctx, current, PersistSlotResultV3ActivityInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: slotAttemptKey(input.PlanRevision, input.Slot, input.Attempt), Result: SlotWorkflowV3Result{Published: published, Status: status, ErrorCode: updated.Slots[slotIndex].ErrorCode, EffectPhase: effect.Phase}}, updated.Slots[slotIndex], nil)
 		if err != nil {
 			return err
 		}

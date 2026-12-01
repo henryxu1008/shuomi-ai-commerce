@@ -12,6 +12,10 @@ import (
 
 // PersistSlotResultV3 persists the current durable result contract.
 func (a *Activities) PersistSlotResultV3(ctx context.Context, input PersistSlotResultV3ActivityInput) error {
+	return a.persistSlotResultV3(ctx, input, nil)
+}
+
+func (a *Activities) persistSlotResultV3(ctx context.Context, input PersistSlotResultV3ActivityInput, verification *imageSetSlotVerification) error {
 	ctx, err := a.restoreExecutionIdentity(ctx, input.RunID, input.Identity)
 	if err != nil {
 		return err
@@ -24,6 +28,9 @@ func (a *Activities) PersistSlotResultV3(ctx context.Context, input PersistSlotR
 	current, err := a.repository.GetProjection(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("load image agent projection: %w", err)
+	}
+	if verification != nil && (current.Plan.Set == nil || !current.Plan.Set.Source.OwnProduct) {
+		return imageagent.ErrCommandBlocked
 	}
 	slotIndex := slotProjectionIndex(current.Slots, result.Published.SlotID)
 	if slotIndex < 0 {
@@ -58,12 +65,15 @@ func (a *Activities) PersistSlotResultV3(ctx context.Context, input PersistSlotR
 	nextSlot := imageagent.SlotProjection{Slot: current.Slots[slotIndex].Slot, Attempt: result.Published.Attempt, Candidates: candidates, ErrorCode: result.ErrorCode}
 	nextSlot.Slot.Status = result.Status
 	if current.Plan.Set != nil || current.Plan.Artwork != nil {
-		nextSlot, err = a.deriveImageSetSlotProjection(ctx, current, input, nextSlot)
+		nextSlot, err = a.deriveImageSetSlotProjection(ctx, current, input, nextSlot, verification)
 		if err != nil {
 			return err
 		}
 		attempt.Attempt = nextSlot.Attempt
 		attempt.ErrorCategory = nextSlot.ErrorCode
+	}
+	if verification != nil && verification.verifyOnly {
+		return nil
 	}
 	if reflect.DeepEqual(current.Slots[slotIndex], nextSlot) || current.Plan.Set == nil && current.Plan.Artwork == nil && slotProjectionAlreadyPersisted(current.Slots, result.Published.SlotID, result.Published.Attempt, result.Status, candidates, result.ErrorCode) {
 		return nil

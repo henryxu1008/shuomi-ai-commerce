@@ -14,6 +14,10 @@ func (a *Activities) PersistImageSetSlotResult(ctx context.Context, input Persis
 	if err := a.PersistSlotResultV3(ctx, input); err != nil {
 		return imageagent.SlotProjection{}, err
 	}
+	return a.readPersistedImageSetSlot(ctx, input)
+}
+
+func (a *Activities) readPersistedImageSetSlot(ctx context.Context, input PersistSlotResultV3ActivityInput) (imageagent.SlotProjection, error) {
 	projection, err := a.repository.GetProjection(ctx, imageagent.RunScope{TenantID: input.Identity.TenantID, OwnerUserID: input.Identity.UserID, RunID: input.RunID})
 	if err != nil {
 		return imageagent.SlotProjection{}, err
@@ -29,7 +33,7 @@ func (a *Activities) PersistImageSetSlotResult(ctx context.Context, input Persis
 	return imageagent.SlotProjection{}, imageagent.ErrRevisionConflict
 }
 
-func (a *Activities) deriveImageSetSlotProjection(ctx context.Context, current imageagent.RunProjection, input PersistSlotResultV3ActivityInput, result imageagent.SlotProjection) (imageagent.SlotProjection, error) {
+func (a *Activities) deriveImageSetSlotProjection(ctx context.Context, current imageagent.RunProjection, input PersistSlotResultV3ActivityInput, result imageagent.SlotProjection, verification *imageSetSlotVerification) (imageagent.SlotProjection, error) {
 	if current.Run.ScopeProtocol != imageagent.OrganizationScopeProtocol || current.Plan.Set == nil && current.Plan.Artwork == nil || current.Plan.Revision != input.PlanRevision || current.Run.ActivePlanRevision != input.PlanRevision {
 		return result, imageagent.ErrRevisionConflict
 	}
@@ -100,7 +104,7 @@ func (a *Activities) deriveImageSetSlotProjection(ctx context.Context, current i
 				}
 				accepted := input
 				accepted.Result = SlotWorkflowV3Result{Published: effect.Published, Status: imageagent.SlotStatusAccepted, EffectPhase: effect.Phase}
-				verified, verifyErr := a.deriveImageSetSlotProjection(ctx, current, accepted, existing)
+				verified, verifyErr := a.deriveImageSetSlotProjection(ctx, current, accepted, existing, verification)
 				if verifyErr != nil || !reflect.DeepEqual(existing, verified) {
 					return result, imageagent.ErrRevisionConflict
 				}
@@ -110,24 +114,46 @@ func (a *Activities) deriveImageSetSlotProjection(ctx context.Context, current i
 		invalidOutput := fact.State == imageagent.GenerationSucceeded && (fact.Success.ResultUnavailable == "invalid_result" || fact.ProviderOutputInvalid)
 		if fact.State == imageagent.GenerationSucceeded && !invalidOutput {
 			invalidOutput = hasClosedInvalidImageSetOutput(current, execution, closure)
-			if !invalidOutput && a.generationOutputRecovery != nil && effectErr == nil {
+			canReadOutput := a.generationOutputRecovery != nil
+			if verification != nil {
+				canReadOutput = verification.canReadOutput
+			}
+			if !invalidOutput && canReadOutput && effectErr == nil {
 				switch effect.Phase {
 				case imageagent.SlotEffectV3ProviderClaimed, imageagent.SlotEffectV3ProviderUnknown, imageagent.SlotEffectV3StagingUnknown, imageagent.SlotEffectV3RecoveryBlocked:
-					if err := a.validateOrganizationCatalog(ctx, input.Identity, input.RunID, current.AssetCatalog); err != nil {
-						return result, err
+					if verification == nil {
+						if err := a.validateOrganizationCatalog(ctx, input.Identity, input.RunID, current.AssetCatalog); err != nil {
+							return result, err
+						}
+						_, outputErr := a.generationOutputRecovery(ctx, execution, fact)
+						invalidOutput = errors.Is(outputErr, imageagent.ErrInvalidGeneratedOutput)
+					} else {
+						status, err := verification.resolve(ctx, imageSetProofOutput, input, execution, fact, effect)
+						if err != nil {
+							return result, err
+						}
+						invalidOutput = status == imageSetProofInvalidOutput
 					}
-					_, outputErr := a.generationOutputRecovery(ctx, execution, fact)
-					invalidOutput = errors.Is(outputErr, imageagent.ErrInvalidGeneratedOutput)
 				}
 			}
 		}
 		if fact.State == imageagent.GenerationNoEffect || fact.State == imageagent.GenerationSupplierFailed || invalidOutput {
-			if fact.Intent.UsesProviderUsage() && a.generationRecovery != nil {
-				// Preserve the original closure evidence before this projection
-				// removes its recovery entry. This replays only a local capacity
-				// close, including when the previous close lost its response.
-				if _, err := a.generationRecovery.ReconcileExistingGeneration(ctx, reservation.Identity); err != nil {
-					return result, err
+			if fact.Intent.UsesProviderUsage() {
+				// Close the original capacity reservation before removing the recovery entry.
+				if verification == nil && a.generationRecovery != nil {
+					if _, err := a.generationRecovery.ReconcileExistingGeneration(ctx, reservation.Identity); err != nil {
+						return result, err
+					}
+				}
+				if verification != nil && verification.canCloseCapacity {
+					status, err := verification.resolve(ctx, imageSetProofCapacity, input, execution, fact, effect)
+					if err != nil {
+						return result, err
+					}
+					if status != imageSetProofCapacityClosed {
+						result.ErrorCode = imageagent.SlotRecoveryBlockedCode
+						return result, nil
+					}
 				}
 			}
 			result.Closure = closure

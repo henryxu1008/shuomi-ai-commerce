@@ -377,7 +377,12 @@ func NewWorker(config WorkerConfig) (sdkworker.Worker, error) {
 	if err := RegisterWorkerForMode(worker, config.Activities, config.WireMode); err != nil {
 		return nil, err
 	}
-	return worker, nil
+	shortWorker := sdkworker.New(config.Client, imageCancellationTaskQueue, sdkworker.Options{
+		MaxConcurrentActivityExecutionSize: 1,
+		DisableWorkflowWorker:              true,
+	})
+	registerCancellationActivities(shortWorker, config.Activities)
+	return &imageAgentWorkers{Worker: worker, cancellation: shortWorker}, nil
 }
 
 // NewCompatibilityCanaryWorker creates the minimal v3 worker required by the
