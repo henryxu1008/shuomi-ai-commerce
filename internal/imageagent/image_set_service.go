@@ -498,6 +498,10 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 	plan.Set.ColorImages = input.ColorImages
 	plan.Set.Text = CloneImageTextBinding(text)
 	plan.Set.Route = CloneImageRoute(input.Route)
+	promptVersion := ImageSetSchema
+	if resolved.Target.Platform == "product" {
+		promptVersion = imageSetCompositionPromptV2
+	}
 	for index, tasks := range [][]agentconfig.ContentTask{template.Carousel, template.Detail} {
 		group, ids := "carousel", input.CarouselOriginalIDs
 		if index == 1 {
@@ -522,7 +526,7 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 				if color.Color != "" {
 					task.ID = uuid.NewSHA1(uuid.NameSpaceOID, []byte(task.ID+"\x00"+color.Color)).String()
 				}
-				recipe := &ImageSlotRecipe{Purpose: task.Purpose, Background: template.Background, Language: template.Language, Placement: ImagePlacement{Group: group, Order: order + 1, Color: color.Color}, PromptVersion: ImageSetSchema, Quote: quote}
+				recipe := &ImageSlotRecipe{Purpose: task.Purpose, Background: template.Background, Language: template.Language, Placement: ImagePlacement{Group: group, Order: order + 1, Color: color.Color}, PromptVersion: promptVersion, Quote: quote}
 				if resolved.Target.Platform != "product" {
 					placement, ok := resolved.OfficialPlacements[task.ID]
 					if !ok {
