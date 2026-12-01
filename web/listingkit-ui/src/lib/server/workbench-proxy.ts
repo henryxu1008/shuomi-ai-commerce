@@ -1111,11 +1111,12 @@ export async function buildWorkbenchUpstreamRequest(
     responseContract: route.responseContract,
     expectedStoreId:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute)) : expectedCollectionMedia ?? (
       route.requestContract.startsWith("supply-amazon-")&&typeof body==="string"?body:
+      route.requestContract==="supply-shopify-draft-media-confirm"?headers.get("Idempotency-Key")??undefined:
       route.requestContract.startsWith("supply-shein-")&&route.requestContract!=="supply-shein-completion-preview"&&route.requestContract!=="supply-shein-sales-mapping-preview"&&typeof body==="string"?JSON.stringify({...JSON.parse(body),key:headers.get("Idempotency-Key")??JSON.parse(body).key}):
       route.requestContract==="supply-local-context"?`${new URL(request.url).searchParams.get("sourceId")}:${new URL(request.url).searchParams.get("completionRecordId")}:${new URL(request.url).searchParams.get("revision")}`:
       route.requestContract==="supply-color-split-list"?`${path[2]}:${path[4]}`:
  route.requestContract==="supply-color-split-family"?`${path[2]}:${path[4]}`:
- ["supply-color-split-preview","supply-create-color-split"].includes(route.requestContract)&&typeof body==="string"?body:
+ ["supply-color-split-preview","supply-create-color-split","supply-shopify-draft-media-preview"].includes(route.requestContract)&&typeof body==="string"?body:
  (route.requestContract==="supply-shein-completion-preview"||route.requestContract==="supply-shein-sales-mapping-preview")&&typeof body==="string"?body:
       route.requestContract.startsWith("supply-materials-")?`${path[2]}:${path[5]??request.headers.get("Idempotency-Key")??(typeof body==="string"?JSON.parse(body).requestKey:"")}`:
       route.requestContract==="product-acquisition-plan-read"||route.requestContract==="product-acquisition-plan-advance"?path[3]:
@@ -1364,7 +1365,11 @@ export async function buildWorkbenchBrowserResponse(
     }
     const standard=parseWorkbenchErrorEnvelopePayload(payload);const code=typeof payload.code==="string"?payload.code:standard.success?standard.data.code:"";
     if(imageSetErrorStatuses[code]!==upstream.status && acquisitionErrorStatuses[code]!==upstream.status)return invalid();
+    if(action==="confirm"&&code==="COLOR_IMAGE_REWORK_CONFIRMED"&&typeof payload.runId==="string"&&isAcquisitionUUID(payload.runId)){
+      return new NextResponse(JSON.stringify({code,runId:payload.runId}),{status:409,headers:safeJSONHeaders()});
+    }
     const response=protocolError(upstream.status,code,"Image request could not be completed",options.requestId??"");
+    if(upstream.status===503&&code==="IMAGE_UNAVAILABLE"&&upstream.headers.get("Retry-After")==="1")response.headers.set("Retry-After","1");
     if(code==="ORGANIZATION_ACCESS_REVOKED"||code==="ORGANIZATION_ACCESS_DENIED")clearSelectionCookie(response);return response;
   }
   if (imageContract) {

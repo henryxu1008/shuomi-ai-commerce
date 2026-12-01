@@ -3,17 +3,19 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ListingPage } from "./listing-page";
 import ListingEntry from "@/app/workbench/listing/page";
-import {SupplyAPIError} from "@/lib/api/supply-chain";
+import {previewShopifyDraftMedia, SupplyAPIError} from "@/lib/api/supply-chain";
 import {sheinImportFixture} from "@/test/shein-import-fixture";
 import ListingStage from "@/app/workbench/listing/[stage]/page";
 vi.mock("next/server",()=>({connection:vi.fn()}));
+const mediaPreview=vi.hoisted(()=>vi.fn());
 const state=vi.hoisted(()=>({context:{} as Record<string,unknown>,preparation:vi.fn(),preparations:vi.fn(),stages:vi.fn(),sources:vi.fn(),history:vi.fn(),stores:vi.fn(),options:vi.fn(),write:vi.fn(),detail:vi.fn(),target:vi.fn(),publication:vi.fn(),operation:vi.fn(),items:vi.fn(),attempt:vi.fn(),record:vi.fn(),plans:vi.fn(),plan:vi.fn(),preview:vi.fn(),rules:vi.fn(),completion:vi.fn()}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>state.context}));
-vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),readSupplyPreparation:state.preparation,listSupplyPreparations:state.preparations,listSupplyStages:state.stages,listSupplySources:state.sources,listSupplyOperations:state.history,supplyCommand:state.write,readSupplyOptimizationOptions:state.options,readSupplySource:state.detail,readSupplyTarget:state.target,readSupplySavedTarget:state.target,readSupplyPublication:state.publication,readSupplyOperation:state.operation,listSupplyOperationItems:state.items,readSupplyUploadAttempt:state.attempt,readSupplyRecord:state.record,listUploadPlans:state.plans,readUploadPlan:state.plan,previewUploadPlan:state.preview,supplyRules:state.rules,readSupplyCompletionDraft:state.completion,supplyInventory:vi.fn().mockResolvedValue({assets:[]})}));
+vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),readSupplyPreparation:state.preparation,listSupplyPreparations:state.preparations,listSupplyStages:state.stages,listSupplySources:state.sources,listSupplyOperations:state.history,supplyCommand:state.write,readSupplyOptimizationOptions:state.options,readSupplySource:state.detail,readSupplyTarget:state.target,readSupplySavedTarget:state.target,readSupplyPublication:state.publication,readSupplyOperation:state.operation,listSupplyOperationItems:state.items,readSupplyUploadAttempt:state.attempt,readSupplyRecord:state.record,listUploadPlans:state.plans,readUploadPlan:state.plan,previewUploadPlan:state.preview,supplyRules:state.rules,readSupplyCompletionDraft:state.completion,supplyInventory:vi.fn().mockResolvedValue({assets:[]}),previewShopifyDraftMedia:mediaPreview}));
 vi.mock("./temu-target-editor",()=>({TemuTargetEditor:({existing}:{existing?:{temu:{mode:string}}})=><p>TEMU 原生资料 {existing?.temu.mode}</p>}));
 vi.mock("./bulk-review-panel",()=>({BulkListingReviewPanel:({items}:{items:unknown[]})=><p>实际批量提案 {items.length} 件</p>}));
 vi.mock("@/lib/api/workbench-stores",async original=>({...await original<typeof import("@/lib/api/workbench-stores")>(),listWorkbenchStores:state.stores}));
 const prep="11111111-1111-4111-8111-111111111111",store="22222222-2222-4222-8222-222222222222",source="33333333-3333-4333-8333-333333333333";
+const mediaTrialTarget={sourceId:source,storeId:store,product:"10427342880930"};
 beforeEach(()=>{
  for(const name of ["LISTINGKIT_SUPPLY_CHAIN_ENABLED","LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED","LISTINGKIT_SUPPLY_COMPLETION_DRAFTS_ENABLED"])vi.stubEnv(name,"true");
  state.context={user:{id:"actor-a"},effectiveOrganization:{id:"org-a"},permissions:["workbench.supply.read","workbench.supply.manage","workbench.listing.submit","workbench.store.read"],supplyIntentReady:true,pendingSupplyIntent:null,pendingCollectionIntent:null,setPendingSupplyIntent:()=>true,registerOrganizationSwitchGuard:()=>()=>{}};
@@ -26,6 +28,41 @@ beforeEach(()=>{
  state.sources.mockReset().mockResolvedValue({items:[],total:205,nextCursor:source});state.history.mockReset().mockResolvedValue({items:[],total:0});state.write.mockReset().mockResolvedValue({operation:{id:source,input:{preparationId:prep,expectedRevision:1,storeId:store,action:"adapt"},count:205,completed:0,status:"pending",execution:"started",createdAt:"2026-10-08T00:00:00Z"},replayed:false});
  state.stores.mockReset().mockResolvedValue({items:[{id:store,name:"美国试用店铺",platform:"shein",recordStatus:"active",connectionStatus:"connected",serviceStatus:"active"}],pagination:{page:1,pageSize:100,total:1}});
 });afterEach(cleanup);
+it("previews the fixed draft with the existing media panel and no listing or store lists", async () => {
+ state.context.collectionIntentReady=true;
+ state.context.permissions=["workbench.supply.read","workbench.supply.manage","workbench.store.read"];
+ vi.mocked(previewShopifyDraftMedia).mockReset().mockResolvedValue({
+  sourceId:source,storeId:store,title:"同步测试草稿",
+  adminUrl:`https://fixture-shop.myshopify.com/admin/products/${mediaTrialTarget.product}`,
+  galleryCount:4,confirmationHash:"a".repeat(64),
+  images:[{id:"asset",url:"https://fixture.test/cover.png",role:"main",state:"missing"}],
+  variants:[{sku:"BLK-S",assetId:"asset",state:"different"}],
+ });
+ render(<ListingPage shopifyMediaTrial={mediaTrialTarget}/>);
+ const field=screen.getByRole("textbox",{name:/商品编号/});
+ expect(field).toHaveValue(mediaTrialTarget.product);
+ expect(field).toHaveAttribute("readonly");
+ await userEvent.click(screen.getByRole("button",{name:"预览图片"}));
+ expect(await screen.findByText(/图库现有 4 项/)).toBeVisible();
+ expect(previewShopifyDraftMedia).toHaveBeenCalledExactlyOnceWith(
+  {userId:"actor-a",organizationId:"org-a"},mediaTrialTarget,expect.any(AbortSignal),
+ );
+ expect(screen.queryByRole("button",{name:"确认同步到 Shopify"})).not.toBeInTheDocument();
+ expect(state.stores).not.toHaveBeenCalled();
+ expect(state.preparations).not.toHaveBeenCalled();
+ expect(state.write).not.toHaveBeenCalled();
+});
+it("keeps the fixed media panel behind existing permissions and disables it during an unresolved submission", () => {
+ state.context.collectionIntentReady=true;
+ state.context.permissions=["workbench.supply.read","workbench.supply.manage","workbench.listing.submit"];
+ const view=render(<ListingPage shopifyMediaTrial={mediaTrialTarget}/>);
+ expect(screen.queryByRole("button",{name:"预览图片"})).not.toBeInTheDocument();
+ state.context.permissions=["workbench.supply.read","workbench.supply.manage","workbench.store.read"];
+ state.context.pendingSupplyIntent={command:{}};
+ view.rerender(<ListingPage shopifyMediaTrial={mediaTrialTarget}/>);
+ expect(screen.getByRole("button",{name:"预览图片"})).toBeDisabled();
+});
+
 it("reads the exact historical record without loading a head, rules or execution and links to explicit report preview", async () => {
  const id="55555555-5555-4555-8555-555555555555";
  state.context.permissions=["workbench.supply.read","workbench.report.read","workbench.report.manage"];
