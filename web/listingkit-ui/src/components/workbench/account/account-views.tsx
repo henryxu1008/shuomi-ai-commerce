@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { enterpriseRoleKey } from "@/lib/api/enterprise-role-schema";
+import { accountRoleLabels } from "./account-role-labels";
 
 import { AccountReadError, updateAccountBusinessProfile, type AccountBusinessProfile, type AccountBusinessProfileInput, type AccountOrganization, type AccountProfile } from "@/lib/api/account";
 import { getAccountIdentityProfile, resendAccountEmailVerification, resendAccountPhoneVerification, setAccountEmail, setAccountPhone, updateAccountIdentityProfile, updateAccountPassword, verifyAccountEmail, verifyAccountPhone, type AccountIdentityProfileInput } from "@/lib/api/account-identity";
@@ -45,24 +45,58 @@ export function ProfileView({ data, business, organization, organizationId, sect
   if (section === "settings") return <section className={styles.settingsWorkspace} aria-label="账户资料设置"><AccountSettingsPanel data={data} returnTo="/workbench/account/profile/settings" identityContactOutcomeUnknown={identityContactOutcomeUnknown} onIdentityContactOutcomeUnknown={onIdentityContactOutcomeUnknown} /><Provenance data={data} /></section>;
   if (section === "business") return <>{identity}<BusinessProfilePanel profile={business} organizationId={organizationId} /><Provenance data={data} /></>;
   if (section === "verification") return <>{identity}<VerificationPanel data={data} interactive organization={organization} returnTo="/workbench/account/profile/verification" identityVerificationOutcomeUnknown={identityVerificationOutcomeUnknown} onIdentityVerificationOutcomeUnknown={onIdentityVerificationOutcomeUnknown} /><Provenance data={data} /></>;
+  const displayName = data.displayName?.trim() || "当前账户";
+  const contactsVerified = data.emailVerified === true && data.phoneNumberVerified === true;
   return <>
     <Card className={styles.profileSummary}>
-      <header><div className={styles.profileAvatar} aria-hidden="true">{(data.displayName?.trim() || "账").slice(0, 1)}</div><div><h2>{data.displayName?.trim() || "当前账户"}</h2><p>个人资料与联系方式</p></div><div className={styles.summaryStatus} data-complete={data.emailVerified === true && data.phoneNumberVerified === true || undefined}><span>账户状态</span><strong>{data.emailVerified === true && data.phoneNumberVerified === true ? "已验证" : "待完善"}</strong></div></header>
-      <Fields items={[["手机号码", <>{provided(data.phoneNumber)} · <span>{verification(data.phoneNumberVerified)}</span></>], ["邮箱地址", <>{provided(data.email)} · <span>{verification(data.emailVerified)}</span></>], ["归属企业（Home）", data.homeOrganizationId]]} />
+      <header>
+        <div className={styles.profileAvatar} aria-hidden="true">{Array.from(displayName)[0]}</div>
+        <div><h2>{displayName}</h2><p>个人资料与联系方式</p></div>
+      </header>
+      <div className={styles.summaryStatus} data-complete={contactsVerified || undefined}><span>账户状态</span><strong>{contactsVerified ? "联系方式已验证" : "待完善"}</strong></div>
     </Card>
-    {![data.displayName, data.email, data.phoneNumber].some(value => value?.trim()) ? <ConsoleState kind="empty" title="暂未提供个人资料">登录服务本次未提供显示名称、手机号码或电子邮箱。你仍可查看账户标识并刷新资料。</ConsoleState> : null}
+    {![data.displayName, data.email, data.phoneNumber].some(value => value?.trim()) ? <ConsoleState kind="empty" title="暂未提供个人资料">本次未取得姓名、手机号或邮箱。你仍可查看账户编号并刷新资料。</ConsoleState> : null}
     <div className={styles.summaryGrid}>
-      <Panel title="经营画像" description="已填写的经营角色、平台与市场">
-        {business ? <Fields items={[["经营角色", provided(business.userRole)], ["店铺情况", provided(business.shopSituation)], ["销售平台", business.platforms.join("、") || "未设置"], ["经营站点", business.sites.join("、") || "未设置"]]} /> : <p className={styles.note}>经营画像暂时无法读取，未将缺失资料视为已填写。</p>}
-        <Button asChild variant="outline"><Link href="/workbench/account/profile/business" prefetch={false}>编辑经营画像</Link></Button>
-      </Panel>
-      <Panel title="账户设置" description="修改联系方式与维护登录安全">
-        <p className={styles.note}>手机号、邮箱及验证流程沿用现有账户设置。</p>
-        <p className={styles.note}>敏感操作会按当前规则要求验证。</p>
-        <div className={styles.summaryActions}><Button asChild variant="outline"><Link href="/workbench/account/profile/settings" prefetch={false}>前往账户设置</Link></Button><Button asChild variant="link"><Link href="/workbench/account/profile/verification" prefetch={false}>查看身份认证</Link></Button></div>
-      </Panel>
+      <Card className={styles.summaryPanel}>
+        <header>
+          <div><h2>账户设置</h2><p>管理个人资料、联系方式与登录安全</p></div>
+          <Button asChild size="sm"><Link href="/workbench/account/profile/settings" prefetch={false}>前往账户设置</Link></Button>
+        </header>
+        <Fields items={[
+          ["手机号码", provided(data.phoneNumber)],
+          ["邮箱地址", provided(data.email)],
+        ]} />
+        <section className={styles.summaryVerification} aria-labelledby="account-contact-status">
+          <h2 id="account-contact-status">联系方式状态</h2>
+          <dl className={styles.contactStatus}>
+            <div><dt>手机验证</dt><dd>{verification(data.phoneNumberVerified)}</dd></div>
+            <div><dt>邮箱验证</dt><dd>{verification(data.emailVerified)}</dd></div>
+          </dl>
+        </section>
+        <section className={styles.summaryVerification} aria-labelledby="account-profile-verification">
+          <header>
+            <div><h2 id="account-profile-verification">认证信息</h2><p>查看身份认证与当前企业的认证状态</p></div>
+            <Button asChild size="sm" variant="outline"><Link href="/workbench/account/profile/verification" prefetch={false}>查看身份认证</Link></Button>
+          </header>
+        </section>
+      </Card>
+      <Card className={styles.summaryPanel + " " + styles.businessSummary}>
+        <header>
+          <div><h2>经营画像</h2><p>查看已填写的经营角色、平台与市场</p></div>
+          <Button asChild size="sm" variant="outline"><Link href="/workbench/account/profile/business" prefetch={false}>编辑经营画像</Link></Button>
+        </header>
+        {business ? <Fields items={[
+          ["经营角色", provided(business.userRole)],
+          ["店铺情况", provided(business.shopSituation)],
+          ["销售平台", business.platforms.join("、") || "未设置"],
+          ["经营站点", business.sites.join("、") || "未设置"],
+          ["工厂情况", provided(business.factorySituation)],
+          ["店铺类型", provided(business.shopType)],
+          ["所需服务", business.services.join("、") || "未设置"],
+        ]} /> : <p className={styles.note}>经营画像暂时无法读取。可以进入经营画像页面重试。</p>}
+      </Card>
     </div>
-    <details className={styles.summaryDetails}><summary>查看账户编号与登录信息</summary><p>账户 ID：{data.userId}</p><IdentityDates subject={data.userId}/><Provenance data={data}/></details>
+    <details className={styles.summaryDetails}><summary>查看账户编号与登录信息</summary><Fields items={[["账户编号", data.userId], ["归属企业编号", data.homeOrganizationId]]} /><IdentityDates subject={data.userId} /><Provenance data={data} /></details>
   </>;
 }
 
@@ -323,8 +357,6 @@ function BusinessSupplement({ fieldLabel, inputLabel, value, onChange, disabled 
 function profileInput(profile?: AccountBusinessProfile | null): AccountBusinessProfileInput { return { userRole: profile?.userRole ?? "", shopSituation: profile?.shopSituation ?? "", factorySituation: profile?.factorySituation ?? "", platforms: profile?.platforms ?? [], sites: profile?.sites ?? [], shopType: profile?.shopType ?? "", services: profile?.services ?? [] }; }
 function splitList(value: string) { return [...new Set(value.split(",").map(item => item.trim()).filter(Boolean))].slice(0, 16); }
 
-const enterpriseRoleLabels = new Map([["listingkit_admin", "企业管理员"], ["listingkit_viewer", "查看者"], ["viewer", "查看者"], ["platform_admin", "平台管理员"]]);
-
 export function OrganizationView({ data, scope,platformMaintenance }: { data: AccountOrganization; scope: string;platformMaintenance?:ReactNode }) {
   const members = useQuery({ queryKey: ["account-overview", data.userId, data.effectiveOrganizationId, "members", scope], queryFn: ({ signal }) => getMemberSummary({ expectedUserId: data.userId, expectedOrganizationId: data.effectiveOrganizationId, signal }), gcTime: 0, staleTime: 0, retry: false });
   const commercial = useQuery({ queryKey: ["account-overview", data.userId, data.effectiveOrganizationId, "commercial", scope], queryFn: ({ signal }) => getCommercialOverview(data.effectiveOrganizationId, signal), gcTime: 0, staleTime: 0, retry: false });
@@ -332,9 +364,7 @@ export function OrganizationView({ data, scope,platformMaintenance }: { data: Ac
   const activeMembers = members.data?.active;
   const invites = useQuery({queryKey:["invitation-summary",data.userId,data.effectiveOrganizationId,scope],queryFn:({signal})=>getInvitationSummary({expectedUserId:data.userId,expectedOrganizationId:data.effectiveOrganizationId,signal}),gcTime:0,staleTime:0,retry:false});
   const stores = useQuery({queryKey:["enterprise-stores",data.userId,data.effectiveOrganizationId,scope],queryFn:({signal})=>listWorkbenchStores({page:1,pageSize:1},data.effectiveOrganizationId,signal),gcTime:0,staleTime:0,retry:false});
-  const roles = [...new Set(data.roles.map(role =>
-    enterpriseRoleLabels.get(role) ?? (enterpriseRoleKey.safeParse(role).success ? "自定义角色" : "角色名称暂未提供"),
-  ))];
+  const roles = accountRoleLabels(data.roles);
   const management = [
     { title: "成员与权限", tone: "blue", description: "查看成员和角色，有权限的管理员可邀请成员", href: "/workbench/account/organization/members" },
     { title: "资源与额度", tone: "purple", description: "查看企业余额和成员消费上限", href: "/workbench/account/organization/resources" },

@@ -17,6 +17,7 @@ import { ConsoleNavigation } from "@/components/workbench/console/console-naviga
 import { parseCaptureEntry } from "@/app/capture/1688/capture-handoff";
 import { NotificationPopover } from "@/components/workbench/notifications/notification-center";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
+import { accountPagePath, isAccountProfilePath } from "./account/account-page-route";
 import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 
 const NO_ORGANIZATION_ROUTE = "/workbench/no-organization";
@@ -189,12 +190,12 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
     storeObservationsAvailable: context.storeObservationsAvailable,
   };
   const navigationKey = `${context.user?.id ?? ""}:${navigationOrganization?.id ?? ""}`;
-  const usesCockpitToolbar = cockpitThemeRoutes.has(pathname);
+  const usesAlignedChrome = cockpitThemeRoutes.has(pathname) || pathname === accountPagePath("overview") || isAccountProfilePath(pathname);
   function closeNavigation() { setMobileOpen(false); trigger.current?.focus(); }
   function closeOrganizationSwitcher() { setOrganizationSwitcherOpen(false); }
   return <div onKeyDown={(event) => { if (mobileOpen && !organizationSwitcherOpen && event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); closeNavigation(); } }}>
     <a className="sr-only focus:not-sr-only" href="#console-main">跳到页面内容</a>
-    <div className={usesCockpitToolbar ? `console-frame ${cockpitTheme.chrome}` : "console-frame"} data-sidebar-collapsed={sidebarCollapsed || undefined}>
+    <div className={usesAlignedChrome ? `console-frame ${cockpitTheme.chrome}` : "console-frame"} data-sidebar-collapsed={sidebarCollapsed || undefined}>
       <aside className="console-sidebar" id="workbench-desktop-navigation">
         <div className="console-sidebar-head"><Link href="/workbench" className="console-brand" aria-label="硕米智能引擎首页" prefetch={false}><Image src="/console/sumi-logo.png" alt="" width={42} height={42} unoptimized /><span className="console-brand-label"><strong>硕米智能引擎</strong><small>SUMI AI ENGINE</small></span></Link><Button className="console-sidebar-toggle" variant="ghost" size="icon" aria-label={sidebarCollapsed ? "展开侧栏" : "收窄侧栏"} title={sidebarCollapsed ? "展开侧栏" : "收窄侧栏"} aria-expanded={!sidebarCollapsed} aria-controls="workbench-desktop-navigation" onClick={onToggleSidebar}>{sidebarCollapsed ? <PanelLeftOpen aria-hidden="true" size={20} /> : <PanelLeftClose aria-hidden="true" size={20} />}</Button></div>
         <Suspense fallback={null}>
@@ -211,16 +212,16 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
             <p className="console-tagline">打造属于自己的AI电商团队</p>
           </div>
           <div className="console-global-actions">
-            <SupportLauncher available={supportAvailable && !context.isSwitching} iconOnly={usesCockpitToolbar} key={`${context.user?.id ?? ""}:${context.effectiveOrganization?.id ?? ""}:${context.isSwitching}`} />
-            {notificationCenterAvailable ? <NotificationPopover iconOnly={usesCockpitToolbar} /> : usesCockpitToolbar ? (
+            <SupportLauncher available={supportAvailable && !context.isSwitching} iconOnly={usesAlignedChrome} key={`${context.user?.id ?? ""}:${context.effectiveOrganization?.id ?? ""}:${context.isSwitching}`} />
+            {notificationCenterAvailable ? <NotificationPopover iconOnly={usesAlignedChrome} /> : usesAlignedChrome ? (
               <button type="button" className={cockpitTheme.toolbarIcon} disabled aria-label="通知" title="通知中心尚未启用">
                 <Bell size={19} aria-hidden="true" />
               </button>
             ) : <Button disabled title="通知中心尚未启用" variant="outline">通知</Button>}
-            <WorkbenchThemeControl iconOnly={usesCockpitToolbar} />
+            <WorkbenchThemeControl iconOnly={usesAlignedChrome} />
             <WorkbenchAccountPopover
               triggerRef={accountTrigger}
-              iconOnly={usesCockpitToolbar}
+              iconOnly={usesAlignedChrome}
               userId={contextConfirmed ? context.user?.id : undefined}
               organizationName={currentOrganization?.name}
               onSwitchOrganization={canSwitchOrganization ? () => setOrganizationSwitcherOpen(true) : undefined}

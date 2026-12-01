@@ -283,8 +283,12 @@ describe("AccountPage read-only projection", () => {
   it("distinguishes undisclosed optional claims from a failed read", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...profile, displayName: null, phoneNumber: null, phoneNumberVerified: null }))); mount();
     expect(await screen.findByRole("heading", { name: "暂未提供个人资料" })).toBeVisible();
-    await userEvent.click(screen.getByText("查看账户编号与登录信息"));
-    expect(screen.getByText("账户 ID：u1")).toBeVisible();
+    const details = screen.getByText("查看账户编号与登录信息");
+    expect(screen.getByText("账户编号")).not.toBeVisible();
+    await userEvent.click(details);
+    const disclosed = within(details.closest("details")!);
+    expect(disclosed.getByText("账户编号")).toBeVisible();
+    expect(disclosed.getByText("u1")).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
   it("offers login recovery for an expired profile session", async () => {
@@ -473,7 +477,8 @@ describe("AccountPage read-only projection", () => {
   it.each([true, false, null])("renders nullable verification without inventing binding state: %s", async verified => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...profile, phoneNumberVerified: verified }))); mount();
     expect(await screen.findByRole("heading", { name: "本人甲" })).toBeVisible();
-    const field = screen.getByText("手机号码").parentElement!;
+    const status = within(screen.getByRole("region", { name: "联系方式状态" }));
+    const field = status.getByText("手机验证").parentElement!;
     expect(field).toHaveTextContent(verified === true ? "已验证" : verified === false ? "未验证" : "未提供");
     expect(screen.queryByText("未绑定")).not.toBeInTheDocument();
   });
