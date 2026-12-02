@@ -1,0 +1,87 @@
+import { z } from "zod";
+import { isAcquisitionUUID } from "./product-acquisition";
+import { catalogVersionSchema } from "./supply-chain";
+
+export const deliveryFileLimit = 3 * 1024 * 1024;
+export const deliveryArchiveLimit = deliveryFileLimit * 3 + 64 * 1024;
+export const deliveryDigest = z.string().regex(/^[a-f0-9]{64}$/);
+const uuid = z.string().refine(isAcquisitionUUID);
+const reference = z.string().min(1).max(192);
+
+export const deliveryAvailabilitySchema = z.strictObject({
+  spec: z.literal("product-image-square-png-v1"),
+  width: z.literal(1024),
+  height: z.literal(1024),
+  maxBytes: z.literal(deliveryFileLimit),
+  writeEnabled: z.boolean(),
+  approved: z.array(z.strictObject({ approvalActionId: reference, assetId: reference,
+    displayUrl: z.string().max(4096).url().refine((value) => /^https?:/.test(value)),
+    width: z.number().int().nonnegative(), height: z.number().int().nonnegative(),
+  })).max(40),
+});
+
+export const deliverySourceSchema = z.strictObject({
+  publicationId: z.string().min(1).max(128),
+  originalVersion: catalogVersionSchema,
+  effectiveVersion: catalogVersionSchema,
+  applyReceiptId: uuid.optional(),
+});
+
+const deliveryMaterialSchema = z.union([
+  z.strictObject({ sourceId: reference }),
+  z.strictObject({ approvalActionId: reference, assetId: reference }),
+  z.strictObject({ candidate: z.strictObject({
+    kind: z.literal("generated"), run_id: uuid, plan_revision: z.number().int().positive(),
+    slot_id: reference, attempt: z.number().int().positive(), asset_id: reference, result_digest: deliveryDigest,
+  }) }),
+]);
+
+const deliverySlotSchema = z.strictObject({
+  material: deliveryMaterialSchema,
+  edit: z.discriminatedUnion("operation", [
+    z.strictObject({ operation: z.literal("direct") }),
+    z.strictObject({ operation: z.literal("pad") }),
+    z.strictObject({ operation: z.literal("crop"), x: z.number().int().min(0).max(4096), y: z.number().int().min(0).max(4096), side: z.number().int().min(1024).max(4096) }),
+  ]),
+});
+
+const deliverySelectionSchema = z.strictObject({
+  source: deliverySourceSchema,
+  slots: z.array(deliverySlotSchema).length(3),
+});
+
+export const deliveryPreviewSchema = deliverySelectionSchema.extend({ slot: z.number().int().min(0).max(2) });
+export const deliveryConfirmSchema = deliverySelectionSchema.extend({ actionId: uuid, previewDigests: z.array(deliveryDigest).length(3) });
+export const deliveryReceiptSchema = z.strictObject({
+  actionId: uuid,
+  state: z.enum(["pending", "ready", "quota_rejected", "closing", "closed"]),
+  manifest: z.strictObject({
+    spec: z.literal("product-image-square-png-v1"),
+    renderer: z.string().min(1).max(64),
+    bytes: z.number().int().positive().max(deliveryArchiveLimit),
+    sha256: deliveryDigest,
+    files: z.array(z.strictObject({
+      inputSha256: deliveryDigest, outputSha256: deliveryDigest, previewDigest: deliveryDigest,
+      bytes: z.number().int().positive().max(deliveryFileLimit),
+    })).length(3),
+  }),
+});
+
+export const deliveryRoutes = ["delivery-preview", "delivery-confirm", "delivery-status", "delivery-download", "delivery-close"] as const;
+type DeliveryRoute = (typeof deliveryRoutes)[number];
+
+export function imageDeliveryPath(path: string[], action: DeliveryRoute) {
+  if (path[0] !== "supply-preparations" || path[1] !== "sources" || !isAcquisitionUUID(path[2] ?? "") ||
+      path[3] !== "images" || path[4] !== "delivery") return null;
+  if (action === "delivery-preview" || action === "delivery-confirm") {
+    return path.length === 6 && path[5] === action.slice(9) ? path.join("/") : null;
+  }
+  if (path[5] !== "actions" || !isAcquisitionUUID(path[6] ?? "")) return null;
+  return (action === "delivery-status" ? path.length === 7 : path.length === 8 && path[7] === action.slice(9)) ? path.join("/") : null;
+}
+
+export type DeliveryAvailability = z.infer<typeof deliveryAvailabilitySchema>;
+export type DeliverySource = z.infer<typeof deliverySourceSchema>;
+export type DeliverySlot = z.infer<typeof deliverySlotSchema>;
+export type DeliveryConfirm = z.infer<typeof deliveryConfirmSchema>;
+export type DeliveryReceipt = z.infer<typeof deliveryReceiptSchema>;

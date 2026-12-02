@@ -154,7 +154,7 @@ type ApplicationFeatures struct {
 	ProductAgent                                         *ProductAgentConfig
 	AIWorkbenchDB                                        *gorm.DB
 	AIWorkbench                                          *AIWorkbenchConfig
-	ChatImageStorage                                     *ChatImageStorageRuntime
+	ChatImageStorage                                     *PrivateImageStorageRuntime
 	CommercialOwnerDB                                    *gorm.DB
 	MoneyOwnerDB                                         *gorm.DB
 	CommercialBillingRecoveryStop                        *func()
