@@ -65,16 +65,14 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
     persist({...intent,orderId:order.order_id});setMessage("正在核对原订单，请查看原订单结果；请勿重新购买。");
   },!intent.orderId)}
   const value=summary.data?.summary;
-  const capacityMetrics = value ? [
+  const capacityMetrics = value && [
     ["总容量", value.quota_bytes],
     ["已使用", value.occupied_bytes],
     [emphasizeAvailability ? "为上传、生成等操作暂留" : "预占中", value.reserved_bytes],
-  ] : [];
-  if (value) {
-    const availability = ["可用容量", value.remaining_bytes];
-    if (emphasizeAvailability) capacityMetrics.unshift(availability);
-    else capacityMetrics.push(availability);
-  }
+  ].map(([label, bytes]) => <div key={label}><dt>{label}</dt><dd title={`${bytes} 字节`}>{gib(bytes)}</dd></div>);
+  const availability = value && <div><dt>可用容量</dt><dd title={`${value.remaining_bytes} 字节`}>{gib(value.remaining_bytes)}</dd></div>;
+  const capacityDescription = <p>企业共享容量，商品图片、AI 图片和知识库原文件统一计量。</p>;
+  const capacityRules = <p>每企业默认 5 GiB。扩容包到期或容量不足会停止新增占用，不会自动删除已有数据。历史版本和未使用的已保存文件也计量。</p>;
   const capacityCategories = value && <p>商品媒体 {gib(value.categories.product_media??"0")} · AI 图片 {gib(value.categories.ai_image??"0")} · 知识库 {gib(value.categories.knowledge_document??"0")}{value.categories.business_attachment&&<> · 业务附件 {gib(value.categories.business_attachment)}</>}</p>;
   const expansionLots = value && <>
     {value.active_lots.map(l=><p key={l.order_id}>{gib(l.bytes)} 扩容包 · 到期时间 {new Date(l.expires_at).toLocaleString("zh-CN")}</p>)}
@@ -82,14 +80,18 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
   </>;
   return <Card className={emphasizeAvailability ? `${styles.card} ${styles.capacityOverview}` : styles.card} role="region" aria-label="企业存储容量">
     <div className={styles.heading}>
-      <div>{emphasizeAvailability ? <h3>企业存储容量</h3> : <h2>企业存储容量</h2>}<p>企业共享容量，商品图片、AI 图片和知识库原文件统一计量。</p></div>
+      <div>{emphasizeAvailability ? <h3>企业存储容量</h3> : <><h2>企业存储容量</h2>{capacityDescription}</>}</div>
       {canPurchase && (purchaseHref
         ? <Button asChild variant="outline"><Link href={purchaseHref} prefetch={false} scroll={false}>前往购买扩容包</Link></Button>
         : !readOnly && <Button onClick={()=>prepare()} disabled={!ready||busy||!!pending.value||!value||!offer}>购买扩容包</Button>
       )}
     </div>
     {summary.isPending||summary.isFetching?<p role="status">正在读取企业存储容量…</p>:summary.isError||!value?<p role="alert">存储容量服务暂不可用，本次未取得用量。请刷新重试。</p>:<>
-      <dl className={styles.metrics}>{capacityMetrics.map(([label,bytes])=><div key={label}><dt>{label}</dt><dd title={`${bytes} 字节`}>{gib(bytes)}</dd></div>)}</dl>
+      {emphasizeAvailability ? (
+        <dl className={`${styles.metrics} ${styles.capacityAvailability}`}>{availability}</dl>
+      ) : (
+        <dl className={styles.metrics}>{capacityMetrics}{availability}</dl>
+      )}
       {!emphasizeAvailability && capacityCategories}
       {value.overage_bytes!=="0"&&<p role="alert">已超过当前容量 {gib(value.overage_bytes)}。新增文件已暂停；已有文件可以继续访问。</p>}
       {value.overage_bytes==="0"&&value.remaining_bytes==="0"&&<p role="alert">已达到当前容量，暂无剩余空间。新增文件已暂停；已有文件可以继续访问。</p>}
@@ -97,15 +99,20 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
       {emphasizeAvailability ? (
         <details className={styles.capacityDetails}>
           <summary>查看容量明细</summary>
-          <div>{capacityCategories}{expansionLots}</div>
+          <div>
+            <dl className={styles.metrics}>{capacityMetrics}</dl>
+            {capacityDescription}
+            {capacityCategories}
+            {expansionLots}
+            {capacityRules}
+            <p className={styles.observed}>存储读取于 <EntitlementTime value={value.observed_at} /></p>
+          </div>
         </details>
       ) : expansionLots}
     </>}
     {!readOnly&&<div className={styles.offer}>{offer?<span>{gib(offer.storage_unit_bytes)} 扩容包 · {money(offer.unit_price_minor)} / 30 天</span>:<span>扩容价格本次未取得</span>}</div>}
-    <p>每企业默认 5 GiB。扩容包到期或容量不足会停止新增占用，不会自动删除已有数据。历史版本和未使用的已保存文件也计量。</p>
-    {value&&<p className={styles.observed}>{emphasizeAvailability
-      ? <>存储读取于 <EntitlementTime value={value.observed_at} /></>
-      : <>数据更新时间：{new Date(value.observed_at).toLocaleString("zh-CN")}</>}</p>}
+    {!emphasizeAvailability && capacityRules}
+    {!emphasizeAvailability && value && <p className={styles.observed}>数据更新时间：{new Date(value.observed_at).toLocaleString("zh-CN")}</p>}
     {!readOnly&&!canPurchase&&<p>当前身份没有扩容购买权限。</p>}
     {!ready&&raw!=="__loading__"&&<p role="alert">原订单恢复信息暂不可读，购买已暂停，请联系支持核对。</p>}
     {pending.value&&<div><p>有一笔待确认的原订单。恢复会使用原报价与原请求，不会创建第二笔购买。</p><Button variant="outline" disabled={busy||(!pending.value.orderId&&!canPurchase)} onClick={()=>void submit(pending.value!)}>恢复原订单</Button>{pending.value.orderId&&<span> 订单：{pending.value.orderId}</span>}</div>}
