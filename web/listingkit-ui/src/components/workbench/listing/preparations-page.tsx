@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ListingStageTabs } from "./listing-stage-tabs";
+import { ListingStagePage } from "./listing-stage-page";
 import {SourceMaterialsPanel} from "./source-materials-panel";
 import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
@@ -15,7 +15,7 @@ import { ListingConfiguration, ListingConfigurationStep, ListingContinuationNoti
 import { listSupplyPreparations, readSupplyPreparation, listSupplySources, readSupplySource, type SupplyScope } from "@/lib/api/supply-chain";
 import { preparationPageSchema, sourcePageSchema, sourceDetailSchema, type SupplyPreparation } from "@/lib/contracts/supply-chain";
 import { isResearchFixtureProduct } from "@/lib/contracts/product-collection";
-import { ConsolePage, ConsoleState } from "../console/console-page";
+import { ConsoleState } from "../console/console-page";
 
 function sourceLabel(productKey: string) {
   return isResearchFixtureProduct(productKey) ? "合成原件" : productKey;
@@ -25,8 +25,8 @@ export function PreparationsPage({ initialPreparation,completionAvailable=false,
   const context = useWorkbenchContext();
   const userId=context.user?.id, organizationId=context.effectiveOrganization?.id;
   const scope = useMemo(() => userId && organizationId ? {userId,organizationId} : null, [userId,organizationId]);
-  if (context.isLoading || context.isSwitching) return <ConsoleState kind="loading" title="正在确认企业上下文" />;
-  if (!scope || context.error || context.blockingError || context.selectionRequired) return <ConsoleState kind="error" title="企业或登录上下文不可用" />;
+  if (context.isLoading || context.isSwitching) return <ConsoleState kind="loading" title="正在确认当前企业" />;
+  if (!scope || context.error || context.blockingError || context.selectionRequired) return <ConsoleState kind="error" title="请先确认登录身份与当前企业" />;
   return <ScopedPreparations key={`${scope.userId}:${scope.organizationId}:${initialPreparation ?? ""}`} scope={scope} initialPreparation={initialPreparation} completionAvailable={completionAvailable} sourceMaterialsAvailable={sourceMaterialsAvailable} />;
 }
 function ScopedPreparations({ scope, initialPreparation,completionAvailable,sourceMaterialsAvailable }: { scope: SupplyScope; initialPreparation?: string;completionAvailable:boolean;sourceMaterialsAvailable:boolean }) {
@@ -62,8 +62,10 @@ function ScopedPreparations({ scope, initialPreparation,completionAvailable,sour
     if (detailID) void readSupplySource(scope, detailID, controller.signal).then(value => { if (alive) setDetail(value); }).catch(() => { if (alive) setError(true); });
     return () => { alive = false; controller.abort(); };
   }, [scope, detailID]);
-  return <ConsolePage className="space-y-3" title="商品刊登" description="配置一次上传任务，资料缺失先补全；审核及应用后，明确继续原任务。" actions={<Button variant="outline" disabled={loading} onClick={() => {setLoading(true);setError(false);setDetail(undefined);setDetailID("");setReload(value => value + 1);}}>刷新</Button>}>
-    <ListingStageTabs current="waiting" context={{preparation:selected,mode:completionAvailable?"local":undefined}}/>
+  return <ListingStagePage
+    current="waiting"
+    context={{ preparation: selected, mode: completionAvailable ? "local" : undefined }}
+    contentClassName="space-y-3" description="配置一次上传任务，资料缺失先补全；审核及应用后，明确继续原任务。" actions={<Button variant="outline" disabled={loading} onClick={() => {setLoading(true);setError(false);setDetail(undefined);setDetailID("");setReload(value => value + 1);}}>刷新</Button>}>
     {sourceMaterialsAvailable && pendingSource?.targetPlatform==="product" && pendingSource.itemId ? <Button variant="outline" onClick={()=>setMaterialsID(pendingSource.itemId!)}>返回来源素材并核实</Button>:null}
     {materialsID && sourceMaterialsAvailable ? <SourceMaterialsPanel scope={scope} sourceId={materialsID} onClose={()=>setMaterialsID("")}/>:null}
     <ListingConfiguration>
@@ -125,5 +127,5 @@ function ScopedPreparations({ scope, initialPreparation,completionAvailable,sour
         </section>}
       </CardContent>
     </Card> : null}
-  </ConsolePage>;
+  </ListingStagePage>;
 }

@@ -1,14 +1,12 @@
 import { connection } from "next/server";
 import { notFound } from "next/navigation";
 import { PreparationsPage } from "@/components/workbench/listing/preparations-page";
-import { ListingStageTabs } from "@/components/workbench/listing/listing-stage-tabs";
-import { listingHome } from "@/lib/workbench/listing-navigation";
+import { ListingStagePage } from "@/components/workbench/listing/listing-stage-page";
 import { ListingPage } from "@/components/workbench/listing/listing-page";
 import { CompletionDraftsPage } from "@/components/workbench/listing/completion-drafts-page";
 import { stageSchema } from "@/lib/contracts/supply-chain";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
-import { ConsolePage, ConsoleState } from "@/components/workbench/console/console-page";
-import { findConsoleRoute } from "@/lib/workbench/console-navigation";
+import { ConsoleState } from "@/components/workbench/console/console-page";
 import { isReportSheinTargetAvailable } from "@/lib/server/report-center-availability";
 import { z } from "zod";
 import { shopifyMediaPreviewInput, shopifyMediaProductNumber } from "@/lib/contracts/shopify-media-preview";
@@ -44,15 +42,13 @@ export default async function Page({params,searchParams}:{params:Promise<{stage:
   return <ListingPage shopifyMediaTrial={target}/>;
  }
  if(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED!=="true"||!full&&(!(preparation||completion)||stage.data!=="waiting")&&(!completion||stage.data!=="missing")){
-  const route=findConsoleRoute(listingHome+"/"+stage.data)??findConsoleRoute(listingHome)!;
   const context=Object.fromEntries(["preparation","store","operation","plan"].flatMap(key=>{
    const value=query[key];
    return typeof value==="string"&&isAcquisitionUUID(value)?[[key,value]]:[];
   }));
-  return <ConsolePage title="商品刊登" breadcrumbs={route.trail} description="按目标店铺整理商品资料并查看上传结果。">
-    <ListingStageTabs current={stage.data} context={context}/>
-    <ConsoleState kind="unavailable" title="平台处理尚未配置">此阶段需要正式官方应用、SHEIN 渠道及供应链运行配置。已保存的商品和待上传批次仍保留在原入口。</ConsoleState>
-  </ConsolePage>;
+  return <ListingStagePage current={stage.data} context={context} description="按目标店铺整理商品资料并查看上传结果。">
+    <ConsoleState kind="unavailable" title="当前阶段暂未开放">可返回待上传查看已保存的商品和批次。</ConsoleState>
+  </ListingStagePage>;
  }
  const read=(name:string)=>{const value=query[name];if(value===undefined)return undefined;if(typeof value!=="string"||!isAcquisitionUUID(value))notFound();return value};
  const record=read("record");
