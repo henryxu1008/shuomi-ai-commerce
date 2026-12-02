@@ -56,14 +56,26 @@ async function deliveryFile(scope: ImageSetScope, path: string, type: string, ma
     const parsed = await readBoundedStrictJSON(response, 128 * 1024, signal) as { code?: string; error?: { code?: string } } | null;
     throw new ImageSetError(parsed?.code ?? parsed?.error?.code ?? "IMAGE_DELIVERY_FILE_UNAVAILABLE", response.status);
   }
-  const bytes = Number(response.headers.get("content-length"));
-  if (response.status !== 200 || response.headers.get("content-type") !== type ||
-      !Number.isSafeInteger(bytes) || bytes < 1 || bytes > max) {
+  // An intermediary may frame the response without Content-Length.
+  const declared = response.headers.get("content-length");
+  const bytes = declared === null ? undefined : Number(declared);
+  if (response.status !== 200 || response.headers.get("content-type") !== type || !response.body ||
+      (bytes !== undefined && (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > max))) {
     void response.body?.cancel().catch(() => undefined);
     throw new ImageSetError("IMAGE_DELIVERY_FILE_UNAVAILABLE", 502);
   }
-  const data = await response.arrayBuffer();
-  if (data.byteLength !== bytes) throw new ImageSetError("IMAGE_DELIVERY_FILE_UNAVAILABLE", 502);
+  let size = 0;
+  const bounded = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      size += chunk.byteLength;
+      if (size > (bytes ?? max)) throw new ImageSetError("IMAGE_DELIVERY_FILE_UNAVAILABLE", 502);
+      controller.enqueue(chunk);
+    },
+  }), { signal });
+  const data = await new Response(bounded).arrayBuffer();
+  if (!data.byteLength || (bytes !== undefined && data.byteLength !== bytes)) {
+    throw new ImageSetError("IMAGE_DELIVERY_FILE_UNAVAILABLE", 502);
+  }
   const digest = await crypto.subtle.digest("SHA-256", data);
   const hash = Array.from(new Uint8Array(digest), (part) => part.toString(16).padStart(2, "0")).join("");
   signal.throwIfAborted();
