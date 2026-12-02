@@ -358,9 +358,8 @@ function ScopedPage({
     return <ConsolePage title={route.node.label} className={kind === "products" ? styles.productsPage : undefined} breadcrumbs={route.trail} description={kind === "products" ? productDescription : "同步并查看店铺的平台商品、订单、物流和异常记录。"}><ConsoleState kind="unavailable" title={caps.isFetching?"正在确认店铺同步状态":caps.data.runtimeReady?(kind==="products"?"店铺同步内部已就绪，平台待配置":"店铺同步内部已就绪，SHEIN 待配置"):"店铺同步暂不可用"}>配置和本店资格齐备后才开放平台读取与同步；当前没有发起同步。</ConsoleState><SelectedStoreReadiness storeId={store} scope={scope} permissions={permissions} caps={caps} kind={kind}/></ConsolePage>;
   }
   const selectedPlatform = productPlatforms.find(option => option.value === platform);
-  const productScope = store
-    ? names.get(store) ?? "指定店铺"
-    : selectedPlatform ? `${selectedPlatform.label} 授权店铺` : "全部可同步的授权店铺";
+  const productStoreGroup = selectedPlatform ? `${selectedPlatform.label} 店铺` : "全部可查看店铺";
+  const productScope = store ? names.get(store) ?? "指定店铺" : productStoreGroup;
   const syncButton = (
     <Button disabled={!canStart || !hasSelectedStores} onClick={begin}>
       <RefreshCw aria-hidden="true" />
@@ -378,7 +377,7 @@ function ScopedPage({
           resetPage();
         }}
       >
-        <option value="">{singleStoreOrder ? `请选择 ${orderPlatformName} 店铺` : "全部授权店铺"}</option>
+        <option value="">{kind === "products" ? productStoreGroup : singleStoreOrder ? `请选择 ${orderPlatformName} 店铺` : "全部授权店铺"}</option>
         {stores.data?.filter(s=>!platform||s.platform===platform).map((s) => (
           <option key={s.id} value={s.id}>
             {s.name}
@@ -417,7 +416,7 @@ function ScopedPage({
         <Card role="region" aria-labelledby="store-products-sync" className={styles.productSync}>
           <div>
             <h2 id="store-products-sync">选择店铺与同步商品</h2>
-            <p>{caps.data?.canSync ? "页面显示已保存的记录。如需获取平台最新商品，请手动同步。" : "页面显示已保存的商品记录。"}</p>
+            <p>{caps.data?.canSync ? "页面显示已保存的记录。手动同步时会核对各店的授权和服务状态。" : "页面显示已保存的商品记录。"}</p>
           </div>
           <div className={styles.productSyncControls}>
             {storePicker}
