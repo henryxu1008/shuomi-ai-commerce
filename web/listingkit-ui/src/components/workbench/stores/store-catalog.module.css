@@ -37,3 +37,127 @@
 .readinessDisclosure summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 .readinessDisclosure[open] { flex-basis:100%; }
+
+.catalogPage :global(.console-page-actions) {
+  gap: 8px;
+}
+
+.catalogPage .metric {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.catalogPage .metricIcon {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.catalogPage .metricNote {
+  grid-column: 1 / -1;
+}
+
+.catalogReadiness {
+  margin-top: 12px;
+}
+
+.catalogReadiness summary {
+  width: fit-content;
+  padding: 4px 0;
+  color: var(--primary);
+  cursor: pointer;
+  font-size: var(--label-text-size);
+}
+
+.catalogReadiness summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.catalogReadiness .readiness {
+  margin-block: 8px 0;
+}
+
+.catalogPage .coverage {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.catalogPage .filters {
+  grid-template-columns: minmax(170px, 1fr) minmax(0, 3.6fr);
+  gap: 10px;
+}
+
+.filterControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.filterActions {
+  display: flex;
+  gap: 8px;
+}
+
+.filterControls select {
+  width: auto;
+  flex: 1 1 108px;
+}
+
+.catalogList {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.catalogPage .identity h3,
+.catalogPage .identity p {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+@media (max-width: 1150px) {
+  .catalogPage .filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .catalogPage .search {
+    grid-column: auto;
+  }
+}
+
+@media (max-width: 540px) {
+  .catalogPage .metric {
+    padding: 10px 12px;
+    column-gap: 4px;
+  }
+
+  .catalogPage .filterControls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .catalogPage .filterControls select {
+    width: 100%;
+  }
+
+  .filterActions {
+    grid-column: 1 / -1;
+  }
+
+  .filterActions button {
+    flex: 1;
+  }
+
+  .catalogPage .facts > div,
+  .catalogPage .facts > a > div {
+    grid-template-rows: auto auto;
+    align-content: start;
+    row-gap: 4px;
+  }
+
+  .catalogList {
+    padding: 10px;
+  }
+}
