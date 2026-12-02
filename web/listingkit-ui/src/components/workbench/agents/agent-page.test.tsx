@@ -119,6 +119,56 @@ it("places the two business workflows in the agent grid and includes them in the
  expect(within(list).getByRole("article",{name:"智能选品智能体"})).toBeVisible();
 });
 
+it("combines the market keyword and category, and resets to the permitted directory without another request", async () => {
+  const fetch = vi.fn(async () => Response.json({ items: marketEntries(), nextCursor: "" }));
+  vi.stubGlobal("fetch", fetch);
+  render(<AgentPage mode="market"/>);
+  await screen.findByRole("article", { name: "商品内容与本地化" });
+  const listing = within(screen.getByRole("region", { name: "智能体列表" }));
+
+  fireEvent.click(listing.getByRole("button", { name: "商品" }));
+  fireEvent.change(listing.getByRole("searchbox", { name: "搜索智能体" }), { target: { value: " 市场调研 " } });
+  fireEvent.click(listing.getByRole("button", { name: "搜索" }));
+  expect(listing.getByRole("heading", { name: "未找到匹配的智能体" })).toBeVisible();
+  fireEvent.click(listing.getByRole("button", { name: "选品" }));
+  expect(listing.getByRole("article", { name: "市场调研智能体" })).toBeVisible();
+  expect(listing.queryByRole("article", { name: "智能选品智能体" })).not.toBeInTheDocument();
+  fireEvent.click(listing.getByRole("button", { name: "重置" }));
+  expect(listing.getByRole("searchbox", { name: "搜索智能体" })).toHaveValue("");
+  expect(listing.getByRole("button", { name: "全部" })).toHaveAttribute("aria-pressed", "true");
+  expect(listing.getByRole("article", { name: "智能选品智能体" })).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("keeps access to other catalog pages when the current page has no matches", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(
+    url.includes("cursor=cursor-b") ? { items: [], nextCursor: "" } : { items: [item], nextCursor: "cursor-b" },
+  )));
+  render(<AgentPage mode="market"/>);
+  await screen.findByRole("article", { name: "商品内容与本地化" });
+  expect(screen.getByText("分类与搜索适用于当前页，可翻页查看更多智能体。")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  await waitFor(() => expect(screen.queryByRole("article", { name: "商品内容与本地化" })).not.toBeInTheDocument());
+  expect(screen.getByRole("button", { name: "返回智能体首页" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "返回智能体首页" }));
+  expect(await screen.findByRole("article", { name: "商品内容与本地化" })).toBeVisible();
+});
+
+it("filters managed agents locally without hiding status or configuration on reset", async () => {
+  const active = { ...item, agent: { ...item.agent, activation: "ENABLED", revision: "1", activationEpoch: "1" } };
+  const fetch = vi.fn(async () => Response.json({ items: [active], nextCursor: "" }));
+  vi.stubGlobal("fetch", fetch);
+  render(<AgentPage mode="mine"/>);
+  const list = within(await screen.findByRole("region", { name: "企业智能体管理" }));
+  expect(list.getByRole("article", { name: "商品内容与本地化" })).toBeVisible();
+  fireEvent.change(list.getByRole("searchbox", { name: "搜索智能体" }), { target: { value: "无匹配" } });
+  fireEvent.click(list.getByRole("button", { name: "搜索" }));
+  expect(list.getByRole("heading", { name: "未找到匹配的智能体" })).toBeVisible();
+  fireEvent.click(list.getByRole("button", { name: "重置" }));
+  expect(list.getByRole("button", { name: "能力配置" })).toBeVisible();
+  expect(fetch.mock.calls.length).toBeGreaterThan(0);
+});
+
 function modeFixture(agentId:string, canConfigure=true) {
   return {subject:{kind:"registered_agent",id:agentId},definition:{id:agentId,version:"v1.0.0"},mode:"default",revision:"0",policyVersion:"agent-execution-policy-v1",canConfigure,updatedAt:"2026-10-17T00:00:00Z",updatedBy:""};
 }

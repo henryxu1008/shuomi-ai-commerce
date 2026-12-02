@@ -9,6 +9,7 @@ import { useWorkbenchContext } from "@/components/providers/workbench-context-pr
 import type { ConfigurationScope } from "@/lib/api/agent-configuration";
 import { catalogPageSchema, type CatalogEntry } from "@/lib/contracts/agent-configuration";
 import { ConsoleState } from "../console/console-page";
+import { AgentCatalogSearch, matchesAgentKeyword } from "./agent-catalog-search";
 import { AgentMarket } from "./agent-market";
 import { AgentCapabilityDialog } from "./agent-capability-dialog";
 import { configurationError, useConfigurationRead } from "./agent-configuration-hooks";
@@ -51,6 +52,7 @@ export function AgentMine({ entries, scope, pageScoped, pagination }: {
   pagination?: ReactNode;
 }) {
   const [filter, setFilter] = useState("ALL");
+  const [keyword, setKeyword] = useState("");
   const [operations, setOperations] = useState<Record<string,string>>({});
   const [picker, setPicker] = useState(false);
   const [capability, setCapability] = useState<CatalogEntry["agent"]["agentId"] | null>(null);
@@ -65,7 +67,10 @@ export function AgentMine({ entries, scope, pageScoped, pagination }: {
   const groups = groupAgentEntries(entries);
   const enabled = groups.filter(group => groupActivation(group).active).length;
   const disabled = groups.filter(group => groupActivation(group).disabled).length;
-  const visible = groups.filter(group => filter === "ALL" || (filter === "ENABLED" ? groupActivation(group).active : groupActivation(group).disabled));
+  const visible = groups.filter(group =>
+    (filter === "ALL" || (filter === "ENABLED" ? groupActivation(group).active : groupActivation(group).disabled)) &&
+    matchesAgentKeyword(keyword, group.name, group.description, group.summary),
+  );
   const canConfigure = permissions.includes("workbench.agent.configure");
 
   return <section className={styles.mine} aria-label="企业智能体管理">
@@ -74,6 +79,7 @@ export function AgentMine({ entries, scope, pageScoped, pagination }: {
       <div className={styles.filters} role="group" aria-label="企业智能体状态">
         {[["ALL","全部",groups.length],["ENABLED","已启用",enabled],["DISABLED","已停用",disabled]].map(([value,label,count]) => <Button key={value} variant="outline" size="sm" className={styles.filter} aria-pressed={filter===value} onClick={()=>setFilter(String(value))}>{label} {count}</Button>)}
       </div>
+      <AgentCatalogSearch onSearch={setKeyword} onReset={() => { setFilter("ALL"); setKeyword(""); }} />
       <Button className={styles.enable} size="sm" variant="outline" disabled={!canConfigure} title={canConfigure ? undefined : "需要当前企业智能体配置权限"} onClick={()=>setPicker(true)}>启用智能体</Button>
     </div>
     <div className={styles.layout}>
@@ -86,7 +92,7 @@ export function AgentMine({ entries, scope, pageScoped, pagination }: {
           const usable = configuration.agent.activation==="ENABLED" && configuration.canUse ? configuration : undefined;
           const inspect = configuration.capabilities.some(cap=>["product.research.inspect","product.selection.inspect","shop.operations-diagnosis.inspect"].includes(cap.id) && cap.readiness==="AVAILABLE") ? configuration : undefined;
           const titleId = `mine-${group.id}`;
-          return <Card key={group.id} role="article" aria-labelledby={titleId} className={styles.card}>
+          return <Card key={group.id} role="article" aria-labelledby={titleId} className={styles.card} data-category={group.category}>
             <div className={styles.copy}>
               <h2 id={titleId}>{group.name}</h2>
               <p className={styles.description}>{group.description}</p>
@@ -107,7 +113,9 @@ export function AgentMine({ entries, scope, pageScoped, pagination }: {
             </div>
           </Card>;
         })}
-        {!visible.length ? <ConsoleState kind="empty" title={groups.length ? "当前企业尚无符合条件的智能体" : "当前企业尚未启用智能体"}><p>{groups.length ? "切换状态筛选查看其他智能体。" : "点击上方启用智能体，选择当前企业需要的能力。"}</p></ConsoleState> : null}
+        {!visible.length ? <ConsoleState kind="empty" title={keyword ? "未找到匹配的智能体" : groups.length ? "当前企业尚无符合条件的智能体" : pageScoped ? "本页暂无智能体" : "当前企业尚未启用智能体"}>
+          <p>{keyword ? "换个关键词、切换状态，或重置筛选后再试。" : groups.length ? "切换状态筛选查看其他智能体。" : canConfigure ? "点击上方启用智能体，选择当前企业需要的能力。" : "可从智能体市场查看目录，或联系企业管理员。"}</p>
+        </ConsoleState> : null}
         {pagination}
       </div>
       <aside aria-label="使用流程">

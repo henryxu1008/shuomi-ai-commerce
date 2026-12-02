@@ -36,15 +36,15 @@ const introductions = {
     ],
   },
   agents: {
-    label: "智能市场", title: "按岗位启用智能体，打造属于自己的AI电商团队",
-    subtitle: "根据选品、运营、设计、数据分析等业务岗位选择智能体，了解能力、配置要求与使用方式。",
+    label: "智能市场", title: "打造属于自己的 AI 电商团队",
+    subtitle: "按业务需求选择智能体，了解使用条件，并在当前企业配置和使用。",
     entries: [
-      ["01 · 岗位能力", "智能体市场", "按岗位和业务场景查找智能体，了解能力、适用范围和使用方式。", "适合：选择标准化岗位能力", "浏览智能体市场", "/workbench/agents/market"],
-      ["02 · 已启用能力", "我的智能体", "管理本企业智能体配置，查看启用状态和所需模型配置。", "适合：日常管理与配置查看", "管理我的智能体", "/workbench/agents/mine"],
-      ["03 · 专属需求", "智能体定制", "标准智能体无法满足需求时，可提交专属岗位和业务能力定制需求。", "适合：特殊流程与专属业务能力", "提交定制需求", "/workbench/agents/custom"],
+      ["", "智能体市场", "按业务分类和关键词查找智能体，了解适用场景及当前启用状态。", "", "浏览智能体", "/workbench/agents/market"],
+      ["", "我的智能体", "管理当前企业的智能体，查看状态和配置，进入支持的业务流程。", "", "查看我的智能体", "/workbench/agents/mine"],
+      ["", "智能体定制", "有特定业务流程时，可提交需求，由平台专员联系评估方案和费用。", "", "了解定制服务", "/workbench/agents/custom"],
     ],
-    flowTitle: "如何开始使用", flowSubtitle: "从选择岗位能力到参与业务，只需四步",
-    steps: [["选择智能体", "按岗位或业务场景查找合适的智能体"], ["查看岗位能力", "了解适用范围、调用方式和所需数据"], ["配置智能体", "确认权益、费用与企业模型配置"], ["开始使用", "就绪能力可在硕米 Chat 或任务中心使用"]],
+    flowTitle: "如何开始使用", flowSubtitle: "查找、了解、配置，再进入对应业务。",
+    steps: [["发现智能体", "按业务场景寻找适合的智能体"], ["了解能力", "查看适用范围和所需资料"], ["启用与配置", "有权限的成员在我的智能体中完成配置"], ["进入使用", "按所选智能体进入对应业务流程"]],
     notes: [
       ["使用位置", "启用后在哪里使用", "企业配置在“我的智能体”中管理。模型、计价和预算配置就绪后，才可在AI工作台执行对应能力。", "智能市场负责选择能力 · AI工作台负责执行任务"],
       ["服务说明", "能力、权益和费用均提前说明", "能力目录与配置不代表模型执行已经开放；具体准入、使用权益和费用以各能力页面为准。", "定制智能体由专员评估需求、交付周期和费用"],
@@ -109,13 +109,14 @@ const introductions = {
 export function PrimaryIntroduction({ kind, available = introductions[kind].entries.map(() => true), entryHrefs, notice, actions, children }: { kind: keyof typeof introductions; available?: readonly boolean[]; entryHrefs?: readonly string[]; notice?: string; actions?: ReactNode; children?: ReactNode }) {
   const data = introductions[kind], id = `primary-${kind}`;
   const isSkills = kind === "skills", isOrders = kind === "orders", compact = kind === "tools" || isSkills;
-  const entryTones = isOrders ? ["blue", "teal", "purple", "amber"] : ["teal", "blue", "purple"];
+  const isAgents = kind === "agents";
+  const entryTones = isAgents ? ["blue", "green", "purple"] : isOrders ? ["blue", "teal", "purple", "amber"] : ["teal", "blue", "purple"];
   const stepTones = isOrders ? ["blue", "teal", "purple", "amber", "blue"] : ["teal", "blue", "green", "purple"];
-  return <section className={`${styles.page} ${homeStyles.page} ${kind === "tools" ? homeStyles.tools : ""} ${isSkills ? homeStyles.skills : ""} ${isOrders ? homeStyles.orders : ""}`} aria-labelledby={id}>
+  return <section className={`${styles.page} ${homeStyles.page} ${kind === "tools" ? homeStyles.tools : ""} ${isSkills ? homeStyles.skills : ""} ${isOrders ? homeStyles.orders : ""} ${isAgents ? homeStyles.agents : ""}`} aria-labelledby={id}>
     <header className={styles.header}><p className={styles.eyebrow}>{data.label}</p><h1 id={id}>{data.title}</h1><p className={styles.subtitle}>{data.subtitle}</p>{actions ? <div className={homeStyles.headerActions}>{actions}</div> : null}</header>
     {notice ? <p role="status" className={styles.subtitle}>{notice}</p> : null}
-    <div className={`${styles.entries} ${compact ? homeStyles.entries : ""} ${isOrders ? homeStyles.orderEntries : ""}`}>{data.entries.map(([badge, title, description, audience, action, href], index) => {
-      const content = <>{isOrders ? <div className={homeStyles.orderEntryHeading}><h2>{title}</h2><span className={styles.badge}>{badge}</span></div> : isSkills ? <><div className={homeStyles.entryHeading}><span className={homeStyles.entryNumber} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><h2>{title}</h2></div><span className={`${styles.badge} ${homeStyles.skillBadge}`}>{badge}</span></> : kind === "tools" ? <div className={homeStyles.entryHeading}><span className={styles.badge}>{badge}</span><h2>{title}</h2></div> : <><span className={styles.badge}>{badge}</span><h2>{title}</h2></>}<p className={styles.description}>{description}</p>{audience ? <p className={styles.audience}>{audience}</p> : null}{"entryLabels" in data ? <div className={homeStyles.entryLabels}>{data.entryLabels[index].map(label => <span key={label}>{label}</span>)}</div> : null}<span className={styles.action}>{available[index] ? `${action}${compact || isOrders ? "" : " →"}` : "暂未启用"}</span></>;
+    <div className={`${styles.entries} ${compact ? homeStyles.entries : ""} ${isOrders ? homeStyles.orderEntries : ""} ${isAgents ? homeStyles.agentEntries : ""}`}>{data.entries.map(([badge, title, description, audience, action, href], index) => {
+      const content = <>{isOrders ? <div className={homeStyles.orderEntryHeading}><h2>{title}</h2><span className={styles.badge}>{badge}</span></div> : isSkills ? <><div className={homeStyles.entryHeading}><span className={homeStyles.entryNumber} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><h2>{title}</h2></div><span className={`${styles.badge} ${homeStyles.skillBadge}`}>{badge}</span></> : kind === "tools" ? <div className={homeStyles.entryHeading}><span className={styles.badge}>{badge}</span><h2>{title}</h2></div> : <>{badge ? <span className={styles.badge}>{badge}</span> : null}<h2>{title}</h2></>}<p className={styles.description}>{description}</p>{audience ? <p className={styles.audience}>{audience}</p> : null}{"entryLabels" in data ? <div className={homeStyles.entryLabels}>{data.entryLabels[index].map(label => <span key={label}>{label}</span>)}</div> : null}<span className={styles.action}>{available[index] ? `${action}${compact || isOrders || isAgents ? "" : " →"}` : "暂未启用"}</span></>;
       return available[index] ? <Link key={href} href={entryHrefs?.[index] ?? href} prefetch={false} className={styles.entry} data-tone={entryTones[index]}>{content}</Link> : <Card key={href} className={styles.entry} data-tone={entryTones[index]} data-state="unavailable">{content}</Card>;
     })}</div>
     {"features" in data ? <section className={homeStyles.features} aria-labelledby={`${id}-features`}>

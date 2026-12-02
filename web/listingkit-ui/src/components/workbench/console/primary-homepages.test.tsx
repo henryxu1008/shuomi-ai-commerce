@@ -21,7 +21,7 @@ vi.mock("@/lib/server/shein-records-availability", () => ({ isSheinRecordsAvaila
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); fixture.redirect.mockReset(); fixture.context.isSwitching = false; });
 
 it.each([
-  [AgentsPage, "按岗位启用智能体，打造属于自己的AI电商团队"],
+  [AgentsPage, "打造属于自己的 AI 电商团队"],
   [ToolsPage, "连接工具能力，让业务流程更高效"],
   [StorePage, "统一管理店铺、刊登、商品与订单"],
   [WorkbenchPage, "经营全局 · 一屏掌握"],
