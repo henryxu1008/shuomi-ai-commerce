@@ -21,6 +21,7 @@ type DeliveryMaterials struct {
 	RunAdmission      asset.ImageSetMutationAdmission
 	LocalAdmission    func(context.Context, asset.SourceSelection) error
 	OwnedSource       func(context.Context, string, string, int64) ([]byte, bool, error)
+	OwnedReference    func(context.Context, string, string) bool
 	ExternalSource    SourceByteReader
 	Generated         GeneratedMaterialByteReader
 }
@@ -144,32 +145,58 @@ func ReadApprovedDeliveryImages(ctx context.Context, approvals asset.ApprovalCom
 	return generated, nil
 }
 
+func (r DeliveryMaterials) publishedOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.SourceImage, error) {
+	fact, err := r.Publications.Read(ctx, source.TenantID, source.OriginalPublicationID)
+	if err != nil {
+		return nil, err
+	}
+	receipt := fact.Receipt
+	if receipt.ActorID != source.ActorID || receipt.OrganizationID != source.TenantID || receipt.ProductKey != source.ProductKey ||
+		receipt.CatalogPublicationID != source.OriginalPublicationID || receipt.CatalogVersion != source.OriginalSnapshotVersion ||
+		receipt.Producer != (sourcing.ProducerDescriptor{Kind: "own_product", Version: "v1"}) {
+		return nil, asset.ErrSourceApprovalForbidden
+	}
+	published := catalog.PublishedSnapshot{Identity: catalog.SnapshotIdentity{TenantID: receipt.OrganizationID, ProductKey: receipt.ProductKey},
+		Version: receipt.CatalogVersion, PublicationID: receipt.CatalogPublicationID, Snapshot: fact.Snapshot}
+	return r.IdentifyOriginals(published), nil
+}
+
+func (r DeliveryMaterials) ManagedOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.SourceImage, error) {
+	if r.OwnedReference == nil {
+		return nil, nil
+	}
+	originals, err := r.publishedOriginals(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	var managed []asset.SourceImage
+	for _, original := range originals {
+		if r.OwnedReference(ctx, source.ActorID, original.URL) {
+			managed = append(managed, original)
+		}
+	}
+	return managed, nil
+}
+
 func (r DeliveryMaterials) original(ctx context.Context, source asset.SourceSelection, id string) ([]byte, error) {
-	for _, original := range source.Images {
+	originals, err := r.publishedOriginals(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	for _, original := range originals {
 		if original.ID != id {
 			continue
 		}
-		fact, err := r.Publications.Read(ctx, source.TenantID, source.OriginalPublicationID)
-		if err != nil {
-			return nil, err
+		raw, handled, err := r.OwnedSource(ctx, source.ActorID, original.URL, collection.MaxMediaBytes)
+		if handled || err != nil {
+			return raw, err
 		}
-		receipt := fact.Receipt
-		if receipt.ActorID != source.ActorID || receipt.OrganizationID != source.TenantID || receipt.ProductKey != source.ProductKey ||
-			receipt.CatalogPublicationID != source.OriginalPublicationID || receipt.CatalogVersion != source.OriginalSnapshotVersion ||
-			receipt.Producer != (sourcing.ProducerDescriptor{Kind: "own_product", Version: "v1"}) {
-			return nil, asset.ErrSourceApprovalForbidden
-		}
-		published := catalog.PublishedSnapshot{Identity: catalog.SnapshotIdentity{TenantID: receipt.OrganizationID, ProductKey: receipt.ProductKey},
-			Version: receipt.CatalogVersion, PublicationID: receipt.CatalogPublicationID, Snapshot: fact.Snapshot}
-		for _, verified := range r.IdentifyOriginals(published) {
-			if verified.ID == original.ID && verified.URL == original.URL {
-				raw, handled, err := r.OwnedSource(ctx, receipt.ActorID, original.URL, collection.MaxMediaBytes)
-				if handled || err != nil {
-					return raw, err
-				}
+		for _, external := range source.Images {
+			if external.ID == original.ID && external.URL == original.URL {
 				return r.ExternalSource(ctx, imageagent.AuthorizedAsset{ID: original.ID, URL: original.URL}, asset.ImageDeliveryInputLimit)
 			}
 		}
+		break
 	}
 	return nil, asset.ErrSourceApprovalForbidden
 }

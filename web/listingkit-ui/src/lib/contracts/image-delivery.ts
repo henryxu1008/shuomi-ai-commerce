@@ -14,6 +14,10 @@ export const deliveryAvailabilitySchema = z.strictObject({
   height: z.literal(1024),
   maxBytes: z.literal(deliveryFileLimit),
   writeEnabled: z.boolean(),
+  managedOriginals: z.array(z.strictObject({
+    id: reference, displayUrl: z.string().max(4096).url().refine((value) => value.startsWith("https:")),
+    width: z.number().int().nonnegative(), height: z.number().int().nonnegative(),
+  })).max(4096).optional(),
   approved: z.array(z.strictObject({ approvalActionId: reference, assetId: reference,
     displayUrl: z.string().max(4096).url().refine((value) => /^https?:/.test(value)),
     width: z.number().int().nonnegative(), height: z.number().int().nonnegative(),
