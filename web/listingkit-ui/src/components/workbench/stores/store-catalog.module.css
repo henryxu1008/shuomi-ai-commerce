@@ -77,6 +77,11 @@
   margin-block: 8px 0;
 }
 
+.catalogPage .card:target {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .catalogPage .coverage {
   flex-wrap: wrap;
   justify-content: space-between;

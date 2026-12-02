@@ -52,15 +52,17 @@ it("keeps group management with the page actions for store readers", async () =>
  expect(within(dialog).queryByRole("button", { name: "新建分组" })).not.toBeInTheDocument();
 });
 
-it("keeps the action for confirmed issues when other stores are unknown", async () => {
+it("applies the server attention filter after a complete summary", async () => {
  state.search="platform=shein&page=2";
- Object.assign(state.data.metrics, { total: 2, normal: 0, attention: 1, unknown: 1, complete: false });
+ Object.assign(state.data.metrics, { total: 1, normal: 0, attention: 1, unknown: 0, complete: true });
+ state.data.pagination.total = 1;
  try {
    render(<StoreListPage/>);
-   expect(screen.getByText(/1 家店铺状态尚未完整确认/)).toBeVisible();
+   expect(screen.getByText(/有 1 家店铺需要处理/)).toBeVisible();
    await userEvent.setup().click(screen.getByRole("button", { name: "查看待处理" }));
    expect(state.push).toHaveBeenCalledWith("/workbench/stores?page=1&pageSize=20&platform=shein&attention=attention");
  } finally {
    Object.assign(state.data.metrics, { total: 0, normal: 0, attention: 0, unknown: 0, complete: true });
+   state.data.pagination.total = 0;
  }
 });
