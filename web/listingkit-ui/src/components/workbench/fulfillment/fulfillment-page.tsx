@@ -730,8 +730,7 @@ function ScopedPage({
               {detail.data && catalog.data ? (
                 <>
                   <p>
-                    原生履约需求：{detail.data.name} · 数据保存在当前企业独立
-                    ERPNext 站点。
+                    关联的履约单：{detail.data.name}
                   </p>
                   {step === "purchase" ? (
                     <ProcurementPanel

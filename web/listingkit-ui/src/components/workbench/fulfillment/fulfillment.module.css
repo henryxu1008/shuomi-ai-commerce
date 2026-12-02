@@ -163,4 +163,16 @@
   .recordsEntry {
     padding-inline: 14px;
   }
+
+  .navigationPage .fields {
+    width: 100%;
+  }
+
+  .navigationPage .tableWrap th {
+    white-space: nowrap;
+  }
+
+  .navigationPage .tableWrap input {
+    min-inline-size: 4rem;
+  }
 }
