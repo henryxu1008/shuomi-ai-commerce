@@ -65,6 +65,8 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
     persist({...intent,orderId:order.order_id});setMessage("正在核对原订单，请查看原订单结果；请勿重新购买。");
   },!intent.orderId)}
   const value=summary.data?.summary;
+  const summaryLoading = summary.isPending || summary.isFetching;
+  const capacityAvailable = !summaryLoading && !summary.isError && !!value;
   const capacityMetrics = value && [
     ["总容量", value.quota_bytes],
     ["已使用", value.occupied_bytes],
@@ -86,7 +88,7 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
         : !readOnly && <Button onClick={()=>prepare()} disabled={!ready||busy||!!pending.value||!value||!offer}>购买扩容包</Button>
       )}
     </div>
-    {summary.isPending||summary.isFetching?<p role="status">正在读取企业存储容量…</p>:summary.isError||!value?<p role="alert">存储容量服务暂不可用，本次未取得用量。请刷新重试。</p>:<>
+    {summaryLoading?<p role="status">正在读取企业存储容量…</p>:!capacityAvailable?<p role="alert">存储容量服务暂不可用，本次未取得用量。请刷新重试。</p>:<>
       {emphasizeAvailability ? (
         <dl className={`${styles.metrics} ${styles.capacityAvailability}`}>{availability}</dl>
       ) : (
@@ -96,20 +98,20 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
       {value.overage_bytes!=="0"&&<p role="alert">已超过当前容量 {gib(value.overage_bytes)}。新增文件已暂停；已有文件可以继续访问。</p>}
       {value.overage_bytes==="0"&&value.remaining_bytes==="0"&&<p role="alert">已达到当前容量，暂无剩余空间。新增文件已暂停；已有文件可以继续访问。</p>}
       {value.overage_bytes==="0"&&value.remaining_bytes!=="0"&&(BigInt(value.occupied_bytes)+BigInt(value.reserved_bytes))*BigInt(100)>=BigInt(value.quota_bytes)*BigInt(80)&&<p role="status">已使用与{emphasizeAvailability ? "暂留" : "预占"}空间合计已达到 80%，请关注剩余容量。</p>}
-      {emphasizeAvailability ? (
-        <details className={styles.capacityDetails}>
-          <summary>查看容量明细</summary>
-          <div>
-            <dl className={styles.metrics}>{capacityMetrics}</dl>
-            {capacityDescription}
-            {capacityCategories}
-            {expansionLots}
-            {capacityRules}
-            <p className={styles.observed}>存储读取于 <EntitlementTime value={value.observed_at} /></p>
-          </div>
-        </details>
-      ) : expansionLots}
+      {!emphasizeAvailability && expansionLots}
     </>}
+    {emphasizeAvailability && (
+      <details className={styles.capacityDetails}>
+        <summary>查看容量明细</summary>
+        <div>
+          {capacityAvailable && <dl className={styles.metrics}>{capacityMetrics}</dl>}
+          {capacityDescription}
+          {capacityAvailable && <>{capacityCategories}{expansionLots}</>}
+          {capacityRules}
+          {capacityAvailable && <p className={styles.observed}>存储读取于 <EntitlementTime value={value.observed_at} /></p>}
+        </div>
+      </details>
+    )}
     {!readOnly&&<div className={styles.offer}>{offer?<span>{gib(offer.storage_unit_bytes)} 扩容包 · {money(offer.unit_price_minor)} / 30 天</span>:<span>扩容价格本次未取得</span>}</div>}
     {!emphasizeAvailability && capacityRules}
     {!emphasizeAvailability && value && <p className={styles.observed}>数据更新时间：{new Date(value.observed_at).toLocaleString("zh-CN")}</p>}
