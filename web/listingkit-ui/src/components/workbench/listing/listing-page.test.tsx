@@ -320,8 +320,13 @@ it("shows the requested review list without requiring the publishing configurati
  expect(screen.getByRole("link",{name:/^待审核/})).toHaveAttribute("aria-current","page");expect(screen.queryByText("发布配置流程")).not.toBeInTheDocument();
 });
 
-it("navigates dedicated stage tabs with the current batch and store",async()=>{
- render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="review"/>);await screen.findByText("完整批次");expect(screen.getByRole("link",{name:/待上传/})).toHaveAttribute("href",`/workbench/listing/waiting?preparation=${prep}&store=${store}`);
+it("shows the current stage and returns to the same batch and store", async () => {
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="review" />);
+ await screen.findByText("完整批次");
+ expect(screen.getByRole("heading", { name: "待审核", level: 1 })).toBeVisible();
+ const waitingHref = `/workbench/listing/waiting?preparation=${prep}&store=${store}`;
+ expect(screen.getByRole("link", { name: /^待上传/ })).toHaveAttribute("href", waitingHref);
+ expect(screen.getByRole("link", { name: "刊登管理" })).toHaveAttribute("href", waitingHref);
 });
 
 it("keeps the selected saved operation when changing a dedicated stage",async()=>{
