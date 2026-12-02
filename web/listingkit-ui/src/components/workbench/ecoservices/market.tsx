@@ -10,7 +10,7 @@ import {Card} from "@/components/ui/card";
 import {Input} from "@/components/ui/input";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {ecoRequest,ecoPageSchema,type EcoListing,type EcoScope} from "@/lib/api/ecoservices";
-import {EcoBoundary,EcoPagination,ReadFailure,categories,yuan,useEcoCommands,NonPaymentNotice} from "./shared";
+import {EcoBoundary,EcoPagination,ReadFailure,categories,yuan,useEcoCommands,NonPaymentNotice,ecoSearchKeyword,ecoSearchTooLongMessage} from "./shared";
 import {FileUpload} from "./files";
 import "./market.css";
 
@@ -38,6 +38,7 @@ function Market({scope,nonPaymentOnly}:{scope:EcoScope;nonPaymentOnly:boolean}){
  const context=useWorkbenchContext(),[group,setGroup]=useState(""),[page,setPage]=useState(1),[selected,setSelected]=useState<EcoListing|null>(null),[description,setDescription]=useState(""),[files,setFiles]=useState<string[]>([]);
  const [draftSearch,setDraftSearch]=useState("");
  const [search,setSearch]=useState("");
+ const keyword=ecoSearchKeyword(draftSearch);
  const commands=useEcoCommands(scope);const canRead=context.permissions.includes("workbench.ecoservices.read"),canPurchase=!nonPaymentOnly&&context.permissions.includes("workbench.ecoservices.purchase");
  const params=new URLSearchParams({page:String(page),pageSize:"20"});
  if(group)params.set("group",group);
@@ -54,12 +55,16 @@ function Market({scope,nonPaymentOnly}:{scope:EcoScope;nonPaymentOnly:boolean}){
    </div>
    <form className="eco-catalog-search" role="search" aria-label="查找已发布服务" onSubmit={event=>{
     event.preventDefault();
-    setSearch(draftSearch.trim());
+    if(keyword===null)return;
+    setSearch(keyword);
     setPage(1);
    }}>
-    <Input type="search" aria-label="搜索服务名称" maxLength={200} placeholder="输入服务名称" value={draftSearch} onChange={event=>setDraftSearch(event.target.value)}/>
-    <Button type="submit">搜索</Button>
+    <Input type="search" aria-label="搜索服务名称" maxLength={200} placeholder="输入服务名称" value={draftSearch}
+      aria-invalid={keyword===null||undefined} aria-describedby={keyword===null?"eco-market-search-error":undefined}
+      onChange={event=>setDraftSearch(event.target.value)}/>
+    <Button type="submit" disabled={keyword===null}>搜索</Button>
     <Button type="button" variant="outline" onClick={()=>{setDraftSearch("");setSearch("");setGroup("");setPage(1)}}>重置</Button>
+    {keyword===null?<span id="eco-market-search-error" className="basis-full text-sm text-destructive">{ecoSearchTooLongMessage}</span>:null}
    </form>
   </Card>
   {query.isPending?<ConsoleState kind="loading" title="正在读取服务目录"/>:query.error?<ReadFailure error={query.error} retry={()=>void query.refetch()}/>:query.data?.listings?.length?<><div className="eco-market-grid">{query.data.listings.map(listing=>{const category=categories.find(c=>c.id===listing.category)!;return <Card className="eco-service-card" key={listing.id} data-tone={listing.category}><div className="eco-card-top"><span className="eco-tag">{category.group==="enterprise"?"企业服务":"店铺服务"}</span></div><h2>{listing.title}</h2><p className="eco-card-description">{listing.description}</p><ServiceItems category={listing.category} items={listing.items}/><p className="eco-provider">{listing.providerName} · {yuan(listing.priceMinor)}起</p><Button variant="outline" onClick={()=>{setSelected(listing);setDescription("");setFiles([])}}>查看详情 →</Button></Card>})}</div><EcoPagination page={page} total={query.data.total} onPage={setPage}/></>:showIntroductions?

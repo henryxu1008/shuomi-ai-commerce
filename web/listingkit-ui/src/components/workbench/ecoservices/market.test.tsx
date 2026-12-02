@@ -70,3 +70,18 @@ it("searches the published catalog through its read endpoint and distinguishes n
   expect(await screen.findByRole("heading", { name: "店铺代运营" })).toBeVisible();
   expect(screen.getByRole("searchbox", { name: "搜索服务名称" })).toHaveValue("");
 });
+
+it("explains an overlong Chinese search before requesting the catalog and clears the error on reset", async () => {
+  vi.mocked(ecoRequest).mockResolvedValue(empty);
+  mount();
+  await screen.findByRole("heading", { name: "公司注册" });
+  const input = screen.getByRole("searchbox", { name: "搜索服务名称" });
+  const form = screen.getByRole("search", { name: "查找已发布服务" });
+  fireEvent.change(input, { target: { value: "商".repeat(67) } });
+  expect(input).toHaveAccessibleDescription("搜索内容太长，请缩短后再试。");
+  fireEvent.submit(form);
+  expect(vi.mocked(ecoRequest).mock.calls.every(([, path]) => !path.includes("search="))).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "重置" }));
+  expect(input).not.toHaveAttribute("aria-invalid");
+  expect(screen.getByRole("button", { name: "搜索" })).toBeEnabled();
+});

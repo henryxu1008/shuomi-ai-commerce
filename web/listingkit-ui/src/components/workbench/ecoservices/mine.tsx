@@ -8,12 +8,13 @@ import {Card} from "@/components/ui/card";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {ecoRequest,ecoPageSchema,type EcoScope} from "@/lib/api/ecoservices";
-import {EcoBoundary,EcoPagination,ReadFailure,categories,serviceStates,financialStates,date,yuan,NonPaymentNotice} from "./shared";
+import {EcoBoundary,EcoPagination,ReadFailure,categories,serviceStates,financialStates,date,yuan,NonPaymentNotice,ecoSearchKeyword,ecoSearchTooLongMessage} from "./shared";
 import {RequestDetail} from "./request-detail";
 export function EcoservicesMine({nonPaymentOnly=false,initialSide="buyer"}:{nonPaymentOnly?:boolean;initialSide?:"buyer"|"provider"}={}){return <EcoBoundary>{scope=><Mine key={scope.userId+scope.organizationId} scope={scope} nonPaymentOnly={nonPaymentOnly} initialSide={initialSide}/>}</EcoBoundary>}
 function Mine({scope,nonPaymentOnly,initialSide}:{scope:EcoScope;nonPaymentOnly:boolean;initialSide:"buyer"|"provider"}){
  const context=useWorkbenchContext(),[page,setPage]=useState(1),[search,setSearch]=useState(""),[category,setCategory]=useState(""),[selectedSide,setSide]=useState(initialSide),[stage,setStage]=useState(""),[from,setFrom]=useState(""),[to,setTo]=useState(""),[selected,setSelected]=useState("");
  const [draftSearch,setDraftSearch]=useState("");
+ const keyword=ecoSearchKeyword(draftSearch);
  const canRead=context.permissions.includes("workbench.ecoservices.read"),canManage=context.permissions.includes("workbench.ecoservices.manage");
  const side=canManage?selectedSide:"buyer";
  const params=new URLSearchParams({page:String(page),pageSize:"20",side});if(search)params.set("search",search);if(category)params.set("category",category);if(stage)params.set("stage",stage);if(from)params.set("from",new Date(from+"T00:00:00").toISOString());if(to)params.set("to",new Date(to+"T23:59:59.999").toISOString());
@@ -27,16 +28,20 @@ function Mine({scope,nonPaymentOnly,initialSide}:{scope:EcoScope;nonPaymentOnly:
    <Card className="eco-mine-search">
     <form className="eco-filter" role="search" aria-label="查询服务记录" onSubmit={event=>{
      event.preventDefault();
-     setSearch(draftSearch.trim());
+     if(keyword===null)return;
+     setSearch(keyword);
      setPage(1);
     }}>
-     <label>服务名称或编号<Input type="search" maxLength={200} placeholder="输入服务名称或编号" value={draftSearch} onChange={event=>setDraftSearch(event.target.value)}/></label>
+     <label>服务名称或编号<Input type="search" maxLength={200} placeholder="输入服务名称或编号" value={draftSearch}
+      aria-invalid={keyword===null||undefined} aria-describedby={keyword===null?"eco-mine-search-error":undefined}
+      onChange={event=>setDraftSearch(event.target.value)}/></label>
      <label>服务类型<select value={category} onChange={e=>{setCategory(e.target.value);setPage(1)}}><option value="">全部类型</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
      <label>当前身份<select value={side} onChange={e=>{setSide(e.target.value==="provider"?"provider":"buyer");setPage(1)}}><option value="buyer">我购买的服务</option>{canManage?<option value="provider">我提供的服务</option>:null}</select></label>
      <label>提交日期起<input type="date" value={from} onChange={e=>{setFrom(e.target.value);setPage(1)}}/></label>
      <label>提交日期止<input type="date" value={to} min={from} onChange={e=>{setTo(e.target.value);setPage(1)}}/></label>
-     <Button type="submit">查询</Button>
+     <Button type="submit" disabled={keyword===null}>查询</Button>
      <Button type="button" variant="outline" onClick={()=>{setDraftSearch("");setSearch("");setCategory("");setStage("");setFrom("");setTo("");setPage(1)}}>重置筛选</Button>
+     {keyword===null?<span id="eco-mine-search-error" className="basis-full text-sm text-destructive">{ecoSearchTooLongMessage}</span>:null}
     </form>
    </Card>
    {query.isPending?<ConsoleState kind="loading" title="正在读取已保存服务"/>:query.error?<ReadFailure error={query.error} retry={()=>void query.refetch()}/>:query.data?.requests?.length?<Card className="eco-table-card"><div className="eco-table-heading"><h2>服务记录</h2><span>共 {query.data.total} 项</span></div><div className="eco-table-wrap"><table className="eco-table"><thead><tr><th>服务名称</th><th>服务类型</th><th>服务进度</th><th>资金状态</th><th>费用</th><th>提交时间</th><th>操作</th></tr></thead><tbody>{query.data.requests.map(r=><tr key={r.id}><td>{r.title}<small>编号 {r.id}</small><small>{r.description.slice(0,60)}</small></td><td>{categories.find(c=>c.id===r.category)?.name}</td><td><span className="eco-status">{serviceStates[r.state]}</span></td><td>{financialStates[r.financialState]??"尚未收款"}</td><td>{r.quote?yuan(r.quote.amountMinor):"待报价"}</td><td>{date(r.createdAt)}</td><td><Button variant="outline" onClick={()=>setSelected(r.id)}>查看进度</Button></td></tr>)}</tbody></table></div><EcoPagination page={page} total={query.data.total} onPage={setPage}/></Card>:

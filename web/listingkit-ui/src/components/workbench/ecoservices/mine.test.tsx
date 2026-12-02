@@ -23,6 +23,9 @@ it("searches by service number while preserving the provider view", async () => 
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  render(<QueryClientProvider client={client}>{child}</QueryClientProvider>);
  const search=screen.getByRole("searchbox",{name:"服务名称或编号"});
+ fireEvent.change(search,{target:{value:"商".repeat(67)}});
+ expect(search).toHaveAccessibleDescription("搜索内容太长，请缩短后再试。");
+ expect(screen.getByRole("button",{name:"查询"})).toBeDisabled();
  fireEvent.change(search,{target:{value:" SV-01 "}});
  expect(vi.mocked(ecoRequest).mock.calls.every(([,path])=>!path.includes("search="))).toBe(true);
  fireEvent.click(screen.getByRole("button",{name:"查询"}));
