@@ -5,14 +5,21 @@ import {imageSetMethods,imageSetRequestSchema,imageSetSuccessStatus,imageSetResp
 
 export type ImageSetScope={userId:string;organizationId:string;kind:"acquisition"|"supply";contextId:string};
 export class ImageSetError extends Error { constructor(public code:string,public status=500,public capacityRetry=false,public winnerRunId?:string){super(code)} }
-function imageSetBase(scope:ImageSetScope){
+export function imageSetBase(scope:ImageSetScope){
  if(!isAcquisitionUUID(scope.contextId)||!scope.userId||!scope.organizationId)throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
  return scope.kind==="acquisition"?`/api/workbench/sourcing/1688/acquisitions/${scope.contextId}/images`:`/api/workbench/supply-preparations/sources/${scope.contextId}/images`;
 }
-export async function imageSetRequest<T>(scope:ImageSetScope,action:ImageSetRoute,schema:z.ZodType<T>,options:{runId?:string;requestKey?:string;body?:unknown;signal?:AbortSignal;query?:string;approvalId?:string}={}):Promise<T>{
+export async function imageSetRequest<T>(scope:ImageSetScope,action:ImageSetRoute,schema:z.ZodType<T>,options:{runId?:string;requestKey?:string;body?:unknown;signal?:AbortSignal;query?:string;approvalId?:string;deliveryActionId?:string}={}):Promise<T>{
  const method=imageSetMethods[action],mutation=method==="POST"&&action!=="preview"&&action!=="requirements";
  let path=imageSetBase(scope);
- if(action==="model-options"||action==="sources"||action==="prepare"||action==="requirements")path+="/"+action;
+ if(action.startsWith("delivery-")) {
+  if(scope.kind!=="supply")throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
+  if(action==="delivery-confirm")path+="/delivery/confirm";
+  else if(action==="delivery-status"||action==="delivery-close") {
+   if(!isAcquisitionUUID(options.deliveryActionId??""))throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
+   path+="/delivery/actions/"+options.deliveryActionId+(action==="delivery-close"?"/close":"");
+  }else throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
+ }else if(action==="model-options"||action==="sources"||action==="prepare"||action==="requirements")path+="/"+action;
  else if(action==="verify-prepare"){
   if(!isAcquisitionUUID(options.requestKey??""))throw new ImageSetError("INVALID_IMAGE_REQUEST",400);path+="/by-key/"+options.requestKey;
  }else if(action==="recent")path+="/runs";
@@ -46,7 +53,7 @@ export async function imageSetRequest<T>(scope:ImageSetScope,action:ImageSetRout
   const parsed=schema.safeParse(payload);
   if(response.status!==imageSetSuccessStatus(action)||!parsed.success)throw new ImageSetError(mutation?"OUTCOME_UNKNOWN":"INVALID_UPSTREAM_RESPONSE",mutation?503:502);
   const data=parsed.data;
-  if(!imageSetResponseMatches(action,data,{kind:scope.kind,contextId:scope.contextId,runId:options.runId,approvalId:options.approvalId}))throw new ImageSetError(mutation?"OUTCOME_UNKNOWN":"CONTEXT_CHANGED",mutation?503:409);
+  if(!imageSetResponseMatches(action,data,{kind:scope.kind,contextId:scope.contextId,runId:options.runId,approvalId:options.approvalId,deliveryActionId:options.deliveryActionId}))throw new ImageSetError(mutation?"OUTCOME_UNKNOWN":"CONTEXT_CHANGED",mutation?503:409);
   controller.signal.throwIfAborted();return data;
  }catch(error){if(error instanceof ImageSetError)throw error;throw new ImageSetError(mutation?"OUTCOME_UNKNOWN":"IMAGE_UNAVAILABLE",mutation?503:502)}
  finally{clearTimeout(deadline);options.signal?.removeEventListener("abort",abort)}

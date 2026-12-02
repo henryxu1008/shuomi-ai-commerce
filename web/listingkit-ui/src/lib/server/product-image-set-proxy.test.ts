@@ -3,6 +3,21 @@ import {buildWorkbenchBrowserResponse,buildWorkbenchUpstreamRequest} from "./wor
 const context="11111111-1111-4111-8111-111111111111",run="22222222-2222-4222-8222-222222222222",action="33333333-3333-4333-8333-333333333333";
 const path=["sourcing","1688","acquisitions",context,"images"];
 const expected=JSON.stringify({kind:"acquisition",contextId:context,runId:run});
+
+it("keeps exact private image delivery bytes and rejects untrusted binary response headers",async()=>{
+ const binding=JSON.stringify({kind:"supply",contextId:context});
+ const png=new Uint8Array([137,80,78,71,13,10,26,10]);
+ const options={headers:{"Content-Type":"image/png","Content-Length":String(png.length),"X-Image-Delivery-SHA256":"a".repeat(64),"X-Image-Delivery-Preview":"b".repeat(64),"Cache-Control":"public","Set-Cookie":"secret=1"}};
+ const preview=await buildWorkbenchBrowserResponse(new Response(png,options),"image-set-delivery-preview",binding);
+ expect(preview.status).toBe(200);
+ expect(new Uint8Array(await preview.arrayBuffer())).toEqual(png);
+ expect(preview.headers.get("Cache-Control")).toBe("private, no-store");
+ expect(preview.headers.has("Set-Cookie")).toBe(false);
+ const wrong=await buildWorkbenchBrowserResponse(new Response(png,{headers:{...options.headers,"Content-Length":"9"}}),"image-set-delivery-preview",binding);
+ expect(wrong.status).toBe(502);
+ const archive=await buildWorkbenchBrowserResponse(new Response(png,{headers:{"Content-Type":"application/zip","Content-Length":String(png.length),"Content-Disposition":"attachment; filename=untrusted.exe"}}),"image-set-delivery-download",binding);
+ expect(archive.headers.get("Content-Disposition")).toBe('attachment; filename="product-images.zip"');
+});
 it("binds member model choices to the source context and rejects leaked maintenance fields",async()=>{
  const read=await buildWorkbenchUpstreamRequest(request("GET","/model-options"),[...path,"model-options"],"token","actor");expect(read).not.toBeInstanceOf(Response);
  const option={unitVersion:"ai-micropoint-v1",route:{BindingID:"image-vip",RevisionID:"route-vip"},model:"gpt-image-2-vip",quality:"medium",resolution:"1024x1024",points:"1000000"};
