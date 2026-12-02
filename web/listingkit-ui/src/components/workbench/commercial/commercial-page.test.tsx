@@ -169,6 +169,29 @@ it("keeps resource reads independent of an unavailable store summary", async () 
   expect(await screen.findByRole("alert")).toHaveTextContent("本次未取得基础方案");
   expect(screen.queryByText("AI Token 分配额度")).not.toBeInTheDocument();
 });
+
+it("keeps available storage visible and read-only when resource balances fail", async () => {
+  state.context.storageCapacityAvailable = true;
+  state.resources.mockRejectedValueOnce({ code: "DEPENDENCY_UNAVAILABLE" });
+  storage.getStorageSummary.mockResolvedValueOnce({
+    organization_id: "org-B",
+    summary: {
+      base_bytes: "5368709120", quota_bytes: "5368709120", occupied_bytes: "1073741824",
+      reserved_bytes: "1073741824", remaining_bytes: "3221225472", overage_bytes: "0",
+      categories: { product_media: "1073741824" }, active_lots: [], more_lots: false,
+      observed_at: "2026-12-01T09:30:00Z",
+    },
+  });
+  render(tree());
+  const balances = within(screen.getByRole("region", { name: "企业资源余额" }));
+  expect(await balances.findByRole("alert")).toHaveTextContent("资源服务暂不可用");
+  const capacity = within(balances.getByRole("region", { name: "企业存储容量" }));
+  expect(await capacity.findByText("3.00 GiB")).toBeVisible();
+  expect(capacity.getByText("为上传、生成等操作暂留")).toBeVisible();
+  expect(capacity.queryByRole("button", { name: "购买扩容包" })).not.toBeInTheDocument();
+  expect(storage.getStorageOffers).not.toHaveBeenCalled();
+});
+
 it("shows prices without purchase controls and links directly to each wallet resource",async()=>{
   state.offers.mockResolvedValue({organization_id:"org-B",items:[{
     offer_id:"points",product_kind:"AI_POINT",resource_type:"ai_point",currency:"CNY",

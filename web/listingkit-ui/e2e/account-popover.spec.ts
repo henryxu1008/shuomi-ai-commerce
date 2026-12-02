@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { encode } from "@auth/core/jwt";
 import { expect, test } from "@playwright/test";
 import { openThemeSettings, selectColorMode } from "./workbench-theme";
+import { commercialOverviewFixture } from "../src/test/fixtures/commercial-overview";
+import { commercialResourcesFixture } from "../src/test/fixtures/commercial-resources";
 
 // Use the regular Next development server and Auth.js with a synthetic session.
 // The browser only uses the loopback server and reads a fixture organization.
@@ -413,6 +415,105 @@ test("switches all palettes across workbench pages and remembers the choice", as
   await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "forest-green");
   await expect(page.locator(".workbench-theme")).toHaveCount(0);
   await expect(page.locator("body")).not.toHaveCSS("background-color", "rgb(247, 245, 239)");
+});
+
+test("keeps catalog prices, purchase destinations and entitlement details in the aligned layout", async ({ page }) => {
+  const organization = "org";
+  const permissions = ["workbench.commercial.read", "workbench.commercial.purchase", "workbench.store.read"];
+  await page.route("**/api/workbench/context", route => route.fulfill({ json: {
+    user: { id: userId }, homeOrganizationId: organization, effectiveOrganizationId: organization,
+    effectiveMemberId: "member", selectionRequired: false, storageCapacityAvailable: true,
+    organizations: [{ id: organization, name: "测试企业", roles: ["listingkit_admin"], permissions }],
+  } }));
+  const offers = [
+    ["renewal", "STORE_RENEWAL_PERIOD", "store_renewal_period", "16800"],
+    ["points", "AI_POINT", "ai_point", "7"],
+    ["data", "DATA_ROW", "data_row", "1"],
+  ].map(([offer_id, product_kind, resource_type, unit_price_minor]) => ({
+    offer_id, product_kind, resource_type, unit_price_minor, currency: "CNY",
+    min_quantity: "1", max_quantity: "1000", pricing_version: "v1",
+  }));
+  const reads: Record<string, unknown> = {
+    "/api/workbench/commercial/overview": commercialOverviewFixture(organization),
+    "/api/workbench/commercial/resources": commercialResourcesFixture(organization),
+    "/api/workbench/commercial/resource-offers": { organization_id: organization, items: offers },
+    "/api/workbench/commercial/storage-offers": {
+      schema_version: "storage-price-catalog-v1", organization_id: organization,
+      items: [{ offer_id: "storage", product_kind: "STORAGE_CAPACITY_PACK", currency: "CNY",
+        unit_price_minor: "1990", min_quantity: "1", max_quantity: "10", storage_unit_bytes: "53687091200",
+        storage_duration_seconds: "2592000", pricing_version: "v1" }],
+    },
+    "/api/workbench/storage/summary": {
+      organization_id: organization, summary: {
+        base_bytes: "5368709120", quota_bytes: "59055800320", occupied_bytes: "1073741824",
+        reserved_bytes: "1073741824", remaining_bytes: "56908316672", overage_bytes: "0",
+        categories: { product_media: "1073741824" }, more_lots: false,
+        active_lots: [{ order_id: "trial-lot", bytes: "53687091200",
+          activated_at: "2026-12-01T00:00:00Z", expires_at: "2026-12-31T00:00:00Z" }],
+        observed_at: "2026-12-02T00:00:00Z",
+      },
+    },
+  };
+  const writeRequests: string[] = [];
+  for (const pattern of ["**/api/workbench/commercial/**", "**/api/workbench/storage/summary"]) {
+    await page.route(pattern, route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() !== "GET") {
+        writeRequests.push(path);
+        return route.fulfill({ status: 405 });
+      }
+      return reads[path]
+        ? route.fulfill({ json: reads[path] })
+        : route.fulfill({ status: 404, json: { code: "NOT_FOUND" } });
+    });
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/workbench/plans");
+  await page.getByRole("link", { name: "进入套餐方案", exact: true }).click();
+  const charges = page.getByRole("region", { name: "收费构成" });
+  const priceCards = charges.getByRole("link");
+  await expect(priceCards).toHaveCount(4);
+  await expect(charges.getByText("¥0.07 / 点")).toBeVisible();
+  await expect(charges.getByText("¥19.90 / 扩容包")).toBeVisible();
+  const cardTops = () => priceCards.evaluateAll(cards => cards.map(card => Math.round(card.getBoundingClientRect().top)));
+  await expect.poll(async () => new Set(await cardTops()).size).toBe(1);
+  await charges.getByRole("link", { name: /^AI 点数/ }).click();
+  await expect(page).toHaveURL(/\/workbench\/plans\/top-up#ai_point$/);
+  await expect(page.getByRole("region", { name: "AI 点数购买" })).toBeVisible();
+  await page.goBack();
+  await page.getByRole("link", { name: "查看我的权益", exact: true }).click();
+  const resources = page.getByRole("region", { name: "企业资源余额" });
+  await expect(resources.getByText("9,007,199,254.740993 点", { exact: true })).toHaveCount(1);
+  const tiles = resources.getByRole("region", { name: /余额$|企业存储容量/ });
+  await expect(tiles).toHaveCount(4);
+  await expect.poll(async () => new Set(await tiles.evaluateAll(cards => cards.map(card => Math.round(card.getBoundingClientRect().top)))).size).toBe(1);
+  await expect(resources.getByText("尚无资源记录")).toBeVisible();
+  const storage = resources.getByRole("region", { name: "企业存储容量" });
+  await expect(storage.getByText("53.00 GiB", { exact: true })).toBeVisible();
+  await storage.getByText("查看容量明细", { exact: true }).click();
+  await expect(storage.getByText(/扩容包 · 到期时间/)).toBeVisible();
+  await expect(storage.getByRole("button", { name: "购买扩容包" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "店铺服务权益" }).getByText("2 家")).toBeVisible();
+  await expect(page.getByRole("link", { name: "管理资源与额度" })).toHaveAttribute("href", "/workbench/account/organization/resources");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const themeSettings = await openThemeSettings(page);
+  await themeSettings.getByRole("combobox", { name: "配色方案" }).selectOption({ label: "深绿" });
+  await themeSettings.getByRole("combobox", { name: "明暗模式" }).selectOption("light");
+  await page.keyboard.press("Escape");
+  const header = page.locator("main .console-page-header");
+  await expect(header).toHaveCSS("background-color", "rgb(255, 253, 248)");
+  await expect.poll(async () => new Set(await tiles.evaluateAll(cards => cards.map(card => Math.round(card.getBoundingClientRect().top)))).size).toBe(4);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("link", { name: "查看套餐方案", exact: true }).click();
+  await expect(header).toHaveCSS("background-color", "rgb(255, 253, 248)");
+  await expect.poll(async () => new Set(await cardTops()).size).toBe(4);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("navigation", { name: "面包屑" }).getByRole("link", { name: "套餐与权益" }).click();
+  await expect(page).toHaveURL(/\/workbench\/plans$/);
+  expect(writeRequests).toEqual([]);
 });
 
 test.describe("workbench notification and store overlays", () => {

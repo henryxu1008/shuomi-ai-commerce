@@ -2,6 +2,7 @@
 
 import {formatMicropoints,parseDisplayPoints} from "@/lib/contracts/ai-points";
 import { useQuery } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { getCommercialResources, type CommercialResources } from "@/lib/api/commercial-billing";
 import { EntitlementTime } from "./entitlement-time";
 import entitlementStyles from "./entitlements.module.css";
+import subpageStyles from "./commercial-subpages.module.css";
 import styles from "./commercial.module.css";
 
 const definitions = [
@@ -17,7 +19,7 @@ const definitions = [
   { type: "data_row", name: "数据额度", color: "purple", unit: "条", note: "按数据条数计量，不以操作次数或存储字节替代。" },
 ] as const;
 
-export function EnterpriseResources({ userId, organizationId, scope, sequence, showSummary = false, hideActions = false, memberResourcesAnchor, showObservation = true }: { userId: string; organizationId: string; scope: string; sequence: number; showSummary?: boolean; hideActions?: boolean; memberResourcesAnchor?: string; showObservation?: boolean }) {
+export function EnterpriseResources({ userId, organizationId, scope, sequence, showSummary = false, hideActions = false, memberResourcesAnchor, showObservation = true, storagePanel }: { userId: string; organizationId: string; scope: string; sequence: number; showSummary?: boolean; hideActions?: boolean; memberResourcesAnchor?: string; showObservation?: boolean; storagePanel?: ReactNode }) {
   const response = useQuery({ queryKey: ["workbench", "commercial-resources", userId, organizationId, scope, sequence], queryFn: ({ signal }) => getCommercialResources(userId, organizationId, signal), gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false });
   const loading = response.isPending || response.isFetching;
   const data = !loading && !response.isError && response.data?.organization_id === organizationId ? response.data : undefined;
@@ -38,59 +40,59 @@ export function EnterpriseResources({ userId, organizationId, scope, sequence, s
   const wallet = <Link href="/workbench/plans/top-up" prefetch={false}>查看钱包与充值状态</Link>;
   if (showSummary) {
     return (
-      <Card role="region" aria-labelledby="entitlement-balances" className={entitlementStyles.ledger}>
-        <div className={entitlementStyles.ledgerHeader}>
-          <h2 id="entitlement-balances">企业资源余额</h2>
+      <section aria-labelledby="entitlement-balances" className={subpageStyles.section}>
+        <div className={subpageStyles.sectionHeader}>
+          <h2 id="entitlement-balances" className={subpageStyles.title}>企业资源余额</h2>
           {data && showObservation && <p className={entitlementStyles.metadata}>余额读取于 <EntitlementTime value={data.observed_at} /></p>}
         </div>
         {loading ? <p role="status">正在读取企业资源余额</p> : !data ? (
           <p role="alert">{errors[code] ?? "暂时无法查看企业资源"}，请刷新重试。</p>
-        ) : (
-          <ul className={entitlementStyles.resourceList}>
-            {values.map(({ name, type, unit, resource, total, note }) => {
+        ) : null}
+        {(data || storagePanel) && (
+          <div className={subpageStyles.tiles} data-storage={!!storagePanel || undefined}>
+            {data && values.map(({ name, type, unit, resource, total, note, color }) => {
               const recorded = resource?.state === "recorded" ? resource : null;
               const updatedAt = recorded?.updated_at;
               return (
-                <li key={type}>
-                  <section className={entitlementStyles.resourceRow} aria-label={`${name}余额`}>
-                    <div>
-                      <h3 className={entitlementStyles.resourceName}>{name}</h3>
-                      {total !== undefined ? (
-                        <>
-                          <strong className={entitlementStyles.resourceBalance}>{amountWithUnit(total, unit)}</strong>
-                          <p className={entitlementStyles.metadata}>{type === "ai_point" ? "企业可用" : "企业合计可用"}</p>
-                        </>
-                      ) : (
-                        <p className={entitlementStyles.metadata}>尚无资源记录</p>
-                      )}
-                    </div>
-                    {recorded && (
-                      <dl className={entitlementStyles.resourceFacts} data-with-member-balances={type !== "ai_point"}>
-                        {type !== "ai_point" && (
-                          <>
-                            <ResourceFact label="未分配（管理员可用）" value={recorded.available} unit={unit} />
-                            <ResourceFact label="成员可用" value={recorded.allocated} unit={unit} />
-                          </>
-                        )}
-                        <ResourceFact label="预留" value={recorded.reserved} unit={unit} />
-                        <ResourceFact label="已用" value={recorded.consumed} unit={unit} />
-                        {recorded.debt !== "0" && <ResourceFact label="待偿还" value={recorded.debt} unit={unit} />}
-                      </dl>
+                <Card key={type} className={`${subpageStyles.tile} ${styles[color]}`} role="region" aria-label={`${name}余额`}>
+                  <div>
+                    <h3>{name}</h3>
+                    {total !== undefined ? (
+                      <>
+                        <strong className={subpageStyles.figure}>{amountWithUnit(total, unit)}</strong>
+                        <p className={entitlementStyles.metadata}>{type === "ai_point" ? "企业可用" : "企业合计可用"}</p>
+                      </>
+                    ) : (
+                      <p className={entitlementStyles.metadata}>尚无资源记录</p>
                     )}
-                    <div className={entitlementStyles.resourceNote}>
-                      <p>{type === "ai_point" ? "AI 点数按费率扣减，模型用量另行记录。可用企业钱包购买点数。" : note}</p>
-                      {showObservation && updatedAt && updatedAt !== data.observed_at && (
-                        <p>更新于 <EntitlementTime value={updatedAt} /></p>
+                  </div>
+                  {recorded && (
+                    <dl className={entitlementStyles.resourceFacts}>
+                      {type !== "ai_point" && (
+                        <>
+                          <ResourceFact label="未分配（管理员可用）" value={recorded.available} unit={unit} />
+                          <ResourceFact label="成员可用" value={recorded.allocated} unit={unit} />
+                        </>
                       )}
-                    </div>
-                  </section>
-                </li>
+                      <ResourceFact label="预留" value={recorded.reserved} unit={unit} />
+                      <ResourceFact label="已用" value={recorded.consumed} unit={unit} />
+                      {recorded.debt !== "0" && <ResourceFact label="待偿还" value={recorded.debt} unit={unit} />}
+                    </dl>
+                  )}
+                  <div className={entitlementStyles.resourceNote}>
+                    <p>{type === "ai_point" ? "AI 点数按费率扣减，模型用量另行记录。可用企业钱包购买点数。" : note}</p>
+                    {showObservation && updatedAt && updatedAt !== data.observed_at && (
+                      <p>更新于 <EntitlementTime value={updatedAt} /></p>
+                    )}
+                  </div>
+                </Card>
               );
             })}
-          </ul>
+            {storagePanel}
+          </div>
         )}
         {!hideActions && <div className={entitlementStyles.ledgerActions}>{wallet}</div>}
-      </Card>
+      </section>
     );
   }
   return <div className={styles.stack}>
