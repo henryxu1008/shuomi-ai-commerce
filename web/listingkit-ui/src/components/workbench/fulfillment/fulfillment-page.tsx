@@ -517,6 +517,9 @@ function ScopedPage({
               <p role="alert">无法取得当前授权店铺，请刷新核对。</p>
             ) : null}
           </ConsoleToolbar>
+          {step === "platform" && caps.data?.realPlatformValidation === "NOT_RUN" ? (
+            <p className={styles.notice}>真实平台发货尚未完成验证。</p>
+          ) : null}
           {intent ? (
             <Card className={styles.notice}>
               <h2>有一笔原操作待核实</h2>

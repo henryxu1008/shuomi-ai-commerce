@@ -30,7 +30,7 @@ export function OrderHomepage({ businessCase }: { businessCase?: OrderBusinessCa
     queryFn: ({ signal }) => fulfillmentRequest(scope, "capabilities", fulfillmentCapabilities, signal),
     retry: false,
   });
-  const available = ready && readable && capabilities.data?.available === true;
+  const available = ready && readable && !capabilities.isError && capabilities.data?.available === true;
   const recordsAction = canReadRecords ? (
     <Button asChild variant={available ? "outline" : "default"}>
       <Link href="/workbench/store-orders/records" prefetch={false}>平台订单记录</Link>

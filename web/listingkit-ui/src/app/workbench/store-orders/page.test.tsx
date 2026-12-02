@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import StoreOrdersPage from "./page";
 
@@ -9,7 +9,7 @@ vi.mock("@/components/workbench/store-observations/observation-page", () => ({
 }));
 const state = vi.hoisted(() => ({
   org: "org", available: true, failure: false,
-  permissions: [] as string[], observationsAvailable: true,
+  permissions: [] as string[], observationsAvailable: true, capabilityFailure: false,
 }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({
   useWorkbenchContext: () => ({
@@ -40,9 +40,13 @@ beforeEach(() => {
   state.org = "org"; state.available = true; state.failure = false; commands.length = 0;
   state.permissions = ["workbench.fulfillment.read", "workbench.store.read", "workbench.store.orders.read"];
   state.observationsAvailable = true;
+  state.capabilityFailure = false;
   vi.stubEnv("LISTINGKIT_ORDER_BUSINESS_CASE", JSON.stringify(reference));
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-    if (!init?.body) return Response.json({ available: state.available, addressConfigured: true, realPlatformValidation: "NOT_RUN" });
+    if (!init?.body) {
+      if (state.capabilityFailure) return Response.json({ code: "FULFILLMENT_UNAVAILABLE" }, { status: 503 });
+      return Response.json({ available: state.available, addressConfigured: true, realPlatformValidation: "NOT_RUN" });
+    }
     const input = JSON.parse(String(init.body)); commands.push(input.action);
     if (state.failure) return Response.json({ code: "FULFILLMENT_FORBIDDEN" }, { status: 403 });
     if (input.action === "find_demand") return Response.json({ demand: "SO-CASE" });
@@ -52,9 +56,9 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 async function mount() {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    {await StoreOrdersPage()}
-  </QueryClientProvider>);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}>{await StoreOrdersPage()}</QueryClientProvider>);
+  return { ...view, client };
 }
 
 it("opens the saved case from the order menu using native facts and existing steps without executing it", async () => {
@@ -138,4 +142,16 @@ it("shows fulfillment without a platform order records link when records access 
   await mount();
   expect(await screen.findByRole("link", { name: /进入采购与收货/ })).toBeVisible();
   expect(screen.queryByRole("link", { name: "平台订单记录" })).not.toBeInTheDocument();
+});
+
+it("hides cached fulfillment entries after a failed check while keeping readable records", async () => {
+  const { client } = await mount();
+  expect(await screen.findByText("采购备货交仓案例")).toBeVisible();
+  state.capabilityFailure = true;
+  await act(async () => { await client.invalidateQueries({ queryKey: ["orders-home"] }); });
+  expect(await screen.findByRole("alert")).toHaveTextContent("暂时无法确认订单履约是否可用");
+  expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: /进入采购与收货/ })).not.toBeInTheDocument();
+  expect(screen.queryByText("采购备货交仓案例")).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "平台订单记录" })).toHaveAttribute("href", "/workbench/store-orders/records");
 });

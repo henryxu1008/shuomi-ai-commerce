@@ -247,3 +247,10 @@ it("opens procurement directly, then returns to the same original", async () => 
   expect(screen.getByRole("heading", { name: "订单履约", level: 1 })).toBeVisible();
   expect(calls.every(call => ["source", "catalog", "find_demand"].includes(call.action))).toBe(true);
 });
+
+it("explains the unverified platform shipping capability on a direct link", async () => {
+  window.history.replaceState(null, "", "/workbench/store-orders/fulfill?step=platform");
+  mount();
+  expect(await screen.findByText("真实平台发货尚未完成验证。")).toBeVisible();
+  expect(calls).toEqual([]);
+});
