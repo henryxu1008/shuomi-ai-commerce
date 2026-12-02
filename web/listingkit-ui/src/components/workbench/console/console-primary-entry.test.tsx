@@ -15,7 +15,7 @@ it("removes the duplicate skill library entry from the intelligent market introd
   render(<AgentsPage/>);
   expect(screen.queryByRole("link", {name: /进入技能库/})).not.toBeInTheDocument();
   expect(screen.queryByRole("heading", {name: "技能库"})).not.toBeInTheDocument();
-  expect(screen.getByRole("link", {name: /提交定制需求/})).toBeVisible();
+  expect(screen.getByRole("link", {name: /了解定制服务/})).toHaveAttribute("href", "/workbench/agents/custom");
 });
 vi.mock("next/navigation", () => ({ redirect: fixture.redirect }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => fixture.context }));
@@ -55,7 +55,7 @@ it.each([
   expect(screen.getByRole("heading", { name: "如何开始使用" })).toBeVisible();
 });
 
-it.each([[AgentsPage, '按岗位启用智能体，打造属于自己的AI电商团队'], [StorePage, '统一管理店铺、刊登、商品与订单']])('keeps a standalone introduction', (Page, title) => {
+it.each([[AgentsPage, '打造属于自己的 AI 电商团队'], [StorePage, '统一管理店铺、刊登、商品与订单']])('keeps a standalone introduction', (Page, title) => {
   render(<Page />);
   expect(fixture.redirect).not.toHaveBeenCalled();
   expect(screen.getByRole('heading', { name: title, level: 1 })).toBeVisible();

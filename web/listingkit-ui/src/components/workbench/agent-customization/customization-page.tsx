@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ConsolePage, ConsoleState } from "../console/console-page";
+import overviewStyles from "../console/primary-overview.module.css";
+import { WorkbenchViewNav } from "../console/workbench-view-nav";
 import { customizationRequest, CustomizationError, customInput, customPage, customDetail, customReceipt, customUpdate, customStages, stageLabels, type CustomScope, type CustomRequest, type CustomDetail } from "@/lib/api/agent-customization";
 import styles from "./customization.module.css";
 import { useResourcePending } from "../resources/resource-pending";
@@ -30,10 +32,11 @@ export function CustomizationPage({ mode }: {
     if (mode !== "admin" && !c.effectiveOrganization)
         return <ConsoleState kind="unavailable" title="请先选择企业"/>;
     const canRead = mode === "admin" || c.permissions.includes("workbench.agent.read");
-    if (!canRead || mode === "new" && !c.permissions.includes("workbench.agent.use"))
+    const canSubmit = c.permissions.includes("workbench.agent.use");
+    if (!canRead || mode === "new" && !canSubmit)
         return <ConsoleState kind="unavailable" title="当前身份没有智能体定制权限"/>;
     const scope = { userId: c.user.id, organizationId: mode === "admin" ? "" : c.effectiveOrganization!.id, admin: mode === "admin" };
-    return <ScopedPage key={[mode, scope.userId, scope.organizationId, c.permissions.join("|")].join(":")} mode={mode} scope={scope} organizationName={c.effectiveOrganization?.name ?? ""}/>;
+    return <ScopedPage key={[mode, scope.userId, scope.organizationId, c.permissions.join("|")].join(":")} mode={mode} scope={scope} canSubmit={canSubmit} organizationName={c.effectiveOrganization?.name ?? ""}/>;
 }
 function useCommands(scope: CustomScope) {
     const context = useWorkbenchContext(), mounted = useRef(true), running = useRef(false), controllers = useRef(new Set<AbortController>());
@@ -99,22 +102,65 @@ function Notice({ commands, retry }: {
 }) {
     return commands.message ? <Card className={styles.notice} role="status"><p>{commands.message}</p>{commands.intent && !commands.busy ? <Button variant="outline" onClick={retry}>核实同一次操作</Button> : null}</Card> : null;
 }
-function ScopedPage({ mode, scope, organizationName }: {
+const customizationViews = [
+    { mode: "intro", href: base, label: "定制介绍" },
+    { mode: "new", href: base + "/new", label: "提交需求" },
+    { mode: "progress", href: base + "/progress", label: "查看进度" },
+] as const;
+
+function ScopedPage({ mode, scope, canSubmit, organizationName }: {
     mode: Mode;
     scope: CustomScope;
+    canSubmit: boolean;
     organizationName: string;
 }) {
     const title = { intro: "智能体定制", new: "提交定制需求", progress: "定制进度", admin: "智能体定制工作台" }[mode];
-    return <ConsolePage className={styles.page} title={title} description={scope.admin ? "硕米平台专员跟进需求评估、方案报价与开发交付。平台权限由服务端独立核实。" : `为业务场景定制智能体能力 · 当前企业：${organizationName}`} breadcrumbs={mode === "intro" ? [{ label: "智能市场" }, { label: title }] : [{ label: "智能市场" }, { label: "智能体定制", href: base }, { label: title }]} actions={mode === "new" ? <Link href={base + "/progress"}>定制进度</Link> : mode !== "admin" ? <div className={styles.actions}><Button asChild variant="outline"><Link href={base + "/progress"}>定制进度</Link></Button><Button asChild><Link href={base + "/new"}>提交定制需求</Link></Button></div> : null}>
-  {mode === "intro" ? <Introduction /> : mode === "new" ? <RequestForm scope={scope}/> : <Progress scope={scope}/>}
- </ConsolePage>;
+    const breadcrumbs = scope.admin
+        ? [{ label: "智能市场" }, { label: "智能体定制", href: base }, { label: title }]
+        : [{ label: "智能市场", href: "/workbench/agents" }, { label: "智能体定制", href: base }, ...(mode === "intro" ? [] : [{ label: title }])];
+    return (
+        <ConsolePage className={scope.admin ? styles.page : `${styles.page} ${overviewStyles.alignedPage}`}
+            title={title} description={scope.admin ? "硕米平台专员跟进需求评估、方案报价与开发交付。平台权限由服务端独立核实。" : `为业务场景定制智能体能力 · 当前企业：${organizationName}`}
+            breadcrumbs={breadcrumbs}>
+            {!scope.admin && <WorkbenchViewNav label="智能体定制页面" className={styles.views}>
+                {customizationViews.filter(view => view.mode !== "new" || canSubmit).map(view => (
+                    <Link key={view.mode} href={view.href} prefetch={false} aria-current={view.mode === mode ? "page" : undefined}>
+                        {view.label}
+                    </Link>
+                ))}
+            </WorkbenchViewNav>}
+            {mode === "intro" ? <Introduction /> : mode === "new" ? <RequestForm scope={scope}/> : <Progress scope={scope}/>}
+        </ConsolePage>
+    );
 }
+
+const customizationAreas = [
+    { title: "任务目标", description: "说明使用场景、业务规则和希望达到的结果。" },
+    { title: "数据与知识", description: "梳理所需资料、知识库和实际可授权的数据范围。" },
+    { title: "执行流程", description: "明确操作步骤、人工确认和异常处理方式。" },
+    { title: "交付要求", description: "约定交付内容、验收方式和是否需要对接已有系统。" },
+];
+
 function Introduction() {
     return <>
- <Card className={styles.hero}><div><small>围绕你的业务，打造专属智能体</small><h2>让智能体更懂你的业务</h2><p>将重复工作、专业经验和业务规则转化为可使用的智能体能力。先提交需求，由平台专员联系评估。</p></div><aside><strong>有偿定制服务</strong><p>提交需求不收费<br />方案与费用评估后线下确认</p><Button asChild><Link href={base + "/new"}>开始定制</Link></Button></aside></Card>
- <div className={styles.directionGrid}>{directions.map(([id, label], i) => <Card key={id}><span className={styles.number}>0{i + 1}</span><h2>{label}</h2><p>{["商品资料整理、供应链分析与选品辅助", "店铺运营、内容优化与日常工作辅助", "经营数据整理、分析与报告辅助", "围绕你的特定流程与业务需求评估"][i]}</p></Card>)}</div>
- <Card className={styles.process}><h2>定制流程</h2><p>需求评估后确认方案，开发进度由平台专员持续记录。</p><ol>{customStages.map((s, i) => <li key={s}><span className={styles.number}>{i + 1}</span><h3>{stageLabels[s]}</h3><p>{stepDescriptions[i]}</p></li>)}</ol></Card>
- </>;
+        <Card className={styles.hero}>
+            <div><h2>让业务规则成为可执行的智能体</h2><p>标准智能体无法覆盖特定场景时，可提交业务目标与流程，由平台专员联系评估。</p></div>
+            <aside><strong>定制服务说明</strong><p>提交需求不收费。实施范围、费用和交付周期在评估后线下确认。</p></aside>
+        </Card>
+        <section className={styles.areas} aria-labelledby="customization-areas">
+            <h2 id="customization-areas">可定制内容</h2>
+            <div className={styles.directionGrid}>
+                {customizationAreas.map(area => <Card key={area.title}><h3>{area.title}</h3><p>{area.description}</p></Card>)}
+            </div>
+        </section>
+        <Card className={styles.process}>
+            <h2>定制流程</h2>
+            <p>提交需求后，可在「查看进度」里查看平台专员的跟进记录。</p>
+            <ol>{customStages.map((stage, index) => (
+                <li key={stage}><span className={styles.number} aria-hidden="true">{index + 1}</span><h3>{stageLabels[stage]}</h3><p>{stepDescriptions[index]}</p></li>
+            ))}</ol>
+        </Card>
+    </>;
 }
 function RequestForm({ scope }: {
     scope: CustomScope;

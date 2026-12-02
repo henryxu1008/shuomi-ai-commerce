@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ConsolePage, ConsoleState } from "../console/console-page";
+import overviewStyles from "../console/primary-overview.module.css";
 import {
   configurationRequest,
   ConfigurationError,
@@ -258,8 +259,15 @@ function ScopedPage({
     });
   }
   const mutationDisabled = busy || !!intent;
+  const nextCursor = !id && data && "nextCursor" in data ? data.nextCursor : "";
+  const pageScoped = Boolean(after || nextCursor);
+  const pagination = pageScoped ? <nav aria-label="智能体分页" className={styles.actions}>
+    {after ? <Button variant="outline" onClick={() => setAfter("")}>返回智能体首页</Button> : null}
+    {nextCursor ? <Button variant="outline" onClick={() => setAfter(nextCursor)}>下一页</Button> : null}
+  </nav> : null;
   return (
     <ConsolePage
+      className={id ? undefined : overviewStyles.alignedPage}
       title={
         id ? "智能体配置" : mode === "market" ? "智能体市场" : "我的智能体"
       }
@@ -272,7 +280,7 @@ function ScopedPage({
         </>
       }
       breadcrumbs={[
-        { label: "智能市场" },
+        { label: "智能市场", href: "/workbench/agents" },
         {
           label: id
             ? "我的智能体"
@@ -283,7 +291,11 @@ function ScopedPage({
         },
         ...(id ? [{ label: "智能体配置" }] : []),
       ]}
-      actions={mode === "mine" ? <Button asChild variant="outline" size="sm"><Link href={id ? "/workbench/agents/mine" : "/workbench/agents/market"} prefetch={false}>{id ? "返回我的智能体" : "前往智能体市场"}</Link></Button> : <Link href="/workbench/agents/mine">我的智能体 →</Link>}
+      actions={<Button asChild variant={id ? "outline" : "default"} size="sm">
+        <Link href={id || mode === "market" ? "/workbench/agents/mine" : "/workbench/agents/market"} prefetch={false}>
+          {id ? "返回我的智能体" : mode === "market" ? "我的智能体" : "前往智能体市场"}
+        </Link>
+      </Button>}
     >
 
       {failure != null && (
@@ -307,7 +319,7 @@ function ScopedPage({
         </div>
       )}
       {message && <p role="status">{message}</p>}
-      {mode === "market" && !id ? <AgentMarket entries={list.error ? [] : entries} research={{enabled:researchEnabled,permissions}} catalogNotice={!data && !list.error ? <ConsoleState kind="loading" title="正在读取企业智能体" /> : list.error ? <ConsoleState kind="error" title="智能体配置不可用"><p>{configurationError(list.error)}</p><Button onClick={() => setNonce((n) => n + 1)}>重新读取</Button></ConsoleState> : undefined} /> : !data && !list.error ? (
+      {mode === "market" && !id ? <AgentMarket entries={list.error ? [] : entries} pageScoped={pageScoped} pagination={pagination} research={{enabled:researchEnabled,permissions}} catalogNotice={!data && !list.error ? <ConsoleState kind="loading" title="正在读取企业智能体" /> : list.error ? <ConsoleState kind="error" title="智能体配置不可用"><p>{configurationError(list.error)}</p><Button onClick={() => setNonce((n) => n + 1)}>重新读取</Button></ConsoleState> : undefined} /> : !data && !list.error ? (
         <ConsoleState kind="loading" title="正在读取企业智能体" />
       ) : list.error ? (
         <ConsoleState kind="error" title="智能体配置不可用">
@@ -653,10 +665,7 @@ function ScopedPage({
           </Card>}
         </>
       ) : (
-        <AgentMine scope={scope} entries={entries} pageScoped={Boolean(after || (!id && data && "nextCursor" in data && data.nextCursor))} pagination={after || (data && "nextCursor" in data && data.nextCursor) ? <nav aria-label="智能体分页" className={styles.actions}>
-          {after ? <Button variant="outline" onClick={()=>setAfter("")}>返回智能体首页</Button> : null}
-          {data && "nextCursor" in data && data.nextCursor ? <Button variant="outline" onClick={()=>setAfter(data.nextCursor)}>下一页</Button> : null}
-        </nav> : null}/>
+        <AgentMine scope={scope} entries={entries} pageScoped={pageScoped} pagination={pagination}/>
       )}
       {mode === "mine" && !id ? <PrivateAgentCards scope={scope}/> : null}
       {disable && (

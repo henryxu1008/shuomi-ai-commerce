@@ -1,15 +1,41 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { CustomizationPage } from "./customization-page";
 import { freezeCustomization, forgetCustomization, restoreCustomization } from "./pending";
 const ctx = vi.hoisted(() => ({ user: { id: "member" }, effectiveOrganization: { id: "org-a", name: "企业A" }, permissions: ["workbench.agent.read", "workbench.agent.use"], roles: ["listingkit_operator"], isLoading: false, isSwitching: false, error: null, blockingError: null, selectionRequired: false }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => ctx }));
-vi.mock("next/link", () => ({ default: ({ children, href, ...props }: React.ComponentProps<"a">) => <a href={href} {...props}>{children}</a> }));
+vi.mock("next/link", () => ({ default: ({ children, href, prefetch, ...props }: React.ComponentProps<"a"> & { prefetch?: boolean }) => {
+    void prefetch;
+    return <a href={href} {...props}>{children}</a>;
+} }));
 beforeEach(() => vi.stubGlobal("crypto", webcrypto));
-afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); ctx.effectiveOrganization = { id: "org-a", name: "企业A" }; });
+afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); ctx.effectiveOrganization = { id: "org-a", name: "企业A" }; ctx.permissions = ["workbench.agent.read", "workbench.agent.use"]; });
 const id = "11111111-1111-4111-8111-111111111111";
 const at = "2026-10-09T00:00:00Z";
+it("marks the current customization page and offers the existing form and progress routes", () => {
+    const fetch = vi.fn(async () => Response.json({ items: [], nextCursor: "" }));
+    vi.stubGlobal("fetch", fetch);
+    const page = render(<CustomizationPage mode="intro"/>);
+    const nav = () => within(screen.getByRole("navigation", { name: "智能体定制页面" }));
+    expect(nav().getByRole("link", { name: "定制介绍" })).toHaveAttribute("aria-current", "page");
+    expect(nav().getByRole("link", { name: "提交需求" })).toHaveAttribute("href", "/workbench/agents/custom/new");
+    page.rerender(<CustomizationPage mode="new"/>);
+    expect(nav().getByRole("link", { name: "提交需求" })).toHaveAttribute("aria-current", "page");
+    page.rerender(<CustomizationPage mode="progress"/>);
+    expect(nav().getByRole("link", { name: "查看进度" })).toHaveAttribute("aria-current", "page");
+});
+
+it("keeps introduction and progress visible to readers while the direct form stays guarded", () => {
+    ctx.permissions = ["workbench.agent.read"];
+    const page = render(<CustomizationPage mode="intro"/>);
+    const nav = within(screen.getByRole("navigation", { name: "智能体定制页面" }));
+    expect(nav.getByRole("link", { name: "查看进度" })).toHaveAttribute("href", "/workbench/agents/custom/progress");
+    expect(nav.queryByRole("link", { name: "提交需求" })).not.toBeInTheDocument();
+    page.rerender(<CustomizationPage mode="new"/>);
+    expect(screen.getByRole("heading", { name: "当前身份没有智能体定制权限" })).toBeVisible();
+});
+
 it("records offline confirmation before development without rewriting the proposal", async () => {
     const request = { id, organizationId: "org-a", createdBy: "member", input: { name: "需求", scenario: "场景", direction: "OTHER", description: "说明", contactName: "联系人", contactMethod: "test", consent: true }, stage: "PROPOSED", version: "3", proposal: "方案与报价", offlineConfirmation: "", consentVersion: "agent-customization-contact-v1", attachments: [], createdAt: at, updatedAt: at };
     const fetch = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
