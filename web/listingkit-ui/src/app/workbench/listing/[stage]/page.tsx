@@ -41,13 +41,17 @@ export default async function Page({params,searchParams}:{params:Promise<{stage:
   if (!target) notFound();
   return <ListingPage shopifyMediaTrial={target}/>;
  }
- if(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED!=="true"||!full&&(!(preparation||completion)||stage.data!=="waiting")&&(!completion||stage.data!=="missing")){
+ const waitingAvailable = process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED === "true" && (full || preparation || completion);
+ const stageAvailable = waitingAvailable && (full || stage.data === "waiting" || completion && stage.data === "missing");
+ if (!stageAvailable) {
   const context=Object.fromEntries(["preparation","store","operation","plan"].flatMap(key=>{
    const value=query[key];
    return typeof value==="string"&&isAcquisitionUUID(value)?[[key,value]]:[];
   }));
-  return <ListingStagePage current={stage.data} context={context} description="按目标店铺整理商品资料并查看上传结果。">
-    <ConsoleState kind="unavailable" title="当前阶段暂未开放">可返回待上传查看已保存的商品和批次。</ConsoleState>
+  return <ListingStagePage current={stage.data} context={context} waitingAvailable={waitingAvailable} description="按目标店铺整理商品资料并查看上传结果。">
+    <ConsoleState kind="unavailable" title="当前阶段暂未开放">
+      {waitingAvailable ? "可返回待上传查看已保存的商品和批次。" : "当前环境暂不能办理商品刊登。"}
+    </ConsoleState>
   </ListingStagePage>;
  }
  const read=(name:string)=>{const value=query[name];if(value===undefined)return undefined;if(typeof value!=="string"||!isAcquisitionUUID(value))notFound();return value};

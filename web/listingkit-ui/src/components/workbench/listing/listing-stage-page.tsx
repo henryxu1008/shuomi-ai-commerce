@@ -6,19 +6,20 @@ import { listingHome, listingStageHref, listingStages, type ListingStageContext 
 import { ListingStageTabs } from "./listing-stage-tabs";
 import styles from "./listing-stage-page.module.css";
 
-export function ListingStagePage({ current, context, counts, description, actions, contentClassName, children }: {
+export function ListingStagePage({ current, context, counts, description, actions, contentClassName, waitingAvailable = true, children }: {
   current: Stage;
   context: ListingStageContext;
   counts?: SupplyStagePage["counts"];
   description: string;
   actions?: ReactNode;
   contentClassName?: string;
+  waitingAvailable?: boolean;
   children: ReactNode;
 }) {
   const stage = listingStages.find(({ id }) => id === current);
   const breadcrumbs = stage ? [
     ...listingBreadcrumbs.map(item => item.href === listingHome
-      ? { ...item, href: listingStageHref("waiting", context) }
+      ? { ...item, href: waitingAvailable ? listingStageHref("waiting", context) : undefined }
       : item),
     { label: stage.label },
   ] : listingBreadcrumbs;

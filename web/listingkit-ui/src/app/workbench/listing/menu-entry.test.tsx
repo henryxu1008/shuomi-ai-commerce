@@ -44,6 +44,7 @@ it.each([
  const preparation="550e8400-e29b-41d4-a716-446655440000";
  render(await Stage({params:Promise.resolve({stage}),searchParams:Promise.resolve({preparation})}));
  expect(screen.getByText("当前阶段暂未开放")).toBeVisible();
+ expect(screen.getByText("可返回待上传查看已保存的商品和批次。")).toBeVisible();
  expect(screen.getByRole("heading", { name: title, level: 1 })).toBeVisible();
  const stageNav = screen.getByRole("navigation", { name: "商品刊登阶段" });
  expect(stageNav.querySelector('[aria-current="page"]')?.textContent).toBe(stage === "ready" ? undefined : title);
@@ -55,6 +56,20 @@ it.each([
  expect(fixture.preparations).not.toHaveBeenCalled();
  expect(fixture.supply).not.toHaveBeenCalled();
 });
+it.each([
+ ["waiting", "true", "false"],
+ ["review", "false", "true"],
+])("does not suggest returning to a closed waiting stage from %s", async (stage, collections, preparation) => {
+ vi.stubEnv("LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED", collections);
+ vi.stubEnv("LISTINGKIT_ACQUISITION_PLANS_ENABLED", preparation);
+ vi.stubEnv("LISTINGKIT_SUPPLY_CHAIN_ENABLED", "false");
+ vi.stubEnv("LISTINGKIT_SUPPLY_COMPLETION_DRAFTS_ENABLED", "false");
+ render(await Stage({ params: Promise.resolve({ stage }), searchParams: Promise.resolve({}) }));
+ expect(screen.getByText("当前环境暂不能办理商品刊登。")).toBeVisible();
+ expect(screen.queryByRole("link", { name: "刊登管理" })).not.toBeInTheDocument();
+ expect(screen.queryByText("可返回待上传查看已保存的商品和批次。")).not.toBeInTheDocument();
+});
+
 it("does not admit unknown stage names", async () => {
  await expect(Stage({params:Promise.resolve({stage:"unknown"}),searchParams:Promise.resolve({})})).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
 });
