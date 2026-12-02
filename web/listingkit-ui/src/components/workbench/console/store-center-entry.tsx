@@ -15,16 +15,16 @@ const entryDetails = {
   stores: { icon: Store, description: "绑定和授权店铺，查看站点、服务与连接状态。", action: "管理我的店铺" },
   listing: { icon: ClipboardList, description: "准备刊登资料、处理缺项，查看商品发布进度。", action: "进入刊登管理" },
   products: { icon: Package, description: "查看平台商品、刊登状态、库存和最近同步结果。", action: "查看店铺商品" },
-  orders: { icon: Truck, description: "同步并查看平台订单、物流和异常。", action: "进入订单履约" },
+  orders: { icon: Truck, description: "查看平台订单、物流和异常。", action: "进入订单履约" },
   purchase: { icon: ShoppingCart, description: "按订单需求安排采购，登记到货并跟进缺货。", action: "进入采购管理" },
 } satisfies Record<StoreCenterEntryId, { icon: typeof Store; description: string; action: string }>;
 
 const steps = [
   { title: "绑定店铺", description: "选择平台和站点，完成店铺授权。" },
   { title: "准备并刊登商品", description: "补齐刊登资料，确认后提交发布。" },
-  { title: "查看店铺商品", description: "同步并核对在线商品和库存信息。" },
+  { title: "查看店铺商品", description: "核对在线商品和库存信息。" },
   { title: "查看平台订单", description: "核对订单商品、处理时限和物流记录。" },
-  { title: "按需采购并发货", description: "开通履约后，可按订单需求采购、收货和发货。" },
+  { title: "按需采购与发货准备", description: "开通履约后，可登记采购与收货，核对装箱及发货资料。" },
 ];
 
 export function StoreCenterEntry({ listingAvailable }: { listingAvailable: boolean }) {
@@ -66,7 +66,7 @@ export function StoreCenterEntry({ listingAvailable }: { listingAvailable: boole
                 <Link key={id} href={href} prefetch={false} className={`${styles.entry} ${storeStyles.entry}`} data-tone="teal" aria-labelledby={`store-center-${id}`}>
                   <span className={storeStyles.icon}><Icon size={21} aria-hidden="true" /></span>
                   <h3 id={`store-center-${id}`}>{label}</h3>
-                  <p className={styles.description}>{id === "orders" && fulfillmentAvailable ? "处理订单需求，查看采购、装箱和发货进度。" : description}</p>
+                  <p className={styles.description}>{id === "orders" && fulfillmentAvailable ? "处理订单需求，跟进采购、装箱和发货准备。" : description}</p>
                   <span className={`${styles.action} ${storeStyles.action}`}>{action}<ArrowRight size={15} aria-hidden="true" /></span>
                 </Link>
               );
@@ -101,7 +101,7 @@ export function StoreCenterEntry({ listingAvailable }: { listingAvailable: boole
       <div className={styles.notes}>
         <Card className={`${styles.note} ${storeStyles.note}`}>
           <h2>业务协同</h2>
-          <p className={styles.description}>运营人员维护店铺授权和商品刊登。采购和仓库人员按订单需求跟进到货、装箱和发货。</p>
+          <p className={styles.description}>运营人员维护店铺授权和商品刊登。采购和仓库人员按订单需求跟进到货、装箱和发货准备。</p>
         </Card>
         <Card className={`${styles.note} ${storeStyles.note}`}>
           <h2>使用边界</h2>

@@ -56,7 +56,7 @@ it("keeps the orders homepage for members who can view platform records", () => 
   fixture.fulfillment.data = { available: false };
   render(<StoreCenterEntry listingAvailable />);
   expect(entryHrefs()).toEqual(["/workbench/stores", "/workbench/store-orders"]);
-  expect(screen.getByText("同步并查看平台订单、物流和异常。")).toBeVisible();
+  expect(screen.getByText("查看平台订单、物流和异常。")).toBeVisible();
   expect(screen.queryByRole("link", { name: /采购管理/ })).not.toBeInTheDocument();
 });
 
@@ -68,7 +68,7 @@ it("shows an authorized fulfillment entry without store observation permission",
   fixture.fulfillment = { data: { available: true }, isFetching: false };
   view.rerender(<StoreCenterEntry listingAvailable={false} />);
   expect(entryHrefs()).toEqual(["/workbench/store-orders", "/workbench/store-orders/fulfill?step=purchase"]);
-  expect(screen.getByText("处理订单需求，查看采购、装箱和发货进度。")).toBeVisible();
+  expect(screen.getByText("处理订单需求，跟进采购、装箱和发货准备。")).toBeVisible();
 });
 
 it("offers the listing entry alone and clears prior entries when the enterprise changes", () => {
