@@ -68,6 +68,12 @@ const statusLabels: Record<ObservationSync["status"], string> = {
   suspended: "同步暂停",
 };
 const platformURL = "https://sellerhub.shein.com/";
+const productPlatforms = [
+  { value: "shein", label: "SHEIN" },
+  { value: "temu", label: "TEMU" },
+  { value: "walmart", label: "Walmart US" },
+];
+const productDescription = "查看已同步的店铺商品、平台状态与库存。";
 const inaccessibleReceipt = (error: unknown) =>
   error instanceof ObservationError &&
   ((error.status === 404 && error.code === "NOT_FOUND") ||
@@ -89,7 +95,7 @@ export function ObservationPage({ kind }: { kind: ObservationKind }) {
     return <ConsoleState kind="unavailable" title="请先选择可访问的企业" />;
   if (!context.storeObservationsAvailable) {
     const route = findConsoleRoute(kind === "products" ? "/workbench/store-products" : "/workbench/store-orders/records")!;
-    return <ConsolePage title={route.node.label} breadcrumbs={route.trail} description="同步并查看店铺的平台商品、订单、物流和异常记录。"><ConsoleState kind="unavailable" title="店铺同步尚未配置">当前没有取得可用的同步入口，请核对运行配置和当前成员权限。</ConsoleState><SelectedStoreReadiness storeId={initialStore} scope={{organizationId:org,userId:user}} permissions={context.permissions} caps={{admitted:false}} kind={kind}/></ConsolePage>;
+    return <ConsolePage title={route.node.label} className={kind === "products" ? styles.productsPage : undefined} breadcrumbs={route.trail} description={kind === "products" ? productDescription : "同步并查看店铺的平台商品、订单、物流和异常记录。"}><ConsoleState kind="unavailable" title="店铺同步尚未配置">当前没有取得可用的同步入口，请核对运行配置和当前成员权限。</ConsoleState><SelectedStoreReadiness storeId={initialStore} scope={{organizationId:org,userId:user}} permissions={context.permissions} caps={{admitted:false}} kind={kind}/></ConsolePage>;
   }
   return (
     <ScopedPage
@@ -333,7 +339,7 @@ function ScopedPage({
       ? [
           ["平台商品 / SKC", metric(data?.summary.total)],
           ["在售", metric(data?.summary.active)],
-          ["审核中", "平台未提供"],
+          ["状态待核实", metric(data?.summary.unknown)],
           ["已下架", metric(data?.summary.offShelf)],
         ]
       : [
@@ -349,27 +355,57 @@ function ScopedPage({
         ];
   if (!caps.isError && caps.data && !caps.data.available) {
     const route = findConsoleRoute(kind === "products" ? "/workbench/store-products" : "/workbench/store-orders/records")!;
-    return <ConsolePage title={route.node.label} breadcrumbs={route.trail} description="同步并查看店铺的平台商品、订单、物流和异常记录。"><ConsoleState kind="unavailable" title={caps.isFetching?"正在确认店铺同步状态":caps.data.runtimeReady?(kind==="products"?"店铺同步内部已就绪，平台待配置":"店铺同步内部已就绪，SHEIN 待配置"):"店铺同步暂不可用"}>配置和本店资格齐备后才开放平台读取与同步；当前没有发起同步。</ConsoleState><SelectedStoreReadiness storeId={store} scope={scope} permissions={permissions} caps={caps} kind={kind}/></ConsolePage>;
+    return <ConsolePage title={route.node.label} className={kind === "products" ? styles.productsPage : undefined} breadcrumbs={route.trail} description={kind === "products" ? productDescription : "同步并查看店铺的平台商品、订单、物流和异常记录。"}><ConsoleState kind="unavailable" title={caps.isFetching?"正在确认店铺同步状态":caps.data.runtimeReady?(kind==="products"?"店铺同步内部已就绪，平台待配置":"店铺同步内部已就绪，SHEIN 待配置"):"店铺同步暂不可用"}>配置和本店资格齐备后才开放平台读取与同步；当前没有发起同步。</ConsoleState><SelectedStoreReadiness storeId={store} scope={scope} permissions={permissions} caps={caps} kind={kind}/></ConsolePage>;
   }
+  const selectedPlatform = productPlatforms.find(option => option.value === platform);
+  const productScope = store
+    ? names.get(store) ?? "指定店铺"
+    : selectedPlatform ? `${selectedPlatform.label} 授权店铺` : "全部可同步的授权店铺";
+  const syncButton = (
+    <Button disabled={!canStart || !hasSelectedStores} onClick={begin}>
+      <RefreshCw aria-hidden="true" />
+      {kind === "products" ? "同步商品" : "同步订单"}
+    </Button>
+  );
+  const storePicker = (
+    <label>
+      店铺
+      <Select
+        aria-label="店铺"
+        value={store}
+        onChange={(e) => {
+          setStore(e.target.value);
+          resetPage();
+        }}
+      >
+        <option value="">{singleStoreOrder ? `请选择 ${orderPlatformName} 店铺` : "全部授权店铺"}</option>
+        {stores.data?.filter(s=>!platform||s.platform===platform).map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.name}
+          </option>
+        ))}
+      </Select>
+    </label>
+  );
   return (
     <ConsolePage
+      className={kind === "products" ? styles.productsPage : undefined}
       title={kind === "products" ? "店铺商品" : "平台订单记录"}
       breadcrumbs={findConsoleRoute(kind === "products" ? "/workbench/store-products" : "/workbench/store-orders/records")?.trail}
       description={
         kind === "products"
-          ? "查看店铺已同步的 SHEIN / TEMU / Walmart 商品、平台状态和库存事实。"
+          ? productDescription
           : singleStoreOrder
             ? `手动同步 ${orderPlatformName} 最近 30 天的订单，查看订单状态和下单商品。`
             : "同步最近 30 天的消费者订单，查看详情、物流和平台异常。发货与售后到 SHEIN 处理。"
       }
-      actions={
-        <Button disabled={!canStart||!hasSelectedStores} onClick={begin}>
-          <RefreshCw aria-hidden="true" />
-          {kind === "products" ? "同步商品" : "同步订单"}
-        </Button>
-      }
+      actions={kind === "orders" ? syncButton : undefined}
     >
-      {!singleStoreOrder ? <div className={styles.metrics}>
+      {!singleStoreOrder ? <div
+        className={styles.metrics}
+        role={kind === "products" ? "region" : undefined}
+        aria-label={kind === "products" ? "商品概览" : undefined}
+      >
         {metrics.map(([label, value]) => (
           <Card key={label} className={styles.metric}>
             <span>{label}</span>
@@ -377,39 +413,35 @@ function ScopedPage({
           </Card>
         ))}
       </div> : null}
+      {kind === "products" ? (
+        <Card role="region" aria-labelledby="store-products-sync" className={styles.productSync}>
+          <div>
+            <h2 id="store-products-sync">选择店铺与同步商品</h2>
+            <p>{caps.data?.canSync ? "页面显示已保存的记录。如需获取平台最新商品，请手动同步。" : "页面显示已保存的商品记录。"}</p>
+          </div>
+          <div className={styles.productSyncControls}>
+            {storePicker}
+            <p>同步范围：{productScope}</p>
+            {syncButton}
+          </div>
+        </Card>
+      ) : null}
       <ConsoleToolbar>
         <label>
           平台
           <Select aria-label="平台" disabled={kind === "orders" && (!shopifyOrders && !amazonOrders || isActive)} value={kind === "products" ? platform : orderPlatform}
             onChange={e => { setPlatform(e.target.value); setStore(""); setStatus(""); setSelected(null); resetPage(); }}>
-            {kind === "products" ? <><option value="">全部平台</option><option value="shein">SHEIN</option><option value="temu">TEMU</option><option value="walmart">Walmart US</option></>
+            {kind === "products" ? <><option value="">全部平台</option>{productPlatforms.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</>
               : <><option value="shein">SHEIN</option>{shopifyOrders ? <option value="shopify">Shopify</option> : null}{amazonOrders ? <option value="amazon">Amazon 美国站</option> : null}</>}
           </Select>
         </label>
-        {!singleStoreOrder ? <label>
+        {kind === "orders" && !singleStoreOrder ? <label>
           站点
-          <Select aria-label="站点" disabled value={kind==="products"?"store":"us"}>
-            {kind==="products"?<option value="store">店铺官方目标</option>:<option value="us">美国站</option>}
+          <Select aria-label="站点" disabled value="us">
+            <option value="us">美国站</option>
           </Select>
         </label> : null}
-        <label>
-          店铺
-          <Select
-            aria-label="店铺"
-            value={store}
-            onChange={(e) => {
-              setStore(e.target.value);
-              resetPage();
-            }}
-          >
-            <option value="">{singleStoreOrder ? `请选择 ${orderPlatformName} 店铺` : "全部授权店铺"}</option>
-            {stores.data?.filter(s=>!platform||s.platform===platform).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
-        </label>
+        {kind === "orders" ? storePicker : null}
         <label>
           状态
           <Select
@@ -425,7 +457,7 @@ function ScopedPage({
               ? [
                   ["active", "在售"],
                   ["off", "已下架"],
-                  ["unknown", "平台未提供"],
+                  ["unknown", "状态待核实"],
                 ]
               : orderPlatform === "amazon" ? [...Object.entries(amazonOrderStatuses), ["unknown", "平台状态未识别或未提供"]] : singleStoreOrder ? [
                   ["unfulfilled", "未发货"],
@@ -588,7 +620,7 @@ function ScopedPage({
               ? "已完成所选店铺的范围遍历。"
               : "覆盖不完整：含未同步、部分结果或当前不可用的店铺。"}
             {partial ? " 当前查看指定同步的部分结果。" : ""}
-            {!singleStoreOrder ? "统计基于全部筛选结果，平台列表不保证取得期间的原子快照。" : ""}
+            {kind === "products" ? "统计按当前筛选条件汇总。平台商品在同步期间可能发生变化。" : !singleStoreOrder ? "统计基于全部筛选结果，平台列表不保证取得期间的原子快照。" : ""}
             {kind === "orders" && !singleStoreOrder ? "今日按 UTC+8 下单时间统计。" : ""}
           </p>
           {data.syncs.length ? (
@@ -640,10 +672,22 @@ function ScopedPage({
                     : "尚未同步平台数据"
               }
             >
-              使用页面上方同步按钮取得平台数据。只有完整遍历后的空结果才表示此范围内未取得记录。
+              {kind === "orders"
+                ? "使用页面上方同步按钮取得平台数据。只有完整遍历后的空结果才表示此范围内未取得记录。"
+                : data.syncs.length
+                  ? "可调整店铺或商品筛选条件。"
+                  : caps.data.canSync
+                    ? "选择范围后，可点击上方「同步商品」获取平台记录。"
+                    : "可联系企业管理员确认商品同步权限。"}
             </ConsoleState>
           ) : kind === "products" ? (
-            <ProductTable rows={data.items} names={names} open={setSelected} />
+            <section aria-labelledby="store-products-list">
+              <div className={styles.productListHeading}>
+                <h2 id="store-products-list">商品列表</h2>
+                <span>横向滚动可查看库存和详情入口</span>
+              </div>
+              <ProductTable rows={data.items} names={names} open={setSelected} />
+            </section>
           ) : singleStoreOrder ? (
             <SavedOrderTable rows={data.items} names={names} open={setSelected} />
           ) : (

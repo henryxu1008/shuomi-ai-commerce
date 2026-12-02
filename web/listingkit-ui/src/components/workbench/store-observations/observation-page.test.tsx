@@ -214,6 +214,48 @@ it("shows readonly incomplete observations without invented stock or pending rev
     screen.queryByRole("button", { name: "去发货" }),
   ).not.toBeInTheDocument();
 });
+it("shows the selected shop and actual product status counts in the read-only view", async () => {
+  route.search = "?storeId=" + id;
+  context.permissions = ["workbench.store.products.read"];
+  vi.mocked(listWorkbenchStores).mockResolvedValueOnce({
+    items: [{
+      id, name: "北美鞋履店", platform: "shein", region: "US", externalStoreId: "",
+      recordStatus: "active", serviceStatus: "active", connectionStatus: "connected", version: 1,
+      serviceStartedAt: record.observedAt, serviceExpiresAt: "2026-11-01T01:00:00Z",
+      createdAt: record.observedAt, updatedAt: record.observedAt,
+    }],
+    pagination: { page: 1, pageSize: 100, total: 1 },
+  });
+  const fetcher = baseFetch();
+  const original = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (path: string, init?: RequestInit) => {
+    const response = await original(path, init);
+    const body = await response.json();
+    if (path.endsWith("/capabilities")) {
+      body.data.canSync = false;
+    } else {
+      body.data.syncs = [{
+        id, commandId: id, storeId: id, kind: "products", status: "completed",
+        progress: { page: 1, windows: [], expectedTotal: null, seen: 1, pages: 1, incomplete: false, notes: [] },
+        range: null, createdAt: record.observedAt, observedAt: record.observedAt, errorCode: "",
+      }];
+      body.data.complete = true;
+    }
+    return Response.json(body);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  renderPage();
+  const sync = screen.getByRole("region", { name: "选择店铺与同步商品" });
+  expect(await within(sync).findByText("同步范围：北美鞋履店")).toBeVisible();
+  expect(within(sync).getByRole("combobox", { name: "店铺" })).toHaveValue(id);
+  expect(within(sync).getByRole("button", { name: "同步商品" })).toBeDisabled();
+  const overview = screen.getByRole("region", { name: "商品概览" });
+  expect(within(overview).getByText("状态待核实").nextElementSibling).toHaveTextContent("1");
+  expect(within(overview).queryByText("审核中")).not.toBeInTheDocument();
+  expect(fetcher.mock.calls.some(([path]) => path.includes("storeId=" + id))).toBe(true);
+  expect(fetcher.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
+
 it("shows an unsupported latest-only store attempt after the local receipt was cleared", async () => {
   context.permissions = [
     "workbench.store.orders.read",
