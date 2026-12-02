@@ -274,3 +274,137 @@
     max-height: calc(100svh - 24px);
   }
 }
+
+.productsPage > :global(.console-breadcrumb),
+.productsPage > :global(.console-page-header) {
+  padding-inline: 20px;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+
+.productsPage > :global(.console-breadcrumb) {
+  padding-top: 14px;
+  padding-bottom: 6px;
+  margin: 0;
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.productsPage > :global(.console-page-header) {
+  padding-top: 0;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-top: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+
+.productsPage .metrics {
+  margin-bottom: 16px;
+}
+
+.productsPage .metric {
+  gap: 6px;
+  min-width: 0;
+}
+
+.productsPage .metric:first-child strong {
+  color: var(--primary);
+}
+
+.productSync {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px;
+}
+
+.productSync h2,
+.productListHeading h2 {
+  font-size: var(--section-title-size);
+  font-weight: 700;
+}
+
+.productSync p {
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--body-text-size);
+  overflow-wrap: anywhere;
+}
+
+.productSyncControls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.productSyncControls label {
+  display: grid;
+  gap: 4px;
+  min-width: min(210px, 100%);
+  font-size: var(--body-text-size);
+}
+
+.productSyncControls p {
+  flex: 1;
+  align-self: center;
+  min-width: min(140px, 100%);
+}
+
+.productsPage :global(.console-toolbar) {
+  align-items: end;
+}
+
+.productListHeading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 16px 0 10px;
+}
+
+.productListHeading span {
+  display: none;
+  color: var(--muted-foreground);
+  font-size: var(--label-text-size);
+}
+
+@media (max-width: 1250px) {
+  .productListHeading span {
+    display: inline;
+  }
+
+  .productsPage .table th:last-child,
+  .productsPage .table td:last-child {
+    position: sticky;
+    inset-inline-end: 0;
+    z-index: 1;
+    background: var(--card);
+    border-inline-start: 1px solid var(--border);
+  }
+}
+
+@media (max-width: 540px) {
+  .productsPage > :global(.console-breadcrumb),
+  .productsPage > :global(.console-page-header),
+  .productSync {
+    padding-inline: 14px;
+  }
+
+  .productSyncControls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .productSyncControls button {
+    justify-self: start;
+  }
+
+  .productsPage :global(.console-toolbar) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .productsPage :global(.console-toolbar) .search {
+    grid-column: 1 / -1;
+  }
+}
