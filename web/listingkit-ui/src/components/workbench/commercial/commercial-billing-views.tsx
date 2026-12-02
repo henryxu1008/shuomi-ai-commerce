@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import type { CommercialOrder, CommercialOrderPage, CommercialOrderSummary, CommercialWallet, CommercialWalletEntryPage } from "@/lib/api/commercial-billing";
 import { ConsoleState } from "../console/console-page";
 import styles from "./commercial.module.css";
+import subpageStyles from "./commercial-subpages.module.css";
 import { WalletTopUpEntry } from "./wallet-topup";
 import { ResourcePurchaseAnchor } from "./resource-purchase-anchor";
 import { walletBalanceId } from "./resource-catalog-display";
@@ -13,6 +14,16 @@ import { walletBalanceId } from "./resource-catalog-display";
 const entryLabels: Record<string, string> = { TOP_UP_CREDIT: "钱包充值", PURCHASE_RESERVE: "资源购买预留", PURCHASE_COMMIT: "资源购买", PURCHASE_RELEASE: "购买释放", REFUND_RESERVE: "退款冻结", REFUND_CONFIRM: "退款确认", REFUND_RELEASE: "退款冻结释放", REFUND_REVERSAL: "退款冲正", CHARGEBACK_REVERSAL: "拒付冲正", DEBT_REPAYMENT: "欠款偿还" };
 const orderKindLabels: Record<CommercialOrder["kind"], string> = { WALLET_TOP_UP: "钱包充值", RESOURCE_PURCHASE: "资源购买", STORAGE_CAPACITY_PURCHASE:"存储扩容" };
 const orderStatusLabels: Record<CommercialOrder["status"], string> = { PENDING: "待处理", FUNDS_RESERVED: "资金已预留", FULFILLING: "履约中", FULFILLED: "已完成", CANCELLED: "已取消", RECONCILIATION_REQUIRED: "待核对" };
+const orderProductLabels: Record<CommercialOrder["items"][number]["product_kind"], string> = {
+  STORE_RENEWAL_PERIOD: "店铺服务",
+  AI_POINT: "AI 点数",
+  DATA_ROW: "数据资源",
+  STORAGE_CAPACITY_PACK: "企业存储扩容",
+};
+const orderFailureLabels: Record<NonNullable<CommercialOrder["failure_code"]>, string> = {
+  INSUFFICIENT_FUNDS: "企业钱包余额不足",
+  RESOURCE_GRANT_REJECTED: "资源未能发放",
+};
 
 function minorAmount(minor: string, currency = "CNY") {
   const value = BigInt(minor);
@@ -33,15 +44,17 @@ function shanghaiDayBoundary(value: string, dayOffset = 0) {
 }
 
 function Panel({ title, children, className = "" }: { title: string; children: React.ReactNode; className?: string }) {
-  return <Card role="region" aria-label={title} className={`${styles.panel} ${className}`}><h2>{title}</h2>{children}</Card>;
+  return <Card role="region" aria-label={title} className={`${subpageStyles.panel} ${className}`}>
+    <h2 className={subpageStyles.title}>{title}</h2>
+    {children}
+  </Card>;
 }
 
-function Stat({ label, value, note, tone = "teal" }: { label: string; value: string; note: string; tone?: "blue" | "teal" | "purple" | "orange" }) {
-  return <Card className={`${styles.billingStat} ${styles[tone]}`}><p>{label}</p><strong>{value}</strong><small>{note}</small></Card>;
-}
-
-function CapabilityNote({ children }: { children: React.ReactNode }) {
-  return <div className={styles.capabilityNote} role="note"><strong>写入能力未开放</strong><span>{children}</span></div>;
+function Stat({ label, value, tone = "teal" }: { label: string; value: string; tone?: "blue" | "teal" | "purple" }) {
+  return <Card className={`${subpageStyles.tile} ${styles[tone]}`}>
+    <h3>{label}</h3>
+    <strong className={subpageStyles.figure}>{value}</strong>
+  </Card>;
 }
 
 export function WalletView({
@@ -61,7 +74,7 @@ export function WalletView({
     <div className={styles.walletPage}>
       <ResourcePurchaseAnchor id={walletBalanceId}>
       {wallet ? (
-      <Card role="region" aria-labelledby="wallet-balance-title" className={`${styles.panel} ${styles.walletHero}`}>
+      <Card role="region" aria-labelledby="wallet-balance-title" className={`${subpageStyles.panel} ${styles.walletHero}`}>
         <div>
           <h2 id="wallet-balance-title">企业钱包可用余额</h2>
           <strong className={styles.walletBalance}>{minorAmount(wallet.available_minor, wallet.currency)}</strong>
@@ -88,7 +101,7 @@ export function WalletView({
       ) : walletState}
       </ResourcePurchaseAnchor>
       <section className={styles.walletPurchase} aria-labelledby="wallet-purchase">
-        <h2 id="wallet-purchase">使用充值余额</h2>
+        <h2 id="wallet-purchase" className={subpageStyles.title}>使用充值余额</h2>
         {purchase}
       </section>
       <div className={styles.walletHistory}>
@@ -158,30 +171,88 @@ export function OrdersView({ summary, page, form, onFormChange, onFilter, onNext
     const untilISO = until ? shanghaiDayBoundary(until, 1) : "";
     onFilter({ query: query.trim(), kind, status, from: fromISO, until: untilISO });
   };
-  return <div className={styles.stack}>
-    <div className={styles.billingStats}><Stat label="近 30 天支出" value={minorAmount(summary.spend_minor, summary.currency)} note={`${timeLabel(summary.from)} – ${timeLabel(summary.until)}`} /><Stat tone="blue" label="店铺服务" value={minorAmount(summary.store_renewal_spend_minor, summary.currency)} note="当前账单 owner 汇总" /><Stat label="AI 点数" value={minorAmount(summary.ai_point_spend_minor, summary.currency)} note="当前账单 owner 汇总" /><Stat tone="purple" label="数据资源" value={minorAmount(summary.data_row_spend_minor, summary.currency)} note="当前账单 owner 汇总" /></div>
-    <CapabilityNote>订单只读。新建订单会产生真实资金或资源副作用，本页面不提供购买、退款、发票开具或导出写操作。</CapabilityNote>
-    <Panel title="账单与订单" className={styles.billingPanel}>
-      <form className={styles.billingFilters} onSubmit={submit}>
+  return <div className={subpageStyles.stack}>
+    <section className={subpageStyles.section} aria-labelledby="order-spend-title">
+      <div className={subpageStyles.sectionHeader}>
+        <h2 className={subpageStyles.title} id="order-spend-title">支出概览</h2>
+        <p className={subpageStyles.muted}>{timeLabel(summary.from)} – {timeLabel(summary.until)}（UTC+8）</p>
+      </div>
+      <div className={styles.billingStats}>
+        <Stat label="近 30 天支出" value={minorAmount(summary.spend_minor, summary.currency)} />
+        <Stat tone="blue" label="店铺服务" value={minorAmount(summary.store_renewal_spend_minor, summary.currency)} />
+        <Stat label="AI 点数" value={minorAmount(summary.ai_point_spend_minor, summary.currency)} />
+        <Stat tone="purple" label="数据资源" value={minorAmount(summary.data_row_spend_minor, summary.currency)} />
+      </div>
+    </section>
+    <Panel title="订单记录" className={styles.billingPanel}>
+      <form aria-label="订单筛选" className={styles.billingFilters} onSubmit={submit}>
         <label>搜索订单<input aria-label="搜索订单" maxLength={128} value={query} onChange={event => setQuery(event.target.value)} placeholder="订单号或内容" /></label>
         <label>开始日期<input aria-label="开始日期" type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
         <label>结束日期<input aria-label="结束日期" type="date" value={until} onChange={event => setUntil(event.target.value)} /></label>
         <label>订单类型<select aria-label="订单类型" value={kind} onChange={event => setKind(event.target.value)}><option value="">全部类型</option><option value="RESOURCE_PURCHASE">资源购买</option><option value="STORAGE_CAPACITY_PURCHASE">存储扩容</option><option value="WALLET_TOP_UP">钱包充值</option></select></label>
         <label>订单状态<select aria-label="订单状态" value={status} onChange={event => setStatus(event.target.value)}><option value="">全部状态</option>{Object.entries(orderStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-        <Button type="submit">筛选</Button><Button type="button" variant="outline" onClick={() => { const empty={query:"",kind:"",status:"",from:"",until:""};onFormChange(empty);onFilter(empty); }}>重置</Button>
+        <div className={styles.actions}>
+          <Button type="submit">筛选</Button>
+          <Button type="button" variant="outline" onClick={() => { const empty={query:"",kind:"",status:"",from:"",until:""};onFormChange(empty);onFilter(empty); }}>重置</Button>
+        </div>
       </form>
-      <div className={styles.actions}><Button disabled variant="outline">导出暂未开放</Button><Button disabled>发票管理暂未开放</Button></div>
-      {page.items.length === 0 ? <ConsoleState kind="empty" title="没有匹配的订单">调整搜索或筛选条件后重试。</ConsoleState> : <div className={styles.billingTableWrap}><table className={styles.billingTable}><caption className="sr-only">企业账单与订单</caption><thead><tr><th>时间</th><th>类型</th><th>内容</th><th>金额</th><th>状态</th><th>详情</th></tr></thead><tbody>{page.items.map(order => <tr key={order.order_id}><td>{timeLabel(order.created_at)}</td><td>{orderKindLabels[order.kind]}</td><td>{order.description}</td><td>{minorAmount(order.total_minor, order.currency)}</td><td>{orderStatusLabels[order.status]}</td><td><Button asChild variant="outline" size="sm"><Link href={`/workbench/plans/orders/${encodeURIComponent(order.order_id)}`} prefetch={false}>详情</Link></Button></td></tr>)}</tbody></table></div>}
+      {page.items.length === 0 ? (
+        <ConsoleState kind="empty" title="没有匹配的订单">调整搜索或筛选条件后重试。</ConsoleState>
+      ) : (
+        <div className={styles.billingTableWrap} role="region" aria-label="订单列表" tabIndex={0}>
+          <table className={styles.billingTable}>
+            <caption className="sr-only">企业账单与订单</caption>
+            <thead><tr>{["时间", "类型", "内容", "金额", "状态", "详情"].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+            <tbody>{page.items.map(order => (
+              <tr key={order.order_id}>
+                <td>{timeLabel(order.created_at)}</td>
+                <td>{orderKindLabels[order.kind]}</td>
+                <td className="break-words">{order.description}</td>
+                <td>{minorAmount(order.total_minor, order.currency)}</td>
+                <td>{orderStatusLabels[order.status]}</td>
+                <td><Button asChild variant="outline" size="sm"><Link href={`/workbench/plans/orders/${encodeURIComponent(order.order_id)}`} prefetch={false}>详情</Link></Button></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
       <div className={styles.pagination}><span>显示 {page.items.length} 条 · 每页最多 50 条</span>{page.next_cursor ? <Button variant="outline" onClick={onNext}>下一页</Button> : null}</div>
-      <p className={styles.subtle}>汇总与订单由账单 owner 返回；当前页不推算未返回的历史记录。</p>
+      <p className={subpageStyles.muted} role="note">导出、发票管理和退款暂未开放。</p>
     </Panel>
   </div>;
 }
 
 export function OrderDetailView({ order }: { order: CommercialOrder }) {
-  return <div className={styles.stack}>
-    <Panel title="订单信息"><dl className={styles.orderFacts}><div><dt>订单编号</dt><dd>{order.order_id}</dd></div><div><dt>类型</dt><dd>{orderKindLabels[order.kind]}</dd></div><div><dt>状态</dt><dd>{orderStatusLabels[order.status]}</dd></div><div><dt>金额</dt><dd>{minorAmount(order.total_minor, order.currency)}</dd></div><div><dt>创建时间</dt><dd>{timeLabel(order.created_at)}</dd></div><div><dt>更新时间</dt><dd>{timeLabel(order.updated_at)}</dd></div><div><dt>说明</dt><dd>{order.description}</dd></div>{order.failure_code ? <div><dt>失败原因</dt><dd>{order.failure_code}</dd></div> : null}</dl></Panel>
-    <Panel title="订单项目">{order.items.length === 0 ? <p className={styles.subtle}>该订单没有返回项目明细。</p> : <div className={styles.billingTableWrap}><table className={styles.billingTable}><caption className="sr-only">订单项目明细</caption><thead><tr><th>资源类型</th><th>数量</th><th>金额</th></tr></thead><tbody>{order.items.map(item => <tr key={item.order_item_id}><td>{item.product_kind}</td><td>{item.resource_quantity}</td><td>{minorAmount(item.amount_minor, order.currency)}</td></tr>)}</tbody></table></div>}</Panel>
-    <Button asChild variant="outline"><Link href="/workbench/plans/orders" prefetch={false}>返回账单与订单</Link></Button>
+  return <div className={subpageStyles.stack}>
+    <Panel title="订单信息">
+      <dl className={styles.orderFacts}>
+        <div><dt>订单编号</dt><dd>{order.order_id}</dd></div>
+        <div><dt>类型</dt><dd>{orderKindLabels[order.kind]}</dd></div>
+        <div><dt>状态</dt><dd>{orderStatusLabels[order.status]}</dd></div>
+        <div><dt>金额</dt><dd>{minorAmount(order.total_minor, order.currency)}</dd></div>
+        <div><dt>创建时间</dt><dd>{timeLabel(order.created_at)}</dd></div>
+        <div><dt>更新时间</dt><dd>{timeLabel(order.updated_at)}</dd></div>
+        <div><dt>说明</dt><dd>{order.description}</dd></div>
+        {order.failure_code ? <div><dt>失败原因</dt><dd>{orderFailureLabels[order.failure_code]}</dd></div> : null}
+      </dl>
+    </Panel>
+    <Panel title="订单项目">
+      {order.items.length === 0 ? <p className={subpageStyles.muted}>暂无订单项目明细。</p> : (
+        <div className={styles.billingTableWrap}>
+          <table className={styles.orderItemsTable}>
+            <caption className="sr-only">订单项目明细</caption>
+            <thead><tr><th scope="col">资源类型</th><th scope="col">数量</th><th scope="col">金额</th></tr></thead>
+            <tbody>{order.items.map(item => (
+              <tr key={item.order_item_id}>
+                <td>{orderProductLabels[item.product_kind]}</td>
+                <td>{item.resource_quantity}</td>
+                <td>{minorAmount(item.amount_minor, order.currency)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+    <Button className="justify-self-start" asChild variant="outline"><Link href="/workbench/plans/orders" prefetch={false}>返回账单与订单</Link></Button>
   </div>;
 }

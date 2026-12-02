@@ -28,6 +28,8 @@ const (
 	TaskQueueV3Canary                 = "image-agent-manual-v3-canary"
 	activityPersistSlotResultV3       = "imageagent.persist_slot_result.v3"
 	activityPersistImageSetSlotResult = "imageagent.persist_image_set_slot_result.v1"
+	activityPersistLocalImageSetSlot  = "imageagent.persist_local_image_set_slot.v1"
+	activityVerifyImageSetSlotProof   = "imageagent.verify_image_set_slot_proof.v1"
 	activityPersistRunState           = "imageagent.persist_run_state.v2"
 
 	activityPersistWorkflowFailureV2      = "imageagent.persist_workflow_failure.v2"

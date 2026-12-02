@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import type { CommercialOverview } from "@/lib/api/commercial";
 import { readAcquisitionProduct, type AcquisitionContext } from "@/lib/api/product-acquisition";
 import {
   readResourceBusinessObject,
@@ -17,11 +16,8 @@ import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { AccountDialog } from "../account/account-dialog";
 import { resourceDefinitions } from "./resource-catalog-display";
 import styles from "./commercial.module.css";
-import { PlansOverview } from "./plans-overview";
-
-export function CommercialOverviewView({ data }: { data: CommercialOverview }) {
-  return <PlansOverview data={data} />;
-}
+import subpageStyles from "./commercial-subpages.module.css";
+export { PlansOverview as CommercialOverviewView } from "./plans-overview";
 
 const reasons: Record<string, string> = {
   purchase: "购买到账",
@@ -287,7 +283,8 @@ export function UsageDetailsView({
   ];
   const categories = [{ name: "全部资源", type: undefined }, ...resourceDefinitions];
   return (
-    <Card role="region" aria-label="用量记录" className={`${styles.panel} ${styles.usagePanel}`}>
+    <Card role="region" aria-labelledby="usage-records-title" className={`${subpageStyles.panel} ${styles.usagePanel}`}>
+      <h2 id="usage-records-title" className={subpageStyles.title}>用量记录</h2>
       <div className={styles.usageFilterGroups}>
         <div role="group" aria-label="记录范围" className={styles.usageCategories}>
           {ranges.map(({ deductions, name }) => (

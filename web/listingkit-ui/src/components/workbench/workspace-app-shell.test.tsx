@@ -33,6 +33,7 @@ vi.mock(
 
 import { WorkbenchContextProvider } from "@/components/providers/workbench-context-provider";
 import { WorkspaceAppShell } from "@/components/workbench/workspace-app-shell";
+import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 
 const ACTIVE_CONTEXT = {
   user: { id: "user-1" },
@@ -83,6 +84,25 @@ async function openSwitchDialog(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("WorkspaceAppShell", () => {
+  it.each([
+    ["/workbench/plans", true],
+    ["/workbench/plans/usage", false],
+  ])("preserves the plans overview shell layout and theme preferences (%s)", async (pathname, usesOverviewLayout) => {
+    navigation.pathname = pathname;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(ACTIVE_CONTEXT)));
+    renderShell();
+
+    const content = await screen.findByText("organization child");
+    const frame = content.closest(".console-frame");
+    expect(frame).not.toBeNull();
+    expect(frame?.classList.contains(cockpitTheme.chrome)).toBe(usesOverviewLayout);
+    await userEvent.setup().click(within(screen.getByRole("banner")).getByRole("button", { name: "显示主题" }));
+    const settings = within(screen.getByRole("dialog", { name: "显示主题设置" }));
+    const themeSelect = settings.getByRole("combobox", { name: "明暗模式" });
+    expect(within(themeSelect).getByRole("option", { name: "跟随系统" })).toBeInTheDocument();
+    expect(settings.getByRole("combobox", { name: "配色方案" })).toHaveValue("blue-purple");
+  });
+
   it("projects desktop and mobile navigation from the selected enterprise and clears old grants while switching", async () => {
     navigation.pathname = "/workbench/ai/projects";
     const user = userEvent.setup();
@@ -168,7 +188,7 @@ describe("WorkspaceAppShell", () => {
     const userId = "123456789";
     const fetch = vi.fn((path: string) => Promise.resolve(Response.json(path === "/api/account/profile" ? {
       schemaVersion: "account-v1", userId: profileUserId, homeOrganizationId: "org-a", displayName,
-      email: null, emailVerified: null, phoneNumber: null, phoneNumberVerified: null,
+      email: "profile@example.invalid", emailVerified: true, phoneNumber: null, phoneNumberVerified: null,
       readAt: "2026-11-07T00:00:00Z", source: "zitadel_userinfo",
     } : { ...ACTIVE_CONTEXT, user: { id: userId } })));
     vi.stubGlobal("fetch", fetch);
@@ -180,6 +200,8 @@ describe("WorkspaceAppShell", () => {
     await user.click(trigger);
     const panel = within(screen.getByRole("dialog", { name: "账户快捷操作" }));
     expect(await panel.findByText(expectedName)).toBeVisible();
+    if (profileUserId === userId) expect(panel.getByText("profile@example.invalid")).toBeVisible();
+    else expect(panel.queryByText("profile@example.invalid")).not.toBeInTheDocument();
     expect(panel.queryByText(userId)).not.toBeInTheDocument();
     expect(panel.queryByText("其他账户姓名")).not.toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith("/api/account/profile", expect.objectContaining({ method: "GET" }));
@@ -538,7 +560,8 @@ describe("WorkspaceAppShell", () => {
     const sidebar = within(screen.getByRole("navigation", { name: "工作台导航" }));
     expect(sidebar.getByRole("button", { name: "展开我的账户" })).toBeVisible();
     expect(sidebar.queryByRole("link", { name: "我的账户" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("combobox")).toEqual([screen.getByRole("combobox", { name: "显示主题" })]);
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "显示主题" })).toBeVisible();
 
     const dialog = await openSwitchDialog(user);
     const switcher = dialog.getByRole("combobox", { name: "选择企业" });

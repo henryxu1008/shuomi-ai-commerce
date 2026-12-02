@@ -4865,7 +4865,11 @@ func TestRegisterWorkerUsesExactModeBoundWorkflowAndActivitySets(t *testing.T) {
 	registrar := &recordingWorkerRegistrar{}
 	require.NoError(t, RegisterWorkerForMode(registrar, activities, WorkerWireModeOrganization))
 	require.Equal(t, []string{organizationWorkflowName, "ImageSlotWorkflowV3", EffectRecoveryWorkflowName}, registrar.workflows)
-	require.Equal(t, []string{activityPersistRunState, activityPersistWorkflowFailureV2, activityPersistPlanRevision, activityPersistPendingCommand, activityExecuteSlotV3, activityStartEffectRecoveryV3, activityRecoverEffectV3, activityPersistRecoveryBlockedV3, activityReconcileEffectRecoveryV3, activityPersistSlotResultV3, activityPrepareImageSetPolicyAdoption, activityPublishApprovedImageSet, activityPersistImageSetSlotResult, activityPublishAcquisitionMain}, registrar.activities)
+	require.Equal(t, []string{activityPersistRunState, activityPersistWorkflowFailureV2, activityPersistPlanRevision, activityPersistPendingCommand, activityExecuteSlotV3, activityStartEffectRecoveryV3, activityRecoverEffectV3, activityPersistRecoveryBlockedV3, activityReconcileEffectRecoveryV3, activityPersistSlotResultV3, activityPrepareImageSetPolicyAdoption, activityPublishApprovedImageSet, activityPersistImageSetSlotResult, activityVerifyImageSetSlotProof, activityPublishAcquisitionMain}, registrar.activities)
+	short := &recordingWorkerRegistrar{}
+	registerCancellationActivities(short, activities)
+	require.Empty(t, short.workflows)
+	require.Equal(t, []string{activityPersistPendingCommand, activityPersistRunState, activityPersistLocalImageSetSlot}, short.activities)
 	for _, mode := range []WorkerWireMode{"v2", "v3", ""} {
 		r := &recordingWorkerRegistrar{}
 		require.Error(t, RegisterWorkerForMode(r, activities, mode))

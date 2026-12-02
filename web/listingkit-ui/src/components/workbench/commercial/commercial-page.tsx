@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { getCommercialOverview } from "@/lib/api/commercial";
 import {
   getCommercialOrder,
@@ -15,6 +16,7 @@ import {
   type CommercialOrderFilters,
 } from "@/lib/api/commercial-billing";
 import { getResourceOffers } from "@/lib/api/resource-purchase";
+import { getStorageSummary } from "@/lib/api/storage-capacity";
 import {
   getResourceEvents,
   getOwnedModelUsage,
@@ -28,6 +30,7 @@ import { ResourcePurchasePanel } from "./resource-purchase-panel";
 import { PlanOptionsView } from "./plan-options-view";
 import { ResourcePurchaseAnchor } from "./resource-purchase-anchor";
 import { storagePurchaseId } from "./resource-catalog-display";
+import subpageStyles from "./commercial-subpages.module.css";
 import {
   CommercialOverviewView,
   UsageDetailsView,
@@ -40,9 +43,9 @@ import {
   WalletView,
 } from "./commercial-billing-views";
 import styles from "./commercial.module.css";
-import entitlementStyles from "./entitlements.module.css";
 import overviewStyles from "../console/primary-overview.module.css";
 import { TopUpPaymentPanel } from "./wallet-topup";
+import type { PlansStorage } from "./plans-overview";
 
 export type PageKind =
   | "overview"
@@ -137,20 +140,21 @@ function PageFrame({
             { label: title },
           ]
         : [{ label: "套餐与权益", href: "/workbench/plans" }, { label: title }];
-  const descriptions: Record<Exclude<PageKind, "usage">, string> = {
-    overview: "统一基础方案、店铺服务及企业预付资源。",
+  const descriptions: Record<PageKind, string> = {
+    overview: "查看当前企业的计费方式、资源余额和费用记录。",
     options: "查看各项服务的收费方式和当前价格。",
     entitlements: "查看店铺服务期限和企业已购资源。",
+    usage: "按资源和日期查看扣除记录及其他额度变动。",
     "top-up": "查看企业钱包余额，充值或按需购买资源。",
-    orders: "查看企业账单汇总与订单记录；退款和发票暂不可用。",
+    orders: "查看企业支出，按日期、类型和状态查找订单。",
     "order-detail": "查看当前企业的订单状态及明细。",
   };
   return (
     <ConsolePage
-      className={page === "overview" ? overviewStyles.page : styles.page}
+      className={page === "overview" ? overviewStyles.alignedPage : `${styles.page} ${subpageStyles.page}`}
       title={title}
       breadcrumbs={breadcrumbs}
-      description={page !== "usage" ? descriptions[page] : undefined}
+      description={descriptions[page]}
       actions={actions}
     >
       {children}
@@ -220,6 +224,19 @@ function ScopedCommercial({
       </PageFrame>
     );
   }
+  const content = (
+    <CommercialRequest
+      key={sequence}
+      page={page}
+      scope={scope}
+      userId={userId}
+      organizationId={organizationId}
+      organizationName={organizationName}
+      permissions={permissions}
+      storageAvailable={storageAvailable}
+      sequence={sequence}
+    />
+  );
   return (
     <PageFrame
       page={page}
@@ -252,26 +269,15 @@ function ScopedCommercial({
       }
     >
       {page === "entitlements" ? (
-        <div className={entitlementStyles.balances}>
-          {storageAvailable && (
-            <EnterpriseStorage userId={userId} organizationId={organizationId} scope={scope}
-              sequence={sequence} canPurchase={false} readOnly emphasizeAvailability />
-          )}
+        <div className={subpageStyles.stack}>
           <EnterpriseResources userId={userId} organizationId={organizationId} scope={scope}
-            sequence={sequence} showSummary />
+            sequence={sequence} showSummary storagePanel={storageAvailable ? (
+              <EnterpriseStorage userId={userId} organizationId={organizationId} scope={scope}
+                sequence={sequence} canPurchase={false} readOnly emphasizeAvailability />
+            ) : undefined} />
+          {content}
         </div>
-      ) : null}
-      <CommercialRequest
-        key={sequence}
-        page={page}
-        scope={scope}
-        userId={userId}
-        organizationId={organizationId}
-        organizationName={organizationName}
-        permissions={permissions}
-        storageAvailable={storageAvailable}
-        sequence={sequence}
-      />
+      ) : content}
     </PageFrame>
   );
 }
@@ -313,6 +319,15 @@ function CommercialRequest({
     refetchOnReconnect: false,
     refetchInterval: false,
   });
+  const showStorage = page === "overview" && storageAvailable && permissions.includes("workbench.commercial.read");
+  const storage = useQuery({
+    queryKey: ["workbench", userId, organizationId, scope, "storage", sequence],
+    queryFn: ({ signal }) => getStorageSummary(userId, organizationId, signal),
+    enabled: showStorage,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
   if (page === "options")
     return (
       <ResourceCatalog
@@ -333,8 +348,16 @@ function CommercialRequest({
   if (response.isError) return <ReadError error={response.error} />;
   if (!response.data || response.data.organization_id !== organizationId)
     return <ReadError error={{ code: "INVALID_UPSTREAM_RESPONSE" }} />;
-  if (page === "overview")
-    return <CommercialOverviewView data={response.data} />;
+  if (page === "overview") {
+    let capacity: PlansStorage | undefined;
+    if (showStorage) {
+      if (storage.isPending || storage.isFetching) capacity = { state: "loading" };
+      else if (!storage.isError && storage.data?.organization_id === organizationId)
+        capacity = { state: "available", summary: storage.data.summary };
+      else capacity = { state: "unavailable" };
+    }
+    return <CommercialOverviewView data={response.data} storage={capacity} />;
+  }
   return <EntitlementsOverview data={response.data} />;
 }
 
@@ -472,15 +495,15 @@ function BillingRequest({
     if (summary.isPending || orders.isPending)
       return (
         <ConsoleState kind="loading" title="正在读取账单与订单">
-          账单金额、状态和明细仅来自当前企业账单 owner。
+          正在读取当前企业的支出和订单记录。
         </ConsoleState>
       );
     if (summary.isError) return <BillingReadError error={summary.error} />;
     if (orders.isError) return <BillingReadError error={orders.error} />;
     if (!summary.data || !orders.data)
       return (
-        <ConsoleState kind="error" title="账单响应无效">
-          未能校验当前企业账单响应。
+        <ConsoleState kind="error" title="未能读取账单与订单">
+          本次未取得当前企业的账单，请刷新重试。
         </ConsoleState>
       );
     return (
@@ -513,7 +536,7 @@ function BillingRequest({
   if (detail.isPending)
     return (
       <ConsoleState kind="loading" title="正在读取订单详情">
-        仅展示当前企业 owner 返回的订单事实。
+        正在读取当前企业的订单。
       </ConsoleState>
     );
   if (detail.isError) return <BillingReadError error={detail.error} />;
@@ -531,8 +554,8 @@ function BillingRequest({
       <OrderDetailView order={detail.data} />
     </>
   ) : (
-    <ConsoleState kind="error" title="订单响应无效">
-      未能校验当前企业订单响应。
+    <ConsoleState kind="error" title="未能读取订单详情">
+      请刷新后重试，或返回列表查看其他订单。
     </ConsoleState>
   );
 }
@@ -552,19 +575,18 @@ function BillingReadError({ error, usage = false }: { error: unknown; usage?: bo
     ORGANIZATION_ACCESS_REVOKED: "企业访问已撤销",
     ORGANIZATION_ACCESS_DENIED: "企业访问被拒绝",
     ORGANIZATION_SUSPENDED: "企业已暂停访问",
-    ORGANIZATION_CONTEXT_CHANGED: "企业上下文已变化",
+    ORGANIZATION_CONTEXT_CHANGED: "当前企业已切换",
     ORGANIZATION_SELECTION_REQUIRED: "请选择当前企业",
     DEPENDENCY_UNAVAILABLE: usage ? "暂时无法读取用量明细" : "账单服务暂不可用",
-    FEATURE_UNAVAILABLE: "该商业能力暂未开放",
+    FEATURE_UNAVAILABLE: "此功能暂未开放",
     DEADLINE_EXCEEDED: usage ? "用量明细读取超时" : "账单读取超时",
-    INVALID_UPSTREAM_RESPONSE: usage ? "未能读取用量明细" : "账单服务响应无效",
+    INVALID_UPSTREAM_RESPONSE: usage ? "未能读取用量明细" : "未能读取账单数据",
   };
   return (
-    <ConsoleState kind="error" title={messages[code] ?? (usage ? "用量明细读取失败" : "商业数据读取失败")}>
+    <ConsoleState kind="error" title={messages[code] ?? (usage ? "用量明细读取失败" : "账单数据读取失败")}>
       {usage ? <p>未取得当前企业的用量记录。可确认企业后刷新重试。</p> : (
         <>
-          <p>本次未取得当前企业的数据；不会回退到示例账单、余额或订单。</p>
-          <p>重新确认企业上下文后可重试读取。</p>
+          <p>本次未取得当前企业的数据。请确认所选企业后刷新重试。</p>
         </>
       )}
     </ConsoleState>
@@ -699,19 +721,19 @@ function ResourceUsageRequest({
     : !page ? <BillingReadError usage error={result.error ?? { code: "INVALID_UPSTREAM_RESPONSE" }} />
     : undefined;
   return (
-    <>
-    <UsageDetailsView
-      scope={{ userId, organizationId }}
-      page={page}
-      notice={notice}
-      filters={filters}
-      pageNumber={cursors.length}
-      onFilter={(newFilters) => setNavigation({ filters: newFilters, cursors: [""] })}
-      onPrevious={cursors.length > 1 ? () => setNavigation({ filters, cursors: cursors.slice(0, -1) }) : undefined}
-      onNext={next && !cursors.includes(next) ? () => setNavigation({ filters, cursors: [...cursors, next] }) : undefined}
-    />
-    <OwnedModelUsage key={userId + ":" + organizationId + ":" + sequence} userId={userId} organizationId={organizationId} />
-    </>
+    <div className={subpageStyles.stack}>
+      <UsageDetailsView
+        scope={{ userId, organizationId }}
+        page={page}
+        notice={notice}
+        filters={filters}
+        pageNumber={cursors.length}
+        onFilter={(newFilters) => setNavigation({ filters: newFilters, cursors: [""] })}
+        onPrevious={cursors.length > 1 ? () => setNavigation({ filters, cursors: cursors.slice(0, -1) }) : undefined}
+        onNext={next && !cursors.includes(next) ? () => setNavigation({ filters, cursors: [...cursors, next] }) : undefined}
+      />
+      <OwnedModelUsage key={userId + ":" + organizationId + ":" + sequence} userId={userId} organizationId={organizationId} />
+    </div>
   );
 }
 
@@ -741,10 +763,10 @@ function OwnedModelUsage({ userId, organizationId }: { userId: string; organizat
   const page = !query.isFetching && !query.isError && query.data?.organization_id === organizationId ? query.data : undefined;
   const next = page?.next_cursor;
   return (
-    <section className={styles.usageDetails} aria-labelledby="owned-model-usage">
-      <h2 id="owned-model-usage">企业自有渠道用量</h2>
-      <p>厂商向企业账号计费。这里显示你在本企业的模型用量。</p>
-      <Button variant="outline" aria-expanded={open} aria-controls="owned-model-usage-results" onClick={() => setOpen(!open)}>
+    <Card role="region" className={`${subpageStyles.panel} ${styles.usageDetails}`} aria-labelledby="owned-model-usage">
+      <h2 id="owned-model-usage" className={subpageStyles.title}>企业自有渠道用量</h2>
+      <p className={subpageStyles.muted}>查看你在本企业使用自有模型的记录。费用由厂商向企业计收。</p>
+      <Button className="justify-self-start" variant="outline" aria-expanded={open} aria-controls="owned-model-usage-results" onClick={() => setOpen(!open)}>
         {open ? "收起自有渠道用量" : "查看自有渠道用量"}
       </Button>
       <div id="owned-model-usage-results" hidden={!open}>
@@ -766,6 +788,6 @@ function OwnedModelUsage({ userId, organizationId }: { userId: string; organizat
         {open && cursors.length > 1 && <Button variant="outline" onClick={() => setCursors(cursors.slice(0, -1))}>上一页</Button>}
         {open && next && !cursors.includes(next) && <Button variant="outline" onClick={() => setCursors([...cursors, next])}>下一页</Button>}
       </div>
-    </section>
+    </Card>
   );
 }

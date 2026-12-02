@@ -9,8 +9,8 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-[color-mix(in_srgb,var(--primary),black_8%)]",
-        primary: "bg-primary text-primary-foreground hover:bg-[color-mix(in_srgb,var(--primary),black_8%)]",
+        default: "bg-primary-action text-primary-foreground hover:bg-[color-mix(in_srgb,var(--primary-action),black_8%)]",
+        primary: "bg-primary-action text-primary-foreground hover:bg-[color-mix(in_srgb,var(--primary-action),black_8%)]",
         destructive:
           "bg-destructive text-destructive-foreground hover:bg-[color-mix(in_srgb,var(--destructive),black_8%)]",
         danger:

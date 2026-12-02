@@ -77,6 +77,8 @@ export function ObservationPage({ kind }: { kind: ObservationKind }) {
   const searchParams=useSearchParams();
   const requestedStore=searchParams?.getAll("storeId").length===1?searchParams.get("storeId"):null;
   const initialStore=observationID.safeParse(requestedStore).success?requestedStore!:"";
+  const requestedStatuses = searchParams?.getAll("status");
+  const initialStatus = kind === "orders" && requestedStatuses?.length === 1 && requestedStatuses[0] === "exceptional" ? "exceptional" : "";
   const org = context.effectiveOrganization?.id ?? "",
     user = context.user?.id ?? "";
   if (context.error || context.blockingError)
@@ -91,8 +93,9 @@ export function ObservationPage({ kind }: { kind: ObservationKind }) {
   }
   return (
     <ScopedPage
-      key={`${org}:${user}:${kind}:${initialStore}`}
+      key={`${org}:${user}:${kind}:${initialStore}:${initialStatus}`}
       initialStore={initialStore}
+      initialStatus={initialStatus}
       kind={kind}
       scope={{ organizationId: org, userId: user }}
       permissions={context.permissions}
@@ -101,11 +104,13 @@ export function ObservationPage({ kind }: { kind: ObservationKind }) {
 }
 function ScopedPage({
   initialStore,
+  initialStatus,
   kind,
   scope,
   permissions,
 }: {
   initialStore:string;
+  initialStatus: string;
   kind: ObservationKind;
   scope: ObservationScope;
   permissions: string[];
@@ -118,7 +123,7 @@ function ScopedPage({
   const lifetime = useRef(new AbortController());
   const [store, setStore] = useState(initialStore),
     [platform,setPlatform]=useState(""),
-    [status, setStatus] = useState(""),
+    [status, setStatus] = useState(initialStatus),
     [search, setSearch] = useState(""),
     [keyword, setKeyword] = useState(""),
     [after, setAfter] = useState(""),
@@ -349,10 +354,7 @@ function ScopedPage({
   return (
     <ConsolePage
       title={kind === "products" ? "店铺商品" : "平台订单记录"}
-      breadcrumbs={[
-        { label: kind === "products" ? "店铺中心" : "订单管理", ...(kind === "orders" ? { href: "/workbench/store-orders" } : {}) },
-        { label: kind === "products" ? "店铺商品" : "平台订单记录" },
-      ]}
+      breadcrumbs={findConsoleRoute(kind === "products" ? "/workbench/store-products" : "/workbench/store-orders/records")?.trail}
       description={
         kind === "products"
           ? "查看店铺已同步的 SHEIN / TEMU / Walmart 商品、平台状态和库存事实。"

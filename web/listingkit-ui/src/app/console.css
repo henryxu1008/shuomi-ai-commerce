@@ -1,10 +1,11 @@
-/* Figma 31:463 current Console frames. Scoped onto the one workspace shell. */
+/* Shared console layout and colors for standalone console routes. */
 .console-theme,
 :root:has(.console-theme) {
   --background: #0b1422; --foreground: #edf5ff;
   --card: #142237; --card-foreground: #edf5ff;
   --popover: #142237; --popover-foreground: #edf5ff;
   --primary: #42d2b0; --primary-foreground: #052b25;
+  --primary-action: var(--primary);
   --secondary: #1c3047; --secondary-foreground: #dce9f7;
   --muted: #1c3047; --muted-foreground: #b5c8da;
   --accent: #123b32; --accent-foreground: #42d2b0;
@@ -43,8 +44,8 @@
   font-family: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif;
   min-height: 100svh; font-size: var(--body-text-size); line-height: 1.5;
 }
-.light .console-theme,
-:root.light:has(.console-theme) {
+:where(.light) .console-theme,
+:root:where(.light):has(.console-theme) {
   --background: #f4f7fb; --foreground: #172b45;
   --card: #fff; --card-foreground: #172b45;
   --popover: #fff; --popover-foreground: #172b45;
@@ -64,6 +65,117 @@
   --overlay: #0b142280; --shadow-color: #172b4518;
   color-scheme: light;
 }
+
+/* Workbench colors also apply at the document root for dialogs and other portals. */
+.workbench-theme,
+:root:has(.workbench-theme) {
+  --background: #25293c;
+  --foreground: #e2e2f0;
+  --card: #2f3349;
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: var(--console-purple);
+  --primary-action: #685bd8;
+  --primary-foreground: #fff;
+  --secondary: #393d55;
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: #bcbad2;
+  --accent: #45406f;
+  --accent-foreground: #e3deff;
+  --border: #484f68;
+  --input: #797e99;
+  --ring: #b4abff;
+  --sidebar: var(--card);
+  --sidebar-foreground: var(--muted-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+  --console-purple: #c6beff;
+  --console-nav-current: var(--primary-action);
+  --console-nav-current-foreground: var(--primary-foreground);
+}
+
+:where(.light) .workbench-theme,
+:root:where(.light):has(.workbench-theme) {
+  --background: #f8f7fa;
+  --foreground: #444050;
+  --card: #fff;
+  --secondary: #f1eff7;
+  --muted-foreground: #6f6b7d;
+  --accent: #eeebff;
+  --accent-foreground: #5243b7;
+  --border: #e6e6f1;
+  --input: #817b94;
+  --ring: #685bd8;
+  --console-purple: #5748bc;
+}
+
+/* Keep the palette attribute in the cascade on both the frame and its portals. */
+[data-workbench-palette="graphite-blue"] .workbench-theme,
+:root[data-workbench-palette="graphite-blue"]:has(.workbench-theme) {
+  --background: #20252d;
+  --card: #2a313d;
+  --foreground: #e9edf3;
+  --secondary: #333d4d;
+  --muted-foreground: #c0c9d6;
+  --primary: #a9c9ff;
+  --primary-action: #365e9d;
+  --accent: #354968;
+  --accent-foreground: #e5efff;
+  --border: #454f61;
+  --input: #808da2;
+  --ring: #a9c9ff;
+}
+
+:where(.light)[data-workbench-palette="graphite-blue"] .workbench-theme,
+:root:where(.light)[data-workbench-palette="graphite-blue"]:has(.workbench-theme) {
+  --background: #f2f5f8;
+  --card: #fff;
+  --foreground: #263345;
+  --secondary: #e9edf3;
+  --muted-foreground: #526071;
+  --primary: #254b88;
+  --accent: #dfe9f7;
+  --accent-foreground: #254b88;
+  --border: #d7dfe9;
+  --input: #758192;
+  --ring: #365e9d;
+}
+
+[data-workbench-palette="forest-green"] .workbench-theme,
+:root[data-workbench-palette="forest-green"]:has(.workbench-theme) {
+  --background: #202823;
+  --card: #2a342d;
+  --foreground: #edf1e9;
+  --secondary: #354239;
+  --muted-foreground: #bbcabc;
+  --primary: #a4d6b5;
+  --primary-action: #25694b;
+  --accent: #345044;
+  --accent-foreground: #e0f3e3;
+  --border: #45564b;
+  --input: #7b8d80;
+  --ring: #a4d6b5;
+}
+
+:where(.light)[data-workbench-palette="forest-green"] .workbench-theme,
+:root:where(.light)[data-workbench-palette="forest-green"]:has(.workbench-theme) {
+  --background: #f7f5ef;
+  --card: #fffdf8;
+  --foreground: #283a31;
+  --secondary: #eeefe6;
+  --muted-foreground: #4d6255;
+  --primary: #1c573e;
+  --accent: #e3ede1;
+  --accent-foreground: #1c573e;
+  --border: #dcdfd3;
+  --input: #73877a;
+  --ring: #25694b;
+}
+
 :root:has(.console-theme) body { font-size: var(--body-text-size); line-height: 1.6; }
 /* Tailwind's bare border uses currentColor. Keep the workspace default semantic;
    the base layer leaves explicit status utilities and component borders in charge. */
@@ -85,7 +197,8 @@
 .console-nav-row > button { display: grid; place-items: center; width: 32px; min-height: 32px; cursor: pointer; font-size: var(--label-text-size); flex-shrink: 0; }
 .console-nav-row:hover { background: var(--secondary); color: var(--foreground); }
 .console-nav-row[data-active] { color: var(--sidebar-accent-foreground); font-weight: 600; }
-.console-nav-row:has(> a[aria-current="page"]) { background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); font-weight: 700; }
+.console-nav-row:has(> a[aria-current="page"]) { background: var(--console-nav-current, var(--sidebar-accent)); color: var(--console-nav-current-foreground, var(--sidebar-accent-foreground)); font-weight: 700; }
+.workbench-theme .console-nav-level-1 > .console-nav-row[data-active] { background: var(--console-nav-current); color: var(--console-nav-current-foreground); }
 .console-nav-level-1 { margin-bottom: 4px; }
 .console-nav-level-1 > ul { padding-left: 12px; margin-top: 4px; }
 .console-nav li + li { margin-top: 4px; }
@@ -197,7 +310,7 @@
 .console-store-card-footer { border-top: 1px solid var(--border); padding-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .console-store-card-footer dl { color: var(--muted-foreground); font-size: var(--label-text-size); }
 .console-store-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.console-store-detail { color: var(--primary-foreground); background: var(--primary); border-radius: 9px; padding: 10px 12px; font-size: var(--label-text-size); font-weight: 700; }
+.console-store-detail { color: var(--primary-foreground); background: var(--primary-action); border-radius: 9px; padding: 10px 12px; font-size: var(--label-text-size); font-weight: 700; }
 @media (max-width: 1150px) { .console-tagline { display: none; } }
 @media (max-width: 767px) {
   .console-theme, :root:has(.console-theme) { --page-gutter: 16px; }
@@ -264,5 +377,5 @@
   .console-frame[data-sidebar-collapsed] .console-sidebar .console-nav-row > button { display: none; }
   .console-frame[data-sidebar-collapsed] .console-sidebar .console-nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .console-frame[data-sidebar-collapsed] .console-sidebar .console-nav-row > a { justify-content: center; padding: 12px; }
-  .console-frame[data-sidebar-collapsed] .console-sidebar .console-nav-row[data-active] { background: var(--sidebar-accent); }
+  .console-frame[data-sidebar-collapsed] .console-sidebar .console-nav-row[data-active] { background: var(--console-nav-current, var(--sidebar-accent)); }
 }

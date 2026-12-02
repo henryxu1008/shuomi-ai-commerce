@@ -200,7 +200,7 @@
   border-radius: var(--control-radius);
   font-size: var(--body-text-size);
 }
-.page :global(.console-page-actions) > a:global(.bg-primary) {
+.page :global(.console-page-actions) > a:global(.bg-primary-action) {
   color: var(--primary-foreground);
 }
 .catalogHeading {
@@ -730,8 +730,8 @@
   margin-top: 16px;
 }
 .form .cardActions > button {
-  background: var(--tool-green);
-  color: var(--tool-panel);
+  background: var(--primary-action);
+  color: var(--primary-foreground);
 }
 .formAside {
   display: grid;

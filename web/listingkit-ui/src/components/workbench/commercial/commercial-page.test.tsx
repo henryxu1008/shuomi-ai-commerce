@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { commercialOverviewFixture } from "@/test/fixtures/commercial-overview";
 import { commercialResourcesFixture } from "@/test/fixtures/commercial-resources";
-import { CommercialPage } from "./commercial-page";
+import { CommercialPage, type PageKind } from "./commercial-page";
 vi.mock("./wallet-topup", () => ({ WalletTopUpEntry: () => <button disabled>充值钱包</button>, TopUpPaymentPanel: () => <section>充值订单</section> }));
 const storage=vi.hoisted(()=>({getStorageSummary:vi.fn(),getStorageOffers:vi.fn()}));
 const readOwnedModelUsage=vi.hoisted(()=>vi.fn());
@@ -17,7 +17,7 @@ vi.mock("@/lib/api/commercial-billing", async (original) => ({ ...await original
 vi.mock("@/lib/api/resource-purchase", async original => ({...await original<typeof import("@/lib/api/resource-purchase")>(),getResourceOffers:state.offers}));
 vi.mock("@/lib/api/resource-events", async original => ({...await original<typeof import("@/lib/api/resource-events")>(),getResourceEvents:state.events,getOwnedModelUsage:readOwnedModelUsage}));
 let client: QueryClient;
-const tree = (page: "options" | "entitlements" | "usage" | "top-up" | "orders" | "order-detail" = "entitlements", orderId?: string) => <QueryClientProvider client={client}><CommercialPage page={page} orderId={orderId} /></QueryClientProvider>;
+const tree = (page: PageKind = "entitlements", orderId?: string) => <QueryClientProvider client={client}><CommercialPage page={page} orderId={orderId} /></QueryClientProvider>;
 function deferred<T>() { let resolve!: (v: T) => void; let reject!: (e: unknown) => void; const promise = new Promise<T>((r, j) => { resolve = r; reject = j; }); return { promise, resolve, reject }; }
 
 function fixture(org="org-B"){const data=commercialOverviewFixture(org);if(data.store_services.state==="available")data.store_services.value.records=137;return data;}
@@ -112,6 +112,51 @@ it("reuses the enterprise storage projection as a read-only entitlement",async()
  storage.getStorageSummary.mockResolvedValueOnce({organization_id:"org-B",summary:{more_lots:false,base_bytes:"5368709120",quota_bytes:"59055800320",occupied_bytes:"0",reserved_bytes:"0",remaining_bytes:"59055800320",overage_bytes:"0",categories:{},active_lots:[],observed_at:"2026-10-12T00:00:00Z"}});
  render(tree());const region=await screen.findByRole("region",{name:"企业存储容量"});expect(await within(region).findAllByText("55.00 GiB")).toHaveLength(2);expect(within(region).queryByRole("button",{name:"购买扩容包"})).not.toBeInTheDocument();expect(storage.getStorageSummary).toHaveBeenCalledWith("reader","org-B",expect.any(AbortSignal));expect(storage.getStorageOffers).not.toHaveBeenCalled();
 });
+it("shows only the current enterprise's read-only storage summary on the overview", async () => {
+  state.context.storageCapacityAvailable = true;
+  const previous = deferred<unknown>();
+  storage.getStorageSummary.mockReturnValueOnce(previous.promise).mockResolvedValueOnce({
+    organization_id: "org-C",
+    summary: { quota_bytes: "5368709120", occupied_bytes: "1073741824", reserved_bytes: "1073741824", remaining_bytes: "3221225472", observed_at: "2026-12-01T09:30:00Z" },
+  });
+  const view = render(tree("overview"));
+  await waitFor(() => expect(storage.getStorageSummary).toHaveBeenCalledTimes(1));
+  const previousSignal = storage.getStorageSummary.mock.calls[0][2] as AbortSignal;
+
+  state.context.effectiveOrganization = { id: "org-C", name: "企业丙" };
+  state.read.mockResolvedValue(fixture("org-C"));
+  view.rerender(tree("overview"));
+  expect(await screen.findByText("3.00 GiB")).toBeVisible();
+  expect(screen.getByText("总容量 5.00 GiB · 为上传、生成等操作暂留 1.00 GiB")).toBeVisible();
+  await act(async () => previous.resolve({
+    organization_id: "org-B",
+    summary: { quota_bytes: "59055800320", occupied_bytes: "0", reserved_bytes: "0", remaining_bytes: "59055800320" },
+  }));
+  expect(previousSignal.aborted).toBe(true);
+  expect(storage.getStorageSummary).toHaveBeenLastCalledWith("reader", "org-C", expect.any(AbortSignal));
+  expect(screen.queryByText("55.00 GiB", { exact: false })).not.toBeInTheDocument();
+  expect(storage.getStorageOffers).not.toHaveBeenCalled();
+  expect(state.wallet).not.toHaveBeenCalled();
+});
+it("separates an unavailable storage read from the overview's other resources", async () => {
+  state.context.storageCapacityAvailable = true;
+  storage.getStorageSummary.mockRejectedValueOnce({ code: "DEPENDENCY_UNAVAILABLE" });
+  render(tree("overview"));
+  expect(await screen.findByText("暂时无法读取存储容量")).toBeVisible();
+  expect(screen.getByText("2 家生效中")).toBeVisible();
+  expect(screen.queryByText("0.00 GiB")).not.toBeInTheDocument();
+});
+it.each([
+  { enabled: false, permissions: ["workbench.commercial.read"] },
+  { enabled: true, permissions: [] },
+])("does not request storage without availability and CommercialRead (%j)", async ({ enabled, permissions }) => {
+  state.context.storageCapacityAvailable = enabled;
+  state.context.permissions = permissions;
+  render(tree("overview"));
+  expect(await screen.findByText("2 家生效中")).toBeVisible();
+  expect(screen.queryByText("企业存储剩余容量")).not.toBeInTheDocument();
+  expect(storage.getStorageSummary).not.toHaveBeenCalled();
+});
 it.each([false,undefined])("does not open storage entitlements when deployment availability is %s",async available=>{
  state.context.storageCapacityAvailable=available;render(tree());await screen.findByText("基础方案");
  expect(screen.queryByRole("region",{name:"企业存储容量"})).not.toBeInTheDocument();expect(screen.queryByText(/每企业默认 5 GiB/)).not.toBeInTheDocument();expect(storage.getStorageSummary).not.toHaveBeenCalled();
@@ -124,6 +169,32 @@ it("keeps resource reads independent of an unavailable store summary", async () 
   expect(await screen.findByRole("alert")).toHaveTextContent("本次未取得基础方案");
   expect(screen.queryByText("AI Token 分配额度")).not.toBeInTheDocument();
 });
+
+it("keeps available storage visible and read-only when resource balances fail", async () => {
+  state.context.storageCapacityAvailable = true;
+  state.resources.mockRejectedValueOnce({ code: "DEPENDENCY_UNAVAILABLE" });
+  storage.getStorageSummary.mockResolvedValueOnce({
+    organization_id: "org-B",
+    summary: {
+      base_bytes: "5368709120", quota_bytes: "5368709120", occupied_bytes: "1073741824",
+      reserved_bytes: "1073741824", remaining_bytes: "3221225472", overage_bytes: "0",
+      categories: { product_media: "1073741824" }, active_lots: [], more_lots: false,
+      observed_at: "2026-12-01T09:30:00Z",
+    },
+  });
+  render(tree());
+  const balances = within(screen.getByRole("region", { name: "企业资源余额" }));
+  expect(await balances.findByRole("alert")).toHaveTextContent("资源服务暂不可用");
+  const capacity = within(balances.getByRole("region", { name: "企业存储容量" }));
+  expect(await capacity.findByText("3.00 GiB")).toBeVisible();
+  expect(capacity.getByText("为上传、生成等操作暂留")).not.toBeVisible();
+  await userEvent.setup().click(capacity.getByText("查看容量明细"));
+  expect(capacity.getByText("为上传、生成等操作暂留")).toBeVisible();
+  expect(capacity.getByText("3.00 GiB")).toBeVisible();
+  expect(capacity.queryByRole("button", { name: "购买扩容包" })).not.toBeInTheDocument();
+  expect(storage.getStorageOffers).not.toHaveBeenCalled();
+});
+
 it("shows prices without purchase controls and links directly to each wallet resource",async()=>{
   state.offers.mockResolvedValue({organization_id:"org-B",items:[{
     offer_id:"points",product_kind:"AI_POINT",resource_type:"ai_point",currency:"CNY",

@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { encode } from "@auth/core/jwt";
 import { expect, test } from "@playwright/test";
+import { openThemeSettings, selectColorMode } from "./workbench-theme";
+import { commercialOverviewFixture } from "../src/test/fixtures/commercial-overview";
+import { commercialResourcesFixture } from "../src/test/fixtures/commercial-resources";
 
 // Use the regular Next development server and Auth.js with a synthetic session.
 // The browser only uses the loopback server and reads a fixture organization.
@@ -9,6 +12,7 @@ const issuer = "https://account-popover-ui.invalid";
 const client = "account-popover-fixture";
 const userId = "123456789";
 const displayName = "陈小明";
+const workbenchDarkSurface = "rgb(47, 51, 73)";
 test.skip(process.env.AUTH_SECRET !== secret, "Requires the explicit synthetic account popover environment.");
 
 for (const width of [1440, 390]) {
@@ -32,7 +36,7 @@ for (const width of [1440, 390]) {
       } }));
       await page.goto(`/workbench/data/mine/own/${itemId}`);
       await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-      await page.getByRole("combobox", { name: "显示主题", exact: true }).selectOption(theme);
+      await selectColorMode(page, theme);
       const actions = page.getByRole("group", { name: "页面操作", exact: true });
       await expect(actions.getByRole("link")).toHaveCount(5);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -66,7 +70,7 @@ for (const width of [1440, 390]) {
       await trigger.press("Enter");
       await expect(dialog).toBeVisible();
       await expect(keep).toBeFocused();
-      await expect(dialog).toHaveCSS("background-color", theme === "dark" ? "rgb(20, 34, 55)" : "rgb(255, 255, 255)");
+      await expect(dialog).toHaveCSS("background-color", theme === "dark" ? workbenchDarkSurface : "rgb(255, 255, 255)");
       expect(await dialog.evaluate(node => { const rect = node.getBoundingClientRect(); return rect.left >= 0 && rect.right <= document.documentElement.clientWidth && rect.top >= 0 && rect.bottom <= innerHeight; })).toBe(true);
       await page.screenshot({ path: info.outputPath(`unsaved-dialog-${width}-${theme}.png`) });
       await keep.press("Enter");
@@ -202,15 +206,17 @@ for (const width of [1440, 390]) {
     await expect(panel.getByRole("link", { name: "退出登录" })).toHaveAttribute("href", "/api/zitadel-auth/logout");
     const darkSurface = await panel.evaluate((node) => getComputedStyle(node).backgroundColor);
 
-    const theme = page.getByRole("combobox", { name: "显示主题" });
-    await theme.focus();
+    const themeTrigger = page.getByRole("button", { name: "显示主题", exact: true });
+    await themeTrigger.focus();
     await expect(panel).toBeHidden();
-    await expect(theme).toBeFocused();
-    await theme.selectOption("light");
+    await expect(themeTrigger).toBeFocused();
+    await selectColorMode(page, "light");
     await expect(page.locator("html")).toHaveClass(/\blight\b/);
 
     await page.reload();
-    await expect(theme).toHaveValue("light");
+    const themeSettings = await openThemeSettings(page);
+    await expect(themeSettings.getByRole("combobox", { name: "明暗模式" })).toHaveValue("light");
+    await page.keyboard.press("Escape");
     await trigger.press("Enter");
     await expect(panel).toBeVisible();
     expect(await panel.evaluate((node) => getComputedStyle(node).backgroundColor)).not.toBe(darkSurface);
@@ -239,7 +245,10 @@ for (const width of [1440, 390]) {
     await switchAction.click();
     await expect(switcher).toHaveValue("org");
     await switcher.selectOption("other-org");
-    await dialog.getByRole("button", { name: "确认切换" }).click();
+    const confirmSwitch = dialog.getByRole("button", { name: "确认切换" });
+    await expect(confirmSwitch).toHaveCSS("background-color", "rgb(104, 91, 216)");
+    await expect(confirmSwitch).toHaveCSS("color", "rgb(255, 255, 255)");
+    await confirmSwitch.click();
     await expect(dialog).toBeHidden();
     await expect(page.getByRole("status", { name: "企业代管状态" })).toContainText("正在代管另一家测试企业");
     if (width === 390) await page.getByRole("button", { name: "打开工作台导航" }).click();
@@ -276,9 +285,50 @@ test("direct store and report URLs do not expose data to a restricted account", 
   await expect(page.getByRole("textbox", { name: "报告标题或商品关键词" })).toHaveCount(0);
 });
 
-test("applies a saved system theme before hydration", async ({ page }) => {
+test("shares the Workbench colors across modules and follows the system preference", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: "light" });
-  await page.addInitScript(() => localStorage.setItem("listingkit-theme", "system"));
+  const readColors = () => page.locator(".console-frame").evaluate(frame => {
+    const root = getComputedStyle(document.documentElement);
+    const surface = getComputedStyle(frame);
+    return {
+      background: surface.getPropertyValue("--background").trim(),
+      card: surface.getPropertyValue("--card").trim(),
+      link: surface.getPropertyValue("--primary").trim(),
+      action: surface.getPropertyValue("--primary-action").trim(),
+      portalCard: root.getPropertyValue("--card").trim(),
+    };
+  });
+
+  for (const route of ["/workbench", "/workbench/account", "/workbench/plans/usage", "/workbench/stores"]) {
+    await page.goto(route);
+    await expect.poll(readColors).toEqual({
+      background: "#25293c", card: "#2f3349", link: "#c6beff", action: "#685bd8", portalCard: "#2f3349",
+    });
+    await expect(page.locator(".console-sidebar")).toHaveCSS("background-color", workbenchDarkSurface);
+  }
+  const selectedMenu = page.locator(".console-sidebar .console-nav-row:has(> a[aria-current='page'])");
+  await expect(selectedMenu).toHaveCSS("background-color", "rgb(104, 91, 216)");
+  await expect(selectedMenu).toHaveCSS("color", "rgb(255, 255, 255)");
+
+  await selectColorMode(page, "system");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(readColors).toEqual({
+    background: "#f8f7fa", card: "#fff", link: "#5748bc", action: "#685bd8", portalCard: "#fff",
+  });
+  await page.goto("/workbench/plans/usage");
+  await expect.poll(readColors).toEqual({
+    background: "#f8f7fa", card: "#fff", link: "#5748bc", action: "#685bd8", portalCard: "#fff",
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+test("applies the saved palette and system mode before hydration", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.addInitScript(() => {
+    if (localStorage.getItem("listingkit-theme") === null) localStorage.setItem("listingkit-theme", "system");
+    if (localStorage.getItem("listingkit-workbench-palette") === null) localStorage.setItem("listingkit-workbench-palette", "forest-green");
+  });
 
   // The inline theme script can run while the application scripts are held.
   let releaseScripts!: () => void;
@@ -290,11 +340,281 @@ test("applies a saved system theme before hydration", async ({ page }) => {
   try {
     await page.goto("/workbench", { waitUntil: "commit" });
     await expect(page.locator("html")).toHaveClass(/\blight\b/);
-    await expect(page.getByRole("combobox", { name: "显示主题" })).toHaveCount(0);
+    await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "forest-green");
   } finally {
     releaseScripts();
   }
-  await expect(page.getByRole("combobox", { name: "显示主题" })).toHaveValue("system");
+  const settings = await openThemeSettings(page);
+  await expect(settings.getByRole("combobox", { name: "配色方案" })).toHaveValue("forest-green");
+  const trigger = page.getByRole("button", { name: "显示主题", exact: true });
+  const mode = settings.getByRole("combobox", { name: "明暗模式" });
+  await expect(mode).toHaveValue("system");
+  await mode.selectOption("dark");
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  await page.reload();
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "forest-green");
+});
+
+test("switches all palettes across workbench pages and remembers the choice", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/workbench/stores");
+  const settings = await openThemeSettings(page);
+  const palette = settings.getByRole("combobox", { name: "配色方案" });
+  const mode = settings.getByRole("combobox", { name: "明暗模式" });
+  const frame = page.locator(".workbench-theme");
+  const sidebar = page.locator(".console-sidebar");
+  const selectedMenu = sidebar.locator(".console-nav-row:has(> a[aria-current='page'])");
+  const appearances = [
+    { label: "蓝灰紫", dark: "rgb(37, 41, 60)", light: "rgb(248, 247, 250)", darkCard: "rgb(47, 51, 73)", lightCard: "rgb(255, 255, 255)", action: "rgb(104, 91, 216)" },
+    { label: "石墨蓝", dark: "rgb(32, 37, 45)", light: "rgb(242, 245, 248)", darkCard: "rgb(42, 49, 61)", lightCard: "rgb(255, 255, 255)", action: "rgb(54, 94, 157)" },
+    { label: "深绿", dark: "rgb(32, 40, 35)", light: "rgb(247, 245, 239)", darkCard: "rgb(42, 52, 45)", lightCard: "rgb(255, 253, 248)", action: "rgb(37, 105, 75)" },
+  ];
+  for (const appearance of appearances) {
+    await palette.selectOption({ label: appearance.label });
+    await mode.selectOption("dark");
+    await expect(frame).toHaveCSS("background-color", appearance.dark);
+    await expect(sidebar).toHaveCSS("background-color", appearance.darkCard);
+    await expect(settings).toHaveCSS("background-color", appearance.darkCard);
+    await expect(selectedMenu).toHaveCSS("background-color", appearance.action);
+    await expect(selectedMenu).toHaveCSS("color", "rgb(255, 255, 255)");
+    await mode.selectOption("light");
+    await expect(frame).toHaveCSS("background-color", appearance.light);
+    await expect(settings).toHaveCSS("background-color", appearance.lightCard);
+  }
+  await mode.selectOption("system");
+  await page.keyboard.press("Escape");
+  await sidebar.getByRole("link", { name: "我的账户", exact: true }).click();
+  await expect(page).toHaveURL(/\/workbench\/account$/);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(frame).toHaveCSS("background-color", "rgb(32, 40, 35)");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await openThemeSettings(page);
+  await expect(palette).toHaveValue("forest-green");
+  await expect(mode).toHaveValue("system");
+  await expect(settings).toHaveCSS("background-color", "rgb(42, 52, 45)");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(settings).toHaveCSS("background-color", "rgb(255, 253, 248)");
+  expect(await settings.evaluate(node => {
+    const { left, right } = node.getBoundingClientRect();
+    return left >= 0 && right <= innerWidth;
+  })).toBe(true);
+
+  await page.evaluate(() => localStorage.setItem("listingkit-workbench-palette", "unknown-palette"));
+  await page.reload();
+  await openThemeSettings(page);
+  await expect(palette).toHaveValue("blue-purple");
+  await expect(settings).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(frame).toHaveCSS("background-color", "rgb(248, 247, 250)");
+
+  await palette.selectOption({ label: "深绿" });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "forest-green");
+  await expect(page.locator(".workbench-theme")).toHaveCount(0);
+  await expect(page.locator("body")).not.toHaveCSS("background-color", "rgb(247, 245, 239)");
+});
+
+test("keeps catalog prices, purchase destinations and entitlement details in the aligned layout", async ({ page }) => {
+  const organization = "org";
+  const permissions = ["workbench.commercial.read", "workbench.commercial.purchase", "workbench.store.read"];
+  await page.route("**/api/workbench/context", route => route.fulfill({ json: {
+    user: { id: userId }, homeOrganizationId: organization, effectiveOrganizationId: organization,
+    effectiveMemberId: "member", selectionRequired: false, storageCapacityAvailable: true,
+    organizations: [{ id: organization, name: "测试企业", roles: ["listingkit_admin"], permissions }],
+  } }));
+  const offers = [
+    ["renewal", "STORE_RENEWAL_PERIOD", "store_renewal_period", "16800"],
+    ["points", "AI_POINT", "ai_point", "7"],
+    ["data", "DATA_ROW", "data_row", "1"],
+  ].map(([offer_id, product_kind, resource_type, unit_price_minor]) => ({
+    offer_id, product_kind, resource_type, unit_price_minor, currency: "CNY",
+    min_quantity: "1", max_quantity: "1000", pricing_version: "v1",
+  }));
+  const reads: Record<string, unknown> = {
+    "/api/workbench/commercial/overview": commercialOverviewFixture(organization),
+    "/api/workbench/commercial/resources": commercialResourcesFixture(organization),
+    "/api/workbench/commercial/resource-offers": { organization_id: organization, items: offers },
+    "/api/workbench/commercial/storage-offers": {
+      schema_version: "storage-price-catalog-v1", organization_id: organization,
+      items: [{ offer_id: "storage", product_kind: "STORAGE_CAPACITY_PACK", currency: "CNY",
+        unit_price_minor: "1990", min_quantity: "1", max_quantity: "10", storage_unit_bytes: "53687091200",
+        storage_duration_seconds: "2592000", pricing_version: "v1" }],
+    },
+    "/api/workbench/storage/summary": {
+      organization_id: organization, summary: {
+        base_bytes: "5368709120", quota_bytes: "59055800320", occupied_bytes: "1073741824",
+        reserved_bytes: "1073741824", remaining_bytes: "56908316672", overage_bytes: "0",
+        categories: { product_media: "1073741824" }, more_lots: false,
+        active_lots: [{ order_id: "trial-lot", bytes: "53687091200",
+          activated_at: "2026-12-01T00:00:00Z", expires_at: "2026-12-31T00:00:00Z" }],
+        observed_at: "2026-12-02T00:00:00Z",
+      },
+    },
+  };
+  const writeRequests: string[] = [];
+  for (const pattern of ["**/api/workbench/commercial/**", "**/api/workbench/storage/summary"]) {
+    await page.route(pattern, route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() !== "GET") {
+        writeRequests.push(path);
+        return route.fulfill({ status: 405 });
+      }
+      return reads[path]
+        ? route.fulfill({ json: reads[path] })
+        : route.fulfill({ status: 404, json: { code: "NOT_FOUND" } });
+    });
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/workbench/plans");
+  await page.getByRole("link", { name: "进入套餐方案", exact: true }).click();
+  const charges = page.getByRole("region", { name: "收费构成" });
+  const priceCards = charges.getByRole("link");
+  await expect(priceCards).toHaveCount(4);
+  await expect(charges.getByText("¥0.07 / 点")).toBeVisible();
+  await expect(charges.getByText("¥19.90 / 扩容包")).toBeVisible();
+  const cardTops = () => priceCards.evaluateAll(cards => cards.map(card => Math.round(card.getBoundingClientRect().top)));
+  await expect.poll(async () => new Set(await cardTops()).size).toBe(1);
+  await charges.getByRole("link", { name: /^AI 点数/ }).click();
+  await expect(page).toHaveURL(/\/workbench\/plans\/top-up#ai_point$/);
+  await expect(page.getByRole("region", { name: "AI 点数购买" })).toBeVisible();
+  await page.goBack();
+  await page.getByRole("link", { name: "查看我的权益", exact: true }).click();
+  const resources = page.getByRole("region", { name: "企业资源余额" });
+  await expect(resources.getByText("9,007,199,254.740993 点", { exact: true })).toHaveCount(1);
+  const tiles = resources.getByRole("region", { name: /余额$|企业存储容量/ });
+  await expect(tiles).toHaveCount(4);
+  await expect.poll(async () => new Set(await tiles.evaluateAll(cards => cards.map(card => Math.round(card.getBoundingClientRect().top)))).size).toBe(1);
+  await expect(resources.getByText("尚无资源记录")).toBeVisible();
+  const storage = resources.getByRole("region", { name: "企业存储容量" });
+  await expect(storage.getByText("53.00 GiB", { exact: true })).toBeVisible();
+  await expect(storage.getByText("总容量", { exact: true })).toBeHidden();
+  await expect(storage.getByText("已使用", { exact: true })).toBeHidden();
+  await expect(storage.getByText(/扩容包 · 到期时间/)).toBeHidden();
+  await expect(page.getByRole("heading", { name: "店铺服务权益" })).toBeInViewport();
+  const storageDetails = storage.getByText("查看容量明细", { exact: true });
+  await storageDetails.press("Enter");
+  await expect(storageDetails).toBeFocused();
+  await expect(storage.getByText("55.00 GiB", { exact: true })).toBeVisible();
+  await expect(storage.getByText("已使用", { exact: true })).toBeVisible();
+  await expect(storage.getByText("为上传、生成等操作暂留", { exact: true })).toBeVisible();
+  await expect(storage.getByText(/商品媒体 1.00 GiB/)).toBeVisible();
+  await expect(storage.getByText(/存储读取于/)).toBeVisible();
+  await expect(storage.getByText(/扩容包 · 到期时间/)).toBeVisible();
+  await storageDetails.press("Enter");
+  await expect(storage.getByText("总容量", { exact: true })).toBeHidden();
+  await expect(storage.getByRole("button", { name: "购买扩容包" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "店铺服务权益" }).getByText("2 家")).toBeVisible();
+  await expect(page.getByRole("link", { name: "管理资源与额度" })).toHaveAttribute("href", "/workbench/account/organization/resources");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const themeSettings = await openThemeSettings(page);
+  await themeSettings.getByRole("combobox", { name: "配色方案" }).selectOption({ label: "深绿" });
+  await themeSettings.getByRole("combobox", { name: "明暗模式" }).selectOption("light");
+  await page.keyboard.press("Escape");
+  const header = page.locator("main .console-page-header");
+  await expect(header).toHaveCSS("background-color", "rgb(255, 253, 248)");
+  await expect.poll(async () => new Set(await tiles.evaluateAll(cards => cards.map(card => Math.round(card.getBoundingClientRect().top)))).size).toBe(4);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("link", { name: "查看套餐方案", exact: true }).click();
+  await expect(header).toHaveCSS("background-color", "rgb(255, 253, 248)");
+  await expect.poll(async () => new Set(await cardTops()).size).toBe(4);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("navigation", { name: "面包屑" }).getByRole("link", { name: "套餐与权益" }).click();
+  await expect(page).toHaveURL(/\/workbench\/plans$/);
+  expect(writeRequests).toEqual([]);
+});
+
+test("aligns the remaining commercial pages without changing their entry points", async ({ page }) => {
+  const org = "org";
+  const time = "2026-12-02T00:00:00Z";
+  const order = {
+    order_id: "aligned-order",
+    organization_id: org,
+    kind: "RESOURCE_PURCHASE",
+    product_kind: "AI_POINT",
+    description: "AI 点数 × 3",
+    currency: "CNY",
+    total_minor: "30",
+    status: "FULFILLED",
+    items: [{ order_item_id: "aligned-item", product_kind: "AI_POINT", resource_type: "ai_point", resource_quantity: "3", amount_minor: "30" }],
+    created_at: time,
+    updated_at: time,
+  };
+  const reads: Record<string, unknown> = {
+    "/api/workbench/context": {
+      user: { id: userId }, homeOrganizationId: org, effectiveOrganizationId: org,
+      effectiveMemberId: "member", selectionRequired: false, storageCapacityAvailable: false,
+      organizations: [{ id: org, name: "测试企业", roles: [], permissions: ["workbench.commercial.read"] }],
+    },
+    "/api/workbench/commercial/resources/events": { organization_id: org, items: [], next_cursor: null },
+    "/api/workbench/commercial/wallet": {
+      organization_id: org, currency: "CNY", available_minor: "12000", reserved_minor: "0", debt_minor: "0",
+      lifetime_topup_minor: "12000", lifetime_spend_minor: "0", version: "1", observed_at: time,
+    },
+    "/api/workbench/commercial/wallet/entries": { organization_id: org, items: [], next_cursor: "" },
+    "/api/workbench/commercial/resource-offers": { organization_id: org, items: [] },
+    "/api/workbench/commercial/orders/summary": {
+      organization_id: org, currency: "CNY", from: "2026-11-02T00:00:00Z", until: time,
+      spend_minor: "30", store_renewal_spend_minor: "0", ai_point_spend_minor: "30",
+      data_row_spend_minor: "0", other_spend_minor: "0", observed_at: time,
+    },
+    "/api/workbench/commercial/orders": { organization_id: org, items: [order], next_cursor: "" },
+    "/api/workbench/commercial/orders/aligned-order": order,
+  };
+  const writes: string[] = [];
+  for (const pattern of ["**/api/workbench/context", "**/api/workbench/commercial/**"]) {
+    await page.route(pattern, route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() !== "GET") {
+        writes.push(path);
+        return route.fulfill({ status: 405 });
+      }
+      return reads[path] ? route.fulfill({ json: reads[path] }) : route.fallback();
+    });
+  }
+
+  const header = page.locator("main .console-page-header");
+  await page.setViewportSize({ width: 1120, height: 900 });
+  await page.goto("/workbench/plans/usage");
+  await selectColorMode(page, "light");
+  const usage = page.getByRole("region", { name: "用量记录" });
+  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(usage.getByRole("heading", { name: "用量记录" })).toBeVisible();
+  await usage.getByRole("button", { name: "全部变动" }).click();
+  await expect(usage.getByText("暂无符合条件的用量记录。")).toBeVisible();
+
+  await page.getByRole("navigation", { name: "工作台导航" }).getByRole("link", { name: "充值中心" }).click();
+  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const wallet = page.getByRole("region", { name: "企业钱包可用余额" });
+  await expect(wallet.getByText("¥120.00").first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "使用充值余额" })).toBeVisible();
+  await expect(page.getByText("暂无钱包流水")).toBeVisible();
+  await page.getByRole("link", { name: "查看账单与订单" }).click();
+
+  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const orderFilters = page.getByRole("form", { name: "订单筛选" });
+  const orders = page.getByRole("region", { name: "订单列表" });
+  await expect(page.getByRole("region", { name: "支出概览" })).toBeVisible();
+  await expect(orders.getByText("AI 点数 × 3")).toBeVisible();
+  const controlsFit = () => orderFilters.evaluate(form => form.scrollWidth <= form.clientWidth + 1);
+  expect(await controlsFit()).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await controlsFit()).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await orders.focus();
+  await expect(orders).toBeFocused();
+  await orders.getByRole("link", { name: "详情" }).click();
+  await expect(page.getByRole("heading", { name: "订单详情", exact: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "订单项目明细" }).getByText("AI 点数", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "返回账单与订单" }).click();
+  await expect(orders.getByText("AI 点数 × 3")).toBeVisible();
+  expect(writes).toEqual([]);
 });
 
 test.describe("workbench notification and store overlays", () => {
@@ -307,11 +627,13 @@ test.describe("workbench notification and store overlays", () => {
       await page.goto("/workbench/stores");
 
       const html = page.locator("html");
-      const preference = page.getByRole("combobox", { name: "显示主题" });
+      const settings = await openThemeSettings(page);
+      const preference = settings.getByRole("combobox", { name: "明暗模式" });
       await expect(preference).toHaveValue("dark");
       await expect(html).toHaveClass(/\bdark\b/);
       await preference.selectOption("system");
       await expect(html).toHaveClass(/\blight\b/);
+      await page.keyboard.press("Escape");
 
       const notice = page.getByRole("button", { name: "通知", exact: true });
       const panel = page.getByRole("region", { name: "通知面板", exact: true });
@@ -319,7 +641,7 @@ test.describe("workbench notification and store overlays", () => {
       await notice.press("Enter");
       await expect(panel).toHaveCSS("background-color", "rgb(255, 255, 255)");
       await page.emulateMedia({ colorScheme: "dark" });
-      await expect(panel).toHaveCSS("background-color", "rgb(20, 34, 55)");
+      await expect(panel).toHaveCSS("background-color", workbenchDarkSurface);
       await expect(noticeClose).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(notice).toBeFocused();
@@ -328,7 +650,7 @@ test.describe("workbench notification and store overlays", () => {
       const dialog = page.getByRole("dialog", { name: "分组管理", exact: true });
       await expect(groups).toBeEnabled();
       await groups.press("Enter");
-      await expect(dialog).toHaveCSS("background-color", "rgb(20, 34, 55)");
+      await expect(dialog).toHaveCSS("background-color", workbenchDarkSurface);
       await page.emulateMedia({ colorScheme: "light" });
       await expect(dialog).toHaveCSS("background-color", "rgb(255, 255, 255)");
       await expect(dialog.getByRole("button", { name: "关闭" })).toBeFocused();
@@ -336,12 +658,14 @@ test.describe("workbench notification and store overlays", () => {
       await expect(groups).toBeFocused();
 
       await page.reload();
+      await openThemeSettings(page);
       await expect(preference).toHaveValue("system");
       await expect(html).toHaveClass(/\blight\b/);
       await preference.selectOption("light");
       await page.emulateMedia({ colorScheme: "dark" });
       await expect(html).toHaveClass(/\blight\b/);
       await page.reload();
+      await openThemeSettings(page);
       await expect(preference).toHaveValue("light");
       await expect(html).toHaveClass(/\blight\b/);
     });
@@ -363,7 +687,7 @@ test.describe("workbench notification and store overlays", () => {
         await notice.press("Enter");
         await expect(official).toBeVisible();
         await expect(close).toBeFocused();
-        const surface = theme === "dark" ? "rgb(20, 34, 55)" : "rgb(255, 255, 255)";
+        const surface = theme === "dark" ? workbenchDarkSurface : "rgb(255, 255, 255)";
         await expect(panel).toHaveCSS("background-color", surface);
         await page.keyboard.press("Tab");
         await expect(official).toBeFocused();

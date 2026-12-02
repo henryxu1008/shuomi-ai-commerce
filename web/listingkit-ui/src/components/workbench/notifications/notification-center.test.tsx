@@ -40,14 +40,14 @@ it("shows a dot before opening the panel and clears it when the last notificatio
     if (url.includes("/business?")) return Response.json({ ...list("business", "org-a"), unread: 0 });
     return Response.json({ ...list(), unread, count: 1, items: [{ ...item(), read: unread === 0 }] });
   }));
-  mount(<NotificationPopover />);
+  mount(<NotificationPopover iconOnly />);
   const trigger = screen.getByRole("button", { name: "通知" });
   await waitFor(() => expect(trigger).toHaveAccessibleDescription("有未读通知"));
   expect(trigger).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(trigger);
   expect(trigger).toHaveAccessibleDescription("有未读通知");
   fireEvent.click(await screen.findByRole("button", { name: "全部已读" }));
-  await waitFor(() => expect(trigger).not.toHaveAccessibleDescription());
+  await waitFor(() => expect(trigger).toHaveAccessibleDescription("通知中心"));
 });
 
 it("shows a business unread dot only for the currently authorized company", async () => {

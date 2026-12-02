@@ -32,8 +32,8 @@
 .footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding-top: 16px; }
 .footer > button, .footer > a { border-radius: var(--control-radius); font-size: var(--label-text-size); }
 .refresh { margin-right: auto; color: var(--console-blue); }
-.primary { background: var(--primary); color: var(--primary-foreground); }
-.primary:hover { background: color-mix(in srgb, var(--primary) 88%, var(--foreground)); }
+.primary { background: var(--primary-action); color: var(--primary-foreground); }
+.primary:hover { background: color-mix(in srgb, var(--primary-action), black 8%); }
 .loading, .error { padding: 20px 0; font-size: var(--body-text-size); line-height: 20px; }
 .error { display: grid; justify-items: start; gap: 12px; color: var(--destructive); }
 @media (max-width: 480px) {

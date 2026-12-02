@@ -9,7 +9,10 @@ vi.mock("next/link", () => ({ default: ({ href, children, ...props }: React.Anch
 const capabilities = { access: { goalsRead: true, goalsCreate: true, goalsManage: false, storesRead: false, factsWrite: false, alertsRead: false, adviceRead: false }, today: "2026-10-10", stores: [{ id, name: "真实店铺", platform: "shein", region: "US", status: "active" }] };
 const emptyGoal = { goal: null, evaluation: null, head: null, goalUnavailable: false, capturedAt: "2026-10-10T01:00:00Z", basis: [] };
 function mount() { return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CockpitPage mode="settings" /></QueryClientProvider>); }
-beforeEach(() => { sessionStorage.clear(); window.history.replaceState(null,"","/"); context.effectiveOrganization = { id: "org-a" }; context.operationsCockpitAvailable = true;context.permissions=["workbench.cockpit.goals.read"]; });
+beforeEach(() => {
+ HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+ HTMLDialogElement.prototype.close = function () { this.open = false; };
+ sessionStorage.clear(); window.history.replaceState(null,"","/"); context.effectiveOrganization = { id: "org-a" }; context.operationsCockpitAvailable = true;context.permissions=["workbench.cockpit.goals.read"]; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals();vi.restoreAllMocks(); });
 it.each([
  ["critical", "异常"],
@@ -37,7 +40,7 @@ it("retains the identical original operation after an unknown save result", asyn
   }
   return Response.json(url.endsWith("capabilities") ? capabilities : emptyGoal);
  }));
- mount();await screen.findByText("目标配置");fireEvent.click(screen.getByLabelText("真实店铺 · US"));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"), { target: { value: "100.25" } });
+ mount();await screen.findByText("目标配置");fireEvent.click(screen.getByRole("checkbox", { name: /真实店铺/ }));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"), { target: { value: "100.25" } });
  await waitFor(() => expect(screen.getByRole("button", { name: "保存并启用" })).toBeEnabled());
  fireEvent.click(screen.getByRole("button", { name: "保存并启用" }));
  await screen.findByRole("button", { name: "重试原操作" });
@@ -54,7 +57,7 @@ it("counts complete loss stores across the entire matrix, including other pages"
  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("capabilities") ? { ...capabilities, access: { ...capabilities.access, storesRead: true } } : matrix)));
  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CockpitPage mode="stores" /></QueryClientProvider>);
  for (const [label, count] of [["当前授权店铺", "60"], ["录入完整", "36"], ["本期亏损", "12"], ["数据不完整", "24"]]) {
-  const card = (await screen.findByText(label, { selector: "span" })).parentElement!;
+  const card = await screen.findByRole("group", { name: label });
   expect(within(card).getByText(count, { selector: "strong" })).toBeVisible();
  }
  expect(screen.getByText("亏损", { selector: "span" })).toBeVisible();
@@ -85,7 +88,7 @@ it("starts a fresh record after retrying an unknown financial save",async()=>{
   return Response.json({rows:[{store:capabilities.stores[0],complete:false,state:"data_incomplete",totals,growth:null,gapCount:1,excludedCount:0,recordCount:0}],total:1,page:1,summary:totals,summaryComplete:false,states:{loss:0,break_even:0,recorded_complete:0,data_incomplete:1},capturedAt:stamp});
  }));
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CockpitPage mode="stores" /></QueryClientProvider>);
- fireEvent.click(await screen.findByRole("button",{name:"查看 / 录入"}));fireEvent.click(await screen.findByRole("button",{name:"录入经营数据"}));
+ fireEvent.click(await screen.findByRole("button",{name:"查看分析"}));fireEvent.click(await screen.findByRole("button",{name:"录入经营数据"}));
  for(const label of ["销售收入（退款前）","退款","本期已销售商品采购成本","物流成本","平台费用","广告成本","其他成本"])fireEvent.change(screen.getByLabelText(label),{target:{value:"0"}});
  fireEvent.click(screen.getByRole("button",{name:"保存经营数据"}));fireEvent.click(await screen.findByRole("button",{name:"重试原操作"}));await screen.findByText("已保存，当前版本 V1。");
  expect(writes[1]).toEqual(writes[0]);expect(screen.queryByRole("button",{name:"保存经营数据"})).not.toBeInTheDocument();
@@ -107,9 +110,9 @@ it("keeps unknown old-scope evidence while explicitly reconfiguring the current 
  }));
  // Fix the goal ID so the authoritative head can identify the original unknown request.
  const random=vi.spyOn(crypto,"randomUUID").mockReturnValue(id);
- mount();await screen.findByText("目标配置");fireEvent.click(screen.getByLabelText("真实店铺 · US"));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"),{target:{value:"100"}});await waitFor(()=>expect(screen.getByRole("button",{name:"保存并启用"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"保存并启用"}));
+ mount();await screen.findByText("目标配置");fireEvent.click(screen.getByRole("checkbox",{name:/真实店铺/}));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"),{target:{value:"100"}});await waitFor(()=>expect(screen.getByRole("button",{name:"保存并启用"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"保存并启用"}));
  fireEvent.click(await screen.findByRole("button",{name:"重试原操作"}));
  fireEvent.click(await screen.findByRole("button",{name:"保留原操作并维护当前版本"}));
- fireEvent.click(await screen.findByLabelText("现授权店铺 · US"));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"),{target:{value:"200"}});random.mockRestore();fireEvent.click(screen.getByRole("button",{name:"保存并启用"}));
+ fireEvent.click(await screen.findByRole("checkbox",{name:/现授权店铺/}));fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"),{target:{value:"200"}});random.mockRestore();fireEvent.click(screen.getByRole("button",{name:"保存并启用"}));
  await screen.findByText("已保存，当前版本 V2。");expect(writes[1]).toEqual(writes[0]);expect(JSON.parse(writes[2].body)).toMatchObject({id,expectedRevision:"1",goal:{profit:20000,storeIds:[newStore]}});expect(writes[2].key).not.toBe(writes[0].key);expect(sessionStorage.length).toBe(1);expect(sessionStorage.getItem(sessionStorage.key(0)!)).toContain(writes[0].key);
 });

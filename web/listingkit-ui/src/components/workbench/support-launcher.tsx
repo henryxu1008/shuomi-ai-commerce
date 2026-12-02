@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Headset, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { readBoundedStrictJSON } from "@/lib/api/strict-json-response";
 import { isSupportSubject, type SupportCollection, type SupportConversation, type SupportHistory, type SupportMessage } from "@/lib/contracts/platform-support";
+import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 
 type Phase = "closed" | "loading" | "open" | "checking" | "failed";
 async function api<T extends { subject: string }>(path: string, signal: AbortSignal, expected?: string, body?: FormData): Promise<T> {
@@ -17,7 +18,7 @@ async function api<T extends { subject: string }>(path: string, signal: AbortSig
 }
 const mergeMessages = (older: SupportMessage[], newer: SupportMessage[]) => [...new Map([...older, ...newer].map(message => [message.id, message])).values()].sort((a, b) => a.id - b.id);
 
-export function SupportLauncher({ available }: { available: boolean }) {
+export function SupportLauncher({ available, iconOnly = false }: { available: boolean; iconOnly?: boolean }) {
   const [phase, setPhase] = useState<Phase>("closed"); const [subject, setSubject] = useState("");
   const [conversations, setConversations] = useState<SupportConversation[]>([]); const [conversationId, setConversationId] = useState<number | null>(null);
   const [messages, setMessages] = useState<SupportMessage[]>([]); const [before, setBefore] = useState<number | null>(null);
@@ -100,15 +101,28 @@ export function SupportLauncher({ available }: { available: boolean }) {
   useEffect(() => { const focus = () => { void refreshFromEffect(true); }; const timer = setInterval(() => { void refreshFromEffect(); }, 5000); window.addEventListener("focus", focus); return () => { clearInterval(timer); window.removeEventListener("focus", focus); }; }, []);
   useEffect(() => () => discard(), [discard]);
 
+  const triggerProps = {
+    ref: trigger,
+    disabled: !available,
+    "aria-expanded": phase !== "closed",
+    "aria-controls": "platform-support-panel",
+    onClick: () => phase === "closed" ? void begin() : close(),
+  };
   return <>
-    <Button ref={trigger} disabled={!available} title={available ? "使用咨询、问题反馈与人工客服" : "客服服务暂未接入"} variant="outline" aria-expanded={phase !== "closed"} aria-controls="platform-support-panel" onClick={() => phase === "closed" ? void begin() : close()}>联系客服</Button>
+    {iconOnly ? (
+      <button {...triggerProps} type="button" className={cockpitTheme.toolbarIcon} aria-label="联系客服" title={available ? "联系客服" : "客服服务暂未接入"}>
+        <Headset size={19} aria-hidden="true" />
+      </button>
+    ) : (
+      <Button {...triggerProps} title={available ? "使用咨询、问题反馈与人工客服" : "客服服务暂未接入"} variant="outline">联系客服</Button>
+    )}
     {phase !== "closed" ? <section id="platform-support-panel" role="dialog" aria-modal="false" aria-labelledby="platform-support-title" onKeyDown={event => {
       if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(); }
     }} className="fixed bottom-4 right-4 z-50 flex h-[min(640px,calc(100dvh-32px))] w-[min(400px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-xl">
       <header className="flex items-center justify-between border-b border-border px-4 py-2"><div><h2 id="platform-support-title" className="text-xl font-semibold">平台客服</h2><p className="text-xs text-muted-foreground">使用咨询、问题反馈 · 人工稍后回复</p></div><Button ref={closeButton} variant="ghost" size="icon" aria-label="关闭客服" onClick={close}><X aria-hidden="true" /></Button></header>
       {phase === "loading" || phase === "checking" ? <p role="status" className="p-5 text-sm text-muted-foreground">正在读取客服记录...</p> : phase === "failed" ? <div className="p-5"><p role="alert" className="text-sm">{error}</p><Button className="mt-4" variant="outline" onClick={() => void begin()}>重新连接</Button></div> : <>
         <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">{conversations.length > 1 ? <select aria-label="历史会话" value={conversationId ?? ""} onChange={event => void selectConversation(Number(event.target.value))} className="max-w-56 rounded border border-input bg-background p-1 text-xs">{conversations.map(value => <option key={value.id} value={value.id}>会话 #{value.id} · {new Date(value.createdAt * 1000).toLocaleDateString()}</option>)}</select> : <span className="text-xs text-muted-foreground">个人客服记录</span>}<Button size="sm" variant="ghost" disabled={sending} onClick={() => void refresh()}>刷新记录</Button></div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-label="客服消息">{before ? <Button size="sm" variant="ghost" onClick={() => void older()}>查看更早消息</Button> : null}{messages.length === 0 ? <p className="text-sm text-muted-foreground">描述你的问题，也可以附上报错截图。人工不在线时可留言。</p> : messages.map(message => <article key={message.id} className={`max-w-[90%] rounded-xl p-3 text-sm ${message.type === "incoming" ? "ml-auto bg-primary text-primary-foreground" : "bg-muted"}`}><p className="mb-1 text-xs opacity-70">{message.type === "incoming" ? "我" : "人工客服"}</p>{message.content ? <p className="whitespace-pre-wrap break-words">{message.content}</p> : null}{message.attachments.map(image => <a key={image.id} href={image.url} download className="mt-2 block underline">查看/下载{image.name}</a>)}<time className="mt-1 block text-xs opacity-60">{new Date(message.createdAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></article>)}<div ref={bottom} /></div>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-label="客服消息">{before ? <Button size="sm" variant="ghost" onClick={() => void older()}>查看更早消息</Button> : null}{messages.length === 0 ? <p className="text-sm text-muted-foreground">描述你的问题，也可以附上报错截图。人工不在线时可留言。</p> : messages.map(message => <article key={message.id} className={`max-w-[90%] rounded-xl p-3 text-sm ${message.type === "incoming" ? "ml-auto bg-primary-action text-primary-foreground" : "bg-muted"}`}><p className="mb-1 text-xs opacity-70">{message.type === "incoming" ? "我" : "人工客服"}</p>{message.content ? <p className="whitespace-pre-wrap break-words">{message.content}</p> : null}{message.attachments.map(image => <a key={image.id} href={image.url} download className="mt-2 block underline">查看/下载{image.name}</a>)}<time className="mt-1 block text-xs opacity-60">{new Date(message.createdAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></article>)}<div ref={bottom} /></div>
         <form className="space-y-2 border-t border-border p-3" onSubmit={event => { event.preventDefault(); void send(); }}>
           {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
           <Textarea aria-label="消息" placeholder="输入使用问题或报错描述" maxLength={4000} value={draft} disabled={sending} onChange={event => setDraft(event.target.value)} className="min-h-20 resize-none" />

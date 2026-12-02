@@ -46,6 +46,18 @@ type ProjectionCommit struct {
 	SlotMutations             []SlotProjectionMutation
 }
 
+// StopsOwnProductImageDispatch reports a saved cancellation for this exact plan.
+func (p RunProjection) StopsOwnProductImageDispatch(planRevision int64) bool {
+	if p.Plan.Set == nil || !p.Plan.Set.Source.OwnProduct || p.Plan.Revision != planRevision || p.Run.ActivePlanRevision != planRevision {
+		return false
+	}
+	if p.Run.Status == RunStatusCancelled {
+		return true
+	}
+	receipt := p.PendingCommand
+	return receipt != nil && receipt.Kind == "cancel" && receipt.Status == "pending" && receipt.PlanRevision == planRevision && receipt.ActionID != ""
+}
+
 func ValidateProjectionSnapshot(scope RunScope, snapshot RunProjection) error {
 	if strings.TrimSpace(scope.TenantID) == "" || strings.TrimSpace(scope.OwnerUserID) == "" || strings.TrimSpace(scope.RunID) == "" {
 		return ErrRunNotFound

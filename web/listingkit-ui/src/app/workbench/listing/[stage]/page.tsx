@@ -10,6 +10,24 @@ import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { ConsolePage, ConsoleState } from "@/components/workbench/console/console-page";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
 import { isReportSheinTargetAvailable } from "@/lib/server/report-center-availability";
+import { z } from "zod";
+import { shopifyMediaPreviewInput, shopifyMediaProductNumber } from "@/lib/contracts/shopify-media-preview";
+
+const shopifyMediaTrialMode = "shopify-media-trial";
+const shopifyMediaTrialTarget = shopifyMediaPreviewInput.extend({
+ product: z.string().refine(value => value === shopifyMediaProductNumber(value)),
+});
+
+function readShopifyMediaTrialTarget() {
+ const target = process.env.LISTINGKIT_SHOPIFY_MEDIA_TRIAL_TARGET;
+ if (process.env.LISTINGKIT_PUBLIC_BASE_URL !== "https://127.0.0.1:36528" || !target) return;
+ try {
+  return shopifyMediaTrialTarget.safeParse(JSON.parse(target)).data;
+ } catch {
+  return;
+ }
+}
+
 export default async function Page({params,searchParams}:{params:Promise<{stage:string}>;searchParams:Promise<Record<string,string|string[]|undefined>>}){
  await connection();
  const full=process.env.LISTINGKIT_SUPPLY_CHAIN_ENABLED==="true";
@@ -18,6 +36,13 @@ export default async function Page({params,searchParams}:{params:Promise<{stage:
  const completion=process.env.LISTINGKIT_SUPPLY_COMPLETION_DRAFTS_ENABLED==="true";
  const stage=stageSchema.safeParse((await params).stage);if(!stage.success)notFound();
  const query=await searchParams;
+ const mode = query.mode;
+ if (mode === shopifyMediaTrialMode || Array.isArray(mode) && mode.includes(shopifyMediaTrialMode)) {
+  if (stage.data !== "waiting" || mode !== shopifyMediaTrialMode || Object.keys(query).length !== 1) notFound();
+  const target = readShopifyMediaTrialTarget();
+  if (!target) notFound();
+  return <ListingPage shopifyMediaTrial={target}/>;
+ }
  if(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED!=="true"||!full&&(!(preparation||completion)||stage.data!=="waiting")&&(!completion||stage.data!=="missing")){
   const route=findConsoleRoute(listingHome+"/"+stage.data)??findConsoleRoute(listingHome)!;
   const context=Object.fromEntries(["preparation","store","operation","plan"].flatMap(key=>{

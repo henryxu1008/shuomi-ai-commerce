@@ -33,6 +33,7 @@ const (
 	externalEffectFinalizationPatch   = "image-agent-external-effect-finalization-v1"
 	effectRecoveryStartWireV1Patch    = "image-agent-effect-recovery-start-wire-v1"
 	recoveryRequestedBlockCode        = "recovery_requested"
+	cancellationRecoveryPhase         = "cancel.recovery"
 	recoveryStartFailedBlockCode      = "recovery_start_failed"
 )
 
@@ -122,6 +123,10 @@ func ImageAgentWorkflow(ctx workflow.Context, input WorkflowInput) (WorkflowResu
 func runImageAgentWorkflow(ctx workflow.Context, input WorkflowInput) (WorkflowResult, error) {
 	ctx = imageAgentActivityContext(ctx)
 	effects := newWorkflowEffectOwner(ctx)
+	effects.isolatedCancellation = input.Plan.Set != nil && input.Plan.Set.Source.OwnProduct &&
+		workflow.GetVersion(ctx, imageCancellationCapacityPatch, workflow.DefaultVersion, 1) == 1
+	effects.closeUnclaimedAfterCancellation = effects.isolatedCancellation &&
+		workflow.GetVersion(ctx, queuedCancellationClosurePatch, workflow.DefaultVersion, 1) == 1
 
 	projection := WorkflowResult{Status: imageagent.RunStatusPlanning, Plan: input.Plan, Slots: slotProjections(input.Plan, nil), CommandIngress: imageagent.CommandIngress{Limit: maxActionLedgerEntries}}
 	var updates *workflowUpdateState
@@ -363,6 +368,12 @@ runPlan:
 				wait.AddFuture(timer, func(workflow.Future) {})
 			}
 			wait.Select(ctx)
+			if projection.PendingCommand != nil && projection.PendingCommand.Phase == imageagent.ColorImageReworkApprovalNotSaved {
+				if err := workflow.Await(ctx, func() bool { return workflow.AllHandlersFinished(ctx) }); err != nil {
+					return WorkflowResult{}, err
+				}
+				return projection, nil
+			}
 			if lifecycleElapsed() {
 				return persistLifecycleDeadlineBlock(result)
 			}
@@ -425,8 +436,12 @@ type workflowEffectResult struct {
 }
 
 type workflowEffectOwner struct {
-	requests workflow.Channel
+	requests                        workflow.Channel
+	isolatedCancellation            bool
+	closeUnclaimedAfterCancellation bool
 }
+
+const queuedCancellationClosurePatch = "image-queued-cancellation-closure-v1"
 
 var errWorkflowEffectFenced = errors.New("workflow terminal effect fence rejected request")
 
@@ -497,28 +512,65 @@ func (o *workflowEffectOwner) persistSlotResultV3(ctx workflow.Context, input Wo
 }
 
 func (o *workflowEffectOwner) persistImageSetCompletion(ctx workflow.Context, input WorkflowInput, completion *childCompletion) error {
-	return o.execute(ctx, "", func(ownerCtx workflow.Context) error {
-		if completion == nil || completion.V3Result == nil || input.Plan.Set == nil && input.Plan.Artwork == nil {
-			return imageagent.ErrRevisionConflict
-		}
-		result := *completion.V3Result
-		activityInput := PersistSlotResultV3ActivityInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: input.Plan.Revision, Result: result, AttemptKey: slotAttemptKey(input.Plan.Revision, findSlot(input.Plan, result.Published.SlotID), result.Published.Attempt)}
-		var projection imageagent.SlotProjection
-		if err := workflow.ExecuteActivity(ownerCtx, activityPersistImageSetSlotResult, activityInput).Get(ownerCtx, &projection); err != nil {
-			return err
-		}
-		if projection.Slot.ID != result.Published.SlotID || projection.Slot.Status != result.Status && (result.Status != imageagent.SlotStatusBlocked || projection.Slot.Status != imageagent.SlotStatusAccepted || projection.Closure == nil || projection.Closure.CandidateProof() == nil) {
-			return imageagent.ErrRevisionConflict
-		}
-		phase := result.EffectPhase
-		if projection.Slot.Status == imageagent.SlotStatusAccepted {
-			phase = imageagent.SlotEffectV3PublicationComplete
-		} else if projection.Closure == nil {
-			phase = terminalEffectPhaseForErrorCode(projection.ErrorCode)
-		}
-		completion.Result = SlotWorkflowResult{Execution: imageagent.SlotExecutionResult{SlotID: projection.Slot.ID, Attempt: projection.Attempt, Candidates: projection.Candidates}, Status: projection.Slot.Status, ErrorCode: projection.ErrorCode, EffectPhase: phase, Closure: projection.Closure}
-		return nil
-	})
+	if completion == nil || completion.V3Result == nil || input.Plan.Set == nil && input.Plan.Artwork == nil {
+		return imageagent.ErrRevisionConflict
+	}
+	result := *completion.V3Result
+	activityInput := PersistSlotResultV3ActivityInput{
+		RunID: input.RunID, Identity: input.Identity, PlanRevision: input.Plan.Revision, Result: result,
+		AttemptKey: slotAttemptKey(input.Plan.Revision, findSlot(input.Plan, result.Published.SlotID), result.Published.Attempt),
+	}
+	var projection imageagent.SlotProjection
+	var err error
+	if o.isolatedCancellation {
+		projection, err = o.persistLocalImageSetSlot(ctx, activityInput)
+	} else {
+		err = o.execute(ctx, "", func(ownerCtx workflow.Context) error {
+			return workflow.ExecuteActivity(ownerCtx, activityPersistImageSetSlotResult, activityInput).Get(ownerCtx, &projection)
+		})
+	}
+	if err != nil {
+		return err
+	}
+	if projection.Slot.ID != result.Published.SlotID || projection.Slot.Status != result.Status && (result.Status != imageagent.SlotStatusBlocked || projection.Slot.Status != imageagent.SlotStatusAccepted || projection.Closure == nil || projection.Closure.CandidateProof() == nil) {
+		return imageagent.ErrRevisionConflict
+	}
+	phase := result.EffectPhase
+	if projection.Slot.Status == imageagent.SlotStatusAccepted {
+		phase = imageagent.SlotEffectV3PublicationComplete
+	} else if projection.Closure == nil {
+		phase = terminalEffectPhaseForErrorCode(projection.ErrorCode)
+	}
+	completion.Result = SlotWorkflowResult{
+		Execution: imageagent.SlotExecutionResult{SlotID: projection.Slot.ID, Attempt: projection.Attempt, Candidates: projection.Candidates},
+		Status:    projection.Slot.Status, ErrorCode: projection.ErrorCode, EffectPhase: phase, Closure: projection.Closure,
+	}
+	return nil
+}
+
+func (o *workflowEffectOwner) persistLocalImageSetSlot(ctx workflow.Context, slot PersistSlotResultV3ActivityInput) (imageagent.SlotProjection, error) {
+	input := localImageSetSlotInput{Slot: slot, CloseUnclaimedAfterCancellation: o.closeUnclaimedAfterCancellation}
+	persist := func() (localImageSetSlotResult, error) {
+		var result localImageSetSlotResult
+		err := o.execute(ctx, "", func(ownerCtx workflow.Context) error {
+			shortCtx := imageCancellationActivityContext(ownerCtx)
+			return workflow.ExecuteActivity(shortCtx, activityPersistLocalImageSetSlot, input).Get(shortCtx, &result)
+		})
+		return result, err
+	}
+	result, err := persist()
+	if err != nil || !result.NeedsProof {
+		return result.Slot, err
+	}
+
+	// Do not hold the workflow's projection owner while this activity waits
+	// for the original provider result or closes its existing reservation.
+	if err := workflow.ExecuteActivity(ctx, activityVerifyImageSetSlotProof, slot).Get(ctx, &input.Proofs); err != nil {
+		workflow.GetLogger(ctx).Warn("Original image result verification unavailable", "slotID", slot.Result.Published.SlotID, "error", err)
+	}
+	input.VerificationFinished = true
+	result, err = persist()
+	return result.Slot, err
 }
 
 func (o *workflowEffectOwner) persistRunState(
@@ -536,6 +588,9 @@ func (o *workflowEffectOwner) persistRunState(
 		return err
 	}
 	return o.execute(ctx, "", func(ownerCtx workflow.Context) error {
+		if o.isolatedCancellation && useCancellationRunState(node, projection.Status) {
+			ownerCtx = imageCancellationActivityContext(ownerCtx)
+		}
 		return executePersistRunState(ownerCtx, activityPersistRunState, input, projection, node, commitID)
 	})
 }
@@ -555,6 +610,9 @@ func (o *workflowEffectOwner) persistTerminalRunState(
 		return err
 	}
 	return o.execute(ctx, identity, func(ownerCtx workflow.Context) error {
+		if o.isolatedCancellation && node == "cancelled" {
+			ownerCtx = imageCancellationActivityContext(ownerCtx)
+		}
 		return executePersistRunState(ownerCtx, activityPersistRunState, input, projection, node, identity)
 	})
 }
@@ -606,6 +664,9 @@ func (o *workflowEffectOwner) persistPlanRevision(ctx workflow.Context, input Wo
 
 func (o *workflowEffectOwner) persistPendingCommand(ctx workflow.Context, input WorkflowInput, receipt *imageagent.PendingCommandReceipt, ingress imageagent.CommandIngress, commitID string) error {
 	return o.executeRequest(ctx, "", true, func(ownerCtx workflow.Context) error {
+		if o.isolatedCancellation && receipt != nil && receipt.Kind == signalCancel {
+			ownerCtx = imageCancellationActivityContext(ownerCtx)
+		}
 		if err := workflow.ExecuteActivity(ownerCtx, activityPersistPendingCommand, PersistPendingCommandActivityInput{RunID: input.RunID, Identity: input.Identity, Receipt: receipt, CommitID: commitID, CommandIngress: ingress}).Get(ownerCtx, nil); err != nil {
 			return fmt.Errorf("persist pending command projection: %w", err)
 		}
@@ -701,6 +762,7 @@ type workflowUpdateState struct {
 	executingHandoffRevision        int64
 	awaitingApprovalHandoffRevision int64
 	cancelRequested                 bool
+	cancelActiveSlots               workflow.CancelFunc
 	cancelPending                   bool
 	cancelCommitted                 bool
 	cancelCommitErr                 error
@@ -1200,6 +1262,19 @@ func (s *workflowUpdateState) applyApproveResults(ctx workflow.Context, signal r
 				return CommandAcknowledgement{}, imageagent.ErrCommandBlocked
 			}
 			if err := s.effects.publishImageSet(ctx, PublishImageSetActivityInput{RunID: s.input.RunID, Identity: s.input.Identity, PlanRevision: s.input.Plan.Revision, ResultDigest: signal.ResultDigest, Selection: *imageagent.CloneImageSetCommand(signal.Selection)}); err != nil {
+				var outcome *sdktemporal.ApplicationError
+				if s.input.Plan.Set.ColorImageRework() != nil && errors.As(err, &outcome) && outcome.Type() == imageagent.ColorImageReworkApprovalNotSaved {
+					record.phase = imageagent.ColorImageReworkApprovalNotSaved
+					record.failureCode = "inventory_head_changed"
+					record.failureCategory = "publication"
+					record.failureMessage = "商品素材已更新，本次图片未保存"
+					if persistErr := s.persistActionReceipt(ctx, signal.ActionID, record, "command:"+signal.ActionID+":not_saved"); persistErr != nil {
+						record.phase = updatePhaseApprovalPublishStarted
+						return CommandAcknowledgement{}, persistErr
+					}
+					s.projection.PendingCommand = s.pendingReceipt(signal.ActionID, record)
+					return CommandAcknowledgement{RunID: signal.RunID, PlanRevision: signal.PlanRevision, ActionID: signal.ActionID, Status: imageagent.RunStatusAwaitingFinalApproval}, nil
+				}
 				return CommandAcknowledgement{}, err
 			}
 		} else {
@@ -1305,6 +1380,9 @@ func (s *workflowUpdateState) applyCancel(ctx workflow.Context, signal CancelSig
 	// blocked acknowledgement, and a fast recovery completion must still
 	// have the original fingerprint available to resume cancellation.
 	s.lastBlockedCancelFingerprint = record.fingerprint
+	if s.cancelActiveSlots != nil {
+		s.cancelActiveSlots()
+	}
 	s.wake.SendAsync(struct{}{})
 	if err := workflow.Await(ctx, func() bool {
 		return s.cancelCommitted || s.cancelBlocked || (!s.cancelPending && s.cancelCommitErr != nil)
@@ -1343,6 +1421,14 @@ func (s *workflowUpdateState) commitPendingCancellation(ctx workflow.Context, re
 		result := blockedCancellationProjection(*s.input, results)
 
 		markBlockedProjectionCode(&result, recoveryRequestedBlockCode)
+		if s.effects.isolatedCancellation {
+			if record := s.actions[s.pendingActionID]; record != nil && record.kind == signalCancel {
+				result.PendingCommand = s.pendingReceipt(s.pendingActionID, record)
+				result.PendingCommand.Phase = cancellationRecoveryPhase
+			} else if receipt := s.projection.PendingCommand; receipt != nil && receipt.Phase == cancellationRecoveryPhase {
+				result.PendingCommand = clonePendingReceipt(receipt)
+			}
+		}
 
 		result.CommandIngress = s.commandIngress()
 		var err error
@@ -1559,6 +1645,8 @@ func (s *workflowUpdateState) commandIngress() imageagent.CommandIngress {
 	}()}
 }
 
+const commandIngressExhaustedCommit = "command-ingress:exhausted"
+
 func (s *workflowUpdateState) persistIngressExhaustion(ctx workflow.Context) error {
 	if s.ingressExhausted {
 		return nil
@@ -1572,7 +1660,7 @@ func (s *workflowUpdateState) persistIngressExhaustion(ctx workflow.Context) err
 			receipt = s.pendingReceipt(s.pendingActionID, record)
 		}
 	}
-	if err := s.effects.persistPendingCommand(ctx, *s.input, receipt, ingress, "command-ingress:exhausted"); err != nil {
+	if err := s.effects.persistPendingCommand(ctx, *s.input, receipt, ingress, commandIngressExhaustedCommit); err != nil {
 		return err
 	}
 	s.ingressExhausted = true
@@ -1583,7 +1671,9 @@ func (s *workflowUpdateState) persistIngressExhaustion(ctx workflow.Context) err
 func (s *workflowUpdateState) projectionSnapshot() WorkflowResult {
 	result := *s.projection
 	result.CommandIngress = s.commandIngress()
-	result.PendingCommand = nil
+	if receipt := result.PendingCommand; !s.effects.isolatedCancellation || receipt == nil || receipt.Phase != cancellationRecoveryPhase {
+		result.PendingCommand = nil
+	}
 	if s.pendingActionID == "" {
 		return result
 	}
@@ -1697,6 +1787,12 @@ func (s *workflowUpdateState) pendingReceipt(actionID string, record *workflowUp
 	if command, ok := resultAdoptionCommand(record.command); ok && command.Selection != nil {
 		receipt.SelectionDigest = command.Selection.SelectionDigest
 		receipt.ResultDigest = command.ResultDigest
+		if s.input.Plan.Set.ColorImageRework() != nil {
+			receipt.RequestDigest = productasset.ImageSetRequestDigest(*command.Selection)
+		}
+	}
+	if record.phase == imageagent.ColorImageReworkApprovalNotSaved {
+		receipt.Status = "failed"
 	}
 	if command, ok := resultAdoptionCommand(record.command); ok && s.input.Plan.Artwork != nil {
 		receipt.ResultDigest = command.ResultDigest
@@ -1811,6 +1907,12 @@ func executeInitialSlots(ctx workflow.Context, input WorkflowInput, limit int, u
 	}
 	completionChannel := workflow.NewBufferedChannel(ctx, len(input.Plan.Slots))
 	childrenCtx, cancelChildren := workflow.WithCancel(ctx)
+	if updates != nil && updates.effects.isolatedCancellation {
+		// The update handler can stop in-flight children even while this
+		// dispatcher waits for verification of a previous child result.
+		updates.cancelActiveSlots = cancelChildren
+		defer func() { updates.cancelActiveSlots = nil }()
+	}
 	next, inFlight := 0, 0
 	lifecycleElapsed := !input.LifecycleDeadlineAt.IsZero() && !workflow.Now(ctx).Before(input.LifecycleDeadlineAt)
 	var lifecycleTimer workflow.Future
@@ -1915,6 +2017,10 @@ func executeInitialSlots(ctx workflow.Context, input WorkflowInput, limit int, u
 			progress(results)
 		}
 
+		if updates != nil && updates.effects.isolatedCancellation && updates.cancelRequested {
+			cancelled = true
+			cancelChildren()
+		}
 		if !cancelled && !lifecycleElapsed && next < len(input.Plan.Slots) {
 			launch(next)
 		}

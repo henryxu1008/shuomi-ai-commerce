@@ -73,6 +73,9 @@ func (a *Activities) RecoverEffectV3(ctx context.Context, input EffectRecoveryWo
 	if strings.TrimSpace(input.ActionID) != "" && executionInput.Slot.Recipe != nil && executionInput.Slot.Recipe.Quote.UsesProviderUsage() &&
 		(effect.Phase == imageagent.SlotEffectV3ProviderUnknown || effect.Phase == imageagent.SlotEffectV3ProviderClaimed) {
 		if err := a.lookupOriginalProviderUsage(ctx, executionInput, reservation.Identity); err != nil {
+			if errors.Is(err, imageagent.ErrImageConfigurationBusy) {
+				return EffectRecoveryResult{}, err
+			}
 			return effectRecoveryBlockedPhaseResult(EffectRecoveryOutcomeProviderUnknown, imageagent.SlotEffectV3ProviderUnknown, slotProviderOutcomeUnknownCode), nil
 		}
 	}
@@ -143,6 +146,14 @@ func (a *Activities) lookupOriginalProviderUsage(ctx context.Context, input imag
 	if !ok {
 		return imageagent.ErrCommandBlocked
 	}
+	if !fact.Intent.UsesProviderUsage() || fact.ProviderTask.ID == "" || fact.TerminalProofDigest() != "" {
+		return nil
+	}
+	releaseCapacity, err := a.configurationCapacity.Acquire(ctx, 1)
+	if err != nil {
+		return err
+	}
+	defer releaseCapacity()
 	_, err = executor.RecoverProviderUsage(ctx, input, fact)
 	return err
 }
@@ -318,7 +329,7 @@ func (a *Activities) reconcileEffectRecoveryProjection(ctx context.Context, inpu
 			if published.SlotID == "" {
 				published.SlotID, published.Attempt = input.Slot.ID, input.Attempt
 			}
-			derived, err := a.deriveImageSetSlotProjection(ctx, current, PersistSlotResultV3ActivityInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: slotAttemptKey(input.PlanRevision, input.Slot, input.Attempt), Result: SlotWorkflowV3Result{Published: published, Status: imageagent.SlotStatusBlocked, ErrorCode: current.Slots[slotIndex].ErrorCode, EffectPhase: effect.Phase}}, current.Slots[slotIndex])
+			derived, err := a.deriveImageSetSlotProjection(ctx, current, PersistSlotResultV3ActivityInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: slotAttemptKey(input.PlanRevision, input.Slot, input.Attempt), Result: SlotWorkflowV3Result{Published: published, Status: imageagent.SlotStatusBlocked, ErrorCode: current.Slots[slotIndex].ErrorCode, EffectPhase: effect.Phase}}, current.Slots[slotIndex], nil)
 			if err != nil {
 				return err
 			}
@@ -384,7 +395,7 @@ func (a *Activities) reconcileEffectRecoveryProjection(ctx context.Context, inpu
 		if published.SlotID == "" {
 			published.SlotID, published.Attempt = input.Slot.ID, input.Attempt
 		}
-		derived, err := a.deriveImageSetSlotProjection(ctx, current, PersistSlotResultV3ActivityInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: slotAttemptKey(input.PlanRevision, input.Slot, input.Attempt), Result: SlotWorkflowV3Result{Published: published, Status: status, ErrorCode: updated.Slots[slotIndex].ErrorCode, EffectPhase: effect.Phase}}, updated.Slots[slotIndex])
+		derived, err := a.deriveImageSetSlotProjection(ctx, current, PersistSlotResultV3ActivityInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision, AttemptKey: slotAttemptKey(input.PlanRevision, input.Slot, input.Attempt), Result: SlotWorkflowV3Result{Published: published, Status: status, ErrorCode: updated.Slots[slotIndex].ErrorCode, EffectPhase: effect.Phase}}, updated.Slots[slotIndex], nil)
 		if err != nil {
 			return err
 		}

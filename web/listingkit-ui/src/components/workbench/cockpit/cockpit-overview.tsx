@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
 import { Card } from "@/components/ui/card";
+import { EChart } from "@/components/ui/chart";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { cockpitRequest, cockpitErrorText, type CockpitScope } from "@/lib/api/operations-cockpit";
@@ -17,9 +18,11 @@ import type { SavedOrderAmountMetrics } from "@/lib/contracts/shein-order-amount
 import { readCockpitMetrics } from "@/lib/api/cockpit-metrics";
 import { listingMetrics, publicationMetrics, taskMetrics, storeSubmissionMetrics, submissionOverviewMetrics, type SubmissionOverview, type TaskCounts } from "@/lib/contracts/cockpit-metrics";
 import { CockpitTaskDistribution } from "./cockpit-task-distribution";
+import { CockpitEarth } from "./cockpit-earth";
 import { SheinSupplyOrders } from "./shein-supply-orders";
 import { StoreOrderSync } from "./store-order-sync";
 import styles from "./cockpit-overview.module.css";
+import theme from "./cockpit-theme.module.css";
 
 type Matrix = z.infer<typeof cockpitMatrix>;
 type Rules = z.infer<typeof cockpitRules>;
@@ -37,7 +40,6 @@ const metrics = [
   ["待处理商品", "商品统计待接入", "warning"],
   ["待审核商品", "审核统计待接入", "accent"],
   ["待核实操作次数", "提交与创建统计暂不可用", "info"],
-  ["异常任务", "异常任务统计待接入", "danger"],
 ] as const;
 const stages = [
   ["商品采集", "来源与原始版本", "success"],
@@ -54,10 +56,10 @@ function dayOffset(day: string, days: number) {
   return date.toISOString().slice(0, 10);
 }
 
-function Panel({ title, detail, link, children }: {
-  title: string; detail: string; link?: { href: string; label: string }; children: ReactNode;
+function Panel({ title, detail, link, children, id, className = "" }: {
+  title: string; detail: string; link?: { href: string; label: string }; children: ReactNode; id?: string; className?: string;
 }) {
-  return <Card className={styles.panel}>
+  return <Card id={id} className={`${styles.panel} ${className}`}>
     <header className={styles.panelHeader}>
       <h2>{title}</h2>
       {link ? <Link href={link.href} prefetch={false} className={styles.textLink}>{link.label} →</Link> : <small>{detail}</small>}
@@ -216,7 +218,7 @@ function ConnectedOverview({ scope, capabilities, refreshing, permissions }: {
       <option value="">全部店铺</option>
       {regionStores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
     </Select>
-    <Button variant="outline" size="sm" onClick={() => void client.invalidateQueries({ queryKey: key })}>
+    <Button size="sm" onClick={() => void client.invalidateQueries({ queryKey: key })}>
       {refreshing ? "刷新中…" : "刷新"}
     </Button>
   </fieldset>;
@@ -228,6 +230,7 @@ function ConnectedOverview({ scope, capabilities, refreshing, permissions }: {
     taskCounts={!taskMessage && taskRead?.result?.status === "complete" ? taskRead.result.counts : undefined}
     listingMessage={listingMessage}
     taskMessage={taskMessage}
+    periodLabel={periods.find(([length]) => length === days)?.[1]}
     submissionOverview={overview}
     submissionOverviewMessage={overviewMessage}
     storeOrderAmount={<>{(selectedPlatform==="walmart"||selectedPlatform==="tiktokshop"||selectedPlatform==="temu"||selectedPlatform==="shein"&&showOrderAmount&&!!orderAmountRead?.result)&&ordersAllowed&&<StoreOrderSync platform={selectedPlatform} visible={selectedPlatform!=="shein"||!orderAmountMessage} key={JSON.stringify([scope.organizationId,scope.userId,store])} scope={scope} storeId={store} startDate={period.startDate} endDate={period.endDate} permissions={permissions??[]}/ >}{supplyStore && ordersAllowed && <SheinSupplyOrders key={supplyStore} scope={scope} storeId={supplyStore} startDate={period.startDate} endDate={period.endDate} onApplicable={setSupplyApplicableStore}/ >}{showOrderAmount && <SavedOrderAmounts platform={selectedPlatform} data={!orderAmountMessage ? orderAmountRead?.result : undefined} message={orderAmountMessage} />}</>}
@@ -241,6 +244,7 @@ function ConnectedOverview({ scope, capabilities, refreshing, permissions }: {
     rowHref={id => "/workbench/overview/stores?" + new URLSearchParams({ ...period, storeId: id })}
     alerts={<RuleList data={alertState ? undefined : alerts.data} state={alertState} mode="alerts" actionFor={actionFor} />}
     advice={<RuleList data={adviceState ? undefined : advice.data} state={adviceState} mode="advice" actionFor={actionFor} />}
+    alertSummary={alertState ? undefined : alerts.data?.summary}
     alertLink={alertLink}
     adviceLink={adviceLink}
   />;
@@ -255,10 +259,10 @@ function RuleList({ data, state, mode, actionFor }: {
     {data?.rules.length ? <ul className={styles.list}>{data.rules.slice(0, 3).map(rule => {
       const href = actionFor(rule);
       const tone = rule.level === "critical" ? "danger" : rule.level === "attention" ? "warning" : "info";
-      return <li className={styles.item} key={rule.id}>
+      return <li className={`${styles.item} ${styles.ruleItem}`} key={rule.id}>
         <span className={styles.mark} data-tone={tone} aria-hidden="true">●</span>
         <div><strong>{rule.title}</strong><p>{mode === "alerts" ? rule.reason : rule.advice}</p></div>
-        {href && <Button asChild variant="outline" size="sm"><Link href={href} prefetch={false}>{rule.actionLabel}</Link></Button>}
+        {href && <Button asChild variant="outline" size="sm"><Link href={href} aria-label={`${rule.title} · ${rule.actionLabel}`} prefetch={false}>查看</Link></Button>}
       </li>;
     })}</ul> : data && !data.goalUnavailable && <p className={styles.empty}>
       {mode === "alerts" ? "当前范围暂无规则预警" : "当前范围暂无人工处理建议"}
@@ -357,7 +361,7 @@ function StoreSubmissionRate({ owner, counts, message }: {
     </div> : <p className={styles.empty} role="status">{message}</p>}
   </Panel>;
 }
-function OverviewPanels({ filters, message, activeStores, listingCounts, taskCounts, listingMessage, taskMessage, storeSubmission, storeOrderAmount, submissionOverview, submissionOverviewMessage, platforms, matrix, matrixState, matrixHref, rowHref, alerts, advice, alertLink, adviceLink }: {
+function OverviewPanels({ filters, message, activeStores, listingCounts, taskCounts, listingMessage, taskMessage, periodLabel, storeSubmission, storeOrderAmount, submissionOverview, submissionOverviewMessage, platforms, matrix, matrixState, matrixHref, rowHref, alerts, advice, alertSummary, alertLink, adviceLink }: {
   filters?: ReactNode;
   message?: string;
   activeStores?: number;
@@ -365,6 +369,7 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
   taskCounts?: TaskCounts;
   listingMessage?: string;
   taskMessage?: string;
+  periodLabel?: string;
   storeSubmission?: ReactNode;
   storeOrderAmount?: ReactNode;
   submissionOverview?: SubmissionOverview;
@@ -376,13 +381,13 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
   rowHref?: (id: string) => string;
   alerts?: ReactNode;
   advice?: ReactNode;
+  alertSummary?: Rules["summary"];
   alertLink?: { href: string; label: string };
   adviceLink?: { href: string; label: string };
 }) {
-  const values = [undefined, activeStores, listingCounts?.pending, listingCounts?.review, submissionOverview?.status === "complete" ? submissionOverview.unknownTotal : undefined, taskCounts?.ERROR];
+  const values = [undefined, activeStores, listingCounts?.pending, listingCounts?.review, submissionOverview?.status === "complete" ? submissionOverview.unknownTotal : undefined];
   const notes = [undefined, undefined, listingMessage ?? (listingCounts && "期间新增刊登资料 · 仍待补全或上传"),
-    listingMessage ?? (listingCounts && "期间新增刊登资料 · 仍待人工审核"), submissionOverviewMessage ?? (submissionOverview?.status === "complete" ? "当前企业内本人可读 · 原尝试次数" : "统计未完整覆盖，合计暂不可用"),
-    taskMessage ?? (taskCounts && "期间创建的本人店铺任务 · 当前异常")];
+    listingMessage ?? (listingCounts && "期间新增刊登资料 · 仍待人工审核"), submissionOverviewMessage ?? (submissionOverview?.status === "complete" ? "当前企业内本人可读 · 原尝试次数" : "统计未完整覆盖，合计暂不可用")];
   const profit = matrix?.summaryComplete && matrix.total > 0 ? moneyText(matrix.summary.netProfit) : undefined;
   const profitNote = matrix ? profit ? "人工收入与成本 · 完整覆盖所选店铺"
     : "待完整数据，未按部分录入推定完整利润" : matrixState ?? message ?? "待完整数据";
@@ -394,73 +399,76 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
     ["店铺中心", "店铺与商品", "/workbench/store-center", "info"],
     ["套餐与权益", "资源使用", "/workbench/plans", "accent"],
   ] as const;
-  return <section className={styles.page} aria-labelledby="cockpit-home">
+  return <section className={`${styles.page} ${theme.palette}`} aria-labelledby="cockpit-home">
     <div className={styles.content}>
-      <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>运营驾驶舱 / 经营总览</p>
-          <h1 id="cockpit-home">运营驾驶舱</h1>
-          <p className={styles.panelNote}>采集、AI 处理、上架与店铺经营一屏掌握</p>
-        </div>
-        {filters}
-      </header>
+      <div className={styles.heroGrid}>
+        <header className={styles.hero}>
+          <div className={styles.heroCopy}>
+            <p className={styles.heroLabel}>运营总览 <span lang="en">OPERATIONS OVERVIEW</span></p>
+            <h1 id="cockpit-home">经营全局 · 一屏掌握</h1>
+            <p>按平台、站点及日期查看店铺经营、商品刊登和任务进度。</p>
+            <p className={styles.heroScope}>{activeStores === undefined ? "当前店铺范围待确认" : `${activeStores} 家活跃店铺`}{periodLabel ? ` · ${periodLabel}` : ""}</p>
+            <div className={styles.heroLinks}>
+              <a href="#cockpit-performance">经营表现</a>
+              <a href="#cockpit-attention">经营关注与待办</a>
+              <a href="#cockpit-store-performance">店铺表现</a>
+            </div>
+          </div>
+          <CockpitEarth />
+        </header>
+        <Card className={styles.taskPanel}>
+          <header className={styles.taskHeader}><h2>AI 执行与待办</h2><span>店铺任务{periodLabel && ` · ${periodLabel}`}</span></header>
+          <div className={styles.taskMetrics}>
+            {([["待确认", taskCounts?.WAITING_CONFIRMATION], ["执行中", taskCounts?.RUNNING], ["异常任务", taskCounts?.ERROR], ["已完成", taskCounts?.COMPLETED]] as const).map(([label, count]) => <div className={styles.taskMetric} key={label}>
+              <div><h2>{label}</h2></div><strong>{count ?? "—"}</strong>
+            </div>)}
+          </div>
+          <div className={styles.taskList}>
+            {([["待处理商品", values[2], notes[2] ?? metrics[2][1]], ["待审核商品", values[3], notes[3] ?? metrics[3][1]], ["待核实操作次数", values[4], notes[4] ?? metrics[4][1]]] as const).map(([label, count, note]) => <div className={styles.taskRow} key={label}>
+              <div><h2>{label}</h2><small>{note}</small></div><strong>{count ?? "—"}</strong>
+            </div>)}
+          </div>
+          <footer className={styles.taskFooter}>
+            <span>{taskMessage ?? message ?? "按当前日期和店铺范围统计"}</span>
+            {taskCounts && <Button asChild variant="outline" size="sm"><Link href="/workbench/ai/tasks" prefetch={false}>查看任务中心</Link></Button>}
+          </footer>
+        </Card>
+      </div>
+      {filters}
       {message && <p className={styles.notice} role="status">{message}</p>}
 
-      <div className={styles.metrics}>
-        {metrics.map(([title, note, tone], i) => <Card className={styles.metric} key={title}>
-          <div className={styles.metricTop}><h2>{title}</h2><span className={styles.mark} data-tone={tone} aria-hidden="true">◉</span></div>
-          <strong>{values[i] ?? "—"}</strong>
-          <small>{notes[i] ?? note}</small>
-        </Card>)}
-      </div>
-
-      <SubmissionOverviewPanel data={submissionOverview} message={submissionOverviewMessage ?? message} />
-      {storeSubmission}
-      {storeOrderAmount}
-      <div className={styles.split}>
-        <Panel title="经营与刊登趋势" detail="所选完整日">
+      <div className={styles.heroGrid}>
+        <Panel id="cockpit-performance" title="经营表现" detail={periodLabel ? `${periodLabel} · 按当前筛选汇总` : "按当前筛选汇总"}>
           <div className={styles.trend}>
             <div className={styles.profit}><span>净利润</span><strong>{profit ?? "—"}</strong><small>{profitNote}</small></div>
-            <p className={styles.chartNote}><strong>日趋势暂未接入</strong><span>经营事实按录入区间保存，不能拆分推定逐日金额。</span></p>
+            <p className={styles.chartNote}><strong>日趋势暂未接入</strong><span>经营数据按录入区间保存，无法按天拆分。</span></p>
+          </div>
+          <div className={styles.performanceMetrics}>
+            {metrics.slice(0, 2).map(([title, note, tone], i) => <div className={styles.metric} key={title}>
+              <div className={styles.metricTop}><h2>{title}</h2><span className={styles.dot} data-tone={tone} aria-hidden="true" /></div>
+              <strong>{values[i] ?? "—"}</strong><small>{note}</small>
+            </div>)}
           </div>
           {matrixHref && <Link className={styles.textLink} href={matrixHref} prefetch={false}>查看真实经营明细 →</Link>}
         </Panel>
-        <Panel title="执行状态分布" detail="期间创建的本人店铺任务 · 当前状态">
-          <CockpitTaskDistribution counts={taskCounts} message={taskMessage ?? message} />
+        <Panel id="cockpit-attention" className={styles.attention} title="经营关注与待办" detail="基于已保存的经营数据" link={alertLink}>
+          {alertSummary && <div className={styles.attentionCount}><strong>{alertSummary.total}</strong><span>条经营预警</span></div>}
+          <div className={styles.attentionItems} data-has-chart={!!alertSummary?.total}>
+            {alerts ?? <p className={styles.empty}>{message}</p>}
+            {alertSummary && alertSummary.total > 0 && <div className={styles.attentionChart}>
+              <EChart ariaLabel={`异常预警 ${alertSummary.critical} 条，共 ${alertSummary.total} 条预警`} className={styles.attentionRing} option={{
+                series: [{ type: "pie", radius: ["77%", "93%"], label: { show: false }, emphasis: { disabled: true }, data: [
+                  { value: alertSummary.critical, itemStyle: { color: "#7367f0" } },
+                  { value: alertSummary.total - alertSummary.critical, itemStyle: { color: "#8784a266" } },
+                ] }],
+              }} />
+              <div className={styles.attentionChartLabel} aria-hidden="true"><small>异常预警占比</small><strong>{Math.round(alertSummary.critical / alertSummary.total * 100)}%</strong></div>
+            </div>}
+          </div>
         </Panel>
       </div>
 
-      <Panel title="跨境电商业务链路" detail="从采集到经营反馈">
-        <ol className={styles.stages}>{stages.map(([label, note, tone], i) => <li className={styles.item} key={label}>
-          <span className={styles.mark} data-tone={tone} aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
-          <div><strong>{label}</strong><p>{note}</p></div>
-        </li>)}</ol>
-      </Panel>
-
-      <div className={styles.actions}>
-        <Panel title="经营风险与提醒" detail="基于已保存的人工经营事实" link={alertLink}>
-          {alerts ?? <p className={styles.empty}>{message}</p>}
-        </Panel>
-        <Panel title="今日待办" detail="当前经营建议 · 由人工核查" link={adviceLink}>
-          {advice ?? <p className={styles.empty}>{message}</p>}
-        </Panel>
-        <div className={styles.quickPanel}>
-          <Panel title="快捷开始" detail="常用工作入口">
-            <ul className={styles.shortcuts}>{shortcuts.map(([title, note, href, tone]) => {
-              if (!href) return null;
-              return <li key={title}>
-                <Link href={href} className={styles.shortcut} prefetch={false}>
-                  <span className={styles.mark} data-tone={tone} aria-hidden="true">↗</span>
-                  <span><strong>{title}</strong><small>{note}</small></span>
-                </Link>
-              </li>;
-            })}</ul>
-          </Panel>
-        </div>
-      </div>
-
-      <div className={styles.split}>
-        <Panel title="店铺表现概览" detail={matrix ? "所选期间经营数据 · 共" + matrix.total + "家" : "人工经营数据"}
+        <Panel id="cockpit-store-performance" title="店铺表现概览" detail={matrix ? "所选期间经营数据 · 共" + matrix.total + "家" : "人工经营数据"}
           link={matrixHref ? { href: matrixHref, label: "查看全部店铺" } : undefined}>
           {matrix?.rows.length ? <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="店铺表现表">
             <table>
@@ -475,13 +483,41 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
             </table>
           </div> : <p className={styles.empty}>{matrixState ?? message ?? "当前范围暂无店铺"}</p>}
         </Panel>
+
+      <SubmissionOverviewPanel data={submissionOverview} message={submissionOverviewMessage ?? message} />
+      {storeSubmission}
+      {storeOrderAmount}
+      <div className={styles.heroGrid}>
+        <Panel title="执行状态分布" detail="期间创建的本人店铺任务 · 当前状态">
+          <CockpitTaskDistribution counts={taskCounts} message={taskMessage ?? message} />
+        </Panel>
+        <Panel title="待办与经营建议" detail="根据所选日期和店铺查看当前建议" link={adviceLink}>
+          {advice ?? <p className={styles.empty}>{message}</p>}
+        </Panel>
+      </div>
+      <div className={styles.heroGrid}>
         <Panel title="平台与来源" detail="当前授权店铺的平台">
           {platforms?.length ? <ul className={styles.list}>{platforms.map(platform =>
             <li className={styles.item} key={platform}><span className={styles.dot} data-tone="success" aria-hidden="true" />
               <strong>{platform.toUpperCase()}</strong><small className={styles.sourceNote}>店铺目录</small>
             </li>)}</ul> : <p className={styles.empty}>{message ?? "当前范围暂无平台来源"}</p>}
         </Panel>
+        <Panel title="快捷开始" detail="常用工作入口">
+          <ul className={styles.shortcuts}>{shortcuts.map(([title, note, href, tone]) => href && <li key={title}>
+            <Link href={href} className={styles.shortcut} prefetch={false}>
+              <span className={styles.mark} data-tone={tone} aria-hidden="true">↗</span>
+              <span><strong>{title}</strong><small>{note}</small></span>
+            </Link>
+          </li>)}</ul>
+        </Panel>
       </div>
+
+      <Panel title="跨境电商业务链路" detail="从采集到经营反馈">
+        <ol className={styles.stages}>{stages.map(([label, note, tone], i) => <li className={styles.item} key={label}>
+          <span className={styles.mark} data-tone={tone} aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
+          <div><strong>{label}</strong><p>{note}</p></div>
+        </li>)}</ol>
+      </Panel>
       <p className={styles.footer}>经营事实以已保存的人工录入为准，店铺范围以当前授权为准。</p>
     </div>
   </section>;

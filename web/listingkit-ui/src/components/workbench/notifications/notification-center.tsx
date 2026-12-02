@@ -10,6 +10,7 @@ import { NotificationError, notificationCommandSchema, notificationItemSchema, n
 import { readBoundedStrictJSON } from "@/lib/api/strict-json-response";
 import styles from "./notifications.module.css";
 import { OfficialAnnouncementsEntry } from "./official-announcements";
+import cockpitTheme from "../cockpit/cockpit-theme.module.css";
 
 const policy = { staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false } as const;
 const compactFeedLimit = 4;
@@ -203,7 +204,7 @@ function NotificationDetail({ scope, authorizationKey, id, companyUnavailable }:
   if (!item) return <section className={styles.panel}><p role={query.error ? "alert" : "status"} className={styles.empty}>{query.error ? errorMessage(query.error) : "正在读取通知详情…"}</p><button className={styles.retry} type="button" onClick={() => void query.refetch()} disabled={query.isFetching}>重新读取</button></section>;
   return <><ReadingStatus reading={reading} /><div className={styles.detailGrid}><article className={styles.article}><div className={styles.articleCategory}><Diamond size={16} aria-hidden="true" />{officialTypes[item.type] ?? labels[item.source] ?? "业务提醒"}</div><h2>{item.title}</h2><time dateTime={item.occurredAt ?? undefined}>{notificationTime(item.occurredAt)}</time><div className={styles.body}>{(item.paragraphs.length ? item.paragraphs : [item.summary]).map((paragraph, i) => <p key={i}>{paragraph}</p>)}</div>{item.href ? <Link className={styles.primary} href={item.href} prefetch={false}>查看相关业务<ChevronRight size={15} aria-hidden="true" /></Link> : null}</article><aside className={styles.info}><h3><Info size={17} aria-hidden="true" />消息信息</h3><dl><dt>消息类型</dt><dd>{officialTypes[item.type] ?? labels[item.source] ?? "业务提醒"}</dd><dt>阅读状态</dt><dd>{item.read ? "已读" : "未读"}</dd><dt>业务状态</dt><dd>{item.attention ? "仍待处理" : "结果通知"}</dd><dt>归属范围</dt><dd>{item.category === "official" ? "官方公告" : item.organizationId ? "当前企业" : "个人"}</dd><dt>发生时间</dt><dd>{notificationTime(item.occurredAt)}</dd></dl><p>阅读消息不会完成业务操作，请在原业务页面处理。</p>{companyUnavailable && item.category === "business" ? <p>企业消息需确认企业访问权限后查看。</p> : null}</aside></div></>;
 }
-export function NotificationPopover() {
+export function NotificationPopover({ iconOnly = false }: { iconOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), close = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -233,13 +234,22 @@ export function NotificationPopover() {
     setOpen(!open);
   }
   return <div ref={root} className={styles.popoverRoot} onKeyDown={event => { if (open && event.key === "Escape") { event.preventDefault(); dismiss(); } }}>
-    <button className={styles.trigger} type="button" ref={trigger} aria-label="通知" aria-expanded={open} aria-controls={open ? id : undefined}
+    <button className={iconOnly ? cockpitTheme.toolbarIcon : styles.trigger} type="button" ref={trigger} aria-label="通知" title={iconOnly ? "通知中心" : undefined} aria-expanded={open} aria-controls={open ? id : undefined}
       aria-describedby={hasUnread ? id + "-unread" : undefined} onClick={togglePanel}>
-      <span className={styles.triggerIcon} aria-hidden="true">
-        <Bell size={16} />
-        {hasUnread ? <span className={styles.unreadDot} /> : null}
-      </span>
-      <span className={styles.triggerLabel}>通知</span>
+      {iconOnly ? (
+        <>
+          <Bell size={19} aria-hidden="true" />
+          {hasUnread ? <span className={cockpitTheme.toolbarDot} aria-hidden="true" /> : null}
+        </>
+      ) : (
+        <>
+          <span className={styles.triggerIcon} aria-hidden="true">
+            <Bell size={16} />
+            {hasUnread ? <span className={styles.unreadDot} /> : null}
+          </span>
+          <span className={styles.triggerLabel}>通知</span>
+        </>
+      )}
     </button>
     {hasUnread ? <span id={id + "-unread"} className="sr-only">有未读通知</span> : null}
     {open ? <section className={styles.popover} id={id} aria-label="通知面板">

@@ -9,8 +9,8 @@
 .overview :global(.console-description) {font-size: var(--body-text-size);line-height:19px;color:var(--application-copy)}
 .overview :global(.console-page-actions) {display:flex;gap:10px;flex-shrink:0;margin-top:-17px}
 .primaryButton,.secondaryButton {height:36px;min-height:36px;padding:0 12px;border-radius:7px;font-size: var(--body-text-size);font-weight:700}
-.primaryButton {min-width:166px;background:var(--primary);color:var(--primary-foreground)}
-.primaryButton:hover {background:color-mix(in srgb, var(--primary) 88%, var(--foreground))}
+.primaryButton {min-width:166px;background:var(--primary-action);color:var(--primary-foreground)}
+.primaryButton:hover {background:color-mix(in srgb, var(--primary-action), black 8%)}
 .secondaryButton {min-width:138px;background:var(--application-step);border:1px solid var(--application-border);color:var(--application-title)}
 .secondaryButton:hover {background:var(--application-step);filter:brightness(1.08)}
 .metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:14px}

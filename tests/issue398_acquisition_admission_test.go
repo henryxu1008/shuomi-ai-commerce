@@ -95,7 +95,7 @@ func issue398AcquisitionAPIViolations(sources []listingKitImageBoundarySource) (
 		}},
 		{"internal/integration/sds", issue398HTTP, map[string][]string{"internal/integration/sds/mutations.go": {"InspectGeneratedArtifact"}}},
 		// #675 frozen source-only local URL policy; no sibling or download admission.
-		{"internal/app/httpapi/collection_source_media.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"internal/app/httpapi/collection_source_media.go": {"SourceMedia", "SourceMediaStorage", "IsolatedTrialSourceMediaURLPolicy", "NewIsolatedTrialSourceMediaURLPolicy"}}},
+		{"internal/app/httpapi/collection_source_media.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"internal/app/httpapi/collection_source_media.go": {"SourceMedia", "SourceMediaStorage", "IsolatedTrialSourceMediaURLPolicy", "NewIsolatedTrialSourceMediaURLPolicy", "NewShopifyTrialSourceMediaReader"}}},
 		// #916 reviewed fixed-publication quote read: exact constructor at the
 		// existing Collection composition only; no provider/charge/write admission.
 		{"internal/app/httpapi/product_collection_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"internal/app/httpapi/product_collection_application.go": {"NewOwnProductWriter", "NewPublishedAcquisitionReader", "NewOwnHistoryReader", "NewCollectionSourceQuoteReader"}}},
@@ -310,6 +310,9 @@ func TestIssue398CurrentLeafAndInitializerAPIGuard(t *testing.T) {
 		{"acquisition cannot consume Collection quote reader", "internal/app/httpapi/product_acquisition_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "NewCollectionSourceQuoteReader", false},
 		{"runtime cannot consume Collection quote reader", "internal/app/runtime/currentapplication/runtime.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "NewCollectionSourceQuoteReader", false},
 		{"quote reader target subpackage denied", "internal/app/httpapi/product_collection_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing/httpapi", "NewCollectionSourceQuoteReader", false},
+		{"source module exact fixed Shopify trial reader", "internal/app/httpapi/collection_source_media.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "NewShopifyTrialSourceMediaReader", true},
+		{"runtime cannot construct the fixed Shopify trial reader", "internal/app/runtime/currentapplication/shopify.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "NewShopifyTrialSourceMediaReader", false},
+		{"Shopify trial reader does not permit Product publishing", "internal/app/httpapi/collection_source_media.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "NewPublicAcquisition", false},
 		{"source module exact trial URL policy", "internal/app/httpapi/collection_source_media.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "NewIsolatedTrialSourceMediaURLPolicy", true},
 		{"trial policy cannot reach acquisition module", "internal/app/httpapi/product_acquisition_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "NewIsolatedTrialSourceMediaURLPolicy", false},
 		{"trial policy cannot reach runtime sibling", "internal/app/runtime/currentapplication/runtime.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "NewIsolatedTrialSourceMediaURLPolicy", false},

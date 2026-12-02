@@ -15,7 +15,7 @@
 .page :global(.console-page-header h1){font-size: var(--page-title-size);line-height:36px;letter-spacing:0;margin-bottom:4px;color:var(--project-text);}
 .page :global(.console-description){color:var(--project-muted);font-size: var(--body-text-size);}
 .newButton,.searchButton{height:40px;border-radius: var(--control-radius);padding:0 20px;font-size: var(--body-text-size);}
-.newButton{background:var(--project-accent);color:var(--primary-foreground);box-shadow:none;}
+.newButton{background:var(--primary-action);color:var(--primary-foreground);box-shadow:none;}
 :global(.light) .newButton{color:var(--primary-foreground);}
 .searchButton{background:var(--project-bg);border-color:var(--project-border);color:var(--project-text);}
 .summaryHeader{display:flex;align-items:center;justify-content:space-between;color:var(--project-muted);font-size: var(--caption-text-size);gap:12px;margin-bottom:6px;}
@@ -60,7 +60,6 @@
 .center{font-family:"Noto Sans SC",var(--font-geist-sans),sans-serif;display:grid;gap:16px;--radius:14px;--control-radius:10px}.center :global(.console-page-header){margin:0}.center :global(.console-page-header h1){font-size:24px;line-height:34px}.centerFilters{padding:16px;display:flex;align-items:end;justify-content:space-between;gap:16px;flex-wrap:wrap}.centerFilters label{display:grid;gap:8px;flex:1;min-width:180px;max-width:560px;font-size:13px}.centerFilters input{height:42px;border-radius:10px}.centerList{display:grid;gap:16px}.centerProject{padding:16px;border-radius:14px;overflow-wrap:anywhere;display:grid;gap:12px}.centerProject h2{font-size:20px;line-height:28px;font-weight:700}.centerProject p{font-size:14px;line-height:22px;color:var(--muted-foreground)}.centerProject .toolbar{margin:0}.centerProject .cardFoot{margin:0;padding:0;align-items:center}.center :global(button),.center :global(a[data-slot=button]){height:auto;min-height:38px;border-radius:9px;font-size:13px;white-space:normal}.center :global(input){min-height:42px}.center .goalPanel{margin:0;padding:16px}.center .actions{flex-wrap:wrap}@media(max-width:640px){.centerFilters,.centerProject .cardFoot{align-items:stretch;flex-direction:column}.centerProject .actions>*{flex:1}.center :global(.console-page-actions){width:100%}}
 
 .center .cardFoot a.centerPrimary{color:var(--primary-foreground)}
-:global(.dark) .center{--primary:var(--console-blue);--primary-foreground:var(--background)}
 
 .center .badge{color:var(--foreground)}
 .center .viewNavigation > a[aria-current="page"] { color: var(--foreground); }

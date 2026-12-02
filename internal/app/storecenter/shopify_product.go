@@ -52,6 +52,8 @@ type ShopifyDraftWrite struct {
 	transport *wire.DraftWrite
 }
 
+func (w *ShopifyDraftWrite) StartDeadline() time.Time { return w.transport.StartDeadline() }
+
 func (w *ShopifyDraftWrite) Create(ctx context.Context, draft shopify.Draft) (shopify.ProductObservation, error) {
 	input := wire.Draft{SourceKey: draft.SourceKey, Title: draft.Title, DescriptionHTML: draft.DescriptionHTML, Currency: draft.Currency}
 	for _, option := range draft.Options {
@@ -72,7 +74,7 @@ func (w *ShopifyDraftWrite) StageImages(ctx context.Context, contents [][]byte) 
 }
 
 func shopifyObservation(value wire.ProductObservation) shopify.ProductObservation {
-	return shopify.ProductObservation{ID: value.ID, Status: value.Status, Media: value.Media}
+	return shopify.ProductObservation{ID: value.ID, Status: value.Status, Media: value.Media, MediaIncomplete: value.MediaIncomplete}
 }
 
 // VerifyShopifyDraftWrite checks original member and Store access again after
@@ -103,6 +105,29 @@ func (a *OfficialProductAccess) VerifyShopifyDraftWrite(ctx context.Context, sub
 type ShopifyDraftReadback struct {
 	Product  shopify.ProductObservation
 	AdminURL string
+}
+
+func (a *OfficialProductAccess) ReadNewShopifyDraftMedia(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, productID string) (wire.DraftMediaEvidence, error) {
+	if subject.Purpose != storecenter.ProductPurposeStatus {
+		return wire.DraftMediaEvidence{}, ErrProductAccessChanged
+	}
+	value, binding, err := a.shopifyProductMaterial(ctx, subject, expected.StoreID)
+	if err != nil || binding != expected {
+		return wire.DraftMediaEvidence{}, ErrProductAccessChanged
+	}
+	app := a.applications.shopify
+	token, err := app.Issuer.Issue(ctx, value.Domain)
+	if err != nil {
+		return wire.DraftMediaEvidence{}, ErrProductAccessChanged
+	}
+	evidence, err := app.Admin.ReadNewDraftMediaEvidence(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, productID)
+	if err != nil {
+		return wire.DraftMediaEvidence{}, err
+	}
+	if _, current, err := a.shopifyProductMaterial(ctx, subject, expected.StoreID); err != nil || current != expected {
+		return wire.DraftMediaEvidence{}, ErrProductAccessChanged
+	}
+	return evidence, nil
 }
 
 func (a *OfficialProductAccess) ReadShopifyDraft(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, productID, sourceKey string) (ShopifyDraftReadback, error) {

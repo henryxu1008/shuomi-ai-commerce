@@ -137,7 +137,9 @@ func (k *ExecutionKernel) beginPreparedSend(ctx context.Context, preparation *Ti
 		if err := verifier.VerifyShopifySend(checkContext, claim); err != nil {
 			return nil, err
 		}
-		if !canonicalExecutionTime(k.now()).Before(g.permit.LeaseExpiresAt) || ctx.Err() != nil {
+		now := k.now()
+		deadline, bounded := ctx.Deadline()
+		if !canonicalExecutionTime(now).Before(g.permit.LeaseExpiresAt) || ctx.Err() != nil || bounded && !now.Before(deadline) {
 			return nil, ErrExecutionClaimRejected
 		}
 	}

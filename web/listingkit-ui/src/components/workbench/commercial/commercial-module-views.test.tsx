@@ -26,12 +26,16 @@ afterEach(() => {
 
 it("renders unified base and real service observations without a subscription gate", () => {
   render(<CommercialOverviewView data={commercialOverviewFixture()} />);
-  expect(screen.getByText("基础方案")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "基础方案 · 按需使用" })).toBeVisible();
   expect(screen.getByText("2 家生效中")).toBeVisible();
-  expect(screen.getByRole("link", { name: "购买资源" })).toHaveAttribute(
-    "href",
-    "/workbench/plans/options",
-  );
+  const links = within(screen.getByRole("region", { name: "管理入口" })).getAllByRole("link");
+  expect(links.map(link => [link.textContent, link.getAttribute("href")])).toEqual([
+    ["进入套餐方案", "/workbench/plans/options"],
+    ["进入我的权益", "/workbench/plans/entitlements"],
+    ["进入用量明细", "/workbench/plans/usage"],
+    ["进入充值中心", "/workbench/plans/top-up"],
+    ["进入账单与订单", "/workbench/plans/orders"],
+  ]);
   expect(screen.queryByText(/¥168|未提供|专业版/)).not.toBeInTheDocument();
 });
 it("filters actual resource ledger rows on the server and preserves exact resource units", async () => {
@@ -185,9 +189,8 @@ it("renders owner-backed orders and submits bounded search and date/type/status 
     from: "2026-08-31T16:00:00.000Z",
     until: "2026-09-23T16:00:00.000Z",
   });
-  expect(
-    screen.getByText(/不提供购买、退款、发票开具或导出写操作/),
-  ).toBeVisible();
+  expect(screen.getByRole("note")).toHaveTextContent("导出、发票管理和退款暂未开放");
+  expect(screen.queryByRole("button", { name: /导出|发票|退款/ })).not.toBeInTheDocument();
 });
 
 it("restores applied ledger filters when a query remounts the view", () => {

@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FulfillmentPage } from "./fulfillment-page";
@@ -140,14 +140,16 @@ it.each([false,true])("records exactly the original delivery only after actual-h
     expect(calls.some(call=>call.action==="dispatch")).toBe(false);
   }
 });
-it("keeps the sidebar selected step in sync after switching a page tab", async () => {
+it("selects Procurement or Order Fulfillment as the page tabs change", async () => {
   location.search += "&step=purchase";
   mount(true);
+  const sidebar = within(screen.getByRole("navigation", { name: "主导航" }));
   await screen.findByRole("button", { name: "采购与收货" });
+  expect(sidebar.getByRole("link", { name: "采购管理" })).toHaveAttribute("aria-current", "page");
   await userEvent.click(screen.getByRole("button", { name: "库存与装箱" }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).get("step")).toBe("stock"));
-  expect(screen.getByRole("link", { name: "装箱与发货" })).toHaveAttribute("aria-current", "page");
-  expect(screen.getByRole("link", { name: "采购与收货" })).not.toHaveAttribute("aria-current");
+  expect(sidebar.getByRole("link", { name: "订单履约" })).toHaveAttribute("aria-current", "page");
+  expect(sidebar.getByRole("link", { name: "采购管理" })).not.toHaveAttribute("aria-current");
   expect(calls.every(call => ["source", "catalog", "find_demand"].includes(call.action))).toBe(true);
 });
 it("carries the confirmed new original into sidebar navigation while keeping unsubmitted lookup text local", async () => {
@@ -156,11 +158,11 @@ it("carries the confirmed new original into sidebar navigation while keeping uns
   const input=screen.getByRole("textbox", { name: "平台原单号" });
   await userEvent.clear(input);
   await userEvent.type(input,"next-original");
-  expect(new URL(screen.getByRole("link", { name: "装箱与发货" }).getAttribute("href")!,"https://test.invalid").searchParams.get("sourceId")).toBe("original");
+  expect(new URL(screen.getByRole("link", { name: "采购管理" }).getAttribute("href")!,"https://test.invalid").searchParams.get("sourceId")).toBe("original");
   await userEvent.click(screen.getByRole("button", { name: "查看原单" }));
   await screen.findByText("平台原单 · next-original");
   expect(new URLSearchParams(window.location.search).get("sourceId")).toBe("next-original");
-  expect(new URL(screen.getByRole("link", { name: "装箱与发货" }).getAttribute("href")!,"https://test.invalid").searchParams.get("sourceId")).toBe("next-original");
+  expect(new URL(screen.getByRole("link", { name: "采购管理" }).getAttribute("href")!,"https://test.invalid").searchParams.get("sourceId")).toBe("next-original");
   expect(calls.every(call => ["source", "catalog", "find_demand"].includes(call.action))).toBe(true);
 });
 it("opens the selected case step without executing its operations", async () => {

@@ -1,17 +1,21 @@
 import {cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react";
 import {afterEach, expect, it, vi} from "vitest";
-import {readSupplyPublicationStatus, shopifySupplyRules, supplyInventory} from "@/lib/api/supply-chain";
+import {confirmShopifyDraftMedia, previewShopifyDraftMedia, readSupplyPublicationStatus, shopifySupplyRules, supplyInventory} from "@/lib/api/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
 import {publicationSchema, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import {ShopifyDraftEditor, ShopifyDraftResult} from "./shopify-draft";
+import {ShopifyMediaPreviewPanel} from "./shopify-media-preview";
+import {shopifyMediaPreviewSchema} from "@/lib/contracts/shopify-media-preview";
 import type {ListingCommandState} from "./use-listing-command";
 
 vi.mock("@/lib/api/supply-chain", () => ({
+ confirmShopifyDraftMedia: vi.fn(),
+ previewShopifyDraftMedia: vi.fn(),
  readSupplyPublicationStatus: vi.fn(),
  shopifySupplyRules: vi.fn(),
  supplyInventory: vi.fn(),
 }));
-afterEach(() => {cleanup(); vi.resetAllMocks()});
+afterEach(() => {cleanup(); sessionStorage.clear(); vi.restoreAllMocks(); vi.resetAllMocks()});
 
 const sourceId = "11111111-1111-4111-8111-111111111111";
 const storeId = "22222222-2222-4222-8222-222222222222";
@@ -22,6 +26,105 @@ const receipt = {
 };
 const readback = {...receipt, shopifyStatus: receipt.shopify};
 const adminUrl = "https://fixture-shop.myshopify.com/admin/products/12345";
+
+it("previews the original draft and six variants with shared color covers", async () => {
+ const colors = ["黑色","灰色","白色"];
+ const images = colors.flatMap((color, group) => [0,1,2,3].map(position => ({
+  id: "fixture-"+group+"-"+position,
+  url: "https://fixture-images.test/"+group+"-"+position+".png",
+  color, role: position === 0 ? "main" : "gallery", state: "present",
+ })));
+ const variants = colors.flatMap((_, group) => ["S","M"].map(size => ({
+  sku: "FIXTURE-"+group+"-"+size, state: "same",
+  currentAssetId: images[group*4]?.id, assetId: images[group*4]?.id,
+ })));
+ const preview = shopifyMediaPreviewSchema.parse({sourceId,storeId,title:"测试外套",adminUrl,galleryCount:27,images,variants});
+ const scope = {organizationId:"org",userId:"user"};
+ vi.mocked(previewShopifyDraftMedia).mockResolvedValue(preview);
+ render(<ShopifyMediaPreviewPanel scope={scope} sourceId={sourceId} storeId={storeId}
+  storeName="开发店" disabled={false} canConfirm initialProduct="12345"/>);
+ fireEvent.click(screen.getByRole("button",{name:"预览图片"}));
+ expect(await screen.findByText(/已采用图片与 Shopify 图库、变体配图一致/)).toHaveTextContent("图库现有 27 项，工作台已采用 12 张");
+ expect(screen.getAllByText("配图一致")).toHaveLength(6);
+ expect(screen.queryByRole("button",{name:"确认同步到 Shopify"})).toBeNull();
+ expect(screen.getByRole("link",{name:"在 Shopify 后台打开原草稿"})).toHaveAttribute("href",adminUrl);
+ expect(previewShopifyDraftMedia).toHaveBeenCalledExactlyOnceWith(scope,{sourceId,storeId,product:"12345"},expect.any(AbortSignal));
+});
+
+const mediaScope = {organizationId:"org",userId:"user"};
+const trialPreview = shopifyMediaPreviewSchema.parse({
+ sourceId,storeId,title:"同步测试草稿",adminUrl,galleryCount:4,confirmationHash:"a".repeat(64),
+ images:[{id:"fixture",url:"https://fixture-images.test/cover.png",role:"main",state:"missing"}],
+ variants:[{sku:"FIXTURE-S",assetId:"fixture",state:"different"}],
+});
+const mediaPanel = (product = "12345") => <ShopifyMediaPreviewPanel scope={mediaScope}
+ sourceId={sourceId} storeId={storeId} storeName="开发店" disabled={false} canConfirm initialProduct={product}/>;
+
+it("continues the original Shopify operation after a lost response and panel reopen", async () => {
+ const submit = vi.mocked(confirmShopifyDraftMedia);
+ submit.mockRejectedValueOnce(new SupplyAPIError("OUTCOME_UNKNOWN",503))
+  .mockImplementation(async (_scope,_input,key) => ({operationId:key,status:"complete"}));
+ vi.mocked(previewShopifyDraftMedia).mockResolvedValueOnce(trialPreview)
+  .mockResolvedValue({...trialPreview,confirmationHash:undefined});
+ const pane = render(mediaPanel());
+ fireEvent.click(screen.getByRole("button",{name:"预览图片"}));
+ fireEvent.click(await screen.findByRole("button",{name:"确认同步到 Shopify"}));
+ await screen.findByText(/上次同步结果待核实/);
+ expect(submit).toHaveBeenCalledOnce();
+ pane.unmount();
+
+ render(mediaPanel(adminUrl));
+ fireEvent.click(screen.getByRole("button",{name:"预览图片"}));
+ const resume = await screen.findByRole("button",{name:"继续原同步"});
+ expect(submit).toHaveBeenCalledOnce();
+ fireEvent.click(resume);
+ await screen.findByText("Shopify 草稿的图片已同步。");
+ expect(submit.mock.calls[1]?.slice(0,3)).toEqual(submit.mock.calls[0]?.slice(0,3));
+ expect(submit.mock.calls[1]?.[1]).toEqual({sourceId,storeId,product:"12345",confirmationHash:"a".repeat(64)});
+ fireEvent.click(screen.getByRole("button",{name:"再次核对原同步"}));
+ await screen.findByText("Shopify 草稿的图片已同步。");
+ expect(submit.mock.calls[2]?.slice(0,3)).toEqual(submit.mock.calls[0]?.slice(0,3));
+});
+
+it("does not send when it cannot save the original Shopify operation", async () => {
+ vi.mocked(previewShopifyDraftMedia).mockResolvedValue(trialPreview);
+ vi.spyOn(Storage.prototype,"setItem").mockImplementation(() => {throw new Error("storage full")});
+ render(mediaPanel());
+ fireEvent.click(screen.getByRole("button",{name:"预览图片"}));
+ fireEvent.click(await screen.findByRole("button",{name:"确认同步到 Shopify"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent(/无法保存同步记录/);
+ expect(confirmShopifyDraftMedia).not.toHaveBeenCalled();
+});
+
+it("preserves an expired operation after reopening without offering a new send", async () => {
+ const submit = vi.mocked(confirmShopifyDraftMedia);
+ submit.mockImplementation(async (_scope,_input,key) => ({operationId:key,status:"expired"}));
+ vi.mocked(previewShopifyDraftMedia).mockResolvedValue(trialPreview);
+ const pane = render(mediaPanel());
+ fireEvent.click(screen.getByRole("button",{name:"预览图片"}));
+ fireEvent.click(await screen.findByRole("button",{name:"确认同步到 Shopify"}));
+ await screen.findByText(/原确认已过期/);
+ pane.unmount();
+ render(mediaPanel());
+ fireEvent.click(screen.getByRole("button",{name:"预览图片"}));
+ await screen.findByText(/原确认已过期/);
+ expect(screen.queryByRole("button",{name:/同步/})).toBeNull();
+ expect(submit).toHaveBeenCalledOnce();
+});
+
+it("shows the current permission error and keeps the original request available", async () => {
+ const submit = vi.mocked(confirmShopifyDraftMedia);
+ submit.mockRejectedValueOnce(new SupplyAPIError("PERMISSION_DENIED",403))
+  .mockImplementation(async (_scope,_input,key) => ({operationId:key,status:"pending"}));
+ vi.mocked(previewShopifyDraftMedia).mockResolvedValue(trialPreview);
+ render(mediaPanel());
+ fireEvent.click(screen.getByRole("button",{name:"预览图片"}));
+ fireEvent.click(await screen.findByRole("button",{name:"确认同步到 Shopify"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent(/当前没有同步图片的权限/);
+ fireEvent.click(screen.getByRole("button",{name:"继续原同步"}));
+ await screen.findByText(/Shopify 还在处理图片/);
+ expect(submit.mock.calls[1]?.slice(0,3)).toEqual(submit.mock.calls[0]?.slice(0,3));
+});
 
 it.each([undefined, 4])("submits confirmed Shopify prices with the visible target revision %s", async priorRevision => {
  vi.mocked(shopifySupplyRules).mockImplementation(async () => ({
@@ -59,6 +162,50 @@ it("shows the Shopify admin link after verifying the product", async () => {
  fireEvent.click(screen.getByRole("button", {name: "查看 Shopify 结果"}));
  await waitFor(() => expect(screen.getByRole("link", {name: "在 Shopify 后台打开商品"})).toHaveAttribute("href", adminUrl));
  expect(screen.getByText("商品编号 12345")).toBeTruthy();
+});
+
+it("saves twelve selected images in order and assigns the twelfth to a variant", async () => {
+ vi.mocked(shopifySupplyRules).mockResolvedValue({
+  merchant: {store_id: storeId}, shopify: {currency: "USD"},
+ } as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ const images = Array.from({length: 13}, (_, index) => ({
+  id: `fixture-${index + 1}`, role: "gallery" as const, url: `https://fixture-images.test/${index + 1}.png`,
+ }));
+ vi.mocked(supplyInventory).mockResolvedValue({
+  scope: {tenant_id: "org", product_key: "fixture", target_platform: "product", source_snapshot_version: "1"},
+  assets: images,
+ });
+ const source: SupplySourceDetail = {
+  source: {id: sourceId, preparationId: sourceId, collectionItemId: sourceId, collectionRevision: 1,
+   source: {productKey: "fixture", publicationId: sourceId, version: "1", kind: "own"}},
+  product: {title: "Test coat", variants: [{sku: "SAMPLE"}]}, images: [],
+ };
+ const execute = vi.fn<ListingCommandState["execute"]>();
+ const command: ListingCommandState = {execute, busy: false, error: null, foreign: false, ready: true,
+  pending: null, verify: vi.fn(), retry: vi.fn()};
+ render(<ShopifyDraftEditor scope={mediaScope} source={source} storeId={storeId} storeName="开发店" command={command} disabled={false}/>);
+ await screen.findByRole("checkbox", {name: "选择图片 12"});
+ for (let index = 1; index <= 12; index++) fireEvent.click(screen.getByRole("checkbox", {name: `选择图片 ${index}`}));
+ expect(screen.getByRole("checkbox", {name: "选择图片 13"})).toBeDisabled();
+ fireEvent.change(await screen.findByRole("textbox", {name: "SAMPLE"}), {target: {value: "12.50"}});
+ fireEvent.change(screen.getByRole("combobox", {name: "SAMPLE"}), {target: {value: "fixture-12"}});
+ fireEvent.click(screen.getByRole("button", {name: "保存待上传资料"}));
+ expect(execute).toHaveBeenCalledExactlyOnceWith("save-target", {
+  sourceId, storeId, expectedRevision: 0, effectiveVersion: "1",
+  shopify: {currency: "USD", prices: ["12.50"], imageIds: images.slice(0, 12).map(image => image.id), variantImageIds: ["fixture-12"]},
+ });
+});
+
+it("keeps the creation receipt visible until Shopify gallery verification succeeds", async () => {
+ vi.mocked(readSupplyPublicationStatus)
+  .mockResolvedValueOnce(publicationSchema.parse({...readback, shopifyMediaCheck: {status: "unverified"}}))
+  .mockResolvedValueOnce(publicationSchema.parse({...readback, shopifyMediaCheck: {status: "verified", imageCount: 12, variants: 6}}));
+ render(<ShopifyDraftResult scope={mediaScope} sourceId={sourceId} storeId={storeId} publication={receipt}/>);
+ fireEvent.click(screen.getByRole("button", {name: "查看 Shopify 结果"}));
+ await screen.findByText("草稿已创建，图片顺序或规格配图待核对。");
+ expect(screen.getByText("商品编号 12345")).toBeTruthy();
+ fireEvent.click(screen.getByRole("button", {name: "查看 Shopify 结果"}));
+ await screen.findByText("已核对 12 张图片的顺序和 6 个规格的配图。");
 });
 
 it("clears a previously shown Shopify receipt when the server says it is no longer visible", async () => {

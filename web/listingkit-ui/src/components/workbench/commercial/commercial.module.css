@@ -76,11 +76,11 @@
 .usageStat { min-height: 94px; padding: 16px; border-top: 3px solid var(--resource-accent); }
 .usageStat p, .usageStat small { color: var(--muted-foreground); font-size: var(--label-text-size); }
 .usageStat strong { display: block; color: var(--resource-accent); font-size: var(--dialog-title-size); margin: 8px 0 4px; }
-.usagePanel { container: usage-records / inline-size; min-width: 0; padding: 16px; }
+.usagePanel { container: usage-records / inline-size; }
 .usageFilterGroups { display: flex; flex-wrap: wrap; gap: 8px 12px; }
 .usageCategories { display: flex; flex-wrap: wrap; gap: 4px; width: fit-content; max-width: 100%; padding: 4px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--card); }
 .usageCategories button[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); font-weight: 600; }
-.filterBar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 12px 0 16px; padding: 12px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--secondary); }
+.filterBar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--secondary); }
 .filterBar label { display: grid; gap: 5px; color: var(--muted-foreground); font-size: var(--caption-text-size); }
 .filterBar input { width: 100%; min-width: 0; height: 36px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--background); color: var(--foreground); padding: 0 9px; font: inherit; }
 .filterSearch { flex: 1; }
@@ -124,18 +124,12 @@
 .gatedRows > div { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--secondary); font-size: var(--label-text-size); }
 .gatedRows strong { color: var(--muted-foreground); font-weight: 500; }
 .billingStats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
-.billingStat { min-width: 0; padding: 14px; border-left: 3px solid var(--resource-accent); }
-.billingStat p, .billingStat small { display: block; color: var(--muted-foreground); font-size: var(--caption-text-size); }
-.billingStat strong { display: block; color: var(--resource-accent); font-size: var(--dialog-title-size); margin: 8px 0 5px; font-variant-numeric: tabular-nums; }
-.capabilityNote { display: grid; gap: 4px; border: 1px solid var(--border); border-left: 3px solid var(--resource-accent, var(--warning-foreground)); border-radius: var(--radius); padding: 12px 14px; background: var(--secondary); font-size: var(--label-text-size); }
-.capabilityNote span { color: var(--muted-foreground); line-height: 1.6; }
-.walletPage { display: grid; gap: 24px; container: wallet / inline-size; }
+.walletPage { display: grid; gap: var(--section-gap); container: wallet / inline-size; min-width: 0; }
 .walletHero {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(8rem, 13rem);
-  align-items: start;
-  gap: 16px 24px;
-  background: var(--card);
+  align-items: center;
+  border-inline-start: 3px solid var(--ring);
 }
 .walletHero h2 { font-size: var(--label-text-size); margin: 0; }
 .walletHero .subtle { margin-bottom: 0; }
@@ -174,7 +168,6 @@
 .walletMeta .walletFacts { flex: 0 1 19rem; }
 .walletMeta dd { color: var(--foreground); }
 .walletPurchase { min-width: 0; display: grid; gap: 10px; }
-.walletPurchase h2 { font-size: var(--section-title-size); font-weight: 700; }
 .walletPurchase > .stack { gap: 12px; }
 .walletPurchase .resourcePurchaseCards { margin-top: 0; }
 .walletPurchase .resourcePurchaseCard {
@@ -230,7 +223,7 @@
   background: url("./wallet-rule-light.svg") no-repeat;
 }
 :global(.dark) .walletRules li::before { background-image: url("./wallet-rule-dark.svg"); }
-.walletGuideAction { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 12px; }
+.walletGuideAction { border-top: 1px solid var(--border); padding-top: 12px; }
 @container wallet (width < 57rem) {
   .walletHistory { grid-template-columns: minmax(0, 1fr); }
   .walletPurchase .resourcePurchaseCards[data-storage] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -246,44 +239,43 @@
   .walletPurchase .resourcePurchaseCards,
   .walletPurchase .resourcePurchaseCards[data-storage] { grid-template-columns: minmax(0, 1fr); }
 }
-.billingPanel { min-width: 0; }
+.billingPanel { container: billing-records / inline-size; }
 .billingTableWrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
-.billingTable { width: 100%; min-width: 680px; border-collapse: collapse; font-size: var(--label-text-size); }
-.billingTable th, .billingTable td { text-align: left; padding: 11px 10px; border-bottom: 1px solid var(--border); }
-.billingTable th { color: var(--muted-foreground); background: var(--secondary); font-weight: 600; white-space: nowrap; }
-.billingTable tbody tr:last-child td { border-bottom: 0; }
-.billingTable td:nth-child(3), .billingTable td:nth-child(4), .billingTable td:nth-child(5) { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.billingFilters { display: grid; grid-template-columns: minmax(180px,2fr) repeat(4,minmax(120px,1fr)) auto; gap: 9px; align-items: end; margin-bottom: 16px; padding: 12px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--secondary); }
-.billingFilters label { display: grid; gap: 5px; color: var(--muted-foreground); font-size: var(--caption-text-size); }
-.billingFilters input, .billingFilters select { min-width: 0; height: 36px; border: 1px solid var(--border); border-radius: 7px; padding: 0 9px; background: var(--background); color: var(--foreground); font: inherit; }
+.billingTableWrap:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.billingTable, .orderItemsTable { width: 100%; border-collapse: collapse; font-size: var(--label-text-size); }
+.billingTable { min-width: 680px; }
+.billingTable th, .billingTable td, .orderItemsTable th, .orderItemsTable td { text-align: start; padding: 11px 10px; border-bottom: 1px solid var(--border); }
+.billingTable th, .orderItemsTable th { color: var(--muted-foreground); background: var(--secondary); font-weight: 600; white-space: nowrap; }
+.billingTable tbody tr:last-child td, .orderItemsTable tbody tr:last-child td { border-bottom: 0; }
+.orderItemsTable td { overflow-wrap: anywhere; }
+.billingTable td:nth-child(4), .billingTable td:nth-child(5) { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.billingFilters { display: grid; grid-template-columns: minmax(10rem, 1.5fr) repeat(4, minmax(0, 1fr)) auto; gap: 9px; align-items: end; padding: 12px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--secondary); }
+.billingFilters label { display: grid; min-width: 0; gap: 5px; color: var(--muted-foreground); font-size: var(--caption-text-size); }
+.billingFilters input, .billingFilters select { width: 100%; min-width: 0; height: 36px; border: 1px solid var(--border); border-radius: var(--control-radius); padding: 0 9px; background: var(--background); color: var(--foreground); font: inherit; }
+@container billing-records (width < 57rem) {
+  .billingFilters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .billingFilters label:first-child,
+  .billingFilters .actions { grid-column: 1 / -1; }
+}
+@container billing-records (width < 25rem) {
+  .billingFilters { grid-template-columns: minmax(0, 1fr); }
+}
 .pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; color: var(--muted-foreground); font-size: var(--caption-text-size); }
 .orderFacts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
-.charges { container: plan-charges / inline-size; display: grid; gap: 10px; }
-.charges > h2 { font-size: var(--section-title-size); font-weight: 700; }
 .resourcePurchaseCards { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin-top: 16px; }
-.charges .resourcePurchaseCards { margin-top: 0; }
 .resourcePurchaseCards[data-storage] { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .resourcePurchaseCard { min-width: 0; padding: 14px; border-top: 2px solid var(--resource-accent); }
 .resourcePurchaseCard h3 { margin-bottom: 8px; font-size: var(--card-title-size); }
 .resourcePurchaseCard p { min-height: 40px; margin-bottom: 14px; color: var(--muted-foreground); font-size: var(--caption-text-size); line-height: 1.6; }
-.charges .resourcePurchaseCard p { min-height: 0; margin-bottom: 12px; }
-.charges .offerPrice { color: var(--resource-accent); font-size: var(--card-title-size); font-weight: 700; font-variant-numeric: tabular-nums; }
-.planPriceCard { display: block; background: var(--card); border: 1px solid var(--border); border-top: 2px solid var(--resource-accent); border-radius: var(--radius); }
-.planPriceCard:hover, .planPriceCard:focus-visible { border-color: var(--resource-accent); }
-.planPriceCard h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--resource-accent); }
-.planPriceCard p:last-child { margin-bottom: 0; }
 .resourcePurchaseCard .estimate { color: var(--foreground); font-weight: 600; font-variant-numeric: tabular-nums; }
 .confirmation { display: grid; gap: 16px; }
 .resourcePurchaseCard button { width: 100%; }
 .resourcePurchaseCard label { display: grid; gap: 6px; min-width: 0; margin-bottom: 12px; font-size: var(--label-text-size); }
 .resourcePurchaseCard input, .resourcePurchaseCard select { width: 100%; min-width: 0; max-width: 100%; height: 36px; border: 1px solid var(--border); border-radius: 7px; background: var(--background); color: var(--foreground); padding: 0 9px; font: inherit; }
-.planDetails { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
 .planRules { display: grid; gap: 8px; padding-inline-start: 1.25em; list-style: disc; font-size: var(--body-text-size); line-height: 1.65; }
 .planRules li::marker { color: var(--primary); }
-@container plan-charges (width < 56rem) { .resourcePurchaseCards[data-storage] { grid-template-columns: repeat(2,minmax(0,1fr)); } }
-@container plan-charges (width < 36rem) { .resourcePurchaseCards, .resourcePurchaseCards[data-storage] { grid-template-columns: 1fr; } }
-@media (max-width: 1000px) { .billingFilters { grid-template-columns: repeat(2,minmax(0,1fr)); } .billingFilters label:first-child { grid-column: 1 / -1; } }
-@media (max-width: 640px) { .billingStats { grid-template-columns: repeat(2,minmax(0,1fr)); } .orderFacts, .planDetails, .resourcePurchaseCards { grid-template-columns: 1fr; } }
+@container (width < 57rem) { .billingStats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .orderFacts, .resourcePurchaseCards { grid-template-columns: 1fr; } }
 @media (max-width: 1000px) { .threeColumns, .subscriptionOffers { grid-template-columns: 1fr; } .twoColumns { grid-template-columns: 1fr; } }
 @media (max-width: 1100px) { .moduleEntries { grid-template-columns: repeat(3,minmax(0,1fr)); } .overviewColumns { grid-template-columns: 1fr; } }
 @media (max-width: 600px) {

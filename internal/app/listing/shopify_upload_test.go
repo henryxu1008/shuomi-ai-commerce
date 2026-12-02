@@ -3,7 +3,9 @@ package listingapp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
@@ -60,6 +62,8 @@ type shopifyDraftFixture struct {
 	writes          int
 	preflight, send error
 }
+
+func (f *shopifyDraftFixture) StartDeadline() time.Time { return time.Now().Add(5 * time.Second) }
 
 func (f *shopifyDraftFixture) Binding(context.Context, collection.Scope, string, string) (storecenter.ProductMerchantBinding, error) {
 	return f.binding, nil
@@ -198,6 +202,108 @@ func (f *stagingDraftFixture) Create(ctx context.Context, draft shopify.Draft) (
 	f.calls = append(f.calls, "create")
 	f.sent = draft
 	return f.shopifyDraftFixture.Create(ctx, draft)
+}
+
+type expandedShopifyDraftFixture struct {
+	shopifyDraftFixture
+	expired          bool
+	staged           int
+	preparationUntil time.Time
+	sendUntil        time.Time
+}
+
+func (f *expandedShopifyDraftFixture) VerifyDraftWrite(_ context.Context, _ collection.Scope, _ storecenter.ProductMerchantBinding) (ShopifyDraftWriter, error) {
+	return f, nil
+}
+
+func (f *expandedShopifyDraftFixture) StartDeadline() time.Time {
+	if f.expired {
+		return time.Now().Add(-time.Second)
+	}
+	return time.Now().Add(5 * time.Second)
+}
+
+func (f *expandedShopifyDraftFixture) StageImages(ctx context.Context, images [][]byte) ([]string, error) {
+	f.preparationUntil, _ = ctx.Deadline()
+	f.staged = len(images)
+	var urls []string
+	for i := range images {
+		urls = append(urls, fmt.Sprintf("https://shopify-staged-uploads.storage.googleapis.com/tmp/123/products/abc/image-%d.png", i+1))
+	}
+	return urls, nil
+}
+
+func (f *expandedShopifyDraftFixture) Create(ctx context.Context, draft shopify.Draft) (shopify.ProductObservation, error) {
+	f.sendUntil, _ = ctx.Deadline()
+	if len(draft.Images) != 12 || draft.Variants[0].ImageIndex != 12 {
+		return shopify.ProductObservation{}, errors.New("incorrect expanded draft")
+	}
+	return f.shopifyDraftFixture.Create(ctx, draft)
+}
+
+func TestExpandedShopifyDraftSharesCappedPreparationAndRetainsOriginalSend(t *testing.T) {
+	ctx, finish := context.WithTimeout(context.Background(), 45*time.Second)
+	defer finish()
+	uploader, scope, records, _, ledger, receipts, _ := uploadFixture(t)
+	kernel, err := submission.NewExecutionKernel(&shopifyUploadFixtureRepository{tiktokUploadKernelRepository: tiktokUploadKernelRepository{kernel: ledger}})
+	require.NoError(t, err)
+	uploader.dependencies.Kernel = shopifyFixtureKernel{ledger, kernel}
+	saved := &records.saved
+	saved.Merchant.Platform, saved.Merchant.Site, saved.Merchant.ApplicationType = storecenter.PlatformShopify, "shopify", ""
+	saved.Merchant.ApplicationID, saved.Merchant.ApplicationRevision = "gid://shopify/App/32", "shopify-admin-2026-10"
+	saved.Merchant.Shopify = storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}
+	saved.Input.Draft, saved.Result, saved.ImageObservations = goods.OfficialDraftInput{}, goods.OfficialDraft{}, nil
+	inventory := uploader.dependencies.Assets.(uploadAssets).inventory
+	inventory.Scope.TargetPlatform, inventory.Assets = "product", nil
+	saved.Input.Shopify = &shopify.Input{Currency: "USD", Prices: []string{"12.50"}}
+	for i := range 12 {
+		id := fmt.Sprintf("fixture-image-%d", i+1)
+		inventory.Assets = append(inventory.Assets, asset.ApprovedAsset{ID: id,
+			URL: fmt.Sprintf("https://localhost:36522/%s.png", id), Role: asset.RoleGallery, GenerationEvidence: &asset.GenerationEvidence{}})
+		saved.Input.Shopify.ImageIDs = append(saved.Input.Shopify.ImageIDs, id)
+	}
+	saved.Input.Shopify.VariantImageIDs = saved.Input.Shopify.ImageIDs[11:]
+	uploader.dependencies.Assets = uploadAssets{inventory}
+	uploader.dependencies.ShopifyGeneratedImages = func(context.Context, asset.SourceSelection, asset.ApprovedAsset, int64) ([]byte, error) {
+		return []byte("approved bytes"), nil
+	}
+	draft, err := shopify.BuildDraft(*saved.Input.Shopify, catalog.ProductSnapshot{Title: "Original"}, inventory, "USD")
+	require.NoError(t, err)
+	saved.Shopify, saved.InventoryHash, saved.RulesHash = &draft, collection.Digest(inventory), collection.Digest(saved.Merchant.Shopify)
+	store := &expandedShopifyDraftFixture{shopifyDraftFixture: shopifyDraftFixture{binding: saved.Merchant}, expired: true}
+	uploader.dependencies.ShopifyStores = store
+
+	stopped, err := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
+	require.NoError(t, err)
+	require.Equal(t, submission.ExecutionNotSent, stopped.Status)
+	require.Equal(t, 12, store.staged)
+	require.Zero(t, store.writes)
+
+	store.expired = false
+	store.send = errors.New("response lost")
+	originalKey := uuid.NewString()
+	result, err := uploader.Upload(ctx, scope, originalKey, saved.ID)
+	require.NoError(t, err)
+	require.Equal(t, 5*time.Second, store.sendUntil.Sub(store.preparationUntil))
+	require.Equal(t, submission.ExecutionOutcomeUnknown, result.Status)
+	replayed, err := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
+	require.NoError(t, err)
+	require.Equal(t, submission.ExecutionOutcomeUnknown, replayed.Status)
+	require.Equal(t, 1, store.writes)
+
+	observation := shopify.ProductObservation{ID: "gid://shopify/Product/57", Status: "DRAFT", Media: make([]string, 12)}
+	for i := range observation.Media {
+		observation.Media[i] = "READY"
+	}
+	proof, err := submission.NewShopifyDraftResolution(receipts.intents[originalKey], *saved, ledger.attempts[originalKey], observation)
+	require.NoError(t, err)
+	_, err = receipts.ResolveOfficial(ctx, proof)
+	require.NoError(t, err)
+	recovered, err := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
+	require.NoError(t, err)
+	require.Equal(t, submission.ExecutionSucceeded, recovered.Status)
+	require.Equal(t, observation, *recovered.Shopify)
+	require.Equal(t, 1, store.writes)
 }
 
 func TestShopifyUploadRechecksAccessAndPreservesFrozenGalleryAfterStaging(t *testing.T) {

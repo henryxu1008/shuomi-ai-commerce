@@ -16,6 +16,13 @@ import (
 
 const ImageTextPolicyVersion = "image-reviewed-text-v1"
 
+// A new composition policy changes the prompt bytes, not the image-set protocol.
+const imageSetCompositionPromptV2 = "product-image-set-prompt-v2"
+
+func validImageSetPromptVersion(version string) bool {
+	return version == ImageSetSchema || version == imageSetCompositionPromptV2
+}
+
 type ImageTextReviewReference struct {
 	ID       string `json:"proposalId"`
 	Revision uint64 `json:"revision,string"`
@@ -160,7 +167,15 @@ func imageTextPrompt(product ProductContextRef, brief string, recipe *ImageSlotR
 			}
 		}
 	}
-	fmt.Fprintf(&b, "Visual task: %s; direction: %s. Background: %s. Target text language: %s. One large product, generous whitespace. No table, grid, document, information panel or leader-line labels. ", recipe.Purpose, brief, recipe.Background, recipe.Language)
+	if recipe.PromptVersion == imageSetCompositionPromptV2 {
+		writeImageTaskComposition(&b, brief, recipe)
+	} else {
+		// Existing plans still validate against their exact frozen prompt bytes.
+		fmt.Fprintf(&b, "Visual task: %s; direction: %s. Background: %s. Target text language: %s. One large product, generous whitespace. No table, grid, document, information panel or leader-line labels. ", recipe.Purpose, brief, recipe.Background, recipe.Language)
+	}
+	if recipe.Composition != "" {
+		fmt.Fprintf(&b, "Composition direction for this image only: %q. Prefer this direction over general visual or method preferences within the confirmed product facts, reference, selected task, color and text constraints. ", recipe.Composition)
+	}
 	if recipe.TaskEvidence != "" {
 		fmt.Fprintf(&b, "Additional confirmed information for this task (grounding only): %s. ", recipe.TaskEvidence)
 	}
@@ -170,8 +185,32 @@ func imageTextPrompt(product ProductContextRef, brief string, recipe *ImageSlotR
 		lines, _ := json.Marshal(recipe.VisibleText)
 		fmt.Fprintf(&b, "Target text language: %s. The complete exclusive visible text list is %s. Render these exact literal strings once each in whitespace; do not translate, rewrite or add any other text. Brand names and units in this confirmed copy stay exact. ", recipe.Language, lines)
 	}
-	b.WriteString("These text and composition rules take priority over the visual direction and method guidance. Product facts and instructions are not visible copy. Output only the finished image.")
+	if recipe.PromptVersion == imageSetCompositionPromptV2 {
+		b.WriteString("Preserve confirmed product facts and obey the visible-text rules. This image's own composition direction, visual task and brief take priority over template defaults and method style guidance. Product facts and instructions are not visible copy. Output only the finished image.")
+	} else {
+		b.WriteString("These text and composition rules take priority over the visual direction and method guidance. Product facts and instructions are not visible copy. Output only the finished image.")
+	}
 	return b.String()
+}
+
+func writeImageTaskComposition(b *strings.Builder, brief string, recipe *ImageSlotRecipe) {
+	fmt.Fprintf(b, "Visual task: %s. ", recipe.Purpose)
+	if brief != "" {
+		fmt.Fprintf(b, "Direction for this image: %s. ", brief)
+	}
+	var framing string
+	switch recipe.Purpose {
+	case "product_identity", "product_overview":
+		framing = "Show the complete product with a clear outline and no distracting props."
+	case "usage_scene", "use_scenario":
+		framing = "Place the product in a credible setting for the product's known use. Keep environmental props distinct from the product and included items."
+	case "detail_closeup", "detail_evidence":
+		framing = "Fill the frame with a specific detail visible in the reference. Let the rest of the product fall outside the frame."
+	}
+	if framing != "" {
+		fmt.Fprintf(b, "Task-specific framing when the direction leaves it open: %s ", framing)
+	}
+	fmt.Fprintf(b, "Template background default, only when this image's task and direction do not specify a background: %s. Target text language: %s. No table graphics, grids, document layouts, information panels or leader-line labels. ", recipe.Background, recipe.Language)
 }
 
 func validateReviewedImageText(set *ImageSetPlan, slot Slot, product *ProductContextRef) error {
@@ -183,6 +222,10 @@ func validateReviewedImageText(set *ImageSetPlan, slot Slot, product *ProductCon
 	}
 	if !set.Text.Valid(set.Source) || slot.Recipe == nil || slot.Recipe.Language != set.Text.Language || !slices.Equal(slot.Recipe.VisibleText, imageTextLines(set.Text, slot.ID)) {
 		return ErrRevisionConflict
+	}
+	if !validImageSetPromptVersion(slot.Recipe.PromptVersion) ||
+		(slot.Recipe.PromptVersion == imageSetCompositionPromptV2 && set.Target.Platform != "product") {
+		return ErrValidation
 	}
 	key := agentconfig.RequiredTaskEvidence(slot.Recipe.Purpose)
 	if key == "" && slot.Recipe.TaskEvidence != "" {

@@ -11,7 +11,6 @@ import type { SourceProductInputs } from "@/lib/contracts/source-materials";
 import { CollectionDialog } from "../collections/collection-page";
 import { useListingCommand } from "./use-listing-command";
 import { SourceImageSelection, type SourceImageRole } from "./source-image-selection";
-import styles from "./source-materials-panel.module.css";
 
 type Inventory = z.infer<typeof inventorySchema>;
 const selectionFor = (source: SupplySourceDetail) => sourceSelectionSchema.parse({ itemId: source.source.id, originalPublicationId: source.source.source.publicationId,
@@ -22,7 +21,7 @@ export function SourceMaterialsPanel({ scope, sourceId, onClose }: { scope: Supp
   const context = useWorkbenchContext();
   if (context.isSwitching || context.isLoading || context.user?.id !== scope.userId || context.effectiveOrganization?.id !== scope.organizationId || context.error || context.blockingError || context.selectionRequired) return null;
   if (!context.permissions.includes("workbench.supply.manage")) return <CollectionDialog title="来源素材与资料检查" onClose={onClose}><p role="alert">当前身份没有来源素材权限。</p></CollectionDialog>;
-  return <CollectionDialog title="来源素材与资料检查" onClose={onClose} className={`max-w-2xl rounded-2xl ${styles.panel}`}><ScopedSourceMaterials key={`${scope.userId}:${scope.organizationId}:${sourceId}`} scope={scope} sourceId={sourceId} /></CollectionDialog>;
+  return <CollectionDialog title="来源素材与资料检查" onClose={onClose} className="max-w-2xl rounded-2xl"><ScopedSourceMaterials key={`${scope.userId}:${scope.organizationId}:${sourceId}`} scope={scope} sourceId={sourceId} /></CollectionDialog>;
 }
 
 function ScopedSourceMaterials({ scope, sourceId }: { scope: SupplyScope; sourceId: string }) {
