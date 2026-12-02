@@ -616,7 +616,7 @@ function ScopedPage({
         <>
           <p className={styles.coverage} role="status">
             {kind === "products"
-              ? data.complete ? "已读取所选店铺的商品。" : "部分店铺暂无完整的商品同步结果。"
+              ? data.complete ? "已读取所选店铺的商品。" : "当前范围的商品同步结果尚不完整。"
               : data.complete ? "已完成所选店铺的范围遍历。" : "覆盖不完整：含未同步、部分结果或当前不可用的店铺。"}
             {partial ? " 当前查看指定同步的部分结果。" : ""}
             {kind === "products" ? "统计按当前筛选条件汇总。平台商品在同步期间可能发生变化。" : !singleStoreOrder ? "统计基于全部筛选结果，平台列表不保证取得期间的原子快照。" : ""}
