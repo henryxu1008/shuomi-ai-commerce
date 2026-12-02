@@ -26,6 +26,10 @@ func (m *collectionSourceMediaDependencies) readAuthorizedPublished(ctx context.
 	return (productsourcing.SourceMedia{Storage: storage}).ReadAuthorizedPublished(ctx, originalActor, url, maximum)
 }
 
+func (m *collectionSourceMediaDependencies) matchesPublishedReference(ctx context.Context, originalActor, url string) bool {
+	return m != nil && (productsourcing.SourceMedia{Storage: m.Storage}).MatchesPublishedReference(ctx, originalActor, url)
+}
+
 // NewShopifyTrialOwnedSourceReader exposes only the current authorized
 // published-object read to the dedicated Shopify media trial.
 func NewShopifyTrialOwnedSourceReader(base string) (func(context.Context, string, string, int64) ([]byte, bool, error), error) {
