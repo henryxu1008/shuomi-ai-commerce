@@ -40,7 +40,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/
 import { useQuery } from "@tanstack/react-query";
 import { ecoPageSchema, ecoRequest } from "@/lib/api/ecoservices";
 import { listMarketRecords } from "@/lib/api/supply-market";
-import { amazonRealtimeAcquisitionHref, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, purchaseManagementHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
+import { amazonRealtimeAcquisitionHref, availableStoreCenterEntries, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, purchaseManagementHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
 import { firstConnectedConsoleEntry, type ConsolePrimaryCapabilities } from "@/lib/workbench/console-primary-entry";
 import { researchLocation, researchNavigationHref, type ResearchLocation } from "@/lib/workbench/research-navigation";
 
@@ -96,7 +96,6 @@ function sidebarPages(access: SidebarAccess): Set<string> {
   include(access.productAcquisitionAvailable && has("product_sourcing.write") || dataMarket, "supply/acquisition");
   include(access.supplyMarketAvailable && has("workbench.supply-market.read"), "supply/official", "supply/selected", "supply/catalogs", "supply/applications");
   include(access.supplyPreparationAvailable && has("workbench.supply.read"), "supply");
-  if (has("workbench.supply.read") && firstConnectedConsoleEntry(listingHome, access)) pages.add(listingHome);
   const canReadAgents = has("workbench.agent.read");
   const canReadResearch = access.marketResearchAvailable && access.projectCenterAvailable && has("workbench.project.read");
   include(canReadAgents || canReadResearch, "agents/market");
@@ -108,12 +107,11 @@ function sidebarPages(access: SidebarAccess): Set<string> {
   include(dataMarket, "data/market");
   include(access.dataServicesAvailable && has("workbench.data-api.manage"), "data/api");
   include(access.productCollectionsAvailable && has("workbench.collection.read"), "data/mine");
-  include(has("workbench.store.read"), "stores");
-  include(access.storeObservationsAvailable && has("workbench.store.read") && has("workbench.store.products.read"), "store-products");
-  const canReadOrders = access.storeObservationsAvailable && has("workbench.store.read") && has("workbench.store.orders.read");
-  const canReadFulfillment = access.fulfillmentAvailable && has("workbench.fulfillment.read");
-  include(canReadOrders || canReadFulfillment, "store-center", "store-orders");
-  if (canReadFulfillment) pages.add(purchaseManagementHref);
+  const storeCenter = availableStoreCenterEntries({
+    ...access,
+    listingAvailable: !!firstConnectedConsoleEntry(listingHome, access),
+  });
+  for (const entry of storeCenter) pages.add(entry.href);
   include(has("workbench.commercial.read"), "plans/options", "plans/entitlements", "plans/usage", "plans/top-up", "plans/orders");
   include(access.hasOrganization, "account/organization");
   include(true, "account/profile", "account/referrals");
