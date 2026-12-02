@@ -115,3 +115,52 @@ func TestSupplySetSourceReusesRetainedSourceOwnerAndLiveExecutionAuthorization(t
 	_, err = reader.ReadImageSetSource(ctx, identity, input)
 	require.ErrorIs(t, err, imageagent.ErrIdentityRequired)
 }
+
+type deliveryManageFixture struct{ auth *uploadAuth }
+
+func (a deliveryManageFixture) AuthorizeExecution(ctx context.Context, scope collection.Scope, permission string) error {
+	if permission != preparation.PermissionManage {
+		return preparation.ErrForbidden
+	}
+	return a.auth.AuthorizeExecution(ctx, scope, permission)
+}
+
+func TestFileDeliveryCanAuthorizeProductWithOnlyManagedUploads(t *testing.T) {
+	_, scope, records, _, _, _, auth := uploadFixture(t)
+	source := records.saved.Source
+	original := catalog.PublishedSnapshot{
+		Identity:      catalog.SnapshotIdentity{TenantID: scope.OrganizationID, ProductKey: source.Source.ProductKey},
+		PublicationID: source.Source.PublicationID, Version: 1,
+		Snapshot: catalog.ProductSnapshot{Title: "Original", Images: []catalog.Image{{URL: "https://localhost:36520/source-media-assets/test/product-source/owner/hash"}}},
+	}
+	collections, err := collection.NewService(uploadCollections{}, auth, uploadUnusedSources{})
+	require.NoError(t, err)
+	sources := uploadSources{source: source}
+	preparations, err := preparation.NewService(sources, collections, auth)
+	require.NoError(t, err)
+	selector, err := preparation.NewSourceSelector(preparations, collections, sources, uploadCatalog{original})
+	require.NoError(t, err)
+	selector, err = selector.WithExecution(auth, collection.ExecutionOwnerAuthority{Authorization: auth})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	ctx = authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{
+		TenantID: scope.OrganizationID, EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID,
+		EffectiveMemberID: scope.MemberID, TokenExpiresAt: time.Now().Add(time.Minute),
+	})
+	reader := ImageSetSources{ExecutionSources: selector, ExecutionAuthorization: deliveryManageFixture{auth}, Products: EffectiveProductReader{}}
+	identity := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: scope.OrganizationID,
+		UserID: scope.ActorID, MemberID: scope.MemberID, BusinessTaskID: source.ID}
+	input := imageagent.PrepareImageSetInput{ContextID: source.ID, Target: imageagent.ImageTargetSelection{Platform: "product"}}
+	_, err = reader.ReadImageSetSource(ctx, identity, input)
+	require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
+	delivery := reader.ForDeliveryWrite()
+	result, err := delivery.ReadImageSetSource(ctx, identity, input)
+	require.NoError(t, err)
+	require.True(t, result.OwnProduct)
+	require.Equal(t, source.Source.PublicationID, result.Source.OriginalPublicationID)
+	require.Empty(t, result.Catalog.Assets)
+	auth.denied = true
+	_, err = delivery.ReadImageSetSource(ctx, identity, input)
+	require.ErrorIs(t, err, preparation.ErrForbidden)
+}

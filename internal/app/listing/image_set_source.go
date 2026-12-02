@@ -17,6 +17,15 @@ type ImageSetSources struct {
 	ExecutionSources       record.TargetExecutionSourceSelector
 	ExecutionAuthorization collection.ExecutionAuthorizer
 	Products               record.EffectiveTargetProductReader
+	deliverFiles           bool
+}
+
+// ForDeliveryWrite retains the manage permission and allows a description of
+// an upload-only source. The file delivery owner resolves its managed images.
+func (r ImageSetSources) ForDeliveryWrite() ImageSetSources {
+	r.Permission = preparation.PermissionManage
+	r.deliverFiles = true
+	return r
 }
 
 func (r ImageSetSources) ReadImageSetSource(ctx context.Context, identity imageagent.ExecutionIdentity, input imageagent.PrepareImageSetInput) (imageagent.ImageSetPreparation, error) {
@@ -77,7 +86,7 @@ func (r ImageSetSources) ReadImageSetSource(ctx context.Context, identity imagea
 		assets = append(assets, imageagent.AuthorizedAsset{ID: image.ID, Type: imageagent.AuthorizedAssetSource, URL: url, SourceURL: url, DisplayURL: url, Label: "商品原始素材", Width: image.Width, Height: image.Height})
 	}
 	prepare := imageapp.PrepareImageProduct
-	if permission == preparation.PermissionRead {
+	if permission == preparation.PermissionRead || r.deliverFiles {
 		prepare = imageapp.DescribeImageProduct
 	}
 	prepared, err := prepare(input.ContextID, original, effective, input.ApplyReceiptID, assets)
