@@ -23,6 +23,42 @@ const customizationPages: readonly ConsoleNavNode[] = [
   {label:"提交定制需求",href:"/workbench/agents/custom/new",availability:"connected"},
   {label:"定制进度",href:"/workbench/agents/custom/progress",availability:"connected"},
 ];
+const storeCenterEntries = [
+  { id: "stores", label: "我的店铺", href: "/workbench/stores", availability: "connected" },
+  { id: "listing", label: "刊登管理", href: listingHome, availability: "unavailable" },
+  { id: "products", label: "店铺商品", href: "/workbench/store-products", availability: "unavailable" },
+  { id: "orders", label: "订单履约", href: "/workbench/store-orders", availability: "unavailable", children: [
+    pending("订单处理", "store-orders/fulfill?step=source"),
+    pending("装箱与发货", "store-orders/fulfill?step=stock"),
+    pending("交接与物流", "store-orders/fulfill?step=logistics"),
+    pending("平台订单记录", "store-orders/records"),
+  ] },
+  { id: "purchase", label: "采购管理", href: purchaseManagementHref, availability: "unavailable" },
+] as const satisfies readonly (ConsoleNavNode & { id: string })[];
+
+export type StoreCenterEntryId = (typeof storeCenterEntries)[number]["id"];
+
+export function availableStoreCenterEntries({
+  permissions, listingAvailable, storeObservationsAvailable, fulfillmentAvailable,
+}: {
+  storeObservationsAvailable?: boolean;
+  permissions: readonly string[];
+  listingAvailable: boolean;
+  fulfillmentAvailable?: boolean;
+}) {
+  const stores = permissions.includes("workbench.store.read");
+  const canObserve = stores && storeObservationsAvailable;
+  const purchase = fulfillmentAvailable && permissions.includes("workbench.fulfillment.read");
+  const available = {
+    stores,
+    listing: listingAvailable && permissions.includes("workbench.supply.read"),
+    products: canObserve && permissions.includes("workbench.store.products.read"),
+    orders: purchase || (canObserve && permissions.includes("workbench.store.orders.read")),
+    purchase,
+  };
+  return storeCenterEntries.filter(entry => available[entry.id]);
+}
+
 export const consoleNavigation: readonly ConsoleNavNode[] = [
   { label: "运营驾驶舱", href: "/workbench", availability: "unavailable", children: [pending("目标管理", "overview/goals"), pending("店铺矩阵", "overview/stores"), pending("经营预警", "overview/alerts"), pending("经营建议", "overview/advice")] },
   pending("AI工作台", "ai", [
@@ -39,18 +75,7 @@ export const consoleNavigation: readonly ConsoleNavNode[] = [
   pending("工具市场", "tools", [pending("官方工具", "tools/official"), pending("我的工具", "tools/mine"), pending("工具定制", "tools/custom")]),
   pending("生态服务", "services", [pending("服务市场", "services/market"), pending("我的服务", "services/mine"), pending("申请加入", "services/join")]),
   pending("数据服务", "data", [pending("数据市场", "data/market"), pending("API管理", "data/api"), pending("我的数据", "data/mine")]),
-  pending("店铺中心", "store-center", [
-    { label: "我的店铺", href: "/workbench/stores", availability: "connected" },
-    { label: "刊登管理", href: listingHome, availability: "unavailable" },
-    pending("店铺商品", "store-products"),
-    pending("订单履约", "store-orders", [
-      pending("订单处理", "store-orders/fulfill?step=source"),
-      pending("装箱与发货", "store-orders/fulfill?step=stock"),
-      pending("交接与物流", "store-orders/fulfill?step=logistics"),
-      pending("平台订单记录", "store-orders/records"),
-    ]),
-    { label: "采购管理", href: purchaseManagementHref, availability: "unavailable" },
-  ]),
+  pending("店铺中心", "store-center", storeCenterEntries),
   { label: "套餐与权益", href: "/workbench/plans", availability: "connected", children: [
     { label: "套餐方案", href: "/workbench/plans/options", availability: "connected" },
     { label: "我的权益", href: "/workbench/plans/entitlements", availability: "connected" },
