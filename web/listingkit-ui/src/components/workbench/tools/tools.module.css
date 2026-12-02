@@ -214,29 +214,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  margin-bottom: 12px;
-}
-.filters button {
-  position: relative;
-  min-width: 68px;
-  height: 32px;
-  border-radius: var(--control-radius);
-  font-size: var(--label-text-size);
-  color: var(--muted-foreground);
-  background: var(--tool-panel);
+  gap: 6px;
 }
 .filters button[aria-pressed="true"] {
-  border-color: var(--console-blue);
-}
-.dot {
-  position: absolute;
-  left: 7px;
-  width: 6px;
-  height: 6px;
-  background: url("/assets/tool-market/filter-selected.svg") center/contain
-    no-repeat;
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--primary);
 }
 .cards {
   display: grid;
@@ -251,16 +234,13 @@
   border-radius: var(--radius);
   box-shadow: none;
 }
-.toolCard[data-state="DEVELOPING"]:nth-child(n + 3) {
-  opacity: 0.78;
-}
 .cardHeading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-.cardHeading h2 {
+.cardHeading :is(h2, h3) {
   font-size: var(--card-title-size);
   font-weight: 700;
   line-height: 23px;
@@ -310,8 +290,8 @@
   padding-top: 16px;
 }
 .toolCard button {
-  min-width: 88px;
-  height: 28px;
+  min-width: 68px;
+  min-height: var(--control-height-sm);
   font-size: var(--label-text-size);
   border-radius: var(--control-radius);
 }
@@ -321,10 +301,9 @@
 .enabledCount {
   display: flex;
   align-items: center;
-  min-height: 42px;
+  flex: none;
   font-size: var(--body-text-size);
   font-weight: 700;
-  margin-bottom: 18px;
 }
 .mineGrid,
 .formGrid,
@@ -1000,4 +979,49 @@
   .process {
     margin-top: 20px;
   }
+}
+
+.page.enterprisePage :global(.console-breadcrumb) { margin-bottom: 0; }
+.page.enterprisePage :global(.console-page-header) { min-height: 0; margin-bottom: 16px; }
+.page.enterprisePage :global(.console-page-header h1) { line-height: 1.25; }
+.page.enterprisePage :global(.console-page-actions) { margin-top: 0; }
+.views { margin-bottom: 16px; }
+.page .views > a { color: var(--muted-foreground); }
+.page .views > a[aria-current="page"] { color: var(--primary); }
+.search, .mineToolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.search {
+  flex: 1 1 320px;
+  margin-block: 12px 14px;
+  padding: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.search > input { flex: 1 1 200px; min-width: 0; }
+.searchActions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.mineToolbar {
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.mineToolbar .search { margin-block: 0; padding: 0; border: 0; }
+.catalogCards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.toolIntroduction { display: grid; gap: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.toolIntroduction dl { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.toolIntroduction dl > div { display: flex; gap: 8px; }
+.toolIntroduction dd { color: var(--foreground); font-weight: 600; }
+@media (max-width: 1199px) {
+  .catalogCards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .catalogCards { grid-template-columns: minmax(0, 1fr); }
+  .search > input, .search > .filters { flex-basis: 100%; }
 }
