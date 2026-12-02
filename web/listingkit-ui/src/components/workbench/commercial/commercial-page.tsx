@@ -29,6 +29,7 @@ import { ResourcePurchasePanel } from "./resource-purchase-panel";
 import { PlanOptionsView } from "./plan-options-view";
 import { ResourcePurchaseAnchor } from "./resource-purchase-anchor";
 import { storagePurchaseId } from "./resource-catalog-display";
+import subpageStyles from "./commercial-subpages.module.css";
 import {
   CommercialOverviewView,
   UsageDetailsView,
@@ -41,7 +42,6 @@ import {
   WalletView,
 } from "./commercial-billing-views";
 import styles from "./commercial.module.css";
-import entitlementStyles from "./entitlements.module.css";
 import overviewStyles from "../console/primary-overview.module.css";
 import { TopUpPaymentPanel } from "./wallet-topup";
 import type { PlansStorage } from "./plans-overview";
@@ -149,7 +149,8 @@ function PageFrame({
   };
   return (
     <ConsolePage
-      className={page === "overview" ? overviewStyles.alignedPage : styles.page}
+      className={page === "overview" ? overviewStyles.alignedPage
+        : page === "options" || page === "entitlements" ? `${styles.page} ${subpageStyles.page}` : styles.page}
       title={title}
       breadcrumbs={breadcrumbs}
       description={page !== "usage" ? descriptions[page] : undefined}
@@ -222,6 +223,19 @@ function ScopedCommercial({
       </PageFrame>
     );
   }
+  const content = (
+    <CommercialRequest
+      key={sequence}
+      page={page}
+      scope={scope}
+      userId={userId}
+      organizationId={organizationId}
+      organizationName={organizationName}
+      permissions={permissions}
+      storageAvailable={storageAvailable}
+      sequence={sequence}
+    />
+  );
   return (
     <PageFrame
       page={page}
@@ -254,26 +268,15 @@ function ScopedCommercial({
       }
     >
       {page === "entitlements" ? (
-        <div className={entitlementStyles.balances}>
-          {storageAvailable && (
-            <EnterpriseStorage userId={userId} organizationId={organizationId} scope={scope}
-              sequence={sequence} canPurchase={false} readOnly emphasizeAvailability />
-          )}
+        <div className={subpageStyles.stack}>
           <EnterpriseResources userId={userId} organizationId={organizationId} scope={scope}
-            sequence={sequence} showSummary />
+            sequence={sequence} showSummary storagePanel={storageAvailable ? (
+              <EnterpriseStorage userId={userId} organizationId={organizationId} scope={scope}
+                sequence={sequence} canPurchase={false} readOnly emphasizeAvailability />
+            ) : undefined} />
+          {content}
         </div>
-      ) : null}
-      <CommercialRequest
-        key={sequence}
-        page={page}
-        scope={scope}
-        userId={userId}
-        organizationId={organizationId}
-        organizationName={organizationName}
-        permissions={permissions}
-        storageAvailable={storageAvailable}
-        sequence={sequence}
-      />
+      ) : content}
     </PageFrame>
   );
 }

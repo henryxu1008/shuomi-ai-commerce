@@ -64,6 +64,23 @@ it("does not create a pending order without purchase permission",async()=>{
 it("shows unavailable facts without substituting zero occupancy",async()=>{
  api.getStorageSummary.mockRejectedValue(new Error("unavailable"));show();await screen.findByText(/本次未取得用量/);expect(screen.queryByText("0.00 GiB")).not.toBeInTheDocument();expect(screen.getByRole("button",{name:"购买扩容包"})).toBeDisabled();
 });
+it("keeps capacity rules available in the summary while usage is loading or unavailable", async () => {
+  let rejectSummary!: (error: Error) => void;
+  api.getStorageSummary.mockImplementationOnce(() => new Promise((_, reject) => { rejectSummary = reject; }));
+  render(
+    <QueryClientProvider client={client}>
+      <EnterpriseStorage userId="actor" organizationId="org" scope="current" sequence={0} canPurchase={false} readOnly emphasizeAvailability />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("status")).toHaveTextContent("正在读取企业存储容量");
+  fireEvent.click(screen.getByText("查看容量明细"));
+  const rules = screen.getByText(/不会自动删除已有数据/);
+  expect(rules).toBeVisible();
+  rejectSummary(new Error("unavailable"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("本次未取得用量");
+  expect(rules).toBeVisible();
+  expect(screen.queryByText("总容量", { exact: true })).not.toBeInTheDocument();
+});
 it.each(["DEADLINE_EXCEEDED","DEPENDENCY_UNAVAILABLE","RECONCILIATION_REQUIRED"])("keeps the original request after %s and guards double clicks",async code=>{
  api.createStorageOrder.mockRejectedValue({code});const first=show();await waitFor(()=>expect(screen.getByRole("button",{name:"购买扩容包"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"购买扩容包"}));const confirm=await screen.findByRole("button",{name:"确认支付 ¥19.90"});fireEvent.click(confirm);fireEvent.click(confirm);
  await screen.findByText(/本次结果未确认/);expect(api.createStorageOrder).toHaveBeenCalledTimes(1);const raw=sessionStorage.getItem('storage-purchase.pending:["actor","org"]');expect(raw).not.toBeNull();const original=JSON.parse(raw!);
