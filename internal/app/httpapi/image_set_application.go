@@ -289,7 +289,11 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		candidates.WithImageMethods(methods)
 		if api && delivery != nil {
 			materials := delivery.Materials.(imageapp.DeliveryMaterials)
-			materials.WriteSources = sourceSelections
+			if listing, ok := sources.Supply.(listingapp.ImageSetSources); ok {
+				materials.WriteSources = imageapp.ImageSetSourceSelectionReader{
+					Sources: imageapp.ImageSetSourceRouter{Supply: listing.ForDeliveryWrite()},
+				}
+			}
 			materials.Candidates, materials.MethodUse = candidates, candidates
 			materials.RunAdmission = imageSelectionModeAdmission(repository, configuration)
 			materials.Generated = generatedMaterials.Read
