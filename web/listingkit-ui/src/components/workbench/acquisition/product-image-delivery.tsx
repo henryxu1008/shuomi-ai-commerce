@@ -1,0 +1,284 @@
+"use client";
+
+import Image from "next/image";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { ImageSetError, type ImageSetScope } from "@/lib/api/product-image-set";
+import { closeDelivery, confirmDelivery, downloadDelivery, previewDeliveryImage, readDelivery } from "@/lib/api/image-delivery";
+import {
+  deliveryConfirmSchema,
+  type DeliveryAvailability, type DeliveryConfirm, type DeliveryReceipt, type DeliverySlot, type DeliverySource,
+} from "@/lib/contracts/image-delivery";
+
+type MaterialOption = {
+  id: string;
+  label: string;
+  url: string;
+  width?: number;
+  height?: number;
+  material: DeliverySlot["material"];
+};
+type SlotDraft = { material: string; operation: "direct" | "pad" | "crop"; x: string; y: string; side: string; task: string };
+type Preview = { url: string; digest: string; bytes: number };
+
+const slots = ["主图", "使用场景", "细节特写"];
+const errors: Record<string,string> = {
+  IMAGE_DELIVERY_INPUT: "请为三张图片选好素材和加工方式。",
+  IMAGE_DELIVERY_FORMAT: "这张图片的格式、方向或颜色信息不受支持，请换一张图片。",
+  IMAGE_DELIVERY_CROP: "裁切范围越界，或原图像素不足。请调整裁切或换一张原图。",
+  IMAGE_DELIVERY_DIRECT: "直接使用只支持符合交付规格的方形 PNG，请选择裁切或补边。",
+  IMAGE_DELIVERY_SIZE: "处理后文件超过单张大小限制，请调整选择。",
+  IMAGE_DELIVERY_PREVIEW_CHANGED: "原素材或预览已变化，请重新预览。",
+  IMAGE_DELIVERY_NOT_FOUND: "暂未找到这次确认，可沿用原请求再核实。",
+  IMAGE_DELIVERY_PENDING: "正在核实保存结果，可继续查询这次请求。",
+  IMAGE_DELIVERY_FILE_UNAVAILABLE: "无法读取这次确认的文件，请稍后重试。",
+  OUTCOME_UNKNOWN: "暂未收到保存结果，可继续查询这次请求。",
+  IMAGE_BLOCKED: "当前无法保存新文件，请核对图片功能设置。",
+  FORBIDDEN: "当前身份无法处理或读取这套图片。",
+};
+
+export function ProductImageDelivery({ scope, source, spec, canWrite, materials, tasks, onGeneration }: {
+  scope: ImageSetScope;
+  source: DeliverySource;
+  spec: DeliveryAvailability;
+  canWrite: boolean;
+  materials: MaterialOption[];
+  tasks: { id: string; label: string }[];
+  onGeneration: (taskIds: string[]) => void;
+}) {
+  const [draft, setDraft] = useState<SlotDraft[]>(() => slots.map(() => ({ material: "", operation: "direct", x: "0", y: "0", side: "", task: "" })));
+  const [previews, setPreviews] = useState<Preview[]>([]);
+  const previewURLs = useRef<string[]>([]);
+  const pending = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [request, setRequest] = useState<DeliveryConfirm>();
+  const [receipt, setReceipt] = useState<DeliveryReceipt>();
+  const [error, setError] = useState("");
+  const [lookupID, setLookupID] = useState("");
+  const storageKey = JSON.stringify(["product-image-delivery", scope.userId, scope.organizationId, scope.contextId, source.publicationId, source.originalVersion, source.effectiveVersion, source.applyReceiptId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const stored = localStorage.getItem(storageKey);
+    if (stored) {
+      try {
+        const parsed = deliveryConfirmSchema.safeParse(JSON.parse(stored));
+        if (parsed.success && parsed.data.source.publicationId === source.publicationId &&
+            parsed.data.source.originalVersion === source.originalVersion && parsed.data.source.effectiveVersion === source.effectiveVersion &&
+            parsed.data.source.applyReceiptId === source.applyReceiptId) {
+          const cached = parsed.data;
+          queueMicrotask(() => { if (!controller.signal.aborted) setRequest(cached); });
+          void readDelivery(scope, cached, controller.signal).then((data) => {
+            if (!controller.signal.aborted) setReceipt(data);
+          }).catch(() => undefined);
+        }
+      } catch {
+        localStorage.removeItem(storageKey);
+      }
+    }
+    return () => {
+      controller.abort();
+      pending.current?.abort();
+      pending.current = null;
+      for (const url of previewURLs.current) URL.revokeObjectURL(url);
+      previewURLs.current = [];
+    };
+  }, [scope, source, storageKey]);
+
+  function clearPreview() {
+    for (const url of previewURLs.current) URL.revokeObjectURL(url);
+    previewURLs.current = [];
+    setPreviews([]);
+  }
+
+  function update(index: number, change: Partial<SlotDraft>) {
+    clearPreview();
+    setError("");
+    setDraft((current) => current.map((row, i) => i === index ? { ...row, ...change } : row));
+  }
+
+  async function execute(action: (signal: AbortSignal) => Promise<void>) {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      await action(controller.signal);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      const code = cause instanceof ImageSetError ? cause.code : "";
+      if (code === "IMAGE_DELIVERY_PREVIEW_CHANGED") {
+        clearPreview();
+        localStorage.removeItem(storageKey);
+        setRequest(undefined);
+      }
+      setError(errors[code] ?? "暂时无法完成图片操作，请重试。");
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        if (!controller.signal.aborted) setBusy(false);
+      }
+    }
+  }
+
+  const selection = draft.flatMap((row): DeliverySlot[] => {
+    const chosen = materials.find((item) => item.id === row.material);
+    if (!chosen) return [];
+    const edit: DeliverySlot["edit"] = row.operation === "crop"
+      ? { operation: row.operation, x: Number(row.x), y: Number(row.y), side: Number(row.side) }
+      : { operation: row.operation };
+    return [{ material: chosen.material, edit }];
+  });
+  const missing = draft.filter((row) => row.material === "generate");
+  const selectedTasks = missing.map((row) => row.task);
+  const generationReady = selectedTasks.length > 0 && new Set(selectedTasks).size === selectedTasks.length &&
+    selectedTasks.every((id) => tasks.some((task) => task.id === id));
+  const editable = canWrite && !busy && !request;
+  const awaiting = receipt && ["ready", "closed", "quota_rejected"].includes(receipt.state) ? undefined : request;
+
+  function prepare() {
+    void execute(async (signal) => {
+      clearPreview();
+      const next: Preview[] = [];
+      for (let i = 0; i < slots.length; i++) {
+        try {
+          const image = await previewDeliveryImage(scope, { source, slots: selection, slot: i }, signal);
+          signal.throwIfAborted();
+          const url = URL.createObjectURL(image.blob);
+          previewURLs.current.push(url);
+          next.push({ url, digest: image.digest, bytes: image.blob.size });
+        } catch (cause) {
+          clearPreview();
+          if (signal.aborted) throw cause;
+          const detail = cause instanceof ImageSetError ? errors[cause.code] : undefined;
+          setError(slots[i] + " · " + (detail ?? "图片预览暂不可用。"));
+          return;
+        }
+      }
+      setPreviews(next);
+    });
+  }
+
+  function confirm() {
+    const next = { source, slots: selection, actionId: crypto.randomUUID(), previewDigests: previews.map((preview) => preview.digest) };
+    void execute(async (signal) => {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      setRequest(next);
+      setReceipt(await confirmDelivery(scope, next, signal));
+    });
+  }
+
+  function findConfirmed() {
+    void execute(async (signal) => setReceipt(await readDelivery(scope, { source, actionId: lookupID.trim() }, signal)));
+  }
+
+  function download() {
+    if (!receipt) return;
+    void execute(async (signal) => {
+      const blob = await downloadDelivery(scope, source, receipt, signal);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "product-images.zip";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  }
+
+  function startAgain() {
+    localStorage.removeItem(storageKey);
+    setRequest(undefined);
+    setReceipt(undefined);
+    clearPreview();
+    setError("");
+  }
+
+  return (
+    <section className="space-y-4 rounded-lg border p-4" aria-label="准备下载图片">
+      <h3 className="font-semibold">准备下载图片</h3>
+      <p className="text-sm text-muted-foreground">{spec.width} × {spec.height} PNG，每张最多 {spec.maxBytes / (1024 * 1024)} MiB</p>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {canWrite && !receipt && <div className="grid gap-4 lg:grid-cols-3">
+        {slots.map((name, index) => {
+          const row = draft[index];
+          const chosen = materials.find((item) => item.id === row.material);
+          return <fieldset key={name} disabled={!editable} className="min-w-0 space-y-2 rounded-md border p-3">
+            <legend className="px-1 text-sm font-medium">{name}</legend>
+            <label className="block text-sm">素材
+              <Select value={row.material} onChange={(e) => {
+                const option = materials.find((item) => item.id === e.target.value);
+                update(index, { material: e.target.value, operation: option?.width === spec.width && option.height === spec.height ? "direct" : "pad",
+                  x: "0", y: "0", side: option?.width && option.height ? String(Math.min(option.width, option.height)) : "", task: "" });
+              }}>
+                <option value="">选择素材</option>
+                {materials.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                <option value="generate">生成图片</option>
+              </Select>
+            </label>
+            {row.material === "generate" && <label className="block text-sm">要生成的画面
+              <Select value={row.task} onChange={(e) => update(index, { task: e.target.value })}>
+                <option value="">选择模板中的画面</option>
+                {tasks.map((task) => <option key={task.id} value={task.id}>{task.label}</option>)}
+              </Select>
+            </label>}
+            {chosen && <>
+              <label className="block text-sm">处理方式
+                <Select value={row.operation} onChange={(e) => update(index, { operation: e.target.value as SlotDraft["operation"] })}>
+                  <option value="direct">直接使用</option><option value="pad">保留整张，补边</option><option value="crop">裁切</option>
+                </Select>
+              </label>
+              {row.operation === "crop" && <div className="grid grid-cols-3 gap-2">
+                {([["x", "左侧"], ["y", "上方"], ["side", "裁切边长"]] as const).map(([field, label]) =>
+                  <label key={field} className="text-xs">{label}
+                    <Input type="number" inputMode="numeric" min={field === "side" ? spec.width : 0} max={4096} value={row[field]} onChange={(e) => update(index, { [field]: e.target.value })}/>
+                  </label>)}
+              </div>}
+              <div className={previews[index] ? "grid grid-cols-2 gap-2" : ""}>
+                <figure>
+                  <Image src={chosen.url} alt={name + "原素材"} width={128} height={128} unoptimized className="aspect-square w-full max-w-36 object-contain" />
+                  <figcaption className="text-xs text-muted-foreground">原素材</figcaption>
+                </figure>
+                {previews[index] && <figure>
+                  <Image src={previews[index].url} alt={name + "交付预览"} width={128} height={128} unoptimized className="aspect-square w-full object-contain" />
+                  <figcaption className="text-xs text-muted-foreground">交付预览 · {Math.ceil(previews[index].bytes / 1024)} KiB</figcaption>
+                </figure>}
+              </div>
+            </>}
+          </fieldset>;
+        })}
+      </div>}
+      {(request || receipt) && <p className="text-sm text-muted-foreground break-all">确认编号 {receipt?.actionId ?? request?.actionId}</p>}
+      {!request && !receipt && <details className="text-sm">
+        <summary className="cursor-pointer">按确认编号找回文件</summary>
+        <div className="mt-2 flex flex-wrap items-end gap-2">
+          <label className="grow">确认编号<Input autoComplete="off" value={lookupID} onChange={(event) => setLookupID(event.target.value)} /></label>
+          <Button variant="outline" disabled={busy || lookupID.trim().length !== 36} onClick={findConfirmed}>查找文件</Button>
+        </div>
+      </details>}
+      {receipt?.state === "ready" && <p role="status" className="text-sm">三张图片已保存，可以下载。</p>}
+      {receipt?.state === "quota_rejected" && <p role="status" className="text-sm">企业剩余空间不足。容量足够后可重新确认。</p>}
+      {receipt?.state === "closed" && <p role="status" className="text-sm">已取消这次确认。</p>}
+      {(awaiting || receipt?.state === "pending" || receipt?.state === "closing") && <p role="status" className="text-sm">这次确认的结果待核实。</p>}
+      <div className="flex flex-wrap gap-2">
+        {!request && !receipt && canWrite && (missing.length
+          ? <Button disabled={busy || (tasks.length > 0 && !generationReady)} onClick={() => onGeneration(generationReady ? selectedTasks : [])}>{tasks.length ? "继续准备所选画面" : "选择生成模板"}</Button>
+          : previews.length === slots.length
+            ? <Button disabled={busy || selection.length !== slots.length} onClick={confirm}>确认交付文件</Button>
+            : <Button disabled={busy || selection.length !== slots.length} onClick={prepare}>准备所选图片</Button>)}
+        {awaiting && <>
+          <Button variant="outline" disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await readDelivery(scope, awaiting, signal)))}>核实保存结果</Button>
+          {canWrite && <Button disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await confirmDelivery(scope, awaiting, signal)))}>继续原确认</Button>}
+          {canWrite && receipt && <Button variant="outline" disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await closeDelivery(scope, awaiting, signal)))}>取消这次确认</Button>}
+        </>}
+        {receipt?.state === "ready" && <Button disabled={busy} onClick={download}>下载三张图片</Button>}
+        {receipt && !awaiting && <Button variant="outline" disabled={busy} onClick={startAgain}>{canWrite ? "返回选材" : "返回查找"}</Button>}
+        {busy && <span role="status" className="self-center text-sm text-muted-foreground">正在处理图片…</span>}
+      </div>
+    </section>
+  );
+}
