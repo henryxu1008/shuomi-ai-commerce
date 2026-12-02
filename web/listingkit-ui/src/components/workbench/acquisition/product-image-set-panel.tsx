@@ -461,7 +461,11 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
  const displayedSlots=run?.plan.ColorImages?.groups.flatMap(group=>run.slots.filter(slot=>slot.recipe.Placement.Color===group.color))??run?.slots??[];
  const official=run?.plan.Target.Platform==="shein";
  const deliveryRun=run?.plan.Target.Platform==="product"&&run.plan.Source.EffectiveVersion===deliverySource?.effectiveVersion&&run.plan.Source.OriginalPublicationID===deliverySource?.publicationId?run:undefined;
- const deliveryMaterials=[...(sources?.originals??[]).map((item,index)=>({id:`source:${item.id}`,label:`商品原图 ${index+1}`,url:item.displayUrl,width:item.width,height:item.height,material:{sourceId:item.id}})),
+ const deliveryOriginals = new Map((sources?.originals ?? []).map(item => [item.id, item]));
+ for (const item of sources?.delivery?.managedOriginals ?? []) {
+  deliveryOriginals.set(item.id, {...item, displayUrl: `/api/image-proxy?url=${encodeURIComponent(item.displayUrl)}`});
+ }
+ const deliveryMaterials=[...Array.from(deliveryOriginals.values(),(item,index)=>({id:`source:${item.id}`,label:`商品原图 ${index+1}`,url:item.displayUrl,width:item.width,height:item.height,material:{sourceId:item.id}})),
   ...(sources?.delivery?.approved??[]).map((item,index)=>({id:`approved:${item.assetId}`,label:`已保存成图 ${index+1}`,url:item.displayUrl,width:item.width,height:item.height,material:{approvalActionId:item.approvalActionId,assetId:item.assetId}})),
   ...(deliveryRun?.candidateSelectionAvailable?deliveryRun.slots.flatMap(slot=>slot.status==="accepted"?slot.candidates.map(candidate=>({id:`candidate:${candidate.assetId}`,label:imageSlotLabel(slot)+" · 生成结果",url:candidate.url,width:candidate.width,height:candidate.height,material:{candidate:{kind:"generated" as const,run_id:deliveryRun.runId,plan_revision:deliveryRun.planRevision,slot_id:slot.slotId,attempt:slot.attempt,asset_id:candidate.assetId,result_digest:deliveryRun.resultDigest}}})):[]):[]),
  ];

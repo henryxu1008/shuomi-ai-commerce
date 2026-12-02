@@ -7,6 +7,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	appruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
@@ -34,9 +35,13 @@ func buildImageDelivery(ctx context.Context, cfg *config.Config, productDB, reso
 	if err != nil {
 		return nil, err
 	}
+	owned := productsourcing.SourceMedia{}
+	if sourceMedia != nil {
+		owned.Storage = sourceMedia.Storage
+	}
 	return &asset.ImageDeliveryService{
 		Materials: imageapp.DeliveryMaterials{Sources: sources, Publications: publications, Approvals: approvals, IdentifyOriginals: listingapp.SourceImages,
-			LocalAdmission: localAdmission, OwnedSource: sourceMedia.readAuthorizedPublished, ExternalSource: newImageSetSourceByteReader()},
+			LocalAdmission: localAdmission, OwnedSource: owned.ReadAuthorizedPublished, OwnedReference: owned.MatchesPublishedReference, ExternalSource: newImageSetSourceByteReader()},
 		Repository: db, Storage: storage,
 	}, nil
 }

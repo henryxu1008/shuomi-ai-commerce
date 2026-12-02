@@ -64,6 +64,31 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();localStorage.clear()});
 
+it("offers authorized upload originals in file delivery without adding them to the generation catalog", async () => {
+ const upload = "https://localhost:36520/source-media-assets/source-media-trial/product-source/owner/hash";
+ const base = fetch.getMockImplementation()!;
+ fetch.mockImplementation((input, init) => {
+  const url = new URL(String(input), "https://app.test");
+  if (!url.pathname.endsWith("/images/sources")) return base(input, init);
+  return Promise.resolve(Response.json({
+   contextKind: "supply", contextId: operation, source: {...source, ContextKind: "supply"},
+   manualReplacementAvailable: false, evidence: {},
+   originals: [{id: "public-original", displayUrl: "https://images.test/public.png", width: 1024, height: 1024}],
+   delivery: {spec: "product-image-square-png-v1", width: 1024, height: 1024, maxBytes: 3 * 1024 * 1024,
+    writeEnabled: true, approved: [], managedOriginals: [{id: "upload", displayUrl: upload, width: 1600, height: 1600}]},
+  }));
+ });
+ render(<ProductImageSetPanel kind="supply" contextId={operation}/>);
+ const delivery = await screen.findByRole("region", {name: "准备下载图片"});
+ const main = within(delivery).getByRole("group", {name: "主图"});
+ const picker = await within(main).findByRole("combobox", {name: "素材"});
+ fireEvent.change(picker, {target: {value: "source:upload"}});
+ expect(within(main).getByRole("img", {name: "主图原素材"})).toHaveAttribute("src", `/api/image-proxy?url=${encodeURIComponent(upload)}`);
+ expect(within(main).getByRole("combobox", {name: "处理方式"})).toHaveValue("pad");
+ expect(await screen.findByRole("img", {name: "原始素材 1"})).toHaveAttribute("src", "https://images.test/public.png");
+ expect(screen.queryByRole("img", {name: "原始素材 2"})).not.toBeInTheDocument();
+});
+
 it("reports unavailable original tasks while leaving their data and generation untouched",async()=>{
  const base=fetch.getMockImplementation()!;
  fetch.mockImplementation((input,init)=>String(input).endsWith("/images/runs")?Promise.resolve(Response.json({items:[],nextCursor:"",unavailableCount:2})):base(input,init));
