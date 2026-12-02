@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { encode } from "@auth/core/jwt";
 import { expect, test } from "@playwright/test";
+import { openThemeSettings, selectColorMode } from "./workbench-theme";
 
 // Use the regular Next development server and Auth.js with a synthetic session.
 // The browser only uses the loopback server and reads a fixture organization.
@@ -33,7 +34,7 @@ for (const width of [1440, 390]) {
       } }));
       await page.goto(`/workbench/data/mine/own/${itemId}`);
       await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-      await page.getByRole("combobox", { name: "显示主题", exact: true }).selectOption(theme);
+      await selectColorMode(page, theme);
       const actions = page.getByRole("group", { name: "页面操作", exact: true });
       await expect(actions.getByRole("link")).toHaveCount(5);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -203,15 +204,17 @@ for (const width of [1440, 390]) {
     await expect(panel.getByRole("link", { name: "退出登录" })).toHaveAttribute("href", "/api/zitadel-auth/logout");
     const darkSurface = await panel.evaluate((node) => getComputedStyle(node).backgroundColor);
 
-    const theme = page.getByRole("combobox", { name: "显示主题" });
-    await theme.focus();
+    const themeTrigger = page.getByRole("button", { name: "显示主题", exact: true });
+    await themeTrigger.focus();
     await expect(panel).toBeHidden();
-    await expect(theme).toBeFocused();
-    await theme.selectOption("light");
+    await expect(themeTrigger).toBeFocused();
+    await selectColorMode(page, "light");
     await expect(page.locator("html")).toHaveClass(/\blight\b/);
 
     await page.reload();
-    await expect(theme).toHaveValue("light");
+    const themeSettings = await openThemeSettings(page);
+    await expect(themeSettings.getByRole("combobox", { name: "明暗模式" })).toHaveValue("light");
+    await page.keyboard.press("Escape");
     await trigger.press("Enter");
     await expect(panel).toBeVisible();
     expect(await panel.evaluate((node) => getComputedStyle(node).backgroundColor)).not.toBe(darkSurface);
@@ -306,7 +309,7 @@ test("shares the Workbench colors across modules and follows the system preferen
   await expect(selectedMenu).toHaveCSS("background-color", "rgb(104, 91, 216)");
   await expect(selectedMenu).toHaveCSS("color", "rgb(255, 255, 255)");
 
-  await page.getByRole("combobox", { name: "显示主题" }).selectOption("system");
+  await selectColorMode(page, "system");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(readColors).toEqual({
     background: "#f8f7fa", card: "#fff", link: "#5748bc", action: "#685bd8", portalCard: "#fff",
@@ -318,10 +321,11 @@ test("shares the Workbench colors across modules and follows the system preferen
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
-test("applies a saved system theme before hydration", async ({ page }) => {
+test("applies the saved palette and system mode before hydration", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.addInitScript(() => {
     if (localStorage.getItem("listingkit-theme") === null) localStorage.setItem("listingkit-theme", "system");
+    if (localStorage.getItem("listingkit-workbench-palette") === null) localStorage.setItem("listingkit-workbench-palette", "forest-green");
   });
 
   // The inline theme script can run while the application scripts are held.
@@ -334,17 +338,81 @@ test("applies a saved system theme before hydration", async ({ page }) => {
   try {
     await page.goto("/workbench", { waitUntil: "commit" });
     await expect(page.locator("html")).toHaveClass(/\blight\b/);
-    await expect(page.getByRole("button", { name: "切换深色主题" })).toHaveCount(0);
+    await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "forest-green");
   } finally {
     releaseScripts();
   }
-  const theme = page.getByRole("button", { name: "切换深色主题" });
-  await expect(theme).toBeEnabled();
-  expect(await page.evaluate(() => localStorage.getItem("listingkit-theme"))).toBe("system");
-  await theme.press("Enter");
+  const settings = await openThemeSettings(page);
+  await expect(settings.getByRole("combobox", { name: "配色方案" })).toHaveValue("forest-green");
+  const trigger = page.getByRole("button", { name: "显示主题", exact: true });
+  const mode = settings.getByRole("combobox", { name: "明暗模式" });
+  await expect(mode).toHaveValue("system");
+  await mode.selectOption("dark");
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await page.reload();
-  await expect(page.getByRole("button", { name: "切换浅色主题" })).toBeEnabled();
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "forest-green");
+});
+
+test("switches all palettes across workbench pages and remembers the choice", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/workbench/stores");
+  const settings = await openThemeSettings(page);
+  const palette = settings.getByRole("combobox", { name: "配色方案" });
+  const mode = settings.getByRole("combobox", { name: "明暗模式" });
+  const frame = page.locator(".workbench-theme");
+  const sidebar = page.locator(".console-sidebar");
+  const selectedMenu = sidebar.locator(".console-nav-row:has(> a[aria-current='page'])");
+  const appearances = [
+    { label: "蓝灰紫", dark: "rgb(37, 41, 60)", light: "rgb(248, 247, 250)", darkCard: "rgb(47, 51, 73)", lightCard: "rgb(255, 255, 255)", action: "rgb(104, 91, 216)" },
+    { label: "石墨蓝", dark: "rgb(32, 37, 45)", light: "rgb(242, 245, 248)", darkCard: "rgb(42, 49, 61)", lightCard: "rgb(255, 255, 255)", action: "rgb(54, 94, 157)" },
+    { label: "深绿", dark: "rgb(32, 40, 35)", light: "rgb(247, 245, 239)", darkCard: "rgb(42, 52, 45)", lightCard: "rgb(255, 253, 248)", action: "rgb(37, 105, 75)" },
+  ];
+  for (const appearance of appearances) {
+    await palette.selectOption({ label: appearance.label });
+    await mode.selectOption("dark");
+    await expect(frame).toHaveCSS("background-color", appearance.dark);
+    await expect(sidebar).toHaveCSS("background-color", appearance.darkCard);
+    await expect(settings).toHaveCSS("background-color", appearance.darkCard);
+    await expect(selectedMenu).toHaveCSS("background-color", appearance.action);
+    await expect(selectedMenu).toHaveCSS("color", "rgb(255, 255, 255)");
+    await mode.selectOption("light");
+    await expect(frame).toHaveCSS("background-color", appearance.light);
+    await expect(settings).toHaveCSS("background-color", appearance.lightCard);
+  }
+  await mode.selectOption("system");
+  await page.keyboard.press("Escape");
+  await sidebar.getByRole("link", { name: "我的账户", exact: true }).click();
+  await expect(page).toHaveURL(/\/workbench\/account$/);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(frame).toHaveCSS("background-color", "rgb(32, 40, 35)");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await openThemeSettings(page);
+  await expect(palette).toHaveValue("forest-green");
+  await expect(mode).toHaveValue("system");
+  await expect(settings).toHaveCSS("background-color", "rgb(42, 52, 45)");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(settings).toHaveCSS("background-color", "rgb(255, 253, 248)");
+  expect(await settings.evaluate(node => {
+    const { left, right } = node.getBoundingClientRect();
+    return left >= 0 && right <= innerWidth;
+  })).toBe(true);
+
+  await page.evaluate(() => localStorage.setItem("listingkit-workbench-palette", "unknown-palette"));
+  await page.reload();
+  await openThemeSettings(page);
+  await expect(palette).toHaveValue("blue-purple");
+  await expect(settings).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(frame).toHaveCSS("background-color", "rgb(248, 247, 250)");
+
+  await palette.selectOption({ label: "深绿" });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "forest-green");
+  await expect(page.locator(".workbench-theme")).toHaveCount(0);
+  await expect(page.locator("body")).not.toHaveCSS("background-color", "rgb(247, 245, 239)");
 });
 
 test.describe("workbench notification and store overlays", () => {
@@ -357,11 +425,13 @@ test.describe("workbench notification and store overlays", () => {
       await page.goto("/workbench/stores");
 
       const html = page.locator("html");
-      const preference = page.getByRole("combobox", { name: "显示主题" });
+      const settings = await openThemeSettings(page);
+      const preference = settings.getByRole("combobox", { name: "明暗模式" });
       await expect(preference).toHaveValue("dark");
       await expect(html).toHaveClass(/\bdark\b/);
       await preference.selectOption("system");
       await expect(html).toHaveClass(/\blight\b/);
+      await page.keyboard.press("Escape");
 
       const notice = page.getByRole("button", { name: "通知", exact: true });
       const panel = page.getByRole("region", { name: "通知面板", exact: true });
@@ -386,12 +456,14 @@ test.describe("workbench notification and store overlays", () => {
       await expect(groups).toBeFocused();
 
       await page.reload();
+      await openThemeSettings(page);
       await expect(preference).toHaveValue("system");
       await expect(html).toHaveClass(/\blight\b/);
       await preference.selectOption("light");
       await page.emulateMedia({ colorScheme: "dark" });
       await expect(html).toHaveClass(/\blight\b/);
       await page.reload();
+      await openThemeSettings(page);
       await expect(preference).toHaveValue("light");
       await expect(html).toHaveClass(/\blight\b/);
     });

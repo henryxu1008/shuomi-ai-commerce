@@ -12,6 +12,7 @@ import { isNotificationCenterAvailable } from "@/lib/server/notification-availab
 import { isReportCenterAvailable } from "@/lib/server/report-center-availability";
 import { isChatwootSupportAvailable } from "@/lib/server/chatwoot-support";
 import { socialPreviewImagePath } from "@/lib/site-metadata";
+import { restoreWorkbenchPaletteScript } from "@/lib/workbench-palette";
 import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -47,6 +48,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   return (
     <html lang="zh-CN" className="h-full antialiased" suppressHydrationWarning>
       <body className="min-h-full bg-background text-foreground">
+        <script dangerouslySetInnerHTML={{ __html: restoreWorkbenchPaletteScript }} />
         <ApplicationFrame supportAvailable={isChatwootSupportAvailable()} dataServicesAvailable={process.env.LISTINGKIT_DATA_SERVICES_ENABLED === "true"} reportCenterAvailable={isReportCenterAvailable()} supplyMarketAvailable={process.env.LISTINGKIT_SUPPLY_MARKET_ENABLED === "true"} toolMarketAvailable={process.env.LISTINGKIT_TOOL_MARKET_ENABLED === "true"} ecoservicesAvailable={isEcoservicesAvailable()} supplyPreparationAvailable={process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED === "true" && (process.env.LISTINGKIT_SUPPLY_CHAIN_ENABLED === "true" || process.env.LISTINGKIT_ACQUISITION_PLANS_ENABLED === "true" || process.env.LISTINGKIT_SUPPLY_COMPLETION_DRAFTS_ENABLED === "true")} supplyCompletionDraftsAvailable={process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED === "true" && process.env.LISTINGKIT_SUPPLY_COMPLETION_DRAFTS_ENABLED === "true"} supplyChainAvailable={process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED === "true" && process.env.LISTINGKIT_SUPPLY_CHAIN_ENABLED === "true"} productCollectionsAvailable={process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED === "true"} productAcquisitionAvailable={productAcquisitionAvailable} nativeRunsAvailable={isAgentConfigurationAvailable()} productReviewAvailable={configuredProductReviewOrigin() !== null} sheinRecordsAvailable={isSheinRecordsAvailable()} notificationCenterAvailable={isNotificationCenterAvailable()}>{children}</ApplicationFrame>
       </body>
     </html>

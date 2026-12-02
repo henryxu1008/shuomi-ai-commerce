@@ -2,6 +2,7 @@ import {createHash} from "node:crypto";
 import {encode} from "@auth/core/jwt";
 import AxeBuilder from "@axe-core/playwright";
 import {test,expect} from "@playwright/test";
+import {selectColorMode} from "./workbench-theme";
 // Opt-in synthetic UI only; the real PostgreSQL/Temporal tests live in Go.
 // Fixture dev server: AUTH_URL must match baseURL; LISTINGKIT_REPORT_CENTER_ENABLED=true.
 const secret="codex-scheduled-content-synthetic-ui-only";
@@ -80,7 +81,7 @@ test("creates only store reports while preserving existing content plans and rec
  await page.getByRole("button",{name:"最多30次",exact:true}).click();await page.getByLabel("最多执行次数",{exact:true}).fill("3");
  await page.getByLabel("截止时间（可选，本机时区）",{exact:true}).fill("2030-12-31T23:00");
  for(const width of [1440,1920,390])for(const theme of ["light","dark"]){
-  await page.setViewportSize({width,height:900});await page.getByRole("combobox",{name:"显示主题"}).selectOption(theme);await settleTheme();
+  await page.setViewportSize({width,height:900});await selectColorMode(page,theme);await settleTheme();
   await expect(page.getByRole("combobox",{name:"店铺",exact:true})).toHaveValue(id);await expect(page.getByLabel("最多执行次数",{exact:true})).toHaveValue("3");
   await expect(page.getByLabel("截止时间（可选，本机时区）")).toHaveValue("2030-12-31T23:00");
   await expect(page.getByRole("region",{name:"计划摘要",exact:true}).getByText("最多执行 3 次",{exact:true})).toBeVisible();
@@ -97,7 +98,7 @@ test("creates only store reports while preserving existing content plans and rec
  reportSaved=true;report.consumedOccurrences="1";
  await page.goto("/workbench/ai/tasks?view=schedules");
  for(const width of [1440,1920,390])for(const theme of ["light","dark"]){
-  await page.setViewportSize({width,height:900});await page.getByRole("combobox",{name:"显示主题"}).selectOption(theme);await settleTheme();
+  await page.setViewportSize({width,height:900});await selectColorMode(page,theme);await settleTheme();
   const reportLink=page.getByRole("link",{name:"查看日报",exact:true});await expect(reportLink).toHaveAttribute("href",`/workbench/ai/reports?reportId=${savedReportId}`);
   await expect(page.getByText("日报已生成",{exact:true})).toBeVisible();expect(await reportLink.evaluate(node=>node.closest("button")===null)).toBe(true);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
