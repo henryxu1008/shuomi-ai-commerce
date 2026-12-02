@@ -193,6 +193,7 @@ export const PATCH = handleWorkbenchRequest;
 export const DELETE = handleWorkbenchRequest;
 
 function isSourceMutation(method: string, path: string[]) {
+  if (method === "POST" && (imageSetPath(path,"delivery-confirm") || imageSetPath(path,"delivery-close"))) return true;
   if(method==="POST"&&analysisRoutes.some(a=>analysisMethods[a]==="POST"&&analysisPath(path,a)!==null))return true;
   if(method==="POST"&&materialsPath(method,path))return true;
   if(method==="POST"&&planPath(method,path))return true;

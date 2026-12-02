@@ -75,3 +75,16 @@ it("clears missing selected stores and does not restore their selection on a lat
  state.query={data,isPending:false,isError:false};view.rerender(<StoreListPage/>);
  expect(screen.getByRole("checkbox",{name:"选择A 店铺"})).not.toBeChecked();
 });
+
+it("points to known issues on this page while the catalog summary is incomplete", () => {
+ const unknownId = "22222222-2222-4222-8222-222222222222";
+ const unknown = { ...item, id: unknownId, name: "状态待确认店铺", attention: "unknown", profile: { ...item.profile, storeId: unknownId } };
+ state.query = { data: { ...data, items: [unknown, item], pagination: { ...data.pagination, total: 2 }, metrics: { ...data.metrics, total: 2 } }, isPending: false, isError: false };
+ render(<StoreListPage />);
+ const link = screen.getByRole("link", { name: "定位本页待处理店铺" });
+ expect(link).toHaveAttribute("href", `#store-catalog-item-${item.id}`);
+ expect(document.querySelector(link.getAttribute("href")!)).toHaveTextContent(item.name);
+ expect(screen.getByText(/本页已确认 1 家店铺需要处理/)).toBeVisible();
+ expect(screen.getByText(/1 家店铺状态尚未完整确认/)).toBeVisible();
+ expect(screen.queryByRole("button", { name: "查看待处理" })).not.toBeInTheDocument();
+});

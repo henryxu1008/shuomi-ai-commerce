@@ -42,6 +42,7 @@ import { newRequestLogId } from "@/lib/server/request-log";
 import { hasTrustedSameOriginRecovery, hasTrustedSameOriginWrite } from "@/lib/server/same-origin-write";
 import { ACQUISITION_BODY_MAX_BYTES, ACQUISITION_RESPONSE_MAX_BYTES, acquisitionRequestSchema, acquisitionProductSchema, acquisitionResultSchema, acquisitionErrorStatuses, isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { mainImageAcceptedSchema, mainImageApprovalRequestSchema, mainImageCandidatesSchema, mainImageResultSchema, mainImageStartRequestSchema } from "@/lib/contracts/acquisition-main-image";
+import {deliveryArchiveLimit,deliveryDigest,deliveryFileLimit,deliverySourceSchema} from "@/lib/contracts/image-delivery";
 import {imageSetRoutes,imageSetMethods,imageSetPath,imageSetRequestSchema,imageSetResponseSchema,imageSetSuccessStatus,imageSetErrorStatuses,imageSetResponseBinding,imageSetResponseBindingSchema,imageSetResponseMatches,type ImageSetRoute} from "@/lib/contracts/product-image-set";
 import {analysisRoutes,analysisMethods,analysisPath,analysisRequestSchema,analysisResponseSchema,analysisBinding,analysisBindingSchema,analysisMatches,type AnalysisRoute} from "@/lib/contracts/product-image-analysis";
 
@@ -590,11 +591,13 @@ export async function buildWorkbenchUpstreamRequest(
       if(!authenticatedActorSubject || request.headers.get(EXPECTED_USER_ID_HEADER)!==authenticatedActorSubject)return protocolError(409,"IDENTITY_CONTEXT_CHANGED","Identity context changed");
       if(imageSetMethods[action]==="GET"){
         if(!(await requestHasNoBody(request))||request.headers.has("Idempotency-Key"))return protocolError(400,"INVALID_REQUEST","Image read request invalid");
-        const allowed=action==="sources"?["effectiveCatalogVersion","applyReceiptId"]:action==="recent"?["cursor"]:[];
+        const deliveryRead=action==="delivery-status"||action==="delivery-download";
+        const allowed=deliveryRead?["publicationId","originalVersion","effectiveVersion","applyReceiptId"]:action==="sources"?["effectiveCatalogVersion","applyReceiptId"]:action==="recent"?["cursor"]:[];
         for(const key of url.searchParams.keys()){
           const values=url.searchParams.getAll(key);const value=values[0]??"";
           if(!allowed.includes(key)||values.length!==1||!value||key==="effectiveCatalogVersion"&&!catalogVersionSchema.safeParse(value).success||(key==="applyReceiptId"||key==="cursor")&&!isAcquisitionUUID(value))return protocolError(400,"INVALID_REQUEST","Image query invalid");
         }
+        if(deliveryRead&&!deliverySourceSchema.safeParse(Object.fromEntries(url.searchParams.entries())).success)return protocolError(400,"INVALID_REQUEST","Image delivery source invalid");
         query=url.search;
       }else{
         const boundary=validateSourceMutationBoundary(request,authenticatedActorSubject);if(boundary)return boundary;
@@ -1109,7 +1112,7 @@ export async function buildWorkbenchUpstreamRequest(
       cache: "no-store",
     },
     responseContract: route.responseContract,
-    expectedStoreId:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute)) : expectedCollectionMedia ?? (
+    expectedStoreId:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute,route.requestContract==="image-set-delivery-confirm"&&typeof body==="string"?JSON.parse(body).actionId:undefined)) : expectedCollectionMedia ?? (
       route.requestContract.startsWith("supply-amazon-")&&typeof body==="string"?body:
       route.requestContract==="supply-shopify-draft-media-confirm"?headers.get("Idempotency-Key")??undefined:
       route.requestContract.startsWith("supply-shein-")&&route.requestContract!=="supply-shein-completion-preview"&&route.requestContract!=="supply-shein-sales-mapping-preview"&&typeof body==="string"?JSON.stringify({...JSON.parse(body),key:headers.get("Idempotency-Key")??JSON.parse(body).key}):
@@ -1143,7 +1146,7 @@ export async function buildWorkbenchUpstreamRequest(
     sourceMutation:
       (catalogContract && request.method==="POST") ||
       (route.requestContract.startsWith("product-acquisition-plan-")&&request.method==="POST") ||
-      (imageSetContract && request.method==="POST" && route.requestContract!=="image-set-preview" && route.requestContract!=="image-set-requirements") ||
+      (imageSetContract && request.method==="POST" && route.requestContract!=="image-set-preview" && route.requestContract!=="image-set-delivery-preview" && route.requestContract!=="image-set-requirements") ||
       (supplyContract && supplyMutates(route.requestContract.slice(7) as SupplyRoute)) ||
       route.requestContract === "collection-command" || route.requestContract === "collection-media-upload" ||
       (route.requestContract.startsWith("ai-") && request.method!=="GET" && route.requestContract!=="ai-schedule-quote") ||
@@ -1186,6 +1189,29 @@ export async function buildWorkbenchBrowserResponse(
     acquisitionContract
       ? protocolError(options.sourceMutation ? 503 : 502, options.sourceMutation ? "OUTCOME_UNKNOWN" : "INVALID_UPSTREAM_RESPONSE", "Product acquisition response is unavailable", options.requestId ?? "")
       : sourceProtocolFailure(Boolean(options.sourceMutation), options.requestId ?? "");
+  if ((contract === "image-set-delivery-preview" || contract === "image-set-delivery-download") && upstream.ok) {
+    const preview = contract === "image-set-delivery-preview";
+    const type = preview ? "image/png" : "application/zip";
+    try {
+      if (upstream.status !== 200 || upstream.headers.get("content-type") !== type || upstream.headers.has("content-encoding")) throw new InvalidUpstreamBodyError();
+      const headers = new Headers({"Content-Type":type,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"});
+      if (preview) {
+        for (const name of ["X-Image-Delivery-SHA256","X-Image-Delivery-Preview"]) {
+          const value = deliveryDigest.parse(upstream.headers.get(name));
+          headers.set(name,value);
+        }
+      } else {
+        headers.set("Content-Disposition",'attachment; filename="product-images.zip"');
+      }
+      const data = await readBodyWithinLimit(upstream.body,preview?deliveryFileLimit:deliveryArchiveLimit,undefined,options.signal);
+      if (!data.length || data.length !== readContentLength(upstream.headers)) throw new InvalidUpstreamBodyError();
+      headers.set("Content-Length",String(data.length));
+      return new NextResponse(new Uint8Array(data),{headers});
+    } catch {
+      void upstream.body?.cancel().catch(() => undefined);
+      return protocolError(502,"DEPENDENCY_UNAVAILABLE","Image file is unavailable",options.requestId??"");
+    }
+  }
   if (contract === "ai-image-question-attachment" && upstream.ok) {
     const type = upstream.headers.get("content-type");
     try {

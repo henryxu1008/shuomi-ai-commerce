@@ -46,6 +46,7 @@ type imageRunHistory interface {
 }
 
 type fullImageApplication struct {
+	delivery          *asset.ImageDeliveryService
 	capacity          imageagent.ImageConfigurationCapacity
 	history           imageRunHistory
 	executionDisabled bool
@@ -243,6 +244,11 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	if err != nil {
 		return nil, empty, err
 	}
+	delivery, deliveryErr := buildImageDelivery(startup, current, productDB, resourceDB, assetDB,
+		imageapp.ImageSetSourceSelectionReader{Sources: readSources}, approvals, imageDeliveryAdmission(configuration, live), sourceMedia)
+	if deliveryErr != nil && logger != nil {
+		logger.Warn("Product image file delivery is unavailable")
+	}
 	if !executing {
 		var artwork imageagent.ArtworkPublisher
 		if artworkConfigurationReady(startup, configurationDB, productDB, collectionsEnabled) {
@@ -251,7 +257,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 				return nil, empty, err
 			}
 		}
-		return &fullImageApplication{history: history, executionDisabled: true, skills: skills, artwork: artwork, readSources: readSources, contexts: contexts, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, recent: recent, generationFacts: generationFacts, rules: rules, manualAvailable: manual != nil}, empty, nil
+		return &fullImageApplication{delivery: delivery, history: history, executionDisabled: true, skills: skills, artwork: artwork, readSources: readSources, contexts: contexts, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, recent: recent, generationFacts: generationFacts, rules: rules, manualAvailable: manual != nil}, empty, nil
 	}
 	configPool, err := configurationDB.DB()
 	if err != nil {
@@ -267,7 +273,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	if err != nil {
 		return nil, empty, err
 	}
-	newSelections := func(repository imageagent.Repository) (*asset.ImageSetService, error) {
+	newSelections := func(repository imageagent.Repository, api bool) (*asset.ImageSetService, error) {
 		facts, ok := repository.(imageagent.GenerationFactRepository)
 		if !ok {
 			return nil, imageagent.ErrCommandBlocked
@@ -281,6 +287,14 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 			return nil, err
 		}
 		candidates.WithImageMethods(methods)
+		if api && delivery != nil {
+			materials := delivery.Materials.(imageapp.DeliveryMaterials)
+			materials.WriteSources = sourceSelections
+			materials.Candidates, materials.MethodUse = candidates, candidates
+			materials.RunAdmission = imageSelectionModeAdmission(repository, configuration)
+			materials.Generated = generatedMaterials.Read
+			delivery.Materials = materials
+		}
 		images := listingapp.NewPublicImageProbe()
 		targets := imageapp.ImageSetMaterialTargetResolver{ReadBytes: newImageSetSourceByteReader(), ReadGeneratedBytes: generatedMaterials.Read, Official: listingapp.ImageSetAssetTargetResolver{Rules: rules, Images: images, ReadGeneratedBytes: generatedMaterials.Read}}
 		if manual != nil {
@@ -296,14 +310,14 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		service.WithExecutionPolicy(imageSelectionModeAdmission(repository, configuration))
 		return service, nil
 	}
-	selections, err := newSelections(apiRepository)
+	selections, err := newSelections(apiRepository, true)
 	if err != nil {
 		return nil, empty, err
 	}
 	selections.WithPreviewCapacity(func(ctx context.Context) (func(), error) {
 		return capacity.Acquire(ctx, 1)
 	})
-	workerSelections, err := newSelections(workerRepository)
+	workerSelections, err := newSelections(workerRepository, false)
 	if err != nil {
 		return nil, empty, err
 	}
@@ -341,7 +355,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	if artwork != nil {
 		dependencies.ArtworkPublisher = artwork
 	}
-	return &fullImageApplication{history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}, dependencies, nil
+	return &fullImageApplication{delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}, dependencies, nil
 }
 
 type imagePreparationProductReader struct {
