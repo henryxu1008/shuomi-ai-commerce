@@ -135,6 +135,7 @@ func (m fullImageModule) routes() []httproute.Descriptor {
 			routes = append(routes, httproute.Descriptor{Method: action.method, Path: owner.base + action.suffix, Module: m.Name(), Permission: permission, AuthPolicy: httproute.AuthPolicyVerifiedIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite, RequestTimeout: 30 * time.Second, Handler: func(c *gin.Context) { m.handle(c, owner.kind, c.Param(owner.param), action.name) }})
 		}
 	}
+	routes = append(routes, m.deliveryRoutes()...)
 	return append(routes, m.artworkRoutes()...)
 }
 
@@ -158,6 +159,10 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 	}
 	if a.executionDisabled && (action == "model-options" || c.Request.Method != http.MethodGet && action != "requirements") {
 		writeFullImageError(c, imageagent.ErrCommandBlocked, false)
+		return
+	}
+	if strings.HasPrefix(action, "delivery-") && acquisitionHTTPUUID(contextID) {
+		m.handleDelivery(c, contextID, action)
 		return
 	}
 	if !acquisitionHTTPUUID(contextID) || action != "sources" && action != "recent" && c.Request.URL.RawQuery != "" {
@@ -331,6 +336,9 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			evidence = map[string]string{}
 		}
 		response := gin.H{"contextKind": kind, "contextId": contextID, "source": fullImageSource(source.Source), "originals": originals, "evidence": evidence, "manualReplacementAvailable": a.manualAvailable}
+		if kind == imageagent.ImageSourceListing && source.OwnProduct && a.delivery != nil && !source.GeneratedArtwork {
+			response["delivery"] = a.deliveryOptions(ctx, exec, source.Source)
+		}
 		if a.trial != nil && len(source.ColorOptions) > 0 {
 			response["colorOptions"] = source.ColorOptions
 		}

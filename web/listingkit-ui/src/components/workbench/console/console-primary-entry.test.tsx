@@ -55,7 +55,7 @@ it.each([
   expect(screen.getByRole("heading", { name: "如何开始使用" })).toBeVisible();
 });
 
-it.each([[AgentsPage, '按岗位启用智能体，打造属于自己的AI电商团队'], [StorePage, '统一管理店铺、商品与订单，让经营链路更清晰']])('keeps a standalone introduction', (Page, title) => {
+it.each([[AgentsPage, '按岗位启用智能体，打造属于自己的AI电商团队'], [StorePage, '统一管理店铺、刊登、商品与订单']])('keeps a standalone introduction', (Page, title) => {
   render(<Page />);
   expect(fixture.redirect).not.toHaveBeenCalled();
   expect(screen.getByRole('heading', { name: title, level: 1 })).toBeVisible();

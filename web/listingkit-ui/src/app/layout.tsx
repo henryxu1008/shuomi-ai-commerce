@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { connection } from "next/server";
 
 import { ApplicationFrame } from "@/components/application-frame";
-import { isProductAcquisitionAvailable } from "@/lib/server/product-acquisition-availability";
+import { consolePrimaryDeploymentCapabilities } from "@/lib/server/console-primary-availability";
 import { configuredProductReviewOrigin } from "@/lib/server/product-title-review-request";
 import { isSheinRecordsAvailable } from "@/lib/server/shein-records-availability";
 import {isEcoservicesAvailable} from "@/lib/server/ecoservices-availability";
@@ -44,12 +44,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // The server-only deployment switch must be read at request time; it is never
   // accepted from browser state or inferred from a role.
   await connection();
-  const productAcquisitionAvailable = isProductAcquisitionAvailable();
+  const deployment = consolePrimaryDeploymentCapabilities();
   return (
     <html lang="zh-CN" className="h-full antialiased" suppressHydrationWarning>
       <body className="min-h-full bg-background text-foreground">
         <script dangerouslySetInnerHTML={{ __html: restoreWorkbenchPaletteScript }} />
-        <ApplicationFrame supportAvailable={isChatwootSupportAvailable()} dataServicesAvailable={process.env.LISTINGKIT_DATA_SERVICES_ENABLED === "true"} reportCenterAvailable={isReportCenterAvailable()} supplyMarketAvailable={process.env.LISTINGKIT_SUPPLY_MARKET_ENABLED === "true"} toolMarketAvailable={process.env.LISTINGKIT_TOOL_MARKET_ENABLED === "true"} ecoservicesAvailable={isEcoservicesAvailable()} supplyPreparationAvailable={process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED === "true" && (process.env.LISTINGKIT_SUPPLY_CHAIN_ENABLED === "true" || process.env.LISTINGKIT_ACQUISITION_PLANS_ENABLED === "true" || process.env.LISTINGKIT_SUPPLY_COMPLETION_DRAFTS_ENABLED === "true")} supplyCompletionDraftsAvailable={process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED === "true" && process.env.LISTINGKIT_SUPPLY_COMPLETION_DRAFTS_ENABLED === "true"} supplyChainAvailable={process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED === "true" && process.env.LISTINGKIT_SUPPLY_CHAIN_ENABLED === "true"} productCollectionsAvailable={process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED === "true"} productAcquisitionAvailable={productAcquisitionAvailable} nativeRunsAvailable={isAgentConfigurationAvailable()} productReviewAvailable={configuredProductReviewOrigin() !== null} sheinRecordsAvailable={isSheinRecordsAvailable()} notificationCenterAvailable={isNotificationCenterAvailable()}>{children}</ApplicationFrame>
+        <ApplicationFrame {...deployment} supportAvailable={isChatwootSupportAvailable()} reportCenterAvailable={isReportCenterAvailable()} toolMarketAvailable={process.env.LISTINGKIT_TOOL_MARKET_ENABLED === "true"} ecoservicesAvailable={isEcoservicesAvailable()} nativeRunsAvailable={isAgentConfigurationAvailable()} productReviewAvailable={configuredProductReviewOrigin() !== null} sheinRecordsAvailable={isSheinRecordsAvailable()} notificationCenterAvailable={isNotificationCenterAvailable()}>{children}</ApplicationFrame>
       </body>
     </html>
   );

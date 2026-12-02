@@ -1,0 +1,216 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"context"
+	"github.com/gin-gonic/gin"
+	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+)
+
+func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity imageagent.ExecutionIdentity, binding imageagent.ImageSourceBinding) gin.H {
+	approved := make([]gin.H, 0)
+	scope := asset.InventoryScope{TenantID: identity.TenantID, ProductKey: binding.ProductID, TargetPlatform: "product", SourceSnapshotVersion: binding.EffectiveVersion}
+	inventory, err := a.inventories.ReadImageSetInventory(ctx, scope)
+	if err == nil && inventory.Scope == scope && inventory.ApprovalActionID != "" {
+		source := asset.SourceSelection{ContextKind: string(binding.ContextKind), TenantID: identity.TenantID, ItemID: binding.OperationID,
+			ProductKey: binding.ProductID, OriginalPublicationID: binding.OriginalPublicationID, OriginalSnapshotVersion: binding.OriginalVersion,
+			EffectiveCatalogVersion: binding.EffectiveVersion, ApplyReceiptID: binding.ApplyReceiptID}
+		images, err := imageapp.ReadApprovedDeliveryImages(ctx, a.approvals, source, inventory.ApprovalActionID)
+		if err == nil {
+			for _, image := range images {
+				approved = append(approved, gin.H{"approvalActionId": inventory.ApprovalActionID, "assetId": image.ID, "displayUrl": image.URL, "width": image.Width, "height": image.Height})
+			}
+		}
+	}
+	return gin.H{"spec": asset.ImageDeliverySpec, "width": asset.ImageDeliverySide, "height": asset.ImageDeliverySide,
+		"maxBytes": asset.ImageDeliveryFileLimit, "writeEnabled": !a.executionDisabled, "approved": approved}
+}
+
+func (m fullImageModule) deliveryRoutes() []httproute.Descriptor {
+	var routes []httproute.Descriptor
+	for _, spec := range []struct{ method, path, name string }{
+		{http.MethodPost, "/delivery/preview", "delivery-preview"},
+		{http.MethodPost, "/delivery/confirm", "delivery-confirm"},
+		{http.MethodGet, "/delivery/actions/:action_id", "delivery-status"},
+		{http.MethodGet, "/delivery/actions/:action_id/download", "delivery-download"},
+		{http.MethodPost, "/delivery/actions/:action_id/close", "delivery-close"},
+	} {
+		permission := authz.PermissionImageAgentWrite
+		if spec.method == http.MethodGet {
+			permission = authz.PermissionImageAgentRead
+		}
+		routes = append(routes, httproute.Descriptor{Method: spec.method, Path: listingImageSetBase + spec.path,
+			Module: m.Name(), Permission: permission, AuthPolicy: httproute.AuthPolicyVerifiedIdentity,
+			OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite, RequestTimeout: 30 * time.Second,
+			Handler: func(c *gin.Context) { m.handle(c, imageagent.ImageSourceListing, c.Param("source_id"), spec.name) },
+		})
+	}
+	return routes
+}
+
+type deliverySourceBody struct {
+	PublicationID    string `json:"publicationId"`
+	OriginalVersion  string `json:"originalVersion"`
+	EffectiveVersion string `json:"effectiveVersion"`
+	ApplyReceiptID   string `json:"applyReceiptId,omitempty"`
+}
+
+func (s deliverySourceBody) selection(contextID string) (asset.SourceSelectionRequest, error) {
+	original, err := fullImageCatalogVersion(s.OriginalVersion)
+	if err != nil || original == 0 || s.PublicationID == "" || len(s.PublicationID) > 128 {
+		return asset.SourceSelectionRequest{}, asset.ErrDeliveryInput
+	}
+	effective, err := fullImageCatalogVersion(s.EffectiveVersion)
+	if err != nil || effective < original ||
+		(s.ApplyReceiptID == "" && effective != original) || (s.ApplyReceiptID != "" && (!acquisitionHTTPUUID(s.ApplyReceiptID) || effective == original)) {
+		return asset.SourceSelectionRequest{}, asset.ErrDeliveryInput
+	}
+	return asset.SourceSelectionRequest{ContextKind: string(imageagent.ImageSourceListing), ItemID: contextID,
+		OriginalPublicationID: s.PublicationID, OriginalSnapshotVersion: original, EffectiveCatalogVersion: effective,
+		ApplyReceiptID: s.ApplyReceiptID, TargetPlatform: "product"}, nil
+}
+
+type deliveryRequestBody struct {
+	Source         deliverySourceBody   `json:"source"`
+	Slots          []asset.DeliverySlot `json:"slots,omitempty"`
+	PreviewDigests []string             `json:"previewDigests,omitempty"`
+	ActionID       string               `json:"actionId,omitempty"`
+	Slot           *int                 `json:"slot,omitempty"`
+}
+
+func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string) {
+	app := m.application
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	if app.delivery == nil {
+		writeFullImageError(c, imageagent.ErrCommandBlocked, false)
+		return
+	}
+	ctx, err := m.bind(c.Request.Context(), c.GetHeader("Authorization"))
+	if err != nil {
+		writeFullImageError(c, err, false)
+		return
+	}
+	var body deliveryRequestBody
+	if c.Request.Method == http.MethodGet {
+		if !emptyAcquisitionImageBody(c) {
+			return
+		}
+		query := c.Request.URL.Query()
+		for key, values := range query {
+			if len(values) != 1 || key != "publicationId" && key != "originalVersion" && key != "effectiveVersion" && key != "applyReceiptId" {
+				writeDeliveryError(c, asset.ErrDeliveryInput)
+				return
+			}
+		}
+		body.Source = deliverySourceBody{query.Get("publicationId"), query.Get("originalVersion"), query.Get("effectiveVersion"), query.Get("applyReceiptId")}
+	} else {
+		if c.Request.URL.RawQuery != "" || readFullImageJSON(c.Request, &body) != nil {
+			writeDeliveryError(c, asset.ErrDeliveryInput)
+			return
+		}
+	}
+	source, err := body.Source.selection(contextID)
+	if err != nil {
+		writeDeliveryError(c, err)
+		return
+	}
+	if c.Request.Method == http.MethodPost && action != "delivery-close" {
+		release, err := app.capacity.Acquire(ctx, 1)
+		if err != nil {
+			writeFullImageError(c, err, false)
+			return
+		}
+		defer release()
+	}
+	selection := asset.DeliverySelection{Source: source, Slots: body.Slots}
+	switch action {
+	case "delivery-preview":
+		if body.Slot == nil || body.ActionID != "" || len(body.PreviewDigests) != 0 {
+			writeDeliveryError(c, asset.ErrDeliveryInput)
+			return
+		}
+		image, err := app.delivery.Preview(ctx, selection, *body.Slot)
+		if err != nil {
+			writeDeliveryError(c, err)
+			return
+		}
+		c.Header("X-Image-Delivery-SHA256", image.File.OutputSHA256)
+		c.Header("X-Image-Delivery-Preview", image.File.PreviewDigest)
+		c.Header("Content-Length", strconv.Itoa(len(image.PNG)))
+		c.Data(http.StatusOK, "image/png", image.PNG)
+	case "delivery-confirm":
+		if body.Slot != nil {
+			writeDeliveryError(c, asset.ErrDeliveryInput)
+			return
+		}
+		record, err := app.delivery.Confirm(ctx, asset.DeliveryConfirm{Selection: selection, PreviewDigests: body.PreviewDigests, ActionID: body.ActionID})
+		if err != nil {
+			writeDeliveryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, record)
+	case "delivery-status":
+		record, err := app.delivery.Status(ctx, source, c.Param("action_id"))
+		if err != nil {
+			writeDeliveryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, record)
+	case "delivery-download":
+		raw, err := app.delivery.Download(ctx, source, c.Param("action_id"))
+		if err != nil {
+			writeDeliveryError(c, err)
+			return
+		}
+		c.Header("Content-Disposition", `attachment; filename="product-images.zip"`)
+		c.Header("Content-Length", strconv.Itoa(len(raw)))
+		c.Data(http.StatusOK, "application/zip", raw)
+	case "delivery-close":
+		if body.Slot != nil || len(body.Slots) != 0 || len(body.PreviewDigests) != 0 || body.ActionID != "" {
+			writeDeliveryError(c, asset.ErrDeliveryInput)
+			return
+		}
+		record, err := app.delivery.Close(ctx, source, c.Param("action_id"))
+		if err != nil {
+			writeDeliveryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, record)
+	}
+}
+
+func writeDeliveryError(c *gin.Context, err error) {
+	status, code := http.StatusBadRequest, "IMAGE_DELIVERY_INPUT"
+	switch {
+	case errors.Is(err, asset.ErrDeliveryInput):
+	case errors.Is(err, asset.ErrDeliveryImage):
+		code = "IMAGE_DELIVERY_FORMAT"
+	case errors.Is(err, asset.ErrDeliveryCrop):
+		code = "IMAGE_DELIVERY_CROP"
+	case errors.Is(err, asset.ErrDeliveryDirect):
+		code = "IMAGE_DELIVERY_DIRECT"
+	case errors.Is(err, asset.ErrDeliverySize):
+		code = "IMAGE_DELIVERY_SIZE"
+	case errors.Is(err, asset.ErrDeliveryNotFound):
+		status, code = http.StatusNotFound, "IMAGE_DELIVERY_NOT_FOUND"
+	case errors.Is(err, asset.ErrDeliveryPreviewChanged):
+		status, code = http.StatusConflict, "IMAGE_DELIVERY_PREVIEW_CHANGED"
+	case errors.Is(err, asset.ErrDeliveryPending):
+		status, code = http.StatusConflict, "IMAGE_DELIVERY_PENDING"
+	case errors.Is(err, asset.ErrDeliveryArchive), errors.Is(err, asset.ErrDeliveryObjectMissing):
+		status, code = http.StatusServiceUnavailable, "IMAGE_DELIVERY_FILE_UNAVAILABLE"
+	default:
+		writeFullImageError(c, err, false)
+		return
+	}
+	c.JSON(status, gin.H{"code": code})
+}

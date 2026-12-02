@@ -27,6 +27,7 @@ import {imageSetApprovalSchema,imageSetRunSchema,imageSetSourcesSchema,imageSetR
 
 import {ImagePlanRoutePicker} from "./image-plan-route-picker";
 import {ImageTextCopy,imageTextLanguageNames} from "./image-text-copy";
+import {ProductImageDelivery} from "./product-image-delivery";
 import {ProductImageAnalysisPanel} from "./product-image-analysis-panel";
 import {ModelServicesLink} from "../account/model-services-link";
 
@@ -50,10 +51,10 @@ export function ProductImageSetPanel(props:Props){
  const context=useWorkbenchContext(),userId=context.user?.id,organizationId=context.effectiveOrganization?.id;
  if(!userId||!organizationId||context.isSwitching||context.isLoading||context.error||context.blockingError||context.selectionRequired)return null;
  const permissions=context.permissions??[];
- return <div className="space-y-4"><ProductImageAnalysisPanel kind={props.kind} contextId={props.contextId}/>{permissions.includes("listingkit.image_agent.read")&&<ScopedImageSetPanel key={`${userId}:${organizationId}:${props.kind}:${props.contextId}:${permissions.join(",")}`} {...props} scope={{userId,organizationId,kind:props.kind,contextId:props.contextId}}/>}</div>;
+ return <div className="space-y-4"><ProductImageAnalysisPanel kind={props.kind} contextId={props.contextId}/>{permissions.includes("listingkit.image_agent.read")&&<ScopedImageSetPanel key={`${userId}:${organizationId}:${props.kind}:${props.contextId}:${permissions.join(",")}`} {...props} imageWriteAllowed={permissions.includes("listingkit.image_agent.write")} scope={{userId,organizationId,kind:props.kind,contextId:props.contextId}}/>}</div>;
 }
 
-function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion,applyReceiptId,onSaved,initialRunId,initialSkill,translationItemId}:Props&{scope:ImageSetScope}){
+function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,target,effectiveVersion,applyReceiptId,onSaved,initialRunId,initialSkill,translationItemId}:Props&{scope:ImageSetScope;imageWriteAllowed:boolean}){
  const context=useWorkbenchContext();
  const [modeNonce,setModeNonce]=useState(0);
  const executionMode=useConfigurationRead(scope,"execution-modes/registered_agent/product.image.agent",executionModeViewSchema,modeNonce);
@@ -445,6 +446,9 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
    }
   }catch(e){if(!controller.signal.aborted&&active.current)fail(e)}finally{flight.current=false;if(!controller.signal.aborted&&active.current)setBusy(false)}
  }
+ const generationOptions=useRef<HTMLDivElement>(null);
+ const {OriginalPublicationID,OriginalVersion,EffectiveVersion,ApplyReceiptID}=sources?.source??{};
+ const deliverySource=useMemo(()=>OriginalPublicationID&&OriginalVersion&&EffectiveVersion?{publicationId:OriginalPublicationID,originalVersion:OriginalVersion,effectiveVersion:EffectiveVersion,...ApplyReceiptID?{applyReceiptId:ApplyReceiptID}:{}}:undefined,[OriginalPublicationID,OriginalVersion,EffectiveVersion,ApplyReceiptID]);
  const generation=entry?.capabilities.find(capability=>capability.id==="image.generate");
  const available=!executionDisabled&&entry?.agent.activation==="ENABLED"&&entry.canUse&&(generation?.readiness==="AVAILABLE"||selectedOwnedRoute&&routeReady);
  const allTasks=template?[...template.image.carousel.map(t=>({...t,group:"carousel" as const})),...template.image.detail.map(t=>({...t,group:"detail" as const}))]:[];
@@ -456,6 +460,11 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
  function originalChoices(group:string,values:string[],change:(next:string[])=>void){const max=selectedOwnedRoute?1:8;return <section className="space-y-3"><h4 className="text-sm font-medium">{group} · {values.length}/{max}</h4><div className="grid grid-cols-3 gap-2 sm:grid-cols-4">{sources?.originals.map((image,i)=><label key={image.id} className={`rounded-lg border p-2 ${values.includes(image.id)?"border-success-foreground bg-success":"border-border"}`}><Image src={image.displayUrl} width={100} height={100} unoptimized alt={`原始素材 ${i+1}`} className="h-20 w-full object-contain"/><span className="mt-2 flex items-center gap-1 text-xs"><input type="checkbox" aria-label={`${group} 素材 ${i+1}`} disabled={locked||!values.includes(image.id)&&values.length>=max} checked={values.includes(image.id)} onChange={e=>change(e.target.checked?[...values,image.id]:values.filter(id=>id!==image.id))}/>素材 {i+1}</span></label>)}</div></section>}
  const displayedSlots=run?.plan.ColorImages?.groups.flatMap(group=>run.slots.filter(slot=>slot.recipe.Placement.Color===group.color))??run?.slots??[];
  const official=run?.plan.Target.Platform==="shein";
+ const deliveryRun=run?.plan.Target.Platform==="product"&&run.plan.Source.EffectiveVersion===deliverySource?.effectiveVersion&&run.plan.Source.OriginalPublicationID===deliverySource?.publicationId?run:undefined;
+ const deliveryMaterials=[...(sources?.originals??[]).map((item,index)=>({id:`source:${item.id}`,label:`商品原图 ${index+1}`,url:item.displayUrl,width:item.width,height:item.height,material:{sourceId:item.id}})),
+  ...(sources?.delivery?.approved??[]).map((item,index)=>({id:`approved:${item.assetId}`,label:`已保存成图 ${index+1}`,url:item.displayUrl,width:item.width,height:item.height,material:{approvalActionId:item.approvalActionId,assetId:item.assetId}})),
+  ...(deliveryRun?.candidateSelectionAvailable?deliveryRun.slots.flatMap(slot=>slot.status==="accepted"?slot.candidates.map(candidate=>({id:`candidate:${candidate.assetId}`,label:imageSlotLabel(slot)+" · 生成结果",url:candidate.url,width:candidate.width,height:candidate.height,material:{candidate:{kind:"generated" as const,run_id:deliveryRun.runId,plan_revision:deliveryRun.planRevision,slot_id:slot.slotId,attempt:slot.attempt,asset_id:candidate.assetId,result_digest:deliveryRun.resultDigest}}})):[]):[]),
+ ];
  const selectedPositionsReady=!official||currentOfficialPositions(selected.map(item=>item.choice.official_placement?fromPosition(item.choice.official_placement):undefined),requirements,false);
  return <Card className="space-y-5 p-6">
   <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">商品图片智能体</h2><p className="mt-1 text-sm text-muted-foreground">整套主图与详情图 · 真实素材 · 逐图人工审核</p></div><Button asChild variant="outline" size="sm"><Link href="/workbench/agents/mine/product.image.agent">配置与模板</Link></Button></div>
@@ -471,6 +480,8 @@ function ScopedImageSetPanel({scope,colorGroupsAvailable,target,effectiveVersion
    {retainedRequests.map(record=><details key={record.key} className="break-all text-muted-foreground"><summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">原请求编号：{imageIntentRequestId(record.intent)}</summary><div className="mt-2 space-y-2"><p>原任务：{record.intent.runId??"尚未创建"} · 操作：{({prepare:"准备图片计划",regenerate:"重新准备图片计划",recover:"核实原调用",cancel:"取消剩余工作",restart:"恢复原失败任务",confirm:"确认点数并生成",resume:"核实原保存"} as Partial<Record<ImageSetRoute,string>>)[record.intent.action]}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{record.raw}</pre></div></details>)}
   </section>:null}
   {!loading&&sources&&context.permissions.includes("listingkit.image_agent.write")?<SkillPicker scope={stableScope} target="product-image" initialSelection={initialSkill} disabled={locked} onChange={onMethodChange}/>:null}
+  {!loading&&sources?.delivery&&deliverySource&&platform==="product"&&<ProductImageDelivery key={JSON.stringify(deliverySource)} scope={stableScope} source={deliverySource} spec={sources.delivery} canWrite={sources.delivery.writeEnabled&&imageWriteAllowed&&!!executionMode.data&&executionMode.data.mode!=="read_only"} materials={deliveryMaterials} tasks={allTasks.map(task=>({id:task.id,label:labels.get(task.purpose)??task.brief??task.id}))} onGeneration={(chosen)=>{if(chosen.length){setGroupByColor(false);setTasks(chosen)}generationOptions.current?.focus();}}/>}
+  <div ref={generationOptions} tabIndex={-1} className="outline-none" />
   {!loading&&sources&&entry?.canUse?<ImagePlanRoutePicker key={routeNonce} scope={stableScope} value={intent&&(intent.action==="prepare"||intent.action==="regenerate")?(intent.body as ImageSetPrepare).route??null:routeDraft===undefined?run?.plan.Route??null:routeDraft} disabled={locked||unresolvedRun} onChange={setRouteDraft} onValidity={setRouteReady} allowOwned={platform==="product"&&kind==="supply"} onOwnedSelection={setSelectedOwnedRoute} modelSettings={executionDisabled?undefined:<ModelServicesLink category="image-generation"/>}/>:null}
   {!loading&&sources&&!sources.originals.length?<p className="text-sm text-muted-foreground">当前商品没有原始图片，补充真实素材后才能准备生成计划。</p>:null}
   {available&&sources?<>
