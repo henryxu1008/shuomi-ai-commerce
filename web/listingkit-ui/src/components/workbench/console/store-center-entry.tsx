@@ -5,6 +5,7 @@ import { ArrowRight, ClipboardList, Package, ShoppingCart, Store, Truck } from "
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import type { FulfillmentScope } from "@/lib/api/fulfillment";
 import { availableStoreCenterEntries, type StoreCenterEntryId } from "@/lib/workbench/console-navigation";
 import styles from "../data-services/data-services-overview.module.css";
 import { useFulfillmentEntryCapability } from "../fulfillment/fulfillment-navigation";
@@ -34,20 +35,33 @@ export function StoreCenterEntry({ listingAvailable }: { listingAvailable: boole
   const scope = { organizationId: organization?.id ?? "", userId: context.user?.id ?? "" };
   const hasError = context.error || context.blockingError;
   const isLoading = context.isLoading || context.isSwitching;
-  const canCheckFulfillment = !!scope.organizationId && !!scope.userId && !hasError && !isLoading
-    && !context.selectionRequired && permissions.includes("workbench.fulfillment.read");
-  const fulfillment = useFulfillmentEntryCapability(canCheckFulfillment, scope, permissions);
-  const fulfillmentAvailable = canCheckFulfillment && fulfillment.data?.available === true;
-  const entries = availableStoreCenterEntries({
-    permissions,
-    listingAvailable,
-    storeObservationsAvailable: context.storeObservationsAvailable,
-    fulfillmentAvailable,
-  });
-
   if (hasError) return <ConsoleState kind="error" title="暂时无法读取当前企业"><Button onClick={() => void context.retry()}>重试</Button></ConsoleState>;
   if (isLoading) return <ConsoleState kind="loading" title="正在读取店铺中心…" />;
   if (context.selectionRequired || !organization) return <ConsoleState kind="unavailable" title="请先选择可访问的企业" />;
+
+  const access = { permissions, listingAvailable, storeObservationsAvailable: context.storeObservationsAvailable };
+  if (scope.organizationId && scope.userId && permissions.includes("workbench.fulfillment.read")) {
+    return <FulfillmentStoreCenterContent scope={scope} {...access} />;
+  }
+  return <StoreCenterContent {...access} />;
+}
+
+type StoreCenterContentProps = {
+  permissions: string[];
+  listingAvailable: boolean;
+  storeObservationsAvailable: boolean;
+};
+
+function FulfillmentStoreCenterContent({ scope, ...access }: StoreCenterContentProps & { scope: FulfillmentScope }) {
+  const fulfillment = useFulfillmentEntryCapability(scope, access.permissions);
+  return <StoreCenterContent {...access} fulfillment={fulfillment} />;
+}
+
+function StoreCenterContent({ fulfillment, ...access }: StoreCenterContentProps & {
+  fulfillment?: ReturnType<typeof useFulfillmentEntryCapability>;
+}) {
+  const fulfillmentAvailable = fulfillment?.data?.available === true;
+  const entries = availableStoreCenterEntries({ ...access, fulfillmentAvailable });
 
   return (
     <section className={styles.page} aria-labelledby="store-center-title">
@@ -72,9 +86,9 @@ export function StoreCenterEntry({ listingAvailable }: { listingAvailable: boole
               );
             })}
           </div>
-        ) : canCheckFulfillment && fulfillment.isFetching ? (
+        ) : fulfillment?.isFetching ? (
           <ConsoleState kind="loading" title="正在确认可用的业务入口…" />
-        ) : canCheckFulfillment && fulfillment.isError ? (
+        ) : fulfillment?.isError ? (
           <ConsoleState kind="error" title="暂时无法确认订单履约是否可用">
             <Button onClick={() => void fulfillment.refetch()}>重试</Button>
           </ConsoleState>

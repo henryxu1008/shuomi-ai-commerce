@@ -19,7 +19,7 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => fixture.context }));
 vi.mock("../fulfillment/fulfillment-navigation", () => ({
-  useFulfillmentEntryCapability: (enabled: boolean) => enabled ? fixture.fulfillment : {},
+  useFulfillmentEntryCapability: () => fixture.fulfillment,
 }));
 
 beforeEach(() => {
