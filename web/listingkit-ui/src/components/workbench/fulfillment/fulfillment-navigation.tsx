@@ -13,12 +13,8 @@ type Props = {
   permissions: string[];
   children: ReactElement<ComponentProps<typeof ConsoleNavigation>>;
 };
-export function FulfillmentNavigation(props: Props) {
-  if (!props.enabled) return props.children;
-  return <ScopedNavigation {...props} />;
-}
-function ScopedNavigation({ scope, permissions, children }: Props) {
-  const capability = useQuery({
+export function useFulfillmentEntryCapability(scope: FulfillmentScope, permissions: string[]) {
+  return useQuery({
     queryKey: [
       "fulfillment",
       scope.organizationId,
@@ -27,14 +23,18 @@ function ScopedNavigation({ scope, permissions, children }: Props) {
       permissions,
     ],
     queryFn: ({ signal }) =>
-      fulfillmentRequest(
-        scope,
-        "capabilities",
-        fulfillmentCapabilities,
-        signal,
-      ),
+      fulfillmentRequest(scope, "capabilities", fulfillmentCapabilities, signal),
     retry: false,
   });
+}
+
+export function FulfillmentNavigation(props: Props) {
+  if (!props.enabled) return props.children;
+  return <ScopedNavigation {...props} />;
+}
+
+function ScopedNavigation({ scope, permissions, children }: Props) {
+  const capability = useFulfillmentEntryCapability(scope, permissions);
   return cloneElement(children, {
     fulfillmentAvailable: capability.data?.available === true,
   });
