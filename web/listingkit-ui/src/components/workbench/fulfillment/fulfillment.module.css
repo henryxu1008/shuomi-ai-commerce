@@ -115,3 +115,64 @@
     padding: 0.5rem;
   }
 }
+
+.navigationPage > :global(.console-breadcrumb),
+.navigationPage > :global(.console-page-header) {
+  padding-inline: 20px;
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+
+.navigationPage > :global(.console-breadcrumb) {
+  padding-top: 14px;
+  padding-bottom: 6px;
+  margin-bottom: 0;
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.navigationPage > :global(.console-page-header) {
+  padding-bottom: 16px;
+  border-top: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+
+.recordsEntry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 18px 20px;
+}
+
+.recordsEntry h2 {
+  font-size: var(--section-title-size);
+  font-weight: 700;
+}
+
+.recordsEntry p {
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--body-text-size);
+}
+
+@media (max-width: 600px) {
+  .navigationPage > :global(.console-breadcrumb),
+  .navigationPage > :global(.console-page-header),
+  .recordsEntry {
+    padding-inline: 14px;
+  }
+
+  .navigationPage .fields {
+    width: 100%;
+  }
+
+  .navigationPage .tableWrap th {
+    white-space: nowrap;
+  }
+
+  .navigationPage .tableWrap input {
+    min-inline-size: 4rem;
+  }
+}
