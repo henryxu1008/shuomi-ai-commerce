@@ -529,6 +529,94 @@ test("keeps catalog prices, purchase destinations and entitlement details in the
   expect(writeRequests).toEqual([]);
 });
 
+test("aligns the remaining commercial pages without changing their entry points", async ({ page }) => {
+  const org = "org";
+  const time = "2026-12-02T00:00:00Z";
+  const order = {
+    order_id: "aligned-order",
+    organization_id: org,
+    kind: "RESOURCE_PURCHASE",
+    product_kind: "AI_POINT",
+    description: "AI 点数 × 3",
+    currency: "CNY",
+    total_minor: "30",
+    status: "FULFILLED",
+    items: [{ order_item_id: "aligned-item", product_kind: "AI_POINT", resource_type: "ai_point", resource_quantity: "3", amount_minor: "30" }],
+    created_at: time,
+    updated_at: time,
+  };
+  const reads: Record<string, unknown> = {
+    "/api/workbench/context": {
+      user: { id: userId }, homeOrganizationId: org, effectiveOrganizationId: org,
+      effectiveMemberId: "member", selectionRequired: false, storageCapacityAvailable: false,
+      organizations: [{ id: org, name: "测试企业", roles: [], permissions: ["workbench.commercial.read"] }],
+    },
+    "/api/workbench/commercial/resources/events": { organization_id: org, items: [], next_cursor: null },
+    "/api/workbench/commercial/wallet": {
+      organization_id: org, currency: "CNY", available_minor: "12000", reserved_minor: "0", debt_minor: "0",
+      lifetime_topup_minor: "12000", lifetime_spend_minor: "0", version: "1", observed_at: time,
+    },
+    "/api/workbench/commercial/wallet/entries": { organization_id: org, items: [], next_cursor: "" },
+    "/api/workbench/commercial/resource-offers": { organization_id: org, items: [] },
+    "/api/workbench/commercial/orders/summary": {
+      organization_id: org, currency: "CNY", from: "2026-11-02T00:00:00Z", until: time,
+      spend_minor: "30", store_renewal_spend_minor: "0", ai_point_spend_minor: "30",
+      data_row_spend_minor: "0", other_spend_minor: "0", observed_at: time,
+    },
+    "/api/workbench/commercial/orders": { organization_id: org, items: [order], next_cursor: "" },
+    "/api/workbench/commercial/orders/aligned-order": order,
+  };
+  const writes: string[] = [];
+  for (const pattern of ["**/api/workbench/context", "**/api/workbench/commercial/**"]) {
+    await page.route(pattern, route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() !== "GET") {
+        writes.push(path);
+        return route.fulfill({ status: 405 });
+      }
+      return reads[path] ? route.fulfill({ json: reads[path] }) : route.fallback();
+    });
+  }
+
+  const header = page.locator("main .console-page-header");
+  await page.setViewportSize({ width: 1120, height: 900 });
+  await page.goto("/workbench/plans/usage");
+  await selectColorMode(page, "light");
+  const usage = page.getByRole("region", { name: "用量记录" });
+  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(usage.getByRole("heading", { name: "用量记录" })).toBeVisible();
+  await usage.getByRole("button", { name: "全部变动" }).click();
+  await expect(usage.getByText("暂无符合条件的用量记录。")).toBeVisible();
+
+  await page.getByRole("navigation", { name: "工作台导航" }).getByRole("link", { name: "充值中心" }).click();
+  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const wallet = page.getByRole("region", { name: "企业钱包可用余额" });
+  await expect(wallet.getByText("¥120.00").first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "使用充值余额" })).toBeVisible();
+  await expect(page.getByText("暂无钱包流水")).toBeVisible();
+  await page.getByRole("link", { name: "查看账单与订单" }).click();
+
+  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const orderFilters = page.getByRole("form", { name: "订单筛选" });
+  const orders = page.getByRole("region", { name: "订单列表" });
+  await expect(page.getByRole("region", { name: "支出概览" })).toBeVisible();
+  await expect(orders.getByText("AI 点数 × 3")).toBeVisible();
+  const controlsFit = () => orderFilters.evaluate(form => form.scrollWidth <= form.clientWidth + 1);
+  expect(await controlsFit()).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await controlsFit()).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await orders.focus();
+  await expect(orders).toBeFocused();
+  await orders.getByRole("link", { name: "详情" }).click();
+  await expect(page.getByRole("heading", { name: "订单详情", exact: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "订单项目明细" }).getByText("AI 点数", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "返回账单与订单" }).click();
+  await expect(orders.getByText("AI 点数 × 3")).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
 test.describe("workbench notification and store overlays", () => {
   test.skip(process.env.LISTINGKIT_NOTIFICATION_CENTER_ENABLED !== "true" || process.env.CHATWOOT_API_TOKEN !== "overlay-synthetic-only", "Requires the loopback notification and support fixture settings.");
 

@@ -16,6 +16,7 @@ import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { AccountDialog } from "../account/account-dialog";
 import { resourceDefinitions } from "./resource-catalog-display";
 import styles from "./commercial.module.css";
+import subpageStyles from "./commercial-subpages.module.css";
 export { PlansOverview as CommercialOverviewView } from "./plans-overview";
 
 const reasons: Record<string, string> = {
@@ -282,7 +283,8 @@ export function UsageDetailsView({
   ];
   const categories = [{ name: "全部资源", type: undefined }, ...resourceDefinitions];
   return (
-    <Card role="region" aria-label="用量记录" className={`${styles.panel} ${styles.usagePanel}`}>
+    <Card role="region" aria-labelledby="usage-records-title" className={`${subpageStyles.panel} ${styles.usagePanel}`}>
+      <h2 id="usage-records-title" className={subpageStyles.title}>用量记录</h2>
       <div className={styles.usageFilterGroups}>
         <div role="group" aria-label="记录范围" className={styles.usageCategories}>
           {ranges.map(({ deductions, name }) => (

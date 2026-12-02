@@ -189,9 +189,8 @@ it("renders owner-backed orders and submits bounded search and date/type/status 
     from: "2026-08-31T16:00:00.000Z",
     until: "2026-09-23T16:00:00.000Z",
   });
-  expect(
-    screen.getByText(/不提供购买、退款、发票开具或导出写操作/),
-  ).toBeVisible();
+  expect(screen.getByRole("note")).toHaveTextContent("导出、发票管理和退款暂未开放");
+  expect(screen.queryByRole("button", { name: /导出|发票|退款/ })).not.toBeInTheDocument();
 });
 
 it("restores applied ledger filters when a query remounts the view", () => {
