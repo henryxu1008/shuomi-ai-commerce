@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import {listingStageHref, type ListingStageContext} from "@/lib/workbench/listing-navigation";
-import { ListingStageTabs } from "./listing-stage-tabs";
+import { ListingStagePage } from "./listing-stage-page";
 import {completionDraftHref} from "@/lib/contracts/completion-draft-navigation";
 import Image from "next/image";
 import {useEffect,useMemo,useState} from "react";
@@ -12,7 +12,7 @@ import {Card} from "@/components/ui/card";
 import {Input} from "@/components/ui/input";
 import {Select} from "@/components/ui/select";
 import {Table,TableHeader,TableHead,TableBody,TableRow,TableCell} from "@/components/ui/table";
-import {ConsolePage,ConsoleState} from "../console/console-page";
+import {ConsoleState} from "../console/console-page";
 import {CompletionDraftPage} from "./completion-draft-page";
 import {listSupplyPreparations,readSupplyPreparation,listSupplyCompletionDrafts,type SupplyScope} from "@/lib/api/supply-chain";
 import {type SupplyCompletionDraft,type SupplyPreparation} from "@/lib/contracts/supply-chain";
@@ -22,7 +22,7 @@ export function CompletionDraftsPage({initialPreparation,initialSource,fullAvail
  const scope=useMemo(()=>userId&&organizationId?{userId,organizationId}:null,[userId,organizationId]);
  if(context.isLoading||context.isSwitching)return <ConsoleState kind="loading" title="正在确认当前企业"/>;
  if(!scope||context.error||context.blockingError||context.selectionRequired)return <ConsoleState kind="error" title="请先确认登录身份与当前企业"/>;
- if(!context.permissions.includes("workbench.supply.read"))return <ConsoleState kind="unavailable" title="当前身份没有供应链查看权限"/>;
+ if(!context.permissions.includes("workbench.supply.read"))return <ConsoleState kind="unavailable" title="当前成员没有查看刊登管理的权限"/>;
  if(initialSource)return <CompletionDraftPage sourceId={initialSource} preparationId={initialPreparation} sheinAvailable={fullAvailable}/>;
  return <ScopedCompletionDrafts key={`${userId}:${organizationId}:${initialPreparation??""}`} scope={scope} initialPreparation={initialPreparation} fullAvailable={fullAvailable}/>;
 }
@@ -44,8 +44,9 @@ function ScopedCompletionDrafts({scope,initialPreparation,fullAvailable}:{scope:
  },[scope,selected,after,keyword,reload]);
  const localStageContext:ListingStageContext={preparation:selected,mode:fullAvailable?"local":undefined};
  const waiting=listingStageHref("waiting",localStageContext);
- return <ConsolePage title="商品刊登" description="补充商品资料，保存后继续编辑；配置店铺后再按平台要求适配。" actions={<><Button asChild variant="outline"><Link href={waiting}>从待上传创建草稿</Link></Button><Button variant="outline" disabled={loading||!selected} onClick={()=>{setLoading(true);setError(false);setReload(v=>v+1)}}>刷新</Button></>}>
-    <ListingStageTabs current="missing" context={localStageContext}/>
+ return <ListingStagePage
+   current="missing"
+   context={localStageContext} description="补充商品资料，保存后继续编辑；配置店铺后再按平台要求适配。" actions={<><Button asChild variant="outline"><Link href={waiting}>从待上传创建草稿</Link></Button><Button variant="outline" disabled={loading||!selected} onClick={()=>{setLoading(true);setError(false);setReload(v=>v+1)}}>刷新</Button></>}>
   <div className="mb-5 flex items-start gap-3 rounded-lg border border-info-foreground bg-info p-4 text-sm text-info-foreground"><Image src="/supply-completion-document.svg" width={24} height={24} alt=""/><div><p className="font-medium">未绑定店铺，平台规则待配置</p><p className="mt-1">{selected?`当前批次已保存 ${total} 份待补全草稿。`:"选择已转入的商品批次查看草稿。"} 标题和描述独立保存，原始商品资料继续保留。</p></div></div>
   {fullAvailable?<p className="mb-4 text-sm"><Link href={`/workbench/listing/missing?${new URLSearchParams({...selected?{preparation:selected}:{},mode:"platform"})}`} className="text-primary underline">查看已绑定店铺的待补全商品</Link></p>:null}
   <form className="mb-5 flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4" onSubmit={e=>{e.preventDefault();setAfter(undefined);setKeyword(search);setError(false);setLoading(true);setReload(v=>v+1)}}>
@@ -60,5 +61,5 @@ function ScopedCompletionDrafts({scope,initialPreparation,fullAvailable}:{scope:
    <div className="flex justify-end gap-2 border-t p-4">{after?<Button variant="outline" size="sm" onClick={()=>{setAfter(undefined);setLoading(true);setError(false)}}>首页</Button>:null}{next?<Button variant="outline" size="sm" onClick={()=>{setAfter(next);setLoading(true);setError(false)}}>下一页商品</Button>:null}</div>
   </Card>}
   {nextBatch?<Button className="mt-4" variant="outline" onClick={()=>{setBatchAfter(nextBatch);setAfter(undefined);setNext(undefined);setTotal(0);setSelected("");setItems([]);setLoading(true);setError(false)}}>下一页批次</Button>:null}
- </ConsolePage>;
+ </ListingStagePage>;
 }

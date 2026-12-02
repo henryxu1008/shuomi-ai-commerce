@@ -104,21 +104,6 @@ const introductions = {
       [["平台订单", "状态、时限与收货观察"], ["企业库存", "以实际收货和交接为准"], ["操作确认", "逐笔核对平台操作内容"]],
     ],
   },
-  stores: {
-    label: "店铺中心", title: "统一管理店铺、商品与订单，让经营链路更清晰",
-    subtitle: "店铺中心负责维护店铺授权、查看商品与订单；经营分析和AI执行分别进入对应业务模块。",
-    entries: [
-      ["01 · 店铺资产", "我的店铺", "管理店铺授权、经营站点、店铺服务和连接状态。", "适合：绑定、授权和维护店铺", "管理我的店铺", "/workbench/stores"],
-      ["02 · 商品资产", "店铺商品", "查看平台商品详情、刊登状态、库存信息和最近同步结果。", "适合：查看店铺内的商品资产", "查看店铺商品", "/workbench/store-products"],
-      ["03 · 平台记录", "平台订单记录", "同步并查看订单详情、物流、包裹和异常。", "适合：查看原平台订单与物流记录", "查看平台订单记录", "/workbench/store-orders/records"],
-    ],
-    flowTitle: "店铺业务如何流转", flowSubtitle: "从绑定店铺到查看订单履约，只需四步",
-    steps: [["绑定并授权店铺", "完成平台、站点和店铺信息配置"], ["同步店铺商品", "拉取在线商品、刊登与库存状态"], ["同步并查看订单", "统一查看订单详情、物流和异常"], ["到平台处理履约", "发货、售后与退款在平台完成"]],
-    notes: [
-      ["业务协同", "店铺业务如何协同", "我的店铺负责授权与服务，店铺商品负责商品查看，订单履约负责订单与物流事实查看。", "绑定店铺 → 同步商品 → 查看订单"],
-      ["使用边界", "经营分析与AI执行统一分工", "经营数据与预警进入运营驾驶舱，商品优化和运营任务进入AI工作台。", "当前商品和订单只读 · 发货与售后到平台处理"],
-    ],
-  },
 };
 
 export function PrimaryIntroduction({ kind, available = introductions[kind].entries.map(() => true), entryHrefs, notice, actions, children }: { kind: keyof typeof introductions; available?: readonly boolean[]; entryHrefs?: readonly string[]; notice?: string; actions?: ReactNode; children?: ReactNode }) {

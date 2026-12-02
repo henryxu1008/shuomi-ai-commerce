@@ -63,7 +63,7 @@ func composeProductCollectionService(ctx context.Context, db *gorm.DB, dependenc
 	if err != nil {
 		return nil, err
 	}
-	history, err := productsourcing.NewOwnHistoryReader(db)
+	history, err := newOwnProductHistoryReader(db)
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +73,10 @@ func composeProductCollectionService(ctx context.Context, db *gorm.DB, dependenc
 	}
 	return service.WithSnapshots(snapshots).WithOwnHistory(history).WithSourceQuotes(quotes), nil
 }
+func newOwnProductHistoryReader(db *gorm.DB) (sourcing.OwnHistoryReadStore, error) {
+	return productsourcing.NewOwnHistoryReader(db)
+}
+
 func buildProductCollectionModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, supply ...bool) (kernelmodule.Module, error) {
 	service, err := buildProductCollectionService(ctx, db, dependencies, permissions, supply...)
 	if err != nil {

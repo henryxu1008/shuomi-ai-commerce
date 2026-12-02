@@ -32,18 +32,44 @@ it("takes the previous procurement link to the Orders purchase step with its ori
  const searchParams=Promise.resolve({storeId:"store-1",sourceId:"source-1",kind:"platform_supply",step:"stock"});
  await expect(ProcurementEntry({searchParams})).rejects.toMatchObject({message:"NEXT_REDIRECT",digest:expect.stringContaining(";/workbench/store-orders/fulfill?step=purchase&storeId=store-1&sourceId=source-1&kind=platform_supply;")});
 });
-it.each(["ready","missing","review","uploaded"])("explains admission for recognized closed stage %s instead of returning 404", async stage => {
+it.each([
+ ["ready", "刊登管理"],
+ ["missing", "待补全"],
+ ["review", "待审核"],
+ ["uploaded", "已上传"],
+])("keeps the %s stage header and navigation when the platform is unavailable", async (stage, title) => {
  vi.stubEnv("LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED", "true");
  vi.stubEnv("LISTINGKIT_ACQUISITION_PLANS_ENABLED", "true");
  vi.stubEnv("LISTINGKIT_SUPPLY_CHAIN_ENABLED", "false");
  const preparation="550e8400-e29b-41d4-a716-446655440000";
  render(await Stage({params:Promise.resolve({stage}),searchParams:Promise.resolve({preparation})}));
- expect(screen.getByText("平台处理尚未配置")).toBeVisible();
+ expect(screen.getByText("当前阶段暂未开放")).toBeVisible();
+ expect(screen.getByText("可返回待上传查看已保存的商品和批次。")).toBeVisible();
+ expect(screen.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+ const stageNav = screen.getByRole("navigation", { name: "商品刊登阶段" });
+ expect(stageNav.querySelector('[aria-current="page"]')?.textContent).toBe(stage === "ready" ? undefined : title);
  expect(screen.getByRole("navigation",{name:"商品刊登阶段"})).toBeVisible();
  expect(screen.getByRole("link",{name:"待上传"})).toHaveAttribute("href","/workbench/listing/waiting?preparation="+preparation);
+ const parent = screen.getByRole("navigation", { name: "面包屑" });
+ const listingPath = parent.querySelector('a[href^="/workbench/listing"]');
+ if (stage !== "ready") expect(listingPath).toHaveAttribute("href", "/workbench/listing/waiting?preparation=" + preparation);
  expect(fixture.preparations).not.toHaveBeenCalled();
  expect(fixture.supply).not.toHaveBeenCalled();
 });
+it.each([
+ ["waiting", "true", "false"],
+ ["review", "false", "true"],
+])("does not suggest returning to a closed waiting stage from %s", async (stage, collections, preparation) => {
+ vi.stubEnv("LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED", collections);
+ vi.stubEnv("LISTINGKIT_ACQUISITION_PLANS_ENABLED", preparation);
+ vi.stubEnv("LISTINGKIT_SUPPLY_CHAIN_ENABLED", "false");
+ vi.stubEnv("LISTINGKIT_SUPPLY_COMPLETION_DRAFTS_ENABLED", "false");
+ render(await Stage({ params: Promise.resolve({ stage }), searchParams: Promise.resolve({}) }));
+ expect(screen.getByText("当前环境暂不能办理商品刊登。")).toBeVisible();
+ expect(screen.queryByRole("link", { name: "刊登管理" })).not.toBeInTheDocument();
+ expect(screen.queryByText("可返回待上传查看已保存的商品和批次。")).not.toBeInTheDocument();
+});
+
 it("does not admit unknown stage names", async () => {
  await expect(Stage({params:Promise.resolve({stage:"unknown"}),searchParams:Promise.resolve({})})).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
 });
@@ -93,7 +119,7 @@ it("opens native waiting and missing entries with drafts alone, keeping platform
  render(await Stage({params:Promise.resolve({stage:"missing"}),searchParams:Promise.resolve({preparation,source})}));
  expect(fixture.completion.mock.lastCall?.[0]).toMatchObject({initialPreparation:preparation,initialSource:source});expect(fixture.supply).not.toHaveBeenCalled();cleanup();
  render(await Stage({params:Promise.resolve({stage:"waiting"}),searchParams:Promise.resolve({preparation})}));expect(fixture.preparations.mock.lastCall?.[0]).toMatchObject({completionAvailable:true});cleanup();
- render(await Stage({params:Promise.resolve({stage:"ready"}),searchParams:Promise.resolve({})}));expect(screen.getByText("平台处理尚未配置")).toBeVisible();cleanup();
+ render(await Stage({params:Promise.resolve({stage:"ready"}),searchParams:Promise.resolve({})}));expect(screen.getByText("当前阶段暂未开放")).toBeVisible();cleanup();
 });
 
 it("opens an exact saved report record without a current store or head", async () => {

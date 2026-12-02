@@ -1,0 +1,175 @@
+package imageagentapp
+
+import (
+	"context"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
+)
+
+type DeliveryMaterials struct {
+	Sources           asset.SourceSelectionReader
+	WriteSources      asset.SourceSelectionReader
+	Publications      sourcing.PublicationReadStore
+	IdentifyOriginals func(catalog.PublishedSnapshot) []asset.SourceImage
+	Approvals         asset.ApprovalCommitReader
+	Candidates        asset.ImageCandidateSelectionReader
+	MethodUse         asset.ImageSelectionUseGuard
+	RunAdmission      asset.ImageSetMutationAdmission
+	LocalAdmission    func(context.Context, asset.SourceSelection) error
+	OwnedSource       func(context.Context, string, string, int64) ([]byte, bool, error)
+	ExternalSource    SourceByteReader
+	Generated         GeneratedMaterialByteReader
+}
+
+func (r DeliveryMaterials) ReadDeliverySource(ctx context.Context, input asset.SourceSelectionRequest) (asset.SourceSelection, error) {
+	if input.ContextKind != string(imageagent.ImageSourceListing) || input.TargetPlatform != "product" {
+		return asset.SourceSelection{}, asset.ErrSourceApprovalForbidden
+	}
+	source, err := r.Sources.ReadSourceSelection(ctx, input)
+	if err != nil {
+		return asset.SourceSelection{}, err
+	}
+	if !source.OwnProduct || source.GeneratedArtwork {
+		return asset.SourceSelection{}, asset.ErrSourceApprovalForbidden
+	}
+	return source, nil
+}
+
+func deliveryRunCommand(selection asset.DeliverySelection) asset.ImageSetCommand {
+	command := asset.ImageSetCommand{Source: selection.Source}
+	for _, slot := range selection.Slots {
+		if c := slot.Material.Candidate; c != nil {
+			command.Choices = append(command.Choices, *c)
+			command.ApprovingResult = asset.ImageSetResultBinding{RunID: c.RunID, PlanRevision: c.PlanRevision, ResultDigest: c.ResultDigest}
+		}
+	}
+	return command
+}
+
+func (r DeliveryMaterials) VerifyDeliveryControl(ctx context.Context, source asset.SourceSelection, selection asset.DeliverySelection) error {
+	if r.LocalAdmission == nil || r.WriteSources == nil {
+		return asset.ErrSourceApprovalForbidden
+	}
+	current, err := r.WriteSources.ReadSourceSelection(ctx, selection.Source)
+	if err != nil {
+		return err
+	}
+	if !current.OwnProduct || current.ActorID != source.ActorID || current.MemberID != source.MemberID || current.ProductKey != source.ProductKey || current.TenantID != source.TenantID {
+		return asset.ErrSourceApprovalForbidden
+	}
+	return r.LocalAdmission(ctx, source)
+}
+
+func (r DeliveryMaterials) VerifyDeliveryWrite(ctx context.Context, source asset.SourceSelection, selection asset.DeliverySelection) error {
+	if err := r.VerifyDeliveryControl(ctx, source, selection); err != nil {
+		return err
+	}
+	command := deliveryRunCommand(selection)
+	if len(command.Choices) == 0 {
+		return nil
+	}
+	if r.RunAdmission == nil {
+		return asset.ErrSourceApprovalForbidden
+	}
+	return r.RunAdmission(ctx, source, command)
+}
+
+func (r DeliveryMaterials) AcquireDeliveryWrite(ctx context.Context, source asset.SourceSelection, selection asset.DeliverySelection) (func(), error) {
+	if err := r.VerifyDeliveryWrite(ctx, source, selection); err != nil {
+		return nil, err
+	}
+	command := deliveryRunCommand(selection)
+	if len(command.Choices) == 0 {
+		return func() {}, nil
+	}
+	if r.MethodUse == nil {
+		return nil, asset.ErrSourceApprovalForbidden
+	}
+	return r.MethodUse.AcquireImageSetSelection(ctx, source, command)
+}
+
+func (r DeliveryMaterials) ReadDeliveryMaterial(ctx context.Context, source asset.SourceSelection, material asset.DeliveryMaterial) ([]byte, error) {
+	if material.SourceID != "" {
+		return r.original(ctx, source, material.SourceID)
+	}
+	if r.Generated == nil {
+		return nil, asset.ErrRepositoryUnavailable
+	}
+	if c := material.Candidate; c != nil {
+		if r.Candidates == nil {
+			return nil, asset.ErrRepositoryUnavailable
+		}
+		binding := asset.ImageSetResultBinding{RunID: c.RunID, PlanRevision: c.PlanRevision, ResultDigest: c.ResultDigest}
+		result, err := r.Candidates.ReadImageSetCandidate(ctx, source, binding, *c)
+		if err != nil {
+			return nil, err
+		}
+		return r.Generated(ctx, source, result.Asset, asset.ImageDeliveryInputLimit)
+	}
+	approved, err := ReadApprovedDeliveryImages(ctx, r.Approvals, source, material.ApprovalActionID)
+	if err != nil {
+		return nil, err
+	}
+	for _, image := range approved {
+		if image.ID == material.AssetID {
+			return r.Generated(ctx, source, image, asset.ImageDeliveryInputLimit)
+		}
+	}
+	return nil, asset.ErrSourceApprovalForbidden
+}
+
+func ReadApprovedDeliveryImages(ctx context.Context, approvals asset.ApprovalCommitReader, source asset.SourceSelection, actionID string) ([]asset.ApprovedAsset, error) {
+	commit, err := approvals.ReadApprovalCommit(ctx, source.TenantID, actionID)
+	if err != nil {
+		return nil, err
+	}
+	expected := asset.SourceSelectionRequest{ContextKind: source.ContextKind, ItemID: source.ItemID,
+		OriginalPublicationID: source.OriginalPublicationID, OriginalSnapshotVersion: source.OriginalSnapshotVersion,
+		EffectiveCatalogVersion: source.EffectiveCatalogVersion, ApplyReceiptID: source.ApplyReceiptID, TargetPlatform: "product"}
+	if commit.TenantID != source.TenantID || commit.ProductKey != source.ProductKey || commit.ActionID != actionID ||
+		commit.TargetPlatform != "product" || commit.SourceSnapshotVersion != source.EffectiveCatalogVersion ||
+		commit.ImageSet == nil || commit.ImageSet.Source != expected {
+		return nil, asset.ErrSourceApprovalForbidden
+	}
+	var generated []asset.ApprovedAsset
+	for _, image := range commit.Assets {
+		if image.GenerationEvidence != nil {
+			generated = append(generated, image)
+		}
+	}
+	return generated, nil
+}
+
+func (r DeliveryMaterials) original(ctx context.Context, source asset.SourceSelection, id string) ([]byte, error) {
+	for _, original := range source.Images {
+		if original.ID != id {
+			continue
+		}
+		fact, err := r.Publications.Read(ctx, source.TenantID, source.OriginalPublicationID)
+		if err != nil {
+			return nil, err
+		}
+		receipt := fact.Receipt
+		if receipt.ActorID != source.ActorID || receipt.OrganizationID != source.TenantID || receipt.ProductKey != source.ProductKey ||
+			receipt.CatalogPublicationID != source.OriginalPublicationID || receipt.CatalogVersion != source.OriginalSnapshotVersion ||
+			receipt.Producer != (sourcing.ProducerDescriptor{Kind: "own_product", Version: "v1"}) {
+			return nil, asset.ErrSourceApprovalForbidden
+		}
+		published := catalog.PublishedSnapshot{Identity: catalog.SnapshotIdentity{TenantID: receipt.OrganizationID, ProductKey: receipt.ProductKey},
+			Version: receipt.CatalogVersion, PublicationID: receipt.CatalogPublicationID, Snapshot: fact.Snapshot}
+		for _, verified := range r.IdentifyOriginals(published) {
+			if verified.ID == original.ID && verified.URL == original.URL {
+				raw, handled, err := r.OwnedSource(ctx, receipt.ActorID, original.URL, collection.MaxMediaBytes)
+				if handled || err != nil {
+					return raw, err
+				}
+				return r.ExternalSource(ctx, imageagent.AuthorizedAsset{ID: original.ID, URL: original.URL}, asset.ImageDeliveryInputLimit)
+			}
+		}
+	}
+	return nil, asset.ErrSourceApprovalForbidden
+}

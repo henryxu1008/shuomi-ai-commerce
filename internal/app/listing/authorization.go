@@ -72,6 +72,15 @@ func (a OrganizationExecutionAuthorizer) AuthorizeExecution(ctx context.Context,
 	if permission != collection.PermissionRead && permission != collection.PermissionManage && permission != preparation.PermissionRead && permission != preparation.PermissionManage && permission != preparation.PermissionSubmit {
 		return collection.ErrForbidden
 	}
+	return a.authorizePermission(ctx, scope, permission)
+}
+
+// A manual image delivery still checks its Supply source separately.
+func (a OrganizationExecutionAuthorizer) AuthorizeImageWrite(ctx context.Context, scope collection.Scope) error {
+	return a.authorizePermission(ctx, scope, authz.PermissionImageAgentWrite)
+}
+
+func (a OrganizationExecutionAuthorizer) authorizePermission(ctx context.Context, scope collection.Scope, permission string) error {
 	roles, err := a.current(ctx, scope)
 	if err != nil {
 		return err
@@ -123,18 +132,7 @@ func (a OrganizationExecutionAuthorizer) AuthorizeImageExecution(ctx context.Con
 }
 
 func (a OrganizationExecutionAuthorizer) AuthorizeImageSource(ctx context.Context, scope collection.Scope) error {
-	roles, err := a.current(ctx, scope)
-	if err != nil {
-		return err
-	}
-	allowed, err := authz.AuthorizeOrganization(ctx, a.Permissions, scope.ActorID, scope.OrganizationID, roles, authz.PermissionProductSourcingWrite)
-	if err != nil {
-		return collection.ErrUnavailable
-	}
-	if !allowed {
-		return collection.ErrForbidden
-	}
-	return nil
+	return a.authorizePermission(ctx, scope, authz.PermissionProductSourcingWrite)
 }
 func (a OrganizationExecutionAuthorizer) AuthorizeProductExecution(ctx context.Context, subject storecenter.ProductExecutionSubject) (storecenter.ProductExecutionAuthorization, error) {
 	scope := collection.Scope{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}
