@@ -8,11 +8,9 @@ import (
 	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	appruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
-	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -43,10 +41,15 @@ func buildImageDelivery(ctx context.Context, cfg *config.Config, productDB, reso
 	}, nil
 }
 
-func imageDeliveryAdmission(configuration *configstore.Store, live listingapp.OrganizationExecutionAuthorizer) func(context.Context, asset.SourceSelection) error {
+type imageDeliveryConfiguration interface {
+	ReadAgent(context.Context, agent.Scope, string) (agentconfig.OrganizationAgent, error)
+	ReadExecutionMode(context.Context, agent.ExecutionIdentity, agentconfig.ResolvedModeSubject) (agentconfig.ExecutionModeRecord, error)
+}
+
+func imageDeliveryAdmission(configuration imageDeliveryConfiguration, live listingapp.OrganizationExecutionAuthorizer) func(context.Context, asset.SourceSelection) error {
 	return func(ctx context.Context, source asset.SourceSelection) error {
 		scope := collection.Scope{OrganizationID: source.TenantID, ActorID: source.ActorID, MemberID: source.MemberID}
-		if err := live.AuthorizeExecution(ctx, scope, authz.PermissionImageAgentWrite); err != nil {
+		if err := live.AuthorizeImageWrite(ctx, scope); err != nil {
 			return err
 		}
 		identity := agent.ExecutionIdentity{OrganizationID: source.TenantID, ActorID: source.ActorID, MemberID: source.MemberID}
