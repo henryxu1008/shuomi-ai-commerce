@@ -5,6 +5,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"net/url"
+	"path"
 	"strings"
 )
 
@@ -26,35 +27,53 @@ func (m SourceMedia) ReadAuthorizedPublished(ctx context.Context, originalActor,
 	return readAuthorizedPublishedSourceMedia(ctx, m.Storage, originalActor, rawURL, maximum)
 }
 
-// readAuthorizedPublishedSourceMedia consumes the original owner proof through
-// a port that does not grant a caller permission to write source media.
-func readAuthorizedPublishedSourceMedia(ctx context.Context, storage sourceMediaObjectReader, originalActor, rawURL string, maximum int64) ([]byte, bool, error) {
+// MatchesPublishedReference checks an already-authorized publication's exact
+// upload reference without downloading its bytes.
+func (m SourceMedia) MatchesPublishedReference(ctx context.Context, originalActor, rawURL string) bool {
+	key, _, err := publishedSourceMediaKey(ctx, m.Storage, originalActor, rawURL)
+	return err == nil && key != ""
+}
+
+func publishedSourceMediaKey(ctx context.Context, storage sourceMediaObjectReader, originalActor, rawURL string) (string, bool, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, true, collection.ErrInvalid
+		return "", true, collection.ErrInvalid
 	}
 	if !strings.Contains(u.Path, "/product-source/") {
-		return nil, false, nil
+		return "", false, nil
 	}
-	if ctx == nil || storage == nil || maximum < 1 || maximum > collection.MaxMediaBytes {
-		return nil, true, collection.ErrUnavailable
+	if ctx == nil || storage == nil {
+		return "", true, collection.ErrUnavailable
 	}
 	i, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 	if !ok || i.TenantID != i.EffectiveOrganizationID || i.EffectiveMemberID == "" {
-		return nil, true, collection.ErrForbidden
+		return "", true, collection.ErrForbidden
 	}
 	owner := collection.Scope{OrganizationID: i.TenantID, ActorID: originalActor, MemberID: i.EffectiveMemberID}
 	if owner.Validate() != nil {
-		return nil, true, collection.ErrForbidden
+		return "", true, collection.ErrForbidden
 	}
 	parts := strings.Split(u.Path, "/")
 	hash := parts[len(parts)-1]
 	if !mediaHash.MatchString(hash) {
-		return nil, true, collection.ErrInvalid
+		return "", true, collection.ErrInvalid
 	}
 	key := mediaKey(owner, collection.MediaIdentity{Hash: hash})
 	if storage.PublicURL(key) != rawURL {
-		return nil, true, collection.ErrForbidden
+		return "", true, collection.ErrForbidden
+	}
+	return key, true, nil
+}
+
+// readAuthorizedPublishedSourceMedia consumes the original owner proof through
+// a port that does not grant a caller permission to write source media.
+func readAuthorizedPublishedSourceMedia(ctx context.Context, storage sourceMediaObjectReader, originalActor, rawURL string, maximum int64) ([]byte, bool, error) {
+	key, handled, err := publishedSourceMediaKey(ctx, storage, originalActor, rawURL)
+	if !handled || err != nil {
+		return nil, handled, err
+	}
+	if maximum < 1 || maximum > collection.MaxMediaBytes {
+		return nil, true, collection.ErrUnavailable
 	}
 	raw, meta, err := storage.ReadObject(ctx, key, maximum)
 	if err != nil {
@@ -63,7 +82,7 @@ func readAuthorizedPublishedSourceMedia(ctx context.Context, storage sourceMedia
 	if !meta.Exists || meta.ContentLength != int64(len(raw)) || len(raw) == 0 || int64(len(raw)) > maximum {
 		return nil, true, collection.ErrConflict
 	}
-	image, err := inspectSourceMedia(collection.MediaIdentity{Hash: hash, Bytes: meta.ContentLength}, raw)
+	image, err := inspectSourceMedia(collection.MediaIdentity{Hash: path.Base(key), Bytes: meta.ContentLength}, raw)
 	if err != nil || image.MediaType != meta.ContentType {
 		return nil, true, collection.ErrConflict
 	}

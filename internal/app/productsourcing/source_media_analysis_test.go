@@ -24,6 +24,13 @@ func TestAnalysisReadsAuthorizedPublishedMediaWithoutWriteGrantOrPublicFallback(
 	key := mediaKey(owner, collection.MediaIdentity{Hash: hash})
 	storage := &mediaStorage{values: map[string]s3.ImmutableObjectPut{key: {Key: key, Data: raw, SizeBytes: int64(len(raw)), ContentType: "image/png"}}}
 	ctx := authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "reader", EffectiveMemberID: "reader-member"})
+	media := SourceMedia{Storage: storage}
+	published := storage.PublicURL(key)
+	require.True(t, media.MatchesPublishedReference(ctx, "original-owner", published))
+	require.False(t, media.MatchesPublishedReference(ctx, "wrong-owner", published))
+	require.False(t, media.MatchesPublishedReference(ctx, "original-owner", "https://localhost:36520/"+key))
+	otherOrg := authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{TenantID: "other-org", EffectiveOrganizationID: "other-org", UserID: "reader", EffectiveMemberID: "reader-member"})
+	require.False(t, media.MatchesPublishedReference(otherOrg, "original-owner", published))
 	content, handled, err := (SourceMedia{Storage: storage}).ReadAuthorizedPublished(ctx, "original-owner", storage.PublicURL(key), 1024)
 	require.NoError(t, err)
 	require.True(t, handled)
