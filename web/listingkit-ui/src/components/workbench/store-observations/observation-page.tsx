@@ -616,9 +616,9 @@ function ScopedPage({
       ) : data ? (
         <>
           <p className={styles.coverage} role="status">
-            {data.complete
-              ? "已完成所选店铺的范围遍历。"
-              : "覆盖不完整：含未同步、部分结果或当前不可用的店铺。"}
+            {kind === "products"
+              ? data.complete ? "已读取所选店铺的商品。" : "部分店铺暂无完整的商品同步结果。"
+              : data.complete ? "已完成所选店铺的范围遍历。" : "覆盖不完整：含未同步、部分结果或当前不可用的店铺。"}
             {partial ? " 当前查看指定同步的部分结果。" : ""}
             {kind === "products" ? "统计按当前筛选条件汇总。平台商品在同步期间可能发生变化。" : !singleStoreOrder ? "统计基于全部筛选结果，平台列表不保证取得期间的原子快照。" : ""}
             {kind === "orders" && !singleStoreOrder ? "今日按 UTC+8 下单时间统计。" : ""}
@@ -684,7 +684,7 @@ function ScopedPage({
             <section aria-labelledby="store-products-list">
               <div className={styles.productListHeading}>
                 <h2 id="store-products-list">商品列表</h2>
-                <span>横向滚动可查看库存和详情入口</span>
+                <span>横向滚动可查看库存和状态</span>
               </div>
               <ProductTable rows={data.items} names={names} open={setSelected} />
             </section>

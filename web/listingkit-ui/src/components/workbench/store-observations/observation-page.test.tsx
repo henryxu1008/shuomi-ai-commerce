@@ -209,7 +209,7 @@ it("shows readonly incomplete observations without invented stock or pending rev
   expect(await screen.findByText("Sample Shoe")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "店铺商品" })).toBeInTheDocument();
   expect(screen.getAllByText("平台未提供").length).toBeGreaterThan(0);
-  expect(screen.getByText(/覆盖不完整/)).toBeInTheDocument();
+  expect(screen.getByText(/部分店铺暂无完整的商品同步结果/)).toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "去发货" }),
   ).not.toBeInTheDocument();

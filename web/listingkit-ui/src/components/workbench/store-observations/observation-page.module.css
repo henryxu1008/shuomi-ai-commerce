@@ -372,6 +372,15 @@
   .productListHeading span {
     display: inline;
   }
+
+  .productsPage .table th:last-child,
+  .productsPage .table td:last-child {
+    position: sticky;
+    inset-inline-end: 0;
+    z-index: 1;
+    background: var(--card);
+    border-inline-start: 1px solid var(--border);
+  }
 }
 
 @media (max-width: 540px) {
