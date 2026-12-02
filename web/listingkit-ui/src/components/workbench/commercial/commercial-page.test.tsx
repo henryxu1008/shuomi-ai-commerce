@@ -187,7 +187,10 @@ it("keeps available storage visible and read-only when resource balances fail", 
   expect(await balances.findByRole("alert")).toHaveTextContent("资源服务暂不可用");
   const capacity = within(balances.getByRole("region", { name: "企业存储容量" }));
   expect(await capacity.findByText("3.00 GiB")).toBeVisible();
+  expect(capacity.getByText("为上传、生成等操作暂留")).not.toBeVisible();
+  await userEvent.setup().click(capacity.getByText("查看容量明细"));
   expect(capacity.getByText("为上传、生成等操作暂留")).toBeVisible();
+  expect(capacity.getByText("3.00 GiB")).toBeVisible();
   expect(capacity.queryByRole("button", { name: "购买扩容包" })).not.toBeInTheDocument();
   expect(storage.getStorageOffers).not.toHaveBeenCalled();
 });
