@@ -3,7 +3,7 @@ import type { CatalogEntry } from "@/lib/contracts/agent-configuration";
 export const agentCategories = ["全部", "商品", "选品", "运营", "广告", "客服", "数据"] as const;
 export type AgentCategory = (typeof agentCategories)[number];
 type AgentId = CatalogEntry["agent"]["agentId"];
-export const agentGroups: readonly {
+const agentGroups: readonly {
   id: string;
   agentIds: readonly AgentId[];
   category: AgentCategory;
