@@ -225,3 +225,25 @@ it("restores the exact original intent without resending and cancels using that 
   );
   expect(calls.some((call) => call.action === "receive")).toBe(false);
 });
+
+it("opens procurement directly, then returns to the same original", async () => {
+  location.search = "?step=purchase";
+  window.history.replaceState(null, "", "/workbench/store-orders/fulfill?step=purchase");
+  mount();
+  expect(screen.getByRole("heading", { name: "采购管理", level: 1 })).toBeVisible();
+  expect(await screen.findByText("先查找采购对应的原单")).toBeVisible();
+  const form = () => within(screen.getByRole("form", { name: "查找采购原单" }));
+  await form().findByRole("option", { name: "Synthetic Store" });
+  await userEvent.selectOptions(form().getByRole("combobox", { name: "当前授权店铺" }), "store");
+  await userEvent.selectOptions(form().getByRole("combobox", { name: "原单类型" }), "platform_supply");
+  await userEvent.type(form().getByRole("textbox", { name: "平台原单号" }), "original");
+  await userEvent.click(form().getByRole("button", { name: "查看原单" }));
+  expect(await screen.findByText("平台原单 · original")).toBeVisible();
+  const tabs = screen.getByRole("navigation", { name: "履约子流程" });
+  expect(within(tabs).getByRole("button", { name: "采购与收货" })).toHaveAttribute("aria-current", "step");
+  await userEvent.click(within(tabs).getByRole("button", { name: "返回原单" }));
+  const params = new URLSearchParams(window.location.search);
+  expect(Object.fromEntries(params)).toEqual({ step: "source", storeId: "store", kind: "platform_supply", sourceId: "original" });
+  expect(screen.getByRole("heading", { name: "订单履约", level: 1 })).toBeVisible();
+  expect(calls.every(call => ["source", "catalog", "find_demand"].includes(call.action))).toBe(true);
+});

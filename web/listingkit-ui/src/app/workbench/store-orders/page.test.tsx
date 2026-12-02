@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import StoreOrdersPage from "./page";
 
@@ -7,11 +7,15 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/components/workbench/store-observations/observation-page", () => ({
   ObservationPage: () => <p>平台订单同步记录</p>,
 }));
-const state = vi.hoisted(() => ({ org: "org", available: true, failure: false }));
+const state = vi.hoisted(() => ({
+  org: "org", available: true, failure: false,
+  permissions: [] as string[], observationsAvailable: true,
+}));
 vi.mock("@/components/providers/workbench-context-provider", () => ({
   useWorkbenchContext: () => ({
     effectiveOrganization: { id: state.org }, user: { id: "user" },
-    permissions: ["workbench.fulfillment.read"],
+    permissions: state.permissions,
+    storeObservationsAvailable: state.observationsAvailable,
   }),
 }));
 vi.mock("@/lib/api/workbench-stores", () => ({
@@ -34,6 +38,8 @@ beforeEach(() => {
   detail.purchases[0].has_more_receipts = false;
   detail.purchases[0].receipts[0].lines[0].rejected_qty = 0;
   state.org = "org"; state.available = true; state.failure = false; commands.length = 0;
+  state.permissions = ["workbench.fulfillment.read", "workbench.store.read", "workbench.store.orders.read"];
+  state.observationsAvailable = true;
   vi.stubEnv("LISTINGKIT_ORDER_BUSINESS_CASE", JSON.stringify(reference));
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
     if (!init?.body) return Response.json({ available: state.available, addressConfigured: true, realPlatformValidation: "NOT_RUN" });
@@ -115,4 +121,21 @@ it("reports a case read failure without substituting fixture quantities", async 
   expect(await screen.findByText("业务案例暂时无法读取")).toBeVisible();
   expect(screen.queryByText("采购 6 件 · 合格收货 4 件")).not.toBeInTheDocument();
   expect(commands).toEqual(["find_demand"]);
+});
+
+it("shows the platform orders card as the direct path for members without fulfillment access", async () => {
+  state.permissions = ["workbench.store.read", "workbench.store.orders.read"];
+  await mount();
+  const records = screen.getByRole("region", { name: "平台订单记录" });
+  expect(within(records).getByRole("link", { name: "平台订单记录" })).toHaveAttribute("href", "/workbench/store-orders/records");
+  expect(screen.queryByRole("heading", { name: "采购与收货" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "订单业务如何流转" })).not.toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("shows fulfillment without a platform order records link when records access is missing", async () => {
+  state.permissions = ["workbench.fulfillment.read", "workbench.store.read"];
+  await mount();
+  expect(await screen.findByRole("link", { name: /进入采购与收货/ })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "平台订单记录" })).not.toBeInTheDocument();
 });

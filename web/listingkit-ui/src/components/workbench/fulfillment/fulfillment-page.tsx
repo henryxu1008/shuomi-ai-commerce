@@ -131,6 +131,7 @@ function ScopedPage({
   initialKind: FulfillmentInput["kind"];
 }) {
   const step = initialStep ?? "source";
+  const isPurchase = step === "purchase";
   const queries = useQueryClient(),
     prefix = useMemo(
       () => ["fulfillment", scope.organizationId, scope.userId],
@@ -429,9 +430,12 @@ function ScopedPage({
   };
   return (
     <ConsolePage
-      title="订单履约"
-      description="SHEIN 原单、原生 ERPNext 采购和库存、平台回执在同一流程中核对。真实平台联调待完成。"
-      breadcrumbs={findConsoleRoute(step === "purchase" ? purchaseManagementHref : "/workbench/store-orders/fulfill")?.trail}
+      className={isPurchase ? styles.navigationPage : undefined}
+      title={isPurchase ? "采购管理" : "订单履约"}
+      description={isPurchase
+        ? "根据平台原单查看采购单，核对供应商信息和分批收货记录。"
+        : "核对平台原单、采购收货、库存装箱和发货交接记录。"}
+      breadcrumbs={findConsoleRoute(isPurchase ? purchaseManagementHref : "/workbench/store-orders/fulfill")?.trail}
       actions={
         <Button
           variant="outline"
@@ -445,13 +449,14 @@ function ScopedPage({
       {caps.isPending ? (
         <ConsoleState kind="loading" title="正在确认履约能力…" />
       ) : !available ? (
-        <ConsoleState kind="unavailable" title="履约暂不可用">
-          请核对当前成员权限、官方连接、独立 ERP 站点与履约工作进程配置。
+        <ConsoleState kind="unavailable" title={isPurchase ? "采购管理暂不可用" : "履约暂不可用"}>
+          请联系企业管理员确认开通情况及当前成员权限。
         </ConsoleState>
       ) : (
         <>
           <ConsoleToolbar>
             <form
+              aria-label={isPurchase ? "查找采购原单" : undefined}
               className={styles.fields}
               onSubmit={(e) => {
                 e.preventDefault();
@@ -584,7 +589,7 @@ function ScopedPage({
                       selectView({ step: flow.id });
                     }}
                   >
-                    {flow.label}
+                    {isPurchase && flow.id === "source" ? "返回原单" : flow.label}
                   </Button>
                 ))}
               </nav>
@@ -1155,8 +1160,10 @@ function ScopedPage({
               ) : null}
             </>
           ) : (
-            <ConsoleState kind="empty" title="选择店铺并输入一笔平台原单">
-              只读取当前授权店铺的原单，不会自动接受订单、采购或发货。
+            <ConsoleState kind="empty" title={isPurchase ? "先查找采购对应的原单" : "选择店铺并输入一笔平台原单"}>
+              {isPurchase
+                ? "选择店铺和原单类型，输入平台原单号，再查看采购单和收货记录。"
+                : "只读取当前授权店铺的原单，不会自动接受订单、采购或发货。"}
             </ConsoleState>
           )}
         </>

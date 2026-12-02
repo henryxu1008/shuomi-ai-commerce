@@ -8,16 +8,21 @@ import { Card } from "@/components/ui/card";
 import { getWorkbenchStore } from "@/lib/api/workbench-stores";
 import { fulfillmentCapabilities, fulfillmentDetail, fulfillmentRequest, type FulfillmentScope } from "@/lib/api/fulfillment";
 import type { OrderBusinessCase } from "@/lib/contracts/order-business-case";
-import { ConsoleState } from "../console/console-page";
+import { findConsoleRoute } from "@/lib/workbench/console-navigation";
+import { ConsolePage, ConsoleState } from "../console/console-page";
 import { PrimaryIntroduction } from "../console/primary-introduction";
 import styles from "../console/primary-introduction.module.css";
+import fulfillmentStyles from "./fulfillment.module.css";
 
 export function OrderHomepage({ businessCase }: { businessCase?: OrderBusinessCase }) {
   const context = useWorkbenchContext();
   const organizationId = context.effectiveOrganization?.id ?? "";
   const userId = context.user?.id ?? "";
-  const readable = (context.permissions ?? []).includes("workbench.fulfillment.read");
+  const permissions = context.permissions ?? [];
+  const readable = permissions.includes("workbench.fulfillment.read");
   const ready = !!organizationId && !!userId && !context.isLoading && !context.isSwitching && !context.selectionRequired && !context.error && !context.blockingError;
+  const canReadRecords = ready && context.storeObservationsAvailable
+    && permissions.includes("workbench.store.read") && permissions.includes("workbench.store.orders.read");
   const scope = { organizationId, userId };
   const capabilities = useQuery({
     queryKey: ["orders-home", organizationId, userId, context.permissions],
@@ -26,12 +31,44 @@ export function OrderHomepage({ businessCase }: { businessCase?: OrderBusinessCa
     retry: false,
   });
   const available = ready && readable && capabilities.data?.available === true;
-  return <PrimaryIntroduction kind="orders" available={[available, available, available, available]}
-    actions={<Button asChild variant="outline"><Link href="/workbench/store-orders/records" prefetch={false}>平台订单记录</Link></Button>}>
-    {!ready ? <ConsoleState kind="unavailable" title="请先确认当前企业" /> : !readable ? <ConsoleState kind="unavailable" title="当前成员没有订单履约读取权限" /> : capabilities.isPending ? <ConsoleState kind="loading" title="正在确认订单履约能力…" /> : capabilities.data?.available !== true ? <ConsoleState kind="unavailable" title="当前环境未开放订单履约"><p>平台订单同步与记录可从上方入口单独查看。</p></ConsoleState> : <>
-      {businessCase?.organizationId === organizationId ? <SavedCase key={`${organizationId}:${userId}`} reference={businessCase} scope={scope} /> : null}
-    </>}
-  </PrimaryIntroduction>;
+  const recordsAction = canReadRecords ? (
+    <Button asChild variant={available ? "outline" : "default"}>
+      <Link href="/workbench/store-orders/records" prefetch={false}>平台订单记录</Link>
+    </Button>
+  ) : undefined;
+
+  if (available) {
+    return (
+      <PrimaryIntroduction kind="orders" actions={recordsAction}>
+        {businessCase?.organizationId === organizationId
+          ? <SavedCase key={`${organizationId}:${userId}`} reference={businessCase} scope={scope} />
+          : null}
+      </PrimaryIntroduction>
+    );
+  }
+
+  return (
+    <ConsolePage title="订单履约" breadcrumbs={findConsoleRoute("/workbench/store-orders")?.trail}
+      className={fulfillmentStyles.navigationPage}>
+      {recordsAction ? (
+        <Card className={fulfillmentStyles.recordsEntry} role="region" aria-labelledby="available-order-records">
+          <div>
+            <h2 id="available-order-records">平台订单记录</h2>
+            <p>查看已保存的平台订单、商品和物流记录。</p>
+          </div>
+          {recordsAction}
+        </Card>
+      ) : null}
+      {context.isLoading || context.isSwitching ? <ConsoleState kind="loading" title="正在确认当前企业…" />
+        : !ready ? <ConsoleState kind="unavailable" title="请先确认当前企业" />
+        : !readable ? <ConsoleState kind="unavailable" title="当前成员没有办理订单履约的权限" />
+        : capabilities.isPending ? <ConsoleState kind="loading" title="正在确认订单履约是否可用…" />
+        : capabilities.isError ? <ConsoleState kind="error" title="暂时无法确认订单履约是否可用">
+            <Button variant="outline" onClick={() => void capabilities.refetch()}>重试</Button>
+          </ConsoleState>
+        : <ConsoleState kind="unavailable" title="当前环境未开放订单履约" />}
+    </ConsolePage>
+  );
 }
 
 function caseLink(reference: OrderBusinessCase, step: string) {
