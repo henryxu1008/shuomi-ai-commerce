@@ -1,6 +1,10 @@
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {beforeEach,afterEach,it,expect,vi} from "vitest";
 import {ProjectPage} from "./project-page";
+import ActiveProjectList from "@/app/workbench/ai/projects/page";
+import RecentProjectList from "@/app/workbench/ai/projects/recent/page";
+import ArchivedProjectList from "@/app/workbench/ai/projects/archived/page";
+import ProjectDetail from "@/app/workbench/ai/projects/[projectId]/page";
 import {ProjectError} from "@/lib/api/project-center";
 const f=vi.hoisted(()=>({request:vi.fn(),research:vi.fn(),overview:vi.fn(),push:vi.fn(),context:{user:{id:"user-a"},effectiveOrganization:{id:"org-a"} as {id:string;capabilities?:{"workbench.chat.use":boolean}},aiWorkbenchAvailable:false,aiWorkbenchExecutionKind:undefined as "product.content.localize"|"product.title.optimize"|undefined,permissions:["workbench.project.read","workbench.project.manage"],projectCenterAvailable:true,isLoading:false,isSwitching:false,selectionRequired:false,error:null,blockingError:null,registerOrganizationSwitchGuard:()=>()=>{}}}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>f.context}));
@@ -32,6 +36,56 @@ it.each(["active","recent","templates","archived"] as const)("exposes all projec
  }
  await waitFor(()=>expect(f.request).toHaveBeenCalled());
 });
+
+it.each([
+  {view: "active", Page: ActiveProjectList, path: "/workbench/ai/projects", open: /查看项目/},
+  {view: "recent", Page: RecentProjectList, path: "/workbench/ai/projects/recent", open: /继续项目/},
+  {view: "archived", Page: ArchivedProjectList, path: "/workbench/ai/projects/archived", open: /查看归档/},
+] as const)("returns from a $view project to its filtered list", async ({view, Page, path, open}) => {
+  const filters = {search: "收纳 & 样本", kind: "OTHER", workScope: "store", storeId: "store-a"};
+  f.request.mockImplementation(async (_scope, requestPath) => requestPath.endsWith("/visit")
+    ? {id, revision: 1, replayed: false}
+    : requestPath === "/" + id ? {...p, archived: view === "archived"} : {projects: [p], next: ""});
+  const list = render(await Page({searchParams: Promise.resolve({})}));
+  await screen.findByRole("option", {name: "授权一号店"});
+  fireEvent.change(screen.getByRole("textbox", {name: "搜索项目"}), {target: {value: filters.search}});
+  fireEvent.change(screen.getByRole("combobox", {name: "项目类型"}), {target: {value: filters.kind}});
+  fireEvent.change(screen.getByRole("combobox", {name: "关联店铺"}), {target: {value: "store:store-a"}});
+  const details = new URL((await screen.findByRole("link", {name: open})).getAttribute("href")!, "https://workbench.invalid");
+  expect(details.pathname).toBe("/workbench/ai/projects/" + id);
+  expect(Object.fromEntries(details.searchParams)).toEqual({from: view, ...filters});
+  list.unmount();
+
+  const projectView = render(await ProjectDetail({params: Promise.resolve({projectId: id}), searchParams: Promise.resolve(Object.fromEntries(details.searchParams))}));
+  await screen.findByRole("heading", {name: p.title});
+  const breadcrumbs = within(screen.getByRole("navigation", {name: "面包屑"}));
+  expect(breadcrumbs.getByRole("link", {name: "AI工作台"})).toHaveAttribute("href", "/workbench/ai");
+  const returned = new URL(breadcrumbs.getByRole("link", {name: "项目中心"}).getAttribute("href")!, "https://workbench.invalid");
+  expect(returned.pathname).toBe(path);
+  expect(Object.fromEntries(returned.searchParams)).toEqual(filters);
+  projectView.unmount();
+
+  render(await Page({searchParams: Promise.resolve(Object.fromEntries(returned.searchParams))}));
+  expect(screen.getByRole("textbox", {name: "搜索项目"})).toHaveValue(filters.search);
+  expect(screen.getByRole("combobox", {name: "项目类型"})).toHaveValue(filters.kind);
+  expect(screen.getByRole("combobox", {name: "关联店铺"})).toHaveValue("store:store-a");
+  await waitFor(() => expect(Object.fromEntries(new URLSearchParams(f.request.mock.lastCall![1].slice(1)))).toEqual({
+    mode: view, ...filters, after: "",
+  }));
+});
+
+it.each([{}, {from: "https://elsewhere.invalid/projects", search: "原搜索"}, {from: ["archived", "recent"]}])(
+  "keeps a direct or unsupported return on the default project list: %j", async searchParams => {
+    f.request.mockImplementation(async (_scope, requestPath) => requestPath.endsWith("/visit")
+      ? {id, revision: 1, replayed: false} : p);
+    render(await ProjectDetail({params: Promise.resolve({projectId: id}), searchParams: Promise.resolve(searchParams)}));
+    await screen.findByRole("heading", {name: p.title});
+    const breadcrumbs = within(screen.getByRole("navigation", {name: "面包屑"}));
+    expect(breadcrumbs.getByRole("link", {name: "AI工作台"})).toHaveAttribute("href", "/workbench/ai");
+    expect(breadcrumbs.getByRole("link", {name: "项目中心"})).toHaveAttribute("href", "/workbench/ai/projects");
+  },
+);
+
 it("shows full private metrics, scopes store filters and clears them on reset",async()=>{
  render(<ProjectPage/>);await screen.findByText("35");expect(screen.getByText("店铺 20 · 非店铺 15")).toBeVisible();expect(screen.getByRole("heading",{name:"进行中项目",level:1})).toBeVisible();
  const store=screen.getByRole("combobox",{name:"关联店铺"});expect(store).toHaveValue("scope:all");fireEvent.change(store,{target:{value:"store:store-a"}});
