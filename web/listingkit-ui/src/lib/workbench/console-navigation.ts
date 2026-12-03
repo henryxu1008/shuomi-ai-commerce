@@ -6,6 +6,13 @@ export const purchaseManagementHref = "/workbench/store-orders/fulfill?step=purc
 export const onlineAcquisitionHref = "/workbench/supply/acquisition";
 export const amazonRealtimeAcquisitionAnchor = "amazon-realtime-acquisition";
 export const amazonRealtimeAcquisitionHref = "/workbench/supply/acquisition/amazon";
+export const supplyApplicationsHref = "/workbench/supply/applications";
+
+export function supplyApplicationDestination(permissions: readonly string[]) {
+  const canReadOverview = ["workbench.supply-market.read", "workbench.supply-market.apply", "workbench.collection.read", "workbench.collection.manage"]
+    .every(permission => permissions.includes(permission));
+  return canReadOverview ? supplyApplicationsHref : `${supplyApplicationsHref}/progress`;
+}
 
 export function availableDataServiceEntries({ dataServicesAvailable, productCollectionsAvailable, productAcquisitionAvailable, permissions }: {
   dataServicesAvailable?: boolean;

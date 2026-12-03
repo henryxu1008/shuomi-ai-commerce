@@ -40,7 +40,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/
 import { useQuery } from "@tanstack/react-query";
 import { ecoPageSchema, ecoRequest } from "@/lib/api/ecoservices";
 import { listMarketRecords } from "@/lib/api/supply-market";
-import { availableDataServiceEntries, availableStoreCenterEntries, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, purchaseManagementHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
+import { availableDataServiceEntries, availableStoreCenterEntries, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, purchaseManagementHref, supplyApplicationDestination, supplyApplicationsHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
 import { firstConnectedConsoleEntry, type ConsolePrimaryCapabilities } from "@/lib/workbench/console-primary-entry";
 import { researchLocation, researchNavigationHref, type ResearchLocation } from "@/lib/workbench/research-navigation";
 
@@ -142,12 +142,10 @@ export function ConsoleNavigation({ pathname, ariaLabel, onNavigate, ...access }
   const listingQuery=selection.size?`?${selection}`:"";
   const dataEntries = availableDataServiceEntries(access);
   const pages = sidebarPages(access, dataEntries);
-  const applicationsHref = "/workbench/supply/applications";
   // Keep each entry's route identity while choosing a page the member can use.
   const destinations: Record<string, string | undefined> = {
     [onlineAcquisitionHref]: dataEntries.acquisitionHref,
-    [applicationsHref]: ["workbench.supply-market.apply", "workbench.collection.read", "workbench.collection.manage"]
-      .every(permission => access.permissions.includes(permission)) ? undefined : `${applicationsHref}/progress`,
+    [supplyApplicationsHref]: supplyApplicationDestination(access.permissions),
   };
   return <nav aria-label={ariaLabel} className="console-nav"><ul>{consoleNavigation.map(entry => {
     const children = entry.children?.filter(child => pages.has(child.href))
