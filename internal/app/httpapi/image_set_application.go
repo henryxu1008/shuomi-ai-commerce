@@ -7,7 +7,6 @@ import (
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	appruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime"
 	imageworker "github.com/henryxu1008/shuomi-ai-commerce/internal/app/worker/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -164,9 +163,8 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 			if err != nil {
 				return nil, empty, err
 			}
-			media := productsourcing.SourceMedia{Storage: sourceMedia.Storage}
 			managed = &imageapp.ManagedOriginals{Publications: publications, IdentifyOriginals: listingapp.SourceImages,
-				OwnedReference: media.ClassifyPublishedReference, OwnedSource: media.ReadAuthorizedPublished}
+				OwnedReference: sourceMedia.classifyPublishedReference, OwnedSource: sourceMedia.readAuthorizedPublished}
 		}
 	}
 	sourceLive := imageSourceScopeAuthority{current: live}
