@@ -173,12 +173,15 @@ type EffectRecoveryWorkflowInput struct {
 	// Explicit redrives use it to scope a restartable workflow execution.
 	ActionID     string
 	AssetCatalog imageagent.AssetCatalog
+	// Set only by the running slot workflow for bounded original-task readback.
+	ProviderLookupDeadline time.Time `json:",omitzero"`
 }
 
 type EffectRecoveryOutcome string
 
 const (
 	EffectRecoveryOutcomePublished          EffectRecoveryOutcome = "published"
+	EffectRecoveryOutcomeProviderPending    EffectRecoveryOutcome = "provider_pending"
 	EffectRecoveryOutcomeProviderUnknown    EffectRecoveryOutcome = "provider_unknown"
 	EffectRecoveryOutcomeStagingUnknown     EffectRecoveryOutcome = "staging_unknown"
 	EffectRecoveryOutcomePublicationUnknown EffectRecoveryOutcome = "publication_unknown"
@@ -210,6 +213,7 @@ type EffectRecoveryCompletedSignal struct {
 // ExecuteSlotV3ActivityInput is additive until Task 6 selects the v3 wire.
 // Keep ExecuteSlotActivityInput frozen for imageagent.execute_slot.v2 replay.
 type ExecuteSlotV3ActivityInput struct {
+	PublishExistingOnly        bool                     `json:",omitempty"`
 	Artwork                    *imageagent.ArtworkPlan  `json:",omitempty"`
 	ImageSet                   *imageagent.ImageSetPlan `json:",omitempty"`
 	RunID                      string

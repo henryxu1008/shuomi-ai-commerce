@@ -757,6 +757,7 @@ function providerImageUsageLabel(run:ImageSetRun){
 
 function imageSlotResultLabel(run:ImageSetRun,slot:ImageSetRun["slots"][number]){
  if(run.unitVersion!==providerImageUsageUnit)return slot.errorCode;
+ if(run.status==="executing"&&slot.providerAccepted&&!slot.errorCode)return "已受理，等待出图";
  switch(slot.errorCode){
   case "image_provider_failed":return `${imageRunProvider(run)} 未能生成图片`;
   case "invalid_generated_output":return `${imageRunProvider(run)} 已生成，但图片无法使用`;

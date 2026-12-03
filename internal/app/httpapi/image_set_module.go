@@ -814,12 +814,14 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 		if slot.Closure != nil {
 			settled += slot.Closure.Points
 		}
+		var providerAccepted bool
 		if p.Plan.Set.Source.OwnProduct {
-			count, err := a.providerUsageSlotCount(ctx, p, definition, slot)
+			count, accepted, err := a.providerUsageSlotObservation(ctx, p, definition, slot)
 			if err != nil {
 				return nil, err
 			}
 			providerImageCount += count
+			providerAccepted = accepted
 		}
 		referencePriceVersion := ""
 		if definition.Recipe != nil {
@@ -834,7 +836,11 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 			}{declared, gin.H{"Provider": declared.Quote.Provider, "Model": declared.Quote.Model, "Quality": declared.Quote.Quality,
 				"Resolution": declared.Quote.Resolution, "Points": "0", "BillingMode": "usage_only", "ConfigurationVersion": declared.Quote.ConfigurationVersion}}
 		}
-		slots = append(slots, gin.H{"referencePriceVersion": referencePriceVersion, "slotId": definition.ID, "status": slot.Slot.Status, "attempt": slot.Attempt, "errorCode": slot.ErrorCode, "recipe": recipe, "candidates": candidates, "closure": slot.Closure})
+		slotResponse := gin.H{"referencePriceVersion": referencePriceVersion, "slotId": definition.ID, "status": slot.Slot.Status, "attempt": slot.Attempt, "errorCode": slot.ErrorCode, "recipe": recipe, "candidates": candidates, "closure": slot.Closure}
+		if providerAccepted {
+			slotResponse["providerAccepted"] = true
+		}
+		slots = append(slots, slotResponse)
 	}
 	closed := false
 	if p.Run.ImageAdmission != nil && p.PendingCommand == nil && imageagent.ImageSetClosedRunStatus(p.Run.Status) {
@@ -919,30 +925,40 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 	return response, nil
 }
 
-func (a *fullImageApplication) providerUsageSlotCount(ctx context.Context, p imageagent.RunProjection, definition imageagent.Slot, slot imageagent.SlotProjection) (int64, error) {
+func (a *fullImageApplication) providerUsageSlotObservation(ctx context.Context, p imageagent.RunProjection, definition imageagent.Slot, slot imageagent.SlotProjection) (int64, bool, error) {
 	if slot.Closure != nil {
 		if slot.Closure.Kind == "provider_usage" {
-			return 1, nil
+			return 1, false, nil
 		}
-		return 0, nil
+		return 0, false, nil
 	}
-	if slot.Attempt < 1 || a.generationFacts == nil {
-		return 0, nil
+	showAccepted := p.Run.Status == imageagent.RunStatusExecuting && definition.Recipe != nil &&
+		definition.Recipe.Quote.Provider == "grsai" &&
+		(slot.Slot.Status == imageagent.SlotStatusPending || slot.Slot.Status == imageagent.SlotStatusExecuting)
+	attempt := slot.Attempt
+	// The first pending attempt is not written to the projection before the child runs.
+	if showAccepted && attempt == 0 {
+		attempt = 1
 	}
-	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(p.Run), PlanRevision: p.Plan.Revision, SlotID: definition.ID, Attempt: slot.Attempt}
+	if attempt < 1 || a.generationFacts == nil {
+		return 0, false, nil
+	}
+	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(p.Run), PlanRevision: p.Plan.Revision, SlotID: definition.ID, Attempt: attempt}
 	fact, err := a.generationFacts.ReadGenerationFact(ctx, id)
 	if errors.Is(err, imageagent.ErrRunNotFound) {
-		return 0, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if fact.Validate() != nil || fact.Intent.Identity != id || fact.Intent.MemberID != p.Run.MemberID ||
 		fact.Intent.CatalogHash != p.AssetCatalog.Manifest.Hash || !definition.Recipe.Quote.MatchesGenerationIntent(fact.Intent) ||
 		fact.Intent.SourceDigest != imageagent.ImageSourceBundleDigest(definition.Recipe.References) {
-		return 0, imageagent.ErrRevisionConflict
+		return 0, false, imageagent.ErrRevisionConflict
 	}
-	return fact.Success.ProviderImageCount, nil
+	accepted := showAccepted && fact.ProviderTask.ID != "" &&
+		(fact.State == imageagent.GenerationDispatchStarted || fact.State == imageagent.GenerationUnknown)
+	return fact.Success.ProviderImageCount, accepted, nil
 }
 
 func imageSetTemplateReference(p imageagent.RunProjection, snapshot agentconfig.ImageConfigurationSnapshot) (agentconfig.TemplateRef, error) {

@@ -97,6 +97,21 @@ it("reports unavailable original tasks while leaving their data and generation u
  expect(fetch.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
 });
 
+it("shows an accepted slow image instead of asking the operator to recover it", async () => {
+ const before=projection("executing",operation);
+ const slow={...before,unitVersion:providerImageUsageUnit,points:"0",settledPoints:"0",resultDigest:"",
+  slots:before.slots.map((slot,i)=>({...slot,status:"pending",attempt:0,candidates:[],closure:null,
+   providerAccepted:i===0,recipe:{...slot.recipe,Quote:{Points:"0",BillingMode:"usage_only"}}}))};
+ const real=fetch.getMockImplementation()!;
+ fetch.mockImplementation((url,init)=>String(url).endsWith(`/runs/${runId}`)?Promise.resolve(Response.json(slow)):real(url,init));
+ localStorage.setItem(`product-image-set:actor:org:acquisition:${operation}:run`,runId);
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
+ expect(await screen.findByText("已受理，等待出图")).toBeInTheDocument();
+ expect(screen.getAllByText("等待执行").length).toBeGreaterThan(0);
+ expect(screen.queryByRole("button",{name:"核实原调用"})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
 it("prepares different original photos for each GRSai output",async()=>{
  const base=fetch.getMockImplementation()!;
  const route={BindingID:sha,RevisionID:digest};

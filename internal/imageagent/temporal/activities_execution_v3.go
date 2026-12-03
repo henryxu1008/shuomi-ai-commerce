@@ -115,6 +115,9 @@ func (a *Activities) ExecuteSlotV3(ctx context.Context, input ExecuteSlotV3Activ
 	if getErr != nil && !errors.Is(getErr, imageagent.ErrRunNotFound) {
 		return v3Result, persistedSlotEffectV3RepositoryError(getErr)
 	}
+	if input.PublishExistingOnly && (!hasPersistedEffect || !canPublishExistingSlot(persisted.Phase)) {
+		return v3Result, imageagent.ErrCommandBlocked
+	}
 	if hasPersistedEffect {
 		if err := validatePersistedSlotEffectV3(persisted); err != nil {
 			return v3Result, err
@@ -171,7 +174,10 @@ func (a *Activities) ExecuteSlotV3(ctx context.Context, input ExecuteSlotV3Activ
 		reservation.Policy = input.BudgetPolicy
 		reservation.Quote = quote
 	}
-	effect, claimed, err := a.slotEffectsV3.ReserveSlotProviderV3(ctx, reservation)
+	effect, claimed := persisted, false
+	if !input.PublishExistingOnly {
+		effect, claimed, err = a.slotEffectsV3.ReserveSlotProviderV3(ctx, reservation)
+	}
 	if err != nil {
 		if errors.Is(err, imageagent.ErrCommandBlocked) {
 			return v3Result, sdktemporal.NewNonRetryableApplicationError("image set cancellation prevented provider dispatch", imageagent.SlotProviderNotDispatchedCode, err)
