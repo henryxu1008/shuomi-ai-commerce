@@ -114,38 +114,85 @@ it("shows an accepted slow image instead of asking the operator to recover it", 
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 
-it("prepares different original photos for each GRSai output",async()=>{
+it("shows and freezes the selected original for each of four GRSai outputs",async()=>{
  const base=fetch.getMockImplementation()!;
  const route={BindingID:sha,RevisionID:digest};
- const originalURL=`/api/workbench/supply-preparations/sources/${operation}/images/originals/${templateId}?publicationId=published&effectiveCatalogVersion=1`;
+ const originalURL=`/api/workbench/supply-preparations/sources/${operation}/images/originals/table-detail?publicationId=publication&effectiveCatalogVersion=1`;
+ const listingSource={...source,ContextKind:"supply"};
+ const originals=["front","terrace","angled","detail","patio","bedside"].map(name=>({
+  id:`table-${name}`,
+  displayUrl:name==="detail"?originalURL:`https://images.test/table-${name}.png`,
+  width:600,height:600,managed:name==="detail",
+ }));
+ const tasks=[
+  {id:"main",purpose:"product_identity",title:"商品识别主图",photo:originals[0]!},
+  {id:"structure",purpose:"structure",title:"产品结构确认图",photo:originals[2]!},
+  {id:"scene",purpose:"usage_scene",title:"核心使用场景图",photo:originals[1]!},
+  {id:"detail",purpose:"detail_closeup",title:"细节特写",photo:originals[3]!},
+ ];
+ const fourImageTemplate={...template,image:{...template.image,carousel:tasks.slice(0,3).map(({id,purpose})=>({id,purpose})),detail:template.image.detail}};
+ const detailBlob="blob:https://app.test/managed-detail";
+ const createObjectURL=vi.fn(()=>detailBlob);
+ vi.stubGlobal("URL",class extends URL {static createObjectURL=createObjectURL;static revokeObjectURL=vi.fn();});
  fetch.mockImplementation((input,init)=>{
   const url=new URL(String(input),"https://app.test");
+  if(String(input)===originalURL)return Promise.resolve(new Response("detail photo",{headers:{"content-type":"image/png"}}));
+  if(url.pathname.includes("/revisions/"))return Promise.resolve(Response.json(fourImageTemplate));
+  if(url.pathname.endsWith("/templates"))return Promise.resolve(Response.json({items:[fourImageTemplate],nextCursor:""}));
   if(url.pathname.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,
-   source:{...source,ContextKind:"supply"},perSlotReferencesAvailable:true,manualReplacementAvailable:false,evidence:{},originals:[
-    {id:"public-original",displayUrl:"https://images.test/front.png",width:1024,height:1024},
-    {id:templateId,displayUrl:originalURL,width:1600,height:1600,managed:true},
-   ]}));
+   source:listingSource,perSlotReferencesAvailable:true,manualReplacementAvailable:false,evidence:{},originals}));
   if(url.pathname.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,
    options:[{unitVersion:providerImageUsageUnit,model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route,channelName:"企业 GRSai"}]}));
-  if(url.pathname.endsWith("/prepare"))return Promise.resolve(Response.json({code:"IMAGE_CONFLICT"},{status:409}));
+  if(url.pathname.endsWith("/prepare")){
+   const prepared=projection();
+   return Promise.resolve(Response.json(imageSetRunSchema.parse({...prepared,images:4,unitVersion:providerImageUsageUnit,points:"0",
+    plan:{...prepared.plan,Source:listingSource,Route:route,PerSlotReferences:true},
+    originals:originals.map(photo=>({ID:photo.id,DisplayURL:photo.displayUrl,Width:photo.width,Height:photo.height})),
+    slots:tasks.map((task,index)=>{
+     const slot=prepared.slots[index===3?1:0]!;
+     return {...slot,slotId:task.id,recipe:{...slot.recipe,Purpose:task.purpose,References:[{AssetID:task.photo.id}],Quote:{Points:"0",Model:"gpt-image-2.6",BillingMode:"usage_only"}}};
+    }),
+   }),{status:201}));
+  }
   return base(input,init);
  });
  render(<ProductImageSetPanel kind="supply" contextId={operation}/>);
  const model=await screen.findByRole("combobox",{name:"企业图片模型"});
  fireEvent.change(model,{target:{value:`${route.BindingID}/${route.RevisionID}`}});
  const pickers=await screen.findByRole("region",{name:"逐张选择参考原图"});
- const [main,detail]=within(pickers).getAllByRole("combobox");
- const preparePlan=screen.getByRole("button",{name:"准备整套图片计划（2 项）"});
+ const preparePlan=screen.getByRole("button",{name:"准备整套图片计划（4 项）"});
  expect(preparePlan).toBeDisabled();
- fireEvent.change(main,{target:{value:"public-original"}});
- fireEvent.change(detail,{target:{value:templateId}});
+ const scenePicker=within(pickers).getByRole("combobox",{name:"核心使用场景图"});
+ fireEvent.change(scenePicker,{target:{value:"table-patio"}});
+ expect(within(pickers).getByRole("img",{name:"核心使用场景图 · 原图 5"})).toHaveAttribute("src",originals[4]!.displayUrl);
+ for(const task of tasks){
+  fireEvent.change(within(pickers).getByRole("combobox",{name:task.title}),{target:{value:task.photo.id}});
+  const label=`${task.title} · 原图 ${originals.indexOf(task.photo)+1}`;
+  expect(await within(pickers).findByRole("img",{name:label})).toHaveAttribute("src",task.photo.managed?detailBlob:task.photo.displayUrl);
+ }
+ expect(within(pickers).queryByRole("img",{name:"核心使用场景图 · 原图 5"})).toBeNull();
+ const previewButton=within(pickers).getByRole("button",{name:"查看细节特写 · 原图 4大图"});
+ previewButton.focus();
+ fireEvent.click(previewButton);
+ const photoDialog=screen.getByRole("dialog",{name:"图片预览"});
+ expect(within(photoDialog).getByRole("img",{name:"细节特写 · 原图 4"})).toHaveAttribute("src",detailBlob);
+ fireEvent.click(within(photoDialog).getByRole("button",{name:"关闭"}));
+ expect(previewButton).toHaveFocus();
  expect(preparePlan).toBeEnabled();
  fireEvent.click(preparePlan);
- await waitFor(()=>expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/prepare"))).toBe(true));
+ const confirm=await screen.findByRole("button",{name:"确认生成 4 张图片"});
+ const review=screen.getByRole("region",{name:"核对本次参考原图"});
+ expect(review.compareDocumentPosition(confirm)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ for(const task of tasks){
+  const card=within(review).getByRole("heading",{name:task.title}).closest("article")!;
+  expect(await within(card).findByRole("img",{name:"本图使用的原始素材"})).toHaveAttribute("src",task.photo.managed?detailBlob:task.photo.displayUrl);
+ }
  const sent=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"))!;
  const request=JSON.parse(String(sent[1]?.body));
- expect(request.perSlot.selections).toEqual([{taskId:"main",originalId:"public-original"},{taskId:"detail",originalId:templateId}]);
+ expect(request.perSlot.selections).toEqual(tasks.map(task=>({taskId:task.id,originalId:task.photo.id})));
  expect(request.sharedOriginalIds).toBeUndefined();
+ expect(fetch).toHaveBeenCalledWith(originalURL,expect.objectContaining({credentials:"same-origin",cache:"no-store",
+  headers:{"X-Expected-User-ID":"actor","X-Expected-Organization-ID":"org"}}));
  expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/confirm"))).toBe(false);
 });
 async function prepare(){
@@ -554,7 +601,7 @@ it("opens the original and generated full images without losing an explicit sele
  fireEvent.click(within(dialog).getByRole("button",{name:"关闭"}));
  expect(screen.queryByRole("dialog")).toBeNull();
  expect(screen.getByRole("button",{name:"预览完整选择"})).toBeEnabled();
- fireEvent.click(screen.getAllByRole("button",{name:/查看原图.*大图/})[0]);
+ fireEvent.click(screen.getByRole("button",{name:"查看商品识别主图 · 参考原图大图"}));
  const originalDialog=await screen.findByRole("dialog",{name:"图片预览"});
  expect(within(originalDialog).getByRole("img")).toHaveAttribute("src","https://images.test/original.png");
  fireEvent(originalDialog,new Event("cancel",{cancelable:true}));
