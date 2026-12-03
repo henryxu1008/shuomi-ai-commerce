@@ -155,10 +155,10 @@ it.each(["batches", "batch-items"])("distinguishes no matches and resets the cur
 });
 
 it.each([
-  ["workbench.data-market.use", "/workbench/supply/acquisition/amazon"],
-  ["product_sourcing.write", "/workbench/supply/acquisition"],
-])("opens the available acquisition platform from the empty collection for %s", async (permission, href) => {
-  state.context.permissions = ["workbench.collection.read", permission];
+  [["workbench.data-market.use", "workbench.collection.manage"], "/workbench/supply/acquisition/amazon"],
+  [["product_sourcing.write"], "/workbench/supply/acquisition"],
+])("opens the available acquisition platform from the empty collection for %j", async (permissions, href) => {
+  state.context.permissions = ["workbench.collection.read", ...permissions];
   render(<CollectionPage acquisitionCapabilities={{dataServicesAvailable: true, productAcquisitionAvailable: true}} />);
   expect(await screen.findByRole("link", { name: "去采集商品" })).toHaveAttribute("href", href);
 });

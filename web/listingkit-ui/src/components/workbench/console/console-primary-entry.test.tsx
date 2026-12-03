@@ -37,7 +37,7 @@ it.each([
 ])("keeps the data introduction and links only mounted capabilities (%s/%s)", (data, collections) => {
   vi.stubEnv("LISTINGKIT_DATA_SERVICES_ENABLED", data);
   vi.stubEnv("LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED", collections);
-  fixture.context.permissions = ["workbench.data-market.use", "workbench.data-api.manage", "workbench.collection.read"];
+  fixture.context.permissions = ["workbench.data-market.use", "workbench.data-api.manage", "workbench.collection.read", "workbench.collection.manage"];
   fixture.redirect.mockImplementation(() => { throw new Error("NEXT_REDIRECT"); });
   render(<DataPage />);
   expect(fixture.redirect).not.toHaveBeenCalled();
@@ -66,10 +66,18 @@ it("links only the data entry granted in the current enterprise", () => {
   expect(screen.getAllByText("当前身份无访问权限")).toHaveLength(2);
 });
 
+it("keeps independent API key management available when Amazon access is incomplete", () => {
+  vi.stubEnv("LISTINGKIT_DATA_SERVICES_ENABLED", "true");
+  fixture.context.permissions = ["workbench.data-market.use", "workbench.data-api.manage"];
+  render(<DataPage />);
+  expect(screen.queryByRole("link", { name: /浏览数据市场/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /管理 API/ })).toHaveAttribute("href", "/workbench/data/api");
+});
+
 it("withholds data destination links while confirming a switched enterprise", () => {
   vi.stubEnv("LISTINGKIT_DATA_SERVICES_ENABLED", "true");
   vi.stubEnv("LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED", "true");
-  fixture.context.permissions = ["workbench.data-market.use", "workbench.data-api.manage", "workbench.collection.read"];
+  fixture.context.permissions = ["workbench.data-market.use", "workbench.data-api.manage", "workbench.collection.read", "workbench.collection.manage"];
   fixture.context.isSwitching = true;
   render(<DataPage />);
   expect(screen.getByRole("status")).toHaveTextContent("正在确认当前企业");
