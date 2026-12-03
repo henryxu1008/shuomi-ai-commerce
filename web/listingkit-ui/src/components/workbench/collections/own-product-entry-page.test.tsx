@@ -263,7 +263,10 @@ it("saves ordered images for the same SKU in a single original intent",async()=>
  state.mutate.mockResolvedValue({operationId:itemId,itemId,revision:1,replayed:false});
  render(<OwnProductEntryPage/>);
  await userEvent.type(screen.getByLabelText("商品名称"),"多规格上衣");
- await userEvent.type(screen.getByLabelText("图片链接"),"https://images.example.org/red.png\nhttps://images.example.org/blue.png\nhttps://images.example.org/red-detail.png");
+ fireEvent.change(screen.getByLabelText("图片链接"),{target:{value:[
+  "https://images.example.org/red.png","https://images.example.org/blue.png",
+  "https://images.example.org/red-detail.png","https://images.example.org/blue-detail.png",
+ ].join("\n")}});
  await userEvent.click(screen.getByRole("button",{name:"添加图片链接"}));
  await userEvent.click(screen.getByRole("radio",{name:"多规格商品"}));
  await userEvent.type(screen.getByLabelText("规格名称 1"),"颜色");await userEvent.type(screen.getByLabelText("规格值 1"),"红色,蓝色");
@@ -276,9 +279,11 @@ it("saves ordered images for the same SKU in a single original intent",async()=>
  await userEvent.selectOptions(screen.getByLabelText("变体图片 1"),"https://images.example.org/red.png");
  await userEvent.selectOptions(screen.getByLabelText("变体图片 1"),"https://images.example.org/red-detail.png");
  await userEvent.selectOptions(screen.getByLabelText("变体图片 4"),"https://images.example.org/blue.png");
+ await userEvent.selectOptions(screen.getByLabelText("变体图片 4"),"https://images.example.org/blue-detail.png");
  expect(screen.getByLabelText("公共图片 1")).toBeChecked();expect(screen.getByLabelText("公共图片 2")).toBeChecked();
  await userEvent.click(screen.getByLabelText("公共图片 2"));
  await userEvent.click(screen.getByLabelText("公共图片 3"));
+ await userEvent.click(screen.getByLabelText("公共图片 4"));
  await userEvent.click(screen.getByRole("button",{name:"保存商品"}));
  await waitFor(()=>expect(state.mutate).toHaveBeenCalledOnce());
  const intent=state.mutate.mock.calls[0][0] as CollectionIntent;
@@ -286,7 +291,7 @@ it("saves ordered images for the same SKU in a single original intent",async()=>
  const variants=intent.command.product.variants!;expect(variants).toHaveLength(6);expect(new Set(variants.map(v=>v.sourceId)).size).toBe(6);
  expect(intent.command.product.images).toEqual(["https://images.example.org/red.png"]);
  expect(variants[0]).toMatchObject({attributes:{颜色:"红色",尺码:"S"},price:0,stock:0,images:["https://images.example.org/red.png","https://images.example.org/red-detail.png"]});
- expect(variants[3].images).toEqual(["https://images.example.org/blue.png"]);
+ expect(variants[3].images).toEqual(["https://images.example.org/blue.png","https://images.example.org/blue-detail.png"]);
  expect(state.push).toHaveBeenCalledWith(`/workbench/data/mine?view=own&saved=${itemId}`);
 });
 it("keeps the exact unknown request locked and retries only its original key after NOT_FOUND",async()=>{

@@ -197,6 +197,7 @@ function VariantImageField({row,index,gallery,commonImages,onChange}:{
   </Select>
   {row.images.length>0?<ol aria-label={`第 ${index+1} 个 SKU 的已选图片`} className="space-y-1">
    {row.images.map((url,position)=><li key={`${url}:${position}`} className="flex flex-wrap items-center gap-x-2 text-xs">
+    <Image unoptimized src={`/api/image-proxy?url=${encodeURIComponent(url)}`} alt="" width={32} height={32} className="size-8 rounded border border-border object-contain"/>
     <span>{label(url)}</span>
     {position===0?<span className="text-muted-foreground">首图</span>:<Button type="button" variant="ghost" size="sm" aria-label={`将${label(url)}设为首图`} onClick={()=>onChange([url,...row.images.filter((_,i)=>i!==position)])}>设为首图</Button>}
     <Button type="button" variant="ghost" size="icon" aria-label={`移除${label(url)}`} onClick={()=>onChange(row.images.filter((_,i)=>i!==position))}><Trash2 size={14}/></Button>
