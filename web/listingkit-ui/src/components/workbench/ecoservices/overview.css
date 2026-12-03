@@ -5,27 +5,12 @@
   --eco-overview-blue: var(--console-blue);
   --eco-overview-green: var(--success-foreground);
   --eco-overview-purple: var(--console-purple);
-  --eco-overview-teal-badge: var(--accent);
-  --eco-overview-blue-badge: var(--info);
-  --eco-overview-purple-badge: var(--purple-muted);
   --eco-overview-management: var(--secondary);
   --eco-overview-note-text: var(--muted-foreground);
   container-type: inline-size;
   padding-left: var(--page-gutter);
   padding-right: var(--page-gutter);
   color: var(--foreground);
-}
-.light .eco-overview-page {
-
-  --eco-overview-teal: var(--primary);
-  --eco-overview-blue: var(--console-blue);
-  --eco-overview-green: var(--success-foreground);
-  --eco-overview-purple: var(--console-purple);
-  --eco-overview-teal-badge: var(--accent);
-  --eco-overview-blue-badge: var(--info);
-  --eco-overview-purple-badge: var(--purple-muted);
-  --eco-overview-management: var(--secondary);
-  --eco-overview-note-text: var(--muted-foreground);
 }
 .eco-overview-page .console-breadcrumb { margin-bottom: 6px; font-size: var(--body-text-size); line-height: 20px; font-weight: 700; color: var(--eco-overview-teal); }
 .eco-overview-page .console-page-header { min-height: 66px; margin-bottom: 16px; }
@@ -36,22 +21,20 @@
 .eco-overview-entry { min-width: 0; color: inherit; text-decoration: none; border-radius: var(--radius); }
 .eco-overview-entry:focus-visible { outline: 2px solid var(--eco-overview-tone); outline-offset: 4px; }
 .eco-overview-entry:hover .eco-overview-entry-card { border-color: var(--eco-overview-tone); }
-.eco-overview-page [data-tone=teal] { --eco-overview-tone: var(--eco-overview-teal); --eco-overview-badge: var(--eco-overview-teal-badge); }
-.eco-overview-page [data-tone=blue] { --eco-overview-tone: var(--eco-overview-blue); --eco-overview-badge: var(--eco-overview-blue-badge); }
+.eco-overview-page [data-tone=teal] { --eco-overview-tone: var(--eco-overview-teal); }
+.eco-overview-page [data-tone=blue] { --eco-overview-tone: var(--eco-overview-blue); }
 .eco-overview-page [data-tone=green] { --eco-overview-tone: var(--eco-overview-green); }
-.eco-overview-page [data-tone=purple] { --eco-overview-tone: var(--eco-overview-purple); --eco-overview-badge: var(--eco-overview-purple-badge); }
+.eco-overview-page [data-tone=purple] { --eco-overview-tone: var(--eco-overview-purple); }
 .eco-overview-entry-card, .eco-overview-step-card, .eco-overview-note { box-shadow: none; display: flex; flex-direction: column; align-items: flex-start; }
-.eco-overview-entry-card { min-height: 218px; height: 100%; padding: 18px 20px; border-radius: var(--radius); gap: 10px; }
-.eco-overview-badge { background: var(--eco-overview-badge); color: var(--eco-overview-tone); padding: 4px 10px; border-radius: 999px; font-size: var(--caption-text-size); line-height: 17px; font-weight: 700; }
+.eco-overview-entry-card { min-height: 148px; height: 100%; padding: 18px 20px; border-radius: var(--radius); gap: 10px; }
 .eco-overview-entry-card h2 { margin: 0; font-size: var(--card-title-size); line-height: 26px; font-weight: 700; }
 .eco-overview-entry-card p { margin: 0; font-size: var(--label-text-size); line-height: 18px; color: var(--muted-foreground); }
-.eco-overview-entry-card small { font-size: var(--caption-text-size); line-height: 17px; color: var(--muted-foreground); }
-.eco-overview-action { font-size: var(--label-text-size); line-height: 18px; font-weight: 700; color: var(--eco-overview-tone); }
+.eco-overview-action { margin-top: auto; font-size: var(--label-text-size); line-height: 18px; font-weight: 700; color: var(--eco-overview-tone); }
 .eco-overview-action > span { margin-left: 8px; }
 .eco-overview-guide-heading { display: flex; align-items: center; gap: 16px; min-height: 26px; margin-bottom: 14px; }
 .eco-overview-guide-heading h2 { margin: 0; font-size: var(--section-title-size); line-height: 26px; font-weight: 700; }
-.eco-overview-guide-heading p { margin: 0; font-size: var(--label-text-size); line-height: 18px; color: var(--muted-foreground); }
 .eco-overview-steps { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.eco-overview-steps[data-qualification] { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .eco-overview-steps li { min-width: 0; }
 .eco-overview-step-card { min-height: 150px; height: 100%; padding: 14px 16px; border-radius: var(--radius); gap: 8px; }
 .eco-overview-step-number { font-size: var(--label-text-size); line-height: 18px; font-weight: 700; color: var(--eco-overview-tone); }
@@ -66,14 +49,14 @@
 .eco-overview-management small, .eco-overview-management strong { color: var(--eco-overview-teal); }
 .eco-overview-explanation small, .eco-overview-explanation strong { color: var(--eco-overview-purple); }
 @container (max-width: 900px) {
-  .eco-overview-steps { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .eco-overview-steps, .eco-overview-steps[data-qualification] { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @container (max-width: 650px) {
   .eco-overview-entries, .eco-overview-notes { grid-template-columns: 1fr; }
   .eco-overview-guide-heading { align-items: flex-start; flex-direction: column; gap: 4px; }
 }
 @container (max-width: 400px) {
-  .eco-overview-steps { grid-template-columns: 1fr; }
+  .eco-overview-steps, .eco-overview-steps[data-qualification] { grid-template-columns: 1fr; }
 }
 @media (max-width: 700px) {
   .eco-overview-page { padding-left: 16px; padding-right: 16px; }

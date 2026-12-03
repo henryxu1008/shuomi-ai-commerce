@@ -10,20 +10,15 @@
   color: var(--foreground);
   container-type: inline-size;
 }
-.light .eco-market-page {
-
-  --eco-button: var(--primary-action);
-  --eco-enterprise-tag: var(--accent);
-  --eco-shop-tag: var(--info);
-  --eco-operation-tag: var(--purple-muted);
-}
 .eco-market-page .console-breadcrumb { font-size: var(--caption-text-size); line-height: 20px; margin-bottom: 8px; }
 .eco-market-page .console-page-header { margin-bottom: 24px; }
 .eco-market-page .console-page-header h1 { line-height: 42px; margin: 0; letter-spacing: normal; }
 .eco-market-page .console-page-header .console-description { font-size: var(--label-text-size); line-height: 22px; }
-.eco-market-page .eco-catalog-filter { margin-bottom: 20px; padding-right: 18px; align-items: center; flex-direction: row; box-shadow: none; }
-.eco-market-page .eco-catalog-filter h2 { font-size: var(--section-title-size); line-height: 1.45; }
-.eco-market-page .eco-catalog-filter p { margin-top: 3px; }
+.eco-market-page .eco-catalog-filter { margin-bottom: 20px; align-items: center; flex-flow: row wrap; gap: 12px 20px; box-shadow: none; }
+.eco-catalog-search { display: flex; flex: 1 1 320px; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; width: 100%; }
+.eco-catalog-search input { flex: 1 1 120px; min-width: 0; }
+.eco-catalog-search button { flex-shrink: 0; }
+.eco-market-introduction { margin: 0 0 12px; }
 .eco-market-page .eco-category-tabs { gap: 10px; }
 .eco-market-page .eco-category-tabs button { border-radius: var(--control-radius); background: var(--secondary); color: var(--muted-foreground); font-weight: 400; gap: 6px; }
 .eco-market-page .eco-category-tabs span { margin: 0; color: inherit; font-size: var(--label-text-size); }
@@ -45,7 +40,6 @@
 .eco-market-page .eco-market-explainer h2 { line-height: 1.45; }
 @container (max-width: 1050px) {
   .eco-market-page .eco-market-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .eco-market-page .eco-catalog-filter { align-items: flex-start; flex-direction: column; }
 }
 @container (max-width: 650px) {
   .eco-market-page .eco-market-grid, .eco-market-page .eco-market-explainer { grid-template-columns: 1fr; }

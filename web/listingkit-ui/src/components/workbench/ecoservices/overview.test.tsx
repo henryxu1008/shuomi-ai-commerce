@@ -19,8 +19,8 @@ it("keeps the primary ecosystem introduction separate from its service catalog",
   expect(screen.getByRole("heading", { level: 1, name: "连接专业服务资源，补齐跨境经营关键环节" })).toBeVisible();
   for (const [name, href] of [
     ["浏览服务市场", "/workbench/services/market"],
-    ["管理我的服务", "/workbench/services/mine"],
-    ["提交入驻申请", "/workbench/services/join"],
+    ["查看我的服务", "/workbench/services/mine"],
+    ["了解入驻要求", "/workbench/services/join"],
   ]) expect(screen.getByRole("link", { name: new RegExp(name) })).toHaveAttribute("href", href);
   expect(screen.queryByRole("button", { name: /全部服务/ })).not.toBeInTheDocument();
   expect(firstConnectedConsoleEntry("/workbench/services", { ecoservicesAvailable: true })).toBe("/workbench/services");
@@ -39,6 +39,7 @@ it("explains the nonpayment trial without advertising an open purchase path", ()
   vi.stubEnv("LISTINGKIT_ECOSERVICES_NON_PAYMENT_ONLY", "true");
   render(<ServicesPage />);
   expect(screen.getByRole("status")).toHaveTextContent("服务草稿与发布及支付交易暂未开放");
-  expect(screen.getByText("服务开放后填写需求，等待服务方确认")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "如何提交资质申请" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "提交服务需求" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });

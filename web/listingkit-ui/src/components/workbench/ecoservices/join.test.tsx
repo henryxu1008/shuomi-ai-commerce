@@ -65,3 +65,12 @@ it("qualification-only mode permits agreement but hides merchant execution and s
  for(const name of ["新增服务","编辑","发布","发布专业服务 →"])expect(screen.getByRole("button",{name})).toBeDisabled();
  expect(screen.getByText(/当前开放资质申请、平台审核和协议确认/)).toBeInTheDocument();
 });
+
+it("distinguishes a failed qualification read from an application that was never submitted", async () => {
+ vi.mocked(ecoRequest).mockRejectedValue(new Error("unavailable"));
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><EcoservicesJoin nonPaymentOnly/></QueryClientProvider>);
+ await screen.findByText("读取失败");
+ expect(screen.getByText("暂时无法读取申请状态")).toBeVisible();
+ expect(screen.queryByText("尚未提交")).not.toBeInTheDocument();
+ expect(screen.getByRole("button",{name:"提交机构入驻申请 →"})).toBeDisabled();
+});
