@@ -1783,7 +1783,8 @@ it.each([
  const oldRun={...baseRun,unitVersion:providerImageUsageUnit,points:"0",settledPoints:"0",resultDigest:"",images:1,
   plan:{...baseRun.plan,Source:listingSource,Route:oldRoute,...(rework?{Regeneration:{RunID:templateId,ColorRework:{SlotID:"main",ReplacedAssetID:"existing",Count:2,Head:{action_id:operation,payload_hash:sha}}}}:{})},slots:[oldSlot],
   recoverableEffects:[{SlotID:"main",Attempt:1,Code:"slot_provider_outcome_unknown"}],block:{Code:"slot_provider_outcome_unknown"}};
- const colors=[{value:"白色",originalIds:["original"]},{value:"黑棕色",originalIds:["dark-original"]}];
+ const colors=[{value:"白色",originalIds:["original","white-side"]},{value:"黑棕色",originalIds:["dark-original","dark-side"]}];
+ const colorPhotos=colors.flatMap(row=>row.originalIds.map(id=>({id,displayUrl:`https://images.test/${id}.png`,width:1024,height:1024})));
  const picks:{taskId:string;originalId:string;color?:string}[]=grouped?colors.map(row=>({taskId:"main",color:row.value,originalId:row.originalIds[0]!})):[{taskId:"main",originalId:"original"}];
  const fresh={...oldRun,runId:otherId,status:"awaiting_plan_approval",generationAdmitted:false,confirmationActionId:"",images:picks.length,
   plan:{...oldRun.plan,Route:newRoute,PerSlotReferences:true},slots:picks.map(pick=>({...oldSlot,status:"pending",attempt:0,errorCode:"",
@@ -1796,7 +1797,7 @@ it.each([
   const url=new URL(String(input),"https://app.test"),path=url.pathname;
   if(path.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,source:listingSource,
    perSlotReferencesAvailable:true,manualReplacementAvailable:false,evidence:{},
-   originals:colors.map(row=>({id:row.originalIds[0],displayUrl:`https://images.test/${row.originalIds[0]}.png`,width:1024,height:1024})),
+   originals:colorPhotos,
    colorOptions:[{name:"颜色",groups:colors}]}));
   if(path.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,options:[
    {unitVersion:providerImageUsageUnit,model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route:oldRoute,channelName:"GRSai 全球"},
@@ -1841,6 +1842,14 @@ it.each([
  }
  fireEvent.click(screen.getByRole("checkbox",{name:"细节特写"}));
  const refs=await screen.findByRole("region",{name:"逐张选择参考原图"});
+ if(grouped){
+  fireEvent.click(screen.getByRole("radio",{name:"黑棕色 · 原图 4"}));
+  const darkPicker=within(refs).getByRole("combobox",{name:"黑棕色 · 商品识别主图"});
+  expect(darkPicker).toHaveValue("dark-side");
+  expect(within(darkPicker).getByRole("option",{name:"原图 4 · 1024×1024"})).toHaveValue("dark-side");
+  expect(within(darkPicker).queryByRole("option",{name:"原图 2 · 1024×1024"})).toBeNull();
+  expect(within(refs).getByRole("img",{name:"黑棕色 · 商品识别主图 · 原图 4"})).toHaveAttribute("src","https://images.test/dark-side.png");
+ }
  picks.forEach(pick=>fireEvent.change(within(refs).getByRole("combobox",{name:pick.color?`${pick.color} · 商品识别主图`:"商品识别主图"}),{target:{value:pick.originalId}}));
  const prepareButton=screen.getByRole("button",{name:grouped?"准备分色图组（2 张）":"准备整套图片计划（1 项）"});
  await waitFor(()=>expect(prepareButton).toBeEnabled());

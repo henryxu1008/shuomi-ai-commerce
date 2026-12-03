@@ -586,7 +586,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
      {!group.originalIds.length?<p className="text-sm">缺少此颜色的原图。请先在商品资料补图。</p>:<div className="flex flex-wrap gap-3">
       {group.originalIds.map((id,index)=>{const image=eligibleOriginals.find(entry=>entry.id===id);return image?<label key={id} className="grid gap-2 rounded border p-2 text-xs">
        <OriginalThumbnail url={image.displayUrl} width={80} alt="" className="size-20 object-contain"/>
-       <span><input type="radio" name={`color-original-${group.value}`} checked={colorOriginals[group.value]===id} onChange={()=>setColorOriginals(previous=>({...previous,[group.value]:id}))}/> {group.value}原图 {index+1}</span>
+       <span><input type="radio" name={`color-original-${group.value}`} checked={colorOriginals[group.value]===id} onChange={()=>setColorOriginals(previous=>({...previous,[group.value]:id}))}/> {individualReferences?`${group.value} · ${originalReferenceLabel(id,eligibleOriginals)}`:`${group.value}原图 ${index+1}`}</span>
       </label>:null})}
      </div>}
     </fieldset>)}
@@ -718,6 +718,10 @@ function imageSlotPurpose(slot:ImageSetRun["slots"][number]){
 
 type OriginalReference = z.infer<typeof imageSetSourcesSchema>["originals"][number];
 
+function originalReferenceLabel(id:string,originals:OriginalReference[]){
+ return `原图 ${originals.findIndex(original=>original.id===id)+1}`;
+}
+
 function photoReworkKey(runId:string,slotId:string){return `${runId}:${slotId}`;}
 
 function OriginalReferenceSelect({title,choices,allOriginals,selected,disabled,onSelect,onPreview}:{
@@ -730,8 +734,7 @@ function OriginalReferenceSelect({title,choices,allOriginals,selected,disabled,o
  onPreview:(photo:PhotoView)=>void;
 }){
  const selectedPhoto=choices.find(original=>original.id===selected);
- const originalLabel=(id:string)=>`原图 ${allOriginals.findIndex(original=>original.id===id)+1}`;
- const previewLabel=`${title} · ${originalLabel(selected)}`;
+ const previewLabel=`${title} · ${originalReferenceLabel(selected,allOriginals)}`;
  return <div className="space-y-2 rounded-lg border border-border p-3">
   <label className="flex flex-col gap-1 text-sm">{title}
    <select className="w-full rounded border border-border bg-background p-2" value={selectedPhoto?.id??""}
@@ -739,7 +742,7 @@ function OriginalReferenceSelect({title,choices,allOriginals,selected,disabled,o
     <option value="" disabled>{choices.length?"选择原图":"缺少可用原图"}</option>
     {choices.map(original=>(
      <option value={original.id} key={original.id}>
-      {originalLabel(original.id)}{original.width>0&&original.height>0?` · ${original.width}×${original.height}`:""}
+      {originalReferenceLabel(original.id,allOriginals)}{original.width>0&&original.height>0?` · ${original.width}×${original.height}`:""}
      </option>
     ))}
    </select>
