@@ -11,7 +11,7 @@ beforeEach(()=>{
  fixture.redirect.mockReset().mockImplementation(()=>{throw new Error("unexpected supply redirect")});
  fixture.read.mockReset().mockResolvedValue({eligibleProducts:22,reviewing:7,supplementRequired:3,approved:9,products:[]});
  fixture.context.isSwitching=false;
- fixture.context.permissions=["workbench.supply-market.read"];
+ fixture.context.permissions=["workbench.supply-market.read","workbench.supply-market.apply","workbench.collection.read","workbench.collection.manage"];
  for(const flag of ["LISTINGKIT_PRODUCT_ACQUISITION_ENABLED","LISTINGKIT_SUPPLY_MARKET_ENABLED","LISTINGKIT_SUPPLY_CHAIN_ENABLED","LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED","LISTINGKIT_ACQUISITION_PLANS_ENABLED"])vi.stubEnv(flag,"true");
 });
 afterEach(()=>{cleanup();vi.unstubAllEnvs()});
@@ -62,6 +62,16 @@ it("does not show working browse links or read metrics without the current enter
  expect(screen.queryByRole("link",{name:/浏览硕米|查看货盘集成|查看优选申请/})).not.toBeInTheDocument();
  expect(fixture.read).not.toHaveBeenCalled();
 });
+it.each(["workbench.supply-market.apply","workbench.collection.read","workbench.collection.manage"])(
+ "opens application progress and skips the overview request without %s", permission=>{
+  fixture.context.permissions=fixture.context.permissions.filter(value=>value!==permission);
+  renderPage();
+  expect(screen.getByRole("link",{name:"查看申请进度"})).toHaveAttribute("href","/workbench/supply/applications/progress");
+  expect(screen.getByRole("link",{name:"浏览硕米自营"})).toBeVisible();
+  expect(screen.queryByRole("heading",{name:"优选申请概况"})).not.toBeInTheDocument();
+  expect(fixture.read).not.toHaveBeenCalled();
+ }
+);
 it("shows a retryable error instead of inventing statistics",async()=>{
  fixture.read.mockRejectedValue(new Error("request failed"));
  renderPage();

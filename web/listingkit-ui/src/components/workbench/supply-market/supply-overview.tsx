@@ -6,6 +6,7 @@ import { useWorkbenchContext } from "@/components/providers/workbench-context-pr
 import { ConsolePage } from "@/components/workbench/console/console-page";
 import { Card } from "@/components/ui/card";
 import { readApplicationOverview } from "@/lib/api/supply-market";
+import { supplyApplicationDestination, supplyApplicationsHref } from "@/lib/workbench/console-navigation";
 import { MarketReadError } from "./shared";
 import styles from "./supply-overview.module.css";
 
@@ -29,10 +30,6 @@ const features = [
     title: "货盘集成", tone: "green", action: "查看货盘集成", href: "/workbench/supply/catalogs",
     description: "查看第三方货盘的仓库、服务区域和接入状态，按需申请对接。",
   },
-  {
-    title: "优选申请", tone: "pink", action: "查看优选申请", href: "/workbench/supply/applications",
-    description: "为符合条件的自有商品提交优选申请，并查看审核进展和结果。",
-  },
 ] as const;
 
 export function SupplyOverview({ marketAvailable }: { marketAvailable: boolean }) {
@@ -44,10 +41,19 @@ export function SupplyOverview({ marketAvailable }: { marketAvailable: boolean }
   const permission = context.permissions.includes("workbench.supply-market.read");
   const ready = marketAvailable && !!scope && !checking && !context.selectionRequired
     && !context.error && !context.blockingError && permission;
+  const applicationHref = supplyApplicationDestination(context.permissions);
+  const canReadApplicationOverview = applicationHref === supplyApplicationsHref;
+  const featureCards = [...features, {
+    title: "优选申请", tone: "pink", href: applicationHref,
+    action: canReadApplicationOverview ? "查看优选申请" : "查看申请进度",
+    description: !ready || canReadApplicationOverview
+      ? "为符合条件的自有商品提交优选申请，并查看审核进展和结果。"
+      : "查看已有优选申请的审核进展。",
+  }];
   const summary = useQuery({
     queryKey: ["supply-market", scope?.userId, scope?.organizationId, "application-overview"],
     queryFn: ({ signal }) => readApplicationOverview(scope!, signal),
-    enabled: ready,
+    enabled: ready && canReadApplicationOverview,
     retry: false,
   });
   const availability = !marketAvailable ? "供应市场暂未开放"
@@ -68,7 +74,7 @@ export function SupplyOverview({ marketAvailable }: { marketAvailable: boolean }
       </li>)}</ol>
     </Card>
     {!ready ? <p className={styles.availability} role="status">{availability}</p> : null}
-    <div className={styles.features}>{features.map(feature => <Card
+    <div className={styles.features}>{featureCards.map(feature => <Card
       key={feature.href}
       className={`${styles.feature} ${styles[feature.tone]}`}
     >
@@ -78,7 +84,7 @@ export function SupplyOverview({ marketAvailable }: { marketAvailable: boolean }
         {feature.action} <span aria-hidden="true">→</span>
       </Link> : null}
     </Card>)}</div>
-    {ready ? <Card className={styles.usage}>
+    {ready && canReadApplicationOverview ? <Card className={styles.usage}>
       <h2>优选申请概况</h2>
       {summary.isPending ? <p role="status">正在读取申请概况</p>
         : summary.isError ? <MarketReadError error={summary.error} retry={() => void summary.refetch()} />
