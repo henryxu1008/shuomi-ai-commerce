@@ -137,7 +137,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   !!executionMode.data&&executionMode.data.mode!=="read_only"&&kind==="supply"&&platform==="product"&&
   run?.status==="blocked"&&run.generationAdmitted&&run.unitVersion===providerImageUsageUnit&&
   run.slots[0]?.recipe.Quote.Model==="gpt-image-2.6"&&run.plan.Target.Platform==="product"&&
-  !run.pendingCommand&&!run.releaseSummary&&!run.outputRecoverySummary&&
+  !colorRework&&!run.pendingCommand&&!run.releaseSummary&&!run.outputRecoverySummary&&
   !!run.recoverableEffects?.some(effect=>effect.Code==="slot_provider_outcome_unknown");
  const editingSeparatePlan=mayStartSeparatePlan&&separatePlanFrom===run?.runId;
  const canPrepareFromCurrentRun=!unresolvedRun||editingSeparatePlan&&!!routeDraft&&selectedGRSai;

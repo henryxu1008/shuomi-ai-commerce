@@ -1705,7 +1705,11 @@ it("finishes the original saved action and refreshes four ordered materials with
  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
 });
 
-it.each([false,true])("starts a separate GRSai plan while preserving the original unresolved task (color groups=%s)",async(grouped)=>{
+it.each([
+ {grouped:false,rework:false},
+ {grouped:true,rework:false},
+ {grouped:false,rework:true},
+])("handles a GRSai task with an unresolved request (color groups=$grouped, color rework=$rework)",async({grouped,rework})=>{
  const listingSource={...source,ContextKind:"supply"};
  const otherId="44444444-4444-4444-8444-444444444444";
  const oldRoute={BindingID:sha,RevisionID:digest},newRoute={BindingID:digest,RevisionID:sha};
@@ -1713,7 +1717,7 @@ it.each([false,true])("starts a separate GRSai plan while preserving the origina
  const oldSlot={...baseRun.slots[0]!,status:"blocked",candidates:[],closure:null,errorCode:"slot_provider_outcome_unknown",
   recipe:{...baseRun.slots[0]!.recipe,Quote:{Points:"0",BillingMode:"usage_only",Model:"gpt-image-2.6"}}};
  const oldRun={...baseRun,unitVersion:providerImageUsageUnit,points:"0",settledPoints:"0",resultDigest:"",images:1,
-  plan:{...baseRun.plan,Source:listingSource,Route:oldRoute},slots:[oldSlot],
+  plan:{...baseRun.plan,Source:listingSource,Route:oldRoute,...(rework?{Regeneration:{RunID:templateId,ColorRework:{SlotID:"main",ReplacedAssetID:"existing",Count:2,Head:{action_id:operation,payload_hash:sha}}}}:{})},slots:[oldSlot],
   recoverableEffects:[{SlotID:"main",Attempt:1,Code:"slot_provider_outcome_unknown"}],block:{Code:"slot_provider_outcome_unknown"}};
  const colors=[{value:"白色",originalIds:["original"]},{value:"黑棕色",originalIds:["dark-original"]}];
  const picks:{taskId:string;originalId:string;color?:string}[]=grouped?colors.map(row=>({taskId:"main",color:row.value,originalId:row.originalIds[0]!})):[{taskId:"main",originalId:"original"}];
@@ -1742,6 +1746,7 @@ it.each([false,true])("starts a separate GRSai plan while preserving the origina
    if(holdRead){holdRead=false;return new Promise(resolve=>{finishOldRead=resolve})}
    return Promise.resolve(Response.json(oldRun));
   }
+  if(path.endsWith(`/runs/${templateId}`))return Promise.resolve(Response.json({...oldRun,runId:templateId,plan:{...baseRun.plan,Source:listingSource}}));
   if(path.endsWith(`/runs/${otherId}/confirm`)){
    confirmed=JSON.parse(String(init?.body)).actionId;
    return Promise.resolve(Response.json({runId:otherId,status:"accepted"},{status:202}));
@@ -1756,6 +1761,11 @@ it.each([false,true])("starts a separate GRSai plan while preserving the origina
  await screen.findByRole("button",{name:"核实原调用"});
  const model=await screen.findByRole("combobox",{name:"企业图片模型"});
  expect(model).toBeDisabled();
+ if(rework){
+  expect(screen.queryByRole("button",{name:"另建生成计划"})).not.toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+  return;
+ }
  fireEvent.click(await screen.findByRole("button",{name:"另建生成计划"}));
  expect(model).toBeEnabled();
  expect(model).toHaveValue("");
