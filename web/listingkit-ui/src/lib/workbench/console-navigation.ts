@@ -6,6 +6,27 @@ export const purchaseManagementHref = "/workbench/store-orders/fulfill?step=purc
 export const onlineAcquisitionHref = "/workbench/supply/acquisition";
 export const amazonRealtimeAcquisitionAnchor = "amazon-realtime-acquisition";
 export const amazonRealtimeAcquisitionHref = "/workbench/supply/acquisition/amazon";
+
+export function availableDataServiceEntries({ dataServicesAvailable, productCollectionsAvailable, productAcquisitionAvailable, permissions }: {
+  dataServicesAvailable?: boolean;
+  productCollectionsAvailable?: boolean;
+  productAcquisitionAvailable?: boolean;
+  permissions: readonly string[];
+}) {
+  const market = !!dataServicesAvailable && permissions.includes("workbench.data-market.use");
+  const acquisition1688 = !!productAcquisitionAvailable && permissions.includes("product_sourcing.write");
+  // The acquisition hub opens 1688 first when that platform is mounted.
+  const acquisitionHref = market || acquisition1688
+    ? productAcquisitionAvailable && !acquisition1688 ? amazonRealtimeAcquisitionHref : onlineAcquisitionHref
+    : undefined;
+  return {
+    market,
+    api: !!dataServicesAvailable && permissions.includes("workbench.data-api.manage"),
+    mine: !!productCollectionsAvailable && permissions.includes("workbench.collection.read"),
+    acquisition1688,
+    acquisitionHref,
+  };
+}
 const researchMenus: readonly ConsoleNavNode[] = researchWorkflows.map(workflow => ({
   label: workflow.label, href: workflow.root, availability: "unavailable",
   children: workflow.phases.flatMap(phase => phase.steps.map(step => ({
