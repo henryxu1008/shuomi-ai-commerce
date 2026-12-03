@@ -19,7 +19,7 @@ import { Select } from "@/components/ui/select";
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "@/components/ui/table";
 import { CollectionAPIError, readCollectionBatch, listCollectionBatches, listCollectionItems, listOwnProducts, readCollectionItem, type CollectionScope, type CollectionIntent } from "@/lib/api/product-collection";
 import { collectionID, type CollectionBatch, type CollectionItem, type CollectionDetail, type CollectionCommand } from "@/lib/contracts/product-collection";
-import { availableDataServiceEntries, findConsoleRoute, onlineAcquisitionHref } from "@/lib/workbench/console-navigation";
+import { availableDataServiceEntries, findConsoleRoute } from "@/lib/workbench/console-navigation";
 import type { ConsolePrimaryCapabilities } from "@/lib/workbench/console-primary-entry";
 import { useListingCommand } from "../listing/use-listing-command";
 import { ListingCommandFeedback } from "../listing/command-feedback";
@@ -44,11 +44,11 @@ export function CollectionPage({offlineAvailable=false,agentAvailable=false,supp
   if (!scope || context.selectionRequired || context.error || context.blockingError) return <ConsoleState kind="error" title="请先确认登录身份与当前企业" />;
   if (researchToken!==undefined) return <ResearchCollectionTransfer key={JSON.stringify([researchToken,researchHandoffScope(context)])} scope={scope} token={researchToken} supplyAvailable={supplyAvailable}/>;
   const dataEntries = availableDataServiceEntries({ ...acquisitionCapabilities, permissions: context.permissions });
-  return <ScopedCollectionPage key={JSON.stringify([scope,context.effectiveMemberId,context.permissions,initialItemId,initialBatchId,initialTransferSelection])} scope={scope} offlineAvailable={offlineAvailable} agentAvailable={agentAvailable} supplyAvailable={supplyAvailable} initialBatchId={initialBatchId} initialTransferSelection={initialTransferSelection} initialItemId={initialItemId} initialView={initialView} canOpenAcquisition={dataEntries.market || dataEntries.acquisition1688} />;
+  return <ScopedCollectionPage key={JSON.stringify([scope,context.effectiveMemberId,context.permissions,initialItemId,initialBatchId,initialTransferSelection])} scope={scope} offlineAvailable={offlineAvailable} agentAvailable={agentAvailable} supplyAvailable={supplyAvailable} initialBatchId={initialBatchId} initialTransferSelection={initialTransferSelection} initialItemId={initialItemId} initialView={initialView} acquisitionHref={dataEntries.acquisitionHref} />;
 }
 
-function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvailable,initialBatchId,initialItemId,initialTransferSelection,initialView,canOpenAcquisition }: {
-  scope: CollectionScope;offlineAvailable:boolean;agentAvailable:boolean;supplyAvailable:boolean;initialBatchId?:string;initialItemId?:string;initialTransferSelection?:ResearchSelection[];initialView:"batches"|"own";canOpenAcquisition:boolean;
+function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvailable,initialBatchId,initialItemId,initialTransferSelection,initialView,acquisitionHref }: {
+  scope: CollectionScope;offlineAvailable:boolean;agentAvailable:boolean;supplyAvailable:boolean;initialBatchId?:string;initialItemId?:string;initialTransferSelection?:ResearchSelection[];initialView:"batches"|"own";acquisitionHref?:string;
 }) {
   const context = useWorkbenchContext();
   const {replace}=useRouter();
@@ -128,7 +128,7 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
   function refresh() { setLoading(true); setReload(value => value + 1); }
   function applySearch(value: string) {
     setAfter(undefined);
-    setKeyword(value);
+    setKeyword(value.trim());
     refresh();
   }
   function changeView(nextTab: "batches" | "own", selected: string | null = null) { setTab(nextTab); setBatchId(selected); setAfter(undefined); setKeyword(""); setSearch(""); refresh(); setItems([]); setError(null); }
@@ -188,10 +188,10 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
       {loading ? <div className="p-6" role="status">正在读取商品资料…</div> : total === undefined ? null : total === 0 ? (
         <div className="p-10 text-center text-sm text-muted-foreground">
           <div role="status">
-            <p>{keyword.trim() ? noMatchesLabel : emptyLabel}</p>
-            {keyword.trim() ? <p>重置筛选可查看当前列表的全部记录。</p> : null}
+            <p>{keyword ? noMatchesLabel : emptyLabel}</p>
+            {keyword ? <p>重置筛选可查看当前列表的全部记录。</p> : null}
           </div>
-          {canOpenAcquisition && !displayingItems && !keyword.trim() ? <div className="mt-4"><Button asChild variant="outline"><Link href={onlineAcquisitionHref}>去采集商品</Link></Button></div> : null}
+          {acquisitionHref && !displayingItems && !keyword ? <div className="mt-4"><Button asChild variant="outline"><Link href={acquisitionHref}>去采集商品</Link></Button></div> : null}
         </div>
       ) : displayingItems ?
         <Table><TableHeader className="bg-muted"><TableRow><TableHead>商品</TableHead><TableHead>来源</TableHead><TableHead>保存时间</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{items.map(item => <TableRow key={item.id}><TableCell>{item.source.kind==="own"?<Link className="flex items-center gap-3 text-left" href={`/workbench/data/mine/own/${item.id}`} prefetch={false}>{item.thumbnailUrl ? <Image unoptimized src={`/api/image-proxy?url=${encodeURIComponent(item.thumbnailUrl)}`} width={56} height={56} className="rounded-md object-cover" alt="" /> : <span aria-hidden="true" className="h-14 w-14 rounded-md bg-muted" />}<span><span className="block max-w-sm font-medium">{item.title || "未命名商品"}</span><span className="text-xs text-muted-foreground">{item.source.productKey}</span></span></Link>:<button className="flex items-center gap-3 text-left" onClick={() => void showDetail(item)}>{item.thumbnailUrl ? <Image unoptimized src={`/api/image-proxy?url=${encodeURIComponent(item.thumbnailUrl)}`} width={56} height={56} className="rounded-md object-cover" alt="" /> : <span aria-hidden="true" className="h-14 w-14 rounded-md bg-muted" />}<span><span className="block max-w-sm font-medium">{item.title || "未命名商品"}</span><span className="text-xs text-muted-foreground">{item.source.productKey}</span></span></button>}</TableCell><TableCell>{kindLabels[item.source.kind]}</TableCell><TableCell>{date(item.createdAt)}</TableCell><TableCell><div className="flex gap-2">{item.source.kind==="own"?<Button asChild size="sm" variant="outline"><Link href={`/workbench/data/mine/own/${item.id}`} prefetch={false}>查看</Link></Button>:<Button size="sm" variant="outline" onClick={() => void showDetail(item)}>查看</Button>}<Button size="sm" variant="ghost" disabled={writeBlocked} onClick={() => void showMove(item)}>移动批次</Button><Button size="sm" variant="ghost" disabled={writeBlocked} onClick={() => { setSelectedItem(item); setDialog("archive-item"); }}>归档</Button></div></TableCell></TableRow>)}</TableBody></Table> :

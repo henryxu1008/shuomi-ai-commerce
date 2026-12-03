@@ -40,7 +40,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/
 import { useQuery } from "@tanstack/react-query";
 import { ecoPageSchema, ecoRequest } from "@/lib/api/ecoservices";
 import { listMarketRecords } from "@/lib/api/supply-market";
-import { amazonRealtimeAcquisitionHref, availableDataServiceEntries, availableStoreCenterEntries, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, purchaseManagementHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
+import { availableDataServiceEntries, availableStoreCenterEntries, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, purchaseManagementHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
 import { firstConnectedConsoleEntry, type ConsolePrimaryCapabilities } from "@/lib/workbench/console-primary-entry";
 import { researchLocation, researchNavigationHref, type ResearchLocation } from "@/lib/workbench/research-navigation";
 
@@ -66,7 +66,7 @@ type SidebarNode = ConsoleNavNode & {
 
 // These rules mirror the existing page/read gates. The static tree still
 // describes routes and breadcrumbs for bookmarks and direct navigation.
-function sidebarPages(access: SidebarAccess): Set<string> {
+function sidebarPages(access: SidebarAccess, dataEntries: ReturnType<typeof availableDataServiceEntries>): Set<string> {
   const has = (permission: string) => access.permissions.includes(permission);
   const pages = new Set<string>();
   const include = (allowed: boolean | undefined, ...paths: string[]) => {
@@ -92,8 +92,7 @@ function sidebarPages(access: SidebarAccess): Set<string> {
   // Official and personal skills have an independent signed-in route.
   include(!!access.userId, "agents/skills");
 
-  const dataEntries = availableDataServiceEntries(access);
-  include(dataEntries.acquisition1688 || dataEntries.market, "supply/acquisition");
+  include(!!dataEntries.acquisitionHref, "supply/acquisition");
   include(access.supplyMarketAvailable && has("workbench.supply-market.read"), "supply/official", "supply/selected", "supply/catalogs", "supply/applications");
   include(access.supplyPreparationAvailable && has("workbench.supply.read"), "supply");
   const canReadAgents = has("workbench.agent.read");
@@ -141,12 +140,12 @@ export function ConsoleNavigation({ pathname, ariaLabel, onNavigate, ...access }
     const kinds=query?.getAll("kind");if(kinds?.length===1&&(kinds[0]==="consumer_order"||kinds[0]==="platform_supply"))orderSelection.set("kind",kinds[0]);
   }
   const listingQuery=selection.size?`?${selection}`:"";
-  const pages = sidebarPages(access);
+  const dataEntries = availableDataServiceEntries(access);
+  const pages = sidebarPages(access, dataEntries);
   const applicationsHref = "/workbench/supply/applications";
   // Keep each entry's route identity while choosing a page the member can use.
   const destinations: Record<string, string | undefined> = {
-    [onlineAcquisitionHref]: access.productAcquisitionAvailable && !access.permissions.includes("product_sourcing.write")
-      ? amazonRealtimeAcquisitionHref : undefined,
+    [onlineAcquisitionHref]: dataEntries.acquisitionHref,
     [applicationsHref]: ["workbench.supply-market.apply", "workbench.collection.read", "workbench.collection.manage"]
       .every(permission => access.permissions.includes(permission)) ? undefined : `${applicationsHref}/progress`,
   };

@@ -139,6 +139,11 @@ it.each(["batches", "batch-items"])("distinguishes no matches and resets the cur
   const original = view === "batches" ? "已保存批次" : "已保存商品";
   await screen.findByText(original);
   const input = screen.getByRole("textbox", { name: view === "batches" ? "搜索批次名称" : "搜索商品名称或标识" });
+  await userEvent.type(input, "   ");
+  await userEvent.click(screen.getByRole("button", { name: "搜索" }));
+  await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(original)).toBeVisible();
+  await userEvent.clear(input);
   await userEvent.type(input, "无匹配");
   await userEvent.click(screen.getByRole("button", { name: "搜索" }));
   expect(await screen.findByText(view === "batches" ? "没有符合搜索条件的采集批次。" : "该批次没有符合搜索条件的商品。")).toBeVisible();
@@ -147,6 +152,15 @@ it.each(["batches", "batch-items"])("distinguishes no matches and resets the cur
   expect(input).toHaveValue("");
   if (view === "batch-items") expect(lookup.mock.lastCall?.[1]).toBe(batchId);
   expect(state.mutate).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["workbench.data-market.use", "/workbench/supply/acquisition/amazon"],
+  ["product_sourcing.write", "/workbench/supply/acquisition"],
+])("opens the available acquisition platform from the empty collection for %s", async (permission, href) => {
+  state.context.permissions = ["workbench.collection.read", permission];
+  render(<CollectionPage acquisitionCapabilities={{dataServicesAvailable: true, productAcquisitionAvailable: true}} />);
+  expect(await screen.findByRole("link", { name: "去采集商品" })).toHaveAttribute("href", href);
 });
 
 it("distinguishes no matching own products from an empty library", async () => {

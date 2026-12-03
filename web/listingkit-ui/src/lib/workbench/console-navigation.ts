@@ -13,11 +13,18 @@ export function availableDataServiceEntries({ dataServicesAvailable, productColl
   productAcquisitionAvailable?: boolean;
   permissions: readonly string[];
 }) {
+  const market = !!dataServicesAvailable && permissions.includes("workbench.data-market.use");
+  const acquisition1688 = !!productAcquisitionAvailable && permissions.includes("product_sourcing.write");
+  // The acquisition hub opens 1688 first when that platform is mounted.
+  const acquisitionHref = market || acquisition1688
+    ? productAcquisitionAvailable && !acquisition1688 ? amazonRealtimeAcquisitionHref : onlineAcquisitionHref
+    : undefined;
   return {
-    market: !!dataServicesAvailable && permissions.includes("workbench.data-market.use"),
+    market,
     api: !!dataServicesAvailable && permissions.includes("workbench.data-api.manage"),
     mine: !!productCollectionsAvailable && permissions.includes("workbench.collection.read"),
-    acquisition1688: !!productAcquisitionAvailable && permissions.includes("product_sourcing.write"),
+    acquisition1688,
+    acquisitionHref,
   };
 }
 const researchMenus: readonly ConsoleNavNode[] = researchWorkflows.map(workflow => ({
