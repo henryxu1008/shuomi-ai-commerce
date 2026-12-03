@@ -84,12 +84,35 @@ it("prefills a saved product and appends with exact base while preserving SKU fa
  expect(state.mutate.mock.calls[0][0].command.product.images).toEqual(["https://images.example.org/public.png"]);
  await waitFor(()=>expect(state.push).toHaveBeenCalledWith(`/workbench/data/mine/own/${itemId}`));expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
-it("restores an interrupted revision's packaging from its original complete intent",async()=>{
- const product={title:"原待核实包装",description:"",images:[],variants:[{sourceId:"red",title:"红",sku:"RED",attributes:{},currency:"CNY",price:0,stock:0,packaging:{weightGrams:125.5,lengthCm:10}}]};
+it("edits saved SKU images individually and preserves the exact product version",async()=>{
+ state.item.mockResolvedValue(savedDetail);
+ state.mutate.mockResolvedValue({operationId:itemId,itemId,revision:4,replayed:false});
+ render(<OwnProductEditPage itemId={itemId}/>);
+ const selection=await screen.findByRole("list",{name:"第 1 个 SKU 的已选图片"});
+ expect(within(selection).getAllByRole("listitem")).toHaveLength(2);
+ await userEvent.selectOptions(screen.getByLabelText("变体图片 1"),"https://images.example.org/public.png");
+ await userEvent.click(within(selection).getByRole("button",{name:"将图片 1 · 公共设为首图"}));
+ expect(within(selection).getAllByRole("listitem")[0]).toHaveTextContent("图片 1 · 公共首图");
+ await userEvent.click(within(selection).getByRole("button",{name:"移除原 SKU 图片 2"}));
+ await userEvent.click(screen.getByRole("button",{name:"保存新版本"}));
+ await waitFor(()=>expect(state.mutate).toHaveBeenCalledOnce());
+ expect(state.mutate.mock.calls[0][0].command).toMatchObject({
+  action:"revise_product",expectedRevision:3,expectedSourceVersion:"5",expectedPublicationId:itemId,
+  product:{images:["https://images.example.org/public.png"],variants:[{
+   sourceId:"stable-sku",images:["https://images.example.org/public.png","https://images.example.org/red.png"],
+  }]},
+ });
+});
+it("restores an interrupted revision's ordered images and packaging from its original intent",async()=>{
+ const product={title:"原待核实包装",description:"",images:[],variants:[{sourceId:"red",title:"红",sku:"RED",attributes:{},currency:"CNY",price:0,stock:0,images:["https://images.example.org/red-detail.png","https://images.example.org/red.png"],packaging:{weightGrams:125.5,lengthCm:10}}]};
  const pending:CollectionIntent={userId:"actor-a",organizationId:"org-a",key:itemId,command:{action:"revise_product",itemId,expectedRevision:1,expectedSourceVersion:"1",expectedPublicationId:itemId,product}};
  state.context.pendingCollectionIntent=pending;state.item.mockResolvedValue(savedDetail);state.read.mockRejectedValueOnce(new CollectionAPIError("NOT_FOUND",404));state.mutate.mockResolvedValue({operationId:itemId,itemId,revision:2,replayed:true});
  render(<OwnProductEditPage itemId={itemId}/>);
  expect(await screen.findByLabelText("含包装重量 g 1")).toHaveValue(125.5);expect(screen.getByLabelText("含包装重量 g 1")).toBeDisabled();expect(screen.getByLabelText("含包装宽 cm 1")).toHaveValue(null);
+ const images=within(screen.getByRole("list",{name:"第 1 个 SKU 的已选图片"}));
+ expect(images.getAllByRole("listitem")).toHaveLength(2);
+ expect(images.getAllByRole("listitem")[0]).toHaveTextContent("原 SKU 图片 1首图");
+ expect(images.getByRole("button",{name:"移除原 SKU 图片 1"})).toBeDisabled();
  await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));await userEvent.click(await screen.findByRole("button",{name:"重试原请求"}));
  await waitFor(()=>expect(state.mutate).toHaveBeenCalledWith(pending,expect.any(AbortSignal)));expect(state.mutate.mock.calls[0][0]).toBe(pending);
 });
@@ -236,11 +259,11 @@ it("navigates from the library to a normal page instead of opening the old add d
  expect(await screen.findByRole("link",{name:"添加自有商品"})).toHaveAttribute("href","/workbench/data/mine/own/new");
  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
-it("saves six user-declared combinations and their images in a single original intent",async()=>{
+it("saves ordered images for the same SKU in a single original intent",async()=>{
  state.mutate.mockResolvedValue({operationId:itemId,itemId,revision:1,replayed:false});
  render(<OwnProductEntryPage/>);
  await userEvent.type(screen.getByLabelText("商品名称"),"多规格上衣");
- await userEvent.type(screen.getByLabelText("图片链接"),"https://images.example.org/red.png\nhttps://images.example.org/blue.png");
+ await userEvent.type(screen.getByLabelText("图片链接"),"https://images.example.org/red.png\nhttps://images.example.org/blue.png\nhttps://images.example.org/red-detail.png");
  await userEvent.click(screen.getByRole("button",{name:"添加图片链接"}));
  await userEvent.click(screen.getByRole("radio",{name:"多规格商品"}));
  await userEvent.type(screen.getByLabelText("规格名称 1"),"颜色");await userEvent.type(screen.getByLabelText("规格值 1"),"红色,蓝色");
@@ -251,16 +274,18 @@ it("saves six user-declared combinations and their images in a single original i
  await userEvent.type(screen.getByLabelText("SKU前缀"),"SHIRT");await userEvent.type(screen.getByLabelText("公共币种"),"CNY");await userEvent.type(screen.getByLabelText("公共价格"),"0");await userEvent.type(screen.getByLabelText("公共库存"),"0");
  await userEvent.click(screen.getByRole("button",{name:"应用到全部变体"}));
  await userEvent.selectOptions(screen.getByLabelText("变体图片 1"),"https://images.example.org/red.png");
+ await userEvent.selectOptions(screen.getByLabelText("变体图片 1"),"https://images.example.org/red-detail.png");
  await userEvent.selectOptions(screen.getByLabelText("变体图片 4"),"https://images.example.org/blue.png");
  expect(screen.getByLabelText("公共图片 1")).toBeChecked();expect(screen.getByLabelText("公共图片 2")).toBeChecked();
  await userEvent.click(screen.getByLabelText("公共图片 2"));
+ await userEvent.click(screen.getByLabelText("公共图片 3"));
  await userEvent.click(screen.getByRole("button",{name:"保存商品"}));
  await waitFor(()=>expect(state.mutate).toHaveBeenCalledOnce());
  const intent=state.mutate.mock.calls[0][0] as CollectionIntent;
  if(intent.command.action!=="create_product")throw new Error("wrong command");
  const variants=intent.command.product.variants!;expect(variants).toHaveLength(6);expect(new Set(variants.map(v=>v.sourceId)).size).toBe(6);
  expect(intent.command.product.images).toEqual(["https://images.example.org/red.png"]);
- expect(variants[0]).toMatchObject({attributes:{颜色:"红色",尺码:"S"},price:0,stock:0,images:["https://images.example.org/red.png"]});
+ expect(variants[0]).toMatchObject({attributes:{颜色:"红色",尺码:"S"},price:0,stock:0,images:["https://images.example.org/red.png","https://images.example.org/red-detail.png"]});
  expect(variants[3].images).toEqual(["https://images.example.org/blue.png"]);
  expect(state.push).toHaveBeenCalledWith(`/workbench/data/mine?view=own&saved=${itemId}`);
 });
@@ -296,7 +321,7 @@ it("does not silently drop a single row's image-only selection",async()=>{
  await userEvent.selectOptions(screen.getByLabelText("变体图片 1"),"https://images.example.org/red.png");
  await userEvent.click(screen.getByRole("button",{name:"保存商品"}));
  expect(await screen.findByRole("alert")).toHaveTextContent("请填写SKU、币种和价格");
- expect(screen.getByLabelText("变体图片 1")).toHaveValue("https://images.example.org/red.png");
+ expect(screen.getByRole("list",{name:"第 1 个 SKU 的已选图片"})).toHaveTextContent("图片 1 · 公共");
  expect(state.mutate).not.toHaveBeenCalled();expect(state.context.pendingCollectionIntent).toBeNull();expect(state.push).not.toHaveBeenCalled();
 });
 it("requires an explicit SKU binding for exclusive images and does not reclassify a duplicate upload",async()=>{

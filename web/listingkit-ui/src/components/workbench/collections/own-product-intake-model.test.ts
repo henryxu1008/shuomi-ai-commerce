@@ -11,14 +11,14 @@ const candidate={rows:[
 
 it("uses only explicit combinations and keeps omitted stock blank",()=>{
  const result=applyIntakeVariants(candidate,[newVariantRow()],["common","white"],true,new Set(),new Set(),new Set([0]));
- expect(result.rows.map(row=>[row.sku,row.stock,row.image])).toEqual([["BLK-M","0",""],["BLK-L","",""],["WHT-M","","white"]]);
+ expect(result.rows.map(row=>[row.sku,row.stock,row.images])).toEqual([["BLK-M","0",[]],["BLK-L","",[]],["WHT-M","",["white"]]]);
  expect([...result.assigned]).toEqual(["white"]);
 });
 
 it("preserves manual values and respects a previously removed row",()=>{
- const first={...newVariantRow(blackM),sku:"MANUAL-M",stock:"8",image:"common"};
+ const first={...newVariantRow(blackM),sku:"MANUAL-M",stock:"8",images:["common","another"]};
  const result=applyIntakeVariants(candidate,[first],["common","white"],false,new Set([variantCombinationKey(blackL)]));
- expect(result.rows.map(row=>[row.sku,row.stock,row.image])).toEqual([["MANUAL-M","8","common"],["WHT-M","",""]]);
+ expect(result.rows.map(row=>[row.sku,row.stock,row.images])).toEqual([["MANUAL-M","8",["common","another"]],["WHT-M","",[]]]);
  expect(result.rows[0].id).toBe(first.id);
  expect(result.assigned.size).toBe(0);
 });
