@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/driver/sqlite"
 
+	fulfillmentmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/app/httpapi/fulfillment"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -89,6 +90,7 @@ func TestShopifyPairingRouteUsesCurrentStoreAdmission(t *testing.T) {
 		all = append(all, httproute.Descriptor{Method: r.Method, Path: r.Path})
 	}
 	all = append(all, registry.Routes()...)
+	all = append(all, storeTestFulfillmentStatus())
 	validate := func(routes []httproute.Descriptor, shopify bool) error {
 		return validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false,
 			currentApplicationOptionalRoutes{StoreCenter: true, AmazonStoreAuthorization: true, Shopify: shopify})
@@ -152,6 +154,7 @@ func TestShopifyStartedInstallationPublicRouteAdmission(t *testing.T) {
 		all = append(all, httproute.Descriptor{Method: r.Method, Path: r.Path})
 	}
 	all = append(all, registry.Routes()...)
+	all = append(all, storeTestFulfillmentStatus())
 	validate := func(routes []httproute.Descriptor, startEnabled bool) error {
 		return validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false,
 			currentApplicationOptionalRoutes{StoreCenter: true, Shopify: true, ShopifyInstall: startEnabled, ShopifyLifecycle: startEnabled})
@@ -200,6 +203,7 @@ func TestShopifyShopRedactReceiptAdmissionIsolatedToMediaTrial(t *testing.T) {
 		routes = append(routes, httproute.Descriptor{Method: route.Method, Path: route.Path})
 	}
 	routes = append(routes, registry.Routes()...)
+	routes = append(routes, storeTestFulfillmentStatus())
 	trialFeatures := currentApplicationOptionalRoutes{StoreCenter: true, Shopify: true, ShopifyLifecycle: true, ShopifyMediaTrial: true}
 	require.NoError(t, validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false, trialFeatures))
 	t.Run("media confirmation admission", func(t *testing.T) {
@@ -275,6 +279,7 @@ func TestCurrentGoogleAndShopifyRouteAdmission(t *testing.T) {
 		routes = append(routes, httproute.Descriptor{Method: route.Method, Path: route.Path})
 	}
 	routes = append(routes, registry.Routes()...)
+	routes = append(routes, storeTestFulfillmentStatus())
 	routes = append(routes, listinghttp.ListingRoutes(nil, nil)...)
 	withoutGoogleListing := len(routes)
 	routes = append(routes, listinghttp.GoogleRoutes(nil, nil)...)
@@ -305,6 +310,7 @@ func TestCurrentStoreAdmissionUsesRegisteredOfficialRefresh(t *testing.T) {
 		base = append(base, httproute.Descriptor{Method: r.Method, Path: r.Path})
 	}
 	all := append(base, reg.Routes()...)
+	all = append(all, storeTestFulfillmentStatus())
 	validate := func(routes []httproute.Descriptor) error {
 		return validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false, currentApplicationOptionalRoutes{StoreCenter: true})
 	}
@@ -334,7 +340,11 @@ func currentStoreTestRoutes(t *testing.T) []httproute.Descriptor {
 	}).ConfigureBrowser(&storecenter.BrowserOperations{}))
 	registry := kernelmodule.NewRegistry()
 	require.NoError(t, m.Register(registry))
-	return registry.Routes()
+	return append(registry.Routes(), storeTestFulfillmentStatus())
+}
+
+func storeTestFulfillmentStatus() httproute.Descriptor {
+	return (&fulfillmentmodule.Module{}).CapabilitiesRoute()
 }
 
 // Use the production HTTP module so buildCurrentApplication must perform its
@@ -460,6 +470,16 @@ func TestCurrentStoreOptionalAssembly(t *testing.T) {
 			if mode == "enabled" || mode == "disabled" {
 				require.NoError(t, err)
 				require.NotNil(t, server)
+				capabilities := httptest.NewRecorder()
+				server.Handler.ServeHTTP(capabilities, httptest.NewRequest(http.MethodGet, "/api/v1/workbench/fulfillment/capabilities", nil))
+				commands := httptest.NewRecorder()
+				server.Handler.ServeHTTP(commands, httptest.NewRequest(http.MethodPost, "/api/v1/workbench/fulfillment/commands", nil))
+				require.Equal(t, http.StatusNotFound, commands.Code, "unconfigured fulfillment must not mount commands")
+				if mode == "enabled" {
+					require.Equal(t, http.StatusUnauthorized, capabilities.Code, "Store Center should mount the protected status endpoint without enabling fulfillment")
+				} else {
+					require.Equal(t, http.StatusNotFound, capabilities.Code)
+				}
 				if mode == "enabled" {
 					response := httptest.NewRecorder()
 					server.Handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/workbench/stores/11111111-1111-4111-8111-111111111111/browser-operations/22222222-2222-4222-8222-222222222222", nil))
@@ -477,15 +497,6 @@ func TestCurrentStoreOptionalAssembly(t *testing.T) {
 			}
 		})
 	}
-}
-
-type currentStoreRouteFixture struct{ routes []httproute.Descriptor }
-
-func (currentStoreRouteFixture) Name() string                { return storehttp.ModuleName }
-func (currentStoreRouteFixture) Enabled(*config.Config) bool { return true }
-func (m currentStoreRouteFixture) Register(reg *kernelmodule.Registry) error {
-	reg.AddRoutes(m.routes...)
-	return nil
 }
 
 type currentStoreChargeFixture struct{}

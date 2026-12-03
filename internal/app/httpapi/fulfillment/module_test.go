@@ -7,9 +7,13 @@ import (
 	app "github.com/henryxu1008/shuomi-ai-commerce/internal/app/fulfillment"
 	runtime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/fulfillment"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	f "github.com/henryxu1008/shuomi-ai-commerce/internal/fulfillment"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	sf "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/fulfillment"
+	"github.com/stretchr/testify/require"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -35,6 +39,64 @@ func (r *receiver) Execute(_ context.Context, c f.Command) (json.RawMessage, err
 	r.calls = append(r.calls, c)
 	return json.Marshal(f.Receipt{Operation: c.OperationID, Stage: "SUCCEEDED", Target: "native", Result: json.RawMessage(`{}`)})
 }
+
+type statusGrant struct {
+	member string
+	err    error
+}
+
+func (g *statusGrant) ReadExactServiceProjectAuthorization(context.Context, string, string, string, string) (zitadel.ExactServiceProjectAuthorization, error) {
+	return zitadel.ExactServiceProjectAuthorization{
+		Found: true, AuthorizationID: g.member, State: "STATE_ACTIVE", Roles: []string{authz.EnterpriseRoleKey("org", 1)},
+	}, g.err
+}
+
+type statusRolePolicy struct{}
+
+func (statusRolePolicy) RoleModules(_ context.Context, _ string, roles []string) (map[string][]string, error) {
+	return map[string][]string{roles[0]: {"store-orders"}}, nil
+}
+
+func TestCapabilitiesWhenFulfillmentIsUnconfigured(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	permissions, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	permissions.SetRolePolicyReader(statusRolePolicy{})
+	grant := &statusGrant{member: "member"}
+	authorization := app.Authorization{
+		Client: grant, ServiceToken: func(context.Context) (string, error) { return "test-token", nil },
+		ProjectID: "project", Permissions: permissions,
+	}
+	bind := func(ctx context.Context, _ string) (context.Context, error) {
+		return authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{
+			TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member", TokenExpiresAt: time.Now().Add(time.Hour),
+		}), nil
+	}
+	module := NewUnconfigured(authorization, bind)
+	router := gin.New()
+	for _, route := range module.Routes() {
+		router.Handle(route.Method, route.Path, route.Handler)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	getCapabilities := func() *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequestWithContext(ctx, http.MethodGet, BasePath+"/capabilities", nil))
+		return response
+	}
+
+	response := getCapabilities()
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Equal(t, "private, no-store", response.Header().Get("Cache-Control"))
+	require.JSONEq(t, `{"available":false,"addressConfigured":false,"realPlatformValidation":"NOT_RUN"}`, response.Body.String())
+
+	grant.member = "replaced-member"
+	require.Equal(t, http.StatusForbidden, getCapabilities().Code)
+
+	grant.err = f.ErrUnavailable
+	require.Equal(t, http.StatusServiceUnavailable, getCapabilities().Code)
+}
+
 func TestCommandsBindOnlyCurrentIdentityAndRejectInjectedOrWorkerFields(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	erp := &receiver{}
