@@ -32,7 +32,7 @@ func TestListingImageColorOptionsIgnoresUnsupportedAttributes(t *testing.T) {
 			{Name: "Web address", Value: "https://example.test/b"},
 		}, Images: []catalog.Image{{URL: white}}},
 	}}}
-	assets := []imageagent.AuthorizedAsset{{ID: "black-original", URL: black}, {ID: "white-original", URL: white}}
+	assets := map[string]string{black: "black-original", white: "white-original"}
 	require.Equal(t, []imageagent.ImageColorOption{{Name: "Color", Groups: []imageagent.ImageColorGroup{
 		{Value: "黑色", OriginalIDs: []string{"black-original"}}, {Value: "白色", OriginalIDs: []string{"white-original"}},
 	}}}, listingImageColorOptions(snapshot, assets))

@@ -23,6 +23,9 @@ import (
 var ErrImageRouteChanged = errors.New("selected image route version is unavailable")
 
 type PrepareImageSetInput struct {
+	ListManagedOriginals                                      bool                     `json:"-"`
+	DescribeOriginalSource                                    bool                     `json:"-"`
+	PerSlot                                                   *ImageSetSlotReferences  `json:",omitempty"`
 	ColorImages                                               *ColorImageSelection     `json:",omitempty"`
 	ColorRework                                               *ColorImageReworkRequest `json:",omitempty"`
 	Route                                                     *ImageRouteSelection     `json:",omitempty"`
@@ -69,6 +72,10 @@ type ImageSetContextReader interface {
 // are separately copied and verified by the generation effect owner.
 type ImageSetSourceGuard interface {
 	AuthorizeImageSetSource(context.Context, ExecutionIdentity, RunProjection) error
+}
+
+type ManagedImageSetSourceReader interface {
+	ReadManagedImageSetSource(context.Context, SlotExecutionInput, AuthorizedAsset) ([]byte, error)
 }
 
 type ImageSetQuoteReader interface {
@@ -161,10 +168,11 @@ func validPrepareImageSetInput(input PrepareImageSetInput) bool {
 		return input.ContextKind == ImageSourceListing && input.Target == (ImageTargetSelection{Platform: "product"}) &&
 			agentconfig.UUID(input.RequestID) && canonicalImageValue(input.ContextID) && agentconfig.UUID(input.RegenerateFromRunID) &&
 			agentconfig.UUID(r.SlotID) && agentconfig.UUID(r.Head.ActionID) && r.Head.Valid() && validImageComposition(r.Composition) &&
+			(r.OriginalID == "" || ValidateProvenanceAssetID(r.OriginalID) == nil) &&
 			input.Text != nil && input.Text.Mode == "none" && input.Template != nil && input.Route != nil &&
 			input.EffectiveCatalogVersion > 0 && input.EffectiveCatalogVersion <= 1<<63-1 &&
 			(input.ApplyReceiptID == "" || agentconfig.UUID(input.ApplyReceiptID)) &&
-			input.ColorImages == nil && len(input.SelectedTaskIDs)+len(input.OfficialPlacements)+
+			input.PerSlot == nil && input.ColorImages == nil && len(input.SelectedTaskIDs)+len(input.OfficialPlacements)+
 			len(input.SharedOriginalIDs)+len(input.CarouselOriginalIDs)+len(input.DetailOriginalIDs) == 0
 	}
 	if len(input.SelectedTaskIDs) > MaxPlanSlots || input.RegenerateFromRunID != "" && (!agentconfig.UUID(input.RegenerateFromRunID) || len(input.SelectedTaskIDs) == 0) {
@@ -208,6 +216,11 @@ func validPrepareImageSetInput(input PrepareImageSetInput) bool {
 			}
 			seen[id] = true
 		}
+	}
+	if input.PerSlot != nil {
+		return input.PerSlot.valid() && input.ColorImages == nil && input.Route != nil && input.ContextKind == ImageSourceListing &&
+			input.Target.Platform == "product" && len(input.SharedOriginalIDs)+len(input.CarouselOriginalIDs)+len(input.DetailOriginalIDs) == 0 &&
+			(input.PerSlot.ColorOption == "" || input.Template != nil && input.Text != nil && input.Text.Mode == "none" && input.RegenerateFromRunID == "")
 	}
 	if input.ColorImages != nil {
 		return input.ColorImages.Valid() && input.ContextKind == ImageSourceListing && input.Target.Platform == "product" &&
@@ -325,7 +338,10 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 	if err != nil {
 		return PreparedImageSet{}, err
 	}
-	if input.ColorImages != nil && (!quote.UsesProviderUsage() || !input.ColorImages.Matches(resolved.ColorOptions)) {
+	if input.PerSlot != nil && (!quote.UsesProviderUsage() || quote.Provider != "grsai" || !input.PerSlot.MatchesColors(resolved.ColorOptions)) {
+		return PreparedImageSet{}, ErrValidation
+	}
+	if input.PerSlot == nil && input.ColorImages != nil && (!quote.UsesProviderUsage() || !input.ColorImages.Matches(resolved.ColorOptions)) {
 		return PreparedImageSet{}, ErrValidation
 	}
 	if quote.UsesProviderUsage() {
@@ -440,6 +456,9 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 }
 
 func selectedImageOriginals(input PrepareImageSetInput) []string {
+	if input.PerSlot != nil {
+		return input.PerSlot.SourceIDs()
+	}
 	if input.ColorImages != nil && input.ColorRework == nil {
 		ids := input.ColorImages.SourceIDs()
 		sort.Strings(ids)
@@ -485,10 +504,28 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 	if resolved.Target.Platform != "product" && (len(input.OfficialPlacements) != len(template.Carousel)+len(template.Detail) || len(resolved.OfficialPlacements) != len(input.OfficialPlacements)) {
 		return Plan{}, ErrRevisionConflict
 	}
-	if template.ShareOriginals != (len(input.SharedOriginalIDs) > 0 || input.ColorImages != nil) {
+	if input.PerSlot == nil && template.ShareOriginals != (len(input.SharedOriginalIDs) > 0 || input.ColorImages != nil) {
 		return Plan{}, fmt.Errorf("%w: choose originals matching the template sharing mode", ErrValidation)
 	}
 	plan := Plan{Revision: 1, IdempotencyKey: input.RequestID, CreatedBy: actor, SourceAssetIDs: sources, Set: &ImageSetPlan{Method: method, Schema: ImageSetSchema, Source: resolved.Source, Target: resolved.Target, Configuration: snapshot.Ref(), ConfigurationEpoch: snapshot.Epoch, ParametersDigest: snapshot.ParametersDigest, InputDigest: snapshot.InputDigest}}
+	picks := make(map[imageSetSlotReferenceKey]string)
+	if input.PerSlot != nil {
+		plan.Set.PerSlotReferences = true
+		for _, pick := range input.PerSlot.Selections {
+			picks[imageSetSlotReferenceKey{pick.TaskID, pick.Color}] = pick.OriginalID
+		}
+		if input.PerSlot.ColorOption != "" {
+			input.ColorImages = &ColorImageSelection{Option: input.PerSlot.ColorOption}
+			for _, option := range resolved.ColorOptions {
+				if option.Name == input.PerSlot.ColorOption {
+					for _, group := range option.Groups {
+						input.ColorImages.Groups = append(input.ColorImages.Groups, ColorImageOriginal{Color: group.Value})
+					}
+					break
+				}
+			}
+		}
+	}
 	if input.ColorImages != nil {
 		count := len(template.Carousel) + len(template.Detail)
 		if count == 0 || count*len(input.ColorImages.Groups) > MaxPlanSlots {
@@ -510,19 +547,32 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 		if template.ShareOriginals {
 			ids = input.SharedOriginalIDs
 		}
-		if input.ColorImages == nil && (len(tasks) > 0 && len(ids) == 0 || len(tasks) == 0 && len(ids) > 0 && !template.ShareOriginals) {
+		if input.PerSlot == nil && input.ColorImages == nil && (len(tasks) > 0 && len(ids) == 0 || len(tasks) == 0 && len(ids) > 0 && !template.ShareOriginals) {
 			return Plan{}, ErrValidation
 		}
 		groups := []ColorImageOriginal{{}}
 		if input.ColorImages != nil {
 			groups = input.ColorImages.Groups
 		}
-		for _, color := range groups {
+		for groupIndex, color := range groups {
 			groupIDs := ids
 			if color.Color != "" {
 				groupIDs = []string{color.OriginalID}
 			}
 			for order, task := range tasks {
+				slotIDs := groupIDs
+				if input.PerSlot != nil {
+					key := imageSetSlotReferenceKey{task.ID, color.Color}
+					original, ok := picks[key]
+					if !ok {
+						return Plan{}, ErrValidation
+					}
+					delete(picks, key)
+					slotIDs = []string{original}
+					if color.Color != "" && input.ColorImages.Groups[groupIndex].OriginalID == "" {
+						input.ColorImages.Groups[groupIndex].OriginalID = original
+					}
+				}
 				if color.Color != "" {
 					task.ID = uuid.NewSHA1(uuid.NameSpaceOID, []byte(task.ID+"\x00"+color.Color)).String()
 				}
@@ -538,7 +588,7 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 					}
 					recipe.OfficialPlacement = &placement
 				}
-				for _, id := range groupIDs {
+				for _, id := range slotIDs {
 					recipe.References = append(recipe.References, observations[id])
 				}
 				key := agentconfig.RequiredTaskEvidence(task.Purpose)
@@ -555,9 +605,12 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 				recipe.TaskEvidence = resolved.Evidence[agentconfig.RequiredTaskEvidence(task.Purpose)]
 				recipe.VisibleText = imageTextLines(text, task.ID)
 				recipe.Prompt = imageTextPrompt(resolved.Catalog.ProductContext, task.Brief, recipe)
-				plan.Slots = append(plan.Slots, Slot{ID: task.ID, Role: SlotRoleForImagePurpose(task.Purpose), SourceAssetIDs: append([]string(nil), groupIDs...), Brief: task.Brief, IdempotencyKey: task.ID, Status: SlotStatusPending, Recipe: recipe})
+				plan.Slots = append(plan.Slots, Slot{ID: task.ID, Role: SlotRoleForImagePurpose(task.Purpose), SourceAssetIDs: append([]string(nil), slotIDs...), Brief: task.Brief, IdempotencyKey: task.ID, Status: SlotStatusPending, Recipe: recipe})
 			}
 		}
+	}
+	if len(picks) != 0 {
+		return Plan{}, ErrValidation
 	}
 	var err error
 	plan.Set.MaxPoints, err = ImageSetPoints(plan)

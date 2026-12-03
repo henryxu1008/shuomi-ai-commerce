@@ -18,7 +18,7 @@ func (r ImageSetSourceSelectionReader) ReadSourceSelection(ctx context.Context, 
 		return asset.SourceSelection{}, asset.ErrSourceApprovalForbidden
 	}
 	identity := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: id.TenantID, UserID: id.UserID, MemberID: id.EffectiveMemberID, BusinessTaskID: input.ItemID}
-	prepared, err := r.Sources.ReadImageSetSource(ctx, identity, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: input.ItemID, EffectiveCatalogVersion: input.EffectiveCatalogVersion, ApplyReceiptID: input.ApplyReceiptID, Target: imageagent.ImageTargetSelection{Platform: input.TargetPlatform}})
+	prepared, err := r.Sources.ReadImageSetSource(ctx, identity, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: input.ItemID, EffectiveCatalogVersion: input.EffectiveCatalogVersion, ApplyReceiptID: input.ApplyReceiptID, Target: imageagent.ImageTargetSelection{Platform: input.TargetPlatform}, DescribeOriginalSource: true})
 	if err != nil {
 		return asset.SourceSelection{}, err
 	}
@@ -30,7 +30,7 @@ func (r ImageSetSourceSelectionReader) ReadSourceSelection(ctx context.Context, 
 	result.GeneratedArtwork = prepared.GeneratedArtwork
 	result.OwnProduct = prepared.OwnProduct
 	for _, original := range prepared.Catalog.Assets {
-		if original.Type == imageagent.AuthorizedAssetSource {
+		if original.Type == imageagent.AuthorizedAssetSource && original.ManagedProductOriginalDigest() == "" {
 			result.Images = append(result.Images, asset.SourceImage{ID: original.ID, URL: original.URL, ReferenceHash: asset.ReferenceHash(original.ID, original.URL), Width: original.Width, Height: original.Height})
 		}
 	}

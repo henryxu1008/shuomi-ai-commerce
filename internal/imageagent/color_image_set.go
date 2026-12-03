@@ -125,7 +125,7 @@ func validateColorImageSlots(plan Plan, singleSlotExecution bool) bool {
 		p := slot.Recipe.Placement
 		return slot.ID == rework.SlotID && slot.Recipe.Quote.Provider == "grsai" && p.VariantID == "" &&
 			len(slot.SourceAssetIDs) == 1 && slot.SourceAssetIDs[0] == plan.SourceAssetIDs[0] &&
-			group.OriginalFor(p.Color) == slot.SourceAssetIDs[0]
+			group.OriginalFor(p.Color) != "" && (plan.Set.PerSlotReferences || group.OriginalFor(p.Color) == slot.SourceAssetIDs[0])
 	}
 	if plan.Set.Regeneration != nil {
 		return false
@@ -134,7 +134,7 @@ func validateColorImageSlots(plan Plan, singleSlotExecution bool) bool {
 		if len(plan.Slots) != 1 || len(plan.SourceAssetIDs) != 1 {
 			return false
 		}
-	} else {
+	} else if !plan.Set.PerSlotReferences {
 		selectedIDs := group.SourceIDs()
 		slices.Sort(selectedIDs)
 		if !slices.Equal(selectedIDs, plan.SourceAssetIDs) {
@@ -145,8 +145,9 @@ func validateColorImageSlots(plan Plan, singleSlotExecution bool) bool {
 	for _, slot := range plan.Slots {
 		r := slot.Recipe
 		p := r.Placement
-		if p.VariantID != "" || len(slot.SourceAssetIDs) != 1 ||
-			group.OriginalFor(p.Color) != slot.SourceAssetIDs[0] {
+		original := group.OriginalFor(p.Color)
+		if p.VariantID != "" || len(slot.SourceAssetIDs) != 1 || original == "" ||
+			!plan.Set.PerSlotReferences && original != slot.SourceAssetIDs[0] {
 			return false
 		}
 		if !singleSlotExecution {

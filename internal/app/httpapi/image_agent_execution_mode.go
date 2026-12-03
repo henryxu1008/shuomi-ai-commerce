@@ -38,6 +38,14 @@ func (c modeBoundImageContexts) AuthorizeImageSetSource(ctx context.Context, ide
 	return err
 }
 
+func (c modeBoundImageContexts) ReadManagedImageSetSource(ctx context.Context, input imageagent.SlotExecutionInput, asset imageagent.AuthorizedAsset) ([]byte, error) {
+	reader, ok := c.ImageSetContextReader.(imageagent.ManagedImageSetSourceReader)
+	if !ok {
+		return nil, imageagent.ErrCommandBlocked
+	}
+	return reader.ReadManagedImageSetSource(ctx, input, asset)
+}
+
 func (c modeBoundImageContexts) AuthorizeArtworkExecution(ctx context.Context, identity imageagent.ExecutionIdentity, p imageagent.RunProjection) error {
 	if c.artworkConfiguration == nil || p.Plan.Artwork == nil || p.Run.ID != identity.RunID || p.Run.TenantID != identity.TenantID || p.Run.UserID != identity.UserID || p.Run.MemberID != identity.MemberID || imageagent.ValidateArtworkAdmission(p.Run, p.Plan) != nil {
 		return imageagent.ErrCommandBlocked
