@@ -69,6 +69,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
  const [entry,setEntry]=useState<z.infer<typeof catalogEntrySchema>>(),[templates,setTemplates]=useState<ImageAgentTemplate[]>([]),[cursor,setCursor]=useState("");
  const [template,setTemplate]=useState<ImageAgentTemplate>(),[sources,setSources]=useState<z.infer<typeof imageSetSourcesSchema>>(),[run,setRun]=useState<ImageSetRun>();
  const [routeDraft,setRouteDraft]=useState<ImageRouteSelection|null|undefined>(),[routeReady,setRouteReady]=useState(true),[routeNonce,setRouteNonce]=useState(0);
+ const [separatePlanFrom,setSeparatePlanFrom]=useState("");
  const [selectedOwnedRoute,setSelectedOwnedRoute]=useState(false),[selectedGRSai,setSelectedGRSai]=useState(false);
  const onOwnedSelection=useCallback((owned:boolean,grsai:boolean)=>{setSelectedOwnedRoute(owned);setSelectedGRSai(grsai)},[]);
  const [originalOverrides,setOriginalOverrides]=useState<Record<string,string>>({});
@@ -132,13 +133,26 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
  const unresolvedRun=!run?.releaseSummary&&(!!run?.pendingCommand||!!run?.recoverableEffects?.length||!!run?.outputRecoverySummary);
  const releasedIntent=!!intent&&imageIntentTargetsReleasedRun(intent,run);
  const executionDisabled=run?.modeUnavailableReason==="EXECUTION_DISABLED";
+ const mayStartSeparatePlan=imageWriteAllowed&&!executionDisabled&&entry?.agent.activation==="ENABLED"&&entry.canUse&&
+  !!executionMode.data&&executionMode.data.mode!=="read_only"&&kind==="supply"&&platform==="product"&&
+  run?.status==="blocked"&&run.generationAdmitted&&run.unitVersion===providerImageUsageUnit&&
+  run.slots[0]?.recipe.Quote.Model==="gpt-image-2.6"&&run.plan.Target.Platform==="product"&&
+  !run.pendingCommand&&!run.releaseSummary&&!run.outputRecoverySummary&&
+  !!run.recoverableEffects?.some(effect=>effect.Code==="slot_provider_outcome_unknown");
+ const editingSeparatePlan=mayStartSeparatePlan&&separatePlanFrom===run?.runId;
+ const canPrepareFromCurrentRun=!unresolvedRun||editingSeparatePlan&&!!routeDraft&&selectedGRSai;
  const readOnlyIntent=releasedIntent||executionDisabled;
  // Execution availability is global to the runtime, even when the selected run differs.
  const canReplayIntent=!!intent&&!readOnlyIntent&&(!intent.runId||intent.action==="regenerate"||!!run);
  useEffect(()=>context.registerOrganizationSwitchGuard(()=>!flight.current),[context]);
  useEffect(()=>{active.current=true;return()=>{active.current=false;abort.current?.abort()}},[]);
  const fail=useCallback((value:unknown)=>{setError(value instanceof ImageSetError?value.code:value instanceof Error?value.message:"IMAGE_UNAVAILABLE")},[]);
- const remember=useCallback((p:ImageSetRun)=>{if(!active.current)return;if(routeRun.current!==p.runId){routeRun.current=p.runId;setRouteDraft(undefined)}setRun(p);localStorage.setItem(storageKey+":run",p.runId)},[storageKey]);
+ const remember=useCallback((p:ImageSetRun)=>{if(!active.current)return;if(routeRun.current!==p.runId){routeRun.current=p.runId;setRouteDraft(undefined);setSeparatePlanFrom("")}setRun(p);localStorage.setItem(storageKey+":run",p.runId)},[storageKey]);
+ const readRecentRuns=useCallback(async(signal?:AbortSignal)=>{
+  const page=await imageSetRequest(stableScope,"recent",imageSetRecentSchema,{signal});
+  if(!active.current||signal?.aborted)return;
+  setRecent(page.items);setRecentCursor(page.nextCursor);setRecentUnavailable(page.unavailableCount??0);
+ },[stableScope]);
  const clearIntent=useCallback(()=>{localStorage.removeItem(storageKey+":intent");savedIntentRaw.current=null;setIntent(null)},[storageKey]);
  function retainOriginalRequest(command:Intent,reason?:"IMAGE_ROUTE_CHANGED"){
   const raw=savedIntentRaw.current;
@@ -248,10 +262,10 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
      if(!templateEdited.current){installTemplate(pinned,source?.evidence);if(hasInitialSkill&&!id&&!saved)setTemplateNotice("已保留企业默认模板的准确版本、任务和数量；可以为本次计划显式改选，默认配置不会改变。")}
     }catch(e){if(!controller.signal.aborted)fail(e)}}
     if(controller.signal.aborted)return;
-    const pageRuns=await imageSetRequest(stableScope,"recent",imageSetRecentSchema,{signal:controller.signal});if(controller.signal.aborted)return;setRecent(pageRuns.items);setRecentCursor(pageRuns.nextCursor);setRecentUnavailable(pageRuns.unavailableCount??0);
+    await readRecentRuns(controller.signal);
    }catch(e){if(!controller.signal.aborted)fail(e)}finally{if(!controller.signal.aborted)setLoading(false)}
   })();return()=>controller.abort();
- },[stableScope,storageKey,effectiveVersion,applyReceiptId,initialRunId,initialPreset,hasInitialSkill,readRun,fail]);
+ },[stableScope,storageKey,effectiveVersion,applyReceiptId,initialRunId,initialPreset,hasInitialSkill,readRun,readRecentRuns,fail]);
  const running=run&&["executing","evaluating","repairing"].includes(run.status);
  const checkingCancellation=intent?.action==="cancel"&&intent.runId===run?.runId;
  const refreshingCancellation=checkingCancellation||!!cancellationReceipt&&!cancellationReceipt.FailureCode&&!cancellationReconciling;
@@ -260,7 +274,11 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   const controller=new AbortController();const timer=setTimeout(()=>{void readRun(run.runId,controller.signal).catch(e=>{if(!controller.signal.aborted)fail(e)})},5000);
   return()=>{clearTimeout(timer);controller.abort()};
  },[run,locked,running,busy,refreshingCancellation,readRun,fail]);
- function acceptPreparation(p:ImageSetRun){remember(p);clearIntent();setInventory(undefined);setSelected([]);setPreview(null);setRegenerate([])}
+ function acceptPreparation(p:ImageSetRun){
+  ++readVersion.current;
+  remember(p);clearIntent();setInventory(undefined);setSelected([]);setPreview(null);setRegenerate([]);
+  if(mayStartSeparatePlan&&p.runId!==run?.runId)void readRecentRuns().catch(fail);
+ }
  async function send(command:Intent,replay=false){
   if(flight.current||!active.current||executionDisabled)return;
   if(command.runId&&command.action!=="regenerate"&&!run)return;
@@ -335,10 +353,15 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
    }
   }catch(e){if(!controller.signal.aborted)fail(e)}finally{flight.current=false;if(!controller.signal.aborted)setBusy(false)}
  }
+ function editSeparatePlan(start:boolean){
+  if(locked||!mayStartSeparatePlan||!run)return;
+  setSeparatePlanFrom(start?run.runId:"");setRouteDraft(start?null:undefined);
+  if(start){setRouteReady(false);setSelectedOwnedRoute(false);setSelectedGRSai(false)}
+ }
  function newPreparation(parent?:ImageSetRun){
   const content=parent?runTemplate:template,preparationSources=parent?runSources:sources;
   const grouped=!parent&&groupByColor;
-  if(locked||unresolvedRun||!routeReady||!methodReady||!content||!preparationSources||!(parent?regenerate:tasks).length)return;
+  if(locked||!(parent?!unresolvedRun:canPrepareFromCurrentRun)||!routeReady||!methodReady||!content||!preparationSources||!(parent?regenerate:tasks).length)return;
   if(grouped&&(!canPrepareColors))return;
   const usePerSlot=parent?!!parent.plan.PerSlotReferences:individualReferences;
   const selectedTasks=parent?regenerate:tasks;
@@ -411,7 +434,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   if(locked||!target)return;
   setModeNonce(v=>v+1);
   ++readVersion.current;restoredRun.current="";rulesBinding.current="";runSourceBinding.current="";setRunSources(undefined);
-  setRun(undefined);setPhoto(undefined);localStorage.removeItem(storageKey+":run");setRestoredTarget(undefined);setPlatform(target.Platform);
+  setRun(undefined);setSeparatePlanFrom("");setPhoto(undefined);localStorage.removeItem(storageKey+":run");setRestoredTarget(undefined);setPlatform(target.Platform);
   setRequirements(undefined);setPositions({});setInventory(undefined);setPriorRuns([]);setPreview(null);setSelected([]);setRegenerate([]);setRegenerationTextDraft(undefined);setError("");setMessage("");
  }
  function choose(value:ChoiceView){if(locked)return;setPreview(null);setSelected(old=>old.some(v=>v.key===value.key)?old.filter(v=>v.key!==value.key):old.length<40?[...old,value]:old)}
@@ -485,8 +508,8 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
  const slotPicksReady=slotPicks.length>0&&slotPicks.every(pick=>!!pick.originalId)&&distinctOriginals<=16;
  const preparePositionsReady=currentOfficialPositions(tasks.map(id=>positions[id]),requirements),regeneratePositionsReady=currentOfficialPositions(regenerate.map(id=>positions[id]),requirements);
  const positionHint="请选择当前规则允许的位置和类型，并为同一图片组设置不重复的排序。";
- const canPrepare=available&&!unresolvedRun&&routeReady&&methodReady&&!!executionMode.data&&!!template&&compatibleImageTemplate(template,platform)&&tasks.length>0&&(individualReferences?slotPicksReady:(template.image.shareOriginals?shared.length>0:(!template.image.carousel.some(t=>tasks.includes(t.id))||carousel.length>0)&&(!template.image.detail.some(t=>tasks.includes(t.id))||detail.length>0)))&&(platform==="product"||preparePositionsReady)&&(!selectedOwnedRoute||individualReferences||platform==="product"&&ownedImageSourcesReady(template,tasks,{sharedOriginalIds:shared,carouselOriginalIds:carousel,detailOriginalIds:detail}));
- const canPrepareColors=available&&!unresolvedRun&&routeReady&&methodReady&&!!executionMode.data&&(individualReferences?slotPicksReady:colorGroupsReady&&colorTemplateReady)&&colorImageCountReady&&selectedOwnedRoute&&platform==="product";
+ const canPrepare=available&&canPrepareFromCurrentRun&&routeReady&&methodReady&&!!executionMode.data&&!!template&&compatibleImageTemplate(template,platform)&&tasks.length>0&&(individualReferences?slotPicksReady:(template.image.shareOriginals?shared.length>0:(!template.image.carousel.some(t=>tasks.includes(t.id))||carousel.length>0)&&(!template.image.detail.some(t=>tasks.includes(t.id))||detail.length>0)))&&(platform==="product"||preparePositionsReady)&&(!selectedOwnedRoute||individualReferences||platform==="product"&&ownedImageSourcesReady(template,tasks,{sharedOriginalIds:shared,carouselOriginalIds:carousel,detailOriginalIds:detail}));
+ const canPrepareColors=available&&canPrepareFromCurrentRun&&routeReady&&methodReady&&!!executionMode.data&&(individualReferences?slotPicksReady:colorGroupsReady&&colorTemplateReady)&&colorImageCountReady&&selectedOwnedRoute&&platform==="product";
  const canRegenerate=available&&!unresolvedRun&&routeReady&&methodReady&&!!executionMode.data&&!!runTemplate&&compatibleImageTemplate(runTemplate,run?.plan.Target.Platform)&&!!runSources&&regenerate.length>0&&regenerate.every(id=>[...runTemplate.image.carousel,...runTemplate.image.detail].some(task=>task.id===id))&&(!needsRegenerationReview||!!regenerationTextSelection)&&(run?.plan.Target.Platform!=="shein"||regeneratePositionsReady);
  function originalChoices(group:string,values:string[],change:(next:string[])=>void){const max=selectedOwnedRoute?1:8;return <section className="space-y-3"><h4 className="text-sm font-medium">{group} · {values.length}/{max}</h4><div className="grid grid-cols-3 gap-2 sm:grid-cols-4">{eligibleOriginals.map((image,i)=><label key={image.id} className={`rounded-lg border p-2 ${values.includes(image.id)?"border-success-foreground bg-success":"border-border"}`}><OriginalThumbnail url={image.displayUrl} width={100} alt={`原始素材 ${i+1}`} className="h-20 w-full object-contain"/><span className="mt-2 flex items-center gap-1 text-xs"><input type="checkbox" aria-label={`${group} 素材 ${i+1}`} disabled={locked||!values.includes(image.id)&&values.length>=max} checked={values.includes(image.id)} onChange={e=>change(e.target.checked?[...values,image.id]:values.filter(id=>id!==image.id))}/>素材 {i+1}</span></label>)}</div></section>}
  const displayedSlots=run?.plan.ColorImages?.groups.flatMap(group=>run.slots.filter(slot=>slot.recipe.Placement.Color===group.color))??run?.slots??[];
@@ -517,7 +540,11 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   {!loading&&sources&&context.permissions.includes("listingkit.image_agent.write")?<SkillPicker scope={stableScope} target="product-image" initialSelection={initialSkill} disabled={locked} onChange={onMethodChange}/>:null}
   {!loading&&sources?.delivery&&deliverySource&&platform==="product"&&<ProductImageDelivery key={JSON.stringify(deliverySource)} scope={stableScope} source={deliverySource} spec={sources.delivery} canWrite={sources.delivery.writeEnabled&&imageWriteAllowed&&!!executionMode.data&&executionMode.data.mode!=="read_only"} materials={deliveryMaterials} tasks={allTasks.map(task=>({id:task.id,label:labels.get(task.purpose)??task.brief??task.id}))} onGeneration={(chosen)=>{if(chosen.length){setGroupByColor(false);setTasks(chosen)}generationOptions.current?.focus();}}/>}
   <div ref={generationOptions} tabIndex={-1} className="outline-none" />
-  {!loading&&sources&&entry?.canUse?<ImagePlanRoutePicker key={routeNonce} scope={stableScope} value={intent&&(intent.action==="prepare"||intent.action==="regenerate")?(intent.body as ImageSetPrepare).route??null:routeDraft===undefined?run?.plan.Route??null:routeDraft} disabled={locked||unresolvedRun} onChange={setRouteDraft} onValidity={setRouteReady} allowOwned={platform==="product"&&kind==="supply"} onOwnedSelection={onOwnedSelection} modelSettings={executionDisabled?undefined:<ModelServicesLink category="image-generation"/>}/>:null}
+  {!loading&&sources&&mayStartSeparatePlan?<section className="space-y-2 rounded-lg border border-border p-4 text-sm">
+   <p>原任务仍待核实，GRSai 仍可能扣费。另建的计划需要单独确认。</p>
+   <Button disabled={locked} variant="outline" onClick={()=>editSeparatePlan(!editingSeparatePlan)}>{editingSeparatePlan?"取消另建":"另建生成计划"}</Button>
+  </section>:null}
+  {!loading&&sources&&entry?.canUse?<ImagePlanRoutePicker key={routeNonce} scope={stableScope} value={intent&&(intent.action==="prepare"||intent.action==="regenerate")?(intent.body as ImageSetPrepare).route??null:routeDraft===undefined?run?.plan.Route??null:routeDraft} disabled={locked||unresolvedRun&&!editingSeparatePlan} onChange={setRouteDraft} onValidity={setRouteReady} allowOwned={platform==="product"&&kind==="supply"} grsaiOnly={editingSeparatePlan} onOwnedSelection={onOwnedSelection} modelSettings={executionDisabled?undefined:<ModelServicesLink category="image-generation"/>}/>:null}
   {!loading&&sources&&!sources.originals.length?<p className="text-sm text-muted-foreground">当前商品没有原始图片，补充真实素材后才能准备生成计划。</p>:null}
   {available&&sources?<>
    {selectedOwnedRoute?<p className="text-sm text-muted-foreground">可生成主图、轮播图和详情图。请选择一张共用原图，或为每个需要生成的图片组各选一张。</p>:null}
@@ -608,7 +635,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
    </section>:null}
     {run.policyAdoption?<p className="text-sm">正式素材已按完全访问策略采用，未经逐项人工审阅。{run.status!=="completed"?"原工作流状态仍在核实，请沿用原操作编号。":""}</p>:null}
    {run.slots.some(slot=>slot.referencePriceVersion)?<p className="text-xs text-muted-foreground">本计划含图片参考估算（版本 {Array.from(new Set(run.slots.map(slot=>slot.referencePriceVersion).filter(Boolean))).join("、")}）：预留按估算参数，结算按原用量与冻结参考价；缺输入细分时按较高输入参考费率估算。缺基础用量或超出预留保持待核实，不自动补扣或重试。</p>:null}
-   {!executionDisabled&&run.status==="awaiting_plan_approval"?<div className="space-y-3 rounded-xl bg-success p-4"><p>图片模型：{run.slots[0]?.recipe.Quote.Model??"原计划冻结模型"} · {run.slots[0]?.recipe.Quote.Quality??"原计划质量"} · {run.slots[0]?.recipe.Quote.Resolution??"1024x1024"}{run.plan.Route?` · 可选版本 ${run.plan.Route.RevisionID}`:" · 企业默认版本"}。修改模型需重新准备计划。</p>{run.unitVersion===providerImageUsageUnit?<p>本次计划生成 {run.images} 张，最多向 {imageRunProvider(run)} 提交 {run.images} 次。{imageRunProvider(run)==="ToAPIs"?"确认后会发送各项选用的 1688 公共原图链接。":"确认后会发送各项选用的原图。"}费用由企业向 {imageRunProvider(run)} 支付，硕米不扣点。</p>:<p>本次生成 {run.images} 张，点数上限 <strong className="text-warning-foreground">{formatMicropoints(run.points)}</strong> 点。主图与详情图分别调用模型；原图及正式素材复用不调用模型。</p>}{routeRejectedPlan?<p role="status">该计划模型版本已被明确拒绝，请重新准备计划；原计划和确认请求已保留。</p>:null}<Button disabled={locked||routeRejectedPlan||!available||!run.generationAllowed} onClick={()=>void send({action:"confirm",runId:run.runId,body:{actionId:crypto.randomUUID(),planRevision:run.planRevision,planDigest:run.planDigest,quoteDigest:run.quoteDigest}})}>{run.unitVersion===providerImageUsageUnit?`确认生成 ${run.images} 张图片`:"确认点数并生成"}</Button></div>:null}
+   {!executionDisabled&&run.status==="awaiting_plan_approval"?<div className="space-y-3 rounded-xl bg-success p-4"><p>图片模型：{run.slots[0]?.recipe.Quote.Model??"原计划冻结模型"} · {run.slots[0]?.recipe.Quote.Quality??"原计划质量"} · {run.slots[0]?.recipe.Quote.Resolution??"1024x1024"}{run.plan.Route?` · 可选版本 ${run.plan.Route.RevisionID}`:" · 企业默认版本"}。修改模型需重新准备计划。</p>{run.unitVersion===providerImageUsageUnit?<p>本次计划生成 {run.images} 张，最多向 {imageRunProvider(run)} 提交 {run.images} 次。{imageRunProvider(run)==="ToAPIs"?"确认后会发送各项选用的 1688 公共原图链接。":"确认后会发送各项选用的原图。"}费用由企业向 {imageRunProvider(run)} 支付，硕米不扣点。</p>:<p>本次生成 {run.images} 张，点数上限 <strong className="text-warning-foreground">{formatMicropoints(run.points)}</strong> 点。主图与详情图分别调用模型；原图及正式素材复用不调用模型。</p>}{run.unitVersion===providerImageUsageUnit&&imageRunProvider(run)==="GRSai"?<p>同一商品如有结果待核实的旧任务，旧任务仍可能扣费。</p>:null}{routeRejectedPlan?<p role="status">该计划模型版本已被明确拒绝，请重新准备计划；原计划和确认请求已保留。</p>:null}<Button disabled={locked||routeRejectedPlan||!available||!run.generationAllowed} onClick={()=>void send({action:"confirm",runId:run.runId,body:{actionId:crypto.randomUUID(),planRevision:run.planRevision,planDigest:run.planDigest,quoteDigest:run.quoteDigest}})}>{run.unitVersion===providerImageUsageUnit?`确认生成 ${run.images} 张图片`:"确认点数并生成"}</Button></div>:null}
    {run.block&&!run.outputRecoverySummary?<p className="text-sm text-warning-foreground">任务暂时停止：{run.block.Code}</p>:null}
    <div className="grid gap-4 md:grid-cols-2">{displayedSlots.map(slot=><article key={slot.slotId} className="space-y-3 rounded-xl border border-border p-4"><div className="flex justify-between gap-3"><h4 className="font-medium">{imageSlotLabel(slot)}</h4><span className="text-xs text-muted-foreground">{paidOutputLabel(run,slot.slotId,slot.attempt)??stateNames[slot.status]??slot.status}</span></div><div className="grid grid-cols-2 gap-3"><div><p className="mb-2 text-xs text-muted-foreground">原始素材</p>{slot.recipe.References.map((ref,index)=>{const image=run.originals.find(a=>a.ID===ref.AssetID);return image?<ImageSetPhoto key={ref.AssetID} photo={{url:image.DisplayURL,label:`原图 ${index+1}`,width:image.Width,height:image.Height}} alt="本图使用的原始素材" className="h-32 w-full object-contain" onPreview={setPhoto}/>:null})}</div><div><p className="mb-2 text-xs text-muted-foreground">生成结果</p>{slot.candidates.map(candidate=>{const choice:ImageSetChoice={kind:"generated",run_id:run.runId,plan_revision:run.planRevision,slot_id:slot.slotId,attempt:slot.attempt,result_digest:run.resultDigest,asset_id:candidate.assetId,presentation:{group:slot.recipe.Placement.Group,...slot.recipe.Placement.Color?{order:slot.recipe.Placement.Order,color:slot.recipe.Placement.Color}:{order:1}},...slot.recipe.OfficialPlacement?{official_placement:toPosition(slot.recipe.OfficialPlacement)}:{}};const view={key:`generated:${run.runId}:${candidate.assetId}`,url:candidate.url,label:imageSlotLabel(slot),choice};return <div key={candidate.assetId}><ImageSetPhoto photo={{url:candidate.url,label:`${view.label} · 生成结果`,width:candidate.width,height:candidate.height}} alt="生成结果" className="h-32 w-full object-contain" onPreview={setPhoto}/><Button size="sm" variant="outline" className="mt-2" disabled={locked||!run.approvalAvailable} onClick={()=>choose(view)}>{selected.some(v=>v.key===view.key)?"取消采用":colorRework?"选择采用新图":"选择采用"}</Button></div>})}{!slot.candidates.length?<p className="flex h-32 items-center justify-center rounded-lg bg-muted text-xs text-muted-foreground">{paidOutputLabel(run,slot.slotId,slot.attempt)||imageSlotResultLabel(run,slot)||stateNames[slot.status]||slot.status}</p>:null}</div></div>{run.colorReworkAvailable&&inventory?.target.assets.some(image=>image.run_id===run.runId&&image.plan_revision===run.planRevision&&image.slot_id===slot.slotId)?<Button type="button" variant="outline" size="sm" disabled={locked} aria-label={`重新生成这张：${imageSlotLabel(slot)}`} onClick={()=>setColorReworkDraft({runId:run.runId,slotId:slot.slotId,composition:""})}>重新生成这张</Button>:null}
    {colorReworkDraft?.runId===run.runId&&colorReworkDraft.slotId===slot.slotId?<div className="space-y-2">

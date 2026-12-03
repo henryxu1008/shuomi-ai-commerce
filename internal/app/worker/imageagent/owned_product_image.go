@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/sirupsen/logrus"
+
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -97,12 +99,22 @@ func (p toapisProductImageTasks) LookupProductImage(ctx context.Context, id stri
 	return imageagent.ProviderUsageImageResult{TaskID: result.TaskID, Status: result.Status, ResultURL: result.URL, Digest: result.Digest}, err
 }
 
-type ownedProductImageTasks struct{ *grsai.Client }
+type ownedProductImageTasks struct {
+	*grsai.Client
+	logger *logrus.Entry
+}
 
 func (p ownedProductImageTasks) StartProductImage(ctx context.Context, prompt string, source []byte) (string, error) {
 	id, err := p.Client.StartProductImage(ctx, prompt, source)
 	if errors.Is(err, grsai.ErrProductImagePreflight) {
 		return "", &imageagent.ProviderDispatchError{State: imageagent.ProviderRejectedBeforeEffect, Err: err}
+	}
+	var diagnostic *grsai.ProductImageDispatchDiagnostic
+	if p.logger != nil && errors.As(err, &diagnostic) {
+		p.logger.WithFields(logrus.Fields{
+			"stage": diagnostic.Stage, "reason": diagnostic.Reason,
+			"http_status": diagnostic.HTTPStatus, "provider_request_id": diagnostic.RequestID,
+		}).Warn("GRSai product image submission outcome unknown")
 	}
 	return id, err
 }
