@@ -29,7 +29,7 @@ func canPublishExistingSlot(phase imageagent.SlotEffectV3Phase) bool {
 }
 
 func continueGRSaiSlotLookup(ctx workflow.Context, input SlotWorkflowV3Input) (imageagent.SlotEffectV3PublishedResult, bool) {
-	deadline := workflow.Now(ctx).Add(grsaiSlowLookupInterval + time.Minute)
+	deadline := workflow.Now(ctx).Add(time.Minute)
 	if !input.LifecycleDeadlineAt.IsZero() && input.LifecycleDeadlineAt.Before(deadline) {
 		deadline = input.LifecycleDeadlineAt
 	}
@@ -40,10 +40,6 @@ func continueGRSaiSlotLookup(ctx workflow.Context, input SlotWorkflowV3Input) (i
 		ProviderLookupDeadline: deadline,
 	}
 	for attempt := 0; attempt < grsaiSlowLookupLimit; attempt++ {
-		if !workflow.Now(ctx).Add(grsaiSlowLookupInterval).Before(deadline) ||
-			workflow.Sleep(ctx, grsaiSlowLookupInterval) != nil {
-			break
-		}
 		remaining := deadline.Sub(workflow.Now(ctx))
 		if remaining <= 0 {
 			break
@@ -62,6 +58,10 @@ func continueGRSaiSlotLookup(ctx workflow.Context, input SlotWorkflowV3Input) (i
 			return result.Published, true
 		}
 		if result.Outcome != EffectRecoveryOutcomeProviderPending {
+			break
+		}
+		if attempt+1 < grsaiSlowLookupLimit && (!workflow.Now(ctx).Add(grsaiSlowLookupInterval).Before(deadline) ||
+			workflow.Sleep(ctx, grsaiSlowLookupInterval) != nil) {
 			break
 		}
 	}

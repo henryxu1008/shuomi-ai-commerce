@@ -95,6 +95,9 @@ func TestGRSaiFourImageSetResumesSlowOriginalAfterWorkerRestart(t *testing.T) {
 					if in.Slot.ID == input.Slot.ID && lookups[id] == 1 {
 						return imageagent.ProviderUsageImageResult{}, context.DeadlineExceeded
 					}
+					if in.Slot.ID == input.Slot.ID && lookups[id] == 2 {
+						return imageagent.ProviderUsageImageResult{TaskID: id, Status: "running"}, nil
+					}
 					return imageagent.ProviderUsageImageResult{TaskID: id, Status: "succeeded", ResultURL: "https://images.example.org/candidate.png", Digest: strings.Repeat("d", 64)}, nil
 				},
 			}}, nil
@@ -205,7 +208,7 @@ func TestGRSaiFourImageSetResumesSlowOriginalAfterWorkerRestart(t *testing.T) {
 	for task, count := range dispatches {
 		require.Equal(t, 1, count)
 		if task == "14-"+input.Slot.ID {
-			require.Equal(t, 2, lookups[task])
+			require.Equal(t, 3, lookups[task])
 		} else {
 			require.Equal(t, 1, lookups[task])
 		}

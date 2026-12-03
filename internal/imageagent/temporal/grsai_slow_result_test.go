@@ -21,11 +21,12 @@ func TestGRSaiSlotContinuesOriginalLookupAfterShortWait(t *testing.T) {
 		firstResult EffectRecoveryOutcome
 		wantReads   int
 		wantStatus  imageagent.SlotStatus
+		cancel      bool
 	}{
-		{"slow success", "provider_pending", 2, imageagent.SlotStatusAccepted},
-		{"no accepted task", EffectRecoveryOutcomeProviderUnknown, 1, imageagent.SlotStatusBlocked},
-		{"still running at deadline", "provider_pending", 4, imageagent.SlotStatusBlocked},
-		{"cancelled while waiting", "provider_pending", 0, imageagent.SlotStatusBlocked},
+		{"slow success", EffectRecoveryOutcomeProviderPending, 2, imageagent.SlotStatusAccepted, false},
+		{"no accepted task", EffectRecoveryOutcomeProviderUnknown, 1, imageagent.SlotStatusBlocked, false},
+		{"still running at deadline", EffectRecoveryOutcomeProviderPending, 4, imageagent.SlotStatusBlocked, false},
+		{"cancelled while waiting", EffectRecoveryOutcomeProviderPending, 1, imageagent.SlotStatusBlocked, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var suite testsuite.WorkflowTestSuite
@@ -34,7 +35,7 @@ func TestGRSaiSlotContinuesOriginalLookupAfterShortWait(t *testing.T) {
 			env.RegisterWorkflow(ImageSlotWorkflowV3)
 			start := time.Date(2026, 12, 3, 11, 18, 0, 0, time.UTC)
 			env.SetStartTime(start)
-			if tc.wantReads == 0 {
+			if tc.cancel {
 				env.RegisterDelayedCallback(env.CancelWorkflow, 5*time.Second)
 			}
 			identity := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, RunID: "run-slow", TenantID: "tenant-a", UserID: "user-a", MemberID: "member-user-a", BusinessTaskID: "task-1"}
@@ -73,6 +74,9 @@ func TestGRSaiSlotContinuesOriginalLookupAfterShortWait(t *testing.T) {
 			require.Equal(t, tc.wantStatus, result.Status)
 			require.Equal(t, 1, sends)
 			require.Equal(t, tc.wantReads, reads)
+			if tc.firstResult == EffectRecoveryOutcomeProviderUnknown {
+				require.Less(t, env.Now().Sub(start), grsaiSlowLookupInterval, "missing evidence must not schedule a lookup timer")
+			}
 		})
 	}
 }

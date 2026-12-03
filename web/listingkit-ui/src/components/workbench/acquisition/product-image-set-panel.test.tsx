@@ -106,8 +106,10 @@ it("shows an accepted slow image instead of asking the operator to recover it", 
  fetch.mockImplementation((url,init)=>String(url).endsWith(`/runs/${runId}`)?Promise.resolve(Response.json(slow)):real(url,init));
  localStorage.setItem(`product-image-set:actor:org:acquisition:${operation}:run`,runId);
  render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
- expect(await screen.findByText("已受理，等待出图")).toBeInTheDocument();
- expect(screen.getAllByText("等待执行").length).toBeGreaterThan(0);
+ const accepted=within((await screen.findByText("已受理，等待出图")).closest("article")!);
+ expect(accepted.queryByText("等待执行")).not.toBeInTheDocument();
+ const waiting=screen.getAllByRole("article").find(article=>!within(article).queryByText("已受理，等待出图"))!;
+ expect(within(waiting).getAllByText("等待执行").length).toBeGreaterThan(0);
  expect(screen.queryByRole("button",{name:"核实原调用"})).not.toBeInTheDocument();
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });

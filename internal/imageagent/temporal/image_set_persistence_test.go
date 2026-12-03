@@ -395,6 +395,13 @@ func testOwnedImageAuthorizedActivity(t *testing.T, metadata imageagent.Generati
 			a.stagedSlotExecutor = isolatedOwnedImageExecutor{generation, recorder}
 			a.generationOutputRecovery = generation.ReadGenerationOutput
 			if automaticLookup {
+				missing := EffectRecoveryWorkflowInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: 1, Slot: input.Slot,
+					Attempt: 1, AssetCatalog: input.AssetCatalog, ImageSet: input.ImageSet, TargetPlatform: input.TargetPlatform,
+					ProviderLookupDeadline: time.Now().Add(time.Minute)}
+				_, err = a.RecoverEffectV3(ctx, missing)
+				require.NoError(t, err)
+				_, err = a.slotEffectsV3.GetSlotExternalEffectV3(ctx, id)
+				require.ErrorIs(t, err, imageagent.ErrRunNotFound, "automatic lookup cannot create an effect that was never recorded")
 				publishOnly := input
 				publishOnly.PublishExistingOnly = true
 				_, err = a.ExecuteSlotV3(ctx, publishOnly)

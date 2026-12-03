@@ -52,6 +52,9 @@ func (a *Activities) RecoverEffectV3(ctx context.Context, input EffectRecoveryWo
 	}
 	effect, err := a.slotEffectsV3.GetSlotExternalEffectV3(ctx, reservation.Identity)
 	if err != nil {
+		if automaticLookup {
+			return effectRecoveryBlockedPhaseResult(EffectRecoveryOutcomeProviderUnknown, imageagent.SlotEffectV3ProviderUnknown, slotProviderOutcomeUnknownCode), nil
+		}
 		if errors.Is(err, imageagent.ErrRunNotFound) {
 			return a.persistMissingEffectRecoveryBlockedV3(ctx, input, reservation)
 		}
