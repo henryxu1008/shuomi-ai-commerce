@@ -129,9 +129,9 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
      <Card className="space-y-5 p-6"><div><h2 className="text-lg font-semibold">基本资料</h2><p className="mt-1 text-sm text-muted-foreground">所有变体共用商品名称、品牌和描述。</p></div>
       <label className="grid gap-2 text-sm">商品名称<Input required maxLength={2000} value={title} placeholder="输入商品名称" onChange={e=>setTitle(e.target.value)}/></label>
       <label className="grid gap-2 text-sm">品牌<Input value={brand} maxLength={2000} placeholder="选填" onChange={e=>setBrand(e.target.value)}/></label>
-      <DescriptionEditor label="商品描述" value={description} format={descriptionFormat} images={[...new Set([...images,...activeRows.flatMap(v=>v.originalImages??[])])]} disabled={disabled} maxBytes={8192} onChange={(value,format)=>{setDescription(value);setDescriptionFormat(format)}}/>
+      <DescriptionEditor label="商品描述" value={description} format={descriptionFormat} images={[...new Set([...images,...activeRows.flatMap(v=>v.images)])]} disabled={disabled} maxBytes={8192} onChange={(value,format)=>{setDescription(value);setDescriptionFormat(format)}}/>
      </Card>
-     <Card role="region" aria-label="商品图片" className="space-y-5 p-6"><div><h2 className="text-lg font-semibold">商品图片</h2><p className="mt-1 text-sm text-muted-foreground">勾选的公共图片供所有SKU共用，第一张公共图片作为主图。取消勾选后仅用于表格中绑定的SKU；绑定SKU不会自动取消公共归属。</p></div>
+     <Card role="region" aria-label="商品图片" className="space-y-5 p-6"><div><h2 className="text-lg font-semibold">商品图片</h2><p className="mt-1 text-sm text-muted-foreground">公共图片供所有 SKU 共用，第一张公共图片是商品主图。仅适用于某些 SKU 的图片可取消公共勾选，再到下方为对应 SKU 添加。每个 SKU 的第一张图片是该 SKU 的首图。</p></div>
       <SourceImageUploader scope={scope} allowNewUpload={images.length<40} disabled={disabled} onBlocked={setMediaBlocked} onImage={url=>addImages([url])} onMedia={media=>setUploaded(prior=>new Set([...prior,media.url]))} uploadLabel="上传图片"/>
       {images.length?<div className="grid grid-cols-3 gap-3">{images.map((url,index)=><div key={url} className="min-w-0 space-y-2 rounded-lg border border-border p-2">
        <Image unoptimized src={`/api/image-proxy?url=${encodeURIComponent(url)}`} alt={`商品图片 ${index+1}`} width={120} height={120} className="aspect-square w-full rounded-md object-contain"/>
@@ -156,7 +156,9 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
     {(mode==="single"||rows.length>0)?<Card className="overflow-hidden"><div className="space-y-4 border-b border-border p-6"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">{mode==="single"?"SKU资料":"变体资料"}</h2><span className="text-sm text-muted-foreground">{activeRows.length} 个{mode==="single"?"规格":"变体"}</span></div>
      {mode==="multiple"?<div className="rounded-lg border border-border bg-muted p-4"><p className="mb-3 text-sm font-medium">批量填写</p><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5"><label className="grid gap-2 text-xs">SKU前缀<Input value={bulk.prefix} placeholder="选填，生成前缀-序号" onChange={e=>setBulk(v=>({...v,prefix:e.target.value}))}/></label><label className="grid gap-2 text-xs">公共币种<Input maxLength={3} value={bulk.currency} placeholder="例如 CNY" onChange={e=>setBulk(v=>({...v,currency:e.target.value.toUpperCase()}))}/></label><label className="grid gap-2 text-xs">公共价格<Input type="number" min="0" step="any" value={bulk.price} onChange={e=>setBulk(v=>({...v,price:e.target.value}))}/></label><label className="grid gap-2 text-xs">公共库存<Input type="number" min="0" step="1" value={bulk.stock} onChange={e=>setBulk(v=>({...v,stock:e.target.value}))}/></label><Button type="button" className="self-end" variant="outline" onClick={applyBulk}>应用到全部变体</Button></div><p className="mt-3 text-xs text-muted-foreground">仅应用已填写的公共值，会覆盖各行对应字段。价格和库存填0表示明确声明0。</p></div>:null}
      <p className="text-xs text-muted-foreground">价格和库存是你提供的来源资料，保存后仍需按目标平台要求适配。</p></div>
-     <Table className="min-w-[960px]"><TableHeader className="bg-muted"><TableRow><TableHead>规格组合</TableHead>{edit?<TableHead>SKU名称</TableHead>:null}<TableHead>SKU</TableHead><TableHead>币种</TableHead><TableHead>价格</TableHead><TableHead>库存</TableHead><TableHead>变体图片</TableHead>{mode==="multiple"?<TableHead>操作</TableHead>:null}</TableRow></TableHeader><TableBody>{activeRows.map((row,index)=><TableRow key={row.id}><TableCell><span className="block max-w-52 break-words text-sm">{Object.values(row.attributes).join(" / ")||"默认规格"}</span></TableCell>{edit?<TableCell><Input aria-label={`SKU名称 ${index+1}`} className="min-w-36" maxLength={2000} value={row.title??""} onChange={e=>patchRow(row.id,{title:e.target.value})}/></TableCell>:null}<TableCell><Input aria-label={`SKU ${index+1}`} className="min-w-36" maxLength={200} value={row.sku} onChange={e=>patchRow(row.id,{sku:e.target.value})}/></TableCell><TableCell><Input aria-label={`币种 ${index+1}`} className="w-24" maxLength={3} placeholder="CNY" value={row.currency} onChange={e=>patchRow(row.id,{currency:e.target.value.toUpperCase()})}/></TableCell><TableCell><Input aria-label={`价格 ${index+1}`} className="w-28" type="number" min="0" step="any" value={row.price} onChange={e=>patchRow(row.id,{price:e.target.value})}/></TableCell><TableCell><Input aria-label={`库存 ${index+1}`} className="w-28" type="number" min="0" step="1" value={row.stock} onChange={e=>patchRow(row.id,{stock:e.target.value})}/></TableCell><TableCell><Select aria-label={`变体图片 ${index+1}`} className="min-w-32" value={row.image} onChange={e=>patchRow(row.id,{image:e.target.value})}><option value="">未指定</option>{row.originalImages?.filter(url=>!images.includes(url)).map((url,i)=><option key={url} value={url}>原SKU图片 {i+1}</option>)}{images.map((url,i)=><option key={url} value={url}>{`图片 ${i+1} · ${commonImages.includes(url)?"公共":"SKU专属"}`}</option>)}</Select>{edit&&row.originalImages?.length?<p className="mt-2 max-w-48 text-xs text-muted-foreground">原有{row.originalImages.length}张SKU图片。保持原选择会保留图组；改选会替换图组。</p>:null}</TableCell>{mode==="multiple"?<TableCell><Button type="button" variant="ghost" size="icon" aria-label={`删除变体 ${index+1}`} onClick={()=>{removedIntakeRows.current.add(variantCombinationKey(row.attributes));setRows(prior=>prior.filter(v=>v.id!==row.id))}}><Trash2 size={16}/></Button></TableCell>:null}</TableRow>)}</TableBody></Table>
+     <Table className="min-w-[960px]"><TableHeader className="bg-muted"><TableRow><TableHead>规格组合</TableHead>{edit?<TableHead>SKU名称</TableHead>:null}<TableHead>SKU</TableHead><TableHead>币种</TableHead><TableHead>价格</TableHead><TableHead>库存</TableHead><TableHead>变体图片</TableHead>{mode==="multiple"?<TableHead>操作</TableHead>:null}</TableRow></TableHeader><TableBody>{activeRows.map((row,index)=><TableRow key={row.id}><TableCell><span className="block max-w-52 break-words text-sm">{Object.values(row.attributes).join(" / ")||"默认规格"}</span></TableCell>{edit?<TableCell><Input aria-label={`SKU名称 ${index+1}`} className="min-w-36" maxLength={2000} value={row.title??""} onChange={e=>patchRow(row.id,{title:e.target.value})}/></TableCell>:null}<TableCell><Input aria-label={`SKU ${index+1}`} className="min-w-36" maxLength={200} value={row.sku} onChange={e=>patchRow(row.id,{sku:e.target.value})}/></TableCell><TableCell><Input aria-label={`币种 ${index+1}`} className="w-24" maxLength={3} placeholder="CNY" value={row.currency} onChange={e=>patchRow(row.id,{currency:e.target.value.toUpperCase()})}/></TableCell><TableCell><Input aria-label={`价格 ${index+1}`} className="w-28" type="number" min="0" step="any" value={row.price} onChange={e=>patchRow(row.id,{price:e.target.value})}/></TableCell><TableCell><Input aria-label={`库存 ${index+1}`} className="w-28" type="number" min="0" step="1" value={row.stock} onChange={e=>patchRow(row.id,{stock:e.target.value})}/></TableCell><TableCell>
+        <VariantImageField row={row} index={index} gallery={images} commonImages={commonImages} onChange={images=>patchRow(row.id,{images})}/>
+       </TableCell>{mode==="multiple"?<TableCell><Button type="button" variant="ghost" size="icon" aria-label={`删除变体 ${index+1}`} onClick={()=>{removedIntakeRows.current.add(variantCombinationKey(row.attributes));setRows(prior=>prior.filter(v=>v.id!==row.id))}}><Trash2 size={16}/></Button></TableCell>:null}</TableRow>)}</TableBody></Table>
     </Card>:null}
     {activeRows.length?<Card className="space-y-5 p-6"><div><h2 className="text-lg font-semibold">SKU 含包装资料</h2><p className="mt-1 text-sm text-muted-foreground">填写一件该 SKU 的含包装实测值。重量用克（g），尺寸用厘米（cm）；留空表示未知，可保存后补充。保存后仍按目标平台要求检查。</p></div><div className="space-y-4">{activeRows.map((row,index)=><div key={row.id} role="group" aria-label={`SKU 包装 ${row.sku||index+1}`} className="space-y-3 rounded-lg border border-border p-4"><p className="break-words text-sm font-medium">{row.sku||`SKU ${index+1}`} · {Object.values(row.attributes).join(" / ")||"默认规格"}</p><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{packagingFields.map(field=><label key={field.key} className="grid gap-2 text-sm">{field.label} {field.unit}<Input aria-label={`${field.label} ${field.unit} ${index+1}`} type="number" inputMode="decimal" min="0" step="any" value={row.packaging?.[field.key]??""} placeholder="未知" onChange={event=>patchRow(row.id,{packaging:{...row.packaging,[field.key]:event.target.value}})}/></label>)}</div></div>)}</div></Card>:null}
    </fieldset>
@@ -170,6 +172,38 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
    </div>
   </ResourceDialog>:null}
  </ConsolePage>;
+}
+
+function VariantImageField({row,index,gallery,commonImages,onChange}:{
+ row:VariantRow;
+ index:number;
+ gallery:string[];
+ commonImages:string[];
+ onChange:(images:string[])=>void;
+}){
+ const originals=row.originalImages??[];
+ const available=[...new Set([...gallery,...originals])].filter(url=>!row.images.includes(url));
+ const full=row.images.length>=40;
+ const label=(url:string)=>{
+  const position=gallery.indexOf(url);
+  return position<0?`原 SKU 图片 ${originals.indexOf(url)+1}`:`图片 ${position+1} · ${commonImages.includes(url)?"公共":"SKU专属"}`;
+ };
+ return <div className="min-w-48 space-y-2">
+  <Select aria-label={`变体图片 ${index+1}`} value="" disabled={full||!available.length} onChange={event=>{
+   if(event.target.value)onChange([...row.images,event.target.value]);
+  }}>
+   <option value="">{full?"已选满 40 张":!available.length?"暂无可添加图片":"添加图片"}</option>
+   {available.map(url=><option key={url} value={url}>{label(url)}</option>)}
+  </Select>
+  {row.images.length>0?<ol aria-label={`第 ${index+1} 个 SKU 的已选图片`} className="space-y-1">
+   {row.images.map((url,position)=><li key={`${url}:${position}`} className="flex flex-wrap items-center gap-x-2 text-xs">
+    <Image unoptimized src={`/api/image-proxy?url=${encodeURIComponent(url)}`} alt="" width={32} height={32} className="size-8 rounded border border-border object-contain"/>
+    <span>{label(url)}</span>
+    {position===0?<span className="text-muted-foreground">首图</span>:<Button type="button" variant="ghost" size="sm" aria-label={`将${label(url)}设为首图`} onClick={()=>onChange([url,...row.images.filter((_,i)=>i!==position)])}>设为首图</Button>}
+    <Button type="button" variant="ghost" size="icon" aria-label={`移除${label(url)}`} onClick={()=>onChange(row.images.filter((_,i)=>i!==position))}><Trash2 size={14}/></Button>
+   </li>)}
+  </ol>:null}
+ </div>;
 }
 
 function prepareImageURLs(urls:string[]){return urls.every(value=>{try{const url=new URL(value);return value.length<=2048&&url.protocol==="https:"&&!!url.hostname&&!url.username&&!url.password&&!url.hash}catch{return false}})}
