@@ -15,6 +15,7 @@ type ColorImageReworkRequest struct {
 	SlotID      string                          `json:"slotId"`
 	Head        productasset.ImageInventoryHead `json:"head"`
 	Composition string                          `json:"composition,omitempty"`
+	OriginalID  string                          `json:"originalId,omitempty"`
 }
 
 type confirmedColorImageReworkReader interface {
@@ -178,7 +179,17 @@ func (s *Service) prepareColorImageRework(ctx context.Context, identity Executio
 	}
 	candidate := target.Candidates[0]
 	input.ColorImages = CloneImageSetPlan(set).ColorImages
-	input.SharedOriginalIDs = slices.Clone(target.Slot.SourceAssetIDs)
+	if input.ColorRework.OriginalID != "" || set.PerSlotReferences {
+		original := input.ColorRework.OriginalID
+		if original == "" {
+			original = target.Slot.SourceAssetIDs[0]
+		}
+		input.PerSlot = &ImageSetSlotReferences{ColorOption: set.ColorImages.Option, Selections: []ImageSetSlotOriginal{{
+			TaskID: target.Slot.ID, Color: target.Slot.Recipe.Placement.Color, OriginalID: original,
+		}}}
+	} else {
+		input.SharedOriginalIDs = slices.Clone(target.Slot.SourceAssetIDs)
+	}
 	return colorImageReworkPreparation{
 		parent: parent, slot: parent.Plan.Slots[index],
 		regeneration: &ImageSetRegeneration{RunID: parent.Run.ID, ClosedEffectsDigest: closed, ResultDigest: parent.ResultDigest,
@@ -230,7 +241,7 @@ func (r colorImageReworkPreparation) build(input PrepareImageSetInput, resolved 
 	parent := r.parent.Plan.Set
 	if !SameImageSetRegenerationContext(parent.Source, resolved.Source, parent.Target, resolved.Target) ||
 		!reflect.DeepEqual(r.parent.AssetCatalog.ProductContext, resolved.Catalog.ProductContext) ||
-		!slices.Equal(r.slot.Recipe.References, resolved.Observations) ||
+		input.ColorRework.OriginalID == "" && !slices.Equal(r.slot.Recipe.References, resolved.Observations) ||
 		snapshot.ParametersDigest != parent.ParametersDigest || !reflect.DeepEqual(parent.Method, method) ||
 		quote.Provider != "grsai" || !quote.UsesProviderUsage() {
 		return Plan{}, ErrRevisionConflict
@@ -238,6 +249,10 @@ func (r colorImageReworkPreparation) build(input PrepareImageSetInput, resolved 
 	slot := r.slot
 	slot.Recipe = CloneImageSlotRecipe(slot.Recipe)
 	recipe := slot.Recipe
+	if input.PerSlot != nil {
+		slot.SourceAssetIDs = input.PerSlot.SourceIDs()
+		recipe.References = slices.Clone(resolved.Observations)
+	}
 	key := agentconfig.RequiredTaskEvidence(recipe.Purpose)
 	if key != "" {
 		if resolved.Evidence[key] != recipe.TaskEvidence {
@@ -258,7 +273,7 @@ func (r colorImageReworkPreparation) build(input PrepareImageSetInput, resolved 
 		Set: &ImageSetPlan{Schema: ImageSetSchema, Source: resolved.Source, Target: resolved.Target,
 			Configuration: snapshot.Ref(), ConfigurationEpoch: snapshot.Epoch, ParametersDigest: snapshot.ParametersDigest,
 			InputDigest: snapshot.InputDigest, Route: CloneImageRoute(input.Route), Method: method, Text: text,
-			ColorImages: input.ColorImages, Regeneration: r.regeneration}}, nil
+			ColorImages: input.ColorImages, PerSlotReferences: input.PerSlot != nil, Regeneration: r.regeneration}}, nil
 }
 
 func imageSetPresentation(p ImagePlacement) productasset.ImagePresentation {

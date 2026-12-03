@@ -592,7 +592,7 @@ export async function buildWorkbenchUpstreamRequest(
       if(imageSetMethods[action]==="GET"){
         if(!(await requestHasNoBody(request))||request.headers.has("Idempotency-Key"))return protocolError(400,"INVALID_REQUEST","Image read request invalid");
         const deliveryRead=action==="delivery-status"||action==="delivery-download";
-        const allowed=deliveryRead?["publicationId","originalVersion","effectiveVersion","applyReceiptId"]:action==="sources"?["effectiveCatalogVersion","applyReceiptId"]:action==="recent"?["cursor"]:[];
+        const allowed=deliveryRead?["publicationId","originalVersion","effectiveVersion","applyReceiptId"]:action==="sources"?["effectiveCatalogVersion","applyReceiptId"]:action==="originals"?["effectiveCatalogVersion","applyReceiptId","publicationId"]:action==="recent"?["cursor"]:[];
         for(const key of url.searchParams.keys()){
           const values=url.searchParams.getAll(key);const value=values[0]??"";
           if(!allowed.includes(key)||values.length!==1||!value||key==="effectiveCatalogVersion"&&!catalogVersionSchema.safeParse(value).success||(key==="applyReceiptId"||key==="cursor")&&!isAcquisitionUUID(value))return protocolError(400,"INVALID_REQUEST","Image query invalid");
@@ -1212,15 +1212,16 @@ export async function buildWorkbenchBrowserResponse(
       return protocolError(502,"DEPENDENCY_UNAVAILABLE","Image file is unavailable",options.requestId??"");
     }
   }
-  if (contract === "ai-image-question-attachment" && upstream.ok) {
+  if ((contract === "ai-image-question-attachment" || contract === "image-set-originals") && upstream.ok) {
+    const managedOriginal = contract === "image-set-originals";
     const type = upstream.headers.get("content-type");
     try {
       if(upstream.status!==200 || type!=="image/png"&&type!=="image/jpeg") throw new InvalidUpstreamBodyError();
-      const data = await readBodyWithinLimit(upstream.body, maximumChatImageBytes, undefined, options.signal);
+      const data = await readBodyWithinLimit(upstream.body, managedOriginal ? 3 * 1024 * 1024 : maximumChatImageBytes, undefined, options.signal);
       if (!data.length) throw new InvalidUpstreamBodyError();
       return new NextResponse(new Uint8Array(data),{headers:{"Content-Type":type,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
     } catch {
-      return protocolError(502,"DEPENDENCY_UNAVAILABLE","Chat image is unavailable",options.requestId??"");
+      return protocolError(502,"DEPENDENCY_UNAVAILABLE",managedOriginal ? "Original image is unavailable" : "Chat image is unavailable",options.requestId??"");
     }
   }
   let body: Uint8Array;

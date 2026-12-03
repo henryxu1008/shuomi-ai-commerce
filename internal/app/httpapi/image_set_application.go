@@ -125,6 +125,7 @@ func (a imageSourceScopeAuthority) AuthorizeImageExecution(ctx context.Context, 
 func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB, configurationDB, resourceDB, assetDB *gorm.DB, workflows imageagent.WorkflowClient, products imageapp.EffectiveImageProductReader, live listingapp.OrganizationExecutionAuthorizer, supply *listingModule, preparationSources *preparation.SourceSelector, current, workerConfig *config.Config, collectionsEnabled bool, logger *logrus.Logger, currentPolicies d.SharedCategoryReader, channelCredentials credential.SecretReader, confirmedCopy imageagent.ImageTextReviewReader, sourceMedia *collectionSourceMediaDependencies) (*fullImageApplication, appruntime.ImageAgentTemporalDependencies, error) {
 	var empty appruntime.ImageAgentTemporalDependencies
 	var manual asset.ManualImageReader
+	var managed *imageapp.ManagedOriginals
 	if ctx == nil || productDB == nil || imageDB == nil || configurationDB == nil || resourceDB == nil || assetDB == nil || assetDB == imageDB || assetDB == workerDB || products.Snapshots == nil || products.Applied == nil || live.Permissions == nil || current == nil {
 		return nil, empty, imageagent.ErrCommandBlocked
 	}
@@ -157,6 +158,14 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	}
 	if sourceMedia != nil && current.ProductCollectionSourceMedia.Enabled {
 		manual = newImageSetManualMedia(sourceMedia, imageMediaScopeAuthority{current: live})
+		if executing && sourceMedia.Storage != nil {
+			publications, err := newOwnProductHistoryReader(productDB)
+			if err != nil {
+				return nil, empty, err
+			}
+			managed = &imageapp.ManagedOriginals{Publications: publications, IdentifyOriginals: listingapp.SourceImages,
+				OwnedReference: sourceMedia.classifyPublishedReference, OwnedSource: sourceMedia.readAuthorizedPublished}
+		}
 	}
 	sourceLive := imageSourceScopeAuthority{current: live}
 	imageAuth := newFullImageWorkerAuthorizer(live)
@@ -186,28 +195,29 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		if err != nil {
 			return nil, empty, err
 		}
-		sources.Supply = listingapp.ImageSetSources{ExecutionSources: genericSource, ExecutionAuthorization: live, Products: imagePreparationProductReader{products}}
+		sources.Supply = listingapp.ImageSetSources{ExecutionSources: genericSource, ExecutionAuthorization: live, Products: imagePreparationProductReader{products}, Managed: managed}
 	}
 	if supply != nil {
 		if supply.app == nil {
 			return nil, empty, imageagent.ErrCommandBlocked
 		}
-		sources.Supply = listingapp.ImageSetSources{ExecutionSources: supply.app.Sources, ExecutionAuthorization: live, Products: supply.app.Products}
+		sources.Supply = listingapp.ImageSetSources{ExecutionSources: supply.app.Sources, ExecutionAuthorization: live, Products: supply.app.Products, Managed: managed}
 	}
 	readSources := sources
 	if genericSource != nil {
-		readSources.Supply = listingapp.ImageSetSources{Permission: preparation.PermissionRead, ExecutionSources: genericSource, ExecutionAuthorization: live, Products: imagePreparationProductReader{products}}
+		readSources.Supply = listingapp.ImageSetSources{Permission: preparation.PermissionRead, ExecutionSources: genericSource, ExecutionAuthorization: live, Products: imagePreparationProductReader{products}, Managed: managed}
 	}
 	sourceSelections := imageapp.ImageSetSourceSelectionReader{Sources: sources}
 	rules := listingapp.ImageSetTargetRules{}
 	if supply != nil {
-		readSources.Supply = listingapp.ImageSetSources{Permission: preparation.PermissionRead, ExecutionSources: supply.app.Sources, ExecutionAuthorization: live, Products: supply.app.Products}
+		readSources.Supply = listingapp.ImageSetSources{Permission: preparation.PermissionRead, ExecutionSources: supply.app.Sources, ExecutionAuthorization: live, Products: supply.app.Products, Managed: managed}
 		rules = listingapp.ImageSetTargetRules{Records: supply.app.Records, Sources: sourceSelections, Rules: supply.app.Rules}
 	}
 	contexts, err := imageapp.NewImageSetContextReader(sources, rules, newImageSetSourceByteReader(), productimage.MaxInlineArtifactBytes)
 	if err != nil {
 		return nil, empty, err
 	}
+	contexts.Managed = managed
 	publicURLs := imageAgentDurableAssetPublicURLResolver(current)
 	if publicURLs == nil {
 		return nil, empty, imageagent.ErrCommandBlocked

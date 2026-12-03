@@ -34,6 +34,13 @@ func imageSetPersistenceFixture(t *testing.T) (*Activities, imageagent.Repositor
 	return imageSetPersistenceFixtureWithSource(t, nil, false, imageagent.GenerationProviderMetadata{})
 }
 
+func ownedDetailReference(t *testing.T) []byte {
+	t.Helper()
+	var data bytes.Buffer
+	require.NoError(t, png.Encode(&data, image.NewNRGBA(image.Rect(0, 0, 512, 1024))))
+	return data.Bytes()
+}
+
 func imageSetPersistenceFixtureWithSource(t *testing.T, ownedSource []byte, includeDetail bool, metadata imageagent.GenerationProviderMetadata, change ...func(*imageagent.Plan)) (*Activities, imageagent.Repository, ExecuteSlotV3ActivityInput) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "image.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -67,6 +74,19 @@ func imageSetPersistenceFixtureWithSource(t *testing.T, ownedSource []byte, incl
 			detail.Recipe.Purpose = "product_overview"
 			detail.Recipe.Prompt = strings.Replace(detail.Recipe.Prompt, "product_identity", detail.Recipe.Purpose, 1)
 			detail.Recipe.Placement = imageagent.ImagePlacement{Group: "detail", Order: 1}
+			if metadata.Provider == "grsai" {
+				detailPhoto := ownedDetailReference(t)
+				detailHash := sha256.Sum256(detailPhoto)
+				detail.SourceAssetIDs = []string{"source-2"}
+				detail.Recipe.References = []imageagent.ImageSourceObservation{{AssetID: "source-2", MediaType: "image/png", Width: 512, Height: 1024,
+					Bytes: int64(len(detailPhoto)), SHA256: hex.EncodeToString(detailHash[:])}}
+				catalog, err = imageagent.NormalizeAssetCatalog(imageagent.AssetCatalog{ProductContext: catalog.ProductContext,
+					Assets: append(catalog.Assets, imageagent.ManagedProductOriginal("source-2", hash, 512, 1024))})
+				require.NoError(t, err)
+				plan.SourceAssetIDs = append(plan.SourceAssetIDs, "source-2")
+				plan.Set.Source.CatalogHash = catalog.Manifest.Hash
+				plan.Set.PerSlotReferences = true
+			}
 			plan.Slots = append(plan.Slots, detail)
 			limits.Images = 2
 		}
@@ -255,11 +275,16 @@ func testOwnedImageAuthorizedActivity(t *testing.T, metadata imageagent.Generati
 			detailSubmits, detailLookups := 0, 0
 			provider := isolatedOwnedImageTasks{
 				start: func(prompt string, source []byte) (string, error) {
-					require.Equal(t, photo.Bytes(), source)
 					if includeDetail && prompt == detailInput.Slot.Recipe.Prompt {
+						if metadata.Provider == "grsai" {
+							require.Equal(t, ownedDetailReference(t), source)
+						} else {
+							require.Equal(t, photo.Bytes(), source)
+						}
 						detailSubmits++
 						return detailTask, nil
 					}
+					require.Equal(t, photo.Bytes(), source)
 					submits++
 					require.Equal(t, input.Slot.Recipe.Prompt, prompt)
 					if len(change) != 0 {
@@ -309,7 +334,7 @@ func testOwnedImageAuthorizedActivity(t *testing.T, metadata imageagent.Generati
 					require.Equal(t, "https://images.example.org/result.png", fact.Success.ResultURL)
 					return imageagent.SlotGeneratedOutput{}, imageagent.ErrInvalidGeneratedOutput
 				}
-				return imageagent.SlotGeneratedOutput{SlotID: slot.Slot.ID, Attempt: 1, SourceAssetID: "source-1",
+				return imageagent.SlotGeneratedOutput{SlotID: slot.Slot.ID, Attempt: 1, SourceAssetID: slot.Slot.SourceAssetIDs[0],
 					Assets: []imageagent.GeneratedAsset{{Bytes: photo.Bytes(), ContentType: "image/png", Width: 1024, Height: 1024,
 						Operations: []string{"render_source_edit"}, ProviderReceiptID: taskID}}}, nil
 			}
@@ -319,7 +344,12 @@ func testOwnedImageAuthorizedActivity(t *testing.T, metadata imageagent.Generati
 					t.Fatal("enterprise-owned images must not read platform member point limits")
 					return imageagent.GenerationMemberLimit{}, nil
 				},
-				ReadSourceBytes: func(context.Context, imageagent.SlotExecutionInput) ([]byte, error) { return photo.Bytes(), nil },
+				ReadSourceBytes: func(_ context.Context, slot imageagent.SlotExecutionInput) ([]byte, error) {
+					if slot.Slot.SourceAssetIDs[0] == "source-2" {
+						return ownedDetailReference(t), nil
+					}
+					return photo.Bytes(), nil
+				},
 				PrepareProvider: func(context.Context, imageagent.SlotExecutionInput, func(context.Context, imageagent.GenerationSuccess) error) (imageagent.PreparedGenerationProvider, error) {
 					return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: provider}, nil
 				},

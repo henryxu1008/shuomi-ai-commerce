@@ -46,6 +46,7 @@ type ImageTarget struct {
 }
 
 type ImageSetPlan struct {
+	PerSlotReferences                                              bool                  `json:",omitempty"`
 	ColorImages                                                    *ColorImageSelection  `json:",omitempty"`
 	Route                                                          *ImageRouteSelection  `json:",omitempty"`
 	Text                                                           *ImageTextBinding     `json:",omitempty"`
@@ -276,7 +277,7 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 		if r.Placement.Group != "carousel" && r.Placement.Group != "detail" || r.Placement.Order < 1 || r.Placement.Order > MaxPlanSlots || r.Placement.VariantID != "" && !canonicalImageValue(r.Placement.VariantID) {
 			return fmt.Errorf("%w: invalid image presentation position", ErrValidation)
 		}
-		if r.Quote.UsesProviderUsage() {
+		if r.Quote.UsesProviderUsage() && !s.PerSlotReferences {
 			original := r.References[0]
 			key := r.Placement.Group + "\x00" + r.Placement.Color
 			if prior, exists := usageOriginals[key]; exists && prior != original {
@@ -324,7 +325,7 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 			}
 		}
 	}
-	if !validateColorImageSlots(plan, singleSlotExecution) {
+	if !validFrozenSlotReferences(plan) || !validateColorImageSlots(plan, singleSlotExecution) {
 		return ErrValidation
 	}
 	points, err := ImageSetPoints(plan)

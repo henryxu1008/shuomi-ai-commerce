@@ -96,6 +96,41 @@ it("reports unavailable original tasks while leaving their data and generation u
  expect(await screen.findByText(/已读取页中有 2 个原任务/)).toHaveTextContent("记录已保留");
  expect(fetch.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
 });
+
+it("prepares different original photos for each GRSai output",async()=>{
+ const base=fetch.getMockImplementation()!;
+ const route={BindingID:sha,RevisionID:digest};
+ const originalURL=`/api/workbench/supply-preparations/sources/${operation}/images/originals/${templateId}?publicationId=published&effectiveCatalogVersion=1`;
+ fetch.mockImplementation((input,init)=>{
+  const url=new URL(String(input),"https://app.test");
+  if(url.pathname.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,
+   source:{...source,ContextKind:"supply"},perSlotReferencesAvailable:true,manualReplacementAvailable:false,evidence:{},originals:[
+    {id:"public-original",displayUrl:"https://images.test/front.png",width:1024,height:1024},
+    {id:templateId,displayUrl:originalURL,width:1600,height:1600,managed:true},
+   ]}));
+  if(url.pathname.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,
+   options:[{unitVersion:providerImageUsageUnit,model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route,channelName:"企业 GRSai"}]}));
+  if(url.pathname.endsWith("/prepare"))return Promise.resolve(Response.json({code:"IMAGE_CONFLICT"},{status:409}));
+  return base(input,init);
+ });
+ render(<ProductImageSetPanel kind="supply" contextId={operation}/>);
+ const model=await screen.findByRole("combobox",{name:"企业图片模型"});
+ fireEvent.change(model,{target:{value:`${route.BindingID}/${route.RevisionID}`}});
+ const pickers=await screen.findByRole("region",{name:"逐张选择参考原图"});
+ const [main,detail]=within(pickers).getAllByRole("combobox");
+ const preparePlan=screen.getByRole("button",{name:"准备整套图片计划（2 项）"});
+ expect(preparePlan).toBeDisabled();
+ fireEvent.change(main,{target:{value:"public-original"}});
+ fireEvent.change(detail,{target:{value:templateId}});
+ expect(preparePlan).toBeEnabled();
+ fireEvent.click(preparePlan);
+ await waitFor(()=>expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/prepare"))).toBe(true));
+ const sent=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"))!;
+ const request=JSON.parse(String(sent[1]?.body));
+ expect(request.perSlot.selections).toEqual([{taskId:"main",originalId:"public-original"},{taskId:"detail",originalId:templateId}]);
+ expect(request.sharedOriginalIds).toBeUndefined();
+ expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/confirm"))).toBe(false);
+});
 async function prepare(){
  fireEvent.click(await screen.findByRole("checkbox",{name:"共用原始素材 素材 1"}));
  const button=screen.getByRole("button",{name:"准备整套图片计划（2 项）"});await waitFor(()=>expect(button).toBeEnabled());fireEvent.click(button);

@@ -10,7 +10,7 @@ function optionKey(route?:ImageRouteSelection|null){
  return route?`${route.BindingID}/${route.RevisionID}`:"default";
 }
 
-export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,onOwnedSelection,allowOwned=false,modelSettings}:{scope:ImageSetScope;value:ImageRouteSelection|null;disabled:boolean;onChange:(value:ImageRouteSelection|null)=>void;onValidity:(valid:boolean)=>void;onOwnedSelection?:(owned:boolean)=>void;allowOwned?:boolean;modelSettings?:ReactNode}){
+export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,onOwnedSelection,allowOwned=false,modelSettings}:{scope:ImageSetScope;value:ImageRouteSelection|null;disabled:boolean;onChange:(value:ImageRouteSelection|null)=>void;onValidity:(valid:boolean)=>void;onOwnedSelection?:(owned:boolean,grsai:boolean)=>void;allowOwned?:boolean;modelSettings?:ReactNode}){
  const[data,setData]=useState<z.infer<typeof imageGenerationOptionsSchema>>(),[failure,setFailure]=useState(false),[nonce,setNonce]=useState(0);
  useEffect(()=>{const abort=new AbortController();void imageSetRequest(scope,"model-options",imageGenerationOptionsSchema,{signal:abort.signal}).then(result=>{if(!abort.signal.aborted){setData(result);setFailure(false)}}).catch(()=>{if(!abort.signal.aborted){setData(undefined);setFailure(true)}});return()=>abort.abort()},[scope,nonce]);
  const options=data?.options.filter(option=>!option.route||allowOwned&&option.unitVersion===providerImageUsageUnit)??[];
@@ -21,7 +21,7 @@ export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,o
  const hasOwned=options.some(option=>option.unitVersion===providerImageUsageUnit);
  const defaultModel=options.find(option=>!option.route);
  useEffect(()=>onValidity(valid),[valid,onValidity]);
- useEffect(()=>onOwnedSelection?.(owned),[owned,onOwnedSelection]);
+ useEffect(()=>onOwnedSelection?.(owned,owned&&!toapis),[owned,toapis,onOwnedSelection]);
  return <section aria-label="企业配置的图片模型" className="space-y-2 rounded-lg border border-border p-4">
   <label className="flex flex-col gap-2 text-sm font-medium">企业图片模型{hasOwned?<select disabled={disabled} value={selected?optionKey(selected.route):""} onChange={event=>{
    const option=options.find(row=>optionKey(row.route)===event.target.value);
