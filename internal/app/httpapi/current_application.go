@@ -809,28 +809,45 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 	}
 	var savedObservations *o.Service
-	if supplied.fulfillments > 0 {
-		if supplied.fulfillments != 1 || supplied.fulfillment == nil || supplied.storeCenters != 1 || supplied.storeCenterDB == nil || supplied.officialStoreApplications == nil {
-			return nil, errors.New("fulfillment requires current Store composition")
-		}
+	if supplied.fulfillments > 0 && (supplied.fulfillments != 1 || supplied.fulfillment == nil || supplied.storeCenters != 1 || supplied.storeCenterDB == nil || supplied.officialStoreApplications == nil) {
+		return nil, errors.New("fulfillment requires current Store composition")
+	}
+	if supplied.storeCenters == 1 {
 		resolver, ok := workbench.authDependencies.organizationResolver.(*workbenchcontext.Resolver)
-		if !ok || resolver == nil {
-			return nil, errors.New("fulfillment requires current organization resolver")
+		var authorization fulfillmentapp.Authorization
+		if ok && resolver != nil {
+			authorization = fulfillmentapp.Authorization{
+				Client: zitadelruntime.NewAuthorizationClient(cfg.ListingKit.Zitadel.AuthorizationAPIURL, &http.Client{Timeout: 5 * time.Second}),
+				ServiceToken: func(context.Context) (string, error) {
+					return cfg.ListingKit.Zitadel.TenantDirectoryToken, nil
+				},
+				ProjectID:          cfg.ListingKit.Zitadel.ProjectID,
+				Permissions:        authorizer,
+				OrganizationStatus: resolver.BusinessStatusChecker(),
+			}
 		}
-		stores, err := storecenter.NewMemberScopedStoreRepository(supplied.storeCenterDB, currentStoreMemberAuthorizer{authorizer: authorizer})
-		if err != nil {
-			return nil, err
+		bind := (productReviewCapabilityBinder{now: time.Now}).Bind
+		if supplied.fulfillment == nil {
+			modules = append(modules, fulfillmentmodule.NewUnconfigured(authorization, bind))
+		} else {
+			if !ok || resolver == nil {
+				return nil, errors.New("fulfillment requires current organization resolver")
+			}
+			stores, err := storecenter.NewMemberScopedStoreRepository(supplied.storeCenterDB, currentStoreMemberAuthorizer{authorizer: authorizer})
+			if err != nil {
+				return nil, err
+			}
+			d := *supplied.fulfillment
+			d.Stores = stores
+			d.Applications = supplied.officialStoreApplications
+			d.Authorization = authorization
+			d.Bind = bind
+			module, err := fulfillmentmodule.New(ctx, d)
+			if err != nil {
+				return nil, err
+			}
+			modules = append(modules, module)
 		}
-		d := *supplied.fulfillment
-		d.Stores = stores
-		d.Applications = supplied.officialStoreApplications
-		d.Authorization = fulfillmentapp.Authorization{Client: zitadelruntime.NewAuthorizationClient(cfg.ListingKit.Zitadel.AuthorizationAPIURL, &http.Client{Timeout: 5 * time.Second}), ServiceToken: func(context.Context) (string, error) { return cfg.ListingKit.Zitadel.TenantDirectoryToken, nil }, ProjectID: cfg.ListingKit.Zitadel.ProjectID, Permissions: authorizer, OrganizationStatus: resolver.BusinessStatusChecker()}
-		d.Bind = (productReviewCapabilityBinder{now: time.Now}).Bind
-		module, err := fulfillmentmodule.New(ctx, d)
-		if err != nil {
-			return nil, err
-		}
-		modules = append(modules, module)
 	}
 	if supplied.storeObservations > 0 {
 		module, err := buildCurrentStoreObservations(ctx, supplied.storeCenterDB, *supplied.storeObservationDependencies, *workbench.authDependencies, authorizer, supplied.officialStoreApplications, cfg, storeCapabilities)
@@ -1902,10 +1919,9 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 		return errors.New("private draft trial excludes market/POD services")
 	}
 	admitted := append([]currentApplicationRoute(nil), currentWorkbenchApplicationRoutes...)
-	if optional.Fulfillment {
-		for _, route := range (*fulfillmentmodule.Module)(nil).Routes() {
-			admitted = append(admitted, currentApplicationRoute{Method: route.Method, Path: route.Path})
-		}
+	fulfillmentRoutes := currentFulfillmentRoutes(optional)
+	for _, route := range fulfillmentRoutes {
+		admitted = append(admitted, currentApplicationRoute{Method: route.Method, Path: route.Path})
 	}
 	if optional.DataServices {
 		for _, r := range datahttp.BuildRoutes(datahttp.Dependencies{}) {
@@ -2633,10 +2649,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			}
 		}
 		if strings.HasPrefix(descriptor.Path, fulfillmentmodule.BasePath) {
-			if !optional.Fulfillment {
-				return errors.New("fulfillment feature not admitted")
-			}
-			if err := validateFulfillmentDescriptor(descriptor); err != nil {
+			if err := validateFulfillmentDescriptor(descriptor, fulfillmentRoutes); err != nil {
 				return err
 			}
 		}

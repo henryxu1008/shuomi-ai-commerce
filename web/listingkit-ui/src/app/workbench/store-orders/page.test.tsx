@@ -45,7 +45,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
     if (!init?.body) {
       if (state.capabilityFailure) return Response.json({ code: "FULFILLMENT_UNAVAILABLE" }, { status: 503 });
-      return Response.json({ available: state.available, addressConfigured: true, realPlatformValidation: "NOT_RUN" });
+      return Response.json({ available: state.available, addressConfigured: state.available, realPlatformValidation: "NOT_RUN" });
     }
     const input = JSON.parse(String(init.body)); commands.push(input.action);
     if (state.failure) return Response.json({ code: "FULFILLMENT_FORBIDDEN" }, { status: 403 });
@@ -114,6 +114,7 @@ it("keeps the four business entries disabled until the existing capability is av
   state.available = false;
   await mount();
   expect(await screen.findByText("当前环境未开放订单履约")).toBeVisible();
+  expect(screen.getByRole("link", { name: "平台订单记录" })).toHaveAttribute("href", "/workbench/store-orders/records");
   expect(screen.queryByRole("link", { name: /查看订单与需求|进入采购与收货|进入装箱与发货|查看交接与物流/ })).not.toBeInTheDocument();
   expect(screen.queryByText("采购备货交仓案例")).not.toBeInTheDocument();
   expect(commands).toEqual([]);
