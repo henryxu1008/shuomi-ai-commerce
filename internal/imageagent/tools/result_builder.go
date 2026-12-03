@@ -12,7 +12,13 @@ func NewAcquisitionMainResultBuilder(profiles ProfileResolver) *ImageResultBuild
 }
 func NewImageSetResultBuilder() *ImageResultBuilder { return &ImageResultBuilder{} }
 func (e *ImageResultBuilder) BuildSlotResult(_ context.Context, input imageagent.SlotExecutionInput, published imageagent.PublishedSlotOutput) (imageagent.SlotExecutionResult, error) {
-	resolved, err := resolveSourceInput(input, e.profiles)
+	var resolved resolvedSlotInput
+	var err error
+	if input.ImageSet != nil || input.Slot.Recipe != nil {
+		resolved, err = resolveImageSetInput(input, true)
+	} else {
+		resolved, err = resolveSourceInput(input, e.profiles)
+	}
 	if err != nil {
 		return imageagent.SlotExecutionResult{}, err
 	}

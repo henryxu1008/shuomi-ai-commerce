@@ -33,7 +33,7 @@ type resolvedSlotInput struct {
 
 func resolveSourceInput(input imageagent.SlotExecutionInput, profiles ProfileResolver) (resolvedSlotInput, error) {
 	if input.ImageSet != nil || input.Slot.Recipe != nil {
-		return resolveImageSetInput(input)
+		return resolveImageSetInput(input, false)
 	}
 	if profiles == nil {
 		return resolvedSlotInput{}, fmt.Errorf("%w: image policy resolver is required", imageagent.ErrValidation)
@@ -94,19 +94,33 @@ func resolveSourceInput(input imageagent.SlotExecutionInput, profiles ProfileRes
 		sourceBytes:   append([]byte(nil), input.SourceBytes...), sourceDigest: input.SourceDigest,
 	}, nil
 }
-func resolveImageSetInput(input imageagent.SlotExecutionInput) (resolvedSlotInput, error) {
+func resolveImageSetInput(input imageagent.SlotExecutionInput, buildingResult bool) (resolvedSlotInput, error) {
 	if input.RunID == "" || input.TenantID == "" || input.UserID == "" || input.PlanRevision <= 0 || input.Attempt <= 0 || input.IdempotencyKey == "" || input.Slot.IdempotencyKey == "" {
 		return resolvedSlotInput{}, imageagent.ErrValidation
 	}
 	if err := imageagent.ValidateImageSetExecution(input); err != nil {
 		return resolvedSlotInput{}, err
 	}
+	var managed imageagent.AuthorizedAsset
+	if buildingResult {
+		var err error
+		managed, err = imageagent.ResolveManagedImageSetOriginal(input)
+		if err != nil {
+			return resolvedSlotInput{}, err
+		}
+	}
 	slot := cloneSlot(input.Slot)
 	sources := make([]productimage.Asset, len(slot.SourceAssetIDs))
 	for i, id := range slot.SourceAssetIDs {
-		source, err := authorizedProductAsset(input.AssetCatalog, id, imageagent.AuthorizedAssetSource)
-		if err != nil {
-			return resolvedSlotInput{}, err
+		var source productimage.Asset
+		if id == managed.ID {
+			source = productimage.Asset{SourceAssetID: id, Width: managed.Width, Height: managed.Height, Role: productimage.RoleSource}
+		} else {
+			var err error
+			source, err = authorizedProductAsset(input.AssetCatalog, id, imageagent.AuthorizedAssetSource)
+			if err != nil {
+				return resolvedSlotInput{}, err
+			}
 		}
 		observed := slot.Recipe.References[i]
 		if source.Width > 0 && (source.Width != observed.Width || source.Height != observed.Height) {
