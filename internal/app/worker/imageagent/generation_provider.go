@@ -66,7 +66,19 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 			}
 			return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: toapisProductImageTasks{toapis.NewClient(cfg.APIKey, f.providerHTTPClient), source}}, nil
 		}
-		return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: ownedProductImageTasks{f.grsaiClient(cfg, true)}}, nil
+		tasks := ownedProductImageTasks{Client: f.grsaiClient(cfg, true)}
+		if f.logger != nil {
+			node := "global"
+			if cfg.BaseURL == grsai.ProductImageChinaBaseURL {
+				node = "china"
+			}
+			tasks.logger = f.logger.WithFields(logrus.Fields{
+				"run_id": input.RunID, "plan_revision": input.PlanRevision,
+				"slot_id": input.Slot.ID, "attempt": input.Attempt,
+				"provider": metadata.Provider, "model": metadata.Model, "node": node,
+			})
+		}
+		return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: tasks}, nil
 	}
 	build := func(bound ai.RouteBoundImageEditor) (*openai.SourceImageAdapter, error) {
 		c := openai.SourceImageAdapterConfig{ImageClient: bound, Provider: metadata.Provider, ImageModel: cfg.Model, RouteReference: metadata.RouteReference, CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion, PricingVersion: metadata.PriceVersion, GeneratedImageFetcher: f.generatedFetcher, DiagnoseOutputDimensions: imageDimensionsDiagnostic(f.logger, metadata.Provider, cfg.Model)}
