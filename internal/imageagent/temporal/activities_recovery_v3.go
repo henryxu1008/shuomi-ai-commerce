@@ -18,6 +18,14 @@ func (a *Activities) RecoverEffectV3(ctx context.Context, input EffectRecoveryWo
 	if a.slotEffectsV3 == nil || a.stagedSlotExecutor == nil || a.artifactStore == nil || a.publicationOwner == nil {
 		return EffectRecoveryResult{}, fmt.Errorf("image agent v3 activity dependencies are incomplete")
 	}
+	automaticLookup := !input.ProviderLookupDeadline.IsZero()
+	if automaticLookup && (input.ActionID != "" || !isGRSaiImageSetSlot(input.ImageSet, input.Slot) || !time.Now().Before(input.ProviderLookupDeadline)) {
+		return EffectRecoveryResult{}, imageagent.ErrCommandBlocked
+	}
+	if automaticLookup {
+		stopHeartbeat := startExternalEffectHeartbeat(ctx)
+		defer stopHeartbeat()
+	}
 	if err := a.reconcileGenerationBeforeExecution(ctx, input.RunID, input.Identity, input.PlanRevision, input.Slot.ID, input.Attempt); err != nil {
 		return EffectRecoveryResult{}, err
 	}
@@ -44,6 +52,9 @@ func (a *Activities) RecoverEffectV3(ctx context.Context, input EffectRecoveryWo
 	}
 	effect, err := a.slotEffectsV3.GetSlotExternalEffectV3(ctx, reservation.Identity)
 	if err != nil {
+		if automaticLookup {
+			return effectRecoveryBlockedPhaseResult(EffectRecoveryOutcomeProviderUnknown, imageagent.SlotEffectV3ProviderUnknown, slotProviderOutcomeUnknownCode), nil
+		}
 		if errors.Is(err, imageagent.ErrRunNotFound) {
 			return a.persistMissingEffectRecoveryBlockedV3(ctx, input, reservation)
 		}
@@ -70,18 +81,38 @@ func (a *Activities) RecoverEffectV3(ctx context.Context, input EffectRecoveryWo
 			return EffectRecoveryResult{}, persistedSlotEffectV3RepositoryError(err)
 		}
 	}
-	if strings.TrimSpace(input.ActionID) != "" && executionInput.Slot.Recipe != nil && executionInput.Slot.Recipe.Quote.UsesProviderUsage() &&
+	if (automaticLookup || strings.TrimSpace(input.ActionID) != "") && executionInput.Slot.Recipe != nil && executionInput.Slot.Recipe.Quote.UsesProviderUsage() &&
 		(effect.Phase == imageagent.SlotEffectV3ProviderUnknown || effect.Phase == imageagent.SlotEffectV3ProviderClaimed) {
-		if err := a.lookupOriginalProviderUsage(ctx, executionInput, reservation.Identity); err != nil {
-			if errors.Is(err, imageagent.ErrImageConfigurationBusy) {
-				return EffectRecoveryResult{}, err
+		lookupCtx := ctx
+		cancel := func() {}
+		if automaticLookup {
+			lookupCtx, cancel = context.WithDeadline(ctx, input.ProviderLookupDeadline)
+		}
+		fact, lookupErr := a.lookupOriginalProviderUsage(lookupCtx, executionInput, reservation.Identity, automaticLookup)
+		cancel()
+		if lookupErr != nil {
+			if errors.Is(lookupErr, imageagent.ErrImageConfigurationBusy) && automaticLookup {
+				return effectRecoveryBlockedPhaseResult(EffectRecoveryOutcomeProviderPending, effect.Phase, slotProviderOutcomeUnknownCode), nil
+			}
+			if errors.Is(lookupErr, imageagent.ErrImageConfigurationBusy) {
+				return EffectRecoveryResult{}, lookupErr
 			}
 			return effectRecoveryBlockedPhaseResult(EffectRecoveryOutcomeProviderUnknown, imageagent.SlotEffectV3ProviderUnknown, slotProviderOutcomeUnknownCode), nil
+		}
+		if automaticLookup && (fact.ProviderTask.ID == "" || fact.State != imageagent.GenerationSucceeded) {
+			outcome := EffectRecoveryOutcomeProviderUnknown
+			if fact.ProviderTask.ID != "" && (fact.State == imageagent.GenerationDispatchStarted || fact.State == imageagent.GenerationUnknown) {
+				outcome = EffectRecoveryOutcomeProviderPending
+			}
+			return effectRecoveryBlockedPhaseResult(outcome, effect.Phase, slotProviderOutcomeUnknownCode), nil
 		}
 	}
 	effect, err = a.recoverSucceededGenerationOutput(ctx, executionInput, reservation, effect)
 	if err != nil {
 		return EffectRecoveryResult{}, err
+	}
+	if automaticLookup && !canPublishExistingSlot(effect.Phase) {
+		return effectRecoveryBlockedPhaseResult(EffectRecoveryOutcomeProviderUnknown, effect.Phase, slotProviderOutcomeUnknownCode), nil
 	}
 	switch effect.Phase {
 	case imageagent.SlotEffectV3PublicationComplete:
@@ -106,7 +137,8 @@ func (a *Activities) RecoverEffectV3(ctx context.Context, input EffectRecoveryWo
 	}
 	budgetAuthorization := effect.Quote.Fingerprint != ""
 	published, err := a.ExecuteSlotV3(ctx, ExecuteSlotV3ActivityInput{
-		ImageSet: imageagent.CloneImageSetPlan(input.ImageSet), Artwork: imageagent.CloneArtworkPlan(input.Artwork),
+		PublishExistingOnly: automaticLookup,
+		ImageSet:            imageagent.CloneImageSetPlan(input.ImageSet), Artwork: imageagent.CloneArtworkPlan(input.Artwork),
 		RunID: input.RunID, Identity: input.Identity, PlanRevision: input.PlanRevision,
 		TargetPlatform: input.TargetPlatform, ImagePolicyContext: clonePolicyContext(input.ImagePolicyContext),
 		Slot: input.Slot, Attempt: input.Attempt,
@@ -128,34 +160,54 @@ func (a *Activities) RecoverEffectV3(ctx context.Context, input EffectRecoveryWo
 	return EffectRecoveryResult{}, err
 }
 
-func (a *Activities) lookupOriginalProviderUsage(ctx context.Context, input imageagent.SlotExecutionInput, id imageagent.SlotExternalEffectIdentity) error {
+func (a *Activities) lookupOriginalProviderUsage(ctx context.Context, input imageagent.SlotExecutionInput, id imageagent.SlotExternalEffectIdentity, automatic bool) (imageagent.GenerationFact, error) {
 	facts, ok := a.repository.(imageagent.GenerationFactRepository)
 	if !ok {
-		return imageagent.ErrCommandBlocked
+		return imageagent.GenerationFact{}, imageagent.ErrCommandBlocked
 	}
 	fact, err := facts.ReadGenerationFact(ctx, id)
 	if errors.Is(err, imageagent.ErrRunNotFound) {
-		return nil
+		return imageagent.GenerationFact{}, nil
 	}
 	if err != nil {
-		return err
+		return imageagent.GenerationFact{}, err
 	}
 	executor, ok := a.stagedSlotExecutor.(interface {
 		RecoverProviderUsage(context.Context, imageagent.SlotExecutionInput, imageagent.GenerationFact) (imageagent.GenerationFact, error)
 	})
 	if !ok {
-		return imageagent.ErrCommandBlocked
+		return imageagent.GenerationFact{}, imageagent.ErrCommandBlocked
 	}
 	if !fact.Intent.UsesProviderUsage() || fact.ProviderTask.ID == "" || fact.TerminalProofDigest() != "" {
-		return nil
+		return fact, nil
+	}
+	if automatic {
+		originalDeadline := fact.ProviderTask.AcceptedAt.Add(2 * time.Hour)
+		if !time.Now().Before(originalDeadline) {
+			return fact, imageagent.ErrCommandBlocked
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, originalDeadline)
+		defer cancel()
 	}
 	releaseCapacity, err := a.configurationCapacity.Acquire(ctx, 1)
 	if err != nil {
-		return err
+		return fact, err
 	}
 	defer releaseCapacity()
-	_, err = executor.RecoverProviderUsage(ctx, input, fact)
-	return err
+	if automatic {
+		projection, err := a.repository.GetProjection(ctx, id.RunScope)
+		if err != nil {
+			return fact, err
+		}
+		if projection.Run.ActivePlanRevision != id.PlanRevision || projection.StopsOwnProductImageDispatch(id.PlanRevision) {
+			return fact, imageagent.ErrCommandBlocked
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fact, err
+	}
+	return executor.RecoverProviderUsage(ctx, input, fact)
 }
 
 func (a *Activities) PersistRecoveryBlockedEffectV3(ctx context.Context, input EffectRecoveryWorkflowInput) (EffectRecoveryResult, error) {

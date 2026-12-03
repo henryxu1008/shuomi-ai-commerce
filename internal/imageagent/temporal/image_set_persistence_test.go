@@ -45,6 +45,11 @@ func imageSetPersistenceFixtureWithSource(t *testing.T, ownedSource []byte, incl
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "image.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
+	return prepareImageSetPersistenceFixture(t, db, ownedSource, includeDetail, metadata, change...)
+}
+
+func prepareImageSetPersistenceFixture(t *testing.T, db *gorm.DB, ownedSource []byte, includeDetail bool, metadata imageagent.GenerationProviderMetadata, change ...func(*imageagent.Plan)) (*Activities, imageagent.Repository, ExecuteSlotV3ActivityInput) {
+	t.Helper()
 	require.NoError(t, store.AutoMigrateOrganizationScope(db))
 	pool, err := db.DB()
 	require.NoError(t, err)
@@ -99,6 +104,7 @@ func imageSetPersistenceFixtureWithSource(t *testing.T, ownedSource []byte, incl
 	for _, apply := range change {
 		apply(&plan)
 	}
+	limits.Images = len(plan.Slots)
 	slot = plan.Slots[0]
 	plan.Set.QuoteDigest, err = imageagent.ImageSetQuoteDigest(plan)
 	require.NoError(t, err)
@@ -236,12 +242,16 @@ func testOwnedImageAuthorizedActivity(t *testing.T, metadata imageagent.Generati
 	names := []string{"first_lookup_success", "lookup_timeout_then_recover_original", "detail_succeeds_while_main_needs_recovery", "detail_succeeds_main_later_fails", "invalid_result"}
 	if len(change) != 0 {
 		names = append(names[:2], "head_changed_before_dispatch")
+	} else if metadata.Provider == "grsai" {
+		names = append(names, "automatic_original_lookup", "automatic_lookup_without_task")
 	}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			mainFails := name == "detail_succeeds_main_later_fails"
-			includeDetail := name == "detail_succeeds_while_main_needs_recovery" || mainFails
-			recoverOriginal := name == "lookup_timeout_then_recover_original" || includeDetail
+			automaticLookup := name == "automatic_original_lookup"
+			withoutTask := name == "automatic_lookup_without_task"
+			includeDetail := name == "detail_succeeds_while_main_needs_recovery" || mainFails || automaticLookup
+			recoverOriginal := name == "lookup_timeout_then_recover_original" || includeDetail || withoutTask
 			invalidResult := name == "invalid_result"
 			ctx := context.Background()
 			var photo bytes.Buffer
@@ -296,6 +306,9 @@ func testOwnedImageAuthorizedActivity(t *testing.T, metadata imageagent.Generati
 						// official inventory advances following the paid dispatch.
 						inventory.head.ActionID = "52920dfa-e9e7-44fa-96cb-8e581180b817"
 					}
+					if withoutTask {
+						return "", context.DeadlineExceeded
+					}
 					return task, nil
 				},
 				lookup: func(taskID string) (imageagent.ProviderUsageImageResult, error) {
@@ -314,10 +327,12 @@ func testOwnedImageAuthorizedActivity(t *testing.T, metadata imageagent.Generati
 					if recoverOriginal && lookups == 1 {
 						return imageagent.ProviderUsageImageResult{}, context.DeadlineExceeded
 					}
-					if mainFails {
+					if mainFails || automaticLookup {
 						if lookups == 2 {
 							return imageagent.ProviderUsageImageResult{TaskID: task, Status: "running"}, nil
 						}
+					}
+					if mainFails {
 						return imageagent.ProviderUsageImageResult{TaskID: task, Status: "failed", Digest: strings.Repeat("d", 64)}, nil
 					}
 					return imageagent.ProviderUsageImageResult{TaskID: task, Status: "succeeded", ResultURL: "https://images.example.org/result.png", Digest: strings.Repeat("d", 64)}, nil
@@ -379,6 +394,20 @@ func testOwnedImageAuthorizedActivity(t *testing.T, metadata imageagent.Generati
 			}}
 			a.stagedSlotExecutor = isolatedOwnedImageExecutor{generation, recorder}
 			a.generationOutputRecovery = generation.ReadGenerationOutput
+			if automaticLookup {
+				missing := EffectRecoveryWorkflowInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: 1, Slot: input.Slot,
+					Attempt: 1, AssetCatalog: input.AssetCatalog, ImageSet: input.ImageSet, TargetPlatform: input.TargetPlatform,
+					ProviderLookupDeadline: time.Now().Add(time.Minute)}
+				_, err = a.RecoverEffectV3(ctx, missing)
+				require.NoError(t, err)
+				_, err = a.slotEffectsV3.GetSlotExternalEffectV3(ctx, id)
+				require.ErrorIs(t, err, imageagent.ErrRunNotFound, "automatic lookup cannot create an effect that was never recorded")
+				publishOnly := input
+				publishOnly.PublishExistingOnly = true
+				_, err = a.ExecuteSlotV3(ctx, publishOnly)
+				require.ErrorIs(t, err, imageagent.ErrCommandBlocked)
+				require.Zero(t, submits, "publish-only execution cannot claim a missing original effect")
+			}
 			if name == "head_changed_before_dispatch" {
 				inventory.head.ActionID = "52920dfa-e9e7-44fa-96cb-8e581180b817"
 				_, err = a.ExecuteSlotV3(ctx, input)
@@ -416,6 +445,27 @@ func testOwnedImageAuthorizedActivity(t *testing.T, metadata imageagent.Generati
 				recoveryInput := EffectRecoveryWorkflowInput{RunID: input.RunID,
 					Identity: input.Identity, PlanRevision: 1, Attempt: 1, Slot: input.Slot, ImageSet: input.ImageSet,
 					AssetCatalog: input.AssetCatalog, TargetPlatform: "product", ActionID: "original-task-check"}
+				if automaticLookup || withoutTask {
+					recoveryInput.ActionID = ""
+					recoveryInput.ProviderLookupDeadline = time.Now().Add(-time.Second)
+					_, err = a.RecoverEffectV3(ctx, recoveryInput)
+					require.ErrorIs(t, err, imageagent.ErrCommandBlocked)
+					recoveryInput.ProviderLookupDeadline = time.Now().Add(time.Minute)
+					result, err := a.RecoverEffectV3(ctx, recoveryInput)
+					require.NoError(t, err)
+					if withoutTask {
+						require.Equal(t, EffectRecoveryOutcomeProviderUnknown, result.Outcome)
+						require.Zero(t, lookups)
+						require.Equal(t, 1, submits)
+						unchanged, err := facts.ReadGenerationFact(ctx, id)
+						require.NoError(t, err)
+						require.Equal(t, fact, unchanged)
+						return
+					}
+					require.Equal(t, EffectRecoveryOutcomeProviderPending, result.Outcome)
+					require.Equal(t, 2, lookups)
+					require.Equal(t, 1, submits)
+				}
 				if name == "lookup_timeout_then_recover_original" {
 					a.configurationCapacity = func(context.Context, int64) (func(), error) {
 						return nil, imageagent.ErrImageConfigurationBusy
@@ -476,7 +526,15 @@ func testOwnedImageAuthorizedActivity(t *testing.T, metadata imageagent.Generati
 				require.NoError(t, recoverErr)
 				require.Equal(t, EffectRecoveryOutcomePublished, result.Outcome)
 				published = result.Published
-				require.Equal(t, 2, lookups)
+				if automaticLookup {
+					require.Equal(t, 3, lookups)
+					replayed, err := a.RecoverEffectV3(ctx, recoveryInput)
+					require.NoError(t, err)
+					require.Equal(t, result, replayed)
+					require.Equal(t, 3, lookups, "replaying publication reads only the durable result")
+				} else {
+					require.Equal(t, 2, lookups)
+				}
 			} else if invalidResult {
 				require.Error(t, err)
 				published = imageagent.SlotEffectV3PublishedResult{SlotID: input.Slot.ID, Attempt: 1}

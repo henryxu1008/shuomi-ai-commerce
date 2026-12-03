@@ -24,7 +24,7 @@ import (
 func TestProviderUsageCountsEachCurrentImageOnceEvenWhenAnOutputIsUnavailable(t *testing.T) {
 	ctx := context.Background()
 	digest := strings.Repeat("a", 64)
-	run := imageagent.Run{ID: "run", TenantID: "org", UserID: "actor", MemberID: "member"}
+	run := imageagent.Run{ID: "run", TenantID: "org", UserID: "actor", MemberID: "member", Status: imageagent.RunStatusExecuting}
 	p := imageagent.RunProjection{Run: run, Plan: imageagent.Plan{Revision: 1}}
 	p.AssetCatalog.Manifest.Hash = "catalog-v2:" + digest
 	metadata := imageagent.GenerationProviderMetadata{Provider: "grsai", Model: aicapability.GRSaiProductImageModel,
@@ -35,10 +35,10 @@ func TestProviderUsageCountsEachCurrentImageOnceEvenWhenAnOutputIsUnavailable(t 
 	refs := []imageagent.ImageSourceObservation{{AssetID: "source", SHA256: digest}}
 	recipe := &imageagent.ImageSlotRecipe{Quote: quote, References: refs}
 	main := imageagent.Slot{ID: "main", Recipe: recipe}
-	detail := imageagent.Slot{ID: "detail", Recipe: recipe}
+	detail := imageagent.Slot{ID: "detail", Recipe: recipe, Status: imageagent.SlotStatusPending}
 	mainProjection := imageagent.SlotProjection{Slot: main, Attempt: 1, Closure: &imageagent.ImageSlotClosure{Kind: "provider_usage"}}
-	detailProjection := imageagent.SlotProjection{Slot: detail, Attempt: 2}
-	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(run), PlanRevision: 1, SlotID: detail.ID, Attempt: detailProjection.Attempt}
+	detailProjection := imageagent.SlotProjection{Slot: detail}
+	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(run), PlanRevision: 1, SlotID: detail.ID, Attempt: 1}
 	fact, err := imageagent.NewGenerationFact(imageagent.GenerationIntent{
 		Identity: id, MemberID: run.MemberID, CatalogHash: p.AssetCatalog.Manifest.Hash, SourceDigest: imageagent.ImageSourceBundleDigest(refs),
 		PromptVersion: metadata.PromptVersion, RouteReference: quote.RouteReference, CredentialReference: quote.CredentialReference,
@@ -59,23 +59,31 @@ func TestProviderUsageCountsEachCurrentImageOnceEvenWhenAnOutputIsUnavailable(t 
 		require.Equal(t, id, actual, "only read the unclosed slot's current attempt")
 		return fact, nil
 	})}
-	mainCount, err := a.providerUsageSlotCount(ctx, p, main, mainProjection)
+	mainCount, accepted, err := a.providerUsageSlotObservation(ctx, p, main, mainProjection)
 	require.NoError(t, err)
-	detailCount, err := a.providerUsageSlotCount(ctx, p, detail, detailProjection)
+	require.False(t, accepted)
+	detailCount, accepted, err := a.providerUsageSlotObservation(ctx, p, detail, detailProjection)
 	require.NoError(t, err)
+	require.True(t, accepted)
 	require.EqualValues(t, 1, mainCount+detailCount)
+	detailProjection.Attempt = 1
+	detailProjection.Slot.Status = imageagent.SlotStatusBlocked
+	_, accepted, err = a.providerUsageSlotObservation(ctx, p, detail, detailProjection)
+	require.NoError(t, err)
+	require.False(t, accepted)
 
 	fact, err = fact.RecordSuccess(imageagent.GenerationSuccess{ResponseID: task, ResultDigest: digest, ProviderImageCount: 1,
 		ResultUnavailable: "invalid_result"})
 	require.NoError(t, err)
-	detailCount, err = a.providerUsageSlotCount(ctx, p, detail, detailProjection)
+	detailCount, accepted, err = a.providerUsageSlotObservation(ctx, p, detail, detailProjection)
 	require.NoError(t, err)
+	require.False(t, accepted)
 	require.EqualValues(t, 2, mainCount+detailCount)
-	detailProjection.Attempt = 1
+	detailProjection.Attempt = 2
 	a.generationFacts = imageReleaseFactReader(func(context.Context, imageagent.SlotExternalEffectIdentity) (imageagent.GenerationFact, error) {
 		return fact, nil
 	})
-	_, err = a.providerUsageSlotCount(ctx, p, detail, detailProjection)
+	_, _, err = a.providerUsageSlotObservation(ctx, p, detail, detailProjection)
 	require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
 }
 
