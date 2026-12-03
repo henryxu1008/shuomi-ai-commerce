@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Card } from "@/components/ui/card";
 import styles from "../data-services/data-services-overview.module.css";
+import { ConsolePage } from "./console-page";
 import homeStyles from "./primary-introduction.module.css";
 
 const introductions = {
@@ -36,18 +37,22 @@ const introductions = {
     ],
   },
   agents: {
-    label: "智能市场", title: "打造属于自己的 AI 电商团队",
-    subtitle: "按业务需求选择智能体，了解使用条件，并在当前企业配置和使用。",
+    label: "智能市场",
+    subtitle: "查找适合你业务的智能体，管理企业已启用的智能体，或提交定制需求。",
     entries: [
-      ["", "智能体市场", "按业务分类和关键词查找智能体，了解适用场景及当前启用状态。", "", "浏览智能体", "/workbench/agents/market"],
-      ["", "我的智能体", "管理当前企业的智能体，查看状态和配置，进入支持的业务流程。", "", "查看我的智能体", "/workbench/agents/mine"],
-      ["", "智能体定制", "有特定业务流程时，可提交需求，由平台专员联系评估方案和费用。", "", "了解定制服务", "/workbench/agents/custom"],
+      ["智能体市场", "按业务场景查找智能体，查看适用范围和所需资料。", "浏览智能体", "/workbench/agents/market"],
+      ["我的智能体", "查看当前企业的智能体状态，有权限的成员可启用和配置。", "管理智能体", "/workbench/agents/mine"],
+      ["智能体定制", "提交专属业务需求，由专员评估方案、周期和费用。", "了解定制服务", "/workbench/agents/custom"],
     ],
-    flowTitle: "如何开始使用", flowSubtitle: "查找、了解、配置，再进入对应业务。",
-    steps: [["发现智能体", "按业务场景寻找适合的智能体"], ["了解能力", "查看适用范围和所需资料"], ["启用与配置", "有权限的成员在我的智能体中完成配置"], ["进入使用", "按所选智能体进入对应业务流程"]],
+    steps: [
+      ["查找智能体", "从智能体市场挑选适合业务的智能体。"],
+      ["查看使用条件", "确认适用范围、所需资料和费用。"],
+      ["为企业启用", "在「我的智能体」完成启用和配置。"],
+      ["进入业务页面", "按智能体提供的入口开始使用。"],
+    ],
     notes: [
-      ["使用位置", "启用后在哪里使用", "企业配置在“我的智能体”中管理。模型、计价和预算配置就绪后，才可在AI工作台执行对应能力。", "智能市场负责选择能力 · AI工作台负责执行任务"],
-      ["服务说明", "能力、权益和费用均提前说明", "能力目录与配置不代表模型执行已经开放；具体准入、使用权益和费用以各能力页面为准。", "定制智能体由专员评估需求、交付周期和费用"],
+      ["执行前的准备", "使用 AI 前，请确认模型、费用规则和可用预算已配置。"],
+      ["使用权益和费用", "各智能体的使用条件、权益和费用以对应页面为准。"],
     ],
   },
   skills: {
@@ -69,18 +74,22 @@ const introductions = {
     ],
   },
   tools: {
-    label: "工具市场", title: "连接工具能力，让业务流程更高效",
-    subtitle: "发现官方工具、管理已启用能力，或申请专属定制服务，让工具按需参与实际业务。",
+    label: "工具市场",
+    subtitle: "浏览官方工具、管理企业已启用的工具，或提交定制需求。",
     entries: [
-      ["01", "官方工具", "查看平台维护的工具，了解功能、适用范围和使用要求。", "", "浏览官方工具", "/workbench/tools/official"],
-      ["02", "我的工具", "集中管理已启用工具，查看授权与配置，并进入使用。", "", "管理我的工具", "/workbench/tools/mine"],
-      ["03", "工具定制", "提交特殊采集、系统连接或自动化工具需求。", "", "了解定制服务", "/workbench/tools/custom"],
+      ["官方工具", "查找官方工具，了解用途、适用范围和使用要求。", "浏览官方工具", "/workbench/tools/official"],
+      ["我的工具", "查看企业已启用的工具、授权和配置。", "管理工具", "/workbench/tools/mine"],
+      ["工具定制", "提交采集、系统连接或自动化需求，由专员评估报价。", "了解定制服务", "/workbench/tools/custom"],
     ],
-    flowTitle: "标准工具使用流程", flowSubtitle: "从了解工具到正式调用，按实际权限与配置要求完成",
-    steps: [["发现工具", "按业务需要浏览适合的工具"], ["了解能力", "确认适用范围、权限及费用"], ["启用与配置", "完成必要授权和使用配置"], ["按需使用", "在支持的业务流程中调用"]],
+    steps: [
+      ["挑选工具", "从官方工具中找到适合当前业务的工具。"],
+      ["查看使用条件", "确认适用范围、授权要求、额度和费用。"],
+      ["完成授权和配置", "在「我的工具」管理已启用的工具。"],
+      ["进入业务页面", "按工具说明在支持的业务中使用。"],
+    ],
     notes: [
-      ["使用与管理", "工具启用后在哪里使用", "启用后可在「我的工具」管理和配置。", "商品采集可通过本地插件或当前安装开放的在线入口使用。"],
-      ["权限与计费", "了解授权要求与服务费用", "工具权限、额度与费用以服务规则为准。", "定制服务需评估报价；实际交付及开放另行核实。"],
+      ["商品采集", "可使用本地插件，在线入口以当前开放情况为准。"],
+      ["服务费用与交付", "工具费用以对应页面说明为准，定制交付以评估和报价结果为准。"],
     ],
   },
   orders: {
@@ -106,17 +115,29 @@ const introductions = {
   },
 };
 
-export function PrimaryIntroduction({ kind, available = introductions[kind].entries.map(() => true), entryHrefs, notice, actions, children }: { kind: keyof typeof introductions; available?: readonly boolean[]; entryHrefs?: readonly string[]; notice?: string; actions?: ReactNode; children?: ReactNode }) {
+type IntroductionProps = {
+  kind: keyof typeof introductions;
+  available?: readonly boolean[];
+  entryHrefs?: readonly string[];
+  notice?: string;
+  actions?: ReactNode;
+  children?: ReactNode;
+};
+
+export function PrimaryIntroduction({ kind, available = introductions[kind].entries.map(() => true), entryHrefs, notice, actions, children }: IntroductionProps) {
+  if (kind === "agents" || kind === "tools") {
+    return <MarketIntroduction kind={kind} available={available} entryHrefs={entryHrefs} notice={notice} actions={actions}>{children}</MarketIntroduction>;
+  }
+
   const data = introductions[kind], id = `primary-${kind}`;
-  const isSkills = kind === "skills", isOrders = kind === "orders", compact = kind === "tools" || isSkills;
-  const isAgents = kind === "agents";
-  const entryTones = isAgents ? ["blue", "green", "purple"] : isOrders ? ["blue", "teal", "purple", "amber"] : ["teal", "blue", "purple"];
+  const isSkills = kind === "skills", isOrders = kind === "orders";
+  const entryTones = isOrders ? ["blue", "teal", "purple", "amber"] : ["teal", "blue", "purple"];
   const stepTones = isOrders ? ["blue", "teal", "purple", "amber", "blue"] : ["teal", "blue", "green", "purple"];
-  return <section className={`${styles.page} ${homeStyles.page} ${kind === "tools" ? homeStyles.tools : ""} ${isSkills ? homeStyles.skills : ""} ${isOrders ? homeStyles.orders : ""} ${isAgents ? homeStyles.agents : ""}`} aria-labelledby={id}>
+  return <section className={`${styles.page} ${homeStyles.page} ${isSkills ? homeStyles.skills : ""} ${isOrders ? homeStyles.orders : ""}`} aria-labelledby={id}>
     <header className={styles.header}><p className={styles.eyebrow}>{data.label}</p><h1 id={id}>{data.title}</h1><p className={styles.subtitle}>{data.subtitle}</p>{actions ? <div className={homeStyles.headerActions}>{actions}</div> : null}</header>
     {notice ? <p role="status" className={styles.subtitle}>{notice}</p> : null}
-    <div className={`${styles.entries} ${compact ? homeStyles.entries : ""} ${isOrders ? homeStyles.orderEntries : ""} ${isAgents ? homeStyles.agentEntries : ""}`}>{data.entries.map(([badge, title, description, audience, action, href], index) => {
-      const content = <>{isOrders ? <div className={homeStyles.orderEntryHeading}><h2>{title}</h2><span className={styles.badge}>{badge}</span></div> : isSkills ? <><div className={homeStyles.entryHeading}><span className={homeStyles.entryNumber} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><h2>{title}</h2></div><span className={`${styles.badge} ${homeStyles.skillBadge}`}>{badge}</span></> : kind === "tools" ? <div className={homeStyles.entryHeading}><span className={styles.badge}>{badge}</span><h2>{title}</h2></div> : <>{badge ? <span className={styles.badge}>{badge}</span> : null}<h2>{title}</h2></>}<p className={styles.description}>{description}</p>{audience ? <p className={styles.audience}>{audience}</p> : null}{"entryLabels" in data ? <div className={homeStyles.entryLabels}>{data.entryLabels[index].map(label => <span key={label}>{label}</span>)}</div> : null}<span className={styles.action}>{available[index] ? `${action}${compact || isOrders || isAgents ? "" : " →"}` : "暂未启用"}</span></>;
+    <div className={`${styles.entries} ${isSkills ? homeStyles.entries : ""} ${isOrders ? homeStyles.orderEntries : ""}`}>{data.entries.map(([badge, title, description, audience, action, href], index) => {
+      const content = <>{isOrders ? <div className={homeStyles.orderEntryHeading}><h2>{title}</h2><span className={styles.badge}>{badge}</span></div> : isSkills ? <><div className={homeStyles.entryHeading}><span className={homeStyles.entryNumber} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><h2>{title}</h2></div><span className={`${styles.badge} ${homeStyles.skillBadge}`}>{badge}</span></> : <>{badge ? <span className={styles.badge}>{badge}</span> : null}<h2>{title}</h2></>}<p className={styles.description}>{description}</p>{audience ? <p className={styles.audience}>{audience}</p> : null}{"entryLabels" in data ? <div className={homeStyles.entryLabels}>{data.entryLabels[index].map(label => <span key={label}>{label}</span>)}</div> : null}<span className={styles.action}>{available[index] ? `${action}${isSkills || isOrders ? "" : " →"}` : "暂未启用"}</span></>;
       return available[index] ? <Link key={href} href={entryHrefs?.[index] ?? href} prefetch={false} className={styles.entry} data-tone={entryTones[index]}>{content}</Link> : <Card key={href} className={styles.entry} data-tone={entryTones[index]} data-state="unavailable">{content}</Card>;
     })}</div>
     {"features" in data ? <section className={homeStyles.features} aria-labelledby={`${id}-features`}>
@@ -124,9 +145,74 @@ export function PrimaryIntroduction({ kind, available = introductions[kind].entr
       <Card className={homeStyles.featurePanel}>{data.features.map(([title, description]) => <div key={title}><h3>{title}</h3><p>{description}</p></div>)}</Card>
     </section> : null}
     <section className={styles.flow} aria-labelledby={`${id}-flow`}><div className={styles.flowHeading}><h2 id={`${id}-flow`}>{data.flowTitle}</h2><p>{data.flowSubtitle}</p></div>
-      <ol className={`${styles.steps} ${compact ? homeStyles.steps : ""} ${isOrders ? homeStyles.orderSteps : ""}`}>{data.steps.map(([title, description], index) => <li key={title}><Card className={styles.step} data-tone={stepTones[index]}><span className={styles.number}>{String(index + 1).padStart(2, "0")}</span><h3>{title}</h3><p>{description}</p></Card></li>)}</ol>
+      <ol className={`${styles.steps} ${isSkills ? homeStyles.steps : ""} ${isOrders ? homeStyles.orderSteps : ""}`}>{data.steps.map(([title, description], index) => <li key={title}><Card className={styles.step} data-tone={stepTones[index]}><span className={styles.number}>{String(index + 1).padStart(2, "0")}</span><h3>{title}</h3><p>{description}</p></Card></li>)}</ol>
     </section>
     {children}
-    <div className={`${styles.notes} ${compact ? homeStyles.notes : ""} ${isOrders ? homeStyles.orderNotes : ""}`}>{data.notes.map(([label, title, description, footer], index) => <Card key={label} className={`${styles.note} ${index === 0 && !isSkills ? styles.dataFlow : ""}`} data-tone={isOrders ? index === 0 ? "blue" : "teal" : index === 0 ? "teal" : "purple"}>{isOrders && "notePoints" in data ? <><div className={homeStyles.orderNoteCopy}><p className={styles.noteLabel}>{label}</p><h2>{title}</h2><p className={styles.description}>{description}</p><p className={styles.noteFooter}>{footer}</p></div><ul className={homeStyles.orderNotePoints}>{data.notePoints[index].map(([heading, detail]) => <li key={heading}><strong>{heading}</strong><span>{detail}</span></li>)}</ul></> : <>{!isSkills ? <p className={styles.noteLabel}>{label}</p> : null}<h2>{title}</h2><p className={styles.description}>{description}</p>{footer ? <p className={styles.noteFooter}>{footer}</p> : null}</>}</Card>)}</div>
+    <div className={`${styles.notes} ${isSkills ? homeStyles.notes : ""} ${isOrders ? homeStyles.orderNotes : ""}`}>{data.notes.map(([label, title, description, footer], index) => <Card key={label} className={`${styles.note} ${index === 0 && !isSkills ? styles.dataFlow : ""}`} data-tone={isOrders ? index === 0 ? "blue" : "teal" : index === 0 ? "teal" : "purple"}>{isOrders && "notePoints" in data ? <><div className={homeStyles.orderNoteCopy}><p className={styles.noteLabel}>{label}</p><h2>{title}</h2><p className={styles.description}>{description}</p><p className={styles.noteFooter}>{footer}</p></div><ul className={homeStyles.orderNotePoints}>{data.notePoints[index].map(([heading, detail]) => <li key={heading}><strong>{heading}</strong><span>{detail}</span></li>)}</ul></> : <>{!isSkills ? <p className={styles.noteLabel}>{label}</p> : null}<h2>{title}</h2><p className={styles.description}>{description}</p>{footer ? <p className={styles.noteFooter}>{footer}</p> : null}</>}</Card>)}</div>
   </section>;
+}
+
+type MarketIntroductionProps = IntroductionProps & {
+  kind: "agents" | "tools";
+  available: readonly boolean[];
+};
+
+function MarketIntroduction({ kind, available, entryHrefs, notice, actions, children }: MarketIntroductionProps) {
+  const market = introductions[kind];
+
+  return (
+    <ConsolePage className={styles.page} title={market.label} description={market.subtitle} actions={actions}>
+      <div className={homeStyles.marketContent}>
+        {notice ? <p role="status">{notice}</p> : null}
+        <nav className={homeStyles.marketEntries} aria-label={market.label + "入口"}>
+          {market.entries.map(([title, description, action, href], index) => {
+            const titleId = `${kind}-entry-${index}`;
+            const descriptionId = titleId + "-description";
+            const actionId = titleId + "-action";
+            const entry = (
+              <>
+                <h2 id={titleId}>{title}</h2>
+                <p id={descriptionId} className={styles.description}>{description}</p>
+              </>
+            );
+            return available[index] ? (
+              <Link key={href} href={entryHrefs?.[index] ?? href} prefetch={false} className={styles.entry}
+                aria-labelledby={titleId + " " + actionId} aria-describedby={descriptionId}>
+                {entry}
+                <span id={actionId} className={homeStyles.marketAction}>{action} <span aria-hidden="true">→</span></span>
+              </Link>
+            ) : (
+              <Card key={href} className={styles.entry} data-state="unavailable">
+                {entry}
+                <span className={homeStyles.marketUnavailable}>暂未启用</span>
+              </Card>
+            );
+          })}
+        </nav>
+        <section className={homeStyles.marketGuide} aria-labelledby={kind + "-usage"}>
+          <h2 id={kind + "-usage"}>使用流程</h2>
+          <ol className={homeStyles.marketSteps}>
+            {market.steps.map(([title, detail]) => (
+              <li key={title}>
+                <h3>{title}</h3>
+                <p>{detail}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+        {children}
+        <section className={homeStyles.marketGuide} aria-labelledby={kind + "-conditions"}>
+          <h2 id={kind + "-conditions"}>使用说明</h2>
+          <dl className={homeStyles.marketNotes}>
+            {market.notes.map(([label, detail]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{detail}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      </div>
+    </ConsolePage>
+  );
 }
