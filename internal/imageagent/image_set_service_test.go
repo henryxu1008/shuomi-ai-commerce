@@ -102,7 +102,12 @@ func (c *setContextFixture) ResolveImageSet(_ context.Context, _ imageagent.Exec
 	if input.ColorRework == nil {
 		return result, nil
 	}
-	original := input.SharedOriginalIDs[0]
+	var original string
+	if input.PerSlot != nil {
+		original = input.PerSlot.Selections[0].OriginalID
+	} else {
+		original = input.SharedOriginalIDs[0]
+	}
 	result.Catalog.Assets, result.Observations = nil, nil
 	for _, asset := range c.preparation.Catalog.Assets {
 		if asset.ID == original {
@@ -142,6 +147,45 @@ func TestPrepareImageSetRejectsAnotherSourceOwner(t *testing.T) {
 	contexts.preparation.Source.ContextKind = imageagent.ImageSourceListing
 	_, err := s.PrepareImageSet(ctx, input)
 	require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
+}
+
+func TestOwnedGRSaiImageSetFreezesAReferenceForEachOutput(t *testing.T) {
+	s, _, workflows, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
+	input.ContextKind = imageagent.ImageSourceListing
+	input.Route = &imageagent.ImageRouteSelection{BindingID: strings.Repeat("b", 64), RevisionID: strings.Repeat("c", 64)}
+	input.SharedOriginalIDs = nil
+	config.template.Carousel = append(config.template.Carousel, agentconfig.ContentTask{ID: "scene", Purpose: "usage_scene"})
+	config.template.Detail = append(config.template.Detail, agentconfig.ContentTask{ID: "detail", Purpose: "detail_closeup"})
+	contexts.preparation.Source.ContextKind = input.ContextKind
+	contexts.preparation.OwnProduct = true
+	quotes.quote = imageagent.GenerationProviderMetadata{Provider: "grsai", Model: aicapability.GRSaiProductImageModel,
+		Protocol: aicapability.GRSaiProductImageProtocol, BillingMode: aicapability.ModelUsageOnly,
+		ConfigurationVersion: input.Route.RevisionID, RouteReference: input.Route.BindingID,
+		CredentialReference: "grsai-key", ConnectionID: "grsai-connection"}.ImageQuote()
+	extra := contexts.preparation.Catalog.Assets[0]
+	extra.ID, extra.URL = "source-2", "https://images.example.org/detail.png"
+	catalog, err := imageagent.NormalizeAssetCatalog(imageagent.AssetCatalog{ProductContext: contexts.preparation.Catalog.ProductContext,
+		Assets: append(contexts.preparation.Catalog.Assets, extra)})
+	require.NoError(t, err)
+	contexts.preparation.Catalog, contexts.preparation.Source.CatalogHash = catalog, catalog.Manifest.Hash
+	observation := contexts.preparation.Observations[0]
+	observation.AssetID = extra.ID
+	contexts.preparation.Observations = append(contexts.preparation.Observations, observation)
+	require.NoError(t, json.Unmarshal([]byte(`{"PerSlot":{"selections":[
+		{"taskId":"identity","originalId":"source-1"}, {"taskId":"scene","originalId":"source-2"},
+		{"taskId":"overview","originalId":"source-1"}, {"taskId":"detail","originalId":"source-2"}]}}`), &input))
+	prepared, err := s.PrepareImageSet(ctx, input)
+	require.NoError(t, err)
+	require.Empty(t, workflows.starts)
+	confirmed, err := s.ConfirmImagePlan(ctx, confirmSetInput(prepared))
+	require.NoError(t, err)
+	require.Len(t, workflows.starts, 1)
+	require.Equal(t, 4, confirmed.Run.Budget.MaxModelCalls)
+	require.Len(t, confirmed.Plan.Slots, 4)
+	for i, expected := range []string{"source-1", "source-2", "source-1", "source-2"} {
+		require.Equal(t, []string{expected}, confirmed.Plan.Slots[i].SourceAssetIDs)
+		require.Equal(t, expected, confirmed.Plan.Slots[i].Recipe.References[0].AssetID)
+	}
 }
 
 func TestOwnedGRSaiImageSetConfirmsCompletePlanWithZeroPlatformPoints(t *testing.T) {
@@ -779,6 +823,52 @@ func TestOwnedColorImageSetFreezesNineTasksAndAdmission(t *testing.T) {
 
 func TestOwnedColorImageSetUsesSelectedTemplateTasks(t *testing.T) {
 	assertOwnedColorImageSet(t, []string{"overview", "identity", "scene", "closeup"}, 12)
+}
+
+func TestOwnedColorImageSetBindsDifferentSameColorOriginals(t *testing.T) {
+	service, _, _, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
+	input = configureOwnedColorSet(t, config, contexts, quotes, input)
+	prep := &contexts.preparation
+	side := prep.Catalog.Assets[0]
+	side.ID, side.URL = "black-side", "https://images.example.org/black-side.png"
+	ref := prep.Observations[0]
+	ref.AssetID = side.ID
+	prep.Observations = append(prep.Observations, ref)
+	for i := range prep.Observations {
+		prep.Observations[i].SHA256 = fmt.Sprintf("%064x", i+1)
+	}
+	catalog, err := imageagent.NormalizeAssetCatalog(imageagent.AssetCatalog{ProductContext: prep.Catalog.ProductContext, Assets: append(prep.Catalog.Assets, side)})
+	require.NoError(t, err)
+	prep.Catalog, prep.Source.CatalogHash = catalog, catalog.Manifest.Hash
+	prep.ColorOptions[0].Groups[0].OriginalIDs = append(prep.ColorOptions[0].Groups[0].OriginalIDs, side.ID)
+	input.PerSlot = &imageagent.ImageSetSlotReferences{ColorOption: input.ColorImages.Option}
+	for _, color := range input.ColorImages.Groups {
+		for _, task := range []string{"identity", "scene", "overview"} {
+			original := color.OriginalID
+			if color.Color == "Black" && task == "scene" {
+				original = side.ID
+			}
+			input.PerSlot.Selections = append(input.PerSlot.Selections, imageagent.ImageSetSlotOriginal{TaskID: task, Color: color.Color, OriginalID: original})
+		}
+	}
+	input.ColorImages = nil
+	input.PerSlot.Selections[0].OriginalID, input.PerSlot.Selections[3].OriginalID = input.PerSlot.Selections[3].OriginalID, input.PerSlot.Selections[0].OriginalID
+	_, err = service.PrepareImageSet(ctx, input)
+	require.ErrorIs(t, err, imageagent.ErrValidation, "another color's original cannot be assigned to the slot")
+	input.PerSlot.Selections[0].OriginalID, input.PerSlot.Selections[3].OriginalID = input.PerSlot.Selections[3].OriginalID, input.PerSlot.Selections[0].OriginalID
+	prepared, err := service.PrepareImageSet(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, 9, prepared.Images)
+	confirmed, err := service.ConfirmImagePlan(ctx, confirmSetInput(prepared))
+	require.NoError(t, err)
+	for _, slot := range confirmed.Plan.Slots {
+		execution, err := imageagent.ImageSetSlotExecutionInput(confirmed, slot.ID, 1)
+		require.NoError(t, err)
+		require.NoError(t, imageagent.ValidateImageSetExecution(execution))
+		if slot.Recipe.Placement.Color == "Black" && slot.Recipe.Purpose == "usage_scene" {
+			require.Equal(t, side.ID, execution.Slot.Recipe.References[0].AssetID)
+		}
+	}
 }
 
 func TestColorImageReworkPlanKeepsOneExactSlotAndBindsComposition(t *testing.T) {

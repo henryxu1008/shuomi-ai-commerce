@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -50,6 +51,7 @@ func (m fullImageModule) Register(reg *kernelmodule.Registry) error {
 }
 
 type fullImagePrepareBody struct {
+	PerSlot     *imageagent.ImageSetSlotReferences  `json:"perSlot,omitempty"`
 	ColorImages *imageagent.ColorImageSelection     `json:"colorImages,omitempty"`
 	ColorRework *imageagent.ColorImageReworkRequest `json:"colorRework,omitempty"`
 	Route       *imageagent.ImageRouteSelection     `json:"route,omitempty"`
@@ -81,6 +83,17 @@ type fullImageSourceResponse struct {
 
 func fullImageSource(source imageagent.ImageSourceBinding) fullImageSourceResponse {
 	return fullImageSourceResponse{ImageSourceBinding: source, OriginalVersion: strconv.FormatUint(source.OriginalVersion, 10), EffectiveVersion: strconv.FormatUint(source.EffectiveVersion, 10)}
+}
+
+func imageSetOriginalDisplay(source imageagent.ImageSourceBinding, original imageagent.AuthorizedAsset) string {
+	if original.ManagedProductOriginalDigest() == "" {
+		return original.DisplayURL
+	}
+	query := url.Values{"publicationId": {source.OriginalPublicationID}, "effectiveCatalogVersion": {strconv.FormatUint(source.EffectiveVersion, 10)}}
+	if source.ApplyReceiptID != "" {
+		query.Set("applyReceiptId", source.ApplyReceiptID)
+	}
+	return "/api/workbench/supply-preparations/sources/" + url.PathEscape(source.OperationID) + "/images/originals/" + url.PathEscape(original.ID) + "?" + query.Encode()
 }
 
 type fullImagePlanResponse struct {
@@ -116,6 +129,7 @@ func (m fullImageModule) routes() []httproute.Descriptor {
 	}{{acquisitionImageSetBase, "operation_id", imageagent.ImageSourceAcquisition}, {listingImageSetBase, "source_id", imageagent.ImageSourceListing}} {
 		for _, action := range []struct{ method, suffix, name string }{
 			{http.MethodGet, "/sources", "sources"}, {http.MethodPost, "/prepare", "prepare"},
+			{http.MethodGet, "/originals/:asset_id", "originals"},
 			{http.MethodGet, "/model-options", "model-options"},
 			{http.MethodPost, "/requirements", "requirements"},
 			{http.MethodGet, "/runs", "recent"},
@@ -128,6 +142,9 @@ func (m fullImageModule) routes() []httproute.Descriptor {
 			{http.MethodPost, "/runs/:run_id/cancel", "cancel"}, {http.MethodPost, "/runs/:run_id/recover", "recover"}, {http.MethodPost, "/runs/:run_id/resume", "resume"},
 		} {
 			owner, action := owner, action
+			if action.name == "originals" && owner.kind != imageagent.ImageSourceListing {
+				continue
+			}
 			permission := authz.PermissionImageAgentWrite
 			if action.method == http.MethodGet || action.name == "requirements" {
 				permission = authz.PermissionImageAgentRead
@@ -165,7 +182,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		m.handleDelivery(c, contextID, action)
 		return
 	}
-	if !acquisitionHTTPUUID(contextID) || action != "sources" && action != "recent" && c.Request.URL.RawQuery != "" {
+	if !acquisitionHTTPUUID(contextID) || action != "sources" && action != "originals" && action != "recent" && c.Request.URL.RawQuery != "" {
 		writeFullImageError(c, imageagent.ErrValidation, false)
 		return
 	}
@@ -298,13 +315,13 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		c.JSON(http.StatusOK, gin.H{"items": visible, "nextCursor": next, "unavailableCount": unavailable})
 		return
 	}
-	if action == "sources" {
+	if action == "sources" || action == "originals" {
 		if !emptyAcquisitionImageBody(c) {
 			return
 		}
 		query := c.Request.URL.Query()
 		for key, values := range query {
-			if (key != "effectiveCatalogVersion" && key != "applyReceiptId") || len(values) != 1 {
+			if (key != "effectiveCatalogVersion" && key != "applyReceiptId" && (action != "originals" || key != "publicationId")) || len(values) != 1 {
 				writeFullImageError(c, imageagent.ErrValidation, false)
 				return
 			}
@@ -322,20 +339,56 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			writeFullImageError(c, imageagent.ErrValidation, false)
 			return
 		}
-		source, e := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: contextID, Target: imageagent.ImageTargetSelection{Platform: "product"}, EffectiveCatalogVersion: version, ApplyReceiptID: apply})
+		source, e := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: contextID, Target: imageagent.ImageTargetSelection{Platform: "product"}, EffectiveCatalogVersion: version, ApplyReceiptID: apply, ListManagedOriginals: true})
 		if e != nil {
 			writeFullImageError(c, e, false)
 			return
 		}
+		if action == "originals" {
+			if a.contexts == nil || a.contexts.Managed == nil || !source.OwnProduct || source.Source.OriginalPublicationID != query.Get("publicationId") || version == 0 {
+				writeFullImageError(c, imageagent.ErrRunNotFound, false)
+				return
+			}
+			for _, original := range source.Catalog.Assets {
+				if original.ID != c.Param("asset_id") || original.ManagedProductOriginalDigest() == "" {
+					continue
+				}
+				bound := source.Source
+				bound.OwnProduct = true
+				data, e := a.contexts.Managed.Read(ctx, exec, bound, original, 3<<20)
+				if e != nil {
+					writeFullImageError(c, e, false)
+					return
+				}
+				contentType := http.DetectContentType(data)
+				if contentType != "image/jpeg" && contentType != "image/png" {
+					writeFullImageError(c, imageagent.ErrValidation, false)
+					return
+				}
+				c.Header("Cache-Control", "private, no-store")
+				c.Header("X-Content-Type-Options", "nosniff")
+				c.Data(http.StatusOK, contentType, data)
+				return
+			}
+			writeFullImageError(c, imageagent.ErrRunNotFound, false)
+			return
+		}
 		originals := make([]gin.H, 0, len(source.Catalog.Assets))
 		for _, original := range source.Catalog.Assets {
-			originals = append(originals, gin.H{"id": original.ID, "displayUrl": original.DisplayURL, "width": original.Width, "height": original.Height})
+			row := gin.H{"id": original.ID, "displayUrl": imageSetOriginalDisplay(source.Source, original), "width": original.Width, "height": original.Height}
+			if original.ManagedProductOriginalDigest() != "" {
+				row["managed"] = true
+			}
+			originals = append(originals, row)
 		}
 		evidence := source.Evidence
 		if evidence == nil {
 			evidence = map[string]string{}
 		}
 		response := gin.H{"contextKind": kind, "contextId": contextID, "source": fullImageSource(source.Source), "originals": originals, "evidence": evidence, "manualReplacementAvailable": a.manualAvailable}
+		if !a.executionDisabled && kind == imageagent.ImageSourceListing && source.OwnProduct {
+			response["perSlotReferencesAvailable"] = true
+		}
 		if kind == imageagent.ImageSourceListing && source.OwnProduct && a.delivery != nil && !source.GeneratedArtwork {
 			response["delivery"] = a.deliveryOptions(ctx, exec, source.Source)
 		}
@@ -351,7 +404,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			writeFullImageError(c, err, false)
 			return
 		}
-		if body.ColorImages != nil && (a.trial == nil || action != "prepare") {
+		if (body.ColorImages != nil || body.PerSlot != nil && body.PerSlot.ColorOption != "") && (a.trial == nil || action != "prepare") {
 			writeFullImageError(c, imageagent.ErrValidation, false)
 			return
 		}
@@ -383,6 +436,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		}
 		input.ExpectedModeRevision = body.ExpectedModeRevision
 		input.ColorImages = body.ColorImages
+		input.PerSlot = body.PerSlot
 		input.ColorRework = body.ColorRework
 		prior, readErr := a.runs().GetPreparedImageSet(ctx, kind, contextID, keys[0])
 		releaseCapacity := func() {}
@@ -460,7 +514,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 	}
 	// This is an owner read, never an input download or a provider call.
 	source := p.Plan.Set.Source
-	liveSource, err := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: contextID, Target: imageagent.ImageTargetSelection{Platform: p.Plan.Set.Target.Platform}, EffectiveCatalogVersion: source.EffectiveVersion, ApplyReceiptID: source.ApplyReceiptID})
+	liveSource, err := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: contextID, Target: imageagent.ImageTargetSelection{Platform: p.Plan.Set.Target.Platform}, EffectiveCatalogVersion: source.EffectiveVersion, ApplyReceiptID: source.ApplyReceiptID, PerSlot: imageagent.FrozenImageSetSlotReferences(p.Plan)})
 	if err != nil {
 		writeFullImageError(c, err, false)
 		return
@@ -549,7 +603,8 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			}
 		}
 	case "preview", "approve":
-		if groups := p.Plan.Set.ColorImages; groups != nil && !groups.Matches(liveSource.ColorOptions) {
+		refs := imageagent.FrozenImageSetSlotReferences(p.Plan)
+		if groups := p.Plan.Set.ColorImages; refs != nil && !refs.MatchesColors(liveSource.ColorOptions) || refs == nil && groups != nil && !groups.Matches(liveSource.ColorOptions) {
 			err = imageagent.ErrRevisionConflict
 			break
 		}
@@ -786,7 +841,11 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 		_, e := imageagent.ImageSetClosedEffectsDigest(p.Plan, p.Slots, p.RecoverableEffects)
 		closed = e == nil
 	}
-	response := gin.H{"runId": p.Run.ID, "status": p.Run.Status, "planRevision": p.Plan.Revision, "planDigest": prepared.PlanDigest, "quoteDigest": prepared.QuoteDigest, "images": prepared.Images, "unitVersion": "ai-micropoint-v1", "points": strconv.FormatInt(prepared.Points, 10), "settledPoints": strconv.FormatInt(settled, 10), "plan": fullImagePlanResponse{ImageSetPlan: p.Plan.Set, Source: fullImageSource(p.Plan.Set.Source)}, "slots": slots, "resultDigest": p.ResultDigest, "originals": p.AssetCatalog.Assets, "recoverableEffects": p.RecoverableEffects, "pendingCommand": p.PendingCommand, "approvalAvailable": p.Run.Status == imageagent.RunStatusAwaitingFinalApproval && p.ResultDigest != "" && closed, "regenerationAvailable": closed && p.Plan.Set.ColorImages == nil, "block": p.Run.Block}
+	originals := make([]gin.H, 0, len(p.AssetCatalog.Assets))
+	for _, original := range p.AssetCatalog.Assets {
+		originals = append(originals, gin.H{"ID": original.ID, "DisplayURL": imageSetOriginalDisplay(p.Plan.Set.Source, original), "Width": original.Width, "Height": original.Height})
+	}
+	response := gin.H{"runId": p.Run.ID, "status": p.Run.Status, "planRevision": p.Plan.Revision, "planDigest": prepared.PlanDigest, "quoteDigest": prepared.QuoteDigest, "images": prepared.Images, "unitVersion": "ai-micropoint-v1", "points": strconv.FormatInt(prepared.Points, 10), "settledPoints": strconv.FormatInt(settled, 10), "plan": fullImagePlanResponse{ImageSetPlan: p.Plan.Set, Source: fullImageSource(p.Plan.Set.Source)}, "slots": slots, "resultDigest": p.ResultDigest, "originals": originals, "recoverableEffects": p.RecoverableEffects, "pendingCommand": p.PendingCommand, "approvalAvailable": p.Run.Status == imageagent.RunStatusAwaitingFinalApproval && p.ResultDigest != "" && closed, "regenerationAvailable": closed && p.Plan.Set.ColorImages == nil, "block": p.Run.Block}
 	response["colorReworkAvailable"] = a.trial != nil && closed && imageagent.ColorImageReworkParent(p)
 	if p.Plan.Set.Source.OwnProduct {
 		response["unitVersion"] = agentconfig.ProviderImageUsageUnit

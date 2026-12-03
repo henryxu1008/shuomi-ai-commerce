@@ -30,8 +30,13 @@ func (m SourceMedia) ReadAuthorizedPublished(ctx context.Context, originalActor,
 // MatchesPublishedReference checks an already-authorized publication's exact
 // upload reference without downloading its bytes.
 func (m SourceMedia) MatchesPublishedReference(ctx context.Context, originalActor, rawURL string) bool {
-	key, _, err := publishedSourceMediaKey(ctx, m.Storage, originalActor, rawURL)
-	return err == nil && key != ""
+	_, exact := m.ClassifyPublishedReference(ctx, originalActor, rawURL)
+	return exact
+}
+
+func (m SourceMedia) ClassifyPublishedReference(ctx context.Context, originalActor, rawURL string) (handled, exact bool) {
+	key, handled, err := publishedSourceMediaKey(ctx, m.Storage, originalActor, rawURL)
+	return handled, err == nil && key != ""
 }
 
 func publishedSourceMediaKey(ctx context.Context, storage sourceMediaObjectReader, originalActor, rawURL string) (string, bool, error) {

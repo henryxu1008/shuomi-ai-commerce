@@ -30,6 +30,7 @@ type ImageSetContextReader struct {
 	targets      ImageSetTargetReader
 	readBytes    SourceByteReader
 	maximumBytes int64
+	Managed      *ManagedOriginals
 }
 
 func NewImageSetContextReader(sources ImageSetSourceReader, targets ImageSetTargetReader, readBytes SourceByteReader, maximumBytes int64) (*ImageSetContextReader, error) {
@@ -37,7 +38,7 @@ func NewImageSetContextReader(sources ImageSetSourceReader, targets ImageSetTarg
 		return nil, imageagent.ErrValidation
 	}
 
-	return &ImageSetContextReader{sources, targets, readBytes, maximumBytes}, nil
+	return &ImageSetContextReader{sources: sources, targets: targets, readBytes: readBytes, maximumBytes: maximumBytes}, nil
 }
 
 func (r *ImageSetContextReader) ResolveImageSet(ctx context.Context, identity imageagent.ExecutionIdentity, input imageagent.PrepareImageSetInput) (imageagent.ImageSetPreparation, error) {
@@ -62,7 +63,15 @@ func (r *ImageSetContextReader) ResolveImageSet(ctx context.Context, identity im
 	}
 	selected := map[string]bool{}
 	references := [][]string{input.SharedOriginalIDs, input.CarouselOriginalIDs, input.DetailOriginalIDs}
-	if input.ColorImages != nil {
+	if input.PerSlot != nil {
+		if !source.OwnProduct || !input.PerSlot.MatchesColors(source.ColorOptions) {
+			return imageagent.ImageSetPreparation{}, imageagent.ErrRevisionConflict
+		}
+		for _, id := range input.PerSlot.SourceIDs() {
+			selected[id] = true
+		}
+		references = nil
+	} else if input.ColorImages != nil {
 		if !source.OwnProduct || !input.ColorImages.Matches(source.ColorOptions) {
 			return imageagent.ImageSetPreparation{}, imageagent.ErrRevisionConflict
 		}
@@ -102,7 +111,11 @@ func (r *ImageSetContextReader) ResolveImageSet(ctx context.Context, identity im
 		if !ok || asset.Type != imageagent.AuthorizedAssetSource {
 			return imageagent.ImageSetPreparation{}, imageagent.ErrValidation
 		}
-		if _, err = imageagent.ValidateSafeImageURL(asset.URL); err != nil {
+		if asset.ManagedProductOriginalDigest() != "" {
+			if input.PerSlot == nil || r.Managed == nil || !source.OwnProduct {
+				return imageagent.ImageSetPreparation{}, imageagent.ErrValidation
+			}
+		} else if _, err = imageagent.ValidateSafeImageURL(asset.URL); err != nil {
 			return imageagent.ImageSetPreparation{}, imageagent.ErrValidation
 		}
 	}
@@ -112,7 +125,15 @@ func (r *ImageSetContextReader) ResolveImageSet(ctx context.Context, identity im
 	seenHashes := map[[32]byte]bool{}
 	for _, id := range ids {
 		asset := byID[id]
-		content, readErr := r.readBytes(ctx, asset, r.maximumBytes)
+		var content []byte
+		var readErr error
+		if asset.ManagedProductOriginalDigest() != "" {
+			bound := source.Source
+			bound.OwnProduct = source.OwnProduct
+			content, readErr = r.Managed.Read(ctx, identity, bound, asset, r.maximumBytes)
+		} else {
+			content, readErr = r.readBytes(ctx, asset, r.maximumBytes)
+		}
 		if readErr != nil {
 			return imageagent.ImageSetPreparation{}, readErr
 		}
@@ -130,7 +151,7 @@ func (r *ImageSetContextReader) ResolveImageSet(ctx context.Context, identity im
 			return imageagent.ImageSetPreparation{}, imageagent.ErrValidation
 		}
 		hash := sha256.Sum256(content)
-		if input.ColorImages != nil && seenHashes[hash] {
+		if input.PerSlot == nil && input.ColorImages != nil && seenHashes[hash] {
 			return imageagent.ImageSetPreparation{}, imageagent.ErrValidation
 		}
 		seenHashes[hash] = true
@@ -165,6 +186,7 @@ func (r *ImageSetContextReader) RevalidateImageSet(ctx context.Context, identity
 	input.EffectiveCatalogVersion, input.ApplyReceiptID = projection.Plan.Set.Source.EffectiveVersion, projection.Plan.Set.Source.ApplyReceiptID
 	input.ContextKind = projection.Plan.Set.Source.ContextKind
 	input.ColorImages = projection.Plan.Set.ColorImages
+	input.PerSlot = imageagent.FrozenImageSetSlotReferences(projection.Plan)
 	if rework := projection.Plan.Set.ColorImageRework(); rework != nil {
 		input.ColorRework = &imageagent.ColorImageReworkRequest{SlotID: rework.SlotID, Head: rework.Head}
 	}
@@ -216,7 +238,8 @@ func (r *ImageSetContextReader) AuthorizeImageSetSource(ctx context.Context, ide
 		return imageagent.ErrIdentityRequired
 	}
 	bound := projection.Plan.Set.Source
-	fresh, err := r.sources.ReadImageSetSource(ctx, identity, imageagent.PrepareImageSetInput{ContextKind: bound.ContextKind, ContextID: bound.OperationID, EffectiveCatalogVersion: bound.EffectiveVersion, ApplyReceiptID: bound.ApplyReceiptID, Target: imageagent.ImageTargetSelection{Platform: projection.Plan.Set.Target.Platform}})
+	refs := imageagent.FrozenImageSetSlotReferences(projection.Plan)
+	fresh, err := r.sources.ReadImageSetSource(ctx, identity, imageagent.PrepareImageSetInput{ContextKind: bound.ContextKind, ContextID: bound.OperationID, EffectiveCatalogVersion: bound.EffectiveVersion, ApplyReceiptID: bound.ApplyReceiptID, Target: imageagent.ImageTargetSelection{Platform: projection.Plan.Set.Target.Platform}, PerSlot: refs})
 	if err != nil {
 		return err
 	}
@@ -227,7 +250,11 @@ func (r *ImageSetContextReader) AuthorizeImageSetSource(ctx context.Context, ide
 		return imageagent.ErrRevisionConflict
 	}
 	available := map[string]imageagent.AuthorizedAsset{}
-	if projection.Plan.Set.ColorImages != nil && !projection.Plan.Set.ColorImages.Matches(fresh.ColorOptions) {
+	if refs != nil {
+		if !refs.MatchesColors(fresh.ColorOptions) {
+			return imageagent.ErrRevisionConflict
+		}
+	} else if projection.Plan.Set.ColorImages != nil && !projection.Plan.Set.ColorImages.Matches(fresh.ColorOptions) {
 		return imageagent.ErrRevisionConflict
 	}
 	for _, value := range fresh.Catalog.Assets {
@@ -238,9 +265,18 @@ func (r *ImageSetContextReader) AuthorizeImageSetSource(ctx context.Context, ide
 	}
 	for _, original := range projection.AssetCatalog.Assets {
 		value, exists := available[original.ID]
-		if !exists || value.Type != imageagent.AuthorizedAssetSource || value.URL != original.URL || value.SourceURL != original.SourceURL {
+		if !exists || value.Type != imageagent.AuthorizedAssetSource || value.URL != original.URL || value.SourceURL != original.SourceURL ||
+			value.ManagedProductOriginalDigest() != original.ManagedProductOriginalDigest() {
 			return imageagent.ErrRevisionConflict
 		}
 	}
 	return nil
+}
+
+func (r *ImageSetContextReader) ReadManagedImageSetSource(ctx context.Context, input imageagent.SlotExecutionInput, source imageagent.AuthorizedAsset) ([]byte, error) {
+	if input.ImageSet == nil || !input.ImageSet.PerSlotReferences || input.Slot.Recipe == nil ||
+		!input.Slot.Recipe.Quote.UsesProviderUsage() || input.Slot.Recipe.Quote.Provider != "grsai" {
+		return nil, imageagent.ErrValidation
+	}
+	return r.Managed.Read(ctx, input.OrganizationIdentity, input.ImageSet.Source, source, r.maximumBytes)
 }

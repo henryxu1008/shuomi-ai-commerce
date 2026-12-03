@@ -2,12 +2,14 @@ package listingapp
 
 import (
 	"context"
+	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
@@ -18,6 +20,64 @@ type selectedImageSourceFixture struct{ source preparation.AuthorizedSource }
 type revisedCollectionFixture struct {
 	collection.Repository
 	item collection.Item
+}
+
+type managedImagePublication sourcing.PersistedPublication
+
+func (f managedImagePublication) Read(context.Context, string, string) (sourcing.PersistedPublication, error) {
+	return sourcing.PersistedPublication(f), nil
+}
+
+func TestImageSetSourcePreservesFrozenPublicOriginalWithManagedReader(t *testing.T) {
+	_, scope, records, _, _, _, auth := uploadFixture(t)
+	source := records.saved.Source
+	const location = "https://storage.example.org/product-source/owner/hash"
+	original := catalog.PublishedSnapshot{
+		Identity:      catalog.SnapshotIdentity{TenantID: scope.OrganizationID, ProductKey: source.Source.ProductKey},
+		PublicationID: source.Source.PublicationID, Version: 1,
+		Snapshot: catalog.ProductSnapshot{Title: "Original", Images: []catalog.Image{{URL: location}}},
+	}
+	collections, err := collection.NewService(uploadCollections{}, auth, uploadUnusedSources{})
+	require.NoError(t, err)
+	sources := uploadSources{source: source}
+	preparations, err := preparation.NewService(sources, collections, auth)
+	require.NoError(t, err)
+	selector, err := preparation.NewSourceSelector(preparations, collections, sources, uploadCatalog{original})
+	require.NoError(t, err)
+	selector, err = selector.WithExecution(auth, collection.ExecutionOwnerAuthority{Authorization: auth})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	ctx = authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{
+		TenantID: scope.OrganizationID, EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID,
+		EffectiveMemberID: scope.MemberID, TokenExpiresAt: time.Now().Add(time.Minute),
+	})
+	reader := ImageSetSources{ExecutionSources: selector, ExecutionAuthorization: deliveryManageFixture{auth}, Products: EffectiveProductReader{},
+		Managed: &imageapp.ManagedOriginals{Publications: managedImagePublication{Receipt: sourcing.PublicationReceipt{
+			OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, ProductKey: original.Identity.ProductKey, CatalogPublicationID: original.PublicationID,
+			CatalogVersion: 1, Producer: sourcing.ProducerDescriptor{Kind: "own_product", Version: "v1"}}, Snapshot: original.Snapshot},
+			IdentifyOriginals: SourceImages, OwnedReference: func(_ context.Context, actor, url string) (bool, bool) {
+				return url == location, actor == scope.ActorID && url == location
+			},
+		},
+	}
+	identity := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: scope.OrganizationID,
+		UserID: scope.ActorID, MemberID: scope.MemberID, BusinessTaskID: source.ID}
+	input := imageagent.PrepareImageSetInput{ContextID: source.ID, Target: imageagent.ImageTargetSelection{Platform: "product"}}
+	legacy, err := reader.ReadImageSetSource(ctx, identity, input)
+	require.NoError(t, err)
+	require.Equal(t, location, legacy.Catalog.Assets[0].URL)
+	input.ListManagedOriginals = true
+	current, err := reader.ReadImageSetSource(ctx, identity, input)
+	require.NoError(t, err)
+	require.Equal(t, legacy.Catalog.Assets[0].ID, current.Catalog.Assets[0].ID)
+	require.Empty(t, current.Catalog.Assets[0].URL)
+	require.NotEmpty(t, current.Catalog.Assets[0].ManagedProductOriginalDigest())
+	require.NotEqual(t, legacy.Catalog.Manifest.Hash, current.Catalog.Manifest.Hash)
+	input.ListManagedOriginals = false
+	reloaded, err := reader.ReadImageSetSource(ctx, identity, input)
+	require.NoError(t, err)
+	require.Equal(t, legacy.Catalog, reloaded.Catalog)
 }
 
 func (f revisedCollectionFixture) ReadItem(context.Context, collection.Scope, string) (collection.Item, error) {

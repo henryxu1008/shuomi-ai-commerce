@@ -7,11 +7,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 )
 
-func listingImageColorOptions(snapshot catalog.PublishedSnapshot, assets []imageagent.AuthorizedAsset) []imageagent.ImageColorOption {
-	byURL := make(map[string]string, len(assets))
-	for _, entry := range assets {
-		byURL[entry.URL] = entry.ID
-	}
+func listingImageColorOptions(snapshot catalog.PublishedSnapshot, byURL map[string]string) []imageagent.ImageColorOption {
 	var out []imageagent.ImageColorOption
 	if len(snapshot.Snapshot.Variants) == 0 {
 		return nil

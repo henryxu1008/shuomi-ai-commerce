@@ -146,7 +146,11 @@ func ReadApprovedDeliveryImages(ctx context.Context, approvals asset.ApprovalCom
 }
 
 func (r DeliveryMaterials) publishedOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.SourceImage, error) {
-	fact, err := r.Publications.Read(ctx, source.TenantID, source.OriginalPublicationID)
+	return readOwnPublishedOriginals(ctx, r.Publications, r.IdentifyOriginals, source)
+}
+
+func readOwnPublishedOriginals(ctx context.Context, publications sourcing.PublicationReadStore, identify func(catalog.PublishedSnapshot) []asset.SourceImage, source asset.SourceSelection) ([]asset.SourceImage, error) {
+	fact, err := publications.Read(ctx, source.TenantID, source.OriginalPublicationID)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +162,7 @@ func (r DeliveryMaterials) publishedOriginals(ctx context.Context, source asset.
 	}
 	published := catalog.PublishedSnapshot{Identity: catalog.SnapshotIdentity{TenantID: receipt.OrganizationID, ProductKey: receipt.ProductKey},
 		Version: receipt.CatalogVersion, PublicationID: receipt.CatalogPublicationID, Snapshot: fact.Snapshot}
-	return r.IdentifyOriginals(published), nil
+	return identify(published), nil
 }
 
 func (r DeliveryMaterials) ManagedOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.SourceImage, error) {

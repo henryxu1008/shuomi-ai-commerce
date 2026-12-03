@@ -99,8 +99,19 @@ func TestColorImageReworkPreparesConfirmsAndRetainsTheOriginalTwelve(t *testing.
 			_, err = preparer.PrepareImageSet(ctx, prepare)
 			require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
 			prepare.RequestID = uuid.NewString()
+			// Another angle already belongs to White in this same publication.
+			alternate := contexts.preparation.Catalog.Assets[0]
+			alternate.ID, alternate.URL = "white-side", "https://images.example.org/White-side.png"
+			contexts.preparation.Catalog.Assets = append(contexts.preparation.Catalog.Assets, alternate)
+			ref := target.Recipe.References[0]
+			ref.AssetID, ref.SHA256 = alternate.ID, strings.Repeat("d", 64)
+			contexts.preparation.Observations = append(contexts.preparation.Observations, ref)
+			contexts.preparation.ColorOptions[0].Groups[2].OriginalIDs = append(contexts.preparation.ColorOptions[0].Groups[2].OriginalIDs, alternate.ID)
+			prepare.ColorRework.OriginalID = alternate.ID
 			competing, err := preparer.PrepareImageSet(ctx, prepare)
 			require.NoError(t, err)
+			require.Equal(t, []imageagent.ImageSourceObservation{ref}, competing.Projection.Plan.Slots[0].Recipe.References)
+			require.Equal(t, imageagent.ConfirmedColorImageReworkKey(first.Projection.Plan), imageagent.ConfirmedColorImageReworkKey(competing.Projection.Plan))
 
 			type result struct {
 				projection imageagent.RunProjection
