@@ -120,6 +120,17 @@ func generationOutputRecovery(fetch func(context.Context, string) ([]byte, error
 }
 
 func generationOutputSourceURL(input imageagent.SlotExecutionInput, intent imageagent.GenerationIntent, sourceID string) (string, error) {
+	managed, err := imageagent.ResolveManagedImageSetOriginal(input)
+	if err != nil {
+		return "", err
+	}
+	if managed.ID != "" {
+		if !input.Slot.Recipe.Quote.MatchesGenerationIntent(intent) {
+			return "", imageagent.ErrValidation
+		}
+		// Candidate provenance carries the private original's ID.
+		return "", nil
+	}
 	catalog, err := imageagent.NormalizeAssetCatalog(input.AssetCatalog)
 	if err != nil || catalog.Manifest.Hash != intent.CatalogHash {
 		return "", imageagent.ErrValidation
@@ -127,17 +138,6 @@ func generationOutputSourceURL(input imageagent.SlotExecutionInput, intent image
 	for _, asset := range catalog.Assets {
 		if asset.ID != sourceID || asset.Type != imageagent.AuthorizedAssetSource {
 			continue
-		}
-		if asset.ManagedProductOriginalDigest() != "" {
-			// The original remains private. Candidate provenance uses the
-			// source ID in the frozen, reauthorized catalog.
-			if input.ImageSet == nil || !input.ImageSet.PerSlotReferences ||
-				input.ImageSet.Source.CatalogHash != catalog.Manifest.Hash || input.Slot.Recipe == nil ||
-				!intent.UsesProviderUsage() || intent.Provider != "grsai" ||
-				!input.Slot.Recipe.Quote.MatchesGenerationIntent(intent) {
-				return "", imageagent.ErrValidation
-			}
-			return "", nil
 		}
 		return imageagent.ValidateSafeImageURL(asset.SourceURL)
 	}

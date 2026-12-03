@@ -25,6 +25,30 @@ func (a AuthorizedAsset) ManagedProductOriginalDigest() string {
 	return a.Metadata[managedProductOriginalKey]
 }
 
+// ResolveManagedImageSetOriginal checks the frozen catalog of an already
+// authorized output operation. An external source is left to the URL resolver.
+func ResolveManagedImageSetOriginal(input SlotExecutionInput) (AuthorizedAsset, error) {
+	if len(input.Slot.SourceAssetIDs) != 1 {
+		return AuthorizedAsset{}, nil
+	}
+	for _, asset := range input.AssetCatalog.Assets {
+		if asset.ID != input.Slot.SourceAssetIDs[0] || asset.ManagedProductOriginalDigest() == "" {
+			continue
+		}
+		set, recipe := input.ImageSet, input.Slot.Recipe
+		if set == nil || !set.PerSlotReferences || recipe == nil ||
+			!recipe.Quote.UsesProviderUsage() || recipe.Quote.Provider != "grsai" {
+			return AuthorizedAsset{}, ErrValidation
+		}
+		catalog, err := NormalizeAssetCatalog(input.AssetCatalog)
+		if err != nil || catalog.Manifest.Hash != input.AssetCatalog.Manifest.Hash || catalog.Manifest.Hash != set.Source.CatalogHash {
+			return AuthorizedAsset{}, ErrValidation
+		}
+		return asset, nil
+	}
+	return AuthorizedAsset{}, nil
+}
+
 func NormalizeAssetCatalog(catalog AssetCatalog) (AssetCatalog, error) {
 	productContext, err := NormalizeProductContextRef(catalog.ProductContext)
 	if err != nil {

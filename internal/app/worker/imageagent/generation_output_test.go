@@ -3,6 +3,7 @@ package imageagentworker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -26,6 +27,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	imagetools "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/tools"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
 )
 
@@ -136,9 +138,12 @@ func TestGenerationOutputRecoveryOnlyFetchesBoundOriginalResult(t *testing.T) {
 				}
 				if managed {
 					in.AssetCatalog, err = imageagent.NormalizeAssetCatalog(imageagent.AssetCatalog{
-						Assets: []imageagent.AuthorizedAsset{imageagent.ManagedProductOriginal("source-1", hash, 2, 2)},
+						ProductContext: imageagent.ProductContextRef{ProductID: in.ImageSet.Source.ProductID},
+						Assets:         []imageagent.AuthorizedAsset{imageagent.ManagedProductOriginal("source-1", hash, 2, 2)},
 					})
 					require.NoError(t, err)
+					in.ProductContext = in.AssetCatalog.ProductContext
+					in.IdempotencyKey, in.Slot.IdempotencyKey = "attempt-key", "slot-key"
 					i.CatalogHash = in.AssetCatalog.Manifest.Hash
 					in.ImageSet.Source.CatalogHash = i.CatalogHash
 					in.ImageSet.Source.ContextKind = imageagent.ImageSourceListing
@@ -329,6 +334,24 @@ func TestGenerationOutputRecoveryOnlyFetchesBoundOriginalResult(t *testing.T) {
 				require.Equal(t, "source-1", got.SourceAssetID)
 				if managed {
 					require.Empty(t, got.Assets[0].SourceURL)
+					t.Run("builds_candidate_from_published_result", func(t *testing.T) {
+						owner, err := imageagent.ArtifactOwnerKey(in.UserID)
+						require.NoError(t, err)
+						output := got.Assets[0]
+						digest := fmt.Sprintf("%x", sha256.Sum256(output.Bytes))
+						objectKey := fmt.Sprintf("image-agent/public/%s/%s/%s/%d/%s/%d/0-%s.png", in.TenantID, owner, in.RunID, in.PlanRevision, got.SlotID, got.Attempt, digest)
+						published := imageagent.PublishedSlotOutput{SlotID: got.SlotID, Attempt: got.Attempt, Assets: []imageagent.PublishedAssetRef{{
+							ObjectKey: objectKey, SHA256: digest, SizeBytes: int64(len(output.Bytes)), ContentType: output.ContentType,
+							Width: output.Width, Height: output.Height, SourceAssetID: got.SourceAssetID, Operations: output.Operations,
+							ProviderReceiptID: output.ProviderReceiptID,
+						}}}
+						executor := imageSetSlotExecutor{builder: imagetools.NewImageSetResultBuilder()}
+						result, err := executor.BuildSlotResult(context.Background(), in, published)
+						require.NoError(t, err)
+						require.Len(t, result.Candidates, 1)
+						require.Equal(t, got.SourceAssetID, result.Candidates[0].SourceAssetID)
+						require.Equal(t, objectKey, result.Candidates[0].DurableAsset.ObjectKey)
+					})
 					t.Run("rejects_changed_managed_reference", func(t *testing.T) {
 						changed := in
 						changed.AssetCatalog.Assets = []imageagent.AuthorizedAsset{
