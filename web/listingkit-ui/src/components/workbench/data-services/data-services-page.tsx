@@ -94,7 +94,8 @@ function Market({ scope, amazonOnly, productAcquisitionAvailable, productCollect
     const [dialog, setDialog] = useState<"realtime" | "custom" | null>(null), [job, setJob] = useState<DataJob | null>(null), [custom, setCustom] = useState<CustomRequest | null>(null), [refresh, setRefresh] = useState(0);
     const command = useDataCommand(scope);
     const { registerOrganizationSwitchGuard, permissions } = useWorkbenchContext();
-    const entries = availableDataServiceEntries({ dataServicesAvailable: true, productCollectionsAvailable, productAcquisitionAvailable, permissions });
+    const marketEntries = amazonOnly ? undefined :
+        availableDataServiceEntries({ dataServicesAvailable: true, productCollectionsAvailable, productAcquisitionAvailable, permissions });
     useEffect(() => registerOrganizationSwitchGuard(() => !command.pending && !command.busy), [registerOrganizationSwitchGuard, command.pending, command.busy]);
     useEffect(() => {
         const controller = new AbortController();
@@ -176,7 +177,7 @@ function Market({ scope, amazonOnly, productAcquisitionAvailable, productCollect
       <span className={`${styles.badge} ${!options?.acquisitionReady ? styles.neutralBadge : ""}`}>{options ? options.acquisitionReady ? "Amazon 实时抓取已开放" : "Amazon 实时抓取待配置" : error ? "Amazon 配置未读取" : "正在读取 Amazon 配置"}</span>
       <h2>选择数据来源</h2>
       <p>Amazon 提供实时抓取和数据集定制。</p>
-      {entries.acquisition1688 ? <div className={styles.platformTags}>
+      {marketEntries?.acquisition1688 ? <div className={styles.platformTags}>
         <span>已有 1688 商品链接？</span>
         <Button variant="outline" size="sm" asChild>
           <Link href={onlineAcquisitionHref} prefetch={false}>采集 1688 商品</Link>
@@ -226,12 +227,12 @@ function Market({ scope, amazonOnly, productAcquisitionAvailable, productCollect
                 }
             }}>刷新进度</Button></CollectionDialog> : null}
  </>;
-    return amazonOnly
+    return !marketEntries
         ? <ConsolePage title="Amazon 在线采集" breadcrumbs={findConsoleRoute(amazonRealtimeAcquisitionHref)?.trail}
             description="按 ASIN、商品链接、关键词或类目采集。成功保存的商品可在「我的数据」查看。"
             actions={<>{newJob}{myData}</>}>{content}</ConsolePage>
         : <Frame className={styles.market} title="数据市场" href="/workbench/data/market" subtitle="采集商品数据、申请定制数据集，并查看交付记录。"
-            actions={entries.api || entries.mine ? <>{entries.api ? <Button variant="outline" asChild><Link href="/workbench/data/api">API 管理</Link></Button> : null}{entries.mine ? myData : null}</> : undefined}>{content}</Frame>;
+            actions={marketEntries.api || marketEntries.mine ? <>{marketEntries.api ? <Button variant="outline" asChild><Link href="/workbench/data/api">API 管理</Link></Button> : null}{marketEntries.mine ? myData : null}</> : undefined}>{content}</Frame>;
 }
 function ServiceBullets({ items, purple = false }: {
     items: string[];
