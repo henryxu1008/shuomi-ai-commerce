@@ -1,2 +1,5 @@
-import { ProjectPage } from "@/components/workbench/project-center/project-page";
-export default function Page(){return <ProjectPage/>;}
+import { renderProjectList, type ProjectListRouteProps } from "./project-list-route";
+
+export default function Page({ searchParams }: ProjectListRouteProps) {
+  return renderProjectList("active", searchParams);
+}
