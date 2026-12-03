@@ -141,7 +141,7 @@ it("uses selected application progress for readers and the overview when all its
 
 it("shows only the available data pages with their own grants", () => {
   const pathname = "/workbench/data/api";
-  const permissions = ["workbench.data-api.manage", "workbench.collection.read"];
+  const permissions = ["workbench.data-market.use", "workbench.data-api.manage", "workbench.collection.read"];
   const view = render(<ConsoleNavigation pathname={pathname} ariaLabel="主导航" productCollectionsAvailable permissions={permissions} />);
   expect(screen.queryByRole("link", { name: "数据市场" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "API管理" })).not.toBeInTheDocument();
@@ -150,6 +150,9 @@ it("shows only the available data pages with their own grants", () => {
   expect(screen.queryByRole("link", { name: "数据市场" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "API管理" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "我的数据" })).not.toBeInTheDocument();
+  view.rerender(<ConsoleNavigation pathname={pathname} ariaLabel="主导航" dataServicesAvailable
+    permissions={[...permissions, "workbench.collection.manage"]} />);
+  expect(screen.getByRole("link", { name: "数据市场" })).toHaveAttribute("href", "/workbench/data/market");
 });
 
 it("opens saved reports without an Agent only when the report runtime is configured", () => {
@@ -297,7 +300,7 @@ it.each(["active", "recent", "templates", "archived", "550e8400-e29b-41d4-a716-4
 it.each([
   [false, false], [true, false], [false, true], [true, true],
 ])("shows one second-level online acquisition entry by capability (1688: %s, Amazon: %s)", async (has1688, hasAmazon) => {
-  render(<ConsoleNavigation pathname="/workbench" ariaLabel="主导航" productAcquisitionAvailable={has1688} dataServicesAvailable={hasAmazon} permissions={["product_sourcing.write", "workbench.data-market.use"]} />);
+  render(<ConsoleNavigation pathname="/workbench" ariaLabel="主导航" productAcquisitionAvailable={has1688} dataServicesAvailable={hasAmazon} permissions={["product_sourcing.write", "workbench.data-market.use", "workbench.collection.manage"]} />);
   if (has1688 || hasAmazon) await userEvent.click(screen.getByRole("button", { name: "展开供应市场" }));
   expect(screen.queryByRole("link", { name: "1688 在线采集" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Amazon 在线采集" })).not.toBeInTheDocument();
@@ -316,13 +319,13 @@ it("keeps the unified entry selected on acquisition results and direct Amazon li
   const v=render(<ConsoleNavigation pathname={pathname} ariaLabel="主导航" productAcquisitionAvailable permissions={["product_sourcing.write"]} />);
   expect(screen.getByRole("link", { name: "在线采集" })).toHaveAttribute("aria-current", "page");
   expect(findConsoleRoute(pathname)?.trail.map(node => node.label)).toEqual(["供应市场", "在线采集", "采集结果"]);
-  v.rerender(<ConsoleNavigation pathname="/workbench/supply/acquisition/amazon" ariaLabel="主导航" dataServicesAvailable permissions={["workbench.data-market.use"]} />);
+  v.rerender(<ConsoleNavigation pathname="/workbench/supply/acquisition/amazon" ariaLabel="主导航" dataServicesAvailable permissions={["workbench.data-market.use", "workbench.collection.manage"]} />);
   expect(screen.getByRole("link", { name: "在线采集" })).toHaveAttribute("aria-current", "page");
 });
 
 it("opens Amazon directly when both acquisition platforms are configured and only Amazon is granted", () => {
   render(<ConsoleNavigation pathname="/workbench/supply/acquisition/amazon" ariaLabel="主导航"
-    productAcquisitionAvailable dataServicesAvailable permissions={["workbench.data-market.use"]} />);
+    productAcquisitionAvailable dataServicesAvailable permissions={["workbench.data-market.use", "workbench.collection.manage"]} />);
   const entry = screen.getByRole("link", { name: "在线采集" });
   expect(entry).toHaveAttribute("href", "/workbench/supply/acquisition/amazon");
   expect(entry).toHaveAttribute("aria-current", "page");

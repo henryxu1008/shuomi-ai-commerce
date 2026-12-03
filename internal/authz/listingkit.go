@@ -100,6 +100,7 @@ func WorkbenchPermissions() []string {
 	result = append(result, workbenchReportPermissions...)
 	result = append(result, supplyMarketPermissions...)
 	result = append(result, fulfillmentPermissions...)
+	result = append(result, PermissionWorkbenchDataMarket, PermissionWorkbenchDataAPI)
 	for _, group := range [][]string{cockpitPermissions, []string{"workbench.project.read", "workbench.project.manage"}, workbenchToolPermissions, workbenchChatPermissions, workbenchKnowledgePermissions, workbenchEcoservicesPermissions, workbenchListingPermissions, workbenchStorePermissions, workbenchStoreObservationPermissions, workbenchSourceAccountPermissions, workbenchOrganizationMemberPermissions, workbenchCommercialPermissions} {
 		result = append(result, group...)
 	}

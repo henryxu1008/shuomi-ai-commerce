@@ -13,7 +13,8 @@ export function availableDataServiceEntries({ dataServicesAvailable, productColl
   productAcquisitionAvailable?: boolean;
   permissions: readonly string[];
 }) {
-  const market = !!dataServicesAvailable && permissions.includes("workbench.data-market.use");
+  const market = !!dataServicesAvailable && permissions.includes("workbench.data-market.use")
+    && permissions.includes("workbench.collection.manage");
   const acquisition1688 = !!productAcquisitionAvailable && permissions.includes("product_sourcing.write");
   // The acquisition hub opens 1688 first when that platform is mounted.
   const acquisitionHref = market || acquisition1688
