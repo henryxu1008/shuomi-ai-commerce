@@ -38,6 +38,34 @@ func TestOwnedGRSaiImageAdmissionMatchesWireContract(t *testing.T) {
 	require.Equal(t, grsai.ProductImageMaxSourceBytes, aicapability.GRSaiProductImageMaxSourceBytes)
 }
 
+func TestOwnedGRSaiLogsOnlySafeSubmissionDiagnostic(t *testing.T) {
+	logger, hook := logtest.NewNullLogger()
+	const requestID = "ba45c931-c2b8-4f61-a1f3-e738f9c11043"
+	tasks := ownedProductImageTasks{
+		Client: grsai.NewClient(grsai.Config{
+			APIKey: "private-key", Model: grsai.ProductImageModel, SubmitURL: grsai.ProductImageChinaBaseURL,
+			HTTPClient: &http.Client{Transport: qwenFactoryTransport(func(r *http.Request) (*http.Response, error) {
+				require.Equal(t, http.MethodPost, r.Method)
+				return &http.Response{
+					StatusCode: http.StatusTooManyRequests, Header: http.Header{"X-Request-Id": {requestID}},
+					Body: io.NopCloser(strings.NewReader("private provider response")),
+				}, nil
+			})},
+		}),
+		logger: logger.WithFields(logrus.Fields{"run_id": "run-1", "slot_id": "main", "attempt": 1}),
+	}
+	id, err := tasks.StartProductImage(t.Context(), "private prompt", []byte{0xff, 0xd8, 0xff})
+	require.Empty(t, id)
+	require.Error(t, err)
+	require.NotEqual(t, imageagent.ProviderRejectedBeforeEffect, imageagent.ProviderDispatchStateOf(err))
+	require.Len(t, hook.AllEntries(), 1)
+	require.Equal(t, logrus.Fields{
+		"run_id": "run-1", "slot_id": "main", "attempt": 1, "stage": "http_response",
+		"reason": "", "http_status": 429, "provider_request_id": requestID,
+	}, hook.LastEntry().Data)
+	require.NotContains(t, hook.LastEntry().Message, "private")
+}
+
 type officialImageUseStore struct{ material skill.Package }
 
 func (s officialImageUseStore) AcquireUseForTarget(context.Context, skill.Principal, agent.SkillVersionRef, string) (skill.Package, func(), error) {

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -48,6 +50,19 @@ type ProductImageResult struct {
 var errProductImageOutcome = errors.New("grsai product image outcome is unconfirmed")
 var ErrProductImagePreflight = errors.New("grsai product image request did not start")
 var productImageTaskID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+var productImageRequestID = regexp.MustCompile(`(?i)^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
+
+// ProductImageDispatchDiagnostic contains observations for operator logs.
+// It carries no response body or evidence of rejection or nonbilling.
+type ProductImageDispatchDiagnostic struct {
+	Stage      string
+	Reason     string
+	HTTPStatus int
+	RequestID  string
+}
+
+func (*ProductImageDispatchDiagnostic) Error() string { return errProductImageOutcome.Error() }
+func (*ProductImageDispatchDiagnostic) Unwrap() error { return errProductImageOutcome }
 
 // StartProductImage sends a single POST. The caller must persist the original
 // dispatch claim first and durably record the returned ID before any lookup.
@@ -80,9 +95,13 @@ func (c *Client) StartProductImage(ctx context.Context, prompt string, source []
 	if ctx.Err() != nil {
 		return "", ErrProductImagePreflight
 	}
-	response, err := c.readProductImageResponse(ctx, http.MethodPost, c.cfg.SubmitURL+"/v1/api/generate", bytes.NewReader(body))
-	if err != nil || !productImageTaskID.MatchString(response.ID) || response.Status != string(ProductImageRunning) || len(response.Results) != 0 || response.Error != "" {
-		return "", errProductImageOutcome
+	response, diagnostic := c.readProductImageResponse(ctx, http.MethodPost, c.cfg.SubmitURL+"/v1/api/generate", bytes.NewReader(body))
+	if diagnostic.Stage != "" {
+		return "", &diagnostic
+	}
+	if !productImageTaskID.MatchString(response.ID) || response.Status != string(ProductImageRunning) || len(response.Results) != 0 || response.Error != "" {
+		diagnostic.Stage = "acceptance_receipt"
+		return "", &diagnostic
 	}
 	return response.ID, nil
 }
@@ -96,8 +115,8 @@ func (c *Client) ReadProductImageResult(ctx context.Context, taskID string) (Pro
 	ctx, cancel := context.WithTimeout(ctx, min(c.cfg.Timeout, 5*time.Second))
 	defer cancel()
 	query := url.Values{"id": {taskID}}
-	response, err := c.readProductImageResponse(ctx, http.MethodGet, c.cfg.SubmitURL+"/v1/api/result?"+query.Encode(), nil)
-	if err != nil || response.ID != taskID {
+	response, diagnostic := c.readProductImageResponse(ctx, http.MethodGet, c.cfg.SubmitURL+"/v1/api/result?"+query.Encode(), nil)
+	if diagnostic.Stage != "" || response.ID != taskID {
 		return ProductImageResult{}, errProductImageOutcome
 	}
 	result := ProductImageResult{TaskID: taskID, State: ProductImageState(response.Status)}
@@ -127,10 +146,10 @@ func (c *Client) productImageConfigured() bool {
 	return c != nil && (c.cfg.SubmitURL == ProductImageBaseURL || c.cfg.SubmitURL == ProductImageChinaBaseURL) && c.cfg.Model == ProductImageModel && strings.TrimSpace(c.cfg.APIKey) != ""
 }
 
-func (c *Client) readProductImageResponse(ctx context.Context, method, endpoint string, body io.Reader) (submitResponse, error) {
+func (c *Client) readProductImageResponse(ctx context.Context, method, endpoint string, body io.Reader) (submitResponse, ProductImageDispatchDiagnostic) {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
-		return submitResponse{}, errProductImageOutcome
+		return submitResponse{}, ProductImageDispatchDiagnostic{Stage: "request_setup"}
 	}
 	req.GetBody = nil
 	req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
@@ -141,16 +160,42 @@ func (c *Client) readProductImageResponse(ctx context.Context, method, endpoint 
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(req)
 	if err != nil {
-		return submitResponse{}, errProductImageOutcome
+		return submitResponse{}, ProductImageDispatchDiagnostic{Stage: "transport", Reason: productImageTransportReason(err)}
 	}
 	defer response.Body.Close()
+	diagnostic := ProductImageDispatchDiagnostic{HTTPStatus: response.StatusCode}
+	if requestID := response.Header.Get("X-Request-ID"); productImageRequestID.MatchString(requestID) {
+		diagnostic.RequestID = requestID
+	}
 	if response.StatusCode != http.StatusOK {
-		return submitResponse{}, errProductImageOutcome
+		diagnostic.Stage = "http_response"
+		return submitResponse{}, diagnostic
 	}
 	encoded, err := io.ReadAll(io.LimitReader(response.Body, maxProductImageReplyBytes+1))
 	var result submitResponse
 	if err != nil || len(encoded) > maxProductImageReplyBytes || json.Unmarshal(encoded, &result) != nil {
-		return submitResponse{}, errProductImageOutcome
+		diagnostic.Stage = "response_decode"
+		return submitResponse{}, diagnostic
 	}
-	return result, nil
+	return result, diagnostic
+}
+
+func productImageTransportReason(err error) string {
+	var dnsError *net.DNSError
+	var certificateError *tls.CertificateVerificationError
+	var operationError *net.OpError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.As(err, &dnsError):
+		return "dns"
+	case errors.As(err, &certificateError):
+		return "tls_certificate"
+	case errors.As(err, &operationError) && operationError.Op == "dial":
+		return "connect"
+	default:
+		return "unknown"
+	}
 }

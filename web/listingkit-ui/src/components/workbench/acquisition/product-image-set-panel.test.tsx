@@ -1705,6 +1705,111 @@ it("finishes the original saved action and refreshes four ordered materials with
  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
 });
 
+it.each([
+ {grouped:false,rework:false},
+ {grouped:true,rework:false},
+ {grouped:false,rework:true},
+])("handles a GRSai task with an unresolved request (color groups=$grouped, color rework=$rework)",async({grouped,rework})=>{
+ const listingSource={...source,ContextKind:"supply"};
+ const otherId="44444444-4444-4444-8444-444444444444";
+ const oldRoute={BindingID:sha,RevisionID:digest},newRoute={BindingID:digest,RevisionID:sha};
+ const baseRun=projection("blocked",templateId);
+ const oldSlot={...baseRun.slots[0]!,status:"blocked",candidates:[],closure:null,errorCode:"slot_provider_outcome_unknown",
+  recipe:{...baseRun.slots[0]!.recipe,Quote:{Points:"0",BillingMode:"usage_only",Model:"gpt-image-2.6"}}};
+ const oldRun={...baseRun,unitVersion:providerImageUsageUnit,points:"0",settledPoints:"0",resultDigest:"",images:1,
+  plan:{...baseRun.plan,Source:listingSource,Route:oldRoute,...(rework?{Regeneration:{RunID:templateId,ColorRework:{SlotID:"main",ReplacedAssetID:"existing",Count:2,Head:{action_id:operation,payload_hash:sha}}}}:{})},slots:[oldSlot],
+  recoverableEffects:[{SlotID:"main",Attempt:1,Code:"slot_provider_outcome_unknown"}],block:{Code:"slot_provider_outcome_unknown"}};
+ const colors=[{value:"白色",originalIds:["original"]},{value:"黑棕色",originalIds:["dark-original"]}];
+ const picks:{taskId:string;originalId:string;color?:string}[]=grouped?colors.map(row=>({taskId:"main",color:row.value,originalId:row.originalIds[0]!})):[{taskId:"main",originalId:"original"}];
+ const fresh={...oldRun,runId:otherId,status:"awaiting_plan_approval",generationAdmitted:false,confirmationActionId:"",images:picks.length,
+  plan:{...oldRun.plan,Route:newRoute,PerSlotReferences:true},slots:picks.map(pick=>({...oldSlot,status:"pending",attempt:0,errorCode:"",
+   slotId:pick.originalId})),recoverableEffects:null,block:null};
+ const key=`product-image-set:actor:org:supply:${operation}:run`;
+ localStorage.setItem(key,runId);
+ const real=fetch.getMockImplementation()!;
+ let holdRead=false,finishOldRead:(response:Response)=>void=()=>{},prepared=false,confirmed="";
+ fetch.mockImplementation((input,init)=>{
+  const url=new URL(String(input),"https://app.test"),path=url.pathname;
+  if(path.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,source:listingSource,
+   perSlotReferencesAvailable:true,manualReplacementAvailable:false,evidence:{},
+   originals:colors.map(row=>({id:row.originalIds[0],displayUrl:`https://images.test/${row.originalIds[0]}.png`,width:1024,height:1024})),
+   colorOptions:[{name:"颜色",groups:colors}]}));
+  if(path.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,options:[
+   {unitVersion:providerImageUsageUnit,model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route:oldRoute,channelName:"GRSai 全球"},
+   {unitVersion:providerImageUsageUnit,model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route:newRoute,channelName:"GRSai 中国大陆"},
+   {unitVersion:"ai-micropoint-v1",model:"qwen-image-3.0-pro",quality:"auto",resolution:"1024x1024",points:"10000000"},
+  ]}));
+  if(path.endsWith("/images/runs"))return Promise.resolve(Response.json({items:(prepared?[fresh,oldRun]:[oldRun]).map(p=>({
+   runId:p.runId,status:p.status,contextKind:"supply",contextId:operation,targetPlatform:"product",createdAt:now,
+  })),nextCursor:""}));
+  if(path.endsWith(`/runs/${runId}`)){
+   if(holdRead){holdRead=false;return new Promise(resolve=>{finishOldRead=resolve})}
+   return Promise.resolve(Response.json(oldRun));
+  }
+  if(path.endsWith(`/runs/${templateId}`))return Promise.resolve(Response.json({...oldRun,runId:templateId,plan:{...baseRun.plan,Source:listingSource}}));
+  if(path.endsWith(`/runs/${otherId}/confirm`)){
+   confirmed=JSON.parse(String(init?.body)).actionId;
+   return Promise.resolve(Response.json({runId:otherId,status:"accepted"},{status:202}));
+  }
+  if(path.endsWith(`/runs/${otherId}`))return Promise.resolve(Response.json(confirmed?
+   {...fresh,status:"executing",generationAdmitted:true,confirmationActionId:confirmed}:fresh));
+  if(path.endsWith("/prepare")){prepared=true;return Promise.resolve(Response.json(fresh,{status:201}))}
+  return real(input,init);
+ });
+ const panel=<ProductImageSetPanel kind="supply" contextId={operation} colorGroupsAvailable={grouped}/>;
+ const mounted=render(panel);
+ await screen.findByRole("button",{name:"核实原调用"});
+ const model=await screen.findByRole("combobox",{name:"企业图片模型"});
+ expect(model).toBeDisabled();
+ if(rework){
+  expect(screen.queryByRole("button",{name:"另建生成计划"})).not.toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+  return;
+ }
+ fireEvent.click(await screen.findByRole("button",{name:"另建生成计划"}));
+ expect(model).toBeEnabled();
+ expect(model).toHaveValue("");
+ expect(within(model).queryByRole("option",{name:/企业默认/})).toBeNull();
+ fireEvent.change(model,{target:{value:`${newRoute.BindingID}/${newRoute.RevisionID}`}});
+ if(grouped){
+  fireEvent.click(screen.getByRole("checkbox",{name:"按颜色生成图组"}));
+  fireEvent.change(screen.getByRole("combobox",{name:"颜色规格"}),{target:{value:"颜色"}});
+ }
+ fireEvent.click(screen.getByRole("checkbox",{name:"细节特写"}));
+ const refs=await screen.findByRole("region",{name:"逐张选择参考原图"});
+ picks.forEach(pick=>fireEvent.change(within(refs).getByRole("combobox",{name:pick.color?`${pick.color} · 商品识别主图`:"商品识别主图"}),{target:{value:pick.originalId}}));
+ const prepareButton=screen.getByRole("button",{name:grouped?"准备分色图组（2 张）":"准备整套图片计划（1 项）"});
+ await waitFor(()=>expect(prepareButton).toBeEnabled());
+
+ holdRead=true;
+ fireEvent.click(screen.getByRole("button",{name:"刷新原任务"}));
+ fireEvent.click(prepareButton);
+ const confirmName=`确认生成 ${picks.length} 张图片`;
+ const confirmButton=await screen.findByRole("button",{name:confirmName});
+ expect(confirmButton).toBeEnabled();
+ expect(screen.getByText(/旧任务仍可能扣费/)).toBeVisible();
+ await act(async()=>{finishOldRead(Response.json(oldRun))});
+ expect(localStorage.getItem(key)).toBe(otherId);
+ const requests=fetch.mock.calls.filter(([,init])=>init?.method==="POST");
+ expect(requests).toHaveLength(1);
+ expect(JSON.parse(String(requests[0]![1]!.body))).toMatchObject({route:newRoute,selectedTaskIds:["main"],perSlot:{selections:picks}});
+
+ mounted.unmount();
+ render(panel);
+ const confirmAfterReload=await screen.findByRole("button",{name:confirmName});
+ expect(screen.getByText(/旧任务仍可能扣费/)).toBeVisible();
+ fireEvent.click(confirmAfterReload);
+ fireEvent.click(confirmAfterReload);
+ await screen.findByRole("heading",{name:"生成中"});
+ expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST").map(([url])=>url)).toEqual([
+  expect.stringMatching(/\/prepare$/),expect.stringContaining(`/runs/${otherId}/confirm`),
+ ]);
+ fireEvent.change(await screen.findByRole("combobox",{name:"本商品最近任务"}),{target:{value:runId}});
+ expect(await screen.findByRole("button",{name:"核实原调用"})).toBeEnabled();
+ expect(await screen.findByRole("combobox",{name:"企业图片模型"})).toBeDisabled();
+ expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(2);
+});
+
 it("keeps a genuine UNKNOWN recovery request locked during read-only verification",async()=>{
  state=projection("blocked",templateId);
  Object.assign(state,{approvalAvailable:false,regenerationAvailable:false,recoverableEffects:[{SlotID:"main",Attempt:1,Code:"slot_provider_outcome_unknown"}],block:{Code:"slot_provider_outcome_unknown"}});
