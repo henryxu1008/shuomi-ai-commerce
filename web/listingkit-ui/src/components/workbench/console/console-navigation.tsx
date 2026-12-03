@@ -40,7 +40,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/
 import { useQuery } from "@tanstack/react-query";
 import { ecoPageSchema, ecoRequest } from "@/lib/api/ecoservices";
 import { listMarketRecords } from "@/lib/api/supply-market";
-import { amazonRealtimeAcquisitionHref, availableStoreCenterEntries, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, purchaseManagementHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
+import { amazonRealtimeAcquisitionHref, availableDataServiceEntries, availableStoreCenterEntries, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, purchaseManagementHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
 import { firstConnectedConsoleEntry, type ConsolePrimaryCapabilities } from "@/lib/workbench/console-primary-entry";
 import { researchLocation, researchNavigationHref, type ResearchLocation } from "@/lib/workbench/research-navigation";
 
@@ -92,8 +92,8 @@ function sidebarPages(access: SidebarAccess): Set<string> {
   // Official and personal skills have an independent signed-in route.
   include(!!access.userId, "agents/skills");
 
-  const dataMarket = access.dataServicesAvailable && has("workbench.data-market.use");
-  include(access.productAcquisitionAvailable && has("product_sourcing.write") || dataMarket, "supply/acquisition");
+  const dataEntries = availableDataServiceEntries(access);
+  include(dataEntries.acquisition1688 || dataEntries.market, "supply/acquisition");
   include(access.supplyMarketAvailable && has("workbench.supply-market.read"), "supply/official", "supply/selected", "supply/catalogs", "supply/applications");
   include(access.supplyPreparationAvailable && has("workbench.supply.read"), "supply");
   const canReadAgents = has("workbench.agent.read");
@@ -104,9 +104,9 @@ function sidebarPages(access: SidebarAccess): Set<string> {
   include(access.ecoservicesAvailable && has("workbench.ecoservices.read"), "services/market", "services/mine");
   include(access.ecoservicesAvailable && (has("workbench.ecoservices.join") || has("workbench.ecoservices.manage")), "services/join");
 
-  include(dataMarket, "data/market");
-  include(access.dataServicesAvailable && has("workbench.data-api.manage"), "data/api");
-  include(access.productCollectionsAvailable && has("workbench.collection.read"), "data/mine");
+  include(dataEntries.market, "data/market");
+  include(dataEntries.api, "data/api");
+  include(dataEntries.mine, "data/mine");
   const storeCenter = availableStoreCenterEntries({
     ...access,
     listingAvailable: !!firstConnectedConsoleEntry(listingHome, access),

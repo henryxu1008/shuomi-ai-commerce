@@ -13,7 +13,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { CollectionDialog } from "@/components/workbench/collections/collection-page";
 import { dataRequest, DataAPIError, type DataScope } from "@/lib/api/data-services";
-import { amazonRealtimeAcquisitionAnchor, amazonRealtimeAcquisitionHref, findConsoleRoute, onlineAcquisitionHref } from "@/lib/workbench/console-navigation";
+import { amazonRealtimeAcquisitionAnchor, amazonRealtimeAcquisitionHref, availableDataServiceEntries, findConsoleRoute, onlineAcquisitionHref } from "@/lib/workbench/console-navigation";
 import { ConsolePage } from "@/components/workbench/console/console-page";
 import { CUSTOM_INPUT_BYTE_LIMITS, KEY_NAME_MAX_BYTES, dataTextBytes, optionsSchema, customSummarySchema, overviewSchema, jobSchema, keySchema, keyCreatedSchema, keyHistorySchema, resultPageSchema, customSchema, querySchema, keyLimitsSchema, type DataOptions, type DataQuery, type DataKey, type DataJob, type CustomRequest, type Overview } from "@/lib/contracts/data-services";
 import { useDataCommand } from "./use-data-command";
@@ -45,9 +45,10 @@ export function DataNotice({ error }: {
     error: string;
 }) { return error ? <p role="alert" className="rounded-lg border border-warning-foreground bg-warning p-3 text-sm text-warning-foreground">{workbenchFailureNames[error] ?? failureNames[error] ?? "请求未完成，请刷新或核实原请求。"}</p> : null; }
 function download(value: unknown, name: string) { const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" })); const a = document.createElement("a"); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url); }
-export function DataServicesPage({ mode, productAcquisitionAvailable = false }: {
+export function DataServicesPage({ mode, productAcquisitionAvailable = false, productCollectionsAvailable = false }: {
     mode: "market" | "api" | "amazon";
     productAcquisitionAvailable?: boolean;
+    productCollectionsAvailable?: boolean;
 }) {
     const context = useWorkbenchContext();
     const userId = context.user?.id, organizationId = context.effectiveOrganization?.id;
@@ -57,15 +58,21 @@ export function DataServicesPage({ mode, productAcquisitionAvailable = false }: 
     if (!scope || context.selectionRequired || context.error || context.blockingError)
         return <p className="p-8" role="alert">请先确认登录身份与当前企业。</p>;
     const key = `${userId}:${organizationId}`;
-    return mode === "api" ? <APIManagement key={key} scope={scope}/> : <Market key={`${key}:${mode}`} scope={scope} amazonOnly={mode === "amazon"} productAcquisitionAvailable={productAcquisitionAvailable}/>;
+    return mode === "api" ? <APIManagement key={key} scope={scope}/> : <Market key={`${key}:${mode}`} scope={scope} amazonOnly={mode === "amazon"} productAcquisitionAvailable={productAcquisitionAvailable} productCollectionsAvailable={productCollectionsAvailable}/>;
 }
-function Frame({ title, subtitle, actions, children, className = "" }: {
+function Frame({ title, href, subtitle, actions, children, className = "" }: {
     title: string;
+    href: string;
     subtitle: string;
     actions?: ReactNode;
     children: ReactNode;
     className?: string;
-}) { return <main className={`${styles.page} ${className}`}><p className={styles.breadcrumb}>数据服务 <span className="mx-2">/</span> {title}</p><header className={styles.header}><div><h1>{title}</h1><p>{subtitle}</p></div><div className={styles.actions}>{actions}</div></header><div className={styles.content}>{children}</div></main>; }
+}) {
+    return <ConsolePage title={title} description={subtitle} breadcrumbs={findConsoleRoute(href)?.trail}
+        actions={actions} className={`${styles.page} ${className}`}>
+        <div className={styles.content}>{children}</div>
+    </ConsolePage>;
+}
 function Recovery({ command, onRecovered }: {
     command: ReturnType<typeof useDataCommand>;
     onRecovered: (value: unknown, path: string) => void;
@@ -77,15 +84,17 @@ function Recovery({ command, onRecovered }: {
                     onRecovered(value, path);
             }}>核实／继续原请求</Button></div> : null}</>;
 }
-function Market({ scope, amazonOnly, productAcquisitionAvailable }: {
+function Market({ scope, amazonOnly, productAcquisitionAvailable, productCollectionsAvailable }: {
     scope: DataScope;
     amazonOnly: boolean;
     productAcquisitionAvailable: boolean;
+    productCollectionsAvailable: boolean;
 }) {
     const [options, setOptions] = useState<DataOptions | null>(null), [jobs, setJobs] = useState<DataJob[] | null>(null), [customs, setCustoms] = useState<z.infer<typeof customSummarySchema>[] | null>(null), [jobsError, setJobsError] = useState(""), [customsError, setCustomsError] = useState(""), [error, setError] = useState("");
     const [dialog, setDialog] = useState<"realtime" | "custom" | null>(null), [job, setJob] = useState<DataJob | null>(null), [custom, setCustom] = useState<CustomRequest | null>(null), [refresh, setRefresh] = useState(0);
     const command = useDataCommand(scope);
-    const { registerOrganizationSwitchGuard } = useWorkbenchContext();
+    const { registerOrganizationSwitchGuard, permissions } = useWorkbenchContext();
+    const entries = availableDataServiceEntries({ dataServicesAvailable: true, productCollectionsAvailable, productAcquisitionAvailable, permissions });
     useEffect(() => registerOrganizationSwitchGuard(() => !command.pending && !command.busy), [registerOrganizationSwitchGuard, command.pending, command.busy]);
     useEffect(() => {
         const controller = new AbortController();
@@ -167,7 +176,7 @@ function Market({ scope, amazonOnly, productAcquisitionAvailable }: {
       <span className={`${styles.badge} ${!options?.acquisitionReady ? styles.neutralBadge : ""}`}>{options ? options.acquisitionReady ? "Amazon 实时抓取已开放" : "Amazon 实时抓取待配置" : error ? "Amazon 配置未读取" : "正在读取 Amazon 配置"}</span>
       <h2>选择数据来源</h2>
       <p>Amazon 提供实时抓取和数据集定制。</p>
-      {productAcquisitionAvailable ? <div className={styles.platformTags}>
+      {entries.acquisition1688 ? <div className={styles.platformTags}>
         <span>已有 1688 商品链接？</span>
         <Button variant="outline" size="sm" asChild>
           <Link href={onlineAcquisitionHref} prefetch={false}>采集 1688 商品</Link>
@@ -221,8 +230,8 @@ function Market({ scope, amazonOnly, productAcquisitionAvailable }: {
         ? <ConsolePage title="Amazon 在线采集" breadcrumbs={findConsoleRoute(amazonRealtimeAcquisitionHref)?.trail}
             description="按 ASIN、商品链接、关键词或类目采集。成功保存的商品可在「我的数据」查看。"
             actions={<>{newJob}{myData}</>}>{content}</ConsolePage>
-        : <Frame className={styles.market} title="数据市场" subtitle="采集商品数据、申请定制数据集，并查看交付记录。"
-            actions={<><Button variant="outline" asChild><Link href="/workbench/data/api">API管理</Link></Button>{myData}</>}>{content}</Frame>;
+        : <Frame className={styles.market} title="数据市场" href="/workbench/data/market" subtitle="采集商品数据、申请定制数据集，并查看交付记录。"
+            actions={entries.api || entries.mine ? <>{entries.api ? <Button variant="outline" asChild><Link href="/workbench/data/api">API 管理</Link></Button> : null}{entries.mine ? myData : null}</> : undefined}>{content}</Frame>;
 }
 function ServiceBullets({ items, purple = false }: {
     items: string[];
@@ -477,7 +486,7 @@ function APIManagement({ scope }: {
     const usage = overview?.usage, disabled = command.busy || !!command.pending;
     const keyTable = (keys: DataKey[], controls: boolean, compact = false) => <div className={`${styles.table} ${compact ? styles.compactTable : ""}`}><table><thead><tr>{["名称", "密钥", compact ? "额度限制" : "权限／额度", ...(!compact ? ["有效期"] : []), "状态", ...(controls ? ["操作"] : [])].map(x => <th key={x}>{x}</th>)}</tr></thead><tbody>{keys.map(key => <tr key={key.id}><td className="font-medium">{key.limits.name}</td><td className="font-mono text-xs">••••{key.suffix}</td><td>{!compact ? <p>{key.limits.permissions.map(p => p === "amazon.acquire" ? "抓取" : "读结果").join(" / ")}</p> : null}<p className={compact ? "text-muted-foreground" : "mt-1 text-muted-foreground"}>每日 {key.limits.dailyRows} 条 · 月预算 {money(key.limits.monthlyCostFen)}</p></td>{!compact ? <td>{moment(key.limits.expiresAt)}</td> : null}<td><span className={`${styles.badge} ${key.state !== "ACTIVE" ? styles.neutralBadge : ""}`}>{stateNames[key.state]}</span></td>{controls ? <td><div className="flex gap-2"><Button size="sm" variant="ghost" disabled={disabled} onClick={() => setEditing(key)}>编辑</Button><Button size="sm" variant="ghost" disabled={disabled} onClick={() => setConfirmation({ key, state: key.state === "ACTIVE" ? "DISABLED" : "ACTIVE" })}>{key.state === "ACTIVE" ? "禁用" : "启用"}</Button><Button size="sm" variant="ghost" disabled={disabled} onClick={() => setConfirmation({ key, state: "REVOKED" })}>撤销</Button></div></td> : null}</tr>)}</tbody></table>{!keys.length ? <p className={styles.empty}>暂无密钥</p> : null}</div>;
     const callTable = (records: DataJob[]) => <div className={styles.table}><table><thead><tr>{["任务／来源", "请求时间", "状态", "保存条数", "已确认／待确认", "结果"].map(s => <th key={s}>{s}</th>)}</tr></thead><tbody>{records.map(j => <tr key={j.id}><td><p>Amazon {j.query.site.toUpperCase()}</p><p className="text-xs text-muted-foreground">{j.credentialId ? "API 密钥调用" : "控制台抓取"}</p></td><td>{moment(j.createdAt)}</td><td>{stateNames[j.state]}</td><td>{j.saved}</td><td>{j.priceStatus === "UNAVAILABLE_TERMINAL" ? "价格快照缺失，仅可查看" : `${money(j.confirmedFen)} / ${money(j.pendingFen)}`}</td><td><Button variant="ghost" size="sm" onClick={() => setJob(j)}>查看</Button></td></tr>)}</tbody></table>{!records.length ? <p className={styles.empty}>暂无调用记录</p> : null}</div>;
-    return <Frame title="API 管理" subtitle="管理 API 接入、密钥、调用记录与额度，便于业务系统获取产品数据。" actions={<><Button variant="outline" onClick={() => setDialog("docs")}>开发文档</Button><Button disabled={disabled || keys === null} onClick={() => setDialog("create")}>创建API密钥</Button></>}>
+    return <Frame title="API 管理" href="/workbench/data/api" subtitle="管理 API 密钥和调用额度，查看用量与费用。" actions={<><Button variant="outline" onClick={() => setDialog("docs")}>开发文档</Button><Button disabled={disabled || keys === null} onClick={() => setDialog("create")}>创建API密钥</Button></>}>
   <DataNotice error={error}/><Recovery command={command} onRecovered={received}/><nav aria-label="API 管理内容" className={styles.tabs}>{[["overview", "概览"], ["keys", "API 密钥"], ["calls", "调用记录"], ["usage", "用量与费用"]].map(([value, title]) => <button key={value} aria-current={tab === value ? "page" : undefined} onClick={() => { if (value !== tab && value === "calls") setJobs(null); setTab(value); }}>{title}</button>)}<span className={`${styles.badge} ${!overview?.options.acquisitionReady ? styles.neutralBadge : ""}`}>{overview ? overview.options.acquisitionReady ? "抓取环境已配置" : "抓取环境待配置" : overviewError ? "配置未读取" : "正在读取配置"}</span></nav>
   {keys === null && !error ? <p role="status">正在读取密钥…</p> : null}{!overview && !overviewError ? <p role="status">正在读取实际用量…</p> : null}{overviewError && keys !== null ? <p role="status" className="text-sm text-muted-foreground">用量、费用与抓取配置暂未读取；密钥管理仍可使用。{overviewError === "FORBIDDEN" ? " 当前身份没有相关读取权限。" : " 请稍后刷新重试。"}</p> : null}
   {keys !== null ? <>{overview ? <div className={styles.stats}>{[{ title: "启用的密钥", value: String(keys.filter(k => k.state === "ACTIVE").length) }, { title: "今日保存数据", value: `${usage!.dayRows} 条` }, { title: "本月已确认费用", value: money(usage!.monthConfirmedFen) }, { title: "本月任务成功率", value: usage!.successRate === null ? "暂无样本" : `${(usage!.successRate * 100).toFixed(1)}%` }].map(({ title, value }) => <Card key={title} className={styles.stat}><h2>{title}</h2><p>{value}</p></Card>)}</div> : null}
