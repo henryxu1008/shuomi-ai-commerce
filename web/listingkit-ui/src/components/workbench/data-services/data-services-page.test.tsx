@@ -5,8 +5,11 @@ import AmazonAcquisitionPage from "@/app/workbench/supply/acquisition/amazon/pag
 import { saveDataIntent } from "@/lib/api/data-services";
 import { DataServicesPage, CustomDetails } from "./data-services-page";
 import { SpecialistPage } from "./specialist-page";
+const account = vi.hoisted(() => ({
+    permissions: ["workbench.data-market.use", "workbench.data-api.manage", "workbench.collection.read", "product_sourcing.write"],
+}));
 vi.mock("next/server", () => ({ connection: vi.fn() }));
-vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => ({ user: { id: "user" }, effectiveOrganization: { id: "org" }, registerOrganizationSwitchGuard: () => () => { } }) }));
+vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => ({ user: { id: "user" }, effectiveOrganization: { id: "org" }, permissions: account.permissions, registerOrganizationSwitchGuard: () => () => { } }) }));
 vi.mock("@/components/workbench/collections/collection-page", () => ({ CollectionDialog: ({ title, children, onClose }: {
         title: string;
         children: React.ReactNode;
@@ -16,8 +19,23 @@ const options = { sites: [{ code: "us", domain: "www.amazon.com", name: "美国"
 const id = "a233d58b-1fd3-40d7-a983-d35bbec45313";
 const job = { id, commandKey: id, query: { site: "us", mode: "asin", asins: ["B000123456"], limit: 1, fields: ["asin", "title"] }, state: "ADMITTED", discovered: false, canceled: false, saved: 0, failed: 0, pending: 0, priceStatus:"FROZEN",price:{offerId:"test-offer",pricingVersion:"test-price",currency:"CNY",unitPriceFen:"5"},confirmedFen:"0", pendingFen:"0", createdAt: "2026-10-10T00:00:00Z", deadline: "2026-10-10T00:30:00Z" };
 const json = (value: unknown, status = 200) => Response.json(value, { status });
-afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); account.permissions = ["workbench.data-market.use", "workbench.data-api.manage", "workbench.collection.read", "product_sourcing.write"]; });
 describe("data service product paths", () => {
+    it.each([true, false])("links only available destinations from data market when collections are enabled=%s", async (collectionsAvailable) => {
+        vi.stubEnv("LISTINGKIT_DATA_SERVICES_ENABLED", "true");
+        vi.stubEnv("LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED", String(collectionsAvailable));
+        account.permissions = ["workbench.data-market.use", "workbench.collection.read"];
+        vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url.endsWith("/options") ? options : [])));
+        render(await DataMarketPage({ searchParams: Promise.resolve({}) }));
+        expect(within(screen.getByRole("navigation", { name: "面包屑" })).getByRole("link", { name: "数据服务" })).toHaveAttribute("href", "/workbench/data");
+        if (collectionsAvailable) {
+            expect(screen.getByRole("link", { name: "我的数据" })).toHaveAttribute("href", "/workbench/data/mine");
+        } else {
+            expect(screen.queryByRole("link", { name: "我的数据" })).not.toBeInTheDocument();
+        }
+        expect(screen.queryByRole("link", { name: "API 管理" })).not.toBeInTheDocument();
+        await waitFor(() => expect(screen.getByRole("button", { name: "新建采集任务" })).toBeEnabled());
+    });
     it("links to existing 1688 acquisition even when Amazon realtime is unavailable", async () => {
         vi.stubEnv("LISTINGKIT_DATA_SERVICES_ENABLED", "true");
         vi.stubEnv("LISTINGKIT_PRODUCT_ACQUISITION_ENABLED", "true");
