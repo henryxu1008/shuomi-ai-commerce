@@ -20,6 +20,7 @@ import accountStyles from "./account.module.css";
 import { OrganizationIdentity } from "./organization-identity";
 import { RolePermissions } from "./role-permissions";
 import { EnterpriseRole, getEnterpriseRoles } from "@/lib/api/enterprise-roles";
+import { getAdministratorModuleDisplay } from "./administrator-permission-display";
 import {MemberPermissionDetails,MemberStats,RecentMemberActivity} from "./member-facts";
 
 const displayRoles = (definitions: EnterpriseRole[]) => Object.fromEntries(definitions.map(role => [role.id, role.name]));
@@ -258,12 +259,13 @@ function ScopedMembers({ scope, organizationName }: { scope: MemberScope; organi
   </div></AccountShell>;
 }
 
-function useMemberRoleCatalog(scope: MemberScope, enabled: boolean, onAuthorityFailure: (failure: unknown) => void) {
+function useMemberRoleCatalog(scope: MemberScope, enabled: boolean, onAuthorityFailure: (failure: unknown) => void, includeAdministratorPermissions = false) {
+  const catalogKey = ["enterprise-roles", scope.expectedUserId, scope.expectedOrganizationId];
   return useQuery({
-    queryKey: ["enterprise-roles", scope.expectedUserId, scope.expectedOrganizationId],
+    queryKey: includeAdministratorPermissions ? [...catalogKey, "administrator-permissions"] : catalogKey,
     queryFn: async ({ signal }) => {
       try {
-        return await getEnterpriseRoles({ ...scope, signal });
+        return await getEnterpriseRoles({ ...scope, signal }, { includeAdministratorPermissions });
       } catch (failure) {
         if (!signal.aborted) onAuthorityFailure(failure);
         throw failure;
@@ -379,7 +381,7 @@ function MemberRoleForm({ scope, currentRole, roleSummary, roles, definitions, d
   const [selectedRole, setSelectedRole] = useState(currentRole);
   const replacement = roles.find(role => role === selectedRole && role !== currentRole);
   const definition = definitions.find(role => role.id === replacement);
-  const catalog = useMemberRoleCatalog(scope, !!definition?.modules.length, onAuthorityFailure);
+  const catalog = useMemberRoleCatalog(scope, !!definition?.modules.length, onAuthorityFailure, definition?.system);
   const roleNames = displayRoles(definitions);
   const preview = catalog.data?.items.find(role => role.id === replacement);
   const included = catalog.data?.catalog.filter(module => preview?.modules.includes(module.id)) ?? [];
@@ -412,9 +414,23 @@ function MemberRoleForm({ scope, currentRole, roleSummary, roles, definitions, d
         <div className={styles.rolePreview} aria-live="polite">
           <strong>{definition.name}</strong>
           {included.length > 0 ? (
-            <ul aria-label="角色包含的功能">{included.map(module => <li key={module.id}>{module.label}</li>)}</ul>
+            <ul aria-label="角色包含的功能">{included.map(module => {
+              const administratorModule = definition.system
+                ? getAdministratorModuleDisplay(module.id, catalog.data?.administratorPermissions ?? null)
+                : null;
+              if (!administratorModule) return <li key={module.id}>{module.label}</li>;
+
+              return <li key={module.id}>
+                <span>{administratorModule.label}</span>
+                {administratorModule.operations.length > 0
+                  ? <ul>{administratorModule.operations.map(operation => <li key={operation}>{operation}</li>)}</ul>
+                  : <p>{administratorModule.emptyStatus}</p>}
+              </li>;
+            })}</ul>
           ) : (
-            <p>{definition.system ? "包含企业管理员的系统权限。" : !definition.modules.length || (preview && preview.modules.length === 0) ? "角色尚未配置可用功能。" : catalog.isPending ? "正在读取角色包含的功能…" : "暂时无法读取角色包含的功能。"}</p>
+            <p>{!definition.modules.length || (preview && preview.modules.length === 0)
+              ? definition.system ? "包含企业管理员的系统权限。" : "角色尚未配置可用功能。"
+              : catalog.isPending ? "正在读取角色包含的功能…" : "暂时无法读取角色包含的功能。"}</p>
           )}
         </div>
       )}
