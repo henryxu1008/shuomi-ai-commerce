@@ -74,8 +74,10 @@
 .ruleCard h2 { margin: 0; font-size: var(--card-title-size, 1.05rem); }
 .entryCard p, .ruleCard p, .ruleNotice p { margin: 0; color: var(--muted-foreground); line-height: 1.65; }
 .entryCard ul { margin: .6rem 0 0; padding-left: 1rem; color: var(--muted-foreground); }
-.shareActions { display: grid; justify-items: end; gap: .5rem; }
-.shareActions span { color: var(--muted-foreground); font-size: var(--body-text-size, .9rem); }
+.shareActions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .75rem; margin-top: .8rem; }
+.shareQr { display: block; max-width: 100%; height: auto; }
+.shareControls { display: grid; justify-items: start; gap: .5rem; }
+.shareControls span { color: var(--muted-foreground); font-size: var(--body-text-size, .9rem); }
 .ruleNotice { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); background: color-mix(in srgb, var(--primary) 8%, var(--card)); }
 .ruleNotice h2 { margin: 0 0 .5rem; color: var(--primary); font-size: var(--section-title-size, 1.15rem); }
 .ruleGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
@@ -101,7 +103,6 @@
   .nameGrid, .overviewMetrics, .centerMetrics, .withdrawalMetrics, .earningsGrid, .entryGrid, .activityGrid, .centerWorkspace, .ruleGrid, .conversionSteps { grid-template-columns: minmax(0, 1fr); }
   .codeCard { align-items: stretch; flex-direction: column; }
   .entryCard { align-items: stretch; flex-direction: column; }
-  .shareActions { justify-items: start; }
 }
 
 @media (min-width: 641px) and (max-width: 960px) {
