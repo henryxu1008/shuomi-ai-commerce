@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  administratorPermissionsQuery,
   createRoleInput,
   saveRoleInput,
   enterpriseRoleKey,
@@ -64,16 +65,19 @@ function endpoint(url: URL, method: string) {
   if (!url.pathname.startsWith(base)) return null;
   const path = url.pathname.slice(base.length);
   const parts = path.split("/");
-  if (!url.search && parts[0] === "roles") {
-    if (parts.length === 1 && ["GET", "POST"].includes(method))
+  if (parts[0] === "roles") {
+    const includeAdministratorPermissions = method === "GET" && url.search === administratorPermissionsQuery;
+    if (parts.length === 1 && (!url.search || includeAdministratorPermissions) && ["GET", "POST"].includes(method))
       return {
         path,
         operation: false,
         schema: method === "POST" ? createRoleInput : null,
         roles: method === "GET",
         roleMutation: method === "POST",
+        includeAdministratorPermissions,
       };
     if (
+      !url.search &&
       parts.length === 3 &&
       enterpriseRoleKey.safeParse(parts[1]).success &&
       parts[2] === "permissions" &&
@@ -240,6 +244,8 @@ export async function proxyMembers(
       Authorization: `Bearer ${token}`,
       "X-Requested-Organization-ID": organization,
     });
+    if (route.includeAdministratorPermissions)
+      headers.set("X-Include-Administrator-Permissions", "true");
     if (route.schema) {
       const key = request.headers.get("idempotency-key");
       if (
@@ -272,7 +278,7 @@ export async function proxyMembers(
     }
     controller.signal.throwIfAborted();
     const response = await fetch(
-      `${origin}/api/v1/account/${route.path}${url.search}`,
+      `${origin}/api/v1/account/${route.path}${route.includeAdministratorPermissions ? "" : url.search}`,
       {
         method: request.method,
         headers,

@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+
 	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
 )
 
@@ -16,6 +18,10 @@ func (h *Handler) ListRoles(c *gin.Context) {
 		return
 	}
 	result, err := h.service.Roles(c.Request.Context())
+	if err == nil && c.GetHeader("X-Include-Administrator-Permissions") == "true" {
+		permissions := authz.AdministratorPermissions()
+		result.AdministratorPermissions = &permissions
+	}
 	respond(c, result, err)
 }
 

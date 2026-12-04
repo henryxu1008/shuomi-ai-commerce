@@ -31,14 +31,15 @@ type RoleStore interface {
 	MutateRole(context.Context, OperationScope, string, RoleMutation) (RoleDefinition, error)
 }
 type RolesResult struct {
-	SchemaVersion  string             `json:"schemaVersion"`
-	UserID         string             `json:"userId"`
-	OrganizationID string             `json:"organizationId"`
-	Items          []RoleDefinition   `json:"items"`
-	Catalog        []authz.MenuModule `json:"catalog"`
-	CanManage      bool               `json:"canManage"`
-	CanCreate      bool               `json:"canCreate"`
-	RemainingSlots int                `json:"remainingSlots"`
+	SchemaVersion            string             `json:"schemaVersion"`
+	UserID                   string             `json:"userId"`
+	OrganizationID           string             `json:"organizationId"`
+	Items                    []RoleDefinition   `json:"items"`
+	Catalog                  []authz.MenuModule `json:"catalog"`
+	CanManage                bool               `json:"canManage"`
+	CanCreate                bool               `json:"canCreate"`
+	RemainingSlots           int                `json:"remainingSlots"`
+	AdministratorPermissions *[]string          `json:"administratorPermissions,omitempty"`
 }
 type RoleMutationResult struct {
 	SchemaVersion  string         `json:"schemaVersion"`

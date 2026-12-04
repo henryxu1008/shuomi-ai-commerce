@@ -17,11 +17,31 @@ import memberStyles from "./members.module.css";
 import styles from "./roles.module.css";
 
 type Intent = { key: string; id: string; input: { name?: string; modules: string[]; expectedVersion?: number } };
+
+const administratorOperationGroups = new Map<string, { label: string; operations: Record<string, string[]> }>([
+  ["plans", {
+    label: "套餐与权益",
+    operations: {
+      "workbench.commercial.read": ["查看套餐与权益"],
+      "workbench.commercial.purchase": ["购买资源"],
+      "workbench.commercial.wallet_topup": ["企业钱包充值"],
+    },
+  }],
+  ["members", {
+    label: "成员与权限",
+    operations: {
+      "workbench.organization_member.read": ["查看成员"],
+      "workbench.organization_member.manage": ["邀请成员", "管理自定义角色", "调整成员角色"],
+    },
+  }],
+]);
+
 export function RolePermissions({ scope, organizationName }: { scope: MemberScope; organizationName: string }) {
   const queryClient = useQueryClient();
+  const catalogKey = ["enterprise-roles", scope.expectedUserId, scope.expectedOrganizationId];
   const query = useQuery({
-    queryKey: ["enterprise-roles", scope.expectedUserId, scope.expectedOrganizationId],
-    queryFn: ({ signal }) => getEnterpriseRoles({ ...scope, signal }),
+    queryKey: [...catalogKey, "administrator-permissions"],
+    queryFn: ({ signal }) => getEnterpriseRoles({ ...scope, signal }, { includeAdministratorPermissions: true }),
     gcTime: 0,
     staleTime: 0,
     retry: false,
@@ -54,6 +74,7 @@ export function RolePermissions({ scope, organizationName }: { scope: MemberScop
         setSelected(null);
         setCreating(false);
         await query.refetch();
+        void queryClient.invalidateQueries({ queryKey: catalogKey, exact: true });
         void queryClient.invalidateQueries({ queryKey: ["members", scope.expectedUserId, scope.expectedOrganizationId] });
       }
     } catch (failure) {
@@ -118,7 +139,9 @@ export function RolePermissions({ scope, organizationName }: { scope: MemberScop
             <table className={styles.table}>
               <thead><tr><th scope="col">角色名称</th><th scope="col">权限范围</th><th scope="col">性质</th><th scope="col">操作</th></tr></thead>
               <tbody>{data.items.map(item => {
-                const modules = data.catalog.filter(module => item.modules.includes(module.id)).map(module => module.label);
+                const modules = data.catalog.filter(module => item.modules.includes(module.id)).map(module =>
+                  item.system ? administratorOperationGroups.get(module.id)?.label ?? module.label : module.label,
+                );
                 const action = item.system || !data.canManage ? "查看权限" : "配置权限";
                 return <tr key={item.id}>
                   <th scope="row">{item.name}</th>
@@ -165,9 +188,10 @@ function RoleEditor({ role, data, disabled, busy, onCancel, onSave }: {
   const changed = modules.length !== role.modules.length || modules.some(module => !role.modules.includes(module));
   return <section className={styles.configuration} aria-label="角色模块权限">
     <h3>{role.name}</h3>
-    <p>{role.system ? "管理员的模块权限由系统管理，仅供查看。" : "角色控制可使用的业务模块。企业管理和财务权限按现有授权单独管理。"}</p>
+    <p>{role.system ? "管理员的权限由系统授予。具体操作能否办理，以对应页面的提示为准。" : "角色控制可使用的业务模块。企业管理和财务权限按现有授权单独管理。"}</p>
     <div className={styles.permissionTree} tabIndex={0} role="region" aria-label="模块权限列表">
-      <ModuleTree catalog={data.catalog} modules={modules} disabled={disabled || !editable} change={setModules} readOnly={!editable} />
+      <ModuleTree catalog={data.catalog} modules={modules} disabled={disabled || !editable} change={setModules}
+        readOnly={!editable} administratorPermissions={role.system ? data.administratorPermissions ?? null : undefined} />
     </div>
     <footer>
       <Button variant="outline" disabled={busy} onClick={onCancel}>{editable ? "取消" : "关闭"}</Button>
@@ -179,7 +203,10 @@ function NewRole({ data, disabled, submit, cancel }: { data: EnterpriseRoles; di
   const [name, setName] = useState(""), [modules, setModules] = useState<string[]>([]);
   return <form onSubmit={e => { e.preventDefault(); if (createRoleInput.safeParse({ name, modules }).success) submit(name, modules); }}><label className={styles.nameField}>角色名称<input autoComplete="off" value={name} disabled={disabled} onChange={e => setName([...e.target.value].slice(0, 40).join(""))} placeholder="请输入角色名称" required /><small>{[...name].length}/40</small></label><h3>模块权限</h3><div className={styles.modalTree}><ModuleTree catalog={data.catalog} modules={modules} disabled={disabled} change={setModules} checkboxes /></div><footer><Button variant="outline" type="button" disabled={disabled} onClick={cancel}>取消</Button><Button type="submit" disabled={disabled || !createRoleInput.safeParse({ name, modules }).success}>创建</Button></footer></form>;
 }
-function ModuleTree({ catalog, modules, disabled, change, checkboxes = false, readOnly = false }: { catalog: EnterpriseRoles["catalog"]; modules: string[]; disabled: boolean; change: (modules: string[]) => void; checkboxes?: boolean; readOnly?: boolean }) {
+function ModuleTree({ catalog, modules, disabled, change, checkboxes = false, readOnly = false, administratorPermissions }: {
+  catalog: EnterpriseRoles["catalog"]; modules: string[]; disabled: boolean; change: (modules: string[]) => void;
+  checkboxes?: boolean; readOnly?: boolean; administratorPermissions?: string[] | null;
+}) {
   const groups = [...new Set(catalog.map(m => m.group))];
   const toggle = (id: string) => change(modules.includes(id) ? modules.filter(m => m !== id) : [...modules, id]);
   return <div className={checkboxes ? undefined : styles.moduleList}>
@@ -188,6 +215,18 @@ function ModuleTree({ catalog, modules, disabled, change, checkboxes = false, re
       const count = groupModules.filter(module => modules.includes(module.id)).length;
       const rows = groupModules.map(module => {
         const included = modules.includes(module.id);
+        const administratorModule = administratorPermissions !== undefined ? administratorOperationGroups.get(module.id) : undefined;
+        if (administratorModule) {
+          const operations = Object.entries(administratorModule.operations)
+            .filter(([permission]) => administratorPermissions?.includes(permission))
+            .flatMap(([, labels]) => labels);
+          return <div className={`${styles.module} ${styles.grantedModule}`} key={module.id}>
+            {administratorModule.label !== group && <span>{administratorModule.label}</span>}
+            {operations.length > 0
+              ? <ul>{operations.map(operation => <li key={operation}>{operation}</li>)}</ul>
+              : <small>{administratorPermissions ? "未包含" : "暂无法确认操作权限"}</small>}
+          </div>;
+        }
         const action = included ? "移除" : "添加";
         return <div className={styles.module} key={module.id}>
           {checkboxes ? (
