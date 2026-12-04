@@ -1565,6 +1565,7 @@ it.each([false,undefined] as const)("uses only explicit nonacceptance proof to u
 });
 
 it("uses the project example to create a conversation, confirms the edited plan, and reads back a lost save response", async () => {
+  for (const key of Array.from(fixture.search.keys())) fixture.search.delete(key);
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.context.projectCenterAvailable = true;
   fixture.context.permissions = [...fixture.context.permissions, "workbench.project.read", "workbench.project.manage"];

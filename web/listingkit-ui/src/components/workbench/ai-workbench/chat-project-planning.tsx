@@ -183,7 +183,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
   const jobs = latestJob && !listedJobs.some(job => job.id === latestJob.id &&
     (job.state !== "PROCESSING" || latestJob.state === "PROCESSING"))
     ? [latestJob, ...listedJobs.filter(job => job.id !== latestJob.id)] : listedJobs;
-  if (!requested && jobs.length === 0 && !history.isError) return null;
+  if (!requested && jobs.length === 0) return null;
   const current = jobs.find(job => job.id === currentID) ?? jobs[0];
   const canGenerate = canManage && availability.data?.available === true;
   const generate = () => {
