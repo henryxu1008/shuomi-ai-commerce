@@ -1,6 +1,6 @@
 # 平台默认商品生图与企业 AI 点结算
 
-[#1711](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1711) · Independent Architecture · 草案，待独立评审。
+[#1711](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1711) · Independent Architecture · IMPLEMENTATION_READY。独立架构复核覆盖平台默认用途、平台凭据与企业计费身份、自有来源与计费模式分离、同配置停止派发。通过日期为 2026-12-04。
 
 ## 用户结果
 
