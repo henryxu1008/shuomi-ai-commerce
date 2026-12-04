@@ -587,3 +587,126 @@ for(const outcome of ["complete","model failure","rejection","capacity rejection
   expect(creates).toBe(failedReply?0:1);
   expect(requests).toBe(failedReply?3:2);
 });
+
+test("confirms an example project plan and finds the same project after refresh", async ({ page, context, baseURL }, info) => {
+  test.setTimeout(75_000);
+  const origin = baseURL!;
+  const namespace = createHash("sha256").update(JSON.stringify([origin, "https://chat-compose.invalid", "chat-compose-fixture"])).digest("hex").slice(0, 32);
+  const name = `shuomi.${namespace}.session-token`;
+  const token = await encode({ secret, salt: name, maxAge: 600, token: { accessToken: "synthetic-chat-compose",
+    expiresAt: Math.floor(Date.now() / 1000) + 600, identityVersion: 3, identity: { tenantId: "org", userId: "user", userType: "zitadel", roles: [] } } });
+  await context.addCookies([{ name, value: token, url: origin, httpOnly: true, sameSite: "Lax" }]);
+  const id = "11111111-1111-4111-8111-111111111111";
+  const draftID = "33333333-3333-4333-8333-333333333333";
+  const projectID = "22222222-2222-4222-8222-222222222222";
+  const stamp = "2026-12-05T00:00:00Z";
+  const conversation = {
+    ID: id, Scope: { OrganizationID: "org", ActorID: "user" }, Title: "", Favorite: false, Archived: false,
+    MetadataRevision: 1, NextSequence: 1, CreatedAt: stamp, UpdatedAt: stamp,
+    businessScope: { version: "workbench-scope-v1", kind: "general" },
+  };
+  const draft = {
+    title: "美国市场杯子选品项目", goal: "核对杯子候选", kind: "PRODUCT_RESEARCH", dueDate: "",
+    plan: { version: 1, stages: [{ title: "对比竞品价格", description: "核对容量和币种" }], unverified: ["品牌知识来源"] },
+  };
+  const chat = "/api/workbench/chat/conversations";
+  const planPath = `${chat}/${id}/project-plans`;
+  let generationKey = "";
+  let generated = false;
+  let hasNewerPlans = false;
+  let saves = 0;
+  let savedPlan = draft;
+  const job = () => ({ id: draftID, requirement: "杯子选品", state: "COMPLETE", draft });
+  const newerPlans = Array.from({ length: 7 }, (_, i) => ({
+    id: `22222222-2222-4222-8222-00000000000${i + 1}`, requirement: `后续需求 ${i + 1}`, state: "NOT_SENT",
+  }));
+  await page.route("**/*", async route => {
+    const request = route.request(), url = new URL(request.url()), pathname = url.pathname;
+    if (url.origin !== origin) return route.abort();
+    if (!pathname.startsWith("/api/")) return route.continue();
+    const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (pathname === "/api/workbench/context") return json({
+      user: { id: "user" }, homeOrganizationId: "org", effectiveOrganizationId: "org", effectiveMemberId: "member",
+      selectionRequired: false, aiWorkbenchAvailable: true, projectCenterAvailable: true, aiWorkbenchChatTurnsReady: true,
+      aiWorkbenchChatIntentReadiness: "AVAILABLE", aiWorkbenchExecutionKind: "product.content.localize", aiWorkbenchExecutionReadiness: "AVAILABLE",
+      aiWorkbenchPlanningReadiness: "AVAILABLE", organizations: [{ id: "org", name: "合成企业", roles: ["listingkit_admin"],
+        permissions: ["workbench.chat.use", "workbench.chat.read", "workbench.project.manage", "workbench.project.read"],
+        capabilities: { "workbench.source_account.manage": false, "workbench.chat.use": true } }],
+    });
+    if (pathname === chat + "/scopes") return json({ options: [{ scope: conversation.businessScope, confirmation: "a".repeat(64) }], next: "", incomplete: false });
+    if (pathname === chat + "/project-plans") return json({ available: true });
+    if (pathname === chat && request.method() === "POST") return json({ conversation, replay: false });
+    if (pathname === `${chat}/${id}`) return json({ conversation, messages: [], proposals: [], before: "" });
+    if (pathname === planPath) {
+      if (request.method() === "GET") {
+        if (!hasNewerPlans) return json({ plans: generated ? [job()] : [], next: "" });
+        const after = url.searchParams.get("after");
+        const all = [...newerPlans, job()];
+        const offset = after ? all.findIndex(item => item.id === after) + 1 : 0;
+        const plans = all.slice(offset, offset + 3);
+        return json({ plans, next: offset + 3 < all.length ? plans.at(-1)?.id : "" });
+      }
+      expect(generationKey).toBe("");
+      generationKey = request.headers()["idempotency-key"];
+      expect(request.postDataJSON().requirement).toContain("美国市场杯子选品项目");
+      generated = true;
+      return json({ code: "OUTCOME_UNKNOWN" }, 503);
+    }
+    if (generationKey && pathname === `${planPath}/${generationKey}`) return json(job());
+    if (pathname === `/api/workbench/projects/from-chat/${id}/${draftID}`) {
+      if (request.method() === "POST") {
+        saves++;
+        savedPlan = request.postDataJSON();
+        return json({ code: "OUTCOME_UNKNOWN" }, 503);
+      }
+      return saves ? json({ id: projectID, revision: 1, replayed: true }) : json({ code: "NOT_FOUND" }, 404);
+    }
+    if (pathname === "/api/workbench/projects/" + projectID) return json({
+      id: projectID, ...savedPlan, archived: false, createdAt: stamp, updatedAt: stamp, revision: 1,
+      storeScope: false, references: [], taskTotal: 0, taskCompleted: 0, taskPending: 0, taskSummaryAvailable: true, planSaved: true,
+    });
+    if (pathname.endsWith("/visit")) return json({ id: projectID, revision: 1, replayed: false });
+    if ([chat + "/" + id + "/messages", chat + "/" + id + "/turns"].includes(pathname) && request.method() === "POST")
+      throw new Error("project planning must not send ordinary Chat messages");
+    return json({ code: "NOT_FOUND" }, 404);
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/workbench/ai/chat/new");
+  await page.getByRole("button", { name: "发起项目", exact: true }).click();
+  await page.getByRole("button", { name: /美国市场杯子选品项目/ }).click();
+  await expect(page.getByRole("textbox", { name: "项目需求" })).toHaveValue(/筛选候选商品/);
+  expect(generated).toBe(false);
+  await page.getByRole("button", { name: "生成项目计划", exact: true }).click();
+  await expect(page).toHaveURL(/projectPlan=1/);
+  await expect(page.getByRole("alert").filter({ hasText: "核对这次生成请求" })).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "核对原生成请求", exact: true }).click();
+  await page.getByLabel("项目名称").fill("已核对的杯子选品项目");
+  await page.getByRole("button", { name: "添加阶段", exact: true }).click();
+  await page.reload();
+  await page.getByLabel("第 2 阶段").fill("整理候选");
+  await page.getByLabel("工作说明", { exact: true }).last().fill("列出待核对的候选");
+  await page.getByRole("button", { name: "确认创建项目", exact: true }).click();
+  const view = page.getByRole("link", { name: "查看项目", exact: true });
+  await expect(view).toBeVisible();
+  await view.click();
+  const plan = page.getByRole("region", { name: "项目计划", exact: true });
+  await expect(plan.getByText("对比竞品价格")).toBeVisible();
+  await expect(plan.getByText("整理候选")).toBeVisible();
+  await expect(page.getByText("计划已保存", { exact: false }).first()).toBeVisible();
+  await expect(page.getByText("尚未关联任务")).toBeVisible();
+  expect(saves).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("chat-project-plan-readback.png") });
+  hasNewerPlans = true;
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(`/workbench/ai/chat/${id}`);
+  const older = page.getByRole("button", { name: "查看更多历史计划", exact: true });
+  await older.click();
+  await expect(page.getByRole("option", { name: "后续需求 6" })).toBeAttached();
+  await older.click();
+  await page.getByLabel("查看计划").selectOption(draftID);
+  await expect(page.getByRole("link", { name: "查看项目", exact: true })).toHaveAttribute("href", `/workbench/ai/projects/${projectID}`);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(saves).toBe(1);
+});

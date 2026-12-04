@@ -16,6 +16,7 @@ import styles from "./model-route-pricing.module.css";
 const intentSchema=z.strictObject({key:z.uuid(),receiptPath:z.string().max(260)});
 const operationLabels:Record<string,string>={
  aiworkbench_chat_plan:"硕米 Chat",
+ aiworkbench_project_plan:"生成项目计划",
  aiworkbench_store_route:"Chat 店铺范围判断",
  product_agent_decision:"商品处理",
  "product.content.decision":"商品内容",

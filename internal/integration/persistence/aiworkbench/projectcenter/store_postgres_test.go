@@ -52,6 +52,7 @@ func TestPrivateProjectTransactions(t *testing.T) {
 	runtimeRaw.SetMaxOpenConns(4)
 	store, e := New(runtimeDB)
 	require.NoError(t, e)
+	t.Run("confirmed project plan", func(t *testing.T) { checkConfirmedProjectPlan(t, ctx, store) })
 	scope := pc.Scope{OrganizationID: "org-a", ActorID: "actor-a"}
 	command := pc.Command{Operation: "create", Fields: &pc.Fields{Title: "项目", Goal: "长期目标", Kind: "OTHER", DueDate: "2026-12-31"}}
 	key := uuid.NewString()

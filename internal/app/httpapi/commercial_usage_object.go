@@ -234,6 +234,8 @@ func usageInvocationPurpose(fact aicapability.InvocationRecord) string {
 		return "chat_images"
 	case aicapability.OperationAIWorkbenchSkillAuthoring:
 		return "skill_authoring"
+	case aicapability.OperationAIWorkbenchProjectPlan:
+		return "project_planning"
 	case aicapability.OperationOwnProductIntake:
 		return "own_product_intake"
 	default:

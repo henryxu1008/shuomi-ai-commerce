@@ -6,6 +6,21 @@ const kind=z.enum(["STORE_OPERATIONS","PRODUCT_DEVELOPMENT","PRODUCT_RESEARCH","
 const text=(max:number)=>z.string().min(1).refine(v=>new TextEncoder().encode(v).length<=max && v.trim().length>0 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v));
 const due=z.string().refine(v=>v==="" || /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v+"T00:00:00Z")) && new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v);
 const fields={title:text(256),goal:text(4096),kind,dueDate:due};
+const planStage=z.strictObject({title:text(256),description:text(1024),outcome:text(1024).optional()});
+export const projectPlan=z.strictObject({
+ version:z.literal(1),stages:z.array(planStage).min(1).max(10),unverified:z.array(text(512)).max(10).optional(),
+}).refine(value=>{
+ const wire=JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, char=>"\\u"+char.charCodeAt(0).toString(16).padStart(4,"0"));
+ return new TextEncoder().encode(wire).length<=16384;
+});
+export const projectPlanDraft=z.strictObject({...fields,plan:projectPlan});
+export const projectPlanRequirement=z.strictObject({requirement:text(8192)});
+export const createFromProjectPlan=z.strictObject({...fields,plan:projectPlan,
+ storeId:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/).optional(),
+ references:z.array(z.strictObject({kind:z.enum(["PRODUCT","KNOWLEDGE_BASE","KNOWLEDGE_SOURCE"]),targetId:id})).max(10).optional(),
+});
+export type ProjectPlanDraft=z.infer<typeof projectPlanDraft>;
+export type CreateFromProjectPlan=z.infer<typeof createFromProjectPlan>;
 export const projectBody=z.strictObject({...fields,storeId:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$|^$/).optional()});
 const referenceKind=z.enum(["CONVERSATION","BUSINESS_TASK","PRODUCT","KNOWLEDGE_BASE","KNOWLEDGE_SOURCE"]);
 const href=z.string().regex(/^\/workbench\/[A-Za-z0-9/_?=.-]+$/).max(256);
@@ -13,7 +28,7 @@ const reference=z.strictObject({slotId:id.or(z.literal("")),kind:referenceKind.o
  if(!v.available && (v.targetId || v.title || v.href || v.taskState || v.resultHref))c.addIssue({code:"custom",message:"Unavailable references must not expose protected data"});
  if(v.available && (!v.targetId || !v.title || !v.href))c.addIssue({code:"custom",message:"Incomplete reference"});
 });
-export const project=z.strictObject({id,...fields,archived:z.boolean(),revision,createdAt:z.string().datetime({offset:true}),updatedAt:z.string().datetime({offset:true}),storeScope:z.boolean(),store:reference.optional(),references:z.array(reference).max(100),taskTotal:z.number().int().min(0).max(100),taskCompleted:z.number().int().min(0).max(100),taskPending:z.number().int().min(0).max(100),taskSummaryAvailable:z.boolean()});
+export const project=z.strictObject({id,...fields,archived:z.boolean(),revision,createdAt:z.string().datetime({offset:true}),updatedAt:z.string().datetime({offset:true}),storeScope:z.boolean(),store:reference.optional(),references:z.array(reference).max(100),taskTotal:z.number().int().min(0).max(100),taskCompleted:z.number().int().min(0).max(100),taskPending:z.number().int().min(0).max(100),taskSummaryAvailable:z.boolean(),planSaved:z.literal(true).optional(),plan:projectPlan.optional()});
 const template=z.strictObject({id,name:text(256),...fields,revision,archived:z.boolean(),createdAt:z.string().datetime({offset:true})});
 export const receipt=z.strictObject({id,revision,replayed:z.boolean()});
 export const page=z.strictObject({projects:z.array(project).max(20),next:z.string().max(256)});
@@ -34,6 +49,11 @@ export function projectEndpoint(url:URL,method:string){
  if(path==="" && method==="GET")output=page;
  else if(path==="/overview" && method==="GET")output=overview;
  else if(path==="" && method==="POST"){input=projectBody;output=receipt;expected=false;}
+ else if(new RegExp("^/from-chat/"+uuid+"/"+uuid+"$").test(path)){
+  if(method==="POST"){input=createFromProjectPlan;output=receipt;expected=false;}
+  else if(method==="GET")output=receipt;
+  else return null;
+ }
  else if(path==="/templates" && method==="GET")output=templates;
  else if(path==="/templates" && method==="POST"){input=z.strictObject({projectId:id,name:text(256)});output=receipt;}
  else if(new RegExp("^/"+uuid+"$").test(path) && method==="GET")output=project;

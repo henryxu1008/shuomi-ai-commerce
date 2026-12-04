@@ -29,6 +29,8 @@ type route struct{ method, path, operation string }
 func specs() []route {
 	return []route{
 		{"GET", Base + "/overview", "overview"},
+		{"GET", Base + "/from-chat/:conversation/:draft", "plan_receipt"},
+		{"POST", Base + "/from-chat/:conversation/:draft", "create_from_plan"},
 		{"GET", Base, "list"}, {"POST", Base, "create"}, {"GET", Base + "/templates", "templates"}, {"POST", Base + "/templates", "template_save"},
 		{"POST", Base + "/templates/:id/archive", "template_archive"}, {"GET", Base + "/:id", "get"}, {"PATCH", Base + "/:id", "edit"},
 		{"POST", Base + "/:id/archive", "archive"}, {"POST", Base + "/:id/restore", "restore"}, {"POST", Base + "/:id/visit", "visit"},
@@ -87,12 +89,16 @@ func reply(c *gin.Context, v any) {
 	c.Data(200, "application/json; charset=utf-8", raw)
 }
 func body(c *gin.Context, v any) error {
+	return boundedBody(c, v, 16<<10)
+}
+
+func boundedBody(c *gin.Context, v any, limit int64) error {
 	media, p, e := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if e != nil || media != "application/json" || p["charset"] != "" && !strings.EqualFold(p["charset"], "utf-8") || c.GetHeader("Content-Encoding") != "" || c.Request.Body == nil {
 		return pc.ErrInvalid
 	}
-	raw, e := io.ReadAll(io.LimitReader(c.Request.Body, (16<<10)+1))
-	if e != nil || len(raw) == 0 || len(raw) > 16<<10 || !utf8.Valid(raw) || !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
+	raw, e := io.ReadAll(io.LimitReader(c.Request.Body, limit+1))
+	if e != nil || len(raw) == 0 || int64(len(raw)) > limit || !utf8.Valid(raw) || !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
 		return pc.ErrInvalid
 	}
 	violations, e := strict.UnmarshalStrict(raw, v, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
@@ -132,11 +138,18 @@ func (h *Handler) serve(c *gin.Context, r route) {
 				return
 			}
 		}
-		if r.operation == "get" && len(query) != 0 {
+		if (r.operation == "get" || r.operation == "plan_receipt") && len(query) != 0 {
 			failure(c, pc.ErrInvalid)
 			return
 		}
 		switch r.operation {
+		case "plan_receipt":
+			v, err := h.Service.ReadPlanReceipt(ctx, scope, c.Param("conversation"), c.Param("draft"))
+			if err != nil {
+				failure(c, err)
+			} else {
+				reply(c, v)
+			}
 		case "overview":
 			mode := c.Query("mode")
 			if mode == "" {
@@ -178,6 +191,31 @@ func (h *Handler) serve(c *gin.Context, r route) {
 	}
 	if len(query) > 0 || len(c.Request.Header.Values("Idempotency-Key")) != 1 {
 		failure(c, pc.ErrInvalid)
+		return
+	}
+	if r.operation == "create_from_plan" {
+		if c.GetHeader("If-Match") != "" || !pc.ValidID(c.GetHeader("Idempotency-Key")) {
+			failure(c, pc.ErrInvalid)
+			return
+		}
+		var b struct {
+			pc.Fields
+			StoreID    *string        `json:"storeId,omitempty"`
+			Plan       pc.Plan        `json:"plan"`
+			References []pc.Reference `json:"references,omitempty"`
+		}
+		if err := boundedBody(c, &b, 32<<10); err != nil {
+			failure(c, err)
+			return
+		}
+		v, err := h.Service.CreateFromPlan(ctx, scope, b.Fields, b.StoreID, pc.PlanCreation{
+			ConversationID: c.Param("conversation"), DraftID: c.Param("draft"), Plan: b.Plan, References: b.References,
+		})
+		if err != nil {
+			failure(c, err)
+		} else {
+			reply(c, v)
+		}
 		return
 	}
 	cmd := pc.Command{Operation: r.operation, ID: c.Param("id")}

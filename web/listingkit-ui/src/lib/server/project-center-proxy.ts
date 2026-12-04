@@ -78,7 +78,7 @@ export async function proxyProjectCenter(
             "Content-Type": request.headers.get("Content-Type") ?? "",
           },
         }),
-        options?.inputBytes ?? 16384,
+        options?.inputBytes ?? (route.path.startsWith("/from-chat/") ? 32 * 1024 : 16 * 1024),
         controller.signal,
       );
       const parsed = route.input!.safeParse(payload);

@@ -384,6 +384,10 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		timeout                          time.Duration
 	}
 	specs := []routeSpec{
+		{"GET", workbenchChatBase + "/project-plans", authz.PermissionWorkbenchChatUse, "project-plan-readiness", 15 * time.Second},
+		{"GET", workbenchChatBase + "/:conversation_id/project-plans", authz.PermissionWorkbenchChatRead, "project-plan-list", 15 * time.Second},
+		{"GET", workbenchChatBase + "/:conversation_id/project-plans/:request_id", authz.PermissionWorkbenchChatRead, "project-plan-read", 15 * time.Second},
+		{"POST", workbenchChatBase + "/:conversation_id/project-plans", authz.PermissionWorkbenchChatUse, "project-plan-generate", 2 * time.Minute},
 		{"GET", workbenchChatBase + "/image-questions", authz.PermissionWorkbenchChatUse, "image-question-readiness", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/image-questions", authz.PermissionWorkbenchChatUse, "image-question-submit", 2 * time.Minute},
 		{"GET", workbenchChatBase + "/:conversation_id/messages/:message_id/images/:index", authz.PermissionWorkbenchChatRead, "image-question-attachment", 15 * time.Second},
@@ -447,6 +451,10 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					return
 				}
 				switch spec.action {
+				case "project-plan-readiness", "project-plan-list", "project-plan-read", "project-plan-generate":
+					if err := a.serveProjectPlans(c, ctx, scope, spec.action); err != nil {
+						writeAIWorkbenchError(c, err)
+					}
 				case "image-question-readiness":
 					a.chatImageReadiness(c, ctx, scope)
 				case "image-question-submit":

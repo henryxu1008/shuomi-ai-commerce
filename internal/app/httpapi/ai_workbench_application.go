@@ -47,6 +47,8 @@ type AIWorkbenchDependencies struct {
 
 type aiWorkbenchApplication struct {
 	chatImages             *ChatImageStorage
+	projectPlanning        *workbenchProjectPlanning
+	projectPlanStorage     bool
 	search                 *websearch.Service
 	chatTurnsEnabled       bool
 	authoring              *workbenchSkillAuthoring

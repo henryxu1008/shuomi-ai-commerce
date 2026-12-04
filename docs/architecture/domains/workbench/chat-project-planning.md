@@ -64,6 +64,8 @@
 
 增量表由现有两个 owner 的标准离线/schema 入口安装，更新测试环境前检查 schema 与运行角色能力。既有项目没有计划属正常形态，继续读写；无回填、无二次数据源、无启动期 DDL。已保存计划的读取独立于模型路由可用性。Legacy decision: N/A。
 
+在获准试用的企业配置 `aiWorkbench.projectPlanTextPolicies`，并为同一企业配置已有模型计价体系中的 `aiworkbench_project_plan` 用途。提示和输出版本分别为 `ai-workbench-project-plan-v1` 和 `ai-workbench-project-plan-draft-v1`。新用途默认不开放。两个 owner 的表与运行角色、企业模型和计价绑定均就绪后，在同一企业以现有 Chat 使用及项目管理权限打开新会话即可看到「发起项目」。
+
 - 后端先用现有 Go 及 PostgreSQL 测试抓住生成幂等、跨企业/成员、确认并发、事务中途失败、响应丢失、不同确认载荷、权限变化和原项目路径。受控合成模型覆盖输出结构与调用次数，配合原计量/回执核对。
 - 前端复用现有 Chat 与项目隔离浏览器配置，走示例填入 → 生成 → 编辑及资源核对 → 确认 → 项目中心读回 → 从原会话找回。核对桌面及窄屏、键盘及焦点、失败恢复、已有导航。
 - 适用旧流程回归与标准 CI 通过后交独立复核。实际模型、试用实例接线及用户验收按后续授权记录。当前新增改变涉及的风险是错企业、重复付费/建项目、资源授权漂移及把计划当作已执行；沿 [Workbench Threat Model](ai-workbench-chat-business-task.md#18-threat-model-and-accepted-risk)和 [项目数据合同](ai-workbench-project-center.md)。无新增 Accepted Risk。
