@@ -19,10 +19,11 @@ import (
 // Opt-in per database. Bindings are private, deployment-admitted descriptors;
 // they do not select a current route. No credentials or published rates live here.
 type ModelRoutePricingConfig struct {
-	PlatformMaintainerOrganization string                 `json:"platformMaintainerOrganization,omitempty"`
-	Writer                         *DatabaseConfig        `json:"writer,omitempty"`
-	Bindings                       []qualified.Definition `json:"bindings,omitempty"`
-	AutomaticFX                    *AutomaticFXConfig     `json:"automaticFX,omitempty"`
+	PlatformMaintainerOrganization string                           `json:"platformMaintainerOrganization,omitempty"`
+	Writer                         *DatabaseConfig                  `json:"writer,omitempty"`
+	Bindings                       []qualified.Definition           `json:"bindings,omitempty"`
+	PlatformTextEvidence           []qualified.PlatformTextEvidence `json:"platformTextEvidence,omitempty"`
+	AutomaticFX                    *AutomaticFXConfig               `json:"automaticFX,omitempty"`
 }
 
 // Omission leaves all automatic execution disabled.
@@ -58,6 +59,9 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 	m := c.ModelRoutePricing
 	if m == nil {
 		return nil, nil
+	}
+	if err := qualified.ValidatePlatformTextEvidence(m.PlatformTextEvidence); err != nil {
+		return nil, err
 	}
 	if err := m.AutomaticFX.validate(); err != nil {
 		return nil, err

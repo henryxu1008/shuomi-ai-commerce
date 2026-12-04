@@ -1,0 +1,145 @@
+package einomodel
+
+import (
+	"context"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v3/shared"
+)
+
+const GRSaiResponsesPolicy = "grsai-responses-medium-v1"
+
+type grsaiResponsesComponent struct {
+	service responses.ResponseService
+	config  ComponentConfig
+	guard   *GuardedClient
+}
+
+func newGRSaiResponsesComponent(cfg ComponentConfig, guard *GuardedClient) *grsaiResponsesComponent {
+	// Construct the service directly: NewClient reads OpenAI credentials, org,
+	// project and custom HTTP headers from the environment.
+	service := responses.NewResponseService(option.WithBaseURL(cfg.Endpoint), option.WithAPIKey(cfg.APIKey),
+		option.WithMaxRetries(0), option.WithHTTPClient(guard.Client))
+	return &grsaiResponsesComponent{service: service, config: cfg, guard: guard}
+}
+
+func (c *grsaiResponsesComponent) Generate(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.Message, error) {
+	if len(options) != 0 || len(messages) != 2 || messages[0] == nil || messages[1] == nil ||
+		messages[0].Role != schema.System || messages[1].Role != schema.User {
+		return nil, ErrInvalid
+	}
+	for _, message := range messages {
+		if message.Content == "" || len(message.MultiContent) != 0 || len(message.UserInputMultiContent) != 0 ||
+			len(message.AssistantGenMultiContent) != 0 || len(message.ToolCalls) != 0 || message.ToolCallID != "" ||
+			message.ReasoningContent != "" || len(message.Extra) != 0 {
+			return nil, ErrInvalid
+		}
+	}
+	response, err := c.service.New(ctx, responses.ResponseNewParams{
+		Model: c.config.ModelID, Instructions: openai.String(messages[0].Content),
+		Input:           responses.ResponseNewParamsInputUnion{OfString: openai.String(messages[1].Content)},
+		Reasoning:       shared.ReasoningParam{Effort: shared.ReasoningEffortMedium},
+		MaxOutputTokens: openai.Int(int64(c.config.MaximumOutputTokens)),
+		Store:           openai.Bool(false), Background: openai.Bool(false),
+	})
+	if err != nil || response == nil {
+		return nil, ErrOutcomeUnknown
+	}
+	usage := c.guard.Usage()
+	finish, content := "invalid", ""
+	if response.Status == responses.ResponseStatusCompleted {
+		content = completedGRSaiText(response)
+		if content != "" {
+			finish = "stop"
+		}
+	}
+	// Returning the observed usage independently of the output lets the
+	// existing executor record and settle a completed upstream attempt.
+	return &schema.Message{Role: schema.Assistant, Content: content, ResponseMeta: &schema.ResponseMeta{
+		FinishReason: finish, Usage: &schema.TokenUsage{PromptTokens: usage.PromptTokens,
+			CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens}}}, nil
+}
+
+func completedGRSaiText(response *responses.Response) string {
+	text := ""
+	for _, item := range response.Output {
+		if item.Type == "reasoning" {
+			continue
+		}
+		if item.Type != "message" || item.Role != "assistant" || item.Status != "completed" || text != "" ||
+			len(item.Content) != 1 || item.Content[0].Type != "output_text" || item.Content[0].Text == "" {
+			return ""
+		}
+		text = item.Content[0].Text
+	}
+	return text
+}
+
+func (*grsaiResponsesComponent) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	return nil, ErrInvalid
+}
+
+func validGRSaiResponsesWire(raw []byte, cfg GuardConfig) bool {
+	var request struct {
+		Model        string `json:"model"`
+		Input        string `json:"input"`
+		Instructions string `json:"instructions"`
+		Max          int    `json:"max_output_tokens"`
+		Store        *bool  `json:"store"`
+		Background   *bool  `json:"background"`
+		Reasoning    struct {
+			Effort string `json:"effort"`
+		} `json:"reasoning"`
+	}
+	return decodeClosedSingleImageJSON(raw, &request) && request.Model == cfg.ModelID && request.Input != "" &&
+		request.Instructions != "" && request.Max == cfg.MaximumOutputTokens && request.Store != nil && !*request.Store &&
+		request.Background != nil && !*request.Background && request.Reasoning.Effort == "medium"
+}
+
+func observeGRSaiResponsesUsage(raw []byte, cfg GuardConfig) (ObservedUsage, string) {
+	var response struct {
+		ID                 string     `json:"id"`
+		Model              string     `json:"model"`
+		Status             string     `json:"status"`
+		Background         bool       `json:"background"`
+		PreviousResponseID string     `json:"previous_response_id"`
+		Tools              []struct{} `json:"tools"`
+		Output             []struct {
+			Type string `json:"type"`
+		} `json:"output"`
+		Usage *struct {
+			Input   *int64 `json:"input_tokens"`
+			Output  *int64 `json:"output_tokens"`
+			Total   *int64 `json:"total_tokens"`
+			Details *struct {
+				Reasoning *int64 `json:"reasoning_tokens"`
+			} `json:"output_tokens_details"`
+		} `json:"usage"`
+	}
+	if !decodeOfficialUsage(raw, &response) || !matchesResponseModel(response.Model, cfg) || response.ID == "" {
+		return ObservedUsage{}, ""
+	}
+	if response.Status != "completed" && response.Status != "incomplete" ||
+		response.Background || response.PreviousResponseID != "" || len(response.Tools) != 0 {
+		return ObservedUsage{}, response.ID
+	}
+	for _, item := range response.Output {
+		if item.Type != "message" && item.Type != "reasoning" {
+			return ObservedUsage{}, response.ID
+		}
+	}
+	u := response.Usage
+	if u == nil || !observedCounter(u.Input, 1<<30) || !observedCounter(u.Output, int64(cfg.MaximumOutputTokens)) ||
+		!observedCounter(u.Total, 2<<30) || *u.Input+*u.Output != *u.Total ||
+		u.Details != nil && u.Details.Reasoning != nil && !observedCounter(u.Details.Reasoning, *u.Output) {
+		return ObservedUsage{}, response.ID
+	}
+	return ObservedUsage{PromptTokens: int(*u.Input), CompletionTokens: int(*u.Output), TotalTokens: int(*u.Total), Known: true,
+		BillableUsage: &aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceTextTotalsV1,
+			Complete: true, InputText: *u.Input, OutputText: *u.Output}}, response.ID
+}

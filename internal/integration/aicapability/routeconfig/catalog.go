@@ -95,7 +95,7 @@ func NewCatalog(defs []Definition) (*Catalog, error) {
 			}
 			def.PrivateTrialPrice = &price
 		}
-		if !d.ValidFact(id, 64) || strings.HasPrefix(id, "um-") || strings.HasPrefix(id, "pm-") || strings.HasPrefix(def.ConnectionID, "uc-") {
+		if !d.ValidFact(id, 64) || strings.HasPrefix(id, "um-") || strings.HasPrefix(id, "pm-") || strings.HasPrefix(id, "pmt-") || strings.HasPrefix(def.ConnectionID, "uc-") {
 			return nil, d.ErrInvalid
 		}
 		if c.definitions[def.Scope] == nil {
@@ -166,7 +166,8 @@ func qualifyDefinition(def Definition, id string, row d.Credential) (d.Binding, 
 	}
 	if def.Text != nil {
 		p := def.Text.ShapeProfile()
-		if row.EndpointDigest != p.EndpointIdentityDigest {
+		if row.EndpointDigest != p.EndpointIdentityDigest ||
+			p.AdapterPolicyVersion == governed.GRSaiResponsesPolicy && row.Reference != def.Text.AdmittedCredentialVersion {
 			return d.Binding{}, d.ErrNeedsConfiguration
 		}
 		p.ConnectionID, p.CredentialVersion = def.ConnectionID, row.Reference

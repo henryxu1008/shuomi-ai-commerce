@@ -213,6 +213,10 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		}
 		out["canWrite"] = authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
 		out["channels"], out["organizations"] = rows, service.CatalogOrganizations()
+		if service.GRSaiResponsesRegistration {
+			out["grsaiResponsesRegistration"] = true
+			out["grsaiOrganizations"] = service.CatalogGRSaiOrganizations()
+		}
 		c.JSON(200, out)
 	case "create":
 		var input struct {
@@ -220,6 +224,10 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			ExpectedMemberID string `json:"expectedMemberId"`
 		}
 		if !platformDecode(c, &input, func() string { return input.ExpectedMemberID }, id) {
+			return
+		}
+		if input.Template == credential.GRSaiResponsesTemplate && !service.GRSaiResponsesRegistration {
+			modelRouteFailure(c, d.ErrNeedsConfiguration)
 			return
 		}
 		value, err := service.Management.CreateRegistration(ctx, credential.PlatformOwner, actor, key, input.RegistrationInput)

@@ -121,7 +121,9 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 	}
 	if resolved.reason != "" {
 		q.Channel, q.Model, q.Reason = "UNKNOWN", "UNKNOWN", resolved.reason
-		if resolved.reason != "PLATFORM_ACCESS_WITHDRAWN" && resolved.reason != "PLATFORM_BINDING_REPLACED" && resolved.reason != "PLATFORM_CHANNEL_UNAVAILABLE" {
+		if resolved.model != "" {
+			q.Model = resolved.model
+		} else if resolved.reason != "PLATFORM_ACCESS_WITHDRAWN" && resolved.reason != "PLATFORM_BINDING_REPLACED" && resolved.reason != "PLATFORM_CHANNEL_UNAVAILABLE" && resolved.reason != "MODEL_EVIDENCE_MISSING" {
 			q.Model = OpenAIQueryModel
 		}
 		return q, nil

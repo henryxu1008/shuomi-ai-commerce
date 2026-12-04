@@ -5,7 +5,12 @@ import { modelOption, modelReference, routeFact } from "./model-route-pricing";
 const uc = z.string().regex(/^uc-[0-9a-f-]{36}$/);
 const platformOwner = "platform-model-channel-owner";
 const platformConnection = managedConnection.refine(value => value.organizationId === platformOwner && uc.safeParse(value.connectionId).success);
-const publication = z.strictObject({connectionId: uc, priceId: z.union([routeFact, z.literal("")]), organizations: z.array(routeFact).max(128)});
+const organizations = z.array(routeFact).max(128);
+const priceId = z.union([routeFact, z.literal("")]);
+const textModelInput = z.strictObject({model: routeFact, priceId, organizations});
+const textModel = textModelInput.extend({version: routeFact, publicationVersion: routeFact});
+const publicationInput = z.strictObject({connectionId: uc, priceId, organizations});
+const publication = publicationInput.extend({textModels: z.array(textModel).max(32).optional()});
 const context = {organizationId: routeFact};
 const receipt = {...context, actorId: routeFact, requestKey: routeFact};
 
@@ -16,13 +21,13 @@ export const currentTextChoice = z.strictObject({...context, view: z.strictObjec
 const selectTextChoice = z.strictObject({expectedRevision: routeFact, reference: modelReference, quote: routeFact, expectedMemberId: routeFact});
 const textChoiceReceipt = z.strictObject({...receipt, revision: routeFact, reference: modelReference});
 
-export const platformChannelList = z.strictObject({...context, canWrite: z.boolean(),
- channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact})).max(128),
+export const platformChannelList = z.strictObject({...context, canWrite: z.boolean(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
+ channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, verifiedTextModels:z.array(routeFact).max(32).optional()})).max(128),
  organizations: z.array(routeFact).max(128),
 });
 const platformCreate = z.strictObject({expectedMemberId: routeFact, name: channelName, template: channelTemplate, baseUrl: channelBaseUrl.optional(), apiKey: channelAPIKey});
 const platformCreateReceipt = z.strictObject({...receipt,result:z.strictObject({registration:channelRegistration,connection:platformConnection})});
-const platformPublish = z.strictObject({expectedMemberId: routeFact, expectedRevision: routeFact, channel: publication});
+const platformPublish = z.strictObject({expectedMemberId: routeFact, expectedRevision: routeFact, channel: publicationInput, textModel: textModelInput.optional()});
 const platformPublishReceipt = z.strictObject({...receipt,revision:routeFact,result:publication});
 const platformProductImageDefault = z.discriminatedUnion("enabled",[
  z.strictObject({enabled:z.literal(false)}),

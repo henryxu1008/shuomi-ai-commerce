@@ -29,6 +29,7 @@ const explanation:Record<string,string>={
  PLATFORM_CHANNEL_UNAVAILABLE:"平台渠道当前不可用，请切换。",
  CHANNEL_DISABLED:"当前渠道已停用，请切换。",
  MODEL_BINDING_DISABLED:"当前型号已停用，请切换。",
+ MODEL_EVIDENCE_MISSING:"该型号的调用和用量还未核实，请联系平台管理员。",
  OPEN_CONSUMER_MISSING:"此渠道暂不能覆盖企业已启用的文本用途。",
  OFFICIAL_PRICE_MISSING:"缺少适用参考价，请联系维护人员。",
  PRICE_OR_FX_NOT_APPLICABLE:"适用参考价或汇率暂不可用。",
@@ -149,9 +150,10 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const imageDefault=useQuery({queryKey:["model-services",scope,"platform-product-image-default"],queryFn:({signal})=>modelRouteRequest(scope,imageRoot,currentPlatformProductImageDefault,{signal}),enabled:!!list.data&&!!onManageImagePrices,retry:false,gcTime:0});
  const [imageEdit,setImageEdit]=useState<{operation:"publish"|"disable";revision:string;at:number}>();
  const [selected,setSelected]=useState<string>();
- const [editor,setEditor]=useState<"create"|"publish"|"rotate"|"disable">();
+ const [editor,setEditor]=useState<"create"|"publish"|"text-model"|"rotate"|"disable">();
+ const [textModelName,setTextModelName]=useState("");
  const [template,setTemplate]=useState("openai-mini-v1");
- const [opened,setOpened]=useState<{id:string;revision:string;credentialRevision:string;at:number}>();
+ const [opened,setOpened]=useState<{id:string;revision:string;credentialRevision:string;at:number;model?:string}>();
  const command=useConfigurationCommand(scope,member,async()=>{setEditor(undefined);setImageEdit(undefined);const [channels,images]=await Promise.all([list.refetch(),imageDefault.refetch()]);await onSaved();if(channels.error)throw channels.error;if(imageEdit&&images.error)throw images.error;},"platform");
  const row=list.data?.channels.find(item=>item.connection.connectionId===selected);
  const title=onManageImagePrices?"平台商品生图":"平台模型渠道";
@@ -171,16 +173,28 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const drifted=!!opened&&!!editor&&editor!=="create"&&(
    opened.id!==id || opened.revision!==row?.revision || opened.credentialRevision!==connection?.revision
  );
- function openEdit(action:"publish"|"rotate"|"disable",target:NonNullable<typeof row>,at:number) {
+ function openEdit(action:"publish"|"text-model"|"rotate"|"disable",target:NonNullable<typeof row>,now:()=>number,model?:string) {
   const connection=target.connection;
   setSelected(connection.connectionId);
-  setOpened({id:connection.connectionId,revision:target.revision,credentialRevision:connection.revision,at});
+  setOpened({id:connection.connectionId,revision:target.revision,credentialRevision:connection.revision,at:now(),model});
   setEditor(action);
  }
  function openCreate() {
   setOpened(undefined);
   setTemplate("openai-mini-v1");
   setEditor("create");
+ }
+ const grsai=connection?.channel==="grsai-responses";
+ const textModels=row?.publication?.textModels??[];
+ const editingText=textModels.find(item=>item.model===opened?.model);
+ const duplicateText=editor==="text-model"&&!editingText&&textModels.some(item=>item.model===textModelName.trim());
+ const textModelPrices=editor==="text-model"&&opened?(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
+  item.channel==="grsai-responses"&&item.platformConnectionId===id&&item.model===textModelName.trim()&&
+  item.usageVersion==="reference-text-totals-v1"&&Date.parse(item.effectiveFrom)<=opened.at&&opened.at<Date.parse(item.effectiveUntil)): [];
+ const organizationCount=new Set([...(row?.publication?.organizations??[]), ...textModels.flatMap(item=>item.organizations)]).size;
+ function openTextModel(target:NonNullable<typeof row>,now:()=>number,name="") {
+  setTextModelName(name);
+  openEdit("text-model",target,now,name||undefined);
  }
  const channelPrices=editor==="publish"&&opened?(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
   item.channel===connection?.channel&&(!item.platformConnectionId||item.platformConnectionId===id)&&item.model==="gpt-5.4-mini-2026-03-17"&&
@@ -214,7 +228,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       <summary>更新已有渠道的 Key</summary>
       <div className={styles.actions}>
        {officialChannels.map(channel=><Button key={channel.connection.connectionId} variant="outline" disabled={blocked}
-        onClick={()=>openEdit("rotate",channel,Date.now())}>{channel.connection.registration?.name}</Button>)}
+        onClick={()=>openEdit("rotate",channel,Date.now)}>{channel.connection.registration?.name}</Button>)}
       </div>
      </details>}
     </div>}
@@ -235,14 +249,23 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     </div>}
    </section>
   </div>:row&&connection&&id?<div className={styles.stack}>
-   <p>{connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {connection.enabled?"Key 已保存":"已停用"}</p>
-   <p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {row.publication?.organizations.length??0} 家企业开放</p>
+   <p>{grsai?"GRSai 文本":connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {connection.enabled?"Key 已保存":"已停用"}</p>
+   {grsai?<section aria-label="文本型号">
+    {textModels.length===0&&<p>尚未添加文本型号。</p>}
+    {textModels.map(item=><div className={styles.history} key={item.model}>
+     <strong>{item.model}</strong>
+     <p>{!row.verifiedTextModels?.includes(item.model)?"待核对调用和用量":
+      item.organizations.length>0?"已向 "+item.organizations.length+" 家企业开放":item.priceId?"未开放":"待关联参考价"}</p>
+     {list.data.canWrite&&<Button variant="outline" disabled={blocked||!connection.enabled} onClick={()=>openTextModel(row,Date.now,item.model)}>设置 {item.model}</Button>}
+    </div>)}
+   </section>:<p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {organizationCount} 家企业开放</p>}
    <div className={styles.actions}>
     <Button variant="outline" onClick={()=>setSelected(undefined)}>返回渠道列表</Button>
     {list.data.canWrite&&<>
-     <Button disabled={command.blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now())}>设置开放企业与价目</Button>
-     <Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now())}>{connection.enabled?"轮换 Key":"重新录入 Key"}</Button>
-     {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now())}>停用渠道</Button>}
+     {grsai?<Button disabled={blocked||!connection.enabled||textModels.length>=32} onClick={()=>openTextModel(row,Date.now)}>添加型号</Button>:
+      <Button disabled={blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now)}>设置开放企业与价目</Button>}
+     <Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now)}>{connection.enabled?"轮换 Key":"重新录入 Key"}</Button>
+     {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now)}>停用渠道</Button>}
     </>}
    </div>
   </div>:<>
@@ -250,7 +273,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     {list.data.channels.length===0&&<p>暂无平台渠道。</p>}
     {list.data.channels.map(({connection,publication})=><div className={styles.history} key={connection.connectionId}>
      <Button variant="outline" onClick={()=>setSelected(connection.connectionId)}>{connection.registration?.name}</Button>
-     <p>{!connection.enabled?"已停用":publication?.organizations.length?"已开放":"待发布"}</p>
+     <p>{!connection.enabled?"已停用":(publication?.organizations.length||publication?.textModels?.some(item=>item.organizations.length>0))?"已开放":"待发布"}</p>
     </div>)}
   </>}
   {imageEdit&&<AccountDialog title={imageEdit.operation==="publish"?"设置商品生图模型":"撤下商品生图默认模型"} onClose={()=>setImageEdit(undefined)}>
@@ -278,16 +301,21 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     <Button disabled={blocked||imageRevision!==imageEdit.revision||imageEdit.operation==="publish"&&!canPublishImage} type="submit">{imageEdit.operation==="publish"?"发布默认模型":"确认撤下"}</Button>
    </form>
   </AccountDialog>}
-  {editor&&<AccountDialog title={{create:onManageImagePrices?"录入 OpenAI Key":"添加平台渠道",publish:"设置开放企业与价目",rotate:"保存新 Key",disable:"停用平台渠道"}[editor]} onClose={()=>setEditor(undefined)}>
+  {editor&&<AccountDialog title={{create:onManageImagePrices?"录入 OpenAI Key":"添加平台渠道",publish:"设置开放企业与价目","text-model":editingText?"设置文本型号":"添加文本型号",rotate:"保存新 Key",disable:"停用平台渠道"}[editor]} onClose={()=>setEditor(undefined)}>
    <form className={styles.form} onSubmit={event=>{
     event.preventDefault();
-    if(blocked||drifted)return;
+    if(blocked||drifted||duplicateText)return;
     const form=event.currentTarget,data=new FormData(form);
     const keyInput=form.elements.namedItem("apiKey") as HTMLInputElement|null;
     const apiKey=keyInput?.value;
     if(editor==="create")void command.send(root+"/create",root+"/create/receipts/",{name:String(data.get("name")).trim(),template,baseUrl:data.get("baseUrl")||undefined,apiKey});
     else if(id&&connection&&row&&opened) {
-     if(editor==="publish"){
+     if(editor==="text-model"){
+      const organizations=data.getAll("organizations");
+      const textModel={model:textModelName.trim(),priceId:String(data.get("price")??""),organizations};
+      void command.send(root+"/"+id+"/publish",root+"/"+id+"/receipts/",{expectedRevision:opened.revision,channel:{connectionId:id,priceId:"",organizations:[]},textModel});
+     }
+     else if(editor==="publish"){
       const organizations=data.getAll("organizations");
       const priceId=data.get("price")||(organizations.length===0?row.publication?.priceId:"")||"";
       void command.send(root+"/"+id+"/publish",root+"/"+id+"/receipts/",{expectedRevision:opened.revision,channel:{connectionId:id,priceId,organizations}});
@@ -300,8 +328,9 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      <label className={styles.field}>渠道名称<input name="name" required maxLength={128} defaultValue={onManageImagePrices?"商品生图":undefined}/></label>
      {!onManageImagePrices&&<label className={styles.field}>提供方<select value={template} onChange={event=>setTemplate(event.target.value)}>
       <option value="openai-mini-v1">OpenAI 官方</option><option value="openai-compatible-mini-v1">OpenAI-compatible</option>
+      {list.data.grsaiResponsesRegistration&&<option value="grsai-responses-v1">GRSai 文本</option>}
      </select></label>}
-     {template==="openai-compatible-mini-v1"?<label className={styles.field}>服务地址<input name="baseUrl" required type="url" placeholder="https://example.com/v1"/></label>:<p>服务地址 https://api.openai.com/v1</p>}
+     {template==="openai-compatible-mini-v1"?<label className={styles.field}>服务地址<input name="baseUrl" required type="url" placeholder="https://example.com/v1"/></label>:<p>服务地址 {template==="grsai-responses-v1"?"https://grsaiapi.com/v1":"https://api.openai.com/v1"}</p>}
     </>}
     {(editor==="create"||editor==="rotate")&&<label className={styles.field}>API Key<input name="apiKey" required type="password" autoComplete="new-password" maxLength={4096}/></label>}
     {editor==="publish"&&<>
@@ -316,12 +345,31 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      </fieldset>
      <p>取消勾选并保存会停止向对应企业开放。</p>
     </>}
-    {editor==="disable"&&<p>该渠道当前向 {row?.publication?.organizations.length??0} 家企业开放。停用后，已选用的企业需要切换。</p>}
+    {editor==="text-model"&&<>
+     {editingText?<p>型号 {editingText.model}</p>:
+      <label className={styles.field}>准确型号<input required maxLength={128} value={textModelName} onChange={event=>setTextModelName(event.target.value)}/></label>}
+     <label className={styles.field}>适用参考价<select key={textModelName} name="price" defaultValue={editingText?.priceId??""}>
+      <option value="">尚未关联</option>
+      {editingText?.priceId&&!textModelPrices.some(item=>item.id===editingText.priceId)&&
+       <option value={editingText.priceId}>{editingText.priceId}（当前不可用）</option>}
+      {textModelPrices.map(item=><option value={item.id} key={item.id}>{item.id} · {item.currency} · 输入 {formatCurrencyMicros(item.rates.inputText)}／输出 {formatCurrencyMicros(item.rates.outputText)}</option>)}
+     </select></label>
+     {textModelPrices.length===0&&<p>可先保存型号，之后在参考价格与汇率区补齐价目。</p>}
+     <fieldset><legend>开放给指定企业</legend>
+      {(list.data.grsaiOrganizations??list.data.organizations).map(org=><label key={org} className={styles.field}>
+       <input type="checkbox" name="organizations" value={org} defaultChecked={editingText?.organizations.includes(org)}/>
+       <span>{organizations.find(item=>item.id===org)?.name??"企业编号 "+org}</span>
+      </label>)}
+     </fieldset>
+     <p>开放前会核对该型号的调用、用量和费率。取消勾选并保存会撤下该企业的使用权限。</p>
+    </>}
+    {editor==="disable"&&<p>该渠道当前向 {organizationCount} 家企业开放。停用后，已选用的企业需要切换。</p>}
     {commandFeedback}
     <div className={styles.actions}>
      <Button type="button" variant="outline" onClick={()=>setEditor(undefined)}>取消</Button>
+     {duplicateText&&<p role="alert">该型号已添加，请从型号列表打开设置。</p>}
      {drifted&&<p role="alert">此渠道已有更新，请关闭后重新打开。</p>}
-     <Button type="submit" disabled={blocked||drifted}>{editor==="disable"?"确认停用":editor==="publish"?"保存开放范围":"保存"}</Button>
+     <Button type="submit" disabled={blocked||drifted||duplicateText}>{editor==="disable"?"确认停用":editor==="publish"?"保存开放范围":"保存"}</Button>
     </div>
    </form>
   </AccountDialog>}
