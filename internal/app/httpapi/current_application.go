@@ -1303,7 +1303,14 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			if productRuntime != nil && productRuntime.content != nil {
 				confirmedCopy = imageTextReviewReader{content: productRuntime.content}
 			}
-			full, dependencies, e := buildFullImageApplication(ctx, supplied.productAcquisitionDB, supplied.imageAgentDB, supplied.fullImages.WorkerDB, supplied.agentConfigurationDB, supplied.commercialOwnerDB, supplied.fullImages.AssetDB, supplied.imageAgentWorkflows, products, live, supplyRuntime, imagePreparationSources, cfg, supplied.fullImages.WorkerConfig, supplied.productCollections == 1, logger, supplied.fullImages.CurrentImagePolicies, supplied.fullImages.ChannelCredentials, confirmedCopy, supplied.collectionSourceMedia)
+			policies := supplied.fullImages.CurrentImagePolicies
+			if cfg.ImageAgent.Generation.PlatformDefaultProductImage {
+				if supplied.modelRoutePricing == nil || supplied.modelRoutePricing.PlatformChannels == nil || supplied.modelRoutePricing.PlatformChannels.Service == nil || policies == nil {
+					return nil, errors.New("platform product image default requires the platform model owner")
+				}
+				policies = productImagePolicies{SharedCategoryReader: policies, ProductImageDefaultReader: supplied.modelRoutePricing.PlatformChannels.Service}
+			}
+			full, dependencies, e := buildFullImageApplication(ctx, supplied.productAcquisitionDB, supplied.imageAgentDB, supplied.fullImages.WorkerDB, supplied.agentConfigurationDB, supplied.commercialOwnerDB, supplied.fullImages.AssetDB, supplied.imageAgentWorkflows, products, live, supplyRuntime, imagePreparationSources, cfg, supplied.fullImages.WorkerConfig, supplied.productCollections == 1, logger, policies, supplied.fullImages.ChannelCredentials, confirmedCopy, supplied.collectionSourceMedia)
 			if e != nil {
 				return nil, fmt.Errorf("build full image application: %w", e)
 			}

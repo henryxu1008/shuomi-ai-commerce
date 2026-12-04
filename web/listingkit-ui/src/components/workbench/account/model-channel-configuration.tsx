@@ -6,7 +6,7 @@ import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {currentTextChoice,platformChannelList,selectionEndpoint} from "@/lib/contracts/platform-model-channels";
+import {currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint} from "@/lib/contracts/platform-model-channels";
 import {formatCurrencyMicros,modelChannelLabel,routeCurrent,type ModelOption} from "@/lib/contracts/model-route-pricing";
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
@@ -145,11 +145,14 @@ export function EnterpriseTextChoice({scope,member,focusId,onSaved}:{scope:Model
 export function PlatformChannelConfiguration({scope,member,organizations=[],onSaved}:{scope:ModelRouteScope;member:string;organizations?:{id:string;name:string}[];onSaved:()=>Promise<unknown>}) {
  const list=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),retry:false,gcTime:0});
  const price=useQuery({queryKey:["model-services",scope,"platform-channels-prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices",routeCurrent,{signal}),enabled:!!list.data,retry:false,gcTime:0});
+ const imageRoot="/platform-product-image-default";
+ const imageDefault=useQuery({queryKey:["model-services",scope,"platform-product-image-default"],queryFn:({signal})=>modelRouteRequest(scope,imageRoot,currentPlatformProductImageDefault,{signal}),enabled:!!list.data,retry:false,gcTime:0});
+ const [imageEdit,setImageEdit]=useState<{operation:"publish"|"disable";revision:string;at:number}>();
  const [selected,setSelected]=useState<string>();
  const [editor,setEditor]=useState<"create"|"publish"|"rotate"|"disable">();
  const [template,setTemplate]=useState("openai-mini-v1");
  const [opened,setOpened]=useState<{id:string;revision:string;credentialRevision:string;at:number}>();
- const command=useConfigurationCommand(scope,member,async()=>{setEditor(undefined);const refreshed=await list.refetch();await onSaved();if(refreshed.error)throw refreshed.error;},"platform");
+ const command=useConfigurationCommand(scope,member,async()=>{setEditor(undefined);setImageEdit(undefined);const [channels,images]=await Promise.all([list.refetch(),imageDefault.refetch()]);await onSaved();if(channels.error)throw channels.error;if(imageEdit&&images.error)throw images.error;},"platform");
  const row=list.data?.channels.find(item=>item.connection.connectionId===selected);
  if(list.isError) {
   if(list.error instanceof ModelRouteError&&[403,404].includes(list.error.status))return null;
@@ -171,10 +174,26 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   item.channel===connection?.channel&&(!item.platformConnectionId||item.platformConnectionId===id)&&item.model==="gpt-5.4-mini-2026-03-17"&&
   Date.parse(item.effectiveFrom)<=opened.at&&opened.at<Date.parse(item.effectiveUntil)
  ):[];
+ const imageConfig=imageDefault.data?.result;
+ const imageRevision=imageDefault.data?.revision;
+ const imageChannels=list.data.channels.map(item=>item.connection).filter(channel=>channel.enabled&&channel.channel==="openai-direct"&&channel.registration?.template==="openai-mini-v1");
+ const imagePrices=imageEdit?(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
+  item.provider==="openai"&&item.channel==="openai-direct"&&item.model==="gpt-image-2.5-flare-2026-09-08"&&
+  item.serviceType==="image-sync"&&item.usageVersion==="reference-images-totals-v1"&&!!item.image?.referenceEstimate&&
+  Date.parse(item.effectiveFrom)<=imageEdit.at&&imageEdit.at<Date.parse(item.effectiveUntil)
+ ):[];
  return <Card className={styles.panel}>
   <h2>{connection?.registration?.name??"平台模型渠道"}</h2>
   {command.message&&<p role="status">{command.message}</p>}
   {command.hasPending&&<Button disabled={command.busy} onClick={command.verify}>查询本次结果</Button>}
+  {!row&&imageConfig&&imageRevision&&<section className={styles.stack}>
+   <h3>商品生图默认模型</h3>
+   <p>{imageConfig.enabled?"已发布默认模型。企业按实际用量扣 AI 点。":"尚未发布默认模型。"}</p>
+   {list.data.canWrite&&<div className={styles.actions}>
+    <Button variant="outline" disabled={command.blocked} onClick={()=>setImageEdit({operation:"publish",revision:imageRevision,at:Date.now()})}>设置生图模型</Button>
+    {imageConfig.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>setImageEdit({operation:"disable",revision:imageRevision,at:Date.now()})}>撤下默认模型</Button>}
+   </div>}
+  </section>}
   {row&&connection&&id?<div className={styles.stack}>
    <p>{connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {connection.enabled?"Key 已保存":"已停用"}</p>
    <p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {row.publication?.organizations.length??0} 家企业开放</p>
@@ -194,6 +213,30 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      <p>{!connection.enabled?"已停用":publication?.organizations.length?"已开放":"待发布"}</p>
     </div>)}
   </>}
+  {imageEdit&&<AccountDialog title={imageEdit.operation==="publish"?"设置商品生图模型":"撤下商品生图默认模型"} onClose={()=>setImageEdit(undefined)}>
+   <form className={styles.form} onSubmit={event=>{
+    event.preventDefault();
+    if(imageRevision!==imageEdit.revision)return;
+    const data=new FormData(event.currentTarget);
+    const imageSelection=imageEdit.operation==="disable"?{enabled:false}:{enabled:true,connectionId:String(data.get("connection")),priceId:String(data.get("price")),deadlineSeconds:Number(data.get("timeout"))};
+    void command.send(imageRoot+"/publish",imageRoot+"/receipts/",{expectedRevision:imageEdit.revision,default:imageSelection});
+   }}>
+    {imageEdit.operation==="publish"?<>
+     <p>所有有效企业可使用该模型，确认生成后按所属企业的点数扣费。</p>
+     <label className={styles.field}>OpenAI 官方渠道<select name="connection" required defaultValue={imageConfig?.enabled?imageConfig.connectionId:""}>
+      <option value="">请选择渠道</option>{imageChannels.map(channel=><option key={channel.connectionId} value={channel.connectionId}>{channel.registration?.name}</option>)}
+     </select></label>
+     <label className={styles.field}>适用参考价<select name="price" required defaultValue={imageConfig?.enabled?imageConfig.priceId:""}>
+      <option value="">请选择参考价</option>{imagePrices.map(row=><option key={row.id} value={row.id}>{row.id} · {row.currency}</option>)}
+     </select></label>
+     <label className={styles.field}>每张图最长等待时间（秒）<input type="number" name="timeout" required min="1" max="300" defaultValue={imageConfig?.enabled?imageConfig.deadlineSeconds:undefined}/></label>
+     {imageChannels.length===0&&<p>请先保存可用的 OpenAI 官方渠道。</p>}
+     {imagePrices.length===0&&<p>请先在参考价格与汇率区发布该图片模型的参考价。</p>}
+    </>:<p>撤下后，各企业将无法使用这个默认模型提交新任务，原任务仍可查看。</p>}
+    {imageRevision!==imageEdit.revision&&<p role="status">配置已更新，请关闭后重新读取。</p>}
+    <Button disabled={command.blocked||imageRevision!==imageEdit.revision||imageEdit.operation==="publish"&&(imageChannels.length===0||imagePrices.length===0)} type="submit">{imageEdit.operation==="publish"?"发布默认模型":"确认撤下"}</Button>
+   </form>
+  </AccountDialog>}
   {editor&&<AccountDialog title={{create:"添加平台渠道",publish:"设置开放企业与价目",rotate:"保存新 Key",disable:"停用平台渠道"}[editor]} onClose={()=>setEditor(undefined)}>
    <form className={styles.form} onSubmit={event=>{
     event.preventDefault();

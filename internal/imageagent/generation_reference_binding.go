@@ -3,6 +3,7 @@ package imageagent
 import (
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 )
 
 // ErrReferenceImageBindingStopped is a definite before-send refusal, never an
@@ -12,6 +13,15 @@ var ErrReferenceImageBindingStopped = errors.New("reference image binding stoppe
 func (i GenerationIntent) ReferenceImageBindingDigest() string {
 	if !i.Billing.OfficialTariff.IsReferenceImageEstimate() {
 		return ""
+	}
+	if d.IsPlatformProductImageRouteReference(i.RouteReference) {
+		billing := i.Billing
+		billing.OfficialTariff.PriceVersion = ""
+		billing.OfficialTariff.FXVersion = ""
+		return generationHash(struct {
+			Provider, Model, Protocol, Route string
+			Billing                          ImageBilling
+		}{i.Provider, i.Model, i.Protocol, i.RouteReference, billing})
 	}
 	return generationHash(struct {
 		Tenant, Provider, Model, Protocol, Route, Credential, Configuration string

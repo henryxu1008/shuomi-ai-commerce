@@ -1738,7 +1738,12 @@ func stageV3Attempt(t *testing.T, effects imageagent.SlotExternalEffectV3Reposit
 
 func initializeSlotEffectRun(t *testing.T, repository imageagent.Repository, runID string) imageagent.RunScope {
 	t.Helper()
-	run := manualRun(runID, "tenant-a")
+	return initializeTenantSlotEffectRun(t, repository, runID, "tenant-a")
+}
+
+func initializeTenantSlotEffectRun(t *testing.T, repository imageagent.Repository, runID, tenantID string) imageagent.RunScope {
+	t.Helper()
+	run := manualRun(runID, tenantID)
 	run.BusinessTaskID = "task-" + runID
 	plan := planRevision(1)
 	scope := imageagent.ScopeForRun(*run)

@@ -15,6 +15,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 )
 
@@ -98,15 +99,23 @@ type ImageGenerationOptionsReader interface {
 }
 
 type ImageSetDependencies struct {
-	ConfigurationCapacity ImageConfigurationCapacity
-	ConfirmedCopy         ImageTextReviewReader
-	Configuration         agentconfig.ImageConfigurationRepository
-	Contexts              ImageSetContextReader
-	Quotes                ImageSetQuoteReader
-	ColorReworkInventory  productasset.ImageSetInventoryReader
-	ColorReworkApprovals  productasset.ApprovalCommitReader
-	HardLimits            agentconfig.ImageRunLimits
-	Now                   func() time.Time
+	PlatformDefaultEnabled bool
+	ConfigurationCapacity  ImageConfigurationCapacity
+	ConfirmedCopy          ImageTextReviewReader
+	Configuration          agentconfig.ImageConfigurationRepository
+	Contexts               ImageSetContextReader
+	Quotes                 ImageSetQuoteReader
+	ColorReworkInventory   productasset.ImageSetInventoryReader
+	ColorReworkApprovals   productasset.ApprovalCommitReader
+	HardLimits             agentconfig.ImageRunLimits
+	Now                    func() time.Time
+}
+
+func (s *Service) imageSetStartAllowed(ctx context.Context, org string, route *ImageRouteSelection, kind ImageSourceContextKind, target string) bool {
+	if route != nil && route.BindingID == d.PlatformProductImageDefaultBinding {
+		return s.imageSets.PlatformDefaultEnabled && org != "" && kind == ImageSourceListing && target == "product"
+	}
+	return s.tenantStartAllowed(ctx, org)
 }
 
 func WithImageSetDependencies(d ImageSetDependencies) ServiceOption {
@@ -282,7 +291,7 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 	} else if !errors.Is(readErr, ErrRunNotFound) {
 		return PreparedImageSet{}, readErr
 	}
-	if !s.tenantStartAllowed(ctx, identity.TenantID) {
+	if !s.imageSetStartAllowed(ctx, identity.TenantID, input.Route, input.ContextKind, input.Target.Platform) {
 		return PreparedImageSet{}, ErrCommandBlocked
 	}
 	var rework colorImageReworkPreparation
@@ -338,13 +347,13 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 	if err != nil {
 		return PreparedImageSet{}, err
 	}
-	if input.PerSlot != nil && (!quote.UsesProviderUsage() || quote.Provider != "grsai" || !input.PerSlot.MatchesColors(resolved.ColorOptions)) {
+	if input.PerSlot != nil && (!quote.AllowsProductImageSlotReferences() || !input.PerSlot.MatchesColors(resolved.ColorOptions)) {
 		return PreparedImageSet{}, ErrValidation
 	}
 	if input.PerSlot == nil && input.ColorImages != nil && (!quote.UsesProviderUsage() || !input.ColorImages.Matches(resolved.ColorOptions)) {
 		return PreparedImageSet{}, ErrValidation
 	}
-	if quote.UsesProviderUsage() {
+	if quote.UsesProviderUsage() || quote.UsesPlatformProductImageDefault() {
 		if !resolved.OwnProduct || input.ContextKind != ImageSourceListing || input.Target.Platform != "product" ||
 			len(input.SharedOriginalIDs) > 1 || len(input.CarouselOriginalIDs) > 1 || len(input.DetailOriginalIDs) > 1 {
 			return PreparedImageSet{}, ErrValidation
@@ -750,7 +759,7 @@ func (s *Service) ConfirmImagePlan(ctx context.Context, input ConfirmImagePlanIn
 		if err = s.imageSets.Contexts.RevalidateImageSet(ctx, identity, current); err != nil {
 			return RunProjection{}, err
 		}
-		if !s.tenantStartAllowed(ctx, identity.TenantID) {
+		if !s.imageSetStartAllowed(ctx, identity.TenantID, current.Plan.Set.Route, current.Plan.Set.Source.ContextKind, current.Plan.Set.Target.Platform) {
 			return RunProjection{}, ErrCommandBlocked
 		}
 		// Only a new admission is gated. An exact original receipt above

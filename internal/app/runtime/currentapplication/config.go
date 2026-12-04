@@ -569,6 +569,10 @@ func (cfg *Config) validate() error {
 		}
 	}
 	if image := cfg.ImageAgent; image != nil {
+		if image.Generation.PlatformDefaultProductImage && (!image.Generation.Configured() || image.WorkerConfigFile == "" ||
+			cfg.ModelRoutePricing == nil || cfg.ModelRoutePricing.PlatformMaintainerOrganization == "" || !cfg.channelManagementEnabled()) {
+			return errors.New("platform product images require full image generation and platform model management")
+		}
 		if image.WorkerConfigFile != "" {
 			if !filepath.IsAbs(image.WorkerConfigFile) || !boundedValue(image.WorkerConfigFile, 4096) || cfg.ProductAgent == nil || image.Generation.Enabled && !image.Generation.Configured() || cfg.Identity.TenantDirectoryToken == "" {
 				return errors.New("full image agent requires a private worker config, enterprise configuration, current membership and a points price")
@@ -619,7 +623,7 @@ func (cfg *Config) validate() error {
 		if err != nil || value < 1 || value > 65535 || !boundedValue(image.TemporalNamespace, 128) {
 			return errors.New("image agent Temporal endpoint and namespace must be bounded")
 		}
-		if len(image.AllowedOrganizationIDs) == 0 || len(image.AllowedOrganizationIDs) > 64 || !boundedValue(image.Bucket, 128) {
+		if len(image.AllowedOrganizationIDs) == 0 && !image.Generation.PlatformDefaultProductImage || len(image.AllowedOrganizationIDs) > 64 || !boundedValue(image.Bucket, 128) {
 			return errors.New("image agent organization allowlist and bucket are required")
 		}
 		seen := make(map[string]struct{}, len(image.AllowedOrganizationIDs))

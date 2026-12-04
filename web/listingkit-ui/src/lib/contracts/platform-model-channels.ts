@@ -24,6 +24,13 @@ const platformCreate = z.strictObject({expectedMemberId: routeFact, name: channe
 const platformCreateReceipt = z.strictObject({...receipt,result:z.strictObject({registration:channelRegistration,connection:platformConnection})});
 const platformPublish = z.strictObject({expectedMemberId: routeFact, expectedRevision: routeFact, channel: publication});
 const platformPublishReceipt = z.strictObject({...receipt,revision:routeFact,result:publication});
+const platformProductImageDefault = z.discriminatedUnion("enabled",[
+ z.strictObject({enabled:z.literal(false)}),
+ z.strictObject({enabled:z.literal(true),connectionId:uc,priceId:routeFact,deadlineSeconds:z.number().int().min(1).max(300)}),
+]);
+export const currentPlatformProductImageDefault = z.strictObject({...context,revision:routeFact,result:platformProductImageDefault});
+const platformProductImagePublish = z.strictObject({expectedMemberId:routeFact,expectedRevision:routeFact,default:platformProductImageDefault});
+const platformProductImageReceipt = z.strictObject({...receipt,revision:routeFact,result:platformProductImageDefault});
 const platformCredential = z.union(credentialInput.options.map(option=>option.extend({expectedMemberId:routeFact})));
 const platformCredentialReceipt = z.strictObject({...receipt,result:credentialReceipt.shape.receipt.refine(r=>r.organizationId===platformOwner)});
 
@@ -35,6 +42,11 @@ export function selectionEndpoint(parts: string[], method: string) {
   if (get && length === 2) return {output:currentTextChoice};
   if (post && length === 3 && second === "select") return {input:selectTextChoice,output:textChoiceReceipt};
   if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:textChoiceReceipt,receiptKey:third};
+ }
+ if (family === "platform-product-image-default") {
+  if (get && length === 1) return {output:currentPlatformProductImageDefault};
+  if (post && length === 2 && first === "publish") return {input:platformProductImagePublish,output:platformProductImageReceipt};
+  if (get && length === 3 && first === "receipts" && routeFact.safeParse(second).success) return {output:platformProductImageReceipt,receiptKey:second};
  }
  if (family !== "platform-channels") return;
  if (get && length === 1) return {output:platformChannelList};

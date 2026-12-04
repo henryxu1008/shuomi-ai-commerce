@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"time"
 
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 
 	"gorm.io/gorm"
@@ -182,7 +183,19 @@ func (r *gormRepository) mutateGenerationFactWithEffect(ctx context.Context, int
 		}
 		if checkDispatch && binding != "" && prior != nil && prior.State == imageagent.GenerationPrepared {
 			var rows []slotExternalEffectV3Record
-			if err := tx.Select("generation_fact_json").Where("tenant_id = ? AND length(generation_fact_json) > 0", intent.Identity.TenantID).Find(&rows).Error; err != nil {
+			query := tx.Select("generation_fact_json").Where("length(generation_fact_json) > 0")
+			if d.IsPlatformProductImageRouteReference(intent.RouteReference) {
+				// Only compare overage facts from the same server-owned route.
+				// Match marshaled keys before decoding so unrelated facts stay outside this lookup.
+				field := "CAST(generation_fact_json AS TEXT)"
+				if tx.Dialector.Name() == "postgres" {
+					field = "encode(generation_fact_json, 'escape')"
+				}
+				query = query.Where(field+" LIKE ? AND "+field+" LIKE ?", `%"RouteReference":"`+intent.RouteReference+`"%`, `%"ObservedOverage":%`)
+			} else {
+				query = query.Where("tenant_id = ?", intent.Identity.TenantID)
+			}
+			if err := query.Find(&rows).Error; err != nil {
 				return err
 			}
 			for _, row := range rows {

@@ -49,6 +49,9 @@ func (s Scope) Valid() bool {
 		return false
 	}
 	if s.OrganizationID == credential.PlatformOwner {
+		if s == PlatformProductImageDefaultScope() {
+			return true
+		}
 		return credential.IsRegisteredConnection(strings.TrimPrefix(s.Capability, "ai.models.platform-channel.")) && strings.HasPrefix(s.Capability, "ai.models.platform-channel.")
 	}
 	switch aicapability.Operation(s.Capability) {
@@ -159,15 +162,16 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
-	PlatformChannel   *PlatformChannel           `json:"platformChannel,omitempty"`
-	PlatformPrices    *PlatformPricesSnapshot    `json:"platformPrices,omitempty"`
-	SharedModels      *SharedModelSelection      `json:"sharedModels,omitempty"`
-	Optional          bool                       `json:"optional,omitempty"`
-	BindingID         string                     `json:"bindingId"`
-	CredentialVersion string                     `json:"credentialVersion"`
-	Rates             Rates                      `json:"rates"`
-	Text              *aicapability.ModelProfile `json:"text,omitempty"`
-	Image             *ImageProfile              `json:"image,omitempty"`
+	PlatformProductImageDefault *PlatformProductImageDefault `json:"platformProductImageDefault,omitempty"`
+	PlatformChannel             *PlatformChannel             `json:"platformChannel,omitempty"`
+	PlatformPrices              *PlatformPricesSnapshot      `json:"platformPrices,omitempty"`
+	SharedModels                *SharedModelSelection        `json:"sharedModels,omitempty"`
+	Optional                    bool                         `json:"optional,omitempty"`
+	BindingID                   string                       `json:"bindingId"`
+	CredentialVersion           string                       `json:"credentialVersion"`
+	Rates                       Rates                        `json:"rates"`
+	Text                        *aicapability.ModelProfile   `json:"text,omitempty"`
+	Image                       *ImageProfile                `json:"image,omitempty"`
 }
 
 func Freeze(b Binding, r Rates, revision string) (Payload, error) {

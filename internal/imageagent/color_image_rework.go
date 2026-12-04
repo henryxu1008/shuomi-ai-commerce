@@ -106,7 +106,7 @@ func ColorImageReworkParent(projection RunProjection) bool {
 		projection.Run.Status == RunStatusCompleted && projection.PendingCommand == nil &&
 		len(projection.RecoverableEffects) == 0 && projection.ResultDigest != "" &&
 		len(projection.Plan.Slots) > 0 && projection.Plan.Slots[0].Recipe != nil &&
-		projection.Plan.Slots[0].Recipe.Quote.Provider == "grsai"
+		projection.Plan.Slots[0].Recipe.Quote.AllowsProductImageSlotReferences()
 }
 
 func (s *Service) prepareColorImageRework(ctx context.Context, identity ExecutionIdentity, input *PrepareImageSetInput) (colorImageReworkPreparation, error) {
@@ -243,7 +243,7 @@ func (r colorImageReworkPreparation) build(input PrepareImageSetInput, resolved 
 		!reflect.DeepEqual(r.parent.AssetCatalog.ProductContext, resolved.Catalog.ProductContext) ||
 		input.ColorRework.OriginalID == "" && !slices.Equal(r.slot.Recipe.References, resolved.Observations) ||
 		snapshot.ParametersDigest != parent.ParametersDigest || !reflect.DeepEqual(parent.Method, method) ||
-		quote.Provider != "grsai" || !quote.UsesProviderUsage() {
+		!quote.AllowsProductImageSlotReferences() {
 		return Plan{}, ErrRevisionConflict
 	}
 	slot := r.slot

@@ -48,7 +48,11 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	if observe == nil || f.profile == nil {
 		return imageagent.PreparedGenerationProvider{}, imageagent.ErrBudgetQuoteUnavailable
 	}
-	cfg, metadata, err := f.resolveForSend(ctx, selectedImageRoute(input))
+	selection := selectedImageRoute(input)
+	if !platformProductImagePurpose(input, selection) {
+		return imageagent.PreparedGenerationProvider{}, imageagent.ErrImageRouteChanged
+	}
+	cfg, metadata, err := f.resolveForSend(ctx, selection)
 	if err != nil {
 		return imageagent.PreparedGenerationProvider{}, err
 	}
@@ -188,7 +192,11 @@ func selectedImageRoute(input imageagent.SlotExecutionInput) *imageagent.ImageRo
 }
 
 func (f generationProviderFactory) revalidate(ctx context.Context, input imageagent.SlotExecutionInput, expected imageagent.GenerationProviderMetadata) error {
-	_, current, err := f.resolveForSend(ctx, selectedImageRoute(input))
+	selection := selectedImageRoute(input)
+	if !platformProductImagePurpose(input, selection) {
+		return imageagent.ErrImageRouteChanged
+	}
+	_, current, err := f.resolveForSend(ctx, selection)
 	if err != nil {
 		return err
 	}
@@ -214,6 +222,9 @@ func (f generationProviderFactory) resolveChannel(ctx context.Context, send bool
 		return invalid()
 	}
 	if len(choices) == 1 && choices[0] != nil {
+		if choices[0].BindingID == d.PlatformProductImageDefaultBinding {
+			return f.resolvePlatformProductImage(ctx, *choices[0], send)
+		}
 		return f.resolveOwnedProductImage(ctx, *choices[0], send)
 	}
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)

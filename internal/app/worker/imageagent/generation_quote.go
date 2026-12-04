@@ -52,6 +52,18 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 		return imageagent.ImageGenerationOption{ReferencePriceVersion: q.Billing.OfficialTariff.ReferencePriceVersion(), UnitVersion: unit, Route: route, Model: q.Model, Quality: q.Quality, Resolution: q.Resolution, Points: q.Points}
 	}
 	rows := make([]imageagent.ImageGenerationOption, 0)
+	if reader, ok := r.factory.current.(d.ProductImageDefaultReader); ok && r.factory.price.PlatformDefaultProductImage {
+		platform, digest, err := reader.ReadProductImageDefault(ctx, identity.TenantID)
+		if err == nil && platform.Ready && digest != "" {
+			route := imageagent.ImageRouteSelection{BindingID: d.PlatformProductImageDefaultBinding, RevisionID: digest}
+			quote, err := r.ReadImageGenerationQuote(ctx, identity, &route)
+			if err == nil {
+				row := project(&route, quote)
+				row.ChannelName = platform.ChannelName
+				rows = append(rows, row)
+			}
+		}
+	}
 	if e == nil {
 		rows = append(rows, project(nil, q))
 	}
