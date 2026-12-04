@@ -139,6 +139,12 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	switch AdapterKind(policy.Profile.AdapterKind) {
+	case AdapterGRSaiResponses:
+		if r.current == nil || owner != credential.PlatformOwner || m.BaseURL != credential.GRSaiResponsesBaseURL ||
+			m.Provider != "grsai" || m.Channel != credential.GRSaiResponsesChannel ||
+			!ValidRouteProfile(policy.Profile, input.Operation) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
 	case AdapterOpenAICompatible:
 	case AdapterQwenCompatible:
 	case AdapterClaudeNative:
@@ -170,6 +176,11 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 	if (AdapterKind(p.AdapterKind) == AdapterGoogleGenerateContent || AdapterKind(p.AdapterKind) == AdapterQwenCompatible ||
 		p.AdapterPolicyVersion == aicapability.EinoClaudeTextPolicy) && !ReferenceMappingReady(p) {
 		return false
+	}
+	if p.AdapterPolicyVersion == GRSaiResponsesPolicy {
+		return p.EndpointIdentityDigest == EndpointIdentityDigest(credential.GRSaiResponsesBaseURL) &&
+			credential.IsRegisteredConnection(p.ConnectionID) && ReferenceMappingReady(p) &&
+			p.ImagePromptTokenEstimate == 0 && !aicapability.VisionTextOperation(operation) && p.MaximumCompletionTokens <= 4096
 	}
 	if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy {
 		return operation == aicapability.OperationProductAgentDecision && p.ImagePromptTokenEstimate == 0 &&
@@ -215,6 +226,10 @@ func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Opera
 			(p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy ||
 				p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy && p.UsageMappingVersion == "openai-text-v1") &&
 			p.Validate() == nil && ValidRouteShape(p, operation)
+	}
+	if p.AdapterPolicyVersion == GRSaiResponsesPolicy && (p.BillingMode != aicapability.ModelPlatformPoints ||
+		p.OfficialTariff.Channel != credential.GRSaiResponsesChannel || !p.OfficialTariff.IsReferenceEstimate()) {
+		return false
 	}
 	if p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy && (p.OfficialTariff.Channel != "openai-direct" || !p.CNYRatesCoverUSDTariff()) {
 		return false

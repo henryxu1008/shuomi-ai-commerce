@@ -1212,7 +1212,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				sharedCatalog.Managed == nil || credentialManager == nil || !credentialManager.CanRegister() {
 				return errors.New("platform model channels require a trusted maintainer and the managed channel writer")
 			}
-			platformChannels = &qualified.PlatformChannels{MaintainerOrganization: org, ProjectID: cfg.Identity.ProjectID, Reader: read.Repository, Writer: manage.Repository, Catalog: sharedCatalog, Management: credentialManager}
+			platformChannels = &qualified.PlatformChannels{MaintainerOrganization: org, ProjectID: cfg.Identity.ProjectID, Reader: read.Repository, Writer: manage.Repository, Catalog: sharedCatalog, Management: credentialManager, TextEvidence: cfg.ModelRoutePricing.PlatformTextEvidence, GRSaiResponsesRegistration: channelstore.GRSaiResponsesRegistrationEnabled(startupContext, agentDB)}
 			if cfg.ImageAgent != nil {
 				platformChannels.ProductImageMaximumMicropoints = cfg.ImageAgent.Generation.MaximumMicropoints
 			}

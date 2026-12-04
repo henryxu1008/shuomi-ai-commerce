@@ -17,6 +17,9 @@ const (
 	OfficialOpenAIBaseURL   = "https://api.openai.com/v1"
 	OfficialOpenAIChannel   = "openai-direct"
 	CompatibleOpenAIChannel = "openai-compatible"
+	GRSaiResponsesTemplate  = "grsai-responses-v1"
+	GRSaiResponsesChannel   = "grsai-responses"
+	GRSaiResponsesBaseURL   = "https://grsaiapi.com/v1"
 	GRSaiImageTemplate      = "grsai-product-image-v1"
 	GRSaiImageChannel       = "grsai-product-image"
 	ToAPIsImageTemplate     = "toapis-product-image-v1"
@@ -118,6 +121,11 @@ func NewRegistrationCommand(org, actor, key string, input RegistrationInput) (Re
 		if base == "" {
 			return RegistrationCommand{}, ErrInvalid
 		}
+	case GRSaiResponsesTemplate:
+		if org != PlatformOwner || input.BaseURL != "" {
+			return RegistrationCommand{}, ErrInvalid
+		}
+		base, channel, provider = GRSaiResponsesBaseURL, GRSaiResponsesChannel, "grsai"
 	case GRSaiImageTemplate:
 		if org == PlatformOwner || input.BaseURL != "" && input.BaseURL != aicapability.GRSaiProductImageChinaBaseURL {
 			return RegistrationCommand{}, ErrInvalid

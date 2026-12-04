@@ -251,3 +251,46 @@ it("admits a selectable enterprise-owned model without a reference price",async(
  expect(screen.getByRole("button",{name:"确认切换"})).toBeEnabled();
  client.clear();
 });
+
+it("adds another GRSai model from the same channel without replacing the first",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"grsai-responses-v1",name:"GRSai 文本渠道",revision:"1"};
+ const connection={organizationId,connectionId,provider:"grsai",channel:"grsai-responses",region:"global",account:"default",
+  revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://grsaiapi.com/v1"};
+ const first={model:"gpt-6.2-sol",priceId:"price-sol-62",organizations:["org-a"],version:"first",publicationVersion:"first"};
+ const second={model:"gpt-6.1-sol",priceId:"price-sol-61",organizations:["org-a"]};
+ let publication={connectionId,priceId:"",organizations:[],textModels:[first]},revision="first";
+ const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
+ const prices=[first,second].map(item=>({id:item.priceId,platformConnectionId:connectionId,version:item.priceId,channel:"grsai-responses",model:item.model,
+  provider:"openai",region:"global",serviceType:"standard-sync",currency:"USD",usageVersion:"reference-text-totals-v1",sourceUrl:"https://developers.openai.com/api/docs/pricing",
+  verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,rates:{inputText:2000000,outputText:10000000,cachedInputText:0,inputImage:0,cachedInputImage:0,outputImage:0}}));
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{id:"price-publication",
+   scope:{organizationId,capability:"ai.models.official-prices"},parent:"NONE",schemaVersion:1,digest:"digest",actorId:scope.userId,publishedAt:effectiveFrom,key:"prices",
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[]}}}});
+  if(url.endsWith("/"+connectionId+"/publish")){
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",expectedRevision:"first",channel:{connectionId,priceId:"",organizations:[]},textModel:second});
+   revision="second";
+   publication={...publication,textModels:[first,{...second,version:"second",publicationVersion:"second"}]};
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision,result:publication});
+  }
+  return Response.json({organizationId:scope.organizationId,canWrite:true,grsaiResponsesRegistration:true,channels:[{connection,revision,publication}],organizations:["org-a"]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"GRSai 文本渠道"}));
+ expect(screen.getByText(first.model)).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"添加型号"}));
+ const dialog=within(screen.getByRole("dialog",{name:"添加文本型号"}));
+ await user.type(dialog.getByRole("textbox",{name:"准确型号"}),second.model);
+ const price=dialog.getByRole("combobox",{name:"适用参考价"});
+ expect(within(price).queryByRole("option",{name:/price-sol-62/})).not.toBeInTheDocument();
+ await user.selectOptions(price,second.priceId);
+ await user.click(dialog.getByRole("checkbox",{name:"企业编号 org-a"}));
+ await user.click(dialog.getByRole("button",{name:"保存"}));
+ expect(await screen.findByRole("button",{name:"设置 "+second.model})).toBeVisible();
+ expect(screen.getByRole("button",{name:"设置 "+first.model})).toBeVisible();
+ expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
+ client.clear();
+});

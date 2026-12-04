@@ -114,7 +114,10 @@ func FreezePlatformPrices(in PlatformPricesInput, revision string, previous *Pla
 			return out, ErrInvalid
 		}
 		if p.PlatformConnectionID != "" && (!credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "openai" ||
-			p.ServiceType != "standard-sync" || p.Image != nil || (p.Channel != credential.OfficialOpenAIChannel && p.Channel != credential.CompatibleOpenAIChannel)) {
+			p.ServiceType != "standard-sync" || p.Image != nil || (p.Channel != credential.OfficialOpenAIChannel && p.Channel != credential.CompatibleOpenAIChannel && p.Channel != credential.GRSaiResponsesChannel)) {
+			return out, ErrInvalid
+		}
+		if p.Channel == credential.GRSaiResponsesChannel && (p.PlatformConnectionID == "" || p.UsageVersion != aicapability.ReferenceTextTotalsV1) {
 			return out, ErrInvalid
 		}
 		imagePrice := p.UsageVersion == "qwen-image-count-v1" || strings.Contains(p.UsageVersion, "images")
