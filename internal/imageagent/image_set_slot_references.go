@@ -102,7 +102,7 @@ func validFrozenSlotReferences(plan Plan) bool {
 	byHash := map[string]string{}
 	var total int64
 	for _, slot := range plan.Slots {
-		if slot.Recipe.Quote.Provider != "grsai" || !slot.Recipe.Quote.UsesProviderUsage() || len(slot.Recipe.References) != 1 {
+		if !slot.Recipe.Quote.AllowsProductImageSlotReferences() || len(slot.Recipe.References) != 1 {
 			return false
 		}
 		ref := slot.Recipe.References[0]

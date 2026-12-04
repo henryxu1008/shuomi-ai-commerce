@@ -83,7 +83,8 @@ func (a *fullImageApplication) outputRecoverySummary(ctx context.Context, p imag
 		}
 		_, urlErr := imageagent.ValidateSafeImageURL(fact.Success.ResultURL)
 		result.SettledPoints += fact.Settlement.Points
-		result.Slots = append(result.Slots, fullImagePaidOutputSlot{SlotID: definition.ID, Attempt: slot.Attempt, Points: fact.Settlement.Points, Unavailable: fact.Success.ResultUnavailable != "" || urlErr != nil})
+		result.Slots = append(result.Slots, fullImagePaidOutputSlot{SlotID: definition.ID, Attempt: slot.Attempt, Points: fact.Settlement.Points,
+			Unavailable: fact.Success.ResultUnavailable != "" || urlErr != nil && fact.Success.ResultLocatorKind != "artifact_bundle"})
 	}
 	if len(result.Slots) == 0 && len(result.ReleasedSlots) == 0 {
 		return nil, nil

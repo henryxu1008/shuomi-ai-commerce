@@ -275,7 +275,7 @@ func (r *ImageSetContextReader) AuthorizeImageSetSource(ctx context.Context, ide
 
 func (r *ImageSetContextReader) ReadManagedImageSetSource(ctx context.Context, input imageagent.SlotExecutionInput, source imageagent.AuthorizedAsset) ([]byte, error) {
 	if input.ImageSet == nil || !input.ImageSet.PerSlotReferences || input.Slot.Recipe == nil ||
-		!input.Slot.Recipe.Quote.UsesProviderUsage() || input.Slot.Recipe.Quote.Provider != "grsai" {
+		!input.Slot.Recipe.Quote.AllowsProductImageSlotReferences() {
 		return nil, imageagent.ErrValidation
 	}
 	return r.Managed.Read(ctx, input.OrganizationIdentity, input.ImageSet.Source, source, r.maximumBytes)

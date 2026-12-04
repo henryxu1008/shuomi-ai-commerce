@@ -16,6 +16,7 @@ import (
 
 type PlatformChannels struct {
 	MaintainerOrganization, ProjectID string
+	ProductImageMaximumMicropoints    int64
 	Reader                            d.CurrentReader
 	Writer                            d.Repository
 	Catalog                           *SharedCatalog

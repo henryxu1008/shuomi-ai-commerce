@@ -10,6 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 )
 
 const ImageSetSchema = "product-image-set-v1"
@@ -156,6 +157,15 @@ func (q ImageGenerationQuote) UsesProviderUsage() bool {
 	return q.BillingMode == aicapability.ModelUsageOnly
 }
 
+func (q ImageGenerationQuote) UsesPlatformProductImageDefault() bool {
+	return d.IsPlatformProductImageRouteReference(q.RouteReference) && !q.UsesProviderUsage() &&
+		q.Provider == "openai" && q.Model == aicapability.FlareImageModel && q.Protocol == aicapability.FlareImageProtocol
+}
+
+func (q ImageGenerationQuote) AllowsProductImageSlotReferences() bool {
+	return q.UsesPlatformProductImageDefault() || q.UsesProviderUsage() && q.Provider == "grsai"
+}
+
 func canonicalImageValue(value string) bool {
 	return value != "" && value == strings.TrimSpace(value) && len(value) <= 192 && agentconfig.ValidSetText(value, 192)
 }
@@ -206,10 +216,14 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 			if q != first || q.ConfigurationVersion != r.RevisionID {
 				return ErrValidation
 			}
+			if (r.BindingID == d.PlatformProductImageDefaultBinding) != q.UsesPlatformProductImageDefault() {
+				return ErrValidation
+			}
 			if q.UsesProviderUsage() && q.RouteReference != r.BindingID {
 				return ErrValidation
 			}
-			if !q.UsesProviderUsage() && (q.Provider != "grsai" || q.Model != "gpt-image-2-vip" || q.Quality != "medium" || q.PriceVersion != r.RevisionID) {
+			if !q.UsesProviderUsage() && !q.UsesPlatformProductImageDefault() &&
+				(q.Provider != "grsai" || q.Model != "gpt-image-2-vip" || q.Quality != "medium" || q.PriceVersion != r.RevisionID) {
 				return ErrValidation
 			}
 		}
@@ -253,13 +267,14 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 		if r == nil || !r.Quote.Valid() || strings.TrimSpace(r.Prompt) == "" || !agentconfig.ValidSetText(r.Prompt, 16<<10) || !agentconfig.ValidSetText(r.Background, agentconfig.MaxSetBackgroundBytes) || strings.TrimSpace(r.Background) == "" || !agentconfig.ValidSetText(slot.Brief, agentconfig.MaxSetBriefBytes) || len(slot.StyleReferenceIDs) > 0 || len(r.References) < 1 || len(r.References) > agentconfig.MaxSetSourceReferences || len(r.References) != len(slot.SourceAssetIDs) {
 			return fmt.Errorf("%w: invalid image slot recipe", ErrValidation)
 		}
-		if r.Quote.UsesProviderUsage() != s.Source.OwnProduct {
+		ownedRoute := r.Quote.UsesProviderUsage() || r.Quote.UsesPlatformProductImageDefault()
+		if ownedRoute != s.Source.OwnProduct || r.Quote.UsesProviderUsage() != ImageSetUsesProviderUsage(plan) {
 			return ErrValidation
 		}
 		if s.ColorImages == nil && r.Placement.Color != "" || r.Composition != "" && (s.ColorImageRework() == nil || !validImageComposition(r.Composition)) {
 			return ErrValidation
 		}
-		if r.Quote.UsesProviderUsage() && (s.Route == nil || s.Source.ContextKind != ImageSourceListing || s.Target.Platform != "product" ||
+		if ownedRoute && (s.Route == nil || s.Source.ContextKind != ImageSourceListing || s.Target.Platform != "product" ||
 			len(r.References) != 1 || r.Placement.VariantID != "" || r.OfficialPlacement != nil) {
 			return ErrValidation
 		}

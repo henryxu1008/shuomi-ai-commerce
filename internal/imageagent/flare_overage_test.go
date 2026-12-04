@@ -3,6 +3,7 @@ package imageagent
 import (
 	"encoding/json"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/stretchr/testify/require"
 	"testing"
 )
@@ -88,6 +89,20 @@ func TestFlareStopIdentityIsTenantAndFrozenBindingNotRunOrActor(t *testing.T) {
 	other = in
 	other.ConfigurationVersion = "another-version"
 	require.NotEqual(t, binding, other.ReferenceImageBindingDigest())
+}
+
+func TestPlatformFlareOverageFenceIgnoresTenantAndRepublication(t *testing.T) {
+	intent := flareFactFixture(t).Intent
+	intent.RouteReference = d.PlatformProductImageRouteReference("test-platform-connection")
+	second := intent
+	second.Identity.TenantID = "another-tenant"
+	second.ConfigurationVersion = "republished-config"
+	second.CredentialReference = "rotated-credential"
+	second.Billing.OfficialTariff.PriceVersion = "republished-price"
+	second.Billing.OfficialTariff.FXVersion = "republished-fx"
+	require.Equal(t, intent.ReferenceImageBindingDigest(), second.ReferenceImageBindingDigest())
+	second.Billing.ReferenceEstimate.InputTokens++
+	require.NotEqual(t, intent.ReferenceImageBindingDigest(), second.ReferenceImageBindingDigest())
 }
 
 func TestReferenceUsageCannotBecomeALegacySuccess(t *testing.T) {

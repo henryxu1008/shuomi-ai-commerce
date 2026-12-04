@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
@@ -214,7 +215,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		if kind != imageagent.ImageSourceListing || !source.OwnProduct {
 			filtered := make([]imageagent.ImageGenerationOption, 0, len(rows))
 			for _, row := range rows {
-				if row.UnitVersion != agentconfig.ProviderImageUsageUnit {
+				if row.UnitVersion != agentconfig.ProviderImageUsageUnit && (row.Route == nil || row.Route.BindingID != d.PlatformProductImageDefaultBinding) {
 					filtered = append(filtered, row)
 				}
 			}
@@ -392,7 +393,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		if kind == imageagent.ImageSourceListing && source.OwnProduct && a.delivery != nil && !source.GeneratedArtwork {
 			response["delivery"] = a.deliveryOptions(ctx, exec, source.Source)
 		}
-		if a.trial != nil && len(source.ColorOptions) > 0 {
+		if (a.trial != nil || a.platformDefaultEnabled) && len(source.ColorOptions) > 0 {
 			response["colorOptions"] = source.ColorOptions
 		}
 		c.JSON(http.StatusOK, response)
@@ -404,11 +405,12 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			writeFullImageError(c, err, false)
 			return
 		}
-		if (body.ColorImages != nil || body.PerSlot != nil && body.PerSlot.ColorOption != "") && (a.trial == nil || action != "prepare") {
+		platformDefault := a.platformDefaultEnabled && body.Route != nil && body.Route.BindingID == d.PlatformProductImageDefaultBinding
+		if (body.ColorImages != nil || body.PerSlot != nil && body.PerSlot.ColorOption != "") && (a.trial == nil && !platformDefault || action != "prepare") {
 			writeFullImageError(c, imageagent.ErrValidation, false)
 			return
 		}
-		if body.ColorRework != nil && (a.trial == nil || action != "regenerate") {
+		if body.ColorRework != nil && (a.trial == nil && !platformDefault || action != "regenerate") {
 			writeFullImageError(c, imageagent.ErrValidation, false)
 			return
 		}
@@ -815,7 +817,7 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 			settled += slot.Closure.Points
 		}
 		var providerAccepted bool
-		if p.Plan.Set.Source.OwnProduct {
+		if definition.Recipe != nil && definition.Recipe.Quote.UsesProviderUsage() {
 			count, accepted, err := a.providerUsageSlotObservation(ctx, p, definition, slot)
 			if err != nil {
 				return nil, err
@@ -852,8 +854,9 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 		originals = append(originals, gin.H{"ID": original.ID, "DisplayURL": imageSetOriginalDisplay(p.Plan.Set.Source, original), "Width": original.Width, "Height": original.Height})
 	}
 	response := gin.H{"runId": p.Run.ID, "status": p.Run.Status, "planRevision": p.Plan.Revision, "planDigest": prepared.PlanDigest, "quoteDigest": prepared.QuoteDigest, "images": prepared.Images, "unitVersion": "ai-micropoint-v1", "points": strconv.FormatInt(prepared.Points, 10), "settledPoints": strconv.FormatInt(settled, 10), "plan": fullImagePlanResponse{ImageSetPlan: p.Plan.Set, Source: fullImageSource(p.Plan.Set.Source)}, "slots": slots, "resultDigest": p.ResultDigest, "originals": originals, "recoverableEffects": p.RecoverableEffects, "pendingCommand": p.PendingCommand, "approvalAvailable": p.Run.Status == imageagent.RunStatusAwaitingFinalApproval && p.ResultDigest != "" && closed, "regenerationAvailable": closed && p.Plan.Set.ColorImages == nil, "block": p.Run.Block}
-	response["colorReworkAvailable"] = a.trial != nil && closed && imageagent.ColorImageReworkParent(p)
-	if p.Plan.Set.Source.OwnProduct {
+	platformDefault := a.platformDefaultEnabled && p.Plan.Set.Route != nil && p.Plan.Set.Route.BindingID == d.PlatformProductImageDefaultBinding
+	response["colorReworkAvailable"] = (a.trial != nil || platformDefault) && closed && imageagent.ColorImageReworkParent(p)
+	if imageagent.ImageSetUsesProviderUsage(p.Plan) {
 		response["unitVersion"] = agentconfig.ProviderImageUsageUnit
 		if providerImageCount > 0 {
 			response["providerImageCount"] = providerImageCount
@@ -900,7 +903,7 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 	if p.Run.ImageAdmission != nil {
 		response["confirmationActionId"] = p.Run.ImageAdmission.Command.ConfirmActionID
 	}
-	if p.Plan.Set.Source.OwnProduct {
+	if imageagent.ImageSetUsesProviderUsage(p.Plan) {
 		return response, nil
 	}
 	release, err := a.releaseSummary(ctx, p)
@@ -1011,7 +1014,7 @@ func writeFullImageError(c *gin.Context, err error, mutation bool) {
 		c.JSON(http.StatusConflict, gin.H{"code": "IMAGE_BLOCKED"})
 	case errors.Is(err, imageagent.ErrBudgetQuoteUnavailable):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"code": "IMAGE_UNAVAILABLE"})
-	case errors.Is(err, imageagent.ErrImageRouteChanged):
+	case errors.Is(err, imageagent.ErrImageRouteChanged), errors.Is(err, imageagent.ErrReferenceImageBindingStopped):
 		c.JSON(http.StatusConflict, gin.H{"code": "IMAGE_ROUTE_CHANGED"})
 	case errors.Is(err, asset.ErrInvalidApproval), errors.Is(err, asset.ErrInvalidInventoryScope):
 		c.JSON(http.StatusBadRequest, gin.H{"code": "INVALID_IMAGE_SELECTION"})

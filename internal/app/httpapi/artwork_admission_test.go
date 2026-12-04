@@ -272,6 +272,32 @@ func TestOwnedProductImageChannelWorksWithoutDefaultModel(t *testing.T) {
 
 type artworkReadinessQuote struct{ calls int }
 
+type platformDefaultReadinessQuote struct{ ownedImageReadinessQuote }
+
+func (platformDefaultReadinessQuote) ReadImageGenerationOptions(context.Context, imageagent.ExecutionIdentity) ([]imageagent.ImageGenerationOption, error) {
+	return []imageagent.ImageGenerationOption{{
+		UnitVersion: "ai-micropoint-v1", Points: 300,
+		Route: &imageagent.ImageRouteSelection{BindingID: "platform-product-image-default", RevisionID: "published"},
+	}}, nil
+}
+
+func TestPlatformProductImageReadinessDoesNotRequireAnExistingTenantChoice(t *testing.T) {
+	ctx := authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{
+		TenantID: "new-org", EffectiveOrganizationID: "new-org", UserID: "actor", EffectiveMemberID: "member",
+	})
+	authorize := func(context.Context, ...string) (agent.Scope, error) {
+		return agent.Scope{OrganizationID: "new-org", ActorID: "actor"}, nil
+	}
+	runtime := &fullImageApplication{
+		artwork: artworkReadinessPublisher{}, quotes: platformDefaultReadinessQuote{}, platformDefaultEnabled: true,
+		gate: imageagent.TenantAllowlistStartGate{Enabled: true, AllowedTenantIDs: []string{"old-org"}},
+	}
+	require.Equal(t, "AVAILABLE", configuredImageAgentCapabilities(ctx, agentconfig.ImageAgentID, authorize, runtime)[0].Readiness)
+	require.Equal(t, "UNAVAILABLE", configuredImageAgentCapabilities(ctx, agentconfig.ArtworkAgentID, authorize, runtime)[0].Readiness)
+	runtime.platformDefaultEnabled = false
+	require.Equal(t, "UNAVAILABLE", configuredImageAgentCapabilities(ctx, agentconfig.ImageAgentID, authorize, runtime)[0].Readiness)
+}
+
 func (q *artworkReadinessQuote) ReadImageGenerationQuote(ctx context.Context, identity imageagent.ExecutionIdentity, route *imageagent.ImageRouteSelection) (imageagent.ImageGenerationQuote, error) {
 	q.calls++
 	return (imageSetPrepareACKQuote{}).ReadImageGenerationQuote(ctx, identity, route)
