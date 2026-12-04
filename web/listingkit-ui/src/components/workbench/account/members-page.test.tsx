@@ -702,11 +702,14 @@ it("groups only the member's actual permissions and summarizes names the directo
   const trigger = await screen.findByRole("button", { name: "查看详情" });
   await user.click(trigger);
   const dialog = await screen.findByRole("dialog", { name: "成员详情" });
-  const permissionList = await within(dialog).findByRole("region", { name: "已授予权限" });
+  const summary = await within(dialog).findByText("已授予权限", { selector: "summary span:first-child" });
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  expect(within(dialog).getByText("共 4 项权限")).toBeVisible();
+  await user.click(summary);
+  const permissionList = await within(dialog).findByRole("region", { name: "权限明细" });
   expect(await within(permissionList).findByText("采购明细")).toBeVisible();
   expect(within(permissionList).getByText("查看店铺")).toBeVisible();
   expect(within(permissionList).getByText("另有 1 项权限")).toBeVisible();
-  expect(within(permissionList).getByText("共 4 项权限")).toBeVisible();
   expect(within(permissionList).getByText("其他权限")).toBeVisible();
   expect(within(permissionList).queryByText("合同完整管理")).not.toBeInTheDocument();
   expect(within(permissionList).queryByText("订单操作")).not.toBeInTheDocument();
@@ -747,9 +750,11 @@ it("continues showing member permissions when module labels are temporarily unav
   render(page());
 
   await userEvent.click(await screen.findByRole("button", { name: "查看详情" }));
-  const permissionList = await screen.findByRole("region", { name: "已授予权限" });
+  const dialog = await screen.findByRole("dialog", { name: "成员详情" });
+  expect(await within(dialog).findByText("共 2 项权限")).toBeVisible();
+  await userEvent.click(within(dialog).getByText("已授予权限", { selector: "summary span:first-child" }));
+  const permissionList = await within(dialog).findByRole("region", { name: "权限明细" });
   expect(await within(permissionList).findByText("暂时无法按模块分类。")).toBeVisible();
-  expect(within(permissionList).getByText("共 2 项权限")).toBeVisible();
   expect(within(permissionList).getByText("查看店铺")).toBeVisible();
   expect(within(permissionList).getByText("另有 1 项权限")).toBeVisible();
 });
