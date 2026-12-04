@@ -6,7 +6,8 @@ import (
 )
 
 func ValidContentPrompt(prompt string, ref agent.WorkbenchContextRef) bool {
-	return ref.Absent() && prompt == ContentPromptVersion || ref.Valid() && prompt == ScopedContentPromptVersion
+	return ref.Absent() && prompt == ContentPromptVersion ||
+		ref.Valid() && (prompt == ScopedContentPromptVersion || prompt == ShortDescriptionPilotPromptVersion)
 }
 
 // ScopedContentProfile is the registered prompt variant of the currently
