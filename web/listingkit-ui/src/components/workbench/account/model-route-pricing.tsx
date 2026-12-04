@@ -68,7 +68,7 @@ function settingsPermissions(permissions: string[]) {
  };
 }
 
-export function ModelRoutePricingPage({expectedUserId,navigation}:{expectedUserId:string;navigation?:ModelServicesNavigation}){
+export function ModelRoutePricingPage({expectedUserId,navigation,openPlatformImages=false}:{expectedUserId:string;navigation?:ModelServicesNavigation;openPlatformImages?:boolean}){
  const context=useWorkbenchContext();
  const org=context.effectiveOrganization;
  const permissions=settingsPermissions(context.permissions);
@@ -77,11 +77,11 @@ export function ModelRoutePricingPage({expectedUserId,navigation}:{expectedUserI
  const validScope=allowed&&org&&context.user?.id===expectedUserId&&!context.blockingError&&!context.selectionRequired&&(!context.error||transientError);
  const destination=navigation?.organizationId===org?.id?navigation:undefined;
  return <ConsolePage title="模型与服务" description="查看和管理企业使用的 AI 模型、渠道 Key 和参考价格。" breadcrumbs={[{label:"我的账户",href:"/workbench/account"},{label:"企业空间",href:"/workbench/account/organization"},{label:"模型与服务"}]}>
- {context.isLoading||context.isSwitching?<ConsoleState kind="loading" title="正在确认当前企业"/>:!validScope?<ConsoleState kind="error" title="无模型配置权限或当前企业不可用"/>:<ModelSettings key={JSON.stringify([expectedUserId,org.id,context.effectiveMemberId,context.permissions,context.roles,destination])} scope={{userId:expectedUserId,organizationId:org.id}} name={org.name} {...permissions} canMaintain={context.permissions.includes("listingkit.admin.write")} navigation={destination}/>}
+ {context.isLoading||context.isSwitching?<ConsoleState kind="loading" title="正在确认当前企业"/>:!validScope?<ConsoleState kind="error" title="无模型配置权限或当前企业不可用"/>:<ModelSettings key={JSON.stringify([expectedUserId,org.id,context.effectiveMemberId,context.permissions,context.roles,destination,openPlatformImages])} scope={{userId:expectedUserId,organizationId:org.id}} name={org.name} {...permissions} canMaintain={context.permissions.includes("listingkit.admin.write")} navigation={destination} openPlatformImages={openPlatformImages}/>}
  </ConsolePage>;
 }
 
-type ModelSettingsArea = "enterprise" | "platform-prices" | "credentials" | "search";
+type ModelSettingsArea = "enterprise" | "platform-images" | "platform-prices" | "credentials" | "search";
 type ModelDestination = { area: ModelSettingsArea; category?: ModelServiceCategory; model?: ModelOption };
 const settingsKey = (scope: ModelRouteScope) => ["model-services",scope] as const;
 
@@ -89,12 +89,12 @@ function usePublishedModels(scope:ModelRouteScope,enabled=true) {
  return useQuery({queryKey:[...settingsKey(scope),"current"],queryFn:({signal})=>modelRouteRequest(scope,"/enterprise",routeCurrent,{signal}),enabled,retry:false,gcTime:0,refetchOnWindowFocus:false});
 }
 
-function ModelSettings({ scope, name, configure, platform, credentials, channels, canMaintain, navigation }: { scope: ModelRouteScope; name: string; configure: boolean; platform: boolean; credentials: boolean; channels:boolean; canMaintain: boolean; navigation?:ModelServicesNavigation }) {
+function ModelSettings({ scope, name, configure, platform, credentials, channels, canMaintain, navigation, openPlatformImages }: { scope: ModelRouteScope; name: string; configure: boolean; platform: boolean; credentials: boolean; channels:boolean; canMaintain: boolean; navigation?:ModelServicesNavigation; openPlatformImages:boolean }) {
  const context=useWorkbenchContext();
  const client=useQueryClient();
  const searchAvailable=useSearchSettingsAvailable(scope,configure,credentials&&channels,platform);
  const [destination,setDestination]=useState<ModelDestination>(()=>({
-  area:navigation?.category==="search"?"search":configure?"enterprise":credentials||channels?"credentials":"platform-prices",
+  area:platform&&openPlatformImages?"platform-images":navigation?.category==="search"?"search":configure?"enterprise":credentials||channels?"credentials":"platform-prices",
   category:configure?navigation?.category:undefined,
  }));
  const [draft,setDraft]=useState<RouteInput|null>(null);
@@ -150,6 +150,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  const areas = [
    { id: "enterprise", label: "企业模型", available: configure },
    { id: "credentials", label: textChoiceEnabled&&channels?"管理自有渠道":"提供方与 Key", available: credentials||channels },
+   { id: "platform-images", label: "平台商品生图", available: platform },
    { id: "platform-prices", label: "参考价格与汇率", available: platform },
    { id: "search", label: "搜索服务", available: searchAvailable.data===true||navigation?.category==="search" },
  ] as const;
@@ -161,7 +162,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    </div>
    {refreshState==="failed"&&<p role="status">本次已保存，当前状态暂时无法确认。</p>}
    {context.error&&<p role="alert">当前企业状态读取失败，请重新读取后继续。</p>}
-   {configure&&<div ref={overview} tabIndex={-1} aria-label="使用概览">
+   {configure&&area!=="platform-images"&&<div ref={overview} tabIndex={-1} aria-label="使用概览">
      <ModelServicesOverview
        current={!context.error&&!published.isError&&!published.isFetching?published.data:undefined}
        checking={checking||published.isFetching}
@@ -177,8 +178,8 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
      {availableAreas.length > 1 && <div className={styles.tabs} role="group" aria-label="配置区域">
        {availableAreas.map(item => <Button key={item.id} variant="ghost" aria-pressed={area === item.id} disabled={blocked} onClick={() => setDestination({area:item.id})}>{item.label}</Button>)}
      </div>}
-     {area === "platform-prices" && <p className={styles.scope}>适用范围：平台共用</p>}
-     {configure&&<Button variant="ghost" onClick={returnToOverview}>返回使用概览</Button>}
+     {(area==="platform-prices"||area==="platform-images")&&<p className={styles.scope}>适用范围：平台共用</p>}
+     {configure&&area!=="platform-images"&&<Button variant="ghost" onClick={returnToOverview}>返回使用概览</Button>}
      {context.error&&!configure&&<Button variant="outline" disabled={checking} onClick={()=>void refresh()}>重新读取状态</Button>}
    </div>
    {area === "search" ? <SearchServiceSettings scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
@@ -196,7 +197,8 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
         setDraft({expectedRevision:revision,selection:{...selection,text:reference,defaultChannel:connection.channel}});
         openSettings({area:"enterprise",category:"text"},"text");
        }:undefined} />
-       : <><PlatformChannelConfiguration scope={scope} member={context.effectiveMemberId??""} organizations={context.organizations} onSaved={()=>refresh(true)}/><OfficialPriceEditor scope={scope} canPublish={canMaintain&&!blocked} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} /></>}
+       : area==="platform-images"?<PlatformChannelConfiguration key="platform-images" scope={scope} member={context.effectiveMemberId??""} disabled={blocked} onSaved={()=>refresh(true)} onManageImagePrices={()=>openSettings({area:"platform-prices"})}/>
+       : <><PlatformChannelConfiguration key="platform-channels" scope={scope} member={context.effectiveMemberId??""} organizations={context.organizations} onSaved={()=>refresh(true)}/><OfficialPriceEditor scope={scope} canPublish={canMaintain&&!blocked} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} /></>}
    {area !== "credentials" && area !== "search" && <details className={styles.help}>
      <summary>AI 点数如何结算</summary>
      <p>1 AI 点等于 ¥0.01，精确到百万分之一点。发起调用前预留点数，完成后按已记录用量和当时的参考价与汇率结算，释放多余点数。缺少可靠用量时保留待确认状态。估算与厂商最终账单可能有差异。</p>

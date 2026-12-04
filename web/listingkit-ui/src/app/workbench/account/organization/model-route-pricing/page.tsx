@@ -1,8 +1,10 @@
 import { requireAccountUserId } from "@/lib/server/account-page-auth";
 import { ModelRoutePricingPage } from "@/components/workbench/account/model-route-pricing";
-import { modelServicesPath, readModelServicesNavigation } from "@/lib/contracts/model-services-navigation";
+import { modelServicesPath, platformProductImagesPath, readModelServicesNavigation } from "@/lib/contracts/model-services-navigation";
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const user = await requireAccountUserId(modelServicesPath);
-  return <ModelRoutePricingPage expectedUserId={user} navigation={readModelServicesNavigation(await searchParams)} />;
+  const query = await searchParams;
+  const openPlatformImages = query.setup === "product-images";
+  const user = await requireAccountUserId(openPlatformImages ? platformProductImagesPath : modelServicesPath);
+  return <ModelRoutePricingPage expectedUserId={user} navigation={readModelServicesNavigation(query)} openPlatformImages={openPlatformImages} />;
 }
