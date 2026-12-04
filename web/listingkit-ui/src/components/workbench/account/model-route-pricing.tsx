@@ -470,16 +470,20 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
    <select value={price.platformConnectionId??""} onChange={event=>{
     const channel=registered.data?.channels.find(item=>item.connection.connectionId===event.target.value)?.connection;
     const officialText=channel?.registration?.template==="openai-responses-v1";
+    const bailianText=channel?.registration?.template==="bailian-responses-v1";
     edit({...input,prices:input.prices.map((p,i)=>{
      if(i!==index)return p;
      if(!channel)return {...p,platformConnectionId:undefined};
-     const model=officialText?"gpt-6.2-sol":channel.channel==="grsai-responses"?(p.channel===channel.channel?p.model:""):"gpt-5.4-mini-2026-03-17";
+     const model=bailianText?"qwen4-max":officialText?"gpt-6.2-sol":channel.channel==="grsai-responses"?(p.channel===channel.channel?p.model:""):"gpt-5.4-mini-2026-03-17";
      const usageVersion=channel.channel==="openai-direct"&&!officialText?"openai-text-v1":"reference-text-totals-v1";
-     const changedOfficialPrice=officialText&&(p.platformConnectionId!==channel.connectionId||p.model!==model||
-      p.channel!==channel.channel||p.currency!=="USD"||p.usageVersion!==usageVersion);
-     return {...p,...(changedOfficialPrice?{rates:zeroRates,...interval,image:undefined}:{}),
-      platformConnectionId:channel.connectionId,channel:channel.channel,provider:"openai" as const,
-      model,region:"global",serviceType:"standard-sync",usageVersion,currency:officialText?"USD":p.currency};
+     const currency=bailianText?"CNY":officialText?"USD":p.currency;
+     const region=bailianText?"cn-beijing":"global";
+     const provider=bailianText?"qwen" as const:"openai" as const;
+     const changedFixedPrice=(officialText||bailianText||p.channel==="bailian-responses")&&(p.platformConnectionId!==channel.connectionId||p.model!==model||
+      p.channel!==channel.channel||p.currency!==currency||p.usageVersion!==usageVersion||p.region!==region||p.provider!==provider);
+     return {...p,...(changedFixedPrice?{rates:zeroRates,...interval,image:undefined}:{}),
+      platformConnectionId:channel.connectionId,channel:channel.channel,provider,
+      model,region,serviceType:"standard-sync",usageVersion,currency};
     })});
    }}><option value="">通用价目</option>{registered.data.channels.map(({connection})=><option value={connection.connectionId} key={connection.connectionId}>{connection.registration?.name}</option>)}</select>
  </label>}

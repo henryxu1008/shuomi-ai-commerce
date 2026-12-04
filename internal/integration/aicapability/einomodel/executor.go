@@ -90,7 +90,7 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 	}
 	route, err := e.Resolve(ctx, admissionMetadata(input))
 	if err != nil || input.Profile.BillingMode == aicapability.ModelUsageOnly && route.CredentialOwner != "" ||
-		input.Profile.AdapterPolicyVersion == OpenAIResponsesPolicy && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
+		standardResponsesAdapter(AdapterKind(input.Profile.AdapterKind)) && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	return route, nil

@@ -53,6 +53,10 @@ func PreparePlatformGRSaiText(ctx context.Context, db *gorm.DB) (Result, error) 
 	return prepareChannelTemplate(ctx, db, "platform-grsai-text", channelstore.EnableGRSaiResponsesRegistration)
 }
 
+func PreparePlatformBailianText(ctx context.Context, db *gorm.DB) (Result, error) {
+	return prepareChannelTemplate(ctx, db, "platform-bailian-text", channelstore.EnableBailianResponsesRegistration)
+}
+
 func prepareChannelTemplate(ctx context.Context, db *gorm.DB, target string, enable func(context.Context, *gorm.DB) (bool, error)) (Result, error) {
 	return prepare(ctx, db, target, "product_agent_owner", func(tx *gorm.DB, result *Result) error {
 		if !routestore.ManagedChannelSchemaInstalled(ctx, tx) {

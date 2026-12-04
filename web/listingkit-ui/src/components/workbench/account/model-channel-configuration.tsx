@@ -186,17 +186,20 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  }
  const grsai=connection?.registration?.template==="grsai-responses-v1";
  const officialText=connection?.registration?.template==="openai-responses-v1";
- const responsesText=grsai||officialText;
- const textOrganizations=officialText?list.data.openAIResponsesOrganizations??[]:list.data.grsaiOrganizations??list.data.organizations;
+ const bailianText=connection?.registration?.template==="bailian-responses-v1";
+ const fixedText=officialText||bailianText;
+ const responsesText=grsai||fixedText;
+ const textOrganizations=bailianText?list.data.bailianResponsesOrganizations??[]:officialText?list.data.openAIResponsesOrganizations??[]:list.data.grsaiOrganizations??list.data.organizations;
  const textModels=row?.publication?.textModels??[];
  const editingText=textModels.find(item=>item.model===opened?.model);
  const duplicateText=editor==="text-model"&&!editingText&&textModels.some(item=>item.model===textModelName.trim());
  const textModelPrices=editor==="text-model"&&opened?(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
-  item.channel===connection?.channel&&(!officialText||item.currency==="USD")&&item.platformConnectionId===id&&item.model===textModelName.trim()&&
+  item.channel===connection?.channel&&(!officialText||item.currency==="USD")&&(!bailianText||item.currency==="CNY")&&item.platformConnectionId===id&&item.model===textModelName.trim()&&
   item.usageVersion==="reference-text-totals-v1"&&Date.parse(item.effectiveFrom)<=opened.at&&opened.at<Date.parse(item.effectiveUntil)): [];
  const organizationCount=new Set([...(row?.publication?.organizations??[]), ...textModels.flatMap(item=>item.organizations)]).size;
  function openTextModel(target:NonNullable<typeof row>,now:()=>number,name="") {
-  setTextModelName(name||(target.connection.registration?.template==="openai-responses-v1"?"gpt-6.2-sol":""));
+  const provider=target.connection.registration?.template;
+  setTextModelName(name||(provider==="openai-responses-v1"?"gpt-6.2-sol":provider==="bailian-responses-v1"?"qwen4-max":""));
   openEdit("text-model",target,now,name||undefined);
  }
  const channelPrices=editor==="publish"&&opened?(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
@@ -252,7 +255,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     </div>}
    </section>
   </div>:row&&connection&&id?<div className={styles.stack}>
-   <p>{officialText?"OpenAI 官方文本":grsai?"GRSai 文本":connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {connection.enabled?"Key 已保存":"已停用"}</p>
+   <p>{bailianText?"阿里云百炼文本":officialText?"OpenAI 官方文本":grsai?"GRSai 文本":connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {connection.enabled?"Key 已保存":"已停用"}</p>
    {responsesText?<section aria-label="文本型号">
     {textModels.length===0&&<p>尚未添加文本型号。</p>}
     {textModels.map(item=><div className={styles.history} key={item.model}>
@@ -265,7 +268,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    <div className={styles.actions}>
     <Button variant="outline" onClick={()=>setSelected(undefined)}>返回渠道列表</Button>
     {list.data.canWrite&&<>
-     {responsesText?<Button disabled={blocked||!connection.enabled||textModels.length>=(officialText?1:32)} onClick={()=>openTextModel(row,Date.now)}>添加型号</Button>:
+     {responsesText?<Button disabled={blocked||!connection.enabled||textModels.length>=(fixedText?1:32)} onClick={()=>openTextModel(row,Date.now)}>添加型号</Button>:
       <Button disabled={blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now)}>设置开放企业与价目</Button>}
      <Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now)}>{connection.enabled?"轮换 Key":"重新录入 Key"}</Button>
      {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now)}>停用渠道</Button>}
@@ -333,8 +336,12 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       <option value="openai-mini-v1">OpenAI 官方</option><option value="openai-compatible-mini-v1">OpenAI-compatible</option>
       {list.data.openAIResponsesRegistration&&<option value="openai-responses-v1">OpenAI 官方文本（gpt-6.2-sol）</option>}
       {list.data.grsaiResponsesRegistration&&<option value="grsai-responses-v1">GRSai 文本</option>}
+      {list.data.bailianResponsesRegistration&&<option value="bailian-responses-v1">阿里云百炼文本（Qwen4-Max）</option>}
      </select></label>}
-     {template==="openai-compatible-mini-v1"?<label className={styles.field}>服务地址<input name="baseUrl" required type="url" placeholder="https://example.com/v1"/></label>:<p>服务地址 {template==="grsai-responses-v1"?"https://grsaiapi.com/v1":"https://api.openai.com/v1"}</p>}
+     {template==="bailian-responses-v1"?<label className={styles.field}>北京业务空间地址
+      <input key={template} name="baseUrl" required type="url" placeholder="https://workspace.cn-beijing.maas.aliyuncs.com"/>
+      <small>从百炼的「业务空间管理」复制 API Host，粘贴时加上 HTTPS 地址前缀。</small>
+     </label>:template==="openai-compatible-mini-v1"?<label className={styles.field}>服务地址<input key={template} name="baseUrl" required type="url" placeholder="https://example.com/v1"/></label>:<p>服务地址 {template==="grsai-responses-v1"?"https://grsaiapi.com/v1":"https://api.openai.com/v1"}</p>}
     </>}
     {(editor==="create"||editor==="rotate")&&<label className={styles.field}>API Key<input name="apiKey" required type="password" autoComplete="new-password" maxLength={4096}/></label>}
     {editor==="publish"&&<>
@@ -350,7 +357,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      <p>取消勾选并保存会停止向对应企业开放。</p>
     </>}
     {editor==="text-model"&&<>
-     {(editingText||officialText)?<p>型号 {textModelName}</p>:
+     {(editingText||fixedText)?<p>型号 {textModelName}</p>:
       <label className={styles.field}>准确型号<input required maxLength={128} value={textModelName} onChange={event=>setTextModelName(event.target.value)}/></label>}
      <label className={styles.field}>适用参考价<select key={textModelName} name="price" defaultValue={editingText?.priceId??""}>
       <option value="">尚未关联</option>
@@ -362,7 +369,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      <fieldset><legend>开放给指定企业</legend>
       {textOrganizations.map(org=><label key={org} className={styles.field}>
        <input type="checkbox" name="organizations" value={org} defaultChecked={editingText?.organizations.includes(org)}
-        disabled={officialText&&!editingText?.organizations.includes(org)&&(!row?.verifiedTextModels?.includes(textModelName)||textModelPrices.length===0)}/>
+        disabled={fixedText&&!editingText?.organizations.includes(org)&&(!row?.verifiedTextModels?.includes(textModelName)||textModelPrices.length===0)}/>
        <span>{organizations.find(item=>item.id===org)?.name??"企业编号 "+org}</span>
       </label>)}
      </fieldset>

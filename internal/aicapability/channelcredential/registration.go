@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -12,20 +13,25 @@ import (
 const BraveWebSearchConnection = "brave-web-search-v1"
 
 const (
-	OfficialMiniTemplate    = "openai-mini-v1"
-	CompatibleMiniTemplate  = "openai-compatible-mini-v1"
-	OfficialOpenAIBaseURL   = "https://api.openai.com/v1"
-	OfficialOpenAIChannel   = "openai-direct"
-	CompatibleOpenAIChannel = "openai-compatible"
-	OpenAIResponsesTemplate = "openai-responses-v1"
-	OpenAIResponsesModel    = "gpt-6.2-sol"
-	GRSaiResponsesTemplate  = "grsai-responses-v1"
-	GRSaiResponsesChannel   = "grsai-responses"
-	GRSaiResponsesBaseURL   = "https://grsaiapi.com/v1"
-	GRSaiImageTemplate      = "grsai-product-image-v1"
-	GRSaiImageChannel       = "grsai-product-image"
-	ToAPIsImageTemplate     = "toapis-product-image-v1"
-	ToAPIsImageChannel      = "toapis-product-image"
+	OfficialMiniTemplate     = "openai-mini-v1"
+	CompatibleMiniTemplate   = "openai-compatible-mini-v1"
+	OfficialOpenAIBaseURL    = "https://api.openai.com/v1"
+	OfficialOpenAIChannel    = "openai-direct"
+	CompatibleOpenAIChannel  = "openai-compatible"
+	OpenAIResponsesTemplate  = "openai-responses-v1"
+	OpenAIResponsesModel     = "gpt-6.2-sol"
+	BailianResponsesTemplate = "bailian-responses-v1"
+	BailianResponsesChannel  = "bailian-responses"
+	BailianResponsesProvider = "bailian"
+	BailianResponsesRegion   = "cn-beijing"
+	BailianResponsesModel    = "qwen4-max"
+	GRSaiResponsesTemplate   = "grsai-responses-v1"
+	GRSaiResponsesChannel    = "grsai-responses"
+	GRSaiResponsesBaseURL    = "https://grsaiapi.com/v1"
+	GRSaiImageTemplate       = "grsai-product-image-v1"
+	GRSaiImageChannel        = "grsai-product-image"
+	ToAPIsImageTemplate      = "toapis-product-image-v1"
+	ToAPIsImageChannel       = "toapis-product-image"
 )
 
 // PlatformOwner is reserved for platform-owned channels, never an IdP organization.
@@ -91,7 +97,7 @@ func (cmd RegistrationCommand) Validate() error {
 		Template: cmd.Registration.Template, Name: cmd.Registration.Name,
 		Account: cmd.Account, APIKey: cmd.Secret,
 	}
-	if input.Template == CompatibleMiniTemplate ||
+	if input.Template == CompatibleMiniTemplate || input.Template == BailianResponsesTemplate ||
 		input.Template == GRSaiImageTemplate && cmd.BaseURL == aicapability.GRSaiProductImageChinaBaseURL {
 		input.BaseURL = cmd.BaseURL
 	}
@@ -127,6 +133,12 @@ func NewRegistrationCommand(org, actor, key string, input RegistrationInput) (Re
 		if org != PlatformOwner || input.BaseURL != "" {
 			return RegistrationCommand{}, ErrInvalid
 		}
+	case BailianResponsesTemplate:
+		base = BailianResponsesBaseURL(input.BaseURL)
+		if org != PlatformOwner || base == "" {
+			return RegistrationCommand{}, ErrInvalid
+		}
+		channel, provider, region = BailianResponsesChannel, BailianResponsesProvider, BailianResponsesRegion
 	case GRSaiResponsesTemplate:
 		if org != PlatformOwner || input.BaseURL != "" {
 			return RegistrationCommand{}, ErrInvalid
@@ -163,6 +175,26 @@ func NewRegistrationCommand(org, actor, key string, input RegistrationInput) (Re
 		Registration: Registration{OrganizationID: org, ConnectionID: id, Template: input.Template,
 			Name: input.Name, Revision: 1},
 	}, nil
+}
+
+var bailianResponsesHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cn-beijing\.maas\.aliyuncs\.com$`)
+
+// BailianResponsesBaseURL canonicalizes the Beijing workspace address used by
+// the registered channel. Every request uses the canonical Responses base.
+func BailianResponsesBaseURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || !ValidOrigin(raw) || u.Scheme != "https" ||
+		strings.ContainsAny(raw, "?#%\\") || u.User != nil || u.Opaque != "" ||
+		u.Host != u.Hostname() || !bailianResponsesHost.MatchString(u.Host) {
+		return ""
+	}
+	const basePath = "/compatible-mode/v1"
+	switch u.Path {
+	case "", "/", basePath, basePath + "/":
+		return "https://" + u.Host + basePath
+	default:
+		return ""
+	}
 }
 
 // CompatibleBaseURL checks the fixed Chat Completions template's URL shape.

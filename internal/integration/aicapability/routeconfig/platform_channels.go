@@ -23,6 +23,8 @@ type PlatformChannels struct {
 	Management                        *credential.Management
 	TextEvidence                      []PlatformTextEvidence
 	OpenAITextEvidence                []OpenAITextEvidence
+	BailianTextEvidence               []BailianTextEvidence
+	BailianResponsesRegistration      bool
 	OpenAIResponsesRegistration       bool
 	GRSaiResponsesRegistration        bool
 }
@@ -100,7 +102,7 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 					return nil, err
 				}
 				for _, model := range publication.TextModels {
-					if _, ok := s.textModelEvidence(row.Registration.Template, row.ConnectionID, meta.Reference, model.Model); ok {
+					if _, ok := s.textModelEvidence(row.Registration.Template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL); ok {
 						v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
 					}
 				}

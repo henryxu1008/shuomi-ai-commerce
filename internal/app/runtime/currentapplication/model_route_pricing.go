@@ -23,6 +23,7 @@ type ModelRoutePricingConfig struct {
 	Writer                         *DatabaseConfig                  `json:"writer,omitempty"`
 	Bindings                       []qualified.Definition           `json:"bindings,omitempty"`
 	OpenAITextEvidence             []qualified.OpenAITextEvidence   `json:"openAITextEvidence,omitempty"`
+	BailianTextEvidence            []qualified.BailianTextEvidence  `json:"bailianTextEvidence,omitempty"`
 	PlatformTextEvidence           []qualified.PlatformTextEvidence `json:"platformTextEvidence,omitempty"`
 	AutomaticFX                    *AutomaticFXConfig               `json:"automaticFX,omitempty"`
 }
@@ -62,6 +63,9 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 		return nil, nil
 	}
 	if err := qualified.ValidateOpenAITextEvidence(m.OpenAITextEvidence); err != nil {
+		return nil, err
+	}
+	if err := qualified.ValidateBailianTextEvidence(m.BailianTextEvidence); err != nil {
 		return nil, err
 	}
 	if err := qualified.ValidatePlatformTextEvidence(m.PlatformTextEvidence); err != nil {
