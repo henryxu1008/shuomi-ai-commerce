@@ -138,7 +138,7 @@ describe("WorkspaceAppShell", () => {
       }
     }
     const dialog = await openSwitchDialog(user);
-    await user.selectOptions(dialog.getByRole("combobox", { name: "选择企业" }), "org-b");
+    await user.click(dialog.getByRole("radio", { name: /星海贸易/ }));
     await user.click(dialog.getByRole("button", { name: "确认切换" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       "/api/workbench/context/effective-organization", expect.objectContaining({ method: "PUT" }),
@@ -567,9 +567,9 @@ describe("WorkspaceAppShell", () => {
     expect(screen.getByRole("button", { name: "显示主题" })).toBeVisible();
 
     const dialog = await openSwitchDialog(user);
-    const switcher = dialog.getByRole("combobox", { name: "选择企业" });
-    expect(switcher).toHaveValue("");
-    await user.selectOptions(switcher, "org-b");
+    expect(dialog.getByText("尚未选择企业")).toBeVisible();
+    expect(dialog.queryByRole("radio", { checked: true })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("radio", { name: /星海贸易/ }));
     expect(screen.queryByText("organization child")).not.toBeInTheDocument();
     await user.click(dialog.getByRole("button", { name: "确认切换" }));
 
@@ -723,7 +723,7 @@ describe("WorkspaceAppShell", () => {
     renderShell();
     const user = userEvent.setup();
     const dialog = await openSwitchDialog(user);
-    await user.selectOptions(dialog.getByRole("combobox", { name: "选择企业" }), "org-b");
+    await user.click(dialog.getByRole("radio", { name: /星海贸易/ }));
     await user.click(dialog.getByRole("button", { name: "确认切换" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(

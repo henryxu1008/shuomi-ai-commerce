@@ -168,9 +168,10 @@ async function select(page, context, key) {
   const response = await switched;
   ensure(response.status() === 200 && (await response.json()).effectiveOrganizationId === organization.id);
   const { expect } = await import("@playwright/test");
-  const switcher = await openOrganizationSwitcher(page);
-  await expect(switcher).toHaveValue(organization.id);
-  await expect(switcher).toBeEnabled();
+  const dialog = await openOrganizationSwitcher(page);
+  const current = dialog.getByRole("radio", { checked: true });
+  await expect(current).toHaveValue(organization.id);
+  await expect(current).toBeEnabled();
   await page.keyboard.press("Escape");
   const result = await api(context, "/api/workbench/context");
   ensure(result.status === 200 && result.body.effectiveOrganizationId === organization.id);
