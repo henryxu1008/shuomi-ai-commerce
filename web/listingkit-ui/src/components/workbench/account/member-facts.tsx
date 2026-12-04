@@ -49,14 +49,14 @@ export function MemberStats({ scope }: { scope: MemberScope }) {
         <small>当前企业管理员角色授权</small>
       </article>
       <article>
-        <span>邀请中</span>
-        <strong>{value(invites, invites.data?.pending)}</strong>
-        <small>尚未结束且未过期的正式邀请</small>
-      </article>
-      <article>
         <span>已停用</span>
         <strong>{value(summary, summary.data?.inactive)}</strong>
         <small>当前企业停用的授权</small>
+      </article>
+      <article>
+        <span>邀请中</span>
+        <strong>{value(invites, invites.data?.pending)}</strong>
+        <small>尚未结束且未过期的正式邀请</small>
       </article>
     </section>
   );

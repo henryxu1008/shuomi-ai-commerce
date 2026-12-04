@@ -1,18 +1,38 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { MemberError, MemberScope } from "@/lib/api/members";
+import { isMembershipAuthorityFailure, MemberError, MemberScope } from "@/lib/api/members";
 import { createEnterpriseRole, createRoleInput, EnterpriseRole, EnterpriseRoles, getEnterpriseRoles, saveEnterpriseRole, saveRoleInput } from "@/lib/api/enterprise-roles";
-import { AccountDialog } from "./account-dialog";
 import { z } from "zod";
 import { enterpriseRoleKey } from "@/lib/api/enterprise-role-schema";
+import { Card } from "@/components/ui/card";
+import { AccountDialog } from "./account-dialog";
+import { AccountShell } from "./account-shell";
+import { OrganizationIdentity } from "./organization-identity";
+import { ConsoleState } from "../console/console-page";
+import accountStyles from "./account.module.css";
+import memberStyles from "./members.module.css";
 import styles from "./roles.module.css";
 
 type Intent = { key: string; id: string; input: { name?: string; modules: string[]; expectedVersion?: number } };
-export function RolePermissions({ scope, onChanged, onAuthorityFailure }: { scope: MemberScope; onChanged: () => void; onAuthorityFailure: (failure: unknown) => void }) {
-  const query = useQuery({ queryKey: ["enterprise-roles", scope.expectedUserId, scope.expectedOrganizationId], queryFn: async ({ signal }) => { try { return await getEnterpriseRoles({ ...scope, signal }); } catch (failure) { if (!signal.aborted) onAuthorityFailure(failure); throw failure; } }, gcTime: 0, staleTime: 0, retry: false });
-  const [selected, setSelected] = useState("listingkit_admin"), [creating, setCreating] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(""), [intent, setIntent] = useState<Intent | null>(null), [storageError, setStorageError] = useState(false);
+export function RolePermissions({ scope, organizationName }: { scope: MemberScope; organizationName: string }) {
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: ["enterprise-roles", scope.expectedUserId, scope.expectedOrganizationId],
+    queryFn: ({ signal }) => getEnterpriseRoles({ ...scope, signal }),
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  });
+  const [selected, setSelected] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [intent, setIntent] = useState<Intent | null>(null);
+  const [storageError, setStorageError] = useState(false);
+  const [authorityFailed, setAuthorityFailed] = useState(false);
   const key = `enterprise-role.intent:${JSON.stringify([scope.expectedUserId, scope.expectedOrganizationId])}`;
   const controller = useRef<AbortController | null>(null), active = useRef(false);
   useEffect(() => {
@@ -21,38 +41,137 @@ export function RolePermissions({ scope, onChanged, onAuthorityFailure }: { scop
     return () => c.abort();
   }, [key]);
   async function run(value: Intent) {
-    const c = controller.current; if (!c || c.signal.aborted || active.current || !query.data?.canManage || storageError) return;
+    const c = controller.current; if (!c || c.signal.aborted || active.current || !query.data?.canManage || query.isFetching || authorityFailed || storageError) return;
     active.current = true; setBusy(true); setError("");
     try {
       sessionStorage.setItem(key, JSON.stringify(value)); setIntent(value);
       const request = { ...scope, signal: c.signal };
-      const result = value.id ? await saveEnterpriseRole(request, value.key, value.id, saveRoleInput.parse(value.input)) : await createEnterpriseRole(request, value.key, createRoleInput.parse(value.input));
-      if (!c.signal.aborted) { sessionStorage.removeItem(key); setIntent(null); setSelected(result.role.id); setCreating(false); await query.refetch(); onChanged(); }
+      if (value.id) await saveEnterpriseRole(request, value.key, value.id, saveRoleInput.parse(value.input));
+      else await createEnterpriseRole(request, value.key, createRoleInput.parse(value.input));
+      if (!c.signal.aborted) {
+        sessionStorage.removeItem(key);
+        setIntent(null);
+        setSelected(null);
+        setCreating(false);
+        await query.refetch();
+        void queryClient.invalidateQueries({ queryKey: ["members", scope.expectedUserId, scope.expectedOrganizationId] });
+      }
     } catch (failure) {
       if (!c.signal.aborted) {
-        setCreating(false);
-        onAuthorityFailure(failure);
-        if (failure instanceof MemberError && [400, 403, 409].includes(failure.status)) { sessionStorage.removeItem(key); setIntent(null); void query.refetch(); }
-        setError(failure instanceof MemberError && failure.status === 409 ? "角色已变化或名称已存在，请重新读取后修改。" : "本次尚未取得保存结果；请核实原操作，避免重复创建。");
+        if (isMembershipAuthorityFailure(failure)) {
+          setAuthorityFailed(true);
+          setCreating(false);
+          setSelected(null);
+        }
+        if (failure instanceof MemberError && [400, 403, 409].includes(failure.status)) {
+          sessionStorage.removeItem(key);
+          setIntent(null);
+          if (!isMembershipAuthorityFailure(failure)) void query.refetch();
+          setError(failure.status === 409 ? "角色已变化或名称已存在，请重新读取后修改。" : "无法保存，请检查角色名称和所选权限后重试。");
+        } else {
+          setCreating(false);
+          setSelected(null);
+          setError("本次尚未取得保存结果，请核实原操作。");
+        }
       }
     } finally { active.current = false; if (!c.signal.aborted) setBusy(false); }
   }
-  if (query.isPending) return <p role="status">正在读取当前企业的角色权限…</p>;
-  if (query.isError) return <div role="alert">角色权限暂不可用。<Button variant="outline" onClick={() => void query.refetch()}>重新读取角色</Button></div>;
-  const data = query.data, role = data.items.find(r => r.id === selected) ?? data.items[0];
-  return <>
-    {(error || storageError) && <p className={styles.notice} role="alert">{storageError ? "无法读取已保存的操作标识，暂不能更改角色。" : error}</p>}
-    {intent && <div className={styles.notice}><p>有一项角色保存结果待确认。原操作标识：{intent.key}</p><Button disabled={busy || !data.canManage} variant="outline" onClick={() => void run(intent)}>核实原保存</Button></div>}
-    <div className={styles.layout}><aside className={styles.roleList} aria-label="企业角色"><h2>角色</h2><p>系统角色</p>{data.items.filter(r => r.system).map(r => <RoleButton key={r.id} role={r} selected={role.id === r.id} disabled={busy || !!intent} choose={() => setSelected(r.id)} />)}<p>自定义角色</p>{data.items.filter(r => !r.system).map(r => <RoleButton key={r.id} role={r} selected={role.id === r.id} disabled={busy || !!intent} choose={() => setSelected(r.id)} />)}{data.items.length === 1 && <small>尚未创建自定义角色</small>}<Button className={styles.newRole} variant="outline" disabled={!data.canCreate || busy || !!intent || storageError} onClick={() => setCreating(true)}>＋ 新建角色</Button>{!data.canCreate && data.canManage && <small>当前企业没有可用的新角色槽位</small>}</aside>
-      <RoleEditor key={`${role.id}:${role.version}`} role={role} data={data} disabled={busy || !!intent || storageError || query.isFetching} onSave={modules => void run({ key: crypto.randomUUID(), id: role.id, input: { modules, expectedVersion: role.version } })} />
-    </div>
-    {creating && <AccountDialog title="新建角色" onClose={() => { if (!busy) setCreating(false); }}><NewRole data={data} disabled={busy || !!intent} cancel={() => setCreating(false)} submit={(name, modules) => void run({ key: crypto.randomUUID(), id: "", input: { name, modules } })} /></AccountDialog>}
-  </>;
+  const data = query.isSuccess && !authorityFailed ? query.data : undefined;
+  const role = data?.items.find(item => item.id === selected);
+  const formOpen = creating || !!role;
+  const locked = busy || !!intent || storageError || query.isFetching;
+  const mayCreate = !!data?.canCreate && !locked;
+  const refresh = async () => {
+    const result = await query.refetch();
+    if (result.isSuccess) setAuthorityFailed(false);
+  };
+  const closeDialog = () => {
+    if (busy) return;
+    setCreating(false);
+    setSelected(null);
+    setError("");
+  };
+
+  return <AccountShell pathname="/workbench/account/organization/roles" title="角色权限"
+    description="查看企业角色及其可用模块。自定义角色可分配给企业成员。"
+    actions={data?.canManage ? <div className={styles.createAction}>
+      <Button disabled={!mayCreate} onClick={() => setCreating(true)}>新建角色</Button>
+      {!data.canCreate && <small>当前企业没有可用的角色名额</small>}
+    </div> : undefined}>
+    {query.isPending ? <ConsoleState kind="loading" title="正在读取当前企业的角色权限" /> :
+      !data ? <ConsoleState kind="error" title="角色权限暂不可用">
+        <Button variant="outline" disabled={query.isFetching} onClick={() => void refresh()}>重新读取角色</Button>
+      </ConsoleState> :
+      <div className={styles.page}>
+        <Card className={accountStyles.enterpriseHeader}><OrganizationIdentity name={organizationName} detail="当前企业" /></Card>
+        <RoleSummary data={data} />
+        {(storageError || (error && !formOpen)) && <p className={styles.notice} role="alert">
+          {storageError ? "暂不能更改角色，请检查浏览器是否允许保存操作信息。" : error}
+        </p>}
+        {intent && <div className={styles.notice}>
+          <p>有一项角色保存结果待确认。操作编号：{intent.key}</p>
+          <Button disabled={busy || !data.canManage || query.isFetching || storageError} variant="outline" onClick={() => void run(intent)}>核实原保存</Button>
+        </div>}
+        <section className={memberStyles.listPanel} aria-labelledby="organization-role-list">
+          <h2 id="organization-role-list">企业角色</h2>
+          <div className={styles.tableWrap} role="region" aria-label="角色表格，可横向滚动" tabIndex={0}>
+            <table className={styles.table}>
+              <thead><tr><th scope="col">角色名称</th><th scope="col">权限范围</th><th scope="col">性质</th><th scope="col">操作</th></tr></thead>
+              <tbody>{data.items.map(item => {
+                const modules = data.catalog.filter(module => item.modules.includes(module.id)).map(module => module.label);
+                const action = item.system || !data.canManage ? "查看权限" : "配置权限";
+                return <tr key={item.id}>
+                  <th scope="row">{item.name}</th>
+                  <td>{modules.join("、") || "未配置模块权限"}</td>
+                  <td>{item.system ? "系统角色" : "自定义角色"}</td>
+                  <td><Button variant="ghost" disabled={locked} aria-label={action + "：" + item.name} onClick={() => setSelected(item.id)}>{action}</Button></td>
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>
+          <Button asChild variant="outline"><Link href="/workbench/account/organization/members" prefetch={false}>管理成员角色</Link></Button>
+        </section>
+        {creating && <AccountDialog title="新建角色" onClose={closeDialog} className={styles.permissionDialog}>
+          {error && <p className={styles.notice} role="alert">{error}</p>}
+          <NewRole data={data} disabled={locked || !data.canCreate} cancel={closeDialog} submit={(name, modules) => void run({ key: crypto.randomUUID(), id: "", input: { name, modules } })} />
+        </AccountDialog>}
+        {role && <AccountDialog title={role.system || !data.canManage ? "查看角色权限" : "配置角色权限"} onClose={closeDialog} className={styles.permissionDialog}>
+          {error && <p className={styles.notice} role="alert">{error}</p>}
+          <RoleEditor key={role.id + ":" + role.version} role={role} data={data} disabled={locked} busy={busy} onCancel={closeDialog}
+            onSave={modules => void run({ key: crypto.randomUUID(), id: role.id, input: { modules, expectedVersion: role.version } })} />
+        </AccountDialog>}
+      </div>}
+  </AccountShell>;
 }
-function RoleButton({ role, selected, disabled, choose }: { role: EnterpriseRole; selected: boolean; disabled: boolean; choose: () => void }) { return <button type="button" className={styles.roleButton} aria-pressed={selected} disabled={disabled} onClick={choose}>{role.name}{role.system && <span> · 系统</span>}</button>; }
-function RoleEditor({ role, data, disabled, onSave }: { role: EnterpriseRole; data: EnterpriseRoles; disabled: boolean; onSave: (modules: string[]) => void }) {
-  const [modules, setModules] = useState(role.modules), changed = [...modules].sort().join() !== [...role.modules].sort().join();
-  return <section className={styles.configuration} aria-label="角色模块权限"><header><div><h2>{role.name}</h2><p>{role.system ? "下方展示系统角色完整拥有的模块权限，系统角色不可修改。" : "角色只控制模块是否可用，不包含企业管理与财务权限。"}</p></div>{!role.system && <Button disabled={disabled || !data.canManage || !changed} onClick={() => onSave(modules)}>保存</Button>}</header><p>{role.system ? "其他角色的额外授权请查看成员的实际权限。" : "展开一级菜单，添加或移除子菜单，完成后点击保存。"}</p><ModuleTree catalog={data.catalog} modules={modules} disabled={disabled || role.system || !data.canManage} change={setModules} readOnly={role.system} /></section>;
+
+function RoleSummary({ data }: { data: EnterpriseRoles }) {
+  const system = data.items.filter(role => role.system).length;
+  return <section className={memberStyles.roleMetrics} aria-label="角色摘要">
+    <article><span>系统角色</span><strong>{system}</strong><small>管理员权限由系统管理</small></article>
+    <article><span>自定义角色</span><strong>{data.items.length - system}</strong><small>由企业按需设置</small></article>
+  </section>;
+}
+
+function RoleEditor({ role, data, disabled, busy, onCancel, onSave }: {
+  role: EnterpriseRole;
+  data: EnterpriseRoles;
+  disabled: boolean;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (modules: string[]) => void;
+}) {
+  const [modules, setModules] = useState(role.modules);
+  const editable = !role.system && data.canManage;
+  const changed = modules.length !== role.modules.length || modules.some(module => !role.modules.includes(module));
+  return <section className={styles.configuration} aria-label="角色模块权限">
+    <h3>{role.name}</h3>
+    <p>{role.system ? "管理员的模块权限由系统管理，仅供查看。" : "角色控制可使用的业务模块。企业管理和财务权限按现有授权单独管理。"}</p>
+    <ModuleTree catalog={data.catalog} modules={modules} disabled={disabled || !editable} change={setModules} readOnly={!editable} />
+    <footer>
+      <Button variant="outline" disabled={busy} onClick={onCancel}>{editable ? "取消" : "关闭"}</Button>
+      {editable && <Button disabled={disabled || !changed} onClick={() => onSave(modules)}>保存</Button>}
+    </footer>
+  </section>;
 }
 function NewRole({ data, disabled, submit, cancel }: { data: EnterpriseRoles; disabled: boolean; submit: (name: string, modules: string[]) => void; cancel: () => void }) {
   const [name, setName] = useState(""), [modules, setModules] = useState<string[]>([]);
@@ -61,5 +180,5 @@ function NewRole({ data, disabled, submit, cancel }: { data: EnterpriseRoles; di
 function ModuleTree({ catalog, modules, disabled, change, checkboxes = false, readOnly = false }: { catalog: EnterpriseRoles["catalog"]; modules: string[]; disabled: boolean; change: (modules: string[]) => void; checkboxes?: boolean; readOnly?: boolean }) {
   const groups = [...new Set(catalog.map(m => m.group))];
   const toggle = (id: string) => change(modules.includes(id) ? modules.filter(m => m !== id) : [...modules, id]);
-  return <div className={checkboxes ? styles.checkTree : styles.moduleTree}>{groups.map(group => <details key={group} className={styles.group}><summary><strong>{group}</strong><span>{catalog.filter(m => m.group === group && modules.includes(m.id)).length}项</span></summary><div>{catalog.filter(m => m.group === group).map(module => <div className={styles.module} key={module.id}>{checkboxes ? <label><input type="checkbox" checked={modules.includes(module.id)} disabled={disabled || !module.available} onChange={() => toggle(module.id)} />{module.label}</label> : <span>{module.label}</span>}{!module.available ? <small>尚未开放</small> : !checkboxes && (readOnly ? <small>{modules.includes(module.id) ? "已包含" : "未包含"}</small> : <Button variant="outline" size="sm" disabled={disabled} aria-label={`${modules.includes(module.id) ? "移除" : "添加"}${module.label}`} onClick={() => toggle(module.id)}>{modules.includes(module.id) ? "移除" : "添加"}</Button>)}</div>)}</div></details>)}</div>;
+  return <div className={checkboxes ? undefined : styles.moduleTree}>{groups.map(group => <details key={group} className={styles.group}><summary><strong>{group}</strong><span>{catalog.filter(m => m.group === group && modules.includes(m.id)).length}项</span></summary><div>{catalog.filter(m => m.group === group).map(module => <div className={styles.module} key={module.id}>{checkboxes ? <label><input type="checkbox" checked={modules.includes(module.id)} disabled={disabled || !module.available} onChange={() => toggle(module.id)} />{module.label}</label> : <span>{module.label}</span>}{!module.available ? <small>尚未开放</small> : !checkboxes && (readOnly ? <small>{modules.includes(module.id) ? "已包含" : "未包含"}</small> : <Button variant="outline" size="sm" disabled={disabled} aria-label={`${modules.includes(module.id) ? "移除" : "添加"}${module.label}`} onClick={() => toggle(module.id)}>{modules.includes(module.id) ? "移除" : "添加"}</Button>)}</div>)}</div></details>)}</div>;
 }
