@@ -113,7 +113,13 @@ func FreezePlatformPrices(in PlatformPricesInput, revision string, previous *Pla
 		if p.Version != "" || !ValidFact(p.Region, 64) || !ValidFact(p.ServiceType, 64) || !ValidFact(p.ID, 64) || !ValidFact(p.Model, 128) || !ValidFact(p.Channel, 128) || !officialPriceHost(p.SourceURL, p.Provider) || !validPriceInterval(p.VerifiedAt, p.EffectiveFrom, p.EffectiveUntil, now) {
 			return out, ErrInvalid
 		}
-		if p.PlatformConnectionID != "" && (!credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "openai" ||
+		if p.Channel == credential.BailianResponsesChannel {
+			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "qwen" ||
+				p.Model != credential.BailianResponsesModel || p.Region != credential.BailianResponsesRegion || p.Currency != "CNY" ||
+				p.ServiceType != "standard-sync" || p.Image != nil || p.UsageVersion != aicapability.ReferenceTextTotalsV1 {
+				return out, ErrInvalid
+			}
+		} else if p.PlatformConnectionID != "" && (!credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "openai" ||
 			p.ServiceType != "standard-sync" || p.Image != nil || (p.Channel != credential.OfficialOpenAIChannel && p.Channel != credential.CompatibleOpenAIChannel && p.Channel != credential.GRSaiResponsesChannel)) {
 			return out, ErrInvalid
 		}

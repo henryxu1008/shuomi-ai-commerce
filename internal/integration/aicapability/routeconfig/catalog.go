@@ -166,8 +166,9 @@ func qualifyDefinition(def Definition, id string, row d.Credential) (d.Binding, 
 	}
 	if def.Text != nil {
 		p := def.Text.ShapeProfile()
-		if row.EndpointDigest != p.EndpointIdentityDigest ||
-			(p.AdapterPolicyVersion == governed.GRSaiResponsesPolicy || p.AdapterPolicyVersion == governed.OpenAIResponsesPolicy) && row.Reference != def.Text.AdmittedCredentialVersion {
+		versionBound := p.AdapterPolicyVersion == governed.GRSaiResponsesPolicy || p.AdapterPolicyVersion == governed.OpenAIResponsesPolicy ||
+			p.AdapterPolicyVersion == governed.BailianResponsesPolicy
+		if row.EndpointDigest != p.EndpointIdentityDigest || versionBound && row.Reference != def.Text.AdmittedCredentialVersion {
 			return d.Binding{}, d.ErrNeedsConfiguration
 		}
 		p.ConnectionID, p.CredentialVersion = def.ConnectionID, row.Reference

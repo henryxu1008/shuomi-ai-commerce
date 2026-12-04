@@ -38,6 +38,7 @@ type AdapterKind string
 const (
 	AdapterOpenAIResponses       AdapterKind = "openai-responses"
 	AdapterGRSaiResponses        AdapterKind = "grsai-responses"
+	AdapterBailianResponses      AdapterKind = "bailian-responses"
 	AdapterOpenAICompatible      AdapterKind = "openai-compatible"
 	AdapterClaudeNative          AdapterKind = "claude-native"
 	AdapterGoogleInteractions    AdapterKind = "google-interactions"
@@ -82,7 +83,7 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 	}
 	maxTokens := cfg.MaximumOutputTokens
 	switch cfg.Adapter {
-	case AdapterGRSaiResponses, AdapterOpenAIResponses:
+	case AdapterGRSaiResponses, AdapterOpenAIResponses, AdapterBailianResponses:
 		return newResponsesTextComponent(cfg, guard), nil
 	case AdapterGoogleGenerateContent:
 		thinking := geminiThinkingConfig(cfg.ThinkingMode)
@@ -213,7 +214,11 @@ func validEndpoint(raw string) bool {
 }
 
 func isResponsesTextAdapter(adapter AdapterKind) bool {
-	return adapter == AdapterGRSaiResponses || adapter == AdapterOpenAIResponses
+	return adapter == AdapterGRSaiResponses || standardResponsesAdapter(adapter)
+}
+
+func standardResponsesAdapter(adapter AdapterKind) bool {
+	return adapter == AdapterOpenAIResponses || adapter == AdapterBailianResponses
 }
 
 // ValidEndpoint uses the same endpoint admission rule as the final transport.
@@ -225,6 +230,9 @@ func ValidAdapterEndpoint(adapter AdapterKind, raw string) bool {
 	}
 	if adapter == AdapterGRSaiResponses {
 		return raw == credential.GRSaiResponsesBaseURL
+	}
+	if adapter == AdapterBailianResponses {
+		return raw != "" && credential.BailianResponsesBaseURL(raw) == raw
 	}
 	if adapter == AdapterGoogleGenerateContent {
 		u, err := url.Parse(raw)
@@ -271,7 +279,7 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		cfg.MaximumOutputTokens > 4096 || cfg.SingleImage != nil || cfg.chatImages != nil || cfg.visionText != nil) {
 		return nil, ErrInvalid
 	}
-	if cfg.Adapter == AdapterOpenAIResponses && cfg.MaximumOutputTokens < 16 {
+	if standardResponsesAdapter(cfg.Adapter) && cfg.MaximumOutputTokens < 16 {
 		return nil, ErrInvalid
 	}
 	if cfg.Adapter == AdapterGoogleGenerateContent {
@@ -365,8 +373,8 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.URL.Scheme != g.endpoint.Scheme || !strings.EqualFold(req.URL.Host, g.endpoint.Host) ||
 		!strings.HasPrefix(req.URL.EscapedPath(), strings.TrimSuffix(g.endpoint.EscapedPath(), "/")+"/") ||
 		req.URL.RawQuery != "" || req.URL.Fragment != "" || req.Body == nil ||
-		isResponsesTextAdapter(g.cfg.Adapter) && (req.URL.EscapedPath() != "/v1/responses" || req.URL.ForceQuery || req.URL.User != nil) ||
-		g.cfg.Adapter == AdapterOpenAIResponses && req.Host != "" && !strings.EqualFold(req.Host, g.endpoint.Host) ||
+		isResponsesTextAdapter(g.cfg.Adapter) && (req.URL.EscapedPath() != g.endpoint.EscapedPath()+"/responses" || req.URL.ForceQuery || req.URL.User != nil) ||
+		standardResponsesAdapter(g.cfg.Adapter) && req.Host != "" && !strings.EqualFold(req.Host, g.endpoint.Host) ||
 		(g.cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || g.cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy) && req.URL.EscapedPath() != "/v1/chat/completions" ||
 		(g.cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || g.cfg.chatImages != nil) && req.URL.EscapedPath() != "/v1/chat/completions" ||
 		g.cfg.Adapter == AdapterGoogleInteractions && req.URL.EscapedPath() != "/v1beta/interactions" ||
@@ -415,7 +423,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	diagnostic.response(response.StatusCode, response.Header.Get("X-Request-Id"), nil, g.cfg.Adapter)
 	contentType := response.Header.Get("Content-Type")
 	jsonResponse := strings.HasPrefix(contentType, "application/json")
-	if g.cfg.Adapter == AdapterOpenAIResponses {
+	if standardResponsesAdapter(g.cfg.Adapter) {
 		mediaType, _, err := mime.ParseMediaType(contentType)
 		jsonResponse = err == nil && mediaType == "application/json"
 	}
