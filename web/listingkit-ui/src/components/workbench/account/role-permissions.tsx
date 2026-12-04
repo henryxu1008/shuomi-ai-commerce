@@ -10,6 +10,7 @@ import { enterpriseRoleKey } from "@/lib/api/enterprise-role-schema";
 import { Card } from "@/components/ui/card";
 import { AccountDialog } from "./account-dialog";
 import { AccountShell } from "./account-shell";
+import { administratorOperationGroups, getAdministratorModuleDisplay } from "./administrator-permission-display";
 import { OrganizationIdentity } from "./organization-identity";
 import { ConsoleState } from "../console/console-page";
 import accountStyles from "./account.module.css";
@@ -17,24 +18,6 @@ import memberStyles from "./members.module.css";
 import styles from "./roles.module.css";
 
 type Intent = { key: string; id: string; input: { name?: string; modules: string[]; expectedVersion?: number } };
-
-const administratorOperationGroups = new Map<string, { label: string; operations: Record<string, string[]> }>([
-  ["plans", {
-    label: "套餐与权益",
-    operations: {
-      "workbench.commercial.read": ["查看套餐与权益"],
-      "workbench.commercial.purchase": ["购买资源"],
-      "workbench.commercial.wallet_topup": ["企业钱包充值"],
-    },
-  }],
-  ["members", {
-    label: "成员与权限",
-    operations: {
-      "workbench.organization_member.read": ["查看成员"],
-      "workbench.organization_member.manage": ["邀请成员", "管理自定义角色", "调整成员角色"],
-    },
-  }],
-]);
 
 export function RolePermissions({ scope, organizationName }: { scope: MemberScope; organizationName: string }) {
   const queryClient = useQueryClient();
@@ -215,16 +198,13 @@ function ModuleTree({ catalog, modules, disabled, change, checkboxes = false, re
       const count = groupModules.filter(module => modules.includes(module.id)).length;
       const rows = groupModules.map(module => {
         const included = modules.includes(module.id);
-        const administratorModule = administratorPermissions !== undefined ? administratorOperationGroups.get(module.id) : undefined;
+        const administratorModule = administratorPermissions === undefined ? null : getAdministratorModuleDisplay(module.id, administratorPermissions);
         if (administratorModule) {
-          const operations = Object.entries(administratorModule.operations)
-            .filter(([permission]) => administratorPermissions?.includes(permission))
-            .flatMap(([, labels]) => labels);
           return <div className={`${styles.module} ${styles.grantedModule}`} key={module.id}>
             {administratorModule.label !== group && <span>{administratorModule.label}</span>}
-            {operations.length > 0
-              ? <ul>{operations.map(operation => <li key={operation}>{operation}</li>)}</ul>
-              : <small>{administratorPermissions ? "未包含" : "暂无法确认操作权限"}</small>}
+            {administratorModule.operations.length > 0
+              ? <ul>{administratorModule.operations.map(operation => <li key={operation}>{operation}</li>)}</ul>
+              : <small>{administratorModule.emptyStatus}</small>}
           </div>;
         }
         const action = included ? "移除" : "添加";
