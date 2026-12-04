@@ -231,67 +231,69 @@ function MemberDetail({ id, scope, disabled, awaitingReceipt, onClose, onSubmit,
   const roleNames = displayRoles(definitions);
   const removeDisabled = disabled || awaitingReceipt;
   return (
-    <AccountDialog title="成员详情" className={styles.memberDialog} onClose={onClose}>
-      {detail.isPending || detail.isFetching ? <ConsoleState kind="loading" title="正在读取成员详情" /> :
-        !data || !member ? <MemberFailure code={detail.error instanceof MemberError ? detail.error.code : "MEMBER_NOT_FOUND"} /> :
-      <div className={styles.detail}>
-        <div className={styles.memberIdentity}>
-          <h3>{member.displayName || member.loginName || "成员"}</h3>
-          <p>{member.loginName || "未提供账号"}</p>
-        </div>
-        <dl className={styles.currentRole}>
-          <dt>当前角色</dt>
-          <dd>{member.roles.map(role => Object.hasOwn(roleNames, role) ? roleNames[role] : accountRoleLabels([role])[0]).join("、") || "未授予角色"}</dd>
-        </dl>
-        <MemberPermissionDetails permissions={member.permissions} catalog={catalog.isSuccess ? catalog.data.catalog : []}
-          catalogLoading={member.permissions.length > 0 && catalog.isPending} catalogUnavailable={catalog.isError} />
-        {member.canChangeRole && (
-          <MemberRoleForm
-            key={member.observedVersion}
-            scope={scope}
-            currentRole={member.roles.length === 1 ? member.roles[0] : ""}
-            roles={data.assignableRoles}
-            definitions={definitions}
-            disabled={disabled}
-            awaitingReceipt={awaitingReceipt}
-            onAuthorityFailure={onAuthorityFailure}
-            onSave={role => onSubmit({
-              key: crypto.randomUUID(),
-              kind: "role",
-              target: id,
-              input: { role, expectedVersion: member.observedVersion },
-            })}
-          />
-        )}
-        {!member.canChangeRole && !member.canRemove && (
-          <p className={styles.readOnlyNote}>{data.canManage ? "此处仅可查看该成员。调整角色或访问权限，请前往企业身份管理后台。" : "当前成员仅可查看。"}</p>
-        )}
-        <details className={styles.memberRecord}>
-          <summary>成员记录</summary>
-          <dl className={styles.facts}>
-            <div><dt>加入时间</dt><dd><time dateTime={member.createdAt}>{new Date(member.createdAt).toLocaleString()}</time></dd></div>
-            <div><dt>最近变更</dt><dd><time dateTime={member.changedAt}>{new Date(member.changedAt).toLocaleString()}</time></dd></div>
-            <div><dt>最近操作</dt><dd><RecentMemberActivity scope={scope} userId={member.userId} /></dd></div>
-            <div><dt>成员 ID</dt><dd>{member.id}</dd></div>
-            <div><dt>用户 ID</dt><dd>{member.userId}</dd></div>
+    <AccountDialog title="成员详情" framed className={styles.memberDialog} onClose={onClose}>
+      <div className={styles.memberDialogBody}>
+        {detail.isPending || detail.isFetching ? <ConsoleState kind="loading" title="正在读取成员详情" /> :
+          !data || !member ? <MemberFailure code={detail.error instanceof MemberError ? detail.error.code : "MEMBER_NOT_FOUND"} /> :
+        <div className={styles.detail}>
+          <div className={styles.memberIdentity}>
+            <h3>{member.displayName || member.loginName || "成员"}</h3>
+            <p>{member.loginName || "未提供账号"}</p>
+          </div>
+          <dl className={styles.currentRole}>
+            <dt>当前角色</dt>
+            <dd>{member.roles.map(role => Object.hasOwn(roleNames, role) ? roleNames[role] : accountRoleLabels([role])[0]).join("、") || "未授予角色"}</dd>
           </dl>
-        </details>
-        {member.canRemove && (
+          <MemberPermissionDetails permissions={member.permissions} catalog={catalog.isSuccess ? catalog.data.catalog : []}
+            catalogLoading={member.permissions.length > 0 && catalog.isPending} catalogUnavailable={catalog.isError} />
+          {member.canChangeRole && (
+            <MemberRoleForm
+              key={member.observedVersion}
+              scope={scope}
+              currentRole={member.roles.length === 1 ? member.roles[0] : ""}
+              roles={data.assignableRoles}
+              definitions={definitions}
+              disabled={disabled}
+              awaitingReceipt={awaitingReceipt}
+              onAuthorityFailure={onAuthorityFailure}
+              onSave={role => onSubmit({
+                key: crypto.randomUUID(),
+                kind: "role",
+                target: id,
+                input: { role, expectedVersion: member.observedVersion },
+              })}
+            />
+          )}
+          {!member.canChangeRole && !member.canRemove && (
+            <p className={styles.readOnlyNote}>{data.canManage ? "此处仅可查看该成员。调整角色或访问权限，请前往企业身份管理后台。" : "当前成员仅可查看。"}</p>
+          )}
           <details className={styles.memberRecord}>
-            <summary>移除成员</summary>
-            <div className={styles.removal}>
-              <label>
-                <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={removeDisabled} />
-                确认移除该成员在当前企业项目中的访问权限
-              </label>
-              <Button variant="destructive" disabled={removeDisabled || !confirmed} onClick={() => onSubmit({
-                key: crypto.randomUUID(), kind: "remove", target: id,
-                input: { expectedVersion: member.observedVersion },
-              })}>移除成员</Button>
-            </div>
+            <summary>成员记录</summary>
+            <dl className={styles.facts}>
+              <div><dt>加入时间</dt><dd><time dateTime={member.createdAt}>{new Date(member.createdAt).toLocaleString()}</time></dd></div>
+              <div><dt>最近变更</dt><dd><time dateTime={member.changedAt}>{new Date(member.changedAt).toLocaleString()}</time></dd></div>
+              <div><dt>最近操作</dt><dd><RecentMemberActivity scope={scope} userId={member.userId} /></dd></div>
+              <div><dt>成员 ID</dt><dd>{member.id}</dd></div>
+              <div><dt>用户 ID</dt><dd>{member.userId}</dd></div>
+            </dl>
           </details>
-        )}
-      </div>}
+          {member.canRemove && (
+            <details className={styles.memberRecord}>
+              <summary>移除成员</summary>
+              <div className={styles.removal}>
+                <label>
+                  <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={removeDisabled} />
+                  确认移除该成员在当前企业项目中的访问权限
+                </label>
+                <Button variant="destructive" disabled={removeDisabled || !confirmed} onClick={() => onSubmit({
+                  key: crypto.randomUUID(), kind: "remove", target: id,
+                  input: { expectedVersion: member.observedVersion },
+                })}>移除成员</Button>
+              </div>
+            </details>
+          )}
+        </div>}
+      </div>
       <footer><Button variant="outline" onClick={onClose}>关闭</Button></footer>
     </AccountDialog>
   );

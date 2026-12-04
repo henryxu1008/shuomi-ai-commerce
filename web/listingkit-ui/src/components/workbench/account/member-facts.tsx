@@ -1,6 +1,5 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
-import { useId } from "react";
 import type { EnterpriseRoles } from "@/lib/api/enterprise-roles";
 import { getMemberSummary, MemberScope } from "@/lib/api/members";
 import { getInvitationSummary } from "@/lib/api/invitations";
@@ -93,7 +92,6 @@ export function MemberPermissionDetails({ permissions, catalog, catalogLoading, 
   catalogLoading: boolean;
   catalogUnavailable: boolean;
 }) {
-  const headingId = useId();
   const granted = [...new Set(permissions)];
   const modules = catalog.filter(module => module.available);
   const sections = new Map<string, NamedPermission[]>(modules.map(module => [module.group, []]));
@@ -107,25 +105,27 @@ export function MemberPermissionDetails({ permissions, catalog, catalogLoading, 
     section.push({ id, label });
     sections.set(group, section);
   }
-  return <section className={styles.permissionDetails} aria-labelledby={headingId}>
-    <header>
-      <h3 id={headingId}>已授予权限</h3>
-      <p>{granted.length ? "共 " + granted.length + " 项权限" : "无已授予权限"}</p>
-    </header>
-    {catalogLoading && <p role="status">正在读取权限分类…</p>}
-    {catalogUnavailable && <p role="status">暂时无法按模块分类。</p>}
-    <div className={styles.permissionGroups}>
-      {[...sections].filter(([, items]) => items.length > 0).map(([group, items]) => {
-        const named = items.filter(item => item.label);
-        const unnamed = items.length - named.length;
-        return <section key={group} className={styles.permissionGroup}>
-          <header><h4>{group}</h4><span>{items.length} 项</span></header>
-          {named.length > 0 && <ul>{named.map(item => <li key={item.id}>{item.label}</li>)}</ul>}
-          {named.length > 0 && unnamed > 0 && <p>另有 {unnamed} 项权限</p>}
-        </section>;
-      })}
-    </div>
-  </section>;
+  if (!granted.length) {
+    return <p className={styles.permissionSummary}><span>已授予权限</span><span>无已授予权限</span></p>;
+  }
+  return <details className={styles.permissionDetails}>
+    <summary className={styles.permissionSummary}><span>已授予权限</span><span>共 {granted.length} 项权限</span></summary>
+    <section className={styles.permissionBody} aria-label="权限明细">
+      {catalogLoading && <p role="status">正在读取权限分类…</p>}
+      {catalogUnavailable && <p role="status">暂时无法按模块分类。</p>}
+      <div className={styles.permissionGroups}>
+        {[...sections].filter(([, items]) => items.length > 0).map(([group, items]) => {
+          const named = items.filter(item => item.label);
+          const unnamed = items.length - named.length;
+          return <section key={group} className={styles.permissionGroup}>
+            <header><h4>{group}</h4><span>{items.length} 项</span></header>
+            {named.length > 0 && <ul>{named.map(item => <li key={item.id}>{item.label}</li>)}</ul>}
+            {named.length > 0 && unnamed > 0 && <p>另有 {unnamed} 项权限</p>}
+          </section>;
+        })}
+      </div>
+    </section>
+  </details>;
 }
 
 export function PermissionScope({ permissions }: { permissions: string[] }) {

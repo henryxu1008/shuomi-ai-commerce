@@ -75,34 +75,42 @@
 .table td:last-child { border-right:1px solid var(--border); border-radius:0 8px 8px 0; }
 .table td button { color:var(--primary); font-size: var(--label-text-size); }
 .invitationHost[data-list-visible="false"] > :not(dialog):not([data-recovery="true"]) { display:none; }
-.memberDialog { --account-dialog-width: 660px; }
+.memberDialog { --account-dialog-width: 550px; }
+.memberDialogBody { min-height: 0; overflow: auto; padding: 2px; }
 .detail {
   display: grid;
-  gap: 20px;
+  gap: 10px;
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: var(--body-text-size);
 }
-.memberIdentity, .currentRole, .roleField, .rolePreview {
+.memberIdentity, .currentRole { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.roleField, .rolePreview {
   display: grid;
   gap: 4px;
 }
-.memberIdentity h3 { font-size: var(--card-title-size); font-weight: 600; }
+.detail .memberIdentity > h3 { margin: 0; font-size: var(--card-title-size); font-weight: 600; }
 .memberIdentity p, .currentRole dt, .permissionDetails p, .permissionGroup span, .roleField p, .rolePreview p, .readOnlyNote {
   color: var(--muted-foreground);
   font-size: var(--label-text-size);
   line-height: 1.6;
 }
 .currentRole {
-  padding: 12px 16px;
+  padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--control-radius);
   background: var(--background);
 }
 .currentRole dd, .rolePreview strong { font-weight: 600; }
-.permissionDetails { display: grid; gap: 10px; }
-.permissionDetails > header, .permissionGroup > header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
-.permissionDetails > header h3 { margin: 0; font-size: var(--card-title-size); font-weight: 600; }
+.permissionSummary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--control-radius); }
+.permissionSummary > span:first-child { font-weight: 600; }
+.permissionSummary > span:last-child { margin-inline-start: auto; color: var(--muted-foreground); font-size: var(--label-text-size); }
+.permissionDetails > summary { cursor: pointer; }
+.permissionDetails > summary::before { content: ""; width: 6px; height: 6px; flex: none; border: solid var(--muted-foreground); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.permissionDetails[open] > summary::before { transform: rotate(45deg); }
+.permissionDetails > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.permissionBody { display: grid; gap: 8px; margin-top: 8px; }
+.permissionGroup > header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
 .permissionGroups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: start; }
 .permissionGroups:empty { display: none; }
 .permissionGroup { display: grid; min-width: 0; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--background); }
@@ -130,7 +138,6 @@
 }
 .memberRecord .facts { margin: 0 0 12px; font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) {
-  .memberDialog { padding: 14px; }
   .permissionGroups { grid-template-columns: minmax(0, 1fr); }
   .saveRole { width: 100%; }
 }

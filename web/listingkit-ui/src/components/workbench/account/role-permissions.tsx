@@ -135,7 +135,7 @@ export function RolePermissions({ scope, organizationName }: { scope: MemberScop
           {error && <p className={styles.notice} role="alert">{error}</p>}
           <NewRole data={data} disabled={locked || !data.canCreate} cancel={closeDialog} submit={(name, modules) => void run({ key: crypto.randomUUID(), id: "", input: { name, modules } })} />
         </AccountDialog>}
-        {role && <AccountDialog title={role.system || !data.canManage ? "查看角色权限" : "配置角色权限"} onClose={closeDialog} className={styles.permissionDialog}>
+        {role && <AccountDialog title={role.system || !data.canManage ? "查看角色权限" : "配置角色权限"} onClose={closeDialog} framed className={styles.permissionDialog}>
           {error && <p className={styles.notice} role="alert">{error}</p>}
           <RoleEditor key={role.id + ":" + role.version} role={role} data={data} disabled={locked} busy={busy} onCancel={closeDialog}
             onSave={modules => void run({ key: crypto.randomUUID(), id: role.id, input: { modules, expectedVersion: role.version } })} />
@@ -182,5 +182,37 @@ function NewRole({ data, disabled, submit, cancel }: { data: EnterpriseRoles; di
 function ModuleTree({ catalog, modules, disabled, change, checkboxes = false, readOnly = false }: { catalog: EnterpriseRoles["catalog"]; modules: string[]; disabled: boolean; change: (modules: string[]) => void; checkboxes?: boolean; readOnly?: boolean }) {
   const groups = [...new Set(catalog.map(m => m.group))];
   const toggle = (id: string) => change(modules.includes(id) ? modules.filter(m => m !== id) : [...modules, id]);
-  return <div className={checkboxes ? undefined : styles.moduleTree}>{groups.map(group => <details key={group} className={styles.group}><summary><strong>{group}</strong><span>{catalog.filter(m => m.group === group && modules.includes(m.id)).length}项</span></summary><div>{catalog.filter(m => m.group === group).map(module => <div className={styles.module} key={module.id}>{checkboxes ? <label><input type="checkbox" checked={modules.includes(module.id)} disabled={disabled || !module.available} onChange={() => toggle(module.id)} />{module.label}</label> : <span>{module.label}</span>}{!module.available ? <small>尚未开放</small> : !checkboxes && (readOnly ? <small>{modules.includes(module.id) ? "已包含" : "未包含"}</small> : <Button variant="outline" size="sm" disabled={disabled} aria-label={`${modules.includes(module.id) ? "移除" : "添加"}${module.label}`} onClick={() => toggle(module.id)}>{modules.includes(module.id) ? "移除" : "添加"}</Button>)}</div>)}</div></details>)}</div>;
+  return <div className={checkboxes ? undefined : styles.moduleList}>
+    {groups.map(group => {
+      const groupModules = catalog.filter(module => module.group === group);
+      const count = groupModules.filter(module => modules.includes(module.id)).length;
+      const rows = groupModules.map(module => {
+        const included = modules.includes(module.id);
+        const action = included ? "移除" : "添加";
+        return <div className={styles.module} key={module.id}>
+          {checkboxes ? (
+            <label>
+              <input type="checkbox" checked={included} disabled={disabled || !module.available} onChange={() => toggle(module.id)} />
+              {module.label}
+            </label>
+          ) : <span>{module.label}</span>}
+          {!module.available ? <small>尚未开放</small> : !checkboxes && (
+            readOnly ? <small>{included ? "已包含" : "未包含"}</small> :
+              <Button variant="outline" size="sm" disabled={disabled} aria-label={action + module.label} onClick={() => toggle(module.id)}>{action}</Button>
+          )}
+        </div>;
+      });
+      return checkboxes ? (
+        <details key={group} className={styles.group}>
+          <summary><strong>{group}</strong><span>{count}项</span></summary>
+          {rows}
+        </details>
+      ) : (
+        <section key={group} className={styles.moduleGroup}>
+          <header><h4>{group}</h4><span>{count} 项</span></header>
+          {rows}
+        </section>
+      );
+    })}
+  </div>;
 }

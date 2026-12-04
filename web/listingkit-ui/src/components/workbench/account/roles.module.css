@@ -10,13 +10,22 @@
 .table td:nth-last-child(-n + 2) { white-space: nowrap; }
 .table td:nth-child(2) { width: 100%; overflow-wrap: anywhere; }
 .tableWrap:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.configuration > h3 { margin-top: 0; }
-.configuration > p { margin-bottom: 14px; }
-.permissionDialog { --account-dialog-width: 900px; }
-.permissionTree { max-height: min(54dvh, 500px); overflow: auto; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); }
+.configuration { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.permissionDialog .configuration > h3 { margin: 0 0 4px; }
+.configuration > p { margin-bottom: 12px; }
+.configuration > h3, .configuration > p, .permissionDialog > .notice { flex: none; overflow-wrap: anywhere; }
+.modal.permissionDialog { --account-dialog-width: 900px; max-height: min(812px, calc(100dvh - 32px)); }
+.permissionTree { min-height: 0; overflow: auto; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); scrollbar-gutter: stable; }
 .permissionTree:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.moduleTree { columns: 2; column-gap: 12px; }
-.group { break-inside: avoid; margin-bottom: 8px; }
+.moduleList { display: grid; gap: 10px; }
+.moduleGroup { border: 1px solid var(--border); border-radius: var(--radius); }
+.moduleGroup > header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 12px; background: var(--muted); border-radius: var(--radius) var(--radius) 0 0; }
+.moduleGroup h4 { font-size: var(--label-text-size); font-weight: 600; overflow-wrap: anywhere; }
+.moduleGroup header span { font-size: var(--label-text-size); color: var(--muted-foreground); white-space: nowrap; }
+.moduleGroup .module { border-top: 1px solid var(--border); }
+.moduleGroup .module > span { overflow-wrap: anywhere; }
+.moduleGroup .module small, .moduleGroup .module button { flex: none; }
+.group { margin-bottom: 8px; }
 .group summary { display: flex; align-items: center; gap: 12px; cursor: pointer; min-height: 42px; border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; font-size: var(--label-text-size); }
 .group summary::before { content: "›"; color: var(--muted-foreground); }
 .group[open] summary::before { content: "⌄"; }
@@ -33,6 +42,10 @@
 .modal h2, .drawer h2 { font-size: var(--dialog-title-size); font-weight: 600; }
 .modal h3 { font-size: var(--card-title-size); margin: 18px 0 10px; }
 .modal footer { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; }
+.framed[open] { display: flex; flex-direction: column; overflow: hidden; padding: 20px 22px; }
+.framed > header { flex: none; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
+.framed > header > h2 { font-size: 18px; line-height: 1.25; padding-inline-start: 10px; border-inline-start: 3px solid var(--console-blue); }
+.framed > footer, .framed > .configuration > footer { flex: none; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--border); }
 .nameField { display: grid; position: relative; gap: 10px; font-size: var(--body-text-size); }
 .nameField input { min-height: 40px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); padding: 10px 60px 10px 12px; }
 .nameField small { position: absolute; right: 12px; bottom: 12px; color: var(--muted-foreground); font-size: var(--label-text-size); }
@@ -40,8 +53,7 @@
 .notice { padding: 12px 16px; font-size: var(--body-text-size); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 16px; }
 .group summary:focus-visible, .nameField input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 @media (max-width: 640px) {
-  .permissionDialog { padding: 14px; }
-  .moduleTree { columns: 1; }
+  .framed[open] { padding: 14px; }
   .module { padding-inline: 8px; overflow-wrap: anywhere; }
   .table th, .table td { padding: 10px; }
 }
