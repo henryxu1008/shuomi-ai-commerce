@@ -7,7 +7,7 @@ const text=(max:number)=>z.string().min(1).refine(v=>new TextEncoder().encode(v)
 const due=z.string().refine(v=>v==="" || /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v+"T00:00:00Z")) && new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v);
 const fields={title:text(256),goal:text(4096),kind,dueDate:due};
 const planStage=z.strictObject({title:text(256),description:text(1024),outcome:text(1024).optional()});
-export const projectPlan=z.strictObject({
+const projectPlan=z.strictObject({
  version:z.literal(1),stages:z.array(planStage).min(1).max(10),unverified:z.array(text(512)).max(10).optional(),
 }).refine(value=>{
  const wire=JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, char=>"\\u"+char.charCodeAt(0).toString(16).padStart(4,"0"));
