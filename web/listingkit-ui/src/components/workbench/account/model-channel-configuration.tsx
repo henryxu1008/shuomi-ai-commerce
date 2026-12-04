@@ -142,11 +142,11 @@ export function EnterpriseTextChoice({scope,member,focusId,onSaved}:{scope:Model
  </Card>;
 }
 
-export function PlatformChannelConfiguration({scope,member,organizations=[],onSaved}:{scope:ModelRouteScope;member:string;organizations?:{id:string;name:string}[];onSaved:()=>Promise<unknown>}) {
+export function PlatformChannelConfiguration({scope,member,organizations=[],onSaved,onManageImagePrices,disabled=false}:{scope:ModelRouteScope;member:string;organizations?:{id:string;name:string}[];onSaved:()=>Promise<unknown>;onManageImagePrices?:()=>void;disabled?:boolean}) {
  const list=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),retry:false,gcTime:0});
  const price=useQuery({queryKey:["model-services",scope,"platform-channels-prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices",routeCurrent,{signal}),enabled:!!list.data,retry:false,gcTime:0});
  const imageRoot="/platform-product-image-default";
- const imageDefault=useQuery({queryKey:["model-services",scope,"platform-product-image-default"],queryFn:({signal})=>modelRouteRequest(scope,imageRoot,currentPlatformProductImageDefault,{signal}),enabled:!!list.data,retry:false,gcTime:0});
+ const imageDefault=useQuery({queryKey:["model-services",scope,"platform-product-image-default"],queryFn:({signal})=>modelRouteRequest(scope,imageRoot,currentPlatformProductImageDefault,{signal}),enabled:!!list.data&&!!onManageImagePrices,retry:false,gcTime:0});
  const [imageEdit,setImageEdit]=useState<{operation:"publish"|"disable";revision:string;at:number}>();
  const [selected,setSelected]=useState<string>();
  const [editor,setEditor]=useState<"create"|"publish"|"rotate"|"disable">();
@@ -154,21 +154,33 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const [opened,setOpened]=useState<{id:string;revision:string;credentialRevision:string;at:number}>();
  const command=useConfigurationCommand(scope,member,async()=>{setEditor(undefined);setImageEdit(undefined);const [channels,images]=await Promise.all([list.refetch(),imageDefault.refetch()]);await onSaved();if(channels.error)throw channels.error;if(imageEdit&&images.error)throw images.error;},"platform");
  const row=list.data?.channels.find(item=>item.connection.connectionId===selected);
+ const title=onManageImagePrices?"平台商品生图":"平台模型渠道";
+ const blocked=disabled||command.blocked;
  if(list.isError) {
-  if(list.error instanceof ModelRouteError&&[403,404].includes(list.error.status))return null;
-  return <Card className={styles.panel}><h2>平台模型渠道</h2><p>暂时无法读取平台渠道。</p><Button onClick={()=>void list.refetch()}>重新读取</Button></Card>;
+  if(list.error instanceof ModelRouteError&&[403,404].includes(list.error.status)){
+   if(!onManageImagePrices)return null;
+   const message=list.error.status===403?"当前账号或企业无法管理平台商品生图。":"当前环境未开放平台商品生图设置。";
+   return <Card className={styles.panel}><h2>{title}</h2><p role="alert">{message}</p></Card>;
+  }
+  return <Card className={styles.panel}><h2>{title}</h2><p role="alert">暂时无法读取平台渠道。</p><Button onClick={()=>void list.refetch()}>重新读取</Button></Card>;
  }
- if(!list.data)return null;
+ if(!list.data)return onManageImagePrices?<Card className={styles.panel}><h2>{title}</h2><p role="status">正在读取平台渠道。</p></Card>:null;
  const root="/platform-channels";
  const connection=row?.connection;
  const id=connection?.connectionId;
  const drifted=!!opened&&!!editor&&editor!=="create"&&(
    opened.id!==id || opened.revision!==row?.revision || opened.credentialRevision!==connection?.revision
  );
- function openEdit(action:"publish"|"rotate"|"disable") {
-  if(!row||!connection||!id)return;
-  setOpened({id,revision:row.revision,credentialRevision:connection.revision,at:Date.now()});
+ function openEdit(action:"publish"|"rotate"|"disable",target:NonNullable<typeof row>,at:number) {
+  const connection=target.connection;
+  setSelected(connection.connectionId);
+  setOpened({id:connection.connectionId,revision:target.revision,credentialRevision:connection.revision,at});
   setEditor(action);
+ }
+ function openCreate() {
+  setOpened(undefined);
+  setTemplate("openai-mini-v1");
+  setEditor("create");
  }
  const channelPrices=editor==="publish"&&opened?(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
   item.channel===connection?.channel&&(!item.platformConnectionId||item.platformConnectionId===id)&&item.model==="gpt-5.4-mini-2026-03-17"&&
@@ -176,37 +188,65 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  ):[];
  const imageConfig=imageDefault.data?.result;
  const imageRevision=imageDefault.data?.revision;
- const imageChannels=list.data.channels.map(item=>item.connection).filter(channel=>channel.enabled&&channel.channel==="openai-direct"&&channel.registration?.template==="openai-mini-v1");
- const imagePrices=imageEdit?(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
+ const officialChannels=list.data.channels.filter(({connection})=>connection.channel==="openai-direct"&&connection.registration?.template==="openai-mini-v1");
+ const imageChannels=officialChannels.map(item=>item.connection).filter(channel=>channel.enabled&&channel.keyPresent);
+ const imagePriceTime=imageEdit?.at??price.dataUpdatedAt;
+ const imagePrices=(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
   item.provider==="openai"&&item.channel==="openai-direct"&&item.model==="gpt-image-2.5-flare-2026-09-08"&&
   item.serviceType==="image-sync"&&item.usageVersion==="reference-images-totals-v1"&&!!item.image?.referenceEstimate&&
-  Date.parse(item.effectiveFrom)<=imageEdit.at&&imageEdit.at<Date.parse(item.effectiveUntil)
- ):[];
- return <Card className={styles.panel}>
-  <h2>{connection?.registration?.name??"平台模型渠道"}</h2>
+  Date.parse(item.effectiveFrom)<=imagePriceTime&&imagePriceTime<Date.parse(item.effectiveUntil)
+ );
+ const canPublishImage=!price.isError&&!imageDefault.isError&&imageChannels.length>0&&imagePrices.length>0;
+ const commandFeedback=<>
   {command.message&&<p role="status">{command.message}</p>}
-  {command.hasPending&&<Button disabled={command.busy} onClick={command.verify}>查询本次结果</Button>}
-  {!row&&imageConfig&&imageRevision&&<section className={styles.stack}>
-   <h3>商品生图默认模型</h3>
-   <p>{imageConfig.enabled?"已发布默认模型。企业按实际用量扣 AI 点。":"尚未发布默认模型。"}</p>
-   {list.data.canWrite&&<div className={styles.actions}>
-    <Button variant="outline" disabled={command.blocked} onClick={()=>setImageEdit({operation:"publish",revision:imageRevision,at:Date.now()})}>设置生图模型</Button>
-    {imageConfig.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>setImageEdit({operation:"disable",revision:imageRevision,at:Date.now()})}>撤下默认模型</Button>}
-   </div>}
-  </section>}
-  {row&&connection&&id?<div className={styles.stack}>
+  {command.hasPending&&<Button type="button" disabled={command.busy} onClick={command.verify}>查询本次结果</Button>}
+ </>;
+ return <Card className={styles.panel}>
+  <h2>{onManageImagePrices?title:connection?.registration?.name??title}</h2>
+  {!imageEdit&&!editor&&commandFeedback}
+  {onManageImagePrices?<div className={styles.stack}>
+   <section className={styles.editorRecord} aria-label="OpenAI 渠道">
+    <h3>OpenAI 渠道</h3>
+    <p>{imageChannels.length>0?"已保存 OpenAI Key。":"请录入平台用于商品生图的 OpenAI Key。"}</p>
+    {list.data.canWrite&&<div className={styles.actions}>
+     <Button variant={imageChannels.length>0?"outline":"default"} disabled={blocked} onClick={openCreate}>录入 OpenAI Key</Button>
+     {officialChannels.length>0&&<details className={styles.help}>
+      <summary>更新已有渠道的 Key</summary>
+      <div className={styles.actions}>
+       {officialChannels.map(channel=><Button key={channel.connection.connectionId} variant="outline" disabled={blocked}
+        onClick={()=>openEdit("rotate",channel,Date.now())}>{channel.connection.registration?.name}</Button>)}
+      </div>
+     </details>}
+    </div>}
+   </section>
+   <section className={styles.editorRecord} aria-label="生图参考价">
+    <h3>生图参考价</h3>
+    {price.isError?<><p role="alert">暂时无法读取生图参考价。</p><Button variant="outline" onClick={()=>void price.refetch()}>重新读取生图参考价</Button></>
+     :<p>{price.isPending?"正在读取生图参考价。":imagePrices.length>0?"已有适用的生图参考价。":"请先发布生图参考价，再设置默认模型。"}</p>}
+    {!price.isPending&&<Button variant="outline" disabled={blocked} onClick={onManageImagePrices}>维护生图参考价</Button>}
+   </section>
+   <section className={styles.editorRecord} aria-label="默认生图模型">
+    <h3>默认生图模型</h3>
+    {imageDefault.isError?<><p role="alert">暂时无法读取默认生图模型。</p><Button variant="outline" onClick={()=>void imageDefault.refetch()}>重新读取默认模型</Button></>
+     :<p>{imageDefault.isPending?"正在读取默认生图模型。":imageConfig?.enabled?"已发布默认模型，生成费用由发起企业的 AI 点余额结算。":"尚未发布默认模型。"}</p>}
+    {list.data.canWrite&&imageRevision&&<div className={styles.actions}>
+     <Button disabled={blocked||!canPublishImage} onClick={()=>setImageEdit({operation:"publish",revision:imageRevision,at:Date.now()})}>设置生图模型</Button>
+     {imageConfig?.enabled&&<Button variant="outline" disabled={blocked||imageDefault.isError} onClick={()=>setImageEdit({operation:"disable",revision:imageRevision,at:Date.now()})}>撤下默认模型</Button>}
+    </div>}
+   </section>
+  </div>:row&&connection&&id?<div className={styles.stack}>
    <p>{connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {connection.enabled?"Key 已保存":"已停用"}</p>
    <p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {row.publication?.organizations.length??0} 家企业开放</p>
    <div className={styles.actions}>
     <Button variant="outline" onClick={()=>setSelected(undefined)}>返回渠道列表</Button>
     {list.data.canWrite&&<>
-     <Button disabled={command.blocked||!connection.enabled} onClick={()=>openEdit("publish")}>设置开放企业与价目</Button>
-     <Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate")}>{connection.enabled?"轮换 Key":"重新录入 Key"}</Button>
-     {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable")}>停用渠道</Button>}
+     <Button disabled={command.blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now())}>设置开放企业与价目</Button>
+     <Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now())}>{connection.enabled?"轮换 Key":"重新录入 Key"}</Button>
+     {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now())}>停用渠道</Button>}
     </>}
    </div>
   </div>:<>
-    {list.data.canWrite&&<Button disabled={command.blocked} onClick={()=>{setOpened(undefined);setTemplate("openai-mini-v1");setEditor("create")}}>添加平台渠道</Button>}
+    {list.data.canWrite&&<Button disabled={command.blocked} onClick={openCreate}>添加平台渠道</Button>}
     {list.data.channels.length===0&&<p>暂无平台渠道。</p>}
     {list.data.channels.map(({connection,publication})=><div className={styles.history} key={connection.connectionId}>
      <Button variant="outline" onClick={()=>setSelected(connection.connectionId)}>{connection.registration?.name}</Button>
@@ -216,17 +256,17 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   {imageEdit&&<AccountDialog title={imageEdit.operation==="publish"?"设置商品生图模型":"撤下商品生图默认模型"} onClose={()=>setImageEdit(undefined)}>
    <form className={styles.form} onSubmit={event=>{
     event.preventDefault();
-    if(imageRevision!==imageEdit.revision)return;
+    if(blocked||imageRevision!==imageEdit.revision||imageEdit.operation==="publish"&&!canPublishImage)return;
     const data=new FormData(event.currentTarget);
     const imageSelection=imageEdit.operation==="disable"?{enabled:false}:{enabled:true,connectionId:String(data.get("connection")),priceId:String(data.get("price")),deadlineSeconds:Number(data.get("timeout"))};
     void command.send(imageRoot+"/publish",imageRoot+"/receipts/",{expectedRevision:imageEdit.revision,default:imageSelection});
    }}>
     {imageEdit.operation==="publish"?<>
      <p>所有有效企业可使用该模型，确认生成后按所属企业的点数扣费。</p>
-     <label className={styles.field}>OpenAI 官方渠道<select name="connection" required defaultValue={imageConfig?.enabled?imageConfig.connectionId:""}>
+     <label className={styles.field}>OpenAI 官方渠道<select name="connection" required defaultValue={imageConfig?.enabled?imageConfig.connectionId:imageChannels.length===1?imageChannels[0].connectionId:""}>
       <option value="">请选择渠道</option>{imageChannels.map(channel=><option key={channel.connectionId} value={channel.connectionId}>{channel.registration?.name}</option>)}
      </select></label>
-     <label className={styles.field}>适用参考价<select name="price" required defaultValue={imageConfig?.enabled?imageConfig.priceId:""}>
+     <label className={styles.field}>适用参考价<select name="price" required defaultValue={imageConfig?.enabled?imageConfig.priceId:imagePrices.length===1?imagePrices[0].id:""}>
       <option value="">请选择参考价</option>{imagePrices.map(row=><option key={row.id} value={row.id}>{row.id} · {row.currency}</option>)}
      </select></label>
      <label className={styles.field}>每张图最长等待时间（秒）<input type="number" name="timeout" required min="1" max="300" defaultValue={imageConfig?.enabled?imageConfig.deadlineSeconds:undefined}/></label>
@@ -234,13 +274,14 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      {imagePrices.length===0&&<p>请先在参考价格与汇率区发布该图片模型的参考价。</p>}
     </>:<p>撤下后，各企业将无法使用这个默认模型提交新任务，原任务仍可查看。</p>}
     {imageRevision!==imageEdit.revision&&<p role="status">配置已更新，请关闭后重新读取。</p>}
-    <Button disabled={command.blocked||imageRevision!==imageEdit.revision||imageEdit.operation==="publish"&&(imageChannels.length===0||imagePrices.length===0)} type="submit">{imageEdit.operation==="publish"?"发布默认模型":"确认撤下"}</Button>
+    {commandFeedback}
+    <Button disabled={blocked||imageRevision!==imageEdit.revision||imageEdit.operation==="publish"&&!canPublishImage} type="submit">{imageEdit.operation==="publish"?"发布默认模型":"确认撤下"}</Button>
    </form>
   </AccountDialog>}
-  {editor&&<AccountDialog title={{create:"添加平台渠道",publish:"设置开放企业与价目",rotate:"保存新 Key",disable:"停用平台渠道"}[editor]} onClose={()=>setEditor(undefined)}>
+  {editor&&<AccountDialog title={{create:onManageImagePrices?"录入 OpenAI Key":"添加平台渠道",publish:"设置开放企业与价目",rotate:"保存新 Key",disable:"停用平台渠道"}[editor]} onClose={()=>setEditor(undefined)}>
    <form className={styles.form} onSubmit={event=>{
     event.preventDefault();
-    if(drifted)return;
+    if(blocked||drifted)return;
     const form=event.currentTarget,data=new FormData(form);
     const keyInput=form.elements.namedItem("apiKey") as HTMLInputElement|null;
     const apiKey=keyInput?.value;
@@ -256,10 +297,10 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     if(keyInput)keyInput.value="";
    }}>
     {editor==="create"&&<>
-     <label className={styles.field}>渠道名称<input name="name" required maxLength={128}/></label>
-     <label className={styles.field}>提供方<select value={template} onChange={event=>setTemplate(event.target.value)}>
+     <label className={styles.field}>渠道名称<input name="name" required maxLength={128} defaultValue={onManageImagePrices?"商品生图":undefined}/></label>
+     {!onManageImagePrices&&<label className={styles.field}>提供方<select value={template} onChange={event=>setTemplate(event.target.value)}>
       <option value="openai-mini-v1">OpenAI 官方</option><option value="openai-compatible-mini-v1">OpenAI-compatible</option>
-     </select></label>
+     </select></label>}
      {template==="openai-compatible-mini-v1"?<label className={styles.field}>服务地址<input name="baseUrl" required type="url" placeholder="https://example.com/v1"/></label>:<p>服务地址 https://api.openai.com/v1</p>}
     </>}
     {(editor==="create"||editor==="rotate")&&<label className={styles.field}>API Key<input name="apiKey" required type="password" autoComplete="new-password" maxLength={4096}/></label>}
@@ -276,12 +317,11 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      <p>取消勾选并保存会停止向对应企业开放。</p>
     </>}
     {editor==="disable"&&<p>该渠道当前向 {row?.publication?.organizations.length??0} 家企业开放。停用后，已选用的企业需要切换。</p>}
-    {command.message&&<p role="status">{command.message}</p>}
-    {command.hasPending&&<Button type="button" disabled={command.busy} onClick={command.verify}>查询本次结果</Button>}
+    {commandFeedback}
     <div className={styles.actions}>
      <Button type="button" variant="outline" onClick={()=>setEditor(undefined)}>取消</Button>
      {drifted&&<p role="alert">此渠道已有更新，请关闭后重新打开。</p>}
-     <Button type="submit" disabled={command.blocked||drifted}>{editor==="disable"?"确认停用":editor==="publish"?"保存开放范围":"保存"}</Button>
+     <Button type="submit" disabled={blocked||drifted}>{editor==="disable"?"确认停用":editor==="publish"?"保存开放范围":"保存"}</Button>
     </div>
    </form>
   </AccountDialog>}

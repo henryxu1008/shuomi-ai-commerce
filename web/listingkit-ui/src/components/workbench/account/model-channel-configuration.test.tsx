@@ -68,6 +68,96 @@ it("labels configured text channels without exposing internal identifiers",async
  client.clear();
 });
 
+it("guides platform image setup from the official Key to the missing price", async () => {
+ const client=prepare(),user=userEvent.setup(),managePrices=vi.fn();
+ const organizationId="platform-model-channel-owner";
+ const connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"openai-mini-v1",name:"商品生图",revision:"1"};
+ const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",
+  account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://api.openai.com/v1"};
+ let saved=false;
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"UNCONFIGURED",revision:null,preview:null});
+  if(url.endsWith("/platform-product-image-default"))return Response.json({organizationId:scope.organizationId,revision:"NONE",result:{enabled:false}});
+  if(url.endsWith("/platform-channels/create")){
+   expect(JSON.parse(String(init.body))).toEqual({name:"商品生图",template:"openai-mini-v1",apiKey:"synthetic-image-key",expectedMemberId:"member"});
+   saved=true;
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{registration,connection}});
+  }
+  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:saved?[{connection,revision:"NONE"}]:[],organizations:["org-a"]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={managePrices}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"录入 OpenAI Key"}));
+ expect(screen.queryByLabelText("提供方")).not.toBeInTheDocument();
+ await user.type(screen.getByLabelText("API Key"),"synthetic-image-key");
+ await user.click(screen.getByRole("button",{name:"保存"}));
+ await user.click(await screen.findByRole("button",{name:"维护生图参考价"}));
+ expect(managePrices).toHaveBeenCalledOnce();
+ expect(screen.getByRole("button",{name:"设置生图模型"})).toBeDisabled();
+ expect(fetch.mock.calls.filter(([,request])=>request?.method==="POST")).toHaveLength(1);
+ expect(JSON.stringify({...sessionStorage})).not.toContain("synthetic-image-key");
+ client.clear();
+});
+
+it("explains a server refusal on the dedicated setup page", async () => {
+ const client=prepare();
+ const fetch=vi.fn(async()=>Response.json({code:"FORBIDDEN"},{status:403}));
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={()=>{}}/></QueryClientProvider>);
+ expect(await screen.findByRole("alert")).toHaveTextContent("当前账号或企业无法管理平台商品生图。");
+ expect(screen.queryByRole("button",{name:"录入 OpenAI Key"})).not.toBeInTheDocument();
+ expect(fetch.mock.calls).toHaveLength(1);
+ client.clear();
+});
+
+it("lets the operator verify an uncertain default publication inside its dialog", async () => {
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"openai-mini-v1",name:"商品生图",revision:"1"};
+ const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",
+  account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://api.openai.com/v1"};
+ const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
+ const image={width:1024,height:1024,quality:"auto",referenceEstimate:{inputTokens:1000,outputTokens:1000,operationScope:"product-image-effects-v1",
+  size:"1024x1024",quality:"auto",allowAutoSize:true,maximumPromptBytes:4096,maximumReferenceImages:1,maximumReferenceBytes:8_000_000,maximumReferencePixels:4_000_000}};
+ const prices=[{id:"flare",image,model:"gpt-image-2.5-flare-2026-09-08",provider:"openai",channel:"openai-direct",region:"global",serviceType:"image-sync",
+  currency:"USD",usageVersion:"reference-images-totals-v1",sourceUrl:"https://developers.openai.com/api/docs/pricing",verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,
+  rates:{inputText:5000000,cachedInputText:0,inputImage:8000000,cachedInputImage:0,outputText:0,outputImage:30000000}}];
+ const result={enabled:true,connectionId,priceId:"flare",deadlineSeconds:120};
+ let requestKey="",confirmed=false;
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{id:"prices",scope:{organizationId,capability:"ai.models.official-prices"},
+   parent:"NONE",schemaVersion:1,digest:"digest",actorId:scope.userId,publishedAt:effectiveFrom,key:"price-key",
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[]}}}});
+  if(url.endsWith("/platform-product-image-default/publish")){
+   requestKey=new Headers(init.headers).get("Idempotency-Key")!;
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",expectedRevision:"NONE",default:result});
+   return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+  }
+  if(url.endsWith("/platform-product-image-default/receipts/"+requestKey)){
+   confirmed=true;
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey,revision:"saved",result});
+  }
+  if(url.endsWith("/platform-product-image-default"))return Response.json({organizationId:scope.organizationId,
+   revision:confirmed?"saved":"NONE",result:confirmed?result:{enabled:false}});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:[{connection,revision:"NONE"}],organizations:["org-a"]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={()=>{}}/></QueryClientProvider>);
+ const configure=await screen.findByRole("button",{name:"设置生图模型"});
+ await waitFor(()=>expect(configure).toBeEnabled());
+ await user.click(configure);
+ const dialog=within(screen.getByRole("dialog",{name:"设置商品生图模型"}));
+ await user.type(dialog.getByRole("spinbutton",{name:"每张图最长等待时间（秒）"}),"120");
+ await user.click(dialog.getByRole("button",{name:"发布默认模型"}));
+ expect(await dialog.findByText("结果暂未确认，请使用原请求查询结果。")).toBeVisible();
+ expect(dialog.getByRole("button",{name:"发布默认模型"})).toBeDisabled();
+ await user.click(dialog.getByRole("button",{name:"查询本次结果"}));
+ expect(await screen.findByText("已发布默认模型，生成费用由发起企业的 AI 点余额结算。")).toBeVisible();
+ expect(fetch.mock.calls.filter(([,request])=>request?.method==="POST")).toHaveLength(1);
+ client.clear();
+});
+
 it("switches only the chosen text option and reads the saved channel again",async()=>{
  const client=prepare(),user=userEvent.setup(),saved=vi.fn(async()=>{});
  let switched=false;

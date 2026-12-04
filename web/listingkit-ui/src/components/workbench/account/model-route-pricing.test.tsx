@@ -313,6 +313,31 @@ it("shows the active settings area and keeps enterprise editing apart from platf
  expect(screen.getByRole("region", { name: "模型参考价" })).toBeVisible();
  expect(screen.getByRole("region", { name: "人民币汇率" })).toBeVisible();
 });
+it("opens the dedicated platform image area only with platform access", async () => {
+ state.context.permissions=["workbench.agent.configure","listingkit.platform_admin","listingkit.admin.write"];
+ const fetch=fixture();
+ const original=fetch.getMockImplementation()!;
+ fetch.mockImplementation(async(url,init)=>{
+  if(url.endsWith("/platform-channels"))return Response.json({organizationId:"org-a",canWrite:true,channels:[],organizations:[]});
+  if(url.endsWith("/platform-product-image-default"))return Response.json({organizationId:"org-a",revision:"NONE",result:{enabled:false}});
+  return original(url,init);
+ });
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ clients.push(client);
+ const page=()=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" openPlatformImages/></QueryClientProvider>;
+ const view=render(page());
+ expect(await screen.findByRole("button",{name:"平台商品生图"})).toHaveAttribute("aria-pressed","true");
+ expect(await screen.findByRole("button",{name:"录入 OpenAI Key"})).toBeVisible();
+ expect(screen.queryByRole("region",{name:"模型参考价"})).not.toBeInTheDocument();
+ await userEvent.click(await screen.findByRole("button",{name:"维护生图参考价"}));
+ expect(await screen.findByRole("region",{name:"模型参考价"})).toBeVisible();
+ expect(screen.queryByRole("button",{name:"录入 OpenAI Key"})).not.toBeInTheDocument();
+
+ state.context.permissions=["workbench.agent.configure"];
+ view.rerender(page());
+ expect(await screen.findByLabelText("文本模型")).toBeVisible();
+ expect(screen.queryByRole("button",{name:"平台商品生图"})).not.toBeInTheDocument();
+});
 it("moves keyboard focus to the preview after checking the model selection", async () => {
  fixture();
  mount();
