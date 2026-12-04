@@ -74,6 +74,37 @@ func TestSourceEditRejectsPassThroughOfAnyOriginal(t *testing.T) {
 	require.ErrorIs(t, err, ErrOutputValidation)
 }
 
+func TestSourceEditAcceptsAConfirmedPrivateOriginalWithoutURL(t *testing.T) {
+	request := validSourceEditRequest()
+	source := &request.Sources[0]
+	request.Authorization.Provider = "openai"
+	request.Authorization.Model = "gpt-image-2.5-flare-2026-09-08"
+	request.Authorization.ReferencePriceVersion = request.Authorization.PricingVersion
+	request.Authorization.MaximumCostMicros = 1
+	source.URL, source.SourceURL = "", ""
+	source.ManagedSourceDigest = strings.Repeat("a", 64)
+	capability, err := NewSourceEditCapability(sourceEditorFunc(func(_ context.Context, r SourceEditRequest) (Candidate, error) {
+		require.Equal(t, request.Sources, r.Sources)
+		asset := validInlineGeneratedAsset(RoleScene, SourceEditOperation, []byte("generated"))
+		asset.SourceURL = ""
+		asset.ManagedSourceDigest = r.Sources[0].ManagedSourceDigest
+		return Candidate{Asset: asset}, nil
+	}))
+	require.NoError(t, err)
+	result, err := capability.EditSources(context.Background(), request)
+	require.NoError(t, err)
+	require.Empty(t, result.Asset.SourceURL)
+	require.Equal(t, source.ManagedSourceDigest, result.Asset.ManagedSourceDigest)
+
+	request.Authorization = validSourceEditRequest().Authorization
+	_, err = capability.EditSources(context.Background(), request)
+	require.ErrorIs(t, err, ErrInputInvalid)
+
+	source.ManagedSourceDigest = ""
+	_, err = capability.EditSources(context.Background(), request)
+	require.ErrorIs(t, err, ErrInputInvalid)
+}
+
 func TestSourceEditPreservesBoundedPromptTextIncludingMethodNewlines(t *testing.T) {
 	request := validSourceEditRequest()
 	request.Prompt = "\n" + request.Prompt + "\n"

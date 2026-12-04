@@ -51,20 +51,8 @@ func validateGenerationRouteInput(m GenerationProviderMetadata, input SlotExecut
 					return err
 				}
 			}
-			refs := input.Slot.Recipe.References
-			if len(refs) < 1 || len(refs) > e.MaximumReferenceImages {
-				return ErrValidation
-			}
-			var bytes, pixels int64
-			for _, ref := range refs {
-				if ref.Bytes <= 0 || ref.Bytes > e.MaximumReferenceBytes || ref.Width < 1 || ref.Width > 8192 || ref.Height < 1 || ref.Height > 8192 {
-					return ErrValidation
-				}
-				bytes += ref.Bytes
-				pixels += int64(ref.Width) * int64(ref.Height)
-				if bytes > e.MaximumReferenceBytes || pixels > e.MaximumReferencePixels {
-					return ErrValidation
-				}
+			if err := validateFlareImageReferences(e, input.Slot.Recipe.References); err != nil {
+				return err
 			}
 		}
 		if len(prompt) > e.MaximumPromptBytes {
@@ -101,6 +89,24 @@ func validateGenerationRouteInput(m GenerationProviderMetadata, input SlotExecut
 	}
 	if len(prompt) > 16<<10 {
 		return ErrValidation
+	}
+	return nil
+}
+
+func validateFlareImageReferences(estimate aicapability.ReferenceImageEstimate, refs []ImageSourceObservation) error {
+	if len(refs) < 1 || len(refs) > estimate.MaximumReferenceImages {
+		return ErrValidation
+	}
+	var bytes, pixels int64
+	for _, ref := range refs {
+		if ref.Bytes <= 0 || ref.Bytes > estimate.MaximumReferenceBytes || ref.Width < 1 || ref.Width > 8192 || ref.Height < 1 || ref.Height > 8192 {
+			return ErrValidation
+		}
+		bytes += ref.Bytes
+		pixels += int64(ref.Width) * int64(ref.Height)
+		if bytes > estimate.MaximumReferenceBytes || pixels > estimate.MaximumReferencePixels {
+			return ErrValidation
+		}
 	}
 	return nil
 }

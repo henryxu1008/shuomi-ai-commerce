@@ -64,37 +64,90 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();localStorage.clear()});
 
-it("uses the platform default and sends exact per-slot references in a points plan",async()=>{
+it.each(["single","multiple"])("uses the platform default and sends exact %s per-slot references in a points plan",async(mode)=>{
  const route={BindingID:"platform-product-image-default",RevisionID:digest};
  const listingSource={...source,ContextKind:"supply"};
+ const originals=[
+  {id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024},
+  {id:"detail",displayUrl:"https://images.test/detail.png",width:1024,height:1024},
+  {id:"angle",displayUrl:"https://images.test/angle.png",width:1024,height:1024},
+ ];
+ let preparations=0;
  const real=fetch.getMockImplementation()!;
  fetch.mockImplementation((input,init)=>{
-  const url=String(input);
+  const url=new URL(String(input),"https://app.test").pathname;
   if(url.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,source:listingSource,
-   manualReplacementAvailable:false,perSlotReferencesAvailable:true,evidence:{},originals:[
-    {id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024},
-    {id:"detail",displayUrl:"https://images.test/detail.png",width:1024,height:1024},
-   ]}));
+   manualReplacementAvailable:false,perSlotReferencesAvailable:true,evidence:{},originals}));
   if(url.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,options:[
-   {unitVersion:"ai-micropoint-v1",model:"gpt-image-2.5-flare-2026-09-08",quality:"auto",resolution:"1024x1024",points:"10000000",route,channelName:"平台渠道"},
+   {unitVersion:"ai-micropoint-v1",model:"gpt-image-2.5-flare-2026-09-08",quality:"auto",resolution:"1024x1024",points:"10000000",route,channelName:"平台渠道",...mode==="multiple"?{maximumReferences:3}:{}},
   ]}));
+  if(mode==="multiple"&&url.endsWith("/prepare")){
+   const request=JSON.parse(String(init?.body));
+   const plan={...state.plan,Source:listingSource,Route:route,PerSlotReferences:true};
+   preparations++;
+   state={...state,plan,planDigest:preparations===1?sha:digest,originals:originals.map(photo=>({ID:photo.id,DisplayURL:photo.displayUrl,Width:photo.width,Height:photo.height})),
+    slots:state.slots.map(slot=>{
+     const pick=request.perSlot.selections.find((item:{taskId:string})=>item.taskId===slot.slotId);
+     return {...slot,recipe:{...slot.recipe,References:(pick.originalIds??[pick.originalId]).map((id:string)=>({AssetID:id}))}};
+    })};
+   return Promise.resolve(Response.json(state,{status:201}));
+  }
+  if(mode==="multiple"&&url.endsWith("/confirm")){
+   const confirmed=projection("awaiting_final_approval",JSON.parse(String(init?.body)).actionId);
+   state={...confirmed,plan:state.plan,planDigest:state.planDigest,originals:state.originals,
+    slots:confirmed.slots.map((slot,i)=>({...slot,recipe:state.slots[i]!.recipe}))};
+   return Promise.resolve(Response.json({runId,status:"accepted"},{status:202}));
+  }
+  if(mode==="multiple"&&url.endsWith("/regenerate"))return Promise.resolve(Response.json(state,{status:201}));
   return real(input,init);
  });
  render(<ProductImageSetPanel kind="supply" contextId={operation}/>);
  const model=await screen.findByRole("combobox",{name:"图片模型"});
  await waitFor(()=>expect(model).toHaveValue(`${route.BindingID}/${route.RevisionID}`));
  const refs=await screen.findByRole("region",{name:"逐张选择参考原图"});
- fireEvent.change(within(refs).getByRole("combobox",{name:"商品识别主图"}),{target:{value:"original"}});
- fireEvent.change(within(refs).getByRole("combobox",{name:"细节特写"}),{target:{value:"detail"}});
+ const suffix=mode==="multiple"?" · 主参考":"";
+ fireEvent.change(within(refs).getByRole("combobox",{name:`商品识别主图${suffix}`}),{target:{value:"original"}});
+ if(mode==="multiple"){
+  const supplement=within(refs).getByRole("combobox",{name:"添加补充参考图"});
+  fireEvent.change(supplement,{target:{value:"detail"}});
+  fireEvent.change(supplement,{target:{value:"angle"}});
+  fireEvent.click(within(refs).getAllByRole("button",{name:"设为主参考"})[1]!);
+  expect(within(refs).getByRole("combobox",{name:"商品识别主图 · 主参考"})).toHaveValue("angle");
+ }
+ fireEvent.change(within(refs).getByRole("combobox",{name:`细节特写${suffix}`}),{target:{value:"detail"}});
  const button=screen.getByRole("button",{name:"准备整套图片计划（2 项）"});
  await waitFor(()=>expect(button).toBeEnabled());
  fireEvent.click(button);
  await waitFor(()=>{
   const post=fetch.mock.calls.find(([url,init])=>String(url).endsWith("/prepare")&&init?.method==="POST");
   expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({route,perSlot:{selections:[
-   {taskId:"main",originalId:"original"},{taskId:"detail",originalId:"detail"},
+   mode==="multiple"?{taskId:"main",originalIds:["angle","original","detail"]}:{taskId:"main",originalId:"original"},
+   {taskId:"detail",originalId:"detail"},
   ]}});
  });
+ if(mode==="multiple"){
+  const review=await screen.findByRole("region",{name:"核对本次参考原图"});
+  const card=within(review).getByRole("heading",{name:"商品识别主图"}).closest("article")!;
+  expect(within(card).getAllByRole("img",{name:"本图使用的原始素材"}).map(img=>img.getAttribute("src")))
+   .toEqual([originals[2]!.displayUrl,originals[0]!.displayUrl,originals[1]!.displayUrl]);
+  const confirmButton=await screen.findByRole("button",{name:"确认点数并生成"});
+  fireEvent.click(within(refs).getAllByRole("button",{name:"设为主参考"})[0]!);
+  expect(confirmButton).toBeDisabled();
+  fireEvent.click(confirmButton);
+  expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/confirm"))).toBe(false);
+  fireEvent.click(screen.getByRole("button",{name:"准备整套图片计划（2 项）"}));
+  await waitFor(()=>expect(screen.getByRole("button",{name:"确认点数并生成"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:"确认点数并生成"}));
+  const regeneration=await screen.findAllByRole("checkbox",{name:/重新生成此项/});
+  fireEvent.click(regeneration[0]!);
+  const regenerateButton=screen.getByRole("button",{name:"准备所选 1 项的新计划"});
+  await waitFor(()=>expect(regenerateButton).toBeEnabled());
+  fireEvent.click(regenerateButton);
+  await waitFor(()=>{
+   const request=fetch.mock.calls.find(([url,init])=>String(url).endsWith("/regenerate")&&init?.method==="POST");
+   expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({perSlot:{selections:[{taskId:"main",originalIds:["original","angle","detail"]}]}});
+  });
+ }
 });
 
 it("offers authorized upload originals in file delivery without adding them to the generation catalog", async () => {

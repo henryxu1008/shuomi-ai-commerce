@@ -153,8 +153,16 @@ func imageTextPrompt(product ProductContextRef, brief string, recipe *ImageSlotR
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	multipleProductReferences := recipe.Quote.UsesPlatformProductImageDefault() && len(recipe.References) > 1
 	if recipe.Placement.Color != "" {
-		fmt.Fprintf(&b, "Selected color: %s. The single reference and this color apply to this image. ", recipe.Placement.Color)
+		if multipleProductReferences {
+			fmt.Fprintf(&b, "Selected color: %s. All references must depict this color. ", recipe.Placement.Color)
+		} else {
+			fmt.Fprintf(&b, "Selected color: %s. The single reference and this color apply to this image. ", recipe.Placement.Color)
+		}
+	}
+	if multipleProductReferences {
+		b.WriteString("Use the first photo as the primary reference for the actual product and viewpoint. Use the remaining photos to confirm details of the same product. Do not combine multiple products or invent details that are not supported by the references. ")
 	}
 	for _, key := range keys {
 		if recipe.Placement.Color != "" && key != "材质" && !strings.EqualFold(key, "material") {

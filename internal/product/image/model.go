@@ -24,6 +24,8 @@ type Asset struct {
 	Width         int
 	Height        int
 	Operations    []string
+	// ManagedSourceDigest identifies a private original in an authorized edit.
+	ManagedSourceDigest string `json:"-"`
 }
 
 type ProductContext struct {

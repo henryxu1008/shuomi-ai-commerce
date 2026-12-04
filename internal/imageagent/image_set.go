@@ -166,6 +166,14 @@ func (q ImageGenerationQuote) AllowsProductImageSlotReferences() bool {
 	return q.UsesPlatformProductImageDefault() || q.UsesProviderUsage() && q.Provider == "grsai"
 }
 
+func (q ImageGenerationQuote) ProductImageReferenceLimit() int {
+	estimate := q.Billing.ReferenceEstimate
+	if q.UsesPlatformProductImageDefault() && q.Billing.OfficialTariff.IsReferenceImageEstimate() && estimate.Validate() == nil {
+		return min(estimate.MaximumReferenceImages, agentconfig.MaxSetSourceReferences)
+	}
+	return 1
+}
+
 func canonicalImageValue(value string) bool {
 	return value != "" && value == strings.TrimSpace(value) && len(value) <= 192 && agentconfig.ValidSetText(value, 192)
 }
@@ -275,7 +283,7 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 			return ErrValidation
 		}
 		if ownedRoute && (s.Route == nil || s.Source.ContextKind != ImageSourceListing || s.Target.Platform != "product" ||
-			len(r.References) != 1 || r.Placement.VariantID != "" || r.OfficialPlacement != nil) {
+			!s.PerSlotReferences && len(r.References) != 1 || r.Placement.VariantID != "" || r.OfficialPlacement != nil) {
 			return ErrValidation
 		}
 		if len(r.VisibleText) > 2 {
@@ -337,6 +345,11 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 			sourceBytes += ref.Bytes
 			if sourceBytes > agentconfig.MaxSetSourceAggregateBytes {
 				return fmt.Errorf("%w: source image aggregate is too large", ErrValidation)
+			}
+		}
+		if r.Quote.UsesPlatformProductImageDefault() && len(r.References) > 1 {
+			if err := validateFlareImageReferences(r.Quote.Billing.ReferenceEstimate, r.References); err != nil {
+				return err
 			}
 		}
 	}
