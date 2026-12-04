@@ -319,6 +319,8 @@
   .console-top-context { flex: 1; }
   .console-global-actions { width: 100%; justify-content: flex-end; gap: 8px; }
   .console-global-actions > button { font-size: var(--label-text-size); padding: 0 10px; }
+  .console-topbar[data-cockpit] { min-height: 60px; flex-wrap: nowrap; gap: 8px; padding-block: 8px; }
+  .console-topbar[data-cockpit] .console-global-actions { width: auto; flex-shrink: 0; }
   .console-mobile-nav { display: block; padding: 4px 16px 18px; border-bottom: 1px solid var(--border); background: var(--sidebar); }
   .console-mobile-nav .console-nav { max-height: 55svh; overflow-y: auto; }
   .console-mobile-nav .console-nav-row > a { min-height: 36px; font-size: var(--label-text-size); }

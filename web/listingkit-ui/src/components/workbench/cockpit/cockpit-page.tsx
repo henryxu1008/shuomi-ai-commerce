@@ -346,13 +346,14 @@ function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope
  function filter(action:()=>void) { action();setPage(1);setCompare(false);setSelected([]);setLinkedStores([]);setStoreId(""); }
  const { data } = matrix;
  const states = data?.states;
+ const completeStores = states ? states.loss + states.break_even + states.recorded_complete : 0;
  const detailTrigger = useRef<HTMLButtonElement | null>(null);
 
  return <>
   {!storeId && <CommandFeedback commands={commands} />}
   {states && <div className={styles.alertStats} aria-label="店铺经营统计">
    <CockpitMetric label="当前授权店铺" value={Object.values(states).reduce((sum, value) => sum + value, 0)} note="所选平台与站点" tone="info" />
-   <CockpitMetric label="录入完整" value={states.loss + states.break_even + states.recorded_complete} note="完整覆盖所选期间" tone="data" />
+   <CockpitMetric label="录入完整" value={completeStores} note="完整覆盖所选期间" tone="data" />
    <CockpitMetric label="数据不完整" value={states.data_incomplete} note="补齐期间后再评判" tone="warning" />
    <CockpitMetric label="本期亏损" value={states.loss} note="完整数据下净利润为负" tone="danger" />
   </div>}
@@ -376,7 +377,10 @@ function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope
    {matrix.isPending ? <ConsoleState kind="loading" title="正在读取同周期经营数据" /> : matrix.error ? <ConsoleState kind="error" title={cockpitErrorText(matrix.error)} /> : data ? <>
     <header className={styles.listHeader}>
      <div><h2>{compare ? "已选店铺同周期比较" : "店铺经营表现"}</h2><p>{period.startDate} 至 {period.endDate}</p></div>
-     <div className={styles.matrixTotal}><span>{data.summaryComplete ? "所选店铺合计净利润" : "完整录入店铺的合计净利润"}</span><strong>{moneyText(data.summary.netProfit)}</strong></div>
+     <div className={styles.matrixTotal}>
+      <span>{data.summaryComplete ? "所选店铺合计净利润" : "完整录入店铺的合计净利润"}</span>
+      <strong>{completeStores > 0 ? moneyText(data.summary.netProfit) : "暂无可汇总数据"}</strong>
+     </div>
     </header>
     <div className={`${styles.tableScroll} ${styles.matrixTable}`} role="region" aria-label="店铺经营数据表" tabIndex={0}>
      <table>
