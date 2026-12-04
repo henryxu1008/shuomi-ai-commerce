@@ -3,7 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { Megaphone } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
@@ -280,9 +281,11 @@ function ScopedReferrals({ mode, view, expectedUserId, registrationAvailable }: 
   if (projection.isError) return <div className={styles.pageBody}><section className={styles.notice} role="status"><strong>推广关系已确认</strong><p>确认时间：{formatTime(receipt!.boundAt)}</p></section><ConsoleState kind="error" title="推广汇总暂不可用"><p>本次确认已完成。请稍后再查看推广汇总。</p></ConsoleState></div>;
   const latestWithdrawalStatus = withdrawalResult?.status ?? cancelTarget?.status;
   const data = projection.data;
+  const hasReferralCode = data.codeAvailability === "available";
   const effectiveAvailableMinor = data.earnings.availability === "available" ? addMinor(data.earnings.availableMinor, data.earnings.adjustmentMinor) : null;
   const showOverview = view === "overview" || view === "complete";
   const showCenter = view === "center";
+  const registrationPath = showCenter && hasReferralCode ? `/referrals/register?code=${encodeURIComponent(data.code)}` : "";
   const showWithdrawals = view === "withdrawals";
   const referralCount = <article className={styles.metric}><span>已建立推广关系</span><strong>{data.count}</strong><small>通过你的推广链接或推广码成功注册的人数</small></article>;
   return <div className={styles.pageBody}>
@@ -329,7 +332,20 @@ function ScopedReferrals({ mode, view, expectedUserId, registrationAvailable }: 
     </section> : null}
     {showCenter ? <>
       <section className={styles.centerWorkspace} aria-label="推广中心信息">
-        <section className={styles.codeCard} aria-label="我的推广信息"><div><h2 id="code-title">我的推广</h2><p>分享推广链接或推广码，好友完成注册并通过验证后会计入你的邀请人数。</p>{data.codeAvailability === "available" ? <><label>推广链接<code>{`/referrals/register?code=${encodeURIComponent(data.code)}`}</code></label><label>推广码<code>{data.code}</code></label></> : <p>尚未创建推广码。</p>}</div>{data.codeAvailability === "available" ? registrationAvailable ? <ShareReferralLink code={data.code} /> : <span className={styles.unavailable}>注册入口暂不可用</span> : <Button type="button" onClick={() => createCode.mutate()} disabled={createCode.isPending}>{createCode.isPending ? "正在创建…" : "创建推广码"}</Button>}</section>
+        <section className={styles.codeCard} aria-label="我的推广信息">
+          <div>
+            <h2 id="code-title">我的推广</h2>
+            <p>分享推广链接或推广码，好友完成注册并通过验证后会计入你的邀请人数。</p>
+            {hasReferralCode ? <>
+              <label>推广链接<code>{registrationPath}</code></label>
+              <label>推广码<code>{data.code}</code></label>
+              {registrationAvailable && <ShareReferralLink registrationPath={registrationPath} />}
+            </> : <p>尚未创建推广码。</p>}
+          </div>
+          {!hasReferralCode
+            ? <Button type="button" onClick={() => createCode.mutate()} disabled={createCode.isPending}>{createCode.isPending ? "正在创建…" : "创建推广码"}</Button>
+            : !registrationAvailable && <span className={styles.unavailable}>注册入口暂不可用</span>}
+        </section>
         <section className={styles.codeCard} aria-label="推广转化"><div><h2 id="conversion-title">推广转化</h2><p>已确认的邀请人数见页面上方。下列数据暂未提供。</p><ol className={styles.conversionSteps}><li><span>访问</span><strong className={styles.unavailable}>未提供</strong></li><li><span>注册</span><strong className={styles.unavailable}>未提供</strong></li><li><span>付费</span><strong className={styles.unavailable}>未提供</strong></li><li><span>收益</span><strong className={styles.unavailable}>金额未提供</strong></li></ol></div></section>
       </section>
       <section className={styles.codeCard} aria-labelledby="center-earnings-title"><div><h2 id="center-earnings-title">收益记录</h2><p>每笔金额变动可在收益明细查看。</p><div className={styles.earningsTableWrap} role="region" aria-label="收益记录表格，可横向滚动" tabIndex={0}><table className={styles.earningsTable}><thead><tr><th>时间</th><th>事件</th><th>来源</th><th>金额</th><th>状态</th></tr></thead><tbody><tr><td colSpan={5} className={styles.emptyCell}>此处暂不显示收益记录</td></tr></tbody></table></div></div></section>
@@ -391,17 +407,29 @@ function ReferralEarningsTable({ entries, label }: { entries?: readonly EarningE
   </div>;
 }
 
-function ShareReferralLink({ code }: { code: string }) {
+// The origin is fixed for the lifetime of this page and only available in the browser.
+const subscribeToOrigin = () => () => {};
+
+function ShareReferralLink({ registrationPath }: { registrationPath: string }) {
+  const origin = useSyncExternalStore(subscribeToOrigin, () => window.location.origin, () => "");
+  const url = origin ? new URL(registrationPath, origin).href : "";
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(new URL(`/referrals/register?code=${encodeURIComponent(code)}`, window.location.origin).toString());
+      await navigator.clipboard.writeText(url);
       setCopied(true);
     } catch {
       setCopied(false);
     }
   };
-  return <div className={styles.shareActions}><Button type="button" variant="outline" onClick={() => void copy()}>{copied ? "已复制" : "复制链接"}</Button><span role="status">{copied ? "推广链接已复制到剪贴板。" : "二维码暂不可用"}</span></div>;
+  return <div className={styles.shareActions}>
+    {url && <QRCodeSVG className={styles.shareQr} value={url} size={176} marginSize={4} level="M" role="img" aria-label="扫码打开推广邀请注册页" />}
+    <div className={styles.shareControls}>
+      {url && <p>扫码打开邀请注册页</p>}
+      <Button type="button" variant="outline" disabled={!url} onClick={() => void copy()}>{copied ? "已复制" : "复制链接"}</Button>
+      <span role="status">{copied ? "推广链接已复制到剪贴板。" : ""}</span>
+    </div>
+  </div>;
 }
 
 function IdentityError({ returnTo = referralPaths.overview }: { returnTo?: string }) {
