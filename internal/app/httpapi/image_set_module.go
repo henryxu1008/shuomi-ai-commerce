@@ -197,7 +197,10 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		if !emptyAcquisitionImageBody(c) {
 			return
 		}
-		source, e := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: contextID, Target: imageagent.ImageTargetSelection{Platform: "product"}})
+		source, e := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{
+			ContextKind: kind, ContextID: contextID, Target: imageagent.ImageTargetSelection{Platform: "product"},
+			ListManagedOriginals: true, DescribeOriginalSource: true,
+		})
 		if e != nil {
 			writeFullImageError(c, e, false)
 			return

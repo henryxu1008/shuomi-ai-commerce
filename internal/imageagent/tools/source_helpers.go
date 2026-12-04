@@ -101,20 +101,21 @@ func resolveImageSetInput(input imageagent.SlotExecutionInput, buildingResult bo
 	if err := imageagent.ValidateImageSetExecution(input); err != nil {
 		return resolvedSlotInput{}, err
 	}
-	var managed imageagent.AuthorizedAsset
-	if buildingResult {
-		var err error
-		managed, err = imageagent.ResolveManagedImageSetOriginal(input)
-		if err != nil {
-			return resolvedSlotInput{}, err
-		}
-	}
 	slot := cloneSlot(input.Slot)
 	sources := make([]productimage.Asset, len(slot.SourceAssetIDs))
 	for i, id := range slot.SourceAssetIDs {
+		var managed imageagent.AuthorizedAsset
+		if buildingResult || slot.Recipe.Quote.UsesPlatformProductImageDefault() {
+			var err error
+			managed, err = imageagent.ResolveManagedImageSetOriginal(input, id)
+			if err != nil {
+				return resolvedSlotInput{}, err
+			}
+		}
 		var source productimage.Asset
 		if id == managed.ID {
-			source = productimage.Asset{SourceAssetID: id, Width: managed.Width, Height: managed.Height, Role: productimage.RoleSource}
+			source = productimage.Asset{SourceAssetID: id, Width: managed.Width, Height: managed.Height,
+				Role: productimage.RoleSource, Operations: []string{"ingest"}, ManagedSourceDigest: managed.ManagedProductOriginalDigest()}
 		} else {
 			var err error
 			source, err = authorizedProductAsset(input.AssetCatalog, id, imageagent.AuthorizedAssetSource)
@@ -178,8 +179,12 @@ func authorizedProductAsset(catalog imageagent.AssetCatalog, id string, kind ima
 }
 func generatedAsset(candidate productimage.Candidate, source productimage.Asset, otherSources []productimage.Asset) (imageagent.GeneratedAsset, error) {
 	asset := candidate.Asset
+	validOrigin := strings.TrimSpace(asset.SourceURL) != "" && asset.ManagedSourceDigest == ""
+	if source.ManagedSourceDigest != "" {
+		validOrigin = asset.ManagedSourceDigest == source.ManagedSourceDigest && asset.SourceURL == "" && asset.URL == ""
+	}
 	if asset.SourceAssetID != source.SourceAssetID || asset.Role == productimage.RoleSource || len(asset.Operations) == 0 ||
-		asset.Width <= 0 || asset.Height <= 0 || strings.TrimSpace(asset.SourceURL) == "" {
+		asset.Width <= 0 || asset.Height <= 0 || !validOrigin {
 		return imageagent.GeneratedAsset{}, imageagent.ErrValidation
 	}
 	if (asset.URL == "") == (asset.Bytes == nil) {

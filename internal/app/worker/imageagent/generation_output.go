@@ -120,7 +120,7 @@ func generationOutputRecovery(fetch func(context.Context, string) ([]byte, error
 }
 
 func generationOutputSourceURL(input imageagent.SlotExecutionInput, intent imageagent.GenerationIntent, sourceID string) (string, error) {
-	managed, err := imageagent.ResolveManagedImageSetOriginal(input)
+	managed, err := imageagent.ResolveManagedImageSetOriginal(input, sourceID)
 	if err != nil {
 		return "", err
 	}
