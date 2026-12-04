@@ -30,7 +30,7 @@ it("explains native management for protected members without offering role write
   vi.stubGlobal("fetch",calls);render(page());
   await userEvent.click(await screen.findByRole("button",{name:"查看详情"}));
   const dialog=await screen.findByRole("dialog",{name:"成员详情"});
-  expect(within(dialog).getByText(/ZITADEL 原生管理端/)).toBeVisible();
+  expect(within(dialog).getByText(/企业身份管理后台/)).toBeVisible();
   expect(within(dialog).queryByRole("button",{name:/确认追加|确认撤销|保存角色|确认移除/})).not.toBeInTheDocument();
   expect(calls.mock.calls.every(call=>!String(call[0]).includes("business-roles"))).toBe(true);
 });
@@ -681,4 +681,75 @@ it("has named, valid accessible controls in the member table and invitation form
   // jsdom has no rendered contrast/layout; those remain browser visual checks.
   const report=await axe.run(document.body,{rules:{"color-contrast":{enabled:false}}});
   expect(report.violations).toEqual([]);
+});
+
+it("groups only the member's actual permissions and summarizes names the directory cannot supply", async () => {
+  const permissions = ["workbench.store.read", "catalog.special.read", "catalog.part.read", "other.authority"];
+  const member = { ...result.items[0], permissions };
+  const modules = [
+    { id: "stores", label: "我的店铺", group: "店铺中心", available: true, permissions: ["workbench.store.read"] },
+    { id: "special", label: "采购明细", group: "供应市场", available: true, permissions: ["catalog.special.read"] },
+    { id: "partial", label: "合同完整管理", group: "供应市场", available: true, permissions: ["catalog.part.read", "catalog.part.manage"] },
+    { id: "orders", label: "订单操作", group: "订单管理", available: true, permissions: ["orders.write"] },
+  ];
+  const fetcher = vi.fn(async (url: string) => url === "/api/account/roles"
+    ? Response.json({ schemaVersion: "enterprise-roles-v1", userId: "actor", organizationId: "org", items: [roleDefinitions[0]], catalog: modules, canManage: false, canCreate: false, remainingSlots: 0 })
+    : Response.json({ ...result, items: [member] }));
+  vi.stubGlobal("fetch", fetcher);
+  render(page());
+
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "查看详情" });
+  await user.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "成员详情" });
+  const permissionList = await within(dialog).findByRole("region", { name: "已授予权限" });
+  expect(await within(permissionList).findByText("采购明细")).toBeVisible();
+  expect(within(permissionList).getByText("查看店铺")).toBeVisible();
+  expect(within(permissionList).getByText("另有 1 项权限")).toBeVisible();
+  expect(within(permissionList).getByText("共 4 项权限")).toBeVisible();
+  expect(within(permissionList).getByText("其他权限")).toBeVisible();
+  expect(within(permissionList).queryByText("合同完整管理")).not.toBeInTheDocument();
+  expect(within(permissionList).queryByText("订单操作")).not.toBeInTheDocument();
+  expect(within(permissionList).queryByText("other.authority")).not.toBeInTheDocument();
+
+  await user.click(within(dialog).getByRole("button", { name: "关闭" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});
+
+it("keeps the member detail closable while the directory response is pending", async () => {
+  let signal: AbortSignal | undefined;
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/members/grant")) {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    }
+    return Promise.resolve(Response.json(result));
+  }));
+  render(page());
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "查看详情" });
+  await user.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "成员详情" });
+  expect(within(dialog).getByRole("heading", { name: "正在读取成员详情" })).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "关闭成员详情" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  expect(signal?.aborted).toBe(true);
+});
+
+it("continues showing member permissions when module labels are temporarily unavailable", async () => {
+  const permissions = ["workbench.store.read", "member.example.other"];
+  const fetcher = vi.fn(async (url: string) => url === "/api/account/roles"
+    ? Response.json({ code: "DEPENDENCY_UNAVAILABLE", message: "", requestId: "", fieldErrors: [] }, { status: 503 })
+    : Response.json({ ...result, items: [{ ...result.items[0], permissions }] }));
+  vi.stubGlobal("fetch", fetcher);
+  render(page());
+
+  await userEvent.click(await screen.findByRole("button", { name: "查看详情" }));
+  const permissionList = await screen.findByRole("region", { name: "已授予权限" });
+  expect(await within(permissionList).findByText("暂时无法按模块分类。")).toBeVisible();
+  expect(within(permissionList).getByText("共 2 项权限")).toBeVisible();
+  expect(within(permissionList).getByText("查看店铺")).toBeVisible();
+  expect(within(permissionList).getByText("另有 1 项权限")).toBeVisible();
 });
