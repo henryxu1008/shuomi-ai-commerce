@@ -211,7 +211,8 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  async function refreshPrice(){await onSaved();closePrice()}
  if(list.isError) {
   if(list.error instanceof ModelRouteError&&[403,404].includes(list.error.status)){
-   const message=list.error.status===403?"当前账号或企业无法管理平台模型。":"当前环境未开放此项平台设置。";
+   const message=list.error.status===403?`当前账号或企业无法管理${onManageImagePrices?"平台商品生图":"平台模型"}。`
+    :onManageImagePrices?"当前环境未开放平台商品生图设置。":"当前环境未开放平台模型设置。";
    return <Card className={styles.panel}><h2>{title}</h2><p role="alert">{message}</p></Card>;
   }
   return <><Card className={styles.panel}><h2>{title}</h2><p role="alert">暂时无法读取平台渠道。</p>
