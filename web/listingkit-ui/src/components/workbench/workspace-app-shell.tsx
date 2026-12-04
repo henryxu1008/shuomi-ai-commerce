@@ -191,6 +191,7 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
   };
   const navigationKey = `${context.user?.id ?? ""}:${navigationOrganization?.id ?? ""}`;
   const isCockpitRoute = cockpitChromeRoutes.has(pathname);
+  const isAccountOverview = pathname === "/workbench/account";
   const usesAlignedChrome = isCockpitRoute || usesAlignedAccountChrome(pathname);
   const usesAlignedLayout = usesAlignedChrome || pathname === "/workbench/plans";
   function closeNavigation() { setMobileOpen(false); trigger.current?.focus(); }
@@ -208,10 +209,10 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
 
       </aside>
       <div className="console-body">
-        <header className="console-topbar" data-cockpit={isCockpitRoute || undefined}>
+        <header className="console-topbar" data-compact={isCockpitRoute || isAccountOverview || undefined}>
           <Button ref={trigger} className="md:hidden" variant="ghost" size="icon" aria-controls={MOBILE_NAVIGATION_ID} aria-expanded={mobileOpen} aria-label={mobileOpen ? "关闭工作台导航" : "打开工作台导航"} onClick={() => setMobileOpen((value) => !value)}>{mobileOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}</Button>
           <div className="console-top-context">
-            <p className="console-tagline">打造属于自己的AI电商团队</p>
+            <p className={isAccountOverview ? "console-tagline console-tagline-compact" : "console-tagline"}>打造属于自己的AI电商团队</p>
           </div>
           <div className="console-global-actions">
             <SupportLauncher available={supportAvailable && !context.isSwitching} iconOnly={usesAlignedChrome} key={`${context.user?.id ?? ""}:${context.effectiveOrganization?.id ?? ""}:${context.isSwitching}`} />
