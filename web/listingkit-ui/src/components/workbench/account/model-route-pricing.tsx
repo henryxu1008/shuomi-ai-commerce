@@ -13,12 +13,12 @@ import {ConsolePage,ConsoleState} from "../console/console-page";
 import {useResourcePending} from "../resources/resource-pending";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {publishedModelManufacturers,canonicalPriceFacts,withoutPublicationVersion,officialRates,routeInput,priceInput,pricePreview,routeOptions,routeCurrent,routeHistory,routePreview,routeReceipt,modelLabels,formatCurrencyMicros,parseCurrencyMicros,type RouteInput,type RouteRevision,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
-import {modelServicesHref,modelServicesPath,platformModelServicesPath,platformSearchServicesPath,type ModelServiceCategory,type ModelServicesNavigation} from "@/lib/contracts/model-services-navigation";
+import {modelServicesHref,modelServicesPath,platformModelPricesPath,platformModelServicesPath,platformSearchServicesPath,type ModelServiceCategory,type ModelServicesNavigation} from "@/lib/contracts/model-services-navigation";
 import styles from "./model-route-pricing.module.css";
 import {ChannelCredentialsManager} from "./channel-credentials";
 import { MaintenanceEntryCard } from "./maintenance-entry-card";
 import {platformChannelList} from "@/lib/contracts/platform-model-channels";
-import {EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
+import {EnterpriseTextChoice,PlatformChannelConfiguration,type PlatformTextPriceTarget} from "./model-channel-configuration";
 import { ModelServicesOverview } from "./model-services-overview";
 
 const defaults:RouteInput["selection"]={schemaVersion:1,unitVersion:"ai-micropoint-v1",defaultChannel:"openai-direct",text:{id:"openai-mini",version:"approved-default-v1"},image:{id:"openai-flare",version:"approved-default-v1"},multimodal:{id:"openai-mini",version:"approved-default-v1"}};
@@ -72,7 +72,7 @@ function settingsPermissions(permissions: string[]) {
 }
 
 type ModelSettingsSurface = "enterprise" | "platform";
-type PlatformModelSection = "images" | "search";
+type PlatformModelSection = "images" | "search" | "prices";
 
 export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterprise",platformSection}:{expectedUserId:string;navigation?:ModelServicesNavigation;surface?:ModelSettingsSurface;platformSection?:PlatformModelSection}){
  const context=useWorkbenchContext();
@@ -99,7 +99,7 @@ export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterp
  </ConsolePage>;
 }
 
-type ModelSettingsArea = "enterprise" | "platform-images" | "platform-prices" | "credentials" | "search";
+type ModelSettingsArea = "enterprise" | "platform-text" | "platform-images" | "platform-prices" | "credentials" | "search";
 type ModelDestination = { area: ModelSettingsArea; category?: ModelServiceCategory; model?: ModelOption };
 const settingsKey = (scope: ModelRouteScope) => ["model-services",scope] as const;
 
@@ -113,7 +113,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  const searchPending=useSearchSettingsPending(scope,context.effectiveMemberId??"");
  const searchAvailable=useSearchSettingsAvailable(scope,configure,credentials&&channels,platform);
  const [destination,setDestination]=useState<ModelDestination>(()=>({
-  area:platform?(platformSection==="images"?"platform-images":platformSection==="search"?"search":"platform-prices"):navigation?.category==="search"?"search":configure?"enterprise":"credentials",
+  area:platform?(platformSection==="images"?"platform-images":platformSection==="search"?"search":platformSection==="prices"?"platform-prices":"platform-text"):navigation?.category==="search"?"search":configure?"enterprise":"credentials",
   category:configure?navigation?.category:undefined,
  }));
  const [draft,setDraft]=useState<RouteInput|null>(null);
@@ -169,6 +169,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  const areas = [
    { id: "enterprise", label: "企业模型", available: configure },
    { id: "credentials", label: textChoiceEnabled&&channels?"管理自有渠道":"提供方与 Key", available: credentials||channels },
+   { id: "platform-text", label: "文本模型", available: platform },
    { id: "platform-images", label: "平台商品生图", available: platform },
    { id: "platform-prices", label: "参考价格与汇率", available: platform },
    { id: "search", label: "搜索服务", available: searchAvailable.data===true||!!searchPending.command||searchPending.error||navigation?.category==="search"||platform&&platformSection==="search" },
@@ -186,7 +187,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
        current={!context.error&&!published.isError&&!published.isFetching?published.data:undefined}
        checking={checking||published.isFetching}
        chat={checking?"checking":context.error?"unknown":!context.aiWorkbenchAvailable?"closed":context.aiWorkbenchPlanningReadiness}
-       credentials={credentials||channels} platformPricesHref={canLinkToPlatform?platformModelServicesPath:undefined} disabled={blocked}
+       credentials={credentials||channels} platformPricesHref={canLinkToPlatform?platformModelPricesPath:undefined} disabled={blocked}
        onSelectModel={selected=>openSettings({area:"enterprise",category:selected},selected)}
        onCredentials={selected=>openSettings({area:"credentials",model:selected},selected.category)}
        onRefresh={()=>void refresh()}
@@ -216,7 +217,12 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
         openSettings({area:"enterprise",category:"text"},"text");
        }:undefined} />
        : area==="platform-images"?<PlatformChannelConfiguration key="platform-images" scope={scope} member={context.effectiveMemberId??""} disabled={blocked} onSaved={()=>refresh(true)} onManageImagePrices={()=>openSettings({area:"platform-prices"})}/>
-       : <><PlatformChannelConfiguration key="platform-channels" scope={scope} member={context.effectiveMemberId??""} organizations={context.organizations} onSaved={()=>refresh(true)}/><OfficialPriceEditor scope={scope} canPublish={canMaintain&&!blocked} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} /></>}
+       : area==="platform-text"?<PlatformChannelConfiguration key="platform-channels" scope={scope} member={context.effectiveMemberId??""}
+          organizations={context.organizations} disabled={blocked} onSaved={()=>refresh(true)}
+          renderTextPrice={(target,onSaved,onClose)=><OfficialPriceEditor key={target?`${target.platformConnectionId}:${target.model}`:"price-status"}
+            scope={scope} target={target} canPublish={canMaintain}
+            disabled={blocked} unconfirmed={!!context.error} onSaved={onSaved} onClose={onClose}/>}/>
+       : <OfficialPriceEditor scope={scope} canPublish={canMaintain&&!blocked} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} />}
    {area !== "credentials" && area !== "search" && <details className={styles.help}>
      <summary>AI 点数如何结算</summary>
      <p>1 AI 点等于 ¥0.01，精确到百万分之一点。发起调用前预留点数，完成后按已记录用量和当时的参考价与汇率结算，释放多余点数。缺少可靠用量时保留待确认状态。估算与厂商最终账单可能有差异。</p>
@@ -420,17 +426,29 @@ function History({ rows, current, select, disabled, loading, failed, retry }: { 
 }
 const rateLabels={inputText:"文字输入 / 百万 Token",cachedInputText:"缓存文字输入 / 百万 Token",inputImage:"图片输入 / 百万 Token",cachedInputImage:"缓存图片输入 / 百万 Token",outputText:"文字输出 / 百万 Token",outputImage:"图片输出 / 百万 Token",outputImagePerItem:"图片输出 / 张"};
 function RateSummary({rates,currency}:{rates:z.infer<typeof officialRates>;currency:string}){return <dl>{Object.entries(rates).filter(([,value])=>value>0).map(([key,value])=><div key={key}><dt>{rateLabels[key as keyof typeof rateLabels]}</dt><dd>{formatCurrencyMicros(value)} {currency}</dd></div>)}</dl>}
-export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=false,unconfirmed=false,onSaved}:{scope:ModelRouteScope;canPublish:boolean;disabled?:boolean;unconfirmed?:boolean;onSaved?:()=>Promise<void>}){
- const automatic=useQuery({queryKey:["automatic-fx-status",scope],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices/automatic-fx",automaticFXStatus,{signal}),retry:false,gcTime:0,refetchOnWindowFocus:false});
+const priceTimeLabels={verifiedAt:"核验时间",effectiveFrom:"生效时间",effectiveUntil:"失效时间"} as const;
+
+function localPriceTime(value:string) {
+ const time=new Date(value);
+ if(!Number.isFinite(time.getTime()))return "";
+ return new Date(time.getTime()-time.getTimezoneOffset()*60000).toISOString().slice(0,19);
+}
+
+export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=false,unconfirmed=false,onSaved,target,onClose}:{
+ scope:ModelRouteScope;canPublish:boolean;disabled?:boolean;unconfirmed?:boolean;onSaved?:()=>Promise<void>;
+ target?:PlatformTextPriceTarget|null;onClose?:()=>void;
+}){
+ const fullEditor=target===undefined;
+ const automatic=useQuery({queryKey:["automatic-fx-status",scope],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices/automatic-fx",automaticFXStatus,{signal}),enabled:fullEditor,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const [fxStartState,setFxStartState]=useState<"ready"|"pending"|"unknown"|"started">("ready"),fxStartLock=useRef(false);
  async function startFX(){
   if(fxStartLock.current||!canPublish||fxStartState!=="ready"||automatic.data?.state!=="PREPARED")return;
   fxStartLock.current=true;setFxStartState("pending");
   try{const current=await modelRouteRequest(scope,"/platform-prices/automatic-fx",automaticFXStatus);if(current.state!=="PREPARED"){setFxStartState("unknown");await automatic.refetch();return}await modelRouteRequest(scope,"/platform-prices/automatic-fx/start",z.strictObject({state:z.literal("STARTED")}),{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});setFxStartState("started");await automatic.refetch()}catch{setFxStartState("unknown")}
  }
- const query=useQuery({queryKey:[...settingsKey(scope),"prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices",routeCurrent,{signal}),enabled:!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false,refetchInterval:60000});
- const canPublish=canMaintainPrice&&query.data?.platformPriceWriteAllowed!==false;
- const history=useQuery({queryKey:[...settingsKey(scope),"history","prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices/history",routeHistory,{signal}),enabled:!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
+ const query=useQuery({queryKey:[...settingsKey(scope),"prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices",routeCurrent,{signal}),enabled:target!==null&&!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false,refetchInterval:target!==null?60000:false});
+ const canPublish=canMaintainPrice&&!disabled&&query.data?.platformPriceWriteAllowed!==false;
+ const history=useQuery({queryKey:[...settingsKey(scope),"history","prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices/history",routeHistory,{signal}),enabled:fullEditor&&!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const [draft,setDraft]=useState<PriceInput|null>(null),[preview,setPreview]=useState<{input:PriceInput;value:z.infer<typeof pricePreview>}|null>(null),[fieldError,setFieldError]=useState("");
  const state=usePublish(scope,"platform-prices",async()=>{
   setDraft(null);
@@ -439,12 +457,77 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
  }),current=query.data?.revision,id=current?.id??"NONE",snapshot=current?.payload.platformPrices;
  const input=draft??{expectedRevision:id,prices:(snapshot?.prices??[]).map(withoutPublicationVersion),fx:(snapshot?.fx??[]).map(withoutPublicationVersion)};
  const draftStale=draft!==null&&draft.expectedRevision!==id;
- const registered=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),enabled:canPublish&&!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
+ const registered=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),enabled:fullEditor&&canPublish&&!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const edit=(next:PriceInput)=>{setPreview(null);setDraft(next);setFieldError("")};
  async function validate(){if(state.locked||!canPublish||query.isError||!query.data||draftStale)return;const parsed=priceInput.safeParse(input);if(!parsed.success){setFieldError("请补齐官网来源、核验及生效时间、币种、准确型号与价格。");return}await state.run(async signal=>{const value=await modelRouteRequest(scope,"/platform-prices/validate",pricePreview,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(parsed.data),signal});if(state.active.current)setPreview({input:parsed.data,value})})}
  const interval={sourceUrl:"",verifiedAt:"",effectiveFrom:"",effectiveUntil:""},zeroRates={inputText:0,cachedInputText:0,inputImage:0,cachedInputImage:0,outputText:0,outputImage:0};
  const previewHeading = useRef<HTMLHeadingElement>(null);
+ const scopedHeading=useRef<HTMLHeadingElement>(null);
  useEffect(() => { if (preview) previewHeading.current?.focus(); }, [preview]);
+ useEffect(()=>{if(target?.model)scopedHeading.current?.focus()},[target?.model]);
+ if(target===null)return <PublishStatus state={state} disabled={disabled}/>;
+ if(target) {
+  const targetPrice=draft?.prices.at(-1)??{...target,id:"",...interval,rates:zeroRates};
+  const atCapacity=(snapshot?.prices.length??0)>=32;
+  const fieldLocked=state.locked||!canPublish||unconfirmed||query.isError||!query.data||draftStale||atCapacity;
+  function editTarget(patch:Partial<PriceInput["prices"][number]>) {
+   if(fieldLocked)return;
+   const currentRows=draft?draft.prices.slice(0,-1):input.prices;
+   edit({...input,prices:[...currentRows,{...targetPrice,...patch,id:targetPrice.id||`text-${crypto.randomUUID()}`}]});
+  }
+  const confirmedPrice=preview?.value.snapshot.prices.find(row=>row.id===targetPrice.id);
+  async function checkTargetPrice() {
+   if(!draft||targetPrice.rates.inputText<=0||targetPrice.rates.outputText<=0) {
+    setFieldError("请填写有效的输入和输出价格。");
+    return;
+   }
+   await validate();
+  }
+  return <Card className={styles.panel}>
+   <div className={styles.sectionHeader}><div><h2 tabIndex={-1} ref={scopedHeading}>补充参考价</h2><p>{target.model} · {target.currency}</p></div>
+    <Button variant="outline" disabled={state.busy} onClick={onClose}>返回型号</Button>
+   </div>
+   {query.isError?<p role="alert">暂时无法读取当前参考价。</p>:null}
+   {!query.isError&&query.isPending&&!unconfirmed?<p role="status">正在读取参考价…</p>:null}
+   {atCapacity?<p role="alert">参考价目已达上限，请在「参考价格与汇率」核对已有价目。</p>:null}
+   {draftStale||state.failure instanceof ModelRouteError&&state.failure.code==="CONFLICT"?<div className={styles.form}>
+    <p role="alert">参考价或汇率有更新，请读取最新版本后重新核对。</p>
+    <Button variant="outline" disabled={state.locked||disabled} onClick={()=>void state.run(async()=>{
+     const current=await query.refetch({throwOnError:true});
+     if(!state.active.current||!current.data)return;
+     const latest=current.data.revision;
+     if(!draft)return;
+     edit({expectedRevision:latest?.id??"NONE",prices:[...(latest?.payload.platformPrices?.prices??[]).map(withoutPublicationVersion),targetPrice],
+      fx:(latest?.payload.platformPrices?.fx??[]).map(withoutPublicationVersion)});
+    })}>读取最新版本并保留输入</Button>
+   </div>:query.isError&&<Button variant="outline" disabled={state.locked||disabled} onClick={()=>void query.refetch()}>重新读取参考价</Button>}
+   <fieldset className={styles.form} disabled={fieldLocked}>
+    <div className={styles.two}>
+     <CurrencyField label={rateLabels.inputText} value={targetPrice.rates.inputText} change={inputText=>editTarget({rates:{...targetPrice.rates,inputText}})}/>
+     <CurrencyField label={rateLabels.outputText} value={targetPrice.rates.outputText} change={outputText=>editTarget({rates:{...targetPrice.rates,outputText}})}/>
+     {target.usageVersion==="openai-text-v1"&&<CurrencyField label={rateLabels.cachedInputText} value={targetPrice.rates.cachedInputText}
+      change={cachedInputText=>editTarget({rates:{...targetPrice.rates,cachedInputText}})}/>}
+    </div>
+    <label className={styles.field}>参考价格来源<input value={targetPrice.sourceUrl} onChange={event=>editTarget({sourceUrl:event.target.value})}/></label>
+    <div className={styles.grid}>{(Object.keys(priceTimeLabels) as Array<keyof typeof priceTimeLabels>).map(key=><label key={key} className={styles.field}>
+     {priceTimeLabels[key]}<input type="datetime-local" step="1" value={localPriceTime(targetPrice[key])} onChange={event=>{
+      const time=new Date(event.target.value);
+      editTarget({[key]:Number.isFinite(time.getTime())?time.toISOString():""});
+     }}/>
+    </label>)}</div>
+    <p>时间按此设备的时区（{Intl.DateTimeFormat().resolvedOptions().timeZone}）填写。</p>
+    <Button onClick={()=>void checkTargetPrice()}>核对参考价</Button>
+   </fieldset>
+   {fieldError&&<p role="alert">{fieldError}</p>}
+   {preview&&confirmedPrice&&<section className={styles.editorRecord} aria-label="参考价发布确认">
+    <h3 ref={previewHeading} tabIndex={-1}>确认新参考价</h3>
+    <p>{confirmedPrice.sourceUrl} · {confirmedPrice.effectiveFrom} 至 {confirmedPrice.effectiveUntil}</p>
+    <RateSummary rates={confirmedPrice.rates} currency={confirmedPrice.currency}/>
+    <Button disabled={fieldLocked||preview.input.expectedRevision!==id} onClick={()=>void state.publish(preview.input)}>确认发布参考价</Button>
+   </section>}
+   <PublishStatus state={state} disabled={disabled}/>
+  </Card>;
+ }
  return <>
  {!unconfirmed&&<>
  <Card className={styles.panel}>
