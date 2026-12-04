@@ -469,7 +469,18 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
  {registered.data&&<label className={styles.field}>仅用于指定平台渠道
    <select value={price.platformConnectionId??""} onChange={event=>{
     const channel=registered.data?.channels.find(item=>item.connection.connectionId===event.target.value)?.connection;
-    edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,platformConnectionId:channel?.connectionId,...(channel?{channel:channel.channel,provider:"openai" as const,model:channel.channel==="grsai-responses"?(p.channel===channel.channel?p.model:""):"gpt-5.4-mini-2026-03-17",region:"global",serviceType:"standard-sync",usageVersion:channel.channel==="openai-direct"?"openai-text-v1":"reference-text-totals-v1"}:{})}:p)});
+    const officialText=channel?.registration?.template==="openai-responses-v1";
+    edit({...input,prices:input.prices.map((p,i)=>{
+     if(i!==index)return p;
+     if(!channel)return {...p,platformConnectionId:undefined};
+     const model=officialText?"gpt-6.2-sol":channel.channel==="grsai-responses"?(p.channel===channel.channel?p.model:""):"gpt-5.4-mini-2026-03-17";
+     const usageVersion=channel.channel==="openai-direct"&&!officialText?"openai-text-v1":"reference-text-totals-v1";
+     const changedOfficialPrice=officialText&&(p.platformConnectionId!==channel.connectionId||p.model!==model||
+      p.channel!==channel.channel||p.currency!=="USD"||p.usageVersion!==usageVersion);
+     return {...p,...(changedOfficialPrice?{rates:zeroRates,...interval,image:undefined}:{}),
+      platformConnectionId:channel.connectionId,channel:channel.channel,provider:"openai" as const,
+      model,region:"global",serviceType:"standard-sync",usageVersion,currency:officialText?"USD":p.currency};
+    })});
    }}><option value="">通用价目</option>{registered.data.channels.map(({connection})=><option value={connection.connectionId} key={connection.connectionId}>{connection.registration?.name}</option>)}</select>
  </label>}
  </div><label className={styles.checkbox}><span><input type="checkbox" checked={!!price.image} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:event.target.checked?{width:1024,height:1024,quality:"auto"}:undefined}:p)})}/>限定图片价格适用参数</span></label>{price.image?<div className={styles.grid}>{(["width","height","quality"] as const).map(field=><label className={styles.field} key={field}><span>{{width:"宽度（像素）",height:"高度（像素）",quality:"质量档"}[field]}</span><input value={price.image![field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,[field]:field==="quality"?event.target.value:/^[1-9][0-9]{0,3}$/.test(event.target.value)?Number(event.target.value):0}}:p)})}/></label>)}</div>:null}{price.image&&price.usageVersion==="reference-images-totals-v1"?<ImageReferenceEstimate value={price.image.referenceEstimate} onChange={referenceEstimate=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,referenceEstimate}}:p)})}/>:null}<div className={styles.two}>{Object.entries(rateLabels).map(([field,label])=><CurrencyField key={field} label={label+"（参考原币）"} value={price.rates[field as keyof typeof price.rates]??0} change={value=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,rates:{...p.rates,[field]:value}}:p)})}/>)}</div><Button variant="ghost" onClick={()=>edit({...input,prices:input.prices.filter((_,i)=>i!==index)})}>删除此价目</Button></section>)}

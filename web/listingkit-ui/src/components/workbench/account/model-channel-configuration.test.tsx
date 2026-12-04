@@ -294,3 +294,46 @@ it("adds another GRSai model from the same channel without replacing the first",
  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
  client.clear();
 });
+
+it("keeps official Sol fixed and offers only its own USD reference price",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"openai-responses-v1",name:"官方文本渠道",revision:"1"};
+ const model="gpt-6.2-sol";
+ const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",
+  revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://api.openai.com/v1"};
+ const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
+ const exact={id:"official-usd",platformConnectionId:connectionId,version:"price-version",channel:"openai-direct",model,
+  provider:"openai",region:"global",serviceType:"standard-sync",currency:"USD",usageVersion:"reference-text-totals-v1",
+  sourceUrl:"https://developers.openai.com/api/docs/models/gpt-6.2-sol",verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,
+  rates:{inputText:2000000,outputText:10000000,cachedInputText:0,inputImage:0,cachedInputImage:0,outputImage:0}};
+ const publication={connectionId,priceId:"",organizations:[],textModels:[{model,priceId:exact.id,organizations:[],version:"second",publicationVersion:"second"}]};
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{id:"price-publication",
+   scope:{organizationId,capability:"ai.models.official-prices"},parent:"NONE",schemaVersion:1,digest:"digest",actorId:scope.userId,publishedAt:effectiveFrom,key:"prices",
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",
+    prices:[exact,{...exact,id:"wrong-currency",currency:"CNY"},{...exact,id:"general-usd",platformConnectionId:undefined}],fx:[]}}}});
+  if(url.endsWith("/"+connectionId+"/publish")){
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",expectedRevision:"NONE",channel:{connectionId,priceId:"",organizations:[]},
+    textModel:{model,priceId:exact.id,organizations:[]}});
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision:"second",result:publication});
+  }
+  return Response.json({organizationId:scope.organizationId,canWrite:true,openAIResponsesRegistration:true,openAIResponsesOrganizations:["org-a"],
+   channels:[{connection,revision:"NONE"}],organizations:[]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"官方文本渠道"}));
+ await user.click(screen.getByRole("button",{name:"添加型号"}));
+ const dialog=within(screen.getByRole("dialog",{name:"添加文本型号"}));
+ expect(dialog.getByText("型号 "+model)).toBeVisible();
+ expect(dialog.queryByRole("textbox",{name:"准确型号"})).not.toBeInTheDocument();
+ expect(dialog.getByRole("checkbox",{name:"企业编号 org-a"})).toBeDisabled();
+ const price=dialog.getByRole("combobox",{name:"适用参考价"});
+ expect(await within(price).findByRole("option",{name:/official-usd/})).toBeVisible();
+ expect(within(price).queryByRole("option",{name:/wrong-currency|general-usd/})).not.toBeInTheDocument();
+ await user.selectOptions(price,exact.id);
+ await user.click(dialog.getByRole("button",{name:"保存"}));
+ await vi.waitFor(()=>expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1));
+ client.clear();
+});

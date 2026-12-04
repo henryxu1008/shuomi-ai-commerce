@@ -483,3 +483,33 @@ it("offers Anthropic in the existing reference price form", async () => {
  expect(screen.getByLabelText("模型厂商")).toHaveValue("anthropic");
  expect(screen.getAllByText("参考价目 1")).toHaveLength(1);
 });
+
+it("clears the previous model's prices and provenance when choosing official Sol",async()=>{
+ const fetch=fixture(),original=fetch.getMockImplementation()!;
+ const organizationId="platform-model-channel-owner";
+ const channels=[
+  {connectionId:"uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1",template:"openai-mini-v1",name:"Mini 渠道"},
+  {connectionId:"uc-acff6319-fdb7-5c55-9fa6-c7c16c0048d2",template:"openai-responses-v1",name:"Sol 渠道"},
+ ].map(({connectionId,template,name})=>({revision:"NONE",connection:{organizationId,connectionId,channel:"openai-direct",
+  provider:"openai",region:"global",account:"default",revision:"1",enabled:true,keyPresent:true,models:[],
+  registration:{organizationId,connectionId,template,name,revision:"1"},baseUrl:"https://api.openai.com/v1"}}));
+ fetch.mockImplementation(async(url,init={})=>url.endsWith("/platform-channels")
+  ?Response.json({organizationId:scope.organizationId,canWrite:true,organizations:[],channels})
+  :original(url,init));
+ const user=userEvent.setup(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ clients.push(client);
+ render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"添加参考价目"}));
+ const connection=await screen.findByRole("combobox",{name:"仅用于指定平台渠道"});
+ await user.selectOptions(connection,channels[0].connection.connectionId);
+ const input=screen.getByLabelText("文字输入 / 百万 Token（参考原币）");
+ const source=screen.getByLabelText("参考价格来源");
+ await user.clear(input);
+ await user.type(input,"1.25");
+ await user.type(source,"https://openai.com/api/pricing/");
+ await user.selectOptions(connection,channels[1].connection.connectionId);
+ expect(screen.getByLabelText("准确模型版本")).toHaveValue("gpt-6.2-sol");
+ expect(screen.getByLabelText("官网币种")).toHaveValue("USD");
+ expect(input).toHaveValue("0");
+ expect(source).toHaveValue("");
+});

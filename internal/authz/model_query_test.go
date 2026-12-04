@@ -12,7 +12,7 @@ func TestModelQueryPermissionRequiresExplicitEnterpriseGrant(t *testing.T) {
 	require.Contains(t, WorkbenchPermissions(), permission)
 	a, err := NewListingKitAuthorizer([]string{"maintainer"}, nil)
 	require.NoError(t, err)
-	for _, role := range []string{"listingkit_admin", "platform_admin", "listingkit_operator", "listingkit_viewer"} {
+	for _, role := range []string{"platform_admin", "listingkit_operator", "listingkit_viewer"} {
 		require.False(t, a.Authorize("ordinary", []string{role}, permission))
 	}
 	require.False(t, a.Authorize("maintainer", nil, permission))

@@ -17,6 +17,12 @@ D1“缺输入细分时使用较高输入参考费率”已获用户认可、原
 
 后续经授权装配时，由现有 Run DB owner 的准备命令使用 `--target managed-model-channels`。沿用隔离的 `modelRoutePricing.writer`、`channelCredentials.managementWriter` 和已配置的保护材料。在可信运行配置中设置 `modelRoutePricing.platformMaintainerOrganization` 为实际平台维护组织。平台写入同时校验项目原生平台角色和有效成员。发送使用原受限 secret reader；租户不取得平台 Key 或价目写权。无可信平台维护组织时，平台渠道管理能力保持关闭。
 
+### OpenAI 官方文本（gpt-6.2-sol）
+
+在获准装配的实例中，由 Run DB owner 通过 `product-agent-runtime-prepare --target platform-openai-text` 为现有渠道登记启用此类型。平台维护者进入「平台模型与服务」，添加「OpenAI 官方文本（gpt-6.2-sol）」渠道，录入该项目的专用 Key 并保存型号。关联该渠道专属的 USD 官方参考价，生效的 USD/CNY 汇率由原参考价页面或已启用的汇率更新提供。选中开放企业后，该企业从「企业模型与服务 → 切换」选择。
+
+开放要求私密运行配置 `modelRoutePricing.openAITextEvidence` 录入实际核对结果。每条证据包含 `connectionId`、`credentialReference`、`model`（`gpt-6.2-sol`）、`serviceTier`（`default`）、`version`、`purposes`、`maximumPromptTokens` 和 `maximumCompletionTokens`。用途涵盖目标企业启用的全部普通文本操作。现有用途定义提供调用成本上限和 `maximumMicropoints`。换 Key 后重新核对资格。录入 Key 和保存型号都可先完成，实际调用和企业开放按批准范围执行。[设计与真实资格条件](../../architecture/domains/ai/openai-direct-responses-text.md)
+
 ## 用户入口
 
 ### 企业渠道 Key 管理（PR #1096）
