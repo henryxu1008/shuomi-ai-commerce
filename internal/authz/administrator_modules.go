@@ -2,10 +2,25 @@ package authz
 
 import "strings"
 
+const administratorRoleKey = "listingkit_admin"
+
 // AdministratorModules is display metadata from the fixed built-in policy.
 // It must not authorize business requests or inherit actor/enterprise privileges.
 func AdministratorModules() []string {
-	return DefaultListingKitAuthorizer().fixedRoleModules("listingkit_admin", MenuModules())
+	return DefaultListingKitAuthorizer().fixedRoleModules(administratorRoleKey, MenuModules())
+}
+
+// AdministratorPermissions projects the built-in role alone for display.
+func AdministratorPermissions() []string {
+	authorizer := DefaultListingKitAuthorizer()
+	roles := []string{administratorRoleKey}
+	permissions := []string{}
+	for _, permission := range WorkbenchPermissions() {
+		if authorizer.Authorize("", roles, permission) {
+			permissions = append(permissions, permission)
+		}
+	}
+	return permissions
 }
 
 func (a *ListingKitAuthorizer) fixedRoleModules(role string, catalog []MenuModule) []string {

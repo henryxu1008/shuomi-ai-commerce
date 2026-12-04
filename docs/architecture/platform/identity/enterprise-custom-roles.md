@@ -105,6 +105,13 @@ definitions/options with coordinated strict frontend schemas. Role strings are
 validated against a current active definition in the exact enterprise at
 admission and immediately before native assignment, including invitation accept.
 
+The role-details screen can opt in to `administratorPermissions` on the same
+MemberRead request via `X-Include-Administrator-Permissions: true`. This field
+projects granted permissions from the fixed `listingkit_admin` policy alone.
+The screen uses it to describe the administrator's operations under Plans and
+Benefits and Members and Permissions. The grantable module catalog and the
+default read response retain their original shapes.
+
 Workbench context projects actual permission IDs for each enterprise. Frontend
 capability checks consume them. It no longer synthesizes `platform_admin` from
 StoreDelete, or infers custom permissions from role labels. Tenant-admin-only

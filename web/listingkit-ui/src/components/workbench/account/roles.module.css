@@ -34,6 +34,8 @@
 .module button { min-width: 72px; height: 28px; color: var(--primary); }
 .module small { color: var(--muted-foreground); }
 .module label { display: flex; gap: 10px; align-items: center; }
+.grantedModule { display: grid; gap: 4px; padding-block: 8px; }
+.grantedModule ul { display: flex; flex-wrap: wrap; column-gap: 24px; row-gap: 4px; padding-inline-start: 1em; list-style: disc; color: var(--muted-foreground); }
 .modal, .drawer { background: var(--card); color: var(--foreground); border: 1px solid var(--border); padding: 24px; }
 .modal { width: min(var(--account-dialog-width, 480px), calc(100vw - 32px)); border-radius: var(--radius); margin: auto; max-height: calc(100dvh - 32px); overflow-y: auto; }
 .drawer { width: min(420px,100vw); height: 100dvh; max-height: 100dvh; margin: 0 0 0 auto; overflow-y: auto; border-radius: 0; }

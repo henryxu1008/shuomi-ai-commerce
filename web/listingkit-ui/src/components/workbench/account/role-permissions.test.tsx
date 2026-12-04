@@ -21,7 +21,7 @@ it.each([true,false])("shows fixed system modules as read-only inclusion when ca
  const list = within(editor).getByRole("region", { name: "模块权限列表" });
  expect(within(list).getAllByRole("heading", { level: 4 }).map(heading => heading.textContent)).toEqual(["我的账户", "AI工作台", "店铺中心"]);
  expect(list.querySelector("details")).toBeNull();
- expect(within(within(editor).getByText("成员与权限").parentElement!).getByText("已包含")).toBeVisible();
+ expect(within(within(editor).getByText("成员与权限").parentElement!).getByText("暂无法确认操作权限")).toBeVisible();
  expect(within(screen.getByText("店铺浏览器使用").parentElement!).getByText("未包含")).toBeVisible();
  expect(within(screen.getByText("我的报告").parentElement!).getByText("尚未开放")).toBeVisible();
  expect(within(editor).queryByRole("button",{name:/添加|移除|保存/})).not.toBeInTheDocument();
@@ -36,6 +36,38 @@ it("keeps the browser module explicitly selectable for custom roles",async()=>{
  expect(screen.getByRole("button",{name:"移除店铺浏览器使用"})).toBeEnabled();
  await user.click(screen.getByRole("button",{name:"保存"}));await waitFor(()=>expect(api.save).toHaveBeenCalledOnce());
  expect(api.save.mock.calls[0][2]).toBe(key);expect(api.save.mock.calls[0][3]).toEqual({modules:["members","store-browser"],expectedVersion:1});
+});
+
+it.each([true, false])("shows only the administrator operations granted by the server (wallet grant: %s)", async (walletGrant) => {
+  const plans = {
+    id: "plans", group: "套餐与权益", label: "套餐与权益（查看）", available: true,
+    permissions: ["workbench.commercial.read"],
+  };
+  const members = { ...data.catalog[0], label: "成员与权限（查看）" };
+  const user = userEvent.setup();
+  mount({
+    ...data,
+    items: [{ ...data.items[0], modules: ["plans", "members"] }, role],
+    catalog: [plans, members],
+    administratorPermissions: [
+      "workbench.commercial.read", "workbench.commercial.purchase",
+      "workbench.organization_member.read", "workbench.organization_member.manage",
+      ...(walletGrant ? ["workbench.commercial.wallet_topup"] : []),
+    ],
+  });
+  await user.click(await screen.findByRole("button", { name: "查看权限：管理员" }));
+  const editor = within(screen.getByRole("dialog", { name: "查看角色权限" }));
+  for (const label of ["查看套餐与权益", "购买资源", "查看成员", "邀请成员", "管理自定义角色", "调整成员角色"]) {
+    expect(editor.getByText(label)).toBeVisible();
+  }
+  expect(!!editor.queryByText("企业钱包充值")).toBe(walletGrant);
+  expect(editor.queryByText("成员与权限（查看）")).not.toBeInTheDocument();
+  await user.click(editor.getByRole("button", { name: "关闭", exact: true }));
+  await user.click(screen.getByRole("button", { name: "配置权限：客服" }));
+  const custom = within(screen.getByRole("dialog", { name: "配置角色权限" }));
+  expect(custom.getByText("套餐与权益（查看）")).toBeVisible();
+  expect(custom.getByText("成员与权限（查看）")).toBeVisible();
+  expect(custom.queryByText("购买资源")).not.toBeInTheDocument();
 });
 it("saves only available modules with the displayed role revision",async()=>{
  api.save.mockResolvedValue({role:{...role,modules:[],version:2}});mount();const user=userEvent.setup();
