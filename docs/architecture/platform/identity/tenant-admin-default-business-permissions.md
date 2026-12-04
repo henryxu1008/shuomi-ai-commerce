@@ -20,7 +20,7 @@
 ## 现有 owner 与调用路径
 
 - Membership 和 ZITADEL 按现有合同提供经过核验的当前企业、成员和原生角色事实。`internal/authz` 的固定策略和现有组织内角色模块共同计算有效权限。需要新增的只是 `NewListingKitAuthorizer` 给 `listingkit_admin` 的四条固定策略，仍由共享 authorizer 装配并用于路由及操作时验证。工作台权限目录只用于枚举计算结果。管理员模块展示和工作台能力从有效权限推导。
-- 店铺浏览器沿 `BrowserOperationService.Admit` 进入 Store Center。路由和服务核对当前企业与浏览器授权，店铺仓储核对该企业中的可访问店铺及其活跃状态。原操作、回执和审计归 Store Center，依据原操作标识、企业、店铺和发起人定位。
+- 店铺浏览器沿 `BrowserOperations.Admit` 进入 Store Center。路由和服务核对当前企业与浏览器授权，店铺仓储核对该企业中的可访问店铺及其活跃状态。原操作、回执和审计归 Store Center，依据原操作标识、企业、店铺和发起人定位。
 - 企业自有渠道、凭据和模型资料查询沿已有 `modelRoutePricingModule`、渠道和查询应用服务。自有渠道相关凭据操作仍需两项权限，模型资料查询仍需凭据管理及测试权限。凭据 owner 及加密存储、Key 只写和脱敏响应沿现有合同。已开放的模型资料查询继续使用已有准入、受限请求及最终发送前的复核。
 - 自有搜索 Key 沿 `searchSettings` 的 enterprise `owned-key` 路径。复用同一双权限，仅已开通的企业可管理其自有 Key。平台 Key 和平台发布路径继续检查平台权限、当前可信平台机构及各自写权限。
 

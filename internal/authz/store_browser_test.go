@@ -2,14 +2,15 @@ package authz
 
 import (
 	"context"
-	"github.com/stretchr/testify/require"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestStoreBrowserIsExplicitModuleAndDoesNotRequireStoreUpdate(t *testing.T) {
 	a, err := NewListingKitAuthorizer([]string{"protected-user"}, []string{"protected-role"})
 	require.NoError(t, err)
-	for _, role := range []string{"listingkit_admin", "listingkit_operator", "platform_admin", "protected-role"} {
+	for _, role := range []string{"listingkit_operator", "platform_admin", "protected-role"} {
 		require.False(t, a.Authorize("member", []string{role}, PermissionWorkbenchStoreBrowserUse), role)
 	}
 	require.False(t, a.Authorize("protected-user", nil, PermissionWorkbenchStoreBrowserUse))
