@@ -320,33 +320,39 @@ export function InvitationsPanel({
           {query.data.items.length === 0 ? (
             <p>暂无邀请记录。</p>
           ) : (
-            <div className={styles.tableWrap}>
+            <div className={styles.tableWrap} role="region" aria-label="邀请表格，可横向滚动" tabIndex={0}>
               <table className={styles.table}>
-                <caption>
+                <caption className={styles.tableSummary}>
                   显示最近 {query.data.items.length} 条，共 {query.data.total}{" "}
                   条邀请
                 </caption>
                 <thead>
                   <tr>
-                    <th>邮箱</th>
-                    <th>角色</th>
-                    <th>状态</th>
-                    <th>通知</th>
-                    <th>有效期</th>
-                    <th>操作</th>
+                    <th scope="col">受邀邮箱</th>
+                    <th scope="col">角色</th>
+                    <th scope="col">邀请状态</th>
+                    <th scope="col">邀请时间</th>
+                    <th scope="col">操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   {query.data.items.map((inv) => (
                     <tr key={inv.id}>
-                      <td>{inv.contact}</td>
+                      <td><strong>{inv.contact}</strong></td>
                       <td>{roles[inv.role]}</td>
-                      <td>{states[inv.state]}</td>
-                      <td>{deliveries[inv.deliveryState]}</td>
-                      <td>{new Date(inv.expiresAt).toLocaleString("zh-CN")}</td>
+                      <td>
+                        <span className={styles.tableStatus} data-tone={inv.state === "accepted" ? "success" : inv.state === "pending" || inv.state === "accepting" ? "warning" : undefined}>
+                          {states[inv.state]}
+                        </span>
+                        <span className={styles.tableSecondary}>{deliveries[inv.deliveryState]}</span>
+                      </td>
+                      <td>
+                        <time dateTime={inv.createdAt}>{new Date(inv.createdAt).toLocaleString("zh-CN")}</time>
+                        <span className={styles.tableSecondary}>有效期至 <time dateTime={inv.expiresAt}>{new Date(inv.expiresAt).toLocaleString("zh-CN")}</time></span>
+                      </td>
                       <td>
                         {inv.state === "pending" ? (
-                          <>
+                          <div className={styles.tableActions}>
                             <Button
                               variant="outline"
                               disabled={busy || !query.data.canNotify}
@@ -382,7 +388,7 @@ export function InvitationsPanel({
                             >
                               取消邀请
                             </Button>
-                          </>
+                          </div>
                         ) : inv.state === "accepting" ? (
                           <Button
                             variant="outline"

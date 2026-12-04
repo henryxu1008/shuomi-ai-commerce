@@ -271,7 +271,7 @@ it("uses backend capability instead of context role names", async () => {
   expect(screen.queryByRole("button", { name: "邀请成员" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "移除成员" })).not.toBeInTheDocument();
 });
-it("shows exact owner-backed member summary labels and the seven-column member table", async () => {
+it("keeps the member totals and shows identity, status, and join time in the member table", async () => {
   state.counts={total:3,active:2,administrators:1,inactive:1};
   vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json({ ...result, total: 3, items: [
     { ...result.items[0], displayName: "管理员甲", roles: ["listingkit_admin"], permissions: ["listingkit.admin.read","listingkit.admin.write","product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.agent.configure","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.knowledge.manage","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.store.delete","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.organization_member.manage","workbench.commercial.read","workbench.commercial.purchase","workbench.commercial.wallet_topup"], state: "active", createdAt: "2026-09-12T00:00:00Z", changedAt: "2026-09-13T00:00:00Z" },
@@ -288,26 +288,16 @@ it("shows exact owner-backed member summary labels and the seven-column member t
   expect(within(summary).getAllByText("1", { exact: true })).toHaveLength(2);
   expect(within(summary).getByText("0", { exact: true })).toBeVisible();
   const table = screen.getByRole("table", { name: "当前企业成员" });
-  expect(within(table).getAllByRole("columnheader")).toHaveLength(7);
-  expect(within(table).getByText("管理员甲")).toBeVisible();
-  expect(within(table).getAllByText("无已授予权限")).toHaveLength(2);
-});
-it("keeps the scope count and combines permissions without individual names", async () => {
-  const permissions = ["workbench.store.read", "listingkit.admin.read", "listingkit.admin.write", "product_sourcing.write"];
-  const mixed = { ...result.items[0], permissions };
-  const unnamed = { ...mixed, id: "grant-2", userId: "member-2", displayName: "成员乙", permissions: permissions.slice(1, 3) };
-  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json({
-    ...result, total: 2, items: [mixed, unnamed],
-  }))));
-  render(page());
-
-  const table = await screen.findByRole("table", { name: "当前企业成员" });
-  const scope = within(table).getByText("4 项权限", { selector: "summary" });
-  await userEvent.click(scope);
-  const items = within(scope.closest("details")!).getAllByRole("listitem");
-  expect(items.map(item => item.textContent)).toEqual(["查看店铺", "链接采集商品", "另有 2 项权限"]);
-  expect(within(table).queryByText("其他已授予权限")).not.toBeInTheDocument();
-  expect(within(table).getByText("2 项权限", { selector: "span" })).toBeVisible();
+  expect(within(table).getAllByRole("columnheader").map(header => header.textContent)).toEqual([
+    "成员／登录账号", "角色", "状态", "加入时间", "操作",
+  ]);
+  const row = within(table).getByRole("row", { name: /管理员甲/ });
+  const identity = within(row).getAllByRole("cell")[0];
+  expect(identity).toHaveTextContent("管理员甲");
+  expect(identity).toHaveTextContent("a@example.com");
+  expect(row.querySelector("time")).toHaveAttribute("datetime", "2026-09-12T00:00:00Z");
+  expect(within(row).getByText("有效")).toBeVisible();
+  expect(within(table).getByText("已停用")).toBeVisible();
 });
 it("uses complete provider summary even when the directory page is incomplete", async () => {
   state.counts={total:21,active:20,administrators:3,inactive:1};
