@@ -189,17 +189,35 @@ dialog.storeAnalysisDialog::backdrop { background: color-mix(in srgb, var(--over
 .listHeader p { margin-block-start: 4px; }
 .alertTableScroll { overflow-x: auto; }
 .alertTableScroll:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.alertTable { width: 100%; min-width: 820px; border-collapse: separate; border-spacing: 0 6px; font-size: var(--label-text-size); }
-.alertTable :is(th,td) { padding: 10px 11px; text-align: start; overflow-wrap: anywhere; }
-.alertTable thead th { color: var(--muted-foreground); background: var(--secondary); }
-.alertTable tbody :is(th,td) { border-block: 1px solid var(--border); background: var(--card); }
-.alertTable tbody tr:nth-child(odd) :is(th,td) { background: var(--secondary); }
-.alertTable tr > :first-child { border-inline-start: 1px solid var(--border); border-radius: 6px 0 0 6px; }
-.alertTable tr > :last-child { border-inline-end: 1px solid var(--border); border-radius: 0 6px 6px 0; }
-.alertPeriod > * { display: inline-block; margin-inline-end: 3px; }
-.alertTableActions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 82px; }
+.alertTable { display: grid; gap: 6px; container: cockpit-alert-list / inline-size; font-size: var(--label-text-size); }
+.alertTableHead, .alertRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.55fr) 172px;
+  align-items: start;
+  gap: 14px;
+  padding: 12px;
+}
+.alertTableHead { border: 1px solid transparent; border-radius: var(--control-radius); color: var(--muted-foreground); background: var(--secondary); }
+.alertEntry { min-width: 0; border: 1px solid var(--border); border-radius: var(--control-radius); overflow-wrap: anywhere; }
+.alertEntry:nth-child(even) { background: var(--secondary); }
+.alertSubject, .alertScope, .alertEvidence { display: grid; min-width: 0; gap: 4px; }
+.alertSubject { justify-items: start; gap: 6px; }
+.alertSubject strong { font-size: var(--body-text-size); }
+.alertPeriod, .alertEvidence p { color: var(--muted-foreground); font-size: var(--caption-text-size); }
+.alertPeriod time { display: inline-block; }
+.alertMobileLabel { display: none; }
+.alertTableActions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .alertTableActions a { color: var(--accent-foreground); }
-.alertTable .ruleExpansion { padding: 14px; border-radius: 6px; }
+.ruleExpansion { padding: 14px; border-top: 1px solid var(--border); }
+
+@container cockpit-alert-list (max-width: 800px) {
+  .alertTableHead { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .alertRow { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .alertScope { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .alertMobileLabel { display: block; margin-bottom: 2px; color: var(--muted-foreground); font-size: var(--caption-text-size); }
+  .alertTableActions { padding-top: 8px; border-top: 1px solid var(--border); }
+  .alertTableActions > * { min-height: 36px; }
+}
 
 .advice { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 2.9fr); gap: 16px; align-items: stretch; }
 .adviceQueueHeader { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }

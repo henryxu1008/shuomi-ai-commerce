@@ -2,7 +2,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
-import { Fragment, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Plus, Target } from "lucide-react";
 import { z } from "zod";
@@ -653,23 +653,42 @@ function Rules({ mode, scope, capabilities, linked }: { mode: "alerts" | "advice
    {data && !rules.error && <>
     <header className={styles.listHeader}><div><h2>经营预警列表</h2><p>按规则等级排序 · 核对经营数据及判断依据</p></div><span>共 {data.total} 条预警</span></header>
     {selected && !matchedRule && !rules.isFetching && <p className={styles.note} role="status">当前结果中没有这条原预警。</p>}
-    {data.rules.length ? <div className={styles.alertTableScroll} tabIndex={0} role="region" aria-label="经营预警表">
-     <table className={styles.alertTable}>
-      <thead><tr><th scope="col">风险等级</th><th scope="col">预警事项</th><th scope="col">所属店铺</th><th scope="col">关键指标</th><th scope="col">判断依据</th><th scope="col">依据期间</th><th scope="col">操作</th></tr></thead>
-      <tbody>{data.rules.map(rule => <Fragment key={rule.id}>
-       <tr>
-        <td><Badge state={ruleState(rule.level)} /></td>
-        <th scope="row">{rule.title}</th>
-        <td>{storeName(rule)}</td>
-        <td>{rule.profit != null ? `净利润 ${moneyText(rule.profit)}` : `记录 ${rule.recordCount ?? 0} 条，缺口 ${rule.gapCount ?? 0} 个`}</td>
-        <td>{rule.reason}</td>
-        <td className={styles.alertPeriod}><time>{rule.period.startDate}</time><span>至</span><time>{rule.period.endDate}</time></td>
-        <td><div className={styles.alertTableActions}><Button variant="outline" size="sm" aria-expanded={selected === rule.id} onClick={() => setSelected(selected === rule.id ? "" : rule.id)}>查看依据</Button>
-         <Button asChild variant="outline" size="sm"><Link href={linkedRulePath("advice", rule)}>查看建议</Link></Button></div></td>
-       </tr>
-       {selected === rule.id && <tr><td colSpan={7} className={styles.ruleExpansion}><RuleDetail rule={rule} name={storeName(rule)} /></td></tr>}
-      </Fragment>)}</tbody>
-     </table>
+    {data.rules.length ? <div className={styles.alertTable} role="table" aria-label="经营预警表">
+     <div className={styles.alertTableHead} role="row">
+      <span role="columnheader">预警事项</span>
+      <span role="columnheader">所属店铺与期间</span>
+      <span role="columnheader">关键指标与判断依据</span>
+      <span role="columnheader">操作</span>
+     </div>
+     {data.rules.map(rule => {
+      const name = storeName(rule);
+      const expanded = selected === rule.id;
+      return <div className={styles.alertEntry} role="rowgroup" key={rule.id}>
+       <div className={styles.alertRow} role="row">
+        <div className={styles.alertSubject} role="rowheader">
+         <Badge state={ruleState(rule.level)} />
+         <strong>{rule.title}</strong>
+        </div>
+        <div className={styles.alertScope} role="cell">
+         <div><span className={styles.alertMobileLabel} aria-hidden="true">所属店铺</span>{name}</div>
+         <div className={styles.alertPeriod}>
+          <span className={styles.alertMobileLabel} aria-hidden="true">依据期间</span>
+          <time dateTime={rule.period.startDate}>{rule.period.startDate}</time>{" 至 "}<time dateTime={rule.period.endDate}>{rule.period.endDate}</time>
+         </div>
+        </div>
+        <div className={styles.alertEvidence} role="cell">
+         <span className={styles.alertMobileLabel} aria-hidden="true">关键指标</span>
+         <strong>{rule.profit != null ? `净利润 ${moneyText(rule.profit)}` : `记录 ${rule.recordCount ?? 0} 条，缺口 ${rule.gapCount ?? 0} 个`}</strong>
+         <p>{rule.reason}</p>
+        </div>
+        <div className={styles.alertTableActions} role="cell">
+         <Button variant="outline" size="sm" aria-expanded={expanded} onClick={() => setSelected(expanded ? "" : rule.id)}>查看依据</Button>
+         <Button asChild variant="ghost" size="sm"><Link href={linkedRulePath("advice", rule)}>查看建议</Link></Button>
+        </div>
+       </div>
+       {expanded && <div role="row"><div className={styles.ruleExpansion} role="cell" aria-colspan={4}><RuleDetail rule={rule} name={name} /></div></div>}
+      </div>;
+     })}
     </div> : <div className={styles.emptyList}>当前已读取范围没有触发经营规则；这不代表缺失数据或不可读目标已经完成评判。</div>}
     {pagination}
    </>}
