@@ -10,6 +10,7 @@ import {currentPlatformProductImageDefault,currentTextChoice,platformChannelList
 import {formatCurrencyMicros,modelChannelLabel,routeCurrent,type ModelOption} from "@/lib/contracts/model-route-pricing";
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
+import {BailianVerification} from "./bailian-verification";
 import styles from "./model-route-pricing.module.css";
 
 const intentSchema=z.strictObject({key:z.uuid(),receiptPath:z.string().max(260)});
@@ -260,9 +261,12 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     {textModels.length===0&&<p>尚未添加文本型号。</p>}
     {textModels.map(item=><div className={styles.history} key={item.model}>
      <strong>{item.model}</strong>
-     <p>{!row.verifiedTextModels?.includes(item.model)?"待核对调用和用量":
-      item.organizations.length>0?"已向 "+item.organizations.length+" 家企业开放":item.priceId?"未开放":"待关联参考价"}</p>
+     {(!bailianText||!list.data?.bailianVerificationAvailable)&&!row.verifiedTextModels?.includes(item.model)?<p>待核对调用和用量</p>:
+      <p>{item.organizations.length>0?"已向 "+item.organizations.length+" 家企业开放":item.priceId?"未开放":"待关联参考价"}</p>}
      {list.data.canWrite&&<Button variant="outline" disabled={blocked||!connection.enabled} onClick={()=>openTextModel(row,Date.now,item.model)}>设置 {item.model}</Button>}
+     {bailianText&&list.data?.bailianVerificationAvailable&&<BailianVerification
+      key={id+":"+connection.revision} scope={scope} member={member} connectionId={id} revision={connection.revision}
+      canStart={list.data.canWrite&&!blocked&&connection.enabled&&connection.keyPresent&&!!item.priceId}/>}
     </div>)}
    </section>:<p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {organizationCount} 家企业开放</p>}
    <div className={styles.actions}>

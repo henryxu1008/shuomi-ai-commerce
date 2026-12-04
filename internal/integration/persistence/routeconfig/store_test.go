@@ -49,6 +49,39 @@ func TestOptionalPublicationDoesNotMoveEnterpriseDefault(t *testing.T) {
 	require.Equal(t, option.ID, replay.ID)
 }
 
+func TestBailianVerificationCompletesOriginalAttemptAfterRotation(t *testing.T) {
+	_, repo := fixture(t)
+	ctx := context.Background()
+	connection := aicapability.ScopedCommandID("uc-", "bailian-verification", credential.PlatformOwner, "admin", "fixture")
+	oldScope := d.BailianVerificationScope(connection, "channel-credential-v1:before")
+	newScope := d.BailianVerificationScope(connection, "channel-credential-v1:after")
+	assertPublish := func(scope d.Scope, key, current string, fact d.BailianVerification) d.Revision {
+		t.Helper()
+		r, err := repo.Publish(ctx, command(scope, key, current), func(d.CredentialReader, string) (d.Payload, error) {
+			return d.Payload{BailianVerification: &fact}, nil
+		})
+		require.NoError(t, err)
+		return r
+	}
+	oldFact := d.BailianVerification{ConnectionID: connection, CredentialReference: "channel-credential-v1:before", Status: "checking"}
+	oldClaim := assertPublish(oldScope, "start", d.NoRevision, oldFact)
+	newClaim := assertPublish(newScope, "start", d.NoRevision, d.BailianVerification{ConnectionID: connection, CredentialReference: "channel-credential-v1:after", Status: "checking"})
+	oldFact.Status = "not-verified"
+	oldFact.Normal = &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true, InputTokens: 103, OutputTokens: 22}
+	completed := assertPublish(oldScope, "finish", oldClaim.ID, oldFact)
+	newHead, err := repo.Current(ctx, newScope)
+	require.NoError(t, err)
+	require.Equal(t, newClaim.ID, newHead.ID)
+	stored, err := repo.Receipt(ctx, oldScope, "finish")
+	require.NoError(t, err)
+	require.Equal(t, completed.ID, stored.ID)
+	require.Equal(t, oldFact.Normal, stored.Payload.BailianVerification.Normal)
+	repeat := command(oldScope, "start", d.NoRevision)
+	repeat.Fingerprint = "another-administrator"
+	_, err = repo.Publish(ctx, repeat, build)
+	require.ErrorIs(t, err, d.ErrConflict)
+}
+
 func TestTextConfigurationSchemaDoesNotRequireImageOptions(t *testing.T) {
 	db, _ := fixture(t)
 	require.NoError(t, db.Exec("DROP TABLE public.ai_route_config_options").Error)

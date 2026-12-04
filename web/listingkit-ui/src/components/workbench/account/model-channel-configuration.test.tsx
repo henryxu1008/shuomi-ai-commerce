@@ -16,6 +16,41 @@ const b={...a,reference:{...ref,id:"pm-official-b"},channelName:"渠道乙",quot
 
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals();});
 
+it("starts Bailian verification explicitly and rereads the original result after an uncertain response",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"bailian-responses-v1",name:"百炼千问",revision:"1"};
+ const connection={organizationId,connectionId,provider:"bailian",channel:"bailian-responses",region:"cn-beijing",
+  account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"};
+ const publication={connectionId,priceId:"",organizations:[],textModels:[{model:"qwen4-max",priceId:"beijing-qwen",organizations:[],version:"model-version",publicationVersion:"draft"}]};
+ let submitted=false;
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"UNCONFIGURED",revision:null,preview:null});
+  if(url.endsWith("/bailian-verification")){
+   if(init.method==="POST"){
+    submitted=true;
+    expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",credentialRevision:"1"});
+    return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+   }
+   const result=submitted?{connectionId,status:"unconfirmed",normal:{inputTokens:50,outputTokens:20,referenceCostMicros:1100}}:{connectionId,status:"not-started"};
+   return Response.json({organizationId:scope.organizationId,result});
+  }
+  return Response.json({organizationId:scope.organizationId,canWrite:true,bailianResponsesRegistration:true,bailianVerificationAvailable:true,channels:[{connection,publication,revision:"draft"}],organizations:["org-a"]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"百炼千问"}));
+ await user.click(await screen.findByRole("button",{name:"验证调用"}));
+ expect(submitted).toBe(false);
+ await user.click(within(screen.getByRole("dialog",{name:"验证千问调用"})).getByRole("button",{name:"开始验证"}));
+ await user.click(await screen.findByRole("button",{name:"重新读取验证结果"}));
+ expect(await screen.findByText("本次结果未能确认，请核对百炼用量记录。")).toBeVisible();
+ expect(screen.getByText(/普通回复.*输入 50 Token/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"验证调用"})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
+ client.clear();
+});
+
 it("shows only prices effective when the platform publication opens",async()=>{
  const client=prepare(),user=userEvent.setup();
  const now="2026-11-18T08:00:00Z";

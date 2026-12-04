@@ -45,19 +45,9 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 			return nil, ErrInvalid
 		}
 	}
-	request := responses.ResponseNewParams{
-		Model: c.config.ModelID, Instructions: openai.String(messages[0].Content),
-		Input:           responses.ResponseNewParamsInputUnion{OfString: openai.String(messages[1].Content)},
-		Reasoning:       shared.ReasoningParam{Effort: shared.ReasoningEffortMedium},
-		MaxOutputTokens: openai.Int(int64(c.config.MaximumOutputTokens)),
-		Store:           openai.Bool(false), Background: openai.Bool(false),
-	}
-	if c.config.Adapter == AdapterOpenAIResponses {
-		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
-	}
-	response, err := c.service.New(ctx, request)
-	if err != nil || response == nil {
-		return nil, ErrOutcomeUnknown
+	response, err := c.respond(ctx, messages[0].Content, messages[1].Content)
+	if err != nil {
+		return nil, err
 	}
 	usage := c.guard.Usage()
 	finish, content := "invalid", ""
@@ -72,6 +62,24 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 	return &schema.Message{Role: schema.Assistant, Content: content, ResponseMeta: &schema.ResponseMeta{
 		FinishReason: finish, Usage: &schema.TokenUsage{PromptTokens: usage.PromptTokens,
 			CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens}}}, nil
+}
+
+func (c *responsesTextComponent) respond(ctx context.Context, system, prompt string) (*responses.Response, error) {
+	request := responses.ResponseNewParams{
+		Model: c.config.ModelID, Instructions: openai.String(system),
+		Input:           responses.ResponseNewParamsInputUnion{OfString: openai.String(prompt)},
+		Reasoning:       shared.ReasoningParam{Effort: shared.ReasoningEffortMedium},
+		MaxOutputTokens: openai.Int(int64(c.config.MaximumOutputTokens)),
+		Store:           openai.Bool(false), Background: openai.Bool(false),
+	}
+	if c.config.Adapter == AdapterOpenAIResponses {
+		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
+	}
+	response, err := c.service.New(ctx, request)
+	if err != nil || response == nil {
+		return nil, ErrOutcomeUnknown
+	}
+	return response, nil
 }
 
 func completedResponsesText(response *responses.Response) string {

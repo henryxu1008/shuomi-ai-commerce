@@ -1215,6 +1215,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			platformChannels = &qualified.PlatformChannels{
 				MaintainerOrganization: org, ProjectID: cfg.Identity.ProjectID,
 				Reader: read.Repository, Writer: manage.Repository, Catalog: sharedCatalog, Management: credentialManager,
+				VerificationSecrets:          channelSecrets,
 				TextEvidence:                 cfg.ModelRoutePricing.PlatformTextEvidence,
 				OpenAITextEvidence:           cfg.ModelRoutePricing.OpenAITextEvidence,
 				BailianTextEvidence:          cfg.ModelRoutePricing.BailianTextEvidence,
