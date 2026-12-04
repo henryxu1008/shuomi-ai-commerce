@@ -173,10 +173,10 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const drifted=!!opened&&!!editor&&editor!=="create"&&(
    opened.id!==id || opened.revision!==row?.revision || opened.credentialRevision!==connection?.revision
  );
- function openEdit(action:"publish"|"text-model"|"rotate"|"disable",target:NonNullable<typeof row>,at:number,model?:string) {
+ function openEdit(action:"publish"|"text-model"|"rotate"|"disable",target:NonNullable<typeof row>,now:()=>number,model?:string) {
   const connection=target.connection;
   setSelected(connection.connectionId);
-  setOpened({id:connection.connectionId,revision:target.revision,credentialRevision:connection.revision,at,model});
+  setOpened({id:connection.connectionId,revision:target.revision,credentialRevision:connection.revision,at:now(),model});
   setEditor(action);
  }
  function openCreate() {
@@ -192,9 +192,9 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   item.channel==="grsai-responses"&&item.platformConnectionId===id&&item.model===textModelName.trim()&&
   item.usageVersion==="reference-text-totals-v1"&&Date.parse(item.effectiveFrom)<=opened.at&&opened.at<Date.parse(item.effectiveUntil)): [];
  const organizationCount=new Set([...(row?.publication?.organizations??[]), ...textModels.flatMap(item=>item.organizations)]).size;
- function openTextModel(target:NonNullable<typeof row>,name="") {
+ function openTextModel(target:NonNullable<typeof row>,now:()=>number,name="") {
   setTextModelName(name);
-  openEdit("text-model",target,Date.now(),name||undefined);
+  openEdit("text-model",target,now,name||undefined);
  }
  const channelPrices=editor==="publish"&&opened?(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
   item.channel===connection?.channel&&(!item.platformConnectionId||item.platformConnectionId===id)&&item.model==="gpt-5.4-mini-2026-03-17"&&
@@ -228,7 +228,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       <summary>更新已有渠道的 Key</summary>
       <div className={styles.actions}>
        {officialChannels.map(channel=><Button key={channel.connection.connectionId} variant="outline" disabled={blocked}
-        onClick={()=>openEdit("rotate",channel,Date.now())}>{channel.connection.registration?.name}</Button>)}
+        onClick={()=>openEdit("rotate",channel,Date.now)}>{channel.connection.registration?.name}</Button>)}
       </div>
      </details>}
     </div>}
@@ -256,16 +256,16 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      <strong>{item.model}</strong>
      <p>{!row.verifiedTextModels?.includes(item.model)?"待核对调用和用量":
       item.organizations.length>0?"已向 "+item.organizations.length+" 家企业开放":item.priceId?"未开放":"待关联参考价"}</p>
-     {list.data.canWrite&&<Button variant="outline" disabled={blocked||!connection.enabled} onClick={()=>openTextModel(row,item.model)}>设置 {item.model}</Button>}
+     {list.data.canWrite&&<Button variant="outline" disabled={blocked||!connection.enabled} onClick={()=>openTextModel(row,Date.now,item.model)}>设置 {item.model}</Button>}
     </div>)}
    </section>:<p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {organizationCount} 家企业开放</p>}
    <div className={styles.actions}>
     <Button variant="outline" onClick={()=>setSelected(undefined)}>返回渠道列表</Button>
     {list.data.canWrite&&<>
-     {grsai?<Button disabled={blocked||!connection.enabled||textModels.length>=32} onClick={()=>openTextModel(row)}>添加型号</Button>:
-      <Button disabled={blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now())}>设置开放企业与价目</Button>}
-     <Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now())}>{connection.enabled?"轮换 Key":"重新录入 Key"}</Button>
-     {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now())}>停用渠道</Button>}
+     {grsai?<Button disabled={blocked||!connection.enabled||textModels.length>=32} onClick={()=>openTextModel(row,Date.now)}>添加型号</Button>:
+      <Button disabled={blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now)}>设置开放企业与价目</Button>}
+     <Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now)}>{connection.enabled?"轮换 Key":"重新录入 Key"}</Button>
+     {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now)}>停用渠道</Button>}
     </>}
    </div>
   </div>:<>
