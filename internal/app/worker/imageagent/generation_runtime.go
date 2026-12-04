@@ -90,7 +90,8 @@ func buildOrganizationGenerationWithCurrent(cfg config.ImageAgentGenerationConfi
 	if logger != nil {
 		componentLogger = logrus.NewEntry(logger).WithField("component", "image-agent-generation")
 	}
-	factory := generationProviderFactory{current: current, credentials: organizationCredentialAdmission{resolver: credentials}, price: cfg, profile: profile, logger: componentLogger, facts: facts, artifacts: artifacts}
+	platformStop, _ := repository.(imageagent.PlatformProductImageStopReader)
+	factory := generationProviderFactory{current: current, credentials: organizationCredentialAdmission{resolver: credentials}, price: cfg, profile: profile, logger: componentLogger, facts: facts, artifacts: artifacts, platformStop: platformStop}
 	executor, err := imageagent.NewGenerationExecution(imageagent.GenerationExecutionDependencies{Facts: facts, Resources: resources, Authorizer: executionAuthorizer, MaxSourceBytes: productimage.MaxInlineArtifactBytes, ColorReworkInventory: colorReworkInventory,
 		PrepareProvider: factory.prepare, RevalidateProvider: factory.revalidate,
 		ReadProviderOutput: generationOutputRecovery(nil, logger),

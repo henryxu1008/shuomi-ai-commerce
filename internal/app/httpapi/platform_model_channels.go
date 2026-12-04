@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"time"
@@ -46,6 +47,9 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-channels/:id/receipts/:key", "publication-receipt", true},
 		{"POST", "/platform-channels/:id/credentials", "credentials", true},
 		{"GET", "/platform-channels/:id/credentials/receipts/:key", "credential-receipt", true},
+		{"GET", "/platform-product-image-default", "product-image-default", true},
+		{"POST", "/platform-product-image-default/publish", "product-image-publication", true},
+		{"GET", "/platform-product-image-default/receipts/:key", "product-image-receipt", true},
 	}
 	routes := make([]httproute.Descriptor, 0, len(specs))
 	for _, s := range specs {
@@ -80,12 +84,13 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	if action != "list" && !d.ValidFact(key, 128) {
+	isRead := action == "list" || action == "product-image-default"
+	if !isRead && !d.ValidFact(key, 128) {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
 	}
 	out := gin.H{"organizationId": org}
-	if action != "list" {
+	if !isRead {
 		out["actorId"], out["requestKey"] = actor, key
 	}
 	if platform {
@@ -155,6 +160,51 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		c.JSON(200, out)
 	}
 	switch action {
+	case "product-image-default", "product-image-publication", "product-image-receipt":
+		var r d.Revision
+		var err error
+		switch action {
+		case "product-image-default":
+			r, err = service.CurrentProductImageDefault(ctx)
+			if errors.Is(err, d.ErrNotFound) {
+				out["revision"], out["result"] = d.NoRevision, d.PlatformProductImageDefault{}
+				c.JSON(http.StatusOK, out)
+				return
+			}
+		case "product-image-publication":
+			var input struct {
+				ExpectedRevision string `json:"expectedRevision"`
+				ExpectedMemberID string `json:"expectedMemberId"`
+				Default          *struct {
+					Enabled         *bool  `json:"enabled"`
+					ConnectionID    string `json:"connectionId"`
+					PriceID         string `json:"priceId"`
+					DeadlineSeconds int64  `json:"deadlineSeconds"`
+				} `json:"default"`
+			}
+			if !platformDecode(c, &input, func() string { return input.ExpectedMemberID }, id) {
+				return
+			}
+			if input.Default == nil || input.Default.Enabled == nil {
+				modelRouteFailure(c, d.ErrInvalid)
+				return
+			}
+			r, err = service.PublishProductImageDefault(ctx, actor, key, qualified.PlatformProductImagePublishInput{
+				ExpectedRevision: input.ExpectedRevision,
+				Default: d.PlatformProductImageDefault{
+					Enabled: *input.Default.Enabled, ConnectionID: input.Default.ConnectionID,
+					PriceID: input.Default.PriceID, DeadlineSeconds: input.Default.DeadlineSeconds,
+				},
+			})
+		case "product-image-receipt":
+			r, err = service.ProductImageDefaultReceipt(ctx, actor, key)
+		}
+		if err != nil {
+			modelRouteFailure(c, err)
+			return
+		}
+		out["revision"], out["result"] = r.ID, r.Payload.PlatformProductImageDefault
+		c.JSON(http.StatusOK, out)
 	case "list":
 		rows, err := service.List(ctx)
 		if err != nil {

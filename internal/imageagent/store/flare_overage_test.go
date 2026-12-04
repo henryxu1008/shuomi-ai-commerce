@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -20,7 +21,12 @@ import (
 
 func TestFlareOverageStopsAnotherRunButPreservesOriginalKey(t *testing.T) {
 	db := generationTestDatabase(t)
-	assertFlareOverageBinding(t, db)
+	assertFlareOverageBinding(t, db, false)
+}
+
+func TestPlatformFlareOverageStopsNewDispatchAcrossTenants(t *testing.T) {
+	db := generationTestDatabase(t)
+	assertFlareOverageBinding(t, db, true)
 }
 
 func TestFlareOverageDispatchSerializationPostgreSQL(t *testing.T) {
@@ -45,17 +51,31 @@ func TestFlareOverageDispatchSerializationPostgreSQL(t *testing.T) {
 	require.NoError(t, err)
 	defer sqlDB.Close()
 	require.NoError(t, AutoMigrate(db))
-	assertFlareOverageBinding(t, db)
+	t.Run("enterprise", func(t *testing.T) { assertFlareOverageBinding(t, db, false) })
+	t.Run("platform-default", func(t *testing.T) { assertFlareOverageBinding(t, db, true) })
 }
 
-func assertFlareOverageBinding(t *testing.T, db *gorm.DB) {
+func assertFlareOverageBinding(t *testing.T, db *gorm.DB, platform bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	repo := NewOrganizationRepository(db).(*gormRepository)
 	makeIntent := func(suffix, config string) imageagent.GenerationIntent {
 		res := v3Reservation("flare-" + suffix)
-		initializeSlotEffectRun(t, repo, res.Identity.RunID)
+		credentialOwner, reference := res.Identity.TenantID, "route-1"
+		if platform {
+			res = v3Reservation("platform-flare-" + suffix)
+			res.Identity.TenantID = "tenant-" + suffix
+			credentialOwner = credential.PlatformOwner
+			connection := "platform-primary"
+			if config == "config-2" {
+				connection = "platform-other"
+			} else if config == "config-race" {
+				connection = "platform-race"
+			}
+			reference = d.PlatformProductImageRouteReference(connection)
+		}
+		initializeTenantSlotEffectRun(t, repo, res.Identity.RunID, res.Identity.TenantID)
 		require.NoError(t, db.Model(&runRecord{}).Where("id = ?", res.Identity.RunID).Updates(map[string]any{"scope_protocol": imageagent.OrganizationScopeProtocol, "member_id": "grant-1"}).Error)
 		_, won, err := repo.ReserveSlotProviderV3(ctx, res)
 		require.NoError(t, err)
@@ -63,7 +83,7 @@ func assertFlareOverageBinding(t *testing.T, db *gorm.DB) {
 		cat, err := repo.GetAssetCatalog(ctx, res.Identity.RunScope)
 		require.NoError(t, err)
 		b := flareStoreBilling()
-		in := imageagent.GenerationIntent{Billing: b, Identity: res.Identity, MemberID: "grant-1", CatalogHash: cat.Manifest.Hash, SourceDigest: strings.Repeat("b", 64), PromptVersion: "white-v1", RouteReference: "route-1", CredentialReference: (credential.Metadata{OrganizationID: res.Identity.TenantID, ConnectionID: "shared-openai", Provider: "openai", Channel: "openai-direct", Account: "fixture", Region: "global", BaseURL: "https://api.openai.com/v1", Revision: 1}).WithIdentity().Reference, ConfigurationVersion: config, Provider: "openai", Model: aicapability.FlareImageModel, Protocol: aicapability.FlareImageProtocol, Resolution: "1024x1024", Quality: "auto", PriceVersion: "reference-v1", Points: 300, LimitVersion: 1, MonthStart: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)}
+		in := imageagent.GenerationIntent{Billing: b, Identity: res.Identity, MemberID: "grant-1", CatalogHash: cat.Manifest.Hash, SourceDigest: strings.Repeat("b", 64), PromptVersion: "white-v1", RouteReference: reference, CredentialReference: (credential.Metadata{OrganizationID: credentialOwner, ConnectionID: "shared-openai", Provider: "openai", Channel: "openai-direct", Account: "fixture", Region: "global", BaseURL: "https://api.openai.com/v1", Revision: 1}).WithIdentity().Reference, ConfigurationVersion: config, Provider: "openai", Model: aicapability.FlareImageModel, Protocol: aicapability.FlareImageProtocol, Resolution: "1024x1024", Quality: "auto", PriceVersion: "reference-v1", Points: 300, LimitVersion: 1, MonthStart: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)}
 		fact, err := repo.PrepareGenerationIntent(ctx, in)
 		require.NoError(t, err)
 		_, err = repo.BindGenerationReservation(ctx, in, imageagent.GenerationReservationReceipt{UnitVersion: aicapability.AIPointMicrounitV1, IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, OrganizationID: in.Identity.TenantID, MemberID: in.MemberID, OperationID: "image-reserve:" + fact.IntentID, ReservationID: "reserve-" + suffix, ResourceType: "ai_point", Points: in.Points, PriceVersion: in.PriceVersion, LimitVersion: 1, MonthStart: in.MonthStart})
@@ -80,6 +100,14 @@ func assertFlareOverageBinding(t *testing.T, db *gorm.DB) {
 	fact, err := repo.RecordGenerationSuccess(ctx, original, proof)
 	require.NoError(t, err)
 	require.Equal(t, imageagent.GenerationUnknown, fact.State)
+	if platform {
+		stopped, err := repo.PlatformProductImageDispatchStopped(ctx, other)
+		require.NoError(t, err)
+		require.True(t, stopped)
+		stopped, err = repo.PlatformProductImageDispatchStopped(ctx, unrelated)
+		require.NoError(t, err)
+		require.False(t, stopped)
+	}
 	_, won, err = repo.BeginGenerationDispatch(ctx, other)
 	require.ErrorIs(t, err, imageagent.ErrReferenceImageBindingStopped)
 	require.False(t, won)

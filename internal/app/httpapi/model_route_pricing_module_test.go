@@ -153,10 +153,11 @@ func TestModelRoutePricingDescriptorsKeepLiveAuthorizationAndBounds(t *testing.T
 		} else if strings.Contains(r.Path, "/managed-channels") || strings.Contains(r.Path, "/search/owned-key") {
 			permission = authz.PermissionWorkbenchChannelsManage
 		}
-		if strings.Contains(r.Path, "/platform-prices") || strings.Contains(r.Path, "/platform-channels") || strings.Contains(r.Path, "/search/platform") {
+		if strings.Contains(r.Path, "/platform-prices") || strings.Contains(r.Path, "/platform-channels") || strings.Contains(r.Path, "/search/platform") ||
+			strings.HasPrefix(r.Path, modelRouteBase+"/platform-product-image-default") {
 			permission = authz.PermissionListingKitPlatformAdm
 		}
-		require.Equal(t, permission, r.Permission)
+		require.Equal(t, permission, r.Permission, "%s %s", r.Method, r.Path)
 		require.Equal(t, 30*time.Second, r.RequestTimeout)
 		require.NoError(t, validateModelRouteDescriptor(r))
 		bad := r

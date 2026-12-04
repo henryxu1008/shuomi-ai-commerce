@@ -6,6 +6,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
@@ -75,16 +76,23 @@ func configuredImageAgentCapabilities(ctx context.Context, agentID string, autho
 		capability := &capabilities[0]
 		id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		scope, authorization := authorize(ctx, authz.PermissionImageAgentWrite)
+		identity := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: id.TenantID, UserID: id.UserID, MemberID: id.EffectiveMemberID}
 		if !ok || authorization != nil {
 			capability.Readiness = "REQUIRES_AUTHORIZATION"
 			capability.Reason = "需要当前企业图片生成权限"
 		} else if agentID == agentconfig.ArtworkAgentID && !artworkSaveAuthorized(ctx, authorize, scope, id) {
 			capability.Readiness = "REQUIRES_AUTHORIZATION"
 			capability.Reason = "需要当前企业资料管理权限以保存生成图案"
+		} else if agentID == agentconfig.ImageAgentID && runtime.platformDefaultEnabled &&
+			scope == (agent.Scope{OrganizationID: id.TenantID, ActorID: id.UserID}) && hasProductImageOption(ctx, runtime.quotes, identity, true) {
+			capability.Readiness = "AVAILABLE"
+			capability.Reason = "自有商品可使用平台默认模型，确认计划后按企业点数生成"
 		} else if !runtime.gate.AllowTenantStart(ctx, id.TenantID) {
 			capability.Reason = "当前企业尚未开放图片生成"
+			if agentID == agentconfig.ImageAgentID && runtime.platformDefaultEnabled {
+				capability.Reason = "平台默认商品生图模型暂不可用"
+			}
 		} else {
-			identity := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: id.TenantID, UserID: id.UserID, MemberID: id.EffectiveMemberID}
 			_, err := runtime.quotes.ReadImageGenerationQuote(ctx, identity, nil)
 			if err == nil {
 				capability.Readiness = "AVAILABLE"
@@ -92,7 +100,7 @@ func configuredImageAgentCapabilities(ctx context.Context, agentID string, autho
 				if agentID == agentconfig.ArtworkAgentID {
 					capability.Reason = "可输入主题准备原创图案报价，确认后生成"
 				}
-			} else if agentID == agentconfig.ImageAgentID && hasOwnedProductImageOption(ctx, runtime.quotes, identity) {
+			} else if agentID == agentconfig.ImageAgentID && hasProductImageOption(ctx, runtime.quotes, identity, false) {
 				capability.Readiness = "AVAILABLE"
 				capability.Reason = "自有商品可选用企业图片渠道，确认计划后生成"
 			} else {
@@ -104,7 +112,7 @@ func configuredImageAgentCapabilities(ctx context.Context, agentID string, autho
 	return capabilities
 }
 
-func hasOwnedProductImageOption(ctx context.Context, quotes imageagent.ImageSetQuoteReader, identity imageagent.ExecutionIdentity) bool {
+func hasProductImageOption(ctx context.Context, quotes imageagent.ImageSetQuoteReader, identity imageagent.ExecutionIdentity, platform bool) bool {
 	reader, ok := quotes.(imageagent.ImageGenerationOptionsReader)
 	if !ok {
 		return false
@@ -114,7 +122,11 @@ func hasOwnedProductImageOption(ctx context.Context, quotes imageagent.ImageSetQ
 		return false
 	}
 	for _, option := range options {
-		if option.UnitVersion == agentconfig.ProviderImageUsageUnit && option.Route != nil && option.Route.Valid() {
+		if option.Route == nil || !option.Route.Valid() {
+			continue
+		}
+		if platform && option.Route.BindingID == d.PlatformProductImageDefaultBinding && option.Points > 0 ||
+			!platform && option.UnitVersion == agentconfig.ProviderImageUsageUnit {
 			return true
 		}
 	}

@@ -36,8 +36,7 @@ func ResolveManagedImageSetOriginal(input SlotExecutionInput) (AuthorizedAsset, 
 			continue
 		}
 		set, recipe := input.ImageSet, input.Slot.Recipe
-		if set == nil || !set.PerSlotReferences || recipe == nil ||
-			!recipe.Quote.UsesProviderUsage() || recipe.Quote.Provider != "grsai" {
+		if set == nil || !set.PerSlotReferences || recipe == nil || !recipe.Quote.AllowsProductImageSlotReferences() {
 			return AuthorizedAsset{}, ErrValidation
 		}
 		catalog, err := NormalizeAssetCatalog(input.AssetCatalog)

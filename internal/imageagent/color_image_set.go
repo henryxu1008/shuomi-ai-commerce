@@ -123,7 +123,7 @@ func validateColorImageSlots(plan Plan, singleSlotExecution bool) bool {
 		}
 		slot := plan.Slots[0]
 		p := slot.Recipe.Placement
-		return slot.ID == rework.SlotID && slot.Recipe.Quote.Provider == "grsai" && p.VariantID == "" &&
+		return slot.ID == rework.SlotID && slot.Recipe.Quote.AllowsProductImageSlotReferences() && p.VariantID == "" &&
 			len(slot.SourceAssetIDs) == 1 && slot.SourceAssetIDs[0] == plan.SourceAssetIDs[0] &&
 			group.OriginalFor(p.Color) != "" && (plan.Set.PerSlotReferences || group.OriginalFor(p.Color) == slot.SourceAssetIDs[0])
 	}

@@ -74,3 +74,14 @@ func (r organizationCredentialAdmission) Resolve(ctx context.Context, organizati
 	}
 	return r.resolver.Resolve(ctx, organizationID, connectionID, reference)
 }
+
+func (r organizationCredentialAdmission) resolvePlatformProductImage(ctx context.Context, connectionID, reference string) (credential.Secret, error) {
+	identity := aiidentity.FromContext(ctx)
+	verified, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+	if !ok || verified.EffectiveOrganizationID == "" || verified.EffectiveOrganizationID == credential.PlatformOwner ||
+		verified.EffectiveOrganizationID != identity.TenantID || verified.TenantID != identity.TenantID ||
+		verified.UserID != identity.UserID || r.resolver == nil {
+		return credential.Secret{}, credential.ErrUnavailable
+	}
+	return r.resolver.Resolve(ctx, credential.PlatformOwner, connectionID, reference)
+}

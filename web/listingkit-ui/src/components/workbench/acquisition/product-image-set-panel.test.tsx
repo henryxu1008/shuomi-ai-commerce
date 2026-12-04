@@ -64,6 +64,39 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();localStorage.clear()});
 
+it("uses the platform default and sends exact per-slot references in a points plan",async()=>{
+ const route={BindingID:"platform-product-image-default",RevisionID:digest};
+ const listingSource={...source,ContextKind:"supply"};
+ const real=fetch.getMockImplementation()!;
+ fetch.mockImplementation((input,init)=>{
+  const url=String(input);
+  if(url.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,source:listingSource,
+   manualReplacementAvailable:false,perSlotReferencesAvailable:true,evidence:{},originals:[
+    {id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024},
+    {id:"detail",displayUrl:"https://images.test/detail.png",width:1024,height:1024},
+   ]}));
+  if(url.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,options:[
+   {unitVersion:"ai-micropoint-v1",model:"gpt-image-2.5-flare-2026-09-08",quality:"auto",resolution:"1024x1024",points:"10000000",route,channelName:"平台渠道"},
+  ]}));
+  return real(input,init);
+ });
+ render(<ProductImageSetPanel kind="supply" contextId={operation}/>);
+ const model=await screen.findByRole("combobox",{name:"图片模型"});
+ await waitFor(()=>expect(model).toHaveValue(`${route.BindingID}/${route.RevisionID}`));
+ const refs=await screen.findByRole("region",{name:"逐张选择参考原图"});
+ fireEvent.change(within(refs).getByRole("combobox",{name:"商品识别主图"}),{target:{value:"original"}});
+ fireEvent.change(within(refs).getByRole("combobox",{name:"细节特写"}),{target:{value:"detail"}});
+ const button=screen.getByRole("button",{name:"准备整套图片计划（2 项）"});
+ await waitFor(()=>expect(button).toBeEnabled());
+ fireEvent.click(button);
+ await waitFor(()=>{
+  const post=fetch.mock.calls.find(([url,init])=>String(url).endsWith("/prepare")&&init?.method==="POST");
+  expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({route,perSlot:{selections:[
+   {taskId:"main",originalId:"original"},{taskId:"detail",originalId:"detail"},
+  ]}});
+ });
+});
+
 it("offers authorized upload originals in file delivery without adding them to the generation catalog", async () => {
  const upload = "https://localhost:36520/source-media-assets/source-media-trial/product-source/owner/hash";
  const base = fetch.getMockImplementation()!;

@@ -46,27 +46,41 @@ type imageRunHistory interface {
 }
 
 type fullImageApplication struct {
-	delivery          *asset.ImageDeliveryService
-	capacity          imageagent.ImageConfigurationCapacity
-	history           imageRunHistory
-	executionDisabled bool
-	skills            *skillstore.Store
-	artwork           imageagent.ArtworkPublisher
-	service           *imageagent.Service
-	readSources       imageapp.ImageSetSourceReader
-	contexts          *imageapp.ImageSetContextReader
-	quotes            imageagent.ImageSetQuoteReader
-	selections        *asset.ImageSetService
-	inventories       asset.ImageSetInventoryReader
-	approvals         asset.ApprovalCommitReader
-	publicURLs        imageagent.DurableAssetPublicURLResolver
-	trial             *imageagent.IsolatedTrialGeneratedURLPolicy
-	configuration     *configstore.Store
-	recent            imageagent.ImageSetRunReader
-	generationFacts   imageGenerationFactReader
-	gate              imageagent.TenantAllowlistStartGate
-	rules             listingapp.ImageSetTargetRules
-	manualAvailable   bool
+	delivery               *asset.ImageDeliveryService
+	capacity               imageagent.ImageConfigurationCapacity
+	history                imageRunHistory
+	executionDisabled      bool
+	platformDefaultEnabled bool
+	skills                 *skillstore.Store
+	artwork                imageagent.ArtworkPublisher
+	service                *imageagent.Service
+	readSources            imageapp.ImageSetSourceReader
+	contexts               *imageapp.ImageSetContextReader
+	quotes                 imageagent.ImageSetQuoteReader
+	selections             *asset.ImageSetService
+	inventories            asset.ImageSetInventoryReader
+	approvals              asset.ApprovalCommitReader
+	publicURLs             imageagent.DurableAssetPublicURLResolver
+	trial                  *imageagent.IsolatedTrialGeneratedURLPolicy
+	configuration          *configstore.Store
+	recent                 imageagent.ImageSetRunReader
+	generationFacts        imageGenerationFactReader
+	gate                   imageagent.TenantAllowlistStartGate
+	rules                  listingapp.ImageSetTargetRules
+	manualAvailable        bool
+}
+
+type productImagePolicies struct {
+	d.SharedCategoryReader
+	d.ProductImageDefaultReader
+}
+
+func (p productImagePolicies) ReadOwnedProductImages(ctx context.Context, org string) ([]d.OwnedProductImageOption, error) {
+	reader, ok := p.SharedCategoryReader.(d.OwnedProductImageReader)
+	if !ok {
+		return nil, nil
+	}
+	return reader.ReadOwnedProductImages(ctx, org)
 }
 
 func (a *fullImageApplication) runs() imageRunHistory {
@@ -275,7 +289,8 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	}
 	capacity, maxActivities := imageapp.NewConfigurationCapacity(configPool.Stats().MaxOpenConnections)
 	workerRepository := imagestore.NewOrganizationRepository(workerDB)
-	quotes, err := imageworker.NewImageGenerationQuoteReader(current.ImageAgent.Generation, currentPolicies)
+	platformStop, _ := apiRepository.(imageagent.PlatformProductImageStopReader)
+	quotes, err := imageworker.NewImageGenerationQuoteReader(current.ImageAgent.Generation, currentPolicies, platformStop)
 	if err != nil {
 		return nil, empty, err
 	}
@@ -350,7 +365,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		artworkConfiguration = artworkAdmissionConfiguration{ArtworkConfigurationRepository: configuration, authorize: live.AuthorizeExecution}
 	}
 	modeContexts := modeBoundImageContexts{ImageSetContextReader: contexts, ImageSetInventoryReader: inventories, source: contexts, configuration: configuration, artworkConfiguration: artworkConfiguration}
-	options := []imageagent.ServiceOption{imageagent.WithOrganizationScope(), imageagent.WithTenantStartGate(gate), imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{ConfigurationCapacity: capacity, ConfirmedCopy: confirmedCopy, Configuration: configuration, Contexts: modeContexts, Quotes: quotes, ColorReworkInventory: inventories, ColorReworkApprovals: approvals, HardLimits: agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 32, Points: 32 * current.ImageAgent.Generation.MaximumMicropoints, ElapsedSeconds: 3600}})}
+	options := []imageagent.ServiceOption{imageagent.WithOrganizationScope(), imageagent.WithTenantStartGate(gate), imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{PlatformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, ConfigurationCapacity: capacity, ConfirmedCopy: confirmedCopy, Configuration: configuration, Contexts: modeContexts, Quotes: quotes, ColorReworkInventory: inventories, ColorReworkApprovals: approvals, HardLimits: agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 32, Points: 32 * current.ImageAgent.Generation.MaximumMicropoints, ElapsedSeconds: 3600}})}
 	options = append(options, imageagent.WithImageMethodContext(methods))
 	if artworkConfiguration != nil {
 		options = append(options, imageagent.WithArtworkDependencies(imageagent.ArtworkDependencies{Configuration: artworkConfiguration, Quotes: quotes, HardLimits: agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 1, Points: current.ImageAgent.Generation.MaximumMicropoints, ElapsedSeconds: 3600}}))
@@ -369,7 +384,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	if artwork != nil {
 		dependencies.ArtworkPublisher = artwork
 	}
-	return &fullImageApplication{delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}, dependencies, nil
+	return &fullImageApplication{platformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}, dependencies, nil
 }
 
 type imagePreparationProductReader struct {

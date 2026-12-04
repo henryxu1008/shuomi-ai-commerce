@@ -50,10 +50,15 @@ func ValidateImageSetAdmission(run Run, plan Plan) error {
 
 func imageSetLimits(plan Plan, elapsedSeconds int64) agentconfig.ImageRunLimits {
 	unit := "ai-micropoint-v1"
-	if plan.Set.Source.OwnProduct {
+	if ImageSetUsesProviderUsage(plan) {
 		unit = providerUsageUnit
 	}
 	return agentconfig.ImageRunLimits{UnitVersion: unit, Images: len(plan.Slots), Points: plan.Set.MaxPoints, ElapsedSeconds: elapsedSeconds}
+}
+
+// ImageSetUsesProviderUsage reports the frozen billing mode of a validated image set.
+func ImageSetUsesProviderUsage(plan Plan) bool {
+	return plan.Set != nil && len(plan.Slots) != 0 && plan.Slots[0].Recipe != nil && plan.Slots[0].Recipe.Quote.UsesProviderUsage()
 }
 
 func ImageSetBudget(limits agentconfig.ImageRunLimits) Budget {
