@@ -86,7 +86,7 @@ func (p ModelProfile) ValidateShape() error {
 		}
 	}
 	if p.AdapterKind != "openai-compatible" && p.AdapterKind != "claude-native" && p.AdapterKind != "google-interactions" &&
-		p.AdapterKind != "google-generate-content" && p.AdapterKind != "qwen-compatible" && p.AdapterKind != "grsai-responses" {
+		p.AdapterKind != "google-generate-content" && p.AdapterKind != "qwen-compatible" && p.AdapterKind != "grsai-responses" && p.AdapterKind != "openai-responses" {
 		return ErrTextProfile
 	}
 	if p.AdapterKind == "google-generate-content" {

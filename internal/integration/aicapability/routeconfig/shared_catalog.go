@@ -163,6 +163,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 		return q, nil
 	}
 	q.BoundEvidenceVersion = first.BoundEvidenceVersion
+	officialResponses := first.Text != nil && first.Text.Profile.AdapterPolicyVersion == governed.OpenAIResponsesPolicy
 	usageOnly := resolved.billingMode == aicapability.ModelUsageOnly
 	now := c.now()
 	var price aicapability.OfficialModelTariff
@@ -192,7 +193,9 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			priceModel = first.ManufacturerModel
 		}
 		for _, entry := range published.Payload.PlatformPrices.Prices {
-			if entry.PlatformConnectionID != "" && (resolved.owner != credential.PlatformOwner || entry.PlatformConnectionID != first.ConnectionID) {
+			if entry.PlatformConnectionID != "" && (resolved.owner != credential.PlatformOwner || entry.PlatformConnectionID != first.ConnectionID) ||
+				officialResponses && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "USD" ||
+					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) {
 				continue
 			}
 			if entry.ID != first.PriceID || entry.Model != priceModel || entry.Channel != q.Channel || now.Before(entry.EffectiveFrom) || !now.Before(entry.EffectiveUntil) {
@@ -308,6 +311,19 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				return q, nil
 			}
 			p.OfficialTariff = price
+			if officialResponses {
+				in, out, err := price.ReferenceCNYTextRates()
+				if err != nil || def.MaximumMicropoints <= 0 {
+					q.Reason = "COST_BOUND_MISSING"
+					return q, nil
+				}
+				p.Currency, p.CostPricingVersion = "CNY", price.PriceVersion
+				p.InputMicrosPerMillion, p.OutputMicrosPerMillion = in, out
+				if !governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability)) {
+					q.Reason = "CONSUMER_NOT_QUALIFIED"
+					return q, nil
+				}
+			}
 			if p.Validate() != nil {
 				q.Reason = "CONSUMER_NOT_QUALIFIED"
 				return q, nil

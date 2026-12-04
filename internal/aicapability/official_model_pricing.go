@@ -77,6 +77,23 @@ func (p OfficialModelTariff) ReferencePriceVersion() string {
 	return ""
 }
 
+// ReferenceCNYTextRates returns the conservative CNY rates from the same
+// frozen USD reference tariff that reserves and settles AI points.
+func (p OfficialModelTariff) ReferenceCNYTextRates() (input, output int64, err error) {
+	if p.Currency != "USD" || !p.IsReferenceEstimate() || !p.Valid() {
+		return 0, 0, ErrOfficialModelPrice
+	}
+	convert := func(rate int64) *big.Int {
+		amount := new(big.Int).Mul(big.NewInt(rate), big.NewInt(p.CNYMicrosPerCurrencyUnit))
+		return amount.Add(amount, big.NewInt(999999)).Div(amount, big.NewInt(1000000))
+	}
+	in, out := convert(p.Rates.InputText), convert(p.Rates.OutputText)
+	if !in.IsInt64() || !out.IsInt64() || in.Int64() > 1e12 || out.Int64() > 1e12 {
+		return 0, 0, ErrOfficialModelPrice
+	}
+	return in.Int64(), out.Int64(), nil
+}
+
 // BillableModelUsage is built by the trusted usage mapper only after checking
 // the fields required by MappingVersion. For ReferenceTextTotalsV1, Complete
 // means explicit basic totals, not all supplier billing subdivisions. It must
