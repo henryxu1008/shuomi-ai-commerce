@@ -194,7 +194,8 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 	if shortDescriptionPilot &&
 		(!m.content || !in.ContentSelection.DescriptionOnly() || in.Binding.ContextKind != "own_product" || in.Binding.TargetPlatform != "product" ||
 			!in.WorkbenchContextRef.Valid() || !in.SkillVersionRef.Absent() || !in.ContextSnapshotRef.Absent() ||
-			snapshot.Template != nil || snapshot.KnowledgeBaseID != "" || snapshot.Request.Limits.ModelCalls > 2 ||
+			snapshot.Template != nil || snapshot.KnowledgeBaseID != "" || !snapshot.Request.ManualReviewOnly ||
+			!snapshot.Request.ScheduledSource.Absent() || snapshot.Request.Limits.ModelCalls > 2 ||
 			p.profile.AdapterPolicyVersion != governed.BailianResponsesPolicy ||
 			p.profile.PromptVersion != in.PromptVersion) {
 		return p, agent.ErrUnavailable

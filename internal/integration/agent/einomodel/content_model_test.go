@@ -79,6 +79,7 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 				workbench = agent.WorkbenchContextRef{Contract: agent.WorkbenchContextContract, ConversationID: "conversation", CommandKey: "short-task", Digest: strings.Repeat("c", 64)}
 			}
 			snapshot := agentconfig.Snapshot{AgentID: agentconfig.ContentAgentID, AgentVersion: agentconfig.ContentAgentVersion, MemberID: identity.EffectiveMemberID, ExecutionModelProfile: profile, Request: agent.Request{GoalSummary: goal, ContentSelection: selection, ModeSnapshotRef: mode, Binding: binding, PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: profile.PromptVersion, WorkbenchContextRef: workbench, Limits: limits}}
+			snapshot.Request.ManualReviewOnly = tc.pilot
 			executor := &contentTextFixture{}
 			if tc.name == "canonical read needs more evidence" || tc.pilot {
 				executor.response = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"description","Value":"Three color and size combinations: black M, black L, and white M.","EvidenceIDs":["source-1"]}]},"Confidence":[]}`

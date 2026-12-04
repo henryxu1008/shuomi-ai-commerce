@@ -1219,6 +1219,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				TextEvidence:                 cfg.ModelRoutePricing.PlatformTextEvidence,
 				OpenAITextEvidence:           cfg.ModelRoutePricing.OpenAITextEvidence,
 				BailianTextEvidence:          cfg.ModelRoutePricing.BailianTextEvidence,
+				DescriptionPilot:             cfg.ModelRoutePricing.BailianDescriptionPilot,
 				OpenAIResponsesRegistration:  channelstore.OpenAIResponsesRegistrationEnabled(startupContext, agentDB),
 				GRSaiResponsesRegistration:   channelstore.GRSaiResponsesRegistrationEnabled(startupContext, agentDB),
 				BailianResponsesRegistration: channelstore.BailianResponsesRegistrationEnabled(startupContext, agentDB),

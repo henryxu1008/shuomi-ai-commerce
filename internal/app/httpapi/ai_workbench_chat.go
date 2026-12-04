@@ -182,8 +182,12 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		cards = append(cards, card)
 	}
 	projected := a.projectStoreMessages(ctx, scope, messages)
+	offer := a.descriptionPilotOffer(ctx, conversation)
 	for {
 		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
+		if offer != nil {
+			page["shortDescriptionPilot"] = offer
+		}
 		wire, marshalErr := json.Marshal(page)
 		if marshalErr != nil {
 			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
@@ -355,6 +359,9 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 	if err := workbenchJSON(c, &body); err != nil {
 		writeAIWorkbenchError(c, err)
 		return
+	}
+	if body.ShortDescriptionPilot {
+		ctx = context.WithValue(ctx, descriptionPilotMessageKey{}, key)
 	}
 	command, err := a.service.Message(ctx, scope, id, key, body.input())
 	if err != nil {
