@@ -1,6 +1,7 @@
 package routeconfig
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -27,4 +28,13 @@ func TestPlatformTextModelEditsPreserveUnrelatedReferences(t *testing.T) {
 	require.NotEqual(t, second.PublicationVersion, release.TextModels[1].PublicationVersion)
 	require.False(t, release.Allows("b", second.Reference(connection)))
 	require.NoError(t, release.Validate(connection))
+}
+
+func TestPlatformTextModelReferenceRejectsShortDecodedUUID(t *testing.T) {
+	const connection = "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d"
+	release := PlatformChannel{ConnectionID: connection}
+	require.NoError(t, release.SetTextModel(PlatformTextModelInput{Model: "gpt-6.2-sol"}, "a"))
+	actual := release.TextModels[0].Reference(connection)
+	_, model, _ := strings.Cut(actual.ID, ".")
+	require.Empty(t, PlatformConnection("pmt-"+strings.Repeat("\n", 22)+"."+model))
 }

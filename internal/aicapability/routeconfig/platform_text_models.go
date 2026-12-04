@@ -83,7 +83,7 @@ func platformTextConnection(id string) string {
 			return "", false
 		}
 		data, err := base64.RawURLEncoding.Strict().DecodeString(value)
-		if err != nil {
+		if err != nil || len(data) != 16 {
 			return "", false
 		}
 		raw := hex.EncodeToString(data)
