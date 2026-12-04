@@ -6,10 +6,38 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestProjectPlanHTTPServerUsesBoundedModelWriteDeadline(t *testing.T) {
+	const base = workbenchChatBase + "/11111111-1111-4111-8111-111111111111/project-plans"
+	for _, tc := range []struct {
+		method, path string
+		extended     bool
+	}{
+		{http.MethodPost, base, true},
+		{http.MethodGet, base, false},
+		{http.MethodGet, base + "/22222222-2222-4222-8222-222222222222", false},
+		{http.MethodPost, base + "/extra", false},
+		{http.MethodPost, workbenchChatBase + "/invalid/project-plans", false},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			server := buildCurrentApplicationHTTPServer(nil, routeAuthDependencies{})
+			require.Equal(t, 32*time.Second, server.WriteTimeout)
+			writer := &materialsDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+			before := time.Now()
+			server.Handler.ServeHTTP(writer, httptest.NewRequest(tc.method, tc.path, nil))
+			if tc.extended {
+				require.WithinDuration(t, before.Add(125*time.Second), writer.deadline, time.Second)
+				return
+			}
+			require.True(t, writer.deadline.IsZero())
+		})
+	}
+}
 
 func TestProjectPlanRequirementAcceptsEscapedByteLimit(t *testing.T) {
 	for _, tc := range []struct {
