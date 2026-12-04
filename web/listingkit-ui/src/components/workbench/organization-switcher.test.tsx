@@ -54,10 +54,10 @@ describe("OrganizationSwitcher", () => {
 
     expect(await screen.findByText("硕米科技")).toBeInTheDocument();
     expect(screen.getByText("当前企业")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
   });
 
-  it("uses an accessible Organization-ID select and disables it while switching", async () => {
+  it("filters available enterprises and confirms only a visible, selected enterprise", async () => {
     let resolveSwitch!: (response: Response) => void;
     const switchResponse = new Promise<Response>((resolve) => {
       resolveSwitch = resolve;
@@ -70,21 +70,37 @@ describe("OrganizationSwitcher", () => {
     const user = userEvent.setup();
 
     renderSwitcher();
-    const select = await screen.findByRole("combobox", { name: "选择企业" });
-    expect(select).toHaveValue("org-a");
+    const search = await screen.findByRole("searchbox", { name: "搜索企业" });
+    expect(screen.getByRole("radio", { name: /硕米科技/ })).toBeChecked();
+    expect(screen.getAllByText("使用中")).toHaveLength(2);
 
     const confirm = screen.getByRole("button", { name: "确认切换" });
     expect(confirm).toBeDisabled();
-    await user.selectOptions(select, "org-b");
+    await user.type(search, "星海");
+    expect(screen.queryByRole("radio", { name: /硕米科技/ })).not.toBeInTheDocument();
+    expect(screen.getByText("硕米科技")).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: /星海贸易/ }));
+    expect(confirm).toBeEnabled();
+
+    await user.clear(search);
+    await user.type(search, "没有匹配的企业");
+    expect(screen.getByText("没有找到匹配的企业")).toBeVisible();
+    expect(confirm).toBeDisabled();
+
+    await user.clear(search);
+    expect(screen.getByRole("radio", { name: /星海贸易/ })).toBeChecked();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await user.click(confirm);
 
-    expect(select).toBeDisabled();
+    expect(search).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /星海贸易/ })).toBeDisabled();
     resolveSwitch(
       Response.json({ ...MULTI_ORG_CONTEXT, effectiveOrganizationId: "org-b" }),
     );
-    expect(await screen.findByRole("combobox", { name: "选择企业" })).toHaveValue(
-      "org-b",
+    expect(await screen.findByRole("radio", { name: /星海贸易.*使用中/ })).toBeChecked();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/workbench/context/effective-organization",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ organizationId: "org-b" }) }),
     );
   });
 
@@ -102,9 +118,10 @@ describe("OrganizationSwitcher", () => {
 
     renderSwitcher();
 
-    const select = await screen.findByRole("combobox", { name: "选择企业" });
-    expect(select).toHaveValue("");
-    expect(screen.getByRole("option", { name: "请选择企业" })).toBeDisabled();
+    expect(await screen.findByText("尚未选择企业")).toBeVisible();
+    expect(screen.getByRole("radio", { name: /硕米科技/ })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /星海贸易/ })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "确认切换" })).toBeDisabled();
   });
 
   it("announces a stable-code-based access error after a rejected switch", async () => {
@@ -127,10 +144,7 @@ describe("OrganizationSwitcher", () => {
     );
 
     renderSwitcher();
-    await userEvent.selectOptions(
-      await screen.findByRole("combobox", { name: "选择企业" }),
-      "org-b",
-    );
+    await userEvent.click(await screen.findByRole("radio", { name: /星海贸易/ }));
     await userEvent.click(screen.getByRole("button", { name: "确认切换" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(

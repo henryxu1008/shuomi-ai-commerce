@@ -1,18 +1,23 @@
 "use client";
 
 import { useId, useState } from "react";
+import { Building2, Search } from "lucide-react";
 
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select } from "@/components/ui/select";
+import { accountRoleLabels } from "./account/account-role-labels";
+import styles from "./organization-switcher.module.css";
 
 export function OrganizationSwitcher({ onConfirm, onCancel }: { onConfirm?: () => void; onCancel?: () => void }) {
-  const selectId = useId();
+  const controlId = useId();
+  const [search, setSearch] = useState("");
   const [selectedOrganizationId, setSelectedOrganizationId] = useState<string | null>(null);
   const {
     organizations,
     effectiveOrganization,
+    homeOrganizationId,
     selectionRequired,
     isLoading,
     isSwitching,
@@ -43,41 +48,78 @@ export function OrganizationSwitcher({ onConfirm, onCancel }: { onConfirm?: () =
     );
   }
 
-  const needsPrompt = selectionRequired || !effectiveOrganization;
-  const currentId = effectiveOrganization?.id ?? "";
-  const selectedId = organizations.some(organization => organization.id === selectedOrganizationId)
-    ? selectedOrganizationId ?? currentId
-    : currentId;
-  const canConfirm = !isSwitching && selectedId !== "" && selectedId !== currentId;
+  const currentOrganization = selectionRequired ? null : effectiveOrganization;
+  const currentId = currentOrganization?.id;
+  const selectedId = organizations.find(organization => organization.id === selectedOrganizationId)?.id ?? currentId;
+  const term = search.trim().toLocaleLowerCase();
+  const visibleOrganizations = organizations.filter(({ name }) => name.toLocaleLowerCase().includes(term));
+  const canConfirm = !isSwitching && selectedId !== currentId &&
+    visibleOrganizations.some(organization => organization.id === selectedId);
+
+  function confirmSwitch() {
+    if (!canConfirm || !selectedId) return;
+    setSelectedOrganizationId(null);
+    onConfirm?.();
+    switchOrganization(selectedId);
+  }
 
   return (
-    <form onSubmit={(event) => {
-      event.preventDefault();
-      if (!canConfirm) return;
-      setSelectedOrganizationId(null);
-      onConfirm?.();
-      switchOrganization(selectedId);
-    }}>
-      <div className="grid gap-1.5">
-        <Label htmlFor={selectId}>选择企业</Label>
-        <Select
-          aria-busy={isSwitching}
-          disabled={isSwitching}
-          id={selectId}
-          onChange={event => setSelectedOrganizationId(event.currentTarget.value)}
-          value={selectedId}
-        >
-          {needsPrompt ? <option disabled value="">请选择企业</option> : null}
-          {organizations.map(organization => (
-            <option key={organization.id} value={organization.id}>{organization.name}</option>
-          ))}
-        </Select>
+    <div className={styles.panel}>
+      <div className={styles.current}>
+        <span className={styles.icon}><Building2 size={20} aria-hidden="true" /></span>
+        <div className={styles.details}>
+          <p className={styles.meta}>当前企业</p>
+          <p className={styles.name}>{currentOrganization?.name || "尚未选择企业"}</p>
+          {currentOrganization?.roles.length ? (
+            <p className={styles.meta}>{accountRoleLabels(currentOrganization.roles).join("、")}</p>
+          ) : null}
+        </div>
+        {currentOrganization && <span className={styles.active}>使用中</span>}
       </div>
-      <footer className="mt-5 flex justify-end gap-3">
+
+      <div className={styles.search}>
+        <Label htmlFor={controlId}>搜索企业</Label>
+        <div className={styles.searchField}>
+          <Search size={17} aria-hidden="true" />
+          <Input
+            id={controlId}
+            className="pl-9"
+            type="search"
+            placeholder="搜索企业名称"
+            value={search}
+            disabled={isSwitching}
+            onChange={event => setSearch(event.currentTarget.value)}
+          />
+        </div>
+      </div>
+
+      <fieldset className={styles.options} disabled={isSwitching} aria-busy={isSwitching}>
+        <legend className={styles.legend}>选择企业</legend>
+        <div className={styles.list}>
+          {visibleOrganizations.length === 0 ? <p className={styles.empty} role="status">没有找到匹配的企业</p> : null}
+          {visibleOrganizations.map(({ id, name, roles }) => {
+            const details = accountRoleLabels(roles);
+            if (id === homeOrganizationId) details.push("所属企业");
+            return (
+              <label key={id} className={styles.option}>
+                <span className={styles.icon}><Building2 size={17} aria-hidden="true" /></span>
+                <span className={styles.details}>
+                  <span className={styles.name}>{name}</span>
+                  {details.length > 0 && <span className={styles.meta}>{details.join(" · ")}</span>}
+                </span>
+                {id === currentId && <span className={styles.active}>使用中</span>}
+                <input type="radio" name={controlId} value={id} checked={selectedId === id} onChange={() => setSelectedOrganizationId(id)} />
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      <footer className={styles.actions}>
         {onCancel ? <Button type="button" variant="outline" onClick={onCancel}>取消</Button> : null}
-        <Button type="submit" disabled={!canConfirm}>确认切换</Button>
+        <Button type="button" disabled={!canConfirm} onClick={confirmSwitch}>确认切换</Button>
       </footer>
-    </form>
+    </div>
   );
 }
 
