@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,11 +16,66 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
+	"github.com/stretchr/testify/require"
 )
 
 type directory struct {
 	calls int
 	err   error
+}
+
+type emptyRoleDirectory struct{ membership.RoleStore }
+
+func (emptyRoleDirectory) Roles(context.Context, string) ([]membership.RoleDefinition, int, error) {
+	return nil, 64, nil
+}
+
+func TestRoleListProjectsAdministratorGrantsOnlyWhenRequested(t *testing.T) {
+	a, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	service := membership.NewService(&directory{}, a, "project")
+	service.SetRoleStore(emptyRoleDirectory{})
+	router := gin.New()
+	router.GET("/api/v1/account/roles", NewHandler(service).ListRoles)
+	for _, tc := range []struct {
+		name, include, organization string
+		role                        string
+		code                        int
+	}{
+		{"catalog", "", "org-b", "platform_admin", 200},
+		{"details", "true", "org-b", "platform_admin", 200},
+		{"another enterprise", "true", "org-a", "platform_admin", 403},
+		{"no member read", "true", "org-b", "unknown", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/account/roles", nil)
+			req.Header.Set("X-Requested-Organization-ID", tc.organization)
+			if tc.include != "" {
+				req.Header.Set("X-Include-Administrator-Permissions", tc.include)
+			}
+			roles := []string{tc.role}
+			req = req.WithContext(authidentity.WithAuthenticatedIdentity(req.Context(), authidentity.AuthenticatedIdentity{
+				UserID: "actor", EffectiveOrganizationID: "org-b", Roles: roles, TokenExpiresAt: time.Now().Add(time.Minute),
+				OrganizationGrants: []authidentity.OrganizationGrant{{OrganizationID: "org-b", ProjectID: "project", Roles: roles}},
+			}))
+			res := httptest.NewRecorder()
+			router.ServeHTTP(res, req)
+			require.Equal(t, tc.code, res.Code)
+			var body struct {
+				AdministratorPermissions []string `json:"administratorPermissions"`
+			}
+			require.NoError(t, json.Unmarshal(res.Body.Bytes(), &body))
+			if tc.name == "details" {
+				require.Subset(t, body.AdministratorPermissions, []string{
+					authz.PermissionWorkbenchCommercialRead, authz.PermissionWorkbenchCommercialPurchase, authz.PermissionWorkbenchCommercialWalletTopUp,
+					authz.PermissionWorkbenchOrganizationMemberRead, authz.PermissionWorkbenchOrganizationMemberManage,
+				})
+				require.NotContains(t, body.AdministratorPermissions, authz.PermissionListingKitPlatformAdm)
+			} else {
+				require.Nil(t, body.AdministratorPermissions)
+			}
+		})
+	}
 }
 
 func TestDirectoryQueryParameterBounds(t *testing.T) {

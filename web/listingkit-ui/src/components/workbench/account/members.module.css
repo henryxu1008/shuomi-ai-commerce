@@ -12,27 +12,35 @@
 .listPanel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; padding: 20px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
 .listPanel > h2 { font-size: var(--section-title-size); font-weight: 600; }
 .listPanel > a { justify-self: start; }
-.memberFilters { display: grid; grid-template-columns: minmax(220px, 1.6fr) repeat(2, minmax(140px, .6fr)); gap: 12px; margin-bottom: 8px; }
+.memberFilters { display: grid; grid-template-columns: minmax(200px, 1.6fr) repeat(2, minmax(120px, .6fr)) auto; align-items: end; gap: 12px; margin-bottom: 12px; }
+.memberFilters .clearFilters { min-height: 44px; justify-self: end; font-size: var(--label-text-size); }
 .memberFilters label { display: grid; gap: 6px; color: var(--muted-foreground); font-size: var(--label-text-size); }
 .searchField { display: grid; gap: 6px; min-width: 0; }
 .searchInput { display: flex; gap: 8px; min-width: 0; }
 .searchInput input { flex: 1; width: 0; }
-.filterHelp { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
-.filterHelp p { flex: 1 1 260px; color: var(--muted-foreground); font-size: var(--label-text-size); line-height: 1.6; }
 .memberFilters input:focus-visible, .memberFilters select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .memberFilters input, .memberFilters select { min-height: 40px; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--background); color: var(--muted-foreground); }
 .memberFilters input:disabled, .memberFilters select:disabled { cursor: not-allowed; opacity: .7; }
 .authorityNote { margin: 0 0 14px; color: var(--muted-foreground); font-size: var(--label-text-size); line-height: 1.6; }
+.authorityNote:empty { display: none; }
+.tableWrap { overflow-x: auto; padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
 .tableWrap:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.tableWrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
-.table { width: 100%; min-width: 960px; border-collapse: collapse; font-size: var(--body-text-size); text-align: left; }
-.table th { font-size: var(--label-text-size); font-weight: 500; color: var(--muted-foreground); background: var(--muted); }
-.table th, .table td { padding: 16px 20px; border-bottom: 1px solid var(--border); }
-.table tr:last-child td { border-bottom: 0; }
-.table td { overflow-wrap: anywhere; }
-.table td:first-child { min-width: 160px; }
-.table strong { display: block; font-weight: 500; }
-.table span { display: block; color: var(--muted-foreground); font-size: var(--label-text-size); margin-top: 4px; }
+.table { width: 100%; min-width: 640px; border-collapse: separate; border-spacing: 0 8px; font-size: var(--label-text-size); text-align: left; }
+.table th { height: 44px; padding: 12px 16px; font-weight: 500; color: var(--muted-foreground); background: var(--muted); }
+.table td { height: 62px; padding: 12px 16px; border-block: 1px solid var(--border); overflow-wrap: anywhere; }
+.table th:first-child, .table td:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.table th:last-child, .table td:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+.table td:first-child { min-width: 148px; border-inline-start: 1px solid var(--border); }
+.table td:last-child { border-inline-end: 1px solid var(--border); }
+.table strong { display: block; font-weight: 600; }
+.table time { font-variant-numeric: tabular-nums; }
+.tableSecondary { display: block; margin-top: 4px; color: var(--muted-foreground); }
+.tableStatus { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); }
+.tableStatus[data-tone="success"] { background: var(--success); color: var(--success-foreground); }
+.tableStatus[data-tone="warning"] { background: var(--warning); color: var(--warning-foreground); }
+.tableActions { display: flex; flex-wrap: wrap; gap: 6px; }
+.table td button { color: var(--primary); font-size: var(--label-text-size); }
+.tableSummary { caption-side: bottom; padding: 8px 0; text-align: left; color: var(--muted-foreground); }
 .caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .panel { padding: 22px; margin-bottom: 20px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
 .panel h2 { font-size: var(--section-title-size); font-weight: 600; margin-bottom: 10px; }
@@ -50,7 +58,8 @@
 .removal { display: grid; justify-items: start; gap: 12px; padding: 0 0 12px; }
 .removal label { display: flex; align-items: flex-start; gap: 8px; }
 .removal input { flex: none; margin-top: 3px; }
-.pagination { justify-content: flex-end; margin-top: 20px; font-size: var(--body-text-size); color: var(--muted-foreground); }
+.pagination { justify-content: space-between; margin-top: 14px; font-size: var(--label-text-size); color: var(--muted-foreground); }
+.pagination > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 @media (max-width: 760px) { .memberMetrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .memberFilters { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .formGrid, .facts { grid-template-columns: 1fr; } .panel { padding: 16px; } .table th, .table td { padding: 12px; } .toolbar { align-items: flex-start; } }
 
@@ -61,48 +70,43 @@
 .memberListToolbar > .refreshMembers { margin-left:auto; }
 .memberTabs > button[aria-selected="true"] { border-color:var(--primary); background:color-mix(in srgb,var(--primary) 20%,var(--card)); color:var(--primary); }
 .memberFilters input, .memberFilters select { font-size: var(--label-text-size); height:44px; }
-.filterHelp p { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-.filterHelp { margin-bottom:8px; justify-content:flex-end; }
-.filterHelp button { font-size: var(--label-text-size); }
-.tableWrap { padding:4px 12px; border-radius: var(--radius); }
-.table { border-collapse:separate; border-spacing:0 8px; font-size: var(--label-text-size); }
-.table th { height:44px; padding:12px 16px; border:0; }
-.table th:first-child { border-radius:8px 0 0 8px; }
-.table th:last-child { border-radius:0 8px 8px 0; }
-.table td { height:76px; padding:14px 16px; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
-.table tr:last-child td { border-bottom:1px solid var(--border); }
-.table td:first-child { border-left:1px solid var(--border); border-radius:8px 0 0 8px; }
-.table td:last-child { border-right:1px solid var(--border); border-radius:0 8px 8px 0; }
-.table td button { color:var(--primary); font-size: var(--label-text-size); }
 .invitationHost[data-list-visible="false"] > :not(dialog):not([data-recovery="true"]) { display:none; }
-.memberDialog { --account-dialog-width: 660px; }
+.memberDialog { --account-dialog-width: 550px; }
+.memberDialogBody { min-height: 0; overflow: auto; padding: 2px; }
 .detail {
   display: grid;
-  gap: 20px;
+  gap: 10px;
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: var(--body-text-size);
 }
-.memberIdentity, .currentRole, .roleField, .rolePreview {
+.memberIdentity, .currentRole { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.roleField, .rolePreview {
   display: grid;
   gap: 4px;
 }
-.memberIdentity h3 { font-size: var(--card-title-size); font-weight: 600; }
+.detail .memberIdentity > h3 { margin: 0; font-size: var(--card-title-size); font-weight: 600; }
 .memberIdentity p, .currentRole dt, .permissionDetails p, .permissionGroup span, .roleField p, .rolePreview p, .readOnlyNote {
   color: var(--muted-foreground);
   font-size: var(--label-text-size);
   line-height: 1.6;
 }
 .currentRole {
-  padding: 12px 16px;
+  padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--control-radius);
   background: var(--background);
 }
 .currentRole dd, .rolePreview strong { font-weight: 600; }
-.permissionDetails { display: grid; gap: 10px; }
-.permissionDetails > header, .permissionGroup > header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
-.permissionDetails > header h3 { margin: 0; font-size: var(--card-title-size); font-weight: 600; }
+.permissionSummary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--control-radius); }
+.permissionSummary > span:first-child { font-weight: 600; }
+.permissionSummary > span:last-child { margin-inline-start: auto; color: var(--muted-foreground); font-size: var(--label-text-size); }
+.permissionDetails > summary { cursor: pointer; }
+.permissionDetails > summary::before { content: ""; width: 6px; height: 6px; flex: none; border: solid var(--muted-foreground); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.permissionDetails[open] > summary::before { transform: rotate(45deg); }
+.permissionDetails > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.permissionBody { display: grid; gap: 8px; margin-top: 8px; }
+.permissionGroup > header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
 .permissionGroups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: start; }
 .permissionGroups:empty { display: none; }
 .permissionGroup { display: grid; min-width: 0; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--background); }
@@ -130,7 +134,6 @@
 }
 .memberRecord .facts { margin: 0 0 12px; font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) {
-  .memberDialog { padding: 14px; }
   .permissionGroups { grid-template-columns: minmax(0, 1fr); }
   .saveRole { width: 100%; }
 }

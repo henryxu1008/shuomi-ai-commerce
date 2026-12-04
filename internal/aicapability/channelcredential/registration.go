@@ -17,6 +17,8 @@ const (
 	OfficialOpenAIBaseURL   = "https://api.openai.com/v1"
 	OfficialOpenAIChannel   = "openai-direct"
 	CompatibleOpenAIChannel = "openai-compatible"
+	OpenAIResponsesTemplate = "openai-responses-v1"
+	OpenAIResponsesModel    = "gpt-6.2-sol"
 	GRSaiResponsesTemplate  = "grsai-responses-v1"
 	GRSaiResponsesChannel   = "grsai-responses"
 	GRSaiResponsesBaseURL   = "https://grsaiapi.com/v1"
@@ -119,6 +121,10 @@ func NewRegistrationCommand(org, actor, key string, input RegistrationInput) (Re
 	case CompatibleMiniTemplate:
 		base, channel = CompatibleBaseURL(input.BaseURL), CompatibleOpenAIChannel
 		if base == "" {
+			return RegistrationCommand{}, ErrInvalid
+		}
+	case OpenAIResponsesTemplate:
+		if org != PlatformOwner || input.BaseURL != "" {
 			return RegistrationCommand{}, ErrInvalid
 		}
 	case GRSaiResponsesTemplate:

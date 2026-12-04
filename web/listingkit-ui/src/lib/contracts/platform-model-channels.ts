@@ -22,6 +22,7 @@ const selectTextChoice = z.strictObject({expectedRevision: routeFact, reference:
 const textChoiceReceipt = z.strictObject({...receipt, revision: routeFact, reference: modelReference});
 
 export const platformChannelList = z.strictObject({...context, canWrite: z.boolean(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
+ openAIResponsesRegistration: z.boolean().optional(), openAIResponsesOrganizations: organizations.optional(),
  channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, verifiedTextModels:z.array(routeFact).max(32).optional()})).max(128),
  organizations: z.array(routeFact).max(128),
 });

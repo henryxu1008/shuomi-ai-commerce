@@ -26,6 +26,51 @@ type PlatformTextEvidence struct {
 	OutputMicrosPerMillion  int64                    `json:"outputMicrosPerMillion"`
 }
 
+// OpenAITextEvidence records qualification for the official standard Responses
+// route. Prices and FX come only from the published platform price catalog.
+type OpenAITextEvidence struct {
+	ConnectionID            string                   `json:"connectionId"`
+	CredentialReference     string                   `json:"credentialReference"`
+	Model                   string                   `json:"model"`
+	ServiceTier             string                   `json:"serviceTier"`
+	Version                 string                   `json:"version"`
+	Purposes                []aicapability.Operation `json:"purposes"`
+	MaximumPromptTokens     int64                    `json:"maximumPromptTokens"`
+	MaximumCompletionTokens int64                    `json:"maximumCompletionTokens"`
+}
+
+func ValidateOpenAITextEvidence(rows []OpenAITextEvidence) error {
+	if len(rows) > 128 {
+		return d.ErrInvalid
+	}
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if !credential.IsRegisteredConnection(row.ConnectionID) || !d.ValidFact(row.CredentialReference, 128) ||
+			!strings.HasPrefix(row.CredentialReference, "channel-credential-v1:") ||
+			row.Model != credential.OpenAIResponsesModel || row.ServiceTier != "default" || !d.ValidFact(row.Version, 128) ||
+			row.MaximumPromptTokens < 1 || row.MaximumPromptTokens > 272000 ||
+			row.MaximumCompletionTokens < 16 || row.MaximumCompletionTokens > 4096 || seen[row.ConnectionID] ||
+			!validResponsesPurposes(row.Purposes) {
+			return d.ErrInvalid
+		}
+		seen[row.ConnectionID] = true
+	}
+	return nil
+}
+
+func validResponsesPurposes(purposes []aicapability.Operation) bool {
+	if len(purposes) == 0 || len(purposes) > 16 {
+		return false
+	}
+	for _, op := range purposes {
+		if !(d.Scope{OrganizationID: "scope", Capability: string(op)}).Valid() ||
+			!aicapability.SupportsObservedUsageFailure(op) || aicapability.VisionTextOperation(op) {
+			return false
+		}
+	}
+	return true
+}
+
 func ValidatePlatformTextEvidence(rows []PlatformTextEvidence) error {
 	if len(rows) > 128 {
 		return d.ErrInvalid
@@ -38,22 +83,16 @@ func ValidatePlatformTextEvidence(rows []PlatformTextEvidence) error {
 			!d.ValidFact(row.Version, 128) || row.MaximumPromptTokens < 1 || row.MaximumPromptTokens > 272000 ||
 			row.MaximumCompletionTokens < 1 || row.MaximumCompletionTokens > 4096 ||
 			row.InputMicrosPerMillion <= 0 || row.OutputMicrosPerMillion <= 0 ||
-			len(row.Purposes) == 0 || len(row.Purposes) > 16 || seen[key] {
+			!validResponsesPurposes(row.Purposes) || seen[key] {
 			return d.ErrInvalid
 		}
 		seen[key] = true
-		for _, op := range row.Purposes {
-			if !(d.Scope{OrganizationID: "scope", Capability: string(op)}).Valid() ||
-				!aicapability.SupportsObservedUsageFailure(op) || aicapability.VisionTextOperation(op) {
-				return d.ErrInvalid
-			}
-		}
 	}
 	return nil
 }
 
-func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.CredentialReader, input PlatformPublishInput, revision string) (d.Payload, error) {
-	if input.TextModel == nil {
+func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.CredentialReader, input PlatformPublishInput, revision, template string) (d.Payload, error) {
+	if input.TextModel == nil || template == credential.OpenAIResponsesTemplate && input.TextModel.Model != credential.OpenAIResponsesModel {
 		return d.Payload{}, d.ErrInvalid
 	}
 	connection := input.Channel.ConnectionID
@@ -91,7 +130,27 @@ func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.Credential
 	return d.Payload{PlatformChannel: &release}, nil
 }
 
-func (s *PlatformChannels) textModelEvidence(connection, credentialReference, model string) (PlatformTextEvidence, bool) {
+func isPlatformResponsesTemplate(template string) bool {
+	return template == credential.GRSaiResponsesTemplate || template == credential.OpenAIResponsesTemplate
+}
+
+// Official evidence carries no cost rates. In that path the published tariff
+// supplies them after the candidate's credential and price have been resolved.
+func (s *PlatformChannels) textModelEvidence(template, connection, credentialReference, model string) (PlatformTextEvidence, bool) {
+	if template == credential.OpenAIResponsesTemplate {
+		for _, row := range s.OpenAITextEvidence {
+			if row.ConnectionID == connection && row.CredentialReference == credentialReference && row.Model == model &&
+				ValidateOpenAITextEvidence([]OpenAITextEvidence{row}) == nil {
+				return PlatformTextEvidence{ConnectionID: row.ConnectionID, CredentialReference: row.CredentialReference,
+					Model: row.Model, Version: row.Version, Purposes: row.Purposes, MaximumPromptTokens: row.MaximumPromptTokens,
+					MaximumCompletionTokens: row.MaximumCompletionTokens}, true
+			}
+		}
+		return PlatformTextEvidence{}, false
+	}
+	if template != credential.GRSaiResponsesTemplate {
+		return PlatformTextEvidence{}, false
+	}
 	for _, evidence := range s.TextEvidence {
 		if evidence.ConnectionID == connection && evidence.CredentialReference == credentialReference && evidence.Model == model {
 			return evidence, true
@@ -105,21 +164,27 @@ func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection
 		publication: model.PublicationVersion, reason: "MODEL_EVIDENCE_MISSING", model: model.Model}
 	managed := s.Catalog.Managed
 	registration, err := managed.Registrations.Registration(ctx, credential.PlatformOwner, connection)
-	if err != nil || registration.Template != credential.GRSaiResponsesTemplate || registration.ConnectionID != connection || registration.OrganizationID != credential.PlatformOwner {
+	if err != nil || !isPlatformResponsesTemplate(registration.Template) || registration.ConnectionID != connection || registration.OrganizationID != credential.PlatformOwner {
 		return result, d.ErrUnavailable
 	}
 	result.label = registration.Name
+	endpoint, provider, channel := credential.GRSaiResponsesBaseURL, "grsai", credential.GRSaiResponsesChannel
+	adapter, policy := governed.AdapterGRSaiResponses, governed.GRSaiResponsesPolicy
+	official := registration.Template == credential.OpenAIResponsesTemplate
+	if official {
+		endpoint, provider, channel = credential.OfficialOpenAIBaseURL, "openai", credential.OfficialOpenAIChannel
+		adapter, policy = governed.AdapterOpenAIResponses, governed.OpenAIResponsesPolicy
+	}
 	metadata, err := managed.Metadata.Metadata(ctx, credential.PlatformOwner, connection)
 	if err != nil || metadata.ConnectionID != connection || metadata.OrganizationID != credential.PlatformOwner ||
-		metadata.BaseURL != credential.GRSaiResponsesBaseURL || metadata.Provider != "grsai" ||
-		metadata.Channel != credential.GRSaiResponsesChannel {
+		metadata.BaseURL != endpoint || metadata.Provider != provider || metadata.Channel != channel {
 		return result, d.ErrUnavailable
 	}
 	if !metadata.Enabled || !metadata.KeyPresent {
 		result.reason = "CHANNEL_DISABLED"
 		return result, nil
 	}
-	evidence, verified := s.textModelEvidence(connection, metadata.Reference, model.Model)
+	evidence, verified := s.textModelEvidence(registration.Template, connection, metadata.Reference, model.Model)
 	if !verified {
 		return result, nil
 	}
@@ -149,8 +214,8 @@ func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection
 		}
 		profile := anchor.Text.ShapeProfile()
 		profile.ClientName, profile.ConnectionID, profile.ModelID = ref.ID, connection, model.Model
-		profile.AdapterKind, profile.AdapterPolicyVersion, profile.ProviderID = string(governed.AdapterGRSaiResponses), governed.GRSaiResponsesPolicy, "grsai"
-		profile.EndpointIdentityDigest = governed.EndpointIdentityDigest(credential.GRSaiResponsesBaseURL)
+		profile.AdapterKind, profile.AdapterPolicyVersion, profile.ProviderID = string(adapter), policy, provider
+		profile.EndpointIdentityDigest = governed.EndpointIdentityDigest(endpoint)
 		profile.ThinkingMode, profile.UsageMappingVersion = "", aicapability.ReferenceTextTotalsV1
 		profile.OfficialTariff = aicapability.OfficialModelTariff{}
 		profile.Currency, profile.CostPricingVersion = "CNY", evidence.Version
@@ -158,15 +223,15 @@ func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection
 		profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, evidence.MaximumPromptTokens)
 		profile.MaximumCompletionTokens = min(profile.MaximumCompletionTokens, evidence.MaximumCompletionTokens)
 		profile.ImagePromptTokenEstimate = 0
-		if !governed.ValidRouteShape(profile, op) {
+		if !official && !governed.ValidRouteShape(profile, op) {
 			result.reason = "OPEN_CONSUMER_MISSING"
 			return result, nil
 		}
 		result.values = append(result.values, Definition{Scope: scope, Text: &governed.RoutePolicy{Profile: profile,
 			AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest, AdmittedCredentialVersion: evidence.CredentialReference}, ConnectionID: connection,
-			CredentialOwner: credential.PlatformOwner, ConnectionProvider: "grsai", Manufacturer: "openai",
-			ConnectionEndpoint: credential.GRSaiResponsesBaseURL, Region: "global", ServiceType: "standard-sync",
-			Channel: credential.GRSaiResponsesChannel, PriceID: model.PriceID, ReferenceVersion: ref.Version,
+			CredentialOwner: credential.PlatformOwner, ConnectionProvider: provider, Manufacturer: "openai",
+			ConnectionEndpoint: endpoint, Region: "global", ServiceType: "standard-sync",
+			Channel: channel, PriceID: model.PriceID, ReferenceVersion: ref.Version,
 			BoundEvidenceVersion: evidence.Version, MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints})
 	}
 	if chat {

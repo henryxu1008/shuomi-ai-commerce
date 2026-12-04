@@ -115,8 +115,9 @@ func TestChannelCredentialHTTPOnlyAcceptsScopedSecretCommandsAndSanitizedReceipt
 	policy.enabled = false
 	require.Equal(t, 403, request("GET", "/connections", "").Code)
 	id.Roles = []string{"listingkit_admin"}
-	require.Equal(t, 403, request("POST", "/connections/shared/commands", body).Code)
+	require.Equal(t, 200, request("POST", "/connections/shared/commands", body).Code)
 	id.EffectiveOrganizationID = "org-b"
 	require.Equal(t, 403, request("GET", "/connections", "").Code)
-	require.Len(t, store.commands, 1)
+	require.Equal(t, 403, request("POST", "/connections/shared/commands", body).Code)
+	require.Len(t, store.commands, 2)
 }

@@ -2,6 +2,7 @@ package einomodel
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -12,23 +13,26 @@ import (
 	"github.com/openai/openai-go/v3/shared"
 )
 
-const GRSaiResponsesPolicy = "grsai-responses-medium-v1"
+const (
+	GRSaiResponsesPolicy  = "grsai-responses-medium-v1"
+	OpenAIResponsesPolicy = "openai-responses-medium-v1"
+)
 
-type grsaiResponsesComponent struct {
+type responsesTextComponent struct {
 	service responses.ResponseService
 	config  ComponentConfig
 	guard   *GuardedClient
 }
 
-func newGRSaiResponsesComponent(cfg ComponentConfig, guard *GuardedClient) *grsaiResponsesComponent {
+func newResponsesTextComponent(cfg ComponentConfig, guard *GuardedClient) *responsesTextComponent {
 	// Construct the service directly: NewClient reads OpenAI credentials, org,
 	// project and custom HTTP headers from the environment.
 	service := responses.NewResponseService(option.WithBaseURL(cfg.Endpoint), option.WithAPIKey(cfg.APIKey),
 		option.WithMaxRetries(0), option.WithHTTPClient(guard.Client))
-	return &grsaiResponsesComponent{service: service, config: cfg, guard: guard}
+	return &responsesTextComponent{service: service, config: cfg, guard: guard}
 }
 
-func (c *grsaiResponsesComponent) Generate(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.Message, error) {
+func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.Message, error) {
 	if len(options) != 0 || len(messages) != 2 || messages[0] == nil || messages[1] == nil ||
 		messages[0].Role != schema.System || messages[1].Role != schema.User {
 		return nil, ErrInvalid
@@ -40,20 +44,24 @@ func (c *grsaiResponsesComponent) Generate(ctx context.Context, messages []*sche
 			return nil, ErrInvalid
 		}
 	}
-	response, err := c.service.New(ctx, responses.ResponseNewParams{
+	request := responses.ResponseNewParams{
 		Model: c.config.ModelID, Instructions: openai.String(messages[0].Content),
 		Input:           responses.ResponseNewParamsInputUnion{OfString: openai.String(messages[1].Content)},
 		Reasoning:       shared.ReasoningParam{Effort: shared.ReasoningEffortMedium},
 		MaxOutputTokens: openai.Int(int64(c.config.MaximumOutputTokens)),
 		Store:           openai.Bool(false), Background: openai.Bool(false),
-	})
+	}
+	if c.config.Adapter == AdapterOpenAIResponses {
+		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
+	}
+	response, err := c.service.New(ctx, request)
 	if err != nil || response == nil {
 		return nil, ErrOutcomeUnknown
 	}
 	usage := c.guard.Usage()
 	finish, content := "invalid", ""
 	if response.Status == responses.ResponseStatusCompleted {
-		content = completedGRSaiText(response)
+		content = completedResponsesText(response)
 		if content != "" {
 			finish = "stop"
 		}
@@ -65,7 +73,7 @@ func (c *grsaiResponsesComponent) Generate(ctx context.Context, messages []*sche
 			CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens}}}, nil
 }
 
-func completedGRSaiText(response *responses.Response) string {
+func completedResponsesText(response *responses.Response) string {
 	text := ""
 	for _, item := range response.Output {
 		if item.Type == "reasoning" {
@@ -80,35 +88,49 @@ func completedGRSaiText(response *responses.Response) string {
 	return text
 }
 
-func (*grsaiResponsesComponent) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+func (*responsesTextComponent) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	return nil, ErrInvalid
 }
 
-func validGRSaiResponsesWire(raw []byte, cfg GuardConfig) bool {
+func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 	var request struct {
-		Model        string `json:"model"`
-		Input        string `json:"input"`
-		Instructions string `json:"instructions"`
-		Max          int    `json:"max_output_tokens"`
-		Store        *bool  `json:"store"`
-		Background   *bool  `json:"background"`
+		Model        string          `json:"model"`
+		Input        string          `json:"input"`
+		Instructions string          `json:"instructions"`
+		Max          int             `json:"max_output_tokens"`
+		Store        *bool           `json:"store"`
+		Background   *bool           `json:"background"`
+		ServiceTier  json.RawMessage `json:"service_tier"`
 		Reasoning    struct {
 			Effort string `json:"effort"`
 		} `json:"reasoning"`
 	}
-	return decodeClosedSingleImageJSON(raw, &request) && request.Model == cfg.ModelID && request.Input != "" &&
+	if !decodeClosedSingleImageJSON(raw, &request) {
+		return false
+	}
+	if cfg.Adapter == AdapterOpenAIResponses {
+		var tier string
+		if json.Unmarshal(request.ServiceTier, &tier) != nil || tier != "default" {
+			return false
+		}
+	} else if len(request.ServiceTier) != 0 {
+		return false
+	}
+	return request.Model == cfg.ModelID && request.Input != "" &&
 		request.Instructions != "" && request.Max == cfg.MaximumOutputTokens && request.Store != nil && !*request.Store &&
 		request.Background != nil && !*request.Background && request.Reasoning.Effort == "medium"
 }
 
-func observeGRSaiResponsesUsage(raw []byte, cfg GuardConfig) (ObservedUsage, string) {
+func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, string) {
 	var response struct {
-		ID                 string     `json:"id"`
-		Model              string     `json:"model"`
-		Status             string     `json:"status"`
-		Background         bool       `json:"background"`
-		PreviousResponseID string     `json:"previous_response_id"`
-		Tools              []struct{} `json:"tools"`
+		ID                 string          `json:"id"`
+		Model              string          `json:"model"`
+		Status             string          `json:"status"`
+		ServiceTier        json.RawMessage `json:"service_tier"`
+		IncompleteDetails  json.RawMessage `json:"incomplete_details"`
+		Background         bool            `json:"background"`
+		PreviousResponseID string          `json:"previous_response_id"`
+		Tools              []struct{}      `json:"tools"`
 		Output             []struct {
 			Type string `json:"type"`
 		} `json:"output"`
@@ -127,6 +149,20 @@ func observeGRSaiResponsesUsage(raw []byte, cfg GuardConfig) (ObservedUsage, str
 	if response.Status != "completed" && response.Status != "incomplete" ||
 		response.Background || response.PreviousResponseID != "" || len(response.Tools) != 0 {
 		return ObservedUsage{}, response.ID
+	}
+	if cfg.Adapter == AdapterOpenAIResponses {
+		var serviceTier string
+		if json.Unmarshal(response.ServiceTier, &serviceTier) != nil || serviceTier != "default" {
+			return ObservedUsage{}, response.ID
+		}
+		if response.Status == "incomplete" {
+			var details struct {
+				Reason string `json:"reason"`
+			}
+			if !decodeOfficialUsage(response.IncompleteDetails, &details) || details.Reason != "max_output_tokens" {
+				return ObservedUsage{}, response.ID
+			}
+		}
 	}
 	for _, item := range response.Output {
 		if item.Type != "message" && item.Type != "reasoning" {

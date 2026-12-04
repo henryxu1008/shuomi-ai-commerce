@@ -11,8 +11,8 @@ func TestChannelCredentialManagementRequiresAnExplicitGrant(t *testing.T) {
 	require.Contains(t, WorkbenchPermissions(), permission, "the independent permission must be available to the existing permission projection")
 	authorizer, err := NewListingKitAuthorizer([]string{"platform-maintainer"}, nil)
 	require.NoError(t, err)
-	for _, role := range []string{"admin", "listingkit_admin", "platform_admin", "listingkit_operator"} {
-		require.False(t, authorizer.Authorize("ordinary", []string{role}, permission), "existing roles must not silently acquire Key management: %s", role)
+	for _, role := range []string{"admin", "platform_admin", "listingkit_operator"} {
+		require.False(t, authorizer.Authorize("ordinary", []string{role}, permission), "role has no enterprise Key grant: %s", role)
 	}
 	require.False(t, authorizer.Authorize("platform-maintainer", nil, permission), "price maintenance does not confer enterprise Key management")
 }

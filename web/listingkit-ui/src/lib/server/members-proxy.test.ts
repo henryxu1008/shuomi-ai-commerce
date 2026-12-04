@@ -28,6 +28,30 @@ it("rejects malformed or over-bound directory filters before upstream",async()=>
   }
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("requests administrator grants only for the opt-in role detail read", async () => {
+  vi.stubEnv("LISTINGKIT_SERVICE_API_BASE", "http://127.0.0.1:9000/api/v1");
+  const catalog = {
+    schemaVersion: "enterprise-roles-v1", userId: "actor", organizationId: "org",
+    items: [{ id: "listingkit_admin", name: "管理员", modules: [], version: 0, system: true }],
+    catalog: [], canManage: false, canCreate: false, remainingSlots: 0,
+  };
+  const permissions = ["workbench.commercial.purchase"];
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json(catalog))
+    .mockResolvedValueOnce(Response.json({ ...catalog, administratorPermissions: permissions }));
+  vi.stubGlobal("fetch", fetch);
+  const base = "http://localhost:3000/api/account/roles";
+  const read = (query: string) => proxyMembers(new Request(base + query, { headers }), "server-secret", "actor");
+  expect(await (await read("")).json()).toEqual(catalog);
+  expect(await (await read("?include=administrator-permissions")).json()).toEqual({ ...catalog, administratorPermissions: permissions });
+  expect((await read("?include=administrator-permissions&include=administrator-permissions")).status).toBe(400);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[0][1].headers.has("X-Include-Administrator-Permissions")).toBe(false);
+  expect(fetch.mock.calls[1][0]).toBe("http://127.0.0.1:9000/api/v1/account/roles");
+  expect(fetch.mock.calls[1][1].headers.get("X-Include-Administrator-Permissions")).toBe("true");
+  expect(fetch.mock.calls[1][1].headers.get("X-Requested-Organization-ID")).toBe("org");
+});
 it("bounds pending queries before upstream",async()=>{
   vi.stubEnv("LISTINGKIT_SERVICE_API_BASE","http://127.0.0.1:9000/api/v1");
   const fetch=vi.fn().mockResolvedValue(Response.json({schemaVersion:"membership-operations-v1",userId:"actor",organizationId:"org",items:[],next:""}));vi.stubGlobal("fetch",fetch);

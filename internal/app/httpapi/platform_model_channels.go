@@ -215,7 +215,11 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		out["channels"], out["organizations"] = rows, service.CatalogOrganizations()
 		if service.GRSaiResponsesRegistration {
 			out["grsaiResponsesRegistration"] = true
-			out["grsaiOrganizations"] = service.CatalogGRSaiOrganizations()
+			out["grsaiOrganizations"] = service.CatalogResponsesOrganizations()
+		}
+		if service.OpenAIResponsesRegistration {
+			out["openAIResponsesRegistration"] = true
+			out["openAIResponsesOrganizations"] = service.CatalogResponsesOrganizations()
 		}
 		c.JSON(200, out)
 	case "create":
@@ -226,7 +230,8 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		if !platformDecode(c, &input, func() string { return input.ExpectedMemberID }, id) {
 			return
 		}
-		if input.Template == credential.GRSaiResponsesTemplate && !service.GRSaiResponsesRegistration {
+		if input.Template == credential.GRSaiResponsesTemplate && !service.GRSaiResponsesRegistration ||
+			input.Template == credential.OpenAIResponsesTemplate && !service.OpenAIResponsesRegistration {
 			modelRouteFailure(c, d.ErrNeedsConfiguration)
 			return
 		}

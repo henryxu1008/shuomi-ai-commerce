@@ -14,7 +14,7 @@ import styles from "./model-route-pricing.module.css";
 
 const definitiveFailures=new Set(["INVALID","FORBIDDEN","CONFLICT","NEEDS_CONFIGURATION","CHANNEL_LIMIT","NOT_FOUND","AUTHENTICATION_REQUIRED","PERMISSION_DENIED","ORGANIZATION_ACCESS_REVOKED","ORGANIZATION_ACCESS_DENIED","ORGANIZATION_SUSPENDED","ORGANIZATION_SELECTION_REQUIRED","ORGANIZATION_CONTEXT_CHANGED","IDENTITY_CONTEXT_CHANGED"]);
 function isProductImageChannel(template?:string){return template==="grsai-product-image-v1"||template==="toapis-product-image-v1"}
-const names={"openai-mini-v1":"OpenAI 官方","openai-compatible-mini-v1":"OpenAI-compatible","grsai-product-image-v1":"GRSai 商品图片","toapis-product-image-v1":"ToAPIs 商品图片","grsai-responses-v1":"GRSai 文本"};
+const names={"openai-mini-v1":"OpenAI 官方","openai-compatible-mini-v1":"OpenAI-compatible","grsai-product-image-v1":"GRSai 商品图片","toapis-product-image-v1":"ToAPIs 商品图片","grsai-responses-v1":"GRSai 文本","openai-responses-v1":"OpenAI 官方文本"};
 type Props={
  scope:ModelRouteScope;
  memberId:string;
@@ -183,7 +183,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
     {dialog.action!=="name"&&<>
      {dialog.action==="replace"&&<p>这会新建渠道。保存后，关联模型并发布新选择即可切换地址。</p>}
      <label className={styles.field}>提供方<select value={template} onChange={e=>setTemplate(e.target.value as keyof typeof names)}>
-      {channelTemplate.options.filter(value=>value!=="grsai-responses-v1"&&(query.data?.grsaiImageRegistration||value!=="grsai-product-image-v1")&&(query.data?.toapisImageRegistration||value!=="toapis-product-image-v1")&&(dialog.action!=="replace"||value==="openai-compatible-mini-v1")).map(value=><option key={value} value={value}>{names[value]}</option>)}</select></label>
+      {channelTemplate.options.filter(value=>value!=="grsai-responses-v1"&&value!=="openai-responses-v1"&&(query.data?.grsaiImageRegistration||value!=="grsai-product-image-v1")&&(query.data?.toapisImageRegistration||value!=="toapis-product-image-v1")&&(dialog.action!=="replace"||value==="openai-compatible-mini-v1")).map(value=><option key={value} value={value}>{names[value]}</option>)}</select></label>
      {template==="openai-compatible-mini-v1"?<label className={styles.field}>服务基础地址<input name="baseUrl" type="url" required maxLength={2048} placeholder="https://models.example.com/v1"/></label>:template==="grsai-product-image-v1"?<label className={styles.field}>GRSai 服务节点<select name="baseUrl" defaultValue=""><option value="">全球 · grsaiapi.com</option><option value={grsaiChinaImageURL}>中国大陆 · grsai.dakka.com.cn</option></select></label>:<p>服务地址 {template==="toapis-product-image-v1"?"https://api.toapis.cn":"https://api.openai.com/v1"}</p>}
      <label className={styles.field}>账号备注（选填）<input name="account" maxLength={128}/></label>
      <label className={styles.field}>API Key<input ref={keyInput} type="password" autoComplete="new-password" spellCheck={false} required maxLength={4096}/></label>

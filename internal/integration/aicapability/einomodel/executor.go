@@ -89,7 +89,8 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	route, err := e.Resolve(ctx, admissionMetadata(input))
-	if err != nil || input.Profile.BillingMode == aicapability.ModelUsageOnly && route.CredentialOwner != "" || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
+	if err != nil || input.Profile.BillingMode == aicapability.ModelUsageOnly && route.CredentialOwner != "" ||
+		input.Profile.AdapterPolicyVersion == OpenAIResponsesPolicy && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	return route, nil
@@ -256,7 +257,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		guardCfg.Adapter == AdapterOpenAICompatible && route.Endpoint == TitlePilotOpenAIEndpoint &&
 		p.ProviderID == "openai" && p.ModelID == aicapability.SingleImageMiniModel &&
 		p.OfficialTariff.Channel == "openai-direct" && p.OfficialTariff.UsageVersion == "openai-text-v1"
-	if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || p.AdapterPolicyVersion == GRSaiResponsesPolicy {
+	if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || isResponsesTextAdapter(guardCfg.Adapter) {
 		// Keep the actual SDK wire and framing within the amount quoted and reserved.
 		guardCfg.MaximumRequestBytes = min(guardCfg.MaximumRequestBytes, quote.MaximumTokens-p.MaximumCompletionTokens-128)
 	}

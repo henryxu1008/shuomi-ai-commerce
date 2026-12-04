@@ -42,6 +42,7 @@ const roleList = z
     organizationId: memberId,
     items: z.array(roleDefinition).min(1).max(65),
     catalog: z.array(catalogItem).max(enterpriseModuleCatalogLimit),
+    administratorPermissions: z.array(z.string().min(1).max(128)).max(128).optional(),
     canManage: z.boolean(),
     canCreate: z.boolean(),
     remainingSlots: z.number().int().min(0).max(64),
@@ -84,8 +85,17 @@ export function parseRoleMutation(
     throw new MemberError(502, "INVALID_UPSTREAM_RESPONSE");
   return result;
 }
-export const getEnterpriseRoles = (scope: MemberScope) =>
-  requestMembers("/roles", scope, "GET", parseEnterpriseRoles);
+export const administratorPermissionsQuery = "?include=administrator-permissions";
+export const getEnterpriseRoles = (
+  scope: MemberScope,
+  { includeAdministratorPermissions = false } = {},
+) =>
+  requestMembers(
+    includeAdministratorPermissions ? "/roles" + administratorPermissionsQuery : "/roles",
+    scope,
+    "GET",
+    parseEnterpriseRoles,
+  );
 export function createEnterpriseRole(
   scope: MemberScope,
   key: string,

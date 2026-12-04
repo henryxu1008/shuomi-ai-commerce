@@ -17,7 +17,7 @@ import (
 func TestObserveGRSaiResponsesUsage(t *testing.T) {
 	cfg := GuardConfig{ModelID: "gpt-6.2-sol", MaximumOutputTokens: 256}
 	valid := `{"id":"resp-test","model":"gpt-6.2-sol","status":"incomplete","usage":{"input_tokens":32,"output_tokens":256,"total_tokens":288,"output_tokens_details":{"reasoning_tokens":256}}}`
-	u, id := observeGRSaiResponsesUsage([]byte(valid), cfg)
+	u, id := observeResponsesTextUsage([]byte(valid), cfg)
 	require.True(t, u.Known)
 	require.Equal(t, "resp-test", id)
 	require.Equal(t, 256, u.CompletionTokens)
@@ -34,7 +34,7 @@ func TestObserveGRSaiResponsesUsage(t *testing.T) {
 		`{"id":"resp-test","model":"gpt-6.2-sol","status":"completed","usage":{"input_tokens":32,"output_tokens":256,"total_tokens":288,"output_tokens_details":{"reasoning_tokens":257}}}`,
 		`{"id":"resp-test","model":"gpt-6.2-sol","status":"completed","usage":{"input_tokens":32,"output_tokens":254,"output_tokens":256,"total_tokens":288}}`,
 	} {
-		got, _ := observeGRSaiResponsesUsage([]byte(body), cfg)
+		got, _ := observeResponsesTextUsage([]byte(body), cfg)
 		require.False(t, got.Known, body)
 	}
 }
@@ -108,5 +108,89 @@ func TestGRSaiResponsesUsesOneBoundedSendAndSettlesOnlyFinalUsage(t *testing.T) 
 				}
 			})
 		}
+	}
+}
+
+func TestOfficialResponsesUsesOneBoundedSendAndStandardTier(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "unused-environment-key")
+	t.Setenv("OPENAI_ORG_ID", "unused-environment-org")
+	t.Setenv("OPENAI_PROJECT_ID", "unused-environment-project")
+	t.Setenv("OPENAI_CUSTOM_HEADERS", "X-Environment: synthetic")
+	const (
+		endpoint = credential.OfficialOpenAIBaseURL
+		model    = "gpt-6.2-sol"
+		usage    = `"usage":{"input_tokens":32,"output_tokens":64,"total_tokens":96,"output_tokens_details":{"reasoning_tokens":40}}`
+		message  = `"output":[{"id":"msg-test","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"fixture answer","annotations":[]}]}]`
+	)
+	for _, tc := range []struct {
+		name, fields string
+		status       int
+		want         error
+		outcome      aicapability.InvocationOutcome
+	}{
+		{"complete", `"status":"completed","service_tier":"default",` + message + "," + usage, 200, nil, aicapability.InvocationSucceeded},
+		{"output limit", `"status":"incomplete","service_tier":"default","incomplete_details":{"reason":"max_output_tokens"},` + usage, 200, ErrObservedInvalidSettled, aicapability.InvocationUsageObservedFailed},
+		{"other incomplete", `"status":"incomplete","service_tier":"default","incomplete_details":{"reason":"content_filter"},` + usage, 200, ErrOutcomeUnknown, aicapability.InvocationDispatched},
+		{"missing tier", `"status":"completed",` + usage, 200, ErrOutcomeUnknown, aicapability.InvocationDispatched},
+		{"different tier", `"status":"completed","service_tier":"priority",` + usage, 200, ErrOutcomeUnknown, aicapability.InvocationDispatched},
+		{"missing total", `"status":"completed","service_tier":"default","usage":{"input_tokens":32,"output_tokens":64}`, 200, ErrOutcomeUnknown, aicapability.InvocationDispatched},
+		{"over cap", `"status":"completed","service_tier":"default","usage":{"input_tokens":32,"output_tokens":927,"total_tokens":959}`, 200, ErrOutcomeUnknown, aicapability.InvocationDispatched},
+		{"duplicate meter", `"status":"completed","service_tier":"default","usage":{"input_tokens":32,"output_tokens":927,"output_tokens":64,"total_tokens":96}`, 200, ErrOutcomeUnknown, aicapability.InvocationDispatched},
+		{"redirect", "null", 307, ErrOutcomeUnknown, aicapability.InvocationDispatched},
+		{"server failure", `"status":"completed","service_tier":"default",` + usage, 500, ErrOutcomeUnknown, aicapability.InvocationDispatched},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := testTextProfile(endpoint)
+			profile.ConnectionID = "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d"
+			profile.ModelID, profile.ProviderID, profile.AdapterKind = model, "openai", "openai-responses"
+			profile.AdapterPolicyVersion, profile.UsageMappingVersion = "openai-responses-medium-v1", aicapability.ReferenceTextTotalsV1
+			profile.BillingMode = aicapability.ModelPlatformPoints
+			tariff := &profile.OfficialTariff
+			tariff.Model, tariff.Channel, tariff.UsageVersion = model, credential.OfficialOpenAIChannel, aicapability.ReferenceTextTotalsV1
+			tariff.CNYMicrosPerCurrencyUnit = 7_000_000
+			tariff.Rates = aicapability.OfficialModelRates{InputText: 2_000_000, OutputText: 10_000_000}
+			profile.Currency, profile.CostPricingVersion = "CNY", tariff.PriceVersion
+			profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = 14_000_000, 70_000_000
+			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
+				Operation: aicapability.OperationAIWorkbenchChatPlan, InvocationID: "official-fixture", System: "system", Prompt: "prompt", Profile: profile}
+			quote, err := aicapability.QuoteText(input)
+			require.NoError(t, err)
+			ledger, sends := &recordingLedger{}, 0
+			executor := &Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+				return QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: profile, Endpoint: endpoint, APIKey: "fixture-key"}, nil
+			}, Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil }, BaseTransport: imageFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				sends++
+				require.Equal(t, endpoint+"/responses", req.URL.String())
+				require.Equal(t, "Bearer fixture-key", req.Header.Get("Authorization"))
+				for _, header := range []string{"OpenAI-Organization", "OpenAI-Project", "X-Environment"} {
+					require.Empty(t, req.Header.Get(header))
+				}
+				body, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				require.JSONEq(t, `{"model":"gpt-6.2-sol","input":"prompt","instructions":"system","reasoning":{"effort":"medium"},"service_tier":"default","max_output_tokens":64,"store":false,"background":false}`, string(body))
+				raw := `{"id":"resp-test","model":"gpt-6.2-sol",` + tc.fields + "}"
+				return &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": []string{"application/json"}, "Location": []string{"https://elsewhere.example/v1/responses"}}, Body: io.NopCloser(strings.NewReader(raw))}, nil
+			})}
+			out, err := executor.Generate(context.Background(), input, quote, nil)
+			require.ErrorIs(t, err, tc.want)
+			require.Equal(t, 1, sends)
+			require.True(t, ledger.reserved)
+			last := ledger.records[len(ledger.records)-1]
+			require.Equal(t, tc.outcome, last.Outcome)
+			if tc.outcome == aicapability.InvocationDispatched {
+				require.Len(t, ledger.records, 1)
+				_, err := executor.Generate(context.Background(), input, quote, nil)
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Equal(t, 1, sends)
+			} else {
+				require.True(t, last.UsageKnown)
+				require.EqualValues(t, 64, last.BillableUsage.OutputText)
+			}
+			if tc.want == nil {
+				require.Equal(t, "fixture answer", out.Content)
+			} else {
+				require.Empty(t, out.Content)
+			}
+		})
 	}
 }
