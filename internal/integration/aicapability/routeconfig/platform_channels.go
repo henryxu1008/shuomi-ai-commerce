@@ -22,6 +22,8 @@ type PlatformChannels struct {
 	Catalog                           *SharedCatalog
 	Management                        *credential.Management
 	TextEvidence                      []PlatformTextEvidence
+	OpenAITextEvidence                []OpenAITextEvidence
+	OpenAIResponsesRegistration       bool
 	GRSaiResponsesRegistration        bool
 }
 
@@ -59,11 +61,11 @@ func (s *PlatformChannels) CatalogOrganizations() []string {
 	return s.catalogOrganizations(false)
 }
 
-func (s *PlatformChannels) CatalogGRSaiOrganizations() []string {
+func (s *PlatformChannels) CatalogResponsesOrganizations() []string {
 	return s.catalogOrganizations(true)
 }
 
-func (s *PlatformChannels) catalogOrganizations(grsai bool) []string {
+func (s *PlatformChannels) catalogOrganizations(responses bool) []string {
 	orgs := []string{}
 	seen := map[string]bool{}
 	for scope := range s.Catalog.Catalog.definitions {
@@ -71,8 +73,8 @@ func (s *PlatformChannels) catalogOrganizations(grsai bool) []string {
 		if seen[org] {
 			continue
 		}
-		if grsai && scope.Capability == string(aicapability.OperationAIWorkbenchChatPlan) ||
-			!grsai && s.Catalog.Managed.Supports(org, credential.OfficialMiniTemplate) {
+		if responses && scope.Capability == string(aicapability.OperationAIWorkbenchChatPlan) ||
+			!responses && s.Catalog.Managed.Supports(org, credential.OfficialMiniTemplate) {
 			seen[org] = true
 			orgs = append(orgs, org)
 		}
@@ -92,13 +94,13 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 		publication, rev, err := s.read(ctx, row.ConnectionID)
 		if err == nil {
 			v.Publication, v.Revision = &publication, rev
-			if len(publication.TextModels) > 0 && row.Enabled && row.KeyPresent {
+			if len(publication.TextModels) > 0 && row.Registration != nil && row.Enabled && row.KeyPresent {
 				meta, err := s.Catalog.Managed.Metadata.Metadata(ctx, credential.PlatformOwner, row.ConnectionID)
 				if err != nil {
 					return nil, err
 				}
 				for _, model := range publication.TextModels {
-					if _, ok := s.textModelEvidence(row.ConnectionID, meta.Reference, model.Model); ok {
+					if _, ok := s.textModelEvidence(row.Registration.Template, row.ConnectionID, meta.Reference, model.Model); ok {
 						v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
 					}
 				}
@@ -141,8 +143,8 @@ func (s *PlatformChannels) Publish(ctx context.Context, actor, key string, input
 			if err != nil {
 				return d.Payload{}, d.ErrNotFound
 			}
-			if registration.Template == credential.GRSaiResponsesTemplate {
-				return s.publishTextModel(ctx, tx, input, revision)
+			if isPlatformResponsesTemplate(registration.Template) {
+				return s.publishTextModel(ctx, tx, input, revision, registration.Template)
 			}
 			if input.TextModel != nil {
 				return d.Payload{}, d.ErrInvalid
@@ -189,7 +191,7 @@ func (s *PlatformChannels) references(ctx context.Context, org string) ([]d.Mode
 		if err != nil {
 			return nil, err
 		}
-		if row.Template == credential.GRSaiResponsesTemplate {
+		if isPlatformResponsesTemplate(row.Template) {
 			for _, model := range p.TextModels {
 				if slices.Contains(model.Organizations, org) {
 					refs = append(refs, model.Reference(p.ConnectionID))

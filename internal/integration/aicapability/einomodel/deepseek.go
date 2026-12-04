@@ -1,8 +1,10 @@
 package einomodel
 
 import (
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"strings"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
 // DashScopeDeepSeekV41FlashNonThinkingPolicy fixes the request semantics of
@@ -13,6 +15,9 @@ const DashScopeDeepSeekV41FlashNonThinkingPolicy = "dashscope-deepseek-v4.1-flas
 func validFixedAdapterPolicy(adapter AdapterKind, provider, modelID, policy string) bool {
 	if adapter == AdapterGRSaiResponses || policy == GRSaiResponsesPolicy {
 		return adapter == AdapterGRSaiResponses && provider == "grsai" && policy == GRSaiResponsesPolicy
+	}
+	if adapter == AdapterOpenAIResponses || policy == OpenAIResponsesPolicy {
+		return adapter == AdapterOpenAIResponses && provider == "openai" && modelID == credential.OpenAIResponsesModel && policy == OpenAIResponsesPolicy
 	}
 	switch policy {
 	case TitlePilotOpenAIAdapterPolicy, OpenAIMiniTextAdapterPolicy, RegisteredCompatibleMiniPolicy, aicapability.ChatImageAdapterPolicy:

@@ -25,8 +25,19 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
-	ctx, now := context.Background(), time.Now().UTC()
+type responsesFixture struct {
+	prices     *d.PlatformPricesService
+	service    *d.SharedModelService
+	platform   *qualified.PlatformChannels
+	channels   *channelstore.Store
+	management *credential.Management
+	request    func(action, connection, key string, input any) (int, []byte)
+	actor      authidentity.AuthenticatedIdentity
+}
+
+func newResponsesFixture(t *testing.T, extraOperations ...aicapability.Operation) responsesFixture {
+	t.Helper()
+	ctx := context.Background()
 	db, _ := commercialPostgres(t)
 	require.NoError(t, installHTTPChannelFixture(db))
 	require.NoError(t, routestore.InstallSchema(ctx, db))
@@ -40,11 +51,22 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 		if err := routestore.InstallManagedChannels(ctx, tx); err != nil {
 			return err
 		}
-		_, err := channelstore.EnableGRSaiResponsesRegistration(ctx, tx)
+		if _, err := channelstore.EnableGRSaiResponsesRegistration(ctx, tx); err != nil {
+			return err
+		}
+		require.False(t, channelstore.OpenAIResponsesRegistrationEnabled(ctx, tx))
+		updated, err := channelstore.EnableOpenAIResponsesRegistration(ctx, tx)
+		if err != nil {
+			return err
+		}
+		require.True(t, updated)
+		updated, err = channelstore.EnableOpenAIResponsesRegistration(ctx, tx)
+		require.False(t, updated)
 		return err
 	}))
 	require.True(t, channelstore.GRSaiResponsesRegistrationEnabled(ctx, db))
 	require.True(t, channelstore.GRSaiImageRegistrationEnabled(ctx, db))
+	require.True(t, channelstore.OpenAIResponsesRegistrationEnabled(ctx, db))
 	repo, err := routestore.New(db)
 	require.NoError(t, err)
 	channels := newHTTPChannelFixture(db).owner
@@ -59,12 +81,16 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 		Currency: "CNY", CostPricingVersion: "fixture-price", InputMicrosPerMillion: 1_000_000, OutputMicrosPerMillion: 1_000_000,
 		MaximumPromptTokens: 8192, MaximumCompletionTokens: 1024, MaximumInputBytes: 16 << 10, MaximumOutputBytes: 16 << 10, DeadlineBound: time.Second,
 	}, AdmittedEndpointIdentityDigest: governed.EndpointIdentityDigest(credential.OfficialOpenAIBaseURL), AdmittedCredentialVersion: "fixture-reference"}
-	catalog, err := qualified.NewCatalog([]qualified.Definition{{Scope: d.Scope{OrganizationID: "org-a", Capability: string(op)}, Text: &anchor, MaximumCostMicros: 100000, MaximumMicropoints: 10000000}})
+	definitions := []qualified.Definition{}
+	for _, purpose := range append([]aicapability.Operation{op}, extraOperations...) {
+		definitions = append(definitions, qualified.Definition{Scope: d.Scope{OrganizationID: "org-a", Capability: string(purpose)}, Text: &anchor, MaximumCostMicros: 100000, MaximumMicropoints: 10000000})
+	}
+	catalog, err := qualified.NewCatalog(definitions)
 	require.NoError(t, err)
 	prices := &d.PlatformPricesService{Repository: repo}
 	shared := &qualified.SharedCatalog{Catalog: catalog, Credentials: repo, Prices: prices,
 		Managed: &qualified.ManagedDefinitions{Catalog: catalog, Bindings: repo, Registrations: channels, Metadata: channels}}
-	platform := &qualified.PlatformChannels{Reader: repo, Writer: repo, Catalog: shared, Management: management, GRSaiResponsesRegistration: true}
+	platform := &qualified.PlatformChannels{Reader: repo, Writer: repo, Catalog: shared, Management: management, GRSaiResponsesRegistration: true, OpenAIResponsesRegistration: true}
 	shared.Platform = platform
 	service := &d.SharedModelService{Repository: repo, Catalog: shared}
 
@@ -82,6 +108,14 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 		handler.servePlatformChannel(c, actor, action, key, gin.H{})
 		return rr.Code, rr.Body.Bytes()
 	}
+	return responsesFixture{prices: prices, service: service, platform: platform, channels: channels, management: management, request: request, actor: actor}
+}
+
+func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
+	ctx, now := context.Background(), time.Now().UTC()
+	op := aicapability.OperationAIWorkbenchChatPlan
+	f := newResponsesFixture(t)
+	prices, service, platform, channels, management, request, actor := f.prices, f.service, f.platform, f.channels, f.management, f.request, f.actor
 	status, body := request("create", "", uuid.NewString(), map[string]string{"expectedMemberId": actor.EffectiveMemberID,
 		"name": "Synthetic GRSai", "template": credential.GRSaiResponsesTemplate, "apiKey": "synthetic-grsai-key"})
 	require.Equal(t, http.StatusOK, status, string(body))
@@ -198,5 +232,116 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 		credential.ManagementInput{Action: "set-key", ExpectedRevision: metadata.Revision, APIKey: "synthetic-replacement-key"})
 	require.NoError(t, err)
 	_, err = resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: op})
+	require.ErrorIs(t, err, governed.ErrNotDispatched)
+}
+
+func TestPlatformOfficialResponsesRequiresExactEvidenceAndPrice(t *testing.T) {
+	ctx, now := context.Background(), time.Now().UTC()
+	chat, intent := aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchChatIntent
+	f := newResponsesFixture(t, intent)
+	createInput := map[string]string{"expectedMemberId": f.actor.EffectiveMemberID, "name": "Official fixture", "template": credential.OpenAIResponsesTemplate, "apiKey": "synthetic-direct-key"}
+	f.platform.OpenAIResponsesRegistration = false
+	status, raw := f.request("create", "", uuid.NewString(), createInput)
+	require.Equal(t, http.StatusConflict, status, string(raw))
+	f.platform.OpenAIResponsesRegistration = true
+	status, raw = f.request("create", "", uuid.NewString(), createInput)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	require.NotContains(t, string(raw), "synthetic-direct-key")
+	var result struct {
+		Result credential.RegistrationResult `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &result))
+	connection := result.Result.Connection.ConnectionID
+	require.Equal(t, credential.OpenAIResponsesTemplate, result.Result.Registration.Template)
+	metadata, err := f.channels.Metadata(ctx, credential.PlatformOwner, connection)
+	require.NoError(t, err)
+	require.Equal(t, credential.OfficialOpenAIBaseURL, metadata.BaseURL)
+
+	model, publicationRevision := credential.OpenAIResponsesModel, d.NoRevision
+	publish := func(model, priceID string, orgs []string) (int, []byte) {
+		return f.request("publication", connection, uuid.NewString(), struct {
+			qualified.PlatformPublishInput
+			ExpectedMemberID string `json:"expectedMemberId"`
+		}{ExpectedMemberID: f.actor.EffectiveMemberID, PlatformPublishInput: qualified.PlatformPublishInput{
+			ExpectedRevision: publicationRevision, Channel: d.PlatformChannel{ConnectionID: connection},
+			TextModel: &d.PlatformTextModelInput{Model: model, PriceID: priceID, Organizations: orgs},
+		}})
+	}
+	status, raw = publish("gpt-6.1-sol", "", nil)
+	require.Equal(t, http.StatusBadRequest, status, string(raw))
+	status, raw = publish(model, "", nil)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var receipt struct {
+		Revision string `json:"revision"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &receipt))
+	publicationRevision = receipt.Revision
+	evidence := qualified.OpenAITextEvidence{ConnectionID: connection, CredentialReference: metadata.Reference,
+		Model: model, ServiceTier: "default", Version: "isolated-openai-v1", Purposes: []aicapability.Operation{chat},
+		MaximumPromptTokens: 2048, MaximumCompletionTokens: 256}
+	f.platform.OpenAITextEvidence = []qualified.OpenAITextEvidence{evidence}
+	status, raw = publish(model, "official-price", []string{"org-a"})
+	require.Equal(t, http.StatusConflict, status, string(raw), "both active purposes must qualify")
+	evidence.Purposes = append(evidence.Purposes, intent)
+	evidence.ServiceTier = "priority"
+	require.Error(t, qualified.ValidateOpenAITextEvidence([]qualified.OpenAITextEvidence{evidence}))
+	f.platform.OpenAITextEvidence[0] = evidence
+	status, raw = publish(model, "official-price", []string{"org-a"})
+	require.Equal(t, http.StatusConflict, status, string(raw))
+	evidence.ServiceTier = "default"
+	f.platform.OpenAITextEvidence[0] = evidence
+	require.NoError(t, qualified.ValidateOpenAITextEvidence(f.platform.OpenAITextEvidence))
+	prices := []d.PublishedModelPrice{{ID: "official-price", Provider: "openai", Model: model, Channel: credential.OfficialOpenAIChannel,
+		Region: "global", ServiceType: "standard-sync", Currency: "USD", UsageVersion: aicapability.ReferenceTextTotalsV1,
+		Rates:     aicapability.OfficialModelRates{InputText: 2_000_000, OutputText: 10_000_000},
+		SourceURL: "https://developers.openai.com/api/docs/models/gpt-6.2-sol", VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)}}
+	snapshot, err := f.prices.Publish(ctx, "platform", uuid.NewString(), d.PlatformPricesInput{ExpectedRevision: d.NoRevision, Prices: prices})
+	require.NoError(t, err)
+	status, raw = publish(model, "official-price", []string{"org-a"})
+	require.Equal(t, http.StatusConflict, status, string(raw), "a general reference price cannot qualify this connection")
+	prices[0].PlatformConnectionID = aicapability.ScopedCommandID("uc-", "fixture", "other-organization", "actor", "other-connection")
+	snapshot, err = f.prices.Publish(ctx, "platform", uuid.NewString(), d.PlatformPricesInput{ExpectedRevision: snapshot.ID, Prices: prices})
+	require.NoError(t, err)
+	status, raw = publish(model, "official-price", []string{"org-a"})
+	require.Equal(t, http.StatusConflict, status, string(raw), "another connection's price cannot apply")
+	prices[0].PlatformConnectionID = connection
+	snapshot, err = f.prices.Publish(ctx, "platform", uuid.NewString(), d.PlatformPricesInput{ExpectedRevision: snapshot.ID, Prices: prices})
+	require.NoError(t, err)
+	status, raw = publish(model, "official-price", []string{"org-a"})
+	require.Equal(t, http.StatusConflict, status, string(raw), "USD price needs active FX")
+	fx := d.PublishedFXRate{Currency: "USD", CNYMicrosPerCurrencyUnit: 7_000_001, SourceURL: "https://www.chinamoney.com.cn/",
+		RateDate: now.Format(time.DateOnly), VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)}
+	_, err = f.prices.Publish(ctx, "platform", uuid.NewString(), d.PlatformPricesInput{ExpectedRevision: snapshot.ID, Prices: prices, FX: []d.PublishedFXRate{fx}})
+	require.NoError(t, err)
+	status, raw = publish(model, "official-price", []string{"org-a"})
+	require.Equal(t, http.StatusOK, status, string(raw))
+	options, err := f.service.TextChoices(ctx, "org-a")
+	require.NoError(t, err)
+	require.Len(t, options.Options, 1)
+	selected := options.Options[0]
+	_, err = f.service.ChooseText(ctx, "org-a", "enterprise-user", uuid.NewString(), d.TextChoiceInput{
+		ExpectedRevision: options.Revision, Reference: selected.Reference, Quote: selected.Quote})
+	require.NoError(t, err)
+	other, err := f.service.TextChoices(ctx, "org-other")
+	require.NoError(t, err)
+	require.Empty(t, other.Options)
+	resolver, err := governed.NewManagedOrganizationRouteResolver(f.channels, qualified.SharedTextReader{Service: f.service})
+	require.NoError(t, err)
+	for _, purpose := range []aicapability.Operation{chat, intent} {
+		route, err := resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: purpose})
+		require.NoError(t, err)
+		require.Equal(t, credential.PlatformOwner, route.CredentialOwner)
+		require.Equal(t, model, route.Profile.ModelID)
+		require.Equal(t, credential.OfficialOpenAIBaseURL, route.Endpoint)
+		require.Equal(t, string(governed.AdapterOpenAIResponses), route.Profile.AdapterKind)
+		require.EqualValues(t, 14_000_002, route.Profile.InputMicrosPerMillion)
+		require.EqualValues(t, 70_000_010, route.Profile.OutputMicrosPerMillion)
+		require.Equal(t, selected.Price.PriceVersion, route.Profile.CostPricingVersion)
+		require.Equal(t, selected.Price.FXVersion, route.Profile.OfficialTariff.FXVersion)
+	}
+	_, err = f.management.Publish(ctx, credential.PlatformOwner, "platform", connection, uuid.NewString(),
+		credential.ManagementInput{Action: "set-key", ExpectedRevision: metadata.Revision, APIKey: "synthetic-direct-rotated"})
+	require.NoError(t, err)
+	_, err = resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: chat})
 	require.ErrorIs(t, err, governed.ErrNotDispatched)
 }
