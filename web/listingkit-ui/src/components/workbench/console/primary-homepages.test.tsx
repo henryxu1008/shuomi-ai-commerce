@@ -25,7 +25,7 @@ it.each([
   [ToolsPage, "工具市场"],
   [StorePage, "统一管理店铺、刊登、商品与订单"],
   [WorkbenchPage, "经营全局 · 一屏掌握"],
-  [AIPage, "AI工作台"],
+  [AIPage, "说出需求，让 AI 帮你推进每一步"],
 ])("retains the independent primary homepage", (Page, title) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><Page /></QueryClientProvider>);
@@ -45,10 +45,12 @@ it("keeps the tools introduction when its owner is not mounted without advertisi
 
 it("retains the AI homepage when a child becomes available", () => {
   fixture.context.projectCenterAvailable = true;
+  fixture.context.permissions = ["workbench.project.read"];
   render(<AIPage />);
   expect(fixture.redirect).not.toHaveBeenCalled();
   expect(screen.getByRole("link", { name: /进入项目中心/ })).toHaveAttribute("href", "/workbench/ai/projects");
   fixture.context.projectCenterAvailable = false;
+  fixture.context.permissions = [];
 });
 
 const markets = [

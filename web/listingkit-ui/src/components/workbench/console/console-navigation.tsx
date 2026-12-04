@@ -1,6 +1,6 @@
 "use client";
 import {fulfillmentID} from "@/lib/api/fulfillment";
-import {canDiscoverNativeRuns} from "../ai-workbench/native-run-records";
+import { availableAIWorkbenchEntries } from "./ai-workbench-access";
 
 import Link from "next/link";
 import { Gauge, PanelsTopLeft, Package, Bot, Wrench, Network, Database, Store, Ticket, UserRound, Circle, ChevronDown, Target, LayoutGrid, BellRing, Lightbulb, MessageSquare, ListChecks, FolderKanban, BookOpen, Sparkles, FileChartColumn, ScanLine, Building2, Star, Boxes, GitBranch, ClipboardList, ClipboardCheck, BotMessageSquare, Settings2, BriefcaseBusiness, Handshake, UserPlus, Braces, FolderArchive, Truck, ShoppingCart, Layers, BadgeCheck, ChartNoAxesCombined, Wallet, ReceiptText, IdCard, Megaphone, type LucideIcon } from "lucide-react";
@@ -44,7 +44,7 @@ import { availableDataServiceEntries, availableStoreCenterEntries, consoleNaviga
 import { firstConnectedConsoleEntry, type ConsolePrimaryCapabilities } from "@/lib/workbench/console-primary-entry";
 import { researchLocation, researchNavigationHref, type ResearchLocation } from "@/lib/workbench/research-navigation";
 
-type SidebarAccess = Omit<ConsolePrimaryCapabilities, "knowledgeAvailable"> & {
+type SidebarAccess = ConsolePrimaryCapabilities & {
   userId?: string;
   hasOrganization?: boolean;
   permissions: readonly string[];
@@ -77,20 +77,9 @@ function sidebarPages(access: SidebarAccess, dataEntries: ReturnType<typeof avai
   for (const mode of ["goals", "stores", "alerts", "advice"]) {
     include(access.operationsCockpitAvailable && has(`workbench.cockpit.${mode}.read`), `overview/${mode}`);
   }
-  include(access.aiWorkbenchAvailable && has("workbench.chat.read"), "ai/chat");
-  include(
-    access.aiWorkbenchAvailable && has("workbench.task.read") ||
-    access.nativeRunsAvailable && canDiscoverNativeRuns(access.permissions) ||
-    access.productReviewAvailable && has("local_agent.write") ||
-    access.sheinRecordsAvailable && has("listingkit.admin.read"),
-    "ai/tasks",
-  );
-  include(access.projectCenterAvailable && has("workbench.project.read"), "ai/projects");
-  // Official knowledge remains available when enterprise knowledge is disabled.
-  include(has("workbench.knowledge.read"), "ai/knowledge");
-  include(access.reportCenterAvailable && has("workbench.report.read"), "ai/reports");
-  // Official and personal skills have an independent signed-in route.
-  include(!!access.userId, "agents/skills");
+  for (const [href, available] of Object.entries(availableAIWorkbenchEntries(access))) {
+    if (available) pages.add(href);
+  }
 
   include(!!dataEntries.acquisitionHref, "supply/acquisition");
   include(access.supplyMarketAvailable && has("workbench.supply-market.read"), "supply/official", "supply/selected", "supply/catalogs", "supply/applications");
