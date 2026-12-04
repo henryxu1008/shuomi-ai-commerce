@@ -15,9 +15,9 @@ import (
 
 type bailianVerificationFixture struct {
 	d.Repository
-	meta         credential.Metadata
-	heads        map[d.Scope]d.Revision
-	loseStartAck bool
+	meta                credential.Metadata
+	heads               map[d.Scope]d.Revision
+	lostAcknowledgement string
 }
 
 func (f *bailianVerificationFixture) Current(_ context.Context, scope d.Scope) (d.Revision, error) {
@@ -45,7 +45,7 @@ func (f *bailianVerificationFixture) Publish(_ context.Context, cmd d.Command, b
 	payload.BailianVerification = &claim
 	rev := d.Revision{ID: id, Scope: cmd.Scope, Fingerprint: cmd.Fingerprint, Payload: payload, PublishedAt: time.Now().UTC()}
 	f.heads[cmd.Scope] = rev
-	if cmd.Key == "start" && f.loseStartAck {
+	if cmd.Key == f.lostAcknowledgement {
 		return d.Revision{}, d.ErrOutcomeUnknown
 	}
 	return rev, nil
@@ -122,7 +122,7 @@ func TestBailianVerificationRetainsUsageWhenAuthorityIsWithdrawnBeforeSecondSend
 
 func TestBailianVerificationLosingClaimAcknowledgementSendsNothing(t *testing.T) {
 	service, repo := newBailianVerificationFixture(t)
-	repo.loseStartAck = true
+	repo.lostAcknowledgement = "start"
 	ctx := context.Background()
 	authorize := func(context.Context) bool { return true }
 	probe := func(context.Context, string, string, bool, func(context.Context) error) governed.BailianVerificationObservation {
@@ -134,4 +134,26 @@ func TestBailianVerificationLosingClaimAcknowledgementSendsNothing(t *testing.T)
 	result, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, authorize, probe)
 	require.NoError(t, err)
 	require.Equal(t, "checking", result.Status)
+}
+
+func TestBailianVerificationStoresKnownUsageBeforeSecondSend(t *testing.T) {
+	service, repo := newBailianVerificationFixture(t)
+	repo.lostAcknowledgement = "normal"
+	ctx := context.Background()
+	authorize := func(context.Context) bool { return true }
+	count := 0
+	probe := func(ctx context.Context, _, _ string, capped bool, gate func(context.Context) error) governed.BailianVerificationObservation {
+		require.False(t, capped)
+		require.NoError(t, gate(ctx))
+		count++
+		return governed.BailianVerificationObservation{Sent: true, Passed: true, UsageKnown: true, InputTokens: 50, OutputTokens: 20}
+	}
+	_, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, authorize, probe)
+	require.ErrorIs(t, err, d.ErrOutcomeUnknown)
+	result, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, authorize, probe)
+	require.NoError(t, err)
+	require.Equal(t, "checking", result.Status)
+	require.Equal(t, &BailianVerificationUsage{InputTokens: 50, OutputTokens: 20, ReferenceCostMicros: 1100}, result.Normal)
+	require.Nil(t, result.Capped)
+	require.Equal(t, 1, count)
 }

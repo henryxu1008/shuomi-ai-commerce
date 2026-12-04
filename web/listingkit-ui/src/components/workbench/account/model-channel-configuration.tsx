@@ -261,10 +261,10 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     {textModels.length===0&&<p>尚未添加文本型号。</p>}
     {textModels.map(item=><div className={styles.history} key={item.model}>
      <strong>{item.model}</strong>
-     {!bailianText&&!row.verifiedTextModels?.includes(item.model)?<p>待核对调用和用量</p>:
+     {(!bailianText||!list.data?.bailianVerificationAvailable)&&!row.verifiedTextModels?.includes(item.model)?<p>待核对调用和用量</p>:
       <p>{item.organizations.length>0?"已向 "+item.organizations.length+" 家企业开放":item.priceId?"未开放":"待关联参考价"}</p>}
      {list.data.canWrite&&<Button variant="outline" disabled={blocked||!connection.enabled} onClick={()=>openTextModel(row,Date.now,item.model)}>设置 {item.model}</Button>}
-     {bailianText&&list.data.bailianResponsesRegistration&&<BailianVerification
+     {bailianText&&list.data?.bailianVerificationAvailable&&<BailianVerification
       key={id+":"+connection.revision} scope={scope} member={member} connectionId={id} revision={connection.revision}
       canStart={list.data.canWrite&&!blocked&&connection.enabled&&connection.keyPresent&&!!item.priceId}/>}
     </div>)}

@@ -23,7 +23,7 @@ const textChoiceReceipt = z.strictObject({...receipt, revision: routeFact, refer
 
 export const platformChannelList = z.strictObject({...context, canWrite: z.boolean(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
  openAIResponsesRegistration: z.boolean().optional(), openAIResponsesOrganizations: organizations.optional(),
- bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(),
+ bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(), bailianVerificationAvailable:z.boolean().optional(),
  channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, verifiedTextModels:z.array(routeFact).max(32).optional()})).max(128),
  organizations: z.array(routeFact).max(128),
 });

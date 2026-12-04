@@ -37,8 +37,12 @@ type bailianVerificationTarget struct {
 	tariff                 aicapability.OfficialModelTariff
 }
 
+func (s *PlatformChannels) CanVerifyBailian() bool {
+	return s != nil && s.BailianResponsesRegistration && s.VerificationSecrets != nil
+}
+
 func (s *PlatformChannels) bailianVerificationMetadata(ctx context.Context, connection string) (credential.Metadata, error) {
-	if s == nil || !s.BailianResponsesRegistration || s.VerificationSecrets == nil || !credential.IsRegisteredConnection(connection) {
+	if !s.CanVerifyBailian() || !credential.IsRegisteredConnection(connection) {
 		return credential.Metadata{}, d.ErrNotFound
 	}
 	managed := s.Catalog.Managed
@@ -92,8 +96,8 @@ func (s *PlatformChannels) bailianVerificationTarget(ctx context.Context, connec
 	}) {
 		return bailianVerificationTarget{}, d.ErrNeedsConfiguration
 	}
-	maximum := bailianReferenceMicros(tariff.Rates, 2*governed.BailianVerificationInputBound,
-		governed.BailianVerificationNormalCap+governed.BailianVerificationShortCap)
+	maximum := bailianReferenceMicros(tariff.Rates, governed.BailianVerificationInputBound, governed.BailianVerificationNormalCap) +
+		bailianReferenceMicros(tariff.Rates, governed.BailianVerificationInputBound, governed.BailianVerificationShortCap)
 	if maximum > bailianVerificationCostLimitMicros {
 		return bailianVerificationTarget{}, d.ErrNeedsConfiguration
 	}
@@ -183,6 +187,7 @@ func (s *PlatformChannels) verifyBailian(ctx context.Context, connection, actor 
 	if err != nil || start.Fingerprint != fingerprint {
 		return BailianVerificationView{}, d.ErrOutcomeUnknown
 	}
+	activeRevision := start.ID
 	gate := func(sendCtx context.Context) error {
 		if sendCtx.Err() != nil || !authorize(sendCtx) {
 			return ErrModelQueryForbidden
@@ -192,10 +197,18 @@ func (s *PlatformChannels) verifyBailian(ctx context.Context, connection, actor 
 			return d.ErrConflict
 		}
 		active, readErr := s.Reader.Current(sendCtx, scope)
-		if readErr != nil || active.ID != start.ID {
+		if readErr != nil || active.ID != activeRevision {
 			return d.ErrConflict
 		}
 		return sendCtx.Err()
+	}
+	persist := func(key string, fact d.BailianVerification) (d.Revision, error) {
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		return s.Writer.Publish(writeCtx, d.Command{Scope: scope, ActorID: actor, Key: key, Fingerprint: start.ID,
+			Input: d.Input{ExpectedRevision: activeRevision}}, func(d.CredentialReader, string) (d.Payload, error) {
+			return d.Payload{BailianVerification: &fact}, nil
+		})
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 22*time.Second)
 	defer cancel()
@@ -203,16 +216,18 @@ func (s *PlatformChannels) verifyBailian(ctx context.Context, connection, actor 
 	claim.Normal = bailianSample(normal, target.tariff.Rates)
 	claim.Status = bailianSampleStatus(normal)
 	if normal.Passed {
+		// Keep the trusted first result durable before offering the second send.
+		claim.Status = "checking"
+		progress, err := persist("normal", claim)
+		if err != nil {
+			return BailianVerificationView{}, d.ErrOutcomeUnknown
+		}
+		activeRevision = progress.ID
 		capped := probe(callCtx, meta.BaseURL, secret.APIKey, true, gate)
 		claim.Capped = bailianSample(capped, target.tariff.Rates)
 		claim.Status = bailianSampleStatus(capped)
 	}
-	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer finishCancel()
-	result, err := s.Writer.Publish(finishCtx, d.Command{Scope: scope, ActorID: actor, Key: "finish", Fingerprint: start.ID,
-		Input: d.Input{ExpectedRevision: start.ID}}, func(d.CredentialReader, string) (d.Payload, error) {
-		return d.Payload{BailianVerification: &claim}, nil
-	})
+	result, err := persist("finish", claim)
 	if err != nil {
 		return BailianVerificationView{}, d.ErrOutcomeUnknown
 	}

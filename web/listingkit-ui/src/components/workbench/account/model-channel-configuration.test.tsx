@@ -35,7 +35,7 @@ it("starts Bailian verification explicitly and rereads the original result after
    const result=submitted?{connectionId,status:"unconfirmed",normal:{inputTokens:50,outputTokens:20,referenceCostMicros:1100}}:{connectionId,status:"not-started"};
    return Response.json({organizationId:scope.organizationId,result});
   }
-  return Response.json({organizationId:scope.organizationId,canWrite:true,bailianResponsesRegistration:true,channels:[{connection,publication,revision:"draft"}],organizations:["org-a"]});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,bailianResponsesRegistration:true,bailianVerificationAvailable:true,channels:[{connection,publication,revision:"draft"}],organizations:["org-a"]});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);

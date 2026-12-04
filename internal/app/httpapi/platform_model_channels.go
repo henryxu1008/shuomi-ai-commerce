@@ -232,6 +232,9 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			out["bailianResponsesRegistration"] = true
 			out["bailianResponsesOrganizations"] = service.CatalogResponsesOrganizations()
 		}
+		if service.CanVerifyBailian() {
+			out["bailianVerificationAvailable"] = true
+		}
 		c.JSON(200, out)
 	case "create":
 		var input struct {
