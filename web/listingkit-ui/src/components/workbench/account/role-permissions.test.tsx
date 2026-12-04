@@ -62,7 +62,7 @@ it.each([true, false])("shows only the administrator operations granted by the s
   }
   expect(!!editor.queryByText("企业钱包充值")).toBe(walletGrant);
   expect(editor.queryByText("成员与权限（查看）")).not.toBeInTheDocument();
-  await user.click(editor.getByRole("button", { name: "关闭", exact: true }));
+  await user.click(editor.getByRole("button", { name: "关闭" }));
   await user.click(screen.getByRole("button", { name: "配置权限：客服" }));
   const custom = within(screen.getByRole("dialog", { name: "配置角色权限" }));
   expect(custom.getByText("套餐与权益（查看）")).toBeVisible();
