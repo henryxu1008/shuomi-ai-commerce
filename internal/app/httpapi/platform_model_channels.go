@@ -221,6 +221,10 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			out["openAIResponsesRegistration"] = true
 			out["openAIResponsesOrganizations"] = service.CatalogResponsesOrganizations()
 		}
+		if service.BailianResponsesRegistration {
+			out["bailianResponsesRegistration"] = true
+			out["bailianResponsesOrganizations"] = service.CatalogResponsesOrganizations()
+		}
 		c.JSON(200, out)
 	case "create":
 		var input struct {
@@ -231,7 +235,8 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			return
 		}
 		if input.Template == credential.GRSaiResponsesTemplate && !service.GRSaiResponsesRegistration ||
-			input.Template == credential.OpenAIResponsesTemplate && !service.OpenAIResponsesRegistration {
+			input.Template == credential.OpenAIResponsesTemplate && !service.OpenAIResponsesRegistration ||
+			input.Template == credential.BailianResponsesTemplate && !service.BailianResponsesRegistration {
 			modelRouteFailure(c, d.ErrNeedsConfiguration)
 			return
 		}

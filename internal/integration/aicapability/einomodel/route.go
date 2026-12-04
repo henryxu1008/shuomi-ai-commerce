@@ -145,6 +145,12 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 			!ValidRouteProfile(policy.Profile, input.Operation) {
 			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 		}
+	case AdapterBailianResponses:
+		if r.current == nil || owner != credential.PlatformOwner || !ValidAdapterEndpoint(AdapterBailianResponses, m.BaseURL) ||
+			m.Provider != credential.BailianResponsesProvider || m.Channel != credential.BailianResponsesChannel ||
+			m.Region != credential.BailianResponsesRegion || !ValidRouteProfile(policy.Profile, input.Operation) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
 	case AdapterGRSaiResponses:
 		if r.current == nil || owner != credential.PlatformOwner || m.BaseURL != credential.GRSaiResponsesBaseURL ||
 			m.Provider != "grsai" || m.Channel != credential.GRSaiResponsesChannel ||
@@ -186,6 +192,11 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 	if p.AdapterPolicyVersion == OpenAIResponsesPolicy {
 		return p.EndpointIdentityDigest == EndpointIdentityDigest(credential.OfficialOpenAIBaseURL) &&
 			credential.IsRegisteredConnection(p.ConnectionID) && ReferenceMappingReady(p) &&
+			p.ImagePromptTokenEstimate == 0 && aicapability.SupportsObservedUsageFailure(operation) && !aicapability.VisionTextOperation(operation) &&
+			p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens >= 16 && p.MaximumCompletionTokens <= 4096
+	}
+	if p.AdapterPolicyVersion == BailianResponsesPolicy {
+		return credential.IsRegisteredConnection(p.ConnectionID) && p.EndpointIdentityDigest != "" && ReferenceMappingReady(p) &&
 			p.ImagePromptTokenEstimate == 0 && aicapability.SupportsObservedUsageFailure(operation) && !aicapability.VisionTextOperation(operation) &&
 			p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens >= 16 && p.MaximumCompletionTokens <= 4096
 	}
@@ -245,6 +256,15 @@ func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Opera
 		if p.BillingMode != aicapability.ModelPlatformPoints || t.Channel != credential.OfficialOpenAIChannel ||
 			t.Model != credential.OpenAIResponsesModel || t.WireModel != "" || err != nil ||
 			p.Currency != "CNY" || p.CostPricingVersion != t.PriceVersion || p.InputMicrosPerMillion != in || p.OutputMicrosPerMillion != out {
+			return false
+		}
+	}
+	if p.AdapterPolicyVersion == BailianResponsesPolicy {
+		t := p.OfficialTariff
+		if p.BillingMode != aicapability.ModelPlatformPoints || !t.IsReferenceEstimate() ||
+			t.Channel != credential.BailianResponsesChannel || t.Model != credential.BailianResponsesModel ||
+			t.WireModel != "" || t.Currency != "CNY" || p.Currency != "CNY" || p.CostPricingVersion != t.PriceVersion ||
+			p.InputMicrosPerMillion != t.Rates.InputText || p.OutputMicrosPerMillion != t.Rates.OutputText {
 			return false
 		}
 	}

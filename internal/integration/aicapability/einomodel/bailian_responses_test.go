@@ -1,0 +1,129 @@
+package einomodel
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/stretchr/testify/require"
+)
+
+func TestBailianResponsesBoundedWireAndUsage(t *testing.T) {
+	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	const wire = `{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":"medium"},"max_output_tokens":32,"store":false,"background":false}`
+	cfg := GuardConfig{Adapter: "bailian-responses", Endpoint: endpoint, ProviderID: "bailian", ModelID: "qwen4-max",
+		AdapterPolicyVersion: "bailian-responses-medium-v1", BillingUsageVersion: aicapability.ReferenceTextTotalsV1,
+		MaximumOutputTokens: 32, MaximumRequestBytes: 8192, MaximumResponseBytes: 8192, Timeout: time.Second}
+	for _, tc := range []struct {
+		name      string
+		status    int
+		fields    string
+		wantSends int
+		used      bool
+	}{
+		{"completed", 200, `"status":"completed","service_tier":"default","usage":{"input_tokens":103,"output_tokens":22,"total_tokens":125,"output_tokens_details":{"reasoning_tokens":14}}`, 1, true},
+		{"output cap", 200, `"status":"incomplete","service_tier":"default","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120,"output_tokens_details":{"reasoning_tokens":32}}`, 1, true},
+		{"too many tokens", 200, `"status":"completed","service_tier":"default","usage":{"input_tokens":88,"output_tokens":33,"total_tokens":121}`, 1, false},
+		{"wrong tier", 200, `"status":"completed","service_tier":"priority","usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120}`, 1, false},
+		{"wrong stop", 200, `"status":"incomplete","service_tier":"default","incomplete_details":{"reason":"content_filter"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120}`, 1, false},
+		{"missing usage", 200, `"status":"completed","service_tier":"default","usage":{"input_tokens":88,"output_tokens":32}`, 1, false},
+		{"403", 403, `"error":{"code":"PERMISSION_DENIED"}`, 1, false},
+		{"wrong host header", 200, `"status":"completed"`, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := imageFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": []string{"application/json"}},
+					Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"id":"fixture","model":"qwen4-max",%s}`, tc.fields)))}, nil
+			})
+			guard, err := NewGuardedClient(cfg, transport, func(context.Context) error { return nil })
+			require.NoError(t, err)
+			request, err := http.NewRequest(http.MethodPost, endpoint+"/responses", strings.NewReader(wire))
+			require.NoError(t, err)
+			if tc.wantSends == 0 {
+				request.Host = "wrong.example"
+			}
+			resp, _ := guard.Client.Do(request)
+			if resp != nil {
+				resp.Body.Close()
+			}
+			require.Equal(t, tc.wantSends, guard.NetworkSends())
+			require.Equal(t, tc.used, guard.Usage().Known)
+			if tc.used {
+				require.EqualValues(t, guard.Usage().CompletionTokens, guard.Usage().BillableUsage.OutputText)
+			}
+		})
+	}
+}
+
+func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
+	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	const sample = `{"id":"fixture","model":"qwen4-max","service_tier":"default",%s}`
+	for _, tc := range []struct {
+		name, fields string
+		outcome      aicapability.InvocationOutcome
+		want         error
+	}{
+		{"success", `"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"fixture"}]}],"usage":{"input_tokens":103,"output_tokens":22,"total_tokens":125,"output_tokens_details":{"reasoning_tokens":14}}`, aicapability.InvocationSucceeded, nil},
+		{"cap", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120,"output_tokens_details":{"reasoning_tokens":32}}`, aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled},
+		{"invalid usage", `"status":"completed","usage":{"input_tokens":88,"output_tokens":33,"total_tokens":121}`, aicapability.InvocationDispatched, ErrOutcomeUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := testTextProfile(endpoint)
+			p.ConnectionID = "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d"
+			p.ModelID, p.ProviderID = credential.BailianResponsesModel, credential.BailianResponsesProvider
+			p.AdapterKind, p.AdapterPolicyVersion = string(AdapterBailianResponses), BailianResponsesPolicy
+			p.BillingMode, p.UsageMappingVersion = aicapability.ModelPlatformPoints, aicapability.ReferenceTextTotalsV1
+			p.MaximumCompletionTokens = 32
+			p.Currency = "CNY"
+			p.InputMicrosPerMillion, p.OutputMicrosPerMillion = 10_000_000, 30_000_000
+			p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.BailianResponsesChannel
+			p.OfficialTariff.Currency, p.OfficialTariff.CNYMicrosPerCurrencyUnit = "CNY", 1_000_000
+			p.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: p.InputMicrosPerMillion, OutputText: p.OutputMicrosPerMillion}
+			p.OfficialTariff.UsageVersion, p.CostPricingVersion = p.UsageMappingVersion, p.OfficialTariff.PriceVersion
+			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
+				Operation: aicapability.OperationAIWorkbenchChatPlan, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p}
+			quote, err := aicapability.QuoteText(input)
+			require.NoError(t, err)
+			ledger, sends := &recordingLedger{}, 0
+			executor := &Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+				return QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: p, Endpoint: endpoint, APIKey: "fixture-key"}, nil
+			}, Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
+				BaseTransport: imageFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					sends++
+					require.Equal(t, endpoint+"/responses", req.URL.String())
+					require.Equal(t, "Bearer fixture-key", req.Header.Get("Authorization"))
+					body, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					require.JSONEq(t, `{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":"medium"},"max_output_tokens":32,"store":false,"background":false}`, string(body))
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}},
+						Body: io.NopCloser(strings.NewReader(fmt.Sprintf(sample, tc.fields)))}, nil
+				})}
+			out, err := executor.Generate(context.Background(), input, quote, func(string) error { return nil })
+			require.ErrorIs(t, err, tc.want)
+			require.Equal(t, 1, sends)
+			last := ledger.records[len(ledger.records)-1]
+			require.Equal(t, tc.outcome, last.Outcome)
+			if tc.want == nil {
+				require.Equal(t, "fixture", out.Content)
+				require.EqualValues(t, 22, last.BillableUsage.OutputText)
+			} else {
+				require.Empty(t, out.Content)
+			}
+			if tc.outcome == aicapability.InvocationUsageObservedFailed {
+				require.EqualValues(t, 32, last.BillableUsage.OutputText)
+			}
+			if tc.outcome == aicapability.InvocationDispatched {
+				require.Len(t, ledger.records, 1)
+				_, err = executor.Generate(context.Background(), input, quote, nil)
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Equal(t, 1, sends)
+			}
+		})
+	}
+}

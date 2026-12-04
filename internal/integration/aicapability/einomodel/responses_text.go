@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	GRSaiResponsesPolicy  = "grsai-responses-medium-v1"
-	OpenAIResponsesPolicy = "openai-responses-medium-v1"
+	GRSaiResponsesPolicy   = "grsai-responses-medium-v1"
+	OpenAIResponsesPolicy  = "openai-responses-medium-v1"
+	BailianResponsesPolicy = "bailian-responses-medium-v1"
 )
 
 type responsesTextComponent struct {
@@ -150,7 +151,7 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 		response.Background || response.PreviousResponseID != "" || len(response.Tools) != 0 {
 		return ObservedUsage{}, response.ID
 	}
-	if cfg.Adapter == AdapterOpenAIResponses {
+	if standardResponsesAdapter(cfg.Adapter) {
 		var serviceTier string
 		if json.Unmarshal(response.ServiceTier, &serviceTier) != nil || serviceTier != "default" {
 			return ObservedUsage{}, response.ID

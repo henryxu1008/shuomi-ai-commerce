@@ -61,6 +61,17 @@ func newResponsesFixture(t *testing.T, extraOperations ...aicapability.Operation
 		}
 		require.True(t, updated)
 		updated, err = channelstore.EnableOpenAIResponsesRegistration(ctx, tx)
+		if err != nil {
+			return err
+		}
+		require.False(t, updated)
+		require.False(t, channelstore.BailianResponsesRegistrationEnabled(ctx, tx))
+		updated, err = channelstore.EnableBailianResponsesRegistration(ctx, tx)
+		if err != nil {
+			return err
+		}
+		require.True(t, updated)
+		updated, err = channelstore.EnableBailianResponsesRegistration(ctx, tx)
 		require.False(t, updated)
 		return err
 	}))
@@ -109,6 +120,121 @@ func newResponsesFixture(t *testing.T, extraOperations ...aicapability.Operation
 		return rr.Code, rr.Body.Bytes()
 	}
 	return responsesFixture{prices: prices, service: service, platform: platform, channels: channels, management: management, request: request, actor: actor}
+}
+
+func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testing.T) {
+	ctx, now := context.Background(), time.Now().UTC()
+	chat, intent := aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchChatIntent
+	f := newResponsesFixture(t, intent)
+	const (
+		workspace = "https://fixture.cn-beijing.maas.aliyuncs.com"
+		endpoint  = workspace + "/compatible-mode/v1"
+		model     = credential.BailianResponsesModel
+	)
+	input := map[string]string{"expectedMemberId": f.actor.EffectiveMemberID, "name": "Qwen fixture",
+		"template": credential.BailianResponsesTemplate, "baseUrl": workspace, "apiKey": "synthetic-bailian-key"}
+	status, raw := f.request("create", "", uuid.NewString(), input)
+	require.Equal(t, http.StatusConflict, status, string(raw))
+	f.platform.BailianResponsesRegistration = true
+	status, raw = f.request("create", "", uuid.NewString(), input)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	require.NotContains(t, string(raw), "synthetic-bailian-key")
+	var created struct {
+		Result credential.RegistrationResult `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &created))
+	connection := created.Result.Connection.ConnectionID
+	metadata, err := f.channels.Metadata(ctx, credential.PlatformOwner, connection)
+	require.NoError(t, err)
+	require.Equal(t, endpoint, metadata.BaseURL)
+	require.Equal(t, "cn-beijing", metadata.Region)
+
+	price := d.PublishedModelPrice{ID: "bailian-price", PlatformConnectionID: connection, Provider: "qwen",
+		Model: model, Channel: credential.BailianResponsesChannel, Region: "cn-beijing", ServiceType: "standard-sync",
+		Currency: "CNY", UsageVersion: aicapability.ReferenceTextTotalsV1,
+		Rates:     aicapability.OfficialModelRates{InputText: 10_000_000, OutputText: 30_000_000},
+		SourceURL: "https://help.aliyun.com/zh/model-studio/qwen4-max", VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)}
+	prices := d.PlatformPricesInput{ExpectedRevision: d.NoRevision, Prices: []d.PublishedModelPrice{price}}
+	prices.Prices[0].Currency = "USD"
+	_, err = f.prices.Publish(ctx, "platform", uuid.NewString(), prices)
+	require.Error(t, err)
+	prices.Prices[0] = price
+	prices.Prices[0].PlatformConnectionID = ""
+	_, err = f.prices.Publish(ctx, "platform", uuid.NewString(), prices)
+	require.Error(t, err)
+	prices.Prices[0].PlatformConnectionID = aicapability.ScopedCommandID("uc-", "fixture", "org-other", "actor", "other")
+	snapshot, err := f.prices.Publish(ctx, "platform", uuid.NewString(), prices)
+	require.NoError(t, err)
+
+	publish := func(model string, organizations []string) (int, []byte) {
+		return f.request("publication", connection, uuid.NewString(), struct {
+			qualified.PlatformPublishInput
+			ExpectedMemberID string `json:"expectedMemberId"`
+		}{ExpectedMemberID: f.actor.EffectiveMemberID, PlatformPublishInput: qualified.PlatformPublishInput{
+			ExpectedRevision: d.NoRevision, Channel: d.PlatformChannel{ConnectionID: connection},
+			TextModel: &d.PlatformTextModelInput{Model: model, PriceID: price.ID, Organizations: organizations},
+		}})
+	}
+	status, raw = publish("qwen3.8-flash", nil)
+	require.Equal(t, http.StatusBadRequest, status, string(raw))
+	org := []string{"org-a"}
+	status, raw = publish(model, org)
+	require.Equal(t, http.StatusConflict, status, string(raw))
+	evidence := qualified.BailianTextEvidence{
+		StandardResponsesTextEvidence: qualified.StandardResponsesTextEvidence{
+			ConnectionID: connection, CredentialReference: metadata.Reference, Model: model, ServiceTier: "default",
+			Version: "isolated-bailian-v1", Purposes: []aicapability.Operation{chat, intent},
+			MaximumPromptTokens: 4096, MaximumCompletionTokens: 512,
+		},
+		EndpointDigest: governed.EndpointIdentityDigest(endpoint),
+	}
+	require.NoError(t, qualified.ValidateBailianTextEvidence([]qualified.BailianTextEvidence{evidence}))
+	f.platform.BailianTextEvidence = []qualified.BailianTextEvidence{evidence}
+	status, raw = publish(model, org)
+	require.Equal(t, http.StatusConflict, status, string(raw), "another connection's price cannot apply")
+	prices.ExpectedRevision, prices.Prices[0] = snapshot.ID, price
+	_, err = f.prices.Publish(ctx, "platform", uuid.NewString(), prices)
+	require.NoError(t, err)
+	f.platform.BailianTextEvidence[0].EndpointDigest = governed.EndpointIdentityDigest(
+		"https://other.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")
+	status, raw = publish(model, org)
+	require.Equal(t, http.StatusConflict, status, string(raw), "the evidence must match this workspace")
+	f.platform.BailianTextEvidence[0] = evidence
+	f.platform.BailianTextEvidence[0].MaximumPromptTokens = 8192
+	f.platform.BailianTextEvidence[0].MaximumCompletionTokens = 1024
+	status, raw = publish(model, org)
+	require.Equal(t, http.StatusConflict, status, "original cost and point limit still apply: %s", raw)
+	f.platform.BailianTextEvidence[0] = evidence
+	status, raw = publish(model, org)
+	require.Equal(t, http.StatusOK, status, string(raw))
+
+	options, err := f.service.TextChoices(ctx, "org-a")
+	require.NoError(t, err)
+	require.Len(t, options.Options, 1)
+	selected := options.Options[0]
+	_, err = f.service.ChooseText(ctx, "org-a", "enterprise-user", uuid.NewString(), d.TextChoiceInput{
+		ExpectedRevision: options.Revision, Reference: selected.Reference, Quote: selected.Quote})
+	require.NoError(t, err)
+	other, err := f.service.TextChoices(ctx, "org-other")
+	require.NoError(t, err)
+	require.Empty(t, other.Options)
+	resolver, err := governed.NewManagedOrganizationRouteResolver(f.channels, qualified.SharedTextReader{Service: f.service})
+	require.NoError(t, err)
+	for _, op := range []aicapability.Operation{chat, intent} {
+		route, err := resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: op})
+		require.NoError(t, err)
+		require.Equal(t, endpoint, route.Endpoint)
+		require.Equal(t, credential.PlatformOwner, route.CredentialOwner)
+		require.Equal(t, string(governed.AdapterBailianResponses), route.Profile.AdapterKind)
+		require.EqualValues(t, 10_000_000, route.Profile.InputMicrosPerMillion)
+		require.EqualValues(t, 30_000_000, route.Profile.OutputMicrosPerMillion)
+		require.Equal(t, selected.Price.PriceVersion, route.Profile.CostPricingVersion)
+	}
+	_, err = f.management.Publish(ctx, credential.PlatformOwner, "platform", connection, uuid.NewString(),
+		credential.ManagementInput{Action: "set-key", ExpectedRevision: metadata.Revision, APIKey: "synthetic-bailian-rotated"})
+	require.NoError(t, err)
+	_, err = resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: chat})
+	require.ErrorIs(t, err, governed.ErrNotDispatched)
 }
 
 func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
