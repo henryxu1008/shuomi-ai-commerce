@@ -182,7 +182,7 @@ it.each(["acknowledged", "rejected", "unknown", "unreadable"])("previews a role 
   expect(await screen.findByRole("heading", { name: "操作已获服务确认" })).toBeVisible();
   expect(screen.getByText("尚未读取回执")).toBeVisible();
   expect(finishRead).toBeUndefined();
-  await user.click(screen.getByRole("button", { name: "查看详情" }));
+  await user.click(screen.getByRole("button", { name: "查看／调整" }));
   const dialog = await screen.findByRole("dialog", { name: "成员详情" });
   const select = within(dialog).getByRole("combobox", { name: "新的成员角色" });
   const save = within(dialog).getByRole("button", { name: "保存角色" });
@@ -316,9 +316,27 @@ it("starts a role edit with the member's current role", async () => {
   const data = {...result,canManage:true,assignableRoles:["sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_01","sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02"],items:[{...result.items[0],roles:["sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02"], permissions: [],canChangeRole:true}]};
   vi.stubGlobal("fetch",vi.fn().mockImplementation(()=>Promise.resolve(Response.json(data))));
   render(page());
-  await userEvent.setup().click(await screen.findByRole("button",{name:"查看详情"}));
-  expect(await screen.findByRole("combobox",{name:"新的成员角色"})).toHaveValue("sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02");
+  await userEvent.setup().click(await screen.findByRole("button",{name:"查看／调整"}));
+  const dialog = await screen.findByRole("dialog", { name: "成员详情" });
+  const select = await within(dialog).findByRole("combobox", { name: "新的成员角色" });
+  const current = within(dialog).getByText("当前角色", { selector: "dt" });
+  expect(current.nextElementSibling).toHaveTextContent("商品运营");
+  expect(select.closest("form")).toContainElement(current);
+  expect(select).toHaveValue("sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02");
   expect(screen.getByRole("button", { name: "保存角色" })).toBeDisabled();
+});
+it("offers only details when a member has no different role to select", async () => {
+  const member = { ...result.items[0], canChangeRole: true };
+  const directory = { ...result, canManage: true, assignableRoles: [member.roles[0]], items: [member] };
+  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(Response.json(directory))));
+  render(page());
+
+  const view = await screen.findByRole("button", { name: "查看详情" });
+  expect(screen.queryByRole("button", { name: "查看／调整" })).not.toBeInTheDocument();
+  await userEvent.click(view);
+  const dialog = screen.getByRole("dialog", { name: "成员详情" });
+  expect(await within(dialog).findByText("当前没有其他可分配的角色。")).toBeVisible();
+  expect(within(dialog).queryByRole("combobox", { name: "新的成员角色" })).not.toBeInTheDocument();
 });
 it("previews a replacement role with the enterprise's permission labels", async () => {
   const original = roleDefinitions[1];
@@ -346,7 +364,7 @@ it("previews a replacement role with the enterprise's permission labels", async 
   vi.stubGlobal("fetch", vi.fn(url => Promise.resolve(Response.json(String(url).endsWith("/roles") ? catalog : data))));
   const user = userEvent.setup();
   render(page());
-  await user.click(await screen.findByRole("button", { name: "查看详情" }));
+  await user.click(await screen.findByRole("button", { name: "查看／调整" }));
   const select = await screen.findByRole("combobox", { name: "新的成员角色" });
   await user.selectOptions(select, target.id);
   const preview = await screen.findByRole("list", { name: "角色包含的功能" });
@@ -376,7 +394,7 @@ it.each([
   vi.stubGlobal("fetch", withAdditionalReads(calls));render(page());const user=userEvent.setup();
   expect(await screen.findByText("成员甲")).toBeVisible();
   if(route==="mutation") {
-    await user.click(screen.getByRole("button",{name:"查看详情"}));
+    await user.click(screen.getByRole("button",{name:"查看／调整"}));
     await user.selectOptions(await screen.findByRole("combobox", { name: "新的成员角色" }), roleDefinitions[2].id);
     await user.click(await screen.findByRole("button",{name:"保存角色"}));
   } else {
@@ -491,7 +509,7 @@ it.each(["acknowledged", "forbidden"])("isolates a late %s member receipt read a
   const user = userEvent.setup();
 
   expect(await screen.findByRole("heading", { name: "操作已获服务确认" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "查看详情" }));
+  await user.click(screen.getByRole("button", { name: "查看／调整" }));
   await waitFor(() => expect(oldSignal).toBeDefined());
   expect(await screen.findByText("上一项成员操作尚未确认，暂不能保存角色。")).toBeVisible();
 
@@ -503,7 +521,7 @@ it.each(["acknowledged", "forbidden"])("isolates a late %s member receipt read a
   state.switching = false;
   view.rerender(<QueryClientProvider client={client}><MembersPage expectedUserId="actor" /></QueryClientProvider>);
   await screen.findByText("新企业成员");
-  await user.click(screen.getByRole("button", { name: "查看详情" }));
+  await user.click(screen.getByRole("button", { name: "查看／调整" }));
   const dialog = await screen.findByRole("dialog", { name: "成员详情" });
   await user.selectOptions(within(dialog).getByRole("combobox", { name: "新的成员角色" }), roles[1]);
 
@@ -542,7 +560,7 @@ it("keeps filter changes disabled during an existing member role mutation", asyn
     if(path.includes("member-operations"))return Promise.resolve(Response.json({schemaVersion:"membership-operations-v1",userId:"actor",organizationId:"org",items:[],next:""}));
     return Promise.resolve(Response.json(directory));
   })));
-  render(page());const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"查看详情"}));
+  render(page());const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"查看／调整"}));
   await user.selectOptions(await screen.findByRole("combobox",{name:"新的成员角色"}),"sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02");await user.click(screen.getByRole("button",{name:"保存角色"}));
   await waitFor(()=>expect(finish).toBeDefined());
   expect(screen.getByRole("textbox",{name:"搜索成员"})).toBeDisabled();expect(screen.getByRole("combobox",{name:"角色筛选"})).toBeDisabled();expect(screen.getByRole("combobox",{name:"状态筛选"})).toBeDisabled();expect(screen.getByRole("button",{name:"清除筛选"})).toBeDisabled();

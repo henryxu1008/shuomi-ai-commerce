@@ -2,12 +2,12 @@
 
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
-import { changeMemberRole, getMember, getMemberOperation, getMemberOperations, getMembers, isMembershipAuthorityFailure, MemberError, MemberFilters, memberListFilterSchema, MemberOperation, MemberOperations, MemberRole, MemberScope, removeMember, verifyMemberOperation } from "@/lib/api/members";
+import { changeMemberRole, getMember, getMemberOperation, getMemberOperations, getMembers, isMembershipAuthorityFailure, MemberError, MemberFilters, memberListFilterSchema, MemberOperation, MemberOperations, MemberRole, MemberScope, type Members, removeMember, verifyMemberOperation } from "@/lib/api/members";
 import { WORKBENCH_CONTEXT_QUERY_KEY } from "@/lib/api/workbench-context";
 import { Pending, readPending, retiredBusinessRole, retainAdvancedReceipt, savePending, terminalReceipt } from "./member-pending";
 import { ConsoleState } from "../console/console-page";
@@ -23,6 +23,10 @@ import { EnterpriseRole, getEnterpriseRoles } from "@/lib/api/enterprise-roles";
 import {MemberPermissionDetails,MemberStats,RecentMemberActivity} from "./member-facts";
 
 const displayRoles = (definitions: EnterpriseRole[]) => Object.fromEntries(definitions.map(role => [role.id, role.name]));
+function canAdjustMemberRole(member: Members["items"][number], assignableRoles: readonly MemberRole[]) {
+  const currentRole = member.roles.length === 1 ? member.roles[0] : "";
+  return member.canChangeRole && assignableRoles.some(role => role !== currentRole);
+}
 const subscribe = (notify: () => void) => { window.addEventListener("membership-pending", notify); window.addEventListener("storage", notify); return () => { window.removeEventListener("membership-pending", notify); window.removeEventListener("storage", notify); }; };
 const noPending = () => null;
 
@@ -228,7 +232,11 @@ function ScopedMembers({ scope, organizationName }: { scope: MemberScope; organi
                     <td>{member.roles.map(value => roleNames[value as MemberRole] ?? value).join("、") || "未授予角色"}</td>
                     <td><span className={styles.tableStatus} data-tone={active ? "success" : undefined}>{active ? "有效" : "已停用"}</span></td>
                     <td><time dateTime={member.createdAt}>{new Date(member.createdAt).toLocaleString("zh-CN")}</time></td>
-                    <td><Button variant="ghost" onClick={() => setSelected(member.id)}>查看详情</Button></td>
+                    <td>
+                      <Button variant="ghost" onClick={() => setSelected(member.id)}>
+                        {canAdjustMemberRole(member, query.data.assignableRoles) ? "查看／调整" : "查看详情"}
+                      </Button>
+                    </td>
                   </tr>
                 );
               })}
@@ -276,6 +284,17 @@ function MemberDetail({ id, scope, disabled, awaitingReceipt, onClose, onSubmit,
   const catalog = useMemberRoleCatalog(scope, !!member?.permissions.length, onAuthorityFailure);
   const definitions = data?.roleDefinitions ?? [];
   const roleNames = displayRoles(definitions);
+  const roleSummary = member && (
+    <dl className={styles.currentRole}>
+      <dt>当前角色</dt>
+      <dd>{member.roles.map(role => Object.hasOwn(roleNames, role) ? roleNames[role] : accountRoleLabels([role])[0]).join("、") || "未授予角色"}</dd>
+    </dl>
+  );
+  const readOnlyReason = !data?.canManage
+    ? "当前账号没有调整成员角色的权限。"
+    : member?.canChangeRole
+      ? "当前没有其他可分配的角色。"
+      : "此处仅可查看该成员的角色。请前往企业身份管理后台调整。";
   const removeDisabled = disabled || awaitingReceipt;
   return (
     <AccountDialog title="成员详情" framed className={styles.memberDialog} onClose={onClose}>
@@ -287,17 +306,12 @@ function MemberDetail({ id, scope, disabled, awaitingReceipt, onClose, onSubmit,
             <h3>{member.displayName || member.loginName || "成员"}</h3>
             <p>{member.loginName || "未提供账号"}</p>
           </div>
-          <dl className={styles.currentRole}>
-            <dt>当前角色</dt>
-            <dd>{member.roles.map(role => Object.hasOwn(roleNames, role) ? roleNames[role] : accountRoleLabels([role])[0]).join("、") || "未授予角色"}</dd>
-          </dl>
-          <MemberPermissionDetails permissions={member.permissions} catalog={catalog.isSuccess ? catalog.data.catalog : []}
-            catalogLoading={member.permissions.length > 0 && catalog.isPending} catalogUnavailable={catalog.isError} />
-          {member.canChangeRole && (
+          {canAdjustMemberRole(member, data.assignableRoles) ? (
             <MemberRoleForm
               key={member.observedVersion}
               scope={scope}
               currentRole={member.roles.length === 1 ? member.roles[0] : ""}
+              roleSummary={roleSummary}
               roles={data.assignableRoles}
               definitions={definitions}
               disabled={disabled}
@@ -310,10 +324,14 @@ function MemberDetail({ id, scope, disabled, awaitingReceipt, onClose, onSubmit,
                 input: { role, expectedVersion: member.observedVersion },
               })}
             />
+          ) : (
+            <>
+              {roleSummary}
+              <p className={styles.readOnlyNote}>{readOnlyReason}</p>
+            </>
           )}
-          {!member.canChangeRole && !member.canRemove && (
-            <p className={styles.readOnlyNote}>{data.canManage ? "此处仅可查看该成员。调整角色或访问权限，请前往企业身份管理后台。" : "当前成员仅可查看。"}</p>
-          )}
+          <MemberPermissionDetails permissions={member.permissions} catalog={catalog.isSuccess ? catalog.data.catalog : []}
+            catalogLoading={member.permissions.length > 0 && catalog.isPending} catalogUnavailable={catalog.isError} />
           <details className={styles.memberRecord}>
             <summary>成员记录</summary>
             <dl className={styles.facts}>
@@ -346,9 +364,10 @@ function MemberDetail({ id, scope, disabled, awaitingReceipt, onClose, onSubmit,
   );
 }
 
-function MemberRoleForm({ scope, currentRole, roles, definitions, disabled, awaitingReceipt, onAuthorityFailure, onSave }: {
+function MemberRoleForm({ scope, currentRole, roleSummary, roles, definitions, disabled, awaitingReceipt, onAuthorityFailure, onSave }: {
   scope: MemberScope;
   currentRole: string;
+  roleSummary: ReactNode;
   roles: MemberRole[];
   definitions: EnterpriseRole[];
   disabled: boolean;
@@ -372,19 +391,22 @@ function MemberRoleForm({ scope, currentRole, roles, definitions, disabled, awai
       event.preventDefault();
       if (!saveBlocked && replacement) onSave(replacement);
     }}>
-      <div className={styles.roleField}>
-        <label htmlFor={id}>新的成员角色</label>
-        <select id={id} className={styles.select} value={selectedRole} disabled={disabled} onChange={event => setSelectedRole(event.target.value)} aria-describedby={`${id}-effect`}>
-          {missingCurrentRole && (
-            <option value={currentRole} disabled>
-              {currentRole ? (roleNames[currentRole] ?? currentRole) : "请选择角色"}
-            </option>
-          )}
-          {roles.map(role => <option key={role} value={role}>{roleNames[role] ?? role}</option>)}
-        </select>
-        <p id={`${id}-effect`}>
-          {currentRole ? "保存后，所选角色会替换当前角色。" : "保存后，成员将拥有所选角色。"}
-        </p>
+      <div className={styles.roleChangeFields}>
+        {roleSummary}
+        <div className={styles.roleField}>
+          <label htmlFor={id}>新的成员角色</label>
+          <select id={id} className={styles.select} value={selectedRole} disabled={disabled} onChange={event => setSelectedRole(event.target.value)} aria-describedby={`${id}-effect`}>
+            {missingCurrentRole && (
+              <option value={currentRole} disabled>
+                {currentRole ? (roleNames[currentRole] ?? currentRole) : "请选择角色"}
+              </option>
+            )}
+            {roles.map(role => <option key={role} value={role}>{roleNames[role] ?? role}</option>)}
+          </select>
+          <p id={`${id}-effect`}>
+            {currentRole ? "保存后，所选角色会替换当前角色。" : "保存后，成员将拥有所选角色。"}
+          </p>
+        </div>
       </div>
       {definition && (
         <div className={styles.rolePreview} aria-live="polite">
