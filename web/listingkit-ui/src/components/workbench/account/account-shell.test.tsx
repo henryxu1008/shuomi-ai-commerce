@@ -4,7 +4,8 @@ import { AccountShell } from "./account-shell";
 
 afterEach(cleanup);
 it.each([
-  ["/workbench/account/organization/members", "成员与权限"],
+  ["/workbench/account/organization/members", "成员管理"],
+  ["/workbench/account/organization/roles", "角色权限"],
   ["/workbench/account/organization/resources", "资源与额度"],
   ["/workbench/account/organization/audit", "操作记录"],
   ["/workbench/account/organization/resources/source-accounts", "源账号"],
@@ -30,7 +31,8 @@ it.each([
 });
 
 it.each([
-  ["/workbench/account/organization/members", "企业空间业务导航", "成员与权限", ["企业空间", "成员与权限", "资源与额度", "操作记录"]],
+  ["/workbench/account/organization/members", "企业空间业务导航", "成员管理", ["企业空间", "成员管理", "角色权限", "资源与额度", "操作记录"]],
+  ["/workbench/account/organization/roles", "企业空间业务导航", "角色权限", ["企业空间", "成员管理", "角色权限", "资源与额度", "操作记录"]],
   ["/workbench/account/referrals/earnings", "推广与收益业务导航", "收益明细", ["推广与收益", "推广中心", "收益明细", "提现管理", "推广规则"]],
 ])("uses the canonical business navigation on %s", (pathname, label, current, links) => {
   render(<AccountShell pathname={pathname} title={current}><p>真实内容</p></AccountShell>);

@@ -170,6 +170,7 @@ describe("WorkspaceAppShell", () => {
     ["/workbench/account/organization/platform-models", 503, true],
     ["/workbench/account/organization/platform-models", 403, false],
     ["/workbench/account/organization/members", 503, false],
+    ["/workbench/account/organization/roles", 503, false],
   ])("keeps the model settings receipt area only on a temporary failure (%s, %s)", (pathname, status, visible) => {
     navigation.pathname = pathname;
     injectProfileContext({
@@ -320,7 +321,7 @@ describe("WorkspaceAppShell", () => {
     render(<WorkspaceAppShell><p>personal referrals</p></WorkspaceAppShell>);
     expect(screen.getByText("personal referrals")).toBeVisible(); expect(navigation.replace).not.toHaveBeenCalled();
   });
-  it.each(["/workbench/account/organization", "/workbench/account/organization/members", "/workbench/account/organization/resources", "/workbench/account/organization/audit", "/workbench/account/unknown", "/workbench/account-evil", "/workbench/account/profile/extra", "/workbench/account/referrals/extra", "/workbench/account/referrals/complete/extra", "/workbench/plans/options", "/workbench/ai/tasks", "/workbench/stores"])("preserves enterprise gate for %s", path => {
+  it.each(["/workbench/account/organization", "/workbench/account/organization/members", "/workbench/account/organization/roles", "/workbench/account/organization/resources", "/workbench/account/organization/audit", "/workbench/account/unknown", "/workbench/account-evil", "/workbench/account/profile/extra", "/workbench/account/referrals/extra", "/workbench/account/referrals/complete/extra", "/workbench/plans/options", "/workbench/ai/tasks", "/workbench/stores"])("preserves enterprise gate for %s", path => {
     navigation.pathname = path; injectProfileContext(); render(<WorkspaceAppShell><p>protected child</p></WorkspaceAppShell>);
     expect(screen.queryByText("protected child")).not.toBeInTheDocument(); expect(navigation.replace).toHaveBeenCalledWith("/workbench/no-organization");
   });

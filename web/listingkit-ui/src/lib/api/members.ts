@@ -167,6 +167,12 @@ export class MemberError extends Error {
     this.name = "MemberError";
   }
 }
+
+export function isMembershipAuthorityFailure(failure: unknown): failure is MemberError {
+  return failure instanceof MemberError && (failure.status === 401 || failure.status === 403 ||
+    ["IDENTITY_CONTEXT_CHANGED", "ORGANIZATION_CONTEXT_CHANGED", "ORGANIZATION_SELECTION_REQUIRED"].includes(failure.code));
+}
+
 export function parseMembers(value: unknown): Members {
   const parsed = listSchema.safeParse(value);
   if (!parsed.success) throw new MemberError(502, "INVALID_UPSTREAM_RESPONSE");
