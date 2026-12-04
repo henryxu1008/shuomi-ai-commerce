@@ -21,6 +21,7 @@ type PlatformChannels struct {
 	Writer                            d.Repository
 	Catalog                           *SharedCatalog
 	Management                        *credential.Management
+	VerificationSecrets               credential.SecretReader
 	TextEvidence                      []PlatformTextEvidence
 	OpenAITextEvidence                []OpenAITextEvidence
 	BailianTextEvidence               []BailianTextEvidence

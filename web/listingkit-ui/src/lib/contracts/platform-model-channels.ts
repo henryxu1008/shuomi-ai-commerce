@@ -40,6 +40,12 @@ const platformProductImagePublish = z.strictObject({expectedMemberId:routeFact,e
 const platformProductImageReceipt = z.strictObject({...receipt,revision:routeFact,result:platformProductImageDefault});
 const platformCredential = z.union(credentialInput.options.map(option=>option.extend({expectedMemberId:routeFact})));
 const platformCredentialReceipt = z.strictObject({...receipt,result:credentialReceipt.shape.receipt.refine(r=>r.organizationId===platformOwner)});
+const bailianUsage = z.strictObject({inputTokens:z.number().int().positive(),outputTokens:z.number().int().positive(),referenceCostMicros:z.number().int().nonnegative()});
+const bailianVerification = z.strictObject({connectionId:uc,status:z.enum(["not-started","checking","verified","not-verified","unconfirmed"]),
+ normal:bailianUsage.optional(),capped:bailianUsage.optional(),checkedAt:z.iso.datetime({offset:true}).optional()});
+export const currentBailianVerification = z.strictObject({...context,result:bailianVerification});
+export const bailianVerificationReceipt = z.strictObject({...receipt,result:bailianVerification});
+const bailianVerificationInput = z.strictObject({expectedMemberId:routeFact,credentialRevision:z.string().regex(/^[1-9][0-9]{0,18}$/)});
 
 export function selectionEndpoint(parts: string[], method: string) {
  const [family, first, second, third, fourth] = parts;
@@ -60,6 +66,10 @@ export function selectionEndpoint(parts: string[], method: string) {
  if (post && length === 2 && first === "create") return {input:platformCreate,output:platformCreateReceipt};
  if (get && length === 4 && first==="create" && second==="receipts" && routeFact.safeParse(third).success) return {output:platformCreateReceipt,receiptKey:third};
  if (!uc.safeParse(first).success) return;
+ if (length === 3 && second === "bailian-verification") {
+  if (get) return {output:currentBailianVerification,connectionId:first};
+  if (post) return {input:bailianVerificationInput,output:bailianVerificationReceipt,connectionId:first};
+ }
  if (post && length === 3 && second==="publish") return {input:platformPublish,output:platformPublishReceipt,connectionId:first};
  if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:platformPublishReceipt,receiptKey:third,connectionId:first};
  if (post && length === 3 && second==="credentials") return {input:platformCredential,output:platformCredentialReceipt,connectionId:first};

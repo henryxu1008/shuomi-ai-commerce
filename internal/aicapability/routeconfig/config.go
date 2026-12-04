@@ -52,6 +52,10 @@ func (s Scope) Valid() bool {
 		if s == PlatformProductImageDefaultScope() {
 			return true
 		}
+		if digest, ok := strings.CutPrefix(s.Capability, bailianVerificationPrefix); ok {
+			_, err := hex.DecodeString(digest)
+			return len(digest) == 64 && strings.ToLower(digest) == digest && err == nil
+		}
 		return credential.IsRegisteredConnection(strings.TrimPrefix(s.Capability, "ai.models.platform-channel.")) && strings.HasPrefix(s.Capability, "ai.models.platform-channel.")
 	}
 	switch aicapability.Operation(s.Capability) {
@@ -162,6 +166,7 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
+	BailianVerification         *BailianVerification         `json:"bailianVerification,omitempty"`
 	PlatformProductImageDefault *PlatformProductImageDefault `json:"platformProductImageDefault,omitempty"`
 	PlatformChannel             *PlatformChannel             `json:"platformChannel,omitempty"`
 	PlatformPrices              *PlatformPricesSnapshot      `json:"platformPrices,omitempty"`
