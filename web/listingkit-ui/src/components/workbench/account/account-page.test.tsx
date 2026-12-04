@@ -62,26 +62,29 @@ describe("AccountPage read-only projection", () => {
     for (const name of ["管理成员", "查看额度", "查看记录"]) {
       expect(management.getByRole("link", { name })).toHaveAttribute("data-slot", "button");
     }
-    for (const name of ["模型与服务", "内核发行管理", "查看价格"]) {
+    for (const name of ["企业模型与服务", "平台模型与服务", "内核发行管理", "查看价格"]) {
       expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
     }
     expect(screen.queryByRole("heading", { name: "数据条数价格" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /邀请|移除/ })).not.toBeInTheDocument();
   });
-  it("groups the model, browser kernel, and data pricing cards", async () => {
+  it("links enterprise and platform models to separate settings from the account page", async () => {
     state.context.permissions = ["workbench.agent.configure", "listingkit.platform_admin"] as never[];
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url === "/api/account/organization") return Response.json(organization);
       return Response.json({ code: "DEPENDENCY_UNAVAILABLE", message: "", requestId: "", fieldErrors: [] }, { status: 503 });
     }));
     mount("organization");
-    const model = await screen.findByRole("heading", { name: "AI 配置" });
+    const model = await screen.findByRole("heading", { name: "企业 AI 配置" });
+    const platform = screen.getByRole("heading", { name: "平台 AI 配置" });
     const kernel = screen.getByRole("heading", { name: "浏览器内核" });
     const pricing = screen.getByRole("heading", { name: "数据条数价格" });
     expect(model.parentElement?.parentElement).toBe(kernel.parentElement?.parentElement);
+    expect(model.parentElement?.parentElement).toBe(platform.parentElement?.parentElement);
     expect(model.parentElement?.parentElement).toBe(pricing.parentElement?.parentElement);
     for (const [name, route] of [
-      ["模型与服务", "model-route-pricing"],
+      ["企业模型与服务", "model-route-pricing"],
+      ["平台模型与服务", "platform-models"],
       ["内核发行管理", "kernel-releases"],
       ["查看价格", "data-row-pricing"],
     ]) {

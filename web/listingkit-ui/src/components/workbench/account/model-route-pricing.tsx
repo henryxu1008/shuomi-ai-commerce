@@ -5,7 +5,7 @@ import Link from "next/link";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {z} from "zod";
 import {automaticFXStatus} from "@/lib/contracts/model-route-pricing";
-import { SearchServiceSettings, useSearchSettingsAvailable } from "./search-service-settings";
+import { SearchServiceSettings, useSearchSettingsAvailable, useSearchSettingsPending } from "./search-service-settings";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
@@ -13,7 +13,7 @@ import {ConsolePage,ConsoleState} from "../console/console-page";
 import {useResourcePending} from "../resources/resource-pending";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {publishedModelManufacturers,canonicalPriceFacts,withoutPublicationVersion,officialRates,routeInput,priceInput,pricePreview,routeOptions,routeCurrent,routeHistory,routePreview,routeReceipt,modelLabels,formatCurrencyMicros,parseCurrencyMicros,type RouteInput,type RouteRevision,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
-import {modelServicesPath,type ModelServiceCategory,type ModelServicesNavigation} from "@/lib/contracts/model-services-navigation";
+import {modelServicesHref,modelServicesPath,platformModelServicesPath,platformSearchServicesPath,type ModelServiceCategory,type ModelServicesNavigation} from "@/lib/contracts/model-services-navigation";
 import styles from "./model-route-pricing.module.css";
 import {ChannelCredentialsManager} from "./channel-credentials";
 import { MaintenanceEntryCard } from "./maintenance-entry-card";
@@ -56,7 +56,10 @@ export function ModelRoutePricingEntry({scope}:{scope:ModelRouteScope}){
  if (context.isLoading || context.isSwitching || context.error || context.blockingError || context.selectionRequired ||
      context.user?.id!==scope.userId || context.effectiveOrganization?.id!==scope.organizationId ||
      !(configure||credentials||channels||platform)) return null;
- return <MaintenanceEntryCard title="AI 配置" description={configure?"查看企业的 Chat 规划状态及商品图片模型配置。":channels?"查看和管理企业渠道。":credentials?"录入、更新或停用本企业共用的渠道 Key。":"查看平台共用的模型参考价格与汇率。"} href={modelServicesPath} action="模型与服务" />;
+ return <>
+   {(configure||credentials||channels)&&<MaintenanceEntryCard title="企业 AI 配置" description={configure?"查看当前企业使用的模型和渠道。":"维护当前企业自有的模型渠道和 Key。"} href={modelServicesPath} action="企业模型与服务" />}
+   {platform&&<MaintenanceEntryCard title="平台 AI 配置" description="管理平台模型渠道、默认生图、参考价与汇率。" href={platformModelServicesPath} action="平台模型与服务" />}
+ </>;
 }
 
 function settingsPermissions(permissions: string[]) {
@@ -68,16 +71,31 @@ function settingsPermissions(permissions: string[]) {
  };
 }
 
-export function ModelRoutePricingPage({expectedUserId,navigation,openPlatformImages=false}:{expectedUserId:string;navigation?:ModelServicesNavigation;openPlatformImages?:boolean}){
+type ModelSettingsSurface = "enterprise" | "platform";
+type PlatformModelSection = "images" | "search";
+
+export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterprise",platformSection}:{expectedUserId:string;navigation?:ModelServicesNavigation;surface?:ModelSettingsSurface;platformSection?:PlatformModelSection}){
  const context=useWorkbenchContext();
  const org=context.effectiveOrganization;
  const permissions=settingsPermissions(context.permissions);
- const allowed=permissions.configure||permissions.credentials||permissions.channels||permissions.platform;
+ const platform=surface==="platform";
+ const enterpriseAllowed=permissions.configure||permissions.credentials||permissions.channels;
+ const allowed=platform?permissions.platform:enterpriseAllowed;
  const transientError=context.error&&(context.error.status===0||context.error.status>=500);
- const validScope=allowed&&org&&context.user?.id===expectedUserId&&!context.blockingError&&!context.selectionRequired&&(!context.error||transientError);
- const destination=navigation?.organizationId===org?.id?navigation:undefined;
- return <ConsolePage title="模型与服务" description="查看和管理企业使用的 AI 模型、渠道 Key 和参考价格。" breadcrumbs={[{label:"我的账户",href:"/workbench/account"},{label:"企业空间",href:"/workbench/account/organization"},{label:"模型与服务"}]}>
- {context.isLoading||context.isSwitching?<ConsoleState kind="loading" title="正在确认当前企业"/>:!validScope?<ConsoleState kind="error" title="无模型配置权限或当前企业不可用"/>:<ModelSettings key={JSON.stringify([expectedUserId,org.id,context.effectiveMemberId,context.permissions,context.roles,destination,openPlatformImages])} scope={{userId:expectedUserId,organizationId:org.id}} name={org.name} {...permissions} canMaintain={context.permissions.includes("listingkit.admin.write")} navigation={destination} openPlatformImages={openPlatformImages}/>}
+ const confirmedScope=org&&context.user?.id===expectedUserId&&!context.blockingError&&!context.selectionRequired&&(!context.error||transientError);
+ const destination=!platform&&navigation?.organizationId===org?.id?navigation:undefined;
+ const title=platform?"平台模型与服务":"企业模型与服务";
+ const enterpriseSearchAllowed=permissions.configure||permissions.credentials&&permissions.channels;
+ const otherSearchHref=platform&&enterpriseSearchAllowed&&org?modelServicesHref("search",org.id):!platform&&permissions.platform?platformSearchServicesPath:undefined;
+ return <ConsolePage title={title} description={platform?"维护平台渠道、默认模型、参考价和汇率。":"查看当前企业使用的模型、搜索服务和自有渠道。"} breadcrumbs={[{label:"我的账户",href:"/workbench/account"},{label:"企业空间",href:"/workbench/account/organization"},{label:title}]}>
+ {context.isLoading||context.isSwitching?<ConsoleState kind="loading" title="正在确认当前企业"/>
+  :confirmedScope&&allowed?<ModelSettings key={JSON.stringify([expectedUserId,org.id,context.effectiveMemberId,context.permissions,context.roles,surface,destination,platformSection])}
+   scope={{userId:expectedUserId,organizationId:org.id}} name={org.name} configure={!platform&&permissions.configure} credentials={!platform&&permissions.credentials}
+   channels={!platform&&permissions.channels} platform={platform} canMaintain={platform&&context.permissions.includes("listingkit.admin.write")}
+   canLinkToPlatform={!platform&&permissions.platform} navigation={destination} platformSection={platformSection} otherSearchHref={otherSearchHref}/>
+  :<ConsoleState kind="error" title={platform?"无平台模型配置权限或当前企业不可用":"无模型配置权限或当前企业不可用"}>
+   {confirmedScope&&!platform&&permissions.platform&&<Button asChild variant="outline"><Link href={platformModelServicesPath}>前往平台模型与服务</Link></Button>}
+  </ConsoleState>}
  </ConsolePage>;
 }
 
@@ -89,12 +107,13 @@ function usePublishedModels(scope:ModelRouteScope,enabled=true) {
  return useQuery({queryKey:[...settingsKey(scope),"current"],queryFn:({signal})=>modelRouteRequest(scope,"/enterprise",routeCurrent,{signal}),enabled,retry:false,gcTime:0,refetchOnWindowFocus:false});
 }
 
-function ModelSettings({ scope, name, configure, platform, credentials, channels, canMaintain, navigation, openPlatformImages }: { scope: ModelRouteScope; name: string; configure: boolean; platform: boolean; credentials: boolean; channels:boolean; canMaintain: boolean; navigation?:ModelServicesNavigation; openPlatformImages:boolean }) {
+function ModelSettings({ scope, name, configure, platform, credentials, channels, canMaintain, canLinkToPlatform, navigation, platformSection, otherSearchHref }: { scope: ModelRouteScope; name: string; configure: boolean; platform: boolean; credentials: boolean; channels:boolean; canMaintain: boolean; canLinkToPlatform:boolean; navigation?:ModelServicesNavigation; platformSection?:PlatformModelSection; otherSearchHref?:string }) {
  const context=useWorkbenchContext();
  const client=useQueryClient();
+ const searchPending=useSearchSettingsPending(scope,context.effectiveMemberId??"");
  const searchAvailable=useSearchSettingsAvailable(scope,configure,credentials&&channels,platform);
  const [destination,setDestination]=useState<ModelDestination>(()=>({
-  area:platform&&openPlatformImages?"platform-images":navigation?.category==="search"?"search":configure?"enterprise":credentials||channels?"credentials":"platform-prices",
+  area:platform?(platformSection==="images"?"platform-images":platformSection==="search"?"search":"platform-prices"):navigation?.category==="search"?"search":configure?"enterprise":"credentials",
   category:configure?navigation?.category:undefined,
  }));
  const [draft,setDraft]=useState<RouteInput|null>(null);
@@ -152,25 +171,24 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    { id: "credentials", label: textChoiceEnabled&&channels?"管理自有渠道":"提供方与 Key", available: credentials||channels },
    { id: "platform-images", label: "平台商品生图", available: platform },
    { id: "platform-prices", label: "参考价格与汇率", available: platform },
-   { id: "search", label: "搜索服务", available: searchAvailable.data===true||navigation?.category==="search" },
+   { id: "search", label: "搜索服务", available: searchAvailable.data===true||!!searchPending.command||searchPending.error||navigation?.category==="search"||platform&&platformSection==="search" },
  ] as const;
  const availableAreas = areas.filter(item => item.available);
  return <div className={styles.stack}>
    <div className={styles.workspaceHeader}>
-     <p className={styles.scope}>当前企业 <strong>{name}</strong></p>
+     <p className={styles.scope}>{platform?"当前维护企业":"当前企业"} <strong>{name}</strong></p>
      {navigation?.returnTo&&!context.error&&<Button asChild variant="outline"><Link href={navigation.returnTo} prefetch={false}>返回原业务页面</Link></Button>}
    </div>
    {refreshState==="failed"&&<p role="status">本次已保存，当前状态暂时无法确认。</p>}
    {context.error&&<p role="alert">当前企业状态读取失败，请重新读取后继续。</p>}
-   {configure&&area!=="platform-images"&&<div ref={overview} tabIndex={-1} aria-label="使用概览">
+   {configure&&<div ref={overview} tabIndex={-1} aria-label="使用概览">
      <ModelServicesOverview
        current={!context.error&&!published.isError&&!published.isFetching?published.data:undefined}
        checking={checking||published.isFetching}
        chat={checking?"checking":context.error?"unknown":!context.aiWorkbenchAvailable?"closed":context.aiWorkbenchPlanningReadiness}
-       credentials={credentials||channels} platform={platform} disabled={blocked}
+       credentials={credentials||channels} platformPricesHref={canLinkToPlatform?platformModelServicesPath:undefined} disabled={blocked}
        onSelectModel={selected=>openSettings({area:"enterprise",category:selected},selected)}
        onCredentials={selected=>openSettings({area:"credentials",model:selected},selected.category)}
-       onPrices={selected=>openSettings({area:"platform-prices"},selected)}
        onRefresh={()=>void refresh()}
      />
    </div>}
@@ -178,11 +196,11 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
      {availableAreas.length > 1 && <div className={styles.tabs} role="group" aria-label="配置区域">
        {availableAreas.map(item => <Button key={item.id} variant="ghost" aria-pressed={area === item.id} disabled={blocked} onClick={() => setDestination({area:item.id})}>{item.label}</Button>)}
      </div>}
-     {(area==="platform-prices"||area==="platform-images")&&<p className={styles.scope}>适用范围：平台共用</p>}
-     {configure&&area!=="platform-images"&&<Button variant="ghost" onClick={returnToOverview}>返回使用概览</Button>}
+     {platform&&<p className={styles.scope}>适用范围：平台共用</p>}
+     {configure&&<Button variant="ghost" onClick={returnToOverview}>返回使用概览</Button>}
      {context.error&&!configure&&<Button variant="outline" disabled={checking} onClick={()=>void refresh()}>重新读取状态</Button>}
    </div>
-   {area === "search" ? <SearchServiceSettings scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
+   {area === "search" ? <SearchServiceSettings scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked} otherSearchHref={otherSearchHref}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
      : area === "credentials" ? <ChannelCredentialsManager scope={scope} testMemberId={context.permissions.includes("workbench.ai.connection.test")?context.effectiveMemberId??undefined:undefined} focusModel={model} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)}
        canManageKeys={credentials} manageChannelsMemberId={channels?context.effectiveMemberId??undefined:undefined}
        onSelectModel={configure&&published.data&&!published.isError?(connection,reference)=>{

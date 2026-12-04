@@ -28,7 +28,7 @@ test("two separate browsers do not create a second initialization after a lost r
     return json({code:"NOT_FOUND"},404);
    });return page;
   }));
-  await Promise.all(pages.map(p=>p.goto(origin+"/workbench/account/organization/model-route-pricing")));
+  await Promise.all(pages.map(p=>p.goto(origin+"/workbench/account/organization/platform-models")));
   for(const p of pages)await expect(p.getByRole("button",{name:"启用每周自动更新"})).toBeVisible();
   await pages[0].getByRole("button",{name:"启用每周自动更新"}).click();await expect(pages[0].getByText(/启用结果待核实/)).toBeVisible();
   await pages[1].getByRole("button",{name:"启用每周自动更新"}).click();await expect(pages[1].getByText(/启用结果待核实/)).toBeVisible();

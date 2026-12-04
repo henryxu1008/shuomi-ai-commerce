@@ -17,6 +17,7 @@ import { ConsoleNavigation } from "@/components/workbench/console/console-naviga
 import { parseCaptureEntry } from "@/app/capture/1688/capture-handoff";
 import { NotificationPopover } from "@/components/workbench/notifications/notification-center";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
+import { modelServicesPath, platformModelServicesPath } from "@/lib/contracts/model-services-navigation";
 import { usesAlignedAccountChrome } from "./account/account-page-route";
 import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 
@@ -115,7 +116,7 @@ export function WorkspaceAppShell({ children, dataServicesAvailable = false, rep
 
   // A temporary read failure on this page leaves the already-issued save receipt
   // on screen. The page hides configuration and disables actions until context is read again.
-  const keepModelReceipt = pathname === "/workbench/account/organization/model-route-pricing"
+  const keepModelReceipt = (pathname === modelServicesPath || pathname === platformModelServicesPath)
     && !!context.user && !!context.effectiveOrganization
     && (context.error?.status === 0 || (context.error?.status ?? 0) >= 500);
   if (context.error && !hasIndependentIdentityRoute && !keepModelReceipt) {

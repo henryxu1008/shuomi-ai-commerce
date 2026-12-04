@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
@@ -10,7 +11,7 @@ import { modelRouteRequest, ModelRouteError, type ModelRouteScope } from "@/lib/
 import { searchKeyResponse, searchPlatformResponse, searchPublicationResponse, searchSelectionResponse, searchSettingsResponse } from "@/lib/contracts/web-search";
 import { useResourcePending } from "../resources/resource-pending";
 
-type Props = { scope: ModelRouteScope; member: string; configure: boolean; owned: boolean; platform: boolean; canWrite: boolean };
+type Props = { scope: ModelRouteScope; member: string; configure: boolean; owned: boolean; platform: boolean; canWrite: boolean; otherSearchHref?: string };
 
 const pendingSchema = z.strictObject({ key: z.uuid(), action: z.enum(["enterprise", "platform", "platform-key", "owned-key"]) });
 type Action = z.infer<typeof pendingSchema>["action"];
@@ -36,7 +37,12 @@ export function useSearchSettingsAvailable(scope: ModelRouteScope, configure: bo
   });
 }
 
-export function SearchServiceSettings({ scope, member, configure, owned, platform, canWrite }: Props) {
+export function useSearchSettingsPending(scope: ModelRouteScope, member: string) {
+  return useResourcePending({ expectedUserId: scope.userId, expectedOrganizationId: scope.organizationId },
+    ["search-settings", member], pendingSchema, { storage: "session" });
+}
+
+export function SearchServiceSettings({ scope, member, configure, owned, platform, canWrite, otherSearchHref }: Props) {
   const client = useQueryClient();
   const select = useQuery({
     queryKey: ["search-selection", scope, member],
@@ -54,8 +60,11 @@ export function SearchServiceSettings({ scope, member, configure, owned, platfor
   const [busy, setBusy] = useState(false);
   const running = useRef<AbortController | null>(null);
   useEffect(() => () => running.current?.abort(), []);
-  const pending = useResourcePending({ expectedUserId: scope.userId, expectedOrganizationId: scope.organizationId },
-    ["search-settings", member], pendingSchema, { storage: "session" });
+  const pending = useSearchSettingsPending(scope, member);
+  const original = pending.command;
+  const access: Record<Action, boolean> = { enterprise: configure, "owned-key": owned, "platform-key": platform, platform };
+  const originalIsPlatform = original?.action === "platform" || original?.action === "platform-key";
+  const originalCanBeReadHere = original && access[original.action];
   const locked = busy || !pending.ready || Boolean(pending.command) || !member;
 
   async function refreshConfiguration(action: Action) {
@@ -73,7 +82,7 @@ export function SearchServiceSettings({ scope, member, configure, owned, platfor
   }
 
   async function abandon(command: z.infer<typeof pendingSchema>) {
-    if (running.current || busy) return;
+    if (running.current || busy || !access[command.action]) return;
     const controller = new AbortController();
     running.current = controller;
     setBusy(true);
@@ -99,6 +108,7 @@ export function SearchServiceSettings({ scope, member, configure, owned, platfor
     const prior = pending.read();
     if (recover && !prior || !recover && prior) return false;
     const command = prior ?? { key: crypto.randomUUID(), action };
+    if (!access[command.action]) return false;
     const controller = new AbortController();
     running.current = controller;
     setBusy(true);
@@ -142,8 +152,13 @@ export function SearchServiceSettings({ scope, member, configure, owned, platfor
   const chosen = selection || select.data?.result.selection.source || "";
   return <section className="min-w-0 space-y-4" aria-labelledby="search-settings-title">
     <h2 id="search-settings-title" className="text-base font-semibold">搜索服务</h2>
-    {pending.command && <Button type="button" variant="outline" disabled={busy} onClick={() => void update(pending.command!.action, {}, true)}>核对原操作</Button>}
-    {pending.command && missing === pending.command.key && <Button type="button" variant="ghost" disabled={busy} onClick={() => void abandon(pending.command!)}>放弃核对</Button>}
+    {original && (originalCanBeReadHere
+      ? <Button type="button" variant="outline" disabled={busy} onClick={() => void update(original.action, {}, true)}>核对原操作</Button>
+      : <div className="space-y-2">
+          <p role="status">{originalIsPlatform?"平台搜索服务":"企业搜索服务"}有一项操作待核实，请在原设置页面核对。</p>
+          {otherSearchHref&&platform!==originalIsPlatform&&<Button asChild variant="outline"><Link href={otherSearchHref} prefetch={false}>前往核对原操作</Link></Button>}
+        </div>)}
+    {original && originalCanBeReadHere && missing === original.key && <Button type="button" variant="ghost" disabled={busy} onClick={() => void abandon(original)}>放弃核对</Button>}
     {notice && <p role="status">{notice}</p>}
     {pending.error && <p role="alert">原操作记录暂时无法读取。</p>}
     {configure && <div className="space-y-2">

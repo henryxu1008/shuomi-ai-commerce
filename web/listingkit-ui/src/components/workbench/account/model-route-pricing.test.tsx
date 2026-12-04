@@ -24,7 +24,7 @@ it("keeps authorized credential settings reachable when enterprise model reads f
  vi.stubGlobal("fetch",fetch);
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
  render(<QueryClientProvider client={client}><ModelRoutePricingEntry scope={scope}/><ModelRoutePricingPage expectedUserId="maintainer"/></QueryClientProvider>);
- expect(screen.getByRole("link",{name:"模型与服务"})).toBeVisible();
+ expect(screen.getByRole("link",{name:"企业模型与服务"})).toBeVisible();
  await userEvent.click(screen.getByRole("button",{name:"提供方与 Key"}));
  expect(await screen.findByText("当前企业暂无已登记渠道，请联系系统维护人员。")).toBeVisible();
  expect(screen.queryByRole("button",{name:"录入 Key"})).not.toBeInTheDocument();
@@ -262,7 +262,7 @@ it("opens the existing model settings entry for a credential-only manager withou
  vi.stubGlobal("fetch",fetch);
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
  render(<QueryClientProvider client={client}><ModelRoutePricingEntry scope={scope}/></QueryClientProvider>);
- expect(await screen.findByRole("link",{name:"模型与服务"})).toBeVisible();
+ expect(await screen.findByRole("link",{name:"企业模型与服务"})).toBeVisible();
  expect(fetch.mock.calls).toHaveLength(0);
 });
 
@@ -279,7 +279,7 @@ it("opens only credential management for its independent grant and drops the sec
  expect(screen.queryByLabelText("新的渠道 Key")).not.toBeInTheDocument();expect(JSON.stringify({...sessionStorage})).not.toContain("synthetic-not-sent");
  expect(screen.getByText("无模型配置权限或当前企业不可用")).toBeVisible();
 });
-function mount(page=false){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);return render(<QueryClientProvider client={client}>{page?<ModelRoutePricingPage expectedUserId="maintainer"/>:<EnterpriseModelEditor scope={scope}/>}</QueryClientProvider>)}
+function mount(page=false,surface:"enterprise"|"platform"="enterprise"){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);return render(<QueryClientProvider client={client}>{page?<ModelRoutePricingPage expectedUserId="maintainer" surface={surface}/>:<EnterpriseModelEditor scope={scope}/>}</QueryClientProvider>)}
 function fixture(ready=false,publish?:(init:RequestInit)=>Promise<Response>){
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
   if(url.startsWith("/api/model-route-pricing/search/"))return Response.json({code:"UNAVAILABLE"},{status:503});
@@ -296,22 +296,23 @@ function fixture(ready=false,publish?:(init:RequestInit)=>Promise<Response>){
  return fetch;
 }
 afterEach(()=>{cleanup();for(const client of clients)client.clear();clients.length=0;sessionStorage.clear();vi.unstubAllGlobals();state.context.permissions=["workbench.agent.configure"];state.context.effectiveOrganization={id:"org-a",name:"企业甲"};state.context.aiWorkbenchAvailable=true;state.context.aiWorkbenchPlanningReadiness="NEEDS_CONFIGURATION";state.context.error=null;state.context.retry.mockReset();state.context.retry.mockResolvedValue({})});
-it("shows the active settings area and keeps enterprise editing apart from platform prices", async () => {
+it("keeps platform prices out of the enterprise page even for a dual-role account", async () => {
  state.context.permissions = ["workbench.agent.configure", "listingkit.platform_admin", "listingkit.admin.write"];
- fixture();
- mount(true);
- const user = userEvent.setup();
- const enterprise = screen.getByRole("button", { name: "企业模型" });
- const prices = screen.getByRole("button", { name: "参考价格与汇率" });
- expect(enterprise).toHaveAttribute("aria-pressed", "true");
+ const fetch=fixture();
+ const enterprise=mount(true);
  expect(await screen.findByLabelText("文本模型")).toBeVisible();
- await user.click(prices);
- expect(prices).toHaveAttribute("aria-pressed", "true");
- expect(enterprise).toHaveAttribute("aria-pressed", "false");
+ expect(screen.queryByRole("button",{name:"参考价格与汇率"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"平台商品生图"})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.every(([url])=>!url.includes("/platform"))).toBe(true);
+ enterprise.unmount();
+ fetch.mockClear();
+ mount(true,"platform");
+ expect(await screen.findByRole("heading",{name:"平台模型与服务"})).toBeVisible();
  expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument();
  expect(screen.getByRole("region", { name: "美元汇率自动更新" })).toBeVisible();
  expect(screen.getByRole("region", { name: "模型参考价" })).toBeVisible();
  expect(screen.getByRole("region", { name: "人民币汇率" })).toBeVisible();
+ expect(fetch.mock.calls.every(([url])=>!url.includes("/enterprise")&&!url.includes("/connections"))).toBe(true);
 });
 it("opens the dedicated platform image area only with platform access", async () => {
  state.context.permissions=["workbench.agent.configure","listingkit.platform_admin","listingkit.admin.write"];
@@ -324,7 +325,7 @@ it("opens the dedicated platform image area only with platform access", async ()
  });
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  clients.push(client);
- const page=()=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" openPlatformImages/></QueryClientProvider>;
+ const page=()=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" surface="platform" platformSection="images"/></QueryClientProvider>;
  const view=render(page());
  expect(await screen.findByRole("button",{name:"平台商品生图"})).toHaveAttribute("aria-pressed","true");
  expect(await screen.findByRole("button",{name:"录入 OpenAI Key"})).toBeVisible();
@@ -335,7 +336,8 @@ it("opens the dedicated platform image area only with platform access", async ()
 
  state.context.permissions=["workbench.agent.configure"];
  view.rerender(page());
- expect(await screen.findByLabelText("文本模型")).toBeVisible();
+ expect(await screen.findByText("无平台模型配置权限或当前企业不可用")).toBeVisible();
+ expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument();
  expect(screen.queryByRole("button",{name:"平台商品生图"})).not.toBeInTheDocument();
 });
 it("moves keyboard focus to the preview after checking the model selection", async () => {
@@ -367,9 +369,44 @@ it("opens platform search for a maintainer whose enterprise is outside the Chat 
   }
   return original(url,init);
  });
- mount(true);
+ mount(true,"platform");
  await userEvent.click(await screen.findByRole("button",{name:"搜索服务"}));
  expect(await screen.findByRole("heading",{name:"配置平台开放"})).toBeVisible();
+ expect(fetch.mock.calls.every(([url])=>!url.endsWith("/search/enterprise"))).toBe(true);
+});
+it("recovers an original search command only on the page for that scope",async()=>{
+ const key="ba3c2838-63fa-4d2b-a454-e4079a3dfb7f";
+ sessionStorage.setItem('resource.pending:'+JSON.stringify(["maintainer","org-a","search-settings","member"]),JSON.stringify({key,action:"platform-key"}));
+ const fetch=fixture();
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ clients.push(client);
+ const alternate="/workbench/account/organization/platform-models?section=search";
+ const enterprise=render(<QueryClientProvider client={client}><SearchServiceSettings scope={scope} member="member" configure owned={false} platform={false} canWrite={false} otherSearchHref={alternate}/></QueryClientProvider>);
+ expect(await screen.findByRole("link",{name:"前往核对原操作"})).toHaveAttribute("href",alternate);
+ expect(screen.queryByRole("button",{name:"核对原操作"})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.every(([url])=>!url.includes("/search/platform"))).toBe(true);
+ enterprise.unmount();
+ render(<QueryClientProvider client={client}><SearchServiceSettings scope={scope} member="member" configure={false} owned={false} platform canWrite/></QueryClientProvider>);
+ await userEvent.click(await screen.findByRole("button",{name:"核对原操作"}));
+ expect(fetch.mock.calls.some(([url,init])=>url.endsWith("/search/platform-key/receipts/"+key)&&init?.method!=="POST")).toBe(true);
+ expect(fetch.mock.calls.some(([,request])=>request?.method==="POST")).toBe(false);
+});
+it("keeps the platform search tab reachable for an original request even if settings cannot load",async()=>{
+ const key="ba3c2838-63fa-4d2b-a454-e4079a3dfb7f";
+ const member="member";
+ state.context.permissions=["listingkit.platform_admin","listingkit.admin.write"];
+ Object.assign(state.context,{effectiveMemberId:member});
+ sessionStorage.setItem("resource.pending:"+JSON.stringify(["maintainer","org-a","search-settings",member]),JSON.stringify({key,action:"platform"}));
+ const fetch=fixture();
+ try{
+  mount(true,"platform");
+  await userEvent.click(await screen.findByRole("button",{name:"搜索服务"}));
+  await userEvent.click(await screen.findByRole("button",{name:"核对原操作"}));
+  expect(fetch.mock.calls.some(([url,init])=>url.endsWith("/search/platform/receipts/"+key)&&init?.method!=="POST")).toBe(true);
+  expect(fetch.mock.calls.some(([,request])=>request?.method==="POST")).toBe(false);
+ }finally{
+  Reflect.deleteProperty(state.context,"effectiveMemberId");
+ }
 });
 it.each([true,false])("reports the platform save from its own readback when enterprise search is unavailable (%s)",async readbackAvailable=>{
  const user=userEvent.setup(),fetch=fixture(),original=fetch.getMockImplementation()!;
@@ -406,9 +443,9 @@ it.each([true,false])("reports the platform save from its own readback when ente
  expect(readbacks).toBe(1);
  expect(fetch.mock.calls.filter(([url,init])=>url===platformURL&&init?.method==="POST")).toHaveLength(1);
 });
-it("opens platform prices without conferring enterprise configuration permission",async()=>{state.context.permissions=["listingkit.platform_admin","listingkit.admin.write"];const fetch=fixture();mount(true);expect(await screen.findByRole("heading",{name:"模型参考价与人民币汇率"})).toBeVisible();await waitFor(()=>expect(screen.getByRole("button",{name:"添加参考价目"})).toBeEnabled());expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument();expect(fetch.mock.calls.every(([url])=>!url.includes("/enterprise"))).toBe(true)});
-it("keeps a platform reader without write authority read-only",async()=>{state.context.permissions=["listingkit.platform_admin"];fixture();mount(true);expect(await screen.findByRole("heading",{name:"模型参考价与人民币汇率"})).toBeVisible();expect(screen.getByRole("button",{name:"添加参考价目"})).toBeDisabled();expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument()});
-it("shows the platform maintenance entry without probing any configuration API",async()=>{state.context.permissions=["listingkit.platform_admin"];const fetch=fixture(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><ModelRoutePricingEntry scope={scope}/></QueryClientProvider>);expect(await screen.findByRole("link",{name:"模型与服务"})).toBeVisible();expect(fetch).not.toHaveBeenCalled()});
+it("opens platform prices without conferring enterprise configuration permission",async()=>{state.context.permissions=["listingkit.platform_admin","listingkit.admin.write"];const fetch=fixture();mount(true,"platform");expect(await screen.findByRole("heading",{name:"模型参考价与人民币汇率"})).toBeVisible();await waitFor(()=>expect(screen.getByRole("button",{name:"添加参考价目"})).toBeEnabled());expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument();expect(fetch.mock.calls.every(([url])=>!url.includes("/enterprise"))).toBe(true)});
+it("keeps a platform reader without write authority read-only",async()=>{state.context.permissions=["listingkit.platform_admin"];fixture();mount(true,"platform");expect(await screen.findByRole("heading",{name:"模型参考价与人民币汇率"})).toBeVisible();expect(screen.getByRole("button",{name:"添加参考价目"})).toBeDisabled();expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument()});
+it("shows the platform maintenance entry without probing any configuration API",async()=>{state.context.permissions=["listingkit.platform_admin"];const fetch=fixture(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><ModelRoutePricingEntry scope={scope}/></QueryClientProvider>);expect(await screen.findByRole("link",{name:"平台模型与服务"})).toBeVisible();expect(screen.queryByRole("link",{name:"企业模型与服务"})).not.toBeInTheDocument();expect(fetch).not.toHaveBeenCalled()});
 it("shows an automatic USD conflict as stopped and needing review",async()=>{const fetch=fixture(),original=fetch.getMockImplementation()!;fetch.mockImplementation(async(url,init={})=>url.endsWith("/automatic-fx")?Response.json({state:"USD_CONFLICT",checkedAt:"2026-11-12T00:00:00Z",stopRequested:false}):original(url,init));const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);expect(await screen.findByText(/人工美元汇率发生冲突，已停止自动发布并需核对/)).toBeVisible()});
 it("explains the weekly reference rate and its waiting state",async()=>{const fetch=fixture(),original=fetch.getMockImplementation()!;fetch.mockImplementation(async(url,init={})=>url.endsWith("/automatic-fx")?Response.json({state:"WAITING",checkedAt:"2026-11-12T00:00:00Z",stopRequested:false}):original(url,init));const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);expect(await screen.findByText(/等待下一次周更新/)).toBeVisible();expect(screen.getByText(/美元自动汇率每周更新一次/)).toBeVisible()});
 it("enables only a server-confirmed prepared schedule and keeps an unknown start from being retried",async()=>{

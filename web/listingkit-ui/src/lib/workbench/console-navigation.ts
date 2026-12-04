@@ -1,6 +1,7 @@
 // Console navigation and route breadcrumbs. A route is not a permission grant.
 import { researchWorkflows } from "./research-navigation";
 import { listingHome, listingStages } from "./listing-navigation";
+import { modelServicesPath, platformModelServicesPath } from "../contracts/model-services-navigation";
 export type ConsoleNavNode = { label: string; href: string; availability: "connected" | "unavailable"; children?: readonly ConsoleNavNode[]; disclosureOnly?: boolean };
 export const purchaseManagementHref = "/workbench/store-orders/fulfill?step=purchase";
 export const onlineAcquisitionHref = "/workbench/supply/acquisition";
@@ -232,7 +233,8 @@ export function findConsoleRoute(pathname: string): ConsoleRoute | undefined {
     return { node, trail: [...parent.trail, node] };
   }
   if (
-    pathname === "/workbench/account/organization/model-route-pricing" ||
+    pathname === modelServicesPath ||
+    pathname === platformModelServicesPath ||
     pathname === "/workbench/account/organization/kernel-releases" ||
     pathname === "/workbench/account/organization/kernel-releases/new" ||
     pathname === "/workbench/account/organization/data-row-pricing"

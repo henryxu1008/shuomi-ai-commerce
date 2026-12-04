@@ -167,6 +167,8 @@ describe("WorkspaceAppShell", () => {
   it.each([
     ["/workbench/account/organization/model-route-pricing", 503, true],
     ["/workbench/account/organization/model-route-pricing", 403, false],
+    ["/workbench/account/organization/platform-models", 503, true],
+    ["/workbench/account/organization/platform-models", 403, false],
     ["/workbench/account/organization/members", 503, false],
   ])("keeps the model settings receipt area only on a temporary failure (%s, %s)", (pathname, status, visible) => {
     navigation.pathname = pathname;
