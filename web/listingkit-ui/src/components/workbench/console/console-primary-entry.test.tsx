@@ -84,7 +84,7 @@ it("withholds data destination links while confirming a switched enterprise", ()
   expect(screen.queryByRole("link", { name: /浏览数据市场|管理 API|查看我的数据/ })).not.toBeInTheDocument();
 });
 
-it.each([[AgentsPage, '智能市场'], [StorePage, '统一管理店铺、刊登、商品与订单']])('keeps a standalone introduction', (Page, title) => {
+it.each([[AgentsPage, '打造属于自己的 AI 电商团队'], [StorePage, '统一管理店铺、刊登、商品与订单']])('keeps a standalone introduction', (Page, title) => {
   render(<Page />);
   expect(fixture.redirect).not.toHaveBeenCalled();
   expect(screen.getByRole('heading', { name: title, level: 1 })).toBeVisible();
