@@ -114,6 +114,9 @@
 .permissionGroup ul, .rolePreview ul { list-style: disc; padding-inline-start: 20px; }
 .permissionGroup ul { font-size: var(--label-text-size); }
 .roleEditor { display: grid; gap: 12px; justify-items: start; }
+.roleChangeFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px; width: 100%; }
+.roleChangeFields .currentRole { display: grid; align-content: start; gap: 4px; }
+.roleChangeFields .currentRole dd { overflow-wrap: anywhere; }
 .roleField { width: 100%; gap: 8px; }
 .roleField label { font-weight: 500; }
 .rolePreview {
@@ -134,7 +137,7 @@
 }
 .memberRecord .facts { margin: 0 0 12px; font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) {
-  .permissionGroups { grid-template-columns: minmax(0, 1fr); }
+  .permissionGroups, .roleChangeFields { grid-template-columns: minmax(0, 1fr); }
   .saveRole { width: 100%; }
 }
 
