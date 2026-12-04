@@ -128,18 +128,22 @@ export function MemberPermissionDetails({ permissions, catalog, catalogLoading, 
   </details>;
 }
 
-export function PermissionScope({ permissions }: { permissions: string[] }) {
-  return permissions.length ? (
+export function PermissionScope({ permissions }: { permissions: readonly string[] }) {
+  const granted = [...new Set(permissions)];
+  if (granted.length === 0) return <span>无已授予权限</span>;
+
+  const named = granted.filter(permission => Object.hasOwn(names, permission));
+  const unnamedCount = granted.length - named.length;
+  if (named.length === 0) return <span>{granted.length} 项权限</span>;
+
+  return (
     <details>
-      <summary>{permissions.length} 项权限</summary>
+      <summary>{granted.length} 项权限</summary>
       <ul>
-        {permissions.map((permission) => (
-          <li key={permission}>{names[permission] ?? "其他已授予权限"}</li>
-        ))}
+        {named.map(permission => <li key={permission}>{names[permission]}</li>)}
+        {unnamedCount > 0 && <li>另有 {unnamedCount} 项权限</li>}
       </ul>
     </details>
-  ) : (
-    <span>无已授予权限</span>
   );
 }
 export function RecentMemberActivity({
