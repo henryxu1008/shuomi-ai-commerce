@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import WorkbenchPage from "@/app/workbench/page";
 import DataPage from "@/app/workbench/data/page";
@@ -71,7 +71,10 @@ it("keeps independent API key management available when Amazon access is incompl
   fixture.context.permissions = ["workbench.data-market.use", "workbench.data-api.manage"];
   render(<DataPage />);
   expect(screen.queryByRole("link", { name: /浏览数据市场/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /管理 API/ })).toHaveAttribute("href", "/workbench/data/api");
+  const primary = within(screen.getByRole("navigation", { name: "数据服务主要入口" }));
+  expect(primary.queryAllByRole("link")).toHaveLength(0);
+  const api = within(screen.getByRole("region", { name: "API 管理" }));
+  expect(api.getByRole("link", { name: /管理 API/ })).toHaveAttribute("href", "/workbench/data/api");
 });
 
 it("withholds data destination links while confirming a switched enterprise", () => {
