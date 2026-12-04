@@ -15,11 +15,12 @@ import { AccountShell } from "./account-shell";
 import styles from "./members.module.css";
 import {InvitationsPanel} from "./invitations";
 import { AccountDialog } from "./account-dialog";
+import { accountRoleLabels } from "./account-role-labels";
 import accountStyles from "./account.module.css";
 import { OrganizationIdentity } from "./organization-identity";
 import { RolePermissions } from "./role-permissions";
 import { EnterpriseRole, getEnterpriseRoles } from "@/lib/api/enterprise-roles";
-import {MemberStats,PermissionScope,RecentMemberActivity} from "./member-facts";
+import {MemberPermissionDetails,MemberStats,PermissionScope,RecentMemberActivity} from "./member-facts";
 
 const displayRoles = (definitions: EnterpriseRole[]) => Object.fromEntries(definitions.map(role => [role.id, role.name]));
 const subscribe = (notify: () => void) => { window.addEventListener("membership-pending", notify); window.addEventListener("storage", notify); return () => { window.removeEventListener("membership-pending", notify); window.removeEventListener("storage", notify); }; };
@@ -202,33 +203,54 @@ function ScopedMembers({ scope, organizationName }: { scope: MemberScope; organi
   </div></AccountShell>;
 }
 
+function useMemberRoleCatalog(scope: MemberScope, enabled: boolean, onAuthorityFailure: (failure: unknown) => void) {
+  return useQuery({
+    queryKey: ["enterprise-roles", scope.expectedUserId, scope.expectedOrganizationId],
+    queryFn: async ({ signal }) => {
+      try {
+        return await getEnterpriseRoles({ ...scope, signal });
+      } catch (failure) {
+        if (!signal.aborted) onAuthorityFailure(failure);
+        throw failure;
+      }
+    },
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+}
+
 function MemberDetail({ id, scope, disabled, awaitingReceipt, onClose, onSubmit, onAuthorityFailure }: { id: string; scope: MemberScope; disabled: boolean; awaitingReceipt: boolean; onClose: () => void; onSubmit: (pending: Pending) => void; onAuthorityFailure: (failure: unknown) => void }) {
   const detail = useQuery({ queryKey: ["member-detail", scope.expectedUserId, scope.expectedOrganizationId, id], queryFn: async ({ signal }) => { try { return await getMember({ ...scope, signal }, id); } catch (failure) { if (!signal.aborted) onAuthorityFailure(failure); throw failure; } }, gcTime: 0, staleTime: 0, retry: false });
   const [confirmed, setConfirmed] = useState(false);
-  if (detail.isFetching || detail.isPending) return <ConsoleState kind="loading" title="正在读取成员详情" />;
-  if (detail.isError || detail.data.items.length !== 1) return <MemberFailure code={detail.error instanceof MemberError ? detail.error.code : "MEMBER_NOT_FOUND"} />;
-  const member = detail.data.items[0];
-  const definitions = detail.data.roleDefinitions;
+  const data = detail.isSuccess && !detail.isFetching && detail.data.items.length === 1 ? detail.data : undefined;
+  const member = data?.items[0];
+  const catalog = useMemberRoleCatalog(scope, !!member?.permissions.length, onAuthorityFailure);
+  const definitions = data?.roleDefinitions ?? [];
   const roleNames = displayRoles(definitions);
   const removeDisabled = disabled || awaitingReceipt;
   return (
-    <AccountDialog title="成员详情" drawer onClose={onClose}>
-      <section className={styles.detail}>
+    <AccountDialog title="成员详情" className={styles.memberDialog} onClose={onClose}>
+      {detail.isPending || detail.isFetching ? <ConsoleState kind="loading" title="正在读取成员详情" /> :
+        !data || !member ? <MemberFailure code={detail.error instanceof MemberError ? detail.error.code : "MEMBER_NOT_FOUND"} /> :
+      <div className={styles.detail}>
         <div className={styles.memberIdentity}>
-          <h3>{member.displayName || member.loginName}</h3>
+          <h3>{member.displayName || member.loginName || "成员"}</h3>
           <p>{member.loginName || "未提供账号"}</p>
         </div>
-        <div className={styles.currentRole}>
-          <p>当前角色</p>
-          <strong>{member.roles.map(role => roleNames[role] ?? role).join("、") || "未授予角色"}</strong>
-          <PermissionScope permissions={member.permissions} />
-        </div>
+        <dl className={styles.currentRole}>
+          <dt>当前角色</dt>
+          <dd>{member.roles.map(role => Object.hasOwn(roleNames, role) ? roleNames[role] : accountRoleLabels([role])[0]).join("、") || "未授予角色"}</dd>
+        </dl>
+        <MemberPermissionDetails permissions={member.permissions} catalog={catalog.isSuccess ? catalog.data.catalog : []}
+          catalogLoading={member.permissions.length > 0 && catalog.isPending} catalogUnavailable={catalog.isError} />
         {member.canChangeRole && (
           <MemberRoleForm
             key={member.observedVersion}
             scope={scope}
             currentRole={member.roles.length === 1 ? member.roles[0] : ""}
-            roles={detail.data.assignableRoles}
+            roles={data.assignableRoles}
             definitions={definitions}
             disabled={disabled}
             awaitingReceipt={awaitingReceipt}
@@ -242,7 +264,7 @@ function MemberDetail({ id, scope, disabled, awaitingReceipt, onClose, onSubmit,
           />
         )}
         {!member.canChangeRole && !member.canRemove && (
-          <p className={styles.readOnlyNote}>{detail.data.canManage ? "此成员在应用内仅可查看。角色与访问权限需由具有相应权限的管理员通过 ZITADEL 原生管理端维护。" : "当前成员仅可查看。"}</p>
+          <p className={styles.readOnlyNote}>{data.canManage ? "此处仅可查看该成员。调整角色或访问权限，请前往企业身份管理后台。" : "当前成员仅可查看。"}</p>
         )}
         <details className={styles.memberRecord}>
           <summary>成员记录</summary>
@@ -269,7 +291,8 @@ function MemberDetail({ id, scope, disabled, awaitingReceipt, onClose, onSubmit,
             </div>
           </details>
         )}
-      </section>
+      </div>}
+      <footer><Button variant="outline" onClick={onClose}>关闭</Button></footer>
     </AccountDialog>
   );
 }
@@ -288,21 +311,7 @@ function MemberRoleForm({ scope, currentRole, roles, definitions, disabled, awai
   const [selectedRole, setSelectedRole] = useState(currentRole);
   const replacement = roles.find(role => role === selectedRole && role !== currentRole);
   const definition = definitions.find(role => role.id === replacement);
-  const catalog = useQuery({
-    queryKey: ["enterprise-roles", scope.expectedUserId, scope.expectedOrganizationId],
-    queryFn: async ({ signal }) => {
-      try {
-        return await getEnterpriseRoles({ ...scope, signal });
-      } catch (failure) {
-        if (!signal.aborted) onAuthorityFailure(failure);
-        throw failure;
-      }
-    },
-    enabled: !!definition?.modules.length,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-  });
+  const catalog = useMemberRoleCatalog(scope, !!definition?.modules.length, onAuthorityFailure);
   const roleNames = displayRoles(definitions);
   const preview = catalog.data?.items.find(role => role.id === replacement);
   const included = catalog.data?.catalog.filter(module => preview?.modules.includes(module.id)) ?? [];
