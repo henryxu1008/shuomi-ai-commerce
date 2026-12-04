@@ -292,6 +292,23 @@ it("shows exact owner-backed member summary labels and the seven-column member t
   expect(within(table).getByText("管理员甲")).toBeVisible();
   expect(within(table).getAllByText("无已授予权限")).toHaveLength(2);
 });
+it("keeps the scope count and combines permissions without individual names", async () => {
+  const permissions = ["workbench.store.read", "listingkit.admin.read", "listingkit.admin.write", "product_sourcing.write"];
+  const mixed = { ...result.items[0], permissions };
+  const unnamed = { ...mixed, id: "grant-2", userId: "member-2", displayName: "成员乙", permissions: permissions.slice(1, 3) };
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json({
+    ...result, total: 2, items: [mixed, unnamed],
+  }))));
+  render(page());
+
+  const table = await screen.findByRole("table", { name: "当前企业成员" });
+  const scope = within(table).getByText("4 项权限", { selector: "summary" });
+  await userEvent.click(scope);
+  const items = within(scope.closest("details")!).getAllByRole("listitem");
+  expect(items.map(item => item.textContent)).toEqual(["查看店铺", "链接采集商品", "另有 2 项权限"]);
+  expect(within(table).queryByText("其他已授予权限")).not.toBeInTheDocument();
+  expect(within(table).getByText("2 项权限", { selector: "span" })).toBeVisible();
+});
 it("uses complete provider summary even when the directory page is incomplete", async () => {
   state.counts={total:21,active:20,administrators:3,inactive:1};
   vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json({
