@@ -12,7 +12,7 @@ function optionKey(route?:ImageRouteSelection|null){
  return route?`${route.BindingID}/${route.RevisionID}`:"default";
 }
 
-export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,onOwnedSelection,allowOwned=false,grsaiOnly=false,preferPlatformDefault=false,modelSettings}:{scope:ImageSetScope;value:ImageRouteSelection|null;disabled:boolean;onChange:(value:ImageRouteSelection|null)=>void;onValidity:(valid:boolean)=>void;onOwnedSelection?:(owned:boolean,grsai:boolean,platformDefault:boolean)=>void;allowOwned?:boolean;grsaiOnly?:boolean;preferPlatformDefault?:boolean;modelSettings?:ReactNode}){
+export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,onOwnedSelection,allowOwned=false,grsaiOnly=false,preferPlatformDefault=false,modelSettings}:{scope:ImageSetScope;value:ImageRouteSelection|null;disabled:boolean;onChange:(value:ImageRouteSelection|null)=>void;onValidity:(valid:boolean)=>void;onOwnedSelection?:(owned:boolean,grsai:boolean,platformDefault:boolean,maximumReferences:number)=>void;allowOwned?:boolean;grsaiOnly?:boolean;preferPlatformDefault?:boolean;modelSettings?:ReactNode}){
  const[data,setData]=useState<z.infer<typeof imageGenerationOptionsSchema>>(),[failure,setFailure]=useState<"unavailable"|"read-error">(),[nonce,setNonce]=useState(0);
  useEffect(()=>{const abort=new AbortController();void imageSetRequest(scope,"model-options",imageGenerationOptionsSchema,{signal:abort.signal}).then(result=>{if(!abort.signal.aborted){setData(result);setFailure(undefined)}}).catch(error=>{if(!abort.signal.aborted){setData(undefined);setFailure(error instanceof ImageSetError&&error.code==="IMAGE_ROUTE_CHANGED"?"unavailable":"read-error")}});return()=>abort.abort()},[scope,nonce]);
  const options=data?.options.filter(option=>grsaiOnly
@@ -27,7 +27,8 @@ export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,o
  const showChoices=!!platformDefault||options.some(option=>option.unitVersion===providerImageUsageUnit);
  const defaultModel=options.find(option=>!option.route);
  useEffect(()=>onValidity(valid),[valid,onValidity]);
- useEffect(()=>onOwnedSelection?.(owned,owned&&!toapis,platformSelected),[owned,toapis,platformSelected,onOwnedSelection]);
+ const maximumReferences=platformSelected?selected?.maximumReferences??1:1;
+ useEffect(()=>onOwnedSelection?.(owned,owned&&!toapis,platformSelected,maximumReferences),[owned,toapis,platformSelected,maximumReferences,onOwnedSelection]);
  useEffect(()=>{if(preferPlatformDefault&&!disabled&&platformDefault?.route)onChange(platformDefault.route)},[preferPlatformDefault,disabled,platformDefault,onChange]);
  return <section aria-label={platformDefault?"图片模型":"企业配置的图片模型"} className="space-y-2 rounded-lg border border-border p-4">
   <label className="flex flex-col gap-2 text-sm font-medium">{platformDefault?"图片模型":"企业图片模型"}{showChoices?<select disabled={disabled} value={selected?optionKey(selected.route):""} onChange={event=>{

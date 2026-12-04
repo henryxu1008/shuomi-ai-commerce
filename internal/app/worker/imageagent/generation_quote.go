@@ -57,7 +57,11 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 		if q.UsesProviderUsage() {
 			unit = agentconfig.ProviderImageUsageUnit
 		}
-		return imageagent.ImageGenerationOption{ReferencePriceVersion: q.Billing.OfficialTariff.ReferencePriceVersion(), UnitVersion: unit, Route: route, Model: q.Model, Quality: q.Quality, Resolution: q.Resolution, Points: q.Points}
+		row := imageagent.ImageGenerationOption{ReferencePriceVersion: q.Billing.OfficialTariff.ReferencePriceVersion(), UnitVersion: unit, Route: route, Model: q.Model, Quality: q.Quality, Resolution: q.Resolution, Points: q.Points}
+		if maximum := q.ProductImageReferenceLimit(); maximum > 1 {
+			row.MaximumReferences = maximum
+		}
+		return row
 	}
 	rows := make([]imageagent.ImageGenerationOption, 0)
 	var platformStopped error

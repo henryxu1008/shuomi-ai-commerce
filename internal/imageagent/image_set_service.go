@@ -93,6 +93,7 @@ type ImageGenerationOption struct {
 	Quality               string               `json:"quality"`
 	Resolution            string               `json:"resolution"`
 	Points                int64                "json:\"points,string\""
+	MaximumReferences     int                  `json:"maximumReferences,omitempty"`
 }
 type ImageGenerationOptionsReader interface {
 	ReadImageGenerationOptions(context.Context, ExecutionIdentity) ([]ImageGenerationOption, error)
@@ -177,7 +178,7 @@ func validPrepareImageSetInput(input PrepareImageSetInput) bool {
 		return input.ContextKind == ImageSourceListing && input.Target == (ImageTargetSelection{Platform: "product"}) &&
 			agentconfig.UUID(input.RequestID) && canonicalImageValue(input.ContextID) && agentconfig.UUID(input.RegenerateFromRunID) &&
 			agentconfig.UUID(r.SlotID) && agentconfig.UUID(r.Head.ActionID) && r.Head.Valid() && validImageComposition(r.Composition) &&
-			(r.OriginalID == "" || ValidateProvenanceAssetID(r.OriginalID) == nil) &&
+			(r.OriginalID == "" && r.OriginalIDs == nil || validImageSetOriginals(r.OriginalID, r.OriginalIDs)) &&
 			input.Text != nil && input.Text.Mode == "none" && input.Template != nil && input.Route != nil &&
 			input.EffectiveCatalogVersion > 0 && input.EffectiveCatalogVersion <= 1<<63-1 &&
 			(input.ApplyReceiptID == "" || agentconfig.UUID(input.ApplyReceiptID)) &&
@@ -422,11 +423,16 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 			return PreparedImageSet{}, ErrValidation
 		}
 	}
-	if method != nil {
-		for _, slot := range plan.Slots {
-			if _, err = ComposeImageMethodPrompt(slot.Recipe.Prompt, methodText); err != nil {
+	for _, slot := range plan.Slots {
+		prompt := slot.Recipe.Prompt
+		if method != nil {
+			prompt, err = ComposeImageMethodPrompt(prompt, methodText)
+			if err != nil {
 				return PreparedImageSet{}, err
 			}
+		}
+		if quote.UsesPlatformProductImageDefault() && len(slot.Recipe.References) > 1 && len(prompt) > quote.Billing.ReferenceEstimate.MaximumPromptBytes {
+			return PreparedImageSet{}, ErrValidation
 		}
 	}
 	plan.Set.ModeSnapshotRef = snapshot.ModeSnapshotRef
@@ -517,11 +523,11 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 		return Plan{}, fmt.Errorf("%w: choose originals matching the template sharing mode", ErrValidation)
 	}
 	plan := Plan{Revision: 1, IdempotencyKey: input.RequestID, CreatedBy: actor, SourceAssetIDs: sources, Set: &ImageSetPlan{Method: method, Schema: ImageSetSchema, Source: resolved.Source, Target: resolved.Target, Configuration: snapshot.Ref(), ConfigurationEpoch: snapshot.Epoch, ParametersDigest: snapshot.ParametersDigest, InputDigest: snapshot.InputDigest}}
-	picks := make(map[imageSetSlotReferenceKey]string)
+	picks := make(map[imageSetSlotReferenceKey][]string)
 	if input.PerSlot != nil {
 		plan.Set.PerSlotReferences = true
 		for _, pick := range input.PerSlot.Selections {
-			picks[imageSetSlotReferenceKey{pick.TaskID, pick.Color}] = pick.OriginalID
+			picks[imageSetSlotReferenceKey{pick.TaskID, pick.Color}] = pick.orderedIDs()
 		}
 		if input.PerSlot.ColorOption != "" {
 			input.ColorImages = &ColorImageSelection{Option: input.PerSlot.ColorOption}
@@ -572,14 +578,14 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 				slotIDs := groupIDs
 				if input.PerSlot != nil {
 					key := imageSetSlotReferenceKey{task.ID, color.Color}
-					original, ok := picks[key]
+					originals, ok := picks[key]
 					if !ok {
 						return Plan{}, ErrValidation
 					}
 					delete(picks, key)
-					slotIDs = []string{original}
+					slotIDs = originals
 					if color.Color != "" && input.ColorImages.Groups[groupIndex].OriginalID == "" {
-						input.ColorImages.Groups[groupIndex].OriginalID = original
+						input.ColorImages.Groups[groupIndex].OriginalID = originals[0]
 					}
 				}
 				if color.Color != "" {

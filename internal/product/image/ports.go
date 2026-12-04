@@ -68,7 +68,17 @@ func validatedInput(source Asset, product ProductContext) (Asset, ProductContext
 }
 
 func validateSourceAsset(asset Asset) (Asset, error) {
-	if asset.Role != RoleSource || asset.Bytes != nil || !isCanonicalRequired(asset.SourceAssetID) || !isCanonicalHTTPURL(asset.URL) || !isCanonicalHTTPURL(asset.SourceURL) {
+	return validateSourceAssetForEdit(asset, false)
+}
+
+func validateSourceAssetForEdit(asset Asset, allowManaged bool) (Asset, error) {
+	urlsValid := isCanonicalHTTPURL(asset.URL) && isCanonicalHTTPURL(asset.SourceURL)
+	if asset.ManagedSourceDigest != "" {
+		digest, err := hex.DecodeString(asset.ManagedSourceDigest)
+		urlsValid = allowManaged && err == nil && len(digest) == sha256.Size &&
+			hex.EncodeToString(digest) == asset.ManagedSourceDigest && asset.URL == "" && asset.SourceURL == ""
+	}
+	if asset.Role != RoleSource || asset.Bytes != nil || !isCanonicalRequired(asset.SourceAssetID) || !urlsValid {
 		return Asset{}, ErrInputInvalid
 	}
 	if asset.MediaType != "" && !isCanonicalImageMediaType(asset.MediaType) {
@@ -91,7 +101,13 @@ func validateCandidate(candidate Candidate, source Asset, role Role, requiredOpe
 	if asset.Role != role || role == RoleSource || !isCanonicalRequired(asset.SourceAssetID) || asset.SourceAssetID != source.SourceAssetID {
 		return Candidate{}, ErrOutputValidation
 	}
-	if !isCanonicalHTTPURL(asset.SourceURL) || !validDimensions(asset.Width, asset.Height) || asset.Width == 0 {
+	sourceMatches := asset.ManagedSourceDigest == "" && isCanonicalHTTPURL(asset.SourceURL) &&
+		(sourceURLEquivalent(asset.SourceURL, source.URL) || sourceURLEquivalent(asset.SourceURL, source.SourceURL))
+	if source.ManagedSourceDigest != "" {
+		sourceMatches = requiredOperation == SourceEditOperation && asset.ManagedSourceDigest == source.ManagedSourceDigest &&
+			asset.SourceURL == "" && asset.URL == "" && asset.Bytes != nil
+	}
+	if !sourceMatches || !validDimensions(asset.Width, asset.Height) || asset.Width == 0 {
 		return Candidate{}, ErrOutputValidation
 	}
 	if err := validateGeneratedArtifact(asset); err != nil {
@@ -101,9 +117,6 @@ func validateCandidate(candidate Candidate, source Asset, role Role, requiredOpe
 		if _, forbidden := forbiddenURLs[canonicalHTTPURL(asset.URL)]; forbidden {
 			return Candidate{}, ErrOutputValidation
 		}
-	}
-	if !sourceURLEquivalent(asset.SourceURL, source.URL) && !sourceURLEquivalent(asset.SourceURL, source.SourceURL) {
-		return Candidate{}, ErrOutputValidation
 	}
 	operations, err := validateOperations(asset.Operations, true)
 	if err != nil || requiredOperation != "" && !containsString(operations, requiredOperation) {
