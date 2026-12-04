@@ -1,0 +1,100 @@
+.dialog[open] {
+  width: min(576px, calc(100vw - 32px));
+  padding: clamp(16px, 4vw, 24px);
+}
+
+.panel {
+  display: grid;
+  gap: 18px;
+}
+
+.current,
+.option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius, var(--radius));
+  padding: 12px;
+}
+
+.current { background: var(--muted); }
+
+.icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--control-radius, var(--radius));
+  background: color-mix(in srgb, var(--primary-action) 13%, var(--card));
+}
+
+.details {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.name { font-size: 0.875rem; font-weight: 600; }
+.meta { font-size: 0.75rem; color: var(--muted-foreground); }
+
+.active {
+  flex: none;
+  border-radius: var(--control-radius, var(--radius));
+  background: var(--success);
+  color: var(--success-foreground);
+  padding: 2px 6px;
+  font-size: 0.75rem;
+}
+
+.search { display: grid; gap: 6px; }
+.searchField { position: relative; }
+.searchField > svg {
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+
+.options { min-width: 0; }
+.legend { margin-bottom: 8px; font-size: 0.875rem; font-weight: 600; }
+.list {
+  display: grid;
+  gap: 8px;
+  max-height: min(15rem, 35dvh);
+  overflow: auto;
+  padding: 3px;
+}
+
+.option { cursor: pointer; }
+.option:hover { background: var(--muted); }
+.option:has(input:checked) {
+  border-color: var(--primary-action);
+  background: color-mix(in srgb, var(--primary-action) 13%, var(--card));
+}
+.option:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
+.option:has(input:disabled) { cursor: default; }
+.option input {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--primary-action);
+}
+
+.empty { padding: 12px; color: var(--muted-foreground); font-size: 0.875rem; }
+
+.panel .actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  margin-top: 0;
+}

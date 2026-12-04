@@ -8,6 +8,7 @@ import { FulfillmentNavigation } from "./fulfillment/fulfillment-navigation";
 import { Bell, Menu, X, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { OrganizationSwitcher, workbenchErrorMessage } from "@/components/workbench/organization-switcher";
+import organizationSwitcherStyles from "./organization-switcher.module.css";
 import { AccountDialog } from "@/components/workbench/account/account-dialog";
 import { Button } from "@/components/ui/button";
 import { SupportLauncher } from "@/components/workbench/support-launcher";
@@ -233,7 +234,7 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
           </div>
         </header>
         {organizationSwitcherOpen ? (
-          <AccountDialog title="切换企业" onClose={closeOrganizationSwitcher} returnFocusRef={accountTrigger}>
+          <AccountDialog title="切换企业" className={organizationSwitcherStyles.dialog} onClose={closeOrganizationSwitcher} returnFocusRef={accountTrigger}>
             {canSwitchOrganization ? (
               <OrganizationSwitcher onConfirm={closeOrganizationSwitcher} onCancel={closeOrganizationSwitcher} />
             ) : <p role="status">暂时无法切换企业，请稍后重试。</p>}

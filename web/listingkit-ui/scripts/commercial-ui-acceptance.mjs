@@ -59,7 +59,7 @@ async function go(kind = "entitlements") {
 }
 async function switchOrg(org) {
   await selectWorkbenchOrganization(page, org);
-  await expect(await openOrganizationSwitcher(page)).toHaveValue(org);
+  await expect((await openOrganizationSwitcher(page)).getByRole("radio", { checked: true })).toHaveValue(org);
   await page.keyboard.press("Escape");
   await ready();
   await expect(page.locator("#console-main")).toContainText(`（${org}）`);

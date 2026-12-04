@@ -171,7 +171,10 @@ for (const width of [1440, 390]) {
     const panel = page.getByRole("dialog", { name: "账户快捷操作" });
     const switchAction = panel.getByRole("button", { name: "切换企业", exact: true });
     const dialog = page.getByRole("dialog", { name: "切换企业", exact: true });
-    const switcher = dialog.getByRole("combobox", { name: "选择企业" });
+    const search = dialog.getByRole("searchbox", { name: "搜索企业" });
+    const currentCompany = dialog.getByRole("radio", { name: /^测试企业/ });
+    const otherCompany = dialog.getByRole("radio", { name: /^另一家测试企业/ });
+    const confirmSwitch = dialog.getByRole("button", { name: "确认切换" });
     const profile = page.getByRole("link", { name: "账户资料", exact: true });
     const mobileNav = page.getByRole("navigation", { name: "移动工作台导航" });
     if (width === 390) await page.getByRole("button", { name: "打开工作台导航" }).click();
@@ -205,6 +208,12 @@ for (const width of [1440, 390]) {
     await expect(profile).toHaveAttribute("href", "/workbench/account/profile");
     await expect(panel.getByRole("link", { name: "退出登录" })).toHaveAttribute("href", "/api/zitadel-auth/logout");
     const darkSurface = await panel.evaluate((node) => getComputedStyle(node).backgroundColor);
+    await switchAction.click();
+    await expect(dialog).toBeVisible();
+    const darkDialogSurface = await dialog.evaluate(node => getComputedStyle(node).backgroundColor);
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await trigger.press("Enter");
 
     const themeTrigger = page.getByRole("button", { name: "显示主题", exact: true });
     await themeTrigger.focus();
@@ -234,8 +243,18 @@ for (const width of [1440, 390]) {
       return Math.abs(rect.x + rect.width / 2 - innerWidth / 2) <= 2 &&
         Math.abs(rect.y + rect.height / 2 - innerHeight / 2) <= 2 && rect.left >= 12 && rect.right <= innerWidth - 12;
     })).toBe(true);
-    await expect(switcher).toHaveValue("org");
-    await switcher.selectOption("other-org");
+    expect(await dialog.evaluate(node => getComputedStyle(node).backgroundColor)).not.toBe(darkDialogSurface);
+    await expect(dialog.getByText("当前企业", { exact: true })).toBeVisible();
+    await expect(currentCompany).toBeChecked();
+    await expect(confirmSwitch).toBeDisabled();
+    await search.fill("找不到的企业");
+    await expect(dialog.getByText("没有找到匹配的企业")).toBeVisible();
+    await search.fill("另一家");
+    await expect(currentCompany).toHaveCount(0);
+    await otherCompany.focus();
+    await page.keyboard.press("Space");
+    await expect(otherCompany).toBeChecked();
+    await expect(confirmSwitch).toBeEnabled();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();
@@ -243,9 +262,9 @@ for (const width of [1440, 390]) {
 
     await trigger.press("Enter");
     await switchAction.click();
-    await expect(switcher).toHaveValue("org");
-    await switcher.selectOption("other-org");
-    const confirmSwitch = dialog.getByRole("button", { name: "确认切换" });
+    await expect(search).toBeEmpty();
+    await expect(currentCompany).toBeChecked();
+    await otherCompany.check();
     await expect(confirmSwitch).toHaveCSS("background-color", "rgb(104, 91, 216)");
     await expect(confirmSwitch).toHaveCSS("color", "rgb(255, 255, 255)");
     await confirmSwitch.click();
