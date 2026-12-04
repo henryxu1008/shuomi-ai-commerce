@@ -5,8 +5,9 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 
-import { changeMemberRole, getMember, getMemberOperation, getMemberOperations, getMembers, MemberError, MemberFilters, memberListFilterSchema, MemberOperation, MemberOperations, MemberRole, MemberScope, removeMember, verifyMemberOperation } from "@/lib/api/members";
+import { changeMemberRole, getMember, getMemberOperation, getMemberOperations, getMembers, isMembershipAuthorityFailure, MemberError, MemberFilters, memberListFilterSchema, MemberOperation, MemberOperations, MemberRole, MemberScope, removeMember, verifyMemberOperation } from "@/lib/api/members";
 import { WORKBENCH_CONTEXT_QUERY_KEY } from "@/lib/api/workbench-context";
 import { Pending, readPending, retiredBusinessRole, retainAdvancedReceipt, savePending, terminalReceipt } from "./member-pending";
 import { ConsoleState } from "../console/console-page";
@@ -14,6 +15,8 @@ import { AccountShell } from "./account-shell";
 import styles from "./members.module.css";
 import {InvitationsPanel} from "./invitations";
 import { AccountDialog } from "./account-dialog";
+import accountStyles from "./account.module.css";
+import { OrganizationIdentity } from "./organization-identity";
 import { RolePermissions } from "./role-permissions";
 import { EnterpriseRole, getEnterpriseRoles } from "@/lib/api/enterprise-roles";
 import {MemberStats,PermissionScope,RecentMemberActivity} from "./member-facts";
@@ -21,9 +24,8 @@ import {MemberStats,PermissionScope,RecentMemberActivity} from "./member-facts";
 const displayRoles = (definitions: EnterpriseRole[]) => Object.fromEntries(definitions.map(role => [role.id, role.name]));
 const subscribe = (notify: () => void) => { window.addEventListener("membership-pending", notify); window.addEventListener("storage", notify); return () => { window.removeEventListener("membership-pending", notify); window.removeEventListener("storage", notify); }; };
 const noPending = () => null;
-const isAuthorityFailure = (failure: unknown): failure is MemberError => failure instanceof MemberError && (failure.status === 401 || failure.status === 403 || ["IDENTITY_CONTEXT_CHANGED", "ORGANIZATION_CONTEXT_CHANGED", "ORGANIZATION_SELECTION_REQUIRED"].includes(failure.code));
 
-export function MembersPage({ expectedUserId }: { expectedUserId: string }) {
+export function MembersPage({ expectedUserId, view = "members" }: { expectedUserId: string; view?: "members" | "roles" }) {
   const context = useWorkbenchContext(); const [leaving, setLeaving] = useState(false);
   useEffect(() => { const click = (event: MouseEvent) => { const link = event.target instanceof Element ? event.target.closest("a") : null; if (link && new URL(link.href, location.href).pathname === "/api/zitadel-auth/logout") setLeaving(true); }; document.addEventListener("click", click, true); return () => document.removeEventListener("click", click, true); }, []);
   const org = context.effectiveOrganization;
@@ -32,12 +34,17 @@ export function MembersPage({ expectedUserId }: { expectedUserId: string }) {
   if (leaving || context.user?.id !== expectedUserId) content = <MemberFailure code="AUTHENTICATION_REQUIRED" />;
   else if (context.isSwitching || context.isLoading) content = <ConsoleState kind="loading" title="正在确认当前企业">旧成员资料已清除。</ConsoleState>;
   else if (!org || context.selectionRequired || context.error || context.blockingError) content = <MemberFailure code={context.blockingError?.code ?? context.error?.code ?? "ORGANIZATION_SELECTION_REQUIRED"} />;
-  else return <ScopedMembers key={scope} scope={{ expectedUserId, expectedOrganizationId: org.id }} />;
-  return <AccountShell pathname="/workbench/account/organization/members" title="成员与权限">{content}</AccountShell>;
+  else {
+    const memberScope = { expectedUserId, expectedOrganizationId: org.id };
+    return view === "roles"
+      ? <RolePermissions key={scope} scope={memberScope} organizationName={org.name} />
+      : <ScopedMembers key={scope} scope={memberScope} organizationName={org.name} />;
+  }
+  return <AccountShell pathname={"/workbench/account/organization/" + view} title={view === "roles" ? "角色权限" : "成员管理"}>{content}</AccountShell>;
 }
 
-function ScopedMembers({ scope }: { scope:MemberScope }) {
-  const [tab,setTab]=useState<"roles"|"members">("members"),[inviteRequest,setInviteRequest]=useState(0),[canInvite,setCanInvite]=useState(false);
+function ScopedMembers({ scope, organizationName }: { scope: MemberScope; organizationName: string }) {
+  const [inviteRequest,setInviteRequest]=useState(0),[canInvite,setCanInvite]=useState(false);
 
   const [memberTab,setMemberTab]=useState<"formal"|"inviting">("formal");
   const [offset, setOffset] = useState(0); const [selected, setSelected] = useState<string | null>(null);
@@ -58,7 +65,7 @@ function ScopedMembers({ scope }: { scope:MemberScope }) {
   const [authorityError, setAuthorityError] = useState<MemberError | null>(null);
   const authorityRevision = useRef(0);
   const quarantine = (failure: unknown) => {
-    if (!isAuthorityFailure(failure)) return;
+    if (!isMembershipAuthorityFailure(failure)) return;
     authorityRevision.current++; setAuthorityError(failure); setSelected(null); };
   const controllerRef = useRef<AbortController | null>(null);
   useEffect(() => { const current = new AbortController(); controllerRef.current = current; return () => current.abort(); }, []);
@@ -137,10 +144,14 @@ function ScopedMembers({ scope }: { scope:MemberScope }) {
     try { persist(command); setChosen(command.key); setSelected(null); void run(command.key,command); }
     catch { setError("OPERATION_STORAGE_UNAVAILABLE"); }
   };
-  return <AccountShell pathname="/workbench/account/organization/members" title="成员与权限" description={tab === "roles" ? "系统仅保留管理员角色；其他角色由企业自定义。角色只控制模块是否可用。" : "邀请成员、分配角色并管理业务权限；资源与消费上限统一在「资源与额度」中分配。"} actions={tab==="members" && canManage ? <Button disabled={!canInvite || busy} onClick={()=>setInviteRequest(value=>value+1)}>邀请成员</Button> : undefined}><div className={styles.page}>
-    <div className={styles.sectionTabs} role="tablist" aria-label="成员与权限"><button role="tab" aria-selected={tab==="roles"} onClick={()=>setTab("roles")}>角色权限</button><button role="tab" aria-selected={tab==="members"} onClick={()=>setTab("members")}>成员管理</button></div>
-    {tab==="roles" && !authorityError ? <RolePermissions scope={scope} onChanged={()=>void query.refetch()} onAuthorityFailure={quarantine}/> : null}
-    <div hidden={tab!=="members"}>
+  return <AccountShell pathname="/workbench/account/organization/members" title="成员管理"
+    description="邀请成员、分配角色并管理业务权限。成员消费上限可在「资源与额度」中设置。"
+    actions={canManage ? <Button disabled={!canInvite || busy} onClick={()=>setInviteRequest(value=>value+1)}>邀请成员</Button> : undefined}>
+    <div className={styles.page}>
+    {!authorityError && <>
+      <Card className={accountStyles.enterpriseHeader}><OrganizationIdentity name={organizationName} detail="当前企业" /></Card>
+      <MemberStats scope={scope} />
+    </>}
     {error && !authorityError && <MemberFailure code={error} />}
     {local.error && <MemberFailure code="OPERATION_STORAGE_UNAVAILABLE" />}
     {canManage && (keys.length > 0 || operations.isError) && <section className={styles.panel} aria-label="待处理成员操作">
@@ -167,7 +178,8 @@ function ScopedMembers({ scope }: { scope:MemberScope }) {
       </>}</div>
     </section>}
     <p className="sr-only" role="status">{ready ? `${filtered ? "筛选结果" : "当前企业"} · ${query.data.total} 位成员` : "当前企业成员"}</p>
-    {!authorityError && <MemberStats scope={scope} />}
+    <section className={styles.listPanel} aria-labelledby="member-list-title">
+    <h2 id="member-list-title">成员列表</h2>
     <div className={styles.memberListToolbar}>{!authorityError && <div className={styles.memberTabs} role="tablist" aria-label="成员列表"><button role="tab" aria-selected={memberTab==="formal"} onClick={()=>setMemberTab("formal")}>正式成员</button><button role="tab" disabled={!canManage} aria-selected={memberTab==="inviting"} onClick={()=>setMemberTab("inviting")}>邀请中</button></div>}<Button className={styles.refreshMembers} variant="ghost" onClick={()=>void refreshMembers()} disabled={busy}>刷新成员</Button></div>
     <div hidden={!!authorityError}>
       {canManage && <InvitationsPanel scope={scope} assignableRoles={query.data.assignableRoles} roleDefinitions={query.data.roleDefinitions} showList={memberTab==="inviting"} inviteRequest={inviteRequest} onInviteAvailability={setCanInvite} onChanged={()=>{void query.refetch();void queryClient.invalidateQueries({queryKey:["invitation-summary",scope.expectedUserId,scope.expectedOrganizationId]});}} onAuthorityFailure={quarantine}/>}
@@ -186,7 +198,7 @@ function ScopedMembers({ scope }: { scope:MemberScope }) {
       <div className={styles.pagination}><Button variant="outline" disabled={offset === 0 || busy} onClick={() => { setSelected(null); setOffset(value => Math.max(0, value - 20)); }}>上一页</Button><span>第 {Math.floor(offset / 20) + 1} 页</span><Button variant="outline" disabled={offset + 20 >= query.data.total || busy} onClick={() => { setSelected(null); setOffset(value => value + 20); }}>下一页</Button></div>
       </div>
     </>}
-    </div>
+    </section>
   </div></AccountShell>;
 }
 

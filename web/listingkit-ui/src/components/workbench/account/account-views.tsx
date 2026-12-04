@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { Check, ChevronDown } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,6 +16,7 @@ import {getInvitationSummary} from "@/lib/api/invitations";
 import {listWorkbenchStores} from "@/lib/api/workbench-stores";
 import { MemberAllocationPreview } from "./member-allocation-preview";
 import {EnterpriseResources} from "../commercial/enterprise-resources";
+import { OrganizationIdentity } from "./organization-identity";
 import styles from "./account.module.css";
 import overviewStyles from "../console/primary-overview.module.css";
 import { AccountOverview } from "./account-overview";
@@ -379,10 +379,7 @@ export function OrganizationView({ data, scope,platformMaintenance }: { data: Ac
   return <div className={`${overviewStyles.stack} ${styles.enterpriseWorkspace}`}>
     <section className={styles.enterpriseSummary} aria-label="当前企业信息">
       <Card className={styles.enterpriseHeader}>
-        <div className={styles.organizationIdentity}>
-          <Image src="/console/account/organization-avatar.svg" width={48} height={48} alt="" unoptimized />
-          <div><h2>{provided(data.name)}</h2><p>当前角色：{roles.join("、") || "未提供"}</p></div>
-        </div>
+        <OrganizationIdentity name={provided(data.name)} detail={<>当前角色：{roles.join("、") || "未提供"}</>} />
         <div className={styles.enterpriseContext}>
           <dl className={styles.enterprisePlan}>
             <dt>当前方案</dt><dd>{metric(commercial, commercial.data?.base_plan.name, "暂不可用")}</dd>
