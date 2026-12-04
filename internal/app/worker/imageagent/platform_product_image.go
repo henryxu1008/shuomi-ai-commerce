@@ -50,6 +50,18 @@ func (f generationProviderFactory) resolvePlatformProductImage(ctx context.Conte
 	if !metadata.ImageQuote().Valid() {
 		return invalid()
 	}
+	if f.platformStop == nil {
+		return invalid()
+	}
+	stopped, err := f.platformStop.PlatformProductImageDispatchStopped(ctx, imageagent.GenerationIntent{
+		Provider: p.Provider, Model: p.Model, Protocol: p.Protocol, RouteReference: metadata.RouteReference, Billing: p.Billing,
+	})
+	if err != nil {
+		return invalid()
+	}
+	if stopped {
+		return nil, imageagent.GenerationProviderMetadata{}, imageagent.ErrReferenceImageBindingStopped
+	}
 	cfg := &openai.ClientConfig{APIStyle: "openai", Model: p.Model, Timeout: time.Duration(p.DeadlineSeconds) * time.Second}
 	if !send {
 		return cfg, metadata, nil

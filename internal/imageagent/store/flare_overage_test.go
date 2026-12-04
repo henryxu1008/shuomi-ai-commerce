@@ -100,6 +100,14 @@ func assertFlareOverageBinding(t *testing.T, db *gorm.DB, platform bool) {
 	fact, err := repo.RecordGenerationSuccess(ctx, original, proof)
 	require.NoError(t, err)
 	require.Equal(t, imageagent.GenerationUnknown, fact.State)
+	if platform {
+		stopped, err := repo.PlatformProductImageDispatchStopped(ctx, other)
+		require.NoError(t, err)
+		require.True(t, stopped)
+		stopped, err = repo.PlatformProductImageDispatchStopped(ctx, unrelated)
+		require.NoError(t, err)
+		require.False(t, stopped)
+	}
 	_, won, err = repo.BeginGenerationDispatch(ctx, other)
 	require.ErrorIs(t, err, imageagent.ErrReferenceImageBindingStopped)
 	require.False(t, won)

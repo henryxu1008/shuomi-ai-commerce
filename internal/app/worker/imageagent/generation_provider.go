@@ -32,13 +32,14 @@ import (
 // This factory binds an admitted synchronous image consumer explicitly. It
 // never asks the OpenAI manager to guess a provider from a compatible URL.
 type generationProviderFactory struct {
-	current     d.SharedCategoryReader
-	credentials credential.SecretReader
-	price       config.ImageAgentGenerationConfig
-	profile     ProfileResolver
-	logger      *logrus.Entry
-	facts       imageagent.GenerationFactRepository
-	artifacts   imageagenttemporal.DurableArtifactStore
+	current      d.SharedCategoryReader
+	credentials  credential.SecretReader
+	price        config.ImageAgentGenerationConfig
+	profile      ProfileResolver
+	logger       *logrus.Entry
+	facts        imageagent.GenerationFactRepository
+	platformStop imageagent.PlatformProductImageStopReader
+	artifacts    imageagenttemporal.DurableArtifactStore
 	// Explicit in-process test transports only; production leaves these nil.
 	providerHTTPClient *http.Client
 	generatedFetcher   func(context.Context, string) ([]byte, error)

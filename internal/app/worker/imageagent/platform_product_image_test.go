@@ -31,6 +31,12 @@ type platformImageSecretFixture struct {
 	reads  []string
 }
 
+type platformImageStopFixture struct{ stopped bool }
+
+func (f *platformImageStopFixture) PlatformProductImageDispatchStopped(context.Context, imageagent.GenerationIntent) (bool, error) {
+	return f.stopped, nil
+}
+
 func (f *platformImageSecretFixture) Resolve(_ context.Context, org, connection, reference string) (credential.Secret, error) {
 	f.reads = append(f.reads, org)
 	metadata := f.secret.Metadata
@@ -55,7 +61,8 @@ func TestPlatformProductImageResolvesOnlyTheTrustedPlatformCredential(t *testing
 			Protocol: aicapability.FlareImageProtocol, EndpointDigest: m.EndpointDigest, CredentialReference: m.Reference,
 			DeadlineSeconds: int64(time.Minute / time.Second), PriceVersion: billing.OfficialTariff.PriceVersion, Points: 300, Billing: billing},
 	}}
-	factory := generationProviderFactory{current: reader, credentials: organizationCredentialAdmission{resolver: secrets},
+	stop := &platformImageStopFixture{}
+	factory := generationProviderFactory{current: reader, credentials: organizationCredentialAdmission{resolver: secrets}, platformStop: stop,
 		price: config.ImageAgentGenerationConfig{Enabled: true, UnitVersion: aicapability.AIPointMicrounitV1, MaximumMicropoints: 300, PlatformDefaultProductImage: true}}
 	selection := imageagent.ImageRouteSelection{BindingID: d.PlatformProductImageDefaultBinding, RevisionID: reader.digest}
 	quotedConfig, quote, err := factory.resolve(ctx, &selection)
@@ -78,5 +85,11 @@ func TestPlatformProductImageResolvesOnlyTheTrustedPlatformCredential(t *testing
 	require.NoError(t, err)
 	require.Equal(t, quote, send)
 	require.Equal(t, "synthetic-only", config.APIKey)
+	require.Equal(t, []string{credential.PlatformOwner}, secrets.reads)
+	stop.stopped = true
+	_, _, err = factory.resolve(ctx, &selection)
+	require.ErrorIs(t, err, imageagent.ErrReferenceImageBindingStopped)
+	_, _, err = factory.resolveForSend(ctx, &selection)
+	require.ErrorIs(t, err, imageagent.ErrReferenceImageBindingStopped)
 	require.Equal(t, []string{credential.PlatformOwner}, secrets.reads)
 }

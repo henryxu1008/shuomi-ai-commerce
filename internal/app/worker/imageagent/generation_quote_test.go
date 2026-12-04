@@ -41,7 +41,7 @@ func TestImageSetQuoteUsesOriginalProviderResolutionWithoutCallingProvider(t *te
 			_, err = reader.ReadImageGenerationQuote(context.Background(), identity, nil)
 			require.ErrorIs(t, err, imageagent.ErrIdentityRequired)
 			require.Zero(t, requests)
-			_, err = NewImageGenerationQuoteReader(reader.factory.price, nil)
+			_, err = NewImageGenerationQuoteReader(reader.factory.price, nil, nil)
 			require.Error(t, err)
 		})
 	}

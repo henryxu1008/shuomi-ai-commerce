@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestOwnProductSourceDoesNotChooseImageBillingUnit(t *testing.T) {
+func TestImageBillingUnitFollowsFrozenQuoteForOwnProducts(t *testing.T) {
 	plan := Plan{
 		Set:   &ImageSetPlan{Source: ImageSourceBinding{OwnProduct: true}, MaxPoints: 42},
 		Slots: []Slot{{Recipe: &ImageSlotRecipe{Quote: ImageGenerationQuote{Points: 42}}}},

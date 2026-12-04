@@ -182,30 +182,12 @@ func (r *gormRepository) mutateGenerationFactWithEffect(ctx context.Context, int
 			}
 		}
 		if checkDispatch && binding != "" && prior != nil && prior.State == imageagent.GenerationPrepared {
-			var rows []slotExternalEffectV3Record
-			query := tx.Select("generation_fact_json").Where("length(generation_fact_json) > 0")
-			if d.IsPlatformProductImageRouteReference(intent.RouteReference) {
-				// Only compare overage facts from the same server-owned route.
-				// Match marshaled keys before decoding so unrelated facts stay outside this lookup.
-				field := "CAST(generation_fact_json AS TEXT)"
-				if tx.Dialector.Name() == "postgres" {
-					field = "encode(generation_fact_json, 'escape')"
-				}
-				query = query.Where(field+" LIKE ? AND "+field+" LIKE ?", `%"RouteReference":"`+intent.RouteReference+`"%`, `%"ObservedOverage":%`)
-			} else {
-				query = query.Where("tenant_id = ?", intent.Identity.TenantID)
-			}
-			if err := query.Find(&rows).Error; err != nil {
+			stopped, err := referenceImageBindingStopped(tx, intent, binding)
+			if err != nil {
 				return err
 			}
-			for _, row := range rows {
-				fact, err := decodeGenerationFact(row.GenerationFactJSON)
-				if err != nil {
-					return err
-				}
-				if fact.ObservedOverage != (imageagent.GenerationSuccess{}) && fact.Intent.ReferenceImageBindingDigest() == binding {
-					return imageagent.ErrReferenceImageBindingStopped
-				}
+			if stopped {
+				return imageagent.ErrReferenceImageBindingStopped
 			}
 		}
 		next, err := change(prior, row)
@@ -235,6 +217,41 @@ func (r *gormRepository) mutateGenerationFactWithEffect(ctx context.Context, int
 		return imageagent.GenerationFact{}, err
 	}
 	return result, nil
+}
+
+func (r *gormRepository) PlatformProductImageDispatchStopped(ctx context.Context, intent imageagent.GenerationIntent) (bool, error) {
+	if !d.IsPlatformProductImageRouteReference(intent.RouteReference) || intent.ReferenceImageBindingDigest() == "" {
+		return false, imageagent.ErrValidation
+	}
+	return referenceImageBindingStopped(r.db.WithContext(ctx), intent, intent.ReferenceImageBindingDigest())
+}
+
+func referenceImageBindingStopped(db *gorm.DB, intent imageagent.GenerationIntent, binding string) (bool, error) {
+	query := db.Select("generation_fact_json").Where("length(generation_fact_json) > 0")
+	if d.IsPlatformProductImageRouteReference(intent.RouteReference) {
+		// Match marshaled keys before decoding so unrelated facts stay outside this lookup.
+		field := "CAST(generation_fact_json AS TEXT)"
+		if db.Dialector.Name() == "postgres" {
+			field = "encode(generation_fact_json, 'escape')"
+		}
+		query = query.Where(field+" LIKE ? AND "+field+" LIKE ?", `%"RouteReference":"`+intent.RouteReference+`"%`, `%"ObservedOverage":%`)
+	} else {
+		query = query.Where("tenant_id = ?", intent.Identity.TenantID)
+	}
+	var rows []slotExternalEffectV3Record
+	if err := query.Find(&rows).Error; err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		fact, err := decodeGenerationFact(row.GenerationFactJSON)
+		if err != nil {
+			return false, err
+		}
+		if fact.ObservedOverage != (imageagent.GenerationSuccess{}) && fact.Intent.ReferenceImageBindingDigest() == binding {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func decodeGenerationFact(encoded []byte) (imageagent.GenerationFact, error) {

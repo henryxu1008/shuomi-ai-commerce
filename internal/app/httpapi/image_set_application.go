@@ -289,7 +289,8 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	}
 	capacity, maxActivities := imageapp.NewConfigurationCapacity(configPool.Stats().MaxOpenConnections)
 	workerRepository := imagestore.NewOrganizationRepository(workerDB)
-	quotes, err := imageworker.NewImageGenerationQuoteReader(current.ImageAgent.Generation, currentPolicies)
+	platformStop, _ := apiRepository.(imageagent.PlatformProductImageStopReader)
+	quotes, err := imageworker.NewImageGenerationQuoteReader(current.ImageAgent.Generation, currentPolicies, platformStop)
 	if err != nil {
 		return nil, empty, err
 	}

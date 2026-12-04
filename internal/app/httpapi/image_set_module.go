@@ -1014,7 +1014,7 @@ func writeFullImageError(c *gin.Context, err error, mutation bool) {
 		c.JSON(http.StatusConflict, gin.H{"code": "IMAGE_BLOCKED"})
 	case errors.Is(err, imageagent.ErrBudgetQuoteUnavailable):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"code": "IMAGE_UNAVAILABLE"})
-	case errors.Is(err, imageagent.ErrImageRouteChanged):
+	case errors.Is(err, imageagent.ErrImageRouteChanged), errors.Is(err, imageagent.ErrReferenceImageBindingStopped):
 		c.JSON(http.StatusConflict, gin.H{"code": "IMAGE_ROUTE_CHANGED"})
 	case errors.Is(err, asset.ErrInvalidApproval), errors.Is(err, asset.ErrInvalidInventoryScope):
 		c.JSON(http.StatusBadRequest, gin.H{"code": "INVALID_IMAGE_SELECTION"})
