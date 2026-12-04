@@ -131,7 +131,7 @@ export function RolePermissions({ scope, organizationName }: { scope: MemberScop
           </div>
           <Button asChild variant="outline"><Link href="/workbench/account/organization/members" prefetch={false}>管理成员角色</Link></Button>
         </section>
-        {creating && <AccountDialog title="新建角色" onClose={closeDialog} className={styles.permissionDialog}>
+        {creating && <AccountDialog title="新建角色" onClose={closeDialog}>
           {error && <p className={styles.notice} role="alert">{error}</p>}
           <NewRole data={data} disabled={locked || !data.canCreate} cancel={closeDialog} submit={(name, modules) => void run({ key: crypto.randomUUID(), id: "", input: { name, modules } })} />
         </AccountDialog>}
@@ -166,7 +166,9 @@ function RoleEditor({ role, data, disabled, busy, onCancel, onSave }: {
   return <section className={styles.configuration} aria-label="角色模块权限">
     <h3>{role.name}</h3>
     <p>{role.system ? "管理员的模块权限由系统管理，仅供查看。" : "角色控制可使用的业务模块。企业管理和财务权限按现有授权单独管理。"}</p>
-    <ModuleTree catalog={data.catalog} modules={modules} disabled={disabled || !editable} change={setModules} readOnly={!editable} />
+    <div className={styles.permissionTree} tabIndex={0} role="region" aria-label="模块权限列表">
+      <ModuleTree catalog={data.catalog} modules={modules} disabled={disabled || !editable} change={setModules} readOnly={!editable} />
+    </div>
     <footer>
       <Button variant="outline" disabled={busy} onClick={onCancel}>{editable ? "取消" : "关闭"}</Button>
       {editable && <Button disabled={disabled || !changed} onClick={() => onSave(modules)}>保存</Button>}

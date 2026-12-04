@@ -1,5 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
+import { useId } from "react";
+import type { EnterpriseRoles } from "@/lib/api/enterprise-roles";
 import { getMemberSummary, MemberScope } from "@/lib/api/members";
 import { getInvitationSummary } from "@/lib/api/invitations";
 import { getAccountAudit } from "@/lib/api/account-audit";
@@ -83,6 +85,49 @@ const names: Record<string, string> = {
   "workbench.commercial.purchase": "购买套餐",
   "workbench.commercial.wallet_topup": "钱包充值",
 };
+type NamedPermission = { id: string; label?: string };
+
+export function MemberPermissionDetails({ permissions, catalog, catalogLoading, catalogUnavailable }: {
+  permissions: readonly string[];
+  catalog: EnterpriseRoles["catalog"];
+  catalogLoading: boolean;
+  catalogUnavailable: boolean;
+}) {
+  const headingId = useId();
+  const granted = [...new Set(permissions)];
+  const modules = catalog.filter(module => module.available);
+  const sections = new Map<string, NamedPermission[]>(modules.map(module => [module.group, []]));
+  for (const id of granted) {
+    const matches = modules.filter(module => module.permissions.includes(id));
+    const groups = new Set(matches.map(module => module.group));
+    const group = groups.size > 1 ? "跨模块权限" : ([...groups][0] ?? "其他权限");
+    const exactLabels = new Set(matches.filter(module => module.permissions.length === 1).map(module => module.label));
+    const label = Object.hasOwn(names, id) ? names[id] : exactLabels.size === 1 ? [...exactLabels][0] : undefined;
+    const section = sections.get(group) ?? [];
+    section.push({ id, label });
+    sections.set(group, section);
+  }
+  return <section className={styles.permissionDetails} aria-labelledby={headingId}>
+    <header>
+      <h3 id={headingId}>已授予权限</h3>
+      <p>{granted.length ? "共 " + granted.length + " 项权限" : "无已授予权限"}</p>
+    </header>
+    {catalogLoading && <p role="status">正在读取权限分类…</p>}
+    {catalogUnavailable && <p role="status">暂时无法按模块分类。</p>}
+    <div className={styles.permissionGroups}>
+      {[...sections].filter(([, items]) => items.length > 0).map(([group, items]) => {
+        const named = items.filter(item => item.label);
+        const unnamed = items.length - named.length;
+        return <section key={group} className={styles.permissionGroup}>
+          <header><h4>{group}</h4><span>{items.length} 项</span></header>
+          {named.length > 0 && <ul>{named.map(item => <li key={item.id}>{item.label}</li>)}</ul>}
+          {named.length > 0 && unnamed > 0 && <p>另有 {unnamed} 项权限</p>}
+        </section>;
+      })}
+    </div>
+  </section>;
+}
+
 export function PermissionScope({ permissions }: { permissions: string[] }) {
   return permissions.length ? (
     <details>
