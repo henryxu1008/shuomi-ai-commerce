@@ -21,7 +21,10 @@ it("opens the four sourcing paths from the Supply Market overview",()=>{
  renderPage();
  expect(fixture.redirect).not.toHaveBeenCalled();
  expect(screen.getByRole("heading",{level:1,name:"发现优质货源，连接多元供货渠道"})).toBeVisible();
- const steps=Array.from(screen.getByRole("list",{name:"供应市场使用流程"}).children);
+ const guide=screen.getByRole("list",{name:"供应市场使用流程"});
+ const destinations=screen.getByRole("navigation",{name:"供应市场入口"});
+ expect(guide.compareDocumentPosition(destinations) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ const steps=Array.from(guide.children);
  expect(steps.map(step=>step.querySelector("h2")?.textContent)).toEqual(["发现货源","筛选商品","货盘对接","优选合作"]);
  for(const [name,path] of [
   ["浏览硕米自营","official"],["浏览硕米优选","selected"],["查看货盘集成","catalogs"],["查看优选申请","applications"],

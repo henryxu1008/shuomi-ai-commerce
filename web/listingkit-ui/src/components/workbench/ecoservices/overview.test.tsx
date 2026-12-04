@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ServicesPage from "@/app/workbench/services/page";
 import { firstConnectedConsoleEntry } from "@/lib/workbench/console-primary-entry";
@@ -17,11 +17,12 @@ it("keeps the primary ecosystem introduction separate from its service catalog",
   render(<ServicesPage />);
   expect(redirect).not.toHaveBeenCalled();
   expect(screen.getByRole("heading", { level: 1, name: "连接专业服务资源，补齐跨境经营关键环节" })).toBeVisible();
+  const entries = within(screen.getByRole("navigation", { name: "生态服务入口" }));
   for (const [name, href] of [
     ["浏览服务市场", "/workbench/services/market"],
     ["查看我的服务", "/workbench/services/mine"],
     ["了解入驻要求", "/workbench/services/join"],
-  ]) expect(screen.getByRole("link", { name: new RegExp(name) })).toHaveAttribute("href", href);
+  ]) expect(entries.getByRole("link", { name: new RegExp(name) })).toHaveAttribute("href", href);
   expect(screen.queryByRole("button", { name: /全部服务/ })).not.toBeInTheDocument();
   expect(firstConnectedConsoleEntry("/workbench/services", { ecoservicesAvailable: true })).toBe("/workbench/services");
 });

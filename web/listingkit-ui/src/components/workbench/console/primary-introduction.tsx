@@ -2,7 +2,9 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Card } from "@/components/ui/card";
 import styles from "../data-services/data-services-overview.module.css";
-import { ConsolePage } from "./console-page";
+import { Button } from "@/components/ui/button";
+import { MarketLandingHeader } from "./market-landing-header";
+import landingStyles from "./market-landing.module.css";
 import homeStyles from "./primary-introduction.module.css";
 
 const introductions = {
@@ -38,12 +40,21 @@ const introductions = {
   },
   agents: {
     label: "智能市场",
-    subtitle: "查找适合你业务的智能体，管理企业已启用的智能体，或提交定制需求。",
+    title: "打造属于自己的 AI 电商团队",
+    subtitle: "发现适合当前业务的智能体，管理企业已启用的能力，或提交专属定制需求。",
     entries: [
       ["智能体市场", "按业务场景查找智能体，查看适用范围和所需资料。", "浏览智能体", "/workbench/agents/market"],
-      ["我的智能体", "查看当前企业的智能体状态，有权限的成员可启用和配置。", "管理智能体", "/workbench/agents/mine"],
+      ["我的智能体", "查看当前企业的智能体状态，有权限的成员可启用和配置。", "查看我的智能体", "/workbench/agents/mine"],
       ["智能体定制", "提交专属业务需求，由专员评估方案、周期和费用。", "了解定制服务", "/workbench/agents/custom"],
     ],
+    capabilityTitle: "智能体适用场景",
+    capabilities: [
+      ["商品内容", "按目标语言整理标题、描述和卖点，确认后再采用建议。"],
+      ["商品图片", "按支持的工作方式处理商品图片，核对结果再保存。"],
+      ["选品对比", "比较已有商品资料，查看差异和还需补充的信息。"],
+      ["店铺诊断", "根据可读取的经营资料了解异常和改进建议。"],
+    ],
+    flowTitle: "如何开始使用",
     steps: [
       ["查找智能体", "从智能体市场挑选适合业务的智能体。"],
       ["查看使用条件", "确认适用范围、所需资料和费用。"],
@@ -51,8 +62,8 @@ const introductions = {
       ["进入业务页面", "按智能体提供的入口开始使用。"],
     ],
     notes: [
-      ["执行前的准备", "使用 AI 前，请确认模型、费用规则和可用预算已配置。"],
-      ["使用权益和费用", "各智能体的使用条件、权益和费用以对应页面为准。"],
+      ["启用后在哪里使用", "在「我的智能体」管理和配置，按各智能体提供的入口使用。"],
+      ["执行前的准备", "使用 AI 前请确认模型、费用和预算。定制方案由专员评估。"],
     ],
   },
   skills: {
@@ -75,21 +86,30 @@ const introductions = {
   },
   tools: {
     label: "工具市场",
+    title: "连接工具能力，让业务流程更高效",
     subtitle: "浏览官方工具、管理企业已启用的工具，或提交定制需求。",
     entries: [
       ["官方工具", "查找官方工具，了解用途、适用范围和使用要求。", "浏览官方工具", "/workbench/tools/official"],
-      ["我的工具", "查看企业已启用的工具、授权和配置。", "管理工具", "/workbench/tools/mine"],
+      ["我的工具", "查看企业已启用的工具、授权和配置。", "管理我的工具", "/workbench/tools/mine"],
       ["工具定制", "提交采集、系统连接或自动化需求，由专员评估报价。", "了解定制服务", "/workbench/tools/custom"],
     ],
+    capabilityTitle: "面向日常运营的工具能力",
+    capabilities: [
+      ["商品资料采集", "采集商品标题、主图和规格等信息，为后续处理提供资料。"],
+      ["本地插件", "在已启用的工具中查看适用平台和插件下载说明。"],
+      ["企业工具管理", "查看企业已启用的工具及其配置、权限和使用方式。"],
+      ["系统连接与定制", "说明业务目标、数据来源与预期成果，供专员评估。"],
+    ],
+    flowTitle: "标准工具使用流程",
     steps: [
       ["挑选工具", "从官方工具中找到适合当前业务的工具。"],
       ["查看使用条件", "确认适用范围、授权要求、额度和费用。"],
       ["完成授权和配置", "在「我的工具」管理已启用的工具。"],
-      ["进入业务页面", "按工具说明在支持的业务中使用。"],
+      ["按需使用", "按工具说明在支持的业务中使用。"],
     ],
     notes: [
-      ["商品采集", "可使用本地插件，在线入口以当前开放情况为准。"],
-      ["服务费用与交付", "工具费用以对应页面说明为准，定制交付以评估和报价结果为准。"],
+      ["工具启用后在哪里使用", "可在「我的工具」查看使用入口，在线采集以当前开放情况为准。"],
+      ["授权要求与服务费用", "工具费用以对应页面为准，定制交付以评估和报价结果为准。"],
     ],
   },
   orders: {
@@ -157,62 +177,76 @@ type MarketIntroductionProps = IntroductionProps & {
   available: readonly boolean[];
 };
 
+const marketTones = ["blue", "teal", "purple", "amber"];
+
 function MarketIntroduction({ kind, available, entryHrefs, notice, actions, children }: MarketIntroductionProps) {
   const market = introductions[kind];
+  const headingId = kind + "-home";
 
   return (
-    <ConsolePage className={styles.page} title={market.label} description={market.subtitle} actions={actions}>
-      <div className={homeStyles.marketContent}>
-        {notice ? <p role="status">{notice}</p> : null}
-        <nav className={homeStyles.marketEntries} aria-label={market.label + "入口"}>
-          {market.entries.map(([title, description, action, href], index) => {
-            const titleId = `${kind}-entry-${index}`;
-            const descriptionId = titleId + "-description";
-            const actionId = titleId + "-action";
-            const entry = (
-              <>
-                <h2 id={titleId}>{title}</h2>
-                <p id={descriptionId} className={styles.description}>{description}</p>
-              </>
-            );
-            return available[index] ? (
-              <Link key={href} href={entryHrefs?.[index] ?? href} prefetch={false} className={styles.entry}
-                aria-labelledby={titleId + " " + actionId} aria-describedby={descriptionId}>
-                {entry}
-                <span id={actionId} className={homeStyles.marketAction}>{action} <span aria-hidden="true">→</span></span>
-              </Link>
-            ) : (
-              <Card key={href} className={styles.entry} data-state="unavailable">
-                {entry}
-                <span className={homeStyles.marketUnavailable}>暂未启用</span>
-              </Card>
-            );
-          })}
-        </nav>
+    <section className={landingStyles.page} aria-labelledby={headingId} data-market={kind}>
+      <MarketLandingHeader id={headingId} label={market.label} title={market.title} description={market.subtitle}>
+        {actions}
+      </MarketLandingHeader>
+      {notice ? <p role="status">{notice}</p> : null}
+
+      <nav className={homeStyles.marketEntries} aria-label={market.label + "入口"}>
+        {market.entries.map(([title, description, action, href], index) => {
+          const titleId = `${kind}-entry-${index}`;
+          const actionId = titleId + "-action";
+          return (
+            <Card key={href} className={homeStyles.marketEntry} data-market-tone={marketTones[index]}>
+              <h2 id={titleId}>{title}</h2>
+              <p>{description}</p>
+              {available[index] ? (
+                <Button asChild className={homeStyles.marketAction} variant={kind === "tools" ? "secondary" : "default"}>
+                  <Link href={entryHrefs?.[index] ?? href} prefetch={false} aria-labelledby={titleId + " " + actionId}>
+                    <span id={actionId}>{action}</span>
+                  </Link>
+                </Button>
+              ) : <span className={homeStyles.marketUnavailable}>暂未启用</span>}
+            </Card>
+          );
+        })}
+      </nav>
+
+      <section className={homeStyles.marketCapabilities} aria-labelledby={kind + "-capabilities"}>
+        <h2 id={kind + "-capabilities"}>{market.capabilityTitle}</h2>
+        <div className={homeStyles.marketCapabilityGrid}>
+          {market.capabilities.map(([title, detail], index) => (
+            <Card className={homeStyles.marketCapability} key={title} data-market-tone={marketTones[index]}>
+              <h3>{title}</h3>
+              <p>{detail}</p>
+            </Card>
+          ))}
+        </div>
+      </section>
+
+      <div className={homeStyles.marketDetails}>
         <section className={homeStyles.marketGuide} aria-labelledby={kind + "-usage"}>
-          <h2 id={kind + "-usage"}>使用流程</h2>
-          <ol className={homeStyles.marketSteps}>
-            {market.steps.map(([title, detail]) => (
-              <li key={title}>
-                <h3>{title}</h3>
-                <p>{detail}</p>
+          <h2 id={kind + "-usage"}>{market.flowTitle}</h2>
+          <ol className={homeStyles.marketSteps} role="list">
+            {market.steps.map(([title, detail], index) => (
+              <li key={title} data-market-tone={marketTones[index]}>
+                <span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+                <div>
+                  <h3>{title}</h3>
+                  <p>{detail}</p>
+                </div>
               </li>
             ))}
           </ol>
         </section>
-        {children}
-        <section className={homeStyles.marketGuide} aria-labelledby={kind + "-conditions"}>
-          <h2 id={kind + "-conditions"}>使用说明</h2>
-          <dl className={homeStyles.marketNotes}>
-            {market.notes.map(([label, detail]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{detail}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
+        <aside className={homeStyles.marketNotes} aria-label="使用说明">
+          {market.notes.map(([label, detail]) => (
+            <Card key={label} className={homeStyles.marketNote}>
+              <h2>{label}</h2>
+              <p>{detail}</p>
+            </Card>
+          ))}
+        </aside>
       </div>
-    </ConsolePage>
+      {children}
+    </section>
   );
 }

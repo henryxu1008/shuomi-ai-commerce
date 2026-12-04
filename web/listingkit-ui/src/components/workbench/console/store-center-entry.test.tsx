@@ -49,6 +49,9 @@ it("shows the available store entries in sidebar order", () => {
     "/workbench/store-orders",
     "/workbench/store-orders/fulfill?step=purchase",
   ]);
+  expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "店铺业务如何协同" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "经营分析与 AI 任务" })).toBeVisible();
 });
 
 it("keeps the orders homepage for members who can view platform records", () => {
