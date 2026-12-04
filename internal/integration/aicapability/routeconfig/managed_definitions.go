@@ -106,6 +106,7 @@ type modelDefinitions struct {
 	values      []Definition
 	label       string
 	reason      string
+	model       string
 }
 
 func (r *ManagedDefinitions) read(ctx context.Context, org string, ref d.ModelBindingReference) (modelDefinitions, error) {

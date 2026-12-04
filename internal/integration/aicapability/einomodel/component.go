@@ -35,6 +35,7 @@ import (
 type AdapterKind string
 
 const (
+	AdapterGRSaiResponses        AdapterKind = "grsai-responses"
 	AdapterOpenAICompatible      AdapterKind = "openai-compatible"
 	AdapterClaudeNative          AdapterKind = "claude-native"
 	AdapterGoogleInteractions    AdapterKind = "google-interactions"
@@ -79,6 +80,8 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 	}
 	maxTokens := cfg.MaximumOutputTokens
 	switch cfg.Adapter {
+	case AdapterGRSaiResponses:
+		return newGRSaiResponsesComponent(cfg, guard), nil
 	case AdapterGoogleGenerateContent:
 		thinking := geminiThinkingConfig(cfg.ThinkingMode)
 		if thinking == nil {
@@ -211,6 +214,9 @@ func validEndpoint(raw string) bool {
 func ValidEndpoint(raw string) bool { return validEndpoint(raw) }
 
 func ValidAdapterEndpoint(adapter AdapterKind, raw string) bool {
+	if adapter == AdapterGRSaiResponses {
+		return raw == credential.GRSaiResponsesBaseURL
+	}
 	if adapter == AdapterGoogleGenerateContent {
 		u, err := url.Parse(raw)
 		return err == nil && validEndpoint(raw) && (u.Path == "" || u.Path == "/")
@@ -230,7 +236,7 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		limit = aicapability.MaximumChatImageWire
 	}
 	if (cfg.Adapter != AdapterOpenAICompatible && cfg.Adapter != AdapterClaudeNative && cfg.Adapter != AdapterGoogleInteractions &&
-		cfg.Adapter != AdapterGoogleGenerateContent && cfg.Adapter != AdapterQwenCompatible) ||
+		cfg.Adapter != AdapterGoogleGenerateContent && cfg.Adapter != AdapterQwenCompatible && cfg.Adapter != AdapterGRSaiResponses) ||
 		!ValidAdapterEndpoint(cfg.Adapter, cfg.Endpoint) || cfg.ModelID == "" || cfg.MaximumOutputTokens < 1 ||
 		cfg.MaximumOutputTokens > 65536 || cfg.MaximumRequestBytes < 1 ||
 		cfg.MaximumRequestBytes > limit || cfg.MaximumResponseBytes < 1 ||
@@ -250,6 +256,10 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 	}
 	if cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy && (credential.CompatibleBaseURL(cfg.Endpoint) != cfg.Endpoint ||
 		cfg.MaximumOutputTokens > 4096 || cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1) {
+		return nil, ErrInvalid
+	}
+	if cfg.Adapter == AdapterGRSaiResponses && (cfg.UsageOnly || cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1 ||
+		cfg.MaximumOutputTokens > 4096 || cfg.SingleImage != nil || cfg.chatImages != nil || cfg.visionText != nil) {
 		return nil, ErrInvalid
 	}
 	if cfg.Adapter == AdapterGoogleGenerateContent {
@@ -343,6 +353,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.URL.Scheme != g.endpoint.Scheme || !strings.EqualFold(req.URL.Host, g.endpoint.Host) ||
 		!strings.HasPrefix(req.URL.EscapedPath(), strings.TrimSuffix(g.endpoint.EscapedPath(), "/")+"/") ||
 		req.URL.RawQuery != "" || req.URL.Fragment != "" || req.Body == nil ||
+		g.cfg.Adapter == AdapterGRSaiResponses && (req.URL.EscapedPath() != "/v1/responses" || req.URL.ForceQuery || req.URL.User != nil) ||
 		(g.cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || g.cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy) && req.URL.EscapedPath() != "/v1/chat/completions" ||
 		(g.cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || g.cfg.chatImages != nil) && req.URL.EscapedPath() != "/v1/chat/completions" ||
 		g.cfg.Adapter == AdapterGoogleInteractions && req.URL.EscapedPath() != "/v1beta/interactions" ||
@@ -389,7 +400,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, ErrOutcomeUnknown
 	}
 	diagnostic.response(response.StatusCode, response.Header.Get("X-Request-Id"), nil, g.cfg.Adapter)
-	if g.cfg.Adapter == AdapterGoogleInteractions && (response.StatusCode != http.StatusOK || !strings.HasPrefix(response.Header.Get("Content-Type"), "application/json")) {
+	if (g.cfg.Adapter == AdapterGoogleInteractions || g.cfg.Adapter == AdapterGRSaiResponses) && (response.StatusCode != http.StatusOK || !strings.HasPrefix(response.Header.Get("Content-Type"), "application/json")) {
 		_ = response.Body.Close()
 		diagnostic.emit(req.Context(), "response", "http_or_content_type_rejected")
 		return nil, ErrOutcomeUnknown
@@ -440,6 +451,9 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 			usage = ObservedUsage{}
 		}
 		var providerID string
+		if g.cfg.Adapter == AdapterGRSaiResponses {
+			usage, providerID = observeGRSaiResponsesUsage(raw, g.cfg)
+		}
 		if g.cfg.Adapter == AdapterGoogleInteractions {
 			parsed := googleinteractions.Observe(raw, g.cfg.MaximumOutputTokens)
 			usage = ObservedUsage{PromptTokens: parsed.PromptTokens, CompletionTokens: parsed.CompletionTokens, TotalTokens: parsed.TotalTokens, Known: parsed.UsageKnown}
@@ -456,6 +470,9 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func validWire(raw []byte, cfg GuardConfig) bool {
+	if cfg.Adapter == AdapterGRSaiResponses {
+		return validGRSaiResponsesWire(raw, cfg)
+	}
 	if cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
 		return validBoundedOpenAITextWire(raw, cfg.ModelID, cfg.MaximumOutputTokens)
 	}

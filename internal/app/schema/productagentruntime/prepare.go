@@ -38,14 +38,18 @@ func PrepareManagedModelChannels(ctx context.Context, db *gorm.DB) (Result, erro
 }
 
 func PrepareOwnedGRSaiProductImage(ctx context.Context, db *gorm.DB) (Result, error) {
-	return prepareOwnedProductImage(ctx, db, "owned-grsai-product-image", channelstore.EnableGRSaiImageRegistration)
+	return prepareChannelTemplate(ctx, db, "owned-grsai-product-image", channelstore.EnableGRSaiImageRegistration)
 }
 
 func PrepareOwnedToAPIsProductImage(ctx context.Context, db *gorm.DB) (Result, error) {
-	return prepareOwnedProductImage(ctx, db, "owned-toapis-product-image", channelstore.EnableToAPIsImageRegistration)
+	return prepareChannelTemplate(ctx, db, "owned-toapis-product-image", channelstore.EnableToAPIsImageRegistration)
 }
 
-func prepareOwnedProductImage(ctx context.Context, db *gorm.DB, target string, enable func(context.Context, *gorm.DB) (bool, error)) (Result, error) {
+func PreparePlatformGRSaiText(ctx context.Context, db *gorm.DB) (Result, error) {
+	return prepareChannelTemplate(ctx, db, "platform-grsai-text", channelstore.EnableGRSaiResponsesRegistration)
+}
+
+func prepareChannelTemplate(ctx context.Context, db *gorm.DB, target string, enable func(context.Context, *gorm.DB) (bool, error)) (Result, error) {
 	return prepare(ctx, db, target, "product_agent_owner", func(tx *gorm.DB, result *Result) error {
 		if !routestore.ManagedChannelSchemaInstalled(ctx, tx) {
 			return errors.New("managed channels schema is unavailable")

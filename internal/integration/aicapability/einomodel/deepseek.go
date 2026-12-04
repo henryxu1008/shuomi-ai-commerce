@@ -11,6 +11,9 @@ import (
 const DashScopeDeepSeekV41FlashNonThinkingPolicy = "dashscope-deepseek-v4.1-flash-nonthinking-v1"
 
 func validFixedAdapterPolicy(adapter AdapterKind, provider, modelID, policy string) bool {
+	if adapter == AdapterGRSaiResponses || policy == GRSaiResponsesPolicy {
+		return adapter == AdapterGRSaiResponses && provider == "grsai" && policy == GRSaiResponsesPolicy
+	}
 	switch policy {
 	case TitlePilotOpenAIAdapterPolicy, OpenAIMiniTextAdapterPolicy, RegisteredCompatibleMiniPolicy, aicapability.ChatImageAdapterPolicy:
 		return adapter == AdapterOpenAICompatible && provider == "openai" && modelID == aicapability.SingleImageMiniModel
