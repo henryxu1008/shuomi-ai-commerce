@@ -147,6 +147,68 @@ func TestBailianProjectStepFitsPlanningBudgetWithExistingMessages(t *testing.T) 
 	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
 }
 
+func TestBailianBusinessPlanningFitsTwoMessagesAtExistingLimit(t *testing.T) {
+	profile := testProfile()
+	profile.AdapterKind = string(einomodel.AdapterBailianResponses)
+	profile.AdapterPolicyVersion = einomodel.BailianShortBusinessPolicy
+	profile.PromptVersion = BailianProductContextPromptVersion
+	profile.MaximumPromptTokens = 2400
+	profile.MaximumCompletionTokens = 400
+	owner := aiworkbench.Scope{OrganizationID: "111111111111111111", ActorID: "222222222222222222"}
+	frozen := aiworkbench.FrozenScope{
+		Owner: owner, ConversationID: "conversation-1", MemberID: "333333333333333333",
+		Scope: aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"},
+	}
+	selection := aiworkbench.TaskSelection{
+		Subject: aiworkbench.Subject{Kind: "own_product", ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			CatalogVersion: "2", PublicationID: "review:" + strings.Repeat("a", 64)},
+		Capability: aiworkbench.ContentTaskKind,
+		Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true},
+	}
+	history := []aiworkbench.Message{
+		{ID: "message-1", ConversationID: frozen.ConversationID, Sequence: 1, Author: aiworkbench.AuthorUser,
+			Content: "请为已选商品拟一份英文描述方案。仅用已保存的资料，保留核实的颜色尺码，省略内部备注，生成后交人工审核。"},
+		{ID: "message-2", ConversationID: frozen.ConversationID, Sequence: 2, Author: aiworkbench.AuthorUser,
+			Content: "请保留黑白颜色和已标注的尺码范围。只规划英文描述，依据原商品信息准备草稿并请人工审核，不要增加新规格。"},
+	}
+	request := Request{Scope: owner, MemberID: frozen.MemberID, InvocationID: "invocation-1",
+		FrozenScope: &frozen, TaskSelection: &selection, Profile: profile,
+		History: history[:1], ProductContext: &ProductContext{Title: "Black and White Cotton T-Shirt", Description: "Cotton shirt in black and white."}}
+	single, err := Prepare(request)
+	require.NoError(t, err)
+	require.Contains(t, single.Identity.Prompt, selection.Subject.ID, "the previously admitted envelope keeps its original representation")
+	require.NotContains(t, single.Identity.Prompt, `"selected_context_digest"`)
+
+	request.History = history
+	standard := request
+	standard.Profile.AdapterPolicyVersion = einomodel.BailianResponsesPolicy
+	_, err = Prepare(standard)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+	prepared, err := Prepare(request)
+	require.NoError(t, err)
+	require.LessOrEqual(t, prepared.Quote.MaximumTokens, int64(2800))
+	require.Contains(t, prepared.Identity.Prompt, history[0].Content)
+	require.Contains(t, prepared.Identity.Prompt, history[1].Content)
+	require.Contains(t, prepared.Identity.Prompt, request.ProductContext.Description)
+	require.Contains(t, prepared.Identity.Prompt, `"task_selection":{"targetLanguage":"en-US","description":true}`)
+	require.Contains(t, prepared.Identity.Prompt, `"selected_context_digest"`)
+	require.NotContains(t, prepared.Identity.Prompt, selection.Subject.ID)
+	replayed, err := Prepare(request)
+	require.NoError(t, err)
+	require.Equal(t, prepared, replayed)
+
+	newSelection := selection
+	newSelection.Subject.CatalogVersion = "3"
+	request.TaskSelection = &newSelection
+	newVersion, err := Prepare(request)
+	require.NoError(t, err)
+	require.NotEqual(t, prepared.Quote.InputHash, newVersion.Quote.InputHash)
+
+	request.History[1].Content = strings.Repeat("补充说明", 100)
+	_, err = Prepare(request)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+}
+
 func TestStrictPlanningDecisionRejectsModelSelectedExecutionFacts(t *testing.T) {
 	for _, raw := range []string{
 		`{"mode":"READY","assistant_text":"Okay","goal_summary":"Title","operation_id":"other"}`,
