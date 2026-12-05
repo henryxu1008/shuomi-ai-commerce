@@ -19,6 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	k "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	canonicalinspect "github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	skill "github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 )
@@ -195,7 +196,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		(!m.content || !in.ContentSelection.DescriptionOnly() || in.Binding.ContextKind != "own_product" || in.Binding.TargetPlatform != "product" ||
 			!in.WorkbenchContextRef.Valid() || !in.SkillVersionRef.Absent() || !in.ContextSnapshotRef.Absent() ||
 			snapshot.Template != nil || snapshot.KnowledgeBaseID != "" || !snapshot.Request.ManualReviewOnly ||
-			!snapshot.Request.ScheduledSource.Absent() || snapshot.Request.Limits.ModelCalls > 2 ||
+			!snapshot.Request.ScheduledSource.Absent() || snapshot.Request.Limits.ModelCalls != 1 ||
 			p.profile.AdapterPolicyVersion != governed.BailianDescriptionPilotPolicy ||
 			p.profile.PromptVersion != in.PromptVersion) {
 		return p, agent.ErrUnavailable
@@ -262,10 +263,12 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 				in.History[i].Output = append(json.RawMessage(nil), in.History[i].Output...)
 			}
 		} else if shortDescriptionPilot {
-			raw := in.History[i].Output
-			if len(raw) != 0 && (!json.Valid(raw) || !evidenceFits(raw)) {
+			observation := &in.History[i]
+			if len(in.History) != 1 || observation.Tool != canonicalinspect.Definition().Ref ||
+				observation.AuditStatus != commercetool.AuditStatusRecorded || observation.InvocationID != "" || !agent.ValidID(observation.CallID) {
 				return p, agent.ErrInvalid
 			}
+			observation.Output, err = ShortDescriptionEvidence(observation.Output)
 		} else if m.content {
 			in.History[i].Output, err = ContentEvidenceForPrompt(in.History[i].Output, in.ContentSelection)
 		} else {
@@ -302,13 +305,26 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		}
 		in.WorkbenchContextRef = agent.WorkbenchContextRef{}
 	}
-	prompt, err := json.Marshal(struct {
-		WorkContext  any `json:",omitempty"`
-		Input        agent.ModelInput
-		AllowedTools []commercetool.ToolRef
-		Knowledge    *k.ContextBundle `json:",omitempty"`
-		Skill        *skill.Package   `json:",omitempty"`
-	}{workContext, in, allowedTools, p.knowledge, p.skill})
+	var prompt []byte
+	if shortDescriptionPilot {
+		input := struct {
+			GoalSummary      string
+			ContentSelection reviewproposal.ContentSelection
+			History          []agent.Observation
+		}{in.GoalSummary, in.ContentSelection, in.History}
+		prompt, err = json.Marshal(struct {
+			WorkContext any
+			Input       any
+		}{workContext, input})
+	} else {
+		prompt, err = json.Marshal(struct {
+			WorkContext  any `json:",omitempty"`
+			Input        agent.ModelInput
+			AllowedTools []commercetool.ToolRef
+			Knowledge    *k.ContextBundle `json:",omitempty"`
+			Skill        *skill.Package   `json:",omitempty"`
+		}{workContext, in, allowedTools, p.knowledge, p.skill})
+	}
 	if err != nil {
 		return p, agent.ErrInvalid
 	}
@@ -367,6 +383,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		AgentRunID: in.AgentRunID,
 		System:     system, Prompt: string(prompt), Profile: p.profile}
 	p.quote, err = aicapability.QuoteText(p.text)
+	if shortDescriptionPilot && errors.Is(err, aicapability.ErrTextInputLimit) {
+		return p, agent.ErrDescriptionInputLimit
+	}
 	if err != nil {
 		return p, err
 	}
@@ -385,6 +404,9 @@ func (m *AgentTextModel) Quote(ctx context.Context, in agent.ModelInput) (agent.
 
 func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {
 	result := agent.ModelResult{InvocationID: in.InvocationID}
+	if in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion && len(in.History) != 1 {
+		return result, agent.ErrUnavailable
+	}
 	p, err := m.prepare(ctx, in)
 	if err != nil || p.upper != in.UpperBound || !agent.ValidID(in.InvocationID) {
 		return result, agent.ErrUnavailable

@@ -41,6 +41,7 @@ const (
 	StopInvalidOutput           StopReason = "invalid_model_output"
 	StopTool                    StopReason = "tool_error"
 	StopAudit                   StopReason = "audit_unavailable"
+	StopDescriptionInputLimit   StopReason = "description_input_limit"
 	StopDependency              StopReason = "dependency_unavailable"
 	StopModelUnknown            StopReason = "model_outcome_unknown"
 	StopExecutionOutcomeUnknown StopReason = "execution_outcome_unknown"
@@ -207,6 +208,10 @@ type ModelResult struct {
 	InvocationID        string
 	Usage               ObservedUsage
 }
+
+// ErrDescriptionInputLimit is returned during quotation before any model
+// invocation or reservation when complete short-description evidence exceeds the bound.
+var ErrDescriptionInputLimit = errors.New("short description input exceeds its budget")
 
 // ErrModelNotDispatched is returned only by the governed adapter after it has
 // confirmed no provider send and resolved any reservation owned by this call.

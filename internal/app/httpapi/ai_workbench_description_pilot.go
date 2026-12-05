@@ -76,7 +76,7 @@ func (w *aiWorkbenchApplication) descriptionPilotOffer(ctx context.Context, c ai
 }
 
 func descriptionPilotLimits(limits agent.Limits) agent.Limits {
-	limits.ModelCalls = min(limits.ModelCalls, 2)
+	limits.ModelCalls = min(limits.ModelCalls, 1)
 	return limits
 }
 
@@ -97,8 +97,11 @@ func (w *aiWorkbenchApplication) descriptionPilotProposalContext(ctx context.Con
 }
 
 func (a *productAgentApplication) descriptionPilotTaskContext(ctx context.Context, scope agent.Scope, r agent.Request) (context.Context, error) {
-	if r.PromptVersion != agentconfig.ShortDescriptionPilotPromptVersion {
+	if !agentconfig.IsShortDescriptionPilotPrompt(r.PromptVersion) {
 		return ctx, nil
+	}
+	if r.PromptVersion != agentconfig.ShortDescriptionPilotPromptVersion || a.descriptionPilotFixed == nil {
+		return ctx, aiworkbench.ErrUnavailable
 	}
 	w := a.workbenchScopes
 	if w == nil || !r.ManualReviewOnly || !r.ScheduledSource.Absent() {

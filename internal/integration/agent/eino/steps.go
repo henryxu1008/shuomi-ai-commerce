@@ -57,6 +57,10 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 	}
 	in := s.State.ModelInput(e.runtime.config.Definition)
 	quote, err := e.runtime.config.Model.Quote(ctx, clone(in))
+	if errors.Is(err, agent.ErrDescriptionInputLimit) {
+		s.stop(agent.StopDescriptionInputLimit)
+		return
+	}
 	if err != nil {
 		s.stop(agent.StopDependency)
 		return
