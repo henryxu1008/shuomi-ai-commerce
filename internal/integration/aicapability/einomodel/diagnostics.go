@@ -18,6 +18,29 @@ import (
 
 type textDiagnosticKey struct{}
 
+// TextValidationReason carries a closed validation category without model text.
+type TextValidationReason string
+
+const (
+	TextInvalidJSON   TextValidationReason = "invalid_json"
+	TextInvalidFields TextValidationReason = "invalid_fields"
+	TextInvalidMode   TextValidationReason = "invalid_mode"
+	TextInvalidText   TextValidationReason = "invalid_text"
+)
+
+func (r TextValidationReason) Error() string { return ErrInvalid.Error() }
+func (r TextValidationReason) Unwrap() error { return ErrInvalid }
+
+func (d *textDiagnostics) setOutputValidationReason(err error) {
+	var reason TextValidationReason
+	if errors.As(err, &reason) {
+		switch reason {
+		case TextInvalidJSON, TextInvalidFields, TextInvalidMode, TextInvalidText:
+			d.set("validation_reason", string(reason))
+		}
+	}
+}
+
 // Diagnostics are local log metadata, never invocation, usage or recovery facts.
 // In particular, a transport handoff does not prove the provider received it.
 type textDiagnostics struct {

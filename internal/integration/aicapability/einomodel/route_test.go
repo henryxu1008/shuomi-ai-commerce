@@ -80,3 +80,44 @@ func TestMissingChannelSecretReaderKeepsConstructionAndRejectsExecution(t *testi
 	_, err = r.Resolve(context.Background(), aicapability.TextInputIdentity{OrganizationID: "org", Operation: aicapability.OperationProductAgentDecision})
 	require.ErrorIs(t, err, ErrNotDispatched)
 }
+
+func TestBailianSkillAuthoringPreservesWiderAdmittedRoute(t *testing.T) {
+	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	reader := testChannelReader(credential.PlatformOwner, "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d", endpoint)
+	meta := reader.secret.Metadata
+	meta.Provider, meta.Channel, meta.Region = credential.BailianResponsesProvider, credential.BailianResponsesChannel, credential.BailianResponsesRegion
+	reader.secret.Metadata = meta.WithIdentity()
+	profile := testTextProfile(endpoint)
+	profile.ProviderID, profile.ModelID = meta.Provider, credential.BailianResponsesModel
+	profile.AdapterKind, profile.AdapterPolicyVersion = string(AdapterBailianResponses), BailianShortBusinessPolicy
+	profile.BillingMode, profile.UsageMappingVersion = aicapability.ModelPlatformPoints, aicapability.ReferenceTextTotalsV1
+	profile.OfficialTariff.Model, profile.OfficialTariff.Channel = profile.ModelID, meta.Channel
+	profile.Currency, profile.OfficialTariff.Currency = "CNY", "CNY"
+	profile.OfficialTariff.UsageVersion = profile.UsageMappingVersion
+	profile.CostPricingVersion = profile.OfficialTariff.PriceVersion
+	profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = profile.OfficialTariff.Rates.InputText, profile.OfficialTariff.Rates.OutputText
+	input := aicapability.TextInputIdentity{OrganizationID: "org", Operation: aicapability.OperationAIWorkbenchSkillAuthoring}
+	for _, example := range []struct {
+		name                string
+		inputCap, outputCap int64
+		wantPolicy          string
+	}{
+		{"bounded", 8192, 2048, aicapability.BailianSkillAuthoringJSONPolicy},
+		{"wider input", 8193, 2048, BailianShortBusinessPolicy},
+		{"wider output", 8192, 2049, BailianShortBusinessPolicy},
+	} {
+		t.Run(example.name, func(t *testing.T) {
+			p := profile
+			p.MaximumPromptTokens, p.MaximumCompletionTokens = example.inputCap, example.outputCap
+			policy := fixtureChannelPolicy(p, reader)
+			policy.CredentialOwner = credential.PlatformOwner
+			resolver, err := NewManagedOrganizationRouteResolver(reader, &changingPolicies{policy: policy})
+			require.NoError(t, err)
+			route, err := resolver.Resolve(context.Background(), input)
+			require.NoError(t, err)
+			want := policy.ShapeProfile()
+			want.AdapterPolicyVersion = example.wantPolicy
+			require.Equal(t, want, route.Profile)
+		})
+	}
+}

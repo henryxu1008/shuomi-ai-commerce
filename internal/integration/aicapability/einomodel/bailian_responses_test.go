@@ -112,6 +112,29 @@ func TestBailianProjectStepWireRequiresTheDecisionSchema(t *testing.T) {
 	require.False(t, validResponsesTextWire([]byte(valid), cfg))
 }
 
+func TestBailianProjectSellingPointsWireKeepsMediumReasoning(t *testing.T) {
+	const wire = `{"model":"qwen4-max","input":"project facts","instructions":"plan selling points","reasoning":{"effort":"medium"},"max_output_tokens":500,"store":false,"background":false,"text":` +
+		aicapability.BailianProjectSellingPointsTextFormat + "}"
+	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", MaximumOutputTokens: 500,
+		AdapterPolicyVersion: aicapability.BailianProjectSellingPointsPolicy}
+	require.True(t, validResponsesTextWire([]byte(wire), cfg))
+	require.False(t, validResponsesTextWire([]byte(strings.Replace(wire, `"medium"`, `"none"`, 1)), cfg))
+	require.False(t, validResponsesTextWire([]byte(strings.Replace(wire, aicapability.BailianProjectSellingPointsTextFormat,
+		aicapability.BailianSkillAuthoringJSONFormat, 1)), cfg))
+}
+
+func TestBailianSkillAuthoringWireRequiresJSONObject(t *testing.T) {
+	const wire = `{"model":"qwen4-max","input":"draft requirements","instructions":"Return JSON only","reasoning":{"effort":"none"},"max_output_tokens":2048,"store":false,"background":false,"text":{"format":{"type":"json_object"}}}`
+	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", MaximumOutputTokens: 2048,
+		AdapterPolicyVersion: aicapability.BailianSkillAuthoringJSONPolicy}
+	require.True(t, validResponsesTextWire([]byte(wire), cfg))
+	require.False(t, validResponsesTextWire([]byte(strings.Replace(wire, `,"text":{"format":{"type":"json_object"}}`, "", 1)), cfg))
+	require.False(t, validResponsesTextWire([]byte(strings.Replace(wire, "Return JSON only", "Draft rules", 1)), cfg))
+	require.False(t, validResponsesTextWire([]byte(strings.Replace(wire, "json_object", "text", 1)), cfg))
+	cfg.AdapterPolicyVersion = BailianShortBusinessPolicy
+	require.False(t, validResponsesTextWire([]byte(wire), cfg))
+}
+
 func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 	const sample = `{"id":"fixture","model":"qwen4-max","service_tier":"default",%s}`
@@ -121,6 +144,8 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const projectStep = aicapability.BailianProjectStepStructuredPolicy
 	const generalProduct = aicapability.BailianGeneralProductStructuredPolicy
 	const briefStep = aicapability.BailianBriefProjectStepPolicy
+	const briefGeneral = aicapability.BailianBriefGeneralProductPolicy
+	const rejectedGeneralJSON = "brief general rejected JSON"
 	for _, tc := range []struct {
 		name, fields, policy, effort string
 		outcome                      aicapability.InvocationOutcome
@@ -138,6 +163,8 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 		{"structured general product", success + `}`, generalProduct, "none", aicapability.InvocationSucceeded, nil, 22},
 		{"structured project step rejected reasoning", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, projectStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"brief project step", success + `}`, briefStep, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"brief general product", success + `}`, briefGeneral, "none", aicapability.InvocationSucceeded, nil, 22},
+		{rejectedGeneralJSON, success + `}`, briefGeneral, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"output_token_limit", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120}`, briefStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 32},
 		{"non_thinking_has_reasoning", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, briefStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"response_not_completed", `"status":"incomplete","incomplete_details":{"reason":"private-reason"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120}`, briefStep, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
@@ -180,10 +207,10 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			}
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
 				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p,
-				ChatProjectStep: tc.policy == projectStep || tc.policy == briefStep, ChatGeneralProduct: tc.policy == generalProduct}
+				ChatProjectStep: tc.policy == projectStep || tc.policy == briefStep, ChatGeneralProduct: aicapability.IsBailianGeneralProductPlanningPolicy(tc.policy)}
 			quote, err := aicapability.QuoteText(input)
 			require.NoError(t, err)
-			if tc.policy == generalProduct {
+			if input.ChatGeneralProduct {
 				mismatched := input
 				mismatched.ChatGeneralProduct, mismatched.ChatProjectStep = false, true
 				_, err := aicapability.QuoteText(mismatched)
@@ -230,7 +257,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 						if tc.policy == projectStep || tc.policy == generalProduct {
 							expectedName = "decision"
 							require.Equal(t, []any{"mode", "assistant_text", "goal_summary"}, wire.Text.Format.Schema["required"])
-						} else if tc.policy == briefStep {
+						} else if tc.policy == briefStep || tc.policy == briefGeneral {
 							expectedName = "decision"
 							require.Equal(t, []any{"mode", "text"}, wire.Text.Format.Schema["required"])
 							props := wire.Text.Format.Schema["properties"].(map[string]any)
@@ -247,8 +274,17 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}},
 						Body: io.NopCloser(strings.NewReader(fmt.Sprintf(sample, tc.fields)))}, nil
 				})}
-			out, err := executor.Generate(context.Background(), input, quote, func(string) error { return nil })
+			out, err := executor.Generate(context.Background(), input, quote, func(string) error {
+				if tc.name == rejectedGeneralJSON {
+					return TextInvalidJSON
+				}
+				return nil
+			})
 			require.ErrorIs(t, err, tc.want)
+			if tc.name == rejectedGeneralJSON {
+				require.Contains(t, diagnosticLog.String(), "validation_reason=invalid_json")
+				require.NotContains(t, diagnosticLog.String(), "fixture-key")
+			}
 			if tc.policy == briefStep {
 				if tc.want != nil {
 					require.Contains(t, diagnosticLog.String(), "project_step_output="+tc.name)
@@ -260,7 +296,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			require.Equal(t, 1, sends)
 			last := ledger.records[len(ledger.records)-1]
 			require.Equal(t, tc.outcome, last.Outcome)
-			if tc.want == nil {
+			if tc.want == nil || tc.name == rejectedGeneralJSON {
 				require.Equal(t, "fixture", out.Content)
 			} else {
 				require.Empty(t, out.Content)

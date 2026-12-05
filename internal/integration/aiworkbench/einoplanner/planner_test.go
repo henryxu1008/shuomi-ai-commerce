@@ -466,8 +466,40 @@ func TestBailianBriefProjectStepDecisions(t *testing.T) {
 		require.ErrorIs(t, err, einomodel.ErrInvalid, raw)
 	}
 
+	prepared.Identity.Profile.AdapterPolicyVersion = aicapability.BailianBriefGeneralProductPolicy
+	ready, err := decide(quote("READY", "按已核实颜色和尺码写英文描述，省略测试备注"))
+	require.NoError(t, err)
+	require.Equal(t, "按已核实颜色和尺码写英文描述，省略测试备注", ready.GoalSummary)
+	require.Equal(t, "请核对本次内容方案，确认后开始生成。", ready.AssistantText)
+	clarify, err = decide(quote("CLARIFY", "请明确需要保留的商品资料。"))
+	require.NoError(t, err)
+	require.Empty(t, clarify.GoalSummary)
+	for _, example := range []struct {
+		raw    string
+		reason einomodel.TextValidationReason
+	}{
+		{"{", einomodel.TextInvalidJSON},
+		{"{\"mode\":\"READY\",\"text\":\"goal\",\"private-field\":\"private-content\"}", einomodel.TextInvalidFields},
+		{quote("OTHER", "goal"), einomodel.TextInvalidMode},
+		{quote("READY", strings.Repeat("杯", 49)), einomodel.TextInvalidText},
+	} {
+		_, err := decide(example.raw)
+		require.ErrorIs(t, err, einomodel.ErrInvalid)
+		require.ErrorIs(t, err, example.reason)
+		require.NotContains(t, err.Error(), "private")
+	}
+	_, err = decide("{\"mode\":\"READY\",\"assistant_text\":\"old\",\"goal_summary\":\"old\"}")
+	require.ErrorIs(t, err, einomodel.ErrInvalid)
+
+	prepared.Identity.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+	old, err := decide("{\"mode\":\"READY\",\"assistant_text\":\"旧方案\",\"goal_summary\":\"旧目标\"}")
+	require.NoError(t, err)
+	require.Equal(t, "旧目标", old.GoalSummary)
+	_, err = decide(quote("READY", "new"))
+	require.ErrorIs(t, err, einomodel.ErrInvalid)
+
 	prepared.Identity.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
-	old, err := decide(`{"mode":"READY","assistant_text":"旧方案","goal_summary":"旧目标"}`)
+	old, err = decide(`{"mode":"READY","assistant_text":"旧方案","goal_summary":"旧目标"}`)
 	require.NoError(t, err)
 	require.Equal(t, "旧方案", old.AssistantText)
 	require.Equal(t, "旧目标", old.GoalSummary)
