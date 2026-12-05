@@ -114,6 +114,7 @@ type productAgentApplication struct {
 	context                 *knowledge.ContextService
 	runtime                 *einoruntime.Runtime
 	titlePilotFixed         *einoruntime.Runtime
+	descriptionPilotFixed   *einoruntime.Runtime
 	titlePilotPublisher     *sourcing.InternalProducer
 	store                   *agentstore.Store
 	reviews                 *review.Service

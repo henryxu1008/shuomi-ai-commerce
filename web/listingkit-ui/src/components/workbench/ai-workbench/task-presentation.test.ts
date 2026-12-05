@@ -10,6 +10,8 @@ describe("task reason", () => {
   it("explains known stopped-task reasons without exposing internal codes", () => {
     expect(taskReason("budget_cost", "product.content.localize")).toBe("任务已达到费用上限，无法继续");
     expect(taskReason("budget_tokens", "product.content.localize")).toBe("任务已达到处理量上限，无法继续");
+    expect(taskReason("description_evidence_missing", "product.content.localize")).toBe("商品资料不足，本次未生成短描述。请核对模型建议补充的资料。");
+    expect(taskReason("description_input_limit", "product.content.localize")).toBe("商品资料超过短描述生成上限，本次未生成。可先精简商品资料，再新建任务。");
     expect(taskReason("tool_error", "product.content.localize")).toBe("任务处理遇到问题，请稍后重试");
     expect(taskReason("dependency_unavailable", "product.content.localize")).toBe("相关服务暂不可用，请稍后重试");
   });
