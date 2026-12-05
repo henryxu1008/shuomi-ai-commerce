@@ -64,7 +64,7 @@ it.each(["active","recent","templates","archived"] as const)("exposes all projec
 });
 
 it.each([
-  {view: "active", Page: ActiveProjectList, path: "/workbench/ai/projects", open: /查看项目/},
+  {view: "active", Page: ActiveProjectList, path: "/workbench/ai/projects", open: /查看详情/},
   {view: "recent", Page: RecentProjectList, path: "/workbench/ai/projects/recent", open: /继续项目/},
   {view: "archived", Page: ArchivedProjectList, path: "/workbench/ai/projects/archived", open: /查看归档/},
 ] as const)("returns from a $view project to its filtered list", async ({view, Page, path, open}) => {
@@ -113,17 +113,41 @@ it.each([{}, {from: "https://elsewhere.invalid/projects", search: "原搜索"}, 
 );
 
 it("shows full private metrics, scopes store filters and clears them on reset",async()=>{
- render(<ProjectPage/>);await screen.findByText("35");expect(screen.getByText("店铺 20 · 非店铺 15")).toBeVisible();expect(screen.getByRole("heading",{name:"我的项目",level:1})).toBeVisible();
+ render(<ProjectPage/>);fireEvent.click(screen.getByText("查看项目概况"));await screen.findByText("35");expect(screen.getByText("店铺 20 · 非店铺 15")).toBeVisible();expect(screen.getByRole("heading",{name:"项目中心",level:1})).toBeVisible();
  const store=screen.getByRole("combobox",{name:"关联店铺"});expect(store).toHaveValue("scope:all");fireEvent.change(store,{target:{value:"store:store-a"}});
  await waitFor(()=>expect(f.request.mock.calls.some(c=>{const q=new URLSearchParams(c[1].slice(1));return q.get("storeId")==="store-a" && q.get("workScope")==="store";})).toBe(true));fireEvent.change(store,{target:{value:"scope:general"}});await waitFor(()=>expect(f.request.mock.calls.some(c=>{const q=new URLSearchParams(c[1].slice(1));return q.get("workScope")==="general" && q.get("storeId")==="";})).toBe(true));fireEvent.click(screen.getByRole("button",{name:"重置"}));expect(store).toHaveValue("scope:all");
- await waitFor(()=>expect(new URLSearchParams(f.request.mock.lastCall![1].slice(1)).get("storeId")).toBe(""));expect(screen.getAllByRole("heading",{name:"我的项目",level:1})).toHaveLength(1);
+ await waitFor(()=>expect(new URLSearchParams(f.request.mock.lastCall![1].slice(1)).get("storeId")).toBe(""));expect(screen.getAllByRole("heading",{name:"项目中心",level:1})).toHaveLength(1);
+});
+it("shows current steps and actual start times in the project table, and filters by execution status",async()=>{
+ const execution={status:"ACTIVE",roundId:id,currentStepId:id,startedAt:p.updatedAt,completed:1,
+  steps:[{id:"finished",title:"已审核"},{id,title:"核对卖点"}]};
+ const context=f.context as typeof f.context & {projectExecutionAvailable?:boolean};
+ context.projectExecutionAvailable=true;
+ try{
+  const {currentStepId: _currentStepId,...withoutCurrent}=execution;
+  f.request.mockResolvedValue({projects:[{...p,execution},{...p,id:id+"2",title:"还未执行"},{...p,id:id+"3",title:"暂停项目",execution:{...withoutCurrent,status:"PAUSED"}}],next:""});
+  render(<ProjectPage/>);
+  const table=await screen.findByRole("table",{name:"我的项目"});
+  const paused=within(table).getByRole("row",{name:/原企业项目/});
+  expect(within(paused).getByText("核对卖点")).toBeVisible();
+  expect(within(paused).getByText("1 / 2")).toBeVisible();
+  expect(paused.querySelector("time")).toHaveAttribute("datetime",p.updatedAt);
+  expect(within(table).getByRole("row",{name:/还未执行/}).querySelector("time")).toBeNull();
+  const pausedProject=within(table).getByRole("row",{name:/暂停项目/});
+  expect(within(pausedProject).getByText("项目已暂停")).toBeVisible();
+  expect(within(pausedProject).queryByText("尚未关联任务")).not.toBeInTheDocument();
+  const status=within(screen.getByRole("group",{name:"执行状态"})).getByRole("button",{name:"已暂停"});
+  fireEvent.click(status);
+  expect(status).toHaveAttribute("aria-pressed","true");
+  await waitFor(()=>expect(f.request).toHaveBeenLastCalledWith(expect.anything(),expect.stringContaining("status=PAUSED"),expect.anything(),expect.anything()));
+ }finally{delete context.projectExecutionAvailable;}
 });
 it("keeps unknown metrics honest and does not reinstall stale overview after organization changes",async()=>{
  let finish!:(v:unknown)=>void;f.overview.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));f.overview.mockResolvedValue({...metrics,activeProjects:1,storeProjects:0,generalProjects:1,waitingTasks:null,stores:[],storesAvailable:false});
  const v=render(<ProjectPage/>);await waitFor(()=>expect(f.overview).toHaveBeenCalled());f.context.effectiveOrganization={id:"org-b"};v.rerender(<ProjectPage/>);await screen.findByText("关联任务状态暂不可用");f.context.effectiveOrganization={id:"org-a"};v.rerender(<ProjectPage/>);await act(async()=>finish(metrics));expect(screen.queryByText("35")).toBeNull();expect(screen.queryByRole("option",{name:"授权一号店"})).toBeNull();
 });
 it("clears old overview on failed refresh and offers an explicit retry",async()=>{
- render(<ProjectPage/>);await screen.findByText("35");f.overview.mockRejectedValue(new ProjectError("DEPENDENCY_UNAVAILABLE"));fireEvent.click(screen.getByRole("button",{name:"刷新统计"}));await screen.findByText("项目统计暂不可用");expect(screen.queryByText("35")).toBeNull();expect(screen.getByRole("button",{name:"重试统计"})).toBeEnabled();
+ render(<ProjectPage/>);fireEvent.click(screen.getByText("查看项目概况"));await screen.findByText("35");f.overview.mockRejectedValue(new ProjectError("DEPENDENCY_UNAVAILABLE"));fireEvent.click(screen.getByRole("button",{name:"刷新统计"}));await screen.findByText("项目统计暂不可用");expect(screen.queryByText("35")).toBeNull();expect(screen.getByRole("button",{name:"重试统计"})).toBeEnabled();
 });
 it("isolates pending private goals when colon-bearing identity and organization tuples would collide",async()=>{
  f.context.user={id:"a:b"};f.context.effectiveOrganization={id:"c"};
