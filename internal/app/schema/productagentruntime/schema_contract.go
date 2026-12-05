@@ -145,6 +145,12 @@ func runContracts(db *gorm.DB) ([]relationContract, error) {
 	return []relationContract{runs, tools, credential, receipts}, nil
 }
 
+func projectStopContract() relationContract {
+	return relationContract{Name: "product_agent_project_stops", Owner: "product_agent_owner", Columns: []columnContract{
+		{"org", "character varying(128)", "", true}, {"actor", "character varying(128)", "", true}, {"context_kind", "character varying(128)", "", true}, {"context_id", "character varying(128)", "", true}, {"request_key", "character varying(128)", "", true}, {"request_digest", "character varying(64)", "", true}, {"stopped_at", "timestamp with time zone", "", true},
+	}, Indexes: []indexContract{{Name: "product_agent_project_stops_pkey", Columns: []string{"org", "actor", "context_kind", "context_id", "request_key"}, Unique: true, Primary: true, Constraint: "p"}}}
+}
+
 func invocationContract(db *gorm.DB) (relationContract, error) {
 	spec, err := modelContract(db, aistore.InvocationSchemaModel(), "product_agent_owner")
 	if err == nil && len(spec.Columns) != 54 {

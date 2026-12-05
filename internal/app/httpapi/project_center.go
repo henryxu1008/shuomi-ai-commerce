@@ -215,6 +215,11 @@ func buildProjectCenter(ctx context.Context, db *gorm.DB, deps routeAuthDependen
 	service := &pc.Service{Store: store, Reader: sources, Authorize: sources.authorize}
 	if store.PlansAvailable(ctx) {
 		service.Plans = store
+		if chat != nil && chat.agent != nil && chat.agent.workbenchKind(aiworkbench.ContentTaskKind) &&
+			chat.agent.store.ProjectStopsAvailable(ctx) && chat.store.ProjectStepsAvailable(ctx) && store.ExecutionAvailable(ctx) {
+			service.ExecutionRounds, service.ExecutionGateway = store, sources
+			chat.projectExecution = service
+		}
 		if chat != nil && chat.store.CanDraftProjectPlans(ctx) {
 			chat.projectPlanStorage = true
 			if err := chat.attachProjectPlanning(ctx); err != nil {

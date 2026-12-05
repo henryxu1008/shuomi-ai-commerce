@@ -1518,6 +1518,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 
 		if workbench.handler != nil {
 			workbench.handler.SetProjectCenterAvailable(true)
+			workbench.handler.SetProjectExecutionAvailable(projectChat != nil && projectChat.projectExecution != nil)
 			workbench.handler.SetMarketResearchAvailable(supplied.marketResearchDB != nil)
 		}
 	}

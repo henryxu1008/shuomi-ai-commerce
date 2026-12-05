@@ -35,6 +35,8 @@ func specs() []route {
 		{"POST", Base + "/templates/:id/archive", "template_archive"}, {"GET", Base + "/:id", "get"}, {"PATCH", Base + "/:id", "edit"},
 		{"POST", Base + "/:id/archive", "archive"}, {"POST", Base + "/:id/restore", "restore"}, {"POST", Base + "/:id/visit", "visit"},
 		{"POST", Base + "/:id/references", "add"}, {"POST", Base + "/:id/references/:slot/remove", "remove"},
+		{"POST", Base + "/:id/execution", "execution"},
+		{"POST", Base + "/:id/copy", "copy"},
 	}
 }
 func Routes(h *Handler) []httproute.Descriptor {
@@ -64,10 +66,10 @@ func ValidateDescriptor(d httproute.Descriptor) error {
 }
 func failure(c *gin.Context, e error) {
 	status, code := 503, pc.ErrUnavailable.Error()
-	for _, v := range []error{pc.ErrInvalid, pc.ErrForbidden, pc.ErrNotFound, pc.ErrConflict, pc.ErrRevision, pc.ErrArchived} {
+	for _, v := range []error{pc.ErrInvalid, pc.ErrForbidden, pc.ErrNotFound, pc.ErrConflict, pc.ErrRevision, pc.ErrArchived, pc.ErrExecutionOrder} {
 		if errors.Is(e, v) {
 			code = v.Error()
-			status = map[error]int{pc.ErrInvalid: 400, pc.ErrForbidden: 403, pc.ErrNotFound: 404, pc.ErrConflict: 409, pc.ErrRevision: 409, pc.ErrArchived: 409}[v]
+			status = map[error]int{pc.ErrInvalid: 400, pc.ErrForbidden: 403, pc.ErrNotFound: 404, pc.ErrConflict: 409, pc.ErrRevision: 409, pc.ErrArchived: 409, pc.ErrExecutionOrder: 409}[v]
 			break
 		}
 	}
@@ -127,8 +129,11 @@ func (h *Handler) serve(c *gin.Context, r route) {
 		if r.operation == "overview" {
 			allowed = map[string]bool{"mode": true, "timeZone": true}
 		}
+		if r.operation == "get" {
+			allowed = map[string]bool{"roundId": true}
+		}
 		if r.operation == "list" {
-			for _, k := range []string{"mode", "search", "kind", "workScope", "storeId"} {
+			for _, k := range []string{"mode", "search", "kind", "workScope", "storeId", "status"} {
 				allowed[k] = true
 			}
 		}
@@ -138,7 +143,7 @@ func (h *Handler) serve(c *gin.Context, r route) {
 				return
 			}
 		}
-		if (r.operation == "get" || r.operation == "plan_receipt") && len(query) != 0 {
+		if r.operation == "plan_receipt" && len(query) != 0 {
 			failure(c, pc.ErrInvalid)
 			return
 		}
@@ -166,14 +171,14 @@ func (h *Handler) serve(c *gin.Context, r route) {
 			if mode == "" {
 				mode = "active"
 			}
-			v, e := h.Service.List(ctx, scope, pc.Query{Mode: mode, Search: c.Query("search"), Kind: c.Query("kind"), WorkScope: c.Query("workScope"), StoreID: c.Query("storeId"), After: c.Query("after")})
+			v, e := h.Service.List(ctx, scope, pc.Query{Mode: mode, Search: c.Query("search"), Kind: c.Query("kind"), WorkScope: c.Query("workScope"), StoreID: c.Query("storeId"), After: c.Query("after"), Status: c.Query("status")})
 			if e != nil {
 				failure(c, e)
 			} else {
 				reply(c, v)
 			}
 		case "get":
-			v, e := h.Service.Get(ctx, scope, c.Param("id"))
+			v, e := h.Service.GetWithRound(ctx, scope, c.Param("id"), c.Query("roundId"))
 			if e != nil {
 				failure(c, e)
 			} else {
@@ -230,6 +235,19 @@ func (h *Handler) serve(c *gin.Context, r route) {
 		return
 	}
 	switch r.operation {
+	case "execution":
+		var control pc.ExecutionControl
+		if err := body(c, &control); err != nil {
+			failure(c, err)
+			return
+		}
+		out, err := h.Service.ControlExecution(ctx, scope, cmd.ID, c.GetHeader("Idempotency-Key"), cmd.Expected, control)
+		if err != nil {
+			failure(c, err)
+		} else {
+			reply(c, out)
+		}
+		return
 	case "create", "edit":
 		var b struct {
 			pc.Fields

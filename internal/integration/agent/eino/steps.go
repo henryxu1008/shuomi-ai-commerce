@@ -84,6 +84,7 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 			return
 		}
 		s.State.History[len(s.State.History)-1].ObservedUsage = &result.Usage
+		s.State.History[len(s.State.History)-1].NotDispatched = true
 		s.State.PendingInvocationID = ""
 		s.stop(agent.StopDependency)
 		return

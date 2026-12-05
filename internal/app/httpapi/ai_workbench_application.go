@@ -15,6 +15,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/websearch"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/scheduledreport"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -46,6 +47,7 @@ type AIWorkbenchDependencies struct {
 }
 
 type aiWorkbenchApplication struct {
+	projectExecution       *projectcenter.Service
 	chatImages             *ChatImageStorage
 	projectPlanning        *workbenchProjectPlanning
 	projectPlanStorage     bool
@@ -680,7 +682,27 @@ func (p *workbenchPlanner) FailureState(ctx context.Context, c aiworkbench.Plann
 }
 
 func (x workbenchExecution) Prepare(ctx context.Context, p aiworkbench.ExecutionProposal, key string) (aiworkbench.PreparedTask, error) {
+	if x.workbench != nil && !p.WorkbenchContextRef.Absent() {
+		step, managed, err := x.workbench.store.ProjectStepForConversation(ctx, p.Scope, p.ConversationID)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
+		}
+		if managed {
+			identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+			if x.workbench.projectExecution == nil || !ok || identity.EffectiveMemberID != step.MemberID {
+				return aiworkbench.PreparedTask{}, review.ErrForbidden
+			}
+			return x.prepareTask(ctx, p, key, true)
+		}
+	}
 	return x.prepareTask(ctx, p, key, false)
+}
+
+func (x workbenchExecution) AdmitConfirmation(ctx context.Context, owner aiworkbench.Scope, proposal aiworkbench.ExecutionProposal, key string) (context.Context, error) {
+	if x.workbench == nil {
+		return ctx, nil
+	}
+	return x.workbench.authorizeProjectProposal(ctx, owner, proposal, key)
 }
 
 func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.ExecutionProposal, key string, manualOnly bool) (aiworkbench.PreparedTask, error) {
@@ -843,6 +865,9 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 		}
 	}
 	run, claimAttempted, err := a.runtime.StartWithClaimAttempt(ctx, request)
+	if errors.Is(err, agent.ErrProjectExecutionStopped) {
+		return false, err
+	}
 	if err == nil {
 		_, err = a.finishTitleCandidate(ctx, run)
 	}

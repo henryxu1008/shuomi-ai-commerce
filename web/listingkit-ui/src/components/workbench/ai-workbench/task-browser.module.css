@@ -51,3 +51,9 @@
 .history h2 { font-weight: 700; }
 .history p { margin: 8px 0 12px; color: var(--muted-foreground); font-size: var(--body-text-size); }
 @media (max-width: 767px) { .search { width: 100%; } .rowStatus { margin-left: auto; } }
+.plannedSteps{display:grid;gap:12px;padding:16px;}
+.plannedSteps ul{display:grid;gap:10px;padding:0;list-style:none;}
+.plannedSteps li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;border-top:1px solid var(--border);padding-top:10px;overflow-wrap:anywhere;}
+.plannedSteps li p,.plannedSteps li span{color:var(--muted-foreground);font-size:var(--label-text-size);}
+.plannedSteps a{text-decoration:underline;}
+@media(max-width:600px){.plannedSteps li{grid-template-columns:1fr;gap:4px;}}

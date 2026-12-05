@@ -34,7 +34,7 @@ const entries = [
     title: "项目中心",
     path: "/workbench/ai/projects",
     description: "围绕店铺、品牌或经营计划整理工作，持续跟进项目目标与进展。",
-    topics: ["进行中项目", "项目模板"],
+    topics: ["我的项目", "项目模板"],
   },
   {
     title: "知识库",

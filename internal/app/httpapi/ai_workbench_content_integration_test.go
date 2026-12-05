@@ -956,6 +956,13 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		view = call("GET", workbenchTaskBase+"/"+secondTask.Task.ID, "", nil, 200)
 		require.Contains(t, string(view), "整理商品内容", "restoring A restores the same task")
 	}
+	if !own && !fullRuntime && !managedCompatible && !scheduled {
+		t.Run("ordered project execution", func(t *testing.T) {
+			originalScope := app.scopes.reader.Project
+			defer func() { app.scopes.reader.Project, app.projectExecution = originalScope, nil }()
+			testProjectExecutionThroughOwners(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls)
+		})
+	}
 	require.NoError(t, f.owner.Exec(`ALTER TABLE ai_workbench.execution_proposals DROP CONSTRAINT ai_workbench_proposal_capability`).Error)
 	require.Error(t, workstore.VerifySchema(ctx, db), "missing capability check must stop serving")
 	require.NoError(t, f.owner.Exec(`ALTER TABLE ai_workbench.execution_proposals ADD CONSTRAINT ai_workbench_proposal_capability CHECK (true)`).Error)

@@ -58,6 +58,9 @@ func ValidReference(r Reference) bool {
 	return false
 }
 func validateCommand(c Command) error {
+	if c.Execution != nil || len(c.ExecutionSeals) != 0 {
+		return ErrInvalid
+	}
 	if c.Plan != nil && c.Operation != createFromPlan {
 		return ErrInvalid
 	}
@@ -78,7 +81,7 @@ func validateCommand(c Command) error {
 			return ErrInvalid
 		}
 		return ValidateFields(*c.Fields)
-	case "archive", "restore", "remove", "template_archive":
+	case "archive", "restore", "remove", "template_archive", "copy":
 		if !ValidID(c.ID) || c.Expected == 0 {
 			return ErrInvalid
 		}
@@ -136,6 +139,30 @@ func (s *Service) Execute(ctx context.Context, scope Scope, key string, c Comman
 		return out, e
 	}
 	var validation error
+	if c.Operation == "copy" {
+		if s.ExecutionRounds == nil {
+			return Receipt{}, ErrUnavailable
+		}
+		project, _, err := s.Store.Get(ctx, scope, c.ID)
+		if err != nil {
+			return Receipt{}, err
+		}
+		if project.StoreID != "" {
+			validation = s.checkReference(ctx, scope, Reference{Kind: "STORE", TargetID: project.StoreID})
+		}
+	}
+	if c.Operation == "archive" && s.ExecutionRounds != nil && s.ExecutionGateway != nil {
+		project, round, err := s.loadExecution(ctx, scope, c.ID, true)
+		if err != nil {
+			return Receipt{}, err
+		}
+		if round.ID != "" {
+			status := s.executionView(ctx, project, round).Status
+			if status != StatusStopped && status != StatusComplete {
+				return Receipt{}, ErrExecutionOrder
+			}
+		}
+	}
 	var ref *Reference
 	if c.Operation == "add" {
 		ref = c.Reference
@@ -185,10 +212,14 @@ func (s *Service) resolve(ctx context.Context, scope Scope, r Reference) Referen
 	return v
 }
 func (s *Service) Get(ctx context.Context, scope Scope, id string) (View, error) {
+	return s.GetWithRound(ctx, scope, id, "")
+}
+
+func (s *Service) GetWithRound(ctx context.Context, scope Scope, id, round string) (View, error) {
 	if e := s.authorized(ctx, scope, false); e != nil {
 		return View{}, e
 	}
-	if !ValidID(id) {
+	if !ValidID(id) || round != "" && !ValidID(round) {
 		return View{}, ErrInvalid
 	}
 	p, refs, e := s.Store.Get(ctx, scope, id)
@@ -231,11 +262,17 @@ func (s *Service) Get(ctx context.Context, scope Scope, id string) (View, error)
 		v.TaskCompleted = 0
 		v.TaskPending = 0
 	}
+	if err := s.attachExecution(ctx, &v, false, round); err != nil {
+		return View{}, err
+	}
 	return v, nil
 }
 func (s *Service) List(ctx context.Context, scope Scope, q Query) (Page, error) {
 	if e := s.authorized(ctx, scope, false); e != nil {
 		return Page{}, e
+	}
+	if !ValidExecutionStatus(q.Status) {
+		return Page{}, ErrInvalid
 	}
 	if q.Mode != "active" && q.Mode != "archived" && q.Mode != "recent" || q.Kind != "" && !ValidKind(q.Kind) || !text(q.Search, 128, false) || q.WorkScope != "" && q.WorkScope != "store" && q.WorkScope != "general" || len(q.After) > 256 || q.StoreID != "" && !authidentity.IsBoundedIdentifier(q.StoreID) {
 		return Page{}, ErrInvalid
@@ -310,7 +347,12 @@ func (s *Service) List(ctx context.Context, scope Scope, q Query) (Page, error) 
 			store := resolve(Reference{Kind: "STORE", TargetID: current.StoreID})
 			v.Store = &store
 		}
-		out.Projects = append(out.Projects, v)
+		if err := s.attachExecution(ctx, &v, true, ""); err != nil {
+			return Page{}, err
+		}
+		if q.Status == "" || v.Execution != nil && v.Execution.Status == q.Status || q.Status == StatusArchived && v.Archived {
+			out.Projects = append(out.Projects, v)
+		}
 	}
 	return out, nil
 }

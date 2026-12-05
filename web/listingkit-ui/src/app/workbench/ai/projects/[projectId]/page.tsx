@@ -1,4 +1,5 @@
 import { ProjectPage } from "@/components/workbench/project-center/project-page";
+import { projectRoundID } from "@/lib/contracts/project-center";
 import { projectDetailReturnHref, type ProjectRouteQuery } from "@/lib/workbench/project-navigation";
 
 export default async function Page({
@@ -9,5 +10,6 @@ export default async function Page({
   searchParams: Promise<ProjectRouteQuery>;
 }) {
   const [{ projectId }, query] = await Promise.all([params, searchParams]);
-  return <ProjectPage projectId={projectId} returnListHref={projectDetailReturnHref(query)} />;
+  const round = projectRoundID.safeParse(query.roundId);
+  return <ProjectPage projectId={projectId} roundID={round.success ? round.data : undefined} returnListHref={projectDetailReturnHref(query)} />;
 }

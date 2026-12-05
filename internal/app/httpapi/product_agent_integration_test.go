@@ -541,6 +541,9 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 			}
 		case strings.HasPrefix(mode, "content flow") || mode == "supply content":
 			content = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"title","Value":"Localized bottle title","EvidenceIDs":["981645030344"]},{"Field":"description","Value":"Localized bottle description","EvidenceIDs":["981645030344"]},{"Field":"selling_points","Value":"[\"Reusable bottle\"]","EvidenceIDs":["981645030344"]},{"Field":"seo_keywords","Value":"[\"bottle\"]","EvidenceIDs":["981645030344"]}]}}`
+			if mode == "content flow chat" && !fullRuntime && !managedCompatible && step > 3 {
+				content = strings.ReplaceAll(content, "Localized bottle", fmt.Sprintf("Project bottle %d", step))
+			}
 			if withSkill {
 				content = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"title","Value":"Localized bottle title","EvidenceIDs":["981645030344"]}]}}`
 			}

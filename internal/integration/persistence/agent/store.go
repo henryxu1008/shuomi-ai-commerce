@@ -43,7 +43,10 @@ func InstallSchema(db *gorm.DB) error {
 	if db == nil || db.Dialector.Name() != "postgres" {
 		return agent.ErrUnavailable
 	}
-	return db.Exec(schemaSQL).Error
+	if err := db.Exec(schemaSQL).Error; err != nil {
+		return err
+	}
+	return InstallProjectStops(db)
 }
 
 // UsesPool lets a bounded admission adapter verify the shared local pool.
@@ -75,9 +78,25 @@ func (s *Store) ClaimInTransaction(ctx context.Context, tx *gorm.DB, initial age
 	if !validEnvelope(initial.State) || initial.State.Revision != 0 || initial.State.Phase != agent.Running || len(initial.Checkpoint) != 0 || expected >= math.MaxInt64 {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
+	projectStops, err := projectStopsInstalled(tx)
+	if err != nil {
+		return agent.Record{}, false, err
+	}
+	if projectStops {
+		if err := lockExecutionIdentity(tx, initial.State.Scope, initial.State.Request); err != nil {
+			return agent.Record{}, false, err
+		}
+		_, stopped, err := projectStop(tx, initial.State.Scope, initial.State.Request)
+		if err != nil {
+			return agent.Record{}, false, err
+		}
+		if stopped {
+			return agent.Record{}, false, agent.ErrProjectExecutionStopped
+		}
+	}
 	var result agent.Record
 	acquired := false
-	err := func() error {
+	err = func() error {
 		if expected == 0 {
 			initial.State.Revision = 1
 			row, err := encode(initial)

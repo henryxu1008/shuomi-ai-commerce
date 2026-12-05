@@ -54,6 +54,8 @@ const proposal = z.object({
 });
 const task = z.object({
  selectedStoreName:z.string().max(512).optional(),
+ projectExecutionState:z.enum(["active","paused","stopping","stopped"]).optional(),
+ projectHref:z.string().regex(/^\/workbench\/ai\/projects\/[0-9a-f-]{36}(\?roundId=[0-9a-f-]{36})?$/).optional(),
  businessScope:scopeView.optional(),scopeUnavailable:z.boolean().optional(),
  kind:z.enum(["product.title.optimize","product.content.localize"]).optional(),taskSelection:aiTaskSelection.optional(),
   executionMode:executionModeSchema.optional(),modeRevision:modeRevisionSchema.optional(),modeSnapshotRef:modeSnapshotRefSchema.optional(),policyAdoption:z.union([titlePolicyAdoptionSchema,contentPolicyAdoptionSchema]).optional(),

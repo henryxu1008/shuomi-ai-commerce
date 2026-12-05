@@ -19,6 +19,10 @@ import (
 
 func main() {
 	role := flag.String("runtime-role", "", "existing restricted PostgreSQL runtime role")
+	executionOnly := flag.Bool("execution-only", false, "prepare only project rounds and independent copies")
+	expectedDB := flag.String("expected-database", "", "explicit approved database name")
+	expectedAddress := flag.String("expected-server-address", "", "explicit approved PostgreSQL server IP")
+	expectedPort := flag.Int("expected-server-port", 0, "explicit approved PostgreSQL server port")
 	flag.Parse()
 	if flag.NArg() != 0 || *role != store.RuntimeRole || !regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`).MatchString(*role) {
 		fmt.Fprintln(os.Stderr, "requires --runtime-role with an existing role")
@@ -41,6 +45,24 @@ func main() {
 		os.Exit(1)
 	}
 	defer raw.Close()
+	if *executionOnly {
+		if *expectedDB == "" || *expectedAddress == "" || *expectedPort < 1 {
+			fmt.Fprintln(os.Stderr, "project execution requires the exact database target")
+			os.Exit(2)
+		}
+		var matches bool
+		if db.WithContext(ctx).Raw("SELECT current_database()=? AND host(inet_server_addr())=? AND inet_server_port()=?", *expectedDB, *expectedAddress, *expectedPort).Scan(&matches).Error != nil || !matches ||
+			store.InstallExecutionSchema(ctx, db) != nil {
+			fmt.Fprintln(os.Stderr, "project execution schema preparation failed")
+			os.Exit(1)
+		}
+		fmt.Println("Project execution schema ready")
+		return
+	}
+	if *expectedDB != "" || *expectedAddress != "" || *expectedPort != 0 {
+		fmt.Fprintln(os.Stderr, "target flags require --execution-only")
+		os.Exit(2)
+	}
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := store.InstallSchema(tx); err != nil {
 			return err

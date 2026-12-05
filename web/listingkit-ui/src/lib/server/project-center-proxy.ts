@@ -28,6 +28,7 @@ export async function proxyProjectCenter(
   )
     return projectFailure(400, "INVALID_REQUEST");
   const fromChatReceipt = !options && route.path.startsWith("/from-chat/");
+  const projectCopy = !options && request.method === "POST" && route.path.endsWith("/copy");
   const hasInput = !!route.input;
   const emptyWrite = "emptyWrite" in route && route.emptyWrite === true;
   const write = emptyWrite || (hasInput && !("readOnly" in route && route.readOnly));
@@ -149,8 +150,9 @@ export async function proxyProjectCenter(
     if (!parsed.success) throw new Error();
     const v=parsed.data as {id?:string};
     const entity=options?.base==="research/projects"&&/\/assessments\/[^/]+$/.test(route.path)?route.path.split("/").at(-1):route.path.split("/")[1];
-    // A Chat receipt is addressed by its conversation and draft, and returns the created project's ID.
-    if(!fromChatReceipt && entity && entity!=="templates" && v.id && v.id!==entity)throw new Error();
+    // Chat and copy receipts return the newly created project's ID.
+    if (projectCopy && (!v.id || v.id === entity)) throw new Error();
+    if(!fromChatReceipt && !projectCopy && entity && entity!=="templates" && v.id && v.id!==entity)throw new Error();
     const receipt=parsed.data as {key?:string};
     if(options?.base==="research/projects" && receipt.key && receipt.key!==(write?request.headers.get("Idempotency-Key"):route.path.split("/").at(-1)))throw new Error();
     return Response.json(parsed.data, { status: 200, headers: safe });

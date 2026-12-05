@@ -77,7 +77,10 @@ func InstallSchema(db *gorm.DB) error {
 	if db == nil || db.Dialector.Name() != "postgres" {
 		return pc.ErrInvalid
 	}
-	return db.Exec(schema).Error
+	if err := db.Exec(schema).Error; err != nil {
+		return err
+	}
+	return db.Exec(executionSchema).Error
 }
 func project(r projectRow) pc.Project {
 	return pc.Project{ID: r.ID, Scope: pc.Scope{OrganizationID: r.OrganizationID, ActorID: r.ActorID}, Fields: pc.Fields{Title: r.Title, Goal: r.Goal, Kind: r.Kind, DueDate: r.DueDate}, StoreID: r.StoreID, Archived: r.Archived, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
@@ -136,7 +139,7 @@ func (s *Store) Commit(ctx context.Context, scope pc.Scope, key string, c pc.Com
 			return validation
 		}
 		now := time.Now().UTC()
-		entity, revision, e := mutate(tx, scope, c, now)
+		entity, revision, e := mutate(tx, scope, key, c, now)
 		if e != nil {
 			return e
 		}
@@ -150,7 +153,7 @@ func (s *Store) Commit(ctx context.Context, scope pc.Scope, key string, c pc.Com
 		return nil
 	})
 	if e != nil {
-		for _, known := range []error{pc.ErrConflict, pc.ErrNotFound, pc.ErrRevision, pc.ErrArchived, pc.ErrInvalid, pc.ErrUnavailable} {
+		for _, known := range []error{pc.ErrConflict, pc.ErrNotFound, pc.ErrRevision, pc.ErrArchived, pc.ErrInvalid, pc.ErrUnavailable, pc.ErrExecutionOrder} {
 			if errors.Is(e, known) {
 				return pc.Receipt{}, known
 			}
@@ -159,7 +162,7 @@ func (s *Store) Commit(ctx context.Context, scope pc.Scope, key string, c pc.Com
 	}
 	return out, nil
 }
-func mutate(tx *gorm.DB, s pc.Scope, c pc.Command, now time.Time) (string, uint64, error) {
+func mutate(tx *gorm.DB, s pc.Scope, key string, c pc.Command, now time.Time) (string, uint64, error) {
 	if c.Operation == "create" || c.Operation == "create_from_plan" {
 		f := *c.Fields
 		r := projectRow{ID: uuid.NewString(), OrganizationID: s.OrganizationID, ActorID: s.ActorID, Title: f.Title, Goal: f.Goal, Kind: f.Kind, DueDate: f.DueDate, Revision: 1, CreatedAt: now, UpdatedAt: now}
@@ -201,8 +204,11 @@ func mutate(tx *gorm.DB, s pc.Scope, c pc.Command, now time.Time) (string, uint6
 	if r.Revision != c.Expected {
 		return "", 0, pc.ErrRevision
 	}
-	if r.Archived && c.Operation != "restore" {
+	if r.Archived && c.Operation != "restore" && c.Operation != "copy" {
 		return "", 0, pc.ErrArchived
+	}
+	if c.Operation == "copy" {
+		return copyProject(tx, r, now)
 	}
 	if c.Operation == "template_save" {
 		t := templateRow{ID: uuid.NewString(), OrganizationID: s.OrganizationID, ActorID: s.ActorID, Name: c.Name, Title: r.Title, Goal: r.Goal, Kind: r.Kind, Revision: 1, CreatedAt: now}
@@ -210,8 +216,20 @@ func mutate(tx *gorm.DB, s pc.Scope, c pc.Command, now time.Time) (string, uint6
 	}
 	changes := map[string]any{"revision": r.Revision + 1, "updated_at": now}
 	switch c.Operation {
+	case pc.ExecutionStart, pc.ExecutionPause, pc.ExecutionResume, pc.ExecutionStop, pc.ExecutionFinishStop, pc.ExecutionRegister, pc.ExecutionEdit, pc.ExecutionReconfirm:
+		if c.Execution == nil || c.Execution.Action != c.Operation {
+			return "", 0, pc.ErrInvalid
+		}
+		if err := changeExecutionRound(tx, r, key, *c.Execution, c.ExecutionSeals, now); err != nil {
+			return "", 0, err
+		}
 	case "edit":
 		f := *c.Fields
+		if f.Goal != r.Goal || f.Title != r.Title || c.StoreID != nil && *c.StoreID != r.StoreID {
+			if err := markExecutionConditionsChanged(tx, r); err != nil {
+				return "", 0, err
+			}
+		}
 		changes["title"] = f.Title
 		changes["goal"] = f.Goal
 		changes["kind"] = f.Kind
