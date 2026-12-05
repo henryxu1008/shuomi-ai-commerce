@@ -125,7 +125,11 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		policy.Profile.AdapterPolicyVersion = BailianResponsesPolicy
 	} else if input.Operation == aicapability.OperationAIWorkbenchChatPlan && input.ChatProjectStep &&
 		policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
-		policy.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+		// A recovered command keeps its exact frozen protocol at dispatch.
+		policy.Profile.AdapterPolicyVersion = aicapability.BailianBriefProjectStepPolicy
+		if input.Profile.AdapterPolicyVersion == aicapability.BailianProjectStepStructuredPolicy {
+			policy.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+		}
 	}
 	// Model identity comes only from the qualified definition. One exact current
 	// connection observation supplies revision and secret; no model lives there.
@@ -215,7 +219,7 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			return false
 		}
 		switch p.AdapterPolicyVersion {
-		case aicapability.BailianProjectStepStructuredPolicy:
+		case aicapability.BailianProjectStepStructuredPolicy, aicapability.BailianBriefProjectStepPolicy:
 			return operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= 2400 && p.MaximumCompletionTokens <= 400
 		case BailianShortBusinessPolicy:
 			return BailianShortBusinessPurpose(operation) && p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096

@@ -61,12 +61,25 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 		return nil, err
 	}
 	usage := c.guard.Usage()
-	finish, content := "invalid", ""
-	if response.Status == responses.ResponseStatusCompleted &&
-		(!bailianNonThinkingPolicy(c.config.AdapterPolicyVersion) || !hasResponsesReasoning(response)) {
+	finish, content, failure := "invalid", "", ""
+	switch {
+	case response.Status == responses.ResponseStatusIncomplete && response.IncompleteDetails.Reason == "max_output_tokens":
+		failure = "output_token_limit"
+	case response.Status != responses.ResponseStatusCompleted:
+		failure = "response_not_completed"
+	case bailianNonThinkingPolicy(c.config.AdapterPolicyVersion) && hasResponsesReasoning(response):
+		failure = "non_thinking_has_reasoning"
+	default:
 		content = completedResponsesText(response)
 		if content != "" {
 			finish = "stop"
+		} else {
+			failure = "invalid_completed_output"
+		}
+	}
+	if failure != "" && aicapability.BailianProjectStepFormat(c.config.AdapterPolicyVersion) != "" {
+		if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
+			diagnostic.set("project_step_output", failure)
 		}
 	}
 	// Returning the observed usage independently of the output lets the
@@ -91,18 +104,14 @@ func BailianShortBusinessPurpose(operation aicapability.Operation) bool {
 
 func bailianNonThinkingPolicy(policy string) bool {
 	return policy == BailianShortTaskVerificationPolicy || policy == BailianShortBusinessPolicy ||
-		policy == aicapability.BailianProjectStepStructuredPolicy || IsBailianPilotPolicy(policy)
+		aicapability.BailianProjectStepFormat(policy) != "" || IsBailianPilotPolicy(policy)
 }
 
 func fixedResponsesTextFormat(policy string) string {
-	switch policy {
-	case BailianProjectPlanPilotPolicy:
+	if policy == BailianProjectPlanPilotPolicy {
 		return aicapability.BailianProjectPlanTextFormat
-	case aicapability.BailianProjectStepStructuredPolicy:
-		return aicapability.BailianProjectStepTextFormat
-	default:
-		return ""
 	}
+	return aicapability.BailianProjectStepFormat(policy)
 }
 
 func responsesReasoningEffort(policy string) shared.ReasoningEffort {
