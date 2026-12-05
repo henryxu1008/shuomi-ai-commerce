@@ -78,8 +78,11 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 			failure = "invalid_completed_output"
 		}
 	}
-	if failure != "" {
-		if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
+	if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
+		if c.config.Adapter == AdapterBailianResponses {
+			diagnostic.setBailianResponse(response, usage, c.config.MaximumOutputTokens, failure)
+		}
+		if failure != "" {
 			switch {
 			case aicapability.BailianProjectStepFormat(c.config.AdapterPolicyVersion) != "":
 				diagnostic.set("project_step_output", failure)

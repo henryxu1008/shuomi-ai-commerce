@@ -10,9 +10,11 @@ import (
 	"errors"
 	"net"
 	"net/http/httptrace"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/openai/openai-go/v3/responses"
 	"github.com/sirupsen/logrus"
 )
 
@@ -125,6 +127,61 @@ func (d *textDiagnostics) response(status int, requestID string, raw []byte, ada
 			d.fields["completion_id_hash"] = diagnosticHash(metadata.ID)
 		}
 	}
+}
+
+// A provider status is diagnostic only. An absent reason or counter cannot
+// be reconstructed from the configured limit or substituted for ledger usage.
+func (d *textDiagnostics) setBailianResponse(response *responses.Response, usage ObservedUsage, outputLimit int, issue string) {
+	status := "unknown"
+	switch response.Status {
+	case responses.ResponseStatusCompleted, responses.ResponseStatusIncomplete, responses.ResponseStatusFailed,
+		responses.ResponseStatusCancelled, responses.ResponseStatusInProgress, responses.ResponseStatusQueued:
+		status = string(response.Status)
+	}
+
+	stopReason := "unknown"
+	if response.Status == responses.ResponseStatusIncomplete {
+		switch response.IncompleteDetails.Reason {
+		case "max_output_tokens", "content_filter":
+			stopReason = response.IncompleteDetails.Reason
+		}
+	}
+
+	textPresent := hasResponseOutputText(response)
+	if issue == "invalid_completed_output" && !textPresent {
+		issue = "empty_output"
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.fields["response_status"] = status
+	d.fields["response_stop_reason"] = stopReason
+	d.fields["response_text_present"] = textPresent
+	d.fields["response_output_limit"] = outputLimit
+	if issue != "" {
+		d.fields["response_output_issue"] = issue
+	}
+	if usage.Known {
+		d.fields["response_output_tokens"] = usage.CompletionTokens
+		details := response.Usage.OutputTokensDetails
+		if details.JSON.ReasoningTokens.Valid() {
+			d.fields["response_reasoning_tokens"] = details.ReasoningTokens
+		}
+	}
+}
+
+func hasResponseOutputText(response *responses.Response) bool {
+	for _, item := range response.Output {
+		if item.Type != "message" || item.Role != "assistant" {
+			continue
+		}
+		for _, content := range item.Content {
+			if content.Type == "output_text" && strings.TrimSpace(content.Text) != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (d *textDiagnostics) sdkCategory(err error) string {

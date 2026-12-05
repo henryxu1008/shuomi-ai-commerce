@@ -442,7 +442,11 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		if aicapability.IsBailianGeneralProductPlanningPolicy(p.AdapterPolicyVersion) {
 			diagnostic.setOutputValidationReason(validErr)
 		}
-		diagnostic.emit(ctx, "output_validation", "schema_rejected")
+		category := "schema_rejected"
+		if p.AdapterKind == string(AdapterBailianResponses) && generationErr != nil {
+			category = "response_rejected"
+		}
+		diagnostic.emit(ctx, "output_validation", category)
 	}
 	if validErr == nil {
 		record.Outcome = aicapability.InvocationSucceeded
