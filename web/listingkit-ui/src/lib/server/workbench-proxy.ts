@@ -1329,7 +1329,7 @@ export async function buildWorkbenchBrowserResponse(
     const standard = parseWorkbenchErrorEnvelopePayload(payload);
     const code = typeof payload.code === "string" ? payload.code : standard.success ? standard.data.code : "";
     const statuses: Record<string, number> = { INVALID_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404,
-      IDEMPOTENCY_CONFLICT: 409, PROPOSAL_STALE: 409, STORAGE_LIMIT_EXCEEDED: 409, TEXT_SKILL_UNAVAILABLE: 409, TEXT_SKILL_INPUT_LIMIT: 413, REVISION_MISMATCH: 409,
+      IDEMPOTENCY_CONFLICT: 409, PROPOSAL_STALE: 409, PROJECT_STEP_NOT_AVAILABLE: 409, STORAGE_LIMIT_EXCEEDED: 409, TEXT_SKILL_UNAVAILABLE: 409, TEXT_SKILL_INPUT_LIMIT: 413, REVISION_MISMATCH: 409,
       CONVERSATION_ARCHIVED: 409, MANUAL_REVIEW_REQUIRED:409,SCHEDULE_COMMAND_REJECTED:409, TASK_OUTCOME_UNKNOWN: 503, DEPENDENCY_UNAVAILABLE: 503,
       AUTHENTICATION_REQUIRED: 401, ORGANIZATION_SELECTION_REQUIRED: 409, ORGANIZATION_ACCESS_DENIED: 403,
       ORGANIZATION_ACCESS_REVOKED: 403, ORGANIZATION_SUSPENDED: 403, PERMISSION_DENIED: 403,
@@ -1342,7 +1342,7 @@ export async function buildWorkbenchBrowserResponse(
       response=new NextResponse(JSON.stringify({...await response.json(),commandAccepted:false}),{status:response.status,headers:response.headers});
     }
     const messageRejected = contract === "ai-message" &&
-      ["INVALID_REQUEST", "PROPOSAL_STALE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "INPUT_TOO_LARGE"].includes(code);
+      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "INPUT_TOO_LARGE"].includes(code);
     const turnRejected = (contract === "ai-chat-turn-submit" || contract === "ai-image-question-submit") && code === "INVALID_REQUEST";
     const imageCapacityRejected = contract === "ai-image-question-submit" && code === "STORAGE_LIMIT_EXCEEDED";
     if (payload.messageAccepted === false && (messageRejected || turnRejected || imageCapacityRejected)) {

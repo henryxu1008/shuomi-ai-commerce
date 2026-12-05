@@ -695,7 +695,7 @@ it.each(["recent", "saved"] as const)("filters only loaded %s titles while retai
   expect(screen.getByRole("link", { name: /English content/ })).toBeVisible();
 });
 
-it.each(["INVALID_REQUEST","PROPOSAL_STALE"])("releases a definitively rejected %s message for correction with a new key",async(code)=>{
+it.each(["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE"])("releases a definitively rejected %s message for correction with a new key",async(code)=>{
  fixture.request.mockImplementation(async({route})=>{if(route==="conversation-read")return {conversation,messages:[],proposals:[],before:""};throw new AIWorkbenchError(code,false)});
  const view=render(tree());await screen.findByText("开始讨论");
  fireEvent.click(screen.getByRole("button",{name:"选择采集商品"}));fireEvent.change(screen.getByLabelText("需求"),{target:{value:"保留需求"}});
