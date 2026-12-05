@@ -84,6 +84,18 @@ it("uses the existing lookup only after confirming a project-name search",async(
  await waitFor(()=>expect(new URLSearchParams(f.request.mock.lastCall![1].slice(1)).get("search")).toBe(""));
 });
 
+it("shows that later pages may still match an execution status",async()=>{
+ f.request.mockImplementation(async (_scope,path)=>{
+  const query=new URLSearchParams(path.slice(1));
+  return query.get("after")==="next-page"?{projects:[p],next:""}:{projects:[],next:"next-page"};
+ });
+ render(<ProjectPage initialFilters={{search:"",kind:"",workScope:"",storeId:"",status:"ACTIVE"}} />);
+ expect(await screen.findByText("当前页没有符合条件的项目")).toBeVisible();
+ expect(screen.getByText("可以加载更多项目，继续查找。")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"加载更多"}));
+ await screen.findByRole("link",{name:"查看详情 "+p.title});
+});
+
 it.each(["active","recent","templates","archived"] as const)("exposes all project views and marks %s as current",async mode=>{
  f.request.mockResolvedValue({projects:[],templates:[],next:""});
  render(<ProjectPage mode={mode}/>);

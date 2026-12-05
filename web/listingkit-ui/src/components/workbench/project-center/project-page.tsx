@@ -184,7 +184,12 @@ function ProjectContent({scope,mode,projectId,roundID,manage:canManage,center,in
  </div>
  {loading && <ConsoleState kind="loading" title="正在读取项目"/>}
  {!error && !loading && items.length>0 && <ProjectRecords items={items} mode={mode} filters={{search,kind,workScope,storeId,status}} />}
- {!loading && !error && items.length===0 && <ConsoleState kind="empty" title={hasFilters?"没有找到符合条件的项目":mode==="archived"?"还没有归档项目":"还没有项目"}>{hasFilters?"调整筛选条件或重置后再试。":mode==="archived"?"归档后的项目会显示在这里。":"保存一个长期目标，开始整理相关工作。"}</ConsoleState>}
+ {!loading && !error && items.length===0 && (
+   next ? <ConsoleState kind="empty" title="当前页没有符合条件的项目">可以加载更多项目，继续查找。</ConsoleState>
+     : hasFilters ? <ConsoleState kind="empty" title="没有找到符合条件的项目">调整筛选条件或重置后再试。</ConsoleState>
+     : mode==="archived" ? <ConsoleState kind="empty" title="还没有归档项目">归档后的项目会显示在这里。</ConsoleState>
+     : <ConsoleState kind="empty" title="还没有项目">保存一个长期目标，开始整理相关工作。</ConsoleState>
+ )}
  {!error && loadMore}
  {mode==="archived" && <p className={records.muted}>归档保留项目目标、执行记录和关联资料。需要时可在项目详情中恢复。</p>}
  {mode==="active" && <details className={styles.projectOptions}><summary>查看项目概况</summary>
