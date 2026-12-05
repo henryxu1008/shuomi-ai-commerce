@@ -324,20 +324,28 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 			Input       any
 		}{workContext, input})
 	} else if boundedBailian {
+		type toolEvidence struct {
+			Tool   commercetool.ToolRef
+			Output json.RawMessage `json:",omitempty"`
+		}
+		var evidence []toolEvidence
 		remaining := snapshot.Request.Limits.ModelCalls
 		for _, observation := range in.History {
 			if observation.InvocationID != "" {
 				remaining--
 			}
+			if observation.Tool.ID != "" {
+				evidence = append(evidence, toolEvidence{Tool: observation.Tool, Output: observation.Output})
+			}
 		}
 		input := struct {
 			GoalSummary        string
 			ContentSelection   reviewproposal.ContentSelection
-			History            []agent.Observation
+			History            []toolEvidence
 			RemainingDecisions int
 			UserFeedback       string            `json:",omitempty"`
 			Validation         *agent.Validation `json:",omitempty"`
-		}{in.GoalSummary, in.ContentSelection, in.History, remaining, in.UserFeedback, in.Validation}
+		}{in.GoalSummary, in.ContentSelection, evidence, remaining, in.UserFeedback, in.Validation}
 		prompt, err = json.Marshal(struct {
 			WorkContext  any `json:",omitempty"`
 			Input        any
@@ -408,7 +416,10 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		if err != nil {
 			return p, agent.ErrInvalid
 		}
-		system += "\n" + contentLocalizationSystem + "\nOutputContract=" + string(contract)
+		if !boundedBailian {
+			system += "\n" + contentLocalizationSystem
+		}
+		system += "\nOutputContract=" + string(contract)
 	}
 	p.text = aicapability.TextInputIdentity{OrganizationID: identity.OrganizationID, ActorID: identity.ActorID,
 		MemberID: identity.MemberID, Operation: operation,

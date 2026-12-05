@@ -84,7 +84,7 @@ func TestChatContentTasksUseOriginalOwnersForMultipleSources(t *testing.T) {
 
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
-func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string) {
+func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture) {
 	ctx := context.Background()
 	a := m.application.content
 	qwenDaily := a.config.PlatformChannels != nil && len(a.config.PlatformChannels.BailianTextEvidence) > 0
@@ -336,6 +336,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	require.Equal(t, "AVAILABLE", wm.(aiWorkbenchModule).PlanningReadiness(ctx, "B"))
 	require.Equal(t, "UNAVAILABLE", wm.(aiWorkbenchModule).TitleReadiness(ctx, "B"))
 	routes := append(m.routes, wm.(aiWorkbenchModule).routes...)
+	if qwenDaily {
+		routes = append(routes, ownContentAgentRoutes(a)...)
+	}
 	if ownedRuntime {
 		usage := commercialResourcesModule{objects: &commercialUsageLookup{ownedModels: app.ownedModelUsage}}
 		routes = append(routes, usage.routes()...)
@@ -365,7 +368,15 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, err)
 		acquired := selected
 		acquired.Subject = aiworkbench.Subject{Kind: captured.ContextKind, ID: captured.ContextID, CatalogVersion: captured.CatalogVersion, PublicationID: captured.PublicationID}
-		testBailianDailyWorkbench(t, server, app, selected, acquired, calls)
+		require.NotNil(t, kf)
+		template, e := configuration.Execute(ctx, agentconfig.Command{
+			Scope: agent.Scope{OrganizationID: "B", ActorID: "admin"}, Key: uuid.NewString(),
+			AgentID: agentconfig.ContentAgentID, Operation: "create-template",
+			Input: agentconfig.TemplateInput{Name: "English content", TargetPlatform: "product",
+				Content: &agentconfig.ContentTemplate{Schema: agentconfig.ContentParameterSchema, Selection: selected.Parameters}},
+		})
+		require.NoError(t, e)
+		testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls)
 		return
 	}
 	var ledgerBefore map[string]string

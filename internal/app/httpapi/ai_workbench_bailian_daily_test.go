@@ -12,12 +12,15 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -32,7 +35,7 @@ func (f *descriptionPilotFixture) Credential(ctx context.Context, org, id string
 		Region: meta.Region, EndpointDigest: meta.EndpointDigest, Reference: meta.Reference, Enabled: meta.Enabled, KeyPresent: meta.KeyPresent}, nil
 }
 
-func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32) {
+func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32, withScript, withIndependentSource bool) {
 	t.Helper()
 	ctx := context.Background()
 	pool, err := db.DB()
@@ -98,6 +101,11 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	settings.ChannelCredentials = f
 	settings.CurrentTextPolicies = qualified.SharedTextReader{Service: service}
 	settings.Limits.ModelCalls = 2
+	if withIndependentSource {
+		// The separate provenance read already requires a third model decision.
+		// Exercise that existing path without increasing the two-call trial limit.
+		settings.Limits.ModelCalls = 3
+	}
 	settings.TextTransport = acquisitionHTTPTransport(func(r *http.Request) (*http.Response, error) {
 		require.Equal(t, meta.BaseURL+"/responses", r.URL.String())
 		var wire struct {
@@ -140,7 +148,24 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			}
 		case 500:
 			require.Contains(t, wire.Input, "RemainingDecisions")
-			if strings.Contains(wire.Input, "整理采集商品的英文描述和卖点") {
+			if withScript {
+				require.Contains(t, wire.Input, "Normalize exact saved facts")
+				require.Contains(t, wire.Input, "references/style.md")
+				require.NotContains(t, wire.Input, "SCRIPT_PRIVATE_MARKER")
+				switch {
+				case strings.Contains(wire.Input, `"History":null`):
+					answer = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
+				case withIndependentSource && !strings.Contains(wire.Input, `"source_identity"`):
+					require.Contains(t, wire.Input, "981645030344")
+					answer = `{"Kind":"tool","Tool":{"ID":"product.source-evidence.inspect","Version":"v2.0.0"}}`
+				default:
+					require.Contains(t, wire.Input, "981645030344")
+					if withIndependentSource {
+						require.Contains(t, wire.Input, `"source_identity"`, "the independent owner projection must reach the final decision")
+					}
+					answer = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"title","Value":"Localized bottle title","EvidenceIDs":["981645030344"]}]}}`
+				}
+			} else if strings.Contains(wire.Input, "整理采集商品的英文描述和卖点") {
 				if strings.Contains(wire.Input, `"History":null`) {
 					answer = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
 				} else {
@@ -155,6 +180,12 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
 				require.NoError(t, err)
 				answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "description", "selling_points")
+				var prompt struct{ Knowledge *knowledge.ContextBundle }
+				require.NoError(t, json.Unmarshal([]byte(wire.Input), &prompt))
+				require.NotNil(t, prompt.Knowledge)
+				require.Len(t, prompt.Knowledge.Entries, 1)
+				require.Equal(t, "Frozen brand text", prompt.Knowledge.Entries[0].Text)
+				answer = strings.TrimSuffix(answer, "}") + fmt.Sprintf(`,"ContextCitationIDs":[%q]}`, prompt.Knowledge.Entries[0].Citation.ID)
 			}
 		default:
 			return nil, fmt.Errorf("unexpected daily Qwen output cap: %d", wire.MaxOutput)
@@ -164,7 +195,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	})
 }
 
-func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWorkbenchApplication, selected, acquired aiworkbench.TaskSelection, calls *atomic.Int32) {
+func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWorkbenchApplication, selected, acquired aiworkbench.TaskSelection, template agentconfig.Receipt, kf *consumerKnowledgeFixture, calls *atomic.Int32) {
 	t.Helper()
 	request := func(method, path, key string, body any) []byte {
 		var input string
@@ -190,13 +221,47 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	authoring := request("POST", newConversation()+"/turns", uuid.NewString(), aiworkbench.ChatTurnInput{Content: "创建标题技能，保留核实后的型号", CreatorOnly: true})
 	require.Contains(t, string(authoring), `"billing":"committed"`)
 	require.EqualValues(t, 2, calls.Load())
+
+	// The Knowledge owner accepts this whole document. The smaller content
+	// envelope must reject it before claiming a run or sending another request.
+	ctx := context.Background()
+	largeGuide, err := kf.service.Mutate(ctx, knowledge.Command{Scope: knowledge.Scope{OrganizationID: "B", ActorID: "operator"}, Kind: "base_create", Key: uuid.NewString(), Name: "Long guide"})
+	require.NoError(t, err)
+	kf.addSource(largeGuide.Base.ID, strings.Repeat("Full saved wording. ", 650), "")
+	directKey := uuid.NewString()
+	directBody, err := json.Marshal(map[string]any{
+		"expectedModeRevision": "0", "targetPlatform": "product", "contentSelection": selected.Parameters,
+		"ownSource":          map[string]string{"catalogVersion": selected.Subject.CatalogVersion, "publicationId": selected.Subject.PublicationID},
+		"knowledgeSelection": map[string]string{"knowledgeBaseId": largeGuide.Base.ID},
+	})
+	require.NoError(t, err)
+	directPath := "/api/v1/workbench/collections/items/" + selected.Subject.ID + "/content-agent/runs"
+	code, raw, err := acquisitionHTTPRequest(server, "POST", directPath, "admin", "B", directKey, string(directBody))
+	require.NoError(t, err)
+	require.Equal(t, 409, code, string(raw))
+	require.JSONEq(t, `{"code":"CONTENT_INPUT_TOO_LARGE"}`, string(raw))
+	_, found, err := app.agent.store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, selected.Subject.Kind, selected.Subject.ID, directKey)
+	require.NoError(t, err)
+	require.False(t, found)
+	require.EqualValues(t, 2, calls.Load())
+
 	base := newConversation()
-	first := request("POST", base+"/messages", uuid.NewString(), map[string]any{"content": "请补充", "taskSelection": selected})
+	ownMessage := func(content string) workbenchMessageBody {
+		return workbenchMessageBody{Content: content, TaskSelection: &selected, TemplateID: template.TemplateID,
+			TemplateRevision: template.Version, KnowledgeBaseID: kf.base.ID}
+	}
+	first := request("POST", base+"/messages", uuid.NewString(), ownMessage("请补充"))
 	require.Contains(t, string(first), `"state":"COMPLETE"`)
 	require.Contains(t, string(first), `"proposalId":""`)
 	var plan struct{ ProposalID string }
-	require.NoError(t, json.Unmarshal(request("POST", base+"/messages", uuid.NewString(), map[string]any{"content": "整理成英文商品描述和卖点", "taskSelection": selected}), &plan))
+	require.NoError(t, json.Unmarshal(request("POST", base+"/messages", uuid.NewString(), ownMessage("整理成英文商品描述和卖点")), &plan))
 	require.NotEmpty(t, plan.ProposalID)
+	proposal, err := app.store.GetProposal(context.Background(), aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, plan.ProposalID)
+	require.NoError(t, err)
+	require.Equal(t, template.TemplateID, proposal.TemplateID)
+	require.Equal(t, template.Version, proposal.TemplateRevision)
+	require.Equal(t, kf.base.ID, proposal.KnowledgeBaseID)
+	require.NotEmpty(t, proposal.KnowledgeRevisionSetDigest)
 	require.EqualValues(t, 4, calls.Load())
 	var result struct{ Task aiworkbench.BusinessTask }
 	confirm := base + "/proposals/" + plan.ProposalID + "/confirm"
@@ -209,7 +274,7 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		return current.Task
 	}
 	paused := detail()
-	require.True(t, paused.CanResume)
+	require.True(t, paused.CanResume, "%+v", paused)
 	require.EqualValues(t, 5, calls.Load())
 	var resumed struct{ Task workbenchTaskView }
 	require.NoError(t, json.Unmarshal(request("POST", taskPath+"/resume", uuid.NewString(), map[string]string{
@@ -217,6 +282,11 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	}), &resumed))
 	require.True(t, resumed.Task.CanReview)
 	require.Equal(t, paused.AgentRunID, resumed.Task.AgentRunID)
+	knowledgeView := detail().Knowledge
+	require.NotNil(t, knowledgeView)
+	require.Equal(t, "available", knowledgeView.Status)
+	require.Len(t, knowledgeView.Citations, 1)
+	require.Equal(t, kf.source.CurrentReadableRevision.ID, knowledgeView.Citations[0].RevisionID)
 	require.EqualValues(t, 6, calls.Load())
 	request("POST", confirm, confirmKey, nil)
 	var reviewed struct{ Task workbenchTaskView }

@@ -560,6 +560,8 @@ func writeProductAgentError(c *gin.Context, err error) {
 		status, code = 409, err.Error()
 	case errors.Is(err, skill.ErrUnavailable):
 		status, code = 503, skill.ErrUnavailable.Error()
+	case errors.Is(err, agent.ErrContentInputLimit):
+		status, code = http.StatusConflict, "CONTENT_INPUT_TOO_LARGE"
 	case errors.Is(err, knowledge.ErrContextTooLarge):
 		status, code = 409, knowledge.ErrContextTooLarge.Error()
 	case errors.Is(err, knowledge.ErrForbidden):

@@ -83,6 +83,10 @@ it("passes only normalized optional Knowledge selection and rejects context auth
   const denied=await buildWorkbenchUpstreamRequest(req(JSON.stringify({targetPlatform:"shein",expectedModeRevision:"0",knowledgeSelection})),path,"token","actor");
   expect(denied).toBeInstanceOf(Response);
  }
- const unavailable=await buildWorkbenchBrowserResponse(Response.json({code:"KNOWLEDGE_CONTEXT_TOO_LARGE"},{status:409}),"product-agent-result",key,{sourceMutation:true});
- expect(unavailable.status).toBe(409);expect((await unavailable.json()).code).toBe("KNOWLEDGE_CONTEXT_TOO_LARGE");
+});
+
+it.each(["KNOWLEDGE_CONTEXT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE"])("preserves the pre-dispatch limit error %s", async (code) => {
+ const response=await buildWorkbenchBrowserResponse(Response.json({code},{status:409}),"product-agent-result",key,{sourceMutation:true});
+ expect(response.status).toBe(409);
+ expect((await response.json()).code).toBe(code);
 });

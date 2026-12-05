@@ -317,7 +317,7 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		initial.TraceID = span.TraceID().String()
 	}
 	if _, err := a.model.Quote(ctx, initial.ModelInput(a.definition)); err != nil {
-		if errors.Is(err, aicapability.ErrTextEnvelope) || errors.Is(err, agent.ErrContentInputLimit) {
+		if errors.Is(err, aicapability.ErrTextEnvelope) {
 			return agent.Request{}, knowledge.ErrContextTooLarge
 		}
 		return agent.Request{}, err
