@@ -21,7 +21,7 @@ func TestBailianProjectPlanPilotFreezesPurposeAndPrice(t *testing.T) {
 	now := time.Now().UTC()
 	scope := BailianProjectPlanPilotScope{OrganizationID: "org-trial", ActorID: "actor-trial", MemberID: "member-trial",
 		ConversationID: uuid.NewString(), CommandKey: projectPlanPilotPrefix + uuid.NewString()}
-	const revisionID = "approved-verification"
+	const revisionID = "approved-short-task-verification"
 	target, err := service.bailianVerificationTarget(ctx, fixture.meta.ConnectionID, governed.BailianVerificationNormalCap)
 	require.NoError(t, err)
 	grant := &BailianProjectPlanPilot{Scope: scope, RequirementDigest: strings.Repeat("a", 64),
@@ -39,10 +39,32 @@ func TestBailianProjectPlanPilotFreezesPurposeAndPrice(t *testing.T) {
 	receipt := &d.BailianVerification{ConnectionID: grant.ConnectionID, CredentialReference: grant.CredentialReference,
 		EndpointDigest: grant.EndpointDigest, Model: credential.BailianResponsesModel, PriceID: grant.PriceID,
 		PriceVersion: grant.PriceVersion, Status: "verified", Normal: sample, Capped: sample}
+	fixture.heads[verificationScope] = d.Revision{ID: "standard-verification", Scope: verificationScope, Payload: d.Payload{BailianVerification: receipt}}
+	grant.VerificationRevision = "standard-verification"
+	_, err = qualify()
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration, "a standard receipt cannot authorize non-thinking business use")
+	verificationScope = d.BailianShortTaskVerificationScope(grant.ConnectionID, grant.CredentialReference)
+	shortReceipt := *receipt
+	receipt = &shortReceipt
+	receipt.Mode = d.BailianShortTaskVerificationMode
 	fixture.heads[verificationScope] = d.Revision{ID: revisionID, Scope: verificationScope, Payload: d.Payload{BailianVerification: receipt}}
+	_, err = qualify()
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration, "an old authorization cannot be redirected to the short-task receipt")
+	grant.VerificationRevision = revisionID
 	policy, err := qualify()
 	require.NoError(t, err)
-	require.Equal(t, pc.PlanPromptVersion, policy.Profile.PromptVersion)
+	require.Equal(t, pc.PlanPilotPromptVersion, policy.Profile.PromptVersion)
+	require.Equal(t, governed.BailianProjectPlanPilotPolicy, policy.Profile.AdapterPolicyVersion)
+	require.True(t, governed.ValidRouteProfile(policy.Profile, aicapability.OperationAIWorkbenchProjectPlan))
+	require.False(t, governed.ValidRouteProfile(policy.Profile, aicapability.OperationAIWorkbenchChatPlan))
+	require.False(t, governed.ValidRouteProfile(policy.Profile, aicapability.OperationProductContentDecision))
+	_, err = NewCatalog([]Definition{{
+		Scope: d.Scope{OrganizationID: scope.OrganizationID, Capability: string(aicapability.OperationAIWorkbenchProjectPlan)},
+		Text:  &policy, MaximumCostMicros: 300_000, MaximumMicropoints: grant.MaximumMicropoints,
+	}})
+	require.ErrorIs(t, err, d.ErrInvalid, "the project trial policy is private to the trial reader")
+	require.EqualValues(t, 4096, policy.Profile.MaximumPromptTokens)
+	require.EqualValues(t, 1024, policy.Profile.MaximumCompletionTokens)
 	require.Equal(t, pc.PlanSchemaVersion, policy.Profile.OutputSchemaVersion)
 	require.Equal(t, target.tariff, policy.Profile.OfficialTariff)
 	require.Equal(t, aicapability.ModelPlatformPoints, policy.Profile.BillingMode)
@@ -69,10 +91,10 @@ func TestBailianProjectPlanPilotFreezesPurposeAndPrice(t *testing.T) {
 	_, err = qualify()
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
 	grant.MaximumMicropoints++
-	receipt.Mode = d.BailianShortTaskVerificationMode
+	receipt.Mode = ""
 	_, err = qualify()
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
-	receipt.Mode = ""
+	receipt.Mode = d.BailianShortTaskVerificationMode
 	grant.ExpiresAt = now.Add(-time.Second)
 	_, err = qualify()
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration)

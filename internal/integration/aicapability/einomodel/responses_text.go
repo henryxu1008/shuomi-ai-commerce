@@ -19,10 +19,13 @@ const (
 	BailianResponsesPolicy             = "bailian-responses-medium-v1"
 	BailianShortTaskVerificationPolicy = "bailian-responses-no-thinking-verification-v1"
 	BailianDescriptionPilotPolicy      = "bailian-responses-no-thinking-description-v1"
+	BailianProjectPlanPilotPolicy      = "bailian-responses-no-thinking-project-plan-v1"
 
 	BailianDescriptionPlanningInputCap = 2700
 	BailianDescriptionContentInputCap  = 6500
 	BailianDescriptionOutputCap        = 300
+	BailianProjectPlanInputCap         = 4096
+	BailianProjectPlanOutputCap        = 1024
 )
 
 type responsesTextComponent struct {
@@ -58,7 +61,7 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 	usage := c.guard.Usage()
 	finish, content := "invalid", ""
 	if response.Status == responses.ResponseStatusCompleted &&
-		(c.config.AdapterPolicyVersion != BailianDescriptionPilotPolicy || !hasResponsesReasoning(response)) {
+		(!IsBailianPilotPolicy(c.config.AdapterPolicyVersion) || !hasResponsesReasoning(response)) {
 		content = completedResponsesText(response)
 		if content != "" {
 			finish = "stop"
@@ -71,8 +74,13 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 			CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens}}}, nil
 }
 
+// IsBailianPilotPolicy identifies non-thinking business routes that require a trial grant.
+func IsBailianPilotPolicy(policy string) bool {
+	return policy == BailianDescriptionPilotPolicy || policy == BailianProjectPlanPilotPolicy
+}
+
 func responsesReasoningEffort(policy string) shared.ReasoningEffort {
-	if policy == BailianShortTaskVerificationPolicy || policy == BailianDescriptionPilotPolicy {
+	if policy == BailianShortTaskVerificationPolicy || IsBailianPilotPolicy(policy) {
 		return shared.ReasoningEffortNone
 	}
 	return shared.ReasoningEffortMedium

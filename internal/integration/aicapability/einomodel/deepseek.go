@@ -19,7 +19,7 @@ func validFixedAdapterPolicy(adapter AdapterKind, provider, modelID, policy stri
 	if adapter == AdapterOpenAIResponses || policy == OpenAIResponsesPolicy {
 		return adapter == AdapterOpenAIResponses && provider == "openai" && modelID == credential.OpenAIResponsesModel && policy == OpenAIResponsesPolicy
 	}
-	bailianPolicy := policy == BailianResponsesPolicy || policy == BailianShortTaskVerificationPolicy || policy == BailianDescriptionPilotPolicy
+	bailianPolicy := policy == BailianResponsesPolicy || policy == BailianShortTaskVerificationPolicy || IsBailianPilotPolicy(policy)
 	if adapter == AdapterBailianResponses || bailianPolicy {
 		return adapter == AdapterBailianResponses && provider == credential.BailianResponsesProvider &&
 			modelID == credential.BailianResponsesModel && bailianPolicy

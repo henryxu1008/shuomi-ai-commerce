@@ -78,6 +78,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const sample = `{"id":"fixture","model":"qwen4-max","service_tier":"default",%s}`
 	const success = `"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"fixture"}]}],"usage":{"input_tokens":103,"output_tokens":22,"total_tokens":125`
 	const noThinking = BailianDescriptionPilotPolicy
+	const projectPlan = BailianProjectPlanPilotPolicy
 	for _, tc := range []struct {
 		name, fields, policy, effort string
 		outcome                      aicapability.InvocationOutcome
@@ -88,6 +89,9 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 		{"non-thinking success", success + `}`, noThinking, "none", aicapability.InvocationSucceeded, nil, 22},
 		{"non-thinking returned reasoning tokens", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, noThinking, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"non-thinking returned a reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, noThinking, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"non-thinking project success", success + `}`, projectPlan, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"non-thinking project returned reasoning tokens", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, projectPlan, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"non-thinking project returned a reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, projectPlan, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"non-thinking malformed reasoning usage", success + `,"output_tokens_details":{"reasoning_tokens":-1}}`, noThinking, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
 		{"cap", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120,"output_tokens_details":{"reasoning_tokens":32}}`, BailianResponsesPolicy, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 32},
 		{"invalid usage", `"status":"completed","usage":{"input_tokens":88,"output_tokens":33,"total_tokens":121}`, BailianResponsesPolicy, "medium", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
@@ -105,8 +109,12 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			p.OfficialTariff.Currency, p.OfficialTariff.CNYMicrosPerCurrencyUnit = "CNY", 1_000_000
 			p.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: p.InputMicrosPerMillion, OutputText: p.OutputMicrosPerMillion}
 			p.OfficialTariff.UsageVersion, p.CostPricingVersion = p.UsageMappingVersion, p.OfficialTariff.PriceVersion
+			operation := aicapability.OperationAIWorkbenchChatPlan
+			if tc.policy == projectPlan {
+				operation = aicapability.OperationAIWorkbenchProjectPlan
+			}
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
-				Operation: aicapability.OperationAIWorkbenchChatPlan, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p}
+				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p}
 			quote, err := aicapability.QuoteText(input)
 			require.NoError(t, err)
 			ledger, sends := &recordingLedger{}, 0
@@ -134,6 +142,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				require.Empty(t, out.Content)
 			}
 			if tc.billed > 0 {
+				require.Len(t, ledger.records, 2)
 				require.NotNil(t, last.BillableUsage)
 				require.Equal(t, tc.billed, last.BillableUsage.OutputText)
 			}

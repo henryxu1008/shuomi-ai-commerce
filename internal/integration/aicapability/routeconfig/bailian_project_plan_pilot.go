@@ -19,9 +19,7 @@ import (
 
 const (
 	projectPlanPilotPrefix             = "qwen-project-plan:"
-	projectPlanPilotInputTokens        = 4096
-	projectPlanPilotOutputTokens       = 1024
-	ProjectPlanPilotMaximumTokens      = projectPlanPilotInputTokens + projectPlanPilotOutputTokens
+	ProjectPlanPilotMaximumTokens      = governed.BailianProjectPlanInputCap + governed.BailianProjectPlanOutputCap
 	projectPlanPilotMaximumMicropoints = 7_168_000
 )
 
@@ -91,7 +89,7 @@ func (s *PlatformChannels) QualifyProjectPlanPilot(ctx context.Context, scope Ba
 		now.Before(grant.StartsAt) || !now.Before(grant.ExpiresAt) || s.ProjectPlanPilotMaximumCostMicros <= 0 {
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
-	target, revision, err := s.verifiedBailianPilotTarget(ctx, grant.ConnectionID, grant.CredentialReference, grant.EndpointDigest, false)
+	target, revision, err := s.verifiedBailianPilotTarget(ctx, grant.ConnectionID, grant.CredentialReference, grant.EndpointDigest, true)
 	if err != nil || target.priceID != grant.PriceID || target.tariff.PriceVersion != grant.PriceVersion || revision != grant.VerificationRevision {
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
@@ -101,10 +99,10 @@ func (s *PlatformChannels) QualifyProjectPlanPilot(ctx context.Context, scope Ba
 	}
 	version := sha256.Sum256(raw)
 	profile := aicapability.ModelProfile{
-		PromptVersion: pc.PlanPromptVersion, OutputSchemaVersion: pc.PlanSchemaVersion,
-		MaximumPromptTokens: projectPlanPilotInputTokens, MaximumCompletionTokens: projectPlanPilotOutputTokens,
+		PromptVersion: pc.PlanPilotPromptVersion, OutputSchemaVersion: pc.PlanSchemaVersion,
+		MaximumPromptTokens: governed.BailianProjectPlanInputCap, MaximumCompletionTokens: governed.BailianProjectPlanOutputCap,
 		MaximumInputBytes: 16 << 10, MaximumOutputBytes: pc.PlanMaxBytes, DeadlineBound: 45 * time.Second,
 	}
-	return bailianPilotPolicy(profile, target, aicapability.OperationAIWorkbenchProjectPlan, "qwen-project-plan-pilot", governed.BailianResponsesPolicy,
+	return bailianPilotPolicy(profile, target, aicapability.OperationAIWorkbenchProjectPlan, "qwen-project-plan-pilot", governed.BailianProjectPlanPilotPolicy,
 		hex.EncodeToString(version[:]), s.ProjectPlanPilotMaximumCostMicros, grant.MaximumMicropoints)
 }
