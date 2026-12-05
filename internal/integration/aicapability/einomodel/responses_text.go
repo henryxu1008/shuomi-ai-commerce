@@ -90,7 +90,19 @@ func BailianShortBusinessPurpose(operation aicapability.Operation) bool {
 }
 
 func bailianNonThinkingPolicy(policy string) bool {
-	return policy == BailianShortTaskVerificationPolicy || policy == BailianShortBusinessPolicy || IsBailianPilotPolicy(policy)
+	return policy == BailianShortTaskVerificationPolicy || policy == BailianShortBusinessPolicy ||
+		policy == aicapability.BailianProjectStepStructuredPolicy || IsBailianPilotPolicy(policy)
+}
+
+func fixedResponsesTextFormat(policy string) string {
+	switch policy {
+	case BailianProjectPlanPilotPolicy:
+		return aicapability.BailianProjectPlanTextFormat
+	case aicapability.BailianProjectStepStructuredPolicy:
+		return aicapability.BailianProjectStepTextFormat
+	default:
+		return ""
+	}
 }
 
 func responsesReasoningEffort(policy string) shared.ReasoningEffort {
@@ -111,8 +123,8 @@ func (c *responsesTextComponent) respond(ctx context.Context, system, prompt str
 	if c.config.Adapter == AdapterOpenAIResponses {
 		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
 	}
-	if c.config.AdapterPolicyVersion == BailianProjectPlanPilotPolicy {
-		request.SetExtraFields(map[string]any{"text": json.RawMessage(aicapability.BailianProjectPlanTextFormat)})
+	if format := fixedResponsesTextFormat(c.config.AdapterPolicyVersion); format != "" {
+		request.SetExtraFields(map[string]any{"text": json.RawMessage(format)})
 	}
 	response, err := c.service.New(ctx, request)
 	if err != nil || response == nil {
@@ -177,9 +189,9 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 	} else if len(request.ServiceTier) != 0 {
 		return false
 	}
-	if cfg.AdapterPolicyVersion == BailianProjectPlanPilotPolicy {
+	if expected := fixedResponsesTextFormat(cfg.AdapterPolicyVersion); expected != "" {
 		var format bytes.Buffer
-		if json.Compact(&format, request.Text) != nil || format.String() != aicapability.BailianProjectPlanTextFormat {
+		if json.Compact(&format, request.Text) != nil || format.String() != expected {
 			return false
 		}
 	} else if len(request.Text) != 0 {

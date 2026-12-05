@@ -205,6 +205,8 @@ type TextInputIdentity struct {
 	Images         []SingleImageInput `json:",omitempty"`
 	// Set by Workbench for a verified personal text skill on the ChatPlan route.
 	ChatTextSkill bool `json:"-"`
+	// Set by Workbench for an authorized project step on the ChatPlan route.
+	ChatProjectStep bool `json:"-"`
 	// Transient authorized content is never part of JSON, logs or snapshots.
 	ImageContent  []byte   `json:"-"`
 	ImageContents [][]byte `json:"-"`
@@ -287,6 +289,17 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if input.Profile.AdapterPolicyVersion == BailianProjectPlanStructuredPolicy {
 		promptBound += int64(len(BailianProjectPlanTextFormat))
 		wireBound += len(BailianProjectPlanTextFormat)
+	}
+	if input.Profile.AdapterPolicyVersion == BailianProjectStepStructuredPolicy {
+		if !input.ChatProjectStep || input.ChatTextSkill || input.Operation != OperationAIWorkbenchChatPlan ||
+			input.Profile.AdapterKind != "bailian-responses" || input.Profile.BillingMode == ModelUsageOnly || input.Image != nil {
+			return TextQuote{}, ErrTextEnvelope
+		}
+		// Identity and JSON escaping remain in the quote hash. This adapter
+		// estimates the text the model sees, with the fixed schema and framing.
+		formatBytes := len(BailianProjectStepTextFormat)
+		promptBound = int64(len(input.System) + len(input.Prompt) + formatBytes + framingBytes)
+		wireBound += formatBytes
 	}
 	if input.ChatTextSkill && promptBound > input.Profile.MaximumPromptTokens {
 		// The model only receives these two strings. The quote's identity fields

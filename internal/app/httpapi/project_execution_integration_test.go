@@ -214,6 +214,18 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 	step, found, err := chat.store.ProjectStepForConversation(actor, workbenchScope, oldChat)
 	require.NoError(t, err)
 	require.True(t, found)
+	planningScope := aiworkbench.FrozenScope{
+		Owner: workbenchScope, ConversationID: oldChat, MemberID: step.MemberID,
+		Scope: aiworkbench.BusinessScope{Kind: "project", ProjectID: step.ProjectID},
+	}
+	managed, err := chat.checkProjectStepPlanning(actor, &planningScope)
+	require.NoError(t, err)
+	require.True(t, managed)
+	unbound := planningScope
+	unbound.ConversationID = uuid.NewString()
+	managed, err = chat.checkProjectStepPlanning(actor, &unbound)
+	require.NoError(t, err)
+	require.False(t, managed)
 	oldProposal, err := chat.store.GetProposal(actor, workbenchScope, oldProposalID)
 	require.NoError(t, err)
 	intent := pc.StepIntent{StepID: step.StepID, ConversationID: oldChat, ProposalID: oldProposalID, ProposalDigest: oldProposal.Digest, Key: uuid.NewString()}
@@ -224,6 +236,9 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 	request("PATCH", base, uuid.NewString(), read(pc.StatusActive).Revision,
 		pc.Fields{Title: copyView.Title, Goal: "original project goal with a confirmed adjustment", Kind: copyView.Kind}, 200)
 	control(read(pc.StatusConfirmation), "reconfirm", "", nil, 200)
+	managed, err = chat.checkProjectStepPlanning(actor, &planningScope)
+	require.ErrorIs(t, err, aiworkbench.ErrProjectStepApprovalRequired)
+	require.False(t, managed)
 	sealed, err := chat.store.ReadProjectStepSeal(actor, workbenchScope, aiworkbench.ProjectStepConfirmation{
 		Step: step, ConversationID: oldChat, ProposalID: oldProposalID, ProposalDigest: oldProposal.Digest, Key: intent.Key,
 	})

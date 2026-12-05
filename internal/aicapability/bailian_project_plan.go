@@ -1,6 +1,12 @@
 package aicapability
 
 const BailianProjectPlanStructuredPolicy = "bailian-responses-no-thinking-project-plan-v2"
+const BailianProjectStepStructuredPolicy = "bailian-responses-no-thinking-project-step-v1"
+
+// BailianProjectStepTextFormat is the fixed Responses shape for one planning decision.
+const BailianProjectStepTextFormat = `{"format":{"type":"json_schema","name":"decision","strict":true,"schema":` +
+	`{"type":"object","additionalProperties":false,"required":["mode","assistant_text","goal_summary"],"properties":{` +
+	`"mode":{"type":"string","enum":["CLARIFY","READY"]},"assistant_text":{"type":"string"},"goal_summary":{"type":"string"}}}}}`
 
 // BailianProjectPlanTextFormat is the fixed Responses text format for the two-step trial.
 // QuoteText includes these bytes in the input bound.

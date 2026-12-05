@@ -50,6 +50,26 @@ func (s *Service) ProjectRoundState(ctx context.Context, scope Scope, projectID,
 	return round.State, nil
 }
 
+// CheckProjectStepPlanning reads project authority before planning a proposal.
+// The Workbench caller supplies the durable conversation's step binding.
+func (s *Service) CheckProjectStepPlanning(ctx context.Context, scope Scope, step StepAdmission) error {
+	project, round, err := s.loadExecution(ctx, scope, step.ProjectID, true)
+	if err != nil {
+		return err
+	}
+	if project.Archived || round.ID != step.RoundID || round.MemberID != step.MemberID ||
+		round.State != RoundActive || round.NeedsConfirmation {
+		return ErrExecutionOrder
+	}
+	current := slices.IndexFunc(round.Steps, func(candidate ExecutionStep) bool {
+		return candidate.ID == step.StepID && candidate.Version == step.Version
+	})
+	if current == -1 || s.executionView(ctx, project, round).CurrentStepID != step.StepID {
+		return ErrExecutionOrder
+	}
+	return nil
+}
+
 func (s *Service) executionView(ctx context.Context, project Project, round ExecutionRound) ExecutionView {
 	tasks := make([]StepTask, len(round.Steps))
 	for i, step := range round.Steps {

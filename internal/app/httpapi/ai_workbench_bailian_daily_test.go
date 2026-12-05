@@ -139,14 +139,21 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		require.NoError(t, e)
 		require.Equal(t, governed.BailianResponsesPolicy, personal.Profile.AdapterPolicyVersion)
 		require.Equal(t, route.Profile.RoutingPolicyVersion, personal.Profile.RoutingPolicyVersion)
+		plan.ChatTextSkill = false
+		plan.ChatProjectStep = true
+		project, e := resolver.Resolve(ctx, plan)
+		require.NoError(t, e)
+		require.Equal(t, aicapability.BailianProjectStepStructuredPolicy, project.Profile.AdapterPolicyVersion)
+		require.Equal(t, route.Profile.RoutingPolicyVersion, project.Profile.RoutingPolicyVersion)
+		require.Equal(t, route.Profile.MaximumPromptTokens, project.Profile.MaximumPromptTokens)
+		require.Equal(t, route.Profile.MaximumCompletionTokens, project.Profile.MaximumCompletionTokens)
 
 		scope := d.BailianShortTaskVerificationScope(meta.ConnectionID, meta.Reference)
 		verified := f.revisions[scope]
 		replaced := verified
 		replaced.ID = "subsequent-verification"
 		f.revisions[scope] = replaced
-		plan.ChatTextSkill = false
-		plan.Profile = route.Profile
+		plan.Profile = project.Profile
 		_, e = resolver.Resolve(ctx, plan)
 		require.ErrorIs(t, e, governed.ErrNotDispatched)
 		require.Zero(t, calls.Load(), "an outdated receipt must stop before calling the supplier")

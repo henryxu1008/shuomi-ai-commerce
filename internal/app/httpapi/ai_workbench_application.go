@@ -388,11 +388,27 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if _, err := p.agent.selectTitleProfile(ctx, scope.OrganizationID); err != nil {
 		return unavailable()
 	}
-	route, routeErr := p.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan})
+	routeInput := aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan}
+	route, routeErr := p.routes.Resolve(ctx, routeInput)
 	if routeErr != nil {
 		return unavailable()
 	}
 	profile := route.Profile
+	if profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy &&
+		profile.PromptVersion == einoplanner.BailianProductContextPromptVersion {
+		projectStep, err := p.workbench.checkProjectStepPlanning(ctx, frozen)
+		if err != nil {
+			return nil, err
+		}
+		if projectStep {
+			routeInput.ChatProjectStep = true
+			route, routeErr = p.routes.Resolve(ctx, routeInput)
+			if routeErr != nil || route.Profile.AdapterPolicyVersion != aicapability.BailianProjectStepStructuredPolicy {
+				return unavailable()
+			}
+			profile = route.Profile
+		}
+	}
 	var productContext *einoplanner.ProductContext
 	if einoplanner.UsesProductContext(profile.PromptVersion) {
 		product, readErr := p.agent.workbenchProductSnapshot(ctx, identity, input.TaskSelection)
@@ -531,6 +547,24 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext})
 	if err != nil || prepared.Quote.InputHash != command.InputHash {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
+	if profile.AdapterPolicyVersion == aicapability.BailianProjectStepStructuredPolicy {
+		priorGate := scopeGate
+		scopeGate = func(gateCtx context.Context) error {
+			if priorGate != nil {
+				if err := priorGate(gateCtx); err != nil {
+					return err
+				}
+			}
+			allowed, err := p.workbench.checkProjectStepPlanning(gateCtx, frozen)
+			if err != nil || !allowed {
+				return governed.ErrNotDispatched
+			}
+			return nil
+		}
+		if err := scopeGate(ctx); err != nil {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
 	}
 	callCtx, cancel := context.WithDeadline(ctx, command.Deadline)
 	defer cancel()

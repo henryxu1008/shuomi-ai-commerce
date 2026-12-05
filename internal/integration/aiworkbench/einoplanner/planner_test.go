@@ -138,6 +138,32 @@ func TestBailianProjectStepFitsPlanningBudgetWithExistingMessages(t *testing.T) 
 	require.Contains(t, next.Identity.Prompt, `"task_selection":{"targetLanguage":"en-US","sellingPoints":true}`)
 	require.LessOrEqual(t, next.Quote.MaximumTokens, int64(2800))
 
+	structured := request
+	structured.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+	retry := history[1]
+	retry.ID, retry.Sequence = "message-3", 3
+	structured.History = append(append([]aiworkbench.Message(nil), history...), retry)
+	retryPlan, err := Prepare(structured)
+	require.NoError(t, err)
+	require.LessOrEqual(t, retryPlan.Quote.MaximumTokens, int64(2800))
+	require.True(t, retryPlan.Identity.ChatProjectStep)
+	require.Equal(t, 2, strings.Count(retryPlan.Identity.Prompt, history[1].Content))
+	require.Contains(t, retryPlan.Identity.Prompt, request.ProductContext.Title)
+	require.Contains(t, retryPlan.Identity.Prompt, `"targetLanguage":"en-US"`)
+	require.NotContains(t, retryPlan.Identity.Prompt, frozen.ModelInput.ProjectGoal)
+	expectSame, err := Prepare(structured)
+	require.NoError(t, err)
+	require.Equal(t, retryPlan, expectSame)
+	oldAgain, err := Prepare(request)
+	require.NoError(t, err)
+	require.Equal(t, prepared, oldAgain)
+	withoutProject := frozen
+	withoutProject.Scope = aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
+	withoutProject.ProjectRevision, withoutProject.ModelInput = 0, aiworkbench.ScopeModelInput{}
+	structured.FrozenScope = &withoutProject
+	_, err = Prepare(structured)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+
 	tooLong := request
 	tooLong.History = append(append([]aiworkbench.Message(nil), history...), aiworkbench.Message{
 		ID: "message-3", ConversationID: frozen.ConversationID, Sequence: 3, Author: aiworkbench.AuthorUser,
