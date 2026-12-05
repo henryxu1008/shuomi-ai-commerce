@@ -78,8 +78,10 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	}
 	executor := &governed.Executor{Ledger: a.config.Ledger, AuthorizeInvocation: a.AuthorizeModelInvocation, Logger: a.config.TextLogger, Admission: a.textAdmission, Resolve: func(ctx context.Context, input aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
 		route, err := routes.Resolve(ctx, input)
-		if err == nil && (input.Profile.PromptVersion == agentconfig.ScopedContentPromptVersion || input.Profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion) {
-			route.Profile = agentconfig.ScopedContentProfile(route.Profile)
+		if err == nil && (input.Profile.PromptVersion == agentconfig.ScopedContentPromptVersion ||
+			input.Profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion ||
+			input.Profile.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion) {
+			route.Profile = agentconfig.ScopedContentProfileForPrompt(route.Profile, input.Profile.PromptVersion)
 		}
 		return route, err
 	}, BaseTransport: a.config.TextTransport, Authorize: func(ctx context.Context, input aicapability.TextInputIdentity) error {
@@ -182,7 +184,7 @@ func (a *productAgentApplication) workbenchContentRuntime(request agent.Request)
 	if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
 		return a.descriptionPilotFixed
 	}
-	if request.PromptVersion == agentconfig.BailianScopedContentPromptVersion &&
+	if (request.PromptVersion == agentconfig.BailianScopedContentPromptVersion || request.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion) &&
 		request.WorkbenchContextRef.Valid() && request.Binding.ContextKind == "own_product" &&
 		request.Binding.TargetPlatform == "product" && request.ContentSelection.Valid() &&
 		request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() {

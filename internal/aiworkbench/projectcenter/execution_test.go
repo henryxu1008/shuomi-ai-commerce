@@ -45,3 +45,24 @@ func TestProjectExecutionStopFreezesNewIntents(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, RoundStopped, stopped.State)
 }
+
+func TestProjectRetryAdvancesOnlyTheSettledStep(t *testing.T) {
+	first := ExecutionStep{ID: uuid.NewString(), Version: 1, Intent: &StepIntent{Key: uuid.NewString()}}
+	failed := ExecutionStep{ID: uuid.NewString(), Version: 2, Intent: &StepIntent{Key: uuid.NewString()}}
+	round := ExecutionRound{ID: uuid.NewString(), State: RoundActive, Steps: []ExecutionStep{first, failed}}
+	change := ExecutionChange{Action: ExecutionRetry, RoundID: round.ID, StepID: failed.ID}
+	_, err := ChangeRound(round, change, uuid.NewString(), nil)
+	require.ErrorIs(t, err, ErrExecutionOrder)
+	updated, err := ChangeRound(round, change, uuid.NewString(), []StepIntent{*failed.Intent})
+	require.NoError(t, err)
+	require.Equal(t, first, updated.Steps[0])
+	require.Equal(t, failed.ID, updated.Steps[1].ID)
+	require.Equal(t, failed.Version+1, updated.Steps[1].Version)
+	require.Nil(t, updated.Steps[1].Intent)
+	require.Equal(t, round.ID, updated.ID)
+
+	round.Steps[1] = failed
+	round.State = RoundPaused
+	_, err = ChangeRound(round, change, uuid.NewString(), []StepIntent{*failed.Intent})
+	require.ErrorIs(t, err, ErrExecutionOrder)
+}

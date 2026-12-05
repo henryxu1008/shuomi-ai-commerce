@@ -47,3 +47,16 @@ const BailianProjectPlanTextFormat = `{"format":{"type":"json_schema","name":"pr
 	`{"type":"object","additionalProperties":false,"required":["title","description","outcome"],"properties":{` +
 	`"title":{"type":"string","minLength":1},"description":{"type":"string","minLength":1},"outcome":{"type":"string"}}}},` +
 	`"unverified":{"type":"array","maxItems":10,"items":{"type":"string","minLength":1}}}}}}}}`
+
+// The content policy retains the qualified medium-reasoning route and fixes
+// only the native wire format for the project selling-points step.
+const (
+	BailianMediumResponsesPolicy          = "bailian-responses-medium-v1"
+	BailianProjectSellingPointsPolicy     = "bailian-responses-medium-project-selling-points-v1"
+	BailianProjectSellingPointsTextFormat = `{"format":{"type":"json_schema","name":"selling_points","strict":true,"schema":` +
+		`{"type":"object","properties":{"mode":{"type":"string","enum":["PROPOSE","INTERRUPT"]},` +
+		`"selling_points":{"type":"array","items":{"type":"string","minLength":1,"maxLength":180},"maxItems":6},` +
+		`"evidence_ids":{"type":"array","items":{"type":"string","minLength":1,"maxLength":160},"maxItems":8},` +
+		`"unresolved":{"type":"array","items":{"type":"string","minLength":1,"maxLength":180},"maxItems":4}},` +
+		`"required":["mode","selling_points","evidence_ids","unresolved"],"additionalProperties":false}}}`
+)

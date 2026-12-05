@@ -94,7 +94,36 @@ func (a *projectSources) ReadProjectStepTask(ctx context.Context, scope pc.Scope
 	if view.ReviewState == "applied" && view.ReviewID != "" && view.ProductDetailsAvailable && view.ProjectionAvailable {
 		result.Applied, result.ResultHref = true, result.Href
 	}
+	if round.State == pc.RoundActive && !round.NeedsConfirmation && !project.Archived &&
+		task.Kind == aiworkbench.ContentTaskKind && result.State == string(aiworkbench.TaskError) &&
+		result.Reason == string(agent.StopInvalidOutput) && !result.Unavailable {
+		projection, err := a.chat.taskProjectionReader().Read(ctx, owner, task)
+		if err == nil && projection.Run != nil && projection.Review.State == "" && projection.Review.ID == "" {
+			result.CanRetry = a.settledProjectOutputFailure(ctx, scope, round.MemberID, projection.Run.State)
+		}
+	}
 	return result, nil
+}
+
+func (a *projectSources) settledProjectOutputFailure(ctx context.Context, scope pc.Scope, member string, state agent.State) bool {
+	if state.Phase != agent.Stopped || state.StopReason != agent.StopInvalidOutput || state.PendingInvocationID != "" ||
+		state.DomainProposal != nil || len(state.Candidate.Changes) != 0 ||
+		state.Validation != nil && state.Validation.Valid {
+		return false
+	}
+	failed := false
+	for _, observation := range state.History {
+		if observation.InvocationID == "" || observation.NotDispatched || observation.Tool.ID != "" {
+			continue
+		}
+		fact, settled := a.settledProjectInvocation(ctx, scope, member, state.RunID, observation.InvocationID)
+		if !settled || fact.Operation != aicapability.OperationProductContentDecision || observation.ObservedUsage == nil ||
+			!observation.ObservedUsage.Known || !fact.UsageKnown {
+			return false
+		}
+		failed = failed || fact.Outcome == aicapability.InvocationUsageObservedFailed && fact.ErrorCategory == aicapability.ErrorStructuredOutputInvalid
+	}
+	return failed
 }
 
 func (a *projectSources) projectStepStop(ctx context.Context, scope pc.Scope, project pc.Project, round pc.ExecutionRound, step pc.ExecutionStep, stop bool) (*agent.State, error) {
@@ -246,8 +275,10 @@ func (a *projectSources) ProjectStepSettled(ctx context.Context, scope pc.Scope,
 			// The registered content agent's tools read existing product evidence.
 			continue
 		}
-		if !observation.NotDispatched && !a.settledProjectInvocation(ctx, scope, round.MemberID, state.RunID, observation.InvocationID) {
-			return false, nil
+		if !observation.NotDispatched {
+			if _, settled := a.settledProjectInvocation(ctx, scope, round.MemberID, state.RunID, observation.InvocationID); !settled {
+				return false, nil
+			}
 		}
 		verifiedModelCalls++
 		verifiedPending = verifiedPending || observation.InvocationID == state.PendingInvocationID
@@ -258,19 +289,19 @@ func (a *projectSources) ProjectStepSettled(ctx context.Context, scope pc.Scope,
 	return verifiedPending, nil
 }
 
-func (a *projectSources) settledProjectInvocation(ctx context.Context, scope pc.Scope, member, runID, invocationID string) bool {
+func (a *projectSources) settledProjectInvocation(ctx context.Context, scope pc.Scope, member, runID, invocationID string) (aicapability.InvocationRecord, bool) {
 	if a.chat.agent.config.Ledger == nil {
-		return false
+		return aicapability.InvocationRecord{}, false
 	}
 	fact, err := a.chat.agent.config.Ledger.ReadModelInvocation(ctx, scope.OrganizationID, invocationID)
 	if err != nil || fact.TenantID != scope.OrganizationID || fact.UserID != scope.ActorID || fact.MemberID != member ||
 		fact.AgentRunID != runID || fact.InvocationID != invocationID || fact.FinishedAt.IsZero() {
-		return false
+		return aicapability.InvocationRecord{}, false
 	}
 	if fact.BillingMode == aicapability.ModelUsageOnly {
-		return fact.UsageKnown && (fact.Outcome == aicapability.InvocationSucceeded || fact.Outcome == aicapability.InvocationUsageObservedFailed)
+		return fact, fact.UsageKnown && (fact.Outcome == aicapability.InvocationSucceeded || fact.Outcome == aicapability.InvocationUsageObservedFailed)
 	}
-	return a.chat.agent.points != nil && a.chat.agent.points.ConfirmModelInvocationSettlement(ctx, scope.OrganizationID, invocationID, runID) == nil
+	return fact, a.chat.agent.points != nil && a.chat.agent.points.ConfirmModelInvocationSettlement(ctx, scope.OrganizationID, invocationID, runID) == nil
 }
 
 func (a *aiWorkbenchApplication) authorizeProjectProposal(ctx context.Context, owner aiworkbench.Scope, proposal aiworkbench.ExecutionProposal, key string) (context.Context, error) {

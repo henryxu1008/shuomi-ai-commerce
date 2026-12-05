@@ -166,7 +166,7 @@ func changeExecutionRound(tx *gorm.DB, project projectRow, key string, change pc
 	if updated.StopKey != "" {
 		updates["stop_key"] = updated.StopKey
 	}
-	if change.Action == pc.ExecutionRegister || change.Action == pc.ExecutionEdit || change.Action == pc.ExecutionReconfirm {
+	if change.Action == pc.ExecutionRegister || change.Action == pc.ExecutionEdit || change.Action == pc.ExecutionReconfirm || change.Action == pc.ExecutionRetry {
 		raw, err := json.Marshal(updated.Steps)
 		if err != nil {
 			return pc.ErrInvalid

@@ -374,7 +374,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
 			current, currentErr := a.agent.selectTitleProfile(ctx, p.Scope.OrganizationID)
 			if !p.WorkbenchContextRef.Absent() {
-				current = agentconfig.ScopedContentProfile(current)
+				current = agentconfig.ScopedContentProfileForPrompt(current, profile.PromptVersion)
 			}
 			card.ExecutionProfileReady = currentErr == nil && current.Validate() == nil && current == profile
 			card.TitleProfileReady = p.Kind == aiworkbench.TitleTaskKind && card.ExecutionProfileReady

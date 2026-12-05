@@ -17,7 +17,7 @@ import (
 const (
 	GRSaiResponsesPolicy               = "grsai-responses-medium-v1"
 	OpenAIResponsesPolicy              = "openai-responses-medium-v1"
-	BailianResponsesPolicy             = "bailian-responses-medium-v1"
+	BailianResponsesPolicy             = aicapability.BailianMediumResponsesPolicy
 	BailianShortBusinessPolicy         = "bailian-responses-no-thinking-business-v1"
 	BailianShortTaskVerificationPolicy = "bailian-responses-no-thinking-verification-v1"
 	BailianDescriptionPilotPolicy      = "bailian-responses-no-thinking-description-v1"
@@ -108,10 +108,14 @@ func bailianNonThinkingPolicy(policy string) bool {
 }
 
 func fixedResponsesTextFormat(policy string) string {
-	if policy == BailianProjectPlanPilotPolicy {
+	switch policy {
+	case BailianProjectPlanPilotPolicy:
 		return aicapability.BailianProjectPlanTextFormat
+	case aicapability.BailianProjectSellingPointsPolicy:
+		return aicapability.BailianProjectSellingPointsTextFormat
+	default:
+		return aicapability.BailianPlanningDecisionFormat(policy)
 	}
-	return aicapability.BailianPlanningDecisionFormat(policy)
 }
 
 func responsesReasoningEffort(policy string) shared.ReasoningEffort {

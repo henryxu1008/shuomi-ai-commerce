@@ -51,6 +51,36 @@ it("evaluates the selected steps before confirming and opens the original Chat",
  fireEvent.click(await screen.findByRole("button",{name:"进入当前步骤"}));
  await waitFor(()=>expect(f.push).toHaveBeenCalledWith("/workbench/ai/chat/"+roundId));
 });
+it("reopens only the failed current step in the same round", async () => {
+ const roundId = "550e8400-e29b-41d4-a716-446655440001";
+ const firstId = "550e8400-e29b-41d4-a716-446655440002";
+ const secondId = "550e8400-e29b-41d4-a716-446655440003";
+ const first = {id:firstId,title:"英文标题",description:"根据商品资料拟写",state:"COMPLETE",resultHref:"/workbench/ai/tasks/"+firstId};
+ const second = {id:secondId,title:"英文卖点",description:"根据已采用的标题拟写",state:"CURRENT"};
+ let retried = false;
+ f.request.mockImplementation(async (_scope,path,_schema,_signal,intent) => {
+  if (path.endsWith("/visit")) return {id,revision:1,replayed:false};
+  if (intent?.body?.action === "retry") {
+   retried = true;
+   return {id,revision:2,replayed:false};
+  }
+  if (intent?.body?.action === "open") return {id,revision:2,replayed:false,href:"/workbench/ai/chat/"+secondId};
+  return {...p,revision:retried?2:1,execution:{roundId,status:retried?"ACTIVE":"ISSUE",currentStepId:secondId,completed:1,
+   steps:[first,retried?second:{...second,taskState:"ERROR",taskHref:"/workbench/ai/tasks/"+secondId,canRetry:true}]}};
+ });
+ render(<ProjectPage projectId={id}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"重新发起此步骤"}));
+ const open = await screen.findByRole("button",{name:"进入当前步骤"});
+ expect(f.request.mock.calls.find(call=>call[4]?.body?.action==="retry")?.[4]).toMatchObject({
+  revision:1,body:{roundId,stepId:secondId},
+ });
+ expect(screen.getByText("1 / 2 个步骤已完成")).toBeVisible();
+ expect(screen.getByRole("link",{name:"查看成果"})).toHaveAttribute("href",first.resultHref);
+ expect(f.push).not.toHaveBeenCalled();
+ fireEvent.click(open);
+ await waitFor(()=>expect(f.push).toHaveBeenCalledWith("/workbench/ai/chat/"+secondId));
+});
+
 it("opens the guide at the bare project-center link without loading project records",async()=>{
  render(await ProjectLanding({searchParams:Promise.resolve({})}));
  expect(screen.getByRole("heading",{name:"一个项目，从目标到任务，再到最终成果"})).toBeVisible();
