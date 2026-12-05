@@ -93,7 +93,67 @@ func newBailianVerificationFixture(t *testing.T) (*PlatformChannels, *bailianVer
 	return &PlatformChannels{BailianResponsesRegistration: true, Reader: f, Writer: f, Catalog: catalog, VerificationSecrets: f}, f
 }
 
+func TestBailianDescriptionPilotRequiresBothPurposeBudgetsAndExactVerification(t *testing.T) {
+	service, repo := newBailianVerificationFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	scope := BailianDescriptionPilotScope{OrganizationID: "org-trial", MemberID: "member-trial", ConversationID: uuid.NewString(), CommandKey: uuid.NewString()}
+	grant := &BailianDescriptionPilot{Scope: scope, ConnectionID: repo.meta.ConnectionID, CredentialReference: repo.meta.Reference, EndpointDigest: repo.meta.EndpointDigest, StartsAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute)}
+	service.DescriptionPilot = grant
+	chat := aicapability.OperationAIWorkbenchChatPlan
+	content := aicapability.OperationProductContentDecision
+	target, err := service.bailianVerificationTarget(ctx, grant.ConnectionID)
+	require.NoError(t, err)
+	anchor := governed.RoutePolicy{Profile: aicapability.ModelProfile{
+		ClientName: "anchor", ProviderID: "openai", AdapterKind: "openai-compatible", ModelID: aicapability.SingleImageMiniModel,
+		PromptVersion: "fixture", OutputSchemaVersion: "fixture", CredentialVersion: "fixture", RoutingPolicyVersion: "fixture",
+		AdapterPolicyVersion: governed.OpenAIMiniTextAdapterPolicy, UsageMappingVersion: "openai-text-v1",
+		Currency: "CNY", CostPricingVersion: "fixture", InputMicrosPerMillion: 1_000_000, OutputMicrosPerMillion: 1_000_000,
+		MaximumPromptTokens: 16000, MaximumCompletionTokens: 512, MaximumInputBytes: 16 << 10, MaximumOutputBytes: 16 << 10, DeadlineBound: time.Second,
+	}, AdmittedEndpointIdentityDigest: governed.EndpointIdentityDigest(credential.OfficialOpenAIBaseURL), AdmittedCredentialVersion: "fixture"}
+	chatScope := d.Scope{OrganizationID: scope.OrganizationID, Capability: string(chat)}
+	contentScope := d.Scope{OrganizationID: scope.OrganizationID, Capability: string(content)}
+	base, err := NewCatalog([]Definition{
+		{Scope: chatScope, Text: &anchor, MaximumCostMicros: 100000, MaximumMicropoints: 3_612_189},
+		{Scope: contentScope, Text: &anchor, MaximumCostMicros: 100000, MaximumMicropoints: 9_611_001},
+	})
+	require.NoError(t, err)
+	service.Catalog.Managed.Catalog = base
+	_, err = service.QualifyDescriptionPilot(ctx, scope)
+	require.Error(t, err, "a draft channel and price cannot authorize a paid task")
+	receiptScope := d.BailianVerificationScope(grant.ConnectionID, grant.CredentialReference)
+	sample := &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true}
+	receipt := &d.BailianVerification{ConnectionID: grant.ConnectionID, CredentialReference: grant.CredentialReference, EndpointDigest: grant.EndpointDigest, Model: credential.BailianResponsesModel, Status: "verified", Normal: sample, Capped: sample, PriceID: target.priceID, PriceVersion: target.tariff.PriceVersion}
+	repo.heads[receiptScope] = d.Revision{ID: "verification", Scope: receiptScope, Payload: d.Payload{BailianVerification: receipt}}
+
+	policies, err := service.QualifyDescriptionPilot(ctx, scope)
+	require.NoError(t, err)
+	require.EqualValues(t, 2700, policies.Planning.Profile.MaximumPromptTokens)
+	require.EqualValues(t, 6500, policies.Content.Profile.MaximumPromptTokens)
+	require.EqualValues(t, 300, policies.Content.Profile.MaximumCompletionTokens)
+	require.Equal(t, target.tariff, policies.Content.Profile.OfficialTariff)
+
+	for _, other := range []BailianDescriptionPilotScope{
+		{OrganizationID: "another", MemberID: scope.MemberID, ConversationID: scope.ConversationID, CommandKey: scope.CommandKey},
+		{OrganizationID: scope.OrganizationID, MemberID: "another", ConversationID: scope.ConversationID, CommandKey: scope.CommandKey},
+		{OrganizationID: scope.OrganizationID, MemberID: scope.MemberID, ConversationID: scope.ConversationID, CommandKey: uuid.NewString()},
+	} {
+		_, err = service.QualifyDescriptionPilot(ctx, other)
+		require.Error(t, err)
+	}
+	receipt.PriceVersion = "stale-price"
+	_, err = service.QualifyDescriptionPilot(ctx, scope)
+	require.Error(t, err)
+	receipt.PriceVersion = target.tariff.PriceVersion
+	contentAnchor := base.definitions[contentScope]["anchor"]
+	contentAnchor.MaximumMicropoints = 7_399_999
+	base.definitions[contentScope]["anchor"] = contentAnchor
+	_, err = service.QualifyDescriptionPilot(ctx, scope)
+	require.Error(t, err, "planning must also stop when generation is over budget")
+}
+
 func TestBailianVerificationRetainsUsageWhenAuthorityIsWithdrawnBeforeSecondSend(t *testing.T) {
+
 	service, repo := newBailianVerificationFixture(t)
 	ctx := context.Background()
 	allowed := true

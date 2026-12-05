@@ -160,6 +160,14 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		if !workbench.Absent() {
 			request.WorkbenchContextRef, request.PromptVersion = workbench, agentconfig.ScopedContentPromptVersion
 		}
+		if expectedProfile.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
+			if ctx.Value(descriptionPilotScopeKey{}) == nil ||
+				!request.ManualReviewOnly || !selection.DescriptionOnly() || !workbench.Valid() || !request.ScheduledSource.Absent() {
+				return agent.Request{}, agent.ErrUnavailable
+			}
+			request.PromptVersion = agentconfig.ShortDescriptionPilotPromptVersion
+			request.Limits = descriptionPilotLimits(request.Limits)
+		}
 	} else if !selection.Absent() {
 		return agent.Request{}, agent.ErrInvalid
 	}

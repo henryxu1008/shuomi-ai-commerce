@@ -38,6 +38,7 @@ const message = z.object({
   kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),
 }).superRefine((m,ctx)=>{if((m.kind==="AGENT_SKILL_REF")!==(!!m.turnKey)||m.kind==="AGENT_SKILL_REF"&&(m.Author!=="ASSISTANT"||m.Content!=="技能草稿"))ctx.addIssue({code:"custom",message:"Invalid skill reference"});if(m.kind==="STORE_OVERVIEW_REF"){if(m.Author!=="ASSISTANT"||m.Content!=="店铺概况"||!m.storeQueryStatus||Boolean(m.currentStoreOverview)===Boolean(m.storeOverviewUnavailable))ctx.addIssue({code:"custom",message:"Invalid store reference"});}else if(m.storeQueryStatus||m.currentStoreOverview||m.storeOverviewUnavailable)ctx.addIssue({code:"custom",message:"Unexpected store projection"});});
 const proposal = z.object({
+  shortDescriptionPilot: z.boolean().optional(),
  selectedStoreId:scopeId.optional(),selectedStoreName:z.string().max(512).optional(),
  businessScope:scopeView.optional(),
  kind:z.enum(["product.title.optimize","product.content.localize"]).optional(),taskSelection:aiTaskSelection.optional(),executionProfileReady:z.boolean().optional(),maximumSteps:z.number().int().positive().optional(),maximumModelCalls:z.number().int().positive().optional(),maximumRuntimeSeconds:z.number().int().positive().optional(),
@@ -85,7 +86,10 @@ const aiTitleMessageBody = z.strictObject({
 const aiTextSkillRef = z.strictObject({id, version: z.number().int().positive(), digest: z.string().regex(/^[a-f0-9]{64}$/)});
 export type AITextSkillRef = z.infer<typeof aiTextSkillRef>;
 const aiBusinessMessageBody=z.union([aiTitleMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,taskSelection:aiTaskSelection,templateId:id.optional(),templateRevision:aiTitleMessageBody.shape.templateRevision,knowledgeBaseId:id.optional(),storeChoice:aiStoreChoice.optional()})]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
-export const aiMessageBody=z.union([aiBusinessMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,textSkill:aiTextSkillRef})]);
+const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.shape.content, taskSelection: aiTaskSelection, shortDescriptionPilot: z.literal(true)})
+  .refine(({taskSelection: {subject, parameters}}) => subject.kind === "own_product" && parameters.description &&
+    !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords);
+export const aiMessageBody=z.union([aiBusinessMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,textSkill:aiTextSkillRef}),aiShortDescriptionPilotBody]);
 export const aiStoreRouteBody=z.strictObject({content:aiTitleMessageBody.shape.content});
 export const aiStoreOverviewBody=z.strictObject({status:z.enum(["ALL_NON_DELETED","ACTIVE"])});
 export const aiMetadataBody = z.strictObject({ title: z.string().max(256).optional(), favorite: z.boolean().optional(), archived: z.boolean().optional() });
@@ -275,7 +279,8 @@ export const aiResponseSchemas = {
  "subject-read":z.strictObject({subject:aiTaskSubject,productKey:z.string().min(1).max(128)}),
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
     "conversation-create": z.object({ conversation, replay: z.boolean() }),
-    "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional() }),
+    "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),
+      shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }),
     "conversation-metadata": z.object({ conversation }),
     "image-question-readiness": z.strictObject({available:z.boolean()}),
     "image-question-submit": z.strictObject({state:z.enum(["READY_TO_DISPATCH","COMPLETE","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT","PLANNER_UNKNOWN"]),

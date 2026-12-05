@@ -23,6 +23,7 @@ import (
 	einoruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/eino"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/commercetoolauth"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/knowledgeauth"
 	orgresourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
@@ -57,6 +58,7 @@ type ProductAgentDependencies struct {
 	ScriptTrialIdentity      *agent.ExecutionIdentity
 	ChannelCredentials       channelcredential.SecretReader
 	CurrentTextPolicies      governed.RoutePolicyReader
+	PlatformChannels         *qualified.PlatformChannels
 	Knowledge                *knowledge.Service
 	RunDB, AssetDB, ReviewDB *gorm.DB
 	PointAccountingDB        *gorm.DB

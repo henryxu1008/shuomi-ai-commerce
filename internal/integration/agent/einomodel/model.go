@@ -190,6 +190,19 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		return p, agent.ErrUnavailable
 	}
 	p.profile = snapshot.ExecutionModelProfile
+	shortDescriptionPilot := in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion
+	if shortDescriptionPilot &&
+		(!m.content || !in.ContentSelection.DescriptionOnly() || in.Binding.ContextKind != "own_product" || in.Binding.TargetPlatform != "product" ||
+			!in.WorkbenchContextRef.Valid() || !in.SkillVersionRef.Absent() || !in.ContextSnapshotRef.Absent() ||
+			snapshot.Template != nil || snapshot.KnowledgeBaseID != "" || !snapshot.Request.ManualReviewOnly ||
+			!snapshot.Request.ScheduledSource.Absent() || snapshot.Request.Limits.ModelCalls > 2 ||
+			p.profile.AdapterPolicyVersion != governed.BailianResponsesPolicy ||
+			p.profile.PromptVersion != in.PromptVersion) {
+		return p, agent.ErrUnavailable
+	}
+	if !shortDescriptionPilot && p.profile.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
+		return p, agent.ErrUnavailable
+	}
 	if m.diagnosis && (p.profile.PromptVersion != agentconfig.DiagnosisPromptVersion || p.profile.OutputSchemaVersion != agentconfig.DiagnosisActionVersion) {
 		return p, agent.ErrUnavailable
 	}
@@ -247,6 +260,11 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 				err = agent.ErrInvalid
 			} else {
 				in.History[i].Output = append(json.RawMessage(nil), in.History[i].Output...)
+			}
+		} else if shortDescriptionPilot {
+			raw := in.History[i].Output
+			if len(raw) != 0 && (!json.Valid(raw) || !evidenceFits(raw)) {
+				return p, agent.ErrInvalid
 			}
 		} else if m.content {
 			in.History[i].Output, err = ContentEvidenceForPrompt(in.History[i].Output, in.ContentSelection)
@@ -332,7 +350,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 	if p.skill != nil {
 		system += "\n" + skillMethodSystem
 	}
-	if m.content {
+	if shortDescriptionPilot {
+		system = shortDescriptionPilotSystem
+	} else if m.content {
 		contract, err := json.Marshal(struct {
 			TargetLanguage string   `json:"targetLanguage"`
 			Fields         []string `json:"fields"`

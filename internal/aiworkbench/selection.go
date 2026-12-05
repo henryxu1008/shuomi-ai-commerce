@@ -33,6 +33,9 @@ func (s TaskSelection) Valid() bool {
 		s.Capability == ContentTaskKind && s.Parameters.Valid()
 }
 func (m MessageInput) ValidSelection() bool {
+	if m.ShortDescriptionPilot && !m.WorkScope().ValidShortDescriptionPilot() {
+		return false
+	}
 	if !m.StoreChoice.Valid() {
 		return false
 	}
@@ -50,6 +53,14 @@ func (m MessageInput) ValidSelection() bool {
 		return m.OperationID == "" && m.TargetPlatform == "" && m.TaskSelection.Valid()
 	}
 	return agent.ValidID(m.OperationID) && (m.TargetPlatform == "shein" || m.TargetPlatform == "temu" || m.TargetPlatform == "amazon")
+}
+
+func (w WorkScope) ValidShortDescriptionPilot() bool {
+	s := w.TaskSelection
+	return w.ShortDescriptionPilot && s != nil && s.Valid() && s.Subject.Kind == "own_product" &&
+		s.Parameters.DescriptionOnly() && w.ChatImages == nil && w.TextSkill == nil &&
+		w.StoreChoice == nil && w.OperationID == "" && w.TargetPlatform == "" &&
+		w.TemplateID == "" && w.TemplateRevision == "" && w.KnowledgeBaseID == ""
 }
 func (w WorkScope) Target() string {
 	if w.TaskSelection != nil {

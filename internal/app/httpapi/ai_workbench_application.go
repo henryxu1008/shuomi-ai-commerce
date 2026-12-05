@@ -333,6 +333,19 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if _, err = p.agent.workbenchSelectionBinding(ctx, identity, input.WorkScope()); err != nil {
 		return nil, err
 	}
+	if input.ShortDescriptionPilot {
+		if !input.WorkScope().ValidShortDescriptionPilot() || frozen == nil || frozen.Scope.Kind != "general" {
+			return nil, aiworkbench.ErrInvalid
+		}
+		key, _ := ctx.Value(descriptionPilotMessageKey{}).(string)
+		ctx, err = p.agent.descriptionPilotContext(ctx, scope, identity.EffectiveMemberID, conversation, key)
+		if err != nil {
+			return nil, err
+		}
+		if err = p.agent.checkDescriptionPilotMode(ctx, scope, identity.EffectiveMemberID); err != nil {
+			return nil, err
+		}
+	}
 	if input.TemplateID != "" {
 		version, parseErr := strconv.ParseUint(input.TemplateRevision, 10, 63)
 		if parseErr != nil || version == 0 || strconv.FormatUint(version, 10) != input.TemplateRevision {
@@ -385,6 +398,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		productContext = projectWorkbenchProduct(product)
 	}
 	return func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
+		if input.ShortDescriptionPilot && !firstDescriptionPilotMessage(history, conversation) {
+			return aiworkbench.PreparedPlan{}, aiworkbench.ErrInvalid
+		}
 		prepared, err := einoplanner.Prepare(einoplanner.Request{Scope: scope, MemberID: identity.EffectiveMemberID,
 			InvocationID: invocationID, OperationID: input.OperationID, TargetPlatform: input.TargetPlatform, TaskSelection: input.TaskSelection,
 			TemplateID: input.TemplateID, TemplateRevision: input.TemplateRevision, KnowledgeBaseID: input.KnowledgeBaseID,
@@ -401,6 +417,11 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}, nil
 }
 
+func firstDescriptionPilotMessage(history []aiworkbench.Message, conversation string) bool {
+	return len(history) == 1 && history[0].ConversationID == conversation &&
+		history[0].Sequence == 1 && history[0].Author == aiworkbench.AuthorUser
+}
+
 func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.PlanningCommand, history []aiworkbench.Message) (aiworkbench.PlanTerminal, error) {
 	var profile aicapability.ModelProfile
 	if ctx == nil || json.Unmarshal(command.ModelProfile, &profile) != nil || profile.Validate() != nil || !time.Now().Before(command.Deadline) {
@@ -414,6 +435,18 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	}
 	if p.agent == nil || p.agent.selectTitleProfile == nil || p.workbench != nil && p.agent.workbenchKind(aiworkbench.ContentTaskKind) && command.FrozenScope == nil {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
+	if command.WorkScope.ShortDescriptionPilot {
+		if !command.WorkScope.ValidShortDescriptionPilot() || !command.ScopeRef().Valid() || command.FrozenScope.Scope.Kind != "general" ||
+			command.SourceSequence != 1 || !firstDescriptionPilotMessage(history, command.ConversationID) ||
+			history[0].ID != command.UserMessageID || profile.PromptVersion != einoplanner.ProductContextPromptVersion {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
+		bound, err := p.agent.descriptionPilotContext(ctx, command.Scope, command.MemberID, command.ConversationID, command.IdempotencyKey)
+		if err != nil || p.agent.checkDescriptionPilotMode(ctx, command.Scope, command.MemberID) != nil {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
+		ctx = bound
 	}
 	if _, err := p.agent.selectTitleProfile(ctx, command.Scope.OrganizationID); err != nil {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
@@ -442,6 +475,15 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			if priorGate != nil {
 				if err := priorGate(gateCtx); err != nil {
 					return err
+				}
+			}
+			if command.WorkScope.ShortDescriptionPilot {
+				c, err := p.workbench.store.GetCommand(gateCtx, command.Scope, command.IdempotencyKey)
+				if err != nil || !c.WorkScope.ValidShortDescriptionPilot() || c.ScopeRef() != command.ScopeRef() ||
+					*c.WorkScope.TaskSelection != *command.WorkScope.TaskSelection ||
+					c.InputHash != command.InputHash || c.PlannerInvocationID != command.PlannerInvocationID ||
+					p.agent.checkDescriptionPilotMode(gateCtx, command.Scope, command.MemberID) != nil {
+					return governed.ErrNotDispatched
 				}
 			}
 			return p.authorizeProductHistory(gateCtx, command.Scope, command.ConversationID, command.SourceSequence)
@@ -559,6 +601,12 @@ func (p *workbenchPlanner) buildProposal(ctx context.Context, c aiworkbench.Plan
 		proposal.ContextKind = binding.ContextKind
 		proposal.ContentSelection = c.WorkScope.TaskSelection.Parameters
 		proposal.ExecutionLimits = p.agent.config.Limits
+		if c.WorkScope.ShortDescriptionPilot {
+			if mode.Mode != agent.ModeDefault || profile.PromptVersion != agentconfig.ShortDescriptionPilotPromptVersion {
+				return aiworkbench.ExecutionProposal{}, aiworkbench.ErrUnavailable
+			}
+			proposal.ExecutionLimits = descriptionPilotLimits(proposal.ExecutionLimits)
+		}
 	}
 	if proposal.KnowledgeBaseID != "" {
 		knowledgeCtx, e := knowledgeRequestContext(authidentity.WithAuthenticatedIdentity(ctx, i))
@@ -677,13 +725,25 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		template = &agentconfig.TemplateRef{TemplateID: p.TemplateID, Revision: p.TemplateRevision}
 	}
 	requestCtx := ctx
+	limits := a.config.Limits
+	if profile.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
+		if manualOnly || scheduledExecutionContext(ctx) {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
+		}
+		requestCtx, err = x.workbench.descriptionPilotProposalContext(ctx, i, p)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+		manualOnly = true
+		limits = descriptionPilotLimits(limits)
+	}
 	if p.KnowledgeBaseID != "" {
 		requestCtx, err = knowledgeRequestContext(ctx)
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
 	}
-	if p.Kind == aiworkbench.ContentTaskKind && p.ExecutionLimits != a.config.Limits {
+	if p.Kind == aiworkbench.ContentTaskKind && p.ExecutionLimits != limits {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 	}
 	if !p.WorkbenchContextRef.Absent() {
@@ -766,6 +826,10 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 		if _, err := x.workbench.authorizedFrozenScope(ctx, task.Scope, request.WorkbenchContextRef, false); err != nil {
 			return false, err
 		}
+	}
+	ctx, err = a.descriptionPilotTaskContext(ctx, scope, request)
+	if err != nil {
+		return false, err
 	}
 	if !a.frozenTitleProfileReady(ctx, scope, request) {
 		return false, aiworkbench.ErrUnavailable
