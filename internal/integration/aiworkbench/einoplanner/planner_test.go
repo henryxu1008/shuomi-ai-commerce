@@ -3,6 +3,7 @@ package einoplanner
 import (
 	"context"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,34 @@ func TestStrictPlanningDecisionRejectsModelSelectedExecutionFacts(t *testing.T) 
 	decision, err := ParseDecision(`{"mode":"READY","assistant_text":"I can suggest a title.","goal_summary":"Improve the saved product title"}`)
 	require.NoError(t, err)
 	require.Equal(t, aiworkbench.PlanReady, decision.Mode)
+}
+
+func TestShortDescriptionDecisionUsesOneBriefField(t *testing.T) {
+	ready, err := parseShortDescriptionDecision(`{"goal":"整理简短的英文商品描述"}`)
+	require.NoError(t, err)
+	require.Equal(t, aiworkbench.PlanReady, ready.Mode)
+	require.Equal(t, "整理简短的英文商品描述", ready.GoalSummary)
+	require.NotEmpty(t, ready.AssistantText)
+
+	clarify, err := parseShortDescriptionDecision(`{"question":"需要什么样的语气？"}`)
+	require.NoError(t, err)
+	require.Equal(t, aiworkbench.PlanClarify, clarify.Mode)
+	require.Equal(t, "需要什么样的语气？", clarify.AssistantText)
+	require.Empty(t, clarify.GoalSummary)
+
+	for _, raw := range []string{
+		`{"goal":"one","goal":"two"}`,
+		`{"goal":"short description","question":"tone?"}`,
+		`{"goal":"short description","product_id":"other"}`,
+		`{"goal":"short description"`,
+		`{"goal":null}`,
+		`{"goal":" "` + `"}`,
+		`{"goal":"` + strings.Repeat("文", 54) + `"}`,
+		`{"mode":"READY","assistant_text":"Review","goal_summary":"Description"}`,
+	} {
+		_, err := parseShortDescriptionDecision(raw)
+		require.Error(t, err, raw)
+	}
 }
 
 func TestSelectedProductContextIsBoundToV4PlanningInput(t *testing.T) {

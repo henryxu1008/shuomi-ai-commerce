@@ -93,7 +93,7 @@ func (s *PlatformChannels) QualifyDescriptionPilot(ctx context.Context, scope Ba
 	version := sha256.Sum256(raw)
 	catalog := s.Catalog.Managed.Catalog
 	plan, err := pilotPolicy(catalog, target, scope.OrganizationID, aicapability.OperationAIWorkbenchChatPlan,
-		einoplanner.ProductContextPromptVersion, hex.EncodeToString(version[:]), 2700)
+		einoplanner.ShortDescriptionPromptVersion, hex.EncodeToString(version[:]), 2700)
 	if err != nil {
 		return BailianDescriptionPilotPolicies{}, err
 	}
@@ -125,6 +125,9 @@ func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string,
 	p.AdapterKind, p.AdapterPolicyVersion = string(governed.AdapterBailianResponses), governed.BailianResponsesPolicy
 	p.ThinkingMode, p.ImagePromptTokenEstimate, p.UsageMappingVersion = "", 0, aicapability.ReferenceTextTotalsV1
 	p.PromptVersion, p.RoutingPolicyVersion = prompt, version
+	if operation == aicapability.OperationAIWorkbenchChatPlan {
+		p.OutputSchemaVersion = einoplanner.ShortDescriptionSchemaVersion
+	}
 	p.BillingMode, p.Currency, p.CostPricingVersion, p.OfficialTariff = aicapability.ModelPlatformPoints, "CNY", target.tariff.PriceVersion, target.tariff
 	p.InputMicrosPerMillion, p.OutputMicrosPerMillion = target.tariff.Rates.InputText, target.tariff.Rates.OutputText
 	p.MaximumPromptTokens = min(p.MaximumPromptTokens, inputCap)

@@ -1161,6 +1161,9 @@ it("sends the authorized short description trial only after explicitly choosing 
     if (route === "conversation-read") return {conversation, messages: [], proposals: [], before: "",
       shortDescriptionPilot: {commandKey, maximumMicropoints: 18_400_000}};
     if (route === "subject-read") return {subject, productKey: "product"};
+    if (route === "message" && fixture.request.mock.calls.filter(([input]) => input.route === "message").length === 2) {
+      return {state: "PLANNER_INVALID_OUTPUT", sourceSequence: 1, userMessageId: operationId};
+    }
     throw new AIWorkbenchError("OUTCOME_UNKNOWN");
   });
   render(tree());
@@ -1182,6 +1185,13 @@ it("sends the authorized short description trial only after explicitly choosing 
     body: {shortDescriptionPilot: true, content: "写一段简短介绍",
       taskSelection: {subject, capability: "product.content.localize", parameters: {targetLanguage: "en-US", description: true}}},
   });
+  fireEvent.click(screen.getByRole("button", {name: "重试同一消息"}));
+  expect(await screen.findByText("这次千问试写未能生成可确认的方案，已按实际用量扣点。原需求已保留。需要再试千问时，请联系管理员。")).toBeVisible();
+  expect(screen.queryByRole("button", {name: "重试同一消息"})).not.toBeInTheDocument();
+  expect(screen.getByLabelText("需求")).toHaveValue("写一段简短介绍");
+  const submissions = fixture.request.mock.calls.filter(([input]) => input.route === "message");
+  expect(submissions).toHaveLength(2);
+  expect(submissions[1][0]).toMatchObject({key: commandKey, body: submissions[0][0].body});
 });
 
 it("confirms a content proposal without exposing internal execution units",async()=>{
