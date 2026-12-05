@@ -1767,6 +1767,7 @@ it("uses only the approved Qwen request after a click and recovers it after with
   })));
   fireEvent.click(await screen.findByRole("button", { name: "美国市场杯子选品项目" }));
   const generate = await screen.findByRole("button", { name: "用千问生成项目计划" });
+  expect(screen.getByRole("textbox", { name: "项目需求" })).toHaveAttribute("readonly");
   await waitFor(() => expect(generate).toBeEnabled());
   expect(fixture.request.mock.calls.every(([request]) => request.method !== "POST")).toBe(true);
   fireEvent.click(generate);
@@ -1775,16 +1776,48 @@ it("uses only the approved Qwen request after a click and recovers it after with
   first.unmount();
   client.clear();
   active = false;
+  fixture.search.delete("qwenProjectPlan");
+  fixture.search.delete("projectPlan");
   render(tree());
   const retry = await screen.findByRole("button", { name: "重试原生成请求" });
   expect(retry).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "核对原生成请求" }));
-  await screen.findByText("这次生成的结果无法确认。请核对用量后，再决定是否重新生成。");
+  await screen.findByText("这次试用结果无法确认。请先核对用量和原请求。");
   expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
     route: "project-plan-read", method: "GET", path: `chat/conversations/${conversationId}/project-plans/${key}`,
   }));
   expect(screen.getByRole("button", { name: "用千问生成项目计划" })).toBeDisabled();
   expect(fixture.request.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
-  fixture.search.delete("qwenProjectPlan");
-  fixture.search.delete("projectPlan");
+});
+
+it("unlocks the approved pilot example after a restored mismatched requirement is refused", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.projectCenterAvailable = true;
+  fixture.context.permissions = [...fixture.context.permissions, "workbench.project.read", "workbench.project.manage"];
+  const fixed = { ...conversation, businessScope: { version: "workbench-scope-v1", kind: "general" } };
+  const key = `qwen-project-plan:${operationId}`;
+  const requirement = "与批准示例不同的旧需求";
+  const scope = { userId: "user-a", organizationId: "org-a" };
+  const slot = `shuomi-project-plan:${JSON.stringify([scope.userId, scope.organizationId, "member-a", conversationId, null])}`;
+  sessionStorage.setItem(slot, JSON.stringify({ key, requirement, started: true }));
+  fixture.request.mockImplementation(async ({ route }) => {
+    switch (route) {
+      case "conversation-read": return { conversation: fixed, messages: [], proposals: [], before: "" };
+      case "project-plan-list": return { plans: [], next: "" };
+      case "project-plan-readiness": return { available: true, pilotKey: key };
+      case "project-plan-generate": throw new AIWorkbenchError("INVALID_REQUEST");
+      default: throw new Error("unexpected request " + route);
+    }
+  });
+  render(tree());
+  const retry = await screen.findByRole("button", { name: "重试原生成请求" });
+  await waitFor(() => expect(retry).toBeEnabled());
+  fireEvent.click(retry);
+  await screen.findByText("这次需求未发送。请重新选择试用示例。");
+  expect(sessionStorage.getItem(slot)).toBeNull();
+  const generate = screen.getByRole("button", { name: "用千问生成项目计划" });
+  expect(generate).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "美国市场杯子选品项目" }));
+  expect(generate).toBeEnabled();
+  expect(fixture.request.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
 });

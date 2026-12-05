@@ -234,7 +234,7 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool) {
 		require.True(t, offer.Available)
 		require.Equal(t, key, offer.PilotKey)
 		call("GET", generationPath+"/"+key, "", nil, 404)
-		call("POST", generationPath, key, map[string]string{"requirement": "不同需求"}, 503)
+		call("POST", generationPath, key, map[string]string{"requirement": "不同需求"}, http.StatusBadRequest)
 		var other struct{ Conversation aiworkbench.Conversation }
 		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), map[string]any{
 			"scopeSelection": aiworkbench.ScopeSelection{Kind: "general"}, "scopeConfirmation": choices.Options[0].Confirmation,

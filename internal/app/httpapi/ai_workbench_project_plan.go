@@ -174,11 +174,19 @@ func (a *aiWorkbenchApplication) generateProjectPlan(ctx context.Context, scope 
 	}
 	if qualified.IsProjectPlanPilotKey(key) {
 		digest := sha256.Sum256([]byte(requirement))
-		ctx = context.WithValue(ctx, projectPlanPilotScopeKey{}, projectPlanPilotRequest{
+		pilot := projectPlanPilotRequest{
 			Scope: qualified.BailianProjectPlanPilotScope{OrganizationID: scope.OrganizationID,
 				ActorID: scope.ActorID, MemberID: member, ConversationID: conversation, CommandKey: key},
 			RequirementDigest: hex.EncodeToString(digest[:]),
-		})
+		}
+		platform := a.agent.config.PlatformChannels
+		if platform == nil || platform.ProjectPlanPilot == nil || platform.ProjectPlanPilot.Scope != pilot.Scope {
+			return row, aiworkbench.ErrUnavailable
+		}
+		if platform.ProjectPlanPilot.RequirementDigest != pilot.RequirementDigest {
+			return row, aiworkbench.ErrInvalid
+		}
+		ctx = context.WithValue(ctx, projectPlanPilotScopeKey{}, pilot)
 	}
 	invocation := sha256.Sum256([]byte("project-plan-v1:" + id))
 	now := time.Now().UTC()
