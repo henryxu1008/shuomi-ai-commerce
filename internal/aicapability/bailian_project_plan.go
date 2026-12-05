@@ -1,0 +1,15 @@
+package aicapability
+
+const BailianProjectPlanStructuredPolicy = "bailian-responses-no-thinking-project-plan-v2"
+
+// BailianProjectPlanTextFormat is the fixed Responses text format for the two-step trial.
+// QuoteText includes these bytes in the input bound.
+const BailianProjectPlanTextFormat = `{"format":{"type":"json_schema","name":"project_plan","strict":true,"schema":` +
+	`{"type":"object","additionalProperties":false,"required":["title","goal","kind","dueDate","plan"],"properties":{` +
+	`"title":{"type":"string","minLength":1},"goal":{"type":"string","minLength":1},` +
+	`"kind":{"type":"string","enum":["STORE_OPERATIONS","PRODUCT_DEVELOPMENT","PRODUCT_RESEARCH","BRAND_BUILDING","OPC","OTHER"]},` +
+	`"dueDate":{"type":"string"},"plan":{"type":"object","additionalProperties":false,"required":["version","stages","unverified"],"properties":{` +
+	`"version":{"type":"integer","enum":[1]},"stages":{"type":"array","minItems":2,"maxItems":2,"items":` +
+	`{"type":"object","additionalProperties":false,"required":["title","description","outcome"],"properties":{` +
+	`"title":{"type":"string","minLength":1},"description":{"type":"string","minLength":1},"outcome":{"type":"string"}}}},` +
+	`"unverified":{"type":"array","maxItems":10,"items":{"type":"string","minLength":1}}}}}}}}`

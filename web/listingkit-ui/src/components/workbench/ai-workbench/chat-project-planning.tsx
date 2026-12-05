@@ -32,6 +32,12 @@ export const projectPlanExamples = [
   },
 ];
 
+const qwenProjectPlanExample = {
+  title: "合成保温杯英文标题与卖点",
+  description: "先审核采纳英文标题，再拟写英文卖点",
+  requirement: "请为【合成示例】600mL 不锈钢保温杯拟两步计划：先基于已有商品资料拟写英文标题，由我审核采纳；再用采纳后的商品版本拟写英文卖点，由我审核。",
+};
+
 function storageKey(scope: AIScope, member: string, conversation: string, draft?: string) {
   return "shuomi-project-plan:" + JSON.stringify([scope.userId, scope.organizationId, member, conversation, draft]);
 }
@@ -208,7 +214,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
   const canGenerate = canManage && availability.data?.available === true && (!trial || !!pilotKey);
   const canRetry = pending && canManage && (isProjectPlanPilotKey(pending.key) ? pending.key === pilotKey : !trial && canGenerate);
   const input = projectPlanRequirement.safeParse({ requirement });
-  const canSubmit = canGenerate && input.success && (!trial || input.data.requirement === projectPlanExamples[0].requirement);
+  const canSubmit = canGenerate && input.success && (!trial || input.data.requirement === qwenProjectPlanExample.requirement);
   const status = current && ((trial ? pilotTerminalMessage[current.state] : undefined) ?? terminalMessage[current.state]);
   const generate = () => {
     if (!canSubmit || !input.success || pending || !hydrated) return;
@@ -221,7 +227,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
       <label>项目需求<Textarea ref={projectInput} value={requirement} rows={3} readOnly={trial} disabled={!canManage || busy || !!pending}
         onChange={event => setRequirement(event.target.value)} placeholder="描述希望完成的项目和阶段成果" /></label>
       {!pending && <div className="flex flex-wrap gap-2">
-        {(trial ? projectPlanExamples.slice(0, 1) : projectPlanExamples).map(example => <Button key={example.title} type="button" variant="outline"
+        {(trial ? [qwenProjectPlanExample] : projectPlanExamples).map(example => <Button key={example.title} type="button" variant="outline"
           onClick={() => { setRequirement(example.requirement); projectInput.current?.focus(); }}>{example.title}</Button>)}
       </div>}
       {canManage && !canGenerate && !availability.isPending && <p role="status">{trial ? "这个会话暂不能用千问生成计划。你仍可查看已有计划。" : "项目规划服务暂不可用。"}</p>}

@@ -12,7 +12,7 @@ import (
 const createFromPlan = "create_from_plan"
 const PlanMaxBytes = 16 * 1024
 const PlanPromptVersion = "ai-workbench-project-plan-v1"
-const PlanPilotPromptVersion = "ai-workbench-project-plan-pilot-v1"
+const PlanPilotPromptVersion = "ai-workbench-project-plan-pilot-v2"
 const PlanSchemaVersion = "ai-workbench-project-plan-draft-v1"
 
 type PlanStage struct {

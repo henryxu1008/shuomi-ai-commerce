@@ -43,13 +43,23 @@ import (
 )
 
 func TestChatProjectPlanHTTPThroughOwners(t *testing.T) {
-	t.Run("shared text", func(t *testing.T) { testChatProjectPlanHTTPThroughOwners(t, false, "") })
-	t.Run("Qwen project pilot", func(t *testing.T) { testChatProjectPlanHTTPThroughOwners(t, true, "") })
-	t.Run("Qwen output cap", func(t *testing.T) { testChatProjectPlanHTTPThroughOwners(t, true, workstore.PlanInvalid) })
-	t.Run("Qwen missing usage", func(t *testing.T) { testChatProjectPlanHTTPThroughOwners(t, true, workstore.PlanUnknown) })
+	for _, tc := range []struct {
+		name, failureState string
+		pilot, wrongStages bool
+	}{
+		{name: "shared text"},
+		{name: "Qwen project pilot", pilot: true},
+		{name: "Qwen output cap", pilot: true, failureState: workstore.PlanInvalid},
+		{name: "Qwen ignored schema", pilot: true, failureState: workstore.PlanInvalid, wrongStages: true},
+		{name: "Qwen missing usage", pilot: true, failureState: workstore.PlanUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testChatProjectPlanHTTPThroughOwners(t, tc.pilot, tc.failureState, tc.wrongStages)
+		})
+	}
 }
 
-func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool, failureState string) {
+func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool, failureState string, wrongStages bool) {
 	t.Helper()
 	owner, dbConfig := commercialPostgres(t, "postgres:16-alpine")
 	ctx := context.Background()
@@ -86,8 +96,15 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool, failureS
 		(quantity_unit,organization_id,resource_type,available,allocated,reserved,consumed,created_at,updated_at)
 		VALUES (?,?, 'ai_point',10000000,0,0,0,?,?)`, aicapability.AIPointMicrounitV1, org, now, now).Error)
 
-	const requirement = "规划美国市场杯子选品项目"
-	const result = `{"title":"美国市场杯子选品","goal":"核实候选商品","kind":"PRODUCT_RESEARCH","plan":{"version":1,"stages":[{"title":"确定范围","description":"记录容量和价格区间","outcome":"选品标准"},{"title":"整理候选","description":"对照容量和价格","outcome":"候选对比表"},{"title":"核对资料","description":"记录品牌和规格证据","outcome":"待补资料清单"}],"unverified":["品牌资料"]}}`
+	requirement := "规划美国市场杯子选品项目"
+	result := `{"title":"美国市场杯子选品","goal":"核实候选商品","kind":"PRODUCT_RESEARCH","plan":{"version":1,"stages":[{"title":"确定范围","description":"记录容量和价格区间","outcome":"选品标准"},{"title":"整理候选","description":"对照容量和价格","outcome":"候选对比表"},{"title":"核对资料","description":"记录品牌和规格证据","outcome":"待补资料清单"}],"unverified":["品牌资料"]}}`
+	if qwenPilot {
+		requirement = "请为【合成示例】600mL 不锈钢保温杯拟两步计划：先基于已有商品资料拟写英文标题，由我审核采纳；再用采纳后的商品版本拟写英文卖点，由我审核。"
+		result = `{"title":"合成保温杯英文标题与卖点","goal":"优化保温杯英文商品内容","kind":"PRODUCT_DEVELOPMENT","dueDate":"","plan":{"version":1,"stages":[{"title":"拟写英文标题","description":"根据已有资料拟写英文标题，交由用户审核采纳","outcome":"采纳后的英文标题"},{"title":"拟写英文卖点","description":"根据采纳后的商品版本拟写卖点，交由用户审核","outcome":"待审核的英文卖点"}],"unverified":[]}}`
+		if wrongStages {
+			result = strings.Replace(result, `,{"title":"拟写英文卖点","description":"根据采纳后的商品版本拟写卖点，交由用户审核","outcome":"待审核的英文卖点"}`, "", 1)
+		}
+	}
 	var sends, qwenSends atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sends.Add(1)
@@ -163,7 +180,7 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool, failureS
 			Catalog:                           &qualified.SharedCatalog{Managed: &qualified.ManagedDefinitions{Metadata: f, Registrations: f}, Prices: &d.PlatformPricesService{Repository: f}}}
 		product.config.PlatformChannels = platform
 		product.config.ChannelCredentials = f
-		if failureState == workstore.PlanInvalid {
+		if failureState == workstore.PlanInvalid && !wrongStages {
 			usageInput, usageOutput = 289, 1024
 		}
 		product.config.TextTransport = acquisitionHTTPTransport(func(r *http.Request) (*http.Response, error) {
@@ -172,18 +189,23 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool, failureS
 				Maximum                    int `json:"max_output_tokens"`
 				Store, Background          *bool
 				Reasoning                  struct{ Effort string }
+				Text                       json.RawMessage
 			}
 			if r.Method != "POST" || r.URL.String() != f.meta.BaseURL+"/responses" ||
 				r.Header.Get("Authorization") != "Bearer pilot-fixture-key" || json.NewDecoder(r.Body).Decode(&wire) != nil ||
 				wire.Input != `{"requirement":"`+requirement+`"}` || wire.Instructions != projectPlanPilotSystem ||
 				wire.Model != credential.BailianResponsesModel || wire.Maximum != 1024 || wire.Reasoning.Effort != "none" ||
-				wire.Store == nil || *wire.Store || wire.Background == nil || *wire.Background {
+				wire.Store == nil || *wire.Store || wire.Background == nil || *wire.Background ||
+				string(wire.Text) != aicapability.BailianProjectPlanTextFormat {
 				return nil, fmt.Errorf("unexpected Qwen project plan request")
 			}
 			qwenSends.Add(1)
 			data := fmt.Sprintf(`{"id":"project-fixture","model":"qwen4-max","service_tier":"default","store":false,"background":false,"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}}`, result)
 			switch failureState {
 			case workstore.PlanInvalid:
+				if wrongStages {
+					break
+				}
 				data = fmt.Sprintf(`{"id":"project-fixture","model":"qwen4-max","service_tier":"default","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":%d,"output_tokens":%d,"total_tokens":%d}}`,
 					usageInput, usageOutput, usageInput+usageOutput)
 			case workstore.PlanUnknown:
@@ -316,7 +338,13 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool, failureS
 
 	if failureState == "" {
 		confirm := projecthttp.Base + "/from-chat/" + conversation.ID + "/" + job.ID
-		job.Draft.Title = "已核对的美国市场杯子选品"
+		job.Draft.Title = "已核对的" + job.Draft.Title
+		if qwenPilot {
+			require.Len(t, job.Draft.Plan.Stages, 2)
+			require.Equal(t, "拟写英文标题", job.Draft.Plan.Stages[0].Title)
+			require.Equal(t, "拟写英文卖点", job.Draft.Plan.Stages[1].Title)
+			job.Draft.Plan.Stages[1].Title = "拟写并审核英文卖点"
+		}
 		var receipt pc.Receipt
 		require.NoError(t, json.Unmarshal(call("POST", confirm, job.ID, job.Draft, 200), &receipt))
 		var replay pc.Receipt
