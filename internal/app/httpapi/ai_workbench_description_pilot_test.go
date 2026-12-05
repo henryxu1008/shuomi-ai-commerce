@@ -118,9 +118,10 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 			return nil, fmt.Errorf("unexpected trial route %s %s", r.Method, r.URL)
 		}
 		var wire struct {
-			Input   string
-			Maximum int `json:"max_output_tokens"`
-			Store   bool
+			Input        string
+			Instructions string
+			Maximum      int `json:"max_output_tokens"`
+			Store        bool
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
 		require.Equal(t, 300, wire.Maximum)
@@ -130,7 +131,10 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 		switch n {
 		case 1:
 			require.Contains(t, wire.Input, "Saved own product description")
-			answer = `{"mode":"READY","assistant_text":"请确认短描述方案","goal_summary":"整理简短的英文商品描述"}`
+			require.Contains(t, wire.Instructions, `{"goal":"..."}`)
+			require.Contains(t, wire.Instructions, `{"question":"..."}`)
+			require.NotContains(t, wire.Instructions, "assistant_text")
+			answer = `{"goal":"整理简短的英文商品描述"}`
 		case 2:
 			answer = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
 		case 3:

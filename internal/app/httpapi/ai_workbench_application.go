@@ -390,7 +390,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	profile := route.Profile
 	var productContext *einoplanner.ProductContext
-	if profile.PromptVersion == einoplanner.ProductContextPromptVersion {
+	if einoplanner.UsesProductContext(profile.PromptVersion) {
 		product, readErr := p.agent.workbenchProductSnapshot(ctx, identity, input.TaskSelection)
 		if readErr != nil {
 			return nil, readErr
@@ -439,7 +439,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if command.WorkScope.ShortDescriptionPilot {
 		if !command.WorkScope.ValidShortDescriptionPilot() || !command.ScopeRef().Valid() || command.FrozenScope.Scope.Kind != "general" ||
 			command.SourceSequence != 1 || !firstDescriptionPilotMessage(history, command.ConversationID) ||
-			history[0].ID != command.UserMessageID || profile.PromptVersion != einoplanner.ProductContextPromptVersion {
+			history[0].ID != command.UserMessageID || profile.PromptVersion != einoplanner.ShortDescriptionPromptVersion {
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 		}
 		bound, err := p.agent.descriptionPilotContext(ctx, command.Scope, command.MemberID, command.ConversationID, command.IdempotencyKey)
@@ -490,7 +490,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		}
 	}
 	var productContext *einoplanner.ProductContext
-	if profile.PromptVersion == einoplanner.ProductContextPromptVersion {
+	if einoplanner.UsesProductContext(profile.PromptVersion) {
 		i, identityErr := p.agent.freshChatIdentity(ctx)
 		if identityErr != nil || i.TenantID != command.Scope.OrganizationID || i.UserID != command.Scope.ActorID || i.EffectiveMemberID != command.MemberID {
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
