@@ -26,11 +26,6 @@ type deliveryRow struct {
 
 func (deliveryRow) TableName() string { return deliveryTable }
 
-type deliveryPayload struct {
-	Selection asset.DeliverySelection
-	Manifest  asset.DeliveryManifest
-}
-
 type ImageDeliveryRepository struct{ db *gorm.DB }
 
 func NewImageDeliveryRepository(ctx context.Context, db *gorm.DB) (*ImageDeliveryRepository, error) {
@@ -78,8 +73,8 @@ func (r *ImageDeliveryRepository) ReadDelivery(ctx context.Context, tenant, acti
 	if err != nil {
 		return asset.DeliveryRecord{}, asset.ErrRepositoryUnavailable
 	}
-	var payload deliveryPayload
-	if len(row.PayloadJSON) > 24576 || json.Unmarshal([]byte(row.PayloadJSON), &payload) != nil {
+	var payload asset.DeliveryPayload
+	if len(row.PayloadJSON) > asset.ImageDeliveryPayloadLimit || json.Unmarshal([]byte(row.PayloadJSON), &payload) != nil || !payload.Valid() {
 		return asset.DeliveryRecord{}, asset.ErrRepositoryUnavailable
 	}
 	return asset.DeliveryRecord{
@@ -93,11 +88,15 @@ func (r *ImageDeliveryRepository) BeginDelivery(ctx context.Context, record asse
 	if record.State != asset.DeliveryPending {
 		return asset.DeliveryRecord{}, asset.ErrDeliveryInput
 	}
-	payload, err := json.Marshal(deliveryPayload{Selection: record.Selection, Manifest: record.Manifest})
-	if err != nil || len(payload) > 24576 {
+	payload := asset.DeliveryPayload{Selection: record.Selection, Manifest: record.Manifest}
+	if !payload.Valid() {
 		return asset.DeliveryRecord{}, asset.ErrDeliveryInput
 	}
-	row := deliveryRow{record.TenantID, record.ActionID, record.ActorID, record.MemberID, record.ProductKey, record.RequestHash, record.Fingerprint, record.State, string(payload)}
+	data, err := json.Marshal(payload)
+	if err != nil || len(data) > asset.ImageDeliveryPayloadLimit {
+		return asset.DeliveryRecord{}, asset.ErrDeliveryInput
+	}
+	row := deliveryRow{record.TenantID, record.ActionID, record.ActorID, record.MemberID, record.ProductKey, record.RequestHash, record.Fingerprint, record.State, string(data)}
 	err = r.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "action_id"}}, DoNothing: true}).Create(&row).Error
 	if err != nil {
 		return asset.DeliveryRecord{}, asset.ErrRepositoryUnavailable

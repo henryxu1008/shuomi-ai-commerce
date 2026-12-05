@@ -43,7 +43,7 @@ import { newRequestLogId } from "@/lib/server/request-log";
 import { hasTrustedSameOriginRecovery, hasTrustedSameOriginWrite } from "@/lib/server/same-origin-write";
 import { ACQUISITION_BODY_MAX_BYTES, ACQUISITION_RESPONSE_MAX_BYTES, acquisitionRequestSchema, acquisitionProductSchema, acquisitionResultSchema, acquisitionErrorStatuses, isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { mainImageAcceptedSchema, mainImageApprovalRequestSchema, mainImageCandidatesSchema, mainImageResultSchema, mainImageStartRequestSchema } from "@/lib/contracts/acquisition-main-image";
-import {deliveryArchiveLimit,deliveryDigest,deliveryFileLimit,deliverySourceSchema} from "@/lib/contracts/image-delivery";
+import {deliveryArchiveLimitFor,deliveryDigest,deliveryFileLimit,deliveryResponseSpec,deliverySourceSchema,deliverySpecHeader} from "@/lib/contracts/image-delivery";
 import {imageSetRoutes,imageSetMethods,imageSetPath,imageSetRequestSchema,imageSetResponseSchema,imageSetSuccessStatus,imageSetErrorStatuses,imageSetResponseBinding,imageSetResponseBindingSchema,imageSetResponseMatches,type ImageSetRoute} from "@/lib/contracts/product-image-set";
 import {analysisRoutes,analysisMethods,analysisPath,analysisRequestSchema,analysisResponseSchema,analysisBinding,analysisBindingSchema,analysisMatches,type AnalysisRoute} from "@/lib/contracts/product-image-analysis";
 
@@ -1211,6 +1211,7 @@ export async function buildWorkbenchBrowserResponse(
     try {
       if (upstream.status !== 200 || upstream.headers.get("content-type") !== type || upstream.headers.has("content-encoding")) throw new InvalidUpstreamBodyError();
       const headers = new Headers({"Content-Type":type,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"});
+      let limit = deliveryFileLimit;
       if (preview) {
         for (const name of ["X-Image-Delivery-SHA256","X-Image-Delivery-Preview"]) {
           const value = deliveryDigest.parse(upstream.headers.get(name));
@@ -1218,9 +1219,15 @@ export async function buildWorkbenchBrowserResponse(
         }
       } else {
         headers.set("Content-Disposition",'attachment; filename="product-images.zip"');
+        const spec = deliveryResponseSpec(upstream.headers);
+        if (!spec) throw new InvalidUpstreamBodyError();
+        limit = deliveryArchiveLimitFor(spec);
+        if (upstream.headers.has(deliverySpecHeader)) headers.set(deliverySpecHeader, spec);
       }
-      const data = await readBodyWithinLimit(upstream.body,preview?deliveryFileLimit:deliveryArchiveLimit,undefined,options.signal);
-      if (!data.length || data.length !== readContentLength(upstream.headers)) throw new InvalidUpstreamBodyError();
+      const length = readContentLength(upstream.headers);
+      if (length === null || length < 1 || length > limit) throw new InvalidUpstreamBodyError();
+      const data = await readBodyWithinLimit(upstream.body,length,undefined,options.signal);
+      if (data.length !== length) throw new InvalidUpstreamBodyError();
       headers.set("Content-Length",String(data.length));
       return new NextResponse(new Uint8Array(data),{headers});
     } catch {

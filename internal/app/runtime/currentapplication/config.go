@@ -112,6 +112,7 @@ type ReferralsConfig struct {
 // worker, opened with a bounded API runtime role, never the SRC role.
 type ImageAgentConfig struct {
 	DeliveryStorage            *coreconfig.ImageAgentArtifactStoreS3Config `json:"deliveryStorage,omitempty"`
+	DeliveryBatchEnabled       bool                                        `json:"deliveryBatchEnabled,omitempty"`
 	WorkerConfigFile           string                                      `json:"workerConfigFile,omitempty"`
 	AssetDatabase              DatabaseConfig                              `json:"assetDatabase,omitempty"`
 	Generation                 coreconfig.ImageAgentGenerationConfig       `json:"generation,omitempty"`
@@ -815,6 +816,7 @@ func (cfg *Config) CoreConfig() *coreconfig.Config {
 	if image := cfg.ImageAgent; image != nil {
 		core.ImageAgent.Generation = image.Generation
 		core.ImageAgent.DeliveryStorage = image.DeliveryStorage
+		core.ImageAgent.DeliveryBatchEnabled = image.DeliveryBatchEnabled
 		core.ImageAgent.Admission = coreconfig.ImageAgentAdmissionConfig{Enabled: true, AllowedTenantIDs: append([]string(nil), image.AllowedOrganizationIDs...)}
 		core.ImageAgent.ArtifactStore = coreconfig.ImageAgentArtifactStoreConfig{Enabled: true, Provider: "s3", PublicBase: image.PublicBase, IsolatedTrialGeneratedURLs: image.IsolatedTrialGeneratedURLs, S3: coreconfig.ImageAgentArtifactStoreS3Config{Bucket: image.Bucket}}
 	}

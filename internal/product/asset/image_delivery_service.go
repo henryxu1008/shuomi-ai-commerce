@@ -9,14 +9,23 @@ import (
 )
 
 type ImageDeliveryService struct {
-	Materials  DeliveryMaterials
-	Repository DeliveryRepository
-	Storage    DeliveryStorage
+	Materials    DeliveryMaterials
+	Repository   DeliveryRepository
+	Storage      DeliveryStorage
+	BatchEnabled bool
 }
 
 func (s *ImageDeliveryService) Preview(ctx context.Context, selection DeliverySelection, slot int) (DeliveryPreview, error) {
 	if !selection.valid() || slot < 0 || slot >= len(selection.Slots) {
 		return DeliveryPreview{}, ErrDeliveryInput
+	}
+	if selection.Spec == ImageDeliveryBatchSpec {
+		if !s.BatchEnabled {
+			return DeliveryPreview{}, ErrDeliveryBatchDisabled
+		}
+		if !selection.batchFitsPayload() {
+			return DeliveryPreview{}, ErrDeliveryInput
+		}
 	}
 	source, err := s.Materials.ReadDeliverySource(ctx, selection.Source)
 	if err != nil {
@@ -31,6 +40,9 @@ func (s *ImageDeliveryService) Preview(ctx context.Context, selection DeliverySe
 }
 
 func (s *ImageDeliveryService) render(ctx context.Context, source SourceSelection, selection DeliverySelection, slot int) (DeliveryPreview, error) {
+	if err := ctx.Err(); err != nil {
+		return DeliveryPreview{}, err
+	}
 	choice := selection.Slots[slot]
 	input, err := s.Materials.ReadDeliveryMaterial(ctx, source, choice.Material)
 	if err != nil {
@@ -47,12 +59,12 @@ func (s *ImageDeliveryService) render(ctx context.Context, source SourceSelectio
 		Selection                            DeliverySelection
 		Slot                                 int
 		File                                 DeliveryFile
-	}{ImageDeliverySpec, deliveryRenderer, source.TenantID, source.ActorID, source.MemberID, source.ProductKey, selection, slot, file})
+	}{selection.specification(), deliveryRenderer, source.TenantID, source.ActorID, source.MemberID, source.ProductKey, selection, slot, file})
 	return DeliveryPreview{File: file, PNG: data}, nil
 }
 
 func (s *ImageDeliveryService) Confirm(ctx context.Context, input DeliveryConfirm) (DeliveryRecord, error) {
-	if !validDeliveryID(input.ActionID) || !input.Selection.valid() || len(input.PreviewDigests) != 3 {
+	if !validDeliveryID(input.ActionID) || !input.Selection.valid() || len(input.PreviewDigests) != len(input.Selection.Slots) {
 		return DeliveryRecord{}, ErrDeliveryInput
 	}
 	for _, digest := range input.PreviewDigests {
@@ -77,6 +89,14 @@ func (s *ImageDeliveryService) Confirm(ctx context.Context, input DeliveryConfir
 	}
 	if !errors.Is(err, ErrDeliveryNotFound) {
 		return DeliveryRecord{}, err
+	}
+	if input.Selection.Spec == ImageDeliveryBatchSpec {
+		if !s.BatchEnabled {
+			return DeliveryRecord{}, ErrDeliveryBatchDisabled
+		}
+		if !input.Selection.batchFitsPayload() {
+			return DeliveryRecord{}, ErrDeliveryInput
+		}
 	}
 	release, err := s.Materials.AcquireDeliveryWrite(ctx, source, input.Selection)
 	if err != nil {
@@ -109,7 +129,7 @@ func (s *ImageDeliveryService) Confirm(ctx context.Context, input DeliveryConfir
 }
 
 func (s *ImageDeliveryService) prepare(ctx context.Context, selection DeliverySelection, source SourceSelection, expected []string) ([]byte, DeliveryManifest, error) {
-	previews := make([]DeliveryPreview, 0, 3)
+	previews := make([]DeliveryPreview, 0, len(selection.Slots))
 	for i := range selection.Slots {
 		preview, err := s.render(ctx, source, selection, i)
 		if err != nil {
@@ -120,7 +140,10 @@ func (s *ImageDeliveryService) prepare(ctx context.Context, selection DeliverySe
 		}
 		previews = append(previews, preview)
 	}
-	return buildDeliveryArchive(previews)
+	if err := ctx.Err(); err != nil {
+		return nil, DeliveryManifest{}, err
+	}
+	return buildDeliveryArchive(selection.specification(), previews)
 }
 
 func (s *ImageDeliveryService) resume(ctx context.Context, record DeliveryRecord, source SourceSelection) (DeliveryRecord, error) {
@@ -150,13 +173,16 @@ func (s *ImageDeliveryService) resume(ctx context.Context, record DeliveryRecord
 		expected = append(expected, file.PreviewDigest)
 	}
 	data, manifest, err := s.prepare(ctx, record.Selection, source, expected)
-	if err != nil || manifest != record.Manifest {
+	if err != nil || !manifest.equal(record.Manifest) {
 		return DeliveryRecord{}, ErrDeliveryPending
 	}
 	return s.publish(ctx, record, data)
 }
 
 func (s *ImageDeliveryService) publish(ctx context.Context, record DeliveryRecord, data []byte) (DeliveryRecord, error) {
+	if ctx.Err() != nil {
+		return DeliveryRecord{}, ErrDeliveryPending
+	}
 	if err := record.Manifest.checkArchive(data); err != nil {
 		return DeliveryRecord{}, err
 	}
@@ -184,6 +210,9 @@ func (s *ImageDeliveryService) publish(ctx context.Context, record DeliveryRecor
 	}
 	if err = s.Materials.VerifyDeliveryWrite(ctx, source, record.Selection); err != nil {
 		return DeliveryRecord{}, err
+	}
+	if ctx.Err() != nil {
+		return DeliveryRecord{}, ErrDeliveryPending
 	}
 	// The capacity claim arbitrates against closing after this point. An ambiguous
 	// immutable PUT is verified by exact readback without generating new bytes.
@@ -242,22 +271,22 @@ func (s *ImageDeliveryService) resolveClose(ctx context.Context, record Delivery
 	return s.Repository.ChangeDeliveryState(ctx, record, DeliveryClosed)
 }
 
-func (s *ImageDeliveryService) Download(ctx context.Context, source SourceSelectionRequest, actionID string) ([]byte, error) {
+func (s *ImageDeliveryService) Download(ctx context.Context, source SourceSelectionRequest, actionID string) ([]byte, string, error) {
 	record, err := s.Status(ctx, source, actionID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if record.State != DeliveryReady {
-		return nil, ErrDeliveryPending
+		return nil, "", ErrDeliveryPending
 	}
 	data, err := s.Storage.ReadDeliveryArchive(ctx, record)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err = record.Manifest.checkArchive(data); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return data, nil
+	return data, record.Manifest.Spec, nil
 }
 
 func (s *ImageDeliveryService) find(ctx context.Context, requested SourceSelectionRequest, actionID string) (DeliveryRecord, error) {
