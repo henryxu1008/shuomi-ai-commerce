@@ -103,6 +103,13 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 	now := time.Now().UTC()
 	f := newBailianWorkbenchFixture(t, settings.ChannelCredentials)
 	meta, id := f.meta, f.meta.ConnectionID
+	standard := f.revisions[d.BailianVerificationScope(id, meta.Reference)]
+	shortReceipt := *standard.Payload.BailianVerification
+	shortReceipt.Mode = d.BailianShortTaskVerificationMode
+	const verificationRevision = "pilot-short-verification"
+	shortScope := d.BailianShortTaskVerificationScope(id, meta.Reference)
+	f.revisions[shortScope] = d.Revision{ID: verificationRevision, Scope: shortScope, SchemaVersion: 1,
+		Payload: d.Payload{BailianVerification: &shortReceipt}}
 	content := settings.ContentTextPolicies["B"]
 	planning := content
 	planning.Profile.PromptVersion, planning.Profile.OutputSchemaVersion = "ai-workbench-chat-plan-v4", "ai-workbench-plan-decision-v1"
@@ -116,7 +123,7 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 	settings.PlatformChannels = &qualified.PlatformChannels{Reader: f, BailianResponsesRegistration: true, VerificationSecrets: f,
 		Catalog: &qualified.SharedCatalog{Managed: &qualified.ManagedDefinitions{Catalog: catalog, Metadata: f, Registrations: f}, Prices: &d.PlatformPricesService{Repository: f}},
 		DescriptionPilot: &qualified.BailianDescriptionPilot{ConnectionID: id, CredentialReference: meta.Reference, EndpointDigest: meta.EndpointDigest,
-			StartsAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute),
+			VerificationRevision: verificationRevision, StartsAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute),
 		},
 	}
 	settings.ChannelCredentials = f
@@ -128,11 +135,19 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 			Input        string
 			Instructions string
 			Maximum      int `json:"max_output_tokens"`
-			Store        bool
+			Store        *bool
+			Background   *bool
+			Reasoning    struct {
+				Effort string
+			}
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
 		require.Equal(t, 300, wire.Maximum)
-		require.False(t, wire.Store)
+		require.NotNil(t, wire.Store)
+		require.False(t, *wire.Store)
+		require.NotNil(t, wire.Background)
+		require.False(t, *wire.Background)
+		require.Equal(t, "none", wire.Reasoning.Effort)
 		n := calls.Add(1)
 		var answer string
 		switch n {

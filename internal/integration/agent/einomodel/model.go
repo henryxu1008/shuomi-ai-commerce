@@ -196,7 +196,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 			!in.WorkbenchContextRef.Valid() || !in.SkillVersionRef.Absent() || !in.ContextSnapshotRef.Absent() ||
 			snapshot.Template != nil || snapshot.KnowledgeBaseID != "" || !snapshot.Request.ManualReviewOnly ||
 			!snapshot.Request.ScheduledSource.Absent() || snapshot.Request.Limits.ModelCalls > 2 ||
-			p.profile.AdapterPolicyVersion != governed.BailianResponsesPolicy ||
+			p.profile.AdapterPolicyVersion != governed.BailianDescriptionPilotPolicy ||
 			p.profile.PromptVersion != in.PromptVersion) {
 		return p, agent.ErrUnavailable
 	}

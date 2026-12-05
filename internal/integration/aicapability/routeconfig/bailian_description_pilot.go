@@ -16,6 +16,11 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 )
 
+const (
+	descriptionPilotPlanningMaximumMicropoints = 3_600_000
+	descriptionPilotContentMaximumMicropoints  = 7_400_000
+)
+
 // BailianDescriptionPilotScope is the single approved Workbench command. Its
 // owner reconstructs it from the original command for downstream execution.
 type BailianDescriptionPilotScope struct {
@@ -28,12 +33,13 @@ type BailianDescriptionPilotScope struct {
 // BailianDescriptionPilot is private deployment authorization. The ordinary
 // platform publication still requires evidence for every opened text use.
 type BailianDescriptionPilot struct {
-	Scope               BailianDescriptionPilotScope `json:"scope"`
-	ConnectionID        string                       `json:"connectionId"`
-	CredentialReference string                       `json:"credentialReference"`
-	EndpointDigest      string                       `json:"endpointDigest"`
-	StartsAt            time.Time                    `json:"startsAt"`
-	ExpiresAt           time.Time                    `json:"expiresAt"`
+	Scope                BailianDescriptionPilotScope `json:"scope"`
+	ConnectionID         string                       `json:"connectionId"`
+	CredentialReference  string                       `json:"credentialReference"`
+	EndpointDigest       string                       `json:"endpointDigest"`
+	VerificationRevision string                       `json:"verificationRevision"`
+	StartsAt             time.Time                    `json:"startsAt"`
+	ExpiresAt            time.Time                    `json:"expiresAt"`
 }
 
 func (p *BailianDescriptionPilot) Validate() error {
@@ -44,7 +50,7 @@ func (p *BailianDescriptionPilot) Validate() error {
 	if !d.ValidFact(p.Scope.OrganizationID, 128) || p.Scope.OrganizationID == credential.PlatformOwner ||
 		!d.ValidFact(p.Scope.MemberID, 128) || !agentconfig.UUID(p.Scope.ConversationID) || !agentconfig.UUID(p.Scope.CommandKey) ||
 		!credential.IsRegisteredConnection(p.ConnectionID) || !d.ValidFact(p.CredentialReference, 128) ||
-		!strings.HasPrefix(p.CredentialReference, "channel-credential-v1:") || err != nil || len(digest) != sha256.Size ||
+		!strings.HasPrefix(p.CredentialReference, "channel-credential-v1:") || !d.ValidFact(p.VerificationRevision, 128) || err != nil || len(digest) != sha256.Size ||
 		strings.ToLower(p.EndpointDigest) != p.EndpointDigest || p.StartsAt.IsZero() || !p.StartsAt.Before(p.ExpiresAt) {
 		return d.ErrInvalid
 	}
@@ -68,27 +74,24 @@ func (s *PlatformChannels) QualifyDescriptionPilot(ctx context.Context, scope Ba
 		s.Catalog == nil || s.Catalog.Managed == nil || s.Catalog.Managed.Catalog == nil || s.Reader == nil {
 		return BailianDescriptionPilotPolicies{}, d.ErrNeedsConfiguration
 	}
-	target, revision, err := s.verifiedBailianPilotTarget(ctx, grant.ConnectionID, grant.CredentialReference, grant.EndpointDigest)
-	if err != nil {
+	target, revision, err := s.verifiedBailianPilotTarget(ctx, grant.ConnectionID, grant.CredentialReference, grant.EndpointDigest, true)
+	if err != nil || revision != grant.VerificationRevision {
 		return BailianDescriptionPilotPolicies{}, d.ErrNeedsConfiguration
 	}
 
-	raw, err := json.Marshal(struct {
-		Grant        *BailianDescriptionPilot
-		Verification string
-	}{grant, revision})
+	raw, err := json.Marshal(grant)
 	if err != nil {
 		return BailianDescriptionPilotPolicies{}, d.ErrNeedsConfiguration
 	}
 	version := sha256.Sum256(raw)
 	catalog := s.Catalog.Managed.Catalog
 	plan, err := pilotPolicy(catalog, target, scope.OrganizationID, aicapability.OperationAIWorkbenchChatPlan,
-		einoplanner.ShortDescriptionPromptVersion, hex.EncodeToString(version[:]), 2700)
+		einoplanner.ShortDescriptionPromptVersion, hex.EncodeToString(version[:]), governed.BailianDescriptionPlanningInputCap, descriptionPilotPlanningMaximumMicropoints)
 	if err != nil {
 		return BailianDescriptionPilotPolicies{}, err
 	}
 	content, err := pilotPolicy(catalog, target, scope.OrganizationID, aicapability.OperationProductContentDecision,
-		agentconfig.ShortDescriptionPilotPromptVersion, hex.EncodeToString(version[:]), 6500)
+		agentconfig.ShortDescriptionPilotPromptVersion, hex.EncodeToString(version[:]), governed.BailianDescriptionContentInputCap, descriptionPilotContentMaximumMicropoints)
 	if err != nil {
 		return BailianDescriptionPilotPolicies{}, err
 	}
@@ -99,19 +102,23 @@ func successfulPilotProbe(sample *d.BailianVerificationSample) bool {
 	return sample != nil && sample.Sent && sample.Passed && sample.UsageKnown
 }
 
-func (s *PlatformChannels) verifiedBailianPilotTarget(ctx context.Context, connection, reference, endpoint string) (bailianVerificationTarget, string, error) {
+func (s *PlatformChannels) verifiedBailianPilotTarget(ctx context.Context, connection, reference, endpoint string, shortTask bool) (bailianVerificationTarget, string, error) {
 	if s.Catalog == nil || s.Catalog.Managed == nil || s.Catalog.Managed.Registrations == nil ||
 		s.Catalog.Managed.Metadata == nil || s.Reader == nil {
 		return bailianVerificationTarget{}, "", d.ErrNeedsConfiguration
 	}
-	target, err := s.bailianVerificationTarget(ctx, connection, governed.BailianVerificationNormalCap)
+	normalCap := governed.BailianVerificationNormalCap
+	if shortTask {
+		normalCap = governed.BailianShortTaskNormalCap
+	}
+	target, err := s.bailianVerificationTarget(ctx, connection, normalCap)
 	if err != nil || target.meta.Reference != reference || target.meta.EndpointDigest != endpoint {
 		return bailianVerificationTarget{}, "", d.ErrNeedsConfiguration
 	}
-	key := d.BailianVerificationScope(connection, reference)
+	key, mode := verificationScope(target.meta, shortTask)
 	revision, err := s.Reader.Current(ctx, key)
 	record := revision.Payload.BailianVerification
-	if err != nil || revision.Scope != key || revision.ID == "" || record == nil || record.Status != "verified" || record.Mode != "" ||
+	if err != nil || revision.Scope != key || revision.ID == "" || record == nil || record.Status != "verified" || record.Mode != mode ||
 		record.ConnectionID != connection || record.CredentialReference != reference || record.EndpointDigest != endpoint ||
 		record.Model != credential.BailianResponsesModel || record.PriceID != target.priceID || record.PriceVersion != target.tariff.PriceVersion ||
 		!successfulPilotProbe(record.Normal) || !successfulPilotProbe(record.Capped) {
@@ -120,7 +127,7 @@ func (s *PlatformChannels) verifiedBailianPilotTarget(ctx context.Context, conne
 	return target, revision.ID, nil
 }
 
-func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string, operation aicapability.Operation, prompt, version string, inputCap int64) (governed.RoutePolicy, error) {
+func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string, operation aicapability.Operation, prompt, version string, inputCap, maximumMicropoints int64) (governed.RoutePolicy, error) {
 	scope := d.Scope{OrganizationID: org, Capability: string(operation)}
 	candidates := catalog.Candidates(scope)
 	if len(candidates) != 1 {
@@ -136,14 +143,15 @@ func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string,
 		p.OutputSchemaVersion = einoplanner.ShortDescriptionSchemaVersion
 	}
 	p.MaximumPromptTokens = min(p.MaximumPromptTokens, inputCap)
-	p.MaximumCompletionTokens = min(p.MaximumCompletionTokens, 300)
-	return bailianPilotPolicy(p, target, operation, "qwen-description-pilot", version, anchor.MaximumCostMicros, anchor.MaximumMicropoints)
+	p.MaximumCompletionTokens = min(p.MaximumCompletionTokens, governed.BailianDescriptionOutputCap)
+	return bailianPilotPolicy(p, target, operation, "qwen-description-pilot", governed.BailianDescriptionPilotPolicy, version,
+		anchor.MaximumCostMicros, min(anchor.MaximumMicropoints, maximumMicropoints))
 }
 
-func bailianPilotPolicy(p aicapability.ModelProfile, target bailianVerificationTarget, operation aicapability.Operation, name, version string, maxCost, maxPoints int64) (governed.RoutePolicy, error) {
+func bailianPilotPolicy(p aicapability.ModelProfile, target bailianVerificationTarget, operation aicapability.Operation, name, adapterPolicy, version string, maxCost, maxPoints int64) (governed.RoutePolicy, error) {
 	p.ClientName, p.ProviderID, p.ModelID = name, credential.BailianResponsesProvider, credential.BailianResponsesModel
 	p.ConnectionID, p.CredentialVersion, p.EndpointIdentityDigest = target.meta.ConnectionID, target.meta.Reference, target.meta.EndpointDigest
-	p.AdapterKind, p.AdapterPolicyVersion = string(governed.AdapterBailianResponses), governed.BailianResponsesPolicy
+	p.AdapterKind, p.AdapterPolicyVersion = string(governed.AdapterBailianResponses), adapterPolicy
 	p.ThinkingMode, p.ImagePromptTokenEstimate, p.UsageMappingVersion = "", 0, aicapability.ReferenceTextTotalsV1
 	p.RoutingPolicyVersion = version
 	p.BillingMode, p.Currency, p.CostPricingVersion, p.OfficialTariff = aicapability.ModelPlatformPoints, "CNY", target.tariff.PriceVersion, target.tariff

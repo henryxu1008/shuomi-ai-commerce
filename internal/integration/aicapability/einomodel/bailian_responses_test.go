@@ -76,22 +76,29 @@ func TestBailianShortTaskVerificationCannotQualifyABusinessRoute(t *testing.T) {
 func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 	const sample = `{"id":"fixture","model":"qwen4-max","service_tier":"default",%s}`
+	const success = `"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"fixture"}]}],"usage":{"input_tokens":103,"output_tokens":22,"total_tokens":125`
+	const noThinking = BailianDescriptionPilotPolicy
 	for _, tc := range []struct {
-		name, fields string
-		outcome      aicapability.InvocationOutcome
-		want         error
+		name, fields, policy, effort string
+		outcome                      aicapability.InvocationOutcome
+		want                         error
+		billed                       int64
 	}{
-		{"success", `"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"fixture"}]}],"usage":{"input_tokens":103,"output_tokens":22,"total_tokens":125,"output_tokens_details":{"reasoning_tokens":14}}`, aicapability.InvocationSucceeded, nil},
-		{"cap", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120,"output_tokens_details":{"reasoning_tokens":32}}`, aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled},
-		{"invalid usage", `"status":"completed","usage":{"input_tokens":88,"output_tokens":33,"total_tokens":121}`, aicapability.InvocationDispatched, ErrOutcomeUnknown},
+		{"success", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, BailianResponsesPolicy, "medium", aicapability.InvocationSucceeded, nil, 22},
+		{"non-thinking success", success + `}`, noThinking, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"non-thinking returned reasoning tokens", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, noThinking, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"non-thinking returned a reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, noThinking, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"non-thinking malformed reasoning usage", success + `,"output_tokens_details":{"reasoning_tokens":-1}}`, noThinking, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
+		{"cap", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120,"output_tokens_details":{"reasoning_tokens":32}}`, BailianResponsesPolicy, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 32},
+		{"invalid usage", `"status":"completed","usage":{"input_tokens":88,"output_tokens":33,"total_tokens":121}`, BailianResponsesPolicy, "medium", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := testTextProfile(endpoint)
 			p.ConnectionID = "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d"
 			p.ModelID, p.ProviderID = credential.BailianResponsesModel, credential.BailianResponsesProvider
-			p.AdapterKind, p.AdapterPolicyVersion = string(AdapterBailianResponses), BailianResponsesPolicy
+			p.AdapterKind, p.AdapterPolicyVersion = string(AdapterBailianResponses), tc.policy
 			p.BillingMode, p.UsageMappingVersion = aicapability.ModelPlatformPoints, aicapability.ReferenceTextTotalsV1
-			p.MaximumCompletionTokens = 32
+			p.MaximumPromptTokens, p.MaximumCompletionTokens = BailianDescriptionPlanningInputCap, 32
 			p.Currency = "CNY"
 			p.InputMicrosPerMillion, p.OutputMicrosPerMillion = 10_000_000, 30_000_000
 			p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.BailianResponsesChannel
@@ -112,7 +119,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 					require.Equal(t, "Bearer fixture-key", req.Header.Get("Authorization"))
 					body, err := io.ReadAll(req.Body)
 					require.NoError(t, err)
-					require.JSONEq(t, `{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":"medium"},"max_output_tokens":32,"store":false,"background":false}`, string(body))
+					require.JSONEq(t, fmt.Sprintf(`{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":%q},"max_output_tokens":32,"store":false,"background":false}`, tc.effort), string(body))
 					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}},
 						Body: io.NopCloser(strings.NewReader(fmt.Sprintf(sample, tc.fields)))}, nil
 				})}
@@ -123,12 +130,12 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			require.Equal(t, tc.outcome, last.Outcome)
 			if tc.want == nil {
 				require.Equal(t, "fixture", out.Content)
-				require.EqualValues(t, 22, last.BillableUsage.OutputText)
 			} else {
 				require.Empty(t, out.Content)
 			}
-			if tc.outcome == aicapability.InvocationUsageObservedFailed {
-				require.EqualValues(t, 32, last.BillableUsage.OutputText)
+			if tc.billed > 0 {
+				require.NotNil(t, last.BillableUsage)
+				require.Equal(t, tc.billed, last.BillableUsage.OutputText)
 			}
 			if tc.outcome == aicapability.InvocationDispatched {
 				require.Len(t, ledger.records, 1)

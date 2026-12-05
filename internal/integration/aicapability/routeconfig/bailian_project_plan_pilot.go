@@ -91,7 +91,7 @@ func (s *PlatformChannels) QualifyProjectPlanPilot(ctx context.Context, scope Ba
 		now.Before(grant.StartsAt) || !now.Before(grant.ExpiresAt) || s.ProjectPlanPilotMaximumCostMicros <= 0 {
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
-	target, revision, err := s.verifiedBailianPilotTarget(ctx, grant.ConnectionID, grant.CredentialReference, grant.EndpointDigest)
+	target, revision, err := s.verifiedBailianPilotTarget(ctx, grant.ConnectionID, grant.CredentialReference, grant.EndpointDigest, false)
 	if err != nil || target.priceID != grant.PriceID || target.tariff.PriceVersion != grant.PriceVersion || revision != grant.VerificationRevision {
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
@@ -105,6 +105,6 @@ func (s *PlatformChannels) QualifyProjectPlanPilot(ctx context.Context, scope Ba
 		MaximumPromptTokens: projectPlanPilotInputTokens, MaximumCompletionTokens: projectPlanPilotOutputTokens,
 		MaximumInputBytes: 16 << 10, MaximumOutputBytes: pc.PlanMaxBytes, DeadlineBound: 45 * time.Second,
 	}
-	return bailianPilotPolicy(profile, target, aicapability.OperationAIWorkbenchProjectPlan, "qwen-project-plan-pilot",
+	return bailianPilotPolicy(profile, target, aicapability.OperationAIWorkbenchProjectPlan, "qwen-project-plan-pilot", governed.BailianResponsesPolicy,
 		hex.EncodeToString(version[:]), s.ProjectPlanPilotMaximumCostMicros, grant.MaximumMicropoints)
 }

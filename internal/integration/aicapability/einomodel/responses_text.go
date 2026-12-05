@@ -18,6 +18,11 @@ const (
 	OpenAIResponsesPolicy              = "openai-responses-medium-v1"
 	BailianResponsesPolicy             = "bailian-responses-medium-v1"
 	BailianShortTaskVerificationPolicy = "bailian-responses-no-thinking-verification-v1"
+	BailianDescriptionPilotPolicy      = "bailian-responses-no-thinking-description-v1"
+
+	BailianDescriptionPlanningInputCap = 2700
+	BailianDescriptionContentInputCap  = 6500
+	BailianDescriptionOutputCap        = 300
 )
 
 type responsesTextComponent struct {
@@ -52,7 +57,8 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 	}
 	usage := c.guard.Usage()
 	finish, content := "invalid", ""
-	if response.Status == responses.ResponseStatusCompleted {
+	if response.Status == responses.ResponseStatusCompleted &&
+		(c.config.AdapterPolicyVersion != BailianDescriptionPilotPolicy || !hasResponsesReasoning(response)) {
 		content = completedResponsesText(response)
 		if content != "" {
 			finish = "stop"
@@ -66,7 +72,7 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 }
 
 func responsesReasoningEffort(policy string) shared.ReasoningEffort {
-	if policy == BailianShortTaskVerificationPolicy {
+	if policy == BailianShortTaskVerificationPolicy || policy == BailianDescriptionPilotPolicy {
 		return shared.ReasoningEffortNone
 	}
 	return shared.ReasoningEffortMedium
@@ -88,6 +94,18 @@ func (c *responsesTextComponent) respond(ctx context.Context, system, prompt str
 		return nil, ErrOutcomeUnknown
 	}
 	return response, nil
+}
+
+func hasResponsesReasoning(response *responses.Response) bool {
+	if response.Usage.OutputTokensDetails.ReasoningTokens > 0 {
+		return true
+	}
+	for _, item := range response.Output {
+		if item.Type == "reasoning" {
+			return true
+		}
+	}
+	return false
 }
 
 func completedResponsesText(response *responses.Response) string {

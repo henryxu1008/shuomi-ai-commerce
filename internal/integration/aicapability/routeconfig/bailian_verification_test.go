@@ -98,11 +98,11 @@ func TestBailianDescriptionPilotRequiresBothPurposeBudgetsAndExactVerification(t
 	ctx := context.Background()
 	now := time.Now().UTC()
 	scope := BailianDescriptionPilotScope{OrganizationID: "org-trial", MemberID: "member-trial", ConversationID: uuid.NewString(), CommandKey: uuid.NewString()}
-	grant := &BailianDescriptionPilot{Scope: scope, ConnectionID: repo.meta.ConnectionID, CredentialReference: repo.meta.Reference, EndpointDigest: repo.meta.EndpointDigest, StartsAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute)}
+	grant := &BailianDescriptionPilot{Scope: scope, ConnectionID: repo.meta.ConnectionID, CredentialReference: repo.meta.Reference, EndpointDigest: repo.meta.EndpointDigest, VerificationRevision: "short-verification", StartsAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute)}
 	service.DescriptionPilot = grant
 	chat := aicapability.OperationAIWorkbenchChatPlan
 	content := aicapability.OperationProductContentDecision
-	target, err := service.bailianVerificationTarget(ctx, grant.ConnectionID, governed.BailianVerificationNormalCap)
+	target, err := service.bailianVerificationTarget(ctx, grant.ConnectionID, governed.BailianShortTaskNormalCap)
 	require.NoError(t, err)
 	anchor := governed.RoutePolicy{Profile: aicapability.ModelProfile{
 		ClientName: "anchor", ProviderID: "openai", AdapterKind: "openai-compatible", ModelID: aicapability.SingleImageMiniModel,
@@ -121,10 +121,30 @@ func TestBailianDescriptionPilotRequiresBothPurposeBudgetsAndExactVerification(t
 	service.Catalog.Managed.Catalog = base
 	_, err = service.QualifyDescriptionPilot(ctx, scope)
 	require.Error(t, err, "a draft channel and price cannot authorize a paid task")
-	receiptScope := d.BailianVerificationScope(grant.ConnectionID, grant.CredentialReference)
+	standardScope := d.BailianVerificationScope(grant.ConnectionID, grant.CredentialReference)
 	sample := &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true}
 	receipt := &d.BailianVerification{ConnectionID: grant.ConnectionID, CredentialReference: grant.CredentialReference, EndpointDigest: grant.EndpointDigest, Model: credential.BailianResponsesModel, Status: "verified", Normal: sample, Capped: sample, PriceID: target.priceID, PriceVersion: target.tariff.PriceVersion}
-	repo.heads[receiptScope] = d.Revision{ID: "verification", Scope: receiptScope, Payload: d.Payload{BailianVerification: receipt}}
+	repo.heads[standardScope] = d.Revision{ID: "standard-verification", Scope: standardScope, Payload: d.Payload{BailianVerification: receipt}}
+	_, err = service.QualifyDescriptionPilot(ctx, scope)
+	require.Error(t, err, "standard verification cannot qualify non-thinking")
+
+	shortScope := d.BailianShortTaskVerificationScope(grant.ConnectionID, grant.CredentialReference)
+	shortReceipt := *receipt
+	shortReceipt.Mode = d.BailianShortTaskVerificationMode
+	head := d.Revision{ID: grant.VerificationRevision, Scope: shortScope, Payload: d.Payload{BailianVerification: &shortReceipt}}
+	repo.heads[shortScope] = head
+	for _, revisionID := range []string{"", "older-verification"} {
+		unpinned := *grant
+		unpinned.VerificationRevision = revisionID
+		service.DescriptionPilot = &unpinned
+		_, err = service.QualifyDescriptionPilot(ctx, scope)
+		require.Error(t, err, "the grant must pin the current receipt")
+	}
+	service.DescriptionPilot = grant
+	shortReceipt.Mode = ""
+	_, err = service.QualifyDescriptionPilot(ctx, scope)
+	require.Error(t, err, "receipt must explicitly record the mode")
+	shortReceipt.Mode = d.BailianShortTaskVerificationMode
 
 	policies, err := service.QualifyDescriptionPilot(ctx, scope)
 	require.NoError(t, err)
@@ -132,6 +152,10 @@ func TestBailianDescriptionPilotRequiresBothPurposeBudgetsAndExactVerification(t
 	require.EqualValues(t, 6500, policies.Content.Profile.MaximumPromptTokens)
 	require.EqualValues(t, 300, policies.Content.Profile.MaximumCompletionTokens)
 	require.Equal(t, target.tariff, policies.Content.Profile.OfficialTariff)
+	require.Equal(t, governed.BailianDescriptionPilotPolicy, policies.Planning.Profile.AdapterPolicyVersion)
+	require.Equal(t, policies.Planning.Profile.AdapterPolicyVersion, policies.Content.Profile.AdapterPolicyVersion)
+	_, err = NewCatalog([]Definition{{Scope: chatScope, Text: &policies.Planning, MaximumCostMicros: 100000, MaximumMicropoints: 3_612_189}})
+	require.Error(t, err, "the business pilot policy cannot be configured as an ordinary candidate")
 
 	for _, other := range []BailianDescriptionPilotScope{
 		{OrganizationID: "another", MemberID: scope.MemberID, ConversationID: scope.ConversationID, CommandKey: scope.CommandKey},
@@ -141,15 +165,35 @@ func TestBailianDescriptionPilotRequiresBothPurposeBudgetsAndExactVerification(t
 		_, err = service.QualifyDescriptionPilot(ctx, other)
 		require.Error(t, err)
 	}
-	receipt.PriceVersion = "stale-price"
+	shortReceipt.PriceVersion = "stale-price"
 	_, err = service.QualifyDescriptionPilot(ctx, scope)
 	require.Error(t, err)
-	receipt.PriceVersion = target.tariff.PriceVersion
+	shortReceipt.PriceVersion = target.tariff.PriceVersion
 	contentAnchor := base.definitions[contentScope]["anchor"]
 	contentAnchor.MaximumMicropoints = 7_399_999
 	base.definitions[contentScope]["anchor"] = contentAnchor
 	_, err = service.QualifyDescriptionPilot(ctx, scope)
 	require.Error(t, err, "planning must also stop when generation is over budget")
+
+	contentAnchor.MaximumMicropoints = 9_611_001
+	base.definitions[contentScope]["anchor"] = contentAnchor
+	priceScope := d.PlatformPricesScope()
+	prior := repo.heads[priceScope].Payload.PlatformPrices
+	repriced := prior.Prices[0]
+	repriced.Version = ""
+	// Planning still costs 3.6 points, but one content call now costs 7.78.
+	repriced.Rates = aicapability.OfficialModelRates{InputText: 11_000_000, OutputText: 21_000_000}
+	prices, err := d.FreezePlatformPrices(d.PlatformPricesInput{Prices: []d.PublishedModelPrice{repriced}}, "new-price", prior, time.Now().UTC())
+	require.NoError(t, err)
+	repo.heads[priceScope] = d.Revision{ID: "new-price", Scope: priceScope, SchemaVersion: 1, Payload: d.Payload{PlatformPrices: &prices}}
+	target, err = service.bailianVerificationTarget(ctx, grant.ConnectionID, governed.BailianShortTaskNormalCap)
+	require.NoError(t, err)
+	shortReceipt.PriceVersion = target.tariff.PriceVersion
+	grant.VerificationRevision = "new-verification"
+	head.ID = grant.VerificationRevision
+	repo.heads[shortScope] = head
+	_, err = service.QualifyDescriptionPilot(ctx, scope)
+	require.Error(t, err, "a fresh verification cannot increase the trial's point budget")
 }
 
 func TestBailianVerificationRetainsUsageWhenAuthorityIsWithdrawnBeforeSecondSend(t *testing.T) {

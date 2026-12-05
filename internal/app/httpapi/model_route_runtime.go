@@ -40,7 +40,11 @@ func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.R
 	}
 	scope, pilot := ctx.Value(descriptionPilotScopeKey{}).(qualified.BailianDescriptionPilotScope)
 	if !pilot {
-		return r.current.ReadPolicy(ctx, key)
+		policy, err := r.current.ReadPolicy(ctx, key)
+		if err == nil && policy.Profile.AdapterPolicyVersion == governed.BailianDescriptionPilotPolicy {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		return policy, err
 	}
 	if key.OrganizationID != scope.OrganizationID {
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
