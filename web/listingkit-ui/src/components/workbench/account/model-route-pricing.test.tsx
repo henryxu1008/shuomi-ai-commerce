@@ -649,7 +649,7 @@ it("summarizes active prices and their exchange rates while preserving the full 
  expect(source).toBeVisible();
  expect(source).toHaveValue("https://openai.com/api/pricing/");
 });
-it("closes a focused price editor when a refreshed revision replaces the row",async()=>{
+it.each([true,false])("shows registered channel names without moving a focused editor across revisions (canPublish=%s)",async(canPublish)=>{
  const fetch=fixture(),original=fetch.getMockImplementation()!;
  const now=Date.now();
  const at=(hours:number)=>new Date(now+hours*3_600_000).toISOString();
@@ -666,8 +666,10 @@ it("closes a focused price editor when a refreshed revision replaces the row",as
   rates:{inputText:1,cachedInputText:0,inputImage:0,cachedInputImage:0,outputText:2,outputImage:0},
  }));
  let refreshed=false;
+ let namesAvailable=true;
  fetch.mockImplementation(async(url,init={})=>url.endsWith("/platform-channels")
-  ?Response.json({organizationId:scope.organizationId,canWrite:true,organizations:[],channels})
+  ?namesAvailable?Response.json({organizationId:scope.organizationId,canWrite:canPublish,organizations:[],channels})
+   :Response.json({code:"FORBIDDEN"},{status:403})
   :url.endsWith("/platform-prices")?Response.json({
   status:"READY",preview:null,revision:{
    ...revision(refreshed?"prices-2":"prices-1"),
@@ -679,13 +681,25 @@ it("closes a focused price editor when a refreshed revision replaces the row",as
  }):original(url,init));
  const user=userEvent.setup(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  clients.push(client);
- render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);
+ render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish={canPublish}/></QueryClientProvider>);
  for(const connectionId of connectionIds){
   expect(await screen.findByText("同名渠道 · 渠道编号 "+connectionId)).toBeVisible();
  }
  const first=await screen.findByText("first-model",{exact:true});
  await user.click(first);
  const source=within(first.closest("details")!).getByLabelText("参考价格来源");
+ if(!canPublish){
+  expect(source).toBeVisible();
+  expect(source).toBeDisabled();
+  expect(screen.getByRole("button",{name:"校验参考价与汇率"})).toBeDisabled();
+  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+
+  namesAvailable=false;
+  await act(async()=>{await client.refetchQueries({queryKey:["model-services",scope,"platform-channels"]})});
+  await waitFor(()=>expect(screen.getAllByText("OpenAI 官方 · 指定渠道")).toHaveLength(2));
+  expect(screen.queryByText(/渠道编号/)).not.toBeInTheDocument();
+  return;
+ }
  await user.click(source);
  expect(source).toHaveFocus();
 
