@@ -6,30 +6,8 @@ import (
 	"fmt"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
-
-// ShortDescriptionEvidence keeps the canonical text, variants and sources intact
-// for both the generation prompt and the observed-citation check.
-func ShortDescriptionEvidence(raw json.RawMessage) (json.RawMessage, error) {
-	var output canonicalinspect.Output
-	if json.Unmarshal(raw, &output) != nil || output.ProductKey == "" ||
-		output.CatalogVersion == "" || output.CatalogPublicationID == "" {
-		return nil, agent.ErrInvalid
-	}
-	output.Snapshot.Images = nil
-	for i := range output.Snapshot.Variants {
-		output.Snapshot.Variants[i].Images = nil
-	}
-	return json.Marshal(struct {
-		ProductKey           string                  `json:"product_key"`
-		CatalogVersion       string                  `json:"catalog_version"`
-		CatalogPublicationID string                  `json:"catalog_publication_id"`
-		Snapshot             catalog.ProductSnapshot `json:"snapshot"`
-	}{output.ProductKey, output.CatalogVersion, output.CatalogPublicationID, output.Snapshot})
-}
 
 // ContentEvidenceForPrompt reuses the existing bounded, whole-field model view.
 // Unlike title-only input, it refuses to silently omit any selected value.

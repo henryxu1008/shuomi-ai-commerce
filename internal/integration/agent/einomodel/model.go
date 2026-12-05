@@ -19,7 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	k "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
-	canonicalinspect "github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	skill "github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 )
@@ -264,11 +264,10 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 			}
 		} else if shortDescriptionPilot {
 			observation := &in.History[i]
-			if len(in.History) != 1 || observation.Tool != canonicalinspect.Definition().Ref ||
-				observation.AuditStatus != commercetool.AuditStatusRecorded || observation.InvocationID != "" || !agent.ValidID(observation.CallID) {
+			if len(in.History) != 1 {
 				return p, agent.ErrInvalid
 			}
-			observation.Output, err = ShortDescriptionEvidence(observation.Output)
+			observation.Output, err = contentagent.ShortDescriptionEvidence(*observation)
 		} else if m.content {
 			in.History[i].Output, err = ContentEvidenceForPrompt(in.History[i].Output, in.ContentSelection)
 		} else {

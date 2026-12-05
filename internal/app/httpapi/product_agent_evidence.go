@@ -8,6 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
@@ -34,7 +35,7 @@ func candidateEvidenceObserved(request agent.Request, candidate reviewproposal.C
 		var raw json.RawMessage
 		var err error
 		if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
-			raw, err = texteino.ShortDescriptionEvidence(item.Output)
+			raw, err = contentagent.ShortDescriptionEvidence(item)
 		} else if request.ContentSelection.Absent() {
 			raw, err = texteino.EvidenceForPrompt(item.Output)
 		} else {
