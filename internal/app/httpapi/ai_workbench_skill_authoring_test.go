@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,6 +41,46 @@ func TestGeneralAuthoringUsesPrivateChatTextPackage(t *testing.T) {
 	withScript := strings.TrimSuffix(raw, "}") + `,"script":{"description":"Try to run code","source":"print(1)"}}`
 	_, err = parseAuthoredSkillDraft(withScript, 2, skill.ChatTextTarget)
 	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+}
+
+func TestSkillAuthoringIdentifiesRejectedDraftFields(t *testing.T) {
+	const good = `{"name":"title-shorten","displayName":"Short title","description":"Preserve confirmed facts","instructions":"Use verified product facts."}`
+	script := strings.TrimSuffix(good, "}") + `,"script":{"description":"Post-process a title","source":"print(1)"}}`
+	fence := strings.Repeat("`", 3)
+	for _, test := range []struct {
+		label, raw, reason, field string
+		format                    int
+	}{
+		{"fenced JSON", fence + "json\n" + good + "\n" + fence, "invalid_json", "", 2},
+		{"unknown field", strings.TrimSuffix(good, "}") + `,"model-secret-field":true}`, "invalid_json_fields", "", 2},
+		{"duplicate known field", strings.TrimSuffix(good, "}") + `,"instructions":"Other"}`, "invalid_json_fields", "instructions", 2},
+		{"invalid field type", strings.Replace(good, `"Short title"`, "17", 1), "invalid_json_value", "", 2},
+		{"missing display name", strings.Replace(good, "Short title", "", 1), "invalid_field", "displayName", 2},
+		{"empty instructions", strings.Replace(good, "Use verified product facts.", "", 1), "invalid_field", "instructions", 2},
+		{"invalid name", strings.Replace(good, "title-shorten", "Invalid Slug", 1), "invalid_package", "name", 2},
+		{"invalid description", strings.Replace(good, "Preserve confirmed facts", "", 1), "invalid_package", "description", 2},
+		{"script outside format", script, "script_not_allowed", "script", 1},
+	} {
+		t.Run(test.label, func(t *testing.T) {
+			_, err := parseVersionedTitleSkillDraft(test.raw, test.format)
+			require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+			var output bytes.Buffer
+			logger := logrus.New()
+			logger.SetOutput(&output)
+			logger.SetFormatter(&logrus.JSONFormatter{})
+			const invocationID = "private-invocation"
+			logAuthoringDraftRejection(t.Context(), logrus.NewEntry(logger), invocationID, err)
+			require.NotContains(t, output.String(), "model-secret-field")
+			require.NotContains(t, output.String(), invocationID)
+			var fields map[string]string
+			require.NoError(t, json.Unmarshal(output.Bytes(), &fields))
+			require.Regexp(t, "^[a-f0-9]{64}$", fields["invocation_id_hash"])
+			require.Equal(t, test.reason, fields["validation_reason"])
+			require.Equal(t, test.field, fields["validation_field"])
+		})
+	}
+	_, err := parseVersionedTitleSkillDraft(good, 2)
+	require.NoError(t, err)
 }
 
 func TestTextSkillReplyCannotCreateProposalOrReturnTools(t *testing.T) {
