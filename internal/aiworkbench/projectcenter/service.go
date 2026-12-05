@@ -58,7 +58,7 @@ func ValidReference(r Reference) bool {
 	return false
 }
 func validateCommand(c Command) error {
-	if c.Execution != nil {
+	if c.Execution != nil || len(c.ExecutionSeals) != 0 {
 		return ErrInvalid
 	}
 	if c.Plan != nil && c.Operation != createFromPlan {

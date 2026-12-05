@@ -26,7 +26,7 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-func testProjectExecutionThroughOwners(t *testing.T, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
+func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
 	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32) {
 	t.Helper()
 	ctx := context.Background()
@@ -139,15 +139,20 @@ func testProjectExecutionThroughOwners(t *testing.T, owner *gorm.DB, routes []ht
 	require.NotEqual(t, chatLink, newLink)
 	require.Equal(t, before, calls.Load())
 	require.Equal(t, planningBefore, planningCalls.Load())
-	prepareTask := func(link string) workbenchTaskView {
+	prepareProposal := func(link string) (string, string) {
 		t.Helper()
 		chatID := strings.TrimPrefix(link, "/workbench/ai/chat/")
 		var plan struct{ ProposalID string }
 		require.NoError(t, json.Unmarshal(request("POST", workbenchChatBase+"/"+chatID+"/messages", uuid.NewString(), 0,
 			map[string]any{"content": "整理为英文内容", "taskSelection": selection}, 200), &plan))
 		require.NotEmpty(t, plan.ProposalID)
+		return chatID, plan.ProposalID
+	}
+	prepareTask := func(link string) workbenchTaskView {
+		t.Helper()
+		chatID, proposalID := prepareProposal(link)
 		var task struct{ Task workbenchTaskView }
-		path := workbenchChatBase + "/" + chatID + "/proposals/" + plan.ProposalID + "/confirm"
+		path := workbenchChatBase + "/" + chatID + "/proposals/" + proposalID + "/confirm"
 		key := uuid.NewString()
 		require.NoError(t, json.Unmarshal(request("POST", path, key, 0, nil, 200), &task))
 		require.NotEmpty(t, task.Task.ID)
@@ -203,7 +208,33 @@ func testProjectExecutionThroughOwners(t *testing.T, owner *gorm.DB, routes []ht
 	require.Equal(t, pc.StatusStopped, history.Execution.Status)
 	selection.Subject.CatalogVersion = strconv.FormatUint(applied.Receipt.ProductVersion, 10)
 	selection.Subject.PublicationID = applied.Receipt.PublicationID
-	pending := prepareTask(control(newRound, "open", newRound.Execution.CurrentStepID, nil, 200).Href)
+	oldLink := control(newRound, "open", newRound.Execution.CurrentStepID, nil, 200).Href
+	oldChat, oldProposalID := prepareProposal(oldLink)
+	workbenchScope := aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
+	step, found, err := chat.store.ProjectStepForConversation(actor, workbenchScope, oldChat)
+	require.NoError(t, err)
+	require.True(t, found)
+	oldProposal, err := chat.store.GetProposal(actor, workbenchScope, oldProposalID)
+	require.NoError(t, err)
+	intent := pc.StepIntent{StepID: step.StepID, ConversationID: oldChat, ProposalID: oldProposalID, ProposalDigest: oldProposal.Digest, Key: uuid.NewString()}
+	require.NoError(t, chat.projectExecution.AcceptProjectStep(actor, scope, pc.StepAdmission{
+		ProjectID: step.ProjectID, RoundID: step.RoundID, MemberID: step.MemberID, Version: step.Version, StepIntent: intent,
+	}))
+	// The project accepted the intent, but the process ended before Workbench created T1.
+	request("PATCH", base, uuid.NewString(), read(pc.StatusActive).Revision,
+		pc.Fields{Title: copyView.Title, Goal: "original project goal with a confirmed adjustment", Kind: copyView.Kind}, 200)
+	control(read(pc.StatusConfirmation), "reconfirm", "", nil, 200)
+	sealed, err := chat.store.ReadProjectStepSeal(actor, workbenchScope, aiworkbench.ProjectStepConfirmation{
+		Step: step, ConversationID: oldChat, ProposalID: oldProposalID, ProposalDigest: oldProposal.Digest, Key: intent.Key,
+	})
+	require.NoError(t, err)
+	require.True(t, sealed.Sealed)
+	require.Nil(t, sealed.Task)
+	request("POST", workbenchChatBase+"/"+oldChat+"/proposals/"+oldProposalID+"/confirm", intent.Key, 0, nil, 409)
+	updated := read(pc.StatusActive)
+	updatedLink := control(updated, "open", updated.Execution.CurrentStepID, nil, 200).Href
+	require.NotEqual(t, oldLink, updatedLink)
+	pending := prepareTask(updatedLink)
 	control(read(pc.StatusConfirmation), "stop", "", nil, 200)
 	control(read(pc.StatusStopped), "start", "", []int{0}, 409)
 	var detail struct{ Task workbenchTaskView }

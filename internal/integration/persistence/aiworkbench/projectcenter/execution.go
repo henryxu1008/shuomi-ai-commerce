@@ -144,7 +144,7 @@ func markExecutionConditionsChanged(tx *gorm.DB, project projectRow) error {
 
 // changeExecutionRound runs under the same scoped project row lock as revision
 // changes, task acceptance intents, and the original command receipt.
-func changeExecutionRound(tx *gorm.DB, project projectRow, key string, change pc.ExecutionChange, now time.Time) error {
+func changeExecutionRound(tx *gorm.DB, project projectRow, key string, change pc.ExecutionChange, seals []pc.StepIntent, now time.Time) error {
 	scope := pc.Scope{OrganizationID: project.OrganizationID, ActorID: project.ActorID}
 	current, err := currentRound(tx, scope, project.ID)
 	if err != nil {
@@ -158,7 +158,7 @@ func changeExecutionRound(tx *gorm.DB, project projectRow, key string, change pc
 			ActorID: scope.ActorID, MemberID: change.Round.MemberID, PlanRevision: project.Revision, State: pc.RoundActive,
 			StartedAt: now, Steps: change.Round.Steps}).Error
 	}
-	updated, err := pc.ChangeRound(current, change, key)
+	updated, err := pc.ChangeRound(current, change, key, seals)
 	if err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import {ProjectFields} from "./project-fields";
 import {ResearchPanel} from "./research-panel";
 import {ResearchSelectionGate} from "./research-selection-gate";
 import { ProjectExecution } from "./project-execution";
+import { taskState } from "../ai-workbench/task-presentation";
 import {researchStep,researchWorkflow} from "@/lib/workbench/research-navigation";
 import {projectCenterPath,projectDetailHref,projectSearchMaxLength,type ProjectListFilters,type ProjectListView} from "@/lib/workbench/project-navigation";
 import {ResearchWorkflowNav} from "./research-workflow-nav";
@@ -172,4 +173,4 @@ function ProjectForm({initial,edit,disabled,close,save,researchOnly=false}:{rese
  </form></dialog>;
 }
 
-function ReferenceList({references,canRemove,disabled,remove}:{references:Reference[];canRemove:boolean;disabled:boolean;remove:(slot:string)=>void}){return <div className={styles.refs}>{references.length===0?<p>尚未关联内容。</p>:references.map(r=><div className={styles.row} key={r.slotId}><div>{r.available?<Link prefetch={false} href={r.href!}>{referenceTitle(r)}</Link>:<span>{referenceTitle(r)}</span>}{r.taskState?<small>{r.taskState}</small>:null}</div>{canRemove?<Button size="sm" variant="outline" disabled={disabled} onClick={()=>remove(r.slotId)}>移除关联</Button>:null}</div>)}</div>;}
+function ReferenceList({references,canRemove,disabled,remove}:{references:Reference[];canRemove:boolean;disabled:boolean;remove:(slot:string)=>void}){return <div className={styles.refs}>{references.length===0?<p>尚未关联内容。</p>:references.map(r=><div className={styles.row} key={r.slotId}><div>{r.available?<Link prefetch={false} href={r.href!}>{referenceTitle(r)}</Link>:<span>{referenceTitle(r)}</span>}{r.taskState?<small>{taskState[r.taskState] ?? "状态暂不可用"}</small>:null}</div>{canRemove?<Button size="sm" variant="outline" disabled={disabled} onClick={()=>remove(r.slotId)}>移除关联</Button>:null}</div>)}</div>;}

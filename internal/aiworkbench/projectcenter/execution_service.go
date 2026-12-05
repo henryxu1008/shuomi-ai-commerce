@@ -247,6 +247,21 @@ func (s *Service) ControlExecution(ctx context.Context, scope Scope, id, key str
 			if validation == nil && member != round.MemberID {
 				validation = ErrForbidden
 			}
+			if validation == nil && change.Action == ExecutionReconfirm && round.State == RoundActive && round.NeedsConfirmation {
+				for _, step := range round.Steps {
+					if step.Intent == nil {
+						continue
+					}
+					sealed, err := s.ExecutionGateway.SealStaleProjectProposal(ctx, scope, project, round, step)
+					if err != nil {
+						validation = err
+						break
+					}
+					if sealed {
+						command.ExecutionSeals = append(command.ExecutionSeals, *step.Intent)
+					}
+				}
+			}
 		}
 		receipt, err = s.Store.Commit(ctx, scope, key, command, validation)
 		if err != nil {

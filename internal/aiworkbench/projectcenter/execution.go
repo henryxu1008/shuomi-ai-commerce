@@ -101,6 +101,7 @@ type ExecutionGateway interface {
 	StopProjectStep(context.Context, Scope, Project, ExecutionRound, ExecutionStep) error
 	ProjectStepSettled(context.Context, Scope, Project, ExecutionRound, ExecutionStep) (bool, error)
 	SealReplacedProjectProposal(context.Context, Scope, Project, ExecutionRound, ExecutionStep, StepIntent) error
+	SealStaleProjectProposal(context.Context, Scope, Project, ExecutionRound, ExecutionStep) (bool, error)
 }
 
 type ExecutionView struct {
@@ -126,7 +127,8 @@ type ExecutionStepView struct {
 	CanEdit    bool   `json:"canEdit,omitempty"`
 }
 
-func ChangeRound(round ExecutionRound, change ExecutionChange, key string) (ExecutionRound, error) {
+// Cleared intents have an exact Workbench seal proving that no original task exists.
+func ChangeRound(round ExecutionRound, change ExecutionChange, key string, cleared []StepIntent) (ExecutionRound, error) {
 	if round.ID == "" || round.ID != change.RoundID {
 		return ExecutionRound{}, ErrExecutionOrder
 	}
@@ -197,10 +199,23 @@ func ChangeRound(round ExecutionRound, change ExecutionChange, key string) (Exec
 		if round.State != RoundActive || !round.NeedsConfirmation {
 			return ExecutionRound{}, ErrExecutionOrder
 		}
+		seals := make(map[StepIntent]struct{}, len(cleared))
+		for _, intent := range cleared {
+			seals[intent] = struct{}{}
+		}
 		for i := range round.Steps {
+			if intent := round.Steps[i].Intent; intent != nil {
+				if _, sealed := seals[*intent]; sealed {
+					round.Steps[i].Intent = nil
+					delete(seals, *intent)
+				}
+			}
 			if round.Steps[i].Intent == nil {
 				round.Steps[i].Version++
 			}
+		}
+		if len(seals) != 0 {
+			return ExecutionRound{}, ErrExecutionOrder
 		}
 		round.NeedsConfirmation = false
 	default:

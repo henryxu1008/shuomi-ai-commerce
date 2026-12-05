@@ -960,7 +960,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		t.Run("ordered project execution", func(t *testing.T) {
 			originalScope := app.scopes.reader.Project
 			defer func() { app.scopes.reader.Project, app.projectExecution = originalScope, nil }()
-			testProjectExecutionThroughOwners(t, f.owner, routes, deps, auth, app, selected, calls, planningCalls)
+			testProjectExecutionThroughOwners(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls)
 		})
 	}
 	require.NoError(t, f.owner.Exec(`ALTER TABLE ai_workbench.execution_proposals DROP CONSTRAINT ai_workbench_proposal_capability`).Error)

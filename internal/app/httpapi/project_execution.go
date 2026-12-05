@@ -167,6 +167,36 @@ func (a *projectSources) SealReplacedProjectProposal(ctx context.Context, scope 
 	return nil
 }
 
+func (a *projectSources) SealStaleProjectProposal(ctx context.Context, scope pc.Scope, project pc.Project, round pc.ExecutionRound, step pc.ExecutionStep) (bool, error) {
+	ctx, member, err := a.fresh(ctx, scope)
+	if err != nil || member.EffectiveMemberID != round.MemberID {
+		return false, pc.ErrForbidden
+	}
+	owner := aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
+	intent := step.Intent
+	task, found, err := a.chat.store.LookupProposalTask(ctx, owner, intent.ConversationID, intent.ProposalID)
+	if err != nil || found && (task.ExecutionRequestKey != intent.Key || task.ProposalDigest != intent.ProposalDigest) {
+		return false, pc.ErrUnavailable
+	}
+	if found {
+		return false, nil
+	}
+	proposal, err := a.chat.store.GetProposal(ctx, owner, intent.ProposalID)
+	if err != nil || proposal.ConversationID != intent.ConversationID || proposal.Digest != intent.ProposalDigest {
+		return false, pc.ErrUnavailable
+	}
+	if _, err := a.chat.authorizedFrozenScope(ctx, owner, proposal.WorkbenchContextRef, true); err == nil {
+		return false, nil
+	} else if !errors.Is(err, aiworkbench.ErrProposalStale) {
+		return false, pc.ErrUnavailable
+	}
+	seal, err := a.chat.store.SealProjectStep(ctx, owner, projectStepApproval(project, round, step))
+	if err != nil || !seal.Sealed && seal.Task == nil {
+		return false, pc.ErrUnavailable
+	}
+	return seal.Sealed && seal.Task == nil, nil
+}
+
 func (a *projectSources) ProjectStepSettled(ctx context.Context, scope pc.Scope, project pc.Project, round pc.ExecutionRound, step pc.ExecutionStep) (bool, error) {
 	var state *agent.State
 	if round.State == pc.RoundStopped {

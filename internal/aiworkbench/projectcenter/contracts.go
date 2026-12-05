@@ -75,16 +75,17 @@ type Template struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 type Command struct {
-	Operation string           `json:"operation"`
-	ID        string           `json:"id,omitempty"`
-	Expected  uint64           `json:"expected,omitempty"`
-	Fields    *Fields          `json:"fields,omitempty"`
-	StoreID   *string          `json:"storeId,omitempty"`
-	Reference *Reference       `json:"reference,omitempty"`
-	SlotID    string           `json:"slotId,omitempty"`
-	Name      string           `json:"name,omitempty"`
-	Plan      *PlanCreation    `json:"plan,omitempty"`
-	Execution *ExecutionChange `json:"execution,omitempty"`
+	Operation      string           `json:"operation"`
+	ID             string           `json:"id,omitempty"`
+	Expected       uint64           `json:"expected,omitempty"`
+	Fields         *Fields          `json:"fields,omitempty"`
+	StoreID        *string          `json:"storeId,omitempty"`
+	Reference      *Reference       `json:"reference,omitempty"`
+	SlotID         string           `json:"slotId,omitempty"`
+	Name           string           `json:"name,omitempty"`
+	Plan           *PlanCreation    `json:"plan,omitempty"`
+	Execution      *ExecutionChange `json:"execution,omitempty"`
+	ExecutionSeals []StepIntent     `json:"-"`
 }
 type Receipt struct {
 	ID       string `json:"id"`

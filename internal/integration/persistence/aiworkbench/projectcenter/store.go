@@ -220,7 +220,7 @@ func mutate(tx *gorm.DB, s pc.Scope, key string, c pc.Command, now time.Time) (s
 		if c.Execution == nil || c.Execution.Action != c.Operation {
 			return "", 0, pc.ErrInvalid
 		}
-		if err := changeExecutionRound(tx, r, key, *c.Execution, now); err != nil {
+		if err := changeExecutionRound(tx, r, key, *c.Execution, c.ExecutionSeals, now); err != nil {
 			return "", 0, err
 		}
 	case "edit":
