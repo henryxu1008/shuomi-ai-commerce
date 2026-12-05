@@ -588,7 +588,8 @@ for(const outcome of ["complete","model failure","rejection","capacity rejection
   expect(requests).toBe(failedReply?3:2);
 });
 
-test("confirms an example project plan and finds the same project after refresh", async ({ page, context, baseURL }, info) => {
+for (const qwenPilot of [false, true]) {
+test(`confirms an example project plan and finds the same project after refresh (${qwenPilot ? "Qwen pilot" : "shared model"})`, async ({ page, context, baseURL }, info) => {
   test.setTimeout(75_000);
   const origin = baseURL!;
   const namespace = createHash("sha256").update(JSON.stringify([origin, "https://chat-compose.invalid", "chat-compose-fixture"])).digest("hex").slice(0, 32);
@@ -611,6 +612,7 @@ test("confirms an example project plan and finds the same project after refresh"
   };
   const chat = "/api/workbench/chat/conversations";
   const planPath = `${chat}/${id}/project-plans`;
+  const pilotKey = "qwen-project-plan:44444444-4444-4444-8444-444444444444";
   let generationKey = "";
   let generated = false;
   let hasNewerPlans = false;
@@ -634,7 +636,12 @@ test("confirms an example project plan and finds the same project after refresh"
         capabilities: { "workbench.source_account.manage": false, "workbench.chat.use": true } }],
     });
     if (pathname === chat + "/scopes") return json({ options: [{ scope: conversation.businessScope, confirmation: "a".repeat(64) }], next: "", incomplete: false });
-    if (pathname === chat + "/project-plans") return json({ available: true });
+    if (pathname === chat + "/project-plans") {
+      if (qwenPilot && url.searchParams.get("conversationId") === id) {
+        return generated ? json({ available: false }) : json({ available: true, pilotKey });
+      }
+      return json({ available: true });
+    }
     if (pathname === chat && request.method() === "POST") return json({ conversation, replay: false });
     if (pathname === `${chat}/${id}`) return json({ conversation, messages: [], proposals: [], before: "" });
     if (pathname === planPath) {
@@ -648,11 +655,12 @@ test("confirms an example project plan and finds the same project after refresh"
       }
       expect(generationKey).toBe("");
       generationKey = request.headers()["idempotency-key"];
+      if (qwenPilot) expect(generationKey).toBe(pilotKey);
       expect(request.postDataJSON().requirement).toContain("美国市场杯子选品项目");
       generated = true;
       return json({ code: "OUTCOME_UNKNOWN" }, 503);
     }
-    if (generationKey && pathname === `${planPath}/${generationKey}`) return json(job());
+    if (generationKey && decodeURIComponent(pathname) === `${planPath}/${generationKey}`) return json(job());
     if (pathname === `/api/workbench/projects/from-chat/${id}/${draftID}`) {
       if (request.method() === "POST") {
         saves++;
@@ -671,12 +679,16 @@ test("confirms an example project plan and finds the same project after refresh"
     return json({ code: "NOT_FOUND" }, 404);
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/workbench/ai/chat/new");
-  await page.getByRole("button", { name: "发起项目", exact: true }).click();
+  if (qwenPilot) {
+    await page.goto(`/workbench/ai/chat/${id}?projectPlan=1&qwenProjectPlan=1`);
+  } else {
+    await page.goto("/workbench/ai/chat/new");
+    await page.getByRole("button", { name: "发起项目", exact: true }).click();
+  }
   await page.getByRole("button", { name: /美国市场杯子选品项目/ }).click();
   await expect(page.getByRole("textbox", { name: "项目需求" })).toHaveValue(/筛选候选商品/);
   expect(generated).toBe(false);
-  await page.getByRole("button", { name: "生成项目计划", exact: true }).click();
+  await page.getByRole("button", { name: qwenPilot ? "用千问生成项目计划" : "生成项目计划", exact: true }).click();
   await expect(page).toHaveURL(/projectPlan=1/);
   await expect(page.getByRole("alert").filter({ hasText: "核对这次生成请求" })).toBeVisible();
   await page.goto(`/workbench/ai/chat/${id}`);
@@ -710,3 +722,4 @@ test("confirms an example project plan and finds the same project after refresh"
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(saves).toBe(1);
 });
+}

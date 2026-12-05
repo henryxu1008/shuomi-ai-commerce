@@ -1739,3 +1739,52 @@ it.each([
     expect.objectContaining({ route: "project-plan-generate", key: operationId, body: { requirement } }),
   ]);
 });
+
+it("uses only the approved Qwen request after a click and recovers it after withdrawal", async () => {
+  for (const key of Array.from(fixture.search.keys())) fixture.search.delete(key);
+  fixture.search.set("projectPlan", "1");
+  fixture.search.set("qwenProjectPlan", "1");
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.projectCenterAvailable = true;
+  fixture.context.permissions = [...fixture.context.permissions, "workbench.project.read", "workbench.project.manage"];
+  const fixed = { ...conversation, businessScope: { version: "workbench-scope-v1", kind: "general" } };
+  const key = `qwen-project-plan:${operationId}`;
+  let active = true;
+  const requirement = "帮我创建美国市场杯子选品项目，分阶段整理品牌和产品类型、对比价格、筛选候选商品。优先使用已有的美国市场杯子品牌资料，列出待核对的来源和供货条件。";
+  fixture.request.mockImplementation(async ({ route }) => {
+    switch (route) {
+      case "conversation-read": return { conversation: fixed, messages: [], proposals: [], before: "" };
+      case "project-plan-list": return { plans: [], next: "" };
+      case "project-plan-readiness": return active ? { available: true, pilotKey: key } : { available: true };
+      case "project-plan-generate": return { id: operationId, requirement, state: "PROCESSING" };
+      case "project-plan-read": return { id: operationId, requirement, state: "UNKNOWN" };
+      default: throw new Error("unexpected request " + route);
+    }
+  });
+  const first = render(tree());
+  await waitFor(() => expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
+    route: "project-plan-readiness", path: `chat/conversations/project-plans?conversationId=${conversationId}`,
+  })));
+  fireEvent.click(await screen.findByRole("button", { name: "美国市场杯子选品项目" }));
+  const generate = await screen.findByRole("button", { name: "用千问生成项目计划" });
+  await waitFor(() => expect(generate).toBeEnabled());
+  expect(fixture.request.mock.calls.every(([request]) => request.method !== "POST")).toBe(true);
+  fireEvent.click(generate);
+  await screen.findByText("正在生成计划。可以核对这次请求的结果。");
+  expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({ route: "project-plan-generate", key, body: { requirement } }));
+  first.unmount();
+  client.clear();
+  active = false;
+  render(tree());
+  const retry = await screen.findByRole("button", { name: "重试原生成请求" });
+  expect(retry).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "核对原生成请求" }));
+  await screen.findByText("这次生成的结果无法确认。请核对用量后，再决定是否重新生成。");
+  expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
+    route: "project-plan-read", method: "GET", path: `chat/conversations/${conversationId}/project-plans/${key}`,
+  }));
+  expect(screen.getByRole("button", { name: "用千问生成项目计划" })).toBeDisabled();
+  expect(fixture.request.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
+  fixture.search.delete("qwenProjectPlan");
+  fixture.search.delete("projectPlan");
+});

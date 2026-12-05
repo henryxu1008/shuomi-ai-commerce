@@ -68,25 +68,15 @@ func (s *PlatformChannels) QualifyDescriptionPilot(ctx context.Context, scope Ba
 		s.Catalog == nil || s.Catalog.Managed == nil || s.Catalog.Managed.Catalog == nil || s.Reader == nil {
 		return BailianDescriptionPilotPolicies{}, d.ErrNeedsConfiguration
 	}
-	target, err := s.bailianVerificationTarget(ctx, grant.ConnectionID, governed.BailianVerificationNormalCap)
-	if err != nil || target.meta.Reference != grant.CredentialReference || target.meta.EndpointDigest != grant.EndpointDigest {
-		return BailianDescriptionPilotPolicies{}, d.ErrNeedsConfiguration
-	}
-	key := d.BailianVerificationScope(grant.ConnectionID, grant.CredentialReference)
-	revision, err := s.Reader.Current(ctx, key)
-	record := revision.Payload.BailianVerification
-	if err != nil || revision.Scope != key || revision.ID == "" || record == nil || record.Status != "verified" || record.Mode != "" ||
-		record.ConnectionID != grant.ConnectionID || record.CredentialReference != grant.CredentialReference ||
-		record.EndpointDigest != grant.EndpointDigest || record.Model != credential.BailianResponsesModel ||
-		record.PriceID != target.priceID || record.PriceVersion != target.tariff.PriceVersion ||
-		!successfulPilotProbe(record.Normal) || !successfulPilotProbe(record.Capped) {
+	target, revision, err := s.verifiedBailianPilotTarget(ctx, grant.ConnectionID, grant.CredentialReference, grant.EndpointDigest)
+	if err != nil {
 		return BailianDescriptionPilotPolicies{}, d.ErrNeedsConfiguration
 	}
 
 	raw, err := json.Marshal(struct {
 		Grant        *BailianDescriptionPilot
 		Verification string
-	}{grant, revision.ID})
+	}{grant, revision})
 	if err != nil {
 		return BailianDescriptionPilotPolicies{}, d.ErrNeedsConfiguration
 	}
@@ -109,6 +99,27 @@ func successfulPilotProbe(sample *d.BailianVerificationSample) bool {
 	return sample != nil && sample.Sent && sample.Passed && sample.UsageKnown
 }
 
+func (s *PlatformChannels) verifiedBailianPilotTarget(ctx context.Context, connection, reference, endpoint string) (bailianVerificationTarget, string, error) {
+	if s.Catalog == nil || s.Catalog.Managed == nil || s.Catalog.Managed.Registrations == nil ||
+		s.Catalog.Managed.Metadata == nil || s.Reader == nil {
+		return bailianVerificationTarget{}, "", d.ErrNeedsConfiguration
+	}
+	target, err := s.bailianVerificationTarget(ctx, connection, governed.BailianVerificationNormalCap)
+	if err != nil || target.meta.Reference != reference || target.meta.EndpointDigest != endpoint {
+		return bailianVerificationTarget{}, "", d.ErrNeedsConfiguration
+	}
+	key := d.BailianVerificationScope(connection, reference)
+	revision, err := s.Reader.Current(ctx, key)
+	record := revision.Payload.BailianVerification
+	if err != nil || revision.Scope != key || revision.ID == "" || record == nil || record.Status != "verified" || record.Mode != "" ||
+		record.ConnectionID != connection || record.CredentialReference != reference || record.EndpointDigest != endpoint ||
+		record.Model != credential.BailianResponsesModel || record.PriceID != target.priceID || record.PriceVersion != target.tariff.PriceVersion ||
+		!successfulPilotProbe(record.Normal) || !successfulPilotProbe(record.Capped) {
+		return bailianVerificationTarget{}, "", d.ErrNeedsConfiguration
+	}
+	return target, revision.ID, nil
+}
+
 func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string, operation aicapability.Operation, prompt, version string, inputCap int64) (governed.RoutePolicy, error) {
 	scope := d.Scope{OrganizationID: org, Capability: string(operation)}
 	candidates := catalog.Candidates(scope)
@@ -120,21 +131,26 @@ func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string,
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
 	p := anchor.Text.ShapeProfile()
-	p.ClientName, p.ProviderID, p.ModelID = "qwen-description-pilot", credential.BailianResponsesProvider, credential.BailianResponsesModel
-	p.ConnectionID, p.CredentialVersion, p.EndpointIdentityDigest = target.meta.ConnectionID, target.meta.Reference, target.meta.EndpointDigest
-	p.AdapterKind, p.AdapterPolicyVersion = string(governed.AdapterBailianResponses), governed.BailianResponsesPolicy
-	p.ThinkingMode, p.ImagePromptTokenEstimate, p.UsageMappingVersion = "", 0, aicapability.ReferenceTextTotalsV1
-	p.PromptVersion, p.RoutingPolicyVersion = prompt, version
+	p.PromptVersion = prompt
 	if operation == aicapability.OperationAIWorkbenchChatPlan {
 		p.OutputSchemaVersion = einoplanner.ShortDescriptionSchemaVersion
 	}
-	p.BillingMode, p.Currency, p.CostPricingVersion, p.OfficialTariff = aicapability.ModelPlatformPoints, "CNY", target.tariff.PriceVersion, target.tariff
-	p.InputMicrosPerMillion, p.OutputMicrosPerMillion = target.tariff.Rates.InputText, target.tariff.Rates.OutputText
 	p.MaximumPromptTokens = min(p.MaximumPromptTokens, inputCap)
 	p.MaximumCompletionTokens = min(p.MaximumCompletionTokens, 300)
+	return bailianPilotPolicy(p, target, operation, "qwen-description-pilot", version, anchor.MaximumCostMicros, anchor.MaximumMicropoints)
+}
+
+func bailianPilotPolicy(p aicapability.ModelProfile, target bailianVerificationTarget, operation aicapability.Operation, name, version string, maxCost, maxPoints int64) (governed.RoutePolicy, error) {
+	p.ClientName, p.ProviderID, p.ModelID = name, credential.BailianResponsesProvider, credential.BailianResponsesModel
+	p.ConnectionID, p.CredentialVersion, p.EndpointIdentityDigest = target.meta.ConnectionID, target.meta.Reference, target.meta.EndpointDigest
+	p.AdapterKind, p.AdapterPolicyVersion = string(governed.AdapterBailianResponses), governed.BailianResponsesPolicy
+	p.ThinkingMode, p.ImagePromptTokenEstimate, p.UsageMappingVersion = "", 0, aicapability.ReferenceTextTotalsV1
+	p.RoutingPolicyVersion = version
+	p.BillingMode, p.Currency, p.CostPricingVersion, p.OfficialTariff = aicapability.ModelPlatformPoints, "CNY", target.tariff.PriceVersion, target.tariff
+	p.InputMicrosPerMillion, p.OutputMicrosPerMillion = target.tariff.Rates.InputText, target.tariff.Rates.OutputText
 	amount, costErr := p.MaximumCost()
 	points, pointsErr := p.OfficialTariff.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
-	if costErr != nil || pointsErr != nil || amount > anchor.MaximumCostMicros || points > anchor.MaximumMicropoints || !governed.ValidRouteProfile(p, operation) {
+	if costErr != nil || pointsErr != nil || amount > maxCost || points > maxPoints || !governed.ValidRouteProfile(p, operation) {
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
 	return governed.RoutePolicy{CredentialOwner: credential.PlatformOwner, Profile: p,

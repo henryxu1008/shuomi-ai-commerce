@@ -193,6 +193,16 @@ export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | 
   "skill-authoring-catalog" | "skill-authoring-list" | "skill-authoring-quote" | "skill-authoring-preview" | "skill-authoring-confirm" |
   "skill-authoring-validate" | "skill-authoring-generate" | "skill-authoring-recover-generation" | "skill-authoring-save" | "skill-authoring-save-package" | "skill-authoring-save-recover";
 
+const projectPlanPilotPrefix = "qwen-project-plan:";
+
+export function isProjectPlanPilotKey(value: string): boolean {
+  return value.startsWith(projectPlanPilotPrefix) && isAcquisitionUUID(value.slice(projectPlanPilotPrefix.length));
+}
+
+export function isProjectPlanRequestKey(value: string): boolean {
+  return isAcquisitionUUID(value) || isProjectPlanPilotKey(value);
+}
+
 export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRoute | null {
   if(path[0]==="schedules"){
     if(path.length===1)return method==="GET"?"schedule-list":method==="POST"?"schedule-create":null;
@@ -217,7 +227,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
         /^[0-3]$/.test(path[6]??"") && method==="GET") return "image-question-attachment";
     if(path[3]==="project-plans"){
       if(path.length===4)return method==="GET"?"project-plan-list":method==="POST"?"project-plan-generate":null;
-      if(path.length===5&&method==="GET"&&isAcquisitionUUID(path[4]??""))return "project-plan-read";
+      if(path.length===5&&method==="GET"&&isProjectPlanRequestKey(path[4]??""))return "project-plan-read";
       return null;
     }
     if(path[3]==="turns"){
@@ -264,7 +274,10 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
 }
 
 export const aiResponseSchemas = {
- "project-plan-readiness": z.strictObject({available:z.boolean()}),
+ "project-plan-readiness": z.strictObject({
+   available: z.boolean(),
+   pilotKey: z.string().refine(isProjectPlanPilotKey).optional(),
+ }).refine(value => value.pilotKey === undefined || value.available),
  "project-plan-list": z.strictObject({plans:z.array(projectPlanJob).max(3),next:z.string().refine(v=>v==="" || isAcquisitionUUID(v))}),
  "project-plan-read": projectPlanJob,
  "project-plan-generate": projectPlanJob,
