@@ -32,13 +32,14 @@ import (
 // This factory binds an admitted synchronous image consumer explicitly. It
 // never asks the OpenAI manager to guess a provider from a compatible URL.
 type generationProviderFactory struct {
-	current     d.SharedCategoryReader
-	credentials credential.SecretReader
-	price       config.ImageAgentGenerationConfig
-	profile     ProfileResolver
-	logger      *logrus.Entry
-	facts       imageagent.GenerationFactRepository
-	artifacts   imageagenttemporal.DurableArtifactStore
+	current      d.SharedCategoryReader
+	credentials  credential.SecretReader
+	price        config.ImageAgentGenerationConfig
+	profile      ProfileResolver
+	logger       *logrus.Entry
+	facts        imageagent.GenerationFactRepository
+	platformStop imageagent.PlatformProductImageStopReader
+	artifacts    imageagenttemporal.DurableArtifactStore
 	// Explicit in-process test transports only; production leaves these nil.
 	providerHTTPClient *http.Client
 	generatedFetcher   func(context.Context, string) ([]byte, error)
@@ -48,7 +49,11 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	if observe == nil || f.profile == nil {
 		return imageagent.PreparedGenerationProvider{}, imageagent.ErrBudgetQuoteUnavailable
 	}
-	cfg, metadata, err := f.resolveForSend(ctx, selectedImageRoute(input))
+	selection := selectedImageRoute(input)
+	if !platformProductImagePurpose(input, selection) {
+		return imageagent.PreparedGenerationProvider{}, imageagent.ErrImageRouteChanged
+	}
+	cfg, metadata, err := f.resolveForSend(ctx, selection)
 	if err != nil {
 		return imageagent.PreparedGenerationProvider{}, err
 	}
@@ -66,7 +71,19 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 			}
 			return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: toapisProductImageTasks{toapis.NewClient(cfg.APIKey, f.providerHTTPClient), source}}, nil
 		}
-		return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: ownedProductImageTasks{f.grsaiClient(cfg, true)}}, nil
+		tasks := ownedProductImageTasks{Client: f.grsaiClient(cfg, true)}
+		if f.logger != nil {
+			node := "global"
+			if cfg.BaseURL == grsai.ProductImageChinaBaseURL {
+				node = "china"
+			}
+			tasks.logger = f.logger.WithFields(logrus.Fields{
+				"run_id": input.RunID, "plan_revision": input.PlanRevision,
+				"slot_id": input.Slot.ID, "attempt": input.Attempt,
+				"provider": metadata.Provider, "model": metadata.Model, "node": node,
+			})
+		}
+		return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: tasks}, nil
 	}
 	build := func(bound ai.RouteBoundImageEditor) (*openai.SourceImageAdapter, error) {
 		c := openai.SourceImageAdapterConfig{ImageClient: bound, Provider: metadata.Provider, ImageModel: cfg.Model, RouteReference: metadata.RouteReference, CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion, PricingVersion: metadata.PriceVersion, GeneratedImageFetcher: f.generatedFetcher, DiagnoseOutputDimensions: imageDimensionsDiagnostic(f.logger, metadata.Provider, cfg.Model)}
@@ -176,7 +193,11 @@ func selectedImageRoute(input imageagent.SlotExecutionInput) *imageagent.ImageRo
 }
 
 func (f generationProviderFactory) revalidate(ctx context.Context, input imageagent.SlotExecutionInput, expected imageagent.GenerationProviderMetadata) error {
-	_, current, err := f.resolveForSend(ctx, selectedImageRoute(input))
+	selection := selectedImageRoute(input)
+	if !platformProductImagePurpose(input, selection) {
+		return imageagent.ErrImageRouteChanged
+	}
+	_, current, err := f.resolveForSend(ctx, selection)
 	if err != nil {
 		return err
 	}
@@ -202,6 +223,9 @@ func (f generationProviderFactory) resolveChannel(ctx context.Context, send bool
 		return invalid()
 	}
 	if len(choices) == 1 && choices[0] != nil {
+		if choices[0].BindingID == d.PlatformProductImageDefaultBinding {
+			return f.resolvePlatformProductImage(ctx, *choices[0], send)
+		}
 		return f.resolveOwnedProductImage(ctx, *choices[0], send)
 	}
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)

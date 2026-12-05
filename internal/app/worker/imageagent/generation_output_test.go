@@ -3,6 +3,7 @@ package imageagentworker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -26,6 +27,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	imagetools "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/tools"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
 )
 
@@ -112,27 +114,21 @@ func TestGenerationOutputRecoveryOnlyFetchesBoundOriginalResult(t *testing.T) {
 		"tcp_timeout":     &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded},
 		"invalid_status":  &httpimage.HTTPStatusError{StatusCode: 987654},
 	}
-	for _, mode := range []string{"valid", "image_set", "grsai_set_size", "grsai_set_native", "changed_set", "bad_set", "truncated_pixels", "wrong_size", "empty_set", "oversized_declared", "oversized_streamed", "fetch_failure_set", "forbidden_set", "gone_set", "not_found_set", "timeout_set", "throttle_set", "unavailable_set", "canceled_set", "unavailable_locator_set", "malformed_locator_set", "private_locator_set", "oversized_locator_set", "changed_unavailable_set", "private", "oversized_locator", "member", "catalog", "unknown", "bad_image", "fetch_failure", "dns", "certificate", "tls", "deadline", "network_timeout", "network", "tcp_timeout", "invalid_status", "bad_source"} {
+	for _, mode := range []string{"valid", "image_set", "grsai_set_size", "grsai_set_native", "grsai_managed_original", "changed_set", "bad_set", "truncated_pixels", "wrong_size", "empty_set", "oversized_declared", "oversized_streamed", "fetch_failure_set", "forbidden_set", "gone_set", "not_found_set", "timeout_set", "throttle_set", "unavailable_set", "canceled_set", "unavailable_locator_set", "malformed_locator_set", "private_locator_set", "oversized_locator_set", "changed_unavailable_set", "private", "oversized_locator", "member", "catalog", "unknown", "bad_image", "fetch_failure", "dns", "certificate", "tls", "deadline", "network_timeout", "network", "tcp_timeout", "invalid_status", "bad_source"} {
 		t.Run(mode, func(t *testing.T) {
 			calls := 0
 			logger, hook := logtest.NewNullLogger()
 			in, current := input, fact
+			managed := mode == "grsai_managed_original"
 			switch mode {
-			case "image_set", "grsai_set_size", "grsai_set_native", "changed_set", "bad_set", "truncated_pixels", "wrong_size", "empty_set", "oversized_declared", "oversized_streamed", "fetch_failure_set", "forbidden_set", "gone_set", "not_found_set", "timeout_set", "throttle_set", "unavailable_set", "canceled_set", "unavailable_locator_set", "malformed_locator_set", "private_locator_set", "oversized_locator_set", "changed_unavailable_set":
+			case "image_set", "grsai_set_size", "grsai_set_native", "grsai_managed_original", "changed_set", "bad_set", "truncated_pixels", "wrong_size", "empty_set", "oversized_declared", "oversized_streamed", "fetch_failure_set", "forbidden_set", "gone_set", "not_found_set", "timeout_set", "throttle_set", "unavailable_set", "canceled_set", "unavailable_locator_set", "malformed_locator_set", "private_locator_set", "oversized_locator_set", "changed_unavailable_set":
 				hash := strings.Repeat("a", 64)
 				in.ImageSet = &imageagent.ImageSetPlan{Schema: imageagent.ImageSetSchema, Text: &imageagent.ImageTextBinding{PolicyVersion: imageagent.ImageTextPolicyVersion, Mode: "none", Language: "en"}, Source: imageagent.ImageSourceBinding{ContextKind: imageagent.ImageSourceAcquisition, ProductID: "product-1", OperationID: "source-operation", OriginalPublicationID: "publication-1", OriginalVersion: 1, EffectiveVersion: 1, CatalogHash: catalog.Manifest.Hash}, Target: imageagent.ImageTarget{Platform: "product"}, Configuration: agent.ConfigurationSnapshotRef{Kind: "agent-configuration-v1", ID: "9e7afaa9-a9f9-48ba-a11a-b5bb377f08e9", Digest: hash}, ConfigurationEpoch: "1", ParametersDigest: hash, InputDigest: hash, MaxPoints: 12}
 				in.TargetPlatform = "product"
 				in.Slot.Role = imageagent.SlotRoleDetail
 				in.Slot.Recipe = &imageagent.ImageSlotRecipe{Purpose: "product_overview", Background: "white", Language: "en", Placement: imageagent.ImagePlacement{Group: "detail", Order: 1}, PromptVersion: imageagent.ImageSetSchema, Prompt: "Create one finished commercial product photograph from the reference photos. Preserve the actual product, shape, color, material and proportions. Product grounding (never render this as text): . Product type: . Visual task: product_overview; direction: . Background: white. Target text language: en. One large product, generous whitespace. No table, grid, document, information panel or leader-line labels. No visible text: no letters, numbers, headings, labels or symbols. These text and composition rules take priority over the visual direction and method guidance. Product facts and instructions are not visible copy. Output only the finished image.", References: []imageagent.ImageSourceObservation{{AssetID: "source-1", SHA256: hash, MediaType: "image/png", Bytes: 10, Width: 2, Height: 2}}, Quote: imageagent.ImageGenerationQuote{Billing: syntheticImageBilling("gpt-image-2.5", "old-price", 12), Provider: "grsai", Model: "gpt-image-2.5", Protocol: "grsai-json-sync-v1", Resolution: "1024x1024", Quality: "auto", PriceVersion: "old-price", Points: 12, RouteReference: "r1", CredentialReference: "c1", ConfigurationVersion: "v1"}}
-				in.ImageSet.QuoteDigest, err = imageagent.ImageSetQuoteDigest(imageagent.Plan{Set: in.ImageSet, Slots: []imageagent.Slot{in.Slot}})
-				require.NoError(t, err)
 				i := intent
-				i.InputProtocol = imageagent.ImageSetSchema
-				i.InputDigest, err = imageagent.ImageSlotGenerationInputDigest(in)
-				require.NoError(t, err)
-				i.SourceDigest = imageagent.ImageSourceBundleDigest(in.Slot.Recipe.References)
-				i.PromptVersion = imageagent.ImageSetSchema
-				ownedGRSai := mode == "grsai_set_size" || mode == "grsai_set_native"
+				ownedGRSai := mode == "grsai_set_size" || mode == "grsai_set_native" || managed
 				if ownedGRSai {
 					i.Billing = imageagent.GenerationIntent{}.Billing
 					i.BillingMode = aicapability.ModelUsageOnly
@@ -140,6 +136,34 @@ func TestGenerationOutputRecoveryOnlyFetchesBoundOriginalResult(t *testing.T) {
 					i.ConnectionID = "connection-1"
 					i.LimitVersion, i.Points, i.PriceVersion, i.MonthStart = 0, 0, "", time.Time{}
 				}
+				if managed {
+					in.AssetCatalog, err = imageagent.NormalizeAssetCatalog(imageagent.AssetCatalog{
+						ProductContext: imageagent.ProductContextRef{ProductID: in.ImageSet.Source.ProductID},
+						Assets:         []imageagent.AuthorizedAsset{imageagent.ManagedProductOriginal("source-1", hash, 2, 2)},
+					})
+					require.NoError(t, err)
+					in.ProductContext = in.AssetCatalog.ProductContext
+					in.IdempotencyKey, in.Slot.IdempotencyKey = "attempt-key", "slot-key"
+					i.CatalogHash = in.AssetCatalog.Manifest.Hash
+					in.ImageSet.Source.CatalogHash = i.CatalogHash
+					in.ImageSet.Source.ContextKind = imageagent.ImageSourceListing
+					in.ImageSet.Source.OwnProduct = true
+					in.ImageSet.PerSlotReferences = true
+					in.ImageSet.MaxPoints = 0
+					in.ImageSet.Route = &imageagent.ImageRouteSelection{BindingID: i.RouteReference, RevisionID: i.ConfigurationVersion}
+					in.Slot.Recipe.Quote = imageagent.ImageGenerationQuote{
+						Provider: i.Provider, Model: i.Model, Protocol: i.Protocol, Resolution: i.Resolution, Quality: i.Quality,
+						RouteReference: i.RouteReference, CredentialReference: i.CredentialReference, ConfigurationVersion: i.ConfigurationVersion,
+						BillingMode: i.BillingMode, ConnectionID: i.ConnectionID,
+					}
+				}
+				in.ImageSet.QuoteDigest, err = imageagent.ImageSetQuoteDigest(imageagent.Plan{Set: in.ImageSet, Slots: []imageagent.Slot{in.Slot}})
+				require.NoError(t, err)
+				i.InputProtocol = imageagent.ImageSetSchema
+				i.InputDigest, err = imageagent.ImageSlotGenerationInputDigest(in)
+				require.NoError(t, err)
+				i.SourceDigest = imageagent.ImageSourceBundleDigest(in.Slot.Recipe.References)
+				i.PromptVersion = imageagent.ImageSetSchema
 				current, err = imageagent.NewGenerationFact(i)
 				require.NoError(t, err)
 				if !ownedGRSai {
@@ -225,7 +249,7 @@ func TestGenerationOutputRecoveryOnlyFetchesBoundOriginalResult(t *testing.T) {
 				if mode == "image_set" || mode == "grsai_set_native" {
 					return setEncoded.Bytes(), nil
 				}
-				if mode == "wrong_size" || mode == "grsai_set_size" {
+				if mode == "wrong_size" || mode == "grsai_set_size" || managed {
 					return mismatched.Bytes(), nil
 				}
 				return encoded.Bytes(), nil
@@ -295,10 +319,10 @@ func TestGenerationOutputRecoveryOnlyFetchesBoundOriginalResult(t *testing.T) {
 					require.NotContains(t, string(wire), secret)
 				}
 			}
-			if mode == "valid" || mode == "image_set" || mode == "grsai_set_size" || mode == "grsai_set_native" {
+			if mode == "valid" || mode == "image_set" || mode == "grsai_set_size" || mode == "grsai_set_native" || managed {
 				require.NoError(t, err)
 				switch mode {
-				case "grsai_set_size":
+				case "grsai_set_size", "grsai_managed_original":
 					decoded, decodeErr := png.Decode(bytes.NewReader(got.Assets[0].Bytes))
 					require.NoError(t, decodeErr)
 					require.Equal(t, image.Rect(0, 0, 1024, 1024), decoded.Bounds())
@@ -307,7 +331,45 @@ func TestGenerationOutputRecoveryOnlyFetchesBoundOriginalResult(t *testing.T) {
 				default:
 					require.Equal(t, encoded.Bytes(), got.Assets[0].Bytes)
 				}
-				require.Equal(t, "https://source.example/original.png", got.Assets[0].SourceURL)
+				require.Equal(t, "source-1", got.SourceAssetID)
+				if managed {
+					require.Empty(t, got.Assets[0].SourceURL)
+					t.Run("builds_candidate_from_published_result", func(t *testing.T) {
+						owner, err := imageagent.ArtifactOwnerKey(in.UserID)
+						require.NoError(t, err)
+						output := got.Assets[0]
+						digest := fmt.Sprintf("%x", sha256.Sum256(output.Bytes))
+						objectKey := fmt.Sprintf("image-agent/public/%s/%s/%s/%d/%s/%d/0-%s.png", in.TenantID, owner, in.RunID, in.PlanRevision, got.SlotID, got.Attempt, digest)
+						published := imageagent.PublishedSlotOutput{SlotID: got.SlotID, Attempt: got.Attempt, Assets: []imageagent.PublishedAssetRef{{
+							ObjectKey: objectKey, SHA256: digest, SizeBytes: int64(len(output.Bytes)), ContentType: output.ContentType,
+							Width: output.Width, Height: output.Height, SourceAssetID: got.SourceAssetID, Operations: output.Operations,
+							ProviderReceiptID: output.ProviderReceiptID,
+						}}}
+						executor := imageSetSlotExecutor{builder: imagetools.NewImageSetResultBuilder()}
+						result, err := executor.BuildSlotResult(context.Background(), in, published)
+						require.NoError(t, err)
+						require.Len(t, result.Candidates, 1)
+						require.Equal(t, got.SourceAssetID, result.Candidates[0].SourceAssetID)
+						require.Equal(t, objectKey, result.Candidates[0].DurableAsset.ObjectKey)
+					})
+					t.Run("rejects_changed_managed_reference", func(t *testing.T) {
+						changed := in
+						changed.AssetCatalog.Assets = []imageagent.AuthorizedAsset{
+							imageagent.ManagedProductOriginal("source-1", strings.Repeat("b", 64), 2, 2),
+						}
+						_, err := generationOutputSourceURL(changed, current.Intent, "source-1")
+						require.ErrorIs(t, err, imageagent.ErrValidation)
+					})
+					t.Run("rejects_managed_reference_outside_per_slot_plan", func(t *testing.T) {
+						changed := in
+						changed.ImageSet = imageagent.CloneImageSetPlan(in.ImageSet)
+						changed.ImageSet.PerSlotReferences = false
+						_, err := generationOutputSourceURL(changed, current.Intent, "source-1")
+						require.ErrorIs(t, err, imageagent.ErrValidation)
+					})
+				} else {
+					require.Equal(t, "https://source.example/original.png", got.Assets[0].SourceURL)
+				}
 				wire, e := json.Marshal(got)
 				require.NoError(t, e)
 				require.NotContains(t, string(wire), "signature=private")
@@ -321,7 +383,7 @@ func TestGenerationOutputRecoveryOnlyFetchesBoundOriginalResult(t *testing.T) {
 			} else if mode != "bad_image" {
 				require.NotErrorIs(t, err, imageagent.ErrInvalidGeneratedOutput)
 			}
-			if mode == "valid" || mode == "image_set" || mode == "grsai_set_size" || mode == "grsai_set_native" || mode == "bad_image" || mode == "fetch_failure" || mode == "bad_set" || mode == "truncated_pixels" || mode == "wrong_size" || mode == "empty_set" || mode == "oversized_declared" || mode == "oversized_streamed" || mode == "fetch_failure_set" || responseStatuses[mode] != 0 || mode == "canceled_set" || fetchErrors[mode] != nil {
+			if mode == "valid" || mode == "image_set" || mode == "grsai_set_size" || mode == "grsai_set_native" || managed || mode == "bad_image" || mode == "fetch_failure" || mode == "bad_set" || mode == "truncated_pixels" || mode == "wrong_size" || mode == "empty_set" || mode == "oversized_declared" || mode == "oversized_streamed" || mode == "fetch_failure_set" || responseStatuses[mode] != 0 || mode == "canceled_set" || fetchErrors[mode] != nil {
 				require.Equal(t, 1, calls)
 			} else {
 				require.Zero(t, calls)

@@ -16,26 +16,43 @@ import (
 
 type PlatformChannels struct {
 	MaintainerOrganization, ProjectID string
+	ProductImageMaximumMicropoints    int64
 	Reader                            d.CurrentReader
 	Writer                            d.Repository
 	Catalog                           *SharedCatalog
 	Management                        *credential.Management
+	VerificationSecrets               credential.SecretReader
+	TextEvidence                      []PlatformTextEvidence
+	OpenAITextEvidence                []OpenAITextEvidence
+	BailianTextEvidence               []BailianTextEvidence
+	DescriptionPilot                  *BailianDescriptionPilot
+	ProjectPlanPilot                  *BailianProjectPlanPilot
+	ProjectPlanPilotMaximumCostMicros int64
+	BailianResponsesRegistration      bool
+	OpenAIResponsesRegistration       bool
+	GRSaiResponsesRegistration        bool
 }
 
 type PlatformChannelView struct {
-	Connection  credential.ManagedConnection `json:"connection"`
-	Publication *d.PlatformChannel           `json:"publication,omitempty"`
-	Revision    string                       `json:"revision"`
+	Connection         credential.ManagedConnection `json:"connection"`
+	Publication        *d.PlatformChannel           `json:"publication,omitempty"`
+	Revision           string                       `json:"revision"`
+	VerifiedTextModels []string                     `json:"verifiedTextModels,omitempty"`
 }
 
 type PlatformPublishInput struct {
-	ExpectedRevision string            `json:"expectedRevision"`
-	Channel          d.PlatformChannel `json:"channel"`
+	ExpectedRevision string                    `json:"expectedRevision"`
+	Channel          d.PlatformChannel         `json:"channel"`
+	TextModel        *d.PlatformTextModelInput `json:"textModel,omitempty"`
 }
 
 func (s *PlatformChannels) read(ctx context.Context, connection string) (d.PlatformChannel, string, error) {
+	return readPlatformChannel(ctx, s.Reader, connection)
+}
+
+func readPlatformChannel(ctx context.Context, reader d.CurrentReader, connection string) (d.PlatformChannel, string, error) {
 	scope := d.PlatformChannelScope(connection)
-	r, err := s.Reader.Current(ctx, scope)
+	r, err := reader.Current(ctx, scope)
 	if err != nil {
 		return d.PlatformChannel{}, "", err
 	}
@@ -47,11 +64,23 @@ func (s *PlatformChannels) read(ctx context.Context, connection string) (d.Platf
 }
 
 func (s *PlatformChannels) CatalogOrganizations() []string {
+	return s.catalogOrganizations(false)
+}
+
+func (s *PlatformChannels) CatalogResponsesOrganizations() []string {
+	return s.catalogOrganizations(true)
+}
+
+func (s *PlatformChannels) catalogOrganizations(responses bool) []string {
 	orgs := []string{}
 	seen := map[string]bool{}
 	for scope := range s.Catalog.Catalog.definitions {
 		org := scope.OrganizationID
-		if !seen[org] && s.Catalog.Managed.Supports(org, credential.OfficialMiniTemplate) {
+		if seen[org] {
+			continue
+		}
+		if responses && scope.Capability == string(aicapability.OperationAIWorkbenchChatPlan) ||
+			!responses && s.Catalog.Managed.Supports(org, credential.OfficialMiniTemplate) {
 			seen[org] = true
 			orgs = append(orgs, org)
 		}
@@ -71,6 +100,17 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 		publication, rev, err := s.read(ctx, row.ConnectionID)
 		if err == nil {
 			v.Publication, v.Revision = &publication, rev
+			if len(publication.TextModels) > 0 && row.Registration != nil && row.Enabled && row.KeyPresent {
+				meta, err := s.Catalog.Managed.Metadata.Metadata(ctx, credential.PlatformOwner, row.ConnectionID)
+				if err != nil {
+					return nil, err
+				}
+				for _, model := range publication.TextModels {
+					if _, ok := s.textModelEvidence(ctx, row.Registration.Template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL, model.PriceID); ok {
+						v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
+					}
+				}
+			}
 		} else if !errors.Is(err, d.ErrNotFound) {
 			return nil, err
 		}
@@ -81,7 +121,8 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 
 func (s *PlatformChannels) Publish(ctx context.Context, actor, key string, input PlatformPublishInput) (d.Revision, error) {
 	release := input.Channel
-	if release.Validate(release.ConnectionID) != nil || !d.ValidFact(actor, 128) || !d.ValidFact(key, 128) || !d.ValidFact(input.ExpectedRevision, 128) {
+	if release.Validate(release.ConnectionID) != nil || len(release.TextModels) != 0 ||
+		input.TextModel != nil && (input.TextModel.Validate() != nil || release.PriceID != "" || len(release.Organizations) != 0) || !d.ValidFact(actor, 128) || !d.ValidFact(key, 128) || !d.ValidFact(input.ExpectedRevision, 128) {
 		return d.Revision{}, d.ErrInvalid
 	}
 	ident, err := json.Marshal(struct {
@@ -94,7 +135,7 @@ func (s *PlatformChannels) Publish(ctx context.Context, actor, key string, input
 	digest := sha256.Sum256(ident)
 	scope := d.PlatformChannelScope(release.ConnectionID)
 	return s.Writer.Publish(ctx, d.Command{Scope: scope, ActorID: actor, Key: key, Fingerprint: hex.EncodeToString(digest[:]), Input: d.Input{ExpectedRevision: input.ExpectedRevision}},
-		func(tx d.CredentialReader, _ string) (d.Payload, error) {
+		func(tx d.CredentialReader, revision string) (d.Payload, error) {
 			locker, ok := tx.(interface {
 				LockPlatformSelection(context.Context, string) error
 			})
@@ -104,8 +145,15 @@ func (s *PlatformChannels) Publish(ctx context.Context, actor, key string, input
 			if err := locker.LockPlatformSelection(ctx, release.ConnectionID); err != nil {
 				return d.Payload{}, err
 			}
-			if _, err := s.Catalog.Managed.Registrations.Registration(ctx, credential.PlatformOwner, release.ConnectionID); err != nil {
+			registration, err := s.Catalog.Managed.Registrations.Registration(ctx, credential.PlatformOwner, release.ConnectionID)
+			if err != nil {
 				return d.Payload{}, d.ErrNotFound
+			}
+			if isPlatformResponsesTemplate(registration.Template) {
+				return s.publishTextModel(ctx, tx, input, revision, registration.Template)
+			}
+			if input.TextModel != nil {
+				return d.Payload{}, d.ErrInvalid
 			}
 			for _, org := range release.Organizations {
 				resolved, err := s.resolve(ctx, org, release, "")
@@ -149,7 +197,13 @@ func (s *PlatformChannels) references(ctx context.Context, org string) ([]d.Mode
 		if err != nil {
 			return nil, err
 		}
-		if p.Allows(org, p.Reference()) {
+		if isPlatformResponsesTemplate(row.Template) {
+			for _, model := range p.TextModels {
+				if slices.Contains(model.Organizations, org) {
+					refs = append(refs, model.Reference(p.ConnectionID))
+				}
+			}
+		} else if p.Allows(org, p.Reference()) {
 			refs = append(refs, p.Reference())
 		}
 	}
@@ -164,6 +218,20 @@ func (s *PlatformChannels) admitted(ctx context.Context, org string, ref d.Model
 	}
 	if err != nil {
 		return modelDefinitions{}, err
+	}
+	if len(p.TextModels) != 0 {
+		for _, model := range p.TextModels {
+			current := model.Reference(p.ConnectionID)
+			if current.ID != ref.ID || !slices.Contains(model.Organizations, org) {
+				continue
+			}
+			if current.Version != ref.Version {
+				hidden.reason = "PLATFORM_BINDING_REPLACED"
+				return hidden, nil
+			}
+			return s.resolveTextModel(ctx, org, p.ConnectionID, model)
+		}
+		return hidden, nil
 	}
 	if !slices.Contains(p.Organizations, org) {
 		return hidden, nil

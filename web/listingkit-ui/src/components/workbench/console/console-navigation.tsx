@@ -1,6 +1,6 @@
 "use client";
 import {fulfillmentID} from "@/lib/api/fulfillment";
-import {canDiscoverNativeRuns} from "../ai-workbench/native-run-records";
+import { availableAIWorkbenchEntries } from "./ai-workbench-access";
 
 import Link from "next/link";
 import { Gauge, PanelsTopLeft, Package, Bot, Wrench, Network, Database, Store, Ticket, UserRound, Circle, ChevronDown, Target, LayoutGrid, BellRing, Lightbulb, MessageSquare, ListChecks, FolderKanban, BookOpen, Sparkles, FileChartColumn, ScanLine, Building2, Star, Boxes, GitBranch, ClipboardList, ClipboardCheck, BotMessageSquare, Settings2, BriefcaseBusiness, Handshake, UserPlus, Braces, FolderArchive, Truck, ShoppingCart, Layers, BadgeCheck, ChartNoAxesCombined, Wallet, ReceiptText, IdCard, Megaphone, type LucideIcon } from "lucide-react";
@@ -40,11 +40,11 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/
 import { useQuery } from "@tanstack/react-query";
 import { ecoPageSchema, ecoRequest } from "@/lib/api/ecoservices";
 import { listMarketRecords } from "@/lib/api/supply-market";
-import { amazonRealtimeAcquisitionHref, availableStoreCenterEntries, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, purchaseManagementHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
+import { availableDataServiceEntries, availableStoreCenterEntries, consoleNavigation, findConsoleRoute, onlineAcquisitionHref, purchaseManagementHref, supplyApplicationDestination, supplyApplicationsHref, type ConsoleNavNode } from "@/lib/workbench/console-navigation";
 import { firstConnectedConsoleEntry, type ConsolePrimaryCapabilities } from "@/lib/workbench/console-primary-entry";
 import { researchLocation, researchNavigationHref, type ResearchLocation } from "@/lib/workbench/research-navigation";
 
-type SidebarAccess = Omit<ConsolePrimaryCapabilities, "knowledgeAvailable"> & {
+type SidebarAccess = ConsolePrimaryCapabilities & {
   userId?: string;
   hasOrganization?: boolean;
   permissions: readonly string[];
@@ -66,7 +66,7 @@ type SidebarNode = ConsoleNavNode & {
 
 // These rules mirror the existing page/read gates. The static tree still
 // describes routes and breadcrumbs for bookmarks and direct navigation.
-function sidebarPages(access: SidebarAccess): Set<string> {
+function sidebarPages(access: SidebarAccess, dataEntries: ReturnType<typeof availableDataServiceEntries>): Set<string> {
   const has = (permission: string) => access.permissions.includes(permission);
   const pages = new Set<string>();
   const include = (allowed: boolean | undefined, ...paths: string[]) => {
@@ -77,23 +77,11 @@ function sidebarPages(access: SidebarAccess): Set<string> {
   for (const mode of ["goals", "stores", "alerts", "advice"]) {
     include(access.operationsCockpitAvailable && has(`workbench.cockpit.${mode}.read`), `overview/${mode}`);
   }
-  include(access.aiWorkbenchAvailable && has("workbench.chat.read"), "ai/chat");
-  include(
-    access.aiWorkbenchAvailable && has("workbench.task.read") ||
-    access.nativeRunsAvailable && canDiscoverNativeRuns(access.permissions) ||
-    access.productReviewAvailable && has("local_agent.write") ||
-    access.sheinRecordsAvailable && has("listingkit.admin.read"),
-    "ai/tasks",
-  );
-  include(access.projectCenterAvailable && has("workbench.project.read"), "ai/projects");
-  // Official knowledge remains available when enterprise knowledge is disabled.
-  include(has("workbench.knowledge.read"), "ai/knowledge");
-  include(access.reportCenterAvailable && has("workbench.report.read"), "ai/reports");
-  // Official and personal skills have an independent signed-in route.
-  include(!!access.userId, "agents/skills");
+  for (const [href, available] of Object.entries(availableAIWorkbenchEntries(access))) {
+    if (available) pages.add(href);
+  }
 
-  const dataMarket = access.dataServicesAvailable && has("workbench.data-market.use");
-  include(access.productAcquisitionAvailable && has("product_sourcing.write") || dataMarket, "supply/acquisition");
+  include(!!dataEntries.acquisitionHref, "supply/acquisition");
   include(access.supplyMarketAvailable && has("workbench.supply-market.read"), "supply/official", "supply/selected", "supply/catalogs", "supply/applications");
   include(access.supplyPreparationAvailable && has("workbench.supply.read"), "supply");
   const canReadAgents = has("workbench.agent.read");
@@ -104,9 +92,9 @@ function sidebarPages(access: SidebarAccess): Set<string> {
   include(access.ecoservicesAvailable && has("workbench.ecoservices.read"), "services/market", "services/mine");
   include(access.ecoservicesAvailable && (has("workbench.ecoservices.join") || has("workbench.ecoservices.manage")), "services/join");
 
-  include(dataMarket, "data/market");
-  include(access.dataServicesAvailable && has("workbench.data-api.manage"), "data/api");
-  include(access.productCollectionsAvailable && has("workbench.collection.read"), "data/mine");
+  include(dataEntries.market, "data/market");
+  include(dataEntries.api, "data/api");
+  include(dataEntries.mine, "data/mine");
   const storeCenter = availableStoreCenterEntries({
     ...access,
     listingAvailable: !!firstConnectedConsoleEntry(listingHome, access),
@@ -141,14 +129,12 @@ export function ConsoleNavigation({ pathname, ariaLabel, onNavigate, ...access }
     const kinds=query?.getAll("kind");if(kinds?.length===1&&(kinds[0]==="consumer_order"||kinds[0]==="platform_supply"))orderSelection.set("kind",kinds[0]);
   }
   const listingQuery=selection.size?`?${selection}`:"";
-  const pages = sidebarPages(access);
-  const applicationsHref = "/workbench/supply/applications";
+  const dataEntries = availableDataServiceEntries(access);
+  const pages = sidebarPages(access, dataEntries);
   // Keep each entry's route identity while choosing a page the member can use.
   const destinations: Record<string, string | undefined> = {
-    [onlineAcquisitionHref]: access.productAcquisitionAvailable && !access.permissions.includes("product_sourcing.write")
-      ? amazonRealtimeAcquisitionHref : undefined,
-    [applicationsHref]: ["workbench.supply-market.apply", "workbench.collection.read", "workbench.collection.manage"]
-      .every(permission => access.permissions.includes(permission)) ? undefined : `${applicationsHref}/progress`,
+    [onlineAcquisitionHref]: dataEntries.acquisitionHref,
+    [supplyApplicationsHref]: supplyApplicationDestination(access.permissions),
   };
   return <nav aria-label={ariaLabel} className="console-nav"><ul>{consoleNavigation.map(entry => {
     const children = entry.children?.filter(child => pages.has(child.href))

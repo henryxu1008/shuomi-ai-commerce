@@ -28,6 +28,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
@@ -1212,7 +1213,25 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				sharedCatalog.Managed == nil || credentialManager == nil || !credentialManager.CanRegister() {
 				return errors.New("platform model channels require a trusted maintainer and the managed channel writer")
 			}
-			platformChannels = &qualified.PlatformChannels{MaintainerOrganization: org, ProjectID: cfg.Identity.ProjectID, Reader: read.Repository, Writer: manage.Repository, Catalog: sharedCatalog, Management: credentialManager}
+			platformChannels = &qualified.PlatformChannels{
+				MaintainerOrganization: org, ProjectID: cfg.Identity.ProjectID,
+				Reader: read.Repository, Writer: manage.Repository, Catalog: sharedCatalog, Management: credentialManager,
+				VerificationSecrets:          channelSecrets,
+				TextEvidence:                 cfg.ModelRoutePricing.PlatformTextEvidence,
+				OpenAITextEvidence:           cfg.ModelRoutePricing.OpenAITextEvidence,
+				BailianTextEvidence:          cfg.ModelRoutePricing.BailianTextEvidence,
+				DescriptionPilot:             cfg.ModelRoutePricing.BailianDescriptionPilot,
+				ProjectPlanPilot:             cfg.ModelRoutePricing.BailianProjectPlanPilot,
+				OpenAIResponsesRegistration:  channelstore.OpenAIResponsesRegistrationEnabled(startupContext, agentDB),
+				GRSaiResponsesRegistration:   channelstore.GRSaiResponsesRegistrationEnabled(startupContext, agentDB),
+				BailianResponsesRegistration: channelstore.BailianResponsesRegistrationEnabled(startupContext, agentDB),
+			}
+			if platformChannels.ProjectPlanPilot != nil {
+				platformChannels.ProjectPlanPilotMaximumCostMicros = cfg.modelRouteCostCeiling(string(aicapability.OperationAIWorkbenchProjectPlan))
+			}
+			if cfg.ImageAgent != nil {
+				platformChannels.ProductImageMaximumMicropoints = cfg.ImageAgent.Generation.MaximumMicropoints
+			}
 			sharedCatalog.Platform = platformChannels
 			manage.PurposeSelectionOnly = true
 		}

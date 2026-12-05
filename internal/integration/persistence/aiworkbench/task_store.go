@@ -199,6 +199,9 @@ func (s *Store) Confirm(ctx context.Context, scope aiworkbench.Scope, conversati
 			proposal.Digest != prepared.ProposalDigest {
 			return aiworkbench.ErrRevisionMismatch
 		}
+		if err := authorizeProjectStepConfirmation(ctx, tx, scope, conversation, proposal, key); err != nil {
+			return err
+		}
 		var latest messageRow
 		if err := tx.Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND author_kind = ?",
 			scope.OrganizationID, scope.ActorID, conversationID, string(aiworkbench.AuthorUser)).
@@ -231,7 +234,8 @@ func (s *Store) Confirm(ctx context.Context, scope aiworkbench.Scope, conversati
 	})
 	if err != nil {
 		for _, known := range []error{aiworkbench.ErrInvalid, aiworkbench.ErrNotFound, aiworkbench.ErrIdempotencyConflict,
-			aiworkbench.ErrConversationArchived, aiworkbench.ErrRevisionMismatch} {
+			aiworkbench.ErrConversationArchived, aiworkbench.ErrRevisionMismatch, aiworkbench.ErrProjectStepApprovalRequired,
+			aiworkbench.ErrProjectStepSealed} {
 			if errors.Is(err, known) {
 				return aiworkbench.BusinessTask{}, false, err
 			}

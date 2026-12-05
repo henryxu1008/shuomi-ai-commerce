@@ -13,9 +13,17 @@ D1“缺输入细分时使用较高输入参考费率”已获用户认可、原
 
 ## 平台模型渠道与企业按用途选用
 
-[首版设计及验收条件](../../architecture/domains/ai/platform-model-channels.md)定义平台自持与企业自有渠道。已向企业开放且具备同一用途准入条件的渠道出现在「模型与服务 → 企业文本模型 → 切换」。平台维护者从参考价格与汇率区进入「平台模型渠道」。企业自有管理通过指定自定义角色开放。自有渠道的厂商费用由企业直接承担，硕米只记录用量。平台渠道仍按原规则扣点。[计费方案及验收](../../architecture/domains/ai/enterprise-owned-model-usage.md)
+[首版设计及验收条件](../../architecture/domains/ai/platform-model-channels.md)定义平台自持与企业自有渠道。平台维护者从「平台模型与服务 → 文本模型」打开型号，补充或关联参考价，再设置开放企业。新增渠道、轮换 Key 及停用从「管理渠道」进入。统一维护现有价目和汇率可直达「参考价格与汇率」。已向企业开放且具备同一用途准入条件的型号出现在「企业模型与服务 → 企业文本模型 → 切换」。企业自有管理通过指定自定义角色开放。自有渠道的厂商费用由企业直接承担，硕米只记录用量。平台渠道仍按原规则扣点。[计费方案及验收](../../architecture/domains/ai/enterprise-owned-model-usage.md)
 
 后续经授权装配时，由现有 Run DB owner 的准备命令使用 `--target managed-model-channels`。沿用隔离的 `modelRoutePricing.writer`、`channelCredentials.managementWriter` 和已配置的保护材料。在可信运行配置中设置 `modelRoutePricing.platformMaintainerOrganization` 为实际平台维护组织。平台写入同时校验项目原生平台角色和有效成员。发送使用原受限 secret reader；租户不取得平台 Key 或价目写权。无可信平台维护组织时，平台渠道管理能力保持关闭。
+
+### OpenAI 官方文本（gpt-6.2-sol）
+
+在获准装配的实例中，由 Run DB owner 通过 `product-agent-runtime-prepare --target platform-openai-text` 为现有渠道登记启用此类型。平台维护者进入「平台模型与服务」，添加「OpenAI 官方文本（gpt-6.2-sol）」渠道，录入该项目的专用 Key 并保存型号。关联该渠道专属的 USD 官方参考价，生效的 USD/CNY 汇率由原参考价页面或已启用的汇率更新提供。选中开放企业后，该企业从「企业模型与服务 → 切换」选择。
+
+「参考价格与汇率」默认只汇总当前生效外币价目需要的汇率。展开「管理汇率」可查看全部汇率记录、管理美元自动更新和手动维护汇率。校验与发布仍使用同一份价目和汇率。
+
+开放要求私密运行配置 `modelRoutePricing.openAITextEvidence` 录入实际核对结果。每条证据包含 `connectionId`、`credentialReference`、`model`（`gpt-6.2-sol`）、`serviceTier`（`default`）、`version`、`purposes`、`maximumPromptTokens` 和 `maximumCompletionTokens`。用途涵盖目标企业启用的全部普通文本操作。现有用途定义提供调用成本上限和 `maximumMicropoints`。换 Key 后重新核对资格。录入 Key 和保存型号都可先完成，实际调用和企业开放按批准范围执行。[设计与真实资格条件](../../architecture/domains/ai/openai-direct-responses-text.md)
 
 ## 用户入口
 

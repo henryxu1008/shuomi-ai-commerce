@@ -49,10 +49,17 @@ func (s Scope) Valid() bool {
 		return false
 	}
 	if s.OrganizationID == credential.PlatformOwner {
+		if s == PlatformProductImageDefaultScope() {
+			return true
+		}
+		if digest, ok := strings.CutPrefix(s.Capability, bailianVerificationPrefix); ok {
+			_, err := hex.DecodeString(digest)
+			return len(digest) == 64 && strings.ToLower(digest) == digest && err == nil
+		}
 		return credential.IsRegisteredConnection(strings.TrimPrefix(s.Capability, "ai.models.platform-channel.")) && strings.HasPrefix(s.Capability, "ai.models.platform-channel.")
 	}
 	switch aicapability.Operation(s.Capability) {
-	case aicapability.OperationProductAgentDecision, aicapability.OperationProductContentDecision, aicapability.OperationListingMaterialsDecision, aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision, aicapability.OperationShopDiagnosisDecision, aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchChatIntent, aicapability.OperationAIWorkbenchSkillAuthoring, aicapability.OperationProductImageAnalysis, aicapability.OperationOwnProductIntake, aicapability.OperationAIWorkbenchChatImages:
+	case aicapability.OperationProductAgentDecision, aicapability.OperationProductContentDecision, aicapability.OperationListingMaterialsDecision, aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision, aicapability.OperationShopDiagnosisDecision, aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchChatIntent, aicapability.OperationAIWorkbenchSkillAuthoring, aicapability.OperationAIWorkbenchProjectPlan, aicapability.OperationProductImageAnalysis, aicapability.OperationOwnProductIntake, aicapability.OperationAIWorkbenchChatImages:
 		return true
 	}
 	return s.Capability == ImageCapability || s.Capability == SharedModelCapability || s.Capability == PlatformPricesCapability && s.OrganizationID == PlatformPricesOrganization
@@ -159,15 +166,17 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
-	PlatformChannel   *PlatformChannel           `json:"platformChannel,omitempty"`
-	PlatformPrices    *PlatformPricesSnapshot    `json:"platformPrices,omitempty"`
-	SharedModels      *SharedModelSelection      `json:"sharedModels,omitempty"`
-	Optional          bool                       `json:"optional,omitempty"`
-	BindingID         string                     `json:"bindingId"`
-	CredentialVersion string                     `json:"credentialVersion"`
-	Rates             Rates                      `json:"rates"`
-	Text              *aicapability.ModelProfile `json:"text,omitempty"`
-	Image             *ImageProfile              `json:"image,omitempty"`
+	BailianVerification         *BailianVerification         `json:"bailianVerification,omitempty"`
+	PlatformProductImageDefault *PlatformProductImageDefault `json:"platformProductImageDefault,omitempty"`
+	PlatformChannel             *PlatformChannel             `json:"platformChannel,omitempty"`
+	PlatformPrices              *PlatformPricesSnapshot      `json:"platformPrices,omitempty"`
+	SharedModels                *SharedModelSelection        `json:"sharedModels,omitempty"`
+	Optional                    bool                         `json:"optional,omitempty"`
+	BindingID                   string                       `json:"bindingId"`
+	CredentialVersion           string                       `json:"credentialVersion"`
+	Rates                       Rates                        `json:"rates"`
+	Text                        *aicapability.ModelProfile   `json:"text,omitempty"`
+	Image                       *ImageProfile                `json:"image,omitempty"`
 }
 
 func Freeze(b Binding, r Rates, revision string) (Payload, error) {

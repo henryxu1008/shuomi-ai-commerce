@@ -24,7 +24,7 @@ import (
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
-//go:embed schema.sql
+//go:embed schema.sql project_steps.sql
 var schemaFiles embed.FS
 
 const (
@@ -155,7 +155,10 @@ func InstallSchema(db *gorm.DB) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", aiworkbench.ErrUnavailable, err)
 	}
-	return db.Exec(string(sql)).Error
+	if err := db.Exec(string(sql)).Error; err != nil {
+		return err
+	}
+	return installProjectStepTables(db)
 }
 
 func New(db *gorm.DB) (*Store, error) {
@@ -479,6 +482,10 @@ func (s *Store) Create(ctx context.Context, scope aiworkbench.Scope, key string,
 // CreateScoped takes already authorized facts or a preflight error. The exact
 // durable receipt wins over either when the same key committed concurrently.
 func (s *Store) CreateScoped(ctx context.Context, scope aiworkbench.Scope, key string, input aiworkbench.CreateInput, fixed *aiworkbench.BusinessScope, preflight error) (aiworkbench.Conversation, bool, error) {
+	return s.createScoped(ctx, scope, key, input, fixed, preflight, nil)
+}
+
+func (s *Store) createScoped(ctx context.Context, scope aiworkbench.Scope, key string, input aiworkbench.CreateInput, fixed *aiworkbench.BusinessScope, preflight error, step *aiworkbench.ProjectStep) (aiworkbench.Conversation, bool, error) {
 	if s == nil || s.db == nil {
 		return aiworkbench.Conversation{}, false, aiworkbench.ErrUnavailable
 	}
@@ -486,6 +493,12 @@ func (s *Store) CreateScoped(ctx context.Context, scope aiworkbench.Scope, key s
 		return aiworkbench.Conversation{}, false, aiworkbench.ErrInvalid
 	}
 	fingerprint := createFingerprint(input)
+	if step != nil {
+		fingerprint = digest(struct {
+			Create string
+			Step   aiworkbench.ProjectStep
+		}{fingerprint, *step})
+	}
 	var result aiworkbench.Conversation
 	var replay bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -512,6 +525,14 @@ func (s *Store) CreateScoped(ctx context.Context, scope aiworkbench.Scope, key s
 			Favorite: input.Favorite, Lifecycle: "ACTIVE", MetadataRevision: 1, NextSequence: 1, CreatedAt: now, UpdatedAt: now}
 		if err := tx.Create(&row).Error; err != nil {
 			return err
+		}
+		if step != nil {
+			if err := tx.Exec(`INSERT INTO ai_workbench.project_step_conversations
+				(conversation_id, organization_id, owner_user_id, project_id, round_id, step_id, member_id, version)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, row.ID, scope.OrganizationID, scope.ActorID,
+				step.ProjectID, step.RoundID, step.StepID, step.MemberID, step.Version).Error; err != nil {
+				return err
+			}
 		}
 		receipt := commandRow{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, IdempotencyKey: key,
 			Operation: createOperation, RequestFingerprint: fingerprint, ConversationID: row.ID,

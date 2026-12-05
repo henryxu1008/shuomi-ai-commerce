@@ -89,3 +89,39 @@ func TestProductImageAsyncDistinguishesPreflightFromAttemptedTransport(t *testin
 	require.ErrorIs(t, err, errProductImageOutcome)
 	require.Equal(t, 1, calls)
 }
+
+func TestProductImageAsyncReportsSafeSubmissionDiagnostics(t *testing.T) {
+	const trace = "ba45c931-c2b8-4f61-a1f3-e738f9c11043"
+	for _, tc := range []struct {
+		name, stage, body, header, requestID string
+		status                               int
+		transportError                       error
+	}{
+		{name: "transport", stage: "transport", transportError: context.DeadlineExceeded},
+		{name: "HTTP rejection", stage: "http_response", status: 429, header: trace, requestID: trace},
+		{name: "unreadable reply", stage: "response_decode", status: 200, body: "[invalid", header: "private-token"},
+		{name: "missing accepted task", stage: "acceptance_receipt", status: 200, body: `{"status":"running","message":"private"}`, header: trace, requestID: trace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			client := NewClient(Config{APIKey: "private-api-key", Model: ProductImageModel, SubmitURL: ProductImageBaseURL, HTTPClient: &http.Client{Transport: productImageTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				require.Equal(t, http.MethodPost, r.Method)
+				if tc.transportError != nil {
+					return nil, tc.transportError
+				}
+				return &http.Response{StatusCode: tc.status, Header: http.Header{"X-Request-Id": {tc.header}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}})
+			id, err := client.StartProductImage(t.Context(), "private prompt", []byte{0xff, 0xd8, 0xff})
+			require.Empty(t, id)
+			require.ErrorIs(t, err, errProductImageOutcome)
+			require.Equal(t, 1, calls)
+			var diagnostic *ProductImageDispatchDiagnostic
+			require.ErrorAs(t, err, &diagnostic)
+			require.Equal(t, tc.stage, diagnostic.Stage)
+			require.Equal(t, tc.status, diagnostic.HTTPStatus)
+			require.Equal(t, tc.requestID, diagnostic.RequestID)
+			require.NotContains(t, err.Error(), "private")
+		})
+	}
+}

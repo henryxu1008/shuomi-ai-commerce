@@ -29,10 +29,14 @@ type route struct{ method, path, operation string }
 func specs() []route {
 	return []route{
 		{"GET", Base + "/overview", "overview"},
+		{"GET", Base + "/from-chat/:conversation/:draft", "plan_receipt"},
+		{"POST", Base + "/from-chat/:conversation/:draft", "create_from_plan"},
 		{"GET", Base, "list"}, {"POST", Base, "create"}, {"GET", Base + "/templates", "templates"}, {"POST", Base + "/templates", "template_save"},
 		{"POST", Base + "/templates/:id/archive", "template_archive"}, {"GET", Base + "/:id", "get"}, {"PATCH", Base + "/:id", "edit"},
 		{"POST", Base + "/:id/archive", "archive"}, {"POST", Base + "/:id/restore", "restore"}, {"POST", Base + "/:id/visit", "visit"},
 		{"POST", Base + "/:id/references", "add"}, {"POST", Base + "/:id/references/:slot/remove", "remove"},
+		{"POST", Base + "/:id/execution", "execution"},
+		{"POST", Base + "/:id/copy", "copy"},
 	}
 }
 func Routes(h *Handler) []httproute.Descriptor {
@@ -62,10 +66,10 @@ func ValidateDescriptor(d httproute.Descriptor) error {
 }
 func failure(c *gin.Context, e error) {
 	status, code := 503, pc.ErrUnavailable.Error()
-	for _, v := range []error{pc.ErrInvalid, pc.ErrForbidden, pc.ErrNotFound, pc.ErrConflict, pc.ErrRevision, pc.ErrArchived} {
+	for _, v := range []error{pc.ErrInvalid, pc.ErrForbidden, pc.ErrNotFound, pc.ErrConflict, pc.ErrRevision, pc.ErrArchived, pc.ErrExecutionOrder} {
 		if errors.Is(e, v) {
 			code = v.Error()
-			status = map[error]int{pc.ErrInvalid: 400, pc.ErrForbidden: 403, pc.ErrNotFound: 404, pc.ErrConflict: 409, pc.ErrRevision: 409, pc.ErrArchived: 409}[v]
+			status = map[error]int{pc.ErrInvalid: 400, pc.ErrForbidden: 403, pc.ErrNotFound: 404, pc.ErrConflict: 409, pc.ErrRevision: 409, pc.ErrArchived: 409, pc.ErrExecutionOrder: 409}[v]
 			break
 		}
 	}
@@ -87,12 +91,16 @@ func reply(c *gin.Context, v any) {
 	c.Data(200, "application/json; charset=utf-8", raw)
 }
 func body(c *gin.Context, v any) error {
+	return boundedBody(c, v, 16<<10)
+}
+
+func boundedBody(c *gin.Context, v any, limit int64) error {
 	media, p, e := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if e != nil || media != "application/json" || p["charset"] != "" && !strings.EqualFold(p["charset"], "utf-8") || c.GetHeader("Content-Encoding") != "" || c.Request.Body == nil {
 		return pc.ErrInvalid
 	}
-	raw, e := io.ReadAll(io.LimitReader(c.Request.Body, (16<<10)+1))
-	if e != nil || len(raw) == 0 || len(raw) > 16<<10 || !utf8.Valid(raw) || !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
+	raw, e := io.ReadAll(io.LimitReader(c.Request.Body, limit+1))
+	if e != nil || len(raw) == 0 || int64(len(raw)) > limit || !utf8.Valid(raw) || !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
 		return pc.ErrInvalid
 	}
 	violations, e := strict.UnmarshalStrict(raw, v, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
@@ -121,8 +129,11 @@ func (h *Handler) serve(c *gin.Context, r route) {
 		if r.operation == "overview" {
 			allowed = map[string]bool{"mode": true, "timeZone": true}
 		}
+		if r.operation == "get" {
+			allowed = map[string]bool{"roundId": true}
+		}
 		if r.operation == "list" {
-			for _, k := range []string{"mode", "search", "kind", "workScope", "storeId"} {
+			for _, k := range []string{"mode", "search", "kind", "workScope", "storeId", "status"} {
 				allowed[k] = true
 			}
 		}
@@ -132,11 +143,18 @@ func (h *Handler) serve(c *gin.Context, r route) {
 				return
 			}
 		}
-		if r.operation == "get" && len(query) != 0 {
+		if r.operation == "plan_receipt" && len(query) != 0 {
 			failure(c, pc.ErrInvalid)
 			return
 		}
 		switch r.operation {
+		case "plan_receipt":
+			v, err := h.Service.ReadPlanReceipt(ctx, scope, c.Param("conversation"), c.Param("draft"))
+			if err != nil {
+				failure(c, err)
+			} else {
+				reply(c, v)
+			}
 		case "overview":
 			mode := c.Query("mode")
 			if mode == "" {
@@ -153,14 +171,14 @@ func (h *Handler) serve(c *gin.Context, r route) {
 			if mode == "" {
 				mode = "active"
 			}
-			v, e := h.Service.List(ctx, scope, pc.Query{Mode: mode, Search: c.Query("search"), Kind: c.Query("kind"), WorkScope: c.Query("workScope"), StoreID: c.Query("storeId"), After: c.Query("after")})
+			v, e := h.Service.List(ctx, scope, pc.Query{Mode: mode, Search: c.Query("search"), Kind: c.Query("kind"), WorkScope: c.Query("workScope"), StoreID: c.Query("storeId"), After: c.Query("after"), Status: c.Query("status")})
 			if e != nil {
 				failure(c, e)
 			} else {
 				reply(c, v)
 			}
 		case "get":
-			v, e := h.Service.Get(ctx, scope, c.Param("id"))
+			v, e := h.Service.GetWithRound(ctx, scope, c.Param("id"), c.Query("roundId"))
 			if e != nil {
 				failure(c, e)
 			} else {
@@ -180,6 +198,31 @@ func (h *Handler) serve(c *gin.Context, r route) {
 		failure(c, pc.ErrInvalid)
 		return
 	}
+	if r.operation == "create_from_plan" {
+		if c.GetHeader("If-Match") != "" || !pc.ValidID(c.GetHeader("Idempotency-Key")) {
+			failure(c, pc.ErrInvalid)
+			return
+		}
+		var b struct {
+			pc.Fields
+			StoreID    *string        `json:"storeId,omitempty"`
+			Plan       pc.Plan        `json:"plan"`
+			References []pc.Reference `json:"references,omitempty"`
+		}
+		if err := boundedBody(c, &b, 32<<10); err != nil {
+			failure(c, err)
+			return
+		}
+		v, err := h.Service.CreateFromPlan(ctx, scope, b.Fields, b.StoreID, pc.PlanCreation{
+			ConversationID: c.Param("conversation"), DraftID: c.Param("draft"), Plan: b.Plan, References: b.References,
+		})
+		if err != nil {
+			failure(c, err)
+		} else {
+			reply(c, v)
+		}
+		return
+	}
 	cmd := pc.Command{Operation: r.operation, ID: c.Param("id")}
 	if r.operation != "create" && r.operation != "visit" {
 		cmd.Expected, e = revision(c)
@@ -192,6 +235,19 @@ func (h *Handler) serve(c *gin.Context, r route) {
 		return
 	}
 	switch r.operation {
+	case "execution":
+		var control pc.ExecutionControl
+		if err := body(c, &control); err != nil {
+			failure(c, err)
+			return
+		}
+		out, err := h.Service.ControlExecution(ctx, scope, cmd.ID, c.GetHeader("Idempotency-Key"), cmd.Expected, control)
+		if err != nil {
+			failure(c, err)
+		} else {
+			reply(c, out)
+		}
+		return
 	case "create", "edit":
 		var b struct {
 			pc.Fields

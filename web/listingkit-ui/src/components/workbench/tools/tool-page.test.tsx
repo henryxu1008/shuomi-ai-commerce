@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToolPage } from "./tool-page";
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
@@ -81,6 +81,61 @@ const summary = (record: Record<string, unknown>) =>
       "updatedAt",
     ].map((key) => [key, record[key]]),
   );
+
+it("combines official keyword and category filters and resets without rereading the directory", async () => {
+  const future = { ...tool, id: "image-processing", name: "图片处理工具", description: "批量裁切", category: "图片",
+    status: "DEVELOPING", localCapture: false, onlineCapture: false, download: false };
+  const fetch = vi.fn(async () => Response.json({ tools: [tool, future], canManage: false, canCustomize: false }));
+  vi.stubGlobal("fetch", fetch);
+  mount("official");
+  await screen.findByRole("heading", { name: "商品采集插件" });
+  const search = screen.getByRole("searchbox", { name: "搜索官方工具" });
+  fireEvent.click(screen.getByRole("button", { name: "采集" }));
+  fireEvent.change(search, { target: { value: " 裁切 " } });
+  fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+  expect(screen.getByRole("heading", { name: "未找到符合条件的工具" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "图片" }));
+  expect(screen.getByRole("heading", { name: "图片处理工具" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "介绍" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "重置" }));
+  expect(search).toHaveValue("");
+  expect(screen.getByRole("heading", { name: "商品采集插件" })).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("shows the available tool facts in a read-only introduction and returns focus", async () => {
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true, value: function (this: HTMLDialogElement) { this.open = true; },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true, value: function (this: HTMLDialogElement) { this.open = false; },
+  });
+  const fetch = vi.fn(async () => Response.json({ tools: [tool], canManage: false, canCustomize: false }));
+  vi.stubGlobal("fetch", fetch);
+  mount("official");
+  const trigger = await screen.findByRole("button", { name: "介绍" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog = within(screen.getByRole("dialog", { name: "商品采集插件" }));
+  expect(dialog.getByText(tool.description)).toBeVisible();
+  expect(dialog.queryByRole("button", { name: "立即启用" })).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole("button", { name: "关闭" }));
+  expect(trigger).toHaveFocus();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("keeps customization progress and introduction available without offering an unauthorized form", async () => {
+  const fetch = vi.fn(async (url: string) => Response.json(url.includes("/requests")
+    ? { items: [], nextCursor: "" }
+    : { tools: [], canManage: false, canCustomize: false }));
+  vi.stubGlobal("fetch", fetch);
+  mount("progress");
+  const view = within(await screen.findByRole("navigation", { name: "工具定制页面" }));
+  expect(view.getByRole("link", { name: "查看进度" })).toHaveAttribute("aria-current", "page");
+  expect(view.getByRole("link", { name: "定制介绍" })).toHaveAttribute("href", "/workbench/tools/custom");
+  await screen.findByText("暂无定制需求。");
+  expect(view.queryByRole("link", { name: "提交需求" })).not.toBeInTheDocument();
+});
 
 it("blocks organization switching while reference files are read and never dispatches after unmount", async () => {
   const fetch = vi.fn(async () =>

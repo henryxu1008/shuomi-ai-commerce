@@ -36,6 +36,14 @@ func runGrants(ledger relationContract) []tableGrant {
 		{"title_credential_writer", "ai_invocations", false, false, nil},
 	}
 }
+
+func projectStopGrants() []tableGrant {
+	return []tableGrant{
+		{"product_agent_runtime", "product_agent_project_stops", true, true, nil},
+		{"title_credential_writer", "product_agent_project_stops", false, false, nil},
+		{"ai_channel_secret_reader", "product_agent_project_stops", false, false, nil},
+	}
+}
 func reviewGrants() []tableGrant {
 	return []tableGrant{
 		{"product_review_runtime", "product_title_proposals", true, true, []string{"state", "payload"}},

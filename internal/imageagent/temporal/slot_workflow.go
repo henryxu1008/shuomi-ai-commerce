@@ -86,6 +86,13 @@ func ImageSlotWorkflowV3(ctx workflow.Context, input SlotWorkflowV3Input) (SlotW
 		retryDelay, recoverPublication := slotPublicationRecoveryDelay(err)
 		if !recoverPublication {
 			code := slotExecutionV3ErrorCode(err)
+			if code == slotProviderOutcomeUnknownCode && isGRSaiImageSetSlot(input.ImageSet, input.Slot) &&
+				workflow.GetVersion(ctx, "image-slot-grsai-original-lookup-v1", workflow.DefaultVersion, 1) == 1 {
+				if recovered, ok := continueGRSaiSlotLookup(ctx, input); ok {
+					published = recovered
+					break
+				}
+			}
 			return SlotWorkflowV3Result{
 				Published: imageagent.SlotEffectV3PublishedResult{SlotID: input.Slot.ID, Attempt: input.Attempt},
 				Status:    imageagent.SlotStatusBlocked, ErrorCode: code,

@@ -1,0 +1,281 @@
+package einomodel
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/require"
+)
+
+func TestBailianResponsesBoundedWireAndUsage(t *testing.T) {
+	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	const wire = `{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":"medium"},"max_output_tokens":32,"store":false,"background":false}`
+	cfg := GuardConfig{Adapter: "bailian-responses", Endpoint: endpoint, ProviderID: "bailian", ModelID: "qwen4-max",
+		AdapterPolicyVersion: "bailian-responses-medium-v1", BillingUsageVersion: aicapability.ReferenceTextTotalsV1,
+		MaximumOutputTokens: 32, MaximumRequestBytes: 8192, MaximumResponseBytes: 8192, Timeout: time.Second}
+	for _, tc := range []struct {
+		name      string
+		status    int
+		fields    string
+		wantSends int
+		used      bool
+	}{
+		{"completed", 200, `"status":"completed","service_tier":"default","usage":{"input_tokens":103,"output_tokens":22,"total_tokens":125,"output_tokens_details":{"reasoning_tokens":14}}`, 1, true},
+		{"output cap", 200, `"status":"incomplete","service_tier":"default","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120,"output_tokens_details":{"reasoning_tokens":32}}`, 1, true},
+		{"too many tokens", 200, `"status":"completed","service_tier":"default","usage":{"input_tokens":88,"output_tokens":33,"total_tokens":121}`, 1, false},
+		{"wrong tier", 200, `"status":"completed","service_tier":"priority","usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120}`, 1, false},
+		{"wrong stop", 200, `"status":"incomplete","service_tier":"default","incomplete_details":{"reason":"content_filter"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120}`, 1, false},
+		{"missing usage", 200, `"status":"completed","service_tier":"default","usage":{"input_tokens":88,"output_tokens":32}`, 1, false},
+		{"403", 403, `"error":{"code":"PERMISSION_DENIED"}`, 1, false},
+		{"wrong host header", 200, `"status":"completed"`, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := imageFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": []string{"application/json"}},
+					Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"id":"fixture","model":"qwen4-max",%s}`, tc.fields)))}, nil
+			})
+			guard, err := NewGuardedClient(cfg, transport, func(context.Context) error { return nil })
+			require.NoError(t, err)
+			request, err := http.NewRequest(http.MethodPost, endpoint+"/responses", strings.NewReader(wire))
+			require.NoError(t, err)
+			if tc.wantSends == 0 {
+				request.Host = "wrong.example"
+			}
+			resp, _ := guard.Client.Do(request)
+			if resp != nil {
+				resp.Body.Close()
+			}
+			require.Equal(t, tc.wantSends, guard.NetworkSends())
+			require.Equal(t, tc.used, guard.Usage().Known)
+			if tc.used {
+				require.EqualValues(t, guard.Usage().CompletionTokens, guard.Usage().BillableUsage.OutputText)
+			}
+		})
+	}
+}
+
+func TestBailianShortTaskVerificationCannotQualifyABusinessRoute(t *testing.T) {
+	p := testTextProfile("https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")
+	p.ConnectionID = "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d"
+	p.ModelID, p.ProviderID = credential.BailianResponsesModel, credential.BailianResponsesProvider
+	p.AdapterKind, p.AdapterPolicyVersion = string(AdapterBailianResponses), BailianShortTaskVerificationPolicy
+	p.UsageMappingVersion = aicapability.ReferenceTextTotalsV1
+	operation := aicapability.OperationAIWorkbenchChatPlan
+	require.NoError(t, p.ValidateShape())
+	require.False(t, ValidRouteShape(p, operation))
+	require.False(t, ValidRouteProfile(p, operation))
+}
+
+func TestBailianProjectPlanWireRequiresTheFixedOutputFormat(t *testing.T) {
+	const base = `{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":"none"},"max_output_tokens":32,"store":false,"background":false`
+	const format = aicapability.BailianProjectPlanTextFormat
+	request := func(text string) string { return base + `,"text":` + text + "}" }
+	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", MaximumOutputTokens: 32,
+		AdapterPolicyVersion: BailianProjectPlanPilotPolicy}
+	require.True(t, validResponsesTextWire([]byte(request(format)), cfg))
+	for name, body := range map[string]string{
+		"missing":    base + "}",
+		"json mode":  request(`{"format":{"type":"json_object"}}`),
+		"non-strict": request(strings.Replace(format, `"strict":true`, `"strict":false`, 1)),
+		"changed":    request(strings.Replace(format, `"maxItems":2`, `"maxItems":3`, 1)),
+		"duplicate":  request(strings.Replace(format, `"strict":true`, `"strict":true,"strict":true`, 1)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.False(t, validResponsesTextWire([]byte(body), cfg))
+		})
+	}
+	cfg.AdapterPolicyVersion = BailianDescriptionPilotPolicy
+	require.False(t, validResponsesTextWire([]byte(request(format)), cfg))
+}
+
+func TestBailianProjectStepWireRequiresTheDecisionSchema(t *testing.T) {
+	const policy = aicapability.BailianProjectStepStructuredPolicy
+	const format = aicapability.BailianPlanningDecisionTextFormat
+	const base = `{"model":"qwen4-max","input":"project","instructions":"plan","reasoning":{"effort":"none"},"max_output_tokens":400,"store":false,"background":false`
+	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", AdapterPolicyVersion: policy, MaximumOutputTokens: 400}
+	valid := base + `,"text":` + format + "}"
+	require.True(t, validResponsesTextWire([]byte(valid), cfg))
+	require.False(t, validResponsesTextWire([]byte(base+"}"), cfg))
+	require.False(t, validResponsesTextWire([]byte(strings.Replace(valid, format, aicapability.BailianProjectPlanTextFormat, 1)), cfg))
+	require.False(t, validResponsesTextWire([]byte(strings.Replace(valid, `"none"`, `"medium"`, 1)), cfg))
+	cfg.AdapterPolicyVersion = BailianShortBusinessPolicy
+	require.False(t, validResponsesTextWire([]byte(valid), cfg))
+}
+
+func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
+	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	const sample = `{"id":"fixture","model":"qwen4-max","service_tier":"default",%s}`
+	const success = `"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"fixture"}]}],"usage":{"input_tokens":103,"output_tokens":22,"total_tokens":125`
+	const noThinking = BailianDescriptionPilotPolicy
+	const projectPlan = BailianProjectPlanPilotPolicy
+	const projectStep = aicapability.BailianProjectStepStructuredPolicy
+	const generalProduct = aicapability.BailianGeneralProductStructuredPolicy
+	const briefStep = aicapability.BailianBriefProjectStepPolicy
+	for _, tc := range []struct {
+		name, fields, policy, effort string
+		outcome                      aicapability.InvocationOutcome
+		want                         error
+		billed                       int64
+	}{
+		{"success", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, BailianResponsesPolicy, "medium", aicapability.InvocationSucceeded, nil, 22},
+		{"non-thinking success", success + `}`, noThinking, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"non-thinking returned reasoning tokens", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, noThinking, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"non-thinking returned a reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, noThinking, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"non-thinking project success", success + `}`, projectPlan, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"non-thinking project returned reasoning tokens", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, projectPlan, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"non-thinking project returned a reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, projectPlan, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"structured project step", success + `}`, projectStep, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"structured general product", success + `}`, generalProduct, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"structured project step rejected reasoning", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, projectStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"brief project step", success + `}`, briefStep, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"output_token_limit", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120}`, briefStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 32},
+		{"non_thinking_has_reasoning", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, briefStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"response_not_completed", `"status":"incomplete","incomplete_details":{"reason":"private-reason"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120}`, briefStep, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
+		{"invalid_completed_output", `"status":"completed","usage":{"input_tokens":88,"output_tokens":20,"total_tokens":108}`, briefStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 20},
+		{"non-thinking business success", success + `}`, BailianShortBusinessPolicy, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"non-thinking business returned thinking", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, BailianShortBusinessPolicy, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"non-thinking business contradictory usage", success + `,"output_tokens_details":{"reasoning_tokens":23}}`, BailianShortBusinessPolicy, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
+		{"non-thinking malformed reasoning usage", success + `,"output_tokens_details":{"reasoning_tokens":-1}}`, noThinking, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
+		{"cap", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120,"output_tokens_details":{"reasoning_tokens":32}}`, BailianResponsesPolicy, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 32},
+		{"invalid usage", `"status":"completed","usage":{"input_tokens":88,"output_tokens":33,"total_tokens":121}`, BailianResponsesPolicy, "medium", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := testTextProfile(endpoint)
+			p.ConnectionID = "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d"
+			p.ModelID, p.ProviderID = credential.BailianResponsesModel, credential.BailianResponsesProvider
+			p.AdapterKind, p.AdapterPolicyVersion = string(AdapterBailianResponses), tc.policy
+			p.BillingMode, p.UsageMappingVersion = aicapability.ModelPlatformPoints, aicapability.ReferenceTextTotalsV1
+			p.MaximumPromptTokens, p.MaximumCompletionTokens = BailianDescriptionPlanningInputCap, 32
+			p.Currency = "CNY"
+			p.InputMicrosPerMillion, p.OutputMicrosPerMillion = 10_000_000, 30_000_000
+			p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.BailianResponsesChannel
+			p.OfficialTariff.Currency, p.OfficialTariff.CNYMicrosPerCurrencyUnit = "CNY", 1_000_000
+			p.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: p.InputMicrosPerMillion, OutputText: p.OutputMicrosPerMillion}
+			p.OfficialTariff.UsageVersion, p.CostPricingVersion = p.UsageMappingVersion, p.OfficialTariff.PriceVersion
+			operation := aicapability.OperationAIWorkbenchChatPlan
+			if tc.policy == projectPlan {
+				operation = aicapability.OperationAIWorkbenchProjectPlan
+			}
+			if aicapability.BailianPlanningDecisionFormat(tc.policy) != "" {
+				p.MaximumPromptTokens = 2400
+				require.True(t, ValidRouteShape(p, operation))
+				require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchProjectPlan))
+				require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchSkillAuthoring))
+			}
+			if tc.policy == BailianShortBusinessPolicy {
+				require.True(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchChatPlan))
+				require.True(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchSkillAuthoring))
+				require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchChatIntent))
+				require.False(t, ValidRouteShape(p, aicapability.OperationProductContentDecision))
+			}
+			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
+				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p,
+				ChatProjectStep: tc.policy == projectStep || tc.policy == briefStep, ChatGeneralProduct: tc.policy == generalProduct}
+			quote, err := aicapability.QuoteText(input)
+			require.NoError(t, err)
+			if tc.policy == generalProduct {
+				mismatched := input
+				mismatched.ChatGeneralProduct, mismatched.ChatProjectStep = false, true
+				_, err := aicapability.QuoteText(mismatched)
+				require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
+				mismatched = input
+				mismatched.ChatProjectStep = true
+				_, err = aicapability.QuoteText(mismatched)
+				require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
+			}
+			if tc.policy == projectPlan {
+				oldInput := input
+				oldInput.Profile.AdapterPolicyVersion = "bailian-responses-no-thinking-project-plan-v1"
+				oldQuote, err := aicapability.QuoteText(oldInput)
+				require.NoError(t, err)
+				require.EqualValues(t, len(aicapability.BailianProjectPlanTextFormat), quote.MaximumTokens-oldQuote.MaximumTokens)
+			}
+			ledger, sends := &recordingLedger{}, 0
+			var diagnosticLog bytes.Buffer
+			logger := logrus.New()
+			logger.SetOutput(&diagnosticLog)
+			executor := &Executor{Ledger: ledger, Logger: logrus.NewEntry(logger), Admission: NewBoundedAdmission(), Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+				return QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: p, Endpoint: endpoint, APIKey: "fixture-key"}, nil
+			}, Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
+				BaseTransport: imageFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					sends++
+					require.Equal(t, endpoint+"/responses", req.URL.String())
+					require.Equal(t, "Bearer fixture-key", req.Header.Get("Authorization"))
+					body, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					if tc.policy == projectPlan || aicapability.BailianPlanningDecisionFormat(tc.policy) != "" {
+						var wire struct {
+							Reasoning struct{ Effort string }
+							Text      struct {
+								Format struct {
+									Type, Name string
+									Strict     bool
+									Schema     map[string]any
+								}
+							}
+						}
+						require.NoError(t, json.Unmarshal(body, &wire))
+						require.Equal(t, "json_schema", wire.Text.Format.Type)
+						expectedName := "project_plan"
+						if tc.policy == projectStep || tc.policy == generalProduct {
+							expectedName = "decision"
+							require.Equal(t, []any{"mode", "assistant_text", "goal_summary"}, wire.Text.Format.Schema["required"])
+						} else if tc.policy == briefStep {
+							expectedName = "decision"
+							require.Equal(t, []any{"mode", "text"}, wire.Text.Format.Schema["required"])
+							props := wire.Text.Format.Schema["properties"].(map[string]any)
+							require.Equal(t, map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(aicapability.BailianBriefProjectStepTextMaxRunes)}, props["text"])
+						}
+						require.Equal(t, expectedName, wire.Text.Format.Name)
+						require.Equal(t, "none", wire.Reasoning.Effort)
+						require.True(t, wire.Text.Format.Strict)
+						require.Equal(t, "object", wire.Text.Format.Schema["type"])
+						require.Equal(t, false, wire.Text.Format.Schema["additionalProperties"])
+					} else {
+						require.JSONEq(t, fmt.Sprintf(`{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":%q},"max_output_tokens":32,"store":false,"background":false}`, tc.effort), string(body))
+					}
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}},
+						Body: io.NopCloser(strings.NewReader(fmt.Sprintf(sample, tc.fields)))}, nil
+				})}
+			out, err := executor.Generate(context.Background(), input, quote, func(string) error { return nil })
+			require.ErrorIs(t, err, tc.want)
+			if tc.policy == briefStep {
+				if tc.want != nil {
+					require.Contains(t, diagnosticLog.String(), "project_step_output="+tc.name)
+				} else {
+					require.NotContains(t, diagnosticLog.String(), "project_step_output=")
+				}
+				require.NotContains(t, diagnosticLog.String(), "private-reason")
+			}
+			require.Equal(t, 1, sends)
+			last := ledger.records[len(ledger.records)-1]
+			require.Equal(t, tc.outcome, last.Outcome)
+			if tc.want == nil {
+				require.Equal(t, "fixture", out.Content)
+			} else {
+				require.Empty(t, out.Content)
+			}
+			if tc.billed > 0 {
+				require.Len(t, ledger.records, 2)
+				require.NotNil(t, last.BillableUsage)
+				require.Equal(t, tc.billed, last.BillableUsage.OutputText)
+			}
+			if tc.outcome == aicapability.InvocationDispatched {
+				require.Len(t, ledger.records, 1)
+				_, err = executor.Generate(context.Background(), input, quote, nil)
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Equal(t, 1, sends)
+			}
+		})
+	}
+}

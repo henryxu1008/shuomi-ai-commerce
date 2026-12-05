@@ -18,6 +18,9 @@ import {
   type ToolIntent as Intent,
 } from "./pending";
 import { ConsolePage, ConsoleState } from "../console/console-page";
+import overviewStyles from "../console/primary-overview.module.css";
+import { WorkbenchViewNav } from "../console/workbench-view-nav";
+import { matchesToolKeyword, ToolIntroduction, ToolSearch } from "./tool-catalog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -65,6 +68,16 @@ const progressStageNames: Record<string, string> = {
   DEVELOPING: "开发联调与验收",
   DELIVERED: "专员记录交付",
 };
+const customizationViews = [
+  { mode: "custom", label: "定制介绍", href: "/workbench/tools/custom" },
+  { mode: "submit", label: "提交需求", href: "/workbench/tools/custom/new" },
+  { mode: "progress", label: "查看进度", href: "/workbench/tools/custom/progress" },
+] as const;
+const toolStatuses = {
+  AVAILABLE: "已开放",
+  DEVELOPING: "开发中",
+  UNAVAILABLE: "暂不可用",
+} as const;
 const kindNames: Record<string, string> = {
   DATA: "数据采集",
   CONNECTION: "系统连接",
@@ -291,6 +304,8 @@ function ScopedPage({
   const admin = mode === "admin",
     commands = useCommands(scope, admin),
     [filter, setFilter] = useState("全部"),
+    [keyword, setKeyword] = useState(""),
+    [introducedId, setIntroducedId] = useState(""),
     [cursor, setCursor] = useState(""),
     [selected, setSelected] = useState(() =>
       z.uuid().safeParse(requestId).success ? requestId! : "",
@@ -341,33 +356,20 @@ function ScopedPage({
               : "工具定制";
   const actions =
     mode === "official" ? (
-      <Button asChild variant="outline">
-        <Link href="/workbench/tools/mine">我的工具</Link>
-      </Button>
+      <Button asChild><Link href="/workbench/tools/mine">我的工具</Link></Button>
     ) : mode === "mine" ? (
-      <Button asChild variant="outline">
-        <Link href="/workbench/tools/official">前往官方工具</Link>
-      </Button>
+      <Button asChild><Link href="/workbench/tools/official">前往官方工具</Link></Button>
     ) : admin ? (
       <Link href="/workbench/tools/custom">返回工具定制</Link>
-    ) : mode === "submit" ? (
-      <Button asChild variant="outline">
-        <Link href="/workbench/tools/custom/progress">定制进度</Link>
-      </Button>
-    ) : (
-      <>
-        {mode === "custom" ? (
-          <Button asChild variant="outline">
-            <Link href="/workbench/tools/custom/progress">定制进度</Link>
-          </Button>
-        ) : null}
-        <Button asChild>
-          <Link href="/workbench/tools/custom/new">
-            {mode === "progress" ? "提交新需求" : "提交定制需求"}
-          </Link>
-        </Button>
-      </>
-    );
+    ) : null;
+  const customization = mode === "custom" || mode === "submit" || mode === "progress";
+  const availableTools = market.error ? [] : market.data?.tools ?? [];
+  const filteredTools = availableTools.filter(tool =>
+    (filter === "全部" || tool.category === filter) &&
+    matchesToolKeyword(tool, keyword, toolTags[tool.id]),
+  );
+  const introducedTool = availableTools.find(tool => tool.id === introducedId);
+  const showAcquisitionGuide = availableTools.some(tool => tool.id === "product-acquisition");
   function activate(t: Tool, enabled: boolean) {
     return commands.execute({
       path: "activations/" + t.id,
@@ -380,7 +382,7 @@ function ScopedPage({
   }
   return (
     <ConsolePage
-      className={`${styles.page} ${mode === "submit" || mode === "progress" ? styles.customWorkspace : ""}`}
+      className={`${styles.page} ${admin ? "" : `${overviewStyles.alignedPage} ${styles.enterprisePage}`} ${mode === "submit" || mode === "progress" ? styles.customWorkspace : ""}`}
       title={title}
       description={
         mode === "official"
@@ -406,6 +408,13 @@ function ScopedPage({
       ]}
       actions={actions}
     >
+      {customization && <WorkbenchViewNav label="工具定制页面" className={styles.views}>
+        {customizationViews.filter(view => view.mode !== "submit" || (!market.error && market.data?.canCustomize)).map(view => (
+          <Link key={view.mode} href={view.href} prefetch={false} aria-current={mode === view.mode ? "page" : undefined}>
+            {view.label}
+          </Link>
+        ))}
+      </WorkbenchViewNav>}
       {commands.notice}
       {!admin && market.isPending ? (
         <ConsoleState kind="loading" title="正在读取企业工具" />
@@ -414,40 +423,25 @@ function ScopedPage({
           <Button onClick={() => void market.refetch()}>重新读取</Button>
         </ConsoleState>
       ) : null}
-      {mode === "official" && market.data ? (
+      {mode === "official" && market.data && !market.error ? (
         <>
           <div className={styles.catalogHeading}>
             <h2>官方工具列表</h2>
             <p>按工具分类查找适合的执行能力。</p>
           </div>
-          <div className={styles.filters} role="group" aria-label="工具分类">
-            {["全部", "采集", "图片", "环境", "数据", "流程", "其他"].map(
-              (f) => (
-                <Button
-                  key={f}
-                  variant="outline"
-                  aria-pressed={f === filter}
-                  onClick={() => setFilter(f)}
-                >
-                  {f === filter ? (
-                    <span className={styles.dot} aria-hidden="true" />
-                  ) : null}
-                  {f}
-                </Button>
-              ),
-            )}
-          </div>
-          <div className={styles.cards}>
-            {market.data.tools
-              .filter((t) => filter === "全部" || t.category === filter)
-              .map((t) => (
-                <Card
-                  key={t.id}
-                  className={styles.toolCard}
-                  data-state={t.status}
-                >
+          <ToolSearch label="搜索官方工具" onSearch={setKeyword} onReset={() => { setFilter("全部"); setKeyword(""); }}>
+            <div className={styles.filters} role="group" aria-label="工具分类">
+              {["全部", "采集", "图片", "环境", "数据", "流程", "其他"].map(category => (
+                <Button key={category} type="button" variant="outline" size="sm" aria-pressed={category === filter}
+                  onClick={() => setFilter(category)}>{category}</Button>
+              ))}
+            </div>
+          </ToolSearch>
+          {filteredTools.length ? <div className={`${styles.cards} ${styles.catalogCards}`}>
+              {filteredTools.map(t => (
+                <Card key={t.id} className={styles.toolCard}>
                   <div className={styles.cardHeading}>
-                    <h2>{t.name}</h2>
+                    <h3>{t.name}</h3>
                   </div>
                   <p>{t.description}</p>
                   <small>{toolTags[t.id] ?? t.category}</small>
@@ -470,34 +464,39 @@ function ScopedPage({
                       className={styles.badge}
                       data-ready={t.status === "AVAILABLE"}
                     >
-                      {t.status === "AVAILABLE"
-                        ? "已开放"
-                        : t.status === "DEVELOPING"
-                          ? "开发中"
-                          : "暂不可用"}
+                      {toolStatuses[t.status]}
                     </span>
+                    {t.status === "AVAILABLE" ? (
+                      <Button variant="outline" aria-haspopup="dialog" onClick={() => setIntroducedId(t.id)}>介绍</Button>
+                    ) : null}
                   </div>
                 </Card>
               ))}
-          </div>
+          </div> : <ConsoleState kind="empty" title={availableTools.length ? "未找到符合条件的工具" : "当前暂无可查看的官方工具"}>
+            {availableTools.length ? <p>可以更换关键词、分类，或重置后再试。</p> : null}
+          </ConsoleState>}
+          {introducedTool ? <ToolIntroduction tool={introducedTool} status={toolStatuses[introducedTool.status]} onClose={() => setIntroducedId("")} /> : null}
           {!market.data.canManage ? (
             <p className={styles.muted}>请由当前企业管理员启用工具。</p>
           ) : null}
         </>
       ) : null}
-      {mode === "mine" && market.data ? (
+      {mode === "mine" && market.data && !market.error ? (
         <>
-          <p className={styles.enabledCount}>
-            已启用工具 {market.data.tools.length}
-          </p>
-          <div className={styles.mineGrid}>
+          <div className={styles.mineToolbar}>
+            <p className={styles.enabledCount}>已启用工具 {availableTools.length}</p>
+            <ToolSearch label="搜索我的工具" onSearch={setKeyword} onReset={() => setKeyword("")} />
+          </div>
+          <div className={showAcquisitionGuide ? styles.mineGrid : undefined}>
             <div>
-              {!market.data.tools.length ? (
+              {!availableTools.length ? (
                 <ConsoleState kind="empty" title="当前企业尚未启用工具">
                   <Link href="/workbench/tools/official">前往官方工具</Link>
                 </ConsoleState>
+              ) : !filteredTools.length ? (
+                <ConsoleState kind="empty" title="未找到匹配的已启用工具"><p>请更换关键词或重置搜索。</p></ConsoleState>
               ) : (
-                market.data.tools.map((t) => (
+                filteredTools.map((t) => (
                   <Card key={t.id} className={styles.mineCard}>
                     <div className={styles.cardHeading}>
                       <h2>{t.name}</h2>
@@ -513,92 +512,92 @@ function ScopedPage({
                         </Button>
                       ) : null}
                     </div>
-                    <p>
-                      采集1688商品的标题、主图、规格与价格等信息；结果统一保存到「数据服务
-                      / 我的数据」。
-                    </p>
+                    <p>{t.id === "product-acquisition"
+                      ? "采集商品标题、主图、规格和价格等资料，结果统一保存到「我的数据」。"
+                      : t.description}</p>
                     {t.status !== "AVAILABLE" ? (
                       <p role="status">{t.reason}</p>
                     ) : null}
-                    <h3 className={styles.channelTitle}>选择采集方式</h3>
-                    <div className={styles.channels}>
-                      <div>
-                        <div className={styles.channelHeading}>
-                          <h3>本地插件采集</h3>
-                          <span className={styles.free}>免费</span>
+                    {t.id === "product-acquisition" ? (
+                      <>
+                        <h3 className={styles.channelTitle}>选择采集方式</h3>
+                        <div className={styles.channels}>
+                          <div>
+                            <div className={styles.channelHeading}>
+                              <h3>本地插件采集</h3>
+                              <span className={styles.free}>免费</span>
+                            </div>
+                            <p>
+                              在 Edge 或 Chrome 安装插件后，可从支持的 1688 或 Amazon 商品页采集。
+                            </p>
+                            <strong className={styles.freeCopy}>
+                              免费 · 不消耗数据额度
+                            </strong>
+                            {t.localCapture ? (
+                              <>
+                                <DownloadButton
+                                  scope={scope}
+                                  enabled={t.download}
+                                />
+                              </>
+                            ) : (
+                              <p role="status">本地插件采集尚未开放</p>
+                            )}
+                          </div>
+                          <div>
+                            <div className={styles.channelHeading}>
+                              <h3>在线采集</h3>
+                              <span className={styles.paid}>按数据收费</span>
+                            </div>
+                            <p>
+                              由平台执行采集。可用来源、费用和额度以在线采集页面为准。
+                            </p>
+                            <strong className={styles.paidCopy}>
+                              按实际成功采集数据条数扣除额度
+                            </strong>
+                            {t.onlineCapture ? (
+                              <Link
+                                className={styles.primaryLink}
+                                href="/workbench/supply/acquisition"
+                              >
+                                在线采集
+                              </Link>
+                            ) : (
+                              <Button disabled>当前安装未开放在线采集</Button>
+                            )}
+                          </div>
                         </div>
-                        <p>
-                          安装在电脑本地运行，通过 Edge 或 Chrome
-                          插件采集当前1688商品。
-                        </p>
-                        <strong className={styles.freeCopy}>
-                          免费 · 不消耗数据额度
-                        </strong>
+                        <Link
+                          className={styles.resultLink}
+                          href="/workbench/data/mine"
+                        >
+                          采集结果统一保存至「数据服务 / 我的数据」 →
+                        </Link>
                         {t.localCapture ? (
-                          <>
-                            <DownloadButton
-                              scope={scope}
-                              enabled={t.download}
-                            />
-                          </>
-                        ) : (
-                          <p role="status">本地插件采集尚未开放</p>
-                        )}
-                      </div>
-                      <div>
-                        <div className={styles.channelHeading}>
-                          <h3>在线采集</h3>
-                          <span className={styles.paid}>按数据收费</span>
-                        </div>
-                        <p>
-                          由平台执行1688采集；支持范围、计价与额度在采集页面确认。
+                          <details className={styles.installHelp}>
+                            <summary>插件安装与使用说明</summary>
+                            <ol>
+                              <li>下载压缩包并解压到固定文件夹。</li>
+                              <li>
+                                打开 Edge 或 Chrome
+                                扩展管理，启用开发者模式，加载解压缩的扩展。
+                              </li>
+                              <li>
+                                打开支持平台的商品详情页，点击插件采集，再返回工作台核对结果并保存。
+                              </li>
+                            </ol>
+                          </details>
+                        ) : null}
+                        <p className={styles.muted}>
+                          停用只移出企业清单；已安装插件和已开始的采集按原权限继续处理。
                         </p>
-                        <strong className={styles.paidCopy}>
-                          按实际成功采集数据条数扣除额度
-                        </strong>
-                        {t.onlineCapture ? (
-                          <Link
-                            className={styles.primaryLink}
-                            href="/workbench/supply/acquisition"
-                          >
-                            在线采集
-                          </Link>
-                        ) : (
-                          <Button disabled>当前安装未开放在线采集</Button>
-                        )}
-                      </div>
-                    </div>
-                    <Link
-                      className={styles.resultLink}
-                      href="/workbench/data/mine"
-                    >
-                      采集结果统一保存至「数据服务 / 我的数据」 →
-                    </Link>
-                    {t.localCapture ? (
-                      <details className={styles.installHelp}>
-                        <summary>插件安装与使用说明</summary>
-                        <ol>
-                          <li>下载压缩包并解压到固定文件夹。</li>
-                          <li>
-                            打开 Edge 或 Chrome
-                            扩展管理，启用开发者模式，加载解压缩的扩展。
-                          </li>
-                          <li>
-                            打开1688商品详情页，点击插件采集，
-                            <Link href="/capture/1688">打开插件接收页</Link>
-                            确认保存。
-                          </li>
-                        </ol>
-                      </details>
+                      </>
                     ) : null}
-                    <p className={styles.muted}>
-                      停用只移出企业清单；已安装插件和已开始的采集按原权限继续处理。
-                    </p>
                   </Card>
                 ))
               )}
             </div>
-            <Card className={styles.side}>
+            {showAcquisitionGuide ? <Card className={styles.side}>
               <h2>采集方式说明</h2>
               <p>
                 根据运行环境选择采集方式，两种方式的结果都会进入「我的数据」。
@@ -622,7 +621,7 @@ function ScopedPage({
               <p className={styles.tip}>
                 本地插件免费；在线采集按实际数据量计费
               </p>
-            </Card>
+            </Card> : null}
           </div>
         </>
       ) : null}
@@ -665,7 +664,7 @@ function ScopedPage({
             <h2>定制流程</h2>
             <p>工具定制属于有偿服务，评估与方案确认后线下报价付款。</p>
             <div className={styles.steps}>
-              {["提交需求", "技术评估", "方案报价", "开发验收", "授权启用"].map(
+              {Object.values(progressStageNames).map(
                 (n, i) => (
                   <Card key={n}>
                     <span>0{i + 1}</span>
@@ -677,7 +676,7 @@ function ScopedPage({
                           "确认接口与运行条件",
                           "明确范围、周期和费用",
                           "完成联调测试与验收",
-                          "实际工具交付及开放另行核实",
+                          "专员记录实际交付内容和使用方式",
                         ][i]
                       }
                     </p>
@@ -695,7 +694,11 @@ function ScopedPage({
         </>
       ) : null}
       {mode === "submit" ? (
-        <DemandForm
+        !market.error && market.data && !market.data.canCustomize ? (
+          <ConsoleState kind="unavailable" title="当前成员没有提交工具定制需求的权限">
+            <p>可以查看定制介绍和已有申请进度。</p>
+          </ConsoleState>
+        ) : <DemandForm
           scope={scope}
           locked={commands.locked || !market.data?.canCustomize}
           submit={async (body) => {

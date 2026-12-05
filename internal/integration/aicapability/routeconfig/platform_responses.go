@@ -1,0 +1,375 @@
+package routeconfiguration
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
+)
+
+// PlatformTextEvidence is deployment-owned admission evidence, never a form
+// field. Catalog listings and platform publication are not evidence.
+type PlatformTextEvidence struct {
+	ConnectionID                  string                   `json:"connectionId"`
+	CredentialReference           string                   `json:"credentialReference"`
+	Model                         string                   `json:"model"`
+	Version                       string                   `json:"version"`
+	Purposes                      []aicapability.Operation `json:"purposes"`
+	MaximumPromptTokens           int64                    `json:"maximumPromptTokens"`
+	MaximumCompletionTokens       int64                    `json:"maximumCompletionTokens"`
+	InputMicrosPerMillion         int64                    `json:"inputMicrosPerMillion"`
+	OutputMicrosPerMillion        int64                    `json:"outputMicrosPerMillion"`
+	purposeLimits                 []BailianTextPurposeLimit
+	verifiedShortTaskPriceVersion string
+}
+
+// OpenAITextEvidence records qualification for the official standard Responses
+// route. Prices and FX come only from the published platform price catalog.
+type OpenAITextEvidence = StandardResponsesTextEvidence
+
+type StandardResponsesTextEvidence struct {
+	ConnectionID            string                   `json:"connectionId"`
+	CredentialReference     string                   `json:"credentialReference"`
+	Model                   string                   `json:"model"`
+	ServiceTier             string                   `json:"serviceTier"`
+	Version                 string                   `json:"version"`
+	Purposes                []aicapability.Operation `json:"purposes"`
+	MaximumPromptTokens     int64                    `json:"maximumPromptTokens"`
+	MaximumCompletionTokens int64                    `json:"maximumCompletionTokens"`
+}
+
+type BailianTextEvidence struct {
+	StandardResponsesTextEvidence
+	EndpointDigest                string                    `json:"endpointDigest"`
+	PurposeLimits                 []BailianTextPurposeLimit `json:"purposeLimits,omitempty"`
+	ShortTaskVerificationRevision string                    `json:"shortTaskVerificationRevision,omitempty"`
+}
+
+type BailianTextPurposeLimit struct {
+	Operation               aicapability.Operation `json:"operation"`
+	MaximumPromptTokens     int64                  `json:"maximumPromptTokens"`
+	MaximumCompletionTokens int64                  `json:"maximumCompletionTokens"`
+}
+
+func ValidateBailianTextEvidence(rows []BailianTextEvidence) error {
+	if len(rows) > 128 {
+		return d.ErrInvalid
+	}
+	seen := map[string]bool{}
+	for _, row := range rows {
+		digest, err := hex.DecodeString(row.EndpointDigest)
+		if err != nil || len(digest) != 32 || strings.ToLower(row.EndpointDigest) != row.EndpointDigest ||
+			!validStandardTextEvidence(row.StandardResponsesTextEvidence, credential.BailianResponsesModel) ||
+			!row.validPurposeLimits() || !row.validShortBusinessEvidence() || seen[row.ConnectionID] {
+			return d.ErrInvalid
+		}
+		seen[row.ConnectionID] = true
+	}
+	return nil
+}
+
+func (row BailianTextEvidence) validPurposeLimits() bool {
+	for i, operation := range row.Purposes {
+		if slices.Contains(row.Purposes[:i], operation) {
+			return false
+		}
+	}
+	if row.PurposeLimits == nil {
+		return true
+	}
+	if len(row.PurposeLimits) != len(row.Purposes) {
+		return false
+	}
+	seen := make(map[aicapability.Operation]bool, len(row.Purposes))
+	for _, limit := range row.PurposeLimits {
+		if !slices.Contains(row.Purposes, limit.Operation) || seen[limit.Operation] ||
+			limit.MaximumPromptTokens < 1 || limit.MaximumPromptTokens > row.MaximumPromptTokens ||
+			limit.MaximumCompletionTokens < 16 || limit.MaximumCompletionTokens > row.MaximumCompletionTokens {
+			return false
+		}
+		seen[limit.Operation] = true
+	}
+	return true
+}
+
+func (row BailianTextEvidence) validShortBusinessEvidence() bool {
+	if row.ShortTaskVerificationRevision == "" {
+		return true
+	}
+	if !d.ValidFact(row.ShortTaskVerificationRevision, 128) {
+		return false
+	}
+	planning, authoring := false, false
+	for _, limit := range row.PurposeLimits {
+		planning = planning || limit.Operation == aicapability.OperationAIWorkbenchChatPlan
+		authoring = authoring || limit.Operation == aicapability.OperationAIWorkbenchSkillAuthoring
+	}
+	return planning && authoring
+}
+
+func ValidateOpenAITextEvidence(rows []OpenAITextEvidence) error {
+	if len(rows) > 128 {
+		return d.ErrInvalid
+	}
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if !validStandardTextEvidence(row, credential.OpenAIResponsesModel) || seen[row.ConnectionID] {
+			return d.ErrInvalid
+		}
+		seen[row.ConnectionID] = true
+	}
+	return nil
+}
+
+func validStandardTextEvidence(row StandardResponsesTextEvidence, model string) bool {
+	return credential.IsRegisteredConnection(row.ConnectionID) && d.ValidFact(row.CredentialReference, 128) &&
+		strings.HasPrefix(row.CredentialReference, "channel-credential-v1:") && row.Model == model && row.ServiceTier == "default" &&
+		d.ValidFact(row.Version, 128) && row.MaximumPromptTokens >= 1 && row.MaximumPromptTokens <= 272000 &&
+		row.MaximumCompletionTokens >= 16 && row.MaximumCompletionTokens <= 4096 && validResponsesPurposes(row.Purposes)
+}
+
+func (row StandardResponsesTextEvidence) qualification() PlatformTextEvidence {
+	return PlatformTextEvidence{
+		ConnectionID: row.ConnectionID, CredentialReference: row.CredentialReference, Model: row.Model,
+		Version: row.Version, Purposes: row.Purposes, MaximumPromptTokens: row.MaximumPromptTokens,
+		MaximumCompletionTokens: row.MaximumCompletionTokens,
+	}
+}
+
+func validResponsesPurposes(purposes []aicapability.Operation) bool {
+	if len(purposes) == 0 || len(purposes) > 16 {
+		return false
+	}
+	for _, op := range purposes {
+		if !(d.Scope{OrganizationID: "scope", Capability: string(op)}).Valid() ||
+			!aicapability.SupportsObservedUsageFailure(op) || aicapability.VisionTextOperation(op) {
+			return false
+		}
+	}
+	return true
+}
+
+func ValidatePlatformTextEvidence(rows []PlatformTextEvidence) error {
+	if len(rows) > 128 {
+		return d.ErrInvalid
+	}
+	seen := map[[2]string]bool{}
+	for _, row := range rows {
+		key := [2]string{row.ConnectionID, row.Model}
+		if !credential.IsRegisteredConnection(row.ConnectionID) || !d.ValidFact(row.CredentialReference, 128) ||
+			!strings.HasPrefix(row.CredentialReference, "channel-credential-v1:") || !d.ValidFact(row.Model, 128) ||
+			!d.ValidFact(row.Version, 128) || row.MaximumPromptTokens < 1 || row.MaximumPromptTokens > 272000 ||
+			row.MaximumCompletionTokens < 1 || row.MaximumCompletionTokens > 4096 ||
+			row.InputMicrosPerMillion <= 0 || row.OutputMicrosPerMillion <= 0 ||
+			!validResponsesPurposes(row.Purposes) || seen[key] {
+			return d.ErrInvalid
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.CredentialReader, input PlatformPublishInput, revision, template string) (d.Payload, error) {
+	if input.TextModel == nil || template == credential.OpenAIResponsesTemplate && input.TextModel.Model != credential.OpenAIResponsesModel ||
+		template == credential.BailianResponsesTemplate && input.TextModel.Model != credential.BailianResponsesModel {
+		return d.Payload{}, d.ErrInvalid
+	}
+	connection := input.Channel.ConnectionID
+	reader, ok := tx.(d.CurrentReader)
+	if !ok {
+		return d.Payload{}, d.ErrUnavailable
+	}
+	release, current, err := readPlatformChannel(ctx, reader, connection)
+	if errors.Is(err, d.ErrNotFound) {
+		release, current = d.PlatformChannel{ConnectionID: connection, Organizations: []string{}}, d.NoRevision
+	} else if err != nil {
+		return d.Payload{}, err
+	}
+	if current != input.ExpectedRevision {
+		return d.Payload{}, d.ErrConflict
+	}
+	if err := release.SetTextModel(*input.TextModel, revision); err != nil {
+		return d.Payload{}, err
+	}
+	i := slices.IndexFunc(release.TextModels, func(row d.PlatformTextModel) bool { return row.Model == input.TextModel.Model })
+	model := release.TextModels[i]
+	for _, org := range model.Organizations {
+		resolved, err := s.resolveTextModel(ctx, org, connection, model)
+		if err != nil {
+			return d.Payload{}, err
+		}
+		qualified, err := s.Catalog.qualifyDefinitions(ctx, org, d.ModelCategoryText, model.Reference(connection), resolved)
+		if err != nil {
+			return d.Payload{}, err
+		}
+		if !qualified.Ready {
+			return d.Payload{}, d.ErrNeedsConfiguration
+		}
+	}
+	return d.Payload{PlatformChannel: &release}, nil
+}
+
+func isPlatformResponsesTemplate(template string) bool {
+	return template == credential.GRSaiResponsesTemplate || template == credential.OpenAIResponsesTemplate || template == credential.BailianResponsesTemplate
+}
+
+// Official evidence carries no cost rates. In that path the published tariff
+// supplies them after the candidate's credential and price have been resolved.
+func (s *PlatformChannels) textModelEvidence(ctx context.Context, template, connection, credentialReference, model, baseURL, priceID string) (PlatformTextEvidence, bool) {
+	if template == credential.BailianResponsesTemplate {
+		if !governed.ValidAdapterEndpoint(governed.AdapterBailianResponses, baseURL) {
+			return PlatformTextEvidence{}, false
+		}
+		digest := governed.EndpointIdentityDigest(baseURL)
+		for _, row := range s.BailianTextEvidence {
+			if row.ConnectionID == connection && row.CredentialReference == credentialReference && row.Model == model &&
+				row.EndpointDigest == digest && ValidateBailianTextEvidence([]BailianTextEvidence{row}) == nil {
+				evidence := row.qualification()
+				evidence.purposeLimits = row.PurposeLimits
+				if row.ShortTaskVerificationRevision != "" {
+					target, version, err := s.verifiedBailianTarget(ctx, connection, credentialReference, digest, true)
+					if err != nil || version != row.ShortTaskVerificationRevision || target.priceID != priceID {
+						return PlatformTextEvidence{}, false
+					}
+					evidence.verifiedShortTaskPriceVersion = target.tariff.PriceVersion
+					versionDigest := sha256.Sum256([]byte(evidence.Version + "\x00" + version))
+					evidence.Version = hex.EncodeToString(versionDigest[:])
+				}
+				return evidence, true
+			}
+		}
+		return PlatformTextEvidence{}, false
+	}
+	if template == credential.OpenAIResponsesTemplate {
+		for _, row := range s.OpenAITextEvidence {
+			if row.ConnectionID == connection && row.CredentialReference == credentialReference && row.Model == model &&
+				ValidateOpenAITextEvidence([]OpenAITextEvidence{row}) == nil {
+				return row.qualification(), true
+			}
+		}
+		return PlatformTextEvidence{}, false
+	}
+	if template != credential.GRSaiResponsesTemplate {
+		return PlatformTextEvidence{}, false
+	}
+	for _, evidence := range s.TextEvidence {
+		if evidence.ConnectionID == connection && evidence.CredentialReference == credentialReference && evidence.Model == model {
+			return evidence, true
+		}
+	}
+	return PlatformTextEvidence{}, false
+}
+
+func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection string, model d.PlatformTextModel) (modelDefinitions, error) {
+	result := modelDefinitions{owner: credential.PlatformOwner, billingMode: aicapability.ModelPlatformPoints,
+		publication: model.PublicationVersion, reason: "MODEL_EVIDENCE_MISSING", model: model.Model}
+	managed := s.Catalog.Managed
+	registration, err := managed.Registrations.Registration(ctx, credential.PlatformOwner, connection)
+	if err != nil || !isPlatformResponsesTemplate(registration.Template) || registration.ConnectionID != connection || registration.OrganizationID != credential.PlatformOwner {
+		return result, d.ErrUnavailable
+	}
+	result.label = registration.Name
+	endpoint, provider, channel := credential.GRSaiResponsesBaseURL, "grsai", credential.GRSaiResponsesChannel
+	adapter, policy := governed.AdapterGRSaiResponses, governed.GRSaiResponsesPolicy
+	manufacturer, region := "openai", "global"
+	metadata, err := managed.Metadata.Metadata(ctx, credential.PlatformOwner, connection)
+	if err != nil || metadata.ConnectionID != connection || metadata.OrganizationID != credential.PlatformOwner {
+		return result, d.ErrUnavailable
+	}
+	switch registration.Template {
+	case credential.OpenAIResponsesTemplate:
+		endpoint, provider, channel = credential.OfficialOpenAIBaseURL, "openai", credential.OfficialOpenAIChannel
+		adapter, policy = governed.AdapterOpenAIResponses, governed.OpenAIResponsesPolicy
+	case credential.BailianResponsesTemplate:
+		endpoint = credential.BailianResponsesBaseURL(metadata.BaseURL)
+		provider, channel = credential.BailianResponsesProvider, credential.BailianResponsesChannel
+		manufacturer, region = "qwen", credential.BailianResponsesRegion
+		adapter, policy = governed.AdapterBailianResponses, governed.BailianResponsesPolicy
+	}
+	if endpoint == "" || metadata.BaseURL != endpoint || metadata.Provider != provider || metadata.Channel != channel ||
+		adapter == governed.AdapterBailianResponses && metadata.Region != region {
+		return result, d.ErrUnavailable
+	}
+	if !metadata.Enabled || !metadata.KeyPresent {
+		result.reason = "CHANNEL_DISABLED"
+		return result, nil
+	}
+	evidence, verified := s.textModelEvidence(ctx, registration.Template, connection, metadata.Reference, model.Model, metadata.BaseURL, model.PriceID)
+	if !verified {
+		return result, nil
+	}
+	result.verifiedShortTaskPriceVersion = evidence.verifiedShortTaskPriceVersion
+	ref := model.Reference(connection)
+	chat := false
+	for _, scope := range managed.Catalog.Scopes(org) {
+		op := aicapability.Operation(scope.Capability)
+		if scope.Capability == d.ImageCapability || aicapability.VisionTextOperation(op) {
+			continue
+		}
+		if !slices.Contains(evidence.Purposes, op) {
+			result.reason = "OPEN_CONSUMER_MISSING"
+			return result, nil
+		}
+		chat = chat || op == aicapability.OperationAIWorkbenchChatPlan
+		var anchor Definition
+		for _, id := range managed.Catalog.Candidates(scope) {
+			def := managed.Catalog.definitions[scope][id]
+			if def.Text != nil {
+				anchor = def
+				break
+			}
+		}
+		if anchor.Text == nil {
+			result.reason = "OPEN_CONSUMER_MISSING"
+			return result, nil
+		}
+		profile := anchor.Text.ShapeProfile()
+		profile.ClientName, profile.ConnectionID, profile.ModelID = ref.ID, connection, model.Model
+		profile.AdapterKind, profile.AdapterPolicyVersion, profile.ProviderID = string(adapter), policy, provider
+		if result.verifiedShortTaskPriceVersion != "" && governed.BailianShortBusinessPurpose(op) {
+			profile.AdapterPolicyVersion = governed.BailianShortBusinessPolicy
+		}
+		profile.EndpointIdentityDigest = governed.EndpointIdentityDigest(endpoint)
+		profile.ThinkingMode, profile.UsageMappingVersion = "", aicapability.ReferenceTextTotalsV1
+		profile.OfficialTariff = aicapability.OfficialModelTariff{}
+		profile.Currency, profile.CostPricingVersion = "CNY", evidence.Version
+		profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = evidence.InputMicrosPerMillion, evidence.OutputMicrosPerMillion
+		profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, evidence.MaximumPromptTokens)
+		profile.MaximumCompletionTokens = min(profile.MaximumCompletionTokens, evidence.MaximumCompletionTokens)
+		if i := slices.IndexFunc(evidence.purposeLimits, func(limit BailianTextPurposeLimit) bool { return limit.Operation == op }); i >= 0 {
+			limit := evidence.purposeLimits[i]
+			profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, limit.MaximumPromptTokens)
+			profile.MaximumCompletionTokens = min(profile.MaximumCompletionTokens, limit.MaximumCompletionTokens)
+			if op == aicapability.OperationAIWorkbenchChatPlan && profile.PromptVersion == einoplanner.ProductContextPromptVersion {
+				profile.PromptVersion = einoplanner.BailianProductContextPromptVersion
+			}
+			if op == aicapability.OperationProductContentDecision && profile.PromptVersion == agentconfig.ContentPromptVersion && profile.OutputSchemaVersion == agentconfig.ContentActionVersion {
+				profile.PromptVersion = agentconfig.BailianContentPromptVersion
+			}
+		}
+		profile.ImagePromptTokenEstimate = 0
+		if adapter == governed.AdapterGRSaiResponses && !governed.ValidRouteShape(profile, op) {
+			result.reason = "OPEN_CONSUMER_MISSING"
+			return result, nil
+		}
+		result.values = append(result.values, Definition{Scope: scope, Text: &governed.RoutePolicy{Profile: profile,
+			AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest, AdmittedCredentialVersion: evidence.CredentialReference}, ConnectionID: connection,
+			CredentialOwner: credential.PlatformOwner, ConnectionProvider: provider, Manufacturer: manufacturer,
+			ConnectionEndpoint: endpoint, Region: region, ServiceType: "standard-sync",
+			Channel: channel, PriceID: model.PriceID, ReferenceVersion: ref.Version,
+			BoundEvidenceVersion: evidence.Version, MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints})
+	}
+	if chat {
+		result.reason = ""
+	}
+	return result, nil
+}

@@ -8,6 +8,8 @@
 | --- | --- | --- |
 | 硕米 Chat 保存会话、规划和确认单次业务任务 | [Chat + BusinessTask](ai-workbench-chat-business-task.md)、[会话单独运行](ai-workbench-conversation-runtime.md)、[完整商品智能体与内容 Chat 共存](chat-content-full-runtime-coexistence-candidate.md) | `internal/aiworkbench`；执行结果归原 Agent/Tool owner |
 | 项目中心组织现有任务和资料 | [Project Center](ai-workbench-project-center.md)、[固定工作范围](ai-workbench-work-scope.md) | `internal/aiworkbench/projectcenter`，私有项目链接不扩权 |
+| 从 Chat 生成并确认项目计划 | [Chat 项目计划设计](chat-project-planning.md)，[#1743](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1743) | AI Workbench 持有生成草案，Project Center 持有已确认计划 |
+| 从我的项目确认执行方案、按顺序处理任务、暂停或停止项目 | [项目执行设计候选](project-execution-flow.md)，[#1761](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1761) | Project Center 持有执行轮次和顺序，Workbench 与原业务 owner 持有任务和实际结果 |
 | 在 Chat 创建个人标题技能、选择已启用的标题技能或执行项目操作 | [硕米 Chat 选择 Agent 技能与项目操作](../../chat-project-actions.md) | Skill 持有技能版本，AI Workbench 持有创作命令、会话与任务，标题运行与计量归原服务，Project Center 持有项目与关系 |
 | 在 Chat 创建并选用个人文字技能 | [硕米 Chat 创建并使用个人文字技能](../../chat-general-text-skills.md)，#1429 设计已进入实施准入 | Skill 持有私有技能和准确版本，AI Workbench 持有创作与消息命令 |
 | 在 Chat 一次发送多张图片并查看文字回答 | [硕米 Chat 多图提问](chat-image-questions.md)，#1485 | AI Workbench 持有消息和附件关系，原对象存储和模型/商业 owner 持有文件、容量及用量 |

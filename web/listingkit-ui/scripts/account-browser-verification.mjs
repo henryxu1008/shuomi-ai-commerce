@@ -67,7 +67,7 @@ try {
       const { page, context } = await open("u1", pageKind, width, theme);
       try {
         await expect(page.getByRole("heading", { name: pageKind === "profile" ? "Fixture u1" : "Enterprise B", exact: true })).toBeVisible();
-        await expect(await openOrganizationSwitcher(page)).toHaveValue("B");
+        await expect((await openOrganizationSwitcher(page)).getByRole("radio", { checked: true })).toHaveValue("B");
         await page.keyboard.press("Escape");
         await expect(page.getByRole("combobox", { name: "显示主题" })).toHaveValue(theme);
         await expect(page.getByText("归属企业（Home）：A", { exact: true })).toBeVisible();
@@ -107,7 +107,7 @@ try {
         await page.keyboard.press("Escape");
       }
       if (user === "u1") {
-        await expect(await openOrganizationSwitcher(page)).toHaveValue("");
+        await expect((await openOrganizationSwitcher(page)).getByRole("radio", { checked: true })).toHaveCount(0);
         await page.keyboard.press("Escape");
       }
       await expect(page.getByRole("heading", { name: `Fixture ${user}`, exact: true })).toBeVisible();

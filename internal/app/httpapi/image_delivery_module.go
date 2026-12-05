@@ -17,12 +17,21 @@ import (
 
 func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity imageagent.ExecutionIdentity, binding imageagent.ImageSourceBinding) gin.H {
 	approved := make([]gin.H, 0)
+	managed := make([]gin.H, 0)
+	source := asset.SourceSelection{ContextKind: string(binding.ContextKind), TenantID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.MemberID,
+		ItemID: binding.OperationID, ProductKey: binding.ProductID, OriginalPublicationID: binding.OriginalPublicationID, OriginalSnapshotVersion: binding.OriginalVersion,
+		EffectiveCatalogVersion: binding.EffectiveVersion, ApplyReceiptID: binding.ApplyReceiptID}
+	if materials, ok := a.delivery.Materials.(imageapp.DeliveryMaterials); ok {
+		originals, err := materials.ManagedOriginals(ctx, source)
+		if err == nil {
+			for _, image := range originals {
+				managed = append(managed, gin.H{"id": image.ID, "displayUrl": image.URL, "width": image.Width, "height": image.Height})
+			}
+		}
+	}
 	scope := asset.InventoryScope{TenantID: identity.TenantID, ProductKey: binding.ProductID, TargetPlatform: "product", SourceSnapshotVersion: binding.EffectiveVersion}
 	inventory, err := a.inventories.ReadImageSetInventory(ctx, scope)
 	if err == nil && inventory.Scope == scope && inventory.ApprovalActionID != "" {
-		source := asset.SourceSelection{ContextKind: string(binding.ContextKind), TenantID: identity.TenantID, ItemID: binding.OperationID,
-			ProductKey: binding.ProductID, OriginalPublicationID: binding.OriginalPublicationID, OriginalSnapshotVersion: binding.OriginalVersion,
-			EffectiveCatalogVersion: binding.EffectiveVersion, ApplyReceiptID: binding.ApplyReceiptID}
 		images, err := imageapp.ReadApprovedDeliveryImages(ctx, a.approvals, source, inventory.ApprovalActionID)
 		if err == nil {
 			for _, image := range images {
@@ -31,7 +40,7 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 		}
 	}
 	return gin.H{"spec": asset.ImageDeliverySpec, "width": asset.ImageDeliverySide, "height": asset.ImageDeliverySide,
-		"maxBytes": asset.ImageDeliveryFileLimit, "writeEnabled": !a.executionDisabled, "approved": approved}
+		"maxBytes": asset.ImageDeliveryFileLimit, "writeEnabled": !a.executionDisabled, "approved": approved, "managedOriginals": managed}
 }
 
 func (m fullImageModule) deliveryRoutes() []httproute.Descriptor {

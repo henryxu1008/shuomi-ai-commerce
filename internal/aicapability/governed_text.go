@@ -86,7 +86,8 @@ func (p ModelProfile) ValidateShape() error {
 		}
 	}
 	if p.AdapterKind != "openai-compatible" && p.AdapterKind != "claude-native" && p.AdapterKind != "google-interactions" &&
-		p.AdapterKind != "google-generate-content" && p.AdapterKind != "qwen-compatible" {
+		p.AdapterKind != "google-generate-content" && p.AdapterKind != "qwen-compatible" && p.AdapterKind != "grsai-responses" &&
+		p.AdapterKind != "openai-responses" && p.AdapterKind != "bailian-responses" {
 		return ErrTextProfile
 	}
 	if p.AdapterKind == "google-generate-content" {
@@ -204,6 +205,10 @@ type TextInputIdentity struct {
 	Images         []SingleImageInput `json:",omitempty"`
 	// Set by Workbench for a verified personal text skill on the ChatPlan route.
 	ChatTextSkill bool `json:"-"`
+	// Set by Workbench for an authorized project step on the ChatPlan route.
+	ChatProjectStep bool `json:"-"`
+	// Set by Workbench for an authorized product selection in a general conversation.
+	ChatGeneralProduct bool `json:"-"`
 	// Transient authorized content is never part of JSON, logs or snapshots.
 	ImageContent  []byte   `json:"-"`
 	ImageContents [][]byte `json:"-"`
@@ -254,7 +259,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if input.Operation == OperationOwnProductIntake && !SingleImageProfile(input.Profile) {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if input.Operation == OperationAIWorkbenchChatPlan || input.Operation == OperationAIWorkbenchStoreRoute || input.Operation == OperationAIWorkbenchChatIntent || input.Operation == OperationAIWorkbenchSkillAuthoring || chatImages {
+	if input.Operation == OperationAIWorkbenchChatPlan || input.Operation == OperationAIWorkbenchStoreRoute || input.Operation == OperationAIWorkbenchChatIntent || input.Operation == OperationAIWorkbenchSkillAuthoring || input.Operation == OperationAIWorkbenchProjectPlan || chatImages {
 		if input.AgentRunID != "" || input.BusinessTaskID != "" || input.Profile.AdapterKind == "google-interactions" {
 			return TextQuote{}, ErrTextEnvelope
 		}
@@ -283,6 +288,35 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	const framingBytes = 1024
 	promptBound := int64(len(wire) + framingBytes)
 	wireBound := len(wire) + framingBytes
+	if input.Profile.AdapterPolicyVersion == BailianProjectPlanStructuredPolicy {
+		promptBound += int64(len(BailianProjectPlanTextFormat))
+		wireBound += len(BailianProjectPlanTextFormat)
+	}
+	if input.Profile.AdapterPolicyVersion == BailianProjectSellingPointsPolicy {
+		if input.Operation != OperationProductContentDecision || input.Profile.AdapterKind != "bailian-responses" ||
+			input.Profile.BillingMode == ModelUsageOnly || input.Image != nil || len(input.Images) != 0 {
+			return TextQuote{}, ErrTextEnvelope
+		}
+		promptBound += int64(len(BailianProjectSellingPointsTextFormat))
+		wireBound += len(BailianProjectSellingPointsTextFormat)
+	}
+	planningPolicy := input.Profile.AdapterPolicyVersion
+	if input.ChatGeneralProduct && planningPolicy != BailianGeneralProductStructuredPolicy {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	if format := BailianPlanningDecisionFormat(planningPolicy); format != "" {
+		if input.ChatProjectStep != (BailianProjectStepFormat(planningPolicy) != "") ||
+			input.ChatGeneralProduct != (planningPolicy == BailianGeneralProductStructuredPolicy) ||
+			input.ChatTextSkill || input.Operation != OperationAIWorkbenchChatPlan ||
+			input.Profile.AdapterKind != "bailian-responses" || input.Profile.BillingMode == ModelUsageOnly || input.Image != nil {
+			return TextQuote{}, ErrTextEnvelope
+		}
+		// Identity and JSON escaping remain in the quote hash. This adapter
+		// estimates the text the model sees, with the fixed schema and framing.
+		formatBytes := len(format)
+		promptBound = int64(len(input.System) + len(input.Prompt) + formatBytes + framingBytes)
+		wireBound += formatBytes
+	}
 	if input.ChatTextSkill && promptBound > input.Profile.MaximumPromptTokens {
 		// The model only receives these two strings. The quote's identity fields
 		// and the JSON escaping around the strings are not model input. Keep

@@ -80,7 +80,7 @@ func TestIssue36TrialOptionalAssembly(t *testing.T) {
 					return orgresource.NewConsumerChargeService(currentStoreChargeFixture{}, map[orgresource.ResourceConsumer]orgresource.ConsumerChargeOwner{orgresource.ConsumerStoreService: currentStoreChargeFixture{}})
 				},
 				buildStoreCenter: func(context.Context, *gorm.DB, *authz.ListingKitAuthorizer, orgresource.ConsumerChargePort, *storeapp.OfficialApplicationRegistry, storecenter.RuntimeCapabilities) (kernelmodule.Module, error) {
-					return currentStoreRouteFixture{routes: currentStoreTestRoutes(t)}, nil
+					return currentStoreNativeTestModule(t), nil
 				},
 				buildLocalTrial: func(_ context.Context, got *gorm.DB, _ *authz.ListingKitAuthorizer, _ routeAuthDependencies) (kernelmodule.Module, error) {
 					calls++

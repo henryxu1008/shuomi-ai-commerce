@@ -21,6 +21,30 @@ CREATE INDEX IF NOT EXISTS ai_workbench_conversations_owner_saved
     ON ai_workbench.conversations
     (organization_id, owner_user_id, lifecycle, favorite, updated_at DESC, id DESC);
 
+CREATE TABLE IF NOT EXISTS ai_workbench.project_plan_drafts (
+    id uuid PRIMARY KEY,
+    organization_id text NOT NULL,
+    actor_id text NOT NULL,
+    conversation_id uuid NOT NULL,
+    member_id text NOT NULL CHECK (octet_length(member_id) BETWEEN 1 AND 128),
+    requirement text NOT NULL CHECK (octet_length(requirement) BETWEEN 1 AND 8192),
+    invocation_id text NOT NULL UNIQUE,
+    input_hash text NOT NULL,
+    profile_digest text NOT NULL,
+    maximum_points bigint NOT NULL CHECK (maximum_points >= 0),
+    state text NOT NULL CHECK (state IN ('READY','DISPATCHING','COMPLETE','NOT_SENT','INVALID','UNKNOWN')),
+    generated text NOT NULL DEFAULT '' CHECK (octet_length(generated) <= 16384),
+    created_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL,
+    deadline timestamptz NOT NULL,
+    CHECK ((state='COMPLETE')=(generated<>'')),
+    CHECK (deadline>created_at AND expires_at>created_at),
+    FOREIGN KEY (conversation_id, organization_id, actor_id)
+        REFERENCES ai_workbench.conversations (id, organization_id, owner_user_id)
+);
+CREATE INDEX IF NOT EXISTS ai_workbench_project_plan_history
+    ON ai_workbench.project_plan_drafts (organization_id,actor_id,conversation_id,member_id,created_at DESC,id DESC);
+
 CREATE TABLE IF NOT EXISTS ai_workbench.metadata_audit (
     conversation_id uuid NOT NULL,
     organization_id text NOT NULL,

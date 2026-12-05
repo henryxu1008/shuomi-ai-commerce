@@ -1,8 +1,10 @@
 package einomodel
 
 import (
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"strings"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
 // DashScopeDeepSeekV41FlashNonThinkingPolicy fixes the request semantics of
@@ -11,6 +13,17 @@ import (
 const DashScopeDeepSeekV41FlashNonThinkingPolicy = "dashscope-deepseek-v4.1-flash-nonthinking-v1"
 
 func validFixedAdapterPolicy(adapter AdapterKind, provider, modelID, policy string) bool {
+	if adapter == AdapterGRSaiResponses || policy == GRSaiResponsesPolicy {
+		return adapter == AdapterGRSaiResponses && provider == "grsai" && policy == GRSaiResponsesPolicy
+	}
+	if adapter == AdapterOpenAIResponses || policy == OpenAIResponsesPolicy {
+		return adapter == AdapterOpenAIResponses && provider == "openai" && modelID == credential.OpenAIResponsesModel && policy == OpenAIResponsesPolicy
+	}
+	bailianPolicy := IsBailianBusinessResponsesPolicy(policy) || bailianNonThinkingPolicy(policy) || policy == aicapability.BailianProjectSellingPointsPolicy
+	if adapter == AdapterBailianResponses || bailianPolicy {
+		return adapter == AdapterBailianResponses && provider == credential.BailianResponsesProvider &&
+			modelID == credential.BailianResponsesModel && bailianPolicy
+	}
 	switch policy {
 	case TitlePilotOpenAIAdapterPolicy, OpenAIMiniTextAdapterPolicy, RegisteredCompatibleMiniPolicy, aicapability.ChatImageAdapterPolicy:
 		return adapter == AdapterOpenAICompatible && provider == "openai" && modelID == aicapability.SingleImageMiniModel

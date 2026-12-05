@@ -77,3 +77,11 @@ func (s ContentSelection) Fields() []string {
 func (s ContentSelection) TitleOnly() bool {
 	return s.Valid() && s.Title && !s.Description && !s.SellingPoints && !s.SEOKeywords
 }
+
+func (s ContentSelection) DescriptionOnly() bool {
+	return s.Valid() && s.Description && !s.Title && !s.SellingPoints && !s.SEOKeywords
+}
+
+func (s ContentSelection) SellingPointsOnly() bool {
+	return s.Valid() && s.SellingPoints && !s.Title && !s.Description && !s.SEOKeywords
+}

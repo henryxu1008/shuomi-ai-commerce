@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { modelChannelLabel, type ModelOption, type routeCurrent } from "@/lib/contracts/model-route-pricing";
@@ -19,11 +20,10 @@ type Props = {
   checking: boolean;
   chat: ChatStatus;
   credentials: boolean;
-  platform: boolean;
+  platformPricesHref?: string;
   disabled: boolean;
   onSelectModel: (category: ModelServiceCategory) => void;
   onCredentials: (model: ModelOption) => void;
-  onPrices: (category: ModelServiceCategory) => void;
   onRefresh: () => void;
 };
 
@@ -48,7 +48,7 @@ const chatLabels: Record<ChatStatus, string> = {
   UNAVAILABLE: "Chat 规划暂不可用",
 };
 
-export function ModelServicesOverview({ current, checking, chat, credentials, platform, disabled, onSelectModel, onCredentials, onPrices, onRefresh }: Props) {
+export function ModelServicesOverview({ current, checking, chat, credentials, platformPricesHref, disabled, onSelectModel, onCredentials, onRefresh }: Props) {
   const rows = categoryOrder.map(category => {
     const model = current?.preview?.models.find(option => option.category === category);
     const qualification = modelStatus(model, current, checking);
@@ -76,11 +76,11 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
           {category === "text" && qualification !== status && <p>企业文本模型 · {qualification}</p>}
           {model && model.model !== "UNKNOWN" && <p>{model.model} · {modelChannelLabel(model.channel, model.channelName)}</p>}
           {credentialProblem && !credentials && <p>请联系本企业渠道管理员。</p>}
-          {priceProblem && !platform && <p>请联系平台维护人员检查参考价与汇率。</p>}
+          {priceProblem && !platformPricesHref && <p>请联系平台维护人员检查参考价与汇率。</p>}
           {!checking && (credentialProblem && credentials && model
             ? <Button variant="outline" disabled={disabled} onClick={() => onCredentials(model)}>查看渠道配置</Button>
-            : priceProblem && platform
-              ? <Button variant="outline" disabled={disabled} onClick={() => onPrices(category)}>查看参考价格与汇率</Button>
+            : priceProblem && platformPricesHref && !disabled
+              ? <Button asChild variant="outline"><Link href={platformPricesHref} prefetch={false}>查看平台参考价与汇率</Link></Button>
               : <Button variant="outline" disabled={disabled} onClick={() => onSelectModel(category)}>{action}</Button>)}
         </section>;
       })}

@@ -41,7 +41,11 @@ export const modelLabels={text:"文本模型","image-generation":"图片生成�
 const channelLabels=new Map([
  ["openai-direct","OpenAI 官方"],
  ["openai-compatible","OpenAI 兼容渠道"],
+ ["grsai-responses","GRSai 文本"],
+ ["grsai-product-image","GRSai 商品图片"],
+ ["toapis-product-image","ToAPIs 商品图片"],
  ["bailian-beijing","阿里云百炼（北京）"],
+ ["bailian-responses","阿里云百炼文本"],
 ]);
 export function modelChannelLabel(channel:string,name?:string):string{
  return name||channelLabels.get(channel)||"渠道名称未设置";

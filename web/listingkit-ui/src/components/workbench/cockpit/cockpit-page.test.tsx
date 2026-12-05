@@ -63,6 +63,26 @@ it("counts complete loss stores across the entire matrix, including other pages"
  expect(screen.getByText("亏损", { selector: "span" })).toBeVisible();
  expect(screen.getByRole("button", { name: "下一页" })).toBeEnabled();
 });
+it.each([
+ { name: "no authorized stores", completeStores: 0, incompleteStores: 0, summary: "暂无可汇总数据" },
+ { name: "only incomplete stores", completeStores: 0, incompleteStores: 2, summary: "暂无可汇总数据" },
+ { name: "break-even stores outside the filtered list", completeStores: 1, incompleteStores: 0, summary: "¥0.00" },
+])("reports the matrix profit correctly with $name", async ({ completeStores, incompleteStores, summary }) => {
+ context.permissions = ["workbench.cockpit.stores.read"];
+ const totals = { revenue: 0, refunds: 0, procurement: 0, logistics: 0, platform: 0, advertising: 0, other: 0, netRevenue: 0, netProfit: 0, margin: null };
+ const matrix = {
+  rows: [], total: 0, page: 1, summary: totals, summaryComplete: completeStores > 0,
+  states: { loss: 0, break_even: completeStores, recorded_complete: 0, data_incomplete: incompleteStores },
+  capturedAt: "2026-10-10T01:00:00Z",
+ };
+ vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("capabilities")
+  ? { ...capabilities, access: { ...capabilities.access, storesRead: true } }
+  : matrix)));
+ render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CockpitPage mode="stores" /></QueryClientProvider>);
+ const performance = await screen.findByRole("region", { name: "店铺经营表现" });
+ expect(await within(performance).findByText(summary, { selector: "strong" })).toBeVisible();
+});
+
 it("does not advertise an unmounted cockpit or fetch its data", async () => {
  vi.stubGlobal("fetch", vi.fn(async () => Response.json(capabilities)));
  context.operationsCockpitAvailable = false;mount();

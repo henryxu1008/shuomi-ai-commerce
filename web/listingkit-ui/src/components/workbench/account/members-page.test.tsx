@@ -30,7 +30,7 @@ it("explains native management for protected members without offering role write
   vi.stubGlobal("fetch",calls);render(page());
   await userEvent.click(await screen.findByRole("button",{name:"查看详情"}));
   const dialog=await screen.findByRole("dialog",{name:"成员详情"});
-  expect(within(dialog).getByText(/ZITADEL 原生管理端/)).toBeVisible();
+  expect(within(dialog).getByText(/企业身份管理后台/)).toBeVisible();
   expect(within(dialog).queryByRole("button",{name:/确认追加|确认撤销|保存角色|确认移除/})).not.toBeInTheDocument();
   expect(calls.mock.calls.every(call=>!String(call[0]).includes("business-roles"))).toBe(true);
 });
@@ -182,7 +182,7 @@ it.each(["acknowledged", "rejected", "unknown", "unreadable"])("previews a role 
   expect(await screen.findByRole("heading", { name: "操作已获服务确认" })).toBeVisible();
   expect(screen.getByText("尚未读取回执")).toBeVisible();
   expect(finishRead).toBeUndefined();
-  await user.click(screen.getByRole("button", { name: "查看详情" }));
+  await user.click(screen.getByRole("button", { name: "查看／调整" }));
   const dialog = await screen.findByRole("dialog", { name: "成员详情" });
   const select = within(dialog).getByRole("combobox", { name: "新的成员角色" });
   const save = within(dialog).getByRole("button", { name: "保存角色" });
@@ -271,7 +271,7 @@ it("uses backend capability instead of context role names", async () => {
   expect(screen.queryByRole("button", { name: "邀请成员" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "移除成员" })).not.toBeInTheDocument();
 });
-it("shows exact owner-backed member summary labels and the seven-column member table", async () => {
+it("keeps the member totals and shows identity, status, and join time in the member table", async () => {
   state.counts={total:3,active:2,administrators:1,inactive:1};
   vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json({ ...result, total: 3, items: [
     { ...result.items[0], displayName: "管理员甲", roles: ["listingkit_admin"], permissions: ["listingkit.admin.read","listingkit.admin.write","product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.agent.configure","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.knowledge.manage","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.store.delete","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.organization_member.manage","workbench.commercial.read","workbench.commercial.purchase","workbench.commercial.wallet_topup"], state: "active", createdAt: "2026-09-12T00:00:00Z", changedAt: "2026-09-13T00:00:00Z" },
@@ -288,9 +288,16 @@ it("shows exact owner-backed member summary labels and the seven-column member t
   expect(within(summary).getAllByText("1", { exact: true })).toHaveLength(2);
   expect(within(summary).getByText("0", { exact: true })).toBeVisible();
   const table = screen.getByRole("table", { name: "当前企业成员" });
-  expect(within(table).getAllByRole("columnheader")).toHaveLength(7);
-  expect(within(table).getByText("管理员甲")).toBeVisible();
-  expect(within(table).getAllByText("无已授予权限")).toHaveLength(2);
+  expect(within(table).getAllByRole("columnheader").map(header => header.textContent)).toEqual([
+    "成员／登录账号", "角色", "状态", "加入时间", "操作",
+  ]);
+  const row = within(table).getByRole("row", { name: /管理员甲/ });
+  const identity = within(row).getAllByRole("cell")[0];
+  expect(identity).toHaveTextContent("管理员甲");
+  expect(identity).toHaveTextContent("a@example.com");
+  expect(row.querySelector("time")).toHaveAttribute("datetime", "2026-09-12T00:00:00Z");
+  expect(within(row).getByText("有效")).toBeVisible();
+  expect(within(table).getByText("已停用")).toBeVisible();
 });
 it("uses complete provider summary even when the directory page is incomplete", async () => {
   state.counts={total:21,active:20,administrators:3,inactive:1};
@@ -309,13 +316,31 @@ it("starts a role edit with the member's current role", async () => {
   const data = {...result,canManage:true,assignableRoles:["sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_01","sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02"],items:[{...result.items[0],roles:["sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02"], permissions: [],canChangeRole:true}]};
   vi.stubGlobal("fetch",vi.fn().mockImplementation(()=>Promise.resolve(Response.json(data))));
   render(page());
-  await userEvent.setup().click(await screen.findByRole("button",{name:"查看详情"}));
-  expect(await screen.findByRole("combobox",{name:"新的成员角色"})).toHaveValue("sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02");
+  await userEvent.setup().click(await screen.findByRole("button",{name:"查看／调整"}));
+  const dialog = await screen.findByRole("dialog", { name: "成员详情" });
+  const select = await within(dialog).findByRole("combobox", { name: "新的成员角色" });
+  const current = within(dialog).getByText("当前角色", { selector: "dt" });
+  expect(current.nextElementSibling).toHaveTextContent("商品运营");
+  expect(select.closest("form")).toContainElement(current);
+  expect(select).toHaveValue("sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02");
   expect(screen.getByRole("button", { name: "保存角色" })).toBeDisabled();
+});
+it("offers only details when a member has no different role to select", async () => {
+  const member = { ...result.items[0], canChangeRole: true };
+  const directory = { ...result, canManage: true, assignableRoles: [member.roles[0]], items: [member] };
+  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(Response.json(directory))));
+  render(page());
+
+  const view = await screen.findByRole("button", { name: "查看详情" });
+  expect(screen.queryByRole("button", { name: "查看／调整" })).not.toBeInTheDocument();
+  await userEvent.click(view);
+  const dialog = screen.getByRole("dialog", { name: "成员详情" });
+  expect(await within(dialog).findByText("当前没有其他可分配的角色。")).toBeVisible();
+  expect(within(dialog).queryByRole("combobox", { name: "新的成员角色" })).not.toBeInTheDocument();
 });
 it("previews a replacement role with the enterprise's permission labels", async () => {
   const original = roleDefinitions[1];
-  const target = { ...roleDefinitions[2], name: "渠道管理", modules: ["ai-channels"] };
+  const target = { ...roleDefinitions[2], name: "渠道管理", modules: ["ai-channels", "members"] };
   const data = {
     ...result,
     roleDefinitions: [roleDefinitions[0], original, target],
@@ -329,7 +354,7 @@ it("previews a replacement role with the enterprise's permission labels", async 
     organizationId: "org",
     items: data.roleDefinitions,
     catalog: [
-      { id: "members", group: "我的账户", label: "成员与权限", available: true, permissions: [] },
+      { id: "members", group: "我的账户", label: "成员与权限（查看）", available: true, permissions: ["workbench.organization_member.read"] },
       { id: "ai-channels", group: "我的账户", label: "管理模型渠道", available: true, permissions: ["workbench.ai.channels.manage"] },
     ],
     canManage: true,
@@ -339,16 +364,81 @@ it("previews a replacement role with the enterprise's permission labels", async 
   vi.stubGlobal("fetch", vi.fn(url => Promise.resolve(Response.json(String(url).endsWith("/roles") ? catalog : data))));
   const user = userEvent.setup();
   render(page());
-  await user.click(await screen.findByRole("button", { name: "查看详情" }));
+  await user.click(await screen.findByRole("button", { name: "查看／调整" }));
   const select = await screen.findByRole("combobox", { name: "新的成员角色" });
   await user.selectOptions(select, target.id);
   const preview = await screen.findByRole("list", { name: "角色包含的功能" });
   expect(within(preview).getByText("管理模型渠道")).toBeVisible();
+  expect(within(preview).getByText("成员与权限（查看）")).toBeVisible();
   expect(select).toHaveAccessibleDescription("保存后，所选角色会替换当前角色。");
   expect(screen.getByRole("button", { name: "保存角色" })).toBeEnabled();
   await user.selectOptions(select, original.id);
   expect(screen.queryByRole("list", { name: "角色包含的功能" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "保存角色" })).toBeDisabled();
+});
+const administratorGrants = [
+  ["workbench.commercial.read", "查看套餐与权益"],
+  ["workbench.commercial.purchase", "购买资源"],
+  ["workbench.commercial.wallet_topup", "企业钱包充值"],
+  ["workbench.organization_member.read", "查看成员"],
+  ["workbench.organization_member.manage", "邀请成员", "管理自定义角色", "调整成员角色"],
+];
+
+it.each([
+  { scenario: "all operations", permissions: administratorGrants.map(([permission]) => permission) },
+  { scenario: "read permissions only", permissions: ["workbench.commercial.read", "workbench.organization_member.read"] },
+  { scenario: "no permission details", permissions: undefined },
+])("previews the administrator's actual grants with $scenario", async ({ permissions }) => {
+  const administrator = { ...roleDefinitions[0], modules: ["plans", "members"] };
+  const original = roleDefinitions[1];
+  const data = {
+    ...result,
+    roleDefinitions: [administrator, original],
+    canManage: true,
+    assignableRoles: [administrator.id, original.id],
+    items: [{ ...result.items[0], canChangeRole: true }],
+  };
+  const catalog = {
+    schemaVersion: "enterprise-roles-v1",
+    userId: "actor",
+    organizationId: "org",
+    items: data.roleDefinitions,
+    catalog: [
+      { id: "plans", group: "我的账户", label: "套餐与权益（查看）", available: true, permissions: ["workbench.commercial.read"] },
+      { id: "members", group: "我的账户", label: "成员与权限（查看）", available: true, permissions: ["workbench.organization_member.read"] },
+    ],
+    canManage: true,
+    canCreate: true,
+    remainingSlots: 62,
+  };
+  const calls = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(url => {
+    const roles = new URL(url, "http://localhost");
+    if (roles.pathname !== "/api/account/roles") return Promise.resolve(Response.json(data));
+    const includePermissions = roles.searchParams.get("include") === "administrator-permissions";
+    return Promise.resolve(Response.json({ ...catalog, administratorPermissions: includePermissions ? permissions : undefined }));
+  });
+  vi.stubGlobal("fetch", calls);
+  const user = userEvent.setup();
+  render(page());
+  await user.click(await screen.findByRole("button", { name: "查看／调整" }));
+  const select = await screen.findByRole("combobox", { name: "新的成员角色" });
+  await user.selectOptions(select, administrator.id);
+
+  const preview = within(await screen.findByRole("list", { name: "角色包含的功能" }));
+  expect(preview.getByText("套餐与权益")).toBeVisible();
+  expect(preview.getByText("成员与权限")).toBeVisible();
+  expect(preview.queryByText(/（查看）/)).not.toBeInTheDocument();
+  for (const [permission, ...operations] of administratorGrants) {
+    for (const operation of operations) {
+      if (permissions?.includes(permission)) expect(preview.getByText(operation)).toBeVisible();
+      else expect(preview.queryByText(operation)).not.toBeInTheDocument();
+    }
+  }
+  expect(preview.queryAllByText("暂无法确认操作权限")).toHaveLength(permissions ? 0 : 2);
+  await user.click(screen.getByRole("button", { name: "关闭成员详情" }));
+  expect(screen.getByRole("row", { name: /成员甲.*查看成员/ })).toBeVisible();
+  expect(calls.mock.calls.some(([url]) => url === "/api/account/roles?include=administrator-permissions")).toBe(true);
+  expect(calls.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
 });
 it.each([
   ["mutation",401,"AUTHENTICATION_REQUIRED"], ["mutation",403,"PERMISSION_DENIED"], ["mutation",409,"ORGANIZATION_CONTEXT_CHANGED"],
@@ -369,7 +459,7 @@ it.each([
   vi.stubGlobal("fetch", withAdditionalReads(calls));render(page());const user=userEvent.setup();
   expect(await screen.findByText("成员甲")).toBeVisible();
   if(route==="mutation") {
-    await user.click(screen.getByRole("button",{name:"查看详情"}));
+    await user.click(screen.getByRole("button",{name:"查看／调整"}));
     await user.selectOptions(await screen.findByRole("combobox", { name: "新的成员角色" }), roleDefinitions[2].id);
     await user.click(await screen.findByRole("button",{name:"保存角色"}));
   } else {
@@ -484,7 +574,7 @@ it.each(["acknowledged", "forbidden"])("isolates a late %s member receipt read a
   const user = userEvent.setup();
 
   expect(await screen.findByRole("heading", { name: "操作已获服务确认" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "查看详情" }));
+  await user.click(screen.getByRole("button", { name: "查看／调整" }));
   await waitFor(() => expect(oldSignal).toBeDefined());
   expect(await screen.findByText("上一项成员操作尚未确认，暂不能保存角色。")).toBeVisible();
 
@@ -496,7 +586,7 @@ it.each(["acknowledged", "forbidden"])("isolates a late %s member receipt read a
   state.switching = false;
   view.rerender(<QueryClientProvider client={client}><MembersPage expectedUserId="actor" /></QueryClientProvider>);
   await screen.findByText("新企业成员");
-  await user.click(screen.getByRole("button", { name: "查看详情" }));
+  await user.click(screen.getByRole("button", { name: "查看／调整" }));
   const dialog = await screen.findByRole("dialog", { name: "成员详情" });
   await user.selectOptions(within(dialog).getByRole("combobox", { name: "新的成员角色" }), roles[1]);
 
@@ -535,7 +625,7 @@ it("keeps filter changes disabled during an existing member role mutation", asyn
     if(path.includes("member-operations"))return Promise.resolve(Response.json({schemaVersion:"membership-operations-v1",userId:"actor",organizationId:"org",items:[],next:""}));
     return Promise.resolve(Response.json(directory));
   })));
-  render(page());const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"查看详情"}));
+  render(page());const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"查看／调整"}));
   await user.selectOptions(await screen.findByRole("combobox",{name:"新的成员角色"}),"sumi_role_e87cb45c05ad389dff6dea6e7bf581ee_02");await user.click(screen.getByRole("button",{name:"保存角色"}));
   await waitFor(()=>expect(finish).toBeDefined());
   expect(screen.getByRole("textbox",{name:"搜索成员"})).toBeDisabled();expect(screen.getByRole("combobox",{name:"角色筛选"})).toBeDisabled();expect(screen.getByRole("combobox",{name:"状态筛选"})).toBeDisabled();expect(screen.getByRole("button",{name:"清除筛选"})).toBeDisabled();
@@ -681,4 +771,80 @@ it("has named, valid accessible controls in the member table and invitation form
   // jsdom has no rendered contrast/layout; those remain browser visual checks.
   const report=await axe.run(document.body,{rules:{"color-contrast":{enabled:false}}});
   expect(report.violations).toEqual([]);
+});
+
+it("groups only the member's actual permissions and summarizes names the directory cannot supply", async () => {
+  const permissions = ["workbench.store.read", "catalog.special.read", "catalog.part.read", "other.authority"];
+  const member = { ...result.items[0], permissions };
+  const modules = [
+    { id: "stores", label: "我的店铺", group: "店铺中心", available: true, permissions: ["workbench.store.read"] },
+    { id: "special", label: "采购明细", group: "供应市场", available: true, permissions: ["catalog.special.read"] },
+    { id: "partial", label: "合同完整管理", group: "供应市场", available: true, permissions: ["catalog.part.read", "catalog.part.manage"] },
+    { id: "orders", label: "订单操作", group: "订单管理", available: true, permissions: ["orders.write"] },
+  ];
+  const fetcher = vi.fn(async (url: string) => url === "/api/account/roles"
+    ? Response.json({ schemaVersion: "enterprise-roles-v1", userId: "actor", organizationId: "org", items: [roleDefinitions[0]], catalog: modules, canManage: false, canCreate: false, remainingSlots: 0 })
+    : Response.json({ ...result, items: [member] }));
+  vi.stubGlobal("fetch", fetcher);
+  render(page());
+
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "查看详情" });
+  await user.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "成员详情" });
+  const summary = await within(dialog).findByText("已授予权限", { selector: "summary span:first-child" });
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  expect(within(dialog).getByText("共 4 项权限")).toBeVisible();
+  await user.click(summary);
+  const permissionList = await within(dialog).findByRole("region", { name: "权限明细" });
+  expect(await within(permissionList).findByText("采购明细")).toBeVisible();
+  expect(within(permissionList).getByText("查看店铺")).toBeVisible();
+  expect(within(permissionList).getByText("另有 1 项权限")).toBeVisible();
+  expect(within(permissionList).getByText("其他权限")).toBeVisible();
+  expect(within(permissionList).queryByText("合同完整管理")).not.toBeInTheDocument();
+  expect(within(permissionList).queryByText("订单操作")).not.toBeInTheDocument();
+  expect(within(permissionList).queryByText("other.authority")).not.toBeInTheDocument();
+
+  await user.click(within(dialog).getByRole("button", { name: "关闭" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});
+
+it("keeps the member detail closable while the directory response is pending", async () => {
+  let signal: AbortSignal | undefined;
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/members/grant")) {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    }
+    return Promise.resolve(Response.json(result));
+  }));
+  render(page());
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "查看详情" });
+  await user.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "成员详情" });
+  expect(within(dialog).getByRole("heading", { name: "正在读取成员详情" })).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "关闭成员详情" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  expect(signal?.aborted).toBe(true);
+});
+
+it("continues showing member permissions when module labels are temporarily unavailable", async () => {
+  const permissions = ["workbench.store.read", "member.example.other"];
+  const fetcher = vi.fn(async (url: string) => url === "/api/account/roles"
+    ? Response.json({ code: "DEPENDENCY_UNAVAILABLE", message: "", requestId: "", fieldErrors: [] }, { status: 503 })
+    : Response.json({ ...result, items: [{ ...result.items[0], permissions }] }));
+  vi.stubGlobal("fetch", fetcher);
+  render(page());
+
+  await userEvent.click(await screen.findByRole("button", { name: "查看详情" }));
+  const dialog = await screen.findByRole("dialog", { name: "成员详情" });
+  expect(await within(dialog).findByText("共 2 项权限")).toBeVisible();
+  await userEvent.click(within(dialog).getByText("已授予权限", { selector: "summary span:first-child" }));
+  const permissionList = await within(dialog).findByRole("region", { name: "权限明细" });
+  expect(await within(permissionList).findByText("暂时无法按模块分类。")).toBeVisible();
+  expect(within(permissionList).getByText("查看店铺")).toBeVisible();
+  expect(within(permissionList).getByText("另有 1 项权限")).toBeVisible();
 });

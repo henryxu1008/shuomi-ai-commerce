@@ -164,7 +164,7 @@ func testSkillContentFlow(t *testing.T, f *acquisitionHTTPFixture, server *httpt
 	var result productAgentResultDTO
 	require.NoError(t, json.Unmarshal(raw, &result))
 	require.Equal(t, ref, result.SkillVersionRef)
-	require.Len(t, result.Candidate.Changes, 1)
+	require.Len(t, result.Candidate.Changes, 1, string(raw))
 	require.Equal(t, agent.HumanReviewRequired, result.Phase)
 	if withScript {
 		require.NotNil(t, result.ScriptReceipt)

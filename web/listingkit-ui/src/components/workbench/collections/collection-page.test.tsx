@@ -125,6 +125,44 @@ it("keeps the own product count hidden while switching lists", async () => {
   expect(screen.queryByText(/共 \d+ 件商品/)).not.toBeInTheDocument();
 });
 
+it.each(["batches", "batch-items"])("distinguishes no matches and resets the current %s list", async view => {
+  const batchId = "550e8400-e29b-41d4-a716-446655440000";
+  const lookup = view === "batches" ? state.list : state.items;
+  const rows = view === "batches"
+    ? [{ id: batchId, name: "已保存批次", kind: "manual", revision: 1, count: 1, createdAt: "2026-10-08T00:00:00Z" }]
+    : [{ id: "550e8400-e29b-41d4-a716-446655440001", batchId, title: "已保存商品", source: { kind: "acquisition" }, revision: 1, createdAt: "2026-10-08T00:00:00Z" }];
+  lookup.mockImplementation((...args: unknown[]) => {
+    const query = args[view === "batches" ? 1 : 2] as { keyword: string };
+    return Promise.resolve(query.keyword ? { items: [], total: 0 } : { items: rows, total: 1 });
+  });
+  render(<CollectionPage initialBatchId={view === "batch-items" ? batchId : undefined} />);
+  const original = view === "batches" ? "已保存批次" : "已保存商品";
+  await screen.findByText(original);
+  const input = screen.getByRole("textbox", { name: view === "batches" ? "搜索批次名称" : "搜索商品名称或标识" });
+  await userEvent.type(input, "   ");
+  await userEvent.click(screen.getByRole("button", { name: "搜索" }));
+  await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(original)).toBeVisible();
+  await userEvent.clear(input);
+  await userEvent.type(input, "无匹配");
+  await userEvent.click(screen.getByRole("button", { name: "搜索" }));
+  expect(await screen.findByText(view === "batches" ? "没有符合搜索条件的采集批次。" : "该批次没有符合搜索条件的商品。")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "重置筛选" }));
+  expect(await screen.findByText(original)).toBeVisible();
+  expect(input).toHaveValue("");
+  if (view === "batch-items") expect(lookup.mock.lastCall?.[1]).toBe(batchId);
+  expect(state.mutate).not.toHaveBeenCalled();
+});
+
+it.each([
+  [["workbench.data-market.use", "workbench.collection.manage"], "/workbench/supply/acquisition/amazon"],
+  [["product_sourcing.write"], "/workbench/supply/acquisition"],
+])("opens the available acquisition platform from the empty collection for %j", async (permissions, href) => {
+  state.context.permissions = ["workbench.collection.read", ...permissions];
+  render(<CollectionPage acquisitionCapabilities={{dataServicesAvailable: true, productAcquisitionAvailable: true}} />);
+  expect(await screen.findByRole("link", { name: "去采集商品" })).toHaveAttribute("href", href);
+});
+
 it("distinguishes no matching own products from an empty library", async () => {
   const item = { id: "550e8400-e29b-41d4-a716-446655440001", title: "测试毛衣", source: { kind: "own", productKey: "SKU-1" }, createdAt: "2026-11-07T00:00:00Z" };
   state.items.mockImplementation((_scope, { keyword }) => Promise.resolve(

@@ -24,7 +24,7 @@ import (
 func TestProviderUsageCountsEachCurrentImageOnceEvenWhenAnOutputIsUnavailable(t *testing.T) {
 	ctx := context.Background()
 	digest := strings.Repeat("a", 64)
-	run := imageagent.Run{ID: "run", TenantID: "org", UserID: "actor", MemberID: "member"}
+	run := imageagent.Run{ID: "run", TenantID: "org", UserID: "actor", MemberID: "member", Status: imageagent.RunStatusExecuting}
 	p := imageagent.RunProjection{Run: run, Plan: imageagent.Plan{Revision: 1}}
 	p.AssetCatalog.Manifest.Hash = "catalog-v2:" + digest
 	metadata := imageagent.GenerationProviderMetadata{Provider: "grsai", Model: aicapability.GRSaiProductImageModel,
@@ -35,10 +35,10 @@ func TestProviderUsageCountsEachCurrentImageOnceEvenWhenAnOutputIsUnavailable(t 
 	refs := []imageagent.ImageSourceObservation{{AssetID: "source", SHA256: digest}}
 	recipe := &imageagent.ImageSlotRecipe{Quote: quote, References: refs}
 	main := imageagent.Slot{ID: "main", Recipe: recipe}
-	detail := imageagent.Slot{ID: "detail", Recipe: recipe}
+	detail := imageagent.Slot{ID: "detail", Recipe: recipe, Status: imageagent.SlotStatusPending}
 	mainProjection := imageagent.SlotProjection{Slot: main, Attempt: 1, Closure: &imageagent.ImageSlotClosure{Kind: "provider_usage"}}
-	detailProjection := imageagent.SlotProjection{Slot: detail, Attempt: 2}
-	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(run), PlanRevision: 1, SlotID: detail.ID, Attempt: detailProjection.Attempt}
+	detailProjection := imageagent.SlotProjection{Slot: detail}
+	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(run), PlanRevision: 1, SlotID: detail.ID, Attempt: 1}
 	fact, err := imageagent.NewGenerationFact(imageagent.GenerationIntent{
 		Identity: id, MemberID: run.MemberID, CatalogHash: p.AssetCatalog.Manifest.Hash, SourceDigest: imageagent.ImageSourceBundleDigest(refs),
 		PromptVersion: metadata.PromptVersion, RouteReference: quote.RouteReference, CredentialReference: quote.CredentialReference,
@@ -59,27 +59,38 @@ func TestProviderUsageCountsEachCurrentImageOnceEvenWhenAnOutputIsUnavailable(t 
 		require.Equal(t, id, actual, "only read the unclosed slot's current attempt")
 		return fact, nil
 	})}
-	mainCount, err := a.providerUsageSlotCount(ctx, p, main, mainProjection)
+	mainCount, accepted, err := a.providerUsageSlotObservation(ctx, p, main, mainProjection)
 	require.NoError(t, err)
-	detailCount, err := a.providerUsageSlotCount(ctx, p, detail, detailProjection)
+	require.False(t, accepted)
+	detailCount, accepted, err := a.providerUsageSlotObservation(ctx, p, detail, detailProjection)
 	require.NoError(t, err)
+	require.True(t, accepted)
 	require.EqualValues(t, 1, mainCount+detailCount)
+	detailProjection.Attempt = 1
+	detailProjection.Slot.Status = imageagent.SlotStatusBlocked
+	_, accepted, err = a.providerUsageSlotObservation(ctx, p, detail, detailProjection)
+	require.NoError(t, err)
+	require.False(t, accepted)
 
 	fact, err = fact.RecordSuccess(imageagent.GenerationSuccess{ResponseID: task, ResultDigest: digest, ProviderImageCount: 1,
 		ResultUnavailable: "invalid_result"})
 	require.NoError(t, err)
-	detailCount, err = a.providerUsageSlotCount(ctx, p, detail, detailProjection)
+	detailCount, accepted, err = a.providerUsageSlotObservation(ctx, p, detail, detailProjection)
 	require.NoError(t, err)
+	require.False(t, accepted)
 	require.EqualValues(t, 2, mainCount+detailCount)
-	detailProjection.Attempt = 1
+	detailProjection.Attempt = 2
 	a.generationFacts = imageReleaseFactReader(func(context.Context, imageagent.SlotExternalEffectIdentity) (imageagent.GenerationFact, error) {
 		return fact, nil
 	})
-	_, err = a.providerUsageSlotCount(ctx, p, detail, detailProjection)
+	_, _, err = a.providerUsageSlotObservation(ctx, p, detail, detailProjection)
 	require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
 }
 
-type imageSetRequestCapabilitySource struct{ calls int }
+type imageSetRequestCapabilitySource struct {
+	calls       int
+	privateOnly bool
+}
 
 func (s *imageSetRequestCapabilitySource) ReadImageSetSource(ctx context.Context, id imageagent.ExecutionIdentity, input imageagent.PrepareImageSetInput) (imageagent.ImageSetPreparation, error) {
 	s.calls++
@@ -87,7 +98,33 @@ func (s *imageSetRequestCapabilitySource) ReadImageSetSource(ctx context.Context
 	if !ok || capability.bearerToken != "controlled-request-token" || capability.actorID != id.UserID || capability.effectiveOrganizationID != id.TenantID || input.ContextID != id.BusinessTaskID {
 		return imageagent.ImageSetPreparation{}, imageagent.ErrIdentityRequired
 	}
-	return imageagent.ImageSetPreparation{Source: imageagent.ImageSourceBinding{OperationID: input.ContextID}}, nil
+	if s.privateOnly && (!input.ListManagedOriginals || !input.DescribeOriginalSource) {
+		return imageagent.ImageSetPreparation{}, imageagent.ErrValidation
+	}
+	return imageagent.ImageSetPreparation{Source: imageagent.ImageSourceBinding{OperationID: input.ContextID}, OwnProduct: s.privateOnly}, nil
+}
+
+func TestImageModelOptionsIncludeAProductWithOnlyPrivateOriginals(t *testing.T) {
+	const sourceID = "d1abe8da-b381-4924-8d15-d79bdbfacf70"
+	source := &imageSetRequestCapabilitySource{privateOnly: true}
+	service, err := imageagent.NewService(imageSetHTTPRepository{}, imageSetHTTPWorkflow{}, closedImageSetCatalog{}, imageagent.WithOrganizationScope())
+	require.NoError(t, err)
+	module := fullImageModule{application: &fullImageApplication{service: service, readSources: source, quotes: platformDefaultReadinessQuote{}},
+		bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
+	router := gin.New()
+	for _, route := range module.routes() {
+		router.Handle(route.Method, route.Path, route.Handler)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/workbench/supply-preparations/sources/"+sourceID+"/images/model-options", nil)
+	request.Header.Set("Authorization", "Bearer controlled-request-token")
+	request = request.WithContext(authidentity.WithAuthenticatedIdentity(request.Context(), authidentity.AuthenticatedIdentity{
+		TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member", TokenExpiresAt: time.Now().Add(time.Hour),
+	}))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), "platform-product-image-default")
+	require.Equal(t, 1, source.calls)
 }
 
 func TestFullImageHTTPBindsActualRequestCredentialAndRejectsInvalidSessions(t *testing.T) {

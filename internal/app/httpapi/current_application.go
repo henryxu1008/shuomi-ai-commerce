@@ -809,28 +809,45 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 	}
 	var savedObservations *o.Service
-	if supplied.fulfillments > 0 {
-		if supplied.fulfillments != 1 || supplied.fulfillment == nil || supplied.storeCenters != 1 || supplied.storeCenterDB == nil || supplied.officialStoreApplications == nil {
-			return nil, errors.New("fulfillment requires current Store composition")
-		}
+	if supplied.fulfillments > 0 && (supplied.fulfillments != 1 || supplied.fulfillment == nil || supplied.storeCenters != 1 || supplied.storeCenterDB == nil || supplied.officialStoreApplications == nil) {
+		return nil, errors.New("fulfillment requires current Store composition")
+	}
+	if supplied.storeCenters == 1 {
 		resolver, ok := workbench.authDependencies.organizationResolver.(*workbenchcontext.Resolver)
-		if !ok || resolver == nil {
-			return nil, errors.New("fulfillment requires current organization resolver")
+		var authorization fulfillmentapp.Authorization
+		if ok && resolver != nil {
+			authorization = fulfillmentapp.Authorization{
+				Client: zitadelruntime.NewAuthorizationClient(cfg.ListingKit.Zitadel.AuthorizationAPIURL, &http.Client{Timeout: 5 * time.Second}),
+				ServiceToken: func(context.Context) (string, error) {
+					return cfg.ListingKit.Zitadel.TenantDirectoryToken, nil
+				},
+				ProjectID:          cfg.ListingKit.Zitadel.ProjectID,
+				Permissions:        authorizer,
+				OrganizationStatus: resolver.BusinessStatusChecker(),
+			}
 		}
-		stores, err := storecenter.NewMemberScopedStoreRepository(supplied.storeCenterDB, currentStoreMemberAuthorizer{authorizer: authorizer})
-		if err != nil {
-			return nil, err
+		bind := (productReviewCapabilityBinder{now: time.Now}).Bind
+		if supplied.fulfillment == nil {
+			modules = append(modules, fulfillmentmodule.NewUnconfigured(authorization, bind))
+		} else {
+			if !ok || resolver == nil {
+				return nil, errors.New("fulfillment requires current organization resolver")
+			}
+			stores, err := storecenter.NewMemberScopedStoreRepository(supplied.storeCenterDB, currentStoreMemberAuthorizer{authorizer: authorizer})
+			if err != nil {
+				return nil, err
+			}
+			d := *supplied.fulfillment
+			d.Stores = stores
+			d.Applications = supplied.officialStoreApplications
+			d.Authorization = authorization
+			d.Bind = bind
+			module, err := fulfillmentmodule.New(ctx, d)
+			if err != nil {
+				return nil, err
+			}
+			modules = append(modules, module)
 		}
-		d := *supplied.fulfillment
-		d.Stores = stores
-		d.Applications = supplied.officialStoreApplications
-		d.Authorization = fulfillmentapp.Authorization{Client: zitadelruntime.NewAuthorizationClient(cfg.ListingKit.Zitadel.AuthorizationAPIURL, &http.Client{Timeout: 5 * time.Second}), ServiceToken: func(context.Context) (string, error) { return cfg.ListingKit.Zitadel.TenantDirectoryToken, nil }, ProjectID: cfg.ListingKit.Zitadel.ProjectID, Permissions: authorizer, OrganizationStatus: resolver.BusinessStatusChecker()}
-		d.Bind = (productReviewCapabilityBinder{now: time.Now}).Bind
-		module, err := fulfillmentmodule.New(ctx, d)
-		if err != nil {
-			return nil, err
-		}
-		modules = append(modules, module)
 	}
 	if supplied.storeObservations > 0 {
 		module, err := buildCurrentStoreObservations(ctx, supplied.storeCenterDB, *supplied.storeObservationDependencies, *workbench.authDependencies, authorizer, supplied.officialStoreApplications, cfg, storeCapabilities)
@@ -1286,7 +1303,14 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			if productRuntime != nil && productRuntime.content != nil {
 				confirmedCopy = imageTextReviewReader{content: productRuntime.content}
 			}
-			full, dependencies, e := buildFullImageApplication(ctx, supplied.productAcquisitionDB, supplied.imageAgentDB, supplied.fullImages.WorkerDB, supplied.agentConfigurationDB, supplied.commercialOwnerDB, supplied.fullImages.AssetDB, supplied.imageAgentWorkflows, products, live, supplyRuntime, imagePreparationSources, cfg, supplied.fullImages.WorkerConfig, supplied.productCollections == 1, logger, supplied.fullImages.CurrentImagePolicies, supplied.fullImages.ChannelCredentials, confirmedCopy, supplied.collectionSourceMedia)
+			policies := supplied.fullImages.CurrentImagePolicies
+			if cfg.ImageAgent.Generation.PlatformDefaultProductImage {
+				if supplied.modelRoutePricing == nil || supplied.modelRoutePricing.PlatformChannels == nil || supplied.modelRoutePricing.PlatformChannels.Service == nil || policies == nil {
+					return nil, errors.New("platform product image default requires the platform model owner")
+				}
+				policies = productImagePolicies{SharedCategoryReader: policies, ProductImageDefaultReader: supplied.modelRoutePricing.PlatformChannels.Service}
+			}
+			full, dependencies, e := buildFullImageApplication(ctx, supplied.productAcquisitionDB, supplied.imageAgentDB, supplied.fullImages.WorkerDB, supplied.agentConfigurationDB, supplied.commercialOwnerDB, supplied.fullImages.AssetDB, supplied.imageAgentWorkflows, products, live, supplyRuntime, imagePreparationSources, cfg, supplied.fullImages.WorkerConfig, supplied.productCollections == 1, logger, policies, supplied.fullImages.ChannelCredentials, confirmedCopy, supplied.collectionSourceMedia)
 			if e != nil {
 				return nil, fmt.Errorf("build full image application: %w", e)
 			}
@@ -1494,6 +1518,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 
 		if workbench.handler != nil {
 			workbench.handler.SetProjectCenterAvailable(true)
+			workbench.handler.SetProjectExecutionAvailable(projectChat != nil && projectChat.projectExecution != nil)
 			workbench.handler.SetMarketResearchAvailable(supplied.marketResearchDB != nil)
 		}
 	}
@@ -1902,10 +1927,9 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 		return errors.New("private draft trial excludes market/POD services")
 	}
 	admitted := append([]currentApplicationRoute(nil), currentWorkbenchApplicationRoutes...)
-	if optional.Fulfillment {
-		for _, route := range (*fulfillmentmodule.Module)(nil).Routes() {
-			admitted = append(admitted, currentApplicationRoute{Method: route.Method, Path: route.Path})
-		}
+	fulfillmentRoutes := currentFulfillmentRoutes(optional)
+	for _, route := range fulfillmentRoutes {
+		admitted = append(admitted, currentApplicationRoute{Method: route.Method, Path: route.Path})
 	}
 	if optional.DataServices {
 		for _, r := range datahttp.BuildRoutes(datahttp.Dependencies{}) {
@@ -2633,10 +2657,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			}
 		}
 		if strings.HasPrefix(descriptor.Path, fulfillmentmodule.BasePath) {
-			if !optional.Fulfillment {
-				return errors.New("fulfillment feature not admitted")
-			}
-			if err := validateFulfillmentDescriptor(descriptor); err != nil {
+			if err := validateFulfillmentDescriptor(descriptor, fulfillmentRoutes); err != nil {
 				return err
 			}
 		}
@@ -2859,7 +2880,8 @@ func buildCurrentApplicationHTTPServer(routes []httproute.Descriptor, dependenci
 				return
 			}
 		}
-		if isProductAgentHTTPPath(request.URL.Path) || request.Method == http.MethodPost && (isResearchAnalysisRunHTTPPath(request.URL.Path) || isImageAnalysisConfirmHTTPPath(request.URL.Path) || isListingMaterialsHTTPPath(request.URL.Path) || isContextAgentRunHTTPPath(request.URL.Path, productSelectionBase) || isContextAgentRunHTTPPath(request.URL.Path, shopDiagnosisBase) || strings.HasPrefix(request.URL.Path, ownIntakeBase+"/")) {
+		projectPlanGeneration := request.Method == http.MethodPost && isProjectPlanGenerationHTTPPath(request.URL.Path)
+		if projectPlanGeneration || isProductAgentHTTPPath(request.URL.Path) || request.Method == http.MethodPost && (isResearchAnalysisRunHTTPPath(request.URL.Path) || isImageAnalysisConfirmHTTPPath(request.URL.Path) || isListingMaterialsHTTPPath(request.URL.Path) || isContextAgentRunHTTPPath(request.URL.Path, productSelectionBase) || isContextAgentRunHTTPPath(request.URL.Path, shopDiagnosisBase) || strings.HasPrefix(request.URL.Path, ownIntakeBase+"/")) {
 			// Bounded synchronous model and materials commit paths need a longer response.
 			// Header/body read timeouts and all other route deadlines stay intact.
 			if err := http.NewResponseController(writer).SetWriteDeadline(time.Now().Add(125 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {

@@ -57,15 +57,9 @@ func generationOutputRecovery(fetch func(context.Context, string) ([]byte, error
 		var sourceURL, sourceID string
 		if artwork == nil {
 			sourceID = input.Slot.SourceAssetIDs[0]
-			for _, asset := range input.AssetCatalog.Assets {
-				if asset.ID == input.Slot.SourceAssetIDs[0] && asset.Type == imageagent.AuthorizedAssetSource {
-					sourceURL = asset.SourceURL
-					if sourceURL == "" {
-						sourceURL = asset.URL
-					}
-				}
-			}
-			if _, err := imageagent.ValidateSafeImageURL(sourceURL); err != nil {
+			var err error
+			sourceURL, err = generationOutputSourceURL(input, fact.Intent, sourceID)
+			if err != nil {
 				return bad("validate_source")
 			}
 		}
@@ -123,6 +117,31 @@ func generationOutputRecovery(fetch func(context.Context, string) ([]byte, error
 		}
 		return imageagent.SlotGeneratedOutput{SlotID: input.Slot.ID, Attempt: input.Attempt, SourceAssetID: sourceID, Assets: []imageagent.GeneratedAsset{{Bytes: append([]byte(nil), data...), ContentType: contentType, Width: width, Height: height, SourceURL: sourceURL, Operations: []string{operation}, ProviderReceiptID: fact.Success.RequestID, Artwork: artwork}}}, nil
 	}
+}
+
+func generationOutputSourceURL(input imageagent.SlotExecutionInput, intent imageagent.GenerationIntent, sourceID string) (string, error) {
+	managed, err := imageagent.ResolveManagedImageSetOriginal(input, sourceID)
+	if err != nil {
+		return "", err
+	}
+	if managed.ID != "" {
+		if !input.Slot.Recipe.Quote.MatchesGenerationIntent(intent) {
+			return "", imageagent.ErrValidation
+		}
+		// Candidate provenance carries the private original's ID.
+		return "", nil
+	}
+	catalog, err := imageagent.NormalizeAssetCatalog(input.AssetCatalog)
+	if err != nil || catalog.Manifest.Hash != intent.CatalogHash {
+		return "", imageagent.ErrValidation
+	}
+	for _, asset := range catalog.Assets {
+		if asset.ID != sourceID || asset.Type != imageagent.AuthorizedAssetSource {
+			continue
+		}
+		return imageagent.ValidateSafeImageURL(asset.SourceURL)
+	}
+	return "", imageagent.ErrValidation
 }
 
 func normalizeOwnedProductImagePNG(data []byte, contentType string, width, height int) ([]byte, error) {

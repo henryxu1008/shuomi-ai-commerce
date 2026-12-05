@@ -5,7 +5,12 @@ import { modelOption, modelReference, routeFact } from "./model-route-pricing";
 const uc = z.string().regex(/^uc-[0-9a-f-]{36}$/);
 const platformOwner = "platform-model-channel-owner";
 const platformConnection = managedConnection.refine(value => value.organizationId === platformOwner && uc.safeParse(value.connectionId).success);
-const publication = z.strictObject({connectionId: uc, priceId: z.union([routeFact, z.literal("")]), organizations: z.array(routeFact).max(128)});
+const organizations = z.array(routeFact).max(128);
+const priceId = z.union([routeFact, z.literal("")]);
+const textModelInput = z.strictObject({model: routeFact, priceId, organizations});
+const textModel = textModelInput.extend({version: routeFact, publicationVersion: routeFact});
+const publicationInput = z.strictObject({connectionId: uc, priceId, organizations});
+const publication = publicationInput.extend({textModels: z.array(textModel).max(32).optional()});
 const context = {organizationId: routeFact};
 const receipt = {...context, actorId: routeFact, requestKey: routeFact};
 
@@ -16,16 +21,34 @@ export const currentTextChoice = z.strictObject({...context, view: z.strictObjec
 const selectTextChoice = z.strictObject({expectedRevision: routeFact, reference: modelReference, quote: routeFact, expectedMemberId: routeFact});
 const textChoiceReceipt = z.strictObject({...receipt, revision: routeFact, reference: modelReference});
 
-export const platformChannelList = z.strictObject({...context, canWrite: z.boolean(),
- channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact})).max(128),
+export const platformChannelList = z.strictObject({...context, canWrite: z.boolean(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
+ openAIResponsesRegistration: z.boolean().optional(), openAIResponsesOrganizations: organizations.optional(),
+ bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(), bailianVerificationAvailable:z.boolean().optional(), bailianShortTaskVerificationAvailable:z.boolean().optional(),
+ channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, verifiedTextModels:z.array(routeFact).max(32).optional()})).max(128),
  organizations: z.array(routeFact).max(128),
 });
 const platformCreate = z.strictObject({expectedMemberId: routeFact, name: channelName, template: channelTemplate, baseUrl: channelBaseUrl.optional(), apiKey: channelAPIKey});
 const platformCreateReceipt = z.strictObject({...receipt,result:z.strictObject({registration:channelRegistration,connection:platformConnection})});
-const platformPublish = z.strictObject({expectedMemberId: routeFact, expectedRevision: routeFact, channel: publication});
+const platformPublish = z.strictObject({expectedMemberId: routeFact, expectedRevision: routeFact, channel: publicationInput, textModel: textModelInput.optional()});
 const platformPublishReceipt = z.strictObject({...receipt,revision:routeFact,result:publication});
+const platformProductImageDefault = z.discriminatedUnion("enabled",[
+ z.strictObject({enabled:z.literal(false)}),
+ z.strictObject({enabled:z.literal(true),connectionId:uc,priceId:routeFact,deadlineSeconds:z.number().int().min(1).max(300)}),
+]);
+export const currentPlatformProductImageDefault = z.strictObject({...context,revision:routeFact,result:platformProductImageDefault});
+const platformProductImagePublish = z.strictObject({expectedMemberId:routeFact,expectedRevision:routeFact,default:platformProductImageDefault});
+const platformProductImageReceipt = z.strictObject({...receipt,revision:routeFact,result:platformProductImageDefault});
 const platformCredential = z.union(credentialInput.options.map(option=>option.extend({expectedMemberId:routeFact})));
 const platformCredentialReceipt = z.strictObject({...receipt,result:credentialReceipt.shape.receipt.refine(r=>r.organizationId===platformOwner)});
+const bailianUsage = z.strictObject({inputTokens:z.number().int().positive(),outputTokens:z.number().int().positive(),referenceCostMicros:z.number().int().nonnegative()});
+const bailianVerification = z.strictObject({connectionId:uc,status:z.enum(["not-started","checking","verified","not-verified","unconfirmed"]),
+ normal:bailianUsage.optional(),capped:bailianUsage.optional(),checkedAt:z.iso.datetime({offset:true}).optional()});
+export const currentBailianVerification = z.strictObject({...context,result:bailianVerification});
+export const bailianVerificationReceipt = z.strictObject({...receipt,result:bailianVerification});
+const bailianShortTaskVerification = bailianVerification.extend({mode:z.literal("short-task")});
+export const currentBailianShortTaskVerification = z.strictObject({...context,result:bailianShortTaskVerification});
+export const bailianShortTaskVerificationReceipt = z.strictObject({...receipt,result:bailianShortTaskVerification});
+const bailianVerificationInput = z.strictObject({expectedMemberId:routeFact,credentialRevision:z.string().regex(/^[1-9][0-9]{0,18}$/)});
 
 export function selectionEndpoint(parts: string[], method: string) {
  const [family, first, second, third, fourth] = parts;
@@ -36,11 +59,24 @@ export function selectionEndpoint(parts: string[], method: string) {
   if (post && length === 3 && second === "select") return {input:selectTextChoice,output:textChoiceReceipt};
   if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:textChoiceReceipt,receiptKey:third};
  }
+ if (family === "platform-product-image-default") {
+  if (get && length === 1) return {output:currentPlatformProductImageDefault};
+  if (post && length === 2 && first === "publish") return {input:platformProductImagePublish,output:platformProductImageReceipt};
+  if (get && length === 3 && first === "receipts" && routeFact.safeParse(second).success) return {output:platformProductImageReceipt,receiptKey:second};
+ }
  if (family !== "platform-channels") return;
  if (get && length === 1) return {output:platformChannelList};
  if (post && length === 2 && first === "create") return {input:platformCreate,output:platformCreateReceipt};
  if (get && length === 4 && first==="create" && second==="receipts" && routeFact.safeParse(third).success) return {output:platformCreateReceipt,receiptKey:third};
  if (!uc.safeParse(first).success) return;
+ if (length === 3 && second === "bailian-verification") {
+  if (get) return {output:currentBailianVerification,connectionId:first};
+  if (post) return {input:bailianVerificationInput,output:bailianVerificationReceipt,connectionId:first};
+ }
+ if (length === 3 && second === "bailian-short-task-verification") {
+  if (get) return {output:currentBailianShortTaskVerification,connectionId:first};
+  if (post) return {input:bailianVerificationInput,output:bailianShortTaskVerificationReceipt,connectionId:first};
+ }
  if (post && length === 3 && second==="publish") return {input:platformPublish,output:platformPublishReceipt,connectionId:first};
  if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:platformPublishReceipt,receiptKey:third,connectionId:first};
  if (post && length === 3 && second==="credentials") return {input:platformCredential,output:platformCredentialReceipt,connectionId:first};

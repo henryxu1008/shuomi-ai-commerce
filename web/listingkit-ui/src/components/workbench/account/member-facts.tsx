@@ -1,5 +1,6 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
+import type { EnterpriseRoles } from "@/lib/api/enterprise-roles";
 import { getMemberSummary, MemberScope } from "@/lib/api/members";
 import { getInvitationSummary } from "@/lib/api/invitations";
 import { getAccountAudit } from "@/lib/api/account-audit";
@@ -49,14 +50,14 @@ export function MemberStats({ scope }: { scope: MemberScope }) {
         <small>当前企业管理员角色授权</small>
       </article>
       <article>
-        <span>邀请中</span>
-        <strong>{value(invites, invites.data?.pending)}</strong>
-        <small>尚未结束且未过期的正式邀请</small>
-      </article>
-      <article>
         <span>已停用</span>
         <strong>{value(summary, summary.data?.inactive)}</strong>
         <small>当前企业停用的授权</small>
+      </article>
+      <article>
+        <span>邀请中</span>
+        <strong>{value(invites, invites.data?.pending)}</strong>
+        <small>尚未结束且未过期的正式邀请</small>
       </article>
     </section>
   );
@@ -83,18 +84,66 @@ const names: Record<string, string> = {
   "workbench.commercial.purchase": "购买套餐",
   "workbench.commercial.wallet_topup": "钱包充值",
 };
-export function PermissionScope({ permissions }: { permissions: string[] }) {
-  return permissions.length ? (
+type NamedPermission = { id: string; label?: string };
+
+export function MemberPermissionDetails({ permissions, catalog, catalogLoading, catalogUnavailable }: {
+  permissions: readonly string[];
+  catalog: EnterpriseRoles["catalog"];
+  catalogLoading: boolean;
+  catalogUnavailable: boolean;
+}) {
+  const granted = [...new Set(permissions)];
+  const modules = catalog.filter(module => module.available);
+  const sections = new Map<string, NamedPermission[]>(modules.map(module => [module.group, []]));
+  for (const id of granted) {
+    const matches = modules.filter(module => module.permissions.includes(id));
+    const groups = new Set(matches.map(module => module.group));
+    const group = groups.size > 1 ? "跨模块权限" : ([...groups][0] ?? "其他权限");
+    const exactLabels = new Set(matches.filter(module => module.permissions.length === 1).map(module => module.label));
+    const label = Object.hasOwn(names, id) ? names[id] : exactLabels.size === 1 ? [...exactLabels][0] : undefined;
+    const section = sections.get(group) ?? [];
+    section.push({ id, label });
+    sections.set(group, section);
+  }
+  if (!granted.length) {
+    return <p className={styles.permissionSummary}><span>已授予权限</span><span>无已授予权限</span></p>;
+  }
+  return <details className={styles.permissionDetails}>
+    <summary className={styles.permissionSummary}><span>已授予权限</span><span>共 {granted.length} 项权限</span></summary>
+    <section className={styles.permissionBody} aria-label="权限明细">
+      {catalogLoading && <p role="status">正在读取权限分类…</p>}
+      {catalogUnavailable && <p role="status">暂时无法按模块分类。</p>}
+      <div className={styles.permissionGroups}>
+        {[...sections].filter(([, items]) => items.length > 0).map(([group, items]) => {
+          const named = items.filter(item => item.label);
+          const unnamed = items.length - named.length;
+          return <section key={group} className={styles.permissionGroup}>
+            <header><h4>{group}</h4><span>{items.length} 项</span></header>
+            {named.length > 0 && <ul>{named.map(item => <li key={item.id}>{item.label}</li>)}</ul>}
+            {named.length > 0 && unnamed > 0 && <p>另有 {unnamed} 项权限</p>}
+          </section>;
+        })}
+      </div>
+    </section>
+  </details>;
+}
+
+export function PermissionScope({ permissions }: { permissions: readonly string[] }) {
+  const granted = [...new Set(permissions)];
+  if (granted.length === 0) return <span>无已授予权限</span>;
+
+  const named = granted.filter(permission => Object.hasOwn(names, permission));
+  const unnamedCount = granted.length - named.length;
+  if (named.length === 0) return <span>{granted.length} 项权限</span>;
+
+  return (
     <details>
-      <summary>{permissions.length} 项权限</summary>
+      <summary>{granted.length} 项权限</summary>
       <ul>
-        {permissions.map((permission) => (
-          <li key={permission}>{names[permission] ?? "其他已授予权限"}</li>
-        ))}
+        {named.map(permission => <li key={permission}>{names[permission]}</li>)}
+        {unnamedCount > 0 && <li>另有 {unnamedCount} 项权限</li>}
       </ul>
     </details>
-  ) : (
-    <span>无已授予权限</span>
   );
 }
 export function RecentMemberActivity({

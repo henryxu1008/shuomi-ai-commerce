@@ -43,6 +43,11 @@ type Module struct {
 func (Module) Name() string                         { return "fulfillment" }
 func (Module) Enabled(c *config.Config) bool        { return c != nil && c.Workbench.Enabled }
 func (m *Module) Register(r *kernel.Registry) error { r.AddRoutes(m.Routes()...); return nil }
+
+func NewUnconfigured(authorization app.Authorization, bind func(context.Context, string) (context.Context, error)) *Module {
+	return &Module{dependencies: Dependencies{Authorization: authorization, Bind: bind}}
+}
+
 func New(ctx context.Context, d Dependencies) (*Module, error) {
 	if d.Configuration == nil || len(d.Configuration.ERPs) == 0 || d.Starter == nil || d.NewWorker == nil || d.Lifecycle == nil || d.Stores == nil || d.Applications == nil || d.Bind == nil {
 		return nil, f.ErrUnavailable
@@ -76,16 +81,35 @@ func New(ctx context.Context, d Dependencies) (*Module, error) {
 	return module, nil
 }
 func (m *Module) Routes() []httproute.Descriptor {
-	routes := []httproute.Descriptor{}
-	for _, spec := range []struct{ Method, Path string }{{"GET", "/capabilities"}, {"POST", "/commands"}} {
-		routes = append(routes, httproute.Descriptor{Method: spec.Method, Path: BasePath + spec.Path, Module: "fulfillment", Permission: "workbench.fulfillment.read", AuthPolicy: httproute.AuthPolicyCurrentIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite, RequestTimeout: 60 * time.Second, RejectUnreadRequestBody: spec.Method == "GET", Handler: func(c *gin.Context) { m.handle(c, spec.Method) }})
+	routes := []httproute.Descriptor{m.CapabilitiesRoute()}
+	if m.Service != nil {
+		routes = append(routes, m.CommandsRoute())
 	}
 	return routes
 }
+
+func (m *Module) CapabilitiesRoute() httproute.Descriptor {
+	return m.route(http.MethodGet, "/capabilities")
+}
+
+func (m *Module) CommandsRoute() httproute.Descriptor {
+	return m.route(http.MethodPost, "/commands")
+}
+
+func (m *Module) route(method, path string) httproute.Descriptor {
+	return httproute.Descriptor{
+		Method: method, Path: BasePath + path, Module: "fulfillment",
+		Permission: "workbench.fulfillment.read", AuthPolicy: httproute.AuthPolicyCurrentIdentity,
+		OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite,
+		RequestTimeout:           60 * time.Second, RejectUnreadRequestBody: method == http.MethodGet,
+		Handler: func(c *gin.Context) { m.handle(c, method) },
+	}
+}
+
 func (m *Module) handle(c *gin.Context, method string) {
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
-	if m == nil || m.Service == nil || m.dependencies.Bind == nil || c.Request.URL.RawQuery != "" {
+	if m == nil || m.dependencies.Bind == nil || c.Request.URL.RawQuery != "" {
 		failure(c, f.ErrUnavailable)
 		return
 	}
@@ -100,7 +124,7 @@ func (m *Module) handle(c *gin.Context, method string) {
 		return
 	}
 	scope := f.Scope{OrganizationID: identity.EffectiveOrganizationID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
-	if method == "GET" {
+	if method == http.MethodGet {
 		if c.Request.ContentLength != 0 {
 			failure(c, f.ErrInvalid)
 			return
@@ -110,10 +134,11 @@ func (m *Module) handle(c *gin.Context, method string) {
 			failure(c, err)
 			return
 		}
-		c.JSON(200, gin.H{"available": m.dependencies.Lifecycle.Ready() && m.Service.ERPs[scope.OrganizationID] != nil, "addressConfigured": m.address[scope.OrganizationID], "realPlatformValidation": "NOT_RUN"})
+		available := m.Service != nil && m.dependencies.Lifecycle.Ready() && m.Service.ERPs[scope.OrganizationID] != nil
+		c.JSON(http.StatusOK, gin.H{"available": available, "addressConfigured": m.address[scope.OrganizationID], "realPlatformValidation": "NOT_RUN"})
 		return
 	}
-	if !m.dependencies.Lifecycle.Ready() {
+	if m.Service == nil || !m.dependencies.Lifecycle.Ready() {
 		failure(c, f.ErrUnavailable)
 		return
 	}

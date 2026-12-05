@@ -1,11 +1,41 @@
 // Console navigation and route breadcrumbs. A route is not a permission grant.
 import { researchWorkflows } from "./research-navigation";
 import { listingHome, listingStages } from "./listing-navigation";
+import { modelServicesPath, platformModelServicesPath } from "../contracts/model-services-navigation";
 export type ConsoleNavNode = { label: string; href: string; availability: "connected" | "unavailable"; children?: readonly ConsoleNavNode[]; disclosureOnly?: boolean };
 export const purchaseManagementHref = "/workbench/store-orders/fulfill?step=purchase";
 export const onlineAcquisitionHref = "/workbench/supply/acquisition";
 export const amazonRealtimeAcquisitionAnchor = "amazon-realtime-acquisition";
 export const amazonRealtimeAcquisitionHref = "/workbench/supply/acquisition/amazon";
+export const supplyApplicationsHref = "/workbench/supply/applications";
+
+export function supplyApplicationDestination(permissions: readonly string[]) {
+  const canReadOverview = ["workbench.supply-market.read", "workbench.supply-market.apply", "workbench.collection.read", "workbench.collection.manage"]
+    .every(permission => permissions.includes(permission));
+  return canReadOverview ? supplyApplicationsHref : `${supplyApplicationsHref}/progress`;
+}
+
+export function availableDataServiceEntries({ dataServicesAvailable, productCollectionsAvailable, productAcquisitionAvailable, permissions }: {
+  dataServicesAvailable?: boolean;
+  productCollectionsAvailable?: boolean;
+  productAcquisitionAvailable?: boolean;
+  permissions: readonly string[];
+}) {
+  const market = !!dataServicesAvailable && permissions.includes("workbench.data-market.use")
+    && permissions.includes("workbench.collection.manage");
+  const acquisition1688 = !!productAcquisitionAvailable && permissions.includes("product_sourcing.write");
+  // The acquisition hub opens 1688 first when that platform is mounted.
+  const acquisitionHref = market || acquisition1688
+    ? productAcquisitionAvailable && !acquisition1688 ? amazonRealtimeAcquisitionHref : onlineAcquisitionHref
+    : undefined;
+  return {
+    market,
+    api: !!dataServicesAvailable && permissions.includes("workbench.data-api.manage"),
+    mine: !!productCollectionsAvailable && permissions.includes("workbench.collection.read"),
+    acquisition1688,
+    acquisitionHref,
+  };
+}
 const researchMenus: readonly ConsoleNavNode[] = researchWorkflows.map(workflow => ({
   label: workflow.label, href: workflow.root, availability: "unavailable",
   children: workflow.phases.flatMap(phase => phase.steps.map(step => ({
@@ -64,7 +94,7 @@ export const consoleNavigation: readonly ConsoleNavNode[] = [
   pending("AI工作台", "ai", [
     { label: "硕米Chat", href: "/workbench/ai/chat", availability: "connected", children: [{ label: "新建会话", href: "/workbench/ai/chat/new", availability: "connected" }, { label: "最近会话", href: "/workbench/ai/chat/recent", availability: "connected" }, { label: "收藏会话", href: "/workbench/ai/chat/saved", availability: "connected" }] },
     { label: "任务中心", href: "/workbench/ai/tasks", availability: "connected", children: [{ label: "进行中", href: "/workbench/ai/tasks/running", availability: "connected" }, { label: "待确认", href: "/workbench/ai/tasks/pending", availability: "connected" }, { label: "已完成", href: "/workbench/ai/tasks/completed", availability: "connected" }, { label: "异常任务", href: "/workbench/ai/tasks/errors", availability: "connected" }] },
-    {label:"项目中心",href:"/workbench/ai/projects",availability:"connected",children:[{label:"进行中项目",href:"/workbench/ai/projects/active",availability:"connected"},{label:"最近访问",href:"/workbench/ai/projects/recent",availability:"connected"},{label:"项目模板",href:"/workbench/ai/projects/templates",availability:"connected"},{label:"已归档",href:"/workbench/ai/projects/archived",availability:"connected"}]}, pending("知识库", "ai/knowledge", [pending("官方知识库", "ai/knowledge/official"), pending("我的知识库", "ai/knowledge/mine")]), {label:"技能库",href:"/workbench/agents/skills",availability:"connected",children:[{label:"官方模板",href:"/workbench/agents/skills/official",availability:"connected"},{label:"我的技能",href:"/workbench/agents/skills/mine",availability:"connected"},{label:"团队技能",href:"/workbench/agents/skills/team",availability:"connected"}]}, pending("我的报告", "ai/reports", [pending("最近报告", "ai/reports/recent"), pending("收藏报告", "ai/reports/favorites"), pending("全部报告", "ai/reports/all")]),
+    {label:"项目中心",href:"/workbench/ai/projects",availability:"connected",children:[{label:"我的项目",href:"/workbench/ai/projects/active",availability:"connected"},{label:"最近访问",href:"/workbench/ai/projects/recent",availability:"connected"},{label:"项目模板",href:"/workbench/ai/projects/templates",availability:"connected"},{label:"已归档",href:"/workbench/ai/projects/archived",availability:"connected"}]}, pending("知识库", "ai/knowledge", [pending("官方知识库", "ai/knowledge/official"), pending("我的知识库", "ai/knowledge/mine")]), {label:"技能库",href:"/workbench/agents/skills",availability:"connected",children:[{label:"官方模板",href:"/workbench/agents/skills/official",availability:"connected"},{label:"我的技能",href:"/workbench/agents/skills/mine",availability:"connected"},{label:"团队技能",href:"/workbench/agents/skills/team",availability:"connected"}]}, pending("我的报告", "ai/reports", [pending("最近报告", "ai/reports/recent"), pending("收藏报告", "ai/reports/favorites"), pending("全部报告", "ai/reports/all")]),
   ]),
   ...researchMenus,
   pending("供应市场", "supply", [
@@ -89,7 +119,7 @@ export const consoleNavigation: readonly ConsoleNavNode[] = [
       { label: "经营画像", href: "/workbench/account/profile/business", availability: "connected" },
       { label: "认证信息", href: "/workbench/account/profile/verification", availability: "connected" },
     ] },
-    { label: "企业空间", href: "/workbench/account/organization", availability: "connected", children: [{ label: "成员与权限", href: "/workbench/account/organization/members", availability: "connected" }, { label: "资源与额度", href: "/workbench/account/organization/resources", availability: "connected" }, { label: "操作记录", href: "/workbench/account/organization/audit", availability: "connected" }] },
+    { label: "企业空间", href: "/workbench/account/organization", availability: "connected", children: [{ label: "成员管理", href: "/workbench/account/organization/members", availability: "connected" }, { label: "角色权限", href: "/workbench/account/organization/roles", availability: "connected" }, { label: "资源与额度", href: "/workbench/account/organization/resources", availability: "connected" }, { label: "操作记录", href: "/workbench/account/organization/audit", availability: "connected" }] },
     { label: "推广与收益", href: "/workbench/account/referrals", availability: "connected", children: [
       { label: "推广中心", href: "/workbench/account/referrals/center", availability: "connected" },
       { label: "收益明细", href: "/workbench/account/referrals/earnings", availability: "connected" },
@@ -203,7 +233,8 @@ export function findConsoleRoute(pathname: string): ConsoleRoute | undefined {
     return { node, trail: [...parent.trail, node] };
   }
   if (
-    pathname === "/workbench/account/organization/model-route-pricing" ||
+    pathname === modelServicesPath ||
+    pathname === platformModelServicesPath ||
     pathname === "/workbench/account/organization/kernel-releases" ||
     pathname === "/workbench/account/organization/kernel-releases/new" ||
     pathname === "/workbench/account/organization/data-row-pricing"

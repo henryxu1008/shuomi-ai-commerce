@@ -121,7 +121,9 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 	}
 	if resolved.reason != "" {
 		q.Channel, q.Model, q.Reason = "UNKNOWN", "UNKNOWN", resolved.reason
-		if resolved.reason != "PLATFORM_ACCESS_WITHDRAWN" && resolved.reason != "PLATFORM_BINDING_REPLACED" && resolved.reason != "PLATFORM_CHANNEL_UNAVAILABLE" {
+		if resolved.model != "" {
+			q.Model = resolved.model
+		} else if resolved.reason != "PLATFORM_ACCESS_WITHDRAWN" && resolved.reason != "PLATFORM_BINDING_REPLACED" && resolved.reason != "PLATFORM_CHANNEL_UNAVAILABLE" && resolved.reason != "MODEL_EVIDENCE_MISSING" {
 			q.Model = OpenAIQueryModel
 		}
 		return q, nil
@@ -161,6 +163,8 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 		return q, nil
 	}
 	q.BoundEvidenceVersion = first.BoundEvidenceVersion
+	officialResponses := first.Text != nil && first.Text.Profile.AdapterPolicyVersion == governed.OpenAIResponsesPolicy
+	bailianResponses := first.Text != nil && governed.IsBailianBusinessResponsesPolicy(first.Text.Profile.AdapterPolicyVersion)
 	usageOnly := resolved.billingMode == aicapability.ModelUsageOnly
 	now := c.now()
 	var price aicapability.OfficialModelTariff
@@ -190,7 +194,11 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			priceModel = first.ManufacturerModel
 		}
 		for _, entry := range published.Payload.PlatformPrices.Prices {
-			if entry.PlatformConnectionID != "" && (resolved.owner != credential.PlatformOwner || entry.PlatformConnectionID != first.ConnectionID) {
+			if entry.PlatformConnectionID != "" && (resolved.owner != credential.PlatformOwner || entry.PlatformConnectionID != first.ConnectionID) ||
+				officialResponses && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "USD" ||
+					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) ||
+				bailianResponses && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "CNY" ||
+					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) {
 				continue
 			}
 			if entry.ID != first.PriceID || entry.Model != priceModel || entry.Channel != q.Channel || now.Before(entry.EffectiveFrom) || !now.Before(entry.EffectiveUntil) {
@@ -211,7 +219,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			return q, nil
 		}
 		price, err = published.Payload.PlatformPrices.Resolve(first.PriceID, priceModel, q.Channel, now)
-		if err != nil {
+		if err != nil || resolved.verifiedShortTaskPriceVersion != "" && price.PriceVersion != resolved.verifiedShortTaskPriceVersion {
 			q.Reason = "PRICE_OR_FX_NOT_APPLICABLE"
 			return q, nil
 		}
@@ -306,6 +314,27 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				return q, nil
 			}
 			p.OfficialTariff = price
+			if officialResponses {
+				in, out, err := price.ReferenceCNYTextRates()
+				if err != nil || def.MaximumMicropoints <= 0 {
+					q.Reason = "COST_BOUND_MISSING"
+					return q, nil
+				}
+				p.Currency, p.CostPricingVersion = "CNY", price.PriceVersion
+				p.InputMicrosPerMillion, p.OutputMicrosPerMillion = in, out
+				if !governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability)) {
+					q.Reason = "CONSUMER_NOT_QUALIFIED"
+					return q, nil
+				}
+			}
+			if bailianResponses {
+				p.Currency, p.CostPricingVersion = "CNY", price.PriceVersion
+				p.InputMicrosPerMillion, p.OutputMicrosPerMillion = price.Rates.InputText, price.Rates.OutputText
+				if def.MaximumMicropoints <= 0 || !governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability)) {
+					q.Reason = "COST_BOUND_MISSING"
+					return q, nil
+				}
+			}
 			if p.Validate() != nil {
 				q.Reason = "CONSUMER_NOT_QUALIFIED"
 				return q, nil

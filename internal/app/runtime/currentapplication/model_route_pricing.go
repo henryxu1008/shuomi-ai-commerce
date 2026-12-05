@@ -19,10 +19,15 @@ import (
 // Opt-in per database. Bindings are private, deployment-admitted descriptors;
 // they do not select a current route. No credentials or published rates live here.
 type ModelRoutePricingConfig struct {
-	PlatformMaintainerOrganization string                 `json:"platformMaintainerOrganization,omitempty"`
-	Writer                         *DatabaseConfig        `json:"writer,omitempty"`
-	Bindings                       []qualified.Definition `json:"bindings,omitempty"`
-	AutomaticFX                    *AutomaticFXConfig     `json:"automaticFX,omitempty"`
+	PlatformMaintainerOrganization string                             `json:"platformMaintainerOrganization,omitempty"`
+	Writer                         *DatabaseConfig                    `json:"writer,omitempty"`
+	Bindings                       []qualified.Definition             `json:"bindings,omitempty"`
+	OpenAITextEvidence             []qualified.OpenAITextEvidence     `json:"openAITextEvidence,omitempty"`
+	BailianTextEvidence            []qualified.BailianTextEvidence    `json:"bailianTextEvidence,omitempty"`
+	BailianDescriptionPilot        *qualified.BailianDescriptionPilot `json:"bailianDescriptionPilot,omitempty"`
+	BailianProjectPlanPilot        *qualified.BailianProjectPlanPilot `json:"bailianProjectPlanPilot,omitempty"`
+	PlatformTextEvidence           []qualified.PlatformTextEvidence   `json:"platformTextEvidence,omitempty"`
+	AutomaticFX                    *AutomaticFXConfig                 `json:"automaticFX,omitempty"`
 }
 
 // Omission leaves all automatic execution disabled.
@@ -58,6 +63,33 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 	m := c.ModelRoutePricing
 	if m == nil {
 		return nil, nil
+	}
+	if err := qualified.ValidateOpenAITextEvidence(m.OpenAITextEvidence); err != nil {
+		return nil, err
+	}
+	if err := qualified.ValidateBailianTextEvidence(m.BailianTextEvidence); err != nil {
+		return nil, err
+	}
+	if err := m.BailianDescriptionPilot.Validate(); err != nil {
+		return nil, err
+	}
+	if m.BailianDescriptionPilot != nil && (m.PlatformMaintainerOrganization == "" || c.AIWorkbench == nil || !c.AIWorkbench.ContentTasks) {
+		return nil, errors.New("Bailian description pilot requires platform channels and Workbench content tasks")
+	}
+	if pilot := m.BailianProjectPlanPilot; pilot != nil {
+		w, agent := c.AIWorkbench, c.ProductAgent
+		if err := pilot.Validate(); err != nil {
+			return nil, err
+		}
+		if m.PlatformMaintainerOrganization == "" || c.ProjectCenter == nil || w == nil || !w.Enabled || w.ConversationOnly || !w.ContentTasks ||
+			agent == nil || !agent.Enabled || agent.Currency != "CNY" || agent.Tokens < qualified.ProjectPlanPilotMaximumTokens ||
+			agent.CostMicros <= 0 || !slices.Contains(w.AllowedOrganizationIDs, pilot.Scope.OrganizationID) ||
+			!slices.Contains(agent.AllowedOrganizationIDs, pilot.Scope.OrganizationID) {
+			return nil, errors.New("Bailian project plan pilot requires an allowed enterprise and the priced workbench and project center")
+		}
+	}
+	if err := qualified.ValidatePlatformTextEvidence(m.PlatformTextEvidence); err != nil {
+		return nil, err
 	}
 	if err := m.AutomaticFX.validate(); err != nil {
 		return nil, err
@@ -113,6 +145,7 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 				add(aicapability.OperationAIWorkbenchChatImages, c.AIWorkbench.ChatImageTextPolicies)
 			}
 			add(aicapability.OperationAIWorkbenchSkillAuthoring, c.AIWorkbench.SkillAuthoringTextPolicies)
+			add(aicapability.OperationAIWorkbenchProjectPlan, c.AIWorkbench.ProjectPlanTextPolicies)
 		}
 		if len(anchors) == 0 && p.Enabled {
 			return nil, invalid

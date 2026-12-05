@@ -1,0 +1,436 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
+	ph "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter/httpapi"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	ps "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
+	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, structuredPlanningOnly bool) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, ps.InstallSchema(owner))
+	require.NoError(t, owner.Exec(`DROP TABLE ai_workbench_projects.execution_rounds;
+		ALTER TABLE ai_workbench_projects.project_plans DROP CONSTRAINT project_plan_origin_check,
+		DROP CONSTRAINT project_plan_copy_origin_fkey, DROP COLUMN copied_from_project_id,
+		ALTER COLUMN source_draft_id SET NOT NULL, ALTER COLUMN conversation_id SET NOT NULL;
+		DROP TABLE ai_workbench.project_step_proposal_seals, ai_workbench.project_step_conversations`).Error)
+	require.NoError(t, workstore.InstallProjectSteps(ctx, owner, "ai_workbench_runtime"))
+	require.NoError(t, workstore.InstallProjectSteps(ctx, owner, "ai_workbench_runtime"))
+	require.NoError(t, owner.Exec(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ai_projects_runtime')
+		THEN CREATE ROLE ai_projects_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; END IF; END $$`).Error)
+	require.NoError(t, owner.Exec("ALTER ROLE ai_projects_runtime PASSWORD 'project-execution-fixture'").Error)
+	require.NoError(t, ps.GrantRuntime(owner))
+	var database string
+	require.NoError(t, owner.Raw("SELECT current_database()").Scan(&database).Error)
+	require.NoError(t, owner.Exec(`GRANT CONNECT ON DATABASE "`+database+`" TO ai_projects_runtime`).Error)
+	db, err := gorm.Open(postgres.Open(os.Getenv("ISSUE398_TEST_DSN")+" dbname="+database+" user=ai_projects_runtime password=project-execution-fixture"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	projectStore, err := ps.New(db)
+	require.NoError(t, err)
+	scope := pc.Scope{OrganizationID: "B", ActorID: "admin"}
+	plan := &pc.PlanCreation{DraftID: uuid.NewString(), ConversationID: uuid.NewString(), Plan: pc.Plan{Version: 1, Stages: []pc.PlanStage{
+		{Title: "整理商品内容", Description: "确认并采用第一份内容建议"},
+		{Title: "复核商品内容", Description: "基于已采用版本生成第二份建议"},
+	}}}
+	created, err := projectStore.Commit(ctx, scope, uuid.NewString(), pc.Command{Operation: "create_from_plan",
+		Fields: &pc.Fields{Title: "Project execution fixture", Goal: "original project goal", Kind: "PRODUCT_DEVELOPMENT"}, Plan: plan}, nil)
+	require.NoError(t, err)
+	require.NoError(t, ps.InstallExecutionSchema(ctx, owner))
+	require.NoError(t, ps.InstallExecutionSchema(ctx, owner))
+	module, err := buildProjectCenter(ctx, db, authDependencies, policy, chat, nil, nil, nil)
+	require.NoError(t, err)
+	require.NotNil(t, chat.projectExecution)
+	server := httptest.NewServer(buildCurrentApplicationHTTPServer(append(append([]httproute.Descriptor{}, routes...), ph.Routes(module.(projectModule).handler)...), authDependencies).Handler)
+	t.Cleanup(server.Close)
+	base := ph.Base + "/" + created.ID
+	request := func(method, path, key string, revision uint64, body any, status int) []byte {
+		t.Helper()
+		var input string
+		if body != nil {
+			data, err := json.Marshal(body)
+			require.NoError(t, err)
+			input = string(data)
+		}
+		req, err := http.NewRequest(method, server.URL+path, strings.NewReader(input))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer admin")
+		req.Header.Set("X-Requested-Organization-ID", "B")
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		if revision != 0 {
+			req.Header.Set("If-Match", strconv.FormatUint(revision, 10))
+		}
+		response, err := server.Client().Do(req)
+		require.NoError(t, err)
+		defer response.Body.Close()
+		raw, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.Equal(t, status, response.StatusCode, string(raw))
+		return raw
+	}
+	read := func(status string) pc.View {
+		t.Helper()
+		var view pc.View
+		require.NoError(t, json.Unmarshal(request("GET", base, "", 0, nil, 200), &view))
+		require.NotNil(t, view.Execution)
+		require.Equal(t, status, view.Execution.Status)
+		return view
+	}
+	control := func(view pc.View, action, step string, stages []int, status int) pc.ExecutionReceipt {
+		t.Helper()
+		raw := request("POST", base+"/execution", uuid.NewString(), view.Revision, pc.ExecutionControl{Action: action,
+			RoundID: view.Execution.RoundID, StepID: step, StageIndexes: stages}, status)
+		var receipt pc.ExecutionReceipt
+		if status == 200 {
+			require.NoError(t, json.Unmarshal(raw, &receipt))
+		}
+		return receipt
+	}
+	before, planningBefore := calls.Load(), planningCalls.Load()
+	ready := read(pc.StatusReady)
+	control(ready, "evaluate", "", []int{0, 1}, 200)
+	control(ready, "start", "", []int{0, 1}, 200)
+	active := read(pc.StatusActive)
+	require.Len(t, active.Execution.Steps, 2)
+	first, second := active.Execution.Steps[0].ID, active.Execution.Steps[1].ID
+	require.Equal(t, first, active.Execution.CurrentStepID)
+	control(active, "open", second, nil, 409)
+	control(active, "pause", "", nil, 200)
+	paused := read(pc.StatusPaused)
+	control(paused, "open", first, nil, 409)
+	control(paused, "resume", "", nil, 200)
+	chatLink := control(read(pc.StatusActive), "open", first, nil, 200).Href
+	require.True(t, strings.HasPrefix(chatLink, "/workbench/ai/chat/"), chatLink)
+	request("POST", base+"/execution", uuid.NewString(), read(pc.StatusActive).Revision,
+		pc.ExecutionControl{Action: "edit", RoundID: active.Execution.RoundID, Edits: []pc.StepEdit{{ID: first,
+			PlanStage: pc.PlanStage{Title: "整理商品描述", Description: "核对描述后采用"}}}}, 200)
+	conditions := read(pc.StatusConfirmation)
+	require.True(t, conditions.Execution.NeedsConfirmation)
+	control(conditions, "open", first, nil, 409)
+	control(conditions, "reconfirm", "", nil, 200)
+	newLink := control(read(pc.StatusActive), "open", first, nil, 200).Href
+	require.NotEqual(t, chatLink, newLink)
+	require.Equal(t, before, calls.Load())
+	require.Equal(t, planningBefore, planningCalls.Load())
+	if structuredPlanningOnly {
+		selection.Parameters.Title, selection.Parameters.Description, selection.Parameters.SellingPoints = true, false, false
+		chatID := strings.TrimPrefix(newLink, "/workbench/ai/chat/")
+		msgPath := workbenchChatBase + "/" + chatID + "/messages"
+		message := map[string]any{"content": "请为已选商品规划一条英文标题", "taskSelection": selection}
+		var result struct{ State, ProposalID string }
+		limitedKey := uuid.NewString()
+		limited := request("POST", msgPath, limitedKey, 0, message, 200)
+		require.NoError(t, json.Unmarshal(limited, &result))
+		require.Equal(t, string(aiworkbench.PlanningInvalidOutput), result.State)
+		require.Empty(t, result.ProposalID)
+		require.JSONEq(t, string(limited), string(request("POST", msgPath, limitedKey, 0, message, 200)))
+		require.Equal(t, before+1, calls.Load())
+		message["content"] = "先讨论这件商品"
+		require.NoError(t, json.Unmarshal(request("POST", msgPath, uuid.NewString(), 0, message, 200), &result))
+		require.Equal(t, "COMPLETE", result.State)
+		require.Empty(t, result.ProposalID)
+		message["content"] = "只写英文标题，供我审核"
+		key := uuid.NewString()
+		raw := request("POST", msgPath, key, 0, message, 200)
+		require.NoError(t, json.Unmarshal(raw, &result))
+		require.NotEmpty(t, result.ProposalID)
+		workbenchScope := aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
+		command, err := chat.store.GetCommand(actor, workbenchScope, key)
+		require.NoError(t, err)
+		var profile aicapability.ModelProfile
+		require.NoError(t, json.Unmarshal(command.ModelProfile, &profile))
+		require.Equal(t, aicapability.BailianBriefProjectStepPolicy, profile.AdapterPolicyVersion)
+		proposal, err := chat.store.GetProposal(actor, workbenchScope, result.ProposalID)
+		require.NoError(t, err)
+		require.Equal(t, selection.Parameters, proposal.ContentSelection)
+		require.Equal(t, before+3, calls.Load())
+		replayed := request("POST", msgPath, key, 0, message, 200)
+		require.Contains(t, string(replayed), result.ProposalID)
+		require.Equal(t, before+3, calls.Load())
+		control(read(pc.StatusActive), "pause", "", nil, 200)
+		rejected := request("POST", msgPath, uuid.NewString(), 0, message, 409)
+		require.JSONEq(t, `{"code":"PROJECT_STEP_NOT_AVAILABLE","messageAccepted":false}`, string(rejected))
+		require.Equal(t, before+3, calls.Load())
+		control(read(pc.StatusPaused), "resume", "", nil, 200)
+		taskDetails := func(method, path, key string, status int) workbenchTaskView {
+			t.Helper()
+			raw := request(method, path, key, 0, nil, status)
+			var output struct{ Task workbenchTaskView }
+			if status == 200 {
+				require.NoError(t, json.Unmarshal(raw, &output))
+				require.NotEmpty(t, output.Task.ID)
+			}
+			return output.Task
+		}
+		titlePath := workbenchChatBase + "/" + chatID + "/proposals/" + result.ProposalID + "/confirm"
+		titleTask := taskDetails("POST", titlePath, uuid.NewString(), 200)
+		require.Equal(t, aiworkbench.TaskWaitingConfirmation, titleTask.State, titleTask.Reason)
+		reviewed := taskDetails("POST", workbenchTaskBase+"/"+titleTask.ID+"/review", uuid.NewString(), 200)
+		title := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.ReviewID, "admin", "B", "", "", 200)
+		title = titleDecision(t, server, title, "accept", "admin", "", 200)
+		title = titleApply(t, server, title, uuid.NewString(), 200)
+		require.NotNil(t, title.Receipt)
+		selection.Subject.CatalogVersion = strconv.FormatUint(title.Receipt.ProductVersion, 10)
+		selection.Subject.PublicationID = title.Receipt.PublicationID
+		selection.Parameters.Title, selection.Parameters.SellingPoints = false, true
+
+		planSelling := func(link, content string) (string, string, string) {
+			t.Helper()
+			chatID := strings.TrimPrefix(link, "/workbench/ai/chat/")
+			msgPath := workbenchChatBase + "/" + chatID + "/messages"
+			var plan struct{ ProposalID string }
+			key := uuid.NewString()
+			raw := request("POST", msgPath, key, 0, map[string]any{"content": content, "taskSelection": selection}, 200)
+			require.NoError(t, json.Unmarshal(raw, &plan))
+			require.NotEmpty(t, plan.ProposalID, string(raw))
+			return msgPath, key, workbenchChatBase + "/" + chatID + "/proposals/" + plan.ProposalID + "/confirm"
+		}
+		next := read(pc.StatusActive)
+		require.Equal(t, second, next.Execution.CurrentStepID)
+		require.Equal(t, 1, next.Execution.Completed)
+		originalLink := control(next, "open", second, nil, 200).Href
+		originalMsg, originalMsgKey, failedPath := planSelling(originalLink, "生成英文卖点供审核")
+		failedKey := uuid.NewString()
+		failedTask := taskDetails("POST", failedPath, failedKey, 200)
+		require.Equal(t, aiworkbench.TaskError, failedTask.State)
+		require.Equal(t, string(agent.StopInvalidOutput), failedTask.Reason)
+		require.Empty(t, failedTask.ReviewID)
+		failedRecord, err := chat.store.GetTask(actor, workbenchScope, failedTask.ID)
+		require.NoError(t, err)
+		failedRun, err := chat.taskProjectionReader().Read(actor, workbenchScope, failedRecord)
+		require.NoError(t, err)
+		require.NotNil(t, failedRun.Run)
+		var failure aicapability.InvocationRecord
+		for _, observation := range failedRun.Run.State.History {
+			if observation.InvocationID != "" && observation.Tool.ID == "" {
+				failure, err = chat.agent.config.Ledger.ReadModelInvocation(actor, scope.OrganizationID, observation.InvocationID)
+				require.NoError(t, err)
+			}
+		}
+		require.Equal(t, aicapability.InvocationUsageObservedFailed, failure.Outcome)
+		require.Equal(t, aicapability.ErrorStructuredOutputInvalid, failure.ErrorCategory)
+		require.NoError(t, chat.agent.points.ConfirmModelInvocationSettlement(actor, scope.OrganizationID, failure.InvocationID, failedRun.Run.State.RunID))
+		issue := read(pc.StatusIssue)
+		require.True(t, issue.Execution.Steps[1].CanRetry)
+		require.False(t, issue.Execution.Steps[0].CanRetry)
+		require.Equal(t, 1, issue.Execution.Completed)
+		ledger := chat.agent.config.Ledger
+		chat.agent.config.Ledger = workbenchInvocationReadFixture{ProductAgentInvocationLedger: ledger, err: agent.ErrUnavailable}
+		require.False(t, read(pc.StatusIssue).Execution.Steps[1].CanRetry)
+		control(issue, "retry", second, nil, 409)
+		chat.agent.config.Ledger = ledger
+		control(issue, "retry", first, nil, 409)
+		control(issue, "pause", "", nil, 200)
+		pausedIssue := read(pc.StatusPaused)
+		require.False(t, pausedIssue.Execution.Steps[1].CanRetry)
+		control(pausedIssue, "retry", second, nil, 409)
+		control(pausedIssue, "resume", "", nil, 200)
+		issue = read(pc.StatusIssue)
+		require.True(t, issue.Execution.Steps[1].CanRetry)
+		retry := pc.ExecutionControl{Action: "retry", RoundID: issue.Execution.RoundID, StepID: second}
+		beforeRetry := calls.Load()
+		type retryResult struct {
+			key     string
+			receipt pc.ExecutionReceipt
+			err     error
+		}
+		results := make(chan retryResult, 2)
+		for range 2 {
+			go func() {
+				key := uuid.NewString()
+				receipt, err := chat.projectExecution.ControlExecution(actor, scope, created.ID, key, issue.Revision, retry)
+				results <- retryResult{key, receipt, err}
+			}()
+		}
+		winner, loser := <-results, <-results
+		if winner.err != nil {
+			winner, loser = loser, winner
+		}
+		require.NoError(t, winner.err)
+		require.ErrorIs(t, loser.err, pc.ErrRevision)
+		var replay pc.ExecutionReceipt
+		require.NoError(t, json.Unmarshal(request("POST", base+"/execution", winner.key, issue.Revision, retry, 200), &replay))
+		require.True(t, replay.Replayed)
+		require.Equal(t, winner.receipt.Revision, replay.Revision)
+		control(issue, "retry", second, nil, 409)
+		ready := read(pc.StatusActive)
+		require.Equal(t, issue.Execution.RoundID, ready.Execution.RoundID)
+		require.Equal(t, issue.Execution.Steps[0], ready.Execution.Steps[0])
+		require.Equal(t, 1, ready.Execution.Completed)
+		require.Equal(t, second, ready.Execution.CurrentStepID)
+		retryLink := control(ready, "open", second, nil, 200).Href
+		require.NotEqual(t, originalLink, retryLink)
+		originalBody := map[string]any{"content": "生成英文卖点供审核", "taskSelection": selection}
+		request("POST", originalMsg, originalMsgKey, 0, originalBody, 200)
+		request("POST", originalMsg, uuid.NewString(), 0, originalBody, 409)
+		taskDetails("POST", failedPath, uuid.NewString(), 409)
+		require.Equal(t, failedTask.ID, taskDetails("POST", failedPath, failedKey, 200).ID)
+		oldTask := taskDetails("GET", workbenchTaskBase+"/"+failedTask.ID, "", 200)
+		require.Equal(t, failedTask.ID, oldTask.ID)
+		require.Equal(t, aiworkbench.TaskError, oldTask.State)
+		require.NoError(t, chat.agent.points.ConfirmModelInvocationSettlement(actor, scope.OrganizationID, failure.InvocationID, failedRun.Run.State.RunID))
+		require.Equal(t, beforeRetry, calls.Load())
+
+		_, _, retryPath := planSelling(retryLink, "重新生成英文卖点供审核")
+		success := taskDetails("POST", retryPath, uuid.NewString(), 200)
+		require.NotEqual(t, failedTask.ID, success.ID)
+		require.Equal(t, aiworkbench.TaskWaitingConfirmation, success.State, success.Reason)
+		reviewed = taskDetails("POST", workbenchTaskBase+"/"+success.ID+"/review", uuid.NewString(), 200)
+		sellingReview := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.ReviewID, "admin", "B", "", "", 200)
+		require.NotNil(t, sellingReview.Content)
+		require.Equal(t, "pending", sellingReview.State)
+		require.Len(t, sellingReview.Content.After, 1)
+		require.Equal(t, "selling_points", sellingReview.Content.After[0].Field)
+		require.JSONEq(t, `["Saved own product"]`, sellingReview.Content.After[0].Value)
+		require.Equal(t, 1, read(pc.StatusConfirmation).Execution.Completed)
+		require.Equal(t, beforeRetry+2, calls.Load())
+		return
+	}
+	prepareProposal := func(link string) (string, string) {
+		t.Helper()
+		chatID := strings.TrimPrefix(link, "/workbench/ai/chat/")
+		var plan struct{ ProposalID string }
+		require.NoError(t, json.Unmarshal(request("POST", workbenchChatBase+"/"+chatID+"/messages", uuid.NewString(), 0,
+			map[string]any{"content": "整理为英文内容", "taskSelection": selection}, 200), &plan))
+		require.NotEmpty(t, plan.ProposalID)
+		return chatID, plan.ProposalID
+	}
+	prepareTask := func(link string) workbenchTaskView {
+		t.Helper()
+		chatID, proposalID := prepareProposal(link)
+		var task struct{ Task workbenchTaskView }
+		path := workbenchChatBase + "/" + chatID + "/proposals/" + proposalID + "/confirm"
+		key := uuid.NewString()
+		require.NoError(t, json.Unmarshal(request("POST", path, key, 0, nil, 200), &task))
+		require.NotEmpty(t, task.Task.ID)
+		request("POST", path, key, 0, nil, 200)
+		return task.Task
+	}
+	task := prepareTask(newLink)
+	require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.State, task.Reason)
+	awaitReview := read(pc.StatusConfirmation)
+	require.Zero(t, awaitReview.Execution.Completed)
+	control(awaitReview, "open", second, nil, 409)
+	var reviewed struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+task.ID+"/review", uuid.NewString(), 0, nil, 200), &reviewed))
+	view := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)
+	accepted := titleDecision(t, server, view, "accept", "admin", "", 200)
+	require.Zero(t, read(pc.StatusConfirmation).Execution.Completed)
+	applied := titleApply(t, server, accepted, uuid.NewString(), 200)
+	require.NotNil(t, applied.Receipt)
+	selection.Subject.CatalogVersion = strconv.FormatUint(applied.Receipt.ProductVersion, 10)
+	selection.Subject.PublicationID = applied.Receipt.PublicationID
+	next := read(pc.StatusActive)
+	require.Equal(t, second, next.Execution.CurrentStepID)
+	require.Equal(t, 1, next.Execution.Completed)
+	secondTask := prepareTask(control(next, "open", second, nil, 200).Href)
+	require.Equal(t, aiworkbench.TaskWaitingConfirmation, secondTask.State, secondTask.Reason)
+	require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+secondTask.ID+"/review", uuid.NewString(), 0, nil, 200), &reviewed))
+	view = titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)
+	accepted = titleDecision(t, server, view, "accept", "admin", "", 200)
+	applied = titleApply(t, server, accepted, uuid.NewString(), 200)
+	require.NotNil(t, applied.Receipt)
+	complete := read(pc.StatusComplete)
+	require.Equal(t, 2, complete.Execution.Completed)
+	var copy pc.Receipt
+	require.NoError(t, json.Unmarshal(request("POST", base+"/copy", uuid.NewString(), complete.Revision, struct{}{}, 200), &copy))
+	require.NotEqual(t, created.ID, copy.ID)
+	var copyView pc.View
+	require.NoError(t, json.Unmarshal(request("GET", ph.Base+"/"+copy.ID, "", 0, nil, 200), &copyView))
+	require.Equal(t, pc.StatusReady, copyView.Execution.Status)
+	require.Equal(t, plan.Plan, *copyView.Plan)
+	require.Empty(t, copyView.References)
+	base = ph.Base + "/" + copy.ID
+	control(copyView, "start", "", []int{0}, 200)
+	control(read(pc.StatusActive), "stop", "", nil, 200)
+	stopped := read(pc.StatusStopped)
+	control(stopped, "evaluate", "", []int{0}, 200)
+	control(stopped, "start", "", []int{0}, 200)
+	newRound := read(pc.StatusActive)
+	require.NotEqual(t, stopped.Execution.RoundID, newRound.Execution.RoundID)
+	require.Equal(t, stopped.Execution.RoundID, newRound.Execution.PriorRoundID)
+	var history pc.View
+	require.NoError(t, json.Unmarshal(request("GET", base+"?roundId="+stopped.Execution.RoundID, "", 0, nil, 200), &history))
+	require.True(t, history.Execution.Historical)
+	require.Equal(t, pc.StatusStopped, history.Execution.Status)
+	selection.Subject.CatalogVersion = strconv.FormatUint(applied.Receipt.ProductVersion, 10)
+	selection.Subject.PublicationID = applied.Receipt.PublicationID
+	oldLink := control(newRound, "open", newRound.Execution.CurrentStepID, nil, 200).Href
+	oldChat, oldProposalID := prepareProposal(oldLink)
+	workbenchScope := aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
+	step, found, err := chat.store.ProjectStepForConversation(actor, workbenchScope, oldChat)
+	require.NoError(t, err)
+	require.True(t, found)
+	planningScope := aiworkbench.FrozenScope{
+		Owner: workbenchScope, ConversationID: oldChat, MemberID: step.MemberID,
+		Scope: aiworkbench.BusinessScope{Kind: "project", ProjectID: step.ProjectID},
+	}
+	managed, err := chat.checkProjectStepPlanning(actor, &planningScope)
+	require.NoError(t, err)
+	require.True(t, managed)
+	unbound := planningScope
+	unbound.ConversationID = uuid.NewString()
+	managed, err = chat.checkProjectStepPlanning(actor, &unbound)
+	require.NoError(t, err)
+	require.False(t, managed)
+	oldProposal, err := chat.store.GetProposal(actor, workbenchScope, oldProposalID)
+	require.NoError(t, err)
+	intent := pc.StepIntent{StepID: step.StepID, ConversationID: oldChat, ProposalID: oldProposalID, ProposalDigest: oldProposal.Digest, Key: uuid.NewString()}
+	require.NoError(t, chat.projectExecution.AcceptProjectStep(actor, scope, pc.StepAdmission{
+		ProjectID: step.ProjectID, RoundID: step.RoundID, MemberID: step.MemberID, Version: step.Version, StepIntent: intent,
+	}))
+	// The project accepted the intent, but the process ended before Workbench created T1.
+	request("PATCH", base, uuid.NewString(), read(pc.StatusActive).Revision,
+		pc.Fields{Title: copyView.Title, Goal: "original project goal with a confirmed adjustment", Kind: copyView.Kind}, 200)
+	control(read(pc.StatusConfirmation), "reconfirm", "", nil, 200)
+	managed, err = chat.checkProjectStepPlanning(actor, &planningScope)
+	require.ErrorIs(t, err, aiworkbench.ErrProjectStepApprovalRequired)
+	require.False(t, managed)
+	sealed, err := chat.store.ReadProjectStepSeal(actor, workbenchScope, aiworkbench.ProjectStepConfirmation{
+		Step: step, ConversationID: oldChat, ProposalID: oldProposalID, ProposalDigest: oldProposal.Digest, Key: intent.Key,
+	})
+	require.NoError(t, err)
+	require.True(t, sealed.Sealed)
+	require.Nil(t, sealed.Task)
+	request("POST", workbenchChatBase+"/"+oldChat+"/proposals/"+oldProposalID+"/confirm", intent.Key, 0, nil, 409)
+	updated := read(pc.StatusActive)
+	updatedLink := control(updated, "open", updated.Execution.CurrentStepID, nil, 200).Href
+	require.NotEqual(t, oldLink, updatedLink)
+	pending := prepareTask(updatedLink)
+	control(read(pc.StatusConfirmation), "stop", "", nil, 200)
+	control(read(pc.StatusStopped), "start", "", []int{0}, 409)
+	var detail struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(request("GET", workbenchTaskBase+"/"+pending.ID, "", 0, nil, 200), &detail))
+	require.Equal(t, pc.RoundStopped, detail.Task.ProjectExecutionState)
+	require.Equal(t, aiworkbench.TaskWaitingConfirmation, detail.Task.State)
+	require.Contains(t, detail.Task.ProjectHref, newRound.Execution.RoundID)
+}

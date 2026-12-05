@@ -1,0 +1,506 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+func (f *descriptionPilotFixture) Credential(ctx context.Context, org, id string) (d.Credential, error) {
+	meta, err := f.Metadata(ctx, org, id)
+	if err != nil {
+		return d.Credential{}, d.ErrNotFound
+	}
+	return d.Credential{OrganizationID: org, ConnectionID: id, Provider: meta.Provider, Channel: meta.Channel,
+		Region: meta.Region, EndpointDigest: meta.EndpointDigest, Reference: meta.Reference, Enabled: meta.Enabled, KeyPresent: meta.KeyPresent}, nil
+}
+
+func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32, withScript, withIndependentSource bool) {
+	t.Helper()
+	ctx := context.Background()
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(4)
+	f := newBailianWorkbenchFixture(t, settings.ChannelCredentials)
+	meta := f.meta
+	channel := f.revisions[d.PlatformChannelScope(meta.ConnectionID)].Payload.PlatformChannel
+	require.NoError(t, channel.SetTextModel(d.PlatformTextModelInput{
+		Model: credential.BailianResponsesModel, PriceID: "fixture-price", Organizations: []string{"B"},
+	}, "daily-release"))
+	require.NoError(t, routestore.InstallSchema(ctx, db))
+	repo, err := routestore.New(db)
+	require.NoError(t, err)
+	planning := settings.ContentTextPolicies["B"]
+	planning.Profile.PromptVersion, planning.Profile.OutputSchemaVersion = "ai-workbench-chat-plan-v4", "ai-workbench-plan-decision-v1"
+	authoring := planning
+	authoring.Profile.PromptVersion, authoring.Profile.OutputSchemaVersion = "ai-workbench-skill-authoring-v2", "personal-title-skill-draft-v2"
+	var definitions []qualified.Definition
+	var limits []qualified.BailianTextPurposeLimit
+	var purposes []aicapability.Operation
+	for _, candidate := range []struct {
+		limit  qualified.BailianTextPurposeLimit
+		policy aicapability.ModelProfile
+		points int64
+	}{
+		{qualified.BailianTextPurposeLimit{Operation: aicapability.OperationAIWorkbenchChatPlan, MaximumPromptTokens: 2400, MaximumCompletionTokens: 400}, planning.Profile, 3_612_189},
+		{qualified.BailianTextPurposeLimit{Operation: aicapability.OperationAIWorkbenchChatIntent, MaximumPromptTokens: 8192, MaximumCompletionTokens: 256}, fixtureChatIntentPolicy(planning).Profile, 30_000_000},
+		{qualified.BailianTextPurposeLimit{Operation: aicapability.OperationAIWorkbenchSkillAuthoring, MaximumPromptTokens: 8192, MaximumCompletionTokens: 2048}, authoring.Profile, 30_000_000},
+		{qualified.BailianTextPurposeLimit{Operation: aicapability.OperationProductContentDecision, MaximumPromptTokens: 8000, MaximumCompletionTokens: 500}, settings.ContentTextPolicies["B"].Profile, 9_611_001},
+	} {
+		policy := planning
+		policy.Profile = candidate.policy
+		purposes = append(purposes, candidate.limit.Operation)
+		limits = append(limits, candidate.limit)
+		definitions = append(definitions, qualified.Definition{
+			Scope: d.Scope{OrganizationID: "B", Capability: string(candidate.limit.Operation)},
+			Text:  &policy, MaximumCostMicros: 300_000, MaximumMicropoints: candidate.points,
+		})
+	}
+	catalog, err := qualified.NewCatalog(definitions)
+	require.NoError(t, err)
+	shared := &qualified.SharedCatalog{Catalog: catalog, Credentials: f, Prices: &d.PlatformPricesService{Repository: f},
+		Managed: &qualified.ManagedDefinitions{Catalog: catalog, Bindings: repo, Registrations: f, Metadata: f}}
+	platform := &qualified.PlatformChannels{Reader: f, Catalog: shared, BailianTextEvidence: []qualified.BailianTextEvidence{{
+		StandardResponsesTextEvidence: qualified.StandardResponsesTextEvidence{
+			ConnectionID: meta.ConnectionID, CredentialReference: meta.Reference, Model: credential.BailianResponsesModel,
+			ServiceTier: "default", Version: "daily-fixture", Purposes: purposes, MaximumPromptTokens: 8192, MaximumCompletionTokens: 2048,
+		},
+		EndpointDigest: meta.EndpointDigest, PurposeLimits: limits,
+	}}}
+	shared.Platform = platform
+	service := &d.SharedModelService{Repository: repo, Catalog: shared}
+	ref := channel.TextModels[0].Reference(meta.ConnectionID)
+	shortBusiness := !withScript
+	if shortBusiness {
+		const receiptID = "daily-short-verification"
+		platform.BailianResponsesRegistration, platform.VerificationSecrets = true, f
+		platform.BailianTextEvidence[0].ShortTaskVerificationRevision = receiptID
+		unqualified, e := shared.QualifyModel(ctx, "B", d.ModelCategoryText, ref)
+		require.NoError(t, e)
+		require.False(t, unqualified.Ready, "a standard-mode receipt cannot authorize either non-thinking use")
+
+		standard := f.revisions[d.BailianVerificationScope(meta.ConnectionID, meta.Reference)]
+		verified := *standard.Payload.BailianVerification
+		verified.Mode = d.BailianShortTaskVerificationMode
+		scope := d.BailianShortTaskVerificationScope(meta.ConnectionID, meta.Reference)
+		f.revisions[scope] = d.Revision{ID: "replaced-receipt", Scope: scope, Payload: d.Payload{BailianVerification: &verified}}
+		unqualified, e = shared.QualifyModel(ctx, "B", d.ModelCategoryText, ref)
+		require.NoError(t, e)
+		require.False(t, unqualified.Ready, "the current verification version must match the evidence")
+		f.revisions[scope] = d.Revision{ID: receiptID, Scope: scope, Payload: d.Payload{BailianVerification: &verified}}
+		priceVersion := verified.PriceVersion
+		verified.PriceVersion = "old-price"
+		unqualified, e = shared.QualifyModel(ctx, "B", d.ModelCategoryText, ref)
+		require.NoError(t, e)
+		require.False(t, unqualified.Ready, "the same short-task receipt must still cover the current price version")
+		verified.PriceVersion = priceVersion
+	}
+	qualifiedModel, err := shared.QualifyModel(ctx, "B", d.ModelCategoryText, ref)
+	require.NoError(t, err)
+	require.True(t, qualifiedModel.Ready, qualifiedModel.Reason)
+	quote, err := qualifiedModel.TextChoiceToken()
+	require.NoError(t, err)
+	_, err = service.ChooseText(ctx, "B", "admin", uuid.NewString(), d.TextChoiceInput{ExpectedRevision: d.NoRevision, Reference: ref, Quote: quote})
+	require.NoError(t, err)
+	settings.PlatformChannels = platform
+	settings.ChannelCredentials = f
+	current := qualified.SharedTextReader{Service: service}
+	settings.CurrentTextPolicies = current
+	if shortBusiness {
+		resolver, e := governed.NewManagedOrganizationRouteResolver(f, current)
+		require.NoError(t, e)
+		plan := aicapability.TextInputIdentity{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatPlan}
+		route, e := resolver.Resolve(ctx, plan)
+		require.NoError(t, e)
+		require.Equal(t, governed.BailianShortBusinessPolicy, route.Profile.AdapterPolicyVersion)
+		plan.ChatTextSkill = true
+		personal, e := resolver.Resolve(ctx, plan)
+		require.NoError(t, e)
+		require.Equal(t, governed.BailianResponsesPolicy, personal.Profile.AdapterPolicyVersion)
+		require.Equal(t, route.Profile.RoutingPolicyVersion, personal.Profile.RoutingPolicyVersion)
+		plan.ChatTextSkill = false
+		plan.ChatProjectStep = true
+		project, e := resolver.Resolve(ctx, plan)
+		require.NoError(t, e)
+		require.Equal(t, aicapability.BailianBriefProjectStepPolicy, project.Profile.AdapterPolicyVersion)
+		oldProfile := project.Profile
+		oldProfile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+		plan.Profile = oldProfile
+		oldRoute, e := resolver.Resolve(ctx, plan)
+		require.NoError(t, e)
+		require.Equal(t, oldProfile, oldRoute.Profile)
+		require.Equal(t, route.Profile.RoutingPolicyVersion, project.Profile.RoutingPolicyVersion)
+		require.Equal(t, route.Profile.MaximumPromptTokens, project.Profile.MaximumPromptTokens)
+		require.Equal(t, route.Profile.MaximumCompletionTokens, project.Profile.MaximumCompletionTokens)
+
+		require.True(t, governed.SupportsBailianGeneralProductPlanning(route.Profile))
+		wide := route.Profile
+		wide.MaximumPromptTokens, wide.MaximumCompletionTokens = 2500, 300
+		require.True(t, governed.ValidRouteShape(wide, aicapability.OperationAIWorkbenchChatPlan))
+		require.False(t, governed.SupportsBailianGeneralProductPlanning(wide))
+		generalInput := plan
+		generalInput.ChatProjectStep = false
+		generalInput.ChatGeneralProduct = true
+		general, e := resolver.Resolve(ctx, generalInput)
+		require.NoError(t, e)
+		require.Equal(t, aicapability.BailianGeneralProductStructuredPolicy, general.Profile.AdapterPolicyVersion)
+		originalProfile := general.Profile
+		originalProfile.AdapterPolicyVersion = governed.BailianShortBusinessPolicy
+		require.Equal(t, route.Profile, originalProfile, "the output protocol cannot change the original price, credential or limits")
+		ambiguous := generalInput
+		ambiguous.ChatProjectStep = true
+		_, e = resolver.Resolve(ctx, ambiguous)
+		require.ErrorIs(t, e, governed.ErrNotDispatched)
+		ambiguous.ChatProjectStep, ambiguous.ChatTextSkill = false, true
+		_, e = resolver.Resolve(ctx, ambiguous)
+		require.ErrorIs(t, e, governed.ErrNotDispatched)
+
+		scope := d.BailianShortTaskVerificationScope(meta.ConnectionID, meta.Reference)
+		verified := f.revisions[scope]
+		replaced := verified
+		replaced.ID = "subsequent-verification"
+		f.revisions[scope] = replaced
+		plan.Profile = project.Profile
+		_, e = resolver.Resolve(ctx, plan)
+		require.ErrorIs(t, e, governed.ErrNotDispatched)
+		generalInput.Profile = general.Profile
+		_, e = resolver.Resolve(ctx, generalInput)
+		require.ErrorIs(t, e, governed.ErrNotDispatched)
+		require.Zero(t, calls.Load(), "an outdated receipt must stop before calling the supplier")
+		f.revisions[scope] = verified
+	}
+	settings.Limits.ModelCalls = 2
+	if withIndependentSource {
+		// The separate provenance read already requires a third model decision.
+		// Exercise that existing path without increasing the two-call trial limit.
+		settings.Limits.ModelCalls = 3
+	}
+	settings.TextTransport = acquisitionHTTPTransport(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, meta.BaseURL+"/responses", r.URL.String())
+		var wire struct {
+			Input, Instructions string
+			MaxOutput           int `json:"max_output_tokens"`
+			Store               *bool
+			Background          *bool
+			Reasoning           struct{ Effort string }
+			Text                json.RawMessage
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
+		expectedEffort := "medium"
+		if shortBusiness && (wire.MaxOutput == 2048 || wire.MaxOutput == 400 && !strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`)) {
+			expectedEffort = "none"
+		}
+		require.Equal(t, expectedEffort, wire.Reasoning.Effort)
+		require.NotNil(t, wire.Store)
+		require.NotNil(t, wire.Background)
+		require.False(t, *wire.Store)
+		require.False(t, *wire.Background)
+		n := calls.Add(1)
+		var answer string
+		switch wire.MaxOutput {
+		case 256:
+			answer = `{"kind":"CREATE_TITLE_SKILL","status":""}`
+		case 2048:
+			answer = `{"name":"fixture-title","displayName":"商品标题技能","description":"保留商品事实","instructions":"保留核实后的商品型号。"}`
+		case 400:
+			if strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`) {
+				require.Empty(t, wire.Text, "saved text skills keep their display-text contract")
+				require.Contains(t, wire.Input, "Return actions.")
+				require.Contains(t, wire.Input, "Prepare the sales notes.")
+				answer = "- Prepare the sales notes."
+				break
+			}
+			if strings.Contains(wire.Instructions, "never draft product copy") {
+				require.JSONEq(t, aicapability.BailianBriefProjectStepTextFormat, string(wire.Text))
+				require.Contains(t, wire.Instructions, "never draft product copy")
+				var input struct{ History [][2]string }
+				require.NoError(t, json.Unmarshal([]byte(wire.Input), &input))
+				switch input.History[len(input.History)-1][1] {
+				case "请为已选商品规划一条英文标题":
+					limited := fmt.Sprintf(`{"id":"daily-fixture-%d","model":"qwen4-max","service_tier":"default","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":396,"output_tokens":400,"total_tokens":796}}`, n)
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(limited))}, nil
+				case "只写英文标题，供我审核":
+					require.Equal(t, [][2]string{
+						{"USER", "请为已选商品规划一条英文标题"},
+						{"USER", "先讨论这件商品"},
+						{"ASSISTANT", "需要突出现有标题的哪项商品信息？"},
+						{"USER", "只写英文标题，供我审核"},
+					}, input.History)
+				}
+				if strings.Contains(wire.Input, `"sellingPoints":true`) {
+					require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
+					if strings.Contains(wire.Input, "重新生成") {
+						answer = `{"mode":"READY","text":"重新生成英文卖点供审核"}`
+					} else {
+						answer = `{"mode":"READY","text":"生成英文卖点供审核"}`
+					}
+					break
+				}
+				require.Contains(t, wire.Input, `"title":true`)
+				require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
+				if strings.Contains(wire.Input, "只写英文标题，供我审核") {
+					answer = `{"mode":"READY","text":"根据已选资料拟写英文标题"}`
+				} else {
+					answer = `{"mode":"CLARIFY","text":"需要突出现有标题的哪项商品信息？"}`
+				}
+				break
+			}
+			if shortBusiness {
+				require.JSONEq(t, aicapability.BailianPlanningDecisionTextFormat, string(wire.Text))
+			}
+			require.Contains(t, wire.Instructions, "CLARIFY")
+			if strings.Contains(wire.Input, "检验无效规划回执") {
+				answer = `{"mode":"READY","assistant_text":"示例","goal_summary":"草拟描述","tool_calls":[]}`
+				break
+			}
+			if !strings.Contains(wire.Input, "整理成英文商品描述和卖点") {
+				answer = `{"mode":"CLARIFY","assistant_text":"请补充描述要求","goal_summary":""}`
+			} else {
+				require.Contains(t, wire.Input, "请补充", "the first turn must reach the next planning input")
+				if strings.Contains(wire.Input, "处理这件采集商品") {
+					answer = `{"mode":"READY","assistant_text":"请确认采集商品内容方案","goal_summary":"整理采集商品的英文描述和卖点"}`
+				} else {
+					answer = `{"mode":"READY","assistant_text":"请确认商品内容方案","goal_summary":"整理英文描述和卖点"}`
+				}
+			}
+		case 500:
+			require.Contains(t, wire.Input, "RemainingDecisions")
+			if len(wire.Text) != 0 {
+				require.JSONEq(t, aicapability.BailianProjectSellingPointsTextFormat, string(wire.Text))
+				require.Contains(t, wire.Input, "Reviewed own product title")
+				require.Contains(t, wire.Input, "product.canonical.inspect")
+				require.NotContains(t, wire.Input, "images.example.org")
+				if !strings.Contains(wire.Input, "重新生成英文卖点供审核") {
+					answer = `{"mode":"PROPOSE","selling_points":"incorrect type","evidence_ids":[],"unresolved":[]}`
+					break
+				}
+				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
+				require.NoError(t, err)
+				var shaped agent.Action
+				require.NoError(t, json.Unmarshal([]byte(ownContentFixtureProposal(t,
+					&http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "selling_points")), &shaped))
+				answer = fmt.Sprintf(`{"mode":"PROPOSE","selling_points":%s,"evidence_ids":[%q],"unresolved":[]}`,
+					shaped.Candidate.Changes[0].Value, shaped.Candidate.Changes[0].EvidenceIDs[0])
+			} else if strings.Contains(wire.Input, "根据已选资料拟写英文标题") {
+				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
+				require.NoError(t, err)
+				answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "title")
+			} else if withScript {
+				require.Contains(t, wire.Input, "Normalize exact saved facts")
+				require.Contains(t, wire.Input, "references/style.md")
+				require.NotContains(t, wire.Input, "SCRIPT_PRIVATE_MARKER")
+				switch {
+				case strings.Contains(wire.Input, `"History":null`):
+					answer = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
+				case withIndependentSource && !strings.Contains(wire.Input, `"source_identity"`):
+					require.Contains(t, wire.Input, "981645030344")
+					answer = `{"Kind":"tool","Tool":{"ID":"product.source-evidence.inspect","Version":"v2.0.0"}}`
+				default:
+					require.Contains(t, wire.Input, "981645030344")
+					if withIndependentSource {
+						require.Contains(t, wire.Input, `"source_identity"`, "the independent owner projection must reach the final decision")
+					}
+					answer = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"title","Value":"Localized bottle title","EvidenceIDs":["981645030344"]}]}}`
+				}
+			} else if strings.Contains(wire.Input, "整理采集商品的英文描述和卖点") {
+				if strings.Contains(wire.Input, `"History":null`) {
+					answer = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
+				} else {
+					require.Contains(t, wire.Input, "981645030344")
+					answer = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"description","Value":"Public fixture bottle.","EvidenceIDs":["981645030344"]},{"Field":"selling_points","Value":"[\"Bottle\"]","EvidenceIDs":["981645030344"]}]}}`
+				}
+			} else if !strings.Contains(wire.Input, "Use only recorded facts.") {
+				require.Contains(t, wire.Input, "Saved own product description", "the canonical read is available before the first paid content decision")
+				require.NotContains(t, wire.Input, "images.example.org")
+				answer = `{"Kind":"interrupt","Unresolved":["请确认只使用已有事实。"]}`
+			} else {
+				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
+				require.NoError(t, err)
+				answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "description", "selling_points")
+				var prompt struct{ Knowledge *knowledge.ContextBundle }
+				require.NoError(t, json.Unmarshal([]byte(wire.Input), &prompt))
+				require.NotNil(t, prompt.Knowledge)
+				require.Len(t, prompt.Knowledge.Entries, 1)
+				require.Equal(t, "Frozen brand text", prompt.Knowledge.Entries[0].Text)
+				answer = strings.TrimSuffix(answer, "}") + fmt.Sprintf(`,"ContextCitationIDs":[%q]}`, prompt.Knowledge.Entries[0].Citation.ID)
+			}
+		default:
+			return nil, fmt.Errorf("unexpected daily Qwen output cap: %d", wire.MaxOutput)
+		}
+		reasoningTokens := 10
+		if expectedEffort == "none" {
+			reasoningTokens = 0
+		}
+		result := fmt.Sprintf(`{"id":"daily-fixture-%d","model":"qwen4-max","service_tier":"default","store":false,"background":false,"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":180,"output_tokens":45,"total_tokens":225,"output_tokens_details":{"reasoning_tokens":%d}}}`, n, answer, reasoningTokens)
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(result))}, nil
+	})
+}
+
+func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWorkbenchApplication, selected, acquired aiworkbench.TaskSelection, template agentconfig.Receipt, kf *consumerKnowledgeFixture, calls *atomic.Int32) {
+	t.Helper()
+	request := func(method, path, key string, body any) []byte {
+		var input string
+		if body != nil {
+			raw, err := json.Marshal(body)
+			require.NoError(t, err)
+			input = string(raw)
+		}
+		code, raw, err := acquisitionHTTPRequest(server, method, path, "admin", "B", key, input)
+		require.NoError(t, err)
+		require.Equal(t, 200, code, string(raw))
+		return raw
+	}
+	newConversation := func() string {
+		var conversation struct{ Conversation aiworkbench.Conversation }
+		body := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+		code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), body)
+		require.NoError(t, err)
+		require.Equal(t, 200, code, string(raw))
+		require.NoError(t, json.Unmarshal(raw, &conversation))
+		return workbenchChatBase + "/" + conversation.Conversation.ID
+	}
+	authoring := request("POST", newConversation()+"/turns", uuid.NewString(), aiworkbench.ChatTurnInput{Content: "创建标题技能，保留核实后的型号", CreatorOnly: true})
+	require.Contains(t, string(authoring), `"state":"COMPLETE"`, "the skill draft must be produced, not merely settled")
+	require.Contains(t, string(authoring), `"fixture-title"`)
+	require.Contains(t, string(authoring), `"billing":"committed"`)
+	require.EqualValues(t, 2, calls.Load())
+
+	// The Knowledge owner accepts this whole document. The smaller content
+	// envelope must reject it before claiming a run or sending another request.
+	ctx := context.Background()
+	largeGuide, err := kf.service.Mutate(ctx, knowledge.Command{Scope: knowledge.Scope{OrganizationID: "B", ActorID: "operator"}, Kind: "base_create", Key: uuid.NewString(), Name: "Long guide"})
+	require.NoError(t, err)
+	kf.addSource(largeGuide.Base.ID, strings.Repeat("Full saved wording. ", 650), "")
+	directKey := uuid.NewString()
+	directBody, err := json.Marshal(map[string]any{
+		"expectedModeRevision": "0", "targetPlatform": "product", "contentSelection": selected.Parameters,
+		"ownSource":          map[string]string{"catalogVersion": selected.Subject.CatalogVersion, "publicationId": selected.Subject.PublicationID},
+		"knowledgeSelection": map[string]string{"knowledgeBaseId": largeGuide.Base.ID},
+	})
+	require.NoError(t, err)
+	directPath := "/api/v1/workbench/collections/items/" + selected.Subject.ID + "/content-agent/runs"
+	code, raw, err := acquisitionHTTPRequest(server, "POST", directPath, "admin", "B", directKey, string(directBody))
+	require.NoError(t, err)
+	require.Equal(t, 409, code, string(raw))
+	require.JSONEq(t, `{"code":"CONTENT_INPUT_TOO_LARGE"}`, string(raw))
+	_, found, err := app.agent.store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, selected.Subject.Kind, selected.Subject.ID, directKey)
+	require.NoError(t, err)
+	require.False(t, found)
+	require.EqualValues(t, 2, calls.Load())
+
+	base := newConversation()
+	ownMessage := func(content string) workbenchMessageBody {
+		return workbenchMessageBody{Content: content, TaskSelection: &selected, TemplateID: template.TemplateID,
+			TemplateRevision: template.Version, KnowledgeBaseID: kf.base.ID}
+	}
+	first := request("POST", base+"/messages", uuid.NewString(), ownMessage("请补充"))
+	require.Contains(t, string(first), `"state":"COMPLETE"`)
+	require.Contains(t, string(first), `"proposalId":""`)
+	var plan struct{ ProposalID string }
+	require.NoError(t, json.Unmarshal(request("POST", base+"/messages", uuid.NewString(), ownMessage("整理成英文商品描述和卖点")), &plan))
+	require.NotEmpty(t, plan.ProposalID)
+	proposal, err := app.store.GetProposal(context.Background(), aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, plan.ProposalID)
+	require.NoError(t, err)
+	require.Equal(t, template.TemplateID, proposal.TemplateID)
+	require.Equal(t, template.Version, proposal.TemplateRevision)
+	require.Equal(t, kf.base.ID, proposal.KnowledgeBaseID)
+	require.NotEmpty(t, proposal.KnowledgeRevisionSetDigest)
+	require.EqualValues(t, 4, calls.Load())
+	var result struct{ Task aiworkbench.BusinessTask }
+	confirm := base + "/proposals/" + plan.ProposalID + "/confirm"
+	confirmKey := uuid.NewString()
+	require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, nil), &result))
+	taskPath := workbenchTaskBase + "/" + result.Task.ID
+	detail := func() workbenchTaskView {
+		var current struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(request("GET", taskPath, "", nil), &current))
+		return current.Task
+	}
+	paused := detail()
+	require.True(t, paused.CanResume, "%+v", paused)
+	require.EqualValues(t, 5, calls.Load())
+	var resumed struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(request("POST", taskPath+"/resume", uuid.NewString(), map[string]string{
+		"revision": paused.AgentRevision, "feedback": "Use only recorded facts.",
+	}), &resumed))
+	require.True(t, resumed.Task.CanReview)
+	require.Equal(t, paused.AgentRunID, resumed.Task.AgentRunID)
+	knowledgeView := detail().Knowledge
+	require.NotNil(t, knowledgeView)
+	require.Equal(t, "available", knowledgeView.Status)
+	require.Len(t, knowledgeView.Citations, 1)
+	require.Equal(t, kf.source.CurrentReadableRevision.ID, knowledgeView.Citations[0].RevisionID)
+	require.EqualValues(t, 6, calls.Load())
+	request("POST", confirm, confirmKey, nil)
+	var reviewed struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(request("POST", taskPath+"/review", uuid.NewString(), nil), &reviewed))
+	require.NotEmpty(t, reviewed.Task.ReviewID)
+	require.EqualValues(t, 6, calls.Load())
+
+	source := newConversation()
+	request("POST", source+"/messages", uuid.NewString(), map[string]any{"content": "请补充", "taskSelection": acquired})
+	plan.ProposalID = ""
+	require.NoError(t, json.Unmarshal(request("POST", source+"/messages", uuid.NewString(), map[string]any{
+		"content": "处理这件采集商品，整理成英文商品描述和卖点", "taskSelection": acquired,
+	}), &plan))
+	require.NotEmpty(t, plan.ProposalID)
+	require.NoError(t, json.Unmarshal(request("POST", source+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString(), nil), &result))
+	var sourceReview struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+result.Task.ID+"/review", uuid.NewString(), nil), &sourceReview))
+	require.NotEmpty(t, sourceReview.Task.ReviewID)
+	require.EqualValues(t, 10, calls.Load(), "acquisition keeps the ordinary canonical tool decision")
+
+	pkg, err := skill.ValidatePackage([]skill.File{{Path: "SKILL.md", Text: "---\nname: handoff-notes\ndescription: Organize notes.\nmetadata:\n  listingkit-method-v1: chat-text\n---\nReturn actions.\n"}})
+	require.NoError(t, err)
+	principal := skill.Principal{UserID: "admin", OrganizationID: "B"}
+	saved, err := app.authoring.repo.Execute(context.Background(), skill.Command{
+		Principal: principal, Owner: skill.Owner{Kind: skill.UserOwner, ID: principal.UserID},
+		Operation: skill.CreateChatText, Key: uuid.NewString(), Package: pkg,
+	}, func(context.Context) (skill.Principal, error) { return principal, nil })
+	require.NoError(t, err)
+	skillConversation := newConversation()
+	skillKey := uuid.NewString()
+	skillMessage := map[string]any{"content": "Prepare the sales notes.", "textSkill": aiworkbench.TextSkillSelection{
+		ID: saved.ID, Version: saved.Version, Digest: pkg.Digest,
+	}}
+	skillResult := request("POST", skillConversation+"/messages", skillKey, skillMessage)
+	require.Contains(t, string(skillResult), `"state":"COMPLETE"`)
+	require.EqualValues(t, 11, calls.Load(), string(skillResult))
+	request("POST", skillConversation+"/messages", skillKey, skillMessage)
+	require.EqualValues(t, 11, calls.Load(), "a private text skill shares the planning bound and reuses the original invocation")
+
+	invalidPath := newConversation() + "/messages"
+	invalidKey := uuid.NewString()
+	invalidMessage := workbenchMessageBody{Content: "检验无效规划回执", TaskSelection: &selected}
+	invalid := request("POST", invalidPath, invalidKey, invalidMessage)
+	require.Contains(t, string(invalid), `"state":"PLANNER_INVALID_OUTPUT"`)
+	require.Contains(t, string(invalid), `"proposalId":""`)
+	require.EqualValues(t, 12, calls.Load())
+	request("POST", invalidPath, invalidKey, invalidMessage)
+	require.EqualValues(t, 12, calls.Load(), "the rejected reply must not trigger another billed request")
+	var bucket struct{ Consumed, Reserved int64 }
+	require.NoError(t, app.agent.config.RunDB.Raw(`SELECT consumed, reserved FROM saas_organization_resource_buckets WHERE organization_id='B' AND resource_type='ai_point'`).Scan(&bucket).Error)
+	require.EqualValues(t, 12*(180*1000+45*3000), bucket.Consumed)
+	require.Zero(t, bucket.Reserved)
+}

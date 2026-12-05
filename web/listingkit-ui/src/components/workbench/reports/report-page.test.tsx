@@ -77,6 +77,11 @@ it.each(["overview", "recent", "favorites", "all"] as const)("exposes report vie
   fixture.context.permissions = [];
   const client=new QueryClient();
   const rendered=render(<QueryClientProvider client={client}><ReportPage view={view} /></QueryClientProvider>);
+  const breadcrumb = within(screen.getByRole("navigation", { name: "面包屑" }));
+  expect(breadcrumb.getByRole("link", { name: "AI工作台" })).toHaveAttribute("href", "/workbench/ai");
+  if (view !== "overview") {
+    expect(breadcrumb.getByRole("link", { name: "我的报告" })).toHaveAttribute("href", "/workbench/ai/reports");
+  }
   const nav=screen.getByRole("navigation",{name:"报告视图"});
   for(const [mode,label,path] of [["overview","报告概览",""],["recent","最近报告","/recent"],["favorites","收藏报告","/favorites"],["all","全部报告","/all"]]){
     const link=within(nav).getByRole("link",{name:label});

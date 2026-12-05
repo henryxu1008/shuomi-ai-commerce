@@ -9,7 +9,8 @@ import { planPath, planMethods, planRequestSchema, planResponseSchema, type Plan
 import {officialConnectionViewSchema,officialConnectionBeginSchema,officialConnectionCompleteSchema,officialConnectionQuerySchema,officialConnectionRefreshSchema,officialApplicationListSchema,officialConnectionStartSchema,officialConnectionInstallSchema} from "@/lib/contracts/store-connection";
 import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts/browser-capture";
 import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
-import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiSkillAuthoringQuote, aiTitleSkillDraft, aiAuthoringPreview, aiAuthoringConfirm, aiAuthoringSavePackage, aiAuthoringValidation, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiSkillAuthoringQuote, aiTitleSkillDraft, aiAuthoringPreview, aiAuthoringConfirm, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { NextResponse } from "next/server";
 import { COLLECTION_MAX_BYTES, COLLECTION_DETAIL_RESPONSE_MAX_BYTES, collectionPath, collectionCommandSchema, collectionSourceKindSchema, collectionVersion, parseCollectionResponse, type CollectionRoute } from "@/lib/contracts/product-collection";
 import {
@@ -348,6 +349,7 @@ const workbenchRouteAllowlist = [
   }),
   ...([
     ["GET","image-question-readiness"], ["POST","image-question-submit"], ["GET","image-question-attachment"],
+    ["GET","project-plan-readiness"], ["GET","project-plan-list"], ["GET","project-plan-read"], ["POST","project-plan-generate"],
     ["GET","subject-read"], ["GET","scope-options"], ["GET", "conversation-list"], ["POST", "conversation-create"],
     ["GET", "conversation-read"], ["PATCH", "conversation-metadata"],
     ["GET", "skill-authoring-catalog"], ["GET", "skill-authoring-list"], ["POST", "skill-authoring-quote"],
@@ -592,7 +594,7 @@ export async function buildWorkbenchUpstreamRequest(
       if(imageSetMethods[action]==="GET"){
         if(!(await requestHasNoBody(request))||request.headers.has("Idempotency-Key"))return protocolError(400,"INVALID_REQUEST","Image read request invalid");
         const deliveryRead=action==="delivery-status"||action==="delivery-download";
-        const allowed=deliveryRead?["publicationId","originalVersion","effectiveVersion","applyReceiptId"]:action==="sources"?["effectiveCatalogVersion","applyReceiptId"]:action==="recent"?["cursor"]:[];
+        const allowed=deliveryRead?["publicationId","originalVersion","effectiveVersion","applyReceiptId"]:action==="sources"?["effectiveCatalogVersion","applyReceiptId"]:action==="originals"?["effectiveCatalogVersion","applyReceiptId","publicationId"]:action==="recent"?["cursor"]:[];
         for(const key of url.searchParams.keys()){
           const values=url.searchParams.getAll(key);const value=values[0]??"";
           if(!allowed.includes(key)||values.length!==1||!value||key==="effectiveCatalogVersion"&&!catalogVersionSchema.safeParse(value).success||(key==="applyReceiptId"||key==="cursor")&&!isAcquisitionUUID(value))return protocolError(400,"INVALID_REQUEST","Image query invalid");
@@ -699,11 +701,20 @@ export async function buildWorkbenchUpstreamRequest(
       if (!authenticatedActorSubject || request.headers.get(EXPECTED_USER_ID_HEADER) !== authenticatedActorSubject)
         return protocolError(409, "IDENTITY_CONTEXT_CHANGED", "Identity context changed");
       const scopeOptions = action === "scope-options" || action === "task-scope-options";
-      const listed = action === "conversation-list" || action === "conversation-read" || action === "task-list" || scopeOptions || action==="schedule-list"||action==="schedule-history";
-      if (listed) {
+      const listed = action === "conversation-list" || action === "conversation-read" || action === "project-plan-list" || action === "task-list" || scopeOptions || action==="schedule-list"||action==="schedule-history";
+      if (action === "project-plan-readiness") {
+        const params = new URL(request.url).searchParams;
+        const conversation = params.get("conversationId");
+        if (!(await requestHasNoBody(request)) || (params.size !== 0 &&
+          (params.size !== 1 || !conversation || !isAcquisitionUUID(conversation)))) {
+          return protocolError(400, "INVALID_REQUEST", "Project plan readiness query is invalid");
+        }
+        if (conversation) query = `?conversationId=${conversation}`;
+      } else if (listed) {
         if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
         const url = new URL(request.url);
-        const allowed = action === "conversation-read" ? new Set(["limit", "before"])
+        const allowed = action === "project-plan-list" ? new Set(["after"])
+          : action === "conversation-read" ? new Set(["limit", "before"])
           : action === "conversation-list" ? new Set(["limit", "after", "saved", "archived"])
           : scopeOptions ? new Set(["kind", "projectId", "storeId", "after"]) : action.startsWith("schedule-")?new Set(["limit","after",...(action==="schedule-list"?["kind"]:[])]):new Set(["limit", "after", "scopeKind", "projectId", "storeId"]);
         const selected = new URLSearchParams();
@@ -721,13 +732,16 @@ export async function buildWorkbenchUpstreamRequest(
         query = selected.size ? `?${selected.toString()}` : "";
       } else {
         if (!hasExactNoQuery(request)) return protocolError(400, "INVALID_REQUEST", "Query is not allowed");
-        if (action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && action.startsWith("skill-authoring-")) {
+        if (action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && (action.startsWith("skill-authoring-") || action.startsWith("project-plan-"))) {
           if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
         } else {
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
           if (assertion) return assertion;
-          if (["image-question-submit", "chat-turn-submit", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","schedule-create","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-quote", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
-            const key = readCanonicalUUIDHeader(request.headers, "Idempotency-Key");
+          if (["image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","schedule-create","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-quote", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
+            const projectKey = action === "project-plan-generate" ? request.headers.get("Idempotency-Key") ?? "" : "";
+            const key = action === "project-plan-generate"
+              ? (isProjectPlanRequestKey(projectKey) ? projectKey : null)
+              : readCanonicalUUIDHeader(request.headers, "Idempotency-Key");
             if (!key) return protocolError(400, "INVALID_REQUEST", "Idempotency-Key is invalid");
             headers.set("Idempotency-Key", key);
           }
@@ -741,11 +755,13 @@ export async function buildWorkbenchUpstreamRequest(
           } else {
             if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding"))
               return protocolError(400, "INVALID_REQUEST", "Content type is invalid");
-            const bodyLimit = action === "image-question-submit" ? maximumChatImageWire : action === "chat-turn-submit" || action.startsWith("skill-authoring-") && action !== "skill-authoring-quote" ? 96 * 1024 : 16 * 1024;
+            const bodyLimit = action === "project-plan-generate" ? 50 * 1024
+              : action === "image-question-submit" ? maximumChatImageWire
+              : action === "chat-turn-submit" || action.startsWith("skill-authoring-") && action !== "skill-authoring-quote" ? 96 * 1024 : 16 * 1024;
             const raw = await readRequestBody(request, bodyLimit, "INPUT_TOO_LARGE");
             if (raw instanceof Response) return raw;
             const parsed = parseJSONBody(raw);
-            const schema = action === "image-question-submit" ? aiChatImageBody : action === "chat-turn-submit" ? aiChatTurnBody : action === "skill-authoring-quote" ? aiSkillAuthoringQuote
+            const schema = action === "project-plan-generate" ? projectPlanRequirement : action === "image-question-submit" ? aiChatImageBody : action === "chat-turn-submit" ? aiChatTurnBody : action === "skill-authoring-quote" ? aiSkillAuthoringQuote
               : action === "skill-authoring-preview" ? aiAuthoringPreview
               : action === "skill-authoring-confirm" ? aiAuthoringConfirm
               : action === "skill-authoring-save-package" ? aiAuthoringSavePackage
@@ -1212,15 +1228,16 @@ export async function buildWorkbenchBrowserResponse(
       return protocolError(502,"DEPENDENCY_UNAVAILABLE","Image file is unavailable",options.requestId??"");
     }
   }
-  if (contract === "ai-image-question-attachment" && upstream.ok) {
+  if ((contract === "ai-image-question-attachment" || contract === "image-set-originals") && upstream.ok) {
+    const managedOriginal = contract === "image-set-originals";
     const type = upstream.headers.get("content-type");
     try {
       if(upstream.status!==200 || type!=="image/png"&&type!=="image/jpeg") throw new InvalidUpstreamBodyError();
-      const data = await readBodyWithinLimit(upstream.body, maximumChatImageBytes, undefined, options.signal);
+      const data = await readBodyWithinLimit(upstream.body, managedOriginal ? 3 * 1024 * 1024 : maximumChatImageBytes, undefined, options.signal);
       if (!data.length) throw new InvalidUpstreamBodyError();
       return new NextResponse(new Uint8Array(data),{headers:{"Content-Type":type,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
     } catch {
-      return protocolError(502,"DEPENDENCY_UNAVAILABLE","Chat image is unavailable",options.requestId??"");
+      return protocolError(502,"DEPENDENCY_UNAVAILABLE",managedOriginal ? "Original image is unavailable" : "Chat image is unavailable",options.requestId??"");
     }
   }
   let body: Uint8Array;
@@ -1312,7 +1329,7 @@ export async function buildWorkbenchBrowserResponse(
     const standard = parseWorkbenchErrorEnvelopePayload(payload);
     const code = typeof payload.code === "string" ? payload.code : standard.success ? standard.data.code : "";
     const statuses: Record<string, number> = { INVALID_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404,
-      IDEMPOTENCY_CONFLICT: 409, PROPOSAL_STALE: 409, STORAGE_LIMIT_EXCEEDED: 409, TEXT_SKILL_UNAVAILABLE: 409, TEXT_SKILL_INPUT_LIMIT: 413, REVISION_MISMATCH: 409,
+      IDEMPOTENCY_CONFLICT: 409, PROPOSAL_STALE: 409, PROJECT_STEP_NOT_AVAILABLE: 409, STORAGE_LIMIT_EXCEEDED: 409, TEXT_SKILL_UNAVAILABLE: 409, TEXT_SKILL_INPUT_LIMIT: 413, REVISION_MISMATCH: 409,
       CONVERSATION_ARCHIVED: 409, MANUAL_REVIEW_REQUIRED:409,SCHEDULE_COMMAND_REJECTED:409, TASK_OUTCOME_UNKNOWN: 503, DEPENDENCY_UNAVAILABLE: 503,
       AUTHENTICATION_REQUIRED: 401, ORGANIZATION_SELECTION_REQUIRED: 409, ORGANIZATION_ACCESS_DENIED: 403,
       ORGANIZATION_ACCESS_REVOKED: 403, ORGANIZATION_SUSPENDED: 403, PERMISSION_DENIED: 403,
@@ -1325,7 +1342,7 @@ export async function buildWorkbenchBrowserResponse(
       response=new NextResponse(JSON.stringify({...await response.json(),commandAccepted:false}),{status:response.status,headers:response.headers});
     }
     const messageRejected = contract === "ai-message" &&
-      ["INVALID_REQUEST", "PROPOSAL_STALE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT"].includes(code);
+      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "INPUT_TOO_LARGE"].includes(code);
     const turnRejected = (contract === "ai-chat-turn-submit" || contract === "ai-image-question-submit") && code === "INVALID_REQUEST";
     const imageCapacityRejected = contract === "ai-image-question-submit" && code === "STORAGE_LIMIT_EXCEEDED";
     if (payload.messageAccepted === false && (messageRejected || turnRejected || imageCapacityRejected)) {
@@ -1352,7 +1369,7 @@ export async function buildWorkbenchBrowserResponse(
       return new NextResponse(JSON.stringify(checked.data),{status:200,headers:safeJSONHeaders()});
     }
     const code=payload&&typeof payload==="object"&&"code" in payload&&typeof payload.code==="string"?payload.code:"";
-    const statuses:Record<string,number>={INVALID_AGENT_REQUEST:400,FORBIDDEN:403,AGENT_CONFLICT:409,PRODUCT_AGENT_UNAVAILABLE:503,KNOWLEDGE_CONTEXT_TOO_LARGE:409,KNOWLEDGE_FORBIDDEN:403,KNOWLEDGE_DISABLED:409,KNOWLEDGE_NOT_READY:409,KNOWLEDGE_NOT_FOUND:409,...acquisitionErrorStatuses,
+    const statuses:Record<string,number>={INVALID_AGENT_REQUEST:400,FORBIDDEN:403,AGENT_CONFLICT:409,PRODUCT_AGENT_UNAVAILABLE:503,CONTENT_INPUT_TOO_LARGE:409,KNOWLEDGE_CONTEXT_TOO_LARGE:409,KNOWLEDGE_FORBIDDEN:403,KNOWLEDGE_DISABLED:409,KNOWLEDGE_NOT_READY:409,KNOWLEDGE_NOT_FOUND:409,...acquisitionErrorStatuses,
       CONFIGURATION_CHANGED:409,AGENT_NOT_ENABLED:409,TEMPLATE_ARCHIVED:409,AGENT_DEFINITION_UNAVAILABLE:409,MANUAL_REVIEW_REQUIRED:409,
       NOT_FOUND:404,TEMPLATE_IS_DEFAULT:409,REVISION_MISMATCH:412,PRECONDITION_REQUIRED:428,
       SKILL_INVALID:400,SKILL_UNSUPPORTED_FIELD:400,SKILL_FORBIDDEN:403,SKILL_NOT_FOUND:409,SKILL_NOT_ENABLED:409,SKILL_IDEMPOTENCY_CONFLICT:409,SKILL_REVISION_MISMATCH:409,SKILL_UNAVAILABLE:503};

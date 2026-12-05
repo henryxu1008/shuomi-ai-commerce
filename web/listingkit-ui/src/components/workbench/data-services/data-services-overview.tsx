@@ -1,65 +1,111 @@
+"use client";
+
 import Link from "next/link";
+import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ConsolePage, ConsoleState } from "@/components/workbench/console/console-page";
+import overviewStyles from "@/components/workbench/console/primary-overview.module.css";
+import { availableDataServiceEntries } from "@/lib/workbench/console-navigation";
 import type { ConsolePrimaryCapabilities } from "@/lib/workbench/console-primary-entry";
 import styles from "./data-services-overview.module.css";
+import landingStyles from "./data-services-landing.module.css";
 
 const entries = [
-  { badge: "01 · 数据能力", title: "数据市场", description: "选择实时数据抓取或数据集定制，查看支持的站点、字段和计费说明。", audience: "适合：查找并获取所需数据", action: "浏览数据市场", href: "/workbench/data/market", capability: "dataServicesAvailable", tone: "teal" },
-  { badge: "02 · 调用管理", title: "API管理", description: "管理API密钥、调用权限、额度限制、调用日志和费用明细。", audience: "适合：控制权限、用量与费用", action: "管理API", href: "/workbench/data/api", capability: "dataServicesAvailable", tone: "blue" },
-  { badge: "03 · 数据资产", title: "我的数据", description: "查看已保存的采集与调用结果，支持筛选、导出和重复使用。", audience: "适合：沉淀和复用业务数据", action: "查看我的数据", href: "/workbench/data/mine", capability: "productCollectionsAvailable", tone: "purple" },
+  { id: "market", title: "数据市场", description: "了解服务支持的站点和字段，选择实时采集或申请定制数据集。", action: "浏览数据市场", href: "/workbench/data/market", capability: "dataServicesAvailable", tone: "blue" },
+  { id: "mine", title: "我的数据", description: "管理已保存的采集批次、定制交付批次和自有商品，按需筛选、导出或继续适配。", action: "查看我的数据", href: "/workbench/data/mine", capability: "productCollectionsAvailable", tone: "purple" },
 ] as const;
+
+const api = {
+  id: "api", title: "API 管理", description: "管理密钥与调用额度，查看调用记录和费用。",
+  action: "管理 API", href: "/workbench/data/api", capability: "dataServicesAvailable", tone: "teal",
+} as const;
 
 const steps = [
-  { title: "选择数据服务", description: "在数据市场查找所需的数据能力", tone: "teal" },
-  { title: "查看字段与价格", description: "确认支持的字段和计费方式；定制规格与报价由专员线下确认", tone: "blue" },
-  { title: "测试并调用", description: "按API文档使用密钥获取数据，或在数据市场发起抓取", tone: "green" },
-  { title: "保存到我的数据", description: "成功保存的结果可在我的数据中查看、导出和复用", tone: "purple" },
-] as const;
+  { title: "选择数据服务", description: "在数据市场查找所需的服务，确认支持的站点和数据范围。" },
+  { title: "核对字段与计费", description: "核对字段和计费方式。定制规格与报价由专员线下确认。" },
+  { title: "配置与调用", description: "在数据市场按权限发起采集，或按 API 文档接入业务系统。" },
+  { title: "保存并复用", description: "在「我的数据」查看成功保存的结果，按需导出或继续处理。" },
+];
 
-export function DataServicesOverview({ capabilities }: { capabilities: Pick<ConsolePrimaryCapabilities, "dataServicesAvailable" | "productCollectionsAvailable"> }) {
-  return <section className={styles.page} aria-labelledby="data-services-title">
-    <header className={styles.header}>
-      <p className={styles.eyebrow}>数据服务</p>
-      <h1 id="data-services-title">让数据成为可调用、可沉淀、可复用的业务资产</h1>
-      <p className={styles.subtitle}>采集、数据市场获取及API调用结果统一保存到“我的数据”中，便于集中管理和复用。</p>
-    </header>
+type DataEntry = typeof entries[number] | typeof api;
+type Capabilities = Pick<ConsolePrimaryCapabilities, "dataServicesAvailable" | "productCollectionsAvailable">;
 
-    <div className={styles.entries}>
-      {entries.map(entry => {
-        const content = <>
-          <span className={styles.badge}>{entry.badge}</span>
-          <h2>{entry.title}</h2>
-          <p className={styles.description}>{entry.description}</p>
-          <p className={styles.audience}>{entry.audience}</p>
-          <span className={styles.action}>{capabilities[entry.capability] ? <>{entry.action} <span aria-hidden="true"> →</span></> : "暂未启用"}</span>
-        </>;
-        return capabilities[entry.capability]
-          ? <Link key={entry.href} href={entry.href} prefetch={false} className={styles.entry} data-tone={entry.tone}>{content}</Link>
-          : <Card key={entry.href} className={styles.entry} data-tone={entry.tone} data-state="unavailable">{content}</Card>;
-      })}
-    </div>
+function DataEntryCard({ entry, canOpen, mounted }: { entry: DataEntry; canOpen: boolean; mounted?: boolean }) {
+  return (
+    <Card className={`${styles.entry} ${landingStyles.entry}`} data-tone={entry.tone}>
+      <h2 id={"data-services-entry-" + entry.id}>{entry.title}</h2>
+      <p>{entry.description}</p>
+      {canOpen ? (
+        <Button asChild variant="outline" className={landingStyles.action}>
+          <Link href={entry.href} prefetch={false}>{entry.action}</Link>
+        </Button>
+      ) : <span className={landingStyles.unavailable}>{mounted ? "当前身份无访问权限" : "暂未启用"}</span>}
+    </Card>
+  );
+}
 
-    <section className={styles.flow} aria-labelledby="data-services-start">
-      <div className={styles.flowHeading}><h2 id="data-services-start">如何开始使用</h2><p>从选择数据到沉淀资产，只需四步</p></div>
-      <ol className={styles.steps}>
-        {steps.map((step, index) => <li key={step.title}><Card className={styles.step} data-tone={step.tone}>
-          <span className={styles.number}>{String(index + 1).padStart(2, "0")}</span>
-          <h3>{step.title}</h3><p>{step.description}</p>
-        </Card></li>)}
-      </ol>
-    </section>
+export function DataServicesOverview({ capabilities }: { capabilities: Capabilities }) {
+  const context = useWorkbenchContext();
+  const checking = context.isLoading || context.isSwitching;
+  const needsContext = !context.effectiveOrganization || context.selectionRequired || context.error || context.blockingError;
+  const available = availableDataServiceEntries({ ...capabilities, permissions: context.permissions });
 
-    <div className={styles.notes}>
-      <Card className={`${styles.note} ${styles.dataFlow}`} data-tone="teal">
-        <p className={styles.noteLabel}>数据流转</p><h2>三个模块如何协同</h2>
-        <p className={styles.description}>采集与数据市场负责获取数据，API管理负责权限与用量，我的数据负责统一沉淀与复用。</p>
-        <p className={styles.noteFooter}>选择数据 → 管理调用 → 沉淀数据资产</p>
-      </Card>
-      <Card className={styles.note} data-tone="purple">
-        <p className={styles.noteLabel}>计费与安全</p><h2>调用前明确价格、额度和权限</h2>
-        <p className={styles.description}>实时抓取与API按成功保存的数据条数消耗预付资源，支持密钥权限与额度限制；定制费用线下确认。</p>
-        <p className={styles.noteFooter}>调用日志与费用明细可在API管理中查看</p>
-      </Card>
-    </div>
-  </section>;
+  return (
+    <ConsolePage
+      className={`${styles.page} ${overviewStyles.alignedPage} ${landingStyles.page}`}
+      breadcrumbs={[{ label: "数据服务" }]}
+      title="让数据成为可调用、可管理、可复用的业务资产"
+      description="从数据市场选择服务或通过 API 获取数据，在「我的数据」查看已保存的结果。"
+    >
+      {checking ? <ConsoleState kind="loading" title="正在确认当前企业" /> : needsContext ? (
+        <ConsoleState kind="unavailable" title="请先确认登录身份与当前企业" />
+      ) : (
+        <div className={landingStyles.content}>
+          <div className={landingStyles.entryArea}>
+            <nav className={landingStyles.primaryEntries} aria-label="数据服务主要入口">
+              {entries.map(entry => (
+                <DataEntryCard key={entry.id} entry={entry} canOpen={available[entry.id]} mounted={capabilities[entry.capability]} />
+              ))}
+            </nav>
+            <section className={landingStyles.api} aria-labelledby="data-services-entry-api">
+              <DataEntryCard entry={api} canOpen={available.api} mounted={capabilities[api.capability]} />
+            </section>
+          </div>
+
+          <section className={landingStyles.guide} aria-labelledby="data-services-start">
+            <h2 id="data-services-start">如何开始使用</h2>
+            <ol className={landingStyles.steps} role="list">
+              {steps.map((step, index) => (
+                <li key={step.title}>
+                  <div>
+                    <span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+                    <h3>{step.title}</h3>
+                  </div>
+                  <p>{step.description}</p>
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          <div className={landingStyles.notes}>
+            <Card className={landingStyles.note}>
+              <h2>数据服务如何协同</h2>
+              <dl>
+                <div><dt>获取数据</dt><dd>从数据市场查看服务范围，按支持的方式采集或调用。</dd></div>
+                <div><dt>查看交付</dt><dd>在「我的数据」核对保存的采集、API 和定制结果。</dd></div>
+              </dl>
+            </Card>
+            <Card className={landingStyles.note}>
+              <h2>调用前明确计费与权限</h2>
+              <dl>
+                <div><dt>计费方式</dt><dd>实时抓取与 API 按成功保存的数据条数消耗预付资源。定制费用由专员确认。</dd></div>
+                <div><dt>密钥和账单</dt><dd>在「API 管理」核对密钥权限、调用额度与费用明细，避免公开密钥。</dd></div>
+              </dl>
+            </Card>
+          </div>
+        </div>
+      )}
+    </ConsolePage>
+  );
 }

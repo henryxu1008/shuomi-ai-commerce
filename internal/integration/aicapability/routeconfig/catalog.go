@@ -76,7 +76,8 @@ func NewCatalog(defs []Definition) (*Catalog, error) {
 			p := *def.Text
 			def.Text = &p
 			id = p.Profile.ClientName
-			if !governed.ValidRouteShape(p.ShapeProfile(), aicapability.Operation(def.Scope.Capability)) || def.MaximumCostMicros <= 0 {
+			if governed.IsBailianPilotPolicy(p.Profile.AdapterPolicyVersion) || p.Profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy ||
+				!governed.ValidRouteShape(p.ShapeProfile(), aicapability.Operation(def.Scope.Capability)) || def.MaximumCostMicros <= 0 {
 				return nil, d.ErrInvalid
 			}
 		}
@@ -95,7 +96,7 @@ func NewCatalog(defs []Definition) (*Catalog, error) {
 			}
 			def.PrivateTrialPrice = &price
 		}
-		if !d.ValidFact(id, 64) || strings.HasPrefix(id, "um-") || strings.HasPrefix(id, "pm-") || strings.HasPrefix(def.ConnectionID, "uc-") {
+		if !d.ValidFact(id, 64) || strings.HasPrefix(id, "um-") || strings.HasPrefix(id, "pm-") || strings.HasPrefix(id, "pmt-") || strings.HasPrefix(def.ConnectionID, "uc-") {
 			return nil, d.ErrInvalid
 		}
 		if c.definitions[def.Scope] == nil {
@@ -166,7 +167,9 @@ func qualifyDefinition(def Definition, id string, row d.Credential) (d.Binding, 
 	}
 	if def.Text != nil {
 		p := def.Text.ShapeProfile()
-		if row.EndpointDigest != p.EndpointIdentityDigest {
+		versionBound := p.AdapterPolicyVersion == governed.GRSaiResponsesPolicy || p.AdapterPolicyVersion == governed.OpenAIResponsesPolicy ||
+			governed.IsBailianBusinessResponsesPolicy(p.AdapterPolicyVersion)
+		if row.EndpointDigest != p.EndpointIdentityDigest || versionBound && row.Reference != def.Text.AdmittedCredentialVersion {
 			return d.Binding{}, d.ErrNeedsConfiguration
 		}
 		p.ConnectionID, p.CredentialVersion = def.ConnectionID, row.Reference

@@ -52,6 +52,7 @@ func buildOrganizationGenerationWithCurrent(cfg config.ImageAgentGenerationConfi
 	}
 	executionAuthorizer := imageagent.ExecutionAuthorizer(imageSetGenerationAuthorizer{repository: repository, live: authorizer})
 	var colorReworkInventory productasset.ImageSetInventoryReader
+	var managedSources imageagent.ManagedImageSetSourceReader
 	if len(sourceContexts) == 1 {
 		guard, ok := sourceContexts[0].(imageagent.ImageSetSourceGuard)
 		if !ok {
@@ -59,6 +60,7 @@ func buildOrganizationGenerationWithCurrent(cfg config.ImageAgentGenerationConfi
 		}
 		executionAuthorizer = imageSetGenerationAuthorizer{repository: repository, live: authorizer, sources: guard}
 		colorReworkInventory, _ = sourceContexts[0].(productasset.ImageSetInventoryReader)
+		managedSources, _ = sourceContexts[0].(imageagent.ManagedImageSetSourceReader)
 	}
 	resources, err := resourceadapter.NewGormImageGenerationRepository(commercial, resourceadapter.TransactionConfig{}, facts, generationResourceAuthorizer{repository, executionAuthorizer})
 	if err != nil {
@@ -88,7 +90,8 @@ func buildOrganizationGenerationWithCurrent(cfg config.ImageAgentGenerationConfi
 	if logger != nil {
 		componentLogger = logrus.NewEntry(logger).WithField("component", "image-agent-generation")
 	}
-	factory := generationProviderFactory{current: current, credentials: organizationCredentialAdmission{resolver: credentials}, price: cfg, profile: profile, logger: componentLogger, facts: facts, artifacts: artifacts}
+	platformStop, _ := repository.(imageagent.PlatformProductImageStopReader)
+	factory := generationProviderFactory{current: current, credentials: organizationCredentialAdmission{resolver: credentials}, price: cfg, profile: profile, logger: componentLogger, facts: facts, artifacts: artifacts, platformStop: platformStop}
 	executor, err := imageagent.NewGenerationExecution(imageagent.GenerationExecutionDependencies{Facts: facts, Resources: resources, Authorizer: executionAuthorizer, MaxSourceBytes: productimage.MaxInlineArtifactBytes, ColorReworkInventory: colorReworkInventory,
 		PrepareProvider: factory.prepare, RevalidateProvider: factory.revalidate,
 		ReadProviderOutput: generationOutputRecovery(nil, logger),
@@ -103,6 +106,17 @@ func buildOrganizationGenerationWithCurrent(cfg config.ImageAgentGenerationConfi
 			}
 			if err := validateGenerationSourceCatalog(catalog, input.AssetCatalog); err != nil {
 				return nil, err
+			}
+			if len(input.Slot.SourceAssetIDs) == 1 {
+				for _, asset := range catalog.Assets {
+					if asset.ID != input.Slot.SourceAssetIDs[0] || asset.ManagedProductOriginalDigest() == "" {
+						continue
+					}
+					if managedSources == nil {
+						return nil, imageagent.ErrCommandBlocked
+					}
+					return managedSources.ReadManagedImageSetSource(ctx, input, asset)
+				}
 			}
 			return readGenerationSource(ctx, input)
 		},

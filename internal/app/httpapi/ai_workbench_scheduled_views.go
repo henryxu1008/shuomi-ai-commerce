@@ -95,7 +95,7 @@ func (a *aiWorkbenchApplication) validateScheduledProposal(ctx context.Context, 
 		return "", agent.ErrManualReviewRequired
 	}
 	var frozen aicapability.ModelProfile
-	if json.Unmarshal(p.ExecutionModelProfile, &frozen) != nil {
+	if json.Unmarshal(p.ExecutionModelProfile, &frozen) != nil || agentconfig.IsShortDescriptionPilotPrompt(frozen.PromptVersion) {
 		return "", aiworkbench.ErrUnavailable
 	}
 	current, err := a.agent.selectTitleProfile(ctx, i.TenantID)

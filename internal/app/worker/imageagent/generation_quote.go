@@ -2,6 +2,7 @@ package imageagentworker
 
 import (
 	"context"
+	"errors"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
@@ -13,11 +14,18 @@ import (
 
 type imageGenerationQuoteReader struct{ factory generationProviderFactory }
 
-func NewImageGenerationQuoteReader(price config.ImageAgentGenerationConfig, current d.SharedCategoryReader) (imageagent.ImageSetQuoteReader, error) {
-	if current == nil || !price.Configured() {
+func NewImageGenerationQuoteReader(price config.ImageAgentGenerationConfig, current d.SharedCategoryReader, stopReaders ...imageagent.PlatformProductImageStopReader) (imageagent.ImageSetQuoteReader, error) {
+	if current == nil || !price.Configured() || len(stopReaders) > 1 {
 		return nil, imageagent.ErrBudgetQuoteUnavailable
 	}
-	return imageGenerationQuoteReader{factory: generationProviderFactory{current: current, price: price}}, nil
+	var platformStop imageagent.PlatformProductImageStopReader
+	if len(stopReaders) == 1 {
+		platformStop = stopReaders[0]
+	}
+	if price.PlatformDefaultProductImage && platformStop == nil {
+		return nil, imageagent.ErrBudgetQuoteUnavailable
+	}
+	return imageGenerationQuoteReader{factory: generationProviderFactory{current: current, price: price, platformStop: platformStop}}, nil
 }
 
 func (r imageGenerationQuoteReader) ReadImageGenerationQuote(ctx context.Context, identity imageagent.ExecutionIdentity, selection *imageagent.ImageRouteSelection) (imageagent.ImageGenerationQuote, error) {
@@ -49,9 +57,28 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 		if q.UsesProviderUsage() {
 			unit = agentconfig.ProviderImageUsageUnit
 		}
-		return imageagent.ImageGenerationOption{ReferencePriceVersion: q.Billing.OfficialTariff.ReferencePriceVersion(), UnitVersion: unit, Route: route, Model: q.Model, Quality: q.Quality, Resolution: q.Resolution, Points: q.Points}
+		row := imageagent.ImageGenerationOption{ReferencePriceVersion: q.Billing.OfficialTariff.ReferencePriceVersion(), UnitVersion: unit, Route: route, Model: q.Model, Quality: q.Quality, Resolution: q.Resolution, Points: q.Points}
+		if maximum := q.ProductImageReferenceLimit(); maximum > 1 {
+			row.MaximumReferences = maximum
+		}
+		return row
 	}
 	rows := make([]imageagent.ImageGenerationOption, 0)
+	var platformStopped error
+	if reader, ok := r.factory.current.(d.ProductImageDefaultReader); ok && r.factory.price.PlatformDefaultProductImage {
+		platform, digest, err := reader.ReadProductImageDefault(ctx, identity.TenantID)
+		if err == nil && platform.Ready && digest != "" {
+			route := imageagent.ImageRouteSelection{BindingID: d.PlatformProductImageDefaultBinding, RevisionID: digest}
+			quote, err := r.ReadImageGenerationQuote(ctx, identity, &route)
+			if err == nil {
+				row := project(&route, quote)
+				row.ChannelName = platform.ChannelName
+				rows = append(rows, row)
+			} else if errors.Is(err, imageagent.ErrReferenceImageBindingStopped) {
+				platformStopped = err
+			}
+		}
+	}
 	if e == nil {
 		rows = append(rows, project(nil, q))
 	}
@@ -70,6 +97,9 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 		rows = append(rows, row)
 	}
 	if len(rows) == 0 && e != nil {
+		if platformStopped != nil {
+			return nil, platformStopped
+		}
 		return nil, e
 	}
 	return rows, nil

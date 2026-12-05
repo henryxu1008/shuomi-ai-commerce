@@ -6,12 +6,13 @@ export async function openOrganizationSwitcher(page) {
     if (!(await panel.isVisible())) await page.getByRole("button", { name: "我的账户", exact: true }).click();
     await panel.getByRole("button", { name: "切换企业", exact: true }).click();
   }
-  return dialog.getByRole("combobox", { name: "选择企业", exact: true });
+  return dialog;
 }
 
 /** @param {import("@playwright/test").Page} page @param {string} id */
 export async function selectWorkbenchOrganization(page, id) {
-  await (await openOrganizationSwitcher(page)).selectOption(id);
-  await page.getByRole("dialog", { name: "切换企业", exact: true })
-    .getByRole("button", { name: "确认切换", exact: true }).click();
+  const dialog = await openOrganizationSwitcher(page);
+  const option = dialog.locator("input[value=" + JSON.stringify(id) + "]");
+  await dialog.getByRole("radio").and(option).check();
+  await dialog.getByRole("button", { name: "确认切换", exact: true }).click();
 }

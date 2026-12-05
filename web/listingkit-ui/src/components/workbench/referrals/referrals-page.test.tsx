@@ -10,6 +10,14 @@ const state = vi.hoisted(() => ({
   context: { user: { id: "subject-1" } as { id: string } | null, isLoading: false, isSwitching: false, error: null as { code: string } | null, blockingError: null as { code: string } | null },
 }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => state.context }));
+vi.mock("qrcode.react", async importOriginal => {
+  const { QRCodeSVG } = await importOriginal<typeof import("qrcode.react")>();
+  return {
+    QRCodeSVG: (props: Parameters<typeof QRCodeSVG>[0]) => (
+      <QRCodeSVG {...props} data-encoded-value={props.value} />
+    ),
+  };
+});
 
 const clients: QueryClient[] = [];
 function mount(mode: "overview" | "complete" = "overview", expectedUserId = "subject-1", registrationAvailable = true, view?: ReferralView) {
@@ -192,7 +200,29 @@ describe("ReferralsPage", () => {
     expect(screen.getAllByText("未提供").length).toBeGreaterThan(0);
     expect(screen.queryByText(/¥0|￥0|0\.00/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "复制链接" })).toBeVisible();
-    expect(screen.getByText("二维码暂不可用")).toBeVisible();
+    expect(await screen.findByRole("img", { name: "扫码打开推广邀请注册页" })).toBeVisible();
+  });
+
+  it("encodes the same full invitation URL that the share button copies", async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({
+      code: "CODE +/?",
+      codeAvailability: "available",
+      count: 2,
+      generatedAt: "2026-09-13T10:00:00Z",
+      earnings: { availability: "unavailable", amount: null },
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const user = userEvent.setup();
+    mount("overview", "subject-1", true, "center");
+
+    const qr = await screen.findByRole("img", { name: "扫码打开推广邀请注册页" });
+    const expected = `${window.location.origin}/referrals/register?code=CODE%20%2B%2F%3F`;
+    expect(qr).toHaveAttribute("data-encoded-value", expected);
+    expect(qr.querySelectorAll("path")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "复制链接" }));
+    expect(await navigator.clipboard.readText()).toBe(expected);
+    expect(screen.getByText("推广链接已复制到剪贴板。")).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("distinguishes not-created from a real zero count and creates only on explicit click", async () => {
@@ -204,6 +234,7 @@ describe("ReferralsPage", () => {
     const user = userEvent.setup();
     mount("overview", "subject-1", true, "center");
     expect(await screen.findByText("尚未创建推广码。")).toBeVisible();
+    expect(screen.queryByRole("img", { name: "扫码打开推广邀请注册页" })).not.toBeInTheDocument();
     expect(fetch).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "创建推广码" }));
     expect(await screen.findByText("CODE1234")).toBeVisible();
@@ -234,7 +265,8 @@ describe("ReferralsPage", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ code: "CODE1234", codeAvailability: "available", count: 2, generatedAt: "2026-09-13T10:00:00Z", earnings: { availability: "unavailable", amount: null } })));
     mount("overview", "subject-1", false, "center");
     expect(within(await screen.findByRole("region", { name: "推广数据摘要" })).getByText("2")).toBeVisible();
-    expect(screen.queryByRole("link", { name: "打开邀请链接" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "复制链接" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "扫码打开推广邀请注册页" })).not.toBeInTheDocument();
     expect(screen.getByText("注册入口暂不可用")).toBeVisible();
   });
 

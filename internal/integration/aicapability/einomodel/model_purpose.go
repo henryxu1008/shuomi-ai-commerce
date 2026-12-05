@@ -14,6 +14,8 @@ import (
 func ComponentExecutionBinding(p aicapability.ModelProfile) string {
 	component := ""
 	switch AdapterKind(p.AdapterKind) {
+	case AdapterGRSaiResponses, AdapterOpenAIResponses, AdapterBailianResponses:
+		component = "openai-go/responses@v3.42.0"
 	case AdapterOpenAICompatible:
 		component = "eino-openai@v0.1.13/acl-openai@v0.1.17"
 	case AdapterQwenCompatible:
@@ -35,6 +37,15 @@ func ComponentExecutionBinding(p aicapability.ModelProfile) string {
 // qualification on their own.
 func ReferenceMappingReady(p aicapability.ModelProfile) bool {
 	switch AdapterKind(p.AdapterKind) {
+	case AdapterOpenAIResponses:
+		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && p.AdapterPolicyVersion == OpenAIResponsesPolicy
+	case AdapterBailianResponses:
+		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 &&
+			(IsBailianBusinessResponsesPolicy(p.AdapterPolicyVersion) || IsBailianPilotPolicy(p.AdapterPolicyVersion) ||
+				aicapability.BailianPlanningDecisionFormat(p.AdapterPolicyVersion) != "" ||
+				p.AdapterPolicyVersion == aicapability.BailianProjectSellingPointsPolicy)
+	case AdapterGRSaiResponses:
+		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && p.AdapterPolicyVersion == GRSaiResponsesPolicy
 	case AdapterOpenAICompatible:
 		return true
 	case AdapterQwenCompatible:

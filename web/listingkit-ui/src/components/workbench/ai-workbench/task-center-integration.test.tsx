@@ -32,7 +32,7 @@ afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); });
 it("uses server totals independent of loaded rows and search",async()=>{
  calls.context.aiWorkbenchAvailable=true;
  calls.summary.mockResolvedValue({status:"complete",counts:{WAITING_CONFIRMATION:37,RUNNING:12,COMPLETED:84,ERROR:3,PAUSED:9},excluded:2,capturedAt:"2026-11-14T00:00:00Z",reasons:[]});
- render(tree());await screen.findByText("37");
+ render(tree());fireEvent.click(screen.getByText("任务统计和说明"));await screen.findByText("37");
  expect(screen.getByText("84")).toBeVisible();expect(screen.queryByRole("heading",{name:"当前企业"})).not.toBeInTheDocument();
  fireEvent.change(screen.getByRole("searchbox",{name:"搜索已加载记录"}),{target:{value:"no match"}});
  expect(screen.getByText("37")).toBeVisible();expect(calls.summary).toHaveBeenCalledTimes(1);
@@ -104,7 +104,7 @@ it("keeps native rows and source pagination locked while a Review result is unkn
  fireEvent.click(await screen.findByRole("button",{name:/调整标准商品标题.*blue-cup/}));
  fireEvent.click(await screen.findByRole("button",{name:"接受提案"}));await screen.findByText("结果待核实");
  expect(native).toBeDisabled();expect(screen.getByRole("button",{name:"加载更多商品内容"})).toBeDisabled();
- expect(screen.getByRole("link",{name:"执行中"})).toHaveAttribute("aria-disabled","true");
+ expect(screen.getByRole("link",{name:"进行中"})).toHaveAttribute("aria-disabled","true");
  expect(calls.decide).toHaveBeenCalledOnce();
 });
 it("clears the selected authorized result when enterprise changes", async () => {
@@ -193,7 +193,7 @@ it.each([
     expect(screen.getByRole("button",{name:"返回列表"})).toBeDisabled();
     expect(screen.getByRole("button",{name:"刷新状态"})).toBeDisabled();
     expect(screen.getByRole("button",{name:"加载更早任务"})).toBeDisabled();
-    expect(screen.getByRole("link",{name:"执行中"})).toHaveAttribute("aria-disabled","true");
+    expect(screen.getByRole("link",{name:"进行中"})).toHaveAttribute("aria-disabled","true");
   };
   expectLocked();
   await act(async()=>reject(new AIWorkbenchError("TASK_OUTCOME_UNKNOWN")));

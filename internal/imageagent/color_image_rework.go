@@ -15,6 +15,8 @@ type ColorImageReworkRequest struct {
 	SlotID      string                          `json:"slotId"`
 	Head        productasset.ImageInventoryHead `json:"head"`
 	Composition string                          `json:"composition,omitempty"`
+	OriginalID  string                          `json:"originalId,omitempty"`
+	OriginalIDs []string                        `json:"originalIds,omitempty"`
 }
 
 type confirmedColorImageReworkReader interface {
@@ -105,7 +107,7 @@ func ColorImageReworkParent(projection RunProjection) bool {
 		projection.Run.Status == RunStatusCompleted && projection.PendingCommand == nil &&
 		len(projection.RecoverableEffects) == 0 && projection.ResultDigest != "" &&
 		len(projection.Plan.Slots) > 0 && projection.Plan.Slots[0].Recipe != nil &&
-		projection.Plan.Slots[0].Recipe.Quote.Provider == "grsai"
+		projection.Plan.Slots[0].Recipe.Quote.AllowsProductImageSlotReferences()
 }
 
 func (s *Service) prepareColorImageRework(ctx context.Context, identity ExecutionIdentity, input *PrepareImageSetInput) (colorImageReworkPreparation, error) {
@@ -178,7 +180,21 @@ func (s *Service) prepareColorImageRework(ctx context.Context, identity Executio
 	}
 	candidate := target.Candidates[0]
 	input.ColorImages = CloneImageSetPlan(set).ColorImages
-	input.SharedOriginalIDs = slices.Clone(target.Slot.SourceAssetIDs)
+	changed := input.ColorRework.OriginalID != "" || input.ColorRework.OriginalIDs != nil
+	if changed || set.PerSlotReferences {
+		originals := target.Slot.SourceAssetIDs
+		if changed {
+			pick := ImageSetSlotOriginal{OriginalID: input.ColorRework.OriginalID, OriginalIDs: input.ColorRework.OriginalIDs}
+			if !validImageSetOriginals(pick.OriginalID, pick.OriginalIDs) {
+				return result, ErrValidation
+			}
+			originals = pick.orderedIDs()
+		}
+		input.PerSlot = &ImageSetSlotReferences{ColorOption: set.ColorImages.Option,
+			Selections: []ImageSetSlotOriginal{imageSetSlotOriginal(target.Slot.ID, target.Slot.Recipe.Placement.Color, originals)}}
+	} else {
+		input.SharedOriginalIDs = slices.Clone(target.Slot.SourceAssetIDs)
+	}
 	return colorImageReworkPreparation{
 		parent: parent, slot: parent.Plan.Slots[index],
 		regeneration: &ImageSetRegeneration{RunID: parent.Run.ID, ClosedEffectsDigest: closed, ResultDigest: parent.ResultDigest,
@@ -230,14 +246,32 @@ func (r colorImageReworkPreparation) build(input PrepareImageSetInput, resolved 
 	parent := r.parent.Plan.Set
 	if !SameImageSetRegenerationContext(parent.Source, resolved.Source, parent.Target, resolved.Target) ||
 		!reflect.DeepEqual(r.parent.AssetCatalog.ProductContext, resolved.Catalog.ProductContext) ||
-		!slices.Equal(r.slot.Recipe.References, resolved.Observations) ||
 		snapshot.ParametersDigest != parent.ParametersDigest || !reflect.DeepEqual(parent.Method, method) ||
-		quote.Provider != "grsai" || !quote.UsesProviderUsage() {
+		!quote.AllowsProductImageSlotReferences() {
 		return Plan{}, ErrRevisionConflict
 	}
 	slot := r.slot
 	slot.Recipe = CloneImageSlotRecipe(slot.Recipe)
 	recipe := slot.Recipe
+	if input.PerSlot != nil {
+		slot.SourceAssetIDs = slices.Clone(input.PerSlot.Selections[0].orderedIDs())
+		recipe.References = nil
+		for _, id := range slot.SourceAssetIDs {
+			i := slices.IndexFunc(resolved.Observations, func(ref ImageSourceObservation) bool { return ref.AssetID == id })
+			if i < 0 {
+				return Plan{}, ErrRevisionConflict
+			}
+			recipe.References = append(recipe.References, resolved.Observations[i])
+		}
+	}
+	changed := input.ColorRework.OriginalID != "" || input.ColorRework.OriginalIDs != nil
+	observations := resolved.Observations
+	if input.PerSlot != nil {
+		observations = recipe.References
+	}
+	if !changed && !slices.Equal(r.slot.Recipe.References, observations) {
+		return Plan{}, ErrRevisionConflict
+	}
 	key := agentconfig.RequiredTaskEvidence(recipe.Purpose)
 	if key != "" {
 		if resolved.Evidence[key] != recipe.TaskEvidence {
@@ -250,15 +284,17 @@ func (r colorImageReworkPreparation) build(input PrepareImageSetInput, resolved 
 	}
 	recipe.Quote, recipe.Composition = quote, input.ColorRework.Composition
 	recipe.Prompt = imageTextPrompt(resolved.Catalog.ProductContext, slot.Brief, recipe)
-	if recipe.Composition == "" && recipe.Prompt != r.slot.Recipe.Prompt {
+	if !changed && recipe.Composition == "" && recipe.Prompt != r.slot.Recipe.Prompt {
 		return Plan{}, ErrRevisionConflict
 	}
+	sourceIDs := slices.Clone(slot.SourceAssetIDs)
+	slices.Sort(sourceIDs)
 	return Plan{Revision: 1, IdempotencyKey: input.RequestID, CreatedBy: snapshot.Scope.ActorID,
-		SourceAssetIDs: slices.Clone(slot.SourceAssetIDs), Slots: []Slot{slot},
+		SourceAssetIDs: sourceIDs, Slots: []Slot{slot},
 		Set: &ImageSetPlan{Schema: ImageSetSchema, Source: resolved.Source, Target: resolved.Target,
 			Configuration: snapshot.Ref(), ConfigurationEpoch: snapshot.Epoch, ParametersDigest: snapshot.ParametersDigest,
 			InputDigest: snapshot.InputDigest, Route: CloneImageRoute(input.Route), Method: method, Text: text,
-			ColorImages: input.ColorImages, Regeneration: r.regeneration}}, nil
+			ColorImages: input.ColorImages, PerSlotReferences: input.PerSlot != nil, Regeneration: r.regeneration}}, nil
 }
 
 func imageSetPresentation(p ImagePlacement) productasset.ImagePresentation {

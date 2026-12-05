@@ -10,6 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 )
 
 const ImageSetSchema = "product-image-set-v1"
@@ -46,6 +47,7 @@ type ImageTarget struct {
 }
 
 type ImageSetPlan struct {
+	PerSlotReferences                                              bool                  `json:",omitempty"`
 	ColorImages                                                    *ColorImageSelection  `json:",omitempty"`
 	Route                                                          *ImageRouteSelection  `json:",omitempty"`
 	Text                                                           *ImageTextBinding     `json:",omitempty"`
@@ -155,6 +157,23 @@ func (q ImageGenerationQuote) UsesProviderUsage() bool {
 	return q.BillingMode == aicapability.ModelUsageOnly
 }
 
+func (q ImageGenerationQuote) UsesPlatformProductImageDefault() bool {
+	return d.IsPlatformProductImageRouteReference(q.RouteReference) && !q.UsesProviderUsage() &&
+		q.Provider == "openai" && q.Model == aicapability.FlareImageModel && q.Protocol == aicapability.FlareImageProtocol
+}
+
+func (q ImageGenerationQuote) AllowsProductImageSlotReferences() bool {
+	return q.UsesPlatformProductImageDefault() || q.UsesProviderUsage() && q.Provider == "grsai"
+}
+
+func (q ImageGenerationQuote) ProductImageReferenceLimit() int {
+	estimate := q.Billing.ReferenceEstimate
+	if q.UsesPlatformProductImageDefault() && q.Billing.OfficialTariff.IsReferenceImageEstimate() && estimate.Validate() == nil {
+		return min(estimate.MaximumReferenceImages, agentconfig.MaxSetSourceReferences)
+	}
+	return 1
+}
+
 func canonicalImageValue(value string) bool {
 	return value != "" && value == strings.TrimSpace(value) && len(value) <= 192 && agentconfig.ValidSetText(value, 192)
 }
@@ -205,10 +224,14 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 			if q != first || q.ConfigurationVersion != r.RevisionID {
 				return ErrValidation
 			}
+			if (r.BindingID == d.PlatformProductImageDefaultBinding) != q.UsesPlatformProductImageDefault() {
+				return ErrValidation
+			}
 			if q.UsesProviderUsage() && q.RouteReference != r.BindingID {
 				return ErrValidation
 			}
-			if !q.UsesProviderUsage() && (q.Provider != "grsai" || q.Model != "gpt-image-2-vip" || q.Quality != "medium" || q.PriceVersion != r.RevisionID) {
+			if !q.UsesProviderUsage() && !q.UsesPlatformProductImageDefault() &&
+				(q.Provider != "grsai" || q.Model != "gpt-image-2-vip" || q.Quality != "medium" || q.PriceVersion != r.RevisionID) {
 				return ErrValidation
 			}
 		}
@@ -252,14 +275,15 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 		if r == nil || !r.Quote.Valid() || strings.TrimSpace(r.Prompt) == "" || !agentconfig.ValidSetText(r.Prompt, 16<<10) || !agentconfig.ValidSetText(r.Background, agentconfig.MaxSetBackgroundBytes) || strings.TrimSpace(r.Background) == "" || !agentconfig.ValidSetText(slot.Brief, agentconfig.MaxSetBriefBytes) || len(slot.StyleReferenceIDs) > 0 || len(r.References) < 1 || len(r.References) > agentconfig.MaxSetSourceReferences || len(r.References) != len(slot.SourceAssetIDs) {
 			return fmt.Errorf("%w: invalid image slot recipe", ErrValidation)
 		}
-		if r.Quote.UsesProviderUsage() != s.Source.OwnProduct {
+		ownedRoute := r.Quote.UsesProviderUsage() || r.Quote.UsesPlatformProductImageDefault()
+		if ownedRoute != s.Source.OwnProduct || r.Quote.UsesProviderUsage() != ImageSetUsesProviderUsage(plan) {
 			return ErrValidation
 		}
 		if s.ColorImages == nil && r.Placement.Color != "" || r.Composition != "" && (s.ColorImageRework() == nil || !validImageComposition(r.Composition)) {
 			return ErrValidation
 		}
-		if r.Quote.UsesProviderUsage() && (s.Route == nil || s.Source.ContextKind != ImageSourceListing || s.Target.Platform != "product" ||
-			len(r.References) != 1 || r.Placement.VariantID != "" || r.OfficialPlacement != nil) {
+		if ownedRoute && (s.Route == nil || s.Source.ContextKind != ImageSourceListing || s.Target.Platform != "product" ||
+			!s.PerSlotReferences && len(r.References) != 1 || r.Placement.VariantID != "" || r.OfficialPlacement != nil) {
 			return ErrValidation
 		}
 		if len(r.VisibleText) > 2 {
@@ -276,7 +300,7 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 		if r.Placement.Group != "carousel" && r.Placement.Group != "detail" || r.Placement.Order < 1 || r.Placement.Order > MaxPlanSlots || r.Placement.VariantID != "" && !canonicalImageValue(r.Placement.VariantID) {
 			return fmt.Errorf("%w: invalid image presentation position", ErrValidation)
 		}
-		if r.Quote.UsesProviderUsage() {
+		if r.Quote.UsesProviderUsage() && !s.PerSlotReferences {
 			original := r.References[0]
 			key := r.Placement.Group + "\x00" + r.Placement.Color
 			if prior, exists := usageOriginals[key]; exists && prior != original {
@@ -323,8 +347,13 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 				return fmt.Errorf("%w: source image aggregate is too large", ErrValidation)
 			}
 		}
+		if r.Quote.UsesPlatformProductImageDefault() && len(r.References) > 1 {
+			if err := validateFlareImageReferences(r.Quote.Billing.ReferenceEstimate, r.References); err != nil {
+				return err
+			}
+		}
 	}
-	if !validateColorImageSlots(plan, singleSlotExecution) {
+	if !validFrozenSlotReferences(plan) || !validateColorImageSlots(plan, singleSlotExecution) {
 		return ErrValidation
 	}
 	points, err := ImageSetPoints(plan)

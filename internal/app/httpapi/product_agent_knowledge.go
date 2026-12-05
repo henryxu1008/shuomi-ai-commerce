@@ -160,6 +160,14 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		if !workbench.Absent() {
 			request.WorkbenchContextRef, request.PromptVersion = workbench, agentconfig.ScopedContentPromptVersion
 		}
+		if expectedProfile.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
+			if ctx.Value(descriptionPilotScopeKey{}) == nil ||
+				!request.ManualReviewOnly || !selection.DescriptionOnly() || !workbench.Valid() || !request.ScheduledSource.Absent() {
+				return agent.Request{}, agent.ErrUnavailable
+			}
+			request.PromptVersion = agentconfig.ShortDescriptionPilotPromptVersion
+			request.Limits = descriptionPilotLimits(request.Limits)
+		}
 	} else if !selection.Absent() {
 		return agent.Request{}, agent.ErrInvalid
 	}
@@ -191,6 +199,9 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		// selection/member/key; only the retained finite version is restored.
 		if !content && agentconfig.StoredTitleVersion("v1.0.0", existing.State.Request.PolicyVersion, existing.State.Request.PromptVersion) {
 			input.AgentVersion = "v1.0.0"
+		}
+		if content && agentconfig.IsBailianContentPrompt(existing.State.Request.PromptVersion) {
+			input.Request.PromptVersion = existing.State.Request.PromptVersion
 		}
 		if method != nil {
 			ref := existing.State.Request.SkillVersionRef
@@ -250,10 +261,13 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	}
 	profile, err := a.selectTitleProfile(ctx, scope.OrganizationID)
 	if !workbench.Absent() {
-		profile = agentconfig.ScopedContentProfile(profile)
+		profile = agentconfig.ScopedContentProfileForPrompt(profile, expectedProfile.PromptVersion)
 	}
 	if err != nil || profile.Validate() != nil || (expectedProfile.Validate() == nil && profile != expectedProfile) {
 		return agent.Request{}, agent.ErrUnavailable
+	}
+	if content && agentconfig.IsBailianContentPrompt(profile.PromptVersion) {
+		input.Request.PromptVersion = profile.PromptVersion
 	}
 	input.ExecutionModelProfile = profile
 	snapshot, err := a.configuration.Prepare(ctx, input)

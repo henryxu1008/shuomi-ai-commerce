@@ -149,7 +149,8 @@ it("restores an initial URL selection after context loading, but never resurrect
   await screen.findByText("Original title");
   calls.context.isSwitching = true; view.rerender(tree(true, proposal().proposal_id));
   calls.context.isSwitching = false; view.rerender(tree(true, proposal().proposal_id));
-  await screen.findByText("选择一条任务或待确认事项");
+  await screen.findByRole("heading",{name:"任务列表"});
+  expect(screen.queryByRole("region",{name:"任务详情"})).not.toBeInTheDocument();
   expect(calls.get).toHaveBeenCalledOnce();
 });
 
@@ -215,7 +216,8 @@ it("a late write failure cannot replace a new organization's review page", async
   await act(async () => late.reject(failure("PERMISSION_DENIED", "rejected", 403)));
   expect(screen.queryByText("当前身份没有标题审核权限")).not.toBeInTheDocument();
   expect(screen.queryByText("结果待核实")).not.toBeInTheDocument();
-  expect(await screen.findByText("选择一条任务或待确认事项")).toBeVisible();
+  expect(await screen.findByRole("heading",{name:"任务列表"})).toBeVisible();
+  expect(screen.queryByRole("region",{name:"任务详情"})).not.toBeInTheDocument();
 });
 
 it("a late collection read failure preserves an unknown write and its exact verification intent", async () => {

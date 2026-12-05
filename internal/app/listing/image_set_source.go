@@ -17,6 +17,16 @@ type ImageSetSources struct {
 	ExecutionSources       record.TargetExecutionSourceSelector
 	ExecutionAuthorization collection.ExecutionAuthorizer
 	Products               record.EffectiveTargetProductReader
+	Managed                *imageapp.ManagedOriginals
+	deliverFiles           bool
+}
+
+// ForDeliveryWrite retains the manage permission and allows a description of
+// an upload-only source. The file delivery owner resolves its managed images.
+func (r ImageSetSources) ForDeliveryWrite() ImageSetSources {
+	r.Permission = preparation.PermissionManage
+	r.deliverFiles = true
+	return r
 }
 
 func (r ImageSetSources) ReadImageSetSource(ctx context.Context, identity imageagent.ExecutionIdentity, input imageagent.PrepareImageSetInput) (imageagent.ImageSetPreparation, error) {
@@ -69,22 +79,41 @@ func (r ImageSetSources) ReadImageSetSource(ctx context.Context, identity imagea
 		return imageagent.ImageSetPreparation{}, err
 	}
 	assets := make([]imageagent.AuthorizedAsset, 0)
-	for _, image := range SourceImages(original) {
+	originals := SourceImages(original)
+	var managed map[string]imageagent.AuthorizedAsset
+	if r.Managed != nil && source.Source.Kind == "own" && input.Target.Platform == "product" && (input.PerSlot != nil || input.ListManagedOriginals) {
+		bound := imageagent.ImageSourceBinding{OwnProduct: true, ContextKind: imageagent.ImageSourceListing, ProductID: original.Identity.ProductKey,
+			OperationID: input.ContextID, OriginalPublicationID: original.PublicationID, OriginalVersion: original.Version, EffectiveVersion: effective.Version}
+		managed, err = r.Managed.Catalog(ctx, identity, bound, originals)
+		if err != nil {
+			return imageagent.ImageSetPreparation{}, err
+		}
+	}
+	byURL := make(map[string]string, len(originals))
+	for _, image := range originals {
+		if entry, managed := managed[image.ID]; managed {
+			if entry.ID != "" {
+				assets = append(assets, entry)
+				byURL[image.URL] = entry.ID
+			}
+			continue
+		}
 		url, safe := imageagent.ValidateSafeImageURL(image.URL)
 		if safe != nil {
 			continue
 		}
 		assets = append(assets, imageagent.AuthorizedAsset{ID: image.ID, Type: imageagent.AuthorizedAssetSource, URL: url, SourceURL: url, DisplayURL: url, Label: "商品原始素材", Width: image.Width, Height: image.Height})
+		byURL[url] = image.ID
 	}
 	prepare := imageapp.PrepareImageProduct
-	if permission == preparation.PermissionRead {
+	if permission == preparation.PermissionRead || r.deliverFiles || input.DescribeOriginalSource && r.Managed != nil && source.Source.Kind == "own" && input.Target.Platform == "product" {
 		prepare = imageapp.DescribeImageProduct
 	}
 	prepared, err := prepare(input.ContextID, original, effective, input.ApplyReceiptID, assets)
 	prepared.Source.ContextKind = imageagent.ImageSourceListing
 	prepared.OwnProduct = source.Source.Kind == "own"
 	if err == nil && prepared.OwnProduct && input.Target.Platform == "product" {
-		prepared.ColorOptions = listingImageColorOptions(original, assets)
+		prepared.ColorOptions = listingImageColorOptions(original, byURL)
 	}
 	return prepared, err
 }

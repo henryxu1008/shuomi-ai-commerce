@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	ph "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter/httpapi"
@@ -9,6 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	wbstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	ps "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
 	kernel "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
@@ -167,6 +169,28 @@ func (a *projectSources) Resolve(ctx context.Context, s pc.Scope, r pc.Reference
 	}
 	return v, nil
 }
+func (a *projectSources) authorizePlanDraft(ctx context.Context, scope pc.Scope, conversation, draft string, write bool) error {
+	owner := aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
+	member, err := a.chat.projectPlanConversation(ctx, owner, conversation, write)
+	if errors.Is(err, aiworkbench.ErrConversationArchived) {
+		return pc.ErrArchived
+	}
+	if errors.Is(err, aiworkbench.ErrUnavailable) {
+		return pc.ErrUnavailable
+	}
+	if err != nil {
+		return pc.ErrNotFound
+	}
+	row, err := a.chat.store.ProjectPlan(ctx, owner, conversation, member, draft)
+	if errors.Is(err, aiworkbench.ErrUnavailable) {
+		return pc.ErrUnavailable
+	}
+	if err != nil || row.State != wbstore.PlanComplete {
+		return pc.ErrNotFound
+	}
+	return nil
+}
+
 func buildProjectCenter(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, k *knowledge.Service, storeDB *gorm.DB, products sourcing.PublishedAcquisitionReader) (kernel.Module, error) {
 	if deps.organizationResolver == nil || policy == nil {
 		return nil, pc.ErrUnavailable
@@ -189,6 +213,22 @@ func buildProjectCenter(ctx context.Context, db *gorm.DB, deps routeAuthDependen
 		chat.attachProjectScopes(store)
 	}
 	service := &pc.Service{Store: store, Reader: sources, Authorize: sources.authorize}
+	if store.PlansAvailable(ctx) {
+		service.Plans = store
+		if chat != nil && chat.agent != nil && chat.agent.workbenchKind(aiworkbench.ContentTaskKind) &&
+			chat.agent.store.ProjectStopsAvailable(ctx) && chat.store.ProjectStepsAvailable(ctx) && store.ExecutionAvailable(ctx) {
+			service.ExecutionRounds, service.ExecutionGateway = store, sources
+			chat.projectExecution = service
+		}
+		if chat != nil && chat.store.CanDraftProjectPlans(ctx) {
+			chat.projectPlanStorage = true
+			if err := chat.attachProjectPlanning(ctx); err != nil {
+				return nil, err
+			}
+			service.AuthorizePlanDraft = sources.authorizePlanDraft
+		}
+	}
+
 	h := &ph.Handler{Service: service, Bind: func(ctx context.Context, header string) (context.Context, pc.Scope, error) {
 		ctx, e := (productReviewCapabilityBinder{}).Bind(ctx, header)
 		if e != nil {

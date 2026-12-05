@@ -118,6 +118,27 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	policy.Profile = policy.ShapeProfile()
+	// Saved personal text skills share the planning budget but keep their
+	// original protocol. The same typed input selects it at quote and send.
+	if input.ChatGeneralProduct && (input.ChatProjectStep || input.ChatTextSkill ||
+		input.Operation != aicapability.OperationAIWorkbenchChatPlan ||
+		!SupportsBailianGeneralProductPlanning(policy.Profile)) {
+		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
+	}
+	if input.Operation == aicapability.OperationAIWorkbenchChatPlan && policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
+		switch {
+		case input.ChatTextSkill:
+			policy.Profile.AdapterPolicyVersion = BailianResponsesPolicy
+		case input.ChatProjectStep:
+			// A recovered command keeps its exact frozen protocol at dispatch.
+			policy.Profile.AdapterPolicyVersion = aicapability.BailianBriefProjectStepPolicy
+			if input.Profile.AdapterPolicyVersion == aicapability.BailianProjectStepStructuredPolicy {
+				policy.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+			}
+		case input.ChatGeneralProduct:
+			policy.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+		}
+	}
 	// Model identity comes only from the qualified definition. One exact current
 	// connection observation supplies revision and secret; no model lives there.
 	owner := input.OrganizationID
@@ -139,6 +160,24 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	switch AdapterKind(policy.Profile.AdapterKind) {
+	case AdapterOpenAIResponses:
+		if r.current == nil || owner != credential.PlatformOwner || m.BaseURL != credential.OfficialOpenAIBaseURL ||
+			m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel ||
+			!ValidRouteProfile(policy.Profile, input.Operation) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
+	case AdapterBailianResponses:
+		if r.current == nil || owner != credential.PlatformOwner || !ValidAdapterEndpoint(AdapterBailianResponses, m.BaseURL) ||
+			m.Provider != credential.BailianResponsesProvider || m.Channel != credential.BailianResponsesChannel ||
+			m.Region != credential.BailianResponsesRegion || !ValidRouteProfile(policy.Profile, input.Operation) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
+	case AdapterGRSaiResponses:
+		if r.current == nil || owner != credential.PlatformOwner || m.BaseURL != credential.GRSaiResponsesBaseURL ||
+			m.Provider != "grsai" || m.Channel != credential.GRSaiResponsesChannel ||
+			!ValidRouteProfile(policy.Profile, input.Operation) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
 	case AdapterOpenAICompatible:
 	case AdapterQwenCompatible:
 	case AdapterClaudeNative:
@@ -161,15 +200,63 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 }
 
 // ValidRouteProfile is static protocol qualification, never user permission.
-// The selected DashScope model requires its fixed non-thinking policy.
+// Each Bailian pilot policy is restricted to its own business operations.
 // Google is qualified only for the current title operation and fixed versions.
+// SupportsBailianGeneralProductPlanning preserves configured routes outside the fixed schema's bounds.
+func SupportsBailianGeneralProductPlanning(profile aicapability.ModelProfile) bool {
+	if profile.AdapterPolicyVersion != BailianShortBusinessPolicy {
+		return false
+	}
+	profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+	return ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatPlan)
+}
+
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	// This adapter policy is only available through the platform verification owner.
+	if p.AdapterPolicyVersion == BailianShortTaskVerificationPolicy {
+		return false
+	}
 	if p.ValidateShape() != nil || !validFixedAdapterPolicy(AdapterKind(p.AdapterKind), p.ProviderID, p.ModelID, p.AdapterPolicyVersion) {
 		return false
 	}
 	if (AdapterKind(p.AdapterKind) == AdapterGoogleGenerateContent || AdapterKind(p.AdapterKind) == AdapterQwenCompatible ||
 		p.AdapterPolicyVersion == aicapability.EinoClaudeTextPolicy) && !ReferenceMappingReady(p) {
 		return false
+	}
+	if p.AdapterPolicyVersion == OpenAIResponsesPolicy {
+		return p.EndpointIdentityDigest == EndpointIdentityDigest(credential.OfficialOpenAIBaseURL) &&
+			credential.IsRegisteredConnection(p.ConnectionID) && ReferenceMappingReady(p) &&
+			p.ImagePromptTokenEstimate == 0 && aicapability.SupportsObservedUsageFailure(operation) && !aicapability.VisionTextOperation(operation) &&
+			p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens >= 16 && p.MaximumCompletionTokens <= 4096
+	}
+	if AdapterKind(p.AdapterKind) == AdapterBailianResponses {
+		if !credential.IsRegisteredConnection(p.ConnectionID) || p.EndpointIdentityDigest == "" || !ReferenceMappingReady(p) ||
+			p.ImagePromptTokenEstimate != 0 || !aicapability.SupportsObservedUsageFailure(operation) || aicapability.VisionTextOperation(operation) ||
+			p.MaximumCompletionTokens < 16 {
+			return false
+		}
+		switch p.AdapterPolicyVersion {
+		case aicapability.BailianProjectStepStructuredPolicy, aicapability.BailianBriefProjectStepPolicy, aicapability.BailianGeneralProductStructuredPolicy:
+			return operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= 2400 && p.MaximumCompletionTokens <= 400
+		case BailianShortBusinessPolicy:
+			return BailianShortBusinessPurpose(operation) && p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096
+		case BailianProjectPlanPilotPolicy:
+			return operation == aicapability.OperationAIWorkbenchProjectPlan &&
+				p.MaximumPromptTokens <= BailianProjectPlanInputCap && p.MaximumCompletionTokens <= BailianProjectPlanOutputCap
+		case aicapability.BailianProjectSellingPointsPolicy:
+			return operation == aicapability.OperationProductContentDecision && p.BillingMode != aicapability.ModelUsageOnly &&
+				p.MaximumPromptTokens <= 8000 && p.MaximumCompletionTokens <= 500
+		case BailianDescriptionPilotPolicy:
+			return p.MaximumCompletionTokens <= BailianDescriptionOutputCap &&
+				(operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= BailianDescriptionPlanningInputCap ||
+					operation == aicapability.OperationProductContentDecision && p.MaximumPromptTokens <= BailianDescriptionContentInputCap)
+		}
+		return p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096
+	}
+	if p.AdapterPolicyVersion == GRSaiResponsesPolicy {
+		return p.EndpointIdentityDigest == EndpointIdentityDigest(credential.GRSaiResponsesBaseURL) &&
+			credential.IsRegisteredConnection(p.ConnectionID) && ReferenceMappingReady(p) &&
+			p.ImagePromptTokenEstimate == 0 && !aicapability.VisionTextOperation(operation) && p.MaximumCompletionTokens <= 4096
 	}
 	if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy {
 		return operation == aicapability.OperationProductAgentDecision && p.ImagePromptTokenEstimate == 0 &&
@@ -182,7 +269,7 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			identity = (p.ConnectionID == "" || credential.IsRegisteredConnection(p.ConnectionID)) && p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1
 		}
 		return (operation == aicapability.OperationAIWorkbenchChatPlan || operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchChatIntent ||
-			operation == aicapability.OperationAIWorkbenchSkillAuthoring || operation == aicapability.OperationProductContentDecision) &&
+			operation == aicapability.OperationAIWorkbenchSkillAuthoring || operation == aicapability.OperationAIWorkbenchProjectPlan || operation == aicapability.OperationProductContentDecision) &&
 			identity && p.ImagePromptTokenEstimate == 0 && p.MaximumCompletionTokens <= 4096
 	}
 	if operation == aicapability.OperationAIWorkbenchChatImages {
@@ -215,6 +302,28 @@ func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Opera
 			(p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy ||
 				p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy && p.UsageMappingVersion == "openai-text-v1") &&
 			p.Validate() == nil && ValidRouteShape(p, operation)
+	}
+	if p.AdapterPolicyVersion == OpenAIResponsesPolicy {
+		t := p.OfficialTariff
+		in, out, err := t.ReferenceCNYTextRates()
+		if p.BillingMode != aicapability.ModelPlatformPoints || t.Channel != credential.OfficialOpenAIChannel ||
+			t.Model != credential.OpenAIResponsesModel || t.WireModel != "" || err != nil ||
+			p.Currency != "CNY" || p.CostPricingVersion != t.PriceVersion || p.InputMicrosPerMillion != in || p.OutputMicrosPerMillion != out {
+			return false
+		}
+	}
+	if AdapterKind(p.AdapterKind) == AdapterBailianResponses {
+		t := p.OfficialTariff
+		if p.BillingMode != aicapability.ModelPlatformPoints || !t.IsReferenceEstimate() ||
+			t.Channel != credential.BailianResponsesChannel || t.Model != credential.BailianResponsesModel ||
+			t.WireModel != "" || t.Currency != "CNY" || p.Currency != "CNY" || p.CostPricingVersion != t.PriceVersion ||
+			p.InputMicrosPerMillion != t.Rates.InputText || p.OutputMicrosPerMillion != t.Rates.OutputText {
+			return false
+		}
+	}
+	if p.AdapterPolicyVersion == GRSaiResponsesPolicy && (p.BillingMode != aicapability.ModelPlatformPoints ||
+		p.OfficialTariff.Channel != credential.GRSaiResponsesChannel || !p.OfficialTariff.IsReferenceEstimate()) {
+		return false
 	}
 	if p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy && (p.OfficialTariff.Channel != "openai-direct" || !p.CNYRatesCoverUSDTariff()) {
 		return false

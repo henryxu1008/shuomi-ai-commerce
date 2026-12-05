@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -12,6 +15,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )
 
 type PlatformModelChannels struct {
@@ -46,6 +50,13 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-channels/:id/receipts/:key", "publication-receipt", true},
 		{"POST", "/platform-channels/:id/credentials", "credentials", true},
 		{"GET", "/platform-channels/:id/credentials/receipts/:key", "credential-receipt", true},
+		{"GET", "/platform-channels/:id/bailian-verification", "bailian-verification-read", true},
+		{"POST", "/platform-channels/:id/bailian-verification", "bailian-verification-start", true},
+		{"GET", "/platform-channels/:id/bailian-short-task-verification", "bailian-short-task-verification-read", true},
+		{"POST", "/platform-channels/:id/bailian-short-task-verification", "bailian-short-task-verification-start", true},
+		{"GET", "/platform-product-image-default", "product-image-default", true},
+		{"POST", "/platform-product-image-default/publish", "product-image-publication", true},
+		{"GET", "/platform-product-image-default/receipts/:key", "product-image-receipt", true},
 	}
 	routes := make([]httproute.Descriptor, 0, len(specs))
 	for _, s := range specs {
@@ -80,12 +91,13 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	if action != "list" && !d.ValidFact(key, 128) {
+	isRead := action == "list" || action == "product-image-default" || action == "bailian-verification-read" || action == "bailian-short-task-verification-read"
+	if !isRead && !d.ValidFact(key, 128) {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
 	}
 	out := gin.H{"organizationId": org}
-	if action != "list" {
+	if !isRead {
 		out["actorId"], out["requestKey"] = actor, key
 	}
 	if platform {
@@ -155,6 +167,53 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		c.JSON(200, out)
 	}
 	switch action {
+	case "bailian-verification-read", "bailian-verification-start", "bailian-short-task-verification-read", "bailian-short-task-verification-start":
+		m.serveBailianVerification(c, id, action, out)
+	case "product-image-default", "product-image-publication", "product-image-receipt":
+		var r d.Revision
+		var err error
+		switch action {
+		case "product-image-default":
+			r, err = service.CurrentProductImageDefault(ctx)
+			if errors.Is(err, d.ErrNotFound) {
+				out["revision"], out["result"] = d.NoRevision, d.PlatformProductImageDefault{}
+				c.JSON(http.StatusOK, out)
+				return
+			}
+		case "product-image-publication":
+			var input struct {
+				ExpectedRevision string `json:"expectedRevision"`
+				ExpectedMemberID string `json:"expectedMemberId"`
+				Default          *struct {
+					Enabled         *bool  `json:"enabled"`
+					ConnectionID    string `json:"connectionId"`
+					PriceID         string `json:"priceId"`
+					DeadlineSeconds int64  `json:"deadlineSeconds"`
+				} `json:"default"`
+			}
+			if !platformDecode(c, &input, func() string { return input.ExpectedMemberID }, id) {
+				return
+			}
+			if input.Default == nil || input.Default.Enabled == nil {
+				modelRouteFailure(c, d.ErrInvalid)
+				return
+			}
+			r, err = service.PublishProductImageDefault(ctx, actor, key, qualified.PlatformProductImagePublishInput{
+				ExpectedRevision: input.ExpectedRevision,
+				Default: d.PlatformProductImageDefault{
+					Enabled: *input.Default.Enabled, ConnectionID: input.Default.ConnectionID,
+					PriceID: input.Default.PriceID, DeadlineSeconds: input.Default.DeadlineSeconds,
+				},
+			})
+		case "product-image-receipt":
+			r, err = service.ProductImageDefaultReceipt(ctx, actor, key)
+		}
+		if err != nil {
+			modelRouteFailure(c, err)
+			return
+		}
+		out["revision"], out["result"] = r.ID, r.Payload.PlatformProductImageDefault
+		c.JSON(http.StatusOK, out)
 	case "list":
 		rows, err := service.List(ctx)
 		if err != nil {
@@ -163,6 +222,21 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		}
 		out["canWrite"] = authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
 		out["channels"], out["organizations"] = rows, service.CatalogOrganizations()
+		if service.GRSaiResponsesRegistration {
+			out["grsaiResponsesRegistration"] = true
+			out["grsaiOrganizations"] = service.CatalogResponsesOrganizations()
+		}
+		if service.OpenAIResponsesRegistration {
+			out["openAIResponsesRegistration"] = true
+			out["openAIResponsesOrganizations"] = service.CatalogResponsesOrganizations()
+		}
+		if service.BailianResponsesRegistration {
+			out["bailianResponsesRegistration"] = true
+			out["bailianResponsesOrganizations"] = service.CatalogResponsesOrganizations()
+		}
+		if service.CanVerifyBailian() {
+			out["bailianVerificationAvailable"], out["bailianShortTaskVerificationAvailable"] = true, true
+		}
 		c.JSON(200, out)
 	case "create":
 		var input struct {
@@ -170,6 +244,12 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			ExpectedMemberID string `json:"expectedMemberId"`
 		}
 		if !platformDecode(c, &input, func() string { return input.ExpectedMemberID }, id) {
+			return
+		}
+		if input.Template == credential.GRSaiResponsesTemplate && !service.GRSaiResponsesRegistration ||
+			input.Template == credential.OpenAIResponsesTemplate && !service.OpenAIResponsesRegistration ||
+			input.Template == credential.BailianResponsesTemplate && !service.BailianResponsesRegistration {
+			modelRouteFailure(c, d.ErrNeedsConfiguration)
 			return
 		}
 		value, err := service.Management.CreateRegistration(ctx, credential.PlatformOwner, actor, key, input.RegistrationInput)
@@ -216,6 +296,63 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		}
 		respond(result, err)
 	}
+}
+
+func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id authidentity.AuthenticatedIdentity, action string, out gin.H) {
+	ctx := c.Request.Context()
+	service := m.services.PlatformChannels.Service
+	connection := c.Param("id")
+	var result qualified.BailianVerificationView
+	var err error
+	shortTask := action == "bailian-short-task-verification-read" || action == "bailian-short-task-verification-start"
+	if c.Request.Method == http.MethodGet {
+		result, err = service.BailianVerification(ctx, connection, shortTask)
+	} else {
+		var input struct {
+			ExpectedMemberID   string `json:"expectedMemberId"`
+			CredentialRevision string `json:"credentialRevision"`
+		}
+		if modelRouteDecode(c, &input) != nil || !credential.ValidID(input.ExpectedMemberID) {
+			modelRouteFailure(c, d.ErrInvalid)
+			return
+		}
+		revision, parseErr := strconv.ParseInt(input.CredentialRevision, 10, 64)
+		if parseErr != nil || revision <= 0 || revision >= 1<<62 || strconv.FormatInt(revision, 10) != input.CredentialRevision {
+			modelRouteFailure(c, d.ErrInvalid)
+			return
+		}
+		if input.ExpectedMemberID != id.EffectiveMemberID {
+			modelRouteFailure(c, d.ErrConflict)
+			return
+		}
+		token := requestBearerToken(c.GetHeader("Authorization"))
+		if m.organizationResolver == nil || token == "" {
+			modelRouteFailure(c, errModelRouteForbidden)
+			return
+		}
+		authorize := func(active context.Context) bool {
+			fresh, recheckErr := m.organizationResolver.Resolve(active, httproute.OrganizationAccessPolicyLiveWrite, workbenchcontext.ResolveInput{
+				Identity: id, BearerToken: token, RequestedOrganizationID: id.EffectiveOrganizationID,
+			})
+			return recheckErr == nil && active.Err() == nil && fresh.UserID == id.UserID && fresh.TenantID == id.TenantID &&
+				fresh.EffectiveMemberID == id.EffectiveMemberID && time.Now().Before(fresh.TokenExpiresAt) &&
+				m.services.PlatformChannels.allows(fresh) &&
+				authz.AllowedOrganization(active, m.authorizer, fresh.UserID, fresh.EffectiveOrganizationID, fresh.Roles, authz.PermissionListingKitPlatformAdm) &&
+				authz.AllowedOrganization(active, m.authorizer, fresh.UserID, fresh.EffectiveOrganizationID, fresh.Roles, authz.PermissionListingKitAdminWrite)
+		}
+		result, err = service.VerifyBailian(ctx, connection, id.UserID, revision, shortTask, authorize)
+	}
+	if err != nil {
+		if errors.Is(err, qualified.ErrModelQueryForbidden) {
+			err = errModelRouteForbidden
+		} else if errors.Is(err, credential.ErrNotFound) {
+			err = d.ErrNotFound
+		}
+		modelRouteFailure(c, err)
+		return
+	}
+	out["result"] = result
+	c.JSON(http.StatusOK, out)
 }
 
 func platformDecode(c *gin.Context, target any, member func() string, id authidentity.AuthenticatedIdentity) bool {

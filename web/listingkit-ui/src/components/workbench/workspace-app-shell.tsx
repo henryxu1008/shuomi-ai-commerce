@@ -8,6 +8,7 @@ import { FulfillmentNavigation } from "./fulfillment/fulfillment-navigation";
 import { Bell, Menu, X, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { OrganizationSwitcher, workbenchErrorMessage } from "@/components/workbench/organization-switcher";
+import organizationSwitcherStyles from "./organization-switcher.module.css";
 import { AccountDialog } from "@/components/workbench/account/account-dialog";
 import { Button } from "@/components/ui/button";
 import { SupportLauncher } from "@/components/workbench/support-launcher";
@@ -17,6 +18,7 @@ import { ConsoleNavigation } from "@/components/workbench/console/console-naviga
 import { parseCaptureEntry } from "@/app/capture/1688/capture-handoff";
 import { NotificationPopover } from "@/components/workbench/notifications/notification-center";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
+import { modelServicesPath, platformModelServicesPath } from "@/lib/contracts/model-services-navigation";
 import { usesAlignedAccountChrome } from "./account/account-page-route";
 import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 
@@ -115,7 +117,7 @@ export function WorkspaceAppShell({ children, dataServicesAvailable = false, rep
 
   // A temporary read failure on this page leaves the already-issued save receipt
   // on screen. The page hides configuration and disables actions until context is read again.
-  const keepModelReceipt = pathname === "/workbench/account/organization/model-route-pricing"
+  const keepModelReceipt = (pathname === modelServicesPath || pathname === platformModelServicesPath)
     && !!context.user && !!context.effectiveOrganization
     && (context.error?.status === 0 || (context.error?.status ?? 0) >= 500);
   if (context.error && !hasIndependentIdentityRoute && !keepModelReceipt) {
@@ -190,7 +192,9 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
     storeObservationsAvailable: context.storeObservationsAvailable,
   };
   const navigationKey = `${context.user?.id ?? ""}:${navigationOrganization?.id ?? ""}`;
-  const usesAlignedChrome = cockpitChromeRoutes.has(pathname) || usesAlignedAccountChrome(pathname);
+  const isCockpitRoute = cockpitChromeRoutes.has(pathname);
+  const isAccountOverview = pathname === "/workbench/account";
+  const usesAlignedChrome = isCockpitRoute || usesAlignedAccountChrome(pathname);
   const usesAlignedLayout = usesAlignedChrome || pathname === "/workbench/plans";
   function closeNavigation() { setMobileOpen(false); trigger.current?.focus(); }
   function closeOrganizationSwitcher() { setOrganizationSwitcherOpen(false); }
@@ -207,10 +211,10 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
 
       </aside>
       <div className="console-body">
-        <header className="console-topbar">
+        <header className="console-topbar" data-compact={isCockpitRoute || isAccountOverview || undefined}>
           <Button ref={trigger} className="md:hidden" variant="ghost" size="icon" aria-controls={MOBILE_NAVIGATION_ID} aria-expanded={mobileOpen} aria-label={mobileOpen ? "关闭工作台导航" : "打开工作台导航"} onClick={() => setMobileOpen((value) => !value)}>{mobileOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}</Button>
           <div className="console-top-context">
-            <p className="console-tagline">打造属于自己的AI电商团队</p>
+            <p className={isAccountOverview ? "console-tagline console-tagline-compact" : "console-tagline"}>打造属于自己的AI电商团队</p>
           </div>
           <div className="console-global-actions">
             <SupportLauncher available={supportAvailable && !context.isSwitching} iconOnly={usesAlignedChrome} key={`${context.user?.id ?? ""}:${context.effectiveOrganization?.id ?? ""}:${context.isSwitching}`} />
@@ -230,7 +234,7 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
           </div>
         </header>
         {organizationSwitcherOpen ? (
-          <AccountDialog title="切换企业" onClose={closeOrganizationSwitcher} returnFocusRef={accountTrigger}>
+          <AccountDialog title="切换企业" className={organizationSwitcherStyles.dialog} onClose={closeOrganizationSwitcher} returnFocusRef={accountTrigger}>
             {canSwitchOrganization ? (
               <OrganizationSwitcher onConfirm={closeOrganizationSwitcher} onCancel={closeOrganizationSwitcher} />
             ) : <p role="status">暂时无法切换企业，请稍后重试。</p>}

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
@@ -59,6 +61,23 @@ func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Contex
 		var request agent.Request
 		if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Binding != binding {
 			return nil, agent.ErrUnavailable
+		}
+		if send && task.ScheduledOccurrenceID == "" {
+			step, managed, err := w.store.ProjectStepForConversation(ctx, owner, task.ConversationID)
+			if err != nil || managed && (w.projectExecution == nil || step.MemberID != identity.MemberID ||
+				w.projectExecution.CheckProjectStepVersion(ctx, pc.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID},
+					pc.StepAdmission{ProjectID: step.ProjectID, RoundID: step.RoundID, MemberID: step.MemberID,
+						Version: step.Version, StepIntent: pc.StepIntent{StepID: step.StepID}}) != nil) ||
+				!managed && request.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion {
+				return nil, agent.ErrUnavailable
+			}
+		}
+		// The review reader also asks for the live product proof. Only the
+		// model dispatch carries a trial route and requires live trial admission.
+		if send && ctx.Value(descriptionPilotScopeKey{}) != nil && request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
+			if _, err := a.descriptionPilotTaskContext(ctx, agent.Scope{OrganizationID: identity.OrganizationID, ActorID: identity.ActorID}, request); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return a.authorizedContentWorkbenchInput(ctx, identity, ref)

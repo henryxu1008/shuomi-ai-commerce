@@ -229,7 +229,7 @@ func (a *SourceImageAdapter) imageCandidates(ctx context.Context, response *ai.I
 		}
 		candidates[index] = productimage.Candidate{
 			Asset: productimage.Asset{
-				Bytes: content, MediaType: mediaType, SourceURL: source.SourceURL, SourceAssetID: source.SourceAssetID,
+				Bytes: content, MediaType: mediaType, SourceURL: source.SourceURL, SourceAssetID: source.SourceAssetID, ManagedSourceDigest: source.ManagedSourceDigest,
 				Role: role, Width: width, Height: height, Operations: []string{operation},
 			},
 			Metadata: productimage.GenerationMetadata{

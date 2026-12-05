@@ -175,6 +175,28 @@ func TestPrepareRunRejectsPartialAndDriftWithoutRepair(t *testing.T) {
 	}
 }
 
+func TestPrepareProjectStopsRetainsOriginalRunSchema(t *testing.T) {
+	f := newPrepareFixture(t, "run")
+	ctx := context.Background()
+	_, err := PrepareRun(ctx, f.db)
+	require.NoError(t, err)
+	require.NoError(t, f.db.Exec("DROP TABLE public.product_agent_project_stops").Error)
+	verified, err := PrepareRun(ctx, f.db)
+	require.NoError(t, err)
+	require.Equal(t, "ALREADY_READY", verified.Outcome)
+	require.NotContains(t, verified.Tables, "product_agent_project_stops")
+	created, err := PrepareProjectStops(ctx, f.db)
+	require.NoError(t, err)
+	require.Equal(t, "CREATED", created.Outcome)
+	replayed, err := PrepareProjectStops(ctx, f.db)
+	require.NoError(t, err)
+	require.Equal(t, "ALREADY_READY", replayed.Outcome)
+	runtime := f.role(t, "product_agent_runtime")
+	store, err := agentstore.New(runtime)
+	require.NoError(t, err)
+	require.True(t, store.ProjectStopsAvailable(ctx))
+}
+
 func TestPrepareReviewKeepsExistingFactsAndUsesExactMutableColumns(t *testing.T) {
 	f := newPrepareFixture(t, "review")
 	result, err := PrepareReview(context.Background(), f.db)

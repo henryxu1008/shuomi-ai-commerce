@@ -52,7 +52,7 @@ describe("AccountPage read-only projection", () => {
   it("shows all three entry cards without turning links into management authority", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(organization))); mount("organization");
     await screen.findByRole("region", { name: "企业管理" });
-    expect(await screen.findByRole("link", { name: "成员与权限" })).toHaveAttribute("href", "/workbench/account/organization/members");
+    expect(await screen.findByRole("link", { name: "成员管理" })).toHaveAttribute("href", "/workbench/account/organization/members");
     expect(screen.getByRole("link", { name: "资源与额度" })).toHaveAttribute("href", "/workbench/account/organization/resources");
     expect(screen.getByRole("link", { name: "操作记录" })).toHaveAttribute("href", "/workbench/account/organization/audit");
     for (const name of ["管理成员额度", "查看钱包与充值状态", "查看完整分配"]) {
@@ -62,26 +62,29 @@ describe("AccountPage read-only projection", () => {
     for (const name of ["管理成员", "查看额度", "查看记录"]) {
       expect(management.getByRole("link", { name })).toHaveAttribute("data-slot", "button");
     }
-    for (const name of ["模型与服务", "内核发行管理", "查看价格"]) {
+    for (const name of ["企业模型与服务", "平台模型与服务", "内核发行管理", "查看价格"]) {
       expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
     }
     expect(screen.queryByRole("heading", { name: "数据条数价格" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /邀请|移除/ })).not.toBeInTheDocument();
   });
-  it("groups the model, browser kernel, and data pricing cards", async () => {
+  it("links enterprise and platform models to separate settings from the account page", async () => {
     state.context.permissions = ["workbench.agent.configure", "listingkit.platform_admin"] as never[];
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url === "/api/account/organization") return Response.json(organization);
       return Response.json({ code: "DEPENDENCY_UNAVAILABLE", message: "", requestId: "", fieldErrors: [] }, { status: 503 });
     }));
     mount("organization");
-    const model = await screen.findByRole("heading", { name: "AI 配置" });
+    const model = await screen.findByRole("heading", { name: "企业 AI 配置" });
+    const platform = screen.getByRole("heading", { name: "平台 AI 配置" });
     const kernel = screen.getByRole("heading", { name: "浏览器内核" });
     const pricing = screen.getByRole("heading", { name: "数据条数价格" });
     expect(model.parentElement?.parentElement).toBe(kernel.parentElement?.parentElement);
+    expect(model.parentElement?.parentElement).toBe(platform.parentElement?.parentElement);
     expect(model.parentElement?.parentElement).toBe(pricing.parentElement?.parentElement);
     for (const [name, route] of [
-      ["模型与服务", "model-route-pricing"],
+      ["企业模型与服务", "model-route-pricing"],
+      ["平台模型与服务", "platform-models"],
       ["内核发行管理", "kernel-releases"],
       ["查看价格", "data-row-pricing"],
     ]) {
@@ -93,7 +96,7 @@ describe("AccountPage read-only projection", () => {
   it("links members with permission-qualified wording alongside delivered sibling cards", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(organization))); mount("organization");
     await screen.findByRole("region", { name: "企业管理" });
-    expect(await screen.findByRole("link", { name: "成员与权限" })).toHaveAttribute("href", "/workbench/account/organization/members");
+    expect(await screen.findByRole("link", { name: "成员管理" })).toHaveAttribute("href", "/workbench/account/organization/members");
     expect(screen.getByText("查看成员和角色，有权限的管理员可邀请成员")).toBeVisible();
     expect(screen.queryByText("暂未接入")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "资源与额度" })).toBeVisible();
@@ -107,7 +110,7 @@ describe("AccountPage read-only projection", () => {
     expect(screen.getByRole("link", { name: "资源与额度" })).toHaveAttribute("href", "/workbench/account/organization/resources");
     expect(screen.getByText("AI 点数按配置费率扣减；模型 Token 单独记录用量，钱包资金用于购买点数。")).toBeVisible();
     expect(screen.queryByText("暂未接入")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "成员与权限" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "成员管理" })).toBeVisible();
   });
   it("links the delivered audit slice with its bounded scope and retains the member entry", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(organization))); mount("organization");
@@ -115,7 +118,7 @@ describe("AccountPage read-only projection", () => {
     expect(await screen.findByRole("link", { name: "操作记录" })).toHaveAttribute("href", "/workbench/account/organization/audit");
     expect(screen.getByText("查看账户资料、成员、额度和源账号的变动")).toBeVisible();
     expect(screen.queryByText("暂未接入")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "成员与权限" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "成员管理" })).toBeVisible();
   });
   it("links the available resource page without claiming balances", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(organization))); mount("organization");
@@ -123,7 +126,7 @@ describe("AccountPage read-only projection", () => {
     expect(await screen.findByRole("link", { name: "资源与额度" })).toHaveAttribute("href", "/workbench/account/organization/resources");
     expect(screen.getByText("AI 点数按配置费率扣减；模型 Token 单独记录用量，钱包资金用于购买点数。")).toBeVisible();
     expect(screen.queryByText("暂未接入")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "成员与权限" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "成员管理" })).toBeVisible();
   });
   it("offers an account return link in the breadcrumb", async () => {
     const fetcher = vi.fn().mockResolvedValue(Response.json(profile)); vi.stubGlobal("fetch",withSelfReads(fetcher)); mount();

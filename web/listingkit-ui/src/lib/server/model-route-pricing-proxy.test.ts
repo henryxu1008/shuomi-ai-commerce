@@ -35,6 +35,28 @@ const receipt=()=>({receipt:{id:"r1",scope:{organizationId:"org-a",capability:"a
 beforeEach(()=>{vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","https://console.test");vi.stubEnv("LISTINGKIT_SERVICE_API_BASE","http://localhost:9000/api/v1")});
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs()});
 
+it("keeps tentative or mismatched short-task verification from being confirmed",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const path="/platform-channels/"+connectionId+"/bailian-short-task-verification";
+ const input={expectedMemberId:"member",credentialRevision:"1"};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const prefetch=await proxyModelRoutePricing(request(input,{purpose:"prefetch"},path),"token","maintainer");
+ expect(prefetch.status).toBe(403);
+ const injection=await proxyModelRoutePricing(request({...input,mode:"medium"},{},path),"token","maintainer");
+ expect(injection.status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+
+ const receipt={organizationId:"org-a",actorId:"maintainer",requestKey:"original",result:{connectionId,status:"verified"}};
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ const uncertain=await proxyModelRoutePricing(request(input,{},path),"token","maintainer");
+ expect(await uncertain.json()).toEqual({code:"OUTCOME_UNKNOWN"});
+
+ fetch.mockResolvedValueOnce(Response.json({...receipt,result:{...receipt.result,mode:"short-task"}}));
+ const admitted=await proxyModelRoutePricing(request(input,{},path),"token","maintainer");
+ expect(admitted.status).toBe(200);
+ expect(fetch.mock.calls[1][0]).toBe("http://localhost:9000/api/v1/model-route-pricing"+path);
+});
+
 const credentialResult=()=>({receipt:{organizationId:"org-a",actorId:"maintainer",requestKey:"original",connectionId:"shared",expectedRevision:"0",action:"set-key",connection:{organizationId:"org-a",connectionId:"shared",provider:"openai",channel:"openai-direct",region:"global",account:"account",revision:"1",enabled:true,keyPresent:true,models:[]}}});
 it("forwards a bounded credential command through the original trusted BFF without echoing its Key",async()=>{
  const fetch=vi.fn().mockResolvedValue(Response.json(credentialResult()));vi.stubGlobal("fetch",fetch);

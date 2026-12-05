@@ -81,7 +81,7 @@ func CloneSourceEditRequest(request SourceEditRequest) (SourceEditRequest, error
 	seen := map[string]bool{}
 	total := 0
 	for i, source := range request.Sources {
-		validated, err := validateSourceAsset(source)
+		validated, err := validateSourceAssetForEdit(source, authorization.ReferencePriceVersion != "")
 		if err != nil || seen[source.SourceAssetID] || len(request.ReferenceBytes[i]) == 0 || len(request.ReferenceBytes[i]) > 16<<20 {
 			return SourceEditRequest{}, ErrInputInvalid
 		}

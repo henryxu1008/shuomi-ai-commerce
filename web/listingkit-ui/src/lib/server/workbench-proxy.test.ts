@@ -16,6 +16,61 @@ const contextPayload = {
 
 const storeId = "11111111-1111-4111-8111-11111111111a";
 const operationKey = "22222222-2222-4222-8222-22222222222b";
+it("accepts a fully escaped project requirement and one scoped history cursor", async () => {
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost");
+  try {
+    const path = ["chat", "conversations", storeId, "project-plans"];
+    const url = `http://localhost/api/workbench/${path.join("/")}`;
+    const headers = { cookie: `${WORKBENCH_COOKIE_NAME}=org-b`, Origin: "http://localhost", "X-Expected-User-ID": "user-1",
+      "X-Expected-Organization-ID": "org-b", "Content-Type": "application/json", "Idempotency-Key": operationKey };
+    const escaped = (length: number) => `{"requirement":"${"\\u003c".repeat(length)}"}`;
+    const post = (body: string) => buildWorkbenchUpstreamRequest(new Request(url, { method: "POST", headers, body }), path, "server-token", "user-1");
+    const accepted = await post(escaped(8192));
+    expect(accepted).not.toBeInstanceOf(Response);
+    if (!(accepted instanceof Response)) expect(JSON.parse(String(accepted.init.body)).requirement).toBe("<".repeat(8192));
+    expect((await post(escaped(8193)) as Response).status).toBe(400);
+    const after = `?after=${operationKey}`;
+    const read = (query: string) => buildWorkbenchUpstreamRequest(new Request(url + query, { headers }), path, "server-token", "user-1");
+    const page = await read(after);
+    expect(page).not.toBeInstanceOf(Response);
+    if (!(page instanceof Response)) expect(new URL(page.url).search).toBe(after);
+    expect((await read(`${after}&after=${storeId}`) as Response).status).toBe(400);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("forwards a conversation-scoped project pilot and preserves its complete request key", async () => {
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost");
+  try {
+    const key = `qwen-project-plan:${operationKey}`;
+    const readiness = ["chat", "conversations", "project-plans"];
+    const generation = ["chat", "conversations", storeId, "project-plans"];
+    const headers = { cookie: `${WORKBENCH_COOKIE_NAME}=org-b`, Origin: "http://localhost",
+      "X-Expected-User-ID": "user-1", "X-Expected-Organization-ID": "org-b" };
+    const get = (path: string[], query = "") => buildWorkbenchUpstreamRequest(
+      new Request(`http://localhost/api/workbench/${path.join("/")}${query}`, { headers }), path, "server-token", "user-1");
+    const ready = await get(readiness, `?conversationId=${storeId}`);
+    expect(ready).not.toBeInstanceOf(Response);
+    if (!(ready instanceof Response)) expect(new URL(ready.url).searchParams.get("conversationId")).toBe(storeId);
+    for (const query of ["?conversationId=bad", `?conversationId=${storeId}&conversationId=${storeId}`]) {
+      expect((await get(readiness, query) as Response).status).toBe(400);
+    }
+    const post = new Request(`http://localhost/api/workbench/${generation.join("/")}`, { method: "POST",
+      headers: { ...headers, "Idempotency-Key": key, "Content-Type": "application/json" },
+      body: JSON.stringify({ requirement: "规划美国市场杯子选品" }) });
+    const sent = await buildWorkbenchUpstreamRequest(post, generation, "server-token", "user-1");
+    expect(sent).not.toBeInstanceOf(Response);
+    if (!(sent instanceof Response)) expect(new Headers(sent.init.headers).get("Idempotency-Key")).toBe(key);
+    const recovered = await get([...generation, key]);
+    expect(recovered).not.toBeInstanceOf(Response);
+    if (!(recovered instanceof Response)) expect(decodeURIComponent(new URL(recovered.url).pathname.split("/").at(-1)!)).toBe(key);
+    expect((await get([...generation, "qwen-project-plan:not-an-id"]) as Response).status).toBe(404);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("binds Chat turns to the original actor and key, and keeps history and recovery body-free",async()=>{
  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
  try{
@@ -38,6 +93,19 @@ it("preserves unaccepted-message evidence only on the corresponding submit error
  for(const contract of ["ai-message","ai-chat-turn-submit","ai-chat-turn-recover","ai-confirm"] as const){
   const response=await buildWorkbenchBrowserResponse(Response.json({code:"INVALID_REQUEST",messageAccepted:false},{status:400}),contract);
   expect((await response.json()).messageAccepted).toBe(contract==="ai-message"||contract==="ai-chat-turn-submit"?false:undefined);
+ }
+});
+
+it.each([["INPUT_TOO_LARGE",413],["PROJECT_STEP_NOT_AVAILABLE",409]] as const)("only preserves explicit %s rejection proof for a submitted message",async(code,status)=>{
+ for(const contract of ["ai-message","ai-chat-turn-submit","ai-confirm"] as const){
+  for(const proof of [false,undefined] as const){
+   const upstream=Response.json({code,messageAccepted:proof},{status});
+   const response=await buildWorkbenchBrowserResponse(upstream,contract);
+   expect(response.status).toBe(status);
+   const payload=await response.json();
+   expect(payload.code).toBe(code);
+   expect(payload.messageAccepted).toBe(contract==="ai-message"?proof:undefined);
+  }
  }
 });
 

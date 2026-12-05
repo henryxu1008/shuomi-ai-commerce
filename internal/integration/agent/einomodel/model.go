@@ -19,6 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	k "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	skill "github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 )
@@ -190,6 +191,35 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		return p, agent.ErrUnavailable
 	}
 	p.profile = snapshot.ExecutionModelProfile
+	shortDescriptionPilot := in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion
+	projectSellingPoints := in.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion
+	boundedBailian := m.content && agentconfig.IsBailianContentPrompt(in.PromptVersion)
+	bailianPolicy := governed.BailianResponsesPolicy
+	if projectSellingPoints {
+		bailianPolicy = aicapability.BailianProjectSellingPointsPolicy
+		if !m.content || !in.ContentSelection.SellingPointsOnly() || in.Binding.ContextKind != "own_product" ||
+			in.Binding.TargetPlatform != "product" || !in.WorkbenchContextRef.Valid() || !in.SkillVersionRef.Absent() ||
+			!in.ContextSnapshotRef.Absent() || snapshot.Template != nil || snapshot.KnowledgeBaseID != "" ||
+			snapshot.Request.ScriptSelected() || !snapshot.Request.ScheduledSource.Absent() {
+			return p, agent.ErrUnavailable
+		}
+	}
+	if boundedBailian && (p.profile.AdapterKind != string(governed.AdapterBailianResponses) ||
+		p.profile.AdapterPolicyVersion != bailianPolicy || p.profile.PromptVersion != in.PromptVersion) {
+		return p, agent.ErrUnavailable
+	}
+	if shortDescriptionPilot &&
+		(!m.content || !in.ContentSelection.DescriptionOnly() || in.Binding.ContextKind != "own_product" || in.Binding.TargetPlatform != "product" ||
+			!in.WorkbenchContextRef.Valid() || !in.SkillVersionRef.Absent() || !in.ContextSnapshotRef.Absent() ||
+			snapshot.Template != nil || snapshot.KnowledgeBaseID != "" || !snapshot.Request.ManualReviewOnly ||
+			!snapshot.Request.ScheduledSource.Absent() || snapshot.Request.Limits.ModelCalls != 1 ||
+			p.profile.AdapterPolicyVersion != governed.BailianDescriptionPilotPolicy ||
+			p.profile.PromptVersion != in.PromptVersion) {
+		return p, agent.ErrUnavailable
+	}
+	if !shortDescriptionPilot && p.profile.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
+		return p, agent.ErrUnavailable
+	}
 	if m.diagnosis && (p.profile.PromptVersion != agentconfig.DiagnosisPromptVersion || p.profile.OutputSchemaVersion != agentconfig.DiagnosisActionVersion) {
 		return p, agent.ErrUnavailable
 	}
@@ -201,7 +231,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 	}
 	current, err := m.selectProfile(p.ctx, identity.OrganizationID)
 	if !in.WorkbenchContextRef.Absent() {
-		current = agentconfig.ScopedContentProfile(current)
+		current = agentconfig.ScopedContentProfileForPrompt(current, in.PromptVersion)
 	}
 	if err != nil || current != p.profile {
 		return p, agent.ErrUnavailable
@@ -248,6 +278,15 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 			} else {
 				in.History[i].Output = append(json.RawMessage(nil), in.History[i].Output...)
 			}
+		} else if shortDescriptionPilot {
+			observation := &in.History[i]
+			if len(in.History) != 1 {
+				return p, agent.ErrInvalid
+			}
+			observation.Output, err = contentagent.CanonicalTextEvidence(*observation)
+		} else if boundedBailian && in.History[i].Tool == contentagent.CanonicalEvidenceTool() {
+			observation := &in.History[i]
+			observation.Output, err = contentagent.CanonicalTextEvidence(*observation)
 		} else if m.content {
 			in.History[i].Output, err = ContentEvidenceForPrompt(in.History[i].Output, in.ContentSelection)
 		} else {
@@ -266,6 +305,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		return p, err
 	}
 	allowedTools := m.tools
+	if projectSellingPoints {
+		allowedTools = nil
+	}
 	if m.materials {
 		allowedTools = []commercetool.ToolRef{agentconfig.MaterialsInspectToolRef()}
 		if in.Binding.ContextKind == agent.CandidateRulesContextKind {
@@ -284,13 +326,56 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		}
 		in.WorkbenchContextRef = agent.WorkbenchContextRef{}
 	}
-	prompt, err := json.Marshal(struct {
-		WorkContext  any `json:",omitempty"`
-		Input        agent.ModelInput
-		AllowedTools []commercetool.ToolRef
-		Knowledge    *k.ContextBundle `json:",omitempty"`
-		Skill        *skill.Package   `json:",omitempty"`
-	}{workContext, in, allowedTools, p.knowledge, p.skill})
+	var prompt []byte
+	if shortDescriptionPilot {
+		input := struct {
+			GoalSummary      string
+			ContentSelection reviewproposal.ContentSelection
+			History          []agent.Observation
+		}{in.GoalSummary, in.ContentSelection, in.History}
+		prompt, err = json.Marshal(struct {
+			WorkContext any
+			Input       any
+		}{workContext, input})
+	} else if boundedBailian {
+		type toolEvidence struct {
+			Tool   commercetool.ToolRef
+			Output json.RawMessage `json:",omitempty"`
+		}
+		var evidence []toolEvidence
+		remaining := snapshot.Request.Limits.ModelCalls
+		for _, observation := range in.History {
+			if observation.InvocationID != "" {
+				remaining--
+			}
+			if observation.Tool.ID != "" {
+				evidence = append(evidence, toolEvidence{Tool: observation.Tool, Output: observation.Output})
+			}
+		}
+		input := struct {
+			GoalSummary        string
+			ContentSelection   reviewproposal.ContentSelection
+			History            []toolEvidence
+			RemainingDecisions int
+			UserFeedback       string            `json:",omitempty"`
+			Validation         *agent.Validation `json:",omitempty"`
+		}{in.GoalSummary, in.ContentSelection, evidence, remaining, in.UserFeedback, in.Validation}
+		prompt, err = json.Marshal(struct {
+			WorkContext  any `json:",omitempty"`
+			Input        any
+			AllowedTools []commercetool.ToolRef
+			Knowledge    *k.ContextBundle `json:",omitempty"`
+			Skill        *skill.Package   `json:",omitempty"`
+		}{workContext, input, allowedTools, p.knowledge, p.skill})
+	} else {
+		prompt, err = json.Marshal(struct {
+			WorkContext  any `json:",omitempty"`
+			Input        agent.ModelInput
+			AllowedTools []commercetool.ToolRef
+			Knowledge    *k.ContextBundle `json:",omitempty"`
+			Skill        *skill.Package   `json:",omitempty"`
+		}{workContext, in, allowedTools, p.knowledge, p.skill})
+	}
 	if err != nil {
 		return p, agent.ErrInvalid
 	}
@@ -309,6 +394,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		}
 		if snapshot.Request.Limits.ModelCalls == 2 {
 			system += "\n" + twoCallContentSystem
+		}
+		if boundedBailian {
+			system = bailianBoundedContentSystem
 		}
 	}
 	if m.materials {
@@ -332,7 +420,11 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 	if p.skill != nil {
 		system += "\n" + skillMethodSystem
 	}
-	if m.content {
+	if projectSellingPoints {
+		system = projectSellingPointsSystem
+	} else if shortDescriptionPilot {
+		system = shortDescriptionPilotSystem
+	} else if m.content {
 		contract, err := json.Marshal(struct {
 			TargetLanguage string   `json:"targetLanguage"`
 			Fields         []string `json:"fields"`
@@ -340,13 +432,22 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		if err != nil {
 			return p, agent.ErrInvalid
 		}
-		system += "\n" + contentLocalizationSystem + "\nOutputContract=" + string(contract)
+		if !boundedBailian {
+			system += "\n" + contentLocalizationSystem
+		}
+		system += "\nOutputContract=" + string(contract)
 	}
 	p.text = aicapability.TextInputIdentity{OrganizationID: identity.OrganizationID, ActorID: identity.ActorID,
 		MemberID: identity.MemberID, Operation: operation,
 		AgentRunID: in.AgentRunID,
 		System:     system, Prompt: string(prompt), Profile: p.profile}
 	p.quote, err = aicapability.QuoteText(p.text)
+	if shortDescriptionPilot && errors.Is(err, aicapability.ErrTextInputLimit) {
+		return p, agent.ErrDescriptionInputLimit
+	}
+	if boundedBailian && errors.Is(err, aicapability.ErrTextInputLimit) {
+		return p, agent.ErrContentInputLimit
+	}
 	if err != nil {
 		return p, err
 	}
@@ -365,6 +466,24 @@ func (m *AgentTextModel) Quote(ctx context.Context, in agent.ModelInput) (agent.
 
 func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {
 	result := agent.ModelResult{InvocationID: in.InvocationID}
+	projectSellingPoints := in.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion
+	if projectSellingPoints {
+		canonicalReads := 0
+		for _, observation := range in.History {
+			if observation.Tool.ID != "" {
+				if _, err := contentagent.CanonicalTextEvidence(observation); err != nil {
+					return result, agent.ErrUnavailable
+				}
+				canonicalReads++
+			}
+		}
+		if canonicalReads != 1 {
+			return result, agent.ErrUnavailable
+		}
+	}
+	if in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion && len(in.History) != 1 {
+		return result, agent.ErrUnavailable
+	}
 	p, err := m.prepare(ctx, in)
 	if err != nil || p.upper != in.UpperBound || !agent.ValidID(in.InvocationID) {
 		return result, agent.ErrUnavailable
@@ -379,10 +498,25 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 			return err
 		}
 		var decodeErr error
-		action, decodeErr = decodeModelAction(raw)
+		if projectSellingPoints {
+			action, decodeErr = decodeProjectSellingPoints(raw)
+		} else {
+			action, decodeErr = decodeModelAction(raw)
+		}
 		if decodeErr != nil {
 			reportActionOutputFailure(p.ctx, in.InvocationID, raw, decodeErr)
 			return decodeErr
+		}
+		if in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion && action.Kind == "interrupt" {
+			if len(action.Unresolved) == 0 || len(action.Unresolved) > 4 || action.Tool != (commercetool.ToolRef{}) ||
+				len(action.Candidate.Changes) != 0 || action.DomainProposal != nil {
+				return reject("invalid_evidence_gap", "Unresolved")
+			}
+			for _, fact := range action.Unresolved {
+				if fact == "" || !agent.ValidGoalSummary(fact) {
+					return reject("invalid_evidence_gap", "Unresolved")
+				}
+			}
 		}
 		if m.materials && m.materialsAdmission.ValidateBoundAction(in.Binding, action) != nil {
 			return reject("domain_action", "DomainProposal")
@@ -495,6 +629,9 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 	}
 	result.Action = action
 	result.ContextCitationRefs = citations
+	if in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion && action.Kind == "interrupt" {
+		return result, agent.ErrModelDescriptionEvidenceMissing
+	}
 	return result, nil
 }
 

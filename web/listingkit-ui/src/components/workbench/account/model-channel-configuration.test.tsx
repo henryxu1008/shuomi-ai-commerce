@@ -16,6 +16,64 @@ const b={...a,reference:{...ref,id:"pm-official-b"},channelName:"渠道乙",quot
 
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals();});
 
+it("starts Bailian verification explicitly and rereads the original result after an uncertain response",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"bailian-responses-v1",name:"百炼千问",revision:"1"};
+ const connection={organizationId,connectionId,provider:"bailian",channel:"bailian-responses",region:"cn-beijing",
+  account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"};
+ const publication={connectionId,priceId:"",organizations:[],textModels:[{model:"qwen4-max",priceId:"beijing-qwen",organizations:[],version:"model-version",publicationVersion:"draft"}]};
+ const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
+ let submitted=false,shortTaskSubmitted=false;
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{
+   id:"prices",scope:{organizationId,capability:"ai.models.official-prices"},parent:"NONE",schemaVersion:1,
+   digest:"digest",actorId:scope.userId,publishedAt:effectiveFrom,key:"prices",
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",fx:[],
+    prices:[{id:"beijing-qwen",platformConnectionId:connectionId,version:"price-version",provider:"qwen",model:"qwen4-max",
+     channel:"bailian-responses",region:"cn-beijing",currency:"CNY",serviceType:"standard-sync",usageVersion:"reference-text-totals-v1",
+     sourceUrl:"https://help.aliyun.com/",verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,
+     rates:{inputText:2000000,outputText:8000000,cachedInputText:0,inputImage:0,cachedInputImage:0,outputImage:0}}]}}
+  }});
+  if(url.endsWith("/bailian-short-task-verification")){
+   const started=init.method==="POST";
+   if(started)shortTaskSubmitted=true;
+   const result={connectionId,mode:"short-task",status:shortTaskSubmitted?"verified":"not-started"};
+   return Response.json({organizationId:scope.organizationId,result,...(started?{actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key")}:{})});
+  }
+  if(url.endsWith("/bailian-verification")){
+   if(init.method==="POST"){
+    submitted=true;
+    expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",credentialRevision:"1"});
+    return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+   }
+   const result=submitted?{connectionId,status:"unconfirmed",normal:{inputTokens:50,outputTokens:20,referenceCostMicros:1100}}:{connectionId,status:"not-started"};
+   return Response.json({organizationId:scope.organizationId,result});
+  }
+  return Response.json({organizationId:scope.organizationId,canWrite:true,bailianResponsesRegistration:true,bailianVerificationAvailable:true,bailianShortTaskVerificationAvailable:true,channels:[{connection,publication,revision:"draft"}],organizations:["org-a"]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"qwen4-max · 百炼千问"}));
+ const verify=await screen.findByRole("button",{name:"验证调用"});
+ await waitFor(()=>expect(verify).toBeEnabled());
+ await user.click(verify);
+ expect(submitted).toBe(false);
+ await user.click(within(screen.getByRole("dialog",{name:"验证千问调用"})).getByRole("button",{name:"开始验证"}));
+ await user.click(await screen.findByRole("button",{name:"重新读取验证结果"}));
+ expect(await screen.findByText("本次结果未能确认，请核对百炼用量记录。")).toBeVisible();
+ expect(screen.getByText(/普通回复.*输入 50 Token/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"验证调用"})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
+ const shortTask=await screen.findByRole("button",{name:"验证短任务模式"});
+ await user.click(shortTask);
+ await user.click(within(screen.getByRole("dialog",{name:"验证千问短任务模式"})).getByRole("button",{name:"开始验证"}));
+ expect(await screen.findByText("短任务模式的回复和用量已核对。")).toBeVisible();
+ await waitFor(()=>expect(fetch.mock.calls.filter(([url,init])=>url.endsWith("/bailian-short-task-verification")&&init?.method==="POST")).toHaveLength(1));
+ expect(fetch.mock.calls.filter(([url,init])=>url.endsWith("/bailian-verification")&&init?.method==="POST")).toHaveLength(1);
+ client.clear();
+});
+
 it("shows only prices effective when the platform publication opens",async()=>{
  const client=prepare(),user=userEvent.setup();
  const now="2026-11-18T08:00:00Z";
@@ -41,6 +99,7 @@ it("shows only prices effective when the platform publication opens",async()=>{
  }:{organizationId:scope.organizationId,canWrite:true,channels:[{connection,revision:"NONE"}],organizations:["org-a"]})));
  try {
   render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+  await user.click(await screen.findByRole("button",{name:"管理渠道"}));
   await user.click(await screen.findByRole("button",{name:"主渠道"}));
   await user.click(screen.getByRole("button",{name:"设置开放企业与价目"}));
   const select=within(screen.getByRole("combobox",{name:"适用参考价"}));
@@ -65,6 +124,96 @@ it("labels configured text channels without exposing internal identifiers",async
  expect(screen.getByRole("radio",{name:/OpenAI 官方/})).toBeVisible();
  expect(screen.getByRole("radio",{name:/渠道名称未设置/})).toBeVisible();
  expect(screen.queryByText(/openai-direct|internal-channel-id/)).not.toBeInTheDocument();
+ client.clear();
+});
+
+it("guides platform image setup from the official Key to the missing price", async () => {
+ const client=prepare(),user=userEvent.setup(),managePrices=vi.fn();
+ const organizationId="platform-model-channel-owner";
+ const connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"openai-mini-v1",name:"商品生图",revision:"1"};
+ const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",
+  account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://api.openai.com/v1"};
+ let saved=false;
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"UNCONFIGURED",revision:null,preview:null});
+  if(url.endsWith("/platform-product-image-default"))return Response.json({organizationId:scope.organizationId,revision:"NONE",result:{enabled:false}});
+  if(url.endsWith("/platform-channels/create")){
+   expect(JSON.parse(String(init.body))).toEqual({name:"商品生图",template:"openai-mini-v1",apiKey:"synthetic-image-key",expectedMemberId:"member"});
+   saved=true;
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{registration,connection}});
+  }
+  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:saved?[{connection,revision:"NONE"}]:[],organizations:["org-a"]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={managePrices}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"录入 OpenAI Key"}));
+ expect(screen.queryByLabelText("提供方")).not.toBeInTheDocument();
+ await user.type(screen.getByLabelText("API Key"),"synthetic-image-key");
+ await user.click(screen.getByRole("button",{name:"保存"}));
+ await user.click(await screen.findByRole("button",{name:"维护生图参考价"}));
+ expect(managePrices).toHaveBeenCalledOnce();
+ expect(screen.getByRole("button",{name:"设置生图模型"})).toBeDisabled();
+ expect(fetch.mock.calls.filter(([,request])=>request?.method==="POST")).toHaveLength(1);
+ expect(JSON.stringify({...sessionStorage})).not.toContain("synthetic-image-key");
+ client.clear();
+});
+
+it("explains a server refusal on the dedicated setup page", async () => {
+ const client=prepare();
+ const fetch=vi.fn(async()=>Response.json({code:"FORBIDDEN"},{status:403}));
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={()=>{}}/></QueryClientProvider>);
+ expect(await screen.findByRole("alert")).toHaveTextContent("当前账号或企业无法管理平台商品生图。");
+ expect(screen.queryByRole("button",{name:"录入 OpenAI Key"})).not.toBeInTheDocument();
+ expect(fetch.mock.calls).toHaveLength(1);
+ client.clear();
+});
+
+it("lets the operator verify an uncertain default publication inside its dialog", async () => {
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"openai-mini-v1",name:"商品生图",revision:"1"};
+ const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",
+  account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://api.openai.com/v1"};
+ const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
+ const image={width:1024,height:1024,quality:"auto",referenceEstimate:{inputTokens:1000,outputTokens:1000,operationScope:"product-image-effects-v1",
+  size:"1024x1024",quality:"auto",allowAutoSize:true,maximumPromptBytes:4096,maximumReferenceImages:1,maximumReferenceBytes:8_000_000,maximumReferencePixels:4_000_000}};
+ const prices=[{id:"flare",image,model:"gpt-image-2.5-flare-2026-09-08",provider:"openai",channel:"openai-direct",region:"global",serviceType:"image-sync",
+  currency:"USD",usageVersion:"reference-images-totals-v1",sourceUrl:"https://developers.openai.com/api/docs/pricing",verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,
+  rates:{inputText:5000000,cachedInputText:0,inputImage:8000000,cachedInputImage:0,outputText:0,outputImage:30000000}}];
+ const result={enabled:true,connectionId,priceId:"flare",deadlineSeconds:120};
+ let requestKey="",confirmed=false;
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{id:"prices",scope:{organizationId,capability:"ai.models.official-prices"},
+   parent:"NONE",schemaVersion:1,digest:"digest",actorId:scope.userId,publishedAt:effectiveFrom,key:"price-key",
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[]}}}});
+  if(url.endsWith("/platform-product-image-default/publish")){
+   requestKey=new Headers(init.headers).get("Idempotency-Key")!;
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",expectedRevision:"NONE",default:result});
+   return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+  }
+  if(url.endsWith("/platform-product-image-default/receipts/"+requestKey)){
+   confirmed=true;
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey,revision:"saved",result});
+  }
+  if(url.endsWith("/platform-product-image-default"))return Response.json({organizationId:scope.organizationId,
+   revision:confirmed?"saved":"NONE",result:confirmed?result:{enabled:false}});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:[{connection,revision:"NONE"}],organizations:["org-a"]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={()=>{}}/></QueryClientProvider>);
+ const configure=await screen.findByRole("button",{name:"设置生图模型"});
+ await waitFor(()=>expect(configure).toBeEnabled());
+ await user.click(configure);
+ const dialog=within(screen.getByRole("dialog",{name:"设置商品生图模型"}));
+ await user.type(dialog.getByRole("spinbutton",{name:"每张图最长等待时间（秒）"}),"120");
+ await user.click(dialog.getByRole("button",{name:"发布默认模型"}));
+ expect(await dialog.findByText("结果暂未确认，请使用原请求查询结果。")).toBeVisible();
+ expect(dialog.getByRole("button",{name:"发布默认模型"})).toBeDisabled();
+ await user.click(dialog.getByRole("button",{name:"查询本次结果"}));
+ expect(await screen.findByText("已发布默认模型，生成费用由发起企业的 AI 点余额结算。")).toBeVisible();
+ expect(fetch.mock.calls.filter(([,request])=>request?.method==="POST")).toHaveLength(1);
  client.clear();
 });
 
@@ -111,6 +260,7 @@ it("clears the platform key and recovers a successful create after a lost reply"
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={saved}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"管理渠道"}));
  await user.click(await screen.findByRole("button",{name:"添加平台渠道"}));
  await user.type(screen.getByLabelText("渠道名称"),"主渠道");
  await user.type(screen.getByLabelText("API Key"),"synthetic-platform-key");
@@ -159,5 +309,99 @@ it("admits a selectable enterprise-owned model without a reference price",async(
  expect(screen.getByText("不消耗硕米 AI 点数")).toBeVisible();
  expect(screen.getByText("厂商向企业的厂商账号计费。硕米只记录用量。")).toBeVisible();
  expect(screen.getByRole("button",{name:"确认切换"})).toBeEnabled();
+ client.clear();
+});
+
+it("adds another GRSai model from the same channel without replacing the first",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"grsai-responses-v1",name:"GRSai 文本渠道",revision:"1"};
+ const connection={organizationId,connectionId,provider:"grsai",channel:"grsai-responses",region:"global",account:"default",
+  revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://grsaiapi.com/v1"};
+ const first={model:"gpt-6.2-sol",priceId:"price-sol-62",organizations:["org-a"],version:"first",publicationVersion:"first"};
+ const second={model:"gpt-6.1-sol",priceId:"price-sol-61",organizations:["org-a"]};
+ let publication={connectionId,priceId:"",organizations:[],textModels:[first]},revision="first";
+ const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
+ const prices=[first,second].map(item=>({id:item.priceId,platformConnectionId:connectionId,version:item.priceId,channel:"grsai-responses",model:item.model,
+  provider:"openai",region:"global",serviceType:"standard-sync",currency:"USD",usageVersion:"reference-text-totals-v1",sourceUrl:"https://developers.openai.com/api/docs/pricing",
+  verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,rates:{inputText:2000000,outputText:10000000,cachedInputText:0,inputImage:0,cachedInputImage:0,outputImage:0}}));
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{id:"price-publication",
+   scope:{organizationId,capability:"ai.models.official-prices"},parent:"NONE",schemaVersion:1,digest:"digest",actorId:scope.userId,publishedAt:effectiveFrom,key:"prices",
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[]}}}});
+  if(url.endsWith("/"+connectionId+"/publish")){
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",expectedRevision:"first",channel:{connectionId,priceId:"",organizations:[]},textModel:second});
+   revision="second";
+   publication={...publication,textModels:[first,{...second,version:"second",publicationVersion:"second"}]};
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision,result:publication});
+  }
+  return Response.json({organizationId:scope.organizationId,canWrite:true,grsaiResponsesRegistration:true,channels:[{connection,revision,publication}],organizations:["org-a"]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"管理渠道"}));
+ await user.click(await screen.findByRole("button",{name:"GRSai 文本渠道"}));
+ expect(screen.getByText(first.model)).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"添加型号"}));
+ const dialog=within(screen.getByRole("dialog",{name:"添加文本型号"}));
+ await user.type(dialog.getByRole("textbox",{name:"准确型号"}),second.model);
+ const price=dialog.getByRole("combobox",{name:"适用参考价"});
+ expect(within(price).queryByRole("option",{name:/price-sol-62/})).not.toBeInTheDocument();
+ await user.selectOptions(price,second.priceId);
+ await user.click(dialog.getByRole("checkbox",{name:"企业编号 org-a"}));
+ await user.click(dialog.getByRole("button",{name:"保存"}));
+ expect(await screen.findByRole("button",{name:"设置 "+second.model})).toBeVisible();
+ expect(screen.getByRole("button",{name:"设置 "+first.model})).toBeVisible();
+ expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
+ client.clear();
+});
+
+it.each([
+ {model:"gpt-6.2-sol",template:"openai-responses-v1",provider:"openai",channel:"openai-direct",region:"global",currency:"USD",wrongCurrency:"CNY",
+  sourceUrl:"https://developers.openai.com/api/docs/models/gpt-6.2-sol",baseUrl:"https://api.openai.com/v1",
+  stock:{openAIResponsesRegistration:true,openAIResponsesOrganizations:["org-a"]}},
+ {model:"qwen4-max",template:"bailian-responses-v1",provider:"bailian",channel:"bailian-responses",region:"cn-beijing",currency:"CNY",wrongCurrency:"USD",
+  sourceUrl:"https://help.aliyun.com/zh/model-studio/qwen4-max",baseUrl:"https://fixture.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+  stock:{bailianResponsesRegistration:true,bailianResponsesOrganizations:["org-a"]}},
+])("keeps $model fixed and offers only its own reference price",async ({model,template,provider,channel,region,currency,wrongCurrency,sourceUrl,baseUrl,stock})=>{
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template,name:"平台文本渠道",revision:"1"};
+ const connection={organizationId,connectionId,provider,channel,region,account:"default",
+  revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl};
+ const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
+ const exact={id:"official-price",platformConnectionId:connectionId,version:"price-version",channel,model,
+  provider:provider==="bailian"?"qwen":provider,region,serviceType:"standard-sync",currency,usageVersion:"reference-text-totals-v1",
+  sourceUrl,verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,
+  rates:{inputText:2000000,outputText:10000000,cachedInputText:0,inputImage:0,cachedInputImage:0,outputImage:0}};
+ const publication={connectionId,priceId:"",organizations:[],textModels:[{model,priceId:exact.id,organizations:[],version:"second",publicationVersion:"second"}]};
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{id:"price-publication",
+   scope:{organizationId,capability:"ai.models.official-prices"},parent:"NONE",schemaVersion:1,digest:"digest",actorId:scope.userId,publishedAt:effectiveFrom,key:"prices",
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",
+    prices:[exact,{...exact,id:"wrong-currency",currency:wrongCurrency},{...exact,id:"general-price",platformConnectionId:undefined}],fx:[]}}}});
+  if(url.endsWith("/"+connectionId+"/publish")){
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",expectedRevision:"NONE",channel:{connectionId,priceId:"",organizations:[]},
+    textModel:{model,priceId:exact.id,organizations:[]}});
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision:"second",result:publication});
+  }
+  return Response.json({organizationId:scope.organizationId,canWrite:true,...stock,
+   channels:[{connection,revision:"NONE"}],organizations:[]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"管理渠道"}));
+ await user.click(await screen.findByRole("button",{name:"平台文本渠道"}));
+ await user.click(screen.getByRole("button",{name:"添加型号"}));
+ const dialog=within(screen.getByRole("dialog",{name:"添加文本型号"}));
+ expect(dialog.getByText("型号 "+model)).toBeVisible();
+ expect(dialog.queryByRole("textbox",{name:"准确型号"})).not.toBeInTheDocument();
+ expect(dialog.getByRole("checkbox",{name:"企业编号 org-a"})).toBeDisabled();
+ const price=dialog.getByRole("combobox",{name:"适用参考价"});
+ expect(await within(price).findByRole("option",{name:/official-price/})).toBeVisible();
+ expect(within(price).queryByRole("option",{name:/wrong-currency|general-price/})).not.toBeInTheDocument();
+ await user.selectOptions(price,exact.id);
+ await user.click(dialog.getByRole("button",{name:"保存"}));
+ await vi.waitFor(()=>expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1));
  client.clear();
 });

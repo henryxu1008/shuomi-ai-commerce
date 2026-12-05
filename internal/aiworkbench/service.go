@@ -121,14 +121,16 @@ func (s *Service) Confirm(ctx context.Context, scope Scope, conversationID, prop
 		prepared, err = s.Execute.Prepare(ctx, proposal, key)
 	}
 	if err != nil {
-		if accessErr := s.Execute.AuthorizeReceipt(ctx, scope); accessErr != nil {
-			return BusinessTask{}, false, accessErr
+		return s.replayConfirmation(ctx, scope, conversationID, proposalID, key, err)
+	}
+	if admission, ok := s.Execute.(interface {
+		AdmitConfirmation(context.Context, Scope, ExecutionProposal, string) (context.Context, error)
+	}); ok {
+		admitted, err := admission.AdmitConfirmation(ctx, scope, proposal, key)
+		if err != nil {
+			return s.replayConfirmation(ctx, scope, conversationID, proposalID, key, err)
 		}
-		resolved, replay, exitErr := s.Store.ReplayOrFail(ctx, scope, conversationID, proposalID, key, err)
-		if accessErr := s.Execute.AuthorizeReceipt(ctx, scope); accessErr != nil {
-			return BusinessTask{}, false, accessErr
-		}
-		return resolved, replay, exitErr
+		ctx = admitted
 	}
 	task, replay, err := s.Store.Confirm(ctx, scope, conversationID, proposalID, key, prepared)
 	if err != nil || replay {
@@ -147,4 +149,15 @@ func (s *Service) Confirm(ctx context.Context, scope Scope, conversationID, prop
 		return task, false, errors.Join(ErrUnavailable, startErr)
 	}
 	return task, false, nil
+}
+
+func (s *Service) replayConfirmation(ctx context.Context, scope Scope, conversationID, proposalID, key string, cause error) (BusinessTask, bool, error) {
+	if err := s.Execute.AuthorizeReceipt(ctx, scope); err != nil {
+		return BusinessTask{}, false, err
+	}
+	resolved, replay, err := s.Store.ReplayOrFail(ctx, scope, conversationID, proposalID, key, cause)
+	if accessErr := s.Execute.AuthorizeReceipt(ctx, scope); accessErr != nil {
+		return BusinessTask{}, false, accessErr
+	}
+	return resolved, replay, err
 }

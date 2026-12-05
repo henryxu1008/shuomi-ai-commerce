@@ -49,11 +49,17 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 		name      string
 		calls     int
 		canonical bool
+		pilot     bool
+		rejected  bool
 		selection reviewproposal.ContentSelection
 	}{
-		{"initial decision", 2, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
-		{"canonical read needs more evidence", 2, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
-		{"wider budget retains optional reads", 3, true, reviewproposal.ContentSelection{TargetLanguage: "ja-JP", Title: true, SellingPoints: true}},
+		{"initial decision", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
+		{"canonical read needs more evidence", 2, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
+		{"wider budget retains optional reads", 3, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "ja-JP", Title: true, SellingPoints: true}},
+		{"short description pilot", 1, true, true, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
+		{"Bailian bounded content", 2, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}},
+		{"pilot rejects other content fields", 1, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}},
+		{"pilot rejects an increased call limit", 3, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			identity := authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member", TokenExpiresAt: time.Now().Add(time.Hour)}
@@ -64,24 +70,78 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 			mode := agent.ModeSnapshotRef{Kind: agent.ExecutionModeSnapshotKind, ID: uuid.NewString(), Digest: strings.Repeat("b", 64)}
 			binding := agent.Binding{ContextKind: "acquisition", ContextID: "context", ProductKey: "product", CatalogVersion: "1", PublicationID: "publication", TargetPlatform: "product"}
 			limits := agent.Limits{Steps: 12, ModelCalls: tc.calls, Tokens: 17000, CostMicros: 17000, Currency: "CNY", Runtime: time.Minute}
-			snapshot := agentconfig.Snapshot{AgentID: agentconfig.ContentAgentID, AgentVersion: agentconfig.ContentAgentVersion, MemberID: identity.EffectiveMemberID, ExecutionModelProfile: profile, Request: agent.Request{GoalSummary: goal, ContentSelection: selection, ModeSnapshotRef: mode, Binding: binding, PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: agentconfig.ContentPromptVersion, Limits: limits}}
+			var workbench agent.WorkbenchContextRef
+			boundedBailian := tc.name == "Bailian bounded content"
+			if boundedBailian {
+				profile.PromptVersion = "product-content-bailian-bounded-v1"
+				profile.AdapterKind = string(governed.AdapterBailianResponses)
+				profile.AdapterPolicyVersion = governed.BailianResponsesPolicy
+				profile.MaximumPromptTokens, profile.MaximumCompletionTokens = 8000, 500
+			}
+			if tc.pilot {
+				binding.ContextKind = "own_product"
+				profile.PromptVersion = agentconfig.ShortDescriptionPilotPromptVersion
+				profile.AdapterKind = string(governed.AdapterBailianResponses)
+				profile.AdapterPolicyVersion = governed.BailianDescriptionPilotPolicy
+				profile.MaximumPromptTokens, profile.MaximumCompletionTokens = 6500, 300
+				workbench = agent.WorkbenchContextRef{Contract: agent.WorkbenchContextContract, ConversationID: "conversation", CommandKey: "short-task", Digest: strings.Repeat("c", 64)}
+			}
+			snapshot := agentconfig.Snapshot{AgentID: agentconfig.ContentAgentID, AgentVersion: agentconfig.ContentAgentVersion, MemberID: identity.EffectiveMemberID, ExecutionModelProfile: profile, Request: agent.Request{GoalSummary: goal, ContentSelection: selection, ModeSnapshotRef: mode, Binding: binding, PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: profile.PromptVersion, WorkbenchContextRef: workbench, Limits: limits}}
+			snapshot.Request.ManualReviewOnly = tc.pilot
 			executor := &contentTextFixture{}
-			if tc.name == "canonical read needs more evidence" {
+			if tc.name == "canonical read needs more evidence" || tc.pilot {
 				executor.response = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"description","Value":"Three color and size combinations: black M, black L, and white M.","EvidenceIDs":["source-1"]}]},"Confidence":[]}`
 			}
 			definition, _ := contentagent.Registration()
-			model, err := NewContentAgentTextModel(executor, testSnapshotReader{snapshot}, func(context.Context, string) (aicapability.ModelProfile, error) { return profile, nil }, func(context.Context, string) TextRouteReadiness { return TextRouteAvailable }, definition.AllowedTools, func(context.Context) (authidentity.AuthenticatedIdentity, error) { return identity, nil })
+			tools := definition.AllowedTools
+			if tc.pilot {
+				tools = contentagent.ModelTools()
+			}
+			model, err := NewContentAgentTextModel(executor, testSnapshotReader{snapshot}, func(context.Context, string) (aicapability.ModelProfile, error) { return profile, nil }, func(context.Context, string) TextRouteReadiness { return TextRouteAvailable }, tools, func(context.Context) (authidentity.AuthenticatedIdentity, error) { return identity, nil })
 			require.NoError(t, err)
-			input := agent.ModelInput{GoalSummary: goal, ContentSelection: selection, ModeSnapshotRef: mode, ConfigurationSnapshotRef: agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: uuid.NewString(), Digest: strings.Repeat("a", 64)}, Binding: binding, PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: agentconfig.ContentPromptVersion, AgentID: agentconfig.ContentAgentID, AgentVersion: agentconfig.ContentAgentVersion, AgentRunID: uuid.NewString()}
+			if tc.pilot {
+				model.WithWorkbenchContext(func(context.Context, agent.ExecutionIdentity, agent.WorkbenchContextRef, string, agent.Binding, bool) (any, error) {
+					return struct{}{}, nil
+				})
+			}
+			input := agent.ModelInput{WorkbenchContextRef: workbench, GoalSummary: goal, ContentSelection: selection, ModeSnapshotRef: mode, ConfigurationSnapshotRef: agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: uuid.NewString(), Digest: strings.Repeat("a", 64)}, Binding: binding, PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: profile.PromptVersion, AgentID: agentconfig.ContentAgentID, AgentVersion: agentconfig.ContentAgentVersion, AgentRunID: uuid.NewString()}
 			if tc.canonical {
-				input.History = []agent.Observation{{Tool: commercetool.ToolRef{ID: "product.canonical.inspect", Version: "v2.0.0"}, Output: json.RawMessage(`{"product_key":"product","catalog_version":"1","catalog_publication_id":"publication","snapshot":{"title":"T-shirt","description":"三规格：黑M、黑L、白M","variants":[{"attributes":[{"name":"颜色","value":"黑"},{"name":"尺码","value":"M"}]},{"attributes":[{"name":"颜色","value":"黑"},{"name":"尺码","value":"L"}]},{"attributes":[{"name":"颜色","value":"白"},{"name":"尺码","value":"M"}]}],"sources":[{"detail":"source-1"}]}}`)}}
+				input.History = []agent.Observation{{Tool: commercetool.ToolRef{ID: "product.canonical.inspect", Version: "v2.0.0"}, CallID: "catalog-read", AuditStatus: commercetool.AuditStatusRecorded, Output: json.RawMessage(`{"product_key":"product","catalog_version":"1","catalog_publication_id":"publication","snapshot":{"title":"T-shirt","description":"三规格：黑M、黑L、白M","variants":[{"attributes":[{"name":"颜色","value":"黑"},{"name":"尺码","value":"M"}]},{"attributes":[{"name":"颜色","value":"黑"},{"name":"尺码","value":"L"}]},{"attributes":[{"name":"颜色","value":"白"},{"name":"尺码","value":"M"}]}],"sources":[{"detail":"source-1"}]}}`)}}
+			}
+			if boundedBailian {
+				input.UserFeedback = "Keep the word T-shirt."
+				var output map[string]any
+				require.NoError(t, json.Unmarshal(input.History[0].Output, &output))
+				output["snapshot"].(map[string]any)["images"] = []map[string]string{{"url": "https://example.invalid/" + strings.Repeat("image-metadata-", 480)}}
+				input.History[0].Output, err = json.Marshal(output)
+				require.NoError(t, err)
+				executor.response = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"title","Value":"Black and White T-Shirt","EvidenceIDs":["source-1"]},{"Field":"description","Value":"Available in black M, black L and white M.","EvidenceIDs":["source-1"]}]},"Confidence":[]}`
 			}
 			quote, err := model.Quote(ctx, input)
+			if tc.rejected {
+				require.ErrorIs(t, err, agent.ErrUnavailable)
+				require.Zero(t, executor.calls)
+				return
+			}
 			require.NoError(t, err)
 			require.Zero(t, executor.calls, "quoting must not dispatch a model")
 			input.UpperBound, input.InvocationID = quote, "controlled-invocation"
 			result, err := model.Decide(ctx, input)
 			require.NoError(t, err)
+			if boundedBailian {
+				require.Equal(t, "propose", result.Action.Kind)
+				require.Len(t, result.Action.Candidate.Changes, 2)
+				require.Contains(t, executor.input.Prompt, input.UserFeedback)
+				require.Contains(t, executor.input.Prompt, "source-1")
+				require.NotContains(t, executor.input.Prompt, "image-metadata-")
+				require.NotContains(t, executor.input.Prompt, input.ConfigurationSnapshotRef.ID)
+				require.LessOrEqual(t, quote.Tokens, int64(8500))
+				input.History[0].Output = json.RawMessage(`{"product_key":"product","catalog_version":"1","catalog_publication_id":"publication","snapshot":{"description":"` + strings.Repeat("A", 8000) + `","sources":[{"detail":"source-1"}]}}`)
+				_, err = model.Quote(ctx, input)
+				require.ErrorIs(t, err, agent.ErrContentInputLimit)
+				require.Equal(t, 1, executor.calls)
+				return
+			}
 			if executor.response != "" {
 				require.Equal(t, "propose", result.Action.Kind)
 				require.Equal(t, "Three color and size combinations: black M, black L, and white M.", result.Action.Candidate.Changes[0].Value)
@@ -94,9 +154,34 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 				AllowedTools []commercetool.ToolRef
 			}
 			require.NoError(t, json.Unmarshal([]byte(executor.input.Prompt), &dispatched))
-			require.Equal(t, definition.AllowedTools, dispatched.AllowedTools, "prompt guidance must not change tool authority")
+			if tc.pilot {
+				require.Empty(t, dispatched.AllowedTools)
+			} else {
+				require.Equal(t, tools, dispatched.AllowedTools, "prompt guidance must not change tool authority")
+			}
 			require.Equal(t, selection, dispatched.Input.ContentSelection)
 			require.Equal(t, goal, dispatched.Input.GoalSummary)
+			if tc.pilot {
+				require.LessOrEqual(t, quote.Tokens, int64(6800))
+				require.Contains(t, executor.input.System, "Draft only the description")
+				require.Contains(t, string(dispatched.Input.History[0].Output), "黑M、黑L、白M")
+				require.Contains(t, string(dispatched.Input.History[0].Output), "source-1")
+				readInput := input
+				readInput.History = nil
+				readQuote, err := model.Quote(ctx, readInput)
+				require.NoError(t, err)
+				require.LessOrEqual(t, readQuote.Tokens, int64(6800))
+				readInput.UpperBound = readQuote
+				_, err = model.Decide(ctx, readInput)
+				require.ErrorIs(t, err, agent.ErrUnavailable, "a pre-confirmation estimate cannot dispatch")
+				largeInput := input
+				largeInput.History = append([]agent.Observation(nil), input.History...)
+				largeInput.History[0].Output = json.RawMessage(`{"product_key":"product","catalog_version":"1","catalog_publication_id":"publication","snapshot":{"description":"Cotton T-shirt","sources":[{"detail":"source-1"}],"specifications":{"technical":{"material":"` + strings.Repeat("M", promptEvidenceBytes) + `"}}}}`)
+				_, err = model.Quote(ctx, largeInput)
+				require.ErrorIs(t, err, agent.ErrDescriptionInputLimit, "do not silently omit oversized specifications")
+				require.Equal(t, 1, executor.calls)
+				return
+			}
 			if tc.canonical {
 				require.Contains(t, string(dispatched.Input.History[0].Output), "黑M、黑L、白M")
 				require.Contains(t, executor.input.System, "variant combinations are not necessarily distinct sizes")

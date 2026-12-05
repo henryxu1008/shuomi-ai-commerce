@@ -138,7 +138,7 @@ describe("WorkspaceAppShell", () => {
       }
     }
     const dialog = await openSwitchDialog(user);
-    await user.selectOptions(dialog.getByRole("combobox", { name: "选择企业" }), "org-b");
+    await user.click(dialog.getByRole("radio", { name: /星海贸易/ }));
     await user.click(dialog.getByRole("button", { name: "确认切换" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       "/api/workbench/context/effective-organization", expect.objectContaining({ method: "PUT" }),
@@ -167,7 +167,10 @@ describe("WorkspaceAppShell", () => {
   it.each([
     ["/workbench/account/organization/model-route-pricing", 503, true],
     ["/workbench/account/organization/model-route-pricing", 403, false],
+    ["/workbench/account/organization/platform-models", 503, true],
+    ["/workbench/account/organization/platform-models", 403, false],
     ["/workbench/account/organization/members", 503, false],
+    ["/workbench/account/organization/roles", 503, false],
   ])("keeps the model settings receipt area only on a temporary failure (%s, %s)", (pathname, status, visible) => {
     navigation.pathname = pathname;
     injectProfileContext({
@@ -318,7 +321,7 @@ describe("WorkspaceAppShell", () => {
     render(<WorkspaceAppShell><p>personal referrals</p></WorkspaceAppShell>);
     expect(screen.getByText("personal referrals")).toBeVisible(); expect(navigation.replace).not.toHaveBeenCalled();
   });
-  it.each(["/workbench/account/organization", "/workbench/account/organization/members", "/workbench/account/organization/resources", "/workbench/account/organization/audit", "/workbench/account/unknown", "/workbench/account-evil", "/workbench/account/profile/extra", "/workbench/account/referrals/extra", "/workbench/account/referrals/complete/extra", "/workbench/plans/options", "/workbench/ai/tasks", "/workbench/stores"])("preserves enterprise gate for %s", path => {
+  it.each(["/workbench/account/organization", "/workbench/account/organization/members", "/workbench/account/organization/roles", "/workbench/account/organization/resources", "/workbench/account/organization/audit", "/workbench/account/unknown", "/workbench/account-evil", "/workbench/account/profile/extra", "/workbench/account/referrals/extra", "/workbench/account/referrals/complete/extra", "/workbench/plans/options", "/workbench/ai/tasks", "/workbench/stores"])("preserves enterprise gate for %s", path => {
     navigation.pathname = path; injectProfileContext(); render(<WorkspaceAppShell><p>protected child</p></WorkspaceAppShell>);
     expect(screen.queryByText("protected child")).not.toBeInTheDocument(); expect(navigation.replace).toHaveBeenCalledWith("/workbench/no-organization");
   });
@@ -564,9 +567,9 @@ describe("WorkspaceAppShell", () => {
     expect(screen.getByRole("button", { name: "显示主题" })).toBeVisible();
 
     const dialog = await openSwitchDialog(user);
-    const switcher = dialog.getByRole("combobox", { name: "选择企业" });
-    expect(switcher).toHaveValue("");
-    await user.selectOptions(switcher, "org-b");
+    expect(dialog.getByText("尚未选择企业")).toBeVisible();
+    expect(dialog.queryByRole("radio", { checked: true })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("radio", { name: /星海贸易/ }));
     expect(screen.queryByText("organization child")).not.toBeInTheDocument();
     await user.click(dialog.getByRole("button", { name: "确认切换" }));
 
@@ -720,7 +723,7 @@ describe("WorkspaceAppShell", () => {
     renderShell();
     const user = userEvent.setup();
     const dialog = await openSwitchDialog(user);
-    await user.selectOptions(dialog.getByRole("combobox", { name: "选择企业" }), "org-b");
+    await user.click(dialog.getByRole("radio", { name: /星海贸易/ }));
     await user.click(dialog.getByRole("button", { name: "确认切换" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(

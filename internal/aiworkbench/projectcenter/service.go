@@ -58,11 +58,20 @@ func ValidReference(r Reference) bool {
 	return false
 }
 func validateCommand(c Command) error {
+	if c.Execution != nil || len(c.ExecutionSeals) != 0 {
+		return ErrInvalid
+	}
+	if c.Plan != nil && c.Operation != createFromPlan {
+		return ErrInvalid
+	}
 	if c.StoreID != nil && *c.StoreID != "" && !authidentity.IsBoundedIdentifier(*c.StoreID) {
 		return ErrInvalid
 	}
 	switch c.Operation {
-	case "create":
+	case "create", createFromPlan:
+		if c.Operation == createFromPlan && (!validPlanCreation(c.Plan) || c.Reference != nil || c.Name != "" || c.SlotID != "") {
+			return ErrInvalid
+		}
 		if c.ID != "" || c.Expected != 0 || c.Fields == nil {
 			return ErrInvalid
 		}
@@ -72,7 +81,7 @@ func validateCommand(c Command) error {
 			return ErrInvalid
 		}
 		return ValidateFields(*c.Fields)
-	case "archive", "restore", "remove", "template_archive":
+	case "archive", "restore", "remove", "template_archive", "copy":
 		if !ValidID(c.ID) || c.Expected == 0 {
 			return ErrInvalid
 		}
@@ -115,31 +124,78 @@ func (s *Service) Execute(ctx context.Context, scope Scope, key string, c Comman
 	if e := validateCommand(c); e != nil {
 		return Receipt{}, e
 	}
+	if c.Operation == createFromPlan {
+		if key != planCommandKey(c.Plan.DraftID) {
+			return Receipt{}, ErrInvalid
+		}
+		if s.AuthorizePlanDraft == nil {
+			return Receipt{}, ErrUnavailable
+		}
+		if err := s.AuthorizePlanDraft(ctx, scope, c.Plan.ConversationID, c.Plan.DraftID, true); err != nil {
+			return Receipt{}, err
+		}
+	}
 	if out, found, e := s.Store.Replay(ctx, scope, key, c); e != nil || found {
 		return out, e
 	}
 	var validation error
+	if c.Operation == "copy" {
+		if s.ExecutionRounds == nil {
+			return Receipt{}, ErrUnavailable
+		}
+		project, _, err := s.Store.Get(ctx, scope, c.ID)
+		if err != nil {
+			return Receipt{}, err
+		}
+		if project.StoreID != "" {
+			validation = s.checkReference(ctx, scope, Reference{Kind: "STORE", TargetID: project.StoreID})
+		}
+	}
+	if c.Operation == "archive" && s.ExecutionRounds != nil && s.ExecutionGateway != nil {
+		project, round, err := s.loadExecution(ctx, scope, c.ID, true)
+		if err != nil {
+			return Receipt{}, err
+		}
+		if round.ID != "" {
+			status := s.executionView(ctx, project, round).Status
+			if status != StatusStopped && status != StatusComplete {
+				return Receipt{}, ErrExecutionOrder
+			}
+		}
+	}
 	var ref *Reference
 	if c.Operation == "add" {
 		ref = c.Reference
 	}
-	if (c.Operation == "create" || c.Operation == "edit") && c.StoreID != nil && *c.StoreID != "" {
+	if (c.Operation == "create" || c.Operation == "edit" || c.Operation == createFromPlan) && c.StoreID != nil && *c.StoreID != "" {
 		ref = &Reference{Kind: "STORE", TargetID: *c.StoreID}
 	}
 	if ref != nil {
-		if s.Reader == nil {
-			validation = ErrUnavailable
-		} else {
-			v, e := s.Reader.Resolve(ctx, scope, *ref)
-			if e != nil || !v.Available || v.TargetID != ref.TargetID || v.Kind != ref.Kind {
-				validation = ErrNotFound
+		validation = s.checkReference(ctx, scope, *ref)
+	}
+	if c.Plan != nil {
+		for _, ref := range c.Plan.References {
+			if validation != nil {
+				break
 			}
+			validation = s.checkReference(ctx, scope, ref)
 		}
 	}
 	// Commit takes the scoped key lock and replays a concurrent winner before
 	// returning the preflight failure, following the delivered Chat receipt pattern.
 	return s.Store.Commit(ctx, scope, key, c, validation)
 }
+func (s *Service) checkReference(ctx context.Context, scope Scope, ref Reference) error {
+	if s.Reader == nil {
+		return ErrUnavailable
+	}
+	v, err := s.Reader.Resolve(ctx, scope, ref)
+	if err != nil || !v.Available || v.TargetID != ref.TargetID || v.Kind != ref.Kind {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Service) resolve(ctx context.Context, scope Scope, r Reference) ReferenceView {
 	fallback := ReferenceView{SlotID: r.SlotID, Kind: r.Kind}
 	if s.Reader == nil {
@@ -156,10 +212,14 @@ func (s *Service) resolve(ctx context.Context, scope Scope, r Reference) Referen
 	return v
 }
 func (s *Service) Get(ctx context.Context, scope Scope, id string) (View, error) {
+	return s.GetWithRound(ctx, scope, id, "")
+}
+
+func (s *Service) GetWithRound(ctx context.Context, scope Scope, id, round string) (View, error) {
 	if e := s.authorized(ctx, scope, false); e != nil {
 		return View{}, e
 	}
-	if !ValidID(id) {
+	if !ValidID(id) || round != "" && !ValidID(round) {
 		return View{}, ErrInvalid
 	}
 	p, refs, e := s.Store.Get(ctx, scope, id)
@@ -170,6 +230,14 @@ func (s *Service) Get(ctx context.Context, scope Scope, id string) (View, error)
 		return View{}, ErrUnavailable
 	}
 	v := View{Project: p, StoreScope: p.StoreID != "", References: []ReferenceView{}, TaskSummaryAvailable: true}
+	if s.Plans != nil {
+		plan, err := s.Plans.PlanForProject(ctx, scope, id)
+		if err != nil {
+			return View{}, err
+		}
+		v.Plan, v.PlanSaved = plan, plan != nil
+	}
+
 	if p.StoreID != "" {
 		store := s.resolve(ctx, scope, Reference{Kind: "STORE", TargetID: p.StoreID})
 		v.Store = &store
@@ -194,11 +262,17 @@ func (s *Service) Get(ctx context.Context, scope Scope, id string) (View, error)
 		v.TaskCompleted = 0
 		v.TaskPending = 0
 	}
+	if err := s.attachExecution(ctx, &v, false, round); err != nil {
+		return View{}, err
+	}
 	return v, nil
 }
 func (s *Service) List(ctx context.Context, scope Scope, q Query) (Page, error) {
 	if e := s.authorized(ctx, scope, false); e != nil {
 		return Page{}, e
+	}
+	if !ValidExecutionStatus(q.Status) {
+		return Page{}, ErrInvalid
 	}
 	if q.Mode != "active" && q.Mode != "archived" && q.Mode != "recent" || q.Kind != "" && !ValidKind(q.Kind) || !text(q.Search, 128, false) || q.WorkScope != "" && q.WorkScope != "store" && q.WorkScope != "general" || len(q.After) > 256 || q.StoreID != "" && !authidentity.IsBoundedIdentifier(q.StoreID) {
 		return Page{}, ErrInvalid
@@ -209,6 +283,20 @@ func (s *Service) List(ctx context.Context, scope Scope, q Query) (Page, error) 
 	}
 	if len(projects) > 20 {
 		return Page{}, ErrUnavailable
+	}
+	var plans map[string]bool
+	if s.Plans != nil {
+		ids := make([]string, 0, len(projects))
+		for _, project := range projects {
+			if project.Scope != scope || !ValidID(project.ID) {
+				return Page{}, ErrUnavailable
+			}
+			ids = append(ids, project.ID)
+		}
+		plans, e = s.Plans.PlannedProjects(ctx, scope, ids)
+		if e != nil {
+			return Page{}, e
+		}
 	}
 	out := Page{Projects: []View{}, Next: next}
 	// A list is a bounded best-effort card projection, not twenty detail reads.
@@ -234,7 +322,7 @@ func (s *Service) List(ctx context.Context, scope Scope, q Query) (Page, error) 
 		if current.Scope != scope || current.ID != p.ID || len(refs) > 100 {
 			return Page{}, ErrUnavailable
 		}
-		v := View{Project: current, StoreScope: current.StoreID != "", References: []ReferenceView{}, TaskSummaryAvailable: true}
+		v := View{Project: current, StoreScope: current.StoreID != "", References: []ReferenceView{}, TaskSummaryAvailable: true, PlanSaved: plans[p.ID]}
 		for _, r := range refs {
 			if r.Kind != "BUSINESS_TASK" {
 				continue
@@ -259,7 +347,12 @@ func (s *Service) List(ctx context.Context, scope Scope, q Query) (Page, error) 
 			store := resolve(Reference{Kind: "STORE", TargetID: current.StoreID})
 			v.Store = &store
 		}
-		out.Projects = append(out.Projects, v)
+		if err := s.attachExecution(ctx, &v, true, ""); err != nil {
+			return Page{}, err
+		}
+		if q.Status == "" || v.Execution != nil && v.Execution.Status == q.Status || q.Status == StatusArchived && v.Archived {
+			out.Projects = append(out.Projects, v)
+		}
 	}
 	return out, nil
 }

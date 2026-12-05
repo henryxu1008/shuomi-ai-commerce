@@ -2,6 +2,10 @@ import { routeFact } from "./model-route-pricing";
 import { isAcquisitionUUID } from "./product-acquisition";
 
 export const modelServicesPath = "/workbench/account/organization/model-route-pricing";
+export const platformModelServicesPath = "/workbench/account/organization/platform-models";
+export const platformModelPricesPath = platformModelServicesPath + "?section=prices";
+export const platformProductImagesPath = platformModelServicesPath + "?setup=product-images";
+export const platformSearchServicesPath = platformModelServicesPath + "?section=search";
 const modelServiceCategories = ["text", "multimodal", "image-generation", "search"] as const;
 export type ModelServiceCategory = (typeof modelServiceCategories)[number];
 

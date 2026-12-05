@@ -4,7 +4,7 @@ import {buildVariantRows,newVariantRow,prepareOwnProduct} from "./own-product-mo
 it("builds six combinations and preserves their entered facts and identity on regeneration",()=>{
  const specs=[{id:"color",name:"颜色",values:"红色,蓝色"},{id:"size",name:"尺码",values:"S,M,L"}];
  const rows=buildVariantRows(specs,[]);expect(rows).toHaveLength(6);
- rows[0]={...rows[0],sku:"RED-S",price:"0",stock:"0",currency:"CNY",image:"https://images.example.org/red.png"};
+ rows[0]={...rows[0],sku:"RED-S",price:"0",stock:"0",currency:"CNY",images:["https://images.example.org/red.png","https://images.example.org/red-detail.png"]};
  const next=buildVariantRows([...specs,{id:"empty",name:"",values:""}],rows);
  expect(next[0]).toEqual(rows[0]);expect(new Set(next.map(v=>v.id)).size).toBe(6);
 });
@@ -15,7 +15,7 @@ it("rejects duplicate specification names or values and computes limits before a
 });
 it("includes retained variant images in the aggregate limit when regenerating",()=>{
  const specs=[{id:"a",name:"a",values:"1,2,3"},{id:"b",name:"b",values:"1,2,3,4,5"},{id:"c",name:"c",values:Array.from({length:17},(_,i)=>String(i)).join(",")}];
- const rows=buildVariantRows(specs,[],1).map((row,i)=>({...row,image:i<4?"https://images.example.org/a.png":""}));
+ const rows=buildVariantRows(specs,[],1).map((row,i)=>({...row,images:i<4?["https://images.example.org/a.png"]:[]}));
  expect(()=>buildVariantRows(specs,rows,1)).toThrow("保存限制");
 });
 it("distinguishes empty stock from zero and rejects missing price or duplicate SKU before submission",()=>{
@@ -30,7 +30,7 @@ it("distinguishes empty stock from zero and rejects missing price or duplicate S
 it.each([
  {currency:"CNY"}, {price:"0"}, {stock:"0"},
  {currency:"CNY",price:"12.5",stock:"8"},
- {image:"https://images.example.org/red.png"},
+ {images:["https://images.example.org/red.png"]},
  {title:"已填写的SKU名称"}, {attributes:{颜色:"红色"}},
 ])("rejects a partially populated single row instead of dropping its facts: %j",patch=>{
  const row={...newVariantRow(),...patch,sku:"   "};
@@ -38,7 +38,7 @@ it.each([
 });
 it("allows a completely blank single row while retaining the common product facts",()=>{
  const base={title:"衣服",brand:"品牌",description:"基础资料",images:["https://images.example.org/common.png"],mode:"single" as const};
- for(const row of [newVariantRow(),{...newVariantRow(),sku:"  ",currency:" ",price:" ",stock:" ",image:" ",title:" "}]){
+ for(const row of [newVariantRow(),{...newVariantRow(),sku:"  ",currency:" ",price:" ",stock:" ",title:" "}]){
   expect(prepareOwnProduct({...base,rows:[row]})).toMatchObject({title:base.title,brand:base.brand,description:base.description,images:base.images});
   expect(prepareOwnProduct({...base,rows:[row]}).variants).toBeUndefined();
  }
@@ -63,7 +63,7 @@ it("counts common attributes before allocating specification combinations",()=>{
 });
 it("serializes declared common images separately from the SKU image picker pool",()=>{
  const [common,red,blue]=["common","red","blue"].map(name=>`https://images.example.org/${name}.png`);
- const rows=[red!,blue!].map((image,index)=>({...newVariantRow(),sku:`SKU-${index}`,currency:"CNY",price:"0",stock:"0",image}));
+ const rows=[red!,blue!].map((image,index)=>({...newVariantRow(),sku:`SKU-${index}`,currency:"CNY",price:"0",stock:"0",images:[image]}));
  const base={title:"两种颜色",brand:"",description:"",mode:"multiple" as const,rows,images:[common!],imagePool:[common!,red!,blue!]};
  const result=prepareOwnProduct(base);
  expect(result.images).toEqual([common]);expect(result.variants?.map(v=>v.images)).toEqual([[red],[blue]]);

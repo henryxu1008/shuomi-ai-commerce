@@ -3,9 +3,10 @@ import { useEffect, useId, useRef, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import styles from "./roles.module.css";
 
-export function AccountDialog({ title, drawer = false, className, onClose, children, returnFocusRef }: {
+export function AccountDialog({ title, drawer = false, framed = false, className, onClose, children, returnFocusRef }: {
   title: string;
   drawer?: boolean;
+  framed?: boolean;
   className?: string;
   onClose: () => void;
   children: React.ReactNode;
@@ -17,5 +18,5 @@ export function AccountDialog({ title, drawer = false, className, onClose, child
     element?.showModal(); close.current?.focus();
     return () => { element?.close(); if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, [returnFocusRef]);
-  return <dialog ref={ref} className={[drawer ? styles.drawer : styles.modal, className].filter(Boolean).join(" ")} aria-labelledby={id} onCancel={e => { e.preventDefault(); onClose(); }}><header><h2 id={id}>{title}</h2><Button ref={close} variant="ghost" aria-label={`关闭${title}`} onClick={onClose}>×</Button></header>{children}</dialog>;
+  return <dialog ref={ref} className={[drawer ? styles.drawer : styles.modal, framed && styles.framed, className].filter(Boolean).join(" ")} aria-labelledby={id} onCancel={e => { e.preventDefault(); onClose(); }}><header><h2 id={id}>{title}</h2><Button ref={close} variant="ghost" aria-label={`关闭${title}`} onClick={onClose}>×</Button></header>{children}</dialog>;
 }

@@ -35,7 +35,7 @@ type searchFixtureGrants struct{ revoked, revokeChat atomic.Bool }
 
 func (g *searchFixtureGrants) Load(_ context.Context, source workbenchcontext.GrantSource, r workbenchcontext.GrantRequest) (workbenchcontext.GrantResult, error) {
 	out := workbenchcontext.GrantResult{Source: source}
-	for _, org := range []string{"A", "B"} {
+	for _, org := range []string{"A", "B", "C"} {
 		roles := searchFixtureRoles(org, r.Subject, g.revoked.Load())
 		out.Grants = append(out.Grants, authidentity.OrganizationGrant{AuthorizationID: "member-" + org + "-" + r.Subject, OrganizationID: org, ProjectID: "project", Roles: roles})
 	}
@@ -222,9 +222,11 @@ GRANT UPDATE (revision, enabled, protection_key_id, secret_ciphertext) ON public
 	}
 	call("POST", path+"enterprise", "admin", "B", uuid.NewString(), selectBody("B", "platform", 0), 404)
 	call("POST", path+"enterprise", "admin", "A", uuid.NewString(), selectBody("A", "platform", 0), 200)
-	for _, actor := range []string{"key-only", "channel-only", "admin"} {
+	for _, actor := range []string{"key-only", "channel-only", "viewer"} {
 		call("POST", path+"owned-key", actor, "A", uuid.NewString(), map[string]any{"revision": 0, "apiKey": "no-write", "enabled": true, "expectedMemberId": member("A", actor)}, 403)
 	}
+	call("GET", path+"platform-key", "admin", "A", "", nil, 403)
+	call("GET", path+"owned-key", "admin", "C", "", nil, 503)
 	keyCommand := uuid.NewString()
 	ownedKeyResult := call("POST", path+"owned-key", "owner", "A", keyCommand, map[string]any{"revision": 0, "apiKey": "fixture-owned", "enabled": true, "expectedMemberId": member("A", "owner")}, 200)
 	require.Contains(t, string(ownedKeyResult), `"updatedAt":"`)
@@ -276,7 +278,11 @@ GRANT UPDATE (revision, enabled, protection_key_id, secret_ciphertext) ON public
 	grants.revokeChat.Store(false)
 	require.Contains(t, string(call("GET", chat+"/"+revokedKey, "operator", "A", "", nil, 200)), "no_results")
 	require.Contains(t, string(search(revokedKey, "revoke fixture", owned.Preview, 200)), "no_results")
-	call("POST", path+"owned-key", "owner", "A", uuid.NewString(), map[string]any{"revision": 1, "apiKey": "fixture-rotated", "enabled": true, "expectedMemberId": member("A", "owner")}, 200)
+	adminCommand := uuid.NewString()
+	adminResult := call("POST", path+"owned-key", "admin", "A", adminCommand, map[string]any{"revision": 1, "apiKey": "fixture-rotated", "enabled": true, "expectedMemberId": member("A", "admin")}, 200)
+	require.NotContains(t, string(adminResult), "fixture-rotated")
+	require.JSONEq(t, string(adminResult), string(call("GET", path+"owned-key/receipts/"+adminCommand, "admin", "A", "", nil, 200)))
+	call("GET", path+"owned-key/receipts/"+adminCommand, "admin", "B", "", nil, 404)
 	search(uuid.NewString(), "old credential", owned.Preview, 409)
 	fresh := route()
 	require.Contains(t, string(search(uuid.NewString(), "empty fixture", fresh.Preview, 200)), "no_results")

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
 import {sameContentSelection,contentSelectionSchema} from "./content-selection";
 import {collectionVersion} from "./product-collection";
@@ -38,6 +39,7 @@ const message = z.object({
   kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),
 }).superRefine((m,ctx)=>{if((m.kind==="AGENT_SKILL_REF")!==(!!m.turnKey)||m.kind==="AGENT_SKILL_REF"&&(m.Author!=="ASSISTANT"||m.Content!=="技能草稿"))ctx.addIssue({code:"custom",message:"Invalid skill reference"});if(m.kind==="STORE_OVERVIEW_REF"){if(m.Author!=="ASSISTANT"||m.Content!=="店铺概况"||!m.storeQueryStatus||Boolean(m.currentStoreOverview)===Boolean(m.storeOverviewUnavailable))ctx.addIssue({code:"custom",message:"Invalid store reference"});}else if(m.storeQueryStatus||m.currentStoreOverview||m.storeOverviewUnavailable)ctx.addIssue({code:"custom",message:"Unexpected store projection"});});
 const proposal = z.object({
+  shortDescriptionPilot: z.boolean().optional(),
  selectedStoreId:scopeId.optional(),selectedStoreName:z.string().max(512).optional(),
  businessScope:scopeView.optional(),
  kind:z.enum(["product.title.optimize","product.content.localize"]).optional(),taskSelection:aiTaskSelection.optional(),executionProfileReady:z.boolean().optional(),maximumSteps:z.number().int().positive().optional(),maximumModelCalls:z.number().int().positive().optional(),maximumRuntimeSeconds:z.number().int().positive().optional(),
@@ -52,11 +54,14 @@ const proposal = z.object({
 });
 const task = z.object({
  selectedStoreName:z.string().max(512).optional(),
+ projectExecutionState:z.enum(["active","paused","stopping","stopped"]).optional(),
+ projectHref:z.string().regex(/^\/workbench\/ai\/projects\/[0-9a-f-]{36}(\?roundId=[0-9a-f-]{36})?$/).optional(),
  businessScope:scopeView.optional(),scopeUnavailable:z.boolean().optional(),
  kind:z.enum(["product.title.optimize","product.content.localize"]).optional(),taskSelection:aiTaskSelection.optional(),
   executionMode:executionModeSchema.optional(),modeRevision:modeRevisionSchema.optional(),modeSnapshotRef:modeSnapshotRefSchema.optional(),policyAdoption:z.union([titlePolicyAdoptionSchema,contentPolicyAdoptionSchema]).optional(),
   id, conversationId: z.union([id,z.literal("")]), proposalId: z.union([id,z.literal("")]), scheduleId:id.optional(), scheduledOccurrenceId:id.optional(), title: z.string(), goalSummary: z.string(), createdAt: timestamp,
   projectionAvailable: z.boolean(), state: z.enum(["RUNNING", "WAITING_CONFIRMATION", "COMPLETED", "ERROR", "PAUSED"]).optional(),
+  missingDescriptionEvidence: z.array(z.string().min(1).max(512)).max(4).optional(),
   reason: z.string().optional(), canStart: z.boolean(), canReconcile: z.boolean(), canResume: z.boolean(), canReview: z.boolean(),
   productDetailsAvailable: z.boolean(), operationId: z.string().optional(), productKey: z.string().optional(),
   targetPlatform: z.string().optional(), agentRunId: z.string().optional(), agentPhase: z.string().optional(),
@@ -85,7 +90,10 @@ const aiTitleMessageBody = z.strictObject({
 const aiTextSkillRef = z.strictObject({id, version: z.number().int().positive(), digest: z.string().regex(/^[a-f0-9]{64}$/)});
 export type AITextSkillRef = z.infer<typeof aiTextSkillRef>;
 const aiBusinessMessageBody=z.union([aiTitleMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,taskSelection:aiTaskSelection,templateId:id.optional(),templateRevision:aiTitleMessageBody.shape.templateRevision,knowledgeBaseId:id.optional(),storeChoice:aiStoreChoice.optional()})]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
-export const aiMessageBody=z.union([aiBusinessMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,textSkill:aiTextSkillRef})]);
+const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.shape.content, taskSelection: aiTaskSelection, shortDescriptionPilot: z.literal(true)})
+  .refine(({taskSelection: {subject, parameters}}) => subject.kind === "own_product" && parameters.description &&
+    !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords);
+export const aiMessageBody=z.union([aiBusinessMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,textSkill:aiTextSkillRef}),aiShortDescriptionPilotBody]);
 export const aiStoreRouteBody=z.strictObject({content:aiTitleMessageBody.shape.content});
 export const aiStoreOverviewBody=z.strictObject({status:z.enum(["ALL_NON_DELETED","ACTIVE"])});
 export const aiMetadataBody = z.strictObject({ title: z.string().max(256).optional(), favorite: z.boolean().optional(), archived: z.boolean().optional() });
@@ -177,12 +185,26 @@ const authoringCatalog = z.strictObject({
 });
 
 const chatTurnResult=z.strictObject({state:z.enum(["PROCESSING","COMPLETE","FAILED","UNKNOWN","NOT_STARTED"]),kind:z.enum(["CREATE_TITLE_SKILL","STORE_OVERVIEW","PRODUCT_TASK","CLARIFY"]).optional(),skill:aiChatSkillReference.optional(),authoring:authoringJob.optional()}).refine(value=>value.state!=="COMPLETE" || value.kind!=="CREATE_TITLE_SKILL" || !!value.authoring?.draft);
-export type AIWorkbenchRoute = "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" |
+const projectPlanJob=z.strictObject({
+ id,requirement:z.string().min(1).max(8192),state:z.enum(["PROCESSING","COMPLETE","NOT_SENT","INPUT_LIMIT","INVALID","UNKNOWN"]),draft:projectPlanDraft.optional(),
+}).refine(value=>(value.state==="COMPLETE")===Boolean(value.draft));
+export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
+export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
   "skill-authoring-catalog" | "skill-authoring-list" | "skill-authoring-quote" | "skill-authoring-preview" | "skill-authoring-confirm" |
   "skill-authoring-validate" | "skill-authoring-generate" | "skill-authoring-recover-generation" | "skill-authoring-save" | "skill-authoring-save-package" | "skill-authoring-save-recover";
+
+const projectPlanPilotPrefix = "qwen-project-plan:";
+
+export function isProjectPlanPilotKey(value: string): boolean {
+  return value.startsWith(projectPlanPilotPrefix) && isAcquisitionUUID(value.slice(projectPlanPilotPrefix.length));
+}
+
+export function isProjectPlanRequestKey(value: string): boolean {
+  return isAcquisitionUUID(value) || isProjectPlanPilotKey(value);
+}
 
 export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRoute | null {
   if(path[0]==="schedules"){
@@ -201,10 +223,16 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
     if (path.length === 3 && path[2] === "scopes" && method === "GET") return "scope-options";
     if (path.length === 3 && path[2] === "skill-authoring" && method === "GET") return "skill-authoring-catalog";
     if (path.length === 3 && path[2] === "image-questions" && method === "GET") return "image-question-readiness";
+    if (path.length === 3 && path[2] === "project-plans" && method === "GET") return "project-plan-readiness";
     if (!isAcquisitionUUID(path[2] ?? "")) return null;
     if (path.length===4 && path[3]==="image-questions" && method==="POST") return "image-question-submit";
     if (path.length===7 && path[3]==="messages" && isAcquisitionUUID(path[4]??"") && path[5]==="images" &&
         /^[0-3]$/.test(path[6]??"") && method==="GET") return "image-question-attachment";
+    if(path[3]==="project-plans"){
+      if(path.length===4)return method==="GET"?"project-plan-list":method==="POST"?"project-plan-generate":null;
+      if(path.length===5&&method==="GET"&&isProjectPlanRequestKey(path[4]??""))return "project-plan-read";
+      return null;
+    }
     if(path[3]==="turns"){
       if(path.length===4&&method==="POST")return "chat-turn-submit";
       if(!isAcquisitionUUID(path[4]??""))return null;
@@ -249,6 +277,13 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
 }
 
 export const aiResponseSchemas = {
+ "project-plan-readiness": z.strictObject({
+   available: z.boolean(),
+   pilotKey: z.string().refine(isProjectPlanPilotKey).optional(),
+ }).refine(value => value.pilotKey === undefined || value.available),
+ "project-plan-list": z.strictObject({plans:z.array(projectPlanJob).max(3),next:z.string().refine(v=>v==="" || isAcquisitionUUID(v))}),
+ "project-plan-read": projectPlanJob,
+ "project-plan-generate": projectPlanJob,
  "chat-turn-submit":chatTurnResult,"chat-turn-read":chatTurnResult,"chat-turn-recover":chatTurnResult,
  "skill-authoring-catalog": authoringCatalog,
  "skill-authoring-list": z.strictObject({drafts: z.array(authoringJob).max(8)}),
@@ -275,7 +310,8 @@ export const aiResponseSchemas = {
  "subject-read":z.strictObject({subject:aiTaskSubject,productKey:z.string().min(1).max(128)}),
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
     "conversation-create": z.object({ conversation, replay: z.boolean() }),
-    "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional() }),
+    "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),
+      shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }),
     "conversation-metadata": z.object({ conversation }),
     "image-question-readiness": z.strictObject({available:z.boolean()}),
     "image-question-submit": z.strictObject({state:z.enum(["READY_TO_DISPATCH","COMPLETE","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT","PLANNER_UNKNOWN"]),

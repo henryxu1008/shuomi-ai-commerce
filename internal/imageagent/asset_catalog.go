@@ -9,9 +9,41 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
 )
+
+const managedProductOriginalKey = "managed-product-original-v1"
+
+func ManagedProductOriginal(id, referenceDigest string, width, height int) AuthorizedAsset {
+	return AuthorizedAsset{ID: id, Type: AuthorizedAssetSource, Width: width, Height: height,
+		Metadata: map[string]string{managedProductOriginalKey: referenceDigest}}
+}
+
+func (a AuthorizedAsset) ManagedProductOriginalDigest() string {
+	return a.Metadata[managedProductOriginalKey]
+}
+
+// ResolveManagedImageSetOriginal checks a selected private reference in the
+// frozen catalog. An external source is left to the URL resolver.
+func ResolveManagedImageSetOriginal(input SlotExecutionInput, sourceID string) (AuthorizedAsset, error) {
+	for _, asset := range input.AssetCatalog.Assets {
+		if asset.ID != sourceID || asset.ManagedProductOriginalDigest() == "" {
+			continue
+		}
+		set, recipe := input.ImageSet, input.Slot.Recipe
+		if set == nil || !set.PerSlotReferences || recipe == nil || !recipe.Quote.AllowsProductImageSlotReferences() {
+			return AuthorizedAsset{}, ErrValidation
+		}
+		catalog, err := NormalizeAssetCatalog(input.AssetCatalog)
+		if err != nil || catalog.Manifest.Hash != input.AssetCatalog.Manifest.Hash || catalog.Manifest.Hash != set.Source.CatalogHash {
+			return AuthorizedAsset{}, ErrValidation
+		}
+		return asset, nil
+	}
+	return AuthorizedAsset{}, nil
+}
 
 func NormalizeAssetCatalog(catalog AssetCatalog) (AssetCatalog, error) {
 	productContext, err := NormalizeProductContextRef(catalog.ProductContext)
@@ -34,6 +66,10 @@ func NormalizeAssetCatalog(catalog AssetCatalog) (AssetCatalog, error) {
 		}
 		if asset.Type != AuthorizedAssetSource && asset.Type != AuthorizedAssetStyle {
 			return AssetCatalog{}, fmt.Errorf("authorized asset %q has invalid type", asset.ID)
+		}
+		if digest, managed := asset.Metadata[managedProductOriginalKey]; managed &&
+			(asset.Type != AuthorizedAssetSource || !agentconfig.ImageDigest(digest) || asset.URL != "" || asset.SourceURL != "" || asset.DisplayURL != "") {
+			return AssetCatalog{}, ErrValidation
 		}
 		if asset.URL == "" {
 			asset.URL = asset.DisplayURL

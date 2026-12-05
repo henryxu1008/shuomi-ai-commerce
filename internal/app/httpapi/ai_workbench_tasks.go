@@ -13,52 +13,56 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
 
 type workbenchTaskView struct {
-	HistoryUnavailable      bool                       `json:"-"`
-	SelectedStoreName       *string                    `json:"selectedStoreName,omitempty"`
-	BusinessScope           *aiworkbench.ScopeView     `json:"businessScope,omitempty"`
-	ScopeUnavailable        bool                       `json:"scopeUnavailable,omitempty"`
-	Kind                    string                     `json:"kind"`
-	TaskSelection           *aiworkbench.TaskSelection `json:"taskSelection,omitempty"`
-	ExecutionMode           agent.ExecutionMode        `json:"executionMode,omitempty"`
-	ModeRevision            string                     `json:"modeRevision,omitempty"`
-	ModeSnapshotRef         *agent.ModeSnapshotRef     `json:"modeSnapshotRef,omitempty"`
-	PolicyAdoption          *review.PolicyProvenance   `json:"policyAdoption,omitempty"`
-	ID                      string                     `json:"id"`
-	ConversationID          string                     `json:"conversationId"`
-	ProposalID              string                     `json:"proposalId"`
-	ScheduleID              string                     `json:"scheduleId,omitempty"`
-	ScheduledOccurrenceID   string                     `json:"scheduledOccurrenceId,omitempty"`
-	Title                   string                     `json:"title"`
-	GoalSummary             string                     `json:"goalSummary"`
-	CreatedAt               time.Time                  `json:"createdAt"`
-	ProjectionAvailable     bool                       `json:"projectionAvailable"`
-	State                   aiworkbench.TaskState      `json:"state,omitempty"`
-	Reason                  string                     `json:"reason,omitempty"`
-	CanStart                bool                       `json:"canStart"`
-	CanReconcile            bool                       `json:"canReconcile"`
-	CanResume               bool                       `json:"canResume"`
-	CanReview               bool                       `json:"canReview"`
-	ProductDetailsAvailable bool                       `json:"productDetailsAvailable"`
-	OperationID             string                     `json:"operationId,omitempty"`
-	ProductKey              string                     `json:"productKey,omitempty"`
-	TargetPlatform          string                     `json:"targetPlatform,omitempty"`
-	AgentRunID              string                     `json:"agentRunId,omitempty"`
-	AgentPhase              agent.Phase                `json:"agentPhase,omitempty"`
-	AgentRevision           string                     `json:"agentRevision,omitempty"`
-	ProviderID              string                     `json:"providerId,omitempty"`
-	ModelID                 string                     `json:"modelId,omitempty"`
-	Tokens                  int64                      `json:"tokens,omitempty"`
-	EstimatedCostMicros     int64                      `json:"estimatedCostMicros,omitempty"`
-	Currency                string                     `json:"currency,omitempty"`
-	UsageStatus             string                     `json:"usageStatus,omitempty"`
-	ReviewID                string                     `json:"reviewId,omitempty"`
-	ReviewState             string                     `json:"reviewState,omitempty"`
-	Knowledge               *productKnowledgeDTO       `json:"knowledge,omitempty"`
+	HistoryUnavailable         bool                       `json:"-"`
+	SelectedStoreName          *string                    `json:"selectedStoreName,omitempty"`
+	BusinessScope              *aiworkbench.ScopeView     `json:"businessScope,omitempty"`
+	ScopeUnavailable           bool                       `json:"scopeUnavailable,omitempty"`
+	Kind                       string                     `json:"kind"`
+	TaskSelection              *aiworkbench.TaskSelection `json:"taskSelection,omitempty"`
+	ExecutionMode              agent.ExecutionMode        `json:"executionMode,omitempty"`
+	ModeRevision               string                     `json:"modeRevision,omitempty"`
+	ModeSnapshotRef            *agent.ModeSnapshotRef     `json:"modeSnapshotRef,omitempty"`
+	PolicyAdoption             *review.PolicyProvenance   `json:"policyAdoption,omitempty"`
+	ID                         string                     `json:"id"`
+	ConversationID             string                     `json:"conversationId"`
+	ProposalID                 string                     `json:"proposalId"`
+	ScheduleID                 string                     `json:"scheduleId,omitempty"`
+	ProjectExecutionState      string                     `json:"projectExecutionState,omitempty"`
+	ProjectHref                string                     `json:"projectHref,omitempty"`
+	ScheduledOccurrenceID      string                     `json:"scheduledOccurrenceId,omitempty"`
+	Title                      string                     `json:"title"`
+	GoalSummary                string                     `json:"goalSummary"`
+	CreatedAt                  time.Time                  `json:"createdAt"`
+	ProjectionAvailable        bool                       `json:"projectionAvailable"`
+	State                      aiworkbench.TaskState      `json:"state,omitempty"`
+	Reason                     string                     `json:"reason,omitempty"`
+	MissingDescriptionEvidence []string                   `json:"missingDescriptionEvidence,omitempty"`
+	CanStart                   bool                       `json:"canStart"`
+	CanReconcile               bool                       `json:"canReconcile"`
+	CanResume                  bool                       `json:"canResume"`
+	CanReview                  bool                       `json:"canReview"`
+	ProductDetailsAvailable    bool                       `json:"productDetailsAvailable"`
+	OperationID                string                     `json:"operationId,omitempty"`
+	ProductKey                 string                     `json:"productKey,omitempty"`
+	TargetPlatform             string                     `json:"targetPlatform,omitempty"`
+	AgentRunID                 string                     `json:"agentRunId,omitempty"`
+	AgentPhase                 agent.Phase                `json:"agentPhase,omitempty"`
+	AgentRevision              string                     `json:"agentRevision,omitempty"`
+	ProviderID                 string                     `json:"providerId,omitempty"`
+	ModelID                    string                     `json:"modelId,omitempty"`
+	Tokens                     int64                      `json:"tokens,omitempty"`
+	EstimatedCostMicros        int64                      `json:"estimatedCostMicros,omitempty"`
+	Currency                   string                     `json:"currency,omitempty"`
+	UsageStatus                string                     `json:"usageStatus,omitempty"`
+	ReviewID                   string                     `json:"reviewId,omitempty"`
+	ReviewState                string                     `json:"reviewState,omitempty"`
+	Knowledge                  *productKnowledgeDTO       `json:"knowledge,omitempty"`
 }
 
 // A Task may execute only with the title route frozen at T1. Route resolution
@@ -71,14 +75,18 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 	if err != nil || snapshot.Scope != scope || snapshot.ExecutionModelProfile.Validate() != nil {
 		return false
 	}
+	ctx, err = a.descriptionPilotTaskContext(ctx, scope, request)
+	if err != nil {
+		return false
+	}
 	current, err := a.selectTitleProfile(ctx, scope.OrganizationID)
 	if !request.WorkbenchContextRef.Absent() {
-		current = agentconfig.ScopedContentProfile(current)
+		current = agentconfig.ScopedContentProfileForPrompt(current, request.PromptVersion)
 	}
 	return err == nil && current.Validate() == nil && current == snapshot.ExecutionModelProfile
 }
 
-func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench.Scope, task aiworkbench.BusinessTask, includeKnowledge bool) (workbenchTaskView, error) {
+func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench.Scope, task aiworkbench.BusinessTask, includeDetails bool) (workbenchTaskView, error) {
 	view := workbenchTaskView{Kind: task.Kind, ID: task.ID, ConversationID: task.ConversationID, ProposalID: task.ProposalID,
 		Title: task.Title, GoalSummary: task.GoalSummary, CreatedAt: task.CreatedAt}
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
@@ -162,7 +170,8 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		}
 		view.CanStart = projection.CanStart && view.ProductDetailsAvailable && titleReady
 		view.CanReconcile = projection.CanReconcile
-		view.CanResume = projection.CanResume && view.ProductDetailsAvailable && titleReady
+		view.CanResume = projection.CanResume && view.ProductDetailsAvailable && titleReady &&
+			!agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion)
 		view.CanReview = projection.CanReview && view.ProductDetailsAvailable && found && agentRunReviewable(run.State)
 		_, modeErr := a.agent.configuration.CheckRegisteredTextExecutionMode(ctx, agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}, request.ConfigurationSnapshotRef, request.ModeSnapshotRef)
 		if freezeErr != nil || modeErr != nil {
@@ -174,14 +183,42 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 			}
 		}
 	}
+	if view.BusinessScope != nil && view.BusinessScope.Scope.Kind == "project" {
+		step, managed, bindingErr := a.store.ProjectStepForConversation(ctx, scope, task.ConversationID)
+		if bindingErr != nil {
+			view.CanStart, view.CanResume = false, false
+		}
+		if managed {
+			if a.projectExecution != nil {
+				state, err := a.projectExecution.ProjectRoundState(ctx, pc.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, step.ProjectID, step.RoundID)
+				if err == nil {
+					view.ProjectHref = "/workbench/ai/projects/" + step.ProjectID + "?roundId=" + step.RoundID
+					view.ProjectExecutionState = state
+				}
+			}
+			stopped, err := a.agent.store.ProjectExecutionStopped(ctx, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, request)
+			if err != nil || stopped {
+				view.CanStart, view.CanResume = false, false
+			}
+			if stopped && (!found || run.State.Phase == agent.Interrupted) {
+				view.Reason = "PROJECT_EXECUTION_STOPPED"
+			}
+			if stopped && view.ProjectHref != "" && view.ProjectExecutionState != pc.RoundStopping {
+				view.ProjectExecutionState = pc.RoundStopped
+			}
+		}
+	}
 	// Knowledge is an independently protected owner projection. Loss of a
 	// Product binding must neither hide readable citations nor authorize them.
-	if found && includeKnowledge {
+	if found && includeDetails {
 		if provenance, err := agentContextProvenance(run.State); err == nil {
 			view.Knowledge = a.agent.projectKnowledge(ctx, provenance)
 		}
 	}
 	if found && view.ProductDetailsAvailable {
+		if includeDetails && run.State.StopReason == agent.StopDescriptionEvidenceMissing {
+			view.MissingDescriptionEvidence = run.State.Unresolved
+		}
 		if snapshot, err := a.agent.configuration.LoadSnapshot(ctx, run.State.Scope, run.State.Request.ConfigurationSnapshotRef); err == nil {
 			view.ProviderID, view.ModelID = snapshot.ExecutionModelProfile.ProviderID, snapshot.ExecutionModelProfile.ModelID
 		}
@@ -428,13 +465,19 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		return false, err
 	}
 	if input.Action == aiworkbench.TaskActionResume {
+		if agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion) {
+			return false, aiworkbench.ErrUnavailable
+		}
 		if input.Revision != run.State.Revision {
 			return false, aiworkbench.ErrRevisionMismatch
 		}
 		if !a.agent.frozenTitleProfileReady(ctx, run.State.Scope, request) {
 			return false, aiworkbench.ErrUnavailable
 		}
-		resumed, claimAttempted, err := a.agent.runtime.ResumeWithClaimAttempt(ctx, request, input.Revision, input.Feedback)
+		resumed, claimAttempted, err := a.agent.workbenchContentRuntime(request).ResumeWithClaimAttempt(ctx, request, input.Revision, input.Feedback)
+		if errors.Is(err, agent.ErrProjectExecutionStopped) {
+			return false, err
+		}
 		if err == nil {
 			_, err = a.agent.finishTitleCandidate(ctx, resumed)
 		}

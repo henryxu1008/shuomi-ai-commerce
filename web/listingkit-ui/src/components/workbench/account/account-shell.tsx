@@ -1,9 +1,11 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
+import { cn } from "@/lib/utils/cn";
 import { ConsolePage } from "../console/console-page";
 import overviewStyles from "../console/primary-overview.module.css";
 import styles from "./account.module.css";
+import accountOverviewStyles from "./account-overview.module.css";
 import { accountSectionPath, usesAlignedAccountChrome } from "./account-page-route";
 
 const navigationLabels = {
@@ -25,7 +27,8 @@ export function AccountShell({ pathname, title, description, actions, children }
   const labels = section ? navigationLabels[section] : undefined;
   const sectionLinks = section ? findConsoleRoute(section)?.node.children : undefined;
   return <ConsolePage title={title} description={description} actions={actions}
-    className={usesAlignedAccountChrome(pathname) ? overviewStyles.alignedPage : styles.page}
+    className={cn(usesAlignedAccountChrome(pathname) ? overviewStyles.alignedPage : styles.page,
+      pathname === "/workbench/account" && accountOverviewStyles.overviewPage)}
     breadcrumbs={trail?.map(node => ({ label: node.label, href: node.href }))}>
     {section && labels ? <nav className={styles.accountNavigation} aria-label={labels[0]}>
       <Link href={section} prefetch={false} aria-current={pathname === section ? "page" : undefined}>{labels[1]}</Link>

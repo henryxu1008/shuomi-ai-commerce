@@ -77,16 +77,17 @@ func (r *revocableOwnProductReader) ReadItemForExecution(ctx context.Context, pr
 }
 
 func TestChatContentTasksUseOriginalOwnersForMultipleSources(t *testing.T) {
-	for _, mode := range []string{"content flow chat", "own content chat", "own content chat full_access", "full runtime content flow chat", "full runtime own content chat", "full runtime content flow chat mini", "full runtime content flow chat managed-mini", "content flow chat managed-compatible"} {
+	for _, mode := range []string{"content flow chat", "own content chat", "own content chat full_access", "full runtime content flow chat", "full runtime own content chat", "full runtime content flow chat mini", "full runtime content flow chat managed-mini", "content flow chat managed-compatible", "own content chat qwen pilot", "own content chat qwen pilot oversize", "own content chat qwen pilot insufficient", "own content chat qwen daily"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
 	}
 }
 
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
-func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool) {
+func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture) {
 	ctx := context.Background()
 	a := m.application.content
+	qwenDaily := a.config.PlatformChannels != nil && len(a.config.PlatformChannels.BailianTextEvidence) > 0
 	miniRuntime := a.config.ContentTextPolicies["B"].Profile.AdapterPolicyVersion == governed.OpenAIMiniTextAdapterPolicy
 	require.NotNil(t, a)
 	if fullRuntime {
@@ -125,7 +126,19 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	}
 	var binding agent.Binding
 	if own {
-		saved, e := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &collection.OwnProduct{Title: "Saved own product", Description: "Saved own product description", Images: []string{"https://images.example.org/own.png"}}})
+		product := collection.OwnProduct{Title: "Saved own product", Description: "Saved own product description", Images: []string{"https://images.example.org/own.png"}}
+		if qwenDaily || a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
+			product.Images[0] = "https://images.example.org/own.png?asset=" + strings.Repeat("a", 950)
+			product.Variants = []collection.OwnVariant{
+				{SourceID: "black-m", SKU: "black-m", Currency: "CNY", Attributes: map[string]string{"color": "black", "size": "M"}},
+				{SourceID: "white-m", SKU: "white-m", Currency: "CNY", Attributes: map[string]string{"color": "white", "size": "M"}},
+				{SourceID: "black-l", SKU: "black-l", Currency: "CNY", Attributes: map[string]string{"color": "black", "size": "L"}},
+			}
+			if pilotScenario == " oversize" {
+				product.Description += strings.Repeat(" Additional saved product specification.", 112)
+			}
+		}
+		saved, e := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
 		require.NoError(t, e)
 		source, e := a.ownSource(actor, authidentity.AuthenticatedIdentity{TenantID: "B", EffectiveOrganizationID: "B", UserID: "admin", EffectiveMemberID: "member-B-admin", Roles: []string{"listingkit_admin"}, TokenExpiresAt: time.Now().Add(time.Hour)}, saved.ItemID, nil)
 		require.NoError(t, e)
@@ -201,7 +214,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	policy.Profile.CredentialVersion = credential.reference
 	policy.AdmittedCredentialVersion = httpCredentialReference(*credential)
 	policy.AdmittedEndpointIdentityDigest = governed.EndpointIdentityDigest(credential.BaseURL)
-	if fullRuntime || managedCompatible {
+	if fullRuntime || managedCompatible || qwenDaily {
 		policy = a.config.ContentTextPolicies["B"]
 		policy.Profile.PromptVersion = "ai-workbench-chat-plan-v3"
 		policy.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
@@ -283,7 +296,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		routePolicies = map[string]governed.RoutePolicy{"B": storeRoute}
 	}
 	var intentPolicies map[string]governed.RoutePolicy
-	chatTurns := ownedRuntime || platformRuntime
+	chatTurns := ownedRuntime || platformRuntime || qwenDaily
 	if chatTurns {
 		intentPolicies = map[string]governed.RoutePolicy{"B": fixtureChatIntentPolicy(policy)}
 	}
@@ -323,6 +336,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	require.Equal(t, "AVAILABLE", wm.(aiWorkbenchModule).PlanningReadiness(ctx, "B"))
 	require.Equal(t, "UNAVAILABLE", wm.(aiWorkbenchModule).TitleReadiness(ctx, "B"))
 	routes := append(m.routes, wm.(aiWorkbenchModule).routes...)
+	if qwenDaily {
+		routes = append(routes, ownContentAgentRoutes(a)...)
+	}
 	if ownedRuntime {
 		usage := commercialResourcesModule{objects: &commercialUsageLookup{ownedModels: app.ownedModelUsage}}
 		routes = append(routes, usage.routes()...)
@@ -340,6 +356,31 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, e)
 		require.Equal(t, status, code, string(raw))
 		return raw
+	}
+	if a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
+		testDescriptionPilotViaWorkbench(t, server, app, selected, calls, pilotScenario)
+		return
+	}
+	if qwenDaily {
+		identity, ok := authidentity.AuthenticatedIdentityFromContext(actor)
+		require.True(t, ok)
+		captured, err := a.currentAcquisitionBinding(actor, identity, operationID, "product")
+		require.NoError(t, err)
+		acquired := selected
+		acquired.Subject = aiworkbench.Subject{Kind: captured.ContextKind, ID: captured.ContextID, CatalogVersion: captured.CatalogVersion, PublicationID: captured.PublicationID}
+		require.NotNil(t, kf)
+		template, e := configuration.Execute(ctx, agentconfig.Command{
+			Scope: agent.Scope{OrganizationID: "B", ActorID: "admin"}, Key: uuid.NewString(),
+			AgentID: agentconfig.ContentAgentID, Operation: "create-template",
+			Input: agentconfig.TemplateInput{Name: "English content", TargetPlatform: "product",
+				Content: &agentconfig.ContentTemplate{Schema: agentconfig.ContentParameterSchema, Selection: selected.Parameters}},
+		})
+		require.NoError(t, e)
+		testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls)
+		t.Run("structured project planning", func(t *testing.T) {
+			testProjectExecutionThroughOwners(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, true)
+		})
+		return
 	}
 	var ledgerBefore map[string]string
 	if ownedRuntime {
@@ -951,6 +992,13 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		ownedProducts.deniedID = ""
 		view = call("GET", workbenchTaskBase+"/"+secondTask.Task.ID, "", nil, 200)
 		require.Contains(t, string(view), "整理商品内容", "restoring A restores the same task")
+	}
+	if !own && !fullRuntime && !managedCompatible && !scheduled {
+		t.Run("ordered project execution", func(t *testing.T) {
+			originalScope := app.scopes.reader.Project
+			defer func() { app.scopes.reader.Project, app.projectExecution = originalScope, nil }()
+			testProjectExecutionThroughOwners(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, false)
+		})
 	}
 	require.NoError(t, f.owner.Exec(`ALTER TABLE ai_workbench.execution_proposals DROP CONSTRAINT ai_workbench_proposal_capability`).Error)
 	require.Error(t, workstore.VerifySchema(ctx, db), "missing capability check must stop serving")

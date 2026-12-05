@@ -110,9 +110,13 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
   return <div className={styles.detail}>
     {!embedded ? <div className={styles.toolbar}><Button asChild variant="outline"><Link href="/workbench/ai/tasks" prefetch={false}>返回任务中心</Link></Button><Button variant="outline" onClick={() => void task.refetch()}>刷新状态</Button></div> : null}
     <Card className={styles.detailCard}><div className={styles.heading}><h2>{item.title}</h2><span className={styles.badge}>{item.projectionAvailable ? taskState[item.state ?? ""] ?? "状态未知" : "状态暂不可用"}</span></div>
+      {item.projectExecutionState === "paused" && <p>项目已暂停。</p>}
+      {item.projectExecutionState === "stopping" && <p>项目正在停止，任务已取得的执行进展仍在这里。</p>}
+      {item.projectExecutionState === "stopped" && <p>项目已停止。</p>}
       <dl className={styles.facts}>{item.selectedStoreName!==undefined?<div><dt>本次任务店铺</dt><dd>{item.selectedStoreName||"未选择"}</dd></div>:null}<div><dt>当前进展</dt><dd>{item.projectionAvailable ? taskReason(item.reason ?? "", item.kind) ?? "暂无更多状态信息" : "暂时无法获取当前状态"}</dd></div>
         {item.taskSelection?<><div><dt>任务对象</dt><dd>{item.taskSelection.subject.kind==="own_product"?"自有商品":"源商品"} · 版本 {item.taskSelection.subject.catalogVersion}</dd></div><div><dt>处理内容</dt><dd>{contentSelectionLabel(item.taskSelection.parameters)}</dd></div></>:<div><dt>目标平台</dt><dd>{item.productDetailsAvailable ? item.targetPlatform : "不可用"}</dd></div>}
         <div><dt>创建时间</dt><dd><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString("zh-CN")}</time></dd></div></dl>
+      {item.missingDescriptionEvidence?.length ? <div><p>模型建议补充</p><ul>{item.missingDescriptionEvidence.map((fact, index) => <li key={index}>{fact}</li>)}</ul></div> : null}
       <details className={styles.disclosure}><summary>查看完整需求</summary><p>{item.goalSummary}</p></details>
       <details className={styles.disclosure}><summary>更多信息</summary><dl className={styles.records}>
         <dt>企业</dt><dd>当前企业</dd><dt>商品标识</dt><dd>{item.productDetailsAvailable ? item.productKey || "暂无商品标识" : "当前无权查看"}</dd>
@@ -122,6 +126,7 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
         </dl></details>
       <KnowledgeCitations knowledge={item.knowledge} />
       <div className={styles.sourceActions}>{item.scheduleId?<Button asChild variant="outline"><Link href={`/workbench/ai/tasks?view=schedules&schedule_id=${item.scheduleId}`} prefetch={false}>查看来源定时计划</Link></Button>:null}
+      {item.projectHref && <Button asChild variant="outline"><Link href={item.projectHref} prefetch={false}>返回项目</Link></Button>}
       {item.productDetailsAvailable && item.operationId ? <Button asChild variant="outline"><Link href={item.taskSelection?.subject.kind==="own_product"?`/workbench/data/mine/own/${item.taskSelection.subject.id}`:`/workbench/supply/acquisition/operation/${item.operationId}`} prefetch={false}>查看来源商品</Link></Button> : null}
       </div>
     </Card>

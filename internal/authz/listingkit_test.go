@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -51,6 +52,27 @@ func TestListingKitAuthorizerDoesNotTreatListingKitAdminAsPlatformAdmin(t *testi
 	require.False(t, authorizer.Authorize("", []string{"admin"}, PermissionListingKitPlatformAdm))
 	require.True(t, authorizer.IsTenantAdmin("", []string{"admin"}))
 	require.True(t, authorizer.Authorize("", []string{"platform_admin"}, PermissionListingKitPlatformAdm))
+}
+
+func TestListingKitAdministratorDefaultBusinessPermissions(t *testing.T) {
+	authorizer, err := NewListingKitAuthorizer([]string{"platform-maintainer"}, []string{"platform-role"})
+	require.NoError(t, err)
+	ctx := context.Background()
+	for _, permission := range []string{
+		PermissionWorkbenchStoreBrowserUse,
+		PermissionWorkbenchChannelsManage,
+		PermissionWorkbenchCredentialsManage,
+		PermissionWorkbenchConnectionTest,
+	} {
+		t.Run(permission, func(t *testing.T) {
+			require.True(t, AllowedOrganization(ctx, authorizer, "member", "org-a", []string{"listingkit_admin"}, permission))
+			for _, role := range []string{"listingkit_viewer", "listingkit_operator", "admin", "platform_admin", "platform-role"} {
+				require.False(t, AllowedOrganization(ctx, authorizer, "member", "org-a", []string{role}, permission), role)
+			}
+			require.False(t, AllowedOrganization(ctx, authorizer, "platform-maintainer", "org-a", nil, permission))
+		})
+	}
+	require.False(t, AllowedOrganization(ctx, authorizer, "member", "org-a", []string{"listingkit_admin"}, PermissionListingKitPlatformAdm))
 }
 
 func TestExplicitlyConfiguredAdminRoleRetainsPlatformAuthority(t *testing.T) {

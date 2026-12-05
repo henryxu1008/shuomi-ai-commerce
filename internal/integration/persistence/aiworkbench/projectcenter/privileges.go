@@ -38,10 +38,15 @@ func privileges(db *gorm.DB) error {
 	if e := identitySafe(db); e != nil {
 		return e
 	}
-	var ok, unsafe bool
+	var ok bool
 	if e := db.Raw("SELECT has_schema_privilege(?,'ai_workbench_projects','USAGE') AND NOT has_schema_privilege(?,'ai_workbench_projects','CREATE')", RuntimeRole, RuntimeRole).Scan(&ok).Error; e != nil || !ok {
 		return pc.ErrUnavailable
 	}
+	return tablePrivileges(db, tables, updates)
+}
+
+func tablePrivileges(db *gorm.DB, tables []string, updates map[string][]string) error {
+	var ok, unsafe bool
 	for _, table := range tables {
 		name := "ai_workbench_projects." + table
 		if e := db.Raw("SELECT has_table_privilege(?,?,'SELECT') AND has_table_privilege(?,?,'INSERT')", RuntimeRole, name, RuntimeRole, name).Scan(&ok).Error; e != nil || !ok {
@@ -76,6 +81,9 @@ func GrantRuntime(db *gorm.DB) error {
 	statements := []string{"REVOKE ALL ON SCHEMA ai_workbench_projects FROM ai_projects_runtime", "REVOKE ALL ON ALL TABLES IN SCHEMA ai_workbench_projects FROM ai_projects_runtime", "GRANT USAGE ON SCHEMA ai_workbench_projects TO ai_projects_runtime", "GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA ai_workbench_projects TO ai_projects_runtime"}
 	for table, columns := range updates {
 		statements = append(statements, "GRANT UPDATE ("+strings.Join(columns, ",")+") ON ai_workbench_projects."+table+" TO ai_projects_runtime")
+	}
+	if db.Migrator().HasTable("ai_workbench_projects.execution_rounds") {
+		statements = append(statements, "GRANT UPDATE (state, stop_key, steps, needs_confirmation) ON ai_workbench_projects.execution_rounds TO ai_projects_runtime")
 	}
 	for _, sql := range statements {
 		if e := db.Exec(sql).Error; e != nil {

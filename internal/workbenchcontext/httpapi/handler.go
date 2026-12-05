@@ -27,6 +27,7 @@ type Handler struct {
 	aiWorkbenchAvailable           bool
 	marketResearchAvailable        bool
 	projectCenterAvailable         bool
+	projectExecutionAvailable      bool
 	storageCapacityAvailable       bool
 	aiWorkbenchAdmission           func(string) bool
 	aiWorkbenchPlanningReadiness   func(context.Context, string) string
@@ -52,6 +53,11 @@ func (h *Handler) SetMarketResearchAvailable(v bool) {
 func (h *Handler) SetProjectCenterAvailable(v bool) {
 	if h != nil {
 		h.projectCenterAvailable = v
+	}
+}
+func (h *Handler) SetProjectExecutionAvailable(v bool) {
+	if h != nil {
+		h.projectExecutionAvailable = v
 	}
 }
 
@@ -305,6 +311,7 @@ func (h *Handler) writeContext(c *gin.Context) {
 		Organizations:                  organizations,
 		AIWorkbenchAvailable:           available,
 		ProjectCenterAvailable:         h.projectCenterAvailable,
+		ProjectExecutionAvailable:      h.projectExecutionAvailable && available,
 		MarketResearchAvailable:        h.marketResearchAvailable,
 		StorageCapacityAvailable:       h.storageCapacityAvailable && effectiveOrganizationID != nil,
 		AIWorkbenchPlanningReadiness:   planningReadiness,
@@ -337,6 +344,7 @@ type contextResponse struct {
 	SelectionRequired              bool                   `json:"selectionRequired"`
 	Organizations                  []organizationResponse `json:"organizations"`
 	ProjectCenterAvailable         bool                   `json:"projectCenterAvailable,omitempty"`
+	ProjectExecutionAvailable      bool                   `json:"projectExecutionAvailable,omitempty"`
 	MarketResearchAvailable        bool                   `json:"marketResearchAvailable,omitempty"`
 	StorageCapacityAvailable       bool                   `json:"storageCapacityAvailable,omitempty"`
 	AIWorkbenchAvailable           bool                   `json:"aiWorkbenchAvailable,omitempty"`

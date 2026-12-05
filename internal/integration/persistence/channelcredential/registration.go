@@ -67,57 +67,119 @@ func InstallRegistrations(ctx context.Context, db *gorm.DB) error {
 	})
 }
 
-// EnableGRSaiImageRegistration widens only the known template constraint on
-// existing managed registrations. It is called by the explicit Run DB owner.
 func EnableGRSaiImageRegistration(ctx context.Context, db *gorm.DB) (bool, error) {
-	return enableOwnedImageRegistration(ctx, db, false)
+	return enableRegistrationTemplates(ctx, db, templateGRSaiImage)
 }
 
 func EnableToAPIsImageRegistration(ctx context.Context, db *gorm.DB) (bool, error) {
-	return enableOwnedImageRegistration(ctx, db, true)
+	return enableRegistrationTemplates(ctx, db, templateGRSaiImage|templateToAPIsImage)
 }
 
-func enableOwnedImageRegistration(ctx context.Context, db *gorm.DB, toapis bool) (bool, error) {
+func EnableGRSaiResponsesRegistration(ctx context.Context, db *gorm.DB) (bool, error) {
+	return enableRegistrationTemplates(ctx, db, templateGRSaiResponses)
+}
+
+func EnableOpenAIResponsesRegistration(ctx context.Context, db *gorm.DB) (bool, error) {
+	return enableRegistrationTemplates(ctx, db, templateOpenAIResponses)
+}
+
+func EnableBailianResponsesRegistration(ctx context.Context, db *gorm.DB) (bool, error) {
+	return enableRegistrationTemplates(ctx, db, templateBailianResponses)
+}
+
+const (
+	templateGRSaiImage = 1 << iota
+	templateToAPIsImage
+	templateGRSaiResponses
+	templateOpenAIResponses
+	templateBailianResponses
+)
+
+func registrationTemplateList(mask int) string {
+	templates := []string{"'openai-mini-v1'", "'openai-compatible-mini-v1'"}
+	if mask&templateGRSaiImage != 0 {
+		templates = append(templates, "'grsai-product-image-v1'")
+	}
+	if mask&templateToAPIsImage != 0 {
+		templates = append(templates, "'toapis-product-image-v1'")
+	}
+	if mask&templateGRSaiResponses != 0 {
+		templates = append(templates, "'grsai-responses-v1'")
+	}
+	if mask&templateOpenAIResponses != 0 {
+		templates = append(templates, "'openai-responses-v1'")
+	}
+	if mask&templateBailianResponses != 0 {
+		templates = append(templates, "'bailian-responses-v1'")
+	}
+	return strings.Join(templates, ",")
+}
+
+func installedRegistrationTemplates(ctx context.Context, db *gorm.DB) (int, error) {
+	definition, err := registrationTemplateConstraint(ctx, db)
+	if err != nil {
+		return 0, err
+	}
+	for mask := 0; mask < templateBailianResponses<<1; mask++ {
+		if mask&templateToAPIsImage != 0 && mask&templateGRSaiImage == 0 {
+			continue
+		}
+		if definition == "CHECKtemplate=ANYARRAY["+registrationTemplateList(mask)+"]" {
+			return mask, nil
+		}
+	}
+	return 0, credential.ErrUnavailable
+}
+
+// Only the explicit schema owner can widen the known template constraint.
+func enableRegistrationTemplates(ctx context.Context, db *gorm.DB, extra int) (bool, error) {
 	if ctx == nil || ctx.Err() != nil || db == nil || db.Dialector.Name() != "postgres" {
 		return false, credential.ErrUnavailable
 	}
-	var owner bool
-	if err := db.WithContext(ctx).Raw(`SELECT current_user='product_agent_owner' AND current_schema()='public'`).Scan(&owner).Error; err != nil || !owner {
-		return false, credential.ErrUnavailable
-	}
-	definition, err := registrationTemplateConstraint(ctx, db)
-	if err != nil {
-		return false, err
-	}
-	if definition == toapisImageRegistrationTemplates || definition == ownedImageRegistrationTemplates && !toapis {
-		return false, nil
-	}
-	if definition != ownedImageRegistrationTemplates && definition != "CHECKtemplate=ANYARRAY['openai-mini-v1','openai-compatible-mini-v1']" {
-		return false, credential.ErrUnavailable
-	}
-	templates := "'openai-mini-v1','openai-compatible-mini-v1','grsai-product-image-v1'"
-	if toapis {
-		templates += ",'toapis-product-image-v1'"
-	}
-	err = db.WithContext(ctx).Exec(`ALTER TABLE public.ai_channel_registrations
+	updated := false
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var owner bool
+		if err := tx.Raw(`SELECT current_user='product_agent_owner' AND current_schema()='public'`).Scan(&owner).Error; err != nil || !owner {
+			return credential.ErrUnavailable
+		}
+		if err := tx.Exec(`LOCK TABLE public.ai_channel_registrations IN ACCESS EXCLUSIVE MODE`).Error; err != nil {
+			return err
+		}
+		existing, err := installedRegistrationTemplates(ctx, tx)
+		if err != nil || existing&extra == extra {
+			return err
+		}
+		err = tx.Exec(`ALTER TABLE public.ai_channel_registrations
 DROP CONSTRAINT ai_channel_registrations_template_check,
-ADD CONSTRAINT ai_channel_registrations_template_check CHECK (template IN (` + templates + `))`).Error
-	return err == nil, err
+ADD CONSTRAINT ai_channel_registrations_template_check CHECK (template IN (` + registrationTemplateList(existing|extra) + `))`).Error
+		updated = err == nil
+		return err
+	})
+	return updated && err == nil, err
 }
 
-const ownedImageRegistrationTemplates = "CHECKtemplate=ANYARRAY['openai-mini-v1','openai-compatible-mini-v1','grsai-product-image-v1']"
-const toapisImageRegistrationTemplates = "CHECKtemplate=ANYARRAY['openai-mini-v1','openai-compatible-mini-v1','grsai-product-image-v1','toapis-product-image-v1']"
-
-// GRSaiImageRegistrationEnabled is a read-only preflight for the bounded
-// application role. Schema edits remain with the explicit Run DB owner.
 func GRSaiImageRegistrationEnabled(ctx context.Context, db *gorm.DB) bool {
-	definition, err := registrationTemplateConstraint(ctx, db)
-	return err == nil && (definition == ownedImageRegistrationTemplates || definition == toapisImageRegistrationTemplates)
+	state, err := installedRegistrationTemplates(ctx, db)
+	return err == nil && state&templateGRSaiImage != 0
 }
 
 func ToAPIsImageRegistrationEnabled(ctx context.Context, db *gorm.DB) bool {
-	definition, err := registrationTemplateConstraint(ctx, db)
-	return err == nil && definition == toapisImageRegistrationTemplates
+	state, err := installedRegistrationTemplates(ctx, db)
+	return err == nil && state&templateToAPIsImage != 0
+}
+
+func GRSaiResponsesRegistrationEnabled(ctx context.Context, db *gorm.DB) bool {
+	state, err := installedRegistrationTemplates(ctx, db)
+	return err == nil && state&templateGRSaiResponses != 0
+}
+func OpenAIResponsesRegistrationEnabled(ctx context.Context, db *gorm.DB) bool {
+	state, err := installedRegistrationTemplates(ctx, db)
+	return err == nil && state&templateOpenAIResponses != 0
+}
+
+func BailianResponsesRegistrationEnabled(ctx context.Context, db *gorm.DB) bool {
+	state, err := installedRegistrationTemplates(ctx, db)
+	return err == nil && state&templateBailianResponses != 0
 }
 
 func registrationTemplateConstraint(ctx context.Context, db *gorm.DB) (string, error) {

@@ -1,24 +1,24 @@
 "use client";
 import {ImageReferenceEstimate} from "./image-reference-estimate";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useId,useRef,useState} from "react";
 import Link from "next/link";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {z} from "zod";
 import {automaticFXStatus} from "@/lib/contracts/model-route-pricing";
-import { SearchServiceSettings, useSearchSettingsAvailable } from "./search-service-settings";
+import { SearchServiceSettings, useSearchSettingsAvailable, useSearchSettingsPending } from "./search-service-settings";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {ConsolePage,ConsoleState} from "../console/console-page";
 import {useResourcePending} from "../resources/resource-pending";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {publishedModelManufacturers,canonicalPriceFacts,withoutPublicationVersion,officialRates,routeInput,priceInput,pricePreview,routeOptions,routeCurrent,routeHistory,routePreview,routeReceipt,modelLabels,formatCurrencyMicros,parseCurrencyMicros,type RouteInput,type RouteRevision,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
-import {modelServicesPath,type ModelServiceCategory,type ModelServicesNavigation} from "@/lib/contracts/model-services-navigation";
+import {publishedModelManufacturers,canonicalPriceFacts,withoutPublicationVersion,officialRates,routeInput,priceInput,pricePreview,routeOptions,routeCurrent,routeHistory,routePreview,routeReceipt,modelLabels,modelChannelLabel,formatCurrencyMicros,parseCurrencyMicros,type RouteInput,type RouteRevision,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
+import {modelServicesHref,modelServicesPath,platformModelPricesPath,platformModelServicesPath,platformSearchServicesPath,type ModelServiceCategory,type ModelServicesNavigation} from "@/lib/contracts/model-services-navigation";
 import styles from "./model-route-pricing.module.css";
 import {ChannelCredentialsManager} from "./channel-credentials";
 import { MaintenanceEntryCard } from "./maintenance-entry-card";
 import {platformChannelList} from "@/lib/contracts/platform-model-channels";
-import {EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
+import {EnterpriseTextChoice,PlatformChannelConfiguration,type PlatformTextPriceTarget} from "./model-channel-configuration";
 import { ModelServicesOverview } from "./model-services-overview";
 
 const defaults:RouteInput["selection"]={schemaVersion:1,unitVersion:"ai-micropoint-v1",defaultChannel:"openai-direct",text:{id:"openai-mini",version:"approved-default-v1"},image:{id:"openai-flare",version:"approved-default-v1"},multimodal:{id:"openai-mini",version:"approved-default-v1"}};
@@ -56,7 +56,10 @@ export function ModelRoutePricingEntry({scope}:{scope:ModelRouteScope}){
  if (context.isLoading || context.isSwitching || context.error || context.blockingError || context.selectionRequired ||
      context.user?.id!==scope.userId || context.effectiveOrganization?.id!==scope.organizationId ||
      !(configure||credentials||channels||platform)) return null;
- return <MaintenanceEntryCard title="AI 配置" description={configure?"查看企业的 Chat 规划状态及商品图片模型配置。":channels?"查看和管理企业渠道。":credentials?"录入、更新或停用本企业共用的渠道 Key。":"查看平台共用的模型参考价格与汇率。"} href={modelServicesPath} action="模型与服务" />;
+ return <>
+   {(configure||credentials||channels)&&<MaintenanceEntryCard title="企业 AI 配置" description={configure?"查看当前企业使用的模型和渠道。":"维护当前企业自有的模型渠道和 Key。"} href={modelServicesPath} action="企业模型与服务" />}
+   {platform&&<MaintenanceEntryCard title="平台 AI 配置" description="管理平台模型渠道、默认生图、参考价与汇率。" href={platformModelServicesPath} action="平台模型与服务" />}
+ </>;
 }
 
 function settingsPermissions(permissions: string[]) {
@@ -68,20 +71,35 @@ function settingsPermissions(permissions: string[]) {
  };
 }
 
-export function ModelRoutePricingPage({expectedUserId,navigation}:{expectedUserId:string;navigation?:ModelServicesNavigation}){
+type ModelSettingsSurface = "enterprise" | "platform";
+type PlatformModelSection = "images" | "search" | "prices";
+
+export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterprise",platformSection}:{expectedUserId:string;navigation?:ModelServicesNavigation;surface?:ModelSettingsSurface;platformSection?:PlatformModelSection}){
  const context=useWorkbenchContext();
  const org=context.effectiveOrganization;
  const permissions=settingsPermissions(context.permissions);
- const allowed=permissions.configure||permissions.credentials||permissions.channels||permissions.platform;
+ const platform=surface==="platform";
+ const enterpriseAllowed=permissions.configure||permissions.credentials||permissions.channels;
+ const allowed=platform?permissions.platform:enterpriseAllowed;
  const transientError=context.error&&(context.error.status===0||context.error.status>=500);
- const validScope=allowed&&org&&context.user?.id===expectedUserId&&!context.blockingError&&!context.selectionRequired&&(!context.error||transientError);
- const destination=navigation?.organizationId===org?.id?navigation:undefined;
- return <ConsolePage title="模型与服务" description="查看和管理企业使用的 AI 模型、渠道 Key 和参考价格。" breadcrumbs={[{label:"我的账户",href:"/workbench/account"},{label:"企业空间",href:"/workbench/account/organization"},{label:"模型与服务"}]}>
- {context.isLoading||context.isSwitching?<ConsoleState kind="loading" title="正在确认当前企业"/>:!validScope?<ConsoleState kind="error" title="无模型配置权限或当前企业不可用"/>:<ModelSettings key={JSON.stringify([expectedUserId,org.id,context.effectiveMemberId,context.permissions,context.roles,destination])} scope={{userId:expectedUserId,organizationId:org.id}} name={org.name} {...permissions} canMaintain={context.permissions.includes("listingkit.admin.write")} navigation={destination}/>}
+ const confirmedScope=org&&context.user?.id===expectedUserId&&!context.blockingError&&!context.selectionRequired&&(!context.error||transientError);
+ const destination=!platform&&navigation?.organizationId===org?.id?navigation:undefined;
+ const title=platform?"平台模型与服务":"企业模型与服务";
+ const enterpriseSearchAllowed=permissions.configure||permissions.credentials&&permissions.channels;
+ const otherSearchHref=platform&&enterpriseSearchAllowed&&org?modelServicesHref("search",org.id):!platform&&permissions.platform?platformSearchServicesPath:undefined;
+ return <ConsolePage title={title} description={platform?"维护平台渠道、默认模型、参考价和汇率。":"查看当前企业使用的模型、搜索服务和自有渠道。"} breadcrumbs={[{label:"我的账户",href:"/workbench/account"},{label:"企业空间",href:"/workbench/account/organization"},{label:title}]}>
+ {context.isLoading||context.isSwitching?<ConsoleState kind="loading" title="正在确认当前企业"/>
+  :confirmedScope&&allowed?<ModelSettings key={JSON.stringify([expectedUserId,org.id,context.effectiveMemberId,context.permissions,context.roles,surface,destination,platformSection])}
+   scope={{userId:expectedUserId,organizationId:org.id}} name={org.name} configure={!platform&&permissions.configure} credentials={!platform&&permissions.credentials}
+   channels={!platform&&permissions.channels} platform={platform} canMaintain={platform&&context.permissions.includes("listingkit.admin.write")}
+   canLinkToPlatform={!platform&&permissions.platform} navigation={destination} platformSection={platformSection} otherSearchHref={otherSearchHref}/>
+  :<ConsoleState kind="error" title={platform?"无平台模型配置权限或当前企业不可用":"无模型配置权限或当前企业不可用"}>
+   {confirmedScope&&!platform&&permissions.platform&&<Button asChild variant="outline"><Link href={platformModelServicesPath}>前往平台模型与服务</Link></Button>}
+  </ConsoleState>}
  </ConsolePage>;
 }
 
-type ModelSettingsArea = "enterprise" | "platform-prices" | "credentials" | "search";
+type ModelSettingsArea = "enterprise" | "platform-text" | "platform-images" | "platform-prices" | "credentials" | "search";
 type ModelDestination = { area: ModelSettingsArea; category?: ModelServiceCategory; model?: ModelOption };
 const settingsKey = (scope: ModelRouteScope) => ["model-services",scope] as const;
 
@@ -89,12 +107,13 @@ function usePublishedModels(scope:ModelRouteScope,enabled=true) {
  return useQuery({queryKey:[...settingsKey(scope),"current"],queryFn:({signal})=>modelRouteRequest(scope,"/enterprise",routeCurrent,{signal}),enabled,retry:false,gcTime:0,refetchOnWindowFocus:false});
 }
 
-function ModelSettings({ scope, name, configure, platform, credentials, channels, canMaintain, navigation }: { scope: ModelRouteScope; name: string; configure: boolean; platform: boolean; credentials: boolean; channels:boolean; canMaintain: boolean; navigation?:ModelServicesNavigation }) {
+function ModelSettings({ scope, name, configure, platform, credentials, channels, canMaintain, canLinkToPlatform, navigation, platformSection, otherSearchHref }: { scope: ModelRouteScope; name: string; configure: boolean; platform: boolean; credentials: boolean; channels:boolean; canMaintain: boolean; canLinkToPlatform:boolean; navigation?:ModelServicesNavigation; platformSection?:PlatformModelSection; otherSearchHref?:string }) {
  const context=useWorkbenchContext();
  const client=useQueryClient();
+ const searchPending=useSearchSettingsPending(scope,context.effectiveMemberId??"");
  const searchAvailable=useSearchSettingsAvailable(scope,configure,credentials&&channels,platform);
  const [destination,setDestination]=useState<ModelDestination>(()=>({
-  area:navigation?.category==="search"?"search":configure?"enterprise":credentials||channels?"credentials":"platform-prices",
+  area:platform?(platformSection==="images"?"platform-images":platformSection==="search"?"search":platformSection==="prices"?"platform-prices":"platform-text"):navigation?.category==="search"?"search":configure?"enterprise":"credentials",
   category:configure?navigation?.category:undefined,
  }));
  const [draft,setDraft]=useState<RouteInput|null>(null);
@@ -150,13 +169,15 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  const areas = [
    { id: "enterprise", label: "企业模型", available: configure },
    { id: "credentials", label: textChoiceEnabled&&channels?"管理自有渠道":"提供方与 Key", available: credentials||channels },
+   { id: "platform-text", label: "文本模型", available: platform },
+   { id: "platform-images", label: "平台商品生图", available: platform },
    { id: "platform-prices", label: "参考价格与汇率", available: platform },
-   { id: "search", label: "搜索服务", available: searchAvailable.data===true||navigation?.category==="search" },
+   { id: "search", label: "搜索服务", available: searchAvailable.data===true||!!searchPending.command||searchPending.error||navigation?.category==="search"||platform&&platformSection==="search" },
  ] as const;
  const availableAreas = areas.filter(item => item.available);
  return <div className={styles.stack}>
    <div className={styles.workspaceHeader}>
-     <p className={styles.scope}>当前企业 <strong>{name}</strong></p>
+     <p className={styles.scope}>{platform?"当前维护企业":"当前企业"} <strong>{name}</strong></p>
      {navigation?.returnTo&&!context.error&&<Button asChild variant="outline"><Link href={navigation.returnTo} prefetch={false}>返回原业务页面</Link></Button>}
    </div>
    {refreshState==="failed"&&<p role="status">本次已保存，当前状态暂时无法确认。</p>}
@@ -166,10 +187,9 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
        current={!context.error&&!published.isError&&!published.isFetching?published.data:undefined}
        checking={checking||published.isFetching}
        chat={checking?"checking":context.error?"unknown":!context.aiWorkbenchAvailable?"closed":context.aiWorkbenchPlanningReadiness}
-       credentials={credentials||channels} platform={platform} disabled={blocked}
+       credentials={credentials||channels} platformPricesHref={canLinkToPlatform?platformModelPricesPath:undefined} disabled={blocked}
        onSelectModel={selected=>openSettings({area:"enterprise",category:selected},selected)}
        onCredentials={selected=>openSettings({area:"credentials",model:selected},selected.category)}
-       onPrices={selected=>openSettings({area:"platform-prices"},selected)}
        onRefresh={()=>void refresh()}
      />
    </div>}
@@ -177,11 +197,11 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
      {availableAreas.length > 1 && <div className={styles.tabs} role="group" aria-label="配置区域">
        {availableAreas.map(item => <Button key={item.id} variant="ghost" aria-pressed={area === item.id} disabled={blocked} onClick={() => setDestination({area:item.id})}>{item.label}</Button>)}
      </div>}
-     {area === "platform-prices" && <p className={styles.scope}>适用范围：平台共用</p>}
+     {platform&&<p className={styles.scope}>适用范围：平台共用</p>}
      {configure&&<Button variant="ghost" onClick={returnToOverview}>返回使用概览</Button>}
      {context.error&&!configure&&<Button variant="outline" disabled={checking} onClick={()=>void refresh()}>重新读取状态</Button>}
    </div>
-   {area === "search" ? <SearchServiceSettings scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
+   {area === "search" ? <SearchServiceSettings scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked} otherSearchHref={otherSearchHref}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
      : area === "credentials" ? <ChannelCredentialsManager scope={scope} testMemberId={context.permissions.includes("workbench.ai.connection.test")?context.effectiveMemberId??undefined:undefined} focusModel={model} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)}
        canManageKeys={credentials} manageChannelsMemberId={channels?context.effectiveMemberId??undefined:undefined}
        onSelectModel={configure&&published.data&&!published.isError?(connection,reference)=>{
@@ -196,7 +216,13 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
         setDraft({expectedRevision:revision,selection:{...selection,text:reference,defaultChannel:connection.channel}});
         openSettings({area:"enterprise",category:"text"},"text");
        }:undefined} />
-       : <><PlatformChannelConfiguration scope={scope} member={context.effectiveMemberId??""} organizations={context.organizations} onSaved={()=>refresh(true)}/><OfficialPriceEditor scope={scope} canPublish={canMaintain&&!blocked} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} /></>}
+       : area==="platform-images"?<PlatformChannelConfiguration key="platform-images" scope={scope} member={context.effectiveMemberId??""} disabled={blocked} onSaved={()=>refresh(true)} onManageImagePrices={()=>openSettings({area:"platform-prices"})}/>
+       : area==="platform-text"?<PlatformChannelConfiguration key="platform-channels" scope={scope} member={context.effectiveMemberId??""}
+          organizations={context.organizations} disabled={blocked} onSaved={()=>refresh(true)}
+          renderTextPrice={(target,onSaved,onClose)=><OfficialPriceEditor key={target?`${target.platformConnectionId}:${target.model}`:"price-status"}
+            scope={scope} target={target} canPublish={canMaintain}
+            disabled={blocked} unconfirmed={!!context.error} onSaved={onSaved} onClose={onClose}/>}/>
+       : <OfficialPriceEditor scope={scope} canPublish={canMaintain&&!blocked} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} />}
    {area !== "credentials" && area !== "search" && <details className={styles.help}>
      <summary>AI 点数如何结算</summary>
      <p>1 AI 点等于 ¥0.01，精确到百万分之一点。发起调用前预留点数，完成后按已记录用量和当时的参考价与汇率结算，释放多余点数。缺少可靠用量时保留待确认状态。估算与厂商最终账单可能有差异。</p>
@@ -381,50 +407,302 @@ function ModelReadiness({ model, showModel = true }: { model: ModelOption; showM
  </div>;
 }
 
-function History({ rows, current, select, disabled, loading, failed, retry }: { rows: RouteRevision[]; current: string; select: (row: RouteRevision) => void; disabled: boolean; loading?:boolean;failed?:boolean;retry?:()=>void }) {
+const priceHistoryTime=new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"medium",timeZone:"Asia/Shanghai"});
+
+function priceHistoryLabels(rows:RouteRevision[]) {
+ const atSecond=rows.map(row=>priceHistoryTime.format(new Date(row.publishedAt)));
+ const precise=rows.map((row,index)=>{
+  const label=atSecond[index];
+  if(atSecond.indexOf(label)===atSecond.lastIndexOf(label)) return label;
+  // The stored timestamp can be more precise than a JavaScript Date.
+  const fraction=/\.(\d{1,9})(?:Z|[+-]\d{2}:\d{2})$/.exec(row.publishedAt)?.[1].replace(/0+$/,"");
+  return fraction?`${label}.${fraction}`:label;
+ });
+ const ordinals=new Map<string,number>();
+ return precise.map(label=>{
+  if(precise.indexOf(label)===precise.lastIndexOf(label)) return label;
+  const ordinal=(ordinals.get(label)??0)+1;
+  ordinals.set(label,ordinal);
+  return `${label} · 同一时刻第 ${ordinal} 条`;
+ });
+}
+
+function History({ rows, current, select, disabled, loading, failed, retry, priceHistory }: {
+ rows: RouteRevision[];
+ current: string;
+ select: (row: RouteRevision) => void;
+ disabled: boolean;
+ loading?: boolean;
+ failed?: boolean;
+ retry?: () => void;
+ priceHistory?: { publishedAt?: string };
+}) {
+ const historyId=useId();
+ const title=priceHistory?"发布历史":"最近版本";
+ const timestamps=priceHistory?priceHistoryLabels(rows):[];
+ const content=loading ? <p role="status">正在读取{title}…</p> : failed ? <div>
+   <p>{title}暂时无法读取。</p>
+   <Button variant="outline" disabled={disabled} onClick={retry}>重新读取{title}</Button>
+  </div> : rows.length ? <>
+   <p>{priceHistory
+    ? "载入为草稿会用该版本的全部参考价和汇率替换编辑区内容。重新校验并确认发布后才生效。"
+    : "采用历史版本会载入编辑区，并按当前条件重新检查。"}</p>
+   <ul className={styles.historyList}>
+    {rows.map((row,index) => <li className={styles.historyRow} key={row.id}>
+     <div>
+      {priceHistory
+       ? <strong id={`${historyId}-${index}`}>
+        <time dateTime={row.publishedAt}>{timestamps[index]}</time>{row.id === current ? " · 当前版本" : ""}
+       </strong>
+       : <>
+        <strong>{row.id}{row.id === current ? " · 当前版本" : ""}</strong>
+        <p><time dateTime={row.publishedAt}>{row.publishedAt}</time> · {row.actorId}</p>
+       </>}
+     </div>
+     <Button variant="outline" disabled={disabled} onClick={() => select(row)}
+      aria-describedby={priceHistory?`${historyId}-${index}`:undefined}>
+      {priceHistory?"载入为草稿":"用此版本重新编辑"}
+     </Button>
+    </li>)}
+   </ul>
+  </> : <p>暂无发布版本。</p>;
+
  return <Card className={styles.panel}>
-   <h2>最近版本</h2>
-   {loading ? <p role="status">正在读取最近版本…</p> : failed ? <div><p>最近版本暂时无法读取。</p><Button variant="outline" disabled={disabled} onClick={retry}>重新读取最近版本</Button></div> : rows.length ? <>
-     <p>采用历史版本会载入编辑区，并按当前条件重新检查。</p>
-     <ul className={styles.historyList}>
-       {rows.map(row => <li className={styles.historyRow} key={row.id}>
-         <div>
-           <strong>{row.id}{row.id === current ? " · 当前版本" : ""}</strong>
-           <p><time dateTime={row.publishedAt}>{row.publishedAt}</time> · {row.actorId}</p>
-         </div>
-         <Button variant="outline" disabled={disabled} onClick={() => select(row)}>用此版本重新编辑</Button>
-       </li>)}
-     </ul>
-   </> : <p>暂无发布版本。</p>}
+  {priceHistory ? <details className={styles.historyDisclosure}>
+   <summary>
+    <strong>{title}</strong>
+    {priceHistory.publishedAt&&<span>当前版本发布于 <time dateTime={priceHistory.publishedAt}>
+     {priceHistoryTime.format(new Date(priceHistory.publishedAt))}
+    </time>（北京时间）</span>}
+   </summary>
+   <div className={styles.historyEntries}>{content}</div>
+  </details> : <>
+   <h2>{title}</h2>
+   {content}
+  </>}
  </Card>;
 }
 const rateLabels={inputText:"文字输入 / 百万 Token",cachedInputText:"缓存文字输入 / 百万 Token",inputImage:"图片输入 / 百万 Token",cachedInputImage:"缓存图片输入 / 百万 Token",outputText:"文字输出 / 百万 Token",outputImage:"图片输出 / 百万 Token",outputImagePerItem:"图片输出 / 张"};
 function RateSummary({rates,currency}:{rates:z.infer<typeof officialRates>;currency:string}){return <dl>{Object.entries(rates).filter(([,value])=>value>0).map(([key,value])=><div key={key}><dt>{rateLabels[key as keyof typeof rateLabels]}</dt><dd>{formatCurrencyMicros(value)} {currency}</dd></div>)}</dl>}
-export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=false,unconfirmed=false,onSaved}:{scope:ModelRouteScope;canPublish:boolean;disabled?:boolean;unconfirmed?:boolean;onSaved?:()=>Promise<void>}){
- const automatic=useQuery({queryKey:["automatic-fx-status",scope],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices/automatic-fx",automaticFXStatus,{signal}),retry:false,gcTime:0,refetchOnWindowFocus:false});
+const priceTimeLabels={verifiedAt:"核验时间",effectiveFrom:"生效时间",effectiveUntil:"失效时间"} as const;
+const automaticFXLabels=new Map(Object.entries({
+ PREPARED:"准备就绪，等待启用",WAITING:"等待下一次周更新",CHECKING:"正在检查",SOURCE_UNAVAILABLE:"数据源不可用",
+ NOT_READY:"暂不能更新，请检查汇率来源及配置",USD_CONFLICT:"人工美元汇率发生冲突，已停止自动发布并需核对",
+ RETRYING:"版本冲突，正在重新检查",PUBLISHING:"正在发布",CHECKED:"上次检查完成",PUBLISHED:"上次已发布",
+ UNKNOWN:"发布结果待核实",DRAINING:"正在停用",QUIESCED:"已停止自动发布",
+}));
+const currencyNames=new Intl.DisplayNames("zh-CN",{type:"currency"});
+const rateTime=new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Shanghai"});
+
+type PriceRow = PriceInput["prices"][number];
+type EffectiveInterval = Pick<PriceRow,"effectiveFrom"|"effectiveUntil">;
+
+function pricePeriod({effectiveFrom,effectiveUntil}:EffectiveInterval, at:number) {
+ const start=Date.parse(effectiveFrom);
+ const end=Date.parse(effectiveUntil);
+ if (start<=at&&at<end) return "current";
+ if (at<start) return "scheduled";
+ if (end<=at) return "expired";
+ return "unknown";
+}
+
+function PriceListAmounts({price}:{price:PriceRow}) {
+ const amounts = (Object.keys(rateLabels) as (keyof typeof rateLabels)[])
+  .filter(key => (price.rates[key] ?? 0) > 0);
+ const main = price.serviceType === "image-sync"
+  ? amounts.filter(key => key === "outputImage" || key === "outputImagePerItem")
+  : amounts.filter(key => key === "inputText" || key === "outputText");
+ return <span className={styles.priceAmounts}>
+  {(main.length ? main : amounts).slice(0,2).map(key =>
+   <span key={key}>{rateLabels[key]} · {formatCurrencyMicros(price.rates[key] ?? 0)} {price.currency}</span>
+  )}
+ </span>;
+}
+
+function currentExchangeRates(snapshot:Pick<PriceInput,"prices"|"fx">|undefined,at:number) {
+ const active=(interval:EffectiveInterval)=>pricePeriod(interval,at)==="current";
+ const usedCurrencies=new Map<string,Set<string>>();
+ for(const price of snapshot?.prices??[]){
+  if(price.currency==="CNY"||!active(price))continue;
+  const models=usedCurrencies.get(price.currency)??new Set<string>();
+  models.add(price.model);
+  usedCurrencies.set(price.currency,models);
+ }
+ return Array.from(usedCurrencies,([currency,models])=>{
+  const rates=(snapshot?.fx??[]).filter(rate=>rate.currency===currency);
+  return {currency,name:currencyNames.of(currency)??currency,models:[...models],
+   current:rates.find(active),expired:rates.some(rate=>Date.parse(rate.effectiveUntil)<=at)};
+ });
+}
+
+function localPriceTime(value:string) {
+ const time=new Date(value);
+ if(!Number.isFinite(time.getTime()))return "";
+ return new Date(time.getTime()-time.getTimezoneOffset()*60000).toISOString().slice(0,19);
+}
+
+export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=false,unconfirmed=false,onSaved,target,onClose}:{
+ scope:ModelRouteScope;canPublish:boolean;disabled?:boolean;unconfirmed?:boolean;onSaved?:()=>Promise<void>;
+ target?:PlatformTextPriceTarget|null;onClose?:()=>void;
+}){
+ const fullEditor=target===undefined;
+ const automatic=useQuery({queryKey:["automatic-fx-status",scope],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices/automatic-fx",automaticFXStatus,{signal}),enabled:fullEditor,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const [fxStartState,setFxStartState]=useState<"ready"|"pending"|"unknown"|"started">("ready"),fxStartLock=useRef(false);
  async function startFX(){
   if(fxStartLock.current||!canPublish||fxStartState!=="ready"||automatic.data?.state!=="PREPARED")return;
   fxStartLock.current=true;setFxStartState("pending");
   try{const current=await modelRouteRequest(scope,"/platform-prices/automatic-fx",automaticFXStatus);if(current.state!=="PREPARED"){setFxStartState("unknown");await automatic.refetch();return}await modelRouteRequest(scope,"/platform-prices/automatic-fx/start",z.strictObject({state:z.literal("STARTED")}),{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});setFxStartState("started");await automatic.refetch()}catch{setFxStartState("unknown")}
  }
- const query=useQuery({queryKey:[...settingsKey(scope),"prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices",routeCurrent,{signal}),enabled:!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false,refetchInterval:60000});
- const canPublish=canMaintainPrice&&query.data?.platformPriceWriteAllowed!==false;
- const history=useQuery({queryKey:[...settingsKey(scope),"history","prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices/history",routeHistory,{signal}),enabled:!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
+ const query=useQuery({queryKey:[...settingsKey(scope),"prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices",routeCurrent,{signal}),enabled:target!==null&&!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false,refetchInterval:target!==null?60000:false});
+ const canPublish=canMaintainPrice&&!disabled&&query.data?.platformPriceWriteAllowed!==false;
+ const history=useQuery({queryKey:[...settingsKey(scope),"history","prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices/history",routeHistory,{signal}),enabled:fullEditor&&!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const [draft,setDraft]=useState<PriceInput|null>(null),[preview,setPreview]=useState<{input:PriceInput;value:z.infer<typeof pricePreview>}|null>(null),[fieldError,setFieldError]=useState("");
+ const [showAllPrices,setShowAllPrices]=useState(false);
+ const [priceDisclosure,setPriceDisclosure]=useState<{revision:string;indexes:number[]}>();
+ const newPriceToFocus=useRef<number|null>(null);
  const state=usePublish(scope,"platform-prices",async()=>{
   setDraft(null);
   setPreview(null);
+  setPriceDisclosure(undefined);
   await (onSaved ? onSaved() : Promise.all([query.refetch(),history.refetch()]));
  }),current=query.data?.revision,id=current?.id??"NONE",snapshot=current?.payload.platformPrices;
  const input=draft??{expectedRevision:id,prices:(snapshot?.prices??[]).map(withoutPublicationVersion),fx:(snapshot?.fx??[]).map(withoutPublicationVersion)};
  const draftStale=draft!==null&&draft.expectedRevision!==id;
- const registered=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),enabled:canPublish&&!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
+ // A refreshed publication can replace the price at a given position.
+ const expandedPrices=priceDisclosure?.revision===input.expectedRevision?priceDisclosure.indexes:[];
+ function updateExpandedPrices(update:(indexes:number[])=>number[]) {
+  const revision=input.expectedRevision;
+  setPriceDisclosure(previous=>({
+   revision,indexes:update(previous?.revision===revision?previous.indexes:[]),
+  }));
+ }
+ const editingDisabled=state.locked||!canPublish||query.isError||query.isPending||draftStale;
+ const hasChannelPrices=input.prices.some(price=>price.platformConnectionId);
+ const registered=useQuery({
+  queryKey:["model-services",scope,"platform-channels"],
+  queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),
+  enabled:fullEditor&&!unconfirmed&&(canPublish||hasChannelPrices),
+  retry:false,gcTime:0,refetchOnWindowFocus:false,
+ });
  const edit=(next:PriceInput)=>{setPreview(null);setDraft(next);setFieldError("")};
- async function validate(){if(state.locked||!canPublish||query.isError||!query.data||draftStale)return;const parsed=priceInput.safeParse(input);if(!parsed.success){setFieldError("请补齐官网来源、核验及生效时间、币种、准确型号与价格。");return}await state.run(async signal=>{const value=await modelRouteRequest(scope,"/platform-prices/validate",pricePreview,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(parsed.data),signal});if(state.active.current)setPreview({input:parsed.data,value})})}
+ async function validate(){
+  if(state.locked||!canPublish||query.isError||!query.data||draftStale)return;
+  const parsed=priceInput.safeParse(input);
+  if(!parsed.success){
+   const invalidPriceIndexes=parsed.error.issues.flatMap(({path})=>
+    path[0]==="prices"&&typeof path[1]==="number"?[path[1]]:[]
+   );
+   if(fullEditor&&invalidPriceIndexes.length){
+    updateExpandedPrices(previous=>Array.from(new Set([...previous,...invalidPriceIndexes])));
+   }
+   setFieldError("请补齐官网来源、核验及生效时间、币种、准确型号与价格。");
+   return;
+  }
+  await state.run(async signal=>{
+   const value=await modelRouteRequest(scope,"/platform-prices/validate",pricePreview,
+    {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(parsed.data),signal});
+   if(state.active.current)setPreview({input:parsed.data,value});
+  });
+ }
  const interval={sourceUrl:"",verifiedAt:"",effectiveFrom:"",effectiveUntil:""},zeroRates={inputText:0,cachedInputText:0,inputImage:0,cachedInputImage:0,outputText:0,outputImage:0};
  const previewHeading = useRef<HTMLHeadingElement>(null);
+ const scopedHeading=useRef<HTMLHeadingElement>(null);
  useEffect(() => { if (preview) previewHeading.current?.focus(); }, [preview]);
+ useEffect(()=>{if(target?.model)scopedHeading.current?.focus()},[target?.model]);
+ if(target===null)return <PublishStatus state={state} disabled={disabled}/>;
+ if(target) {
+  const targetPrice=draft?.prices.at(-1)??{...target,id:"",...interval,rates:zeroRates};
+  const atCapacity=(snapshot?.prices.length??0)>=32;
+  const fieldLocked=state.locked||!canPublish||unconfirmed||query.isError||!query.data||draftStale||atCapacity;
+  function editTarget(patch:Partial<PriceInput["prices"][number]>) {
+   if(fieldLocked)return;
+   const currentRows=draft?draft.prices.slice(0,-1):input.prices;
+   edit({...input,prices:[...currentRows,{...targetPrice,...patch,id:targetPrice.id||`text-${crypto.randomUUID()}`}]});
+  }
+  const confirmedPrice=preview?.value.snapshot.prices.find(row=>row.id===targetPrice.id);
+  async function checkTargetPrice() {
+   if(!draft||targetPrice.rates.inputText<=0||targetPrice.rates.outputText<=0) {
+    setFieldError("请填写有效的输入和输出价格。");
+    return;
+   }
+   await validate();
+  }
+  return <Card className={styles.panel}>
+   <div className={styles.sectionHeader}><div><h2 tabIndex={-1} ref={scopedHeading}>补充参考价</h2><p>{target.model} · {target.currency}</p></div>
+    <Button variant="outline" disabled={state.busy} onClick={onClose}>返回型号</Button>
+   </div>
+   {query.isError?<p role="alert">暂时无法读取当前参考价。</p>:null}
+   {!query.isError&&query.isPending&&!unconfirmed?<p role="status">正在读取参考价…</p>:null}
+   {atCapacity?<p role="alert">参考价目已达上限，请在「参考价格与汇率」核对已有价目。</p>:null}
+   {draftStale||state.failure instanceof ModelRouteError&&state.failure.code==="CONFLICT"?<div className={styles.form}>
+    <p role="alert">参考价或汇率有更新，请读取最新版本后重新核对。</p>
+    <Button variant="outline" disabled={state.locked||disabled} onClick={()=>void state.run(async()=>{
+     const current=await query.refetch({throwOnError:true});
+     if(!state.active.current||!current.data)return;
+     const latest=current.data.revision;
+     if(!draft)return;
+     edit({expectedRevision:latest?.id??"NONE",prices:[...(latest?.payload.platformPrices?.prices??[]).map(withoutPublicationVersion),targetPrice],
+      fx:(latest?.payload.platformPrices?.fx??[]).map(withoutPublicationVersion)});
+    })}>读取最新版本并保留输入</Button>
+   </div>:query.isError&&<Button variant="outline" disabled={state.locked||disabled} onClick={()=>void query.refetch()}>重新读取参考价</Button>}
+   <fieldset className={styles.form} disabled={fieldLocked}>
+    <div className={styles.two}>
+     <CurrencyField label={rateLabels.inputText} value={targetPrice.rates.inputText} change={inputText=>editTarget({rates:{...targetPrice.rates,inputText}})}/>
+     <CurrencyField label={rateLabels.outputText} value={targetPrice.rates.outputText} change={outputText=>editTarget({rates:{...targetPrice.rates,outputText}})}/>
+     {target.usageVersion==="openai-text-v1"&&<CurrencyField label={rateLabels.cachedInputText} value={targetPrice.rates.cachedInputText}
+      change={cachedInputText=>editTarget({rates:{...targetPrice.rates,cachedInputText}})}/>}
+    </div>
+    <label className={styles.field}>参考价格来源<input value={targetPrice.sourceUrl} onChange={event=>editTarget({sourceUrl:event.target.value})}/></label>
+    <div className={styles.grid}>{(Object.keys(priceTimeLabels) as Array<keyof typeof priceTimeLabels>).map(key=><label key={key} className={styles.field}>
+     {priceTimeLabels[key]}<input type="datetime-local" step="1" value={localPriceTime(targetPrice[key])} onChange={event=>{
+      const time=new Date(event.target.value);
+      editTarget({[key]:Number.isFinite(time.getTime())?time.toISOString():""});
+     }}/>
+    </label>)}</div>
+    <p>时间按此设备的时区（{Intl.DateTimeFormat().resolvedOptions().timeZone}）填写。</p>
+    <Button onClick={()=>void checkTargetPrice()}>核对参考价</Button>
+   </fieldset>
+   {fieldError&&<p role="alert">{fieldError}</p>}
+   {preview&&confirmedPrice&&<section className={styles.editorRecord} aria-label="参考价发布确认">
+    <h3 ref={previewHeading} tabIndex={-1}>确认新参考价</h3>
+    <p>{confirmedPrice.sourceUrl} · {confirmedPrice.effectiveFrom} 至 {confirmedPrice.effectiveUntil}</p>
+    <RateSummary rates={confirmedPrice.rates} currency={confirmedPrice.currency}/>
+    <Button disabled={fieldLocked||preview.input.expectedRevision!==id} onClick={()=>void state.publish(preview.input)}>确认发布参考价</Button>
+   </section>}
+   <PublishStatus state={state} disabled={disabled}/>
+  </Card>;
+ }
+ const currentRates=query.isSuccess?currentExchangeRates(snapshot,query.dataUpdatedAt):[];
+ const exchangeRates=new Map(currentRates.map(rate=>[rate.currency,rate.current]));
+ // A price ID can be reused in a separate effective period.
+ const publishedPrices=new Set(snapshot?.prices.map(price=>JSON.stringify(withoutPublicationVersion(price))));
+ const channelData=registered.isSuccess?registered.data:undefined;
+ const connections=channelData?.channels.map(row=>row.connection)??[];
+ const priceRows=input.prices.map(price=>{
+  const period=pricePeriod(price,query.dataUpdatedAt);
+  const edited=!!draft&&!publishedPrices.has(JSON.stringify(price));
+  const needsRate=price.currency!=="CNY"&&query.isSuccess&&!exchangeRates.get(price.currency);
+  const connection=connections.find(row=>row.connectionId===price.platformConnectionId);
+  const name=modelChannelLabel(price.channel,connection?.registration?.name);
+  const hasMatchingName=connections.some(other=>other.connectionId!==price.platformConnectionId&&
+   modelChannelLabel(other.channel,other.registration?.name)===name);
+  let channel=`${name} · 通用价目`;
+  if(price.platformConnectionId){
+   channel=connection?.registration?.name ? name : `${name} · 指定渠道`;
+   if(connection?.registration?.name&&hasMatchingName){
+    channel=`${name} · 渠道编号 ${connection.connectionId}`;
+   }
+  }
+  return {price,period,edited,channel,status:edited?"未发布修改":period==="scheduled"?"待生效":
+    period==="expired"?"已过期":period==="unknown"?"生效时间待核对":needsRate?"缺少有效汇率":"生效中"};
+ });
+ const expiredPriceCount=priceRows.filter(row=>!row.edited&&row.period==="expired").length;
+ const hasCurrentPrices=priceRows.some(row=>row.edited||row.period==="current");
+ const usdRate=currentRates.find(rate=>rate.currency==="USD");
+ const automaticStatus=automatic.isPending?"正在读取":automatic.isError?"未启用或状态未知":
+  automaticFXLabels.get(automatic.data.state)??"尚无检查结果";
+ const automaticConflict=automatic.data?.state==="USD_CONFLICT";
+ const fxEdited=!!draft&&JSON.stringify(draft.fx)!==JSON.stringify((snapshot?.fx??[]).map(withoutPublicationVersion));
  return <>
  {!unconfirmed&&<>
  <Card className={styles.panel}>
@@ -432,39 +710,134 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
      <div><h2>模型参考价与人民币汇率</h2><p>参考价与汇率用于换算企业 AI 点数。已到期的参考配置需要更新。</p></div>
      <Button variant="outline" disabled={state.busy} onClick={()=>{void query.refetch();void automatic.refetch()}}>重新读取参考价与汇率</Button>
    </div>
-   {query.isPending ? <p role="status">正在读取当前版本…</p> : query.isError ? <p role="alert">当前参考价格读取失败，暂不可发布。</p> : <p>当前版本：{current?.id ?? "暂无"}</p>}
-   <section className={styles.notice} aria-label="美元汇率自动更新">
-   <div className={styles.sectionHeader}>
-     <div><h3>美元汇率自动更新</h3><p>美元自动汇率每周更新一次，周内使用同一参考价。</p></div>
-   {canPublish&&automatic.data?.state==="PREPARED"&&fxStartState==="ready"?<Button onClick={()=>void startFX()}>启用每周自动更新</Button>:null}
-   </div>
-   {fxStartState==="pending"?<p role="status">正在启用自动更新。</p>:null}{fxStartState==="unknown"?<p role="alert">启用结果待核实，请勿重复启用；请先核对自动更新状态。</p>:null}{fxStartState==="started"?<p role="status">已启动自动更新，正在读取状态。</p>:null}<p>自动更新：{automatic.isPending?"正在读取":automatic.isError?"未启用或状态未知":({PREPARED:"准备就绪，等待启用",WAITING:"等待下一次周更新",CHECKING:"正在检查",SOURCE_UNAVAILABLE:"数据源不可用",NOT_READY:"暂不能更新，请检查汇率来源及配置",USD_CONFLICT:"人工美元汇率发生冲突，已停止自动发布并需核对",RETRYING:"版本冲突，正在重新检查",PUBLISHING:"正在发布",CHECKED:"上次检查完成",PUBLISHED:"上次已发布",UNKNOWN:"发布结果待核实",DRAINING:"正在停用",QUIESCED:"已停止自动发布"} as Record<string,string>)[automatic.data.state]??"尚无检查结果"}{automatic.data?.checkedAt&&!automatic.data.checkedAt.startsWith("0001-")?` · ${automatic.data.checkedAt}`:""}</p>{snapshot?.fx.filter(row=>row.currency==="USD").map(row=><p key={row.version??row.effectiveFrom}>美元公告 {row.rateDate}：1 美元 = {formatCurrencyMicros(row.cnyMicrosPerCurrencyUnit)} 元人民币，有效至 {row.effectiveUntil}{Date.parse(row.effectiveUntil)<=query.dataUpdatedAt?"（读取时已过期）":""}</p>)}
+   {query.isPending ? <p role="status">正在读取当前版本…</p> : query.isError ? <p role="alert">当前参考价格读取失败，暂不可发布。</p> : null}
+   <section className={styles.notice} aria-label="当前参考汇率">
+    <h3>当前参考汇率</h3>
+    {query.isSuccess&&currentRates.length===0&&<p>暂无生效的外币价目。</p>}
+    {currentRates.map(({currency,name,models,current:rate,expired})=><div className={styles.historyRow} key={currency}>
+     {rate?<>
+      <strong>1 {name} = {formatCurrencyMicros(rate.cnyMicrosPerCurrencyUnit)} 元人民币</strong>
+      <p>有效至 <time dateTime={rate.effectiveUntil}>{rateTime.format(new Date(rate.effectiveUntil))}</time>（北京时间）</p>
+     </>:<p role="alert">{name}{expired?"参考汇率已过期":"缺少生效的参考汇率"}。受影响价目 · {models.join("、")}</p>}
+     {currency==="USD"&&!automaticConflict&&<p>自动更新 · {automaticStatus}</p>}
+    </div>)}
+    {automaticConflict&&<p role="alert">{automaticStatus}{usdRate&&`。相关价目 · ${usdRate.models.join("、")}`}</p>}
+    {fxStartState==="pending"&&<p role="status">正在启用自动更新。</p>}
+    {fxStartState==="unknown"&&<p role="alert">启用结果待核实，请勿重复启用。请先核对自动更新状态。</p>}
+    {fxStartState==="started"&&<p role="status">已启动自动更新，正在读取状态。</p>}
    </section>
-   {!canPublish && <p>当前可以查看参考配置，发布需平台维护权限。</p>}
-   {draftStale?<div role="alert"><p>草稿基于旧版本，当前价格或汇率已有变化。请先核对并载入当前版本。</p><Button variant="outline" disabled={state.locked} onClick={()=>{setDraft(null);setPreview(null);setFieldError("")}}>放弃草稿并载入当前版本</Button></div>:null}<fieldset disabled={state.locked||!canPublish||query.isError||query.isPending||draftStale} className={styles.form}>
- <section className={styles.editorGroup} aria-label="模型参考价">
-   <h3>模型参考价</h3>
-   {input.prices.length === 0 && <p>暂无模型参考价。</p>}
-   {input.prices.map((price,index)=><section className={styles.editorRecord} key={index}><h4>{price.model || ("参考价目 " + (index + 1))}</h4><div className={styles.grid}>{(["id","region","serviceType","channel","model","currency","usageVersion","sourceUrl","verifiedAt","effectiveFrom","effectiveUntil"] as const).map(field=><label className={styles.field} key={field}><span>{{id:"价目标识",region:"适用地区",serviceType:"服务类型（standard-sync / image-sync）",channel:"准确渠道",model:"准确模型版本",currency:"官网币种",usageVersion:"已准入用量映射",sourceUrl:"参考价格来源",verifiedAt:"核验时间（含时区）",effectiveFrom:"生效时间（含时区）",effectiveUntil:"失效时间（含时区）"}[field]}</span><input value={price[field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,[field]:event.target.value}:p)})}/></label>)}<label className={styles.field}>模型厂商<select value={price.provider} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,provider:event.target.value as typeof p.provider}:p)})}>{publishedModelManufacturers.map(provider=><option key={provider}>{provider}</option>)}</select></label>
- {registered.data&&<label className={styles.field}>仅用于指定平台渠道
-   <select value={price.platformConnectionId??""} onChange={event=>{
-    const channel=registered.data?.channels.find(item=>item.connection.connectionId===event.target.value)?.connection;
-    edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,platformConnectionId:channel?.connectionId,...(channel?{channel:channel.channel,provider:"openai" as const,model:"gpt-5.4-mini-2026-03-17",region:"global",serviceType:"standard-sync",usageVersion:channel.channel==="openai-direct"?"openai-text-v1":"reference-text-totals-v1"}:{})}:p)});
-   }}><option value="">通用价目</option>{registered.data.channels.map(({connection})=><option value={connection.connectionId} key={connection.connectionId}>{connection.registration?.name}</option>)}</select>
- </label>}
- </div><label className={styles.checkbox}><span><input type="checkbox" checked={!!price.image} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:event.target.checked?{width:1024,height:1024,quality:"auto"}:undefined}:p)})}/>限定图片价格适用参数</span></label>{price.image?<div className={styles.grid}>{(["width","height","quality"] as const).map(field=><label className={styles.field} key={field}><span>{{width:"宽度（像素）",height:"高度（像素）",quality:"质量档"}[field]}</span><input value={price.image![field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,[field]:field==="quality"?event.target.value:/^[1-9][0-9]{0,3}$/.test(event.target.value)?Number(event.target.value):0}}:p)})}/></label>)}</div>:null}{price.image&&price.usageVersion==="reference-images-totals-v1"?<ImageReferenceEstimate value={price.image.referenceEstimate} onChange={referenceEstimate=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,referenceEstimate}}:p)})}/>:null}<div className={styles.two}>{Object.entries(rateLabels).map(([field,label])=><CurrencyField key={field} label={label+"（参考原币）"} value={price.rates[field as keyof typeof price.rates]??0} change={value=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,rates:{...p.rates,[field]:value}}:p)})}/>)}</div><Button variant="ghost" onClick={()=>edit({...input,prices:input.prices.filter((_,i)=>i!==index)})}>删除此价目</Button></section>)}
- <Button variant="outline" disabled={input.prices.length>=32} onClick={()=>edit({...input,prices:[...input.prices,{id:"",region:"",serviceType:"standard-sync",provider:"openai",channel:"openai-direct",model:"",currency:"USD",usageVersion:"",rates:zeroRates,...interval}]})}>添加参考价目</Button>
+ <details className={styles.help}>
+ <summary>管理汇率{fxEdited&&"（有未发布修改）"}</summary>
+ <div className={styles.form}>
+ <section className={styles.notice} aria-label="美元汇率自动更新">
+  <div className={styles.sectionHeader}>
+   <div><h3>美元汇率自动更新</h3><p>美元自动汇率每周更新一次，周内使用同一参考价。</p></div>
+   {canPublish&&automatic.data?.state==="PREPARED"&&fxStartState==="ready"&&<Button onClick={()=>void startFX()}>启用每周自动更新</Button>}
+  </div>
+  {!usdRate&&!automaticConflict&&<p>自动更新 · {automaticStatus}</p>}
+  {automatic.data?.checkedAt&&!automatic.data.checkedAt.startsWith("0001-")&&
+   <p>最近检查 · <time dateTime={automatic.data.checkedAt}>{rateTime.format(new Date(automatic.data.checkedAt))}</time>（北京时间）</p>}
  </section>
+ <fieldset disabled={editingDisabled} className={styles.form}>
  <section className={styles.editorGroup} aria-label="人民币汇率">
    <h3>人民币汇率</h3>
    {input.fx.length === 0 && <p>暂无人民币汇率。</p>}
    {input.fx.map((fx,index)=><section className={styles.editorRecord} key={index}><h4>{fx.currency || ("汇率 " + (index + 1))}</h4><div className={styles.grid}>{(["currency","rateDate","sourceUrl","verifiedAt","effectiveFrom","effectiveUntil"] as const).map(field=><label className={styles.field} key={field}><span>{{currency:"原币种（人民币价目无需汇率）",rateDate:"中间价日期 YYYY-MM-DD",sourceUrl:"外汇交易中心来源",verifiedAt:"核验时间（含时区）",effectiveFrom:"生效时间（含时区）",effectiveUntil:"失效时间（含时区）"}[field]}</span><input value={fx[field]} onChange={event=>edit({...input,fx:input.fx.map((f,i)=>i===index?{...f,[field]:event.target.value}:f)})}/></label>)}<CurrencyField label="1 单位原币兑人民币" value={fx.cnyMicrosPerCurrencyUnit} change={value=>edit({...input,fx:input.fx.map((f,i)=>i===index?{...f,cnyMicrosPerCurrencyUnit:value}:f)})}/></div><Button variant="ghost" onClick={()=>edit({...input,fx:input.fx.filter((_,i)=>i!==index)})}>删除此汇率</Button></section>)}
  <Button variant="outline" disabled={input.fx.length>=8} onClick={()=>edit({...input,fx:[...input.fx,{currency:"USD",rateDate:"",cnyMicrosPerCurrencyUnit:0,...interval}]})}>添加汇率</Button>
  </section>
- <div className={styles.actions}><Button onClick={()=>void validate()}>校验参考价与汇率</Button></div>
- </fieldset>{fieldError?<p role="alert">{fieldError}</p>:null}</Card>
- {preview?<Card className={styles.panel}><h2 ref={previewHeading} tabIndex={-1}>确认发布参考价与汇率</h2>{preview.value.snapshot.prices.map((price,index)=><div key={index}><strong>{price.model} · {price.channel}</strong><p>{price.sourceUrl} · {price.effectiveFrom} 至 {price.effectiveUntil}</p><RateSummary rates={price.rates} currency={price.currency}/></div>)}<p>新任务按适用参考价估算。已发送任务和待确认费用仍按提交时的价格处理。</p><Button disabled={state.locked||!canPublish||query.isError||preview.input.expectedRevision!==id} onClick={()=>void state.publish(preview.input)}>确认发布参考价与汇率</Button></Card>:null}
- <History rows={history.isError?[]:history.data?.revisions??[]} current={id} disabled={state.locked||!canPublish||query.isError} loading={history.isPending} failed={history.isError} retry={()=>void history.refetch()} select={row=>{const value=row.payload.platformPrices;if(value)edit({expectedRevision:id,prices:value.prices.map(withoutPublicationVersion),fx:value.fx.map(withoutPublicationVersion)})}}/>
+ </fieldset>
+ </div>
+ </details>
+   {!canPublish && <p>当前可以查看参考配置，发布需平台维护权限。</p>}
+   {draftStale?<div role="alert"><p>草稿基于旧版本，当前价格或汇率已有变化。请先核对并载入当前版本。</p><Button variant="outline" disabled={state.locked} onClick={()=>{setDraft(null);setPreview(null);setFieldError("");setPriceDisclosure(undefined)}}>放弃草稿并载入当前版本</Button></div>:null}
+ <section className={styles.editorGroup} aria-label="模型参考价">
+  <div className={styles.sectionHeader}>
+   <h3>模型参考价</h3>
+   {(showAllPrices||priceRows.some(row=>row.period!=="current"&&!row.edited))&&
+    <Button variant="outline" onClick={()=>setShowAllPrices(!showAllPrices)}>
+     {showAllPrices?"只看当前价目":"查看全部价目"}
+    </Button>}
+  </div>
+  {expiredPriceCount>0&&!showAllPrices&&<p>有 {expiredPriceCount} 条价目已过期</p>}
+  {!hasCurrentPrices&&!showAllPrices&&query.isSuccess&&<p>{priceRows.length?"暂无生效价目。":"暂无模型参考价。"}</p>}
+  <ul className={styles.priceList} key={input.expectedRevision}>
+   {priceRows.map(({price,period,edited,channel,status},index)=><li key={index} hidden={!showAllPrices&&!edited&&period!=="current"}>
+    <details open={expandedPrices.includes(index)}>
+     <summary className={styles.priceRow}
+      ref={element=>{
+       if (element&&newPriceToFocus.current===index) {
+        newPriceToFocus.current=null;
+        element.focus();
+       }
+      }}
+      onClick={event=>{
+       event.preventDefault();
+       updateExpandedPrices(previous=>previous.includes(index)
+        ? previous.filter(item=>item!==index)
+        : [...previous,index]);
+      }}>
+      <span className={styles.priceTitle}>
+       <strong>{price.model || ("参考价目 " + (index + 1))}</strong>
+       <span>{channel}</span>
+      </span>
+      <PriceListAmounts price={price}/>
+      <span className={styles.priceState}>
+       {status}
+       {!edited&&period!=="unknown"&&<time title="北京时间" dateTime={period==="scheduled"?price.effectiveFrom:price.effectiveUntil}>
+        {period==="scheduled"?"生效于":period==="expired"?"过期于":"有效至"} {rateTime.format(new Date(period==="scheduled"?price.effectiveFrom:price.effectiveUntil))}
+       </time>}
+      </span>
+     </summary>
+     <fieldset disabled={editingDisabled} className={`${styles.form} ${styles.priceDetails}`}>
+      <div className={styles.grid}>{(["id","region","serviceType","channel","model","currency","usageVersion","sourceUrl","verifiedAt","effectiveFrom","effectiveUntil"] as const).map(field=><label className={styles.field} key={field}><span>{{id:"价目标识",region:"适用地区",serviceType:"服务类型（standard-sync / image-sync）",channel:"准确渠道",model:"准确模型版本",currency:"官网币种",usageVersion:"已准入用量映射",sourceUrl:"参考价格来源",verifiedAt:"核验时间（含时区）",effectiveFrom:"生效时间（含时区）",effectiveUntil:"失效时间（含时区）"}[field]}</span><input value={price[field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,[field]:event.target.value}:p)})}/></label>)}<label className={styles.field}>模型厂商<select value={price.provider} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,provider:event.target.value as typeof p.provider}:p)})}>{publishedModelManufacturers.map(provider=><option key={provider}>{provider}</option>)}</select></label>
+ {canPublish&&channelData&&<label className={styles.field}>仅用于指定平台渠道
+   <select value={price.platformConnectionId??""} onChange={event=>{
+    const channel=channelData.channels.find(item=>item.connection.connectionId===event.target.value)?.connection;
+    const officialText=channel?.registration?.template==="openai-responses-v1";
+    const bailianText=channel?.registration?.template==="bailian-responses-v1";
+    edit({...input,prices:input.prices.map((p,i)=>{
+     if(i!==index)return p;
+     if(!channel)return {...p,platformConnectionId:undefined};
+     const model=bailianText?"qwen4-max":officialText?"gpt-6.2-sol":channel.channel==="grsai-responses"?(p.channel===channel.channel?p.model:""):"gpt-5.4-mini-2026-03-17";
+     const usageVersion=channel.channel==="openai-direct"&&!officialText?"openai-text-v1":"reference-text-totals-v1";
+     const currency=bailianText?"CNY":officialText?"USD":p.currency;
+     const region=bailianText?"cn-beijing":"global";
+     const provider=bailianText?"qwen" as const:"openai" as const;
+     const changedFixedPrice=(officialText||bailianText||p.channel==="bailian-responses")&&(p.platformConnectionId!==channel.connectionId||p.model!==model||
+      p.channel!==channel.channel||p.currency!==currency||p.usageVersion!==usageVersion||p.region!==region||p.provider!==provider);
+     return {...p,...(changedFixedPrice?{rates:zeroRates,...interval,image:undefined}:{}),
+      platformConnectionId:channel.connectionId,channel:channel.channel,provider,
+      model,region,serviceType:"standard-sync",usageVersion,currency};
+    })});
+   }}><option value="">通用价目</option>{channelData.channels.map(({connection})=><option value={connection.connectionId} key={connection.connectionId}>{connection.registration?.name}</option>)}</select>
+ </label>}
+ </div><label className={styles.checkbox}><span><input type="checkbox" checked={!!price.image} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:event.target.checked?{width:1024,height:1024,quality:"auto"}:undefined}:p)})}/>限定图片价格适用参数</span></label>{price.image?<div className={styles.grid}>{(["width","height","quality"] as const).map(field=><label className={styles.field} key={field}><span>{{width:"宽度（像素）",height:"高度（像素）",quality:"质量档"}[field]}</span><input value={price.image![field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,[field]:field==="quality"?event.target.value:/^[1-9][0-9]{0,3}$/.test(event.target.value)?Number(event.target.value):0}}:p)})}/></label>)}</div>:null}{price.image&&price.usageVersion==="reference-images-totals-v1"?<ImageReferenceEstimate value={price.image.referenceEstimate} onChange={referenceEstimate=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,referenceEstimate}}:p)})}/>:null}<div className={styles.two}>{Object.entries(rateLabels).map(([field,label])=><CurrencyField key={field} label={label+"（参考原币）"} value={price.rates[field as keyof typeof price.rates]??0} change={value=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,rates:{...p.rates,[field]:value}}:p)})}/>)}</div><Button variant="ghost" onClick={()=>{
+       updateExpandedPrices(previous=>previous.filter(item=>item!==index).map(item=>item>index?item-1:item));
+       edit({...input,prices:input.prices.filter((_,i)=>i!==index)});
+      }}>删除此价目</Button>
+     </fieldset>
+    </details>
+   </li>)}
+  </ul>
+  <Button variant="outline" disabled={editingDisabled||input.prices.length>=32} onClick={()=>{
+   newPriceToFocus.current=input.prices.length;
+   updateExpandedPrices(previous=>[...previous,input.prices.length]);
+   edit({...input,prices:[...input.prices,{id:"",region:"",serviceType:"standard-sync",provider:"openai",channel:"openai-direct",model:"",currency:"USD",usageVersion:"",rates:zeroRates,...interval}]});
+  }}>添加参考价目</Button>
+ </section>
+ <div className={styles.actions}><Button disabled={editingDisabled} onClick={()=>void validate()}>校验参考价与汇率</Button></div>
+ {fieldError?<p role="alert">{fieldError}</p>:null}</Card>
+ {preview?<Card className={styles.panel}><h2 ref={previewHeading} tabIndex={-1}>确认发布参考价与汇率</h2>{preview.value.snapshot.prices.map((price,index)=><div key={index}><strong>{price.model} · {price.channel}</strong><p>{price.sourceUrl} · {price.effectiveFrom} 至 {price.effectiveUntil}</p><RateSummary rates={price.rates} currency={price.currency}/></div>)}{fxEdited&&<p>本次也会发布汇率修改。</p>}<p>新任务按适用参考价估算。已发送任务和待确认费用仍按提交时的价格处理。</p><Button disabled={state.locked||!canPublish||query.isError||preview.input.expectedRevision!==id} onClick={()=>void state.publish(preview.input)}>确认发布参考价与汇率</Button></Card>:null}
+ <History rows={history.isError?[]:history.data?.revisions??[]} current={id}
+  priceHistory={{publishedAt:query.isSuccess?current?.publishedAt:undefined}}
+  disabled={state.locked||!canPublish||query.isError} loading={history.isPending} failed={history.isError}
+  retry={()=>void history.refetch()} select={row=>{
+   const value=row.payload.platformPrices;
+   if(value){
+    setPriceDisclosure(undefined);
+    edit({expectedRevision:id,prices:value.prices.map(withoutPublicationVersion),fx:value.fx.map(withoutPublicationVersion)});
+   }
+  }}/>
  </>}
  <PublishStatus state={state} disabled={disabled}/>
  </>;

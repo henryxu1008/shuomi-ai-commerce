@@ -100,6 +100,7 @@ func WorkbenchPermissions() []string {
 	result = append(result, workbenchReportPermissions...)
 	result = append(result, supplyMarketPermissions...)
 	result = append(result, fulfillmentPermissions...)
+	result = append(result, PermissionWorkbenchDataMarket, PermissionWorkbenchDataAPI)
 	for _, group := range [][]string{cockpitPermissions, []string{"workbench.project.read", "workbench.project.manage"}, workbenchToolPermissions, workbenchChatPermissions, workbenchKnowledgePermissions, workbenchEcoservicesPermissions, workbenchListingPermissions, workbenchStorePermissions, workbenchStoreObservationPermissions, workbenchSourceAccountPermissions, workbenchOrganizationMemberPermissions, workbenchCommercialPermissions} {
 		result = append(result, group...)
 	}
@@ -186,6 +187,9 @@ func NewListingKitAuthorizer(platformAdminUsers []string, platformAdminRoles []s
 		{"listingkit_admin", PermissionWorkbenchAgentRead},
 		{"listingkit_admin", PermissionWorkbenchAgentUse},
 		{"listingkit_admin", PermissionWorkbenchAgentConfigure},
+		{"listingkit_admin", PermissionWorkbenchChannelsManage},
+		{"listingkit_admin", PermissionWorkbenchCredentialsManage},
+		{"listingkit_admin", PermissionWorkbenchConnectionTest},
 		{"platform_admin", PermissionWorkbenchAgentRead},
 		{"platform_admin", PermissionWorkbenchAgentUse},
 		{"platform_admin", PermissionWorkbenchAgentConfigure},
@@ -222,6 +226,7 @@ func NewListingKitAuthorizer(platformAdminUsers []string, platformAdminRoles []s
 		{"listingkit_admin", PermissionImageAgentRead},
 		{"listingkit_admin", PermissionImageAgentWrite},
 		{"listingkit_admin", PermissionWorkbenchStoreRead},
+		{"listingkit_admin", PermissionWorkbenchStoreBrowserUse},
 		{"listingkit_admin", PermissionWorkbenchStoreCreate},
 		{"listingkit_admin", PermissionWorkbenchStoreUpdate},
 		{"listingkit_admin", PermissionWorkbenchStoreLifecycle},

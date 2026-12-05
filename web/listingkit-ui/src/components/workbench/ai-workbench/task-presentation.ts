@@ -3,17 +3,22 @@ import { AIWorkbenchError } from "@/lib/api/ai-workbench";
 export type TaskMode = "all" | "running" | "pending" | "completed" | "errors";
 export const filters: { mode: TaskMode; label: string; href: string }[] = [
   { mode: "all", label: "全部", href: "/workbench/ai/tasks" },
-  { mode: "pending", label: "待确认", href: "/workbench/ai/tasks/pending" },
   { mode: "running", label: "执行中", href: "/workbench/ai/tasks/running" },
+  { mode: "pending", label: "待确认", href: "/workbench/ai/tasks/pending" },
   { mode: "completed", label: "已完成", href: "/workbench/ai/tasks/completed" },
   { mode: "errors", label: "异常", href: "/workbench/ai/tasks/errors" },
 ];
 export const taskState: Record<string, string> = { RUNNING: "执行中", WAITING_CONFIRMATION: "待确认", COMPLETED: "已完成", ERROR: "异常", PAUSED: "已暂停" };
+export const projectTaskState: Record<string, string> = { paused: "项目已暂停", stopping: "项目正在停止", stopped: "项目已停止" };
 const reasonText: Record<string, string> = { EXECUTION_MODE_CHANGED:"权限模式或准入已变化，保留原任务并重新确认新运行", START_NOT_CLAIMED: "执行尚未启动，可使用原任务启动", EXECUTION_OUTCOME_UNKNOWN: "执行结果无法确认，不会自动重发模型请求",
+  PROJECT_EXECUTION_STOPPED: "原任务保留在这里，无法再启动或继续。",
   EXECUTION_PROFILE_UNAVAILABLE:"当前执行模型配置不可用，请检查配置。",
   TITLE_PROFILE_UNAVAILABLE: "原任务使用的标题模型配置已不可用，请检查企业配置",
   HUMAN_REVIEW_REQUIRED: "需要人工审核标题建议", AGENT_RESULT_NOT_REVIEWABLE: "标题建议未通过验证，无法提交审核",
   budget_cost: "任务已达到费用上限，无法继续", budget_tokens: "任务已达到处理量上限，无法继续",
+  description_evidence_missing: "商品资料不足，本次未生成短描述。请核对模型建议补充的资料。",
+  description_input_limit: "商品资料超过短描述生成上限，本次未生成。可先精简商品资料，再新建任务。",
+  content_input_limit: "所选资料超过商品内容生成上限。可减少本次引用的资料，再新建任务。",
   tool_error: "任务处理遇到问题，请稍后重试", dependency_unavailable: "相关服务暂不可用，请稍后重试",
   AGENT_INTERRUPTED_DEADLINE_EXPIRED: "原执行期限已过，不能继续此中断任务", invalid_model_output: "模型返回格式不符合要求，已记录实际用量",
   pending: "提案待审核", accepted: "提案已接受，待应用", applied: "提案已应用", rejected: "提案已拒绝" };
@@ -28,4 +33,5 @@ export const errorText = (error: unknown) => error instanceof AIWorkbenchError ?
   TASK_OUTCOME_UNKNOWN: "操作结果暂无法确认，请刷新任务状态后重试核实",
   OUTCOME_UNKNOWN: "网络结果暂无法确认，请刷新任务状态后重试核实",
   REVISION_MISMATCH: "原任务状态已变化，请刷新后再操作",
+  PROJECT_EXECUTION_STOPPED: "项目已停止，这条任务无法再启动或继续",
 } as Record<string, string>)[error.code] ?? "请求未完成，请稍后重试" : "任务服务暂不可用";

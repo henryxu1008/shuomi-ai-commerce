@@ -33,7 +33,7 @@ type resolvedSlotInput struct {
 
 func resolveSourceInput(input imageagent.SlotExecutionInput, profiles ProfileResolver) (resolvedSlotInput, error) {
 	if input.ImageSet != nil || input.Slot.Recipe != nil {
-		return resolveImageSetInput(input)
+		return resolveImageSetInput(input, false)
 	}
 	if profiles == nil {
 		return resolvedSlotInput{}, fmt.Errorf("%w: image policy resolver is required", imageagent.ErrValidation)
@@ -94,7 +94,7 @@ func resolveSourceInput(input imageagent.SlotExecutionInput, profiles ProfileRes
 		sourceBytes:   append([]byte(nil), input.SourceBytes...), sourceDigest: input.SourceDigest,
 	}, nil
 }
-func resolveImageSetInput(input imageagent.SlotExecutionInput) (resolvedSlotInput, error) {
+func resolveImageSetInput(input imageagent.SlotExecutionInput, buildingResult bool) (resolvedSlotInput, error) {
 	if input.RunID == "" || input.TenantID == "" || input.UserID == "" || input.PlanRevision <= 0 || input.Attempt <= 0 || input.IdempotencyKey == "" || input.Slot.IdempotencyKey == "" {
 		return resolvedSlotInput{}, imageagent.ErrValidation
 	}
@@ -104,9 +104,24 @@ func resolveImageSetInput(input imageagent.SlotExecutionInput) (resolvedSlotInpu
 	slot := cloneSlot(input.Slot)
 	sources := make([]productimage.Asset, len(slot.SourceAssetIDs))
 	for i, id := range slot.SourceAssetIDs {
-		source, err := authorizedProductAsset(input.AssetCatalog, id, imageagent.AuthorizedAssetSource)
-		if err != nil {
-			return resolvedSlotInput{}, err
+		var managed imageagent.AuthorizedAsset
+		if buildingResult || slot.Recipe.Quote.UsesPlatformProductImageDefault() {
+			var err error
+			managed, err = imageagent.ResolveManagedImageSetOriginal(input, id)
+			if err != nil {
+				return resolvedSlotInput{}, err
+			}
+		}
+		var source productimage.Asset
+		if id == managed.ID {
+			source = productimage.Asset{SourceAssetID: id, Width: managed.Width, Height: managed.Height,
+				Role: productimage.RoleSource, Operations: []string{"ingest"}, ManagedSourceDigest: managed.ManagedProductOriginalDigest()}
+		} else {
+			var err error
+			source, err = authorizedProductAsset(input.AssetCatalog, id, imageagent.AuthorizedAssetSource)
+			if err != nil {
+				return resolvedSlotInput{}, err
+			}
 		}
 		observed := slot.Recipe.References[i]
 		if source.Width > 0 && (source.Width != observed.Width || source.Height != observed.Height) {
@@ -164,8 +179,12 @@ func authorizedProductAsset(catalog imageagent.AssetCatalog, id string, kind ima
 }
 func generatedAsset(candidate productimage.Candidate, source productimage.Asset, otherSources []productimage.Asset) (imageagent.GeneratedAsset, error) {
 	asset := candidate.Asset
+	validOrigin := strings.TrimSpace(asset.SourceURL) != "" && asset.ManagedSourceDigest == ""
+	if source.ManagedSourceDigest != "" {
+		validOrigin = asset.ManagedSourceDigest == source.ManagedSourceDigest && asset.SourceURL == "" && asset.URL == ""
+	}
 	if asset.SourceAssetID != source.SourceAssetID || asset.Role == productimage.RoleSource || len(asset.Operations) == 0 ||
-		asset.Width <= 0 || asset.Height <= 0 || strings.TrimSpace(asset.SourceURL) == "" {
+		asset.Width <= 0 || asset.Height <= 0 || !validOrigin {
 		return imageagent.GeneratedAsset{}, imageagent.ErrValidation
 	}
 	if (asset.URL == "") == (asset.Bytes == nil) {

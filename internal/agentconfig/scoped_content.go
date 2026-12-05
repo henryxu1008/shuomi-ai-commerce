@@ -5,16 +5,46 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 )
 
+// IsShortDescriptionPilotPrompt also recognizes historical tasks for the
+// no-resume guard. Only the current version can enter the model.
+func IsShortDescriptionPilotPrompt(prompt string) bool {
+	return prompt == ShortDescriptionPilotPromptVersion || prompt == "product-content-short-description-pilot-v1"
+}
+
 func ValidContentPrompt(prompt string, ref agent.WorkbenchContextRef) bool {
-	return ref.Absent() && prompt == ContentPromptVersion || ref.Valid() && prompt == ScopedContentPromptVersion
+	return ref.Absent() && (prompt == ContentPromptVersion || prompt == BailianContentPromptVersion) ||
+		ref.Valid() && (prompt == ScopedContentPromptVersion || prompt == BailianScopedContentPromptVersion || prompt == BailianProjectSellingPointsPromptVersion || prompt == ShortDescriptionPilotPromptVersion)
+}
+
+func IsBailianContentPrompt(prompt string) bool {
+	return prompt == BailianContentPromptVersion || prompt == BailianScopedContentPromptVersion || prompt == BailianProjectSellingPointsPromptVersion
 }
 
 // ScopedContentProfile is the registered prompt variant of the currently
 // admitted content route. Its model, prices and bounds remain those of that
 // route. A scoped request must still prove its exact Workbench command.
 func ScopedContentProfile(profile aicapability.ModelProfile) aicapability.ModelProfile {
-	if profile.PromptVersion == ContentPromptVersion && profile.OutputSchemaVersion == ContentActionVersion {
+	if profile.OutputSchemaVersion != ContentActionVersion {
+		return profile
+	}
+	switch profile.PromptVersion {
+	case ContentPromptVersion:
 		profile.PromptVersion = ScopedContentPromptVersion
+	case BailianContentPromptVersion:
+		profile.PromptVersion = BailianScopedContentPromptVersion
+	}
+	return profile
+}
+
+// ScopedContentProfileForPrompt reprojects a frozen variant from the current
+// qualified base route so a route or pricing change cannot alter a proposal.
+func ScopedContentProfileForPrompt(profile aicapability.ModelProfile, prompt string) aicapability.ModelProfile {
+	profile = ScopedContentProfile(profile)
+	if prompt == BailianProjectSellingPointsPromptVersion && profile.PromptVersion == BailianScopedContentPromptVersion &&
+		profile.AdapterKind == "bailian-responses" && profile.AdapterPolicyVersion == aicapability.BailianMediumResponsesPolicy &&
+		profile.BillingMode != aicapability.ModelUsageOnly && profile.MaximumPromptTokens <= 8000 && profile.MaximumCompletionTokens <= 500 {
+		profile.PromptVersion = prompt
+		profile.AdapterPolicyVersion = aicapability.BailianProjectSellingPointsPolicy
 	}
 	return profile
 }

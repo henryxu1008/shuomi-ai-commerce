@@ -74,6 +74,43 @@ it("retains a dispatched SHEIN timeout as UNKNOWN and reads the original result 
 
 const storeId = "11111111-1111-4111-8111-11111111111a";
 const operationKey = "22222222-2222-4222-8222-22222222222b";
+
+it("allows project plan generation to use the governed model window", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost");
+  authState.token = "fixture";
+  authState.identity = { userId: "user-a" };
+  const fetcher = vi.fn<typeof fetch>((_url, init) => new Promise(resolve => {
+    init?.signal?.addEventListener("abort", () => resolve(Response.json({ code: "OUTCOME_UNKNOWN" }, { status: 503 })), { once: true });
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const path = ["chat", "conversations", storeId, "project-plans"];
+  const pending = call(POST, new NextRequest("http://localhost/api/workbench/" + path.join("/"), {
+    method: "POST",
+    headers: { cookie: "shuomi_effective_organization=org-b", Origin: "http://localhost", "Content-Type": "application/json",
+      "Idempotency-Key": operationKey, "X-Expected-Organization-ID": "org-b", "X-Expected-User-ID": "user-a" },
+    body: JSON.stringify({ requirement: "创建杯子选品项目" }),
+  }), path);
+  await vi.advanceTimersByTimeAsync(90_000);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(35_000);
+  const response = await pending;
+  expect(response.status).toBe(503);
+  expect((await response.json()).code).toBe("OUTCOME_UNKNOWN");
+  expect(fetcher).toHaveBeenCalledOnce();
+
+  fetcher.mockResolvedValueOnce(Response.json({ id: storeId, requirement: "创建杯子选品项目", state: "PROCESSING" }));
+  const receiptPath = [...path, operationKey];
+  const receipt = await call(GET, new NextRequest("http://localhost/api/workbench/" + receiptPath.join("/"), {
+    headers: { cookie: "shuomi_effective_organization=org-b", "X-Expected-Organization-ID": "org-b", "X-Expected-User-ID": "user-a" },
+  }), receiptPath);
+  expect(receipt.status).toBe(200);
+  expect((await receipt.json()).state).toBe("PROCESSING");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(String(fetcher.mock.calls[1][0])).toMatch(new RegExp(`/project-plans/${operationKey}$`));
+});
+
 const sourceAccountId = "018f1f0e-7b5d-7c3a-8a11-1234567890ab";
 const sourceAccountPayload = {
   schemaVersion: 1,

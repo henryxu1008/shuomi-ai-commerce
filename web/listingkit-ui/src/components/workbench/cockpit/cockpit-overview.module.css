@@ -289,7 +289,15 @@
 
 @container cockpit (min-width: 760px) {
   .heroGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .hero { min-height: 330px; }
+  .hero { min-height: 282px; }
+  .earth { width: 32%; max-width: 192px; }
+  .taskPanel { padding: 16px 22px; }
+  .taskHeader { padding-bottom: 8px; }
+  .taskMetrics { margin-block: 8px; }
+  .taskMetric { min-height: 48px; }
+  .taskList { gap: 4px; }
+  .taskRow { padding-block: 4px; }
+  .taskFooter { margin-block-start: 8px; }
 }
 
 @container cockpit (min-width: 970px) {

@@ -2,12 +2,15 @@ package einoplanner
 
 import (
 	"context"
+	"encoding/json"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,6 +44,283 @@ func TestPrepareBindsServerScopeAndExactHistory(t *testing.T) {
 	require.NotEqual(t, prepared.Quote.InputHash, changed.Quote.InputHash)
 }
 
+func TestBailianProjectStepFitsPlanningBudgetWithExistingMessages(t *testing.T) {
+	profile := testProfile()
+	profile.AdapterKind = string(einomodel.AdapterBailianResponses)
+	profile.AdapterPolicyVersion = einomodel.BailianResponsesPolicy
+	profile.PromptVersion = BailianProductContextPromptVersion
+	profile.MaximumPromptTokens = 2400
+	profile.MaximumCompletionTokens = 400
+	owner := aiworkbench.Scope{OrganizationID: "111111111111111111", ActorID: "222222222222222222"}
+	frozen := aiworkbench.FrozenScope{
+		Owner: owner, MemberID: "222222222222222222", ConversationID: "conversation-1",
+		Scope: aiworkbench.BusinessScope{
+			Version: aiworkbench.BusinessScopeVersion, Kind: "project", ProjectID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+		},
+		ProjectRevision: 1,
+		ModelInput: aiworkbench.ScopeModelInput{
+			ProjectTitle: "600mL 合成不锈钢保温杯英文标题与卖点拟写",
+			ProjectGoal: "先根据商品资料拟写一条适合美国市场的英文标题，审核采用后再拟写英文卖点。两个步骤分别确认。" +
+				"保留已核实的容量、材质和规格等信息，避免加入资料中没有提供的性能承诺。",
+		},
+	}
+	selection := aiworkbench.TaskSelection{
+		Subject: aiworkbench.Subject{
+			Kind: "own_product", ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", CatalogVersion: "4",
+			PublicationID: "own-cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+		},
+		Capability: aiworkbench.ContentTaskKind,
+		Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true},
+	}
+	history := []aiworkbench.Message{
+		{ID: "message-1", ConversationID: frozen.ConversationID, Sequence: 1, Author: aiworkbench.AuthorUser,
+			Content: "先写这款合成保温杯的英文标题，只使用已有商品资料，不添加没有确认的信息。采用标题后再处理卖点。" +
+				"本轮只准备审核用的标题建议，保留容量和材质，措辞自然，便于我和现有标题逐项比较。"},
+		{ID: "message-2", ConversationID: frozen.ConversationID, Sequence: 2, Author: aiworkbench.AuthorUser,
+			Content: "请为已选的保温杯拟一条美式英文标题，只处理标题字段，沿用已确认的商品事实。"},
+	}
+	request := Request{
+		Scope: owner, MemberID: frozen.MemberID, InvocationID: "invocation-1",
+		FrozenScope: &frozen, TaskSelection: &selection, History: history, Profile: profile,
+		ProductContext: &ProductContext{Title: "600mL Stainless Steel Insulated Bottle"},
+	}
+
+	prepared, err := Prepare(request)
+	require.NoError(t, err)
+	require.LessOrEqual(t, prepared.Quote.MaximumTokens, int64(2800))
+	t.Logf("bounded title step: %d input tokens, %d output tokens", prepared.Quote.MaximumTokens-profile.MaximumCompletionTokens, profile.MaximumCompletionTokens)
+	prompt := prepared.Identity.Prompt
+	require.Contains(t, prompt, frozen.ModelInput.ProjectTitle)
+	require.Contains(t, prompt, request.ProductContext.Title)
+	require.Contains(t, prompt, `"targetLanguage":"en-US"`)
+	require.Contains(t, prompt, `"title":true`)
+	require.Contains(t, prompt, history[0].Content)
+	require.Contains(t, prompt, history[1].Content)
+	require.NotContains(t, prompt, frozen.ModelInput.ProjectGoal)
+	require.NotContains(t, prompt, selection.Subject.ID)
+
+	replayed, err := Prepare(request)
+	require.NoError(t, err)
+	require.Equal(t, prepared, replayed)
+
+	changedSelection := selection
+	changedSelection.Subject.CatalogVersion = "5"
+	changed := request
+	changed.TaskSelection = &changedSelection
+	differentProductVersion, err := Prepare(changed)
+	require.NoError(t, err)
+	require.NotEqual(t, prepared.Quote.InputHash, differentProductVersion.Quote.InputHash)
+
+	changedScope := frozen
+	changedScope.ProjectRevision++
+	changed = request
+	changed.FrozenScope = &changedScope
+	differentRevision, err := Prepare(changed)
+	require.NoError(t, err)
+	require.NotEqual(t, prepared.Quote.InputHash, differentRevision.Quote.InputHash)
+
+	wide := request
+	wide.Profile.MaximumPromptTokens = 4096
+	full, err := Prepare(wide)
+	require.NoError(t, err)
+	require.Contains(t, full.Identity.Prompt, frozen.ModelInput.ProjectGoal)
+	require.Contains(t, full.Identity.Prompt, selection.Subject.ID)
+	t.Logf("full title step: %d input tokens", full.Quote.MaximumTokens-profile.MaximumCompletionTokens)
+
+	sellingPoints := selection
+	sellingPoints.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}
+	nextStep := request
+	nextStep.TaskSelection = &sellingPoints
+	nextStep.History = append([]aiworkbench.Message(nil), history...)
+	nextStep.History[1].Content = "请按已确认的信息拟写美式英文卖点，只处理卖点字段。"
+	next, err := Prepare(nextStep)
+	require.NoError(t, err)
+	require.Contains(t, next.Identity.Prompt, nextStep.History[1].Content)
+	require.Contains(t, next.Identity.Prompt, `"task_selection":{"targetLanguage":"en-US","sellingPoints":true}`)
+	require.LessOrEqual(t, next.Quote.MaximumTokens, int64(2800))
+
+	structured := request
+	structured.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+	retry := history[1]
+	retry.ID, retry.Sequence = "message-3", 3
+	structured.History = append(append([]aiworkbench.Message(nil), history...), retry)
+	retryPlan, err := Prepare(structured)
+	require.NoError(t, err)
+	require.LessOrEqual(t, retryPlan.Quote.MaximumTokens, int64(2800))
+	require.True(t, retryPlan.Identity.ChatProjectStep)
+	require.Equal(t, 2, strings.Count(retryPlan.Identity.Prompt, history[1].Content))
+	require.Contains(t, retryPlan.Identity.Prompt, request.ProductContext.Title)
+	require.Contains(t, retryPlan.Identity.Prompt, `"targetLanguage":"en-US"`)
+	require.NotContains(t, retryPlan.Identity.Prompt, frozen.ModelInput.ProjectGoal)
+
+	fourth := retry
+	fourth.ID, fourth.Sequence = "message-4", 4
+	fourth.Content = "请按已选资料拟写一条美式英文标题供审核，仅处理标题。"
+	brief := structured
+	brief.Profile.AdapterPolicyVersion = aicapability.BailianBriefProjectStepPolicy
+	brief.History = append(append([]aiworkbench.Message(nil), structured.History...), fourth)
+	briefPlan, err := Prepare(brief)
+	require.NoError(t, err)
+	require.True(t, briefPlan.Identity.ChatProjectStep)
+	require.Contains(t, briefPlan.Identity.System, "never draft product copy")
+	require.LessOrEqual(t, briefPlan.Quote.MaximumTokens, int64(2800))
+	require.NotEqual(t, retryPlan.Quote.InputHash, briefPlan.Quote.InputHash)
+	t.Logf("four turns, brief format: %d input tokens, %d output tokens", briefPlan.Quote.MaximumTokens-profile.MaximumCompletionTokens, profile.MaximumCompletionTokens)
+	var modelInput struct {
+		History [][]string
+	}
+	require.NoError(t, json.Unmarshal([]byte(briefPlan.Identity.Prompt), &modelInput))
+	require.Len(t, modelInput.History, 4)
+	for index, message := range brief.History {
+		require.Equal(t, []string{string(message.Author), message.Content}, modelInput.History[index])
+	}
+
+	expectSame, err := Prepare(structured)
+	require.NoError(t, err)
+	require.Equal(t, retryPlan, expectSame)
+	oldAgain, err := Prepare(request)
+	require.NoError(t, err)
+	require.Equal(t, prepared, oldAgain)
+	wrongPolicy := structured
+	wrongPolicy.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+	_, err = Prepare(wrongPolicy)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+
+	withoutProject := frozen
+	withoutProject.Scope = aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
+	withoutProject.ProjectRevision, withoutProject.ModelInput = 0, aiworkbench.ScopeModelInput{}
+	structured.FrozenScope = &withoutProject
+	_, err = Prepare(structured)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+
+	tooLong := request
+	tooLong.History = append(append([]aiworkbench.Message(nil), history...), aiworkbench.Message{
+		ID: "message-3", ConversationID: frozen.ConversationID, Sequence: 3, Author: aiworkbench.AuthorUser,
+		Content: strings.Repeat("补充内容", 100),
+	})
+	_, err = Prepare(tooLong)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+}
+
+func TestBailianBusinessPlanningFitsTwoMessagesAtExistingLimit(t *testing.T) {
+	profile := testProfile()
+	profile.AdapterKind = string(einomodel.AdapterBailianResponses)
+	profile.AdapterPolicyVersion = einomodel.BailianShortBusinessPolicy
+	profile.PromptVersion = BailianProductContextPromptVersion
+	profile.MaximumPromptTokens = 2400
+	profile.MaximumCompletionTokens = 400
+	owner := aiworkbench.Scope{OrganizationID: "111111111111111111", ActorID: "222222222222222222"}
+	frozen := aiworkbench.FrozenScope{
+		Owner: owner, ConversationID: "conversation-1", MemberID: "333333333333333333",
+		Scope: aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"},
+	}
+	selection := aiworkbench.TaskSelection{
+		Subject: aiworkbench.Subject{Kind: "own_product", ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			CatalogVersion: "2", PublicationID: "review:" + strings.Repeat("a", 64)},
+		Capability: aiworkbench.ContentTaskKind,
+		Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true},
+	}
+	history := []aiworkbench.Message{
+		{ID: "message-1", ConversationID: frozen.ConversationID, Sequence: 1, Author: aiworkbench.AuthorUser,
+			Content: "请为已选商品拟一份英文描述方案。仅用已保存的资料，保留核实的颜色尺码，省略内部备注，生成后交人工审核。"},
+		{ID: "message-2", ConversationID: frozen.ConversationID, Sequence: 2, Author: aiworkbench.AuthorUser,
+			Content: "请保留黑白颜色和已标注的尺码范围。只规划英文描述，依据原商品信息准备草稿并请人工审核，不要增加新规格。"},
+	}
+	request := Request{Scope: owner, MemberID: frozen.MemberID, InvocationID: "invocation-1",
+		FrozenScope: &frozen, TaskSelection: &selection, Profile: profile,
+		History: history[:1], ProductContext: &ProductContext{Title: "Black and White Cotton T-Shirt", Description: "Cotton shirt in black and white."}}
+	single, err := Prepare(request)
+	require.NoError(t, err)
+	require.Contains(t, single.Identity.Prompt, selection.Subject.ID, "the previously admitted envelope keeps its original representation")
+	require.NotContains(t, single.Identity.Prompt, `"selected_context_digest"`)
+
+	request.History = history
+	standard := request
+	standard.Profile.AdapterPolicyVersion = einomodel.BailianResponsesPolicy
+	_, err = Prepare(standard)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+	prepared, err := Prepare(request)
+	require.NoError(t, err)
+	require.LessOrEqual(t, prepared.Quote.MaximumTokens, int64(2800))
+	require.Contains(t, prepared.Identity.Prompt, history[0].Content)
+	require.Contains(t, prepared.Identity.Prompt, history[1].Content)
+	require.Contains(t, prepared.Identity.Prompt, request.ProductContext.Description)
+	require.Contains(t, prepared.Identity.Prompt, `"task_selection":{"targetLanguage":"en-US","description":true}`)
+	require.Contains(t, prepared.Identity.Prompt, `"selected_context_digest"`)
+	require.NotContains(t, prepared.Identity.Prompt, selection.Subject.ID)
+	replayed, err := Prepare(request)
+	require.NoError(t, err)
+	require.Equal(t, prepared, replayed)
+
+	structured := request
+	structured.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+	for _, currentHistory := range [][]aiworkbench.Message{history, append(append([]aiworkbench.Message(nil), history...), aiworkbench.Message{
+		ID: "message-3", ConversationID: frozen.ConversationID, Sequence: 3, Author: aiworkbench.AuthorUser,
+		Content: "继续只规划同一件商品的英文描述，保留已核实的颜色和尺码。",
+	})} {
+		structured.History = currentHistory
+		withSchema, err := Prepare(structured)
+		require.NoError(t, err)
+		require.True(t, withSchema.Identity.ChatGeneralProduct)
+		require.Contains(t, withSchema.Identity.System, "If clear: READY, one sentence each.")
+		require.Contains(t, withSchema.Identity.System, "Else CLARIFY: ask, empty goal.")
+		require.False(t, withSchema.Identity.ChatProjectStep)
+		require.LessOrEqual(t, withSchema.Quote.MaximumTokens, int64(2800))
+		for _, message := range currentHistory {
+			require.Contains(t, withSchema.Identity.Prompt, message.Content)
+		}
+		require.Contains(t, withSchema.Identity.Prompt, request.ProductContext.Description)
+		require.Contains(t, withSchema.Identity.Prompt, `"task_selection":{"targetLanguage":"en-US","description":true}`)
+		require.NotEqual(t, prepared.Quote.ProfileDigest, withSchema.Quote.ProfileDigest)
+		same, err := Prepare(structured)
+		require.NoError(t, err)
+		require.Equal(t, withSchema.Quote, same.Quote)
+	}
+	selectedStore := frozen
+	selectedStore.StoreChoice = &aiworkbench.StoreChoiceScope{
+		Kind: "store",
+		Store: &aiworkbench.SelectedStoreScope{StoreID: "s", Name: "Shop", Platform: "shein",
+			StoreVersion: 1, ConnectionVersion: 1, ObservedAt: "2026-12-05T12:00:00Z"},
+	}
+	withStore := structured
+	withStore.History = history[:1]
+	withStore.FrozenScope = &selectedStore
+	_, err = Prepare(withStore)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+	withStore.Profile = profile
+	storePlan, err := Prepare(withStore)
+	require.NoError(t, err)
+	require.Contains(t, storePlan.Identity.Prompt, `"store_name":"Shop"`)
+	require.False(t, storePlan.Identity.ChatGeneralProduct)
+
+	clearedStore := frozen
+	clearedStore.StoreChoice = &aiworkbench.StoreChoiceScope{Kind: "none"}
+	withoutStore := structured
+	withoutStore.FrozenScope = &clearedStore
+	clearedPlan, err := Prepare(withoutStore)
+	require.NoError(t, err)
+	require.True(t, clearedPlan.Identity.ChatGeneralProduct)
+
+	noScope := structured
+	noScope.FrozenScope = nil
+	_, err = Prepare(noScope)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+	oldAgain, err := Prepare(request)
+	require.NoError(t, err)
+	require.Equal(t, prepared.Quote, oldAgain.Quote)
+
+	newSelection := selection
+	newSelection.Subject.CatalogVersion = "3"
+	request.TaskSelection = &newSelection
+	newVersion, err := Prepare(request)
+	require.NoError(t, err)
+	require.NotEqual(t, prepared.Quote.InputHash, newVersion.Quote.InputHash)
+
+	request.History[1].Content = strings.Repeat("补充说明", 100)
+	_, err = Prepare(request)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+}
+
 func TestStrictPlanningDecisionRejectsModelSelectedExecutionFacts(t *testing.T) {
 	for _, raw := range []string{
 		`{"mode":"READY","assistant_text":"Okay","goal_summary":"Title","operation_id":"other"}`,
@@ -55,6 +335,34 @@ func TestStrictPlanningDecisionRejectsModelSelectedExecutionFacts(t *testing.T) 
 	decision, err := ParseDecision(`{"mode":"READY","assistant_text":"I can suggest a title.","goal_summary":"Improve the saved product title"}`)
 	require.NoError(t, err)
 	require.Equal(t, aiworkbench.PlanReady, decision.Mode)
+}
+
+func TestShortDescriptionDecisionUsesOneBriefField(t *testing.T) {
+	ready, err := parseShortDescriptionDecision(`{"goal":"整理简短的英文商品描述"}`)
+	require.NoError(t, err)
+	require.Equal(t, aiworkbench.PlanReady, ready.Mode)
+	require.Equal(t, "整理简短的英文商品描述", ready.GoalSummary)
+	require.NotEmpty(t, ready.AssistantText)
+
+	clarify, err := parseShortDescriptionDecision(`{"question":"需要什么样的语气？"}`)
+	require.NoError(t, err)
+	require.Equal(t, aiworkbench.PlanClarify, clarify.Mode)
+	require.Equal(t, "需要什么样的语气？", clarify.AssistantText)
+	require.Empty(t, clarify.GoalSummary)
+
+	for _, raw := range []string{
+		`{"goal":"one","goal":"two"}`,
+		`{"goal":"short description","question":"tone?"}`,
+		`{"goal":"short description","product_id":"other"}`,
+		`{"goal":"short description"`,
+		`{"goal":null}`,
+		`{"goal":" "` + `"}`,
+		`{"goal":"` + strings.Repeat("文", 54) + `"}`,
+		`{"mode":"READY","assistant_text":"Review","goal_summary":"Description"}`,
+	} {
+		_, err := parseShortDescriptionDecision(raw)
+		require.Error(t, err, raw)
+	}
 }
 
 func TestSelectedProductContextIsBoundToV4PlanningInput(t *testing.T) {
@@ -106,4 +414,61 @@ func TestStoreChoiceChangesOnlyTheCurrentTarget(t *testing.T) {
 	require.NotContains(t, cleared.Identity.Prompt, "original-A")
 	require.NotContains(t, cleared.Identity.Prompt, "selected-B")
 	require.NotEqual(t, changed.Quote.InputHash, cleared.Quote.InputHash)
+}
+
+type projectStepFixtureGenerator string
+
+func (g projectStepFixtureGenerator) Generate(_ context.Context, _ aicapability.TextInputIdentity, _ aicapability.TextQuote, validate func(string) error) (einomodel.TextOutput, error) {
+	return einomodel.TextOutput{Content: string(g)}, validate(string(g))
+}
+
+func TestBailianBriefProjectStepDecisions(t *testing.T) {
+	quote := func(mode, value string) string {
+		raw, err := json.Marshal(map[string]string{"mode": mode, "text": value})
+		require.NoError(t, err)
+		return string(raw)
+	}
+	prepared := Prepared{Identity: aicapability.TextInputIdentity{Profile: testProfile()}}
+	prepared.Identity.Profile.AdapterPolicyVersion = aicapability.BailianBriefProjectStepPolicy
+	decide := func(raw string) (Decision, error) {
+		planner := Planner{Text: projectStepFixtureGenerator(raw)}
+		return planner.Decide(context.Background(), prepared)
+	}
+	for _, goal := range []string{
+		"Plan a US English title",
+		strings.Repeat("杯", 48),
+		strings.Repeat("𠮷", 48),
+	} {
+		ready, err := decide(quote("READY", goal))
+		require.NoError(t, err)
+		require.Equal(t, aiworkbench.PlanReady, ready.Mode)
+		require.Equal(t, goal, ready.GoalSummary)
+		require.Equal(t, "请核对本次内容方案，确认后开始生成。", ready.AssistantText)
+	}
+	clarify, err := decide(quote("CLARIFY", "要突出哪项已确认的商品信息？"))
+	require.NoError(t, err)
+	require.Equal(t, aiworkbench.PlanClarify, clarify.Mode)
+	require.Empty(t, clarify.GoalSummary)
+	require.Equal(t, "要突出哪项已确认的商品信息？", clarify.AssistantText)
+
+	for _, raw := range []string{
+		quote("READY", strings.Repeat("杯", 49)),
+		quote("CLARIFY", strings.Repeat("𠮷", 49)),
+		quote("READY", ""),
+		quote("CLARIFY", " 请补充要求"),
+		quote("OTHER", "goal"),
+		"{\"mode\":\"READY\",\"text\":null}",
+		"{\"mode\":\"READY\"}",
+		"{\"mode\":\"READY\",\"text\":\"goal\",\"text\":\"other\"}",
+		"{\"mode\":\"READY\",\"text\":\"goal\",\"assistant_text\":\"other\"}",
+	} {
+		_, err := decide(raw)
+		require.ErrorIs(t, err, einomodel.ErrInvalid, raw)
+	}
+
+	prepared.Identity.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+	old, err := decide(`{"mode":"READY","assistant_text":"旧方案","goal_summary":"旧目标"}`)
+	require.NoError(t, err)
+	require.Equal(t, "旧方案", old.AssistantText)
+	require.Equal(t, "旧目标", old.GoalSummary)
 }

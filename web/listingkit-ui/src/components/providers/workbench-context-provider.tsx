@@ -38,6 +38,7 @@ type WorkbenchContextValue = {
   aiWorkbenchAvailable: boolean;
   storageCapacityAvailable: boolean;
  projectCenterAvailable:boolean;
+ projectExecutionAvailable?:boolean;
  marketResearchAvailable?:boolean;
   storeObservationsAvailable: boolean;
   operationsCockpitAvailable: boolean;
@@ -237,6 +238,7 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       aiWorkbenchAvailable: currentContext?.aiWorkbenchAvailable === true,
       storageCapacityAvailable:currentContext?.storageCapacityAvailable===true,
  projectCenterAvailable:currentContext?.projectCenterAvailable===true,
+ projectExecutionAvailable:currentContext?.projectExecutionAvailable===true,
  marketResearchAvailable:currentContext?.marketResearchAvailable===true,
       storeObservationsAvailable: currentContext?.storeObservationsAvailable === true,
       operationsCockpitAvailable: currentContext?.operationsCockpitAvailable === true,

@@ -11,7 +11,7 @@ it("hydrates a single attributed SKU without promoting variant images or regener
  const output=prepareOwnProduct({...form,rows:form.rows});
  expect(output.variants?.[0]).toEqual({sourceId:"stable-id",title:"自定义SKU名",sku:"SKU",attributes:{颜色:"红色"},currency:"CNY",price:0,stock:0,images:[b,c]});
  expect(prepareOwnProduct({...form,title:"改商品名",rows:form.rows}).variants?.[0].title).toBe("自定义SKU名");
- expect(prepareOwnProduct({...form,rows:form.rows.map(row=>({...row,image:a}))}).variants?.[0].images).toEqual([a]);
+ expect(prepareOwnProduct({...form,rows:form.rows.map(row=>({...row,images:[c,b,a]}))}).variants?.[0].images).toEqual([c,b,a]);
 });
 it("preserves missing stock on edit when saved stock lacks an operator declaration",()=>{
  for(const stock of [undefined,7]){
