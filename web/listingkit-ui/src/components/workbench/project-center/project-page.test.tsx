@@ -1,7 +1,8 @@
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {beforeEach,afterEach,it,expect,vi} from "vitest";
 import {ProjectPage} from "./project-page";
-import ActiveProjectList from "@/app/workbench/ai/projects/page";
+import ProjectLanding from "@/app/workbench/ai/projects/page";
+import ActiveProjectList from "@/app/workbench/ai/projects/active/page";
 import RecentProjectList from "@/app/workbench/ai/projects/recent/page";
 import ArchivedProjectList from "@/app/workbench/ai/projects/archived/page";
 import ProjectDetail from "@/app/workbench/ai/projects/[projectId]/page";
@@ -50,21 +51,67 @@ it("evaluates the selected steps before confirming and opens the original Chat",
  fireEvent.click(await screen.findByRole("button",{name:"进入当前步骤"}));
  await waitFor(()=>expect(f.push).toHaveBeenCalledWith("/workbench/ai/chat/"+roundId));
 });
+it("opens the guide at the bare project-center link without loading project records",async()=>{
+ render(await ProjectLanding({searchParams:Promise.resolve({})}));
+ expect(screen.getByRole("heading",{name:"一个项目，从目标到任务，再到最终成果"})).toBeVisible();
+ const nav=screen.getByRole("navigation",{name:"项目中心分类"});
+ expect(within(nav).getAllByRole("link").map(link=>link.textContent)).toEqual(["项目指南","项目模板","我的项目","已归档"]);
+ expect(within(nav).getByRole("link",{name:"项目指南"})).toHaveAttribute("aria-current","page");
+ expect(screen.getByRole("link",{name:"查看项目模板"})).toHaveAttribute("href","/workbench/ai/projects/templates");
+ await act(async()=>{});
+ expect(f.request).not.toHaveBeenCalled();
+ expect(f.overview).not.toHaveBeenCalled();
+});
+
+it("keeps filtered project-center links on the project list",async()=>{
+ render(await ProjectLanding({searchParams:Promise.resolve({search:"已保存的筛选"})}));
+ expect(screen.getByRole("textbox",{name:"搜索项目"})).toHaveValue("已保存的筛选");
+ await waitFor(()=>expect(f.request).toHaveBeenCalled());
+ expect(new URLSearchParams(f.request.mock.lastCall![1].slice(1)).get("search")).toBe("已保存的筛选");
+});
+
+it("uses the existing lookup only after confirming a project-name search",async()=>{
+ render(<ProjectPage/>);
+ await screen.findByText("还没有项目");
+ const search=screen.getByRole("textbox",{name:"搜索项目"});
+ const previousReads=f.request.mock.calls.length;
+ fireEvent.change(search,{target:{value:"商品资料"}});
+ expect(f.request).toHaveBeenCalledTimes(previousReads);
+ fireEvent.submit(search.closest("form")!);
+ await waitFor(()=>expect(new URLSearchParams(f.request.mock.lastCall![1].slice(1)).get("search")).toBe("商品资料"));
+ fireEvent.click(screen.getByRole("button",{name:"重置"}));
+ expect(search).toHaveValue("");
+ await waitFor(()=>expect(new URLSearchParams(f.request.mock.lastCall![1].slice(1)).get("search")).toBe(""));
+});
+
+it("shows that later pages may still match an execution status",async()=>{
+ f.request.mockImplementation(async (_scope,path)=>{
+  const query=new URLSearchParams(path.slice(1));
+  return query.get("after")==="next-page"?{projects:[p],next:""}:{projects:[],next:"next-page"};
+ });
+ render(<ProjectPage initialFilters={{search:"",kind:"",workScope:"",storeId:"",status:"ACTIVE"}} />);
+ expect(await screen.findByText("当前页没有符合条件的项目")).toBeVisible();
+ expect(screen.getByText("可以加载更多项目，继续查找。")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"加载更多"}));
+ await screen.findByRole("link",{name:"查看详情 "+p.title});
+});
+
 it.each(["active","recent","templates","archived"] as const)("exposes all project views and marks %s as current",async mode=>{
  f.request.mockResolvedValue({projects:[],templates:[],next:""});
  render(<ProjectPage mode={mode}/>);
- const nav=screen.getByRole("navigation",{name:"项目视图"});
- for(const [label,path] of [["我的项目","active"],["最近访问","recent"],["项目模板","templates"],["已归档","archived"]]){
+ const nav=screen.getByRole("navigation",{name:"项目中心分类"});
+ for(const [label,path] of [["项目指南",""],["项目模板","/templates"],["我的项目","/active"],["已归档","/archived"]]){
   const link=within(nav).getByRole("link",{name:label});
-  expect(link).toHaveAttribute("href",`/workbench/ai/projects/${path}`);
-  if(path===mode) expect(link).toHaveAttribute("aria-current","page");
+  expect(link).toHaveAttribute("href",`/workbench/ai/projects${path}`);
+  if(path===(mode==="recent"?"/active":"/"+mode)) expect(link).toHaveAttribute("aria-current","page");
   else expect(link).not.toHaveAttribute("aria-current");
  }
+ if(mode==="active") expect(screen.getByRole("link",{name:"最近访问"})).toHaveAttribute("href","/workbench/ai/projects/recent");
  await waitFor(()=>expect(f.request).toHaveBeenCalled());
 });
 
 it.each([
-  {view: "active", Page: ActiveProjectList, path: "/workbench/ai/projects", open: /查看详情/},
+  {view: "active", Page: ActiveProjectList, path: "/workbench/ai/projects/active", open: /查看详情/},
   {view: "recent", Page: RecentProjectList, path: "/workbench/ai/projects/recent", open: /继续项目/},
   {view: "archived", Page: ArchivedProjectList, path: "/workbench/ai/projects/archived", open: /查看归档/},
 ] as const)("returns from a $view project to its filtered list", async ({view, Page, path, open}) => {
@@ -73,8 +120,10 @@ it.each([
     ? {id, revision: 1, replayed: false}
     : requestPath === "/" + id ? {...p, archived: view === "archived"} : {projects: [p], next: ""});
   const list = render(await Page({searchParams: Promise.resolve({})}));
+  fireEvent.click(screen.getByText("更多筛选"));
   await screen.findByRole("option", {name: "授权一号店"});
   fireEvent.change(screen.getByRole("textbox", {name: "搜索项目"}), {target: {value: filters.search}});
+  fireEvent.click(screen.getByRole("button", {name: "确定"}));
   fireEvent.change(screen.getByRole("combobox", {name: "项目类型"}), {target: {value: filters.kind}});
   fireEvent.change(screen.getByRole("combobox", {name: "关联店铺"}), {target: {value: "store:store-a"}});
   const details = new URL((await screen.findByRole("link", {name: open})).getAttribute("href")!, "https://workbench.invalid");
@@ -114,6 +163,7 @@ it.each([{}, {from: "https://elsewhere.invalid/projects", search: "原搜索"}, 
 
 it("shows full private metrics, scopes store filters and clears them on reset",async()=>{
  render(<ProjectPage/>);fireEvent.click(screen.getByText("查看项目概况"));await screen.findByText("35");expect(screen.getByText("店铺 20 · 非店铺 15")).toBeVisible();expect(screen.getByRole("heading",{name:"项目中心",level:1})).toBeVisible();
+ fireEvent.click(screen.getByText("更多筛选"));
  const store=screen.getByRole("combobox",{name:"关联店铺"});expect(store).toHaveValue("scope:all");fireEvent.change(store,{target:{value:"store:store-a"}});
  await waitFor(()=>expect(f.request.mock.calls.some(c=>{const q=new URLSearchParams(c[1].slice(1));return q.get("storeId")==="store-a" && q.get("workScope")==="store";})).toBe(true));fireEvent.change(store,{target:{value:"scope:general"}});await waitFor(()=>expect(f.request.mock.calls.some(c=>{const q=new URLSearchParams(c[1].slice(1));return q.get("workScope")==="general" && q.get("storeId")==="";})).toBe(true));fireEvent.click(screen.getByRole("button",{name:"重置"}));expect(store).toHaveValue("scope:all");
  await waitFor(()=>expect(new URLSearchParams(f.request.mock.lastCall![1].slice(1)).get("storeId")).toBe(""));expect(screen.getAllByRole("heading",{name:"项目中心",level:1})).toHaveLength(1);
