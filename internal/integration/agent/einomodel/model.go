@@ -192,9 +192,20 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 	}
 	p.profile = snapshot.ExecutionModelProfile
 	shortDescriptionPilot := in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion
+	projectSellingPoints := in.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion
 	boundedBailian := m.content && agentconfig.IsBailianContentPrompt(in.PromptVersion)
+	bailianPolicy := governed.BailianResponsesPolicy
+	if projectSellingPoints {
+		bailianPolicy = aicapability.BailianProjectSellingPointsPolicy
+		if !m.content || !in.ContentSelection.SellingPointsOnly() || in.Binding.ContextKind != "own_product" ||
+			in.Binding.TargetPlatform != "product" || !in.WorkbenchContextRef.Valid() || !in.SkillVersionRef.Absent() ||
+			!in.ContextSnapshotRef.Absent() || snapshot.Template != nil || snapshot.KnowledgeBaseID != "" ||
+			snapshot.Request.ScriptSelected() || !snapshot.Request.ScheduledSource.Absent() {
+			return p, agent.ErrUnavailable
+		}
+	}
 	if boundedBailian && (p.profile.AdapterKind != string(governed.AdapterBailianResponses) ||
-		p.profile.AdapterPolicyVersion != governed.BailianResponsesPolicy || p.profile.PromptVersion != in.PromptVersion) {
+		p.profile.AdapterPolicyVersion != bailianPolicy || p.profile.PromptVersion != in.PromptVersion) {
 		return p, agent.ErrUnavailable
 	}
 	if shortDescriptionPilot &&
@@ -220,7 +231,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 	}
 	current, err := m.selectProfile(p.ctx, identity.OrganizationID)
 	if !in.WorkbenchContextRef.Absent() {
-		current = agentconfig.ScopedContentProfile(current)
+		current = agentconfig.ScopedContentProfileForPrompt(current, in.PromptVersion)
 	}
 	if err != nil || current != p.profile {
 		return p, agent.ErrUnavailable
@@ -294,6 +305,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		return p, err
 	}
 	allowedTools := m.tools
+	if projectSellingPoints {
+		allowedTools = nil
+	}
 	if m.materials {
 		allowedTools = []commercetool.ToolRef{agentconfig.MaterialsInspectToolRef()}
 		if in.Binding.ContextKind == agent.CandidateRulesContextKind {
@@ -406,7 +420,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 	if p.skill != nil {
 		system += "\n" + skillMethodSystem
 	}
-	if shortDescriptionPilot {
+	if projectSellingPoints {
+		system = projectSellingPointsSystem
+	} else if shortDescriptionPilot {
 		system = shortDescriptionPilotSystem
 	} else if m.content {
 		contract, err := json.Marshal(struct {
@@ -450,6 +466,21 @@ func (m *AgentTextModel) Quote(ctx context.Context, in agent.ModelInput) (agent.
 
 func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {
 	result := agent.ModelResult{InvocationID: in.InvocationID}
+	projectSellingPoints := in.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion
+	if projectSellingPoints {
+		canonicalReads := 0
+		for _, observation := range in.History {
+			if observation.Tool.ID != "" {
+				if _, err := contentagent.CanonicalTextEvidence(observation); err != nil {
+					return result, agent.ErrUnavailable
+				}
+				canonicalReads++
+			}
+		}
+		if canonicalReads != 1 {
+			return result, agent.ErrUnavailable
+		}
+	}
 	if in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion && len(in.History) != 1 {
 		return result, agent.ErrUnavailable
 	}
@@ -467,7 +498,11 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 			return err
 		}
 		var decodeErr error
-		action, decodeErr = decodeModelAction(raw)
+		if projectSellingPoints {
+			action, decodeErr = decodeProjectSellingPoints(raw)
+		} else {
+			action, decodeErr = decodeModelAction(raw)
+		}
 		if decodeErr != nil {
 			reportActionOutputFailure(p.ctx, in.InvocationID, raw, decodeErr)
 			return decodeErr

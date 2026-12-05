@@ -331,6 +331,10 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		}
 		frozen = &f
 	}
+	projectStep, err := p.workbench.checkProjectStepPlanning(authidentity.WithAuthenticatedIdentity(ctx, identity), frozen)
+	if err != nil {
+		return nil, err
+	}
 	if fixed == nil && input.StoreChoice != nil {
 		return nil, aiworkbench.ErrUnavailable
 	}
@@ -400,15 +404,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if einoplanner.IsGeneralScopeWithoutStore(frozen) && governed.SupportsBailianGeneralProductPlanning(profile) {
 			routeInput.ChatGeneralProduct = true
 			structuredPolicy = aicapability.BailianGeneralProductStructuredPolicy
-		} else {
-			projectStep, err := p.workbench.checkProjectStepPlanning(ctx, frozen)
-			if err != nil {
-				return nil, err
-			}
-			if projectStep {
-				routeInput.ChatProjectStep = true
-				structuredPolicy = aicapability.BailianBriefProjectStepPolicy
-			}
+		} else if projectStep {
+			routeInput.ChatProjectStep = true
+			structuredPolicy = aicapability.BailianBriefProjectStepPolicy
 		}
 		if structuredPolicy != "" {
 			route, routeErr = p.routes.Resolve(ctx, routeInput)
@@ -557,22 +555,23 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if err != nil || prepared.Quote.InputHash != command.InputHash {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
-	if aicapability.BailianProjectStepFormat(profile.AdapterPolicyVersion) != "" {
-		priorGate := scopeGate
-		scopeGate = func(gateCtx context.Context) error {
-			if priorGate != nil {
-				if err := priorGate(gateCtx); err != nil {
-					return err
-				}
-			}
-			allowed, err := p.workbench.checkProjectStepPlanning(gateCtx, frozen)
-			if err != nil || !allowed {
+	if frozen != nil && frozen.Scope.Kind == "project" {
+		checkStep := func(gateCtx context.Context) error {
+			managed, err := p.workbench.checkProjectStepPlanning(gateCtx, frozen)
+			if err != nil || !managed && aicapability.BailianProjectStepFormat(profile.AdapterPolicyVersion) != "" {
 				return governed.ErrNotDispatched
 			}
 			return nil
 		}
-		if err := scopeGate(ctx); err != nil {
+		if err := checkStep(ctx); err != nil {
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
+		priorGate := scopeGate
+		scopeGate = func(gateCtx context.Context) error {
+			if err := priorGate(gateCtx); err != nil {
+				return err
+			}
+			return checkStep(gateCtx)
 		}
 	}
 	callCtx, cancel := context.WithDeadline(ctx, command.Deadline)
@@ -600,11 +599,17 @@ func (p *workbenchPlanner) buildProposal(ctx context.Context, c aiworkbench.Plan
 	if err != nil || i.TenantID != c.Scope.OrganizationID || i.UserID != c.Scope.ActorID {
 		return aiworkbench.ExecutionProposal{}, review.ErrForbidden
 	}
+	var projectStep bool
 	if c.FrozenScope != nil {
 		if !c.ScopeRef().Valid() {
 			return aiworkbench.ExecutionProposal{}, aiworkbench.ErrUnavailable
 		}
-		if err := p.workbench.scopes.reader.Check(authidentity.WithAuthenticatedIdentity(ctx, i), *c.FrozenScope, i.EffectiveMemberID, true); err != nil {
+		fresh := authidentity.WithAuthenticatedIdentity(ctx, i)
+		if err := p.workbench.scopes.reader.Check(fresh, *c.FrozenScope, i.EffectiveMemberID, true); err != nil {
+			return aiworkbench.ExecutionProposal{}, err
+		}
+		projectStep, err = p.workbench.checkProjectStepPlanning(fresh, c.FrozenScope)
+		if err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
 	}
@@ -625,7 +630,12 @@ func (p *workbenchPlanner) buildProposal(ctx context.Context, c aiworkbench.Plan
 		return aiworkbench.ExecutionProposal{}, err
 	}
 	if !c.ScopeRef().Absent() {
-		profile = agentconfig.ScopedContentProfile(profile)
+		prompt := ""
+		if selected := c.WorkScope.TaskSelection; projectStep && selected != nil && selected.Subject.Kind == "own_product" &&
+			selected.Parameters.SellingPointsOnly() && c.WorkScope.TemplateID == "" && c.WorkScope.KnowledgeBaseID == "" {
+			prompt = agentconfig.BailianProjectSellingPointsPromptVersion
+		}
+		profile = agentconfig.ScopedContentProfileForPrompt(profile, prompt)
 	}
 	rawProfile, err := json.Marshal(profile)
 	if err != nil {

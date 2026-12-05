@@ -248,6 +248,15 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 						{"USER", "只写英文标题，供我审核"},
 					}, input.History)
 				}
+				if strings.Contains(wire.Input, `"sellingPoints":true`) {
+					require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
+					if strings.Contains(wire.Input, "重新生成") {
+						answer = `{"mode":"READY","text":"重新生成英文卖点供审核"}`
+					} else {
+						answer = `{"mode":"READY","text":"生成英文卖点供审核"}`
+					}
+					break
+				}
 				require.Contains(t, wire.Input, `"title":true`)
 				require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
 				if strings.Contains(wire.Input, "只写英文标题，供我审核") {
@@ -277,7 +286,27 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			}
 		case 500:
 			require.Contains(t, wire.Input, "RemainingDecisions")
-			if withScript {
+			if len(wire.Text) != 0 {
+				require.JSONEq(t, aicapability.BailianProjectSellingPointsTextFormat, string(wire.Text))
+				require.Contains(t, wire.Input, "Reviewed own product title")
+				require.Contains(t, wire.Input, "product.canonical.inspect")
+				require.NotContains(t, wire.Input, "images.example.org")
+				if !strings.Contains(wire.Input, "重新生成英文卖点供审核") {
+					answer = `{"mode":"PROPOSE","selling_points":"incorrect type","evidence_ids":[],"unresolved":[]}`
+					break
+				}
+				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
+				require.NoError(t, err)
+				var shaped agent.Action
+				require.NoError(t, json.Unmarshal([]byte(ownContentFixtureProposal(t,
+					&http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "selling_points")), &shaped))
+				answer = fmt.Sprintf(`{"mode":"PROPOSE","selling_points":%s,"evidence_ids":[%q],"unresolved":[]}`,
+					shaped.Candidate.Changes[0].Value, shaped.Candidate.Changes[0].EvidenceIDs[0])
+			} else if strings.Contains(wire.Input, "根据已选资料拟写英文标题") {
+				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
+				require.NoError(t, err)
+				answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "title")
+			} else if withScript {
 				require.Contains(t, wire.Input, "Normalize exact saved facts")
 				require.Contains(t, wire.Input, "references/style.md")
 				require.NotContains(t, wire.Input, "SCRIPT_PRIVATE_MARKER")

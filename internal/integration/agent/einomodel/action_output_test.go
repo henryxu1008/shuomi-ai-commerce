@@ -104,3 +104,27 @@ func TestModelActionAcceptsOnlyTheCanonicalStringEncodedArray(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectSellingPointsConsumesNativeArrays(t *testing.T) {
+	action, err := decodeProjectSellingPoints(`{"mode":"PROPOSE","selling_points":["Steel body & lid","600 mL"],"evidence_ids":["canonical"],"unresolved":[]}`)
+	require.NoError(t, err)
+	require.Equal(t, "propose", action.Kind)
+	require.Len(t, action.Candidate.Changes, 1)
+	require.Equal(t, "selling_points", action.Candidate.Changes[0].Field)
+	require.Equal(t, `["Steel body & lid","600 mL"]`, action.Candidate.Changes[0].Value)
+	require.Equal(t, []string{"canonical"}, action.Candidate.Changes[0].EvidenceIDs)
+
+	action, err = decodeProjectSellingPoints(`{"mode":"INTERRUPT","selling_points":[],"evidence_ids":[],"unresolved":["Confirm the material"]}`)
+	require.NoError(t, err)
+	require.Equal(t, "interrupt", action.Kind)
+	for _, raw := range []string{
+		`{"mode":"PROPOSE","selling_points":"[]","evidence_ids":["c"],"unresolved":[]}`,
+		`{"mode":"PROPOSE","selling_points":["600 mL"],"evidence_ids":[],"unresolved":[]}`,
+		`{"mode":"PROPOSE","selling_points":["600 mL"],"evidence_ids":["c"],"unresolved":null}`,
+		`{"mode":"INTERRUPT","mode":"PROPOSE","selling_points":["600 mL"],"evidence_ids":["c"],"unresolved":[]}`,
+		`{"mode":"INTERRUPT","selling_points":["600 mL"],"evidence_ids":[],"unresolved":["Confirm facts"]}`,
+	} {
+		_, err := decodeProjectSellingPoints(raw)
+		require.Error(t, err, raw)
+	}
+}

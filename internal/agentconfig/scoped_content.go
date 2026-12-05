@@ -13,11 +13,11 @@ func IsShortDescriptionPilotPrompt(prompt string) bool {
 
 func ValidContentPrompt(prompt string, ref agent.WorkbenchContextRef) bool {
 	return ref.Absent() && (prompt == ContentPromptVersion || prompt == BailianContentPromptVersion) ||
-		ref.Valid() && (prompt == ScopedContentPromptVersion || prompt == BailianScopedContentPromptVersion || prompt == ShortDescriptionPilotPromptVersion)
+		ref.Valid() && (prompt == ScopedContentPromptVersion || prompt == BailianScopedContentPromptVersion || prompt == BailianProjectSellingPointsPromptVersion || prompt == ShortDescriptionPilotPromptVersion)
 }
 
 func IsBailianContentPrompt(prompt string) bool {
-	return prompt == BailianContentPromptVersion || prompt == BailianScopedContentPromptVersion
+	return prompt == BailianContentPromptVersion || prompt == BailianScopedContentPromptVersion || prompt == BailianProjectSellingPointsPromptVersion
 }
 
 // ScopedContentProfile is the registered prompt variant of the currently
@@ -32,6 +32,19 @@ func ScopedContentProfile(profile aicapability.ModelProfile) aicapability.ModelP
 		profile.PromptVersion = ScopedContentPromptVersion
 	case BailianContentPromptVersion:
 		profile.PromptVersion = BailianScopedContentPromptVersion
+	}
+	return profile
+}
+
+// ScopedContentProfileForPrompt reprojects a frozen variant from the current
+// qualified base route so a route or pricing change cannot alter a proposal.
+func ScopedContentProfileForPrompt(profile aicapability.ModelProfile, prompt string) aicapability.ModelProfile {
+	profile = ScopedContentProfile(profile)
+	if prompt == BailianProjectSellingPointsPromptVersion && profile.PromptVersion == BailianScopedContentPromptVersion &&
+		profile.AdapterKind == "bailian-responses" && profile.AdapterPolicyVersion == aicapability.BailianMediumResponsesPolicy &&
+		profile.BillingMode != aicapability.ModelUsageOnly && profile.MaximumPromptTokens <= 8000 && profile.MaximumCompletionTokens <= 500 {
+		profile.PromptVersion = prompt
+		profile.AdapterPolicyVersion = aicapability.BailianProjectSellingPointsPolicy
 	}
 	return profile
 }

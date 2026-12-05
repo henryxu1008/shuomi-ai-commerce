@@ -261,7 +261,7 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	}
 	profile, err := a.selectTitleProfile(ctx, scope.OrganizationID)
 	if !workbench.Absent() {
-		profile = agentconfig.ScopedContentProfile(profile)
+		profile = agentconfig.ScopedContentProfileForPrompt(profile, expectedProfile.PromptVersion)
 	}
 	if err != nil || profile.Validate() != nil || (expectedProfile.Validate() == nil && profile != expectedProfile) {
 		return agent.Request{}, agent.ErrUnavailable

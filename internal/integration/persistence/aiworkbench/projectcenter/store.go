@@ -216,7 +216,7 @@ func mutate(tx *gorm.DB, s pc.Scope, key string, c pc.Command, now time.Time) (s
 	}
 	changes := map[string]any{"revision": r.Revision + 1, "updated_at": now}
 	switch c.Operation {
-	case pc.ExecutionStart, pc.ExecutionPause, pc.ExecutionResume, pc.ExecutionStop, pc.ExecutionFinishStop, pc.ExecutionRegister, pc.ExecutionEdit, pc.ExecutionReconfirm:
+	case pc.ExecutionStart, pc.ExecutionPause, pc.ExecutionResume, pc.ExecutionStop, pc.ExecutionFinishStop, pc.ExecutionRegister, pc.ExecutionEdit, pc.ExecutionReconfirm, pc.ExecutionRetry:
 		if c.Execution == nil || c.Execution.Action != c.Operation {
 			return "", 0, pc.ErrInvalid
 		}

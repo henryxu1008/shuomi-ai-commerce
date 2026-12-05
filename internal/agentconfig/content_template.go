@@ -3,17 +3,18 @@ package agentconfig
 import reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 
 const (
-	ContentAgentID                     = "product.content.agent"
-	ContentAgentVersion                = "v1.1.0"
-	ContentAgentVersionV1              = "v1.0.0"
-	ContentParameterSchema             = "content-config-v1"
-	ContentPromptVersion               = "product-content-agent-v1"
-	ScopedContentPromptVersion         = "product-content-scoped-agent-v1"
-	BailianContentPromptVersion        = "product-content-bailian-bounded-v1"
-	BailianScopedContentPromptVersion  = "product-content-bailian-scoped-bounded-v1"
-	ShortDescriptionPilotPromptVersion = "product-content-short-description-pilot-v2"
-	ContentActionVersion               = "product-content-action-v1"
-	MaxContentTemplateBytes            = 4096
+	ContentAgentID                           = "product.content.agent"
+	ContentAgentVersion                      = "v1.1.0"
+	ContentAgentVersionV1                    = "v1.0.0"
+	ContentParameterSchema                   = "content-config-v1"
+	ContentPromptVersion                     = "product-content-agent-v1"
+	ScopedContentPromptVersion               = "product-content-scoped-agent-v1"
+	BailianContentPromptVersion              = "product-content-bailian-bounded-v1"
+	BailianScopedContentPromptVersion        = "product-content-bailian-scoped-bounded-v1"
+	BailianProjectSellingPointsPromptVersion = "product-content-bailian-project-selling-points-v1"
+	ShortDescriptionPilotPromptVersion       = "product-content-short-description-pilot-v2"
+	ContentActionVersion                     = "product-content-action-v1"
+	MaxContentTemplateBytes                  = 4096
 )
 
 // Template preferences are data; the execution confirmation freezes the actual
