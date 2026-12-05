@@ -205,6 +205,8 @@ func (a *aiWorkbenchApplication) bind(c *gin.Context, permission string) (contex
 
 func writeAIWorkbenchError(c *gin.Context, err error) {
 	status, code := http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE"
+	var notAccepted *aiworkbench.MessageNotAcceptedError
+	messageRejected := errors.As(err, &notAccepted)
 	switch {
 	case errors.Is(err, aiworkbench.ErrProjectStepSealed), errors.Is(err, agent.ErrProjectExecutionStopped):
 		status, code = http.StatusConflict, "PROJECT_EXECUTION_STOPPED"
@@ -222,6 +224,8 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "PROPOSAL_STALE"
 	case errors.Is(err, aiworkbench.ErrTextSkillInputLimit):
 		status, code = http.StatusRequestEntityTooLarge, "TEXT_SKILL_INPUT_LIMIT"
+	case messageRejected && errors.Is(err, aicapability.ErrTextInputLimit):
+		status, code = http.StatusRequestEntityTooLarge, "INPUT_TOO_LARGE"
 	case errors.Is(err, aiworkbench.ErrTextSkillUnavailable):
 		status, code = http.StatusConflict, "TEXT_SKILL_UNAVAILABLE"
 	case errors.Is(err, aiworkbench.ErrRevisionMismatch), errors.Is(err, agent.ErrConflict):
@@ -240,8 +244,7 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 	if code == "SCHEDULE_COMMAND_REJECTED" {
 		body["commandAccepted"] = false
 	}
-	var notAccepted *aiworkbench.MessageNotAcceptedError
-	if errors.As(err, &notAccepted) {
+	if messageRejected {
 		body["messageAccepted"] = false
 	}
 	var createRejected *aiworkbench.ConversationNotAcceptedError

@@ -96,6 +96,19 @@ it("preserves unaccepted-message evidence only on the corresponding submit error
  }
 });
 
+it("only preserves explicit size rejection proof for a submitted message",async()=>{
+ for(const contract of ["ai-message","ai-chat-turn-submit","ai-confirm"] as const){
+  for(const proof of [false,undefined] as const){
+   const upstream=Response.json({code:"INPUT_TOO_LARGE",messageAccepted:proof},{status:413});
+   const response=await buildWorkbenchBrowserResponse(upstream,contract);
+   expect(response.status).toBe(413);
+   const payload=await response.json();
+   expect(payload.code).toBe("INPUT_TOO_LARGE");
+   expect(payload.messageAccepted).toBe(contract==="ai-message"?proof:undefined);
+  }
+ }
+});
+
 it("routes a manual TEMU token only to the captured enterprise and original attempt",async()=>{
  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
  const path=["stores",storeId,"connection","token"];
