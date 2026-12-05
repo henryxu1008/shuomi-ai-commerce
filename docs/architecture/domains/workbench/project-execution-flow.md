@@ -1,7 +1,7 @@
 # 项目中心的执行状态与顺序
 
 > 执行 [#1761](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1761)，关联 [#298](https://github.com/henryxu1008/shuomi-ai-commerce/issues/298) 和 [#1743](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1743)。
-> Design Basis: Independent Architecture。Admission Status: NOT_READY，已按用户决定补充停止规则，待第二轮独立评审。
+> Design Basis: Independent Architecture。Admission Status: IMPLEMENTATION_READY。两轮独立评审已完成，已核对最后一处停止与恢复修订 `071c4b0a4f1a45409cd47aab3280481c7c2cffb3`，实施验收按 §6。
 
 ## 1. 用户结果和交付范围
 
