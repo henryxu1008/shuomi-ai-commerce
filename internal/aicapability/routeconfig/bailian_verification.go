@@ -10,8 +10,18 @@ import (
 
 const bailianVerificationPrefix = "ai.models.platform-bailian-verification."
 
+const BailianShortTaskVerificationMode = "short-task"
+
 func BailianVerificationScope(connection, reference string) Scope {
-	identity, _ := json.Marshal([3]string{connection, reference, "qwen4-max-responses-probe-v1"})
+	return bailianVerificationScope(connection, reference, "qwen4-max-responses-probe-v1")
+}
+
+func BailianShortTaskVerificationScope(connection, reference string) Scope {
+	return bailianVerificationScope(connection, reference, "qwen4-max-responses-no-thinking-probe-v1")
+}
+
+func bailianVerificationScope(connection, reference, contract string) Scope {
+	identity, _ := json.Marshal([3]string{connection, reference, contract})
 	digest := sha256.Sum256(identity)
 	return Scope{OrganizationID: credential.PlatformOwner, Capability: bailianVerificationPrefix + hex.EncodeToString(digest[:])}
 }
@@ -20,6 +30,7 @@ func BailianVerificationScope(connection, reference string) Scope {
 type BailianVerification struct {
 	ConnectionID, CredentialReference, EndpointDigest, Model, PriceID, PriceVersion string
 	Status                                                                          string
+	Mode                                                                            string `json:"Mode,omitempty"`
 	Normal, Capped                                                                  *BailianVerificationSample
 }
 

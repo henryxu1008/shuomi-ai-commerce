@@ -23,7 +23,7 @@ const textChoiceReceipt = z.strictObject({...receipt, revision: routeFact, refer
 
 export const platformChannelList = z.strictObject({...context, canWrite: z.boolean(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
  openAIResponsesRegistration: z.boolean().optional(), openAIResponsesOrganizations: organizations.optional(),
- bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(), bailianVerificationAvailable:z.boolean().optional(),
+ bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(), bailianVerificationAvailable:z.boolean().optional(), bailianShortTaskVerificationAvailable:z.boolean().optional(),
  channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, verifiedTextModels:z.array(routeFact).max(32).optional()})).max(128),
  organizations: z.array(routeFact).max(128),
 });
@@ -45,6 +45,9 @@ const bailianVerification = z.strictObject({connectionId:uc,status:z.enum(["not-
  normal:bailianUsage.optional(),capped:bailianUsage.optional(),checkedAt:z.iso.datetime({offset:true}).optional()});
 export const currentBailianVerification = z.strictObject({...context,result:bailianVerification});
 export const bailianVerificationReceipt = z.strictObject({...receipt,result:bailianVerification});
+const bailianShortTaskVerification = bailianVerification.extend({mode:z.literal("short-task")});
+export const currentBailianShortTaskVerification = z.strictObject({...context,result:bailianShortTaskVerification});
+export const bailianShortTaskVerificationReceipt = z.strictObject({...receipt,result:bailianShortTaskVerification});
 const bailianVerificationInput = z.strictObject({expectedMemberId:routeFact,credentialRevision:z.string().regex(/^[1-9][0-9]{0,18}$/)});
 
 export function selectionEndpoint(parts: string[], method: string) {
@@ -69,6 +72,10 @@ export function selectionEndpoint(parts: string[], method: string) {
  if (length === 3 && second === "bailian-verification") {
   if (get) return {output:currentBailianVerification,connectionId:first};
   if (post) return {input:bailianVerificationInput,output:bailianVerificationReceipt,connectionId:first};
+ }
+ if (length === 3 && second === "bailian-short-task-verification") {
+  if (get) return {output:currentBailianShortTaskVerification,connectionId:first};
+  if (post) return {input:bailianVerificationInput,output:bailianShortTaskVerificationReceipt,connectionId:first};
  }
  if (post && length === 3 && second==="publish") return {input:platformPublish,output:platformPublishReceipt,connectionId:first};
  if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:platformPublishReceipt,receiptKey:third,connectionId:first};

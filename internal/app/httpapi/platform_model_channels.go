@@ -52,6 +52,8 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-channels/:id/credentials/receipts/:key", "credential-receipt", true},
 		{"GET", "/platform-channels/:id/bailian-verification", "bailian-verification-read", true},
 		{"POST", "/platform-channels/:id/bailian-verification", "bailian-verification-start", true},
+		{"GET", "/platform-channels/:id/bailian-short-task-verification", "bailian-short-task-verification-read", true},
+		{"POST", "/platform-channels/:id/bailian-short-task-verification", "bailian-short-task-verification-start", true},
 		{"GET", "/platform-product-image-default", "product-image-default", true},
 		{"POST", "/platform-product-image-default/publish", "product-image-publication", true},
 		{"GET", "/platform-product-image-default/receipts/:key", "product-image-receipt", true},
@@ -89,7 +91,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	isRead := action == "list" || action == "product-image-default" || action == "bailian-verification-read"
+	isRead := action == "list" || action == "product-image-default" || action == "bailian-verification-read" || action == "bailian-short-task-verification-read"
 	if !isRead && !d.ValidFact(key, 128) {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
@@ -165,7 +167,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		c.JSON(200, out)
 	}
 	switch action {
-	case "bailian-verification-read", "bailian-verification-start":
+	case "bailian-verification-read", "bailian-verification-start", "bailian-short-task-verification-read", "bailian-short-task-verification-start":
 		m.serveBailianVerification(c, id, action, out)
 	case "product-image-default", "product-image-publication", "product-image-receipt":
 		var r d.Revision
@@ -233,7 +235,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			out["bailianResponsesOrganizations"] = service.CatalogResponsesOrganizations()
 		}
 		if service.CanVerifyBailian() {
-			out["bailianVerificationAvailable"] = true
+			out["bailianVerificationAvailable"], out["bailianShortTaskVerificationAvailable"] = true, true
 		}
 		c.JSON(200, out)
 	case "create":
@@ -302,8 +304,9 @@ func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id aut
 	connection := c.Param("id")
 	var result qualified.BailianVerificationView
 	var err error
-	if action == "bailian-verification-read" {
-		result, err = service.BailianVerification(ctx, connection)
+	shortTask := action == "bailian-short-task-verification-read" || action == "bailian-short-task-verification-start"
+	if c.Request.Method == http.MethodGet {
+		result, err = service.BailianVerification(ctx, connection, shortTask)
 	} else {
 		var input struct {
 			ExpectedMemberID   string `json:"expectedMemberId"`
@@ -337,7 +340,7 @@ func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id aut
 				authz.AllowedOrganization(active, m.authorizer, fresh.UserID, fresh.EffectiveOrganizationID, fresh.Roles, authz.PermissionListingKitPlatformAdm) &&
 				authz.AllowedOrganization(active, m.authorizer, fresh.UserID, fresh.EffectiveOrganizationID, fresh.Roles, authz.PermissionListingKitAdminWrite)
 		}
-		result, err = service.VerifyBailian(ctx, connection, id.UserID, revision, authorize)
+		result, err = service.VerifyBailian(ctx, connection, id.UserID, revision, shortTask, authorize)
 	}
 	if err != nil {
 		if errors.Is(err, qualified.ErrModelQueryForbidden) {

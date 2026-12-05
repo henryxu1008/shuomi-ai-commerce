@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	GRSaiResponsesPolicy   = "grsai-responses-medium-v1"
-	OpenAIResponsesPolicy  = "openai-responses-medium-v1"
-	BailianResponsesPolicy = "bailian-responses-medium-v1"
+	GRSaiResponsesPolicy               = "grsai-responses-medium-v1"
+	OpenAIResponsesPolicy              = "openai-responses-medium-v1"
+	BailianResponsesPolicy             = "bailian-responses-medium-v1"
+	BailianShortTaskVerificationPolicy = "bailian-responses-no-thinking-verification-v1"
 )
 
 type responsesTextComponent struct {
@@ -64,11 +65,18 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 			CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens}}}, nil
 }
 
+func responsesReasoningEffort(policy string) shared.ReasoningEffort {
+	if policy == BailianShortTaskVerificationPolicy {
+		return shared.ReasoningEffortNone
+	}
+	return shared.ReasoningEffortMedium
+}
+
 func (c *responsesTextComponent) respond(ctx context.Context, system, prompt string) (*responses.Response, error) {
 	request := responses.ResponseNewParams{
 		Model: c.config.ModelID, Instructions: openai.String(system),
 		Input:           responses.ResponseNewParamsInputUnion{OfString: openai.String(prompt)},
-		Reasoning:       shared.ReasoningParam{Effort: shared.ReasoningEffortMedium},
+		Reasoning:       shared.ReasoningParam{Effort: responsesReasoningEffort(c.config.AdapterPolicyVersion)},
 		MaxOutputTokens: openai.Int(int64(c.config.MaximumOutputTokens)),
 		Store:           openai.Bool(false), Background: openai.Bool(false),
 	}
@@ -127,7 +135,7 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 	}
 	return request.Model == cfg.ModelID && request.Input != "" &&
 		request.Instructions != "" && request.Max == cfg.MaximumOutputTokens && request.Store != nil && !*request.Store &&
-		request.Background != nil && !*request.Background && request.Reasoning.Effort == "medium"
+		request.Background != nil && !*request.Background && request.Reasoning.Effort == string(responsesReasoningEffort(cfg.AdapterPolicyVersion))
 }
 
 func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, string) {
