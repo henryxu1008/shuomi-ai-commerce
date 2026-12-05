@@ -135,3 +135,37 @@
   .tabs { flex: 1 1 100%; }
   .tabs button { flex: 1 1 auto; }
 }
+
+.priceList { margin: 0; padding: 0; list-style: none; }
+.priceList > li { border-top: 1px solid var(--border); }
+.priceRow {
+  display: grid;
+  grid-template-columns: .5rem minmax(0, 1fr) minmax(0, 1fr) minmax(0, .75fr);
+  align-items: start;
+  gap: 8px 12px;
+  min-height: 44px;
+  padding: 12px 4px;
+  cursor: pointer;
+  font-size: var(--label-text-size);
+}
+.priceRow::-webkit-details-marker { display: none; }
+.priceRow::before {
+  content: "";
+  width: .4rem;
+  height: .4rem;
+  margin-top: .4rem;
+  border-inline-end: 1px solid currentColor;
+  border-block-end: 1px solid currentColor;
+  transform: rotate(-45deg);
+}
+.priceList details[open] > .priceRow::before { transform: rotate(45deg); }
+.priceRow:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.priceTitle, .priceAmounts, .priceState { display: grid; gap: 4px; min-width: 0; }
+.priceTitle > span, .priceState time { color: var(--muted-foreground); }
+.priceAmounts { font-variant-numeric: tabular-nums; }
+.priceDetails { padding: 4px 4px 16px 21px; }
+
+@media (max-width: 760px) {
+  .priceRow { grid-template-columns: .5rem minmax(0, 1fr); }
+  .priceAmounts, .priceState { grid-column: 2; }
+}
