@@ -120,15 +120,23 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	policy.Profile = policy.ShapeProfile()
 	// Saved personal text skills share the planning budget but keep their
 	// original protocol. The same typed input selects it at quote and send.
-	if input.Operation == aicapability.OperationAIWorkbenchChatPlan && input.ChatTextSkill &&
-		policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
-		policy.Profile.AdapterPolicyVersion = BailianResponsesPolicy
-	} else if input.Operation == aicapability.OperationAIWorkbenchChatPlan && input.ChatProjectStep &&
-		policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
-		// A recovered command keeps its exact frozen protocol at dispatch.
-		policy.Profile.AdapterPolicyVersion = aicapability.BailianBriefProjectStepPolicy
-		if input.Profile.AdapterPolicyVersion == aicapability.BailianProjectStepStructuredPolicy {
-			policy.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+	if input.ChatGeneralProduct && (input.ChatProjectStep || input.ChatTextSkill ||
+		input.Operation != aicapability.OperationAIWorkbenchChatPlan ||
+		!SupportsBailianGeneralProductPlanning(policy.Profile)) {
+		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
+	}
+	if input.Operation == aicapability.OperationAIWorkbenchChatPlan && policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
+		switch {
+		case input.ChatTextSkill:
+			policy.Profile.AdapterPolicyVersion = BailianResponsesPolicy
+		case input.ChatProjectStep:
+			// A recovered command keeps its exact frozen protocol at dispatch.
+			policy.Profile.AdapterPolicyVersion = aicapability.BailianBriefProjectStepPolicy
+			if input.Profile.AdapterPolicyVersion == aicapability.BailianProjectStepStructuredPolicy {
+				policy.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+			}
+		case input.ChatGeneralProduct:
+			policy.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
 		}
 	}
 	// Model identity comes only from the qualified definition. One exact current
@@ -194,6 +202,15 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 // ValidRouteProfile is static protocol qualification, never user permission.
 // Each Bailian pilot policy is restricted to its own business operations.
 // Google is qualified only for the current title operation and fixed versions.
+// SupportsBailianGeneralProductPlanning preserves configured routes outside the fixed schema's bounds.
+func SupportsBailianGeneralProductPlanning(profile aicapability.ModelProfile) bool {
+	if profile.AdapterPolicyVersion != BailianShortBusinessPolicy {
+		return false
+	}
+	profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+	return ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatPlan)
+}
+
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
 	// This adapter policy is only available through the platform verification owner.
 	if p.AdapterPolicyVersion == BailianShortTaskVerificationPolicy {
@@ -219,7 +236,7 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			return false
 		}
 		switch p.AdapterPolicyVersion {
-		case aicapability.BailianProjectStepStructuredPolicy, aicapability.BailianBriefProjectStepPolicy:
+		case aicapability.BailianProjectStepStructuredPolicy, aicapability.BailianBriefProjectStepPolicy, aicapability.BailianGeneralProductStructuredPolicy:
 			return operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= 2400 && p.MaximumCompletionTokens <= 400
 		case BailianShortBusinessPolicy:
 			return BailianShortBusinessPurpose(operation) && p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096

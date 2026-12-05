@@ -104,14 +104,14 @@ func BailianShortBusinessPurpose(operation aicapability.Operation) bool {
 
 func bailianNonThinkingPolicy(policy string) bool {
 	return policy == BailianShortTaskVerificationPolicy || policy == BailianShortBusinessPolicy ||
-		aicapability.BailianProjectStepFormat(policy) != "" || IsBailianPilotPolicy(policy)
+		aicapability.BailianPlanningDecisionFormat(policy) != "" || IsBailianPilotPolicy(policy)
 }
 
 func fixedResponsesTextFormat(policy string) string {
 	if policy == BailianProjectPlanPilotPolicy {
 		return aicapability.BailianProjectPlanTextFormat
 	}
-	return aicapability.BailianProjectStepFormat(policy)
+	return aicapability.BailianPlanningDecisionFormat(policy)
 }
 
 func responsesReasoningEffort(policy string) shared.ReasoningEffort {

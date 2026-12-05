@@ -181,6 +181,11 @@ func TestBailianProjectStepFitsPlanningBudgetWithExistingMessages(t *testing.T) 
 	oldAgain, err := Prepare(request)
 	require.NoError(t, err)
 	require.Equal(t, prepared, oldAgain)
+	wrongPolicy := structured
+	wrongPolicy.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+	_, err = Prepare(wrongPolicy)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+
 	withoutProject := frozen
 	withoutProject.Scope = aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
 	withoutProject.ProjectRevision, withoutProject.ModelInput = 0, aiworkbench.ScopeModelInput{}
@@ -246,6 +251,63 @@ func TestBailianBusinessPlanningFitsTwoMessagesAtExistingLimit(t *testing.T) {
 	replayed, err := Prepare(request)
 	require.NoError(t, err)
 	require.Equal(t, prepared, replayed)
+
+	structured := request
+	structured.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+	for _, currentHistory := range [][]aiworkbench.Message{history, append(append([]aiworkbench.Message(nil), history...), aiworkbench.Message{
+		ID: "message-3", ConversationID: frozen.ConversationID, Sequence: 3, Author: aiworkbench.AuthorUser,
+		Content: "继续只规划同一件商品的英文描述，保留已核实的颜色和尺码。",
+	})} {
+		structured.History = currentHistory
+		withSchema, err := Prepare(structured)
+		require.NoError(t, err)
+		require.True(t, withSchema.Identity.ChatGeneralProduct)
+		require.Contains(t, withSchema.Identity.System, "If clear: READY, one sentence each.")
+		require.Contains(t, withSchema.Identity.System, "Else CLARIFY: ask, empty goal.")
+		require.False(t, withSchema.Identity.ChatProjectStep)
+		require.LessOrEqual(t, withSchema.Quote.MaximumTokens, int64(2800))
+		for _, message := range currentHistory {
+			require.Contains(t, withSchema.Identity.Prompt, message.Content)
+		}
+		require.Contains(t, withSchema.Identity.Prompt, request.ProductContext.Description)
+		require.Contains(t, withSchema.Identity.Prompt, `"task_selection":{"targetLanguage":"en-US","description":true}`)
+		require.NotEqual(t, prepared.Quote.ProfileDigest, withSchema.Quote.ProfileDigest)
+		same, err := Prepare(structured)
+		require.NoError(t, err)
+		require.Equal(t, withSchema.Quote, same.Quote)
+	}
+	selectedStore := frozen
+	selectedStore.StoreChoice = &aiworkbench.StoreChoiceScope{
+		Kind: "store",
+		Store: &aiworkbench.SelectedStoreScope{StoreID: "s", Name: "Shop", Platform: "shein",
+			StoreVersion: 1, ConnectionVersion: 1, ObservedAt: "2026-12-05T12:00:00Z"},
+	}
+	withStore := structured
+	withStore.History = history[:1]
+	withStore.FrozenScope = &selectedStore
+	_, err = Prepare(withStore)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+	withStore.Profile = profile
+	storePlan, err := Prepare(withStore)
+	require.NoError(t, err)
+	require.Contains(t, storePlan.Identity.Prompt, `"store_name":"Shop"`)
+	require.False(t, storePlan.Identity.ChatGeneralProduct)
+
+	clearedStore := frozen
+	clearedStore.StoreChoice = &aiworkbench.StoreChoiceScope{Kind: "none"}
+	withoutStore := structured
+	withoutStore.FrozenScope = &clearedStore
+	clearedPlan, err := Prepare(withoutStore)
+	require.NoError(t, err)
+	require.True(t, clearedPlan.Identity.ChatGeneralProduct)
+
+	noScope := structured
+	noScope.FrozenScope = nil
+	_, err = Prepare(noScope)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+	oldAgain, err := Prepare(request)
+	require.NoError(t, err)
+	require.Equal(t, prepared.Quote, oldAgain.Quote)
 
 	newSelection := selection
 	newSelection.Subject.CatalogVersion = "3"

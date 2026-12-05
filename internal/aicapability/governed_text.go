@@ -207,6 +207,8 @@ type TextInputIdentity struct {
 	ChatTextSkill bool `json:"-"`
 	// Set by Workbench for an authorized project step on the ChatPlan route.
 	ChatProjectStep bool `json:"-"`
+	// Set by Workbench for an authorized product selection in a general conversation.
+	ChatGeneralProduct bool `json:"-"`
 	// Transient authorized content is never part of JSON, logs or snapshots.
 	ImageContent  []byte   `json:"-"`
 	ImageContents [][]byte `json:"-"`
@@ -290,8 +292,14 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += int64(len(BailianProjectPlanTextFormat))
 		wireBound += len(BailianProjectPlanTextFormat)
 	}
-	if format := BailianProjectStepFormat(input.Profile.AdapterPolicyVersion); format != "" {
-		if !input.ChatProjectStep || input.ChatTextSkill || input.Operation != OperationAIWorkbenchChatPlan ||
+	planningPolicy := input.Profile.AdapterPolicyVersion
+	if input.ChatGeneralProduct && planningPolicy != BailianGeneralProductStructuredPolicy {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	if format := BailianPlanningDecisionFormat(planningPolicy); format != "" {
+		if input.ChatProjectStep != (BailianProjectStepFormat(planningPolicy) != "") ||
+			input.ChatGeneralProduct != (planningPolicy == BailianGeneralProductStructuredPolicy) ||
+			input.ChatTextSkill || input.Operation != OperationAIWorkbenchChatPlan ||
 			input.Profile.AdapterKind != "bailian-responses" || input.Profile.BillingMode == ModelUsageOnly || input.Image != nil {
 			return TextQuote{}, ErrTextEnvelope
 		}
