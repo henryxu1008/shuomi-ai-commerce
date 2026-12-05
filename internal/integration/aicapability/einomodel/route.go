@@ -179,7 +179,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 }
 
 // ValidRouteProfile is static protocol qualification, never user permission.
-// The selected DashScope model requires its fixed non-thinking policy.
+// Each Bailian pilot policy is restricted to its own business operations.
 // Google is qualified only for the current title operation and fixed versions.
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
 	// This adapter policy is only available through the platform verification owner.
@@ -205,7 +205,11 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			p.MaximumCompletionTokens < 16 {
 			return false
 		}
-		if p.AdapterPolicyVersion == BailianDescriptionPilotPolicy {
+		switch p.AdapterPolicyVersion {
+		case BailianProjectPlanPilotPolicy:
+			return operation == aicapability.OperationAIWorkbenchProjectPlan &&
+				p.MaximumPromptTokens <= BailianProjectPlanInputCap && p.MaximumCompletionTokens <= BailianProjectPlanOutputCap
+		case BailianDescriptionPilotPolicy:
 			return p.MaximumCompletionTokens <= BailianDescriptionOutputCap &&
 				(operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= BailianDescriptionPlanningInputCap ||
 					operation == aicapability.OperationProductContentDecision && p.MaximumPromptTokens <= BailianDescriptionContentInputCap)

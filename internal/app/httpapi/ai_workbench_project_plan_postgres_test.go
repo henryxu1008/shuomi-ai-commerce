@@ -43,11 +43,13 @@ import (
 )
 
 func TestChatProjectPlanHTTPThroughOwners(t *testing.T) {
-	t.Run("shared text", func(t *testing.T) { testChatProjectPlanHTTPThroughOwners(t, false) })
-	t.Run("Qwen project pilot", func(t *testing.T) { testChatProjectPlanHTTPThroughOwners(t, true) })
+	t.Run("shared text", func(t *testing.T) { testChatProjectPlanHTTPThroughOwners(t, false, "") })
+	t.Run("Qwen project pilot", func(t *testing.T) { testChatProjectPlanHTTPThroughOwners(t, true, "") })
+	t.Run("Qwen output cap", func(t *testing.T) { testChatProjectPlanHTTPThroughOwners(t, true, workstore.PlanInvalid) })
+	t.Run("Qwen missing usage", func(t *testing.T) { testChatProjectPlanHTTPThroughOwners(t, true, workstore.PlanUnknown) })
 }
 
-func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool) {
+func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool, failureState string) {
 	t.Helper()
 	owner, dbConfig := commercialPostgres(t, "postgres:16-alpine")
 	ctx := context.Background()
@@ -85,7 +87,7 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool) {
 		VALUES (?,?, 'ai_point',10000000,0,0,0,?,?)`, aicapability.AIPointMicrounitV1, org, now, now).Error)
 
 	const requirement = "规划美国市场杯子选品项目"
-	const result = `{"title":"美国市场杯子选品","goal":"核实候选商品","kind":"PRODUCT_RESEARCH","plan":{"version":1,"stages":[{"title":"整理候选","description":"对照容量和价格"}],"unverified":["品牌资料"]}}`
+	const result = `{"title":"美国市场杯子选品","goal":"核实候选商品","kind":"PRODUCT_RESEARCH","plan":{"version":1,"stages":[{"title":"确定范围","description":"记录容量和价格区间","outcome":"选品标准"},{"title":"整理候选","description":"对照容量和价格","outcome":"候选对比表"},{"title":"核对资料","description":"记录品牌和规格证据","outcome":"待补资料清单"}],"unverified":["品牌资料"]}}`
 	var sends, qwenSends atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sends.Add(1)
@@ -137,16 +139,23 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool) {
 	var platform *qualified.PlatformChannels
 	var pilot *qualified.BailianProjectPlanPilot
 	expectedTariff := model.Profile.OfficialTariff
+	usageInput, usageOutput := 20, 10
 	if qwenPilot {
 		f := newBailianWorkbenchFixture(t, channels)
-		verification := f.revisions[d.BailianVerificationScope(f.meta.ConnectionID, f.meta.Reference)]
+		standard := f.revisions[d.BailianVerificationScope(f.meta.ConnectionID, f.meta.Reference)]
+		receipt := *standard.Payload.BailianVerification
+		receipt.Mode = d.BailianShortTaskVerificationMode
+		shortScope := d.BailianShortTaskVerificationScope(f.meta.ConnectionID, f.meta.Reference)
+		const shortRevision = "project-plan-short-verification"
+		f.revisions[shortScope] = d.Revision{ID: shortRevision, Scope: shortScope, SchemaVersion: 1,
+			Payload: d.Payload{BailianVerification: &receipt}}
 		price := f.revisions[d.PlatformPricesScope()].Payload.PlatformPrices
-		expectedTariff, err = price.Resolve(verification.Payload.BailianVerification.PriceID, credential.BailianResponsesModel, f.meta.Channel, time.Now())
+		expectedTariff, err = price.Resolve(receipt.PriceID, credential.BailianResponsesModel, f.meta.Channel, time.Now())
 		require.NoError(t, err)
 		digest := sha256.Sum256([]byte(requirement))
 		pilot = &qualified.BailianProjectPlanPilot{ConnectionID: f.meta.ConnectionID, CredentialReference: f.meta.Reference,
-			EndpointDigest: f.meta.EndpointDigest, VerificationRevision: verification.ID,
-			PriceID: verification.Payload.BailianVerification.PriceID, PriceVersion: expectedTariff.PriceVersion,
+			EndpointDigest: f.meta.EndpointDigest, VerificationRevision: shortRevision,
+			PriceID: receipt.PriceID, PriceVersion: expectedTariff.PriceVersion,
 			MaximumMicropoints: 7_168_000, RequirementDigest: hex.EncodeToString(digest[:]),
 			StartsAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute)}
 		platform = &qualified.PlatformChannels{Reader: f, BailianResponsesRegistration: true, VerificationSecrets: f,
@@ -154,26 +163,39 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool) {
 			Catalog:                           &qualified.SharedCatalog{Managed: &qualified.ManagedDefinitions{Metadata: f, Registrations: f}, Prices: &d.PlatformPricesService{Repository: f}}}
 		product.config.PlatformChannels = platform
 		product.config.ChannelCredentials = f
+		if failureState == workstore.PlanInvalid {
+			usageInput, usageOutput = 289, 1024
+		}
 		product.config.TextTransport = acquisitionHTTPTransport(func(r *http.Request) (*http.Response, error) {
 			var wire struct {
 				Input, Instructions, Model string
 				Maximum                    int `json:"max_output_tokens"`
-				Store, Background          bool
+				Store, Background          *bool
+				Reasoning                  struct{ Effort string }
 			}
 			if r.Method != "POST" || r.URL.String() != f.meta.BaseURL+"/responses" ||
 				r.Header.Get("Authorization") != "Bearer pilot-fixture-key" || json.NewDecoder(r.Body).Decode(&wire) != nil ||
-				wire.Input != `{"requirement":"`+requirement+`"}` || wire.Instructions != projectPlanSystem ||
-				wire.Model != credential.BailianResponsesModel || wire.Maximum != 1024 || wire.Store || wire.Background {
+				wire.Input != `{"requirement":"`+requirement+`"}` || wire.Instructions != projectPlanPilotSystem ||
+				wire.Model != credential.BailianResponsesModel || wire.Maximum != 1024 || wire.Reasoning.Effort != "none" ||
+				wire.Store == nil || *wire.Store || wire.Background == nil || *wire.Background {
 				return nil, fmt.Errorf("unexpected Qwen project plan request")
 			}
 			qwenSends.Add(1)
 			data := fmt.Sprintf(`{"id":"project-fixture","model":"qwen4-max","service_tier":"default","store":false,"background":false,"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}}`, result)
+			switch failureState {
+			case workstore.PlanInvalid:
+				data = fmt.Sprintf(`{"id":"project-fixture","model":"qwen4-max","service_tier":"default","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":%d,"output_tokens":%d,"total_tokens":%d}}`,
+					usageInput, usageOutput, usageInput+usageOutput)
+			case workstore.PlanUnknown:
+				data = strings.Replace(data, `,"total_tokens":30`, "", 1)
+			}
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(data))}, nil
 		})
 	}
 	product.definition.ID = agentconfig.ContentAgentID
 	settler, err := points.NewGormModelInvocationRepository(owner, points.TransactionConfig{}, ledger, product)
 	require.NoError(t, err)
+	product.points = settler
 	ledger.SetUsageSettler(settler)
 	baseline := model
 	baseline.Profile.PromptVersion, baseline.Profile.OutputSchemaVersion = "ai-workbench-chat-plan-v1", "ai-workbench-plan-decision-v1"
@@ -271,43 +293,82 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot bool) {
 	} else {
 		require.NoError(t, json.Unmarshal(call("POST", generationPath, key, map[string]string{"requirement": requirement}, 200), &job))
 	}
-	require.Equal(t, "COMPLETE", job.State)
-	require.NotNil(t, job.Draft)
 	if qwenPilot {
 		platform.ProjectPlanPilot = nil
+	}
+	if failureState != "" {
+		require.Equal(t, "PROCESSING", job.State)
+		require.Nil(t, job.Draft)
+		// Move only the test row beyond the existing recovery window.
+		require.NoError(t, owner.Exec(`UPDATE ai_workbench.project_plan_drafts
+			SET created_at=created_at-interval '2 minutes', deadline=deadline-interval '2 minutes', expires_at=expires_at-interval '2 minutes'
+			WHERE id=?`, job.ID).Error)
+		require.NoError(t, json.Unmarshal(call("GET", generationPath+"/"+key, "", nil, 200), &job))
+		require.Equal(t, failureState, job.State)
+		require.Nil(t, job.Draft)
+	} else {
+		require.Equal(t, "COMPLETE", job.State)
+		require.NotNil(t, job.Draft)
 	}
 	require.JSONEq(t, string(call("POST", generationPath, key, map[string]string{"requirement": requirement}, 200)),
 		string(call("GET", generationPath+"/"+key, "", nil, 200)))
 	require.EqualValues(t, 1, sends.Load()+qwenSends.Load())
 
-	confirm := projecthttp.Base + "/from-chat/" + conversation.ID + "/" + job.ID
-	job.Draft.Title = "已核对的美国市场杯子选品"
-	var receipt pc.Receipt
-	require.NoError(t, json.Unmarshal(call("POST", confirm, job.ID, job.Draft, 200), &receipt))
-	var replay pc.Receipt
-	require.NoError(t, json.Unmarshal(call("GET", confirm, "", nil, 200), &replay))
-	require.Equal(t, receipt.ID, replay.ID)
-	var saved pc.View
-	require.NoError(t, json.Unmarshal(call("GET", projecthttp.Base+"/"+receipt.ID, "", nil, 200), &saved))
-	require.Equal(t, job.Draft.Title, saved.Title)
-	require.Equal(t, &job.Draft.Plan, saved.Plan)
-	require.Zero(t, saved.TaskTotal)
-	require.Len(t, saved.References, 1)
-	require.Equal(t, conversation.ID, saved.References[0].TargetID)
+	if failureState == "" {
+		confirm := projecthttp.Base + "/from-chat/" + conversation.ID + "/" + job.ID
+		job.Draft.Title = "已核对的美国市场杯子选品"
+		var receipt pc.Receipt
+		require.NoError(t, json.Unmarshal(call("POST", confirm, job.ID, job.Draft, 200), &receipt))
+		var replay pc.Receipt
+		require.NoError(t, json.Unmarshal(call("GET", confirm, "", nil, 200), &replay))
+		require.Equal(t, receipt.ID, replay.ID)
+		var saved pc.View
+		require.NoError(t, json.Unmarshal(call("GET", projecthttp.Base+"/"+receipt.ID, "", nil, 200), &saved))
+		require.Equal(t, job.Draft.Title, saved.Title)
+		require.Equal(t, &job.Draft.Plan, saved.Plan)
+		require.Zero(t, saved.TaskTotal)
+		require.Len(t, saved.References, 1)
+		require.Equal(t, conversation.ID, saved.References[0].TargetID)
+	}
 	if qwenPilot {
 		require.EqualValues(t, 1, qwenSends.Load())
 		require.Zero(t, sends.Load())
 	} else {
 		require.EqualValues(t, 1, sends.Load())
 	}
-	var invocations int64
-	require.NoError(t, owner.Table("ai_invocations").Where("operation=? AND total_tokens=30", projectPlanOperation).Count(&invocations).Error)
-	require.EqualValues(t, 1, invocations)
+	var invocation struct {
+		Outcome     string
+		UsageKnown  bool
+		TotalTokens int
+	}
+	invocations := owner.Table("ai_invocations").Where("operation=?", projectPlanOperation)
+	require.NoError(t, invocations.Take(&invocation).Error)
+	var invocationCount int64
+	require.NoError(t, invocations.Count(&invocationCount).Error)
+	require.EqualValues(t, 1, invocationCount)
 	var balance struct{ Reserved, Consumed int64 }
 	require.NoError(t, owner.Table("saas_organization_resource_buckets").Select("reserved, consumed").
 		Where("organization_id=? AND resource_type='ai_point'", org).Take(&balance).Error)
+	if failureState == workstore.PlanUnknown {
+		require.Equal(t, string(aicapability.InvocationDispatched), invocation.Outcome)
+		require.False(t, invocation.UsageKnown)
+		var draft workstore.ProjectPlanDraft
+		require.NoError(t, owner.Where("id=?", job.ID).Take(&draft).Error)
+		require.Positive(t, draft.MaximumPoints)
+		require.LessOrEqual(t, draft.MaximumPoints, pilot.MaximumMicropoints)
+		require.Equal(t, draft.MaximumPoints, balance.Reserved)
+		require.Zero(t, balance.Consumed)
+		return
+	}
+	expectedOutcome := aicapability.InvocationSucceeded
+	if failureState == workstore.PlanInvalid {
+		expectedOutcome = aicapability.InvocationUsageObservedFailed
+	}
+	require.Equal(t, string(expectedOutcome), invocation.Outcome)
+	require.True(t, invocation.UsageKnown)
+	require.Equal(t, usageInput+usageOutput, invocation.TotalTokens)
 	require.Zero(t, balance.Reserved)
-	expectedCharge, err := expectedTariff.ReserveTextMicropoints(20, 10)
+	expectedCharge, err := expectedTariff.ReserveTextMicropoints(int64(usageInput), int64(usageOutput))
 	require.NoError(t, err)
 	require.Positive(t, expectedCharge)
 	require.Equal(t, expectedCharge, balance.Consumed)
