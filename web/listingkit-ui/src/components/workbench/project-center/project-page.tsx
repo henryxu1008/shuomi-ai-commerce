@@ -4,11 +4,11 @@ import {ProjectFields} from "./project-fields";
 import {ResearchPanel} from "./research-panel";
 import {ResearchSelectionGate} from "./research-selection-gate";
 import { ProjectExecution } from "./project-execution";
+import { ProjectGuide } from "./project-guide";
 import { taskState } from "../ai-workbench/task-presentation";
 import {researchStep,researchWorkflow} from "@/lib/workbench/research-navigation";
 import {projectCenterPath,projectDetailHref,projectSearchMaxLength,type ProjectListFilters,type ProjectListView} from "@/lib/workbench/project-navigation";
 import {ResearchWorkflowNav} from "./research-workflow-nav";
-import { FolderKanban } from "lucide-react";
 import {knowledgeRequest,sourcesSchema,type KnowledgeSource} from "@/lib/api/knowledge";
 import { useEffect,useMemo,useRef,useState } from "react";
 import { useRouter } from "next/navigation";
@@ -23,9 +23,15 @@ import { projectRequest,projectOverviewRequest,ProjectError,type Intent,type Pro
 import styles from "./project-page.module.css";
 import records from "../console/workbench-record-list.module.css";
 
-type Mode=ProjectListView|"templates";
+type Mode=ProjectListView|"guide"|"templates";
 const root=projectCenterPath;
-const titles:Record<Mode,string>={active:"我的项目",recent:"最近访问",archived:"已归档项目",templates:"项目模板"};
+const titles:Record<ProjectListView,string>={active:"我的项目",recent:"最近访问",archived:"已归档项目"};
+const projectViews = [
+  { mode: "guide", label: "项目指南", href: root },
+  { mode: "templates", label: "项目模板", href: root + "/templates" },
+  { mode: "active", label: "我的项目", href: root + "/active" },
+  { mode: "archived", label: "已归档", href: root + "/archived" },
+] as const;
 const messages:Record<string,string>={OUTCOME_UNKNOWN:"操作结果暂无法确认，请重试原操作。",REVISION_MISMATCH:"项目已更新，请刷新后重新操作。",PROJECT_ARCHIVED:"项目已归档，请先恢复。",NOT_FOUND:"内容不存在或当前不可访问。",FORBIDDEN:"当前权限不可用，请重新确认企业。",IDENTITY_CONTEXT_CHANGED:"登录身份已变化，请刷新。",ORGANIZATION_CONTEXT_CHANGED:"企业已变化，请重新确认。",IDEMPOTENCY_CONFLICT:"操作内容与原请求不一致，请刷新。",INVALID_REQUEST:"请检查项目名称、目标、类型和截止日期。"};
 function errorText(e:unknown){return e instanceof ProjectError?messages[e.code]??"服务暂不可用，请稍后重试。":"服务暂不可用，请稍后重试。";}
 const terminalRejections=new Set(["REVISION_MISMATCH","PROJECT_ARCHIVED","NOT_FOUND","INVALID_REQUEST","IDEMPOTENCY_CONFLICT"]);
@@ -46,9 +52,9 @@ function ProjectFrame({mode,projectId,center,workflowStep="",initialSearch="",re
  if(center){const title=researchWorkflow(center).label,root=centerRoot(center),step=researchStep(center,workflowStep),query=new URLSearchParams({mode,search:initialSearch});return <ConsolePage title={title} description={center==="research"?"明确想了解的问题，整理商品资料，比较价格和特点。":"比较同一调研项目的重点商品，参考建议并记录选择理由。"} actions={actions} breadcrumbs={[{label:"智能体市场",href:"/workbench/agents/market"},{label:title,href:root+"?"+query},...(step?[{label:step.label}]:projectId?[{label:center==="research"?"项目研究":"项目评审"}]:[])]} className={styles.page+" "+styles.center}>{researchToken===undefined?<ResearchWorkflowNav center={center} projectId={projectId} step={step?.id} mode={mode} search={initialSearch} sample={sample} candidateAfter={candidateAfter}/>:null}{children}</ConsolePage>;}
  return <ConsolePage title={projectId?"项目详情":"项目中心"} description={projectId?"目标和关联内容仅由你在当前企业内查看。":"查看项目目标、当前进度、待处理事项和成果。"} actions={actions}
    breadcrumbs={[{label:"AI工作台",href:"/workbench/ai"},{label:"项目中心",href:projectId?returnListHref:root},...(projectId?[{label:"项目详情"}]:[])]}
-   className={[styles.page,workbenchViewPage,records.page].join(" ")}>
-   {!projectId?<WorkbenchViewNav className={records.segments} label="项目视图">
-     {(["templates","active","recent","archived"] as const).map(view=><Link key={view} href={root+"/"+view} prefetch={false} aria-current={mode===view?"page":undefined}>{view==="archived"?"已归档":titles[view]}</Link>)}
+   className={[styles.page,workbenchViewPage,records.page,projectId?"":styles.landing].join(" ")}>
+   {!projectId?<WorkbenchViewNav className={records.segments+" "+styles.projectViews} label="项目中心分类">
+     {projectViews.map(view=><Link key={view.mode} href={view.href} prefetch={false} aria-current={(mode==="recent"?"active":mode)===view.mode?"page":undefined}>{view.label}</Link>)}
    </WorkbenchViewNav>:null}{children}
  </ConsolePage>;
 }
@@ -105,14 +111,17 @@ function ProjectContent({scope,mode,projectId,roundID,manage:canManage,center,in
  const manage=canManage && !detail?.execution?.historical;
  const [overviewData,setOverviewData]=useState<Overview|null>(null),[overviewError,setOverviewError]=useState(false),[overviewLoading,setOverviewLoading]=useState(true),[overviewRefresh,setOverviewRefresh]=useState(0);
  const [status,setStatus]=useState(initialFilters?.status??"");
+ const [searchDraft,setSearchDraft]=useState(initialSearch);
  const searchInput=useRef<HTMLInputElement>(null);
- useEffect(()=>{if(center || projectId || mode==="templates")return;const controller=new AbortController();void Promise.resolve().then(async()=>{if(controller.signal.aborted)return;setOverviewData(null);setOverviewError(false);setOverviewLoading(true);try{const data=await projectOverviewRequest(scope,mode,controller.signal);if(!controller.signal.aborted)setOverviewData(data);}catch{if(!controller.signal.aborted)setOverviewError(true);}finally{if(!controller.signal.aborted)setOverviewLoading(false);}});return ()=>controller.abort();},[scope,mode,projectId,center,refresh,overviewRefresh]);
+ const showProjectList=!center && !projectId && mode!=="guide" && mode!=="templates";
+ useEffect(()=>{if(!showProjectList)return;const controller=new AbortController();void Promise.resolve().then(async()=>{if(controller.signal.aborted)return;setOverviewData(null);setOverviewError(false);setOverviewLoading(true);try{const data=await projectOverviewRequest(scope,mode,controller.signal);if(!controller.signal.aborted)setOverviewData(data);}catch{if(!controller.signal.aborted)setOverviewError(true);}finally{if(!controller.signal.aborted)setOverviewLoading(false);}});return ()=>controller.abort();},[scope,mode,showProjectList,refresh,overviewRefresh]);
  const lifetime=useRef<AbortController|null>(null);const storageKey="project-center:intent:"+JSON.stringify([scope.userId,scope.organizationId]);
  useEffect(()=>{const controller=new AbortController();lifetime.current=controller;
   void Promise.resolve().then(()=>{if(controller.signal.aborted)return;try{const raw=sessionStorage.getItem(storageKey);if(raw){const intent=JSON.parse(raw) as Intent;const endpoint=projectEndpoint(new URL("/api/workbench/projects"+intent.path,location.origin),intent.method);if(endpoint?.input && endpoint.input.safeParse(intent.body).success && /^[0-9a-f-]{36}$/.test(intent.key) && (!endpoint.expected || Number.isSafeInteger(intent.revision) && intent.revision!>0))setPending(intent);else setStorageError("原操作记录无法读取，请保留此页面并重新确认。");}}catch{setStorageError("无法读取原操作记录，请允许浏览器会话存储后刷新。");}setHydrated(true);});
   return ()=>controller.abort();
  },[storageKey]);
  useEffect(()=>{const controller=new AbortController();
+  if(mode==="guide")return;
   const load=async()=>{await Promise.resolve();if(controller.signal.aborted)return;setLoading(true);setError("");try{
    if(projectId){const p=await projectRequest(scope,"/"+projectId+(roundID?"?roundId="+roundID:""),project,controller.signal);if(controller.signal.aborted)return;if(center&&p.kind!=="PRODUCT_RESEARCH"){setError("该项目不是产品研究项目。");setDetail(null);setLoading(false);return;}setDetail(p);setLoading(false);}
    else if(mode==="templates"){const p=await projectRequest(scope,"/templates"+(after?"?after="+encodeURIComponent(after):""),templates,controller.signal);if(controller.signal.aborted)return;setSaved(old=>after?[...old,...p.templates]:p.templates);setNext(p.next);setLoading(false);}
@@ -138,47 +147,72 @@ function ProjectContent({scope,mode,projectId,roundID,manage:canManage,center,in
  const disabled=busy || !!pending || !hydrated || !!storageError;
  const newProject=(template?:Template)=>setForm({body:{title:template?.title??"",goal:template?.goal??"",kind:template?.kind??(center?"PRODUCT_RESEARCH":"OTHER"),dueDate:""}});
 
- const resetFilters=()=>{setAfter("");setSearch("");setKind("");setWorkScope("");setStoreId("");setStatus("");};
+ const resetFilters=()=>{setAfter("");setSearchDraft("");setSearch("");setKind("");setWorkScope("");setStoreId("");setStatus("");};
+ const hasFilters=Boolean(search || kind || workScope || status);
+ const loadMore=next && <Button variant="outline" disabled={loading} onClick={()=>setAfter(next)}>加载更多</Button>;
  return <ProjectFrame center={center} workflowStep={workflowStep} initialSearch={search} returnListHref={returnListHref} mode={mode} projectId={projectId} sample={sample} candidateAfter={candidateAfter} researchToken={researchToken} actions={!projectId?<>{center&&mode!=="templates"?<Button variant="outline" className={styles.searchButton} onClick={()=>searchInput.current?.focus()}>搜索项目</Button>:null}{manage?<Button className={styles.newButton} disabled={disabled} onClick={()=>newProject()}>{center?"＋ 新建调研项目":"＋ 新建项目"}</Button>:null}</>:undefined}>
  {pending?<Card className={styles.notice} role="status"><p>有一项操作需要确认结果，重试会读取同一操作的收据。</p><Button disabled={busy || !hydrated} onClick={()=>void mutate(pending)}>重试原操作</Button></Card>:null}
  {storageError?<ConsoleState kind="error" title={storageError}/>:null}
  {error?<ConsoleState kind="error" title={error}><Button variant="outline" disabled={busy} onClick={reload}>刷新</Button></ConsoleState>:null}
- {!center && !projectId && mode==="active"?<details className={styles.projectOptions}><summary>查看项目概况</summary>
- <div className={styles.summaryHeader}><span>当前企业内你的项目概况</span><Button variant="ghost" size="sm" onClick={()=>setOverviewRefresh(v=>v+1)} aria-label="刷新统计">刷新统计</Button></div>
- {overviewError?<ConsoleState kind="error" title="项目统计暂不可用"><Button variant="outline" onClick={()=>setOverviewRefresh(v=>v+1)}>重试统计</Button></ConsoleState>:<div className={styles.summaryGrid} aria-busy={overviewLoading}>
- <Card className={styles.summaryCard}><h2>未归档项目</h2><strong>{overviewData?.activeProjects??"—"}</strong><small>持续推进</small></Card>
- <Card className={styles.summaryCard}><h2>等待确认</h2><strong>{overviewData?overviewData.waitingTasks??"暂不可用":"—"}</strong><small>{overviewData?.waitingTasks===null?"关联任务状态暂不可用":"需要你处理的关联任务"}</small></Card>
- <Card className={styles.summaryCard}><h2>今日有更新</h2><strong>{overviewData?.todayUpdatedProjects??"—"}</strong><small title={overviewData?`${overviewData.today} · ${overviewData.timeZone}`:undefined}>项目资料更新 · 本地今日</small></Card>
- <Card className={styles.summaryCard}><h2>业务分布</h2><strong>{overviewData?`店铺 ${overviewData.storeProjects} · 非店铺 ${overviewData.generalProjects}`:"—"}</strong><small>按项目当前业务归属统计</small></Card>
- </div>}
- </details>:null}
- {!center && !projectId && (mode==="recent" || mode==="archived") && overviewError?<ConsoleState kind="error" title="店铺筛选暂不可用"><Button variant="outline" onClick={()=>setOverviewRefresh(v=>v+1)}>重试统计</Button></ConsoleState>:null}
- {!center && !projectId && mode!=="templates"?<Card className={records.panel}>
- <header className={records.panelHeader}><h2>{titles[mode]}</h2><span className={records.muted}>{loading||error?"个人项目仅你可见": "已显示 "+items.length+" 个项目"}</span></header>
+ {mode==="guide" && <ProjectGuide executionAvailable={context.projectExecutionAvailable === true} />}
+ {showProjectList && <Card className={records.panel+" "+styles.listPanel}>
+ <header className={records.panelHeader}>
+   <div><h2 className={styles.listTitle}>{titles[mode]}</h2><p className={records.muted}>{loading||error?"个人项目仅你可见":"已显示 "+items.length+" 个项目"}</p></div>
+   {mode==="active" && <Button asChild variant="outline" size="sm"><Link href={root+"/recent"} prefetch={false}>最近访问</Link></Button>}
+ </header>
  <div className={styles.projectSearch}>
  {context.projectExecutionAvailable && mode!=="archived" && <div className={styles.statusFilters} role="group" aria-label="执行状态">
    {[["","全部"],...Object.entries(executionStatusLabel).filter(([key])=>key!=="ARCHIVED")].map(([key,label])=>
      <Button key={key} size="sm" variant="outline" aria-pressed={status===key} onClick={()=>{setAfter("");setStatus(key);}}>{label}</Button>)}
  </div>}
- <div className={styles.searchRow}><Input ref={searchInput} aria-label="搜索项目" placeholder="搜索项目名称" maxLength={projectSearchMaxLength} value={search} onChange={e=>{setAfter("");setSearch(e.target.value);}}/><Button size="sm" variant="outline" onClick={resetFilters}>重置</Button></div>
+ <div className={styles.searchTools}>
+   <form className={styles.searchRow} role="search" aria-label="按项目名称查找" onSubmit={e=>{e.preventDefault();setAfter("");setSearch(searchDraft);}}>
+     <Input aria-label="搜索项目" placeholder="搜索项目名称" maxLength={projectSearchMaxLength} value={searchDraft} onChange={e=>setSearchDraft(e.target.value)}/>
+     <Button type="button" variant="outline" onClick={resetFilters}>重置</Button>
+     <Button type="submit">确定</Button>
+   </form>
+   <details className={styles.extraFilters} open={Boolean(initialFilters?.kind || initialFilters?.workScope)}>
+     <summary>更多筛选{(kind || workScope) && <span> · 已选</span>}</summary>
+     <div className={styles.filters} role="group" aria-label="项目筛选">
+       <label>关联店铺<select aria-label="关联店铺" value={storeId ? `store:${storeId}` : `scope:${workScope || "all"}`} onChange={e=>{const value=e.target.value;setAfter("");if(value.startsWith("store:")){setWorkScope("store");setStoreId(value.slice(6));}else{setWorkScope(value === "scope:all" ? "" : value.slice(6));setStoreId("");}}}><option value="scope:all">全部项目</option><option value="scope:store">已关联店铺</option><option value="scope:general">未关联店铺</option>{storeId && !overviewData?.stores.some(store=>store.id===storeId)?<option value={`store:${storeId}`} disabled>已选择的店铺暂不可用</option>:null}{overviewLoading?<option disabled>正在读取店铺</option>:overviewError?<option disabled>店铺列表暂不可用</option>:null}{overviewData?.stores.length?<optgroup label="按已授权店铺筛选">{overviewData.stores.map(store=><option key={store.id} value={`store:${store.id}`}>{store.name}</option>)}</optgroup>:null}</select></label>
+       <label>项目类型<select aria-label="项目类型" value={kind} onChange={e=>{setAfter("");setKind(e.target.value);}}><option value="">全部类型</option>{Object.entries(kinds).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+     </div>
+     {overviewError && <div className={styles.filterNotice} role="status">店铺选项暂不可用。<Button variant="ghost" size="sm" onClick={()=>setOverviewRefresh(v=>v+1)}>重试店铺列表</Button></div>}
+     {overviewData && !overviewData.storesAvailable?<p className={styles.filterNotice} role="status">部分关联店铺当前无法读取，仅列出已授权店铺。</p>:null}
+   </details>
  </div>
- <div className={styles.filters} role="group" aria-label="项目筛选">
- <label>关联店铺<select aria-label="关联店铺" value={storeId ? `store:${storeId}` : `scope:${workScope || "all"}`} onChange={e=>{const value=e.target.value;setAfter("");if(value.startsWith("store:")){setWorkScope("store");setStoreId(value.slice(6));}else{setWorkScope(value === "scope:all" ? "" : value.slice(6));setStoreId("");}}}><option value="scope:all">全部项目</option><option value="scope:store">已关联店铺</option><option value="scope:general">未关联店铺</option>{storeId && !overviewData?.stores.some(store=>store.id===storeId)?<option value={`store:${storeId}`} disabled>已选择的店铺暂不可用</option>:null}{overviewLoading?<option disabled>正在读取店铺</option>:overviewError?<option disabled>店铺列表暂不可用</option>:null}{overviewData?.stores.length?<optgroup label="按已授权店铺筛选">{overviewData.stores.map(store=><option key={store.id} value={`store:${store.id}`}>{store.name}</option>)}</optgroup>:null}</select></label>
- <label>项目类型<select aria-label="项目类型" value={kind} onChange={e=>{setAfter("");setKind(e.target.value);}}><option value="">全部类型</option>{Object.entries(kinds).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
  </div>
- {overviewData && !overviewData.storesAvailable?<p className={styles.filterNotice} role="status">部分关联店铺当前无法读取，仅列出已授权店铺。</p>:null}
+ {loading && <ConsoleState kind="loading" title="正在读取项目"/>}
  {!error && !loading && items.length>0 && <ProjectRecords items={items} mode={mode} filters={{search,kind,workScope,storeId,status}} />}
- </Card>:null}
+ {!loading && !error && items.length===0 && <ConsoleState kind="empty" title={hasFilters?"没有找到符合条件的项目":mode==="archived"?"还没有归档项目":"还没有项目"}>{hasFilters?"调整筛选条件或重置后再试。":mode==="archived"?"归档后的项目会显示在这里。":"保存一个长期目标，开始整理相关工作。"}</ConsoleState>}
+ {!error && loadMore}
+ {mode==="archived" && <p className={records.muted}>归档保留项目目标、执行记录和关联资料。需要时可在项目详情中恢复。</p>}
+ {mode==="active" && <details className={styles.projectOptions}><summary>查看项目概况</summary>
+   <div className={styles.summaryHeader}><span>当前企业内你的项目概况</span><Button variant="ghost" size="sm" onClick={()=>setOverviewRefresh(v=>v+1)} aria-label="刷新统计">刷新统计</Button></div>
+   {overviewError?<ConsoleState kind="error" title="项目统计暂不可用"><Button variant="outline" onClick={()=>setOverviewRefresh(v=>v+1)}>重试统计</Button></ConsoleState>:<div className={styles.summaryGrid} aria-busy={overviewLoading}>
+     <Card className={styles.summaryCard}><h3>未归档项目</h3><strong>{overviewData?.activeProjects??"—"}</strong><small>持续推进</small></Card>
+     <Card className={styles.summaryCard}><h3>等待确认</h3><strong>{overviewData?overviewData.waitingTasks??"暂不可用":"—"}</strong><small>{overviewData?.waitingTasks===null?"关联任务状态暂不可用":"需要你处理的关联任务"}</small></Card>
+     <Card className={styles.summaryCard}><h3>今日有更新</h3><strong>{overviewData?.todayUpdatedProjects??"—"}</strong><small title={overviewData?`${overviewData.today} · ${overviewData.timeZone}`:undefined}>项目资料更新 · 本地今日</small></Card>
+     <Card className={styles.summaryCard}><h3>业务分布</h3><strong>{overviewData?`店铺 ${overviewData.storeProjects} · 非店铺 ${overviewData.generalProjects}`:"—"}</strong><small>按项目当前业务归属统计</small></Card>
+   </div>}
+ </details>}
+ </Card>}
  {center&&!projectId&&step?<p role="status">当前步骤：{step.label}。选择或新建调研项目后继续。</p>:null}
  {center&&!projectId?<Card className={styles.centerFilters}><label>查找调研项目<Input ref={searchInput} aria-label="查找调研项目" value={search} placeholder="搜索调研项目名称" onChange={e=>{setAfter("");setSearch(e.target.value);const url=new URL(location.href);url.searchParams.set("search",e.target.value);history.replaceState(null,"",url);}}/></label><div className={styles.actions}><Button variant={mode==="active"?"default":"outline"} asChild><Link prefetch={false} href={root+"?"+centerQuery("active")}>进行中</Link></Button><Button variant={mode==="archived"?"default":"outline"} asChild><Link prefetch={false} href={root+"?"+centerQuery("archived")}>已归档</Link></Button><Button variant="outline" disabled={busy||loading} onClick={reload}>刷新项目</Button></div></Card>:null}
- {loading?<ConsoleState kind="loading" title="正在读取项目"/>:null}
- {!loading && !error && !projectId && (mode==="templates"?saved.length===0:items.length===0)?<ConsoleState kind="empty" title={mode==="templates"?"还没有个人模板":!center&&(search||kind||workScope||status)?(next?"当前页没有符合条件的项目":"没有找到符合条件的项目"):"还没有项目"}>{mode==="templates"?"打开已有项目，选择保存为模板。":!center&&(search||kind||workScope)?"调整筛选条件或重置后再试。":"保存一个长期目标，开始整理相关工作。"}</ConsoleState>:null}
+ {loading && (center || projectId)?<ConsoleState kind="loading" title="正在读取项目"/>:null}
+ {!loading && !error && center && !projectId && items.length===0?<ConsoleState kind="empty" title="还没有项目">保存一个长期目标，开始整理相关工作。</ConsoleState>:null}
 
  {center&&!projectId&&!error&&!loading?<div className={styles.centerList}>{items.map(p=><Card key={p.id} className={styles.centerProject}><div className={styles.cardHead}><h2>{p.title}</h2><span className={styles.badge}>{p.archived?"已归档":"进行中"}</span></div><p>{p.goal}</p><div className={styles.cardFoot}><span>{new Date(p.updatedAt).toLocaleDateString("zh-CN")} 更新 · 我的调研项目</span><div className={styles.actions}><Button asChild className={styles.centerPrimary}><Link href={root+"/"+p.id+"?"+centerQuery()} prefetch={false}>{center==="research"?"查看调研":"查看选品"}</Link></Button><Button asChild variant="outline"><Link href={centerRoot(center==="research"?"selection":"research")+"/"+p.id+"?"+new URLSearchParams({mode,search})} prefetch={false}>{center==="research"?"去智能选品":"回市场调研"}</Link></Button></div></div></Card>)}</div>:null}
  {center&&detail&&!loading&&!error?<><Card id="research-project" tabIndex={-1} className={styles.centerProject}><div className={styles.toolbar}><div><h2>{detail.title}</h2><p>同一调研项目 · {detail.archived?"已归档":"进行中"}</p></div>{manage?<div className={styles.actions}><Button disabled={disabled||detail.archived} variant="outline" onClick={()=>setForm({body:{title:detail.title,goal:detail.goal,kind:detail.kind,dueDate:detail.dueDate},edit:detail})}>编辑调研目标</Button><Button disabled={disabled} variant="outline" onClick={()=>command("/"+detail.id+(detail.archived?"/restore":"/archive"),{},detail.revision)}>{detail.archived?"恢复项目":"归档项目"}</Button></div>:null}</div><div className={styles.goalPanel}><small>研究目标</small><p>{detail.goal}</p>{detail.dueDate?<small>截止日期 {detail.dueDate}</small>:null}</div></Card>{researchToken!==undefined?<ResearchSelectionGate key={researchToken} scope={scope} projectId={detail.id} archived={detail.archived} token={researchToken}>{(inspection,after)=><><ResearchWorkflowNav center={center} projectId={detail.id} step={step?.id} mode={mode} search={search} researchToken={researchToken}/><ResearchPanel scope={scope} projectId={detail.id} archived={detail.archived} view={center} workflowStep={workflowStep} initialAfter={after} researchToken={researchToken} opportunityInspection={inspection}/></>}</ResearchSelectionGate>:<ResearchPanel key={JSON.stringify([detail.id,detail.archived,context.permissions,center,sample,candidateAfter])} scope={scope} projectId={detail.id} archived={detail.archived} view={center} showSheinTrial={showSheinTrial} showResearchFixture={showResearchFixture} showResearchPaginationFixture={showResearchPaginationFixture} workflowStep={workflowStep} sample={sample} initialAfter={candidateAfter} returnQuery={centerQuery().toString()}/>}</>:null}
- {mode==="archived" && !projectId?<Card className={styles.archiveNotice}>归档保留项目目标、执行记录和关联资料。需要时可在项目详情中恢复。</Card>:null}
- {!projectId && mode==="templates"?<div className={styles.grid}>{saved.map(t=><Card key={t.id} className={styles.card}><span className={styles.icon}><FolderKanban aria-hidden="true" size={22}/></span><h3>{t.name}</h3><p className={styles.meta}>{kinds[t.kind]}</p><p className={styles.goal}>{t.goal}</p>{manage?<div className={styles.cardFoot}><Button disabled={disabled} onClick={()=>newProject(t)}>使用模板</Button><Button variant="outline" disabled={disabled} onClick={()=>command("/templates/"+t.id+"/archive",{},t.revision)}>移除模板</Button></div>:null}</Card>)}</div>:null}
- {next && !projectId?<Button variant="outline" disabled={loading} onClick={()=>setAfter(next)}>加载更多</Button>:null}
+ {mode==="archived" && center && !projectId?<Card className={styles.archiveNotice}>归档保留项目目标、执行记录和关联资料。需要时可在项目详情中恢复。</Card>:null}
+ {!projectId && mode==="templates" && <Card className={records.panel+" "+styles.listPanel}>
+   <header><h2 className={styles.listTitle}>个人模板</h2><p className={records.muted}>使用已保存的项目目标创建新项目。</p></header>
+   {loading && <ConsoleState kind="loading" title="正在读取项目模板"/>}
+   {!loading && !error && saved.length===0 && <ConsoleState kind="empty" title="还没有个人模板">打开已有项目，选择保存为模板。</ConsoleState>}
+   {saved.length>0 && <div className={styles.templateGrid}>{saved.map(t=><Card key={t.id} className={styles.card}><h3>{t.name}</h3><p className={styles.goal}>{t.goal}</p><p className={styles.meta}>{kinds[t.kind]}</p>{manage?<div className={styles.cardFoot}><Button disabled={disabled} onClick={()=>newProject(t)}>使用模板</Button><Button variant="outline" disabled={disabled} onClick={()=>command("/templates/"+t.id+"/archive",{},t.revision)}>移除模板</Button></div>:null}</Card>)}</div>}
+   {!error && loadMore}
+ </Card>}
+ {center && !projectId && loadMore}
  {!center && detail && !loading?<Card className={styles.detail}><div className={styles.toolbar}><div><h2>{detail.title}</h2><p>{kinds[detail.kind]} · {projectStatus(detail)}</p></div>{context.aiWorkbenchAvailable && context.aiWorkbenchExecutionKind === "product.content.localize" && context.effectiveOrganization?.capabilities?.["workbench.chat.use"] && !detail.archived ? <Button asChild variant="outline"><Link href={`/workbench/ai/chat/new?projectId=${encodeURIComponent(detail.id)}`} prefetch={false}>在硕米 Chat 中讨论</Link></Button> : null}{manage?<div className={styles.actions}><Button disabled={disabled || detail.archived} variant="outline" onClick={()=>setForm({body:{title:detail.title,goal:detail.goal,kind:detail.kind,dueDate:detail.dueDate},edit:detail})}>编辑项目</Button><Button disabled={disabled || !!detail.execution?.roundId && !detail.archived && !["STOPPED","COMPLETED"].includes(detail.execution.status)} variant="outline" onClick={()=>command("/"+detail.id+(detail.archived?"/restore":"/archive"),{},detail.revision)}>{detail.archived?"恢复项目":"归档项目"}</Button>{detail.execution && <Button disabled={disabled} variant="outline" onClick={()=>command("/"+detail.id+"/copy",{},detail.revision)}>复制项目</Button>}</div>:null}</div>
  <div className={styles.detailWorkspace} data-execution={!!detail.execution} data-conditions={!!detail.plan?.unverified?.length}>
    <section className={styles.goalPanel}><h3>项目目标</h3><p>{detail.goal}</p><small>{detail.storeScope ? detail.store?.available ? detail.store.title : "店铺当前不可访问" : "通用业务"}</small>{detail.dueDate?<small>截止日期 {detail.dueDate}</small>:null}</section>

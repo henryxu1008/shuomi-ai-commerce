@@ -1,5 +1,12 @@
-import { renderProjectList, type ProjectListRouteProps } from "./project-list-route";
+import { ProjectPage } from "@/components/workbench/project-center/project-page";
+import { readProjectListFilters } from "@/lib/workbench/project-navigation";
+import type { ProjectListRouteProps } from "./project-list-route";
 
-export default function Page({ searchParams }: ProjectListRouteProps) {
-  return renderProjectList("active", searchParams);
+export default async function Page({ searchParams }: ProjectListRouteProps) {
+  const filters = readProjectListFilters(await searchParams);
+  if (Object.values(filters).some(Boolean)) {
+    return <ProjectPage mode="active" initialFilters={filters} />;
+  }
+
+  return <ProjectPage mode="guide" />;
 }
