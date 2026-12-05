@@ -260,24 +260,26 @@ func workbenchReply(c *gin.Context, status int, value any) {
 }
 
 type workbenchMessageBody struct {
-	TextSkill        *aiworkbench.TextSkillSelection `json:"textSkill,omitempty"`
-	TaskSelection    *aiworkbench.TaskSelection      `json:"taskSelection,omitempty"`
-	StoreChoice      *aiworkbench.StoreChoiceInput   `json:"storeChoice,omitempty"`
-	Content          string                          `json:"content"`
-	OperationID      string                          `json:"operationId"`
-	TargetPlatform   string                          `json:"targetPlatform"`
-	TemplateID       string                          `json:"templateId,omitempty"`
-	TemplateRevision string                          `json:"templateRevision,omitempty"`
-	KnowledgeBaseID  string                          `json:"knowledgeBaseId,omitempty"`
+	ShortDescriptionPilot bool                            `json:"shortDescriptionPilot,omitempty"`
+	TextSkill             *aiworkbench.TextSkillSelection `json:"textSkill,omitempty"`
+	TaskSelection         *aiworkbench.TaskSelection      `json:"taskSelection,omitempty"`
+	StoreChoice           *aiworkbench.StoreChoiceInput   `json:"storeChoice,omitempty"`
+	Content               string                          `json:"content"`
+	OperationID           string                          `json:"operationId"`
+	TargetPlatform        string                          `json:"targetPlatform"`
+	TemplateID            string                          `json:"templateId,omitempty"`
+	TemplateRevision      string                          `json:"templateRevision,omitempty"`
+	KnowledgeBaseID       string                          `json:"knowledgeBaseId,omitempty"`
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }
 
 type workbenchProposalCard struct {
+	ShortDescriptionPilot bool                       `json:"shortDescriptionPilot,omitempty"`
 	SelectedStoreID       string                     `json:"selectedStoreId,omitempty"`
 	SelectedStoreName     *string                    `json:"selectedStoreName,omitempty"`
 	BusinessScope         *aiworkbench.ScopeView     `json:"businessScope,omitempty"`
@@ -345,14 +347,24 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 	card.OperationID, card.ProductKey, card.TargetPlatform = p.OperationID, p.ProductKey, p.TargetPlatform
 	card.TemplateID, card.TemplateRevision, card.KnowledgeBaseID = p.TemplateID, p.TemplateRevision, p.KnowledgeBaseID
 	var profile aicapability.ModelProfile
+	expectedLimits := a.agent.config.Limits
 	if json.Unmarshal(p.ExecutionModelProfile, &profile) == nil && profile.Validate() == nil {
+		card.ShortDescriptionPilot = profile.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion
+		var pilotErr error
+		if card.ShortDescriptionPilot {
+			expectedLimits = descriptionPilotLimits(expectedLimits)
+			ctx, pilotErr = a.descriptionPilotProposalContext(ctx, i, p)
+			if card.ExecutionMode != agent.ModeDefault {
+				card.ExecutionAuthorized = false
+			}
+		}
 		card.UsageOnly = profile.BillingMode == aicapability.ModelUsageOnly
 		if !card.UsageOnly {
 			card.MaximumCostMicros, _ = profile.MaximumCost()
 		}
 		card.ProviderID, card.ModelID, card.Currency = profile.ProviderID, profile.ModelID, profile.Currency
 		card.MaximumTokens = profile.MaximumPromptTokens + profile.MaximumCompletionTokens
-		if a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
+		if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
 			current, currentErr := a.agent.selectTitleProfile(ctx, p.Scope.OrganizationID)
 			if !p.WorkbenchContextRef.Absent() {
 				current = agentconfig.ScopedContentProfile(current)
@@ -370,7 +382,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		card.MaximumSteps = p.ExecutionLimits.Steps
 		card.MaximumModelCalls = p.ExecutionLimits.ModelCalls
 		card.MaximumRuntimeSeconds = int64(p.ExecutionLimits.Runtime / time.Second)
-		if p.ExecutionLimits != a.agent.config.Limits {
+		if p.ExecutionLimits != expectedLimits {
 			card.ExecutionAuthorized = false
 			card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
 		}
