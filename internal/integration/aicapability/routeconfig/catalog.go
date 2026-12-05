@@ -76,7 +76,7 @@ func NewCatalog(defs []Definition) (*Catalog, error) {
 			p := *def.Text
 			def.Text = &p
 			id = p.Profile.ClientName
-			if governed.IsBailianPilotPolicy(p.Profile.AdapterPolicyVersion) ||
+			if governed.IsBailianPilotPolicy(p.Profile.AdapterPolicyVersion) || p.Profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy ||
 				!governed.ValidRouteShape(p.ShapeProfile(), aicapability.Operation(def.Scope.Capability)) || def.MaximumCostMicros <= 0 {
 				return nil, d.ErrInvalid
 			}
@@ -168,7 +168,7 @@ func qualifyDefinition(def Definition, id string, row d.Credential) (d.Binding, 
 	if def.Text != nil {
 		p := def.Text.ShapeProfile()
 		versionBound := p.AdapterPolicyVersion == governed.GRSaiResponsesPolicy || p.AdapterPolicyVersion == governed.OpenAIResponsesPolicy ||
-			p.AdapterPolicyVersion == governed.BailianResponsesPolicy
+			governed.IsBailianBusinessResponsesPolicy(p.AdapterPolicyVersion)
 		if row.EndpointDigest != p.EndpointIdentityDigest || versionBound && row.Reference != def.Text.AdmittedCredentialVersion {
 			return d.Binding{}, d.ErrNeedsConfiguration
 		}

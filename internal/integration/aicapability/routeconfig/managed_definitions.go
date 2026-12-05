@@ -107,6 +107,8 @@ type modelDefinitions struct {
 	label       string
 	reason      string
 	model       string
+
+	verifiedShortTaskPriceVersion string
 }
 
 func (r *ManagedDefinitions) read(ctx context.Context, org string, ref d.ModelBindingReference) (modelDefinitions, error) {

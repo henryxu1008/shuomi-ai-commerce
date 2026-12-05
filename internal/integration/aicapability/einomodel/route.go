@@ -118,6 +118,12 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	policy.Profile = policy.ShapeProfile()
+	// Saved personal text skills share the planning budget but keep their
+	// original protocol. The same typed input selects it at quote and send.
+	if input.Operation == aicapability.OperationAIWorkbenchChatPlan && input.ChatTextSkill &&
+		policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
+		policy.Profile.AdapterPolicyVersion = BailianResponsesPolicy
+	}
 	// Model identity comes only from the qualified definition. One exact current
 	// connection observation supplies revision and secret; no model lives there.
 	owner := input.OrganizationID
@@ -206,6 +212,8 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			return false
 		}
 		switch p.AdapterPolicyVersion {
+		case BailianShortBusinessPolicy:
+			return BailianShortBusinessPurpose(operation) && p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096
 		case BailianProjectPlanPilotPolicy:
 			return operation == aicapability.OperationAIWorkbenchProjectPlan &&
 				p.MaximumPromptTokens <= BailianProjectPlanInputCap && p.MaximumCompletionTokens <= BailianProjectPlanOutputCap

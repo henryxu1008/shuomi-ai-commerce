@@ -95,7 +95,7 @@ func (p *workbenchPlanner) admitTextSkill(ctx context.Context, scope aiworkbench
 		return nil, aiworkbench.ErrTextSkillUnavailable
 	}
 	release()
-	route, err := p.routes.Resolve(fresh, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan})
+	route, err := p.routes.Resolve(fresh, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan, ChatTextSkill: true})
 	if err != nil {
 		return nil, aiworkbench.ErrUnavailable
 	}

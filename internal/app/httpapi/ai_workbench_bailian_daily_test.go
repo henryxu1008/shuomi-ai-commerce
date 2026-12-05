@@ -90,6 +90,31 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	shared.Platform = platform
 	service := &d.SharedModelService{Repository: repo, Catalog: shared}
 	ref := channel.TextModels[0].Reference(meta.ConnectionID)
+	shortBusiness := !withScript
+	if shortBusiness {
+		const receiptID = "daily-short-verification"
+		platform.BailianResponsesRegistration, platform.VerificationSecrets = true, f
+		platform.BailianTextEvidence[0].ShortTaskVerificationRevision = receiptID
+		unqualified, e := shared.QualifyModel(ctx, "B", d.ModelCategoryText, ref)
+		require.NoError(t, e)
+		require.False(t, unqualified.Ready, "a standard-mode receipt cannot authorize either non-thinking use")
+
+		standard := f.revisions[d.BailianVerificationScope(meta.ConnectionID, meta.Reference)]
+		verified := *standard.Payload.BailianVerification
+		verified.Mode = d.BailianShortTaskVerificationMode
+		scope := d.BailianShortTaskVerificationScope(meta.ConnectionID, meta.Reference)
+		f.revisions[scope] = d.Revision{ID: "replaced-receipt", Scope: scope, Payload: d.Payload{BailianVerification: &verified}}
+		unqualified, e = shared.QualifyModel(ctx, "B", d.ModelCategoryText, ref)
+		require.NoError(t, e)
+		require.False(t, unqualified.Ready, "the current verification version must match the evidence")
+		f.revisions[scope] = d.Revision{ID: receiptID, Scope: scope, Payload: d.Payload{BailianVerification: &verified}}
+		priceVersion := verified.PriceVersion
+		verified.PriceVersion = "old-price"
+		unqualified, e = shared.QualifyModel(ctx, "B", d.ModelCategoryText, ref)
+		require.NoError(t, e)
+		require.False(t, unqualified.Ready, "the same short-task receipt must still cover the current price version")
+		verified.PriceVersion = priceVersion
+	}
 	qualifiedModel, err := shared.QualifyModel(ctx, "B", d.ModelCategoryText, ref)
 	require.NoError(t, err)
 	require.True(t, qualifiedModel.Ready, qualifiedModel.Reason)
@@ -99,7 +124,33 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	require.NoError(t, err)
 	settings.PlatformChannels = platform
 	settings.ChannelCredentials = f
-	settings.CurrentTextPolicies = qualified.SharedTextReader{Service: service}
+	current := qualified.SharedTextReader{Service: service}
+	settings.CurrentTextPolicies = current
+	if shortBusiness {
+		resolver, e := governed.NewManagedOrganizationRouteResolver(f, current)
+		require.NoError(t, e)
+		plan := aicapability.TextInputIdentity{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatPlan}
+		route, e := resolver.Resolve(ctx, plan)
+		require.NoError(t, e)
+		require.Equal(t, governed.BailianShortBusinessPolicy, route.Profile.AdapterPolicyVersion)
+		plan.ChatTextSkill = true
+		personal, e := resolver.Resolve(ctx, plan)
+		require.NoError(t, e)
+		require.Equal(t, governed.BailianResponsesPolicy, personal.Profile.AdapterPolicyVersion)
+		require.Equal(t, route.Profile.RoutingPolicyVersion, personal.Profile.RoutingPolicyVersion)
+
+		scope := d.BailianShortTaskVerificationScope(meta.ConnectionID, meta.Reference)
+		verified := f.revisions[scope]
+		replaced := verified
+		replaced.ID = "subsequent-verification"
+		f.revisions[scope] = replaced
+		plan.ChatTextSkill = false
+		plan.Profile = route.Profile
+		_, e = resolver.Resolve(ctx, plan)
+		require.ErrorIs(t, e, governed.ErrNotDispatched)
+		require.Zero(t, calls.Load(), "an outdated receipt must stop before calling the supplier")
+		f.revisions[scope] = verified
+	}
 	settings.Limits.ModelCalls = 2
 	if withIndependentSource {
 		// The separate provenance read already requires a third model decision.
@@ -116,7 +167,11 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			Reasoning           struct{ Effort string }
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
-		require.Equal(t, "medium", wire.Reasoning.Effort)
+		expectedEffort := "medium"
+		if shortBusiness && (wire.MaxOutput == 2048 || wire.MaxOutput == 400 && !strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`)) {
+			expectedEffort = "none"
+		}
+		require.Equal(t, expectedEffort, wire.Reasoning.Effort)
 		require.NotNil(t, wire.Store)
 		require.NotNil(t, wire.Background)
 		require.False(t, *wire.Store)
@@ -190,7 +245,11 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		default:
 			return nil, fmt.Errorf("unexpected daily Qwen output cap: %d", wire.MaxOutput)
 		}
-		result := fmt.Sprintf(`{"id":"daily-fixture-%d","model":"qwen4-max","service_tier":"default","store":false,"background":false,"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":180,"output_tokens":45,"total_tokens":225,"output_tokens_details":{"reasoning_tokens":10}}}`, n, answer)
+		reasoningTokens := 10
+		if expectedEffort == "none" {
+			reasoningTokens = 0
+		}
+		result := fmt.Sprintf(`{"id":"daily-fixture-%d","model":"qwen4-max","service_tier":"default","store":false,"background":false,"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":180,"output_tokens":45,"total_tokens":225,"output_tokens_details":{"reasoning_tokens":%d}}}`, n, answer, reasoningTokens)
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(result))}, nil
 	})
 }
@@ -219,6 +278,8 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		return workbenchChatBase + "/" + conversation.Conversation.ID
 	}
 	authoring := request("POST", newConversation()+"/turns", uuid.NewString(), aiworkbench.ChatTurnInput{Content: "创建标题技能，保留核实后的型号", CreatorOnly: true})
+	require.Contains(t, string(authoring), `"state":"COMPLETE"`, "the skill draft must be produced, not merely settled")
+	require.Contains(t, string(authoring), `"fixture-title"`)
 	require.Contains(t, string(authoring), `"billing":"committed"`)
 	require.EqualValues(t, 2, calls.Load())
 

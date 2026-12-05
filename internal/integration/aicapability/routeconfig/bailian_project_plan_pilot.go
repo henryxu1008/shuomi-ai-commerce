@@ -89,7 +89,7 @@ func (s *PlatformChannels) QualifyProjectPlanPilot(ctx context.Context, scope Ba
 		now.Before(grant.StartsAt) || !now.Before(grant.ExpiresAt) || s.ProjectPlanPilotMaximumCostMicros <= 0 {
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
-	target, revision, err := s.verifiedBailianPilotTarget(ctx, grant.ConnectionID, grant.CredentialReference, grant.EndpointDigest, true)
+	target, revision, err := s.verifiedBailianTarget(ctx, grant.ConnectionID, grant.CredentialReference, grant.EndpointDigest, true)
 	if err != nil || target.priceID != grant.PriceID || target.tariff.PriceVersion != grant.PriceVersion || revision != grant.VerificationRevision {
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
