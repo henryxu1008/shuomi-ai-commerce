@@ -74,7 +74,7 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 				binding.ContextKind = "own_product"
 				profile.PromptVersion = agentconfig.ShortDescriptionPilotPromptVersion
 				profile.AdapterKind = string(governed.AdapterBailianResponses)
-				profile.AdapterPolicyVersion = governed.BailianResponsesPolicy
+				profile.AdapterPolicyVersion = governed.BailianDescriptionPilotPolicy
 				profile.MaximumPromptTokens, profile.MaximumCompletionTokens = 6500, 300
 				workbench = agent.WorkbenchContextRef{Contract: agent.WorkbenchContextContract, ConversationID: "conversation", CommandKey: "short-task", Digest: strings.Repeat("c", 64)}
 			}

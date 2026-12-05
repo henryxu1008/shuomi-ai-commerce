@@ -40,7 +40,8 @@ func ReferenceMappingReady(p aicapability.ModelProfile) bool {
 	case AdapterOpenAIResponses:
 		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && p.AdapterPolicyVersion == OpenAIResponsesPolicy
 	case AdapterBailianResponses:
-		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && p.AdapterPolicyVersion == BailianResponsesPolicy
+		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 &&
+			(p.AdapterPolicyVersion == BailianResponsesPolicy || p.AdapterPolicyVersion == BailianDescriptionPilotPolicy)
 	case AdapterGRSaiResponses:
 		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && p.AdapterPolicyVersion == GRSaiResponsesPolicy
 	case AdapterOpenAICompatible:

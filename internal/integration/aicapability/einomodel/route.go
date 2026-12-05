@@ -199,10 +199,18 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			p.ImagePromptTokenEstimate == 0 && aicapability.SupportsObservedUsageFailure(operation) && !aicapability.VisionTextOperation(operation) &&
 			p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens >= 16 && p.MaximumCompletionTokens <= 4096
 	}
-	if p.AdapterPolicyVersion == BailianResponsesPolicy {
-		return credential.IsRegisteredConnection(p.ConnectionID) && p.EndpointIdentityDigest != "" && ReferenceMappingReady(p) &&
-			p.ImagePromptTokenEstimate == 0 && aicapability.SupportsObservedUsageFailure(operation) && !aicapability.VisionTextOperation(operation) &&
-			p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens >= 16 && p.MaximumCompletionTokens <= 4096
+	if AdapterKind(p.AdapterKind) == AdapterBailianResponses {
+		if !credential.IsRegisteredConnection(p.ConnectionID) || p.EndpointIdentityDigest == "" || !ReferenceMappingReady(p) ||
+			p.ImagePromptTokenEstimate != 0 || !aicapability.SupportsObservedUsageFailure(operation) || aicapability.VisionTextOperation(operation) ||
+			p.MaximumCompletionTokens < 16 {
+			return false
+		}
+		if p.AdapterPolicyVersion == BailianDescriptionPilotPolicy {
+			return p.MaximumCompletionTokens <= BailianDescriptionOutputCap &&
+				(operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= BailianDescriptionPlanningInputCap ||
+					operation == aicapability.OperationProductContentDecision && p.MaximumPromptTokens <= BailianDescriptionContentInputCap)
+		}
+		return p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096
 	}
 	if p.AdapterPolicyVersion == GRSaiResponsesPolicy {
 		return p.EndpointIdentityDigest == EndpointIdentityDigest(credential.GRSaiResponsesBaseURL) &&
@@ -263,7 +271,7 @@ func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Opera
 			return false
 		}
 	}
-	if p.AdapterPolicyVersion == BailianResponsesPolicy {
+	if AdapterKind(p.AdapterKind) == AdapterBailianResponses {
 		t := p.OfficialTariff
 		if p.BillingMode != aicapability.ModelPlatformPoints || !t.IsReferenceEstimate() ||
 			t.Channel != credential.BailianResponsesChannel || t.Model != credential.BailianResponsesModel ||

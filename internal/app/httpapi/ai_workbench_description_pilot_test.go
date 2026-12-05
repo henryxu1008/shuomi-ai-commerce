@@ -86,14 +86,15 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 	release := d.PlatformChannel{ConnectionID: id}
 	require.NoError(t, release.SetTextModel(d.PlatformTextModelInput{Model: credential.BailianResponsesModel, PriceID: "fixture-price"}, "pilot-draft"))
 	channelScope := d.PlatformChannelScope(id)
-	receiptScope := d.BailianVerificationScope(id, meta.Reference)
+	receiptScope := d.BailianShortTaskVerificationScope(id, meta.Reference)
+	const verificationRevision = "pilot-verification"
 	sample := &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true}
 	f := &descriptionPilotFixture{SecretReader: settings.ChannelCredentials, meta: meta, revisions: map[d.Scope]d.Revision{
 		d.PlatformPricesScope(): {ID: "pilot-price", Scope: d.PlatformPricesScope(), SchemaVersion: 1, Payload: d.Payload{PlatformPrices: &price}},
 		channelScope:            {ID: "pilot-draft", Scope: channelScope, SchemaVersion: 1, Payload: d.Payload{PlatformChannel: &release}},
-		receiptScope: {ID: "pilot-verification", Scope: receiptScope, SchemaVersion: 1, Payload: d.Payload{BailianVerification: &d.BailianVerification{
+		receiptScope: {ID: verificationRevision, Scope: receiptScope, SchemaVersion: 1, Payload: d.Payload{BailianVerification: &d.BailianVerification{
 			ConnectionID: id, CredentialReference: meta.Reference, EndpointDigest: meta.EndpointDigest, Model: credential.BailianResponsesModel,
-			PriceID: "fixture-price", PriceVersion: tariff.PriceVersion, Status: "verified", Normal: sample, Capped: sample,
+			PriceID: "fixture-price", PriceVersion: tariff.PriceVersion, Mode: d.BailianShortTaskVerificationMode, Status: "verified", Normal: sample, Capped: sample,
 		}}},
 	}}
 	content := settings.ContentTextPolicies["B"]
@@ -109,7 +110,7 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 	settings.PlatformChannels = &qualified.PlatformChannels{Reader: f, BailianResponsesRegistration: true, VerificationSecrets: f,
 		Catalog: &qualified.SharedCatalog{Managed: &qualified.ManagedDefinitions{Catalog: catalog, Metadata: f, Registrations: f}, Prices: &d.PlatformPricesService{Repository: f}},
 		DescriptionPilot: &qualified.BailianDescriptionPilot{ConnectionID: id, CredentialReference: meta.Reference, EndpointDigest: meta.EndpointDigest,
-			StartsAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute),
+			VerificationRevision: verificationRevision, StartsAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute),
 		},
 	}
 	settings.ChannelCredentials = f
@@ -121,11 +122,19 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 			Input        string
 			Instructions string
 			Maximum      int `json:"max_output_tokens"`
-			Store        bool
+			Store        *bool
+			Background   *bool
+			Reasoning    struct {
+				Effort string
+			}
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
 		require.Equal(t, 300, wire.Maximum)
-		require.False(t, wire.Store)
+		require.NotNil(t, wire.Store)
+		require.False(t, *wire.Store)
+		require.NotNil(t, wire.Background)
+		require.False(t, *wire.Background)
+		require.Equal(t, "none", wire.Reasoning.Effort)
 		n := calls.Add(1)
 		var answer string
 		switch n {

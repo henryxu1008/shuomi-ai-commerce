@@ -2,6 +2,8 @@
 
 2026-12-05 · [执行 Issue #1735](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1735) · Independent Architecture · IMPLEMENTATION_READY
 
+非思考模式的当前适用条件和试用配置见[商品短描述非思考模式](bailian-description-nonthinking.md)。
+
 ## 试用结果
 
 平台管理员在获准后为一家指定试用企业启用短商品描述试用。该企业的成员在原 AI 工作台选择一件已保存的自有商品、目标语言及「商品描述」，确认草稿任务，在原商品内容审核页查看草稿和来源。运营方核对三段调用的用量和企业点数流水。企业日常共享文本模型、其他工作台用途、自动执行、定时任务、多字段或多商品任务沿用现有路径。
