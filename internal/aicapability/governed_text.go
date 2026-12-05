@@ -284,6 +284,10 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	const framingBytes = 1024
 	promptBound := int64(len(wire) + framingBytes)
 	wireBound := len(wire) + framingBytes
+	if input.Profile.AdapterPolicyVersion == BailianProjectPlanStructuredPolicy {
+		promptBound += int64(len(BailianProjectPlanTextFormat))
+		wireBound += len(BailianProjectPlanTextFormat)
+	}
 	if input.ChatTextSkill && promptBound > input.Profile.MaximumPromptTokens {
 		// The model only receives these two strings. The quote's identity fields
 		// and the JSON escaping around the strings are not model input. Keep

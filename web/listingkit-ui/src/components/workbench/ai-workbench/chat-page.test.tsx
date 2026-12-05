@@ -1750,7 +1750,7 @@ it("uses only the approved Qwen request after a click and recovers it after with
   const fixed = { ...conversation, businessScope: { version: "workbench-scope-v1", kind: "general" } };
   const key = `qwen-project-plan:${operationId}`;
   let active = true;
-  const requirement = "帮我创建美国市场杯子选品项目，分阶段整理品牌和产品类型、对比价格、筛选候选商品。优先使用已有的美国市场杯子品牌资料，列出待核对的来源和供货条件。";
+  const requirement = "请为【合成示例】600mL 不锈钢保温杯拟两步计划：先基于已有商品资料拟写英文标题，由我审核采纳；再用采纳后的商品版本拟写英文卖点，由我审核。";
   fixture.request.mockImplementation(async ({ route }) => {
     switch (route) {
       case "conversation-read": return { conversation: fixed, messages: [], proposals: [], before: "" };
@@ -1765,7 +1765,8 @@ it("uses only the approved Qwen request after a click and recovers it after with
   await waitFor(() => expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
     route: "project-plan-readiness", path: `chat/conversations/project-plans?conversationId=${conversationId}`,
   })));
-  fireEvent.click(await screen.findByRole("button", { name: "美国市场杯子选品项目" }));
+  expect(screen.queryByRole("button", { name: "美国市场杯子选品项目" })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "合成保温杯英文标题与卖点" }));
   const generate = await screen.findByRole("button", { name: "用千问生成项目计划" });
   expect(screen.getByRole("textbox", { name: "项目需求" })).toHaveAttribute("readonly");
   await waitFor(() => expect(generate).toBeEnabled());
@@ -1817,7 +1818,7 @@ it("unlocks the approved pilot example after a restored mismatched requirement i
   expect(sessionStorage.getItem(slot)).toBeNull();
   const generate = screen.getByRole("button", { name: "用千问生成项目计划" });
   expect(generate).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "美国市场杯子选品项目" }));
+  fireEvent.click(screen.getByRole("button", { name: "合成保温杯英文标题与卖点" }));
   expect(generate).toBeEnabled();
   expect(fixture.request.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
 });

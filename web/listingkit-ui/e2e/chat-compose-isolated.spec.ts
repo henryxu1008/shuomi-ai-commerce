@@ -606,9 +606,20 @@ test(`confirms an example project plan and finds the same project after refresh 
     MetadataRevision: 1, NextSequence: 1, CreatedAt: stamp, UpdatedAt: stamp,
     businessScope: { version: "workbench-scope-v1", kind: "general" },
   };
+  const sampleName = qwenPilot ? "合成保温杯英文标题与卖点" : "美国市场杯子选品项目";
+  const firstStage = qwenPilot ? "拟写英文标题" : "对比竞品价格";
+  const editedSecondStage = qwenPilot ? "拟写并审核英文卖点" : "整理候选";
   const draft = {
-    title: "美国市场杯子选品项目", goal: "核对杯子候选", kind: "PRODUCT_RESEARCH", dueDate: "",
-    plan: { version: 1, stages: [{ title: "对比竞品价格", description: "核对容量和币种" }], unverified: ["品牌知识来源"] },
+    title: sampleName, goal: qwenPilot ? "优化合成保温杯商品内容" : "核对杯子候选",
+    kind: qwenPilot ? "PRODUCT_DEVELOPMENT" : "PRODUCT_RESEARCH", dueDate: "",
+    plan: {
+      version: 1,
+      stages: qwenPilot
+        ? [{ title: firstStage, description: "根据已有资料拟写英文标题，交由用户采纳" },
+           { title: "拟写英文卖点", description: "采用已采纳标题的商品版本" }]
+        : [{ title: firstStage, description: "核对容量和币种" }],
+      unverified: qwenPilot ? [] : ["品牌知识来源"],
+    },
   };
   const chat = "/api/workbench/chat/conversations";
   const planPath = `${chat}/${id}/project-plans`;
@@ -618,7 +629,7 @@ test(`confirms an example project plan and finds the same project after refresh 
   let hasNewerPlans = false;
   let saves = 0;
   let savedPlan = draft;
-  const job = () => ({ id: draftID, requirement: "杯子选品", state: "COMPLETE", draft });
+  const job = () => ({ id: draftID, requirement: sampleName, state: "COMPLETE", draft });
   const newerPlans = Array.from({ length: 7 }, (_, i) => ({
     id: `22222222-2222-4222-8222-00000000000${i + 1}`, requirement: `后续需求 ${i + 1}`, state: "NOT_SENT",
   }));
@@ -656,7 +667,7 @@ test(`confirms an example project plan and finds the same project after refresh 
       expect(generationKey).toBe("");
       generationKey = request.headers()["idempotency-key"];
       if (qwenPilot) expect(generationKey).toBe(pilotKey);
-      expect(request.postDataJSON().requirement).toContain("美国市场杯子选品项目");
+      expect(request.postDataJSON().requirement).toContain(qwenPilot ? "再用采纳后的商品版本拟写英文卖点" : sampleName);
       generated = true;
       return json({ code: "OUTCOME_UNKNOWN" }, 503);
     }
@@ -685,26 +696,26 @@ test(`confirms an example project plan and finds the same project after refresh 
     await page.goto("/workbench/ai/chat/new");
     await page.getByRole("button", { name: "发起项目", exact: true }).click();
   }
-  await page.getByRole("button", { name: /美国市场杯子选品项目/ }).click();
-  await expect(page.getByRole("textbox", { name: "项目需求" })).toHaveValue(/筛选候选商品/);
+  await page.getByRole("button", { name: sampleName, exact: qwenPilot }).click();
+  await expect(page.getByRole("textbox", { name: "项目需求" })).toHaveValue(qwenPilot ? /英文标题.*英文卖点/ : /筛选候选商品/);
   expect(generated).toBe(false);
   await page.getByRole("button", { name: qwenPilot ? "用千问生成项目计划" : "生成项目计划", exact: true }).click();
   await expect(page).toHaveURL(/projectPlan=1/);
   await expect(page.getByRole("alert").filter({ hasText: "核对这次生成请求" })).toBeVisible();
   await page.goto(`/workbench/ai/chat/${id}`);
   await page.getByRole("button", { name: "核对原生成请求", exact: true }).click();
-  await page.getByLabel("项目名称").fill("已核对的杯子选品项目");
-  await page.getByRole("button", { name: "添加阶段", exact: true }).click();
+  await page.getByLabel("项目名称").fill(`已核对的${sampleName}`);
+  if (!qwenPilot) await page.getByRole("button", { name: "添加阶段", exact: true }).click();
   await page.reload();
-  await page.getByLabel("第 2 阶段").fill("整理候选");
-  await page.getByLabel("工作说明", { exact: true }).last().fill("列出待核对的候选");
+  await page.getByLabel("第 2 阶段").fill(editedSecondStage);
+  await page.getByRole("textbox", { name: "工作说明", exact: true }).last().fill(qwenPilot ? "按采纳后的商品版本拟写并审核英文卖点" : "列出待核对的候选");
   await page.getByRole("button", { name: "确认创建项目", exact: true }).click();
   const view = page.getByRole("link", { name: "查看项目", exact: true });
   await expect(view).toBeVisible();
   await view.click();
   const plan = page.getByRole("region", { name: "项目计划", exact: true });
-  await expect(plan.getByText("对比竞品价格")).toBeVisible();
-  await expect(plan.getByText("整理候选")).toBeVisible();
+  await expect(plan.getByText(firstStage)).toBeVisible();
+  await expect(plan.getByText(editedSecondStage, { exact: true })).toBeVisible();
   await expect(page.getByText("计划已保存", { exact: false }).first()).toBeVisible();
   await expect(page.getByText("尚未关联任务")).toBeVisible();
   expect(saves).toBe(1);

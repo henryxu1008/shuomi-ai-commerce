@@ -1,6 +1,7 @@
 package einomodel
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 
@@ -19,7 +20,7 @@ const (
 	BailianResponsesPolicy             = "bailian-responses-medium-v1"
 	BailianShortTaskVerificationPolicy = "bailian-responses-no-thinking-verification-v1"
 	BailianDescriptionPilotPolicy      = "bailian-responses-no-thinking-description-v1"
-	BailianProjectPlanPilotPolicy      = "bailian-responses-no-thinking-project-plan-v1"
+	BailianProjectPlanPilotPolicy      = aicapability.BailianProjectPlanStructuredPolicy
 
 	BailianDescriptionPlanningInputCap = 2700
 	BailianDescriptionContentInputCap  = 6500
@@ -97,6 +98,9 @@ func (c *responsesTextComponent) respond(ctx context.Context, system, prompt str
 	if c.config.Adapter == AdapterOpenAIResponses {
 		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
 	}
+	if c.config.AdapterPolicyVersion == BailianProjectPlanPilotPolicy {
+		request.SetExtraFields(map[string]any{"text": json.RawMessage(aicapability.BailianProjectPlanTextFormat)})
+	}
 	response, err := c.service.New(ctx, request)
 	if err != nil || response == nil {
 		return nil, ErrOutcomeUnknown
@@ -144,6 +148,7 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 		Store        *bool           `json:"store"`
 		Background   *bool           `json:"background"`
 		ServiceTier  json.RawMessage `json:"service_tier"`
+		Text         json.RawMessage `json:"text"`
 		Reasoning    struct {
 			Effort string `json:"effort"`
 		} `json:"reasoning"`
@@ -157,6 +162,14 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 			return false
 		}
 	} else if len(request.ServiceTier) != 0 {
+		return false
+	}
+	if cfg.AdapterPolicyVersion == BailianProjectPlanPilotPolicy {
+		var format bytes.Buffer
+		if json.Compact(&format, request.Text) != nil || format.String() != aicapability.BailianProjectPlanTextFormat {
+			return false
+		}
+	} else if len(request.Text) != 0 {
 		return false
 	}
 	return request.Model == cfg.ModelID && request.Input != "" &&
