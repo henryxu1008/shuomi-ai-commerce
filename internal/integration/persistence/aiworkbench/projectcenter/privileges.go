@@ -83,7 +83,7 @@ func GrantRuntime(db *gorm.DB) error {
 		statements = append(statements, "GRANT UPDATE ("+strings.Join(columns, ",")+") ON ai_workbench_projects."+table+" TO ai_projects_runtime")
 	}
 	if db.Migrator().HasTable("ai_workbench_projects.execution_rounds") {
-		statements = append(statements, "GRANT UPDATE (state, stop_key, steps) ON ai_workbench_projects.execution_rounds TO ai_projects_runtime")
+		statements = append(statements, "GRANT UPDATE (state, stop_key, steps, needs_confirmation) ON ai_workbench_projects.execution_rounds TO ai_projects_runtime")
 	}
 	for _, sql := range statements {
 		if e := db.Exec(sql).Error; e != nil {

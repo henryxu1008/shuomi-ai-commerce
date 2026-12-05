@@ -5,9 +5,10 @@ CREATE TABLE IF NOT EXISTS ai_workbench.project_step_conversations (
     project_id uuid NOT NULL,
     round_id uuid NOT NULL,
     step_id uuid NOT NULL,
+    version bigint NOT NULL CHECK (version > 0),
     member_id text NOT NULL CHECK (member_id <> ''),
     UNIQUE (conversation_id, organization_id, owner_user_id),
-    UNIQUE (organization_id, owner_user_id, project_id, round_id, step_id),
+    UNIQUE (organization_id, owner_user_id, project_id, round_id, step_id, version),
     FOREIGN KEY (conversation_id, organization_id, owner_user_id)
         REFERENCES ai_workbench.conversations (id, organization_id, owner_user_id)
 );

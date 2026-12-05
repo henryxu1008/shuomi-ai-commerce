@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -46,10 +47,10 @@ func (a *projectSources) OpenProjectStep(ctx context.Context, scope pc.Scope, pr
 	if err != nil {
 		return "", pc.ErrUnavailable
 	}
-	key := uuid.NewSHA1(uuid.MustParse(step.ID), []byte("project-step-conversation")).String()
+	key := uuid.NewSHA1(uuid.MustParse(step.ID), []byte("project-step-conversation:"+strconv.FormatUint(step.Version, 10))).String()
 	conversation, _, err := a.chat.store.CreateProjectStep(ctx, owner, key,
 		aiworkbench.CreateInput{MemberID: member, Selection: &selection},
-		view.Scope, aiworkbench.ProjectStep{ProjectID: project.ID, RoundID: round.ID, StepID: step.ID, MemberID: member})
+		view.Scope, aiworkbench.ProjectStep{ProjectID: project.ID, RoundID: round.ID, StepID: step.ID, MemberID: member, Version: step.Version})
 	if err != nil {
 		return "", pc.ErrUnavailable
 	}
@@ -62,7 +63,7 @@ func (a *projectSources) OpenProjectStep(ctx context.Context, scope pc.Scope, pr
 func projectStepApproval(project pc.Project, round pc.ExecutionRound, step pc.ExecutionStep) aiworkbench.ProjectStepConfirmation {
 	intent := step.Intent
 	return aiworkbench.ProjectStepConfirmation{
-		Step:           aiworkbench.ProjectStep{ProjectID: project.ID, RoundID: round.ID, StepID: step.ID, MemberID: round.MemberID},
+		Step:           aiworkbench.ProjectStep{ProjectID: project.ID, RoundID: round.ID, StepID: step.ID, MemberID: round.MemberID, Version: step.Version},
 		ConversationID: intent.ConversationID, ProposalID: intent.ProposalID, ProposalDigest: intent.ProposalDigest, Key: intent.Key,
 	}
 }
@@ -265,7 +266,10 @@ func (a *aiWorkbenchApplication) authorizeProjectProposal(ctx context.Context, o
 	}
 	approval := aiworkbench.ProjectStepConfirmation{Step: step, ConversationID: proposal.ConversationID,
 		ProposalID: proposal.ID, ProposalDigest: proposal.Digest, Key: key}
-	err = a.projectExecution.AcceptProjectStep(ctx, pc.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID}, approval)
+	err = a.projectExecution.AcceptProjectStep(ctx, pc.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID}, pc.StepAdmission{
+		ProjectID: step.ProjectID, RoundID: step.RoundID, MemberID: step.MemberID, Version: step.Version,
+		StepIntent: pc.StepIntent{StepID: step.StepID, ConversationID: proposal.ConversationID, ProposalID: proposal.ID, ProposalDigest: proposal.Digest, Key: key},
+	})
 	switch {
 	case errors.Is(err, pc.ErrForbidden), errors.Is(err, pc.ErrNotFound):
 		return ctx, review.ErrForbidden

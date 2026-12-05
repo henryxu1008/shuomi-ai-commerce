@@ -129,6 +129,9 @@ func (h *Handler) serve(c *gin.Context, r route) {
 		if r.operation == "overview" {
 			allowed = map[string]bool{"mode": true, "timeZone": true}
 		}
+		if r.operation == "get" {
+			allowed = map[string]bool{"roundId": true}
+		}
 		if r.operation == "list" {
 			for _, k := range []string{"mode", "search", "kind", "workScope", "storeId", "status"} {
 				allowed[k] = true
@@ -140,7 +143,7 @@ func (h *Handler) serve(c *gin.Context, r route) {
 				return
 			}
 		}
-		if (r.operation == "get" || r.operation == "plan_receipt") && len(query) != 0 {
+		if r.operation == "plan_receipt" && len(query) != 0 {
 			failure(c, pc.ErrInvalid)
 			return
 		}
@@ -175,7 +178,7 @@ func (h *Handler) serve(c *gin.Context, r route) {
 				reply(c, v)
 			}
 		case "get":
-			v, e := h.Service.Get(ctx, scope, c.Param("id"))
+			v, e := h.Service.GetWithRound(ctx, scope, c.Param("id"), c.Query("roundId"))
 			if e != nil {
 				failure(c, e)
 			} else {

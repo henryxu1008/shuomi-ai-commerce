@@ -128,6 +128,15 @@ func testProjectExecutionThroughOwners(t *testing.T, owner *gorm.DB, routes []ht
 	control(paused, "resume", "", nil, 200)
 	chatLink := control(read(pc.StatusActive), "open", first, nil, 200).Href
 	require.True(t, strings.HasPrefix(chatLink, "/workbench/ai/chat/"), chatLink)
+	request("POST", base+"/execution", uuid.NewString(), read(pc.StatusActive).Revision,
+		pc.ExecutionControl{Action: "edit", RoundID: active.Execution.RoundID, Edits: []pc.StepEdit{{ID: first,
+			PlanStage: pc.PlanStage{Title: "整理商品描述", Description: "核对描述后采用"}}}}, 200)
+	conditions := read(pc.StatusConfirmation)
+	require.True(t, conditions.Execution.NeedsConfirmation)
+	control(conditions, "open", first, nil, 409)
+	control(conditions, "reconfirm", "", nil, 200)
+	newLink := control(read(pc.StatusActive), "open", first, nil, 200).Href
+	require.NotEqual(t, chatLink, newLink)
 	require.Equal(t, before, calls.Load())
 	require.Equal(t, planningBefore, planningCalls.Load())
 	prepareTask := func(link string) workbenchTaskView {
@@ -145,7 +154,7 @@ func testProjectExecutionThroughOwners(t *testing.T, owner *gorm.DB, routes []ht
 		request("POST", path, key, 0, nil, 200)
 		return task.Task
 	}
-	task := prepareTask(chatLink)
+	task := prepareTask(newLink)
 	require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.State, task.Reason)
 	awaitReview := read(pc.StatusConfirmation)
 	require.Zero(t, awaitReview.Execution.Completed)
@@ -164,20 +173,42 @@ func testProjectExecutionThroughOwners(t *testing.T, owner *gorm.DB, routes []ht
 	require.Equal(t, 1, next.Execution.Completed)
 	secondTask := prepareTask(control(next, "open", second, nil, 200).Href)
 	require.Equal(t, aiworkbench.TaskWaitingConfirmation, secondTask.State, secondTask.Reason)
-	control(read(pc.StatusConfirmation), "stop", "", nil, 200)
-	stopped := read(pc.StatusStopped)
-	control(stopped, "open", second, nil, 409)
-	control(stopped, "start", "", []int{0, 1}, 409)
-	var detail struct{ Task workbenchTaskView }
-	require.NoError(t, json.Unmarshal(request("GET", workbenchTaskBase+"/"+secondTask.ID, "", 0, nil, 200), &detail))
-	require.Equal(t, pc.RoundStopped, detail.Task.ProjectExecutionState)
-	require.Equal(t, aiworkbench.TaskWaitingConfirmation, detail.Task.State)
+	require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+secondTask.ID+"/review", uuid.NewString(), 0, nil, 200), &reviewed))
+	view = titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)
+	accepted = titleDecision(t, server, view, "accept", "admin", "", 200)
+	applied = titleApply(t, server, accepted, uuid.NewString(), 200)
+	require.NotNil(t, applied.Receipt)
+	complete := read(pc.StatusComplete)
+	require.Equal(t, 2, complete.Execution.Completed)
 	var copy pc.Receipt
-	require.NoError(t, json.Unmarshal(request("POST", base+"/copy", uuid.NewString(), stopped.Revision, struct{}{}, 200), &copy))
+	require.NoError(t, json.Unmarshal(request("POST", base+"/copy", uuid.NewString(), complete.Revision, struct{}{}, 200), &copy))
 	require.NotEqual(t, created.ID, copy.ID)
 	var copyView pc.View
 	require.NoError(t, json.Unmarshal(request("GET", ph.Base+"/"+copy.ID, "", 0, nil, 200), &copyView))
 	require.Equal(t, pc.StatusReady, copyView.Execution.Status)
 	require.Equal(t, plan.Plan, *copyView.Plan)
 	require.Empty(t, copyView.References)
+	base = ph.Base + "/" + copy.ID
+	control(copyView, "start", "", []int{0}, 200)
+	control(read(pc.StatusActive), "stop", "", nil, 200)
+	stopped := read(pc.StatusStopped)
+	control(stopped, "evaluate", "", []int{0}, 200)
+	control(stopped, "start", "", []int{0}, 200)
+	newRound := read(pc.StatusActive)
+	require.NotEqual(t, stopped.Execution.RoundID, newRound.Execution.RoundID)
+	require.Equal(t, stopped.Execution.RoundID, newRound.Execution.PriorRoundID)
+	var history pc.View
+	require.NoError(t, json.Unmarshal(request("GET", base+"?roundId="+stopped.Execution.RoundID, "", 0, nil, 200), &history))
+	require.True(t, history.Execution.Historical)
+	require.Equal(t, pc.StatusStopped, history.Execution.Status)
+	selection.Subject.CatalogVersion = strconv.FormatUint(applied.Receipt.ProductVersion, 10)
+	selection.Subject.PublicationID = applied.Receipt.PublicationID
+	pending := prepareTask(control(newRound, "open", newRound.Execution.CurrentStepID, nil, 200).Href)
+	control(read(pc.StatusConfirmation), "stop", "", nil, 200)
+	control(read(pc.StatusStopped), "start", "", []int{0}, 409)
+	var detail struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(request("GET", workbenchTaskBase+"/"+pending.ID, "", 0, nil, 200), &detail))
+	require.Equal(t, pc.RoundStopped, detail.Task.ProjectExecutionState)
+	require.Equal(t, aiworkbench.TaskWaitingConfirmation, detail.Task.State)
+	require.Contains(t, detail.Task.ProjectHref, newRound.Execution.RoundID)
 }

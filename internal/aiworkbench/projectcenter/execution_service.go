@@ -6,14 +6,14 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 )
 
 type ExecutionControl struct {
-	Action       string `json:"action"`
-	RoundID      string `json:"roundId,omitempty"`
-	StageIndexes []int  `json:"stageIndexes,omitempty"`
-	StepID       string `json:"stepId,omitempty"`
+	Action       string     `json:"action"`
+	RoundID      string     `json:"roundId,omitempty"`
+	StageIndexes []int      `json:"stageIndexes,omitempty"`
+	StepID       string     `json:"stepId,omitempty"`
+	Edits        []StepEdit `json:"edits,omitempty"`
 }
 
 type ExecutionReceipt struct {
@@ -70,19 +70,42 @@ func (s *Service) executionView(ctx context.Context, project Project, round Exec
 	return view
 }
 
-func (s *Service) attachExecution(ctx context.Context, view *View, compact bool) error {
+func (s *Service) attachExecution(ctx context.Context, view *View, compact bool, requested string) error {
 	if s.ExecutionRounds == nil || s.ExecutionGateway == nil {
+		if requested != "" {
+			return ErrNotFound
+		}
 		return nil
 	}
 	round, err := s.ExecutionRounds.CurrentRound(ctx, view.Scope, view.ID)
 	if err != nil {
 		return err
 	}
+	historical := requested != "" && requested != round.ID
+	if historical {
+		round, err = s.ExecutionRounds.Round(ctx, view.Scope, view.ID, requested)
+		if err != nil {
+			return err
+		}
+		if round.ID != requested {
+			return ErrNotFound
+		}
+	}
 	if round.ID != "" {
-		execution := s.executionView(ctx, view.Project, round)
+		project := view.Project
+		if historical {
+			project.Archived = false
+		}
+		execution := s.executionView(ctx, project, round)
+		execution.Historical = historical
 		if compact {
 			for i := range execution.Steps {
 				execution.Steps[i].Description, execution.Steps[i].Outcome = "", ""
+			}
+		} else {
+			execution.PriorRoundID, err = s.ExecutionRounds.PriorRoundID(ctx, view.Scope, view.ID, round.PlanRevision)
+			if err != nil {
+				return err
 			}
 		}
 		view.Execution = &execution
@@ -119,6 +142,9 @@ func (s *Service) verifyOldRound(ctx context.Context, project Project, round Exe
 
 func (s *Service) ControlExecution(ctx context.Context, scope Scope, id, key string, expected uint64, control ExecutionControl) (ExecutionReceipt, error) {
 	if !ValidID(key) || expected == 0 || control.RoundID != "" && !ValidID(control.RoundID) {
+		return ExecutionReceipt{}, ErrInvalid
+	}
+	if (control.Action == "edit") != (len(control.Edits) != 0) || len(control.Edits) > 10 {
 		return ExecutionReceipt{}, ErrInvalid
 	}
 	project, round, err := s.loadExecution(ctx, scope, id, true)
@@ -187,7 +213,7 @@ func (s *Service) ControlExecution(ctx context.Context, scope Scope, id, key str
 		}
 		change.Round = &ExecutionRound{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("project-round:"+id+":"+key)).String(), MemberID: member}
 		for _, i := range control.StageIndexes {
-			change.Round.Steps = append(change.Round.Steps, ExecutionStep{ID: uuid.NewSHA1(uuid.MustParse(change.Round.ID), []byte{byte(i)}).String(), PlanStage: plan.Stages[i]})
+			change.Round.Steps = append(change.Round.Steps, ExecutionStep{ID: uuid.NewSHA1(uuid.MustParse(change.Round.ID), []byte{byte(i)}).String(), Version: 1, PlanStage: plan.Stages[i]})
 		}
 	case "pause":
 		change.Action = ExecutionPause
@@ -195,6 +221,10 @@ func (s *Service) ControlExecution(ctx context.Context, scope Scope, id, key str
 		change.Action = ExecutionResume
 	case "stop":
 		change.Action = ExecutionStop
+	case "edit":
+		change.Action, change.Edits = ExecutionEdit, control.Edits
+	case "reconfirm":
+		change.Action = ExecutionReconfirm
 	default:
 		return ExecutionReceipt{}, ErrInvalid
 	}
@@ -211,7 +241,7 @@ func (s *Service) ControlExecution(ctx context.Context, scope Scope, id, key str
 		switch change.Action {
 		case ExecutionStart:
 			validation = s.verifyOldRound(ctx, project, round)
-		case ExecutionResume:
+		case ExecutionResume, ExecutionReconfirm:
 			var member string
 			member, validation = s.ExecutionGateway.CheckProjectExecution(ctx, scope, project)
 			if validation == nil && member != round.MemberID {
@@ -269,16 +299,15 @@ func (s *Service) completeStop(ctx context.Context, scope Scope, id, roundID, ke
 
 // AcceptProjectStep is invoked by the original Chat confirmation route after
 // resolving the conversation's durable project binding in Workbench.
-func (s *Service) AcceptProjectStep(ctx context.Context, scope Scope, approval aiworkbench.ProjectStepConfirmation) error {
-	project, round, err := s.loadExecution(ctx, scope, approval.Step.ProjectID, true)
+func (s *Service) AcceptProjectStep(ctx context.Context, scope Scope, approval StepAdmission) error {
+	project, round, err := s.loadExecution(ctx, scope, approval.ProjectID, true)
 	if err != nil {
 		return err
 	}
-	if project.Archived || round.ID != approval.Step.RoundID || round.MemberID != approval.Step.MemberID {
+	if project.Archived || round.ID != approval.RoundID || round.MemberID != approval.MemberID || round.NeedsConfirmation {
 		return ErrExecutionOrder
 	}
-	intent := StepIntent{StepID: approval.Step.StepID, ConversationID: approval.ConversationID, ProposalID: approval.ProposalID,
-		ProposalDigest: approval.ProposalDigest, Key: approval.Key}
+	intent := approval.StepIntent
 	if !ValidID(intent.StepID) || !ValidID(intent.ConversationID) || !ValidID(intent.ProposalID) || !ValidID(intent.Key) || len(intent.ProposalDigest) != 64 {
 		return ErrInvalid
 	}
@@ -286,7 +315,7 @@ func (s *Service) AcceptProjectStep(ctx context.Context, scope Scope, approval a
 		return ErrInvalid
 	}
 	i := slices.IndexFunc(round.Steps, func(step ExecutionStep) bool { return step.ID == intent.StepID })
-	if i == -1 {
+	if i == -1 || round.Steps[i].Version != approval.Version {
 		return ErrExecutionOrder
 	}
 	previous := round.Steps[i].Intent

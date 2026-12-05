@@ -16,7 +16,7 @@ func TestProjectStepConfirmationAndSealShareOriginalTaskBoundary(t *testing.T) {
 	require.NoError(t, err)
 	ctx := context.Background()
 	owner := aiworkbench.Scope{OrganizationID: "org-a", ActorID: "actor-a"}
-	step := aiworkbench.ProjectStep{ProjectID: uuid.NewString(), RoundID: uuid.NewString(), StepID: uuid.NewString(), MemberID: "member-a"}
+	step := aiworkbench.ProjectStep{ProjectID: uuid.NewString(), RoundID: uuid.NewString(), StepID: uuid.NewString(), MemberID: "member-a", Version: 1}
 	selection := aiworkbench.ScopeSelection{Kind: "project", ProjectID: step.ProjectID}
 	fixed := aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "project", ProjectID: step.ProjectID}
 	create := aiworkbench.CreateInput{Selection: &selection, MemberID: step.MemberID}

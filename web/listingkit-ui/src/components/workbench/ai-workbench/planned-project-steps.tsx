@@ -38,7 +38,7 @@ export function PlannedProjectSteps({ scope, projectId, storeId, authorizationKe
     if (item.execution.status === "READY") return [{ id: item.id, projectId: item.id, title: item.title, status: "待确认执行方案", projectTitle: "" }];
     return item.execution.steps.filter(step => !step.taskHref && (step.state === "CURRENT" || step.state === "WAITING"))
       .map(step => ({ id: step.id, projectId: item.id, title: step.title, projectTitle: item.title,
-        status: step.state === "CURRENT" ? "可以进入当前步骤" : "等待前序步骤" }));
+        status: item.execution?.needsConfirmation ? "待重新确认执行条件" : step.state === "CURRENT" ? "可以进入当前步骤" : "等待前序步骤" }));
   })).filter(item => `${item.title} ${item.projectTitle}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
 
   return <Card className={styles.plannedSteps} aria-label="待启动的项目步骤">

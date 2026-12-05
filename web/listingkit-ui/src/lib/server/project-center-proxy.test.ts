@@ -49,3 +49,22 @@ it("rejects a different project's receipt on a project-addressed path", async ()
   expect(result.status).toBe(502);
   expect(await result.json()).toEqual({code:"OUTCOME_UNKNOWN"});
 });
+
+it("passes through the new project on copy and on same-key readback", async () => {
+  const copyId = "11111111-1111-4111-8111-111111111111";
+  const path = `/${id}/copy`;
+  for (const replayed of [false, true]) {
+    const receipt = { id: copyId, revision: 1, replayed };
+    fetcher.mockResolvedValueOnce(Response.json(receipt));
+    const input = request(path, {});
+    input.headers.set("If-Match", "2");
+    const result = await proxyProjectCenter(input, "token", "user-a");
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual(receipt);
+  }
+  for (const [url, init] of fetcher.mock.calls) {
+    expect(url).toBe(`http://127.0.0.1:8080/api/v1/workbench/projects${path}`);
+    expect(init.headers.get("Idempotency-Key")).toBe(id);
+    expect(init.headers.get("If-Match")).toBe("2");
+  }
+});

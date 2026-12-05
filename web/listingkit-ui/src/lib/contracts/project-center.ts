@@ -33,10 +33,11 @@ export const executionStatusLabel = {
  STOPPING:"正在停止", STOPPED:"已停止", COMPLETED:"已完成", ARCHIVED:"已归档",
 } as const;
 const executionStatus=z.enum(["READY","ACTIVE","WAITING_CONFIRMATION","ISSUE","PAUSED","STOPPING","STOPPED","COMPLETED","ARCHIVED"]);
-const executionStep=planStage.extend({id,description:planStage.shape.description.or(z.literal("")),state:z.enum(["WAITING","CURRENT","SUBMITTED","COMPLETE","UNAVAILABLE"]),taskState:z.string().max(64).optional(),taskHref:href.optional(),resultHref:href.optional()});
-const execution=z.strictObject({roundId:id.optional(),status:executionStatus,currentStepId:id.optional(),startedAt:z.string().datetime({offset:true}).optional(),completed:z.number().int().min(0).max(10),steps:z.array(executionStep).max(10),canRestart:z.literal(true).optional()});
-export const executionControl=z.strictObject({action:z.enum(["evaluate","start","open","pause","resume","stop"]),roundId:id.optional(),stageIndexes:z.array(z.number().int().min(0).max(9)).min(1).max(10).optional(),stepId:id.optional()});
+const executionStep=planStage.extend({id,description:planStage.shape.description.or(z.literal("")),state:z.enum(["WAITING","CURRENT","SUBMITTED","COMPLETE","UNAVAILABLE"]),taskState:z.string().max(64).optional(),taskHref:href.optional(),resultHref:href.optional(),canEdit:z.literal(true).optional()});
+const execution=z.strictObject({roundId:id.optional(),status:executionStatus,currentStepId:id.optional(),startedAt:z.string().datetime({offset:true}).optional(),completed:z.number().int().min(0).max(10),steps:z.array(executionStep).max(10),canRestart:z.literal(true).optional(),needsConfirmation:z.literal(true).optional(),historical:z.literal(true).optional(),priorRoundId:id.optional()});
+export const executionControl=z.strictObject({action:z.enum(["evaluate","start","open","pause","resume","stop","edit","reconfirm"]),roundId:id.optional(),stageIndexes:z.array(z.number().int().min(0).max(9)).min(1).max(10).optional(),stepId:id.optional(),edits:z.array(planStage.extend({id})).min(1).max(10).optional()});
 export type ProjectExecutionControl=z.infer<typeof executionControl>;
+export const projectRoundID=id;
 export const project=z.strictObject({id,...fields,archived:z.boolean(),revision,createdAt:z.string().datetime({offset:true}),updatedAt:z.string().datetime({offset:true}),storeScope:z.boolean(),store:reference.optional(),references:z.array(reference).max(100),taskTotal:z.number().int().min(0).max(100),taskCompleted:z.number().int().min(0).max(100),taskPending:z.number().int().min(0).max(100),taskSummaryAvailable:z.boolean(),planSaved:z.literal(true).optional(),plan:projectPlan.optional(),execution:execution.optional()});
 const template=z.strictObject({id,name:text(256),...fields,revision,archived:z.boolean(),createdAt:z.string().datetime({offset:true})});
 export const receipt=z.strictObject({id,revision,replayed:z.boolean()});
@@ -72,8 +73,9 @@ export function projectEndpoint(url:URL,method:string){
  else if(new RegExp("^/"+uuid+"/references$").test(path) && method==="POST"){input=z.strictObject({kind:referenceKind,targetId:id});output=receipt;}
  else if(new RegExp("^(/"+uuid+"/(archive|restore|visit|copy)|/"+uuid+"/references/"+uuid+"/remove|/templates/"+uuid+"/archive)$").test(path) && method==="POST"){input=empty;output=receipt;expected=!path.endsWith("/visit");}
  else return null;
- const allowed=path==="" && method==="GET"?["mode","search","kind","workScope","storeId","after","status"]:path==="/overview" && method==="GET"?["mode","timeZone"]:path==="/templates" && method==="GET"?["after"]:[];
+ const allowed=path==="" && method==="GET"?["mode","search","kind","workScope","storeId","after","status"]:path==="/overview" && method==="GET"?["mode","timeZone"]:path==="/templates" && method==="GET"?["after"]:method==="GET" && new RegExp("^/"+uuid+"$").test(path)?["roundId"]:[];
  for(const [key,v] of url.searchParams){if(!allowed.includes(key) || url.searchParams.getAll(key).length!==1 || v.length>256)return null;}
+ if(url.searchParams.has("roundId") && !id.safeParse(url.searchParams.get("roundId")).success)return null;
  if(path==="/overview"){const mode=url.searchParams.get("mode"),zone=url.searchParams.get("timeZone");if(mode && !["active","recent","archived"].includes(mode) || zone && (zone.length>128 || zone==="Local"))return null;if(zone){try{new Intl.DateTimeFormat("en",{timeZone:zone});}catch{return null;}}}
  return {path,input,output,expected};
 }

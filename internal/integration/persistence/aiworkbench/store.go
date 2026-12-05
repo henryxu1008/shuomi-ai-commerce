@@ -528,9 +528,9 @@ func (s *Store) createScoped(ctx context.Context, scope aiworkbench.Scope, key s
 		}
 		if step != nil {
 			if err := tx.Exec(`INSERT INTO ai_workbench.project_step_conversations
-				(conversation_id, organization_id, owner_user_id, project_id, round_id, step_id, member_id)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`, row.ID, scope.OrganizationID, scope.ActorID,
-				step.ProjectID, step.RoundID, step.StepID, step.MemberID).Error; err != nil {
+				(conversation_id, organization_id, owner_user_id, project_id, round_id, step_id, member_id, version)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, row.ID, scope.OrganizationID, scope.ActorID,
+				step.ProjectID, step.RoundID, step.StepID, step.MemberID, step.Version).Error; err != nil {
 				return err
 			}
 		}

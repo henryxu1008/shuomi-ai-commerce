@@ -15,6 +15,7 @@ type ProjectStep struct {
 	RoundID   string
 	StepID    string
 	MemberID  string
+	Version   uint64
 }
 
 type ProjectStepConfirmation struct {

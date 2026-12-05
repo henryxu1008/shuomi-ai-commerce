@@ -191,7 +191,7 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 			if a.projectExecution != nil {
 				state, err := a.projectExecution.ProjectRoundState(ctx, pc.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, step.ProjectID, step.RoundID)
 				if err == nil {
-					view.ProjectHref = "/workbench/ai/projects/" + step.ProjectID
+					view.ProjectHref = "/workbench/ai/projects/" + step.ProjectID + "?roundId=" + step.RoundID
 					view.ProjectExecutionState = state
 				}
 			}

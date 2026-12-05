@@ -71,6 +71,7 @@
 .executionPreparation fieldset{display:grid;gap:8px;min-width:0;}
 .executionPreparation legend{font-weight:600;margin-bottom:6px;}
 .executionPreparation label{display:flex;align-items:baseline;gap:8px;}
+.executionPreparation textarea{width:100%;min-height:3.5rem;padding:6px 10px;border:1px solid var(--project-border);border-radius:var(--control-radius);}
 .executionSteps{display:grid;gap:8px;margin:0;padding:0;list-style:none;}
 .executionSteps li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:start;border-top:1px solid var(--project-border);padding-top:8px;overflow-wrap:anywhere;}
 .executionSteps li p,.executionSteps li span{font-size:var(--label-text-size);color:var(--project-muted);}

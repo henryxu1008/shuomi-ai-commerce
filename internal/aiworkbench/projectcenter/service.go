@@ -212,10 +212,14 @@ func (s *Service) resolve(ctx context.Context, scope Scope, r Reference) Referen
 	return v
 }
 func (s *Service) Get(ctx context.Context, scope Scope, id string) (View, error) {
+	return s.GetWithRound(ctx, scope, id, "")
+}
+
+func (s *Service) GetWithRound(ctx context.Context, scope Scope, id, round string) (View, error) {
 	if e := s.authorized(ctx, scope, false); e != nil {
 		return View{}, e
 	}
-	if !ValidID(id) {
+	if !ValidID(id) || round != "" && !ValidID(round) {
 		return View{}, ErrInvalid
 	}
 	p, refs, e := s.Store.Get(ctx, scope, id)
@@ -258,7 +262,7 @@ func (s *Service) Get(ctx context.Context, scope Scope, id string) (View, error)
 		v.TaskCompleted = 0
 		v.TaskPending = 0
 	}
-	if err := s.attachExecution(ctx, &v, false); err != nil {
+	if err := s.attachExecution(ctx, &v, false, round); err != nil {
 		return View{}, err
 	}
 	return v, nil
@@ -343,7 +347,7 @@ func (s *Service) List(ctx context.Context, scope Scope, q Query) (Page, error) 
 			store := resolve(Reference{Kind: "STORE", TargetID: current.StoreID})
 			v.Store = &store
 		}
-		if err := s.attachExecution(ctx, &v, true); err != nil {
+		if err := s.attachExecution(ctx, &v, true, ""); err != nil {
 			return Page{}, err
 		}
 		if q.Status == "" || v.Execution != nil && v.Execution.Status == q.Status || q.Status == StatusArchived && v.Archived {

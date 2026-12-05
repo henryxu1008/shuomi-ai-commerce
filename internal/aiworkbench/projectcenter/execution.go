@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 )
 
 var ErrExecutionOrder = errors.New("PROJECT_EXECUTION_ORDER")
@@ -32,6 +30,8 @@ const (
 	ExecutionStop       = "execution_stop"
 	ExecutionFinishStop = "execution_finish_stop"
 	ExecutionRegister   = "execution_register"
+	ExecutionEdit       = "execution_edit"
+	ExecutionReconfirm  = "execution_reconfirm"
 )
 
 func ValidExecutionStatus(status string) bool {
@@ -46,18 +46,31 @@ func ValidExecutionStatus(status string) bool {
 type ExecutionRound struct {
 	ID, State, MemberID, StopKey string
 	PlanRevision                 uint64
+	NeedsConfirmation            bool
 	StartedAt                    time.Time
 	Steps                        []ExecutionStep
 }
 
 type ExecutionStep struct {
-	ID string
+	ID      string
+	Version uint64
 	PlanStage
 	Intent *StepIntent `json:",omitempty"`
 }
 
 type StepIntent struct {
 	StepID, ConversationID, ProposalID, ProposalDigest, Key string
+}
+
+type StepAdmission struct {
+	StepIntent
+	ProjectID, RoundID, MemberID string
+	Version                      uint64
+}
+
+type StepEdit struct {
+	ID string `json:"id"`
+	PlanStage
 }
 
 type ExecutionChange struct {
@@ -67,10 +80,13 @@ type ExecutionChange struct {
 	Round    *ExecutionRound `json:",omitempty"`
 	Intent   *StepIntent     `json:",omitempty"`
 	Previous *StepIntent     `json:",omitempty"`
+	Edits    []StepEdit      `json:",omitempty"`
 }
 
 type ExecutionRepository interface {
 	CurrentRound(context.Context, Scope, string) (ExecutionRound, error)
+	Round(context.Context, Scope, string, string) (ExecutionRound, error)
+	PriorRoundID(context.Context, Scope, string, uint64) (string, error)
 }
 
 type StepTask struct {
@@ -88,13 +104,16 @@ type ExecutionGateway interface {
 }
 
 type ExecutionView struct {
-	RoundID       string              `json:"roundId,omitempty"`
-	Status        string              `json:"status"`
-	CurrentStepID string              `json:"currentStepId,omitempty"`
-	StartedAt     *time.Time          `json:"startedAt,omitempty"`
-	Completed     int                 `json:"completed"`
-	Steps         []ExecutionStepView `json:"steps"`
-	CanRestart    bool                `json:"canRestart,omitempty"`
+	RoundID           string              `json:"roundId,omitempty"`
+	Status            string              `json:"status"`
+	CurrentStepID     string              `json:"currentStepId,omitempty"`
+	StartedAt         *time.Time          `json:"startedAt,omitempty"`
+	Completed         int                 `json:"completed"`
+	Steps             []ExecutionStepView `json:"steps"`
+	CanRestart        bool                `json:"canRestart,omitempty"`
+	NeedsConfirmation bool                `json:"needsConfirmation,omitempty"`
+	Historical        bool                `json:"historical,omitempty"`
+	PriorRoundID      string              `json:"priorRoundId,omitempty"`
 }
 
 type ExecutionStepView struct {
@@ -104,6 +123,7 @@ type ExecutionStepView struct {
 	TaskState  string `json:"taskState,omitempty"`
 	TaskHref   string `json:"taskHref,omitempty"`
 	ResultHref string `json:"resultHref,omitempty"`
+	CanEdit    bool   `json:"canEdit,omitempty"`
 }
 
 func ChangeRound(round ExecutionRound, change ExecutionChange, key string) (ExecutionRound, error) {
@@ -132,7 +152,7 @@ func ChangeRound(round ExecutionRound, change ExecutionChange, key string) (Exec
 		}
 		round.State = RoundStopped
 	case ExecutionRegister:
-		if round.State != RoundActive || change.Intent == nil {
+		if round.State != RoundActive || round.NeedsConfirmation || change.Intent == nil {
 			return ExecutionRound{}, ErrExecutionOrder
 		}
 		for i := range round.Steps {
@@ -147,6 +167,42 @@ func ChangeRound(round ExecutionRound, change ExecutionChange, key string) (Exec
 			return round, nil
 		}
 		return ExecutionRound{}, ErrExecutionOrder
+	case ExecutionEdit:
+		if round.State != RoundActive && round.State != RoundPaused || len(change.Edits) == 0 || len(change.Edits) > len(round.Steps) {
+			return ExecutionRound{}, ErrExecutionOrder
+		}
+		edits := make(map[string]PlanStage, len(change.Edits))
+		for _, edit := range change.Edits {
+			if _, duplicate := edits[edit.ID]; duplicate || !ValidID(edit.ID) {
+				return ExecutionRound{}, ErrInvalid
+			}
+			edits[edit.ID] = edit.PlanStage
+		}
+		stages := make([]PlanStage, len(round.Steps))
+		for i, step := range round.Steps {
+			if edited, found := edits[step.ID]; found {
+				if step.Intent != nil {
+					return ExecutionRound{}, ErrExecutionOrder
+				}
+				round.Steps[i].PlanStage = edited
+				delete(edits, step.ID)
+			}
+			stages[i] = round.Steps[i].PlanStage
+		}
+		if len(edits) != 0 || ValidatePlan(Plan{Version: 1, Stages: stages}) != nil {
+			return ExecutionRound{}, ErrInvalid
+		}
+		round.NeedsConfirmation = true
+	case ExecutionReconfirm:
+		if round.State != RoundActive || !round.NeedsConfirmation {
+			return ExecutionRound{}, ErrExecutionOrder
+		}
+		for i := range round.Steps {
+			if round.Steps[i].Intent == nil {
+				round.Steps[i].Version++
+			}
+		}
+		round.NeedsConfirmation = false
 	default:
 		return ExecutionRound{}, ErrInvalid
 	}
@@ -158,6 +214,7 @@ func projectExecutionView(round ExecutionRound, tasks []StepTask) ExecutionView 
 	for i, step := range round.Steps {
 		task := tasks[i]
 		item := ExecutionStepView{ID: step.ID, PlanStage: step.PlanStage, State: "WAITING", TaskState: task.State, TaskHref: task.Href, ResultHref: task.ResultHref}
+		item.CanEdit = step.Intent == nil && (round.State == RoundActive || round.State == RoundPaused)
 		if task.Applied && task.ResultHref != "" && !task.Unavailable {
 			item.State = "COMPLETE"
 			view.Completed++
@@ -167,11 +224,11 @@ func projectExecutionView(round ExecutionRound, tasks []StepTask) ExecutionView 
 			switch {
 			case task.Unavailable:
 				item.State, view.Status = "UNAVAILABLE", StatusIssue
-			case task.State == string(aiworkbench.TaskWaitingConfirmation):
+			case task.State == "WAITING_CONFIRMATION":
 				view.Status = StatusConfirmation
 			case task.Reason == "START_NOT_CLAIMED":
 				item.State = "SUBMITTED"
-			case task.State == string(aiworkbench.TaskCompleted), task.State == string(aiworkbench.TaskError), task.State == string(aiworkbench.TaskPaused):
+			case task.State == "COMPLETED", task.State == "ERROR", task.State == "PAUSED":
 				view.Status = StatusIssue
 			}
 		}
@@ -179,6 +236,8 @@ func projectExecutionView(round ExecutionRound, tasks []StepTask) ExecutionView 
 	}
 	if view.Completed == len(round.Steps) {
 		view.Status = StatusComplete
+	} else if round.NeedsConfirmation && round.State == RoundActive {
+		view.Status, view.CurrentStepID, view.NeedsConfirmation = StatusConfirmation, "", true
 	}
 	switch round.State {
 	case RoundPaused:

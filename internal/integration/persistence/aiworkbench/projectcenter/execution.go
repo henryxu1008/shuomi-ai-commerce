@@ -45,7 +45,7 @@ func InstallExecutionSchema(ctx context.Context, db *gorm.DB) error {
 				return err
 			}
 			if err := tx.Exec(`GRANT SELECT, INSERT ON ai_workbench_projects.execution_rounds TO ai_projects_runtime;
-				GRANT UPDATE (state, stop_key, steps) ON ai_workbench_projects.execution_rounds TO ai_projects_runtime`).Error; err != nil {
+				GRANT UPDATE (state, stop_key, steps, needs_confirmation) ON ai_workbench_projects.execution_rounds TO ai_projects_runtime`).Error; err != nil {
 				return err
 			}
 		}
@@ -54,13 +54,14 @@ func InstallExecutionSchema(ctx context.Context, db *gorm.DB) error {
 				return pc.ErrUnavailable
 			}
 		}
-		return tablePrivileges(tx, []string{"execution_rounds"}, map[string][]string{"execution_rounds": {"state", "stop_key", "steps"}})
+		return verifyExecutionPrivileges(tx)
 	})
 }
 
 type executionRoundRow struct {
 	ID, ProjectID, OrganizationID, ActorID, MemberID, State string
 	PlanRevision                                            uint64
+	NeedsConfirmation                                       bool
 	StopKey                                                 *string
 	StartedAt                                               time.Time
 	Steps                                                   []pc.ExecutionStep `gorm:"serializer:json;type:jsonb"`
@@ -72,7 +73,11 @@ func (s *Store) ExecutionAvailable(ctx context.Context) bool {
 	db := s.db.WithContext(ctx)
 	return db.Migrator().HasTable("ai_workbench_projects.execution_rounds") &&
 		db.Migrator().HasColumn(&planRow{}, "copied_from_project_id") &&
-		tablePrivileges(db, []string{"execution_rounds"}, map[string][]string{"execution_rounds": {"state", "stop_key", "steps"}}) == nil
+		verifyExecutionPrivileges(db) == nil
+}
+
+func verifyExecutionPrivileges(db *gorm.DB) error {
+	return tablePrivileges(db, []string{"execution_rounds"}, map[string][]string{"execution_rounds": {"state", "stop_key", "steps", "needs_confirmation"}})
 }
 
 func copyProject(tx *gorm.DB, source projectRow, now time.Time) (string, uint64, error) {
@@ -90,8 +95,12 @@ func copyProject(tx *gorm.DB, source projectRow, now time.Time) (string, uint64,
 }
 
 func currentRound(tx *gorm.DB, scope pc.Scope, id string) (pc.ExecutionRound, error) {
+	return readRound(scoped(tx, scope).Where("project_id=?", id).Order("plan_revision DESC"))
+}
+
+func readRound(query *gorm.DB) (pc.ExecutionRound, error) {
 	var row executionRoundRow
-	err := scoped(tx, scope).Where("project_id=?", id).Order("plan_revision DESC").Take(&row).Error
+	err := query.Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return pc.ExecutionRound{}, nil
 	}
@@ -99,7 +108,7 @@ func currentRound(tx *gorm.DB, scope pc.Scope, id string) (pc.ExecutionRound, er
 		return pc.ExecutionRound{}, pc.ErrUnavailable
 	}
 	round := pc.ExecutionRound{ID: row.ID, State: row.State, MemberID: row.MemberID, PlanRevision: row.PlanRevision,
-		StartedAt: row.StartedAt.UTC(), Steps: row.Steps}
+		StartedAt: row.StartedAt.UTC(), Steps: row.Steps, NeedsConfirmation: row.NeedsConfirmation}
 	if row.StopKey != nil {
 		round.StopKey = *row.StopKey
 	}
@@ -108,6 +117,29 @@ func currentRound(tx *gorm.DB, scope pc.Scope, id string) (pc.ExecutionRound, er
 
 func (s *Store) CurrentRound(ctx context.Context, scope pc.Scope, id string) (pc.ExecutionRound, error) {
 	return currentRound(s.db.WithContext(ctx), scope, id)
+}
+
+func (s *Store) Round(ctx context.Context, scope pc.Scope, projectID, roundID string) (pc.ExecutionRound, error) {
+	return readRound(scoped(s.db.WithContext(ctx), scope).Where("project_id=? AND id=?", projectID, roundID))
+}
+
+func (s *Store) PriorRoundID(ctx context.Context, scope pc.Scope, projectID string, revision uint64) (string, error) {
+	var id string
+	err := scoped(s.db.WithContext(ctx).Model(&executionRoundRow{}), scope).Select("id").
+		Where("project_id=? AND plan_revision < ?", projectID, revision).Order("plan_revision DESC").Limit(1).Scan(&id).Error
+	return id, databaseError(err)
+}
+
+func markExecutionConditionsChanged(tx *gorm.DB, project projectRow) error {
+	if !tx.Migrator().HasTable("ai_workbench_projects.execution_rounds") {
+		return nil
+	}
+	scope := pc.Scope{OrganizationID: project.OrganizationID, ActorID: project.ActorID}
+	round, err := currentRound(tx, scope, project.ID)
+	if err != nil || round.State != pc.RoundActive && round.State != pc.RoundPaused {
+		return err
+	}
+	return scoped(tx.Model(&executionRoundRow{}), scope).Where("id=? AND project_id=?", round.ID, project.ID).Update("needs_confirmation", true).Error
 }
 
 // changeExecutionRound runs under the same scoped project row lock as revision
@@ -130,11 +162,11 @@ func changeExecutionRound(tx *gorm.DB, project projectRow, key string, change pc
 	if err != nil {
 		return err
 	}
-	updates := map[string]any{"state": updated.State}
+	updates := map[string]any{"state": updated.State, "needs_confirmation": updated.NeedsConfirmation}
 	if updated.StopKey != "" {
 		updates["stop_key"] = updated.StopKey
 	}
-	if change.Action == pc.ExecutionRegister {
+	if change.Action == pc.ExecutionRegister || change.Action == pc.ExecutionEdit || change.Action == pc.ExecutionReconfirm {
 		raw, err := json.Marshal(updated.Steps)
 		if err != nil {
 			return pc.ErrInvalid

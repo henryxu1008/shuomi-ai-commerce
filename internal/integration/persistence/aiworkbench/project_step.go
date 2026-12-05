@@ -59,7 +59,7 @@ func (s *Store) ProjectStepForConversation(ctx context.Context, owner aiworkbenc
 }
 
 func (s *Store) CreateProjectStep(ctx context.Context, owner aiworkbench.Scope, key string, input aiworkbench.CreateInput, fixed aiworkbench.BusinessScope, step aiworkbench.ProjectStep) (aiworkbench.Conversation, bool, error) {
-	if !validKey(step.ProjectID) || !validKey(step.RoundID) || !validKey(step.StepID) || !validName(step.MemberID) ||
+	if !validKey(step.ProjectID) || !validKey(step.RoundID) || !validKey(step.StepID) || !validName(step.MemberID) || step.Version == 0 ||
 		input.MemberID != step.MemberID || input.Selection == nil || *input.Selection != (aiworkbench.ScopeSelection{Kind: "project", ProjectID: step.ProjectID}) ||
 		!fixed.Valid() || fixed.Kind != "project" || fixed.ProjectID != step.ProjectID {
 		return aiworkbench.Conversation{}, false, aiworkbench.ErrInvalid
@@ -73,7 +73,7 @@ func readProjectStep(tx *gorm.DB, owner aiworkbench.Scope, conversation string) 
 	if err := tx.Raw("SELECT to_regclass('ai_workbench.project_step_conversations') IS NOT NULL").Scan(&available).Error; err != nil || !available {
 		return step, false, err
 	}
-	query := tx.Table("ai_workbench.project_step_conversations").Select("project_id, round_id, step_id, member_id").
+	query := tx.Table("ai_workbench.project_step_conversations").Select("project_id, round_id, step_id, member_id, version").
 		Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ?", owner.OrganizationID, owner.ActorID, conversation).
 		Scan(&step)
 	return step, query.RowsAffected == 1, query.Error
