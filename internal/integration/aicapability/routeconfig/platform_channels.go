@@ -26,6 +26,8 @@ type PlatformChannels struct {
 	OpenAITextEvidence                []OpenAITextEvidence
 	BailianTextEvidence               []BailianTextEvidence
 	DescriptionPilot                  *BailianDescriptionPilot
+	ProjectPlanPilot                  *BailianProjectPlanPilot
+	ProjectPlanPilotMaximumCostMicros int64
 	BailianResponsesRegistration      bool
 	OpenAIResponsesRegistration       bool
 	GRSaiResponsesRegistration        bool

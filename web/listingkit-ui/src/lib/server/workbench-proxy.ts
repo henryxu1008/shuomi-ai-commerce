@@ -9,7 +9,7 @@ import { planPath, planMethods, planRequestSchema, planResponseSchema, type Plan
 import {officialConnectionViewSchema,officialConnectionBeginSchema,officialConnectionCompleteSchema,officialConnectionQuerySchema,officialConnectionRefreshSchema,officialApplicationListSchema,officialConnectionStartSchema,officialConnectionInstallSchema} from "@/lib/contracts/store-connection";
 import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts/browser-capture";
 import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
-import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiSkillAuthoringQuote, aiTitleSkillDraft, aiAuthoringPreview, aiAuthoringConfirm, aiAuthoringSavePackage, aiAuthoringValidation, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiSkillAuthoringQuote, aiTitleSkillDraft, aiAuthoringPreview, aiAuthoringConfirm, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { NextResponse } from "next/server";
 import { COLLECTION_MAX_BYTES, COLLECTION_DETAIL_RESPONSE_MAX_BYTES, collectionPath, collectionCommandSchema, collectionSourceKindSchema, collectionVersion, parseCollectionResponse, type CollectionRoute } from "@/lib/contracts/product-collection";
@@ -702,7 +702,15 @@ export async function buildWorkbenchUpstreamRequest(
         return protocolError(409, "IDENTITY_CONTEXT_CHANGED", "Identity context changed");
       const scopeOptions = action === "scope-options" || action === "task-scope-options";
       const listed = action === "conversation-list" || action === "conversation-read" || action === "project-plan-list" || action === "task-list" || scopeOptions || action==="schedule-list"||action==="schedule-history";
-      if (listed) {
+      if (action === "project-plan-readiness") {
+        const params = new URL(request.url).searchParams;
+        const conversation = params.get("conversationId");
+        if (!(await requestHasNoBody(request)) || (params.size !== 0 &&
+          (params.size !== 1 || !conversation || !isAcquisitionUUID(conversation)))) {
+          return protocolError(400, "INVALID_REQUEST", "Project plan readiness query is invalid");
+        }
+        if (conversation) query = `?conversationId=${conversation}`;
+      } else if (listed) {
         if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
         const url = new URL(request.url);
         const allowed = action === "project-plan-list" ? new Set(["after"])
@@ -730,7 +738,10 @@ export async function buildWorkbenchUpstreamRequest(
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
           if (assertion) return assertion;
           if (["image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","schedule-create","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-quote", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
-            const key = readCanonicalUUIDHeader(request.headers, "Idempotency-Key");
+            const projectKey = action === "project-plan-generate" ? request.headers.get("Idempotency-Key") ?? "" : "";
+            const key = action === "project-plan-generate"
+              ? (isProjectPlanRequestKey(projectKey) ? projectKey : null)
+              : readCanonicalUUIDHeader(request.headers, "Idempotency-Key");
             if (!key) return protocolError(400, "INVALID_REQUEST", "Idempotency-Key is invalid");
             headers.set("Idempotency-Key", key);
           }

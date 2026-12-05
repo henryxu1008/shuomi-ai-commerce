@@ -898,7 +898,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {new TextEncoder().encode(titleDraft).length > 256 ? <span>标题不能超过 256 字节。</span> : null}</div></Card> : null}
     {current.businessScope?.kind === "general" && execution.projectCenterAvailable && execution.effectiveMemberId &&
       <ChatProjectPlanning scope={scope} authorizationKey={authorizationKey} member={execution.effectiveMemberId}
-        conversation={id} requested={search.get("projectPlan")==="1"}
+        conversation={id} requested={search.get("projectPlan")==="1"} qwenTrialOnly={search.get("qwenProjectPlan")==="1"}
         canManage={canUse && !current.Archived && execution.permissions.includes("workbench.project.manage")}/>}
     {generalAuthoring && canUse && execution.effectiveMemberId && !current.Archived && draftHydrated && <div hidden={!generalAuthoring.open}>
       <GeneralSkillAuthoring key={generalAuthoring.editorId} scope={scope} memberId={execution.effectiveMemberId} authorizationKey={authorizationKey} conversation={id} selected={generalAuthoring.choice} expectedVersion={search.get("skillVersion")} expectedDigest={search.get("skillDigest")}

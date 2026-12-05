@@ -66,7 +66,7 @@ func (f *descriptionPilotFixture) Resolve(ctx context.Context, org, id, version 
 	return f.SecretReader.Resolve(ctx, org, id, version)
 }
 
-func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32) {
+func newBailianWorkbenchFixture(t *testing.T, secrets credential.SecretReader) *descriptionPilotFixture {
 	t.Helper()
 	now := time.Now().UTC()
 	const endpoint = "https://fixture.cn-beijing.maas.aliyuncs.com"
@@ -86,17 +86,30 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 	release := d.PlatformChannel{ConnectionID: id}
 	require.NoError(t, release.SetTextModel(d.PlatformTextModelInput{Model: credential.BailianResponsesModel, PriceID: "fixture-price"}, "pilot-draft"))
 	channelScope := d.PlatformChannelScope(id)
-	receiptScope := d.BailianShortTaskVerificationScope(id, meta.Reference)
-	const verificationRevision = "pilot-verification"
+	receiptScope := d.BailianVerificationScope(id, meta.Reference)
 	sample := &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true}
-	f := &descriptionPilotFixture{SecretReader: settings.ChannelCredentials, meta: meta, revisions: map[d.Scope]d.Revision{
+	return &descriptionPilotFixture{SecretReader: secrets, meta: meta, revisions: map[d.Scope]d.Revision{
 		d.PlatformPricesScope(): {ID: "pilot-price", Scope: d.PlatformPricesScope(), SchemaVersion: 1, Payload: d.Payload{PlatformPrices: &price}},
 		channelScope:            {ID: "pilot-draft", Scope: channelScope, SchemaVersion: 1, Payload: d.Payload{PlatformChannel: &release}},
-		receiptScope: {ID: verificationRevision, Scope: receiptScope, SchemaVersion: 1, Payload: d.Payload{BailianVerification: &d.BailianVerification{
+		receiptScope: {ID: "pilot-verification", Scope: receiptScope, SchemaVersion: 1, Payload: d.Payload{BailianVerification: &d.BailianVerification{
 			ConnectionID: id, CredentialReference: meta.Reference, EndpointDigest: meta.EndpointDigest, Model: credential.BailianResponsesModel,
-			PriceID: "fixture-price", PriceVersion: tariff.PriceVersion, Mode: d.BailianShortTaskVerificationMode, Status: "verified", Normal: sample, Capped: sample,
+			PriceID: "fixture-price", PriceVersion: tariff.PriceVersion, Status: "verified", Normal: sample, Capped: sample,
 		}}},
 	}}
+}
+
+func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32) {
+	t.Helper()
+	now := time.Now().UTC()
+	f := newBailianWorkbenchFixture(t, settings.ChannelCredentials)
+	meta, id := f.meta, f.meta.ConnectionID
+	standard := f.revisions[d.BailianVerificationScope(id, meta.Reference)]
+	shortReceipt := *standard.Payload.BailianVerification
+	shortReceipt.Mode = d.BailianShortTaskVerificationMode
+	const verificationRevision = "pilot-short-verification"
+	shortScope := d.BailianShortTaskVerificationScope(id, meta.Reference)
+	f.revisions[shortScope] = d.Revision{ID: verificationRevision, Scope: shortScope, SchemaVersion: 1,
+		Payload: d.Payload{BailianVerification: &shortReceipt}}
 	content := settings.ContentTextPolicies["B"]
 	planning := content
 	planning.Profile.PromptVersion, planning.Profile.OutputSchemaVersion = "ai-workbench-chat-plan-v4", "ai-workbench-plan-decision-v1"
