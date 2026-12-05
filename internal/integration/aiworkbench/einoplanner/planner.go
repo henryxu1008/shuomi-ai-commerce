@@ -139,7 +139,7 @@ func Prepare(request Request) (Prepared, error) {
 		}
 	}
 	if request.Profile.PromptVersion == BailianProductContextPromptVersion &&
-		(request.Profile.AdapterKind != string(einomodel.AdapterBailianResponses) || request.Profile.AdapterPolicyVersion != einomodel.BailianResponsesPolicy) {
+		(request.Profile.AdapterKind != string(einomodel.AdapterBailianResponses) || !einomodel.IsBailianBusinessResponsesPolicy(request.Profile.AdapterPolicyVersion)) {
 		return Prepared{}, aiworkbench.ErrInvalid
 	}
 	if UsesProductContext(request.Profile.PromptVersion) {

@@ -115,6 +115,9 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 		{"non-thinking project success", success + `}`, projectPlan, "none", aicapability.InvocationSucceeded, nil, 22},
 		{"non-thinking project returned reasoning tokens", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, projectPlan, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"non-thinking project returned a reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, projectPlan, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"non-thinking business success", success + `}`, BailianShortBusinessPolicy, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"non-thinking business returned thinking", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, BailianShortBusinessPolicy, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"non-thinking business contradictory usage", success + `,"output_tokens_details":{"reasoning_tokens":23}}`, BailianShortBusinessPolicy, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
 		{"non-thinking malformed reasoning usage", success + `,"output_tokens_details":{"reasoning_tokens":-1}}`, noThinking, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
 		{"cap", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120,"output_tokens_details":{"reasoning_tokens":32}}`, BailianResponsesPolicy, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 32},
 		{"invalid usage", `"status":"completed","usage":{"input_tokens":88,"output_tokens":33,"total_tokens":121}`, BailianResponsesPolicy, "medium", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
@@ -135,6 +138,12 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			operation := aicapability.OperationAIWorkbenchChatPlan
 			if tc.policy == projectPlan {
 				operation = aicapability.OperationAIWorkbenchProjectPlan
+			}
+			if tc.policy == BailianShortBusinessPolicy {
+				require.True(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchChatPlan))
+				require.True(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchSkillAuthoring))
+				require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchChatIntent))
+				require.False(t, ValidRouteShape(p, aicapability.OperationProductContentDecision))
 			}
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
 				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p}

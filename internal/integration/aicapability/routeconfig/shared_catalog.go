@@ -164,7 +164,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 	}
 	q.BoundEvidenceVersion = first.BoundEvidenceVersion
 	officialResponses := first.Text != nil && first.Text.Profile.AdapterPolicyVersion == governed.OpenAIResponsesPolicy
-	bailianResponses := first.Text != nil && first.Text.Profile.AdapterPolicyVersion == governed.BailianResponsesPolicy
+	bailianResponses := first.Text != nil && governed.IsBailianBusinessResponsesPolicy(first.Text.Profile.AdapterPolicyVersion)
 	usageOnly := resolved.billingMode == aicapability.ModelUsageOnly
 	now := c.now()
 	var price aicapability.OfficialModelTariff
@@ -219,7 +219,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			return q, nil
 		}
 		price, err = published.Payload.PlatformPrices.Resolve(first.PriceID, priceModel, q.Channel, now)
-		if err != nil {
+		if err != nil || resolved.verifiedShortTaskPriceVersion != "" && price.PriceVersion != resolved.verifiedShortTaskPriceVersion {
 			q.Reason = "PRICE_OR_FX_NOT_APPLICABLE"
 			return q, nil
 		}

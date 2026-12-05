@@ -106,7 +106,7 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 					return nil, err
 				}
 				for _, model := range publication.TextModels {
-					if _, ok := s.textModelEvidence(row.Registration.Template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL); ok {
+					if _, ok := s.textModelEvidence(ctx, row.Registration.Template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL, model.PriceID); ok {
 						v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
 					}
 				}

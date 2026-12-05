@@ -18,6 +18,7 @@ const (
 	GRSaiResponsesPolicy               = "grsai-responses-medium-v1"
 	OpenAIResponsesPolicy              = "openai-responses-medium-v1"
 	BailianResponsesPolicy             = "bailian-responses-medium-v1"
+	BailianShortBusinessPolicy         = "bailian-responses-no-thinking-business-v1"
 	BailianShortTaskVerificationPolicy = "bailian-responses-no-thinking-verification-v1"
 	BailianDescriptionPilotPolicy      = "bailian-responses-no-thinking-description-v1"
 	BailianProjectPlanPilotPolicy      = aicapability.BailianProjectPlanStructuredPolicy
@@ -62,7 +63,7 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 	usage := c.guard.Usage()
 	finish, content := "invalid", ""
 	if response.Status == responses.ResponseStatusCompleted &&
-		(!IsBailianPilotPolicy(c.config.AdapterPolicyVersion) || !hasResponsesReasoning(response)) {
+		(!bailianNonThinkingPolicy(c.config.AdapterPolicyVersion) || !hasResponsesReasoning(response)) {
 		content = completedResponsesText(response)
 		if content != "" {
 			finish = "stop"
@@ -80,8 +81,20 @@ func IsBailianPilotPolicy(policy string) bool {
 	return policy == BailianDescriptionPilotPolicy || policy == BailianProjectPlanPilotPolicy
 }
 
+func IsBailianBusinessResponsesPolicy(policy string) bool {
+	return policy == BailianResponsesPolicy || policy == BailianShortBusinessPolicy
+}
+
+func BailianShortBusinessPurpose(operation aicapability.Operation) bool {
+	return operation == aicapability.OperationAIWorkbenchChatPlan || operation == aicapability.OperationAIWorkbenchSkillAuthoring
+}
+
+func bailianNonThinkingPolicy(policy string) bool {
+	return policy == BailianShortTaskVerificationPolicy || policy == BailianShortBusinessPolicy || IsBailianPilotPolicy(policy)
+}
+
 func responsesReasoningEffort(policy string) shared.ReasoningEffort {
-	if policy == BailianShortTaskVerificationPolicy || IsBailianPilotPolicy(policy) {
+	if bailianNonThinkingPolicy(policy) {
 		return shared.ReasoningEffortNone
 	}
 	return shared.ReasoningEffortMedium

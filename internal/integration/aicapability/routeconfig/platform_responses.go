@@ -2,6 +2,7 @@ package routeconfiguration
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -18,16 +19,17 @@ import (
 // PlatformTextEvidence is deployment-owned admission evidence, never a form
 // field. Catalog listings and platform publication are not evidence.
 type PlatformTextEvidence struct {
-	ConnectionID            string                   `json:"connectionId"`
-	CredentialReference     string                   `json:"credentialReference"`
-	Model                   string                   `json:"model"`
-	Version                 string                   `json:"version"`
-	Purposes                []aicapability.Operation `json:"purposes"`
-	MaximumPromptTokens     int64                    `json:"maximumPromptTokens"`
-	MaximumCompletionTokens int64                    `json:"maximumCompletionTokens"`
-	InputMicrosPerMillion   int64                    `json:"inputMicrosPerMillion"`
-	OutputMicrosPerMillion  int64                    `json:"outputMicrosPerMillion"`
-	purposeLimits           []BailianTextPurposeLimit
+	ConnectionID                  string                   `json:"connectionId"`
+	CredentialReference           string                   `json:"credentialReference"`
+	Model                         string                   `json:"model"`
+	Version                       string                   `json:"version"`
+	Purposes                      []aicapability.Operation `json:"purposes"`
+	MaximumPromptTokens           int64                    `json:"maximumPromptTokens"`
+	MaximumCompletionTokens       int64                    `json:"maximumCompletionTokens"`
+	InputMicrosPerMillion         int64                    `json:"inputMicrosPerMillion"`
+	OutputMicrosPerMillion        int64                    `json:"outputMicrosPerMillion"`
+	purposeLimits                 []BailianTextPurposeLimit
+	verifiedShortTaskPriceVersion string
 }
 
 // OpenAITextEvidence records qualification for the official standard Responses
@@ -47,8 +49,9 @@ type StandardResponsesTextEvidence struct {
 
 type BailianTextEvidence struct {
 	StandardResponsesTextEvidence
-	EndpointDigest string                    `json:"endpointDigest"`
-	PurposeLimits  []BailianTextPurposeLimit `json:"purposeLimits,omitempty"`
+	EndpointDigest                string                    `json:"endpointDigest"`
+	PurposeLimits                 []BailianTextPurposeLimit `json:"purposeLimits,omitempty"`
+	ShortTaskVerificationRevision string                    `json:"shortTaskVerificationRevision,omitempty"`
 }
 
 type BailianTextPurposeLimit struct {
@@ -66,7 +69,7 @@ func ValidateBailianTextEvidence(rows []BailianTextEvidence) error {
 		digest, err := hex.DecodeString(row.EndpointDigest)
 		if err != nil || len(digest) != 32 || strings.ToLower(row.EndpointDigest) != row.EndpointDigest ||
 			!validStandardTextEvidence(row.StandardResponsesTextEvidence, credential.BailianResponsesModel) ||
-			!row.validPurposeLimits() || seen[row.ConnectionID] {
+			!row.validPurposeLimits() || !row.validShortBusinessEvidence() || seen[row.ConnectionID] {
 			return d.ErrInvalid
 		}
 		seen[row.ConnectionID] = true
@@ -96,6 +99,21 @@ func (row BailianTextEvidence) validPurposeLimits() bool {
 		seen[limit.Operation] = true
 	}
 	return true
+}
+
+func (row BailianTextEvidence) validShortBusinessEvidence() bool {
+	if row.ShortTaskVerificationRevision == "" {
+		return true
+	}
+	if !d.ValidFact(row.ShortTaskVerificationRevision, 128) {
+		return false
+	}
+	planning, authoring := false, false
+	for _, limit := range row.PurposeLimits {
+		planning = planning || limit.Operation == aicapability.OperationAIWorkbenchChatPlan
+		authoring = authoring || limit.Operation == aicapability.OperationAIWorkbenchSkillAuthoring
+	}
+	return planning && authoring
 }
 
 func ValidateOpenAITextEvidence(rows []OpenAITextEvidence) error {
@@ -206,7 +224,7 @@ func isPlatformResponsesTemplate(template string) bool {
 
 // Official evidence carries no cost rates. In that path the published tariff
 // supplies them after the candidate's credential and price have been resolved.
-func (s *PlatformChannels) textModelEvidence(template, connection, credentialReference, model, baseURL string) (PlatformTextEvidence, bool) {
+func (s *PlatformChannels) textModelEvidence(ctx context.Context, template, connection, credentialReference, model, baseURL, priceID string) (PlatformTextEvidence, bool) {
 	if template == credential.BailianResponsesTemplate {
 		if !governed.ValidAdapterEndpoint(governed.AdapterBailianResponses, baseURL) {
 			return PlatformTextEvidence{}, false
@@ -217,6 +235,15 @@ func (s *PlatformChannels) textModelEvidence(template, connection, credentialRef
 				row.EndpointDigest == digest && ValidateBailianTextEvidence([]BailianTextEvidence{row}) == nil {
 				evidence := row.qualification()
 				evidence.purposeLimits = row.PurposeLimits
+				if row.ShortTaskVerificationRevision != "" {
+					target, version, err := s.verifiedBailianTarget(ctx, connection, credentialReference, digest, true)
+					if err != nil || version != row.ShortTaskVerificationRevision || target.priceID != priceID {
+						return PlatformTextEvidence{}, false
+					}
+					evidence.verifiedShortTaskPriceVersion = target.tariff.PriceVersion
+					versionDigest := sha256.Sum256([]byte(evidence.Version + "\x00" + version))
+					evidence.Version = hex.EncodeToString(versionDigest[:])
+				}
 				return evidence, true
 			}
 		}
@@ -276,10 +303,11 @@ func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection
 		result.reason = "CHANNEL_DISABLED"
 		return result, nil
 	}
-	evidence, verified := s.textModelEvidence(registration.Template, connection, metadata.Reference, model.Model, metadata.BaseURL)
+	evidence, verified := s.textModelEvidence(ctx, registration.Template, connection, metadata.Reference, model.Model, metadata.BaseURL, model.PriceID)
 	if !verified {
 		return result, nil
 	}
+	result.verifiedShortTaskPriceVersion = evidence.verifiedShortTaskPriceVersion
 	ref := model.Reference(connection)
 	chat := false
 	for _, scope := range managed.Catalog.Scopes(org) {
@@ -307,6 +335,9 @@ func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection
 		profile := anchor.Text.ShapeProfile()
 		profile.ClientName, profile.ConnectionID, profile.ModelID = ref.ID, connection, model.Model
 		profile.AdapterKind, profile.AdapterPolicyVersion, profile.ProviderID = string(adapter), policy, provider
+		if result.verifiedShortTaskPriceVersion != "" && governed.BailianShortBusinessPurpose(op) {
+			profile.AdapterPolicyVersion = governed.BailianShortBusinessPolicy
+		}
 		profile.EndpointIdentityDigest = governed.EndpointIdentityDigest(endpoint)
 		profile.ThinkingMode, profile.UsageMappingVersion = "", aicapability.ReferenceTextTotalsV1
 		profile.OfficialTariff = aicapability.OfficialModelTariff{}

@@ -74,7 +74,7 @@ func (s *PlatformChannels) QualifyDescriptionPilot(ctx context.Context, scope Ba
 		s.Catalog == nil || s.Catalog.Managed == nil || s.Catalog.Managed.Catalog == nil || s.Reader == nil {
 		return BailianDescriptionPilotPolicies{}, d.ErrNeedsConfiguration
 	}
-	target, revision, err := s.verifiedBailianPilotTarget(ctx, grant.ConnectionID, grant.CredentialReference, grant.EndpointDigest, true)
+	target, revision, err := s.verifiedBailianTarget(ctx, grant.ConnectionID, grant.CredentialReference, grant.EndpointDigest, true)
 	if err != nil || revision != grant.VerificationRevision {
 		return BailianDescriptionPilotPolicies{}, d.ErrNeedsConfiguration
 	}
@@ -102,7 +102,7 @@ func successfulPilotProbe(sample *d.BailianVerificationSample) bool {
 	return sample != nil && sample.Sent && sample.Passed && sample.UsageKnown
 }
 
-func (s *PlatformChannels) verifiedBailianPilotTarget(ctx context.Context, connection, reference, endpoint string, shortTask bool) (bailianVerificationTarget, string, error) {
+func (s *PlatformChannels) verifiedBailianTarget(ctx context.Context, connection, reference, endpoint string, shortTask bool) (bailianVerificationTarget, string, error) {
 	if s.Catalog == nil || s.Catalog.Managed == nil || s.Catalog.Managed.Registrations == nil ||
 		s.Catalog.Managed.Metadata == nil || s.Reader == nil {
 		return bailianVerificationTarget{}, "", d.ErrNeedsConfiguration
