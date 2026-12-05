@@ -407,21 +407,56 @@ function ModelReadiness({ model, showModel = true }: { model: ModelOption; showM
  </div>;
 }
 
-function History({ rows, current, select, disabled, loading, failed, retry }: { rows: RouteRevision[]; current: string; select: (row: RouteRevision) => void; disabled: boolean; loading?:boolean;failed?:boolean;retry?:()=>void }) {
+const priceHistoryTime=new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"medium",timeZone:"Asia/Shanghai"});
+
+function History({ rows, current, select, disabled, loading, failed, retry, priceHistory }: {
+ rows: RouteRevision[];
+ current: string;
+ select: (row: RouteRevision) => void;
+ disabled: boolean;
+ loading?: boolean;
+ failed?: boolean;
+ retry?: () => void;
+ priceHistory?: { publishedAt?: string };
+}) {
+ const title=priceHistory?"发布历史":"最近版本";
+ const content=loading ? <p role="status">正在读取{title}…</p> : failed ? <div>
+   <p>{title}暂时无法读取。</p>
+   <Button variant="outline" disabled={disabled} onClick={retry}>重新读取{title}</Button>
+  </div> : rows.length ? <>
+   <p>{priceHistory
+    ? "载入为草稿会用该版本的全部参考价和汇率替换编辑区内容。重新校验并确认发布后才生效。"
+    : "采用历史版本会载入编辑区，并按当前条件重新检查。"}</p>
+   <ul className={styles.historyList}>
+    {rows.map(row => <li className={styles.historyRow} key={row.id}>
+     <div>
+      {priceHistory
+       ? <strong><time dateTime={row.publishedAt}>{priceHistoryTime.format(new Date(row.publishedAt))}</time>{row.id === current ? " · 当前版本" : ""}</strong>
+       : <>
+        <strong>{row.id}{row.id === current ? " · 当前版本" : ""}</strong>
+        <p><time dateTime={row.publishedAt}>{row.publishedAt}</time> · {row.actorId}</p>
+       </>}
+     </div>
+     <Button variant="outline" disabled={disabled} onClick={() => select(row)}>
+      {priceHistory?"载入为草稿":"用此版本重新编辑"}
+     </Button>
+    </li>)}
+   </ul>
+  </> : <p>暂无发布版本。</p>;
+
  return <Card className={styles.panel}>
-   <h2>最近版本</h2>
-   {loading ? <p role="status">正在读取最近版本…</p> : failed ? <div><p>最近版本暂时无法读取。</p><Button variant="outline" disabled={disabled} onClick={retry}>重新读取最近版本</Button></div> : rows.length ? <>
-     <p>采用历史版本会载入编辑区，并按当前条件重新检查。</p>
-     <ul className={styles.historyList}>
-       {rows.map(row => <li className={styles.historyRow} key={row.id}>
-         <div>
-           <strong>{row.id}{row.id === current ? " · 当前版本" : ""}</strong>
-           <p><time dateTime={row.publishedAt}>{row.publishedAt}</time> · {row.actorId}</p>
-         </div>
-         <Button variant="outline" disabled={disabled} onClick={() => select(row)}>用此版本重新编辑</Button>
-       </li>)}
-     </ul>
-   </> : <p>暂无发布版本。</p>}
+  {priceHistory ? <details className={styles.historyDisclosure}>
+   <summary>
+    <strong>{title}</strong>
+    {priceHistory.publishedAt&&<span>当前版本发布于 <time dateTime={priceHistory.publishedAt}>
+     {priceHistoryTime.format(new Date(priceHistory.publishedAt))}
+    </time>（北京时间）</span>}
+   </summary>
+   <div className={styles.historyEntries}>{content}</div>
+  </details> : <>
+   <h2>{title}</h2>
+   {content}
+  </>}
  </Card>;
 }
 const rateLabels={inputText:"文字输入 / 百万 Token",cachedInputText:"缓存文字输入 / 百万 Token",inputImage:"图片输入 / 百万 Token",cachedInputImage:"缓存图片输入 / 百万 Token",outputText:"文字输出 / 百万 Token",outputImage:"图片输出 / 百万 Token",outputImagePerItem:"图片输出 / 张"};
@@ -652,7 +687,7 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
      <div><h2>模型参考价与人民币汇率</h2><p>参考价与汇率用于换算企业 AI 点数。已到期的参考配置需要更新。</p></div>
      <Button variant="outline" disabled={state.busy} onClick={()=>{void query.refetch();void automatic.refetch()}}>重新读取参考价与汇率</Button>
    </div>
-   {query.isPending ? <p role="status">正在读取当前版本…</p> : query.isError ? <p role="alert">当前参考价格读取失败，暂不可发布。</p> : <p>当前版本：{current?.id ?? "暂无"}</p>}
+   {query.isPending ? <p role="status">正在读取当前版本…</p> : query.isError ? <p role="alert">当前参考价格读取失败，暂不可发布。</p> : null}
    <section className={styles.notice} aria-label="当前参考汇率">
     <h3>当前参考汇率</h3>
     {query.isSuccess&&currentRates.length===0&&<p>暂无生效的外币价目。</p>}
@@ -770,7 +805,16 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
  <div className={styles.actions}><Button disabled={editingDisabled} onClick={()=>void validate()}>校验参考价与汇率</Button></div>
  {fieldError?<p role="alert">{fieldError}</p>:null}</Card>
  {preview?<Card className={styles.panel}><h2 ref={previewHeading} tabIndex={-1}>确认发布参考价与汇率</h2>{preview.value.snapshot.prices.map((price,index)=><div key={index}><strong>{price.model} · {price.channel}</strong><p>{price.sourceUrl} · {price.effectiveFrom} 至 {price.effectiveUntil}</p><RateSummary rates={price.rates} currency={price.currency}/></div>)}{fxEdited&&<p>本次也会发布汇率修改。</p>}<p>新任务按适用参考价估算。已发送任务和待确认费用仍按提交时的价格处理。</p><Button disabled={state.locked||!canPublish||query.isError||preview.input.expectedRevision!==id} onClick={()=>void state.publish(preview.input)}>确认发布参考价与汇率</Button></Card>:null}
- <History rows={history.isError?[]:history.data?.revisions??[]} current={id} disabled={state.locked||!canPublish||query.isError} loading={history.isPending} failed={history.isError} retry={()=>void history.refetch()} select={row=>{const value=row.payload.platformPrices;if(value){setPriceDisclosure(undefined);edit({expectedRevision:id,prices:value.prices.map(withoutPublicationVersion),fx:value.fx.map(withoutPublicationVersion)})}}}/>
+ <History rows={history.isError?[]:history.data?.revisions??[]} current={id}
+  priceHistory={{publishedAt:query.isSuccess?current?.publishedAt:undefined}}
+  disabled={state.locked||!canPublish||query.isError} loading={history.isPending} failed={history.isError}
+  retry={()=>void history.refetch()} select={row=>{
+   const value=row.payload.platformPrices;
+   if(value){
+    setPriceDisclosure(undefined);
+    edit({expectedRevision:id,prices:value.prices.map(withoutPublicationVersion),fx:value.fx.map(withoutPublicationVersion)});
+   }
+  }}/>
  </>}
  <PublishStatus state={state} disabled={disabled}/>
  </>;
