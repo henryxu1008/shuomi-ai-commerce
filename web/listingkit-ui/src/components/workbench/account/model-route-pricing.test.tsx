@@ -714,8 +714,8 @@ it.each([true,false])("shows registered channel names without moving a focused e
 
 it("keeps publication history collapsed and loads the whole selected snapshot as a draft",async()=>{
  const fetch=fixture(),original=fetch.getMockImplementation()!;
- const publishedAt="2026-12-04T15:40:10Z";
- const priorPublishedAt="2026-12-01T01:40:33Z";
+ const publishedAt="2026-12-04T15:40:10.123456Z";
+ const priorPublishedAt="2026-12-04T15:40:10.1199Z";
  const interval={verifiedAt:"2026-11-29T00:00:00Z",effectiveFrom:"2026-12-01T00:00:00Z",effectiveUntil:"2027-02-01T00:00:00Z"};
  const price={
   ...interval,id:"text-price",model:"text-model",provider:"openai",channel:"openai-direct",region:"global",
@@ -726,7 +726,11 @@ it("keeps publication history collapsed and loads the whole selected snapshot as
   cnyMicrosPerCurrencyUnit:7_000_000};
  const current={schemaVersion:1,unitVersion:"ai-micropoint-v1",prices:[price],fx:[fx]};
  const previous={...current,prices:[{...price,rates:{...price.rates,inputText:1_000_000}}],fx:[{...fx,cnyMicrosPerCurrencyUnit:6_900_000}]};
- const releases=[{id:"current-price-release",publishedAt,snapshot:current},{id:"older-price-release",publishedAt:priorPublishedAt,snapshot:previous}]
+ const releases=[
+  {id:"current-price-release",publishedAt,snapshot:current},
+  {id:"older-price-release",publishedAt:priorPublishedAt,snapshot:previous},
+  {id:"tied-price-release",publishedAt:priorPublishedAt,snapshot:current},
+ ]
   .map(release=>({...revision(release.id),publishedAt:release.publishedAt,
    scope:{organizationId:"platform-ai-models",capability:"ai.models.official-prices"},
    payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:release.snapshot},
@@ -757,7 +761,10 @@ it("keeps publication history collapsed and loads the whole selected snapshot as
  expect(disclosure).toHaveAttribute("open");
  expect(await within(disclosure).findByText(/全部参考价和汇率/)).toBeVisible();
  const drafts=within(disclosure).getAllByRole("button",{name:"载入为草稿"});
- expect(drafts).toHaveLength(2);
+ expect(drafts).toHaveLength(3);
+ expect(drafts[0]).toHaveAccessibleDescription(/23:40:10\.123456.*当前版本/);
+ expect(drafts[1]).toHaveAccessibleDescription(/23:40:10\.1199.*同一时刻第 1 条/);
+ expect(drafts[2]).toHaveAccessibleDescription(/23:40:10\.1199.*同一时刻第 2 条/);
  await user.click(drafts[1]);
  expect(screen.getByText("未发布修改")).toBeVisible();
  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);

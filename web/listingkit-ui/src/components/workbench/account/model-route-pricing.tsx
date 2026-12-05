@@ -1,6 +1,6 @@
 "use client";
 import {ImageReferenceEstimate} from "./image-reference-estimate";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useId,useRef,useState} from "react";
 import Link from "next/link";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {z} from "zod";
@@ -409,6 +409,24 @@ function ModelReadiness({ model, showModel = true }: { model: ModelOption; showM
 
 const priceHistoryTime=new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"medium",timeZone:"Asia/Shanghai"});
 
+function priceHistoryLabels(rows:RouteRevision[]) {
+ const atSecond=rows.map(row=>priceHistoryTime.format(new Date(row.publishedAt)));
+ const precise=rows.map((row,index)=>{
+  const label=atSecond[index];
+  if(atSecond.indexOf(label)===atSecond.lastIndexOf(label)) return label;
+  // The stored timestamp can be more precise than a JavaScript Date.
+  const fraction=/\.(\d{1,9})(?:Z|[+-]\d{2}:\d{2})$/.exec(row.publishedAt)?.[1].replace(/0+$/,"");
+  return fraction?`${label}.${fraction}`:label;
+ });
+ const ordinals=new Map<string,number>();
+ return precise.map(label=>{
+  if(precise.indexOf(label)===precise.lastIndexOf(label)) return label;
+  const ordinal=(ordinals.get(label)??0)+1;
+  ordinals.set(label,ordinal);
+  return `${label} · 同一时刻第 ${ordinal} 条`;
+ });
+}
+
 function History({ rows, current, select, disabled, loading, failed, retry, priceHistory }: {
  rows: RouteRevision[];
  current: string;
@@ -419,7 +437,9 @@ function History({ rows, current, select, disabled, loading, failed, retry, pric
  retry?: () => void;
  priceHistory?: { publishedAt?: string };
 }) {
+ const historyId=useId();
  const title=priceHistory?"发布历史":"最近版本";
+ const timestamps=priceHistory?priceHistoryLabels(rows):[];
  const content=loading ? <p role="status">正在读取{title}…</p> : failed ? <div>
    <p>{title}暂时无法读取。</p>
    <Button variant="outline" disabled={disabled} onClick={retry}>重新读取{title}</Button>
@@ -428,16 +448,19 @@ function History({ rows, current, select, disabled, loading, failed, retry, pric
     ? "载入为草稿会用该版本的全部参考价和汇率替换编辑区内容。重新校验并确认发布后才生效。"
     : "采用历史版本会载入编辑区，并按当前条件重新检查。"}</p>
    <ul className={styles.historyList}>
-    {rows.map(row => <li className={styles.historyRow} key={row.id}>
+    {rows.map((row,index) => <li className={styles.historyRow} key={row.id}>
      <div>
       {priceHistory
-       ? <strong><time dateTime={row.publishedAt}>{priceHistoryTime.format(new Date(row.publishedAt))}</time>{row.id === current ? " · 当前版本" : ""}</strong>
+       ? <strong id={`${historyId}-${index}`}>
+        <time dateTime={row.publishedAt}>{timestamps[index]}</time>{row.id === current ? " · 当前版本" : ""}
+       </strong>
        : <>
         <strong>{row.id}{row.id === current ? " · 当前版本" : ""}</strong>
         <p><time dateTime={row.publishedAt}>{row.publishedAt}</time> · {row.actorId}</p>
        </>}
      </div>
-     <Button variant="outline" disabled={disabled} onClick={() => select(row)}>
+     <Button variant="outline" disabled={disabled} onClick={() => select(row)}
+      aria-describedby={priceHistory?`${historyId}-${index}`:undefined}>
       {priceHistory?"载入为草稿":"用此版本重新编辑"}
      </Button>
     </li>)}
