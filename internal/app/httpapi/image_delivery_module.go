@@ -39,8 +39,12 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 			}
 		}
 	}
-	return gin.H{"spec": asset.ImageDeliverySpec, "width": asset.ImageDeliverySide, "height": asset.ImageDeliverySide,
+	options := gin.H{"spec": asset.ImageDeliverySpec, "width": asset.ImageDeliverySide, "height": asset.ImageDeliverySide,
 		"maxBytes": asset.ImageDeliveryFileLimit, "writeEnabled": !a.executionDisabled, "approved": approved, "managedOriginals": managed}
+	if a.delivery.BatchEnabled {
+		options["batchSpec"] = asset.ImageDeliveryBatchSpec
+	}
+	return options
 }
 
 func (m fullImageModule) deliveryRoutes() []httproute.Descriptor {
@@ -88,6 +92,7 @@ func (s deliverySourceBody) selection(contextID string) (asset.SourceSelectionRe
 }
 
 type deliveryRequestBody struct {
+	Spec           string               `json:"spec,omitempty"`
 	Source         deliverySourceBody   `json:"source"`
 	Slots          []asset.DeliverySlot `json:"slots,omitempty"`
 	PreviewDigests []string             `json:"previewDigests,omitempty"`
@@ -140,7 +145,7 @@ func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string
 		}
 		defer release()
 	}
-	selection := asset.DeliverySelection{Source: source, Slots: body.Slots}
+	selection := asset.DeliverySelection{Source: source, Slots: body.Slots, Spec: body.Spec}
 	switch action {
 	case "delivery-preview":
 		if body.Slot == nil || body.ActionID != "" || len(body.PreviewDigests) != 0 {
@@ -175,16 +180,19 @@ func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string
 		}
 		c.JSON(http.StatusOK, record)
 	case "delivery-download":
-		raw, err := app.delivery.Download(ctx, source, c.Param("action_id"))
+		raw, spec, err := app.delivery.Download(ctx, source, c.Param("action_id"))
 		if err != nil {
 			writeDeliveryError(c, err)
 			return
 		}
 		c.Header("Content-Disposition", `attachment; filename="product-images.zip"`)
+		if spec == asset.ImageDeliveryBatchSpec {
+			c.Header("X-Image-Delivery-Spec", spec)
+		}
 		c.Header("Content-Length", strconv.Itoa(len(raw)))
 		c.Data(http.StatusOK, "application/zip", raw)
 	case "delivery-close":
-		if body.Slot != nil || len(body.Slots) != 0 || len(body.PreviewDigests) != 0 || body.ActionID != "" {
+		if body.Spec != "" || body.Slot != nil || len(body.Slots) != 0 || len(body.PreviewDigests) != 0 || body.ActionID != "" {
 			writeDeliveryError(c, asset.ErrDeliveryInput)
 			return
 		}
@@ -201,6 +209,8 @@ func writeDeliveryError(c *gin.Context, err error) {
 	status, code := http.StatusBadRequest, "IMAGE_DELIVERY_INPUT"
 	switch {
 	case errors.Is(err, asset.ErrDeliveryInput):
+	case errors.Is(err, asset.ErrDeliveryBatchDisabled):
+		status, code = http.StatusConflict, "IMAGE_DELIVERY_BATCH_DISABLED"
 	case errors.Is(err, asset.ErrDeliveryImage):
 		code = "IMAGE_DELIVERY_FORMAT"
 	case errors.Is(err, asset.ErrDeliveryCrop):

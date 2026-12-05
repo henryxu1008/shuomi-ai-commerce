@@ -1,7 +1,8 @@
 import { ImageSetError, imageSetBase, imageSetRequest, type ImageSetScope } from "./product-image-set";
 import { readBoundedStrictJSON } from "./strict-json-response";
 import {
-  deliveryArchiveLimit, deliveryDigest, deliveryFileLimit, deliveryPreviewSchema, deliveryReceiptSchema,
+  deliveryArchiveLimitFor, deliveryDigest, deliveryFileLimit, deliveryPreviewSchema, deliveryReceiptSchema,
+  deliveryResponseSpec,
   type DeliveryConfirm, type DeliveryReceipt, type DeliverySource,
 } from "../contracts/image-delivery";
 import { isAcquisitionUUID } from "../contracts/product-acquisition";
@@ -39,8 +40,11 @@ export async function previewDeliveryImage(scope: ImageSetScope, body: z.infer<t
 export async function downloadDelivery(scope: ImageSetScope, source: DeliverySource, receipt: DeliveryReceipt, signal: AbortSignal) {
   if (receipt.state !== "ready" || !isAcquisitionUUID(receipt.actionId)) throw new ImageSetError("IMAGE_DELIVERY_PENDING", 409);
   const path = "/delivery/actions/" + receipt.actionId + "/download?" + query(source);
-  const { blob, hash } = await deliveryFile(scope, path, "application/zip", deliveryArchiveLimit, signal);
-  if (receipt.manifest.sha256 !== hash || receipt.manifest.bytes !== blob.size) throw new ImageSetError("IMAGE_DELIVERY_FILE_UNAVAILABLE", 502);
+  const { manifest } = receipt;
+  const { blob, hash, headers } = await deliveryFile(scope, path, "application/zip", deliveryArchiveLimitFor(manifest.spec), signal);
+  if (manifest.spec !== deliveryResponseSpec(headers) || manifest.sha256 !== hash || manifest.bytes !== blob.size) {
+    throw new ImageSetError("IMAGE_DELIVERY_FILE_UNAVAILABLE", 502);
+  }
   return blob;
 }
 

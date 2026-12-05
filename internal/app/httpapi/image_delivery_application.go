@@ -37,7 +37,7 @@ func buildImageDelivery(ctx context.Context, cfg *config.Config, productDB, reso
 	return &asset.ImageDeliveryService{
 		Materials: imageapp.DeliveryMaterials{Sources: sources, Publications: publications, Approvals: approvals, IdentifyOriginals: listingapp.SourceImages,
 			LocalAdmission: localAdmission, OwnedSource: sourceMedia.readAuthorizedPublished, OwnedReference: sourceMedia.matchesPublishedReference, ExternalSource: newImageSetSourceByteReader()},
-		Repository: db, Storage: storage,
+		Repository: db, Storage: storage, BatchEnabled: cfg.ImageAgent.DeliveryBatchEnabled,
 	}, nil
 }
 

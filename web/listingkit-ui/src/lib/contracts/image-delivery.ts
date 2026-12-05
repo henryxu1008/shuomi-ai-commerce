@@ -3,13 +3,30 @@ import { isAcquisitionUUID } from "./product-acquisition";
 import { catalogVersionSchema } from "./supply-chain";
 
 export const deliveryFileLimit = 3 * 1024 * 1024;
-export const deliveryArchiveLimit = deliveryFileLimit * 3 + 64 * 1024;
+export const deliveryTemplateSpec = "product-image-square-png-v1";
+export const deliveryBatchSpec = "product-image-square-png-batch-v2";
+export const deliveryBatchMaxFiles = 12;
+export const deliverySpecHeader = "X-Image-Delivery-Spec";
+const deliverySpecSchema = z.enum([deliveryTemplateSpec, deliveryBatchSpec]);
+type DeliverySpec = z.infer<typeof deliverySpecSchema>;
+
+export function deliveryArchiveLimitFor(spec: DeliverySpec) {
+  const files = spec === deliveryBatchSpec ? deliveryBatchMaxFiles : 3;
+  return deliveryFileLimit * files + 64 * 1024;
+}
+
+export function deliveryResponseSpec(headers: Headers) {
+  const parsed = deliverySpecSchema.safeParse(headers.get(deliverySpecHeader) ?? deliveryTemplateSpec);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export const deliveryDigest = z.string().regex(/^[a-f0-9]{64}$/);
 const uuid = z.string().refine(isAcquisitionUUID);
 const reference = z.string().min(1).max(192);
 
 export const deliveryAvailabilitySchema = z.strictObject({
-  spec: z.literal("product-image-square-png-v1"),
+  spec: z.literal(deliveryTemplateSpec),
+  batchSpec: z.literal(deliveryBatchSpec).optional(),
   width: z.literal(1024),
   height: z.literal(1024),
   maxBytes: z.literal(deliveryFileLimit),
@@ -49,26 +66,48 @@ const deliverySlotSchema = z.strictObject({
   ]),
 });
 
-const deliverySelectionSchema = z.strictObject({
+const deliveryTemplateSelection = z.strictObject({
   source: deliverySourceSchema,
   slots: z.array(deliverySlotSchema).length(3),
 });
+const deliveryBatchSelection = z.strictObject({
+  spec: z.literal(deliveryBatchSpec),
+  source: deliverySourceSchema,
+  slots: z.array(deliverySlotSchema).min(1).max(deliveryBatchMaxFiles),
+});
 
-export const deliveryPreviewSchema = deliverySelectionSchema.extend({ slot: z.number().int().min(0).max(2) });
-export const deliveryConfirmSchema = deliverySelectionSchema.extend({ actionId: uuid, previewDigests: z.array(deliveryDigest).length(3) });
+export const deliveryPreviewSchema = z.union([
+  deliveryTemplateSelection.extend({slot: z.number().int().min(0).max(2)}),
+  deliveryBatchSelection.extend({slot: z.number().int().min(0).max(deliveryBatchMaxFiles - 1)}),
+]).refine(({slot, slots}) => slot < slots.length);
+export const deliveryConfirmSchema = z.union([
+  deliveryTemplateSelection.extend({actionId: uuid, previewDigests: z.array(deliveryDigest).length(3)}),
+  deliveryBatchSelection.extend({actionId: uuid, previewDigests: z.array(deliveryDigest).min(1).max(deliveryBatchMaxFiles)}),
+]).refine(({slots, previewDigests}) => slots.length === previewDigests.length);
+
+const deliveryFileSchema = z.strictObject({
+  inputSha256: deliveryDigest, outputSha256: deliveryDigest, previewDigest: deliveryDigest,
+  bytes: z.number().int().positive().max(deliveryFileLimit),
+});
+const deliveryManifestBase = z.strictObject({
+  renderer: z.string().min(1).max(64),
+  sha256: deliveryDigest,
+});
 export const deliveryReceiptSchema = z.strictObject({
   actionId: uuid,
   state: z.enum(["pending", "ready", "quota_rejected", "closing", "closed"]),
-  manifest: z.strictObject({
-    spec: z.literal("product-image-square-png-v1"),
-    renderer: z.string().min(1).max(64),
-    bytes: z.number().int().positive().max(deliveryArchiveLimit),
-    sha256: deliveryDigest,
-    files: z.array(z.strictObject({
-      inputSha256: deliveryDigest, outputSha256: deliveryDigest, previewDigest: deliveryDigest,
-      bytes: z.number().int().positive().max(deliveryFileLimit),
-    })).length(3),
-  }),
+  manifest: z.discriminatedUnion("spec", [
+    deliveryManifestBase.extend({
+      spec: z.literal(deliveryTemplateSpec),
+      bytes: z.number().int().positive().max(deliveryArchiveLimitFor(deliveryTemplateSpec)),
+      files: z.array(deliveryFileSchema).length(3),
+    }),
+    deliveryManifestBase.extend({
+      spec: z.literal(deliveryBatchSpec),
+      bytes: z.number().int().positive().max(deliveryArchiveLimitFor(deliveryBatchSpec)),
+      files: z.array(deliveryFileSchema).min(1).max(deliveryBatchMaxFiles),
+    }),
+  ]),
 });
 
 export const deliveryRoutes = ["delivery-preview", "delivery-confirm", "delivery-status", "delivery-download", "delivery-close"] as const;
