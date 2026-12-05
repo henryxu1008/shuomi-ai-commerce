@@ -122,7 +122,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	// original protocol. The same typed input selects it at quote and send.
 	if input.ChatGeneralProduct && (input.ChatProjectStep || input.ChatTextSkill ||
 		input.Operation != aicapability.OperationAIWorkbenchChatPlan ||
-		policy.Profile.AdapterPolicyVersion != BailianShortBusinessPolicy) {
+		!SupportsBailianGeneralProductPlanning(policy.Profile)) {
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
 	if input.Operation == aicapability.OperationAIWorkbenchChatPlan && policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
@@ -198,6 +198,15 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 // ValidRouteProfile is static protocol qualification, never user permission.
 // Each Bailian pilot policy is restricted to its own business operations.
 // Google is qualified only for the current title operation and fixed versions.
+// SupportsBailianGeneralProductPlanning preserves configured routes outside the fixed schema's bounds.
+func SupportsBailianGeneralProductPlanning(profile aicapability.ModelProfile) bool {
+	if profile.AdapterPolicyVersion != BailianShortBusinessPolicy {
+		return false
+	}
+	profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+	return ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatPlan)
+}
+
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
 	// This adapter policy is only available through the platform verification owner.
 	if p.AdapterPolicyVersion == BailianShortTaskVerificationPolicy {

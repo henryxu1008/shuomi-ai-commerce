@@ -397,7 +397,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy &&
 		profile.PromptVersion == einoplanner.BailianProductContextPromptVersion {
 		var structuredPolicy string
-		if frozen != nil && frozen.Scope.Kind == "general" {
+		if einoplanner.IsGeneralScopeWithoutStore(frozen) && governed.SupportsBailianGeneralProductPlanning(profile) {
 			routeInput.ChatGeneralProduct = true
 			structuredPolicy = aicapability.BailianGeneralProductStructuredPolicy
 		} else {

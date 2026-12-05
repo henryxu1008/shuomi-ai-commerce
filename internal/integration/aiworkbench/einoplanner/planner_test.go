@@ -250,6 +250,31 @@ func TestBailianBusinessPlanningFitsTwoMessagesAtExistingLimit(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, withSchema.Quote, same.Quote)
 	}
+	selectedStore := frozen
+	selectedStore.StoreChoice = &aiworkbench.StoreChoiceScope{
+		Kind: "store",
+		Store: &aiworkbench.SelectedStoreScope{StoreID: "s", Name: "Shop", Platform: "shein",
+			StoreVersion: 1, ConnectionVersion: 1, ObservedAt: "2026-12-05T12:00:00Z"},
+	}
+	withStore := structured
+	withStore.History = history[:1]
+	withStore.FrozenScope = &selectedStore
+	_, err = Prepare(withStore)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+	withStore.Profile = profile
+	storePlan, err := Prepare(withStore)
+	require.NoError(t, err)
+	require.Contains(t, storePlan.Identity.Prompt, `"store_name":"Shop"`)
+	require.False(t, storePlan.Identity.ChatGeneralProduct)
+
+	clearedStore := frozen
+	clearedStore.StoreChoice = &aiworkbench.StoreChoiceScope{Kind: "none"}
+	withoutStore := structured
+	withoutStore.FrozenScope = &clearedStore
+	clearedPlan, err := Prepare(withoutStore)
+	require.NoError(t, err)
+	require.True(t, clearedPlan.Identity.ChatGeneralProduct)
+
 	noScope := structured
 	noScope.FrozenScope = nil
 	_, err = Prepare(noScope)

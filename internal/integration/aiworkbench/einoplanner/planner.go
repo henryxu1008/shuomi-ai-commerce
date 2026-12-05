@@ -37,6 +37,12 @@ const BailianProductContextPromptVersion = "ai-workbench-bailian-content-plan-v1
 const ShortDescriptionPromptVersion = "ai-workbench-short-description-plan-v1"
 const ShortDescriptionSchemaVersion = "ai-workbench-short-description-decision-v1"
 
+// IsGeneralScopeWithoutStore identifies a general conversation with no store selected for this turn.
+func IsGeneralScopeWithoutStore(frozen *aiworkbench.FrozenScope) bool {
+	return frozen != nil && frozen.Scope.Kind == "general" &&
+		(frozen.StoreChoice == nil || frozen.StoreChoice.Kind == "none")
+}
+
 func UsesProductContext(promptVersion string) bool {
 	return promptVersion == ProductContextPromptVersion || promptVersion == BailianProductContextPromptVersion || promptVersion == ShortDescriptionPromptVersion
 }
@@ -143,12 +149,11 @@ func Prepare(request Request) (Prepared, error) {
 	structured := aicapability.UsesBailianPlanningDecisionFormat(policy)
 	structuredGeneral := policy == aicapability.BailianGeneralProductStructuredPolicy
 	if structured {
-		kind := "project"
+		validScope := request.FrozenScope != nil && request.FrozenScope.Scope.Kind == "project"
 		if structuredGeneral {
-			kind = "general"
+			validScope = IsGeneralScopeWithoutStore(request.FrozenScope)
 		}
-		if request.Profile.PromptVersion != BailianProductContextPromptVersion ||
-			request.FrozenScope == nil || request.FrozenScope.Scope.Kind != kind {
+		if request.Profile.PromptVersion != BailianProductContextPromptVersion || !validScope {
 			return Prepared{}, aiworkbench.ErrInvalid
 		}
 	}

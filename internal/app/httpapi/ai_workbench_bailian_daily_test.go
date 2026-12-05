@@ -148,6 +148,11 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		require.Equal(t, route.Profile.MaximumPromptTokens, project.Profile.MaximumPromptTokens)
 		require.Equal(t, route.Profile.MaximumCompletionTokens, project.Profile.MaximumCompletionTokens)
 
+		require.True(t, governed.SupportsBailianGeneralProductPlanning(route.Profile))
+		wide := route.Profile
+		wide.MaximumPromptTokens, wide.MaximumCompletionTokens = 2500, 300
+		require.True(t, governed.ValidRouteShape(wide, aicapability.OperationAIWorkbenchChatPlan))
+		require.False(t, governed.SupportsBailianGeneralProductPlanning(wide))
 		generalInput := plan
 		generalInput.ChatProjectStep = false
 		generalInput.ChatGeneralProduct = true
