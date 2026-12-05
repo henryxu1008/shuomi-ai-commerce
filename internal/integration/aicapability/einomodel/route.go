@@ -143,7 +143,11 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		}
 	}
 	if input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring && policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
-		policy.Profile.AdapterPolicyVersion = aicapability.BailianSkillAuthoringJSONPolicy
+		candidate := policy.Profile
+		candidate.AdapterPolicyVersion = aicapability.BailianSkillAuthoringJSONPolicy
+		if ValidRouteShape(candidate, input.Operation) {
+			policy.Profile = candidate
+		}
 	}
 	// Model identity comes only from the qualified definition. One exact current
 	// connection observation supplies revision and secret; no model lives there.
