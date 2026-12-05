@@ -425,6 +425,17 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 			reportActionOutputFailure(p.ctx, in.InvocationID, raw, decodeErr)
 			return decodeErr
 		}
+		if in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion && action.Kind == "interrupt" {
+			if len(action.Unresolved) == 0 || len(action.Unresolved) > 4 || action.Tool != (commercetool.ToolRef{}) ||
+				len(action.Candidate.Changes) != 0 || action.DomainProposal != nil {
+				return reject("invalid_evidence_gap", "Unresolved")
+			}
+			for _, fact := range action.Unresolved {
+				if fact == "" || !agent.ValidGoalSummary(fact) {
+					return reject("invalid_evidence_gap", "Unresolved")
+				}
+			}
+		}
 		if m.materials && m.materialsAdmission.ValidateBoundAction(in.Binding, action) != nil {
 			return reject("domain_action", "DomainProposal")
 		}
@@ -536,6 +547,9 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 	}
 	result.Action = action
 	result.ContextCitationRefs = citations
+	if in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion && action.Kind == "interrupt" {
+		return result, agent.ErrModelDescriptionEvidenceMissing
+	}
 	return result, nil
 }
 

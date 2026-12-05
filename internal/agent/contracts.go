@@ -29,23 +29,24 @@ var ErrManualReviewRequired = errors.New("manual review execution mode required"
 type StopReason string
 
 const (
-	StopSteps                   StopReason = "budget_steps"
-	StopModelCalls              StopReason = "budget_model_calls"
-	StopTokens                  StopReason = "budget_tokens"
-	StopCost                    StopReason = "budget_cost"
-	StopRuntime                 StopReason = "budget_runtime"
-	StopUsageUnknown            StopReason = "usage_unknown"
-	StopRepairLimit             StopReason = "repair_limit"
-	StopCancelled               StopReason = "cancelled"
-	StopUnauthorized            StopReason = "unauthorized"
-	StopInvalidOutput           StopReason = "invalid_model_output"
-	StopTool                    StopReason = "tool_error"
-	StopAudit                   StopReason = "audit_unavailable"
-	StopDescriptionInputLimit   StopReason = "description_input_limit"
-	StopDependency              StopReason = "dependency_unavailable"
-	StopModelUnknown            StopReason = "model_outcome_unknown"
-	StopExecutionOutcomeUnknown StopReason = "execution_outcome_unknown"
-	StopTooLarge                StopReason = "state_too_large"
+	StopSteps                      StopReason = "budget_steps"
+	StopModelCalls                 StopReason = "budget_model_calls"
+	StopTokens                     StopReason = "budget_tokens"
+	StopCost                       StopReason = "budget_cost"
+	StopRuntime                    StopReason = "budget_runtime"
+	StopUsageUnknown               StopReason = "usage_unknown"
+	StopRepairLimit                StopReason = "repair_limit"
+	StopCancelled                  StopReason = "cancelled"
+	StopUnauthorized               StopReason = "unauthorized"
+	StopInvalidOutput              StopReason = "invalid_model_output"
+	StopTool                       StopReason = "tool_error"
+	StopAudit                      StopReason = "audit_unavailable"
+	StopDescriptionInputLimit      StopReason = "description_input_limit"
+	StopDescriptionEvidenceMissing StopReason = "description_evidence_missing"
+	StopDependency                 StopReason = "dependency_unavailable"
+	StopModelUnknown               StopReason = "model_outcome_unknown"
+	StopExecutionOutcomeUnknown    StopReason = "execution_outcome_unknown"
+	StopTooLarge                   StopReason = "state_too_large"
 )
 
 type Phase string
@@ -223,6 +224,10 @@ var ErrModelNotDispatched = errors.New("model was not dispatched; reservation re
 // known observed usage, but its model content cannot be admitted as an Action.
 // The matching result must carry the exact invocation ID and observed usage.
 var ErrModelInvalidOutput = errors.New("model returned invalid output with observed usage")
+
+// ErrModelDescriptionEvidenceMissing carries a settled short-description
+// result that identified missing evidence. The run stops and cannot resume.
+var ErrModelDescriptionEvidenceMissing = errors.New("model found insufficient evidence for short description")
 
 type ModelInput struct {
 	WorkbenchContextRef                        WorkbenchContextRef             `json:",omitzero"`

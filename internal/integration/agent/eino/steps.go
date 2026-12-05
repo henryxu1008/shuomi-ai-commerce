@@ -79,6 +79,7 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 	s.State.PendingInvocationID = in.InvocationID
 	result, err := e.runtime.config.Model.Decide(ctx, clone(in))
 	observedInvalid := errors.Is(err, agent.ErrModelInvalidOutput) && result.Usage.Known
+	evidenceMissing := errors.Is(err, agent.ErrModelDescriptionEvidenceMissing) && result.Usage.Known
 	if errors.Is(err, agent.ErrModelNotDispatched) && result.InvocationID == in.InvocationID &&
 		result.Usage.Known && result.Usage.Tokens == 0 && result.Usage.CostMicros == 0 && result.Usage.Currency == quote.Currency {
 		// Only an authoritative no-send AND resolved-reservation result can undo
@@ -93,7 +94,7 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 		s.stop(agent.StopDependency)
 		return
 	}
-	if err != nil && !observedInvalid || result.InvocationID != in.InvocationID {
+	if err != nil && !observedInvalid && !evidenceMissing || result.InvocationID != in.InvocationID {
 		s.stop(agent.StopModelUnknown)
 		return
 	}
@@ -112,14 +113,16 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 	if !e.guard(ctx, s) {
 		return
 	}
-	if observedInvalid {
-		// The governed adapter may provide bounded validation identifiers even
-		// when no Action is admissible. Keep them in existing Run metadata so
-		// readback can explain the failure without retaining rejected content.
+	if observedInvalid || evidenceMissing {
+		// Retain bounded validation or missing-evidence details in the original run.
 		if raw, marshalErr := json.Marshal(result.Action.Unresolved); marshalErr == nil && len(raw) <= maxCallMetadataBytes {
 			s.State.Unresolved = clone(result.Action.Unresolved)
 		}
-		s.stop(agent.StopInvalidOutput)
+		if evidenceMissing {
+			s.stop(agent.StopDescriptionEvidenceMissing)
+		} else {
+			s.stop(agent.StopInvalidOutput)
+		}
 		return
 	}
 	if e.runtime.config.SingleCallReadOnly && result.Action.Kind != "propose" {

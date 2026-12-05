@@ -98,7 +98,7 @@ func newBailianWorkbenchFixture(t *testing.T, secrets credential.SecretReader) *
 	}}
 }
 
-func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32) {
+func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32, insufficient bool) {
 	t.Helper()
 	now := time.Now().UTC()
 	f := newBailianWorkbenchFixture(t, settings.ChannelCredentials)
@@ -166,7 +166,11 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 			require.NotContains(t, wire.Input, "pilot-fixture-1")
 			body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
 			require.NoError(t, err)
-			answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "description")
+			if insufficient {
+				answer = `{"Kind":"interrupt","Unresolved":["Fabric composition is unavailable."]}`
+			} else {
+				answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "description")
+			}
 		default:
 			return nil, fmt.Errorf("unexpected trial dispatch %d", n)
 		}
@@ -175,7 +179,7 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 	})
 }
 
-func testDescriptionPilotViaWorkbench(t *testing.T, server *httptest.Server, app *aiWorkbenchApplication, selected aiworkbench.TaskSelection, calls *atomic.Int32, oversize bool) {
+func testDescriptionPilotViaWorkbench(t *testing.T, server *httptest.Server, app *aiWorkbenchApplication, selected aiworkbench.TaskSelection, calls *atomic.Int32, pilotScenario string) {
 	t.Helper()
 	create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
 	var conversation struct{ Conversation aiworkbench.Conversation }
@@ -241,7 +245,17 @@ func testDescriptionPilotViaWorkbench(t *testing.T, server *httptest.Server, app
 	require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, "", 200), &result))
 	require.NotEmpty(t, result.Task.ID)
 	wantCalls := int32(2)
-	if oversize {
+	if pilotScenario == " insufficient" {
+		var detail struct{ Task workbenchTaskView }
+		raw := request("GET", workbenchTaskBase+"/"+result.Task.ID, "", "", 200)
+		require.NoError(t, json.Unmarshal(raw, &detail))
+		require.Equal(t, "description_evidence_missing", detail.Task.Reason)
+		require.Contains(t, string(raw), "Fabric composition is unavailable.")
+		require.Empty(t, detail.Task.ReviewID)
+		require.False(t, detail.Task.CanResume)
+		require.False(t, detail.Task.CanStart)
+	}
+	if pilotScenario == " oversize" {
 		wantCalls = 1
 		var detail struct{ Task workbenchTaskView }
 		require.NoError(t, json.Unmarshal(request("GET", workbenchTaskBase+"/"+result.Task.ID, "", "", 200), &detail))
@@ -254,7 +268,7 @@ func testDescriptionPilotViaWorkbench(t *testing.T, server *httptest.Server, app
 	app.agent.config.PlatformChannels.DescriptionPilot = nil
 	request("POST", confirm, confirmKey, "", 200)
 	require.Equal(t, wantCalls, calls.Load())
-	if !oversize {
+	if pilotScenario == "" {
 		var reviewed struct{ Task workbenchTaskView }
 		require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+result.Task.ID+"/review", uuid.NewString(), "", 200), &reviewed))
 		require.NotEmpty(t, reviewed.Task.ReviewID)
