@@ -357,7 +357,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
         navigation={viewNavigation} workModes={workModes} workModeLabel={projectLaunch ? "执行项目任务" : undefined}
         examples={planningProject ? projectPlanExamples.map(item=>({...item,prompt:item.requirement})) : undefined}
         onExample={canUse && directCompose && !creating && !createIntent && !projectSaveLocked && !projectLaunch && !visibleSkill && !creatorSelected && !library.launch && !voiceActive && (!compose || planningProject) && draftReady === draftKey ? prompt=>{updateCompose(prompt);composeInput.current?.focus();} : undefined}
-        createAction={canUse || canCreateProject ? directCompose ? <>
+        createAction={canUse ? directCompose ? <>
         <label className={styles.composeLabel}><span className={styles.visuallyHidden}>{planningProject?"项目需求":"需求"}</span><Textarea ref={composeInput} rows={4} value={createIntent?.draft ?? compose} onPaste={!planningProject&&composeImages.available&&!creating&&!createIntent?composeImages.paste:undefined} onDrop={!planningProject&&composeImages.available&&!creating&&!createIntent?composeImages.drop:undefined} onDragOver={event=>{if(!planningProject&&composeImages.available&&event.dataTransfer.types.includes("Files"))event.preventDefault();}} disabled={creating || !!createIntent || draftReady !== draftKey} onChange={event=>updateCompose(event.target.value)} placeholder={planningProject?"描述项目目标和你想完成的阶段成果":creatorSelected?"描述你想创建的技能":"向硕米提问，或描述你想完成的任务"} /></label>
         {projectId || storeId ? <p>工作背景：{createIntent ? "原请求待核对" : resolvedScope ? scopeLabel(resolvedScope) : "正在核对或无法读取"}</p> : null}
         {invalidContext ? <p role="status">当前工作背景无效，无法创建会话。</p> : null}
@@ -385,7 +385,10 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
         {projectAvailable || authoringControls ? <div className={styles.contextControls}>{projectAvailable && <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"new:"+scopeContext} disabled={creating||!!createIntent||projectSaveLocked} onChange={setStoreState}/>} {authoringControls}</div> : null}
         {projectCard}
         {canUse && (visibleSkill === "" || createIntent) ? <>{fixedScopeEnabled ? <WorkScopePicker key={scopeGeneration} scope={scope} authorizationKey={authorizationKey} disabled={creating || !!createIntent} selected={selectedScope} onSelect={setSelectedScope} /> : null}<Button onClick={()=>void create()} disabled={creating || fixedScopeEnabled && !selectedScope && !createIntent}>{creating ? "正在创建…" : createIntent ? "核对原创建请求" : "新建会话"}</Button></> : null}
-      </> : <p>当前企业仅可查看已有会话。</p>} /> :
+      </> : <>
+        <p>当前企业仅可查看已有会话。</p>
+        {canCreateProject && visibleSkill === "create-project" ? projectCard : null}
+      </>} /> :
       <ConsoleToolbar><div className={styles.collectionHeader}><h2>{mode === "archived" ? "归档会话" : mode === "saved" ? "收藏会话" : "最近会话"}</h2></div><div className={styles.collectionToolbar}><label className={styles.searchField}>筛选已加载的会话标题<Input type="search" value={titleFilter} onChange={event => setTitleFilter(event.target.value)} placeholder="输入会话标题" aria-describedby="chat-filter-scope" /></label>
       {titleFilter ? <Button variant="ghost" onClick={() => setTitleFilter("")}>清空筛选</Button> : null}
       <Button variant="outline" onClick={() => void conversations.refetch()}>刷新</Button></div><p id="chat-filter-scope" className={styles.filterNote}>仅筛选已加载的标题；可加载更早会话继续查找。</p></ConsoleToolbar>}

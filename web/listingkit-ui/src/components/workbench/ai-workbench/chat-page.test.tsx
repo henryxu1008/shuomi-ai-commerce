@@ -599,6 +599,19 @@ it("opens the Chat composer directly and preserves the draft when expanding it",
   expect(fixture.request.mock.calls.some(([request]) => request.method === "POST")).toBe(false);
 });
 
+it("keeps the Chat composer read-only for someone who can manage projects but cannot use Chat", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.projectCenterAvailable = true;
+  fixture.context.permissions = ["workbench.chat.read", "workbench.project.read", "workbench.project.manage"];
+  fixture.context.effectiveOrganization.capabilities["workbench.chat.use"] = false;
+  fixture.request.mockResolvedValue(scopeOptions);
+  render(<QueryClientProvider client={client}><ChatLanding /></QueryClientProvider>);
+  expect(await screen.findByText("当前企业仅可查看已有会话。")).toBeVisible();
+  expect(screen.queryByRole("textbox", { name: "需求" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "选择店铺" })).toBeNull();
+  expect(screen.getByRole("link", { name: "最近会话" })).toHaveAttribute("href", "/workbench/ai/chat/recent");
+});
+
 it("preserves a valid acquisition context across conversation view links", () => {
   fixture.search.set("operationId",operationId);
   render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
