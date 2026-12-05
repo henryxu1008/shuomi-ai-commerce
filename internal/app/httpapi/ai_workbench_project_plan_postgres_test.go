@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -158,6 +159,14 @@ func TestChatProjectPlanHTTPThroughOwners(t *testing.T) {
 	}, 200), &created))
 	conversation := created.Conversation
 	generationPath, key := workbenchChatBase+"/"+conversation.ID+"/project-plans", uuid.NewString()
+	rejectedKey := uuid.NewString()
+	tooLong := map[string]string{"requirement": strings.Repeat("a", 8192)}
+	var rejected projectPlanView
+	require.NoError(t, json.Unmarshal(call("POST", generationPath, rejectedKey, tooLong, 200), &rejected))
+	require.Equal(t, "INPUT_LIMIT", rejected.State)
+	require.JSONEq(t, string(call("GET", generationPath+"/"+rejectedKey, "", nil, 200)),
+		string(call("POST", generationPath, rejectedKey, tooLong, 200)))
+	require.Zero(t, sends.Load())
 	var job projectPlanView
 	require.NoError(t, json.Unmarshal(call("POST", generationPath, key, map[string]string{"requirement": requirement}, 200), &job))
 	require.Equal(t, "COMPLETE", job.State)

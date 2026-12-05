@@ -78,7 +78,9 @@ func (s *Store) ProjectPlans(ctx context.Context, scope aiworkbench.Scope, conve
 }
 
 func (s *Store) BeginProjectPlan(ctx context.Context, scope aiworkbench.Scope, draft ProjectPlanDraft) (ProjectPlanDraft, error) {
-	if draft.OrganizationID != scope.OrganizationID || draft.ActorID != scope.ActorID || draft.State != PlanReady {
+	rejectedBeforeQuote := draft.State == PlanNotSent && draft.InputHash == "" && draft.MaximumPoints == 0
+	if draft.OrganizationID != scope.OrganizationID || draft.ActorID != scope.ActorID ||
+		draft.State != PlanReady && !rejectedBeforeQuote {
 		return ProjectPlanDraft{}, aiworkbench.ErrInvalid
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

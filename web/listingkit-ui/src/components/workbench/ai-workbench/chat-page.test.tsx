@@ -1690,7 +1690,10 @@ it("uses the project example to create a conversation, confirms the edited plan,
   expect(fixture.projectRequest.mock.calls.filter(call => call[4]?.method === "POST")).toHaveLength(1);
 });
 
-it("recovers a pending project plan from a plain conversation link without automatically sending it", async () => {
+it.each([
+  ["NOT_SENT", "这次需求未发送，可以修改后重新生成。"],
+  ["INPUT_LIMIT", "需求超过当前模型可处理的长度。请缩短后再生成。"],
+])("recovers a pending project plan on a plain link and unlocks editing after %s", async (terminalState, message) => {
   for (const key of Array.from(fixture.search.keys())) fixture.search.delete(key);
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.context.projectCenterAvailable = true;
@@ -1704,7 +1707,7 @@ it("recovers a pending project plan from a plain conversation link without autom
       case "project-plan-list": return { plans: [], next: "" };
       case "project-plan-readiness": return { available: true };
       case "project-plan-read": throw new AIWorkbenchError("NOT_FOUND");
-      case "project-plan-generate": return { id: operationId, requirement, state: "NOT_SENT" };
+      case "project-plan-generate": return { id: operationId, requirement, state: terminalState };
       default: throw new Error("unexpected request " + route);
     }
   });
@@ -1720,7 +1723,7 @@ it("recovers a pending project plan from a plain conversation link without autom
   }));
   expect(fixture.request.mock.calls.every(([call]) => call.method !== "POST")).toBe(true);
   fireEvent.click(retry);
-  await screen.findByText("这次需求未发送，可以修改后重新生成。");
+  await screen.findByText(message);
   expect(screen.getByRole("textbox", { name: "项目需求" })).toBeEnabled();
   expect(fixture.request.mock.calls.filter(([call]) => call.method === "POST").map(([call]) => call)).toEqual([
     expect.objectContaining({ route: "project-plan-generate", key: operationId, body: { requirement } }),

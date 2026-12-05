@@ -179,11 +179,19 @@ func (a *aiWorkbenchApplication) generateProjectPlan(ctx context.Context, scope 
 		InvocationID: hex.EncodeToString(invocation[:]), State: wbstore.PlanReady, CreatedAt: now,
 	}
 	input, quote, points, err := a.projectPlanning.quote(ctx, scope, row)
-	if err != nil {
+	inputLimited := errors.Is(err, aicapability.ErrTextInputLimit)
+	if err != nil && !inputLimited {
 		return row, aiworkbench.ErrUnavailable
 	}
-	row.InputHash, row.ProfileDigest, row.MaximumPoints = quote.InputHash, quote.ProfileDigest, points
 	row.Deadline, row.ExpiresAt = now.Add(input.Profile.DeadlineBound), now.Add(input.Profile.DeadlineBound)
+	if inputLimited {
+		// Commit the unsent receipt under the original key. If a concurrent
+		// attempt has already won this key, return its existing draft instead.
+		row.State = wbstore.PlanNotSent
+		row.ProfileDigest, _ = input.Profile.Digest()
+		return a.store.BeginProjectPlan(ctx, scope, row)
+	}
+	row.InputHash, row.ProfileDigest, row.MaximumPoints = quote.InputHash, quote.ProfileDigest, points
 	row, err = a.store.BeginProjectPlan(ctx, scope, row)
 	if err != nil {
 		return row, err
@@ -268,6 +276,10 @@ func viewProjectPlan(row wbstore.ProjectPlanDraft) (projectPlanView, error) {
 	switch row.State {
 	case wbstore.PlanReady, wbstore.PlanDispatching:
 		view.State = "PROCESSING"
+	case wbstore.PlanNotSent:
+		if row.InputHash == "" {
+			view.State = "INPUT_LIMIT"
+		}
 	case wbstore.PlanComplete:
 		draft, err := pc.ParsePlanDraft([]byte(row.Generated))
 		if err != nil {

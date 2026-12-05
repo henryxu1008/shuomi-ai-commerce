@@ -79,6 +79,7 @@ type PlanningProps = {
 const terminalMessage: Partial<Record<ProjectPlanJob["state"], string>> = {
   PROCESSING: "正在生成计划。可以核对这次请求的结果。",
   NOT_SENT: "这次需求未发送，可以修改后重新生成。",
+  INPUT_LIMIT: "需求超过当前模型可处理的长度。请缩短后再生成。",
   INVALID: "生成内容无法整理成项目计划。请调整需求后再试。",
   UNKNOWN: "这次生成的结果无法确认。请核对用量后，再决定是否重新生成。",
 };
@@ -153,7 +154,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
     } catch (cause) {
       if (signal.aborted) return;
       if (read && cause instanceof AIWorkbenchError && cause.code === "NOT_FOUND") {
-        setError("还没有找到这次生成记录。可以用原需求重试。");
+        setError(canManage ? "还没有找到这次生成记录。可以用原需求重试。" : "还没有找到这次生成记录。");
       } else if (!read && !intent.started && cause instanceof AIWorkbenchError && ["INVALID_REQUEST", "INPUT_TOO_LARGE"].includes(cause.code)) {
         try {
           sessionStorage.removeItem(slot);
@@ -171,7 +172,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
       if (active.current === controller) active.current = undefined;
       if (!signal.aborted) setBusy(false);
     }
-  }, [authorizationKey, client, path, scope, slot]);
+  }, [authorizationKey, canManage, client, path, scope, slot]);
 
   useEffect(() => {
     if (!requested || !hydrated || !pending || pending.started || !canManage || !availability.data?.available) return;
