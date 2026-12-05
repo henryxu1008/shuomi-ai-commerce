@@ -712,6 +712,66 @@ it.each([true,false])("shows registered channel names without moving a focused e
  expect(within(second).getByLabelText("参考价格来源")).not.toBeVisible();
 });
 
+it("keeps publication history collapsed and loads the whole selected snapshot as a draft",async()=>{
+ const fetch=fixture(),original=fetch.getMockImplementation()!;
+ const publishedAt="2026-12-04T15:40:10.123456Z";
+ const priorPublishedAt="2026-12-04T15:40:10.1199Z";
+ const interval={verifiedAt:"2026-11-29T00:00:00Z",effectiveFrom:"2026-12-01T00:00:00Z",effectiveUntil:"2027-02-01T00:00:00Z"};
+ const price={
+  ...interval,id:"text-price",model:"text-model",provider:"openai",channel:"openai-direct",region:"global",
+  currency:"USD",serviceType:"standard-sync",usageVersion:"openai-text-v1",sourceUrl:"https://openai.com/",
+  rates:{inputText:2_000_000,cachedInputText:0,inputImage:0,cachedInputImage:0,outputText:4_000_000,outputImage:0},
+ };
+ const fx={...interval,currency:"USD",rateDate:"2026-11-28",sourceUrl:"https://www.chinamoney.com.cn/",
+  cnyMicrosPerCurrencyUnit:7_000_000};
+ const current={schemaVersion:1,unitVersion:"ai-micropoint-v1",prices:[price],fx:[fx]};
+ const previous={...current,prices:[{...price,rates:{...price.rates,inputText:1_000_000}}],fx:[{...fx,cnyMicrosPerCurrencyUnit:6_900_000}]};
+ const releases=[
+  {id:"current-price-release",publishedAt,snapshot:current},
+  {id:"older-price-release",publishedAt:priorPublishedAt,snapshot:previous},
+  {id:"tied-price-release",publishedAt:priorPublishedAt,snapshot:current},
+ ]
+  .map(release=>({...revision(release.id),publishedAt:release.publishedAt,
+   scope:{organizationId:"platform-ai-models",capability:"ai.models.official-prices"},
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:release.snapshot},
+  }));
+ const validate=vi.fn();
+ fetch.mockImplementation(async(url,init={})=>{
+  if(url.endsWith("/platform-prices/history"))return Response.json({revisions:releases,nextCursor:""});
+  if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:releases[0]});
+  if(url.endsWith("/platform-prices/validate")){
+   validate(JSON.parse(String(init.body)));
+   return Response.json({expectedRevision:releases[0].id,snapshot:previous});
+  }
+  return original(url,init);
+ });
+ const user=userEvent.setup(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ clients.push(client);
+ render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);
+
+ const history=await screen.findByText("发布历史",{exact:true});
+ const disclosure=history.closest("details")!;
+ expect(disclosure).not.toHaveAttribute("open");
+ expect(await within(disclosure).findByText(/当前版本发布于/)).toBeVisible();
+ expect(screen.queryByText(/current-price-release|older-price-release/)).not.toBeInTheDocument();
+ for(const action of await within(disclosure).findAllByText("载入为草稿",{exact:true})){
+  expect(action).not.toBeVisible();
+ }
+ await user.click(history);
+ expect(disclosure).toHaveAttribute("open");
+ expect(await within(disclosure).findByText(/全部参考价和汇率/)).toBeVisible();
+ const drafts=within(disclosure).getAllByRole("button",{name:"载入为草稿"});
+ expect(drafts).toHaveLength(3);
+ expect(drafts[0]).toHaveAccessibleDescription(/23:40:10\.123456.*当前版本/);
+ expect(drafts[1]).toHaveAccessibleDescription(/23:40:10\.1199.*同一时刻第 1 条/);
+ expect(drafts[2]).toHaveAccessibleDescription(/23:40:10\.1199.*同一时刻第 2 条/);
+ await user.click(drafts[1]);
+ expect(screen.getByText("未发布修改")).toBeVisible();
+ expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+ await user.click(screen.getByRole("button",{name:"校验参考价与汇率"}));
+ await waitFor(()=>expect(validate).toHaveBeenCalledWith({expectedRevision:releases[0].id,prices:previous.prices,fx:previous.fx}));
+});
+
 it("shows an automatic USD conflict as stopped and needing review",async()=>{const fetch=fixture(),original=fetch.getMockImplementation()!;fetch.mockImplementation(async(url,init={})=>url.endsWith("/automatic-fx")?Response.json({state:"USD_CONFLICT",checkedAt:"2026-11-12T00:00:00Z",stopRequested:false}):original(url,init));const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);expect(await screen.findByText(/人工美元汇率发生冲突，已停止自动发布并需核对/)).toBeVisible()});
 it("explains the weekly reference rate and its waiting state in rate management",async()=>{const fetch=fixture(),original=fetch.getMockImplementation()!;fetch.mockImplementation(async(url,init={})=>url.endsWith("/automatic-fx")?Response.json({state:"WAITING",checkedAt:"2026-11-12T00:00:00Z",stopRequested:false}):original(url,init));const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);await userEvent.click(screen.getByText("管理汇率",{exact:true}));expect(await screen.findByText(/等待下一次周更新/)).toBeVisible();expect(screen.getByText(/美元自动汇率每周更新一次/)).toBeVisible()});
 it("enables only a server-confirmed prepared schedule and keeps an unknown start from being retried",async()=>{
