@@ -439,6 +439,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		validErr = validate(output.Content)
 	}
 	if validErr != nil {
+		if aicapability.IsBailianGeneralProductPlanningPolicy(p.AdapterPolicyVersion) {
+			diagnostic.setOutputValidationReason(validErr)
+		}
 		diagnostic.emit(ctx, "output_validation", "schema_rejected")
 	}
 	if validErr == nil {

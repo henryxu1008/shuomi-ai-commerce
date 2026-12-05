@@ -77,6 +77,8 @@ func NewCatalog(defs []Definition) (*Catalog, error) {
 			def.Text = &p
 			id = p.Profile.ClientName
 			if governed.IsBailianPilotPolicy(p.Profile.AdapterPolicyVersion) || p.Profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy ||
+				p.Profile.AdapterPolicyVersion == aicapability.BailianSkillAuthoringJSONPolicy ||
+				p.Profile.AdapterPolicyVersion == aicapability.BailianBriefGeneralProductPolicy ||
 				!governed.ValidRouteShape(p.ShapeProfile(), aicapability.Operation(def.Scope.Capability)) || def.MaximumCostMicros <= 0 {
 				return nil, d.ErrInvalid
 			}
