@@ -143,7 +143,13 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		plan.ChatProjectStep = true
 		project, e := resolver.Resolve(ctx, plan)
 		require.NoError(t, e)
-		require.Equal(t, aicapability.BailianProjectStepStructuredPolicy, project.Profile.AdapterPolicyVersion)
+		require.Equal(t, aicapability.BailianBriefProjectStepPolicy, project.Profile.AdapterPolicyVersion)
+		oldProfile := project.Profile
+		oldProfile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+		plan.Profile = oldProfile
+		oldRoute, e := resolver.Resolve(ctx, plan)
+		require.NoError(t, e)
+		require.Equal(t, oldProfile, oldRoute.Profile)
 		require.Equal(t, route.Profile.RoutingPolicyVersion, project.Profile.RoutingPolicyVersion)
 		require.Equal(t, route.Profile.MaximumPromptTokens, project.Profile.MaximumPromptTokens)
 		require.Equal(t, route.Profile.MaximumCompletionTokens, project.Profile.MaximumCompletionTokens)
@@ -225,19 +231,36 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				answer = "- Prepare the sales notes."
 				break
 			}
+			if strings.Contains(wire.Instructions, "never draft product copy") {
+				require.JSONEq(t, aicapability.BailianBriefProjectStepTextFormat, string(wire.Text))
+				require.Contains(t, wire.Instructions, "never draft product copy")
+				var input struct{ History [][2]string }
+				require.NoError(t, json.Unmarshal([]byte(wire.Input), &input))
+				switch input.History[len(input.History)-1][1] {
+				case "请为已选商品规划一条英文标题":
+					limited := fmt.Sprintf(`{"id":"daily-fixture-%d","model":"qwen4-max","service_tier":"default","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":396,"output_tokens":400,"total_tokens":796}}`, n)
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(limited))}, nil
+				case "只写英文标题，供我审核":
+					require.Equal(t, [][2]string{
+						{"USER", "请为已选商品规划一条英文标题"},
+						{"USER", "先讨论这件商品"},
+						{"ASSISTANT", "需要突出现有标题的哪项商品信息？"},
+						{"USER", "只写英文标题，供我审核"},
+					}, input.History)
+				}
+				require.Contains(t, wire.Input, `"title":true`)
+				require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
+				if strings.Contains(wire.Input, "只写英文标题，供我审核") {
+					answer = `{"mode":"READY","text":"根据已选资料拟写英文标题"}`
+				} else {
+					answer = `{"mode":"CLARIFY","text":"需要突出现有标题的哪项商品信息？"}`
+				}
+				break
+			}
 			if shortBusiness {
 				require.JSONEq(t, aicapability.BailianPlanningDecisionTextFormat, string(wire.Text))
 			}
 			require.Contains(t, wire.Instructions, "CLARIFY")
-			if strings.Contains(wire.Input, `"title":true`) {
-				require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
-				if strings.Contains(wire.Input, "只写英文标题，供我审核") {
-					answer = `{"mode":"READY","assistant_text":"请确认英文标题方案","goal_summary":"根据已选资料拟写英文标题"}`
-				} else {
-					answer = `{"mode":"CLARIFY","assistant_text":"你希望先处理哪个字段？","goal_summary":""}`
-				}
-				break
-			}
 			if strings.Contains(wire.Input, "检验无效规划回执") {
 				answer = `{"mode":"READY","assistant_text":"示例","goal_summary":"草拟描述","tool_calls":[]}`
 				break

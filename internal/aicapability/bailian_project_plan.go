@@ -4,14 +4,37 @@ const BailianProjectPlanStructuredPolicy = "bailian-responses-no-thinking-projec
 const BailianProjectStepStructuredPolicy = "bailian-responses-no-thinking-project-step-v1"
 const BailianGeneralProductStructuredPolicy = "bailian-responses-no-thinking-general-product-v1"
 
-func UsesBailianPlanningDecisionFormat(policy string) bool {
-	return policy == BailianProjectStepStructuredPolicy || policy == BailianGeneralProductStructuredPolicy
+// BailianPlanningDecisionFormat returns the fixed format for a product planning policy.
+func BailianPlanningDecisionFormat(policy string) string {
+	if policy == BailianGeneralProductStructuredPolicy {
+		return BailianPlanningDecisionTextFormat
+	}
+	return BailianProjectStepFormat(policy)
 }
 
 // BailianPlanningDecisionTextFormat is the fixed Responses shape for one planning decision.
 const BailianPlanningDecisionTextFormat = `{"format":{"type":"json_schema","name":"decision","strict":true,"schema":` +
 	`{"type":"object","additionalProperties":false,"required":["mode","assistant_text","goal_summary"],"properties":{` +
 	`"mode":{"type":"string","enum":["CLARIFY","READY"]},"assistant_text":{"type":"string"},"goal_summary":{"type":"string"}}}}}`
+
+const BailianBriefProjectStepPolicy = "bailian-responses-no-thinking-project-step-v2"
+const BailianBriefProjectStepTextMaxRunes = 48
+
+const BailianBriefProjectStepTextFormat = `{"format":{"type":"json_schema","name":"decision","strict":true,"schema":` +
+	`{"type":"object","additionalProperties":false,"required":["mode","text"],"properties":{` +
+	`"mode":{"type":"string","enum":["CLARIFY","READY"]},"text":{"type":"string","minLength":1,"maxLength":48}}}}}`
+
+// BailianProjectStepFormat returns the fixed format of a frozen project-step policy.
+func BailianProjectStepFormat(policy string) string {
+	switch policy {
+	case BailianProjectStepStructuredPolicy:
+		return BailianPlanningDecisionTextFormat
+	case BailianBriefProjectStepPolicy:
+		return BailianBriefProjectStepTextFormat
+	default:
+		return ""
+	}
+}
 
 // BailianProjectPlanTextFormat is the fixed Responses text format for the two-step trial.
 // QuoteText includes these bytes in the input bound.

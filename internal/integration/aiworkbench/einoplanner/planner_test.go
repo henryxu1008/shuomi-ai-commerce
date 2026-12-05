@@ -2,6 +2,7 @@ package einoplanner
 
 import (
 	"context"
+	"encoding/json"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"strings"
 	"testing"
@@ -151,6 +152,29 @@ func TestBailianProjectStepFitsPlanningBudgetWithExistingMessages(t *testing.T) 
 	require.Contains(t, retryPlan.Identity.Prompt, request.ProductContext.Title)
 	require.Contains(t, retryPlan.Identity.Prompt, `"targetLanguage":"en-US"`)
 	require.NotContains(t, retryPlan.Identity.Prompt, frozen.ModelInput.ProjectGoal)
+
+	fourth := retry
+	fourth.ID, fourth.Sequence = "message-4", 4
+	fourth.Content = "请按已选资料拟写一条美式英文标题供审核，仅处理标题。"
+	brief := structured
+	brief.Profile.AdapterPolicyVersion = aicapability.BailianBriefProjectStepPolicy
+	brief.History = append(append([]aiworkbench.Message(nil), structured.History...), fourth)
+	briefPlan, err := Prepare(brief)
+	require.NoError(t, err)
+	require.True(t, briefPlan.Identity.ChatProjectStep)
+	require.Contains(t, briefPlan.Identity.System, "never draft product copy")
+	require.LessOrEqual(t, briefPlan.Quote.MaximumTokens, int64(2800))
+	require.NotEqual(t, retryPlan.Quote.InputHash, briefPlan.Quote.InputHash)
+	t.Logf("four turns, brief format: %d input tokens, %d output tokens", briefPlan.Quote.MaximumTokens-profile.MaximumCompletionTokens, profile.MaximumCompletionTokens)
+	var modelInput struct {
+		History [][]string
+	}
+	require.NoError(t, json.Unmarshal([]byte(briefPlan.Identity.Prompt), &modelInput))
+	require.Len(t, modelInput.History, 4)
+	for index, message := range brief.History {
+		require.Equal(t, []string{string(message.Author), message.Content}, modelInput.History[index])
+	}
+
 	expectSame, err := Prepare(structured)
 	require.NoError(t, err)
 	require.Equal(t, retryPlan, expectSame)
@@ -390,4 +414,61 @@ func TestStoreChoiceChangesOnlyTheCurrentTarget(t *testing.T) {
 	require.NotContains(t, cleared.Identity.Prompt, "original-A")
 	require.NotContains(t, cleared.Identity.Prompt, "selected-B")
 	require.NotEqual(t, changed.Quote.InputHash, cleared.Quote.InputHash)
+}
+
+type projectStepFixtureGenerator string
+
+func (g projectStepFixtureGenerator) Generate(_ context.Context, _ aicapability.TextInputIdentity, _ aicapability.TextQuote, validate func(string) error) (einomodel.TextOutput, error) {
+	return einomodel.TextOutput{Content: string(g)}, validate(string(g))
+}
+
+func TestBailianBriefProjectStepDecisions(t *testing.T) {
+	quote := func(mode, value string) string {
+		raw, err := json.Marshal(map[string]string{"mode": mode, "text": value})
+		require.NoError(t, err)
+		return string(raw)
+	}
+	prepared := Prepared{Identity: aicapability.TextInputIdentity{Profile: testProfile()}}
+	prepared.Identity.Profile.AdapterPolicyVersion = aicapability.BailianBriefProjectStepPolicy
+	decide := func(raw string) (Decision, error) {
+		planner := Planner{Text: projectStepFixtureGenerator(raw)}
+		return planner.Decide(context.Background(), prepared)
+	}
+	for _, goal := range []string{
+		"Plan a US English title",
+		strings.Repeat("杯", 48),
+		strings.Repeat("𠮷", 48),
+	} {
+		ready, err := decide(quote("READY", goal))
+		require.NoError(t, err)
+		require.Equal(t, aiworkbench.PlanReady, ready.Mode)
+		require.Equal(t, goal, ready.GoalSummary)
+		require.Equal(t, "请核对本次内容方案，确认后开始生成。", ready.AssistantText)
+	}
+	clarify, err := decide(quote("CLARIFY", "要突出哪项已确认的商品信息？"))
+	require.NoError(t, err)
+	require.Equal(t, aiworkbench.PlanClarify, clarify.Mode)
+	require.Empty(t, clarify.GoalSummary)
+	require.Equal(t, "要突出哪项已确认的商品信息？", clarify.AssistantText)
+
+	for _, raw := range []string{
+		quote("READY", strings.Repeat("杯", 49)),
+		quote("CLARIFY", strings.Repeat("𠮷", 49)),
+		quote("READY", ""),
+		quote("CLARIFY", " 请补充要求"),
+		quote("OTHER", "goal"),
+		"{\"mode\":\"READY\",\"text\":null}",
+		"{\"mode\":\"READY\"}",
+		"{\"mode\":\"READY\",\"text\":\"goal\",\"text\":\"other\"}",
+		"{\"mode\":\"READY\",\"text\":\"goal\",\"assistant_text\":\"other\"}",
+	} {
+		_, err := decide(raw)
+		require.ErrorIs(t, err, einomodel.ErrInvalid, raw)
+	}
+
+	prepared.Identity.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+	old, err := decide(`{"mode":"READY","assistant_text":"旧方案","goal_summary":"旧目标"}`)
+	require.NoError(t, err)
+	require.Equal(t, "旧方案", old.AssistantText)
+	require.Equal(t, "旧目标", old.GoalSummary)
 }

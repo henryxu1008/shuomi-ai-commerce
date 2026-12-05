@@ -407,7 +407,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			}
 			if projectStep {
 				routeInput.ChatProjectStep = true
-				structuredPolicy = aicapability.BailianProjectStepStructuredPolicy
+				structuredPolicy = aicapability.BailianBriefProjectStepPolicy
 			}
 		}
 		if structuredPolicy != "" {
@@ -557,7 +557,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if err != nil || prepared.Quote.InputHash != command.InputHash {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
-	if profile.AdapterPolicyVersion == aicapability.BailianProjectStepStructuredPolicy {
+	if aicapability.BailianProjectStepFormat(profile.AdapterPolicyVersion) != "" {
 		priorGate := scopeGate
 		scopeGate = func(gateCtx context.Context) error {
 			if priorGate != nil {

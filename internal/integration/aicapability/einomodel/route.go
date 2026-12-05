@@ -130,7 +130,11 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		case input.ChatTextSkill:
 			policy.Profile.AdapterPolicyVersion = BailianResponsesPolicy
 		case input.ChatProjectStep:
-			policy.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+			// A recovered command keeps its exact frozen protocol at dispatch.
+			policy.Profile.AdapterPolicyVersion = aicapability.BailianBriefProjectStepPolicy
+			if input.Profile.AdapterPolicyVersion == aicapability.BailianProjectStepStructuredPolicy {
+				policy.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+			}
 		case input.ChatGeneralProduct:
 			policy.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
 		}
@@ -232,7 +236,7 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			return false
 		}
 		switch p.AdapterPolicyVersion {
-		case aicapability.BailianProjectStepStructuredPolicy, aicapability.BailianGeneralProductStructuredPolicy:
+		case aicapability.BailianProjectStepStructuredPolicy, aicapability.BailianBriefProjectStepPolicy, aicapability.BailianGeneralProductStructuredPolicy:
 			return operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= 2400 && p.MaximumCompletionTokens <= 400
 		case BailianShortBusinessPolicy:
 			return BailianShortBusinessPurpose(operation) && p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096
