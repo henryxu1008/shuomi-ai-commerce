@@ -500,16 +500,24 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
  const history=useQuery({queryKey:[...settingsKey(scope),"history","prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices/history",routeHistory,{signal}),enabled:fullEditor&&!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const [draft,setDraft]=useState<PriceInput|null>(null),[preview,setPreview]=useState<{input:PriceInput;value:z.infer<typeof pricePreview>}|null>(null),[fieldError,setFieldError]=useState("");
  const [showAllPrices,setShowAllPrices]=useState(false);
- const [expandedPrices,setExpandedPrices]=useState<number[]>([]);
+ const [priceDisclosure,setPriceDisclosure]=useState<{revision:string;indexes:number[]}>();
  const newPriceToFocus=useRef<number|null>(null);
  const state=usePublish(scope,"platform-prices",async()=>{
   setDraft(null);
   setPreview(null);
-  setExpandedPrices([]);
+  setPriceDisclosure(undefined);
   await (onSaved ? onSaved() : Promise.all([query.refetch(),history.refetch()]));
  }),current=query.data?.revision,id=current?.id??"NONE",snapshot=current?.payload.platformPrices;
  const input=draft??{expectedRevision:id,prices:(snapshot?.prices??[]).map(withoutPublicationVersion),fx:(snapshot?.fx??[]).map(withoutPublicationVersion)};
  const draftStale=draft!==null&&draft.expectedRevision!==id;
+ // A refreshed publication can replace the price at a given position.
+ const expandedPrices=priceDisclosure?.revision===input.expectedRevision?priceDisclosure.indexes:[];
+ function updateExpandedPrices(update:(indexes:number[])=>number[]) {
+  const revision=input.expectedRevision;
+  setPriceDisclosure(previous=>({
+   revision,indexes:update(previous?.revision===revision?previous.indexes:[]),
+  }));
+ }
  const editingDisabled=state.locked||!canPublish||query.isError||query.isPending||draftStale;
  const registered=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),enabled:fullEditor&&canPublish&&!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const edit=(next:PriceInput)=>{setPreview(null);setDraft(next);setFieldError("")};
@@ -521,7 +529,7 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
     path[0]==="prices"&&typeof path[1]==="number"?[path[1]]:[]
    );
    if(fullEditor&&invalidPriceIndexes.length){
-    setExpandedPrices(previous=>Array.from(new Set([...previous,...invalidPriceIndexes])));
+    updateExpandedPrices(previous=>Array.from(new Set([...previous,...invalidPriceIndexes])));
    }
    setFieldError("请补齐官网来源、核验及生效时间、币种、准确型号与价格。");
    return;
@@ -602,15 +610,19 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
  }
  const currentRates=query.isSuccess?currentExchangeRates(snapshot,query.dataUpdatedAt):[];
  const exchangeRates=new Map(currentRates.map(rate=>[rate.currency,rate.current]));
- const publishedPrices=new Map(snapshot?.prices.map(price=>[price.id,withoutPublicationVersion(price)]));
+ // A price ID can be reused in a separate effective period.
+ const publishedPrices=new Set(snapshot?.prices.map(price=>JSON.stringify(withoutPublicationVersion(price))));
+ const connections=registered.data?.channels.map(row=>row.connection)??[];
  const priceRows=input.prices.map(price=>{
   const period=pricePeriod(price,query.dataUpdatedAt);
-  const edited=!!draft&&JSON.stringify(price)!==JSON.stringify(publishedPrices.get(price.id));
+  const edited=!!draft&&!publishedPrices.has(JSON.stringify(price));
   const needsRate=price.currency!=="CNY"&&query.isSuccess&&!exchangeRates.get(price.currency);
-  const connection=registered.data?.channels.find(row=>row.connection.connectionId===price.platformConnectionId)?.connection;
+  const connection=connections.find(row=>row.connectionId===price.platformConnectionId);
   const name=modelChannelLabel(price.channel,connection?.registration?.name);
+  const hasMatchingName=connections.some(other=>other.connectionId!==price.platformConnectionId&&
+   modelChannelLabel(other.channel,other.registration?.name)===name);
   const channel=price.platformConnectionId
-   ? connection?.registration?.name ? name : `${name} · 渠道编号 ${price.platformConnectionId}`
+   ? !connection?.registration?.name||hasMatchingName ? `${name} · 渠道编号 ${price.platformConnectionId}` : name
    : `${name} · 通用价目`;
   return {price,period,edited,channel,status:edited?"未发布修改":period==="scheduled"?"待生效":
     period==="expired"?"已过期":period==="unknown"?"生效时间待核对":needsRate?"缺少有效汇率":"生效中"};
@@ -668,7 +680,7 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
  </div>
  </details>
    {!canPublish && <p>当前可以查看参考配置，发布需平台维护权限。</p>}
-   {draftStale?<div role="alert"><p>草稿基于旧版本，当前价格或汇率已有变化。请先核对并载入当前版本。</p><Button variant="outline" disabled={state.locked} onClick={()=>{setDraft(null);setPreview(null);setFieldError("");setExpandedPrices([])}}>放弃草稿并载入当前版本</Button></div>:null}
+   {draftStale?<div role="alert"><p>草稿基于旧版本，当前价格或汇率已有变化。请先核对并载入当前版本。</p><Button variant="outline" disabled={state.locked} onClick={()=>{setDraft(null);setPreview(null);setFieldError("");setPriceDisclosure(undefined)}}>放弃草稿并载入当前版本</Button></div>:null}
  <section className={styles.editorGroup} aria-label="模型参考价">
   <div className={styles.sectionHeader}>
    <h3>模型参考价</h3>
@@ -679,7 +691,7 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
   </div>
   {expiredPriceCount>0&&!showAllPrices&&<p>有 {expiredPriceCount} 条价目已过期</p>}
   {!hasCurrentPrices&&!showAllPrices&&query.isSuccess&&<p>{priceRows.length?"暂无生效价目。":"暂无模型参考价。"}</p>}
-  <ul className={styles.priceList}>
+  <ul className={styles.priceList} key={input.expectedRevision}>
    {priceRows.map(({price,period,edited,channel,status},index)=><li key={index} hidden={!showAllPrices&&!edited&&period!=="current"}>
     <details open={expandedPrices.includes(index)}>
      <summary className={styles.priceRow}
@@ -691,7 +703,7 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
       }}
       onClick={event=>{
        event.preventDefault();
-       setExpandedPrices(previous=>previous.includes(index)
+       updateExpandedPrices(previous=>previous.includes(index)
         ? previous.filter(item=>item!==index)
         : [...previous,index]);
       }}>
@@ -702,7 +714,7 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
       <PriceListAmounts price={price}/>
       <span className={styles.priceState}>
        {status}
-       {!edited&&period!=="unknown"&&<time dateTime={period==="scheduled"?price.effectiveFrom:price.effectiveUntil}>
+       {!edited&&period!=="unknown"&&<time title="北京时间" dateTime={period==="scheduled"?price.effectiveFrom:price.effectiveUntil}>
         {period==="scheduled"?"生效于":period==="expired"?"过期于":"有效至"} {rateTime.format(new Date(period==="scheduled"?price.effectiveFrom:price.effectiveUntil))}
        </time>}
       </span>
@@ -731,7 +743,7 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
    }}><option value="">通用价目</option>{registered.data.channels.map(({connection})=><option value={connection.connectionId} key={connection.connectionId}>{connection.registration?.name}</option>)}</select>
  </label>}
  </div><label className={styles.checkbox}><span><input type="checkbox" checked={!!price.image} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:event.target.checked?{width:1024,height:1024,quality:"auto"}:undefined}:p)})}/>限定图片价格适用参数</span></label>{price.image?<div className={styles.grid}>{(["width","height","quality"] as const).map(field=><label className={styles.field} key={field}><span>{{width:"宽度（像素）",height:"高度（像素）",quality:"质量档"}[field]}</span><input value={price.image![field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,[field]:field==="quality"?event.target.value:/^[1-9][0-9]{0,3}$/.test(event.target.value)?Number(event.target.value):0}}:p)})}/></label>)}</div>:null}{price.image&&price.usageVersion==="reference-images-totals-v1"?<ImageReferenceEstimate value={price.image.referenceEstimate} onChange={referenceEstimate=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,referenceEstimate}}:p)})}/>:null}<div className={styles.two}>{Object.entries(rateLabels).map(([field,label])=><CurrencyField key={field} label={label+"（参考原币）"} value={price.rates[field as keyof typeof price.rates]??0} change={value=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,rates:{...p.rates,[field]:value}}:p)})}/>)}</div><Button variant="ghost" onClick={()=>{
-       setExpandedPrices(previous=>previous.filter(item=>item!==index).map(item=>item>index?item-1:item));
+       updateExpandedPrices(previous=>previous.filter(item=>item!==index).map(item=>item>index?item-1:item));
        edit({...input,prices:input.prices.filter((_,i)=>i!==index)});
       }}>删除此价目</Button>
      </fieldset>
@@ -740,14 +752,14 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
   </ul>
   <Button variant="outline" disabled={editingDisabled||input.prices.length>=32} onClick={()=>{
    newPriceToFocus.current=input.prices.length;
-   setExpandedPrices(previous=>[...previous,input.prices.length]);
+   updateExpandedPrices(previous=>[...previous,input.prices.length]);
    edit({...input,prices:[...input.prices,{id:"",region:"",serviceType:"standard-sync",provider:"openai",channel:"openai-direct",model:"",currency:"USD",usageVersion:"",rates:zeroRates,...interval}]});
   }}>添加参考价目</Button>
  </section>
  <div className={styles.actions}><Button disabled={editingDisabled} onClick={()=>void validate()}>校验参考价与汇率</Button></div>
  {fieldError?<p role="alert">{fieldError}</p>:null}</Card>
  {preview?<Card className={styles.panel}><h2 ref={previewHeading} tabIndex={-1}>确认发布参考价与汇率</h2>{preview.value.snapshot.prices.map((price,index)=><div key={index}><strong>{price.model} · {price.channel}</strong><p>{price.sourceUrl} · {price.effectiveFrom} 至 {price.effectiveUntil}</p><RateSummary rates={price.rates} currency={price.currency}/></div>)}{fxEdited&&<p>本次也会发布汇率修改。</p>}<p>新任务按适用参考价估算。已发送任务和待确认费用仍按提交时的价格处理。</p><Button disabled={state.locked||!canPublish||query.isError||preview.input.expectedRevision!==id} onClick={()=>void state.publish(preview.input)}>确认发布参考价与汇率</Button></Card>:null}
- <History rows={history.isError?[]:history.data?.revisions??[]} current={id} disabled={state.locked||!canPublish||query.isError} loading={history.isPending} failed={history.isError} retry={()=>void history.refetch()} select={row=>{const value=row.payload.platformPrices;if(value){setExpandedPrices([]);edit({expectedRevision:id,prices:value.prices.map(withoutPublicationVersion),fx:value.fx.map(withoutPublicationVersion)})}}}/>
+ <History rows={history.isError?[]:history.data?.revisions??[]} current={id} disabled={state.locked||!canPublish||query.isError} loading={history.isPending} failed={history.isError} retry={()=>void history.refetch()} select={row=>{const value=row.payload.platformPrices;if(value){setPriceDisclosure(undefined);edit({expectedRevision:id,prices:value.prices.map(withoutPublicationVersion),fx:value.fx.map(withoutPublicationVersion)})}}}/>
  </>}
  <PublishStatus state={state} disabled={disabled}/>
  </>;

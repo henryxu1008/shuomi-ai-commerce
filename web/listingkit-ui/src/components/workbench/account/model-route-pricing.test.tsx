@@ -569,11 +569,15 @@ it("summarizes active prices and their exchange rates while preserving the full 
   rate("USD","scheduled",2,24,7_100_000),rate("EUR","euro-expired",-24,-1,8_000_000),rate("GBP","unused",-2,2,9_000_000)];
  const prices=[["USD","usd-model",-2,2],["EUR","euro-model",-2,2],["CNY","yuan-model",-2,2],["HKD","hkd-model",-2,2],
   ["CAD","future-model",2,24],["JPY","old-model",-24,-2],["CNY","image-model",-2,2],["CNY","usd-model",-2,2]].map(([currency,model,from,until],index)=>({
-  currency,model,id:currency+"-"+model,channel:index===7?"openai-compatible":"openai-direct",provider:"openai",region:"global",serviceType:model==="image-model"?"image-sync":"standard-sync",
-  usageVersion:"openai-text-v1",sourceUrl:"https://openai.com/",verifiedAt:at(-48),effectiveFrom:at(Number(from)),effectiveUntil:at(Number(until)),
+  currency,model,id:currency+"-"+model,channel:index===7?"openai-compatible":model==="image-model"?"bailian-beijing":"openai-direct",
+  provider:model==="image-model"?"qwen":"openai",region:model==="image-model"?"cn-beijing":"global",serviceType:model==="image-model"?"image-sync":"standard-sync",
+  usageVersion:model==="image-model"?"qwen-image-count-v1":"openai-text-v1",sourceUrl:model==="image-model"?"https://help.aliyun.com/":"https://openai.com/",
+  ...model==="image-model"?{image:{width:1024,height:1024,quality:"auto"}}:{},
+  verifiedAt:at(-48),effectiveFrom:at(Number(from)),effectiveUntil:at(Number(until)),
   rates:{inputText:model==="image-model"?0:1_000_000,cachedInputText:0,inputImage:0,cachedInputImage:0,
    outputText:model==="image-model"?0:2_000_000,outputImage:0,...model==="image-model"?{outputImagePerItem:3_000_000}:{}},
  }));
+ prices.push({...prices[2],effectiveFrom:at(-24),effectiveUntil:at(-2)});
  const snapshot={schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx};
  const validated=vi.fn();
  fetch.mockImplementation(async(url,init={})=>{
@@ -606,7 +610,7 @@ it("summarizes active prices and their exchange rates while preserving the full 
  expect(within(openAIPrice).getByText("文字输入 / 百万 Token · 1 USD")).toBeVisible();
  expect(pricesRegion.getByText("图片输出 / 张 · 3 CNY")).toBeVisible();
  expect(pricesRegion.getAllByText("缺少有效汇率")).toHaveLength(2);
- expect(pricesRegion.getByText("有 1 条价目已过期")).toBeVisible();
+ expect(pricesRegion.getByText("有 2 条价目已过期")).toBeVisible();
  expect(pricesRegion.queryByText("future-model",{exact:true})).not.toBeVisible();
  expect(openAIPrice).not.toHaveAttribute("open");
  await user.click(within(openAIPrice).getByText("usd-model",{exact:true}));
@@ -617,7 +621,7 @@ it("summarizes active prices and their exchange rates while preserving the full 
  expect(pricesRegion.getByText("future-model",{exact:true})).toBeVisible();
  expect(pricesRegion.getByText("待生效")).toBeVisible();
  expect(pricesRegion.getByText("old-model",{exact:true})).toBeVisible();
- expect(pricesRegion.getByText("已过期",{exact:true})).toBeVisible();
+ expect(pricesRegion.getAllByText("已过期",{exact:true})).toHaveLength(2);
  await user.click(pricesRegion.getByRole("button",{name:"只看当前价目"}));
  const management=screen.getByText("管理汇率",{exact:true});
  expect(management.closest("details")).not.toHaveAttribute("open");
@@ -638,11 +642,62 @@ it("summarizes active prices and their exchange rates while preserving the full 
  await user.click(pricesRegion.getByRole("button",{name:"只看当前价目"}));
  expect(futureLabel).toBeVisible();
  expect(futureRow.getByText("未发布修改")).toBeVisible();
+ expect(pricesRegion.getAllByText("未发布修改")).toHaveLength(1);
+ expect(pricesRegion.getAllByText("yuan-model",{exact:true})[1]).not.toBeVisible();
  expect(source).not.toBeVisible();
  await user.click(futureLabel);
  expect(source).toBeVisible();
  expect(source).toHaveValue("https://openai.com/api/pricing/");
 });
+it("closes a focused price editor when a refreshed revision replaces the row",async()=>{
+ const fetch=fixture(),original=fetch.getMockImplementation()!;
+ const now=Date.now();
+ const at=(hours:number)=>new Date(now+hours*3_600_000).toISOString();
+ const connectionIds=["uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1","uc-acff6319-fdb7-5c55-9fa6-c7c16c0048d2"];
+ const organizationId="platform-model-channel-owner";
+ const channels=connectionIds.map(connectionId=>({revision:"NONE",connection:{
+  organizationId,connectionId,channel:"openai-direct",provider:"openai",region:"global",account:"default",
+  revision:"1",enabled:true,keyPresent:true,models:[],baseUrl:"https://api.openai.com/v1",
+  registration:{organizationId,connectionId,template:"openai-mini-v1",name:"同名渠道",revision:"1"},
+ }}));
+ const prices=["first-model","second-model"].map((model,index)=>({platformConnectionId:connectionIds[index],
+  id:model,model,channel:"openai-direct",provider:"openai",currency:"CNY",region:"global",serviceType:"standard-sync",
+  usageVersion:"openai-text-v1",sourceUrl:"https://openai.com/",verifiedAt:at(-1),effectiveFrom:at(-1),effectiveUntil:at(1),
+  rates:{inputText:1,cachedInputText:0,inputImage:0,cachedInputImage:0,outputText:2,outputImage:0},
+ }));
+ let refreshed=false;
+ fetch.mockImplementation(async(url,init={})=>url.endsWith("/platform-channels")
+  ?Response.json({organizationId:scope.organizationId,canWrite:true,organizations:[],channels})
+  :url.endsWith("/platform-prices")?Response.json({
+  status:"READY",preview:null,revision:{
+   ...revision(refreshed?"prices-2":"prices-1"),
+   scope:{organizationId:"platform-ai-models",capability:"ai.models.official-prices"},
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{
+    schemaVersion:1,unitVersion:"ai-micropoint-v1",prices:refreshed?prices.slice(1):prices,fx:[],
+   }},
+  },
+ }):original(url,init));
+ const user=userEvent.setup(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ clients.push(client);
+ render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);
+ for(const connectionId of connectionIds){
+  expect(await screen.findByText("同名渠道 · 渠道编号 "+connectionId)).toBeVisible();
+ }
+ const first=await screen.findByText("first-model",{exact:true});
+ await user.click(first);
+ const source=within(first.closest("details")!).getByLabelText("参考价格来源");
+ await user.click(source);
+ expect(source).toHaveFocus();
+
+ refreshed=true;
+ await act(async()=>{await client.refetchQueries({queryKey:["model-services",scope,"prices"]})});
+ await waitFor(()=>expect(first).not.toBeInTheDocument());
+ expect(source).not.toBeInTheDocument();
+ const second=screen.getByText("second-model",{exact:true}).closest("details")!;
+ expect(second).not.toHaveAttribute("open");
+ expect(within(second).getByLabelText("参考价格来源")).not.toBeVisible();
+});
+
 it("shows an automatic USD conflict as stopped and needing review",async()=>{const fetch=fixture(),original=fetch.getMockImplementation()!;fetch.mockImplementation(async(url,init={})=>url.endsWith("/automatic-fx")?Response.json({state:"USD_CONFLICT",checkedAt:"2026-11-12T00:00:00Z",stopRequested:false}):original(url,init));const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);expect(await screen.findByText(/人工美元汇率发生冲突，已停止自动发布并需核对/)).toBeVisible()});
 it("explains the weekly reference rate and its waiting state in rate management",async()=>{const fetch=fixture(),original=fetch.getMockImplementation()!;fetch.mockImplementation(async(url,init={})=>url.endsWith("/automatic-fx")?Response.json({state:"WAITING",checkedAt:"2026-11-12T00:00:00Z",stopRequested:false}):original(url,init));const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);await userEvent.click(screen.getByText("管理汇率",{exact:true}));expect(await screen.findByText(/等待下一次周更新/)).toBeVisible();expect(screen.getByText(/美元自动汇率每周更新一次/)).toBeVisible()});
 it("enables only a server-confirmed prepared schedule and keeps an unknown start from being retried",async()=>{
