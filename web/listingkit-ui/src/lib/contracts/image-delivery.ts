@@ -7,7 +7,7 @@ export const deliveryTemplateSpec = "product-image-square-png-v1";
 export const deliveryBatchSpec = "product-image-square-png-batch-v2";
 export const deliveryBatchMaxFiles = 12;
 export const deliverySpecHeader = "X-Image-Delivery-Spec";
-export const deliverySpecSchema = z.enum([deliveryTemplateSpec, deliveryBatchSpec]);
+const deliverySpecSchema = z.enum([deliveryTemplateSpec, deliveryBatchSpec]);
 type DeliverySpec = z.infer<typeof deliverySpecSchema>;
 
 export function deliveryArchiveLimitFor(spec: DeliverySpec) {
