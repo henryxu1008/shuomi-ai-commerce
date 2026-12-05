@@ -33,6 +33,14 @@ const (
 var ErrInvalid = errors.New("SKILL_INVALID")
 var ErrUnsupported = errors.New("SKILL_UNSUPPORTED_FIELD")
 
+// InvalidManifestField identifies the rejected manifest field without including its value.
+type InvalidManifestField struct {
+	Field string
+}
+
+func (e InvalidManifestField) Error() string { return ErrInvalid.Error() }
+func (e InvalidManifestField) Unwrap() error { return ErrInvalid }
+
 type File struct {
 	Path string `json:"path"`
 	Text string `json:"text"`
@@ -134,7 +142,17 @@ func parseManifest(source string) (manifest, error) {
 	}
 	strict := yaml.NewDecoder(bytes.NewReader(raw))
 	strict.KnownFields(true)
-	if strict.Decode(&m) != nil || len(m.Name) > 64 || !namePattern.MatchString(m.Name) || strings.TrimSpace(m.Description) != m.Description || utf8.RuneCountInString(m.Description) < 1 || utf8.RuneCountInString(m.Description) > 1024 || !textOK(m.Description) || len(m.License) > 512 || !textOK(m.License) || len(m.Metadata) > 16 {
+	if strict.Decode(&m) != nil {
+		return m, ErrInvalid
+	}
+	if len(m.Name) > 64 || !namePattern.MatchString(m.Name) {
+		return m, InvalidManifestField{Field: "name"}
+	}
+	if strings.TrimSpace(m.Description) != m.Description || utf8.RuneCountInString(m.Description) < 1 ||
+		utf8.RuneCountInString(m.Description) > 1024 || !textOK(m.Description) {
+		return m, InvalidManifestField{Field: "description"}
+	}
+	if len(m.License) > 512 || !textOK(m.License) || len(m.Metadata) > 16 {
 		return m, ErrInvalid
 	}
 	for k, v := range m.Metadata {

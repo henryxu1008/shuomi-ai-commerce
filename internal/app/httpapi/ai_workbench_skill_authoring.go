@@ -21,6 +21,7 @@ import (
 	skillstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/skill"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/skillauth"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
+	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 	strict "sigs.k8s.io/json"
 )
@@ -39,15 +40,53 @@ type workbenchSkillAuthoring struct {
 type titleSkillDraft aiworkbench.TitleSkillDraft
 type titleSkillScript = aiworkbench.TitleSkillScript
 
+type authoringDraftViolation struct {
+	reason string
+	field  string
+}
+
+func (e authoringDraftViolation) Error() string { return aiworkbench.ErrInvalid.Error() }
+func (e authoringDraftViolation) Unwrap() error { return aiworkbench.ErrInvalid }
+
+func (e authoringDraftViolation) draftOutputDiagnostic() (string, string) {
+	switch e.field {
+	case "name", "displayName", "description", "instructions", "script", "script.description", "script.source":
+		return e.reason, e.field
+	}
+	return e.reason, ""
+}
+
+func logAuthoringDraftRejection(ctx context.Context, logger *logrus.Entry, invocationID string, err error) {
+	var violation authoringDraftViolation
+	if logger == nil || !errors.As(err, &violation) {
+		return
+	}
+	reason, field := violation.draftOutputDiagnostic()
+	sum := sha256.Sum256([]byte(invocationID))
+	entry := logger.WithContext(ctx).WithFields(logrus.Fields{
+		"invocation_id_hash": hex.EncodeToString(sum[:]),
+		"validation_reason":  reason,
+	})
+	if field != "" {
+		entry = entry.WithField("validation_field", field)
+	}
+	entry.Warn("skill authoring output rejected")
+}
+
 func (d titleSkillDraft) skillPackage() (skill.Package, error) {
 	return d.skillPackageFor(skill.TitleTarget)
 }
 
 func (d titleSkillDraft) skillPackageFor(target string) (skill.Package, error) {
-	if strings.TrimSpace(d.DisplayName) == "" || len(d.DisplayName) > 512 ||
-		strings.TrimSpace(d.Instructions) == "" || len(d.Instructions) > skill.MaxFileBytes ||
-		(target != skill.TitleTarget && target != skill.ChatTextTarget) || (target == skill.ChatTextTarget && d.Script != nil) {
-		return skill.Package{}, aiworkbench.ErrInvalid
+	switch {
+	case strings.TrimSpace(d.DisplayName) == "" || len(d.DisplayName) > 512:
+		return skill.Package{}, authoringDraftViolation{reason: "invalid_field", field: "displayName"}
+	case strings.TrimSpace(d.Instructions) == "" || len(d.Instructions) > skill.MaxFileBytes:
+		return skill.Package{}, authoringDraftViolation{reason: "invalid_field", field: "instructions"}
+	case target != skill.TitleTarget && target != skill.ChatTextTarget:
+		return skill.Package{}, authoringDraftViolation{reason: "invalid_target"}
+	case target == skill.ChatTextTarget && d.Script != nil:
+		return skill.Package{}, authoringDraftViolation{reason: "script_not_allowed", field: "script"}
 	}
 	manifest := struct {
 		Name        string            `yaml:"name"`
@@ -56,12 +95,15 @@ func (d titleSkillDraft) skillPackageFor(target string) (skill.Package, error) {
 	}{d.Name, d.Description, map[string]string{"listingkit-method-v1": target, "listingkit-display-name": d.DisplayName}}
 	frontMatter, err := yaml.Marshal(manifest)
 	if err != nil {
-		return skill.Package{}, aiworkbench.ErrInvalid
+		return skill.Package{}, authoringDraftViolation{reason: "invalid_manifest"}
 	}
 	files := []skill.File{{Path: "SKILL.md", Text: "---\n" + string(frontMatter) + "---\n\n" + strings.TrimSpace(d.Instructions) + "\n"}}
 	if d.Script != nil {
-		if len(d.Script.Description) > 1536 || strings.TrimSpace(d.Script.Source) == "" {
-			return skill.Package{}, aiworkbench.ErrInvalid
+		if len(d.Script.Description) > 1536 {
+			return skill.Package{}, authoringDraftViolation{reason: "invalid_field", field: "script.description"}
+		}
+		if strings.TrimSpace(d.Script.Source) == "" {
+			return skill.Package{}, authoringDraftViolation{reason: "invalid_field", field: "script.source"}
 		}
 		files = append(files,
 			skill.File{Path: "execution.json", Text: `{"schemaVersion":"skill-script-v1","profile":"python-title-json-v1","entrypoint":"scripts/main.py","phase":"title-candidate-postprocess","inputContract":"title-candidate-v1","outputContract":"title-result-v1"}`},
@@ -70,7 +112,9 @@ func (d titleSkillDraft) skillPackageFor(target string) (skill.Package, error) {
 	}
 	pkg, err := skill.ValidatePackage(files)
 	if err != nil || pkg.Target != target {
-		return skill.Package{}, aiworkbench.ErrInvalid
+		var issue skill.InvalidManifestField
+		errors.As(err, &issue)
+		return skill.Package{}, authoringDraftViolation{reason: "invalid_package", field: issue.Field}
 	}
 	return pkg, nil
 }
@@ -86,8 +130,22 @@ func parseVersionedTitleSkillDraft(text string, format int) (titleSkillDraft, er
 func parseAuthoredSkillDraft(text string, format int, target string) (titleSkillDraft, error) {
 	var draft titleSkillDraft
 	bad, err := strict.UnmarshalStrict([]byte(text), &draft, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
-	if err != nil || len(bad) != 0 || (format != 1 && format != 2) || (format == 1 && draft.Script != nil) {
-		return draft, aiworkbench.ErrInvalid
+	switch {
+	case err != nil:
+		if syntax, _ := strict.SyntaxErrorOffset(err); syntax {
+			return draft, authoringDraftViolation{reason: "invalid_json"}
+		}
+		return draft, authoringDraftViolation{reason: "invalid_json_value"}
+	case len(bad) != 0:
+		violation := authoringDraftViolation{reason: "invalid_json_fields"}
+		if field, ok := bad[0].(strict.FieldError); ok {
+			violation.field = field.FieldPath()
+		}
+		return draft, violation
+	case format != 1 && format != 2:
+		return draft, authoringDraftViolation{reason: "invalid_format"}
+	case format == 1 && draft.Script != nil:
+		return draft, authoringDraftViolation{reason: "script_not_allowed", field: "script"}
 	}
 	_, err = draft.skillPackageFor(target)
 	return draft, err
@@ -325,6 +383,7 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 			format = 1
 		}
 		_, err := parseAuthoredSkillDraft(raw, format, authoredTarget(row.SkillVersion))
+		logAuthoringDraftRejection(bounded, a.authoring.executor.Logger, row.InvocationID, err)
 		return err
 	}, gate, func(gateCtx context.Context) (func(), error) {
 		if err := gate(gateCtx); err != nil {
