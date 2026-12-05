@@ -112,6 +112,17 @@ func TestBailianProjectStepWireRequiresTheDecisionSchema(t *testing.T) {
 	require.False(t, validResponsesTextWire([]byte(valid), cfg))
 }
 
+func TestBailianProjectSellingPointsWireKeepsMediumReasoning(t *testing.T) {
+	const wire = `{"model":"qwen4-max","input":"project facts","instructions":"plan selling points","reasoning":{"effort":"medium"},"max_output_tokens":500,"store":false,"background":false,"text":` +
+		aicapability.BailianProjectSellingPointsTextFormat + "}"
+	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", MaximumOutputTokens: 500,
+		AdapterPolicyVersion: aicapability.BailianProjectSellingPointsPolicy}
+	require.True(t, validResponsesTextWire([]byte(wire), cfg))
+	require.False(t, validResponsesTextWire([]byte(strings.Replace(wire, `"medium"`, `"none"`, 1)), cfg))
+	require.False(t, validResponsesTextWire([]byte(strings.Replace(wire, aicapability.BailianProjectSellingPointsTextFormat,
+		aicapability.BailianSkillAuthoringJSONFormat, 1)), cfg))
+}
+
 func TestBailianSkillAuthoringWireRequiresJSONObject(t *testing.T) {
 	const wire = `{"model":"qwen4-max","input":"draft requirements","instructions":"Return JSON only","reasoning":{"effort":"none"},"max_output_tokens":2048,"store":false,"background":false,"text":{"format":{"type":"json_object"}}}`
 	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", MaximumOutputTokens: 2048,

@@ -111,6 +111,7 @@ export function ProjectExecution({ project, scope, manage, disabled, onControl }
     {execution.status === "STOPPING" && <p role="status">正在核对本轮已经提交的任务。</p>}
     {manage && <div className={styles.actions}>
       {canPrepare && !preparing && <Button disabled={disabled} onClick={() => { setSelected([]); setPreparing(true); }}>{execution.canRestart ? "再次执行" : "准备执行"}</Button>}
+      {current?.canRetry && !execution.historical && <Button disabled={disabled} onClick={() => send("retry", { stepId: current.id })}>重新发起此步骤</Button>}
       {current && !current.taskHref && current.state !== "UNAVAILABLE" && <Button disabled={disabled} onClick={() => send("open", { stepId: current.id })}>进入当前步骤</Button>}
       {execution.needsConfirmation && <Button disabled={disabled} onClick={() => send("reconfirm")}>核对条件并继续</Button>}
       {canPause && !confirmingStop && <Button variant="outline" disabled={disabled} onClick={() => send("pause")}>暂停项目</Button>}

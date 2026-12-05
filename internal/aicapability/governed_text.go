@@ -299,6 +299,14 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += int64(len(BailianProjectPlanTextFormat))
 		wireBound += len(BailianProjectPlanTextFormat)
 	}
+	if input.Profile.AdapterPolicyVersion == BailianProjectSellingPointsPolicy {
+		if input.Operation != OperationProductContentDecision || input.Profile.AdapterKind != "bailian-responses" ||
+			input.Profile.BillingMode == ModelUsageOnly || input.Image != nil || len(input.Images) != 0 {
+			return TextQuote{}, ErrTextEnvelope
+		}
+		promptBound += int64(len(BailianProjectSellingPointsTextFormat))
+		wireBound += len(BailianProjectSellingPointsTextFormat)
+	}
 	planningPolicy := input.Profile.AdapterPolicyVersion
 	if input.ChatGeneralProduct && !IsBailianGeneralProductPlanningPolicy(planningPolicy) {
 		return TextQuote{}, ErrTextEnvelope

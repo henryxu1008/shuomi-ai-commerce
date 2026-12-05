@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
@@ -179,6 +180,139 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		rejected := request("POST", msgPath, uuid.NewString(), 0, message, 409)
 		require.JSONEq(t, `{"code":"PROJECT_STEP_NOT_AVAILABLE","messageAccepted":false}`, string(rejected))
 		require.Equal(t, before+3, calls.Load())
+		control(read(pc.StatusPaused), "resume", "", nil, 200)
+		taskDetails := func(method, path, key string, status int) workbenchTaskView {
+			t.Helper()
+			raw := request(method, path, key, 0, nil, status)
+			var output struct{ Task workbenchTaskView }
+			if status == 200 {
+				require.NoError(t, json.Unmarshal(raw, &output))
+				require.NotEmpty(t, output.Task.ID)
+			}
+			return output.Task
+		}
+		titlePath := workbenchChatBase + "/" + chatID + "/proposals/" + result.ProposalID + "/confirm"
+		titleTask := taskDetails("POST", titlePath, uuid.NewString(), 200)
+		require.Equal(t, aiworkbench.TaskWaitingConfirmation, titleTask.State, titleTask.Reason)
+		reviewed := taskDetails("POST", workbenchTaskBase+"/"+titleTask.ID+"/review", uuid.NewString(), 200)
+		title := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.ReviewID, "admin", "B", "", "", 200)
+		title = titleDecision(t, server, title, "accept", "admin", "", 200)
+		title = titleApply(t, server, title, uuid.NewString(), 200)
+		require.NotNil(t, title.Receipt)
+		selection.Subject.CatalogVersion = strconv.FormatUint(title.Receipt.ProductVersion, 10)
+		selection.Subject.PublicationID = title.Receipt.PublicationID
+		selection.Parameters.Title, selection.Parameters.SellingPoints = false, true
+
+		planSelling := func(link, content string) (string, string, string) {
+			t.Helper()
+			chatID := strings.TrimPrefix(link, "/workbench/ai/chat/")
+			msgPath := workbenchChatBase + "/" + chatID + "/messages"
+			var plan struct{ ProposalID string }
+			key := uuid.NewString()
+			raw := request("POST", msgPath, key, 0, map[string]any{"content": content, "taskSelection": selection}, 200)
+			require.NoError(t, json.Unmarshal(raw, &plan))
+			require.NotEmpty(t, plan.ProposalID, string(raw))
+			return msgPath, key, workbenchChatBase + "/" + chatID + "/proposals/" + plan.ProposalID + "/confirm"
+		}
+		next := read(pc.StatusActive)
+		require.Equal(t, second, next.Execution.CurrentStepID)
+		require.Equal(t, 1, next.Execution.Completed)
+		originalLink := control(next, "open", second, nil, 200).Href
+		originalMsg, originalMsgKey, failedPath := planSelling(originalLink, "生成英文卖点供审核")
+		failedKey := uuid.NewString()
+		failedTask := taskDetails("POST", failedPath, failedKey, 200)
+		require.Equal(t, aiworkbench.TaskError, failedTask.State)
+		require.Equal(t, string(agent.StopInvalidOutput), failedTask.Reason)
+		require.Empty(t, failedTask.ReviewID)
+		failedRecord, err := chat.store.GetTask(actor, workbenchScope, failedTask.ID)
+		require.NoError(t, err)
+		failedRun, err := chat.taskProjectionReader().Read(actor, workbenchScope, failedRecord)
+		require.NoError(t, err)
+		require.NotNil(t, failedRun.Run)
+		var failure aicapability.InvocationRecord
+		for _, observation := range failedRun.Run.State.History {
+			if observation.InvocationID != "" && observation.Tool.ID == "" {
+				failure, err = chat.agent.config.Ledger.ReadModelInvocation(actor, scope.OrganizationID, observation.InvocationID)
+				require.NoError(t, err)
+			}
+		}
+		require.Equal(t, aicapability.InvocationUsageObservedFailed, failure.Outcome)
+		require.Equal(t, aicapability.ErrorStructuredOutputInvalid, failure.ErrorCategory)
+		require.NoError(t, chat.agent.points.ConfirmModelInvocationSettlement(actor, scope.OrganizationID, failure.InvocationID, failedRun.Run.State.RunID))
+		issue := read(pc.StatusIssue)
+		require.True(t, issue.Execution.Steps[1].CanRetry)
+		require.False(t, issue.Execution.Steps[0].CanRetry)
+		require.Equal(t, 1, issue.Execution.Completed)
+		ledger := chat.agent.config.Ledger
+		chat.agent.config.Ledger = workbenchInvocationReadFixture{ProductAgentInvocationLedger: ledger, err: agent.ErrUnavailable}
+		require.False(t, read(pc.StatusIssue).Execution.Steps[1].CanRetry)
+		control(issue, "retry", second, nil, 409)
+		chat.agent.config.Ledger = ledger
+		control(issue, "retry", first, nil, 409)
+		control(issue, "pause", "", nil, 200)
+		pausedIssue := read(pc.StatusPaused)
+		require.False(t, pausedIssue.Execution.Steps[1].CanRetry)
+		control(pausedIssue, "retry", second, nil, 409)
+		control(pausedIssue, "resume", "", nil, 200)
+		issue = read(pc.StatusIssue)
+		require.True(t, issue.Execution.Steps[1].CanRetry)
+		retry := pc.ExecutionControl{Action: "retry", RoundID: issue.Execution.RoundID, StepID: second}
+		beforeRetry := calls.Load()
+		type retryResult struct {
+			key     string
+			receipt pc.ExecutionReceipt
+			err     error
+		}
+		results := make(chan retryResult, 2)
+		for range 2 {
+			go func() {
+				key := uuid.NewString()
+				receipt, err := chat.projectExecution.ControlExecution(actor, scope, created.ID, key, issue.Revision, retry)
+				results <- retryResult{key, receipt, err}
+			}()
+		}
+		winner, loser := <-results, <-results
+		if winner.err != nil {
+			winner, loser = loser, winner
+		}
+		require.NoError(t, winner.err)
+		require.ErrorIs(t, loser.err, pc.ErrRevision)
+		var replay pc.ExecutionReceipt
+		require.NoError(t, json.Unmarshal(request("POST", base+"/execution", winner.key, issue.Revision, retry, 200), &replay))
+		require.True(t, replay.Replayed)
+		require.Equal(t, winner.receipt.Revision, replay.Revision)
+		control(issue, "retry", second, nil, 409)
+		ready := read(pc.StatusActive)
+		require.Equal(t, issue.Execution.RoundID, ready.Execution.RoundID)
+		require.Equal(t, issue.Execution.Steps[0], ready.Execution.Steps[0])
+		require.Equal(t, 1, ready.Execution.Completed)
+		require.Equal(t, second, ready.Execution.CurrentStepID)
+		retryLink := control(ready, "open", second, nil, 200).Href
+		require.NotEqual(t, originalLink, retryLink)
+		originalBody := map[string]any{"content": "生成英文卖点供审核", "taskSelection": selection}
+		request("POST", originalMsg, originalMsgKey, 0, originalBody, 200)
+		request("POST", originalMsg, uuid.NewString(), 0, originalBody, 409)
+		taskDetails("POST", failedPath, uuid.NewString(), 409)
+		require.Equal(t, failedTask.ID, taskDetails("POST", failedPath, failedKey, 200).ID)
+		oldTask := taskDetails("GET", workbenchTaskBase+"/"+failedTask.ID, "", 200)
+		require.Equal(t, failedTask.ID, oldTask.ID)
+		require.Equal(t, aiworkbench.TaskError, oldTask.State)
+		require.NoError(t, chat.agent.points.ConfirmModelInvocationSettlement(actor, scope.OrganizationID, failure.InvocationID, failedRun.Run.State.RunID))
+		require.Equal(t, beforeRetry, calls.Load())
+
+		_, _, retryPath := planSelling(retryLink, "重新生成英文卖点供审核")
+		success := taskDetails("POST", retryPath, uuid.NewString(), 200)
+		require.NotEqual(t, failedTask.ID, success.ID)
+		require.Equal(t, aiworkbench.TaskWaitingConfirmation, success.State, success.Reason)
+		reviewed = taskDetails("POST", workbenchTaskBase+"/"+success.ID+"/review", uuid.NewString(), 200)
+		sellingReview := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.ReviewID, "admin", "B", "", "", 200)
+		require.NotNil(t, sellingReview.Content)
+		require.Equal(t, "pending", sellingReview.State)
+		require.Len(t, sellingReview.Content.After, 1)
+		require.Equal(t, "selling_points", sellingReview.Content.After[0].Field)
+		require.JSONEq(t, `["Saved own product"]`, sellingReview.Content.After[0].Value)
+		require.Equal(t, 1, read(pc.StatusConfirmation).Execution.Completed)
+		require.Equal(t, beforeRetry+2, calls.Load())
 		return
 	}
 	prepareProposal := func(link string) (string, string) {

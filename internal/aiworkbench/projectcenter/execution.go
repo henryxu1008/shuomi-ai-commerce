@@ -32,6 +32,7 @@ const (
 	ExecutionRegister   = "execution_register"
 	ExecutionEdit       = "execution_edit"
 	ExecutionReconfirm  = "execution_reconfirm"
+	ExecutionRetry      = "execution_retry"
 )
 
 func ValidExecutionStatus(status string) bool {
@@ -76,6 +77,7 @@ type StepEdit struct {
 type ExecutionChange struct {
 	Action   string
 	RoundID  string
+	StepID   string          `json:",omitempty"`
 	StopKey  string          `json:",omitempty"`
 	Round    *ExecutionRound `json:",omitempty"`
 	Intent   *StepIntent     `json:",omitempty"`
@@ -91,7 +93,7 @@ type ExecutionRepository interface {
 
 type StepTask struct {
 	State, Reason, Href, ResultHref string
-	Applied, Unavailable            bool
+	Applied, Unavailable, CanRetry  bool
 }
 
 type ExecutionGateway interface {
@@ -125,9 +127,11 @@ type ExecutionStepView struct {
 	TaskHref   string `json:"taskHref,omitempty"`
 	ResultHref string `json:"resultHref,omitempty"`
 	CanEdit    bool   `json:"canEdit,omitempty"`
+	CanRetry   bool   `json:"canRetry,omitempty"`
 }
 
-// Cleared intents have an exact Workbench seal proving that no original task exists.
+// Cleared intents have exact Workbench proof: no original task for reconfirm,
+// or a terminal, settled task for retry.
 func ChangeRound(round ExecutionRound, change ExecutionChange, key string, cleared []StepIntent) (ExecutionRound, error) {
 	if round.ID == "" || round.ID != change.RoundID {
 		return ExecutionRound{}, ErrExecutionOrder
@@ -166,6 +170,23 @@ func ChangeRound(round ExecutionRound, change ExecutionChange, key string, clear
 				return ExecutionRound{}, ErrExecutionOrder
 			}
 			round.Steps[i].Intent = change.Intent
+			return round, nil
+		}
+		return ExecutionRound{}, ErrExecutionOrder
+	case ExecutionRetry:
+		if round.State != RoundActive || round.NeedsConfirmation || len(cleared) != 1 {
+			return ExecutionRound{}, ErrExecutionOrder
+		}
+		for i := range round.Steps {
+			step := &round.Steps[i]
+			if step.ID != change.StepID {
+				continue
+			}
+			if step.Intent == nil || *step.Intent != cleared[0] || step.Version == ^uint64(0) {
+				return ExecutionRound{}, ErrExecutionOrder
+			}
+			step.Intent = nil
+			step.Version++
 			return round, nil
 		}
 		return ExecutionRound{}, ErrExecutionOrder
@@ -236,6 +257,7 @@ func projectExecutionView(round ExecutionRound, tasks []StepTask) ExecutionView 
 		} else if view.CurrentStepID == "" {
 			view.CurrentStepID = step.ID
 			item.State = "CURRENT"
+			item.CanRetry = round.State == RoundActive && !round.NeedsConfirmation && task.CanRetry
 			switch {
 			case task.Unavailable:
 				item.State, view.Status = "UNAVAILABLE", StatusIssue

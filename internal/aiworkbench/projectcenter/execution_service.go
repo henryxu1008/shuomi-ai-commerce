@@ -50,6 +50,27 @@ func (s *Service) ProjectRoundState(ctx context.Context, scope Scope, projectID,
 	return round.State, nil
 }
 
+// CheckProjectStepVersion validates the exact binding without requiring the step to
+// be pending. Current review and stop handling still belong to their own owners.
+func (s *Service) CheckProjectStepVersion(ctx context.Context, scope Scope, step StepAdmission) error {
+	if err := s.authorized(ctx, scope, false); err != nil {
+		return err
+	}
+	if s.ExecutionRounds == nil {
+		return ErrExecutionOrder
+	}
+	round, err := s.ExecutionRounds.Round(ctx, scope, step.ProjectID, step.RoundID)
+	if err != nil || round.ID != step.RoundID || round.MemberID != step.MemberID {
+		return ErrExecutionOrder
+	}
+	for _, current := range round.Steps {
+		if current.ID == step.StepID && current.Version == step.Version {
+			return nil
+		}
+	}
+	return ErrExecutionOrder
+}
+
 // CheckProjectStepPlanning reads project authority before planning a proposal.
 // The Workbench caller supplies the durable conversation's step binding.
 func (s *Service) CheckProjectStepPlanning(ctx context.Context, scope Scope, step StepAdmission) error {
@@ -85,6 +106,9 @@ func (s *Service) executionView(ctx context.Context, project Project, round Exec
 	view := projectExecutionView(round, tasks)
 	if project.Archived {
 		view.Status, view.CurrentStepID = StatusArchived, ""
+		for i := range view.Steps {
+			view.Steps[i].CanRetry = false
+		}
 	}
 	view.CanRestart = view.Status == StatusStopped || view.Status == StatusComplete
 	return view
@@ -118,6 +142,11 @@ func (s *Service) attachExecution(ctx context.Context, view *View, compact bool,
 		}
 		execution := s.executionView(ctx, project, round)
 		execution.Historical = historical
+		if compact || historical {
+			for i := range execution.Steps {
+				execution.Steps[i].CanRetry = false
+			}
+		}
 		if compact {
 			for i := range execution.Steps {
 				execution.Steps[i].Description, execution.Steps[i].Outcome = "", ""
@@ -166,6 +195,12 @@ func (s *Service) ControlExecution(ctx context.Context, scope Scope, id, key str
 	}
 	if (control.Action == "edit") != (len(control.Edits) != 0) || len(control.Edits) > 10 {
 		return ExecutionReceipt{}, ErrInvalid
+	}
+	if control.Action == "retry" {
+		if !ValidID(control.RoundID) || !ValidID(control.StepID) || len(control.StageIndexes) != 0 {
+			return ExecutionReceipt{}, ErrInvalid
+		}
+		return s.retryExecutionStep(ctx, scope, id, key, expected, control)
 	}
 	project, round, err := s.loadExecution(ctx, scope, id, true)
 	if err != nil {
@@ -291,6 +326,53 @@ func (s *Service) ControlExecution(ctx context.Context, scope Scope, id, key str
 	if change.Action == ExecutionStop {
 		receipt, err = s.completeStop(ctx, scope, id, control.RoundID, key, receipt)
 	}
+	return ExecutionReceipt{Receipt: receipt}, err
+}
+
+func (s *Service) retryExecutionStep(ctx context.Context, scope Scope, id, key string, expected uint64, control ExecutionControl) (ExecutionReceipt, error) {
+	if err := s.authorized(ctx, scope, true); err != nil {
+		return ExecutionReceipt{}, err
+	}
+	if !ValidID(id) {
+		return ExecutionReceipt{}, ErrInvalid
+	}
+	change := ExecutionChange{Action: ExecutionRetry, RoundID: control.RoundID, StepID: control.StepID}
+	command := Command{Operation: change.Action, ID: id, Expected: expected, Execution: &change}
+	receipt, replay, err := s.Store.Replay(ctx, scope, key, command)
+	if err != nil || replay {
+		return ExecutionReceipt{Receipt: receipt}, err
+	}
+	project, round, err := s.loadExecution(ctx, scope, id, true)
+	if err != nil {
+		return ExecutionReceipt{}, err
+	}
+	validation := ErrExecutionOrder
+	switch {
+	case project.Archived:
+		validation = ErrArchived
+	case project.Revision != expected || round.ID != control.RoundID:
+		validation = ErrRevision
+	case round.State == RoundActive && !round.NeedsConfirmation:
+		member, err := s.ExecutionGateway.CheckProjectExecution(ctx, scope, project)
+		switch {
+		case err != nil:
+			validation = err
+		case member != round.MemberID:
+			validation = ErrForbidden
+		default:
+			view := s.executionView(ctx, project, round)
+			if view.CurrentStepID == change.StepID {
+				for i, step := range view.Steps {
+					if step.ID == change.StepID && step.CanRetry && round.Steps[i].Intent != nil {
+						command.ExecutionSeals = []StepIntent{*round.Steps[i].Intent}
+						validation = nil
+						break
+					}
+				}
+			}
+		}
+	}
+	receipt, err = s.Store.Commit(ctx, scope, key, command, validation)
 	return ExecutionReceipt{Receipt: receipt}, err
 }
 

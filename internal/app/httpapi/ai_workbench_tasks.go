@@ -81,7 +81,7 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 	}
 	current, err := a.selectTitleProfile(ctx, scope.OrganizationID)
 	if !request.WorkbenchContextRef.Absent() {
-		current = agentconfig.ScopedContentProfile(current)
+		current = agentconfig.ScopedContentProfileForPrompt(current, request.PromptVersion)
 	}
 	return err == nil && current.Validate() == nil && current == snapshot.ExecutionModelProfile
 }
