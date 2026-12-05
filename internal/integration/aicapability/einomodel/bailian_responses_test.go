@@ -2,6 +2,7 @@ package einomodel
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -73,6 +74,28 @@ func TestBailianShortTaskVerificationCannotQualifyABusinessRoute(t *testing.T) {
 	require.False(t, ValidRouteProfile(p, operation))
 }
 
+func TestBailianProjectPlanWireRequiresTheFixedOutputFormat(t *testing.T) {
+	const base = `{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":"none"},"max_output_tokens":32,"store":false,"background":false`
+	const format = aicapability.BailianProjectPlanTextFormat
+	request := func(text string) string { return base + `,"text":` + text + "}" }
+	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", MaximumOutputTokens: 32,
+		AdapterPolicyVersion: BailianProjectPlanPilotPolicy}
+	require.True(t, validResponsesTextWire([]byte(request(format)), cfg))
+	for name, body := range map[string]string{
+		"missing":    base + "}",
+		"json mode":  request(`{"format":{"type":"json_object"}}`),
+		"non-strict": request(strings.Replace(format, `"strict":true`, `"strict":false`, 1)),
+		"changed":    request(strings.Replace(format, `"maxItems":2`, `"maxItems":3`, 1)),
+		"duplicate":  request(strings.Replace(format, `"strict":true`, `"strict":true,"strict":true`, 1)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.False(t, validResponsesTextWire([]byte(body), cfg))
+		})
+	}
+	cfg.AdapterPolicyVersion = BailianDescriptionPilotPolicy
+	require.False(t, validResponsesTextWire([]byte(request(format)), cfg))
+}
+
 func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 	const sample = `{"id":"fixture","model":"qwen4-max","service_tier":"default",%s}`
@@ -117,6 +140,13 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p}
 			quote, err := aicapability.QuoteText(input)
 			require.NoError(t, err)
+			if tc.policy == projectPlan {
+				oldInput := input
+				oldInput.Profile.AdapterPolicyVersion = "bailian-responses-no-thinking-project-plan-v1"
+				oldQuote, err := aicapability.QuoteText(oldInput)
+				require.NoError(t, err)
+				require.EqualValues(t, len(aicapability.BailianProjectPlanTextFormat), quote.MaximumTokens-oldQuote.MaximumTokens)
+			}
 			ledger, sends := &recordingLedger{}, 0
 			executor := &Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
 				return QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: p, Endpoint: endpoint, APIKey: "fixture-key"}, nil
@@ -127,7 +157,25 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 					require.Equal(t, "Bearer fixture-key", req.Header.Get("Authorization"))
 					body, err := io.ReadAll(req.Body)
 					require.NoError(t, err)
-					require.JSONEq(t, fmt.Sprintf(`{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":%q},"max_output_tokens":32,"store":false,"background":false}`, tc.effort), string(body))
+					if tc.policy == projectPlan {
+						var wire struct {
+							Text struct {
+								Format struct {
+									Type, Name string
+									Strict     bool
+									Schema     map[string]any
+								}
+							}
+						}
+						require.NoError(t, json.Unmarshal(body, &wire))
+						require.Equal(t, "json_schema", wire.Text.Format.Type)
+						require.Equal(t, "project_plan", wire.Text.Format.Name)
+						require.True(t, wire.Text.Format.Strict)
+						require.Equal(t, "object", wire.Text.Format.Schema["type"])
+						require.Equal(t, false, wire.Text.Format.Schema["additionalProperties"])
+					} else {
+						require.JSONEq(t, fmt.Sprintf(`{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":%q},"max_output_tokens":32,"store":false,"background":false}`, tc.effort), string(body))
+					}
 					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}},
 						Body: io.NopCloser(strings.NewReader(fmt.Sprintf(sample, tc.fields)))}, nil
 				})}
