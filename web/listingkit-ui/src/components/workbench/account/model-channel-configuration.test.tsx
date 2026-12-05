@@ -23,9 +23,18 @@ it("starts Bailian verification explicitly and rereads the original result after
  const connection={organizationId,connectionId,provider:"bailian",channel:"bailian-responses",region:"cn-beijing",
   account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"};
  const publication={connectionId,priceId:"",organizations:[],textModels:[{model:"qwen4-max",priceId:"beijing-qwen",organizations:[],version:"model-version",publicationVersion:"draft"}]};
+ const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
  let submitted=false;
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
-  if(url.endsWith("/platform-prices"))return Response.json({status:"UNCONFIGURED",revision:null,preview:null});
+  if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{
+   id:"prices",scope:{organizationId,capability:"ai.models.official-prices"},parent:"NONE",schemaVersion:1,
+   digest:"digest",actorId:scope.userId,publishedAt:effectiveFrom,key:"prices",
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",fx:[],
+    prices:[{id:"beijing-qwen",platformConnectionId:connectionId,version:"price-version",provider:"qwen",model:"qwen4-max",
+     channel:"bailian-responses",region:"cn-beijing",currency:"CNY",serviceType:"standard-sync",usageVersion:"reference-text-totals-v1",
+     sourceUrl:"https://help.aliyun.com/",verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,
+     rates:{inputText:2000000,outputText:8000000,cachedInputText:0,inputImage:0,cachedInputImage:0,outputImage:0}}]}}
+  }});
   if(url.endsWith("/bailian-verification")){
    if(init.method==="POST"){
     submitted=true;
@@ -39,8 +48,10 @@ it("starts Bailian verification explicitly and rereads the original result after
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
- await user.click(await screen.findByRole("button",{name:"百炼千问"}));
- await user.click(await screen.findByRole("button",{name:"验证调用"}));
+ await user.click(await screen.findByRole("button",{name:"qwen4-max · 百炼千问"}));
+ const verify=await screen.findByRole("button",{name:"验证调用"});
+ await waitFor(()=>expect(verify).toBeEnabled());
+ await user.click(verify);
  expect(submitted).toBe(false);
  await user.click(within(screen.getByRole("dialog",{name:"验证千问调用"})).getByRole("button",{name:"开始验证"}));
  await user.click(await screen.findByRole("button",{name:"重新读取验证结果"}));
@@ -76,6 +87,7 @@ it("shows only prices effective when the platform publication opens",async()=>{
  }:{organizationId:scope.organizationId,canWrite:true,channels:[{connection,revision:"NONE"}],organizations:["org-a"]})));
  try {
   render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+  await user.click(await screen.findByRole("button",{name:"管理渠道"}));
   await user.click(await screen.findByRole("button",{name:"主渠道"}));
   await user.click(screen.getByRole("button",{name:"设置开放企业与价目"}));
   const select=within(screen.getByRole("combobox",{name:"适用参考价"}));
@@ -236,6 +248,7 @@ it("clears the platform key and recovers a successful create after a lost reply"
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={saved}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"管理渠道"}));
  await user.click(await screen.findByRole("button",{name:"添加平台渠道"}));
  await user.type(screen.getByLabelText("渠道名称"),"主渠道");
  await user.type(screen.getByLabelText("API Key"),"synthetic-platform-key");
@@ -314,6 +327,7 @@ it("adds another GRSai model from the same channel without replacing the first",
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"管理渠道"}));
  await user.click(await screen.findByRole("button",{name:"GRSai 文本渠道"}));
  expect(screen.getByText(first.model)).toBeVisible();
  await user.click(screen.getByRole("button",{name:"添加型号"}));
@@ -364,6 +378,7 @@ it.each([
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"管理渠道"}));
  await user.click(await screen.findByRole("button",{name:"平台文本渠道"}));
  await user.click(screen.getByRole("button",{name:"添加型号"}));
  const dialog=within(screen.getByRole("dialog",{name:"添加文本型号"}));

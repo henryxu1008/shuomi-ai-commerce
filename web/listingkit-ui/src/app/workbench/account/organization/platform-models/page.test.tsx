@@ -22,4 +22,6 @@ it("preserves the requested platform area through sign-in", async () => {
   expect(auth).toHaveBeenLastCalledWith(imageSetup);
   await PlatformModelsPage({ searchParams: Promise.resolve({ section: "search" }) });
   expect(auth).toHaveBeenLastCalledWith(platform + "?section=search");
+  await PlatformModelsPage({ searchParams: Promise.resolve({ section: "prices" }) });
+  expect(auth).toHaveBeenLastCalledWith(platform + "?section=prices");
 });
