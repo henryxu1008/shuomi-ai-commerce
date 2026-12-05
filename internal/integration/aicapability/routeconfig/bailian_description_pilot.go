@@ -68,14 +68,14 @@ func (s *PlatformChannels) QualifyDescriptionPilot(ctx context.Context, scope Ba
 		s.Catalog == nil || s.Catalog.Managed == nil || s.Catalog.Managed.Catalog == nil || s.Reader == nil {
 		return BailianDescriptionPilotPolicies{}, d.ErrNeedsConfiguration
 	}
-	target, err := s.bailianVerificationTarget(ctx, grant.ConnectionID)
+	target, err := s.bailianVerificationTarget(ctx, grant.ConnectionID, governed.BailianVerificationNormalCap)
 	if err != nil || target.meta.Reference != grant.CredentialReference || target.meta.EndpointDigest != grant.EndpointDigest {
 		return BailianDescriptionPilotPolicies{}, d.ErrNeedsConfiguration
 	}
 	key := d.BailianVerificationScope(grant.ConnectionID, grant.CredentialReference)
 	revision, err := s.Reader.Current(ctx, key)
 	record := revision.Payload.BailianVerification
-	if err != nil || revision.Scope != key || revision.ID == "" || record == nil || record.Status != "verified" ||
+	if err != nil || revision.Scope != key || revision.ID == "" || record == nil || record.Status != "verified" || record.Mode != "" ||
 		record.ConnectionID != grant.ConnectionID || record.CredentialReference != grant.CredentialReference ||
 		record.EndpointDigest != grant.EndpointDigest || record.Model != credential.BailianResponsesModel ||
 		record.PriceID != target.priceID || record.PriceVersion != target.tariff.PriceVersion ||

@@ -61,6 +61,18 @@ func TestBailianResponsesBoundedWireAndUsage(t *testing.T) {
 	}
 }
 
+func TestBailianShortTaskVerificationCannotQualifyABusinessRoute(t *testing.T) {
+	p := testTextProfile("https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")
+	p.ConnectionID = "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d"
+	p.ModelID, p.ProviderID = credential.BailianResponsesModel, credential.BailianResponsesProvider
+	p.AdapterKind, p.AdapterPolicyVersion = string(AdapterBailianResponses), BailianShortTaskVerificationPolicy
+	p.UsageMappingVersion = aicapability.ReferenceTextTotalsV1
+	operation := aicapability.OperationAIWorkbenchChatPlan
+	require.NoError(t, p.ValidateShape())
+	require.False(t, ValidRouteShape(p, operation))
+	require.False(t, ValidRouteProfile(p, operation))
+}
+
 func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 	const sample = `{"id":"fixture","model":"qwen4-max","service_tier":"default",%s}`

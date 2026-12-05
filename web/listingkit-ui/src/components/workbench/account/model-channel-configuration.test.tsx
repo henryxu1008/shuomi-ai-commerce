@@ -24,7 +24,7 @@ it("starts Bailian verification explicitly and rereads the original result after
   account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"};
  const publication={connectionId,priceId:"",organizations:[],textModels:[{model:"qwen4-max",priceId:"beijing-qwen",organizations:[],version:"model-version",publicationVersion:"draft"}]};
  const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
- let submitted=false;
+ let submitted=false,shortTaskSubmitted=false;
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
   if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{
    id:"prices",scope:{organizationId,capability:"ai.models.official-prices"},parent:"NONE",schemaVersion:1,
@@ -35,6 +35,12 @@ it("starts Bailian verification explicitly and rereads the original result after
      sourceUrl:"https://help.aliyun.com/",verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,
      rates:{inputText:2000000,outputText:8000000,cachedInputText:0,inputImage:0,cachedInputImage:0,outputImage:0}}]}}
   }});
+  if(url.endsWith("/bailian-short-task-verification")){
+   const started=init.method==="POST";
+   if(started)shortTaskSubmitted=true;
+   const result={connectionId,mode:"short-task",status:shortTaskSubmitted?"verified":"not-started"};
+   return Response.json({organizationId:scope.organizationId,result,...(started?{actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key")}:{})});
+  }
   if(url.endsWith("/bailian-verification")){
    if(init.method==="POST"){
     submitted=true;
@@ -44,7 +50,7 @@ it("starts Bailian verification explicitly and rereads the original result after
    const result=submitted?{connectionId,status:"unconfirmed",normal:{inputTokens:50,outputTokens:20,referenceCostMicros:1100}}:{connectionId,status:"not-started"};
    return Response.json({organizationId:scope.organizationId,result});
   }
-  return Response.json({organizationId:scope.organizationId,canWrite:true,bailianResponsesRegistration:true,bailianVerificationAvailable:true,channels:[{connection,publication,revision:"draft"}],organizations:["org-a"]});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,bailianResponsesRegistration:true,bailianVerificationAvailable:true,bailianShortTaskVerificationAvailable:true,channels:[{connection,publication,revision:"draft"}],organizations:["org-a"]});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
@@ -59,6 +65,12 @@ it("starts Bailian verification explicitly and rereads the original result after
  expect(screen.getByText(/普通回复.*输入 50 Token/)).toBeVisible();
  expect(screen.queryByRole("button",{name:"验证调用"})).not.toBeInTheDocument();
  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
+ const shortTask=await screen.findByRole("button",{name:"验证短任务模式"});
+ await user.click(shortTask);
+ await user.click(within(screen.getByRole("dialog",{name:"验证千问短任务模式"})).getByRole("button",{name:"开始验证"}));
+ expect(await screen.findByText("短任务模式的回复和用量已核对。")).toBeVisible();
+ await waitFor(()=>expect(fetch.mock.calls.filter(([url,init])=>url.endsWith("/bailian-short-task-verification")&&init?.method==="POST")).toHaveLength(1));
+ expect(fetch.mock.calls.filter(([url,init])=>url.endsWith("/bailian-verification")&&init?.method==="POST")).toHaveLength(1);
  client.clear();
 });
 

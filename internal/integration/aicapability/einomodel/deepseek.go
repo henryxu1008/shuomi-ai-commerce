@@ -19,9 +19,9 @@ func validFixedAdapterPolicy(adapter AdapterKind, provider, modelID, policy stri
 	if adapter == AdapterOpenAIResponses || policy == OpenAIResponsesPolicy {
 		return adapter == AdapterOpenAIResponses && provider == "openai" && modelID == credential.OpenAIResponsesModel && policy == OpenAIResponsesPolicy
 	}
-	if adapter == AdapterBailianResponses || policy == BailianResponsesPolicy {
+	if adapter == AdapterBailianResponses || policy == BailianResponsesPolicy || policy == BailianShortTaskVerificationPolicy {
 		return adapter == AdapterBailianResponses && provider == credential.BailianResponsesProvider &&
-			modelID == credential.BailianResponsesModel && policy == BailianResponsesPolicy
+			modelID == credential.BailianResponsesModel && (policy == BailianResponsesPolicy || policy == BailianShortTaskVerificationPolicy)
 	}
 	switch policy {
 	case TitlePilotOpenAIAdapterPolicy, OpenAIMiniTextAdapterPolicy, RegisteredCompatibleMiniPolicy, aicapability.ChatImageAdapterPolicy:

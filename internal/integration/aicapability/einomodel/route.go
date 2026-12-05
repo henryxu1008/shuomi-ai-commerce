@@ -182,6 +182,10 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 // The selected DashScope model requires its fixed non-thinking policy.
 // Google is qualified only for the current title operation and fixed versions.
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	// This adapter policy is only available through the platform verification owner.
+	if p.AdapterPolicyVersion == BailianShortTaskVerificationPolicy {
+		return false
+	}
 	if p.ValidateShape() != nil || !validFixedAdapterPolicy(AdapterKind(p.AdapterKind), p.ProviderID, p.ModelID, p.AdapterPolicyVersion) {
 		return false
 	}
