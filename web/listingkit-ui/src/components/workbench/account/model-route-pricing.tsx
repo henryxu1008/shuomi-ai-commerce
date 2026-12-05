@@ -427,6 +427,31 @@ function History({ rows, current, select, disabled, loading, failed, retry }: { 
 const rateLabels={inputText:"文字输入 / 百万 Token",cachedInputText:"缓存文字输入 / 百万 Token",inputImage:"图片输入 / 百万 Token",cachedInputImage:"缓存图片输入 / 百万 Token",outputText:"文字输出 / 百万 Token",outputImage:"图片输出 / 百万 Token",outputImagePerItem:"图片输出 / 张"};
 function RateSummary({rates,currency}:{rates:z.infer<typeof officialRates>;currency:string}){return <dl>{Object.entries(rates).filter(([,value])=>value>0).map(([key,value])=><div key={key}><dt>{rateLabels[key as keyof typeof rateLabels]}</dt><dd>{formatCurrencyMicros(value)} {currency}</dd></div>)}</dl>}
 const priceTimeLabels={verifiedAt:"核验时间",effectiveFrom:"生效时间",effectiveUntil:"失效时间"} as const;
+const automaticFXLabels=new Map(Object.entries({
+ PREPARED:"准备就绪，等待启用",WAITING:"等待下一次周更新",CHECKING:"正在检查",SOURCE_UNAVAILABLE:"数据源不可用",
+ NOT_READY:"暂不能更新，请检查汇率来源及配置",USD_CONFLICT:"人工美元汇率发生冲突，已停止自动发布并需核对",
+ RETRYING:"版本冲突，正在重新检查",PUBLISHING:"正在发布",CHECKED:"上次检查完成",PUBLISHED:"上次已发布",
+ UNKNOWN:"发布结果待核实",DRAINING:"正在停用",QUIESCED:"已停止自动发布",
+}));
+const currencyNames=new Intl.DisplayNames("zh-CN",{type:"currency"});
+const rateTime=new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Shanghai"});
+
+function currentExchangeRates(snapshot:Pick<PriceInput,"prices"|"fx">|undefined,at:number) {
+ const active=({effectiveFrom,effectiveUntil}:PriceInput["fx"][number]|PriceInput["prices"][number])=>
+  Date.parse(effectiveFrom)<=at&&at<Date.parse(effectiveUntil);
+ const usedCurrencies=new Map<string,Set<string>>();
+ for(const price of snapshot?.prices??[]){
+  if(price.currency==="CNY"||!active(price))continue;
+  const models=usedCurrencies.get(price.currency)??new Set<string>();
+  models.add(price.model);
+  usedCurrencies.set(price.currency,models);
+ }
+ return Array.from(usedCurrencies,([currency,models])=>{
+  const rates=(snapshot?.fx??[]).filter(rate=>rate.currency===currency);
+  return {currency,name:currencyNames.of(currency)??currency,models:[...models],
+   current:rates.find(active),expired:rates.some(rate=>Date.parse(rate.effectiveUntil)<=at)};
+ });
+}
 
 function localPriceTime(value:string) {
  const time=new Date(value);
@@ -457,6 +482,7 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
  }),current=query.data?.revision,id=current?.id??"NONE",snapshot=current?.payload.platformPrices;
  const input=draft??{expectedRevision:id,prices:(snapshot?.prices??[]).map(withoutPublicationVersion),fx:(snapshot?.fx??[]).map(withoutPublicationVersion)};
  const draftStale=draft!==null&&draft.expectedRevision!==id;
+ const editingDisabled=state.locked||!canPublish||query.isError||query.isPending||draftStale;
  const registered=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),enabled:fullEditor&&canPublish&&!unconfirmed,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const edit=(next:PriceInput)=>{setPreview(null);setDraft(next);setFieldError("")};
  async function validate(){if(state.locked||!canPublish||query.isError||!query.data||draftStale)return;const parsed=priceInput.safeParse(input);if(!parsed.success){setFieldError("请补齐官网来源、核验及生效时间、币种、准确型号与价格。");return}await state.run(async signal=>{const value=await modelRouteRequest(scope,"/platform-prices/validate",pricePreview,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(parsed.data),signal});if(state.active.current)setPreview({input:parsed.data,value})})}
@@ -528,6 +554,12 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
    <PublishStatus state={state} disabled={disabled}/>
   </Card>;
  }
+ const currentRates=query.isSuccess?currentExchangeRates(snapshot,query.dataUpdatedAt):[];
+ const usdRate=currentRates.find(rate=>rate.currency==="USD");
+ const automaticStatus=automatic.isPending?"正在读取":automatic.isError?"未启用或状态未知":
+  automaticFXLabels.get(automatic.data.state)??"尚无检查结果";
+ const automaticConflict=automatic.data?.state==="USD_CONFLICT";
+ const fxEdited=!!draft&&JSON.stringify(draft.fx)!==JSON.stringify((snapshot?.fx??[]).map(withoutPublicationVersion));
  return <>
  {!unconfirmed&&<>
  <Card className={styles.panel}>
@@ -536,15 +568,46 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
      <Button variant="outline" disabled={state.busy} onClick={()=>{void query.refetch();void automatic.refetch()}}>重新读取参考价与汇率</Button>
    </div>
    {query.isPending ? <p role="status">正在读取当前版本…</p> : query.isError ? <p role="alert">当前参考价格读取失败，暂不可发布。</p> : <p>当前版本：{current?.id ?? "暂无"}</p>}
-   <section className={styles.notice} aria-label="美元汇率自动更新">
-   <div className={styles.sectionHeader}>
-     <div><h3>美元汇率自动更新</h3><p>美元自动汇率每周更新一次，周内使用同一参考价。</p></div>
-   {canPublish&&automatic.data?.state==="PREPARED"&&fxStartState==="ready"?<Button onClick={()=>void startFX()}>启用每周自动更新</Button>:null}
-   </div>
-   {fxStartState==="pending"?<p role="status">正在启用自动更新。</p>:null}{fxStartState==="unknown"?<p role="alert">启用结果待核实，请勿重复启用；请先核对自动更新状态。</p>:null}{fxStartState==="started"?<p role="status">已启动自动更新，正在读取状态。</p>:null}<p>自动更新：{automatic.isPending?"正在读取":automatic.isError?"未启用或状态未知":({PREPARED:"准备就绪，等待启用",WAITING:"等待下一次周更新",CHECKING:"正在检查",SOURCE_UNAVAILABLE:"数据源不可用",NOT_READY:"暂不能更新，请检查汇率来源及配置",USD_CONFLICT:"人工美元汇率发生冲突，已停止自动发布并需核对",RETRYING:"版本冲突，正在重新检查",PUBLISHING:"正在发布",CHECKED:"上次检查完成",PUBLISHED:"上次已发布",UNKNOWN:"发布结果待核实",DRAINING:"正在停用",QUIESCED:"已停止自动发布"} as Record<string,string>)[automatic.data.state]??"尚无检查结果"}{automatic.data?.checkedAt&&!automatic.data.checkedAt.startsWith("0001-")?` · ${automatic.data.checkedAt}`:""}</p>{snapshot?.fx.filter(row=>row.currency==="USD").map(row=><p key={row.version??row.effectiveFrom}>美元公告 {row.rateDate}：1 美元 = {formatCurrencyMicros(row.cnyMicrosPerCurrencyUnit)} 元人民币，有效至 {row.effectiveUntil}{Date.parse(row.effectiveUntil)<=query.dataUpdatedAt?"（读取时已过期）":""}</p>)}
+   <section className={styles.notice} aria-label="当前参考汇率">
+    <h3>当前参考汇率</h3>
+    {query.isSuccess&&currentRates.length===0&&<p>暂无生效的外币价目。</p>}
+    {currentRates.map(({currency,name,models,current:rate,expired})=><div className={styles.historyRow} key={currency}>
+     {rate?<>
+      <strong>1 {name} = {formatCurrencyMicros(rate.cnyMicrosPerCurrencyUnit)} 元人民币</strong>
+      <p>有效至 <time dateTime={rate.effectiveUntil}>{rateTime.format(new Date(rate.effectiveUntil))}</time>（北京时间）</p>
+     </>:<p role="alert">{name}{expired?"参考汇率已过期":"缺少生效的参考汇率"}。受影响价目 · {models.join("、")}</p>}
+     {currency==="USD"&&!automaticConflict&&<p>自动更新 · {automaticStatus}</p>}
+    </div>)}
+    {automaticConflict&&<p role="alert">{automaticStatus}{usdRate&&`。相关价目 · ${usdRate.models.join("、")}`}</p>}
+    {fxStartState==="pending"&&<p role="status">正在启用自动更新。</p>}
+    {fxStartState==="unknown"&&<p role="alert">启用结果待核实，请勿重复启用。请先核对自动更新状态。</p>}
+    {fxStartState==="started"&&<p role="status">已启动自动更新，正在读取状态。</p>}
    </section>
+ <details className={styles.help}>
+ <summary>管理汇率{fxEdited&&"（有未发布修改）"}</summary>
+ <div className={styles.form}>
+ <section className={styles.notice} aria-label="美元汇率自动更新">
+  <div className={styles.sectionHeader}>
+   <div><h3>美元汇率自动更新</h3><p>美元自动汇率每周更新一次，周内使用同一参考价。</p></div>
+   {canPublish&&automatic.data?.state==="PREPARED"&&fxStartState==="ready"&&<Button onClick={()=>void startFX()}>启用每周自动更新</Button>}
+  </div>
+  {!usdRate&&!automaticConflict&&<p>自动更新 · {automaticStatus}</p>}
+  {automatic.data?.checkedAt&&!automatic.data.checkedAt.startsWith("0001-")&&
+   <p>最近检查 · <time dateTime={automatic.data.checkedAt}>{rateTime.format(new Date(automatic.data.checkedAt))}</time>（北京时间）</p>}
+ </section>
+ <fieldset disabled={editingDisabled} className={styles.form}>
+ <section className={styles.editorGroup} aria-label="人民币汇率">
+   <h3>人民币汇率</h3>
+   {input.fx.length === 0 && <p>暂无人民币汇率。</p>}
+   {input.fx.map((fx,index)=><section className={styles.editorRecord} key={index}><h4>{fx.currency || ("汇率 " + (index + 1))}</h4><div className={styles.grid}>{(["currency","rateDate","sourceUrl","verifiedAt","effectiveFrom","effectiveUntil"] as const).map(field=><label className={styles.field} key={field}><span>{{currency:"原币种（人民币价目无需汇率）",rateDate:"中间价日期 YYYY-MM-DD",sourceUrl:"外汇交易中心来源",verifiedAt:"核验时间（含时区）",effectiveFrom:"生效时间（含时区）",effectiveUntil:"失效时间（含时区）"}[field]}</span><input value={fx[field]} onChange={event=>edit({...input,fx:input.fx.map((f,i)=>i===index?{...f,[field]:event.target.value}:f)})}/></label>)}<CurrencyField label="1 单位原币兑人民币" value={fx.cnyMicrosPerCurrencyUnit} change={value=>edit({...input,fx:input.fx.map((f,i)=>i===index?{...f,cnyMicrosPerCurrencyUnit:value}:f)})}/></div><Button variant="ghost" onClick={()=>edit({...input,fx:input.fx.filter((_,i)=>i!==index)})}>删除此汇率</Button></section>)}
+ <Button variant="outline" disabled={input.fx.length>=8} onClick={()=>edit({...input,fx:[...input.fx,{currency:"USD",rateDate:"",cnyMicrosPerCurrencyUnit:0,...interval}]})}>添加汇率</Button>
+ </section>
+ </fieldset>
+ </div>
+ </details>
    {!canPublish && <p>当前可以查看参考配置，发布需平台维护权限。</p>}
-   {draftStale?<div role="alert"><p>草稿基于旧版本，当前价格或汇率已有变化。请先核对并载入当前版本。</p><Button variant="outline" disabled={state.locked} onClick={()=>{setDraft(null);setPreview(null);setFieldError("")}}>放弃草稿并载入当前版本</Button></div>:null}<fieldset disabled={state.locked||!canPublish||query.isError||query.isPending||draftStale} className={styles.form}>
+   {draftStale?<div role="alert"><p>草稿基于旧版本，当前价格或汇率已有变化。请先核对并载入当前版本。</p><Button variant="outline" disabled={state.locked} onClick={()=>{setDraft(null);setPreview(null);setFieldError("")}}>放弃草稿并载入当前版本</Button></div>:null}
+ <fieldset disabled={editingDisabled} className={styles.form}>
  <section className={styles.editorGroup} aria-label="模型参考价">
    <h3>模型参考价</h3>
    {input.prices.length === 0 && <p>暂无模型参考价。</p>}
@@ -573,15 +636,10 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
  </div><label className={styles.checkbox}><span><input type="checkbox" checked={!!price.image} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:event.target.checked?{width:1024,height:1024,quality:"auto"}:undefined}:p)})}/>限定图片价格适用参数</span></label>{price.image?<div className={styles.grid}>{(["width","height","quality"] as const).map(field=><label className={styles.field} key={field}><span>{{width:"宽度（像素）",height:"高度（像素）",quality:"质量档"}[field]}</span><input value={price.image![field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,[field]:field==="quality"?event.target.value:/^[1-9][0-9]{0,3}$/.test(event.target.value)?Number(event.target.value):0}}:p)})}/></label>)}</div>:null}{price.image&&price.usageVersion==="reference-images-totals-v1"?<ImageReferenceEstimate value={price.image.referenceEstimate} onChange={referenceEstimate=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,referenceEstimate}}:p)})}/>:null}<div className={styles.two}>{Object.entries(rateLabels).map(([field,label])=><CurrencyField key={field} label={label+"（参考原币）"} value={price.rates[field as keyof typeof price.rates]??0} change={value=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,rates:{...p.rates,[field]:value}}:p)})}/>)}</div><Button variant="ghost" onClick={()=>edit({...input,prices:input.prices.filter((_,i)=>i!==index)})}>删除此价目</Button></section>)}
  <Button variant="outline" disabled={input.prices.length>=32} onClick={()=>edit({...input,prices:[...input.prices,{id:"",region:"",serviceType:"standard-sync",provider:"openai",channel:"openai-direct",model:"",currency:"USD",usageVersion:"",rates:zeroRates,...interval}]})}>添加参考价目</Button>
  </section>
- <section className={styles.editorGroup} aria-label="人民币汇率">
-   <h3>人民币汇率</h3>
-   {input.fx.length === 0 && <p>暂无人民币汇率。</p>}
-   {input.fx.map((fx,index)=><section className={styles.editorRecord} key={index}><h4>{fx.currency || ("汇率 " + (index + 1))}</h4><div className={styles.grid}>{(["currency","rateDate","sourceUrl","verifiedAt","effectiveFrom","effectiveUntil"] as const).map(field=><label className={styles.field} key={field}><span>{{currency:"原币种（人民币价目无需汇率）",rateDate:"中间价日期 YYYY-MM-DD",sourceUrl:"外汇交易中心来源",verifiedAt:"核验时间（含时区）",effectiveFrom:"生效时间（含时区）",effectiveUntil:"失效时间（含时区）"}[field]}</span><input value={fx[field]} onChange={event=>edit({...input,fx:input.fx.map((f,i)=>i===index?{...f,[field]:event.target.value}:f)})}/></label>)}<CurrencyField label="1 单位原币兑人民币" value={fx.cnyMicrosPerCurrencyUnit} change={value=>edit({...input,fx:input.fx.map((f,i)=>i===index?{...f,cnyMicrosPerCurrencyUnit:value}:f)})}/></div><Button variant="ghost" onClick={()=>edit({...input,fx:input.fx.filter((_,i)=>i!==index)})}>删除此汇率</Button></section>)}
- <Button variant="outline" disabled={input.fx.length>=8} onClick={()=>edit({...input,fx:[...input.fx,{currency:"USD",rateDate:"",cnyMicrosPerCurrencyUnit:0,...interval}]})}>添加汇率</Button>
- </section>
- <div className={styles.actions}><Button onClick={()=>void validate()}>校验参考价与汇率</Button></div>
- </fieldset>{fieldError?<p role="alert">{fieldError}</p>:null}</Card>
- {preview?<Card className={styles.panel}><h2 ref={previewHeading} tabIndex={-1}>确认发布参考价与汇率</h2>{preview.value.snapshot.prices.map((price,index)=><div key={index}><strong>{price.model} · {price.channel}</strong><p>{price.sourceUrl} · {price.effectiveFrom} 至 {price.effectiveUntil}</p><RateSummary rates={price.rates} currency={price.currency}/></div>)}<p>新任务按适用参考价估算。已发送任务和待确认费用仍按提交时的价格处理。</p><Button disabled={state.locked||!canPublish||query.isError||preview.input.expectedRevision!==id} onClick={()=>void state.publish(preview.input)}>确认发布参考价与汇率</Button></Card>:null}
+ </fieldset>
+ <div className={styles.actions}><Button disabled={editingDisabled} onClick={()=>void validate()}>校验参考价与汇率</Button></div>
+ {fieldError?<p role="alert">{fieldError}</p>:null}</Card>
+ {preview?<Card className={styles.panel}><h2 ref={previewHeading} tabIndex={-1}>确认发布参考价与汇率</h2>{preview.value.snapshot.prices.map((price,index)=><div key={index}><strong>{price.model} · {price.channel}</strong><p>{price.sourceUrl} · {price.effectiveFrom} 至 {price.effectiveUntil}</p><RateSummary rates={price.rates} currency={price.currency}/></div>)}{fxEdited&&<p>本次也会发布汇率修改。</p>}<p>新任务按适用参考价估算。已发送任务和待确认费用仍按提交时的价格处理。</p><Button disabled={state.locked||!canPublish||query.isError||preview.input.expectedRevision!==id} onClick={()=>void state.publish(preview.input)}>确认发布参考价与汇率</Button></Card>:null}
  <History rows={history.isError?[]:history.data?.revisions??[]} current={id} disabled={state.locked||!canPublish||query.isError} loading={history.isPending} failed={history.isError} retry={()=>void history.refetch()} select={row=>{const value=row.payload.platformPrices;if(value)edit({expectedRevision:id,prices:value.prices.map(withoutPublicationVersion),fx:value.fx.map(withoutPublicationVersion)})}}/>
  </>}
  <PublishStatus state={state} disabled={disabled}/>
