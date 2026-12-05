@@ -36,6 +36,10 @@ type responsesFixture struct {
 }
 
 func newResponsesFixture(t *testing.T, extraOperations ...aicapability.Operation) responsesFixture {
+	return newResponsesFixtureWithBudgets(t, nil, extraOperations...)
+}
+
+func newResponsesFixtureWithBudgets(t *testing.T, budgets map[aicapability.Operation]int64, extraOperations ...aicapability.Operation) responsesFixture {
 	t.Helper()
 	ctx := context.Background()
 	db, _ := commercialPostgres(t)
@@ -94,7 +98,15 @@ func newResponsesFixture(t *testing.T, extraOperations ...aicapability.Operation
 	}, AdmittedEndpointIdentityDigest: governed.EndpointIdentityDigest(credential.OfficialOpenAIBaseURL), AdmittedCredentialVersion: "fixture-reference"}
 	definitions := []qualified.Definition{}
 	for _, purpose := range append([]aicapability.Operation{op}, extraOperations...) {
-		definitions = append(definitions, qualified.Definition{Scope: d.Scope{OrganizationID: "org-a", Capability: string(purpose)}, Text: &anchor, MaximumCostMicros: 100000, MaximumMicropoints: 10000000})
+		policy := anchor
+		if purpose == aicapability.OperationAIWorkbenchSkillAuthoring {
+			policy.Profile.MaximumCompletionTokens = 2048
+		}
+		budget := int64(10_000_000)
+		if cap, ok := budgets[purpose]; ok {
+			budget = cap
+		}
+		definitions = append(definitions, qualified.Definition{Scope: d.Scope{OrganizationID: "org-a", Capability: string(purpose)}, Text: &policy, MaximumCostMicros: 200_000, MaximumMicropoints: budget})
 	}
 	catalog, err := qualified.NewCatalog(definitions)
 	require.NoError(t, err)
@@ -125,7 +137,10 @@ func newResponsesFixture(t *testing.T, extraOperations ...aicapability.Operation
 func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testing.T) {
 	ctx, now := context.Background(), time.Now().UTC()
 	chat, intent := aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchChatIntent
-	f := newResponsesFixture(t, intent)
+	content, skill := aicapability.OperationProductContentDecision, aicapability.OperationAIWorkbenchSkillAuthoring
+	f := newResponsesFixtureWithBudgets(t, map[aicapability.Operation]int64{
+		chat: 3_612_189, content: 9_611_001, intent: 30_000_000, skill: 30_000_000,
+	}, intent, content, skill)
 	const (
 		workspace = "https://fixture.cn-beijing.maas.aliyuncs.com"
 		endpoint  = workspace + "/compatible-mode/v1"
@@ -183,10 +198,16 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	evidence := qualified.BailianTextEvidence{
 		StandardResponsesTextEvidence: qualified.StandardResponsesTextEvidence{
 			ConnectionID: connection, CredentialReference: metadata.Reference, Model: model, ServiceTier: "default",
-			Version: "isolated-bailian-v1", Purposes: []aicapability.Operation{chat, intent},
-			MaximumPromptTokens: 4096, MaximumCompletionTokens: 512,
+			Version: "isolated-bailian-v1", Purposes: []aicapability.Operation{chat, intent, content, skill},
+			MaximumPromptTokens: 8192, MaximumCompletionTokens: 2048,
 		},
 		EndpointDigest: governed.EndpointIdentityDigest(endpoint),
+		PurposeLimits: []qualified.BailianTextPurposeLimit{
+			{Operation: chat, MaximumPromptTokens: 2400, MaximumCompletionTokens: 400},
+			{Operation: intent, MaximumPromptTokens: 8192, MaximumCompletionTokens: 256},
+			{Operation: content, MaximumPromptTokens: 8000, MaximumCompletionTokens: 500},
+			{Operation: skill, MaximumPromptTokens: 8192, MaximumCompletionTokens: 2048},
+		},
 	}
 	require.NoError(t, qualified.ValidateBailianTextEvidence([]qualified.BailianTextEvidence{evidence}))
 	f.platform.BailianTextEvidence = []qualified.BailianTextEvidence{evidence}
@@ -200,10 +221,13 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	status, raw = publish(model, org)
 	require.Equal(t, http.StatusConflict, status, string(raw), "the evidence must match this workspace")
 	f.platform.BailianTextEvidence[0] = evidence
-	f.platform.BailianTextEvidence[0].MaximumPromptTokens = 8192
-	f.platform.BailianTextEvidence[0].MaximumCompletionTokens = 1024
+	f.platform.BailianTextEvidence[0].PurposeLimits = nil
 	status, raw = publish(model, org)
 	require.Equal(t, http.StatusConflict, status, "original cost and point limit still apply: %s", raw)
+	f.platform.BailianTextEvidence[0].Purposes = []aicapability.Operation{chat, intent, content}
+	f.platform.BailianTextEvidence[0].PurposeLimits = evidence.PurposeLimits[:3]
+	status, raw = publish(model, org)
+	require.Equal(t, http.StatusConflict, status, "one uncovered enabled purpose blocks publication: %s", raw)
 	f.platform.BailianTextEvidence[0] = evidence
 	status, raw = publish(model, org)
 	require.Equal(t, http.StatusOK, status, string(raw))
@@ -220,8 +244,8 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	require.Empty(t, other.Options)
 	resolver, err := governed.NewManagedOrganizationRouteResolver(f.channels, qualified.SharedTextReader{Service: f.service})
 	require.NoError(t, err)
-	for _, op := range []aicapability.Operation{chat, intent} {
-		route, err := resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: op})
+	for _, limit := range evidence.PurposeLimits {
+		route, err := resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: limit.Operation})
 		require.NoError(t, err)
 		require.Equal(t, endpoint, route.Endpoint)
 		require.Equal(t, credential.PlatformOwner, route.CredentialOwner)
@@ -229,7 +253,24 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 		require.EqualValues(t, 10_000_000, route.Profile.InputMicrosPerMillion)
 		require.EqualValues(t, 30_000_000, route.Profile.OutputMicrosPerMillion)
 		require.Equal(t, selected.Price.PriceVersion, route.Profile.CostPricingVersion)
+		require.Equal(t, limit.MaximumPromptTokens, route.Profile.MaximumPromptTokens)
+		require.Equal(t, limit.MaximumCompletionTokens, route.Profile.MaximumCompletionTokens)
 	}
+	profileBefore, err := resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: chat})
+	require.NoError(t, err)
+	f.platform.BailianTextEvidence[0].PurposeLimits[0].MaximumPromptTokens++
+	profileAfter, err := resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: chat})
+	require.NoError(t, err)
+	require.NotEqual(t, profileBefore.Profile.RoutingPolicyVersion, profileAfter.Profile.RoutingPolicyVersion, "changed effective bounds must invalidate a frozen execution binding")
+	intentAfter, err := resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: intent})
+	require.NoError(t, err)
+	require.EqualValues(t, 8192, intentAfter.Profile.MaximumPromptTokens)
+	require.EqualValues(t, 256, intentAfter.Profile.MaximumCompletionTokens)
+	f.platform.BailianTextEvidence[0].Version = "isolated-bailian-v2"
+	versionAfter, err := resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: chat})
+	require.NoError(t, err)
+	require.Equal(t, profileAfter.Profile.MaximumPromptTokens, versionAfter.Profile.MaximumPromptTokens)
+	require.NotEqual(t, profileAfter.Profile.RoutingPolicyVersion, versionAfter.Profile.RoutingPolicyVersion)
 	_, err = f.management.Publish(ctx, credential.PlatformOwner, "platform", connection, uuid.NewString(),
 		credential.ManagementInput{Action: "set-key", ExpectedRevision: metadata.Revision, APIKey: "synthetic-bailian-rotated"})
 	require.NoError(t, err)

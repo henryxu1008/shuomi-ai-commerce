@@ -77,7 +77,7 @@ func (r *revocableOwnProductReader) ReadItemForExecution(ctx context.Context, pr
 }
 
 func TestChatContentTasksUseOriginalOwnersForMultipleSources(t *testing.T) {
-	for _, mode := range []string{"content flow chat", "own content chat", "own content chat full_access", "full runtime content flow chat", "full runtime own content chat", "full runtime content flow chat mini", "full runtime content flow chat managed-mini", "content flow chat managed-compatible", "own content chat qwen pilot", "own content chat qwen pilot oversize", "own content chat qwen pilot insufficient"} {
+	for _, mode := range []string{"content flow chat", "own content chat", "own content chat full_access", "full runtime content flow chat", "full runtime own content chat", "full runtime content flow chat mini", "full runtime content flow chat managed-mini", "content flow chat managed-compatible", "own content chat qwen pilot", "own content chat qwen pilot oversize", "own content chat qwen pilot insufficient", "own content chat qwen daily"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
 	}
 }
@@ -87,6 +87,7 @@ func TestChatContentTasksUseOriginalOwnersForMultipleSources(t *testing.T) {
 func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string) {
 	ctx := context.Background()
 	a := m.application.content
+	qwenDaily := a.config.PlatformChannels != nil && len(a.config.PlatformChannels.BailianTextEvidence) > 0
 	miniRuntime := a.config.ContentTextPolicies["B"].Profile.AdapterPolicyVersion == governed.OpenAIMiniTextAdapterPolicy
 	require.NotNil(t, a)
 	if fullRuntime {
@@ -126,7 +127,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	var binding agent.Binding
 	if own {
 		product := collection.OwnProduct{Title: "Saved own product", Description: "Saved own product description", Images: []string{"https://images.example.org/own.png"}}
-		if a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
+		if qwenDaily || a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
 			product.Images[0] = "https://images.example.org/own.png?asset=" + strings.Repeat("a", 950)
 			product.Variants = []collection.OwnVariant{
 				{SourceID: "black-m", SKU: "black-m", Currency: "CNY", Attributes: map[string]string{"color": "black", "size": "M"}},
@@ -213,7 +214,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	policy.Profile.CredentialVersion = credential.reference
 	policy.AdmittedCredentialVersion = httpCredentialReference(*credential)
 	policy.AdmittedEndpointIdentityDigest = governed.EndpointIdentityDigest(credential.BaseURL)
-	if fullRuntime || managedCompatible {
+	if fullRuntime || managedCompatible || qwenDaily {
 		policy = a.config.ContentTextPolicies["B"]
 		policy.Profile.PromptVersion = "ai-workbench-chat-plan-v3"
 		policy.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
@@ -295,7 +296,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		routePolicies = map[string]governed.RoutePolicy{"B": storeRoute}
 	}
 	var intentPolicies map[string]governed.RoutePolicy
-	chatTurns := ownedRuntime || platformRuntime
+	chatTurns := ownedRuntime || platformRuntime || qwenDaily
 	if chatTurns {
 		intentPolicies = map[string]governed.RoutePolicy{"B": fixtureChatIntentPolicy(policy)}
 	}
@@ -355,6 +356,16 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	}
 	if a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
 		testDescriptionPilotViaWorkbench(t, server, app, selected, calls, pilotScenario)
+		return
+	}
+	if qwenDaily {
+		identity, ok := authidentity.AuthenticatedIdentityFromContext(actor)
+		require.True(t, ok)
+		captured, err := a.currentAcquisitionBinding(actor, identity, operationID, "product")
+		require.NoError(t, err)
+		acquired := selected
+		acquired.Subject = aiworkbench.Subject{Kind: captured.ContextKind, ID: captured.ContextID, CatalogVersion: captured.CatalogVersion, PublicationID: captured.PublicationID}
+		testBailianDailyWorkbench(t, server, app, selected, acquired, calls)
 		return
 	}
 	var ledgerBefore map[string]string

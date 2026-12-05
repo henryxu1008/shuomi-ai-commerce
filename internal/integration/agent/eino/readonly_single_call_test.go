@@ -112,3 +112,27 @@ func TestReadonlySingleCallRejectsExpandedBudgetBeforeClaim(t *testing.T) {
 	require.False(t, store.exists)
 	require.Zero(t, model.calls)
 }
+
+func TestPreReadPreservesFeedbackAndOriginalRun(t *testing.T) {
+	r, request, model, tools, _, _, _ := fixture(t,
+		agent.Action{Kind: "interrupt", Unresolved: []string{"need user input"}}, proposal("supported title"))
+	config := r.config
+	config.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}
+	r, err := New(config)
+	require.NoError(t, err)
+	paused, err := r.Start(context.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, agent.Interrupted, paused.State.Phase)
+	require.Equal(t, 1, model.calls)
+	require.Equal(t, 1, tools.calls)
+	require.Len(t, model.lastInput.History, 1)
+	require.Equal(t, canonicalinspect.Definition().Ref, model.lastInput.History[0].Tool)
+	resumed, err := r.Resume(context.Background(), request, paused.State.Revision, "user clarification")
+	require.NoError(t, err)
+	require.Equal(t, paused.State.RunID, resumed.State.RunID)
+	require.Equal(t, paused.State.Deadline, resumed.State.Deadline)
+	require.Equal(t, agent.HumanReviewRequired, resumed.State.Phase)
+	require.Equal(t, "user clarification", model.lastFeedback)
+	require.Equal(t, 1, tools.calls)
+	require.Equal(t, 2, model.calls)
+}

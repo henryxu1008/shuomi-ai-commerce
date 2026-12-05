@@ -249,6 +249,9 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 	if strings.HasPrefix(mode, "own content chat qwen pilot") {
 		pointBudget = 30_000_000
 	}
+	if mode == "own content chat qwen daily" {
+		pointBudget = 30_000_000
+	}
 	if mode == "own intake" {
 		pointBudget = 30_000_000
 	}
@@ -753,6 +756,9 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 	}
 	if strings.HasPrefix(mode, "own content chat qwen pilot") {
 		configureDescriptionPilotFixture(t, &settings, &calls, strings.HasSuffix(mode, "insufficient"))
+	}
+	if mode == "own content chat qwen daily" {
+		configureBailianDailyFixture(t, &settings, f.owner, &calls)
 	}
 	if contentTitleOnly {
 		settings.ContentTitleOnly, settings.AssetDB, settings.TextPolicies = true, nil, nil
