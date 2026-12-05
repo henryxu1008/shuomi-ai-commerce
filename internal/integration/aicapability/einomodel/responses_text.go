@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -77,9 +78,14 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 			failure = "invalid_completed_output"
 		}
 	}
-	if failure != "" && aicapability.BailianProjectStepFormat(c.config.AdapterPolicyVersion) != "" {
+	if failure != "" {
 		if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
-			diagnostic.set("project_step_output", failure)
+			switch {
+			case aicapability.BailianProjectStepFormat(c.config.AdapterPolicyVersion) != "":
+				diagnostic.set("project_step_output", failure)
+			case aicapability.IsBailianGeneralProductPlanningPolicy(c.config.AdapterPolicyVersion):
+				diagnostic.set("general_product_output", failure)
+			}
 		}
 	}
 	// Returning the observed usage independently of the output lets the
@@ -104,14 +110,18 @@ func BailianShortBusinessPurpose(operation aicapability.Operation) bool {
 
 func bailianNonThinkingPolicy(policy string) bool {
 	return policy == BailianShortTaskVerificationPolicy || policy == BailianShortBusinessPolicy ||
-		aicapability.BailianPlanningDecisionFormat(policy) != "" || IsBailianPilotPolicy(policy)
+		fixedResponsesTextFormat(policy) != "" || IsBailianPilotPolicy(policy)
 }
 
 func fixedResponsesTextFormat(policy string) string {
-	if policy == BailianProjectPlanPilotPolicy {
+	switch policy {
+	case BailianProjectPlanPilotPolicy:
 		return aicapability.BailianProjectPlanTextFormat
+	case aicapability.BailianSkillAuthoringJSONPolicy:
+		return aicapability.BailianSkillAuthoringJSONFormat
+	default:
+		return aicapability.BailianPlanningDecisionFormat(policy)
 	}
-	return aicapability.BailianPlanningDecisionFormat(policy)
 }
 
 func responsesReasoningEffort(policy string) shared.ReasoningEffort {
@@ -196,6 +206,10 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 			return false
 		}
 	} else if len(request.ServiceTier) != 0 {
+		return false
+	}
+	if cfg.AdapterPolicyVersion == aicapability.BailianSkillAuthoringJSONPolicy &&
+		!strings.Contains(strings.ToLower(request.Instructions), "json") {
 		return false
 	}
 	if expected := fixedResponsesTextFormat(cfg.AdapterPolicyVersion); expected != "" {

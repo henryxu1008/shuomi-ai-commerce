@@ -164,7 +164,22 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		generalInput.ChatGeneralProduct = true
 		general, e := resolver.Resolve(ctx, generalInput)
 		require.NoError(t, e)
-		require.Equal(t, aicapability.BailianGeneralProductStructuredPolicy, general.Profile.AdapterPolicyVersion)
+		require.Equal(t, aicapability.BailianBriefGeneralProductPolicy, general.Profile.AdapterPolicyVersion)
+		frozenGeneral := general.Profile
+		frozenGeneral.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+		generalInput.Profile = frozenGeneral
+		legacyGeneral, e := resolver.Resolve(ctx, generalInput)
+		require.NoError(t, e)
+		require.Equal(t, frozenGeneral, legacyGeneral.Profile, "a pending ordinary command keeps its three-field format")
+
+		skillInput := aicapability.TextInputIdentity{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchSkillAuthoring}
+		skillRoute, e := resolver.Resolve(ctx, skillInput)
+		require.NoError(t, e)
+		require.Equal(t, aicapability.BailianSkillAuthoringJSONPolicy, skillRoute.Profile.AdapterPolicyVersion)
+		require.EqualValues(t, 8192, skillRoute.Profile.MaximumPromptTokens)
+		require.EqualValues(t, 2048, skillRoute.Profile.MaximumCompletionTokens)
+		require.Equal(t, route.Profile.CredentialVersion, skillRoute.Profile.CredentialVersion)
+		require.Equal(t, route.Profile.CostPricingVersion, skillRoute.Profile.CostPricingVersion)
 		originalProfile := general.Profile
 		originalProfile.AdapterPolicyVersion = governed.BailianShortBusinessPolicy
 		require.Equal(t, route.Profile, originalProfile, "the output protocol cannot change the original price, credential or limits")
@@ -222,7 +237,16 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		case 256:
 			answer = `{"kind":"CREATE_TITLE_SKILL","status":""}`
 		case 2048:
+			if shortBusiness {
+				require.JSONEq(t, aicapability.BailianSkillAuthoringJSONFormat, string(wire.Text))
+				require.Contains(t, wire.Instructions, "JSON")
+			} else {
+				require.Empty(t, wire.Text)
+			}
 			answer = `{"name":"fixture-title","displayName":"商品标题技能","description":"保留商品事实","instructions":"保留核实后的商品型号。"}`
+			if strings.Contains(wire.Input, "检验技能草稿非法格式") {
+				answer = "Draft follows: " + answer
+			}
 		case 400:
 			if strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`) {
 				require.Empty(t, wire.Text, "saved text skills keep their display-text contract")
@@ -258,13 +282,25 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				break
 			}
 			if shortBusiness {
-				require.JSONEq(t, aicapability.BailianPlanningDecisionTextFormat, string(wire.Text))
-			}
-			require.Contains(t, wire.Instructions, "CLARIFY")
-			if strings.Contains(wire.Input, "检验无效规划回执") {
-				answer = `{"mode":"READY","assistant_text":"示例","goal_summary":"草拟描述","tool_calls":[]}`
+				require.JSONEq(t, aicapability.BailianBriefProjectStepTextFormat, string(wire.Text))
+				var input struct{ History [][2]string }
+				require.NoError(t, json.Unmarshal([]byte(wire.Input), &input))
+				require.NotEmpty(t, input.History)
+				if strings.Contains(wire.Input, "检验无效规划回执") {
+					answer = `{"mode":"READY","text":"草拟描述","tool_calls":[]}`
+				} else if strings.Contains(wire.Input, "整理成英文商品描述和卖点") {
+					require.Contains(t, wire.Input, "请补充", "the earlier message must reach the next planning input")
+					goal := "整理英文描述和卖点"
+					if strings.Contains(wire.Input, "处理这件采集商品") {
+						goal = "整理采集商品的英文描述和卖点"
+					}
+					answer = fmt.Sprintf(`{"mode":"READY","text":%q}`, goal)
+				} else {
+					answer = `{"mode":"CLARIFY","text":"请补充描述要求"}`
+				}
 				break
 			}
+			require.Contains(t, wire.Instructions, "CLARIFY")
 			if !strings.Contains(wire.Input, "整理成英文商品描述和卖点") {
 				answer = `{"mode":"CLARIFY","assistant_text":"请补充描述要求","goal_summary":""}`
 			} else {
@@ -397,6 +433,7 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	require.Equal(t, template.Version, proposal.TemplateRevision)
 	require.Equal(t, kf.base.ID, proposal.KnowledgeBaseID)
 	require.NotEmpty(t, proposal.KnowledgeRevisionSetDigest)
+	require.Equal(t, "整理英文描述和卖点", proposal.GoalSummary)
 	require.EqualValues(t, 4, calls.Load())
 	var result struct{ Task aiworkbench.BusinessTask }
 	confirm := base + "/proposals/" + plan.ProposalID + "/confirm"
@@ -470,8 +507,39 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	require.EqualValues(t, 12, calls.Load())
 	request("POST", invalidPath, invalidKey, invalidMessage)
 	require.EqualValues(t, 12, calls.Load(), "the rejected reply must not trigger another billed request")
+
+	var catalog struct {
+		Skill struct {
+			Version uint64
+			Digest  string
+		}
+	}
+	require.NoError(t, json.Unmarshal(request("GET", workbenchChatBase+"/skill-authoring", "", nil), &catalog))
+	require.EqualValues(t, skill.GeneralAuthoringVersion, catalog.Skill.Version)
+	directSkill := newConversation() + "/skill-authoring"
+	for _, example := range []struct{ requirement, state string }{
+		{"写一份按已有事实整理英文商品标题的个人文字技能", "COMPLETE"},
+		{"检验技能草稿非法格式", "INVALID"},
+	} {
+		input := authoringPreviewInput{Requirement: example.requirement, SkillVersion: catalog.Skill.Version, SkillDigest: catalog.Skill.Digest}
+		var preview struct{ Key, Quote string }
+		callCount := calls.Load()
+		require.NoError(t, json.Unmarshal(request("POST", directSkill+"/preview", "", input), &preview))
+		require.Equal(t, callCount, calls.Load(), "a preview is read-only with respect to the supplier")
+		confirmPath := directSkill + "/" + preview.Key + "/confirm"
+		body := authoringConfirmInput{authoringPreviewInput: input, Quote: preview.Quote}
+		result := request("POST", confirmPath, "", body)
+		require.Contains(t, string(result), `"state":"`+example.state+`"`)
+		if example.state == "COMPLETE" {
+			require.Contains(t, string(result), `"purpose":"chat-text"`)
+			require.Contains(t, string(result), `"fixture-title"`)
+		}
+		require.Contains(t, string(result), `"billing":"committed"`)
+		request("POST", confirmPath, "", body)
+		require.Equal(t, callCount+1, calls.Load(), "confirming the original skill request again must not send or settle twice")
+	}
 	var bucket struct{ Consumed, Reserved int64 }
 	require.NoError(t, app.agent.config.RunDB.Raw(`SELECT consumed, reserved FROM saas_organization_resource_buckets WHERE organization_id='B' AND resource_type='ai_point'`).Scan(&bucket).Error)
-	require.EqualValues(t, 12*(180*1000+45*3000), bucket.Consumed)
+	require.EqualValues(t, 14*(180*1000+45*3000), bucket.Consumed)
 	require.Zero(t, bucket.Reserved)
 }

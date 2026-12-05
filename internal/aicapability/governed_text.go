@@ -214,6 +214,13 @@ type TextInputIdentity struct {
 	ImageContents [][]byte `json:"-"`
 }
 
+const (
+	BailianSkillAuthoringJSONPolicy = "bailian-responses-no-thinking-skill-authoring-json-v1"
+	BailianSkillAuthoringJSONFormat = `{"format":{"type":"json_object"}}`
+	BailianSkillAuthoringInputCap   = 8192
+	BailianSkillAuthoringOutputCap  = 2048
+)
+
 type TextQuote struct {
 	BillingMode       ModelBillingMode `json:",omitempty"`
 	InputHash         string
@@ -293,12 +300,12 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		wireBound += len(BailianProjectPlanTextFormat)
 	}
 	planningPolicy := input.Profile.AdapterPolicyVersion
-	if input.ChatGeneralProduct && planningPolicy != BailianGeneralProductStructuredPolicy {
+	if input.ChatGeneralProduct && !IsBailianGeneralProductPlanningPolicy(planningPolicy) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if format := BailianPlanningDecisionFormat(planningPolicy); format != "" {
 		if input.ChatProjectStep != (BailianProjectStepFormat(planningPolicy) != "") ||
-			input.ChatGeneralProduct != (planningPolicy == BailianGeneralProductStructuredPolicy) ||
+			input.ChatGeneralProduct != IsBailianGeneralProductPlanningPolicy(planningPolicy) ||
 			input.ChatTextSkill || input.Operation != OperationAIWorkbenchChatPlan ||
 			input.Profile.AdapterKind != "bailian-responses" || input.Profile.BillingMode == ModelUsageOnly || input.Image != nil {
 			return TextQuote{}, ErrTextEnvelope
@@ -308,6 +315,15 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		formatBytes := len(format)
 		promptBound = int64(len(input.System) + len(input.Prompt) + formatBytes + framingBytes)
 		wireBound += formatBytes
+	}
+	if planningPolicy == BailianSkillAuthoringJSONPolicy {
+		if input.Operation != OperationAIWorkbenchSkillAuthoring || input.Profile.AdapterKind != "bailian-responses" ||
+			input.Profile.BillingMode != ModelPlatformPoints || input.Profile.MaximumPromptTokens > BailianSkillAuthoringInputCap ||
+			input.Profile.MaximumCompletionTokens > BailianSkillAuthoringOutputCap || input.ChatProjectStep || input.Image != nil {
+			return TextQuote{}, ErrTextEnvelope
+		}
+		promptBound += int64(len(BailianSkillAuthoringJSONFormat))
+		wireBound += len(BailianSkillAuthoringJSONFormat)
 	}
 	if input.ChatTextSkill && promptBound > input.Profile.MaximumPromptTokens {
 		// The model only receives these two strings. The quote's identity fields

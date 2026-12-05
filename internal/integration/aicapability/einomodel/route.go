@@ -136,8 +136,14 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 				policy.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
 			}
 		case input.ChatGeneralProduct:
-			policy.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+			policy.Profile.AdapterPolicyVersion = aicapability.BailianBriefGeneralProductPolicy
+			if input.Profile.AdapterPolicyVersion == aicapability.BailianGeneralProductStructuredPolicy {
+				policy.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+			}
 		}
+	}
+	if input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring && policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
+		policy.Profile.AdapterPolicyVersion = aicapability.BailianSkillAuthoringJSONPolicy
 	}
 	// Model identity comes only from the qualified definition. One exact current
 	// connection observation supplies revision and secret; no model lives there.
@@ -207,7 +213,7 @@ func SupportsBailianGeneralProductPlanning(profile aicapability.ModelProfile) bo
 	if profile.AdapterPolicyVersion != BailianShortBusinessPolicy {
 		return false
 	}
-	profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+	profile.AdapterPolicyVersion = aicapability.BailianBriefGeneralProductPolicy
 	return ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatPlan)
 }
 
@@ -236,8 +242,12 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			return false
 		}
 		switch p.AdapterPolicyVersion {
-		case aicapability.BailianProjectStepStructuredPolicy, aicapability.BailianBriefProjectStepPolicy, aicapability.BailianGeneralProductStructuredPolicy:
+		case aicapability.BailianProjectStepStructuredPolicy, aicapability.BailianBriefProjectStepPolicy,
+			aicapability.BailianGeneralProductStructuredPolicy, aicapability.BailianBriefGeneralProductPolicy:
 			return operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= 2400 && p.MaximumCompletionTokens <= 400
+		case aicapability.BailianSkillAuthoringJSONPolicy:
+			return operation == aicapability.OperationAIWorkbenchSkillAuthoring && p.BillingMode == aicapability.ModelPlatformPoints &&
+				p.MaximumPromptTokens <= aicapability.BailianSkillAuthoringInputCap && p.MaximumCompletionTokens <= aicapability.BailianSkillAuthoringOutputCap
 		case BailianShortBusinessPolicy:
 			return BailianShortBusinessPurpose(operation) && p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096
 		case BailianProjectPlanPilotPolicy:

@@ -3,13 +3,22 @@ package aicapability
 const BailianProjectPlanStructuredPolicy = "bailian-responses-no-thinking-project-plan-v2"
 const BailianProjectStepStructuredPolicy = "bailian-responses-no-thinking-project-step-v1"
 const BailianGeneralProductStructuredPolicy = "bailian-responses-no-thinking-general-product-v1"
+const BailianBriefGeneralProductPolicy = "bailian-responses-no-thinking-general-product-v2"
+
+func IsBailianGeneralProductPlanningPolicy(policy string) bool {
+	return policy == BailianGeneralProductStructuredPolicy || policy == BailianBriefGeneralProductPolicy
+}
 
 // BailianPlanningDecisionFormat returns the fixed format for a product planning policy.
 func BailianPlanningDecisionFormat(policy string) string {
-	if policy == BailianGeneralProductStructuredPolicy {
+	switch policy {
+	case BailianGeneralProductStructuredPolicy:
 		return BailianPlanningDecisionTextFormat
+	case BailianBriefGeneralProductPolicy:
+		return BailianBriefProjectStepTextFormat
+	default:
+		return BailianProjectStepFormat(policy)
 	}
-	return BailianProjectStepFormat(policy)
 }
 
 // BailianPlanningDecisionTextFormat is the fixed Responses shape for one planning decision.

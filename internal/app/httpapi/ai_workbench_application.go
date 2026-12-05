@@ -399,7 +399,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		var structuredPolicy string
 		if einoplanner.IsGeneralScopeWithoutStore(frozen) && governed.SupportsBailianGeneralProductPlanning(profile) {
 			routeInput.ChatGeneralProduct = true
-			structuredPolicy = aicapability.BailianGeneralProductStructuredPolicy
+			structuredPolicy = aicapability.BailianBriefGeneralProductPolicy
 		} else {
 			projectStep, err := p.workbench.checkProjectStepPlanning(ctx, frozen)
 			if err != nil {
