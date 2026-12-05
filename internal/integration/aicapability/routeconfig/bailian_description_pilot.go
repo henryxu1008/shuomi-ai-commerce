@@ -16,6 +16,11 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 )
 
+const (
+	descriptionPilotPlanningMaximumMicropoints = 3_600_000
+	descriptionPilotContentMaximumMicropoints  = 7_400_000
+)
+
 // BailianDescriptionPilotScope is the single approved Workbench command. Its
 // owner reconstructs it from the original command for downstream execution.
 type BailianDescriptionPilotScope struct {
@@ -81,12 +86,12 @@ func (s *PlatformChannels) QualifyDescriptionPilot(ctx context.Context, scope Ba
 	version := sha256.Sum256(raw)
 	catalog := s.Catalog.Managed.Catalog
 	plan, err := pilotPolicy(catalog, target, scope.OrganizationID, aicapability.OperationAIWorkbenchChatPlan,
-		einoplanner.ShortDescriptionPromptVersion, hex.EncodeToString(version[:]), governed.BailianDescriptionPlanningInputCap)
+		einoplanner.ShortDescriptionPromptVersion, hex.EncodeToString(version[:]), governed.BailianDescriptionPlanningInputCap, descriptionPilotPlanningMaximumMicropoints)
 	if err != nil {
 		return BailianDescriptionPilotPolicies{}, err
 	}
 	content, err := pilotPolicy(catalog, target, scope.OrganizationID, aicapability.OperationProductContentDecision,
-		agentconfig.ShortDescriptionPilotPromptVersion, hex.EncodeToString(version[:]), governed.BailianDescriptionContentInputCap)
+		agentconfig.ShortDescriptionPilotPromptVersion, hex.EncodeToString(version[:]), governed.BailianDescriptionContentInputCap, descriptionPilotContentMaximumMicropoints)
 	if err != nil {
 		return BailianDescriptionPilotPolicies{}, err
 	}
@@ -122,7 +127,7 @@ func (s *PlatformChannels) verifiedBailianPilotTarget(ctx context.Context, conne
 	return target, revision.ID, nil
 }
 
-func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string, operation aicapability.Operation, prompt, version string, inputCap int64) (governed.RoutePolicy, error) {
+func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string, operation aicapability.Operation, prompt, version string, inputCap, maximumMicropoints int64) (governed.RoutePolicy, error) {
 	scope := d.Scope{OrganizationID: org, Capability: string(operation)}
 	candidates := catalog.Candidates(scope)
 	if len(candidates) != 1 {
@@ -139,7 +144,8 @@ func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string,
 	}
 	p.MaximumPromptTokens = min(p.MaximumPromptTokens, inputCap)
 	p.MaximumCompletionTokens = min(p.MaximumCompletionTokens, governed.BailianDescriptionOutputCap)
-	return bailianPilotPolicy(p, target, operation, "qwen-description-pilot", governed.BailianDescriptionPilotPolicy, version, anchor.MaximumCostMicros, anchor.MaximumMicropoints)
+	return bailianPilotPolicy(p, target, operation, "qwen-description-pilot", governed.BailianDescriptionPilotPolicy, version,
+		anchor.MaximumCostMicros, min(anchor.MaximumMicropoints, maximumMicropoints))
 }
 
 func bailianPilotPolicy(p aicapability.ModelProfile, target bailianVerificationTarget, operation aicapability.Operation, name, adapterPolicy, version string, maxCost, maxPoints int64) (governed.RoutePolicy, error) {

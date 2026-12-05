@@ -174,6 +174,26 @@ func TestBailianDescriptionPilotRequiresBothPurposeBudgetsAndExactVerification(t
 	base.definitions[contentScope]["anchor"] = contentAnchor
 	_, err = service.QualifyDescriptionPilot(ctx, scope)
 	require.Error(t, err, "planning must also stop when generation is over budget")
+
+	contentAnchor.MaximumMicropoints = 9_611_001
+	base.definitions[contentScope]["anchor"] = contentAnchor
+	priceScope := d.PlatformPricesScope()
+	prior := repo.heads[priceScope].Payload.PlatformPrices
+	repriced := prior.Prices[0]
+	repriced.Version = ""
+	// Planning still costs 3.6 points, but one content call now costs 7.78.
+	repriced.Rates = aicapability.OfficialModelRates{InputText: 11_000_000, OutputText: 21_000_000}
+	prices, err := d.FreezePlatformPrices(d.PlatformPricesInput{Prices: []d.PublishedModelPrice{repriced}}, "new-price", prior, time.Now().UTC())
+	require.NoError(t, err)
+	repo.heads[priceScope] = d.Revision{ID: "new-price", Scope: priceScope, SchemaVersion: 1, Payload: d.Payload{PlatformPrices: &prices}}
+	target, err = service.bailianVerificationTarget(ctx, grant.ConnectionID, governed.BailianShortTaskNormalCap)
+	require.NoError(t, err)
+	shortReceipt.PriceVersion = target.tariff.PriceVersion
+	grant.VerificationRevision = "new-verification"
+	head.ID = grant.VerificationRevision
+	repo.heads[shortScope] = head
+	_, err = service.QualifyDescriptionPilot(ctx, scope)
+	require.Error(t, err, "a fresh verification cannot increase the trial's point budget")
 }
 
 func TestBailianVerificationRetainsUsageWhenAuthorityIsWithdrawnBeforeSecondSend(t *testing.T) {
