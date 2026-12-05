@@ -9,6 +9,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,6 +41,110 @@ func TestPrepareBindsServerScopeAndExactHistory(t *testing.T) {
 	changed, err := Prepare(input)
 	require.NoError(t, err)
 	require.NotEqual(t, prepared.Quote.InputHash, changed.Quote.InputHash)
+}
+
+func TestBailianProjectStepFitsPlanningBudgetWithExistingMessages(t *testing.T) {
+	profile := testProfile()
+	profile.AdapterKind = string(einomodel.AdapterBailianResponses)
+	profile.AdapterPolicyVersion = einomodel.BailianResponsesPolicy
+	profile.PromptVersion = BailianProductContextPromptVersion
+	profile.MaximumPromptTokens = 2400
+	profile.MaximumCompletionTokens = 400
+	owner := aiworkbench.Scope{OrganizationID: "111111111111111111", ActorID: "222222222222222222"}
+	frozen := aiworkbench.FrozenScope{
+		Owner: owner, MemberID: "222222222222222222", ConversationID: "conversation-1",
+		Scope: aiworkbench.BusinessScope{
+			Version: aiworkbench.BusinessScopeVersion, Kind: "project", ProjectID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+		},
+		ProjectRevision: 1,
+		ModelInput: aiworkbench.ScopeModelInput{
+			ProjectTitle: "600mL 合成不锈钢保温杯英文标题与卖点拟写",
+			ProjectGoal: "先根据商品资料拟写一条适合美国市场的英文标题，审核采用后再拟写英文卖点。两个步骤分别确认。" +
+				"保留已核实的容量、材质和规格等信息，避免加入资料中没有提供的性能承诺。",
+		},
+	}
+	selection := aiworkbench.TaskSelection{
+		Subject: aiworkbench.Subject{
+			Kind: "own_product", ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", CatalogVersion: "4",
+			PublicationID: "own-cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+		},
+		Capability: aiworkbench.ContentTaskKind,
+		Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true},
+	}
+	history := []aiworkbench.Message{
+		{ID: "message-1", ConversationID: frozen.ConversationID, Sequence: 1, Author: aiworkbench.AuthorUser,
+			Content: "先写这款合成保温杯的英文标题，只使用已有商品资料，不添加没有确认的信息。采用标题后再处理卖点。" +
+				"本轮只准备审核用的标题建议，保留容量和材质，措辞自然，便于我和现有标题逐项比较。"},
+		{ID: "message-2", ConversationID: frozen.ConversationID, Sequence: 2, Author: aiworkbench.AuthorUser,
+			Content: "请为已选的保温杯拟一条美式英文标题，只处理标题字段，沿用已确认的商品事实。"},
+	}
+	request := Request{
+		Scope: owner, MemberID: frozen.MemberID, InvocationID: "invocation-1",
+		FrozenScope: &frozen, TaskSelection: &selection, History: history, Profile: profile,
+		ProductContext: &ProductContext{Title: "600mL Stainless Steel Insulated Bottle"},
+	}
+
+	prepared, err := Prepare(request)
+	require.NoError(t, err)
+	require.LessOrEqual(t, prepared.Quote.MaximumTokens, int64(2800))
+	t.Logf("bounded title step: %d input tokens, %d output tokens", prepared.Quote.MaximumTokens-profile.MaximumCompletionTokens, profile.MaximumCompletionTokens)
+	prompt := prepared.Identity.Prompt
+	require.Contains(t, prompt, frozen.ModelInput.ProjectTitle)
+	require.Contains(t, prompt, request.ProductContext.Title)
+	require.Contains(t, prompt, `"targetLanguage":"en-US"`)
+	require.Contains(t, prompt, `"title":true`)
+	require.Contains(t, prompt, history[0].Content)
+	require.Contains(t, prompt, history[1].Content)
+	require.NotContains(t, prompt, frozen.ModelInput.ProjectGoal)
+	require.NotContains(t, prompt, selection.Subject.ID)
+
+	replayed, err := Prepare(request)
+	require.NoError(t, err)
+	require.Equal(t, prepared, replayed)
+
+	changedSelection := selection
+	changedSelection.Subject.CatalogVersion = "5"
+	changed := request
+	changed.TaskSelection = &changedSelection
+	differentProductVersion, err := Prepare(changed)
+	require.NoError(t, err)
+	require.NotEqual(t, prepared.Quote.InputHash, differentProductVersion.Quote.InputHash)
+
+	changedScope := frozen
+	changedScope.ProjectRevision++
+	changed = request
+	changed.FrozenScope = &changedScope
+	differentRevision, err := Prepare(changed)
+	require.NoError(t, err)
+	require.NotEqual(t, prepared.Quote.InputHash, differentRevision.Quote.InputHash)
+
+	wide := request
+	wide.Profile.MaximumPromptTokens = 4096
+	full, err := Prepare(wide)
+	require.NoError(t, err)
+	require.Contains(t, full.Identity.Prompt, frozen.ModelInput.ProjectGoal)
+	require.Contains(t, full.Identity.Prompt, selection.Subject.ID)
+	t.Logf("full title step: %d input tokens", full.Quote.MaximumTokens-profile.MaximumCompletionTokens)
+
+	sellingPoints := selection
+	sellingPoints.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}
+	nextStep := request
+	nextStep.TaskSelection = &sellingPoints
+	nextStep.History = append([]aiworkbench.Message(nil), history...)
+	nextStep.History[1].Content = "请按已确认的信息拟写美式英文卖点，只处理卖点字段。"
+	next, err := Prepare(nextStep)
+	require.NoError(t, err)
+	require.Contains(t, next.Identity.Prompt, nextStep.History[1].Content)
+	require.Contains(t, next.Identity.Prompt, `"task_selection":{"targetLanguage":"en-US","sellingPoints":true}`)
+	require.LessOrEqual(t, next.Quote.MaximumTokens, int64(2800))
+
+	tooLong := request
+	tooLong.History = append(append([]aiworkbench.Message(nil), history...), aiworkbench.Message{
+		ID: "message-3", ConversationID: frozen.ConversationID, Sequence: 3, Author: aiworkbench.AuthorUser,
+		Content: strings.Repeat("补充内容", 100),
+	})
+	_, err = Prepare(tooLong)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
 }
 
 func TestStrictPlanningDecisionRejectsModelSelectedExecutionFacts(t *testing.T) {
