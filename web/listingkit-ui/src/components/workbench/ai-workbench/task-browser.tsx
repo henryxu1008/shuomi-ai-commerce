@@ -45,6 +45,10 @@ type Row = Selection & {
 const dateAndTime = new Intl.DateTimeFormat("zh-CN", {dateStyle:"short",timeStyle:"short"});
 const rowKindLabel: Record<Selection["kind"], string> = {task:"业务任务",review:"待确认事项",native:"运行记录"};
 
+function recordStatus(row: Row) {
+  return row.available ? row.label ?? taskState[row.state ?? ""] ?? "状态未知" : "状态暂不可用";
+}
+
 export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, productReviewAvailable, sheinRecordsAvailable, nativeRunsAvailable = false, nativeRunDestinations, initialProposalId }: {
   scope: AIScope; authorizationKey: string; mode: TaskMode; tasksAvailable: boolean; productReviewAvailable: boolean; sheinRecordsAvailable: boolean; nativeRunsAvailable?:boolean; nativeRunDestinations?:NativeRunDestinations; initialProposalId?: string;
 }) {
@@ -223,14 +227,15 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
           <table className={records.table} aria-label="业务任务与待确认事项">
             <thead><tr>{["任务名称","关联项目","关联范围","创建时间","执行状态","操作"].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
             <tbody>{rows.map(row=><tr key={row.kind+row.id}>
-              <td><strong>{row.title}</strong><small className={records.muted}>{[rowKindLabel[row.kind],row.summary].filter(Boolean).join(" · ")}</small></td>
+              <td><strong>{row.title}</strong><small className={records.muted}>{rowKindLabel[row.kind]}</small>
+                {row.summary && <small className={records.muted}>{row.summary}</small>}</td>
               <td>{row.projectName ?? "—"}</td>
               <td>{row.storeName ?? (row.projectName ? "项目" : row.caption)}</td>
               <td>{row.createdAt?<time dateTime={row.createdAt}>{dateAndTime.format(new Date(row.createdAt))}</time>:"—"}</td>
-              <td><span className={records.pill} data-state={row.state}>{row.available ? row.label ?? taskState[row.state ?? ""] ?? "状态未知" : "状态暂不可用"}</span></td>
+              <td><span className={records.pill} data-state={row.state}>{recordStatus(row)}</span></td>
               <td><Button size="sm" variant="outline"
                 ref={element=>{if(element)rowButtons.current.set(row.kind+row.id,element);else rowButtons.current.delete(row.kind+row.id);}}
-                disabled={locked} aria-label={row.title+" "+row.caption+" 查看详情"} onClick={()=>select(row)}>查看详情</Button></td>
+                disabled={locked} aria-label={[row.title,row.caption,recordStatus(row),"查看详情"].join(" ")} onClick={()=>select(row)}>查看详情</Button></td>
             </tr>)}</tbody>
           </table>
         </div>}

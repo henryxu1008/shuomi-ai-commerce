@@ -27,7 +27,7 @@ it("reads content and image runs with Chat disabled and canUse false",async()=>{
  render(tree());
  expect(await screen.findByRole("button",{name:/商品内容与本地化.*我的水杯/})).toBeVisible();
  expect(await screen.findByRole("button",{name:/商品图片.*图片运行已完成/})).toBeVisible();
- expect(screen.getByRole("link",{name:"执行中"})).toBeVisible();
+ expect(screen.getByRole("link",{name:"进行中"})).toBeVisible();
  expect(f.tasks).not.toHaveBeenCalled();
  expect(f.request.mock.calls.every(c=>!c[3]?.method||c[3].method==="GET")).toBe(true);
 });
