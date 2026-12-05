@@ -19,10 +19,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-type Store struct {
-	db           *gorm.DB
-	projectStops bool
-}
+type Store struct{ db *gorm.DB }
 
 type runRow struct {
 	RunID, Org, Actor, ContextKind, ContextID, RequestKey, Fingerprint string
@@ -37,11 +34,7 @@ func New(db *gorm.DB) (*Store, error) {
 	if db == nil || db.Dialector.Name() != "postgres" {
 		return nil, agent.ErrUnavailable
 	}
-	var projectStops bool
-	if err := db.Raw("SELECT to_regclass('product_agent_project_stops') IS NOT NULL").Scan(&projectStops).Error; err != nil {
-		return nil, agent.ErrUnavailable
-	}
-	return &Store{db: db, projectStops: projectStops}, nil
+	return &Store{db: db}, nil
 }
 
 // InstallSchema is an explicit new-install composition operation. New/Claim do
@@ -85,7 +78,11 @@ func (s *Store) ClaimInTransaction(ctx context.Context, tx *gorm.DB, initial age
 	if !validEnvelope(initial.State) || initial.State.Revision != 0 || initial.State.Phase != agent.Running || len(initial.Checkpoint) != 0 || expected >= math.MaxInt64 {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
-	if s.projectStops {
+	projectStops, err := projectStopsInstalled(tx)
+	if err != nil {
+		return agent.Record{}, false, err
+	}
+	if projectStops {
 		if err := lockExecutionIdentity(tx, initial.State.Scope, initial.State.Request); err != nil {
 			return agent.Record{}, false, err
 		}
@@ -99,7 +96,7 @@ func (s *Store) ClaimInTransaction(ctx context.Context, tx *gorm.DB, initial age
 	}
 	var result agent.Record
 	acquired := false
-	err := func() error {
+	err = func() error {
 		if expected == 0 {
 			initial.State.Revision = 1
 			row, err := encode(initial)

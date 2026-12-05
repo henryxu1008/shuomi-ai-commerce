@@ -32,12 +32,22 @@ type ProjectStop struct {
 	Run       *agent.State
 }
 
-func (s *Store) ProjectStopsAvailable() bool {
-	return s != nil && s.projectStops
+func projectStopsInstalled(db *gorm.DB) (bool, error) {
+	var installed bool
+	err := db.Raw("SELECT to_regclass('product_agent_project_stops') IS NOT NULL").Scan(&installed).Error
+	return installed, err
+}
+
+func (s *Store) ProjectStopsAvailable(ctx context.Context) bool {
+	if s == nil || s.db == nil || ctx == nil {
+		return false
+	}
+	installed, err := projectStopsInstalled(s.db.WithContext(ctx))
+	return err == nil && installed
 }
 
 func (s *Store) ProjectExecutionStopped(ctx context.Context, scope agent.Scope, request agent.Request) (bool, error) {
-	if !s.ProjectStopsAvailable() {
+	if s == nil || s.db == nil || ctx == nil {
 		return false, agent.ErrUnavailable
 	}
 	_, found, err := projectStop(s.db.WithContext(ctx), scope, request)
@@ -75,7 +85,7 @@ func (s *Store) ReadProjectExecutionStop(ctx context.Context, scope agent.Scope,
 }
 
 func (s *Store) projectExecutionStop(ctx context.Context, scope agent.Scope, request agent.Request, insert bool) (ProjectStop, error) {
-	if s == nil || s.db == nil || ctx == nil || !s.projectStops {
+	if s == nil || s.db == nil || ctx == nil {
 		return ProjectStop{}, agent.ErrUnavailable
 	}
 	if !agent.ValidID(scope.OrganizationID) || !agent.ValidID(scope.ActorID) ||

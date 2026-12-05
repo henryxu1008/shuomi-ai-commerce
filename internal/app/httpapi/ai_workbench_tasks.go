@@ -182,7 +182,7 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 			}
 		}
 	}
-	if view.BusinessScope != nil && view.BusinessScope.Scope.Kind == "project" && a.agent.store.ProjectStopsAvailable() {
+	if view.BusinessScope != nil && view.BusinessScope.Scope.Kind == "project" {
 		step, managed, bindingErr := a.store.ProjectStepForConversation(ctx, scope, task.ConversationID)
 		if bindingErr != nil {
 			view.CanStart, view.CanResume = false, false

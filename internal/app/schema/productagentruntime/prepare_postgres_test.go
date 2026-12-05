@@ -194,7 +194,7 @@ func TestPrepareProjectStopsRetainsOriginalRunSchema(t *testing.T) {
 	runtime := f.role(t, "product_agent_runtime")
 	store, err := agentstore.New(runtime)
 	require.NoError(t, err)
-	require.True(t, store.ProjectStopsAvailable())
+	require.True(t, store.ProjectStopsAvailable(ctx))
 }
 
 func TestPrepareReviewKeepsExistingFactsAndUsesExactMutableColumns(t *testing.T) {
