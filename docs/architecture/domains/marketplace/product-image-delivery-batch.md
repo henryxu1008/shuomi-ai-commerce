@@ -1,6 +1,6 @@
 # 自有商品多图文件交付
 
-[执行 Issue #1685](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1685) · Independent Architecture · 架构评审候选。容量、期限及 v1 恢复增量待独立复核。
+[执行 Issue #1685](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1685) · Independent Architecture · **IMPLEMENTATION_READY**。设计基线 `2b46cd3fe5f9bf00ddd68fda9b160d9cc6ef2390` 经[第二轮独立复核](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1686#issuecomment-7442903582)，未报告重大问题。
 
 ## 用户结果和范围
 
