@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProjectError } from "@/lib/api/project-center";
 import { AIWorkbenchError } from "@/lib/api/ai-workbench";
 import { ChatPage } from "./chat-page";
+import ChatLanding from "@/app/workbench/ai/chat/page";
 import { stageProjectPlanGeneration } from "./chat-project-planning";
 
 const fixture = vi.hoisted(() => ({
@@ -578,6 +579,26 @@ beforeEach(() => {
   });
 });
 afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); fixture.search.delete("prepareShortDescriptionPilot"); });
+it("opens the Chat composer directly and preserves the draft when expanding it", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.request.mockResolvedValue(scopeOptions);
+  render(<QueryClientProvider client={client}><ChatLanding /></QueryClientProvider>);
+  expect(screen.getByRole("heading", { level: 1, name: "硕米Chat" })).toBeVisible();
+  const panel = screen.getByRole("region", { name: "有什么想交给硕米？" });
+  expect(within(panel).getByRole("navigation", { name: "会话视图" })).toBeVisible();
+  const input = within(panel).getByLabelText("需求");
+  await waitFor(() => expect(input).toBeEnabled());
+  expect(screen.getByRole("complementary", { name: "工作方式与示例" })).toBeVisible();
+  fireEvent.change(input, { target: { value: "保留这份需求" } });
+  fireEvent.click(within(panel).getByRole("button", { name: "展开会话" }));
+  expect(screen.queryByRole("complementary", { name: "工作方式与示例" })).toBeNull();
+  expect(input).toHaveValue("保留这份需求");
+  fireEvent.click(within(panel).getByRole("button", { name: "恢复布局" }));
+  expect(screen.getByRole("complementary", { name: "工作方式与示例" })).toBeVisible();
+  expect(input).toHaveValue("保留这份需求");
+  expect(fixture.request.mock.calls.some(([request]) => request.method === "POST")).toBe(false);
+});
+
 it("preserves a valid acquisition context across conversation view links", () => {
   fixture.search.set("operationId",operationId);
   render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
@@ -585,7 +606,7 @@ it("preserves a valid acquisition context across conversation view links", () =>
   for(const [view,label] of [["new","新建会话"],["recent","最近会话"],["saved","收藏会话"],["archived","归档会话"]]) expect(nav.getByRole("link",{name:label})).toHaveAttribute("href",`/workbench/ai/chat/${view}?operationId=${operationId}`);
   fixture.search.delete("operationId");
 });
-it.each(["home", "new", "recent", "saved", "archived"] as const)("provides all conversation views from %s", mode => {
+it.each(["new", "recent", "saved", "archived"] as const)("provides all conversation views from %s", mode => {
   fixture.request.mockImplementation(async ({ route }) => route === "conversation-list" ? {conversations:[],next:""} : route === "scope-options" ? scopeOptions : Promise.reject(new AIWorkbenchError("INVALID_REQUEST")));
   render(<QueryClientProvider client={client}><ChatPage mode={mode} /></QueryClientProvider>);
   const nav = screen.getByRole("navigation", {name:"会话视图"});
@@ -605,7 +626,7 @@ it("keeps new conversation creation separate from the history list", async () =>
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
   render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
-  expect(screen.getByRole("heading", { name: "今天想做什么？" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "有什么想交给硕米？" })).toBeVisible();
   expect(screen.queryByText(/开始商品任务会话/)).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "会话列表" })).toBeNull();
   await selectGeneralScope();
@@ -722,15 +743,18 @@ it("shows the unavailable state without sending Chat requests when the module is
 
 it("allows conversation creation but does not offer planning while the model needs configuration", async () => {
   fixture.context.aiWorkbenchPlanningReadiness = "NEEDS_CONFIGURATION";
-  const view = render(<QueryClientProvider client={client}><ChatPage mode="home" /></QueryClientProvider>);
-  await screen.findByText("开始一项新需求");
-  expect(screen.getByRole("button", { name: "进入新建会话 →" })).toBeEnabled();
+  fixture.request.mockImplementation(async ({ route }) => route === "scope-options" ? scopeOptions
+    : { conversation, messages: [], proposals: [], before: "" });
+  const view = render(<QueryClientProvider client={client}><ChatLanding /></QueryClientProvider>);
+  await screen.findByRole("heading", { name: "有什么想交给硕米？" });
+  await selectGeneralScope();
+  expect(screen.getByRole("button", { name: "新建会话" })).toBeEnabled();
   expect(screen.getByText(/当前企业的规划模型需要配置/)).toBeVisible();
   view.rerender(tree());
   await screen.findByText("开始讨论");
   expect(screen.queryByRole("button", { name: "发送消息" })).toBeNull();
   expect(screen.queryByLabelText("需求")).toBeNull();
-  expect(fixture.request.mock.calls.every(call => call[0].route === "conversation-list" || call[0].route === "conversation-read")).toBe(true);
+  expect(fixture.request.mock.calls.every(call => call[0].method !== "POST")).toBe(true);
 });
 
 it.each(["AVAILABLE", "UNAVAILABLE"])("creates a real conversation with planning readiness %s", async readiness => {
@@ -770,7 +794,7 @@ it("lists archived conversations through the scoped archive filter", async () =>
   });
   render(<QueryClientProvider client={client}><ChatPage mode="archived" /></QueryClientProvider>);
   expect(await screen.findByRole("link", { name: /已归档的标题讨论/ })).toHaveAttribute("href", `/workbench/ai/chat/${conversationId}`);
-  expect(screen.getByRole("link", { name: "返回最近会话" })).toHaveAttribute("href", "/workbench/ai/chat/recent");
+  expect(screen.getByRole("link", { name: "最近会话" })).toHaveAttribute("href", "/workbench/ai/chat/recent");
   expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({ path: expect.stringContaining("archived=true") }));
 });
 
@@ -929,16 +953,17 @@ it("hides creation for a read-only organization and restores it after switching 
   fixture.context.effectiveOrganization = { id: "org-a", capabilities: { "workbench.chat.use": false } };
   fixture.request.mockImplementation(async ({ route }) => route === "conversation-list" ? { conversations: [], next: "" }
     : Promise.reject(new AIWorkbenchError("FORBIDDEN")));
-  const view = render(<QueryClientProvider client={client}><ChatPage mode="home" /></QueryClientProvider>);
-  await screen.findByText("开始一项新需求");
-  expect(screen.queryByRole("button", { name: "进入新建会话 →" })).toBeNull();
+  const view = render(<QueryClientProvider client={client}><ChatLanding /></QueryClientProvider>);
+  await screen.findByText("当前企业仅可查看已有会话。");
+  expect(screen.queryByRole("button", { name: "新建会话" })).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "工作方式与示例" })).toBeNull();
   fixture.context.roles = ["listingkit_operator"]; fixture.context.permissions = ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"];
   fixture.context.effectiveOrganization = { id: "org-b", capabilities: { "workbench.chat.use": true } };
-  view.rerender(<QueryClientProvider client={client}><ChatPage mode="home" /></QueryClientProvider>);
-  expect(await screen.findByRole("button", { name: "进入新建会话 →" })).toBeVisible();
+  view.rerender(<QueryClientProvider client={client}><ChatLanding /></QueryClientProvider>);
+  expect(await screen.findByRole("button", { name: "新建会话" })).toBeVisible();
   fixture.context.effectiveOrganization = { id: "org-b", capabilities: { "workbench.chat.use": false } };
-  view.rerender(<QueryClientProvider client={client}><ChatPage mode="home" /></QueryClientProvider>);
-  expect(screen.queryByRole("button", { name: "进入新建会话 →" })).toBeNull();
+  view.rerender(<QueryClientProvider client={client}><ChatLanding /></QueryClientProvider>);
+  expect(screen.queryByRole("button", { name: "新建会话" })).toBeNull();
 });
 
 it("explains a terminal plan failure before dispatch and keeps the goal for a new attempt", async () => {

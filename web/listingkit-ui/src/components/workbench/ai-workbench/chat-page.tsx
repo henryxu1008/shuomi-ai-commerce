@@ -6,7 +6,6 @@ import remarkGfm from "remark-gfm";
 import { Table } from "@/components/ui/table";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useInfiniteQuery,useQuery,useQueryClient } from "@tanstack/react-query";
-import { ArrowUp } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
@@ -18,7 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ConsolePage, ConsoleState, ConsoleToolbar } from "../console/console-page";
 import { ChatPublicSearch } from "./chat-public-search";
 import { ModelServicesLink } from "../account/model-services-link";
-import { ChatIntroduction, NewConversationIntroduction } from "./chat-introduction";
+import { ChatComposeWorkspace } from "./chat-introduction";
 import { ChatVoiceInput } from "./chat-voice-input";
 import {ChatHistoryImage,ChatImagePicker,imageQuestionFits,imageQuestionLengthNotice,useChatImageDraft} from "./chat-image-draft";
 import { requestAIWorkbench, type AIScope, AIWorkbenchError } from "@/lib/api/ai-workbench";
@@ -42,7 +41,21 @@ import { ChatProjectPlanning, projectPlanExamples, stageProjectPlanGeneration, u
 import styles from "./chat-page.module.css";
 function libraryReturn(path:string,search:{toString:()=>string}){const q=new URLSearchParams(search.toString());for(const k of [...q.keys()])if(!["projectId","storeId","operationId","projectTask","recheckStore"].includes(k))q.delete(k);return path+(q.size?"?"+q.toString():"");}
 
-type ChatMode = "home" | "new" | "recent" | "saved" | "archived";
+type ChatMode = "new" | "recent" | "saved" | "archived";
+
+function ChatViewNavigation({ mode, operationId }: { mode: ChatMode | "detail"; operationId?: string | null }) {
+  const query = operationId && isAcquisitionUUID(operationId) ? "?operationId=" + encodeURIComponent(operationId) : "";
+  const views = [
+    ["new", "新建会话"],
+    ["recent", mode === "detail" ? "返回最近会话" : "最近会话"],
+    ["saved", "收藏会话"],
+    ["archived", "归档会话"],
+  ] as const;
+  return <WorkbenchViewNav className={styles.viewNavigation} label="会话视图">
+    {views.map(([view, label]) => <Link key={view} href={`/workbench/ai/chat/${view}${query}`} prefetch={false}
+      aria-current={mode === view ? "page" : undefined}>{label}</Link>)}
+  </WorkbenchViewNav>;
+}
 type MessageBody = ReturnType<typeof aiMessageBody.parse> | ReturnType<typeof aiStoreRouteBody.parse> | ReturnType<typeof aiChatTurnBody.parse>;
 type PendingMessage = { key: string; body: MessageBody; route?: "message"|"store-route"|"chat-turn"; draftId?: string; draftSlot?: "handoff" | "resolved"; owner?: AIScope; conversationId?: string };
 type LocalDraft = { id:string; text:string; submitted?:true; clarifySkillPurpose?:true; skillRevision?:ChatSkillRevision };
@@ -92,7 +105,7 @@ function errorText(error: unknown) { return error instanceof AIWorkbenchError ? 
 
 export function ChatPage({ mode, conversationId }: { mode: ChatMode | "detail"; conversationId?: string }) {
   const context = useWorkbenchContext();
-  const route = findConsoleRoute(mode === "detail" ? "/workbench/ai/chat" : mode === "home" ? "/workbench/ai/chat" : `/workbench/ai/chat/${mode}`);
+  const route = findConsoleRoute("/workbench/ai/chat");
   const scope = context.user && context.effectiveOrganization && !context.selectionRequired && !context.isSwitching && !context.error && !context.blockingError
     ? { userId: context.user.id, organizationId: context.effectiveOrganization.id } : null;
   const canUse = context.effectiveOrganization?.capabilities?.["workbench.chat.use"] === true;
@@ -100,10 +113,8 @@ export function ChatPage({ mode, conversationId }: { mode: ChatMode | "detail"; 
   const titleReadiness = context.aiWorkbenchTitleReadiness;
   const canPlan = canUse && planningReadiness === "AVAILABLE";
   const authorizationKey = `${context.effectiveMemberId ?? ""}:${context.aiWorkbenchExecutionKind}:${context.aiWorkbenchExecutionReadiness}:${JSON.stringify([context.roles, context.permissions])}:${canUse}:${planningReadiness}:${context.aiWorkbenchStoreRouteReadiness ?? "UNAVAILABLE"}:${context.aiWorkbenchChatIntentReadiness ?? "UNAVAILABLE"}:${context.aiWorkbenchChatTurnsReady??false}:${titleReadiness}`;
-  const title = mode === "home" ? "硕米Chat" : mode === "new" ? "新建会话" : mode === "recent" ? "最近会话" : mode === "saved" ? "收藏会话" : mode === "archived" ? "归档会话" : "业务会话";
-  const description = mode === "home" ? "发起新会话、继续历史工作、收藏重要讨论。" : mode === "new" ? "输入需求，开始新的对话。" : mode === "recent" ? "选择一条会话，继续上次的交流。" : mode === "saved" ? "重要会话集中保存，打开后可继续查看与交流。" : mode === "archived" ? "查看已归档的讨论，按需恢复会话。" : "查看对话、补充需求，核对方案后再确认执行。";
-  return <ConsolePage className={`console-chat ${workbenchViewPage} ${mode === "new" ? styles.newPage : ""}`} title={title} breadcrumbs={route?.trail.map(node => node.href === "/workbench/ai/chat" ? {...node, href: "/workbench/ai/chat/new"} : node)}
-    description={description}>
+  return <ConsolePage className={`console-chat ${workbenchViewPage} ${styles.chatPage}`} title="硕米Chat" breadcrumbs={route?.trail}
+    description="发起新会话、继续历史工作、收藏重要讨论。">
     {!scope ? <ConsoleState kind={context.isSwitching || context.isLoading ? "loading" : "unavailable"} title="企业上下文不可用">请先选择可访问的企业并登录。</ConsoleState> :
       !context.aiWorkbenchAvailable ? <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState> :
       <ScopedChat key={`${scope.userId}:${scope.organizationId}:${authorizationKey}`} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} mode={mode} conversationId={conversationId} />}
@@ -112,7 +123,7 @@ export function ChatPage({ mode, conversationId }: { mode: ChatMode | "detail"; 
 
 function ScopedChat({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, mode, conversationId }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; mode: ChatMode | "detail"; conversationId?: string }) {
   if (mode === "detail" && conversationId) return <ConversationDetail key={conversationId} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} id={conversationId} />;
-  return <ChatCollection scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} mode={mode === "detail" ? "home" : mode} />;
+  return <ChatCollection scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} mode={mode === "detail" ? "new" : mode} />;
 }
 
 function planningStatus(readiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE") {
@@ -226,7 +237,6 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
 
   async function create(textAuthoring?:AISkillAuthoringChoice) {
     if(!prepareDescriptionPilot&&(library.launch||library.error)&&!createIntent){setError("请前往所选技能的处理页确认，或取消选择后发送聊天需求。");return;}
-    if (mode !== "new") {if(canUse||canCreateProject)router.push("/workbench/ai/chat/new");return;}
     if(!canUse||creating||!prepareDescriptionPilot&&(projectSaveLocked||composeImages.recoveryBlocked||composeImages.busy||composeImages.unsaved||createIntent?.imageDraft&&createIntent.imageMember!==context.effectiveMemberId))return;
     if(directCompose&&(pendingChecked!==createStorageKey||pendingError||!prepareDescriptionPilot&&(voiceActive||!createIntent&&!recheckStore&&!planningProject&&!storeState.ready)))return;
     if(planningProject && !createIntent && (!planAvailability.data?.available || !context.effectiveMemberId || scopeContext!=="general" || selectedOperationId || creatorSelected || textAuthoring || composeImages.pictures.length || visibleSkill))return;
@@ -319,7 +329,13 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
         {error && targetProject?.scope.projectId && isAcquisitionUUID(targetProject.scope.projectId) ? <Button asChild variant="ghost"><Link href={"/workbench/ai/chat/new?projectId="+encodeURIComponent(targetProject.scope.projectId)+"&projectTask=1"}>查看该项目已有草稿</Link></Button> : null}
       </div>
     </Card> : null;
-  const viewNavigation = <WorkbenchViewNav className={styles.viewNavigation} label="会话视图">{([ ["new", "新建会话"], ["recent", "最近会话"], ["saved", "收藏会话"], ["archived", "归档会话"] ] as const).map(([view,label]) => <Link key={view} href={`/workbench/ai/chat/${view}${selectedOperationId && isAcquisitionUUID(selectedOperationId) ? `?operationId=${encodeURIComponent(selectedOperationId)}` : ""}`} prefetch={false} aria-current={mode === view ? "page" : undefined}>{label}</Link>)}</WorkbenchViewNav>;
+  const viewNavigation = <ChatViewNavigation mode={mode} operationId={selectedOperationId} />;
+  const workModes = (planAvailability.data?.available || planningProject) && directCompose ?
+    <div className={styles.workModes} role="group" aria-label="工作方式">
+      <Button type="button" variant="outline" disabled={creating || !!createIntent} aria-pressed={!planningProject} onClick={()=>setPlanMode(false)}>创建会话</Button>
+      <Button type="button" variant="outline" disabled={creating||!!createIntent||!planAvailability.data?.available||voiceActive||!!visibleSkill||creatorSelected||!!library.launch||composeImages.pictures.length>0}
+        aria-pressed={planningProject} onClick={()=>{setPlanMode(true);composeInput.current?.focus();}}>发起项目</Button>
+    </div> : undefined;
   if (prepareDescriptionPilot) return <>
     {viewNavigation}
     <Card className="space-y-3 p-4">
@@ -337,16 +353,11 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   return <>
     {mode !== "new" && viewNavigation}
     {canUse && !canPlan ? <ConsoleState kind="unavailable" title="规划暂不可用"><p>{planningStatus(planningReadiness)}</p><ModelServicesLink category="text"/></ConsoleState> : null}
-    {mode === "home" ? <ChatIntroduction contentTasks={context.aiWorkbenchExecutionKind === "product.content.localize"} createAction={canUse || canCreateProject ? <Button onClick={()=>void create()} disabled={creating}>{creating ? "正在创建…" : "进入新建会话 →"}</Button> : <p>当前企业仅可查看已有会话。</p>} /> :
-      mode === "new" ? <NewConversationIntroduction userId={scope.userId} directCompose={directCompose} canUse={canUse || canCreateProject}
-        navigation={viewNavigation} examples={planningProject ? projectPlanExamples.map(item=>({...item,prompt:item.requirement})) : undefined}
+    {mode === "new" ? <ChatComposeWorkspace userId={scope.userId} directCompose={directCompose} canUse={canUse}
+        navigation={viewNavigation} workModes={workModes} workModeLabel={projectLaunch ? "执行项目任务" : undefined}
+        examples={planningProject ? projectPlanExamples.map(item=>({...item,prompt:item.requirement})) : undefined}
         onExample={canUse && directCompose && !creating && !createIntent && !projectSaveLocked && !projectLaunch && !visibleSkill && !creatorSelected && !library.launch && !voiceActive && (!compose || planningProject) && draftReady === draftKey ? prompt=>{updateCompose(prompt);composeInput.current?.focus();} : undefined}
         createAction={canUse || canCreateProject ? directCompose ? <>
-        {(planAvailability.data?.available || planningProject) && <div className="flex flex-wrap gap-2" role="group" aria-label="工作方式">
-          <Button type="button" variant={planningProject?"outline":"default"} disabled={creating||!!createIntent} aria-pressed={!planningProject} onClick={()=>setPlanMode(false)}>创建会话</Button>
-          <Button type="button" variant={planningProject?"default":"outline"} disabled={creating||!!createIntent||!planAvailability.data?.available||voiceActive||!!visibleSkill||creatorSelected||!!library.launch||composeImages.pictures.length>0}
-            aria-pressed={planningProject} onClick={()=>{setPlanMode(true);composeInput.current?.focus();}}>发起项目</Button>
-        </div>}
         <label className={styles.composeLabel}><span className={styles.visuallyHidden}>{planningProject?"项目需求":"需求"}</span><Textarea ref={composeInput} rows={4} value={createIntent?.draft ?? compose} onPaste={!planningProject&&composeImages.available&&!creating&&!createIntent?composeImages.paste:undefined} onDrop={!planningProject&&composeImages.available&&!creating&&!createIntent?composeImages.drop:undefined} onDragOver={event=>{if(!planningProject&&composeImages.available&&event.dataTransfer.types.includes("Files"))event.preventDefault();}} disabled={creating || !!createIntent || draftReady !== draftKey} onChange={event=>updateCompose(event.target.value)} placeholder={planningProject?"描述项目目标和你想完成的阶段成果":creatorSelected?"描述你想创建的技能":"向硕米提问，或描述你想完成的任务"} /></label>
         {projectId || storeId ? <p>工作背景：{createIntent ? "原请求待核对" : resolvedScope ? scopeLabel(resolvedScope) : "正在核对或无法读取"}</p> : null}
         {invalidContext ? <p role="status">当前工作背景无效，无法创建会话。</p> : null}
@@ -362,10 +373,10 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           </div> : null}
           {!planningProject && <ChatImagePicker draft={composeImages} disabled={creating||!!createIntent||composeImages.busy||scopeContext!=="general"}/>}
           {!planningProject && <div className={styles.voiceControl}><ChatVoiceInput identity={JSON.stringify([scope.userId,scope.organizationId,scopeContext])} disabled={creating || !!createIntent || draftReady !== draftKey || invalidContext} onText={insertVoiceText} onActiveChange={setVoiceActive} /></div>}
-          {canUse && (visibleSkill === "" || projectEntry && visibleSkill === "project-task" || createIntent) ? <Button size={projectLaunch||planningProject?"default":"icon"} onClick={()=>void create()}
+          {canUse && (visibleSkill === "" || projectEntry && visibleSkill === "project-task" || createIntent) ? <Button onClick={()=>void create()}
             aria-label={creating ? "正在创建" : createIntent ? "核对原创建请求" : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : "开始对话"}
             disabled={creatorSelected&&!createIntent&&(context.aiWorkbenchChatIntentReadiness!=="AVAILABLE"||projectLaunch) || Boolean(library.launch||library.error)&&!createIntent || voiceActive || creating || composeImages.recoveryBlocked || composeImages.busy || composeImages.unsaved || projectSaveLocked || projectLaunch&&!createIntent&&!canExecuteProject || !createIntent && !recheckStore && !planningProject && !storeState.ready || planningProject && !createIntent && !planAvailability.data?.available || pendingChecked !== createStorageKey || !!pendingError || (!legacyCreate && (invalidContext || draftReady !== draftKey || !!draftError || !projectLaunch&&!createIntent?.projectTask&&!createIntent?.authoring&&!(createIntent?.draft ?? compose).trim() || new TextEncoder().encode(createIntent?.draft ?? compose).length > 8192 || !!createIntent && createIntent.context !== scopeContext || !resolvedScope && !createIntent))}>
-            {planningProject||projectLaunch ? createIntent ? "核对原创建请求" : planningProject?"生成项目计划":"开启项目会话" : <ArrowUp size={18} aria-hidden="true" />}
+            {creating ? "正在创建…" : createIntent ? "核对原创建请求" : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : "开始对话"}
           </Button> : null}
         </div>
         {projectLaunch && !createIntent ? <p>{recheckStore?"开启会话后，请重新选择本次任务店铺。":"核对项目和关联店铺后开启会话。进入后再选择商品并生成方案。"}</p> : null}
@@ -375,12 +386,9 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
         {projectCard}
         {canUse && (visibleSkill === "" || createIntent) ? <>{fixedScopeEnabled ? <WorkScopePicker key={scopeGeneration} scope={scope} authorizationKey={authorizationKey} disabled={creating || !!createIntent} selected={selectedScope} onSelect={setSelectedScope} /> : null}<Button onClick={()=>void create()} disabled={creating || fixedScopeEnabled && !selectedScope && !createIntent}>{creating ? "正在创建…" : createIntent ? "核对原创建请求" : "新建会话"}</Button></> : null}
       </> : <p>当前企业仅可查看已有会话。</p>} /> :
-      <ConsoleToolbar><div className={styles.collectionToolbar}><label className={styles.searchField}>筛选已加载的会话标题<Input type="search" value={titleFilter} onChange={event => setTitleFilter(event.target.value)} placeholder="输入会话标题" aria-describedby="chat-filter-scope" /></label>
+      <ConsoleToolbar><div className={styles.collectionHeader}><h2>{mode === "archived" ? "归档会话" : mode === "saved" ? "收藏会话" : "最近会话"}</h2></div><div className={styles.collectionToolbar}><label className={styles.searchField}>筛选已加载的会话标题<Input type="search" value={titleFilter} onChange={event => setTitleFilter(event.target.value)} placeholder="输入会话标题" aria-describedby="chat-filter-scope" /></label>
       {titleFilter ? <Button variant="ghost" onClick={() => setTitleFilter("")}>清空筛选</Button> : null}
-      <div className={styles.toolbar}>{canUse ? <Button onClick={()=>void create()} disabled={creating}>{creating ? "正在创建…" : "新建会话"}</Button> : null}
-      {mode === "archived" ? <Button asChild variant="outline"><Link href="/workbench/ai/chat/recent" prefetch={false}>返回最近会话</Link></Button> :
-        mode === "recent" ? <Button asChild variant="outline"><Link href="/workbench/ai/chat/archived" prefetch={false}>查看归档会话</Link></Button> : null}
-      <Button variant="outline" onClick={() => void conversations.refetch()}>刷新</Button></div></div><p id="chat-filter-scope" className={styles.filterNote}>仅筛选已加载的标题；可加载更早会话继续查找。</p></ConsoleToolbar>}
+      <Button variant="outline" onClick={() => void conversations.refetch()}>刷新</Button></div><p id="chat-filter-scope" className={styles.filterNote}>仅筛选已加载的标题；可加载更早会话继续查找。</p></ConsoleToolbar>}
     {error ? <ConsoleState kind="error" title="操作未完成">{error}</ConsoleState> : null}
     {isCollection ? conversations.isPending ? <ConsoleState kind="loading" title="正在读取会话" /> : conversations.isError && !conversations.data ? <ConsoleState kind="error" title="会话读取失败">{errorText(conversations.error)} <Button variant="outline" onClick={() => void conversations.refetch()}>重试</Button></ConsoleState> :
       <section className={styles.list} aria-label="会话列表">
@@ -889,8 +897,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   if (newest?.scopeUnavailable) return <ConsoleState kind="unavailable" title="工作范围暂不可读"><Button variant="outline" onClick={()=>void detail.refetch()}>重新读取</Button></ConsoleState>;
   if (messageRecoveryError) return <ConsoleState kind="error" title="消息恢复不可用">{messageRecoveryError}</ConsoleState>;
   return <div className={styles.detail} data-authoring={showAuthoring || undefined}>
+    <ChatViewNavigation mode="detail" />
     <Card className={styles.conversationHeader}><div className={styles.conversationIdentity}><h2>{current.Title || "未命名会话"}</h2><div className={styles.tags}>{current.Favorite ? <Badge variant="neutral">已收藏</Badge> : null}{current.Archived ? <Badge variant="neutral">已归档</Badge> : null}<span>当前企业：{execution.effectiveOrganization?.name || "当前企业"}</span><span>{current.businessScope?.kind === "general" ? "通用业务" : current.businessScope?.kind === "project" ? "项目工作范围" : current.businessScope?.kind === "store" ? "店铺工作范围" : "未记录工作范围"}</span></div></div><div className={styles.toolbar}>
-      <Button asChild variant="ghost"><Link href="/workbench/ai/chat/recent" prefetch={false}>返回最近会话</Link></Button>
       {canUse && !editingTitle ? <Button variant="outline" disabled={pending} onClick={() => { setTitleDraft(current.Title); setEditingTitle(true); }}>修改标题</Button> : null}
       {canUse ? <Button variant="outline" disabled={pending} onClick={() => void change({ favorite: !current.Favorite })}>{current.Favorite ? "取消收藏" : "收藏"}</Button> : null}
       {canUse ? <Button variant="outline" disabled={pending} onClick={() => void change({ archived: !current.Archived })}>{current.Archived ? "恢复会话" : "归档"}</Button> : null}

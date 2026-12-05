@@ -1,36 +1,52 @@
-.introduction, .introSection { display: grid; gap: 1rem; }
-.landingGrid, .scenarios { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
-.landingCard { display: flex; flex-direction: column; align-items: stretch; gap: 1rem; padding: 1.25rem; }
-.landingCard h2 { font-size: var(--card-title-size); font-weight: 600; }
-.landingCard p, .step p, .newWorkspace p, .newGuide li { color: var(--muted-foreground); font-size: var(--body-text-size); line-height: 1.7; }
-.landingCard .subtitle { color: var(--foreground); margin-top: .25rem; }
-.entryActions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; margin-top: auto; }
+.chatPage > :global(.console-breadcrumb),
+.chatPage.chatPage > :global(.console-page-header) {
+  border: 1px solid var(--border);
+  background: var(--card);
+  padding-inline: clamp(1rem, 3vw, 1.5rem);
+}
+.chatPage > :global(.console-breadcrumb) {
+  padding-block: 1.125rem .25rem;
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  margin: 0;
+}
+.chatPage.chatPage > :global(.console-page-header) {
+  padding-block: 0 1.125rem;
+  border-top: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+  margin-bottom: 1rem;
+}
+.chatPage :global(.console-page-header h1) {
+  border-inline-start: 3px solid var(--primary);
+  padding-inline-start: .625rem;
+}
 .tags { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.example { padding: .75rem; border-radius: var(--control-radius); background: var(--secondary); font-size: var(--body-text-size); }
-.example strong { font-weight: 600; }
-.example p { margin-top: .4rem; }
-.introSection > h2 { font-size: var(--section-title-size); font-weight: 600; }
-.steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; list-style: none; margin: 0; padding: 0; }
-.step { padding: 1rem; height: 100%; }
-.stepHeading { display: flex; align-items: center; gap: .5rem; }
-.step h3, .newGuide h3, .createPanel h3 { font-size: var(--body-text-size); font-weight: 600; }
-.step p { margin-top: .5rem; }
-.newPage { min-height: calc(100dvh - var(--console-header-height) - 3rem); }
-:global(.console-body):has(.newPage) { background: var(--card); }
-.newPage > :global(.console-page-header) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.newWorkspace { max-width: 53rem; margin-inline: auto; padding-block: clamp(2.5rem, 7vh, 6rem); }
-.composeMain { display: grid; gap: 1.25rem; min-width: 0; }
-.composeHeading { text-align: center; }
-.composeHeading h2 { font-size: clamp(1.5rem, 2.2vw, 1.8125rem); font-weight: 650; line-height: 1.5; letter-spacing: -.025em; overflow-wrap: anywhere; }
-.composeHeading p { margin-top: .5rem; }
-.composePanel { display: grid; gap: 0; padding: 1rem 1.125rem; border: 1px solid var(--border); border-radius: 1.125rem; background: var(--card); min-width: 0; transition: border-color 160ms ease, box-shadow 160ms ease; }
-.composePanel:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 10%, transparent); }
+.newWorkspace { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 1rem; }
+.newWorkspace[data-with-sidebar="true"] { grid-template-columns: minmax(0, 1fr) minmax(13.5rem, 28%); }
+.newWorkspace p { color: var(--muted-foreground); font-size: var(--body-text-size); line-height: 1.65; }
+.composeMain, .composeSide {
+  display: grid;
+  align-content: start;
+  gap: .875rem;
+  min-width: 0;
+  padding: clamp(.875rem, 2vw, 1.25rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.composeHeader { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; border-bottom: 1px solid var(--border); padding-bottom: .875rem; }
+.composeHeading { min-width: 0; overflow-wrap: anywhere; }
+.composeHeading h2 { font-size: var(--section-title-size); font-weight: 650; line-height: 1.35; }
+.composeHeading p { margin-top: .25rem; }
+.composeNavigation { display: flex; align-items: center; gap: .375rem; flex-wrap: wrap; min-width: 0; }
+.mobileModeLink { display: none; }
+.conversationArea { min-height: clamp(7.5rem, 24vh, 15rem); padding: .875rem; background: var(--background); border: 1px solid var(--border); border-radius: var(--control-radius); }
+.composePanel { display: grid; gap: .5rem; min-width: 0; }
 .composeLabel { display: block; min-width: 0; }
-.composeLabel textarea { width: 100%; min-height: 7rem; resize: vertical; border: 0; background: transparent; box-shadow: none; padding: .25rem .375rem 1rem; font-size: 1rem; line-height: 1.75; }
-.composeLabel textarea:focus-visible { outline: none; box-shadow: none; }
+.composeLabel textarea { width: 100%; min-height: 6rem; resize: vertical; background: var(--background); padding: .75rem; font-size: var(--body-text-size); line-height: 1.65; }
 .visuallyHidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-.composeFooter { display: flex; flex-wrap: wrap; gap: .5rem; align-items: flex-end; justify-content: flex-end; padding-top: .5rem; }
-.composeFooter > button, .composeFooter .contextControls > button, .composeFooter .contextControls > div > button, .composeFooter .voiceControl button { min-height: 2.125rem; height: auto; border-radius: 1.25rem; font-size: .8125rem; padding: .375rem .875rem; }
+.composeFooter { display: flex; flex-wrap: wrap; gap: .5rem; align-items: flex-end; justify-content: flex-end; border-top: 1px solid var(--border); padding-top: .625rem; }
+.composeFooter > button, .composeFooter .contextControls > button, .composeFooter .contextControls > div > button, .composeFooter .voiceControl button { min-height: 2.25rem; height: auto; border-radius: var(--control-radius); font-size: var(--label-text-size); padding: .375rem .875rem; }
 .composeFooter > button:not(:last-child), .composeFooter .contextControls > button, .composeFooter .contextControls > div > button { background: var(--secondary); border-color: transparent; color: var(--foreground); box-shadow: none; }
 .composeFooter .contextControls button:hover:not(:disabled), .composeFooter > button:hover:not(:last-child):not(:disabled) { background: var(--accent); color: var(--accent-foreground); }
 .composeFooter > button:last-child { flex-shrink: 0; min-width: 2.25rem; min-height: 2.25rem; }
@@ -46,12 +62,6 @@
 .voiceControl { display: flex; align-items: center; gap: .5rem; min-width: 0; color: var(--muted-foreground); font-size: var(--body-text-size); }
 .voiceControl button { border-color: transparent; background: transparent; }
 .voiceControl button:hover { background: var(--secondary); }
-.composeNote { text-align: center; }
-.newMain { display: grid; gap: 1.5rem; min-width: 0; }
-.newHeading { text-align: left; }
-.newHeading h2 { font-size: var(--page-title-size); font-weight: 600; }
-.newHeading p { margin-top: .75rem; }
-.createPanel { padding: 1.5rem; display: grid; gap: 1rem; }
 .createAction { display: grid; gap: 1.25rem; justify-items: start; }
 .createAction > label { width: 100%; }
 .createAction > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; width: 100%; }
@@ -61,19 +71,36 @@
 .createAction select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .createAction select:disabled { opacity: .5; cursor: not-allowed; }
 .createAction > div p { grid-column: 1 / -1; }
-.newGuide { padding-inline: 0; }
-.newGuide ol { list-style: decimal; padding-left: 1.25rem; display: grid; gap: .5rem; margin-top: .75rem; }
+.collectionHeader h2 { font-size: var(--section-title-size); font-weight: 650; }
 .collectionToolbar { display: flex; align-items: end; gap: .75rem; flex-wrap: wrap; width: 100%; }
 .searchField { display: grid; flex: 1 1 16rem; gap: .4rem; font-size: var(--body-text-size); color: var(--muted-foreground); }
 .filterNote { color: var(--muted-foreground); font-size: var(--body-text-size); line-height: 1.6; }
 .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; color: var(--muted-foreground); font-size: var(--body-text-size); }
-.viewNavigation { margin-bottom: 1rem; }
-.composeMain > .viewNavigation { justify-content: center; align-self: center; width: fit-content; margin: 0 auto; padding: .25rem; background: var(--card); border: 1px solid var(--border); border-radius: 2rem; }
-.composeMain > .viewNavigation a { padding: .375rem .875rem; border-radius: 2rem; font-size: .8125rem; }
-.promptExamples { display: grid; gap: .625rem; margin: .625rem 1.25rem 0; }
-.promptExamples > p { margin: 0; font-size: .8125rem; }
+.viewNavigation.viewNavigation { gap: .375rem; border: 0; margin-bottom: .875rem; }
+.viewNavigation.viewNavigation a {
+  min-height: 2.125rem;
+  margin: 0;
+  padding: .375rem .65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--label-text-size);
+  line-height: 1.25;
+}
+.viewNavigation.viewNavigation a:hover { background: var(--secondary); }
+.viewNavigation.viewNavigation a[aria-current="page"] { background: var(--accent); color: var(--accent-foreground); border-color: var(--primary); }
+.composeNavigation .viewNavigation, .detail .viewNavigation { margin-bottom: 0; }
+.composeSide[hidden] { display: none; }
+.composeSide h2 { margin-bottom: .5rem; font-weight: 650; }
+.workModes { display: grid; gap: .5rem; }
+.workModes button, .currentWorkMode { justify-content: flex-start; min-height: 2.5rem; padding-inline: .75rem; }
+.workModes button[aria-pressed="true"], .newWorkspace p.currentWorkMode { border: 1px solid var(--primary); border-radius: var(--control-radius); background: var(--accent); color: var(--accent-foreground); }
+.newWorkspace p.currentWorkMode { display: flex; align-items: center; font-weight: 600; }
+.promptExamples { display: grid; gap: .5rem; padding-top: .875rem; border-top: 1px solid var(--border); }
+.promptExamples h2 { margin: 0; }
 .promptExamples > div { display: grid; gap: .5rem; }
-.promptExamples button { display: grid; grid-template-columns: minmax(8rem, .8fr) minmax(0, 1.7fr); align-items: center; gap: 1rem; padding: .625rem .875rem; border: 1px solid transparent; border-radius: .625rem; background: color-mix(in srgb, var(--secondary) 55%, transparent); text-align: left; cursor: pointer; }
+.promptExamples button { display: grid; gap: .15rem; padding: .625rem .75rem; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--background); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .promptExamples button:hover { border-color: var(--border); background: var(--secondary); }
 .promptExamples button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .promptExamples strong { color: var(--foreground); font-size: .8125rem; font-weight: 550; }
@@ -89,8 +116,8 @@
 .conversationText small { color: var(--muted-foreground); margin-top: .3rem; }
 .conversationLink time { color: var(--muted-foreground); font-size: var(--body-text-size); }
 .openConversation { color: var(--primary); white-space: nowrap; }
-.detail { display: grid; gap: 1rem; max-width: 80rem; margin-inline: auto; }
-.detail[data-authoring] { max-width: 58rem; }
+.detail { display: grid; gap: 1rem; }
+.detail[data-authoring] { width: 100%; max-width: 58rem; margin-inline: auto; }
 .detail[data-authoring] .messages { min-height: 0; }
 .conversationHeader { padding: 1rem 1.2rem; display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: center; }
 .conversationIdentity { min-width: 0; overflow-wrap: anywhere; }
@@ -100,7 +127,7 @@
 .titleEditor label { display: grid; gap: .4rem; font-size: var(--body-text-size); }
 .messagePanel { padding: 1rem 1.2rem; }
 .messagePanel > h2 { color: var(--muted-foreground); font-size: var(--body-text-size); font-weight: 600; margin-bottom: 1rem; }
-.messages { display: grid; gap: .9rem; min-height: 12rem; max-height: 55vh; overflow-y: auto; padding: .2rem; align-content: start; }
+.messages { display: grid; gap: .9rem; min-height: 12rem; max-height: 55vh; overflow-y: auto; padding: .75rem; align-content: start; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--background); }
 .messages:has(.skillMessage) { max-height: none; overflow-y: visible; }
 .messages .skillMessage { max-width: 100%; padding: .5rem 0; border: 0; background: transparent; }
 .userMessage, .assistantMessage { padding: .8rem 1rem; max-width: min(90%, 44rem); background: var(--secondary); color: var(--foreground); }
@@ -128,26 +155,20 @@
 .proposal dl { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: .45rem 1rem; margin-bottom: 1rem; font-size: var(--body-text-size); }
 .proposal dt { color: var(--muted-foreground); }
 .proposal dd { overflow-wrap: anywhere; }
-@media (max-width: 70rem) {
-  .landingGrid { grid-template-columns: 1fr; }
-  .steps, .scenarios { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 66rem) {
+  .newWorkspace[data-with-sidebar="true"] { grid-template-columns: minmax(0, 1fr); }
+  .mobileModeLink { display: inline; color: var(--primary); text-decoration: underline; }
 }
 @media (max-width: 40rem) {
-  .steps, .scenarios, .formGrid { grid-template-columns: 1fr; }
+  .formGrid { grid-template-columns: 1fr; }
   .collectionToolbar { align-items: stretch; }
   .searchField { flex-basis: 100%; }
   .conversationLink { flex-wrap: wrap; gap: .5rem; padding: 1rem; }
   .conversationText { flex-basis: 100%; }
   .conversationLink time { flex: 1; }
-  .newWorkspace { padding-block: 1.5rem; }
-  .composeMain { gap: 1rem; }
-  .composePanel { padding: .875rem; }
-  .composeHeading p { font-size: .8125rem; }
   .composeFooter > .voiceControl { margin-left: auto; }
-  .composeMain > .viewNavigation { width: 100%; justify-content: space-around; }
-  .composeMain > .viewNavigation a { padding-inline: .5rem; font-size: .75rem; }
-  .promptExamples { margin: .25rem 0 0; }
-  .promptExamples button { grid-template-columns: 1fr; gap: .125rem; padding: .75rem; }
+  .conversationArea { min-height: 5rem; }
+  .composeNavigation .viewNavigation.viewNavigation a { flex: 0 0 auto; }
   .createAction > div { grid-template-columns: 1fr; }
   .userMessage, .assistantMessage { max-width: 100%; }
   .proposal dl { grid-template-columns: 6rem minmax(0, 1fr); }
