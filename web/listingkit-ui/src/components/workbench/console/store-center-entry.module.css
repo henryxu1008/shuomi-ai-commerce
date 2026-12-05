@@ -1,26 +1,27 @@
-.hero {
-  padding: 22px 24px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
+.page { container-type: inline-size; }
+
+.content {
+  display: grid;
+  gap: 18px;
 }
 
 .entries,
 .steps {
   display: grid;
-  gap: 14px;
+  gap: 12px;
 }
 
-.entries {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
-}
+.entries { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.page .steps { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 
-.steps {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+.heading {
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--primary-action);
 }
 
 .entries .entry {
-  min-height: 0;
+  gap: 12px;
+  min-height: 204px;
   padding: 16px;
 }
 
@@ -30,23 +31,39 @@
   font-weight: 700;
 }
 
+.entry p,
+.step p,
+.note p {
+  line-height: 1.55;
+}
+
 .icon {
   display: grid;
   width: 38px;
   height: 38px;
   place-items: center;
-  border-radius: var(--radius);
-  background: var(--accent);
-  color: var(--primary);
-  font-weight: 700;
+  border-radius: var(--control-radius);
+  background: var(--purple-muted);
+  color: var(--console-purple);
 }
 
 .action {
-  display: inline-flex;
-  align-items: center;
+  width: 100%;
+  margin-block-start: auto;
+}
+
+.topics {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  margin-top: auto;
-  padding-top: 4px;
+  color: var(--secondary-foreground);
+  font-size: var(--label-text-size);
+}
+
+.topics li {
+  border-radius: var(--control-radius);
+  background: var(--secondary);
+  padding: 3px 7px;
 }
 
 .steps .step,
@@ -54,8 +71,34 @@
   min-height: 0;
 }
 
-@media (max-width: 760px) {
-  .hero {
-    padding: 16px;
-  }
+.stepNumber {
+  color: var(--console-purple);
+  font-size: var(--section-title-size);
+  font-weight: 700;
+}
+
+.note dl { width: 100%; }
+.note dl > div {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-block: 8px;
+  border-block-start: 1px solid var(--border);
+}
+.note dt { font-weight: 600; }
+.note dd { color: var(--muted-foreground); }
+
+@container (width < 880px) {
+  .entries { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@container (width < 650px) {
+  .page .steps, .page .notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (width < 505px) {
+  .entries, .page .steps, .page .notes { grid-template-columns: minmax(0, 1fr); }
+  .entries .entry { min-height: 0; }
 }

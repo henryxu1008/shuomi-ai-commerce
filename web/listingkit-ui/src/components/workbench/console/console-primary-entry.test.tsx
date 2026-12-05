@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import WorkbenchPage from "@/app/workbench/page";
 import DataPage from "@/app/workbench/data/page";
@@ -71,7 +71,10 @@ it("keeps independent API key management available when Amazon access is incompl
   fixture.context.permissions = ["workbench.data-market.use", "workbench.data-api.manage"];
   render(<DataPage />);
   expect(screen.queryByRole("link", { name: /浏览数据市场/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /管理 API/ })).toHaveAttribute("href", "/workbench/data/api");
+  const primary = within(screen.getByRole("navigation", { name: "数据服务主要入口" }));
+  expect(primary.queryAllByRole("link")).toHaveLength(0);
+  const api = within(screen.getByRole("region", { name: "API 管理" }));
+  expect(api.getByRole("link", { name: /管理 API/ })).toHaveAttribute("href", "/workbench/data/api");
 });
 
 it("withholds data destination links while confirming a switched enterprise", () => {
@@ -84,7 +87,7 @@ it("withholds data destination links while confirming a switched enterprise", ()
   expect(screen.queryByRole("link", { name: /浏览数据市场|管理 API|查看我的数据/ })).not.toBeInTheDocument();
 });
 
-it.each([[AgentsPage, '智能市场'], [StorePage, '统一管理店铺、刊登、商品与订单']])('keeps a standalone introduction', (Page, title) => {
+it.each([[AgentsPage, '打造属于自己的 AI 电商团队'], [StorePage, '统一管理店铺、刊登、商品与订单']])('keeps a standalone introduction', (Page, title) => {
   render(<Page />);
   expect(fixture.redirect).not.toHaveBeenCalled();
   expect(screen.getByRole('heading', { name: title, level: 1 })).toBeVisible();
