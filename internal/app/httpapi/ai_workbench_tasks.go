@@ -13,6 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
@@ -32,6 +33,8 @@ type workbenchTaskView struct {
 	ConversationID          string                     `json:"conversationId"`
 	ProposalID              string                     `json:"proposalId"`
 	ScheduleID              string                     `json:"scheduleId,omitempty"`
+	ProjectExecutionState   string                     `json:"projectExecutionState,omitempty"`
+	ProjectHref             string                     `json:"projectHref,omitempty"`
 	ScheduledOccurrenceID   string                     `json:"scheduledOccurrenceId,omitempty"`
 	Title                   string                     `json:"title"`
 	GoalSummary             string                     `json:"goalSummary"`
@@ -176,6 +179,31 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 			view.CanReview = false
 			if view.CanReconcile == false && projection.State != aiworkbench.TaskCompleted {
 				view.Reason = "EXECUTION_MODE_CHANGED"
+			}
+		}
+	}
+	if view.BusinessScope != nil && view.BusinessScope.Scope.Kind == "project" && a.agent.store.ProjectStopsAvailable() {
+		step, managed, bindingErr := a.store.ProjectStepForConversation(ctx, scope, task.ConversationID)
+		if bindingErr != nil {
+			view.CanStart, view.CanResume = false, false
+		}
+		if managed {
+			if a.projectExecution != nil {
+				state, err := a.projectExecution.ProjectRoundState(ctx, pc.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, step.ProjectID, step.RoundID)
+				if err == nil {
+					view.ProjectHref = "/workbench/ai/projects/" + step.ProjectID
+					view.ProjectExecutionState = state
+				}
+			}
+			stopped, err := a.agent.store.ProjectExecutionStopped(ctx, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, request)
+			if err != nil || stopped {
+				view.CanStart, view.CanResume = false, false
+			}
+			if stopped && (!found || run.State.Phase == agent.Interrupted) {
+				view.Reason = "PROJECT_EXECUTION_STOPPED"
+			}
+			if stopped && view.ProjectHref != "" && view.ProjectExecutionState != pc.RoundStopping {
+				view.ProjectExecutionState = pc.RoundStopped
 			}
 		}
 	}
@@ -443,6 +471,9 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 			return false, aiworkbench.ErrUnavailable
 		}
 		resumed, claimAttempted, err := a.agent.runtime.ResumeWithClaimAttempt(ctx, request, input.Revision, input.Feedback)
+		if errors.Is(err, agent.ErrProjectExecutionStopped) {
+			return false, err
+		}
 		if err == nil {
 			_, err = a.agent.finishTitleCandidate(ctx, resumed)
 		}

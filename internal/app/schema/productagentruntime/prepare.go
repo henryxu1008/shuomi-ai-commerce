@@ -120,7 +120,7 @@ func prepare(ctx context.Context, db *gorm.DB, target, owner string, run func(*g
 	return result, nil
 }
 
-// PrepareRun creates only an entirely absent current four-table group. An
+// PrepareRun creates only an entirely absent current run schema group. An
 // existing group must already match schema and grants; it is never repaired.
 func PrepareRun(ctx context.Context, db *gorm.DB) (Result, error) {
 	return prepare(ctx, db, "run", "product_agent_owner", func(tx *gorm.DB, result *Result) error {
@@ -167,6 +167,16 @@ func PrepareRun(ctx context.Context, db *gorm.DB) (Result, error) {
 			if err = channelstore.EnsureSchema(tx.Statement.Context, tx); err != nil {
 				return err
 			}
+		}
+		stops := projectStopContract()
+		var stopsPresent bool
+		if err = tx.Raw("SELECT pg_catalog.to_regclass(?) IS NOT NULL", "public."+stops.Name).Scan(&stopsPresent).Error; err != nil {
+			return err
+		}
+		if stopsPresent {
+			specs = append(specs, stops)
+			result.Tables = append(result.Tables, stops.Name)
+			grants = append(grants, projectStopGrants()...)
 		}
 		for _, spec := range specs {
 			if err = verifyRelation(tx, spec); err != nil {

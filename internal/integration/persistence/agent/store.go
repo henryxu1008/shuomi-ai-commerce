@@ -19,7 +19,10 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-type Store struct{ db *gorm.DB }
+type Store struct {
+	db           *gorm.DB
+	projectStops bool
+}
 
 type runRow struct {
 	RunID, Org, Actor, ContextKind, ContextID, RequestKey, Fingerprint string
@@ -34,7 +37,11 @@ func New(db *gorm.DB) (*Store, error) {
 	if db == nil || db.Dialector.Name() != "postgres" {
 		return nil, agent.ErrUnavailable
 	}
-	return &Store{db: db}, nil
+	var projectStops bool
+	if err := db.Raw("SELECT to_regclass('product_agent_project_stops') IS NOT NULL").Scan(&projectStops).Error; err != nil {
+		return nil, agent.ErrUnavailable
+	}
+	return &Store{db: db, projectStops: projectStops}, nil
 }
 
 // InstallSchema is an explicit new-install composition operation. New/Claim do
@@ -43,7 +50,10 @@ func InstallSchema(db *gorm.DB) error {
 	if db == nil || db.Dialector.Name() != "postgres" {
 		return agent.ErrUnavailable
 	}
-	return db.Exec(schemaSQL).Error
+	if err := db.Exec(schemaSQL).Error; err != nil {
+		return err
+	}
+	return InstallProjectStops(db)
 }
 
 // UsesPool lets a bounded admission adapter verify the shared local pool.
@@ -74,6 +84,18 @@ func (s *Store) ClaimInTransaction(ctx context.Context, tx *gorm.DB, initial age
 	}
 	if !validEnvelope(initial.State) || initial.State.Revision != 0 || initial.State.Phase != agent.Running || len(initial.Checkpoint) != 0 || expected >= math.MaxInt64 {
 		return agent.Record{}, false, agent.ErrInvalid
+	}
+	if s.projectStops {
+		if err := lockExecutionIdentity(tx, initial.State.Scope, initial.State.Request); err != nil {
+			return agent.Record{}, false, err
+		}
+		_, stopped, err := projectStop(tx, initial.State.Scope, initial.State.Request)
+		if err != nil {
+			return agent.Record{}, false, err
+		}
+		if stopped {
+			return agent.Record{}, false, agent.ErrProjectExecutionStopped
+		}
 	}
 	var result agent.Record
 	acquired := false

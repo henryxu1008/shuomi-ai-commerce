@@ -20,7 +20,8 @@ import {WorkbenchViewNav,workbenchViewPage} from "../console/workbench-view-nav"
 import { ProposalSession, ReviewError, reviewQueryPolicy, reviewAccessDenied } from "../task-center/review-session";
 import { TaskDetail } from "./task-detail";
 import {ScheduleManager} from "./schedule-manager";
-import { errorText, filters, taskState, taskReason, type TaskMode } from "./task-presentation";
+import { errorText, filters, projectTaskState, taskState, taskReason, type TaskMode } from "./task-presentation";
+import { PlannedProjectSteps } from "./planned-project-steps";
 import {useNativeRuns} from "./use-native-runs";
 import {NativeRunDetail,NativeRunReadStatus} from "./native-run-view";
 import type {NativeRunDestinations} from "@/lib/agent-run-destination";
@@ -49,6 +50,8 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   if(filterKind==="store" && filterScope?.scope.storeId) filterQuery.set("storeId",filterScope.scope.storeId);
   const [reviewRef, setReviewRef] = useState<string>();
   const [pausedOnly, setPausedOnly] = useState(false);
+  const [projectView, setProjectView] = useState<"waiting"|"stopped">();
+  const showProjectSteps = context.projectExecutionAvailable && context.permissions.includes("workbench.project.read");
   const [reviewLocked, setReviewLocked] = useState(false);
   const [taskLocked, setTaskLocked] = useState(false);
   const locked = reviewLocked || taskLocked;
@@ -87,9 +90,9 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const matchesMode = (state?: string) => pausedOnly ? state === "PAUSED" : mode === "all" ||
     mode === "pending" && state === "WAITING_CONFIRMATION" || mode === "running" && state === "RUNNING" ||
     mode === "completed" && state === "COMPLETED" || mode === "errors" && state === "ERROR";
-  const taskRows: Row[] = page.filter(item => matchesMode(item.state)).map(item => ({
+  const taskRows: Row[] = page.filter(item => projectView === "stopped" ? item.projectExecutionState === "stopped" : matchesMode(item.state) || pausedOnly && item.projectExecutionState === "paused").map(item => ({
     kind:"task",id:item.id,title:item.title,caption:item.businessScope ? scopeLabel(item.businessScope) : "未记录工作范围",
-    summary:item.projectionAvailable ? taskReason(item.reason ?? "", item.kind) ?? item.goalSummary ?? "" : "状态暂不可用",
+    summary:[projectTaskState[item.projectExecutionState ?? ""],item.projectionAvailable ? taskReason(item.reason ?? "", item.kind) ?? item.goalSummary ?? "" : "状态暂不可用"].filter(Boolean).join(" · "),
     state:item.state,available:item.projectionAvailable,
   }));
   // Correlation only removes a proposal when its task is actually in this visible page.
@@ -103,9 +106,9 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   }));
   const linkedRuns=new Set(page.map(taskRunKey).filter(Boolean));
   const nativeRows:Row[]=native.items.filter(item=>!linkedRuns.has(item.key)&&matchesMode(item.state)).map(item=>({kind:"native",id:item.key,title:item.title,caption:`${item.caption} · 未记录工作范围`,summary:item.summary,label:item.label,state:item.state,available:true}));
-  const rows = [...visibleTaskRows, ...reviewRows.filter(matchesSearch),...nativeRows.filter(matchesSearch)];
+  const rows = [...visibleTaskRows, ...(projectView ? [] : [...reviewRows.filter(matchesSearch), ...nativeRows.filter(matchesSearch)])];
   rows.sort((a,b) => Number(b.state === "WAITING_CONFIRMATION") - Number(a.state === "WAITING_CONFIRMATION"));
-  const searching = filterReady && !incomplete && tasksAvailable && (mode !== "all" || pausedOnly) && !tasks.isPending && !tasks.isFetching && !tasks.isError && taskRows.length === 0 && tasks.hasNextPage;
+  const searching = filterReady && !incomplete && tasksAvailable && projectView !== "waiting" && (mode !== "all" || pausedOnly || projectView === "stopped") && !tasks.isPending && !tasks.isFetching && !tasks.isError && taskRows.length === 0 && tasks.hasNextPage;
   const fetchNextPage = tasks.fetchNextPage, loadedPages = tasks.data?.pages.length ?? 0;
   useEffect(() => { if (searching && !locked) void fetchNextPage(); }, [searching, locked, fetchNextPage, loadedPages]);
   const refetchReviews = reviews.refetch;
@@ -158,8 +161,10 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     </div>
     <p className={styles.summaryNote} role="status">{summaryReady?`当前权限与工作范围内统计${summary.data.excluded?`；另有 ${summary.data.excluded} 条建议已生成或已停止的记录，可在“全部”中查看`:""}`:!available?"当前没有已启用的任务来源。":!filterReady?"请选择项目或店铺后查看统计。":summary.isPending||summary.isFetching?"正在统计当前范围内的任务…":"部分任务来源暂不可用，当前无法给出完整统计，请刷新重试。"}</p>
     <div className={styles.toolbar}><WorkbenchViewNav className={layout.viewNavigation} label="任务状态">
-      {filters.filter(filter=>tasksAvailable || nativeRunsAvailable || filter.mode==="all" || filter.mode==="pending" && productReviewAvailable || filter.mode==="completed" && sheinRecordsAvailable).map(filter=><Link key={filter.mode} href={filter.href} aria-current={!pausedOnly && mode===filter.mode ? "page":undefined} aria-disabled={locked || undefined} tabIndex={locked ? -1 : undefined} prefetch={false} onClick={event=>{if(locked)event.preventDefault();else if(pausedOnly){select();setPausedOnly(false);}}}>{filter.label}</Link>)}
-      {tasksAvailable || nativeRunsAvailable ? <Button variant="outline" disabled={locked} aria-pressed={pausedOnly} onClick={()=>{select();setPausedOnly(value=>!value);}}>已暂停</Button> : null}
+      {filters.filter(filter=>tasksAvailable || nativeRunsAvailable || filter.mode==="all" || filter.mode==="pending" && productReviewAvailable || filter.mode==="completed" && sheinRecordsAvailable).map(filter=><Link key={filter.mode} href={filter.href} aria-current={!projectView && !pausedOnly && mode===filter.mode ? "page":undefined} aria-disabled={locked || undefined} tabIndex={locked ? -1 : undefined} prefetch={false} onClick={event=>{if(locked)event.preventDefault();else if(pausedOnly||projectView){select();setPausedOnly(false);setProjectView(undefined);}}}>{filter.label}</Link>)}
+      {showProjectSteps && <Button variant="outline" disabled={locked} aria-pressed={projectView==="waiting"} onClick={()=>{select();setPausedOnly(false);setProjectView(value=>value==="waiting"?undefined:"waiting");}}>待启动</Button>}
+      {tasksAvailable || nativeRunsAvailable ? <Button variant="outline" disabled={locked} aria-pressed={pausedOnly} onClick={()=>{select();setProjectView(undefined);setPausedOnly(value=>!value);}}>已暂停</Button> : null}
+      {showProjectSteps && tasksAvailable && <Button variant="outline" disabled={locked} aria-pressed={projectView==="stopped"} onClick={()=>{select();setPausedOnly(false);setProjectView(value=>value==="stopped"?undefined:"stopped");}}>已停止</Button>}
     </WorkbenchViewNav><Button variant="outline" disabled={locked} onClick={refresh}>刷新状态</Button></div>
     <div className={styles.filterBar}>
       {tasksAvailable ? <label className={styles.scopeFilter}>工作范围<select aria-label="工作范围筛选" value={filterKind} disabled={locked} onChange={event=>{select();setFilterScope(undefined);setFilterKind(event.target.value as typeof filterKind);}}><option value="all">全部范围</option><option value="general">通用业务</option><option value="project">项目</option><option value="store">店铺</option><option value="unrecorded">未记录工作范围</option></select></label> : null}
@@ -167,7 +172,10 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
       <span className={styles.filterHint}>待确认事项优先显示</span>
       <details className={styles.filterHelp}><summary>查看说明</summary><div><p>状态统计覆盖当前权限和工作范围内的记录，不受列表分页影响；搜索只查找列表当前已加载的记录。</p><p>统计包含当前可读取的业务任务、待确认事项和智能体运行。研究分析和历史资料记录仍在各自入口查看。任务完成后，应用建议或发布商品仍需单独确认。</p></div></details>
     </div>
-    {!available ? <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState> :
+    {projectView==="waiting" ? filterReady && ["all","project","store"].includes(filterKind)
+      ? <PlannedProjectSteps scope={scope} authorizationKey={authorizationKey} generation={generation} search={search} locked={locked} projectId={filterScope?.scope.projectId} storeId={filterScope?.scope.storeId}/>
+      : <ConsoleState kind="empty" title="请选择包含项目的工作范围" />
+    : !available ? <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState> :
     <div className={`${layout.columns} ${styles.columns}`} data-selected={!!selection}>
       <Card className={layout.list}><header className={layout.panelHeader}><h2 tabIndex={-1} ref={listHeading}>任务列表</h2><span>已显示 {rows.length} 项</span></header>
         {tasksAvailable && filterReady && tasks.isPending ? <ConsoleState kind="loading" title={mode==="all" ? "正在读取任务" : "正在查找符合筛选的任务"} /> : null}

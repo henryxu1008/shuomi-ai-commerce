@@ -63,6 +63,7 @@ type View struct {
 	TaskSummaryAvailable bool            `json:"taskSummaryAvailable"`
 	PlanSaved            bool            `json:"planSaved,omitempty"`
 	Plan                 *Plan           `json:"plan,omitempty"`
+	Execution            *ExecutionView  `json:"execution,omitempty"`
 }
 type Template struct {
 	ID    string `json:"id"`
@@ -74,22 +75,23 @@ type Template struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 type Command struct {
-	Operation string        `json:"operation"`
-	ID        string        `json:"id,omitempty"`
-	Expected  uint64        `json:"expected,omitempty"`
-	Fields    *Fields       `json:"fields,omitempty"`
-	StoreID   *string       `json:"storeId,omitempty"`
-	Reference *Reference    `json:"reference,omitempty"`
-	SlotID    string        `json:"slotId,omitempty"`
-	Name      string        `json:"name,omitempty"`
-	Plan      *PlanCreation `json:"plan,omitempty"`
+	Operation string           `json:"operation"`
+	ID        string           `json:"id,omitempty"`
+	Expected  uint64           `json:"expected,omitempty"`
+	Fields    *Fields          `json:"fields,omitempty"`
+	StoreID   *string          `json:"storeId,omitempty"`
+	Reference *Reference       `json:"reference,omitempty"`
+	SlotID    string           `json:"slotId,omitempty"`
+	Name      string           `json:"name,omitempty"`
+	Plan      *PlanCreation    `json:"plan,omitempty"`
+	Execution *ExecutionChange `json:"execution,omitempty"`
 }
 type Receipt struct {
 	ID       string `json:"id"`
 	Revision uint64 `json:"revision"`
 	Replayed bool   `json:"replayed"`
 }
-type Query struct{ Mode, Search, Kind, WorkScope, StoreID, After string }
+type Query struct{ Mode, Search, Kind, WorkScope, StoreID, After, Status string }
 type Page struct {
 	Projects []View `json:"projects"`
 	Next     string `json:"next"`
@@ -135,4 +137,6 @@ type Service struct {
 	Authorize          func(context.Context, Scope, bool) error
 	Plans              PlanReader
 	AuthorizePlanDraft func(context.Context, Scope, string, string, bool) error
+	ExecutionRounds    ExecutionRepository
+	ExecutionGateway   ExecutionGateway
 }

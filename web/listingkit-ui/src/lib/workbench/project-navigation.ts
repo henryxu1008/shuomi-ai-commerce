@@ -1,4 +1,4 @@
-import { kinds, projectBody } from "@/lib/contracts/project-center";
+import { executionStatusLabel, kinds, projectBody } from "@/lib/contracts/project-center";
 
 export const projectCenterPath = "/workbench/ai/projects";
 export const projectSearchMaxLength = 256;
@@ -17,6 +17,7 @@ export type ProjectListFilters = {
   kind: string;
   workScope: string;
   storeId: string;
+  status?: string;
 };
 
 export function readProjectListFilters(query: ProjectRouteQuery): ProjectListFilters {
@@ -24,12 +25,14 @@ export function readProjectListFilters(query: ProjectRouteQuery): ProjectListFil
   const kind = singleValue(query.kind);
   const scope = singleValue(query.workScope);
   const storeId = singleValue(query.storeId);
+  const status = singleValue(query.status);
 
   return {
     search,
     kind: Object.hasOwn(kinds, kind) ? kind : "",
     workScope: scope === "store" || scope === "general" ? scope : "",
     storeId: scope === "store" && projectBody.shape.storeId.safeParse(storeId).success ? storeId : "",
+    ...(Object.hasOwn(executionStatusLabel, status) ? { status } : {}),
   };
 }
 

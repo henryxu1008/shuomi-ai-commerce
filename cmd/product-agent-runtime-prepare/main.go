@@ -17,11 +17,11 @@ import (
 )
 
 func main() {
-	target := flag.String("target", "", "fixed target: run, review, invocation-provider-rejection, invocation-billing-mode, managed-model-channels, owned-grsai-product-image, owned-toapis-product-image, platform-grsai-text, platform-openai-text, or platform-bailian-text")
+	target := flag.String("target", "", "fixed target: run, review, project-stops, invocation-provider-rejection, invocation-billing-mode, managed-model-channels, owned-grsai-product-image, owned-toapis-product-image, platform-grsai-text, platform-openai-text, or platform-bailian-text")
 	flag.Parse()
 	env := "PRODUCT_AGENT_SCHEMA_DSN"
-	if flag.NArg() != 0 || (*target != "run" && *target != "review" && *target != "invocation-provider-rejection" && *target != "invocation-billing-mode" && *target != "managed-model-channels" && *target != "owned-grsai-product-image" && *target != "owned-toapis-product-image" && *target != "platform-grsai-text" && *target != "platform-openai-text" && *target != "platform-bailian-text") {
-		fmt.Fprintln(os.Stderr, "requires --target run, review, invocation-provider-rejection, invocation-billing-mode, managed-model-channels, owned-grsai-product-image, owned-toapis-product-image, platform-grsai-text, platform-openai-text, or platform-bailian-text")
+	if flag.NArg() != 0 || (*target != "run" && *target != "review" && *target != "project-stops" && *target != "invocation-provider-rejection" && *target != "invocation-billing-mode" && *target != "managed-model-channels" && *target != "owned-grsai-product-image" && *target != "owned-toapis-product-image" && *target != "platform-grsai-text" && *target != "platform-openai-text" && *target != "platform-bailian-text") {
+		fmt.Fprintln(os.Stderr, "requires a supported --target, see --help")
 		os.Exit(2)
 	}
 	if *target == "review" {
@@ -54,6 +54,8 @@ func main() {
 	var result productagentruntime.Result
 	if *target == "run" {
 		result, err = productagentruntime.PrepareRun(ctx, db)
+	} else if *target == "project-stops" {
+		result, err = productagentruntime.PrepareProjectStops(ctx, db)
 	} else if *target == "managed-model-channels" {
 		result, err = productagentruntime.PrepareManagedModelChannels(ctx, db)
 	} else if *target == "owned-grsai-product-image" {

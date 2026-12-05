@@ -21,6 +21,7 @@ const MaxStateBytes = 2 << 20
 const MaxModelOutputBytes = 64 << 10
 
 var ErrConflict = errors.New("agent run conflict")
+var ErrProjectExecutionStopped = errors.New("project execution stopped")
 var ErrInvalid = errors.New("invalid agent request")
 var ErrUnavailable = errors.New("agent dependency unavailable")
 var ErrManualReviewRequired = errors.New("manual review execution mode required")
@@ -290,6 +291,7 @@ type Observation struct {
 	Output               json.RawMessage `json:",omitempty"`
 	AuditStatus          commercetool.AuditStatus
 	ObservedUsage        *ObservedUsage
+	NotDispatched        bool `json:",omitempty"`
 }
 
 // RejectedPayload identifies content that was not admitted to the run. Earlier

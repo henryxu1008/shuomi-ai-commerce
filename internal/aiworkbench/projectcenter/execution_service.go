@@ -1,0 +1,307 @@
+package projectcenter
+
+import (
+	"context"
+	"encoding/hex"
+	"slices"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+)
+
+type ExecutionControl struct {
+	Action       string `json:"action"`
+	RoundID      string `json:"roundId,omitempty"`
+	StageIndexes []int  `json:"stageIndexes,omitempty"`
+	StepID       string `json:"stepId,omitempty"`
+}
+
+type ExecutionReceipt struct {
+	Receipt
+	Href string `json:"href,omitempty"`
+}
+
+func (s *Service) loadExecution(ctx context.Context, scope Scope, id string, manage bool) (Project, ExecutionRound, error) {
+	if err := s.authorized(ctx, scope, manage); err != nil {
+		return Project{}, ExecutionRound{}, err
+	}
+	if !ValidID(id) {
+		return Project{}, ExecutionRound{}, ErrInvalid
+	}
+	if s.ExecutionRounds == nil || s.ExecutionGateway == nil || s.Plans == nil {
+		return Project{}, ExecutionRound{}, ErrUnavailable
+	}
+	project, _, err := s.Store.Get(ctx, scope, id)
+	if err != nil {
+		return Project{}, ExecutionRound{}, err
+	}
+	if project.Scope != scope || project.ID != id {
+		return Project{}, ExecutionRound{}, ErrUnavailable
+	}
+	round, err := s.ExecutionRounds.CurrentRound(ctx, scope, id)
+	return project, round, err
+}
+
+func (s *Service) ProjectRoundState(ctx context.Context, scope Scope, projectID, roundID string) (string, error) {
+	_, round, err := s.loadExecution(ctx, scope, projectID, false)
+	if err != nil || round.ID != roundID {
+		return "", err
+	}
+	return round.State, nil
+}
+
+func (s *Service) executionView(ctx context.Context, project Project, round ExecutionRound) ExecutionView {
+	tasks := make([]StepTask, len(round.Steps))
+	for i, step := range round.Steps {
+		if step.Intent == nil {
+			continue
+		}
+		task, err := s.ExecutionGateway.ReadProjectStepTask(ctx, project.Scope, project, round, step)
+		if err != nil {
+			task = StepTask{Unavailable: true}
+		}
+		tasks[i] = task
+	}
+	view := projectExecutionView(round, tasks)
+	if project.Archived {
+		view.Status, view.CurrentStepID = StatusArchived, ""
+	}
+	view.CanRestart = view.Status == StatusStopped || view.Status == StatusComplete
+	return view
+}
+
+func (s *Service) attachExecution(ctx context.Context, view *View, compact bool) error {
+	if s.ExecutionRounds == nil || s.ExecutionGateway == nil {
+		return nil
+	}
+	round, err := s.ExecutionRounds.CurrentRound(ctx, view.Scope, view.ID)
+	if err != nil {
+		return err
+	}
+	if round.ID != "" {
+		execution := s.executionView(ctx, view.Project, round)
+		if compact {
+			for i := range execution.Steps {
+				execution.Steps[i].Description, execution.Steps[i].Outcome = "", ""
+			}
+		}
+		view.Execution = &execution
+	} else if view.PlanSaved && !view.Archived {
+		if _, err := s.ExecutionGateway.CheckProjectExecution(ctx, view.Scope, view.Project); err != nil {
+			return nil
+		}
+		view.Execution = &ExecutionView{Status: StatusReady, Steps: []ExecutionStepView{}}
+	}
+	return nil
+}
+
+func (s *Service) verifyOldRound(ctx context.Context, project Project, round ExecutionRound) error {
+	if round.ID == "" {
+		return nil
+	}
+	if round.State != RoundStopped && s.executionView(ctx, project, round).Status != StatusComplete {
+		return ErrExecutionOrder
+	}
+	for _, step := range round.Steps {
+		if step.Intent == nil {
+			continue
+		}
+		settled, err := s.ExecutionGateway.ProjectStepSettled(ctx, project.Scope, project, round, step)
+		if err != nil {
+			return err
+		}
+		if !settled {
+			return ErrExecutionOrder
+		}
+	}
+	return nil
+}
+
+func (s *Service) ControlExecution(ctx context.Context, scope Scope, id, key string, expected uint64, control ExecutionControl) (ExecutionReceipt, error) {
+	if !ValidID(key) || expected == 0 || control.RoundID != "" && !ValidID(control.RoundID) {
+		return ExecutionReceipt{}, ErrInvalid
+	}
+	project, round, err := s.loadExecution(ctx, scope, id, true)
+	if err != nil {
+		return ExecutionReceipt{}, err
+	}
+	if project.Archived {
+		return ExecutionReceipt{}, ErrArchived
+	}
+	if control.Action == "stop" && round.State == RoundStopping && control.RoundID == round.ID && control.StepID == "" && len(control.StageIndexes) == 0 {
+		receipt, err := s.completeStop(ctx, scope, id, round.ID, round.StopKey, Receipt{ID: id, Revision: project.Revision})
+		return ExecutionReceipt{Receipt: receipt}, err
+	}
+	if control.Action == "evaluate" {
+		if project.Revision != expected || round.ID != control.RoundID {
+			return ExecutionReceipt{}, ErrRevision
+		}
+		plan, err := s.Plans.PlanForProject(ctx, scope, id)
+		if err != nil {
+			return ExecutionReceipt{}, err
+		}
+		if plan == nil || !validStageIndexes(control.StageIndexes, len(plan.Stages)) || control.StepID != "" {
+			return ExecutionReceipt{}, ErrInvalid
+		}
+		if _, err := s.ExecutionGateway.CheckProjectExecution(ctx, scope, project); err != nil {
+			return ExecutionReceipt{}, err
+		}
+		if err := s.verifyOldRound(ctx, project, round); err != nil {
+			return ExecutionReceipt{}, err
+		}
+		return ExecutionReceipt{Receipt: Receipt{ID: id, Revision: expected}}, nil
+	}
+	if control.Action == "open" {
+		if project.Revision != expected || round.ID != control.RoundID {
+			return ExecutionReceipt{}, ErrRevision
+		}
+		if !ValidID(control.StepID) || len(control.StageIndexes) != 0 ||
+			s.executionView(ctx, project, round).CurrentStepID != control.StepID {
+			return ExecutionReceipt{}, ErrExecutionOrder
+		}
+		for _, step := range round.Steps {
+			if step.ID == control.StepID {
+				href, err := s.ExecutionGateway.OpenProjectStep(ctx, scope, project, round, step)
+				return ExecutionReceipt{Receipt: Receipt{ID: id, Revision: expected}, Href: href}, err
+			}
+		}
+		return ExecutionReceipt{}, ErrExecutionOrder
+	}
+	if control.StepID != "" || control.Action != "start" && len(control.StageIndexes) != 0 {
+		return ExecutionReceipt{}, ErrInvalid
+	}
+	change := ExecutionChange{RoundID: control.RoundID}
+	switch control.Action {
+	case "start":
+		change.Action = ExecutionStart
+		plan, err := s.Plans.PlanForProject(ctx, scope, id)
+		if err != nil {
+			return ExecutionReceipt{}, err
+		}
+		if plan == nil || !validStageIndexes(control.StageIndexes, len(plan.Stages)) {
+			return ExecutionReceipt{}, ErrInvalid
+		}
+		member, err := s.ExecutionGateway.CheckProjectExecution(ctx, scope, project)
+		if err != nil {
+			return ExecutionReceipt{}, err
+		}
+		change.Round = &ExecutionRound{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("project-round:"+id+":"+key)).String(), MemberID: member}
+		for _, i := range control.StageIndexes {
+			change.Round.Steps = append(change.Round.Steps, ExecutionStep{ID: uuid.NewSHA1(uuid.MustParse(change.Round.ID), []byte{byte(i)}).String(), PlanStage: plan.Stages[i]})
+		}
+	case "pause":
+		change.Action = ExecutionPause
+	case "resume":
+		change.Action = ExecutionResume
+	case "stop":
+		change.Action = ExecutionStop
+	default:
+		return ExecutionReceipt{}, ErrInvalid
+	}
+	command := Command{Operation: change.Action, ID: id, Expected: expected, Execution: &change}
+	receipt, replay, err := s.Store.Replay(ctx, scope, key, command)
+	if err != nil {
+		return ExecutionReceipt{}, err
+	}
+	if !replay {
+		if expected != project.Revision || control.RoundID != round.ID {
+			return ExecutionReceipt{}, ErrRevision
+		}
+		var validation error
+		switch change.Action {
+		case ExecutionStart:
+			validation = s.verifyOldRound(ctx, project, round)
+		case ExecutionResume:
+			var member string
+			member, validation = s.ExecutionGateway.CheckProjectExecution(ctx, scope, project)
+			if validation == nil && member != round.MemberID {
+				validation = ErrForbidden
+			}
+		}
+		receipt, err = s.Store.Commit(ctx, scope, key, command, validation)
+		if err != nil {
+			return ExecutionReceipt{}, err
+		}
+	}
+	if change.Action == ExecutionStop {
+		receipt, err = s.completeStop(ctx, scope, id, control.RoundID, key, receipt)
+	}
+	return ExecutionReceipt{Receipt: receipt}, err
+}
+
+func validStageIndexes(indexes []int, total int) bool {
+	if len(indexes) < 1 || len(indexes) > total {
+		return false
+	}
+	last := -1
+	for _, index := range indexes {
+		if index <= last || index >= total {
+			return false
+		}
+		last = index
+	}
+	return true
+}
+
+func (s *Service) completeStop(ctx context.Context, scope Scope, id, roundID, key string, receipt Receipt) (Receipt, error) {
+	project, round, err := s.loadExecution(ctx, scope, id, true)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if round.ID != roundID || round.State == RoundStopped {
+		return receipt, nil
+	}
+	if round.State != RoundStopping || round.StopKey != key {
+		return Receipt{}, ErrExecutionOrder
+	}
+	for _, step := range round.Steps {
+		if step.Intent == nil {
+			continue
+		}
+		if err := s.ExecutionGateway.StopProjectStep(ctx, scope, project, round, step); err != nil {
+			return Receipt{}, err
+		}
+	}
+	finish := ExecutionChange{Action: ExecutionFinishStop, RoundID: roundID, StopKey: key}
+	return s.Store.Commit(ctx, scope, uuid.NewSHA1(uuid.MustParse(key), []byte("stop-proof")).String(),
+		Command{Operation: finish.Action, ID: id, Expected: project.Revision, Execution: &finish}, nil)
+}
+
+// AcceptProjectStep is invoked by the original Chat confirmation route after
+// resolving the conversation's durable project binding in Workbench.
+func (s *Service) AcceptProjectStep(ctx context.Context, scope Scope, approval aiworkbench.ProjectStepConfirmation) error {
+	project, round, err := s.loadExecution(ctx, scope, approval.Step.ProjectID, true)
+	if err != nil {
+		return err
+	}
+	if project.Archived || round.ID != approval.Step.RoundID || round.MemberID != approval.Step.MemberID {
+		return ErrExecutionOrder
+	}
+	intent := StepIntent{StepID: approval.Step.StepID, ConversationID: approval.ConversationID, ProposalID: approval.ProposalID,
+		ProposalDigest: approval.ProposalDigest, Key: approval.Key}
+	if !ValidID(intent.StepID) || !ValidID(intent.ConversationID) || !ValidID(intent.ProposalID) || !ValidID(intent.Key) || len(intent.ProposalDigest) != 64 {
+		return ErrInvalid
+	}
+	if _, err := hex.DecodeString(intent.ProposalDigest); err != nil {
+		return ErrInvalid
+	}
+	i := slices.IndexFunc(round.Steps, func(step ExecutionStep) bool { return step.ID == intent.StepID })
+	if i == -1 {
+		return ErrExecutionOrder
+	}
+	previous := round.Steps[i].Intent
+	if previous != nil && *previous == intent && round.State == RoundActive {
+		return nil
+	}
+	if s.executionView(ctx, project, round).CurrentStepID != intent.StepID {
+		return ErrExecutionOrder
+	}
+	if previous != nil {
+		if err := s.ExecutionGateway.SealReplacedProjectProposal(ctx, scope, project, round, round.Steps[i], intent); err != nil {
+			return err
+		}
+	}
+	change := ExecutionChange{Action: ExecutionRegister, RoundID: round.ID, Intent: &intent, Previous: previous}
+	_, err = s.Store.Commit(ctx, scope, intent.Key, Command{Operation: change.Action, ID: project.ID, Expected: project.Revision, Execution: &change}, nil)
+	return err
+}
