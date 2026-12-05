@@ -238,6 +238,7 @@ func TestBailianBusinessPlanningFitsTwoMessagesAtExistingLimit(t *testing.T) {
 		withSchema, err := Prepare(structured)
 		require.NoError(t, err)
 		require.True(t, withSchema.Identity.ChatGeneralProduct)
+		require.Contains(t, withSchema.Identity.System, "READY: one sentence per text field.")
 		require.False(t, withSchema.Identity.ChatProjectStep)
 		require.LessOrEqual(t, withSchema.Quote.MaximumTokens, int64(2800))
 		for _, message := range currentHistory {
