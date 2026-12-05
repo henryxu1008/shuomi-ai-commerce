@@ -96,6 +96,7 @@ test("creates a private text skill and uses it with original-message recovery", 
   const input = "校对说明书；小胡负责更新进度";
   const laterInput = "周五核对物料清单";
   const oversized = "需要核对物料。".repeat(250);
+  const oversizedPlanning = "需要补充完整的商品背景。".repeat(150);
   const answer = `| 事项 | 负责人 |
 | --- | --- |
 | 校对说明书 | 待确认 |
@@ -149,6 +150,10 @@ test("creates a private text skill and uses it with original-message recovery", 
     }
     if (path === conversationPath + "/intent") {storeRoutes++; return json({code:"INVALID_REQUEST"},400);}
     if (path === conversationPath + "/messages") {
+      if (req.postDataJSON().content === oversizedPlanning) {
+        rejectedKey = req.headers()["idempotency-key"];
+        return json({code:"INPUT_TOO_LARGE",messageAccepted:false},413);
+      }
       if (req.postDataJSON().content === oversized) {
         rejectedKey = req.headers()["idempotency-key"];
         return json({code:"TEXT_SKILL_INPUT_LIMIT",messageAccepted:false},413);
@@ -205,6 +210,11 @@ test("creates a private text skill and uses it with original-message recovery", 
   await expect(page.getByText(/超过了当前模型的输入上限/)).toBeVisible();
   await expect(text).toHaveValue(oversized);
   await expect(text).toBeEnabled();
+  await text.fill(oversizedPlanning);
+  await page.getByRole("button",{name:"发送消息",exact:true}).click();
+  await expect(page.getByText(/这次的对话和商品资料超过可处理的长度/)).toBeVisible();
+  await expect(text).toHaveValue(oversizedPlanning);
+  await expect(text).toBeEditable();
   await text.fill(input);
   await page.getByRole("button",{name:"发送消息",exact:true}).click();
   await expect(page.getByRole("button",{name:"核对原消息"})).toBeEnabled();
