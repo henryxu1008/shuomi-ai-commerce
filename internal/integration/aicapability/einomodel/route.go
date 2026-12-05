@@ -120,12 +120,20 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	policy.Profile = policy.ShapeProfile()
 	// Saved personal text skills share the planning budget but keep their
 	// original protocol. The same typed input selects it at quote and send.
-	if input.Operation == aicapability.OperationAIWorkbenchChatPlan && input.ChatTextSkill &&
-		policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
-		policy.Profile.AdapterPolicyVersion = BailianResponsesPolicy
-	} else if input.Operation == aicapability.OperationAIWorkbenchChatPlan && input.ChatProjectStep &&
-		policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
-		policy.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+	if input.ChatGeneralProduct && (input.ChatProjectStep || input.ChatTextSkill ||
+		input.Operation != aicapability.OperationAIWorkbenchChatPlan ||
+		policy.Profile.AdapterPolicyVersion != BailianShortBusinessPolicy) {
+		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
+	}
+	if input.Operation == aicapability.OperationAIWorkbenchChatPlan && policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
+		switch {
+		case input.ChatTextSkill:
+			policy.Profile.AdapterPolicyVersion = BailianResponsesPolicy
+		case input.ChatProjectStep:
+			policy.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
+		case input.ChatGeneralProduct:
+			policy.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
+		}
 	}
 	// Model identity comes only from the qualified definition. One exact current
 	// connection observation supplies revision and secret; no model lives there.
@@ -215,7 +223,7 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			return false
 		}
 		switch p.AdapterPolicyVersion {
-		case aicapability.BailianProjectStepStructuredPolicy:
+		case aicapability.BailianProjectStepStructuredPolicy, aicapability.BailianGeneralProductStructuredPolicy:
 			return operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= 2400 && p.MaximumCompletionTokens <= 400
 		case BailianShortBusinessPolicy:
 			return BailianShortBusinessPurpose(operation) && p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096

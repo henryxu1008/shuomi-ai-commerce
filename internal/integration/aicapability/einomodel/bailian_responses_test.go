@@ -98,7 +98,7 @@ func TestBailianProjectPlanWireRequiresTheFixedOutputFormat(t *testing.T) {
 
 func TestBailianProjectStepWireRequiresTheDecisionSchema(t *testing.T) {
 	const policy = aicapability.BailianProjectStepStructuredPolicy
-	const format = aicapability.BailianProjectStepTextFormat
+	const format = aicapability.BailianPlanningDecisionTextFormat
 	const base = `{"model":"qwen4-max","input":"project","instructions":"plan","reasoning":{"effort":"none"},"max_output_tokens":400,"store":false,"background":false`
 	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", AdapterPolicyVersion: policy, MaximumOutputTokens: 400}
 	valid := base + `,"text":` + format + "}"
@@ -117,6 +117,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const noThinking = BailianDescriptionPilotPolicy
 	const projectPlan = BailianProjectPlanPilotPolicy
 	const projectStep = aicapability.BailianProjectStepStructuredPolicy
+	const generalProduct = aicapability.BailianGeneralProductStructuredPolicy
 	for _, tc := range []struct {
 		name, fields, policy, effort string
 		outcome                      aicapability.InvocationOutcome
@@ -131,6 +132,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 		{"non-thinking project returned reasoning tokens", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, projectPlan, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"non-thinking project returned a reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, projectPlan, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"structured project step", success + `}`, projectStep, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"structured general product", success + `}`, generalProduct, "none", aicapability.InvocationSucceeded, nil, 22},
 		{"structured project step rejected reasoning", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, projectStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"non-thinking business success", success + `}`, BailianShortBusinessPolicy, "none", aicapability.InvocationSucceeded, nil, 22},
 		{"non-thinking business returned thinking", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, BailianShortBusinessPolicy, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
@@ -156,7 +158,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			if tc.policy == projectPlan {
 				operation = aicapability.OperationAIWorkbenchProjectPlan
 			}
-			if tc.policy == projectStep {
+			if aicapability.UsesBailianPlanningDecisionFormat(tc.policy) {
 				p.MaximumPromptTokens = 2400
 				require.True(t, ValidRouteShape(p, operation))
 				require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchProjectPlan))
@@ -170,9 +172,19 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			}
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
 				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p,
-				ChatProjectStep: tc.policy == projectStep}
+				ChatProjectStep: tc.policy == projectStep, ChatGeneralProduct: tc.policy == generalProduct}
 			quote, err := aicapability.QuoteText(input)
 			require.NoError(t, err)
+			if tc.policy == generalProduct {
+				mismatched := input
+				mismatched.ChatGeneralProduct, mismatched.ChatProjectStep = false, true
+				_, err := aicapability.QuoteText(mismatched)
+				require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
+				mismatched = input
+				mismatched.ChatProjectStep = true
+				_, err = aicapability.QuoteText(mismatched)
+				require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
+			}
 			if tc.policy == projectPlan {
 				oldInput := input
 				oldInput.Profile.AdapterPolicyVersion = "bailian-responses-no-thinking-project-plan-v1"
@@ -190,7 +202,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 					require.Equal(t, "Bearer fixture-key", req.Header.Get("Authorization"))
 					body, err := io.ReadAll(req.Body)
 					require.NoError(t, err)
-					if tc.policy == projectPlan || tc.policy == projectStep {
+					if tc.policy == projectPlan || aicapability.UsesBailianPlanningDecisionFormat(tc.policy) {
 						var wire struct {
 							Reasoning struct{ Effort string }
 							Text      struct {
@@ -204,7 +216,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 						require.NoError(t, json.Unmarshal(body, &wire))
 						require.Equal(t, "json_schema", wire.Text.Format.Type)
 						expectedName := "project_plan"
-						if tc.policy == projectStep {
+						if aicapability.UsesBailianPlanningDecisionFormat(tc.policy) {
 							expectedName = "decision"
 							require.Equal(t, []any{"mode", "assistant_text", "goal_summary"}, wire.Text.Format.Schema["required"])
 						}

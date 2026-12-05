@@ -148,6 +148,23 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		require.Equal(t, route.Profile.MaximumPromptTokens, project.Profile.MaximumPromptTokens)
 		require.Equal(t, route.Profile.MaximumCompletionTokens, project.Profile.MaximumCompletionTokens)
 
+		generalInput := plan
+		generalInput.ChatProjectStep = false
+		generalInput.ChatGeneralProduct = true
+		general, e := resolver.Resolve(ctx, generalInput)
+		require.NoError(t, e)
+		require.Equal(t, aicapability.BailianGeneralProductStructuredPolicy, general.Profile.AdapterPolicyVersion)
+		originalProfile := general.Profile
+		originalProfile.AdapterPolicyVersion = governed.BailianShortBusinessPolicy
+		require.Equal(t, route.Profile, originalProfile, "the output protocol cannot change the original price, credential or limits")
+		ambiguous := generalInput
+		ambiguous.ChatProjectStep = true
+		_, e = resolver.Resolve(ctx, ambiguous)
+		require.ErrorIs(t, e, governed.ErrNotDispatched)
+		ambiguous.ChatProjectStep, ambiguous.ChatTextSkill = false, true
+		_, e = resolver.Resolve(ctx, ambiguous)
+		require.ErrorIs(t, e, governed.ErrNotDispatched)
+
 		scope := d.BailianShortTaskVerificationScope(meta.ConnectionID, meta.Reference)
 		verified := f.revisions[scope]
 		replaced := verified
@@ -155,6 +172,9 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		f.revisions[scope] = replaced
 		plan.Profile = project.Profile
 		_, e = resolver.Resolve(ctx, plan)
+		require.ErrorIs(t, e, governed.ErrNotDispatched)
+		generalInput.Profile = general.Profile
+		_, e = resolver.Resolve(ctx, generalInput)
 		require.ErrorIs(t, e, governed.ErrNotDispatched)
 		require.Zero(t, calls.Load(), "an outdated receipt must stop before calling the supplier")
 		f.revisions[scope] = verified
@@ -193,9 +213,18 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		case 2048:
 			answer = `{"name":"fixture-title","displayName":"商品标题技能","description":"保留商品事实","instructions":"保留核实后的商品型号。"}`
 		case 400:
-			if len(wire.Text) != 0 {
-				require.JSONEq(t, aicapability.BailianProjectStepTextFormat, string(wire.Text))
-				require.Contains(t, wire.Input, `"title":true`)
+			if strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`) {
+				require.Empty(t, wire.Text, "saved text skills keep their display-text contract")
+				require.Contains(t, wire.Input, "Return actions.")
+				require.Contains(t, wire.Input, "Prepare the sales notes.")
+				answer = "- Prepare the sales notes."
+				break
+			}
+			if shortBusiness {
+				require.JSONEq(t, aicapability.BailianPlanningDecisionTextFormat, string(wire.Text))
+			}
+			require.Contains(t, wire.Instructions, "CLARIFY")
+			if strings.Contains(wire.Input, `"title":true`) {
 				require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
 				if strings.Contains(wire.Input, "只写英文标题，供我审核") {
 					answer = `{"mode":"READY","assistant_text":"请确认英文标题方案","goal_summary":"根据已选资料拟写英文标题"}`
@@ -204,13 +233,10 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				}
 				break
 			}
-			if strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`) {
-				require.Contains(t, wire.Input, "Return actions.")
-				require.Contains(t, wire.Input, "Prepare the sales notes.")
-				answer = "- Prepare the sales notes."
+			if strings.Contains(wire.Input, "检验无效规划回执") {
+				answer = `{"mode":"READY","assistant_text":"示例","goal_summary":"草拟描述","tool_calls":[]}`
 				break
 			}
-			require.Contains(t, wire.Instructions, "CLARIFY")
 			if !strings.Contains(wire.Input, "整理成英文商品描述和卖点") {
 				answer = `{"mode":"CLARIFY","assistant_text":"请补充描述要求","goal_summary":""}`
 			} else {
@@ -406,8 +432,18 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	require.EqualValues(t, 11, calls.Load(), string(skillResult))
 	request("POST", skillConversation+"/messages", skillKey, skillMessage)
 	require.EqualValues(t, 11, calls.Load(), "a private text skill shares the planning bound and reuses the original invocation")
+
+	invalidPath := newConversation() + "/messages"
+	invalidKey := uuid.NewString()
+	invalidMessage := workbenchMessageBody{Content: "检验无效规划回执", TaskSelection: &selected}
+	invalid := request("POST", invalidPath, invalidKey, invalidMessage)
+	require.Contains(t, string(invalid), `"state":"PLANNER_INVALID_OUTPUT"`)
+	require.Contains(t, string(invalid), `"proposalId":""`)
+	require.EqualValues(t, 12, calls.Load())
+	request("POST", invalidPath, invalidKey, invalidMessage)
+	require.EqualValues(t, 12, calls.Load(), "the rejected reply must not trigger another billed request")
 	var bucket struct{ Consumed, Reserved int64 }
 	require.NoError(t, app.agent.config.RunDB.Raw(`SELECT consumed, reserved FROM saas_organization_resource_buckets WHERE organization_id='B' AND resource_type='ai_point'`).Scan(&bucket).Error)
-	require.EqualValues(t, 11*(180*1000+45*3000), bucket.Consumed)
+	require.EqualValues(t, 12*(180*1000+45*3000), bucket.Consumed)
 	require.Zero(t, bucket.Reserved)
 }

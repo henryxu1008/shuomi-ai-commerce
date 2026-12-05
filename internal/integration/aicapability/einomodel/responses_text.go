@@ -91,15 +91,15 @@ func BailianShortBusinessPurpose(operation aicapability.Operation) bool {
 
 func bailianNonThinkingPolicy(policy string) bool {
 	return policy == BailianShortTaskVerificationPolicy || policy == BailianShortBusinessPolicy ||
-		policy == aicapability.BailianProjectStepStructuredPolicy || IsBailianPilotPolicy(policy)
+		aicapability.UsesBailianPlanningDecisionFormat(policy) || IsBailianPilotPolicy(policy)
 }
 
 func fixedResponsesTextFormat(policy string) string {
 	switch policy {
 	case BailianProjectPlanPilotPolicy:
 		return aicapability.BailianProjectPlanTextFormat
-	case aicapability.BailianProjectStepStructuredPolicy:
-		return aicapability.BailianProjectStepTextFormat
+	case aicapability.BailianProjectStepStructuredPolicy, aicapability.BailianGeneralProductStructuredPolicy:
+		return aicapability.BailianPlanningDecisionTextFormat
 	default:
 		return ""
 	}

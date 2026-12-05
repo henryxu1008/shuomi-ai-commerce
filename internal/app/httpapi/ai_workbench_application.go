@@ -396,14 +396,23 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	profile := route.Profile
 	if profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy &&
 		profile.PromptVersion == einoplanner.BailianProductContextPromptVersion {
-		projectStep, err := p.workbench.checkProjectStepPlanning(ctx, frozen)
-		if err != nil {
-			return nil, err
+		var structuredPolicy string
+		if frozen != nil && frozen.Scope.Kind == "general" {
+			routeInput.ChatGeneralProduct = true
+			structuredPolicy = aicapability.BailianGeneralProductStructuredPolicy
+		} else {
+			projectStep, err := p.workbench.checkProjectStepPlanning(ctx, frozen)
+			if err != nil {
+				return nil, err
+			}
+			if projectStep {
+				routeInput.ChatProjectStep = true
+				structuredPolicy = aicapability.BailianProjectStepStructuredPolicy
+			}
 		}
-		if projectStep {
-			routeInput.ChatProjectStep = true
+		if structuredPolicy != "" {
 			route, routeErr = p.routes.Resolve(ctx, routeInput)
-			if routeErr != nil || route.Profile.AdapterPolicyVersion != aicapability.BailianProjectStepStructuredPolicy {
+			if routeErr != nil || route.Profile.AdapterPolicyVersion != structuredPolicy {
 				return unavailable()
 			}
 			profile = route.Profile

@@ -2,9 +2,14 @@ package aicapability
 
 const BailianProjectPlanStructuredPolicy = "bailian-responses-no-thinking-project-plan-v2"
 const BailianProjectStepStructuredPolicy = "bailian-responses-no-thinking-project-step-v1"
+const BailianGeneralProductStructuredPolicy = "bailian-responses-no-thinking-general-product-v1"
 
-// BailianProjectStepTextFormat is the fixed Responses shape for one planning decision.
-const BailianProjectStepTextFormat = `{"format":{"type":"json_schema","name":"decision","strict":true,"schema":` +
+func UsesBailianPlanningDecisionFormat(policy string) bool {
+	return policy == BailianProjectStepStructuredPolicy || policy == BailianGeneralProductStructuredPolicy
+}
+
+// BailianPlanningDecisionTextFormat is the fixed Responses shape for one planning decision.
+const BailianPlanningDecisionTextFormat = `{"format":{"type":"json_schema","name":"decision","strict":true,"schema":` +
 	`{"type":"object","additionalProperties":false,"required":["mode","assistant_text","goal_summary"],"properties":{` +
 	`"mode":{"type":"string","enum":["CLARIFY","READY"]},"assistant_text":{"type":"string"},"goal_summary":{"type":"string"}}}}}`
 
