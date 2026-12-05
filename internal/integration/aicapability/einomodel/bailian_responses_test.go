@@ -96,12 +96,27 @@ func TestBailianProjectPlanWireRequiresTheFixedOutputFormat(t *testing.T) {
 	require.False(t, validResponsesTextWire([]byte(request(format)), cfg))
 }
 
+func TestBailianProjectStepWireRequiresTheDecisionSchema(t *testing.T) {
+	const policy = aicapability.BailianProjectStepStructuredPolicy
+	const format = aicapability.BailianProjectStepTextFormat
+	const base = `{"model":"qwen4-max","input":"project","instructions":"plan","reasoning":{"effort":"none"},"max_output_tokens":400,"store":false,"background":false`
+	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", AdapterPolicyVersion: policy, MaximumOutputTokens: 400}
+	valid := base + `,"text":` + format + "}"
+	require.True(t, validResponsesTextWire([]byte(valid), cfg))
+	require.False(t, validResponsesTextWire([]byte(base+"}"), cfg))
+	require.False(t, validResponsesTextWire([]byte(strings.Replace(valid, format, aicapability.BailianProjectPlanTextFormat, 1)), cfg))
+	require.False(t, validResponsesTextWire([]byte(strings.Replace(valid, `"none"`, `"medium"`, 1)), cfg))
+	cfg.AdapterPolicyVersion = BailianShortBusinessPolicy
+	require.False(t, validResponsesTextWire([]byte(valid), cfg))
+}
+
 func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 	const sample = `{"id":"fixture","model":"qwen4-max","service_tier":"default",%s}`
 	const success = `"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"fixture"}]}],"usage":{"input_tokens":103,"output_tokens":22,"total_tokens":125`
 	const noThinking = BailianDescriptionPilotPolicy
 	const projectPlan = BailianProjectPlanPilotPolicy
+	const projectStep = aicapability.BailianProjectStepStructuredPolicy
 	for _, tc := range []struct {
 		name, fields, policy, effort string
 		outcome                      aicapability.InvocationOutcome
@@ -115,6 +130,8 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 		{"non-thinking project success", success + `}`, projectPlan, "none", aicapability.InvocationSucceeded, nil, 22},
 		{"non-thinking project returned reasoning tokens", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, projectPlan, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"non-thinking project returned a reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, projectPlan, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"structured project step", success + `}`, projectStep, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"structured project step rejected reasoning", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, projectStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"non-thinking business success", success + `}`, BailianShortBusinessPolicy, "none", aicapability.InvocationSucceeded, nil, 22},
 		{"non-thinking business returned thinking", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, BailianShortBusinessPolicy, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"non-thinking business contradictory usage", success + `,"output_tokens_details":{"reasoning_tokens":23}}`, BailianShortBusinessPolicy, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
@@ -139,6 +156,12 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			if tc.policy == projectPlan {
 				operation = aicapability.OperationAIWorkbenchProjectPlan
 			}
+			if tc.policy == projectStep {
+				p.MaximumPromptTokens = 2400
+				require.True(t, ValidRouteShape(p, operation))
+				require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchProjectPlan))
+				require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchSkillAuthoring))
+			}
 			if tc.policy == BailianShortBusinessPolicy {
 				require.True(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchChatPlan))
 				require.True(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchSkillAuthoring))
@@ -146,7 +169,8 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				require.False(t, ValidRouteShape(p, aicapability.OperationProductContentDecision))
 			}
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
-				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p}
+				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p,
+				ChatProjectStep: tc.policy == projectStep}
 			quote, err := aicapability.QuoteText(input)
 			require.NoError(t, err)
 			if tc.policy == projectPlan {
@@ -166,9 +190,10 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 					require.Equal(t, "Bearer fixture-key", req.Header.Get("Authorization"))
 					body, err := io.ReadAll(req.Body)
 					require.NoError(t, err)
-					if tc.policy == projectPlan {
+					if tc.policy == projectPlan || tc.policy == projectStep {
 						var wire struct {
-							Text struct {
+							Reasoning struct{ Effort string }
+							Text      struct {
 								Format struct {
 									Type, Name string
 									Strict     bool
@@ -178,7 +203,13 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 						}
 						require.NoError(t, json.Unmarshal(body, &wire))
 						require.Equal(t, "json_schema", wire.Text.Format.Type)
-						require.Equal(t, "project_plan", wire.Text.Format.Name)
+						expectedName := "project_plan"
+						if tc.policy == projectStep {
+							expectedName = "decision"
+							require.Equal(t, []any{"mode", "assistant_text", "goal_summary"}, wire.Text.Format.Schema["required"])
+						}
+						require.Equal(t, expectedName, wire.Text.Format.Name)
+						require.Equal(t, "none", wire.Reasoning.Effort)
 						require.True(t, wire.Text.Format.Strict)
 						require.Equal(t, "object", wire.Text.Format.Schema["type"])
 						require.Equal(t, false, wire.Text.Format.Schema["additionalProperties"])

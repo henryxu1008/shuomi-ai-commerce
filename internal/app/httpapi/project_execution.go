@@ -310,3 +310,24 @@ func (a *aiWorkbenchApplication) authorizeProjectProposal(ctx context.Context, o
 	}
 	return aiworkbench.WithProjectStepConfirmation(ctx, approval), nil
 }
+
+func (a *aiWorkbenchApplication) checkProjectStepPlanning(ctx context.Context, frozen *aiworkbench.FrozenScope) (bool, error) {
+	if a == nil || a.store == nil || a.projectExecution == nil || frozen == nil || frozen.Scope.Kind != "project" {
+		return false, nil
+	}
+	step, managed, err := a.store.ProjectStepForConversation(ctx, frozen.Owner, frozen.ConversationID)
+	if err != nil || !managed {
+		return false, err
+	}
+	if step.ProjectID != frozen.Scope.ProjectID || step.MemberID != frozen.MemberID {
+		return false, aiworkbench.ErrProjectStepApprovalRequired
+	}
+	err = a.projectExecution.CheckProjectStepPlanning(ctx, pc.Scope{
+		OrganizationID: frozen.Owner.OrganizationID, ActorID: frozen.Owner.ActorID,
+	}, pc.StepAdmission{ProjectID: step.ProjectID, RoundID: step.RoundID, MemberID: step.MemberID,
+		Version: step.Version, StepIntent: pc.StepIntent{StepID: step.StepID}})
+	if errors.Is(err, pc.ErrExecutionOrder) || errors.Is(err, pc.ErrArchived) {
+		return false, aiworkbench.ErrProjectStepApprovalRequired
+	}
+	return err == nil, err
+}

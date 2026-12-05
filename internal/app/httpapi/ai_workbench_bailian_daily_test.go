@@ -139,14 +139,21 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		require.NoError(t, e)
 		require.Equal(t, governed.BailianResponsesPolicy, personal.Profile.AdapterPolicyVersion)
 		require.Equal(t, route.Profile.RoutingPolicyVersion, personal.Profile.RoutingPolicyVersion)
+		plan.ChatTextSkill = false
+		plan.ChatProjectStep = true
+		project, e := resolver.Resolve(ctx, plan)
+		require.NoError(t, e)
+		require.Equal(t, aicapability.BailianProjectStepStructuredPolicy, project.Profile.AdapterPolicyVersion)
+		require.Equal(t, route.Profile.RoutingPolicyVersion, project.Profile.RoutingPolicyVersion)
+		require.Equal(t, route.Profile.MaximumPromptTokens, project.Profile.MaximumPromptTokens)
+		require.Equal(t, route.Profile.MaximumCompletionTokens, project.Profile.MaximumCompletionTokens)
 
 		scope := d.BailianShortTaskVerificationScope(meta.ConnectionID, meta.Reference)
 		verified := f.revisions[scope]
 		replaced := verified
 		replaced.ID = "subsequent-verification"
 		f.revisions[scope] = replaced
-		plan.ChatTextSkill = false
-		plan.Profile = route.Profile
+		plan.Profile = project.Profile
 		_, e = resolver.Resolve(ctx, plan)
 		require.ErrorIs(t, e, governed.ErrNotDispatched)
 		require.Zero(t, calls.Load(), "an outdated receipt must stop before calling the supplier")
@@ -166,6 +173,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			Store               *bool
 			Background          *bool
 			Reasoning           struct{ Effort string }
+			Text                json.RawMessage
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
 		expectedEffort := "medium"
@@ -185,6 +193,17 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		case 2048:
 			answer = `{"name":"fixture-title","displayName":"商品标题技能","description":"保留商品事实","instructions":"保留核实后的商品型号。"}`
 		case 400:
+			if len(wire.Text) != 0 {
+				require.JSONEq(t, aicapability.BailianProjectStepTextFormat, string(wire.Text))
+				require.Contains(t, wire.Input, `"title":true`)
+				require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
+				if strings.Contains(wire.Input, "只写英文标题，供我审核") {
+					answer = `{"mode":"READY","assistant_text":"请确认英文标题方案","goal_summary":"根据已选资料拟写英文标题"}`
+				} else {
+					answer = `{"mode":"CLARIFY","assistant_text":"你希望先处理哪个字段？","goal_summary":""}`
+				}
+				break
+			}
 			if strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`) {
 				require.Contains(t, wire.Input, "Return actions.")
 				require.Contains(t, wire.Input, "Prepare the sales notes.")

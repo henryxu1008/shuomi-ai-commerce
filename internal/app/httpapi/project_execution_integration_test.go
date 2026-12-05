@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	ph "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter/httpapi"
@@ -27,7 +28,7 @@ import (
 )
 
 func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
-	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32) {
+	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, structuredPlanningOnly bool) {
 	t.Helper()
 	ctx := context.Background()
 	require.NoError(t, ps.InstallSchema(owner))
@@ -139,6 +140,39 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 	require.NotEqual(t, chatLink, newLink)
 	require.Equal(t, before, calls.Load())
 	require.Equal(t, planningBefore, planningCalls.Load())
+	if structuredPlanningOnly {
+		selection.Parameters.Title, selection.Parameters.Description, selection.Parameters.SellingPoints = true, false, false
+		chatID := strings.TrimPrefix(newLink, "/workbench/ai/chat/")
+		msgPath := workbenchChatBase + "/" + chatID + "/messages"
+		message := map[string]any{"content": "先讨论这个商品", "taskSelection": selection}
+		var result struct{ State, ProposalID string }
+		require.NoError(t, json.Unmarshal(request("POST", msgPath, uuid.NewString(), 0, message, 200), &result))
+		require.Equal(t, "COMPLETE", result.State)
+		require.Empty(t, result.ProposalID)
+		message["content"] = "只写英文标题，供我审核"
+		key := uuid.NewString()
+		raw := request("POST", msgPath, key, 0, message, 200)
+		require.NoError(t, json.Unmarshal(raw, &result))
+		require.NotEmpty(t, result.ProposalID)
+		workbenchScope := aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
+		command, err := chat.store.GetCommand(actor, workbenchScope, key)
+		require.NoError(t, err)
+		var profile aicapability.ModelProfile
+		require.NoError(t, json.Unmarshal(command.ModelProfile, &profile))
+		require.Equal(t, aicapability.BailianProjectStepStructuredPolicy, profile.AdapterPolicyVersion)
+		proposal, err := chat.store.GetProposal(actor, workbenchScope, result.ProposalID)
+		require.NoError(t, err)
+		require.Equal(t, selection.Parameters, proposal.ContentSelection)
+		require.Equal(t, before+2, calls.Load())
+		replayed := request("POST", msgPath, key, 0, message, 200)
+		require.Contains(t, string(replayed), result.ProposalID)
+		require.Equal(t, before+2, calls.Load())
+		control(read(pc.StatusActive), "pause", "", nil, 200)
+		rejected := request("POST", msgPath, uuid.NewString(), 0, message, 409)
+		require.JSONEq(t, `{"code":"PROJECT_STEP_NOT_AVAILABLE","messageAccepted":false}`, string(rejected))
+		require.Equal(t, before+2, calls.Load())
+		return
+	}
 	prepareProposal := func(link string) (string, string) {
 		t.Helper()
 		chatID := strings.TrimPrefix(link, "/workbench/ai/chat/")
@@ -214,6 +248,18 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 	step, found, err := chat.store.ProjectStepForConversation(actor, workbenchScope, oldChat)
 	require.NoError(t, err)
 	require.True(t, found)
+	planningScope := aiworkbench.FrozenScope{
+		Owner: workbenchScope, ConversationID: oldChat, MemberID: step.MemberID,
+		Scope: aiworkbench.BusinessScope{Kind: "project", ProjectID: step.ProjectID},
+	}
+	managed, err := chat.checkProjectStepPlanning(actor, &planningScope)
+	require.NoError(t, err)
+	require.True(t, managed)
+	unbound := planningScope
+	unbound.ConversationID = uuid.NewString()
+	managed, err = chat.checkProjectStepPlanning(actor, &unbound)
+	require.NoError(t, err)
+	require.False(t, managed)
 	oldProposal, err := chat.store.GetProposal(actor, workbenchScope, oldProposalID)
 	require.NoError(t, err)
 	intent := pc.StepIntent{StepID: step.StepID, ConversationID: oldChat, ProposalID: oldProposalID, ProposalDigest: oldProposal.Digest, Key: uuid.NewString()}
@@ -224,6 +270,9 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 	request("PATCH", base, uuid.NewString(), read(pc.StatusActive).Revision,
 		pc.Fields{Title: copyView.Title, Goal: "original project goal with a confirmed adjustment", Kind: copyView.Kind}, 200)
 	control(read(pc.StatusConfirmation), "reconfirm", "", nil, 200)
+	managed, err = chat.checkProjectStepPlanning(actor, &planningScope)
+	require.ErrorIs(t, err, aiworkbench.ErrProjectStepApprovalRequired)
+	require.False(t, managed)
 	sealed, err := chat.store.ReadProjectStepSeal(actor, workbenchScope, aiworkbench.ProjectStepConfirmation{
 		Step: step, ConversationID: oldChat, ProposalID: oldProposalID, ProposalDigest: oldProposal.Digest, Key: intent.Key,
 	})
