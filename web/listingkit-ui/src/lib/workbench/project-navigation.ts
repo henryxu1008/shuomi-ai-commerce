@@ -4,7 +4,7 @@ export const projectCenterPath = "/workbench/ai/projects";
 export const projectSearchMaxLength = 256;
 
 const projectLists = {
-  active: projectCenterPath,
+  active: projectCenterPath + "/active",
   recent: projectCenterPath + "/recent",
   archived: projectCenterPath + "/archived",
 } as const;
