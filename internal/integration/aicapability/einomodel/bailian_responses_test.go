@@ -1,6 +1,7 @@
 package einomodel
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
 
@@ -117,6 +119,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const noThinking = BailianDescriptionPilotPolicy
 	const projectPlan = BailianProjectPlanPilotPolicy
 	const projectStep = aicapability.BailianProjectStepStructuredPolicy
+	const briefStep = aicapability.BailianBriefProjectStepPolicy
 	for _, tc := range []struct {
 		name, fields, policy, effort string
 		outcome                      aicapability.InvocationOutcome
@@ -132,6 +135,11 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 		{"non-thinking project returned a reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, projectPlan, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"structured project step", success + `}`, projectStep, "none", aicapability.InvocationSucceeded, nil, 22},
 		{"structured project step rejected reasoning", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, projectStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"brief project step", success + `}`, briefStep, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"output_token_limit", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120}`, briefStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 32},
+		{"non_thinking_has_reasoning", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, briefStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"response_not_completed", `"status":"incomplete","incomplete_details":{"reason":"private-reason"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120}`, briefStep, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
+		{"invalid_completed_output", `"status":"completed","usage":{"input_tokens":88,"output_tokens":20,"total_tokens":108}`, briefStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 20},
 		{"non-thinking business success", success + `}`, BailianShortBusinessPolicy, "none", aicapability.InvocationSucceeded, nil, 22},
 		{"non-thinking business returned thinking", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, BailianShortBusinessPolicy, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"non-thinking business contradictory usage", success + `,"output_tokens_details":{"reasoning_tokens":23}}`, BailianShortBusinessPolicy, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
@@ -156,7 +164,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			if tc.policy == projectPlan {
 				operation = aicapability.OperationAIWorkbenchProjectPlan
 			}
-			if tc.policy == projectStep {
+			if tc.policy == projectStep || tc.policy == briefStep {
 				p.MaximumPromptTokens = 2400
 				require.True(t, ValidRouteShape(p, operation))
 				require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchProjectPlan))
@@ -170,7 +178,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			}
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
 				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p,
-				ChatProjectStep: tc.policy == projectStep}
+				ChatProjectStep: tc.policy == projectStep || tc.policy == briefStep}
 			quote, err := aicapability.QuoteText(input)
 			require.NoError(t, err)
 			if tc.policy == projectPlan {
@@ -181,7 +189,10 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				require.EqualValues(t, len(aicapability.BailianProjectPlanTextFormat), quote.MaximumTokens-oldQuote.MaximumTokens)
 			}
 			ledger, sends := &recordingLedger{}, 0
-			executor := &Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+			var diagnosticLog bytes.Buffer
+			logger := logrus.New()
+			logger.SetOutput(&diagnosticLog)
+			executor := &Executor{Ledger: ledger, Logger: logrus.NewEntry(logger), Admission: NewBoundedAdmission(), Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
 				return QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: p, Endpoint: endpoint, APIKey: "fixture-key"}, nil
 			}, Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
 				BaseTransport: imageFixtureTransport(func(req *http.Request) (*http.Response, error) {
@@ -190,7 +201,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 					require.Equal(t, "Bearer fixture-key", req.Header.Get("Authorization"))
 					body, err := io.ReadAll(req.Body)
 					require.NoError(t, err)
-					if tc.policy == projectPlan || tc.policy == projectStep {
+					if tc.policy == projectPlan || tc.policy == projectStep || tc.policy == briefStep {
 						var wire struct {
 							Reasoning struct{ Effort string }
 							Text      struct {
@@ -207,6 +218,11 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 						if tc.policy == projectStep {
 							expectedName = "decision"
 							require.Equal(t, []any{"mode", "assistant_text", "goal_summary"}, wire.Text.Format.Schema["required"])
+						} else if tc.policy == briefStep {
+							expectedName = "decision"
+							require.Equal(t, []any{"mode", "text"}, wire.Text.Format.Schema["required"])
+							props := wire.Text.Format.Schema["properties"].(map[string]any)
+							require.Equal(t, map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(aicapability.BailianBriefProjectStepTextMaxRunes)}, props["text"])
 						}
 						require.Equal(t, expectedName, wire.Text.Format.Name)
 						require.Equal(t, "none", wire.Reasoning.Effort)
@@ -221,6 +237,14 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				})}
 			out, err := executor.Generate(context.Background(), input, quote, func(string) error { return nil })
 			require.ErrorIs(t, err, tc.want)
+			if tc.policy == briefStep {
+				if tc.want != nil {
+					require.Contains(t, diagnosticLog.String(), "project_step_output="+tc.name)
+				} else {
+					require.NotContains(t, diagnosticLog.String(), "project_step_output=")
+				}
+				require.NotContains(t, diagnosticLog.String(), "private-reason")
+			}
 			require.Equal(t, 1, sends)
 			last := ledger.records[len(ledger.records)-1]
 			require.Equal(t, tc.outcome, last.Outcome)

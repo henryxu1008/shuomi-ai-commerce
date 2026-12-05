@@ -290,14 +290,14 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += int64(len(BailianProjectPlanTextFormat))
 		wireBound += len(BailianProjectPlanTextFormat)
 	}
-	if input.Profile.AdapterPolicyVersion == BailianProjectStepStructuredPolicy {
+	if format := BailianProjectStepFormat(input.Profile.AdapterPolicyVersion); format != "" {
 		if !input.ChatProjectStep || input.ChatTextSkill || input.Operation != OperationAIWorkbenchChatPlan ||
 			input.Profile.AdapterKind != "bailian-responses" || input.Profile.BillingMode == ModelUsageOnly || input.Image != nil {
 			return TextQuote{}, ErrTextEnvelope
 		}
 		// Identity and JSON escaping remain in the quote hash. This adapter
 		// estimates the text the model sees, with the fixed schema and framing.
-		formatBytes := len(BailianProjectStepTextFormat)
+		formatBytes := len(format)
 		promptBound = int64(len(input.System) + len(input.Prompt) + formatBytes + framingBytes)
 		wireBound += formatBytes
 	}
