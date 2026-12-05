@@ -156,6 +156,16 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	// Keep the application port available for exact old receipt reads even if
 	// the deployment profile is closed. Prepare refuses every new script intent
 	// without an admitted executor, before Quote/Claim/model dispatch.
-	a.runtime, err = einoruntime.New(einoruntime.Config{Script: a, Definition: definition, Tools: definitions, Model: model, Gateway: a, Validator: validator, Authorizer: a, Store: guard})
+	runtimeConfig := einoruntime.Config{Script: a, Definition: definition, Tools: definitions, Model: model, Gateway: a, Validator: validator, Authorizer: a, Store: guard}
+	a.runtime, err = einoruntime.New(runtimeConfig)
+	if err != nil {
+		return nil, err
+	}
+	if a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
+		runtimeConfig.Script = nil
+		runtimeConfig.SingleCallReadOnly = true
+		runtimeConfig.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}
+		a.descriptionPilotFixed, err = einoruntime.New(runtimeConfig)
+	}
 	return a, err
 }

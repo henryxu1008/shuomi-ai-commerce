@@ -77,14 +77,14 @@ func (r *revocableOwnProductReader) ReadItemForExecution(ctx context.Context, pr
 }
 
 func TestChatContentTasksUseOriginalOwnersForMultipleSources(t *testing.T) {
-	for _, mode := range []string{"content flow chat", "own content chat", "own content chat full_access", "full runtime content flow chat", "full runtime own content chat", "full runtime content flow chat mini", "full runtime content flow chat managed-mini", "content flow chat managed-compatible", "own content chat qwen pilot"} {
+	for _, mode := range []string{"content flow chat", "own content chat", "own content chat full_access", "full runtime content flow chat", "full runtime own content chat", "full runtime content flow chat mini", "full runtime content flow chat managed-mini", "content flow chat managed-compatible", "own content chat qwen pilot", "own content chat qwen pilot oversize", "own content chat qwen pilot insufficient"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
 	}
 }
 
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
-func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool) {
+func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string) {
 	ctx := context.Background()
 	a := m.application.content
 	miniRuntime := a.config.ContentTextPolicies["B"].Profile.AdapterPolicyVersion == governed.OpenAIMiniTextAdapterPolicy
@@ -125,7 +125,19 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	}
 	var binding agent.Binding
 	if own {
-		saved, e := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &collection.OwnProduct{Title: "Saved own product", Description: "Saved own product description", Images: []string{"https://images.example.org/own.png"}}})
+		product := collection.OwnProduct{Title: "Saved own product", Description: "Saved own product description", Images: []string{"https://images.example.org/own.png"}}
+		if a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
+			product.Images[0] = "https://images.example.org/own.png?asset=" + strings.Repeat("a", 950)
+			product.Variants = []collection.OwnVariant{
+				{SourceID: "black-m", SKU: "black-m", Currency: "CNY", Attributes: map[string]string{"color": "black", "size": "M"}},
+				{SourceID: "white-m", SKU: "white-m", Currency: "CNY", Attributes: map[string]string{"color": "white", "size": "M"}},
+				{SourceID: "black-l", SKU: "black-l", Currency: "CNY", Attributes: map[string]string{"color": "black", "size": "L"}},
+			}
+			if pilotScenario == " oversize" {
+				product.Description += strings.Repeat(" Additional saved product specification.", 112)
+			}
+		}
+		saved, e := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
 		require.NoError(t, e)
 		source, e := a.ownSource(actor, authidentity.AuthenticatedIdentity{TenantID: "B", EffectiveOrganizationID: "B", UserID: "admin", EffectiveMemberID: "member-B-admin", Roles: []string{"listingkit_admin"}, TokenExpiresAt: time.Now().Add(time.Hour)}, saved.ItemID, nil)
 		require.NoError(t, e)
@@ -342,7 +354,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return raw
 	}
 	if a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
-		testDescriptionPilotViaWorkbench(t, server, app, selected, calls)
+		testDescriptionPilotViaWorkbench(t, server, app, selected, calls, pilotScenario)
 		return
 	}
 	var ledgerBefore map[string]string

@@ -98,7 +98,7 @@ func newBailianWorkbenchFixture(t *testing.T, secrets credential.SecretReader) *
 	}}
 }
 
-func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32) {
+func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32, insufficient bool) {
 	t.Helper()
 	now := time.Now().UTC()
 	f := newBailianWorkbenchFixture(t, settings.ChannelCredentials)
@@ -158,12 +158,19 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 			require.NotContains(t, wire.Instructions, "assistant_text")
 			answer = `{"goal":"整理简短的英文商品描述"}`
 		case 2:
-			answer = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
-		case 3:
 			require.Contains(t, wire.Input, "Saved own product description")
+			require.Contains(t, wire.Input, "black-m")
+			require.Contains(t, wire.Input, "white-m")
+			require.Contains(t, wire.Input, "black-l")
+			require.NotContains(t, wire.Input, "images.example.org")
+			require.NotContains(t, wire.Input, "pilot-fixture-1")
 			body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
 			require.NoError(t, err)
-			answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "description")
+			if insufficient {
+				answer = `{"Kind":"interrupt","Unresolved":["Fabric composition is unavailable."]}`
+			} else {
+				answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "description")
+			}
 		default:
 			return nil, fmt.Errorf("unexpected trial dispatch %d", n)
 		}
@@ -172,7 +179,7 @@ func configureDescriptionPilotFixture(t *testing.T, settings *ProductAgentDepend
 	})
 }
 
-func testDescriptionPilotViaWorkbench(t *testing.T, server *httptest.Server, app *aiWorkbenchApplication, selected aiworkbench.TaskSelection, calls *atomic.Int32) {
+func testDescriptionPilotViaWorkbench(t *testing.T, server *httptest.Server, app *aiWorkbenchApplication, selected aiworkbench.TaskSelection, calls *atomic.Int32, pilotScenario string) {
 	t.Helper()
 	create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
 	var conversation struct{ Conversation aiworkbench.Conversation }
@@ -190,7 +197,7 @@ func testDescriptionPilotViaWorkbench(t *testing.T, server *httptest.Server, app
 	var page struct{ ShortDescriptionPilot *descriptionPilotOffer }
 	require.NoError(t, json.Unmarshal(request("GET", base, "", "", 200), &page))
 	require.NotNil(t, page.ShortDescriptionPilot)
-	require.EqualValues(t, 18_400_000, page.ShortDescriptionPilot.MaximumPoints)
+	require.EqualValues(t, 11_000_000, page.ShortDescriptionPilot.MaximumPoints)
 	require.Equal(t, pilot.Scope.CommandKey, page.ShortDescriptionPilot.CommandKey)
 
 	selected.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}
@@ -237,22 +244,45 @@ func testDescriptionPilotViaWorkbench(t *testing.T, server *httptest.Server, app
 	confirmKey := uuid.NewString()
 	require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, "", 200), &result))
 	require.NotEmpty(t, result.Task.ID)
-	require.EqualValues(t, 3, calls.Load())
+	wantCalls := int32(2)
+	if pilotScenario == " insufficient" {
+		var detail struct{ Task workbenchTaskView }
+		raw := request("GET", workbenchTaskBase+"/"+result.Task.ID, "", "", 200)
+		require.NoError(t, json.Unmarshal(raw, &detail))
+		require.Equal(t, "description_evidence_missing", detail.Task.Reason)
+		require.Contains(t, string(raw), "Fabric composition is unavailable.")
+		require.Empty(t, detail.Task.ReviewID)
+		require.False(t, detail.Task.CanResume)
+		require.False(t, detail.Task.CanStart)
+	}
+	if pilotScenario == " oversize" {
+		wantCalls = 1
+		var detail struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(request("GET", workbenchTaskBase+"/"+result.Task.ID, "", "", 200), &detail))
+		require.Equal(t, "description_input_limit", detail.Task.Reason)
+		require.Empty(t, detail.Task.ReviewID)
+		require.False(t, detail.Task.CanResume)
+		require.False(t, detail.Task.CanStart)
+	}
+	require.Equal(t, wantCalls, calls.Load())
 	app.agent.config.PlatformChannels.DescriptionPilot = nil
 	request("POST", confirm, confirmKey, "", 200)
-	require.EqualValues(t, 3, calls.Load())
-
-	var reviewed struct{ Task workbenchTaskView }
-	require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+result.Task.ID+"/review", uuid.NewString(), "", 200), &reviewed))
-	require.NotEmpty(t, reviewed.Task.ReviewID)
-	require.False(t, reviewed.Task.CanResume)
-	require.EqualValues(t, 3, calls.Load(), "completed draft remains available when the deployment grant is removed")
+	require.Equal(t, wantCalls, calls.Load())
+	if pilotScenario == "" {
+		var reviewed struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+result.Task.ID+"/review", uuid.NewString(), "", 200), &reviewed))
+		require.NotEmpty(t, reviewed.Task.ReviewID)
+		require.False(t, reviewed.Task.CanResume)
+		require.Equal(t, wantCalls, calls.Load(), "completed draft remains available when the deployment grant is removed")
+	}
 	var bucket struct{ Available, Consumed, Reserved int64 }
 	require.NoError(t, app.agent.config.RunDB.Raw(`SELECT available, consumed, reserved FROM saas_organization_resource_buckets WHERE organization_id = ? AND resource_type = 'ai_point'`, "B").Scan(&bucket).Error)
-	require.EqualValues(t, 2_400_000, bucket.Consumed)
-	require.EqualValues(t, 27_600_000, bucket.Available)
+	require.EqualValues(t, 800_000*int64(wantCalls), bucket.Consumed)
+	require.EqualValues(t, 30_000_000-800_000*int64(wantCalls), bucket.Available)
 	require.Zero(t, bucket.Reserved)
-	var committed int64
+	var reservations, committed int64
+	require.NoError(t, app.agent.config.RunDB.Raw(`SELECT count(*) FROM saas_organization_resource_reservations WHERE organization_id = ?`, "B").Scan(&reservations).Error)
+	require.EqualValues(t, wantCalls, reservations, "oversize evidence does not create a generation reservation")
 	require.NoError(t, app.agent.config.RunDB.Raw(`SELECT count(*) FROM saas_organization_resource_reservations WHERE organization_id = ? AND state = 'committed'`, "B").Scan(&committed).Error)
-	require.EqualValues(t, 3, committed)
+	require.EqualValues(t, wantCalls, committed)
 }

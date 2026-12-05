@@ -56,8 +56,8 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 		{"initial decision", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
 		{"canonical read needs more evidence", 2, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
 		{"wider budget retains optional reads", 3, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "ja-JP", Title: true, SellingPoints: true}},
-		{"short description pilot", 2, true, true, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
-		{"pilot rejects other content fields", 2, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}},
+		{"short description pilot", 1, true, true, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
+		{"pilot rejects other content fields", 1, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}},
 		{"pilot rejects an increased call limit", 3, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,7 +98,7 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 			}
 			input := agent.ModelInput{WorkbenchContextRef: workbench, GoalSummary: goal, ContentSelection: selection, ModeSnapshotRef: mode, ConfigurationSnapshotRef: agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: uuid.NewString(), Digest: strings.Repeat("a", 64)}, Binding: binding, PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: profile.PromptVersion, AgentID: agentconfig.ContentAgentID, AgentVersion: agentconfig.ContentAgentVersion, AgentRunID: uuid.NewString()}
 			if tc.canonical {
-				input.History = []agent.Observation{{Tool: commercetool.ToolRef{ID: "product.canonical.inspect", Version: "v2.0.0"}, Output: json.RawMessage(`{"product_key":"product","catalog_version":"1","catalog_publication_id":"publication","snapshot":{"title":"T-shirt","description":"三规格：黑M、黑L、白M","variants":[{"attributes":[{"name":"颜色","value":"黑"},{"name":"尺码","value":"M"}]},{"attributes":[{"name":"颜色","value":"黑"},{"name":"尺码","value":"L"}]},{"attributes":[{"name":"颜色","value":"白"},{"name":"尺码","value":"M"}]}],"sources":[{"detail":"source-1"}]}}`)}}
+				input.History = []agent.Observation{{Tool: commercetool.ToolRef{ID: "product.canonical.inspect", Version: "v2.0.0"}, CallID: "catalog-read", AuditStatus: commercetool.AuditStatusRecorded, Output: json.RawMessage(`{"product_key":"product","catalog_version":"1","catalog_publication_id":"publication","snapshot":{"title":"T-shirt","description":"三规格：黑M、黑L、白M","variants":[{"attributes":[{"name":"颜色","value":"黑"},{"name":"尺码","value":"M"}]},{"attributes":[{"name":"颜色","value":"黑"},{"name":"尺码","value":"L"}]},{"attributes":[{"name":"颜色","value":"白"},{"name":"尺码","value":"M"}]}],"sources":[{"detail":"source-1"}]}}`)}}
 			}
 			quote, err := model.Quote(ctx, input)
 			if tc.rejected {
@@ -123,7 +123,11 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 				AllowedTools []commercetool.ToolRef
 			}
 			require.NoError(t, json.Unmarshal([]byte(executor.input.Prompt), &dispatched))
-			require.Equal(t, tools, dispatched.AllowedTools, "prompt guidance must not change tool authority")
+			if tc.pilot {
+				require.Empty(t, dispatched.AllowedTools)
+			} else {
+				require.Equal(t, tools, dispatched.AllowedTools, "prompt guidance must not change tool authority")
+			}
 			require.Equal(t, selection, dispatched.Input.ContentSelection)
 			require.Equal(t, goal, dispatched.Input.GoalSummary)
 			if tc.pilot {
@@ -136,11 +140,14 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 				readQuote, err := model.Quote(ctx, readInput)
 				require.NoError(t, err)
 				require.LessOrEqual(t, readQuote.Tokens, int64(6800))
+				readInput.UpperBound = readQuote
+				_, err = model.Decide(ctx, readInput)
+				require.ErrorIs(t, err, agent.ErrUnavailable, "a pre-confirmation estimate cannot dispatch")
 				largeInput := input
 				largeInput.History = append([]agent.Observation(nil), input.History...)
-				largeInput.History[0].Output = json.RawMessage(`{"snapshot":{"description":"Cotton T-shirt","sources":[{"detail":"source-1"}],"specifications":{"material":"` + strings.Repeat("M", promptEvidenceBytes) + `"}}}`)
+				largeInput.History[0].Output = json.RawMessage(`{"product_key":"product","catalog_version":"1","catalog_publication_id":"publication","snapshot":{"description":"Cotton T-shirt","sources":[{"detail":"source-1"}],"specifications":{"technical":{"material":"` + strings.Repeat("M", promptEvidenceBytes) + `"}}}}`)
 				_, err = model.Quote(ctx, largeInput)
-				require.ErrorIs(t, err, agent.ErrInvalid, "do not silently omit oversized specifications")
+				require.ErrorIs(t, err, agent.ErrDescriptionInputLimit, "do not silently omit oversized specifications")
 				require.Equal(t, 1, executor.calls)
 				return
 			}

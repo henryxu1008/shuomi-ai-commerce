@@ -2,6 +2,8 @@
 
 2026-12-05 · 执行 [#1735](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1735) · Independent Architecture
 
+当前短描述在人工确认后采用[固定读取和单次生成](bailian-description-fixed-read.md)，此处记录原非思考模式试用批次。
+
 ## 用户结果和依据
 
 在 35444 保留现有单企业试用。用原黑白 T 恤、原语言和商品事实生成一份短描述草稿。用户先得到可确认的方案，确认后才生成待审稿。此前两次规划都耗尽 300 输出 Token，未形成方案。[试用记录](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1735#issuecomment-7430107835)
