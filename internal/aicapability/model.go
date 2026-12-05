@@ -25,4 +25,5 @@ const (
 	OperationAIWorkbenchChatIntent     Operation = "aiworkbench_chat_intent"
 	OperationAIWorkbenchChatImages     Operation = "aiworkbench_chat_image_question"
 	OperationAIWorkbenchSkillAuthoring Operation = "aiworkbench_skill_authoring"
+	OperationAIWorkbenchProjectPlan    Operation = "aiworkbench_project_plan"
 )

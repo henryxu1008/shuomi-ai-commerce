@@ -132,6 +132,7 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 				add(aicapability.OperationAIWorkbenchChatImages, c.AIWorkbench.ChatImageTextPolicies)
 			}
 			add(aicapability.OperationAIWorkbenchSkillAuthoring, c.AIWorkbench.SkillAuthoringTextPolicies)
+			add(aicapability.OperationAIWorkbenchProjectPlan, c.AIWorkbench.ProjectPlanTextPolicies)
 		}
 		if len(anchors) == 0 && p.Enabled {
 			return nil, invalid

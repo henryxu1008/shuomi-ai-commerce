@@ -16,6 +16,30 @@ const contextPayload = {
 
 const storeId = "11111111-1111-4111-8111-11111111111a";
 const operationKey = "22222222-2222-4222-8222-22222222222b";
+it("accepts a fully escaped project requirement and one scoped history cursor", async () => {
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost");
+  try {
+    const path = ["chat", "conversations", storeId, "project-plans"];
+    const url = `http://localhost/api/workbench/${path.join("/")}`;
+    const headers = { cookie: `${WORKBENCH_COOKIE_NAME}=org-b`, Origin: "http://localhost", "X-Expected-User-ID": "user-1",
+      "X-Expected-Organization-ID": "org-b", "Content-Type": "application/json", "Idempotency-Key": operationKey };
+    const escaped = (length: number) => `{"requirement":"${"\\u003c".repeat(length)}"}`;
+    const post = (body: string) => buildWorkbenchUpstreamRequest(new Request(url, { method: "POST", headers, body }), path, "server-token", "user-1");
+    const accepted = await post(escaped(8192));
+    expect(accepted).not.toBeInstanceOf(Response);
+    if (!(accepted instanceof Response)) expect(JSON.parse(String(accepted.init.body)).requirement).toBe("<".repeat(8192));
+    expect((await post(escaped(8193)) as Response).status).toBe(400);
+    const after = `?after=${operationKey}`;
+    const read = (query: string) => buildWorkbenchUpstreamRequest(new Request(url + query, { headers }), path, "server-token", "user-1");
+    const page = await read(after);
+    expect(page).not.toBeInstanceOf(Response);
+    if (!(page instanceof Response)) expect(new URL(page.url).search).toBe(after);
+    expect((await read(`${after}&after=${storeId}`) as Response).status).toBe(400);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("binds Chat turns to the original actor and key, and keeps history and recovery body-free",async()=>{
  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
  try{

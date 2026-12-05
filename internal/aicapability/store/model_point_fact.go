@@ -49,7 +49,7 @@ func (r *GormInvocationRecorder) ReadModelInvocation(ctx context.Context, org, i
 	}
 	var row invocationRow
 	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND invocation_id = ? AND operation IN ?", org, id,
-		[]aicapability.Operation{aicapability.OperationProductAgentDecision, aicapability.OperationProductContentDecision, aicapability.OperationListingMaterialsDecision, aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision, aicapability.OperationShopDiagnosisDecision, aicapability.OperationProductImageAnalysis, aicapability.OperationOwnProductIntake, aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchChatIntent, aicapability.OperationAIWorkbenchSkillAuthoring, aicapability.OperationAIWorkbenchChatImages}).Take(&row).Error; err != nil {
+		[]aicapability.Operation{aicapability.OperationProductAgentDecision, aicapability.OperationProductContentDecision, aicapability.OperationListingMaterialsDecision, aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision, aicapability.OperationShopDiagnosisDecision, aicapability.OperationProductImageAnalysis, aicapability.OperationOwnProductIntake, aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchChatIntent, aicapability.OperationAIWorkbenchSkillAuthoring, aicapability.OperationAIWorkbenchProjectPlan, aicapability.OperationAIWorkbenchChatImages}).Take(&row).Error; err != nil {
 		return aicapability.InvocationRecord{}, err
 	}
 	return validateModelFact(row)
@@ -71,6 +71,7 @@ func (r *GormInvocationRecorder) ReadModelPurposeInvocations(ctx context.Context
 		aicapability.OperationAIWorkbenchChatIntent,
 		aicapability.OperationOwnProductIntake,
 		aicapability.OperationAIWorkbenchSkillAuthoring,
+		aicapability.OperationAIWorkbenchProjectPlan,
 		aicapability.OperationAIWorkbenchChatImages,
 	}
 	var rows []invocationRow

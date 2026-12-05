@@ -4,8 +4,10 @@ import (
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"net"
 	"strconv"
+	"time"
 
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
@@ -28,6 +30,7 @@ type AIWorkbenchConfig struct {
 	StoreRouteTextPolicies     map[string]governed.RoutePolicy `json:"storeRouteTextPolicies,omitempty"`
 	ChatIntentTextPolicies     map[string]governed.RoutePolicy `json:"chatIntentTextPolicies,omitempty"`
 	SkillAuthoringTextPolicies map[string]governed.RoutePolicy `json:"skillAuthoringTextPolicies,omitempty"`
+	ProjectPlanTextPolicies    map[string]governed.RoutePolicy `json:"projectPlanTextPolicies,omitempty"`
 }
 
 func (w *AIWorkbenchConfig) validate(cfg *Config) error {
@@ -56,6 +59,10 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	}
 	if len(w.ChatIntentTextPolicies) > 64 || len(w.ChatIntentTextPolicies) > 0 && (!w.Enabled || w.ConversationOnly || cfg.ModelRoutePricing == nil) || len(w.SkillAuthoringTextPolicies) > 64 || len(w.SkillAuthoringTextPolicies) > 0 && (!w.Enabled || w.ConversationOnly || cfg.ModelRoutePricing == nil) {
 		return errors.New("Chat skill authoring requires an enabled model workbench and current model pricing")
+	}
+	if len(w.ProjectPlanTextPolicies) > 64 || len(w.ProjectPlanTextPolicies) > 0 &&
+		(!w.Enabled || w.ConversationOnly || !w.ContentTasks || cfg.ModelRoutePricing == nil || cfg.ProjectCenter == nil) {
+		return errors.New("project planning requires the content workbench, project center and current model pricing")
 	}
 	if err := w.validateSchedules(cfg); err != nil {
 		return err
@@ -176,6 +183,26 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 		}
 		if !bound {
 			return errors.New("Chat intent requires its current priced model binding")
+		}
+	}
+	for org, policy := range w.ProjectPlanTextPolicies {
+		profile := policy.ShapeProfile()
+		if !allowed[org] || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchProjectPlan) ||
+			profile.PromptVersion != pc.PlanPromptVersion || profile.OutputSchemaVersion != pc.PlanSchemaVersion ||
+			profile.Currency != cfg.ProductAgent.Currency || profile.MaximumPromptTokens+profile.MaximumCompletionTokens > cfg.ProductAgent.Tokens ||
+			profile.MaximumCompletionTokens > 4096 || profile.MaximumOutputBytes > pc.PlanMaxBytes || profile.DeadlineBound > 90*time.Second {
+			return errors.New("Chat project planning policy invalid")
+		}
+		bound := false
+		for _, binding := range cfg.ModelRoutePricing.Bindings {
+			if binding.Scope.OrganizationID == org && binding.Scope.Capability == string(aicapability.OperationAIWorkbenchProjectPlan) &&
+				binding.Text != nil && binding.ReferenceVersion != "" && binding.ConnectionID != "" && binding.PriceID != "" {
+				bound = true
+				break
+			}
+		}
+		if !bound {
+			return errors.New("Chat project planning requires its current priced model binding")
 		}
 	}
 	for org, policy := range w.SkillAuthoringTextPolicies {

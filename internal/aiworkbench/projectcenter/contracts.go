@@ -61,6 +61,8 @@ type View struct {
 	TaskCompleted        int             `json:"taskCompleted"`
 	TaskPending          int             `json:"taskPending"`
 	TaskSummaryAvailable bool            `json:"taskSummaryAvailable"`
+	PlanSaved            bool            `json:"planSaved,omitempty"`
+	Plan                 *Plan           `json:"plan,omitempty"`
 }
 type Template struct {
 	ID    string `json:"id"`
@@ -72,14 +74,15 @@ type Template struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 type Command struct {
-	Operation string     `json:"operation"`
-	ID        string     `json:"id,omitempty"`
-	Expected  uint64     `json:"expected,omitempty"`
-	Fields    *Fields    `json:"fields,omitempty"`
-	StoreID   *string    `json:"storeId,omitempty"`
-	Reference *Reference `json:"reference,omitempty"`
-	SlotID    string     `json:"slotId,omitempty"`
-	Name      string     `json:"name,omitempty"`
+	Operation string        `json:"operation"`
+	ID        string        `json:"id,omitempty"`
+	Expected  uint64        `json:"expected,omitempty"`
+	Fields    *Fields       `json:"fields,omitempty"`
+	StoreID   *string       `json:"storeId,omitempty"`
+	Reference *Reference    `json:"reference,omitempty"`
+	SlotID    string        `json:"slotId,omitempty"`
+	Name      string        `json:"name,omitempty"`
+	Plan      *PlanCreation `json:"plan,omitempty"`
 }
 type Receipt struct {
 	ID       string `json:"id"`
@@ -127,7 +130,9 @@ type ReferenceReader interface {
 	Resolve(context.Context, Scope, Reference) (ReferenceView, error)
 }
 type Service struct {
-	Store     Repository
-	Reader    ReferenceReader
-	Authorize func(context.Context, Scope, bool) error
+	Store              Repository
+	Reader             ReferenceReader
+	Authorize          func(context.Context, Scope, bool) error
+	Plans              PlanReader
+	AuthorizePlanDraft func(context.Context, Scope, string, string, bool) error
 }

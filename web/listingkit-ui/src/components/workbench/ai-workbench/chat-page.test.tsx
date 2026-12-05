@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProjectError } from "@/lib/api/project-center";
 import { AIWorkbenchError } from "@/lib/api/ai-workbench";
 import { ChatPage } from "./chat-page";
+import { stageProjectPlanGeneration } from "./chat-project-planning";
 
 const fixture = vi.hoisted(() => ({
   request: vi.fn(), skillRequest:vi.fn(), projectRequest: vi.fn(), templates:vi.fn(), knowledge:vi.fn(), connection:vi.fn(), push: vi.fn(), search: new URLSearchParams(),
@@ -322,15 +323,17 @@ it("keeps the input editable and does not create when browser storage fails", as
   storage.mockRestore();
 });
 
-it("prepares an empty Qwen trial conversation even when chat routing is available", async () => {
+it.each(["message", "project plan"] as const)("prepares an empty Qwen trial conversation with a pending %s", async (pendingKind) => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.context.aiWorkbenchChatTurnsReady = true;
   fixture.context.aiWorkbenchChatIntentReadiness = "AVAILABLE";
   const ordinarySlot = 'ai-workbench:pending-create-v2:["user-a","org-a"]';
-  const pendingTurn = JSON.stringify({key: operationId, turnKey: "faa2979d-a722-4c33-b943-2cbc631d57c5",
+  const intentKey = "faa2979d-a722-4c33-b943-2cbc631d57c5";
+  const pendingCreate = JSON.stringify({key: operationId, ...(pendingKind === "message" ? {turnKey: intentKey}
+    : {planGeneration: {key: intentKey, member: "member-a"}}),
     owner: {userId: "user-a", organizationId: "org-a"}, context: "general", draft: "原待确认消息",
     body: {scopeSelection: {kind: "general"}, scopeConfirmation}});
-  sessionStorage.setItem(ordinarySlot, pendingTurn);
+  sessionStorage.setItem(ordinarySlot, pendingCreate);
   fixture.request.mockImplementation(async ({route}) => {
     if (route === "scope-options") return scopeOptions;
     if (route === "conversation-create") return {conversation};
@@ -347,8 +350,8 @@ it("prepares an empty Qwen trial conversation even when chat routing is availabl
   await waitFor(() => expect(fixture.push).toHaveBeenCalledWith("/workbench/ai/chat/" + conversationId));
   expect(fixture.request.mock.calls.find(([input]) => input.route === "conversation-create")?.[0].body)
     .toEqual({scopeSelection: {kind: "general"}, scopeConfirmation});
-  expect(fixture.request.mock.calls.every(([input]) => !["message", "chat-turn-submit", "store-route"].includes(input.route))).toBe(true);
-  expect(sessionStorage.getItem(ordinarySlot)).toBe(pendingTurn);
+  expect(fixture.request.mock.calls.every(([input]) => !["message", "chat-turn-submit", "store-route", "project-plan-generate"].includes(input.route))).toBe(true);
+  expect(sessionStorage.getItem(ordinarySlot)).toBe(pendingCreate);
 });
 
 it("retries an existing pre-update create with the original key", async () => {
@@ -1634,4 +1637,105 @@ it.each([false,undefined] as const)("uses only explicit nonacceptance proof to u
   expect(JSON.parse(sessionStorage.getItem(pendingKey)!).body).toEqual(body);
  }
  expect(screen.getByLabelText("需求")).toHaveValue(proof===false?"补充原要求":body.content);
+});
+
+it("uses the project example to create a conversation, confirms the edited plan, and reads back a lost save response", async () => {
+  for (const key of Array.from(fixture.search.keys())) fixture.search.delete(key);
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.projectCenterAvailable = true;
+  fixture.context.permissions = [...fixture.context.permissions, "workbench.project.read", "workbench.project.manage"];
+  const fixed = { ...conversation, businessScope: { version: "workbench-scope-v1", kind: "general" } };
+  const draftID = "50e58000-e11b-45de-a716-446655440000";
+  const projectID = "c08e6d92-be16-4911-87a3-277edfddb591";
+  const plan = {
+    title: "美国市场杯子选品项目", goal: "比较已核实的价格", kind: "PRODUCT_RESEARCH", dueDate: "",
+    plan: { version: 1, stages: [{ title: "对比竞品价格", description: "使用同规格和币种", outcome: "候选清单" }], unverified: ["在售价"] },
+  };
+  let generation: unknown;
+  let saved = false;
+  fixture.request.mockImplementation(async ({ route, body }) => {
+    switch (route) {
+      case "scope-options": return scopeOptions;
+      case "project-plan-readiness": return { available: true };
+      case "image-question-readiness": return { available: false };
+      case "conversation-create": return { conversation: fixed };
+      case "conversation-read": return { conversation: fixed, messages: [], proposals: [], before: "" };
+      case "project-plan-list": return { plans: generation ? [generation] : [], next: "" };
+      case "project-plan-generate":
+        generation = { id: draftID, requirement: body.requirement, state: "COMPLETE", draft: plan };
+        return generation;
+      default: throw new Error("unexpected request " + route);
+    }
+  });
+  fixture.projectRequest.mockImplementation(async (_scope, path, _schema, _signal, intent) => {
+    expect(path).toBe(`/from-chat/${conversationId}/${draftID}`);
+    if (intent) {
+      expect(intent.body.title).toBe("美国杯子竞品计划");
+      expect(intent.body.plan.stages[0].title).toBe("对比竞品价格");
+      saved = true;
+      throw new ProjectError("OUTCOME_UNKNOWN");
+    }
+    if (!saved) throw new ProjectError("NOT_FOUND");
+    return { id: projectID, revision: 1, replayed: true };
+  });
+  const newPage = render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "发起项目" }));
+  fireEvent.click(screen.getByRole("button", { name: /美国市场杯子选品项目/ }));
+  expect((screen.getByRole("textbox", { name: "项目需求" }) as HTMLTextAreaElement).value).toMatch(/筛选候选商品/);
+  expect(fixture.request.mock.calls.some(([call]) => call.method === "POST")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "生成项目计划" }));
+  await waitFor(() => expect(fixture.push).toHaveBeenCalledWith(`/workbench/ai/chat/${conversationId}?projectPlan=1`));
+  newPage.unmount();
+
+  fixture.search.set("projectPlan", "1");
+  render(tree());
+  const name = await screen.findByRole("textbox", { name: "项目名称" });
+  fireEvent.change(name, { target: { value: "美国杯子竞品计划" } });
+  const confirm = screen.getByRole("button", { name: "确认创建项目" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  expect(await screen.findByRole("link", { name: "查看项目" })).toHaveAttribute("href", `/workbench/ai/projects/${projectID}`);
+  expect(fixture.request.mock.calls.filter(([call]) => call.route === "project-plan-generate")).toHaveLength(1);
+  expect(fixture.request.mock.calls.some(([call]) => ["chat-turn-submit","message"].includes(call.route))).toBe(false);
+  expect(fixture.projectRequest.mock.calls.filter(call => call[4]?.method === "POST")).toHaveLength(1);
+});
+
+it.each([
+  ["NOT_SENT", "这次需求未发送，可以修改后重新生成。"],
+  ["INPUT_LIMIT", "需求超过当前模型可处理的长度。请缩短后再生成。"],
+])("recovers a pending project plan on a plain link and unlocks editing after %s", async (terminalState, message) => {
+  for (const key of Array.from(fixture.search.keys())) fixture.search.delete(key);
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.projectCenterAvailable = true;
+  fixture.context.permissions = [...fixture.context.permissions, "workbench.project.read", "workbench.project.manage"];
+  const fixed = { ...conversation, businessScope: { version: "workbench-scope-v1", kind: "general" } };
+  const requirement = "先整理美国市场杯子选品阶段";
+  stageProjectPlanGeneration({ userId: "user-a", organizationId: "org-a" }, "member-a", conversationId, operationId, requirement);
+  fixture.request.mockImplementation(async ({ route }) => {
+    switch (route) {
+      case "conversation-read": return { conversation: fixed, messages: [], proposals: [], before: "" };
+      case "project-plan-list": return { plans: [], next: "" };
+      case "project-plan-readiness": return { available: true };
+      case "project-plan-read": throw new AIWorkbenchError("NOT_FOUND");
+      case "project-plan-generate": return { id: operationId, requirement, state: terminalState };
+      default: throw new Error("unexpected request " + route);
+    }
+  });
+  render(tree());
+  const retry = await screen.findByRole("button", { name: "重试原生成请求" });
+  await waitFor(() => expect(retry).toBeEnabled());
+  expect(screen.getByRole("textbox", { name: "项目需求" })).toHaveValue(requirement);
+  expect(fixture.request.mock.calls.every(([call]) => call.method !== "POST")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "核对原生成请求" }));
+  await screen.findByText("还没有找到这次生成记录。可以用原需求重试。");
+  expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
+    route: "project-plan-read", method: "GET", path: `chat/conversations/${conversationId}/project-plans/${operationId}`,
+  }));
+  expect(fixture.request.mock.calls.every(([call]) => call.method !== "POST")).toBe(true);
+  fireEvent.click(retry);
+  await screen.findByText(message);
+  expect(screen.getByRole("textbox", { name: "项目需求" })).toBeEnabled();
+  expect(fixture.request.mock.calls.filter(([call]) => call.method === "POST").map(([call]) => call)).toEqual([
+    expect.objectContaining({ route: "project-plan-generate", key: operationId, body: { requirement } }),
+  ]);
 });

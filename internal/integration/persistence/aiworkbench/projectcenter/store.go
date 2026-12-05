@@ -160,13 +160,24 @@ func (s *Store) Commit(ctx context.Context, scope pc.Scope, key string, c pc.Com
 	return out, nil
 }
 func mutate(tx *gorm.DB, s pc.Scope, c pc.Command, now time.Time) (string, uint64, error) {
-	if c.Operation == "create" {
+	if c.Operation == "create" || c.Operation == "create_from_plan" {
 		f := *c.Fields
 		r := projectRow{ID: uuid.NewString(), OrganizationID: s.OrganizationID, ActorID: s.ActorID, Title: f.Title, Goal: f.Goal, Kind: f.Kind, DueDate: f.DueDate, Revision: 1, CreatedAt: now, UpdatedAt: now}
 		if c.StoreID != nil {
 			r.StoreID = *c.StoreID
 		}
-		return r.ID, 1, tx.Create(&r).Error
+		if err := tx.Create(&r).Error; err != nil {
+			return "", 0, err
+		}
+		if c.Operation == "create_from_plan" {
+			if c.Plan == nil {
+				return "", 0, pc.ErrInvalid
+			}
+			if err := storeConfirmedPlan(tx, r, *c.Plan); err != nil {
+				return "", 0, err
+			}
+		}
+		return r.ID, 1, nil
 	}
 	if c.Operation == "template_archive" {
 		var r templateRow

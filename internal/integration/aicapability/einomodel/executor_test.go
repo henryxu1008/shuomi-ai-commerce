@@ -323,6 +323,10 @@ func TestExecutorSettlesOneChatIntentInvocation(t *testing.T) {
 	testExecutorSettlesOneObservedInvocation(t, aicapability.OperationAIWorkbenchChatIntent)
 }
 
+func TestExecutorSettlesOneProjectPlanInvocation(t *testing.T) {
+	testExecutorSettlesOneObservedInvocation(t, aicapability.OperationAIWorkbenchProjectPlan)
+}
+
 func testExecutorSettlesOneObservedInvocation(t *testing.T, operation aicapability.Operation) {
 	t.Helper()
 	sends := 0
