@@ -246,6 +246,9 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 	if miniRuntime {
 		pointBudget = 24_005_694
 	}
+	if mode == "own content chat qwen pilot" {
+		pointBudget = 30_000_000
+	}
 	if mode == "own intake" {
 		pointBudget = 30_000_000
 	}
@@ -744,6 +747,9 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 		planner.Profile.MaximumInputBytes = 128 << 10
 		planner.Profile.MaximumCompletionTokens = 4096
 		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, "", false)
+	}
+	if mode == "own content chat qwen pilot" {
+		configureDescriptionPilotFixture(t, &settings, &calls)
 	}
 	if contentTitleOnly {
 		settings.ContentTitleOnly, settings.AssetDB, settings.TextPolicies = true, nil, nil

@@ -77,7 +77,7 @@ func (r *revocableOwnProductReader) ReadItemForExecution(ctx context.Context, pr
 }
 
 func TestChatContentTasksUseOriginalOwnersForMultipleSources(t *testing.T) {
-	for _, mode := range []string{"content flow chat", "own content chat", "own content chat full_access", "full runtime content flow chat", "full runtime own content chat", "full runtime content flow chat mini", "full runtime content flow chat managed-mini", "content flow chat managed-compatible"} {
+	for _, mode := range []string{"content flow chat", "own content chat", "own content chat full_access", "full runtime content flow chat", "full runtime own content chat", "full runtime content flow chat mini", "full runtime content flow chat managed-mini", "content flow chat managed-compatible", "own content chat qwen pilot"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
 	}
 }
@@ -340,6 +340,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, e)
 		require.Equal(t, status, code, string(raw))
 		return raw
+	}
+	if a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
+		testDescriptionPilotViaWorkbench(t, server, app, selected, calls)
+		return
 	}
 	var ledgerBefore map[string]string
 	if ownedRuntime {

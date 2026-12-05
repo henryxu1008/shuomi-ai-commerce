@@ -19,13 +19,14 @@ import (
 // Opt-in per database. Bindings are private, deployment-admitted descriptors;
 // they do not select a current route. No credentials or published rates live here.
 type ModelRoutePricingConfig struct {
-	PlatformMaintainerOrganization string                           `json:"platformMaintainerOrganization,omitempty"`
-	Writer                         *DatabaseConfig                  `json:"writer,omitempty"`
-	Bindings                       []qualified.Definition           `json:"bindings,omitempty"`
-	OpenAITextEvidence             []qualified.OpenAITextEvidence   `json:"openAITextEvidence,omitempty"`
-	BailianTextEvidence            []qualified.BailianTextEvidence  `json:"bailianTextEvidence,omitempty"`
-	PlatformTextEvidence           []qualified.PlatformTextEvidence `json:"platformTextEvidence,omitempty"`
-	AutomaticFX                    *AutomaticFXConfig               `json:"automaticFX,omitempty"`
+	PlatformMaintainerOrganization string                             `json:"platformMaintainerOrganization,omitempty"`
+	Writer                         *DatabaseConfig                    `json:"writer,omitempty"`
+	Bindings                       []qualified.Definition             `json:"bindings,omitempty"`
+	OpenAITextEvidence             []qualified.OpenAITextEvidence     `json:"openAITextEvidence,omitempty"`
+	BailianTextEvidence            []qualified.BailianTextEvidence    `json:"bailianTextEvidence,omitempty"`
+	BailianDescriptionPilot        *qualified.BailianDescriptionPilot `json:"bailianDescriptionPilot,omitempty"`
+	PlatformTextEvidence           []qualified.PlatformTextEvidence   `json:"platformTextEvidence,omitempty"`
+	AutomaticFX                    *AutomaticFXConfig                 `json:"automaticFX,omitempty"`
 }
 
 // Omission leaves all automatic execution disabled.
@@ -67,6 +68,12 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 	}
 	if err := qualified.ValidateBailianTextEvidence(m.BailianTextEvidence); err != nil {
 		return nil, err
+	}
+	if err := m.BailianDescriptionPilot.Validate(); err != nil {
+		return nil, err
+	}
+	if m.BailianDescriptionPilot != nil && (m.PlatformMaintainerOrganization == "" || c.AIWorkbench == nil || !c.AIWorkbench.ContentTasks) {
+		return nil, errors.New("Bailian description pilot requires platform channels and Workbench content tasks")
 	}
 	if err := qualified.ValidatePlatformTextEvidence(m.PlatformTextEvidence); err != nil {
 		return nil, err

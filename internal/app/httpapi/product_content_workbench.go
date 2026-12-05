@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
@@ -59,6 +60,13 @@ func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Contex
 		var request agent.Request
 		if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Binding != binding {
 			return nil, agent.ErrUnavailable
+		}
+		// The review reader also asks for the live product proof. Only the
+		// model dispatch carries a trial route and requires live trial admission.
+		if send && ctx.Value(descriptionPilotScopeKey{}) != nil && request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
+			if _, err := a.descriptionPilotTaskContext(ctx, agent.Scope{OrganizationID: identity.OrganizationID, ActorID: identity.ActorID}, request); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return a.authorizedContentWorkbenchInput(ctx, identity, ref)

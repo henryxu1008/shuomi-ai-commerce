@@ -322,6 +322,35 @@ it("keeps the input editable and does not create when browser storage fails", as
   storage.mockRestore();
 });
 
+it("prepares an empty Qwen trial conversation even when chat routing is available", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.aiWorkbenchChatTurnsReady = true;
+  fixture.context.aiWorkbenchChatIntentReadiness = "AVAILABLE";
+  const ordinarySlot = 'ai-workbench:pending-create-v2:["user-a","org-a"]';
+  const pendingTurn = JSON.stringify({key: operationId, turnKey: "faa2979d-a722-4c33-b943-2cbc631d57c5",
+    owner: {userId: "user-a", organizationId: "org-a"}, context: "general", draft: "原待确认消息",
+    body: {scopeSelection: {kind: "general"}, scopeConfirmation}});
+  sessionStorage.setItem(ordinarySlot, pendingTurn);
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "scope-options") return scopeOptions;
+    if (route === "conversation-create") return {conversation};
+    throw new Error("unexpected request");
+  });
+  const page = () => <QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>;
+  const view = render(page());
+  await screen.findByRole("button", {name: "核对原创建请求"});
+  fixture.search.set("prepareShortDescriptionPilot", "1");
+  view.rerender(page());
+  const create = await screen.findByRole("button", {name: "创建空会话"});
+  await waitFor(() => expect(create).toBeEnabled());
+  fireEvent.click(create);
+  await waitFor(() => expect(fixture.push).toHaveBeenCalledWith("/workbench/ai/chat/" + conversationId));
+  expect(fixture.request.mock.calls.find(([input]) => input.route === "conversation-create")?.[0].body)
+    .toEqual({scopeSelection: {kind: "general"}, scopeConfirmation});
+  expect(fixture.request.mock.calls.every(([input]) => !["message", "chat-turn-submit", "store-route"].includes(input.route))).toBe(true);
+  expect(sessionStorage.getItem(ordinarySlot)).toBe(pendingTurn);
+});
+
 it("retries an existing pre-update create with the original key", async () => {
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   const body={scopeSelection:{kind:"general"},scopeConfirmation};
@@ -545,7 +574,7 @@ beforeEach(() => {
     throw new AIWorkbenchError("OUTCOME_UNKNOWN");
   });
 });
-afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); });
+afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); fixture.search.delete("prepareShortDescriptionPilot"); });
 it("preserves a valid acquisition context across conversation view links", () => {
   fixture.search.set("operationId",operationId);
   render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
@@ -1119,6 +1148,39 @@ it("creates content intent from a saved own product without an acquisition or ti
  await waitFor(()=>expect(fixture.request.mock.calls.filter(([v])=>v.route==="message")).toHaveLength(2));
  expect(fixture.request.mock.calls.filter(([v])=>v.route==="message")[1][0]).toMatchObject({key:original.key,body:original.body});
 });
+it("sends the authorized short description trial only after explicitly choosing it", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.aiWorkbenchPlanningReadiness = "NEEDS_CONFIGURATION";
+  fixture.context.aiWorkbenchExecutionReadiness = "NEEDS_CONFIGURATION";
+  const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
+  const commandKey = "faa2979d-a722-4c33-b943-2cbc631d57c5";
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation, messages: [], proposals: [], before: "",
+      shortDescriptionPilot: {commandKey, maximumMicropoints: 18_400_000}};
+    if (route === "subject-read") return {subject, productKey: "product"};
+    throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+  });
+  render(tree());
+  const trial = await screen.findByRole("button", {name: "用千问试写短描述"});
+  expect(trial).toBeDisabled();
+  expect(screen.getByText(/最多预留 18.4 AI 点/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: "选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  fireEvent.change(screen.getByLabelText("需求"), {target: {value: "写一段简短介绍"}});
+  await waitFor(() => expect(trial).toBeEnabled());
+  fireEvent.click(screen.getByRole("checkbox", {name: "卖点"}));
+  expect(trial).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", {name: "卖点"}));
+  expect(fixture.request.mock.calls.some(([input]) => input.route === "message")).toBe(false);
+  fireEvent.click(trial);
+  await screen.findByRole("button", {name: "重试同一消息"});
+  expect(fixture.request.mock.calls.find(([input]) => input.route === "message")?.[0]).toMatchObject({
+    key: commandKey,
+    body: {shortDescriptionPilot: true, content: "写一段简短介绍",
+      taskSelection: {subject, capability: "product.content.localize", parameters: {targetLanguage: "en-US", description: true}}},
+  });
+});
+
 it("confirms a content proposal without exposing internal execution units",async()=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";fixture.context.aiWorkbenchTitleReadiness="UNAVAILABLE";
  const proposal={id:operationId,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"整理描述与卖点",taskSelection:{subject:{kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"},capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true,sellingPoints:true}},detailsAvailable:true,titleProfileReady:false,executionProfileReady:true,executionAuthorized:true,humanReviewRequired:true,usageOnly:true,maximumTokens:6000,maximumCostMicros:1000,currency:"CNY",maximumSteps:8,maximumModelCalls:3,maximumRuntimeSeconds:60};

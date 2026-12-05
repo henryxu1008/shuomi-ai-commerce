@@ -77,30 +77,32 @@ type Message struct {
 }
 
 type MessageInput struct {
-	ChatImages       []ChatImage         `json:",omitempty"`
-	TextSkill        *TextSkillSelection `json:",omitempty"`
-	TaskSelection    *TaskSelection      `json:",omitempty"`
-	StoreChoice      *StoreChoiceInput   `json:",omitempty"`
-	Content          string
-	OperationID      string
-	TargetPlatform   string
-	TemplateID       string
-	TemplateRevision string
-	KnowledgeBaseID  string
+	ShortDescriptionPilot bool                `json:",omitempty"`
+	ChatImages            []ChatImage         `json:",omitempty"`
+	TextSkill             *TextSkillSelection `json:",omitempty"`
+	TaskSelection         *TaskSelection      `json:",omitempty"`
+	StoreChoice           *StoreChoiceInput   `json:",omitempty"`
+	Content               string
+	OperationID           string
+	TargetPlatform        string
+	TemplateID            string
+	TemplateRevision      string
+	KnowledgeBaseID       string
 }
 
 // WorkScope is the exact server-authorized selection frozen with a planning
 // command. It contains no mutable provider or model-selected execution facts.
 type WorkScope struct {
-	ChatImages       []ChatImage         `json:"chat_images,omitempty"`
-	TextSkill        *TextSkillSelection `json:"text_skill,omitempty"`
-	OperationID      string              `json:"operation_id,omitempty"`
-	TargetPlatform   string              `json:"target_platform,omitempty"`
-	TaskSelection    *TaskSelection      `json:"task_selection,omitempty"`
-	TemplateID       string              `json:"template_id,omitempty"`
-	TemplateRevision string              `json:"template_revision,omitempty"`
-	KnowledgeBaseID  string              `json:"knowledge_base_id,omitempty"`
-	StoreChoice      *StoreChoiceInput   `json:"store_choice,omitempty"`
+	ShortDescriptionPilot bool                `json:"short_description_pilot,omitempty"`
+	ChatImages            []ChatImage         `json:"chat_images,omitempty"`
+	TextSkill             *TextSkillSelection `json:"text_skill,omitempty"`
+	OperationID           string              `json:"operation_id,omitempty"`
+	TargetPlatform        string              `json:"target_platform,omitempty"`
+	TaskSelection         *TaskSelection      `json:"task_selection,omitempty"`
+	TemplateID            string              `json:"template_id,omitempty"`
+	TemplateRevision      string              `json:"template_revision,omitempty"`
+	KnowledgeBaseID       string              `json:"knowledge_base_id,omitempty"`
+	StoreChoice           *StoreChoiceInput   `json:"store_choice,omitempty"`
 }
 
 type TextSkillSelection struct {
@@ -127,7 +129,7 @@ func (c *StoreChoiceInput) Valid() bool {
 }
 
 func (m MessageInput) WorkScope() WorkScope {
-	return WorkScope{TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
+	return WorkScope{ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
 		TaskSelection: m.TaskSelection,
 		TemplateID:    m.TemplateID, TemplateRevision: m.TemplateRevision, KnowledgeBaseID: m.KnowledgeBaseID, StoreChoice: m.StoreChoice}
 }

@@ -71,6 +71,10 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 	if err != nil || snapshot.Scope != scope || snapshot.ExecutionModelProfile.Validate() != nil {
 		return false
 	}
+	ctx, err = a.descriptionPilotTaskContext(ctx, scope, request)
+	if err != nil {
+		return false
+	}
 	current, err := a.selectTitleProfile(ctx, scope.OrganizationID)
 	if !request.WorkbenchContextRef.Absent() {
 		current = agentconfig.ScopedContentProfile(current)
@@ -162,7 +166,8 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		}
 		view.CanStart = projection.CanStart && view.ProductDetailsAvailable && titleReady
 		view.CanReconcile = projection.CanReconcile
-		view.CanResume = projection.CanResume && view.ProductDetailsAvailable && titleReady
+		view.CanResume = projection.CanResume && view.ProductDetailsAvailable && titleReady &&
+			request.PromptVersion != agentconfig.ShortDescriptionPilotPromptVersion
 		view.CanReview = projection.CanReview && view.ProductDetailsAvailable && found && agentRunReviewable(run.State)
 		_, modeErr := a.agent.configuration.CheckRegisteredTextExecutionMode(ctx, agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}, request.ConfigurationSnapshotRef, request.ModeSnapshotRef)
 		if freezeErr != nil || modeErr != nil {
@@ -428,6 +433,9 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		return false, err
 	}
 	if input.Action == aiworkbench.TaskActionResume {
+		if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
+			return false, aiworkbench.ErrUnavailable
+		}
 		if input.Revision != run.State.Revision {
 			return false, aiworkbench.ErrRevisionMismatch
 		}
