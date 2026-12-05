@@ -714,7 +714,7 @@ test(`confirms an example project plan and finds the same project after refresh 
   await expect(view).toBeVisible();
   await view.click();
   const plan = page.getByRole("region", { name: "项目计划", exact: true });
-  await expect(plan.getByText(firstStage)).toBeVisible();
+  await expect(plan.getByText(firstStage, { exact: true })).toBeVisible();
   await expect(plan.getByText(editedSecondStage, { exact: true })).toBeVisible();
   await expect(page.getByText("计划已保存", { exact: false }).first()).toBeVisible();
   await expect(page.getByText("尚未关联任务")).toBeVisible();
