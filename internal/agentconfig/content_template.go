@@ -9,6 +9,8 @@ const (
 	ContentParameterSchema             = "content-config-v1"
 	ContentPromptVersion               = "product-content-agent-v1"
 	ScopedContentPromptVersion         = "product-content-scoped-agent-v1"
+	BailianContentPromptVersion        = "product-content-bailian-bounded-v1"
+	BailianScopedContentPromptVersion  = "product-content-bailian-scoped-bounded-v1"
 	ShortDescriptionPilotPromptVersion = "product-content-short-description-pilot-v2"
 	ContentActionVersion               = "product-content-action-v1"
 	MaxContentTemplateBytes            = 4096

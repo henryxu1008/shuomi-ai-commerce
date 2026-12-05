@@ -474,7 +474,7 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		if !a.agent.frozenTitleProfileReady(ctx, run.State.Scope, request) {
 			return false, aiworkbench.ErrUnavailable
 		}
-		resumed, claimAttempted, err := a.agent.runtime.ResumeWithClaimAttempt(ctx, request, input.Revision, input.Feedback)
+		resumed, claimAttempted, err := a.agent.workbenchContentRuntime(request).ResumeWithClaimAttempt(ctx, request, input.Revision, input.Feedback)
 		if errors.Is(err, agent.ErrProjectExecutionStopped) {
 			return false, err
 		}

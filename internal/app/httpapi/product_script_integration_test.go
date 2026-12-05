@@ -22,6 +22,8 @@ func TestScriptHTTPThroughNativeOwners(t *testing.T) {
 	for _, mode := range []string{"default", "read_only", "auto_approve", "full_access"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, "content flow skill script "+mode) })
 	}
+	t.Run("qwen_two_calls", func(t *testing.T) { testProductAgentOwners(t, "content flow skill script default qwen-script") })
+	t.Run("qwen_independent_source", func(t *testing.T) { testProductAgentOwners(t, "content flow skill script default qwen-source") })
 }
 
 func configureScriptHTTPFixture(t *testing.T, settings *ProductAgentDependencies) *atomic.Int32 {

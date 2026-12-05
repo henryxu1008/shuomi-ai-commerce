@@ -192,6 +192,11 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 	}
 	p.profile = snapshot.ExecutionModelProfile
 	shortDescriptionPilot := in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion
+	boundedBailian := m.content && agentconfig.IsBailianContentPrompt(in.PromptVersion)
+	if boundedBailian && (p.profile.AdapterKind != string(governed.AdapterBailianResponses) ||
+		p.profile.AdapterPolicyVersion != governed.BailianResponsesPolicy || p.profile.PromptVersion != in.PromptVersion) {
+		return p, agent.ErrUnavailable
+	}
 	if shortDescriptionPilot &&
 		(!m.content || !in.ContentSelection.DescriptionOnly() || in.Binding.ContextKind != "own_product" || in.Binding.TargetPlatform != "product" ||
 			!in.WorkbenchContextRef.Valid() || !in.SkillVersionRef.Absent() || !in.ContextSnapshotRef.Absent() ||
@@ -267,7 +272,10 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 			if len(in.History) != 1 {
 				return p, agent.ErrInvalid
 			}
-			observation.Output, err = contentagent.ShortDescriptionEvidence(*observation)
+			observation.Output, err = contentagent.CanonicalTextEvidence(*observation)
+		} else if boundedBailian && in.History[i].Tool == contentagent.CanonicalEvidenceTool() {
+			observation := &in.History[i]
+			observation.Output, err = contentagent.CanonicalTextEvidence(*observation)
 		} else if m.content {
 			in.History[i].Output, err = ContentEvidenceForPrompt(in.History[i].Output, in.ContentSelection)
 		} else {
@@ -315,6 +323,36 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 			WorkContext any
 			Input       any
 		}{workContext, input})
+	} else if boundedBailian {
+		type toolEvidence struct {
+			Tool   commercetool.ToolRef
+			Output json.RawMessage `json:",omitempty"`
+		}
+		var evidence []toolEvidence
+		remaining := snapshot.Request.Limits.ModelCalls
+		for _, observation := range in.History {
+			if observation.InvocationID != "" {
+				remaining--
+			}
+			if observation.Tool.ID != "" {
+				evidence = append(evidence, toolEvidence{Tool: observation.Tool, Output: observation.Output})
+			}
+		}
+		input := struct {
+			GoalSummary        string
+			ContentSelection   reviewproposal.ContentSelection
+			History            []toolEvidence
+			RemainingDecisions int
+			UserFeedback       string            `json:",omitempty"`
+			Validation         *agent.Validation `json:",omitempty"`
+		}{in.GoalSummary, in.ContentSelection, evidence, remaining, in.UserFeedback, in.Validation}
+		prompt, err = json.Marshal(struct {
+			WorkContext  any `json:",omitempty"`
+			Input        any
+			AllowedTools []commercetool.ToolRef
+			Knowledge    *k.ContextBundle `json:",omitempty"`
+			Skill        *skill.Package   `json:",omitempty"`
+		}{workContext, input, allowedTools, p.knowledge, p.skill})
 	} else {
 		prompt, err = json.Marshal(struct {
 			WorkContext  any `json:",omitempty"`
@@ -342,6 +380,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		}
 		if snapshot.Request.Limits.ModelCalls == 2 {
 			system += "\n" + twoCallContentSystem
+		}
+		if boundedBailian {
+			system = bailianBoundedContentSystem
 		}
 	}
 	if m.materials {
@@ -375,7 +416,10 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		if err != nil {
 			return p, agent.ErrInvalid
 		}
-		system += "\n" + contentLocalizationSystem + "\nOutputContract=" + string(contract)
+		if !boundedBailian {
+			system += "\n" + contentLocalizationSystem
+		}
+		system += "\nOutputContract=" + string(contract)
 	}
 	p.text = aicapability.TextInputIdentity{OrganizationID: identity.OrganizationID, ActorID: identity.ActorID,
 		MemberID: identity.MemberID, Operation: operation,
@@ -384,6 +428,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 	p.quote, err = aicapability.QuoteText(p.text)
 	if shortDescriptionPilot && errors.Is(err, aicapability.ErrTextInputLimit) {
 		return p, agent.ErrDescriptionInputLimit
+	}
+	if boundedBailian && errors.Is(err, aicapability.ErrTextInputLimit) {
+		return p, agent.ErrContentInputLimit
 	}
 	if err != nil {
 		return p, err

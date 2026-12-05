@@ -78,7 +78,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	}
 	executor := &governed.Executor{Ledger: a.config.Ledger, AuthorizeInvocation: a.AuthorizeModelInvocation, Logger: a.config.TextLogger, Admission: a.textAdmission, Resolve: func(ctx context.Context, input aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
 		route, err := routes.Resolve(ctx, input)
-		if err == nil && input.Profile.PromptVersion == agentconfig.ScopedContentPromptVersion {
+		if err == nil && (input.Profile.PromptVersion == agentconfig.ScopedContentPromptVersion || input.Profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion) {
 			route.Profile = agentconfig.ScopedContentProfile(route.Profile)
 		}
 		return route, err
@@ -161,6 +161,14 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if err != nil {
 		return nil, err
 	}
+	if a.config.PlatformChannels != nil {
+		boundedContent := runtimeConfig
+		boundedContent.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}
+		a.bailianContentPreRead, err = einoruntime.New(boundedContent)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
 		runtimeConfig.Script = nil
 		runtimeConfig.SingleCallReadOnly = true
@@ -168,4 +176,17 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		a.descriptionPilotFixed, err = einoruntime.New(runtimeConfig)
 	}
 	return a, err
+}
+
+func (a *productAgentApplication) workbenchContentRuntime(request agent.Request) *einoruntime.Runtime {
+	if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
+		return a.descriptionPilotFixed
+	}
+	if request.PromptVersion == agentconfig.BailianScopedContentPromptVersion &&
+		request.WorkbenchContextRef.Valid() && request.Binding.ContextKind == "own_product" &&
+		request.Binding.TargetPlatform == "product" && request.ContentSelection.Valid() &&
+		request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() {
+		return a.bailianContentPreRead
+	}
+	return a.runtime
 }

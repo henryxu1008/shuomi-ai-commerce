@@ -9,10 +9,12 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 )
 
-// ShortDescriptionEvidence keeps the canonical text, variants and sources intact
+func CanonicalEvidenceTool() commercetool.ToolRef { return canonicalinspect.Definition().Ref }
+
+// CanonicalTextEvidence keeps the canonical text, variants and sources intact
 // for both the generation prompt and the observed-citation check.
-func ShortDescriptionEvidence(observation agent.Observation) (json.RawMessage, error) {
-	if observation.Tool != canonicalinspect.Definition().Ref || observation.AuditStatus != commercetool.AuditStatusRecorded ||
+func CanonicalTextEvidence(observation agent.Observation) (json.RawMessage, error) {
+	if observation.Tool != CanonicalEvidenceTool() || observation.AuditStatus != commercetool.AuditStatusRecorded ||
 		observation.InvocationID != "" || !agent.ValidID(observation.CallID) {
 		return nil, agent.ErrInvalid
 	}

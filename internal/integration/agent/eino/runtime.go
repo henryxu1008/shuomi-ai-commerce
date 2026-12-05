@@ -83,19 +83,15 @@ func New(config Config) (*Runtime, error) {
 		}
 		tools[def.Ref] = def
 	}
-	if config.SingleCallReadOnly {
-		if (!toolFree && len(config.PreReadTools) < 1) || len(config.PreReadTools) > 2 {
+	if len(config.PreReadTools) > 2 || config.SingleCallReadOnly && !toolFree && len(config.PreReadTools) == 0 {
+		return nil, agent.ErrInvalid
+	}
+	seen := map[commercetool.ToolRef]bool{}
+	for _, ref := range config.PreReadTools {
+		if def, ok := tools[ref]; !ok || def.Risk != commercetool.RiskRead || seen[ref] {
 			return nil, agent.ErrInvalid
 		}
-		seen := map[commercetool.ToolRef]bool{}
-		for _, ref := range config.PreReadTools {
-			if _, ok := tools[ref]; !ok || seen[ref] {
-				return nil, agent.ErrInvalid
-			}
-			seen[ref] = true
-		}
-	} else if len(config.PreReadTools) != 0 {
-		return nil, agent.ErrInvalid
+		seen[ref] = true
 	}
 	config.Definition.AllowedTools = append([]commercetool.ToolRef(nil), config.Definition.AllowedTools...)
 	config.PreReadTools = append([]commercetool.ToolRef(nil), config.PreReadTools...)
@@ -287,7 +283,7 @@ func (e *execution) graph(ctx context.Context) (compose.Runnable[*flowState, *fl
 	nodes := map[string]func(context.Context, *flowState){"model": e.model, "tool": e.tool, "validate": e.validate, "resume": e.resume, "script": e.script}
 	entry := "model"
 	branches := map[string]bool{"model": true, "tool": true, "validate": true, "resume": true, "script": true, compose.END: true}
-	if e.runtime.config.SingleCallReadOnly {
+	if e.runtime.config.SingleCallReadOnly || len(e.runtime.config.PreReadTools) > 0 {
 		entry = "pre_read"
 		nodes[entry] = e.preRead
 		branches[entry] = true

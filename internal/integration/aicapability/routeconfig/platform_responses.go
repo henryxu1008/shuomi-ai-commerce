@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 )
 
 // PlatformTextEvidence is deployment-owned admission evidence, never a form
@@ -25,6 +27,7 @@ type PlatformTextEvidence struct {
 	MaximumCompletionTokens int64                    `json:"maximumCompletionTokens"`
 	InputMicrosPerMillion   int64                    `json:"inputMicrosPerMillion"`
 	OutputMicrosPerMillion  int64                    `json:"outputMicrosPerMillion"`
+	purposeLimits           []BailianTextPurposeLimit
 }
 
 // OpenAITextEvidence records qualification for the official standard Responses
@@ -44,7 +47,14 @@ type StandardResponsesTextEvidence struct {
 
 type BailianTextEvidence struct {
 	StandardResponsesTextEvidence
-	EndpointDigest string `json:"endpointDigest"`
+	EndpointDigest string                    `json:"endpointDigest"`
+	PurposeLimits  []BailianTextPurposeLimit `json:"purposeLimits,omitempty"`
+}
+
+type BailianTextPurposeLimit struct {
+	Operation               aicapability.Operation `json:"operation"`
+	MaximumPromptTokens     int64                  `json:"maximumPromptTokens"`
+	MaximumCompletionTokens int64                  `json:"maximumCompletionTokens"`
 }
 
 func ValidateBailianTextEvidence(rows []BailianTextEvidence) error {
@@ -55,12 +65,37 @@ func ValidateBailianTextEvidence(rows []BailianTextEvidence) error {
 	for _, row := range rows {
 		digest, err := hex.DecodeString(row.EndpointDigest)
 		if err != nil || len(digest) != 32 || strings.ToLower(row.EndpointDigest) != row.EndpointDigest ||
-			!validStandardTextEvidence(row.StandardResponsesTextEvidence, credential.BailianResponsesModel) || seen[row.ConnectionID] {
+			!validStandardTextEvidence(row.StandardResponsesTextEvidence, credential.BailianResponsesModel) ||
+			!row.validPurposeLimits() || seen[row.ConnectionID] {
 			return d.ErrInvalid
 		}
 		seen[row.ConnectionID] = true
 	}
 	return nil
+}
+
+func (row BailianTextEvidence) validPurposeLimits() bool {
+	for i, operation := range row.Purposes {
+		if slices.Contains(row.Purposes[:i], operation) {
+			return false
+		}
+	}
+	if row.PurposeLimits == nil {
+		return true
+	}
+	if len(row.PurposeLimits) != len(row.Purposes) {
+		return false
+	}
+	seen := make(map[aicapability.Operation]bool, len(row.Purposes))
+	for _, limit := range row.PurposeLimits {
+		if !slices.Contains(row.Purposes, limit.Operation) || seen[limit.Operation] ||
+			limit.MaximumPromptTokens < 1 || limit.MaximumPromptTokens > row.MaximumPromptTokens ||
+			limit.MaximumCompletionTokens < 16 || limit.MaximumCompletionTokens > row.MaximumCompletionTokens {
+			return false
+		}
+		seen[limit.Operation] = true
+	}
+	return true
 }
 
 func ValidateOpenAITextEvidence(rows []OpenAITextEvidence) error {
@@ -180,7 +215,9 @@ func (s *PlatformChannels) textModelEvidence(template, connection, credentialRef
 		for _, row := range s.BailianTextEvidence {
 			if row.ConnectionID == connection && row.CredentialReference == credentialReference && row.Model == model &&
 				row.EndpointDigest == digest && ValidateBailianTextEvidence([]BailianTextEvidence{row}) == nil {
-				return row.qualification(), true
+				evidence := row.qualification()
+				evidence.purposeLimits = row.PurposeLimits
+				return evidence, true
 			}
 		}
 		return PlatformTextEvidence{}, false
@@ -277,6 +314,17 @@ func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection
 		profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = evidence.InputMicrosPerMillion, evidence.OutputMicrosPerMillion
 		profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, evidence.MaximumPromptTokens)
 		profile.MaximumCompletionTokens = min(profile.MaximumCompletionTokens, evidence.MaximumCompletionTokens)
+		if i := slices.IndexFunc(evidence.purposeLimits, func(limit BailianTextPurposeLimit) bool { return limit.Operation == op }); i >= 0 {
+			limit := evidence.purposeLimits[i]
+			profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, limit.MaximumPromptTokens)
+			profile.MaximumCompletionTokens = min(profile.MaximumCompletionTokens, limit.MaximumCompletionTokens)
+			if op == aicapability.OperationAIWorkbenchChatPlan && profile.PromptVersion == einoplanner.ProductContextPromptVersion {
+				profile.PromptVersion = einoplanner.BailianProductContextPromptVersion
+			}
+			if op == aicapability.OperationProductContentDecision && profile.PromptVersion == agentconfig.ContentPromptVersion && profile.OutputSchemaVersion == agentconfig.ContentActionVersion {
+				profile.PromptVersion = agentconfig.BailianContentPromptVersion
+			}
+		}
 		profile.ImagePromptTokenEstimate = 0
 		if adapter == governed.AdapterGRSaiResponses && !governed.ValidRouteShape(profile, op) {
 			result.reason = "OPEN_CONSUMER_MISSING"

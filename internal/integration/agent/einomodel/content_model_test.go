@@ -57,6 +57,7 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 		{"canonical read needs more evidence", 2, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
 		{"wider budget retains optional reads", 3, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "ja-JP", Title: true, SellingPoints: true}},
 		{"short description pilot", 1, true, true, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
+		{"Bailian bounded content", 2, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}},
 		{"pilot rejects other content fields", 1, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}},
 		{"pilot rejects an increased call limit", 3, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
 	} {
@@ -70,6 +71,13 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 			binding := agent.Binding{ContextKind: "acquisition", ContextID: "context", ProductKey: "product", CatalogVersion: "1", PublicationID: "publication", TargetPlatform: "product"}
 			limits := agent.Limits{Steps: 12, ModelCalls: tc.calls, Tokens: 17000, CostMicros: 17000, Currency: "CNY", Runtime: time.Minute}
 			var workbench agent.WorkbenchContextRef
+			boundedBailian := tc.name == "Bailian bounded content"
+			if boundedBailian {
+				profile.PromptVersion = "product-content-bailian-bounded-v1"
+				profile.AdapterKind = string(governed.AdapterBailianResponses)
+				profile.AdapterPolicyVersion = governed.BailianResponsesPolicy
+				profile.MaximumPromptTokens, profile.MaximumCompletionTokens = 8000, 500
+			}
 			if tc.pilot {
 				binding.ContextKind = "own_product"
 				profile.PromptVersion = agentconfig.ShortDescriptionPilotPromptVersion
@@ -100,6 +108,15 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 			if tc.canonical {
 				input.History = []agent.Observation{{Tool: commercetool.ToolRef{ID: "product.canonical.inspect", Version: "v2.0.0"}, CallID: "catalog-read", AuditStatus: commercetool.AuditStatusRecorded, Output: json.RawMessage(`{"product_key":"product","catalog_version":"1","catalog_publication_id":"publication","snapshot":{"title":"T-shirt","description":"三规格：黑M、黑L、白M","variants":[{"attributes":[{"name":"颜色","value":"黑"},{"name":"尺码","value":"M"}]},{"attributes":[{"name":"颜色","value":"黑"},{"name":"尺码","value":"L"}]},{"attributes":[{"name":"颜色","value":"白"},{"name":"尺码","value":"M"}]}],"sources":[{"detail":"source-1"}]}}`)}}
 			}
+			if boundedBailian {
+				input.UserFeedback = "Keep the word T-shirt."
+				var output map[string]any
+				require.NoError(t, json.Unmarshal(input.History[0].Output, &output))
+				output["snapshot"].(map[string]any)["images"] = []map[string]string{{"url": "https://example.invalid/" + strings.Repeat("image-metadata-", 480)}}
+				input.History[0].Output, err = json.Marshal(output)
+				require.NoError(t, err)
+				executor.response = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"title","Value":"Black and White T-Shirt","EvidenceIDs":["source-1"]},{"Field":"description","Value":"Available in black M, black L and white M.","EvidenceIDs":["source-1"]}]},"Confidence":[]}`
+			}
 			quote, err := model.Quote(ctx, input)
 			if tc.rejected {
 				require.ErrorIs(t, err, agent.ErrUnavailable)
@@ -111,6 +128,20 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 			input.UpperBound, input.InvocationID = quote, "controlled-invocation"
 			result, err := model.Decide(ctx, input)
 			require.NoError(t, err)
+			if boundedBailian {
+				require.Equal(t, "propose", result.Action.Kind)
+				require.Len(t, result.Action.Candidate.Changes, 2)
+				require.Contains(t, executor.input.Prompt, input.UserFeedback)
+				require.Contains(t, executor.input.Prompt, "source-1")
+				require.NotContains(t, executor.input.Prompt, "image-metadata-")
+				require.NotContains(t, executor.input.Prompt, input.ConfigurationSnapshotRef.ID)
+				require.LessOrEqual(t, quote.Tokens, int64(8500))
+				input.History[0].Output = json.RawMessage(`{"product_key":"product","catalog_version":"1","catalog_publication_id":"publication","snapshot":{"description":"` + strings.Repeat("A", 8000) + `","sources":[{"detail":"source-1"}]}}`)
+				_, err = model.Quote(ctx, input)
+				require.ErrorIs(t, err, agent.ErrContentInputLimit)
+				require.Equal(t, 1, executor.calls)
+				return
+			}
 			if executor.response != "" {
 				require.Equal(t, "propose", result.Action.Kind)
 				require.Equal(t, "Three color and size combinations: black M, black L, and white M.", result.Action.Candidate.Changes[0].Value)

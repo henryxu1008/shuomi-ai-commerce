@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 
 	"github.com/cloudwego/eino/compose"
 
@@ -59,6 +60,10 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 	quote, err := e.runtime.config.Model.Quote(ctx, clone(in))
 	if errors.Is(err, agent.ErrDescriptionInputLimit) {
 		s.stop(agent.StopDescriptionInputLimit)
+		return
+	}
+	if errors.Is(err, agent.ErrContentInputLimit) {
+		s.stop(agent.StopContentInputLimit)
 		return
 	}
 	if err != nil {
@@ -147,7 +152,7 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 	next.State.Unresolved = append([]string(nil), result.Action.Unresolved...)
 	switch result.Action.Kind {
 	case "tool":
-		if result.Action.Tool.ID == "skill.script.compute" {
+		if result.Action.Tool.ID == "skill.script.compute" || slices.Contains(e.runtime.config.PreReadTools, result.Action.Tool) {
 			s.stop(agent.StopTool)
 			return
 		}

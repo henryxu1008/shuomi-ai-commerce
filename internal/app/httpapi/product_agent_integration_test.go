@@ -193,6 +193,10 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 	mode = strings.Replace(mode, "skill ", "", 1)
 	withScript := strings.Contains(mode, "script ")
 	mode = strings.Replace(mode, "script ", "", 1)
+	qwenScript := strings.HasSuffix(mode, " qwen-script") || strings.HasSuffix(mode, " qwen-source")
+	withQwenSource := strings.HasSuffix(mode, " qwen-source")
+	mode = strings.TrimSuffix(strings.TrimSuffix(mode, " qwen-script"), " qwen-source")
+	qwenDaily := mode == "own content chat qwen daily"
 	chatTasks := mode == "content flow chat" || mode == "content flow chat scheduled" || strings.HasPrefix(mode, "own content chat")
 	f := newAcquisitionHTTPFixture(t)
 	if withSkill {
@@ -207,7 +211,7 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 	googleTitle := mode == "google knowledge"
 	canonicalMode := mode == "observed canonical" || mode == "image advice" || strings.HasPrefix(mode, "title historical ") || mode == "configuration" || mode == "knowledge" || googleTitle || strings.HasPrefix(mode, "supply ") || strings.HasPrefix(mode, "permission ")
 	var kf *consumerKnowledgeFixture
-	if mode == "knowledge" || googleTitle {
+	if mode == "knowledge" || googleTitle || qwenDaily {
 		kf = newConsumerKnowledgeFixture(t, f.owner)
 	}
 	var op acquisitionResultDTO
@@ -247,6 +251,9 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 		pointBudget = 24_005_694
 	}
 	if strings.HasPrefix(mode, "own content chat qwen pilot") {
+		pointBudget = 30_000_000
+	}
+	if qwenDaily || qwenScript {
 		pointBudget = 30_000_000
 	}
 	if mode == "own intake" {
@@ -754,6 +761,9 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 	if strings.HasPrefix(mode, "own content chat qwen pilot") {
 		configureDescriptionPilotFixture(t, &settings, &calls, strings.HasSuffix(mode, "insufficient"))
 	}
+	if qwenDaily || qwenScript {
+		configureBailianDailyFixture(t, &settings, f.owner, &calls, qwenScript, withQwenSource)
+	}
 	if contentTitleOnly {
 		settings.ContentTitleOnly, settings.AssetDB, settings.TextPolicies = true, nil, nil
 	}
@@ -917,7 +927,7 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 		return
 	}
 	if chatTasks {
-		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"))
+		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf)
 		return
 	}
 	if strings.HasPrefix(mode, "own content ") {
@@ -1013,6 +1023,9 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 				return
 			}
 			testSkillContentFlow(t, f, server, configuration, contentApp, op.OperationID, selectedMode, modeRevision, reviewIAM, &memberReplaced, &calls, strings.TrimPrefix(mode, "content flow cross-admin "), withScript)
+			if qwenScript {
+				require.EqualValues(t, settings.Limits.ModelCalls, calls.Load(), "the original run and all replays share one bounded set of text decisions")
+			}
 			if withScript {
 				if selectedMode == "auto_approve" || selectedMode == "full_access" {
 					require.Zero(t, scriptCreations.Load())

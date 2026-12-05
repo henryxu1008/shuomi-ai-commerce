@@ -864,10 +864,7 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 			return false, err
 		}
 	}
-	runtime := a.runtime
-	if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
-		runtime = a.descriptionPilotFixed
-	}
+	runtime := a.workbenchContentRuntime(request)
 	run, claimAttempted, err := runtime.StartWithClaimAttempt(ctx, request)
 	if errors.Is(err, agent.ErrProjectExecutionStopped) {
 		return false, err

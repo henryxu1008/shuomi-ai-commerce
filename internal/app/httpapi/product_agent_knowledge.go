@@ -200,6 +200,9 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		if !content && agentconfig.StoredTitleVersion("v1.0.0", existing.State.Request.PolicyVersion, existing.State.Request.PromptVersion) {
 			input.AgentVersion = "v1.0.0"
 		}
+		if content && agentconfig.IsBailianContentPrompt(existing.State.Request.PromptVersion) {
+			input.Request.PromptVersion = existing.State.Request.PromptVersion
+		}
 		if method != nil {
 			ref := existing.State.Request.SkillVersionRef
 			if !ref.Valid() || ref.ID != method.SkillID || ref.Version != method.Version || ref.Digest != method.Digest {
@@ -262,6 +265,9 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	}
 	if err != nil || profile.Validate() != nil || (expectedProfile.Validate() == nil && profile != expectedProfile) {
 		return agent.Request{}, agent.ErrUnavailable
+	}
+	if content && agentconfig.IsBailianContentPrompt(profile.PromptVersion) {
+		input.Request.PromptVersion = profile.PromptVersion
 	}
 	input.ExecutionModelProfile = profile
 	snapshot, err := a.configuration.Prepare(ctx, input)
