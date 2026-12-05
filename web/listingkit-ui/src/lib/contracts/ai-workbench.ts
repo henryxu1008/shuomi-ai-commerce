@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
 import {sameContentSelection,contentSelectionSchema} from "./content-selection";
 import {collectionVersion} from "./product-collection";
@@ -181,7 +182,11 @@ const authoringCatalog = z.strictObject({
 });
 
 const chatTurnResult=z.strictObject({state:z.enum(["PROCESSING","COMPLETE","FAILED","UNKNOWN","NOT_STARTED"]),kind:z.enum(["CREATE_TITLE_SKILL","STORE_OVERVIEW","PRODUCT_TASK","CLARIFY"]).optional(),skill:aiChatSkillReference.optional(),authoring:authoringJob.optional()}).refine(value=>value.state!=="COMPLETE" || value.kind!=="CREATE_TITLE_SKILL" || !!value.authoring?.draft);
-export type AIWorkbenchRoute = "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" |
+const projectPlanJob=z.strictObject({
+ id,requirement:z.string().min(1).max(8192),state:z.enum(["PROCESSING","COMPLETE","NOT_SENT","INPUT_LIMIT","INVALID","UNKNOWN"]),draft:projectPlanDraft.optional(),
+}).refine(value=>(value.state==="COMPLETE")===Boolean(value.draft));
+export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
+export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
@@ -205,10 +210,16 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
     if (path.length === 3 && path[2] === "scopes" && method === "GET") return "scope-options";
     if (path.length === 3 && path[2] === "skill-authoring" && method === "GET") return "skill-authoring-catalog";
     if (path.length === 3 && path[2] === "image-questions" && method === "GET") return "image-question-readiness";
+    if (path.length === 3 && path[2] === "project-plans" && method === "GET") return "project-plan-readiness";
     if (!isAcquisitionUUID(path[2] ?? "")) return null;
     if (path.length===4 && path[3]==="image-questions" && method==="POST") return "image-question-submit";
     if (path.length===7 && path[3]==="messages" && isAcquisitionUUID(path[4]??"") && path[5]==="images" &&
         /^[0-3]$/.test(path[6]??"") && method==="GET") return "image-question-attachment";
+    if(path[3]==="project-plans"){
+      if(path.length===4)return method==="GET"?"project-plan-list":method==="POST"?"project-plan-generate":null;
+      if(path.length===5&&method==="GET"&&isAcquisitionUUID(path[4]??""))return "project-plan-read";
+      return null;
+    }
     if(path[3]==="turns"){
       if(path.length===4&&method==="POST")return "chat-turn-submit";
       if(!isAcquisitionUUID(path[4]??""))return null;
@@ -253,6 +264,10 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
 }
 
 export const aiResponseSchemas = {
+ "project-plan-readiness": z.strictObject({available:z.boolean()}),
+ "project-plan-list": z.strictObject({plans:z.array(projectPlanJob).max(3),next:z.string().refine(v=>v==="" || isAcquisitionUUID(v))}),
+ "project-plan-read": projectPlanJob,
+ "project-plan-generate": projectPlanJob,
  "chat-turn-submit":chatTurnResult,"chat-turn-read":chatTurnResult,"chat-turn-recover":chatTurnResult,
  "skill-authoring-catalog": authoringCatalog,
  "skill-authoring-list": z.strictObject({drafts: z.array(authoringJob).max(8)}),

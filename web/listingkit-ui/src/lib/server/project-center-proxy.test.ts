@@ -20,3 +20,32 @@ it("rejects duplicate, unrelated, oversized and invalid timezone overview input 
 it("rejects incoherent overview facts and protected upstream fields",async()=>{
  for(const payload of [{...overview,activeProjects:1},{...overview,taskIds:[id]},{...overview,waitingTasks:201}]){fetcher.mockResolvedValueOnce(Response.json(payload));expect((await proxyProjectCenter(overviewRead(),"token","user-a")).status).toBe(502);}
 });
+
+it.each(["POST", "GET"] as const)("passes the new project ID through the scoped Chat receipt %s route", async method => {
+  const conversation = "11111111-1111-4111-8111-111111111111";
+  const draft = "22222222-2222-4222-8222-222222222222";
+  const path = `/from-chat/${conversation}/${draft}`;
+  const saved = { id, revision: 1, replayed: method === "GET" };
+  const requestWithPlan = request(path, { title:"杯子选品", goal:"确认候选", kind:"PRODUCT_RESEARCH", dueDate:"",
+    plan:{version:1, stages:[{title:"比较价格", description:"按容量对比"}]} });
+  requestWithPlan.headers.set("Idempotency-Key", draft);
+  const input = method === "POST" ? requestWithPlan : new Request(requestWithPlan.url, {
+    headers: { Cookie:`${WORKBENCH_COOKIE_NAME}=org-a`, "X-Expected-User-ID":"user-a", "X-Expected-Organization-ID":"org-a" },
+  });
+  fetcher.mockResolvedValueOnce(Response.json(saved));
+  const result = await proxyProjectCenter(input, "token", "user-a");
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual(saved);
+  expect(fetcher.mock.calls[0][0]).toBe(`http://127.0.0.1:8080/api/v1/workbench/projects${path}`);
+  const forwarded = fetcher.mock.calls[0][1];
+  expect(forwarded.method).toBe(method);
+  expect(forwarded.headers.get("X-Requested-Organization-ID")).toBe("org-a");
+  expect(forwarded.headers.get("Idempotency-Key")).toBe(method === "POST" ? draft : null);
+});
+
+it("rejects a different project's receipt on a project-addressed path", async () => {
+  fetcher.mockResolvedValueOnce(Response.json({id:"11111111-1111-4111-8111-111111111111", revision:1, replayed:false}));
+  const result = await proxyProjectCenter(request("/" + id + "/visit", {}), "token", "user-a");
+  expect(result.status).toBe(502);
+  expect(await result.json()).toEqual({code:"OUTCOME_UNKNOWN"});
+});

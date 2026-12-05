@@ -41,5 +41,12 @@ CREATE TABLE IF NOT EXISTS ai_workbench_projects.audit (
  id uuid PRIMARY KEY,organization_id text NOT NULL,actor_id text NOT NULL,entity_id uuid NOT NULL,
  operation text NOT NULL,revision bigint NOT NULL CHECK(revision>0),created_at timestamptz NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ai_workbench_projects.project_plans (
+ project_id uuid PRIMARY KEY, organization_id text NOT NULL, actor_id text NOT NULL,
+ source_draft_id uuid NOT NULL, conversation_id uuid NOT NULL,
+ plan json NOT NULL CHECK(json_typeof(plan)='object' AND octet_length(plan::text)<=16384),
+ UNIQUE(organization_id,actor_id,source_draft_id),
+ FOREIGN KEY(project_id,organization_id,actor_id) REFERENCES ai_workbench_projects.projects(id,organization_id,actor_id)
+);
 REVOKE ALL ON SCHEMA ai_workbench_projects FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA ai_workbench_projects FROM PUBLIC;

@@ -4,6 +4,7 @@
 > Design Basis: Independent Architecture. Execution: #624; parents #137 / #298.
 > Writer: 01a11f6e-6d5e-7ca1-a82a-b0946c2cd14f.
 > Baseline: main `12e855b53fa40c09132e2336f6acec5d8a76435b` (2026-10-09).
+> 2026-12-05 增量 [#1743](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1743) 的用户确认和实施范围见 [Chat 项目计划设计](chat-project-planning.md)。手工创建及项目中心原有任务、权限和关联路径继续引用本 V1 设计。
 
 ## 1. Product outcome and current decisions
 

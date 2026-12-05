@@ -100,7 +100,7 @@ func capabilityFor(operation aicapability.Operation) aicapability.Capability {
 	if operation == aicapability.OperationProductImageAnalysis {
 		return aicapability.CapabilityProductImageAnalysis
 	}
-	if operation == aicapability.OperationAIWorkbenchChatPlan || operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchChatIntent || operation == aicapability.OperationAIWorkbenchSkillAuthoring || operation == aicapability.OperationAIWorkbenchChatImages {
+	if operation == aicapability.OperationAIWorkbenchChatPlan || operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchChatIntent || operation == aicapability.OperationAIWorkbenchSkillAuthoring || operation == aicapability.OperationAIWorkbenchProjectPlan || operation == aicapability.OperationAIWorkbenchChatImages {
 		return aicapability.CapabilityAIWorkbenchChatPlanning
 	}
 	return aicapability.CapabilityProductEnrichText

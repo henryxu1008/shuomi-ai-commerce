@@ -48,13 +48,14 @@ const contentExamples = [
   { title: "完善商品卖点", description: "根据已确认的资料，梳理清楚的商品卖点", prompt: "根据这个商品已保存的资料整理商品卖点，缺少依据的内容请列出供我确认。" },
 ];
 
-export function NewConversationIntroduction({ createAction, directCompose, userId, navigation, onExample }: {
+export function NewConversationIntroduction({ createAction, directCompose, userId, navigation, onExample, examples = contentExamples }: {
   createAction: ReactNode;
   directCompose: boolean;
   canUse: boolean;
   userId: string;
   navigation?: ReactNode;
   onExample?: (prompt: string) => void;
+  examples?: typeof contentExamples;
 }) {
   const profile = useQuery({
     queryKey: ["account", "chat-display-name", userId],
@@ -74,7 +75,7 @@ export function NewConversationIntroduction({ createAction, directCompose, userI
       {navigation}
       {onExample && <div className={styles.promptExamples}>
         <p>试试这样说</p>
-        <div>{contentExamples.map(example => <button key={example.title} type="button" onClick={() => onExample(example.prompt)}>
+        <div>{examples.map(example => <button key={example.title} type="button" onClick={() => onExample(example.prompt)}>
           <strong>{example.title}</strong><span>{example.description}</span>
         </button>)}</div>
       </div>}
