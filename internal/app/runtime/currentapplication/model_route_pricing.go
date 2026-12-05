@@ -25,6 +25,7 @@ type ModelRoutePricingConfig struct {
 	OpenAITextEvidence             []qualified.OpenAITextEvidence     `json:"openAITextEvidence,omitempty"`
 	BailianTextEvidence            []qualified.BailianTextEvidence    `json:"bailianTextEvidence,omitempty"`
 	BailianDescriptionPilot        *qualified.BailianDescriptionPilot `json:"bailianDescriptionPilot,omitempty"`
+	BailianProjectPlanPilot        *qualified.BailianProjectPlanPilot `json:"bailianProjectPlanPilot,omitempty"`
 	PlatformTextEvidence           []qualified.PlatformTextEvidence   `json:"platformTextEvidence,omitempty"`
 	AutomaticFX                    *AutomaticFXConfig                 `json:"automaticFX,omitempty"`
 }
@@ -74,6 +75,18 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 	}
 	if m.BailianDescriptionPilot != nil && (m.PlatformMaintainerOrganization == "" || c.AIWorkbench == nil || !c.AIWorkbench.ContentTasks) {
 		return nil, errors.New("Bailian description pilot requires platform channels and Workbench content tasks")
+	}
+	if pilot := m.BailianProjectPlanPilot; pilot != nil {
+		w, agent := c.AIWorkbench, c.ProductAgent
+		if err := pilot.Validate(); err != nil {
+			return nil, err
+		}
+		if m.PlatformMaintainerOrganization == "" || c.ProjectCenter == nil || w == nil || !w.Enabled || w.ConversationOnly || !w.ContentTasks ||
+			agent == nil || !agent.Enabled || agent.Currency != "CNY" || agent.Tokens < qualified.ProjectPlanPilotMaximumTokens ||
+			agent.CostMicros <= 0 || !slices.Contains(w.AllowedOrganizationIDs, pilot.Scope.OrganizationID) ||
+			!slices.Contains(agent.AllowedOrganizationIDs, pilot.Scope.OrganizationID) {
+			return nil, errors.New("Bailian project plan pilot requires an allowed enterprise and the priced workbench and project center")
+		}
 	}
 	if err := qualified.ValidatePlatformTextEvidence(m.PlatformTextEvidence); err != nil {
 		return nil, err

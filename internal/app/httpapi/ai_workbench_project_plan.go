@@ -18,6 +18,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	wbstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 )
 
@@ -171,6 +172,22 @@ func (a *aiWorkbenchApplication) generateProjectPlan(ctx context.Context, scope 
 	if !errors.Is(err, aiworkbench.ErrNotFound) {
 		return row, err
 	}
+	if qualified.IsProjectPlanPilotKey(key) {
+		digest := sha256.Sum256([]byte(requirement))
+		pilot := projectPlanPilotRequest{
+			Scope: qualified.BailianProjectPlanPilotScope{OrganizationID: scope.OrganizationID,
+				ActorID: scope.ActorID, MemberID: member, ConversationID: conversation, CommandKey: key},
+			RequirementDigest: hex.EncodeToString(digest[:]),
+		}
+		platform := a.agent.config.PlatformChannels
+		if platform == nil || platform.ProjectPlanPilot == nil || platform.ProjectPlanPilot.Scope != pilot.Scope {
+			return row, aiworkbench.ErrUnavailable
+		}
+		if platform.ProjectPlanPilot.RequirementDigest != pilot.RequirementDigest {
+			return row, aiworkbench.ErrInvalid
+		}
+		ctx = context.WithValue(ctx, projectPlanPilotScopeKey{}, pilot)
+	}
 	invocation := sha256.Sum256([]byte("project-plan-v1:" + id))
 	now := time.Now().UTC()
 	row = wbstore.ProjectPlanDraft{
@@ -298,21 +315,17 @@ func isProjectPlanGenerationHTTPPath(path string) bool {
 
 func (a *aiWorkbenchApplication) serveProjectPlans(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, action string) error {
 	query := c.Request.URL.Query()
+	if action == "project-plan-readiness" {
+		conversation := query.Get("conversationId")
+		if len(query) != 0 && (len(query) != 1 || len(query["conversationId"]) != 1 || !acquisitionHTTPUUID(conversation)) {
+			return aiworkbench.ErrInvalid
+		}
+		workbenchReply(c, 200, a.projectPlanReadiness(ctx, scope, conversation))
+		return nil
+	}
 	after := query.Get("after")
 	if len(query) != 0 && (action != "project-plan-list" || len(query) != 1 || len(query["after"]) != 1 || !pc.ValidID(after)) {
 		return aiworkbench.ErrInvalid
-	}
-	if action == "project-plan-readiness" {
-		if a.projectPlanning == nil {
-			workbenchReply(c, 200, gin.H{"available": false})
-			return nil
-		}
-		_, err := a.projectPlanPrincipal(ctx, scope, "")
-		if err == nil {
-			_, err = a.projectPlanning.profile(ctx, scope.OrganizationID)
-		}
-		workbenchReply(c, 200, gin.H{"available": err == nil})
-		return nil
 	}
 	if !a.projectPlanStorage {
 		return aiworkbench.ErrUnavailable
@@ -349,15 +362,15 @@ func (a *aiWorkbenchApplication) serveProjectPlans(c *gin.Context, ctx context.C
 	}
 	var row wbstore.ProjectPlanDraft
 	if write {
-		key, keyErr := workbenchKey(c)
+		values := c.Request.Header.Values("Idempotency-Key")
 		requirement, inputErr := readProjectPlanRequirement(c)
-		if keyErr != nil || inputErr != nil {
+		if len(values) != 1 || (!acquisitionHTTPUUID(values[0]) && !qualified.IsProjectPlanPilotKey(values[0])) || inputErr != nil {
 			return aiworkbench.ErrInvalid
 		}
-		row, err = a.generateProjectPlan(ctx, scope, conversation, member, key, requirement)
+		row, err = a.generateProjectPlan(ctx, scope, conversation, member, values[0], requirement)
 	} else {
 		key := c.Param("request_id")
-		if !pc.ValidID(key) {
+		if !pc.ValidID(key) && !qualified.IsProjectPlanPilotKey(key) {
 			return aiworkbench.ErrInvalid
 		}
 		row, err = a.store.ProjectPlan(ctx, scope, conversation, member, projectDraftID(scope, conversation, key))
@@ -376,6 +389,43 @@ func (a *aiWorkbenchApplication) serveProjectPlans(c *gin.Context, ctx context.C
 		workbenchReply(c, 200, view)
 	}
 	return err
+}
+
+type projectPlanReadinessView struct {
+	Available bool   `json:"available"`
+	PilotKey  string `json:"pilotKey,omitempty"`
+}
+
+func (a *aiWorkbenchApplication) projectPlanReadiness(ctx context.Context, scope aiworkbench.Scope, conversation string) projectPlanReadinessView {
+	if a.projectPlanning == nil {
+		return projectPlanReadinessView{}
+	}
+	var member string
+	var err error
+	if conversation == "" {
+		member, err = a.projectPlanPrincipal(ctx, scope, "")
+	} else {
+		member, err = a.projectPlanConversation(ctx, scope, conversation, true)
+	}
+	if err != nil {
+		return projectPlanReadinessView{}
+	}
+	if conversation != "" {
+		platform := a.agent.config.PlatformChannels
+		if platform != nil && platform.ProjectPlanPilot != nil {
+			grant := platform.ProjectPlanPilot
+			candidate := qualified.BailianProjectPlanPilotScope{OrganizationID: scope.OrganizationID,
+				ActorID: scope.ActorID, MemberID: member, ConversationID: conversation, CommandKey: grant.Scope.CommandKey}
+			if candidate == grant.Scope {
+				if _, err := platform.QualifyProjectPlanPilot(ctx, candidate, grant.RequirementDigest); err != nil {
+					return projectPlanReadinessView{}
+				}
+				return projectPlanReadinessView{Available: true, PilotKey: candidate.CommandKey}
+			}
+		}
+	}
+	_, err = a.projectPlanning.profile(ctx, scope.OrganizationID)
+	return projectPlanReadinessView{Available: err == nil}
 }
 
 func readProjectPlanRequirement(c *gin.Context) (string, error) {

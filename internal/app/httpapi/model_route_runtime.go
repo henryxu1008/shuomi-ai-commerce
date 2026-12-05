@@ -19,12 +19,25 @@ func newProductTextRouteResolver(cfg ProductAgentDependencies, policies map[gove
 
 type descriptionPilotScopeKey struct{}
 
+type projectPlanPilotScopeKey struct{}
+
+type projectPlanPilotRequest struct {
+	Scope             qualified.BailianProjectPlanPilotScope
+	RequirementDigest string
+}
+
 type workbenchPilotTextReader struct {
 	current  governed.RoutePolicyReader
 	platform *qualified.PlatformChannels
 }
 
 func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
+	if plan, ok := ctx.Value(projectPlanPilotScopeKey{}).(projectPlanPilotRequest); ok {
+		if key.OrganizationID != plan.Scope.OrganizationID || key.Operation != aicapability.OperationAIWorkbenchProjectPlan {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		return r.platform.QualifyProjectPlanPilot(ctx, plan.Scope, plan.RequirementDigest)
+	}
 	scope, pilot := ctx.Value(descriptionPilotScopeKey{}).(qualified.BailianDescriptionPilotScope)
 	if !pilot {
 		return r.current.ReadPolicy(ctx, key)

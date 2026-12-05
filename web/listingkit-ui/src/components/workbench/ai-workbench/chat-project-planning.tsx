@@ -12,8 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { AIWorkbenchError, requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
 import { basesSchema, knowledgeRequest } from "@/lib/api/knowledge";
 import { ProjectError, projectRequest } from "@/lib/api/project-center";
-import type { ProjectPlanJob } from "@/lib/contracts/ai-workbench";
-import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
+import { isProjectPlanPilotKey, isProjectPlanRequestKey, type ProjectPlanJob } from "@/lib/contracts/ai-workbench";
 import {
   createFromProjectPlan, projectPlanRequirement, receipt, type CreateFromProjectPlan, type ProjectPlanDraft,
 } from "@/lib/contracts/project-center";
@@ -43,7 +42,7 @@ function readGeneration(key: string): Generation | undefined {
   const raw = sessionStorage.getItem(key);
   if (!raw) return;
   const entry = JSON.parse(raw) as Partial<Generation>;
-  if (!entry || !isAcquisitionUUID(entry.key ?? "") || typeof entry.started !== "boolean" ||
+  if (!entry || !isProjectPlanRequestKey(entry.key ?? "") || typeof entry.started !== "boolean" ||
     !projectPlanRequirement.safeParse({ requirement: entry.requirement }).success) {
     throw new Error("invalid stored project generation");
   }
@@ -57,12 +56,13 @@ export function stageProjectPlanGeneration(scope: AIScope, member: string, conve
   if (!current) sessionStorage.setItem(slot, JSON.stringify({ key, requirement, started: false }));
 }
 
-export function useProjectPlanAvailability(scope: AIScope, authorizationKey: string, enabled: boolean) {
+export function useProjectPlanAvailability(scope: AIScope, authorizationKey: string, enabled: boolean, details?: { conversation: string; member: string }) {
   return useQuery({
-    queryKey: ["project-plan-availability", scope.userId, scope.organizationId, authorizationKey],
+    queryKey: ["project-plan-availability", scope.userId, scope.organizationId, authorizationKey, details?.member, details?.conversation],
     enabled, retry: false, gcTime: 0,
     queryFn: ({ signal }) => requestAIWorkbench({
-      route: "project-plan-readiness", method: "GET", path: "chat/conversations/project-plans", scope, signal,
+      route: "project-plan-readiness", method: "GET",
+      path: `chat/conversations/project-plans${details ? `?conversationId=${encodeURIComponent(details.conversation)}` : ""}`, scope, signal,
     }),
   });
 }
@@ -74,6 +74,7 @@ type PlanningProps = {
   conversation: string;
   canManage: boolean;
   requested: boolean;
+  qwenTrialOnly?: boolean;
 };
 
 const terminalMessage: Partial<Record<ProjectPlanJob["state"], string>> = {
@@ -84,14 +85,23 @@ const terminalMessage: Partial<Record<ProjectPlanJob["state"], string>> = {
   UNKNOWN: "这次生成的结果无法确认。请核对用量后，再决定是否重新生成。",
 };
 
-export function ChatProjectPlanning({ scope, authorizationKey, member, conversation, canManage, requested }: PlanningProps) {
+const pilotTerminalMessage: Partial<Record<ProjectPlanJob["state"], string>> = {
+  NOT_SENT: "这次试用需求未发送。请联系试用负责人核对。",
+  INPUT_LIMIT: "这次试用需求超过当前用量上限，未发送给千问。",
+  INVALID: "千问回复无法整理成项目计划。请联系试用负责人核对。",
+  UNKNOWN: "这次试用结果无法确认。请先核对用量和原请求。",
+};
+
+export function ChatProjectPlanning({ scope, authorizationKey, member, conversation, canManage, requested, qwenTrialOnly = false }: PlanningProps) {
   const path = `chat/conversations/${conversation}/project-plans`;
   const slot = storageKey(scope, member, conversation);
   const historyKey = ["chat-project-plan-history", slot, authorizationKey] as const;
   const client = useQueryClient();
   const [restoredRequest, setRestoredRequest] = useState(false);
+  const [hasTrialIntent, setHasTrialIntent] = useState(false);
   const showRequest = requested || restoredRequest;
-  const availability = useProjectPlanAvailability(scope, authorizationKey, canManage && showRequest);
+  const availability = useProjectPlanAvailability(scope, authorizationKey, canManage && showRequest, { conversation, member });
+  const pilotKey = availability.data?.pilotKey;
   const history = useInfiniteQuery({
     queryKey: historyKey, initialPageParam: "", retry: false, gcTime: 0,
     queryFn: ({ signal, pageParam }) => requestAIWorkbench({
@@ -117,7 +127,10 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
         const request = readGeneration(slot);
         setPending(request);
         setRestoredRequest(Boolean(request));
-        if (request) setRequirement(request.requirement);
+        if (request) {
+          setRequirement(request.requirement);
+          setHasTrialIntent(isProjectPlanPilotKey(request.key));
+        }
         setHydrated(true);
       } catch {
         setError("无法读取原生成请求，请检查浏览器存储。");
@@ -128,6 +141,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
 
   const run = useCallback(async (intent: Generation, read: boolean) => {
     if (active.current) return;
+    if (isProjectPlanPilotKey(intent.key)) setHasTrialIntent(true);
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
@@ -154,12 +168,13 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
     } catch (cause) {
       if (signal.aborted) return;
       if (read && cause instanceof AIWorkbenchError && cause.code === "NOT_FOUND") {
-        setError(canManage ? "还没有找到这次生成记录。可以用原需求重试。" : "还没有找到这次生成记录。");
-      } else if (!read && !intent.started && cause instanceof AIWorkbenchError && ["INVALID_REQUEST", "INPUT_TOO_LARGE"].includes(cause.code)) {
+        setError(canManage && !isProjectPlanPilotKey(intent.key) ? "还没有找到这次生成记录。可以用原需求重试。" : "还没有找到这次生成记录。");
+      } else if (!read && (!intent.started || isProjectPlanPilotKey(intent.key)) && cause instanceof AIWorkbenchError &&
+        ["INVALID_REQUEST", "INPUT_TOO_LARGE"].includes(cause.code)) {
         try {
           sessionStorage.removeItem(slot);
           setPending(undefined);
-          setError("这次需求未发送。请检查内容和长度后重新生成。");
+          setError(isProjectPlanPilotKey(intent.key) ? "这次需求未发送。请重新选择试用示例。" : "这次需求未发送。请检查内容和长度后重新生成。");
         } catch {
           setError("无法更新浏览器里的生成记录，请先核对原请求。");
         }
@@ -175,13 +190,13 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
   }, [authorizationKey, canManage, client, path, scope, slot]);
 
   useEffect(() => {
-    if (!requested || !hydrated || !pending || pending.started || !canManage || !availability.data?.available) return;
+    if (!requested || qwenTrialOnly || pilotKey || !hydrated || !pending || isProjectPlanPilotKey(pending.key) || pending.started || !canManage || !availability.data?.available) return;
     // The new-conversation button recorded this explicit generation intent.
     // A remount can only submit the same key and immutable requirement.
     let active = true;
     queueMicrotask(() => { if (active) void run(pending, false); });
     return () => { active = false; };
-  }, [availability.data?.available, canManage, hydrated, pending, requested, run]);
+  }, [availability.data?.available, canManage, hydrated, pending, pilotKey, qwenTrialOnly, requested, run]);
 
   const listedJobs = history.data?.pages.flatMap(page => page.plans) ?? [];
   const jobs = latestJob && !listedJobs.some(job => job.id === latestJob.id &&
@@ -189,29 +204,33 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
     ? [latestJob, ...listedJobs.filter(job => job.id !== latestJob.id)] : listedJobs;
   if (!showRequest && jobs.length === 0) return null;
   const current = jobs.find(job => job.id === currentID) ?? jobs[0];
-  const canGenerate = canManage && availability.data?.available === true;
+  const trial = qwenTrialOnly || hasTrialIntent || !!pilotKey;
+  const canGenerate = canManage && availability.data?.available === true && (!trial || !!pilotKey);
+  const canRetry = pending && canManage && (isProjectPlanPilotKey(pending.key) ? pending.key === pilotKey : !trial && canGenerate);
+  const input = projectPlanRequirement.safeParse({ requirement });
+  const canSubmit = canGenerate && input.success && (!trial || input.data.requirement === projectPlanExamples[0].requirement);
+  const status = current && ((trial ? pilotTerminalMessage[current.state] : undefined) ?? terminalMessage[current.state]);
   const generate = () => {
-    const payload = projectPlanRequirement.safeParse({ requirement });
-    if (!payload.success || !canGenerate || pending || !hydrated) return;
-    void run({ key: crypto.randomUUID(), requirement: payload.data.requirement, started: false }, false);
+    if (!canSubmit || !input.success || pending || !hydrated) return;
+    void run({ key: pilotKey ?? crypto.randomUUID(), requirement: input.data.requirement, started: false }, false);
   };
 
   return <Card className="grid gap-4 p-4 sm:p-5">
     <h2 className="text-lg font-semibold">项目计划</h2>
     {showRequest && (canManage || pending) && <div className="grid gap-3">
-      <label>项目需求<Textarea ref={projectInput} value={requirement} rows={3} disabled={!canManage || busy || !!pending}
+      <label>项目需求<Textarea ref={projectInput} value={requirement} rows={3} readOnly={trial} disabled={!canManage || busy || !!pending}
         onChange={event => setRequirement(event.target.value)} placeholder="描述希望完成的项目和阶段成果" /></label>
       {!pending && <div className="flex flex-wrap gap-2">
-        {projectPlanExamples.map(example => <Button key={example.title} type="button" variant="outline"
+        {(trial ? projectPlanExamples.slice(0, 1) : projectPlanExamples).map(example => <Button key={example.title} type="button" variant="outline"
           onClick={() => { setRequirement(example.requirement); projectInput.current?.focus(); }}>{example.title}</Button>)}
       </div>}
-      {canManage && !canGenerate && !availability.isPending && <p role="status">项目规划服务暂不可用。</p>}
+      {canManage && !canGenerate && !availability.isPending && <p role="status">{trial ? "这个会话暂不能用千问生成计划。你仍可查看已有计划。" : "项目规划服务暂不可用。"}</p>}
       <div className="flex flex-wrap gap-2">
         {pending ? <>
           <Button type="button" variant="outline" disabled={busy} onClick={() => void run(pending, true)}>核对原生成请求</Button>
-          {canManage && <Button type="button" variant="outline" disabled={busy || !canGenerate} onClick={() => void run(pending, false)}>重试原生成请求</Button>}
-        </> : <Button type="button" disabled={busy || !hydrated || !canGenerate || !projectPlanRequirement.safeParse({ requirement }).success}
-          onClick={generate}>{busy ? "正在生成…" : "生成项目计划"}</Button>}
+          {canManage && <Button type="button" variant="outline" disabled={busy || !canRetry} onClick={() => void run(pending, false)}>重试原生成请求</Button>}
+        </> : <Button type="button" disabled={busy || !hydrated || !canSubmit}
+          onClick={generate}>{busy ? "正在生成…" : trial ? "用千问生成项目计划" : "生成项目计划"}</Button>}
       </div>
     </div>}
     {busy && <p role="status">正在生成项目计划…</p>}
@@ -224,7 +243,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
     </label>}
     {history.hasNextPage && <Button type="button" variant="outline" className="w-fit" disabled={history.isFetching}
       onClick={() => void history.fetchNextPage()}>查看更多历史计划</Button>}
-    {!busy && current && terminalMessage[current.state] && <p role="status">{terminalMessage[current.state]}
+    {!busy && current && status && <p role="status">{status}
       {!pending && current.state === "PROCESSING" && <Button type="button" variant="outline" onClick={() => void history.refetch()}>刷新状态</Button>}
     </p>}
     {current?.draft && <ConfirmProjectPlan key={current.id} {...{ scope, authorizationKey, member, conversation, canManage }} id={current.id} original={current.draft} />}

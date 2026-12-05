@@ -40,6 +40,37 @@ it("accepts a fully escaped project requirement and one scoped history cursor", 
   }
 });
 
+it("forwards a conversation-scoped project pilot and preserves its complete request key", async () => {
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost");
+  try {
+    const key = `qwen-project-plan:${operationKey}`;
+    const readiness = ["chat", "conversations", "project-plans"];
+    const generation = ["chat", "conversations", storeId, "project-plans"];
+    const headers = { cookie: `${WORKBENCH_COOKIE_NAME}=org-b`, Origin: "http://localhost",
+      "X-Expected-User-ID": "user-1", "X-Expected-Organization-ID": "org-b" };
+    const get = (path: string[], query = "") => buildWorkbenchUpstreamRequest(
+      new Request(`http://localhost/api/workbench/${path.join("/")}${query}`, { headers }), path, "server-token", "user-1");
+    const ready = await get(readiness, `?conversationId=${storeId}`);
+    expect(ready).not.toBeInstanceOf(Response);
+    if (!(ready instanceof Response)) expect(new URL(ready.url).searchParams.get("conversationId")).toBe(storeId);
+    for (const query of ["?conversationId=bad", `?conversationId=${storeId}&conversationId=${storeId}`]) {
+      expect((await get(readiness, query) as Response).status).toBe(400);
+    }
+    const post = new Request(`http://localhost/api/workbench/${generation.join("/")}`, { method: "POST",
+      headers: { ...headers, "Idempotency-Key": key, "Content-Type": "application/json" },
+      body: JSON.stringify({ requirement: "规划美国市场杯子选品" }) });
+    const sent = await buildWorkbenchUpstreamRequest(post, generation, "server-token", "user-1");
+    expect(sent).not.toBeInstanceOf(Response);
+    if (!(sent instanceof Response)) expect(new Headers(sent.init.headers).get("Idempotency-Key")).toBe(key);
+    const recovered = await get([...generation, key]);
+    expect(recovered).not.toBeInstanceOf(Response);
+    if (!(recovered instanceof Response)) expect(decodeURIComponent(new URL(recovered.url).pathname.split("/").at(-1)!)).toBe(key);
+    expect((await get([...generation, "qwen-project-plan:not-an-id"]) as Response).status).toBe(404);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("binds Chat turns to the original actor and key, and keeps history and recovery body-free",async()=>{
  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
  try{
