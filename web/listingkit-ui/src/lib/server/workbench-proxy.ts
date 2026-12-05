@@ -1342,7 +1342,7 @@ export async function buildWorkbenchBrowserResponse(
       response=new NextResponse(JSON.stringify({...await response.json(),commandAccepted:false}),{status:response.status,headers:response.headers});
     }
     const messageRejected = contract === "ai-message" &&
-      ["INVALID_REQUEST", "PROPOSAL_STALE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT"].includes(code);
+      ["INVALID_REQUEST", "PROPOSAL_STALE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "INPUT_TOO_LARGE"].includes(code);
     const turnRejected = (contract === "ai-chat-turn-submit" || contract === "ai-image-question-submit") && code === "INVALID_REQUEST";
     const imageCapacityRejected = contract === "ai-image-question-submit" && code === "STORAGE_LIMIT_EXCEEDED";
     if (payload.messageAccepted === false && (messageRejected || turnRejected || imageCapacityRejected)) {

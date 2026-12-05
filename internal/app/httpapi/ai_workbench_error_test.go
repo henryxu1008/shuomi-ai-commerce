@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 )
 
@@ -52,4 +53,22 @@ func TestWorkbenchTextSkillInputLimitProvesMessageWasNotAccepted(t *testing.T) {
 	writeAIWorkbenchError(ctx, &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrTextSkillInputLimit})
 	require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 	require.JSONEq(t, `{"code":"TEXT_SKILL_INPUT_LIMIT","messageAccepted":false}`, w.Body.String())
+}
+
+func TestWorkbenchPlanningInputLimitOnlyReleasesProvenRejection(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		body   string
+	}{
+		{&aiworkbench.MessageNotAcceptedError{Cause: aicapability.ErrTextInputLimit},
+			http.StatusRequestEntityTooLarge, `{"code":"INPUT_TOO_LARGE","messageAccepted":false}`},
+		{aicapability.ErrTextInputLimit, http.StatusServiceUnavailable, `{"code":"DEPENDENCY_UNAVAILABLE"}`},
+	} {
+		w := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(w)
+		writeAIWorkbenchError(ctx, tc.err)
+		require.Equal(t, tc.status, w.Code)
+		require.JSONEq(t, tc.body, w.Body.String())
+	}
 }
