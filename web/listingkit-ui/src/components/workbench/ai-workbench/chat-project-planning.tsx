@@ -88,7 +88,9 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
   const slot = storageKey(scope, member, conversation);
   const historyKey = ["chat-project-plan-history", slot, authorizationKey] as const;
   const client = useQueryClient();
-  const availability = useProjectPlanAvailability(scope, authorizationKey, canManage && requested);
+  const [restoredRequest, setRestoredRequest] = useState(false);
+  const showRequest = requested || restoredRequest;
+  const availability = useProjectPlanAvailability(scope, authorizationKey, canManage && showRequest);
   const history = useInfiniteQuery({
     queryKey: historyKey, initialPageParam: "", retry: false, gcTime: 0,
     queryFn: ({ signal, pageParam }) => requestAIWorkbench({
@@ -113,6 +115,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
       try {
         const request = readGeneration(slot);
         setPending(request);
+        setRestoredRequest(Boolean(request));
         if (request) setRequirement(request.requirement);
         setHydrated(true);
       } catch {
@@ -183,7 +186,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
   const jobs = latestJob && !listedJobs.some(job => job.id === latestJob.id &&
     (job.state !== "PROCESSING" || latestJob.state === "PROCESSING"))
     ? [latestJob, ...listedJobs.filter(job => job.id !== latestJob.id)] : listedJobs;
-  if (!requested && jobs.length === 0) return null;
+  if (!showRequest && jobs.length === 0) return null;
   const current = jobs.find(job => job.id === currentID) ?? jobs[0];
   const canGenerate = canManage && availability.data?.available === true;
   const generate = () => {
@@ -194,18 +197,18 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
 
   return <Card className="grid gap-4 p-4 sm:p-5">
     <h2 className="text-lg font-semibold">项目计划</h2>
-    {requested && canManage && <div className="grid gap-3">
-      <label>项目需求<Textarea ref={projectInput} value={requirement} rows={3} disabled={busy || !!pending}
+    {showRequest && (canManage || pending) && <div className="grid gap-3">
+      <label>项目需求<Textarea ref={projectInput} value={requirement} rows={3} disabled={!canManage || busy || !!pending}
         onChange={event => setRequirement(event.target.value)} placeholder="描述希望完成的项目和阶段成果" /></label>
       {!pending && <div className="flex flex-wrap gap-2">
         {projectPlanExamples.map(example => <Button key={example.title} type="button" variant="outline"
           onClick={() => { setRequirement(example.requirement); projectInput.current?.focus(); }}>{example.title}</Button>)}
       </div>}
-      {!canGenerate && !availability.isPending && <p role="status">项目规划服务暂不可用。</p>}
+      {canManage && !canGenerate && !availability.isPending && <p role="status">项目规划服务暂不可用。</p>}
       <div className="flex flex-wrap gap-2">
         {pending ? <>
           <Button type="button" variant="outline" disabled={busy} onClick={() => void run(pending, true)}>核对原生成请求</Button>
-          <Button type="button" variant="outline" disabled={busy || !canGenerate} onClick={() => void run(pending, false)}>重试原生成请求</Button>
+          {canManage && <Button type="button" variant="outline" disabled={busy || !canGenerate} onClick={() => void run(pending, false)}>重试原生成请求</Button>}
         </> : <Button type="button" disabled={busy || !hydrated || !canGenerate || !projectPlanRequirement.safeParse({ requirement }).success}
           onClick={generate}>{busy ? "正在生成…" : "生成项目计划"}</Button>}
       </div>

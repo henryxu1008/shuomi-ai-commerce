@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProjectError } from "@/lib/api/project-center";
 import { AIWorkbenchError } from "@/lib/api/ai-workbench";
 import { ChatPage } from "./chat-page";
+import { stageProjectPlanGeneration } from "./chat-project-planning";
 
 const fixture = vi.hoisted(() => ({
   request: vi.fn(), skillRequest:vi.fn(), projectRequest: vi.fn(), templates:vi.fn(), knowledge:vi.fn(), connection:vi.fn(), push: vi.fn(), search: new URLSearchParams(),
@@ -1687,4 +1688,41 @@ it("uses the project example to create a conversation, confirms the edited plan,
   expect(fixture.request.mock.calls.filter(([call]) => call.route === "project-plan-generate")).toHaveLength(1);
   expect(fixture.request.mock.calls.some(([call]) => ["chat-turn-submit","message"].includes(call.route))).toBe(false);
   expect(fixture.projectRequest.mock.calls.filter(call => call[4]?.method === "POST")).toHaveLength(1);
+});
+
+it("recovers a pending project plan from a plain conversation link without automatically sending it", async () => {
+  for (const key of Array.from(fixture.search.keys())) fixture.search.delete(key);
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.projectCenterAvailable = true;
+  fixture.context.permissions = [...fixture.context.permissions, "workbench.project.read", "workbench.project.manage"];
+  const fixed = { ...conversation, businessScope: { version: "workbench-scope-v1", kind: "general" } };
+  const requirement = "先整理美国市场杯子选品阶段";
+  stageProjectPlanGeneration({ userId: "user-a", organizationId: "org-a" }, "member-a", conversationId, operationId, requirement);
+  fixture.request.mockImplementation(async ({ route }) => {
+    switch (route) {
+      case "conversation-read": return { conversation: fixed, messages: [], proposals: [], before: "" };
+      case "project-plan-list": return { plans: [], next: "" };
+      case "project-plan-readiness": return { available: true };
+      case "project-plan-read": throw new AIWorkbenchError("NOT_FOUND");
+      case "project-plan-generate": return { id: operationId, requirement, state: "NOT_SENT" };
+      default: throw new Error("unexpected request " + route);
+    }
+  });
+  render(tree());
+  const retry = await screen.findByRole("button", { name: "重试原生成请求" });
+  await waitFor(() => expect(retry).toBeEnabled());
+  expect(screen.getByRole("textbox", { name: "项目需求" })).toHaveValue(requirement);
+  expect(fixture.request.mock.calls.every(([call]) => call.method !== "POST")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "核对原生成请求" }));
+  await screen.findByText("还没有找到这次生成记录。可以用原需求重试。");
+  expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
+    route: "project-plan-read", method: "GET", path: `chat/conversations/${conversationId}/project-plans/${operationId}`,
+  }));
+  expect(fixture.request.mock.calls.every(([call]) => call.method !== "POST")).toBe(true);
+  fireEvent.click(retry);
+  await screen.findByText("这次需求未发送，可以修改后重新生成。");
+  expect(screen.getByRole("textbox", { name: "项目需求" })).toBeEnabled();
+  expect(fixture.request.mock.calls.filter(([call]) => call.method === "POST").map(([call]) => call)).toEqual([
+    expect.objectContaining({ route: "project-plan-generate", key: operationId, body: { requirement } }),
+  ]);
 });

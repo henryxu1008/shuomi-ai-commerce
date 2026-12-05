@@ -679,7 +679,7 @@ test("confirms an example project plan and finds the same project after refresh"
   await page.getByRole("button", { name: "生成项目计划", exact: true }).click();
   await expect(page).toHaveURL(/projectPlan=1/);
   await expect(page.getByRole("alert").filter({ hasText: "核对这次生成请求" })).toBeVisible();
-  await page.reload();
+  await page.goto(`/workbench/ai/chat/${id}`);
   await page.getByRole("button", { name: "核对原生成请求", exact: true }).click();
   await page.getByLabel("项目名称").fill("已核对的杯子选品项目");
   await page.getByRole("button", { name: "添加阶段", exact: true }).click();
