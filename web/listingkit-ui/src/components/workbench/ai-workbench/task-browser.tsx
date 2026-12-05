@@ -27,9 +27,23 @@ import {NativeRunDetail,NativeRunReadStatus} from "./native-run-view";
 import type {NativeRunDestinations} from "@/lib/agent-run-destination";
 import layout from "../task-center/task-center.module.css";
 import styles from "./task-browser.module.css";
+import records from "../console/workbench-record-list.module.css";
 
 type Selection = { kind: "task" | "review" | "native"; id: string };
-type Row = Selection & { title: string; caption: string; summary: string; state?: string; label?:string; available: boolean };
+type Row = Selection & {
+  title: string;
+  caption: string;
+  summary: string;
+  projectName?: string;
+  storeName?: string;
+  createdAt?: string;
+  state?: string;
+  label?: string;
+  available: boolean;
+};
+
+const dateAndTime = new Intl.DateTimeFormat("zh-CN", {dateStyle:"short",timeStyle:"short"});
+const rowKindLabel: Record<Selection["kind"], string> = {task:"业务任务",review:"待确认事项",native:"运行记录"};
 
 export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, productReviewAvailable, sheinRecordsAvailable, nativeRunsAvailable = false, nativeRunDestinations, initialProposalId }: {
   scope: AIScope; authorizationKey: string; mode: TaskMode; tasksAvailable: boolean; productReviewAvailable: boolean; sheinRecordsAvailable: boolean; nativeRunsAvailable?:boolean; nativeRunDestinations?:NativeRunDestinations; initialProposalId?: string;
@@ -93,6 +107,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const taskRows: Row[] = page.filter(item => projectView === "stopped" ? item.projectExecutionState === "stopped" : matchesMode(item.state) || pausedOnly && item.projectExecutionState === "paused").map(item => ({
     kind:"task",id:item.id,title:item.title,caption:item.businessScope ? scopeLabel(item.businessScope) : "未记录工作范围",
     summary:[projectTaskState[item.projectExecutionState ?? ""],item.projectionAvailable ? taskReason(item.reason ?? "", item.kind) ?? item.goalSummary ?? "" : "状态暂不可用"].filter(Boolean).join(" · "),
+    projectName:item.businessScope?.projectName,storeName:item.businessScope?.storeName,createdAt:item.createdAt,
     state:item.state,available:item.projectionAvailable,
   }));
   // Correlation only removes a proposal when its task is actually in this visible page.
@@ -151,44 +166,74 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   if (selection?.kind === "review" && productReviewAvailable) detail = renderReview(selection.id);
   const selectedNative=selection?.kind==="native"?native.items.find(item=>item.key===selection.id):undefined;
   if(selectedNative)detail=<NativeRunDetail record={selectedNative} locked={locked} scope={scope} destinations={nativeRunDestinations}/>;
+  const statusLink = (filter: (typeof filters)[number]) => <Link key={filter.mode} href={filter.href}
+    aria-current={!projectView && !pausedOnly && mode===filter.mode ? "page" : undefined}
+    aria-disabled={locked || undefined} tabIndex={locked ? -1 : undefined} prefetch={false}
+    onClick={event=>{
+      if(locked)event.preventDefault();
+      else if(pausedOnly||projectView){select();setPausedOnly(false);setProjectView(undefined);}
+    }}>{filter.mode==="running"?"进行中":filter.mode==="errors"?"异常任务":filter.label}</Link>;
   if(schedulesView&&tasksAvailable)return <ScheduleManager key={JSON.stringify([scope,authorizationKey])} scope={scope} authorizationKey={authorizationKey} canUse={context.permissions.includes("workbench.agent.use")} onBack={()=>showSchedules(false)}/>;
-  return <ConsolePage className={workbenchViewPage} title="任务中心" description="查看正在执行、等待确认和已经完成的业务任务。" breadcrumbs={findConsoleRoute(filters.find(item=>item.mode===mode)!.href)?.trail}
-    actions={<>{<input className={styles.search} type="search" aria-label="搜索已加载记录" placeholder="搜索任务或商品" value={search} disabled={locked} onChange={event=>setSearch(event.target.value)} />}
-      {schedules.data?.enabled?<Button variant="outline" disabled={locked} onClick={()=>showSchedules(true)}>定时任务</Button>:null}
-      {canChat ? <Button asChild><Link href="/workbench/ai/chat/new" prefetch={false} aria-disabled={locked || undefined} tabIndex={locked ? -1 : undefined} onClick={event=>{if(locked)event.preventDefault();}}>向硕米发起任务</Link></Button> : null}</>}>
-    <div className={`${layout.metrics} ${styles.metrics}`} aria-label="当前范围任务统计">
-      {metrics.map(metric=><Card className={layout.metric} key={metric.state}><div><h2>{metric.label}</h2></div><strong className={styles.metricNumber} data-state={metric.state}>{summaryReady?summary.data.counts?.[metric.state]:!available?"未启用":!filterReady?"待选择":summary.isPending||summary.isFetching?"读取中":"暂不可用"}</strong></Card>)}
-    </div>
-    <p className={styles.summaryNote} role="status">{summaryReady?`当前权限与工作范围内统计${summary.data.excluded?`；另有 ${summary.data.excluded} 条建议已生成或已停止的记录，可在“全部”中查看`:""}`:!available?"当前没有已启用的任务来源。":!filterReady?"请选择项目或店铺后查看统计。":summary.isPending||summary.isFetching?"正在统计当前范围内的任务…":"部分任务来源暂不可用，当前无法给出完整统计，请刷新重试。"}</p>
-    <div className={styles.toolbar}><WorkbenchViewNav className={layout.viewNavigation} label="任务状态">
-      {filters.filter(filter=>tasksAvailable || nativeRunsAvailable || filter.mode==="all" || filter.mode==="pending" && productReviewAvailable || filter.mode==="completed" && sheinRecordsAvailable).map(filter=><Link key={filter.mode} href={filter.href} aria-current={!projectView && !pausedOnly && mode===filter.mode ? "page":undefined} aria-disabled={locked || undefined} tabIndex={locked ? -1 : undefined} prefetch={false} onClick={event=>{if(locked)event.preventDefault();else if(pausedOnly||projectView){select();setPausedOnly(false);setProjectView(undefined);}}}>{filter.label}</Link>)}
+  return <ConsolePage className={[workbenchViewPage,records.page].join(" ")} title="任务中心" description="通过硕米 Chat 发起任务，在这里跟踪进展、处理确认事项并查看成果。" breadcrumbs={findConsoleRoute(filters.find(item=>item.mode===mode)!.href)?.trail}
+    actions={canChat ? <Button asChild><Link href="/workbench/ai/chat/new" prefetch={false} aria-disabled={locked || undefined}
+      tabIndex={locked ? -1 : undefined} onClick={event=>{if(locked)event.preventDefault();}}>＋ 新建任务</Link></Button> : undefined}>
+    <WorkbenchViewNav className={records.segments} label="任务状态">
+      {statusLink(filters[0])}
       {showProjectSteps && <Button variant="outline" disabled={locked} aria-pressed={projectView==="waiting"} onClick={()=>{select();setPausedOnly(false);setProjectView(value=>value==="waiting"?undefined:"waiting");}}>待启动</Button>}
+      {filters.slice(1).filter(filter=>tasksAvailable || nativeRunsAvailable || filter.mode==="pending" && productReviewAvailable || filter.mode==="completed" && sheinRecordsAvailable).map(statusLink)}
       {tasksAvailable || nativeRunsAvailable ? <Button variant="outline" disabled={locked} aria-pressed={pausedOnly} onClick={()=>{select();setProjectView(undefined);setPausedOnly(value=>!value);}}>已暂停</Button> : null}
       {showProjectSteps && tasksAvailable && <Button variant="outline" disabled={locked} aria-pressed={projectView==="stopped"} onClick={()=>{select();setPausedOnly(false);setProjectView(value=>value==="stopped"?undefined:"stopped");}}>已停止</Button>}
-    </WorkbenchViewNav><Button variant="outline" disabled={locked} onClick={refresh}>刷新状态</Button></div>
-    <div className={styles.filterBar}>
+      {schedules.data?.enabled?<Button variant="outline" disabled={locked} onClick={()=>showSchedules(true)}>定时任务</Button>:null}
+    </WorkbenchViewNav>
+    <Card className={styles.filterBar}>
+      <input className={styles.search} type="search" aria-label="搜索已加载记录" placeholder="搜索任务名称、店铺或项目"
+        value={search} disabled={locked} onChange={event=>setSearch(event.target.value)} />
+      <Button variant="outline" size="sm" disabled={locked || !search} onClick={()=>setSearch("")}>清除搜索</Button>
+      <Button variant="outline" size="sm" disabled={locked} onClick={refresh}>刷新状态</Button>
       {tasksAvailable ? <label className={styles.scopeFilter}>工作范围<select aria-label="工作范围筛选" value={filterKind} disabled={locked} onChange={event=>{select();setFilterScope(undefined);setFilterKind(event.target.value as typeof filterKind);}}><option value="all">全部范围</option><option value="general">通用业务</option><option value="project">项目</option><option value="store">店铺</option><option value="unrecorded">未记录工作范围</option></select></label> : null}
       {tasksAvailable&&(filterKind==="project"||filterKind==="store") ? <WorkScopePicker key={filterKind} initialKind={filterKind} fixedKind scope={scope} authorizationKey={authorizationKey} disabled={locked} selected={filterScope} onSelect={value=>{select();setFilterScope(value);}}/> : null}
-      <span className={styles.filterHint}>待确认事项优先显示</span>
-      <details className={styles.filterHelp}><summary>查看说明</summary><div><p>状态统计覆盖当前权限和工作范围内的记录，不受列表分页影响；搜索只查找列表当前已加载的记录。</p><p>统计包含当前可读取的业务任务、待确认事项和智能体运行。研究分析和历史资料记录仍在各自入口查看。任务完成后，应用建议或发布商品仍需单独确认。</p></div></details>
-    </div>
+    </Card>
+    <details className={styles.filterHelp}>
+      <summary>任务统计和说明</summary>
+      <div className={layout.metrics} aria-label="当前范围任务统计">
+        {metrics.map(metric=><Card className={layout.metric} key={metric.state}><h2>{metric.label}</h2><strong className={styles.metricNumber} data-state={metric.state}>{summaryReady?summary.data.counts?.[metric.state]:!available?"未启用":!filterReady?"待选择":summary.isPending||summary.isFetching?"读取中":"暂不可用"}</strong></Card>)}
+      </div>
+      <p className={styles.summaryNote} role="status">{summaryReady?
+        "统计覆盖当前权限和工作范围，不受分页影响"+(summary.data.excluded?"；另有 "+summary.data.excluded+" 条记录可在“全部”中查看。":"。")
+        : !available?"当前没有已启用的任务来源。":!filterReady?"请选择项目或店铺后查看统计。"
+        : summary.isPending||summary.isFetching?"正在统计当前范围内的任务…":"部分任务来源暂不可用，当前无法给出完整统计，请刷新重试。"}</p>
+      <p className={styles.summaryNote}>搜索仅查找已加载记录。任务完成后，应用建议或发布商品仍需单独确认。</p>
+    </details>
     {projectView==="waiting" ? filterReady && ["all","project","store"].includes(filterKind)
       ? <PlannedProjectSteps scope={scope} authorizationKey={authorizationKey} generation={generation} search={search} locked={locked} projectId={filterScope?.scope.projectId} storeId={filterScope?.scope.storeId}/>
       : <ConsoleState kind="empty" title="请选择包含项目的工作范围" />
     : !available ? <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState> :
-    <div className={`${layout.columns} ${styles.columns}`} data-selected={!!selection}>
-      <Card className={layout.list}><header className={layout.panelHeader}><h2 tabIndex={-1} ref={listHeading}>任务列表</h2><span>已显示 {rows.length} 项</span></header>
+    <>
+      {selection && <Card className={records.panel} role="region" aria-label="任务详情">
+        <header className={records.panelHeader}><h2 tabIndex={-1} ref={detailHeading}>任务详情</h2>
+          <Button size="sm" variant="outline" disabled={locked} onClick={()=>select()}>返回列表</Button>
+        </header>{detail}
+      </Card>}
+      <Card className={records.panel}><header className={records.panelHeader}><h2 tabIndex={-1} ref={listHeading}>任务列表</h2><span className={records.muted}>已显示 {rows.length} 项</span></header>
         {tasksAvailable && filterReady && tasks.isPending ? <ConsoleState kind="loading" title={mode==="all" ? "正在读取任务" : "正在查找符合筛选的任务"} /> : null}
         {tasksAvailable && tasks.isError ? <ConsoleState kind="error" title={tasks.data ? "部分任务读取失败" : "任务读取失败"}>{errorText(tasks.error)} <Button variant="outline" disabled={locked} onClick={()=>void(tasks.isFetchNextPageError ? tasks.fetchNextPage() : tasks.refetch())}>重试</Button></ConsoleState> : null}
         {showReviews && (reviews.isPending || reviews.isFetching) && !accessError ? <ConsoleState kind="loading" title="正在读取内容提案">正在校验当前授权范围。</ConsoleState> : null}
         {accessError || showReviews && reviews.isError ? <ReviewError error={accessError ?? reviews.error} recover={refresh} /> : null}
-        <ul className={layout.rows} aria-label="业务任务与待确认事项">{rows.map(row=><li key={row.kind+row.id}>
-          <button ref={element=>{if(element)rowButtons.current.set(row.kind+row.id,element);else rowButtons.current.delete(row.kind+row.id);}} className={layout.row} disabled={locked} aria-pressed={selection?.kind===row.kind && selection.id===row.id} onClick={()=>select(row)}>
-            <span className={layout.rowMarker+" "+styles.marker} data-state={row.state} aria-hidden="true" />
-            <span className={layout.rowMain}><strong>{row.title}</strong><span>{row.caption} · {row.kind==="review" ? "待确认事项" : row.kind==="native" ? "运行记录":"业务任务"}</span><span>{row.summary}</span></span>
-            <span className={styles.rowStatus}><span className={styles.badge} data-state={row.state}>{row.available ? row.label ?? taskState[row.state ?? ""] ?? "状态未知" : "状态暂不可用"}</span><span className={layout.rowAction}>查看详情 ›</span></span>
-          </button>
-        </li>)}</ul>
+        {rows.length>0 && <div className={records.scroll} tabIndex={0} role="region" aria-label="任务列表">
+          <table className={records.table} aria-label="业务任务与待确认事项">
+            <thead><tr>{["任务名称","关联项目","关联范围","创建时间","执行状态","操作"].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
+            <tbody>{rows.map(row=><tr key={row.kind+row.id}>
+              <td><strong>{row.title}</strong><small className={records.muted}>{[rowKindLabel[row.kind],row.summary].filter(Boolean).join(" · ")}</small></td>
+              <td>{row.projectName ?? "—"}</td>
+              <td>{row.storeName ?? (row.projectName ? "项目" : row.caption)}</td>
+              <td>{row.createdAt?<time dateTime={row.createdAt}>{dateAndTime.format(new Date(row.createdAt))}</time>:"—"}</td>
+              <td><span className={records.pill} data-state={row.state}>{row.available ? row.label ?? taskState[row.state ?? ""] ?? "状态未知" : "状态暂不可用"}</span></td>
+              <td><Button size="sm" variant="outline"
+                ref={element=>{if(element)rowButtons.current.set(row.kind+row.id,element);else rowButtons.current.delete(row.kind+row.id);}}
+                disabled={locked} aria-label={row.title+" "+row.caption+" 查看详情"} onClick={()=>select(row)}>查看详情</Button></td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
         {searching || tasks.isFetchingNextPage ? <ConsoleState kind="loading" title="正在查找符合筛选的任务" /> : null}
         {incomplete ? <ConsoleState kind="unavailable" title="部分任务暂不可读">请核对权限，或刷新当前范围。</ConsoleState> : null}
         {filterReady && !incomplete && !rows.length && !searching && native.ready && (!tasksAvailable || !tasks.isPending && !tasks.isError) && (!showReviews || reviews.isSuccess && !reviews.isFetching) ? <ConsoleState kind="empty" title={search ? "已加载记录中没有匹配项" : "当前筛选无任务"}>任务沿原业务入口发起；已生成建议的运行保留在全部记录，待确认提案按原审核权限读取。</ConsoleState> : null}
@@ -200,9 +245,8 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
           <p>提案每页最多 20 条，按提案标识排序；未读取的分页不计入数量。</p>
         </div> : null}
       </Card>
-      <Card className={layout.detail} role="region" aria-label="任务详情"><header className={layout.panelHeader}><h2 tabIndex={-1} ref={detailHeading}>任务详情</h2>
-        {selection ? <Button size="sm" variant="outline" disabled={locked} onClick={()=>select()}>返回列表</Button> : null}</header>{detail}</Card>
-    </div>}
+
+    </>}
     {sheinRecordsAvailable && (mode==="all" || mode==="completed") ? <Card className={styles.history}><h2>历史已完成工作记录</h2><p>本地资料准备记录仍由原业务来源读取。</p><Button asChild variant="outline"><Link href="/workbench/ai/tasks/completed/history" prefetch={false} aria-disabled={locked || undefined} tabIndex={locked ? -1 : undefined} onClick={event=>{if(locked)event.preventDefault();}}>查看历史记录</Link></Button></Card> : null}
   </ConsolePage>;
 }

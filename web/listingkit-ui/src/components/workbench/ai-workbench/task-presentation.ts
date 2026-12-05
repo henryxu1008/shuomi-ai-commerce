@@ -3,8 +3,8 @@ import { AIWorkbenchError } from "@/lib/api/ai-workbench";
 export type TaskMode = "all" | "running" | "pending" | "completed" | "errors";
 export const filters: { mode: TaskMode; label: string; href: string }[] = [
   { mode: "all", label: "全部", href: "/workbench/ai/tasks" },
-  { mode: "pending", label: "待确认", href: "/workbench/ai/tasks/pending" },
   { mode: "running", label: "执行中", href: "/workbench/ai/tasks/running" },
+  { mode: "pending", label: "待确认", href: "/workbench/ai/tasks/pending" },
   { mode: "completed", label: "已完成", href: "/workbench/ai/tasks/completed" },
   { mode: "errors", label: "异常", href: "/workbench/ai/tasks/errors" },
 ];

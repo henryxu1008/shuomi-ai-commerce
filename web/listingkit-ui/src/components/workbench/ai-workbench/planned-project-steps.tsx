@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import { projectRequest, type ProjectScope } from "@/lib/api/project-center";
 import { page, project } from "@/lib/contracts/project-center";
 import { ConsoleState } from "../console/console-page";
-import styles from "./task-browser.module.css";
+import records from "../console/workbench-record-list.module.css";
 
 export function PlannedProjectSteps({ scope, projectId, storeId, authorizationKey, generation, search, locked }: {
   scope: ProjectScope;
@@ -41,14 +41,22 @@ export function PlannedProjectSteps({ scope, projectId, storeId, authorizationKe
         status: item.execution?.needsConfirmation ? "待重新确认执行条件" : step.state === "CURRENT" ? "可以进入当前步骤" : "等待前序步骤" }));
   })).filter(item => `${item.title} ${item.projectTitle}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
 
-  return <Card className={styles.plannedSteps} aria-label="待启动的项目步骤">
-    <h2>待启动的项目步骤</h2>
+  return <Card className={records.panel} aria-label="待启动的项目步骤">
+    <header className={records.panelHeader}><h2>待启动的项目步骤</h2><span className={records.muted}>已显示 {items.length} 项</span></header>
     {projects.isError && <ConsoleState kind="error" title="项目步骤暂无法读取"><Button disabled={locked} variant="outline" onClick={() => void projects.refetch()}>重试</Button></ConsoleState>}
-    {items.length > 0 && <ul>{items.map(item => <li key={item.id}>
-      <div><strong>{item.title}</strong>{item.projectTitle && <p>{item.projectTitle}</p>}</div>
-      <span>{item.status}</span>
-      <Link href={`/workbench/ai/projects/${item.projectId}`} prefetch={false} aria-disabled={locked || undefined} onClick={event => { if (locked) event.preventDefault(); }}>查看项目</Link>
-    </li>)}</ul>}
+    {items.length > 0 && <div className={records.scroll} tabIndex={0} role="region" aria-label="待启动列表">
+      <table className={records.table} aria-label="待启动列表">
+        <thead><tr>{["任务名称","关联项目","当前状态","操作"].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <tbody>{items.map(item=><tr key={item.id}>
+          <td><strong>{item.title}</strong></td>
+          <td>{item.projectTitle || "—"}</td>
+          <td><span className={records.pill} data-state="READY">{item.status}</span></td>
+          <td><Button variant="outline" size="sm" asChild><Link href={`/workbench/ai/projects/${item.projectId}`}
+            prefetch={false} aria-disabled={locked || undefined} tabIndex={locked ? -1 : undefined}
+            onClick={event=>{if(locked)event.preventDefault();}}>查看项目</Link></Button></td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
     {!projects.isError && items.length === 0 && <p>{projects.hasNextPage ? "这页没有待启动的项目步骤。" : "没有待启动的项目步骤。"}</p>}
     {projects.hasNextPage && <Button variant="outline" disabled={locked || projects.isFetching} onClick={() => void projects.fetchNextPage()}>加载更多项目</Button>}
   </Card>;
