@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { micropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
 import {sameContentSelection,contentSelectionSchema} from "./content-selection";
@@ -52,7 +53,15 @@ const proposal = z.object({
   usageOnly: z.boolean().optional(), maximumCostMicros: z.number().int().optional(), currency: z.string().optional(),
   humanReviewRequired: z.literal(true), detailsAvailable: z.boolean(), titleProfileReady: z.boolean(), executionAuthorized: z.boolean(),
 });
+const failureReason = z.enum(["input_too_large", "member_points", "organization_points", "not_sent", "output_limit", "output_empty", "output_format", "output_unavailable", "outcome_pending"]);
+const textFailureFeedback = z.discriminatedUnion("pointsStatus", [
+  z.strictObject({reason: failureReason, pointsStatus: z.literal("charged"), micropoints}),
+  z.strictObject({reason: failureReason, pointsStatus: z.enum(["not_charged", "provider_usage", "pending"])}),
+]);
+export type AITextFailureFeedback = z.infer<typeof textFailureFeedback>;
+
 const task = z.object({
+  failureFeedback: textFailureFeedback.optional(),
  selectedStoreName:z.string().max(512).optional(),
  projectExecutionState:z.enum(["active","paused","stopping","stopped"]).optional(),
  projectHref:z.string().regex(/^\/workbench\/ai\/projects\/[0-9a-f-]{36}(\?roundId=[0-9a-f-]{36})?$/).optional(),
@@ -311,6 +320,7 @@ export const aiResponseSchemas = {
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
     "conversation-create": z.object({ conversation, replay: z.boolean() }),
     "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),
+      latestFailure: z.strictObject({messageId: id, feedback: textFailureFeedback}).optional(),
       shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }),
     "conversation-metadata": z.object({ conversation }),
     "image-question-readiness": z.strictObject({available:z.boolean()}),
@@ -318,7 +328,8 @@ export const aiResponseSchemas = {
       userMessageId:id, sourceSequence:z.number().int().positive(), assistantMessageId:z.string()}),
     "image-question-attachment": z.never(),
     message: z.object({ state: z.enum(["READY_TO_DISPATCH", "COMPLETE", "FAILED_BEFORE_DISPATCH", "PLANNER_INVALID_OUTPUT", "PLANNER_UNKNOWN"]),
-      userMessageId: id.optional(), sourceSequence: z.number().int().positive().optional(), assistantMessageId: z.string().optional(), proposalId: z.string().optional(), proposal: proposal.optional(),scopeUnavailable:z.boolean().optional() }),
+      userMessageId: id.optional(), sourceSequence: z.number().int().positive().optional(), assistantMessageId: z.string().optional(), proposalId: z.string().optional(), proposal: proposal.optional(),scopeUnavailable:z.boolean().optional(),
+      failureFeedback: textFailureFeedback.optional() }),
     "store-route":z.object({state:z.enum(["COMPLETE","ROUTING_RESULT_LOST","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT"])}),
     "store-overview":z.object({state:z.literal("COMPLETE"),replay:z.boolean()}),
     confirm: z.object({ task, replay: z.boolean() }),

@@ -182,11 +182,23 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		cards = append(cards, card)
 	}
 	projected := a.projectStoreMessages(ctx, scope, messages)
+	var failure *workbenchMessageFailure
+	if before == 0 {
+		failure = a.latestPlanningFailure(ctx, scope, messages)
+	}
 	offer := a.descriptionPilotOffer(ctx, conversation)
 	for {
 		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
 		if offer != nil {
 			page["shortDescriptionPilot"] = offer
+		}
+		if failure != nil {
+			for _, message := range projected {
+				if message.ID == failure.MessageID {
+					page["latestFailure"] = failure
+					break
+				}
+			}
 		}
 		wire, marshalErr := json.Marshal(page)
 		if marshalErr != nil {
@@ -405,6 +417,9 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 	if accessErr := a.plan.AuthorizeReceipt(ctx, scope); accessErr != nil {
 		writeAIWorkbenchError(c, accessErr)
 		return
+	}
+	if feedback := a.planningFailureFeedback(ctx, scope, command); feedback != nil {
+		response["failureFeedback"] = feedback
 	}
 	status := http.StatusOK
 	if command.State == aiworkbench.PlanningReadyToDispatch || command.State == aiworkbench.PlanningUnknown {

@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import {textFailureMessage} from "./text-failure-feedback";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -113,7 +114,7 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
       {item.projectExecutionState === "paused" && <p>项目已暂停。</p>}
       {item.projectExecutionState === "stopping" && <p>项目正在停止，任务已取得的执行进展仍在这里。</p>}
       {item.projectExecutionState === "stopped" && <p>项目已停止。</p>}
-      <dl className={styles.facts}>{item.selectedStoreName!==undefined?<div><dt>本次任务店铺</dt><dd>{item.selectedStoreName||"未选择"}</dd></div>:null}<div><dt>当前进展</dt><dd>{item.projectionAvailable ? taskReason(item.reason ?? "", item.kind) ?? "暂无更多状态信息" : "暂时无法获取当前状态"}</dd></div>
+      <dl className={styles.facts}>{item.selectedStoreName!==undefined?<div><dt>本次任务店铺</dt><dd>{item.selectedStoreName||"未选择"}</dd></div>:null}<div><dt>当前进展</dt><dd>{item.failureFeedback && !task.isFetching ? textFailureMessage(item.failureFeedback, true) : item.projectionAvailable ? taskReason(item.reason ?? "", item.kind) ?? "暂无更多状态信息" : "暂时无法获取当前状态"}</dd></div>
         {item.taskSelection?<><div><dt>任务对象</dt><dd>{item.taskSelection.subject.kind==="own_product"?"自有商品":"源商品"} · 版本 {item.taskSelection.subject.catalogVersion}</dd></div><div><dt>处理内容</dt><dd>{contentSelectionLabel(item.taskSelection.parameters)}</dd></div></>:<div><dt>目标平台</dt><dd>{item.productDetailsAvailable ? item.targetPlatform : "不可用"}</dd></div>}
         <div><dt>创建时间</dt><dd><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString("zh-CN")}</time></dd></div></dl>
       {item.missingDescriptionEvidence?.length ? <div><p>模型建议补充</p><ul>{item.missingDescriptionEvidence.map((fact, index) => <li key={index}>{fact}</li>)}</ul></div> : null}

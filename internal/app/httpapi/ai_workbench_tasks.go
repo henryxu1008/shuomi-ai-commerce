@@ -63,6 +63,8 @@ type workbenchTaskView struct {
 	ReviewID                   string                     `json:"reviewId,omitempty"`
 	ReviewState                string                     `json:"reviewState,omitempty"`
 	Knowledge                  *productKnowledgeDTO       `json:"knowledge,omitempty"`
+
+	FailureFeedback *workbenchTextFailureFeedback `json:"failureFeedback,omitempty"`
 }
 
 // A Task may execute only with the title route frozen at T1. Route resolution
@@ -216,6 +218,9 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		}
 	}
 	if found && view.ProductDetailsAvailable {
+		if includeDetails && freezeErr == nil && view.State == aiworkbench.TaskError && view.ProjectHref != "" {
+			view.FailureFeedback = a.sellingPointsFailureFeedback(ctx, scope, run.State, frozen.MemberID)
+		}
 		if includeDetails && run.State.StopReason == agent.StopDescriptionEvidenceMissing {
 			view.MissingDescriptionEvidence = run.State.Unresolved
 		}

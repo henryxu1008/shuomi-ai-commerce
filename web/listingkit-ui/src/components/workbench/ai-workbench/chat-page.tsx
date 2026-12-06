@@ -38,6 +38,7 @@ import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {contentSelectionLabel,type ContentSelection} from "@/lib/contracts/content-selection";
 import {useChatLibrarySkill,ChatLibrarySkillSelection} from "./chat-library-skill";
 import { ChatProjectPlanning, projectPlanExamples, stageProjectPlanGeneration, useProjectPlanAvailability } from "./chat-project-planning";
+import {textFailureMessage, textFailureReason} from "./text-failure-feedback";
 import styles from "./chat-page.module.css";
 function libraryReturn(path:string,search:{toString:()=>string}){const q=new URLSearchParams(search.toString());for(const k of [...q.keys()])if(!["projectId","storeId","operationId","projectTask","recheckStore"].includes(k))q.delete(k);return path+(q.size?"?"+q.toString():"");}
 
@@ -477,7 +478,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const messageStorageKey = pendingMessageStorageKey(scope, id);
   const [activeMessageKey,setActiveMessageKey] = useState(messageStorageKey);
   const confirmationStorageKey = confirmStorageKey(scope, id);
-  const [storeProjectionFresh,setStoreProjectionFresh]=useState(false);
+  const [historyProjectionFresh,setHistoryProjectionFresh]=useState(false);
   const focusGeneration=useRef(0);
   const verifiedGeneration=useRef(-1);
   const pageRevalidation=useRef(false);
@@ -486,14 +487,15 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     getNextPageParam: page => page.before || undefined,
     retry: false, staleTime: 0, refetchOnWindowFocus: false });
   const refetchDetail=detail.refetch;
-  useEffect(()=>{if(detail.isSuccess&&!detail.isFetching&&!detail.isError&&!pageRevalidation.current&&verifiedGeneration.current===focusGeneration.current)setStoreProjectionFresh(true)},[detail.isSuccess,detail.isFetching,detail.isError,detail.dataUpdatedAt]);
+  useEffect(()=>{if(detail.isSuccess&&!detail.isFetching&&!detail.isError&&!pageRevalidation.current&&verifiedGeneration.current===focusGeneration.current)setHistoryProjectionFresh(true)},[detail.isSuccess,detail.isFetching,detail.isError,detail.dataUpdatedAt]);
   useEffect(()=>{
-    const hide=()=>{focusGeneration.current++;setStoreProjectionFresh(false)};
-    const restore=()=>{const generation=++focusGeneration.current;setStoreProjectionFresh(false);void (async()=>{await queryClient.cancelQueries({queryKey:["ai-chat",scope.userId,scope.organizationId,authorizationKey,id],exact:true});if(generation!==focusGeneration.current)return;const result=await refetchDetail();if(generation===focusGeneration.current && verifiedGeneration.current===generation && result.isSuccess)setStoreProjectionFresh(true)})();};
+    const hide=()=>{focusGeneration.current++;setHistoryProjectionFresh(false)};
+    const restore=()=>{const generation=++focusGeneration.current;setHistoryProjectionFresh(false);void (async()=>{await queryClient.cancelQueries({queryKey:["ai-chat",scope.userId,scope.organizationId,authorizationKey,id],exact:true});if(generation!==focusGeneration.current)return;const result=await refetchDetail();if(generation===focusGeneration.current && verifiedGeneration.current===generation && result.isSuccess)setHistoryProjectionFresh(true)})();};
     window.addEventListener("blur",hide);window.addEventListener("focus",restore);
     return()=>{focusGeneration.current++;window.removeEventListener("blur",hide);window.removeEventListener("focus",restore)};
   },[refetchDetail,queryClient,scope.userId,scope.organizationId,authorizationKey,id]);
   const newest = detail.data?.pages[0];
+  const latestFailure = historyProjectionFresh && !detail.isFetching && !detail.isError ? newest?.latestFailure : undefined;
   const pilotOffer = contentTasks && !projectTask ? newest?.shortDescriptionPilot : undefined;
   const pilotSelection = aiTaskSelection.safeParse({subject, capability: "product.content.localize", parameters});
   const canSendPilot = Boolean(pilotOffer && pilotSelection.success && subject?.kind === "own_product" &&
@@ -727,12 +729,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     catch(cause){setError(errorText(cause))}finally{setOverviewBusy(false)}
   }
   async function loadEarlierMessages(){
-    const generation=++focusGeneration.current;pageRevalidation.current=true;setStoreProjectionFresh(false);
+    const generation=++focusGeneration.current;pageRevalidation.current=true;setHistoryProjectionFresh(false);
     const older=await detail.fetchNextPage();
     if(older.isError || generation!==focusGeneration.current){pageRevalidation.current=false;return}
     const checked=await detail.refetch();
     pageRevalidation.current=false;
-    if(checked.isSuccess && generation===focusGeneration.current && verifiedGeneration.current===generation)setStoreProjectionFresh(true);
+    if(checked.isSuccess && generation===focusGeneration.current && verifiedGeneration.current===generation)setHistoryProjectionFresh(true);
   }
   function preserveMessageInput(saved:PendingMessage,submitted=false,clarify=false,skillRevision?:ChatSkillRevision): boolean {
     try {
@@ -817,19 +819,28 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       }
       if(result.state==="PROCESSING"||result.state==="UNKNOWN")setError("原请求的结果尚未确认，请重试同一消息核实。");
       if(result.state==="FAILED"||result.state==="NOT_STARTED")setError("本次未能生成草稿，原需求已保留。请核对技能后再试。");
-      if (result.state === "FAILED_BEFORE_DISPATCH") setError(usingTextSkill ? "文字任务未发送。请核对技能是否启用、当前企业的模型是否可用。输入已保留。" : intentRoute?"请求尚未发送到模型。请检查当前企业的模型配置；原额度状态由账本继续核对，需求已保留。":"规划尚未发送到模型。请检查当前企业的模型配置或联系管理员；修复后可用保留的需求发送新消息。");
-      if (result.state === "PLANNER_INVALID_OUTPUT") {
-        if ("shortDescriptionPilot" in saved.body && saved.body.shortDescriptionPilot) {
-          setError("这次千问试写未能生成可确认的方案，已按实际用量扣点。原需求已保留。需要再试千问时，请联系管理员。");
-        } else {
-          setError(usingTextSkill ? "本次回复格式有误，输入已保留。此操作已计入 AI 用量。" : "模型返回的规划内容格式无效；本轮已产生 AI 用量，不会自动重发。可修改保留的需求后发送新消息。");
+      const failureFeedback = "failureFeedback" in result ? result.failureFeedback : undefined;
+      const failureMessage = failureFeedback ? textFailureReason(failureFeedback.reason, false) : "";
+      if (failureMessage) {
+        setError(failureMessage);
+      } else {
+        if (result.state === "FAILED_BEFORE_DISPATCH") setError(usingTextSkill ? "文字任务未发送。请核对技能是否启用、当前企业的模型是否可用。输入已保留。" : intentRoute?"请求尚未发送到模型。请检查当前企业的模型配置；原额度状态由账本继续核对，需求已保留。":"规划尚未发送到模型。请检查当前企业的模型配置或联系管理员；修复后可用保留的需求发送新消息。");
+        if (result.state === "PLANNER_INVALID_OUTPUT") {
+          if ("shortDescriptionPilot" in saved.body && saved.body.shortDescriptionPilot) {
+            setError("这次千问试写未能生成可确认的方案，已按实际用量扣点。原需求已保留。需要再试千问时，请联系管理员。");
+          } else {
+            setError(usingTextSkill ? "本次回复格式有误，输入已保留。此操作已计入 AI 用量。" : "这次未能生成可确认的方案。原需求已保留，可查看用量明细。");
+          }
         }
+        if (result.state === "PLANNER_UNKNOWN") setError("模型结果无法确认；本轮不会自动重发。请刷新查看状态。");
       }
-      if (result.state === "PLANNER_UNKNOWN") setError("模型结果无法确认；本轮不会自动重发。请刷新查看状态。");
       if (result.state === "ROUTING_RESULT_LOST") setError("识别结果未在期限内保存；已保留原需求，不会自动再次识别。");
       if (result.state === "READY_TO_DISPATCH") setError("本次请求仍在处理，请重试查看结果。");
       if(useChatTurn)await queryClient.invalidateQueries({queryKey:["chat-turn",scope.userId,scope.organizationId]});
-      await detail.refetch();
+      const refreshed = await detail.refetch();
+      if (failureMessage && "userMessageId" in result && result.userMessageId && refreshed.data?.pages[0]?.latestFailure?.messageId === result.userMessageId) {
+        setError(current => current === failureMessage ? "" : current);
+      }
     } catch (cause) { if (!controller.signal.aborted) {
       if(cause instanceof AIWorkbenchError&&cause.messageAccepted===false&&["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","TEXT_SKILL_UNAVAILABLE","TEXT_SKILL_INPUT_LIMIT","INPUT_TOO_LARGE"].includes(cause.code)){
         const revision = "revision" in saved.body && saved.body.revision && saved.body.skill ? {skill:saved.body.skill,revision:saved.body.revision} : undefined;
@@ -926,11 +937,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed
           components={{table: ({children}) => <Table>{children}</Table>}}>{item.Content}</Markdown>
       </div> : <p>{item.Content}</p>:null}
+      {latestFailure?.messageId === item.ID && <p role="status">{textFailureMessage(latestFailure.feedback, false)}</p>}
       {Boolean(item.imageCount)&&<div className="flex flex-wrap gap-2" aria-label="消息图片">
         {Array.from({length:item.imageCount??0},(_,index)=><ChatHistoryImage key={index} scope={scope} conversation={id} message={item.ID} index={index}/>)}
       </div>}
       {item.kind==="AGENT_SKILL_REF"&&item.turnKey?<ChatSkillTurn scope={scope} authorizationKey={authorizationKey} conversation={id} turnKey={item.turnKey} readOnly={!canUse||current.Archived} onRecover={pendingMessage?.route==="chat-turn"&&pendingMessage.key===item.turnKey?send:undefined} onRevise={revision=>{if(pending||pendingMessage||!selectSkillRevision(revision))return;library.choose();setTextSkill(undefined);clearSkillPurposeHint();setCreatorSelected(false);composerInput.current?.focus();}}/>:null}
-      {item.kind === "STORE_OVERVIEW_REF" ? !storeProjectionFresh || detail.isFetching || detail.isError ? <p>正在重新核对店铺权限…</p> : item.currentStoreOverview ? <div><p>全部可见店铺：当前可查看 {item.currentStoreOverview.total} 家店铺。</p><p>平台：{Object.entries(item.currentStoreOverview.platforms).map(([name,count])=>`${name} ${count} 家`).join("、") || "暂无"}。</p><p>状态：启用 {item.currentStoreOverview.statuses.active ?? 0} 家、停用 {item.currentStoreOverview.statuses.disabled ?? 0} 家、删除中 {item.currentStoreOverview.statuses.deleting ?? 0} 家。</p><p>经营类型未确认：{item.currentStoreOverview.operatingTypeUnknown} 家。读取开始时间：{new Date(item.currentStoreOverview.readStartedAt).toLocaleString("zh-CN")}</p><Link href="/workbench/stores">前往店铺中心</Link></div> : <p>当前无权查看或店铺数据暂不可用。</p> : null}</Card>) : <ConsoleState kind="empty" title="开始讨论">先选定已有商品，再描述任务目标。</ConsoleState>}
+      {item.kind === "STORE_OVERVIEW_REF" ? !historyProjectionFresh || detail.isFetching || detail.isError ? <p>正在重新核对店铺权限…</p> : item.currentStoreOverview ? <div><p>全部可见店铺：当前可查看 {item.currentStoreOverview.total} 家店铺。</p><p>平台：{Object.entries(item.currentStoreOverview.platforms).map(([name,count])=>`${name} ${count} 家`).join("、") || "暂无"}。</p><p>状态：启用 {item.currentStoreOverview.statuses.active ?? 0} 家、停用 {item.currentStoreOverview.statuses.disabled ?? 0} 家、删除中 {item.currentStoreOverview.statuses.deleting ?? 0} 家。</p><p>经营类型未确认：{item.currentStoreOverview.operatingTypeUnknown} 家。读取开始时间：{new Date(item.currentStoreOverview.readStartedAt).toLocaleString("zh-CN")}</p><Link href="/workbench/stores">前往店铺中心</Link></div> : <p>当前无权查看或店铺数据暂不可用。</p> : null}</Card>) : <ConsoleState kind="empty" title="开始讨论">先选定已有商品，再描述任务目标。</ConsoleState>}
       {detail.hasNextPage ? <Button variant="outline" disabled={detail.isFetching} onClick={() => void loadEarlierMessages()}>{detail.isFetchingNextPage ? "正在加载…" : "加载更早消息"}</Button> : null}</div></Card>
     {canUse && !current.Archived && current.businessScope?.kind === "general" ? <Button variant="outline" disabled={!overviewReady||overviewBusy} onClick={()=>void explicitStoreOverview()}>{overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"查看全部可见店铺概况"}</Button> : null}
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}

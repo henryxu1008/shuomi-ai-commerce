@@ -177,6 +177,9 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 		{"cap", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120,"output_tokens_details":{"reasoning_tokens":32}}`, BailianResponsesPolicy, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 32},
 		{"selling points at cap without a stop reason", `"status":"completed","usage":{"input_tokens":1082,"output_tokens":500,"total_tokens":1582}`, sellingPoints, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
 		{"selling points explicitly truncated", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1082,"output_tokens":500,"total_tokens":1582,"output_tokens_details":{"reasoning_tokens":500}}`, sellingPoints, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
+		{"selling points whitespace only", strings.Replace(success, `"fixture"`, `"   "`, 1) + `}`, sellingPoints, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"project step member points denied", "", briefStep, "none", aicapability.InvocationFailed, ErrNoDispatchReleased, 0},
+		{"project step balance denied", "", briefStep, "none", aicapability.InvocationFailed, ErrNoDispatchReleased, 0},
 		{"selling points stop unconfirmed", `"status":"incomplete","usage":{"input_tokens":1082,"output_tokens":500,"total_tokens":1582}`, sellingPoints, "medium", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
 		{"invalid usage", `"status":"completed","usage":{"input_tokens":88,"output_tokens":33,"total_tokens":121}`, BailianResponsesPolicy, "medium", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
 	} {
@@ -239,6 +242,12 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				require.EqualValues(t, len(aicapability.BailianProjectPlanTextFormat), quote.MaximumTokens-oldQuote.MaximumTokens)
 			}
 			ledger, sends := &recordingLedger{}, 0
+			switch tc.name {
+			case "project step member points denied":
+				ledger.reserveErr = aicapability.NewError("member_point_limit", "reserve", ErrInvalid)
+			case "project step balance denied":
+				ledger.reserveErr = aicapability.NewError("organization_point_balance", "reserve", ErrInvalid)
+			}
 			var diagnosticLog bytes.Buffer
 			logger := logrus.New()
 			logger.SetOutput(&diagnosticLog)
@@ -289,7 +298,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 						Body: io.NopCloser(strings.NewReader(fmt.Sprintf(sample, tc.fields)))}, nil
 				})}
 			out, err := executor.Generate(context.Background(), input, quote, func(string) error {
-				if tc.name == rejectedGeneralJSON {
+				if tc.name == rejectedGeneralJSON || tc.name == "selling points whitespace only" {
 					return TextInvalidJSON
 				}
 				return nil
@@ -299,7 +308,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				require.Contains(t, diagnosticLog.String(), "validation_reason=invalid_json")
 				require.NotContains(t, diagnosticLog.String(), "fixture-key")
 			}
-			if tc.policy == briefStep {
+			if tc.policy == briefStep && ledger.reserveErr == nil {
 				if tc.want != nil {
 					require.Contains(t, diagnosticLog.String(), "project_step_output="+tc.name)
 				} else {
@@ -339,10 +348,31 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				require.Contains(t, log, "response_text_present=true")
 				require.NotContains(t, log, "response_output_issue=")
 			}
-			require.Equal(t, 1, sends)
 			last := ledger.records[len(ledger.records)-1]
 			require.Equal(t, tc.outcome, last.Outcome)
-			if tc.want == nil || tc.name == rejectedGeneralJSON {
+			if ledger.reserveErr != nil {
+				require.Zero(t, sends)
+				require.True(t, last.NotSent())
+				require.Equal(t, aicapability.CategoryOf(ledger.reserveErr), last.ErrorCategory)
+				require.Equal(t, "reservation_failed_before_dispatch", last.ErrorCode)
+				return
+			}
+			require.Equal(t, 1, sends)
+			switch tc.name {
+			case "selling points at cap without a stop reason", "invalid_completed_output", "selling points whitespace only":
+				require.Equal(t, "text_output_empty", last.ErrorCode)
+			case "selling points explicitly truncated", "output_token_limit":
+				require.Equal(t, "text_output_limit", last.ErrorCode)
+			case "selling points stop unconfirmed", "response_not_completed", "cap":
+				require.Empty(t, last.ErrorCode)
+			case rejectedGeneralJSON:
+				require.Equal(t, "text_output_format_invalid", last.ErrorCode)
+			case "non_thinking_has_reasoning":
+				require.Equal(t, "text_unexpected_reasoning", last.ErrorCode)
+			}
+			if tc.name == "selling points whitespace only" {
+				require.Equal(t, "   ", out.Content)
+			} else if tc.want == nil || tc.name == rejectedGeneralJSON {
 				require.Equal(t, "fixture", out.Content)
 			} else {
 				require.Empty(t, out.Content)

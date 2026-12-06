@@ -131,7 +131,7 @@ func (d *textDiagnostics) response(status int, requestID string, raw []byte, ada
 
 // A provider status is diagnostic only. An absent reason or counter cannot
 // be reconstructed from the configured limit or substituted for ledger usage.
-func (d *textDiagnostics) setBailianResponse(response *responses.Response, usage ObservedUsage, outputLimit int, issue string) {
+func (d *textDiagnostics) setBailianResponse(response *responses.Response, usage ObservedUsage, outputLimit int, issue string, textPresent bool) {
 	status := "unknown"
 	switch response.Status {
 	case responses.ResponseStatusCompleted, responses.ResponseStatusIncomplete, responses.ResponseStatusFailed,
@@ -147,7 +147,6 @@ func (d *textDiagnostics) setBailianResponse(response *responses.Response, usage
 		}
 	}
 
-	textPresent := hasResponseOutputText(response)
 	if issue == "invalid_completed_output" && !textPresent {
 		issue = "empty_output"
 	}

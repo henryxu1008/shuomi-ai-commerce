@@ -1,0 +1,19 @@
+package aicapability
+
+const (
+	ErrorMemberPointLimit         ErrorCategory = "member_point_limit"
+	ErrorOrganizationPointBalance ErrorCategory = "organization_point_balance"
+)
+
+const (
+	TextOutputLimitCode         = "text_output_limit"
+	TextOutputEmptyCode         = "text_output_empty"
+	TextOutputFormatInvalidCode = "text_output_format_invalid"
+	TextUnexpectedReasoningCode = "text_unexpected_reasoning"
+)
+
+// BailianProductTextFeedbackPolicy identifies the existing product planning
+// and project selling-point routes that can expose bounded failure details.
+func BailianProductTextFeedbackPolicy(policy string) bool {
+	return BailianPlanningDecisionFormat(policy) != "" || policy == BailianProjectSellingPointsPolicy
+}

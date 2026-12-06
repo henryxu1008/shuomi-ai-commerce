@@ -152,6 +152,8 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.NoError(t, json.Unmarshal(limited, &result))
 		require.Equal(t, string(aiworkbench.PlanningInvalidOutput), result.State)
 		require.Empty(t, result.ProposalID)
+		require.Contains(t, string(limited), `"reason":"output_limit"`)
+		require.Contains(t, string(limited), `"pointsStatus":"charged"`)
 		require.JSONEq(t, string(limited), string(request("POST", msgPath, limitedKey, 0, message, 200)))
 		require.Equal(t, before+1, calls.Load())
 		message["content"] = "先讨论这件商品"
@@ -224,6 +226,9 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, aiworkbench.TaskError, failedTask.State)
 		require.Equal(t, string(agent.StopInvalidOutput), failedTask.Reason)
 		require.Empty(t, failedTask.ReviewID)
+		sellingDetail := request("GET", workbenchTaskBase+"/"+failedTask.ID, "", 0, nil, 200)
+		require.Contains(t, string(sellingDetail), `"reason":"output_format"`)
+		require.Contains(t, string(sellingDetail), `"pointsStatus":"charged"`)
 		failedRecord, err := chat.store.GetTask(actor, workbenchScope, failedTask.ID)
 		require.NoError(t, err)
 		failedRun, err := chat.taskProjectionReader().Read(actor, workbenchScope, failedRecord)
@@ -245,6 +250,8 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, 1, issue.Execution.Completed)
 		ledger := chat.agent.config.Ledger
 		chat.agent.config.Ledger = workbenchInvocationReadFixture{ProductAgentInvocationLedger: ledger, err: agent.ErrUnavailable}
+		unavailableDetail := request("GET", workbenchTaskBase+"/"+failedTask.ID, "", 0, nil, 200)
+		require.NotContains(t, string(unavailableDetail), `"failureFeedback"`)
 		require.False(t, read(pc.StatusIssue).Execution.Steps[1].CanRetry)
 		control(issue, "retry", second, nil, 409)
 		chat.agent.config.Ledger = ledger
