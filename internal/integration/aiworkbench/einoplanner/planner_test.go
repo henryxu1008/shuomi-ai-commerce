@@ -148,6 +148,14 @@ func TestBailianProjectStepFitsPlanningBudgetWithExistingMessages(t *testing.T) 
 	require.NoError(t, err)
 	require.LessOrEqual(t, retryPlan.Quote.MaximumTokens, int64(2800))
 	require.True(t, retryPlan.Identity.ChatProjectStep)
+	// This quote was captured before consolidating the frozen policies.
+	require.Equal(t, aicapability.TextQuote{
+		InputHash:         "c02640baeaf8a5b8fd687f2d7db01d7db1ff2dc00ea8c1ea98b849eb4e0f373a",
+		ProfileDigest:     "d9635dbd3537a738fb9d72d7127c5d4f1a856030e8efffaf932c8c0c3e4679dd",
+		MaximumTokens:     2750,
+		MaximumCostMicros: 2750,
+		Currency:          "USD",
+	}, retryPlan.Quote)
 	require.Equal(t, 2, strings.Count(retryPlan.Identity.Prompt, history[1].Content))
 	require.Contains(t, retryPlan.Identity.Prompt, request.ProductContext.Title)
 	require.Contains(t, retryPlan.Identity.Prompt, `"targetLanguage":"en-US"`)
@@ -262,6 +270,15 @@ func TestBailianBusinessPlanningFitsTwoMessagesAtExistingLimit(t *testing.T) {
 		withSchema, err := Prepare(structured)
 		require.NoError(t, err)
 		require.True(t, withSchema.Identity.ChatGeneralProduct)
+		if len(currentHistory) == 2 {
+			require.Equal(t, aicapability.TextQuote{
+				InputHash:         "1f801f79457eeef80a5f831f6087ad033c455ed6b922651de12d8158f6a96ccc",
+				ProfileDigest:     "54aa41a131158e2039fc50d9cb0ed69c2ba2bc3a257e257f5a058223aa825233",
+				MaximumTokens:     2539,
+				MaximumCostMicros: 2539,
+				Currency:          "USD",
+			}, withSchema.Quote)
+		}
 		require.Contains(t, withSchema.Identity.System, "If clear: READY, one sentence each.")
 		require.Contains(t, withSchema.Identity.System, "Else CLARIFY: ask, empty goal.")
 		require.False(t, withSchema.Identity.ChatProjectStep)

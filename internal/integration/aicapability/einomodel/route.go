@@ -126,20 +126,20 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
 	if input.Operation == aicapability.OperationAIWorkbenchChatPlan && policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
+		var planningScope aicapability.BailianPlanningScope
 		switch {
 		case input.ChatTextSkill:
 			policy.Profile.AdapterPolicyVersion = BailianResponsesPolicy
 		case input.ChatProjectStep:
-			// A recovered command keeps its exact frozen protocol at dispatch.
+			planningScope = aicapability.BailianPlanningProjectStep
 			policy.Profile.AdapterPolicyVersion = aicapability.BailianBriefProjectStepPolicy
-			if input.Profile.AdapterPolicyVersion == aicapability.BailianProjectStepStructuredPolicy {
-				policy.Profile.AdapterPolicyVersion = aicapability.BailianProjectStepStructuredPolicy
-			}
 		case input.ChatGeneralProduct:
+			planningScope = aicapability.BailianPlanningGeneralProduct
 			policy.Profile.AdapterPolicyVersion = aicapability.BailianBriefGeneralProductPolicy
-			if input.Profile.AdapterPolicyVersion == aicapability.BailianGeneralProductStructuredPolicy {
-				policy.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductStructuredPolicy
-			}
+		}
+		// A recovered command keeps its exact frozen protocol at dispatch.
+		if frozen, ok := aicapability.LookupBailianPlanningPolicy(input.Profile.AdapterPolicyVersion); ok && frozen.Scope == planningScope {
+			policy.Profile.AdapterPolicyVersion = input.Profile.AdapterPolicyVersion
 		}
 	}
 	if input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring && policy.Profile.AdapterPolicyVersion == BailianShortBusinessPolicy {
@@ -245,10 +245,11 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			p.MaximumCompletionTokens < 16 {
 			return false
 		}
+		if _, structured := aicapability.LookupBailianPlanningPolicy(p.AdapterPolicyVersion); structured {
+			return operation == aicapability.OperationAIWorkbenchChatPlan &&
+				p.MaximumPromptTokens <= aicapability.BailianPlanningInputCap && p.MaximumCompletionTokens <= aicapability.BailianPlanningOutputCap
+		}
 		switch p.AdapterPolicyVersion {
-		case aicapability.BailianProjectStepStructuredPolicy, aicapability.BailianBriefProjectStepPolicy,
-			aicapability.BailianGeneralProductStructuredPolicy, aicapability.BailianBriefGeneralProductPolicy:
-			return operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= 2400 && p.MaximumCompletionTokens <= 400
 		case aicapability.BailianSkillAuthoringJSONPolicy:
 			return operation == aicapability.OperationAIWorkbenchSkillAuthoring && p.BillingMode == aicapability.ModelPlatformPoints &&
 				p.MaximumPromptTokens <= aicapability.BailianSkillAuthoringInputCap && p.MaximumCompletionTokens <= aicapability.BailianSkillAuthoringOutputCap

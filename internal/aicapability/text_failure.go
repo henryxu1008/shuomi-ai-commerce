@@ -15,5 +15,6 @@ const (
 // BailianProductTextFeedbackPolicy identifies the existing product planning
 // and project selling-point routes that can expose bounded failure details.
 func BailianProductTextFeedbackPolicy(policy string) bool {
-	return BailianPlanningDecisionFormat(policy) != "" || policy == BailianProjectSellingPointsPolicy
+	_, structured := LookupBailianPlanningPolicy(policy)
+	return structured || policy == BailianProjectSellingPointsPolicy
 }

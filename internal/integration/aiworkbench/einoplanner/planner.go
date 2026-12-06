@@ -149,8 +149,8 @@ func Prepare(request Request) (Prepared, error) {
 		}
 	}
 	policy := request.Profile.AdapterPolicyVersion
-	structured := aicapability.BailianPlanningDecisionFormat(policy) != ""
-	structuredGeneral := aicapability.IsBailianGeneralProductPlanningPolicy(policy)
+	planning, structured := aicapability.LookupBailianPlanningPolicy(policy)
+	structuredGeneral := planning.Scope == aicapability.BailianPlanningGeneralProduct
 	if structured {
 		validScope := request.FrozenScope != nil && request.FrozenScope.Scope.Kind == "project"
 		if structuredGeneral {
@@ -248,8 +248,8 @@ func shrinkProductContext(p *ProductContext) bool {
 func prepareEnvelope(request Request, scopeInput *aiworkbench.ScopeModelInput, compactProductContext bool) (Prepared, error) {
 	// Serialize facts and text together so QuoteText hashes the exact envelope.
 	var history any = request.History
-	if request.Profile.AdapterPolicyVersion == aicapability.BailianBriefProjectStepPolicy ||
-		request.Profile.AdapterPolicyVersion == aicapability.BailianBriefGeneralProductPolicy {
+	planning, _ := aicapability.LookupBailianPlanningPolicy(request.Profile.AdapterPolicyVersion)
+	if planning.Brief {
 		turns := make([][2]string, 0, len(request.History))
 		for _, message := range request.History {
 			turns = append(turns, [2]string{string(message.Author), message.Content})
@@ -331,19 +331,19 @@ func prepareEnvelope(request Request, scopeInput *aiworkbench.ScopeModelInput, c
 		Operation: aicapability.OperationAIWorkbenchChatPlan, InvocationID: request.InvocationID,
 		System: system, Prompt: string(prompt), Profile: request.Profile,
 	}
-	switch request.Profile.AdapterPolicyVersion {
-	case aicapability.BailianProjectStepStructuredPolicy:
+	switch planning.Scope {
+	case aicapability.BailianPlanningProjectStep:
 		identity.ChatProjectStep = true
 		identity.System = bailianStructuredStepSystemPrompt
-	case aicapability.BailianBriefProjectStepPolicy:
-		identity.ChatProjectStep = true
-		identity.System = bailianBriefStepSystemPrompt
-	case aicapability.BailianGeneralProductStructuredPolicy:
+		if planning.Brief {
+			identity.System = bailianBriefStepSystemPrompt
+		}
+	case aicapability.BailianPlanningGeneralProduct:
 		identity.ChatGeneralProduct = true
 		identity.System = bailianStructuredGeneralSystemPrompt
-	case aicapability.BailianBriefGeneralProductPolicy:
-		identity.ChatGeneralProduct = true
-		identity.System = bailianBriefGeneralSystemPrompt
+		if planning.Brief {
+			identity.System = bailianBriefGeneralSystemPrompt
+		}
 	}
 	quote, err := aicapability.QuoteText(identity)
 	if err != nil {
@@ -501,8 +501,7 @@ func (p Planner) Decide(ctx context.Context, prepared Prepared) (Decision, error
 	parse := ParseDecision
 	if prepared.Identity.Profile.PromptVersion == ShortDescriptionPromptVersion {
 		parse = parseShortDescriptionDecision
-	} else if prepared.Identity.Profile.AdapterPolicyVersion == aicapability.BailianBriefProjectStepPolicy ||
-		prepared.Identity.Profile.AdapterPolicyVersion == aicapability.BailianBriefGeneralProductPolicy {
+	} else if planning, _ := aicapability.LookupBailianPlanningPolicy(prepared.Identity.Profile.AdapterPolicyVersion); planning.Brief {
 		parse = parseBriefDecision
 	}
 	output, err := p.Text.Generate(ctx, prepared.Identity, prepared.Quote, func(raw string) error {

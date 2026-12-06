@@ -78,7 +78,6 @@ func NewCatalog(defs []Definition) (*Catalog, error) {
 			id = p.Profile.ClientName
 			if governed.IsBailianPilotPolicy(p.Profile.AdapterPolicyVersion) || p.Profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy ||
 				p.Profile.AdapterPolicyVersion == aicapability.BailianSkillAuthoringJSONPolicy ||
-				p.Profile.AdapterPolicyVersion == aicapability.BailianBriefGeneralProductPolicy ||
 				!governed.ValidRouteShape(p.ShapeProfile(), aicapability.Operation(def.Scope.Capability)) || def.MaximumCostMicros <= 0 {
 				return nil, d.ErrInvalid
 			}
@@ -169,6 +168,11 @@ func qualifyDefinition(def Definition, id string, row d.Credential) (d.Binding, 
 	}
 	if def.Text != nil {
 		p := def.Text.ShapeProfile()
+		// These definitions can anchor an opened purpose. A platform binding
+		// must supply its own qualified base policy before deriving a plan.
+		if _, derived := aicapability.LookupBailianPlanningPolicy(p.AdapterPolicyVersion); derived {
+			return d.Binding{}, d.ErrNeedsConfiguration
+		}
 		versionBound := p.AdapterPolicyVersion == governed.GRSaiResponsesPolicy || p.AdapterPolicyVersion == governed.OpenAIResponsesPolicy ||
 			governed.IsBailianBusinessResponsesPolicy(p.AdapterPolicyVersion)
 		if row.EndpointDigest != p.EndpointIdentityDigest || versionBound && row.Reference != def.Text.AdmittedCredentialVersion {

@@ -204,7 +204,9 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				operation = aicapability.OperationProductContentDecision
 				p.MaximumCompletionTokens = 500
 			}
-			if aicapability.BailianPlanningDecisionFormat(tc.policy) != "" {
+			projectPlanning := tc.policy == projectStep || tc.policy == briefStep
+			generalPlanning := tc.policy == generalProduct || tc.policy == briefGeneral
+			if projectPlanning || generalPlanning {
 				p.MaximumPromptTokens = 2400
 				require.True(t, ValidRouteShape(p, operation))
 				require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchProjectPlan))
@@ -218,19 +220,18 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			}
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
 				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p,
-				ChatProjectStep: tc.policy == projectStep || tc.policy == briefStep, ChatGeneralProduct: aicapability.IsBailianGeneralProductPlanningPolicy(tc.policy)}
+				ChatProjectStep: projectPlanning, ChatGeneralProduct: generalPlanning}
 			if tc.policy == sellingPoints {
 				input.AgentRunID = "fixture-run"
 			}
 			quote, err := aicapability.QuoteText(input)
 			require.NoError(t, err)
-			if input.ChatGeneralProduct {
+			if projectPlanning || generalPlanning {
 				mismatched := input
-				mismatched.ChatGeneralProduct, mismatched.ChatProjectStep = false, true
+				mismatched.ChatGeneralProduct, mismatched.ChatProjectStep = projectPlanning, generalPlanning
 				_, err := aicapability.QuoteText(mismatched)
 				require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
-				mismatched = input
-				mismatched.ChatProjectStep = true
+				mismatched.ChatGeneralProduct, mismatched.ChatProjectStep = true, true
 				_, err = aicapability.QuoteText(mismatched)
 				require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
 			}
@@ -260,7 +261,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 					require.Equal(t, "Bearer fixture-key", req.Header.Get("Authorization"))
 					body, err := io.ReadAll(req.Body)
 					require.NoError(t, err)
-					if tc.policy == projectPlan || aicapability.BailianPlanningDecisionFormat(tc.policy) != "" {
+					if tc.policy == projectPlan || projectPlanning || generalPlanning {
 						var wire struct {
 							Reasoning struct{ Effort string }
 							Text      struct {
@@ -276,6 +277,10 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 						expectedName := "project_plan"
 						if tc.policy == projectStep || tc.policy == generalProduct {
 							expectedName = "decision"
+							const v1Wire = `{"background":false,"instructions":"system","max_output_tokens":32,"store":false,"input":"prompt","model":"qwen4-max","reasoning":{"effort":"none"},"text":` +
+								`{"format":{"type":"json_schema","name":"decision","strict":true,"schema":{"type":"object","additionalProperties":false,"required":["mode","assistant_text","goal_summary"],` +
+								`"properties":{"mode":{"type":"string","enum":["CLARIFY","READY"]},"assistant_text":{"type":"string"},"goal_summary":{"type":"string"}}}}}}`
+							require.Equal(t, v1Wire, string(body))
 							require.Equal(t, []any{"mode", "assistant_text", "goal_summary"}, wire.Text.Format.Schema["required"])
 						} else if tc.policy == briefStep || tc.policy == briefGeneral {
 							expectedName = "decision"
@@ -387,6 +392,10 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				_, err = executor.Generate(context.Background(), input, quote, nil)
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Equal(t, 1, sends)
+			} else if tc.policy == projectStep || tc.policy == generalProduct {
+				_, err = executor.Generate(context.Background(), input, quote, nil)
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Equal(t, 1, sends, "the frozen invocation has already been sent and settled")
 			}
 		})
 	}
