@@ -236,16 +236,11 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		selection.Subject.PublicationID = title.Receipt.PublicationID
 		selection.Parameters.Title, selection.Parameters.SellingPoints = false, true
 
-		planSelling := func(link, content string, recentHistory bool) (string, string, string) {
+		planSelling := func(link, key string, body map[string]any) string {
 			t.Helper()
 			chatID := strings.TrimPrefix(link, "/workbench/ai/chat/")
 			msgPath := workbenchChatBase + "/" + chatID + "/messages"
 			var plan struct{ ProposalID string }
-			key := uuid.NewString()
-			body := map[string]any{"content": content, "taskSelection": selection}
-			if recentHistory {
-				body["useRecentProjectHistory"] = true
-			}
 			raw := request("POST", msgPath, key, 0, body, 200)
 			require.NoError(t, json.Unmarshal(raw, &plan))
 			require.NotEmpty(t, plan.ProposalID, string(raw))
@@ -257,7 +252,7 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 			require.Equal(t, "bailian-responses-no-thinking-project-selling-points-v2", profile.AdapterPolicyVersion)
 			require.EqualValues(t, 8000, profile.MaximumPromptTokens)
 			require.EqualValues(t, 500, profile.MaximumCompletionTokens)
-			return msgPath, key, workbenchChatBase + "/" + chatID + "/proposals/" + plan.ProposalID + "/confirm"
+			return workbenchChatBase + "/" + chatID + "/proposals/" + plan.ProposalID + "/confirm"
 		}
 		next := read(pc.StatusActive)
 		require.Equal(t, second, next.Execution.CurrentStepID)
@@ -345,7 +340,32 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, beforeRecent, calls.Load())
 		control(read(pc.StatusPaused), "resume", "", nil, 200)
 
-		originalMsg, originalMsgKey, failedPath := planSelling(originalLink, "确认使用近期对话生成英文卖点", true)
+		// Model the interruption after T0. If the frozen start cannot be read,
+		// the normal message entry must stop before a call or a points action.
+		originalMsg, originalMsgKey := messagePath, uuid.NewString()
+		input := aiworkbench.MessageInput{Content: "确认使用近期对话生成英文卖点", TaskSelection: &selection, UseRecentProjectHistory: true}
+		prepare, err := chat.service.Plan.Admission(actor, workbenchScope, sellingConversation, input)
+		require.NoError(t, err)
+		staged, _, err := chat.store.AppendUser(actor, workbenchScope, sellingConversation, originalMsgKey, input, prepare)
+		require.NoError(t, err)
+		require.Equal(t, recent.SourceSequence, staged.WorkScope.HistoryStartSequence)
+		setFrozenStart := func(sequence uint64) {
+			t.Helper()
+			result := owner.Exec(`UPDATE ai_workbench.commands
+				SET work_scope = jsonb_set(work_scope, '{history_start_sequence}', to_jsonb(CAST(? AS bigint)))
+				WHERE organization_id = ? AND actor_id = ? AND idempotency_key = ?`,
+				sequence, workbenchScope.OrganizationID, workbenchScope.ActorID, originalMsgKey)
+			require.NoError(t, result.Error)
+			require.EqualValues(t, 1, result.RowsAffected)
+		}
+		setFrozenStart(staged.SourceSequence + 1)
+		body["useRecentProjectHistory"] = true
+		request("POST", originalMsg, originalMsgKey, 0, body, 503)
+		require.Equal(t, beforeRecent, calls.Load())
+		require.Equal(t, ledgerAfterPlanning, snapshotOwnedChannelPointLedger(t, owner))
+		setFrozenStart(staged.WorkScope.HistoryStartSequence)
+
+		failedPath := planSelling(originalLink, originalMsgKey, body)
 		frozenHistory, recentPlan, err := chat.store.HistoryForCommand(actor, workbenchScope, originalMsgKey)
 		require.NoError(t, err)
 		require.Equal(t, recent.SourceSequence, recentPlan.WorkScope.HistoryStartSequence)
@@ -357,6 +377,7 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, recentPlan.InputHash, planned.InputHash)
 		require.True(t, planned.UsageKnown)
 		require.Contains(t, string(request("GET", viewPath, "", 0, nil, 200)), "较早的回复")
+		delete(body, "useRecentProjectHistory")
 		request("POST", originalMsg, originalMsgKey, 0, body, 409)
 		body["useRecentProjectHistory"] = true
 		require.Contains(t, string(request("POST", originalMsg, originalMsgKey, 0, body, 200)), recentPlan.ProposalID)
@@ -467,7 +488,8 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.NoError(t, chat.agent.points.ConfirmModelInvocationSettlement(actor, scope.OrganizationID, failure.InvocationID, failedRun.Run.State.RunID))
 		require.Equal(t, beforeRetry, calls.Load())
 
-		_, _, retryPath := planSelling(retryLink, "重新生成英文卖点供审核", false)
+		retryPath := planSelling(retryLink, uuid.NewString(),
+			map[string]any{"content": "重新生成英文卖点供审核", "taskSelection": selection})
 		success := taskDetails("POST", retryPath, uuid.NewString(), 200)
 		require.NotEqual(t, failedTask.ID, success.ID)
 		require.Equal(t, aiworkbench.TaskWaitingConfirmation, success.State, success.Reason)
@@ -518,7 +540,8 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		control(legacyIssue, "retry", legacyStep, nil, 200)
 		unknownRound := read(pc.StatusActive)
 		unknownLink := control(unknownRound, "open", legacyStep, nil, 200).Href
-		_, _, unknownPath := planSelling(unknownLink, "核验卖点回执待定", false)
+		unknownPath := planSelling(unknownLink, uuid.NewString(),
+			map[string]any{"content": "核验卖点回执待定", "taskSelection": selection})
 		unknownKey, beforeUnknown := uuid.NewString(), calls.Load()
 		unknownTask := taskDetails("POST", unknownPath, unknownKey, 200)
 		require.Equal(t, "EXECUTION_OUTCOME_UNKNOWN", unknownTask.Reason)
