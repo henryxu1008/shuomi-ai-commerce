@@ -172,6 +172,24 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		require.NoError(t, e)
 		require.Equal(t, frozenGeneral, legacyGeneral.Profile, "a pending ordinary command keeps its three-field format")
 
+		factsInput := generalInput
+		factsInput.ChatGeneralProductFacts = true
+		_, e = resolver.Resolve(ctx, factsInput)
+		require.ErrorIs(t, e, governed.ErrNotDispatched)
+		factsInput.Profile = aicapability.ModelProfile{}
+		factsRoute, e := resolver.Resolve(ctx, factsInput)
+		require.NoError(t, e)
+		exactFacts := general.Profile
+		exactFacts.AdapterPolicyVersion = aicapability.BailianGeneralProductFactsPolicy
+		require.Equal(t, exactFacts, factsRoute.Profile)
+		factsInput.Profile = exactFacts
+		replayedFacts, e := resolver.Resolve(ctx, factsInput)
+		require.NoError(t, e)
+		require.Equal(t, exactFacts, replayedFacts.Profile)
+		factsInput.ChatGeneralProductFacts = false
+		_, e = resolver.Resolve(ctx, factsInput)
+		require.ErrorIs(t, e, governed.ErrNotDispatched)
+
 		skillInput := aicapability.TextInputIdentity{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchSkillAuthoring}
 		skillRoute, e := resolver.Resolve(ctx, skillInput)
 		require.NoError(t, e)
@@ -295,7 +313,16 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				var input struct{ History [][2]string }
 				require.NoError(t, json.Unmarshal([]byte(wire.Input), &input))
 				require.NotEmpty(t, input.History)
-				if strings.Contains(wire.Input, "检验无效规划回执") {
+				if strings.Contains(wire.Input, "Plan an English description for the saved crew neck shirt.") {
+					require.Equal(t, [][2]string{{"USER", "Plan an English description for the saved crew neck shirt."}}, input.History)
+					require.Contains(t, wire.Input, `"task_selection":{"targetLanguage":"en-US","description":true}`)
+					require.Contains(t, wire.Input, `"description":"Cotton jersey with a ribbed crew neck. Saved care: machine wash cold."`)
+					for _, sku := range []string{"black-m", "black-l", "white-m"} {
+						require.Contains(t, wire.Input, `"sku":"`+sku+`"`)
+					}
+					require.NotContains(t, wire.Input, "white-l")
+					answer = `{"mode":"READY","text":"按已保存规格拟写英文描述"}`
+				} else if strings.Contains(wire.Input, "检验无效规划回执") {
 					answer = `{"mode":"READY","text":"草拟描述","tool_calls":[]}`
 				} else if strings.Contains(wire.Input, "整理成英文商品描述和卖点") {
 					require.Contains(t, wire.Input, "请补充", "the earlier message must reach the next planning input")

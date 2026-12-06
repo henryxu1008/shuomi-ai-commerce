@@ -120,6 +120,11 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	policy.Profile = policy.ShapeProfile()
 	// Saved personal text skills share the planning budget but keep their
 	// original protocol. The same typed input selects it at quote and send.
+	frozen, hasFrozenPlanning := aicapability.LookupBailianPlanningPolicy(input.Profile.AdapterPolicyVersion)
+	if input.ChatGeneralProductFacts && !input.ChatGeneralProduct ||
+		input.Profile.AdapterPolicyVersion != "" && input.ChatGeneralProductFacts != frozen.FullProductFacts {
+		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
+	}
 	if input.ChatGeneralProduct && (input.ChatProjectStep || input.ChatTextSkill ||
 		input.Operation != aicapability.OperationAIWorkbenchChatPlan ||
 		!SupportsBailianGeneralProductPlanning(policy.Profile)) {
@@ -136,9 +141,12 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		case input.ChatGeneralProduct:
 			planningScope = aicapability.BailianPlanningGeneralProduct
 			policy.Profile.AdapterPolicyVersion = aicapability.BailianBriefGeneralProductPolicy
+			if input.ChatGeneralProductFacts {
+				policy.Profile.AdapterPolicyVersion = aicapability.BailianGeneralProductFactsPolicy
+			}
 		}
 		// A recovered command keeps its exact frozen protocol at dispatch.
-		if frozen, ok := aicapability.LookupBailianPlanningPolicy(input.Profile.AdapterPolicyVersion); ok && frozen.Scope == planningScope {
+		if hasFrozenPlanning && frozen.Scope == planningScope {
 			policy.Profile.AdapterPolicyVersion = input.Profile.AdapterPolicyVersion
 		}
 	}

@@ -398,6 +398,55 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				Description: strings.Repeat("Saved stainless steel product description. ", 135)})
 			testProjectExecutionThroughOwners(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, true, manySKUs, longDescription)
 		})
+		t.Run("ordinary product facts planning", func(t *testing.T) {
+			variants := []collection.OwnVariant{
+				{SourceID: "black-m", SKU: "black-m", Currency: "CNY", Attributes: map[string]string{"color": "black", "size": "M"}},
+				{SourceID: "black-l", SKU: "black-l", Currency: "CNY", Attributes: map[string]string{"color": "black", "size": "L"}},
+				{SourceID: "white-m", SKU: "white-m", Currency: "CNY", Attributes: map[string]string{"color": "white", "size": "M"}},
+			}
+			product := collection.OwnProduct{Title: "Saved crew neck shirt", Description: "Cotton jersey with a ribbed crew neck. Saved care: machine wash cold.", Variants: variants}
+			saved, err := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
+			require.NoError(t, err)
+			source, err := a.ownSource(actor, identity, saved.ItemID, nil)
+			require.NoError(t, err)
+			factsSelection := aiworkbench.TaskSelection{
+				Subject: aiworkbench.Subject{Kind: source.Binding.ContextKind, ID: source.Binding.ContextID,
+					CatalogVersion: source.Binding.CatalogVersion, PublicationID: source.Binding.PublicationID},
+				Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true},
+			}
+			createBody := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+			code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), createBody)
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			var created struct{ Conversation aiworkbench.Conversation }
+			require.NoError(t, json.Unmarshal(raw, &created))
+			path := workbenchChatBase + "/" + created.Conversation.ID + "/messages"
+			key := uuid.NewString()
+			baselineCalls := calls.Load()
+			baselineLedger := snapshotOwnedChannelPointLedger(t, f.owner)
+			rejected := workbenchMessageBody{Content: strings.Repeat("Keep saved garment facts. ", 60), TaskSelection: &factsSelection}
+			require.JSONEq(t, `{"code":"INPUT_TOO_LARGE","messageAccepted":false}`, string(call("POST", path, key, rejected, 413)))
+			require.Equal(t, baselineCalls, calls.Load())
+			require.Equal(t, baselineLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+
+			message := workbenchMessageBody{Content: "Plan an English description for the saved crew neck shirt.", TaskSelection: &factsSelection}
+			var result struct{ ProposalID string }
+			require.NoError(t, json.Unmarshal(call("POST", path, key, message, 200), &result))
+			require.NotEmpty(t, result.ProposalID)
+			owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+			command, err := app.store.GetCommand(ctx, owner, key)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, command.SourceSequence, "the rejected draft did not enter history")
+			var profile aicapability.ModelProfile
+			require.NoError(t, json.Unmarshal(command.ModelProfile, &profile))
+			require.Equal(t, aicapability.BailianGeneralProductFactsPolicy, profile.AdapterPolicyVersion)
+			proposal, err := app.store.GetProposal(ctx, owner, result.ProposalID)
+			require.NoError(t, err)
+			require.Equal(t, &factsSelection, proposal.Selection())
+			replay := call("POST", path, key, message, 200)
+			require.Contains(t, string(replay), result.ProposalID)
+			require.Equal(t, baselineCalls+1, calls.Load(), "replaying the same request must only read the saved proposal")
+		})
 		return
 	}
 	var ledgerBefore map[string]string

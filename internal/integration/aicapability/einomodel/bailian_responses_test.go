@@ -145,6 +145,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const generalProduct = aicapability.BailianGeneralProductStructuredPolicy
 	const briefStep = aicapability.BailianBriefProjectStepPolicy
 	const briefGeneral = aicapability.BailianBriefGeneralProductPolicy
+	const fullFacts = aicapability.BailianGeneralProductFactsPolicy
 	const sellingPoints = aicapability.BailianProjectSellingPointsPolicy
 	const rejectedGeneralJSON = "brief general rejected JSON"
 	for _, tc := range []struct {
@@ -165,6 +166,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 		{"structured project step rejected reasoning", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, projectStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"brief project step", success + `}`, briefStep, "none", aicapability.InvocationSucceeded, nil, 22},
 		{"brief general product", success + `}`, briefGeneral, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"full facts general product", success + `}`, fullFacts, "none", aicapability.InvocationSucceeded, nil, 22},
 		{rejectedGeneralJSON, success + `}`, briefGeneral, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
 		{"output_token_limit", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120}`, briefStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 32},
 		{"non_thinking_has_reasoning", success + `,"output_tokens_details":{"reasoning_tokens":14}}`, briefStep, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
@@ -205,7 +207,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				p.MaximumCompletionTokens = 500
 			}
 			projectPlanning := tc.policy == projectStep || tc.policy == briefStep
-			generalPlanning := tc.policy == generalProduct || tc.policy == briefGeneral
+			generalPlanning := tc.policy == generalProduct || tc.policy == briefGeneral || tc.policy == fullFacts
 			if projectPlanning || generalPlanning {
 				p.MaximumPromptTokens = 2400
 				require.True(t, ValidRouteShape(p, operation))
@@ -220,7 +222,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			}
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
 				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p,
-				ChatProjectStep: projectPlanning, ChatGeneralProduct: generalPlanning}
+				ChatProjectStep: projectPlanning, ChatGeneralProduct: generalPlanning, ChatGeneralProductFacts: tc.policy == fullFacts}
 			if tc.policy == sellingPoints {
 				input.AgentRunID = "fixture-run"
 			}
@@ -232,6 +234,10 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				_, err := aicapability.QuoteText(mismatched)
 				require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
 				mismatched.ChatGeneralProduct, mismatched.ChatProjectStep = true, true
+				_, err = aicapability.QuoteText(mismatched)
+				require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
+				mismatched = input
+				mismatched.ChatGeneralProductFacts = !input.ChatGeneralProductFacts
 				_, err = aicapability.QuoteText(mismatched)
 				require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
 			}
@@ -282,7 +288,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 								`"properties":{"mode":{"type":"string","enum":["CLARIFY","READY"]},"assistant_text":{"type":"string"},"goal_summary":{"type":"string"}}}}}}`
 							require.Equal(t, v1Wire, string(body))
 							require.Equal(t, []any{"mode", "assistant_text", "goal_summary"}, wire.Text.Format.Schema["required"])
-						} else if tc.policy == briefStep || tc.policy == briefGeneral {
+						} else if tc.policy == briefStep || tc.policy == briefGeneral || tc.policy == fullFacts {
 							expectedName = "decision"
 							require.Equal(t, []any{"mode", "text"}, wire.Text.Format.Schema["required"])
 							props := wire.Text.Format.Schema["properties"].(map[string]any)

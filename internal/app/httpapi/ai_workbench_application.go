@@ -419,6 +419,10 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if einoplanner.IsGeneralScopeWithoutStore(frozen) && governed.SupportsBailianGeneralProductPlanning(profile) {
 			routeInput.ChatGeneralProduct = true
 			structuredPolicy = aicapability.BailianBriefGeneralProductPolicy
+			if einoplanner.UsesGeneralProductFacts(frozen, input.WorkScope()) {
+				routeInput.ChatGeneralProductFacts = true
+				structuredPolicy = aicapability.BailianGeneralProductFactsPolicy
+			}
 		} else if projectStep {
 			routeInput.ChatProjectStep = true
 			structuredPolicy = aicapability.BailianBriefProjectStepPolicy
@@ -437,7 +441,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if readErr != nil {
 			return nil, readErr
 		}
-		productContext = projectWorkbenchProduct(product)
+		productContext = projectWorkbenchProduct(product, routeInput.ChatGeneralProductFacts)
 	}
 	return func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
 		if input.ShortDescriptionPilot && !firstDescriptionPilotMessage(history, conversation) {
@@ -468,6 +472,16 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	var profile aicapability.ModelProfile
 	if ctx == nil || json.Unmarshal(command.ModelProfile, &profile) != nil || profile.Validate() != nil || !time.Now().Before(command.Deadline) {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
+	planning, _ := aicapability.LookupBailianPlanningPolicy(profile.AdapterPolicyVersion)
+	if planning.FullProductFacts {
+		if !einoplanner.UsesGeneralProductFacts(command.FrozenScope, command.WorkScope) || len(history) == 0 {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
+		last := history[len(history)-1]
+		if last.Sequence != command.SourceSequence || last.ID != command.UserMessageID {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
 	}
 	if command.WorkScope.TextSkill != nil {
 		return p.replyWithTextSkill(ctx, command, history, profile)
@@ -544,7 +558,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		if readErr != nil {
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 		}
-		productContext = projectWorkbenchProduct(product)
+		productContext = projectWorkbenchProduct(product, planning.FullProductFacts)
 		priorGate := scopeGate
 		scopeGate = func(gateCtx context.Context) error {
 			if priorGate != nil {
@@ -571,7 +585,6 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	if frozen != nil && frozen.Scope.Kind == "project" {
-		planning, _ := aicapability.LookupBailianPlanningPolicy(profile.AdapterPolicyVersion)
 		checkStep := func(gateCtx context.Context) error {
 			managed, err := p.workbench.checkProjectStepPlanning(gateCtx, frozen)
 			if err != nil || !managed && planning.Scope == aicapability.BailianPlanningProjectStep {

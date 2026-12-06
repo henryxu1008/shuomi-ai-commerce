@@ -126,7 +126,18 @@ func (a *aiWorkbenchApplication) proposalHistoryUnavailable(ctx context.Context,
 	return err != nil || a.authorizeProductHistory(ctx, scope, p.ConversationID, seq, i) != nil
 }
 
-func projectWorkbenchProduct(p catalog.ProductSnapshot) *einoplanner.ProductContext {
+func projectWorkbenchProduct(p catalog.ProductSnapshot, fullFacts bool) *einoplanner.ProductContext {
+	if fullFacts {
+		result := &einoplanner.ProductContext{Title: p.Title, Description: p.PlainDescription()}
+		for _, variant := range p.Variants {
+			row := einoplanner.ProductVariant{SKU: variant.SKU}
+			for _, attribute := range variant.Attributes {
+				row.Attributes = append(row.Attributes, einoplanner.ProductAttribute{Name: attribute.Name, Value: attribute.Value})
+			}
+			result.Variants = append(result.Variants, row)
+		}
+		return result
+	}
 	result := &einoplanner.ProductContext{}
 	cut := func(s string, n int) string {
 		if len(s) <= n {

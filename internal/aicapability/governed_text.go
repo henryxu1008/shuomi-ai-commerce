@@ -208,7 +208,8 @@ type TextInputIdentity struct {
 	// Set by Workbench for an authorized project step on the ChatPlan route.
 	ChatProjectStep bool `json:"-"`
 	// Set by Workbench for an authorized product selection in a general conversation.
-	ChatGeneralProduct bool `json:"-"`
+	ChatGeneralProduct      bool `json:"-"`
+	ChatGeneralProductFacts bool `json:"-"`
 	// Transient authorized content is never part of JSON, logs or snapshots.
 	ImageContent  []byte   `json:"-"`
 	ImageContents [][]byte `json:"-"`
@@ -310,7 +311,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	version := input.Profile.AdapterPolicyVersion
 	planning, structured := LookupBailianPlanningPolicy(version)
 	general := planning.Scope == BailianPlanningGeneralProduct
-	if input.ChatGeneralProduct && !general {
+	if input.ChatGeneralProduct && !general || input.ChatGeneralProductFacts != planning.FullProductFacts {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if structured {
