@@ -130,7 +130,7 @@ func projectWorkbenchProduct(p catalog.ProductSnapshot, fullFacts bool) *einopla
 	if fullFacts {
 		result := &einoplanner.ProductContext{Title: p.Title, Description: p.PlainDescription()}
 		for _, variant := range p.Variants {
-			row := einoplanner.ProductVariant{SKU: variant.SKU, Title: variant.Title}
+			row := einoplanner.ProductVariant{SKU: variant.SKU}
 			for _, attribute := range variant.Attributes {
 				row.Attributes = append(row.Attributes, einoplanner.ProductAttribute{Name: attribute.Name, Value: attribute.Value})
 			}

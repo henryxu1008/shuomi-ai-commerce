@@ -58,7 +58,6 @@ type ProductContext struct {
 
 type ProductVariant struct {
 	SKU        string             `json:"sku,omitempty"`
-	Title      string             `json:"title,omitempty"`
 	Attributes []ProductAttribute `json:"attributes,omitempty"`
 }
 
@@ -243,7 +242,7 @@ func validProductFacts(p *ProductContext) bool {
 		return false
 	}
 	for _, variant := range p.Variants {
-		if !utf8.ValidString(variant.SKU) || !utf8.ValidString(variant.Title) {
+		if !utf8.ValidString(variant.SKU) {
 			return false
 		}
 		for _, attribute := range variant.Attributes {

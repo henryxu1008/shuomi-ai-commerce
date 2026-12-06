@@ -23,7 +23,7 @@ func TestWorkbenchFullFactsProjectionKeepsExactSKUCombinations(t *testing.T) {
 		Title: "Cotton T-Shirt", Description: strings.Repeat("Cotton", 683) + " 棉",
 		SellingPoints: []string{"unselected selling point"},
 		Variants: []catalog.Variant{
-			{SKU: "black-m", Attributes: []catalog.Attribute{{Name: "Color", Value: "Black"}, {Name: "Size", Value: "M"}},
+			{SKU: "black-m", Title: "unselected variant title", Attributes: []catalog.Attribute{{Name: "Color", Value: "Black"}, {Name: "Size", Value: "M"}},
 				Price: &catalog.Price{Amount: 99}, Barcode: "barcode"},
 			{SKU: "black-l", Attributes: []catalog.Attribute{{Name: "Color", Value: "Black"}, {Name: "Size", Value: "L"}}},
 			{SKU: "white-m", Attributes: []catalog.Attribute{{Name: "Color", Value: "White"}, {Name: "Size", Value: "M"}}},

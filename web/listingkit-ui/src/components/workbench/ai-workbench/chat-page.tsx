@@ -854,7 +854,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         if (cause.code==="TEXT_SKILL_UNAVAILABLE") setTextSkill(undefined);
         if (projectTask && (cause.code==="PROPOSAL_STALE" || cause.code==="PROJECT_STEP_NOT_AVAILABLE")) void projectPreview.refetch();
         if(cause.code==="INPUT_TOO_LARGE"){
-          const ordinaryProduct = !projectTask && "taskSelection" in saved.body && !("shortDescriptionPilot" in saved.body && saved.body.shortDescriptionPilot);
+          const ordinaryProduct = !projectTask && "taskSelection" in saved.body && saved.body.taskSelection.subject.kind === "own_product" &&
+            !("shortDescriptionPilot" in saved.body && saved.body.shortDescriptionPilot);
           setError(ordinaryProduct
             ? "这次的对话和商品资料超过可处理的长度。原文已保留，可以缩短本次需求，或新建会话后重新选择商品、语言和字段。如果仍超长，请改选资料较少的商品。"
             : "这次的对话和商品资料超过可处理的长度。原文已保留，可以缩短本次需求后再试。");

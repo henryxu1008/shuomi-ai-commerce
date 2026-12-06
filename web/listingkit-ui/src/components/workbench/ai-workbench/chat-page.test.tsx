@@ -712,12 +712,11 @@ it.each(["recent", "saved"] as const)("filters only loaded %s titles while retai
   expect(screen.getByRole("link", { name: /English content/ })).toBeVisible();
 });
 
-it.each(["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","INPUT_TOO_LARGE"])("releases a definitively rejected %s message for correction with a new key",async(code)=>{
+it.each(["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE"])("releases a definitively rejected %s message for correction with a new key",async(code)=>{
  fixture.request.mockImplementation(async({route})=>{if(route==="conversation-read")return {conversation,messages:[],proposals:[],before:""};throw new AIWorkbenchError(code,false)});
  const view=render(tree());await screen.findByText("开始讨论");
  fireEvent.click(screen.getByRole("button",{name:"选择采集商品"}));fireEvent.change(screen.getByLabelText("需求"),{target:{value:"保留需求"}});
  fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
- if(code==="INPUT_TOO_LARGE") await screen.findByText(/新建会话后重新选择商品、语言和字段/);
  await waitFor(()=>expect(screen.getByLabelText("需求")).toBeEnabled());expect(screen.getByLabelText("需求")).toHaveValue("保留需求");
  const first=fixture.request.mock.calls.find(([v])=>v.route==="message")![0];
  view.unmount();render(tree());await screen.findByText("开始讨论");await waitFor(()=>expect(screen.getByLabelText("需求")).toBeEnabled());
@@ -1207,6 +1206,27 @@ it("creates content intent from a saved own product without an acquisition or ti
  await waitFor(()=>expect(fixture.request.mock.calls.filter(([v])=>v.route==="message")).toHaveLength(2));
  expect(fixture.request.mock.calls.filter(([v])=>v.route==="message")[1][0]).toMatchObject({key:original.key,body:original.body});
 });
+it("keeps an oversized own-product request editable and offers a new conversation", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation, messages: [], proposals: [], before: ""};
+    if (route === "subject-read") return {subject, productKey: "product"};
+    throw new AIWorkbenchError("INPUT_TOO_LARGE", false);
+  });
+  render(tree());
+  await screen.findByText("开始讨论");
+  fireEvent.click(screen.getByRole("button", {name: "选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  const input = screen.getByLabelText("需求");
+  fireEvent.change(input, {target: {value: "整理已有商品描述"}});
+  fireEvent.click(screen.getByRole("button", {name: "发送消息"}));
+  expect(await screen.findByText(/新建会话后重新选择商品、语言和字段/)).toBeVisible();
+  expect(input).toHaveValue("整理已有商品描述");
+  expect(input).toBeEnabled();
+  expect(screen.getByRole("link", {name: "新建会话"})).toBeVisible();
+});
+
 it("sends the authorized short description trial only after explicitly choosing it", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.context.aiWorkbenchPlanningReadiness = "NEEDS_CONFIGURATION";
