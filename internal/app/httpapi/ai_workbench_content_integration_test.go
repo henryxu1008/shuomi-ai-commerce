@@ -128,6 +128,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	var binding agent.Binding
 	if own {
 		product := collection.OwnProduct{Title: "Saved own product", Description: "Saved own product description", Images: []string{"https://images.example.org/own.png"}}
+		if qwenDaily {
+			product.Description += ". Capacity: 600 mL. Material: stainless steel."
+		}
 		if qwenDaily || a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
 			product.Images[0] = "https://images.example.org/own.png?asset=" + strings.Repeat("a", 950)
 			product.Variants = []collection.OwnVariant{

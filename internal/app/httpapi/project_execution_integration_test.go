@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
@@ -22,11 +23,29 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	ps "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+type frozenMediumSellingPlan struct{ aiworkbench.PlanningPort }
+
+func (p frozenMediumSellingPlan) Decide(ctx context.Context, command aiworkbench.PlanningCommand, history []aiworkbench.Message) (aiworkbench.PlanTerminal, error) {
+	terminal, err := p.PlanningPort.Decide(ctx, command, history)
+	if err != nil || terminal.Proposal == nil {
+		return terminal, err
+	}
+	var profile aicapability.ModelProfile
+	if err := json.Unmarshal(terminal.Proposal.ExecutionModelProfile, &profile); err != nil {
+		return aiworkbench.PlanTerminal{}, err
+	}
+	profile.PromptVersion = agentconfig.BailianProjectSellingPointsPromptVersion
+	profile.AdapterPolicyVersion = aicapability.BailianProjectSellingPointsPolicy
+	terminal.Proposal.ExecutionModelProfile, err = json.Marshal(profile)
+	return terminal, err
+}
 
 func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
 	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, structuredPlanningOnly bool, oversized ...aiworkbench.TaskSelection) {
@@ -221,6 +240,14 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 			raw := request("POST", msgPath, key, 0, map[string]any{"content": content, "taskSelection": selection}, 200)
 			require.NoError(t, json.Unmarshal(raw, &plan))
 			require.NotEmpty(t, plan.ProposalID, string(raw))
+			proposal, err := chat.store.GetProposal(actor, workbenchScope, plan.ProposalID)
+			require.NoError(t, err)
+			var profile aicapability.ModelProfile
+			require.NoError(t, json.Unmarshal(proposal.ExecutionModelProfile, &profile))
+			require.Equal(t, "product-content-bailian-project-selling-points-v2", profile.PromptVersion)
+			require.Equal(t, "bailian-responses-no-thinking-project-selling-points-v2", profile.AdapterPolicyVersion)
+			require.EqualValues(t, 8000, profile.MaximumPromptTokens)
+			require.EqualValues(t, 500, profile.MaximumCompletionTokens)
 			return msgPath, key, workbenchChatBase + "/" + chatID + "/proposals/" + plan.ProposalID + "/confirm"
 		}
 		next := read(pc.StatusActive)
@@ -261,7 +288,17 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, ledgerAfterPlanning, snapshotOwnedChannelPointLedger(t, owner))
 		require.Equal(t, beforeEstimates+1, calls.Load(), "the plan was sent once and no generation was sent")
 		originalMsg, originalMsgKey, failedPath := planSelling(originalLink, "生成英文卖点供审核")
+		beforeConfirmation := calls.Load()
 		failedKey := uuid.NewString()
+		for _, identity := range [][2]string{{"admin", "A"}, {"member", "B"}} {
+			code, raw, err := acquisitionHTTPRequest(server, "POST", failedPath, identity[0], identity[1], failedKey, "")
+			require.NoError(t, err)
+			require.Contains(t, []int{403, 404, 503}, code, "confirmation by %v returned %s", identity, raw)
+		}
+		control(read(pc.StatusActive), "pause", "", nil, 200)
+		taskDetails("POST", failedPath, failedKey, 409)
+		require.Equal(t, beforeConfirmation, calls.Load())
+		control(read(pc.StatusPaused), "resume", "", nil, 200)
 		failedTask := taskDetails("POST", failedPath, failedKey, 200)
 		require.Equal(t, aiworkbench.TaskError, failedTask.State)
 		require.Equal(t, string(agent.StopInvalidOutput), failedTask.Reason)
@@ -363,9 +400,85 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, "pending", sellingReview.State)
 		require.Len(t, sellingReview.Content.After, 1)
 		require.Equal(t, "selling_points", sellingReview.Content.After[0].Field)
-		require.JSONEq(t, `["Saved own product"]`, sellingReview.Content.After[0].Value)
+		require.JSONEq(t, `["600 mL capacity","Stainless steel construction"]`, sellingReview.Content.After[0].Value)
 		require.Equal(t, 1, read(pc.StatusConfirmation).Execution.Completed)
 		require.Equal(t, beforeRetry+2, calls.Load())
+
+		// A separate synthetic project retains a proposal frozen before the v2
+		// change. Run it through the normal confirmation, then test an unknown
+		// v2 send without affecting the pending review above.
+		var copied pc.Receipt
+		require.NoError(t, json.Unmarshal(request("POST", base+"/copy", uuid.NewString(), read(pc.StatusConfirmation).Revision, struct{}{}, 200), &copied))
+		base = ph.Base + "/" + copied.ID
+		control(read(pc.StatusReady), "start", "", []int{1}, 200)
+		legacyRound := read(pc.StatusActive)
+		legacyStep := legacyRound.Execution.CurrentStepID
+		legacyLink := control(legacyRound, "open", legacyStep, nil, 200).Href
+		legacyChat := strings.TrimPrefix(legacyLink, "/workbench/ai/chat/")
+		historical := *chat.service
+		historical.Plan = frozenMediumSellingPlan{historical.Plan}
+		legacyCommand, err := historical.Message(actor, workbenchScope, legacyChat, uuid.NewString(),
+			aiworkbench.MessageInput{Content: "核验历史英文卖点方案", TaskSelection: &selection})
+		require.NoError(t, err)
+		require.NotEmpty(t, legacyCommand.ProposalID)
+		legacyPath := workbenchChatBase + "/" + legacyChat + "/proposals/" + legacyCommand.ProposalID + "/confirm"
+		legacyKey := uuid.NewString()
+		legacyTask := taskDetails("POST", legacyPath, legacyKey, 200)
+		require.Equal(t, string(agent.StopInvalidOutput), legacyTask.Reason)
+		legacyStored, err := chat.store.GetTask(actor, workbenchScope, legacyTask.ID)
+		require.NoError(t, err)
+		var legacyRequest agent.Request
+		require.NoError(t, json.Unmarshal(legacyStored.ExecutionRequest, &legacyRequest))
+		require.Equal(t, agentconfig.BailianProjectSellingPointsPromptVersion, legacyRequest.PromptVersion)
+		legacyLedger := snapshotOwnedChannelPointLedger(t, owner)
+		legacyCalls := calls.Load()
+		require.Equal(t, legacyTask.ID, taskDetails("POST", legacyPath, legacyKey, 200).ID)
+		require.Equal(t, legacyCalls, calls.Load())
+		require.Equal(t, legacyLedger, snapshotOwnedChannelPointLedger(t, owner))
+
+		legacyIssue := read(pc.StatusIssue)
+		require.True(t, legacyIssue.Execution.Steps[0].CanRetry)
+		control(legacyIssue, "retry", legacyStep, nil, 200)
+		unknownRound := read(pc.StatusActive)
+		unknownLink := control(unknownRound, "open", legacyStep, nil, 200).Href
+		_, _, unknownPath := planSelling(unknownLink, "核验卖点回执待定")
+		unknownKey, beforeUnknown := uuid.NewString(), calls.Load()
+		unknownTask := taskDetails("POST", unknownPath, unknownKey, 200)
+		require.Equal(t, "EXECUTION_OUTCOME_UNKNOWN", unknownTask.Reason)
+		require.Empty(t, unknownTask.ReviewID)
+		detail := request("GET", workbenchTaskBase+"/"+unknownTask.ID, "", 0, nil, 200)
+		require.Contains(t, string(detail), `"reason":"outcome_pending"`)
+		require.Contains(t, string(detail), `"pointsStatus":"pending"`)
+		unknownStored, err := chat.store.GetTask(actor, workbenchScope, unknownTask.ID)
+		require.NoError(t, err)
+		unknownRun, err := chat.taskProjectionReader().Read(actor, workbenchScope, unknownStored)
+		require.NoError(t, err)
+		require.NotNil(t, unknownRun.Run)
+		state := unknownRun.Run.State
+		require.Equal(t, agent.StopModelUnknown, state.StopReason)
+		require.NotEmpty(t, state.PendingInvocationID)
+		unknownInvocation, err := chat.agent.config.Ledger.ReadModelInvocation(actor, scope.OrganizationID, state.PendingInvocationID)
+		require.NoError(t, err)
+		require.Equal(t, aicapability.InvocationDispatched, unknownInvocation.Outcome)
+		require.False(t, unknownInvocation.UsageKnown)
+		require.Error(t, chat.agent.points.ConfirmModelInvocationSettlement(actor, scope.OrganizationID, state.PendingInvocationID, state.RunID))
+		var reservation struct {
+			State    string
+			Quantity int64
+		}
+		require.NoError(t, owner.Table("saas_organization_resource_reservations").
+			Where("organization_id = ? AND owner_attempt_id = ?", scope.OrganizationID, state.PendingInvocationID).Take(&reservation).Error)
+		reserved, err := unknownInvocation.OfficialTariff.ReserveTextMicropoints(unknownInvocation.MaximumPromptTokens, unknownInvocation.MaximumCompletionTokens)
+		require.NoError(t, err)
+		require.Equal(t, string(orgresource.ReservationReserved), reservation.State)
+		require.Equal(t, reserved, reservation.Quantity)
+		unknownLedger := snapshotOwnedChannelPointLedger(t, owner)
+		unknownIssue := read(pc.StatusIssue)
+		require.False(t, unknownIssue.Execution.Steps[0].CanRetry)
+		control(unknownIssue, "retry", legacyStep, nil, 409)
+		require.Equal(t, unknownTask.ID, taskDetails("POST", unknownPath, unknownKey, 200).ID)
+		require.Equal(t, beforeUnknown+1, calls.Load())
+		require.Equal(t, unknownLedger, snapshotOwnedChannelPointLedger(t, owner))
 		return
 	}
 	prepareProposal := func(link string) (string, string) {

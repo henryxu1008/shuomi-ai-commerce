@@ -15,6 +15,8 @@ const (
 	ShortDescriptionPilotPromptVersion       = "product-content-short-description-pilot-v2"
 	ContentActionVersion                     = "product-content-action-v1"
 	MaxContentTemplateBytes                  = 4096
+
+	BailianProjectSellingPointsNonThinkingPromptVersion = "product-content-bailian-project-selling-points-v2"
 )
 
 // Template preferences are data; the execution confirmation freezes the actual

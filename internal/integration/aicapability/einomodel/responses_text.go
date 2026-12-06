@@ -121,7 +121,8 @@ func BailianShortBusinessPurpose(operation aicapability.Operation) bool {
 func bailianNonThinkingPolicy(policy string) bool {
 	_, structured := aicapability.LookupBailianPlanningPolicy(policy)
 	return policy == BailianShortTaskVerificationPolicy || policy == BailianShortBusinessPolicy ||
-		policy == aicapability.BailianSkillAuthoringJSONPolicy || structured || IsBailianPilotPolicy(policy)
+		policy == aicapability.BailianSkillAuthoringJSONPolicy || structured || IsBailianPilotPolicy(policy) ||
+		policy == aicapability.BailianProjectSellingPointsNonThinkingPolicy
 }
 
 func fixedResponsesTextFormat(policy string) string {
@@ -130,7 +131,7 @@ func fixedResponsesTextFormat(policy string) string {
 		return aicapability.BailianProjectPlanTextFormat
 	case aicapability.BailianSkillAuthoringJSONPolicy:
 		return aicapability.BailianSkillAuthoringJSONFormat
-	case aicapability.BailianProjectSellingPointsPolicy:
+	case aicapability.BailianProjectSellingPointsPolicy, aicapability.BailianProjectSellingPointsNonThinkingPolicy:
 		return aicapability.BailianProjectSellingPointsTextFormat
 	default:
 		planning, _ := aicapability.LookupBailianPlanningPolicy(policy)

@@ -22,13 +22,21 @@ const contentEvidenceLimitText = "这件商品的规格资料超出本次卖点�
 const contentProjectionLimitText = "这件商品的资料太多，暂时无法读取来生成卖点。请改选资料较少的商品后再试。"
 const contentQuoteLimitText = "按现有设置，这次卖点生成超出单次预算。请改选资料较少的商品后再试。"
 
-func scopedWorkbenchContentProfile(profile aicapability.ModelProfile, projectStep bool, work aiworkbench.WorkScope) aicapability.ModelProfile {
-	prompt := ""
-	if selected := work.TaskSelection; projectStep && selected != nil && selected.Subject.Kind == contentagent.OwnProductContext &&
-		selected.Parameters.SellingPointsOnly() && work.TemplateID == "" && work.KnowledgeBaseID == "" {
-		prompt = agentconfig.BailianProjectSellingPointsPromptVersion
+func scopedWorkbenchContentProfile(profile aicapability.ModelProfile, projectStep bool, work aiworkbench.WorkScope, sellingPrompt string) aicapability.ModelProfile {
+	selected := work.TaskSelection
+	if !projectStep || selected == nil || selected.Subject.Kind != contentagent.OwnProductContext ||
+		!selected.Parameters.SellingPointsOnly() || work.TemplateID != "" || work.KnowledgeBaseID != "" {
+		return agentconfig.ScopedContentProfile(profile)
 	}
-	return agentconfig.ScopedContentProfileForPrompt(profile, prompt)
+	if sellingPrompt == agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion {
+		if work.TextSkill != nil || len(work.ChatImages) != 0 || work.ShortDescriptionPilot {
+			return agentconfig.ScopedContentProfile(profile)
+		}
+		if selected.Parameters.TargetLanguage != "en-US" {
+			sellingPrompt = agentconfig.BailianProjectSellingPointsPromptVersion
+		}
+	}
+	return agentconfig.ScopedContentProfileForPrompt(profile, sellingPrompt)
 }
 
 func (a *productAgentApplication) workbenchCanonicalText(ctx context.Context, identity agent.ExecutionIdentity, binding agent.Binding) (json.RawMessage, error) {
