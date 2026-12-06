@@ -486,7 +486,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 					return result, agent.ErrUnavailable
 				}
 				if shortSellingPointsCount != 0 {
-					sellingPointSources, err = shortSellingPointSources(evidence, in.Binding)
+					sellingPointSources, err = contentagent.CanonicalSellingPointSources(evidence, in.Binding)
 					if err != nil {
 						return result, err
 					}

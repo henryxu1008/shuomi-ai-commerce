@@ -40,3 +40,20 @@ func CanonicalTextFromInspection(raw json.RawMessage) (json.RawMessage, error) {
 		Snapshot             catalog.ProductSnapshot `json:"snapshot"`
 	}{output.ProductKey, output.CatalogVersion, output.CatalogPublicationID, output.Snapshot})
 }
+
+// CanonicalSellingPointSources returns the Detail IDs in an audited text
+// projection for the exact frozen product, version and publication.
+func CanonicalSellingPointSources(raw json.RawMessage, binding agent.Binding) (map[string]bool, error) {
+	var observation canonicalinspect.Output
+	if json.Unmarshal(raw, &observation) != nil || observation.ProductKey != binding.ProductKey ||
+		observation.CatalogVersion != binding.CatalogVersion || observation.CatalogPublicationID != binding.PublicationID {
+		return nil, agent.ErrUnavailable
+	}
+	sources := make(map[string]bool, len(observation.Snapshot.Sources))
+	for _, source := range observation.Snapshot.Sources {
+		if source.Detail != "" {
+			sources[source.Detail] = true
+		}
+	}
+	return sources, nil
+}
