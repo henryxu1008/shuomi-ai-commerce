@@ -17,7 +17,7 @@ import (
 
 // Only fixed protocol metadata may leave the decoder. JSON error messages and
 // unknown field names can contain model/source text, so never log those.
-type actionOutputError struct{ Code, Field string }
+type actionOutputError struct{ Code, Field, Reason string }
 
 func (e *actionOutputError) Error() string { return "invalid agent action: " + e.Code + " " + e.Field }
 func (e *actionOutputError) Unwrap() error { return governed.ErrInvalid }
@@ -45,7 +45,7 @@ func decodeModelAction(raw string) (agent.Action, error) {
 		return agent.Action{}, rejection
 	}
 	if len(strict) != 0 {
-		return agent.Action{}, diagnoseStrictActionOutput([]byte(raw), strict)
+		return agent.Action{}, diagnoseStrictActionOutput([]byte(raw), strict, new(agent.Action), safeActionOutputField)
 	}
 	if action.Kind != "tool" && action.Kind != "propose" && action.Kind != "interrupt" {
 		return agent.Action{}, &actionOutputError{Code: "invalid_action_kind", Field: "Kind"}
@@ -53,11 +53,10 @@ func decodeModelAction(raw string) (agent.Action, error) {
 	return action, nil
 }
 
-func diagnoseStrictActionOutput(raw []byte, strict []error) *actionOutputError {
+func diagnoseStrictActionOutput(raw []byte, strict []error, target any, safeField func(string) string) *actionOutputError {
 	// These bounded, rejected-output-only decodes classify the existing strict
 	// failure. No diagnostic decode is used by the runtime.
-	var ignored agent.Action
-	unknown, unknownErr := sigjson.UnmarshalStrict(raw, &ignored, sigjson.DisallowUnknownFields)
+	unknown, unknownErr := sigjson.UnmarshalStrict(raw, target, sigjson.DisallowUnknownFields)
 	// A typed decoder skips unknown fields, including repeated unknown keys.
 	// Diagnose duplicates without a struct so those keys are checked as well.
 	var ignoredJSON any
@@ -75,7 +74,7 @@ func diagnoseStrictActionOutput(raw []byte, strict []error) *actionOutputError {
 	}
 	var fieldError sigjson.FieldError
 	if len(strict) != 0 && errors.As(strict[0], &fieldError) {
-		rejection.Field = safeActionOutputField(fieldError.FieldPath())
+		rejection.Field = safeField(fieldError.FieldPath())
 	}
 	return rejection
 }
@@ -110,9 +109,13 @@ func reportActionOutputFailure(ctx context.Context, invocationID, raw string, er
 		return
 	}
 	invocationHash, outputHash := sha256.Sum256([]byte(invocationID)), sha256.Sum256([]byte(raw))
-	logrus.WithContext(ctx).WithFields(logrus.Fields{
+	fields := logrus.Fields{
 		"component": "product-agent", "event": "agent_action_output_rejected",
 		"category": rejection.Code, "field": rejection.Field,
 		"invocation_id_hash": hex.EncodeToString(invocationHash[:]), "output_hash": hex.EncodeToString(outputHash[:]),
-	}).Warn("agent action output rejected")
+	}
+	if rejection.Reason != "" {
+		fields["validation_reason"] = rejection.Reason
+	}
+	logrus.WithContext(ctx).WithFields(fields).Warn("agent action output rejected")
 }
