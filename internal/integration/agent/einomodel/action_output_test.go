@@ -128,3 +128,44 @@ func TestProjectSellingPointsConsumesNativeArrays(t *testing.T) {
 		require.Error(t, err, raw)
 	}
 }
+
+func TestProjectSellingPointsRejectionLogIdentifiesRulesWithoutRetainingContent(t *testing.T) {
+	logger := logrus.StandardLogger()
+	previousHooks := logger.ReplaceHooks(make(logrus.LevelHooks))
+	defer logger.ReplaceHooks(previousHooks)
+	hook := logtest.NewGlobal()
+	for _, tc := range []struct{ name, raw, field, reason string }{
+		{"invalid encoding", string([]byte{0xff}), "", "invalid_utf8"},
+		{"invalid JSON", `{"mode":"private value"`, "", "json_syntax"},
+		{"array type", `{"mode":"PROPOSE","selling_points":"private value","evidence_ids":["c"],"unresolved":[]}`, "selling_points", "json_type"},
+		{"duplicate mode", `{"mode":"PROPOSE","mode":"private value","selling_points":[],"evidence_ids":[],"unresolved":[]}`, "mode", "duplicate_field"},
+		{"unknown key", `{"mode":"PROPOSE","private field":"private value","selling_points":[],"evidence_ids":[],"unresolved":[]}`, "", "unknown_field"},
+		{"unsupported mode", `{"mode":"private value","selling_points":[],"evidence_ids":[],"unresolved":[]}`, "mode", "unsupported_mode"},
+		{"missing mode", `{"selling_points":[],"evidence_ids":[],"unresolved":[]}`, "mode", "required_value"},
+		{"null unresolved", `{"mode":"PROPOSE","selling_points":["600 mL"],"evidence_ids":["c"],"unresolved":null}`, "unresolved", "missing_or_null_array"},
+		{"too many evidence IDs", `{"mode":"PROPOSE","selling_points":["600 mL"],"evidence_ids":["c","d","e","f","g","h","i","j","k"],"unresolved":[]}`, "evidence_ids", "too_many_items"},
+		{"long selling point", `{"mode":"PROPOSE","selling_points":["` + strings.Repeat("x", 181) + `"],"evidence_ids":["c"],"unresolved":[]}`, "selling_points", "item_too_long"},
+		{"leading whitespace", `{"mode":"PROPOSE","selling_points":[" private value"],"evidence_ids":["c"],"unresolved":[]}`, "selling_points", "surrounding_whitespace"},
+		{"control character", `{"mode":"PROPOSE","selling_points":["private\nvalue"],"evidence_ids":["c"],"unresolved":[]}`, "selling_points", "control_character"},
+		{"missing evidence", `{"mode":"PROPOSE","selling_points":["private value"],"evidence_ids":[],"unresolved":[]}`, "evidence_ids", "required_nonempty"},
+		{"conflicting proposal", `{"mode":"PROPOSE","selling_points":["600 mL"],"evidence_ids":["c"],"unresolved":["private value"]}`, "unresolved", "must_be_empty"},
+		{"missing interruption detail", `{"mode":"INTERRUPT","selling_points":[],"evidence_ids":[],"unresolved":[]}`, "unresolved", "required_nonempty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			action, err := decodeProjectSellingPoints(tc.raw)
+			require.ErrorIs(t, err, governed.ErrInvalid)
+			require.Equal(t, agent.Action{}, action)
+			reportActionOutputFailure(context.Background(), "invocation-private", tc.raw, err)
+			entry := hook.LastEntry()
+			require.NotNil(t, entry)
+			require.Equal(t, "invalid_selling_points", entry.Data["category"])
+			require.Equal(t, tc.field, entry.Data["field"])
+			require.Equal(t, tc.reason, entry.Data["validation_reason"])
+			encoded, err := json.Marshal(entry.Data)
+			require.NoError(t, err)
+			for _, private := range []string{"private value", "private field", "invocation-private"} {
+				require.NotContains(t, string(encoded), private)
+			}
+		})
+	}
+}
