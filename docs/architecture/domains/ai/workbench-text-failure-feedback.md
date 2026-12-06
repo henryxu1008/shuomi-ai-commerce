@@ -1,6 +1,6 @@
 # 工作台商品方案与卖点失败反馈
 
-关联 [Issue #1782](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1782) · 2026-12-06 · **Independent Architecture / DESIGN_CANDIDATE / NOT_READY**
+关联 [Issue #1782](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1782) · 2026-12-06 · **Independent Architecture / IMPLEMENTATION_READY（隔离实现）**
 
 ## 用户结果与范围
 
@@ -47,4 +47,4 @@
 | 没有新可操作权限 | 原消息及任务 HTTP 的跨企业、错成员、撤权、商品不可读、错误 Run/调用绑定、企图用用户参数伪造费用、历史缺省等场景。核对 Project 原同轮重试守卫和回执。 |
 | 用户能在原处继续 | 消息提交和原会话刷新、已有原任务详情及返回项目，分别覆盖原因与费用的独立状态。旧客户端的现有正常读取、新客户端对缺少字段的读取、窄屏和键盘使用在适用的隔离验收中核对。 |
 
-准入需要独立复核上述事实归属、原点数证明和刷新读回授权。通过后，在同一交付分支先做终态原因和 Resource 读回，再做 Workbench 和原页面的连通。真实业务验收由 #1735/#1761 的原 owner 与指定验收者按实际版本和另行授权执行。
+独立设计复核 R2 已通过，复核的实质设计提交为 8fa44f4a6b0f3be12c5e69d8fe5e5c13853f3d11。第一轮发现的任务关联问题已修复。按原方案，在同一交付分支先做终态原因和 Resource 读回，再做 Workbench 和原页面的连通。真实业务验收由 #1735/#1761 的原 owner 与指定验收者按实际版本和另行授权执行。
