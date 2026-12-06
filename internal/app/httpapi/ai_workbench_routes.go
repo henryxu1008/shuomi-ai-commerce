@@ -207,6 +207,7 @@ func (a *aiWorkbenchApplication) bind(c *gin.Context, permission string) (contex
 func writeAIWorkbenchError(c *gin.Context, err error) {
 	status, code := http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE"
 	var notAccepted *aiworkbench.MessageNotAcceptedError
+	var points *aiworkbench.ContentPointsInsufficientError
 	messageRejected := errors.As(err, &notAccepted)
 	switch {
 	case errors.Is(err, aiworkbench.ErrProjectStepSealed), errors.Is(err, agent.ErrProjectExecutionStopped):
@@ -231,6 +232,8 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusRequestEntityTooLarge, "CONTENT_INPUT_TOO_LARGE"
 	case errors.Is(err, agent.ErrContentQuoteLimit):
 		status, code = http.StatusConflict, "CONTENT_QUOTE_LIMIT"
+	case errors.As(err, &points) && points != nil && points.RequiredMicropoints > 0:
+		status, code = http.StatusConflict, "CONTENT_POINTS_INSUFFICIENT"
 	case messageRejected && errors.Is(err, aicapability.ErrTextInputLimit):
 		status, code = http.StatusRequestEntityTooLarge, "INPUT_TOO_LARGE"
 	case errors.Is(err, aiworkbench.ErrTextSkillUnavailable):
@@ -250,6 +253,9 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 	body := gin.H{"code": code}
 	if code == "SCHEDULE_COMMAND_REJECTED" {
 		body["commandAccepted"] = false
+	}
+	if code == "CONTENT_POINTS_INSUFFICIENT" {
+		body["requiredMicropoints"] = strconv.FormatInt(points.RequiredMicropoints, 10)
 	}
 	if messageRejected {
 		body["messageAccepted"] = false

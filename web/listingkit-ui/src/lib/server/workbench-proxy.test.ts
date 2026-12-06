@@ -109,6 +109,23 @@ it.each([["INPUT_TOO_LARGE",413],["CONTENT_INPUT_TOO_LARGE",413],["CONTENT_EVIDE
  }
 });
 
+it("returns the exact point shortage only for confirmation and a valid amount", async () => {
+  const detail = { code:"CONTENT_POINTS_INSUFFICIENT", requiredMicropoints:"6447001", availableMicropoints:"0" };
+  const valid = await buildWorkbenchBrowserResponse(Response.json(detail, {status:409}), "ai-confirm");
+  expect(valid.status).toBe(409);
+  const payload = await valid.json();
+  expect(payload).toMatchObject({code:detail.code, requiredMicropoints:detail.requiredMicropoints});
+  expect(payload).not.toHaveProperty("availableMicropoints");
+  for (const [contract, status, amount] of [
+    ["ai-message", 409, "6447001"], ["ai-confirm", 400, "6447001"],
+    ["ai-confirm", 409, "0"], ["ai-confirm", 409, 6447001], ["ai-confirm", 409, "9223372036854775808"],
+  ] as const) {
+    const rejected = await buildWorkbenchBrowserResponse(Response.json({...detail, requiredMicropoints:amount}, {status}), contract);
+    expect(rejected.status).toBe(502);
+    expect(await rejected.json()).not.toHaveProperty("requiredMicropoints");
+  }
+});
+
 it("routes a manual TEMU token only to the captured enterprise and original attempt",async()=>{
  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
  const path=["stores",storeId,"connection","token"];

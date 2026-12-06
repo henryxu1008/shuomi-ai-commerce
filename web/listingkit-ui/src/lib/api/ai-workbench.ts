@@ -1,8 +1,10 @@
 import { aiResponseSchemas, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { positiveMicropoints } from "@/lib/contracts/ai-points";
 import { readBoundedStrictJSON } from "./strict-json-response";
 
 export class AIWorkbenchError extends Error {
-  constructor(public code: string,public readonly messageAccepted?:false,public readonly conversationAccepted?:false,public readonly commandAccepted?:false) { super(code); }
+  constructor(public code: string,public readonly messageAccepted?:false,public readonly conversationAccepted?:false,public readonly commandAccepted?:false,
+    public readonly requiredMicropoints?: string) { super(code); }
 }
 export type AIScope = { userId: string; organizationId: string };
 
@@ -44,7 +46,11 @@ export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRe
     const notAccepted=(input.route==="message"||invalidTurn||imageCapacityRejected)&&payload&&typeof payload==="object"&&"messageAccepted" in payload&&payload.messageAccepted===false;
     const createRejected=input.route==="conversation-create"&&payload&&typeof payload==="object"&&"conversationAccepted" in payload&&payload.conversationAccepted===false;
     const commandRejected=input.route.startsWith("schedule-")&&input.route!=="schedule-quote"&&code==="SCHEDULE_COMMAND_REJECTED"&&payload&&typeof payload==="object"&&"commandAccepted" in payload&&payload.commandAccepted===false;
-    throw new AIWorkbenchError(code,notAccepted?false:undefined,createRejected?false:undefined,commandRejected?false:undefined);
+    const points = input.route === "confirm" && response.status === 409 && code === "CONTENT_POINTS_INSUFFICIENT" &&
+      payload && typeof payload === "object" && "requiredMicropoints" in payload
+      ? positiveMicropoints.safeParse(payload.requiredMicropoints) : undefined;
+    throw new AIWorkbenchError(code,notAccepted?false:undefined,createRejected?false:undefined,commandRejected?false:undefined,
+      points?.success ? points.data : undefined);
   }
   const checked = parseAIWorkbenchResponse(input.route, response.status, payload);
   if (!checked) throw new AIWorkbenchError(input.method === "GET" ? "DEPENDENCY_UNAVAILABLE" : "OUTCOME_UNKNOWN");

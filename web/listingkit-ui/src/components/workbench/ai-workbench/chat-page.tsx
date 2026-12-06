@@ -21,6 +21,7 @@ import { ChatComposeWorkspace } from "./chat-introduction";
 import { ChatVoiceInput } from "./chat-voice-input";
 import {ChatHistoryImage,ChatImagePicker,imageQuestionFits,imageQuestionLengthNotice,useChatImageDraft} from "./chat-image-draft";
 import { requestAIWorkbench, type AIScope, AIWorkbenchError } from "@/lib/api/ai-workbench";
+import { formatMicropoints } from "@/lib/contracts/ai-points";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { WorkScopePicker, scopeLabel, scopeSelection } from "./work-scope-picker";
 import { aiChatSkillRevision, aiChatTurnBody, aiCreateBody, aiMessageBody, aiStoreChoice, aiStoreRouteBody, titleSkillSnapshotFits, type WorkScopeOption, type WorkScopeSelection, type AIConversation, type AIProposal } from "@/lib/contracts/ai-workbench";
@@ -71,7 +72,7 @@ function readLocalDraft(raw:string | null): LocalDraft | null {
     ...("skillRevision" in value ? {skillRevision:aiChatSkillRevision.parse(value.skillRevision)} : {}),
   };
 }
-type ConfirmationReceipt = { key: string; taskId?: string; pending?:true };
+type ConfirmationReceipt = { key: string; taskId?: string; pending?:true; pointsRejected?:true };
 const pendingMessageLegacyKey = (scope: AIScope, id: string) => `ai-workbench:pending-message:${scope.userId}:${scope.organizationId}:${id}`;
 const pendingMessageStorageKey = (scope: AIScope, id: string) => `ai-workbench:pending-message-v2:${JSON.stringify([scope.userId,scope.organizationId,id])}`;
 type PendingCreate = {key:string; imageDraft?:string; imageMember?:string; planGeneration?:{key:string;member:string}; turnKey?:string; creatorOnly?:true; body: {scopeSelection:WorkScopeSelection; scopeConfirmation:string} | {favorite?:boolean}; draft?:string; context?:string; conversationId?:string; owner?:AIScope; storeChoice?:ChatStoreChoice; projectTask?:true; authoring?:Pick<AISkillAuthoringChoice,"version"|"digest">};
@@ -517,7 +518,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const activeProposal = newest?.proposals.find(p => p.sourceSequence === latestUser);
   const pendingConfirmationId = projectAvailable ? Object.keys(confirmReceipts).find(proposalId =>
     confirmReceipts[proposalId]?.pending && (proposalId !== activeProposal?.id || !activeProposal.confirmedTaskId)) : undefined;
-  const activeConfirmationPending = Boolean(activeProposal && !activeProposal.confirmedTaskId && confirmReceipts[activeProposal.id]?.key && !confirmReceipts[activeProposal.id]?.taskId);
+  const activeReceipt = activeProposal ? confirmReceipts[activeProposal.id] : undefined;
+  const activeConfirmationPending = Boolean(activeProposal && !activeProposal.confirmedTaskId && activeReceipt && !activeReceipt.taskId && !activeReceipt.pointsRejected);
   const awaitingConfirm = Boolean(pendingConfirmationId || activeConfirmationPending);
   const taskProjectId = targetProject?.scope.projectId ?? current?.businessScope?.projectId;
   const projectPreview = useQuery({
@@ -715,7 +717,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           typeof receipt.key !== "string" || !isAcquisitionUUID(receipt.key)) continue;
         // Browser storage only recovers an unfinished operation key. A saved
         // task ID is not the owner's durable confirmation receipt.
-        safe[proposalId] = { key: receipt.key, ...("pending" in receipt && receipt.pending===true?{pending:true}:{}) };
+        safe[proposalId] = { key: receipt.key, ...("pending" in receipt && receipt.pending===true ? {pending:true}
+          : "pointsRejected" in receipt && receipt.pointsRejected===true ? {pointsRejected:true} : {}) };
       }
       setConfirmReceipts(safe);
       } catch { /* a missing browser store cannot authorize an operation */ }
@@ -892,6 +895,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       if (projectTask) {setLastConfirmedTask({proposalId,taskId:receipt.task.id});await detail.refetch();}
       else router.push("/workbench/ai/tasks/"+receipt.task.id);
     } catch (cause) { if (!controller.signal.aborted) {
+      if (cause instanceof AIWorkbenchError && cause.code === "CONTENT_POINTS_INSUFFICIENT" && cause.requiredMicropoints !== undefined) {
+        const rejected = {...receipts, [proposalId]: {key, pointsRejected:true as const}};
+        setConfirmReceipts(rejected);
+        try { sessionStorage.setItem(confirmationStorageKey,JSON.stringify(rejected)); }
+        catch { /* the same key is retained in this open conversation */ }
+        setError(`启动生成需预留 ${formatMicropoints(cause.requiredMicropoints)} AI 点。补足额度后，可确认原方案。`);
+        return;
+      }
       if (projectAvailable && cause instanceof AIWorkbenchError && ["PROPOSAL_STALE","CONVERSATION_ARCHIVED","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_QUOTE_LIMIT"].includes(cause.code)) {
         const next = {...receipts};
         delete next[proposalId];

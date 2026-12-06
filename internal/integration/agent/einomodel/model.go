@@ -133,7 +133,7 @@ func (m *AgentTextModel) RouteReadinessForVerifiedOrganization(ctx context.Conte
 	}
 }
 
-func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (preparedAgentText, error) {
+func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previewEvidence json.RawMessage) (preparedAgentText, error) {
 	var p preparedAgentText
 	if m == nil || ctx == nil || ctx.Err() != nil || !in.ConfigurationSnapshotRef.ValidOrAbsent() ||
 		!in.SkillVersionRef.ValidOrAbsent() || !in.SkillVersionRef.Absent() && (!m.content || !in.ContentSelection.TitleOnly()) ||
@@ -191,6 +191,14 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		return p, agent.ErrUnavailable
 	}
 	p.profile = snapshot.ExecutionModelProfile
+	if previewEvidence != nil && (!m.content || in.PromptVersion != agentconfig.BailianScopedContentPromptVersion ||
+		in.Binding.ContextKind != contentagent.OwnProductContext || in.Binding.TargetPlatform != "product" ||
+		!in.WorkbenchContextRef.Valid() || !in.ContentSelection.DescriptionOnly() || in.ContentSelection.TargetLanguage != "en-US" ||
+		!in.ContextSnapshotRef.Absent() || !in.SkillVersionRef.Absent() || len(in.History) != 0 ||
+		snapshot.KnowledgeBaseID != "" || snapshot.Template != nil || !snapshot.Request.ScheduledSource.Absent() ||
+		p.profile.ModelID != "qwen4-max" || p.profile.BillingMode != aicapability.ModelPlatformPoints || !json.Valid(previewEvidence)) {
+		return p, agent.ErrInvalid
+	}
 	shortDescriptionPilot := in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion
 	projectSellingPoints := in.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion
 	boundedBailian := m.content && agentconfig.IsBailianContentPrompt(in.PromptVersion)
@@ -339,6 +347,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 		}{workContext, input})
 	} else if boundedBailian {
 		var evidence []boundedContentEvidence
+		if previewEvidence != nil {
+			evidence = []boundedContentEvidence{{Tool: contentagent.CanonicalEvidenceTool(), Output: previewEvidence}}
+		}
 		remaining := snapshot.Request.Limits.ModelCalls
 		for _, observation := range in.History {
 			if observation.InvocationID != "" {
@@ -442,8 +453,21 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 }
 
 func (m *AgentTextModel) Quote(ctx context.Context, in agent.ModelInput) (agent.Quote, error) {
-	p, err := m.prepare(ctx, in)
+	p, err := m.prepare(ctx, in, nil)
 	return p.upper, err
+}
+
+// QuoteInitialDescriptionPoints prices the first decision with the authorized
+// canonical projection. Only the normal runtime can supply audited observations.
+func (m *AgentTextModel) QuoteInitialDescriptionPoints(ctx context.Context, in agent.ModelInput, canonicalText json.RawMessage) (int64, error) {
+	if len(canonicalText) == 0 {
+		return 0, agent.ErrInvalid
+	}
+	p, err := m.prepare(ctx, in, canonicalText)
+	if err != nil {
+		return 0, err
+	}
+	return p.profile.OfficialTariff.ReserveTextMicropoints(p.quote.MaximumTokens-p.profile.MaximumCompletionTokens, p.profile.MaximumCompletionTokens)
 }
 
 func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {
@@ -466,7 +490,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 	if in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion && len(in.History) != 1 {
 		return result, agent.ErrUnavailable
 	}
-	p, err := m.prepare(ctx, in)
+	p, err := m.prepare(ctx, in, nil)
 	if err != nil || p.upper != in.UpperBound || !agent.ValidID(in.InvocationID) {
 		return result, agent.ErrUnavailable
 	}

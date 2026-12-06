@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -404,7 +405,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				{SourceID: "black-l", SKU: "black-l", Currency: "CNY", Attributes: map[string]string{"color": "black", "size": "L"}},
 				{SourceID: "white-m", SKU: "white-m", Currency: "CNY", Attributes: map[string]string{"color": "white", "size": "M"}},
 			}
-			product := collection.OwnProduct{Title: "Saved crew neck shirt", Description: "Cotton jersey with a ribbed crew neck. Saved care: machine wash cold.", Variants: variants}
+			product := collection.OwnProduct{Title: "Saved crew neck shirt", Description: `Cotton jersey with a "ribbed" crew neck. Saved care: machine wash cold.`, Variants: variants}
 			saved, err := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
 			require.NoError(t, err)
 			source, err := a.ownSource(actor, identity, saved.ItemID, nil)
@@ -446,6 +447,86 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			replay := call("POST", path, key, message, 200)
 			require.Contains(t, string(replay), result.ProposalID)
 			require.Equal(t, baselineCalls+1, calls.Load(), "replaying the same request must only read the saved proposal")
+
+			var member struct{ Limit, Used int64 }
+			require.NoError(t, f.owner.Raw(`
+				SELECT l.monthly_limit AS "limit", m.consumed + m.reserved AS used
+				FROM saas_member_ai_point_limits l JOIN saas_member_ai_point_months m USING (organization_id, member_id)
+				WHERE l.organization_id = 'B' AND l.member_id = ? AND m.month_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date
+			`, identity.EffectiveMemberID).Scan(&member).Error)
+			require.Greater(t, member.Limit, member.Used)
+			setLimit := func(amount int64) {
+				require.NoError(t, f.owner.Exec("UPDATE saas_member_ai_point_limits SET monthly_limit=? WHERE organization_id='B' AND member_id=?", amount, identity.EffectiveMemberID).Error)
+			}
+			t.Cleanup(func() { setLimit(member.Limit) })
+			setLimit(member.Used)
+			confirm := workbenchChatBase + "/" + created.Conversation.ID + "/proposals/" + result.ProposalID + "/confirm"
+			confirmKey := uuid.NewString()
+			beforeConfirm := snapshotOwnedChannelPointLedger(t, f.owner)
+			var denied struct {
+				Code                string
+				RequiredMicropoints string
+			}
+			require.NoError(t, json.Unmarshal(call("POST", confirm, confirmKey, nil, 409), &denied))
+			require.Equal(t, "CONTENT_POINTS_INSUFFICIENT", denied.Code)
+			required, err := strconv.ParseInt(denied.RequiredMicropoints, 10, 64)
+			require.NoError(t, err)
+			require.Positive(t, required)
+			_, found, err := app.store.LookupTask(ctx, owner, created.Conversation.ID, result.ProposalID, confirmKey)
+			require.NoError(t, err)
+			require.False(t, found)
+			require.Equal(t, beforeConfirm, snapshotOwnedChannelPointLedger(t, f.owner))
+			require.Equal(t, baselineCalls+1, calls.Load())
+
+			absentMember := uuid.NewString()
+			restoreMember := func() {
+				require.NoError(t, f.owner.Exec("UPDATE saas_member_ai_point_limits SET member_id=? WHERE organization_id='B' AND member_id=?",
+					identity.EffectiveMemberID, absentMember).Error)
+			}
+			t.Cleanup(restoreMember)
+			require.NoError(t, f.owner.Exec("UPDATE saas_member_ai_point_limits SET member_id=? WHERE organization_id='B' AND member_id=?",
+				absentMember, identity.EffectiveMemberID).Error)
+			require.JSONEq(t, fmt.Sprintf(`{"code":"CONTENT_POINTS_INSUFFICIENT","requiredMicropoints":"%d"}`, required),
+				string(call("POST", confirm, confirmKey, nil, 409)))
+			restoreMember()
+
+			setLimit(member.Used + required - 1)
+			require.JSONEq(t, fmt.Sprintf(`{"code":"CONTENT_POINTS_INSUFFICIENT","requiredMicropoints":"%d"}`, required),
+				string(call("POST", confirm, confirmKey, nil, 409)))
+			require.Equal(t, baselineCalls+1, calls.Load())
+
+			setLimit(member.Used + required)
+			var available int64
+			require.NoError(t, f.owner.Raw("SELECT available FROM saas_organization_resource_buckets WHERE organization_id='B' AND resource_type='ai_point'").Scan(&available).Error)
+			require.Greater(t, available, required)
+			setAvailable := func(value int64) {
+				require.NoError(t, f.owner.Exec("UPDATE saas_organization_resource_buckets SET available=? WHERE organization_id='B' AND resource_type='ai_point'", value).Error)
+			}
+			setAvailable(required - 1)
+			require.JSONEq(t, fmt.Sprintf(`{"code":"CONTENT_POINTS_INSUFFICIENT","requiredMicropoints":"%d"}`, required),
+				string(call("POST", confirm, confirmKey, nil, 409)))
+			setAvailable(available)
+			require.Equal(t, baselineCalls+1, calls.Load())
+
+			var confirmed struct{ Task workbenchTaskView }
+			require.NoError(t, json.Unmarshal(call("POST", confirm, confirmKey, nil, 200), &confirmed))
+			require.True(t, confirmed.Task.CanReview, "the exact displayed reservation must allow the first decision")
+			require.Equal(t, baselineCalls+2, calls.Load())
+			var reserved int64
+			require.NoError(t, f.owner.Raw(`
+				SELECT quantity FROM saas_organization_resource_reservations
+				WHERE organization_id='B' AND reservation_purpose='model_invocation_v1'
+				ORDER BY created_at DESC LIMIT 1
+			`).Scan(&reserved).Error)
+			require.Equal(t, required, reserved, "the preview must match the actual reservation")
+			var used int64
+			require.NoError(t, f.owner.Raw("SELECT consumed + reserved FROM saas_member_ai_point_months WHERE organization_id='B' AND member_id=? AND month_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date", identity.EffectiveMemberID).Scan(&used).Error)
+			setLimit(used)
+			require.Contains(t, string(call("POST", confirm, confirmKey, nil, 200)), confirmed.Task.ID)
+			require.Equal(t, baselineCalls+2, calls.Load())
+			_, _, err = app.store.ReplayOrFail(ctx, owner, created.Conversation.ID, result.ProposalID, uuid.NewString(),
+				&aiworkbench.ContentPointsInsufficientError{RequiredMicropoints: required})
+			require.ErrorIs(t, err, aiworkbench.ErrProposalStale, "a different key cannot tell the user to confirm a consumed proposal")
 		})
 		return
 	}

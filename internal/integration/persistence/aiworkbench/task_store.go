@@ -202,13 +202,11 @@ func (s *Store) Confirm(ctx context.Context, scope aiworkbench.Scope, conversati
 		if err := authorizeProjectStepConfirmation(ctx, tx, scope, conversation, proposal, key); err != nil {
 			return err
 		}
-		var latest messageRow
-		if err := tx.Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND author_kind = ?",
-			scope.OrganizationID, scope.ActorID, conversationID, string(aiworkbench.AuthorUser)).
-			Order("sequence DESC").Take(&latest).Error; err != nil {
-			return missing(err)
+		sourceCurrent, err := isCurrentProposalSource(tx, scope, proposal)
+		if err != nil {
+			return err
 		}
-		if latest.ID != proposal.SourceUserMessageID || latest.Sequence != proposal.SourceSequence {
+		if !sourceCurrent {
 			return aiworkbench.ErrRevisionMismatch
 		}
 		canonical, _, err := validatePreparedTask(prepared, proposal, key)
@@ -340,10 +338,37 @@ func (s *Store) ReplayOrFail(ctx context.Context, scope aiworkbench.Scope, conve
 		}
 		var lookupErr error
 		result, found, lookupErr = s.lookupTaskKey(tx, scope, key, fingerprint)
-		return lookupErr
+		var points *aiworkbench.ContentPointsInsufficientError
+		if lookupErr != nil || found || !errors.As(preflightErr, &points) {
+			return lookupErr
+		}
+		conversation, err := s.lookupConversation(tx, scope, conversationID, true)
+		if err != nil {
+			return err
+		}
+		_, alreadyConfirmed, err := s.lookupProposalTask(tx, scope, conversationID, proposalID)
+		if err != nil {
+			return err
+		}
+		if alreadyConfirmed || conversation.Lifecycle != "ACTIVE" {
+			return aiworkbench.ErrProposalStale
+		}
+		var proposal proposalRow
+		if err := tx.Where("id = ? AND organization_id = ? AND owner_user_id = ? AND conversation_id = ?",
+			proposalID, scope.OrganizationID, scope.ActorID, conversationID).Take(&proposal).Error; err != nil {
+			return missing(err)
+		}
+		current, err := isCurrentProposalSource(tx, scope, proposal)
+		if err != nil {
+			return err
+		}
+		if !current {
+			return aiworkbench.ErrProposalStale
+		}
+		return nil
 	})
 	if err != nil {
-		if errors.Is(err, aiworkbench.ErrIdempotencyConflict) {
+		if errors.Is(err, aiworkbench.ErrIdempotencyConflict) || errors.Is(err, aiworkbench.ErrProposalStale) {
 			return aiworkbench.BusinessTask{}, false, err
 		}
 		return aiworkbench.BusinessTask{}, false, unavailable(err)
@@ -352,6 +377,16 @@ func (s *Store) ReplayOrFail(ctx context.Context, scope aiworkbench.Scope, conve
 		return result, true, nil
 	}
 	return aiworkbench.BusinessTask{}, false, preflightErr
+}
+
+func isCurrentProposalSource(tx *gorm.DB, scope aiworkbench.Scope, proposal proposalRow) (bool, error) {
+	var latest messageRow
+	if err := tx.Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND author_kind = ?",
+		scope.OrganizationID, scope.ActorID, proposal.ConversationID, string(aiworkbench.AuthorUser)).
+		Order("sequence DESC").Take(&latest).Error; err != nil {
+		return false, missing(err)
+	}
+	return latest.ID == proposal.SourceUserMessageID && latest.Sequence == proposal.SourceSequence, nil
 }
 
 func proposalDomainMatchesRequest(row proposalRow, r agent.Request) bool {

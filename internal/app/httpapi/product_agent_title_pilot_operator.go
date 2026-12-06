@@ -16,7 +16,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
@@ -163,45 +162,14 @@ func (a *productAgentApplication) preflightTitlePilot(ctx context.Context) (titl
 }
 
 func (a *productAgentApplication) checkTitlePilotFunds(ctx context.Context, identity agent.ExecutionIdentity, required int64) error {
-	repo, err := resourceadapter.NewGormRepository(a.config.PointAccountingDB, resourceadapter.TransactionConfig{})
-	if err != nil {
-		return agent.ErrUnavailable
-	}
-	balances, err := repo.ReadBalances(ctx, identity.OrganizationID)
-	if err != nil || balances.OrganizationID != identity.OrganizationID {
-		return agent.ErrUnavailable
-	}
-	funded := false
-	for _, balance := range balances.Resources {
-		if balance.ResourceType != orgresource.ResourceAIPoint {
-			continue
-		}
-		if balance.State != "recorded" || balance.UnitVersion != orgresource.AIPointQuantityUnitV1 || balance.Available == nil {
-			return agent.ErrUnavailable
-		}
-		amount, err := orgresource.ParseAIPointQuantity(*balance.Available)
-		if err != nil {
-			return agent.ErrUnavailable
-		}
-		funded = amount.Micropoints >= required
-	}
-	if !funded {
+	err := a.checkAgentModelPoints(ctx, identity, required, agent.ErrUnavailable)
+	if errors.Is(err, orgresource.ErrInsufficientBalance) || errors.Is(err, orgresource.ErrMemberLimitExceeded) {
 		return errTitlePilotFunds
 	}
-	limits, err := resourceadapter.NewGormMemberLimitRepository(a.config.PointAccountingDB, resourceadapter.TransactionConfig{})
-	if err != nil {
+	if errors.Is(err, orgresource.ErrMemberLimitUnavailable) {
 		return agent.ErrUnavailable
 	}
-	limit, err := limits.ReadMonthlyLimit(ctx, identity.OrganizationID, identity.MemberID)
-	if err != nil || limit.UnitVersion != orgresource.AIPointQuantityUnitV1 || limit.OrganizationID != identity.OrganizationID ||
-		limit.MemberID != identity.MemberID || limit.MonthlyLimit < 0 || limit.Consumed < 0 || limit.Reserved < 0 {
-		return agent.ErrUnavailable
-	}
-	if limit.Consumed > limit.MonthlyLimit || limit.Reserved > limit.MonthlyLimit-limit.Consumed ||
-		required > limit.MonthlyLimit-limit.Consumed-limit.Reserved {
-		return errTitlePilotFunds
-	}
-	return nil
+	return err
 }
 
 func titlePilotLoopback(host string, next http.Handler) http.Handler {
