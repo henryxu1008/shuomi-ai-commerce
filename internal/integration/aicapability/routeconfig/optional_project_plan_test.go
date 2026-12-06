@@ -91,7 +91,14 @@ func TestOptionalProjectPlanQualificationDoesNotChangeOrdinaryChat(t *testing.T)
 	planDef := def(project, &planAnchor)
 	planDef.OptionalProjectPlan = true
 	planDef.ConnectionID, planDef.ReferenceVersion, planDef.PriceID = "plan-anchor-connection", "plan-anchor-v1", "plan-anchor-price"
-	install(def(chat, &base), def(skill, &base), planDef)
+	// The deployment policy can have a different client name from its
+	// explicit priced binding and sort before it.
+	unpricedPolicy := planAnchor
+	unpricedPolicy.Profile.ClientName = "aaa-unpriced-plan"
+	unpriced := def(project, &unpricedPolicy)
+	unpriced.OptionalProjectPlan = true
+	unpriced.MaximumMicropoints = 0
+	install(def(chat, &base), def(skill, &base), unpriced, planDef)
 	assertChatUnchanged := func() {
 		t.Helper()
 		current, err := reader.ReadPolicy(ctx, chatKey)
@@ -129,8 +136,9 @@ func TestOptionalProjectPlanQualificationDoesNotChangeOrdinaryChat(t *testing.T)
 	assertNoPlan()
 	planDef.PriceID = priceID
 	install(def(chat, &base), def(skill, &base), planDef)
-	evidence.Purposes = evidence.Purposes[:2]
 	evidence.PurposeLimits = evidence.PurposeLimits[:2]
+	assertNoPlan()
+	evidence.Purposes = evidence.Purposes[:2]
 	assertNoPlan()
 	install(def(chat, &base), def(skill, &base))
 	assertNoPlan()

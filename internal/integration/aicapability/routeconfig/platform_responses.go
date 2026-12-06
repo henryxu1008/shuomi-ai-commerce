@@ -86,9 +86,6 @@ func (row BailianTextEvidence) validPurposeLimits() bool {
 	if row.PurposeLimits == nil {
 		return true
 	}
-	if len(row.PurposeLimits) != len(row.Purposes) {
-		return false
-	}
 	seen := make(map[aicapability.Operation]bool, len(row.Purposes))
 	for _, limit := range row.PurposeLimits {
 		if !slices.Contains(row.Purposes, limit.Operation) || seen[limit.Operation] ||
@@ -97,6 +94,13 @@ func (row BailianTextEvidence) validPurposeLimits() bool {
 			return false
 		}
 		seen[limit.Operation] = true
+	}
+	for _, op := range row.Purposes {
+		// A missing project-plan limit disables that capability at resolution.
+		// It does not invalidate the evidence for another text consumer.
+		if op != aicapability.OperationAIWorkbenchProjectPlan && !seen[op] {
+			return false
+		}
 	}
 	return true
 }
@@ -336,10 +340,13 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		var anchor Definition
 		for _, id := range managed.Catalog.Candidates(scope) {
 			def := managed.Catalog.definitions[scope][id]
-			if def.Text != nil {
-				anchor = def
-				break
+			if def.Text == nil || optionalScope != (d.Scope{}) &&
+				(def.MaximumMicropoints <= 0 || !d.ValidFact(def.ReferenceVersion, 128) ||
+					!d.ValidFact(def.ConnectionID, 128) || !d.ValidFact(def.PriceID, 128)) {
+				continue
 			}
+			anchor = def
+			break
 		}
 		if anchor.Text == nil {
 			result.reason = "OPEN_CONSUMER_MISSING"
@@ -359,6 +366,10 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, evidence.MaximumPromptTokens)
 		profile.MaximumCompletionTokens = min(profile.MaximumCompletionTokens, evidence.MaximumCompletionTokens)
 		i := slices.IndexFunc(evidence.purposeLimits, func(limit BailianTextPurposeLimit) bool { return limit.Operation == op })
+		if op == aicapability.OperationAIWorkbenchProjectPlan && i < 0 &&
+			(optionalScope != (d.Scope{}) || evidence.purposeLimits != nil) {
+			return result, nil
+		}
 		if i >= 0 {
 			limit := evidence.purposeLimits[i]
 			profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, limit.MaximumPromptTokens)
@@ -371,10 +382,6 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 			}
 		}
 		if optionalScope != (d.Scope{}) {
-			if i < 0 || anchor.MaximumMicropoints <= 0 || !d.ValidFact(anchor.ReferenceVersion, 128) ||
-				!d.ValidFact(anchor.ConnectionID, 128) || !d.ValidFact(anchor.PriceID, 128) {
-				return result, nil
-			}
 			profile.AdapterPolicyVersion = aicapability.BailianOptionalProjectPlanPolicy
 			profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, governed.BailianProjectPlanInputCap)
 			profile.MaximumCompletionTokens = min(profile.MaximumCompletionTokens, governed.BailianProjectPlanOutputCap)
