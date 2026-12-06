@@ -712,11 +712,12 @@ it.each(["recent", "saved"] as const)("filters only loaded %s titles while retai
   expect(screen.getByRole("link", { name: /English content/ })).toBeVisible();
 });
 
-it.each(["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE"])("releases a definitively rejected %s message for correction with a new key",async(code)=>{
+it.each(["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","INPUT_TOO_LARGE"])("releases a definitively rejected %s message for correction with a new key",async(code)=>{
  fixture.request.mockImplementation(async({route})=>{if(route==="conversation-read")return {conversation,messages:[],proposals:[],before:""};throw new AIWorkbenchError(code,false)});
  const view=render(tree());await screen.findByText("开始讨论");
  fireEvent.click(screen.getByRole("button",{name:"选择采集商品"}));fireEvent.change(screen.getByLabelText("需求"),{target:{value:"保留需求"}});
  fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+ if(code==="INPUT_TOO_LARGE") await screen.findByText(/新建会话后重新选择商品、语言和字段/);
  await waitFor(()=>expect(screen.getByLabelText("需求")).toBeEnabled());expect(screen.getByLabelText("需求")).toHaveValue("保留需求");
  const first=fixture.request.mock.calls.find(([v])=>v.route==="message")![0];
  view.unmount();render(tree());await screen.findByText("开始讨论");await waitFor(()=>expect(screen.getByLabelText("需求")).toBeEnabled());

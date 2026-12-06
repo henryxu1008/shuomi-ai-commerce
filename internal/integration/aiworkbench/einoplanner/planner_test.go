@@ -318,6 +318,52 @@ func TestBailianBusinessPlanningFitsTwoMessagesAtExistingLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, clearedPlan.Identity.ChatGeneralProduct)
 
+	facts := request
+	facts.Profile.AdapterPolicyVersion = "bailian-responses-no-thinking-general-product-v3"
+	facts.History = []aiworkbench.Message{{
+		ID: "message-1", ConversationID: frozen.ConversationID, Sequence: 1, Author: aiworkbench.AuthorUser,
+		Content: "Plan a description for this shirt.",
+	}}
+	facts.ProductContext = &ProductContext{Title: "Cotton T-shirt", Description: "Cotton \"crew neck\" \\ 棉"}
+	complete, err := Prepare(facts)
+	require.NoError(t, err)
+	require.Contains(t, complete.Identity.Prompt, `"description":"Cotton \"crew neck\" \\ 棉"`)
+	require.Contains(t, complete.Identity.Prompt, `"task_selection":{"targetLanguage":"en-US","description":true}`)
+	require.NotContains(t, complete.Identity.Prompt, selection.Subject.ID)
+	require.True(t, complete.Identity.ChatGeneralProductFacts)
+
+	outside := facts
+	wrongLanguage := selection
+	wrongLanguage.Parameters.TargetLanguage = "en-GB"
+	outside.TaskSelection = &wrongLanguage
+	_, err = Prepare(outside)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+	outside = facts
+	outside.FrozenScope = &selectedStore
+	_, err = Prepare(outside)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+	outside = facts
+	outside.TemplateID, outside.TemplateRevision = "template", "1"
+	_, err = Prepare(outside)
+	require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+
+	gap := facts
+	gap.History = append(append([]aiworkbench.Message(nil), facts.History...), aiworkbench.Message{
+		ID: "message-3", ConversationID: frozen.ConversationID, Sequence: 3, Author: aiworkbench.AuthorUser, Content: "Continue.",
+	})
+	_, err = Prepare(gap)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+	gap.History = gap.History[1:]
+	_, err = Prepare(gap)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+
+	for _, length := range []int{4097, 64 << 10} {
+		wide := facts
+		wide.ProductContext = &ProductContext{Title: "Cotton T-shirt", Description: strings.Repeat("a", length)}
+		_, err = Prepare(wide)
+		require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+	}
+
 	noScope := structured
 	noScope.FrozenScope = nil
 	_, err = Prepare(noScope)

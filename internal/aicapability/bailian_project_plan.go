@@ -6,6 +6,7 @@ const (
 	BailianBriefProjectStepPolicy         = "bailian-responses-no-thinking-project-step-v2"
 	BailianGeneralProductStructuredPolicy = "bailian-responses-no-thinking-general-product-v1"
 	BailianBriefGeneralProductPolicy      = "bailian-responses-no-thinking-general-product-v2"
+	BailianGeneralProductFactsPolicy      = "bailian-responses-no-thinking-general-product-v3"
 
 	BailianPlanningInputCap  = 2400
 	BailianPlanningOutputCap = 400
@@ -19,9 +20,10 @@ const (
 )
 
 type BailianPlanningPolicy struct {
-	Scope      BailianPlanningScope
-	Brief      bool
-	TextFormat string
+	Scope            BailianPlanningScope
+	Brief            bool
+	FullProductFacts bool
+	TextFormat       string
 }
 
 // LookupBailianPlanningPolicy describes the exact frozen wire contract.
@@ -32,6 +34,8 @@ func LookupBailianPlanningPolicy(version string) (BailianPlanningPolicy, bool) {
 		return BailianPlanningPolicy{Scope: BailianPlanningGeneralProduct, TextFormat: BailianPlanningDecisionTextFormat}, true
 	case BailianBriefGeneralProductPolicy:
 		return BailianPlanningPolicy{Scope: BailianPlanningGeneralProduct, Brief: true, TextFormat: BailianBriefProjectStepTextFormat}, true
+	case BailianGeneralProductFactsPolicy:
+		return BailianPlanningPolicy{Scope: BailianPlanningGeneralProduct, Brief: true, FullProductFacts: true, TextFormat: BailianBriefProjectStepTextFormat}, true
 	case BailianProjectStepStructuredPolicy:
 		return BailianPlanningPolicy{Scope: BailianPlanningProjectStep, TextFormat: BailianPlanningDecisionTextFormat}, true
 	case BailianBriefProjectStepPolicy:
