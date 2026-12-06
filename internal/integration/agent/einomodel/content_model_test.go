@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -46,21 +47,23 @@ func (e *contentTextFixture) GenerateWithGate(ctx context.Context, input aicapab
 
 func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		calls     int
-		canonical bool
-		pilot     bool
-		rejected  bool
-		selection reviewproposal.ContentSelection
+		name          string
+		calls         int
+		canonical     bool
+		pilot         bool
+		rejected      bool
+		selection     reviewproposal.ContentSelection
+		projectPrompt string
 	}{
-		{"initial decision", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
-		{"canonical read needs more evidence", 2, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
-		{"wider budget retains optional reads", 3, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "ja-JP", Title: true, SellingPoints: true}},
-		{"short description pilot", 1, true, true, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
-		{"Bailian bounded content", 2, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}},
-		{"project selling-points preflight", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}},
-		{"pilot rejects other content fields", 1, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}},
-		{"pilot rejects an increased call limit", 3, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
+		{"initial decision", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}, ""},
+		{"canonical read needs more evidence", 2, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}, ""},
+		{"wider budget retains optional reads", 3, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "ja-JP", Title: true, SellingPoints: true}, ""},
+		{"short description pilot", 1, true, true, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}, ""},
+		{"Bailian bounded content", 2, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}, ""},
+		{"project selling-points preflight", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}, agentconfig.BailianProjectSellingPointsPromptVersion},
+		{"pilot rejects other content fields", 1, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}, ""},
+		{"pilot rejects an increased call limit", 3, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}, ""},
+		{"non-thinking project selling-points preflight", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}, agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			identity := authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member", TokenExpiresAt: time.Now().Add(time.Hour)}
@@ -87,13 +90,19 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 				profile.MaximumPromptTokens, profile.MaximumCompletionTokens = 6500, 300
 				workbench = agent.WorkbenchContextRef{Contract: agent.WorkbenchContextContract, ConversationID: "conversation", CommandKey: "short-task", Digest: strings.Repeat("c", 64)}
 			}
-			projectPreflight := tc.name == "project selling-points preflight"
+			projectPreflight := tc.projectPrompt != ""
+			currentProfile := profile
 			if projectPreflight {
 				binding.ContextKind = "own_product"
-				profile.PromptVersion = agentconfig.BailianProjectSellingPointsPromptVersion
-				profile.AdapterKind = string(governed.AdapterBailianResponses)
-				profile.AdapterPolicyVersion = aicapability.BailianProjectSellingPointsPolicy
-				profile.MaximumPromptTokens, profile.MaximumCompletionTokens = 8000, 500
+				currentProfile.PromptVersion = agentconfig.BailianContentPromptVersion
+				currentProfile.AdapterKind = string(governed.AdapterBailianResponses)
+				currentProfile.AdapterPolicyVersion = aicapability.BailianMediumResponsesPolicy
+				currentProfile.ProviderID, currentProfile.ModelID = credential.BailianResponsesProvider, credential.BailianResponsesModel
+				currentProfile.OfficialTariff.Model = currentProfile.ModelID
+				currentProfile.BillingMode = aicapability.ModelPlatformPoints
+				currentProfile.MaximumPromptTokens, currentProfile.MaximumCompletionTokens = 8000, 500
+				profile = agentconfig.ScopedContentProfileForPrompt(currentProfile, tc.projectPrompt)
+				require.Equal(t, tc.projectPrompt, profile.PromptVersion)
 				workbench = agent.WorkbenchContextRef{Contract: agent.WorkbenchContextContract, ConversationID: "conversation", CommandKey: "project-task", Digest: strings.Repeat("c", 64)}
 			}
 			snapshot := agentconfig.Snapshot{AgentID: agentconfig.ContentAgentID, AgentVersion: agentconfig.ContentAgentVersion, MemberID: identity.EffectiveMemberID, ExecutionModelProfile: profile, Request: agent.Request{GoalSummary: goal, ContentSelection: selection, ModeSnapshotRef: mode, Binding: binding, PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: profile.PromptVersion, WorkbenchContextRef: workbench, Limits: limits}}
@@ -107,7 +116,7 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 			if tc.pilot {
 				tools = contentagent.ModelTools()
 			}
-			model, err := NewContentAgentTextModel(executor, testSnapshotReader{snapshot}, func(context.Context, string) (aicapability.ModelProfile, error) { return profile, nil }, func(context.Context, string) TextRouteReadiness { return TextRouteAvailable }, tools, func(context.Context) (authidentity.AuthenticatedIdentity, error) { return identity, nil })
+			model, err := NewContentAgentTextModel(executor, testSnapshotReader{snapshot}, func(context.Context, string) (aicapability.ModelProfile, error) { return currentProfile, nil }, func(context.Context, string) TextRouteReadiness { return TextRouteAvailable }, tools, func(context.Context) (authidentity.AuthenticatedIdentity, error) { return identity, nil })
 			require.NoError(t, err)
 			if tc.pilot || projectPreflight {
 				model.WithWorkbenchContext(func(context.Context, agent.ExecutionIdentity, agent.WorkbenchContextRef, string, agent.Binding, bool) (any, error) {
@@ -368,6 +377,8 @@ func checkProjectPreflight(t *testing.T, ctx context.Context, model *AgentTextMo
 		boundary.CostMicros, boundary.Tokens = actual.CostMicros, actual.Tokens
 		require.NoError(t, quotePreview(boundary, facts), "preview must accept the exact runtime budget")
 		boundary.Tokens--
+		require.ErrorIs(t, quotePreview(boundary, facts), agent.ErrContentQuoteLimit)
+		boundary.Tokens, boundary.CostMicros = actual.Tokens, actual.CostMicros-1
 		require.ErrorIs(t, quotePreview(boundary, facts), agent.ErrContentQuoteLimit)
 		require.NoError(t, CheckProjectSellingPointsEvidenceLimit(profile, facts))
 	}
