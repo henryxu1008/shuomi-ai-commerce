@@ -31,6 +31,8 @@ func BailianProjectSellingPointsPolicyForPrompt(prompt string) string {
 		return aicapability.BailianProjectOneShortSellingPointPolicy
 	case BailianProjectTwoShortSellingPointsPromptVersion:
 		return aicapability.BailianProjectTwoShortSellingPointsPolicy
+	case BailianProjectTwoSingleSourceSellingPointsPromptVersion:
+		return aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy
 	default:
 		return ""
 	}

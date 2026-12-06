@@ -25,15 +25,19 @@ import (
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	ps "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
-type frozenMediumSellingPlan struct{ aiworkbench.PlanningPort }
+type frozenSellingPlan struct {
+	aiworkbench.PlanningPort
+	prompt string
+}
 
-func (p frozenMediumSellingPlan) Decide(ctx context.Context, command aiworkbench.PlanningCommand, history []aiworkbench.Message) (aiworkbench.PlanTerminal, error) {
+func (p frozenSellingPlan) Decide(ctx context.Context, command aiworkbench.PlanningCommand, history []aiworkbench.Message) (aiworkbench.PlanTerminal, error) {
 	terminal, err := p.PlanningPort.Decide(ctx, command, history)
 	if err != nil || terminal.Proposal == nil {
 		return terminal, err
@@ -42,8 +46,8 @@ func (p frozenMediumSellingPlan) Decide(ctx context.Context, command aiworkbench
 	if err := json.Unmarshal(terminal.Proposal.ExecutionModelProfile, &profile); err != nil {
 		return aiworkbench.PlanTerminal{}, err
 	}
-	profile.PromptVersion = agentconfig.BailianProjectSellingPointsPromptVersion
-	profile.AdapterPolicyVersion = aicapability.BailianProjectSellingPointsPolicy
+	profile.PromptVersion = p.prompt
+	profile.AdapterPolicyVersion = agentconfig.BailianProjectSellingPointsPolicyForPrompt(p.prompt)
 	terminal.Proposal.ExecutionModelProfile, err = json.Marshal(profile)
 	return terminal, err
 }
@@ -252,7 +256,11 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 			if body["content"] == "确认使用近期对话生成两条英文卖点" || body["content"] == "重新生成两条英文卖点供审核" {
 				count = 2
 			}
-			require.Equal(t, agentconfig.BailianProjectSellingPointsPromptForCount(count), profile.PromptVersion)
+			expectedPrompt := agentconfig.BailianProjectSellingPointsPromptForCount(count)
+			if count == 2 {
+				expectedPrompt = agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion
+			}
+			require.Equal(t, expectedPrompt, profile.PromptVersion)
 			require.Equal(t, agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion), profile.AdapterPolicyVersion)
 			if count != 0 {
 				require.Contains(t, string(raw), `"sellingPointsCount":2`)
@@ -510,6 +518,29 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Len(t, sellingReview.Content.After, 1)
 		require.Equal(t, "selling_points", sellingReview.Content.After[0].Field)
 		require.JSONEq(t, `["600 mL capacity","Stainless steel construction"]`, sellingReview.Content.After[0].Value)
+		succeededRecord, err := chat.store.GetTask(actor, workbenchScope, success.ID)
+		require.NoError(t, err)
+		succeededRun, err := chat.taskProjectionReader().Read(actor, workbenchScope, succeededRecord)
+		require.NoError(t, err)
+		require.NotNil(t, succeededRun.Run)
+		successState := succeededRun.Run.State
+		var sourceIDs []string
+		for _, observation := range successState.History {
+			if observation.Tool != canonicalinspect.Definition().Ref {
+				continue
+			}
+			var audited canonicalinspect.Output
+			require.NoError(t, json.Unmarshal(observation.Output, &audited))
+			require.Equal(t, successState.Request.Binding.ProductKey, audited.ProductKey)
+			require.Equal(t, selection.Subject.CatalogVersion, audited.CatalogVersion)
+			require.Equal(t, selection.Subject.PublicationID, audited.CatalogPublicationID)
+			require.Len(t, audited.Snapshot.Sources, 1)
+			require.NotEmpty(t, audited.Snapshot.Sources[0].Detail)
+			sourceIDs = append(sourceIDs, audited.Snapshot.Sources[0].Detail)
+		}
+		require.Len(t, sourceIDs, 1)
+		require.Len(t, successState.Candidate.Changes, 1)
+		require.Equal(t, sourceIDs, successState.Candidate.Changes[0].EvidenceIDs)
 		require.Equal(t, 1, read(pc.StatusConfirmation).Execution.Completed)
 		require.Equal(t, beforeRetry+2, calls.Load())
 
@@ -525,7 +556,7 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		legacyLink := control(legacyRound, "open", legacyStep, nil, 200).Href
 		legacyChat := strings.TrimPrefix(legacyLink, "/workbench/ai/chat/")
 		historical := *chat.service
-		historical.Plan = frozenMediumSellingPlan{historical.Plan}
+		historical.Plan = frozenSellingPlan{chat.service.Plan, agentconfig.BailianProjectSellingPointsPromptVersion}
 		legacyCommand, err := historical.Message(actor, workbenchScope, legacyChat, uuid.NewString(),
 			aiworkbench.MessageInput{Content: "核验历史英文卖点方案", TaskSelection: &selection})
 		require.NoError(t, err)
@@ -550,8 +581,13 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		control(legacyIssue, "retry", legacyStep, nil, 200)
 		unknownRound := read(pc.StatusActive)
 		unknownLink := control(unknownRound, "open", legacyStep, nil, 200).Href
-		unknownPath := planSelling(unknownLink, uuid.NewString(),
-			map[string]any{"content": "核验卖点回执待定", "taskSelection": selection})
+		unknownChat := strings.TrimPrefix(unknownLink, "/workbench/ai/chat/")
+		historical.Plan = frozenSellingPlan{chat.service.Plan, agentconfig.BailianProjectTwoShortSellingPointsPromptVersion}
+		unknownCommand, err := historical.Message(actor, workbenchScope, unknownChat, uuid.NewString(),
+			aiworkbench.MessageInput{Content: "核验卖点回执待定", TaskSelection: &selection})
+		require.NoError(t, err)
+		require.NotEmpty(t, unknownCommand.ProposalID)
+		unknownPath := workbenchChatBase + "/" + unknownChat + "/proposals/" + unknownCommand.ProposalID + "/confirm"
 		unknownKey, beforeUnknown := uuid.NewString(), calls.Load()
 		unknownTask := taskDetails("POST", unknownPath, unknownKey, 200)
 		require.Equal(t, "EXECUTION_OUTCOME_UNKNOWN", unknownTask.Reason)
@@ -561,6 +597,9 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Contains(t, string(detail), `"pointsStatus":"pending"`)
 		unknownStored, err := chat.store.GetTask(actor, workbenchScope, unknownTask.ID)
 		require.NoError(t, err)
+		var unknownRequest agent.Request
+		require.NoError(t, json.Unmarshal(unknownStored.ExecutionRequest, &unknownRequest))
+		require.Equal(t, agentconfig.BailianProjectTwoShortSellingPointsPromptVersion, unknownRequest.PromptVersion)
 		unknownRun, err := chat.taskProjectionReader().Read(actor, workbenchScope, unknownStored)
 		require.NoError(t, err)
 		require.NotNil(t, unknownRun.Run)

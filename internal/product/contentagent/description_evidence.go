@@ -44,10 +44,9 @@ func CanonicalTextFromInspection(raw json.RawMessage) (json.RawMessage, error) {
 // CanonicalSellingPointSources returns the Detail IDs in an audited text
 // projection for the exact frozen product, version and publication.
 func CanonicalSellingPointSources(raw json.RawMessage, binding agent.Binding) (map[string]bool, error) {
-	var observation canonicalinspect.Output
-	if json.Unmarshal(raw, &observation) != nil || observation.ProductKey != binding.ProductKey ||
-		observation.CatalogVersion != binding.CatalogVersion || observation.CatalogPublicationID != binding.PublicationID {
-		return nil, agent.ErrUnavailable
+	observation, err := boundSellingPointEvidence(raw, binding)
+	if err != nil {
+		return nil, err
 	}
 	sources := make(map[string]bool, len(observation.Snapshot.Sources))
 	for _, source := range observation.Snapshot.Sources {
@@ -56,4 +55,23 @@ func CanonicalSellingPointSources(raw json.RawMessage, binding agent.Binding) (m
 		}
 	}
 	return sources, nil
+}
+
+// SingleCanonicalSellingPointSource preserves the distinction between one
+// source record and multiple records that happen to share a Detail ID.
+func SingleCanonicalSellingPointSource(raw json.RawMessage, binding agent.Binding) (string, error) {
+	observation, err := boundSellingPointEvidence(raw, binding)
+	if err != nil || len(observation.Snapshot.Sources) != 1 {
+		return "", err
+	}
+	return observation.Snapshot.Sources[0].Detail, nil
+}
+
+func boundSellingPointEvidence(raw json.RawMessage, binding agent.Binding) (canonicalinspect.Output, error) {
+	var observation canonicalinspect.Output
+	if json.Unmarshal(raw, &observation) != nil || observation.ProductKey != binding.ProductKey ||
+		observation.CatalogVersion != binding.CatalogVersion || observation.CatalogPublicationID != binding.PublicationID {
+		return canonicalinspect.Output{}, agent.ErrUnavailable
+	}
+	return observation, nil
 }

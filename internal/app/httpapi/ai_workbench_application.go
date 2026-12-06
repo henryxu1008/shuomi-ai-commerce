@@ -25,6 +25,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
 
@@ -709,10 +710,11 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 	if configuration.Activation != "ENABLED" {
 		return aiworkbench.ExecutionProposal{}, agentconfig.ErrNotEnabled
 	}
-	profile, err := p.agent.selectTitleProfile(ctx, i.TenantID)
+	baseProfile, err := p.agent.selectTitleProfile(ctx, i.TenantID)
 	if err != nil {
 		return aiworkbench.ExecutionProposal{}, err
 	}
+	profile := baseProfile
 	if !c.ScopeRef().Absent() {
 		sellingPrompt := agentconfig.BailianProjectSellingPointsPromptForCount(sellingPointsCount)
 		profile = scopedWorkbenchContentProfile(profile, projectStep, c.WorkScope, sellingPrompt)
@@ -727,8 +729,26 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		if err := p.workbench.authorizeProductHistory(ctx, c.Scope, c.ConversationID, c.SourceSequence, i); err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
-		if err := p.agent.checkWorkbenchSellingPointsQuote(ctx, i, binding, profile, p.agent.config.Limits,
-			c.WorkScope.TaskSelection.Parameters, goal, c.FrozenScope.EffectiveModelInput()); err != nil {
+		identity := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
+		evidence, err := p.agent.workbenchCanonicalText(ctx, identity, binding)
+		if err != nil {
+			return aiworkbench.ExecutionProposal{}, err
+		}
+		if profile.PromptVersion == agentconfig.BailianProjectTwoShortSellingPointsPromptVersion {
+			source, err := contentagent.SingleCanonicalSellingPointSource(evidence, binding)
+			if err != nil {
+				return aiworkbench.ExecutionProposal{}, err
+			}
+			if source != "" {
+				const prompt = agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion
+				profile = scopedWorkbenchContentProfile(baseProfile, projectStep, c.WorkScope, prompt)
+				if profile.PromptVersion != prompt {
+					return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
+				}
+			}
+		}
+		if err := texteino.CheckProjectSellingPointsQuote(identity, binding, profile, p.agent.config.Limits,
+			c.WorkScope.TaskSelection.Parameters, goal, c.FrozenScope.EffectiveModelInput(), evidence); err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
 	}
@@ -924,6 +944,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	if p.Kind == aiworkbench.ContentTaskKind && p.ExecutionLimits != limits {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 	}
+	var sellingPointEvidence json.RawMessage
 	if agentconfig.IsBailianProjectSellingPointsPrompt(profile.PromptVersion) {
 		if x.workbench == nil || p.WorkbenchContextRef.Absent() || a.selectTitleProfile == nil {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
@@ -954,8 +975,12 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		if err := a.checkWorkbenchSellingPointsQuote(ctx, i, binding, profile, limits, p.ContentSelection, p.GoalSummary, workContext); err != nil {
+		evidence, err := a.quoteWorkbenchSellingPoints(ctx, i, binding, profile, limits, p.ContentSelection, p.GoalSummary, workContext)
+		if err != nil {
 			return aiworkbench.PreparedTask{}, err
+		}
+		if profile.AdapterPolicyVersion == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy {
+			sellingPointEvidence = evidence
 		}
 	}
 	if !p.WorkbenchContextRef.Absent() {
@@ -966,6 +991,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion && profile.BillingMode == aicapability.ModelPlatformPoints
 		requestCtx = context.WithValue(requestCtx, workbenchQuoteKey{}, workbenchQuote{
 			ref: p.WorkbenchContextRef, key: key, binding: binding, checkInitialPoints: checkPoints,
+			sellingPointEvidence: sellingPointEvidence,
 		})
 	}
 	var manual []bool

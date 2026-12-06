@@ -61,13 +61,16 @@ func (a *productAgentApplication) workbenchCanonicalText(ctx context.Context, id
 	return contentagent.CanonicalTextFromInspection(inspection)
 }
 
-func (a *productAgentApplication) checkWorkbenchSellingPointsQuote(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any) error {
+func (a *productAgentApplication) quoteWorkbenchSellingPoints(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any) (json.RawMessage, error) {
 	actor := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
 	evidence, err := a.workbenchCanonicalText(ctx, actor, binding)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return texteino.CheckProjectSellingPointsQuote(actor, profile, limits, selection, goal, workContext, evidence)
+	if err := texteino.CheckProjectSellingPointsQuote(actor, binding, profile, limits, selection, goal, workContext, evidence); err != nil {
+		return nil, err
+	}
+	return evidence, nil
 }
 
 func (a *productAgentApplication) checkWorkbenchDescriptionPoints(ctx context.Context, identity agent.ExecutionIdentity, binding agent.Binding, input agent.ModelInput) error {

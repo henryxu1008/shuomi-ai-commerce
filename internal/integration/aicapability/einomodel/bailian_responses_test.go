@@ -150,6 +150,26 @@ func TestBailianSkillAuthoringWireRequiresJSONObject(t *testing.T) {
 	require.False(t, validResponsesTextWire([]byte(wire), cfg))
 }
 
+func TestBailianSingleSourceSellingPointsWireOnlyAcceptsTheFixedAlias(t *testing.T) {
+	const policy = aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy
+	format := aicapability.BailianSellingPointsFormat(policy)
+	var result struct {
+		Format struct {
+			Schema struct {
+				Properties map[string]json.RawMessage
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal([]byte(format), &result))
+	require.JSONEq(t, `{"type":"array","items":{"type":"string","enum":["S1"]},"maxItems":1}`, string(result.Format.Schema.Properties["evidence_ids"]))
+
+	const prefix = `{"model":"qwen4-max","input":"project facts","instructions":"plan selling points","reasoning":{"effort":"none"},"max_output_tokens":500,"store":false,"background":false,"text":`
+	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", MaximumOutputTokens: 500, AdapterPolicyVersion: policy}
+	require.True(t, validResponsesTextWire([]byte(prefix+format+"}"), cfg))
+	legacy := aicapability.BailianSellingPointsFormat(aicapability.BailianProjectTwoShortSellingPointsPolicy)
+	require.False(t, validResponsesTextWire([]byte(prefix+legacy+"}"), cfg))
+}
+
 func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 	const sample = `{"id":"fixture","model":"qwen4-max","service_tier":"default",%s}`
@@ -164,6 +184,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const sellingPoints = aicapability.BailianProjectSellingPointsPolicy
 	const nonThinkingSelling = aicapability.BailianProjectSellingPointsNonThinkingPolicy
 	const shortSelling = aicapability.BailianProjectTwoShortSellingPointsPolicy
+	const singleSourceSelling = aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy
 	const rejectedGeneralJSON = "brief general rejected JSON"
 	for _, tc := range []struct {
 		name, fields, policy, effort string
@@ -201,6 +222,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 		{"non-thinking selling unknown", `"status":"completed","usage":{"input_tokens":1082,"output_tokens":20,"total_tokens":1103}`, nonThinkingSelling, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
 		{"short selling truncated", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":909,"output_tokens":500,"total_tokens":1409}`, shortSelling, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
 		{"short selling unknown", `"status":"completed","usage":{"input_tokens":909,"output_tokens":20,"total_tokens":930}`, shortSelling, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
+		{"single-source selling unknown", `"status":"completed","usage":{"input_tokens":909,"output_tokens":20,"total_tokens":930}`, singleSourceSelling, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
 		{"selling points medium accepts reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, sellingPoints, "medium", aicapability.InvocationSucceeded, nil, 22},
 		{"selling points at cap without a stop reason", `"status":"completed","usage":{"input_tokens":1082,"output_tokens":500,"total_tokens":1582}`, sellingPoints, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
 		{"selling points explicitly truncated", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1082,"output_tokens":500,"total_tokens":1582,"output_tokens_details":{"reasoning_tokens":500}}`, sellingPoints, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
@@ -428,7 +450,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				require.Equal(t, "text_output_empty", last.ErrorCode)
 			case "selling points explicitly truncated", "output_token_limit", "non-thinking selling truncated", "short selling truncated":
 				require.Equal(t, "text_output_limit", last.ErrorCode)
-			case "selling points stop unconfirmed", "response_not_completed", "cap", "short selling unknown":
+			case "selling points stop unconfirmed", "response_not_completed", "cap", "short selling unknown", "single-source selling unknown":
 				require.Empty(t, last.ErrorCode)
 			case rejectedGeneralJSON:
 				require.Equal(t, "text_output_format_invalid", last.ErrorCode)

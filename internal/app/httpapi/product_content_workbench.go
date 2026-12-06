@@ -39,10 +39,11 @@ func (a *productAgentApplication) authorizeWorkbenchReview(ctx context.Context, 
 
 type workbenchQuoteKey struct{}
 type workbenchQuote struct {
-	ref                agent.WorkbenchContextRef
-	key                string
-	binding            agent.Binding
-	checkInitialPoints bool
+	ref                  agent.WorkbenchContextRef
+	key                  string
+	binding              agent.Binding
+	checkInitialPoints   bool
+	sellingPointEvidence json.RawMessage
 }
 
 func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Context, identity agent.ExecutionIdentity, ref agent.WorkbenchContextRef, key string, binding agent.Binding, send bool) (any, error) {

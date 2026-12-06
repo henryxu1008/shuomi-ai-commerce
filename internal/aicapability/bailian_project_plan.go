@@ -81,13 +81,15 @@ const BailianProjectPlanTextFormat = `{"format":{"type":"json_schema","name":"pr
 // Both selling-point policies use the same fixed schema. Frozen v1 requests
 // retain medium reasoning, while v2 requests require non-thinking mode.
 const (
-	BailianMediumResponsesPolicy                 = "bailian-responses-medium-v1"
-	BailianProjectSellingPointsPolicy            = "bailian-responses-medium-project-selling-points-v1"
-	BailianProjectSellingPointsNonThinkingPolicy = "bailian-responses-no-thinking-project-selling-points-v2"
-	BailianProjectOneShortSellingPointPolicy     = "bailian-responses-no-thinking-project-one-short-selling-point-v3"
-	BailianProjectTwoShortSellingPointsPolicy    = "bailian-responses-no-thinking-project-two-short-selling-points-v3"
-	BailianShortSellingPointMaxRunes             = 96
-	BailianProjectSellingPointsTextFormat        = `{"format":{"type":"json_schema","name":"selling_points","strict":true,"schema":` +
+	BailianMediumResponsesPolicy                     = "bailian-responses-medium-v1"
+	BailianProjectSellingPointsPolicy                = "bailian-responses-medium-project-selling-points-v1"
+	BailianProjectSellingPointsNonThinkingPolicy     = "bailian-responses-no-thinking-project-selling-points-v2"
+	BailianProjectOneShortSellingPointPolicy         = "bailian-responses-no-thinking-project-one-short-selling-point-v3"
+	BailianProjectTwoShortSellingPointsPolicy        = "bailian-responses-no-thinking-project-two-short-selling-points-v3"
+	BailianProjectTwoSingleSourceSellingPointsPolicy = "bailian-responses-no-thinking-project-two-short-selling-points-single-source-v4"
+	BailianShortSellingPointMaxRunes                 = 96
+	BailianSellingPointsSourceAlias                  = "S1"
+	BailianProjectSellingPointsTextFormat            = `{"format":{"type":"json_schema","name":"selling_points","strict":true,"schema":` +
 		`{"type":"object","properties":{"mode":{"type":"string","enum":["PROPOSE","INTERRUPT"]},` +
 		`"selling_points":{"type":"array","items":{"type":"string","minLength":1,"maxLength":180},"maxItems":6},` +
 		`"evidence_ids":{"type":"array","items":{"type":"string","minLength":1,"maxLength":160},"maxItems":8},` +
@@ -107,7 +109,7 @@ func BailianShortSellingPointsCount(policy string) int {
 	switch policy {
 	case BailianProjectOneShortSellingPointPolicy:
 		return 1
-	case BailianProjectTwoShortSellingPointsPolicy:
+	case BailianProjectTwoShortSellingPointsPolicy, BailianProjectTwoSingleSourceSellingPointsPolicy:
 		return 2
 	default:
 		return 0
@@ -116,18 +118,23 @@ func BailianShortSellingPointsCount(policy string) int {
 
 func BailianSellingPointsFormat(policy string) string {
 	switch policy {
-	case BailianProjectOneShortSellingPointPolicy, BailianProjectTwoShortSellingPointsPolicy:
+	case BailianProjectOneShortSellingPointPolicy, BailianProjectTwoShortSellingPointsPolicy, BailianProjectTwoSingleSourceSellingPointsPolicy:
 		count := BailianShortSellingPointsCount(policy)
+		evidenceItems, evidenceLimit := `{"type":"string","minLength":1,"maxLength":160}`, count
+		if policy == BailianProjectTwoSingleSourceSellingPointsPolicy {
+			evidenceItems = fmt.Sprintf(`{"type":"string","enum":[%q]}`, BailianSellingPointsSourceAlias)
+			evidenceLimit = 1
+		}
 		const format = `{"format":{"type":"json_schema","name":"selling_points","strict":true,"schema":` +
 			`{"type":"object","required":["mode","selling_points","evidence_ids","unresolved"],"additionalProperties":false,` +
 			`"properties":{"mode":{"type":"string","enum":["PROPOSE","INTERRUPT"]},` +
 			`"selling_points":{"type":"array","items":{"type":"string","minLength":1,"maxLength":%d},"maxItems":%d},` +
-			`"evidence_ids":{"type":"array","items":{"type":"string","minLength":1,"maxLength":160},"maxItems":%d},` +
+			`"evidence_ids":{"type":"array","items":%s,"maxItems":%d},` +
 			`"unresolved":{"type":"array","items":{"type":"string","minLength":1,"maxLength":%d},"maxItems":1}},` +
 			`"if":{"properties":{"mode":{"const":"PROPOSE"}}},` +
 			`"then":{"properties":{"selling_points":{"minItems":%d},"evidence_ids":{"minItems":1},"unresolved":{"maxItems":0}}},` +
 			`"else":{"properties":{"selling_points":{"maxItems":0},"evidence_ids":{"maxItems":0},"unresolved":{"minItems":1}}}}}}`
-		return fmt.Sprintf(format, BailianShortSellingPointMaxRunes, count, count, BailianShortSellingPointMaxRunes, count)
+		return fmt.Sprintf(format, BailianShortSellingPointMaxRunes, count, evidenceItems, evidenceLimit, BailianShortSellingPointMaxRunes, count)
 	case BailianProjectSellingPointsPolicy, BailianProjectSellingPointsNonThinkingPolicy:
 		return BailianProjectSellingPointsTextFormat
 	default:

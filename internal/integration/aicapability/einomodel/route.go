@@ -267,7 +267,8 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			return operation == aicapability.OperationAIWorkbenchProjectPlan &&
 				p.MaximumPromptTokens <= BailianProjectPlanInputCap && p.MaximumCompletionTokens <= BailianProjectPlanOutputCap
 		case aicapability.BailianProjectSellingPointsPolicy, aicapability.BailianProjectSellingPointsNonThinkingPolicy,
-			aicapability.BailianProjectOneShortSellingPointPolicy, aicapability.BailianProjectTwoShortSellingPointsPolicy:
+			aicapability.BailianProjectOneShortSellingPointPolicy, aicapability.BailianProjectTwoShortSellingPointsPolicy,
+			aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy:
 			return operation == aicapability.OperationProductContentDecision && p.BillingMode != aicapability.ModelUsageOnly &&
 				p.MaximumPromptTokens <= 8000 && p.MaximumCompletionTokens <= 500 &&
 				(p.AdapterPolicyVersion == aicapability.BailianProjectSellingPointsPolicy || p.BillingMode == aicapability.ModelPlatformPoints)

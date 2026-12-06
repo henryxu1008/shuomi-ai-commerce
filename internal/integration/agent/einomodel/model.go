@@ -100,15 +100,16 @@ Large tool outputs use a title-evidence-v1 view: evidence contains exact whole f
 Use Kind=interrupt when required evidence is absent. A proposal never applies changes. Address deterministic Validation failures with at most two repairs. Report uncertainty honestly.`
 
 type preparedAgentText struct {
-	requestKey string
-	skill      *skill.Package
-	knowledge  *k.ContextBundle
-	ctx        context.Context
-	identity   agent.ExecutionIdentity
-	profile    aicapability.ModelProfile
-	text       aicapability.TextInputIdentity
-	quote      aicapability.TextQuote
-	upper      agent.Quote
+	sellingPointSource string
+	requestKey         string
+	skill              *skill.Package
+	knowledge          *k.ContextBundle
+	ctx                context.Context
+	identity           agent.ExecutionIdentity
+	profile            aicapability.ModelProfile
+	text               aicapability.TextInputIdentity
+	quote              aicapability.TextQuote
+	upper              agent.Quote
 }
 
 func agentTextHash(raw []byte) string {
@@ -191,12 +192,16 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		return p, agent.ErrUnavailable
 	}
 	p.profile = snapshot.ExecutionModelProfile
-	if previewEvidence != nil && (!m.content || in.PromptVersion != agentconfig.BailianScopedContentPromptVersion ||
-		in.Binding.ContextKind != contentagent.OwnProductContext || in.Binding.TargetPlatform != "product" ||
-		!in.WorkbenchContextRef.Valid() || !in.ContentSelection.DescriptionOnly() || in.ContentSelection.TargetLanguage != "en-US" ||
-		!in.ContextSnapshotRef.Absent() || !in.SkillVersionRef.Absent() || len(in.History) != 0 ||
-		snapshot.KnowledgeBaseID != "" || snapshot.Template != nil || !snapshot.Request.ScheduledSource.Absent() ||
-		p.profile.ModelID != "qwen4-max" || p.profile.BillingMode != aicapability.ModelPlatformPoints || !json.Valid(previewEvidence)) {
+	if previewEvidence != nil && (len(in.History) != 0 || !json.Valid(previewEvidence)) {
+		return p, agent.ErrInvalid
+	}
+	if previewEvidence != nil && in.PromptVersion != agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion &&
+		(!m.content || in.PromptVersion != agentconfig.BailianScopedContentPromptVersion ||
+			in.Binding.ContextKind != contentagent.OwnProductContext || in.Binding.TargetPlatform != "product" ||
+			!in.WorkbenchContextRef.Valid() || !in.ContentSelection.DescriptionOnly() || in.ContentSelection.TargetLanguage != "en-US" ||
+			!in.ContextSnapshotRef.Absent() || !in.SkillVersionRef.Absent() ||
+			snapshot.KnowledgeBaseID != "" || snapshot.Template != nil || !snapshot.Request.ScheduledSource.Absent() ||
+			p.profile.ModelID != "qwen4-max" || p.profile.BillingMode != aicapability.ModelPlatformPoints) {
 		return p, agent.ErrInvalid
 	}
 	shortDescriptionPilot := in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion
@@ -361,6 +366,12 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 				evidence = append(evidence, boundedContentEvidence{Tool: observation.Tool, Output: observation.Output})
 			}
 		}
+		if sellingPointsPolicy == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy {
+			p.sellingPointSource, err = requireSellingPointSource(in.Binding, evidence)
+			if err != nil {
+				return p, err
+			}
+		}
 		prompt, err = boundedBailianPrompt(in, evidence, remaining, workContext, allowedTools, p.knowledge, p.skill)
 	} else {
 		prompt, err = json.Marshal(struct {
@@ -462,7 +473,7 @@ func (m *AgentTextModel) Quote(ctx context.Context, in agent.ModelInput) (agent.
 // QuoteInitialDescriptionPoints prices the first decision with the authorized
 // canonical projection. Only the normal runtime can supply audited observations.
 func (m *AgentTextModel) QuoteInitialDescriptionPoints(ctx context.Context, in agent.ModelInput, canonicalText json.RawMessage) (int64, error) {
-	if len(canonicalText) == 0 {
+	if len(canonicalText) == 0 || in.PromptVersion != agentconfig.BailianScopedContentPromptVersion {
 		return 0, agent.ErrInvalid
 	}
 	p, err := m.prepare(ctx, in, canonicalText)
@@ -472,10 +483,22 @@ func (m *AgentTextModel) QuoteInitialDescriptionPoints(ctx context.Context, in a
 	return p.profile.OfficialTariff.ReserveTextMicropoints(p.quote.MaximumTokens-p.profile.MaximumCompletionTokens, p.profile.MaximumCompletionTokens)
 }
 
+// QuoteInitialSingleSourceSellingPoints validates the confirmation quote with
+// the authorized projection. The runtime still requires its audited read.
+func (m *AgentTextModel) QuoteInitialSingleSourceSellingPoints(ctx context.Context, in agent.ModelInput, canonicalText json.RawMessage) error {
+	if len(canonicalText) == 0 || in.PromptVersion != agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion {
+		return agent.ErrInvalid
+	}
+	_, err := m.prepare(ctx, in, canonicalText)
+	return err
+}
+
 func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {
 	result := agent.ModelResult{InvocationID: in.InvocationID}
 	projectSellingPoints := agentconfig.IsBailianProjectSellingPointsPrompt(in.PromptVersion)
-	shortSellingPointsCount := aicapability.BailianShortSellingPointsCount(agentconfig.BailianProjectSellingPointsPolicyForPrompt(in.PromptVersion))
+	sellingPointsPolicy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(in.PromptVersion)
+	shortSellingPointsCount := aicapability.BailianShortSellingPointsCount(sellingPointsPolicy)
+	bindSingleSource := sellingPointsPolicy == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy
 	var sellingPointSources map[string]bool
 	if projectSellingPoints {
 		canonicalReads := 0
@@ -485,7 +508,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 				if err != nil {
 					return result, agent.ErrUnavailable
 				}
-				if shortSellingPointsCount != 0 {
+				if shortSellingPointsCount != 0 && !bindSingleSource {
 					sellingPointSources, err = contentagent.CanonicalSellingPointSources(evidence, in.Binding)
 					if err != nil {
 						return result, err
@@ -517,7 +540,14 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		var decodeErr error
 		if projectSellingPoints {
 			action, decodeErr = decodeProjectSellingPointsForCount(raw, shortSellingPointsCount)
-			if decodeErr == nil && shortSellingPointsCount != 0 && action.Kind == "propose" {
+			if decodeErr == nil && bindSingleSource && action.Kind == "propose" {
+				change := &action.Candidate.Changes[0]
+				if len(change.EvidenceIDs) != 1 || change.EvidenceIDs[0] != aicapability.BailianSellingPointsSourceAlias {
+					decodeErr = sellingPointsOutputError("evidence_ids", "invalid_source_alias")
+				} else {
+					change.EvidenceIDs[0] = p.sellingPointSource
+				}
+			} else if decodeErr == nil && !bindSingleSource && shortSellingPointsCount != 0 && action.Kind == "propose" {
 				for _, id := range action.Candidate.Changes[0].EvidenceIDs {
 					if !sellingPointSources[id] {
 						decodeErr = sellingPointsOutputError("evidence_ids", "not_observed")

@@ -304,6 +304,8 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 					case "核验历史英文卖点方案":
 						answer = `{"mode":"READY","text":"核验历史英文卖点方案"}`
 					case "核验卖点回执待定":
+						require.True(t, countedPlan)
+						count = 2
 						answer = `{"mode":"READY","text":"核验卖点回执待定"}`
 					case "确认使用近期对话生成两条英文卖点":
 						require.Equal(t, [][2]string{
@@ -380,8 +382,10 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				countedOutput := unobserved || strings.Contains(wire.Input, "重新生成两条英文卖点供审核")
 				expectedFormat := aicapability.BailianProjectSellingPointsTextFormat
 				if countedOutput {
+					expectedFormat = aicapability.BailianSellingPointsFormat(aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy)
+					require.Contains(t, wire.Instructions, `set evidence_ids to ["S1"]`)
+				} else if strings.Contains(wire.Input, "核验卖点回执待定") {
 					expectedFormat = aicapability.BailianSellingPointsFormat(aicapability.BailianProjectTwoShortSellingPointsPolicy)
-					require.Contains(t, wire.Instructions, "exactly 2 concise selling points")
 				}
 				require.JSONEq(t, expectedFormat, string(wire.Text))
 				require.Contains(t, wire.Input, "Reviewed own product title")
@@ -399,13 +403,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 					answer = `{"mode":"PROPOSE","selling_points":"incorrect type","evidence_ids":[],"unresolved":[]}`
 					break
 				}
-				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
-				require.NoError(t, err)
-				var shaped agent.Action
-				require.NoError(t, json.Unmarshal([]byte(ownContentFixtureProposal(t,
-					&http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "selling_points")), &shaped))
-				answer = fmt.Sprintf(`{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":[%q],"unresolved":[]}`,
-					shaped.Candidate.Changes[0].EvidenceIDs[0])
+				answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":["S1"],"unresolved":[]}`
 			} else if strings.Contains(wire.Input, "按已保存规格拟写英文描述") {
 				require.Contains(t, wire.Input, "Cotton jersey")
 				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
