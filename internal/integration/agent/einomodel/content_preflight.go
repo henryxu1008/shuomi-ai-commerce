@@ -61,9 +61,10 @@ func CheckProjectSellingPointsEvidenceLimit(profile aicapability.ModelProfile, c
 // CheckProjectSellingPointsQuote estimates one known initial decision. Its
 // placeholder run width is for sizing only and never leaves this function.
 func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage) error {
-	if profile.PromptVersion != agentconfig.BailianProjectSellingPointsPromptVersion ||
-		profile.AdapterPolicyVersion != aicapability.BailianProjectSellingPointsPolicy ||
-		!limits.Valid() || !selection.SellingPointsOnly() || !agent.ValidGoalSummary(goal) || workContext == nil {
+	policy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion)
+	if policy == "" || profile.AdapterPolicyVersion != policy ||
+		!limits.Valid() || !selection.SellingPointsOnly() || !agent.ValidGoalSummary(goal) || workContext == nil ||
+		policy == aicapability.BailianProjectSellingPointsNonThinkingPolicy && selection.TargetLanguage != "en-US" {
 		return agent.ErrInvalid
 	}
 	evidence := []boundedContentEvidence{{Tool: contentagent.CanonicalEvidenceTool(), Output: canonicalText}}

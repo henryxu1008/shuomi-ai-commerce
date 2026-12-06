@@ -200,15 +200,17 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		return p, agent.ErrInvalid
 	}
 	shortDescriptionPilot := in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion
-	projectSellingPoints := in.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion
+	sellingPointsPolicy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(in.PromptVersion)
+	projectSellingPoints := sellingPointsPolicy != ""
 	boundedBailian := m.content && agentconfig.IsBailianContentPrompt(in.PromptVersion)
 	bailianPolicy := governed.BailianResponsesPolicy
 	if projectSellingPoints {
-		bailianPolicy = aicapability.BailianProjectSellingPointsPolicy
+		bailianPolicy = sellingPointsPolicy
 		if !m.content || !in.ContentSelection.SellingPointsOnly() || in.Binding.ContextKind != "own_product" ||
 			in.Binding.TargetPlatform != "product" || !in.WorkbenchContextRef.Valid() || !in.SkillVersionRef.Absent() ||
 			!in.ContextSnapshotRef.Absent() || snapshot.Template != nil || snapshot.KnowledgeBaseID != "" ||
-			snapshot.Request.ScriptSelected() || !snapshot.Request.ScheduledSource.Absent() {
+			snapshot.Request.ScriptSelected() || !snapshot.Request.ScheduledSource.Absent() ||
+			sellingPointsPolicy == aicapability.BailianProjectSellingPointsNonThinkingPolicy && in.ContentSelection.TargetLanguage != "en-US" {
 			return p, agent.ErrUnavailable
 		}
 	}
@@ -472,7 +474,7 @@ func (m *AgentTextModel) QuoteInitialDescriptionPoints(ctx context.Context, in a
 
 func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {
 	result := agent.ModelResult{InvocationID: in.InvocationID}
-	projectSellingPoints := in.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion
+	projectSellingPoints := agentconfig.IsBailianProjectSellingPointsPrompt(in.PromptVersion)
 	if projectSellingPoints {
 		canonicalReads := 0
 		for _, observation := range in.History {

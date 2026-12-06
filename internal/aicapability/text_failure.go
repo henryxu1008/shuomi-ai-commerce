@@ -16,5 +16,5 @@ const (
 // and project selling-point routes that can expose bounded failure details.
 func BailianProductTextFeedbackPolicy(policy string) bool {
 	_, structured := LookupBailianPlanningPolicy(policy)
-	return structured || policy == BailianProjectSellingPointsPolicy
+	return structured || IsBailianProjectSellingPointsPolicy(policy)
 }

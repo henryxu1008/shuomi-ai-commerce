@@ -396,9 +396,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return unavailable()
 	}
 	if frozen != nil {
-		executionProfile = scopedWorkbenchContentProfile(executionProfile, projectStep, input.WorkScope())
+		executionProfile = scopedWorkbenchContentProfile(executionProfile, projectStep, input.WorkScope(), agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion)
 	}
-	if executionProfile.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion {
+	if agentconfig.IsBailianProjectSellingPointsPrompt(executionProfile.PromptVersion) {
 		evidence, readErr := p.agent.workbenchCanonicalText(ctx, agent.ExecutionIdentity{
 			OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
 		}, binding)
@@ -661,9 +661,9 @@ func (p *workbenchPlanner) buildProposal(ctx context.Context, c aiworkbench.Plan
 		return aiworkbench.ExecutionProposal{}, err
 	}
 	if !c.ScopeRef().Absent() {
-		profile = scopedWorkbenchContentProfile(profile, projectStep, c.WorkScope)
+		profile = scopedWorkbenchContentProfile(profile, projectStep, c.WorkScope, agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion)
 	}
-	if profile.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion {
+	if agentconfig.IsBailianProjectSellingPointsPrompt(profile.PromptVersion) {
 		if !projectStep || i.EffectiveMemberID != c.MemberID {
 			return aiworkbench.ExecutionProposal{}, review.ErrForbidden
 		}
@@ -864,7 +864,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	if p.Kind == aiworkbench.ContentTaskKind && p.ExecutionLimits != limits {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 	}
-	if profile.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion {
+	if agentconfig.IsBailianProjectSellingPointsPrompt(profile.PromptVersion) {
 		if x.workbench == nil || p.WorkbenchContextRef.Absent() || a.selectTitleProfile == nil {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
@@ -878,7 +878,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		current, err := a.selectTitleProfile(ctx, i.TenantID)
 		if err != nil || scopedWorkbenchContentProfile(current, projectStep, aiworkbench.WorkScope{
 			TaskSelection: p.Selection(), TemplateID: p.TemplateID, KnowledgeBaseID: p.KnowledgeBaseID,
-		}) != profile {
+		}, profile.PromptVersion) != profile {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
 		identity := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}

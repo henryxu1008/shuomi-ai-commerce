@@ -123,6 +123,21 @@ func TestBailianProjectSellingPointsWireKeepsMediumReasoning(t *testing.T) {
 		aicapability.BailianSkillAuthoringJSONFormat, 1)), cfg))
 }
 
+func TestBailianProjectSellingPointsNonThinkingWire(t *testing.T) {
+	const wire = `{"model":"qwen4-max","input":"project facts","instructions":"plan selling points","reasoning":{"effort":"none"},"max_output_tokens":500,"store":false,"background":false,"text":` +
+		aicapability.BailianProjectSellingPointsTextFormat + "}"
+	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", MaximumOutputTokens: 500,
+		AdapterPolicyVersion: aicapability.BailianProjectSellingPointsNonThinkingPolicy}
+	require.True(t, validResponsesTextWire([]byte(wire), cfg))
+	for _, invalid := range []string{
+		strings.Replace(wire, `"none"`, `"medium"`, 1),
+		strings.Replace(wire, `"max_output_tokens":500`, `"max_output_tokens":501`, 1),
+		strings.Replace(wire, aicapability.BailianProjectSellingPointsTextFormat, aicapability.BailianSkillAuthoringJSONFormat, 1),
+	} {
+		require.False(t, validResponsesTextWire([]byte(invalid), cfg))
+	}
+}
+
 func TestBailianSkillAuthoringWireRequiresJSONObject(t *testing.T) {
 	const wire = `{"model":"qwen4-max","input":"draft requirements","instructions":"Return JSON only","reasoning":{"effort":"none"},"max_output_tokens":2048,"store":false,"background":false,"text":{"format":{"type":"json_object"}}}`
 	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", MaximumOutputTokens: 2048,
@@ -147,6 +162,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const briefGeneral = aicapability.BailianBriefGeneralProductPolicy
 	const fullFacts = aicapability.BailianGeneralProductFactsPolicy
 	const sellingPoints = aicapability.BailianProjectSellingPointsPolicy
+	const nonThinkingSelling = aicapability.BailianProjectSellingPointsNonThinkingPolicy
 	const rejectedGeneralJSON = "brief general rejected JSON"
 	for _, tc := range []struct {
 		name, fields, policy, effort string
@@ -177,6 +193,12 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 		{"non-thinking business contradictory usage", success + `,"output_tokens_details":{"reasoning_tokens":23}}`, BailianShortBusinessPolicy, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
 		{"non-thinking malformed reasoning usage", success + `,"output_tokens_details":{"reasoning_tokens":-1}}`, noThinking, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
 		{"cap", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":88,"output_tokens":32,"total_tokens":120,"output_tokens_details":{"reasoning_tokens":32}}`, BailianResponsesPolicy, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 32},
+		{"non-thinking selling success", success + `}`, nonThinkingSelling, "none", aicapability.InvocationSucceeded, nil, 22},
+		{"non-thinking selling reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, nonThinkingSelling, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
+		{"non-thinking selling truncated", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1082,"output_tokens":500,"total_tokens":1582}`, nonThinkingSelling, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
+		{"non-thinking selling empty", `"status":"completed","usage":{"input_tokens":1082,"output_tokens":20,"total_tokens":1102}`, nonThinkingSelling, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 20},
+		{"non-thinking selling unknown", `"status":"completed","usage":{"input_tokens":1082,"output_tokens":20,"total_tokens":1103}`, nonThinkingSelling, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
+		{"selling points medium accepts reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, sellingPoints, "medium", aicapability.InvocationSucceeded, nil, 22},
 		{"selling points at cap without a stop reason", `"status":"completed","usage":{"input_tokens":1082,"output_tokens":500,"total_tokens":1582}`, sellingPoints, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
 		{"selling points explicitly truncated", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1082,"output_tokens":500,"total_tokens":1582,"output_tokens_details":{"reasoning_tokens":500}}`, sellingPoints, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
 		{"selling points whitespace only", strings.Replace(success, `"fixture"`, `"   "`, 1) + `}`, sellingPoints, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 22},
@@ -202,9 +224,17 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			if tc.policy == projectPlan {
 				operation = aicapability.OperationAIWorkbenchProjectPlan
 			}
-			if tc.policy == sellingPoints {
+			if tc.policy == sellingPoints || tc.policy == nonThinkingSelling {
 				operation = aicapability.OperationProductContentDecision
-				p.MaximumCompletionTokens = 500
+				p.MaximumPromptTokens, p.MaximumCompletionTokens = 8000, 500
+				require.True(t, ValidRouteShape(p, operation))
+				require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchChatPlan))
+				aboveCap := p
+				aboveCap.MaximumPromptTokens++
+				require.False(t, ValidRouteShape(aboveCap, operation))
+				aboveCap = p
+				aboveCap.MaximumCompletionTokens++
+				require.False(t, ValidRouteShape(aboveCap, operation))
 			}
 			projectPlanning := tc.policy == projectStep || tc.policy == briefStep
 			generalPlanning := tc.policy == generalProduct || tc.policy == briefGeneral || tc.policy == fullFacts
@@ -223,11 +253,24 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
 				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p,
 				ChatProjectStep: projectPlanning, ChatGeneralProduct: generalPlanning, ChatGeneralProductFacts: tc.policy == fullFacts}
-			if tc.policy == sellingPoints {
+			if tc.policy == sellingPoints || tc.policy == nonThinkingSelling {
 				input.AgentRunID = "fixture-run"
 			}
 			quote, err := aicapability.QuoteText(input)
 			require.NoError(t, err)
+			if tc.policy == nonThinkingSelling {
+				baseline := input
+				baseline.Profile.AdapterPolicyVersion = BailianResponsesPolicy
+				withoutSchema, err := aicapability.QuoteText(baseline)
+				require.NoError(t, err)
+				require.EqualValues(t, len(aicapability.BailianProjectSellingPointsTextFormat), quote.MaximumTokens-withoutSchema.MaximumTokens)
+				baseline.Profile.AdapterPolicyVersion = sellingPoints
+				legacy, err := aicapability.QuoteText(baseline)
+				require.NoError(t, err)
+				require.Equal(t, legacy.MaximumTokens, quote.MaximumTokens)
+				require.Equal(t, legacy.MaximumCostMicros, quote.MaximumCostMicros)
+				require.NotEqual(t, legacy.InputHash, quote.InputHash)
+			}
 			if projectPlanning || generalPlanning {
 				mismatched := input
 				mismatched.ChatGeneralProduct, mismatched.ChatProjectStep = projectPlanning, generalPlanning
@@ -299,9 +342,9 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 						require.True(t, wire.Text.Format.Strict)
 						require.Equal(t, "object", wire.Text.Format.Schema["type"])
 						require.Equal(t, false, wire.Text.Format.Schema["additionalProperties"])
-					} else if tc.policy == sellingPoints {
-						require.JSONEq(t, `{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":"medium"},"max_output_tokens":500,"store":false,"background":false,"text":`+
-							aicapability.BailianProjectSellingPointsTextFormat+"}", string(body))
+					} else if tc.policy == sellingPoints || tc.policy == nonThinkingSelling {
+						require.JSONEq(t, fmt.Sprintf(`{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":%q},"max_output_tokens":500,"store":false,"background":false,"text":%s}`,
+							tc.effort, aicapability.BailianProjectSellingPointsTextFormat), string(body))
 					} else {
 						require.JSONEq(t, fmt.Sprintf(`{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":%q},"max_output_tokens":32,"store":false,"background":false}`, tc.effort), string(body))
 					}
@@ -370,15 +413,15 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			}
 			require.Equal(t, 1, sends)
 			switch tc.name {
-			case "selling points at cap without a stop reason", "invalid_completed_output", "selling points whitespace only":
+			case "selling points at cap without a stop reason", "invalid_completed_output", "selling points whitespace only", "non-thinking selling empty":
 				require.Equal(t, "text_output_empty", last.ErrorCode)
-			case "selling points explicitly truncated", "output_token_limit":
+			case "selling points explicitly truncated", "output_token_limit", "non-thinking selling truncated":
 				require.Equal(t, "text_output_limit", last.ErrorCode)
 			case "selling points stop unconfirmed", "response_not_completed", "cap":
 				require.Empty(t, last.ErrorCode)
 			case rejectedGeneralJSON:
 				require.Equal(t, "text_output_format_invalid", last.ErrorCode)
-			case "non_thinking_has_reasoning":
+			case "non_thinking_has_reasoning", "non-thinking selling reasoning item":
 				require.Equal(t, "text_unexpected_reasoning", last.ErrorCode)
 			}
 			if tc.name == "selling points whitespace only" {
@@ -398,7 +441,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 				_, err = executor.Generate(context.Background(), input, quote, nil)
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Equal(t, 1, sends)
-			} else if tc.policy == projectStep || tc.policy == generalProduct {
+			} else if tc.policy == projectStep || tc.policy == generalProduct || tc.policy == sellingPoints || tc.policy == nonThinkingSelling {
 				_, err = executor.Generate(context.Background(), input, quote, nil)
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Equal(t, 1, sends, "the frozen invocation has already been sent and settled")

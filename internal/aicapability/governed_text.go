@@ -300,9 +300,10 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += int64(len(BailianProjectPlanTextFormat))
 		wireBound += len(BailianProjectPlanTextFormat)
 	}
-	if input.Profile.AdapterPolicyVersion == BailianProjectSellingPointsPolicy {
+	if IsBailianProjectSellingPointsPolicy(input.Profile.AdapterPolicyVersion) {
 		if input.Operation != OperationProductContentDecision || input.Profile.AdapterKind != "bailian-responses" ||
-			input.Profile.BillingMode == ModelUsageOnly || input.Image != nil || len(input.Images) != 0 {
+			input.Profile.BillingMode == ModelUsageOnly || input.Image != nil || len(input.Images) != 0 ||
+			input.Profile.AdapterPolicyVersion == BailianProjectSellingPointsNonThinkingPolicy && input.Profile.BillingMode != ModelPlatformPoints {
 			return TextQuote{}, ErrTextEnvelope
 		}
 		promptBound += int64(len(BailianProjectSellingPointsTextFormat))

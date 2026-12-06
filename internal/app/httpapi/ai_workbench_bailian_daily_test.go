@@ -244,6 +244,9 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		if shortBusiness && (wire.MaxOutput == 2048 || wire.MaxOutput == 400 && !strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`)) {
 			expectedEffort = "none"
 		}
+		if wire.MaxOutput == 500 && len(wire.Text) != 0 && !strings.Contains(wire.Input, "核验历史英文卖点方案") {
+			expectedEffort = "none"
+		}
 		require.Equal(t, expectedEffort, wire.Reasoning.Effort)
 		require.NotNil(t, wire.Store)
 		require.NotNil(t, wire.Background)
@@ -292,9 +295,14 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				}
 				if strings.Contains(wire.Input, `"sellingPoints":true`) {
 					require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
-					if strings.Contains(wire.Input, "重新生成") {
+					switch input.History[len(input.History)-1][1] {
+					case "核验历史英文卖点方案":
+						answer = `{"mode":"READY","text":"核验历史英文卖点方案"}`
+					case "核验卖点回执待定":
+						answer = `{"mode":"READY","text":"核验卖点回执待定"}`
+					case "重新生成英文卖点供审核":
 						answer = `{"mode":"READY","text":"重新生成英文卖点供审核"}`
-					} else {
+					default:
 						answer = `{"mode":"READY","text":"生成英文卖点供审核"}`
 					}
 					break
@@ -352,8 +360,12 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			if len(wire.Text) != 0 {
 				require.JSONEq(t, aicapability.BailianProjectSellingPointsTextFormat, string(wire.Text))
 				require.Contains(t, wire.Input, "Reviewed own product title")
+				require.Contains(t, wire.Input, "Capacity: 600 mL. Material: stainless steel.")
 				require.Contains(t, wire.Input, "product.canonical.inspect")
 				require.NotContains(t, wire.Input, "images.example.org")
+				if strings.Contains(wire.Input, "核验卖点回执待定") {
+					return nil, io.ErrUnexpectedEOF
+				}
 				if !strings.Contains(wire.Input, "重新生成英文卖点供审核") {
 					answer = `{"mode":"PROPOSE","selling_points":"incorrect type","evidence_ids":[],"unresolved":[]}`
 					break
@@ -363,8 +375,8 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				var shaped agent.Action
 				require.NoError(t, json.Unmarshal([]byte(ownContentFixtureProposal(t,
 					&http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "selling_points")), &shaped))
-				answer = fmt.Sprintf(`{"mode":"PROPOSE","selling_points":%s,"evidence_ids":[%q],"unresolved":[]}`,
-					shaped.Candidate.Changes[0].Value, shaped.Candidate.Changes[0].EvidenceIDs[0])
+				answer = fmt.Sprintf(`{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":[%q],"unresolved":[]}`,
+					shaped.Candidate.Changes[0].EvidenceIDs[0])
 			} else if strings.Contains(wire.Input, "按已保存规格拟写英文描述") {
 				require.Contains(t, wire.Input, "Cotton jersey")
 				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})

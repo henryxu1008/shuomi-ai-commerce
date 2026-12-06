@@ -94,7 +94,7 @@ func (a *aiWorkbenchApplication) planningFailureFeedback(ctx context.Context, sc
 }
 
 func (a *aiWorkbenchApplication) sellingPointsFailureFeedback(ctx context.Context, scope aiworkbench.Scope, state agent.State, member string) *workbenchTextFailureFeedback {
-	if a.agent == nil || a.agent.config.Ledger == nil || state.Request.PromptVersion != agentconfig.BailianProjectSellingPointsPromptVersion ||
+	if a.agent == nil || a.agent.config.Ledger == nil || !agentconfig.IsBailianProjectSellingPointsPrompt(state.Request.PromptVersion) ||
 		state.Scope != (agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}) {
 		return nil
 	}

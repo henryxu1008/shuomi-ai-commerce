@@ -68,15 +68,20 @@ const BailianProjectPlanTextFormat = `{"format":{"type":"json_schema","name":"pr
 	`"title":{"type":"string","minLength":1},"description":{"type":"string","minLength":1},"outcome":{"type":"string"}}}},` +
 	`"unverified":{"type":"array","maxItems":10,"items":{"type":"string","minLength":1}}}}}}}}`
 
-// The content policy retains the qualified medium-reasoning route and fixes
-// only the native wire format for the project selling-points step.
+// Both selling-point policies use the same fixed schema. Frozen v1 requests
+// retain medium reasoning, while v2 requests require non-thinking mode.
 const (
-	BailianMediumResponsesPolicy          = "bailian-responses-medium-v1"
-	BailianProjectSellingPointsPolicy     = "bailian-responses-medium-project-selling-points-v1"
-	BailianProjectSellingPointsTextFormat = `{"format":{"type":"json_schema","name":"selling_points","strict":true,"schema":` +
+	BailianMediumResponsesPolicy                 = "bailian-responses-medium-v1"
+	BailianProjectSellingPointsPolicy            = "bailian-responses-medium-project-selling-points-v1"
+	BailianProjectSellingPointsNonThinkingPolicy = "bailian-responses-no-thinking-project-selling-points-v2"
+	BailianProjectSellingPointsTextFormat        = `{"format":{"type":"json_schema","name":"selling_points","strict":true,"schema":` +
 		`{"type":"object","properties":{"mode":{"type":"string","enum":["PROPOSE","INTERRUPT"]},` +
 		`"selling_points":{"type":"array","items":{"type":"string","minLength":1,"maxLength":180},"maxItems":6},` +
 		`"evidence_ids":{"type":"array","items":{"type":"string","minLength":1,"maxLength":160},"maxItems":8},` +
 		`"unresolved":{"type":"array","items":{"type":"string","minLength":1,"maxLength":180},"maxItems":4}},` +
 		`"required":["mode","selling_points","evidence_ids","unresolved"],"additionalProperties":false}}}`
 )
+
+func IsBailianProjectSellingPointsPolicy(policy string) bool {
+	return policy == BailianProjectSellingPointsPolicy || policy == BailianProjectSellingPointsNonThinkingPolicy
+}

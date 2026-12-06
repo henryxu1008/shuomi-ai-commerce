@@ -3,6 +3,7 @@ package agentconfig
 import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
 // IsShortDescriptionPilotPrompt also recognizes historical tasks for the
@@ -13,11 +14,26 @@ func IsShortDescriptionPilotPrompt(prompt string) bool {
 
 func ValidContentPrompt(prompt string, ref agent.WorkbenchContextRef) bool {
 	return ref.Absent() && (prompt == ContentPromptVersion || prompt == BailianContentPromptVersion) ||
-		ref.Valid() && (prompt == ScopedContentPromptVersion || prompt == BailianScopedContentPromptVersion || prompt == BailianProjectSellingPointsPromptVersion || prompt == ShortDescriptionPilotPromptVersion)
+		ref.Valid() && (prompt == ScopedContentPromptVersion || prompt == BailianScopedContentPromptVersion || IsBailianProjectSellingPointsPrompt(prompt) || prompt == ShortDescriptionPilotPromptVersion)
 }
 
 func IsBailianContentPrompt(prompt string) bool {
-	return prompt == BailianContentPromptVersion || prompt == BailianScopedContentPromptVersion || prompt == BailianProjectSellingPointsPromptVersion
+	return prompt == BailianContentPromptVersion || prompt == BailianScopedContentPromptVersion || IsBailianProjectSellingPointsPrompt(prompt)
+}
+
+func BailianProjectSellingPointsPolicyForPrompt(prompt string) string {
+	switch prompt {
+	case BailianProjectSellingPointsPromptVersion:
+		return aicapability.BailianProjectSellingPointsPolicy
+	case BailianProjectSellingPointsNonThinkingPromptVersion:
+		return aicapability.BailianProjectSellingPointsNonThinkingPolicy
+	default:
+		return ""
+	}
+}
+
+func IsBailianProjectSellingPointsPrompt(prompt string) bool {
+	return BailianProjectSellingPointsPolicyForPrompt(prompt) != ""
 }
 
 // ScopedContentProfile is the registered prompt variant of the currently
@@ -40,11 +56,15 @@ func ScopedContentProfile(profile aicapability.ModelProfile) aicapability.ModelP
 // qualified base route so a route or pricing change cannot alter a proposal.
 func ScopedContentProfileForPrompt(profile aicapability.ModelProfile, prompt string) aicapability.ModelProfile {
 	profile = ScopedContentProfile(profile)
-	if prompt == BailianProjectSellingPointsPromptVersion && profile.PromptVersion == BailianScopedContentPromptVersion &&
+	policy := BailianProjectSellingPointsPolicyForPrompt(prompt)
+	if policy != "" && profile.PromptVersion == BailianScopedContentPromptVersion &&
 		profile.AdapterKind == "bailian-responses" && profile.AdapterPolicyVersion == aicapability.BailianMediumResponsesPolicy &&
-		profile.BillingMode != aicapability.ModelUsageOnly && profile.MaximumPromptTokens <= 8000 && profile.MaximumCompletionTokens <= 500 {
+		profile.BillingMode != aicapability.ModelUsageOnly && profile.MaximumPromptTokens <= 8000 && profile.MaximumCompletionTokens <= 500 &&
+		(policy == aicapability.BailianProjectSellingPointsPolicy ||
+			profile.ProviderID == credential.BailianResponsesProvider && profile.ModelID == credential.BailianResponsesModel &&
+				profile.BillingMode == aicapability.ModelPlatformPoints) {
 		profile.PromptVersion = prompt
-		profile.AdapterPolicyVersion = aicapability.BailianProjectSellingPointsPolicy
+		profile.AdapterPolicyVersion = policy
 	}
 	return profile
 }
