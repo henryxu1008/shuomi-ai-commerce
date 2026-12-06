@@ -27,6 +27,12 @@ func BailianProjectSellingPointsPolicyForPrompt(prompt string) string {
 		return aicapability.BailianProjectSellingPointsPolicy
 	case BailianProjectSellingPointsNonThinkingPromptVersion:
 		return aicapability.BailianProjectSellingPointsNonThinkingPolicy
+	case BailianProjectOneShortSellingPointPromptVersion:
+		return aicapability.BailianProjectOneShortSellingPointPolicy
+	case BailianProjectTwoShortSellingPointsPromptVersion:
+		return aicapability.BailianProjectTwoShortSellingPointsPolicy
+	case BailianProjectTwoSingleSourceSellingPointsPromptVersion:
+		return aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy
 	default:
 		return ""
 	}
@@ -34,6 +40,17 @@ func BailianProjectSellingPointsPolicyForPrompt(prompt string) string {
 
 func IsBailianProjectSellingPointsPrompt(prompt string) bool {
 	return BailianProjectSellingPointsPolicyForPrompt(prompt) != ""
+}
+
+func BailianProjectSellingPointsPromptForCount(count int) string {
+	switch count {
+	case 1:
+		return BailianProjectOneShortSellingPointPromptVersion
+	case 2:
+		return BailianProjectTwoShortSellingPointsPromptVersion
+	default:
+		return BailianProjectSellingPointsNonThinkingPromptVersion
+	}
 }
 
 // ScopedContentProfile is the registered prompt variant of the currently

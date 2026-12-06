@@ -64,6 +64,9 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 		{"pilot rejects other content fields", 1, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}, ""},
 		{"pilot rejects an increased call limit", 3, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}, ""},
 		{"non-thinking project selling-points preflight", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}, agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion},
+		{"one short selling point preflight", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}, agentconfig.BailianProjectOneShortSellingPointPromptVersion},
+		{"two short selling points preflight", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}, agentconfig.BailianProjectTwoShortSellingPointsPromptVersion},
+		{"two short selling points with a single source", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}, agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			identity := authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member", TokenExpiresAt: time.Now().Add(time.Hour)}
@@ -347,11 +350,11 @@ func TestContentPromptExampleUsesTheActualMultiFieldWireContract(t *testing.T) {
 // escaped product facts and the original number of remaining decisions.
 func checkProjectPreflight(t *testing.T, ctx context.Context, model *AgentTextModel, executor *contentTextFixture, identity agent.ExecutionIdentity, profile aicapability.ModelProfile, limits agent.Limits, input agent.ModelInput) {
 	t.Helper()
-	makeEvidence := func(description string) json.RawMessage {
+	makeEvidence := func(description string, binding agent.Binding, sources []map[string]string) json.RawMessage {
 		t.Helper()
 		data, err := json.Marshal(map[string]any{
-			"product_key": input.Binding.ProductKey, "catalog_version": input.Binding.CatalogVersion, "catalog_publication_id": input.Binding.PublicationID,
-			"snapshot": map[string]any{"title": "保温杯", "description": description},
+			"product_key": binding.ProductKey, "catalog_version": binding.CatalogVersion, "catalog_publication_id": binding.PublicationID,
+			"snapshot": map[string]any{"title": "保温杯", "description": description, "sources": sources},
 		})
 		require.NoError(t, err)
 		return data
@@ -367,10 +370,11 @@ func checkProjectPreflight(t *testing.T, ctx context.Context, model *AgentTextMo
 		return facts
 	}
 	quotePreview := func(limits agent.Limits, facts json.RawMessage) error {
-		return CheckProjectSellingPointsQuote(identity, profile, limits, input.ContentSelection, input.GoalSummary, struct{}{}, facts)
+		return CheckProjectSellingPointsQuote(identity, input.Binding, profile, limits, input.ContentSelection, input.GoalSummary, struct{}{}, facts)
 	}
+	sources := []map[string]string{{"detail": "fixture-source"}}
 	for _, tc := range []string{"600mL", `耐热 & <保温> \ "600mL"`, "哑光杯 😊 \n 600mL"} {
-		facts := setHistory(makeEvidence(tc))
+		facts := setHistory(makeEvidence(tc, input.Binding, sources))
 		actual, err := model.Quote(ctx, input)
 		require.NoError(t, err)
 		boundary := limits
@@ -384,10 +388,24 @@ func checkProjectPreflight(t *testing.T, ctx context.Context, model *AgentTextMo
 	}
 
 	// An escaped evidence-only rejection must imply a real input rejection.
-	oversized := setHistory(makeEvidence(strings.Repeat(`耐热<&\"600mL> `, 520)))
+	oversized := setHistory(makeEvidence(strings.Repeat(`耐热<&\"600mL> `, 520), input.Binding, sources))
 	require.ErrorIs(t, CheckProjectSellingPointsEvidenceLimit(profile, oversized), agent.ErrContentInputLimit)
 	_, err := model.Quote(ctx, input)
 	require.ErrorIs(t, err, agent.ErrContentInputLimit)
 	require.ErrorIs(t, quotePreview(limits, oversized), agent.ErrContentInputLimit)
+	if profile.AdapterPolicyVersion == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy {
+		other := input.Binding
+		other.PublicationID = "different-publication"
+		for _, evidence := range []json.RawMessage{
+			makeEvidence("600 mL", input.Binding, nil),
+			makeEvidence("600 mL", other, sources),
+			makeEvidence("600 mL", input.Binding, []map[string]string{{"detail": "fixture-source"}, {"detail": "fixture-source"}}),
+		} {
+			facts := setHistory(evidence)
+			_, err := model.Quote(ctx, input)
+			require.ErrorIs(t, err, agent.ErrUnavailable)
+			require.ErrorIs(t, quotePreview(limits, facts), agent.ErrUnavailable)
+		}
+	}
 	require.Zero(t, executor.calls)
 }

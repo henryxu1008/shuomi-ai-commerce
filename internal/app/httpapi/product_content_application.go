@@ -166,6 +166,10 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if a.config.PlatformChannels != nil {
 		boundedContent := runtimeConfig
 		boundedContent.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}
+		boundedContent.StopOnInvalidCandidate = func(request agent.Request) bool {
+			policy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(request.PromptVersion)
+			return aicapability.BailianShortSellingPointsCount(policy) != 0
+		}
 		a.bailianContentPreRead, err = einoruntime.New(boundedContent)
 		if err != nil {
 			return nil, err

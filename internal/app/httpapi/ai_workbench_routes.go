@@ -320,6 +320,7 @@ type workbenchProposalCard struct {
 	Digest                string                     `json:"digest"`
 	SourceSequence        uint64                     `json:"sourceSequence"`
 	GoalSummary           string                     `json:"goalSummary"`
+	SellingPointsCount    int                        `json:"sellingPointsCount,omitempty"`
 	OperationID           string                     `json:"operationId,omitempty"`
 	ProductKey            string                     `json:"productKey,omitempty"`
 	TargetPlatform        string                     `json:"targetPlatform,omitempty"`
@@ -372,6 +373,12 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 	var profile aicapability.ModelProfile
 	expectedLimits := a.agent.config.Limits
 	if json.Unmarshal(p.ExecutionModelProfile, &profile) == nil && profile.Validate() == nil {
+		if agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion) == profile.AdapterPolicyVersion {
+			card.SellingPointsCount = aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion)
+		}
+		if card.SellingPointsCount != 0 && card.ExecutionMode != agent.ModeDefault {
+			card.ExecutionAuthorized = false
+		}
 		card.ShortDescriptionPilot = profile.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion
 		var pilotErr error
 		if card.ShortDescriptionPilot {

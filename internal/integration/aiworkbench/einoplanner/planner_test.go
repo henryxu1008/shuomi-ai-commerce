@@ -511,6 +511,29 @@ func (g projectStepFixtureGenerator) Generate(_ context.Context, _ aicapability.
 	return einomodel.TextOutput{Content: string(g)}, validate(string(g))
 }
 
+func TestBailianSellingPointsProjectStepDecisions(t *testing.T) {
+	prepared := Prepared{Identity: aicapability.TextInputIdentity{Profile: testProfile()}}
+	prepared.Identity.Profile.AdapterPolicyVersion = aicapability.BailianSellingPointsProjectStepPolicy
+	decide := func(raw string) (Decision, error) {
+		return (Planner{Text: projectStepFixtureGenerator(raw)}).Decide(context.Background(), prepared)
+	}
+	decision, err := decide(`{"mode":"READY","text":"Write two short points","count":2}`)
+	require.NoError(t, err)
+	require.Equal(t, 2, decision.SellingPointsCount)
+	decision, err = decide(`{"mode":"READY","text":"Write supported points","count":0}`)
+	require.NoError(t, err)
+	require.Zero(t, decision.SellingPointsCount)
+	for _, invalid := range []string{
+		`{"mode":"READY","text":"Write short points"}`,
+		`{"mode":"READY","text":"Write short points","count":3}`,
+		`{"mode":"READY","text":"Write short points","count":2,"count":1}`,
+		`{"mode":"CLARIFY","text":"How many points?","count":2}`,
+	} {
+		_, err := decide(invalid)
+		require.ErrorIs(t, err, einomodel.ErrInvalid)
+	}
+}
+
 func TestBailianBriefProjectStepDecisions(t *testing.T) {
 	quote := func(mode, value string) string {
 		raw, err := json.Marshal(map[string]string{"mode": mode, "text": value})

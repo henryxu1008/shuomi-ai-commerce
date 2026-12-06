@@ -28,11 +28,14 @@ func scopedWorkbenchContentProfile(profile aicapability.ModelProfile, projectSte
 		!selected.Parameters.SellingPointsOnly() || work.TemplateID != "" || work.KnowledgeBaseID != "" {
 		return agentconfig.ScopedContentProfile(profile)
 	}
-	if sellingPrompt == agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion {
+	if aicapability.IsBailianNonThinkingSellingPointsPolicy(agentconfig.BailianProjectSellingPointsPolicyForPrompt(sellingPrompt)) {
 		if work.TextSkill != nil || len(work.ChatImages) != 0 || work.ShortDescriptionPilot {
 			return agentconfig.ScopedContentProfile(profile)
 		}
 		if selected.Parameters.TargetLanguage != "en-US" {
+			if aicapability.BailianShortSellingPointsCount(agentconfig.BailianProjectSellingPointsPolicyForPrompt(sellingPrompt)) != 0 {
+				return agentconfig.ScopedContentProfile(profile)
+			}
 			sellingPrompt = agentconfig.BailianProjectSellingPointsPromptVersion
 		}
 	}
@@ -58,13 +61,16 @@ func (a *productAgentApplication) workbenchCanonicalText(ctx context.Context, id
 	return contentagent.CanonicalTextFromInspection(inspection)
 }
 
-func (a *productAgentApplication) checkWorkbenchSellingPointsQuote(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any) error {
+func (a *productAgentApplication) quoteWorkbenchSellingPoints(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any) (json.RawMessage, error) {
 	actor := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
 	evidence, err := a.workbenchCanonicalText(ctx, actor, binding)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return texteino.CheckProjectSellingPointsQuote(actor, profile, limits, selection, goal, workContext, evidence)
+	if err := texteino.CheckProjectSellingPointsQuote(actor, binding, profile, limits, selection, goal, workContext, evidence); err != nil {
+		return nil, err
+	}
+	return evidence, nil
 }
 
 func (a *productAgentApplication) checkWorkbenchDescriptionPoints(ctx context.Context, identity agent.ExecutionIdentity, binding agent.Binding, input agent.ModelInput) error {

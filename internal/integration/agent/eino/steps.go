@@ -281,7 +281,8 @@ func (e *execution) validate(ctx context.Context, s *flowState) {
 	}
 	result = clone(result)
 	s.State.Validation = &result
-	if e.runtime.config.SingleCallReadOnly && !result.Valid {
+	stopWithoutRepair := e.runtime.config.StopOnInvalidCandidate
+	if !result.Valid && (e.runtime.config.SingleCallReadOnly || stopWithoutRepair != nil && stopWithoutRepair(s.State.Request)) {
 		s.stop(agent.StopInvalidOutput)
 		return
 	}

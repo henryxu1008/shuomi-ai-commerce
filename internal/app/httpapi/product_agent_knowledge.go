@@ -318,9 +318,13 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	}
 	modelInput := initial.ModelInput(a.definition)
 	var quoteErr error
-	if preview, ok := ctx.Value(workbenchQuoteKey{}).(workbenchQuote); ok && preview.checkInitialPoints {
+	preview, _ := ctx.Value(workbenchQuoteKey{}).(workbenchQuote)
+	switch {
+	case len(preview.sellingPointEvidence) != 0:
+		quoteErr = a.model.QuoteInitialSingleSourceSellingPoints(ctx, modelInput, preview.sellingPointEvidence)
+	case preview.checkInitialPoints:
 		quoteErr = a.checkWorkbenchDescriptionPoints(ctx, identity, binding, modelInput)
-	} else {
+	default:
 		_, quoteErr = a.model.Quote(ctx, modelInput)
 	}
 	if quoteErr != nil {

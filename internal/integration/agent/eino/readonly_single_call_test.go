@@ -104,6 +104,24 @@ func TestReadonlySingleCallInvalidResultDoesNotRepair(t *testing.T) {
 	require.Equal(t, agent.Stopped, record.State.Phase)
 }
 
+func TestInvalidCandidateStopsWhenTheRequestDisallowsRepair(t *testing.T) {
+	r, request, model, _, _, _, _ := fixture(t, proposal("bad"), proposal("supported title"))
+	config := r.config
+	config.StopOnInvalidCandidate = func(checked agent.Request) bool {
+		return checked.PromptVersion == request.PromptVersion
+	}
+	r, err := New(config)
+	require.NoError(t, err)
+
+	record, err := r.Start(context.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, agent.StopInvalidOutput, record.State.StopReason)
+	require.Equal(t, agent.Stopped, record.State.Phase)
+	require.Equal(t, 1, model.calls)
+	require.Zero(t, record.State.Repairs)
+	require.False(t, record.State.Validation.Valid)
+}
+
 func TestReadonlySingleCallRejectsExpandedBudgetBeforeClaim(t *testing.T) {
 	r, request, model, _, _, store := readonlyRuntime(t)
 	request.Limits.ModelCalls = 2

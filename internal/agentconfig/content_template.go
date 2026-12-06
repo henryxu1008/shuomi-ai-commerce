@@ -16,7 +16,10 @@ const (
 	ContentActionVersion                     = "product-content-action-v1"
 	MaxContentTemplateBytes                  = 4096
 
-	BailianProjectSellingPointsNonThinkingPromptVersion = "product-content-bailian-project-selling-points-v2"
+	BailianProjectSellingPointsNonThinkingPromptVersion     = "product-content-bailian-project-selling-points-v2"
+	BailianProjectOneShortSellingPointPromptVersion         = "product-content-bailian-project-one-short-selling-point-v3"
+	BailianProjectTwoShortSellingPointsPromptVersion        = "product-content-bailian-project-two-short-selling-points-v3"
+	BailianProjectTwoSingleSourceSellingPointsPromptVersion = "product-content-bailian-project-two-short-selling-points-single-source-v4"
 )
 
 // Template preferences are data; the execution confirmation freezes the actual

@@ -60,14 +60,19 @@ func CheckProjectSellingPointsEvidenceLimit(profile aicapability.ModelProfile, c
 
 // CheckProjectSellingPointsQuote estimates one known initial decision. Its
 // placeholder run width is for sizing only and never leaves this function.
-func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage) error {
+func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage) error {
 	policy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion)
 	if policy == "" || profile.AdapterPolicyVersion != policy ||
 		!limits.Valid() || !selection.SellingPointsOnly() || !agent.ValidGoalSummary(goal) || workContext == nil ||
-		policy == aicapability.BailianProjectSellingPointsNonThinkingPolicy && selection.TargetLanguage != "en-US" {
+		aicapability.IsBailianNonThinkingSellingPointsPolicy(policy) && selection.TargetLanguage != "en-US" {
 		return agent.ErrInvalid
 	}
 	evidence := []boundedContentEvidence{{Tool: contentagent.CanonicalEvidenceTool(), Output: canonicalText}}
+	if policy == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy {
+		if _, err := requireSellingPointSource(binding, evidence); err != nil {
+			return err
+		}
+	}
 	prompt, err := boundedBailianPrompt(agent.ModelInput{GoalSummary: goal, ContentSelection: selection},
 		evidence, limits.ModelCalls, workContext, nil, nil, nil)
 	if err != nil {
@@ -76,7 +81,7 @@ func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, profile ai
 	quote, err := aicapability.QuoteText(aicapability.TextInputIdentity{
 		OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID,
 		Operation: aicapability.OperationProductContentDecision, AgentRunID: strings.Repeat("0", 36),
-		System: projectSellingPointsSystem, Prompt: string(prompt), Profile: profile,
+		System: projectSellingPointsInstructions(policy), Prompt: string(prompt), Profile: profile,
 	})
 	if errors.Is(err, aicapability.ErrTextInputLimit) {
 		return agent.ErrContentInputLimit
@@ -91,4 +96,15 @@ func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, profile ai
 		return agent.ErrContentQuoteLimit
 	}
 	return nil
+}
+
+func requireSellingPointSource(binding agent.Binding, evidence []boundedContentEvidence) (string, error) {
+	if len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() {
+		return "", agent.ErrUnavailable
+	}
+	source, err := contentagent.SingleCanonicalSellingPointSource(evidence[0].Output, binding)
+	if err != nil || source == "" {
+		return "", agent.ErrUnavailable
+	}
+	return source, nil
 }
