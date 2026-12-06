@@ -154,6 +154,13 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Empty(t, result.ProposalID)
 		require.Contains(t, string(limited), `"reason":"output_limit"`)
 		require.Contains(t, string(limited), `"pointsStatus":"charged"`)
+		pendingPlan, err := chat.store.GetCommand(actor, aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, limitedKey)
+		require.NoError(t, err)
+		pendingPlan.State = aiworkbench.PlanningUnknown
+		planFeedback := chat.planningFailureFeedback(actor, pendingPlan.Scope, pendingPlan)
+		require.NotNil(t, planFeedback)
+		require.Equal(t, "outcome_pending", planFeedback.Reason)
+		require.Equal(t, "charged", planFeedback.PointsStatus)
 		require.JSONEq(t, string(limited), string(request("POST", msgPath, limitedKey, 0, message, 200)))
 		require.Equal(t, before+1, calls.Load())
 		message["content"] = "先讨论这件商品"
@@ -243,6 +250,12 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		}
 		require.Equal(t, aicapability.InvocationUsageObservedFailed, failure.Outcome)
 		require.Equal(t, aicapability.ErrorStructuredOutputInvalid, failure.ErrorCategory)
+		pendingRun := failedRun.Run.State
+		pendingRun.StopReason, pendingRun.PendingInvocationID = agent.StopModelUnknown, failure.InvocationID
+		pendingResult := chat.sellingPointsFailureFeedback(actor, workbenchScope, pendingRun, failure.MemberID)
+		require.NotNil(t, pendingResult)
+		require.Equal(t, "outcome_pending", pendingResult.Reason)
+		require.Equal(t, "charged", pendingResult.PointsStatus, "the settled fee can be read independently of the result")
 		require.NoError(t, chat.agent.points.ConfirmModelInvocationSettlement(actor, scope.OrganizationID, failure.InvocationID, failedRun.Run.State.RunID))
 		issue := read(pc.StatusIssue)
 		require.True(t, issue.Execution.Steps[1].CanRetry)

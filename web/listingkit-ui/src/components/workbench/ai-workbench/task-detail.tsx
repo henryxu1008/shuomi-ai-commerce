@@ -61,7 +61,7 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
   useEffect(() => { onLocked?.(!restored || pending || !!uncertain); }, [restored, pending, uncertain, onLocked]);
   const task = useQuery({ queryKey: ["ai-task", scope.userId, scope.organizationId, authorizationKey, taskId],
     queryFn: ({ signal }) => requestAIWorkbench({ route: "task-read", method: "GET", path: `tasks/${taskId}`, scope, signal }),
-    retry: false, staleTime: 0, refetchOnWindowFocus: false });
+    retry: false, staleTime: 0, refetchOnWindowFocus: query => Boolean(query.state.data?.task.failureFeedback) });
   const item = task.data?.task;
   useEffect(() => { if (task.isSuccess) onReviewReference?.(item?.reviewId); }, [task.isSuccess, item?.reviewId, onReviewReference]);
   const feedbackTooLarge = new TextEncoder().encode(feedback).byteLength > 8 * 1024;
@@ -108,6 +108,11 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
   if (!restored || task.isPending) return <>{result}<ConsoleState kind="loading" title="正在读取任务" /></>;
   if (task.isError || !item) return <>{result}<ConsoleState kind="error" title="任务不可用">{errorText(task.error)} <Button variant="outline" disabled={pending || interactionLocked} onClick={() => void task.refetch()}>重试</Button></ConsoleState></>;
   const disabled = pending || interactionLocked || !!uncertain;
+  const usage = item.failureFeedback && task.isFetching ? "正在核对本次用量与扣点"
+    : item.failureFeedback?.pointsStatus === "charged" ? "已核对本次用量与扣点"
+    : item.failureFeedback?.pointsStatus === "not_charged" ? "已确认本次未扣点"
+    : item.usageStatus === "unknown_reserved" ? "用量暂未确认，预留额度仍在"
+    : item.usageStatus === "observed" ? "用量已记录" : "尚无可用用量";
   return <div className={styles.detail}>
     {!embedded ? <div className={styles.toolbar}><Button asChild variant="outline"><Link href="/workbench/ai/tasks" prefetch={false}>返回任务中心</Link></Button><Button variant="outline" onClick={() => void task.refetch()}>刷新状态</Button></div> : null}
     <Card className={styles.detailCard}><div className={styles.heading}><h2>{item.title}</h2><span className={styles.badge}>{item.projectionAvailable ? taskState[item.state ?? ""] ?? "状态未知" : "状态暂不可用"}</span></div>
@@ -122,7 +127,7 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
       <details className={styles.disclosure}><summary>更多信息</summary><dl className={styles.records}>
         <dt>企业</dt><dd>当前企业</dd><dt>商品标识</dt><dd>{item.productDetailsAvailable ? item.productKey || "暂无商品标识" : "当前无权查看"}</dd>
         <dt>执行模型</dt><dd>{item.providerId && item.modelId ? `${item.providerId} / ${item.modelId}` : "尚无可用执行记录"}</dd>
-        <dt>用量</dt><dd>{item.usageStatus === "unknown_reserved" ? "用量暂未确认，预留额度仍在" : item.usageStatus === "observed" ? "用量已记录" : "尚无可用用量"}</dd>
+        <dt>用量</dt><dd>{usage}</dd>
         <dt>执行权限</dt><dd>{item.executionMode?`${executionModeLabels[item.executionMode]} · 版本 ${item.modeRevision}`:"权限模式不可用"}</dd><dt>审核</dt><dd>{item.policyAdoption?"按策略采用，未经逐项人工审阅":item.reviewState ? taskReason(item.reviewState,item.kind) ?? "状态暂不可用" : "尚未生成"}</dd>
         </dl></details>
       <KnowledgeCitations knowledge={item.knowledge} />

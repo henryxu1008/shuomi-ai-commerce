@@ -2,12 +2,14 @@ package orgresourceadapter
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestTextFailurePointReceiptVerifiesOriginalFinalization(t *testing.T) {
@@ -68,4 +70,36 @@ func TestTextFailurePointReceiptRequiresVerifiedNoDispatchRelease(t *testing.T) 
 	require.NoError(t, db.Model(&organizationResourceOperationRow{}).Where("operation_id = ?", modelPointKey("finalize", fact.InvocationID)).Update("state", "processing").Error)
 	_, err = repo.ReadTextFailurePointReceipt(ctx, fact)
 	require.ErrorIs(t, err, orgresource.ErrInvalidOwnerProof)
+}
+
+func TestTextFailurePointReceiptReadsExactPointsAfterOriginalSettlementRecovers(t *testing.T) {
+	ctx := context.Background()
+	db, recorder, repo, _, fact := modelPointFixture(t, aicapability.OperationProductContentDecision)
+	require.NoError(t, recorder.ReserveAIInvocationUsage(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, 20, fact.StartedAt))
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("fail_text_receipt", func(tx *gorm.DB) {
+		if tx.Statement.Table == "saas_organization_resource_audit_logs" {
+			tx.AddError(errors.New("synthetic failure before settlement commit"))
+		}
+	}))
+	fact.Outcome = aicapability.InvocationSucceeded
+	fact.FinishedAt = fact.StartedAt.Add(time.Second)
+	fact.UsageKnown = true
+	fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = 6, 5, 11
+	fact.BillableUsage = &aicapability.BillableModelUsage{MappingVersion: fact.OfficialTariff.UsageVersion, Complete: true, InputText: 6, OutputText: 5}
+	require.Error(t, recorder.RecordInvocation(ctx, fact))
+	stored, err := recorder.ReadModelInvocation(ctx, fact.TenantID, fact.InvocationID)
+	require.NoError(t, err)
+	require.Equal(t, aicapability.InvocationSucceeded, stored.Outcome)
+	_, err = repo.ReadTextFailurePointReceipt(ctx, stored)
+	require.Error(t, err, "a terminal invocation does not prove the Resource transaction committed")
+	require.NoError(t, db.Callback().Create().Remove("fail_text_receipt"))
+	require.NoError(t, repo.SettleAIInvocationUsage(ctx, stored.TenantID, stored.MemberID, stored.InvocationID, int64(stored.TotalTokens), stored.FinishedAt))
+	receipt, err := repo.ReadTextFailurePointReceipt(ctx, stored)
+	require.NoError(t, err)
+	require.Equal(t, string(orgresource.ReservationCommitted), receipt.State)
+	var bucket organizationResourceBucketRow
+	require.NoError(t, db.Take(&bucket).Error)
+	require.Positive(t, receipt.Micropoints)
+	require.Equal(t, bucket.Consumed, receipt.Micropoints)
+	require.Zero(t, bucket.Reserved)
 }

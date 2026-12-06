@@ -33,9 +33,8 @@ func (r *GormModelInvocationRepository) ReadTextFailurePointReceipt(ctx context.
 		}
 		return TextFailurePointReceipt{State: string(orgresource.ReservationReleased)}, nil
 	}
-	if fact.Outcome != aicapability.InvocationUsageObservedFailed || fact.ErrorCategory != aicapability.ErrorStructuredOutputInvalid {
-		return TextFailurePointReceipt{}, orgresource.ErrOwnerNotTerminal
-	}
+	// A Workbench result may be unknown even though the model finished
+	// successfully. modelPointTerminal validates both billable outcomes.
 	points, _, err := modelPointTerminal(fact)
 	if err != nil {
 		return TextFailurePointReceipt{}, err

@@ -70,14 +70,21 @@ func (a *aiWorkbenchApplication) planningFailureFeedback(ctx context.Context, sc
 	if _, err := a.authorizedFrozenScope(ctx, scope, command.ScopeRef(), false); err != nil {
 		return nil
 	}
-	if command.State == aiworkbench.PlanningUnknown {
-		return &workbenchTextFailureFeedback{Reason: "outcome_pending", PointsStatus: "pending"}
-	}
+	pending := command.State == aiworkbench.PlanningUnknown
 	fact, err := a.agent.config.Ledger.ReadModelInvocation(ctx, scope.OrganizationID, command.PlannerInvocationID)
-	if err != nil || !usageInvocationOwnedBy(fact, identity) || fact.InvocationID != command.PlannerInvocationID ||
+	if err != nil {
+		if pending {
+			return a.pendingTextFailureFeedback(ctx, aicapability.InvocationRecord{})
+		}
+		return nil
+	}
+	if !usageInvocationOwnedBy(fact, identity) || fact.InvocationID != command.PlannerInvocationID ||
 		fact.InputHash != command.InputHash || fact.Operation != aicapability.OperationAIWorkbenchChatPlan ||
 		fact.AgentRunID != "" || fact.BusinessTaskID != "" {
 		return nil
+	}
+	if pending {
+		return a.pendingTextFailureFeedback(ctx, fact)
 	}
 	if command.State == aiworkbench.PlanningFailedBeforeDispatch && !fact.NotSent() ||
 		command.State == aiworkbench.PlanningInvalidOutput && fact.Outcome != aicapability.InvocationUsageObservedFailed {
@@ -113,15 +120,30 @@ func (a *aiWorkbenchApplication) sellingPointsFailureFeedback(ctx context.Contex
 	if invocationID == "" || state.PendingInvocationID != "" && state.PendingInvocationID != invocationID {
 		return nil
 	}
-	if state.StopReason == agent.StopUsageUnknown || state.StopReason == agent.StopModelUnknown || state.StopReason == agent.StopExecutionOutcomeUnknown {
-		return &workbenchTextFailureFeedback{Reason: "outcome_pending", PointsStatus: "pending"}
-	}
+	pending := state.StopReason == agent.StopUsageUnknown || state.StopReason == agent.StopModelUnknown || state.StopReason == agent.StopExecutionOutcomeUnknown
 	fact, err := a.agent.config.Ledger.ReadModelInvocation(ctx, scope.OrganizationID, invocationID)
-	if err != nil || !usageInvocationOwnedBy(fact, identity) || fact.InvocationID != invocationID ||
+	if err != nil {
+		if pending {
+			return a.pendingTextFailureFeedback(ctx, aicapability.InvocationRecord{})
+		}
+		return nil
+	}
+	if !usageInvocationOwnedBy(fact, identity) || fact.InvocationID != invocationID ||
 		fact.AgentRunID != state.RunID || fact.Operation != aicapability.OperationProductContentDecision {
 		return nil
 	}
+	if pending {
+		return a.pendingTextFailureFeedback(ctx, fact)
+	}
 	return a.textFailureFeedback(ctx, fact)
+}
+
+func (a *aiWorkbenchApplication) pendingTextFailureFeedback(ctx context.Context, fact aicapability.InvocationRecord) *workbenchTextFailureFeedback {
+	feedback := &workbenchTextFailureFeedback{Reason: "outcome_pending", PointsStatus: "pending"}
+	if fact.InvocationID != "" {
+		a.readTextFailurePoints(ctx, fact, feedback)
+	}
+	return feedback
 }
 
 func (a *aiWorkbenchApplication) textFailureFeedback(ctx context.Context, fact aicapability.InvocationRecord) *workbenchTextFailureFeedback {
@@ -148,8 +170,15 @@ func (a *aiWorkbenchApplication) textFailureFeedback(ctx context.Context, fact a
 	default:
 		return nil
 	}
+	a.readTextFailurePoints(ctx, fact, &feedback)
+	return &feedback
+}
+
+func (a *aiWorkbenchApplication) readTextFailurePoints(ctx context.Context, fact aicapability.InvocationRecord, feedback *workbenchTextFailureFeedback) {
 	if fact.BillingMode == aicapability.ModelUsageOnly {
-		feedback.PointsStatus = "provider_usage"
+		if fact.UsageKnown {
+			feedback.PointsStatus = "provider_usage"
+		}
 	} else if a.agent.points != nil {
 		if receipt, err := a.agent.points.ReadTextFailurePointReceipt(ctx, fact); err == nil {
 			switch receipt.State {
@@ -161,5 +190,4 @@ func (a *aiWorkbenchApplication) textFailureFeedback(ctx context.Context, fact a
 			}
 		}
 	}
-	return &feedback
 }
