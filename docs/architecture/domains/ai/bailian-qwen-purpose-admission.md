@@ -103,7 +103,7 @@
 
 ## 项目英文卖点生成的非思考适配
 
-> [#1761](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1761) · Independent Architecture · 设计草稿，待独立复核。基线 `28e4bc408e0afb05aff37cb5d3529fb114d6870c`。
+> [#1761](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1761) · Independent Architecture · IMPLEMENTATION_READY。独立 R1 复核通过，复核设计提交 `e0c86077bd9edd54bc2b5736a42a4160460abaf3`。基线 `28e4bc408e0afb05aff37cb5d3529fb114d6870c`。
 
 ### 用户结果与范围
 
