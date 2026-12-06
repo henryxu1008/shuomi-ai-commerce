@@ -98,7 +98,7 @@ const aiTitleMessageBody = z.strictObject({
 });
 const aiTextSkillRef = z.strictObject({id, version: z.number().int().positive(), digest: z.string().regex(/^[a-f0-9]{64}$/)});
 export type AITextSkillRef = z.infer<typeof aiTextSkillRef>;
-const aiBusinessMessageBody=z.union([aiTitleMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,taskSelection:aiTaskSelection,templateId:id.optional(),templateRevision:aiTitleMessageBody.shape.templateRevision,knowledgeBaseId:id.optional(),storeChoice:aiStoreChoice.optional()})]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
+const aiBusinessMessageBody=z.union([aiTitleMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,taskSelection:aiTaskSelection,useRecentProjectHistory:z.literal(true).optional(),templateId:id.optional(),templateRevision:aiTitleMessageBody.shape.templateRevision,knowledgeBaseId:id.optional(),storeChoice:aiStoreChoice.optional()})]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
 const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.shape.content, taskSelection: aiTaskSelection, shortDescriptionPilot: z.literal(true)})
   .refine(({taskSelection: {subject, parameters}}) => subject.kind === "own_product" && parameters.description &&
     !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords);

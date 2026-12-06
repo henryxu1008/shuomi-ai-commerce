@@ -33,6 +33,9 @@ func (s TaskSelection) Valid() bool {
 		s.Capability == ContentTaskKind && s.Parameters.Valid()
 }
 func (m MessageInput) ValidSelection() bool {
+	if m.UseRecentProjectHistory && (m.TaskSelection == nil || m.ShortDescriptionPilot || m.ChatImages != nil || m.TextSkill != nil) {
+		return false
+	}
 	if m.ShortDescriptionPilot && !m.WorkScope().ValidShortDescriptionPilot() {
 		return false
 	}

@@ -234,7 +234,9 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "CONTENT_QUOTE_LIMIT"
 	case errors.As(err, &points) && points != nil && points.RequiredMicropoints > 0:
 		status, code = http.StatusConflict, "CONTENT_POINTS_INSUFFICIENT"
-	case messageRejected && errors.Is(err, aicapability.ErrTextInputLimit):
+	case messageRejected && errors.Is(err, aiworkbench.ErrProjectRecentHistoryAvailable):
+		status, code = http.StatusRequestEntityTooLarge, "PROJECT_RECENT_HISTORY_AVAILABLE"
+	case messageRejected && (errors.Is(err, aicapability.ErrTextInputLimit) || errors.Is(err, aiworkbench.ErrProjectRecentHistoryUnavailable)):
 		status, code = http.StatusRequestEntityTooLarge, "INPUT_TOO_LARGE"
 	case errors.Is(err, aiworkbench.ErrTextSkillUnavailable):
 		status, code = http.StatusConflict, "TEXT_SKILL_UNAVAILABLE"
@@ -280,20 +282,21 @@ func workbenchReply(c *gin.Context, status int, value any) {
 }
 
 type workbenchMessageBody struct {
-	ShortDescriptionPilot bool                            `json:"shortDescriptionPilot,omitempty"`
-	TextSkill             *aiworkbench.TextSkillSelection `json:"textSkill,omitempty"`
-	TaskSelection         *aiworkbench.TaskSelection      `json:"taskSelection,omitempty"`
-	StoreChoice           *aiworkbench.StoreChoiceInput   `json:"storeChoice,omitempty"`
-	Content               string                          `json:"content"`
-	OperationID           string                          `json:"operationId"`
-	TargetPlatform        string                          `json:"targetPlatform"`
-	TemplateID            string                          `json:"templateId,omitempty"`
-	TemplateRevision      string                          `json:"templateRevision,omitempty"`
-	KnowledgeBaseID       string                          `json:"knowledgeBaseId,omitempty"`
+	UseRecentProjectHistory bool                            `json:"useRecentProjectHistory,omitempty"`
+	ShortDescriptionPilot   bool                            `json:"shortDescriptionPilot,omitempty"`
+	TextSkill               *aiworkbench.TextSkillSelection `json:"textSkill,omitempty"`
+	TaskSelection           *aiworkbench.TaskSelection      `json:"taskSelection,omitempty"`
+	StoreChoice             *aiworkbench.StoreChoiceInput   `json:"storeChoice,omitempty"`
+	Content                 string                          `json:"content"`
+	OperationID             string                          `json:"operationId"`
+	TargetPlatform          string                          `json:"targetPlatform"`
+	TemplateID              string                          `json:"templateId,omitempty"`
+	TemplateRevision        string                          `json:"templateRevision,omitempty"`
+	KnowledgeBaseID         string                          `json:"knowledgeBaseId,omitempty"`
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }

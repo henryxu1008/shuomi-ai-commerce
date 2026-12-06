@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -700,6 +701,45 @@ func (s *Store) historyPrefix(tx *gorm.DB, scope aiworkbench.Scope, conversation
 	return selected, nil
 }
 
+func recentHistoryTail(history []aiworkbench.Message, start uint64) []aiworkbench.Message {
+	index := slices.IndexFunc(history, func(message aiworkbench.Message) bool { return message.Sequence == start })
+	if index <= 0 || len(history)-index < 3 {
+		return nil
+	}
+	return history[index:]
+}
+
+// Only recorded command/message relations prove that adjacent messages form
+// a turn. Concurrent submissions can interleave users and assistants.
+func verifyRecentHistoryPairs(tx *gorm.DB, scope aiworkbench.Scope, conversationID string, history []aiworkbench.Message) (bool, error) {
+	if len(history) < 3 || len(history)%2 == 0 || history[len(history)-1].Author != aiworkbench.AuthorUser {
+		return false, nil
+	}
+	expected := make(map[string]string, len(history)/2)
+	users := make([]string, 0, len(history)/2)
+	for i := 0; i < len(history)-1; i += 2 {
+		user, assistant := history[i], history[i+1]
+		if user.Author != aiworkbench.AuthorUser || assistant.Author != aiworkbench.AuthorAssistant {
+			return false, nil
+		}
+		expected[user.ID] = assistant.ID
+		users = append(users, user.ID)
+	}
+	var pairs []commandRow
+	if err := tx.Select("user_message_id", "assistant_message_id").
+		Where("organization_id = ? AND actor_id = ? AND conversation_id = ? AND user_message_id IN ? AND state = ?",
+			scope.OrganizationID, scope.ActorID, conversationID, users, string(aiworkbench.PlanningComplete)).Find(&pairs).Error; err != nil {
+		return false, err
+	}
+	for _, pair := range pairs {
+		if pair.UserMessageID == nil || pair.AssistantMessageID == nil || expected[*pair.UserMessageID] != *pair.AssistantMessageID {
+			return false, nil
+		}
+		delete(expected, *pair.UserMessageID)
+	}
+	return len(expected) == 0, nil
+}
+
 func messageFingerprint(conversationID string, input aiworkbench.MessageInput) string {
 	return digest(struct {
 		Operation      string
@@ -785,6 +825,20 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			Fingerprint    string
 		}{scope.OrganizationID, scope.ActorID, conversationID, key, fingerprint})
 		prepared, err := prepare(history, invocationID)
+		start := prepared.HistoryStartSequence
+		offered := errors.Is(err, aiworkbench.ErrProjectRecentHistoryAvailable)
+		if start != 0 || offered {
+			if start == 0 || offered == input.UseRecentProjectHistory || prepared.Unavailable || err != nil && !offered {
+				return &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProjectRecentHistoryUnavailable}
+			}
+			complete, pairErr := verifyRecentHistoryPairs(tx, scope, conversationID, recentHistoryTail(history, start))
+			if pairErr != nil {
+				return pairErr
+			}
+			if !complete {
+				return &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProjectRecentHistoryUnavailable}
+			}
+		}
 		if err != nil {
 			return &aiworkbench.MessageNotAcceptedError{Cause: err}
 		}
@@ -823,7 +877,9 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			return err
 		}
 		profile := json.RawMessage(append([]byte(nil), prepared.ModelProfile...))
-		workScope, _ := json.Marshal(input.WorkScope())
+		selected := input.WorkScope()
+		selected.HistoryStartSequence = start
+		workScope, _ := json.Marshal(selected)
 		state := string(aiworkbench.PlanningReadyToDispatch)
 		var inputHash *string
 		var startedAt, deadline *time.Time
@@ -875,6 +931,12 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 		history[len(history)-1].Sequence != command.SourceSequence ||
 		history[len(history)-1].Author != aiworkbench.AuthorUser {
 		return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+	}
+	if start := command.WorkScope.HistoryStartSequence; start != 0 {
+		history = recentHistoryTail(history, start)
+		if len(history) == 0 {
+			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+		}
 	}
 	return history, command, nil
 }

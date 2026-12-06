@@ -237,6 +237,37 @@ func Prepare(request Request) (Prepared, error) {
 	return fitProductContext(request, &stepInput, true)
 }
 
+// PrepareRecentProjectStep quotes the longest recent suffix of complete
+// turns that fits. Workbench verifies the message pairs against its commands.
+func PrepareRecentProjectStep(request Request) (Prepared, uint64, error) {
+	if request.Profile.AdapterPolicyVersion != aicapability.BailianBriefProjectStepPolicy {
+		return Prepared{}, 0, aiworkbench.ErrInvalid
+	}
+	history := request.History
+	last := len(history) - 1
+	if last < 0 || history[last].Author != aiworkbench.AuthorUser {
+		return Prepared{}, 0, aiworkbench.ErrInvalid
+	}
+	start := last
+	for start >= 2 && history[start-2].Author == aiworkbench.AuthorUser && history[start-1].Author == aiworkbench.AuthorAssistant {
+		start -= 2
+	}
+	if start == 0 {
+		start += 2
+	}
+	for ; start < last; start += 2 {
+		request.History = history[start:]
+		prepared, err := Prepare(request)
+		if err == nil {
+			return prepared, history[start].Sequence, nil
+		}
+		if !errors.Is(err, aicapability.ErrTextInputLimit) {
+			return Prepared{}, 0, err
+		}
+	}
+	return Prepared{}, 0, aicapability.ErrTextInputLimit
+}
+
 func validProductFacts(p *ProductContext) bool {
 	if p == nil || p.Truncated || len(p.SellingPoints) != 0 || !utf8.ValidString(p.Title) || !utf8.ValidString(p.Description) {
 		return false
