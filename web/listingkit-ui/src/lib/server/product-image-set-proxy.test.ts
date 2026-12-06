@@ -1,5 +1,6 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {buildWorkbenchBrowserResponse,buildWorkbenchUpstreamRequest} from "./workbench-proxy";
+import {deliveryArchiveLimitFor,deliveryBatchSpec,deliverySpecHeader,deliveryTemplateSpec} from "@/lib/contracts/image-delivery";
 const context="11111111-1111-4111-8111-111111111111",run="22222222-2222-4222-8222-222222222222",action="33333333-3333-4333-8333-333333333333";
 const path=["sourcing","1688","acquisitions",context,"images"];
 const expected=JSON.stringify({kind:"acquisition",contextId:context,runId:run});
@@ -17,6 +18,22 @@ it("keeps exact private image delivery bytes and rejects untrusted binary respon
  expect(wrong.status).toBe(502);
  const archive=await buildWorkbenchBrowserResponse(new Response(png,{headers:{"Content-Type":"application/zip","Content-Length":String(png.length),"Content-Disposition":"attachment; filename=untrusted.exe"}}),"image-set-delivery-download",binding);
  expect(archive.headers.get("Content-Disposition")).toBe('attachment; filename="product-images.zip"');
+});
+
+it("only applies the larger download limit to the declared batch", async () => {
+ const bytes = new Uint8Array(deliveryArchiveLimitFor(deliveryTemplateSpec) + 1);
+ const zip = (spec?: string, length = bytes.byteLength) => new Response(bytes, {headers: {
+   "Content-Type": "application/zip", "Content-Length": String(length),
+   ...(spec ? {[deliverySpecHeader]: spec} : {}),
+ }});
+ const delivery = "image-set-delivery-download";
+ expect((await buildWorkbenchBrowserResponse(zip(), delivery)).status).toBe(502);
+ expect((await buildWorkbenchBrowserResponse(zip("unknown"), delivery)).status).toBe(502);
+ expect((await buildWorkbenchBrowserResponse(zip(deliveryBatchSpec, deliveryArchiveLimitFor(deliveryBatchSpec) + 1), delivery)).status).toBe(502);
+ const batch = await buildWorkbenchBrowserResponse(zip(deliveryBatchSpec), delivery);
+ expect(batch.status).toBe(200);
+ expect(batch.headers.get(deliverySpecHeader)).toBe(deliveryBatchSpec);
+ expect((await batch.arrayBuffer()).byteLength).toBe(bytes.byteLength);
 });
 it("binds member model choices to the source context and rejects leaked maintenance fields",async()=>{
  const read=await buildWorkbenchUpstreamRequest(request("GET","/model-options"),[...path,"model-options"],"token","actor");expect(read).not.toBeInstanceOf(Response);

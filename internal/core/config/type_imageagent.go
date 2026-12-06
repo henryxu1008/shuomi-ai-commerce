@@ -2,10 +2,11 @@ package config
 
 // ImageAgentConfig owns the durable runtime settings consumed by ImageAgent.
 type ImageAgentConfig struct {
-	DeliveryStorage *ImageAgentArtifactStoreS3Config `mapstructure:"deliveryStorage" yaml:"deliveryStorage"`
-	Generation      ImageAgentGenerationConfig       `mapstructure:"generation" yaml:"generation"`
-	Admission       ImageAgentAdmissionConfig        `mapstructure:"admission" yaml:"admission"`
-	ArtifactStore   ImageAgentArtifactStoreConfig    `mapstructure:"artifactStore" yaml:"artifactStore"`
+	DeliveryStorage      *ImageAgentArtifactStoreS3Config `mapstructure:"deliveryStorage" yaml:"deliveryStorage"`
+	DeliveryBatchEnabled bool                             `mapstructure:"deliveryBatchEnabled" yaml:"deliveryBatchEnabled"`
+	Generation           ImageAgentGenerationConfig       `mapstructure:"generation" yaml:"generation"`
+	Admission            ImageAgentAdmissionConfig        `mapstructure:"admission" yaml:"admission"`
+	ArtifactStore        ImageAgentArtifactStoreConfig    `mapstructure:"artifactStore" yaml:"artifactStore"`
 }
 
 // Generation contains only an explicit admission ceiling, never a customer price.

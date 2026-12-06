@@ -27,7 +27,11 @@ func (s DeliveryStorage) intent(record asset.DeliveryRecord) storagecapacity.Wri
 }
 
 func (s DeliveryStorage) ReadDeliveryArchive(ctx context.Context, record asset.DeliveryRecord) ([]byte, error) {
-	data, info, err := s.Objects.ReadObject(ctx, record.ObjectKey(), asset.ImageDeliveryArchiveLimit)
+	size := record.Manifest.Bytes
+	if size < 1 || size > asset.ImageDeliveryArchiveLimitFor(record.Manifest.Spec) {
+		return nil, asset.ErrDeliveryArchive
+	}
+	data, info, err := s.Objects.ReadObject(ctx, record.ObjectKey(), int64(size))
 	if err != nil {
 		return nil, asset.ErrRepositoryUnavailable
 	}

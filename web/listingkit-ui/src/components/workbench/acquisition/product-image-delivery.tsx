@@ -8,7 +8,7 @@ import { Select } from "@/components/ui/select";
 import { ImageSetError, type ImageSetScope } from "@/lib/api/product-image-set";
 import { closeDelivery, confirmDelivery, downloadDelivery, previewDeliveryImage, readDelivery } from "@/lib/api/image-delivery";
 import {
-  deliveryConfirmSchema,
+  deliveryBatchMaxFiles, deliveryBatchSpec, deliveryConfirmSchema,
   type DeliveryAvailability, type DeliveryConfirm, type DeliveryReceipt, type DeliverySlot, type DeliverySource,
 } from "@/lib/contracts/image-delivery";
 
@@ -20,17 +20,18 @@ type MaterialOption = {
   height?: number;
   material: DeliverySlot["material"];
 };
-type SlotDraft = { material: string; operation: "direct" | "pad" | "crop"; x: string; y: string; side: string; task: string };
+type SlotDraft = { id: number; material: string; operation: "direct" | "pad" | "crop"; x: string; y: string; side: string; task: string };
 type Preview = { url: string; digest: string; bytes: number };
 
 const slots = ["主图", "使用场景", "细节特写"];
 const errors: Record<string,string> = {
-  IMAGE_DELIVERY_INPUT: "请为三张图片选好素材和加工方式。",
+  IMAGE_DELIVERY_INPUT: "请为每张图片选好素材和处理方式。",
   IMAGE_DELIVERY_FORMAT: "这张图片的格式、方向或颜色信息不受支持，请换一张图片。",
   IMAGE_DELIVERY_CROP: "裁切范围越界，或原图像素不足。请调整裁切或换一张原图。",
   IMAGE_DELIVERY_DIRECT: "直接使用只支持符合交付规格的方形 PNG，请选择裁切或补边。",
   IMAGE_DELIVERY_SIZE: "处理后文件超过单张大小限制，请调整选择。",
   IMAGE_DELIVERY_PREVIEW_CHANGED: "原素材或预览已变化，请重新预览。",
+  IMAGE_DELIVERY_BATCH_DISABLED: "自选图片暂时无法确认，可以使用三图模板。",
   IMAGE_DELIVERY_NOT_FOUND: "暂未找到这次确认，可沿用原请求再核实。",
   IMAGE_DELIVERY_PENDING: "正在核实保存结果，可继续查询这次请求。",
   IMAGE_DELIVERY_FILE_UNAVAILABLE: "无法读取这次确认的文件，请稍后重试。",
@@ -38,6 +39,10 @@ const errors: Record<string,string> = {
   IMAGE_BLOCKED: "当前无法保存新文件，请核对图片功能设置。",
   FORBIDDEN: "当前身份无法处理或读取这套图片。",
 };
+
+function blankSlot(id: number): SlotDraft {
+  return { id, material: "", operation: "direct", x: "0", y: "0", side: "", task: "" };
+}
 
 export function ProductImageDelivery({ scope, source, spec, canWrite, materials, tasks, onGeneration }: {
   scope: ImageSetScope;
@@ -48,7 +53,12 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   tasks: { id: string; label: string }[];
   onGeneration: (taskIds: string[]) => void;
 }) {
-  const [draft, setDraft] = useState<SlotDraft[]>(() => slots.map(() => ({ material: "", operation: "direct", x: "0", y: "0", side: "", task: "" })));
+  const [batch, setBatch] = useState(false);
+  const [templateDraft, setTemplateDraft] = useState<SlotDraft[]>(() => slots.map((_, index) => blankSlot(index)));
+  const [batchDraft, setBatchDraft] = useState<SlotDraft[]>(() => [blankSlot(3)]);
+  const nextSlot = useRef(4);
+  const draft = batch ? batchDraft : templateDraft;
+  const setDraft = batch ? setBatchDraft : setTemplateDraft;
   const [previews, setPreviews] = useState<Preview[]>([]);
   const previewURLs = useRef<string[]>([]);
   const pending = useRef<AbortController | null>(null);
@@ -94,9 +104,27 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   }
 
   function update(index: number, change: Partial<SlotDraft>) {
+    editDraft((current) => current.map((row, i) => i === index ? { ...row, ...change } : row));
+  }
+
+  function editDraft(edit: (current: SlotDraft[]) => SlotDraft[]) {
     clearPreview();
     setError("");
-    setDraft((current) => current.map((row, i) => i === index ? { ...row, ...change } : row));
+    setDraft(edit);
+  }
+
+  function changeMode() {
+    clearPreview();
+    setError("");
+    setBatch(!batch);
+  }
+
+  function move(from: number, to: number) {
+    editDraft((current) => {
+      const ordered = [...current];
+      [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
+      return ordered;
+    });
   }
 
   async function execute(action: (signal: AbortSignal) => Promise<void>) {
@@ -110,7 +138,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     } catch (cause) {
       if (controller.signal.aborted) return;
       const code = cause instanceof ImageSetError ? cause.code : "";
-      if (code === "IMAGE_DELIVERY_PREVIEW_CHANGED") {
+      if (code === "IMAGE_DELIVERY_PREVIEW_CHANGED" || code === "IMAGE_DELIVERY_BATCH_DISABLED") {
         clearPreview();
         localStorage.removeItem(storageKey);
         setRequest(undefined);
@@ -132,20 +160,25 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       : { operation: row.operation };
     return [{ material: chosen.material, edit }];
   });
-  const missing = draft.filter((row) => row.material === "generate");
+  const missing = batch ? [] : draft.filter((row) => row.material === "generate");
   const selectedTasks = missing.map((row) => row.task);
   const generationReady = selectedTasks.length > 0 && new Set(selectedTasks).size === selectedTasks.length &&
     selectedTasks.every((id) => tasks.some((task) => task.id === id));
-  const editable = canWrite && !busy && !request;
+  const editable = canWrite && (!batch || Boolean(spec.batchSpec)) && !busy && !request;
   const awaiting = receipt && ["ready", "closed", "quota_rejected"].includes(receipt.state) ? undefined : request;
+  const names = batch ? draft.map((_, index) => `第 ${index + 1} 张`) : slots;
+  const completeSelection = selection.length > 0 && selection.length === draft.length;
+  const selectionBody = batch ? { source, slots: selection, spec: deliveryBatchSpec } : { source, slots: selection };
+  const batchReceipt = receipt?.manifest?.spec === deliveryBatchSpec;
+  const deliveredImages = batchReceipt ? `${receipt.manifest.files.length} 张图片` : "三张图片";
 
   function prepare() {
     void execute(async (signal) => {
       clearPreview();
       const next: Preview[] = [];
-      for (let i = 0; i < slots.length; i++) {
+      for (let i = 0; i < selection.length; i++) {
         try {
-          const image = await previewDeliveryImage(scope, { source, slots: selection, slot: i }, signal);
+          const image = await previewDeliveryImage(scope, { ...selectionBody, slot: i }, signal);
           signal.throwIfAborted();
           const url = URL.createObjectURL(image.blob);
           previewURLs.current.push(url);
@@ -154,7 +187,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           clearPreview();
           if (signal.aborted) throw cause;
           const detail = cause instanceof ImageSetError ? errors[cause.code] : undefined;
-          setError(slots[i] + " · " + (detail ?? "图片预览暂不可用。"));
+          setError(names[i] + " · " + (detail ?? "图片预览暂不可用。"));
           return;
         }
       }
@@ -163,7 +196,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   }
 
   function confirm() {
-    const next = { source, slots: selection, actionId: crypto.randomUUID(), previewDigests: previews.map((preview) => preview.digest) };
+    const next = { ...selectionBody, actionId: crypto.randomUUID(), previewDigests: previews.map((preview) => preview.digest) };
     void execute(async (signal) => {
       localStorage.setItem(storageKey, JSON.stringify(next));
       setRequest(next);
@@ -203,11 +236,23 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       <h3 className="font-semibold">准备下载图片</h3>
       <p className="text-sm text-muted-foreground">{spec.width} × {spec.height} PNG，每张最多 {spec.maxBytes / (1024 * 1024)} MiB</p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {canWrite && !request && !receipt && (spec.batchSpec || batch) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" disabled={busy} onClick={changeMode}>{batch ? "使用三图模板" : "自选图片"}</Button>
+          {batch && <>
+            <Button variant="outline" disabled={!editable || draft.length >= deliveryBatchMaxFiles} onClick={() => {
+              const row = blankSlot(nextSlot.current++);
+              editDraft((current) => [...current, row]);
+            }}>添加图片</Button>
+            <p className="text-sm text-muted-foreground">已选 {selection.length} 张，最多 {deliveryBatchMaxFiles} 张</p>
+          </>}
+        </div>
+      )}
       {canWrite && !receipt && <div className="grid gap-4 lg:grid-cols-3">
-        {slots.map((name, index) => {
-          const row = draft[index];
+        {draft.map((row, index) => {
+          const name = names[index];
           const chosen = materials.find((item) => item.id === row.material);
-          return <fieldset key={name} disabled={!editable} className="min-w-0 space-y-2 rounded-md border p-3">
+          return <fieldset key={row.id} disabled={!editable} className="min-w-0 space-y-2 rounded-md border p-3">
             <legend className="px-1 text-sm font-medium">{name}</legend>
             <label className="block text-sm">素材
               <Select value={row.material} onChange={(e) => {
@@ -217,7 +262,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
               }}>
                 <option value="">选择素材</option>
                 {materials.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                <option value="generate">生成图片</option>
+                {!batch && <option value="generate">生成图片</option>}
               </Select>
             </label>
             {row.material === "generate" && <label className="block text-sm">要生成的画面
@@ -249,6 +294,11 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
                 </figure>}
               </div>
             </>}
+            {batch && <div className="flex flex-wrap gap-1">
+              <Button variant="outline" size="sm" aria-label={`上移第 ${index + 1} 张`} disabled={index === 0} onClick={() => move(index, index - 1)}>上移</Button>
+              <Button variant="outline" size="sm" aria-label={`下移第 ${index + 1} 张`} disabled={index === draft.length - 1} onClick={() => move(index, index + 1)}>下移</Button>
+              <Button variant="ghost" size="sm" aria-label={`移除第 ${index + 1} 张`} disabled={draft.length === 1} onClick={() => editDraft((current) => current.filter((item) => item.id !== row.id))}>移除</Button>
+            </div>}
           </fieldset>;
         })}
       </div>}
@@ -260,22 +310,22 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           <Button variant="outline" disabled={busy || lookupID.trim().length !== 36} onClick={findConfirmed}>查找文件</Button>
         </div>
       </details>}
-      {receipt?.state === "ready" && <p role="status" className="text-sm">三张图片已保存，可以下载。</p>}
+      {receipt?.state === "ready" && <p role="status" className="text-sm">{deliveredImages}已保存，可以下载。</p>}
       {receipt?.state === "quota_rejected" && <p role="status" className="text-sm">企业剩余空间不足。容量足够后可重新确认。</p>}
       {receipt?.state === "closed" && <p role="status" className="text-sm">已取消这次确认。</p>}
       {(awaiting || receipt?.state === "pending" || receipt?.state === "closing") && <p role="status" className="text-sm">这次确认的结果待核实。</p>}
       <div className="flex flex-wrap gap-2">
         {!request && !receipt && canWrite && (missing.length
           ? <Button disabled={busy || (tasks.length > 0 && !generationReady)} onClick={() => onGeneration(generationReady ? selectedTasks : [])}>{tasks.length ? "继续准备所选画面" : "选择生成模板"}</Button>
-          : previews.length === slots.length
-            ? <Button disabled={busy || selection.length !== slots.length} onClick={confirm}>确认交付文件</Button>
-            : <Button disabled={busy || selection.length !== slots.length} onClick={prepare}>准备所选图片</Button>)}
+          : completeSelection && previews.length === draft.length
+            ? <Button disabled={!editable} onClick={confirm}>确认交付文件</Button>
+            : <Button disabled={!editable || !completeSelection} onClick={prepare}>准备所选图片</Button>)}
         {awaiting && <>
           <Button variant="outline" disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await readDelivery(scope, awaiting, signal)))}>核实保存结果</Button>
           {canWrite && <Button disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await confirmDelivery(scope, awaiting, signal)))}>继续原确认</Button>}
           {canWrite && receipt && <Button variant="outline" disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await closeDelivery(scope, awaiting, signal)))}>取消这次确认</Button>}
         </>}
-        {receipt?.state === "ready" && <Button disabled={busy} onClick={download}>下载三张图片</Button>}
+        {receipt?.state === "ready" && <Button disabled={busy} onClick={download}>下载{batchReceipt ? " " : ""}{deliveredImages}</Button>}
         {receipt && !awaiting && <Button variant="outline" disabled={busy} onClick={startAgain}>{canWrite ? "返回选材" : "返回查找"}</Button>}
         {busy && <span role="status" className="self-center text-sm text-muted-foreground">正在处理图片…</span>}
       </div>

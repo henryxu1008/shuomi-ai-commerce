@@ -3,6 +3,7 @@ package currentapplication
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -18,6 +19,18 @@ import (
 	"go.temporal.io/sdk/mocks"
 	"gorm.io/gorm"
 )
+
+func TestImageDeliveryBatchPrivateManifestOptIn(t *testing.T) {
+	cfg := fullImageGenericRuntimeConfig(t)
+	require.False(t, cfg.CoreConfig().ImageAgent.DeliveryBatchEnabled)
+	cfg.ImageAgent.DeliveryBatchEnabled = true
+	data, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"deliveryBatchEnabled":true`)
+	loaded, err := LoadConfig(writeManifest(t, string(data)))
+	require.NoError(t, err)
+	require.True(t, loaded.CoreConfig().ImageAgent.DeliveryBatchEnabled)
+}
 
 func TestFullImageGenericManifestNeedsCurrentOwnersWithoutOfficialPlatform(t *testing.T) {
 	cfg := fullImageGenericRuntimeConfig(t)

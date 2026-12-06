@@ -9,7 +9,12 @@ import (
 	"strings"
 )
 
-const ImageDeliveryObjectPrefix = "product-image-delivery/"
+const (
+	ImageDeliveryObjectPrefix  = "product-image-delivery/"
+	ImageDeliveryBatchSpec     = "product-image-square-png-batch-v2"
+	ImageDeliveryBatchMaxFiles = 12
+	ImageDeliveryPayloadLimit  = 24 << 10
+)
 
 var (
 	ErrDeliveryInput          = errors.New("invalid file delivery request")
@@ -19,6 +24,7 @@ var (
 	ErrDeliveryAlreadyClaimed = errors.New("delivery write already claimed")
 	ErrDeliveryObjectMissing  = errors.New("file delivery archive missing")
 	ErrDeliveryQuota          = errors.New("file delivery exceeds remaining enterprise storage")
+	ErrDeliveryBatchDisabled  = errors.New("new multi-image deliveries are disabled")
 )
 
 type DeliveryMaterial struct {
@@ -51,12 +57,22 @@ type DeliverySlot struct {
 type DeliverySelection struct {
 	Source SourceSelectionRequest `json:"source"`
 	Slots  []DeliverySlot         `json:"slots"`
+	Spec   string                 `json:"spec,omitempty"`
+}
+
+func (selection DeliverySelection) specification() string {
+	if selection.Spec == "" {
+		return ImageDeliverySpec
+	}
+	return selection.Spec
 }
 
 func (selection DeliverySelection) valid() bool {
 	if selection.Source.ContextKind != "supply" || selection.Source.TargetPlatform != "product" ||
 		selection.Source.ItemID == "" || selection.Source.OriginalPublicationID == "" ||
-		selection.Source.OriginalSnapshotVersion == 0 || selection.Source.EffectiveCatalogVersion == 0 || len(selection.Slots) != 3 {
+		selection.Source.OriginalSnapshotVersion == 0 || selection.Source.EffectiveCatalogVersion == 0 ||
+		(selection.Spec != "" && selection.Spec != ImageDeliveryBatchSpec) ||
+		!validDeliveryFileCount(selection.specification(), len(selection.Slots)) {
 		return false
 	}
 	var run ImageSetResultBinding
@@ -94,11 +110,46 @@ type DeliveryPreview struct {
 }
 
 type DeliveryManifest struct {
-	Spec     string          `json:"spec"`
-	Renderer string          `json:"renderer"`
-	Files    [3]DeliveryFile `json:"files"`
-	Bytes    int             `json:"bytes"`
-	SHA256   string          `json:"sha256"`
+	Spec     string         `json:"spec"`
+	Renderer string         `json:"renderer"`
+	Files    []DeliveryFile `json:"files"`
+	Bytes    int            `json:"bytes"`
+	SHA256   string         `json:"sha256"`
+}
+
+type DeliveryPayload struct {
+	Selection DeliverySelection
+	Manifest  DeliveryManifest
+}
+
+func (payload DeliveryPayload) Valid() bool {
+	manifest := payload.Manifest
+	if !payload.Selection.valid() || manifest.Spec != payload.Selection.specification() ||
+		manifest.Renderer != deliveryRenderer || len(manifest.Files) != len(payload.Selection.Slots) ||
+		manifest.Bytes < 1 || manifest.Bytes > ImageDeliveryArchiveLimitFor(manifest.Spec) || !imageSetDigest(manifest.SHA256) {
+		return false
+	}
+	for _, file := range manifest.Files {
+		if file.Bytes < 1 || file.Bytes > ImageDeliveryFileLimit || !imageSetDigest(file.InputSHA256) ||
+			!imageSetDigest(file.OutputSHA256) || !imageSetDigest(file.PreviewDigest) {
+			return false
+		}
+	}
+	return true
+}
+
+func (selection DeliverySelection) batchFitsPayload() bool {
+	digest := strings.Repeat("0", sha256.Size*2)
+	manifest := DeliveryManifest{
+		Spec: ImageDeliveryBatchSpec, Renderer: deliveryRenderer,
+		Bytes: ImageDeliveryArchiveLimitFor(ImageDeliveryBatchSpec), SHA256: digest,
+		Files: make([]DeliveryFile, len(selection.Slots)),
+	}
+	for i := range manifest.Files {
+		manifest.Files[i] = DeliveryFile{InputSHA256: digest, OutputSHA256: digest, PreviewDigest: digest, Bytes: ImageDeliveryFileLimit}
+	}
+	data, err := json.Marshal(DeliveryPayload{Selection: selection, Manifest: manifest})
+	return err == nil && len(data) <= ImageDeliveryPayloadLimit
 }
 
 type DeliveryState string
