@@ -305,13 +305,14 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 						answer = `{"mode":"READY","text":"核验历史英文卖点方案"}`
 					case "核验卖点回执待定":
 						answer = `{"mode":"READY","text":"核验卖点回执待定"}`
-					case "确认使用近期对话生成英文卖点":
+					case "确认使用近期对话生成两条英文卖点":
 						require.Equal(t, [][2]string{
 							{"USER", "用商品资料写卖点"},
 							{"ASSISTANT", "是否只用已核实资料？"},
-							{"USER", "确认使用近期对话生成英文卖点"},
+							{"USER", "确认使用近期对话生成两条英文卖点"},
 						}, input.History)
-						answer = `{"mode":"READY","text":"生成英文卖点供审核"}`
+						count = 2
+						answer = `{"mode":"READY","text":"生成两条英文卖点供审核，核验来源保护"}`
 					case "重新生成两条英文卖点供审核":
 						require.True(t, countedPlan)
 						count = 2
@@ -375,7 +376,8 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		case 500:
 			require.Contains(t, wire.Input, "RemainingDecisions")
 			if len(wire.Text) != 0 {
-				countedOutput := strings.Contains(wire.Input, "重新生成两条英文卖点供审核")
+				unobserved := strings.Contains(wire.Input, "核验来源保护")
+				countedOutput := unobserved || strings.Contains(wire.Input, "重新生成两条英文卖点供审核")
 				expectedFormat := aicapability.BailianProjectSellingPointsTextFormat
 				if countedOutput {
 					expectedFormat = aicapability.BailianSellingPointsFormat(aicapability.BailianProjectTwoShortSellingPointsPolicy)
@@ -388,6 +390,10 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				require.NotContains(t, wire.Input, "images.example.org")
 				if strings.Contains(wire.Input, "核验卖点回执待定") {
 					return nil, io.ErrUnexpectedEOF
+				}
+				if unobserved {
+					answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":["unobserved-source"],"unresolved":[]}`
+					break
 				}
 				if !countedOutput {
 					answer = `{"mode":"PROPOSE","selling_points":"incorrect type","evidence_ids":[],"unresolved":[]}`

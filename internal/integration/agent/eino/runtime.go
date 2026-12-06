@@ -23,18 +23,19 @@ import (
 )
 
 type Config struct {
-	Script             agent.ScriptGateway
-	SingleCallReadOnly bool
-	PreReadTools       []commercetool.ToolRef
-	Definition         commercetool.AgentDefinition
-	Tools              []commercetool.Definition
-	Model              agent.GovernedModel
-	Gateway            agent.ToolGateway
-	Validator          agent.Validator
-	DomainProposalKind string
-	DomainValidator    agent.DomainValidator
-	Authorizer         agent.Authorizer
-	Store              agent.Store
+	Script                 agent.ScriptGateway
+	SingleCallReadOnly     bool
+	StopOnInvalidCandidate func(agent.Request) bool
+	PreReadTools           []commercetool.ToolRef
+	Definition             commercetool.AgentDefinition
+	Tools                  []commercetool.Definition
+	Model                  agent.GovernedModel
+	Gateway                agent.ToolGateway
+	Validator              agent.Validator
+	DomainProposalKind     string
+	DomainValidator        agent.DomainValidator
+	Authorizer             agent.Authorizer
+	Store                  agent.Store
 }
 type Runtime struct {
 	config Config

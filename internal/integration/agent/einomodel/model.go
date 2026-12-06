@@ -475,12 +475,21 @@ func (m *AgentTextModel) QuoteInitialDescriptionPoints(ctx context.Context, in a
 func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {
 	result := agent.ModelResult{InvocationID: in.InvocationID}
 	projectSellingPoints := agentconfig.IsBailianProjectSellingPointsPrompt(in.PromptVersion)
+	shortSellingPointsCount := aicapability.BailianShortSellingPointsCount(agentconfig.BailianProjectSellingPointsPolicyForPrompt(in.PromptVersion))
+	var sellingPointSources map[string]bool
 	if projectSellingPoints {
 		canonicalReads := 0
 		for _, observation := range in.History {
 			if observation.Tool.ID != "" {
-				if _, err := contentagent.CanonicalTextEvidence(observation); err != nil {
+				evidence, err := contentagent.CanonicalTextEvidence(observation)
+				if err != nil {
 					return result, agent.ErrUnavailable
+				}
+				if shortSellingPointsCount != 0 {
+					sellingPointSources, err = shortSellingPointSources(evidence, in.Binding)
+					if err != nil {
+						return result, err
+					}
 				}
 				canonicalReads++
 			}
@@ -497,7 +506,6 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		return result, agent.ErrUnavailable
 	}
 	p.text.InvocationID = in.InvocationID
-	shortSellingPointsCount := aicapability.BailianShortSellingPointsCount(p.profile.AdapterPolicyVersion)
 	var action agent.Action
 	var citations []agent.ContextCitationRef
 	validate := func(raw string) error {
@@ -509,6 +517,14 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		var decodeErr error
 		if projectSellingPoints {
 			action, decodeErr = decodeProjectSellingPointsForCount(raw, shortSellingPointsCount)
+			if decodeErr == nil && shortSellingPointsCount != 0 && action.Kind == "propose" {
+				for _, id := range action.Candidate.Changes[0].EvidenceIDs {
+					if !sellingPointSources[id] {
+						decodeErr = sellingPointsOutputError("evidence_ids", "not_observed")
+						break
+					}
+				}
+			}
 		} else {
 			action, decodeErr = decodeModelAction(raw)
 		}

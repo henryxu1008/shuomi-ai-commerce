@@ -64,6 +64,8 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 		{"pilot rejects other content fields", 1, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}, ""},
 		{"pilot rejects an increased call limit", 3, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}, ""},
 		{"non-thinking project selling-points preflight", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}, agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion},
+		{"one short selling point preflight", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}, agentconfig.BailianProjectOneShortSellingPointPromptVersion},
+		{"two short selling points preflight", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}, agentconfig.BailianProjectTwoShortSellingPointsPromptVersion},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			identity := authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member", TokenExpiresAt: time.Now().Add(time.Hour)}

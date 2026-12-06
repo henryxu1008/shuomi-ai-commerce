@@ -249,7 +249,7 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 			var profile aicapability.ModelProfile
 			require.NoError(t, json.Unmarshal(proposal.ExecutionModelProfile, &profile))
 			count := 0
-			if body["content"] == "重新生成两条英文卖点供审核" {
+			if body["content"] == "确认使用近期对话生成两条英文卖点" || body["content"] == "重新生成两条英文卖点供审核" {
 				count = 2
 			}
 			require.Equal(t, agentconfig.BailianProjectSellingPointsPromptForCount(count), profile.PromptVersion)
@@ -323,7 +323,7 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		finishTurn(beginTurn(strings.Repeat("较早的商品讨论。", 240)), "较早的回复")
 		firstOpen, secondOpen := beginTurn("先查看商品"), beginTurn("先核对标题")
 		finishTurn(firstOpen, "要先查看什么资料？")
-		body := map[string]any{"content": "确认使用近期对话生成英文卖点", "taskSelection": selection}
+		body := map[string]any{"content": "确认使用近期对话生成两条英文卖点", "taskSelection": selection}
 		// The adjacent user and assistant belong to different commands.
 		require.JSONEq(t, `{"code":"INPUT_TOO_LARGE","messageAccepted":false}`,
 			string(request("POST", messagePath, uuid.NewString(), 0, body, 413)))
@@ -352,7 +352,7 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		// Model the interruption after T0. If the frozen start cannot be read,
 		// the normal message entry must stop before a call or a points action.
 		originalMsg, originalMsgKey := messagePath, uuid.NewString()
-		input := aiworkbench.MessageInput{Content: "确认使用近期对话生成英文卖点", TaskSelection: &selection, UseRecentProjectHistory: true}
+		input := aiworkbench.MessageInput{Content: "确认使用近期对话生成两条英文卖点", TaskSelection: &selection, UseRecentProjectHistory: true}
 		prepare, err := chat.service.Plan.Admission(actor, workbenchScope, sellingConversation, input)
 		require.NoError(t, err)
 		staged, _, err := chat.store.AppendUser(actor, workbenchScope, sellingConversation, originalMsgKey, input, prepare)
@@ -403,6 +403,7 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, beforeConfirmation, calls.Load())
 		control(read(pc.StatusPaused), "resume", "", nil, 200)
 		failedTask := taskDetails("POST", failedPath, failedKey, 200)
+		require.Equal(t, beforeConfirmation+1, calls.Load(), "a rejected source must never trigger a second provider call")
 		require.Equal(t, aiworkbench.TaskError, failedTask.State)
 		require.Equal(t, string(agent.StopInvalidOutput), failedTask.Reason)
 		require.Empty(t, failedTask.ReviewID)
@@ -482,7 +483,7 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, second, ready.Execution.CurrentStepID)
 		retryLink := control(ready, "open", second, nil, 200).Href
 		require.NotEqual(t, originalLink, retryLink)
-		originalBody := map[string]any{"content": "确认使用近期对话生成英文卖点", "taskSelection": selection, "useRecentProjectHistory": true}
+		originalBody := map[string]any{"content": "确认使用近期对话生成两条英文卖点", "taskSelection": selection, "useRecentProjectHistory": true}
 		request("POST", originalMsg, originalMsgKey, 0, originalBody, 200)
 		request("POST", originalMsg, uuid.NewString(), 0, originalBody, 409)
 		taskDetails("POST", failedPath, uuid.NewString(), 409)

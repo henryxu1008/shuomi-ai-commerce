@@ -11,6 +11,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	sigjson "sigs.k8s.io/json"
@@ -23,6 +24,21 @@ func projectSellingPointsInstructions(policy string) string {
 		return projectSellingPointsSystem + fmt.Sprintf(" Follow the confirmed goal. For PROPOSE return exactly %d concise selling points, each at most %d characters. Cite only the distinct source IDs needed. Use one short reason for INTERRUPT when the facts cannot support all points.", count, aicapability.BailianShortSellingPointMaxRunes)
 	}
 	return projectSellingPointsSystem
+}
+
+func shortSellingPointSources(raw json.RawMessage, binding agent.Binding) (map[string]bool, error) {
+	var observation canonicalinspect.Output
+	if json.Unmarshal(raw, &observation) != nil || observation.ProductKey != binding.ProductKey ||
+		observation.CatalogVersion != binding.CatalogVersion || observation.CatalogPublicationID != binding.PublicationID {
+		return nil, agent.ErrUnavailable
+	}
+	sources := make(map[string]bool, len(observation.Snapshot.Sources))
+	for _, source := range observation.Snapshot.Sources {
+		if source.Detail != "" {
+			sources[source.Detail] = true
+		}
+	}
+	return sources, nil
 }
 
 type sellingPointsOutput struct {
