@@ -300,6 +300,13 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 						answer = `{"mode":"READY","text":"核验历史英文卖点方案"}`
 					case "核验卖点回执待定":
 						answer = `{"mode":"READY","text":"核验卖点回执待定"}`
+					case "确认使用近期对话生成英文卖点":
+						require.Equal(t, [][2]string{
+							{"USER", "用商品资料写卖点"},
+							{"ASSISTANT", "是否只用已核实资料？"},
+							{"USER", "确认使用近期对话生成英文卖点"},
+						}, input.History)
+						answer = `{"mode":"READY","text":"生成英文卖点供审核"}`
 					case "重新生成英文卖点供审核":
 						answer = `{"mode":"READY","text":"重新生成英文卖点供审核"}`
 					default:

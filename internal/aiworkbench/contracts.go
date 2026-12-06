@@ -86,22 +86,24 @@ type Message struct {
 }
 
 type MessageInput struct {
-	ShortDescriptionPilot bool                `json:",omitempty"`
-	ChatImages            []ChatImage         `json:",omitempty"`
-	TextSkill             *TextSkillSelection `json:",omitempty"`
-	TaskSelection         *TaskSelection      `json:",omitempty"`
-	StoreChoice           *StoreChoiceInput   `json:",omitempty"`
-	Content               string
-	OperationID           string
-	TargetPlatform        string
-	TemplateID            string
-	TemplateRevision      string
-	KnowledgeBaseID       string
+	UseRecentProjectHistory bool                `json:",omitempty"`
+	ShortDescriptionPilot   bool                `json:",omitempty"`
+	ChatImages              []ChatImage         `json:",omitempty"`
+	TextSkill               *TextSkillSelection `json:",omitempty"`
+	TaskSelection           *TaskSelection      `json:",omitempty"`
+	StoreChoice             *StoreChoiceInput   `json:",omitempty"`
+	Content                 string
+	OperationID             string
+	TargetPlatform          string
+	TemplateID              string
+	TemplateRevision        string
+	KnowledgeBaseID         string
 }
 
 // WorkScope is the exact server-authorized selection frozen with a planning
 // command. It contains no mutable provider or model-selected execution facts.
 type WorkScope struct {
+	HistoryStartSequence  uint64              `json:"history_start_sequence,omitempty"`
 	ShortDescriptionPilot bool                `json:"short_description_pilot,omitempty"`
 	ChatImages            []ChatImage         `json:"chat_images,omitempty"`
 	TextSkill             *TextSkillSelection `json:"text_skill,omitempty"`
@@ -144,12 +146,13 @@ func (m MessageInput) WorkScope() WorkScope {
 }
 
 type PreparedPlan struct {
-	FrozenScope  *FrozenScope
-	MemberID     string
-	InputHash    string
-	ModelProfile []byte
-	Deadline     time.Time
-	Unavailable  bool
+	HistoryStartSequence uint64
+	FrozenScope          *FrozenScope
+	MemberID             string
+	InputHash            string
+	ModelProfile         []byte
+	Deadline             time.Time
+	Unavailable          bool
 }
 
 // PlanPreparer is a pure calculation over the exact sequence prefix selected

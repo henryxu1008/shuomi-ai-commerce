@@ -183,6 +183,32 @@ func TestBailianProjectStepFitsPlanningBudgetWithExistingMessages(t *testing.T) 
 		require.Equal(t, []string{string(message.Author), message.Content}, modelInput.History[index])
 	}
 
+	recent := brief
+	recent.TaskSelection = &sellingPoints
+	recent.History = []aiworkbench.Message{
+		{ID: "old-question", ConversationID: frozen.ConversationID, Sequence: 1, Author: aiworkbench.AuthorUser, Content: strings.Repeat("Earlier requirement. ", 100)},
+		{ID: "old-answer", ConversationID: frozen.ConversationID, Sequence: 2, Author: aiworkbench.AuthorAssistant, Content: "Earlier answer."},
+		{ID: "latest-question", ConversationID: frozen.ConversationID, Sequence: 3, Author: aiworkbench.AuthorUser, Content: "Plan English bullets for the selected product."},
+		{ID: "clarification", ConversationID: frozen.ConversationID, Sequence: 4, Author: aiworkbench.AuthorAssistant, Content: "Use only confirmed 600mL and stainless steel?"},
+		{ID: "latest-reply", ConversationID: frozen.ConversationID, Sequence: 5, Author: aiworkbench.AuthorUser, Content: "Yes, use those two facts only."},
+	}
+	_, fullErr := Prepare(recent)
+	require.ErrorIs(t, fullErr, aicapability.ErrTextInputLimit)
+	recentPlan, start, err := PrepareRecentProjectStep(recent)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, start)
+	require.Contains(t, recentPlan.Identity.Prompt, recent.History[3].Content)
+	require.Contains(t, recentPlan.Identity.Prompt, recent.History[4].Content)
+	require.NotContains(t, recentPlan.Identity.Prompt, recent.History[0].Content)
+	replay := recent
+	replay.History = replay.History[2:]
+	replayedRecent, err := Prepare(replay)
+	require.NoError(t, err)
+	require.Equal(t, recentPlan, replayedRecent)
+	recent.History[3].Author = aiworkbench.AuthorUser
+	_, _, err = PrepareRecentProjectStep(recent)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+
 	expectSame, err := Prepare(structured)
 	require.NoError(t, err)
 	require.Equal(t, retryPlan, expectSame)

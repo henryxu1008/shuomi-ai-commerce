@@ -1,5 +1,12 @@
 package aiworkbench
 
+import "errors"
+
+var (
+	ErrProjectRecentHistoryAvailable   = errors.New("project planning can use recent conversation history")
+	ErrProjectRecentHistoryUnavailable = errors.New("project planning cannot use recent conversation history")
+)
+
 // MessageNotAcceptedError proves that the submitted message did not enter execution.
 // AppendUser excludes an earlier receipt before rejection. An oversized title
 // skill snapshot cannot have been admitted with the supplied payload.

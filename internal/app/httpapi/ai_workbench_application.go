@@ -382,6 +382,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		}
 	}
 	unavailable := func() (aiworkbench.PlanPreparer, error) {
+		if input.UseRecentProjectHistory {
+			return nil, aiworkbench.ErrProposalStale
+		}
 		return func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
 			return aiworkbench.PreparedPlan{MemberID: identity.EffectiveMemberID, Unavailable: true, FrozenScope: frozen}, nil
 		}, nil
@@ -437,6 +440,11 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			profile = route.Profile
 		}
 	}
+	recentHistoryAllowed := projectStep && profile.AdapterPolicyVersion == aicapability.BailianBriefProjectStepPolicy &&
+		executionProfile.PromptVersion == agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion
+	if input.UseRecentProjectHistory && !recentHistoryAllowed {
+		return nil, aiworkbench.ErrProposalStale
+	}
 	var productContext *einoplanner.ProductContext
 	if einoplanner.UsesProductContext(profile.PromptVersion) {
 		product, readErr := p.agent.workbenchProductSnapshot(ctx, identity, input.TaskSelection)
@@ -449,10 +457,21 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if input.ShortDescriptionPilot && !firstDescriptionPilotMessage(history, conversation) {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrInvalid
 		}
-		prepared, err := einoplanner.Prepare(einoplanner.Request{Scope: scope, MemberID: identity.EffectiveMemberID,
+		request := einoplanner.Request{Scope: scope, MemberID: identity.EffectiveMemberID,
 			InvocationID: invocationID, OperationID: input.OperationID, TargetPlatform: input.TargetPlatform, TaskSelection: input.TaskSelection,
 			TemplateID: input.TemplateID, TemplateRevision: input.TemplateRevision, KnowledgeBaseID: input.KnowledgeBaseID,
-			History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext})
+			History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext}
+		prepared, err := einoplanner.Prepare(request)
+		var start uint64
+		if recentHistoryAllowed && errors.Is(err, aicapability.ErrTextInputLimit) {
+			recent, first, recentErr := einoplanner.PrepareRecentProjectStep(request)
+			if recentErr == nil {
+				if !input.UseRecentProjectHistory {
+					return aiworkbench.PreparedPlan{HistoryStartSequence: first}, aiworkbench.ErrProjectRecentHistoryAvailable
+				}
+				prepared, start, err = recent, first, nil
+			}
+		}
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, err
 		}
@@ -460,7 +479,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
 		}
-		return aiworkbench.PreparedPlan{MemberID: identity.EffectiveMemberID, InputHash: prepared.Quote.InputHash,
+		return aiworkbench.PreparedPlan{HistoryStartSequence: start, MemberID: identity.EffectiveMemberID, InputHash: prepared.Quote.InputHash,
 			ModelProfile: raw, Deadline: time.Now().Add(profile.DeadlineBound), FrozenScope: frozen}, nil
 	}, nil
 }
@@ -586,11 +605,23 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if err != nil || prepared.Quote.InputHash != command.InputHash {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
+	recentHistory := command.WorkScope.HistoryStartSequence != 0
+	if recentHistory && (frozen == nil || frozen.Scope.Kind != "project" ||
+		profile.AdapterPolicyVersion != aicapability.BailianBriefProjectStepPolicy) {
+		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
 	if frozen != nil && frozen.Scope.Kind == "project" {
 		checkStep := func(gateCtx context.Context) error {
 			managed, err := p.workbench.checkProjectStepPlanning(gateCtx, frozen)
 			if err != nil || !managed && planning.Scope == aicapability.BailianPlanningProjectStep {
 				return governed.ErrNotDispatched
+			}
+			if recentHistory {
+				execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
+				if err != nil || scopedWorkbenchContentProfile(execution, managed, selected,
+					agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion).PromptVersion != agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion {
+					return governed.ErrNotDispatched
+				}
 			}
 			return nil
 		}

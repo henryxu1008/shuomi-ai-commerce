@@ -1227,6 +1227,57 @@ it("keeps an oversized own-product request editable and offers a new conversatio
   expect(screen.getByRole("link", {name: "新建会话"})).toBeVisible();
 });
 
+it("offers recent project turns after a proven rejection and recovers the exact explicit request", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const subject = {kind:"own_product", id:operationId, catalogVersion:"3", publicationId:"effective-publication"};
+  const projectConversation = {...conversation, businessScope:{version:"workbench-scope-v1", kind:"project", projectId:operationId}};
+  const history = [{ID:operationId, Author:"ASSISTANT", Sequence:2, CreatedAt:"2026-01-01T00:00:00Z", Content:"前面的回复仍然可见"}];
+  const sent = () => fixture.request.mock.calls.filter(([input]) => input.route === "message");
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation:projectConversation, messages:history, proposals:[], before:""};
+    if (route === "subject-read") return {subject, productKey:"product"};
+    if (route === "message" && sent().length <= 2) throw new AIWorkbenchError("PROJECT_RECENT_HISTORY_AVAILABLE", false);
+    if (route === "message") return {state:"PLANNER_UNKNOWN"};
+    throw new Error(route);
+  });
+  const view = render(tree());
+  await screen.findByText("前面的回复仍然可见");
+  fireEvent.click(screen.getByRole("button", {name:"选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  const input = screen.getByLabelText("需求");
+  fireEvent.change(input, {target:{value:"确认按原商品资料写卖点"}});
+  await waitFor(() => expect(screen.getByRole("button", {name:"发送消息"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", {name:"发送消息"}));
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  await screen.findByRole("button", {name:"用最近对话继续"});
+  expect(sent()[0][0].body).not.toHaveProperty("useRecentProjectHistory");
+  expect(input).toBeEnabled();
+  expect(input).toHaveValue("确认按原商品资料写卖点");
+  expect(screen.getByText("前面的回复仍然可见")).toBeVisible();
+
+  fireEvent.change(input, {target:{value:"确认生成英文卖点供审核"}});
+  expect(screen.queryByRole("button", {name:"用最近对话继续"})).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", {name:"发送消息"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", {name:"发送消息"}));
+  const useRecent = await screen.findByRole("button", {name:"用最近对话继续"});
+  await waitFor(() => expect(useRecent).toBeEnabled());
+  fireEvent.click(useRecent);
+  const lookup = await screen.findByRole("button", {name:"核对原消息"});
+  await waitFor(() => expect(lookup).toBeEnabled());
+  const ordinary = sent()[1][0];
+  const explicit = sent()[2][0];
+  expect(explicit.key).not.toBe(ordinary.key);
+  expect(explicit.body).toEqual({...ordinary.body, useRecentProjectHistory:true});
+  view.unmount();
+  render(tree());
+  const recovered = await screen.findByRole("button", {name:"核对原消息"});
+  await waitFor(() => expect(recovered).toBeEnabled());
+  expect(sent()).toHaveLength(3);
+  fireEvent.click(recovered);
+  await waitFor(() => expect(sent()).toHaveLength(4));
+  expect(sent()[3][0]).toMatchObject({key:explicit.key, body:explicit.body});
+});
+
 it("sends the authorized short description trial only after explicitly choosing it", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.context.aiWorkbenchPlanningReadiness = "NEEDS_CONFIGURATION";
