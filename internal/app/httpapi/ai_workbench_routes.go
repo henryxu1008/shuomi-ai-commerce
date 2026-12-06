@@ -26,6 +26,7 @@ import (
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	rc "github.com/henryxu1008/shuomi-ai-commerce/internal/reportcenter"
 )
@@ -224,6 +225,12 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "PROPOSAL_STALE"
 	case errors.Is(err, aiworkbench.ErrTextSkillInputLimit):
 		status, code = http.StatusRequestEntityTooLarge, "TEXT_SKILL_INPUT_LIMIT"
+	case errors.Is(err, canonicalinspect.ErrProjectionTooLarge):
+		status, code = http.StatusRequestEntityTooLarge, "CONTENT_EVIDENCE_TOO_LARGE"
+	case errors.Is(err, agent.ErrContentInputLimit):
+		status, code = http.StatusRequestEntityTooLarge, "CONTENT_INPUT_TOO_LARGE"
+	case errors.Is(err, agent.ErrContentQuoteLimit):
+		status, code = http.StatusConflict, "CONTENT_QUOTE_LIMIT"
 	case messageRejected && errors.Is(err, aicapability.ErrTextInputLimit):
 		status, code = http.StatusRequestEntityTooLarge, "INPUT_TOO_LARGE"
 	case errors.Is(err, aiworkbench.ErrTextSkillUnavailable):

@@ -1341,7 +1341,7 @@ export async function buildWorkbenchBrowserResponse(
       AUTHENTICATION_REQUIRED: 401, ORGANIZATION_SELECTION_REQUIRED: 409, ORGANIZATION_ACCESS_DENIED: 403,
       ORGANIZATION_ACCESS_REVOKED: 403, ORGANIZATION_SUSPENDED: 403, PERMISSION_DENIED: 403,
       ORGANIZATION_CONTEXT_CHANGED: 409, IDENTITY_CONTEXT_CHANGED: 409, OUTCOME_UNKNOWN: 503,
-      INPUT_TOO_LARGE: 413, DEADLINE_EXCEEDED: 504 };
+      INPUT_TOO_LARGE: 413, CONTENT_INPUT_TOO_LARGE: 413, CONTENT_EVIDENCE_TOO_LARGE: 413, CONTENT_QUOTE_LIMIT: 409, DEADLINE_EXCEEDED: 504 };
     if (statuses[code] !== upstream.status) return unavailable();
     let response = protocolError(upstream.status, code, "AI Workbench request could not be completed", options.requestId ?? "");
     if(code==="SCHEDULE_COMMAND_REJECTED"){
@@ -1349,7 +1349,7 @@ export async function buildWorkbenchBrowserResponse(
       response=new NextResponse(JSON.stringify({...await response.json(),commandAccepted:false}),{status:response.status,headers:response.headers});
     }
     const messageRejected = contract === "ai-message" &&
-      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "INPUT_TOO_LARGE"].includes(code);
+      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "INPUT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_EVIDENCE_TOO_LARGE"].includes(code);
     const turnRejected = (contract === "ai-chat-turn-submit" || contract === "ai-image-question-submit") && code === "INVALID_REQUEST";
     const imageCapacityRejected = contract === "ai-image-question-submit" && code === "STORAGE_LIMIT_EXCEEDED";
     if (payload.messageAccepted === false && (messageRejected || turnRejected || imageCapacityRejected)) {

@@ -19,6 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/scheduledreport"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
@@ -338,7 +339,8 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if fixed == nil && input.StoreChoice != nil {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	if _, err = p.agent.workbenchSelectionBinding(ctx, identity, input.WorkScope()); err != nil {
+	binding, err := p.agent.workbenchSelectionBinding(ctx, identity, input.WorkScope())
+	if err != nil {
 		return nil, err
 	}
 	if input.ShortDescriptionPilot {
@@ -389,8 +391,21 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if p.agent.selectTitleProfile == nil {
 		return unavailable()
 	}
-	if _, err := p.agent.selectTitleProfile(ctx, scope.OrganizationID); err != nil {
+	executionProfile, err := p.agent.selectTitleProfile(ctx, scope.OrganizationID)
+	if err != nil {
 		return unavailable()
+	}
+	if frozen != nil {
+		executionProfile = scopedWorkbenchContentProfile(executionProfile, projectStep, input.WorkScope())
+	}
+	if executionProfile.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion {
+		evidence, readErr := p.agent.workbenchSellingPointsEvidence(ctx, identity, binding)
+		if readErr != nil {
+			return nil, readErr
+		}
+		if limitErr := texteino.CheckProjectSellingPointsEvidenceLimit(executionProfile, evidence); limitErr != nil {
+			return nil, limitErr
+		}
 	}
 	routeInput := aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan}
 	route, routeErr := p.routes.Resolve(ctx, routeInput)
@@ -588,7 +603,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if decision.Mode == aiworkbench.PlanReady {
 		proposal, buildErr := p.buildProposal(ctx, command, decision.GoalSummary)
 		if buildErr != nil {
-			return aiworkbench.PlanTerminal{AssistantText: "当前商品或配置已变化，请刷新选择后重新提交。", Mode: aiworkbench.PlanClarify}, nil
+			return aiworkbench.PlanTerminal{AssistantText: contentPreflightClarification(buildErr), Mode: aiworkbench.PlanClarify}, nil
 		}
 		terminal.Proposal = &proposal
 	}
@@ -631,12 +646,19 @@ func (p *workbenchPlanner) buildProposal(ctx context.Context, c aiworkbench.Plan
 		return aiworkbench.ExecutionProposal{}, err
 	}
 	if !c.ScopeRef().Absent() {
-		prompt := ""
-		if selected := c.WorkScope.TaskSelection; projectStep && selected != nil && selected.Subject.Kind == "own_product" &&
-			selected.Parameters.SellingPointsOnly() && c.WorkScope.TemplateID == "" && c.WorkScope.KnowledgeBaseID == "" {
-			prompt = agentconfig.BailianProjectSellingPointsPromptVersion
+		profile = scopedWorkbenchContentProfile(profile, projectStep, c.WorkScope)
+	}
+	if profile.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion {
+		if !projectStep || i.EffectiveMemberID != c.MemberID {
+			return aiworkbench.ExecutionProposal{}, review.ErrForbidden
 		}
-		profile = agentconfig.ScopedContentProfileForPrompt(profile, prompt)
+		if err := p.workbench.authorizeProductHistory(ctx, c.Scope, c.ConversationID, c.SourceSequence, i); err != nil {
+			return aiworkbench.ExecutionProposal{}, err
+		}
+		if err := p.agent.checkWorkbenchSellingPointsQuote(ctx, i, binding, profile, p.agent.config.Limits,
+			c.WorkScope.TaskSelection.Parameters, goal, c.FrozenScope.EffectiveModelInput()); err != nil {
+			return aiworkbench.ExecutionProposal{}, err
+		}
 	}
 	rawProfile, err := json.Marshal(profile)
 	if err != nil {
@@ -760,13 +782,16 @@ func (x workbenchExecution) AdmitConfirmation(ctx context.Context, owner aiworkb
 }
 
 func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.ExecutionProposal, key string, manualOnly bool) (aiworkbench.PreparedTask, error) {
+	var frozen aiworkbench.FrozenScope
 	if !p.WorkbenchContextRef.Absent() {
 		if x.workbench == nil {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 		}
-		if _, err := x.workbench.authorizedFrozenScope(ctx, p.Scope, p.WorkbenchContextRef, true); err != nil {
+		scope, err := x.workbench.authorizedFrozenScope(ctx, p.Scope, p.WorkbenchContextRef, true)
+		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
+		frozen = scope
 	}
 	if _, err := agentconfig.ParseModeRevision(p.ObservedModeRevision); err != nil {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
@@ -823,6 +848,39 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	}
 	if p.Kind == aiworkbench.ContentTaskKind && p.ExecutionLimits != limits {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+	}
+	if profile.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion {
+		if x.workbench == nil || p.WorkbenchContextRef.Absent() || a.selectTitleProfile == nil {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
+		projectStep, err := x.workbench.checkProjectStepPlanning(ctx, &frozen)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+		if !projectStep {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProjectStepApprovalRequired
+		}
+		current, err := a.selectTitleProfile(ctx, i.TenantID)
+		if err != nil || scopedWorkbenchContentProfile(current, projectStep, aiworkbench.WorkScope{
+			TaskSelection: p.Selection(), TemplateID: p.TemplateID, KnowledgeBaseID: p.KnowledgeBaseID,
+		}) != profile {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
+		identity := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
+		mode, err := a.configuration.ReadExecutionMode(ctx, identity, a.modeSubject())
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+		if mode.Revision != p.ObservedModeRevision {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
+		workContext, err := a.authorizedContentWorkbenchInput(ctx, identity, p.WorkbenchContextRef)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+		if err := a.checkWorkbenchSellingPointsQuote(ctx, i, binding, profile, limits, p.ContentSelection, p.GoalSummary, workContext); err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
 	}
 	if !p.WorkbenchContextRef.Absent() {
 		requestCtx = context.WithValue(requestCtx, workbenchQuoteKey{}, workbenchQuote{p.WorkbenchContextRef, key, binding})

@@ -58,6 +58,7 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 		{"wider budget retains optional reads", 3, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "ja-JP", Title: true, SellingPoints: true}},
 		{"short description pilot", 1, true, true, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
 		{"Bailian bounded content", 2, true, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}},
+		{"project selling-points preflight", 2, false, false, false, reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}},
 		{"pilot rejects other content fields", 1, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}},
 		{"pilot rejects an increased call limit", 3, true, true, true, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}},
 	} {
@@ -86,6 +87,15 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 				profile.MaximumPromptTokens, profile.MaximumCompletionTokens = 6500, 300
 				workbench = agent.WorkbenchContextRef{Contract: agent.WorkbenchContextContract, ConversationID: "conversation", CommandKey: "short-task", Digest: strings.Repeat("c", 64)}
 			}
+			projectPreflight := tc.name == "project selling-points preflight"
+			if projectPreflight {
+				binding.ContextKind = "own_product"
+				profile.PromptVersion = agentconfig.BailianProjectSellingPointsPromptVersion
+				profile.AdapterKind = string(governed.AdapterBailianResponses)
+				profile.AdapterPolicyVersion = aicapability.BailianProjectSellingPointsPolicy
+				profile.MaximumPromptTokens, profile.MaximumCompletionTokens = 8000, 500
+				workbench = agent.WorkbenchContextRef{Contract: agent.WorkbenchContextContract, ConversationID: "conversation", CommandKey: "project-task", Digest: strings.Repeat("c", 64)}
+			}
 			snapshot := agentconfig.Snapshot{AgentID: agentconfig.ContentAgentID, AgentVersion: agentconfig.ContentAgentVersion, MemberID: identity.EffectiveMemberID, ExecutionModelProfile: profile, Request: agent.Request{GoalSummary: goal, ContentSelection: selection, ModeSnapshotRef: mode, Binding: binding, PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: profile.PromptVersion, WorkbenchContextRef: workbench, Limits: limits}}
 			snapshot.Request.ManualReviewOnly = tc.pilot
 			executor := &contentTextFixture{}
@@ -99,7 +109,7 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 			}
 			model, err := NewContentAgentTextModel(executor, testSnapshotReader{snapshot}, func(context.Context, string) (aicapability.ModelProfile, error) { return profile, nil }, func(context.Context, string) TextRouteReadiness { return TextRouteAvailable }, tools, func(context.Context) (authidentity.AuthenticatedIdentity, error) { return identity, nil })
 			require.NoError(t, err)
-			if tc.pilot {
+			if tc.pilot || projectPreflight {
 				model.WithWorkbenchContext(func(context.Context, agent.ExecutionIdentity, agent.WorkbenchContextRef, string, agent.Binding, bool) (any, error) {
 					return struct{}{}, nil
 				})
@@ -116,6 +126,11 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 				input.History[0].Output, err = json.Marshal(output)
 				require.NoError(t, err)
 				executor.response = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"title","Value":"Black and White T-Shirt","EvidenceIDs":["source-1"]},{"Field":"description","Value":"Available in black M, black L and white M.","EvidenceIDs":["source-1"]}]},"Confidence":[]}`
+			}
+			if projectPreflight {
+				preflightIdentity := agent.ExecutionIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member"}
+				checkProjectPreflight(t, ctx, model, executor, preflightIdentity, profile, limits, input)
+				return
 			}
 			quote, err := model.Quote(ctx, input)
 			if tc.rejected {
@@ -317,4 +332,51 @@ func TestContentPromptExampleUsesTheActualMultiFieldWireContract(t *testing.T) {
 		require.NotEmpty(t, values)
 	}
 	require.Contains(t, contentTextSystem, "Value is always a JSON string")
+}
+
+// This uses actual model preparation as the oracle, including prompt wrappers,
+// escaped product facts and the original number of remaining decisions.
+func checkProjectPreflight(t *testing.T, ctx context.Context, model *AgentTextModel, executor *contentTextFixture, identity agent.ExecutionIdentity, profile aicapability.ModelProfile, limits agent.Limits, input agent.ModelInput) {
+	t.Helper()
+	makeEvidence := func(description string) json.RawMessage {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{
+			"product_key": input.Binding.ProductKey, "catalog_version": input.Binding.CatalogVersion, "catalog_publication_id": input.Binding.PublicationID,
+			"snapshot": map[string]any{"title": "保温杯", "description": description},
+		})
+		require.NoError(t, err)
+		return data
+	}
+	setHistory := func(raw json.RawMessage) json.RawMessage {
+		t.Helper()
+		input.History = []agent.Observation{{
+			Tool: contentagent.CanonicalEvidenceTool(), CallID: "catalog-read",
+			AuditStatus: commercetool.AuditStatusRecorded, Output: raw,
+		}}
+		facts, err := contentagent.CanonicalTextEvidence(input.History[0])
+		require.NoError(t, err)
+		return facts
+	}
+	quotePreview := func(limits agent.Limits, facts json.RawMessage) error {
+		return CheckProjectSellingPointsQuote(identity, profile, limits, input.ContentSelection, input.GoalSummary, struct{}{}, facts)
+	}
+	for _, tc := range []string{"600mL", `耐热 & <保温> \ "600mL"`, "哑光杯 😊 \n 600mL"} {
+		facts := setHistory(makeEvidence(tc))
+		actual, err := model.Quote(ctx, input)
+		require.NoError(t, err)
+		boundary := limits
+		boundary.CostMicros, boundary.Tokens = actual.CostMicros, actual.Tokens
+		require.NoError(t, quotePreview(boundary, facts), "preview must accept the exact runtime budget")
+		boundary.Tokens--
+		require.ErrorIs(t, quotePreview(boundary, facts), agent.ErrContentQuoteLimit)
+		require.NoError(t, CheckProjectSellingPointsEvidenceLimit(profile, facts))
+	}
+
+	// An escaped evidence-only rejection must imply a real input rejection.
+	oversized := setHistory(makeEvidence(strings.Repeat(`耐热<&\"600mL> `, 520)))
+	require.ErrorIs(t, CheckProjectSellingPointsEvidenceLimit(profile, oversized), agent.ErrContentInputLimit)
+	_, err := model.Quote(ctx, input)
+	require.ErrorIs(t, err, agent.ErrContentInputLimit)
+	require.ErrorIs(t, quotePreview(limits, oversized), agent.ErrContentInputLimit)
+	require.Zero(t, executor.calls)
 }

@@ -1,0 +1,93 @@
+package einomodel
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
+	k "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
+)
+
+type boundedContentEvidence struct {
+	Tool   commercetool.ToolRef
+	Output json.RawMessage `json:",omitempty"`
+}
+
+func boundedBailianPrompt(in agent.ModelInput, evidence []boundedContentEvidence, remaining int, workContext any, tools []commercetool.ToolRef, knowledge *k.ContextBundle, method *skill.Package) ([]byte, error) {
+	input := struct {
+		GoalSummary        string
+		ContentSelection   reviewproposal.ContentSelection
+		History            []boundedContentEvidence
+		RemainingDecisions int
+		UserFeedback       string            `json:",omitempty"`
+		Validation         *agent.Validation `json:",omitempty"`
+	}{in.GoalSummary, in.ContentSelection, evidence, remaining, in.UserFeedback, in.Validation}
+	return json.Marshal(struct {
+		WorkContext  any `json:",omitempty"`
+		Input        any
+		AllowedTools []commercetool.ToolRef
+		Knowledge    *k.ContextBundle `json:",omitempty"`
+		Skill        *skill.Package   `json:",omitempty"`
+	}{workContext, input, tools, knowledge, method})
+}
+
+// CheckProjectSellingPointsEvidenceLimit rejects only if the required history
+// alone exceeds a cap in the final quote envelope. The enclosing prompt and
+// quote add bytes to this same JSON fragment under the same escaping rules.
+func CheckProjectSellingPointsEvidenceLimit(profile aicapability.ModelProfile, canonicalText json.RawMessage) error {
+	evidence := []boundedContentEvidence{{Tool: contentagent.CanonicalEvidenceTool(), Output: canonicalText}}
+	history, err := json.Marshal(evidence)
+	if err != nil {
+		return agent.ErrInvalid
+	}
+	escaped, err := json.Marshal(string(history))
+	if err != nil {
+		return agent.ErrInvalid
+	}
+	lowerBound := len(escaped) - 2
+	if int64(lowerBound) > profile.MaximumPromptTokens || lowerBound > profile.MaximumInputBytes {
+		return agent.ErrContentInputLimit
+	}
+	return nil
+}
+
+// CheckProjectSellingPointsQuote estimates one known initial decision. Its
+// placeholder run width is for sizing only and never leaves this function.
+func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage) error {
+	if profile.PromptVersion != agentconfig.BailianProjectSellingPointsPromptVersion ||
+		profile.AdapterPolicyVersion != aicapability.BailianProjectSellingPointsPolicy ||
+		!limits.Valid() || !selection.SellingPointsOnly() || !agent.ValidGoalSummary(goal) || workContext == nil {
+		return agent.ErrInvalid
+	}
+	evidence := []boundedContentEvidence{{Tool: contentagent.CanonicalEvidenceTool(), Output: canonicalText}}
+	prompt, err := boundedBailianPrompt(agent.ModelInput{GoalSummary: goal, ContentSelection: selection},
+		evidence, limits.ModelCalls, workContext, nil, nil, nil)
+	if err != nil {
+		return agent.ErrInvalid
+	}
+	quote, err := aicapability.QuoteText(aicapability.TextInputIdentity{
+		OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID,
+		Operation: aicapability.OperationProductContentDecision, AgentRunID: strings.Repeat("0", 36),
+		System: projectSellingPointsSystem, Prompt: string(prompt), Profile: profile,
+	})
+	if errors.Is(err, aicapability.ErrTextInputLimit) {
+		return agent.ErrContentInputLimit
+	}
+	if err != nil {
+		return err
+	}
+	if quote.Currency != limits.Currency {
+		return agent.ErrUnavailable
+	}
+	if quote.MaximumTokens > limits.Tokens || quote.MaximumCostMicros > limits.CostMicros {
+		return agent.ErrContentQuoteLimit
+	}
+	return nil
+}

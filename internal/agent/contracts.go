@@ -217,6 +217,8 @@ var ErrDescriptionInputLimit = errors.New("short description input exceeds its b
 
 var ErrContentInputLimit = errors.New("product content input exceeds its budget")
 
+var ErrContentQuoteLimit = errors.New("product content quote exceeds its run budget")
+
 // ErrModelNotDispatched is returned only by the governed adapter after it has
 // confirmed no provider send and resolved any reservation owned by this call.
 // The matching result must carry known zero usage. Unconfirmed claims or
