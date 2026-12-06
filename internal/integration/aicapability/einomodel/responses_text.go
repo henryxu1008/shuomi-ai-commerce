@@ -89,10 +89,11 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 	}
 	if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
 		if failure != "" {
-			switch {
-			case aicapability.BailianProjectStepFormat(c.config.AdapterPolicyVersion) != "":
+			planning, _ := aicapability.LookupBailianPlanningPolicy(c.config.AdapterPolicyVersion)
+			switch planning.Scope {
+			case aicapability.BailianPlanningProjectStep:
 				diagnostic.set("project_step_output", failure)
-			case aicapability.IsBailianGeneralProductPlanningPolicy(c.config.AdapterPolicyVersion):
+			case aicapability.BailianPlanningGeneralProduct:
 				diagnostic.set("general_product_output", failure)
 			}
 		}
@@ -118,8 +119,9 @@ func BailianShortBusinessPurpose(operation aicapability.Operation) bool {
 }
 
 func bailianNonThinkingPolicy(policy string) bool {
+	_, structured := aicapability.LookupBailianPlanningPolicy(policy)
 	return policy == BailianShortTaskVerificationPolicy || policy == BailianShortBusinessPolicy ||
-		policy == aicapability.BailianSkillAuthoringJSONPolicy || aicapability.BailianPlanningDecisionFormat(policy) != "" || IsBailianPilotPolicy(policy)
+		policy == aicapability.BailianSkillAuthoringJSONPolicy || structured || IsBailianPilotPolicy(policy)
 }
 
 func fixedResponsesTextFormat(policy string) string {
@@ -131,7 +133,8 @@ func fixedResponsesTextFormat(policy string) string {
 	case aicapability.BailianProjectSellingPointsPolicy:
 		return aicapability.BailianProjectSellingPointsTextFormat
 	default:
-		return aicapability.BailianPlanningDecisionFormat(policy)
+		planning, _ := aicapability.LookupBailianPlanningPolicy(policy)
+		return planning.TextFormat
 	}
 }
 

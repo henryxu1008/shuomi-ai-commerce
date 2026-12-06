@@ -1,23 +1,43 @@
 package aicapability
 
 const BailianProjectPlanStructuredPolicy = "bailian-responses-no-thinking-project-plan-v2"
-const BailianProjectStepStructuredPolicy = "bailian-responses-no-thinking-project-step-v1"
-const BailianGeneralProductStructuredPolicy = "bailian-responses-no-thinking-general-product-v1"
-const BailianBriefGeneralProductPolicy = "bailian-responses-no-thinking-general-product-v2"
+const (
+	BailianProjectStepStructuredPolicy    = "bailian-responses-no-thinking-project-step-v1"
+	BailianBriefProjectStepPolicy         = "bailian-responses-no-thinking-project-step-v2"
+	BailianGeneralProductStructuredPolicy = "bailian-responses-no-thinking-general-product-v1"
+	BailianBriefGeneralProductPolicy      = "bailian-responses-no-thinking-general-product-v2"
 
-func IsBailianGeneralProductPlanningPolicy(policy string) bool {
-	return policy == BailianGeneralProductStructuredPolicy || policy == BailianBriefGeneralProductPolicy
+	BailianPlanningInputCap  = 2400
+	BailianPlanningOutputCap = 400
+)
+
+type BailianPlanningScope uint8
+
+const (
+	BailianPlanningGeneralProduct BailianPlanningScope = iota + 1
+	BailianPlanningProjectStep
+)
+
+type BailianPlanningPolicy struct {
+	Scope      BailianPlanningScope
+	Brief      bool
+	TextFormat string
 }
 
-// BailianPlanningDecisionFormat returns the fixed format for a product planning policy.
-func BailianPlanningDecisionFormat(policy string) string {
-	switch policy {
+// LookupBailianPlanningPolicy describes the exact frozen wire contract.
+// Workbench scope and current route qualification are checked separately.
+func LookupBailianPlanningPolicy(version string) (BailianPlanningPolicy, bool) {
+	switch version {
 	case BailianGeneralProductStructuredPolicy:
-		return BailianPlanningDecisionTextFormat
+		return BailianPlanningPolicy{Scope: BailianPlanningGeneralProduct, TextFormat: BailianPlanningDecisionTextFormat}, true
 	case BailianBriefGeneralProductPolicy:
-		return BailianBriefProjectStepTextFormat
+		return BailianPlanningPolicy{Scope: BailianPlanningGeneralProduct, Brief: true, TextFormat: BailianBriefProjectStepTextFormat}, true
+	case BailianProjectStepStructuredPolicy:
+		return BailianPlanningPolicy{Scope: BailianPlanningProjectStep, TextFormat: BailianPlanningDecisionTextFormat}, true
+	case BailianBriefProjectStepPolicy:
+		return BailianPlanningPolicy{Scope: BailianPlanningProjectStep, Brief: true, TextFormat: BailianBriefProjectStepTextFormat}, true
 	default:
-		return BailianProjectStepFormat(policy)
+		return BailianPlanningPolicy{}, false
 	}
 }
 
@@ -26,24 +46,11 @@ const BailianPlanningDecisionTextFormat = `{"format":{"type":"json_schema","name
 	`{"type":"object","additionalProperties":false,"required":["mode","assistant_text","goal_summary"],"properties":{` +
 	`"mode":{"type":"string","enum":["CLARIFY","READY"]},"assistant_text":{"type":"string"},"goal_summary":{"type":"string"}}}}}`
 
-const BailianBriefProjectStepPolicy = "bailian-responses-no-thinking-project-step-v2"
 const BailianBriefProjectStepTextMaxRunes = 48
 
 const BailianBriefProjectStepTextFormat = `{"format":{"type":"json_schema","name":"decision","strict":true,"schema":` +
 	`{"type":"object","additionalProperties":false,"required":["mode","text"],"properties":{` +
 	`"mode":{"type":"string","enum":["CLARIFY","READY"]},"text":{"type":"string","minLength":1,"maxLength":48}}}}}`
-
-// BailianProjectStepFormat returns the fixed format of a frozen project-step policy.
-func BailianProjectStepFormat(policy string) string {
-	switch policy {
-	case BailianProjectStepStructuredPolicy:
-		return BailianPlanningDecisionTextFormat
-	case BailianBriefProjectStepPolicy:
-		return BailianBriefProjectStepTextFormat
-	default:
-		return ""
-	}
-}
 
 // BailianProjectPlanTextFormat is the fixed Responses text format for the two-step trial.
 // QuoteText includes these bytes in the input bound.

@@ -307,24 +307,26 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += int64(len(BailianProjectSellingPointsTextFormat))
 		wireBound += len(BailianProjectSellingPointsTextFormat)
 	}
-	planningPolicy := input.Profile.AdapterPolicyVersion
-	if input.ChatGeneralProduct && !IsBailianGeneralProductPlanningPolicy(planningPolicy) {
+	version := input.Profile.AdapterPolicyVersion
+	planning, structured := LookupBailianPlanningPolicy(version)
+	general := planning.Scope == BailianPlanningGeneralProduct
+	if input.ChatGeneralProduct && !general {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if format := BailianPlanningDecisionFormat(planningPolicy); format != "" {
-		if input.ChatProjectStep != (BailianProjectStepFormat(planningPolicy) != "") ||
-			input.ChatGeneralProduct != IsBailianGeneralProductPlanningPolicy(planningPolicy) ||
+	if structured {
+		if input.ChatProjectStep != (planning.Scope == BailianPlanningProjectStep) ||
+			input.ChatGeneralProduct != general ||
 			input.ChatTextSkill || input.Operation != OperationAIWorkbenchChatPlan ||
 			input.Profile.AdapterKind != "bailian-responses" || input.Profile.BillingMode == ModelUsageOnly || input.Image != nil {
 			return TextQuote{}, ErrTextEnvelope
 		}
 		// Identity and JSON escaping remain in the quote hash. This adapter
 		// estimates the text the model sees, with the fixed schema and framing.
-		formatBytes := len(format)
+		formatBytes := len(planning.TextFormat)
 		promptBound = int64(len(input.System) + len(input.Prompt) + formatBytes + framingBytes)
 		wireBound += formatBytes
 	}
-	if planningPolicy == BailianSkillAuthoringJSONPolicy {
+	if version == BailianSkillAuthoringJSONPolicy {
 		if input.Operation != OperationAIWorkbenchSkillAuthoring || input.Profile.AdapterKind != "bailian-responses" ||
 			input.Profile.BillingMode != ModelPlatformPoints || input.Profile.MaximumPromptTokens > BailianSkillAuthoringInputCap ||
 			input.Profile.MaximumCompletionTokens > BailianSkillAuthoringOutputCap || input.ChatProjectStep || input.Image != nil {

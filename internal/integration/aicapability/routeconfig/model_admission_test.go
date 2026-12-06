@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/stretchr/testify/require"
@@ -102,6 +103,72 @@ func TestEinoSharedCatalogNativeReferencePriceUsesTheSameQualificationOwner(t *t
 			q, err = shared.QualifyModel(context.Background(), "org", d.ModelCategoryText, ref)
 			require.NoError(t, err)
 			require.False(t, q.Ready, "shared model support must never borrow another enterprise's connection")
+		})
+	}
+}
+
+func TestBailianPlanningDefinitionsAreAnchorsOnly(t *testing.T) {
+	service, fixture := newBailianVerificationFixture(t)
+	meta := fixture.meta
+	op := aicapability.OperationAIWorkbenchChatPlan
+	scope := d.Scope{OrganizationID: "synthetic-org", Capability: string(op)}
+	model := fixture.heads[d.PlatformChannelScope(meta.ConnectionID)].Payload.PlatformChannel.TextModels[0]
+	service.BailianTextEvidence = []BailianTextEvidence{{EndpointDigest: meta.EndpointDigest,
+		StandardResponsesTextEvidence: StandardResponsesTextEvidence{
+			ConnectionID: meta.ConnectionID, CredentialReference: meta.Reference, Model: model.Model,
+			ServiceTier: "default", Version: "fixture-evidence", Purposes: []aicapability.Operation{op},
+			MaximumPromptTokens: 2400, MaximumCompletionTokens: 400,
+		},
+	}}
+	platformRow := d.Credential{OrganizationID: credential.PlatformOwner, ConnectionID: meta.ConnectionID,
+		Provider: meta.Provider, Channel: meta.Channel, Region: meta.Region, EndpointDigest: meta.EndpointDigest,
+		Reference: meta.Reference, Enabled: true, KeyPresent: true}
+	service.Catalog.Credentials = &sharedMetadataFixture{credential: platformRow}
+
+	for _, version := range []string{
+		aicapability.BailianGeneralProductStructuredPolicy,
+		aicapability.BailianBriefGeneralProductPolicy,
+		aicapability.BailianProjectStepStructuredPolicy,
+		aicapability.BailianBriefProjectStepPolicy,
+	} {
+		t.Run(version, func(t *testing.T) {
+			p := aicapability.ModelProfile{
+				ClientName: "metadata-anchor", ProviderID: meta.Provider, ModelID: model.Model,
+				AdapterKind: string(governed.AdapterBailianResponses), AdapterPolicyVersion: version,
+				ConnectionID: meta.ConnectionID, EndpointIdentityDigest: meta.EndpointDigest,
+				CredentialVersion: meta.Reference, RoutingPolicyVersion: "fixture-routing",
+				PromptVersion: "fixture-prompt", OutputSchemaVersion: "fixture-schema",
+				UsageMappingVersion: aicapability.ReferenceTextTotalsV1,
+				CostPricingVersion:  "fixture-price", Currency: "CNY", InputMicrosPerMillion: 1, OutputMicrosPerMillion: 1,
+				MaximumPromptTokens: 2400, MaximumCompletionTokens: 400,
+				MaximumInputBytes: 10000, MaximumOutputBytes: 10000, DeadlineBound: time.Second,
+			}
+			policy := governed.RoutePolicy{Profile: p, AdmittedCredentialVersion: meta.Reference, AdmittedEndpointIdentityDigest: meta.EndpointDigest}
+			def := Definition{Scope: scope, Text: &policy, MaximumCostMicros: 300000, MaximumMicropoints: 100000000,
+				ConnectionID: "synthetic-local", ConnectionProvider: meta.Provider, Channel: meta.Channel, Region: meta.Region}
+			catalog, err := NewCatalog([]Definition{def})
+			require.NoError(t, err, "derived policy metadata may still anchor the opened purpose")
+			service.Catalog.Catalog, service.Catalog.Managed.Catalog = catalog, catalog
+
+			ctx := context.Background()
+			resolved, err := service.resolveTextModel(ctx, scope.OrganizationID, meta.ConnectionID, model)
+			require.NoError(t, err)
+			require.Empty(t, resolved.reason)
+			qualified, err := service.Catalog.qualifyDefinitions(ctx, scope.OrganizationID, d.ModelCategoryText, model.Reference(meta.ConnectionID), resolved)
+			require.NoError(t, err)
+			require.True(t, qualified.Ready, qualified.Reason)
+			got := qualified.TextProfiles[string(op)]
+			require.Equal(t, governed.BailianResponsesPolicy, got.AdapterPolicyVersion)
+			require.Equal(t, p.PromptVersion, got.PromptVersion)
+			require.Equal(t, p.OutputSchemaVersion, got.OutputSchemaVersion)
+			require.Equal(t, p.MaximumPromptTokens, got.MaximumPromptTokens)
+			require.Equal(t, p.MaximumCompletionTokens, got.MaximumCompletionTokens)
+			require.NotEmpty(t, got.OfficialTariff.PriceVersion)
+
+			staticRow := platformRow
+			staticRow.OrganizationID, staticRow.ConnectionID = scope.OrganizationID, def.ConnectionID
+			_, err = catalog.Qualify(scope, p.ClientName, staticRow)
+			require.ErrorIs(t, err, d.ErrNeedsConfiguration, "the same entry must not qualify directly")
 		})
 	}
 }

@@ -556,9 +556,10 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	if frozen != nil && frozen.Scope.Kind == "project" {
+		planning, _ := aicapability.LookupBailianPlanningPolicy(profile.AdapterPolicyVersion)
 		checkStep := func(gateCtx context.Context) error {
 			managed, err := p.workbench.checkProjectStepPlanning(gateCtx, frozen)
-			if err != nil || !managed && aicapability.BailianProjectStepFormat(profile.AdapterPolicyVersion) != "" {
+			if err != nil || !managed && planning.Scope == aicapability.BailianPlanningProjectStep {
 				return governed.ErrNotDispatched
 			}
 			return nil

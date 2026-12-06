@@ -451,7 +451,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				record.ErrorCode = aicapability.TextOutputFormatInvalidCode
 			}
 		}
-		if aicapability.IsBailianGeneralProductPlanningPolicy(p.AdapterPolicyVersion) {
+		if planning, _ := aicapability.LookupBailianPlanningPolicy(p.AdapterPolicyVersion); planning.Scope == aicapability.BailianPlanningGeneralProduct {
 			diagnostic.setOutputValidationReason(validErr)
 		}
 		category := "schema_rejected"
