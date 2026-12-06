@@ -210,7 +210,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 			in.Binding.TargetPlatform != "product" || !in.WorkbenchContextRef.Valid() || !in.SkillVersionRef.Absent() ||
 			!in.ContextSnapshotRef.Absent() || snapshot.Template != nil || snapshot.KnowledgeBaseID != "" ||
 			snapshot.Request.ScriptSelected() || !snapshot.Request.ScheduledSource.Absent() ||
-			sellingPointsPolicy == aicapability.BailianProjectSellingPointsNonThinkingPolicy && in.ContentSelection.TargetLanguage != "en-US" {
+			aicapability.IsBailianNonThinkingSellingPointsPolicy(sellingPointsPolicy) && in.ContentSelection.TargetLanguage != "en-US" {
 			return p, agent.ErrUnavailable
 		}
 	}
@@ -416,7 +416,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		system += "\n" + skillMethodSystem
 	}
 	if projectSellingPoints {
-		system = projectSellingPointsSystem
+		system = projectSellingPointsInstructions(sellingPointsPolicy)
 	} else if shortDescriptionPilot {
 		system = shortDescriptionPilotSystem
 	} else if m.content {
@@ -497,6 +497,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		return result, agent.ErrUnavailable
 	}
 	p.text.InvocationID = in.InvocationID
+	shortSellingPointsCount := aicapability.BailianShortSellingPointsCount(p.profile.AdapterPolicyVersion)
 	var action agent.Action
 	var citations []agent.ContextCitationRef
 	validate := func(raw string) error {
@@ -507,7 +508,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		}
 		var decodeErr error
 		if projectSellingPoints {
-			action, decodeErr = decodeProjectSellingPoints(raw)
+			action, decodeErr = decodeProjectSellingPointsForCount(raw, shortSellingPointsCount)
 		} else {
 			action, decodeErr = decodeModelAction(raw)
 		}
@@ -551,8 +552,12 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		if err != nil {
 			return nil, err
 		}
-		if _, err = m.snapshots.CheckRegisteredTextExecutionMode(gateCtx, identity, in.ConfigurationSnapshotRef, in.ModeSnapshotRef); err != nil {
+		mode, err := m.snapshots.CheckRegisteredTextExecutionMode(gateCtx, identity, in.ConfigurationSnapshotRef, in.ModeSnapshotRef)
+		if err != nil {
 			return nil, err
+		}
+		if shortSellingPointsCount != 0 && mode.Mode != agent.ModeDefault {
+			return nil, agent.ErrUnavailable
 		}
 		if !in.WorkbenchContextRef.Absent() {
 			if m.workbench == nil {

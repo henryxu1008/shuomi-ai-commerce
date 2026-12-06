@@ -28,11 +28,14 @@ func scopedWorkbenchContentProfile(profile aicapability.ModelProfile, projectSte
 		!selected.Parameters.SellingPointsOnly() || work.TemplateID != "" || work.KnowledgeBaseID != "" {
 		return agentconfig.ScopedContentProfile(profile)
 	}
-	if sellingPrompt == agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion {
+	if aicapability.IsBailianNonThinkingSellingPointsPolicy(agentconfig.BailianProjectSellingPointsPolicyForPrompt(sellingPrompt)) {
 		if work.TextSkill != nil || len(work.ChatImages) != 0 || work.ShortDescriptionPilot {
 			return agentconfig.ScopedContentProfile(profile)
 		}
 		if selected.Parameters.TargetLanguage != "en-US" {
+			if aicapability.BailianShortSellingPointsCount(agentconfig.BailianProjectSellingPointsPolicyForPrompt(sellingPrompt)) != 0 {
+				return agentconfig.ScopedContentProfile(profile)
+			}
 			sellingPrompt = agentconfig.BailianProjectSellingPointsPromptVersion
 		}
 	}

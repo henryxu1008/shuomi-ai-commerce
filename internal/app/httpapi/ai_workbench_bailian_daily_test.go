@@ -276,9 +276,13 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				answer = "- Prepare the sales notes."
 				break
 			}
-			if strings.Contains(wire.Instructions, "never draft product copy") {
-				require.JSONEq(t, aicapability.BailianBriefProjectStepTextFormat, string(wire.Text))
-				require.Contains(t, wire.Instructions, "never draft product copy")
+			countedPlan := strings.Contains(wire.Instructions, "count is 1 or 2 only if requested explicitly")
+			if strings.Contains(wire.Instructions, "never draft product copy") || countedPlan {
+				format := aicapability.BailianBriefProjectStepTextFormat
+				if countedPlan {
+					format = aicapability.BailianSellingPointsProjectStepTextFormat
+				}
+				require.JSONEq(t, format, string(wire.Text))
 				var input struct{ History [][2]string }
 				require.NoError(t, json.Unmarshal([]byte(wire.Input), &input))
 				switch input.History[len(input.History)-1][1] {
@@ -295,6 +299,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				}
 				if strings.Contains(wire.Input, `"sellingPoints":true`) {
 					require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
+					count := 0
 					switch input.History[len(input.History)-1][1] {
 					case "核验历史英文卖点方案":
 						answer = `{"mode":"READY","text":"核验历史英文卖点方案"}`
@@ -307,10 +312,15 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 							{"USER", "确认使用近期对话生成英文卖点"},
 						}, input.History)
 						answer = `{"mode":"READY","text":"生成英文卖点供审核"}`
-					case "重新生成英文卖点供审核":
-						answer = `{"mode":"READY","text":"重新生成英文卖点供审核"}`
+					case "重新生成两条英文卖点供审核":
+						require.True(t, countedPlan)
+						count = 2
+						answer = `{"mode":"READY","text":"重新生成两条英文卖点供审核"}`
 					default:
 						answer = `{"mode":"READY","text":"生成英文卖点供审核"}`
+					}
+					if countedPlan {
+						answer = strings.TrimSuffix(answer, "}") + fmt.Sprintf(`,"count":%d}`, count)
 					}
 					break
 				}
@@ -365,7 +375,13 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		case 500:
 			require.Contains(t, wire.Input, "RemainingDecisions")
 			if len(wire.Text) != 0 {
-				require.JSONEq(t, aicapability.BailianProjectSellingPointsTextFormat, string(wire.Text))
+				countedOutput := strings.Contains(wire.Input, "重新生成两条英文卖点供审核")
+				expectedFormat := aicapability.BailianProjectSellingPointsTextFormat
+				if countedOutput {
+					expectedFormat = aicapability.BailianSellingPointsFormat(aicapability.BailianProjectTwoShortSellingPointsPolicy)
+					require.Contains(t, wire.Instructions, "exactly 2 concise selling points")
+				}
+				require.JSONEq(t, expectedFormat, string(wire.Text))
 				require.Contains(t, wire.Input, "Reviewed own product title")
 				require.Contains(t, wire.Input, "Capacity: 600 mL. Material: stainless steel.")
 				require.Contains(t, wire.Input, "product.canonical.inspect")
@@ -373,7 +389,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				if strings.Contains(wire.Input, "核验卖点回执待定") {
 					return nil, io.ErrUnexpectedEOF
 				}
-				if !strings.Contains(wire.Input, "重新生成英文卖点供审核") {
+				if !countedOutput {
 					answer = `{"mode":"PROPOSE","selling_points":"incorrect type","evidence_ids":[],"unresolved":[]}`
 					break
 				}

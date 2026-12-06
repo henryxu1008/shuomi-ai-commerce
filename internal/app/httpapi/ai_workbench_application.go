@@ -431,6 +431,15 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		} else if projectStep {
 			routeInput.ChatProjectStep = true
 			structuredPolicy = aicapability.BailianBriefProjectStepPolicy
+			if executionProfile.PromptVersion == agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion {
+				mode, modeErr := p.agent.configuration.ReadExecutionMode(ctx, agent.ExecutionIdentity{
+					OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
+				}, p.agent.modeSubject())
+				if modeErr == nil && mode.Mode == agent.ModeDefault {
+					structuredPolicy = aicapability.BailianSellingPointsProjectStepPolicy
+					routeInput.Profile.AdapterPolicyVersion = structuredPolicy
+				}
+			}
 		}
 		if structuredPolicy != "" {
 			route, routeErr = p.routes.Resolve(ctx, routeInput)
@@ -440,7 +449,8 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			profile = route.Profile
 		}
 	}
-	recentHistoryAllowed := projectStep && profile.AdapterPolicyVersion == aicapability.BailianBriefProjectStepPolicy &&
+	planningPolicy, _ := aicapability.LookupBailianPlanningPolicy(profile.AdapterPolicyVersion)
+	recentHistoryAllowed := projectStep && planningPolicy.Scope == aicapability.BailianPlanningProjectStep && planningPolicy.Brief &&
 		executionProfile.PromptVersion == agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion
 	if input.UseRecentProjectHistory && !recentHistoryAllowed {
 		return nil, aiworkbench.ErrProposalStale
@@ -607,7 +617,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	}
 	recentHistory := command.WorkScope.HistoryStartSequence != 0
 	if recentHistory && (frozen == nil || frozen.Scope.Kind != "project" ||
-		profile.AdapterPolicyVersion != aicapability.BailianBriefProjectStepPolicy) {
+		planning.Scope != aicapability.BailianPlanningProjectStep || !planning.Brief) {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	if frozen != nil && frozen.Scope.Kind == "project" {
@@ -616,10 +626,18 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			if err != nil || !managed && planning.Scope == aicapability.BailianPlanningProjectStep {
 				return governed.ErrNotDispatched
 			}
-			if recentHistory {
+			if recentHistory || planning.SellingPointsCount {
 				execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
 				if err != nil || scopedWorkbenchContentProfile(execution, managed, selected,
 					agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion).PromptVersion != agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion {
+					return governed.ErrNotDispatched
+				}
+			}
+			if planning.SellingPointsCount {
+				mode, err := p.agent.configuration.ReadExecutionMode(gateCtx, agent.ExecutionIdentity{
+					OrganizationID: command.Scope.OrganizationID, ActorID: command.Scope.ActorID, MemberID: command.MemberID,
+				}, p.agent.modeSubject())
+				if err != nil || mode.Mode != agent.ModeDefault {
 					return governed.ErrNotDispatched
 				}
 			}
@@ -647,7 +665,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	}
 	terminal := aiworkbench.PlanTerminal{AssistantText: decision.AssistantText, Mode: decision.Mode, GoalSummary: decision.GoalSummary}
 	if decision.Mode == aiworkbench.PlanReady {
-		proposal, buildErr := p.buildProposal(ctx, command, decision.GoalSummary)
+		proposal, buildErr := p.buildProposalForSellingPoints(ctx, command, decision.GoalSummary, decision.SellingPointsCount)
 		if buildErr != nil {
 			return aiworkbench.PlanTerminal{AssistantText: contentPreflightClarification(buildErr), Mode: aiworkbench.PlanClarify}, nil
 		}
@@ -657,6 +675,10 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 }
 
 func (p *workbenchPlanner) buildProposal(ctx context.Context, c aiworkbench.PlanningCommand, goal string) (aiworkbench.ExecutionProposal, error) {
+	return p.buildProposalForSellingPoints(ctx, c, goal, 0)
+}
+
+func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c aiworkbench.PlanningCommand, goal string, sellingPointsCount int) (aiworkbench.ExecutionProposal, error) {
 	i, err := p.agent.freshChatIdentity(ctx)
 	if err != nil || i.TenantID != c.Scope.OrganizationID || i.UserID != c.Scope.ActorID {
 		return aiworkbench.ExecutionProposal{}, review.ErrForbidden
@@ -692,7 +714,11 @@ func (p *workbenchPlanner) buildProposal(ctx context.Context, c aiworkbench.Plan
 		return aiworkbench.ExecutionProposal{}, err
 	}
 	if !c.ScopeRef().Absent() {
-		profile = scopedWorkbenchContentProfile(profile, projectStep, c.WorkScope, agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion)
+		sellingPrompt := agentconfig.BailianProjectSellingPointsPromptForCount(sellingPointsCount)
+		profile = scopedWorkbenchContentProfile(profile, projectStep, c.WorkScope, sellingPrompt)
+	}
+	if sellingPointsCount != 0 && aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion) != sellingPointsCount {
+		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
 	}
 	if agentconfig.IsBailianProjectSellingPointsPrompt(profile.PromptVersion) {
 		if !projectStep || i.EffectiveMemberID != c.MemberID {
@@ -713,6 +739,9 @@ func (p *workbenchPlanner) buildProposal(ctx context.Context, c aiworkbench.Plan
 	mode, err := p.agent.configuration.ReadExecutionMode(ctx, agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}, p.agent.modeSubject())
 	if err != nil {
 		return aiworkbench.ExecutionProposal{}, err
+	}
+	if sellingPointsCount != 0 && mode.Mode != agent.ModeDefault {
+		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
 	}
 	proposal := aiworkbench.ExecutionProposal{WorkbenchContextRef: c.ScopeRef(), Kind: "product.title.optimize", Scope: c.Scope, GoalSummary: goal,
 		OperationID: binding.ContextID, ProductKey: binding.ProductKey, CatalogVersion: binding.CatalogVersion,
@@ -917,7 +946,8 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		if mode.Revision != p.ObservedModeRevision {
+		if mode.Revision != p.ObservedModeRevision ||
+			aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion) != 0 && mode.Mode != agent.ModeDefault {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
 		workContext, err := a.authorizedContentWorkbenchInput(ctx, identity, p.WorkbenchContextRef)

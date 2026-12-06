@@ -1328,11 +1328,27 @@ it("confirms a content proposal without exposing internal execution units",async
  render(tree());expect(await screen.findByRole("button",{name:"确认并创建任务"})).toBeEnabled();
  expect(screen.queryByRole("link",{name:"设为定时任务"})).toBeNull();expect(fixture.request.mock.calls.some(([input])=>input.route==="schedule-availability")).toBe(false);
  expect(screen.getByText("en-US · 描述、卖点")).toBeVisible();
+ expect(screen.queryByText("卖点条数")).not.toBeInTheDocument();
  expect(screen.getByText("平台渠道按用量扣 AI 点数，企业自有渠道由厂商计费。模型规划不会直接修改商品。")).toBeVisible();
  expect(screen.getByText(/企业自有，不消耗硕米 AI 点数/)).toBeVisible();
  expect(screen.queryByText(/6000 tokens|1000 μCNY|3 次模型调用/)).not.toBeInTheDocument();
  fixture.context.aiWorkbenchExecutionReadiness="NEEDS_CONFIGURATION";
  cleanup();render(tree());expect(await screen.findByRole("button",{name:"确认并创建任务"})).toBeDisabled();
+});
+
+it("shows the frozen number of short selling points before confirmation", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const proposal = {id: operationId, digest: "a".repeat(64), sourceSequence: 1, kind: "product.content.localize",
+    goalSummary: "用已核实资料写英文卖点", sellingPointsCount: 2, detailsAvailable: true,
+    executionProfileReady: true, executionAuthorized: true, humanReviewRequired: true};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation, messages: [{ID: operationId, Sequence: 1, Author: "USER",
+      Content: "用已核实资料写两条英文卖点", CreatedAt: conversation.CreatedAt}], proposals: [proposal], before: ""};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  expect(await screen.findByText("2 条简短卖点")).toBeVisible();
+  expect(screen.getByRole("button", {name: "确认并创建任务"})).toBeEnabled();
 });
 
 it("keeps the proposal and reuses its confirmation key after a point shortage", async () => {

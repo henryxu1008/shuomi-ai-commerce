@@ -41,6 +41,31 @@ func TestModelActionStrictRejectionDistinguishesProtocolFailures(t *testing.T) {
 	}
 }
 
+func TestShortProjectSellingPointsEnforceFrozenCount(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		accepted  bool
+	}{
+		{"two points", `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel body"],"evidence_ids":["canonical"],"unresolved":[]}`, true},
+		{"one point", `{"mode":"PROPOSE","selling_points":["600 mL capacity"],"evidence_ids":["canonical"],"unresolved":[]}`, false},
+		{"three points", `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel body","Steel construction"],"evidence_ids":["canonical"],"unresolved":[]}`, false},
+		{"too long", `{"mode":"PROPOSE","selling_points":["` + strings.Repeat("a", 97) + `","Stainless steel body"],"evidence_ids":["canonical"],"unresolved":[]}`, false},
+		{"duplicate citation", `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel body"],"evidence_ids":["canonical","canonical"],"unresolved":[]}`, false},
+		{"insufficient facts", `{"mode":"INTERRUPT","selling_points":[],"evidence_ids":[],"unresolved":["Not enough verified facts"]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			action, err := decodeProjectSellingPointsForCount(tc.raw, 2)
+			if tc.accepted {
+				require.NoError(t, err)
+				require.NotEmpty(t, action.Kind)
+				return
+			}
+			require.ErrorIs(t, err, governed.ErrInvalid)
+			require.Equal(t, agent.Action{}, action)
+		})
+	}
+}
+
 func TestModelActionRejectionLogContainsOnlyProtocolMetadata(t *testing.T) {
 	logger := logrus.StandardLogger()
 	previousHooks := logger.ReplaceHooks(make(logrus.LevelHooks))

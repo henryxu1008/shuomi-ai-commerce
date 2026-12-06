@@ -303,11 +303,12 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if IsBailianProjectSellingPointsPolicy(input.Profile.AdapterPolicyVersion) {
 		if input.Operation != OperationProductContentDecision || input.Profile.AdapterKind != "bailian-responses" ||
 			input.Profile.BillingMode == ModelUsageOnly || input.Image != nil || len(input.Images) != 0 ||
-			input.Profile.AdapterPolicyVersion == BailianProjectSellingPointsNonThinkingPolicy && input.Profile.BillingMode != ModelPlatformPoints {
+			IsBailianNonThinkingSellingPointsPolicy(input.Profile.AdapterPolicyVersion) && input.Profile.BillingMode != ModelPlatformPoints {
 			return TextQuote{}, ErrTextEnvelope
 		}
-		promptBound += int64(len(BailianProjectSellingPointsTextFormat))
-		wireBound += len(BailianProjectSellingPointsTextFormat)
+		formatBytes := len(BailianSellingPointsFormat(input.Profile.AdapterPolicyVersion))
+		promptBound += int64(formatBytes)
+		wireBound += formatBytes
 	}
 	version := input.Profile.AdapterPolicyVersion
 	planning, structured := LookupBailianPlanningPolicy(version)

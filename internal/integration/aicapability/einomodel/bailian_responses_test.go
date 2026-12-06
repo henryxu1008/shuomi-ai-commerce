@@ -163,6 +163,7 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 	const fullFacts = aicapability.BailianGeneralProductFactsPolicy
 	const sellingPoints = aicapability.BailianProjectSellingPointsPolicy
 	const nonThinkingSelling = aicapability.BailianProjectSellingPointsNonThinkingPolicy
+	const shortSelling = aicapability.BailianProjectTwoShortSellingPointsPolicy
 	const rejectedGeneralJSON = "brief general rejected JSON"
 	for _, tc := range []struct {
 		name, fields, policy, effort string
@@ -198,6 +199,8 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 		{"non-thinking selling truncated", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1082,"output_tokens":500,"total_tokens":1582}`, nonThinkingSelling, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
 		{"non-thinking selling empty", `"status":"completed","usage":{"input_tokens":1082,"output_tokens":20,"total_tokens":1102}`, nonThinkingSelling, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 20},
 		{"non-thinking selling unknown", `"status":"completed","usage":{"input_tokens":1082,"output_tokens":20,"total_tokens":1103}`, nonThinkingSelling, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
+		{"short selling truncated", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":909,"output_tokens":500,"total_tokens":1409}`, shortSelling, "none", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
+		{"short selling unknown", `"status":"completed","usage":{"input_tokens":909,"output_tokens":20,"total_tokens":930}`, shortSelling, "none", aicapability.InvocationDispatched, ErrOutcomeUnknown, 0},
 		{"selling points medium accepts reasoning item", strings.Replace(success, `"output":[`, `"output":[{"type":"reasoning"},`, 1) + `}`, sellingPoints, "medium", aicapability.InvocationSucceeded, nil, 22},
 		{"selling points at cap without a stop reason", `"status":"completed","usage":{"input_tokens":1082,"output_tokens":500,"total_tokens":1582}`, sellingPoints, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
 		{"selling points explicitly truncated", `"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1082,"output_tokens":500,"total_tokens":1582,"output_tokens_details":{"reasoning_tokens":500}}`, sellingPoints, "medium", aicapability.InvocationUsageObservedFailed, ErrObservedInvalidSettled, 500},
@@ -224,7 +227,8 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			if tc.policy == projectPlan {
 				operation = aicapability.OperationAIWorkbenchProjectPlan
 			}
-			if tc.policy == sellingPoints || tc.policy == nonThinkingSelling {
+			selling := aicapability.IsBailianProjectSellingPointsPolicy(tc.policy)
+			if selling {
 				operation = aicapability.OperationProductContentDecision
 				p.MaximumPromptTokens, p.MaximumCompletionTokens = 8000, 500
 				require.True(t, ValidRouteShape(p, operation))
@@ -253,11 +257,18 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
 				Operation: operation, InvocationID: "bailian-fixture", System: "system", Prompt: "prompt", Profile: p,
 				ChatProjectStep: projectPlanning, ChatGeneralProduct: generalPlanning, ChatGeneralProductFacts: tc.policy == fullFacts}
-			if tc.policy == sellingPoints || tc.policy == nonThinkingSelling {
+			if selling {
 				input.AgentRunID = "fixture-run"
 			}
 			quote, err := aicapability.QuoteText(input)
 			require.NoError(t, err)
+			if tc.policy == shortSelling {
+				baseline := input
+				baseline.Profile.AdapterPolicyVersion = aicapability.BailianProjectOneShortSellingPointPolicy
+				one, err := aicapability.QuoteText(baseline)
+				require.NoError(t, err)
+				require.NotEqual(t, one.InputHash, quote.InputHash)
+			}
 			if tc.policy == nonThinkingSelling {
 				baseline := input
 				baseline.Profile.AdapterPolicyVersion = BailianResponsesPolicy
@@ -342,9 +353,9 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 						require.True(t, wire.Text.Format.Strict)
 						require.Equal(t, "object", wire.Text.Format.Schema["type"])
 						require.Equal(t, false, wire.Text.Format.Schema["additionalProperties"])
-					} else if tc.policy == sellingPoints || tc.policy == nonThinkingSelling {
+					} else if selling {
 						require.JSONEq(t, fmt.Sprintf(`{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":%q},"max_output_tokens":500,"store":false,"background":false,"text":%s}`,
-							tc.effort, aicapability.BailianProjectSellingPointsTextFormat), string(body))
+							tc.effort, aicapability.BailianSellingPointsFormat(tc.policy)), string(body))
 					} else {
 						require.JSONEq(t, fmt.Sprintf(`{"model":"qwen4-max","input":"prompt","instructions":"system","reasoning":{"effort":%q},"max_output_tokens":32,"store":false,"background":false}`, tc.effort), string(body))
 					}
@@ -415,9 +426,9 @@ func TestBailianResponsesExecutorSettlesFinalUsageOnce(t *testing.T) {
 			switch tc.name {
 			case "selling points at cap without a stop reason", "invalid_completed_output", "selling points whitespace only", "non-thinking selling empty":
 				require.Equal(t, "text_output_empty", last.ErrorCode)
-			case "selling points explicitly truncated", "output_token_limit", "non-thinking selling truncated":
+			case "selling points explicitly truncated", "output_token_limit", "non-thinking selling truncated", "short selling truncated":
 				require.Equal(t, "text_output_limit", last.ErrorCode)
-			case "selling points stop unconfirmed", "response_not_completed", "cap":
+			case "selling points stop unconfirmed", "response_not_completed", "cap", "short selling unknown":
 				require.Empty(t, last.ErrorCode)
 			case rejectedGeneralJSON:
 				require.Equal(t, "text_output_format_invalid", last.ErrorCode)

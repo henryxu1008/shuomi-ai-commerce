@@ -64,7 +64,7 @@ func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, profile ai
 	policy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion)
 	if policy == "" || profile.AdapterPolicyVersion != policy ||
 		!limits.Valid() || !selection.SellingPointsOnly() || !agent.ValidGoalSummary(goal) || workContext == nil ||
-		policy == aicapability.BailianProjectSellingPointsNonThinkingPolicy && selection.TargetLanguage != "en-US" {
+		aicapability.IsBailianNonThinkingSellingPointsPolicy(policy) && selection.TargetLanguage != "en-US" {
 		return agent.ErrInvalid
 	}
 	evidence := []boundedContentEvidence{{Tool: contentagent.CanonicalEvidenceTool(), Output: canonicalText}}
@@ -76,7 +76,7 @@ func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, profile ai
 	quote, err := aicapability.QuoteText(aicapability.TextInputIdentity{
 		OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID,
 		Operation: aicapability.OperationProductContentDecision, AgentRunID: strings.Repeat("0", 36),
-		System: projectSellingPointsSystem, Prompt: string(prompt), Profile: profile,
+		System: projectSellingPointsInstructions(policy), Prompt: string(prompt), Profile: profile,
 	})
 	if errors.Is(err, aicapability.ErrTextInputLimit) {
 		return agent.ErrContentInputLimit

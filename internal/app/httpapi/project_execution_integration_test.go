@@ -248,8 +248,17 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 			require.NoError(t, err)
 			var profile aicapability.ModelProfile
 			require.NoError(t, json.Unmarshal(proposal.ExecutionModelProfile, &profile))
-			require.Equal(t, "product-content-bailian-project-selling-points-v2", profile.PromptVersion)
-			require.Equal(t, "bailian-responses-no-thinking-project-selling-points-v2", profile.AdapterPolicyVersion)
+			count := 0
+			if body["content"] == "重新生成两条英文卖点供审核" {
+				count = 2
+			}
+			require.Equal(t, agentconfig.BailianProjectSellingPointsPromptForCount(count), profile.PromptVersion)
+			require.Equal(t, agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion), profile.AdapterPolicyVersion)
+			if count != 0 {
+				require.Contains(t, string(raw), `"sellingPointsCount":2`)
+			} else {
+				require.NotContains(t, string(raw), `"sellingPointsCount"`)
+			}
 			require.EqualValues(t, 8000, profile.MaximumPromptTokens)
 			require.EqualValues(t, 500, profile.MaximumCompletionTokens)
 			return workbenchChatBase + "/" + chatID + "/proposals/" + plan.ProposalID + "/confirm"
@@ -489,7 +498,7 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, beforeRetry, calls.Load())
 
 		retryPath := planSelling(retryLink, uuid.NewString(),
-			map[string]any{"content": "重新生成英文卖点供审核", "taskSelection": selection})
+			map[string]any{"content": "重新生成两条英文卖点供审核", "taskSelection": selection})
 		success := taskDetails("POST", retryPath, uuid.NewString(), 200)
 		require.NotEqual(t, failedTask.ID, success.ID)
 		require.Equal(t, aiworkbench.TaskWaitingConfirmation, success.State, success.Reason)

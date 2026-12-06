@@ -27,6 +27,13 @@ func TestScopedWorkbenchContentProfileRestrictsNonThinkingSellingPoints(t *testi
 	expected := base
 	expected.PromptVersion, expected.AdapterPolicyVersion = current, aicapability.BailianProjectSellingPointsNonThinkingPolicy
 	require.Equal(t, expected, scopedWorkbenchContentProfile(base, true, work, current))
+	for _, count := range []int{1, 2} {
+		prompt := agentconfig.BailianProjectSellingPointsPromptForCount(count)
+		selected := scopedWorkbenchContentProfile(base, true, work, prompt)
+		require.Equal(t, prompt, selected.PromptVersion)
+		require.Equal(t, count, aicapability.BailianShortSellingPointsCount(selected.AdapterPolicyVersion))
+		require.Equal(t, agentconfig.ScopedContentProfile(base), scopedWorkbenchContentProfile(base, false, work, prompt))
+	}
 	require.Equal(t, agentconfig.ScopedContentProfile(base), scopedWorkbenchContentProfile(base, false, work, current))
 	for _, tc := range []struct {
 		name   string
@@ -66,4 +73,6 @@ func TestScopedWorkbenchContentProfileRestrictsNonThinkingSellingPoints(t *testi
 	expected.AdapterPolicyVersion = aicapability.BailianProjectSellingPointsPolicy
 	require.Equal(t, expected, scopedWorkbenchContentProfile(base, true, work, expected.PromptVersion))
 	require.Equal(t, expected, scopedWorkbenchContentProfile(base, true, work, current))
+	short := agentconfig.BailianProjectSellingPointsPromptForCount(2)
+	require.Equal(t, agentconfig.ScopedContentProfile(base), scopedWorkbenchContentProfile(base, true, work, short))
 }
