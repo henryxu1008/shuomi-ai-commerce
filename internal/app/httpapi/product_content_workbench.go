@@ -39,9 +39,10 @@ func (a *productAgentApplication) authorizeWorkbenchReview(ctx context.Context, 
 
 type workbenchQuoteKey struct{}
 type workbenchQuote struct {
-	ref     agent.WorkbenchContextRef
-	key     string
-	binding agent.Binding
+	ref                agent.WorkbenchContextRef
+	key                string
+	binding            agent.Binding
+	checkInitialPoints bool
 }
 
 func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Context, identity agent.ExecutionIdentity, ref agent.WorkbenchContextRef, key string, binding agent.Binding, send bool) (any, error) {
@@ -53,7 +54,7 @@ func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Contex
 	// T1 quote has not created a Task. Its exact, server-only authorization
 	// is never accepted for a send or for subsequent runtime work.
 	preview, ok := ctx.Value(workbenchQuoteKey{}).(workbenchQuote)
-	if !ok || send || preview != (workbenchQuote{ref, key, binding}) {
+	if !ok || send || preview.ref != ref || preview.key != key || preview.binding != binding {
 		task, err := w.store.TaskForExecution(ctx, owner, key)
 		if err != nil || task.ScheduledOccurrenceID == "" && task.ConversationID != ref.ConversationID || task.WorkbenchContextRef != ref {
 			return nil, agent.ErrUnavailable

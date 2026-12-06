@@ -1284,6 +1284,39 @@ it("confirms a content proposal without exposing internal execution units",async
  cleanup();render(tree());expect(await screen.findByRole("button",{name:"确认并创建任务"})).toBeDisabled();
 });
 
+it("keeps the proposal and reuses its confirmation key after a point shortage", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const taskId = "5892474d-1c8a-47e4-9550-45ed946e8197";
+  const proposal = { id: operationId, digest: "a".repeat(64), sourceSequence: 1, kind: "product.content.localize",
+    goalSummary: "拟写英文描述", taskSelection: { subject: {kind:"own_product", id:operationId, catalogVersion:"3",
+      publicationId:"effective-publication"}, capability:"product.content.localize", parameters:{targetLanguage:"en-US",description:true}},
+    detailsAvailable:true, executionProfileReady:true, executionAuthorized:true, humanReviewRequired:true };
+  let funded = false;
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation, messages:[{ID:operationId,Sequence:1,Author:"USER",
+      Content:"拟写英文描述",CreatedAt:conversation.CreatedAt}], proposals:[proposal], before:""};
+    if (route === "confirm") {
+      if (!funded) throw new AIWorkbenchError("CONTENT_POINTS_INSUFFICIENT", undefined, undefined, undefined, "6447001");
+      return {task:{id:taskId}};
+    }
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  const view = render(tree());
+  const confirm = await screen.findByRole("button", {name:"确认并创建任务"});
+  fireEvent.click(confirm);
+  expect(await screen.findByText("启动生成需预留 6.447001 AI 点。补足额度后，可确认原方案。")).toBeVisible();
+  expect(confirm).toBeEnabled();
+  expect(fixture.push).not.toHaveBeenCalled();
+  view.unmount();
+  funded = true;
+  render(tree());
+  fireEvent.click(await screen.findByRole("button", {name:"确认并创建任务"}));
+  await waitFor(() => expect(fixture.push).toHaveBeenCalledWith(`/workbench/ai/tasks/${taskId}`));
+  const attempts = fixture.request.mock.calls.filter(([input]) => input.route === "confirm");
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1][0].key).toBe(attempts[0][0].key);
+});
+
 const firstStore = "77777777-7777-4777-8777-777777777777";
 const secondStore = "88888888-8888-4888-8888-888888888888";
 const projectId = "22222222-2222-4222-8222-222222222222";

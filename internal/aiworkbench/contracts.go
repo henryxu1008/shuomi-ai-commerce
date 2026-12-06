@@ -29,6 +29,15 @@ type Scope struct {
 	ActorID        string
 }
 
+// ContentPointsInsufficientError is a confirmation rejection before task creation.
+type ContentPointsInsufficientError struct {
+	RequiredMicropoints int64
+}
+
+func (*ContentPointsInsufficientError) Error() string {
+	return "insufficient AI points for the first product content decision"
+}
+
 type Conversation struct {
 	BusinessScope    *BusinessScope `json:"businessScope,omitempty"`
 	ID               string

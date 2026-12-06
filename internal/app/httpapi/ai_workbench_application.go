@@ -399,7 +399,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		executionProfile = scopedWorkbenchContentProfile(executionProfile, projectStep, input.WorkScope())
 	}
 	if executionProfile.PromptVersion == agentconfig.BailianProjectSellingPointsPromptVersion {
-		evidence, readErr := p.agent.workbenchSellingPointsEvidence(ctx, identity, binding)
+		evidence, readErr := p.agent.workbenchCanonicalText(ctx, agent.ExecutionIdentity{
+			OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
+		}, binding)
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -896,7 +898,14 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		}
 	}
 	if !p.WorkbenchContextRef.Absent() {
-		requestCtx = context.WithValue(requestCtx, workbenchQuoteKey{}, workbenchQuote{p.WorkbenchContextRef, key, binding})
+		checkPoints := !manualOnly && einoplanner.IsGeneralScopeWithoutStore(&frozen) &&
+			p.TemplateID == "" && p.KnowledgeBaseID == "" && p.ContextKind == "own_product" &&
+			p.ContentSelection.TargetLanguage == "en-US" && p.ContentSelection.DescriptionOnly() &&
+			profile.ModelID == "qwen4-max" && profile.AdapterKind == string(governed.AdapterBailianResponses) &&
+			profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion && profile.BillingMode == aicapability.ModelPlatformPoints
+		requestCtx = context.WithValue(requestCtx, workbenchQuoteKey{}, workbenchQuote{
+			ref: p.WorkbenchContextRef, key: key, binding: binding, checkInitialPoints: checkPoints,
+		})
 	}
 	var manual []bool
 	if manualOnly {

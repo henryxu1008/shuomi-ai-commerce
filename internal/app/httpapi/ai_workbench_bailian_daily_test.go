@@ -316,7 +316,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				if strings.Contains(wire.Input, "Plan an English description for the saved crew neck shirt.") {
 					require.Equal(t, [][2]string{{"USER", "Plan an English description for the saved crew neck shirt."}}, input.History)
 					require.Contains(t, wire.Input, `"task_selection":{"targetLanguage":"en-US","description":true}`)
-					require.Contains(t, wire.Input, `"description":"Cotton jersey with a ribbed crew neck. Saved care: machine wash cold."`)
+					require.Contains(t, wire.Input, `"description":"Cotton jersey with a \"ribbed\" crew neck. Saved care: machine wash cold."`)
 					for _, sku := range []string{"black-m", "black-l", "white-m"} {
 						require.Contains(t, wire.Input, `"sku":"`+sku+`"`)
 					}
@@ -365,6 +365,11 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 					&http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "selling_points")), &shaped))
 				answer = fmt.Sprintf(`{"mode":"PROPOSE","selling_points":%s,"evidence_ids":[%q],"unresolved":[]}`,
 					shaped.Candidate.Changes[0].Value, shaped.Candidate.Changes[0].EvidenceIDs[0])
+			} else if strings.Contains(wire.Input, "按已保存规格拟写英文描述") {
+				require.Contains(t, wire.Input, "Cotton jersey")
+				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
+				require.NoError(t, err)
+				answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "description")
 			} else if strings.Contains(wire.Input, "根据已选资料拟写英文标题") {
 				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
 				require.NoError(t, err)

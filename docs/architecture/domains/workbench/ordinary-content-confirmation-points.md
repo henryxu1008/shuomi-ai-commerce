@@ -1,6 +1,6 @@
 # 普通商品描述确认前核对 AI 点数
 
-> #1783 后续切片 · Independent Architecture · 待独立评审。主线基线 `b9e27a7755c8ace84ba536e39ce35c6349022245`。
+> #1783 后续切片 · Independent Architecture · IMPLEMENTATION_READY（离线实现）。独立 R2 复核提交 `15fa449f6daa45c9538279dbcd09b5f16290bd37`，主线基线 `b9e27a7755c8ace84ba536e39ce35c6349022245`。
 
 ## 用户结果与范围
 

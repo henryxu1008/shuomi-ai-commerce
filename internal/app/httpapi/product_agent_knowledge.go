@@ -316,11 +316,18 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	if span := trace.SpanContextFromContext(ctx); span.IsValid() {
 		initial.TraceID = span.TraceID().String()
 	}
-	if _, err := a.model.Quote(ctx, initial.ModelInput(a.definition)); err != nil {
-		if errors.Is(err, aicapability.ErrTextEnvelope) {
+	modelInput := initial.ModelInput(a.definition)
+	var quoteErr error
+	if preview, ok := ctx.Value(workbenchQuoteKey{}).(workbenchQuote); ok && preview.checkInitialPoints {
+		quoteErr = a.checkWorkbenchDescriptionPoints(ctx, identity, binding, modelInput)
+	} else {
+		_, quoteErr = a.model.Quote(ctx, modelInput)
+	}
+	if quoteErr != nil {
+		if errors.Is(quoteErr, aicapability.ErrTextEnvelope) {
 			return agent.Request{}, knowledge.ErrContextTooLarge
 		}
-		return agent.Request{}, err
+		return agent.Request{}, quoteErr
 	}
 	return request, nil
 }

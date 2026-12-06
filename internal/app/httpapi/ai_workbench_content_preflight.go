@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
@@ -30,9 +31,9 @@ func scopedWorkbenchContentProfile(profile aicapability.ModelProfile, projectSte
 	return agentconfig.ScopedContentProfileForPrompt(profile, prompt)
 }
 
-func (a *productAgentApplication) workbenchSellingPointsEvidence(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding) (json.RawMessage, error) {
+func (a *productAgentApplication) workbenchCanonicalText(ctx context.Context, identity agent.ExecutionIdentity, binding agent.Binding) (json.RawMessage, error) {
 	fresh, err := a.freshIdentity(ctx)
-	if err != nil || fresh.TenantID != identity.TenantID || fresh.UserID != identity.UserID || fresh.EffectiveMemberID != identity.EffectiveMemberID {
+	if err != nil || fresh.TenantID != identity.OrganizationID || fresh.UserID != identity.ActorID || fresh.EffectiveMemberID != identity.MemberID {
 		return nil, review.ErrForbidden
 	}
 	source, err := a.ownSource(ctx, fresh, binding.ContextID, &ownSourceSelection{binding.CatalogVersion, binding.PublicationID})
@@ -50,13 +51,28 @@ func (a *productAgentApplication) workbenchSellingPointsEvidence(ctx context.Con
 }
 
 func (a *productAgentApplication) checkWorkbenchSellingPointsQuote(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any) error {
-	evidence, err := a.workbenchSellingPointsEvidence(ctx, identity, binding)
+	actor := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
+	evidence, err := a.workbenchCanonicalText(ctx, actor, binding)
 	if err != nil {
 		return err
 	}
-	return texteino.CheckProjectSellingPointsQuote(agent.ExecutionIdentity{
-		OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
-	}, profile, limits, selection, goal, workContext, evidence)
+	return texteino.CheckProjectSellingPointsQuote(actor, profile, limits, selection, goal, workContext, evidence)
+}
+
+func (a *productAgentApplication) checkWorkbenchDescriptionPoints(ctx context.Context, identity agent.ExecutionIdentity, binding agent.Binding, input agent.ModelInput) error {
+	evidence, err := a.workbenchCanonicalText(ctx, identity, binding)
+	if err != nil {
+		return err
+	}
+	required, err := a.model.QuoteInitialDescriptionPoints(ctx, input, evidence)
+	if err != nil {
+		return err
+	}
+	err = a.checkAgentModelPoints(ctx, identity, required, orgresource.ErrInsufficientBalance)
+	if errors.Is(err, orgresource.ErrInsufficientBalance) || errors.Is(err, orgresource.ErrMemberLimitExceeded) || errors.Is(err, orgresource.ErrMemberLimitUnavailable) {
+		return &aiworkbench.ContentPointsInsufficientError{RequiredMicropoints: required}
+	}
+	return err
 }
 
 func contentPreflightClarification(err error) string {
