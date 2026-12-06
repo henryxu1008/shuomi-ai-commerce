@@ -96,7 +96,7 @@ it("preserves unaccepted-message evidence only on the corresponding submit error
  }
 });
 
-it.each([["INPUT_TOO_LARGE",413],["PROJECT_STEP_NOT_AVAILABLE",409]] as const)("only preserves explicit %s rejection proof for a submitted message",async(code,status)=>{
+it.each([["INPUT_TOO_LARGE",413],["CONTENT_INPUT_TOO_LARGE",413],["CONTENT_EVIDENCE_TOO_LARGE",413],["PROJECT_STEP_NOT_AVAILABLE",409]] as const)("only preserves explicit %s rejection proof for a submitted message",async(code,status)=>{
  for(const contract of ["ai-message","ai-chat-turn-submit","ai-confirm"] as const){
   for(const proof of [false,undefined] as const){
    const upstream=Response.json({code,messageAccepted:proof},{status});

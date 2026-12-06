@@ -8,9 +8,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 )
 
 func TestWorkbenchRevisionConflictDiffersFromStaleProposal(t *testing.T) {
@@ -64,6 +66,28 @@ func TestWorkbenchPlanningInputLimitOnlyReleasesProvenRejection(t *testing.T) {
 		{&aiworkbench.MessageNotAcceptedError{Cause: aicapability.ErrTextInputLimit},
 			http.StatusRequestEntityTooLarge, `{"code":"INPUT_TOO_LARGE","messageAccepted":false}`},
 		{aicapability.ErrTextInputLimit, http.StatusServiceUnavailable, `{"code":"DEPENDENCY_UNAVAILABLE"}`},
+	} {
+		w := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(w)
+		writeAIWorkbenchError(ctx, tc.err)
+		require.Equal(t, tc.status, w.Code)
+		require.JSONEq(t, tc.body, w.Body.String())
+	}
+}
+
+func TestWorkbenchProductContentLimitIsADefiniteRejection(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		body   string
+	}{
+		{&aiworkbench.MessageNotAcceptedError{Cause: agent.ErrContentInputLimit},
+			http.StatusRequestEntityTooLarge, `{"code":"CONTENT_INPUT_TOO_LARGE","messageAccepted":false}`},
+		{agent.ErrContentInputLimit, http.StatusRequestEntityTooLarge, `{"code":"CONTENT_INPUT_TOO_LARGE"}`},
+		{&aiworkbench.MessageNotAcceptedError{Cause: canonicalinspect.ErrProjectionTooLarge},
+			http.StatusRequestEntityTooLarge, `{"code":"CONTENT_EVIDENCE_TOO_LARGE","messageAccepted":false}`},
+		{canonicalinspect.ErrProjectionTooLarge, http.StatusRequestEntityTooLarge, `{"code":"CONTENT_EVIDENCE_TOO_LARGE"}`},
+		{agent.ErrContentQuoteLimit, http.StatusConflict, `{"code":"CONTENT_QUOTE_LIMIT"}`},
 	} {
 		w := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(w)

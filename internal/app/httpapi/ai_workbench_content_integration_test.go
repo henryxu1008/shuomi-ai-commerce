@@ -378,7 +378,25 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, e)
 		testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls)
 		t.Run("structured project planning", func(t *testing.T) {
-			testProjectExecutionThroughOwners(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, true)
+			variants := make([]collection.OwnVariant, 72)
+			for i := range variants {
+				sku := "fixture-bottle-" + strconv.Itoa(i+1)
+				variants[i] = collection.OwnVariant{SourceID: sku, SKU: sku, Title: "600 mL insulated bottle", Currency: "CNY",
+					Attributes: map[string]string{"finish": "brushed stainless steel", "capacity": "600 mL"}}
+			}
+			selectedFor := func(product collection.OwnProduct) aiworkbench.TaskSelection {
+				saved, err := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
+				require.NoError(t, err)
+				source, err := a.ownSource(actor, identity, saved.ItemID, nil)
+				require.NoError(t, err)
+				return aiworkbench.TaskSelection{Subject: aiworkbench.Subject{Kind: source.Binding.ContextKind, ID: source.Binding.ContextID,
+					CatalogVersion: source.Binding.CatalogVersion, PublicationID: source.Binding.PublicationID},
+					Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}}
+			}
+			manySKUs := selectedFor(collection.OwnProduct{Title: "Many saved bottle variants", Variants: variants})
+			longDescription := selectedFor(collection.OwnProduct{Title: "Product with a long description",
+				Description: strings.Repeat("Saved stainless steel product description. ", 135)})
+			testProjectExecutionThroughOwners(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, true, manySKUs, longDescription)
 		})
 		return
 	}

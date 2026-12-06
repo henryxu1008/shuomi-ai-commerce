@@ -18,8 +18,14 @@ func CanonicalTextEvidence(observation agent.Observation) (json.RawMessage, erro
 		observation.InvocationID != "" || !agent.ValidID(observation.CallID) {
 		return nil, agent.ErrInvalid
 	}
+	return CanonicalTextFromInspection(observation.Output)
+}
+
+// CanonicalTextFromInspection projects the same canonical inspection for an
+// authorized estimate without creating a runtime tool observation.
+func CanonicalTextFromInspection(raw json.RawMessage) (json.RawMessage, error) {
 	var output canonicalinspect.Output
-	if json.Unmarshal(observation.Output, &output) != nil || output.ProductKey == "" ||
+	if json.Unmarshal(raw, &output) != nil || output.ProductKey == "" ||
 		output.CatalogVersion == "" || output.CatalogPublicationID == "" {
 		return nil, agent.ErrInvalid
 	}

@@ -338,35 +338,17 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput) (prep
 			Input       any
 		}{workContext, input})
 	} else if boundedBailian {
-		type toolEvidence struct {
-			Tool   commercetool.ToolRef
-			Output json.RawMessage `json:",omitempty"`
-		}
-		var evidence []toolEvidence
+		var evidence []boundedContentEvidence
 		remaining := snapshot.Request.Limits.ModelCalls
 		for _, observation := range in.History {
 			if observation.InvocationID != "" {
 				remaining--
 			}
 			if observation.Tool.ID != "" {
-				evidence = append(evidence, toolEvidence{Tool: observation.Tool, Output: observation.Output})
+				evidence = append(evidence, boundedContentEvidence{Tool: observation.Tool, Output: observation.Output})
 			}
 		}
-		input := struct {
-			GoalSummary        string
-			ContentSelection   reviewproposal.ContentSelection
-			History            []toolEvidence
-			RemainingDecisions int
-			UserFeedback       string            `json:",omitempty"`
-			Validation         *agent.Validation `json:",omitempty"`
-		}{in.GoalSummary, in.ContentSelection, evidence, remaining, in.UserFeedback, in.Validation}
-		prompt, err = json.Marshal(struct {
-			WorkContext  any `json:",omitempty"`
-			Input        any
-			AllowedTools []commercetool.ToolRef
-			Knowledge    *k.ContextBundle `json:",omitempty"`
-			Skill        *skill.Package   `json:",omitempty"`
-		}{workContext, input, allowedTools, p.knowledge, p.skill})
+		prompt, err = boundedBailianPrompt(in, evidence, remaining, workContext, allowedTools, p.knowledge, p.skill)
 	} else {
 		prompt, err = json.Marshal(struct {
 			WorkContext  any `json:",omitempty"`

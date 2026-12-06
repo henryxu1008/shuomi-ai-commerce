@@ -29,7 +29,7 @@ import (
 )
 
 func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
-	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, structuredPlanningOnly bool) {
+	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, structuredPlanningOnly bool, oversized ...aiworkbench.TaskSelection) {
 	t.Helper()
 	ctx := context.Background()
 	require.NoError(t, ps.InstallSchema(owner))
@@ -227,6 +227,39 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, second, next.Execution.CurrentStepID)
 		require.Equal(t, 1, next.Execution.Completed)
 		originalLink := control(next, "open", second, nil, 200).Href
+		require.Len(t, oversized, 2)
+		sellingConversation := strings.TrimPrefix(originalLink, "/workbench/ai/chat/")
+		messagePath := workbenchChatBase + "/" + sellingConversation + "/messages"
+		beforeEstimates := calls.Load()
+		ledgerBeforeEstimates := snapshotOwnedChannelPointLedger(t, owner)
+		preflightKey := uuid.NewString()
+		largeMessage := map[string]any{"content": "生成英文卖点供审核", "taskSelection": oversized[0]}
+		for range 2 {
+			rejected := request("POST", messagePath, preflightKey, 0, largeMessage, 413)
+			require.JSONEq(t, `{"code":"CONTENT_INPUT_TOO_LARGE","messageAccepted":false}`, string(rejected))
+		}
+		require.Equal(t, beforeEstimates, calls.Load(), "fixed evidence rejection precedes the paid planner")
+		require.Equal(t, ledgerBeforeEstimates, snapshotOwnedChannelPointLedger(t, owner))
+		lateMessage := map[string]any{"content": "检查后起草英文卖点", "taskSelection": oversized[1]}
+		lateKey := uuid.NewString()
+		clarified := request("POST", messagePath, lateKey, 0, lateMessage, 200)
+		require.Contains(t, string(clarified), `"proposalId":""`)
+		latePlan, err := chat.store.GetCommand(actor, workbenchScope, lateKey)
+		require.NoError(t, err)
+		planned, err := chat.agent.config.Ledger.ReadModelInvocation(actor, scope.OrganizationID, latePlan.PlannerInvocationID)
+		require.NoError(t, err)
+		require.Equal(t, aicapability.InvocationSucceeded, planned.Outcome)
+		require.Equal(t, aicapability.OperationAIWorkbenchChatPlan, planned.Operation)
+		require.True(t, planned.UsageKnown)
+		require.Equal(t, latePlan.InputHash, planned.InputHash)
+		view := request("GET", workbenchChatBase+"/"+sellingConversation, "", 0, nil, 200)
+		require.Contains(t, string(view), contentEvidenceLimitText)
+		require.Contains(t, string(view), "卖点生成尚未开始，本次规划的用量可在「用量明细」查看。")
+		ledgerAfterPlanning := snapshotOwnedChannelPointLedger(t, owner)
+		require.NotEqual(t, ledgerBeforeEstimates, ledgerAfterPlanning, "only the earlier planner may use points")
+		require.JSONEq(t, string(clarified), string(request("POST", messagePath, lateKey, 0, lateMessage, 200)))
+		require.Equal(t, ledgerAfterPlanning, snapshotOwnedChannelPointLedger(t, owner))
+		require.Equal(t, beforeEstimates+1, calls.Load(), "the plan was sent once and no generation was sent")
 		originalMsg, originalMsgKey, failedPath := planSelling(originalLink, "生成英文卖点供审核")
 		failedKey := uuid.NewString()
 		failedTask := taskDetails("POST", failedPath, failedKey, 200)
