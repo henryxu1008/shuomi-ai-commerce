@@ -57,3 +57,38 @@ it("confirms after actual previews and reloads the exact operation after an unce
   expect(api.readDelivery.mock.calls[0][1]).toEqual(submitted);
   expect(api.confirmDelivery).toHaveBeenCalledTimes(1);
 });
+
+it("orders a batch by keyboard controls and invalidates an earlier preview", async () => {
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() { return "blob:isolated-batch-preview"; }
+    static revokeObjectURL() {}
+  });
+  const batchSpec = "product-image-square-png-batch-v2";
+  api.previewDeliveryImage.mockImplementation(async (_scope, request) =>
+    ({ blob: new Blob(["fixture"]), digest: String(request.slot + 1).repeat(64) }));
+  api.confirmDelivery.mockImplementation(async (_scope, request) => ({
+    actionId: request.actionId, state: "ready", manifest: {spec: batchSpec, files: request.slots},
+  }));
+  render(<ProductImageDelivery
+    scope={{kind: "supply", contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org"}}
+    source={{publicationId: "published", originalVersion: "1", effectiveVersion: "1"}}
+    spec={{spec: "product-image-square-png-v1", batchSpec, width: 1024, height: 1024, maxBytes: 3145728, writeEnabled: true, approved: []}}
+    canWrite tasks={[]} onGeneration={vi.fn()}
+    materials={["a", "b"].map((id) => ({id, label: id, url: "https://example.test/photo.png", width: 1024, height: 1024, material: {sourceId: id}}))}
+  />);
+  fireEvent.click(screen.getByRole("button", {name: "自选图片"}));
+  expect(screen.getByRole("button", {name: "准备所选图片"})).toBeDisabled();
+  fireEvent.change(within(screen.getByRole("group", {name: "第 1 张"})).getByRole("combobox", {name: "素材"}), {target: {value: "a"}});
+  fireEvent.click(screen.getByRole("button", {name: "添加图片"}));
+  fireEvent.change(within(screen.getByRole("group", {name: "第 2 张"})).getByRole("combobox", {name: "素材"}), {target: {value: "b"}});
+  fireEvent.click(screen.getByRole("button", {name: "准备所选图片"}));
+  await screen.findByRole("button", {name: "确认交付文件"});
+  fireEvent.click(screen.getByRole("button", {name: "上移第 2 张"}));
+  expect(screen.queryByRole("button", {name: "确认交付文件"})).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name: "准备所选图片"}));
+  fireEvent.click(await screen.findByRole("button", {name: "确认交付文件"}));
+  expect(await screen.findByRole("button", {name: "下载 2 张图片"})).toBeInTheDocument();
+  expect(api.confirmDelivery.mock.calls[0][1]).toMatchObject({
+    spec: batchSpec, slots: [{material: {sourceId: "b"}}, {material: {sourceId: "a"}}],
+  });
+});
