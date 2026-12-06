@@ -1,6 +1,6 @@
 # Qwen4-Max 普通商品规划与项目步骤的执行策略
 
-- 执行 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) · Independent Architecture · `NOT_READY`，待独立架构复核。
+- 执行 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) · Independent Architecture · 本首切片 `IMPLEMENTATION_READY`，独立架构复核及增量复核已完成。
 - 调查基线 `2840c76d677cca38ad70d0cc767b68b9675351b7`。关联 [#1735](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1735)、[#1761](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1761)、[#1783](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1783)。
 
 ## 用户结果与既有决定
@@ -24,20 +24,20 @@
 
 ## 调用链与目录可达性
 
-1. 静态目录由 `Config.modelRouteDefinitions` 组装用途锚点及显式绑定，经 `NewCatalog` 验证。平台渠道的 `PlatformChannels.resolveTextModel` 从用途锚点继承提示词合同和限额，以发布凭据、核验记录、当前价格和用途证据形成新的平台定义，覆盖适配版本为基础策略（符合短任务证据时为 `BailianShortBusinessPolicy`），不从锚点继承四个派生版本。之后 `SharedCatalog.qualifyDefinitions` 核查开启用途、价格和凭据，`SharedTextReader` 给出带路由修订的用途 Profile。
+1. 静态目录由 `Config.modelRouteDefinitions` 组装用途锚点及显式绑定，经 `NewCatalog` 验证。同一条定义可以作为平台发布的用途锚点，供后者继承提示词、结构合同和额度。静态定义能作为用途锚点，与它能否直接取得模型执行资格，是两步检查。平台渠道的 `PlatformChannels.resolveTextModel` 从用途锚点继承提示词合同和限额，以发布凭据、核验记录、当前价格和用途证据形成新的平台定义，覆盖适配版本为基础策略（符合短任务证据时为 `BailianShortBusinessPolicy`），不从锚点继承四个派生版本。之后 `SharedCatalog.qualifyDefinitions` 核查开启用途、价格和凭据，`SharedTextReader` 给出带路由修订的用途 Profile。
 2. Workbench 的 `workbenchPlanner.admission` 先读基础 Profile，完成普通或当前步骤资格判断后传入服务端标记。既有 `OrganizationRouteResolver` 依企业、用途、非思考基础版本、限额和标记派生对应版本，新命令选 v2。准备请求及冻结命令时经 `einoplanner.Prepare` 生成原提示词、输入和报价，同时保留冻结范围、历史边界、商品选择和原 `ModelProfile`。
 3. `workbenchPlanner.Decide` 按原冻结数据复算报价，核对商品、权限和项目门禁，经 `Executor.GenerateWithGates` 比较原报价、重新解析当前路由，核对账本预约和原调用身份。已有的 Responses 构造器和实际发送守卫共用固定格式。收到回执后，Workbench 继续使用原业务提示词、解析及方案生成；AI Capability、Resource 按原调用及用量结算。
 
-静态不对称已用本地临时夹具验证。对相同合成 Profile，四版均通过正确用途的 `ValidRouteShape`，均不能借用技能用途；`NewCatalog` 仅显式拒绝普通 v2，另外三版的描述可进入静态目录。使用目录允许的静态连接 ID 时，`Catalog.Qualify` 会以该 ID 填充返回的 Profile，返回值过不了百炼要求注册连接的 `ValidRouteShape`。静态连接直接填平台注册 ID 时，四版均被 `NewCatalog` 拒绝。实际 `OrganizationRouteResolver` 另要求受管来源和平台凭据 owner。以上与平台发布只输出基础版本的源码核对一致，证据止于目录和运行门禁，未连接实际环境。四个版本字面量在当前仓库仅见代码常量及设计引用，未发现受版本管理的配置直接引用。
+静态不对称已用本地临时夹具验证。对相同合成 Profile，四版均通过正确用途的 `ValidRouteShape`，均不能借用技能用途；`NewCatalog` 仅显式拒绝普通 v2，另外三版的描述可进入静态目录。使用目录允许的静态连接 ID 时，`Catalog.Qualify` 会以该 ID 填充返回的 Profile，返回值过不了百炼要求注册连接的 `ValidRouteShape`。静态连接直接填平台注册 ID 时，四版均被 `NewCatalog` 拒绝。实际 `OrganizationRouteResolver` 另要求受管来源和平台凭据 owner。第二个本地夹具核对三种当前可接收的描述：作为锚点时，平台定义及共享资格均能成功，继承原提示词、结构和上限，同时采用平台基础策略与已发布价目。这两项证据来自内存夹具，未连接实际环境。四个版本字面量在当前仓库仅见代码常量及设计引用，未发现受版本管理的配置直接引用。
 
 代码入口：[静态目录](../../../../internal/integration/aicapability/routeconfig/catalog.go) · [运行装配](../../../../internal/app/runtime/currentapplication/model_route_pricing.go) · [平台定义](../../../../internal/integration/aicapability/routeconfig/platform_responses.go) · [共享资格](../../../../internal/integration/aicapability/routeconfig/shared_catalog.go) · [路由解析](../../../../internal/integration/aicapability/einomodel/route.go) · [工作台接线](../../../../internal/app/httpapi/ai_workbench_application.go)。
 
 ## 最小设计
 
 - 在现有 `aicapability` 的商品规划合同集中识别四个不可变版本。每个已知版本的分类给出普通或项目步骤、三字段或短回执、原固定格式。四版共用原规划用途与上限，沿用现有协议、型号、注册连接、用量映射和账单检查。未知策略只表示此分类没有命中，仍交给原用途自己的资格校验。分类由代码返回值提供，无配置副本和运行时注册。
-- 静态目录按同一分类拒绝四个内部派生版本直接配置。平台发布继续产生原基础策略，在现有路由解析器中才按可信 Workbench 用途标记派生。派生仍只发生在指定的合格非思考基础路由内，普通配置较宽时维持既有行为。当前命令冻结后严格保留原适用版本；v1/v2 及普通/项目互不替换。短任务试用、技能和按字段派生的卖点路由继续用各自已有规则。
+- `NewCatalog` 对四版统一保留既有形状、用途和静态所有者检查，允许合格的定义提供用途元数据。`Catalog.Qualify` 与 `SharedCatalog` 共用的 `qualifyDefinition` 按同一分类拒绝四个派生版本取得直接资格，沿用原未就绪结果。原已有有效锚点仍可装配并继承提示词和限额。平台发布先形成原基础策略并通过现有凭据、验收、价格和用途资格，再由现有路由解析器按可信 Workbench 标记派生。已有短描述试用也继续通过原锚点形成独立试用策略。
 - 原 `QuoteText` 用分类核对普通/项目标记、规划用途及对应格式并维持互斥。Responses 适配器从同一分类取得原格式和范围，沿用现有固定参数、错误诊断、后端校验和实际传输防护。Workbench 只消费范围和回执代际来选原提示词、既有输入编码和解码器。普通/项目权限以及项目状态由原 owner 核对，分类值不赋予权限。现有依赖注入、`TextInputIdentity`、持久化表示和调用 API 保持原样。
-- 静态目录拒绝旧的非准入描述会在启动校验时提前暴露配置错误。当前证据只覆盖仓库和合成夹具。未来启动候选若发现外部部署直接引用四个派生版本，应交当前配置 owner 核对原锚点和发布来源，再决定实际配置处理。设计不依赖重写保留实例，也不改变当前有效平台发布。
+- 保留 `BailianProductContextPromptVersion` 和 Workbench 已有分支。普通无店铺且上限合格时才参与派生，较宽的普通配置继续走原协议。项目步骤先核对自身权限与状态，超过相应派生上限时沿原拒发路径。新命令仍选对应 v2，已冻结命令按对应 v1 或 v2 重建，互不换版。技能和卖点执行继续沿各自的规则。
 
 ## 报价、冻结输入与 #1783
 
@@ -54,6 +54,6 @@
 
 ## 离线证据与实现验收
 
-- 原会话已执行 `TestBailianProjectPlanPilotFreezesPurposeAndPrice` 与 `TestEinoSharedCatalogNativeReferencePriceUsesTheSameQualificationOwner`。复用为试用用途隔离和共享资格 owner 的证据。当前 main 另通过 `TestBailianProjectStepFitsPlanningBudgetWithExistingMessages`、`TestBailianBusinessPlanningFitsTwoMessagesAtExistingLimit`、`TestBailianBriefProjectStepDecisions`、`TestBailianResponsesExecutorSettlesFinalUsageOnce`，以及上文不联网的临时目录夹具。
-- 实施先用既有目录夹具捕获三个版本误入静态目录的回归，核对四版只可按原条件内部派生。复用现有普通/项目、v1/v2、Responses 及 OpenAI 对照夹具，覆盖完整报价、请求、解码、普通/项目差异、错误用途、撤权、超限、用量已知失败和 UNKNOWN 同键不重发。按实际修改路径补最少缺口。
+- 原会话已执行 `TestBailianProjectPlanPilotFreezesPurposeAndPrice` 与 `TestEinoSharedCatalogNativeReferencePriceUsesTheSameQualificationOwner`。复用为试用用途隔离和共享资格 owner 的证据。当前 main 另通过 `TestBailianProjectStepFitsPlanningBudgetWithExistingMessages`、`TestBailianBusinessPlanningFitsTwoMessagesAtExistingLimit`、`TestBailianBriefProjectStepDecisions`、`TestBailianResponsesExecutorSettlesFinalUsageOnce`，以及上文两个不联网的临时目录与平台资格夹具。
+- 实施先用现有目录夹具捕获三版可取得直接静态绑定的回归。验证四版作为同类元数据可装配，直接静态资格均拒绝，已有平台发布锚点仍通过原资格形成基础策略及价格，并只按原条件内部派生。复用现有普通/项目、v1/v2、Responses 和 `TestOfficialResponsesUsesOneBoundedSendAndStandardTier` 对照。重点比对普通与项目两条 v1 的整份 `TextQuote`、实际请求字节和重复键的发送次数，同时核对两条 v2、错误范围、撤权、超限、用量已知失败和 UNKNOWN。按实际修改路径补最少缺口。
 - 复用 HTTP 现有商品/项目测试覆盖原待确认与澄清结果、当前步骤与权限、原版本/同键和原结算。真实供应商、运行配置和产品试用为 NOT_RUN。实际实施仍需独立复核和必需 CI，真实试用继续依 #1735/#1761 原授权。
