@@ -6,6 +6,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"net"
+	"slices"
 	"strconv"
 	"time"
 
@@ -31,6 +32,8 @@ type AIWorkbenchConfig struct {
 	ChatIntentTextPolicies     map[string]governed.RoutePolicy `json:"chatIntentTextPolicies,omitempty"`
 	SkillAuthoringTextPolicies map[string]governed.RoutePolicy `json:"skillAuthoringTextPolicies,omitempty"`
 	ProjectPlanTextPolicies    map[string]governed.RoutePolicy `json:"projectPlanTextPolicies,omitempty"`
+
+	OptionalProjectPlanOrganizations []string `json:"optionalProjectPlanOrganizations,omitempty"`
 }
 
 func (w *AIWorkbenchConfig) validate(cfg *Config) error {
@@ -63,6 +66,16 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	if len(w.ProjectPlanTextPolicies) > 64 || len(w.ProjectPlanTextPolicies) > 0 &&
 		(!w.Enabled || w.ConversationOnly || !w.ContentTasks || cfg.ModelRoutePricing == nil || cfg.ProjectCenter == nil) {
 		return errors.New("project planning requires the content workbench, project center and current model pricing")
+	}
+	if len(w.OptionalProjectPlanOrganizations) > 0 &&
+		(!w.Enabled || w.ConversationOnly || !w.ContentTasks || cfg.ModelRoutePricing == nil || cfg.ProjectCenter == nil ||
+			len(w.OptionalProjectPlanOrganizations) > len(w.AllowedOrganizationIDs)) {
+		return errors.New("optional project planning requires a priced project workbench")
+	}
+	for i, org := range w.OptionalProjectPlanOrganizations {
+		if !slices.Contains(w.AllowedOrganizationIDs, org) || slices.Contains(w.OptionalProjectPlanOrganizations[:i], org) {
+			return errors.New("optional project planning requires distinct allowed organizations")
+		}
 	}
 	if err := w.validateSchedules(cfg); err != nil {
 		return err
@@ -201,7 +214,7 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 				break
 			}
 		}
-		if !bound {
+		if !bound && !slices.Contains(w.OptionalProjectPlanOrganizations, org) {
 			return errors.New("Chat project planning requires its current priced model binding")
 		}
 	}

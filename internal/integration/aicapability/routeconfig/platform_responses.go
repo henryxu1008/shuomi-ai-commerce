@@ -86,9 +86,6 @@ func (row BailianTextEvidence) validPurposeLimits() bool {
 	if row.PurposeLimits == nil {
 		return true
 	}
-	if len(row.PurposeLimits) != len(row.Purposes) {
-		return false
-	}
 	seen := make(map[aicapability.Operation]bool, len(row.Purposes))
 	for _, limit := range row.PurposeLimits {
 		if !slices.Contains(row.Purposes, limit.Operation) || seen[limit.Operation] ||
@@ -97,6 +94,13 @@ func (row BailianTextEvidence) validPurposeLimits() bool {
 			return false
 		}
 		seen[limit.Operation] = true
+	}
+	for _, op := range row.Purposes {
+		// A missing project-plan limit disables that capability at resolution.
+		// It does not invalidate the evidence for another text consumer.
+		if op != aicapability.OperationAIWorkbenchProjectPlan && !seen[op] {
+			return false
+		}
 	}
 	return true
 }
@@ -270,8 +274,12 @@ func (s *PlatformChannels) textModelEvidence(ctx context.Context, template, conn
 }
 
 func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection string, model d.PlatformTextModel) (modelDefinitions, error) {
+	return s.resolveTextModelForScope(ctx, org, connection, model, d.Scope{})
+}
+
+func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, connection string, model d.PlatformTextModel, optionalScope d.Scope) (modelDefinitions, error) {
 	result := modelDefinitions{owner: credential.PlatformOwner, billingMode: aicapability.ModelPlatformPoints,
-		publication: model.PublicationVersion, reason: "MODEL_EVIDENCE_MISSING", model: model.Model}
+		publication: model.PublicationVersion, reason: "MODEL_EVIDENCE_MISSING", model: model.Model, optionalScope: optionalScope}
 	managed := s.Catalog.Managed
 	registration, err := managed.Registrations.Registration(ctx, credential.PlatformOwner, connection)
 	if err != nil || !isPlatformResponsesTemplate(registration.Template) || registration.ConnectionID != connection || registration.OrganizationID != credential.PlatformOwner {
@@ -309,8 +317,17 @@ func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection
 	}
 	result.verifiedShortTaskPriceVersion = evidence.verifiedShortTaskPriceVersion
 	ref := model.Reference(connection)
-	chat := false
-	for _, scope := range managed.Catalog.Scopes(org) {
+	scopes := managed.Catalog.sharedScopes(org)
+	required := aicapability.OperationAIWorkbenchChatPlan
+	if optionalScope != (d.Scope{}) {
+		scopes = []d.Scope{optionalScope}
+		required = aicapability.OperationAIWorkbenchProjectPlan
+		if adapter != governed.AdapterBailianResponses || result.verifiedShortTaskPriceVersion == "" {
+			return result, nil
+		}
+	}
+	foundRequired := false
+	for _, scope := range scopes {
 		op := aicapability.Operation(scope.Capability)
 		if scope.Capability == d.ImageCapability || aicapability.VisionTextOperation(op) {
 			continue
@@ -319,14 +336,17 @@ func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection
 			result.reason = "OPEN_CONSUMER_MISSING"
 			return result, nil
 		}
-		chat = chat || op == aicapability.OperationAIWorkbenchChatPlan
+		foundRequired = foundRequired || op == required
 		var anchor Definition
 		for _, id := range managed.Catalog.Candidates(scope) {
 			def := managed.Catalog.definitions[scope][id]
-			if def.Text != nil {
-				anchor = def
-				break
+			if def.Text == nil || optionalScope != (d.Scope{}) &&
+				(def.MaximumMicropoints <= 0 || !d.ValidFact(def.ReferenceVersion, 128) ||
+					!d.ValidFact(def.ConnectionID, 128) || !d.ValidFact(def.PriceID, 128)) {
+				continue
 			}
+			anchor = def
+			break
 		}
 		if anchor.Text == nil {
 			result.reason = "OPEN_CONSUMER_MISSING"
@@ -345,7 +365,12 @@ func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection
 		profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = evidence.InputMicrosPerMillion, evidence.OutputMicrosPerMillion
 		profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, evidence.MaximumPromptTokens)
 		profile.MaximumCompletionTokens = min(profile.MaximumCompletionTokens, evidence.MaximumCompletionTokens)
-		if i := slices.IndexFunc(evidence.purposeLimits, func(limit BailianTextPurposeLimit) bool { return limit.Operation == op }); i >= 0 {
+		i := slices.IndexFunc(evidence.purposeLimits, func(limit BailianTextPurposeLimit) bool { return limit.Operation == op })
+		if op == aicapability.OperationAIWorkbenchProjectPlan && i < 0 &&
+			(optionalScope != (d.Scope{}) || evidence.purposeLimits != nil) {
+			return result, nil
+		}
+		if i >= 0 {
 			limit := evidence.purposeLimits[i]
 			profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, limit.MaximumPromptTokens)
 			profile.MaximumCompletionTokens = min(profile.MaximumCompletionTokens, limit.MaximumCompletionTokens)
@@ -355,6 +380,12 @@ func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection
 			if op == aicapability.OperationProductContentDecision && profile.PromptVersion == agentconfig.ContentPromptVersion && profile.OutputSchemaVersion == agentconfig.ContentActionVersion {
 				profile.PromptVersion = agentconfig.BailianContentPromptVersion
 			}
+		}
+		if optionalScope != (d.Scope{}) {
+			profile.AdapterPolicyVersion = aicapability.BailianOptionalProjectPlanPolicy
+			profile.MaximumPromptTokens = min(profile.MaximumPromptTokens, governed.BailianProjectPlanInputCap)
+			profile.MaximumCompletionTokens = min(profile.MaximumCompletionTokens, governed.BailianProjectPlanOutputCap)
+			anchor.MaximumMicropoints = min(anchor.MaximumMicropoints, bailianProjectPlanMaximumMicropoints)
 		}
 		profile.ImagePromptTokenEstimate = 0
 		if adapter == governed.AdapterGRSaiResponses && !governed.ValidRouteShape(profile, op) {
@@ -368,7 +399,7 @@ func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection
 			Channel: channel, PriceID: model.PriceID, ReferenceVersion: ref.Version,
 			BoundEvidenceVersion: evidence.Version, MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints})
 	}
-	if chat {
+	if foundRequired {
 		result.reason = ""
 	}
 	return result, nil

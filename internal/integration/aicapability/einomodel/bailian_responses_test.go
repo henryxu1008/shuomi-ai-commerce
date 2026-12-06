@@ -98,6 +98,17 @@ func TestBailianProjectPlanWireRequiresTheFixedOutputFormat(t *testing.T) {
 	require.False(t, validResponsesTextWire([]byte(request(format)), cfg))
 }
 
+func TestBailianOptionalProjectPlanWireAllowsOrdinaryStageRange(t *testing.T) {
+	const policy = aicapability.BailianOptionalProjectPlanPolicy
+	const base = `{"model":"qwen4-max","input":"goal","instructions":"plan","reasoning":{"effort":"none"},"max_output_tokens":1024,"store":false,"background":false`
+	format := strings.Replace(aicapability.BailianProjectPlanTextFormat, `"minItems":2,"maxItems":2`, `"minItems":1,"maxItems":10`, 1)
+	request := func(text string) []byte { return []byte(base + `,"text":` + text + "}") }
+	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", MaximumOutputTokens: 1024, AdapterPolicyVersion: policy}
+	require.True(t, validResponsesTextWire(request(format), cfg))
+	require.False(t, validResponsesTextWire(request(aicapability.BailianProjectPlanTextFormat), cfg))
+	require.False(t, IsBailianPilotPolicy(policy))
+}
+
 func TestBailianProjectStepWireRequiresTheDecisionSchema(t *testing.T) {
 	const policy = aicapability.BailianProjectStepStructuredPolicy
 	const format = aicapability.BailianPlanningDecisionTextFormat

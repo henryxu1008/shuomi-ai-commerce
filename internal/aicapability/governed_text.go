@@ -296,9 +296,14 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	const framingBytes = 1024
 	promptBound := int64(len(wire) + framingBytes)
 	wireBound := len(wire) + framingBytes
-	if input.Profile.AdapterPolicyVersion == BailianProjectPlanStructuredPolicy {
-		promptBound += int64(len(BailianProjectPlanTextFormat))
-		wireBound += len(BailianProjectPlanTextFormat)
+	if format := BailianProjectPlanFormat(input.Profile.AdapterPolicyVersion); format != "" {
+		if input.Profile.AdapterPolicyVersion == BailianOptionalProjectPlanPolicy &&
+			(input.Operation != OperationAIWorkbenchProjectPlan || input.Profile.AdapterKind != "bailian-responses" ||
+				input.Profile.BillingMode != ModelPlatformPoints || input.Image != nil || len(input.Images) != 0) {
+			return TextQuote{}, ErrTextEnvelope
+		}
+		promptBound += int64(len(format))
+		wireBound += len(format)
 	}
 	if IsBailianProjectSellingPointsPolicy(input.Profile.AdapterPolicyVersion) {
 		if input.Operation != OperationProductContentDecision || input.Profile.AdapterKind != "bailian-responses" ||

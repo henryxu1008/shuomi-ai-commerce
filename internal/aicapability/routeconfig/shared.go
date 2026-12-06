@@ -166,6 +166,10 @@ func (s *SharedModelService) qualify(ctx context.Context, org string, category M
 		return ModelQualification{}, ErrUnavailable
 	}
 	q, err := s.Catalog.QualifyModel(ctx, org, category, ref)
+	return validateModelQualification(org, category, ref, q, err)
+}
+
+func validateModelQualification(org string, category ModelCategory, ref ModelBindingReference, q ModelQualification, err error) (ModelQualification, error) {
 	if err != nil {
 		return ModelQualification{}, err
 	}
@@ -353,6 +357,27 @@ func (s *SharedModelService) Publish(ctx context.Context, org, actor, key string
 // changes cannot silently replace this model or invalidate its unchanged choice.
 // This remains configuration evidence, not a provider dispatch authorization.
 func (s *SharedModelService) ReadCategory(ctx context.Context, org string, category ModelCategory) (ModelQualification, string, error) {
+	return s.readCategory(ctx, org, category, s.qualify)
+}
+
+func (s *SharedModelService) ReadProjectPlan(ctx context.Context, org string) (ModelQualification, string, error) {
+	if s == nil {
+		return ModelQualification{}, "", ErrUnavailable
+	}
+	catalog, ok := s.Catalog.(interface {
+		UsesOptionalProjectPlan(string) bool
+		QualifyOptionalProjectPlan(context.Context, string, ModelBindingReference) (ModelQualification, error)
+	})
+	if !ok || !catalog.UsesOptionalProjectPlan(org) {
+		return s.ReadCategory(ctx, org, ModelCategoryText)
+	}
+	return s.readCategory(ctx, org, ModelCategoryText, func(ctx context.Context, org string, category ModelCategory, ref ModelBindingReference) (ModelQualification, error) {
+		q, err := catalog.QualifyOptionalProjectPlan(ctx, org, ref)
+		return validateModelQualification(org, category, ref, q, err)
+	})
+}
+
+func (s *SharedModelService) readCategory(ctx context.Context, org string, category ModelCategory, qualify func(context.Context, string, ModelCategory, ModelBindingReference) (ModelQualification, error)) (ModelQualification, string, error) {
 	if s == nil || s.Repository == nil || ctx == nil || ctx.Err() != nil || !ValidFact(org, 128) {
 		return ModelQualification{}, "", ErrUnavailable
 	}
@@ -372,7 +397,7 @@ func (s *SharedModelService) ReadCategory(ctx context.Context, org string, categ
 	if ref == (ModelBindingReference{}) {
 		return ModelQualification{}, "", ErrNotFound
 	}
-	q, err := s.qualify(ctx, org, category, ref)
+	q, err := qualify(ctx, org, category, ref)
 	if err != nil {
 		return ModelQualification{}, "", err
 	}

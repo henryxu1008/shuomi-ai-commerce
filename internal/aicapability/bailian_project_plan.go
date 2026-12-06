@@ -3,6 +3,7 @@ package aicapability
 import "fmt"
 
 const BailianProjectPlanStructuredPolicy = "bailian-responses-no-thinking-project-plan-v2"
+const BailianOptionalProjectPlanPolicy = "bailian-responses-no-thinking-optional-project-plan-v1"
 const (
 	BailianProjectStepStructuredPolicy    = "bailian-responses-no-thinking-project-step-v1"
 	BailianBriefProjectStepPolicy         = "bailian-responses-no-thinking-project-step-v2"
@@ -66,17 +67,32 @@ const BailianSellingPointsProjectStepTextFormat = `{"format":{"type":"json_schem
 	`{"type":"object","additionalProperties":false,"required":["mode","text","count"],"properties":{` +
 	`"mode":{"type":"string","enum":["CLARIFY","READY"]},"text":{"type":"string","minLength":1,"maxLength":48},"count":{"type":"integer","enum":[0,1,2]}}}}}`
 
-// BailianProjectPlanTextFormat is the fixed Responses text format for the two-step trial.
-// QuoteText includes these bytes in the input bound.
-const BailianProjectPlanTextFormat = `{"format":{"type":"json_schema","name":"project_plan","strict":true,"schema":` +
+const projectPlanFormatPrefix = `{"format":{"type":"json_schema","name":"project_plan","strict":true,"schema":` +
 	`{"type":"object","additionalProperties":false,"required":["title","goal","kind","dueDate","plan"],"properties":{` +
 	`"title":{"type":"string","minLength":1},"goal":{"type":"string","minLength":1},` +
 	`"kind":{"type":"string","enum":["STORE_OPERATIONS","PRODUCT_DEVELOPMENT","PRODUCT_RESEARCH","BRAND_BUILDING","OPC","OTHER"]},` +
 	`"dueDate":{"type":"string"},"plan":{"type":"object","additionalProperties":false,"required":["version","stages","unverified"],"properties":{` +
-	`"version":{"type":"integer","enum":[1]},"stages":{"type":"array","minItems":2,"maxItems":2,"items":` +
+	`"version":{"type":"integer","enum":[1]},"stages":{"type":"array",`
+
+const projectPlanFormatSuffix = `"items":` +
 	`{"type":"object","additionalProperties":false,"required":["title","description","outcome"],"properties":{` +
 	`"title":{"type":"string","minLength":1},"description":{"type":"string","minLength":1},"outcome":{"type":"string"}}}},` +
 	`"unverified":{"type":"array","maxItems":10,"items":{"type":"string","minLength":1}}}}}}}}`
+
+// The pilot format is frozen at two stages. The optional ordinary route uses
+// the existing Workbench plan range.
+const BailianProjectPlanTextFormat = projectPlanFormatPrefix + `"minItems":2,"maxItems":2,` + projectPlanFormatSuffix
+
+func BailianProjectPlanFormat(policy string) string {
+	switch policy {
+	case BailianProjectPlanStructuredPolicy:
+		return BailianProjectPlanTextFormat
+	case BailianOptionalProjectPlanPolicy:
+		return projectPlanFormatPrefix + `"minItems":1,"maxItems":10,` + projectPlanFormatSuffix
+	default:
+		return ""
+	}
+}
 
 // Both selling-point policies use the same fixed schema. Frozen v1 requests
 // retain medium reasoning, while v2 requests require non-thinking mode.

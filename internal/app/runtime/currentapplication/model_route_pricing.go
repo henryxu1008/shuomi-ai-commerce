@@ -218,6 +218,13 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 			return nil, invalid
 		}
 	}
+	if c.AIWorkbench != nil {
+		for i := range defs {
+			scope := defs[i].Scope
+			defs[i].OptionalProjectPlan = scope.Capability == string(aicapability.OperationAIWorkbenchProjectPlan) &&
+				slices.Contains(c.AIWorkbench.OptionalProjectPlanOrganizations, scope.OrganizationID)
+		}
+	}
 	if _, e := qualified.NewCatalog(defs); e != nil {
 		return nil, e
 	}
