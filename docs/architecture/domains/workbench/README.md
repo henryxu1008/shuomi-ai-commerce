@@ -16,6 +16,7 @@
 | 任务中心查看已有 BusinessTask / AgentRun、提案和审核 | [原生运行投影](task-center-native-run-projection.md)、[任务中心接线](../../../engineering/unified-task-center.md) | Workbench 只作授权投影；原运行、Review/Apply 与 Temporal 保持各自 Owner |
 | 回到原会话或任务查看商品方案、卖点失败及点数 | [失败反馈设计候选](../ai/workbench-text-failure-feedback.md)，[#1782](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1782) | AI Invocation 与 Resource 持有原事实，Workbench 只做授权投影 |
 | 确认商品方案前核对资料是否可执行 | [商品内容执行前检查设计候选](product-content-execution-preflight.md)，[#1783](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1783) | Workbench 展示约束，商品和 Agent owner 保留原资料与执行输入，AI Capability 保留报价 |
+| 在普通商品会话保留描述及 SKU 规格 | [普通商品事实规划设计候选](ordinary-product-facts-planning.md)，[#1783](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1783) | Catalog 持有商品及规格，Workbench 冻结选择及历史，AI Capability 持有报价和派发 |
 | 新建店铺经营日报定时任务，控制已有计划 | [定时计划合同](ai-workbench-scheduled-tasks.md)、[店铺日报](scheduled-store-daily-report.md)、[编辑/复制增量](scheduled-plan-edit-copy.md)、[用户操作](../../../operations/user-guides/ai-workbench-scheduled-tasks.md) | `internal/aiworkbench` 的计划/occurrence，Temporal 原触发，`internal/reportcenter` 保存日报 |
 | 保存、收藏和下载个人报告 | [个人报告合同](ai-workbench-reports.md)、[报告交接](../../../engineering/integration/report-center-runtime-handoff.md) | `internal/reportcenter` 的不可变报告/收藏，不是来源事实或审核 |
 | Agent 能否调用 Tool、选择模型与预算 | [Commerce Tool Foundation](../../commerce-tool-foundation.md)、[AI Capability](../ai/ai-capability-platform.md)、[模型价格路由](../ai/model-route-pricing-management.md) | `internal/commercetool`、`internal/aicapability`、原 Model/Resource/Review owners |
