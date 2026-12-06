@@ -19,6 +19,7 @@ import (
 type recordingLedger struct {
 	claimed     bool
 	claimErr    error
+	reserveErr  error
 	replayClaim bool
 	reserved    bool
 	records     []aicapability.InvocationRecord
@@ -291,8 +292,8 @@ func TestExecutorPreservesUnknownClaimInsteadOfInventingNoDispatch(t *testing.T)
 	}
 }
 func (l *recordingLedger) ReserveAIInvocationUsage(context.Context, string, string, string, int64, time.Time) error {
-	l.reserved = true
-	return nil
+	l.reserved = l.reserveErr == nil
+	return l.reserveErr
 }
 func (l *recordingLedger) ReleaseAIInvocationUsage(context.Context, string, string) error { return nil }
 func (l *recordingLedger) RecordInvocation(_ context.Context, r aicapability.InvocationRecord) error {

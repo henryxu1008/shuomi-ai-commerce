@@ -16,7 +16,7 @@ export function BusinessTaskPage({ mode = "all", taskId, productReviewAvailable 
   const context = useWorkbenchContext();
   const scope = context.user && context.effectiveOrganization && !context.isLoading && !context.selectionRequired && !context.isSwitching && !context.error && !context.blockingError
     ? { userId: context.user.id, organizationId: context.effectiveOrganization.id } : null;
-  const authorizationKey = JSON.stringify([context.roles, context.permissions]);
+  const authorizationKey = JSON.stringify([context.effectiveMemberId, context.roles, context.permissions]);
   const identity = scope ? JSON.stringify([scope, authorizationKey]) : "unavailable";
   const [entry, setEntry] = useState({ scope: scope ? identity : null as string | null, id: initialProposalId });
   if (scope && entry.scope !== identity) setEntry({ scope: identity, id: entry.scope === null ? entry.id : undefined });

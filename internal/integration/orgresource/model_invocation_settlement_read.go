@@ -27,7 +27,12 @@ func (r *GormModelInvocationRepository) ConfirmModelInvocationNoDispatchRelease(
 	if err = r.authorizer.AuthorizeModelInvocation(ctx, fact); err != nil {
 		return err
 	}
+	return r.confirmModelInvocationNoDispatchRelease(ctx, fact)
+}
+
+func (r *GormModelInvocationRepository) confirmModelInvocationNoDispatchRelease(ctx context.Context, fact aicapability.InvocationRecord) error {
 	points, noDispatch, err := modelPointTerminal(fact)
+	org, invocationID := fact.TenantID, fact.InvocationID
 	if err != nil || !noDispatch || points != 0 {
 		return orgresource.ErrInvalidOwnerProof
 	}

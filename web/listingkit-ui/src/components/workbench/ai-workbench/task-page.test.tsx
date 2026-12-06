@@ -11,7 +11,7 @@ vi.mock("@/lib/api/task-center-summary",()=>({fetchTaskCenterSummary:vi.fn().moc
 
 const fixture = vi.hoisted(() => ({
   request: vi.fn(),
-  context: { user: { id: "user-a" }, effectiveOrganization: { id: "org-a", capabilities: { "workbench.chat.use": true } }, roles: ["listingkit_operator"], permissions: ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"],
+  context: { user: { id: "user-a" }, effectiveMemberId: "member-a", effectiveOrganization: { id: "org-a", capabilities: { "workbench.chat.use": true } }, roles: ["listingkit_operator"], permissions: ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"],
     aiWorkbenchAvailable: true, aiWorkbenchPlanningReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
 }));
 vi.mock("@/lib/api/ai-workbench", async original => ({ ...await original<typeof import("@/lib/api/ai-workbench")>(), requestAIWorkbench: fixture.request }));
@@ -44,6 +44,32 @@ it("uses plain language for task usage and an unavailable task status", async ()
  expect(screen.queryByText(/Owner|tokens|μCNY/)).not.toBeInTheDocument();
  client.clear();
 });
+it("stops displaying the original member's deduction when the membership changes", async () => {
+  const taskId = "550e8400-e29b-41d4-a716-446655440000";
+  const item = {id: taskId, conversationId: taskId, proposalId: taskId, kind: "product.content.localize",
+    title: "英文卖点", goalSummary: "原需求", createdAt: "2026-10-03T00:00:00Z", projectionAvailable: true,
+    state: "ERROR", reason: "EXECUTION_OUTCOME_UNKNOWN", usageStatus: "unknown_reserved", canStart: false,
+    canReconcile: false, canResume: false, canReview: false, productDetailsAvailable: true,
+    failureFeedback: {reason: "outcome_pending", pointsStatus: "charged", micropoints: "315000"}};
+  fixture.request.mockResolvedValueOnce({task: item}).mockImplementation(() => new Promise(() => {}));
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  const tree = () => <QueryClientProvider client={client}><BusinessTaskPage taskId={taskId} /></QueryClientProvider>;
+  const view = render(tree());
+  try {
+    expect(await screen.findByText(/已扣除 0\.315 AI 点/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("更多信息"));
+    expect(screen.getByText("已核对本次用量与扣点")).toBeInTheDocument();
+    expect(screen.queryByText(/预留额度仍在/)).not.toBeInTheDocument();
+    fixture.context.effectiveMemberId = "member-b";
+    view.rerender(tree());
+    expect(screen.queryByText(/已扣除 0\.315 AI 点/)).not.toBeInTheDocument();
+    await waitFor(() => expect(fixture.request).toHaveBeenCalledTimes(2));
+  } finally {
+    fixture.context.effectiveMemberId = "member-a";
+    client.clear();
+  }
+});
+
 it("does not present unread task counts as zero when the read fails", async () => {
  fixture.request.mockRejectedValue(new Error("unavailable"));
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});

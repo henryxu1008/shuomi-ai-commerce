@@ -40,6 +40,23 @@ const conversation = { ID: conversationId, Scope: { OrganizationID: "org-a", Act
 let client: QueryClient;
 function tree() { return <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} /></QueryClientProvider>; }
 
+it("shows a verified deduction on the original message and hides it before reauthorization", async () => {
+  const original = {ID: operationId, ConversationID: conversationId, Sequence: 1, Author: "USER", Content: "准备一条英文卖点", CreatedAt: conversation.CreatedAt};
+  const latestFailure = {messageId: operationId, feedback: {reason: "output_limit", pointsStatus: "charged", micropoints: "1600001"}};
+  let restore: (value: unknown) => void = () => {};
+  fixture.request.mockResolvedValueOnce({conversation, messages: [original], proposals: [], before: "", latestFailure})
+    .mockImplementationOnce(() => new Promise(resolve => { restore = resolve; }));
+  render(tree());
+  expect(await screen.findByText(/已扣除 1\.600001 AI 点/)).toBeInTheDocument();
+  expect(screen.getByText(/生成未完成，已达到本次输出上限/)).toBeInTheDocument();
+  fireEvent.blur(window);
+  expect(screen.queryByText(/已扣除 1\.600001 AI 点/)).not.toBeInTheDocument();
+  fireEvent.focus(window);
+  await waitFor(() => expect(fixture.request).toHaveBeenCalledTimes(2));
+  await act(async () => restore({conversation, messages: [original], proposals: [], before: ""}));
+  expect(screen.queryByText(/已扣除 1\.600001 AI 点/)).not.toBeInTheDocument();
+});
+
 it("hides store counts on focus until the live history is reauthorized", async () => {
  const stamp="2026-10-03T00:00:00Z";
  const reference={ID:operationId,ConversationID:conversationId,Sequence:1,Author:"ASSISTANT",Content:"店铺概况",CreatedAt:stamp,kind:"STORE_OVERVIEW_REF",storeQueryStatus:"ALL_NON_DELETED",currentStoreOverview:{total:3,platforms:{shein:3},statuses:{active:3},operatingTypeUnknown:3,readStartedAt:stamp}};
@@ -995,7 +1012,7 @@ it("explains a terminal plan failure before dispatch and keeps the goal for a ne
   expect(screen.getByRole("button", { name: "发送消息" })).toBeEnabled();
 });
 
-it("explains a settled invalid planner response and releases the composer for a new intent", async () => {
+it("explains a failed planner response without guessing why and restores the original request", async () => {
   fixture.request.mockImplementation(async ({ route }) => {
     if (route === "conversation-read") return { conversation, messages: [], proposals: [], before: "" };
     if (route === "message") return { state: "PLANNER_INVALID_OUTPUT" };
@@ -1006,7 +1023,7 @@ it("explains a settled invalid planner response and releases the composer for a 
   fireEvent.click(screen.getByRole("button", { name: "选择采集商品" }));
   fireEvent.change(screen.getByLabelText("需求"), { target: { value: "优化标题" } });
   fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
-  expect(await screen.findByText(/模型返回的规划内容格式无效/)).toBeInTheDocument();
+  expect(await screen.findByText(/这次未能生成可确认的方案/)).toBeInTheDocument();
   expect(screen.getByLabelText("需求")).toHaveValue("优化标题");
   expect(screen.getByRole("button", { name: "发送消息" })).toBeEnabled();
 });

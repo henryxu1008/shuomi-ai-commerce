@@ -533,6 +533,13 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	invalid := request("POST", invalidPath, invalidKey, invalidMessage)
 	require.Contains(t, string(invalid), `"state":"PLANNER_INVALID_OUTPUT"`)
 	require.Contains(t, string(invalid), `"proposalId":""`)
+	require.Contains(t, string(invalid), `"reason":"output_format"`)
+	require.Contains(t, string(invalid), `"pointsStatus":"charged"`)
+	require.Contains(t, string(invalid), `"micropoints":"315000"`)
+	conversation := request("GET", strings.TrimSuffix(invalidPath, "/messages"), "", nil)
+	require.Contains(t, string(conversation), `"latestFailure":`)
+	require.Contains(t, string(conversation), `"reason":"output_format"`)
+	require.Contains(t, string(conversation), `"pointsStatus":"charged"`)
 	require.EqualValues(t, 12, calls.Load())
 	request("POST", invalidPath, invalidKey, invalidMessage)
 	require.EqualValues(t, 12, calls.Load(), "the rejected reply must not trigger another billed request")
@@ -571,4 +578,22 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	require.NoError(t, app.agent.config.RunDB.Raw(`SELECT consumed, reserved FROM saas_organization_resource_buckets WHERE organization_id='B' AND resource_type='ai_point'`).Scan(&bucket).Error)
 	require.EqualValues(t, 14*(180*1000+45*3000), bucket.Consumed)
 	require.Zero(t, bucket.Reserved)
+
+	// Force the original member limit, keeping the enterprise balance available.
+	const member = "member-B-admin"
+	db := app.agent.config.RunDB
+	var originalLimit int64
+	require.NoError(t, db.Raw("SELECT monthly_limit FROM saas_member_ai_point_limits WHERE organization_id='B' AND member_id=?", member).Scan(&originalLimit).Error)
+	require.Greater(t, originalLimit, bucket.Consumed)
+	require.NoError(t, db.Exec("UPDATE saas_member_ai_point_limits SET monthly_limit=? WHERE organization_id='B' AND member_id=?", bucket.Consumed, member).Error)
+	defer func() {
+		require.NoError(t, db.Exec("UPDATE saas_member_ai_point_limits SET monthly_limit=? WHERE organization_id='B' AND member_id=?", originalLimit, member).Error)
+	}()
+	deniedConversation := newConversation()
+	denied := request("POST", deniedConversation+"/messages", uuid.NewString(), invalidMessage)
+	require.Contains(t, string(denied), `"state":"FAILED_BEFORE_DISPATCH"`)
+	require.Contains(t, string(denied), `"reason":"member_points"`)
+	require.Contains(t, string(denied), `"pointsStatus":"not_charged"`)
+	require.Contains(t, string(request("GET", deniedConversation, "", nil)), `"reason":"member_points"`)
+	require.EqualValues(t, 14, calls.Load(), "the quota rejection did not reach the provider")
 }

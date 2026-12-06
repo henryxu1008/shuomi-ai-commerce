@@ -182,6 +182,7 @@ type GuardedClient struct {
 	usage                          ObservedUsage
 	providerRequestID              string
 	openAIParameterRejectionIDHash string
+	textFailureCode                string
 	diagnostic                     *textDiagnostics
 }
 

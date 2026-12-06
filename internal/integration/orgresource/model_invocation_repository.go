@@ -104,7 +104,7 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 	}
 	fingerprint := modelPointFingerprint(fact)
 	quantity, _ := fact.OfficialTariff.ReserveTextMicropoints(fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
-	return r.runner.run(ctx, func(tx *gorm.DB) error {
+	err = r.runner.run(ctx, func(tx *gorm.DB) error {
 		op, err := lockFixedResourceOperation(tx, org, modelPointKey("reserve", id), "model_point_reserve", fingerprint)
 		if err != nil {
 			return err
@@ -176,6 +176,14 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 		}
 		return writeModelPointEvent(tx, row, bucket, op.OperationID, "model_point_reserve", -quantity, quantity, 0, positiveCreditAllocation{}, string(payload), now)
 	})
+	switch {
+	case errors.Is(err, orgresource.ErrMemberLimitExceeded):
+		return aicapability.NewError(aicapability.ErrorMemberPointLimit, "reserve_model_points", err)
+	case errors.Is(err, orgresource.ErrInsufficientBalance):
+		return aicapability.NewError(aicapability.ErrorOrganizationPointBalance, "reserve_model_points", err)
+	default:
+		return err
+	}
 }
 
 func matchesModelPointReceipt(fact aicapability.InvocationRecord, fingerprint string, quantity int64, receipt modelPointReceipt, row organizationResourceReservationRow) bool {

@@ -351,6 +351,12 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			record.Outcome = aicapability.InvocationFailed
 			record.FinishedAt = time.Now().UTC()
 			record.ErrorCode = "reservation_failed_before_dispatch"
+			if aicapability.BailianProductTextFeedbackPolicy(p.AdapterPolicyVersion) {
+				switch cause := aicapability.CategoryOf(err); cause {
+				case aicapability.ErrorMemberPointLimit, aicapability.ErrorOrganizationPointBalance:
+					record.ErrorCategory = cause
+				}
+			}
 			record.UsageKnown, record.EstimatedCostKnown = !usageOnly, !usageOnly
 			if e.terminal(ctx, record) != nil {
 				return TextOutput{}, ErrOutcomeUnknown
@@ -439,10 +445,20 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		validErr = validate(output.Content)
 	}
 	if validErr != nil {
+		if aicapability.BailianProductTextFeedbackPolicy(p.AdapterPolicyVersion) {
+			record.ErrorCode = guard.textFailureCode
+			if record.ErrorCode == "" && generationErr == nil && errors.Is(validErr, ErrInvalid) {
+				record.ErrorCode = aicapability.TextOutputFormatInvalidCode
+			}
+		}
 		if aicapability.IsBailianGeneralProductPlanningPolicy(p.AdapterPolicyVersion) {
 			diagnostic.setOutputValidationReason(validErr)
 		}
-		diagnostic.emit(ctx, "output_validation", "schema_rejected")
+		category := "schema_rejected"
+		if p.AdapterKind == string(AdapterBailianResponses) && generationErr != nil {
+			category = "response_rejected"
+		}
+		diagnostic.emit(ctx, "output_validation", category)
 	}
 	if validErr == nil {
 		record.Outcome = aicapability.InvocationSucceeded

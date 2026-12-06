@@ -78,8 +78,17 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 			failure = "invalid_completed_output"
 		}
 	}
-	if failure != "" {
+	if c.config.Adapter == AdapterBailianResponses {
+		textPresent := hasResponseOutputText(response)
+		if usage.Known && aicapability.BailianProductTextFeedbackPolicy(c.config.AdapterPolicyVersion) {
+			c.guard.textFailureCode = bailianTextFailureCode(failure, textPresent)
+		}
 		if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
+			diagnostic.setBailianResponse(response, usage, c.config.MaximumOutputTokens, failure, textPresent)
+		}
+	}
+	if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
+		if failure != "" {
 			switch {
 			case aicapability.BailianProjectStepFormat(c.config.AdapterPolicyVersion) != "":
 				diagnostic.set("project_step_output", failure)
@@ -152,6 +161,19 @@ func (c *responsesTextComponent) respond(ctx context.Context, system, prompt str
 		return nil, ErrOutcomeUnknown
 	}
 	return response, nil
+}
+
+func bailianTextFailureCode(failure string, textPresent bool) string {
+	switch {
+	case failure == "output_token_limit":
+		return aicapability.TextOutputLimitCode
+	case failure == "non_thinking_has_reasoning":
+		return aicapability.TextUnexpectedReasoningCode
+	case !textPresent && (failure == "" || failure == "invalid_completed_output"):
+		return aicapability.TextOutputEmptyCode
+	default:
+		return ""
+	}
 }
 
 func hasResponsesReasoning(response *responses.Response) bool {

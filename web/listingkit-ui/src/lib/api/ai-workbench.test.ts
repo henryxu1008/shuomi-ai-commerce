@@ -25,3 +25,10 @@ it.each([
  const request=requestAIWorkbench({route:"chat-turn-submit",method:"POST",path:"chat/conversations/id/turns",scope:{userId:"actor",organizationId:"org"},key:"key",body:{}});
  await expect(request).rejects.toMatchObject({code,messageAccepted:visibleProof});
 });
+
+it("preserves the exact verified charge on the original failed planning receipt", async () => {
+  const failureFeedback = {reason: "output_empty", pointsStatus: "charged", micropoints: "1600001"};
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({state: "PLANNER_INVALID_OUTPUT", failureFeedback})));
+  await expect(requestAIWorkbench({route: "message", method: "POST", path: "chat/conversations/id/messages", scope: {userId: "actor", organizationId: "org"}, key: "key", body: {}}))
+    .resolves.toMatchObject({failureFeedback});
+});

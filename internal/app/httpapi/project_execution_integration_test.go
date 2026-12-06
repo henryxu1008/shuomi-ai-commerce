@@ -152,6 +152,15 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.NoError(t, json.Unmarshal(limited, &result))
 		require.Equal(t, string(aiworkbench.PlanningInvalidOutput), result.State)
 		require.Empty(t, result.ProposalID)
+		require.Contains(t, string(limited), `"reason":"output_limit"`)
+		require.Contains(t, string(limited), `"pointsStatus":"charged"`)
+		pendingPlan, err := chat.store.GetCommand(actor, aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, limitedKey)
+		require.NoError(t, err)
+		pendingPlan.State = aiworkbench.PlanningUnknown
+		planFeedback := chat.planningFailureFeedback(actor, pendingPlan.Scope, pendingPlan)
+		require.NotNil(t, planFeedback)
+		require.Equal(t, "outcome_pending", planFeedback.Reason)
+		require.Equal(t, "charged", planFeedback.PointsStatus)
 		require.JSONEq(t, string(limited), string(request("POST", msgPath, limitedKey, 0, message, 200)))
 		require.Equal(t, before+1, calls.Load())
 		message["content"] = "先讨论这件商品"
@@ -224,6 +233,9 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, aiworkbench.TaskError, failedTask.State)
 		require.Equal(t, string(agent.StopInvalidOutput), failedTask.Reason)
 		require.Empty(t, failedTask.ReviewID)
+		sellingDetail := request("GET", workbenchTaskBase+"/"+failedTask.ID, "", 0, nil, 200)
+		require.Contains(t, string(sellingDetail), `"reason":"output_format"`)
+		require.Contains(t, string(sellingDetail), `"pointsStatus":"charged"`)
 		failedRecord, err := chat.store.GetTask(actor, workbenchScope, failedTask.ID)
 		require.NoError(t, err)
 		failedRun, err := chat.taskProjectionReader().Read(actor, workbenchScope, failedRecord)
@@ -238,6 +250,12 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		}
 		require.Equal(t, aicapability.InvocationUsageObservedFailed, failure.Outcome)
 		require.Equal(t, aicapability.ErrorStructuredOutputInvalid, failure.ErrorCategory)
+		pendingRun := failedRun.Run.State
+		pendingRun.StopReason, pendingRun.PendingInvocationID = agent.StopModelUnknown, failure.InvocationID
+		pendingResult := chat.sellingPointsFailureFeedback(actor, workbenchScope, pendingRun, failure.MemberID)
+		require.NotNil(t, pendingResult)
+		require.Equal(t, "outcome_pending", pendingResult.Reason)
+		require.Equal(t, "charged", pendingResult.PointsStatus, "the settled fee can be read independently of the result")
 		require.NoError(t, chat.agent.points.ConfirmModelInvocationSettlement(actor, scope.OrganizationID, failure.InvocationID, failedRun.Run.State.RunID))
 		issue := read(pc.StatusIssue)
 		require.True(t, issue.Execution.Steps[1].CanRetry)
@@ -245,6 +263,8 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, 1, issue.Execution.Completed)
 		ledger := chat.agent.config.Ledger
 		chat.agent.config.Ledger = workbenchInvocationReadFixture{ProductAgentInvocationLedger: ledger, err: agent.ErrUnavailable}
+		unavailableDetail := request("GET", workbenchTaskBase+"/"+failedTask.ID, "", 0, nil, 200)
+		require.NotContains(t, string(unavailableDetail), `"failureFeedback"`)
 		require.False(t, read(pc.StatusIssue).Execution.Steps[1].CanRetry)
 		control(issue, "retry", second, nil, 409)
 		chat.agent.config.Ledger = ledger
