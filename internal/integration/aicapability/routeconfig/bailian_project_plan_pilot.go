@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	projectPlanPilotPrefix             = "qwen-project-plan:"
-	ProjectPlanPilotMaximumTokens      = governed.BailianProjectPlanInputCap + governed.BailianProjectPlanOutputCap
-	projectPlanPilotMaximumMicropoints = 7_168_000
+	projectPlanPilotPrefix               = "qwen-project-plan:"
+	ProjectPlanPilotMaximumTokens        = governed.BailianProjectPlanInputCap + governed.BailianProjectPlanOutputCap
+	bailianProjectPlanMaximumMicropoints = 7_168_000
 )
 
 func IsProjectPlanPilotKey(key string) bool {
@@ -64,7 +64,7 @@ func (p *BailianProjectPlanPilot) Validate() error {
 		!credential.IsRegisteredConnection(p.ConnectionID) || !d.ValidFact(p.CredentialReference, 128) ||
 		!strings.HasPrefix(p.CredentialReference, "channel-credential-v1:") || !d.ValidFact(p.VerificationRevision, 128) ||
 		!d.ValidFact(p.PriceID, 128) || !d.ValidFact(p.PriceVersion, 128) ||
-		p.MaximumMicropoints <= 0 || p.MaximumMicropoints > projectPlanPilotMaximumMicropoints ||
+		p.MaximumMicropoints <= 0 || p.MaximumMicropoints > bailianProjectPlanMaximumMicropoints ||
 		p.StartsAt.IsZero() || !p.StartsAt.Before(p.ExpiresAt) {
 		return d.ErrInvalid
 	}

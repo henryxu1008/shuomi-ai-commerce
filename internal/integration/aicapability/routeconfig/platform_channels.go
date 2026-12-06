@@ -210,7 +210,7 @@ func (s *PlatformChannels) references(ctx context.Context, org string) ([]d.Mode
 	return refs, nil
 }
 
-func (s *PlatformChannels) admitted(ctx context.Context, org string, ref d.ModelBindingReference) (modelDefinitions, error) {
+func (s *PlatformChannels) admitted(ctx context.Context, org string, ref d.ModelBindingReference, optionalScope d.Scope) (modelDefinitions, error) {
 	hidden := modelDefinitions{owner: credential.PlatformOwner, reason: "PLATFORM_ACCESS_WITHDRAWN"}
 	p, rev, err := s.read(ctx, d.PlatformConnection(ref.ID))
 	if errors.Is(err, d.ErrNotFound) {
@@ -229,11 +229,11 @@ func (s *PlatformChannels) admitted(ctx context.Context, org string, ref d.Model
 				hidden.reason = "PLATFORM_BINDING_REPLACED"
 				return hidden, nil
 			}
-			return s.resolveTextModel(ctx, org, p.ConnectionID, model)
+			return s.resolveTextModelForScope(ctx, org, p.ConnectionID, model, optionalScope)
 		}
 		return hidden, nil
 	}
-	if !slices.Contains(p.Organizations, org) {
+	if optionalScope != (d.Scope{}) || !slices.Contains(p.Organizations, org) {
 		return hidden, nil
 	}
 	if ref != p.Reference() {

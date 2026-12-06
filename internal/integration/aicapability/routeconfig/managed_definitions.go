@@ -45,7 +45,7 @@ func (r *ManagedDefinitions) templates(org, template, endpoint, connection, bind
 	}
 	definitions := []Definition{}
 	chat := false
-	for _, scope := range r.Catalog.Scopes(org) {
+	for _, scope := range r.Catalog.sharedScopes(org) {
 		if scope.Capability == d.ImageCapability || aicapability.VisionTextOperation(aicapability.Operation(scope.Capability)) {
 			continue
 		}
@@ -109,6 +109,7 @@ type modelDefinitions struct {
 	model       string
 
 	verifiedShortTaskPriceVersion string
+	optionalScope                 d.Scope
 }
 
 func (r *ManagedDefinitions) read(ctx context.Context, org string, ref d.ModelBindingReference) (modelDefinitions, error) {

@@ -52,12 +52,10 @@ func (c *SharedCatalog) ValidateDefaultChannel(ctx context.Context, org, channel
 			}
 		}
 	}
-	for scope, defs := range c.Catalog.definitions {
-		if scope.OrganizationID == org {
-			for _, def := range defs {
-				if def.Channel == channel {
-					return nil
-				}
+	for _, scope := range c.Catalog.sharedScopes(org) {
+		for _, def := range c.Catalog.definitions[scope] {
+			if def.Channel == channel {
+				return nil
 			}
 		}
 	}
@@ -75,14 +73,14 @@ func (c *SharedCatalog) QualifyModel(ctx context.Context, org string, category d
 		if c.Platform == nil {
 			return c.qualifyDefinitions(ctx, org, category, ref, modelDefinitions{owner: credential.PlatformOwner, reason: "PLATFORM_CHANNEL_UNAVAILABLE"})
 		}
-		resolved, err := c.Platform.admitted(ctx, org, ref)
+		resolved, err := c.Platform.admitted(ctx, org, ref, d.Scope{})
 		if err != nil {
 			return q, err
 		}
 		return c.qualifyDefinitions(ctx, org, category, ref, resolved)
 	}
 	defs := []Definition{}
-	scopes := c.Catalog.Scopes(org)
+	scopes := c.Catalog.sharedScopes(org)
 	if d.IsManagedBindingID(ref.ID) {
 		if category != d.ModelCategoryText {
 			return q, d.ErrUnavailable
@@ -112,6 +110,23 @@ func (c *SharedCatalog) QualifyModel(ctx context.Context, org string, category d
 	return c.qualifyDefinitions(ctx, org, category, ref, modelDefinitions{values: defs})
 }
 
+func (c *SharedCatalog) UsesOptionalProjectPlan(org string) bool {
+	scope := d.Scope{OrganizationID: org, Capability: string(aicapability.OperationAIWorkbenchProjectPlan)}
+	return c != nil && c.Catalog != nil && c.Catalog.optionalProjectPlans[scope]
+}
+
+func (c *SharedCatalog) QualifyOptionalProjectPlan(ctx context.Context, org string, ref d.ModelBindingReference) (d.ModelQualification, error) {
+	if !c.UsesOptionalProjectPlan(org) || d.PlatformConnection(ref.ID) == "" || c.Platform == nil {
+		return d.ModelQualification{}, d.ErrNeedsConfiguration
+	}
+	scope := d.Scope{OrganizationID: org, Capability: string(aicapability.OperationAIWorkbenchProjectPlan)}
+	resolved, err := c.Platform.admitted(ctx, org, ref, scope)
+	if err != nil {
+		return d.ModelQualification{}, err
+	}
+	return c.qualifyDefinitions(ctx, org, d.ModelCategoryText, ref, resolved)
+}
+
 func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, category d.ModelCategory, ref d.ModelBindingReference, resolved modelDefinitions) (d.ModelQualification, error) {
 	q := d.ModelQualification{OrganizationID: org, Category: category, Reference: ref, ChannelName: resolved.label, Reason: "BINDING_NOT_ADMITTED", CredentialOwner: resolved.owner}
 	if resolved.owner == credential.PlatformOwner {
@@ -128,7 +143,10 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 		}
 		return q, nil
 	}
-	defs, scopes := resolved.values, c.Catalog.Scopes(org)
+	defs, scopes := resolved.values, c.Catalog.sharedScopes(org)
+	if resolved.optionalScope != (d.Scope{}) {
+		scopes = []d.Scope{resolved.optionalScope}
+	}
 	if len(defs) == 0 {
 		q.Channel, q.Model = "UNKNOWN", "UNKNOWN"
 		if ref.Version != "approved-default-v1" || ref.ID == "openai-mini" && category != d.ModelCategoryText && category != d.ModelCategoryMultimodal || ref.ID == "openai-flare" && category != d.ModelCategoryImage {
@@ -456,11 +474,8 @@ func (c *SharedCatalog) options(ctx context.Context, org string, only d.ModelCat
 	refs[d.ModelCategoryText][d.ModelBindingReference{ID: "openai-mini", Version: "approved-default-v1"}] = true
 	refs[d.ModelCategoryMultimodal][d.ModelBindingReference{ID: "openai-mini", Version: "approved-default-v1"}] = true
 	refs[d.ModelCategoryImage][d.ModelBindingReference{ID: "openai-flare", Version: "approved-default-v1"}] = true
-	for scope, defs := range c.Catalog.definitions {
-		if scope.OrganizationID != org {
-			continue
-		}
-		for id, def := range defs {
+	for _, scope := range c.Catalog.sharedScopes(org) {
+		for id, def := range c.Catalog.definitions[scope] {
 			if !d.ValidFact(def.ReferenceVersion, 128) {
 				continue
 			}
@@ -537,7 +552,16 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 	if aicapability.VisionTextOperation(key.Operation) {
 		category = d.ModelCategoryMultimodal
 	}
-	q, digest, err := r.Service.ReadCategory(ctx, key.OrganizationID, category)
+	var q d.ModelQualification
+	var digest string
+	var err error
+	if service, ok := r.Service.(interface {
+		ReadProjectPlan(context.Context, string) (d.ModelQualification, string, error)
+	}); ok && key.Operation == aicapability.OperationAIWorkbenchProjectPlan {
+		q, digest, err = service.ReadProjectPlan(ctx, key.OrganizationID)
+	} else {
+		q, digest, err = r.Service.ReadCategory(ctx, key.OrganizationID, category)
+	}
 	if errors.Is(err, d.ErrNotFound) || errors.Is(err, d.ErrNeedsConfiguration) {
 		return governed.RoutePolicy{}, nil
 	}
