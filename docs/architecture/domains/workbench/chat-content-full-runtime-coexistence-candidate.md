@@ -42,6 +42,4 @@ Chat 会话/消息/命令/方案/任务由原 `ai_workbench` owner 保存；内�
 
 ## 非正式隔离 Spike（2026-11-11）
 
-使用 `go test -overlay` 的临时覆盖文件，不修改或提交生产代码，不构成可交付实现。目标基线 `6873bb5846154f667d530452947a9d6cdbb0d177`。专用 PostgreSQL 和回环合成模型下，仅放宽应用构造器内 content-only 条件，并在现有夹具构造完整 Agent：三个内容 Chat 路径均通过，断言完整标题 runtime / asset invoker 存在；覆盖方案、任务、审核和采用等原测试路径。该测试绕过顶层正式 composition，不证明真实启动或其他 Agent 全路径无回归。
-
-单独配置 Spike 先加入完整模式+内容任务测试，原代码按预期失败；临时仅以内容策略存在代替 content-only 强制后，新增用例和现有模式/仅会话配置用例通过。尚未实现或验证完整顶层 composition、所有负向权限和保留实例 schema 路径。Spike 不用于正式构建或部署，不能替代独立架构评审/Issue Ready 或最终交付检查。
+历史非正式 overlay 实验及完整验证限制见[固定记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/workbench/chat-content-full-runtime-coexistence-candidate.md#非正式隔离-spike2026-11-11)。实验不构成正式实现或部署入口；后续 [#1243](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1243) 已合并，使用专用 PostgreSQL 与合成模型的业务链验证、进程内 composition 冒烟和真实运行仍分别记录。不得据旧 Spike 重开已交付的接线任务、放宽模式/授权或修改保留实例。
