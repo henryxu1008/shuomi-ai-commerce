@@ -126,6 +126,9 @@ type Request struct {
 	KnowledgeBaseID  string
 	History          []aiworkbench.Message
 	Profile          aicapability.ModelProfile
+
+	// RequireFullHistory applies to fresh planning admissions, not frozen replays.
+	RequireFullHistory bool
 }
 
 type Prepared struct {
@@ -169,7 +172,7 @@ func Prepare(request Request) (Prepared, error) {
 			len(message.Content) > 16<<10 || message.Author == aiworkbench.AuthorUser && len(message.Content) > 8<<10 {
 			return Prepared{}, aiworkbench.ErrInvalid
 		}
-		if fullFacts && message.Sequence != previous+1 {
+		if (fullFacts || request.RequireFullHistory) && message.Sequence != previous+1 {
 			return Prepared{}, aicapability.ErrTextInputLimit
 		}
 		previous = message.Sequence

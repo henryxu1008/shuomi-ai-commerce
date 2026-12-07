@@ -534,7 +534,8 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		request := einoplanner.Request{Scope: scope, MemberID: identity.EffectiveMemberID,
 			InvocationID: invocationID, OperationID: input.OperationID, TargetPlatform: input.TargetPlatform, TaskSelection: input.TaskSelection,
 			TemplateID: input.TemplateID, TemplateRevision: input.TemplateRevision, KnowledgeBaseID: input.KnowledgeBaseID,
-			History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext}
+			History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext,
+			RequireFullHistory: sharedSellingPoints}
 		prepared, err := einoplanner.Prepare(request)
 		var start uint64
 		if recentHistoryAllowed && errors.Is(err, aicapability.ErrTextInputLimit) {
