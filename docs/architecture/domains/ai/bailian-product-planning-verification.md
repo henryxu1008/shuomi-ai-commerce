@@ -1,6 +1,6 @@
 # 百炼商品规划格式核验
 
-状态 `Independent Architecture / IMPLEMENTATION_READY`。独立两轮已复核，最后一轮绑定设计提交 `a879fb26a38600f5ef647785be679586f2370bdf`，文档 SHA-256 为 `1596e1d58355b699b7238af8b9837015915ab13814306c7606030cfbf957e6c6`。执行 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)，基线 `5d8d6ff700a668664a22a7e6bcdbc6aec4be766f`。以 [#1798 已批准合同](model-neutral-product-planning.md) 和 [平台核验](bailian-platform-verification.md)、[短任务核验](bailian-non-thinking-verification.md) 为依据。
+状态 `Independent Architecture / IMPLEMENTATION_READY`；[实现 #1804](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1804) 已合并，[主线 CI](https://github.com/henryxu1008/shuomi-ai-commerce/actions/runs/47739816843) 通过。35444 更新、真实供应商核验、新证据发布及业务试用未由该合并完成，状态查 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)。原独立设计与 SHA-256 见[冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/a879fb26a38600f5ef647785be679586f2370bdf/docs/architecture/domains/ai/bailian-product-planning-verification.md)。以 [#1798 已批准合同](model-neutral-product-planning.md) 和 [平台核验](bailian-platform-verification.md)、[短任务核验](bailian-non-thinking-verification.md) 为依据。下文保留已批准设计正文及其基线语境，不将模拟回执当作真实核验。
 
 ## 使用场景与范围
 
