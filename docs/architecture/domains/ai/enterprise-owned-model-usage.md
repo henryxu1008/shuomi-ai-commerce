@@ -1,6 +1,6 @@
 # 企业自有渠道只记录用量
 
-状态：2026-11-18 计费设计通过独立复核。用户已授权在 #1434 实施，并要求使用模拟厂商和隔离数据库验证。用户已明确企业自有渠道由企业直接向厂商付费，硕米只记录用量。平台渠道沿原规则扣点。本稿适用于 [#1432](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1432) 首版已支持的企业文本用途。当前实现见 [#1434](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1434)。合并、部署和付费测试暂缓。
+**现行合同**：平台渠道按原规则结算 AI 点数；企业自有渠道由企业直接承担厂商费用，硕米仅记录可信用量。[#1434](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1434) 已合并，[#1432](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1432) 首版按已接线企业文本用途完成验收及关闭。原隔离 PostgreSQL、模拟厂商和指定 35444 试用证据按各自范围复用，不推断真实付费、当前现场或其他用途已验证。当前资格及选择沿[企业共享模型配置](../../enterprise-shared-model-configuration.md)，平台预留、结算、UNKNOWN 沿[原资源账本](../../unified-base-prepaid-resources.md)；自有调用不生成点数账务，也不绕过当前授权、用途资格和独立技术限制。原设计准入与当时暂停合并/部署记录见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/ai/enterprise-owned-model-usage.md#L3)。以下保留原规则及设计时点。
 
 ## 产品规则
 
