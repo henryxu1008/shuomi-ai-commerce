@@ -4,7 +4,7 @@
 >
 > 现行图片能力区分生成、确定性处理、人工采用、文件交付和平台写入。通用交付见 [1–12 张文件交付](../marketplace/product-image-delivery-batch.md)（#1784 已合并）；Shopify [已有草稿同步](../marketplace/shopify-draft-image-sync.md)（#1640 已合并）与新草稿 #1648 分别沿原授权及回执。平台渠道计费与企业自有渠道用量分别沿原专项合同；§6/§7 的原按张点数约束限定于原冻结计费路径，不把自有渠道解释为平台扣点，不恢复已被后续批准的参考估算替代的前置。真实质量、每套合格图成本和商用验收仍由 [#1645](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1645) 跟踪。
 >
-> 图片处理不按供应商或计费方式扩大业务规格。当前 Go/x/image 已复用，开源引擎评估 [#1822](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1822) 尚未准入，不引入依赖或第二执行框架；现有解码资源上限缺口单独核实（[#1796 第五轮](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1796#issuecomment-7474497888)）。原冻结 renderer、清单、原图及回执不随新选型改写。
+> 图片处理的业务规格不应由供应商或计费方式决定；现有渠道特定归一化保持原冻结适用范围，尚待收敛。当前 Go/x/image 已复用，开源引擎评估 [#1822](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1822) 尚未准入，不引入依赖或第二执行框架；现有解码资源上限缺口单独核实（[#1796 第五轮](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1796#issuecomment-7474497888)）。原冻结 renderer、清单、原图及回执不随新选型改写。
 
 ## 1. 用户结果与当前决定
 
@@ -33,15 +33,6 @@
 - 企业风格/用户指令：背景、语言、构图与其他偏好，只在适用硬约束内生效。冲突在确认计划前显示，不通过提示词偷偷覆盖平台要求。
 
 调用路径：精确目标与来源 → 当前 Marketplace/Store 规则 reader → 固定规则引用/摘要及适用条件 → 图片计划/报价确认 → 逐图生成及本地可确定校验 → 显式批准 → Listing 发布前沿原 owner 再校验。规则变化使原发布校验失效，不删除既有生成资产或自行触发付费重生成。未绑定目标的通用图片仍可作为通用素材生成与审核，但不声称已通过某个平台发布规则。
-
-当前只读核对结果：
-
-| 当前代码 | 已有能力与本轮接缝 |
-| --- | --- |
-| `internal/app/listing/rules.go` / `RuleReader.ReadTargetRules` | 读取当前店铺应用绑定、末级类目、类目填写规范、商品类型属性及关联规则；图片 consumer 应复用这条授权读取路径，不增加另一套规则抓取服务。 |
-| `internal/integration/shein/official_goods.go` / `QueryProductFillStandards` | 官方只读查询携带 `category_id`；`picture_config_list` 返回该类目图片要求标志。它并未提供全部尺寸、背景、文字规则，不能把未知字段当不限。 |
-| `internal/marketplace/shein/goods/images.go` | 当前 Marketplace owner 验证 SPU/SKC/SKU/站点详情位置、主图/方图/附图需要与允许条件、顺序、数量及真实尺寸；尺寸/类型约束有当前发布合同代码。图片计划应复用并版本绑定这些约束，不在 ImageAgent 再抄一套常量。 |
-| `internal/marketplace/imagepolicy` / `internal/app/httpapi/image_agent_policy.go` | 内部质量阈值与场景默认策略；不是官方类目发布规则，存在该 profile 不代表该平台/类目已可发布。 |
 
 原 Marketplace/Store 规则窄读取及最终发布校验共用约束来源；已核对官方规则和内部质量策略分开。原接缝及代码调查见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/product-image-agent.md#L44-L55)。无实际规则或接线时显示不可用，不建设第二规则平台。
 
@@ -90,7 +81,7 @@
 
 ## 7. 执行合同候选
 
-以下保留原冻结完整图片集执行合同正文，新增名称及当时尚待实施的表述按原时点阅读。后续版本、适用计费模式、装配及实际开放状态沿页首与专项合同；不能据原供应商候选重启选型，也不能削弱原授权、费用与恢复不变量。§9 的后续增量及明确待决边界仍有效。
+以下保留原冻结完整图片集执行合同正文，新增名称及当时尚待实施的表述按原时点阅读。后续版本、适用计费模式、装配及实际开放状态沿页首与专项合同；不能据原供应商候选重启选型，也不能削弱原授权、费用与恢复不变量。§9 的后续增量、实际 Skill/模式停用分支和明确待决边界仍有效。
 
 ### 7.1 商品级计划与图片级配方
 
