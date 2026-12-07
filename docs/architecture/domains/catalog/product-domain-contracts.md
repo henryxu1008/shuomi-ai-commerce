@@ -1,12 +1,10 @@
 # Product Domain Contracts
 
-> 归类说明（2026-11-20）：Catalog 目录是不可变商品版本这一交接结果的导航入口，不改变本文件作为 Product 跨域总合同的效力。Sourcing、Catalog、Collection、Asset、Review、ImageAgent 与下游 Listing/Marketplace 各自保留原文所列权责。此前 [#1343](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1343) / [#1344](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1344) 批次只建阅读导航、未迁移根合同；本批仅在核对消费者后调整这一个合同的位置，不复制、重启或改变任何能力。
-
-Product owns source publications, canonical catalog versions, current collections and approved product assets. Read [Project Boundaries](../../project-boundaries.md) for dependencies and [source handoff](../../../product/product-sourcing-handoff.md) for the admitted import path.
+> **现行 Product 跨域总合同。** Catalog 目录是不可变商品版本的导航入口；不改变 Sourcing、Catalog、Collection、Asset、Review、ImageAgent 与下游各自的权责。依赖方向见 [Project Boundaries](../../project-boundaries.md)，业务交接见 [Source Handoff](../../../product/product-sourcing-handoff.md)。
 
 ## 领域导航
 
-本文件仍是 Sourcing/Catalog/Collection/Asset 的现行权威总合同。按任务查阅可先进入 [Sourcing](../sourcing/README.md)、[Catalog](README.md)、[Research](../research/README.md) 三份导航；它们只链接原合同和源码，不新增任何第二事实 owner。对应实际代码应以 [Project Boundaries](../../project-boundaries.md) 和当前源代码为准。
+按任务进入 [Sourcing](../sourcing/README.md)、[Catalog](README.md)、[Research](../research/README.md)；导航不另定义事实 owner。原目录调整及迁移记录见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/catalog/product-domain-contracts.md#L3-L9)。
 
 ## Current owners
 
