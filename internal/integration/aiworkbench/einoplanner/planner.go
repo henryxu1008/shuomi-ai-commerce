@@ -80,7 +80,7 @@ func UsesGeneralProductFacts(frozen *aiworkbench.FrozenScope, work aiworkbench.W
 func SupportsProductPlanningScope(frozen *aiworkbench.FrozenScope, work aiworkbench.WorkScope) bool {
 	s := work.TaskSelection
 	if frozen == nil || s == nil || !s.Valid() || s.Subject.Kind != "own_product" || work.ShortDescriptionPilot ||
-		work.TextSkill != nil || len(work.ChatImages) != 0 || work.HistoryStartSequence != 0 {
+		work.TextSkill != nil || len(work.ChatImages) != 0 || work.HistoryStartSequence != 0 && !work.ProductTaskContext {
 		return false
 	}
 	return IsGeneralScopeWithoutStore(frozen) && (s.Parameters.TitleOnly() || UsesGeneralProductFacts(frozen, work)) ||
@@ -91,7 +91,7 @@ func SupportsProjectSellingPointsPlanning(frozen *aiworkbench.FrozenScope, work 
 	s := work.TaskSelection
 	return frozen != nil && frozen.Scope.Kind == "project" && s != nil && s.Valid() && s.Subject.Kind == "own_product" &&
 		s.Parameters.SellingPointsOnly() && s.Parameters.TargetLanguage == "en-US" && !work.ShortDescriptionPilot &&
-		work.TextSkill == nil && len(work.ChatImages) == 0 && work.HistoryStartSequence == 0 &&
+		work.TextSkill == nil && len(work.ChatImages) == 0 && (work.HistoryStartSequence == 0 || work.ProductTaskContext) &&
 		work.TemplateID == "" && work.TemplateRevision == "" && work.KnowledgeBaseID == ""
 }
 
@@ -128,7 +128,8 @@ type Request struct {
 	Profile          aicapability.ModelProfile
 
 	// RequireFullHistory applies to fresh planning admissions, not frozen replays.
-	RequireFullHistory bool
+	RequireFullHistory   bool
+	HistoryStartSequence uint64
 }
 
 type Prepared struct {
@@ -165,6 +166,12 @@ func Prepare(request Request) (Prepared, error) {
 	fullFacts := planning.FullProductFacts || sharedPlanning && UsesGeneralProductFacts(request.FrozenScope, work)
 	var total int
 	var previous uint64
+	if request.RequireFullHistory && request.HistoryStartSequence != 0 {
+		if request.History[0].Sequence != request.HistoryStartSequence {
+			return Prepared{}, aicapability.ErrTextInputLimit
+		}
+		previous = request.HistoryStartSequence - 1
+	}
 	for index, message := range request.History {
 		if !identifier.MatchString(message.ID) || message.Sequence <= previous ||
 			(message.Author != aiworkbench.AuthorUser && message.Author != aiworkbench.AuthorAssistant) ||
@@ -233,6 +240,14 @@ func Prepare(request Request) (Prepared, error) {
 		}
 		return prepareEnvelope(request, scopeInput, true)
 	}
+	if sharedSellingPoints && request.RequireFullHistory {
+		if scopeInput == nil || !validProductFacts(request.ProductContext) {
+			return Prepared{}, aiworkbench.ErrInvalid
+		}
+		step := *scopeInput
+		step.ProjectGoal = ""
+		return prepareEnvelope(request, &step, true)
+	}
 	if UsesProductContext(request.Profile.PromptVersion) {
 		p := request.ProductContext
 		if scopeInput == nil || p == nil || !utf8.ValidString(p.Title) || !utf8.ValidString(p.Description) || len(p.Title) > 512 || len(p.Description) > 4096 || len(p.SellingPoints) > 5 || len(p.Variants) != 0 {
@@ -283,6 +298,17 @@ func PrepareRecentProjectStep(request Request) (Prepared, uint64, error) {
 	if !planning.Brief || planning.Scope != aicapability.BailianPlanningProjectStep {
 		return Prepared{}, 0, aiworkbench.ErrInvalid
 	}
+	return prepareRecentHistory(request, false)
+}
+
+func PrepareRecentProductHistory(request Request) (Prepared, uint64, error) {
+	if !request.RequireFullHistory {
+		return Prepared{}, 0, aiworkbench.ErrInvalid
+	}
+	return prepareRecentHistory(request, true)
+}
+
+func prepareRecentHistory(request Request, productContext bool) (Prepared, uint64, error) {
 	history := request.History
 	last := len(history) - 1
 	if last < 0 || history[last].Author != aiworkbench.AuthorUser {
@@ -292,11 +318,14 @@ func PrepareRecentProjectStep(request Request) (Prepared, uint64, error) {
 	for start >= 2 && history[start-2].Author == aiworkbench.AuthorUser && history[start-1].Author == aiworkbench.AuthorAssistant {
 		start -= 2
 	}
-	if start == 0 {
+	if start == 0 && (!productContext || history[0].Sequence == 1) {
 		start += 2
 	}
 	for ; start < last; start += 2 {
 		request.History = history[start:]
+		if productContext {
+			request.HistoryStartSequence = history[start].Sequence
+		}
 		prepared, err := Prepare(request)
 		if err == nil {
 			return prepared, history[start].Sequence, nil

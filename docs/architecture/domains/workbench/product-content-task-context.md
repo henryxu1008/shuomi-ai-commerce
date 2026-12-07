@@ -1,6 +1,8 @@
 # 商品任务的上下文与发送前检查
 
-**Design Basis: Independent Architecture · NOT_READY**
+**Design Basis: Independent Architecture · IMPLEMENTATION_READY**
+
+第二轮独立复核绑定设计提交 c51154e8bdf11a376e9044854a30e5abda1ece16。实施及运行证据见 [#1841](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1841)。
 
 [#1783 的产品范围](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1783)要求普通自有商品描述和项目当前步骤的精确卖点保留必要事实，在第一笔调用前尽量发现可以确定的后续限制。现有 [商品内容执行前检查](product-content-execution-preflight.md)及已发布版本继续适用。本设计新增两类会话的上下文选择与预算预检。用户可以保留完整会话，或在超限提示出现后确认使用显示的近期对话。已选商品的必要规格和来源始终随实际请求。其他用途、摘要模型、实例更新、外部发送和历史迁移另行决定。
 

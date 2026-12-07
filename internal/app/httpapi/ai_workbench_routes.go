@@ -209,6 +209,7 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 	var notAccepted *aiworkbench.MessageNotAcceptedError
 	var points *aiworkbench.ContentPointsInsufficientError
 	messageRejected := errors.As(err, &notAccepted)
+	var recentProductHistory *aiworkbench.RecentProductHistoryAvailable
 	switch {
 	case errors.Is(err, aiworkbench.ErrProjectStepSealed), errors.Is(err, agent.ErrProjectExecutionStopped):
 		status, code = http.StatusConflict, "PROJECT_EXECUTION_STOPPED"
@@ -234,6 +235,8 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "CONTENT_QUOTE_LIMIT"
 	case errors.As(err, &points) && points != nil && points.RequiredMicropoints > 0:
 		status, code = http.StatusConflict, "CONTENT_POINTS_INSUFFICIENT"
+	case messageRejected && errors.As(err, &recentProductHistory):
+		status, code = http.StatusRequestEntityTooLarge, "PRODUCT_RECENT_HISTORY_AVAILABLE"
 	case messageRejected && errors.Is(err, aiworkbench.ErrProjectRecentHistoryAvailable):
 		status, code = http.StatusRequestEntityTooLarge, "PROJECT_RECENT_HISTORY_AVAILABLE"
 	case messageRejected && (errors.Is(err, aicapability.ErrTextInputLimit) || errors.Is(err, aiworkbench.ErrProjectRecentHistoryUnavailable)):
@@ -253,6 +256,9 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 	}
 	c.Header("Cache-Control", "private, no-store")
 	body := gin.H{"code": code}
+	if recentProductHistory != nil {
+		body["recentProductHistory"] = recentProductHistory.Range
+	}
 	if code == "SCHEDULE_COMMAND_REJECTED" {
 		body["commandAccepted"] = false
 	}
@@ -282,21 +288,22 @@ func workbenchReply(c *gin.Context, status int, value any) {
 }
 
 type workbenchMessageBody struct {
-	UseRecentProjectHistory bool                            `json:"useRecentProjectHistory,omitempty"`
-	ShortDescriptionPilot   bool                            `json:"shortDescriptionPilot,omitempty"`
-	TextSkill               *aiworkbench.TextSkillSelection `json:"textSkill,omitempty"`
-	TaskSelection           *aiworkbench.TaskSelection      `json:"taskSelection,omitempty"`
-	StoreChoice             *aiworkbench.StoreChoiceInput   `json:"storeChoice,omitempty"`
-	Content                 string                          `json:"content"`
-	OperationID             string                          `json:"operationId"`
-	TargetPlatform          string                          `json:"targetPlatform"`
-	TemplateID              string                          `json:"templateId,omitempty"`
-	TemplateRevision        string                          `json:"templateRevision,omitempty"`
-	KnowledgeBaseID         string                          `json:"knowledgeBaseId,omitempty"`
+	RecentProductHistory    *aiworkbench.ProductHistoryRange `json:"recentProductHistory,omitempty"`
+	UseRecentProjectHistory bool                             `json:"useRecentProjectHistory,omitempty"`
+	ShortDescriptionPilot   bool                             `json:"shortDescriptionPilot,omitempty"`
+	TextSkill               *aiworkbench.TextSkillSelection  `json:"textSkill,omitempty"`
+	TaskSelection           *aiworkbench.TaskSelection       `json:"taskSelection,omitempty"`
+	StoreChoice             *aiworkbench.StoreChoiceInput    `json:"storeChoice,omitempty"`
+	Content                 string                           `json:"content"`
+	OperationID             string                           `json:"operationId"`
+	TargetPlatform          string                           `json:"targetPlatform"`
+	TemplateID              string                           `json:"templateId,omitempty"`
+	TemplateRevision        string                           `json:"templateRevision,omitempty"`
+	KnowledgeBaseID         string                           `json:"knowledgeBaseId,omitempty"`
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }

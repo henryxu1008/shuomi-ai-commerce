@@ -7,6 +7,21 @@ var (
 	ErrProjectRecentHistoryUnavailable = errors.New("project planning cannot use recent conversation history")
 )
 
+type ProductHistoryRange struct {
+	Start uint64 `json:"startSequence"`
+	End   uint64 `json:"sourceSequence"`
+}
+
+func (r ProductHistoryRange) Valid() bool {
+	return r.Start > 1 && r.End >= r.Start && r.End-r.Start >= 2 && r.End-r.Start < 50
+}
+
+type RecentProductHistoryAvailable struct{ Range ProductHistoryRange }
+
+func (e *RecentProductHistoryAvailable) Error() string {
+	return "product planning can use the confirmed recent history"
+}
+
 // MessageNotAcceptedError proves that the submitted message did not enter execution.
 // AppendUser excludes an earlier receipt before rejection. An oversized title
 // skill snapshot cannot have been admitted with the supplied payload.

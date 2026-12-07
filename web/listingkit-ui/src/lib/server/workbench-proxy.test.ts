@@ -1797,3 +1797,21 @@ it("forwards a proven storage rejection only for the image question submit route
     }
   }
 });
+
+it("forwards a recent product-history window only with the message-specific rejection proof", async () => {
+  const valid = {code:"PRODUCT_RECENT_HISTORY_AVAILABLE", messageAccepted:false,
+    recentProductHistory:{startSequence:3, sourceSequence:5}};
+  const response = await buildWorkbenchBrowserResponse(Response.json(valid,{status:413}), "ai-message");
+  expect(response.status).toBe(413);
+  expect(await response.json()).toMatchObject(valid);
+
+  for (const invalid of [
+    {...valid, messageAccepted:undefined},
+    {...valid, recentProductHistory:{startSequence:3, sourceSequence:3}},
+  ]) {
+    const rejected = await buildWorkbenchBrowserResponse(Response.json(invalid,{status:413}), "ai-message");
+    expect((await rejected.json()).recentProductHistory).toBeUndefined();
+  }
+  const wrongRoute = await buildWorkbenchBrowserResponse(Response.json(valid,{status:413}), "ai-chat-turn-submit");
+  expect((await wrongRoute.json()).recentProductHistory).toBeUndefined();
+});

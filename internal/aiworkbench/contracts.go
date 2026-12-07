@@ -86,12 +86,13 @@ type Message struct {
 }
 
 type MessageInput struct {
-	UseRecentProjectHistory bool                `json:",omitempty"`
-	ShortDescriptionPilot   bool                `json:",omitempty"`
-	ChatImages              []ChatImage         `json:",omitempty"`
-	TextSkill               *TextSkillSelection `json:",omitempty"`
-	TaskSelection           *TaskSelection      `json:",omitempty"`
-	StoreChoice             *StoreChoiceInput   `json:",omitempty"`
+	RecentProductHistory    *ProductHistoryRange `json:",omitempty"`
+	UseRecentProjectHistory bool                 `json:",omitempty"`
+	ShortDescriptionPilot   bool                 `json:",omitempty"`
+	ChatImages              []ChatImage          `json:",omitempty"`
+	TextSkill               *TextSkillSelection  `json:",omitempty"`
+	TaskSelection           *TaskSelection       `json:",omitempty"`
+	StoreChoice             *StoreChoiceInput    `json:",omitempty"`
 	Content                 string
 	OperationID             string
 	TargetPlatform          string

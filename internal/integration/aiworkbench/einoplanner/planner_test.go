@@ -660,4 +660,35 @@ func TestNewSharedProjectSellingPointsRequiresCompleteHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, old.Identity.Prompt, latest.Content)
 	require.NotContains(t, old.Identity.Prompt, first.Content)
+
+	request.RequireFullHistory = true
+	request.ProductContext.Variants = []ProductVariant{
+		{SKU: "keep-600", Attributes: []ProductAttribute{{Name: "capacity", Value: "600mL"}}},
+		{SKU: "keep-500", Attributes: []ProductAttribute{{Name: "capacity", Value: "500mL"}}},
+	}
+	turn := func(sequence uint64, id string, author aiworkbench.MessageAuthor, content string) aiworkbench.Message {
+		return aiworkbench.Message{ID: id, ConversationID: frozen.ConversationID, Sequence: sequence, Author: author, Content: content}
+	}
+	request.History = []aiworkbench.Message{
+		first,
+		turn(2, "m-2", aiworkbench.AuthorAssistant, strings.Repeat("较早的合成资料。", 600)),
+		turn(3, "m-3", aiworkbench.AuthorUser, "Use the saved dimensions."),
+		turn(4, "m-4", aiworkbench.AuthorAssistant, "Which locale?"),
+		turn(5, "m-5", aiworkbench.AuthorUser, "en-US. Don't claim it is leakproof."),
+	}
+	_, err = Prepare(request)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+	fresh, start, err := PrepareRecentProductHistory(request)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, start)
+	require.Contains(t, fresh.Identity.Prompt, "keep-500")
+	require.Contains(t, fresh.Identity.Prompt, "keep-600")
+	require.Contains(t, fresh.Identity.Prompt, request.History[4].Content)
+	require.NotContains(t, fresh.Identity.Prompt, request.History[1].Content)
+	request.History = request.History[2:]
+	request.HistoryStartSequence = start
+	replayed, err := Prepare(request)
+	require.NoError(t, err)
+	require.Equal(t, fresh.Quote, replayed.Quote)
+
 }

@@ -701,9 +701,9 @@ func (s *Store) historyPrefix(tx *gorm.DB, scope aiworkbench.Scope, conversation
 	return selected, nil
 }
 
-func recentHistoryTail(history []aiworkbench.Message, start uint64) []aiworkbench.Message {
+func recentHistoryTail(history []aiworkbench.Message, start uint64, allowFirst bool) []aiworkbench.Message {
 	index := slices.IndexFunc(history, func(message aiworkbench.Message) bool { return message.Sequence == start })
-	if index <= 0 || len(history)-index < 3 {
+	if index < 0 || index == 0 && !allowFirst || len(history)-index < 3 {
 		return nil
 	}
 	return history[index:]
@@ -827,11 +827,29 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		prepared, err := prepare(history, invocationID)
 		start := prepared.HistoryStartSequence
 		offered := errors.Is(err, aiworkbench.ErrProjectRecentHistoryAvailable)
-		if start != 0 || offered {
+		var productOffer *aiworkbench.RecentProductHistoryAvailable
+		if errors.As(err, &productOffer) || input.RecentProductHistory != nil {
+			if err != nil && productOffer == nil {
+				return &aiworkbench.MessageNotAcceptedError{Cause: err}
+			}
+			window := aiworkbench.ProductHistoryRange{Start: start, End: message.Sequence}
+			if !prepared.ProductTaskContext || prepared.Unavailable || !window.Valid() ||
+				productOffer != nil && (input.RecentProductHistory != nil || productOffer.Range != window) ||
+				productOffer == nil && *input.RecentProductHistory != window {
+				return &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProposalStale}
+			}
+			complete, pairErr := verifyRecentHistoryPairs(tx, scope, conversationID, recentHistoryTail(history, start, true))
+			if pairErr != nil {
+				return pairErr
+			}
+			if !complete {
+				return &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProjectRecentHistoryUnavailable}
+			}
+		} else if start != 0 || offered {
 			if start == 0 || offered == input.UseRecentProjectHistory || prepared.Unavailable || err != nil && !offered {
 				return &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProjectRecentHistoryUnavailable}
 			}
-			complete, pairErr := verifyRecentHistoryPairs(tx, scope, conversationID, recentHistoryTail(history, start))
+			complete, pairErr := verifyRecentHistoryPairs(tx, scope, conversationID, recentHistoryTail(history, start, false))
 			if pairErr != nil {
 				return pairErr
 			}
@@ -939,7 +957,7 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 		return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 	}
 	if start := command.WorkScope.HistoryStartSequence; start != 0 && !command.WorkScope.ProductTaskContext {
-		history = recentHistoryTail(history, start)
+		history = recentHistoryTail(history, start, false)
 		if len(history) == 0 {
 			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 		}
