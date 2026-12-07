@@ -66,17 +66,19 @@ func TestADKRuntimeDispatchesOnlyGovernedSourceReads(t *testing.T) {
 func TestADKRuntimeCheckpointAcrossNewStoreConnections(t *testing.T) {
 	open := postgresRuntimeStore(t)
 	runtime, request, model, tools, validator := adkRuntimeFixture(t,
+		agent.Action{Kind: "tool", Tool: sourceevidenceinspect.Definition().Ref},
 		agent.Action{Kind: "interrupt", Unresolved: []string{"Confirm the material"}},
 		proposal("supported title"),
 	)
+	request.Limits.ModelCalls = 3
 	runtime.config.Store = open()
 	ctx := context.Background()
 	paused, err := runtime.Start(ctx, request)
 	require.NoError(t, err)
 	require.Equal(t, agent.Interrupted, paused.State.Phase, paused.State.StopReason)
 	require.True(t, strings.HasPrefix(string(paused.Checkpoint), adkCheckpointFormat))
-	require.Equal(t, 1, model.calls)
-	require.Equal(t, 1, tools.calls)
+	require.Equal(t, 2, model.calls)
+	require.Equal(t, 2, tools.calls)
 	require.Empty(t, paused.State.PendingInvocationID)
 
 	config := runtime.config
@@ -85,7 +87,7 @@ func TestADKRuntimeCheckpointAcrossNewStoreConnections(t *testing.T) {
 	require.NoError(t, err)
 	_, err = next.Resume(ctx, request, paused.State.Revision-1, "stale revision")
 	require.ErrorIs(t, err, agent.ErrConflict)
-	require.Equal(t, 1, model.calls)
+	require.Equal(t, 2, model.calls)
 	resumed, err := next.Resume(ctx, request, paused.State.Revision, "Confirm the original material")
 	require.NoError(t, err)
 	require.Equal(t, agent.HumanReviewRequired, resumed.State.Phase, resumed.State.StopReason)
@@ -93,13 +95,14 @@ func TestADKRuntimeCheckpointAcrossNewStoreConnections(t *testing.T) {
 	require.Equal(t, paused.State.RunID, resumed.State.RunID)
 	require.Equal(t, paused.State.Request, resumed.State.Request)
 	require.Equal(t, paused.State.Deadline, resumed.State.Deadline)
-	require.Equal(t, paused.State.History[1], resumed.State.History[1])
+	require.Equal(t, paused.State.History, resumed.State.History[:len(paused.State.History)])
+	require.Equal(t, sourceevidenceinspect.Definition().Ref, resumed.State.History[2].Tool)
 	require.Equal(t, "Confirm the original material", model.lastFeedback)
-	require.Equal(t, 2, model.calls)
-	require.Equal(t, 1, tools.calls)
+	require.Equal(t, 3, model.calls)
+	require.Equal(t, 2, tools.calls)
 	require.Equal(t, 1, validator.calls)
 	replayed, err := runtime.Start(ctx, request)
 	require.NoError(t, err)
 	require.Equal(t, resumed, replayed)
-	require.Equal(t, 2, model.calls)
+	require.Equal(t, 3, model.calls)
 }
