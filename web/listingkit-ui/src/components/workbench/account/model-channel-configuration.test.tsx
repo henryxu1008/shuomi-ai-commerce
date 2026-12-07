@@ -138,7 +138,8 @@ it("confirms each selling-point format separately and only reads after an uncert
     maximumOutputTokens:planning?64:96,maximumReferenceCostMicros:planning?17280:18240}}});
  });
  vi.stubGlobal("fetch",fetch);
- render(<QueryClientProvider client={client}><BailianVerification scope={scope} member="member" connectionId={connectionId} revision="1" canStart/></QueryClientProvider>);
+ const page=(cache:QueryClient)=><QueryClientProvider client={cache}><BailianVerification scope={scope} member="member" connectionId={connectionId} revision="1" canStart/></QueryClientProvider>;
+ const initial=render(page(client));
  const plan=within(screen.getByRole("region",{name:"项目卖点规划格式"}));
  const generate=within(screen.getByRole("region",{name:"项目卖点生成格式"}));
  await user.click(await plan.findByRole("button",{name:"核验卖点规划格式"}));
@@ -150,8 +151,14 @@ it("confirms each selling-point format separately and only reads after an uncert
  await user.click(plan.getByRole("button",{name:"读取原核验结果"}));
  await waitFor(()=>expect(fetch.mock.calls.some(([url,init])=>url.endsWith("?verificationReference="+prior)&&init?.method!=="POST")).toBe(true));
  expect(generate.getByRole("button",{name:"核验卖点生成格式"})).toBeEnabled();
- await user.click(plan.getByRole("button",{name:"读取当前价目的核验"}));
- expect(await plan.findByRole("button",{name:"核验卖点规划格式"})).toBeEnabled();
+ initial.unmount();
+ const reloadedClient=new QueryClient();
+ render(page(reloadedClient));
+ const reloaded=within(screen.getByRole("region",{name:"项目卖点规划格式"}));
+ expect(await reloaded.findByText("本次结果未能确认，请核对百炼用量记录。")).toBeVisible();
+ await user.click(reloaded.getByRole("button",{name:"读取当前价目的核验"}));
+ expect(await reloaded.findByRole("button",{name:"核验卖点规划格式"})).toBeEnabled();
+ reloadedClient.clear();
  const sent=fetch.mock.calls.filter(([,init])=>init?.method==="POST");
  expect(sent).toHaveLength(1);
  expect(JSON.parse(sent[0][1]?.body as string)).toEqual({expectedMemberId:"member",credentialRevision:"1",verificationReference:prior});

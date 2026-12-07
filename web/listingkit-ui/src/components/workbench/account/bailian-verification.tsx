@@ -57,10 +57,15 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
  const referenceKey = ["model-verification",scope.organizationId,scope.userId,path].join(":");
  useEffect(()=>{
   if(!selling)return;
-  try {
-   const prior=sellingPointsVerificationReference.safeParse(sessionStorage.getItem(referenceKey));
-   if(prior.success)setAttemptReference(prior.data);
-  } catch {}
+  const mounted = new AbortController();
+  queueMicrotask(()=>{
+   if(mounted.signal.aborted)return;
+   try {
+    const prior=sellingPointsVerificationReference.safeParse(sessionStorage.getItem(referenceKey));
+    setAttemptReference(prior.success?prior.data:"");
+   } catch {}
+  });
+  return ()=>mounted.abort();
  },[referenceKey,selling]);
  const client=useQueryClient();
  const queryKey=(reference:string)=>selling?["model-services",scope,path,revision,reference]:["model-services",scope,path,revision];
