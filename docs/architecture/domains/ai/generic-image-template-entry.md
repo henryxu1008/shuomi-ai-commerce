@@ -1,16 +1,16 @@
 # 通用图片模板与技能入口带入
 
-Design Basis: Reuse Existing Architecture · Ready（2026-10-19）
+原 Design Basis: Reuse Existing Architecture · Ready（2026-10-19）。[#774](https://github.com/henryxu1008/shuomi-ai-commerce/issues/774) 限定工程范围已关闭；真实生成效果、当前实例和用户验收分别取证。
 
 ## 用户结果与设计
 
-Issue #774 当前授权：已有商品运营人员无需借用马克杯试用模板，即可使用三种商品无关的通用图片方案。保留企业默认配置、准确技能版本、原请求、审计和数据；另一类真实商品完整流程须先明确有界调用预算。合并、部署和预算外调用不在当前授权内。
+原 #774 用户决定：已有商品运营人员无需借用马克杯试用模板，即可使用三种商品无关的通用图片方案。保留企业默认配置、准确技能版本、原请求、审计和数据；另一类真实商品完整流程须先明确有界调用预算。合并、部署和预算外调用不在当前授权内。
 
-Figma `tg48P46SSXl6TBy9lZwg63`，深色 `7622:2079/2109/2128`、浅色 `7622:2148/2178/2197`；可编辑图层，复用当前 Button、明暗变量和 Noto Sans SC。先设计，后正式实现。
+UI/IA 以[现行在线原型及用户决定](../../../product/final-ui-ia-authority.md)为权威；[原 Figma 与设计记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/generic-image-template-entry.md#L9)仅作历史证据。复用现有组件、明暗变量与主题。
 
 ## 复用依据与 owner
 
-引用 [完整图片](product-image-agent.md)、[视觉 brief](product-image-agent.md)、[准确技能商品入口](official-skill-product-entry.md) 和现有 agentconfig / `image-config-v1` 合同。
+引用 [完整图片及视觉 brief](product-image-agent.md)、[准确技能商品入口](official-skill-product-entry.md) 和现有 agentconfig / `image-config-v1` 合同。
 
 - 通用方案只是现有 `imageTemplateInputSchema` 的三份初始值，各一项标准任务：商品主图 `product_identity`、场景 `usage_scene`、详情 `key_benefits`。均不含商品名、型号、固定规格或来源 URL；背景/中文说明不增加事实或任务。
 - 管理员在 ImageAgentPage 选择“从此方案新建”，再沿原保存/幂等/回执入口创建企业模板。选择方案和只读导航不写数据；不自动安装、不设置或清除默认、不覆盖任何模板。
@@ -30,4 +30,4 @@ Figma `tg48P46SSXl6TBy9lZwg63`，深色 `7622:2079/2109/2128`、浅色 `7622:214
 
 TDD 覆盖三份通用方案合法且商品无关、准确版本/原图进入原 prepare、跨页匹配和失配拒绝、默认优先及读取失败不换选、旧请求字节保留、普通成员不可保存配置；相关既有恢复/UNKNOWN 回归、类型/lint、CI、明暗主题。
 
-真实验证拟使用另一类公开商品的独立记录，每技能一张，先明确模型、单价、总调用/点数/人民币上限及失败即停规则，再获得对应授权。未执行前保留 NOT_RUN；不把测试、代码复核或预算提案当作用户验收。
+原阶段真实验证计划见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/generic-image-template-entry.md#L33)；历史限定调用及失败证据查 #774，后续任何真实验证仍须先明确模型、单价、总调用/点数/人民币上限及失败即停规则，取得对应授权。未执行的当前验证仍为 NOT_RUN；不把测试、代码复核或预算提案当作用户验收。
