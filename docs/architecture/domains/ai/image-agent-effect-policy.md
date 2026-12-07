@@ -2,11 +2,11 @@
 
 ## 1. Status and decision
 
-This design is approved for planning. It defines a behavior-preserving refactor of the Image Agent v3 external-effect state machine.
+The original behavior-preserving refactor was implemented in merged [#257](https://github.com/henryxu1008/shuomi-ai-commerce/pull/257). Current [pure effect policy](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/internal/imageagent/effectpolicy/provider.go), [memory adapter](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/internal/imageagent/store/slot_effect_v3_memory.go) and [GORM adapter](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/internal/imageagent/store/slot_effect_v3_gorm.go) retain the domain decision/persistence split. KEEP the existing owner; this is not a new refactoring proposal or production acceptance.
 
-The decision is to add a pure domain-policy package at `internal/imageagent/effectpolicy` and make both the memory and GORM repositories delegate every v3 effect transition to that package. Repository adapters retain locking, transactions, compare-and-swap persistence, database mapping, and not-found handling. They no longer independently own phase, blocking, budget, lease, fencing, or recovery rules.
+The implemented decision is to use a pure domain-policy package at `internal/imageagent/effectpolicy` and make both the memory and GORM repositories delegate every v3 effect transition to that package. Repository adapters retain locking, transactions, compare-and-swap persistence, database mapping, and not-found handling. They no longer independently own phase, blocking, budget, lease, fencing, or recovery rules.
 
-The work is split into two independently verifiable delivery slices:
+The original delivery was split into two independently verifiable slices:
 
 1. Repair the Windows CRLF-sensitive release-boundary test harness without changing runtime behavior.
 2. Extract and adopt the Image Agent v3 effect policy without changing public or persisted contracts.
@@ -19,7 +19,7 @@ The repository is a modular monolith with explicit package-boundary rules. The c
 - `imageagent` owns effect identity, phases, claims, fencing, and transition validation;
 - `imageagent/store` owns transactional compare-and-swap persistence.
 
-The implementation has drifted from that ownership model. `internal/imageagent/store/slot_effect_v3.go` contains both memory and GORM implementations plus domain transition predicates and validation. The two adapters repeatedly express the same business decisions around provider reservation, budget settlement, staging, publication, blocked phases, and explicit recovery.
+The original implementation drifted from that ownership model. [Historical audit](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/image-agent-effect-policy.md#L22-L32) recorded duplicate memory/GORM transition predicates in the former combined store file. The current adapters delegate policy decisions to the existing pure package; do not reopen the original extraction task merely because the historical audit remains.
 
 This is not only a file-size problem. It creates three structural risks:
 
@@ -27,7 +27,7 @@ This is not only a file-size problem. It creates three structural risks:
 2. Repository tests can pass while domain rules still diverge between adapters.
 3. Persistence code becomes the de facto owner of recovery policy, contrary to the documented dependency direction.
 
-The focused `internal/imageagent/...` package tests pass on the audited commit, but the repository history shows repeated corrections to recovery, authorization, budget, cancellation, and corruption handling. The repository-level `./tests` package is not green on the Windows checkout because of the separate line-ending defect described below. Centralizing the policy addresses the shared architectural cause rather than continuing to patch individual state-machine call sites.
+The original audited commit passed focused ImageAgent tests but exposed a separate Windows line-ending test-harness defect. These are historical findings, not evidence of current test failures. The merged refactor centralized policy instead of continuing to patch independent state-machine call sites.
 
 The audit also found a separate verification defect. On Windows, the machine-level Git configuration has `core.autocrlf=true` and the repository has no `.gitattributes`. Several release-boundary tests read checked-out Markdown or YAML as bytes and search for LF-only snippets. The checked-out files contain CRLF, so the fixtures fail before exercising the policy under test. Normalizing those test inputs in memory makes the expected blocks discoverable. This is a test-harness portability problem, not a release workflow defect.
 
@@ -231,12 +231,14 @@ The refactor must not change:
 - idempotency-key or fingerprint algorithms;
 - budget quote, receipt, or usage semantics;
 - publication owner, lease, or fence semantics;
-- Temporal workflow/activity names, frozen v2 wires, v3 wires, task queues, version markers, or history replay;
+- supported current Temporal workflow/activity names, wires, task queues, version markers and replay; historical frozen v2 and default-protocol obligations are superseded by [#994](https://github.com/henryxu1008/shuomi-ai-commerce/pull/994)/[#1001](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1001);
 - deployment configuration or runtime state.
 
 No database or Temporal migration is required. If implementation discovers that any item above must change, work stops and the design returns for approval instead of expanding scope.
 
 ## 11. Windows release-boundary test portability
+
+Original #257 test-only slice; preserve applicable current guard behavior rather than recreating retired release tests.
 
 The test-only prerequisite introduces a helper in the `tests` package that:
 
@@ -285,7 +287,7 @@ Adapter-specific tests remain for transaction rollback, SQL row mapping, databas
 
 ### 12.3 Temporal and integration regression
 
-Existing Image Agent workflow, activity, cancellation, external recovery, history replay, HTTP, and tool tests remain unchanged except for imports required by the refactor. Replay fixtures must pass without regeneration.
+Existing Image Agent workflow, activity, cancellation, external recovery, history replay, HTTP, and tool tests remain unchanged except for imports required by the refactor. Supported current replay fixtures must pass without regeneration; historical retired fixtures are not a requirement to restore old execution.
 
 ### 12.4 Architecture guards
 
@@ -316,6 +318,8 @@ Selected `-run` patterns must be listed before use and must execute real tests. 
 
 ## 13. Delivery sequence
 
+Historical implementation sequence from #257, not current pending work.
+
 ### Slice 1: test portability
 
 - Add the failing CRLF fixture test.
@@ -343,17 +347,17 @@ Each family is a reviewable commit. Behavior changes, schema changes, file-only 
 - Store code retains persistence and concurrency guards but no longer owns domain eligibility decisions.
 - The policy package has no persistence, orchestration, HTTP, configuration, or external-client dependency.
 - Existing public Go, JSON, database, and Temporal contracts are unchanged.
-- Existing history replay fixtures pass unchanged.
+- Applicable current history replay fixtures pass unchanged, within the approved retirement scope.
 - Windows CRLF worktrees execute the release-boundary tests successfully.
 - Focused Image Agent tests, repository tests, full Go tests, and depguard all execute and pass on the exact implementation commit before completion is claimed.
 - No deployment, production mutation, merge, or GitHub issue mutation occurs without separate authorization.
 
 ## 15. References
 
-- `docs/architecture/image-agent-workflow.md`
+- [Image Agent Workflow](image-agent-workflow.md)
 - `docs/architecture/domains/ai/image-agent-recovery.md`
 - `docs/architecture/domains/ai/image-agent-budget-authorization.md`
 - `docs/architecture/project-boundaries.md`
 - `docs/architecture/architecture-review-checklist.md`
 - `internal/imageagent/slot_effect_v3.go`
-- `internal/imageagent/store/slot_effect_v3.go`
+- Current store adapters: [memory](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/internal/imageagent/store/slot_effect_v3_memory.go), [GORM](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/internal/imageagent/store/slot_effect_v3_gorm.go)
