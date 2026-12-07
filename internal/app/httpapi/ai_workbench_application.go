@@ -531,6 +531,19 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if input.RecentProductHistory != nil && !productTaskContext {
 		return nil, aiworkbench.ErrProposalStale
 	}
+	executionIdentity := agent.ExecutionIdentity{
+		OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
+	}
+	generationEvidence := sharedEvidence
+	if productTaskContext && !sharedSellingPoints && executionProfile.PromptVersion == agentconfig.BailianScopedContentPromptVersion {
+		generationEvidence, err = p.agent.workbenchCanonicalText(ctx, executionIdentity, binding)
+		if err != nil {
+			return nil, err
+		}
+	}
+	checkGeneration := func(history []aiworkbench.Message) error {
+		return texteino.CheckProductTaskInputLowerBound(executionIdentity, executionProfile, frozen.ProductTaskInput(history), generationEvidence)
+	}
 	return func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
 		if input.ShortDescriptionPilot && !firstDescriptionPilotMessage(history, conversation) {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrInvalid
@@ -541,9 +554,12 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext,
 			RequireFullHistory: productTaskContext}
 		prepared, err := einoplanner.Prepare(request)
+		if err == nil && productTaskContext {
+			err = checkGeneration(history)
+		}
 		var start uint64
 		if productTaskContext && (input.RecentProductHistory != nil || errors.Is(err, aicapability.ErrTextInputLimit)) {
-			recent, first, recentErr := einoplanner.PrepareRecentProductHistory(request)
+			recent, first, recentErr := einoplanner.PrepareRecentProductHistory(request, checkGeneration)
 			if recentErr != nil {
 				return aiworkbench.PreparedPlan{}, recentErr
 			}

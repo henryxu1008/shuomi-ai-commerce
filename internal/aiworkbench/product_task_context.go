@@ -7,6 +7,17 @@ type ProductTaskContext struct {
 	UserRequirements []string `json:"user_requirements"`
 }
 
+// ProductTaskInput projects user text from the caller's authorized history window.
+func (f FrozenScope) ProductTaskInput(history []Message) ProductTaskContext {
+	input := ProductTaskContext{ScopeModelInput: f.EffectiveModelInput()}
+	for _, message := range history {
+		if message.Author == AuthorUser {
+			input.UserRequirements = append(input.UserRequirements, message.Content)
+		}
+	}
+	return input
+}
+
 func (c PlanningCommand) ProductTaskContext(history []Message) (ProductTaskContext, error) {
 	if !c.WorkScope.ProductTaskContext || c.ScopeRef().Absent() || c.SourceSequence == 0 ||
 		len(history) == 0 || len(history) > 50 {
@@ -20,7 +31,6 @@ func (c PlanningCommand) ProductTaskContext(history []Message) (ProductTaskConte
 	if last.ID != c.UserMessageID || last.Sequence != c.SourceSequence || last.Author != AuthorUser {
 		return ProductTaskContext{}, ErrUnavailable
 	}
-	input := ProductTaskContext{ScopeModelInput: c.FrozenScope.EffectiveModelInput()}
 	size := 0
 	for i, message := range history {
 		if message.Sequence != start+uint64(i) || message.ConversationID != c.ConversationID {
@@ -30,14 +40,9 @@ func (c PlanningCommand) ProductTaskContext(history []Message) (ProductTaskConte
 		if size > 64<<10 || message.Content == "" {
 			return ProductTaskContext{}, ErrUnavailable
 		}
-		switch message.Author {
-		case AuthorUser:
-			input.UserRequirements = append(input.UserRequirements, message.Content)
-		case AuthorAssistant:
-			// Assistant replies do not replace explicit user requirements.
-		default:
+		if message.Author != AuthorUser && message.Author != AuthorAssistant {
 			return ProductTaskContext{}, ErrUnavailable
 		}
 	}
-	return input, nil
+	return c.FrozenScope.ProductTaskInput(history), nil
 }

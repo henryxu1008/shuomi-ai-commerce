@@ -96,7 +96,7 @@ const stateText: Record<string, string> = {
   PROJECT_EXECUTION_STOPPED: "项目已停止，这个方案无法继续执行。",
   PROPOSAL_STALE: "商品或会话已变化，请刷新并重新提出方案。",
   CONTENT_INPUT_TOO_LARGE: "这件商品的规格资料超出本次卖点生成可处理的范围。请改选资料较少的商品后再试。",
-  CONTENT_EVIDENCE_TOO_LARGE: "这件商品的资料太多，暂时无法读取来生成卖点。请改选资料较少的商品后再试。",
+  CONTENT_EVIDENCE_TOO_LARGE: "这件商品的资料太多，暂时无法读取并生成内容。请改选资料较少的商品后再试。",
   CONTENT_QUOTE_LIMIT: "按现有设置，这次卖点生成超出单次预算。请改选资料较少的商品后再试。",
   REVISION_MISMATCH: "会话内容已变化，请刷新后重试当前编辑。",
   DEPENDENCY_UNAVAILABLE: "服务暂不可用，请稍后重试。",
@@ -760,9 +760,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const imageSendLocked=imageDraftLocked||!draftHydrated||messageChecked!==messageStorageKey||Boolean(messageRecoveryError)||Boolean(draftSaveError)&&!conversationImages.pending||projectSaveLocked||awaitingConfirm;
   const offerRecentHistory = recentHistoryAvailable && !pendingMessage && current?.businessScope?.kind === "project";
   const productHistoryOffer = !pendingMessage && productHistoryPreview?.conversationId === id ? productHistoryPreview.range : undefined;
+  const productHistoryFirstMessage = productHistoryOffer && messages.find(item => item.Sequence === productHistoryOffer.startSequence);
+  const productHistoryOnlyCurrent = productHistoryOffer && productHistoryOffer.startSequence === productHistoryOffer.sourceSequence;
+  const canConfirmProductHistory = productHistoryOnlyCurrent || Boolean(productHistoryFirstMessage);
   const pendingRecentHistory = pendingMessage && ("useRecentProjectHistory" in pendingMessage.body || "recentProductHistory" in pendingMessage.body);
   async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange) {
-    if(imageDraftLocked || useRecentProjectHistory && !offerRecentHistory || confirmedProductHistory && confirmedProductHistory !== productHistoryOffer)return;
+    if(imageDraftLocked || useRecentProjectHistory && !offerRecentHistory || confirmedProductHistory && (confirmedProductHistory !== productHistoryOffer || !canConfirmProductHistory))return;
     if(!pendingMessage&&(conversationImages.pictures.length||conversationImages.pending)){
       if(pending||imageSendLocked||!current||current.Archived||projectTask)return;
       if(!conversationImages.pending&&(library.launch||library.error||creatorSelected||revisionContext||textSkill||subject||conversationStore.choice?.kind==="store")){
@@ -973,7 +976,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {showAuthoring !== undefined && execution.effectiveMemberId && <div hidden={!showAuthoring}>
       <ChatSkillAuthoring scope={scope} authorizationKey={authorizationKey} conversation={id} readOnly={!canUse||current.Archived} onClose={closeTitleAuthoring}/>
     </div>}
-    <Card className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} aria-label="会话消息">{messages.length ? messages.map(item => <Card key={item.ID} className={item.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
+    <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} aria-label="会话消息">{messages.length ? messages.map(item => <Card key={item.ID} id={productHistoryFirstMessage?.ID === item.ID ? "product-history-start" : undefined} className={item.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
       <small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}</small>{item.kind!=="AGENT_SKILL_REF"?item.textSkillVersion ? <div className={styles.textSkillReply}>
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed
           components={{table: ({children}) => <Table>{children}</Table>}}>{item.Content}</Markdown>
@@ -1058,13 +1061,25 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <details className={styles.optionalContext} open={contextExpanded} onToggle={event => setContextExpanded(event.currentTarget.open)}><summary>模板与知识库（可选）</summary>
         <ChatContextPicker scope={scope} authorizationKey={authorizationKey} agentId={contentTasks?"product.content.agent":"product.title.agent"} target={contentTasks?"product":platform} enabled={contextExpanded||Boolean(templateId)||Boolean(knowledgeBaseId)} disabled={pending||Boolean(pendingMessage)} templateId={templateId} templateRevision={templateRevision} knowledgeBaseId={knowledgeBaseId} onTemplate={(id,revision)=>{invalidateProposal();setTemplateId(id);setTemplateRevision(revision)}} onKnowledge={value=>{invalidateProposal();setKnowledgeBaseId(value);}} onReady={setContextReady}/></details>
       {offerRecentHistory ? <p role="status">你可以只用最近的对话继续规划。较早的消息仍可查看。</p> : null}
-      {productHistoryOffer ? <p role="status">可从第 {productHistoryOffer.startSequence} 条消息开始，只用这段对话继续。更早的消息仍可查看。确认前，请把仍适用的限制补到本次需求。</p> : null}
+      {productHistoryOffer ? <div className="grid gap-2">
+        <p role="status">
+          {productHistoryOnlyCurrent ? "这次只使用当前填写的需求。" : productHistoryFirstMessage ?
+            <>这次只使用选中消息之后的对话，包含该条消息。<Link href="#product-history-start">查看本次使用的第一条消息</Link>。</> :
+            <>请先在<Link href="#product-history-messages">会话消息</Link>中加载更早消息，查看本次使用的起点。</>}
+          确认前，请把仍适用的限制补到本次需求。
+        </p>
+        <Button type="button" variant="outline" className="justify-self-start" disabled={pending} onClick={() => {
+          setProductHistoryPreview(undefined);
+          setError("");
+          composerInput.current?.focus();
+        }}>改用完整对话</Button>
+      </div> : null}
       {pendingMessage ? <p>{pendingRecentHistory ? "上次消息结果待确认，可以核对原消息。" : "上次消息结果待确认，暂时不能修改；重试时系统会先核实，尚未开始的请求可能在准备就绪后发送。"}</p> : null}
       {imageQuestionTooLong&&<p role="status">{imageQuestionLengthNotice}</p>}
       <ChatImagePicker draft={conversationImages} disabled={pending||Boolean(pendingMessage)||Boolean(conversationImages.pending)}/>
       <div className={styles.toolbar}>{(conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
         <Button disabled={pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":"发送消息"}</Button>:
-        <Button disabled={Boolean(pilotOffer && !canPlan && subject && !pendingMessage) || creatorSelected&&!pendingMessage&&!canChatTurn || Boolean(library.launch||library.error)&&!pendingMessage || pending || imageDraftLocked || projectSaveLocked || !pendingMessage && (projectTask&&!canGenerateProject || projectAvailable&&(awaitingConfirm||visibleSkill==="create-project")) || !draftHydrated || messageChecked!==messageStorageKey || !!messageRecoveryError || !!draftSaveError && !pendingMessage || !pendingMessage && !(canChatTurn&&(creatorSelected||revisionContext||!subject&&(contentTasks||!isAcquisitionUUID(operationId)))) && (!contextReady || contentTasks && (!conversationStore.ready || conversationStore.choice?.kind==="store" && !subject)) || (!pendingMessage && canChatTurn&&(creatorSelected||revisionContext||!subject&&(contentTasks||!isAcquisitionUUID(operationId))) ? false : !pendingMessage && current.businessScope?.kind === "general" && !subject && (contentTasks || !isAcquisitionUUID(operationId)) ? !canRoute : !pendingMessage&&(contentTasks?!aiTaskSelection.safeParse({subject,capability:"product.content.localize",parameters}).success:!isAcquisitionUUID(operationId))) || !content.trim() || Boolean(templateId) !== Boolean(templateRevision)} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : "发送消息"}</Button>}
+        <Button disabled={Boolean(pilotOffer && !canPlan && subject && !pendingMessage) || creatorSelected&&!pendingMessage&&!canChatTurn || Boolean(library.launch||library.error)&&!pendingMessage || pending || imageDraftLocked || projectSaveLocked || !pendingMessage && (projectTask&&!canGenerateProject || projectAvailable&&(awaitingConfirm||visibleSkill==="create-project")) || !draftHydrated || messageChecked!==messageStorageKey || !!messageRecoveryError || !!draftSaveError && !pendingMessage || !pendingMessage && !(canChatTurn&&(creatorSelected||revisionContext||!subject&&(contentTasks||!isAcquisitionUUID(operationId)))) && (!contextReady || contentTasks && (!conversationStore.ready || conversationStore.choice?.kind==="store" && !subject)) || (!pendingMessage && canChatTurn&&(creatorSelected||revisionContext||!subject&&(contentTasks||!isAcquisitionUUID(operationId))) ? false : !pendingMessage && current.businessScope?.kind === "general" && !subject && (contentTasks || !isAcquisitionUUID(operationId)) ? !canRoute : !pendingMessage&&(contentTasks?!aiTaskSelection.safeParse({subject,capability:"product.content.localize",parameters}).success:!isAcquisitionUUID(operationId))) || !content.trim() || Boolean(templateId) !== Boolean(templateRevision) || Boolean(productHistoryOffer && !canConfirmProductHistory)} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : "发送消息"}</Button>}
         {pilotOffer && !pendingMessage && !conversationImages.pictures.length && !conversationImages.pending ? <>
           <Button variant="outline" disabled={!canSendPilot || pending || !draftHydrated || !content.trim() || messageChecked !== messageStorageKey || Boolean(messageRecoveryError || draftSaveError)}
             onClick={() => void send(true)}>用千问试写短描述</Button>

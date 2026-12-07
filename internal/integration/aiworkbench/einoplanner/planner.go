@@ -298,17 +298,17 @@ func PrepareRecentProjectStep(request Request) (Prepared, uint64, error) {
 	if !planning.Brief || planning.Scope != aicapability.BailianPlanningProjectStep {
 		return Prepared{}, 0, aiworkbench.ErrInvalid
 	}
-	return prepareRecentHistory(request, false)
+	return prepareRecentHistory(request, false, nil)
 }
 
-func PrepareRecentProductHistory(request Request) (Prepared, uint64, error) {
+func PrepareRecentProductHistory(request Request, checkGeneration func([]aiworkbench.Message) error) (Prepared, uint64, error) {
 	if !request.RequireFullHistory {
 		return Prepared{}, 0, aiworkbench.ErrInvalid
 	}
-	return prepareRecentHistory(request, true)
+	return prepareRecentHistory(request, true, checkGeneration)
 }
 
-func prepareRecentHistory(request Request, productContext bool) (Prepared, uint64, error) {
+func prepareRecentHistory(request Request, productContext bool, checkGeneration func([]aiworkbench.Message) error) (Prepared, uint64, error) {
 	history := request.History
 	last := len(history) - 1
 	if last < 0 || history[last].Author != aiworkbench.AuthorUser {
@@ -327,6 +327,9 @@ func prepareRecentHistory(request Request, productContext bool) (Prepared, uint6
 			request.HistoryStartSequence = history[start].Sequence
 		}
 		prepared, err := Prepare(request)
+		if err == nil && checkGeneration != nil {
+			err = checkGeneration(request.History)
+		}
 		if err == nil {
 			return prepared, history[start].Sequence, nil
 		}

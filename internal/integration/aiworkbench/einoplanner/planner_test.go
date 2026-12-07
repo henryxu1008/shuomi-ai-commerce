@@ -678,7 +678,7 @@ func TestNewSharedProjectSellingPointsRequiresCompleteHistory(t *testing.T) {
 	}
 	_, err = Prepare(request)
 	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
-	fresh, start, err := PrepareRecentProductHistory(request)
+	fresh, start, err := PrepareRecentProductHistory(request, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, start)
 	require.Contains(t, fresh.Identity.Prompt, "keep-500")
