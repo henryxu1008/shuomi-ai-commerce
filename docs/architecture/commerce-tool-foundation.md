@@ -2,7 +2,9 @@
 
 ## 1. 状态与结论
 
-状态：已于 2026-08-31 确认设计方向。本文档通过审阅后，才进入实施计划阶段。
+**现行合同**：Commerce Tool Registry 持准确 ToolRef、Schema、可信调用身份与授权、风险、调用边界及审计；领域服务持事实及业务效果。原 [#133](https://github.com/henryxu1008/shuomi-ai-commerce/issues/133) Registry 与 [#134](https://github.com/henryxu1008/shuomi-ai-commerce/issues/134) 首批工具已按批准工程范围关闭。ADK 只复用通用工具调度，原授权网关继续约束实际执行，参见 [Product Agent Runtime](product-agent-runtime-contract.md) 及 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)；不新增第二 Registry、权限系统或计量账本，不为迁移开放任意工具参数和写入/发布权限。C1 提案沿 §1.1 原受治理模型及领域审核，不伪装成无计量 Tool。
+
+以下 §1.1–1.2 及正文保留 2026-08-31 以来各阶段的冻结合同与原适用条件，其中待实现、旧 Phase 前置及 C2-2/C3-2 候选状态均为对应时点。#134 最终工程验收已包含后续获准的 C2-2 与 C3-2，具体实现/验收边界查原领域合同与 Issue，不将早期候选写成当前缺口，也不推断真实模型质量、部署或平台发布已通过。原历史见[固定版本](https://github.com/henryxu1008/shuomi-ai-commerce/blob/084d9fc432b3472c467a772acebe0c904da8332c/docs/architecture/commerce-tool-foundation.md)。
 
 ### 1.1 C1 文本提案的当前产品决定（2026-11-02）
 
