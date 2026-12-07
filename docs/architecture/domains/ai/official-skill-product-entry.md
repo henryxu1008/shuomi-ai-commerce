@@ -1,10 +1,10 @@
 # 官方技能直接处理已有商品
 
-Design Basis: Reuse Existing Architecture · Ready（2026-10-19）
+原 Design Basis: Reuse Existing Architecture · Ready（2026-10-19）。[#774](https://github.com/henryxu1008/shuomi-ai-commerce/issues/774) 已按限定工程范围关闭；真实效果、当前实例和用户验收不据此推定通过。
 
 ## 用户结果与产品依据
 
-Issue #774 当前用户授权：六个官方技能的准确版本页可直接选择当前企业已有自有商品；标题进入原优化确认，图片显式确认单件转入后直接选择已有原图。Figma 同一文件 tg48P46SSXl6TBy9lZwg63，深色 7533:2080/2099/2118/2137，浅色 7533:2156/2175/2194/2213。均为可编辑设计，复用原技能库组件、主题变量和 Noto Sans SC。
+六个官方技能的准确版本页可直接选择当前企业已有自有商品；标题进入原优化确认，图片显式确认单件转入后直接选择已有原图。UI/IA 以[现行在线原型及用户决定](../../../product/final-ui-ia-authority.md)为权威；[原 Figma 与批准记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/official-skill-product-entry.md#L7)仅作历史参考。复用原技能库组件与主题变量，不据旧节点恢复旧入口。
 
 ## 复用依据和调用路径
 
@@ -24,4 +24,4 @@ Issue #774 当前用户授权：六个官方技能的准确版本页可直接选
 
 ## 验证与交接
 
-先 RED 覆盖准确版本预选不丢失、消失版本不静默换选；入口 scope/严格参数、只读选择、商品搜索分页、受限权限/跨企业；标题确认与图片 prepare 消费同一准确引用；单件转入后来源身份匹配及旧请求原参数；原图片 UNKNOWN 保护回归。相关既有 Vitest、类型/lint、必要生产构建；深浅主题使用现有 tokens。保留实例不更新，真实生成/转入/采用/付费 NOT_RUN。实现后按规则独立最终交付复核，交用户审阅，不签用户验收。
+后续相关改动仍须覆盖准确版本预选不丢失、消失版本不静默换选；入口 scope/严格参数、只读选择、商品搜索分页、受限权限/跨企业；标题确认与图片 prepare 消费同一准确引用；单件转入后来源身份匹配及旧请求原参数；原图片 UNKNOWN 保护回归。相关既有 Vitest、类型/lint、必要生产构建；深浅主题使用现有 tokens。原实施阶段的 NOT_RUN 与后续限定证据分别查 [#774 的最终工程核对](https://github.com/henryxu1008/shuomi-ai-commerce/issues/774#issuecomment-6552651245)；历史成功不追认旧失败，不授权更新实例、真实生成/转入/采用或付费。后续改动按原规则独立复核，不签用户验收。
