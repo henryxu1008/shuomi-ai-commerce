@@ -2,9 +2,8 @@
 
 > Status: APPROVED / IMPLEMENTATION_READY.
 > Design Basis: Independent Architecture. Execution: #624; parents #137 / #298.
-> Writer: 01a11f6e-6d5e-7ca1-a82a-b0946c2cd14f.
-> Baseline: main `12e855b53fa40c09132e2336f6acec5d8a76435b` (2026-10-09).
-> 2026-12-05 增量 [#1743](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1743) 的用户确认和实施范围见 [Chat 项目计划设计](chat-project-planning.md)。手工创建及项目中心原有任务、权限和关联路径继续引用本 V1 设计。
+> Original V1 delivery [#624 / #626](https://github.com/henryxu1008/shuomi-ai-commerce/issues/624) is merged; historical Writer and review baseline: [frozen record](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/workbench/ai-workbench-project-center.md#L3-L7). No current deployment or acceptance is inferred.
+> **Current scope:** this document owns private project metadata, resource links, personal templates and manual creation. [Chat project planning](chat-project-planning.md) / #1743 owns the admitted draft-to-project increment; [project execution flow](project-execution-flow.md) / #1761 owns execution rounds, seven execution states, ordering, pause/stop/restart and managed-project archival eligibility. These later contracts supersede V1's exclusions only in their admitted scope. BusinessTask and execution results remain with their original owners. Existing un-managed projects and frozen requests retain their own semantics.
 
 ## 1. Product outcome and current decisions
 
@@ -16,26 +15,15 @@ The user explicitly confirmed in the execution conversation on 2026-10-09:
 
 - A project is private to its creator **within the current organization**. No enterprise
   administrator or project collaborator gains access to another person's project.
-- Creation saves the goal; the user manually associates existing resources. AI planning
-  and execution continue through the existing Chat proposal/explicit confirmation path.
+- Manual creation saves the goal; the user manually associates existing resources. For admitted Chat-created plans and managed rounds, use the respective later contracts linked above; creating or saving a project does not execute a task.
 - Templates come from the user's own project structures. No invented platform templates.
 
-Figma authority: `docs/product/final-ui-ia-authority.md`, file
-`tg48P46SSXl6TBy9lZwg63`, visible non-archived page `31:463`.
-Read frames: active `667:359`/light `667:630`, store/non-store `669:397`/`669:675`,
-recent `579:3445`, archived `579:4069`, new `568:367`, detail `568:365`,
-type selector `570:365`, templates `427:4081`, Chat associations `721:764`/`722:1278`.
-The user's manual-organization decision supersedes the new-project automatic-decomposition
-copy. Figma example percentages, reports, task counts and suggested actions are not facts.
-Template frame still contains generic sample tasks, so implement the confirmed personal
-template semantics using the established Console components and layout.
+Target UI/UX and IA follow the [current online prototype authority](../../../product/final-ui-ia-authority.md). The original [Figma frames and design read](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/workbench/ai-workbench-project-center.md#L23-L31) are historical, not new development or acceptance requirements. Reuse established components; example percentages, reports and task counts are not facts. Personal templates keep the confirmed structure-only semantics.
 
 In scope: active/recent/archived project lists, title search, type/work-scope filters,
 new/detail/edit, optional current Store reference, manual resource links, archive/restore,
 personal structure templates, fresh authorized task/result projections.
-Out of scope: shared projects, member grants, automatic AI decomposition, extra model calls,
-new task/run/report/file/Knowledge owners, task cancellation/retry, remote publish,
-payment, paid providers, legacy migration or compatibility, general project management.
+Original V1 CRUD scope excludes shared projects, member grants, new AI execution and task/run/report/file/Knowledge owners, task cancellation/retry, remote publish, payment and legacy migration. Admitted Chat planning and managed execution increments are governed by their own contracts above, not by reopening V1 or by generic project CRUD.
 
 ## 2. Verified owners and architecture problem
 
@@ -179,20 +167,13 @@ Show `completed linked tasks / linked task total` only with complete authorized 
 label this precisely as linked-task completion, never a guessed overall project percentage.
 When no tasks are linked show the real empty state. Unknown/denied projections do not become
 zero or completed; show unavailable summary. Waiting counts come from existing TaskState.
-Project lifecycle is user-owned metadata; runtime task lifecycle continues when archived.
-Search/type/Store filters and today's metadata updates use real owner facts, not Figma samples.
+For original un-managed projects, archival is user-owned metadata; linked task lifecycle continues independently. Managed project archival eligibility and restoration are exclusively governed by [project execution flow](project-execution-flow.md); archive does not cancel or change an original task.
+Search/type/Store filters and today's metadata updates use real owner facts, not prototype samples. The original linked-task ratio is distinct from the managed round's completed-step ratio; use the respective contract and do not blend them.
 
 ## 8. Implementation and evidence
 
-Before production changes: independent review of this contract must explicitly establish
-IMPLEMENTATION_READY; findings follow AGENTS classifications, max two normal rounds.
-Shared navigation/policy/config/runtime files are claimed in #624/#137. The user explicitly
-assigned this thread the **Project Center local injection only** on 2026-10-09; other module
-owners keep their scopes. Shared files preserve all unrelated registration and fields.
+Original V1 independent review established IMPLEMENTATION_READY; [historical assignment, exact baseline and review](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/workbench/ai-workbench-project-center.md#L187-L195). Implementation and merge evidence are in #624/#626. Preserve the scoped ownership and original test obligations; new increments follow their own admission, not another V1 review.
 
-First independent Architecture Review: `/root/project_architecture_review`, 2026-10-09,
-read-only actual-code review: **no BLOCKER / IMPLEMENTATION_READY** after the reference-slot,
-acquisition identity and receipt response clarifications above. No second global round required.
 Three bounded IMPLEMENTATION_TEST obligations carry into #624:
 
 - Project permission alone must not authorize Conversation/Task/Knowledge/Store/Product
@@ -218,5 +199,4 @@ Current owner: aiworkbench Project Center plus unchanged resource owners.
 Cutover/deletion condition: no retired Workspace/Task/ListingKit facade consumer is created;
 the ai/projects placeholder is replaced only when composition is registered and operational.
 
-Merge, Issue closure, shared/production deployment, existing database DDL, real data and
-paid provider calls remain unauthorized. User acceptance and real-provider checks: NOT_RUN.
+V1 merge and Issue closure status follow #624/#626; the original retained-instance/user-acceptance checks were NOT_RUN at the recorded stage. This document grants no new deployment, existing database DDL, real-data or paid-provider authorization.

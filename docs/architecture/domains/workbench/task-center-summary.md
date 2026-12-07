@@ -10,7 +10,7 @@
 
 复用 Skill 之外现有 Task、Review、Agent Configuration 各自授权只读接口。新增 Next BFF `GET /api/workbench/task-center-summary`，serverAuth 验证会话，expected user/org 与现有 context/cookie 一致；context 返回的当前权限及服务部署状态决定读取哪些来源。BFF 通过既有请求构造、响应校验和代理调用，不访问数据库、不接受浏览器指定上游、来源权限或任意 URL，不增加事实 owner、schema 或状态机。每一页继续由原 owner 重新授权；结束再读取当前 context，身份/企业/权限变化时丢弃全部结果。响应 private/no-store。
 
-Task/Review/运行的原有业务事实和写入流程不变；只允许固定 GET，不执行模型、恢复、审核、Apply、发布或账本操作。Figma 不作为视觉依据。
+Task/Review/运行的原有业务事实和写入流程不变；只允许固定 GET，不执行模型、恢复、审核、Apply、发布或账本操作。界面遵循[现行在线原型权威](../../../product/final-ui-ia-authority.md)。本合同只定义原五状态统计；[项目执行与任务中心对齐](project-execution-flow.md)定义托管步骤的等待前序、暂停/停止上下文及顺序，不将尚无原确认回执的阶段计为 BusinessTask，也不以项目状态覆盖原运行状态。
 
 ## 统计和关联
 
