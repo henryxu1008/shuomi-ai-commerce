@@ -1,25 +1,10 @@
 # 统一基础方案与预付资源 V1
 
-> DATA_ROW 当前合同增量：参见[平台调价与零价订单](domains/commercial/data-row-platform-pricing-zero-orders.md)。下文固定 5 分和仅安装/运维调价的描述保留为原设计证据，当前售价以 Commercial 版本化 offer 为准；不授权保留环境改价。
-
-当前 owner 为 `internal/ledger/money`、`internal/commercial/billing`、`internal/ledger/orgresource` 和既有 Resource 适配器。商业资源与 Store 的公共 PostgreSQL 读取显式绑定 public，不使用 shadow fallback。
-
-Issue: #478 · Delivery Batch: 账户中心与套餐权益统一模型
-
-Design Basis: **Independent Architecture**
-
-Admission Status: **IMPLEMENTATION_READY**
-
-模型点数扩展（第 9 节）Admission Status: **IMPLEMENTATION_READY**。2026-09-29 用户明确将
-Product Agent 标题评审的模型点数计费合同与接线纳入本批；第 1–8 节冻结准入继续有效，
-独立 reviewer 于同日核对增量 blob `90a25b05419802ef71edb05bb3a371f7641129e5`，无设计级 BLOCKER。冻结价格/native terminal CAS、严格未 dispatch 释放、实际费用与余数原子守恒、model-only recovery 装配作为 IMPLEMENTATION_TEST，在本批收敛。
-
-2026-09-29 独立 reviewer `payment_architecture_review` 明确准入，无设计级 BLOCKER。
-所读设计 blob `3436be93d29ca3467da67047631b7dd63af000a1`，design-only commit
-`a9b59071682371a00fd3f683c17ea972535f9d26`。本状态更新不改变已审核合同。
-Native Store 单库审计/授权/业务指纹及 PG 冲突收敛、resource reserve decision/scanner 恢复、
-购入事件 allocated-after 与真实 bucket 一致、current config/audit/UI/API hard-cut 为 IMPLEMENTATION_TEST，
-在本批 TDD 与最终交付检查收敛；此准入不签发产品验收或合并批准。
+> **现行合同**：统一基础方案 + 店铺按期 + AI/数据预付资源。[#478](https://github.com/henryxu1008/shuomi-ai-commerce/issues/478) 已按批准工程范围关闭，原资金、资源、原键回执与恢复合同继续有效。Money、Commercial Billing、Organization Resource 仍由 `internal/ledger/money`、`internal/commercial/billing`、`internal/ledger/orgresource` 和原 Resource 适配器分别持有；商业资源与 Store 的公共 PostgreSQL 读取显式绑定 public，不使用 shadow fallback。成员分配沿[资源分配合同](member-resource-allocation.md)，不是另一份余额。
+>
+> 购买价格以 Commercial 当前版本化 offer 为准；DATA_ROW 价格与零价订单按[后续增量](domains/commercial/data-row-platform-pricing-zero-orders.md)，旧固定 5 分仅为原设计证据。AI 点数购买价不等于模型费率；平台调用按[企业共享模型配置](enterprise-shared-model-configuration.md)与原账本，自有渠道按[用量合同](domains/ai/enterprise-owned-model-usage.md)记录，不伪造零价或退款。已冻结的 invocation、预留及 UNKNOWN 仍按原合同收尾。工程关闭不证明当前现场价格、真实支付、部署或用户验收，也不授权改价。
+>
+> 原 Independent Architecture / IMPLEMENTATION_READY（含 §9 模型点数扩展）、独立评审 blob、原 IMPLEMENTATION_TEST 与准入记录见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/unified-base-prepaid-resources.md#L3-L23)。下文保留冻结正文及原时点语境。
 
 ## 1. 产品决定与交付结果
 
