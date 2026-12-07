@@ -242,7 +242,7 @@ A1 验收走现有项目当前商品步骤的正常 Workbench 入口。运营选
   -> 原 Review / 领域结果 owner -> 用户审核与采用
 ```
 
-领域接口及原有 Request/Binding/ContentSelection、ModelInput/ModelResult、Observation、Record、ToolRef 等仍是业务合同；[实际接口](../../internal/agent/contracts.go) 与 [现有执行](../../internal/integration/agent/eino/runtime.go) 为基线。ADK DTO、事件及 checkpoint codec 仅留 Integration。Application 不持供应商差异或新领域规则。
+领域接口及原有 Request/Binding/ContentSelection、ModelInput/ModelResult、Observation、Record、ToolRef 等仍是业务合同；[实际接口](../../internal/agent/contracts.go) 与 [现有执行](../../internal/integration/agent/eino/runtime.go) 为基线。SDK DTO 留在 Integration，ADK 事件及 checkpoint codec 也由这一层持有。Application 不持供应商差异或新领域规则。
 
 | 现责任 | ADK 复用方式（候选） | 不变量 |
 | --- | --- | --- |
@@ -369,7 +369,7 @@ Cutover/deletion condition: 新消费者从开始即不依赖旧 Task/tenantbrid
 
 **原 Compose 冻结合同及共用接口。** 2026-09 原实现与复现命令见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/product-agent-runtime-contract.md#L459-L493)；当前执行适配及版本接纳以 §5 为准。以下保留共用接口、原 Store 与原请求恢复义务。原调用和旧版本不得因新 ADK 或新模型配置而重新解释、自动重发或改写历史。
 
-消费者通过 `einoruntime.New(Config)` 注入原 Definition、工具、Authorizer、GovernedModel、ToolGateway、Validator、Store，调用 Start；Resume 使用同一 Request、准确 revision 及至多 8 KiB 的不可信反馈，不改变冻结绑定或代表人工批准。真实 OTel TraceID 沿当前上下文，不伪造；调用引用绑定 run/step。Store 原子 claim/CAS；原受治理计量、未准入 metered Tool 拒绝与 C1 直接返回 typed Candidate 的规则保持，不能制造未发生的 ToolRef/审计。具体旧 ModelCalls、预算及证据约束见原固定合同；新调用按原用途配置。
+消费者通过 `einoruntime.New(Config)` 注入原 Definition、工具、Authorizer、GovernedModel、ToolGateway、Validator、Store，调用 Start；Resume 使用同一 Request、准确 revision 及至多 8 KiB 的不可信反馈，不改变冻结绑定或代表人工批准。真实 OTel TraceID 沿当前上下文，不伪造；调用引用绑定 run/step。Store 必须原子 claim/CAS；原受治理计量、未准入 metered Tool 拒绝与 C1 直接返回 typed Candidate 的规则保持，不能制造未发生的 ToolRef/审计。具体旧 ModelCalls、预算及证据约束见原固定合同；新调用按原用途配置。
 
 ```text
 go test -race ./internal/agent ./internal/integration/agent/eino -count=1
