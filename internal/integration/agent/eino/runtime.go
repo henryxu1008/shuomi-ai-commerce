@@ -1,5 +1,5 @@
-// Package einoruntime adapts the bounded Agent contract to Eino's graph and
-// checkpoint engine. It has no model client, database, HTTP route or defaults.
+// Package einoruntime adapts the bounded Agent contract to Eino ADK and the
+// original Compose checkpoint format during migration.
 package einoruntime
 
 import (
@@ -23,6 +23,8 @@ import (
 )
 
 type Config struct {
+	ADKSourceTool          commercetool.ToolRef
+	BlockDynamicADKTools   func(agent.Request) bool
 	Script                 agent.ScriptGateway
 	SingleCallReadOnly     bool
 	StopOnInvalidCandidate func(agent.Request) bool
@@ -94,6 +96,13 @@ func New(config Config) (*Runtime, error) {
 		}
 		seen[ref] = true
 	}
+	if config.ADKSourceTool != (commercetool.ToolRef{}) {
+		source, ok := tools[config.ADKSourceTool]
+		if !ok || source.Risk != commercetool.RiskRead || config.SingleCallReadOnly || config.DomainProposalKind != "" ||
+			len(config.PreReadTools) != 1 || seen[config.ADKSourceTool] {
+			return nil, agent.ErrInvalid
+		}
+	}
 	config.Definition.AllowedTools = append([]commercetool.ToolRef(nil), config.Definition.AllowedTools...)
 	config.PreReadTools = append([]commercetool.ToolRef(nil), config.PreReadTools...)
 	return &Runtime{config: config, tools: tools}, nil
@@ -142,7 +151,18 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	if r == nil {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
-	if r != nil && r.config.SingleCallReadOnly && (expected != 0 || request.Limits.ModelCalls != 1) {
+	switch request.RuntimeVersion {
+	case "", agent.RuntimeADKV2:
+	case agent.RuntimeADKV1:
+		if r.config.ADKSourceTool == (commercetool.ToolRef{}) || request.ScriptSelected() ||
+			request.Limits.ModelCalls > 8 || request.Limits.Steps > 16 {
+			return agent.Record{}, false, agent.ErrInvalid
+		}
+	default:
+		return agent.Record{}, false, agent.ErrInvalid
+	}
+	useADK := request.RuntimeVersion != ""
+	if r.config.SingleCallReadOnly && (expected != 0 || request.Limits.ModelCalls != 1) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
 	if !request.ContextSnapshotRef.ValidOrAbsent() || !request.ConfigurationSnapshotRef.ValidOrAbsent() || !request.SkillVersionRef.ValidOrAbsent() {
@@ -192,17 +212,25 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	defer cancel()
 	checkpoint := &checkpointBuffer{key: record.State.RunID, data: append([]byte(nil), record.Checkpoint...)}
 	flow := &execution{runtime: r, record: record, last: &flowState{State: record.State, Next: "model"}, checkpoint: checkpoint, feedback: feedback}
-	graph, err := flow.graph(ctx)
-	if err != nil {
-		return agent.Record{}, true, fmt.Errorf("%w: graph construction: %v", agent.ErrUnavailable, err)
+	var runErr error
+	if useADK {
+		runErr = flow.runADK(ctx, expected != 0)
+	} else {
+		graph, err := flow.graph(ctx)
+		if err != nil {
+			return agent.Record{}, true, fmt.Errorf("%w: graph construction: %v", agent.ErrUnavailable, err)
+		}
+		result, err := graph.Invoke(ctx, flow.last, compose.WithCheckPointID(record.State.RunID))
+		if result != nil {
+			flow.last = result
+		}
+		if _, interrupted := compose.ExtractInterruptInfo(err); interrupted && checkpoint.saved {
+			flow.last.State.Phase = agent.Interrupted
+		} else {
+			runErr = err
+		}
 	}
-	result, graphErr := graph.Invoke(ctx, flow.last, compose.WithCheckPointID(record.State.RunID))
-	if result != nil {
-		flow.last = result
-	}
-	if _, interrupted := compose.ExtractInterruptInfo(graphErr); interrupted && checkpoint.saved {
-		flow.last.State.Phase = agent.Interrupted
-	} else if graphErr != nil {
+	if runErr != nil && (!useADK || flow.last.State.Phase != agent.Stopped) {
 		flow.last.stop(agent.StopDependency)
 		if checkpoint.tooLarge {
 			flow.last.stop(agent.StopTooLarge)

@@ -167,7 +167,7 @@ func (a *aiWorkbenchApplication) prepareScheduledExecution(ctx context.Context, 
 	if err != nil || budget != plan.Budget {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrInvalidSchedule
 	}
-	return (workbenchExecution{agent: a.agent, workbench: a}).prepareTask(ctx, p, key, true)
+	return (workbenchExecution{agent: a.agent, workbench: a}).prepareTask(ctx, p, key, true, false)
 }
 
 // DispatchScheduled is injected into the local Temporal activity only. It

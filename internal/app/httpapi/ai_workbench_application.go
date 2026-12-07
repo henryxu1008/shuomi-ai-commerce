@@ -935,10 +935,10 @@ func (x workbenchExecution) Prepare(ctx context.Context, p aiworkbench.Execution
 			if x.workbench.projectExecution == nil || !ok || identity.EffectiveMemberID != step.MemberID {
 				return aiworkbench.PreparedTask{}, review.ErrForbidden
 			}
-			return x.prepareTask(ctx, p, key, true)
+			return x.prepareTask(ctx, p, key, true, true)
 		}
 	}
-	return x.prepareTask(ctx, p, key, false)
+	return x.prepareTask(ctx, p, key, false, false)
 }
 
 func (x workbenchExecution) AdmitConfirmation(ctx context.Context, owner aiworkbench.Scope, proposal aiworkbench.ExecutionProposal, key string) (context.Context, error) {
@@ -948,7 +948,7 @@ func (x workbenchExecution) AdmitConfirmation(ctx context.Context, owner aiworkb
 	return x.workbench.authorizeProjectProposal(ctx, owner, proposal, key)
 }
 
-func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.ExecutionProposal, key string, manualOnly bool) (aiworkbench.PreparedTask, error) {
+func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.ExecutionProposal, key string, manualOnly, managedProject bool) (aiworkbench.PreparedTask, error) {
 	var frozen aiworkbench.FrozenScope
 	if !p.WorkbenchContextRef.Absent() {
 		if x.workbench == nil {
@@ -1056,6 +1056,10 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		}
 	}
 	if !p.WorkbenchContextRef.Absent() {
+		// Preparation precedes the project owner's confirmation. Managed
+		// project identity was resolved by Prepare; no prepared snapshot can
+		// run until the original confirmation has created its Task.
+		admitADK := a.config.ProjectContentADK && a.bailianContentPreRead != nil && managedProject
 		checkPoints := !manualOnly && einoplanner.IsGeneralScopeWithoutStore(&frozen) &&
 			p.TemplateID == "" && p.KnowledgeBaseID == "" && p.ContextKind == "own_product" &&
 			p.ContentSelection.TargetLanguage == "en-US" && p.ContentSelection.DescriptionOnly() &&
@@ -1063,7 +1067,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion && profile.BillingMode == aicapability.ModelPlatformPoints
 		requestCtx = context.WithValue(requestCtx, workbenchQuoteKey{}, workbenchQuote{
 			ref: p.WorkbenchContextRef, key: key, binding: binding, checkInitialPoints: checkPoints,
-			sellingPointEvidence: sellingPointEvidence,
+			sellingPointEvidence: sellingPointEvidence, admitProjectContentADK: admitADK,
 		})
 	}
 	var manual []bool

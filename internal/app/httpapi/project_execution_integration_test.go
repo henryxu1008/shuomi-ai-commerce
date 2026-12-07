@@ -23,6 +23,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	ps "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
@@ -260,6 +261,18 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		}
 		titlePath := workbenchChatBase + "/" + chatID + "/proposals/" + result.ProposalID + "/confirm"
 		titleTask := taskDetails("POST", titlePath, uuid.NewString(), 200)
+		titleStored, err := chat.store.GetTask(actor, workbenchScope, titleTask.ID)
+		require.NoError(t, err)
+		var titleRequest agent.Request
+		require.NoError(t, json.Unmarshal(titleStored.ExecutionRequest, &titleRequest))
+		if chat.agent.config.ProjectContentADK {
+			require.Equal(t, agent.RuntimeADKV1, titleRequest.RuntimeVersion)
+			assertProjectADKSnapshotReplays(t, actor, chat.agent, titleRequest)
+		} else if chat.agent.config.UnifiedTextAgentADK {
+			require.Equal(t, agent.RuntimeADKV2, titleRequest.RuntimeVersion)
+		} else {
+			require.Empty(t, titleRequest.RuntimeVersion)
+		}
 		require.Equal(t, aiworkbench.TaskWaitingConfirmation, titleTask.State, titleTask.Reason)
 		reviewed := taskDetails("POST", workbenchTaskBase+"/"+titleTask.ID+"/review", uuid.NewString(), 200)
 		title := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.ReviewID, "admin", "B", "", "", 200)
@@ -283,7 +296,10 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 			var profile aicapability.ModelProfile
 			require.NoError(t, json.Unmarshal(proposal.ExecutionModelProfile, &profile))
 			count := 0
-			if body["content"] == "确认使用近期对话生成两条英文卖点" || body["content"] == "重新生成两条英文卖点供审核" {
+			switch body["content"] {
+			case "生成一条英文卖点供审核":
+				count = 1
+			case "确认使用近期对话生成两条英文卖点", "重新生成两条英文卖点供审核":
 				count = 2
 			}
 			expectedPrompt := agentconfig.BailianProjectSellingPointsPromptForCount(count)
@@ -293,7 +309,7 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 			require.Equal(t, expectedPrompt, profile.PromptVersion)
 			require.Equal(t, agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion), profile.AdapterPolicyVersion)
 			if count != 0 {
-				require.Contains(t, string(raw), `"sellingPointsCount":2`)
+				require.Contains(t, string(raw), `"sellingPointsCount":`+strconv.Itoa(count))
 			} else {
 				require.NotContains(t, string(raw), `"sellingPointsCount"`)
 			}
@@ -450,6 +466,11 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Contains(t, string(sellingDetail), `"pointsStatus":"charged"`)
 		failedRecord, err := chat.store.GetTask(actor, workbenchScope, failedTask.ID)
 		require.NoError(t, err)
+		if chat.agent.config.ProjectContentADK {
+			var request agent.Request
+			require.NoError(t, json.Unmarshal(failedRecord.ExecutionRequest, &request))
+			require.Equal(t, agent.RuntimeADKV1, request.RuntimeVersion)
+		}
 		failedRun, err := chat.taskProjectionReader().Read(actor, workbenchScope, failedRecord)
 		require.NoError(t, err)
 		require.NotNil(t, failedRun.Run)
@@ -554,6 +575,10 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.NoError(t, err)
 		require.NotNil(t, succeededRun.Run)
 		successState := succeededRun.Run.State
+		if chat.agent.config.ProjectContentADK {
+			require.Equal(t, agent.RuntimeADKV1, successState.Request.RuntimeVersion)
+			require.Equal(t, 1, successState.Usage.ModelCalls)
+		}
 		var sourceIDs []string
 		for _, observation := range successState.History {
 			if observation.Tool != canonicalinspect.Definition().Ref {
@@ -573,6 +598,67 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		require.Equal(t, sourceIDs, successState.Candidate.Changes[0].EvidenceIDs)
 		require.Equal(t, 1, read(pc.StatusConfirmation).Execution.Completed)
 		require.Equal(t, beforeRetry+2, calls.Load())
+
+		if chat.agent.config.ProjectContentADK {
+			originalBase := base
+			var onePointProject pc.Receipt
+			require.NoError(t, json.Unmarshal(request("POST", base+"/copy", uuid.NewString(), read(pc.StatusConfirmation).Revision,
+				struct{}{}, 200), &onePointProject))
+			base = ph.Base + "/" + onePointProject.ID
+			control(read(pc.StatusReady), "start", "", []int{1}, 200)
+			active := read(pc.StatusActive)
+			link := control(active, "open", active.Execution.CurrentStepID, nil, 200).Href
+			path := planSelling(link, uuid.NewString(), map[string]any{"content": "生成一条英文卖点供审核", "taskSelection": selection})
+			beforeGeneration := calls.Load()
+			task := taskDetails("POST", path, uuid.NewString(), 200)
+			require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.State, task.Reason)
+			receipt := taskDetails("POST", workbenchTaskBase+"/"+task.ID+"/review", uuid.NewString(), 200)
+			review := titleCall(t, server, "GET", titleBasePath+"/"+receipt.ReviewID, "admin", "B", "", "", 200)
+			require.NotNil(t, review.Content)
+			require.Equal(t, "pending", review.State)
+			require.Len(t, review.Content.After, 1)
+			require.JSONEq(t, `["600 mL capacity"]`, review.Content.After[0].Value)
+			frozen, err := chat.store.GetTask(actor, workbenchScope, task.ID)
+			require.NoError(t, err)
+			var onePointRequest agent.Request
+			require.NoError(t, json.Unmarshal(frozen.ExecutionRequest, &onePointRequest))
+			require.Equal(t, agent.RuntimeADKV1, onePointRequest.RuntimeVersion)
+			require.Equal(t, agentconfig.BailianProjectOneShortSellingPointPromptVersion, onePointRequest.PromptVersion)
+			require.Equal(t, beforeGeneration+1, calls.Load())
+			base = originalBase
+
+			var feedbackProject pc.Receipt
+			require.NoError(t, json.Unmarshal(request("POST", base+"/copy", uuid.NewString(), read(pc.StatusConfirmation).Revision,
+				struct{}{}, 200), &feedbackProject))
+			base = ph.Base + "/" + feedbackProject.ID
+			control(read(pc.StatusReady), "start", "", []int{0}, 200)
+			active = read(pc.StatusActive)
+			link = control(active, "open", active.Execution.CurrentStepID, nil, 200).Href
+			titleChat := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
+			titleSelection := selection
+			titleSelection.Parameters.Title, titleSelection.Parameters.SellingPoints = true, false
+			var plan struct{ ProposalID string }
+			require.NoError(t, json.Unmarshal(request("POST", titleChat+"/messages", uuid.NewString(), 0,
+				map[string]any{"content": "生成英文标题，先询问资料用法", "taskSelection": titleSelection}, 200), &plan))
+			require.NotEmpty(t, plan.ProposalID)
+			beforeGeneration = calls.Load()
+			task = taskDetails("POST", titleChat+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString(), 200)
+			require.True(t, task.CanResume, "%+v", task)
+			require.Equal(t, agent.Interrupted, task.AgentPhase)
+			require.Equal(t, beforeGeneration+1, calls.Load())
+			resumeKey := uuid.NewString()
+			resumeBody := map[string]string{"revision": task.AgentRevision, "feedback": "Use only recorded title facts."}
+			taskPath := workbenchTaskBase + "/" + task.ID
+			var resumed struct{ Task workbenchTaskView }
+			require.NoError(t, json.Unmarshal(request("POST", taskPath+"/resume", resumeKey, 0, resumeBody, 200), &resumed))
+			require.Equal(t, task.AgentRunID, resumed.Task.AgentRunID)
+			require.True(t, resumed.Task.CanReview, "%+v", resumed.Task)
+			require.Equal(t, beforeGeneration+2, calls.Load())
+			request("POST", taskPath+"/resume", resumeKey, 0, resumeBody, 200)
+			require.Equal(t, beforeGeneration+2, calls.Load())
+			require.NotEmpty(t, taskDetails("POST", taskPath+"/review", uuid.NewString(), 200).ReviewID)
+			base = originalBase
+		}
 
 		// A separate synthetic project retains a proposal frozen before the v2
 		// change. Run it through the normal confirmation, then test an unknown
@@ -630,6 +716,9 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		var unknownRequest agent.Request
 		require.NoError(t, json.Unmarshal(unknownStored.ExecutionRequest, &unknownRequest))
 		require.Equal(t, agentconfig.BailianProjectTwoShortSellingPointsPromptVersion, unknownRequest.PromptVersion)
+		if chat.agent.config.ProjectContentADK {
+			require.Equal(t, agent.RuntimeADKV1, unknownRequest.RuntimeVersion)
+		}
 		unknownRun, err := chat.taskProjectionReader().Read(actor, workbenchScope, unknownStored)
 		require.NoError(t, err)
 		require.NotNil(t, unknownRun.Run)
@@ -778,4 +867,81 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 	require.Equal(t, pc.RoundStopped, detail.Task.ProjectExecutionState)
 	require.Equal(t, aiworkbench.TaskWaitingConfirmation, detail.Task.State)
 	require.Contains(t, detail.Task.ProjectHref, newRound.Execution.RoundID)
+}
+
+func assertProjectADKSnapshotReplays(t *testing.T, ctx context.Context, app *productAgentApplication, request agent.Request) {
+	t.Helper()
+	scope := agent.Scope{OrganizationID: "B", ActorID: "admin"}
+	snapshot, err := app.configuration.LoadSnapshot(ctx, scope, request.ConfigurationSnapshotRef)
+	require.NoError(t, err)
+	newIntent := snapshot.Request
+	newIntent.Key = uuid.NewString()
+	newIntent.RuntimeVersion = ""
+	newIntent.ModeSnapshotRef = agent.ModeSnapshotRef{}
+	input := agentconfig.StartCommand{Scope: scope, MemberID: snapshot.MemberID, ExpectedModeRevision: snapshot.ExpectedModeRevision,
+		AgentID: snapshot.AgentID, AgentVersion: snapshot.AgentVersion, Template: snapshot.Template, KnowledgeBaseID: snapshot.KnowledgeBaseID,
+		Request: newIntent, ExecutionModelProfile: snapshot.ExecutionModelProfile}
+	legacy, err := app.configuration.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Empty(t, legacy.Request.RuntimeVersion)
+	_, exists, err := app.store.Lookup(ctx, scope, newIntent.Binding, newIntent.Key)
+	require.NoError(t, err)
+	require.False(t, exists)
+	input.AdmitProjectContentADK = true
+	replayedLegacy, err := app.configuration.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, legacy, replayedLegacy, "a frozen snapshot without a Run must not switch")
+	unified := app.configuration.WithUnifiedADK()
+	replayedLegacy, err = unified.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, legacy, replayedLegacy, "the unified switch preserves a frozen Compose request")
+
+	input.Request.Key = uuid.NewString()
+	admitted, err := app.configuration.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, agent.RuntimeADKV1, admitted.Request.RuntimeVersion)
+	input.AdmitProjectContentADK = false
+	replayedADK, err := app.configuration.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, admitted, replayedADK, "closing ADK admission must preserve frozen requests")
+	replayedADK, err = unified.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, admitted, replayedADK, "the unified switch preserves a frozen v1 request")
+	input.Request.GoalSummary = "different goal"
+	_, err = unified.Prepare(ctx, input)
+	require.ErrorIs(t, err, agentconfig.ErrConflict)
+
+	input.Request = newIntent
+	input.Request.Key = uuid.NewString()
+	input.AdmitProjectContentADK = true
+	v2, err := unified.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, agent.RuntimeADKV2, v2.Request.RuntimeVersion)
+	input.AdmitProjectContentADK = false
+	replayedV2, err := app.configuration.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, v2, replayedV2, "disabling both switches preserves a frozen v2 request")
+
+	// Keep the original default-mode fixture available to the remaining HTTP cases.
+	err = app.config.RunDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		store, err := configstore.New(tx)
+		require.NoError(t, err)
+		identity := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: snapshot.MemberID}
+		mode, err := store.ExecuteMode(ctx, agentconfig.ModeCommand{
+			Identity: identity, Subject: app.modeSubject(), Key: uuid.NewString(), Mode: agent.ModeFullAccess,
+		})
+		require.NoError(t, err)
+		input.Request = newIntent
+		input.Request.Key = uuid.NewString()
+		input.ExpectedModeRevision = mode.Revision
+		input.AdmitProjectContentADK = true
+		fullAccess, err := store.Prepare(ctx, input)
+		require.NoError(t, err)
+		require.Empty(t, fullAccess.Request.RuntimeVersion)
+		frozenMode, err := store.LoadModeSnapshot(ctx, identity, fullAccess.Request.ModeSnapshotRef)
+		require.NoError(t, err)
+		require.Equal(t, agent.ModeFullAccess, frozenMode.Mode)
+		return context.Canceled
+	})
+	require.ErrorIs(t, err, context.Canceled)
 }

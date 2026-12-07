@@ -270,6 +270,9 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		input.Request.PromptVersion = profile.PromptVersion
 	}
 	input.ExecutionModelProfile = profile
+	preview, _ := ctx.Value(workbenchQuoteKey{}).(workbenchQuote)
+	input.AdmitProjectContentADK = preview.admitProjectContentADK && preview.ref == workbench &&
+		preview.key == key && preview.binding == binding
 	snapshot, err := a.configuration.Prepare(ctx, input)
 	if err != nil {
 		return agent.Request{}, err
@@ -318,7 +321,6 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	}
 	modelInput := initial.ModelInput(a.definition)
 	var quoteErr error
-	preview, _ := ctx.Value(workbenchQuoteKey{}).(workbenchQuote)
 	switch {
 	case len(preview.sellingPointEvidence) != 0:
 		quoteErr = a.model.QuoteInitialSingleSourceSellingPoints(ctx, modelInput, preview.sellingPointEvidence)

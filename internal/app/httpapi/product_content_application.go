@@ -170,6 +170,8 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 			policy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(request.PromptVersion)
 			return aicapability.BailianShortSellingPointsCount(policy) != 0
 		}
+		boundedContent.BlockDynamicADKTools = boundedContent.StopOnInvalidCandidate
+		boundedContent.ADKSourceTool = sourceevidenceinspect.Definition().Ref
 		a.bailianContentPreRead, err = einoruntime.New(boundedContent)
 		if err != nil {
 			return nil, err
@@ -188,10 +190,7 @@ func (a *productAgentApplication) workbenchContentRuntime(request agent.Request)
 	if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
 		return a.descriptionPilotFixed
 	}
-	if (request.PromptVersion == agentconfig.BailianScopedContentPromptVersion || agentconfig.IsBailianProjectSellingPointsPrompt(request.PromptVersion)) &&
-		request.WorkbenchContextRef.Valid() && request.Binding.ContextKind == "own_product" &&
-		request.Binding.TargetPlatform == "product" && request.ContentSelection.Valid() &&
-		request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() {
+	if agentconfig.UsesFixedContentPreRead(request) {
 		return a.bailianContentPreRead
 	}
 	return a.runtime
