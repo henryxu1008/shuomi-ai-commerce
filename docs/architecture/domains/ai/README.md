@@ -9,23 +9,20 @@
 | AI 调用、权限、预算、Invocation、计量和恢复 | [AI Capability](ai-capability-platform.md)；业务事实归属见[领域边界](../../project-boundaries.md) |
 | 企业模型配置、用途资格、渠道发布、凭据归属 | [模型与服务](model-and-services.md)、[企业统一配置](../../enterprise-shared-model-configuration.md)、[平台渠道](platform-model-channels.md)；多型号注册见[多型号发布](configurable-text-models-design.md) |
 | 厂商协议、用量与适配 | [Eino 准入](eino-model-admission.md)、[Provider-neutral 接口](ai-provider-contracts.md)；具体供应商合同只约束其实际协议、核验及冻结版本 |
-| 业务规划 | [模型无关商品规划](model-neutral-product-planning.md)：#1798 首切片已合并；其它业务仍按各自准入，不从隔离证据推断真实发布 |
-| 通用 Agent 运行 | [Product Agent Runtime](../../product-agent-runtime-contract.md)：#1795 用户决定必须迁移 ADK；正式设计/实现及退役状态查 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)，不把现有 Compose 或 POC 结果当成迁移完成 |
+| 业务合同与模型解耦 | [模型无关商品规划](model-neutral-product-planning.md)、[#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)：普通商品规划和项目当前标题已有配置化隔离证据；卖点、技能及新项目计划仍按各自合同，不按型号扩展业务分支 |
+| 通用 Agent 运行 | [Product Agent Runtime](../../product-agent-runtime-contract.md)、[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)：Eino ADK 为统一目标，[#1800](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1800) 已合并；全量接纳默认关闭，原生职责收敛与旧路径退役尚按原任务验证 |
 | 计费 | [企业自有渠道只记录用量](enterprise-owned-model-usage.md)，平台渠道沿原参考价与 Resource 账本；不由协议或业务 Agent 重定义 |
 | 用户界面 | [现行在线原型权威](../../../product/final-ui-ia-authority.md)；不由页面反推权限或事实 |
 
-以下专项合同按需查阅。历史迁移、阶段评审及试用状态见 [固定索引历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/ai/README.md) 和原 Issue/PR；保留旧冻结任务的协议与安全不变量，不把候选或已合并代码当成生产开放。
+以下专项合同按需查阅。业务语义由原业务 owner 持有，协议与能力由 AI Capability/adapter 持有，通用调度由 ADK 持有；普通规划不强制变成 Agent 循环，Temporal 继续持原业务工作流。实际实施、评审、部署、真实调用与用户验收分别查 Issue/PR。历史导航见 [固定索引历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/ai/README.md)；原冻结合同继续有效，代码合并不等于生产开放。
 
 ## Provider 与应用执行生命周期合同
 
-- [硕米「模型与服务」设计](model-and-services.md)：首版范围已确认，设计已评审。嵌入、多模态、搜索与后台任务分场景接入。
 - [搜索服务首版](search-services-v1.md)，Brave 查公开网页、企业选用、次数上限和原请求回读。
 - [模型与服务连通性设计](model-connectivity-test.md) · #1420 只读模型资料查询。
-- [Provider-neutral AI 请求/响应与适配接口](ai-provider-contracts.md)：迁移历史设计；模型路由、租户、治理、预算及供应商请求行为不改变。
 - [关闭新 AI 执行并保留配置和历史读取](ai-disabled-application-lifecycle.md)：原 #1073/#1075 离线实施合同，原权限、原键与 UNKNOWN 不变；不授权真实调用或部署。
 - [Qwen4-Max 普通商品规划与项目步骤的执行策略](bailian-product-planning-policy.md) · 原冻结用途、回执版本与目录派生边界；新共享规划适用范围以相应增量合同为准。
-- [通过受管配置切换商品规划模型](model-neutral-product-planning.md) · [#1798](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1798) 已合并的首切片；真实新合同试用 NOT_RUN。
-- [百炼商品规划格式核验](bailian-product-planning-verification.md) · #1781 已复核设计，沿原平台核验取得精确格式回执。
+- [百炼商品规划格式核验](bailian-product-planning-verification.md) · [#1804](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1804) 已合并；真实核验、发布及试用不由实现代替。
 - [工作台商品方案与卖点失败反馈](workbench-text-failure-feedback.md)：#1782 设计候选，沿原调用终态、点数凭证和工作台权限读回。
 
 ## 官方技能的受控准备与商品入口
@@ -48,7 +45,6 @@
 - [效果终态与取消保护](image-agent-effect-terminalization.md)：历史设计，关注 provider/staging/publication claimed 时的取消及最终状态边界。
 - [外部效果收尾与预算结算](image-agent-effect-finalization.md)：历史设计，关注 v3 Temporal 原版本门禁、明确未发送/未知结果与结算。
 
-两份合同保持各自原有版本、阶段约束及历史决定；目录整理不将时间窗不同的方案自动合并，也不批准真实执行。
 
 ## Image Agent 效果恢复及兼容协议
 
@@ -91,7 +87,7 @@
 
 ## Eino 多厂商模型按需准入
 
-- [Eino 多厂商模型按需接入](eino-model-admission.md)：冻结合同只定义受控协议、三类用途及唯一模型/渠道/预算账本；原来源、历史评审、真实授权和运行验收边界保持不变。
+参见上表 [Eino 准入](eino-model-admission.md)，按原协议、用途和版本核验。
 
 ## 指定企业私有交付与离线草稿质检
 
