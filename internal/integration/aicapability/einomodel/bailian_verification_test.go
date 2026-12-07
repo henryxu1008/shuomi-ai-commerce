@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"io"
 	"net/http"
 	"strings"
@@ -92,3 +93,35 @@ func TestBailianShortTaskVerificationRetainsUsageWithoutAcceptingReasoning(t *te
 type bailianVerificationRoundTrip func(*http.Request) (*http.Response, error)
 
 func (f bailianVerificationRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestBailianProductPlanningVerificationUsesExactWireAndChecksTerminalEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, tier    string
+		wantUsage, wantPass bool
+	}{
+		{"valid", "{ \"text\": \"SHUOMI-OK\", \"mode\": \"READY\" }", "default", true, true},
+		{"extra field", "{\"mode\":\"READY\",\"text\":\"SHUOMI-OK\",\"extra\":true}", "default", true, false},
+		{"duplicate field", "{\"mode\":\"READY\",\"mode\":\"READY\",\"text\":\"SHUOMI-OK\"}", "default", true, false},
+		{"missing field", "{\"mode\":\"READY\"}", "default", true, false},
+		{"wrong field type", "{\"mode\":\"READY\",\"text\":1}", "default", true, false},
+		{"wrong tier", "{\"mode\":\"READY\",\"text\":\"SHUOMI-OK\"}", "priority", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sends := 0
+			transport := bailianVerificationRoundTrip(func(r *http.Request) (*http.Response, error) {
+				sends++
+				wire, err := io.ReadAll(r.Body)
+				if err != nil || len(wire) > 512 || !strings.Contains(string(wire), aicapability.ProductPlanningTextFormat) ||
+					strings.Contains(string(wire), "service_tier") || !strings.Contains(string(wire), "\"effort\":\"none\"") {
+					t.Fatalf("unexpected guarded request: %s, %v", wire, err)
+				}
+				body := fmt.Sprintf("{\"id\":\"resp_fixture\",\"model\":\"qwen4-max\",\"service_tier\":%q,\"store\":false,\"background\":false,\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":%q}]}],\"usage\":{\"input_tokens\":84,\"output_tokens\":13,\"total_tokens\":97}}", tc.tier, tc.text)
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			got := verifyBailianProductPlanningResponse(context.Background(), "https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "fixture", transport, func(context.Context) error { return nil })
+			if sends != 1 || !got.Sent || got.RequestID != "resp_fixture" || got.UsageKnown != tc.wantUsage || got.Passed != tc.wantPass {
+				t.Fatalf("result = %+v, sends = %d", got, sends)
+			}
+		})
+	}
+}

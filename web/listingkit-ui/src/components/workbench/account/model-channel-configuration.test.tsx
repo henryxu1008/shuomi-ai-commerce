@@ -3,6 +3,7 @@ import {act,cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
+import {BailianVerification} from "./bailian-verification";
 
 function prepare() {
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true;}});
@@ -24,7 +25,7 @@ it("starts Bailian verification explicitly and rereads the original result after
   account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"};
  const publication={connectionId,priceId:"",organizations:[],textModels:[{model:"qwen4-max",priceId:"beijing-qwen",organizations:[],version:"model-version",publicationVersion:"draft"}]};
  const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
- let submitted=false,shortTaskSubmitted=false;
+ let submitted=false,shortTaskSubmitted=false,planningSubmitted=false;
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
   if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{
    id:"prices",scope:{organizationId,capability:"ai.models.official-prices"},parent:"NONE",schemaVersion:1,
@@ -35,6 +36,16 @@ it("starts Bailian verification explicitly and rereads the original result after
      sourceUrl:"https://help.aliyun.com/",verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,
      rates:{inputText:2000000,outputText:8000000,cachedInputText:0,inputImage:0,cachedInputImage:0,outputImage:0}}]}}
   }});
+  if(url.endsWith("/bailian-product-planning-verification")){
+   const started=init.method==="POST";
+   if(started){
+    planningSubmitted=true;
+    expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",credentialRevision:"1"});
+   }
+   const result={connectionId,mode:"product-planning",status:planningSubmitted?"verified":"not-started",
+    ...(planningSubmitted?{evidence:{revision:"planning-revision",probeVersion:"qwen4-max-responses-product-planning-probe-v1",schemaSha256:"a".repeat(64)}}:{})};
+   return Response.json({organizationId:scope.organizationId,result,...(started?{actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key")}:{})});
+  }
   if(url.endsWith("/bailian-short-task-verification")){
    const started=init.method==="POST";
    if(started)shortTaskSubmitted=true;
@@ -71,6 +82,33 @@ it("starts Bailian verification explicitly and rereads the original result after
  expect(await screen.findByText("短任务模式的回复和用量已核对。")).toBeVisible();
  await waitFor(()=>expect(fetch.mock.calls.filter(([url,init])=>url.endsWith("/bailian-short-task-verification")&&init?.method==="POST")).toHaveLength(1));
  expect(fetch.mock.calls.filter(([url,init])=>url.endsWith("/bailian-verification")&&init?.method==="POST")).toHaveLength(1);
+ const planning=await screen.findByRole("button",{name:"验证商品规划格式"});
+ await user.click(planning);
+ expect(planningSubmitted).toBe(false);
+ const planningDialog=screen.getByRole("dialog",{name:"验证千问商品规划格式"});
+ expect(within(planningDialog).getByText(/发送一条测试/)).toBeVisible();
+ await user.click(within(planningDialog).getByRole("button",{name:"开始验证"}));
+ expect(await screen.findByText(/planning-revision/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"验证商品规划格式"})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.filter(([url,init])=>url.endsWith("/bailian-product-planning-verification")&&init?.method==="POST")).toHaveLength(1);
+ client.clear();
+});
+
+it("retains both existing verification modes when the backend lacks the new route",async()=>{
+ const client=prepare(),connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const fetch=vi.fn(async(url:string)=>{
+  if(url.endsWith("/bailian-product-planning-verification"))return new Response("404 page not found",{status:404});
+  const result={connectionId,status:"not-started",...(url.endsWith("/bailian-short-task-verification")?{mode:"short-task"}:{})};
+  return Response.json({organizationId:scope.organizationId,result});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><BailianVerification scope={scope} member="member" connectionId={connectionId} revision="1" canStart shortTaskAvailable/></QueryClientProvider>);
+ expect(await screen.findByRole("button",{name:"验证调用"})).toBeEnabled();
+ expect(await screen.findByRole("button",{name:"验证短任务模式"})).toBeEnabled();
+ await waitFor(()=>expect(client.getQueryState(["model-services",scope,
+  "/platform-channels/"+connectionId+"/bailian-product-planning-verification","1"])?.status).toBe("error"));
+ expect(screen.queryByRole("region",{name:"商品规划格式"})).not.toBeInTheDocument();
+ expect(screen.queryByText("暂时无法读取验证结果。")).not.toBeInTheDocument();
  client.clear();
 });
 

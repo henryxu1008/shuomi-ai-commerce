@@ -86,6 +86,23 @@ func TestBailianVerificationCompletesOriginalAttemptAfterRotation(t *testing.T) 
 	require.Equal(t, shortClaim.ID, shortActive.ID)
 	require.Equal(t, d.BailianShortTaskVerificationMode, shortActive.Payload.BailianVerification.Mode)
 	require.Nil(t, shortActive.Payload.BailianVerification.Normal)
+
+	planningScope := d.BailianProductPlanningVerificationScope(connection, shortFact.CredentialReference)
+	planningFact := shortFact
+	planningFact.Mode = d.BailianProductPlanningVerificationMode
+	planningFact.ProbeVersion = d.BailianProductPlanningProbeVersion
+	planningFact.SchemaSHA256 = strings.Repeat("1", 64)
+	planningClaim := assertPublish(planningScope, "start", d.NoRevision, planningFact)
+	planningFact.Normal, planningFact.Status = oldFact.Normal, "verified"
+	planningTerminal := assertPublish(planningScope, "finish", planningClaim.ID, planningFact)
+	planningHead, err := repo.Current(ctx, planningScope)
+	require.NoError(t, err)
+	require.Equal(t, planningTerminal.ID, planningHead.ID)
+	require.Equal(t, planningFact, *planningHead.Payload.BailianVerification)
+	require.Equal(t, oldScope, stored.Scope)
+	require.Empty(t, stored.Payload.BailianVerification.ProbeVersion)
+	require.NotEqual(t, shortScope, planningScope)
+
 	repeat := command(oldScope, "start", d.NoRevision)
 	repeat.Fingerprint = "another-administrator"
 	_, err = repo.Publish(ctx, repeat, build)
