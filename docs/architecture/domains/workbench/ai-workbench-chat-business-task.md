@@ -1,161 +1,26 @@
 # AI Workbench Chat + BusinessTask V1 — Slice E
 
-> 归类说明（2026-11-19）：下文保留 Slice E 设计与当时准入/现状，不作为今日仅支持标题、尚无实现或 Figma 视觉权威的结论。Figma 仅作业务流程参考。[#576](https://github.com/henryxu1008/shuomi-ai-commerce/issues/576) 已因 #578 合并及实施交接关闭；[#588](https://github.com/henryxu1008/shuomi-ai-commerce/issues/588) 已按工程范围关闭，#590/#607 及后续修复不等于当前现场或产品验收。现行内容与完整运行组合见[共存合同](chat-content-full-runtime-coexistence-candidate.md)，固定会话范围与任务筛选见[工作范围合同](ai-workbench-work-scope.md)。[#298](https://github.com/henryxu1008/shuomi-ai-commerce/issues/298) 的后续隔离合成 Chat→任务→审核→采用及重新登录读回已记录 PASS 和用户反馈；不抹除该历史结果，也不替代现场 UNKNOWN、报告浏览器/真实环境及完整产品验收 NOT_RUN，父单仍 OPEN。
+> **Current contract and scope.** Workbench owns Conversation, immutable proposals, confirmation and BusinessTask intent; it reads original execution and Review facts. The original Slice E (#576/#578) and #588 are engineering-complete. Read [Workbench navigation](README.md), [current content task contract](chat-task-object-goal-design-brief.md), [work scope](ai-workbench-work-scope.md) and [runtime coexistence](chat-content-full-runtime-coexistence-candidate.md) for later admitted increments. [#298](https://github.com/henryxu1008/shuomi-ai-commerce/issues/298) remains open; isolated synthetic Chat→task→review→apply and re-login readback evidence is not full field/customer acceptance. Original admission, exact baselines and review evidence: [Original frozen contract and evidence](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/ai-workbench-chat-business-task.md#L3-L28).
 
-> 本次仅归类原 aiworkbench 会话/命令/提案/任务合同；Agent/Review/Knowledge/AI 计量事实 owner、当前授权、精确冻结身份与单次发送、UNKNOWN/原键恢复均不变。原设计中的部署/调用未授权描述保留其时点，后续专项授权以对应执行记录为准；不由搬迁授权升级实例、改库、调用模型或执行业务操作。
+> **Current execution and model authority.** Eino ADK is the required runtime target ([#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795), [runtime contract §5](../../product-agent-runtime-contract.md)); #1800/#1807 merged, unified admission defaults off, frozen Compose/ADK versions keep original recovery obligations. Chat uses existing ExecutionPort; it does not own a runner, checkpoint or second runtime state machine. Direct no-tool planning need not be an Agent loop. Model-neutral planning and exact project selling-points first slices #1798/#1810 are merged; [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) remains open. Current model choice, eligibility, credentials, reference estimates and usage follow [AI Capability](../ai/ai-capability-platform.md), [enterprise shared model configuration](../../enterprise-shared-model-configuration.md), [Eino admission](../ai/eino-model-admission.md), [platform channels](../ai/platform-model-channels.md) and [owned-channel usage](../ai/enterprise-owned-model-usage.md).
 
-> **2026-12-07 最新 Runtime 目标：** 用户明确要求迁移 Eino ADK（[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)；[统一运行合同 §5](../../product-agent-runtime-contract.md)，A1、A2、B、C 已通过独立设计复核）。Workbench 仍拥有会话、冻结提案、确认及 BusinessTask 投影；Project Center 仍拥有项目执行顺序/停止意图，原 Agent Store/Review/Resource 保持唯一事实和恢复 owner。通过现有 ExecutionPort 接入已迁移的 Agent，不在 Chat 内再维护一套 ADK Runner、任务状态或 checkpoint，不强制将直接规划/意图模型调用改成 Agent 循环。原请求身份、授权、预算、UNKNOWN、审核与人工采用及旧冻结任务合同不变。#1781/#1798 的模型无关首切片保持原准入范围；本注不扩大既有设计 Ready 或发布授权。
-
-> Status: **APPROVED / IMPLEMENTATION_READY**
->
-> Design Basis: **Independent Architecture**.
-> Issue: #576. Product parent: #298.
-> Upstream product/architecture: #555, #570.
-> Delivered implementation dependency: #573 / PR #574, plus the #580 title-model increment.
-> Original baseline: `main @ df41c7863d7b152d7e826753d08c52810f5dc9df` (2026-09-29).
-> Integration baseline: `main @ 7377f61d0f56a795f67df34e2ec5f637a4d8c8ce` (2026-10-02).
-> Matching #574 push/main CI `36593853258`: **SUCCESS**, historical dependency evidence only.
-> Provider-portability decision: user explicitly requires no single LLM vendor lock-in
-> and approved Eino model interfaces + eino-ext on 2026-09-30; see §1.2 and §6.
->
-> Admission records the unchanged contract at `620495bf03b57099e4b934f89c04e0d989d543d7`:
-> [independent targeted review](https://github.com/qq550723504/task-processor/pull/578#issuecomment-5956509697)
-> found no major issues; [exact-contract-head CI 37032794759](https://github.com/qq550723504/task-processor/actions/runs/37032794759)
-> completed SUCCESS. All six known inline findings were resolved after independent verification.
-> This admission-only update changes no runtime contract or production schema/API/UI.
-> Production Writer starts only after PR #578 merges to main and an execution Issue is admitted.
-> Actual final-head merge checks remain required; PR #578 records their evolving evidence.
-> Merge, deployment, real customer data and paid provider use remain separately authorized.
+> Sections 3–19 retain the original frozen detailed contract. Slice E-specific title limits, provider profiles, pricing ceilings, original provisioning seams and graph descriptions are scoped to their frozen versions, not universal new-model requirements. Later specifically admitted contracts take precedence only in their exact scope. Preserve original identity, authorization, one dispatch, trusted usage, UNKNOWN, review and recovery; do not reinterpret old requests, re-enable retired routes, or infer deployment/real execution permission from this document.
 
 ## 1. Product outcome and authority
 
-Slice E turns the already delivered bounded title Agent into one user-facing AI Workbench
-path without creating a second Agent, Workflow, Review or business-fact system.
-
-```text
-当前企业成员
-  → 硕米Chat 新建/打开会话
-  → 选择已保存商品 + 目标平台，并表达自然语言目标
-  → Chat 只做无工具澄清/规划
-  → server emits immutable typed execution proposal
-  → 用户显式确认 exact Agent/template/Knowledge/limits/Human Review
-  → durable BusinessTask
-  → existing product.title.agent Start
-  → Task Center projects existing AgentRun + Product Review
-  → existing Human Review / explicit Apply
-```
-
-Applicable product authorities:
-
-- `docs/product/final-ui-ia-authority.md`;
-- Figma `tg48P46SSXl6TBy9lZwg63 / 31:463`;
-- Chat `427:2467`;
-- Task Center `427:3005`;
-- #298 product relationship:
-  `BusinessTask -> AgentRun -> AgentStep -> ToolCall / ModelCall -> Temporal/Queue/Internal Task`;
-- `organization-agent-configuration.md`: enterprise enablement, exact templates,
-  configuration snapshots and guarded Product Agent admission;
-- `agent-knowledge-context.md`: optional exact Knowledge context/citation/permit;
-- `../../product-agent-runtime-contract.md`: AgentRun/checkpoint/budget/UNKNOWN ownership;
-- `../ai/product-agent-text-provider-neutral.md` / #580: current organization-only credentials,
-  operator provisioning, per-organization title policies and compatible-protocol transport;
-- `../../project-boundaries.md`, greenfield baseline and Issue-driven delivery rules.
-
-Figma governs UI/IA and interaction semantics. It does not create a capability, permission,
-business fact or production-readiness claim.
+Current user path: authorized member opens Chat, selects an exact saved object and purpose, obtains a bounded proposal, explicitly confirms execution, then reads the original task/run/Review and applies only through its current owner. The original title-only path and original product authorities are preserved in [Original frozen contract and evidence](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/ai-workbench-chat-business-task.md#L32-L65). The [current online prototype and user decisions](../../../product/final-ui-ia-authority.md) own UI/IA; old Figma is historical flow evidence, not a capability or permission.
 
 ### 1.1 V1 scope
 
-V1 has exactly one executable business-task kind:
-
-```text
-product.title.optimize -> product.title.agent / v1.0.0
-```
-
-In scope:
-
-- new/recent/favorite Chat conversations;
-- durable owner-scoped Conversation/message history;
-- one no-tool Chat planning capability;
-- provider-neutral model access for Planner and the existing title Agent through Eino
-  model components and selected eino-ext implementations, governed by current AI owners;
-- immutable typed execution proposals;
-- explicit execution confirmation;
-- durable BusinessTask intent + exact execution identity;
-- Product Agent Start/Resume/Review consumption through existing owners;
-- existing Product Review/Apply;
-- deterministic Task Center projection;
-- truthful coexistence with current source-specific Task Center slices.
-
-Out of scope:
-
-- Project as a new persistent owner;
-- Report as a new persistent owner;
-- Multi-Agent/router/planner selecting arbitrary Agents;
-- arbitrary Tool calls from Chat;
-- prompt/Tool allowlist/AgentDefinition editing;
-- BYOK/custom endpoint management UI, user/model-supplied credentials or arbitrary model routing;
-- image Agent orchestration;
-- platform remote write/publish;
-- embeddings/vector search;
-- temporary attachment auto-save to enterprise Knowledge;
-- shared/team conversations;
-- enterprise-wide task visibility;
-- new Temporal/queue/retry/Saga/recovery platform;
-- new IAM/Review/audit/billing owner;
-- legacy Task migration/backfill/dual-write/synchronization.
+The original Slice E admitted `product.title.optimize -> product.title.agent / v1.0.0`; its exact in/out-of-scope list is [Original frozen contract and evidence](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/ai-workbench-chat-business-task.md#L69-L106). Later [content tasks](chat-task-object-goal-design-brief.md), [project planning](chat-project-planning.md), [project execution](project-execution-flow.md) and [native-run projection](task-center-native-run-projection.md) extend only their respective admitted scopes. Project Center owns confirmed plans, links and ordered rounds; Report owns authorized point-in-time outputs; neither owns Agent execution or Product facts. Current scheduled creation is limited to store daily reports ([schedule contract](ai-workbench-scheduled-tasks.md), #1297); existing historical content schedules retain their original read/edit/control and recovery. No arbitrary tools, autonomous publishing, shared authority, duplicate workflow/retry/ledger or legacy migration is authorized by this page.
 
 ### 1.2 Provider portability is a current requirement
 
-The user explicitly rejected a permanent dependency on GRSAI or a fixed model. The approved
-product direction is **Eino standard model interface + eino-ext provider implementations +
-existing AI Capability governance**, not another vendor-specific Planner.
-
-For the Slice E implementation, §6 supersedes the earlier proposal to create
-`internal/integration/aiworkbench/grsaitext.Planner` and to require the same GRSAI/model route
-as the Product Agent. The original `grsaitext` baseline has since been replaced on main by
-`internal/integration/agent/titletext` in PR #580. Its approved
-`../ai/product-agent-text-provider-neutral.md` already removes single-vendor restrictions within
-OpenAI-compatible text and owns organization-only credentials, restricted operator provisioning,
-per-organization policy selection and capability readiness. Reuse those changes; do not implement
-or review the old hardcoded-vendor removal a second time.
-
-The remaining Slice E increment is Eino/eino-ext component reuse for both consumers, qualified
-native protocol support and exact run-level model-profile binding. On architecture merge, this
-contract supersedes only the compatible-protocol implementation restriction in that document's §2.1 and
-its §4 permission to reselect a current route between steps, for new profile-bearing Slice E
-runs. Such runs retain one exact profile for all steps/Resume (§6.3); a changed profile requires
-new confirmation, not a silent switch. Its credential, accounting, UNKNOWN and authorization
-contracts remain mandatory. This admission does not retroactively change old runs or claim that
-its new native-protocol contract is already implemented or deployed.
-
-Planner uses Eino's model component directly, without an Eino execution graph or fake AgentRun.
-Product Agent keeps its existing Eino graph and `agent.GovernedModel` contract. Both consume the
-same governed model integration; they may select different admitted models. GRSAI may remain
-one qualified configured service, never the sole supported service or an implicit fallback.
-
-Managed route configuration is not BYOK. Only operator-approved, organization-scoped route and
-credential facts may select an implementation. No model key, endpoint or SDK option is accepted
-from a Conversation, AgentTemplate or browser execution payload.
+Provider portability remains mandatory: Eino model interfaces/eino-ext and existing AI Capability governance, not per-model business adapters. The original #580→Slice E integration decision, exact profile and older prepared-run rules are in [Original frozen contract and evidence](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/ai-workbench-chat-business-task.md#L110-L139). No browser/Conversation/template-supplied keys, endpoints or model options; exact admitted profile for new execution and original frozen profile for recovery. Current tenant/operator and platform/owned-channel scope, qualification and accounting follow the linked current model contracts; no fallback or silent model change. Native ADK dispatch follows the current runtime contract; original graph semantics remain only for the frozen versions that use it.
 
 ## 2. Verified current-state map
 
-| Current source / behavior | Architectural implication |
-| --- | --- |
-| Console navigation exposes `/workbench/ai/chat/*` as unavailable | Chat is a real product slot but has no current implementation owner. |
-| Task Center shell and `pending` / `completed` are connected | Reuse UI primitives, not their source-specific facts as BusinessTask facts. |
-| Product Review pending page explicitly says “不创建 BusinessTask” | Existing Review remains its own owner and must not be silently relabeled. |
-| Completed-work projection explicitly says it is not BusinessTask/AgentRun | Historical/source-specific records remain truthful projections during cutover. |
-| `agent.Store` owns exact run identity and bounded checkpoint | BusinessTask cannot copy runtime lifecycle/retry. |
-| `agentconfig.Guard` wraps exact Product Agent Claim with activation/template/ceiling checks | Chat confirmation must ultimately consume this same guarded runtime path. |
-| Agent D stores exact configuration snapshots and exposes exact recent-run identity | Proposal/Task must carry exact refs, never “current default” as durable execution meaning. |
-| Product Agent route requires `workbench.agent.use` plus current `listingkit.admin.write` | Chat permission never replaces domain execution authorization. |
-| Product Review owns pending/accepted/rejected/applied + Apply receipt | Task state is a projection over Review, never a copied approval state machine. |
-| Current `titletext` model selects per-organization policies; #580 replaced `grsaitext` | Preserve the delivered provider identity, limits, quoting and usage behavior; component reuse is the remaining increment. |
-| Current title resolver uses only the organization's empty-UserID credential row; operator provisioning has a separate writer connection | The new model factory must not regress to user-first lookup, global keys or a serving role with credential writes. |
-| Current Manager/provision validation is OpenAI-compatible-protocol-specific | Native eino-ext protocols require the bounded credential/provision extension in §6.2, not passage through `ResolveTextRouteDetails`. |
-| Repository pins Eino `v0.9.21`; provider components are not yet qualified for this path | Use the standard model interface; lock and test selected eino-ext modules during implementation, not `@latest` in production. |
-| Legacy Task-first Product UI / generic Task Dashboard is RETIRE | No BusinessTask ↔ legacy Task adapter, migration or fallback. |
+The initial source/owner inventory (unavailable Chat route, source-specific Task Center, old titletext/provisioning and Eino qualification gaps) is historical evidence: [Original frozen contract and evidence](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/ai-workbench-chat-business-task.md#L143-L158). For current entrypoints read [Workbench navigation](README.md), [native-run projection](task-center-native-run-projection.md), [Project Boundaries](../../project-boundaries.md) and the relevant code. Do not reopen retired consumers or use the old inventory as a current gap list.
 
 ## 3. Ownership and dependency direction
 
@@ -439,6 +304,8 @@ AI Capability/commercial owners. The Workbench command owns only message/product
 bounded PENDING→UNKNOWN decision above.
 
 ## 6. Chat planner and provider-neutral model contract
+
+**Applicability:** this section records the original Slice E model integration and its admitted Google increment. The common no-tool planning, precise invocation identity, profile binding, trusted usage and recovery obligations remain; specific provider provisioning, transport, price and graph instructions apply to their original frozen scope. For new selections and ADK execution use the current authorities linked at the top. No historical graph instruction replaces native ADK routing or permits provider-side tool execution.
 
 ### 6.1 No tools and no execution authority
 
@@ -1572,61 +1439,12 @@ implementation obligations, not tests executed by this documentation change.
 
 ## 20. Architecture admission checklist
 
-- [x] Product outcome and one executable V1 kind are bounded.
-- [x] Conversation/messages idempotency has a deterministic durable pre-dispatch planner identity and bounded PENDING/UNKNOWN replay.
-- [x] Provider-neutral Planner and title-model paths specify contract → current AI invocation/resource owners → Eino/eino-ext integration → injection → consumers.
-- [x] Current #580 title policy, organization-only credential/provisioning and readiness contracts are explicitly reused; native-protocol and run-profile extensions are distinguished from implemented compatible-protocol behavior.
-- [x] Frozen model-profile identity, no-tool instance isolation, guarded transport and usage normalization obligations are specified.
-- [x] ExecutionProposal source freshness compares latest USER, with local row-locked T1 recheck and serialized existing-receipt precedence at all preflight failure exits.
-- [x] ExecutionProposal exact/stale semantics include Knowledge readable revision-set identity enforced by the Knowledge owner.
-- [x] BusinessTask fact boundary is intent/handoff only, not runtime lifecycle.
-- [x] Same-key confirmation resolves an existing BusinessTask before first-time freshness checks and rechecks before returning any preflight rejection.
-- [x] BusinessTask → Agent Start crash/replay includes the existing Agent Claim-before-Commit crash window and non-redispatching stale-running finalization.
-- [x] deterministic Task projection precedence is frozen.
-- [x] Product Review correlation stays with Review owner.
-- [x] Task Center cutover preserves truthful current source projections without migration.
-- [x] tenant/actor/RBAC and protected-result behavior are frozen.
-- [x] HTTP/schema/package/role/rollout contracts are bounded.
-- [x] greenfield/legacy decisions are explicit.
-- [x] risk-matched implementation test matrix is defined.
-- [x] Independent Architecture Review completed, including provider portability; final targeted result on `620495bf03` found no major issues and all six known inline findings are resolved.
-- [x] Exact reviewed contract HEAD `620495bf03b57099e4b934f89c04e0d989d543d7` applicable CI `37032794759` completed SUCCESS.
-- [x] Explicit `APPROVED / IMPLEMENTATION_READY` admission recorded from that independent review and CI evidence.
-- [ ] Architecture PR merged to main before production Writer starts.
-
-This admission-only commit records the reviewed contract without changing its execution,
-authorization, persistence or accounting semantics. Required merge checks still apply to the
-actual PR HEAD. Record subsequent check results in PR #578 rather than changing this source
-merely to follow CI completion; no new full architecture review is required solely for admission
-wording. Component/runtime/browser/user acceptance remains an implementation obligation (§19).
+Original admission checklist, exact review/CI and then-pending architecture merge are preserved in [Original frozen contract and evidence](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/ai-workbench-chat-business-task.md#L1575-L1601). #578 merged; #576 closed. It is not a new prerequisite list. Keep the exact business, permission, accounting and recovery contracts; verify actual current changes using §19 and relevant later specialized contracts. Historical design/CI evidence does not prove current deployment or user acceptance.
 
 ## 21. Delivery after admission
 
-Default implementation delivery is one user-result batch:
-
-```text
-Conversation
-→ governed no-tool planning through Eino/eino-ext
-→ typed proposal
-→ confirm exact configuration/model profile
-→ BusinessTask
-→ current Product title Agent with portable governed model access
-→ Task Center
-→ current Human Review / Apply
-```
-
-Conversation tables, Task tables, model-adapter cutover, API and UI are internal milestones,
-not separate products or automatic separate PRs. Split only for an independently usable result
-or independent lifecycle/risk.
-
-Project Center and Report follow this closed loop and consume references/results; they do not
-become execution owners.
+The original end-to-end delivery and internal milestones are recorded in [Original frozen contract and evidence](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/ai-workbench-chat-business-task.md#L1605-L1623). For new work use one coherent user-result batch and original owners; do not repeat the initial table/model/route cutover or treat milestones as automatic separate products. Project Center and Report consume original references/results; later project plans and rounds follow their own admitted contracts.
 
 ## 22. Authorization boundary
 
-This is an approved implementation design basis, not runtime or user acceptance. Production
-Writer still requires PR #578 merged to main and a separately admitted execution Issue. The
-current D0 work authorizes documentation, read-only investigation and PR/review maintenance
-within #576, not production code/schema mutation, architecture merge, Issue closure, deployment,
-real business data or paid provider calls. Provider portability changes the design basis, not
-those operation permissions.
+The initial D0-only permission and stop point are preserved in [Original frozen contract and evidence](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/ai-workbench-chat-business-task.md#L1627-L1632). The implementation design is already delivered in its admitted engineering scope. This document does not authorize deployment, database mutation, paid calls, new business scope, real customer data or product acceptance. Actual operation and merge authority remains in current Issue/PR records.

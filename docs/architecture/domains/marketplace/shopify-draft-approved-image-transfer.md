@@ -1,10 +1,10 @@
 # Shopify 草稿上传已采用商品图片
 
-执行 [#1634](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1634)。Independent Architecture 增量，经独立增量复核达到 IMPLEMENTATION_READY。复用 [#1613 店铺授权、唯一创建目标及商品草稿合同](shopify-product-draft.md) 和 [企业商品图片合同](../ai/enterprise-grsai-product-image.md)。2026-11-25 用户授权在隔离环境修复直传，使用通用 Skill 发一件独立测试商品的带图六变体草稿。禁止重复创建原外套草稿 10419372589218。现有产品发布、订单、清除和正式环境不在范围内。
+> **现行新建草稿图片交付合同。** 原 #1634 三图/六规格及 #1644 十二图扩展已交付；#1648 已合并，[36522 新建草稿 12 图、6 规格实际读回与用户验收](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1644#issuecomment-7302635250)。原 #1634 准入见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/marketplace/shopify-draft-approved-image-transfer.md#L3-L3)。创建只用原一次性创建目标；更新已有稿沿 [#1639 同步合同](shopify-draft-image-sync.md)，不互借许可，不表示正式环境开放。
 
 ## 已知运行证据
 
-当前 Store 本地授权依旧有效。隔离工作进程的应用令牌请求固定在 5 秒结束，原 DNS 路径和经核实的公开 Shopify 地址均重现。只读原协议探测分别在 5.708 秒和 5.539 秒获取 HTTP 200。后续 Shopify 确认店铺、同一安装和应用、开发店、币种、商品写入权限以及已有唯一私有元字段。故生产代码只对 Shopify 应用令牌申请设 10 秒有界客户端。继续服从已有上游 deadline、禁止跳转，一次申请失败后仍沿原业务流程反馈。安装、权限和 Admin API 的原检查条件保持有效。
+原冷令牌探测 5.708 / 5.539 秒及限定 10 秒客户端的依据见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/marketplace/shopify-draft-approved-image-transfer.md#L7-L7)；保留原上游 deadline、禁止跳转、一次申请失败的原反馈和安装权限检查。
 
 ## 业务、事实和授权
 
@@ -28,34 +28,17 @@
 
 ## #1644 新建草稿完整图组设计候选
 
-[执行 Issue #1644](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1644) · Independent Architecture · **IMPLEMENTATION_READY**。[独立架构评审](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1648#pullrequestreview-6124927322)绑定设计提交 `ef4f1479c955f0e426419de27bcb1c9edfb76dcf` 和已含 #1640 的主线 `68a6d00707614889c2c52c8e3a6be9d7b7cd1288`。本节的时限和回读要求适用于 #1644。上面的 #1634 独立准入和三图试用记录继续适用其原范围。
+原 #1644 Independent Architecture 与独立准入见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/marketplace/shopify-draft-approved-image-transfer.md#L31-L31)；已由 #1648 合入，下列适用于新建 12 图路径，三图原合同保持。
 
 ### 用户结果与证据
 
 商品运营从「商品刊登 → 待上传」选择一件商品和已连接的 Shopify 开发店。选中当前商品已采用的三色 12 张图，核对图库顺序和六个颜色／尺码规格各自的主图，保存资料后从原上传计划确认。一个原操作最多创建一件 Shopify 草稿。媒体处理完成后，从同一稿核实实际图片、顺序和六项关系。生成、采用与交付各有独立事实。此切片消费现有已采用图，范围限于新建草稿，既有草稿图库更新归 #1639。模型、计费、规格数量、商品发布、订单、正式部署、真实清除和历史迁移均在范围外。
 
-| 原证据 | 已经证明 | #1644 仍需证明 |
-| --- | --- | --- |
-| [#1634 工作台上传](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1634#issuecomment-7153241534) | 开发店新稿 `10419475480738` 由工作台创建，后台刷新确认三张图、六个规格及配图；试用中一次暂存失败记为未发送，随后同商品有一个成功回执 | 一次创建中完整交付 12 张，且六项配图与冻结预览一致 |
-| [#1637 分色图组](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1637#issuecomment-7154687005) | 工作台持久采用三色各四张；原外套 `10419372589218` 通过 Shopify 原生后台追加 12 张后共有 27 张 | 原生后台手工追加的记录仅作为采用和既有草稿证据。新建直传须从工作台验证 |
-| [#1639 / PR #1640](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1640) | 在既有外套草稿只读查到 12/12 原始字节摘要与 6/6 配图。图库证据适配器已合入 main，另一件测试商品的已有草稿已验证实际同步三张主图 | 复用读取适配器的原图校验和媒体身份。同一次新建的 12 张图库顺位与六项变体关联仍需独立核验 |
+三图新建、分色图组、已有稿只读及开发店同步原证据见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/marketplace/shopify-draft-approved-image-transfer.md#L37-L41)；#1644 已通过另一新建草稿的 12 图顺位与 6 项配图核对，新增生成 0 次。
 
 ### Shopify 2026-10 合同与代码边界
 
-- [Admin client](../../../../internal/integration/shopify/admin.go) 实际调用 `/admin/api/2026-10/graphql.json`。Shopify 文档截至 2026-11-25 将该版本标为 latest。官方通用输入数组最多 250 项，单商品最多 250 个媒体。现有限制 10 张来自本应用，12 张低于上述平台公开边界。Shopify 还会按请求计算成本及节流，数组上限不代表同步处理时间、批次成功率或媒体可用时间。[API limits](https://shopify.dev/docs/api/usage/limits) · [商品媒体数量](https://help.shopify.com/en/manual/products/product-media/add-media)
-- [现有暂存实现](../../../../internal/integration/shopify/staged_draft_images.go) 一次申请 `stagedUploadsCreate`，每张分别对已验证的 `url` 做带签名字段的 multipart POST，以 `resourceUrl` 作为文件来源。固定暂存主机、文件名／签名表单 key／引用路径核对和禁止重定向沿 #1634 实测合同。候选可核验完整返回并按唯一请求文件名恢复本地顺位，避免把目标数组或并发完成顺序当成图序；缺项、重复、签名与对象不符或任一上传出错均停在发送许可前。[stagedUploadsCreate](https://shopify.dev/docs/api/admin-graphql/2026-10/mutations/stagedUploadsCreate)
-- [现有商品写入](../../../../internal/integration/shopify/products.go) 使用 `productSet(input:, synchronous: true)`，省略 `identifier`，写 `DRAFT` 与原私有来源字段。一次在 `ProductSetInput.files` 提交按预览顺序排列的完整图库，每个显式配图的 `variants[].file` 引用本请求图库里的同一文件输入。Shopify 要求每个变体文件也在产品 `files` 中。同步返回商品仍可能伴随媒体后台处理。按 ID 对已存在商品调用 `productSet` 会有列表替换语义，本切片仅用创建方式。[productSet](https://shopify.dev/docs/api/admin-graphql/2026-10/mutations/productSet) · [ProductSetInput](https://shopify.dev/docs/api/admin-graphql/2026-10/input-objects/ProductSetInput) · [ProductVariantSetInput](https://shopify.dev/docs/api/admin-graphql/2026-10/input-objects/ProductVariantSetInput)
-- [源键查询](https://shopify.dev/docs/api/admin-graphql/2026-10/queries/productByIdentifier) 使用原 app-owned custom ID 与商品读取权限；已知商品凭原回执 GID 查询。[Product.media](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/Product#field-Product.fields.media) 可按 `POSITION` 查询，[ProductVariant.media](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/ProductVariant#field-ProductVariant.fields.media) 返回关联关系，[MediaImage](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/MediaImage) 可提供处理状态和原图来源。未在官方 `productSet` / `files` 合同找到「输入位置即新建图库展示位置」保证。以实际 `POSITION` 读回对照预览，真实开发店验证前，顺序能否由单次创建满足仍是交付缺口。
-- Shopify 提供另一次异步商品写入 `productReorderMedia`，也提供独立的文件创建和变体更新。本候选的产品路径只有现有暂存与一次原商品创建。如果准确回读证明图库顺序或变体关联无法由一次创建实现，则现方案不能完成当前 Must。补排序或补配图需另审同稿步骤的许可、远端并发变更、原响应丢失、查回与排空，当前候选不启用这些写入。[productReorderMedia](https://shopify.dev/docs/api/admin-graphql/2026-10/mutations/productReorderMedia) · [媒体管理指南](https://shopify.dev/docs/apps/build/product-merchandising/products-and-collections/manage-media)
-
-代码需同时对齐四层。单改入口会在本地解析或读回再次截断：
-
-| 层 | 当前实现 | 候选约束 |
-| --- | --- | --- |
-| 工作台 | [选图](../../../../web/listingkit-ui/src/components/workbench/listing/shopify-draft.tsx) 与 [请求／回执 schema](../../../../web/listingkit-ui/src/lib/contracts/supply-chain.ts) 各有 10 张限制；[草稿与上传预览 schema](../../../../web/listingkit-ui/src/lib/contracts/shopify-model.ts) 还限制 `images` 和 `imageIndex`；[计划详情](../../../../web/listingkit-ui/src/components/workbench/listing/upload-plan-panel.tsx) 已能列出图片与变体对应位置 | Web 的输入、保存结果、确认和回执统一读取同一 Web 上限，和 Go 合同用 12／13 张测试对齐。采用图刷新时，如已选项消失或映射失效，显式提示重新核对并阻止保存或确认，避免当前过滤把缺失项变成少图或无配图 |
-| 域输入／观测 | [BuildDraft 与 ProductObservation](../../../../internal/marketplace/shopify/draft.go) 分别限制输入和媒体状态为 10；已按输入选择顺序保存图库，以一基索引保存规格图 | 新建草稿业务上限 12 张。保存的图序、资产引用及规格关系一致，索引按图库实际长度校验。商品身份回执与完整媒体对照使用各自有界证据 |
-| 协议与暂存 | [draft input](../../../../internal/integration/shopify/draft_input.go) 的 10 同时影响暂存；变体引用同一图库位置的文件 | 与域的 12 张限制对齐，全组通过预算、签名、数量和身份校验才进入原创建。选择总量包含直接引用和暂存图。接口保留既有可公开读取图片路径 |
-| 商品查回 | [products.go](../../../../internal/integration/shopify/products.go) 的创建响应、源键查回和已知 GID 查询只读取前 10 个状态，无 `pageInfo`、图库身份或变体关系 | 覆盖 12 张的结果摘要并显式识别不完整页。原商品身份合法时仍可展示一张稳定的创建回执，图库发生后续编辑或读取不完整则不给全组通过结论。专门的只读对照包含媒体 ID、顺位、就绪状态和规格关系 |
+沿冻结 Shopify 2026-10 API 及原协议边界；原公开资料、旧 10 张本地限制及四层接缝调查见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/marketplace/shopify-draft-approved-image-transfer.md#L45-L58)。不把平台公开数组上限当作应用已准入上限。新建限定 12 张；UI/schema、域、暂存与结果核对一致，拒绝截断、缺项及不合法图位。暂存签名校验及一次 `productSet` 创建 DRAFT，原 custom ID / GID 查回、`POSITION` 图序及实际变体关系为证据；不借创建接口更新或重排已有稿。原 `productReorderMedia` 等候选不自动准入。
 
 ### 选择、发送与预算
 
@@ -80,13 +63,4 @@
 
 #1640 的既有草稿流程已合入，实际试用按原记录。新建草稿通过当前 Store 商品授权接线复用其[底层图库读取、页校验和原图摘要能力](https://github.com/henryxu1008/shuomi-ai-commerce/blob/68a6d00707614889c2c52c8e3a6be9d7b7cd1288/internal/integration/shopify/draft_media.go)，新建读取固定按 POSITION 和 12 项上界，保留既有稿的 60 项观察边界。共享暂存的签名和资源校验沿原 adapter，现有草稿的专用试用配置、确认、发送许可及追加步骤仍沿 #1639。新建创建身份、响应回查和配图对照各沿现有 Listing 和 Store owner。Legacy decision 为 N/A，无旧入口、迁移或第二事实源。
 
-| 验证 | 使用现有入口及预期 | 当前阶段 |
-| --- | --- | --- |
-| 工作台、输入、冻结 | 复用 Shopify 编辑器和确认测试，核对同一批准组全部 12 张、预览顺序、六项映射（含大于 10 的合法配图索引）、第 13 张、素材或版本变化、从预览返回及重复点击。原三图测试作为回归 | NOT_RUN |
-| 协议与有界暂存 | 复用 Admin transport fixture，核对一次暂存申请、12 次有界 POST、一条 `productSet` 的 12 个有序文件和六项同文件引用。模拟暂存重排、缺项、尾图超时、权限撤销、取消、短请求 deadline、末次复核到期和许可核验期间 writer 到期，验证已知未发时商品写入为零及原未发送结果。记录冷令牌、素材读取、暂存、复核、许可和创建各段耗时 | 应用 fixture NOT_RUN，时限规则已做离线情景核对 |
-| 原键与媒体核对 | 复用 `TestPostgresShopifyDraftRetainsOriginalAttemptAndBlocksDuplicate` 和原应用 fixture。并发确认／一次创建响应丢失后按原来源键查；空读、错误店铺、权限失效均不得放开重传。正查只确认同一 GID。模拟 12 张和六项正确关系，以及媒体处理中、缺页、错序、同摘要歧义、错配并证明对应结果 | NOT_RUN |
-| 开发店正常路径 | 单独获准后使用具有 12 张正式同源采用图、六个变体且从未在目标店成功创建的样本。在同一已授权开发安装和工作台，确认一次后读回同一新草稿实际顺序和六项关系。记录准确运行候选与预算实际耗时。不通过跨商品挪用原外套采用清单、绕过原创建目标或后台补图完成验证 | NOT_RUN，待开发店样本、授权及读回证据 |
-
-2026-12-01 离线核对原外套采用回执 `0a49b9fe-5ef2-42cc-9950-be058554eb44` 的交付包。12 张 1024×1024 PNG 的 SHA-256 与清单逐项一致且各不相同，总计 13,948,185 字节，最大 1,846,152 字节。用模拟时钟验证正常完成、暂存尾图到截止、调用方更早截止、末次复核耗尽准备窗口、许可核验期间 writer 到期和原创建响应丢失。正常和丢响应情景各计一次创建，其他情景均停在许可发放前并计零次。用同一组图片摘要和模拟媒体 GID 验证图库回读。完整有序图库及六项正确配图通过，错序、有下页、分页证据缺失、缺图和错配均报告待核对。该检查验证候选规则和真实素材字节，实际调用时延、应用 fixture、Shopify 新稿媒体处理和真店资格仍待验证。
-
-增量复核检查时限及读回合同。真实开发店试用需要获准的同源样本和另一个可合法新建的目标，保留核实真实图库顺位和变体关联的要求。若一次创建读回出现实证错序，按当前 Must 分类并复核最小处理方案，沿同一原草稿和回执。
+原验证矩阵与 2026-12-01 离线素材、预算及错序等证据见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/marketplace/shopify-draft-approved-image-transfer.md#L83-L92)。#1644 已关闭：第13张拒绝、原许可、时限、重复确认、媒体回读和真实开发店草稿的图序/六规格关联均有对应记录；[真实试用及用户验收](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1644#issuecomment-7302635250)。不扩大至正式店、发布、其他目标或自动补排序。

@@ -7,96 +7,34 @@
 [目标架构](project-target-architecture.md) 与
 [全新系统基线](../product/greenfield-no-legacy-migration.md)。
 
-> **2026-12-07 最新产品决定（[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)）：必须迁移 Eino ADK。** ADK 是统一文本 Agent Runtime 的正式目标选型，不再由 POC 的短期收益决定是否采用。§5 记录本次迁移设计。A1、A2、B、C 的设计均达到 IMPLEMENTATION_READY。§6–§8 记录原 Compose 的批准范围与历史验收。领域 owner、授权、预算、账本、事实和原请求恢复合同继续有效。
-
-状态：IMPLEMENTATION_READY（第一轮独立边界检查）；具体实现义务见下文。
-本文不是运行时实现、产品验收或上线批准。
-
-2026-11-03 [企业统一模型配置与官方价折算候选](enterprise-shared-model-configuration.md)
-要求各用途读取企业共享类别配置，同时保留自身 prompt/schema/预算和原唯一执行/UNKNOWN owner。
-选择/计价/资源精度合同仍 NOT_IMPLEMENTATION_READY；本文 Ready 不覆盖新共享配置、
-带图输入、跨用途协议或新价格/数量单位，现运行不因该候选被迁移或跨版本接续。
-用户在 2026-09-26 批准先收敛 #131 与实际接入依赖，再交付 #132。
-Issue/主要 PR 记录当前进度、准确代码版本、检查结果与批准；本文件只维护合同。
-
-2026-09-30 用户为 #573 明确要求标题执行采用 OpenAI 兼容接口且不锁定单一供应商。
-下文 §8.3–§8.5 的 GRSAI 单供应商措辞是此前已批准实现的历史边界，不能再作为
-后续标题执行的产品要求；新的[供应商可替换合同候选](domains/ai/product-agent-text-provider-neutral.md)
-正在独立评审。候选达到 `IMPLEMENTATION_READY` 前，不以本决定直接放开正式调用。
-
-2026-11-02 用户接受 [#134 C1 路径 A](https://github.com/henryxu1008/shuomi-ai-commerce/issues/134#issuecomment-6572790358)：
-现有受治理 Model Decision 直接返回 typed 文本 Candidate，固定领域 Validator 重验后
-交原 Review/采用路径，不再额外要求独立 Commerce propose Tool。只读事实工具继续原
-Registry/allowlist，模型调用仍真实计量；原字段/权限、实际观察、预算、唯一 dispatch、
-UNKNOWN 和采用门禁不变，不增加调用或放开 metered Tool。旧 C1 独立 Tool 要求由此
-产品决定替代，不写成该工具已实现；C2/C3 按下方当前阶段范围、完整集合及原质量/产品验收要求判断。
-本文原 `IMPLEMENTATION_READY` 属既有冻结范围，不表示本次归并获新独立评审或新运行授权。
+> **现行运行权威**：用户决定必须迁移 Eino ADK（[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)）。A1/A2/B/C 已独立准入，[#1800](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1800) 与 [#1807](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1807) 已合并。新任务受两项服务端接纳开关及冻结版本控制，统一接纳默认关闭；§5 为现行执行、checkpoint、切换与退役合同。§3–§4 为原通用不变量，§8 保留原 Compose/首个文本路径及冻结恢复依据，不得作为新通用编排或单供应商选型要求。实际部署、存量任务处置与退役仍待原证据，不将合并写成上线。
+>
+> 模型治理与当前估算/费用沿 [AI Capability](domains/ai/ai-capability-platform.md)、[企业共享模型](enterprise-shared-model-configuration.md) 和 [自有渠道用量](domains/ai/enterprise-owned-model-usage.md)：§4.2/§8 原最坏费用及固定供应商细节仅适用原冻结合同，现行参考估算与独立用量约束以各用途后续批准合同为准；不从旧 Ready 推定新能力、不释放 UNKNOWN。模型无关规划及精确卖点首切片已分别由 [#1798](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1798)、[#1810](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1810) 合入；其余业务用途仍按 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)。
+>
+> 原 #131/#132 首次准入、#573 单供应商纠偏、#134 C1/C2/C3 的阶段决定与全部旧文首见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/product-agent-runtime-contract.md#L9-L61)。C1 使用原受治理 Model Decision 直接产生 typed Candidate，经原 Validator/Review，不另造独立 metered propose Tool；授权、来源、预算、唯一派发和人工采用保持。现行 Tool 准入沿 [Commerce Tool](commerce-tool-foundation.md)。
 
 ### C2-1 / C3-1 当前阶段范围（2026-11-02）
 
-用户选择 [C2-1 本阶段、C2-2 后续](https://github.com/henryxu1008/shuomi-ai-commerce/issues/134#issuecomment-6575806435)
-和 [C3-1 本阶段、C3-2 后续](https://github.com/henryxu1008/shuomi-ai-commerce/issues/134#issuecomment-6575617237)。
-前者复用现素材选择/摆放，补有依据的图片事实/规则检查及非执行性建议；
-后者沿现平台资料流程读取当前 saved Target 的类目/属性规则，换类目先人工确认并保存新记录。
-C2-2 额外视觉模型继续 DEFERRED / NOT_IMPLEMENTED；C3-2 独立查询已完成自身 R1 并获后续实现授权，证据见 #1077。
-两者都不是 #1076 本阶段 Must 或 E2 前置，也不是已实现或风险接受；其他未被替代的 Must 保持。
-
-C2-2 后续已开始[单图视觉分析候选](domains/catalog/product-image-visual-analysis.md)，D1–D3 已单独产品认可，
-具体模型/图像计量/费率仍缺失，尚未实施或独立准入。
-候选复用现 Run/config/Model/ledger，保持事实 Tool 无模型调用；新的图片输入、计量与结果合同
-不能从文本 Quote、C1 路径决定或既有 Ready 推定。分析用途与当前生图许可/标题采用分开，
-尚不改变任何现运行的版本、恢复或执行资格；DESIGN_CANDIDATE / NOT_IMPLEMENTATION_READY。
-
-[图片事实/建议设计](domains/catalog/product-image-facts-advice.md) 是新增公共 Tool/结果合同的独立冻结基线，
-已由准确设计 HEAD 的 R1 达到 IMPLEMENTATION_READY，后续实现授权及准确交付证据见 #1076。通用与原生消费者保持合法 Binding，
-不自动把图片 Tool 加给 contentagent 或所有 Agent；不改 Action/Gateway 自由参数、模型预算、
-原状态/CAS/UNKNOWN 恢复机制和正式采用副作用。D2 涉及版本执行资格及旧版 resume/adopt，
-是单列且已获产品认可的合同变化，不能以“无新状态机”视作原恢复合同完全不变；
-新版本与历史效力由独立冻结设计规定，不从本文旧 Ready 推导准入。
-新增建议不触发 Prepare/Run/生成/保存/批准；E2 一致离线组合与最终复核在 #1076 维护，本文不签发完成或产品通过。
-
-后续 [C3-2 独立冻结设计](domains/listing/listing-candidate-category-rules.md)：沿原 SHEIN 资料 Agent，
-以 server 强类型 Binding 固定用户选择的一个候选类目，查询规则并返回只读解释。
-Action 不增加模型自由参数；查询结果不能进入普通材料采用路径。规则覆盖 D2、版本执行资格 D3 已单独获产品认可，
-已由自身 R1 达 IMPLEMENTATION_READY，按单独授权在 #1077 实现；不继承本文或 #1076 的 Ready，不提高原预算。
+本节为当时分批决定的历史索引。#134 已按批准工程范围关闭，原 #1076/#1077 与后续独立增量分别保留各自的权限、结果和版本合同。图片事实/非执行性意见见 [图片事实与建议](domains/catalog/product-image-facts-advice.md)，单图视觉见 [单图视觉分析](domains/catalog/product-image-visual-analysis.md)，候选类目见 [候选类目规则](domains/listing/listing-candidate-category-rules.md)。不将旧 DEFERRED/NOT_IMPLEMENTED 恢复为现行待办，不把工程关闭视作真实运行或全部产品通过。原 C2/C3 决定、准入、D2/D3 与历史阶段门禁见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/product-agent-runtime-contract.md#L35-L61)；版本执行资格和旧版 resume/adopt 仍按相应冻结合同。
 
 ## 1. 用户结果与阶段边界
 
-当前组织的商品运营选择已保存商品，查看事实/来源/素材与缺失输入，获得有证据的
-补全建议，校验后交给现有人工审核。Agent 不接受/应用自己的提案，不发布商品。
-完整路径为 `load -> diagnose -> choose tools -> propose -> validate -> repair <= 2 -> human review`。
+运营从已授权商品取得有证据的结构化建议，经原确定性校验和人工 Review/Apply；不自动采用或发布。原诊断、选择工具、候选、校验、有界修复及人工审核流程仍按实际用途执行；原 title-only 首片不是其它字段的新禁令或全功能完成证据。
 
-#131 先交付框架无关合同及 fake model/tool 的可执行验证；不是一个独立用户产品。
-这些工作与 #132 保持一个主要开发分支和 PR，在合同检查后连续实现。当前阶段不
-为合同先行单独申请合并，不把文档完成算作 #131 的可执行验收通过。
-
-首个真实审核消费者仅支持标题：接入时先让标题走现有 Product Review；其它缺失项
-保留为 unresolved。这是完整 PoC 的一个实施步骤，不撤销 #132 的原验收，也不把
-图片、类目/属性规则或跨字段人工审核记为已交付。扩大字段须先具备对应 owner 合同。
-现有 #47 共享样本用于对照，缺少 Agent 标注的部分留 NOT_RUN，不建新的验收平台。
-
-Must：真实调用上下文、fresh 授权、精确商品版本、有限执行/费用、唯一重试责任、
-可信校验、提案可追溯、人工 Apply。Should：复用现有 Go runtime 和 UI。
-不做：自动 Apply/publish、图片生成、平台写工具、Multi-Agent、通用工作流编辑器、
-新 IAM/Registry/BusinessTask 平台、旧数据映射、部署或真实付费调用。
-没有新增 Accepted Risk；来源与模型均是不可信数据，不能修改上述 Must。
+Must：真实上下文、fresh 授权、精确商品版本、有限执行/费用、唯一重试责任、可信校验、提案可追溯、人工 Apply。保持现有业务 owner、UI 和 Go runtime。原 #131/#132 的首片交付边界、样本、非目标与 Accepted Risk 见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/product-agent-runtime-contract.md#L63-L82)；实际业务扩展、真实费用与部署分别授权。
 
 ## 2. 现有能力与具体缺口
 
-| 当前能力及代码依据 | 可复用内容 | 本批实际缺口 |
-| --- | --- | --- |
-| [Commerce Tool](../../internal/commercetool/invocation_contracts.go) / [Registry](../../internal/commercetool/registry.go) | AgentDefinition、精确 ToolRef、allowlist、审计、trace、错误分类 | 真实 AgentRun/step 调用者与注入；不重建 Registry |
-| [canonicalinspect](../../internal/product/catalog/tools/canonicalinspect/definition.go)、[sourceevidenceinspect](../../internal/product/sourcing/tools/sourceevidenceinspect/definition.go)、[assetinspect](../../internal/product/asset/tools/assetinspect/definition.go)、[readinessinspect](../../internal/listing/readiness/tools/readinessinspect/definition.go) | 精确版本下事实、来源、安全素材投影与输入诊断；已有 fresh org 组合 | 没有生产 Agent 调用方；source-evidence 不返回原始文本/任意 URL；不能当模型已获得完整来源正文 |
-| [AI Capability](../../internal/aicapability/invocation.go) / [路由](https://github.com/henryxu1008/shuomi-ai-commerce/blob/63118885b4c3b5137078871588af86e9a7b1160b/internal/aicapability/routing.go) | 当前组织策略、路由、调用记录与 usage/cost unknown 语义 | 文本决策/提案调用尚无经本批确认的受治理执行入口；ImageAgent Review 证据不能代替文本链 |
-| [旧文本传输（历史）](https://github.com/qq550723504/shuomi-ai-commerce/blob/ac54a11fed2ffdb72b3a5e8e2bd5c3575500830b/internal/integration/openai/text_completion.go) | #953 已退休的内部传输证据；当前文本执行沿既有受治理 Executor/Eino owner | 历史接口不再是入口；真实 token/cost 上界、额度/dispatch ledger 与 Agent 调用方仍须组合 |
-| [Agent PostgreSQL Store](../../internal/integration/persistence/agent/store.go) | 同一行原子保存 run/control/checkpoint；唯一运行身份、revision CAS 和重启后禁止 Running 自动重放 | 显式空安装 schema 接口；HTTP/worker composition 尚未挂载，不能绕过 fresh 授权 |
-| [旧 ProductEnrichmentAdapter（历史）](https://github.com/qq550723504/shuomi-ai-commerce/blob/ac54a11fed2ffdb72b3a5e8e2bd5c3575500830b/internal/integration/openai/product_enrichment_adapter.go) | #953 整链退休，不再注入 TextInvoker 或旧生成器 | 历史 TextInvoker 不能充当 Agent 模型门禁；当前 AI 执行保留原治理与账本边界 |
-| [Review Proposal](../../internal/product/review/proposal/candidate.go) | 当前 Candidate、字段/证据/策略纯校验；ValidateCandidate 仅校验现成候选，旧 Proposer 已退休 | Agent 组合仍需读取授权后的 exact base/source 与冻结策略；不能用模型提供的快照、质量或历史报告代替 |
-| [Readiness Executor](../../internal/listing/readiness/tools/readinessinspect/executor.go) | 已保存 Product 版本与 ApprovedAsset 的输入检查 | 不接收 proposed patch；不能用原版本 ready 证明补丁有效，且 marketplace rules 仍 not_evaluated |
-| [Product Review](../../internal/product/review/service.go)、[现有 UI](../operations/product-agent-trial.md) | 标题 pending/accept/edit/reject、精确版本、显式 Apply、原子 Catalog 发布/receipt；内部 CreateFromCandidate 可接收现成候选并按同一规则重验 | 当前 Agent 可选组合已接入该内部入口和四个审核端点；关闭时不挂载。旧 Create/固定生成 POST 已退休 |
-| [采集入口](../engineering/1688-public-acquisition.md) / [当前 ImageAgent 绑定](../../internal/app/httpapi/imageagent_acquisition_catalog.go) | 真实 acquisition operation 与 Catalog 发布回执绑定，可作为首个 UI 消费场景 | 新诊断操作必须读取授权后的已发布 operation，不接入旧 ListingTask 或伪造 BusinessTask |
+原首次装配调查、当时尚未接线的接口及已退休传输见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/product-agent-runtime-contract.md#L84-L99)；不重复开工或复建旧 TextInvoker、ListingKit、旧任务/兼容 facade。现行代码入口按任务读取：
 
-这些是接线前必须补齐的接口，不是为理论场景扩建通用平台的依据。
+| 原 owner | 合同 / 实际入口 |
+| --- | --- |
+| Run、Store、ADK/旧 Compose | [Agent 接口](../../internal/agent/contracts.go)、[Runtime](../../internal/integration/agent/eino/runtime.go)、[ADK](../../internal/integration/agent/eino/adk.go)、[Store](../../internal/integration/persistence/agent/store.go) |
+| 模型调用与工具准入 | [AI Capability](domains/ai/ai-capability-platform.md)、[Commerce Tool](commerce-tool-foundation.md) |
+| 领域事实、提案与审核 | [事实边界](project-boundaries.md)、[Review Proposal](../../internal/product/review/proposal/candidate.go)、[Review](../../internal/product/review/service.go) |
+| 业务消费者与实际缺口 | §5.2 装配表、[AI 导航](domains/ai/README.md)、[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)、[#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) |
+
+真实来源披露与准确商品绑定仍沿原工具；source identity、readiness 或原版本 ready 均不能替代补丁证据与校验。
 
 ## 3. Owner 与调用合同
 
@@ -394,44 +332,14 @@ A1 首先以实际项目商品步骤 HTTP/应用装配，使用隔离 PostgreSQL
 
 复用既有 #47/#132、#1781、#1795 POC 和原集成测试证据。真实模型质量/费用、实际实例和用户验收另列；缺证据为 NOT_RUN/UNKNOWN，不预签。独立架构复核已解除 A1 的来源补读和人工审核模式两个开工阻塞。上表的正常项目入口、账本和审核组合仍须在实施后验证。禁止无授权真实付费、部署、库变更、合并或关闭 Issue。独立图片/Shopify 工作不等待本迁移。
 
+
 ### 5.7 历史选型记录（仅追溯，不再决定目标）
 
-沿原设计的 Go 优先候选，首个适配验证使用 Eino；SDK DTO 留在 Integration。
-[Eino ADK](https://www.cloudwego.io/docs/eino/core_modules/eino_adk/) 已提供 Agent 抽象；
-[Runner](https://www.cloudwego.io/docs/eino/core_modules/eino_adk/agent_extension/) 提供
-运行及 checkpoint/interrupt/resume 接口。它的 checkpoint store 本身不证明本项目的
-组织授权、并发 CAS、费用或 provider 幂等，上述门禁仍是应用/owner 合同。
-这是基于现有 Go 单体和所需能力的适配候选判断，不是已完成兼容验证。
-
-依赖引入前固定具体版本并检查 Go 版本/许可证/当前 API；用 #131 要求的 fake model/tool
-直接验证所需能力，不搭建额外评测服务。若无法满足合同，报告具体缺口后再比较原候选
-[Google ADK Go](https://adk.dev/get-started/go/)；不同时安装多个框架，也不自写通用图引擎。
-领域合同不出现 Eino/LangGraph/ADK DTO，不增 Python/Node Agent 服务。
+原 Go 优先候选、Google ADK Go 对照及 fake 验证安排见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/product-agent-runtime-contract.md#L397-L409)。现行目标为 Eino ADK v0.9.21；不再以历史比较或短期 PoC 结果重新选择框架。领域合同保持框架无关，原 checkpoint/权限/费用及幂等不由 SDK 默认实现证明。
 
 ## 6. 实施顺序与解锁条件
 
-1. 本合同及真实缺口做一次独立边界检查。只对新状态/恢复、身份和有费用调用边界审查。
-2. #131 在同一主要 PR 落最小合同/单框架适配，fake model/tool 验证完整循环与全部预算停止。
-   此时不开放 HTTP、数据库初始化或真实 provider；恢复/幂等使用测试替身不能宣称持久化完成。
-3. #130/#134 的当前消费者增量：受治理文本调用返回 typed Candidate，复用
-   review/proposal 纯校验；C1 按上述产品决定不再额外要求独立 propose Tool。
-   在原 owner 内补齐，不把图像、平台工具全集作为标题首片的前置，也不撤销父 Issue 原目标。
-4. #132 接入既有采集结果页和 Product Review，补齐当前组织 runtime 组装与持久执行合同；
-   只在现有准入、隔离验证和明确真实调用授权满足后开放。用户能看到入口和不确定项，
-   不能把标题建议、input readiness 或 fixture 当平台可发布/产品验收完成。
-
-| 缺口 | 责任 / 解除条件 | 阻塞层级 |
-| --- | --- | --- |
-| 文本模型治理、可观测预算与未知结果防重复 | #130 / AI Capability：当前文本调用有真实 adapter、前置边界、调用结果/用量与不重放证据 | 真实模型接线；不阻塞 #131 fake 合同实现 |
-| C1 文本候选及 proposed patch 校验 | #134 / 现 governed Model Decision → contentagent / Review/proposal：typed Candidate、相同纯规则与准确已观察证据绑定；不额外注册独立 propose Tool | 原补全/repair 与 Review 交接验收；不推定其它最小工具集合完成 |
-| C2-1 图片事实检查/非执行性建议、C3-1 当前资料规则 | #134 / [冻结设计](domains/catalog/product-image-facts-advice.md)：Asset/Marketplace 原 owner、薄 read/compute Tool 与既有结果页，保留原权限/证据/预算；D2 已产品认可、R1 IMPLEMENTATION_READY | #1076 实现、自检、E2 离线组合与最终工程复核；C2-2 延期、C3-2 后续独立设计不作该阶段 Must；运行/产品 NOT_RUN |
-| C3-2 候选类目查询与解释 | #134 / [独立冻结设计](domains/listing/listing-candidate-category-rules.md)：server 选择绑定、原规则 owner、新准确 Tool/领域结果与只读消费者；D2/D3 已产品认可、R1 IMPLEMENTATION_READY | #1077 维护实现、IT1/IT2、CI 与独立最终复核；不把普通 inspect 或 #1076 证据外推为新用途完成 |
-| Agent 结果进入既有审核 | #132 消费 #36 / review：幂等接收可信内部结果、fresh 授权、校验、原 UoW；未修改部分复用现有测试 | 人工审核闭环；不阻塞只读工具 |
-| 当前调用上下文与运行状态持久化 | #131/#132：真实 operation 绑定、run 唯一性、checkpoint revision、restart/unknown 证据 | HTTP/worker 开放；禁止假 task ID 或伪持久化 |
-| 同样本的 Agent/fixed 对照 | #132 消费 #47：复用已有核心样本，补必要标注与实际测量 | PoC 结论/下一阶段；不是只读工具已合入证据 |
-
-缺口是事实/实施义务，不自动授权另起多个 Issue、多个 PR 或修改相邻活跃交付。
-若真实实现需要新增资金规则、provider 行为或扩大产品字段，提交具体最小决定再实施。
+原 #131/#132、#130/#134 及 C1/C2/C3 分批实施顺序、缺口和历史开工/解锁条件见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/product-agent-runtime-contract.md#L411-L434)。它们不是当前待办列表，#134 工程关闭与 #132 产品试点/评测分别判断。当前实际执行顺序查 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)、[#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) 及对应业务 Issue；不恢复已替代的独立 propose Tool、旧单供应商入口或重复平台。新增资金规则、provider 行为或产品范围须沿原准入。
 
 ## 7. 验证与交付
 
@@ -456,41 +364,18 @@ Reusable behavior: 当前 Catalog/Source/Asset/review/proposal 与 #133 的合�
 Current owner: 各原领域 owner；Agent 仅推理运行状态。
 Cutover/deletion condition: 新消费者从开始即不依赖旧 Task/tenantbridge；无双协议或旧数据迁移。
 
+
 ## 8. 当前最小接口与复现
 
-本节记录原 Compose Graph 实现基线；ADK 目标与待审迁移合同见 §5，不将原实现或已通过测试解释为 ADK 已上线。
+**原 Compose 冻结合同及共用接口。** 2026-09 原实现与复现命令见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/product-agent-runtime-contract.md#L459-L493)；当前执行适配及版本接纳以 §5 为准。以下保留共用接口、原 Store 与原请求恢复义务。原调用和旧版本不得因新 ADK 或新模型配置而重新解释、自动重发或改写历史。
 
-[internal/agent](../../internal/agent/contracts.go) 提供运行输入、费用/预算、工具调用、
-纯校验和单 owner Store 的窄合同；[Eino adapter](../../internal/integration/agent/eino/runtime.go)
-固定 Eino v0.9.21（Apache-2.0），复用 compose.Graph 的分支、循环和 checkpoint。
-没有自建通用图引擎，也没有引入 Provider SDK 或运行服务。
-
-消费者通过 `einoruntime.New(Config)` 注入现有 AgentDefinition、精确工具定义、
-Authorizer、GovernedModel、ToolGateway、Validator 和 Store，再调用 `Start`。
-显式恢复使用相同 Request、checkpoint revision 与至多 8 KiB 的用户补充文本调用
-`Resume`；文本是不可信输入，不改变冻结商品/平台/策略，也不代表人工批准。
-TraceID 从当前 OTel 上下文关联，工具/模型引用固定到 run/step；没有 trace 时不伪造。
-
-Store 必须原子 claim/CAS 保存控制字段与 checkpoint，GovernedModel 必须提供可信
-上界/usage 并阻止重复 dispatch；本包不提供可误用作生产持久化的内存实现，也不自动
-提供模型客户端。当前 gateway 只接纳 unmetered read/compute 工具；AI propose 工具
-缺少逐调用计量桥接时拒绝注册，不能把只有 AIInvocationID 的 Result 当费用事实。
-C1 文本提案按当前产品决定通过原 GovernedModel Decision 及原 model 预算/计量路径，
-不经过 tool-result 分支，也不解除上述构造/结果门禁。当冻结 ModelCalls==2 时仍先读
-canonical 再 propose/interrupt；最多两次 repair 不表示可突破 ModelCalls 或费用上限。
-fake model 返回的候选可用于运行合同验证，不代表真实模型遵从/效果、其它 propose Tool
-或 #134/#128 完整集合与产品验收已完成；不得制造未发生的 ToolRef/调用审计。
-
-运行必要的本地合同验证：
+消费者通过 `einoruntime.New(Config)` 注入原 Definition、工具、Authorizer、GovernedModel、ToolGateway、Validator、Store，调用 Start；Resume 使用同一 Request、准确 revision 及至多 8 KiB 的不可信反馈，不改变冻结绑定或代表人工批准。真实 OTel TraceID 沿当前上下文，不伪造；调用引用绑定 run/step。Store 原子 claim/CAS；原受治理计量、未准入 metered Tool 拒绝与 C1 直接返回 typed Candidate 的规则保持，不能制造未发生的 ToolRef/审计。具体旧 ModelCalls、预算及证据约束见原固定合同；新调用按原用途配置。
 
 ```text
 go test -race ./internal/agent ./internal/integration/agent/eino -count=1
 ```
 
-原有单元测试内的模型、工具、纯校验与原子 Store 均明确为 fake；实际 Eino 图与
-checkpoint 编解码参与执行。另有 §8.2 的真实 PostgreSQL 组合验证；其模型和授权仍为
-受控替身，不是实际 IAM/provider 或产品验收，未提供用户访问 URL。
-后续 #132 从本合同接入真实 owner，不复制测试替身为运行配置。
+原 fake 验证与 §8.2 隔离 PG 证据不代表真实 IAM/provider 或产品验收；不将测试替身作为生产配置。
 
 ### 8.1 当前领域消费者接口
 
@@ -532,38 +417,14 @@ go test -race ./internal/integration/agent/eino -run '^TestPostgresRuntime' -cou
 不产生部分写入，以及新 Store/数据库连接下实际 Eino checkpoint 恢复和未决模型不重发。
 这证明持久适配与运行合同组合，不声称实际进程崩溃演练或真实 provider 恢复验收。
 
+
 ### 8.3 GRSAI 文本传输与开放前义务
 
-用户已选择文本也使用 GRSAI。复用当前 Manager、Organization 凭据解析器及已存在的
-`sashabaranov/go-openai` SDK，使用 [GRSAI 的 chat/completions 合同](https://qmy27nhsd9.apifox.cn/452418916e0)。
-`ResolveTextRoute` 返回非敏感 route；`CompleteText` 在入队前和发送前重查全部配置身份，
-不接受历史 resolver version 别名、模型覆盖或自动 fallback。显式 `grsai` API style 与
-GRSAI 官方两个 endpoint 的既有 OpenAI-compatible 配置均正确归属 GRSAI。
-
-该路径单次 SDK 调用，拒绝重定向，禁用 HTTP/2、连接复用及 GetBody 重放，沿用现有
-pool 的并发与限速。配置 timeout 包含排队，调用方更短的 deadline 同样生效。输入上限
-128 KiB（同时约束实际发送的 JSON envelope）、响应 envelope 上限 256 KiB；Agent Action
-仍按 §4.2 的 64 KiB 另行校验。GRSAI 要求显式 `stream:false`，在 SDK 的 HTTP seam
-补上被其 `omitempty` 省略的字段，不另行实现鉴权或响应协议。
-只返回安全错误分类，不将 provider 错误正文写入日志。`UsageKnown` 要求三个 provider
-计数字段全部存在、非负且总数一致；缺失/null 不等于已观察零值。
-
-该 transport seam 本身不能直接注册为 GovernedModel。官方返回样例证明事后
-usage 格式，不证明调用前 token 上界、max_tokens 的实际强约束或冻结价格。正式接线
-必须补齐 §4.2 所需依据、当前组织额度预留/持久 dispatch/结果计量；未知费用保持 unknown。
-不得套用图像上限、发明价格，或将真实密钥存在当作付费执行/产品验收授权。
+原 GRSAI 首个冻结传输的 SDK、route、128/256 KiB wire 限制、64 KiB Action、`stream:false`、重放防护、完整 usage 及开放前义务详见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/product-agent-runtime-contract.md#L535-L554)。其准确冻结版本仍适用原约束；不得把 GRSAI、旧 SDK 或原窗口/价格写成新模型的通用要求。现行协议与资格沿 [Eino 准入](domains/ai/eino-model-admission.md)、[企业共享模型](enterprise-shared-model-configuration.md) 与实际用途合同；不绕过有界传输、不将缺失 usage 当零、不因凭据存在自动开放。
 
 ### 8.4 首个文本调用组合边界
 
-首片限定当前 GRSAI `gemini-2.5-flash`，不建设通用 model catalog 或 fallback。可信
-quote 使用服务端冻结的模型输入/输出窗口上界（保守预留整个窗口，不冒充精确 tokenizer）
-及明确版本的每百万 token 估价。模型窗口依据为
-[Gemini 2.5 Flash 模型说明](https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash)，
-GRSAI 接口及积分/人民币参考价格见其官方合同与
-[模型页](https://grsai.ai/zh/dashboard/models)。上游窗口不冒充 GRSAI 实测结果；实际开放前
-仍须核对对应 route 的配置与行为。价格是预算估算策略，不是充值套餐的真实账单金额。
-模型/配置、完整输入、组织/成员、价格/策略版本共同进入 quote 引用，Decide 前重新匹配；
-缺失或变化即拒绝 dispatch。前置全窗口预留可能高于实际短提示用量，不能绕过当前成员额度。
+原 GRSAI gemini-2.5-flash 的窗口/参考价格及前置全窗口预留是原冻结首片，见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/product-agent-runtime-contract.md#L558-L566)。现行参考估算、平台扣点与自有渠道用量按各自后续批准合同。下列原证据投影、唯一派发及恢复边界保持；具体限额与计量按准确冻结版本，不将原八次模型调用或 128 KiB wire 数值推广至其他用途。
 
 工具的原始授权输出继续完整保留在受限的持久 History。标题消费者为模型输入生成
 `title-evidence-v1` 视图：单次证据按 JSON 字符串转义后的 6 KiB 预算保留完整字段，
@@ -587,11 +448,7 @@ GRSAI 接口及积分/人民币参考价格见其官方合同与
 
 ### 8.5 采集详情到人工审核的运行入口
 
-当前 application 的 `WithProductAgent` 选项消费上述 owner，默认关闭；必须有服务端
-组织 allowlist、已有 Organization AI 凭据、额度/成员分配与冻结文本策略。没有这些条件
-时返回不可用，不使用全局密钥兜底，也不创建试用额度。`AgentTextPolicy.AdmittedRoute`
-与当前 route 全字段匹配，`BoundEvidence` 必须指向对应 GRSAI route 的可信计量/上界依据；
-非空说明本身不构成验收证据。
+原采集标题开关、allowlist、GRSAI `AdmittedRoute`/`BoundEvidence` 为原接纳合同，详见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/product-agent-runtime-contract.md#L590-L594)；现行版本选择及资格按 §5 与相应模型合同。不得以全局密钥、任意 route 或未授权额度兜底。
 
 已发布 1688 采集详情的四个端点为 `POST .../{operation}/product-agent/runs`、
 `GET .../{operation}/product-agent/runs/{requestKey}`、`POST .../{requestKey}/resume`、

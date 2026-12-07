@@ -1,9 +1,6 @@
 # AI Workbench Project Center V1
 
-> Status: APPROVED / IMPLEMENTATION_READY.
-> Design Basis: Independent Architecture. Execution: #624; parents #137 / #298.
-> Original V1 delivery [#624 / #626](https://github.com/henryxu1008/shuomi-ai-commerce/issues/624) is merged; historical Writer and review baseline: [frozen record](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/workbench/ai-workbench-project-center.md#L3-L7). No current deployment or acceptance is inferred.
-> **Current scope:** this document owns private project metadata, resource links, personal templates and manual creation. [Chat project planning](chat-project-planning.md) / #1743 owns the admitted draft-to-project increment; [project execution flow](project-execution-flow.md) / #1761 owns execution rounds, seven execution states, ordering, pause/stop/restart and managed-project archival eligibility. These later contracts supersede V1's exclusions only in their admitted scope. BusinessTask and execution results remain with their original owners. Existing un-managed projects and frozen requests retain their own semantics.
+> **Current Project Center V1 contract.** #624/#626 engineering delivery is merged; original design admission and historical review: [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/ai-workbench-project-center.md#L3-L6). This is the authority for private project metadata, resource links, personal templates and manual creation. [Chat project planning](chat-project-planning.md) owns draft-to-project handoff; [project execution](project-execution-flow.md) owns confirmed rounds, seven execution states, ordering, pause/stop/restart and managed archival. Both extend V1 only within admitted scope. Original resource permissions, BusinessTask and execution owners remain independent. No current deployment or acceptance is inferred.
 
 ## 1. Product outcome and current decisions
 
@@ -27,17 +24,7 @@ Original V1 CRUD scope excludes shared projects, member grants, new AI execution
 
 ## 2. Verified owners and architecture problem
 
-`internal/aiworkbench` owns the delivered private Conversation and BusinessTask. Its
-approved `ai-workbench-chat-business-task.md` excludes new persistent Projects/Reports.
-AgentRun, Review, Knowledge, acquisition/Product, Store and authorization retain their
-existing contracts. Project links do not grant any resource permission.
-
-The existing AIWorkbench composition requires Product Agent and model policies. Requiring
-them merely to save a project would prevent this core path in an unconfigured trial.
-Project Center therefore has a separately optional feature module, initialized from an
-explicit bounded owner pool; project CRUD has no provider/Agent/Commercial dependency.
-There is no second AI runtime. Missing resource readers disable the affected association
-kind and produce an explicit unavailable projection, while project metadata stays usable.
+Workbench owns private Conversation, proposal/confirmation and BusinessTask intent under [Chat + BusinessTask](ai-workbench-chat-business-task.md). Original AgentRun, Review, Knowledge, Product, Store and resource permissions remain with their owners; project links confer no access. Project CRUD uses the independent optional owner pool, without provider/Agent/Commercial dependencies. Missing resource readers disable only that association kind and produce explicit unavailable projections. No second AI runtime.
 
 ## 3. Contract -> implementation -> injection -> consumer
 
@@ -172,31 +159,4 @@ Search/type/Store filters and today's metadata updates use real owner facts, not
 
 ## 8. Implementation and evidence
 
-Original V1 independent review established IMPLEMENTATION_READY; [historical assignment, exact baseline and review](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/workbench/ai-workbench-project-center.md#L187-L195). Implementation and merge evidence are in #624/#626. Preserve the scoped ownership and original test obligations; new increments follow their own admission, not another V1 review.
-
-Three bounded IMPLEMENTATION_TEST obligations carry into #624:
-
-- Project permission alone must not authorize Conversation/Task/Knowledge/Store/Product
-  readers whose low-level methods rely on callers enforcing their original permissions.
-- Response-loss replay after source revocation/project archival reads the original receipt
-  and does not repeat mutations; subsequent GET uses current authorized projections.
-- With Agent/model disabled, independently configured Project CRUD works; missing source
-  readers disable only the associated kind and do not turn missing data into empty success.
-
-TDD for meaningful rules: scoped private access; key replay/conflict and atomic rollback;
-revision/archived conflicts; link source permissions and denial redaction; template copy
-excludes target refs and dates; visit does not change project revision; Task result projection
-does not grant original-owner permission. Use existing Go tests, PostgreSQL integration and
-frontend Vitest. Match checks to the actual risks, no new runner or verification platform.
-Final review checks the completed user path and actual diff. CI and developer checks remain
-separate from independent/user acceptance. Startup/handoff follows the existing current
-application path, private configuration and explicit fresh-schema initialization.
-
-Legacy decision: RETIRE.
-Reusable behavior: current scoped owner readers, Gorm/PG transactions and receipt patterns,
-existing Casbin/organization middleware and Console/BFF components.
-Current owner: aiworkbench Project Center plus unchanged resource owners.
-Cutover/deletion condition: no retired Workspace/Task/ListingKit facade consumer is created;
-the ai/projects placeholder is replaced only when composition is registered and operational.
-
-V1 merge and Issue closure status follow #624/#626; the original retained-instance/user-acceptance checks were NOT_RUN at the recorded stage. This document grants no new deployment, existing database DDL, real-data or paid-provider authorization.
+Original V1 R1, assignment, implementation test disposition and delivery history: [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/ai-workbench-project-center.md#L175-L202). #624/#626 engineering delivery does not establish current instance or user acceptance. Preserve original regression obligations: private scope; resource-specific permissions; receipt replay after revocation/archive with fresh authorized GET; atomic rollback, CAS and idempotency; structure-only template without target refs/dates; visit not changing revision; CRUD works with model/Agent disabled; missing readers never become empty success. Reuse Go/PG/Vitest; no new test platform, legacy facade or schema migration. Later increments use their own bounded admission. No new deployment, database DDL, real-data or paid-provider authorization.

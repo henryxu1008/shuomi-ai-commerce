@@ -1,8 +1,8 @@
 # 当前系统架构合同
 
-返回[文档首页](../README.md)。先读 `project-boundaries.md` 和 `project-target-architecture.md`，再按业务领域选择合同；源码入口见[Repository Structure](../development/repository-structure.md#current-entrypoint-map)。
+返回[文档首页](../README.md)。先读 `project-boundaries.md` 和 `project-target-architecture.md`，再按任务选领域导航及必要合同；源码入口见[Repository Structure](../development/repository-structure.md#current-entrypoint-map)。本页是完整检索索引，不是全量必读清单。
 
-产品基线为 [PD-GREENFIELD-NO-LEGACY-MIGRATION-2026-09-08](../product/greenfield-no-legacy-migration.md)。页面与交互的**当前用户决定及业务流程参考**见[产品流程与历史 UI/IA 说明](../product/final-ui-ia-authority.md)，Figma 不再是最终 UI/IA 权威；领域事实和运行边界由下列合同负责。合同中的设计准入、历史提交与旧阶段状态不代替当前源码完成、实例启用或真实用户验收。文档分域与候选迁移计划见[文档组织与迁移规则](../document-organization.md)及[逐文件清单](../document-inventory.csv)；未审查前不按文件名前缀搬移合同。
+产品基线为 [PD-GREENFIELD-NO-LEGACY-MIGRATION-2026-09-08](../product/greenfield-no-legacy-migration.md)。页面与交互以[现行在线原型及最新用户决定](../product/final-ui-ia-authority.md)为权威，旧 Figma 仅作历史流程参考；领域事实和运行边界由下列合同负责。合同中的设计准入、历史提交与旧阶段状态不代替当前源码完成、实例启用或真实用户验收。文档分域与候选迁移计划见[文档组织与迁移规则](../document-organization.md)及[逐文件清单](../document-inventory.csv)；未审查前不按文件名前缀搬移合同。
 
 ## 商品来源、标准商品与研究（分域阅读导航）
 
@@ -12,19 +12,19 @@
 - [Catalog：不可变商品版本、Collection 与 Asset](domains/catalog/README.md) — canonical facts、人工素材批准、商品资料与 Listing 边界
 - [Research：市场证据、供货核对、经营评估与人工选品](domains/research/README.md) — 研究与已保存商品事实分离、当前评估增量、人工转入
 
-精确实现/CI/实例/客户验收继续以各 Issue/PR 当前记录为准；历史设计的 Figma 截图与固定两 ASIN 测试不自动成为新的业务需求或全流程验收。
+精确设计、实现、CI、实例及用户验收以各合同、Issue/PR 当前记录为准；索引不重复维护进度，不授权实施。旧 Figma 与固定两 ASIN 测试不构成新需求或全流程验收。
 
 ## 研究与商业评估规划
 
-- `domains/workbench/scheduled-plan-deletion.md` — [定时计划删除](domains/workbench/scheduled-plan-deletion.md)；#1288，保留结果与在途任务的列表移除；独立检查 IMPLEMENTATION_READY，沿用计划控制与恢复。
+- `domains/workbench/scheduled-plan-deletion.md` — [定时计划删除](domains/workbench/scheduled-plan-deletion.md)；保留历史结果及在途任务。
 
-- `domains/workbench/scheduled-store-daily-report.md` — [定时生成单店经营日报](domains/workbench/scheduled-store-daily-report.md)；#1279 独立架构及恢复增量复核 IMPLEMENTATION_READY；设计与后续实施记录；#1279 记录原实例单次实测，不代表实时完整数据或用户签收，不开放模型或平台发布。
+- `domains/workbench/scheduled-store-daily-report.md` — [定时生成单店经营日报](domains/workbench/scheduled-store-daily-report.md)；经营日报，实际证据见 #1279。
 
-- `domains/research/research-supplier-review-v1.md` · [单候选人工核对已保存 1688 货源](domains/research/research-supplier-review-v1.md) · #1074 独立设计与合成工程验收，真实联调及采购未执行。
-- `domains/research/research-manual-cost-preview-v1.md` · [单候选人工费用参考试算](domains/research/research-manual-cost-preview-v1.md) · #1074 历史冻结设计；现行保存边界见 #1205。
-- `domains/research/research-commercial-assessment-persistence-v1.md` — [保存经营评估与人工决定引用](domains/research/research-commercial-assessment-persistence-v1.md)；#1205 D1–D3 已确认，冻结设计 IMPLEMENTATION_READY；后续工程收口，指定合成保存/找回/引用通过；完整现场及产品验收 NOT_RUN。
-- `research-existing-synthetic-read-candidate.md` — [已有合成原件的单件手工评估读取](research-existing-synthetic-read-candidate.md)；#1205 仅B000123457，隔离范围已确认，架构复核中/NOT_IMPLEMENTATION_READY；未实现，不开放AI、转入或发布。
-- `research-commercial-assessment-v1.md` — [市场调研与商业选品 V1：独立架构提案](research-commercial-assessment-v1.md)；#1074 设计阶段，来源与产品决定待定，Admission NOT_READY，不授权生产代码或真实调用。
+- `domains/research/research-supplier-review-v1.md` · [单候选人工核对已保存 1688 货源](domains/research/research-supplier-review-v1.md)；人工核对，#1074。
+- `domains/research/research-manual-cost-preview-v1.md` · [单候选人工费用参考试算](domains/research/research-manual-cost-preview-v1.md)；历史试算合同，现行保存见 #1205。
+- `domains/research/research-commercial-assessment-persistence-v1.md` — [保存经营评估与人工决定引用](domains/research/research-commercial-assessment-persistence-v1.md)；保存、回读与人工引用。
+- `research-existing-synthetic-read-candidate.md` — [已有合成原件的单件手工评估读取](research-existing-synthetic-read-candidate.md)；仅 B000123457 隔离候选，未准入。
+- `research-commercial-assessment-v1.md` — [市场调研与商业选品 V1：独立架构提案](research-commercial-assessment-v1.md)；历史候选，未准入。
 - `shein-us-one-page-trial-send.md` · [SHEIN 美国站一页试取单次发送](shein-us-one-page-trial-send.md) · #1074 的离线发送门禁、25 credits 上限与原单核账。
 - `zenrows-shein-us-trial-adapter.md` · [ZenRows 发送与原单用量查证](zenrows-shein-us-trial-adapter.md) · #1074 一页试取适配器设计。
 - `domains/data-services/shein-us-page-publication.md` · [SHEIN 美国站一页响应到原版发布](domains/data-services/shein-us-page-publication.md) · #1074 离线组合设计。
@@ -38,13 +38,13 @@
 ## 系统边界与应用装配
 
 - `platform/runtime/browser-kernel-release-catalog.md` — [平台浏览器内核发行目录 V1](platform/runtime/browser-kernel-release-catalog.md)
-- `platform/runtime/installation-and-module-management.md` — [首次安装向导与现有实例模块管理](platform/runtime/installation-and-module-management.md) · #1240 统一设计；独立评审、实施与运行证据见PR #1241。
-- `platform/runtime/installation-failure-recovery.md` — [安装失败说明、归档与安全重试](platform/runtime/installation-failure-recovery.md) · #1240 最小恢复增量；独立R1通过、IMPLEMENTATION_READY，实施及真实恢复另行授权。
-- `domains/workbench/chat-35444-retained-wiring-design.md` — [35444 保留库店铺查询接线设计](domains/workbench/chat-35444-retained-wiring-design.md) · 独立架构评审 IMPLEMENTATION_READY；实施仅限获准的保留实例及其隔离副本，原实例更新仍需单独放行。
-- `domains/workbench/chat-retained-minimal-admission-proposal.md` — [原 35444 Chat 接线的开发试用最小准入](domains/workbench/chat-retained-minimal-admission-proposal.md) · 新用户决定及独立架构复核；复用已有证据，保留目标、数据、权限和原预留保护。
+- `platform/runtime/installation-and-module-management.md` — [首次安装向导与现有实例模块管理](platform/runtime/installation-and-module-management.md)；#1240 / #1241。
+- `platform/runtime/installation-failure-recovery.md` — [安装失败说明、归档与安全重试](platform/runtime/installation-failure-recovery.md)；#1240 恢复增量。
+- `domains/workbench/chat-35444-retained-wiring-design.md` — [35444 保留库店铺查询接线设计](domains/workbench/chat-35444-retained-wiring-design.md)；特定保留实例，操作须另行授权。
+- `domains/workbench/chat-retained-minimal-admission-proposal.md` — [原 35444 Chat 接线的开发试用最小准入](domains/workbench/chat-retained-minimal-admission-proposal.md)；开发试用限定准入。
 - `domains/workbench/chat-retained-1260-trial.md` — [保留试用实例隔离接线方案](domains/workbench/chat-retained-1260-trial.md) · 隔离演练依据；不构成原实例更新授权。
 
-- `retained-startup-prerequisites.md` — [保留实例启动前置：OwnIntake v3 与采集价格快照](retained-startup-prerequisites.md) · #1233 最小方案独立R1通过，IMPLEMENTATION_READY / FROZEN；实施义务未执行，不授权原35444操作。
+- `retained-startup-prerequisites.md` — [保留实例启动前置：OwnIntake v3 与采集价格快照](retained-startup-prerequisites.md)；#1233 历史前置，不授权实例操作。
 - `platform/runtime/app-assembly-boundaries.md` — [App Assembly Boundaries](platform/runtime/app-assembly-boundaries.md)
 - `architecture-review-checklist.md` — [Architecture Review Checklist](architecture-review-checklist.md)
 - `platform/runtime/fallback-contract-consolidation.md` — [Fallback 合同收敛](platform/runtime/fallback-contract-consolidation.md)
@@ -81,7 +81,7 @@
 
 - `alipay-wallet-topup-design.md` — [微信支付与支付宝企业钱包充值架构设计](alipay-wallet-topup-design.md)
 - `domains/commercial/commercial-retail-pricing.md` — [店铺与 AI 预付资源正式价格 V1](domains/commercial/commercial-retail-pricing.md)
-- `domains/commercial/data-row-platform-pricing-zero-orders.md` — [DATA_ROW 平台调价与零价订单设计](domains/commercial/data-row-platform-pricing-zero-orders.md) · D1–D4 已确认，正式架构准入 IMPLEMENTATION_READY；原 PR 离线实施，保留环境改价及产品验收未授权。
+- `domains/commercial/data-row-platform-pricing-zero-orders.md` — [DATA_ROW 平台调价与零价订单设计](domains/commercial/data-row-platform-pricing-zero-orders.md)；调价及零价订单原合同。
 - `enterprise-storage-capacity.md` — [企业存储容量 V1](enterprise-storage-capacity.md)
 - `local-ai-trial.md` — [Local 一次性 AI 试用来源 v1](local-ai-trial.md)
 - `member-resource-allocation.md` — [Member resources and official store connection v1](member-resource-allocation.md)
@@ -89,7 +89,7 @@
 - `domains/ai/model-route-pricing-management.md` — [模型与费率管理 V1](domains/ai/model-route-pricing-management.md)
 - `domains/catalog/own-intake-provider-unbilled-recovery.md` — [#1165 供应商明确拒绝且未计费的原调用恢复](domains/catalog/own-intake-provider-unbilled-recovery.md)
 - `enterprise-shared-model-configuration.md` — [企业统一模型与参考价估算（已撤下精确厂商价格/完整硬上界前置；原单一账本及预算保持）](enterprise-shared-model-configuration.md)
-- `domains/ai/automatic-usd-fx.md` — [平台美元参考汇率自动更新](domains/ai/automatic-usd-fx.md)；#1249，用户决定改为周更，周更增量 IMPLEMENTATION_READY，现场启用须单独授权。
+- `domains/ai/automatic-usd-fx.md` — [平台美元参考汇率自动更新](domains/ai/automatic-usd-fx.md)；#1249 周更合同，启用另行授权。
 - `domains/ai/bailian-deepseek-shared-text-admission.md` — [百炼DeepSeek共享文字准入（参考价估算，原预算保持）](domains/ai/bailian-deepseek-shared-text-admission.md)
 - `domains/ai/ai-disabled-application-lifecycle.md` — [关闭新 AI 执行时保留完整应用、配置与历史读取](domains/ai/ai-disabled-application-lifecycle.md)
 - `domains/ai/openai-flare-image-generation.md` — [Flare 图片参考估算冻结设计与实现（#1078，原报价与账本）](domains/ai/openai-flare-image-generation.md)
@@ -130,7 +130,6 @@
 
 - [Listing 领域导航：候选草稿、四阶段刊登、人工审核和原提交回执](domains/listing/README.md) — 只定位原合同，不新建 Listing/Review/Product 事实 Owner
 
-
 - `domains/catalog/own-product-sku-packaging.md` — [自有商品逐 SKU 含包装事实录入](domains/catalog/own-product-sku-packaging.md)
 - `domains/listing/completion-draft-history.md` — [待补全草稿保存历史与比较 v1](domains/listing/completion-draft-history.md)
 - `domains/listing/completion-draft-restore.md` — [待补全草稿：恢复历史内容为新版本](domains/listing/completion-draft-restore.md)
@@ -168,7 +167,6 @@
 - `domains/marketplace/product-image-delivery-specs.md` — [商品图片交付规格候选](domains/marketplace/product-image-delivery-specs.md)（#1643，首版通用方图，IMPLEMENTATION_READY）。
 - `domains/marketplace/product-image-delivery-batch.md` — [自有商品多图文件交付](domains/marketplace/product-image-delivery-batch.md)（#1685，1–12 张，准入状态见 Issue）。
 
-
 - `domains/sourcing/amazon-condition-quotes-draft.md` — [Amazon 新品和二手来源报价：设计草案](domains/sourcing/amazon-condition-quotes-draft.md)
 - `domains/listing/completion-shein-import.md` — [CompletionDraft → SHEIN Target 带入预览与确认](domains/listing/completion-shein-import.md)
 - `domains/marketplace/erpnext-shein-fulfillment-fit.md` — [ERPNext 与 SHEIN 双履约适配验证](domains/marketplace/erpnext-shein-fulfillment-fit.md)
@@ -178,9 +176,9 @@
 - `store-core-schema-alignment.md` — [own675 Store 核心合同对齐方案](store-core-schema-alignment.md)
 - `domains/workbench/report-center-shein-offline-package-source.md` — [Report Center：原 SHEIN 离线包诊断正常接线候选](domains/workbench/report-center-shein-offline-package-source.md)
 - `domains/workbench/report-center-shein-target-source.md` — [Report Center：当前 SHEIN 已保存资料来源候选](domains/workbench/report-center-shein-target-source.md)
-- `domains/listing/shein-sales-attribute-mapping.md` — [SHEIN 单商品多颜色、多 SKU 销售属性映射](domains/listing/shein-sales-attribute-mapping.md)；#1158 当前冻结设计 IMPLEMENTATION_READY，独立 R1 无 BLOCKER，四项实现验证待后续授权；保留同一草稿三行，稀疏集合发布资格仍待确认。
-- `domains/listing/controlled-local-platform-draft.md` — [原35444受控本地平台草稿接线](domains/listing/controlled-local-platform-draft.md)；#1158 固定试点合同，测试记录永久不可发布；实例级互斥的最新决定见共存设计，实施/运行证据在 Issue。
-- `domains/listing/local-and-official-draft-coexistence.md` — [同一实例内测试草稿与正式刊登共存](domains/listing/local-and-official-draft-coexistence.md)；#1158 最小方案与独立架构评审，独立本地接口用途、原 owner/保存协议及正式发布准入保持；设计与后续实现/运行阶段分列见原 Issue/PR，不据文档迁移授予操作权限。
+- `domains/listing/shein-sales-attribute-mapping.md` — [SHEIN 单商品多颜色、多 SKU 销售属性映射](domains/listing/shein-sales-attribute-mapping.md)；#1158，同商品多 SKU，稀疏集合资格按专项。
+- `domains/listing/controlled-local-platform-draft.md` — [原35444受控本地平台草稿接线](domains/listing/controlled-local-platform-draft.md)；测试记录永久不可发布；共存见下项。
+- `domains/listing/local-and-official-draft-coexistence.md` — [同一实例内测试草稿与正式刊登共存](domains/listing/local-and-official-draft-coexistence.md)；原 owner 及正式发布准入保持。
 - `domains/listing/shein-color-split-drafts.md` — [SHEIN 按颜色拆分本地平台草稿](domains/listing/shein-color-split-drafts.md)；历史独立能力，已撤回作为本例必经流程的推荐，参见单商品映射设计。
 - `domains/marketplace/shein-native-validator-contract.md` — [SHEIN 原生资料公共诊断与材料 Tool v2](domains/marketplace/shein-native-validator-contract.md)
 - `domains/marketplace/shein-offline-stock-packaging.md` — [SHEIN 离线诊断的库存和 SKU 包装缺项](domains/marketplace/shein-offline-stock-packaging.md)
@@ -191,13 +189,13 @@
 - `store-center-figma.md` — [Store Center：我的店铺完整 Figma 路径 v1](store-center-figma.md)
 - `store-center-platform-observations.md` — [店铺中心：平台商品与订单物流只读首版](store-center-platform-observations.md)
 - `store-observations-installation.md` — [在当前 Store 安装既有订单观察模块](store-observations-installation.md)
-- `store-empty-observations-contract-alignment.md` — [四张空 Store 观测表的最小合同对齐](store-empty-observations-contract-alignment.md) · #1231 架构 IMPLEMENTATION_READY；实现/副本/原实例操作另行授权。
+- `store-empty-observations-contract-alignment.md` — [四张空 Store 观测表的最小合同对齐](store-empty-observations-contract-alignment.md)；#1231，实例操作另行授权。
 - `store-observations-preparation-runtime.md` — [Store observations internal preparation runtime](store-observations-preparation-runtime.md)
 - `domains/supply-market/supply-market-choice-eligibility.md` — [优选申请资格读取：正常不可申请结果](domains/supply-market/supply-market-choice-eligibility.md)
-- `domains/supply-market/supply-market-card-selection.md` — [供应市场列表价格、选入状态与公开商家名称](domains/supply-market/supply-market-card-selection.md)；#1292，独立设计及认证名称修订IMPLEMENTATION_READY。
+- `domains/supply-market/supply-market-card-selection.md` — [供应市场列表价格、选入状态与公开商家名称](domains/supply-market/supply-market-card-selection.md)；#1292。
 - `platform/geography/supply-region-catalog.md` — [账户资料与供应市场共用中国省市目录](platform/geography/supply-region-catalog.md)
 - `supply-market-categories.md` — [硕米自营与硕米优选共用商品类目](supply-market-categories.md) · #1377，独立架构已确认，IMPLEMENTATION_READY。
-- `domains/supply-market/supply-market-filters.md` — [自营与优选商品筛选](domains/supply-market/supply-market-filters.md)；#1292，只读市场查询增量，独立设计复核IMPLEMENTATION_READY。
+- `domains/supply-market/supply-market-filters.md` — [自营与优选商品筛选](domains/supply-market/supply-market-filters.md)；#1292。
 - `domains/supply-market/supply-market.md` — [供应市场 v1 — 明确发布、优选申请与 SDS 定制成品](domains/supply-market/supply-market.md)
 - `domains/marketplace/temu-official-contract-evidence.md` — [TEMU 官方接口与站点证据](domains/marketplace/temu-official-contract-evidence.md)
 - `domains/marketplace/temu-platform.md` — [TEMU 三种模式与全部官方站点接入设计](domains/marketplace/temu-platform.md)
@@ -213,17 +211,19 @@
 
 ## Agent、Tool、Skill 与知识
 
-- [AI 领域候选导航：#132 标题对照与先导评测](domains/ai/README.md) — 两份独立设计尚未准入；真实模型/费用执行未授权
+- [AI 领域导航：模型配置与准入、Eino ADK、调用治理、Skill 与图片](domains/ai/README.md) — 当前合同按任务定位；#132 先导评测仅为专项，真实调用仍依原授权
 
 - `domains/ai/agent-customization.md` — [智能体定制需求与人工进度 V1](domains/ai/agent-customization.md)
 - `domains/workbench/agent-knowledge-context.md` — [Agent + Knowledge Context V1](domains/workbench/agent-knowledge-context.md)
 - `domains/workbench/knowledge-original-file-deletion.md` — [知识库原文件删除与容量释放 V1](domains/workbench/knowledge-original-file-deletion.md)
 - `domains/ai/ai-capability-platform.md` — [AI Capability & Agent Platform 设计](domains/ai/ai-capability-platform.md)
-- `domains/ai/bailian-product-planning-policy.md` — [Qwen4-Max 普通商品规划与项目步骤的执行策略](domains/ai/bailian-product-planning-policy.md) · #1781 设计候选。
-- `domains/ai/model-neutral-product-planning.md` — [通过受管配置切换商品规划模型](domains/ai/model-neutral-product-planning.md) · #1781 跨模型增量设计候选。
+- `domains/ai/bailian-product-planning-policy.md` — [Qwen4-Max 普通商品规划与项目步骤的执行策略](domains/ai/bailian-product-planning-policy.md)；原冻结用途。
+- `domains/ai/model-neutral-product-planning.md` — [通过受管配置切换商品规划模型](domains/ai/model-neutral-product-planning.md)；#1798 首切片已合并，真实供应商验收另计。
+- `domains/ai/model-neutral-project-selling-points.md` — [项目精确卖点的跨模型业务合同](domains/ai/model-neutral-project-selling-points.md)；#1810 首切片已合并。
+- `domains/ai/bailian-product-planning-verification.md` — [百炼商品规划格式核验](domains/ai/bailian-product-planning-verification.md)；#1804 工程交付。
 - `domains/ai/workbench-text-failure-feedback.md` — [工作台商品方案与卖点失败反馈](domains/ai/workbench-text-failure-feedback.md) · #1782 设计候选。
-- `domains/workbench/product-content-execution-preflight.md` — [商品内容生成的执行前检查](domains/workbench/product-content-execution-preflight.md) · #1783 设计候选。
-- `domains/workbench/ordinary-product-facts-planning.md` — [普通商品会话保留描述与 SKU 规格](domains/workbench/ordinary-product-facts-planning.md) · #1783 后续切片设计候选。
+- `domains/workbench/product-content-execution-preflight.md` — [商品内容生成的执行前检查](domains/workbench/product-content-execution-preflight.md)；#1783。
+- `domains/workbench/ordinary-product-facts-planning.md` — [普通商品会话保留描述与 SKU 规格](domains/workbench/ordinary-product-facts-planning.md)；#1783。
 - `domains/workbench/ordinary-content-confirmation-points.md` — [普通商品描述确认前核对 AI 点数](domains/workbench/ordinary-content-confirmation-points.md) · #1783。
 - `domains/ai/model-and-services.md` — [硕米「模型与服务」设计](domains/ai/model-and-services.md) · 首版范围已确认，设计已评审。
 - `domains/ai/model-connectivity-test.md` — [模型与服务连通性设计](domains/ai/model-connectivity-test.md) · #1420 只读模型资料查询。
@@ -251,7 +251,7 @@
 - `domains/research/product-selection-comparison-agent.md` — [Product selection comparison Agent v1](domains/research/product-selection-comparison-agent.md)
 - `domains/workbench/shop-operations-diagnosis-agent.md` — [Shop operations diagnosis Agent v1](domains/workbench/shop-operations-diagnosis-agent.md)
 - `domains/ai/skill-capability.md` — [Skill V1：三层归属与现有商品内容 Agent 接入](domains/ai/skill-capability.md)
-- `skill-script-sandbox.md` — [技能脚本执行：Linux Docker + OpenSandbox + gVisor 接入设计](skill-script-sandbox.md) · IMPLEMENTATION_READY，正式执行 #1293/PR #1298；§23 补齐独立WSL执行profile的D-IT1/init-proc真实验证并修复metadata label限制。结论仅限该profile，业务部署仍核对实际挂载/公网路由；未开放用户试用、未授权合并/业务部署，Kubernetes非前置。
+- `skill-script-sandbox.md` — [技能脚本执行：Linux Docker + OpenSandbox + gVisor 接入设计](skill-script-sandbox.md)；#1293/#1298 已合并；§23 限定 WSL profile，业务部署另行核实，Kubernetes 非前置。
 - `paused-title-script-review.md` — [暂停新启动后的商品标题脚本人工审核](paused-title-script-review.md) · #1355
 - `domains/workbench/tool-customization-figma.md` — [工具定制完整 Figma 表单与私有参考资料](domains/workbench/tool-customization-figma.md)
 - `tool-market.md` — [工具市场 v1 — 企业启用与人工定制需求](tool-market.md)
@@ -285,8 +285,7 @@
 
 - [AI Workbench 领域导航：Chat、BusinessTask、Project、原生运行、定时计划与报告](domains/workbench/README.md) — 已有商品内容计划保留，当前新建定时任务只开放店铺经营日报
 
-
-- `domains/workbench/chat-visible-store-query.md` — [硕米 Chat 按当前权限查询店铺概况](domains/workbench/chat-visible-store-query.md) · #1259 独立架构评审通过；正文记录已获实施及隔离验证授权，不含真实模型调用、原 35444 操作或释放原预留；本索引不新增实际试用授权。
+- `domains/workbench/chat-visible-store-query.md` — [硕米 Chat 按当前权限查询店铺概况](domains/workbench/chat-visible-store-query.md)；#1259，实际试用及原预留操作须另行授权。
 - `domains/workbench/chat-selected-store-context.md` — [硕米 Chat 选择店铺背景](domains/workbench/chat-selected-store-context.md) · 已连接店铺选择及权限校验。
 - `chat-project-actions.md` — [硕米 Chat 选择 Agent 技能与项目操作](chat-project-actions.md) · #1396，覆盖个人标题技能的创作、计费及恢复，后续标题技能版本交接和项目操作。
 - `chat-general-text-skills.md` — [硕米 Chat 创建并使用个人文字技能](chat-general-text-skills.md) · #1429，通用文字创作与 Chat 选用已独立复核并达到 IMPLEMENTATION_READY。
@@ -296,8 +295,8 @@
 - `domains/workbench/ai-workbench-reports.md` — [AI工作台个人报告 v1](domains/workbench/ai-workbench-reports.md)
 - `domains/workbench/ai-workbench-work-scope.md` — [AI 工作台：固定会话工作范围与任务筛选](domains/workbench/ai-workbench-work-scope.md)
 - `domains/workbench/chat-selected-product-context.md` — [Chat 规划读取已选商品资料](domains/workbench/chat-selected-product-context.md)
-- `domains/workbench/ai-workbench-scheduled-tasks.md` — [AI 工作台预约与周期任务 V1：架构合同](domains/workbench/ai-workbench-scheduled-tasks.md) · #1244 已记录后续合并、授权部署和单次真实调用；原设计与隔离证据保留，新建仅日报，用户验收不由历史测试代签。
-- `domains/workbench/scheduled-plan-edit-copy.md` — [定时计划编辑与复制](domains/workbench/scheduled-plan-edit-copy.md) · #1297 IMPLEMENTATION_READY；复用原计划 owner，保留在途任务与历史，保存前重新核对时间和预算。
+- `domains/workbench/ai-workbench-scheduled-tasks.md` — [AI 工作台预约与周期任务 V1：架构合同](domains/workbench/ai-workbench-scheduled-tasks.md)；新建仅日报，历史内容计划保留。
+- `domains/workbench/scheduled-plan-edit-copy.md` — [定时计划编辑与复制](domains/workbench/scheduled-plan-edit-copy.md)；保留在途任务与历史，重验时间预算。
 - `domains/workbench/chat-compose-before-create.md` — [内容型 Chat 创建前输入与背景](domains/workbench/chat-compose-before-create.md) · #1257 内容型会话设计；标题型范围接线不在本轮。
 - `domains/workbench/chat-voice-input.md` — [Chat 语音输入与会话入口](domains/workbench/chat-voice-input.md) · #1257 独立架构复核通过，真实语音识别待用户试用。
 - `domains/workbench/chat-task-object-goal-design-brief.md` — [Chat 通用任务创建与首批内容执行](domains/workbench/chat-task-object-goal-design-brief.md)
@@ -322,6 +321,7 @@
 - `domains/workbench/cockpit-tiktok-order-amount.md` — [TikTok Shop US 消费者订单保存与单店商品金额](domains/workbench/cockpit-tiktok-order-amount.md)
 - `domains/workbench/cockpit-tiktok-order-sync.md` — [TikTok Shop US 跨境店消费者订单手动同步](domains/workbench/cockpit-tiktok-order-sync.md)
 - `domains/workbench/cockpit-temu-order-amount.md` — [Temu US 本土/半托管消费者订单保存与单店商品金额](domains/workbench/cockpit-temu-order-amount.md)
+- `domains/workbench/cockpit-temu-order-sync.md` — [Temu US 本土/半托管消费者订单手动同步](domains/workbench/cockpit-temu-order-sync.md)
 - `domains/ai/private-draft-offline-trial.md` — [指定企业平台草稿质检：隔离离线试用装配](domains/ai/private-draft-offline-trial.md)
 - `domains/workbench/project-center-overview-read.md` — [Project Center overview read V1](domains/workbench/project-center-overview-read.md)
 - `domains/workbench/task-center-native-run-projection.md` — [任务中心：多来源、多能力的原生运行投影](domains/workbench/task-center-native-run-projection.md)
@@ -338,5 +338,3 @@
 - `platform-support-chatwoot.md` — [Platform customer support through Chatwoot official APIs](platform-support-chatwoot.md)
 
 Every architecture document is explicitly indexed above. 新增、合并或删除合同时同步本索引；当前规则写入已有 owner 的合同，不追加退休记录、历史索引或逐轮评审日志。
-
-- `domains/workbench/cockpit-temu-order-sync.md` — [Temu US 本土/半托管消费者订单手动同步](domains/workbench/cockpit-temu-order-sync.md)

@@ -1,6 +1,6 @@
 # 工作台同步图片到已有 Shopify 草稿
 
-执行 [#1639](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1639)。Independent Architecture。用户于 2026-11-25 同意继续完成已有草稿图片同步。沿用 [店铺授权与创建草稿](shopify-product-draft.md)、[已采用图片上传](shopify-draft-approved-image-transfer.md) 和 [按颜色生成图组](shopify-color-image-sets.md) 的现行边界。此前的创建合同没有授予更新能力。
+> **现行已有草稿同步合同与固定试用记录。** #1639 仍开放，#1640 已合并。[开发店固定样本真实同步](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1639#issuecomment-7287106712) 已验证旧4图保留、追加3图、六规格关联、原操作查回和重启只读；[合并及主线 CI](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1639#issuecomment-7287674261) 通过。正式部署、任意店铺/商品写入、已有配图替换与清除未由该次试用批准。下列从「开工门槛与验证」起为逐阶段独立准入与固定试用增量记录，原 BLOCKED/NOT_RUN/待接线描述按各自时点阅读；不得以历史步骤重启初始化、重复派发或覆盖后续增量（尤其重启只读、无发送记录才可恢复首次确认）。原始记录见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/marketplace/shopify-draft-image-sync.md#L1-L267)。新建草稿沿 [创建合同](shopify-product-draft.md) 和 [已采用图片传输](shopify-draft-approved-image-transfer.md)，不互借许可。
 
 ## 用户结果
 

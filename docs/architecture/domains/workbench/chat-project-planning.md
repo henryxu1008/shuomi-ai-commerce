@@ -1,27 +1,14 @@
 # 从 Chat 生成并确认项目计划
 
-> Design Basis: Independent Architecture
-> Admission Status: IMPLEMENTATION_READY · 独立架构评审未发现阻塞项
-> 执行 [#1743](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1743)，关联 [#298](https://github.com/henryxu1008/shuomi-ai-commerce/issues/298)。基线为 `9486b4b9bdd2d3504df04a10011072b07b1ede31`。
+> **现行项目计划合同。** #1743 仍开放，#1794 已合并，原 35444 普通 Chat「发起项目」入口已验证（[实际记录](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1743#issuecomment-7462163236)），该次未真实生成、可用额度为0；普通计划生成及用户验收仍待对应证据。原独立设计准入与基线见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/chat-project-planning.md#L3-L5)。现行范围由用户确认的项目计划和 #1781 模型解耦约束共同决定，以下 §7–9 为早期固定单次试用的有界合同，不是普通模型选择规则或再次调用许可。
 
 ## 1. 用户结果与产品边界
 
-2026-12-05，用户确认首批从硕米 Chat 发起项目、生成并调整阶段计划、明确确认创建，再从项目中心找回项目和计划。用户要求先核对工作台全部能力的闭环和相互关系。本候选按这条路径扩展 2026-11-18 的[项目入口决定](../../chat-project-actions.md)和 [项目中心 V1](ai-workbench-project-center.md)。项目中心原手工创建继续按自身合同工作。[Chat 原型](https://zhonghaizhong.github.io/shuomi/#/workbench/ai/chat/new) · [项目中心原型](https://zhonghaizhong.github.io/shuomi/#/workbench/ai/projects)
+用户从 Chat 发起项目、生成并调整有序阶段计划、明确确认创建，再在项目中心找回。现行 [在线原型与用户决定](../../../product/final-ui-ia-authority.md)，原手工创建沿 [Project Center V1](ai-workbench-project-center.md)。原 2026-12-05 产品决定及原型入口见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/chat-project-planning.md#L9-L9)。
 
 ### 原型走查与正式承接
 
-| 用户能力 | 原型现场 | 当前可复用能力与缺口 |
-| --- | --- | --- |
-| 硕米 Chat | 普通问答、保存并打开历史会话；示例按工作方式切换；可从知识库、技能库、报告页回到对应模式或带入资料 | 复用会话、草稿、示例填入、获准的单任务和技能入口。项目计划需要独立的生成用途和保存交接 |
-| 项目中心 | 从 Chat 生成计划、确认后在项目中心找回。另用已评估的演示项目验证确认方案后建立三条有顺序的待确认任务，任务中心显示当前项 | 项目中心负责本人项目、现有资料关系和任务进展。需要保存并显示阶段计划；整项目执行属于独立能力 |
-| 任务中心 | 从 Chat 创建的独立任务进入评估；缺资料在待启动显示需要处理；刊登「去确认」回原审核页面。抽查已完成的复盘报告任务，详情保留来源和结果说明 | 复用真实任务、原智能体运行和审核跳转。正式新建的定时计划限单店经营日报 |
-| 知识库 | 从 Chat 生成、核对、保存杯子品牌条目，可在下一次资源选择中引用；条目显示来源待核验 | 现有企业知识及受控商品任务引用可复用。个人知识库的 AI 入库与通用会话引用需要独立产品决定 |
-| 技能库 | 从 Chat 生成、编辑、保存标题方法，能从资源选择中带回；团队入口明示创建、审批、启用和调用当前不可用 | 保留正式技能库已有归属与准确版本，复用已获准执行路径。项目计划可以说明需要哪种方法，实际运行仍以原技能及业务入口为准 |
-| 我的报告 | Chat 审核后本地保存，列表找回；既有复盘报告的「引用」带准确版本和摘要回到 Chat。POD 报告样例缺实际趋势来源 | 复用已支持来源的只读报告快照、收藏和下载。任意会话生成正式报告、报告作为执行资料、项目完工自动出报告均是其他业务链 |
-
-产品关系：Chat 负责描述需求和交流；Project Center 负责组织长期目标、阶段和关联；任务中心展示可处理的实际工作及其原结果；知识库提供可选依据，技能库提供准确版本的处理方法；我的报告保留有明确来源的历史成果。工作可以直接从 Chat 发起单项任务，也可以从各业务入口产生。原型上的长期经营闭环需要真实权限、资料、运行、人工确认和结果回读，演示记录只证明页面衔接。
-
-本批 Must 包含示例填入、用户明确生成、可编辑有序计划、确认时复查资料及归属、一次保存、项目详情及原会话回读。建议阅读和实际任务计数分开展示。待办候选包括项目启动与阶段调度、任务暂停/恢复、项目评估历史、个人知识入库、对话任意报告、团队技能范围及新增定时任务，本批只交付计划到项目的闭环。
+原六入口原型调查及当时缺口见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/chat-project-planning.md#L13-L24)，不作为当前缺口列表。按 [Workbench 导航](README.md) 和原专项合同读取 Chat、Task、Knowledge、Skill、Report；项目计划仅保存阶段、建议与授权引用，不产生任务、资源授权、自动执行或正式报告。项目轮次与逐步执行沿 [项目执行合同](project-execution-flow.md)，不从原型示例推断已开放能力。
 
 ## 2. 正常用户路径
 

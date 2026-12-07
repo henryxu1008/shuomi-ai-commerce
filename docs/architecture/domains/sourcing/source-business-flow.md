@@ -1,10 +1,6 @@
 # #30 / #307 完整来源业务闭环设计
 
-> 归类与时点说明（2026-11-20）：本文保留 [#859](https://github.com/henryxu1008/shuomi-ai-commerce/pull/859) 的冻结设计和历史准入措辞；§4.3.1 后已获用户确认，#859 也已合并。[#30](https://github.com/henryxu1008/shuomi-ai-commerce/issues/30) 仅按来源闭环工程范围关闭；[#307](https://github.com/henryxu1008/shuomi-ai-commerce/issues/307) 仍开放，完整新环境、真实资源隔离与业务运行验收未执行，当前保留环境物理状态未知。#859 使用任务自有数据库与合成身份、来源及基础模块等替身；[#301](https://github.com/henryxu1008/shuomi-ai-commerce/issues/301) 后续关闭仅覆盖源码退休与其限定 RUN-1，不能替代 #307。下文 #849 未合并、#301 保留状态均为当时记录；[#849](https://github.com/henryxu1008/shuomi-ai-commerce/pull/849) 后已合并但不是来源现场验收，旧独立 SHEIN 登录 worker 后由 [#985](https://github.com/henryxu1008/shuomi-ai-commerce/pull/985) 退休，不恢复其实现。Sourcing/SRC 管来源证据与发布回执，Catalog 管固定版本，Collection 管引用，Preparation 管明确转入，Asset 管人工批准；只读 Product inputs 不代表平台已就绪，也不是发布或当前运行授权。
-
-Refs [#30](https://github.com/qq550723504/task-processor/issues/30)、[#307](https://github.com/qq550723504/task-processor/issues/307)；[#301](https://github.com/qq550723504/task-processor/issues/301) 保持 OPEN。
-
-Status: **IMPLEMENTATION_READY / FROZEN**（2026-10-21）。用户已确认 §1–§7（含 §4.3.1 产品/Figma 增量），授权在 #859 同一批次实施，并允许任务自有临时 PostgreSQL 和合成 fixture。独立设计复核 `ba833335ea3aad80aaa8d5ecfc6cf9c825642d3d` 已完成；随后 `7f4baf9e4` 仅移动索引，设计正文不变。唯一产品入口 BLOCKER 由本次用户明确批准解除，见 [准入记录](https://github.com/qq550723504/task-processor/pull/859#discussion_r4331840231)。设计调查基线 main `9983fc6931046872004e546c6fe5b55a6c58ba02`；实施开工同步 main `773389eefe2ded6027a72c9351e9b2aa50bac96b`。下文原提案/待确认措辞保留设计历史，以本段准入决定为当前状态；业务边界冻结。实现、隔离 fixture 验证已授权，合并、部署、真实来源请求/既有实例数据凭据操作及父 Issue 关闭未授权；生产与真实验收仍 NOT_READY / NOT_RUN。
+> **现行来源闭环与冻结合同。** [#859](https://github.com/henryxu1008/shuomi-ai-commerce/pull/859) 已合并；[#30](https://github.com/henryxu1008/shuomi-ai-commerce/issues/30) 仅按工程范围关闭，[#307](https://github.com/henryxu1008/shuomi-ai-commerce/issues/307) 仍开放（完整新环境、真实资源隔离及业务运行验收待证据）。#859 使用任务自有数据库及合成身份/来源/基础模块替身，不证明当前保留环境物理状态。#301 已关闭，旧独立 SHEIN 登录 worker 经 #985 退休；#849 已合并，不代表真实公开采集验收。原独立设计与用户批准 §1–§7（含 §4.3.1）见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/sourcing/source-business-flow.md#L3-L7)。不得恢复已退休路径或把工程关闭当现场验收。商品事实归属以 [Product Domain Contracts](../catalog/product-domain-contracts.md) 为准；本页保留具体来源、转入、人工批准及资料诊断接线与事务义务。
 
 ## 1. 用户结果、产品依据与范围
 
@@ -14,12 +10,7 @@ Status: **IMPLEMENTATION_READY / FROZEN**（2026-10-21）。用户已确认 §1�
 
 公开 1688 获取 **不要求 SourceAccount、Connection、1688 登录或 SHEIN worker**。源账号登记 `pending_connection` 不是采集准入。用户可以沿已有指定商品、按页、关键词或 Browser Capture 入口；本批不增加来源/采集模式。规则开关原语义不变：成功商品都保存，只有用户已开启且匹配的来源才按原计划转入待适配；手动转入仍须确认。
 
-Authority：
-
-- 用户本轮明确的 #30/#307 设计授权；[Greenfield](../../../product/greenfield-no-legacy-migration.md)、[当前系统边界](../../../product/greenfield-no-legacy-migration.md)、[项目边界](../../project-boundaries.md)、[Issue 规则](../../../engineering/issue-driven-development.md)。
-- #30 的 [2026-09-11 决定](https://github.com/qq550723504/task-processor/issues/30#issuecomment-5637305932)：匿名公开获取不依赖账号；#307 正文中“正常授权源账号/店铺”仅适用于实际消费该能力的路径，不能恢复为匿名采集前置。
-- [1688 产品决定](../../../product/decisions/1688-acquisition-scope.md)、[已冻结采集/规则/转入合同](1688-acquisition-figma.md)、[公开浏览器采集](../../1688-server-public-browser-acquisition.md)、[既有计费](1688-acquisition-channel-pricing.md)。
-- [当前 Figma Authority](../../../product/final-ui-ia-authority.md)、[我的供应链及人工来源图批准 §7.3](../../my-supply-chain-shein.md)。复用文件 `tg48P46SSXl6TBy9lZwg63` / 页面 `31:463` 已批准节点：采集 `1905:359`、`3792:1353`、`3792:1390`；我的数据批次 `430:2067`、详情 `3395:389`；转入 `3342:359`；待适配 `3507:1965` / `3507:3143`。本轮实际读取详情/待适配的字体、结构及 tokens，新增 §4.3.1 的独立待确认提案，不修改这些原稿或宣称产品视觉验收。
+产品依据：[Greenfield](../../../product/greenfield-no-legacy-migration.md)、[项目边界](../../project-boundaries.md)、[1688 采集决定](../../../product/decisions/1688-acquisition-scope.md)、[采集与规则/转入合同](1688-acquisition-figma.md)、[公开浏览器采集](../../1688-server-public-browser-acquisition.md)、[计费](1688-acquisition-channel-pricing.md)、[现行在线原型与用户决定](../../../product/final-ui-ia-authority.md)、[人工来源图批准](../../my-supply-chain-shein.md)。匿名公开获取不依赖账号；仅实际消费账号/店铺的路径要求对应授权。原 Figma 节点、历史产品依据及设计授权见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/sourcing/source-business-flow.md#L17-L22)，仅作历史追溯。
 
 Must：准确持久化及 lineage、当前 verified Effective Organization/actor/member、原幂等/UNKNOWN、真实警告、来源图默认未批准、明确人工批准与精确 Asset inventory、刷新后仍可读取及诊断。readiness 仅表示 `product.inputs`，不代表平台规则通过、图片远端字节已验证、可上传或已发布。
 
@@ -31,25 +22,11 @@ Out of Scope：1688 登录/账号池、其它来源或采集模式、AI/图片�
 
 继续复用原 SourceEnvelope/SRC-1、Catalog、Collection、Preparation、SourceApprovalService、Asset repository/inventory 和 `listing/readiness.ProductInputs`。**不新增事实 owner、表、批准身份、状态机、跨库大事务、Saga、IAM 或后台恢复器**。GORM/PostgreSQL 事务、现有 HTTP/Next BFF/Console 组件和 collector/Playwright 继续使用仓库当前实现，不另造底层组件。
 
-本轮生产 Admission=**NOT_READY / 未授权实施**。独立高风险检查只核对 §4–§6 的新装配、权限、原始版本/Asset scope 和副作用边界；已有批准能力引用原证据。用户确认与适用检查完成之前，只能修改本设计、索引和 Issue/PR 元数据。
+原新增窄装配 Independent Architecture 准入已随 #859 完成，原设计期 NOT_READY 不再是已实施能力的开工前置。真实来源、环境、外部操作及 #307 验收仍分别取证。原准入记录见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/sourcing/source-business-flow.md#L34-L34)。
 
 ## 3. 当前入口、owner、调用链与实际缺口
 
-以下为当前基线源码核对，不是本轮运行结果。
-
-| 用户步骤 / 入口 | 当前 contract → implementation → injection → consumer | 判断 |
-| --- | --- | --- |
-| 在线采集 `/workbench/supply/acquisition` 及 operation 详情 | `/api/v1/workbench/sourcing/1688/acquisitions`、`plans` → `app/productsourcing` → `current_application.go` 显式 Product DB/collector/charge port → 同源 BFF/采集页 | 已有，复用模式、计划、原键核实与真实失败；不重新实现采集 |
-| 插件公开页面输入 | Browser Capture payload → sourcing 当前 evidence mapping → 原 publication/UoW | 已有补充入口；不是账号/profile 读取，也不新建另一事实链 |
-| 商品与 lineage 保存 | `product/sourcing` InternalProducer/receipt → persistence sourcing + Catalog writer + Collection publication participant → Product DB 同一 UoW | 已有；operation 是恢复输入，SRC 拥有 evidence/receipt，Catalog 独占 ProductSnapshot，Collection 只保存成员/准确来源引用 |
-| `/workbench/data/mine` 批次/查看商品 | `/api/v1/workbench/collections/items/:item_id` → `collection.Service.ReadItem` → 当前 Collection + bounded Catalog reader → BFF `product-collection` / `CollectionPage` | 已有精确读，验证 org/key/version/publication；前端 contract 已含 sources/warnings，但当前 ProductFacts 未形成完整的来源说明及缺失项展示 |
-| 显式转入/待适配 | 原 Collection 选择 → Preparation transfer/source selector → `composePreparationCore` / `PreparationRoutes` → `/workbench/listing` | 已有无 Store/Asset/Temporal 的窄装配；继续固定原 publication/version，不强制自动转入 |
-| 人工确认来源图片 | `asset.SourceApprovalService` → 原 Asset DB receipt/assets/inventory heads；`supplyapp.SourceImageReader` 重新读取授权来源 | 合同已支持 human_source 和 target=`product`；目前 HTTP 接线在 `buildSupplyChainModule`，其构造同时要求 Store、官方应用、starter/worker 等；Preparation-only 不暴露 images approve/inventory。现有确认 UI 在平台 target editor，普通来源资料闭环缺独立消费位置 |
-| Product inputs readiness | `listing/readiness.ProductInputs` → `readinessinspect.Project` exact Product/inventory 投影 | 规则及有界 DTO 已有；生产调用主要由 Product Agent Tool 消费，没有同一普通来源页面的无 Agent 诊断入口。不能为读取诊断启动 Agent、收费或要求官方店铺 |
-
-架构问题是**已有正确业务能力与完整平台执行装配耦合，当前来源路径不能单独消费**；不是 Source/Catalog 缺另一套保存逻辑。最小补齐是原 owner 的窄装配、严格 transport 和现有页面内的来源/图片/诊断区域。
-
-另外：[#848/#849](https://github.com/qq550723504/task-processor/pull/849) 归原 collector Writer，准确候选 `19e25089e47d05196d9b61179fba417ac09d4b2c` 尚未合并；其 Issue 记录 Chromium 启动修复完成，但真实探测 502/503，保存/计费验收 NOT_RUN。这里引用原 owner 的记录，没有执行探测，也不接手该修复。真实公开来源可用性不由 fixture/设计或匿名浏览器能启动推导。
+原基线七步调用链、源码入口和缺口调查见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/sourcing/source-business-flow.md#L38-L52)；不再作为现行缺口列表。当前沿已有 Sourcing publication/UoW、Catalog 固定版本、Collection 授权读取、Preparation 转入、Asset source approval、Product inputs 只读诊断；实际源码由 [Sourcing 导航](README.md) 与 §4 定位。不要求完整平台执行装配，不凭历史 collector 修复推断真实来源可用。
 
 ## 4. 已确认合同的复用与拟议接线
 
@@ -87,17 +64,7 @@ Out of Scope：1688 登录/账号池、其它来源或采集模式、AI/图片�
 
 ### 4.3.1 Product/Figma 增量提案（待用户确认，不是已批准 Authority）
 
-可编辑提案：[来源素材与资料检查 `8130:2280`](https://www.figma.com/design/tg48P46SSXl6TBy9lZwg63?node-id=8130-2280)，位于同文件/页面的独立新区域，名称明确标注 `#859 / 设计提案`。字体复用当前文件的 Noto Sans SC/Console styles，色彩/间距/圆角绑定原 SUMI tokens；全部为可编辑 Frame/Text/组件实例，没有整页截图底图。该图是深色交互示意，不取消既有浅色主题。商品、图片引用、版本、确认记录和状态均明示为设计示例，不是运行数据。
-
-| 提案节点 / 状态 | 用户操作及可观察结果 |
-| --- | --- |
-| `8131:2291` 未批准 | 显示固定来源版本、候选图片及用途；用户明确选择完整集合后点击“确认采用所选图片”。不提供替换 URL/自报批准或店铺选择 |
-| `8131:2309` 确认并重读 | 仅在原 action 回执确认后显示采用集合/作用版本，再读 Product inputs。刷新恢复当前服务端事实；“重新选择图片”是新的明确动作，不自动改变旧回执 |
-| `8131:2324` 结果待核实 | 保留原 scope/action/选择，冻结新确认；“核实原确认”只沿原 key/载荷核实/重放。无法确认时保持该状态，不显示成功或换新 key |
-| `8131:2330` 批准成功但资料受阻 | 真实显示 source warnings/缺失；允许重新读取诊断，不把图片批准写成整份资料通过 |
-| `8131:2336` 无权限/未配置/依赖不可用 | 明确区分权限拒绝与无法读取；禁止确认，切换企业后清除上一身份资料，不以读取失败推导未批准/就绪 |
-
-关闭面板不取消已提交 action，也不清理未确认意图；回到原 scope 后核实原操作。原始资料只读、待适配操作位置、完整选择/确认、结果核实与错误表达是本次请求用户确认的产品增量。**用户确认该增量之前，生产实施仍 NOT_READY；不得将旧详情/待适配节点或这张提案自行标记为已批准的新写入口。** 确认后将准确节点/语义同步到原 Product Authority，沿同一设计 PR 实施，不新开一轮 UI 产品需求。
+原 Figma 提案及节点、样式和状态矩阵见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/sourcing/source-business-flow.md#L90-L100)；§4.3.1 已获用户批准，现行在线原型为 UI/IA 权威，保留已确认业务语义：固定来源版本/候选/用途、完整选择与明确确认、原回执后重读 inventory 与诊断、UNKNOWN 保留原 action 与选择、依赖失败/无权限区分、切企业清除旧 scope。来源详情仍只读，新增批准入口在待适配来源素材；关闭面板不取消原已提交 action，不清理未确认意图。当前显示不得把批准写成资料或平台已就绪。
 
 ## 5. 权限、事务、幂等与失败边界
 
@@ -116,35 +83,8 @@ Threat Model 沿当前 verified identity/Effective Organization、actor-private 
 
 ## 6. 完整实施、保留/删除矩阵与证据计划
 
-确认后一个主要 PR 连续覆盖下列接缝。范围相关文件预计少于 30，若实际 owner/权限/事务/持久化设计超出本文，先报告具体差异；不为达阈值拆小 PR。没有获准删除新的业务闭包。
-
-| 处置 | 范围 / 当前 owner | 条件 |
-| --- | --- | --- |
-| KEEP | sourcing/SRC/Catalog/Collection 保存、Resource/Commercial、计划/插件/采集器、SourceAccount、Store、当前身份/权限 | 原合同不变；不为本闭环重写或追加账号前置 |
-| EXTRACT（当前代码复用，非 legacy 包装） | app/httpapi 的原 SourceApproval/Asset reader 接线、来源图片选择 UI | 原完整能力与窄模式共用；消费者切到同一 owner 后删除被替代的局部重复接线，不删除业务规则 |
-| ADD/EDIT（当前 owner） | 显式 sourceMaterials 配置/注入及精确 DB 权限校验；原 source routes/BFF 的窄选择；product-inputs 只读 transport；现有 Collection/来源面板及原 pending command | 无新 schema/事实、状态机、计费、后台执行；缺配置如实不可用；不能导出完整上架 routes |
-| RETIRE / 保持缺席 | 已退休 tenantbridge、旧数字 Task/handoff/HTTP/profile、legacy import/migration/fallback | 原 absence/边界 guard 保留；本轮不因旧名字扫描再造删除批次 |
-| KEEP，未获准退休 | 独立 SHEIN 登录 worker、数字账号/Store DB、Redis/Profile/attempt、验证码/取消/health/shutdown、Store 同步及 tenant 查重 | #301 OPEN；既有实例、数据、凭据和部署零操作，不向当前 Organization/Store 接桥 |
-| 不变 | 两套 workflow、inventory/ceilings、依赖/锁、保护规则、#849/#692 与其它 owner 工作区 | CI 用原规则；不新增 trial gate，不把本设计作为其它核心能力前置 |
-
-Legacy decision: **EXTRACT | RETIRE**（仅遇到已登记旧 owner 时适用）；Reusable behavior 为当前纯规则/授权/精确读取及 Asset 批准；Current owner 如上；Cutover/deletion condition 是当前消费者切换且无保留职责。旧持久化/运行态不在删除范围。
-
-最小验证按用户操作覆盖整条链，复用现有测试/fixture，不建设 runner：
-
-1. 保留并按受影响增量复用 `TestAcquisitionBusinessChainPublishesExactVersionsAndObservesRevocation`、`TestAcquisitionBusinessChainRecoversLostResponseUsingFrozenCommand`、`TestAcquisitionMountedCurrentApplicationFullChainAndLiveAuthorization`、`TestAcquisitionMountedHTTPResponseLossAndApplicationRestart`；原 SRC/Collection PG 证据与 source warnings/limits 保持。仅新增缺失的当前 app→BFF→页面→人工批准→readiness 组合断言。
-2. 先用测试捕获新窄装配/权限/来源回执缺口，再实现：无 Store/Agent/Temporal 时可保存、刷新、转入、批准和读诊断；任何平台上传/执行 route 缺席；和完整装配共存时无重复 route/owner。
-3. 跨 org/actor、伪造 URL/版本/来源 ID、撤权或 grant 失败无新写入；批准前 inventory 缺失，人工动作后 exact inventory；同 key 重放、异载荷冲突、丢响应/重启/后续 inventory head 均沿原 owner；source warning 存在时不能冒充 ready。复用 `TestSourceApprovalDoesNotInventAgentIdentityAndBindsEffectiveVersion`、`TestSourceAndAgentInventorySelectionReplacesFullSet` 和 `TestProductInputsRequireScopedApprovedAssetsAndExposeSourceReview`。
-4. 未来获准的任务自有新 PostgreSQL/合成 token/grant/公开 evidence fixture，只能证明代码/组合，不证明真实 ZITADEL、1688 页面、保留环境隔离或用户验收。不得复用可能清理固定项目资源的历史 CHAIN-1 脚本去触碰现存资源，也不为此扩展清理/验收平台；没有任务自有资源权限就保持 NOT_RUN。
-5. 当前浏览器在批准的独立范围操作正常入口；身份与来源替身、真实页面、用户/平台验收分别报告。源码/PR CI/实际 merge push-main CI/环境/产品验收分列；设计阶段全部业务执行 **NOT_RUN**，没有旧 PASS 自动升级。
-
-真实公开 URL 的采集、成功发布的 DATA_ROW 消费、新环境启动及真实身份/素材操作，必须先明确环境/资源归属和独立授权。本轮仅设计，不继承 #856 临时 PG 权限到新任务，也不执行 #849 的真实来源探测。不能要求先取得真实环境 PASS 才允许在已批准架构下开发隔离代码；也不能用隔离代码 PASS 签发 #30/#307 整体验收。
+原实施、保留/删除矩阵、测试用例及现场证据计划见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/sourcing/source-business-flow.md#L119-L140)。#859 已完成原限定工程接线，不重启旧任务、旧独立 SHEIN 登录 worker 或恢复历史 Writer；当前来源 owner 和 §4–5 不变量保持。实际变更复用原 PG、权限、原键、HTTP/BFF、图片批准和诊断测试；无 Store/Agent/Temporal 的窄装配与 full execution 仍须隔离，不重复注册 route 或写入另一事实。真实公开来源与 DATA_ROW 消费、新环境/身份/素材另行授权，#307 仍需全新环境与隔离的实际证据；不复用清理旧固定资源的历史脚本。
 
 ## 7. 交付、准入与停止点
 
-本轮交付本设计、索引及 #30/#307 当前段；历史正文/验收项保留，#301 不关闭。一个 design PR 后可在同一主要 PR 连续实施本用户结果，前提是用户明确确认设计和实施范围、完成 §2 的适用独立准入。设计阶段不派额外 Writer，不重复触发同 SHA 复核，不扩展全局架构。
-
-首轮独立检查在设计 `57af1f5d3` 提出新面板缺少准确 Product/Figma 增量；已先分类 **BLOCKER（生产实施准入层：核心人工批准操作尚无获准入口合同）**。本轮已补 §4.3.1 的具体提案和状态；设计交付继续，但用户确认前不宣称该产品门槛已清除或 IMPLEMENTATION_READY。未变化的业务合同不重开，后续只核对此增量。
-
-独立检查重点是新增可达路径是否只获得原 Preparation/Collection/Asset 权限、只读诊断是否确实无副作用、Product/Asset exact binding/原 action 重放是否成立、窄能力是否与 full execution 隔离。finding 先按 AGENTS 分类；真实跨租户/错误授权、错误批准/数据损坏、重复计费或核心路径无法完成才重新打开相应设计；其它实现细节进 IMPLEMENTATION_TEST，非当前需求进 BACKLOG。
-
-确认后实施完成进入 In Review，集中做一次最终交付检查；原 user flow 的实际入口/操作步骤、准确代码/CI/review、已保存方式、失败与未开放能力交用户验证。未经准确 HEAD 授权不合并，不关闭 #30/#307/#301，不部署/切换/停机/清理，不读既有数据或凭据，不增加内部试用前置。生产仍 **NOT_READY**；本轮实际运行、真实来源、用户/平台验收 **NOT_RUN**。
+原设计评审 blocker、实施授权和停止点见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/sourcing/source-business-flow.md#L144-L150)。#859 已合并、#30 工程关闭，不重复派工或重开已批准设计。现行 #307 保持开放，实际交付按其当前要求核对新环境、原权限/隔离、真实来源和用户路径；未获授权不部署、不停旧服务、不删除数据、不操作既有凭据。只读诊断与人工批准不等于平台可发布。
