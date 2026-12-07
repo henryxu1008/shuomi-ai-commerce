@@ -15,11 +15,12 @@ import (
 
 // Fixed observations use the existing Gateway, limits, audit and History.
 // They do not ask a model to pick a Tool or create a second execution owner.
-func (e *execution) preRead(ctx context.Context, s *flowState) {
+// A successful read asks the caller to check for another missing observation.
+func (e *execution) preRead(ctx context.Context, s *flowState) bool {
 	for _, observation := range s.State.History {
 		if observation.InvocationID != "" {
 			s.stop(agent.StopModelUnknown)
-			return
+			return false
 		}
 	}
 	for _, ref := range e.runtime.config.PreReadTools {
@@ -30,20 +31,22 @@ func (e *execution) preRead(ctx context.Context, s *flowState) {
 			}
 			if found || !agent.ValidID(observation.CallID) || observation.AuditStatus != commercetool.AuditStatusRecorded || !json.Valid(observation.Output) {
 				s.stop(agent.StopAudit)
-				return
+				return false
 			}
 			found = true
 		}
 		if !found {
 			s.Action = agent.Action{Kind: "tool", Tool: ref}
 			e.tool(ctx, s)
-			if s.Next == "model" && s.State.Phase == agent.Running {
+			if s.State.Phase == agent.Running {
 				s.Next = "pre_read"
+				return true
 			}
-			return
+			return false
 		}
 	}
 	s.Next = "model"
+	return false
 }
 
 func (e *execution) model(ctx context.Context, s *flowState) {
