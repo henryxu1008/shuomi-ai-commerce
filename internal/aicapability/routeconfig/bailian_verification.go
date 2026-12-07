@@ -4,6 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
@@ -15,6 +18,32 @@ const (
 	BailianProductPlanningVerificationMode = "product-planning"
 	BailianProductPlanningProbeVersion     = "qwen4-max-responses-product-planning-probe-v1"
 )
+
+const (
+	BailianSellingPointsPlanVerificationMode    = "project-selling-points-plan"
+	BailianSellingPointsContentVerificationMode = "project-selling-points-content"
+)
+
+func BailianSellingPointsProbe(mode string) (aicapability.Operation, string) {
+	switch mode {
+	case BailianSellingPointsPlanVerificationMode:
+		return aicapability.OperationAIWorkbenchChatPlan, "qwen4-max-responses-project-selling-points-plan-v1"
+	case BailianSellingPointsContentVerificationMode:
+		return aicapability.OperationProductContentDecision, "qwen4-max-responses-project-selling-points-content-v1"
+	}
+	return "", ""
+}
+
+func BailianSellingPointsVerificationScope(connection, credentialReference, probeVersion, schemaSHA, priceID, priceVersion string) Scope {
+	identity, _ := json.Marshal([6]string{connection, credentialReference, probeVersion, schemaSHA, priceID, priceVersion})
+	digest := sha256.Sum256(identity)
+	return Scope{OrganizationID: credential.PlatformOwner, Capability: bailianVerificationPrefix + hex.EncodeToString(digest[:])}
+}
+
+func BailianVerificationReferenceScope(reference string) (Scope, bool) {
+	scope := Scope{OrganizationID: credential.PlatformOwner, Capability: reference}
+	return scope, strings.HasPrefix(reference, bailianVerificationPrefix) && scope.Valid()
+}
 
 func BailianVerificationScope(connection, reference string) Scope {
 	return bailianVerificationScope(connection, reference, "qwen4-max-responses-probe-v1")

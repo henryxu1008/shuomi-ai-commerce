@@ -58,6 +58,41 @@ it.each([["short-task","bailian-short-task-verification"],["product-planning","b
  expect(fetch.mock.calls[1][0]).toBe("http://localhost:9000/api/v1/model-route-pricing"+path);
 });
 
+it("binds project selling-point verification to the confirmed stage and price reference",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const path="/platform-channels/"+connectionId+"/bailian-selling-points-plan-verification";
+ const mode="project-selling-points-plan",verificationReference="ai.models.platform-bailian-verification."+"a".repeat(64);
+ const query="?verificationReference="+verificationReference;
+ const identity={expectedMemberId:"member",credentialRevision:"1"};
+ const input={...identity,verificationReference};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const proxy=(req:Request)=>proxyModelRoutePricing(req,"token","maintainer");
+
+ expect((await proxy(request(input,{purpose:"prefetch"},path))).status).toBe(403);
+ expect((await proxy(request(identity,{},path))).status).toBe(400);
+ expect((await proxy(request(input,{},path+query))).status).toBe(400);
+ for(const invalid of [query+"&mode=other",query+"&verificationReference="+verificationReference,"?verificationReference=old"]){
+  expect((await proxy(request(undefined,{},path+invalid,"GET"))).status).toBe(400);
+ }
+ expect(fetch).not.toHaveBeenCalled();
+
+ fetch.mockResolvedValueOnce(new Response("404 page not found",{status:404}));
+ expect(await (await proxy(request(undefined,{},path,"GET"))).json()).toEqual({code:"NOT_FOUND"});
+ const result={connectionId,mode,verificationReference,status:"unconfirmed"};
+ fetch.mockResolvedValueOnce(Response.json({organizationId:"org-a",result}));
+ expect((await proxy(request(undefined,{},path+query,"GET"))).status).toBe(200);
+ expect(fetch.mock.calls.at(-1)?.[0]).toBe("http://localhost:9000/api/v1/model-route-pricing"+path+query);
+
+ const receipt={organizationId:"org-a",actorId:"maintainer",requestKey:"original",result};
+ for(const invalid of [{mode:"project-selling-points-content"},{verificationReference:verificationReference.replace(/a$/,"b")}]){
+  fetch.mockResolvedValueOnce(Response.json({...receipt,result:{...result,...invalid}}));
+  expect(await (await proxy(request(input,{},path))).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ }
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ expect((await proxy(request(input,{},path))).status).toBe(200);
+ expect(JSON.parse(fetch.mock.calls.at(-1)?.[1].body)).toEqual(input);
+});
+
 const credentialResult=()=>({receipt:{organizationId:"org-a",actorId:"maintainer",requestKey:"original",connectionId:"shared",expectedRevision:"0",action:"set-key",connection:{organizationId:"org-a",connectionId:"shared",provider:"openai",channel:"openai-direct",region:"global",account:"account",revision:"1",enabled:true,keyPresent:true,models:[]}}});
 it("forwards a bounded credential command through the original trusted BFF without echoing its Key",async()=>{
  const fetch=vi.fn().mockResolvedValue(Response.json(credentialResult()));vi.stubGlobal("fetch",fetch);

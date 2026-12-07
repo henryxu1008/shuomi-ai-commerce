@@ -1,6 +1,6 @@
 # Qwen 项目卖点两段格式核验
 
-[Issue #1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) · **Independent Architecture / NOT_READY**。设计基线 `1ba5dc72c905e77cead25b79ae7d56b15f599179`。依据 [项目卖点的跨模型业务合同](model-neutral-project-selling-points.md)、[#1804 百炼商品规划核验](bailian-product-planning-verification.md)、[短任务核验](bailian-non-thinking-verification.md)及 [平台渠道与用途发布](platform-model-channels.md)。
+[Issue #1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) · **Independent Architecture / IMPLEMENTATION_READY**。第二轮独立复核绑定设计提交 `b43f3d4bc5617b05ab2cc7179d6b8d83470c9639`，当时文档 SHA-256 为 `47e7431dae07bc3c08cafbaa9d3e28c900b60975451b4446ecf0cbd3eac1f84`。设计基线 `1ba5dc72c905e77cead25b79ae7d56b15f599179`。依据 [项目卖点的跨模型业务合同](model-neutral-project-selling-points.md)、[#1804 百炼商品规划核验](bailian-product-planning-verification.md)、[短任务核验](bailian-non-thinking-verification.md)及 [平台渠道与用途发布](platform-model-channels.md)。
 
 ## 使用者与结果
 
@@ -24,7 +24,7 @@
 
 ## 证据到项目的接线
 
-`RouteConfig` 独立解析同一连接当前价格下的两个服务端回执。两段均需通过、有可信用量，并匹配凭据引用、端点、型号、价目、固定探针版本和各自精确格式摘要。受管百炼证据配置引用两个修订，发布时校验两段都指向现行身份，在原发布 owner 下写入现有 `project-selling-points-v1` 标记。试用企业范围、费用上限和两段用途准入继续使用现有发布与选型。任何单段失效时，仅新卖点合同被视为未就绪，旧用途与余额历史仍可读。
+`RouteConfig` 独立解析同一连接当前价格下的两个服务端回执。两段均需通过、有可信用量，并匹配凭据引用、端点、型号、价目、固定探针版本和各自精确格式摘要。受管百炼证据配置引用两个修订，发布时校验两段都指向现行身份，在原发布 owner 下写入现有 `project-selling-points-v1` 标记。配置接线使用当前 `modelRoutePricing.bailianTextEvidence` 记录的 `projectSellingPointsVerification` 对象，将原页面取得的两段修订分别填入 `planningRevision` 和 `contentRevision`。核验按钮只保存并展示回执，维护者继续按原部署配置和发布权限接入。试用企业范围、费用上限和两段用途准入继续使用现有发布与选型。任何单段失效时，仅新卖点合同被视为未就绪，旧用途与余额历史仍可读。
 
 把两段修订纳入卖点派生路线的同一资格摘要，在报价、确认及最终出站重读。规划和生成从同一现行发布读取并计算同一个摘要；分别冻结各自准确业务版本与发送参数。不要把两段新增资格写进旧用途的基础摘要。配置标记、#1804 普通规划探针、历史用途测试和旧商品使用回执无法单独授权本扩展。同键 UNKNOWN 继续读原调用用量及账本，不因证据断开、重新核验或价格更新调用其他计划。新能力发布后若撤回，原发布 owner 暂停新路径，已经发出的记录仍按原快照和结果恢复。
 

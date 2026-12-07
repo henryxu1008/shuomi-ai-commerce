@@ -98,6 +98,7 @@ it("retains both existing verification modes when the backend lacks the new rout
  const client=prepare(),connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
  const fetch=vi.fn(async(url:string)=>{
   if(url.endsWith("/bailian-product-planning-verification"))return new Response("404 page not found",{status:404});
+  if(url.includes("/bailian-selling-points-"))return Response.json({code:"NOT_FOUND"},{status:404});
   const result={connectionId,status:"not-started",...(url.endsWith("/bailian-short-task-verification")?{mode:"short-task"}:{})};
   return Response.json({organizationId:scope.organizationId,result});
  });
@@ -109,6 +110,51 @@ it("retains both existing verification modes when the backend lacks the new rout
   "/platform-channels/"+connectionId+"/bailian-product-planning-verification","1"])?.status).toBe("error"));
  expect(screen.queryByRole("region",{name:"商品规划格式"})).not.toBeInTheDocument();
  expect(screen.queryByText("暂时无法读取验证结果。")).not.toBeInTheDocument();
+ client.clear();
+});
+
+it("confirms each selling-point format separately and only reads after an uncertain send",async()=>{
+ const client=prepare(),user=userEvent.setup(),connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const prior="ai.models.platform-bailian-verification."+"a".repeat(64);
+ const current="ai.models.platform-bailian-verification."+"b".repeat(64);
+ const content="ai.models.platform-bailian-verification."+"c".repeat(64);
+ let repriced=false;
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  const result=(data:object)=>Response.json({organizationId:scope.organizationId,result:{connectionId,...data}});
+  if(!url.includes("/bailian-selling-points-")){
+   if(url.endsWith("/bailian-product-planning-verification"))return Response.json({code:"NOT_FOUND"},{status:404});
+   return result({status:"not-started"});
+  }
+  const planning=url.includes("/bailian-selling-points-plan-verification");
+  const mode=planning?"project-selling-points-plan":"project-selling-points-content";
+  if(init.method==="POST"){
+   repriced=true;
+   return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+  }
+  const original=url.includes("?verificationReference=");
+  return result({mode,status:original?"unconfirmed":"not-started",
+   verificationReference:planning?(original||!repriced?prior:current):content,
+   ...original?{}:{quote:{priceId:"price",priceVersion:repriced?"new":"old",
+    maximumOutputTokens:planning?64:96,maximumReferenceCostMicros:planning?17280:18240}}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><BailianVerification scope={scope} member="member" connectionId={connectionId} revision="1" canStart/></QueryClientProvider>);
+ const plan=within(screen.getByRole("region",{name:"项目卖点规划格式"}));
+ const generate=within(screen.getByRole("region",{name:"项目卖点生成格式"}));
+ await user.click(await plan.findByRole("button",{name:"核验卖点规划格式"}));
+ const dialog=within(screen.getByRole("dialog",{name:"核验项目卖点规划格式"}));
+ expect(dialog.getByText(/¥0\.01728/)).toBeVisible();
+ expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+ await user.click(dialog.getByRole("button",{name:"开始验证"}));
+ expect(await plan.findByText("本次结果未能确认，请核对百炼用量记录。")).toBeVisible();
+ await user.click(plan.getByRole("button",{name:"读取原核验结果"}));
+ await waitFor(()=>expect(fetch.mock.calls.some(([url,init])=>url.endsWith("?verificationReference="+prior)&&init?.method!=="POST")).toBe(true));
+ expect(generate.getByRole("button",{name:"核验卖点生成格式"})).toBeEnabled();
+ await user.click(plan.getByRole("button",{name:"读取当前价目的核验"}));
+ expect(await plan.findByRole("button",{name:"核验卖点规划格式"})).toBeEnabled();
+ const sent=fetch.mock.calls.filter(([,init])=>init?.method==="POST");
+ expect(sent).toHaveLength(1);
+ expect(JSON.parse(sent[0][1]?.body as string)).toEqual({expectedMemberId:"member",credentialRevision:"1",verificationReference:prior});
  client.clear();
 });
 
