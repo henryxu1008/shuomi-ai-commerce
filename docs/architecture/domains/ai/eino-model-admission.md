@@ -1,17 +1,8 @@
 # Eino 多厂商模型按需接入：最小设计候选
 
-> 2026-11-05 阶段更新：用户已确认[独立 UI 合同](channel-credentials-ui.md)的 D1–D3，该边界已完成适用架构复核并单独获原唯一 Writer 实施授权；源码/离线隔离自检与既有 Codex 自动最终复核维护在 PR #1096。本文“没有企业网页自助 BYOK/仍走原维护入口”仅记录原多厂商阶段，当前允许受控企业 UI 增量；唯一凭据 owner、用途/预算和一套计费保持。不操作真实 Key，不迁移/合并/部署/关单或调用模型；运行与产品验收 NOT_RUN。
-
-状态：**IMPLEMENTATION_READY / FROZEN**（2026-11-04）；用户已授权同一Writer按冻结设计实施；范围内实现与离线/隔离自检已形成候选，IT1–IT6的准确HEAD、证据与自动最终评审状态维护在PR。准确设计HEAD及自动评审证据维护在PR #1093。
-Design Basis：**Independent Architecture**。本候选涉及模型用途/输入合同、新 provider 协议和计量准入，不能沿用 #1078/#1089 的 Ready 代替本次准入。
-Refs [#134](https://github.com/henryxu1008/shuomi-ai-commerce/issues/134) / [#128](https://github.com/henryxu1008/shuomi-ai-commerce/issues/128)。
-
-用户已认可空业务数据设计，准确设计HEAD已通过CI和Codex自动文档评审；现授权原唯一Writer在原工作区/PR先补离线回归，再最小实现、自检和维护PR。完整候选Ready触发Codex自动评审，不新增人员或重复评审；不合并、部署、关单或执行真实操作。
-原工作区继续使用；本地设计分支 codex/issue134-eino-model-admission-design 从实际 main d80d7b1e01c1e91dd47a3c61272f23b8f2b5ce68 起步，保留原分支和全部实例/数据/会话。
-工程基线的 Eino v0.9.21、GenAI v1.72.0 与 Go 1.26.0 不因本候选自动升级。
-本文D1/D2仅标识本候选的协议与输入设计，不覆盖凭据/Flare等文档中已批准的同名决定。
-用户已明确没有历史数据；本轮按全新安装、空业务数据设计，不承接旧协议、旧输入格式或旧业务记录。
-既有版本和回归记录仅作工程依据，不构成旧格式读取、迁移、双读或兼容义务。新系统在当前合同内产生的调用仍须幂等、防重复计费并可故障恢复。
+> **现行合同：IMPLEMENTATION_READY / FROZEN**。原 [#1093](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1093) 多厂商 Eino 准入与 [#1096](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1096) 受控渠道凭据 UI 均已合并；准确交付及隔离证据见原 PR。模型定义、协议/用途资格、凭据与预算保持原 owner；受控企业自有渠道及平台渠道的不同计费遵循[模型与服务](model-and-services.md)、[企业自有用量合同](enterprise-owned-model-usage.md)，模型配置化与业务合同解耦见 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)。ADK 统一运行选型见[运行合同](../../product-agent-runtime-contract.md)及 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)，不由本合同扩大模型或工具许可。
+>
+> 原 Independent Architecture、D1/D2 局部决定、冻结版本及 2026-11-04/05 实施授权见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/ai/eino-model-admission.md#L3-L14)。D1/D2 不覆盖凭据/Flare 等其他同名决定；按全新安装基线，不承接旧格式/协议，不增加迁移或双读义务；已产生调用仍按原键幂等、计量及故障恢复。原 Eino v0.9.21、GenAI v1.72.0、Go 1.26.0 为设计基线，不授权升级。下文候选/开工及旧自助 BYOK 限制按当时时点解释，后续增量以其原合同为准；合并不证明全部模型/用途、真实运行、费用或产品验收。
 
 ## 1. 用户结果、范围和产品依据
 
