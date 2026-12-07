@@ -6,7 +6,7 @@ Give every v3 provider, staging, or publication effect that cannot be terminaliz
 
 ## Context
 
-The main image-agent workflow must not project `cancelled` while an external effect is still claimed or its outcome is unknown. Keeping the main workflow open forever is not sufficient: the existing Update-based retry actions are unavailable when the effect proof is corrupt or only permits `cancel`. Recovery therefore moves to a separate Temporal workflow with an idempotent workflow identity.
+The main image-agent workflow must not project `cancelled` while an external effect is still claimed or closure is unproved; a durable unknown/blocked outcome is not proof of no dispatch or permission to repeat the effect. Keeping the main workflow open forever is not sufficient: the existing Update-based retry actions are unavailable when the effect proof is corrupt or only permits `cancel`. Recovery therefore uses a separate Temporal workflow with an idempotent workflow identity, under the same ImageAgent effect owner rather than a second state machine.
 
 ## Decision
 
@@ -18,7 +18,7 @@ The recovery workflow owns reconciliation and terminalization only. It never inv
 
 - Main workflow: detects unsafe cancellation, persists blocked state and `recovery_requested`, then starts the recovery workflow with a deterministic ID.
 - Recovery workflow: reconciles the exact effect identity; it may call artifact-store recovery, staging transitions, publication lease renewal/finalization/completion, and effect repositories, but not provider generation.
-- Worker registration: recovery workflow and its activities are registered on the existing image-agent queue first; a later isolated queue is allowed but not required by this slice.
+- Worker registration: recovery workflow and its activities use the current organization-scoped ImageAgent worker/queue. The original manual/raw queue rollout is historical; #994 retired that runtime. Do not create another queue merely for this design.
 - API/application: exposes an authenticated `RecoverEffect` command for explicit re-drive. Authorization requires the same tenant/owner scope as the run plus the existing image-agent recovery permission; the client cannot supply workflow IDs, tenant IDs, or provider inputs.
 
 ## Lifecycle
@@ -45,7 +45,7 @@ The recovery workflow owns reconciliation and terminalization only. It never inv
 - Failure tests prove start failure persists blocked/recovery-start-failed and never persists `cancelled`.
 - Reconciliation tests cover lost claim/completion responses, cancellation, worker restart, and recovery bundle rehydration.
 - Authorization tests prove cross-tenant/owner recovery is rejected and client-supplied workflow/provider fields are ignored.
-- A Temporal workflow replay fixture covers the new parent decision and preserves legacy histories without recovery-start commands.
+- Replay fixtures preserve supported current protocol markers and the recovery completion signal boundary; [#1001](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1001) supersedes the original legacy-default-history replay commitment. Current effect recovery and exact identity remain mandatory.
 
 ## Non-goals
 

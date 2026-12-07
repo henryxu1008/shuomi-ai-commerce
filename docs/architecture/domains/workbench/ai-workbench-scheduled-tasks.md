@@ -10,7 +10,7 @@
 
 ## 1. 产品结果、边界和用户路径
 
-有权使用当前企业 AI 工作台的成员，按文首现行开放范围安排一次预约或有边界的每日／每周计划；关闭浏览器后由后台产生原业务任务。任务中心展示计划、下一次时间、触发及原运行结果。已有商品内容计划继续沿原 BusinessTask、AgentRun/Review 和人工采用合同执行；日报沿原报告 owner。
+有权使用当前企业 AI 工作台的成员，新建仅限[单店经营日报](scheduled-store-daily-report.md)的单次或有界每日计划，关闭浏览器后由后台保存报告。任务中心展示计划、下一次时间、发生记录及原结果。已有商品内容计划按原一次／每日／每周及冻结 BusinessTask、AgentRun/Review、人工采用合同保留；通用时间规则不扩大当前新建范围。
 
 原 #1244 历史内容计划验收路径（不作为当前新建许可）：选择一件有权访问、来源与 Catalog 版本可核实的已保存商品 → 选择内容本地化的字段及目标语言 → 看到确切时区、预约时间、对象与预算 → 显式保存计划 → 关闭浏览器 → 到点后台复核权限并生成唯一业务任务 → 打开原任务中心找到结果和提案 → 人工处理。
 
@@ -24,15 +24,7 @@
 
 ## 2. 现状与缺口
 
-以下为 #1244 开工前的历史源码差距，不是当前未实现清单；现有实现入口见 §9。
-
-- `internal/aiworkbench/service.go` 的 `Confirm` 经当前用户身份、当前提案及 `PreparedTask` 固化 BusinessTask 并立即 `Start`。同一个 proposal 只能确认一次，不能由定时器定期重放。
-- `internal/aiworkbench/selection.go` 已支持 `product.content.localize`；工作台会话及执行范围受限于原商品、项目／店铺和当前组织权限。
-- `internal/integration/persistence/aiworkbench/schema.sql` 的原 BusinessTask 有 Chat/Message/Proposal 祖先约束。不能为了定时绕过它，或伪造最新消息／伪造提案。
-- 现有 `internal/platform/temporal/client.go` 与 Temporal SDK 可复用；当前代码未提供面向用户的 Workbench Schedule owner。
-- 请求执行路径依赖当前 HTTP 身份；现有 Agent worker 的无 JWT 复核模式是可借鉴端口，不等于定时任务权限已经接好。
-
-以上说明：**定时计划不是复用一次 Chat Confirm 的重复按钮**，而是新建可验证的、有限授权的持久计划，再由它每次产生精确的一次性执行意图。
+原 #1244 开工前的 Chat 祖先、定时来源、可信后台身份及 Temporal 接线缺口见 [原冻结设计及历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/workbench/ai-workbench-scheduled-tasks.md#L27-L35)。实际工程范围已关闭，现行入口见 §9；定时计划不是重复调用 Chat Confirm，也不保存 JWT 或伪造 Chat/Proposal。
 
 ## 3. Fact owner、合同、注入和消费者
 
@@ -101,14 +93,7 @@
 
 ## 3.3 明确的实施门禁
 
-上述四项均按本轮 reviewer 的 `BLOCKER` 分类。正式 Writer 还必须给出：
-- 同一个 Workbench 数据库/当前 installer 中的 source CHECK、复合 FK、唯一 slot + plan 占用 CAS 草案及测试；
-- 独立的后台 application 注入路径、原内容运行执行身份与最近发送门禁；
-- 模式矩阵及定时 `ManualReviewOnly` 防自动采用的运行验证；
-- 按原 Run/资源真实 receipt 核验的释放条件及 UNKNOWN 恢复；
-- 单次预算上界来源与有限次数的真实配置校验。
-
-架构评审需明确上面已冻结的选择是否覆盖现有 Must。**架构已按用户批准的 👍 规则达到 `IMPLEMENTATION_READY`；可以在本 Delivery Batch 开始正式实现。** 所有实现期风险仍需实证验证，不能将 CI 或设计准入冒充真实执行成功。
+原 #1245 准入、source CHECK/复合 FK、唯一槽及占用 CAS、后台身份、ManualReviewOnly、原回执释放及有限预算的实施门禁见 [原冻结设计及历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/workbench/ai-workbench-scheduled-tasks.md#L104-L111)。原 §3.2 四项冻结处置与 §7 回归义务仍有效；#1244 已交付限定工程及原试用，不作为重新开工清单，不据 CI 推断现行运行。
 
 ## 4. 输入、身份、快照和授权
 
@@ -162,9 +147,7 @@ UI 在“AI 工作台 → 任务中心”提供计划区、创建/编辑表单�
 
 ## 8. 设计评审待定点 / 当前权限
 
-独立 reviewer 需冻结：一次性调度编辑/取消与 SDK 版本行为；计划/触发 schema 的约束、CAS 与唯一索引；计划授权有效期及有限次数/单次最坏费用界的原资源事实依据；周期的 latest/fixed 选择；§3.2 B3 的原回执释放证明可执行性；跨 Workbench/Agent owner 的交接与 UNKNOWN；最小限度的 server-created BusinessTask 扩展及注入/consumer。
-
-Threat Model 仅覆盖本批新增的后台执行权、跨租户访问、持久来源及原资源副作用；不扩大原 Accepted Risk、不建设第二权限体系。**当前架构状态 IMPLEMENTATION_READY（按用户本次确定的 👍 准入规则）；实现候选及证据见 §9，产品验收未完成。** 不授权真实模型调用、保留实例部署、真实业务数据修改、合并或 Issue 关闭。
+原独立评审待定点、Threat Model 和准入权限见 [原冻结设计及历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/workbench/ai-workbench-scheduled-tasks.md#L165-L167)。#1244 已关闭、原冻结边界仍有效；不新增 Accepted Risk 或第二权限系统。新改动只按实际影响验证 §3.2、§5、§7 和原专项合同。不授权部署、真实模型调用、数据修改、合并或关单。
 
 ## 9. 当前实现映射与验证边界（2026-11-12）
 
@@ -177,6 +160,6 @@ Threat Model 仅覆盖本批新增的后台执行权、跨租户访问、持久�
 - 未提交命令的确定拒绝仍归原 `scheduled_plan_commands` owner：成功 create 与 `COMPLETED` 回执同事务、同 scope/key 锁保存；`REJECTED` 回执与成功提交竞争同一锁，阻止旧在途请求稍后提交。成功回执保留非空 plan/scoped FK/正 revision，拒绝回执只能空 plan/零 revision，不能伪造业务计划。只在拒绝决定已提交或已持久读回后返回 `commandAccepted:false`，提交回执未知不发证明；权限和依赖读取失败不写确定拒绝。前端只凭准确否定证明退休已有 unknown。拒绝及成功领取共用同锁的漏槽推进，256 槽尚未补齐时不提前写较晚 BLOCKED。
 - 真 PostgreSQL 的原子失败回滚、来源约束、CAS、未决公平扫描、提交后最终读回 503、两种来源和 Chat 项目范围、撤权/停用及 UNKNOWN 测试已执行；真 Temporal dev server 已验证登记、暂停/恢复、准确 nominal slot 和旧 revision 不覆盖。模型 transport 为合成隔离 fixture，无真实 provider 调用。准确 HEAD、最终 CI 和独立增量复核记录在 PR。
 
-2026-11-15用户批准完整编辑和复制新建，原“只改时间/冻结来源及次数”的局部限制由[编辑与复制增量合同](scheduled-plan-edit-copy.md)替代。新设置只影响后续执行；旧任务、历史、原预算/预留及其恢复责任不变。增量已独立评审IMPLEMENTATION_READY，运行和用户试用仍须分别记录。
+完整编辑与日报复制增量 [#1299](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1299) 已合并，替代原只改时间的局部限制；[#1297](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1297) 仍开放，实际试用与用户验收分别取证。未来设置不得改写历史任务及其授权范围、原费用、预留或恢复责任。
 
 操作、显式 opt-in 配置及未开放能力见[定时任务运行说明](../../../operations/user-guides/ai-workbench-scheduled-tasks.md)。本节不签发用户验收或实例部署结论。

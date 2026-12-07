@@ -2,6 +2,8 @@
 
 ## Context
 
+Current scope: the original run-level usage authorization and effect-accounting contract, not the enterprise commercial balance ledger. [Current product image contract](product-image-agent.md) and [fixed image-generation resource receipts](source-white-background.md) govern actual platform-channel point reservations/member limits and applicable enterprise-owned channel usage. Do not equate cost micros, image/model-call limits or estimated usage with AI points; do not impose historical platform-channel pricing on enterprise-owned routes. The original context below is historical, not a current implementation gap.
+
 PR #239 introduces a recoverable v3 image-generation workflow. The run model
 already exposes configured limits and usage, but those values are currently
 descriptive only: the Temporal start payload drops the budget, the workflow
@@ -24,7 +26,7 @@ effects, not as display metadata.
   worker loss, database failure, and ambiguous provider outcomes.
 - Publish committed run usage to the existing projection without using a
   remote metering service as the correctness lock.
-- Preserve frozen v2 Temporal wire contracts and old v3 histories.
+- Preserve the supported current organization V3 contracts and original applicable version markers; [#994](https://github.com/henryxu1008/shuomi-ai-commerce/pull/994) and [#1001](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1001) retire old raw/manual paths and default-version replay, not the current budget and effect facts.
 - Close the other active PR #239 review findings at their owning boundaries:
   shared AI identity, durable identifier grammar, retry command acceptance,
   and healthy SSE connection retention.
@@ -80,7 +82,7 @@ reserved upper bound. If it cannot quote a trustworthy upper bound, a
 cost-capped run is blocked before the provider call with
 budget_quote_unavailable.
 
-The initial ProductImage adapter quotes the existing operation graph:
+The following initial ProductImage operation graph is historical and applies only to its original authorized scope. Current native single-image and full-set routes follow their exact admitted quote and capability contracts; no extra extraction, repair or model invocation is authorized by this list:
 
 - main: subject extraction plus white-background rendering;
 - scene, detail, selling point, and size: scene rendering;
@@ -154,10 +156,7 @@ absolute deadline. Reaching a deadline cannot prove an in-flight remote call
 did not execute, so a timeout after dispatch becomes unknown rather than
 released.
 
-New workflow fields are additive and presence-aware. Histories without a
-policy version follow the legacy uncapped interpretation. Frozen v2 payloads,
-activity names, and behavior are unchanged. New budget behavior is selected
-through a new Temporal version marker before it affects workflow decisions.
+Current workflow fields retain their original presence-aware encoding and supported version checks. The original uncapped default-history and frozen v2 replay commitments are [historical](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/image-agent-budget-authorization.md#L157-L161) under #994/#1001. Preserve the current explicit budget-authorization false facts and exact quote/admission semantics; never infer new uncapped execution from a missing retired marker or re-create the old selector.
 
 ## Failure and recovery matrix
 
@@ -215,6 +214,8 @@ the browser-managed Last-Event-ID header.
 
 ## Implementation slices
 
+Original delivery sequence only, not a new implementation backlog. Current source and applicable verification follow the supported contracts and original delivery evidence.
+
 1. Shared identifier validation, identity-envelope propagation, accepted retry
    transport, and SSE connection retention. These are independently testable.
 2. Usage policy types, optional transport semantics, quote/receipt contracts,
@@ -225,7 +226,7 @@ the browser-managed Last-Event-ID header.
    crash-recovery behavior.
 5. Projection exposure, integration verification, and inline review closure.
 
-Each slice must be independently green and compatibility preserving. No
+The original slices required independent verification and compatibility within their then-supported scope. Current regression requirements follow the approved retirement boundary. No
 production rollout, deployment, migration execution, or billing-provider
 enablement is authorized by this design.
 

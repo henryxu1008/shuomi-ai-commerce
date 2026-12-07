@@ -6,7 +6,7 @@ Make Image Agent v3 cancellation and elapsed-budget handling preserve a durable 
 
 ## Scope and compatibility
 
-This change applies only to new v3 Temporal histories. A new version marker keeps all previously recorded histories on their current deterministic path. No provider reconciliation API, provider-result lookup, or production deployment is included.
+Original provider-only finalization contract, subsequently extended by [effect terminalization](image-agent-effect-terminalization.md) and [effect recovery](image-agent-effect-recovery.md). Current organization V3 execution retains its original version markers and obligations; [#994](https://github.com/henryxu1008/shuomi-ai-commerce/pull/994) and [#1001](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1001) retired the old manual/raw execution paths and historical default-protocol replay commitment. This document does not authorize restoration, deployment or new provider reconciliation capabilities.
 
 The existing provider-neutral effect repository remains the durable authority for provider claim, budget reservation, settlement, proven non-dispatch, and unknown outcomes. The implementation reuses its existing transitions rather than adding provider-specific storage.
 
@@ -16,13 +16,13 @@ The existing provider-neutral effect repository remains the durable authority fo
 
 `DeadlineAt` is the last instant at which a provider call may be dispatched. It is not the activity deadline.
 
-For a budgeted v3 slot, the child workflow gives `ExecuteSlotV3` an activity `StartToCloseTimeout` of `min(10 minutes, remaining dispatch time + 60 seconds)`. The 60-second reconciliation grace is a fixed, bounded interval. The provider call continues to use a context whose deadline is exactly `DeadlineAt`.
+The original ten-minute cap is [historical](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/image-agent-effect-finalization.md#L19) and superseded by the [terminalization timeout contract](image-agent-effect-terminalization.md#timeout-contract). The fixed 60-second finalization grace does not extend the original provider dispatch deadline.
 
 If the provider context returns a proven pre-dispatch failure, the activity records `provider_not_dispatched` and returns the existing retryable stable code. If it returns any ambiguous error, including cancellation or provider-deadline expiry after the provider boundary, the activity persists `provider_outcome_unknown` and retains an unknown budget reservation when applicable. If it returns generated output, it settles the usage before later staging steps.
 
-All repository writes that finalize a claimed provider effect use a derived 60-second finalization context that preserves request identity but is detached from the Temporal activity's cancellation signal. This context is used only for durable effect/budget transitions; it is never used to invoke a provider, upload artifacts, or continue publication.
+All repository writes that finalize a claimed provider effect use the original bounded 60-second finalization context, preserving request identity but detached from activity cancellation. The former provider-only restriction is superseded by [terminalization](image-agent-effect-terminalization.md): recovery-bundle preservation and deterministic staging/publication finalization may use that same bounded context. It never starts a provider request or extends dispatch authority.
 
-If the detached finalization write itself cannot complete in the bounded interval, the activity returns an error and the effect remains claimed. The parent does not write a terminal cancellation projection. A later explicit recovery path must inspect that durable claim; the implementation must not invent a successful or cancelled outcome.
+If the detached finalization write itself cannot complete in the bounded interval, the activity returns an error and the effect remains claimed. The parent does not write a terminal cancellation projection. The [effect recovery contract](image-agent-effect-recovery.md) owns the durable handoff for claims that cannot be terminalized; never invent a successful or cancelled outcome.
 
 ### 2. Cancellation becomes a two-step command saga
 
@@ -30,7 +30,7 @@ An accepted cancel command records its normal pending-command receipt and sets a
 
 The parent workflow stops launching new slot children and requests cancellation of in-flight children. It then waits for every started child to complete. The v3 child activity has the reconciliation grace described above, so each activity has time to durably record its provider-effect outcome after provider cancellation or expiry.
 
-After every in-flight child has completed, the command saga writes the terminal cancelled projection. The public cancellation update returns after Temporal accepts the command rather than waiting for completion; the workbench observes the pending command and terminal state through projection/SSE. A cancellation that cannot finish finalization remains a resumable pending command and must not report a cancelled run.
+Only after every started child satisfies the durable effect-closure predicate may the command saga write the terminal cancelled projection; completion of the child alone is insufficient. The public cancellation update returns after Temporal accepts the command rather than waiting for completion; the workbench observes the pending command and terminal state through projection/SSE. A cancellation that cannot finish finalization remains a resumable pending command and must not report a cancelled run.
 
 ### 3. Terminal intent distinguishes reversible and irreversible work
 
@@ -47,7 +47,7 @@ A failed action that has not crossed an irreversible boundary may still be super
 - A provider outcome that cannot be proved absent or settled becomes `provider_outcome_unknown`, which remains cancel-only.
 - Budget accounting changes only through the existing transactional effect repository methods.
 - A completed external approval is never reclassified as cancelled. Its matching approval action remains the only recovery command until the completed projection is durable.
-- All new workflow decisions are version-gated; old histories retain their exact activity timeout and terminal-intent behavior.
+- Preserve current applicable workflow version gates and deterministic current-protocol replay; retired history branches are not reintroduced.
 
 ## Tests
 
@@ -57,6 +57,6 @@ Tests must first reproduce each failure before implementation:
 2. A `DeadlineAt` reached during provider execution leaves reconciliation grace for the durable unknown transition; no activity timeout may map it to `slot_execution_failed` first.
 3. Publication success followed by a completed-projection failure rejects a different cancel action and permits only resume of the original approval without republishing.
 4. A failed terminal projection before any irreversible external effect can still be superseded by cancellation.
-5. Replay tests prove that prior histories use their pre-finalization behavior and new histories select the new protocol.
+5. Replay checks preserve supported current protocol markers and reject retired historical protocol branches as required by #994/#1001. Original pre-finalization replay obligations remain historical evidence.
 
 Focused activity, child-workflow, parent-workflow, memory/GORM repository, and history-replay tests are required. Full local and remote CI remain separate verification gates.

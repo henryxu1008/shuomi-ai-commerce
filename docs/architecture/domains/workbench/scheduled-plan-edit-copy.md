@@ -1,6 +1,6 @@
 # 定时任务：编辑计划与复制新建
 
-> Design Basis: Independent Architecture / IMPLEMENTATION_READY for #1297. [原评审及阶段记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10cb10165e8627b5d1bdbac89d9326927bfa8cfd/docs/architecture/domains/workbench/scheduled-plan-edit-copy.md#L3-L9)，[交付与用户验收状态](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1297)。原 PR 已合并并获准更新原试用实例；不推断当前现场或用户验收完成。
+> Design Basis: Independent Architecture / IMPLEMENTATION_READY for #1297. [原评审及阶段记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10cb10165e8627b5d1bdbac89d9326927bfa8cfd/docs/architecture/domains/workbench/scheduled-plan-edit-copy.md#L3-L9)，[交付与用户验收状态](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1297)。[#1299](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1299) 已合并（[原合并记录](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1297#issuecomment-6891320631)），#1297 仍开放，原试用实例更新不等于用户签收。历史内容任务按其冻结 ExecutionRequest 和原 Chat 背景授权读取，不以修改后的未来目标代替；原在途及旧回执保持。
 
 ## 当前产品开放范围（2026-11-15最新决定）
 

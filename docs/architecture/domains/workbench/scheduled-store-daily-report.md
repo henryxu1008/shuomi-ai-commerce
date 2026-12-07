@@ -1,6 +1,6 @@
 # 定时生成单店经营日报：无模型执行与幂等保存
 
-> Design Basis: Independent Architecture / IMPLEMENTATION_READY for #1279. [原设计阶段与时点证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10cb10165e8627b5d1bdbac89d9326927bfa8cfd/docs/architecture/domains/workbench/scheduled-store-daily-report.md#L3-L6)；[#1279](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1279) 记录 #1280/#1287 合并、单独授权的原 35444 更新及单次真实 Temporal 日报保存/刷新/下载实测。实测缺完整财务/订单来源，不证明平台实时完整数据或用户验收；当前现场未重新核实。新建/复制与既有计划保留规则统一见[定时任务主合同](ai-workbench-scheduled-tasks.md)，本文仅定义无模型日报业务与两库恢复。
+> Design Basis: Independent Architecture / IMPLEMENTATION_READY for #1279. [原设计阶段与时点证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10cb10165e8627b5d1bdbac89d9326927bfa8cfd/docs/architecture/domains/workbench/scheduled-store-daily-report.md#L3-L6)；[#1279](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1279) 记录 #1280/#1287 合并、单独授权的原 35444 更新及单次真实 Temporal 日报保存/刷新/下载实测。[#1279 关单记录](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1279#issuecomment-7058912205) 已确认原单次真实触发、无模型保存、刷新/下载及恢复扫描后仍各一份，并于 11 月 20 日只读找回同一日报。该限定验收不覆盖真实店铺经营数据完整性、平台取数、生产运行或当前现场。新建/复制与既有计划保留规则统一见[定时任务主合同](ai-workbench-scheduled-tasks.md)，本文仅定义无模型日报业务与两库恢复。
 
 ## 1. 产品决定、范围与验收结果
 
@@ -16,14 +16,7 @@ Threat Model：不信任浏览器传入的 org/member/role、计划成功或后�
 
 ## 2. 当前能力和真正缺口
 
-以下是原 #1279 开工前的历史基线，不是当前未实现清单；实际实现入口见 §12。
-
-调查基线 `main@e33501300a33495075a231710f00c9bd3a653d35`；相关定时/经营/报告后端代码与现有 35444 后端版本一致。原 35444 的只读配置调查显示已有 schedules、经营驾驶舱、报告中心，观察模块为 preparationOnly；诊断模型 policy 为零、正式 Supply 未配置。配置存在不是本轮运行/数据验收。本轮不再次访问或变更该实例。
-
-- `aiworkbench.ScheduledPlanDraft.Selection.Valid()`、scheduled_plans 的 kind CHECK、正数 AI 预算及 `prepareScheduledExecution` 都强绑定商品内容。Dispatch/Reconcile 和 availability 又要求 Product Agent。因此增加下拉菜单不足，不能把日报伪装商品/AgentRun。
-- `operationscockpit.Repository.Snapshot` 已有单库 repeatable-read、原金额/利润/覆盖计算及权限复核；`shopdiagnosis.NativeReader` 组合经营事实和保存观察，但其现有 Boundary 是 HTTP 身份绑定。报告只复用确定性数据和计算，不调用诊断模型，也不复制计算公式。
-- `reportcenter` 只支持 TITLE_REVIEW / SHEIN_RECORD / SHEIN_TARGET_RECORD，现有授权依赖 HTTP Bearer，Snapshot 校验要求非空 ProductKey。它已有独立 Report DB、不可变文档和 command receipt。后台不能注入伪造 JWT 或用占位商品过校验。
-- 原调度库和报告库独立；不存在跨库 FK 或共同事务。一次报告结果必须先在 Report DB 提交，再关联 occurrence，不可声称原子双写。
+原 #1279 开工前对内容计划、Cockpit 读取、Report 类型与后台身份的调查见 [原冻结设计及历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/workbench/scheduled-store-daily-report.md#L19-L26)；#1280/#1287 已合并，不再作为当前缺口。日报不能伪装商品或 AgentRun，原确定性经营计算与 Report DB 不另造 owner；Workbench/Report 两库通过原 occurrence 与 receipt 恢复，不声称跨库原子提交。
 
 ## 3. Owner、合同和实际接线
 
@@ -37,7 +30,7 @@ Threat Model：不信任浏览器传入的 org/member/role、计划成功或后�
 
 正式调用链：现有 ScheduleBackend → Workbench kind 分派 → `DispatchStoreDailyReport(planID, slot)` → PG 已认领 occurrence → 当前可信 origin → 原确定性经营 reader → Report owner 捕获/保存 → 精确 receipt → Workbench `CompleteScheduledReport` → 原计划历史链接及报告页。
 
-这些是拟补窄端口，不是声称已有实现。旧内容分支继续调用原 DispatchScheduled/ReconcileScheduled；不迁移其代码到新的通用执行框架。application 负责装配端口，不直接读其它 owner 的业务表。
+上述为已交付的有界接线合同，实际入口见 §12。旧内容分支继续调用原 DispatchScheduled/ReconcileScheduled；不迁移到新的通用执行框架。application 负责装配端口，不直接读其它 owner 的业务表。
 
 ## 4. 无模型的 typed 计划与数据约束
 
@@ -135,7 +128,7 @@ CaptureScheduledDaily 先按 fixed key/fingerprint 查原 receipt；若已保存
 1. **权限与无模型**：HTTP不能伪造后台身份；exact member变更/企业停用/单店撤权/报告管理撤权阻断新保存；无商品/模型权限仍可在报告权限下生成；无 ProductAgent 配置仍 readiness 正确；Spy/受控注入证明模型、平台 mutation、AI ledger调用均0。历史列表/搜索/计数/详情/下载撤权不泄露；旧报告类型无变化。
 2. **约束与计划保留**：真实PG拒绝混合载荷/报告预算非0/旧内容预算0/假商品；保留已有一次/每天/每周、暂停、UNKNOWN 内容计划的全部ID/规则/摘要/登记hash和原active占用。验证内容字节不变、没有全量重登记、原预留不触碰；两库安装/能力关闭不误关既有模块。
 3. **跨库与恢复**：同槽并发、Report提交后丢响应、Workbench finalize失败/重启、BeginCapture提交后调用Report前崩溃且超过Temporal重试窗口、源数据在并发读取间变化、改期与老次重试、撤权后只读核实、旧写仍在途不清占用；必须一 occurrence/一 report、首个snapshot不变、仅精确本次CAS；实际两库事务与原稳定receipt，不能用mock“全局提交”替代。
-4. **用户路径与口径**：浏览器一次/每日单店核对 → 原后台触发 → 计划历史同份报告 → 我的报告刷新/下载；UTC+8前一天、跨午夜重试、显式0/缺失/部分覆盖与观察原周期。隔离验证用已有夹具/已有环境，不调用模型或发布商品；原隔离阶段现场验证 NOT_RUN；后续获准实测见 #1279，不能推断当前现场或用户验收。
+4. **用户路径与口径**：浏览器一次/每日单店核对 → 原后台触发 → 计划历史同份报告 → 我的报告刷新/下载；UTC+8前一天、跨午夜重试、显式0/缺失/部分覆盖与观察原周期。隔离验证用已有夹具/已有环境，不调用模型或发布商品；原隔离阶段不执行现场操作；后续获准的限定实测及关单见页首 #1279，不推断当前现场、数据完整性或生产验收。
 
 设计准入、实现、合并、部署和用户验收分别查 #1279 的准确证据，不用 CI 或设计评审冒充运行通过。
 
