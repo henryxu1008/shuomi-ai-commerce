@@ -1,17 +1,14 @@
 # Image target language, localization and confirmed copy
 
-Design Basis: **Independent Architecture / IMPLEMENTATION_READY** (2026-10-20).
-Execution: [#840](https://github.com/qq550723504/task-processor/issues/840),
-parent [#774](https://github.com/qq550723504/task-processor/issues/774).
+Original Design Basis: **Independent Architecture / IMPLEMENTATION_READY** (2026-10-20).
+Execution: [#840](https://github.com/henryxu1008/shuomi-ai-commerce/issues/840), parent [#774](https://github.com/henryxu1008/shuomi-ai-commerce/issues/774), both closed for their bounded engineering scope. See [#840 closure evidence](https://github.com/henryxu1008/shuomi-ai-commerce/issues/840#issuecomment-6552435973). The current v4/manual-copy contract and original permissions, Skill numeric versions, assets, audit, accounting and UNKNOWN recovery remain authoritative. The approved [#301/#1005 retirement](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1005) supersedes historical v1/v2/v3 execution, Text=nil compatibility and permissive old-plan commitments; do not recreate retired execution paths or migrate historical data. Closure does not establish current instance state or user acceptance.
 
 ## Product outcome and authority
 
 On 2026-10-20 the user approved template language -> automatic translation ->
 human preview/confirmation -> immutable image plan and exact Skill reference.
 The user explicitly chose automatic translation rather than manual-only input.
-Figma authority: [dark 7811:2248](https://www.figma.com/design/tg48P46SSXl6TBy9lZwg63?node-id=7811-2248),
-[light 7811:2273](https://www.figma.com/design/tg48P46SSXl6TBy9lZwg63?node-id=7811-2273).
-Original 7768 frames and PR838 trial evidence remain historical authority.
+UI/IA follows the [current online prototype and product decisions](../../../product/final-ui-ia-authority.md). [Original Figma and PR838 references](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/image-text-language-confirmation.md#L12-L14) are historical evidence only.
 
 Must: language comes from the exact selected image template revision; translated
 copy is reviewed before image generation; source, language, exact Review revision,
@@ -117,9 +114,7 @@ image request; its exact accepted snapshot remains an auditable consent input.
 
 ## Versions, persistence and failure boundaries
 
-New Skill preparations use visual assembly policy v4. Retain frozen v2 and v3
-composers/validators exactly for their existing plans; prompt-v1 stays historical
-only. An optional image text binding also covers new no-Skill image plans. The
+Current Skill preparations use visual assembly policy v4. The original v2/v3 composer and validator obligations are [historical](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/image-text-language-confirmation.md#L120-L122), superseded by the retirement decision above. Preserve original immutable historical evidence and current exact-request recovery; do not restore retired executors. An optional image text binding also covers new no-Skill image plans. The
 new binding is omitted on old JSON, including prepare input and fingerprints.
 This is current immutable execution-history handling explicitly requested by the
 user, not a retired-service compatibility adapter or a data migration.
@@ -186,8 +181,7 @@ navigation. Do not store approval authority in localStorage.
 After manual acceptance, read the exact Review, display its ID/revision and
 literal text, and require explicit confirmation before preparing the image plan.
 Existing image point confirmation still happens afterwards. Frozen plan/history
-shows language and accepted text read-only; old v2/v3 renders original evidence
-without fabricated translation status. Changing a template or source invalidates
+shows language and accepted text read-only; historical evidence is not a license to execute retired v2/v3 plans or fabricate translation status. Changing a template or source invalidates
 the draft linkage but never deletes original requests, Review or tasks. Theme
 tokens and original Skill entry/version behavior remain unchanged.
 
@@ -209,7 +203,7 @@ accepted copy is used instead of source copy. Exercise pending/automatic/stale
 Review, wrong source/version/publication/language/tenant, invalid/oversize lines,
 automatic-mode text starts rejected before any model call or Catalog write,
 different payload same key, exact Skill/plan/digest, no-text sibling tasks, no
-Skill, old v2/v3 JSON/prompt/replay and successful-result recovery. Use existing
+Skill, current successful-result recovery and preservation of historical evidence. The old v2/v3 JSON/prompt/replay test obligation is historical, subject to #301/#1005 retirement above. Use existing
 fixtures/integration tests; do not build a separate acceptance platform.
 
 UI checks target-language locking, existing text confirmation and manual Review,
