@@ -2,6 +2,8 @@
 
 这里维护当前系统的**产品依据、领域合同、开发入口、工程协作及运行说明**。文档的目录分类不决定事实 owner；需求实施进度、准确提交/CI、部署和用户验收记录在对应 [GitHub Issue](https://github.com/henryxu1008/shuomi-ai-commerce/issues) / PR，不在此复制为另一份任务状态。
 
+**Agent 最小阅读路径：** 当前 Issue / 用户决定 → [目标架构](architecture/project-target-architecture.md) 与 [领域边界](architecture/project-boundaries.md) → 本次业务的原 owner 合同 → 必要的专项设计和真实源码。只沿实际依赖扩展；索引不是全量必读清单，历史状态不是现行约束。详见[文档权威与维护规则](document-organization.md#架构阅读与权威收敛)。
+
 ## 按目标查找
 
 | 你需要解决什么问题 | 首选阅读入口 | 当前权威与边界 |
