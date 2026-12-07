@@ -1,13 +1,6 @@
 # Member resources and official store connection v1
 
-Execution: #561. Parent: #551 / #469. Design Basis: Independent Architecture.
-Baseline: main `6918c0276f286e51105dfb217d5eb4a2d184e64b`.
-Admission: IMPLEMENTATION_READY after first independent boundary review. Review
-bound baseline above and design blob `6cf89c8ba986fd70eed1144918df8478d1ee7b0b`.
-No design BLOCKER; implementation tests cover all acquisition admission paths,
-member-funded release/debt conservation, atomic create assignment and fair
-UNKNOWN recovery scanning. This document precedes production implementation.
-One Writer and one main Delivery Batch PR.
+**Current contract:** StoreCenter owns store access/service facts; Organization Resource owns the single resource ledger and member allocations, not a second balance system; Product owns acquisition/publication. [#561](https://github.com/henryxu1008/shuomi-ai-commerce/issues/561) is closed for the approved engineering scope (assignment, allocation, consumption and original receipt recovery), not real SHEIN authorization, activation or product acceptance. The original Independent Architecture admission, baseline, review and implementation checks remain in the [frozen record](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/member-resource-allocation.md#L3-L10). Follow [identity and scope](platform/identity/auth-and-tenancy.md) and [prepaid resources](unified-base-prepaid-resources.md); retain original allocation, debt, UNKNOWN and idempotency invariants. The historical implementation-stage text below is not a current readiness statement.
 
 ## 1. Product authority and deliverable
 
