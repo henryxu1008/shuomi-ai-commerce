@@ -1,6 +1,6 @@
 # 四步供应链与原任务继续上传
 
-> 归类与时点说明（2026-11-20）：本文保留 [#1079](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1079) 的冻结设计。[#1080](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1080) 已合并，#1079 后按工程范围关闭；下文原基线、准入和未获合并/部署授权均为当时记录。按实际职责归入 Listing：Preparation 保存计划和原操作引用，Catalog 保留商品版本，原 Review/Asset/Store 保留各自事实，Submission 保留外部意图、回执与 UNKNOWN。现行导航见 [#1127](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1127) 的「商品刊登」，保留四个页内入口与继续前重新预览、明确确认、成功或 UNKNOWN 不重发的合同。原浏览器观察仅覆盖其历史界面和只读范围；不证明当前实例可用、真实继续或上传、已发布或产品验收，本次不执行也不授权上述操作。
+> **现行四步刊登与原任务继续合同。** [#1080](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1080) 已合并，#1079 按工程范围关闭。按 [Listing 导航](README.md) 与 [现行在线原型](../../../product/final-ui-ia-authority.md) 消费四个业务视图；继续前重新预览、明确确认、成功及 UNKNOWN 不重发。原 35444 浏览器只读观察不证明实际平台上传或用户验收。原设计准入及实施授权见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/listing/supply-four-step-continuation.md#L3-L12)；真实外部操作、部署仍按当前范围另行授权。
 
 Product Decision: **PD-SUPPLY-FOUR-STEP-CONTINUATION-2026-11-03**<br>
 Execution: [#1079](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1079)<br>
@@ -9,7 +9,7 @@ Admission: **IMPLEMENTATION_READY / FROZEN**（2026-11-03 独立 R1 通过，无
 
 ## 1. 用户结果、范围与优先级
 
-2026-11-03 用户明确批准先更新 Figma 和供应链设计依据、独立评审通过后再开发，暂不合并和部署。当前企业获授权运营人员从“我的数据”选商品，配置一次上传任务；资料缺失时补全，使用 AI 时按当前策略审核并应用，再明确继续原任务，最终看到真实逐项平台结果。
+当前企业获授权运营人员从我的数据选商品、配置一次上传任务，补全及审核是条件分支，完成后明确继续原任务，最终查看真实逐项结果。
 
 Must：四入口为待上传、待补全、待审核、已上传；待上传内四步为选择商品、选择目标店铺、配置规则与智能体、确认提交。补全/审核是条件分支。固定配置能在刷新、重新登录或 worker 重启后读取；继续准确商品与目标，成功项不重发，UNKNOWN 沿原 owner 核实。保留未绑定的本地补全草稿；它不是平台草稿或可上传资料。发布方式按真实能力显示，平台受理、审核、草稿、上架请求及在架分别展示。已上传只读，SHEIN 首次人工上架从现有店铺商品路径消费原合法能力。
 
@@ -21,15 +21,13 @@ Accepted Risks：沿当前各 owner 合同，本轮无新增已接受风险。�
 
 ## 2. 当前依据、Figma 与 Threat Model
 
-引用 [最终 UI/IA Authority](../../../product/final-ui-ia-authority.md)、[供应链](../../my-supply-chain-shein.md)、[未绑定草稿](supply-unbound-completion-drafts.md)、[SHEIN 发布](shein-publication-flow.md)、[领域边界](../../project-boundaries.md)、[全新系统基线](../../../product/greenfield-no-legacy-migration.md)。本决定替代其中五个顶层阶段、已上传再次发布入口和审核后重新配置的产品投影；原版本/授权/事务/幂等/UNKNOWN/官方能力不变量保持。
-
-Figma Authority：`tg48P46SSXl6TBy9lZwg63` / 当前可见页面 `31:463`。原位更新介绍 `926:569` / `926:359`，待上传主状态 `3507:3143` / `3507:3338` 及同组初始/配置状态，补全 `2667:1948` / `2667:2252`，审核 `2738:359` / `2738:951`，上传记录 `2738:655` / `2738:1247`。图中设计示例不是运行事实。
+当前依据：[现行在线原型及用户决定](../../../product/final-ui-ia-authority.md)、[供应链](../../my-supply-chain-shein.md)、[未绑定草稿](supply-unbound-completion-drafts.md)、[SHEIN 发布](shein-publication-flow.md)、[领域边界](../../project-boundaries.md)、[全新系统基线](../../../product/greenfield-no-legacy-migration.md)。本决定替代其中五个顶层阶段、已上传再次发布入口和审核后重新配置的产品投影；原版本/授权/事务/幂等/UNKNOWN/官方能力不变量保持。 历史 Figma 节点见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/listing/supply-four-step-continuation.md#L26-L26)，不是当前 UI 权威或运行事实。
 
 保护当前 Must 涉及的风险：跨企业/操作者/成员/店铺引用；客户端替换目标、资料或批准；并发继续造成重复执行；取消/重启/响应丢失误判为未发送；AI 内容未经合法批准送出；预算/发布方式错误；旧成功回执套用到新资料。外部平台可用性、完整市场调研、理论侧信道和通用运维自治不纳入本次。
 
 ## 3. 现状、owner 与调用链
 
-main `c6f53e1a928862e556bbf0a1883c2af03dbedfb7`：`preparation/operation.go` 只有 adapt/optimize/upload 独立命令；原 Temporal operation workflow 执行一个准确操作，missing/review/unknown 是该命令终态，不能清零重跑。`app/supplychain/stages.go` 聚合五阶段，`supply-page.tsx` 混合配置和各阶段操作；删标签无法形成持久继续合同。Review 批准与 Apply 是独立副作用，CompletionDraft 不是 TargetRecord。
+原源码缺口及五阶段 UI 调查见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/listing/supply-four-step-continuation.md#L32-L32)；不再作为新开工清单。商品与素材事实归属见 [Product Domain Contracts](../catalog/product-domain-contracts.md)，平台责任见 [Marketplace 导航](../marketplace/README.md)。以下保留原 Preparation 计划与子命令的具体分工。
 
 | 事实 | 当前唯一 owner / 本轮复用 |
 | --- | --- |
@@ -117,16 +115,10 @@ Continue 重读原计划/子命令和准确 owner refs，不以最新 head 替�
 
 ## 9. 实施与必要验证
 
-一个Writer、一个分支/主要PR。独立评审IMPLEMENTATION_READY后：先实现preparation计划/UoW/installer与必要TDD/现有隔离PG；再接App/HTTP/BFF/runtime和四入口，复用补全/Review/Apply/结果及店铺商品首次上架；完整候选执行适用CI及一次独立最终交付检查，交出启动/操作入口和限制，不签发产品验收。
-
-必要证据：同键重放/异载荷冲突、同/异键并发一步一命令、事务晚失败/COMMIT ACK丢失、原Ensure恢复、租户/Actor/成员/Store替换与撤权、准确版本/规则/报价漂移、直接上传/补全后继续/审核Apply后继续、部分成功与UNKNOWN不重发、未绑定草稿不误上传、平台草稿/定时上架不扩能力、服务端四入口计数/深链接/组织切换。仅复用现有框架，不新增故障注入平台或验收工具。
+#1080 已合并并通过原组合验证；原 Writer、实施顺序及完整测试清单见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/listing/supply-four-step-continuation.md#L120-L122)。后续改动按实际范围复用原同键/CAS/UoW/Ensure、权限、准确版本与报价、补全/审核/上传及 UNKNOWN 验证；不得据历史授权重跑真实业务。
 
 ## 10. Legacy、评审与停止点
 
 Legacy decision: **EXTRACT** 当前Preparation/Operation/Temporal、Console、资料编辑、Review/Asset/Submission合格能力；**RETIRE** 五阶段顶层导航和已上传二次发布消费者。无历史迁移/兼容、双读双写、第二商品/批准/发送事实源。
 
-独立架构评审 R1：**IMPLEMENTATION_READY**。Reviewer `/root/supply_design_review` 独立检查实际 owner/持久化/Temporal/Review/Store 调用及 Figma 浅深色四步、补全/审核继续与确认稿，无剩余设计 BLOCKER。准确版本/原生发布方式、同事务与完整选择、原优化准入/标准规则映射、首次上架合法深链接四组为 IMPLEMENTATION_TEST，已在§5/8/9明确，须在本次实现和必要测试收敛。详细评审依据及准确blob/HEAD写[主要PR #1080](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1080)。本次冻结不代表实现或产品验收通过。
-
-findings先按AGENTS.md分类；只有新的BLOCKER重开冻结设计，非阻塞实现细化沿原PR收敛，不按理论hardening扩范围。独立最终交付检查在完整用户路径形成后执行；准确HEAD、增量复核与CI结果记录于同一主要PR，不代用户实际验收。
-
-真实平台/模型/实例/安装/用户验收：**NOT_RUN**。合并/部署/关单：**NOT_AUTHORIZED**。
+原 R1 独立准入、四组实现验证及停止点见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/listing/supply-four-step-continuation.md#L128-L132)。以 #1080 精确合并和原运行回执为证据，不恢复旧五阶段或已上传再次发布；真实平台、模型及客户验收按各实际任务判断，不从历史 CI 推定完成。

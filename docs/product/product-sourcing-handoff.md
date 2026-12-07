@@ -25,14 +25,10 @@ Verified effective Organization / actor / source access -> current acquisition a
 
 ## Contract
 
-Preserve source platform/native ID, canonical URL when available, source version/fingerprint, raw reference, warnings and lineage. A source platform is not the target sales platform. Marketplace transport and payloads stay downstream.
-
-Use the explicit publication identity and current publisher. Same key with the same effective payload replays; changed payload conflicts. No checksum fallback, old task result inference or adapter-owned canonical store is introduced.
-
-New-system idempotency, authorization, immutable versions and explicit approval remain required. This guide does not authorize migration, profile reuse, wrappers, mappings or cutover machinery. Asset candidates are not ApprovedAsset, and a saved product is not permission to publish.
+来源平台不等于目标销售平台；下游 Marketplace 独占协议与载荷。来源版本/fingerprint、raw reference、warnings、lineage、publication 身份、幂等及明确批准按 [Product Domain Contracts](../architecture/domains/catalog/product-domain-contracts.md) 和 [来源闭环](../architecture/domains/sourcing/source-business-flow.md)；本页不再重述冻结合同。原交接约束见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/product/product-sourcing-handoff.md#L28-L32)。
 
 ## Recovery and delivery
 
-Lookup and recovery bind the original actor, Organization and key. A hidden or missing operation is not evidence that no submission happened. Keep UNKNOWN with its original owner; never create a new key to guess at recovery.
+原 actor、Organization 与 key 的核实、UNKNOWN 及拒绝换键沿原总合同与来源闭环 §5；缺失/不可见不证明未提交。
 
 Normal configuration and user operations are documented in [operations](../operations/README.md#products), the [capture extension](../../extensions/product-capture/README.md) and [batch import contract](../architecture/domains/sourcing/1688-batch-import.md). Current execution scope, real-source availability and acceptance evidence belong to the current Issue / PR, not a static status snapshot.

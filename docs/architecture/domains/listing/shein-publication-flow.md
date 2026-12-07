@@ -1,20 +1,10 @@
 # SHEIN 美国站：审核、首次上架与状态回读最小闭环
 
-> 2026-11-03 产品增量：[四步供应链](supply-four-step-continuation.md)将已上传收敛为只读记录，首次人工上架消费者转入现有店铺商品路径；原receipt/record/SKC/version、模式/授权/冷却与UNKNOWN合同不变。本文件原五阶段与上架入口描述仅由该新产品投影替代，业务规则不取消。
-
-Refs [#605](https://github.com/qq550723504/task-processor/issues/605)。
-
-> 2026-10-19 后续实施授权：用户已明确批准原 owner 按本冻结设计实施、落实四组必要验证并维护同一 PR #821。以下「本轮只设计/实施未授权」是冻结时的历史停止点，已由该最新阶段决定替代；不改变冻结的业务合同。合并、部署、真实店铺、现有运行实例和数据操作仍未授权。
-
-- Product Decision: **PD-SHEIN-PUBLICATION-CLOSURE-2026-10-19**，用户先批准设计、Figma和独立评审，冻结后进一步明确授权按本方案实施并落实四组验证、维护同一 PR #821；不合并、部署或操作真实店铺。
-- Design Basis: **Independent Architecture**，原因是新增官方上架副作用、执行合同与恢复准入。
-- Status: **IMPLEMENTATION_READY / FROZEN**；独立评审结论与最终准入见 §13，后续实施已获授权，业务合同保持冻结。
-- Investigation baseline: `origin/main @ e2f4a2f8b20ffce7530e6962038b9b04a0e76348`。
-- Design branch: `codex/shein-shelf-closure-design`；本文件为设计依据，签发实施准入不等于获得实施、合并、部署或真实店铺授权。
+> **现行 SHEIN 美国站首次上架合同。** [#821](https://github.com/henryxu1008/shuomi-ai-commerce/pull/821) 已合并，#605 按工程范围关闭；原冻结设计与授权见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/listing/shein-publication-flow.md#L3-L13)。现行 [四步刊登](supply-four-step-continuation.md) 的已上传只读，首次人工上架从店铺商品详情消费原回执，保留 receipt/record/SKC/version、经营模式、授权、冷却及 UNKNOWN。原 #821 保留实例更新与只读检查不证明真实官方上架或库存验收；[#28](https://github.com/henryxu1008/shuomi-ai-commerce/issues/28)、[#33](https://github.com/henryxu1008/shuomi-ai-commerce/issues/33) 及实际专项证据仍分别核对。
 
 ## 1. 用户结果、范围与产品决定
 
-已有企业运营人员在「供应市场 → 我的供应链 → 我的选品/自有商品 → 已上传 → 查看商品」中，能够区分上传受理、原版本审核、人工上架请求及平台当前在架/库存状态，并在允许的经营模式下明确确认首次上架。沿用当前五个阶段，不新增发布中心、工作台或另一套任务流。
+当前运营人员在商品刊登的已上传记录查看原上传回执，通过店铺商品详情明确确认获准的首次上架。上传受理、原版本审核、上架请求、当前在架与库存各自展示；不恢复旧五阶段或二次发布。
 
 Must：美国站 `shein-us`；绑定现有官方首次上传成功回执；逐 SKC 审核；自运营和半托管的有界首次人工上架；全托管只读；逐 SKU 库存证据；重复提交/响应丢失/重启不盲目再发；当前企业、店铺和服务授权。
 
@@ -28,20 +18,7 @@ Accepted boundary：平台查询不是原子跨接口快照；平台可能最终
 
 ## 2. Product / Figma Authority
 
-沿用 [最终 UI / IA](../../../product/final-ui-ia-authority.md) 和 [Greenfield baseline](../../../product/greenfield-no-legacy-migration.md)。唯一文件 `tg48P46SSXl6TBy9lZwg63`，当前页面 `31:463`；入口为浅色 `2738:655`、深色 `2738:1247`，商品资料详情为 `5543:429` / `5543:4285`。资料快照继续只读，新增「平台状态」及独立确认，不把查看资料变成隐式上架。
-
-本轮新增节点如下。原资料详情已原位加入「平台状态」入口；既有「查看商品」连线保持。模式示例导航只用于原型展示，不是运行时允许用户切换店铺模式的控件；正式产品从 Store/原回执读取实际模式，不呈现示例切换或「成功回读示例」。原型统一标明「设计示例」，不得将示例 SPU、SKU、店铺、日期或库存当作真实事实。
-
-| 设计状态 | 浅色节点 | 深色节点 |
-| --- | --- | --- |
-| 自运营，审核通过/等待确认 | [7232:2272](https://www.figma.com/design/tg48P46SSXl6TBy9lZwg63?node-id=7232-2272) | `7232:2491` |
-| 半托管，未来定时等待平台 | `7232:2311` | `7232:2530` |
-| 全托管，只读等待平台 | `7232:2346` | `7232:2565` |
-| 当前已在架、原请求 UNKNOWN | `7232:2381` | `7232:2600` |
-| 请求成功与当前库存分别回读 | `7232:2416` | `7232:2635` |
-| 首次上架确认 | `7232:2451` | `7232:2670` |
-
-审核驳回、原版本缺失与部分查询失败说明板为 `7232:2710`，局部复用组件为 `7232:2267`。交互为原资料详情 → 平台状态 → 首次确认 → UNKNOWN 示例；成功回读为独立示例，不假设真实请求一定成功。半托管人工/已到期的确认复用同一摘要与确认行为，必须显示实际模式和原计划，不能借用自运营示例值。非默认状态的查询按钮为静态展示，不声称原型执行了 HTTP。
+现行 [在线原型及用户决定](../../../product/final-ui-ia-authority.md) 为 UI/IA 权威。原 Figma 深浅色节点、三种模式、确认/UNKNOWN、示例与失败状态见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/listing/shein-publication-flow.md#L31-L45)；不据设计示例推断运行状态。只读详情不隐式上架；实际模式从 Store 与原回执读取，不提供示例模式切换。
 
 界面术语：上传回执显示「已提交，等待平台审核」；审核显示原版本及逐 SKC 结果；上架请求显示「请求已受理，等待回读」；实时平台状态显示「当前已上架 / 当前未上架 / 状态未知」；库存另列「有可用库存 / 无可用库存 / 库存未知」。没有「真实可售=true」的无条件断言。
 
@@ -188,23 +165,8 @@ Legacy decision: **EXTRACT | RETIRE**。
 6. US shelf、mallState、库存类型/范围、显式0、缺SKU/部分失败/超限、PI/JI不相加；前端只展示证据支持文案。
 7. composition/API/Console真实consumer形成一条fixture用户路径；新增status目的只有读权、shelf目的须提交权、未知目的拒绝；没有manual authorizer时无人工解除入口，现有未绑定草稿与上传语义不回归。普通文档检查不能替代实现验证。
 
-后续另获实施授权后，同一 Delivery Batch/主要 PR 连续完成；最终交付保留「实现完成，待独立验证/用户试用」。真实官方 scope、模式/品类和库存映射、店铺路径均为 **NOT_RUN**，须按用户另行授权核实；CI/AI评审/Figma均不等于店铺或产品验收。
+原实施及真实试用停止点见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/listing/shein-publication-flow.md#L191-L191)。#821 已合并；本节验证清单仍为原合同的回归依据，不据合并推断真实官方 scope、库存映射、店铺或客户验收。
 
 ## 13. 独立评审、冻结与准入
 
-当前 **IMPLEMENTATION_READY / FROZEN**。评审仅针对本增量的 Must、owner、上架副作用、权限、幂等、事务、UNKNOWN/recovery及UI语义，不重新打开无关历史架构。Reviewer按AGENTS分类 finding：BLOCKER / IMPLEMENTATION_TEST / BACKLOG / ACCEPTED_RISK / NOT_APPLICABLE，并指出具体用户后果。最多两轮正常评审；只在真实BLOCKER时重开已冻结边界。
-
-2026-10-19 独立 Reviewer `/root/shein_architecture_review` 对原稿 `4d53bfdaa` 完成 R1，并对全部对应澄清增量 `6fa88c5fbb14bb28defd997c1e5d23d30d6e653a` 定向复核，正式结论为 **IMPLEMENTATION_READY / FROZEN，无剩余 BLOCKER**。证据是直接只读核对实际 official repository、ExecutionKernel、Store授权、Supply接线和 §2 Figma三模式/确认/UNKNOWN/失败节点，不只是作者报告。准入后的本次状态元数据变更不冒充新的代码执行证据。
-
-达到Ready也仍为**设计交付；实施NOT_AUTHORIZED；合并/部署NOT_AUTHORIZED；真实店铺NOT_AUTHORIZED**。实施测试和真实店铺试用没有执行，不能以准入、Figma或未来CI代替用户验收。
-
-R1 独立 Reviewer `/root/shein_architecture_review` 已直接核对当前 official repository、Kernel、Store权限及 Figma 主要状态。以下均分类为 **IMPLEMENTATION_TEST**，无新增平台或设计BLOCKER；说明先分类后修正，并只做对应增量复核：
-
-| Finding / 受影响 Must / 后果 | 处置与验证归属 |
-| --- | --- |
-| 准备与Acquire当前独立提交，finalizer不能Acquire；含糊外层事务可能提前发送 | §8明确T1/T2/T3，提交后permit及成功原子完成；§12实现验证，阻塞未满足的实现切片合并 |
-| Supply没有manual authorizer；声称已有人工恢复入口会令运营无法完成核实 | §8准确区分Kernel合同与Supply接线，本期不开放人工解锁，无因果证据保持UNKNOWN；§12负向入口测试 |
-| claim早于实际发送，可能提前解除严格冷却 | §8使用持久化FinishedAt/LeaseExpiresAt等保守上界，§12边界测试 |
-| 当前非Rules目的推导CanWrite；新增status可能误获写权；原receipt与head/版本SKU完整性需覆盖 | §6显式只读/写目的映射，§5窄原receipt入口、§9/12精确关联及权限测试；不得等同已测通过 |
-
-半托管 shelf_way 仅1/2的官方澄清已纳入 §3（未增加第三种计划）。设计准入不豁免以上实现 Must；真实接口/店铺验证仍为NOT_RUN。
+原 R1 独立复核及四组 IMPLEMENTATION_TEST 处置见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/listing/shein-publication-flow.md#L195-L210)。冻结设计保持；实际合并和限定本地更新以 #821 回执为准，不恢复历史未实施状态或新增验收平台。准确版本与原身份、T1/T2/T3、保守冷却、无 manual authorizer、原 SKU 关联与读写目的隔离均继续按 §5–12。
