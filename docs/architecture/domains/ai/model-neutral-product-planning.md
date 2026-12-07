@@ -1,14 +1,16 @@
 # 通过受管配置切换商品规划模型
 
-状态 `Independent Architecture / IMPLEMENTATION_READY`，只覆盖本文首切片。独立复核两轮通过；复核候选的 SHA-256 为 `21790c8f1bc1bcc07e09643e455a8ff1f323369051247d914248ff5c173c849d`。基线 [45dd7c5d](https://github.com/henryxu1008/shuomi-ai-commerce/commit/45dd7c5d577557c6a8fc89cb8decb763925318e2)。
+状态 `Independent Architecture / IMPLEMENTATION_READY`，只覆盖本文首切片。独立复核两轮通过，[#1798](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1798) 已合并至 `10cb10165e8627b5d1bdbac89d9326927bfa8cfd`。原复核摘要及设计基线保留在[冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/ai/model-neutral-product-planning.md#L3)。隔离 HTTP/PG 验收覆盖普通商品规划、已有项目 title-only 步骤、两种合成 GRSai 型号配置切换、Qwen 对照及原权限/回执/UNKNOWN；真实新合同试用、真实质量费用和用户验收仍 NOT_RUN。基线 [45dd7c5d](https://github.com/henryxu1008/shuomi-ai-commerce/commit/45dd7c5d577557c6a8fc89cb8decb763925318e2)。
 
 ## 产品决定与范围
 
 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) 要求已有协议和能力的兼容文本模型通过受管配置、核验、用途准入接入。首切片面向有权限的运营，用企业所选且已准入的文本模型在普通自有商品会话和项目当前商品步骤获得可确认方案或明确澄清。跨模型的项目路径以现有 title-only 当前步骤为首个明确场景，复用已有确认和执行入口。既有要求精确条数的项目卖点仍用当前批准路径。复用现行选商品、语言、字段、项目状态与人工确认流程。项目发模型之前以当前步骤授权、已选业务字段、执行模式和实际执行 profile 判断用途。首切片只为结构化已选的 title-only 项目步骤开放通用规划；卖点等未接通的项目字段仅能使用已获准的现有路径，缺乏合格执行用途时在规划报价和发送前拒绝。业务准入不扫描自由文本来猜条数或改字段。若文字和选择不符，模型可提澄清，程序继续锁定所选字段，用户确认才进入执行。依赖 [AI Capability 平台](ai-capability-platform.md)、[原千问冻结合同](bailian-product-planning-policy.md)、[领域事实归属](../../project-boundaries.md)、[商品 Agent 运行合同](../../product-agent-runtime-contract.md)和[执行前检查](../workbench/product-content-execution-preflight.md)。
 
-首切片只改两条规划路径所需的公共选择、冻结和 Responses 映射。#1761 商品生成、#1743 普通 Chat 生成新项目计划、#1735 模型试用、#1782 失败诊断与 #1783 上下文预检仍由原 owner 交付。卖点执行、技能草稿和项目计划的同根因属于后续增量；本文提供业务合同接缝。#1795 的 ADK Spike 与本切片平行。无需新网关、通用 Agent API、模型级业务分支、历史迁移、自动换模、第二账本、第二状态 owner、语义关键词扫描或业务写入。真实型号验证和试用分别授权。
+首切片只改两条规划路径所需的公共选择、冻结和 Responses 映射。#1761 商品生成、#1743 普通 Chat 生成新项目计划、#1735 模型试用、#1782 失败诊断与 #1783 上下文预检仍由原 owner 交付。卖点执行、技能草稿和项目计划的同根因属于后续增量；本文提供业务合同接缝。#1795 已由 Spike 转为用户明确要求的正式 ADK 迁移，与本首切片独立；迁移准入和实现以原 Runtime 合同及 #1800 为准，不由本合同放行。无需新网关、通用 Agent API、模型级业务分支、历史迁移、自动换模、第二账本、第二状态 owner、语义关键词扫描或业务写入。真实型号验证和试用分别授权。
 
 ## 当前事实与最小改造点
+
+下表是原设计基线的耦合调查，不是合并后的未完成清单；当前已交付范围见文首 #1798，仍有独立后续增量的用途按 #1781 处理。
 
 | 入口 | Workbench 业务事实 | 现有的供应商耦合 |
 | --- | --- | --- |
@@ -42,4 +44,4 @@ Workbench 在会话事务外读取授权、目录和准确发布版本。原 `Ap
 - **旧命令和安全**。复用已有目录锚点、旧版报文/报价、普通完整事实及项目预检、期限、#1782 已知/未知用量回归。补最小对照确认错误用途/租户、撤权、过期或错误协议核验、Schema 篡改、不可执行的条数用途及额度不足在发包前拒绝；精确旧 hash 和旧字节仍可复建，切换时已发原键只回读，未发不换模发包。用原 HTTP/PG 与可测的假供应商，不用真实账户或模型费用。
 - **#1795**。同一已授权商品的 `Binding`、`ContentSelection`、冻结语言/字段/条数，以及 `canonicalinspect` 商品观察进入 `GovernedModel.Quote/Decide`，输出 `reviewproposal.Candidate` 经原 `contentagent.Validator` 和 Review。标题和卖点分别只选一个字段，卖点一/两条共用业务数据形状。复用 `TestContentModelBindsFixedOperationAndFrozenSelection`、`TestShortProjectSellingPointsEnforceFrozenCount` 和 `TestContentValidatorUsesFrozenConfigurationAndActualObservedEvidence`。ADK 若调用测试替身，结果只说明受治理端口可桥接，不能据此替代正式调用、账本或审核事实。
 
-基线定向 Go 回归已通过目录资质及锚点、百炼用量一次结算、规划输入与条数、内容模型及审核验证，共五个包。新跨模型正常入口、之前未登记型号的配置证据、真实质量、正式变更与用户验收尚未执行。架构文档和独立复核完成后按 #1781 当前规则决定是否达到 `IMPLEMENTATION_READY`。
+基线定向回归及后续隔离 HTTP/PG、实际受管注册/发布/选择和供应商 fixture 验收见 [#1798](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1798)；已达到本首切片设计准入和合并条件。合成型号不是已获真实厂商资格的型号，#1781 的真实新合同验证、精确条数卖点等后续范围与用户验收仍未完成，不扩大原设计准入。
