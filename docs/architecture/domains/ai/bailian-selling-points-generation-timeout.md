@@ -1,6 +1,6 @@
 # Qwen 项目卖点生成核验等待边界
 
-[Issue #1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) · **Independent Architecture / NOT_READY**。基线 `06d77e15e920ef827881dddf6a93fcf7617cc352`。沿用[两段格式核验](bailian-project-selling-points-verification.md)、[项目卖点业务合同](model-neutral-project-selling-points.md)和[平台渠道发布](platform-model-channels.md)。
+[Issue #1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) · **Independent Architecture / IMPLEMENTATION_READY**。第二轮独立复核绑定设计提交 `629e6172669edf3a5150683c7010d67a9bf48fa5`，文档 SHA-256 `96a8aa7a375a80aa32146e15ca4525b8549f456e29d4e248d4508ccf7be1bc3e`。基线 `06d77e15e920ef827881dddf6a93fcf7617cc352`。沿用[两段格式核验](bailian-project-selling-points-verification.md)、[项目卖点业务合同](model-neutral-project-selling-points.md)和[平台渠道发布](platform-model-channels.md)。
 
 ## 使用者与当前阻塞
 
