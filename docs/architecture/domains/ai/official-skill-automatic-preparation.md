@@ -1,6 +1,6 @@
 # 官方技能模板自动准备
 
-状态：IMPLEMENTATION_READY；独立边界复核确认以下约束。执行范围承接 #1276 和用户 2026-11-14 的最新决定。
+原设计准入与 2026-11-14 决定见 [固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/official-skill-automatic-preparation.md#L3)；[#1277](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1277) 已合并，后续管理入口以 [#1384](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1384) 为准，关联 [#1276](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1276) 已关闭。本文保留自动准备合同；不以工程合并或关单推断当前实例启用、真实模板状态或用户验收。
 
 ## 用户结果与范围
 
@@ -18,4 +18,4 @@
 
 ## 验证
 
-验证空库准备及版本链、已有技能及停用撤销状态保持不变、并发与重复启动不多建、冲突时事务回滚、初始化失败不阻止既有服务；验证技能库的官方模板目录和维护入口，普通用户无写入口。复用已有 PostgreSQL 测试夹具，不另造验收平台。用户指定原 35444 预览，保留既有数据、权限和预留。
+验证空库准备及版本链、已有技能及停用撤销状态保持不变、并发与重复启动不多建、冲突时事务回滚、初始化失败不阻止既有服务；验证技能库的官方模板目录和维护入口，普通用户无写入口。复用已有 PostgreSQL 测试夹具，不另造验收平台。原 35444 预览决定见 [固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/official-skill-automatic-preparation.md#L19)；当前实例操作须另行授权，保留既有数据、权限和预留。
