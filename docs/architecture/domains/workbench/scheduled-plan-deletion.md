@@ -1,12 +1,12 @@
 # 定时计划删除：保留结果的列表移除
 
-> 归类说明（2026-11-19）：保留原设计正文和当时实施授权；文中“本轮不部署/不合并”或“实现后更新”是阶段边界，不是当前交付状态。[#1288](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1288)记录后续已合并及原实例更新，Issue 仍开放待用户反馈/验收；本次未重新核查现场。新建仅店铺经营日报，已有内容计划仍可编辑和控制；删除不销毁历史、不取消在途，编辑不改原任务预算/预留，复制不自动保存。本次仅文档归类，不执行计划、权限安装、部署、模型或预留操作。
+> Design Basis: Independent Architecture / IMPLEMENTATION_READY for #1288. [原设计及评审](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10cb10165e8627b5d1bdbac89d9326927bfa8cfd/docs/architecture/domains/workbench/scheduled-plan-deletion.md)；[交付、获准试用与待验收记录](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1288)。当前开放范围统一见[定时任务主合同](ai-workbench-scheduled-tasks.md)，完整编辑与复制见[对应增量](scheduled-plan-edit-copy.md)。本文仅定义删除合同，不推断当前实例状态或授予新操作权限。
 
 ## Product outcome / Scope
 
-2026-11-15 用户决定：定时任务支持删除，停止未来执行并从默认列表移除，保留已有报告与执行记录，不取消在途任务、不更改费用或预留。结束与删除均用现有统一确认弹窗。不调用模型、不发布商品、不操作原预留。本轮实现和既有夹具验证，不部署原 35444、不合并或关闭 Issue。
+2026-11-15 用户决定：定时任务支持删除，停止未来执行并从默认列表移除，保留已有报告与执行记录，不取消在途任务、不更改费用或预留。结束与删除均用现有统一确认弹窗。删除不调用模型、不发布商品、不操作原预留；原阶段实施权限与证据查 #1288。
 
-UI/IA 依据当前用户决定，Figma 仅作业务流程参考。已有合同：[定时任务](ai-workbench-scheduled-tasks.md)、[店铺日报](scheduled-store-daily-report.md)、[领域 owner](../../project-boundaries.md)。
+UI/IA 遵循[现行在线原型权威](../../../product/final-ui-ia-authority.md)及最新用户决定。已有合同：[定时任务](ai-workbench-scheduled-tasks.md)、[店铺日报](scheduled-store-daily-report.md)、[领域 owner](../../project-boundaries.md)。
 
 ## Owner / Contract / Wiring
 
@@ -31,7 +31,7 @@ aiworkbench 仍唯一拥有计划、发生记录及控制回执；reportcenter �
 
 干净安装使用当前 owner schema；已有开发库通过现有 `ai-workbench-schema-init` 的有界 `--schedule-deletion-only` 入口显式安装。仅接受明确数据库/地址/端口及原受限 role，事务/advisory lock 内添加列和约束，授予原 runtime 对 deleted 列的 UPDATE；不赋表级 UPDATE / DELETE，不改其它权限或数据。缺失扩展时 serving 只读检查拒绝启动，不自动 DDL。日报精确约束检查同步增加该约束；其它边界与约束不放宽。
 
-安装仅改变 schema/授予该列权限，保留所有行、历史和报告；本轮只在原有测试夹具安装，不触碰原 35444。回退源码前须评估新约束对旧精确 verifier 的影响，不能宣称旧版无条件可启动；本轮不承诺或执行部署回退。
+安装仅改变 schema/授予该列权限，保留所有行、历史和报告；原隔离安装及后续获准试用见 #1288；当前实例须另按授权处理。回退源码前须评估新约束对旧精确 verifier 的影响，不能宣称旧版无条件可启动；本轮不承诺或执行部署回退。
 
 ## UI
 
