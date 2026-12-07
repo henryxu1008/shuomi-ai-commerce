@@ -20,9 +20,7 @@ Must：三层归属、动作分离、不可变准确版本、个人明确同意�
 
 ## 2. Figma 核验与局部产品缺口
 
-2026-10-14 使用当前文件 `tg48P46SSXl6TBy9lZwg63`、页面 `31:463`「硕米官网」进行只读核验：`4703:429` 我的智能体、`4703:892` 能力配置、`4722:429` 执行确认、`432:534` 账户资料均可见且非归档，已读取高保真 context 与截图。按可见节点名称检索未发现 Skill/技能节点；这只说明本次结构检索结果，不把不存在的控件声明为批准设计。
-
-当前映射沿2026-10-22用户批准的AI工作台归属。2026-10-17曾批准智能市场技能库，替代2026-10-14仅在账户资料/智能体配置增加Dialog、不新增二级菜单的阶段方案；位置历史已被当前决定替代。当前 Figma 继续约束周边布局/主题/组件；批准该局部增量不表示 Figma 原先已有对应控件。历史位置批准和验收证据保留在 #688。
+现行 [在线原型及用户决定](../../../product/final-ui-ia-authority.md) 为 UI/IA 权威；2026-10-14 至 10-22 原 Figma 核验、入口迁移与阶段批准见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/skill-capability.md#L23-L25)。AI工作台技能库为现行入口，不恢复智能市场及账户重复管理入口。
 
 | 位置 | 拟定增量 | 用户操作 |
 | --- | --- | --- |
@@ -36,26 +34,17 @@ Must：三层归属、动作分离、不可变准确版本、个人明确同意�
 
 沿现 ConsolePage、Card/Dialog/表单、CSS Modules 和设计 tokens；一级导航不变，在AI工作台下提供二级「技能库」，与知识库并列，保留上述三个分类。技能库使用页内管理视图，业务配置中的快捷入口继续使用 Dialog，两种展示复用同一管理逻辑；智能市场和账户资料不再重复提供管理入口。不是公开/付费技能交易市场，不增加个人 Workspace、搜索推荐平台或第二技能服务。
 
-2026-10-17 分类页面展示增量沿 [当前 Figma 分类页依据](../../../product/final-ui-ia-authority.md#技能库分类页2026-10-17-后续批准)：复用介绍页配色和字体，区分页面标题、三分类导航、权限工具栏、版本列表、团队准入及使用说明。仅 `presentation=page` 调整管理组件排版；Dialog、scope/key、读写处理器和服务权限合同不变。Figma 示例不生成目录或配置；空目录与服务失败继续分别如实显示，准确版本入口仍调用原 readVersion。
+原分类页样式和验收依据见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/skill-capability.md#L39-L39)；不将历史示例、节点或位置作为新功能/权限依据。
 
 新页面复用 `requireAuthenticatedUserId` 的 server identity gate，并将准确 expected user 交给客户端；官方/个人读取不依赖有效企业，团队必须当前 live organization。Console 已有 identity-only 页面白名单精确增加技能库根路径、`/official`、`/mine`；`/team` 及未知子路由不放宽原企业访问要求，不把整个 `/agents` 前缀作为个人入口。登录失效或身份变化立即清除原管理子树；企业切换/撤权/上下文失败时不保留旧团队内容和请求，个人/官方仍按 identity-only 原合同读取。页面与导航不产生任何后端授权，正文/复制/审批/准入仍由原 service/BFF 复核。管理组件按用户、企业、分类及权限变化重建，不混用旧版本、待确认命令或审批预览。
 
 本次复用范围为 UI → 原 `skillRequest` → 原 `/api/workbench/skills/{official|personal|organization}` → 原 `internal/skill` service/RunDB；不改变 API/schema/owner、状态机、事务、CAS、幂等/UNKNOWN、模型预算或执行选择。没有迁移、回填、复制现有业务库数据或共享实例更新。开发验证覆盖导航/面包屑、三分类、无企业个人与官方访问、团队错误/权限/切换隔离、原管理操作及准确服务不可用状态；真实保留实例验收不在本次授权内。
 
-局部产品位置已由用户本人确认，记录在 #688 及主要 PR；不是独立技术 Reviewer 代替产品批准，也不是功能或用户验收。
-
 ## 3. 当前源码事实和开源复用
 
-| 已核验入口 | 当前事实 / 最小增量 |
-| --- | --- |
-| `internal/agentconfig/contracts.go`；`internal/integration/persistence/agentconfig/{snapshot,guard}.go` | 企业模板/配置和 Claim 共用 RunDB；不能将其冒充个人 Skill owner。配置 payload 上限 8192 字节，不放技能正文 |
-| `internal/agent/contracts.go`；`internal/integration/agent/eino/{runtime,steps}.go` | Request 可比较，完整 fingerprint，单 Claim/Commit/checkpoint；增加有界可比较 Skill ref，零值省略，原 ref 不变 |
-| `internal/integration/agent/einomodel/{model,content_model,knowledge}.go` | prepare 同时用于 Quote/Decide，原 governed executor 的 beforeSend gate；方法材料在 prepare 进入同一报价输入 |
-| `internal/app/httpapi/product_agent_knowledge.go` | 原 Start 区分首次/准确重放，先准备配置/知识、再完整 prompt 预检；接入显式 Skill selection，不借 Knowledge ID 偷存方法正文 |
-| `internal/authz/listingkit.go`；`internal/httproute/descriptor.go` | 当前角色权限与 identity-only / verified-global-role / live-organization 三种准入可复用；没有新 IAM |
-| `web/listingkit-ui/.../account/account-page.tsx`；`.../agents/agent-page.tsx` | 账户资料个人查询和企业 Agent 页面已有不同上下文 gate；请求子树按用户/组织变化清理 |
+原源码缺口及接线调查见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/skill-capability.md#L49-L56)。当前 Skill owner 持准确 ID/版本和许可，原配置、报价、Claim/dispatch/Review 仍归各 owner。
 
-外部依据：[Agent Skills Specification](https://agentskills.io/specification) 规定 SKILL.md 的 YAML 前置信息与 Markdown 正文，并允许可选附属材料；本产品只支持下述文本子集，不声称完整执行规范。锁定 `github.com/cloudwego/eino v0.9.21` 的 [Skill filesystem backend](https://github.com/cloudwego/eino/blob/v0.9.21/adk/middlewares/skill/filesystem_backend.go) 使用现有 `gopkg.in/yaml.v3`，其 frontmatter splitter 是私有函数，导出的 backend 依赖文件扫描且按名称加载。当前 `compose.Graph` 不消费 ADK middleware；不能通过同名查找取代准确 Skill ID/版本，或为了调用私有解析函数替换 Runtime。
+外部依据：[Agent Skills Specification](https://agentskills.io/specification) 规定 SKILL.md 的 YAML 前置信息与 Markdown 正文，并允许可选附属材料；本产品只支持下述文本子集，不声称完整执行规范。锁定 `github.com/cloudwego/eino v0.9.21` 的 [Skill filesystem backend](https://github.com/cloudwego/eino/blob/v0.9.21/adk/middlewares/skill/filesystem_backend.go) 使用现有 `gopkg.in/yaml.v3`，其 frontmatter splitter 是私有函数，导出的 backend 依赖文件扫描且按名称加载。原冻结 `compose.Graph` 不消费 ADK middleware；新 Eino ADK 路径仍必须满足准确版本和原权限合同，不能通过同名查找取代准确 Skill ID/版本，或为了调用私有解析函数替换 Runtime。
 
 复用已安装 yaml.v3 的严格 decoder、现 goldmark 的 Markdown AST/link 检查、标准路径与摘要库。只补产品需要的有界文件封装/字段约束；不自建 YAML/Markdown 引擎，不增加解析服务或升级 Eino。v0.9.21 的 model/context/fork 能力均不接入。
 
@@ -150,12 +139,10 @@ Review intake/record/view 增加可省略的 Skill provenance ref（同冻结 ru
 
 独立技术检查仅本次新增 ownership/持久化/准入/撤销边界，最多两轮正常架构检查；finding 按 AGENTS.md 分类，明确 Must、具体后果及层级。完成实现后一次集中最终用户路径检查，修复只复核对应增量。开发自检、CI 和 AI review 不是用户验收。
 
-交接正常入口/启动和 schema 安装说明、三层管理与启停、数据保存位置、准确历史及不可用原因。实现、合并、保留实例安装、真实模型费用、用户验收均单列；当前均 NOT_RUN。没有模型/凭据/组织配置时不伪造建议成功。
+交接正常入口/启动和 schema 安装说明、三层管理与启停、数据保存位置、准确历史及不可用原因。实现、合并、保留实例安装、真实模型费用、用户验收分别取证；原工程已交付范围见页首，未获证据不写成实际验收通过。没有模型/凭据/组织配置时不伪造建议成功。
 
 Legacy decision：N/A（当前新增有界资源，消费现 owner）；不依赖 root ListingKit/tenantbridge/compatibility、旧 Task-first/Enrich worker，不做全仓退休或数据兼容。
 
 ## 10. 开工门槛和交付批次
 
-一个 Writer、一个独立分支 `codex/issue688-skill-v1` 和一个主要 PR。首先交本设计与局部 Figma 候选供检查；随后在准入后按可验证提交边界完成 Skill 管理/版本/复制 → 原冻结/受控运行 → UI/原采用读回，完整用户结果一次交接，不把内部层各拆为 PR。
-
-2026-10-14 第 1 轮独立检查绑定设计候选 e3873bb9c973fd875d129ff943df93d5d4bbbdf8，明确 IMPLEMENTATION_READY for technical boundaries，无 BLOCKER。两项 IMPLEMENTATION_TEST：实际 Review gate 覆盖原事务及准确 replay；人工 Reviewer 与 live origin 权限分离。第 8 节记录现合同澄清，未更换 owner/状态机/恢复协议；在实现测试及合并前收敛，不为此重开架构或创建验收平台。用户已批准局部产品映射，当前 Issue 可记录 Ready 并由同一 Writer 开始正式 TDD。源码基线已包含 #656/#661 当前合入结果，#137 后续 Agent/安装整合有其他 owner，本批不修改其活跃分支、部署或数据。
+原 #688 Writer、准入及两项 IMPLEMENTATION_TEST 见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/skill-capability.md#L159-L161)。工程范围已关闭，保留 §8–9 对原 Review gate、准确 replay、人工 Reviewer 与 live origin 权限分离的回归要求；后续增量各走原合同，不重开旧开工流程。

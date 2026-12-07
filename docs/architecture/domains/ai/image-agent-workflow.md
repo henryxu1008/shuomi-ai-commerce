@@ -7,9 +7,9 @@
 1. Product 的 exact 来源、Catalog 版本和 Asset 事实经授权后的窄读取端口进入计划。
 2. 商品级 Run 绑定 actor / org / member、不可变 Plan revision、模板和来源版本；每个 Slot 与 attempt 有唯一效果身份。
 3. 用户确认准确计划与预算；模型规划只产生候选，不授予执行、资源或发布权限。
-4. Temporal 负责跨进程执行、等待、取消和恢复；有界 planner / provider 活动不建立第二套持久业务状态机。
-5. 每个实际生成沿固定 Image owner 的资源准入、dispatch fence、provider 观察、terminal proof 和原 operation 结算。
-6. 结果由用户预览并显式决定完整采用集合，再进入 Product Asset 不可变批准与 inventory；生成成功不自动批准或发布。
+4. [Temporal](../../platform/runtime/temporal-boundaries.md) 负责跨进程执行、等待、取消和恢复；有界 planner / provider 活动不建立第二套持久业务状态机。[Eino ADK 迁移合同](../../product-agent-runtime-contract.md) §5 明确：图片生成/处理继续原 ImageAgent/Temporal 与业务 owner，不将此工作流改写为通用 Agent 循环。
+5. 每个实际生成沿固定 Image owner 的资源准入、dispatch fence、provider 观察、terminal proof 和原 operation 结算。模型调用遵循适用的原图片通道及 [AI Capability](ai-capability-platform.md) 合同；供应商协议、业务规格、计费身份不互相替代。
+6. 结果按[商品图片智能体](product-image-agent.md)的规格和 renderer 合同处理，由用户预览并显式决定完整采用集合，再进入 Product Asset 不可变批准与 inventory；生成成功不自动批准或发布。[#1822](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1822) 仅评估确定性开源图像处理引擎，不引入新执行 owner、修改原冻结 renderer/清单/原字节/回执或批准新依赖。
 
 ## 状态、效果与恢复
 
