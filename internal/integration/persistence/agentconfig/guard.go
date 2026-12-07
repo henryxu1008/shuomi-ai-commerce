@@ -58,7 +58,7 @@ func (g *Guard) Claim(ctx context.Context, initial agent.Record, expected uint64
 		return agent.Record{}, false, agentconfig.ErrConflict
 	}
 	switch command.RuntimeVersion {
-	case "":
+	case "", agent.RuntimeADKV2:
 	case agent.RuntimeADKV1:
 		if snap.AgentID != agentconfig.ContentAgentID || mode.Mode != agent.ModeDefault ||
 			!agentconfig.ProjectContentADKEligible(command) {

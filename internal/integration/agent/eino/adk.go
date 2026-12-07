@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
@@ -12,21 +14,26 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 )
 
 const (
-	adkCheckpointFormat = "product-agent-adk-v1\x00"
-	adkSourceAlias      = "inspect_product_source"
+	adkCheckpointFormat   = "product-agent-adk-v1\x00"
+	adkV2CheckpointFormat = "product-agent-adk-v2\x00"
+	adkSourceAlias        = "inspect_product_source"
 )
 
-type adkCheckpoint struct{ *checkpointBuffer }
+type adkCheckpoint struct {
+	*checkpointBuffer
+	format string
+}
 
 func (b adkCheckpoint) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	raw, found, err := b.checkpointBuffer.Get(ctx, key)
 	if err != nil || !found {
 		return raw, found, err
 	}
-	body, valid := bytes.CutPrefix(raw, []byte(adkCheckpointFormat))
+	body, valid := bytes.CutPrefix(raw, []byte(b.format))
 	if !valid || len(body) == 0 {
 		return nil, false, agent.ErrInvalid
 	}
@@ -37,33 +44,37 @@ func (b adkCheckpoint) Set(ctx context.Context, key string, raw []byte) error {
 	if len(raw) == 0 {
 		return agent.ErrInvalid
 	}
-	if len(raw) > agent.MaxStateBytes-len(adkCheckpointFormat) {
+	if len(raw) > agent.MaxStateBytes-len(b.format) {
 		b.tooLarge = true
 		return agent.ErrInvalid
 	}
-	return b.checkpointBuffer.Set(ctx, key, append([]byte(adkCheckpointFormat), raw...))
+	return b.checkpointBuffer.Set(ctx, key, append([]byte(b.format), raw...))
 }
 
 // The ADK message is a scheduling signal. Accounting, evidence, validation,
 // and the candidate all come from the same governed steps as the old runtime.
-type adkContentExecution struct {
+type adkExecution struct {
 	adk.BaseChatModelAgentMiddleware
 	*execution
 	resuming bool
+	aliases  map[commercetool.ToolRef]string
 }
 
 func (e *execution) runADK(ctx context.Context, resuming bool) error {
-	driver := &adkContentExecution{execution: e, resuming: resuming}
-	buf := adkCheckpoint{e.checkpoint}
-	var tools adk.ToolsConfig
-	if e.last.State.Request.ContentSelection.TitleOnly() {
-		tools.ToolsNodeConfig.Tools = []tool.BaseTool{adkContentSource{driver}}
-	}
+	request := e.last.State.Request
+	driver := &adkExecution{execution: e, resuming: resuming}
+	checkpointFormat, childName, loopName := adkV2CheckpointFormat, "governed_agent_v2", "governed_agent_run_v2"
 	// The framework cap allows the first over-budget turn to be refused by
 	// the original Usage guard, which owns the business stop reason.
-	maxIterations := e.last.State.Request.Limits.ModelCalls + 1
+	maxIterations := min(request.Limits.ModelCalls, request.Limits.Steps) + 1
+	if request.RuntimeVersion == agent.RuntimeADKV1 {
+		checkpointFormat, childName, loopName = adkCheckpointFormat, "product_content_v1", "product_content_run_v1"
+		maxIterations = request.Limits.ModelCalls + 1
+	}
+	var tools adk.ToolsConfig
+	tools.ToolsNodeConfig.Tools = driver.nativeTools()
 	child, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
-		Name: "product_content_v1", Description: "Run a governed product-content decision",
+		Name: childName, Description: "Run a governed product-content decision",
 		Model: driver, ToolsConfig: tools, MaxIterations: maxIterations,
 		Handlers: []adk.ChatModelAgentMiddleware{driver},
 	})
@@ -71,13 +82,13 @@ func (e *execution) runADK(ctx context.Context, resuming bool) error {
 		return err
 	}
 	lifecycle, err := adk.NewLoopAgent(ctx, &adk.LoopAgentConfig{
-		Name: "product_content_run_v1", Description: "Continue bounded product-content decisions",
+		Name: loopName, Description: "Continue bounded product-content decisions",
 		SubAgents: []adk.Agent{child}, MaxIterations: maxIterations,
 	})
 	if err != nil {
 		return err
 	}
-	runner := adk.NewRunner(ctx, adk.RunnerConfig{Agent: lifecycle, CheckPointStore: buf})
+	runner := adk.NewRunner(ctx, adk.RunnerConfig{Agent: lifecycle, CheckPointStore: adkCheckpoint{e.checkpoint, checkpointFormat}})
 	var iter *adk.AsyncIterator[*adk.AgentEvent]
 	if resuming {
 		e.last.Next = "resume"
@@ -86,14 +97,9 @@ func (e *execution) runADK(ctx context.Context, resuming bool) error {
 			return err
 		}
 	} else {
-		if !driver.ready(ctx, "model") {
+		if !driver.prepareModel(ctx) {
 			return agent.ErrUnavailable
 		}
-		e.preRead(ctx, e.last)
-		if e.last.Next != "pre_read" || e.last.State.Phase != agent.Running {
-			return agent.ErrUnavailable
-		}
-		e.last.Next = "model"
 		iter = runner.Query(ctx, "Execute the admitted product-content decision.", adk.WithCheckPointID(e.record.State.RunID))
 	}
 
@@ -120,7 +126,46 @@ func (e *execution) runADK(ctx context.Context, resuming bool) error {
 	return agent.ErrUnavailable
 }
 
-func (d *adkContentExecution) ready(ctx context.Context, expected string) bool {
+func (d *adkExecution) prepareModel(ctx context.Context) bool {
+	if !d.ready(ctx, "model") {
+		return false
+	}
+	if len(d.runtime.config.PreReadTools) == 0 {
+		return true
+	}
+	d.preRead(ctx, d.last)
+	for d.last.Next == "pre_read" && d.ready(ctx, "pre_read") {
+		d.preRead(ctx, d.last)
+	}
+	return d.last.Next == "model" && d.last.State.Phase == agent.Running
+}
+
+func (d *adkExecution) nativeTools() []tool.BaseTool {
+	request, config := d.last.State.Request, d.runtime.config
+	d.aliases = make(map[commercetool.ToolRef]string)
+	if request.RuntimeVersion == agent.RuntimeADKV1 {
+		if !request.ContentSelection.TitleOnly() {
+			return nil
+		}
+		d.aliases[config.ADKSourceTool] = adkSourceAlias
+		return []tool.BaseTool{adkGovernedTool{d, config.ADKSourceTool, adkSourceAlias}}
+	}
+	if config.SingleCallReadOnly || config.BlockDynamicADKTools != nil && config.BlockDynamicADKTools(request) {
+		return nil
+	}
+	var tools []tool.BaseTool
+	for index, ref := range config.Definition.AllowedTools {
+		if slices.Contains(config.PreReadTools, ref) {
+			continue
+		}
+		name := "governed_tool_" + strconv.Itoa(index)
+		d.aliases[ref] = name
+		tools = append(tools, adkGovernedTool{d, ref, name})
+	}
+	return tools
+}
+
+func (d *adkExecution) ready(ctx context.Context, expected string) bool {
 	s := d.last
 	if s.State.Phase != agent.Running || s.Next != expected {
 		return false
@@ -132,7 +177,7 @@ func (d *adkContentExecution) ready(ctx context.Context, expected string) bool {
 	return d.guard(ctx, s)
 }
 
-func (d *adkContentExecution) Generate(ctx context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+func (d *adkExecution) Generate(ctx context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
 	if d.resuming || !d.ready(ctx, "model") {
 		return nil, agent.ErrUnavailable
 	}
@@ -142,26 +187,27 @@ func (d *adkContentExecution) Generate(ctx context.Context, _ []*schema.Message,
 		return nil, agent.ErrUnavailable
 	}
 	if s.Next == "tool" {
-		if !s.State.Request.ContentSelection.TitleOnly() || s.Action.Tool != d.runtime.config.ADKSourceTool {
+		name, allowed := d.aliases[s.Action.Tool]
+		if !allowed {
 			s.stop(agent.StopTool)
 			return nil, agent.ErrUnavailable
 		}
 		return schema.AssistantMessage("", []schema.ToolCall{{
-			ID: callID(s), Function: schema.FunctionCall{Name: adkSourceAlias, Arguments: "{}"},
+			ID: callID(s), Function: schema.FunctionCall{Name: name, Arguments: "{}"},
 		}}), nil
 	}
 	return schema.AssistantMessage("Governed decision received.", nil), nil
 }
 
-func (*adkContentExecution) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	return nil, errors.New("product-content execution does not stream")
+func (*adkExecution) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	return nil, errors.New("governed agent execution does not stream")
 }
 
-func (d *adkContentExecution) WithTools([]*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+func (d *adkExecution) WithTools([]*schema.ToolInfo) (model.ToolCallingChatModel, error) {
 	return d, nil
 }
 
-func (d *adkContentExecution) AfterAgent(ctx context.Context, _ *adk.ChatModelAgentState) (context.Context, error) {
+func (d *adkExecution) AfterAgent(ctx context.Context, _ *adk.ChatModelAgentState) (context.Context, error) {
 	s := d.last
 	if interrupted, hasState, runID := compose.GetInterruptState[string](ctx); interrupted {
 		if !d.resuming || !hasState || runID != s.State.RunID || !d.ready(ctx, "resume") ||
@@ -174,6 +220,12 @@ func (d *adkContentExecution) AfterAgent(ctx context.Context, _ *adk.ChatModelAg
 			return ctx, agent.ErrUnavailable
 		}
 		return ctx, nil
+	}
+	if s.Next == "script" {
+		if !d.ready(ctx, "script") {
+			return ctx, agent.ErrUnavailable
+		}
+		d.script(ctx, s)
 	}
 	switch s.Next {
 	case "resume":
@@ -195,15 +247,22 @@ func (d *adkContentExecution) AfterAgent(ctx context.Context, _ *adk.ChatModelAg
 	return ctx, agent.ErrUnavailable
 }
 
-type adkContentSource struct{ *adkContentExecution }
-
-func (adkContentSource) Info(context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: adkSourceAlias, Desc: "Read the authorized source for the bound product version"}, nil
+type adkGovernedTool struct {
+	*adkExecution
+	ref  commercetool.ToolRef
+	name string
 }
 
-func (t adkContentSource) InvokableRun(ctx context.Context, arguments string, _ ...tool.Option) (string, error) {
+func (t adkGovernedTool) Info(context.Context) (*schema.ToolInfo, error) {
+	if t.name == adkSourceAlias {
+		return &schema.ToolInfo{Name: t.name, Desc: "Read the authorized source for the bound product version"}, nil
+	}
+	return &schema.ToolInfo{Name: t.name, Desc: "Run the authorized tool for the bound business input"}, nil
+}
+
+func (t adkGovernedTool) InvokableRun(ctx context.Context, arguments string, _ ...tool.Option) (string, error) {
 	s := t.last
-	if arguments != "{}" || !t.ready(ctx, "tool") || s.Action.Tool != t.runtime.config.ADKSourceTool {
+	if arguments != "{}" || !t.ready(ctx, "tool") || s.Action.Tool != t.ref {
 		return "", agent.ErrUnavailable
 	}
 	t.tool(ctx, s)

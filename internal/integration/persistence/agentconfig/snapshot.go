@@ -97,8 +97,17 @@ func snapshotView(row snapshotRow) (agentconfig.Snapshot, error) {
 // normalized copy reuses existing structural checks, never leaves this helper
 // and cannot become an executable request or rewrite a stored snapshot.
 func validStoredTextConfiguration(v agentconfig.Snapshot) bool {
-	if v.Request.RuntimeVersion != "" && (v.Request.RuntimeVersion != agent.RuntimeADKV1 ||
-		v.AgentID != agentconfig.ContentAgentID || !agentconfig.ProjectContentADKEligible(v.Request)) {
+	switch v.Request.RuntimeVersion {
+	case "":
+	case agent.RuntimeADKV1:
+		if v.AgentID != agentconfig.ContentAgentID || !agentconfig.ProjectContentADKEligible(v.Request) {
+			return false
+		}
+	case agent.RuntimeADKV2:
+		if !unifiedADKConfiguration(v.AgentID, v.AgentVersion, v.ImageAnalysis) {
+			return false
+		}
+	default:
 		return false
 	}
 	if v.ImageAnalysis != nil {
@@ -258,7 +267,9 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		}
 		request := c.Request
 		request.ModeSnapshotRef = mode.Ref()
-		if c.AdmitProjectContentADK && c.AgentID == agentconfig.ContentAgentID && mode.Mode == agent.ModeDefault &&
+		if s.admitUnifiedADK && unifiedADKConfiguration(c.AgentID, c.AgentVersion, c.ImageAnalysis) {
+			request.RuntimeVersion = agent.RuntimeADKV2
+		} else if c.AdmitProjectContentADK && c.AgentID == agentconfig.ContentAgentID && mode.Mode == agent.ModeDefault &&
 			agentconfig.ProjectContentADKEligible(request) {
 			request.RuntimeVersion = agent.RuntimeADKV1
 		}
@@ -280,6 +291,29 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		return nil
 	})
 	return result, e
+}
+
+func unifiedADKConfiguration(id, version string, analysis *agentconfig.ImageAnalysisConfiguration) bool {
+	switch id {
+	case agentconfig.TitleAgentID:
+		return version == agentconfig.TitleAgentVersion
+	case agentconfig.ContentAgentID:
+		return version == agentconfig.ContentAgentVersion
+	case agentconfig.MaterialsAgentID:
+		return version == agentconfig.MaterialsAgentVersion
+	case agentconfig.ResearchAgentID:
+		return version == agentconfig.ResearchAgentVersion
+	case agentconfig.SelectionAgentID:
+		return version == agentconfig.SelectionAgentVersion
+	case agentconfig.DiagnosisAgentID:
+		return version == agentconfig.DiagnosisAgentVersion
+	case agentconfig.OwnIntakeAgentID:
+		return version == agentconfig.OwnIntakeAgentVersion
+	case agentconfig.ImageAgentID:
+		return version == agentconfig.ImageAgentVersion && analysis != nil
+	default:
+		return false
+	}
 }
 
 func validMaterialsTextConfiguration(id, version, knowledge string, profile aicapability.ModelProfile) bool {

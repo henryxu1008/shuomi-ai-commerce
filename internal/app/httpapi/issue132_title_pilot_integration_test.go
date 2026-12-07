@@ -33,6 +33,15 @@ import (
 )
 
 func TestIssue132TitlePilotThroughOwners(t *testing.T) {
+	testIssue132TitlePilot(t, "")
+}
+
+func TestUnifiedADKTitlePilotUsesOriginalOwners(t *testing.T) {
+	testIssue132TitlePilot(t, "unified adk ")
+}
+
+func testIssue132TitlePilot(t *testing.T, mode string) {
+	t.Helper()
 	dsn := os.Getenv("ISSUE132_TEST_DSN")
 	if dsn == "" {
 		t.Skip("requires a task-owned ISSUE132_TEST_DSN")
@@ -45,7 +54,7 @@ func TestIssue132TitlePilotThroughOwners(t *testing.T) {
 		batch, err = uuid.Parse(id)
 		require.NoError(t, err)
 	}
-	testProductAgentOwnersWithTitleRehearsal(t, "", &titleRehearsal{pilot: true, batchID: batch})
+	testProductAgentOwnersWithTitleRehearsal(t, mode, &titleRehearsal{pilot: true, batchID: batch})
 }
 
 func (r *titleRehearsal) runPilotOperator(t *testing.T, db *gorm.DB, app *productAgentApplication, deps routeAuthDependencies) {

@@ -268,6 +268,8 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		if chat.agent.config.ProjectContentADK {
 			require.Equal(t, agent.RuntimeADKV1, titleRequest.RuntimeVersion)
 			assertProjectADKSnapshotReplays(t, actor, chat.agent, titleRequest)
+		} else if chat.agent.config.UnifiedTextAgentADK {
+			require.Equal(t, agent.RuntimeADKV2, titleRequest.RuntimeVersion)
 		} else {
 			require.Empty(t, titleRequest.RuntimeVersion)
 		}
@@ -889,6 +891,10 @@ func assertProjectADKSnapshotReplays(t *testing.T, ctx context.Context, app *pro
 	replayedLegacy, err := app.configuration.Prepare(ctx, input)
 	require.NoError(t, err)
 	require.Equal(t, legacy, replayedLegacy, "a frozen snapshot without a Run must not switch")
+	unified := app.configuration.WithUnifiedADK()
+	replayedLegacy, err = unified.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, legacy, replayedLegacy, "the unified switch preserves a frozen Compose request")
 
 	input.Request.Key = uuid.NewString()
 	admitted, err := app.configuration.Prepare(ctx, input)
@@ -898,9 +904,23 @@ func assertProjectADKSnapshotReplays(t *testing.T, ctx context.Context, app *pro
 	replayedADK, err := app.configuration.Prepare(ctx, input)
 	require.NoError(t, err)
 	require.Equal(t, admitted, replayedADK, "closing ADK admission must preserve frozen requests")
+	replayedADK, err = unified.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, admitted, replayedADK, "the unified switch preserves a frozen v1 request")
 	input.Request.GoalSummary = "different goal"
-	_, err = app.configuration.Prepare(ctx, input)
+	_, err = unified.Prepare(ctx, input)
 	require.ErrorIs(t, err, agentconfig.ErrConflict)
+
+	input.Request = newIntent
+	input.Request.Key = uuid.NewString()
+	input.AdmitProjectContentADK = true
+	v2, err := unified.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, agent.RuntimeADKV2, v2.Request.RuntimeVersion)
+	input.AdmitProjectContentADK = false
+	replayedV2, err := app.configuration.Prepare(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, v2, replayedV2, "disabling both switches preserves a frozen v2 request")
 
 	// Keep the original default-mode fixture available to the remaining HTTP cases.
 	err = app.config.RunDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

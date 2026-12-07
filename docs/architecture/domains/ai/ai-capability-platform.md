@@ -2,7 +2,7 @@
 
 > 归类与时点说明（2026-11-20）：本文保留 2026-08-06 AI 能力治理与 Agent 分工的总体规划，旧包名、Phase 状态与 PoC 目标不作当前运行证明。具体实现范围仍见 [Product Agent 运行合同](../../product-agent-runtime-contract.md) 及开放的 [#132](https://github.com/henryxu1008/shuomi-ai-commerce/issues/132)；[#1110](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1110) 仅覆盖隔离入口等工程证据，不能替代现场准入、正式真实试点或评测。AI 能力治理、Agent 推理、商品事实和下游发布各归原 owner；本批只移动文档，不恢复旧兼容路径，不授权凭据、模型调用、费用或上线。
 
-> **2026-12-07 当前选型：必须迁移 Eino ADK。** [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795) 与 [Product Agent 运行合同 §5](../../product-agent-runtime-contract.md) 持有统一 Agent Runtime 的正式目标和迁移设计。A1 已通过独立复核达到 IMPLEMENTATION_READY，后续切片保持 NOT_READY。下文 §13 的多框架候选比较、旧阶段安排仅作历史证据，不再用于选择通用 Agent Runtime。框架 DTO 仍留 Integration，Eino Model 与原 AI Capability/RouteConfig 持有模型协议、用途准入、报价、派发、可信计量和 UNKNOWN；ADK 不持供应商 Key，不另建模型目录/账本/运行状态 owner，不绕过现行 Tool Gateway 与领域审核。#1781 继续模型配置化与业务输出合同解耦，原普通规划/分类与 Temporal 持久业务编排无需改成自主循环。本决定不证明 ADK 已实装或允许外发、付费、部署。
+> **2026-12-07 当前选型：必须迁移 Eino ADK。** [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795) 与 [Product Agent 运行合同 §5](../../product-agent-runtime-contract.md) 持有统一 Agent Runtime 的正式目标和迁移设计。A1、A2、B、C 已通过独立设计复核。应用配置和旧运行恢复条件见统一运行合同。下文 §13 的多框架候选比较、旧阶段安排仅作历史证据，不再用于选择通用 Agent Runtime。框架 DTO 仍留 Integration，Eino Model 与原 AI Capability/RouteConfig 持有模型协议、用途准入、报价、派发、可信计量和 UNKNOWN；ADK 不持供应商 Key，不另建模型目录/账本/运行状态 owner，不绕过现行 Tool Gateway 与领域审核。#1781 继续模型配置化与业务输出合同解耦，原普通规划/分类与 Temporal 持久业务编排无需改成自主循环。本决定不证明 ADK 已实装或允许外发、付费、部署。
 
 ## 1. 状态与决策
 

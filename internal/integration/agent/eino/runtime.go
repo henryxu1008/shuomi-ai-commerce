@@ -1,5 +1,5 @@
-// Package einoruntime adapts the bounded Agent contract to Eino's graph and
-// checkpoint engine. It has no model client, database, HTTP route or defaults.
+// Package einoruntime adapts the bounded Agent contract to Eino ADK and the
+// original Compose checkpoint format during migration.
 package einoruntime
 
 import (
@@ -24,6 +24,7 @@ import (
 
 type Config struct {
 	ADKSourceTool          commercetool.ToolRef
+	BlockDynamicADKTools   func(agent.Request) bool
 	Script                 agent.ScriptGateway
 	SingleCallReadOnly     bool
 	StopOnInvalidCandidate func(agent.Request) bool
@@ -150,11 +151,17 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	if r == nil {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
-	useADK := request.RuntimeVersion == agent.RuntimeADKV1
-	if request.RuntimeVersion != "" && (!useADK || r.config.ADKSourceTool == (commercetool.ToolRef{}) ||
-		request.ScriptSelected() || request.Limits.ModelCalls > 8 || request.Limits.Steps > 16) {
+	switch request.RuntimeVersion {
+	case "", agent.RuntimeADKV2:
+	case agent.RuntimeADKV1:
+		if r.config.ADKSourceTool == (commercetool.ToolRef{}) || request.ScriptSelected() ||
+			request.Limits.ModelCalls > 8 || request.Limits.Steps > 16 {
+			return agent.Record{}, false, agent.ErrInvalid
+		}
+	default:
 		return agent.Record{}, false, agent.ErrInvalid
 	}
+	useADK := request.RuntimeVersion != ""
 	if r.config.SingleCallReadOnly && (expected != 0 || request.Limits.ModelCalls != 1) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}

@@ -4,7 +4,7 @@
 
 > 本次仅归类原 aiworkbench 会话/命令/提案/任务合同；Agent/Review/Knowledge/AI 计量事实 owner、当前授权、精确冻结身份与单次发送、UNKNOWN/原键恢复均不变。原设计中的部署/调用未授权描述保留其时点，后续专项授权以对应执行记录为准；不由搬迁授权升级实例、改库、调用模型或执行业务操作。
 
-> **2026-12-07 最新 Runtime 目标：** 用户明确要求迁移 Eino ADK（[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)；[统一运行合同 §5](../../product-agent-runtime-contract.md)，A1 已通过独立复核达到 IMPLEMENTATION_READY，后续切片保持 NOT_READY）。Workbench 仍拥有会话、冻结提案、确认及 BusinessTask 投影；Project Center 仍拥有项目执行顺序/停止意图，原 Agent Store/Review/Resource 保持唯一事实和恢复 owner。通过现有 ExecutionPort 接入已迁移的 Agent，不在 Chat 内再维护一套 ADK Runner、任务状态或 checkpoint，不强制将直接规划/意图模型调用改成 Agent 循环。原请求身份、授权、预算、UNKNOWN、审核与人工采用及旧冻结任务合同不变。#1781/#1798 的模型无关首切片保持原准入范围；本注不扩大既有设计 Ready 或发布授权。
+> **2026-12-07 最新 Runtime 目标：** 用户明确要求迁移 Eino ADK（[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)；[统一运行合同 §5](../../product-agent-runtime-contract.md)，A1、A2、B、C 已通过独立设计复核）。Workbench 仍拥有会话、冻结提案、确认及 BusinessTask 投影；Project Center 仍拥有项目执行顺序/停止意图，原 Agent Store/Review/Resource 保持唯一事实和恢复 owner。通过现有 ExecutionPort 接入已迁移的 Agent，不在 Chat 内再维护一套 ADK Runner、任务状态或 checkpoint，不强制将直接规划/意图模型调用改成 Agent 循环。原请求身份、授权、预算、UNKNOWN、审核与人工采用及旧冻结任务合同不变。#1781/#1798 的模型无关首切片保持原准入范围；本注不扩大既有设计 Ready 或发布授权。
 
 > Status: **APPROVED / IMPLEMENTATION_READY**
 >

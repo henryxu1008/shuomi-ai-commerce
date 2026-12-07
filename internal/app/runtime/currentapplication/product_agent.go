@@ -20,6 +20,7 @@ type ProductAgentConfig struct {
 	ContentOnly            bool                            `json:"contentOnly,omitempty"`
 	ContentTitleOnly       bool                            `json:"contentTitleOnly,omitempty"`
 	ProjectContentADK      bool                            `json:"projectContentADK,omitempty"`
+	UnifiedTextAgentADK    bool                            `json:"unifiedTextAgentADK,omitempty"`
 	Database               DatabaseConfig                  `json:"database"`
 	ReviewDatabase         DatabaseConfig                  `json:"reviewDatabase"`
 	AssetDatabase          DatabaseConfig                  `json:"assetDatabase"`

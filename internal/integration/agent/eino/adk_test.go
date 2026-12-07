@@ -64,19 +64,32 @@ func TestADKRuntimeDispatchesOnlyGovernedSourceReads(t *testing.T) {
 }
 
 func TestADKRuntimeCheckpointAcrossNewStoreConnections(t *testing.T) {
+	for _, version := range []struct {
+		runtime agent.RuntimeVersion
+		format  string
+	}{{agent.RuntimeADKV1, adkCheckpointFormat}, {agent.RuntimeADKV2, adkV2CheckpointFormat}} {
+		t.Run(string(version.runtime), func(t *testing.T) {
+			testADKRuntimeCheckpointAcrossNewStoreConnections(t, version.runtime, version.format)
+		})
+	}
+}
+
+func testADKRuntimeCheckpointAcrossNewStoreConnections(t *testing.T, version agent.RuntimeVersion, format string) {
+	t.Helper()
 	open := postgresRuntimeStore(t)
 	runtime, request, model, tools, validator := adkRuntimeFixture(t,
 		agent.Action{Kind: "tool", Tool: sourceevidenceinspect.Definition().Ref},
 		agent.Action{Kind: "interrupt", Unresolved: []string{"Confirm the material"}},
 		proposal("supported title"),
 	)
+	request.RuntimeVersion = version
 	request.Limits.ModelCalls = 3
 	runtime.config.Store = open()
 	ctx := context.Background()
 	paused, err := runtime.Start(ctx, request)
 	require.NoError(t, err)
 	require.Equal(t, agent.Interrupted, paused.State.Phase, paused.State.StopReason)
-	require.True(t, strings.HasPrefix(string(paused.Checkpoint), adkCheckpointFormat))
+	require.True(t, strings.HasPrefix(string(paused.Checkpoint), format))
 	require.Equal(t, 2, model.calls)
 	require.Equal(t, 2, tools.calls)
 	require.Empty(t, paused.State.PendingInvocationID)
@@ -105,4 +118,59 @@ func TestADKRuntimeCheckpointAcrossNewStoreConnections(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, resumed, replayed)
 	require.Equal(t, 3, model.calls)
+}
+
+func TestUnifiedADKRunsDomainToolsThroughOriginalOwners(t *testing.T) {
+	ref := canonicalinspect.Definition().Ref
+	runtime, request, model, validator, _ := listingDomainFixture(t,
+		agent.Action{Kind: "tool", Tool: ref}, domainProposalFixture())
+	request.RuntimeVersion = agent.RuntimeADKV2
+	result, err := runtime.Start(context.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, agent.HumanReviewRequired, result.State.Phase, result.State.StopReason)
+	require.True(t, result.State.Validation.Valid)
+	require.Equal(t, 2, model.calls)
+	require.Equal(t, ref, model.lastInput.History[1].Tool)
+	require.Equal(t, commercetool.AuditStatusRecorded, model.lastInput.History[1].AuditStatus)
+	require.Equal(t, 1, validator.calls)
+}
+
+func TestUnifiedADKRejectsUnregisteredToolBeforeRead(t *testing.T) {
+	ref := canonicalinspect.Definition().Ref
+	ref.Version = "v99.0.0"
+	runtime, request, model, validator, _ := listingDomainFixture(t,
+		agent.Action{Kind: "tool", Tool: ref}, domainProposalFixture())
+	request.RuntimeVersion = agent.RuntimeADKV2
+	result, err := runtime.Start(context.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, agent.StopTool, result.State.StopReason)
+	require.Zero(t, runtime.config.Gateway.(*fakeTools).calls)
+	require.Zero(t, validator.calls)
+	require.Equal(t, 1, model.calls)
+}
+
+func TestUnifiedADKCompletesBothFixedReadsBeforeSingleDecision(t *testing.T) {
+	base, request, model, tools, validator, _ := readonlyRuntime(t)
+	source := sourceevidenceinspect.Definition()
+	config := base.config
+	config.Definition.AllowedTools = append(config.Definition.AllowedTools, source.Ref)
+	config.Tools = append(config.Tools, source)
+	config.PreReadTools = append(config.PreReadTools, source.Ref)
+	runtime, err := New(config)
+	require.NoError(t, err)
+	request.RuntimeVersion = agent.RuntimeADKV2
+	result, err := runtime.Start(context.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, agent.HumanReviewRequired, result.State.Phase, result.State.StopReason)
+	require.Equal(t, 2, tools.calls)
+	require.Equal(t, 1, model.calls)
+	require.Equal(t, 1, validator.calls)
+	require.Len(t, model.lastInput.History, 2)
+	for i, observed := range model.lastInput.History {
+		require.Equal(t, config.PreReadTools[i], observed.Tool)
+		require.Equal(t, commercetool.AuditStatusRecorded, observed.AuditStatus)
+	}
+	_, err = runtime.Resume(context.Background(), request, result.State.Revision, "retry")
+	require.ErrorIs(t, err, agent.ErrInvalid)
+	require.Equal(t, 1, model.calls)
 }

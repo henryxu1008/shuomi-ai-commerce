@@ -118,7 +118,10 @@ type Scope struct{ OrganizationID, ActorID string }
 // always selects the original runtime, including for tasks without a run.
 type RuntimeVersion string
 
-const RuntimeADKV1 RuntimeVersion = "eino-adk-v1"
+const (
+	RuntimeADKV1 RuntimeVersion = "eino-adk-v1"
+	RuntimeADKV2 RuntimeVersion = "eino-adk-v2"
+)
 
 type Request struct {
 	RuntimeVersion               RuntimeVersion                  `json:",omitzero"`

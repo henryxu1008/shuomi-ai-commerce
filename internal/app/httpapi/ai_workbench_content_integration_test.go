@@ -81,6 +81,31 @@ func TestADKProjectContentUsesOriginalOwners(t *testing.T) {
 	testProductAgentOwners(t, "own content chat qwen daily adk")
 }
 
+func TestUnifiedADKConsumersUseOriginalOwners(t *testing.T) {
+	for _, scenario := range []struct{ name, mode, model string }{
+		{"acquisition_title", "observed canonical", ""},
+		{"content_full_access", "own content full_access", ""},
+		{"scoped_content", "own content chat qwen daily", ""},
+		{"description_pilot", "own content chat qwen pilot", ""},
+		{"skill_script", "content flow skill script default qwen-source", ""},
+		{"listing_materials", "supply materials default candidate-rules", ""},
+		{"market_research", "research", ""},
+		{"selection", "selection", ""},
+		{"shop_diagnosis", "diagnosis", ""},
+		{"own_product_intake", "own intake", ""},
+		{"single_image_gemini", "image analysis", "gemini"},
+		{"single_image_qwen", "image analysis", "qwen"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			if scenario.model != "" {
+				testProductAgentOwners(t, "unified adk "+scenario.mode, scenario.model)
+			} else {
+				testProductAgentOwners(t, "unified adk "+scenario.mode)
+			}
+		})
+	}
+}
+
 func TestChatContentTasksUseOriginalOwnersForMultipleSources(t *testing.T) {
 	for _, mode := range []string{"content flow chat", "own content chat", "own content chat full_access", "full runtime content flow chat", "full runtime own content chat", "full runtime content flow chat mini", "full runtime content flow chat managed-mini", "content flow chat managed-compatible", "own content chat qwen pilot", "own content chat qwen pilot oversize", "own content chat qwen pilot insufficient", "own content chat qwen daily"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })

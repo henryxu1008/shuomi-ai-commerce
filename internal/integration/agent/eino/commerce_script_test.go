@@ -50,6 +50,15 @@ func (g *commerceScriptGateway) InvokeScript(ctx context.Context, metadata comme
 }
 
 func TestCommerceScriptReceiptsPersistWithoutRepairOrReplay(t *testing.T) {
+	testCommerceScriptReceipts(t, "")
+}
+
+func TestUnifiedADKCommerceScriptReceiptsPersistWithoutRepairOrReplay(t *testing.T) {
+	testCommerceScriptReceipts(t, agent.RuntimeADKV2)
+}
+
+func testCommerceScriptReceipts(t *testing.T, version agent.RuntimeVersion) {
+	t.Helper()
 	for _, tc := range []struct{ outcome, cleanup, reason string }{
 		{"not_dispatched", "not_needed", "capacity_deadline"},
 		{"failed", "completed", "invalid_result"},
@@ -61,6 +70,7 @@ func TestCommerceScriptReceiptsPersistWithoutRepairOrReplay(t *testing.T) {
 			gateway := &commerceScriptGateway{outcome: tc.outcome, cleanup: tc.cleanup, reason: tc.reason}
 			r.config.Script = gateway
 			request = skillRequest(t, request, strings.Repeat("a", 64))
+			request.RuntimeVersion = version
 			request.SkillVersionRef.PolicyVersion = "skill-script-method-v1"
 			request.ContentSelection = reviewproposal.ContentSelection{TargetLanguage: "en", Title: true}
 			request.PolicyVersion = reviewproposal.ContentPolicyVersion

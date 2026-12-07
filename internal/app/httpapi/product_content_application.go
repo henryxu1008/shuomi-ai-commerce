@@ -170,6 +170,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 			policy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(request.PromptVersion)
 			return aicapability.BailianShortSellingPointsCount(policy) != 0
 		}
+		boundedContent.BlockDynamicADKTools = boundedContent.StopOnInvalidCandidate
 		boundedContent.ADKSourceTool = sourceevidenceinspect.Definition().Ref
 		a.bailianContentPreRead, err = einoruntime.New(boundedContent)
 		if err != nil {
