@@ -1,12 +1,8 @@
 # 企业统一模型配置与参考价格估算
 
-> 2026-11-04 当前新增范围：用户要求按项目实际需要复用 Eino 模型生态，厂商/型号不以原三家封顶。
-> [多厂商按需准入候选](domains/ai/eino-model-admission.md)明确组件复用、模型能力、用途资格及协议/单图输入候选；用户已明确没有历史数据，直接按当前合同和空业务数据设计，不承接旧格式。
-> 该冻结设计已通过用户认可的Codex自动文档复核，现获范围内实施授权；交付及新准确HEAD证据维护在PR #1093。企业三类选择、OpenAI 默认、共享渠道凭据、原预算与同一微点账本不变，不自动开放型号或操作保留环境。
-
-> 2026-11-04 新设计调查：[渠道凭据与模型定义分离候选](domains/ai/shared-channel-credentials.md)。
-> 用户已认可 D1–D4，准确 b4 的独立 R1 已使该设计 IMPLEMENTATION_READY / FROZEN；五项实施义务须在工程批准前收敛，不能写成已经实现/验证。
-> 用户另行授权原 Writer 在原 PR 先回归再最小实现、自检，复用原 Reviewer；不继承 #1078 Ready，不改变一套微点计费、预算或真实操作边界，不新增人员、不迁移保留库、不合并/部署/关单。
+> **现行适用范围**：本文持有企业共享模型选择、原选择快照、参考价估算、汇率、微点及原账本合同。后续[平台渠道与租户选用](domains/ai/platform-model-channels.md)明确同一配置 owner 的版本化局部类别快照、平台开放及双作用域凭据，替代原三类必须同时保存/全部合格的产品限制；[企业自有渠道用量](domains/ai/enterprise-owned-model-usage.md)明确自有渠道只记录用量、平台渠道按原合同扣点。其它模型/业务只引用这些规则，不另建当前值或账本。[多型号发布](domains/ai/configurable-text-models-design.md)、[Eino 准入](domains/ai/eino-model-admission.md)及[模型无关商品规划](domains/ai/model-neutral-product-planning.md)负责各自增量。当前仍须对企业所选文本模型检查已接线且启用的全部普通文本用途；按单项用途覆盖是 #1781 待评估事项，不在本次文档整理中批准。
+>
+> 原 2026-11-04 设计/Writer 授权和共享渠道分离的阶段证据见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/enterprise-shared-model-configuration.md#L3-L9)及 [#1093](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1093)。下文原候选、代码调查、试用与 Ready 只证明各自历史范围，现行技术不变量继续有效；不自动开放型号、发送或改变保留实例。目标界面遵循[在线原型权威](../product/final-ui-ia-authority.md)。
 
 ## 当前阶段决定：参考价与估算（2026-11-04）
 
@@ -53,7 +49,7 @@
 - 此策略不需要 `BillingTimeUTC` / 厂商计价时点或峰闲窗口。原 `BoundEvidenceVersion` 不得填假厂商证明；
   新参考策略只绑定真实配置/策略及原 profile 身份，撤下只为厂商硬界服务的准入检查，不以空字段放宽权限/预算。
   完全缺失或矛盾的基础计量、超原限制、发送结果未明继续原 UNKNOWN / 保留 R / 不重发；不默认扣尽 R。
-- 一处配置不等于三类都已可执行。原三类选择仍作为完整快照经同一 Repository/CAS/current/回执保存，
+- 一处配置不等于三类都已选择或可执行。依[平台渠道合同](domains/ai/platform-model-channels.md)使用同一 Repository/CAS/current/回执保存版本化局部类别快照，
   校验选择身份/版本、组织与权限；当前业务执行时只对所消费类别 fresh 核技术资格和预算。
   未开放的 image consumer 不作本批 text 的前置；未就绪类别明确不可执行，不创建第二 current、pending 平台或假 Ready。
   每类内已经开放的消费者/用途仍须一致，不允许跨类借用凭据或价格。此为本批核心文字路径对旧“三类全 Ready 才可保存”的收敛。
@@ -155,7 +151,7 @@ C2-2 的限定准入及实现以 [单图分析设计](domains/catalog/product-im
 
 | 当前能力 | 复用 | 本批状态及剩余接缝 |
 | --- | --- | --- |
-| `aicapability/routeconfig` 与配置 revision/current | 合格 binding、去密投影、确定性校验、CAS 发布及原键回执 | 已改为企业三类共享选择，按实际消费者校验；缺任一类别资格仍不发布 current。 |
+| `aicapability/routeconfig` 与配置 revision/current | 合格 binding、去密投影、确定性校验、CAS 发布及原键回执 | 原阶段三类完整选择已由后续平台渠道的局部类别发布替代；当前按被修改类别及实际消费者校验。 |
 | `OrganizationRouteResolver` / `ModelProfile` / 原 AgentConfig snapshot | 精确 route/凭据/价格/输入绑定，最后发送门禁 | 六类文本已消费同一类别当前配置，prompt/schema/业务模式仍由各 Agent 提供；新增视觉用途尚待接通。 |
 | `imageagent` factory / intent / worker | 原生图执行、结果、预留、批准及 UNKNOWN | 原 `points/image` 配置和独立 current 已退出正式接线；Flare 官方直连执行及完整上界仍缺。 |
 | `OfficialModelTariff` / `orgresource` | 原调用账本、成员月限、企业余额、预留/结算和幂等 | 独立点价已退休；完整官网用量/冻结 FX→微点→原账本已完成本批工程检查，无第二收费路径。 |
@@ -180,13 +176,13 @@ Google/Claude native 缺对应计价 mapper，不能由旧标题协议支持推�
 不能因默认 OpenAI 而取消其他厂商支持目标或把其模型静默发往默认渠道。
 新安装若缺默认渠道/凭据/价格/有效模型，显示未准备好，不能用代码常量冒充可用默认。
 平台提供默认渠道也须由原凭据/授权 owner 明确形成当前企业的可执行绑定，
-不因“默认”借用另一企业、成员或进程全局 Key；共享凭据的新授权合同不能由本候选推定。
+不因“默认”借用另一企业、成员或进程全局 Key；平台自持凭据只经[平台渠道合同](domains/ai/platform-model-channels.md)的明确开放授权及双作用域门禁消费，企业自有凭据仍受原 owner 限制。
 
 候选企业选择包括企业身份、默认渠道引用、text/image-generation/multimodal 三类准确 binding、
 配置 revision 及各类别选择摘要。平台价目/汇率单独发布，准备时与企业选择组合成有效执行快照；
 企业选择不复制价格或固定一份永不更新的汇率。对应 payload/schema 已实现；未准入类别不会因字段存在自动可执行。
 三类可引用同一具备相应能力的型号；选择另一渠道上的型号必须将实际渠道一并显式绑定，
-可选范围沿已确认的三家支持目标和实际合格绑定，不暗中追加企业 BYOK 或任意渠道编辑功能。
+可选范围按当前 Eino 准入及实际合格绑定，不以原三家封顶；企业自有渠道仅按已批准的受控模板和高级权限开放（见平台渠道合同），不扩大为任意 endpoint 或隐式借 Key。
 
 候选统一当前选择/价格事实继续归现有 `internal/aicapability/routeconfig`，
 落原 ProductAgent/Run DB 的配置存储；复用原 immutable revision/current、CAS、回执行为。
@@ -209,7 +205,7 @@ Google/Claude native 缺对应计价 mapper，不能由旧标题协议支持推�
 | 看图分析 | #1078 沿原受治理 Model 补图片输入/Quote/usage → 同一类别配置 → 原 Run 的 typed 只读结果。 |
 | 资源结算 | 原 Invocation/图片 effect 事实 → 原资源 owner；转换规则和精细数量进入原预留/结算，不建立第二余额。 |
 
-企业三类选择仍以一个完整快照经原 CAS 保存；每类执行时覆盖该类全部已开放消费者的协议、权限、计量和预算要求。
+企业三类选择由同一个现行快照 owner 按[平台渠道合同](domains/ai/platform-model-channels.md)保存版本化局部类别选择，未修改类别保持；每类执行时仍覆盖该类全部已开放消费者的协议、权限、计量和预算要求。
 预览/选项可投影用户已确认的准确默认身份及缺失原因；Flare 尚缺原官方直连消费者接线，不能冒称已可用，
 选择已保存不等于每类已可执行；未就绪类别的执行拒绝，不新增 pending 或第二 current，也不阻止合格 text 的本批离线流程。
 选择必须引用平台可信目录 binding，不能提交任意型号、endpoint 或凭据。
@@ -246,8 +242,8 @@ C2-2 消费者已完成限定工程接线；是否能执行仍取决于有效配
 
 ### 3.4 发布、读取、撤权与幂等
 
-1. 企业发布只接受三类合格 binding 引用和 expected revision；org/actor 从 verified identity 取得。
-   三类及已开放消费者中任何一项未满足即拒绝，不写 revision/current，也不保存部分选择；
+1. 企业发布只接受[平台渠道合同](domains/ai/platform-model-channels.md)规定的本次类别合格 binding 引用和 expected revision；org/actor 从 verified identity 取得。
+   当前允许按类别首次选用；所选类别实际已启用消费者资格不满足即拒绝本次发布，不修改其它类别或造假 Ready。
    未就绪的预览不产生发布回执，不得从请求体接收就绪状态。成功发布仍不代替最终发送门禁。
    原平台维护 API 独立检查平台维护及发布权限，企业选择 API 检查 `workbench.agent.configure`；
    不能因同一页面而合并成可写价目/凭据的企业接口。读者只得到当前企业可用的去密投影。
@@ -592,4 +588,4 @@ Reusable behavior: 原配置 CAS/回执、去密凭据投影、单 effect、原�
 Current owner: `aicapability/routeconfig` 的原 ProductAgent/Run DB；原 Image 凭据/生成 owner；`orgresource`。
 Cutover/deletion condition: 旧输入/输出点价、图片 PointsPerImage、两个 serving current 和业务页 VIP 新选择退出正式接线；不迁移或重解释保留事实。未变化的历史记录及旧证据只按原范围保留。
 
-本轮不把完整三类交付标为 Ready：Flare 直连适配与参考估算消费尚缺，完整厂商费用上界不再作为本阶段前置；C2-2 的生产读取、企业多模态解析、原页面确认及只读历史在 `4b6c03ca` 已通过准确 HEAD CI 与原独立最终工程复核，证据见 PR。此后 Flare 只增加 design-only 候选，不能外推已有工程批准。完整三类原子发布及未准入门禁保持。GPT/Gemini/Qwen 的支持目标未撤回，未准入型号不伪装可用。既有验证只使用合成数据/transport 与任务隔离 PG；本设计增量不重跑测试，现场准备 UNKNOWN，运行/真实保存恢复/浏览器/模型质量/产品验收 NOT_RUN。
+本轮不把完整三类交付标为 Ready：Flare 直连适配与参考估算消费尚缺，完整厂商费用上界不再作为本阶段前置；C2-2 的生产读取、企业多模态解析、原页面确认及只读历史在 `4b6c03ca` 已通过准确 HEAD CI 与原独立最终工程复核，证据见 PR。此后 Flare 只增加 design-only 候选，不能外推已有工程批准。此处完整三类发布为原 #1078 阶段记录；现行局部类别快照仍经原 CAS 原子发布，未准入门禁保持。GPT/Gemini/Qwen 的支持目标未撤回，未准入型号不伪装可用。既有验证只使用合成数据/transport 与任务隔离 PG；本设计增量不重跑测试，现场准备 UNKNOWN，运行/真实保存恢复/浏览器/模型质量/产品验收 NOT_RUN。
