@@ -265,7 +265,7 @@ audit_unavailable、dependency_unavailable、model_outcome_unknown、checkpoint_
 
 [固定版本 POC](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7462490863) 已在 Windows amd64、Go 1.26.5、Eino v0.9.21 编译并运行 ChatModelAgent、Runner、Handlers；标题、1 条与 2 条卖点使用原 Validator/Review 的 fixture 得到 pending。各一次预读、一次 Quote、一次受治理 Decide 替身；未配置原生工具、自动重试、failover 或 ADK store。现有 Compose 对照也通过。没有接入真实 PG、Resource 账本或供应商；没有证明同一原子 checkpoint、生产恢复、调用成本或可删除代码。此前单步对照的 NO-GO 意见只作为历史实测结论，不再决定是否迁移。
 
-本轮用主线 `1f78e1ea37a82b784160c70511e09712acbf621a` 核对装配及持久化。该主线增量仅涉及 Shopify 隐私处理，未改变下述 Agent 合同。
+装配及持久化核对于主线 `10cb10165e8627b5d1bdbac89d9326927bfa8cfd`。[#1798](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1798) 已合入，交付普通自有商品会话和项目当前标题步骤的模型无关规划与资格校验。其工作台确认、原任务与审核入口仍可复用，精确条数项目卖点执行继续用原冻结合同。
 
 固定版本可用接口以 [ChatModelAgentConfig](https://github.com/cloudwego/eino/blob/v0.9.21/adk/chatmodel.go#L260-L414)、[Runner](https://github.com/cloudwego/eino/blob/v0.9.21/adk/runner.go#L64-L151)、[Handlers](https://github.com/cloudwego/eino/blob/v0.9.21/adk/handler.go#L139-L259)、[BaseModel](https://github.com/cloudwego/eino/blob/v0.9.21/components/model/interface.go#L32-L71) 为准。Model 使用 BaseModel，工具需要相符的 WithTools 合同；MaxIterations 约束模型生成循环而非全部业务预算。GenModelInput/Handlers 可以组织输入和调用边界；优先 Handlers，不新写通用循环。Runner 提供非流式 Run/Query、Resume/ResumeWithParams、CheckPointStore；其内部取消/中断 checkpoint 保存行为不是原 Agent Store 的持久成功证明。使用 SDK 内部执行机制，不需要把 ADK DTO 扩散到领域合同。
 
@@ -286,9 +286,9 @@ A1 验收走现有项目当前商品步骤的正常 Workbench 入口。运营选
 | 项目商品步骤，title-only，已准入且当前走固定商品预读的配置 | 普通确认 → 原 Content Agent 的预读路径。已读资料充分且候选有效时，验收一次 canonical read、一次受治理生成。运行上限取原冻结请求。 | 通用标题内容合同仍可按原资格请求有界来源读取、反馈或显式修正。若对应分支尚未接通，整个该配置继续由原执行器服务；不得给同一请求动态换 Runtime，也不得把合法分支改为错误。 |
 | 同入口，精确 1／2 条项目卖点（含当前两条单来源变体） | 从已确认的条数及原冻结输出策略确定业务合同。固定预读一次，单次模型决策，非法候选不自动修复。 | PROPOSE 通过原校验后待审核；缺必要事实的 INTERRUPT 保留原任务暂停和有界补充信息能力。保留原剩余预算和明确授权；续跑不是框架隐式重试。两条单来源变体沿用原别名映射。 |
 
-普通采集标题运行和专用标题试用是不同装配点，后者不能当作 A1 正常入口证据。固定版尚未证实如何让上述业务 INTERRUPT 在 ADK 原生生命周期中安全暂停，因此 A1 不能只以 PROPOSE 通过就开放该配置。将已用完原预算、已失效或原来禁止恢复的请求继续按原规则停止。#1781 已有标题规划跨模型证据可复用，原精确条数和来源合同的跨模型切换仍归 #1781。A1 先验证现有准入合同，整个 Issue 的跨模型验收仍按实际能力和证据记录。
+普通采集标题运行和专用标题试用是不同装配点，后者不能当作 A1 正常入口证据。固定版的业务暂停生命周期已有隔离证据（见 §5.5），A1 还须通过正常任务入口验证合法暂停和反馈，保留原预算耗尽、失效及禁止恢复的结果。#1781 已有标题规划跨模型证据可复用，精确条数和来源合同的跨模型切换仍归 #1781。整个 Issue 的跨模型验收按实际用途及证据记录。
 
-分批顺序是候选实施安排，#1781 正在交付的模型无关规划不被本节打断。#1795 负责 Runtime，#1781 负责模型能力/资格和业务输出合同，#1783 负责有界上下文。一个用户结果一个主要 PR；迁移各切片的公共文件由唯一 Writer 串行处理。市场调研完整业务能力、其他平台开放与图片商业化不是本批统一前置。
+分批顺序是候选实施安排，#1781 已交付首批模型无关规划，后续业务合同沿其原范围推进。#1795 负责 Runtime，#1781 负责模型能力/资格和业务输出合同，#1783 负责有界上下文。一个用户结果一个主要 PR；迁移各切片的公共文件由唯一 Writer 串行处理。市场调研完整业务能力、其他平台开放与图片商业化不是本批统一前置。
 
 ### 5.3 目标接线与保留合同
 
@@ -313,10 +313,10 @@ A1 验收走现有项目当前商品步骤的正常 Workbench 入口。运营选
 | Quote/Decide | 现 GovernedModel 到 ADK BaseModel 的窄桥接；Generate 由原受治理接口完成。以可信 ModelInput 及原 Quote 执行，不把 ADK 自由消息作为调用资格 | SDK 事件只是投影；保留原完整 ModelResult、InvocationID、ObservedUsage、已知/未知、结构化 Action 与来源，非模型文本自报 |
 | ToolGateway | 仅将已准入的绑定工具通过 ADK 原生工具机制暴露；现有文本 Action 到 native tool loop 的桥接需专门验证 | 不直接访问 DB、外部平台、文件系统；工具名/参数不可信，原 Registry/权限/限额/审计及真实执行证据保留，不冒充 provider native call |
 | 上下文 / Skill | 保留真实冻结资料与许可；可复用 ADK Handler/Middleware 承载通用处理 | 模型看到的证据和 Validator 实际引用一致；不摘要权威事实，不引入未授权的付费总结、任意脚本或宿主目录 |
-| 结果 | ADK 事件终结后按原 typed Action 进行原纯校验与 Review/DomainProposal 交接 | 不能由模型、ADK final message 或结束事件决定采用、付款、刊登或业务成功 |
+| 结果 | 按原 typed Action 执行原纯校验，再按现有重试或终态规则结束调度并交接 Review/DomainProposal | 不能由模型、ADK final message 或结束事件决定采用、付款、刊登或业务成功 |
 | Checkpoint / Resume | Runner checkpoint 通过原 Store 原子提交；具体接口见 §5.5 | 单一持久 owner、原 claim/CAS、旧冻结合同、原调用身份/UNKNOWN 不变 |
 
-A1 使用非流式 Runner。固定预读由应用已批准的工具合同执行，模型不需要选择这次读取。只有原合同禁止更多生成且其停止/恢复合同可完整保留时，才能将 `MaxIterations` 设为 1。`Steps`、`ModelCalls`、报价及 deadline 继续使用原约束。对原允许的后续步骤，先验证 ADK 原生调度与受治理工具/暂停桥接，再启用对应配置。不得将所有标题、卖点或其他商品内容统一压成单次调用。未获准不得使用 ADK ModelRetryConfig、ModelFailoverConfig、隐式结构修复、摘要或自动切换渠道。适配器的 Stream/WithTools 等接口按该已准入能力明确支持或拒绝，不提供绕过受治理调用的默认实现。
+A1 使用非流式 Runner。固定预读由应用已批准的工具合同执行，模型不需要选择这次读取。单次决策候选把一次 ChatModelAgent 生成设为 1，获准的多次显式决策由有界 ADK 生命周期调度。不得把这一配置当作整次业务运行只有一次调用的授权或限制。`Steps`、`ModelCalls`、报价及 deadline 继续使用原约束。对原允许的后续步骤，先验证 ADK 原生调度与受治理工具/暂停桥接，再启用对应配置。不得将所有标题、卖点或其他商品内容统一压成单次调用。未获准不得使用 ADK ModelRetryConfig、ModelFailoverConfig、隐式结构修复、摘要或自动切换渠道。适配器的 Stream/WithTools 等接口按该已准入能力明确支持或拒绝，不提供绕过受治理调用的默认实现。
 
 ### 5.4 模型、工具、预算、业务事实与失败
 
@@ -335,7 +335,11 @@ A1 使用非流式 Runner。固定预读由应用已批准的工具合同执行�
 
 固定版 [Runner 事件处理](https://github.com/cloudwego/eino/blob/v0.9.21/adk/runner.go#L264-L337) 对取消或业务中断先尝试 `Set`。保存失败会先发出错误事件，随后仍发出原取消或中断事件。恢复时 `Get` 返回本次 claim 读到的旧 blob，旧字节存在不代表本次 `Set` 成功。本版的这条 ChatModelAgent Runner 路径未要求 `Delete`，完成状态及 blob 清理由原 CAS 负责。仅当读完事件、收到合法业务中断、当前 run ID/claimed revision 对应的新暂存确认成功、无未决调用且原 CAS 确认时，才发布可恢复状态。失败保留调用事实，按原止损合同保存或回读，不把旧 blob 提升成新的可恢复版本。
 
-Windows / Go 1.26.5 / Eino v0.9.21 的隔离 Spike 在缓存 postgres:16-alpine 上使用真实 Agent Store。固定版 ChatModelAgent 原生工具创建中断，原 CAS 写入后通过新 PG 连接读回同一 blob。原键只读、过期 revision 被拒，显式恢复可完成。第二次中断注入 `Set` 失败时，确实同时收到错误和中断事件，旧 blob 仍可读，原 Store 按停止结果提交且未再调用模型替身。该 probe 使用合成工具和模型，按调用方未使用第一次提交回复模拟回读，不是网络丢 ACK 注入。业务 `Action.Kind=interrupt` 的准确原生暂停桥接、取消时原账本和 typed ModelResult 收尾、真实业务 API/AgentConfig/Review 组合仍待验证。
+Windows / Go 1.26.5 / Eino v0.9.21 的隔离 Spike 在缓存 postgres:16-alpine 上使用真实 Agent Store。固定版 ChatModelAgent 原生工具创建中断，原 CAS 写入后通过新 PG 连接读回同一 blob。原键只读、过期 revision 被拒，显式恢复可完成。第二次中断注入 `Set` 失败时，确实同时收到错误和中断事件，旧 blob 仍可读，原 Store 按停止结果提交且未再调用模型替身。该 probe 使用合成工具和模型，按调用方未使用第一次提交回复模拟回读，不是网络丢 ACK 注入。取消时原账本和 typed ModelResult 的组合收尾、真实业务 API/AgentConfig/Review 仍待验证。
+
+**业务暂停候选。** 固定版 ChatModelAgent 在独立的结束节点执行 `AfterAgent`。当该次受治理的 typed Action 要求补齐资料时，由 Handler 在这一节点使用 SDK 的 `compose.StatefulInterrupt` 保存暂停。无需合成工具调用，也无需登记 Commerce Tool。Runner 完成原暂停节点后，由单子 Agent 的有界 `adk.LoopAgent` 继续已有合同允许的下一次决策。每次生成仍经原 guard、Quote 和剩余额度，后续 ModelInput 由原 Record、真实观察与本次授权反馈构造。明确恢复前不给桥接注入反馈，也不进入下一次生成。区分授权者提交原合同允许的空反馈和从未授权恢复。结构化候选通过原 Validator 时才用 SDK 的退出动作结束有效生成，之后按原 Review 规则交接。校验失败按原策略停止或在批准的剩余修正次数内将原校验意见交给下一轮。SDK 留存的消息不直接进入供应商请求。调度达到上限时按原预算与业务终态判定，禁止把循环结束当成成功。SDK 消息、退出事件和已显示的建议都不给予执行或采用权限。
+
+隔离实测将合成受治理接口返回的 `Action.Kind=interrupt` 交给上述 Handler。JSON 重读业务 State 并重建 Runner 后，仅 SDK Resume 不追加调用；带已授权标记的原反馈和明确空反馈均保留原合同，可继续下一次受治理调用。第一条调用身份、模拟用量和历史保留，下一步使用同一 Run 的新 step ID。第二次报价超剩余预算时未再次调用；首个 PROPOSE 经原校验接口替身判为有效时提前结束，全程一次调用。该证据使用原接口替身、内存 checkpoint 暂存与重新构造，未模拟进程重启。原 PostgreSQL/CAS 已在上段的独立 SDK 中断用例验证，两个结果不能替代正常业务入口、项目停止与授权、账本和审核的组合回归。
 
 **执行版本候选。** 使用 `agent.Request` 的服务端可选执行版本（带 `json:",omitzero"`），只支持缺省的原 Compose 与明确的首个 ADK 版本。版本随原 [AgentConfig 快照 Prepare](../../internal/integration/persistence/agentconfig/snapshot.go) 进入已受 digest 保护的 Request JSON。Workbench 在确认时已将同一 Request 保存至 BusinessTask，任务可能先于 Run 写入。原 [Guard](../../internal/integration/persistence/agentconfig/guard.go) 比较启动请求与冻结快照，原 Run 再存同一 Request 及不透明 checkpoint。选择器读取这一字段分派已冻结请求；新版本同时声明对应精确 checkpoint 格式。版本未知、声明与 blob 不匹配或执行器不可用时按原失败/保留状态返回。模型 profile、权限、调用身份和业务选择继续用原合同。无需在 Workbench 加第二个选择字段、增加数据库列或把版本传给模型。
 
