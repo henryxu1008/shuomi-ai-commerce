@@ -91,7 +91,6 @@ func (e *execution) runADK(ctx context.Context, resuming bool) error {
 	runner := adk.NewRunner(ctx, adk.RunnerConfig{Agent: lifecycle, CheckPointStore: adkCheckpoint{e.checkpoint, checkpointFormat}})
 	var iter *adk.AsyncIterator[*adk.AgentEvent]
 	if resuming {
-		e.last.Next = "resume"
 		iter, err = runner.Resume(ctx, e.record.State.RunID)
 		if err != nil {
 			return err
@@ -115,7 +114,7 @@ func (e *execution) runADK(ctx context.Context, resuming bool) error {
 	if err != nil {
 		return err
 	}
-	if interrupted && e.last.Next == "resume" && e.checkpoint.saved && !driver.resuming &&
+	if interrupted && e.last.Action.Kind == "interrupt" && e.checkpoint.saved && !driver.resuming &&
 		e.last.State.PendingInvocationID == "" && ctx.Err() == nil && e.guard(ctx, e.last) {
 		e.last.State.Phase = agent.Interrupted
 		return nil
@@ -127,17 +126,17 @@ func (e *execution) runADK(ctx context.Context, resuming bool) error {
 }
 
 func (d *adkExecution) prepareModel(ctx context.Context) bool {
-	if !d.ready(ctx, "model") {
+	if !d.ready(ctx) {
 		return false
 	}
-	if len(d.runtime.config.PreReadTools) == 0 {
-		return true
+	if len(d.runtime.config.PreReadTools) != 0 {
+		for d.preRead(ctx, d.last) {
+			if !d.ready(ctx) {
+				return false
+			}
+		}
 	}
-	d.preRead(ctx, d.last)
-	for d.last.Next == "pre_read" && d.ready(ctx, "pre_read") {
-		d.preRead(ctx, d.last)
-	}
-	return d.last.Next == "model" && d.last.State.Phase == agent.Running
+	return d.last.State.Phase == agent.Running
 }
 
 func (d *adkExecution) nativeTools() []tool.BaseTool {
@@ -165,9 +164,9 @@ func (d *adkExecution) nativeTools() []tool.BaseTool {
 	return tools
 }
 
-func (d *adkExecution) ready(ctx context.Context, expected string) bool {
+func (d *adkExecution) ready(ctx context.Context) bool {
 	s := d.last
-	if s.State.Phase != agent.Running || s.Next != expected {
+	if s.State.Phase != agent.Running {
 		return false
 	}
 	if !fits(s, agent.MaxStateBytes-stateHeadroom) {
@@ -177,16 +176,23 @@ func (d *adkExecution) ready(ctx context.Context, expected string) bool {
 	return d.guard(ctx, s)
 }
 
-func (d *adkExecution) Generate(ctx context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
-	if d.resuming || !d.ready(ctx, "model") {
+func (d *adkExecution) Generate(ctx context.Context, _ []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	s := d.last
+	if d.resuming || s.Action.Kind != "" || !d.ready(ctx) {
 		return nil, agent.ErrUnavailable
 	}
-	s := d.last
+	options := model.GetCommonOptions(nil, opts...)
+	if !d.hasNativeTools(options.Tools) || len(options.DeferredTools) != 0 || options.ToolSearchTool != nil {
+		s.stop(agent.StopTool)
+		return nil, agent.ErrInvalid
+	}
+	// Only the governed State becomes ModelInput. SDK messages and tool
+	// options drive scheduling and are never forwarded to the provider.
 	d.model(ctx, s)
 	if s.State.Phase != agent.Running {
 		return nil, agent.ErrUnavailable
 	}
-	if s.Next == "tool" {
+	if s.Action.Kind == "tool" {
 		name, allowed := d.aliases[s.Action.Tool]
 		if !allowed {
 			s.stop(agent.StopTool)
@@ -203,14 +209,36 @@ func (*adkExecution) Stream(context.Context, []*schema.Message, ...model.Option)
 	return nil, errors.New("governed agent execution does not stream")
 }
 
-func (d *adkExecution) WithTools([]*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+func (d *adkExecution) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	if !d.hasNativeTools(tools) {
+		return nil, agent.ErrInvalid
+	}
 	return d, nil
+}
+
+func (d *adkExecution) hasNativeTools(tools []*schema.ToolInfo) bool {
+	if len(tools) != len(d.aliases) {
+		return false
+	}
+	names := make(map[string]bool, len(tools))
+	for _, tool := range tools {
+		if tool == nil {
+			return false
+		}
+		names[tool.Name] = true
+	}
+	for _, name := range d.aliases {
+		if !names[name] {
+			return false
+		}
+	}
+	return true
 }
 
 func (d *adkExecution) AfterAgent(ctx context.Context, _ *adk.ChatModelAgentState) (context.Context, error) {
 	s := d.last
 	if interrupted, hasState, runID := compose.GetInterruptState[string](ctx); interrupted {
-		if !d.resuming || !hasState || runID != s.State.RunID || !d.ready(ctx, "resume") ||
+		if !d.resuming || !hasState || runID != s.State.RunID || !d.ready(ctx) ||
 			s.State.PendingInvocationID != "" {
 			return ctx, agent.ErrConflict
 		}
@@ -221,26 +249,26 @@ func (d *adkExecution) AfterAgent(ctx context.Context, _ *adk.ChatModelAgentStat
 		}
 		return ctx, nil
 	}
-	if s.Next == "script" {
-		if !d.ready(ctx, "script") {
-			return ctx, agent.ErrUnavailable
-		}
-		d.script(ctx, s)
-	}
-	switch s.Next {
-	case "resume":
-		if !d.resuming && d.ready(ctx, "resume") && s.State.PendingInvocationID == "" {
+	switch s.Action.Kind {
+	case "interrupt":
+		if !d.resuming && d.ready(ctx) && s.State.PendingInvocationID == "" {
 			return ctx, compose.StatefulInterrupt(ctx, "product_content_feedback", s.State.RunID)
 		}
-	case "validate":
-		if !d.ready(ctx, "validate") {
+	case "propose":
+		if s.State.Request.ScriptSelected() {
+			if !d.ready(ctx) {
+				return ctx, agent.ErrUnavailable
+			}
+			d.script(ctx, s)
+		}
+		if !d.ready(ctx) {
 			return ctx, agent.ErrUnavailable
 		}
 		d.validate(ctx, s)
 		if s.State.Phase == agent.HumanReviewRequired {
 			return ctx, adk.SendEvent(ctx, &adk.AgentEvent{Action: adk.NewExitAction()})
 		}
-		if s.State.Phase == agent.Running && s.Next == "model" {
+		if s.State.Phase == agent.Running && s.Action.Kind == "" {
 			return ctx, nil
 		}
 	}
@@ -262,11 +290,12 @@ func (t adkGovernedTool) Info(context.Context) (*schema.ToolInfo, error) {
 
 func (t adkGovernedTool) InvokableRun(ctx context.Context, arguments string, _ ...tool.Option) (string, error) {
 	s := t.last
-	if arguments != "{}" || !t.ready(ctx, "tool") || s.Action.Tool != t.ref {
+	// The Gateway derives input from the trusted Binding, not SDK arguments.
+	if arguments != "{}" || s.Action.Kind != "tool" || !t.ready(ctx) || s.Action.Tool != t.ref {
 		return "", agent.ErrUnavailable
 	}
 	t.tool(ctx, s)
-	if s.State.Phase != agent.Running || s.Next != "model" {
+	if s.State.Phase != agent.Running {
 		return "", agent.ErrUnavailable
 	}
 	return "Bound source read completed.", nil

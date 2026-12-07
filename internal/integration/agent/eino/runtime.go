@@ -211,7 +211,12 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	ctx, cancel := context.WithDeadline(ctx, record.State.Deadline)
 	defer cancel()
 	checkpoint := &checkpointBuffer{key: record.State.RunID, data: append([]byte(nil), record.Checkpoint...)}
-	flow := &execution{runtime: r, record: record, last: &flowState{State: record.State, Next: "model"}, checkpoint: checkpoint, feedback: feedback}
+	next := "model"
+	if useADK && expected != 0 {
+		// Retain the existing size accounting for the shared step payload.
+		next = "resume"
+	}
+	flow := &execution{runtime: r, record: record, last: &flowState{State: record.State, Next: next}, checkpoint: checkpoint, feedback: feedback}
 	var runErr error
 	if useADK {
 		runErr = flow.runADK(ctx, expected != 0)
@@ -279,7 +284,8 @@ func digest(value any) (string, error) {
 type flowState struct {
 	State  agent.State
 	Action agent.Action
-	Next   string
+	// Next still contributes to the serialized payload and only routes Compose.
+	Next string
 }
 
 // Eino's reflection codec cannot round-trip nested RawMessage tool outputs.
@@ -314,7 +320,7 @@ func (e *execution) graph(ctx context.Context) (compose.Runnable[*flowState, *fl
 	branches := map[string]bool{"model": true, "tool": true, "validate": true, "resume": true, "script": true, compose.END: true}
 	if e.runtime.config.SingleCallReadOnly || len(e.runtime.config.PreReadTools) > 0 {
 		entry = "pre_read"
-		nodes[entry] = e.preRead
+		nodes[entry] = func(ctx context.Context, s *flowState) { e.preRead(ctx, s) }
 		branches[entry] = true
 	}
 	for name, action := range nodes {
