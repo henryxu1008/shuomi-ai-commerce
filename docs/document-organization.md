@@ -6,7 +6,7 @@
 
 开发者从 [文档首页](README.md) 找到当前任务所需的少量合同，而不是阅读所有历史设计。领域归属以 [项目边界](architecture/project-boundaries.md) 为准；准确代码、部署与交付事实分别查源码、实例和 Issue/PR。
 
-原盘点以 `b67c8d7ee5c6c6d1aec4e654a2afa1405d93` 为基线：354 个文件（351 份 Markdown、3 份其他资产，架构根层 242 份 Markdown），26 组跨分类同名。[原盘点及证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/45dd7c5d577557c6a8fc89cb8decb763925318e2/docs/document-organization.md#L5-L14) 和 [CSV 清单](document-inventory.csv) 是历史盘点与逐文件核对依据，不是当前文档数量或新的待办列表。
+原盘点以 `b67c8d7ee5c6f543d4723c3e768219fa314fd35` 为基线：354 个文件（351 份 Markdown、3 份其他资产，架构根层 242 份 Markdown），26 组跨分类同名。[原盘点及证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/45dd7c5d577557c6a8fc89cb8decb763925318e2/docs/document-organization.md#L5-L14) 和 [CSV 清单](document-inventory.csv) 是历史盘点与逐文件核对依据，不是当前文档数量或新的待办列表。
 
 ## 2. 各层唯一职责
 
