@@ -19,19 +19,20 @@ import (
 // PlatformTextEvidence is deployment-owned admission evidence, never a form
 // field. Catalog listings and platform publication are not evidence.
 type PlatformTextEvidence struct {
-	ConnectionID                  string                   `json:"connectionId"`
-	CredentialReference           string                   `json:"credentialReference"`
-	Model                         string                   `json:"model"`
-	ProductPlanningContract       string                   `json:"productPlanningContract,omitempty"`
-	ProjectSellingPointsContract  string                   `json:"projectSellingPointsContract,omitempty"`
-	Version                       string                   `json:"version"`
-	Purposes                      []aicapability.Operation `json:"purposes"`
-	MaximumPromptTokens           int64                    `json:"maximumPromptTokens"`
-	MaximumCompletionTokens       int64                    `json:"maximumCompletionTokens"`
-	InputMicrosPerMillion         int64                    `json:"inputMicrosPerMillion"`
-	OutputMicrosPerMillion        int64                    `json:"outputMicrosPerMillion"`
-	purposeLimits                 []BailianTextPurposeLimit
-	verifiedShortTaskPriceVersion string
+	ConnectionID                     string                   `json:"connectionId"`
+	CredentialReference              string                   `json:"credentialReference"`
+	Model                            string                   `json:"model"`
+	ProductPlanningContract          string                   `json:"productPlanningContract,omitempty"`
+	ProjectSellingPointsContract     string                   `json:"projectSellingPointsContract,omitempty"`
+	Version                          string                   `json:"version"`
+	Purposes                         []aicapability.Operation `json:"purposes"`
+	MaximumPromptTokens              int64                    `json:"maximumPromptTokens"`
+	MaximumCompletionTokens          int64                    `json:"maximumCompletionTokens"`
+	InputMicrosPerMillion            int64                    `json:"inputMicrosPerMillion"`
+	OutputMicrosPerMillion           int64                    `json:"outputMicrosPerMillion"`
+	purposeLimits                    []BailianTextPurposeLimit
+	verifiedShortTaskPriceVersion    string
+	projectSellingPointsProofVersion string
 }
 
 // OpenAITextEvidence records qualification for the official standard Responses
@@ -53,9 +54,15 @@ type StandardResponsesTextEvidence struct {
 
 type BailianTextEvidence struct {
 	StandardResponsesTextEvidence
-	EndpointDigest                string                    `json:"endpointDigest"`
-	PurposeLimits                 []BailianTextPurposeLimit `json:"purposeLimits,omitempty"`
-	ShortTaskVerificationRevision string                    `json:"shortTaskVerificationRevision,omitempty"`
+	EndpointDigest                   string                                `json:"endpointDigest"`
+	PurposeLimits                    []BailianTextPurposeLimit             `json:"purposeLimits,omitempty"`
+	ShortTaskVerificationRevision    string                                `json:"shortTaskVerificationRevision,omitempty"`
+	ProjectSellingPointsVerification *BailianSellingPointsVerificationRefs `json:"projectSellingPointsVerification,omitempty"`
+}
+
+type BailianSellingPointsVerificationRefs struct {
+	PlanningRevision string `json:"planningRevision"`
+	ContentRevision  string `json:"contentRevision"`
 }
 
 type BailianTextPurposeLimit struct {
@@ -278,6 +285,12 @@ func (s *PlatformChannels) textModelEvidence(ctx context.Context, template, conn
 					versionDigest := sha256.Sum256([]byte(evidence.Version + "\x00" + version))
 					evidence.Version = hex.EncodeToString(versionDigest[:])
 				}
+				if evidence.ProjectSellingPointsContract != "" {
+					evidence.projectSellingPointsProofVersion = s.currentBailianSellingPointsProof(ctx, connection, priceID, row)
+					if evidence.projectSellingPointsProofVersion == "" {
+						evidence.ProjectSellingPointsContract = ""
+					}
+				}
 				return evidence, true
 			}
 		}
@@ -453,8 +466,9 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 			ConnectionEndpoint: endpoint, Region: region, ServiceType: "standard-sync",
 			Channel: channel, PriceID: model.PriceID, ReferenceVersion: ref.Version,
 			ProductPlanningReady: productPlanning, ProjectSellingPointsPublished: result.projectSellingPointsContract != "",
-			ProjectSellingPointsReady: result.projectSellingPointsReady,
-			BoundEvidenceVersion:      evidence.Version, MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints})
+			ProjectSellingPointsReady:        result.projectSellingPointsReady,
+			ProjectSellingPointsProofVersion: evidence.projectSellingPointsProofVersion,
+			BoundEvidenceVersion:             evidence.Version, MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints})
 	}
 	if foundRequired {
 		result.reason = ""

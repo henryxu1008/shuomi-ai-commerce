@@ -24,6 +24,7 @@
 - [Qwen4-Max 普通商品规划与项目步骤的执行策略](bailian-product-planning-policy.md) · 原冻结用途、回执版本与目录派生边界；新共享规划适用范围以相应增量合同为准。
 - [百炼商品规划格式核验](bailian-product-planning-verification.md) · [#1804](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1804) 已合并；真实核验、发布及试用不由实现代替。
 - [项目卖点的跨模型业务合同](model-neutral-project-selling-points.md) · [#1810](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1810) 首切片已合并，真实供应商试用仍需单独证据，沿原项目、事实来源和审核表达精确条数。
+- [百炼项目卖点两段格式核验](bailian-project-selling-points-verification.md) · #1781 已准入的独立设计。原平台连接分别验证规划和生成，合取两段当前回执进入原发布流程。
 - [工作台商品方案与卖点失败反馈](workbench-text-failure-feedback.md)：#1782 设计候选，沿原调用终态、点数凭证和工作台权限读回。
 
 ## 官方技能的受控准备与商品入口

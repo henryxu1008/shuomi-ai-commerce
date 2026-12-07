@@ -97,25 +97,26 @@ func (s SharedModelSelection) CategoryDigest(category ModelCategory) (string, er
 // applicable price/FX and conservative bounds. The service never infers these
 // from a model name, a saved choice or caller-provided readiness.
 type ModelQualification struct {
-	CredentialOwner               string                               `json:"-"`
-	Source                        string                               `json:"source,omitempty"`
-	ChannelName                   string                               `json:"channelName,omitempty"`
-	OrganizationID                string                               `json:"organizationId"`
-	Category                      ModelCategory                        `json:"category"`
-	Reference                     ModelBindingReference                `json:"reference"`
-	Channel                       string                               `json:"channel"`
-	Model                         string                               `json:"model"`
-	Ready                         bool                                 `json:"ready"`
-	Reason                        string                               `json:"reason"`
-	BoundEvidenceVersion          string                               `json:"boundEvidenceVersion"`
-	ProfileVersion                string                               `json:"profileVersion"`
-	Price                         aicapability.OfficialModelTariff     `json:"price"`
-	Text                          *aicapability.ModelProfile           `json:"-"`
-	TextProfiles                  map[string]aicapability.ModelProfile `json:"-"`
-	ProductPlanningReady          bool                                 `json:"-"`
-	ProjectSellingPointsPublished bool                                 `json:"-"`
-	ProjectSellingPointsReady     bool                                 `json:"-"`
-	Image                         *ImageProfile                        `json:"-"`
+	CredentialOwner                  string                               `json:"-"`
+	Source                           string                               `json:"source,omitempty"`
+	ChannelName                      string                               `json:"channelName,omitempty"`
+	OrganizationID                   string                               `json:"organizationId"`
+	Category                         ModelCategory                        `json:"category"`
+	Reference                        ModelBindingReference                `json:"reference"`
+	Channel                          string                               `json:"channel"`
+	Model                            string                               `json:"model"`
+	Ready                            bool                                 `json:"ready"`
+	Reason                           string                               `json:"reason"`
+	BoundEvidenceVersion             string                               `json:"boundEvidenceVersion"`
+	ProfileVersion                   string                               `json:"profileVersion"`
+	Price                            aicapability.OfficialModelTariff     `json:"price"`
+	Text                             *aicapability.ModelProfile           `json:"-"`
+	TextProfiles                     map[string]aicapability.ModelProfile `json:"-"`
+	ProductPlanningReady             bool                                 `json:"-"`
+	ProjectSellingPointsPublished    bool                                 `json:"-"`
+	ProjectSellingPointsProofVersion string                               `json:"-"`
+	ProjectSellingPointsReady        bool                                 `json:"-"`
+	Image                            *ImageProfile                        `json:"-"`
 }
 
 type SharedCategoryReader interface {

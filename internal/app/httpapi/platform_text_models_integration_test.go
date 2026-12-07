@@ -4,6 +4,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -194,12 +196,13 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	snapshot, err := f.prices.Publish(ctx, "platform", uuid.NewString(), prices)
 	require.NoError(t, err)
 
+	expectedPublication := d.NoRevision
 	publish := func(model string, organizations []string) (int, []byte) {
 		return f.request("publication", connection, uuid.NewString(), struct {
 			qualified.PlatformPublishInput
 			ExpectedMemberID string `json:"expectedMemberId"`
 		}{ExpectedMemberID: f.actor.EffectiveMemberID, PlatformPublishInput: qualified.PlatformPublishInput{
-			ExpectedRevision: d.NoRevision, Channel: d.PlatformChannel{ConnectionID: connection},
+			ExpectedRevision: expectedPublication, Channel: d.PlatformChannel{ConnectionID: connection},
 			TextModel: &d.PlatformTextModelInput{Model: model, PriceID: price.ID, Organizations: organizations},
 		}})
 	}
@@ -284,6 +287,72 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	require.NoError(t, err)
 	require.Equal(t, profileAfter.Profile.MaximumPromptTokens, versionAfter.Profile.MaximumPromptTokens)
 	require.NotEqual(t, profileAfter.Profile.RoutingPolicyVersion, versionAfter.Profile.RoutingPolicyVersion)
+	stageIdentity := func(op aicapability.Operation, prompt, schema string) aicapability.TextInputIdentity {
+		return aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: op,
+			Profile: aicapability.ModelProfile{PromptVersion: prompt, OutputSchemaVersion: schema}}
+	}
+	planInput := stageIdentity(chat, aicapability.ProjectSellingPointsPlanPromptVersion, aicapability.ProjectSellingPointsPlanSchemaVersion)
+	contentInput := stageIdentity(content, aicapability.ProjectSellingPointsContentPromptVersion, aicapability.ProjectSellingPointsContentSchemaVersion)
+	seed := func(mode string, capped *d.BailianVerificationSample) string {
+		record := &d.BailianVerification{ConnectionID: connection, CredentialReference: metadata.Reference, EndpointDigest: metadata.EndpointDigest,
+			Model: model, Mode: mode, Status: "verified", PriceID: price.ID, PriceVersion: selected.Price.PriceVersion,
+			Normal: &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true, InputTokens: 50, OutputTokens: 30,
+				RequestHash: strings.Repeat("a", 64)}, Capped: capped}
+		scope := d.BailianShortTaskVerificationScope(connection, metadata.Reference)
+		if operation, version := d.BailianSellingPointsProbe(mode); operation != "" {
+			format := sha256.Sum256([]byte(aicapability.ProjectSellingPointsFormat(operation)))
+			record.ProbeVersion, record.SchemaSHA256 = version, hex.EncodeToString(format[:])
+			scope = d.BailianSellingPointsVerificationScope(connection, metadata.Reference, version, record.SchemaSHA256, price.ID, record.PriceVersion)
+		}
+		revision, err := f.platform.Writer.Publish(ctx, d.Command{Scope: scope, ActorID: "fixture", Key: "synthetic-probe",
+			Fingerprint: "synthetic-probe", Input: d.Input{ExpectedRevision: d.NoRevision}},
+			func(d.CredentialReader, string) (d.Payload, error) {
+				return d.Payload{BailianVerification: record}, nil
+			})
+		require.NoError(t, err)
+		return revision.ID
+	}
+	f.platform.VerificationSecrets = f.channels
+	qwenEvidence := &f.platform.BailianTextEvidence[0]
+	qwenEvidence.ShortTaskVerificationRevision = seed(d.BailianShortTaskVerificationMode, &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true})
+	qwenEvidence.ProjectSellingPointsContract = aicapability.ProjectSellingPointsContractVersion
+	refs := &qualified.BailianSellingPointsVerificationRefs{PlanningRevision: seed(d.BailianSellingPointsPlanVerificationMode, nil)}
+	qwenEvidence.ProjectSellingPointsVerification = refs
+	requireUnavailable := func() {
+		for _, input := range []aicapability.TextInputIdentity{planInput, contentInput} {
+			_, err := resolver.Resolve(ctx, input)
+			require.ErrorIs(t, err, governed.ErrNotDispatched)
+		}
+	}
+	requireUnavailable()
+	refs.ContentRevision = seed(d.BailianSellingPointsContentVerificationMode, nil)
+	publication, err := f.platform.Reader.Current(ctx, d.PlatformChannelScope(connection))
+	require.NoError(t, err)
+	expectedPublication = publication.ID
+	status, raw = publish(model, org)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	options, err = f.service.TextChoices(ctx, "org-a")
+	require.NoError(t, err)
+	require.Len(t, options.Options, 1)
+	selected = options.Options[0]
+	_, err = f.service.ChooseText(ctx, "org-a", "enterprise-user", uuid.NewString(), d.TextChoiceInput{
+		ExpectedRevision: options.Revision, Reference: selected.Reference, Quote: selected.Quote})
+	require.NoError(t, err)
+	for _, input := range []aicapability.TextInputIdentity{planInput, contentInput} {
+		admitted, err := resolver.Resolve(ctx, input)
+		require.NoError(t, err)
+		require.Equal(t, input.Operation, admitted.Profile.ProjectSellingPointsOperation())
+		require.Equal(t, selected.Price.PriceVersion, admitted.Profile.CostPricingVersion)
+	}
+	ordinaryInput := aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: chat}
+	ordinaryBefore, err := resolver.Resolve(ctx, ordinaryInput)
+	require.NoError(t, err)
+	refs.ContentRevision = ""
+	requireUnavailable()
+	ordinaryAfter, err := resolver.Resolve(ctx, ordinaryInput)
+	require.NoError(t, err)
+	require.Equal(t, ordinaryBefore.Profile, ordinaryAfter.Profile)
+
 	_, err = f.management.Publish(ctx, credential.PlatformOwner, "platform", connection, uuid.NewString(),
 		credential.ManagementInput{Action: "set-key", ExpectedRevision: metadata.Revision, APIKey: "synthetic-bailian-rotated"})
 	require.NoError(t, err)

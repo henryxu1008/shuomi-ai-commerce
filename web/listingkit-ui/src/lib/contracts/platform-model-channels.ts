@@ -57,6 +57,18 @@ const bailianProductPlanningVerification = bailianVerification.omit({capped:true
 export const currentBailianProductPlanningVerification = z.strictObject({...context,result:bailianProductPlanningVerification});
 export const bailianProductPlanningVerificationReceipt = z.strictObject({...receipt,result:bailianProductPlanningVerification});
 const bailianVerificationInput = z.strictObject({expectedMemberId:routeFact,credentialRevision:z.string().regex(/^[1-9][0-9]{0,18}$/)});
+export const sellingPointsVerificationReference = z.string().regex(/^ai\.models\.platform-bailian-verification\.[a-f0-9]{64}$/);
+const sellingPointsVerification = bailianVerification.omit({capped:true}).extend({
+ mode:z.enum(["project-selling-points-plan","project-selling-points-content"]),
+ verificationReference:sellingPointsVerificationReference,
+ quote:z.strictObject({priceId:routeFact,priceVersion:routeFact,maximumOutputTokens:z.union([z.literal(64),z.literal(96)]),
+  maximumReferenceCostMicros:z.number().int().nonnegative().max(50000)}).optional(),
+ evidence:z.strictObject({revision:routeFact,probeVersion:z.enum(["qwen4-max-responses-project-selling-points-plan-v1",
+  "qwen4-max-responses-project-selling-points-content-v1"]),schemaSha256:z.string().regex(/^[a-f0-9]{64}$/)}).optional(),
+}).refine(result=>!result.evidence||result.status==="verified");
+export const currentBailianSellingPointsVerification=z.strictObject({...context,result:sellingPointsVerification});
+export const bailianSellingPointsVerificationReceipt=z.strictObject({...receipt,result:sellingPointsVerification});
+const sellingPointsVerificationInput=bailianVerificationInput.extend({verificationReference:sellingPointsVerificationReference});
 
 export function selectionEndpoint(parts: string[], method: string) {
  const [family, first, second, third, fourth] = parts;
@@ -88,6 +100,11 @@ export function selectionEndpoint(parts: string[], method: string) {
  if (length === 3 && second === "bailian-product-planning-verification") {
   if (get) return {output:currentBailianProductPlanningVerification,connectionId:first};
   if (post) return {input:bailianVerificationInput,output:bailianProductPlanningVerificationReceipt,connectionId:first};
+ }
+ if (length === 3 && (second === "bailian-selling-points-plan-verification" || second === "bailian-selling-points-content-verification")) {
+  const sellingPointsMode = second === "bailian-selling-points-plan-verification" ? "project-selling-points-plan" : "project-selling-points-content";
+  if (get) return {output:currentBailianSellingPointsVerification,connectionId:first,sellingPointsMode};
+  if (post) return {input:sellingPointsVerificationInput,output:bailianSellingPointsVerificationReceipt,connectionId:first,sellingPointsMode};
  }
  if (post && length === 3 && second==="publish") return {input:platformPublish,output:platformPublishReceipt,connectionId:first};
  if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:platformPublishReceipt,receiptKey:third,connectionId:first};

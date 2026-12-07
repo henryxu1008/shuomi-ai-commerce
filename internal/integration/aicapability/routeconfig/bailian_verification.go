@@ -18,13 +18,15 @@ import (
 const bailianVerificationCostLimitMicros = 50_000
 
 type BailianVerificationView struct {
-	ConnectionID string                          `json:"connectionId"`
-	Mode         string                          `json:"mode,omitempty"`
-	Status       string                          `json:"status"`
-	Normal       *BailianVerificationUsage       `json:"normal,omitempty"`
-	Capped       *BailianVerificationUsage       `json:"capped,omitempty"`
-	CheckedAt    *time.Time                      `json:"checkedAt,omitempty"`
-	Evidence     *BailianProductPlanningEvidence `json:"evidence,omitempty"`
+	ConnectionID          string                                 `json:"connectionId"`
+	Mode                  string                                 `json:"mode,omitempty"`
+	Status                string                                 `json:"status"`
+	Normal                *BailianVerificationUsage              `json:"normal,omitempty"`
+	Capped                *BailianVerificationUsage              `json:"capped,omitempty"`
+	CheckedAt             *time.Time                             `json:"checkedAt,omitempty"`
+	VerificationReference string                                 `json:"verificationReference,omitempty"`
+	Quote                 *BailianSellingPointsVerificationQuote `json:"quote,omitempty"`
+	Evidence              *BailianProductPlanningEvidence        `json:"evidence,omitempty"`
 }
 
 type BailianProductPlanningEvidence struct {
@@ -122,6 +124,9 @@ func (s *PlatformChannels) bailianVerificationQuoteTarget(ctx context.Context, c
 }
 
 func (s *PlatformChannels) bailianProbeTarget(ctx context.Context, connection, mode string) (bailianVerificationTarget, error) {
+	if operation, _ := d.BailianSellingPointsProbe(mode); operation != "" {
+		return s.bailianSellingPointsTarget(ctx, connection)
+	}
 	switch mode {
 	case d.BailianProductPlanningVerificationMode:
 		target, err := s.bailianVerificationQuoteTarget(ctx, connection)
@@ -280,6 +285,10 @@ func (s *PlatformChannels) verifyBailianProductPlanning(ctx context.Context, con
 }
 
 func (s *PlatformChannels) verifyBailianMode(ctx context.Context, connection, actor string, credentialRevision int64, mode string, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
+	return s.verifyBailianModeAtReference(ctx, connection, actor, credentialRevision, mode, "", authorize, probe)
+}
+
+func (s *PlatformChannels) verifyBailianModeAtReference(ctx context.Context, connection, actor string, credentialRevision int64, mode, reference string, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
 	if authorize == nil || !authorize(ctx) {
 		return BailianVerificationView{}, ErrModelQueryForbidden
 	}
@@ -303,16 +312,28 @@ func (s *PlatformChannels) verifyBailianMode(ctx context.Context, connection, ac
 	if meta.Revision != credentialRevision {
 		return BailianVerificationView{}, d.ErrConflict
 	}
+	sellerOperation, sellerVersion := d.BailianSellingPointsProbe(mode)
+	scope := bailianProbeScope(meta, mode)
+	if sellerOperation != "" {
+		scope = sellerVerificationScope(target, mode)
+		if scope.Capability != reference {
+			return BailianVerificationView{}, d.ErrConflict
+		}
+		if view, readErr := s.sellingPointsVerificationView(ctx, connection, mode, scope, &target); readErr != nil || view.Status != "not-started" {
+			return view, readErr
+		}
+	}
 	secret, err := s.VerificationSecrets.Resolve(ctx, credential.PlatformOwner, connection, meta.Reference)
 	if err != nil || secret.Metadata != meta || secret.APIKey == "" {
 		return BailianVerificationView{}, d.ErrConflict
 	}
-	scope := bailianProbeScope(meta, mode)
 	claim := d.BailianVerification{Mode: mode, ConnectionID: connection, CredentialReference: meta.Reference, EndpointDigest: meta.EndpointDigest,
 		Model: credential.BailianResponsesModel, PriceID: target.priceID, PriceVersion: target.tariff.PriceVersion, Status: "checking"}
 	if mode == d.BailianProductPlanningVerificationMode {
 		claim.ProbeVersion = d.BailianProductPlanningProbeVersion
 		claim.SchemaSHA256 = bailianProductPlanningSchemaDigest()
+	} else if sellerOperation != "" {
+		claim.ProbeVersion, claim.SchemaSHA256 = sellerVersion, sellerVerificationSchemaDigest(sellerOperation)
 	}
 	// Only the caller with an acknowledged, newly committed fingerprint can dispatch.
 	// Read an existing attempt on conflicts, including a concurrent administrator's attempt.
@@ -322,6 +343,9 @@ func (s *PlatformChannels) verifyBailianMode(ctx context.Context, connection, ac
 		return d.Payload{BailianVerification: &claim}, nil
 	})
 	if errors.Is(err, d.ErrConflict) {
+		if sellerOperation != "" {
+			return s.sellingPointsVerificationView(ctx, connection, mode, scope, nil)
+		}
 		return s.readBailianVerification(ctx, meta, mode)
 	}
 	if err != nil || start.Fingerprint != fingerprint {
@@ -355,7 +379,7 @@ func (s *PlatformChannels) verifyBailianMode(ctx context.Context, connection, ac
 	normal := probe(callCtx, meta.BaseURL, secret.APIKey, false, gate)
 	claim.Normal = bailianSample(normal, target.tariff.Rates)
 	claim.Status = bailianSampleStatus(normal)
-	if normal.Passed && mode != d.BailianProductPlanningVerificationMode {
+	if normal.Passed && mode != d.BailianProductPlanningVerificationMode && sellerOperation == "" {
 		// Keep the trusted first result durable before offering the second send.
 		claim.Status = "checking"
 		progress, err := persist("normal", claim)
@@ -377,6 +401,9 @@ func (s *PlatformChannels) verifyBailianMode(ctx context.Context, connection, ac
 	current, err := s.bailianVerificationMetadata(ctx, connection)
 	if err != nil || current != meta {
 		return BailianVerificationView{}, d.ErrConflict
+	}
+	if sellerOperation != "" {
+		return s.sellingPointsVerificationView(ctx, connection, mode, scope, nil)
 	}
 	return s.currentBailianVerificationView(ctx, meta, result), nil
 }

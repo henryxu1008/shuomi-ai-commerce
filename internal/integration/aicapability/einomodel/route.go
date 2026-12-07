@@ -2,6 +2,8 @@ package einomodel
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -25,13 +27,14 @@ const (
 // RoutePolicy is trusted deployment configuration for one organization and
 // one capability. The admitted version is bound after restricted provisioning.
 type RoutePolicy struct {
-	CredentialOwner                string `json:"-"`
-	ProductPlanningReady           bool   `json:"-"`
-	ProjectSellingPointsPublished  bool   `json:"-"`
-	ProjectSellingPointsReady      bool   `json:"-"`
-	Profile                        aicapability.ModelProfile
-	AdmittedCredentialVersion      string
-	AdmittedEndpointIdentityDigest string
+	CredentialOwner                  string `json:"-"`
+	ProductPlanningReady             bool   `json:"-"`
+	ProjectSellingPointsPublished    bool   `json:"-"`
+	ProjectSellingPointsProofVersion string `json:"-"`
+	ProjectSellingPointsReady        bool   `json:"-"`
+	Profile                          aicapability.ModelProfile
+	AdmittedCredentialVersion        string
+	AdmittedEndpointIdentityDigest   string
 }
 
 // ShapeProfile validates a deployment profile before its first credential
@@ -77,7 +80,7 @@ func NewOrganizationRouteResolver(credentials credential.SecretReader, policies 
 	frozen := make(map[RouteKey]RoutePolicy, len(policies))
 	for key, policy := range policies {
 		if policy.CredentialOwner != "" || policy.ProductPlanningReady || policy.Profile.UsesProductPlanning() ||
-			policy.ProjectSellingPointsPublished || policy.ProjectSellingPointsReady || policy.Profile.HasProjectSellingPointsVersion() || policy.Profile.BillingMode != "" || key.OrganizationID == "" || len(key.OrganizationID) > 128 ||
+			policy.ProjectSellingPointsPublished || policy.ProjectSellingPointsReady || policy.ProjectSellingPointsProofVersion != "" || policy.Profile.HasProjectSellingPointsVersion() || policy.Profile.BillingMode != "" || key.OrganizationID == "" || len(key.OrganizationID) > 128 ||
 			!aicapability.SupportsObservedUsageFailure(key.Operation) ||
 			policy.AdmittedEndpointIdentityDigest == "" {
 			return nil, ErrInvalid
@@ -131,6 +134,14 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		policy.Profile.PromptVersion, policy.Profile.OutputSchemaVersion = input.Profile.PromptVersion, input.Profile.OutputSchemaVersion
 		if input.Operation == aicapability.OperationProductContentDecision && policy.Profile.AdapterPolicyVersion == BailianResponsesPolicy {
 			policy.Profile.AdapterPolicyVersion = BailianShortBusinessPolicy
+		}
+		if policy.Profile.AdapterKind == string(AdapterBailianResponses) {
+			proof := policy.ProjectSellingPointsProofVersion
+			if len(proof) != 64 {
+				return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
+			}
+			digest := sha256.Sum256([]byte(policy.Profile.RoutingPolicyVersion + "\x00" + proof))
+			policy.Profile.RoutingPolicyVersion = hex.EncodeToString(digest[:])
 		}
 		if !SupportsProductPlanning(policy.Profile) {
 			return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched

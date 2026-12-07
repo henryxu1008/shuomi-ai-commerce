@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -56,6 +57,10 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"POST", "/platform-channels/:id/bailian-short-task-verification", "bailian-short-task-verification-start", true},
 		{"GET", "/platform-channels/:id/bailian-product-planning-verification", "bailian-product-planning-verification-read", true},
 		{"POST", "/platform-channels/:id/bailian-product-planning-verification", "bailian-product-planning-verification-start", true},
+		{"GET", "/platform-channels/:id/bailian-selling-points-plan-verification", "bailian-selling-points-plan-verification-read", true},
+		{"POST", "/platform-channels/:id/bailian-selling-points-plan-verification", "bailian-selling-points-plan-verification-start", true},
+		{"GET", "/platform-channels/:id/bailian-selling-points-content-verification", "bailian-selling-points-content-verification-read", true},
+		{"POST", "/platform-channels/:id/bailian-selling-points-content-verification", "bailian-selling-points-content-verification-start", true},
 		{"GET", "/platform-product-image-default", "product-image-default", true},
 		{"POST", "/platform-product-image-default/publish", "product-image-publication", true},
 		{"GET", "/platform-product-image-default/receipts/:key", "product-image-receipt", true},
@@ -85,7 +90,9 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 		modelRouteFailure(c, errModelRouteForbidden)
 		return
 	}
-	if c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery {
+	sellingPointsRead := c.Request.Method == http.MethodGet &&
+		(action == "bailian-selling-points-plan-verification-read" || action == "bailian-selling-points-content-verification-read")
+	if c.Request.URL.ForceQuery || c.Request.URL.RawQuery != "" && (!sellingPointsRead || len(c.Request.URL.RawQuery) > 512) {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
 	}
@@ -94,7 +101,8 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 		key = c.Param("key")
 	}
 	isRead := action == "list" || action == "product-image-default" ||
-		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read"
+		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read" ||
+		sellingPointsRead
 	if !isRead && !d.ValidFact(key, 128) {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
@@ -171,7 +179,9 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 	}
 	switch action {
 	case "bailian-verification-read", "bailian-verification-start", "bailian-short-task-verification-read", "bailian-short-task-verification-start",
-		"bailian-product-planning-verification-read", "bailian-product-planning-verification-start":
+		"bailian-product-planning-verification-read", "bailian-product-planning-verification-start",
+		"bailian-selling-points-plan-verification-read", "bailian-selling-points-plan-verification-start",
+		"bailian-selling-points-content-verification-read", "bailian-selling-points-content-verification-start":
 		m.serveBailianVerification(c, id, action, out)
 	case "product-image-default", "product-image-publication", "product-image-receipt":
 		var r d.Revision
@@ -328,18 +338,35 @@ func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id aut
 	var err error
 	shortTask := action == "bailian-short-task-verification-read" || action == "bailian-short-task-verification-start"
 	productPlanning := action == "bailian-product-planning-verification-read" || action == "bailian-product-planning-verification-start"
+	var sellerMode string
+	switch action {
+	case "bailian-selling-points-plan-verification-read", "bailian-selling-points-plan-verification-start":
+		sellerMode = d.BailianSellingPointsPlanVerificationMode
+	case "bailian-selling-points-content-verification-read", "bailian-selling-points-content-verification-start":
+		sellerMode = d.BailianSellingPointsContentVerificationMode
+	}
 	if c.Request.Method == http.MethodGet {
-		if productPlanning {
+		if sellerMode != "" {
+			query, queryErr := url.ParseQuery(c.Request.URL.RawQuery)
+			values := query["verificationReference"]
+			if queryErr != nil || c.Request.URL.RawQuery != "" && (len(query) != 1 || len(values) != 1 || values[0] == "") {
+				modelRouteFailure(c, d.ErrInvalid)
+				return
+			}
+			result, err = service.BailianSellingPointsVerification(ctx, connection, sellerMode, query.Get("verificationReference"))
+		} else if productPlanning {
 			result, err = service.BailianProductPlanningVerification(ctx, connection)
 		} else {
 			result, err = service.BailianVerification(ctx, connection, shortTask)
 		}
 	} else {
 		var input struct {
-			ExpectedMemberID   string `json:"expectedMemberId"`
-			CredentialRevision string `json:"credentialRevision"`
+			ExpectedMemberID      string `json:"expectedMemberId"`
+			CredentialRevision    string `json:"credentialRevision"`
+			VerificationReference string `json:"verificationReference,omitempty"`
 		}
-		if modelRouteDecode(c, &input) != nil || !credential.ValidID(input.ExpectedMemberID) {
+		if modelRouteDecode(c, &input) != nil || !credential.ValidID(input.ExpectedMemberID) ||
+			(sellerMode != "") != (input.VerificationReference != "") {
 			modelRouteFailure(c, d.ErrInvalid)
 			return
 		}
@@ -367,7 +394,9 @@ func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id aut
 				authz.AllowedOrganization(active, m.authorizer, fresh.UserID, fresh.EffectiveOrganizationID, fresh.Roles, authz.PermissionListingKitPlatformAdm) &&
 				authz.AllowedOrganization(active, m.authorizer, fresh.UserID, fresh.EffectiveOrganizationID, fresh.Roles, authz.PermissionListingKitAdminWrite)
 		}
-		if productPlanning {
+		if sellerMode != "" {
+			result, err = service.VerifyBailianSellingPoints(ctx, connection, id.UserID, sellerMode, input.VerificationReference, revision, authorize)
+		} else if productPlanning {
 			result, err = service.VerifyBailianProductPlanning(ctx, connection, id.UserID, revision, authorize)
 		} else {
 			result, err = service.VerifyBailian(ctx, connection, id.UserID, revision, shortTask, authorize)
