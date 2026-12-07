@@ -1,4 +1,12 @@
-# 硕米业务流程参考与历史 UI / IA 决定
+# 硕米在线原型权威与产品交互决定
+
+## 当前原型权威（2026-12-07）
+
+按用户本次提出以新原型替代 Figma 权威的决定，**[硕米在线原型](https://zhonghaizhong.github.io/shuomi/#/workbench) 是当前产品 UI/UX、信息架构、菜单、页面归属、视觉布局和业务交互的统一设计依据**。来源为 [zhonghaizhong/shuomi](https://github.com/zhonghaizhong/shuomi)；本次核对来源 main 为 [ea00f1cb](https://github.com/zhonghaizhong/shuomi/commit/ea00f1cbfe4c5b19a6168a0cbe7432eaa450ae4e)（2026-12-06）。该 SHA 是查阅时源码基线，未证明线上 Pages 正在服务同一提交。每个实际 UI 交付在原 Issue/PR 记录适用原型页面和可核实版本，避免动态更新的原型隐式扩大范围。
+
+最新明确用户决定优先；原型定义目标界面和交互，不替代已批准业务/领域合同、事实 owner、状态机、授权、计费、事务、幂等、UNKNOWN、恢复与副作用门禁。原型的示例数据、可点击按钮或未实现功能不是实际权限、能力、发布状态或新增功能授权；冲突/缺失按原产品与设计准入处理，不模拟真实业务成功。响应式、无障碍和成熟组件复用继续适用；有必要的实现差异应说明原因，不机械复制原型代码或样式缺陷。
+
+旧 Figma（31:463）仅为历史流程参考，不再作为新开发、布局、菜单、页面命名、交互或验收权威。以下保留历次具体产品决定及历史节点；凡与本节及 §7 的现行权威冲突的旧 Figma 表述均不再适用，仍有效的业务合同和明确产品决定继续遵守。原型视觉验收与实际业务运行验收分别记录。
 
 ## 2026-12-01 用户决定：按指定原型整理工作台菜单
 
@@ -26,12 +34,12 @@
 
 本决定替代本文2026-11-03“业务阶段二级、具体功能三级”的导航层级要求。已有页面、step链接、同项目上下文/选择、业务权限、原模型预算及人工确认不变；不新增业务能力，不撤销智能市场的发现/配置/启用合同。Figma继续仅作流程材料，不能恢复旧菜单层级。
 
-> 状态：Business flow reference only；历史 Figma UI/IA Authority 已被 2026-11-05 用户决定取代  
+> 历史 Figma 状态：Business flow reference only；历史 Figma UI/IA Authority 已被 2026-11-05 用户决定取代  
 > 校准日期：2026-09-05；ListingKit 退休定位澄清：2026-09-26（不代表全部节点或功能状态重新验收）  
 > Figma 业务流程参考：页面 `31:463`「硕米官网」（非 UI/UX 权威）  
 > 适用范围：理解业务流程、操作步骤、状态与业务场景；不规定最终 UI/UX、导航层级或页面布局
 
-> **最新适用决定（2026-11-05）**：用户明确撤销“Figma UI/IA 为最终权威”的要求。Figma 仅用于业务流程参考；UI/UX、布局、菜单层级、页面拆分、视觉组件及响应式设计不再以 Figma 为准。下文旧日期的 Figma UI/IA 约束及节点对照仅作为历史流程证据，不得恢复为当前实现或验收前置。最新用户决定、已批准领域合同及当前执行 Issue 优先，真实权限/状态/持久化/副作用边界保持不变。
+> **历史决定（2026-11-05，现行新原型权威见文首）**：用户明确撤销“Figma UI/IA 为最终权威”的要求。Figma 仅用于业务流程参考；UI/UX、布局、菜单层级、页面拆分、视觉组件及响应式设计不再以 Figma 为准。下文旧日期的 Figma UI/IA 约束及节点对照仅作为历史流程证据，不得恢复为当前实现或验收前置。最新用户决定、已批准领域合同及当前执行 Issue 优先，真实权限/状态/持久化/副作用边界保持不变。
 
 ## 1. 历史决定与当前流程参考
 
@@ -69,7 +77,7 @@
 
 该 Figma 不是最终产品的 UI/UX 或 Product Projection Authority；其历史页面仅为业务流程辅助参考。
 
-它可辅助识别业务场景、操作顺序、条件分支、状态变化和领域协作；最终导航、页面组织、组件和交互体验由最新产品决定与独立 UI/UX 设计确定。
+它可辅助识别业务场景、操作顺序、条件分支、状态变化和领域协作；最终导航、页面组织、组件和交互体验由最新产品决定及文首新在线原型确定。
 
 它不回答：
 
@@ -311,25 +319,14 @@ Figma「智能市场 / 智能体市场」明确表达了最终多专业智能体
 
 ## 7. Authority 层级
 
-发生冲突时按以下职责判断：
+按职责判定冲突，不将原型、架构与实施状态混为同一事实：
 
-1. **Figma `31:463` 当前可见、非归档终稿 + 本文档**  
-   决定最终 UI / IA / 页面命名 / 用户交互语义 / Product Projection。
-2. **产品战略与 Architecture Specs**  
-   决定业务规则、canonical facts、领域 ownership、安全边界、Tool/Agent contract、权限、幂等与审计；不能恢复 §1.1 已明确退休的旧产品或架构。
-3. **[current-refactoring-status.md（历史）](https://github.com/henryxu1008/shuomi-ai-commerce/blob/f936702227f871e122d478276868e63a6efcc4fc/docs/archive/refactoring/current-refactoring-status.md)**<br>
-   提供注明基线的 implementation / 成熟度记录；今天的代码、接线和验收以准确 HEAD 的 Issue / PR / runtime 证据为准，不把历史状态当实时状态。
-4. **GitHub Roadmap Authority（#137）与具体执行 Issue**  
-   决定当前工程执行顺序、任务范围、依赖与操作权限。
+1. **最新用户明确决定**：确定产品目标、变更范围及已批准例外。
+2. **[新在线原型](https://zhonghaizhong.github.io/shuomi/#/workbench) + 本文现行产品决定**：UI/UX、IA、页面命名、菜单、布局、交互、Product Projection。旧 Figma 及历史节点不再是验收依据。
+3. **产品与领域/架构合同**：业务规则、canonical facts、owner、权限、费用、状态、安全、幂等、审计与副作用控制；不因原型界面而放宽。
+4. **准确源码、Issue/PR、运行证据**：实际完成度、实例开放与验收；[路线图 #137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137) 和当前 Issue 决定实施顺序、范围及授权。[历史实现记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/f936702227f871e122d478276868e63a6efcc4fc/docs/archive/refactoring/current-refactoring-status.md) 只作追溯。
 
-冲突处理规则：
-
-- 用户可见模块名称、导航归属与交互语义：优先遵循最终 Figma；
-- canonical facts、状态机、安全、权限与副作用控制：优先遵循领域/架构 contract；
-- Figma 中的「已开放」「可用」等产品状态不得覆盖 production capability gate；
-- repository implemented 不等于 production-ready；
-- 旧归档 Frame、旧 Listing Workspace/Task-first 文档不得覆盖当前最终 IA；
-- 历史 ListingKit 战略或执行计划不得以“内部执行引擎”为理由覆盖既有 EXTRACT / RETIRE 决定。
+原型中的「已开放」「可用」不覆盖真实能力门禁；implemented 不等于 production-ready。旧归档 Frame、Listing Workspace/Task-first 文档不能恢复旧 IA，ListingKit 原 EXTRACT / RETIRE 决定不变。若新原型超出已批准业务能力，先按原产品/架构准入处理，不直接改变业务 owner 或虚构运行结果。
 
 ## 8. 产品定位
 
