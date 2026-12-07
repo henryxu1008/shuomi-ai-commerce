@@ -43,6 +43,14 @@ func scopedWorkbenchContentProfile(profile aicapability.ModelProfile, projectSte
 }
 
 func (a *productAgentApplication) workbenchCanonicalText(ctx context.Context, identity agent.ExecutionIdentity, binding agent.Binding) (json.RawMessage, error) {
+	inspection, err := a.workbenchCanonicalInspection(ctx, identity, binding)
+	if err != nil {
+		return nil, err
+	}
+	return contentagent.CanonicalTextFromInspection(inspection)
+}
+
+func (a *productAgentApplication) workbenchCanonicalInspection(ctx context.Context, identity agent.ExecutionIdentity, binding agent.Binding) (json.RawMessage, error) {
 	fresh, err := a.freshIdentity(ctx)
 	if err != nil || fresh.TenantID != identity.OrganizationID || fresh.UserID != identity.ActorID || fresh.EffectiveMemberID != identity.MemberID {
 		return nil, review.ErrForbidden
@@ -54,11 +62,7 @@ func (a *productAgentApplication) workbenchCanonicalText(ctx context.Context, id
 	if source.Binding != binding {
 		return nil, aiworkbench.ErrProposalStale
 	}
-	inspection, err := canonicalinspect.Project(source.Effective)
-	if err != nil {
-		return nil, err
-	}
-	return contentagent.CanonicalTextFromInspection(inspection)
+	return canonicalinspect.Project(source.Effective)
 }
 
 func (a *productAgentApplication) checkSharedSellingPointSource(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile) error {

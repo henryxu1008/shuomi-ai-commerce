@@ -12,6 +12,16 @@ import (
 // ContentEvidenceForPrompt reuses the existing bounded, whole-field model view.
 // Unlike title-only input, it refuses to silently omit any selected value.
 func ContentEvidenceForPrompt(raw json.RawMessage, selection reviewproposal.ContentSelection) (json.RawMessage, error) {
+	return contentEvidenceForPrompt(raw, selection, nil)
+}
+
+// ProductTaskEvidenceForPrompt also requires all selected SKU combinations
+// and specifications. Acceptable inputs use the same runtime projection.
+func ProductTaskEvidenceForPrompt(raw json.RawMessage, selection reviewproposal.ContentSelection) (json.RawMessage, error) {
+	return contentEvidenceForPrompt(raw, selection, []string{"variants", "attributes", "specifications"})
+}
+
+func contentEvidenceForPrompt(raw json.RawMessage, selection reviewproposal.ContentSelection, requiredFields []string) (json.RawMessage, error) {
 	if !selection.Valid() {
 		return nil, agent.ErrInvalid
 	}
@@ -32,7 +42,8 @@ func ContentEvidenceForPrompt(raw json.RawMessage, selection reviewproposal.Cont
 		if json.Unmarshal(original["snapshot"], &before) != nil || json.Unmarshal(view.Evidence["snapshot"], &after) != nil {
 			return nil, agent.ErrInvalid
 		}
-		for _, field := range append(selection.Fields(), "sources") {
+		fields := append(selection.Fields(), "sources")
+		for _, field := range append(fields, requiredFields...) {
 			if before[field] != nil && !bytes.Equal(before[field], after[field]) {
 				return nil, fmt.Errorf("%w: selected content evidence %s exceeds the prompt budget", agent.ErrInvalid, field)
 			}

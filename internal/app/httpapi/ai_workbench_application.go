@@ -535,8 +535,19 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
 	}
 	generationEvidence := sharedEvidence
-	if productTaskContext && !sharedSellingPoints && executionProfile.PromptVersion == agentconfig.BailianScopedContentPromptVersion {
-		generationEvidence, err = p.agent.workbenchCanonicalText(ctx, executionIdentity, binding)
+	if productTaskContext && !sharedSellingPoints {
+		if executionProfile.PromptVersion == agentconfig.BailianScopedContentPromptVersion {
+			generationEvidence, err = p.agent.workbenchCanonicalText(ctx, executionIdentity, binding)
+		} else {
+			var inspection json.RawMessage
+			inspection, err = p.agent.workbenchCanonicalInspection(ctx, executionIdentity, binding)
+			if err == nil {
+				generationEvidence, err = texteino.ProductTaskEvidenceForPrompt(inspection, work.TaskSelection.Parameters)
+				if err != nil {
+					err = agent.ErrContentInputLimit
+				}
+			}
+		}
 		if err != nil {
 			return nil, err
 		}

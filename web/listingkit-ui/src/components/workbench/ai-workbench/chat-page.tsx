@@ -95,7 +95,7 @@ const stateText: Record<string, string> = {
   PROJECT_STEP_NOT_AVAILABLE: "请返回项目查看当前步骤和执行状态。",
   PROJECT_EXECUTION_STOPPED: "项目已停止，这个方案无法继续执行。",
   PROPOSAL_STALE: "商品或会话已变化，请刷新并重新提出方案。",
-  CONTENT_INPUT_TOO_LARGE: "这件商品的规格资料超出本次卖点生成可处理的范围。请改选资料较少的商品后再试。",
+  CONTENT_INPUT_TOO_LARGE: "这件商品的规格资料超出本次内容生成可处理的范围。请改选资料较少的商品后再试。",
   CONTENT_EVIDENCE_TOO_LARGE: "这件商品的资料太多，暂时无法读取并生成内容。请改选资料较少的商品后再试。",
   CONTENT_QUOTE_LIMIT: "按现有设置，这次卖点生成超出单次预算。请改选资料较少的商品后再试。",
   REVISION_MISMATCH: "会话内容已变化，请刷新后重试当前编辑。",
