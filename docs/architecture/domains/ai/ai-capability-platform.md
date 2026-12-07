@@ -12,7 +12,7 @@
 
 ## 2. 背景
 
-原 ListingKit、provider 类型耦合、未统一账本及旧目录调查是历史根因，见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L27-L47)。当前以实际 owner 和源码为准，不复建已退出的 facade、兼容迁移或早期模型 SDK 路线。
+原 ListingKit、provider 类型耦合、未统一账本及旧目录调查是历史根因，见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L27-L47)。当前以实际 owner 和源码为准，不复建已退出的 facade、兼容迁移或早期模型 SDK 路线。
 
 ## 3. 目标
 
@@ -61,7 +61,7 @@ AI Capability 集中模型目录、企业策略、路由、预算、凭据引用
 | 持久编排 | [Temporal 边界](../../platform/runtime/temporal-boundaries.md) |
 | 用量及费用 | [自有渠道用量](enterprise-owned-model-usage.md)、[资源账本](../../unified-base-prepaid-resources.md) |
 
-领域端口 → 窄适配器 → AI Capability 原受治理调用 → provider adapter → SDK/API。Application 仅组装依赖，不新增选路或业务判断。原总体规划图见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L114-L154)。
+领域端口 → 窄适配器 → AI Capability 原受治理调用 → provider adapter → SDK/API。Application 仅组装依赖，不新增选路或业务判断。原总体规划图见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L114-L154)。
 
 ## 7. 组件边界
 
@@ -71,7 +71,7 @@ AI Capability 集中模型目录、企业策略、路由、预算、凭据引用
 
 ### 7.2 Tenant Model Policy
 
-企业共享选择、配置快照、价格及引用见 [企业共享模型](../../enterprise-shared-model-configuration.md) 与 [平台渠道](platform-model-channels.md)。模型类别局部选用沿当前合同；已启用普通文本用途仍按实际资格核对，不预先批准单用途覆盖。Key 留原凭据 owner，禁止在业务请求、日志或 Agent 状态复制明文。旧首选/有序 fallback 字段建议见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L178-L191)，不构成自动切换授权。
+企业共享选择、配置快照、价格及引用见 [企业共享模型](../../enterprise-shared-model-configuration.md) 与 [平台渠道](platform-model-channels.md)。模型类别局部选用沿当前合同；已启用普通文本用途仍按实际资格核对，不预先批准单用途覆盖。Key 留原凭据 owner，禁止在业务请求、日志或 Agent 状态复制明文。旧首选/有序 fallback 字段建议见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L178-L191)，不构成自动切换授权。
 
 ### 7.3 Capability Router
 
@@ -83,13 +83,13 @@ AI Capability 集中模型目录、企业策略、路由、预算、凭据引用
 
 ### 7.5 Prompt Management
 
-业务 prompt/schema、模板及 Skill 版本由原 owner 持有，运行按准确版本冻结。保留必要 prompt key/scope/version/hash 与用量、结果证据；完整原文/响应按数据保留策略，不新增 Prompt Store 或全局 fallback。原草稿/发布/评测建议见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L232-L242)，具体义务查相应专项合同。
+业务 prompt/schema、模板及 Skill 版本由原 owner 持有，运行按准确版本冻结。保留必要 prompt key/scope/version/hash 与用量、结果证据；完整原文/响应按数据保留策略，不新增 Prompt Store 或全局 fallback。原草稿/发布/评测建议见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L232-L242)，具体义务查相应专项合同。
 
 ### 7.6 AI Invocation Ledger
 
 原 Invocation 记录准确组织、操作及模型/配置/价格引用、请求身份、实际结果和可信用量。平台渠道按原报价、预留与结算；已接线自有渠道只记录可信用量，不制造点数账务，独立用量/权限约束仍有效（[计费合同](enterprise-owned-model-usage.md)）。
 
-原 claim 与发送前授权门禁仍是执行条件；未满足不得发送。已发生或无法判明副作用时按原 invocation 与回执核实，不把缺 usage 当零、不换键重发、不按估算冒充可信结算、不从本地失败释放 UNKNOWN 预留。原旁路审计设想不再作为发送/结算门禁依据。详见 [共享配置](../../enterprise-shared-model-configuration.md)、[资源账本](../../unified-base-prepaid-resources.md) 及 [运行合同](../../product-agent-runtime-contract.md)。
+原 claim 与发送前授权门禁仍是执行条件；未满足不得发送。已发生或无法判明副作用时按原 invocation 与回执核实，不把缺 usage 当零、不换键重发、不按估算冒充可信结算、不从本地失败释放 UNKNOWN 预留。原旁路审计设想不能替代现行 claim、授权、可信用量和账本门禁。详见 [共享配置](../../enterprise-shared-model-configuration.md)、[资源账本](../../unified-base-prepaid-resources.md) 及 [运行合同](../../product-agent-runtime-contract.md)。
 
 ### 7.7 Agent Runtime
 
@@ -101,19 +101,19 @@ AI Capability 集中模型目录、企业策略、路由、预算、凭据引用
 
 ### 8.1 输入
 
-原 canonical 快照、证据、目标平台、validation report 与权限范围见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L285-L291)；当前消费者只读实际已授权且冻结的输入。
+原 canonical 快照、证据、目标平台、validation report 与权限范围见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L285-L291)；当前消费者只读实际已授权且冻结的输入。
 
 ### 8.2 可用工具
 
-原只读/纯计算和候选提案范围见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L293-L304)。工具按当前 Registry、准确 ToolRef 及实际授权接入；候选生成不等于写入或发布。
+原只读/纯计算和候选提案范围见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L293-L304)。工具按当前 Registry、准确 ToolRef 及实际授权接入；候选生成不等于写入或发布。
 
 ### 8.3 推理图
 
-原诊断、取证、候选、校验、有界修复与人工审核图见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L306-L326)。原最多两次修复是该 PoC 的约束，不重新定义各冻结运行的具体步数和预算。
+原诊断、取证、候选、校验、有界修复与人工审核图见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L306-L326)。原最多两次修复是该 PoC 的约束，不重新定义各冻结运行的具体步数和预算。
 
 ### 8.4 成功标准
 
-原样本、事实补全、无证据推断、校验、人工修改、P95/成本与追踪标准见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L328-L338)。当前评测沿实际业务与 [#132](https://github.com/henryxu1008/shuomi-ai-commerce/issues/132)，不凭 fixture 推断真实质量。
+原样本、事实补全、无证据推断、校验、人工修改、P95/成本与追踪标准见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L328-L338)。当前评测沿实际业务与 [#132](https://github.com/henryxu1008/shuomi-ai-commerce/issues/132)，不凭 fixture 推断真实质量。
 
 ## 9. 编排职责
 
@@ -135,7 +135,7 @@ AI Capability 集中模型目录、企业策略、路由、预算、凭据引用
 
 ## 10. 错误与降级
 
-原错误分类见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L365-L390)；现行错误映射、用户可见反馈与原账本终态按实际用途合同（[失败反馈](workbench-text-failure-feedback.md)）。权限、预算、输入、资格缺失时失败关闭；无自动 fallback 或换模重发授权。异步未知沿原 job/请求核实。生图成功后处理失败按资产/图片运行原合同保存已知事实；候选校验不通过不得采用。UNKNOWN 不等于未发生副作用。
+原错误分类见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L365-L390)；现行错误映射、用户可见反馈与原账本终态按实际用途合同（[失败反馈](workbench-text-failure-feedback.md)）。权限、预算、输入、资格缺失时失败关闭；无自动 fallback 或换模重发授权。异步未知沿原 job/请求核实。生图成功后处理失败按资产/图片运行原合同保存已知事实；候选校验不通过不得采用。UNKNOWN 不等于未发生副作用。
 
 ## 11. 多租户、安全与数据治理
 
@@ -151,21 +151,21 @@ AI Capability 集中模型目录、企业策略、路由、预算、凭据引用
 
 ### 12.1 运行指标
 
-保留实际调用/错误、provider/model/capability 延迟、用量、适用成本、Agent 步骤/工具/中断及预算终止指标；不凭 SDK 事件计算实际费用。历史指标清单见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L404-L411)，不是新监控平台的开工义务。
+保留实际调用/错误、provider/model/capability 延迟、用量、适用成本、Agent 步骤/工具/中断及预算终止指标；不凭 SDK 事件计算实际费用。历史指标清单见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L404-L411)，不是新监控平台的开工义务。
 
 ### 12.2 离线评测
 
-依当前业务范围覆盖正常/缺失/冲突事实、多语言、平台约束、非法响应、超时/限流及授权/预算等负例；记录精确模型、策略、prompt 与 Agent 版本。原样本清单见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L413-L426)。不能凭一次体验或模拟响应发布新默认模型。
+依当前业务范围覆盖正常/缺失/冲突事实、多语言、平台约束、非法响应、超时/限流及授权/预算等负例；记录精确模型、策略、prompt 与 Agent 版本。原样本清单见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L413-L426)。不能凭一次体验或模拟响应发布新默认模型。
 
 ## 13. 框架决策
 
 ### 13.1 第一阶段
 
-原先治理再选型的阶段决定已完成其历史使命，见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L430-L432)。现行不再用第一阶段作为新工作前置。
+原先治理再选型的阶段决定仅作历史记录，见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L430-L432)。现行不再用第一阶段作为新工作前置。
 
 ### 13.2 Agent PoC 候选
 
-Eino、Google ADK Go、LangGraph 的原比较及评分依据见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L434-L453)。用户已决定统一迁移 Eino ADK，按 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795) 及原运行合同复用原生机制、保留冻结版本恢复，不能重启三框架选择或平行运行器建设。
+Eino、Google ADK Go、LangGraph 的原比较及评分依据见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L434-L453)。用户已决定统一迁移 Eino ADK，按 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795) 及原运行合同复用原生机制、保留冻结版本恢复，不能重启三框架选择或平行运行器建设。
 
 ## 14. 迁移阶段
 
@@ -173,23 +173,23 @@ Eino、Google ADK Go、LangGraph 的原比较及评分依据见 [原冻结设计
 
 ### 14.1 Phase 1：模型能力治理基础切片
 
-原 Studio shadow、旧 client 与最小账本方案见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L457-L469)，仅历史；不恢复双轨路由或旁路审计。
+原 Studio shadow、旧 client 与最小账本方案见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L457-L469)，仅历史；不恢复双轨路由或旁路审计。
 
 ### 14.2 Phase 2：逐能力迁移
 
-原能力清单见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L471-L481)；按现有实际业务 owner、当前合同及 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) 处理真实缺口，不迁移退休路径。
+原能力清单见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L471-L481)；按现有实际业务 owner、当前合同及 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) 处理真实缺口，不迁移退休路径。
 
 ### 14.3 Phase 3：商品资料诊断与补全 Agent PoC
 
-原 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L483-L485)；现行运行迁移、验证和旧版本退役沿 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)。
+原 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L483-L485)；现行运行迁移、验证和旧版本退役沿 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)。
 
 ### 14.4 Phase 4：评估独立服务
 
-原 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L487-L489)；保持模块化单体，独立服务仅在实际证据与新设计准入下评估。
+原 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L487-L489)；保持模块化单体，独立服务仅在实际证据与新设计准入下评估。
 
 ## 15. 独立服务触发条件
 
-仅在多产品复用、独立扩缩容/故障域/发布节奏等实际需要，稳定合同、网络成本、安全与运维能力获得证据时，才评估拆分；原七项条件见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L491-L503)。当前不批准新服务。
+仅在多产品复用、独立扩缩容/故障域/发布节奏等实际需要，稳定合同、网络成本、安全与运维能力获得证据时，才评估拆分；原七项条件见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L491-L503)。当前不批准新服务。
 
 ## 16. 测试策略
 
@@ -207,17 +207,17 @@ Eino、Google ADK Go、LangGraph 的原比较及评分依据见 [原冻结设计
 
 ### 16.4 端到端验证
 
-隔离 provider/PG 与实际应用接线、浏览器、真实供应商和用户验收分别取证；真实 smoke 需独立授权及适用限制。旧路径比较不作为每次开发的机械前置，原测试清单见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L505-L536)。
+隔离 provider/PG 与实际应用接线、浏览器、真实供应商和用户验收分别取证；真实 smoke 需独立授权及适用限制。旧路径比较不作为每次开发的机械前置，原测试清单见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L505-L536)。
 
 ## 17. 验收标准
 
 ### 17.1 Phase 1
 
-原工程验收（含 shadow、旧 adapter/Studio 与旁路账本设计）见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L540-L549)。当前按对应专项合同、准确 HEAD、适用 CI 与实际现场证据，不恢复旧阶段门禁。
+原工程验收（含 shadow、旧 adapter/Studio 与旁路账本设计）见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L540-L549)。当前按对应专项合同、准确 HEAD、适用 CI 与实际现场证据，不恢复旧阶段门禁。
 
 ### 17.2 Agent PoC
 
-原只读工具、修复次数、候选、证据、质量及固定流程要求见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L551-L558)，仅对应原 PoC；当前 [#132](https://github.com/henryxu1008/shuomi-ai-commerce/issues/132)、[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795) 与业务专项各自验收，不因本页精简认定完成。
+原只读工具、修复次数、候选、证据、质量及固定流程要求见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L551-L558)，仅对应原 PoC；当前 [#132](https://github.com/henryxu1008/shuomi-ai-commerce/issues/132)、[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795) 与业务专项各自验收，不因本页精简认定完成。
 
 ## 18. 风险与缓解
 
@@ -243,7 +243,7 @@ Temporal 与 Agent Runtime 分工；原 Store 唯一，不复制任务、状态�
 
 ## 19. 回滚策略
 
-按 [运行合同](../../product-agent-runtime-contract.md) 的冻结版本、开关与原 Store 恢复；已产生调用/结果按原键继续，不切模、不丢弃 UNKNOWN 或释放未知预留。关闭新执行不删除原配置或历史（[关闭执行合同](ai-disabled-application-lifecycle.md)）。不覆盖新事实、不建立双写或恢复退休适配器。原 shadow/旁路账本及临时观察窗口见 [原冻结设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L592-L599)，不作为现行回滚手册。
+按 [运行合同](../../product-agent-runtime-contract.md) 的冻结版本、开关与原 Store 恢复；已产生调用/结果按原键继续，不切模、不丢弃 UNKNOWN 或释放未知预留。关闭新执行不删除原配置或历史（[关闭执行合同](ai-disabled-application-lifecycle.md)）。不覆盖新事实、不建立双写或恢复退休适配器。原 shadow/旁路账本及临时观察窗口见 [原历史设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/domains/ai/ai-capability-platform.md#L592-L599)，不作为现行回滚手册。
 
 ## 20. 参考
 
