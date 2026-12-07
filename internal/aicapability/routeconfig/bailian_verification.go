@@ -22,6 +22,7 @@ const (
 const (
 	BailianSellingPointsPlanVerificationMode    = "project-selling-points-plan"
 	BailianSellingPointsContentVerificationMode = "project-selling-points-content"
+	BailianSellingPointsContentFollowUpVersion  = "qwen4-max-responses-project-selling-points-content-v2"
 )
 
 func BailianSellingPointsProbe(mode string) (aicapability.Operation, string) {

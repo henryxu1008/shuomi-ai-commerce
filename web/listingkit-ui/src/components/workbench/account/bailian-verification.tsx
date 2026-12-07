@@ -10,6 +10,7 @@ import {
  bailianShortTaskVerificationReceipt, currentBailianShortTaskVerification,
  bailianProductPlanningVerificationReceipt, currentBailianProductPlanningVerification,
  bailianSellingPointsVerificationReceipt,currentBailianSellingPointsVerification,sellingPointsVerificationReference,
+ bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,sellingPointsVerificationVersionHeader,
 } from "@/lib/contracts/platform-model-channels";
 import {AccountDialog} from "./account-dialog";
 import styles from "./model-route-pricing.module.css";
@@ -34,7 +35,7 @@ const modes = {
  sellerPlan:{operation:"bailian-selling-points-plan-verification",label:"项目卖点规划格式",start:"核验卖点规划格式",reread:"读取原核验结果",dialog:"核验项目卖点规划格式",pending:"卖点规划格式待核验",
   current:currentBailianSellingPointsVerification,receipt:bailianSellingPointsVerificationReceipt,verified:"规划格式和本次用量已核对。"},
  sellerContent:{operation:"bailian-selling-points-content-verification",label:"项目卖点生成格式",start:"核验卖点生成格式",reread:"读取原核验结果",dialog:"核验项目卖点生成格式",pending:"卖点生成格式待核验",
-  current:currentBailianSellingPointsVerification,receipt:bailianSellingPointsVerificationReceipt,verified:"生成格式和本次用量已核对。"},
+  current:currentBailianSellingPointsGenerationVerification,receipt:bailianSellingPointsGenerationVerificationReceipt,verified:"生成格式和本次用量已核对。"},
 };
 type VerificationRead = ReturnType<(typeof modes)[keyof typeof modes]["current"]["parse"]>;
 type VerificationReceipt = ReturnType<(typeof modes)[keyof typeof modes]["receipt"]["parse"]>;
@@ -50,7 +51,8 @@ export function BailianVerification(props:Props) {
 }
 
 function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Props & {mode:keyof typeof modes}) {
- const config=modes[mode], productPlanning=mode==="productPlanning", selling=mode==="sellerPlan"||mode==="sellerContent";
+ const config=modes[mode], productPlanning=mode==="productPlanning", generation=mode==="sellerContent", selling=mode==="sellerPlan"||generation;
+ const versionHeaders=generation?{[sellingPointsVerificationVersionHeader]:"2"}:undefined;
  const path = `/platform-channels/${connectionId}/${config.operation}`;
  const [attemptReference,setAttemptReference] = useState("");
  const [confirmedReference,setConfirmedReference] = useState("");
@@ -71,7 +73,7 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
  const queryKey=(reference:string)=>selling?["model-services",scope,path,revision,reference]:["model-services",scope,path,revision];
  const readPath=attemptReference?path+"?verificationReference="+encodeURIComponent(attemptReference):path;
  const query = useQuery({queryKey:queryKey(attemptReference),
-  queryFn:({signal})=>modelRouteRequest<VerificationRead>(scope,readPath,config.current,{signal}),
+  queryFn:({signal})=>modelRouteRequest<VerificationRead>(scope,readPath,config.current,{signal,headers:versionHeaders}),
   retry:false,refetchOnWindowFocus:false,gcTime:0});
  const [confirming,setConfirming] = useState(false);
  const [sending,setSending] = useState(false);
@@ -83,6 +85,8 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
  const evidence = result && "evidence" in result ? result.evidence : undefined;
  const capped = result && "capped" in result ? result.capped : undefined;
  const quote=result&&"quote" in result?result.quote:undefined;
+ const followUp=quote&&"verificationVersion" in quote&&quote.verificationVersion===2;
+ const previous=result&&"previousAttempt" in result?result.previousAttempt:undefined;
  const reference=result&&"verificationReference" in result?result.verificationReference:"";
  const ready = result?.status==="not-started" && !query.isError && !query.isFetching && canStart && !mustRead && !!member &&
   (!selling||!!quote&&!!reference&&!attemptReference);
@@ -100,7 +104,7 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
     try {sessionStorage.setItem(referenceKey,confirmedReference)} catch {}
    }
    const request = {method:"POST",signal:controller.signal,
-    headers:{"Content-Type":"application/json","Idempotency-Key":crypto.randomUUID()},
+    headers:{"Content-Type":"application/json","Idempotency-Key":crypto.randomUUID(),...versionHeaders},
     body:JSON.stringify({expectedMemberId:member,credentialRevision:revision,
       ...(selling?{verificationReference:confirmedReference}:{})})} as const;
    const response=await modelRouteRequest<VerificationReceipt>(scope,path,config.receipt,request);
@@ -138,6 +142,12 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
   setMessage("");
   setMustRead(false);
  }
+
+ function readPrevious(reference:string) {
+  setAttemptReference(reference);
+  setMessage("");
+  setMustRead(false);
+ }
  // Older backends do not expose the format checks.
  if (productPlanning&&!result || selling&&!attemptReference&&!result&&query.error instanceof ModelRouteError&&query.error.status===404) return null;
  return <section className={styles.stack} aria-label={config.label}>
@@ -156,12 +166,16 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
   {query.isError && <p role="alert">{selling&&query.error instanceof ModelRouteError&&query.error.code==="NEEDS_CONFIGURATION"
    ?"请先通过当前连接的短任务验证，并确认已关联有效、符合费用上限的参考价。"
    :"暂时无法读取验证结果。"}</p>}
-  {result?.status==="not-started" && <p>{config.pending}</p>}
+  {result?.status==="not-started" && <p>{followUp
+   ? "前次结果待核实。新的生成核验参考费用最多 ¥"+formatCurrencyMicros(quote.maximumReferenceCostMicros)+"。"
+   : config.pending}</p>}
   {(query.isError||mustRead||result?.status==="checking"||(productPlanning||selling)&&result?.status==="unconfirmed")&&
    <Button variant="outline" disabled={query.isFetching||sending} onClick={()=>void reread()}>{config.reread}</Button>}
-  {selling&&attemptReference&&!quote&&<Button variant="outline" disabled={query.isFetching||sending} onClick={readCurrent}>读取当前价目的核验</Button>}
-  {result?.status==="not-started" && canStart && <Button variant="outline" disabled={!ready||sending} onClick={()=>{setConfirmedReference(reference);setConfirming(true)}}>{config.start}</Button>}
+  {previous&&<Button variant="outline" disabled={query.isFetching||sending} onClick={()=>readPrevious(previous.verificationReference)}>查看前次核验</Button>}
+  {selling&&attemptReference&&(!quote||generation&&!followUp)&&<Button variant="outline" disabled={query.isFetching||sending} onClick={readCurrent}>读取当前价目的核验</Button>}
+  {result?.status==="not-started" && canStart && <Button variant="outline" disabled={!ready||sending} onClick={()=>{setConfirmedReference(reference);setConfirming(true)}}>{followUp?"另做一次生成核验":config.start}</Button>}
   {confirming && <AccountDialog title={config.dialog} onClose={()=>setConfirming(false)}>
+   {followUp&&<p>前次结果待核实，这次会另发一条测试。</p>}
    <p>{selling&&quote ? "将用此渠道向百炼发送一条合成测试，参考费用最多 ¥"+formatCurrencyMicros(quote.maximumReferenceCostMicros)+"。" :
     (productPlanning?"将用此渠道向百炼发送一条测试，核对商品规划的回复格式和用量。":"将用此渠道向百炼发送最多两条短测试。")+"参考费用最多 ¥0.05。"}
     费用由平台渠道承担。企业 AI 点数不参与结算。</p>

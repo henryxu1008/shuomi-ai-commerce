@@ -293,13 +293,16 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	}
 	planInput := stageIdentity(chat, aicapability.ProjectSellingPointsPlanPromptVersion, aicapability.ProjectSellingPointsPlanSchemaVersion)
 	contentInput := stageIdentity(content, aicapability.ProjectSellingPointsContentPromptVersion, aicapability.ProjectSellingPointsContentSchemaVersion)
-	seed := func(mode string, capped *d.BailianVerificationSample) string {
+	seed := func(mode, probeVersion string, capped *d.BailianVerificationSample) string {
 		record := &d.BailianVerification{ConnectionID: connection, CredentialReference: metadata.Reference, EndpointDigest: metadata.EndpointDigest,
 			Model: model, Mode: mode, Status: "verified", PriceID: price.ID, PriceVersion: selected.Price.PriceVersion,
 			Normal: &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true, InputTokens: 50, OutputTokens: 30,
 				RequestHash: strings.Repeat("a", 64)}, Capped: capped}
 		scope := d.BailianShortTaskVerificationScope(connection, metadata.Reference)
 		if operation, version := d.BailianSellingPointsProbe(mode); operation != "" {
+			if probeVersion != "" {
+				version = probeVersion
+			}
 			format := sha256.Sum256([]byte(aicapability.ProjectSellingPointsFormat(operation)))
 			record.ProbeVersion, record.SchemaSHA256 = version, hex.EncodeToString(format[:])
 			scope = d.BailianSellingPointsVerificationScope(connection, metadata.Reference, version, record.SchemaSHA256, price.ID, record.PriceVersion)
@@ -314,9 +317,9 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	}
 	f.platform.VerificationSecrets = f.channels
 	qwenEvidence := &f.platform.BailianTextEvidence[0]
-	qwenEvidence.ShortTaskVerificationRevision = seed(d.BailianShortTaskVerificationMode, &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true})
+	qwenEvidence.ShortTaskVerificationRevision = seed(d.BailianShortTaskVerificationMode, "", &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true})
 	qwenEvidence.ProjectSellingPointsContract = aicapability.ProjectSellingPointsContractVersion
-	refs := &qualified.BailianSellingPointsVerificationRefs{PlanningRevision: seed(d.BailianSellingPointsPlanVerificationMode, nil)}
+	refs := &qualified.BailianSellingPointsVerificationRefs{PlanningRevision: seed(d.BailianSellingPointsPlanVerificationMode, "", nil)}
 	qwenEvidence.ProjectSellingPointsVerification = refs
 	requireUnavailable := func() {
 		for _, input := range []aicapability.TextInputIdentity{planInput, contentInput} {
@@ -325,7 +328,7 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 		}
 	}
 	requireUnavailable()
-	refs.ContentRevision = seed(d.BailianSellingPointsContentVerificationMode, nil)
+	refs.ContentRevision = seed(d.BailianSellingPointsContentVerificationMode, d.BailianSellingPointsContentFollowUpVersion, nil)
 	publication, err := f.platform.Reader.Current(ctx, d.PlatformChannelScope(connection))
 	require.NoError(t, err)
 	expectedPublication = publication.ID

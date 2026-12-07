@@ -27,6 +27,7 @@ type BailianVerificationView struct {
 	VerificationReference string                                 `json:"verificationReference,omitempty"`
 	Quote                 *BailianSellingPointsVerificationQuote `json:"quote,omitempty"`
 	Evidence              *BailianProductPlanningEvidence        `json:"evidence,omitempty"`
+	PreviousAttempt       *BailianSellingPointsPreviousAttempt   `json:"previousAttempt,omitempty"`
 }
 
 type BailianProductPlanningEvidence struct {
@@ -285,10 +286,10 @@ func (s *PlatformChannels) verifyBailianProductPlanning(ctx context.Context, con
 }
 
 func (s *PlatformChannels) verifyBailianMode(ctx context.Context, connection, actor string, credentialRevision int64, mode string, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
-	return s.verifyBailianModeAtReference(ctx, connection, actor, credentialRevision, mode, "", authorize, probe)
+	return s.verifyBailianModeAtReference(ctx, connection, actor, credentialRevision, mode, "", false, authorize, probe)
 }
 
-func (s *PlatformChannels) verifyBailianModeAtReference(ctx context.Context, connection, actor string, credentialRevision int64, mode, reference string, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
+func (s *PlatformChannels) verifyBailianModeAtReference(ctx context.Context, connection, actor string, credentialRevision int64, mode, reference string, generationV2 bool, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
 	if authorize == nil || !authorize(ctx) {
 		return BailianVerificationView{}, ErrModelQueryForbidden
 	}
@@ -314,13 +315,24 @@ func (s *PlatformChannels) verifyBailianModeAtReference(ctx context.Context, con
 	}
 	sellerOperation, sellerVersion := d.BailianSellingPointsProbe(mode)
 	scope := bailianProbeScope(meta, mode)
+	followUp := false
 	if sellerOperation != "" {
 		scope = sellerVerificationScope(target, mode)
+		if scope.Capability != reference && generationV2 && mode == d.BailianSellingPointsContentVerificationMode {
+			sellerVersion = d.BailianSellingPointsContentFollowUpVersion
+			scope = sellerVerificationVersionScope(target, sellerOperation, sellerVersion)
+			followUp = true
+		}
 		if scope.Capability != reference {
 			return BailianVerificationView{}, d.ErrConflict
 		}
-		if view, readErr := s.sellingPointsVerificationView(ctx, connection, mode, scope, &target); readErr != nil || view.Status != "not-started" {
+		if view, readErr := s.sellingPointsVerificationView(ctx, connection, mode, scope, &target, generationV2); readErr != nil || view.Status != "not-started" {
 			return view, readErr
+		}
+		if probe == nil {
+			probe = func(active context.Context, endpoint, key string, _ bool, gate func(context.Context) error) governed.BailianVerificationObservation {
+				return governed.VerifyBailianSellingPointsResponse(active, endpoint, key, sellerOperation, followUp, gate)
+			}
 		}
 	}
 	secret, err := s.VerificationSecrets.Resolve(ctx, credential.PlatformOwner, connection, meta.Reference)
@@ -335,6 +347,19 @@ func (s *PlatformChannels) verifyBailianModeAtReference(ctx context.Context, con
 	} else if sellerOperation != "" {
 		claim.ProbeVersion, claim.SchemaSHA256 = sellerVersion, sellerVerificationSchemaDigest(sellerOperation)
 	}
+	if followUp {
+		if !authorize(ctx) {
+			return BailianVerificationView{}, ErrModelQueryForbidden
+		}
+		fresh, readErr := s.bailianSellingPointsTarget(ctx, connection)
+		if readErr != nil || fresh != target {
+			return BailianVerificationView{}, d.ErrConflict
+		}
+		previous, readErr := s.sellingPointsPreviousAttempt(ctx, fresh)
+		if readErr != nil || previous == nil {
+			return BailianVerificationView{}, d.ErrConflict
+		}
+	}
 	// Only the caller with an acknowledged, newly committed fingerprint can dispatch.
 	// Read an existing attempt on conflicts, including a concurrent administrator's attempt.
 	fingerprint := uuid.NewString()
@@ -344,7 +369,7 @@ func (s *PlatformChannels) verifyBailianModeAtReference(ctx context.Context, con
 	})
 	if errors.Is(err, d.ErrConflict) {
 		if sellerOperation != "" {
-			return s.sellingPointsVerificationView(ctx, connection, mode, scope, nil)
+			return s.sellingPointsVerificationView(ctx, connection, mode, scope, nil, generationV2)
 		}
 		return s.readBailianVerification(ctx, meta, mode)
 	}
@@ -359,6 +384,12 @@ func (s *PlatformChannels) verifyBailianModeAtReference(ctx context.Context, con
 		fresh, readErr := s.bailianProbeTarget(sendCtx, connection, mode)
 		if readErr != nil || fresh != target {
 			return d.ErrConflict
+		}
+		if followUp {
+			previous, readErr := s.sellingPointsPreviousAttempt(sendCtx, fresh)
+			if readErr != nil || previous == nil {
+				return d.ErrConflict
+			}
 		}
 		active, readErr := s.Reader.Current(sendCtx, scope)
 		if readErr != nil || active.ID != activeRevision {
@@ -403,7 +434,7 @@ func (s *PlatformChannels) verifyBailianModeAtReference(ctx context.Context, con
 		return BailianVerificationView{}, d.ErrConflict
 	}
 	if sellerOperation != "" {
-		return s.sellingPointsVerificationView(ctx, connection, mode, scope, nil)
+		return s.sellingPointsVerificationView(ctx, connection, mode, scope, nil, generationV2)
 	}
 	return s.currentBailianVerificationView(ctx, meta, result), nil
 }
