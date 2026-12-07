@@ -1,17 +1,8 @@
 # 企业智能体权限与审批模式 V1
 
-> Classification and chronology (2026-11-20): This is the frozen AI execution and approval policy, not an IAM or deployment grant. The separate [operations handoff](../../../operations/runbooks/enterprise-agent-permission-modes.md) remains separate. [Issue #656](https://github.com/henryxu1008/shuomi-ai-commerce/issues/656) closed for engineering scope after [PR #657](https://github.com/henryxu1008/shuomi-ai-commerce/pull/657) merged; the original default-queue observation was corrected to 0 → 0 and does not describe Store preparation. Runtime and product acceptance remain unverified. These records do not widen tool or resource access, authorize external protected actions, or turn policy adoption into human approval.
-
-> Status: APPROVED / IMPLEMENTATION_READY (architecture only)
+> **现行合同**：四模式只决定已授权业务动作的执行与审批策略，不替代 [IAM 与企业作用域](../../platform/identity/auth-and-tenancy.md)、[Agent 配置](../workbench/organization-agent-configuration.md)、工具准入、资源预算或领域授权。ADK 复用通用调度，不产生新的权限来源；策略采用不等于人工批准。外部受保护动作保持独立授权。
 >
-> 必要独立 Architecture Review 已完成两轮：私有质检模式记录缺口已修订；第2轮对应增量复核明确无新增 BLOCKER。审查内容 SHA256：635F55BFD2A70B8D834A9037DA206B0AE0E0C7F441748BE70CE9CF47723861D4。本状态标记只记录准入，不改变审查合同；撤销/准确策略采用的相关测试仍属 IMPLEMENTATION_TEST，合并相关生产实现前须通过。
->
-> Design Basis: Independent Architecture。当前会话为唯一设计/实现负责人；本轮先完成统一模式设计与独立高风险边界检查。正式生产实现遵守用户既定顺序，原会话先完成店铺同步/worker 与采集保存主流程。
->
-> Execution Issue: [#656](https://github.com/qq550723504/task-processor/issues/656)。正式实现及其准确候选/运行交接状态以该 Issue 和主要 PR #657 为准；本设计的准入状态不代表功能已经完成。
->
-> Inspected baseline: main f1d77a84fa653813235ddbfeedac59ea6bb0a94c，2026-10-11。
-> 本文描述拟实现合同，不表示四种模式已经存在或已经开放。
+> [#656](https://github.com/henryxu1008/shuomi-ai-commerce/issues/656) / [#657](https://github.com/henryxu1008/shuomi-ai-commerce/pull/657) 已按批准工程范围关闭，原 poller 观察更正为 0→0，不代表 Store preparation；运行与产品验收未由此通过。独立两轮准入、冻结摘要与原开工顺序见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/ai/enterprise-agent-permission-modes.md#L3-L14)，操作交接见[运行手册](../../../operations/runbooks/enterprise-agent-permission-modes.md)。下文保留冻结策略及历史实施语境。
 
 ## 1. 用户结果与产品决定
 
