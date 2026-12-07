@@ -1,15 +1,10 @@
 # Skill V1：三层归属与现有商品内容 Agent 接入
 
-> Classification and chronology (2026-11-20): This is the Skill owner contract for identity, exact version and materials, and admission; the separate [operations handoff](../../../operations/user-guides/skill-capability.md) remains in place. [Issue #688](https://github.com/henryxu1008/shuomi-ai-commerce/issues/688) closed for engineering scope. [Issue #756](https://github.com/henryxu1008/shuomi-ai-commerce/issues/756) records the later AI Workbench library location, not the superseded Smart Market location. The READY/not started note below is historical: [Issue #1293](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1293) and [PR #1298](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1298) record the later bounded Python title post-processing delivery and isolated trial, not arbitrary script access, actual model quality, business deployment or new operating authority. Text skill and original execution and accounting ownership remain unchanged.
-
-> 2026-11-15：用户已批准[脚本扩展 §21](../../skill-script-sandbox.md#21-已批准三组产品范围与正式-ready-准入2026-11-15)，正式执行 [#1293](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1293)，**IMPLEMENTATION_READY / Ready（未启动）**。首版为有效企业内标题候选的单Python/标准库/JSON/离线后处理、default人工采用/read_only查看，沿原权限与企业准入。复用Linux Docker/gVisor、OpenSandbox及Traefik入口，Kubernetes非前置；独立复核无新架构BLOCKER。D-IT1余项仍为试用开放Must，256事件等约束在正式adapter组合落实；本轮不改生产代码，能力尚未开放。本文文本合同保持，本决定仅在准确新脚本策略/消费者内局部扩展，不授予任意脚本执行权。
-
-> Design Basis：Independent Architecture；执行 Issue：[#688](https://github.com/qq550723504/task-processor/issues/688)，产品父项 #137。
-> 状态：APPROVED / IMPLEMENTATION_READY。2026-10-14 第 1 轮独立技术边界检查无未处理 BLOCKER；用户同日批准第 2 节局部产品位置。实现与用户验收另行记录。
-> 2026-10-17 局部入口调整：用户批准「智能市场 → 技能库」，含官方模板、我的技能和团队技能；执行 [#756](https://github.com/qq550723504/task-processor/issues/756)，Design Basis 为 Reuse Existing Architecture。此决定仅替代原入口限制，下面的归属、授权、版本、持久化与执行合同保持有效。
-> 同日后续批准：[Figma 浅色 `6734:1666` / 深色 `6734:1427`](../../../product/final-ui-ia-authority.md#技能库着陆页2026-10-17-后续批准) 的静态着陆页替代根路径默认跳转官方模板；三个管理分类、现有数据和执行合同不变。
-> 2026-10-22 当前入口决定：技能库统一归入「AI工作台」，与知识库并列；移除智能市场及账户资料重复入口，保留三分类选项卡及原地址。见[当前产品依据](../../../product/final-ui-ia-authority.md#2026-10-22-当前用户决定技能库归入-ai工作台)。原技能归属、权限、准确版本、持久化与执行合同不变。
-> 调查基线：main `8fc90f237c5794904771a62c7f3b85d2ecbd6b76`，2026-10-14。滚动实现/评审状态写 Issue/主要 PR。
+> **现行合同**：Skill 持平台/个人/企业归属、准确版本、材料、共享与使用准入；执行及计量仍沿[原 Agent Runtime](../../product-agent-runtime-contract.md)、业务消费者和 AI Capability，不另建运行器。AI 工作台 → 技能库（官方模板、我的技能、团队技能）是 [#756](https://github.com/henryxu1008/shuomi-ai-commerce/issues/756) 已验收的工程入口，旧智能市场及账户重复入口不恢复；现行在线原型见[产品权威](../../../product/final-ui-ia-authority.md)，Figma 仅供业务流程参考。操作交接见[用户指南](../../../operations/user-guides/skill-capability.md)。
+>
+> **交付范围**：[#688](https://github.com/henryxu1008/shuomi-ai-commerce/issues/688) 文本技能工程范围已关闭；[#1293](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1293) / [#1298](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1298) 已交付受限 Python 标题候选后处理及独立 WSL2 技术试用。脚本仅按[沙箱增量合同 §21](../../skill-script-sandbox.md#21-已批准三组产品范围与正式-ready-准入2026-11-15) 执行，保留原权限、default 人工采用/read_only 查看及精确版本；不扩为任意脚本执行，真实模型质量和业务部署不由工程关闭证明。ADK 调度复用及退役见 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)，不改变技能许可或账本。
+>
+> 原 Independent Architecture 准入、2026-10-14 基线及 10-17/10-22 入口/着陆页决定见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/084d9fc432b3472c467a772acebe0c904da8332c/docs/architecture/domains/ai/skill-capability.md#L3-L12)。下文保留文本 V1 合同及当时设计语境；后续局部增量按其原权威，历史 Figma 布局/组件表述不作为当前 UI 权威。
 
 ## 1. 用户结果、依据和阶段边界
 

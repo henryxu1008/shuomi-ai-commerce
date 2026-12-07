@@ -21,8 +21,11 @@ The product baseline is [PD-GREENFIELD-NO-LEGACY-MIGRATION-2026-09-08](../produc
 | Reviews and proposals | `internal/product/review` and `internal/product/review/proposal` |
 | Listing materials and drafts | `internal/listing/materials`, `completiondraft`, `preparation` and `record` |
 | Platform rules and submission | `internal/marketplace/*` and `internal/listing/submission`; one owner per external operation |
-| Agent and model execution | `internal/aicapability`, `internal/commercetool`, `internal/imageagent` and the selected provider adapter |
-| Business task projection | `internal/aiworkbench`; execution status remains with the original native execution owner |
+| Agent execution contract and run/checkpoint facts | `internal/agent` and original Agent Store; `internal/integration/agent/eino` implements execution; [runtime contract](product-agent-runtime-contract.md) |
+| Model qualification, invocation and provider protocol | `internal/aicapability`, original RouteConfig and selected provider adapter; [AI contracts](domains/ai/README.md) |
+| Tool definition, admission, effect and audit port | `internal/commercetool`; actual business effects remain with original domain; [tool contract](commerce-tool-foundation.md) |
+| Native image execution | `internal/imageagent`; original plan, slot, effect and recovery contract; [image workflow](domains/ai/image-agent-workflow.md) |
+| Business task intent and projection | `internal/aiworkbench`; execution status remains with the original native execution owner; [Workbench contracts](domains/workbench/README.md) |
 | Identity and effective Organization | `internal/authidentity`, `internal/authruntime/zitadel`, `internal/workbenchcontext` and scoped authorization |
 | Money | `internal/ledger/money`; accepted payment/settlement facts are not inferred from UI or resource balances |
 | Resource quantity and consumption | `internal/ledger/orgresource` and `internal/integration/orgresource` |

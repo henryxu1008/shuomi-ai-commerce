@@ -11,20 +11,14 @@ The current member can open Project Center, see real private-project overview
 figures, filter by business scope / authorized associated store / project type,
 and open the original project. User decision on 2026-10-11: supplement the real
 summary/filter read design and completely integrate, as for preferred applications.
-Figma Product Authority: `docs/product/final-ui-ia-authority.md`, file
-`tg48P46SSXl6TBy9lZwg63`, visible page `31:463`; active dark `667:359`
-(content `667:458`), light `667:630` (content `667:729`). Read live before design.
-Recent `579:3445` and archived `579:4069` were also read live; neither has four
-overview figures. Reuse existing recent/archived/templates entries and commands. Example numbers,
-overall percentages, reports and suggested next steps are not product facts.
+Target UI/UX and IA follow the [current online prototype authority](../../../product/final-ui-ia-authority.md). [Original Figma design evidence](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/workbench/project-center-overview-read.md#L14-L19) is historical. Reuse recent/archived/templates commands; sample numbers and suggested actions are not product facts. This read-only supplement owns the original overview facts and filters, not the later [managed project execution states and progress](project-execution-flow.md).
 
 Four figures describe **all active private projects in the current organization**,
 independent of pagination/search/filter. Active count; number of distinct linked
 BusinessTasks in WAITING_CONFIRMATION; projects whose own updated_at is today;
 store-associated / general project counts. Waiting is explicitly labelled linked
 tasks. Today uses the browser IANA timezone and server time; visit and task activity
-do not update project metadata. Existing task ratio remains labelled completed
-linked tasks / total linked tasks. No guessed project progress.
+do not update project metadata. Existing linked-task ratio remains labelled completed linked tasks / total linked tasks. For managed rounds, display the distinct confirmed-step progress defined by [project execution flow](project-execution-flow.md). Do not guess progress or substitute one denominator for the other.
 
 Out of scope: project sharing, new task states or owners, AI execution, providers,
 payments, templates redesign, schema/role changes, CRUD changes, automatic resource
@@ -80,8 +74,7 @@ There are no new facts, states, compensation, retries or external side effects.
 Legacy decision: RETIRE; no legacy owner, adapter, fallback or migration is added.
 
 Reuse Console shell/tokens, native buttons/inputs and CSS module. Active overview
-matches the Figma header, four metrics, business filter panel and two-column cards,
-with responsive stacking and light/dark tokens. Search and reset update the existing
+uses the approved original overview facts and current prototype layout, with responsive behavior and light/dark tokens. Search and reset update the existing
 list query; store selection is enabled only for associated-store scope. Store ID
 clears when leaving that scope. Filters reset pagination. Keep other menu entries
 working and preserve detail/create/template commands. No duplicate root title/tabbar.
@@ -89,9 +82,7 @@ working and preserve detail/create/template commands. No duplicate root title/ta
 Overview loads separately from list; failure clears prior figures and offers reload.
 Aborted scope or session-epoch changes cannot install old figures/store options.
 Zero is shown only for successful complete facts, unavailable is explicit. No
-fixture/sample data in the normal runtime. Browser trial remains readonly, opening
-new-project dialog then cancelling is permitted; do not open project detail because
-its existing explicit visit command writes metadata.
+fixture/sample data in the normal runtime. A read-only trial must not invoke the existing explicit visit command on project detail; opening and cancelling the new-project dialog remains a read-only check. The historical trial is not a new authorization.
 
 ## Verification and delivery
 
@@ -102,12 +93,7 @@ HTTP/BFF strict query/body/no-cache admission. UI real metrics, store query/rese
 error clearing, late aborted response isolation, existing CRUD recovery regression.
 Run only impacted Go tests, database integration, frontend tests/types/build.
 
-One readonly architecture review before implementation; one independent final
-diff/path review after it. Restore retained local runtime with merged #631, this follow-up
-and official knowledge PR #633 exact sources; record distinct composition SHA and
-image IDs. Recreate only backend/UI, preserve every named volume and other module.
-Give the user the normal HTTPS entry and honest limitations. PR remains In Review;
-developer checks and AI review are not user acceptance or merge authorization.
+Original review, retained-runtime composition and trial delivery instructions are in the [fixed history](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/workbench/project-center-overview-read.md#L105-L117) and #619/#631. Do not replay old image preparation or deployment as current obligations. Exact readonly scope and acceptance remain separately verifiable.
 
 Review: `/root/native_auth_review`, baseline `913565ef5df7ab33b07e3528a7f03b22a803d707`,
 proposal SHA256 `445D82020B563DFFC0006DAB785169595D7F14F96D655D27BD1B4101FBC161B9`.

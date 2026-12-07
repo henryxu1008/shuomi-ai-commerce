@@ -1,8 +1,6 @@
 # 官方知识库 V2：产品内依据，不使用 GitHub 地址
 
-Status: IMPLEMENTATION_READY / FROZEN。独立设计复核完成后进入实现。
-Execution: [#884](https://github.com/qq550723504/task-processor/issues/884)，同一 Writer / PR #887。
-Design Basis: Independent Architecture（官方 Article 公共读取合同变化）。
+**现行合同：IMPLEMENTATION_READY / FROZEN**。官方知识库 V2 已由 [#887](https://github.com/henryxu1008/shuomi-ai-commerce/pull/887) 实现并合并，#632 按批准工程范围关闭；AI 引用仍 NOT OPEN，运行与产品验收未由该关闭证明。官方 Article 继续使用产品内依据，不恢复 GitHub 来源地址或远程加载。原设计准入、Writer 及 #884 更名背景见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/084d9fc432b3472c467a772acebe0c904da8332c/docs/architecture/domains/workbench/official-knowledge-provenance.md#L3-L5)。正文保持原冻结范围；历史 Figma 节点仅供流程参考，现行 UI 权威见[在线原型](../../../product/final-ui-ia-authority.md)。
 
 ## 产品决定与用户结果
 

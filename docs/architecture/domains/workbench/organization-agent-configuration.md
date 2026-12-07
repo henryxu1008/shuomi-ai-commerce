@@ -1,19 +1,8 @@
 # Organization Agent Configuration V1 — Slice D
 
-> 归类说明（2026-11-19）：本文完整保留 Slice D 架构准入及其原时点范围；[#570](https://github.com/henryxu1008/shuomi-ai-commerce/issues/570) 已记录 #571 架构合并，后续 [#573](https://github.com/henryxu1008/shuomi-ai-commerce/issues/573) 已按工程范围关闭，原文“等待合并/新 owner 尚待实现/仅标题 v1”等不代表今天仍未实现。当前 `internal/agentconfig` 拥有企业启停、版本模板、配置回执与精确执行配置，属于工作台配置而非 IAM；同 RunDB Guard 继续组合原 Claim，不能替代运行、Knowledge、AI 用量/UNKNOWN 或 Review/Apply owner。当前标题注册为 v2.0.0，旧 v1 仅按原版本/请求合同保留证据，不能因文档迁移恢复旧执行入口；后续图片/内容/Skill/模式和模型路由分别按已批准合同，不由本文早期非目标否认，也不借此扩大权限。#573 的工程关闭不覆盖真实 route/质量/产品验收；历史 Google 503、unknown_reserved 与原预留失败事实保留，不释放、不结算、不重发，旧合成链路不能证明当前实例或真实效果。Figma 仅作业务流程参考。独立操作指南保留原路径；本批仅迁文档，不访问实例/凭据、不启停智能体或模板、不调用模型、不部署。
-
-> Status: **APPROVED / IMPLEMENTATION_READY**
+> **现行合同**：`internal/agentconfig` 持企业智能体启停、准确模板版本、配置回执和执行快照；同 RunDB Guard 组合原 Claim。它不是 IAM、模型路由、运行、Knowledge、用量/UNKNOWN 或 Review/Apply 的 owner。身份/当前授权见[IAM](../../platform/identity/auth-and-tenancy.md)，审批策略见[四模式](../ai/enterprise-agent-permission-modes.md)，当前模型路由及参考价见[企业共享模型配置](../../enterprise-shared-model-configuration.md)，Agent 执行见[运行合同](../../product-agent-runtime-contract.md)。配置权限不授予执行权限，历史快照不随新配置重写。
 >
-> Design Basis: **Independent Architecture**, a bounded increment over #556.
-> Issue: #570. Product parent: #555. AI Workbench parent: #298.
-> Inspected code: `main @ 204aef668ac4f8a4361da229895417ebb78a1fdc` (2026-09-29).
->
-> Final reviewed contract HEAD: `88b2be970b470fab45d1897d89b41de4061020ec`.
-> Targeted review on that HEAD found no major issues after the P1 rollout blocker was fixed;
-> exact-head CI `36566072746` completed SUCCESS including Required CI Gate.
-> This status-only admission changes no architecture contract. Production implementation may
-> begin only after this architecture PR is merged to main. Merge, Issue closure, deployment,
-> real enterprise data and paid providers remain separately authorized.
+> [#570](https://github.com/henryxu1008/shuomi-ai-commerce/issues/570) 架构及 [#573](https://github.com/henryxu1008/shuomi-ai-commerce/issues/573) 工程范围已关闭；标题注册 v2.0.0、旧 v1 原版本/请求证据及后续已批准的内容、图片、Skill 和模式增量按原合同。真实 route、质量、部署和产品验收不由工程关闭证明。原 Google 503 / unknown_reserved 保留，不释放、结算或重发。原独立准入、准确 SHA、CI 和实施时点见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/workbench/organization-agent-configuration.md#L3-L15)；下文 Figma 只作流程参考，现行 UI 权威见[在线原型](../../../product/final-ui-ia-authority.md)。冻结正文及原操作指南保持。
 
 ## 1. Product outcome and authority
 

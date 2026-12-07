@@ -1,41 +1,10 @@
 # Agent + Knowledge Context V1
 
-> 归类说明（2026-11-19）：本文保留 2026-09-28 V1 设计与准入。下文“尚无实现”、页面不可用及 Figma 权威是当时基线，不是当前状态；Figma 现仅作业务流程参考。[#557](https://github.com/henryxu1008/shuomi-ai-commerce/issues/557)、[#558](https://github.com/henryxu1008/shuomi-ai-commerce/issues/558)、[#559](https://github.com/henryxu1008/shuomi-ai-commerce/issues/559) 已分别记录内容生命周期、冻结上下文技术恢复和受控标题消费者交付及有界关闭；各自源码、接口、隔离与浏览器证据不拼成今天的整体验收。真实模型品质/付费计量、机密资料及整体生产验收仍须独立授权与证据。后续受限原文件删除仅按[删除增量合同](knowledge-original-file-deletion.md)，不由早期“不提供删除”恢复旧限制，也不扩为通用清理。Knowledge 仍持资料/版本/bundle/permit，Agent、Product/Review、AI/容量各保持原事实与权限；当前调用还须遵守各消费者已批准的增量合同。本次仅归类，不操作实例、资料、模型或凭据。
-
-> Status: **APPROVED / IMPLEMENTATION_READY**
+> **现行合同**：Knowledge 持资料、准确 revision、不可变 bundle、dispatch permit 与 citation 出处；Agent 只消费获准上下文，Product/Review 持商品事实及采用，AI/容量 owner 持计量。复用私有存储与 Tika 文档解析，不以 ADK 接入改变资料许可、引用、撤权或恢复。原文件删除仅按[删除增量合同](knowledge-original-file-deletion.md)；不恢复旧“不提供删除”限制，也不扩为通用清理。现行产品依据见[在线原型权威](../../../product/final-ui-ia-authority.md)。
 >
-> Product Design Issue: #555
+> **交付范围**：[#557](https://github.com/henryxu1008/shuomi-ai-commerce/issues/557) 内容生命周期、[#558](https://github.com/henryxu1008/shuomi-ai-commerce/issues/558) 冻结上下文与恢复、[#559](https://github.com/henryxu1008/shuomi-ai-commerce/issues/559) 受控标题消费者已各自按批准范围关闭；实际工程、浏览器与隔离证据按原范围复用，不拼成当前整体验收。真实机密资料、生产 Tika/S3、真实模型品质/付费及产品验收仍需对应授权和证据。当前消费者还须遵守各自增量合同。
 >
-> Parent Product Projection: #298
->
-> Inspected baseline: `main @ e089ae08dcef9fbc853882293ca50ceb94e184d2` (2026-09-28).
->
-> Figma authority: `tg48P46SSXl6TBy9lZwg63 / 31:463`.
->
-> Figma revision candidates created for review:
-> - `4703:429` — 我的智能体 / 企业状态语义 v1
-> - `4703:572` — 我的知识库 / 企业内容状态 v1
-> - `4703:694` — Chat 执行确认 / 权限与知识范围 v1
-> - `4703:892` — 智能体能力配置 / 当前企业 v1
-> - `4711:429` — 任务中心 / 知识引用 Human Review v1
-> - `4713:429` — 品牌与表达规范 / 资料处理 v1
-> - `4714:429` — POD 模板 / 默认知识不等于执行许可 v1
-> - `4722:429` — 商品优化智能体 / 本次标题优化知识确认 v1
->
-> Product Gate: **APPROVED FOR ARCHITECTURE REVIEW** under #555.
->
-> Architecture Review: **PASSED**. Final reviewed contract HEAD before this status-only
-> admission commit: `499b41165a5d4377c4f0f20200626698e693ed46`.
-> Code Review on that HEAD found no major issue; Task Processor CI
-> `36434705916` completed SUCCESS including Required CI Gate. The security-sensitive
-> KnowledgeDispatchPermit / DISABLING protocol was covered by Security Review on
-> `a3b696296fad5c7e1d989ad86f20a1eeea9f9d1f`; later `499b411` changes only froze
-> Source-cardinality / replacement-Revision lifecycle and admission-gate wording.
->
-> This document is the Independent Architecture **implementation baseline**. Production
-> implementation may begin only from explicit execution Issues **after PR #556 is merged
-> into main**. Real enterprise uploads, production Tika/S3 deployment, paid model calls and
-> release enablement remain separate authorization/acceptance gates.
+> **历史基线**：2026-09-28 V1 Independent Architecture / APPROVED / IMPLEMENTATION_READY；#555 / #298 / #556，独立架构与安全复核、准确 SHA、CI 及 Figma 评审节点见[固定准入记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/084d9fc432b3472c467a772acebe0c904da8332c/docs/architecture/domains/workbench/agent-knowledge-context.md#L5-L40)。下文“尚无实现”、Figma 权威、开工/合并前置均为当时语境，不覆盖现在的交付或新原型决定。冻结正文与安全约束保持。
 
 ## 1. Product outcome
 
