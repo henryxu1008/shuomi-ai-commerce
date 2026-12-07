@@ -124,6 +124,7 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 	_, _, err = fixture.service.ReadProjectPlan(ctx, org)
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration, "published GRSai model must not enter the separate optional project-plan operation")
 	settings.ProjectContentADK = true
+	settings.PlatformChannels = fixture.platform
 	settings.ChannelCredentials = fixture.channels
 	settings.CurrentTextPolicies = qualified.SharedTextReader{Service: fixture.service}
 	settings.TextTransport = acquisitionHTTPTransport(func(req *http.Request) (*http.Response, error) {
@@ -141,6 +142,10 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
 			require.Contains(t, wire.Input, `"sellingPoints":true`)
 			require.NotContains(t, wire.Input, "original project goal")
+			if sharedPlanningFixtureLatestMessage(t, wire.Input) == "Simulate lost usage for the project selling points" {
+				result := fmt.Sprintf(`{"id":"selling-planning-%d","model":%q,"status":"in_progress","output":[]}`, calls.Add(1), wire.Model)
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(result))}, nil
+			}
 			count := 1
 			if wire.Model == models["second"] {
 				count = 2

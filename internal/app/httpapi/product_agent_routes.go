@@ -467,7 +467,7 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 				return
 			} else if found {
 				result.ReviewID = view.ID
-				result.PolicyAdoption = view.PolicyAdoption
+				result.PolicyAdoption = publicReviewPolicy(view.PolicyAdoption)
 				if view.PolicyAdoption != nil && view.State == "applied" {
 					result.HumanReviewRequired = false
 					result.CanSubmitReview = false

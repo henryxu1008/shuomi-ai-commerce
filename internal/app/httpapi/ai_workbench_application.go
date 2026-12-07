@@ -410,8 +410,33 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	profile := route.Profile
 	work := input.WorkScope()
-	if route.ProjectSellingPointsPublished && projectStep && work.TaskSelection != nil && work.TaskSelection.Parameters.SellingPointsOnly() {
-		if !route.ProjectSellingPointsReady || input.UseRecentProjectHistory || !einoplanner.SupportsProjectSellingPointsPlanning(frozen, work) {
+	legacySellingPoints := agentconfig.IsBailianProjectSellingPointsPrompt(executionProfile.PromptVersion)
+	projectSellingPoints := projectStep && work.TaskSelection != nil && work.TaskSelection.Parameters.SellingPointsOnly()
+	sharedSellingPoints := route.ProjectSellingPointsPublished && projectSellingPoints && !input.UseRecentProjectHistory &&
+		einoplanner.SupportsProjectSellingPointsPlanning(frozen, work)
+	var sharedEvidence json.RawMessage
+	if sharedSellingPoints {
+		sharedEvidence, err = p.agent.workbenchCanonicalText(ctx, agent.ExecutionIdentity{
+			OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
+		}, binding)
+		if err != nil {
+			return nil, err
+		}
+		source, records, err := contentagent.CanonicalSellingPointSourceShape(sharedEvidence, binding)
+		if err != nil {
+			return nil, err
+		}
+		if source == "" {
+			if !legacySellingPoints || records <= 1 {
+				return unavailable()
+			}
+			// The existing multi-source flow has its own qualification. A new
+			// single-source task never switches contracts after freezing.
+			sharedSellingPoints = false
+		}
+	}
+	if sharedSellingPoints {
+		if !route.ProjectSellingPointsReady {
 			return unavailable()
 		}
 		routeInput.Profile = aicapability.ModelProfile{PromptVersion: aicapability.ProjectSellingPointsPlanPromptVersion,
@@ -428,9 +453,11 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if err := p.checkSharedPlanningExecution(ctx, identity, profile, executionProfile); err != nil {
 			return nil, err
 		}
-		if err := p.agent.checkSharedSellingPointSource(ctx, identity, binding, executionProfile); err != nil {
+		if err := texteino.CheckProjectSellingPointsEvidenceLimit(executionProfile, sharedEvidence); err != nil {
 			return nil, err
 		}
+	} else if route.ProjectSellingPointsPublished && projectSellingPoints && !legacySellingPoints {
+		return unavailable()
 	} else if route.ProductPlanningReady && einoplanner.SupportsProductPlanningScope(frozen, work) && (frozen.Scope.Kind != "project" || projectStep) {
 		routeInput.ProductPlanning = true
 		route, routeErr = p.routes.Resolve(ctx, routeInput)

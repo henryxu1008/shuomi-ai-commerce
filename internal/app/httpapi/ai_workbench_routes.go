@@ -396,16 +396,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		card.ProviderID, card.ModelID, card.Currency = profile.ProviderID, profile.ModelID, profile.Currency
 		card.MaximumTokens = profile.MaximumPromptTokens + profile.MaximumCompletionTokens
 		if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
-			var current aicapability.ModelProfile
-			var currentErr error
-			if profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision {
-				current, currentErr = a.agent.projectSellingPointsProfile(ctx, p.Scope.OrganizationID)
-			} else {
-				current, currentErr = a.agent.selectTitleProfile(ctx, p.Scope.OrganizationID)
-				if !p.WorkbenchContextRef.Absent() {
-					current = agentconfig.ScopedContentProfileForPrompt(current, profile.PromptVersion)
-				}
-			}
+			current, currentErr := a.agent.currentWorkbenchExecutionProfile(ctx, p.Scope.OrganizationID, profile.PromptVersion, p.WorkbenchContextRef)
 			card.ExecutionProfileReady = currentErr == nil && current.Validate() == nil && current == profile
 			card.TitleProfileReady = p.Kind == aiworkbench.TitleTaskKind && card.ExecutionProfileReady
 		}

@@ -224,6 +224,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				var task struct{ Task workbenchTaskView }
 				require.NoError(t, json.Unmarshal(request("POST", confirm, uuid.NewString(), 0, nil, 200), &task))
 				require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.Task.State, task.Task.Reason)
+				require.Equal(t, &seller, task.Task.TaskSelection)
 				require.Equal(t, beforePlan+2, calls.Load())
 				storedTask, err := chat.store.GetTask(actor, workbenchScope, task.Task.ID)
 				require.NoError(t, err)
@@ -260,7 +261,41 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.Zero(t, review.Content.Selection.SellingPointsCount)
 				base = originalBase
 			}
+			chatPath := workbenchChatBase + "/" + strings.TrimPrefix(newLink, "/workbench/ai/chat/")
+			key := uuid.NewString()
+			message := map[string]any{"content": "Draft two selling points from saved facts", "taskSelection": seller}
+			var awaiting struct{ ProposalID string }
+			require.NoError(t, json.Unmarshal(request("POST", chatPath+"/messages", key, 0, message, 200), &awaiting))
+			require.NotEmpty(t, awaiting.ProposalID)
+
+			unknownKey := uuid.NewString()
+			unknownMessage := map[string]any{"content": "Simulate lost usage for the project selling points", "taskSelection": seller}
+			beforeUnknown := calls.Load()
+			request("POST", chatPath+"/messages", unknownKey, 0, unknownMessage, http.StatusAccepted)
+			require.Equal(t, beforeUnknown+1, calls.Load())
+			command, err := chat.store.GetCommand(actor, workbenchScope, unknownKey)
+			require.NoError(t, err)
+			ledger := chat.agent.config.Ledger
+			pending, err := ledger.ReadModelInvocation(actor, workbenchScope.OrganizationID, command.PlannerInvocationID)
+			require.NoError(t, err)
+			require.Equal(t, aicapability.InvocationDispatched, pending.Outcome)
+			require.False(t, pending.UsageKnown)
+			pointLedger := snapshotOwnedChannelPointLedger(t, owner)
+			choose(t, "first")
+			request("POST", chatPath+"/messages", unknownKey, 0, unknownMessage, http.StatusAccepted)
+			require.Equal(t, beforeUnknown+1, calls.Load())
+			retained, err := ledger.ReadModelInvocation(actor, workbenchScope.OrganizationID, command.PlannerInvocationID)
+			require.NoError(t, err)
+			require.Equal(t, pending, retained)
+			require.Equal(t, pointLedger, snapshotOwnedChannelPointLedger(t, owner))
+
+			choose(t, "second")
 			choose(t, "withdraw second selling points")
+			rejected := request("POST", chatPath+"/messages", uuid.NewString(), 0, message, 200)
+			require.Contains(t, string(rejected), string(aiworkbench.PlanningFailedBeforeDispatch))
+			request("POST", chatPath+"/proposals/"+awaiting.ProposalID+"/confirm", uuid.NewString(), 0, nil, 409)
+			require.Equal(t, beforeUnknown+1, calls.Load())
+
 			resolver := planner.routes
 			operation := aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan}
 			currentRoute, err := resolver.Resolve(ctx, operation)

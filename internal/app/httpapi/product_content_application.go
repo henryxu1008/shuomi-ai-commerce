@@ -198,6 +198,17 @@ func (a *productAgentApplication) projectSellingPointsProfile(ctx context.Contex
 	return route.Profile, err
 }
 
+func (a *productAgentApplication) currentWorkbenchExecutionProfile(ctx context.Context, org, prompt string, ref agent.WorkbenchContextRef) (aicapability.ModelProfile, error) {
+	if prompt == aicapability.ProjectSellingPointsContentPromptVersion {
+		return a.projectSellingPointsProfile(ctx, org)
+	}
+	profile, err := a.selectTitleProfile(ctx, org)
+	if !ref.Absent() {
+		profile = agentconfig.ScopedContentProfileForPrompt(profile, prompt)
+	}
+	return profile, err
+}
+
 func (a *productAgentApplication) workbenchContentRuntime(request agent.Request) *einoruntime.Runtime {
 	if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
 		return a.descriptionPilotFixed

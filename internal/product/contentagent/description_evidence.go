@@ -60,11 +60,22 @@ func CanonicalSellingPointSources(raw json.RawMessage, binding agent.Binding) (m
 // SingleCanonicalSellingPointSource preserves the distinction between one
 // source record and multiple records that happen to share a Detail ID.
 func SingleCanonicalSellingPointSource(raw json.RawMessage, binding agent.Binding) (string, error) {
+	source, _, err := CanonicalSellingPointSourceShape(raw, binding)
+	return source, err
+}
+
+// CanonicalSellingPointSourceShape reports source records for the exact frozen
+// product, and returns its usable source ID only when there is one record.
+func CanonicalSellingPointSourceShape(raw json.RawMessage, binding agent.Binding) (string, int, error) {
 	observation, err := boundSellingPointEvidence(raw, binding)
-	if err != nil || len(observation.Snapshot.Sources) != 1 {
-		return "", err
+	if err != nil {
+		return "", 0, err
 	}
-	return observation.Snapshot.Sources[0].Detail, nil
+	count := len(observation.Snapshot.Sources)
+	if count != 1 {
+		return "", count, nil
+	}
+	return observation.Snapshot.Sources[0].Detail, count, nil
 }
 
 func boundSellingPointEvidence(raw json.RawMessage, binding agent.Binding) (canonicalinspect.Output, error) {

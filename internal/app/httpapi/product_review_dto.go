@@ -220,6 +220,7 @@ func publicReviewPolicy(policy *review.PolicyProvenance) *review.PolicyProvenanc
 	}
 	view := *policy
 	view.Execution.WorkbenchContextRef = agent.WorkbenchContextRef{}
+	view.Execution.ContentSelection = view.Execution.ContentSelection.WithoutExecutionConstraints()
 	return &view
 }
 
