@@ -232,6 +232,8 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.NotNil(t, run.Run)
 				require.Equal(t, frozen.ContentSelection, run.Run.State.Request.ContentSelection)
 				require.True(t, run.Run.State.Request.ManualReviewOnly)
+				require.Equal(t, agent.RuntimeADKV1, run.Run.State.Request.RuntimeVersion)
+				require.EqualValues(t, 1, run.Run.State.Usage.ModelCalls)
 				var sourceIDs []string
 				for _, observation := range run.Run.State.History {
 					if observation.Tool != canonicalinspect.Definition().Ref {

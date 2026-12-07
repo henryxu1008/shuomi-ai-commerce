@@ -123,6 +123,7 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 	require.True(t, fixture.platform.Catalog.UsesOptionalProjectPlan(org))
 	_, _, err = fixture.service.ReadProjectPlan(ctx, org)
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration, "published GRSai model must not enter the separate optional project-plan operation")
+	settings.ProjectContentADK = true
 	settings.ChannelCredentials = fixture.channels
 	settings.CurrentTextPolicies = qualified.SharedTextReader{Service: fixture.service}
 	settings.TextTransport = acquisitionHTTPTransport(func(req *http.Request) (*http.Response, error) {
