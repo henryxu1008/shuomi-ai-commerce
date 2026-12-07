@@ -6,31 +6,9 @@
 
 ## 当前阶段决定：参考价与估算（2026-11-04）
 
-用户已明确纠偏：“模型的价格不用那么准的，官方的价格也是经常会变，你现在一直研究这个做什么”。
-当前优先完成可使用的业务路径；不再把逐次厂商精确价格、峰闲计价时点、精细缓存/图片收费分项证明，
-或供应商完整最坏费用硬上界作为本阶段开放前置。价格/上界检索与咨询路线 **CANCELLED**；
-未证精度事项 **DEFERRED**，保留原 UNKNOWN/失败证据，不改成 PASS。
+用户决定以可追溯参考价及费用估算支持实际业务，不再将逐次厂商精确价格、细分优惠和完整厂商费用硬上界作为本阶段开放前置。旧调查 CANCELLED / DEFERRED，未知证据不改为 PASS。原决定全文见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L7-L33)。
 
-本节替代下文与之直接冲突的价格精度及厂商证明要求；下文旧的冻结架构、代码与评审记录只按原 SHA/范围保留，
-不能恢复已经撤回的阶段要求。统一配置、租户/权限、凭据保护、输入/调用限制和原账本事务仍适用。
-
-当前最小公共合同与实现边界：
-
-1. 企业仍在一个位置配置三类共享模型；原准确型号、渠道和用户角色不因本决定自动改变。
-2. 平台在原配置 owner 内维护参考价、汇率及必要估算参数，随原配置版本冻结；页面/回执如实标明“参考/估算”，
-   不承诺与厂商逐次账单完全一致，不追逐实时价、计价时点或全部折扣。费用与预算估算使用同一版本。
-3. 原预算数值、配置额度、调用限制、点数上限和单一资源账本保留；价格精度放宽不等于放宽本系统的量纲、
-   算术、权限、并发预留、幂等和重复扣费保护。系统配置预算控制不再被表述为已证明的厂商实际账单硬限。
-4. 已知的基础计量与未知的细分信息分别记录；缺精细缓存/时点/图片分区不再自动阻止整条业务开放。
-   不把估算伪装成供应商 actual/proof，不用假 Complete/BoundEvidenceVersion 绕过旧代码，
-   不自行引入按次/固定扣点、缺用量即扣预留或“差额平台承担”的新资金规则。
-5. 实际扣点、缺基础用量和超过预留的处理仍由原 owner 承接；若新估算政策确需改变这些公共资金/恢复语义，
-   先明确最小合同差异并报告，不能从本决定推定生产修改或真实扣款授权。
-
-本次仅同步阶段决定与最小边界，不修改公共生产文件，不新增框架、咨询、派工或重复设计评审。
-下一步聚焦现有 reader/quote/usage 消费者对参考配置的最小映射及尚缺的 Flare 直连接线；不继续等待厂商上界保证。
-微点、原键/UNKNOWN、原余额和原预留只沿既有 owner，历史调用不按新价格重算或重发。
-实际实现、配置发布、凭据/实例变更、真实调用、合并及关单没有由本决定一并授权；运行/产品验收仍 NOT_RUN。
+一处共享配置、原版本化价目/FX、输入和调用限制、原量纲/预算/资源事务保持；页面标明参考/估算，不冒充供应商实际账单。原基础计量缺失、矛盾、超预留或结果不明仍按原合同 UNKNOWN，不伪造 Complete/BoundEvidenceVersion、不默认扣尽预留、另定按次价格或接受差额损失。自有渠道独立用量合同优先，不要求其点数预算或参考价。
 
 ### 本批文字流程的接口与分工
 
@@ -60,161 +38,46 @@
 
 ### 本批公共增量接入与组合验证
 
-#1075 原 Writer 已完成公共参考策略提交 `65f12fa52cefcdada7ad3be74fe5facaa03aac9c` 和
-预算/显式零计量修复 `644624e7aeed95bfd33cb5aa05112f708c462388`；当前公共 owner 在本 PR
-复用这些已完成的实现，不反向引入研究业务模块，也不并行重写公共能力。原 Reviewer 的已绑定增量证据
-按原 SHA 保留；本 PR 的组合、准确 HEAD 和必需 CI 另记在 PR，不把上游通过写成本分支直接执行结果。
-
-- `Definition.MaximumMicropoints` 是可选的单次调用预算，不是第二套定价或账本；正值以原冻结 tariff
-  对完整 profile 最大输入/输出计算的 R 准入，并进入原 Definition/ProfileVersion 摘要。
-  使用参考策略的研究/选品用途不得缺失点数预算；其两次同 profile 调用按每次最多10点分配，
-  守住原每项20点上限，实际 R 仍按请求收紧，原更小限制继续生效。
-- 显式 Known/Complete、原策略一致且 P/C/T 明确为零的可信 Invocation 可以沿原成功或
-  observed-invalid 终态结算 A=0，并由原事务释放剩余 R；不是 no-send。
-  缺失、矛盾、其他策略、错误身份或恢复证明不因此获准，不从 Go 默认零值推定已观测，不重发。
-- 同一已准入 `(scope,id)` 的显式配置补全原 anchor，不新增第二条定义；两个显式同键定义仍冲突，
-  原 token/成本/权限限制不放大。仅复用该通用装配修复，不引入研究配置或其消费者。
-
-Flare 直连、图片估算策略及三类完整可用仍未实现于本次公共增量；历史硬界研究不恢复为前置。
-本次没有实际发布配置、修改凭据或实例，也没有真实采集、模型/平台或付费操作；运行、真实保存/恢复、
-浏览器及产品验收 NOT_RUN，缺证据 UNKNOWN。
+原 #1075 公共参考策略、单次预算、显式零用量及装配补全的准确证据见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L61-L80)。保留 `Definition.MaximumMicropoints`、`reference-text-totals-v1`、原每项20点/两次调用的限定研究选品合同及更小实际限制；仅可信显式零且符合策略的终态可结算 A=0，不等于 no-send。原同键配置补全不新增第二定义，已准入协议/字段及预算不由历史组合扩大。真实运行、配置发布及验收分别查原 Issue/PR。
 
 ### Flare 图片参考估算冻结设计与本轮实现
 
-用户已认可 D1，原唯一 Reviewer 对 `f35f30d41cbc5840174e6aea16b571607a158ef8` 完成架构复核并给出 IMPLEMENTATION_READY；随后授权原唯一 Writer 在原 PR/工作区实现并复用原 Reviewer。适用 [Flare 最小冻结设计](domains/ai/openai-flare-image-generation.md#本次设计候选2026-11-04)。
-本轮已补 `reference-images-totals-v1` 与原价目 JSON 的参考估算参数、原 quote/intent 冻结、准确 Flare 单次同步 generate/edit、base64 恢复包及原资源账本接线；准确实现 HEAD 的 CI 和独立最终工程复核在 PR 记录，当前尚不宣称完成最终复核。
-R 按冻结参考参数及费率估算；A 按显式基础总量计价，完整输入细分用对应费率，否则按较高输入参考费率估算并标明 D1。原预算/调用上限不变，不造细分、硬界或第二费用账本。
-缺基础事实、矛盾、超 R 和发送不明继续 UNKNOWN/保留 R/不重发；超 R 的有限证据留在原 fact，同企业同冻结绑定的新发送被原事务门禁拦住。原键/终态与恢复包仍由原 owner 处理。
-历史 BT/BI/BO 与精确价格调查不恢复为前置。真实参数、配置发布和现场资格 UNKNOWN；未操作实例、配置或真实 provider，运行、真实保存/恢复、浏览器与产品验收 NOT_RUN。
+[#1078](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1078) 已合并，准确实现 HEAD `d9a5c7bd3351b66a23fc66259e459d91333e86ad` 与[最终工程回执](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1078#issuecomment-6621017107) 证明限定离线交付。原 [Flare 冻结设计](domains/ai/openai-flare-image-generation.md#本次设计候选2026-11-04)、`reference-images-totals-v1`、单 effect 单次直连、原恢复包与账本不变；R 按冻结参考参数估算，A 用可信基础总量，完整细分用分项价、缺细分按 D1 较高输入价并标明估算。缺基础事实/矛盾/超 R/发送未知保留原预留与 UNKNOWN，不重发；超 R 观察按原事实与同企业同冻结绑定门禁阻止新发送。精确硬界仍 UNKNOWN，不恢复为前置。当前现场/真实费用/产品验收不由工程通过证明。原设计与当时状态见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L82-L88)。
 
 ## 历史限定安全基础与原实施记录
 
-状态：**IMPLEMENTATION_READY / FROZEN（限定安全基础）**。Design Basis：Independent Architecture。
-Flare 准备/执行、三类默认完整可用及整批用户目标仍未满足，不在本次 Ready 声明内。
-Refs #134 / #128 / Draft PR #1078；当前唯一 Writer、原工作区和分支继续，仅复用原唯一 Reviewer。
-本阶段沿原 Draft PR 连续开发。原唯一 Reviewer 已完成一次有界架构检查及本文件发布语义消歧增量，
-确认官网分项/冻结 FX/微点、原资源事务、统一配置/CAS/reader-validator 的安全基础可实施。
-准入证据与实际实现/最终 HEAD/CI 维护在 PR；限定安全基础已完成原独立最终工程检查，真实使用验收未执行。
-
-2026-11-03 用户后续明确“不用咨询，继续开发”，授权原 Writer 在原工作区和 PR 连续实现、
-必要离线/隔离回归、自检及 PR 维护；复用原唯一 Reviewer 完成适用架构准入与最终检查。
-咨询不发送，也不以取得供应商答复作为开发前置。正式业务路径仍须先取得范围明确的
-IMPLEMENTATION_READY；上述限定基础已获准入，未具备执行依据的型号继续不可执行，不能据开发授权降低费用 Must。
-
-2026-11-03 用户进一步明确：**不要做成两套计费**。本设计的计费路径只有一条：
-平台发布的厂商官网适用价/FX → 原调用冻结快照及可信用量 → 精确微点 → 原资源预留/结算。
-`OfficialModelTariff` 只做该路径内的算费，不拥有余额或扣款事务；原资源账本仍是唯一扣点 owner。
-本次文本接线以冻结官网价替换并删除 `ModelPointTariff`，企业不再提交文本输入/输出点数费率，
-不保留旧费率 fallback，也不把当前价重算历史或恢复中的原调用。
-现有渠道成本金额仅服务原费用预算，不产生第二份用户账单，也不叠加到官网价扣点。
-图片旧固定点价、授予/月限/展示及全链微点单位门禁已在同 PR 完成工程切换与独立检查。
-这不表示保留实例已切换或完整三类模型可用；Flare 本轮实现/最终工程复核状态以上方冻结设计段与 PR 为准。
-C2-2 消费者在 `4b6c03ca` 完成限定工程复核（证据见 PR），运行和产品验收仍未执行。
-前序 Flare 精确上界方案仅为历史；完整厂商硬界仍 UNKNOWN，现阶段已由获准的参考估算冻结设计替代，不恢复为实现前置。
-本 PR 继续 Draft，混量纲写入和旧价回退都不属于允许的交付结果。
+原 Independent Architecture / IMPLEMENTATION_READY 限定安全基础及用户“不做两套计费”的完整记录见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L90-L114)。唯一平台扣点路径：冻结参考价与 FX、可信用量、微点 → 原 Resource 预留/结算；`OfficialModelTariff` 不持余额，旧 `ModelPointTariff` / 固定图片点价不恢复。自有渠道仅可信用量按后续合同。旧 Draft、未接通与前置调查仅适用原时点；#1078 已合并，不等于现场可用。
 
 ## 1. 用户结果与已确认决定
 
-使用者为企业的模型配置管理者和使用 Agent 的企业成员。
-目标是一处配置默认渠道及文本、图片生成、多模态三类默认模型，全体成员在业务中共用；
-标题、内容、规划、生图、看图分析等入口读取有效配置，按实际模型的官方价格折算 AI 点数。
-成员不需要在每个业务页面重复选择模型或维护费率。
+企业配置人员在一个入口选择文本、图片生成、多模态类别的有效共享模型，成员沿原业务权限使用。渠道+准确型号是身份，未选择或资格不足明确不可执行；不是每人、每页或每次分析另选模型。原默认 OpenAI 及精确型号、官方价不额外加价、汇率/微点/权限的 U1–U6 决定详见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L116-L144)，按后续 [平台渠道](domains/ai/platform-model-channels.md)、[自有用量](domains/ai/enterprise-owned-model-usage.md) 和现行参考估算解释，不当作真实发布或三类全量开放。
 
-产品依据是用户在本会话 2026-11-03 的明确决定：
-
-| 决定 | 已确认内容 | 尚未由此批准的事项 |
-| --- | --- | --- |
-| U1 默认渠道 | 用户进一步明确“默认 openAI”，默认渠道为 OpenAI 官方直连；企业在统一入口配置三类支持的模型。 | 三类默认型号已在 U6 认可；适用地域/账户方案、凭据归属和实际可用配置尚未冻结；本决定不授权真实配置。 |
-| U2 三类模型 | 企业统一配置文本、图片生成、多模态默认模型；所有成员共用。 | 不建立个人默认模型或每业务页面独立的当前模型选择。 |
-| U3 供应商范围 | 按用户2026-11-04决定，项目实际需要的 Eino 模型组件/型号优先复用引入，厂商不以三家封顶；GPT/Gemini/Qwen原支持目标保留。 | 组件存在不自动准入全部型号/用途；新协议/输入按[当前候选](domains/ai/eino-model-admission.md)明确，不为清单齐全新增无消费者的业务。 |
-| U4 官方价计费 | 用户进一步明确选择模型厂商官网公开价，不额外加价；按实际使用模型适用的官网价折算 AI 点数，不独立任意填写加价点数费率。 | U6 已认可汇率规则/点数精度；准确适用价目、汇率发布和执行绑定仍需核准；代理实际成本不代替用户计价依据。 |
-| U5 阶段 | 用户后续授权原负责人继续开发，不咨询；沿原工作区和 PR，复用原唯一 Reviewer 做必要准入/最终检查，不新增人员。 | 实现须满足适用架构准入；没有合并、部署、关单或真实操作授权。 |
-| U6 默认型号/换算/权限 | 用户认可文本及多模态 Mini 准确快照、生图 Flare 准确快照；交易中心中间价由平台按工作日核验发布并报价冻结；1点=百万微点、预留向上/实际最终向下取整；平台维护渠道/官网价/汇率，企业已有 Agent 配置权限者选择三类默认模型。详见 §4.3–4.5。 | 初始设计认可不自动授权实施；后续实施/原 Reviewer 准入沿 U5，仍无真实操作授权。 |
-
-本决定替代“#1078 首条只选一个模型”建议，以及“成员每次分析自行选择模型”的候选。
-企业模型选择不改变业务权限、Agent 提示词/输出合同、调用次数或费用硬上限。
-同一型号可具有多个能力标签，但看图输入支持不等于生图/改图支持。
-
-依据：[模型与费率管理 V1](domains/ai/model-route-pricing-management.md)、
-[文本路由](domains/ai/product-agent-text-provider-neutral.md)、[Google 原生路由](domains/ai/product-agent-google-interactions.md)、
-[图片 Agent](domains/ai/product-image-agent.md)、[运行合同](product-agent-runtime-contract.md)、
-[点数购买](domains/commercial/commercial-retail-pricing.md)、[成员资源](member-resource-allocation.md)、
-[领域 owner](project-boundaries.md)、[全新系统基线](../product/greenfield-no-legacy-migration.md)。
-页面沿[当前 UI/IA Authority](../product/final-ui-ia-authority.md)和原“模型与费率”入口复用；
-企业选择和平台维护复用原页面，权限/BFF/组件接线已完成本批工程检查；Figma 实查/更新及产品/视觉验收 NOT_RUN。
+页面以[模型与服务](domains/ai/model-and-services.md)及[在线原型](../product/final-ui-ia-authority.md)为准；模型选择不改业务模式、prompt/schema、权限或调用限制。按单项文本用途覆盖仍待 #1781 产品决定。
 
 ## 2. 原调查与当前最小复用
 
-最初只读调查基线：main `c6f53e1a928862e556bbf0a1883c2af03dbedfb7`。下表已按本批实际实现校准，
-原调查不是当前源码状态。已实现基础的准确 HEAD/CI/独立工程回执以 PR 的有限安全基础记录为准；
-C2-2 的限定准入及实现以 [单图分析设计](domains/catalog/product-image-visual-analysis.md) 和 PR 中 `4b6c03ca` 工程证据单独记录；不外推到 Flare。
-
-| 当前能力 | 复用 | 本批状态及剩余接缝 |
-| --- | --- | --- |
-| `aicapability/routeconfig` 与配置 revision/current | 合格 binding、去密投影、确定性校验、CAS 发布及原键回执 | 原阶段三类完整选择已由后续平台渠道的局部类别发布替代；当前按被修改类别及实际消费者校验。 |
-| `OrganizationRouteResolver` / `ModelProfile` / 原 AgentConfig snapshot | 精确 route/凭据/价格/输入绑定，最后发送门禁 | 六类文本已消费同一类别当前配置，prompt/schema/业务模式仍由各 Agent 提供；新增视觉用途尚待接通。 |
-| `imageagent` factory / intent / worker | 原生图执行、结果、预留、批准及 UNKNOWN | 原 `points/image` 配置和独立 current 已退出正式接线；Flare 官方直连执行及完整上界仍缺。 |
-| `OfficialModelTariff` / `orgresource` | 原调用账本、成员月限、企业余额、预留/结算和幂等 | 独立点价已退休；完整官网用量/冻结 FX→微点→原账本已完成本批工程检查，无第二收费路径。 |
-
-具体限制：当前正式文本计价 mapper 仅准入 OpenAI-compatible / openai-text-v1；
-Google/Claude native 缺对应计价 mapper，不能由旧标题协议支持推定可执行。
-已有文本准入不外推到多模态；统一页面不能代替受影响消费者的实际接线。
-现免费事实 Tool 不增加付费模型，图片生成不包装为只读分析。
-当前六类文本消费者为标题、内容、平台资料、选品、店铺诊断和工作台规划。
-开放 PR #1075 的 `product.research.agent` 另有在途负责人；本轮只登记未来消费者映射，
-不接手其分支、实例或实现，不把其在途代码写成已在本调查 main 中接通。
+原调查、当时未映射协议、六类文本消费者和历史接线状态见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L146-L165)，不再作为现行缺口清单。配置、资格与凭据沿 [平台渠道](domains/ai/platform-model-channels.md)、[多型号发布](domains/ai/configurable-text-models-design.md)、[Eino 准入](domains/ai/eino-model-admission.md)。模型无关[规划](domains/ai/model-neutral-product-planning.md)与[项目卖点](domains/ai/model-neutral-project-selling-points.md)首片已合并，真实资格和其他用途不外推；Flare #1078 的限定工程范围见上文。免费 Tool 不包装模型调用，看图不等于生图。
 
 ## 3. 统一配置的含义与 owner 候选
 
+以下为现行共享配置不变量及原冻结字段/事务合同；旧具体选项、价目及仅平台费用的条件按现行专项合同解释。
+
 ### 3.1 一处维护、同一事实、各业务消费
 
-“渠道”表示实际传输服务及其受控 endpoint/协议/地域/凭据绑定；
-“模型”表示通过该渠道调用的准确型号与适用能力。两者一起标识可选项，不只保存展示名称。
-默认渠道是明确的配置，不是发送失败后的自动切换规则。
-默认渠道已由用户确定为 **OpenAI 官方直连**；三类默认准确型号已另由 U6 明确认可，见 §4.3。
-厂商支持范围按[当前多厂商候选](domains/ai/eino-model-admission.md)及Issue最新决定，不以原三家封顶；企业选择其他厂商时仍绑定其已准入渠道，
-不能因默认 OpenAI 而取消其他厂商支持目标或把其模型静默发往默认渠道。
-新安装若缺默认渠道/凭据/价格/有效模型，显示未准备好，不能用代码常量冒充可用默认。
-平台提供默认渠道也须由原凭据/授权 owner 明确形成当前企业的可执行绑定，
-不因“默认”借用另一企业、成员或进程全局 Key；平台自持凭据只经[平台渠道合同](domains/ai/platform-model-channels.md)的明确开放授权及双作用域门禁消费，企业自有凭据仍受原 owner 限制。
+[平台渠道合同](domains/ai/platform-model-channels.md)拥有当前类别局部选择、双作用域凭据、平台开放与用途资格。实际渠道+准确型号/版本固定；默认不等于失败时自动切换。配置缺失不以代码常量、全局 Key、他企凭据或旧 current 兜底。平台 credential owner 与消费企业分开，自有渠道管理权不等于企业模型切换权。
 
-候选企业选择包括企业身份、默认渠道引用、text/image-generation/multimodal 三类准确 binding、
-配置 revision 及各类别选择摘要。平台价目/汇率单独发布，准备时与企业选择组合成有效执行快照；
-企业选择不复制价格或固定一份永不更新的汇率。对应 payload/schema 已实现；未准入类别不会因字段存在自动可执行。
-三类可引用同一具备相应能力的型号；选择另一渠道上的型号必须将实际渠道一并显式绑定，
-可选范围按当前 Eino 准入及实际合格绑定，不以原三家封顶；企业自有渠道仅按已批准的受控模板和高级权限开放（见平台渠道合同），不扩大为任意 endpoint 或隐式借 Key。
-
-候选统一当前选择/价格事实继续归现有 `internal/aicapability/routeconfig`，
-落原 ProductAgent/Run DB 的配置存储；复用原 immutable revision/current、CAS、回执行为。
-现 ImageAgent DB 继续拥有图片凭据、intent/结果；不迁移凭据、运行或图片事实。
-新消费者通过同一个配置读取 port 取得已发布选择，不以 ImageAgent DB 再维护第二份当前模型/价格。
-该存储归位和图片 API/worker 的只读接线已完成本批工程检查；图片执行资格仍须逐型号满足。
-
-一个企业配置版本在该配置 owner 的本地事务发布，跨库不做双写。
-每次调用只冻结所需类别的有效内容摘要、准确 binding 及价格/汇率版本；
-其他类别的无关变更不强制使本次报价失效。摘要及原键输入绑定已在当前共享配置合同实现。
+原 `aicapability/routeconfig` 在原 Run DB 维护唯一 revision/current、CAS 与回执；每次只冻结相关类别摘要、binding 及适用价格/FX，不跨库双写，不因无关类别变更使本次报价失效。ImageAgent 保有原 intent/effect/结果 owner，不维护第二模型/价格 current。原默认身份、存储和接线设计见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L169-L195)。
 
 ### 3.2 contract → implementation → injection → consumer
 
-| 边界 | 候选接线 |
+| 事实 | 当前 owner / 接线 |
 | --- | --- |
-| 可信渠道/模型/官方价维护 | 原受限 provision/配置管理 owner 生成有来源和版本的合格去密 binding；不由业务页面提交任意 endpoint/Key/价格。 |
-| 企业默认选择 | 原配置 Service/Repository 的校验、预览、expected revision CAS 发布及回执；选择权限见 §7。 |
-| 文本 Agent | 原 application 注入统一 reader → 原 Prepare snapshot → 原 ModelProfile/执行器；各用途保留自己的 prompt/schema/模式。 |
-| 图片生成/编辑 | 原 application/worker 注入同一 reader → 原 GenerationIntent/quote → 原 factory/provider；不修改批准/资产 owner。 |
-| 看图分析 | #1078 沿原受治理 Model 补图片输入/Quote/usage → 同一类别配置 → 原 Run 的 typed 只读结果。 |
-| 资源结算 | 原 Invocation/图片 effect 事实 → 原资源 owner；转换规则和精细数量进入原预留/结算，不建立第二余额。 |
+| 渠道地址、凭据及版本 | 原 channelcredential；平台/企业作用域沿平台渠道合同 |
+| 目录、用途资格、开放企业、企业类别选择 | 原 routeconfig、同一 CAS/reader |
+| 文本 / 多模态 / 生图 | 原 consumer 的 Prepare/ModelProfile 或 GenerationIntent/quote；各自保有 prompt/schema、用量限制和业务授权 |
+| 参考价格、FX、Invocation 与资源 | 平台原价目/FX、原调用与 effect、原 Resource；自有只记录可信用量 |
 
-企业三类选择由同一个现行快照 owner 按[平台渠道合同](domains/ai/platform-model-channels.md)保存版本化局部类别选择，未修改类别保持；每类执行时仍覆盖该类全部已开放消费者的协议、权限、计量和预算要求。
-预览/选项可投影用户已确认的准确默认身份及缺失原因；Flare 尚缺原官方直连消费者接线，不能冒称已可用，
-选择已保存不等于每类已可执行；未就绪类别的执行拒绝，不新增 pending 或第二 current，也不阻止合格 text 的本批离线流程。
-选择必须引用平台可信目录 binding，不能提交任意型号、endpoint 或凭据。
-公式、schema、CAS、统一 reader/validator 可用合成合格/不合格 binding 离线实现和验证，
-但这些基础完成不等于真实 Flare 已准入或三类默认完整可用。
-任何消费者执行前仍须 fresh 检查完整协议、权限、价格/FX、计量和预算依据；
-选择未准备好、不能覆盖当前用途或 reader 不可用时拒绝，不借旧 per-operation/image current，
-不按用途偷偷选另一型号，也不降低原预算、权限或输出 Must。
-C2-2 消费者已完成限定工程接线；是否能执行仍取决于有效配置、权限、输入和原预算准入，不因 Mini 支持图片输入而自动开放。
+选择保存不等于所有类别可执行；只对该类别当前受影响用途核资格，未开放类别不阻塞合格类别，最后发送仍 fresh 核授权与冻结身份。具体原装配及旧阶段缺口见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L197-L217)。
 
 ### 3.3 选择、价目、汇率与执行快照的字段合同
 
@@ -276,32 +139,11 @@ prompt/schema 与其更小限制；工作台规划等原独立命令、配置快
 
 ## 4. 官方价格与点数换算候选
 
+以下保留原价格计算及微点合同。涉及原精确分项/硬界的要求只适用对应冻结策略；现行参考文字/图片策略按页首决定和各自批准的显式基础用量合同，自有渠道不走点数报价/结算。
+
 ### 4.1 价格证据与原币种
 
-每条价目冻结实际服务渠道、厂商/准确模型、地域、服务类型、收费单位、币种、
-输入/输出/思考/缓存等适用项或图片数量/尺寸/质量档，官方来源 URL、生效时间和失效条件。
-平台维护者核验并发布；本候选不建设自动抓价、模型发现、汇率抓取或供应商账单对账平台。
-2026-11-12 用户同意统一美元汇率自动更新，汇率抓取限制由[自动汇率候选](domains/ai/automatic-usd-fx.md)在其范围内取代；候选已达到实现准入，现场启用须另行授权。其他限制不变。
-页面展示官方价格与折算规则，消费点数不再是可独立随意编辑的加价字段。
-
-用户已在本会话 2026-11-03 的单独回复中确认：**模型厂商官网公开价，不额外加价**。
-用户扣点依据是准确模型适用的厂商官网价目；代理公开价、账户专属折扣或平台任意点数价
-不能替代该依据，也不自动叠加代理附加费。仍须冻结该模型/地域/服务项的准确官方价目版本。
-实际渠道成本单独供原成本预算使用，不改变上述用户收费决定；
-未知渠道成本/价差继续 UNKNOWN，不写成已知或已接受风险。实际成本预算与用户扣点分别可证明。
-缓存/阶梯/促销等是否适用必须由准确模型及实际 usage 证明，不使用赠送额度假定零成本。
-模型准入保留本系统参考配置、估算预算和技术可用性要求；精确厂商计价/完整硬上界已退出本阶段前置，具体真实接线缺口仍应说明。
-
-本会话前轮只读查阅的候选证据包括：
-
-| 候选 | 可引用的公开依据 | 仍缺的执行依据 |
-| --- | --- | --- |
-| `gpt-5.4-mini-2026-03-17` | [型号/价格](https://developers.openai.com/api/docs/models/gpt-5.4-mini)、[图片计量](https://developers.openai.com/api/docs/guides/images-vision#calculating-costs) | 实际渠道/地区、组织绑定、各用途兼容、图片 Quote 和完整 usage 验证；看图支持不作生图准入。 |
-| `gemini-3.8-flash` | [型号](https://aistudio.google.com/docs/models/gemini-3.8-flash)、[价格](https://aistudio.google.com/docs/pricing#gemini-3.8-flash)、[图片](https://aistudio.google.com/docs/image-understanding) | Interactions 图片预算/usage 精确依据和超出原标题用途的接线；2026-12-31/2027-01-01 价格边界必须处理。 |
-| `qwen3.8-flash` | [型号/地区价格](https://help.aliyun.com/zh/model-studio/qwen3-8-flash)、[图像计量](https://help.aliyun.com/zh/model-studio/vision) | 实际地区/部署范围、参数与计量上界、准确绑定及各消费者准入。 |
-
-这些是支持目标和文档证据，不是已配置/可调用/质量通过。生图准确型号/官方单位另行核定，
-不能从上述三条视觉输入能力推定；现场准备和真实计费一致性 UNKNOWN。
+平台按实际渠道、准确型号、地区、服务/处理档、适用计量策略、计价单位、币种与有效版本维护可追溯参考价，不由企业随意加价或输入费率。旧准确官网分项和候选模型的证据见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L279-L304)；不把历史公开报价当今日有效配置。美元参考汇率自动更新按[原自动汇率合同](domains/ai/automatic-usd-fx.md)的已批准范围，非新服务。
 
 ### 4.2 换算与精度
 
@@ -325,60 +167,11 @@ prompt/schema 与其更小限制；工作台规划等原独立命令、配置快
 
 ### 4.3 OpenAI 三类默认模型候选（产品设计已认可）
 
-2026-11-03 重新只读核验 OpenAI Docs 的型号、快照、价格和图像指南后，提出下表。
-这是面向本项目有界业务的工程候选；没有执行质量、延迟、真实费用或账户可用性验收。
-用户在本会话后续明确认可本表准确默认型号及 §4.5 的汇率/精度/权限分工；
-该认可只确定产品设计，不得写为已实现、已配置、已复核或 IMPLEMENTATION_READY。
-
-| 企业默认类别 | 推荐准确型号 | 公开能力与依据 | 本项目选择理由 |
-| --- | --- | --- | --- |
-| 文本 | `gpt-5.4-mini-2026-03-17` | [型号](https://developers.openai.com/api/docs/models/gpt-5.4-mini)支持文本、结构化输出、Chat Completions，支持 `reasoning.effort=none`。 | 有界标题/内容/资料提案等先复用原兼容传输；各用途兼容仍须逐项核验。 |
-| 图片生成/编辑 | `gpt-image-2.5-flare-2026-09-08` | [型号](https://developers.openai.com/api/docs/models/gpt-image-2.5-flare)定位日常图片生成，接受文字/图片并输出图片；[Images API](https://developers.openai.com/api/reference/resources/images/methods/generate)列出准确快照。 | 在原 ImageAgent 单 slot/effect 下直接执行，不为一次生图另加主控文本模型。 |
-| 多模态理解 | `gpt-5.4-mini-2026-03-17` | 同一型号支持图片输入、文本输出；[图片计量](https://developers.openai.com/api/docs/guides/images-vision#calculating-costs)公开 patch/倍率规则。 | 先覆盖本项目单图理解，三类设置不要求三个不同型号；不扩为音频/视频理解。 |
-
-公开标准同步费率如下，均为 **USD / 1,000,000 对应 token**，读取日期 2026-11-03。
-[统一价格页](https://developers.openai.com/api/docs/pricing)的 Standard 与 Batch 必须区分。
-
-| 型号/费用项 | 非缓存输入 | 缓存输入 | 输出 |
-| --- | --- | --- | --- |
-| GPT-5.4 Mini，文本及已折算的图片输入 | 0.75 | 0.075 | 4.50 |
-| GPT Image 2.5 Flare，文字输入 | 5.00 | 本候选直连 Images API 不适用缓存优惠 | 无文字输出费用 |
-| GPT Image 2.5 Flare，图片输入/输出 | 8.00 | 本候选直连 Images API 不适用缓存优惠 | 30.00 |
-
-图像输出的 30 USD/百万 token 不是 30 USD/张；也不能把 Batch 的 15 USD 当同步输出单价。
-GPT-5.4 Mini 地区数据驻留端点有公开额外费率；最终选择该类端点时按实际适用官网项计价，
-这里的通用标准费率不证明已选择某地区账户或数据处理安排。
+原用户认可的文本/多模态 `gpt-5.4-mini-2026-03-17`、生图 `gpt-image-2.5-flare-2026-09-08`，以及 2026-11-03 公开价、Standard/Batch 区分、地区附加费、能力及选择依据见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L326-L350)。仅历史产品默认身份，不等于当前已发布价、凭据或用途资格；不将这些价格写入新业务代码。
 
 ### 4.4 参数、usage 与原架构接缝
 
-- 文本/单图理解推荐固定 `reasoning.effort=none`，保留原 output schema 与更小业务预算。
-  每个 Agent 的原 ModelCalls 上限不变；C2-2 仍只允许一次视觉调用。
-  原 component 当前配置 `MaxTokens`，必须核 SDK 实际 wire 参数、准确型号的输出硬上限及参数支持，
-  通过原离线 transport/guard 证明，不从 SDK 存在方法推定模型已准入。
-- 单图理解推荐显式 `detail=high`：该型号公开上限为 2,500 patches，再乘 1.2，
-  图片输入估算约不超过 3,000 token；官方说明最终计数可能有 1 token 差异，报价须留保守余量。
-  另外计文字/协议与完整输出上界；实际字节/像素及总 wire 继续受原更小限制。
-  `low` 在该型号可有更大 patch 预算，不能套用旧型号“固定少量 token”的价格假定。
-- 生图候选使用原 ImageAgent 的单 effect → 一次直接 Images API 调用；
-  不走 Responses 的 image generation tool，避免新增主控模型收费和当前不能从响应核验的生图缓存优惠。
-  官方[成本说明](https://developers.openai.com/api/docs/guides/image-generation#cost-and-latency)
-  明确两种 API 的主控/缓存差异。默认 `n=1`、非流式，无 partial image；整个计划仍可逐 slot 生成多张。
-  业务选择的尺寸/质量须在报价前变为明确合法值；不暗改原图片要求或把 `auto` 当固定成本。
-- 生图按文字输入、图片输入、图片输出分别计价，从完整 raw usage 验存在性、模态分项及加总，
-  输出计数不重复计入其他输出项。官方参考的 usage 说明残留“gpt-image-1 only”字样，
-  但同页新型号示例/指南展示 usage；不将该文档不一致当作真实 Flare 必然回完整用量的证明。
-  需在原实现层核准确 SDK/schema、缺字段与非成功响应；实际回执不足时保持 UNKNOWN。
-- 原 `ObservedUsage`/`InvocationRecord` 已补完整收费分项/存在性和冻结官网价，
-  OpenAI raw mapper 保留缓存明细，原 `ModelPointTariff` 已删除。
-  C2-2 复用同一 mapper/公式，不按 base64 字符或另加图片输入重复收费；
-  缺缓存字段/矛盾/越界依旧 UNKNOWN，不按全价猜测。
-- 用户消费折算基于各收费分项的完整定点总金额，不能先分别向上取整到货币 micros 再推导扣点。
-  原保守成本上界仍可用于预算；实际消费金额、保守预留和估算成本的字段职责须分清。
-
-C2-2 的发送前图片+文字上界及输入/结果接线已完成限定独立准入与工程检查（PR 中 `4b6c03ca` 证据）；
-Flare 的尺寸/质量对应完整输入输出上界与正式执行协议仍缺，不能从已实现 raw mapper 推定。生图指南的交互计算器是估算依据，不单独证明可强制的最坏费用上界；
-缺这一依据不能放大原上限或只靠账户预算设置声称单次费用受控。
-以上是确需实现/合同验证的接缝，不是要调用真实模型才能开始整理设计。
+原 Mini 参数、单图 detail/patch、Flare Images 请求及完整分项 mapper 的准确约束见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L352-L381)；按原冻结用途适用，不推广至其他型号。C2-2 仅原单图一次调用；Flare 原单 effect 直连及 D1 参考估算见上文与 [Flare 专项](domains/ai/openai-flare-image-generation.md)。旧完整硬界证明已退出阶段前置；实际 wire、用量、输入/输出/时间/预算守卫与原 UNKNOWN 不变。不用默认零值、推测分项或叠加重复计费。
 
 ### 4.5 汇率、微点与权限候选（产品规则已认可）
 
@@ -537,55 +330,12 @@ Cutover/deletion condition: 获准新安装消费者完整接通并有范围内�
 
 ## 7. 权限、页面及待决项
 
-候选分工：平台维护者维护可信渠道/型号/官方价/汇率，企业获准配置者仅选择三类默认模型；
-普通成员读取适用配置并沿原业务权限使用，不能通过选择型号扩预算、改价格或获得业务写权限。
-当前模型维护页仅平台维护者有权，企业 Agent 配置已有 `PermissionWorkbenchAgentConfigure`；
-用户已单独认可将已有 Agent 配置权限用于企业三类默认模型选择；
-HTTP/服务层动作、角色映射、fresh 撤权及凭据/费率隔离已通过本批独立工程检查；不改真实权限。
-org/actor 来自 verified identity；跨企业选择、凭据引用和旧页面提交均拒绝。
-
-| 项目 | 当前状态与剩余依据 | 阻止的阶段 |
-| --- | --- | --- |
-| 默认身份与支持目标 | U1/U3/U6 保持；共享选择/去密资格已实现。未映射协议不准入，不取消三家支持目标。 | 不合格型号执行；真实账户准备 UNKNOWN。 |
-| 汇率与微点 | 冻结 FX、完整收费分项、精确微点、原账本和全链单位已通过有限基础工程检查。 | 无真实价目/FX发布；旧/混量纲库拒绝，不迁移。 |
-| 配置权限及页面 | 企业 configure 与平台 admin.write 分工、只读投影及原键恢复已通过工程检查。 | 浏览器/Figma/产品及真实配置验收 NOT_RUN。 |
-| C2-2 | [单图设计](domains/catalog/product-image-visual-analysis.md)的实际图片输入、Mini 上界/协议和只读消费在 `4b6c03ca` 完成限定工程检查；未变代码复用原证据。 | 不再列为待实现阻碍；现场配置 UNKNOWN，运行/效果/产品验收 NOT_RUN。 |
-| Flare | 厂商完整费用硬上界已DEFERRED，咨询路线CANCELLED；原直连 consumer/参考估算本轮已补离线实现，待准确实现 HEAD 的 CI 与原 Reviewer 最终工程复核。 | 只由实际接线/本系统配置与预算要求判断，不再以厂商上界证明阻塞；未完成实现不冒称可用。 |
-| 运行与产品 | 工程/合成 transport 证据不证明真实模型质量或现场可用。 | 运行、真实保存/恢复、浏览器、效果及产品验收 NOT_RUN。 |
+当前平台维护、企业选择、自有渠道管理及 Key 双权限沿[平台渠道](domains/ai/platform-model-channels.md)，业务权限独立检查；保留原 `workbench.agent.configure` 选择授权、live org/member、去密投影、跨租户隔离与原键回读。平台费率/FX 不由企业选择命令写入；自有渠道管理授权不等于切换授权。原页面、C2-2/Flare 阶段状态和待决表见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L538-L554)；实际发布、启用、运行及验收查当前专项与 Issue/PR，不由旧工程回执代签。
 
 ## 8. 后续验证与本轮交付边界
 
-实现授权已取得；适用独立架构复核明确本轮安全基础 IMPLEMENTATION_READY 后，
-只扩现有 routeconfig、Model/AgentConfig、image factory/intent、orgresource 与页面测试：
-三类共享读取、用途兼容、跨企业/撤权、CAS/ACK、同 key 异载荷、价格/汇率/单位绑定，
-低于一整点/边界/溢出、真实 usage 不完整和无二次派发、历史原单位只读。
-跨 owner 接线只用任务自有临时 PostgreSQL/合成 transport；不新建验收平台或重做全仓审核。
-
-本地文档适用检查与 GitHub 准确 HEAD CI 必须分开；旧候选 CI 不覆盖后续设计增量。
-本轮统一配置设计范围以用户后续明确产品决定及继续指令为依据，
-提交/推送与准确 HEAD CI 沿既有 [design-only Draft PR 授权](https://github.com/henryxu1008/shuomi-ai-commerce/issues/134#issuecomment-6592979123)维护原 PR；
-后续实现以用户最新“不用咨询，继续开发”的明确指令及范围内独立准入为依据，
-不扩大为新增人员、合并、部署、关单或真实操作权限；未准入的 Flare 执行继续明确不可用。
-本候选不覆盖 C2-2 的单图范围/一次调用/只读结果要求，也不宣称 #134/#128 已完成。
-缺证据 UNKNOWN；限定基础架构准入及其独立最终工程检查已完成；完整三类用户目标仍未完成；
-运行、真实保存/恢复、浏览器、模型效果及产品验收 NOT_RUN。
-#47 PostgreSQL UNKNOWN、#307 OPEN、#733 咨询 NOT_SENT；保留实例、数据和会话。
-
+按实际变更及原 owner 验证共享读取、用途资格、跨企业/撤权、CAS/ACK、同键异载荷、冻结身份/价格/FX/单位、低额/溢出、可信用量/UNKNOWN、防重复发送及原账本回读；自有渠道验证零点数副作用及原非点数限制。使用原任务隔离 PG/合成 transport，不造新验收平台；准确 HEAD CI、独立复核、实际现场与用户验收分别记录。原开工授权及历史未执行项见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L556-L573)，不恢复已撤下的精确硬界前置或以本页授权真实操作。
 
 ## PR #1078 本轮接线记录（工程实现，非运行或产品验收）
 
-当前实现沿冻结的有限安全基础：原配置 Repository 的企业三类选择/平台官网价与 FX 两类 payload；同一个 ProductAgent/Run DB 的原 revision/current/CAS/回执；原 Resource owner 的微点、授予转换、member limits、图像 R/A 和 debt-first 差额释放。没有新增钱包、余数账本、双 current、迁移或第二收费引擎。
-
-- 官网价 payload 显式冻结地区、同步服务类型、必要图片尺寸/质量及官方来源/有效期；型号/渠道/地区/服务/图片参数不匹配、价格/FX 缺失或过期均不授予执行。
-- 稳定价格条目在同一 owner 的下一 revision 内复用原版本；修改/移除再加入产生新版本，不通过回滚复活旧报价。平台发布也保留原 key 优先、CAS 与 uncertain ACK 语义。
-- `ValidateShape` 只检查准入描述和原币成本上界；正式 `ModelProfile.Validate` 仍要求完整的当前官方 tariff。部署描述里的历史 tariff 不会被统一 reader 作为收费价目消费。
-- 图片 `Points` 是由统一官方公式计算的预留微点缓存，须与冻结 Billing 完全相符；结算/proof/closure 传实际 A，另保留 R。缺完整实际 usage 不结算；A=0 仍可 committed。原工厂/ledger/key/恢复责任保留。
-- 新空资源 schema 含明确数量单位；已有缺列/混合单位/旧单位库拒绝且不修复。购买源数量维持整点并在可信入口转换一次；余额、月限、事件和 proof 同量纲。
-- 当前页面与 BFF 替换旧独立点价编辑及 per-purpose 发布路由，三类模型一次选择；平台官网价与 FX 仍单独受既有平台维护授权。业务页不另选模型。
-
-Legacy decision: EXTRACT | RETIRE
-Reusable behavior: 原配置 CAS/回执、去密凭据投影、单 effect、原资源事务、debt-first 入账、UNKNOWN 和原结果找回。
-Current owner: `aicapability/routeconfig` 的原 ProductAgent/Run DB；原 Image 凭据/生成 owner；`orgresource`。
-Cutover/deletion condition: 旧输入/输出点价、图片 PointsPerImage、两个 serving current 和业务页 VIP 新选择退出正式接线；不迁移或重解释保留事实。未变化的历史记录及旧证据只按原范围保留。
-
-本轮不把完整三类交付标为 Ready：Flare 直连适配与参考估算消费尚缺，完整厂商费用上界不再作为本阶段前置；C2-2 的生产读取、企业多模态解析、原页面确认及只读历史在 `4b6c03ca` 已通过准确 HEAD CI 与原独立最终工程复核，证据见 PR。此后 Flare 只增加 design-only 候选，不能外推已有工程批准。此处完整三类发布为原 #1078 阶段记录；现行局部类别快照仍经原 CAS 原子发布，未准入门禁保持。GPT/Gemini/Qwen 的支持目标未撤回，未准入型号不伪装可用。既有验证只使用合成数据/transport 与任务隔离 PG；本设计增量不重跑测试，现场准备 UNKNOWN，运行/真实保存恢复/浏览器/模型质量/产品验收 NOT_RUN。
+[#1078](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1078) 已合并 `18548412ed29bcac2ff7c1a5aa0278bb2c807ce7`。原安全基础、精确 Flare D1 增量及最终复核以 PR 和固定历史为准；原接线、版本稳定性、微点 proof、旧路径退役及当时未完成状态详见 [原固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L575-L591)。不恢复旧 per-purpose current、双收费、旧量纲写入或保留库迁移。当前实际用途和配置资格按后续合同，真实费用及产品验收不由该 PR 证明。
