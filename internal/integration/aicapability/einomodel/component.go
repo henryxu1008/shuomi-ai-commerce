@@ -60,6 +60,7 @@ var (
 )
 
 type ComponentConfig struct {
+	ProductPlanning      bool
 	ThinkingMode         string
 	Adapter              AdapterKind
 	ProviderID           string
@@ -76,7 +77,7 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 	if ctx == nil || guard == nil || guard.Client == nil || cfg.APIKey == "" || cfg.ModelID == "" ||
 		cfg.MaximumOutputTokens < 1 || cfg.MaximumOutputTokens > 65536 ||
 		!ValidAdapterEndpoint(cfg.Adapter, cfg.Endpoint) || cfg.Adapter != guard.cfg.Adapter ||
-		cfg.ProviderID != guard.cfg.ProviderID || cfg.AdapterPolicyVersion != guard.cfg.AdapterPolicyVersion ||
+		cfg.ProviderID != guard.cfg.ProviderID || cfg.ProductPlanning != guard.cfg.ProductPlanning || cfg.AdapterPolicyVersion != guard.cfg.AdapterPolicyVersion ||
 		cfg.Endpoint != guard.cfg.Endpoint || cfg.ModelID != guard.cfg.ModelID ||
 		cfg.MaximumOutputTokens != guard.cfg.MaximumOutputTokens || cfg.ThinkingMode != guard.cfg.ThinkingMode {
 		return nil, ErrInvalid
@@ -140,7 +141,8 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 }
 
 type GuardConfig struct {
-	ThinkingMode string
+	ProductPlanning bool
+	ThinkingMode    string
 	// Exact canonical identity is supplied only by the qualified frozen
 	// manufacturer/wire binding; a response cannot introduce a new alias.
 	ResponseModelID            string
@@ -274,6 +276,11 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 	}
 	if cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy && (credential.CompatibleBaseURL(cfg.Endpoint) != cfg.Endpoint ||
 		cfg.MaximumOutputTokens > 4096 || cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1) {
+		return nil, ErrInvalid
+	}
+	if cfg.ProductPlanning && !SupportsProductPlanning(aicapability.ModelProfile{
+		AdapterKind: string(cfg.Adapter), AdapterPolicyVersion: cfg.AdapterPolicyVersion,
+	}) {
 		return nil, ErrInvalid
 	}
 	if isResponsesTextAdapter(cfg.Adapter) && (cfg.UsageOnly || cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1 ||

@@ -22,6 +22,7 @@ type PlatformTextEvidence struct {
 	ConnectionID                  string                   `json:"connectionId"`
 	CredentialReference           string                   `json:"credentialReference"`
 	Model                         string                   `json:"model"`
+	ProductPlanningContract       string                   `json:"productPlanningContract,omitempty"`
 	Version                       string                   `json:"version"`
 	Purposes                      []aicapability.Operation `json:"purposes"`
 	MaximumPromptTokens           int64                    `json:"maximumPromptTokens"`
@@ -40,6 +41,7 @@ type StandardResponsesTextEvidence struct {
 	ConnectionID            string                   `json:"connectionId"`
 	CredentialReference     string                   `json:"credentialReference"`
 	Model                   string                   `json:"model"`
+	ProductPlanningContract string                   `json:"productPlanningContract,omitempty"`
 	ServiceTier             string                   `json:"serviceTier"`
 	Version                 string                   `json:"version"`
 	Purposes                []aicapability.Operation `json:"purposes"`
@@ -138,15 +140,22 @@ func validStandardTextEvidence(row StandardResponsesTextEvidence, model string) 
 	return credential.IsRegisteredConnection(row.ConnectionID) && d.ValidFact(row.CredentialReference, 128) &&
 		strings.HasPrefix(row.CredentialReference, "channel-credential-v1:") && row.Model == model && row.ServiceTier == "default" &&
 		d.ValidFact(row.Version, 128) && row.MaximumPromptTokens >= 1 && row.MaximumPromptTokens <= 272000 &&
-		row.MaximumCompletionTokens >= 16 && row.MaximumCompletionTokens <= 4096 && validResponsesPurposes(row.Purposes)
+		row.MaximumCompletionTokens >= 16 && row.MaximumCompletionTokens <= 4096 && validResponsesPurposes(row.Purposes) &&
+		validProductPlanningEvidence(row.ProductPlanningContract, row.Purposes)
 }
 
 func (row StandardResponsesTextEvidence) qualification() PlatformTextEvidence {
 	return PlatformTextEvidence{
 		ConnectionID: row.ConnectionID, CredentialReference: row.CredentialReference, Model: row.Model,
 		Version: row.Version, Purposes: row.Purposes, MaximumPromptTokens: row.MaximumPromptTokens,
-		MaximumCompletionTokens: row.MaximumCompletionTokens,
+		MaximumCompletionTokens: row.MaximumCompletionTokens, ProductPlanningContract: row.ProductPlanningContract,
 	}
+}
+
+func validProductPlanningEvidence(contract string, purposes []aicapability.Operation) bool {
+	return contract == "" || contract == aicapability.ProductPlanningSchemaVersion &&
+		slices.Contains(purposes, aicapability.OperationAIWorkbenchChatPlan) &&
+		slices.Contains(purposes, aicapability.OperationProductContentDecision)
 }
 
 func validResponsesPurposes(purposes []aicapability.Operation) bool {
@@ -174,7 +183,7 @@ func ValidatePlatformTextEvidence(rows []PlatformTextEvidence) error {
 			!d.ValidFact(row.Version, 128) || row.MaximumPromptTokens < 1 || row.MaximumPromptTokens > 272000 ||
 			row.MaximumCompletionTokens < 1 || row.MaximumCompletionTokens > 4096 ||
 			row.InputMicrosPerMillion <= 0 || row.OutputMicrosPerMillion <= 0 ||
-			!validResponsesPurposes(row.Purposes) || seen[key] {
+			!validResponsesPurposes(row.Purposes) || !validProductPlanningEvidence(row.ProductPlanningContract, row.Purposes) || seen[key] {
 			return d.ErrInvalid
 		}
 		seen[key] = true
@@ -210,6 +219,15 @@ func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.Credential
 		resolved, err := s.resolveTextModel(ctx, org, connection, model)
 		if err != nil {
 			return d.Payload{}, err
+		}
+		if model.ProductPlanningContract == "" && resolved.productPlanningContract != "" {
+			model.ProductPlanningContract = resolved.productPlanningContract
+			model.Version, model.PublicationVersion = revision, revision
+			release.TextModels[i] = model
+			resolved, err = s.resolveTextModelForScope(ctx, org, connection, model, d.Scope{}, false)
+			if err != nil {
+				return d.Payload{}, err
+			}
 		}
 		qualified, err := s.Catalog.qualifyDefinitions(ctx, org, d.ModelCategoryText, model.Reference(connection), resolved)
 		if err != nil {
@@ -266,7 +284,8 @@ func (s *PlatformChannels) textModelEvidence(ctx context.Context, template, conn
 		return PlatformTextEvidence{}, false
 	}
 	for _, evidence := range s.TextEvidence {
-		if evidence.ConnectionID == connection && evidence.CredentialReference == credentialReference && evidence.Model == model {
+		if evidence.ConnectionID == connection && evidence.CredentialReference == credentialReference && evidence.Model == model &&
+			ValidatePlatformTextEvidence([]PlatformTextEvidence{evidence}) == nil {
 			return evidence, true
 		}
 	}
@@ -274,10 +293,10 @@ func (s *PlatformChannels) textModelEvidence(ctx context.Context, template, conn
 }
 
 func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection string, model d.PlatformTextModel) (modelDefinitions, error) {
-	return s.resolveTextModelForScope(ctx, org, connection, model, d.Scope{})
+	return s.resolveTextModelForScope(ctx, org, connection, model, d.Scope{}, true)
 }
 
-func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, connection string, model d.PlatformTextModel, optionalScope d.Scope) (modelDefinitions, error) {
+func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, connection string, model d.PlatformTextModel, optionalScope d.Scope, publishing bool) (modelDefinitions, error) {
 	result := modelDefinitions{owner: credential.PlatformOwner, billingMode: aicapability.ModelPlatformPoints,
 		publication: model.PublicationVersion, reason: "MODEL_EVIDENCE_MISSING", model: model.Model, optionalScope: optionalScope}
 	managed := s.Catalog.Managed
@@ -314,6 +333,15 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 	evidence, verified := s.textModelEvidence(ctx, registration.Template, connection, metadata.Reference, model.Model, metadata.BaseURL, model.PriceID)
 	if !verified {
 		return result, nil
+	}
+	if optionalScope == (d.Scope{}) {
+		result.productPlanningContract = model.ProductPlanningContract
+		if publishing && result.productPlanningContract == "" {
+			result.productPlanningContract = evidence.ProductPlanningContract
+		}
+		if result.productPlanningContract != "" && result.productPlanningContract != evidence.ProductPlanningContract {
+			return result, nil
+		}
 	}
 	result.verifiedShortTaskPriceVersion = evidence.verifiedShortTaskPriceVersion
 	ref := model.Reference(connection)
@@ -392,11 +420,16 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 			result.reason = "OPEN_CONSUMER_MISSING"
 			return result, nil
 		}
+		productPlanning := op == aicapability.OperationAIWorkbenchChatPlan && result.productPlanningContract == aicapability.ProductPlanningSchemaVersion
+		if productPlanning && !governed.SupportsProductPlanning(profile) {
+			return result, nil
+		}
 		result.values = append(result.values, Definition{Scope: scope, Text: &governed.RoutePolicy{Profile: profile,
 			AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest, AdmittedCredentialVersion: evidence.CredentialReference}, ConnectionID: connection,
 			CredentialOwner: credential.PlatformOwner, ConnectionProvider: provider, Manufacturer: manufacturer,
 			ConnectionEndpoint: endpoint, Region: region, ServiceType: "standard-sync",
 			Channel: channel, PriceID: model.PriceID, ReferenceVersion: ref.Version,
+			ProductPlanningReady: productPlanning,
 			BoundEvidenceVersion: evidence.Version, MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints})
 	}
 	if foundRequired {

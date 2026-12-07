@@ -78,13 +78,12 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 			failure = "invalid_completed_output"
 		}
 	}
+	if usage.Known && (c.config.ProductPlanning || aicapability.BailianProductTextFeedbackPolicy(c.config.AdapterPolicyVersion)) {
+		c.guard.textFailureCode = responsesTextFailureCode(failure, hasResponseOutputText(response))
+	}
 	if c.config.Adapter == AdapterBailianResponses {
-		textPresent := hasResponseOutputText(response)
-		if usage.Known && aicapability.BailianProductTextFeedbackPolicy(c.config.AdapterPolicyVersion) {
-			c.guard.textFailureCode = bailianTextFailureCode(failure, textPresent)
-		}
 		if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
-			diagnostic.setBailianResponse(response, usage, c.config.MaximumOutputTokens, failure, textPresent)
+			diagnostic.setBailianResponse(response, usage, c.config.MaximumOutputTokens, failure, hasResponseOutputText(response))
 		}
 	}
 	if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
@@ -142,6 +141,13 @@ func fixedResponsesTextFormat(policy string) string {
 	}
 }
 
+func responsesTextFormat(policy string, productPlanning bool) string {
+	if productPlanning {
+		return aicapability.ProductPlanningTextFormat
+	}
+	return fixedResponsesTextFormat(policy)
+}
+
 func responsesReasoningEffort(policy string) shared.ReasoningEffort {
 	if bailianNonThinkingPolicy(policy) {
 		return shared.ReasoningEffortNone
@@ -160,7 +166,7 @@ func (c *responsesTextComponent) respond(ctx context.Context, system, prompt str
 	if c.config.Adapter == AdapterOpenAIResponses {
 		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
 	}
-	if format := fixedResponsesTextFormat(c.config.AdapterPolicyVersion); format != "" {
+	if format := responsesTextFormat(c.config.AdapterPolicyVersion, c.config.ProductPlanning); format != "" {
 		request.SetExtraFields(map[string]any{"text": json.RawMessage(format)})
 	}
 	response, err := c.service.New(ctx, request)
@@ -170,7 +176,7 @@ func (c *responsesTextComponent) respond(ctx context.Context, system, prompt str
 	return response, nil
 }
 
-func bailianTextFailureCode(failure string, textPresent bool) string {
+func responsesTextFailureCode(failure string, textPresent bool) string {
 	switch {
 	case failure == "output_token_limit":
 		return aicapability.TextOutputLimitCode
@@ -243,7 +249,7 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 		!strings.Contains(strings.ToLower(request.Instructions), "json") {
 		return false
 	}
-	if expected := fixedResponsesTextFormat(cfg.AdapterPolicyVersion); expected != "" {
+	if expected := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning); expected != "" {
 		var format bytes.Buffer
 		if json.Compact(&format, request.Text) != nil || format.String() != expected {
 			return false

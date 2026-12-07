@@ -85,7 +85,7 @@ func TestChatContentTasksUseOriginalOwnersForMultipleSources(t *testing.T) {
 
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
-func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture) {
+func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string)) {
 	ctx := context.Background()
 	a := m.application.content
 	qwenDaily := a.config.PlatformChannels != nil && len(a.config.PlatformChannels.BailianTextEvidence) > 0
@@ -218,7 +218,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	policy.Profile.CredentialVersion = credential.reference
 	policy.AdmittedCredentialVersion = httpCredentialReference(*credential)
 	policy.AdmittedEndpointIdentityDigest = governed.EndpointIdentityDigest(credential.BaseURL)
-	if fullRuntime || managedCompatible || qwenDaily {
+	if fullRuntime || managedCompatible || qwenDaily || sharedPlanning {
 		policy = a.config.ContentTextPolicies["B"]
 		policy.Profile.PromptVersion = "ai-workbench-chat-plan-v3"
 		policy.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
@@ -360,6 +360,14 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, e)
 		require.Equal(t, status, code, string(raw))
 		return raw
+	}
+	if sharedPlanning {
+		checkSharedProductPlanning(t, actor, server, app, selected, f.grants, calls, selectSharedPlanning)
+		if selectSharedPlanning != nil {
+			selectSharedPlanning(t, "first")
+		}
+		testProjectExecutionThroughOwners(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, false)
+		return
 	}
 	if a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
 		testDescriptionPilotViaWorkbench(t, server, app, selected, calls, pilotScenario)
@@ -1184,4 +1192,137 @@ func snapshotOrganizationResourceLedger(t *testing.T, db *gorm.DB, organization 
 		snapshot[table] = rows
 	}
 	return snapshot
+}
+
+func checkSharedProductPlanning(t *testing.T, actor context.Context, server *httptest.Server, app *aiWorkbenchApplication, selection aiworkbench.TaskSelection, grants *titleGrants, calls *atomic.Int32, choose func(testing.TB, string)) {
+	t.Helper()
+	selection.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
+	body := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+	status, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), body)
+	require.NoError(t, err)
+	require.Equal(t, 200, status, string(raw))
+	var created struct{ Conversation aiworkbench.Conversation }
+	require.NoError(t, json.Unmarshal(raw, &created))
+	path := workbenchChatBase + "/" + created.Conversation.ID + "/messages"
+	message, err := json.Marshal(workbenchMessageBody{Content: "Plan an English title for the selected product.", TaskSelection: &selection})
+	require.NoError(t, err)
+	send := func(key string) string {
+		status, raw, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, string(message))
+		require.NoError(t, err)
+		require.Equal(t, 200, status, string(raw))
+		var plan struct{ ProposalID string }
+		require.NoError(t, json.Unmarshal(raw, &plan))
+		require.NotEmpty(t, plan.ProposalID, string(raw))
+		return plan.ProposalID
+	}
+	before := calls.Load()
+	route := func() string {
+		resolver := app.service.Plan.(*workbenchPlanner).routes
+		policy, err := resolver.Resolve(actor, aicapability.TextInputIdentity{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatPlan})
+		require.NoError(t, err)
+		return policy.Profile.ModelID
+	}
+	grants.chatOnly.Store(true)
+	status, denied, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", uuid.NewString(), string(message))
+	grants.chatOnly.Store(false)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, status, string(denied))
+	require.JSONEq(t, `{"code":"FORBIDDEN","messageAccepted":false}`, string(denied))
+	require.Equal(t, before, calls.Load(), "Chat permission cannot authorize a plan whose execution is forbidden")
+
+	firstKey := uuid.NewString()
+	firstModel := route()
+	firstProposal := send(firstKey)
+	checkSharedPlanningCommand(t, actor, app, firstKey, firstProposal, selection, firstModel)
+	require.Equal(t, before+1, calls.Load())
+	clarifyKey := uuid.NewString()
+	followUp, err := json.Marshal(workbenchMessageBody{Content: "Ask which verified title fact to use", TaskSelection: &selection})
+	require.NoError(t, err)
+	status, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", clarifyKey, string(followUp))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	clarified, err := app.store.GetCommand(actor, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, clarifyKey)
+	require.NoError(t, err)
+	require.Equal(t, aiworkbench.PlanningComplete, clarified.State)
+	require.Equal(t, aiworkbench.PlanClarify, clarified.Mode)
+	require.Empty(t, clarified.ProposalID)
+	require.Equal(t, before+2, calls.Load())
+	before++
+	if choose == nil {
+		return
+	}
+	choose(t, "second")
+	secondModel := route()
+	require.NotEqual(t, firstModel, secondModel)
+	require.Equal(t, firstProposal, send(firstKey))
+	require.Equal(t, before+1, calls.Load(), "a settled plan keeps its original receipt after switching models")
+	secondKey := uuid.NewString()
+	secondProposal := send(secondKey)
+	checkSharedPlanningCommand(t, actor, app, secondKey, secondProposal, selection, secondModel)
+	require.Equal(t, before+2, calls.Load())
+
+	choose(t, "withdraw second evidence")
+	require.Equal(t, secondProposal, send(secondKey), "the completed receipt stays readable after capability withdrawal")
+	status, rejected, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", uuid.NewString(), string(message))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, string(rejected))
+	require.Contains(t, string(rejected), string(aiworkbench.PlanningFailedBeforeDispatch))
+	require.Equal(t, before+2, calls.Load(), "withdrawn capability must not run the legacy planner")
+	choose(t, "restore second evidence")
+	unknownBody, err := json.Marshal(workbenchMessageBody{Content: "Simulate lost usage after sending", TaskSelection: &selection})
+	require.NoError(t, err)
+	unknownKey := uuid.NewString()
+	unknown := func() {
+		status, raw, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", unknownKey, string(unknownBody))
+		require.NoError(t, err)
+		require.Equal(t, http.StatusAccepted, status, string(raw))
+		var receipt struct{ ProposalID string }
+		require.NoError(t, json.Unmarshal(raw, &receipt))
+		require.Empty(t, receipt.ProposalID)
+	}
+	unknown()
+	require.Equal(t, before+3, calls.Load())
+	owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+	command, err := app.store.GetCommand(actor, owner, unknownKey)
+	require.NoError(t, err)
+	ledger := app.agent.config.Ledger
+	pending, err := ledger.ReadModelInvocation(actor, owner.OrganizationID, command.PlannerInvocationID)
+	require.NoError(t, err)
+	require.Equal(t, aicapability.InvocationDispatched, pending.Outcome)
+	require.False(t, pending.UsageKnown)
+	choose(t, "first")
+	unknown()
+	require.Equal(t, before+3, calls.Load(), "an uncertain old request must not be sent to the new model")
+	retained, err := ledger.ReadModelInvocation(actor, owner.OrganizationID, command.PlannerInvocationID)
+	require.NoError(t, err)
+	require.Equal(t, pending, retained)
+}
+
+func checkSharedPlanningCommand(t *testing.T, ctx context.Context, app *aiWorkbenchApplication, key, id string, selection aiworkbench.TaskSelection, model string) {
+	t.Helper()
+	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+	command, err := app.store.GetCommand(ctx, scope, key)
+	require.NoError(t, err)
+	require.Equal(t, aiworkbench.PlanningComplete, command.State)
+	var profile aicapability.ModelProfile
+	require.NoError(t, json.Unmarshal(command.ModelProfile, &profile))
+	require.True(t, profile.UsesProductPlanning())
+	require.Equal(t, model, profile.ModelID)
+	proposal, err := app.store.GetProposal(ctx, scope, id)
+	require.NoError(t, err)
+	require.Equal(t, &selection, proposal.Selection())
+	invocation, err := app.agent.config.Ledger.ReadModelInvocation(ctx, scope.OrganizationID, command.PlannerInvocationID)
+	require.NoError(t, err)
+	require.Equal(t, aicapability.InvocationSucceeded, invocation.Outcome)
+	require.Equal(t, model, invocation.ModelID)
+	require.Equal(t, command.InputHash, invocation.InputHash)
+	require.True(t, invocation.UsageKnown)
+}
+
+func sharedPlanningFixtureLatestMessage(t *testing.T, prompt string) string {
+	t.Helper()
+	var input struct{ History [][2]string }
+	require.NoError(t, json.Unmarshal([]byte(prompt), &input))
+	require.NotEmpty(t, input.History)
+	return input.History[len(input.History)-1][1]
 }

@@ -41,6 +41,11 @@ func newResponsesFixture(t *testing.T, extraOperations ...aicapability.Operation
 
 func newResponsesFixtureWithBudgets(t *testing.T, budgets map[aicapability.Operation]int64, extraOperations ...aicapability.Operation) responsesFixture {
 	t.Helper()
+	return newResponsesFixtureFor(t, "org-a", budgets, nil, false, extraOperations...)
+}
+
+func newResponsesFixtureFor(t *testing.T, org string, budgets map[aicapability.Operation]int64, anchors map[aicapability.Operation]governed.RoutePolicy, optionalProjectPlan bool, extraOperations ...aicapability.Operation) responsesFixture {
+	t.Helper()
 	ctx := context.Background()
 	db, _ := commercialPostgres(t)
 	require.NoError(t, installHTTPChannelFixture(db))
@@ -99,6 +104,9 @@ func newResponsesFixtureWithBudgets(t *testing.T, budgets map[aicapability.Opera
 	definitions := []qualified.Definition{}
 	for _, purpose := range append([]aicapability.Operation{op}, extraOperations...) {
 		policy := anchor
+		if configured, ok := anchors[purpose]; ok {
+			policy = configured
+		}
 		if purpose == aicapability.OperationAIWorkbenchSkillAuthoring {
 			policy.Profile.MaximumCompletionTokens = 2048
 		}
@@ -106,7 +114,12 @@ func newResponsesFixtureWithBudgets(t *testing.T, budgets map[aicapability.Opera
 		if cap, ok := budgets[purpose]; ok {
 			budget = cap
 		}
-		definitions = append(definitions, qualified.Definition{Scope: d.Scope{OrganizationID: "org-a", Capability: string(purpose)}, Text: &policy, MaximumCostMicros: 200_000, MaximumMicropoints: budget})
+		definition := qualified.Definition{Scope: d.Scope{OrganizationID: org, Capability: string(purpose)}, Text: &policy, MaximumCostMicros: 200_000, MaximumMicropoints: budget}
+		if optionalProjectPlan && purpose == aicapability.OperationAIWorkbenchProjectPlan {
+			definition.OptionalProjectPlan = true
+			definition.ConnectionID, definition.PriceID, definition.ReferenceVersion = "fixture-plan-anchor", "fixture-plan-tariff", "fixture-plan-version"
+		}
+		definitions = append(definitions, definition)
 	}
 	catalog, err := qualified.NewCatalog(definitions)
 	require.NoError(t, err)
@@ -281,7 +294,7 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 	ctx, now := context.Background(), time.Now().UTC()
 	op := aicapability.OperationAIWorkbenchChatPlan
-	f := newResponsesFixture(t)
+	f := newResponsesFixture(t, aicapability.OperationProductContentDecision)
 	prices, service, platform, channels, management, request, actor := f.prices, f.service, f.platform, f.channels, f.management, f.request, f.actor
 	status, body := request("create", "", uuid.NewString(), map[string]string{"expectedMemberId": actor.EffectiveMemberID,
 		"name": "Synthetic GRSai", "template": credential.GRSaiResponsesTemplate, "apiKey": "synthetic-grsai-key"})
@@ -335,7 +348,8 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 	for _, model := range models {
 		platform.TextEvidence = append(platform.TextEvidence, qualified.PlatformTextEvidence{
 			ConnectionID: connection, CredentialReference: metadata.Reference, Model: model, Version: "isolated-fixture-v1",
-			Purposes: []aicapability.Operation{op}, MaximumPromptTokens: 8192, MaximumCompletionTokens: 1024,
+			ProductPlanningContract: aicapability.ProductPlanningSchemaVersion,
+			Purposes:                []aicapability.Operation{op, aicapability.OperationProductContentDecision}, MaximumPromptTokens: 8192, MaximumCompletionTokens: 1024,
 			InputMicrosPerMillion: 1_000_000, OutputMicrosPerMillion: 4_000_000,
 		})
 	}
@@ -369,6 +383,18 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 	require.Equal(t, models[0], route.Profile.ModelID)
 	require.Equal(t, "synthetic-grsai-key", route.APIKey)
 	require.Equal(t, first.Price.PriceVersion, route.Profile.OfficialTariff.PriceVersion)
+	require.True(t, route.ProductPlanningReady)
+	scoped := aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: op, ProductPlanning: true}
+	plan, err := resolver.Resolve(ctx, scoped)
+	require.NoError(t, err)
+	require.Equal(t, route.Profile.AdapterPolicyVersion, plan.Profile.AdapterPolicyVersion)
+	require.Equal(t, route.Profile.OfficialTariff, plan.Profile.OfficialTariff)
+	require.Equal(t, aicapability.ProductPlanningSchemaVersion, plan.Profile.OutputSchemaVersion)
+	require.NotEqual(t, plan.Profile.OutputSchemaVersion, route.Profile.OutputSchemaVersion)
+	scoped.Profile = plan.Profile
+	frozen, err := resolver.Resolve(ctx, scoped)
+	require.NoError(t, err)
+	require.Equal(t, plan.Profile, frozen.Profile)
 	var second d.ModelOption
 	for _, option := range options.Options {
 		if option.Model == models[1] {

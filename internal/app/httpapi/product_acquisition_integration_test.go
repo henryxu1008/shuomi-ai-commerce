@@ -50,8 +50,11 @@ type acquisitionCurrentPolicies struct{}
 func (acquisitionCurrentPolicies) RoleModules(_ context.Context, org string, keys []string) (map[string][]string, error) {
 	out := map[string][]string{}
 	for _, key := range keys {
-		if key == authz.EnterpriseRoleKey(org, 1) {
+		switch key {
+		case authz.EnterpriseRoleKey(org, 1):
 			out[key] = []string{"acquisition", "supply-mine", "data-mine"}
+		case authz.EnterpriseRoleKey(org, 2):
+			out[key] = []string{"chat", "data-mine"}
 		}
 	}
 	return out, nil
