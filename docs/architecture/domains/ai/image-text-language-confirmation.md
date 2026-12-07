@@ -93,7 +93,7 @@ literal lines, in that order. The user previews these exact lines before prepari
 the image plan. Lines retain the existing two-line / 32 Unicode-code-point bounds,
 valid UTF-8 and no controls/markup/URLs. Ordinary punctuation, including apostrophes
 and inch quotation marks, stays literal in both the Review binding and plan
-validation; the historical v3 label predicate and frozen prompt bytes stay unchanged.
+validation; historical v3 label predicates and frozen prompt bytes remain evidence, not a requirement to restore retired execution.
 Do not truncate or silently skip an
 oversize translation: show the reason and use the existing Review edit/accept
 flow to confirm a suitable short version. Empty or unsupported accepted fields
@@ -114,10 +114,7 @@ image request; its exact accepted snapshot remains an auditable consent input.
 
 ## Versions, persistence and failure boundaries
 
-Current Skill preparations use visual assembly policy v4. The original v2/v3 composer and validator obligations are [historical](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/image-text-language-confirmation.md#L120-L122), superseded by the retirement decision above. Preserve original immutable historical evidence and current exact-request recovery; do not restore retired executors. An optional image text binding also covers new no-Skill image plans. The
-new binding is omitted on old JSON, including prepare input and fingerprints.
-This is current immutable execution-history handling explicitly requested by the
-user, not a retired-service compatibility adapter or a data migration.
+Current Skill preparations use visual assembly policy v4. The original v2/v3 composer and validator obligations are [historical](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/image-text-language-confirmation.md#L120-L122), superseded by the retirement decision above. Preserve original immutable historical evidence and current exact-request recovery; do not restore retired executors. An optional image text binding also covers new no-Skill image plans. The original omitted-binding JSON and fingerprints remain historical evidence. The current execution contract follows the approved retirement scope above, not a retired-service compatibility adapter or a data migration.
 
 The new binding is included in the existing plan/recipe digests and generation
 input/effect fingerprints. Original Catalog/source hashes continue to prove only
@@ -217,10 +214,9 @@ Legacy decision: N/A. Only current capability owners are consumed; no legacy
 fallback, duplicate facts/queue/service or migration. One original Writer and
 the original independent Reviewer, one Delivery Batch and one main PR.
 
-Architecture Review: original `/root/visual_brief_arch_review`, round 1 identified
+Historical Architecture Review: original `/root/visual_brief_arch_review`, round 1 identified
 the pre-invocation automatic-Apply consent BLOCKER. Candidate `909b8a9c7` closes
 it with the frozen manual-only/default-mode guard and exact owner validation.
 Round 2 returned IMPLEMENTATION_READY, no remaining architecture BLOCKER. Mode
 fencing, exact Review/source/language, immutable old bytes and successful recovery
-remain IMPLEMENTATION_TEST obligations. Production implementation starts only
-after this admission and Issue Ready are recorded. No real-call authority follows.
+remain IMPLEMENTATION_TEST obligations within the current approved execution scope. The original implementation admission is historical; #840 engineering scope is closed. No real-call authority follows.
