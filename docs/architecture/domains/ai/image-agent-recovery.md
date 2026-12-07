@@ -4,16 +4,15 @@
 
 - Date: 2026-08-27
 - Baseline: `702d76631`
-- Status: design approved in chat; implementation has not started
-- Scope: harden phase-one manual image generation only
+- Original status and rollout: [historical design](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/image-agent-recovery.md#L5-L10). The approved [#994](https://github.com/henryxu1008/shuomi-ai-commerce/pull/994) and [#1001](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1001) retire manual/raw v2/v3 execution and historical default-protocol branches; [#301](https://github.com/henryxu1008/shuomi-ai-commerce/issues/301) closed its bounded engineering scope. Current organization V3 effect, budget, artifact and recovery contracts remain; method v4 retirement decisions are distinct from Temporal V3. No historical replay, drain, migration or deployment is authorized here.
+- Scope: current applicable image-effect durability and recovery; original phase-one approval and rollout details remain historical when superseded by [product image](product-image-agent.md) and the current owner contracts.
 - Durable artifact store: the configured S3-compatible object store, including COS-compatible endpoints
-- Temporal rollout: frozen v2 contracts plus new v3 activity names on a dedicated v3 task queue
 
 This design replaces the current collection of partially recoverable side effects with one versioned recovery protocol. Provider generation, durable staging, final publication, approval, and workflow replay each receive an explicit owner and compatibility boundary. The design does not claim that an arbitrary third-party API can execute physically exactly once. It guarantees one durable, observable business result when the destination supports deterministic keys or idempotency and blocks rather than guesses when a remote outcome cannot be reconciled.
 
 ## 2. Context and root cause
 
-The current manual image workflow persists a `generated_complete` receipt after generation, but the receipt can contain Pod-local paths and unrestricted provider metadata. The worker uses an `emptyDir`, so a retry on another Pod can find a completed database phase whose bytes no longer exist. Publication also has no independent claim owner, lease, or fencing token, allowing concurrent retries to invoke the publisher at the same time.
+The original manual image workflow persisted a `generated_complete` receipt after generation, but the receipt can contain Pod-local paths and unrestricted provider metadata. The worker uses an `emptyDir`, so a retry on another Pod can find a completed database phase whose bytes no longer exist. Publication also has no independent claim owner, lease, or fencing token, allowing concurrent retries to invoke the publisher at the same time.
 
 Two Temporal compatibility boundaries were also changed without independent version gates:
 
@@ -26,7 +25,7 @@ These findings share one root cause: the system has no single, immutable protoco
 
 ## 3. Goals
 
-- Preserve deterministic replay for workflow histories created before this design.
+- Preserve deterministic replay within the supported current protocol scope; original retired histories are historical evidence.
 - Never mark generated output recoverable while it depends on a worker-local file.
 - Recover S3-compatible writes whose success response was lost.
 - Serialize publication with a database claim, lease, and fencing token.
@@ -44,7 +43,7 @@ These findings share one root cause: the system has no single, immutable protoco
 - Do not use a PVC or assume that a retry runs on the same Pod.
 - Do not promise physical exactly-once invocation for providers that offer neither idempotency nor result lookup.
 - Do not automatically regenerate after an ambiguous provider outcome.
-- Do not migrate an in-flight v2 workflow history to v3 in place.
+- Do not migrate, revive or drain retired v2/raw histories under this contract.
 - Do not perform synchronous staging-object deletion in a user request.
 - Do not redesign ProductImage providers or create a second object-storage client.
 
@@ -57,7 +56,7 @@ The recovery protocol belongs to `internal/imageagent` and is expressed through 
 - `imageagent/store` owns transactional compare-and-swap transitions for memory and GORM adapters.
 - ProductImage adapters own provider generation and conversion between generated assets and image-agent artifacts.
 - The object-storage adapter owns staging, HEAD reconciliation, and deterministic finalization using the existing AWS SDK v2 client and configured S3/COS endpoint.
-- ListingKit owns the atomic application of the fully approved candidate set to the standard product.
+- The current Product Asset owner holds explicit approval and immutable receipts; apply the actual [product image](product-image-agent.md) contract for the applicable business path. The original ListingKit transaction scope is historical.
 - HTTP projections expose state but do not infer or repair it.
 
 The dependency direction is:
@@ -74,47 +73,17 @@ Temporal / HTTP / ProductImage / S3 adapters
 
 ### 6.1 Immutable activity names
 
-Existing activity names remain registered with handlers compatible with their historical payload and result shape. They are never rebound to the new v3 receipt semantics.
-
-New executions use distinct names:
-
-- `imageagent.execute_slot.v3`
-- `imageagent.publish_approved.v3`
-
-Other activity names stay at their current version unless their payload or effect semantics change during implementation. A version suffix is a wire contract, not a release label.
+Current organization V3 uses the registered activities and exact persisted contracts in [types.go](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/internal/imageagent/temporal/types.go#L22-L62). A version suffix is a wire contract, not a release label: current v2-named persistence activities are not retired solely because of their suffix. Original v2 slot/approval handlers and raw queues are historical under #994; do not register aliases.
 
 ### 6.2 Independent workflow version gates
 
-The workflow adds separate `workflow.GetVersion` patches for independent decisions:
-
-1. Slot execution wire selection:
-   - histories without the marker select the exact v2 activity route;
-   - new histories select `execute_slot.v3`.
-2. Approval idempotency-key selection:
-   - histories without the marker retain the historical plan-derived key;
-   - new histories use the command `ActionID`.
-3. Approval publication wire selection:
-   - histories without the marker retain `publish_approved.v2`;
-   - new histories select `publish_approved.v3`.
-4. Result-digest algorithm selection:
-   - histories without the marker retain the historical candidate-ID-only digest;
-   - new histories use the v3 digest covering plan revision, role, durable object identity, and content hash.
-
-These decisions must not be collapsed into the existing v2 patch. Each marker has one meaning so future maintenance cannot accidentally change an unrelated replay branch.
+Preserve the original marker IDs and positions within the supported current protocol, per #1001 and the [retirement guard](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/tests/legacy_imageagent_manual_runtime_retirement_test.go). Do not restore retired default-version selectors. Current slot, approval identity, publication and digest semantics stay distinct; later supported markers retain their original replay scope.
 
 Every new command `ActionID` is also a resume-route path segment. Command ingress, workflow validation, and the ListingKit BFF therefore share one canonical ASCII contract: 1-128 bytes, beginning with an alphanumeric character, followed only by alphanumerics or `._:+-`. The client percent-encodes that value for transport. Identifiers that require path separators, whitespace, query delimiters, or non-ASCII normalization are rejected before they can become durable pending commands.
 
 ### 6.3 Real-history replay
 
-Tests commit serialized workflow histories captured from the pre-change code paths. Replay must cover:
-
-- an in-flight v2 slot activity;
-- a completed slot followed by approval;
-- an approval command whose old key is plan-derived;
-- an awaiting-approval history whose stored result digest uses the historical algorithm;
-- workflow histories both with and without the existing atomic-command v2 marker.
-
-Constructing a new history using only the new workflow implementation is not sufficient evidence of compatibility.
+Original frozen v2 rollout and replay requirements: [historical contract](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/image-agent-recovery.md#L75-L117). Current checks use the existing supported protocol and applicable fixtures; do not claim a retired history can resume or that a synthetic fixture proves real-history acceptance. Current exact identities, action keys and recovery evidence remain required.
 
 ## 7. Durable artifact model
 
@@ -239,6 +208,8 @@ The system does not use a timeout alone as proof that publication failed.
 
 ## 9. Approval and standard-product invariants
 
+The original complete-set approval below applies only where its specific current acquisition/main-image contract retains these invariants. For full ImageSet selection and explicit partial-success adoption, the [current product image contract](product-image-agent.md) and Product Asset owner govern; do not generalize the historical one-main/every-slot requirement to all image sets.
+
 Approval is accepted only when all of the following are true:
 
 - the run and plan revision still match the command;
@@ -251,11 +222,13 @@ Approval is accepted only when all of the following are true:
 
 A main-role slot that returns zero or multiple candidates is rejected when its slot result is persisted. Final approval validates the same invariant again at the ListingKit transaction boundary. It never selects the last main candidate implicitly.
 
-The v3 digest covers plan revision and, in declared slot order, slot ID, role, candidate ID, durable object key, and content hash. Changing any approved content or ordering invalidates approval. The workflow records an independent digest-algorithm version marker before computing this value; old histories and the frozen v2 approval handler continue to use the historical candidate-ID-only digest.
+The v3 digest covers plan revision and, in declared slot order, slot ID, role, candidate ID, durable object key, and content hash. Changing any approved content or ordering invalidates approval. The workflow retains the independent digest-algorithm version marker; the historical candidate-ID-only digest and frozen v2 approval handler are retired under #994/#1001.
 
 Applying asset records, selecting the main asset, updating gallery selection, and writing the publication acknowledgement remain one ListingKit database transaction. Idempotent replay returns the stored acknowledgement only when its fingerprint is identical.
 
 ## 10. Public projection and workbench behavior
+
+The following original blocked-state rules describe the historical phase-one path. Current permitted actions must come from the original effect owner and [effect recovery contract](image-agent-effect-recovery.md), including separately admitted exact-original provider lookup where supported; no new paid generation follows from UNKNOWN, and no historical action list overrides current fences.
 
 The run DTO and frontend `ImageAgentRun` include `max_concurrent_slots`, using the normalized persisted run value as the source of truth.
 
@@ -269,7 +242,7 @@ The projection persists these states, so page refresh and event-stream reconnect
 
 ## 11. Deployment and migration
 
-Migration is additive and follows this order:
+The following original v2-to-v3 rollout sequence is historical, not a current operational instruction. #994/#1001 retired these old execution paths without data migration or drain authorization. Current deployment follows its own approved release authority; do not recreate old workers or queues. Historical sequence:
 
 1. Add v3 effect columns or tables, indexes, and constraints without rewriting v2 rows.
 2. Deploy a worker build that registers frozen v2 handlers and the new v3 handlers.
@@ -326,13 +299,13 @@ frontend typecheck and test commands defined by the workspace
 deployment manifest and configuration tests
 ```
 
-Passing tests are necessary but do not replace a v3 canary, old-history replay, or runtime drain check.
+Passing tests are necessary but do not replace applicable current canary, supported replay or authorized runtime evidence. Original retired-history replay and drain checks are historical, not current deployment prerequisites.
 
 ## 13. Acceptance criteria
 
 - A run at `artifact_staged` completes after its original Pod and temporary directory are removed.
 - No durable record or API response contains a Pod-local path or unapproved provider metadata.
-- Committed old histories replay without nondeterminism.
+- Supported current histories replay deterministically; retired default-protocol histories are not promised continuation.
 - Newly created runs schedule only v3 slot and approval activity wires.
 - Concurrent retries and lease handoff produce one durable observable asset result.
 - An ambiguous external result blocks with an actionable reason and is not automatically repeated.
@@ -343,11 +316,13 @@ Passing tests are necessary but do not replace a v3 canary, old-history replay, 
 
 ## 14. Phase-one boundary
 
-Phase one includes manual image workflow v3 recovery, S3/COS durable staging, publication claim and fencing, Temporal compatibility migration, final approval invariants, effective-concurrency projection, and actionable blocked states.
+Original phase one included manual image workflow v3 recovery and Temporal compatibility migration; current organization V3 retains applicable S3/COS staging, publication claim/fencing, approval, concurrency and blocked-state contracts without the retired migration path.
 
 Agent planning, automatic repair, database blobs, PVC storage, synchronous object cleanup, and exactly-once claims for non-reconcilable external platforms remain outside this slice.
 
 ## 15. Release-authority and drain addendum (round-4 design correction)
+
+Historical original rollout evidence only; the old raw/manual worker deployment and drain instructions below are not current executable authority. Follow current release authority and #994/#1001 retirement scope; no old infrastructure is recreated. Preserve the security intent (least privilege, separation, fail-closed proof) without reintroducing the old release path.
 
 Repository text and shell regexes are not a production authorization boundary.
 The production release path therefore uses two distinct GitHub environments,

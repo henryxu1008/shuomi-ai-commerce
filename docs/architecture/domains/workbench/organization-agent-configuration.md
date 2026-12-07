@@ -6,72 +6,22 @@
 
 ## 1. Product outcome and authority
 
-2026-10-19 bounded addition: [Model route and pricing management V1](../ai/model-route-pricing-management.md), #830, owns current execution route/rate revisions within the existing AI capability/ProductAgent/ImageAgent persistence boundaries. It does not store current routing in OrganizationAgent, templates, command history or immutable start snapshots. The new management authorization does not grant enterprise template administrators model/pricing permissions. The original owner and execution snapshot contracts below remain in force.
+Current model route/rate revisions remain with [AI Capability](../ai/ai-capability-platform.md) and [enterprise shared model configuration](../../enterprise-shared-model-configuration.md), not OrganizationAgent, template or command history. Preserve the exact execution snapshot and separate configuration/route permissions; original #830 increment: [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/organization-agent-configuration.md#L9-L9).
 
 An administrator enables the existing Product title Agent for the current enterprise,
 maintains a versioned default template, and members explicitly confirm the effective
 configuration before using the existing title → Knowledge → Human Review → Apply path.
 “我的智能体” means **当前企业的智能体**, not private per-user agents.
 
-```text
-智能体市场 → 企业启用关系 → 我的智能体
-                              ├─ 默认模板（精确版本）
-                              ├─ 当前能力与不可用原因
-                              └─ 最近任务（原有授权范围内）
-执行确认 → exact configuration snapshot → existing Product Agent Start
-         → existing Knowledge bundle / governed model → Human Review → explicit Apply
-```
-
-Applicable authorities:
-
-- [Final UI / IA](../../../product/final-ui-ia-authority.md): Figma file
-  `tg48P46SSXl6TBy9lZwg63`, page `31:463`, current non-archived product authority.
-- [Agent + Knowledge V1](agent-knowledge-context.md), #555/#556 §2:
-  enterprise scope, opt-in Knowledge, configuration != permission, exact run references.
-- [Product Agent runtime](../../product-agent-runtime-contract.md): run/checkpoint/UNKNOWN owner.
-- [Project boundaries](../../project-boundaries.md),
-  [HTTP assembly boundaries](../../platform/runtime/httpapi-assembly-boundaries.md),
-  [greenfield baseline](../../../product/greenfield-no-legacy-migration.md),
-  [dispatch rules](../../../engineering/issue-driven-development.md), and [AGENTS.md](../../../../AGENTS.md).
-
-Figma mapping inherited from the admitted #555/#556 evidence: market `428:323`,
-我的智能体 `4703:429`, capability configuration `4703:892`, template `4714:429`,
-execution confirmation `4722:429`, Review `4711:429`. These references establish product
-semantics, not proof of newly inspected screenshots or implemented screens. This D0 does
-not edit Figma. Implementation must check the then-current non-archived authority.
+An authorized administrator configures the enterprise Agent and versioned defaults; a member explicitly confirms the effective configuration before the original execution, optional Knowledge and Review/Apply. Current UI/IA is the [online prototype authority](../../../product/final-ui-ia-authority.md); original Figma nodes, V1 path and other historical product authorities: [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/organization-agent-configuration.md#L16-L41). Current operation admission follows [runtime](../../product-agent-runtime-contract.md), [Skill](../ai/skill-capability.md), [Knowledge](agent-knowledge-context.md) and [permission modes](../ai/enterprise-agent-permission-modes.md).
 
 ### 1.1 Scope and non-goals
 
-V1 has one executable catalog entry: `product.title.agent / v1.0.0`. Enablement, templates,
-capability display and run consumption must form one usable path, not a fake-save settings UI.
-A template supports only existing title-consumer parameters: target platform and optional
-KnowledgeBase selection. It does not introduce editable prompts or arbitrary parameter maps.
-
-Out of scope: full Chat/BusinessTask/Project/Report; custom AgentDefinition or Tool allowlist;
-Multi-Agent orchestration; BYOK/custom endpoints/credential rotation; arbitrary model routing;
-image execution; platform remote writes; embeddings/vector retrieval; new IAM, Review,
-billing, cancellation, scheduler, Saga or provider-recovery platforms.
-
-Only technical contracts needed for this scope are proposed below. No new accepted risk,
-production acceptance, administrator override or relaxation of #556 is implied.
+Original title-only V1 scope, template fields and non-goals: [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/organization-agent-configuration.md#L45-L56). Later specifically admitted content, image, Skill and Workbench increments retain their own scope. This page does not authorize arbitrary AgentDefinition/tool allowlist, credentials, endpoints, autonomous publishing, a second execution/Review/billing/identity owner or legacy migration.
 
 ## 2. Verified baseline and reuse map
 
-| Actual source at the inspected SHA | Existing fact / implication |
-| --- | --- |
-| `internal/app/httpapi/product_agent_application.go` | Constructs `product.title.agent/v1.0.0`, four bounded read/compute tools, governed text model, current Knowledge and Review services. |
-| `internal/app/httpapi/product_agent_routes.go` | Start/Read/Resume/Review use verified identity, LiveWrite Organization resolution and **listingkit.admin.write**. Not merely `local_agent.write`. |
-| `internal/app/httpapi/product_agent_knowledge.go` | Optional `knowledgeSelection.knowledgeBaseId`; absent means no Knowledge. Pre-Start materialization, claimed replay and complete prompt preflight already exist. |
-| `internal/agent/contracts.go` | Request is a comparable value; Scope, Binding, versions, limits and opaque Knowledge ref are persisted. State limit is 2 MiB. |
-| `internal/integration/agent/eino/runtime.go` | Fingerprints Scope + complete Request + code Definition; compares Request with `!=`; Store.Claim determines acquired work versus receipt replay. |
-| `internal/integration/persistence/agent/store.go` | PostgreSQL Claim/Commit, exact scope/key, CAS and one stored checkpoint. Constructors do not install schema. |
-| `internal/commercetool` | Code-owned AgentDefinition and exact ToolRef allowlist, not enterprise-editable settings. |
-| `cmd/current-application/main.go` | ProductAgentDependencies.RunDB is supplied from current ProductAgentDB; assembly owns pools. |
-| `web/listingkit-ui/src/lib/workbench/console-navigation.ts` | Existing market/mine/custom navigation paths are product entry locations, not activation facts. |
-
-This increment does not replace current identity, domain permissions, Product evidence,
-Knowledge permit, AI invocation/point settlement, or Review/Apply. Source inspection is not
-execution evidence. Existing #559 browser evidence remains bound to its original code/image.
+Original baseline code and reuse inventory: [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/organization-agent-configuration.md#L60-L74). Current agentconfig Guard, RunDB, exact snapshot and live permission remain authoritative; provider/Knowledge/Review and source facts stay with their original owners. No source inspection proves deployment or current runtime acceptance.
 
 ## 3. Ownership and dependency direction
 
@@ -641,12 +591,4 @@ risk-matched tests to the existing owners/isolated PostgreSQL/controlled-model f
 | Projection / UI | Optional Knowledge does not disable title generation; image/write NOT_SUPPORTED; no paid GET; org switch/late response isolation; real save/refetch and desktop/narrow path. |
 | Rollout | Empty install no implicit activation; missing schema/readiness fail closed; no unguarded alternate route or destructive fallback; mixed-version tightening test proves Start/Resume stays closed until every old execution-serving process is drained, then new ceilings reject stale snapshots with zero Claim/dispatch. |
 
-Architecture admission is complete for the contract reviewed at
-`88b2be970b470fab45d1897d89b41de4061020ec`: the targeted review reported no major issues and
-CI `36566072746` completed SUCCESS including Required CI Gate. The current status-only/document
-consistency commits do not change those architecture semantics. Production implementation may
-start only after PR #571 is merged to main. Normal review follows the existing maximum-two-round
-rule; only a newly demonstrated BLOCKER reopens the frozen contract. Implementation preferences
-remain IMPLEMENTATION_TEST/BACKLOG rather than reasons to create new governance platforms.
-No runtime implementation test, new Figma visual verification, browser acceptance, paid model
-result or production deployment is asserted by this architecture admission.
+Original admission, exact reviewed SHA, CI and pre-implementation stop point: [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/organization-agent-configuration.md#L643-L652). #570/#573 engineering scope is closed; original regression obligations above and §13.1 mixed-version fence remain. Current delivery/deployment/real model and product acceptance follow their actual evidence, not the old D0 admission or this document. No new governance platform.

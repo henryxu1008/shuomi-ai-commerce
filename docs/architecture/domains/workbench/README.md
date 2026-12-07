@@ -4,7 +4,7 @@
 
 ## 当前优先适用的范围
 
-2026-11-15 起，**新建定时计划只允许店铺经营日报**，日报可以复制新建。商品内容计划**新建、复制和 Chat「设为定时任务」已撤下**；已有商品内容计划仍可查看、编辑、控制并读取原任务、执行历史、审计及未决预留。早期 [定时主合同](ai-workbench-scheduled-tasks.md)中的商品内容新建场景是旧阶段产品范围，当前启用以 [#1297](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1297)、[编辑/复制增量](scheduled-plan-edit-copy.md)及实际实例配置为准。
+**定时计划仅允许新建/复制单店经营日报**；已有内容计划保留编辑、控制、历史及原回执。准确开放范围、冻结业务及恢复统一见[定时主合同](ai-workbench-scheduled-tasks.md)；登记和持久编排见[Temporal 边界](../../platform/runtime/temporal-boundaries.md)。不从计划保存推断现场启用。
 
 - **BusinessTask 不是 AgentRun 或 Temporal Workflow。** 用户任务只关联准确的原运行，不能按名称或时间凭空合并；原执行 owner 负责状态、取消与 UNKNOWN。
 - **Chat 不代表已有模型/工具的执行权限。** 保存会话、计划建议、执行批准、人工 Review/Apply、扣费、平台发布属于不同门禁，不能从 UI 可见性推断已经开放。
