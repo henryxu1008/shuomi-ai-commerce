@@ -4,8 +4,8 @@
 
 ## 按目标平台阅读
 
-- [商品图片交付规格候选与离线证据](product-image-delivery-specs.md)（#1643，首版通用方图，IMPLEMENTATION_READY）。
-- [自有商品多图文件交付](product-image-delivery-batch.md)（#1685，1–12 张，准入状态见 Issue）。
+- [商品图片交付规格](product-image-delivery-specs.md)（#1643，原三图通用方图合同；[限定试用及撤权/恢复证据](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1643#issuecomment-7344074077)）。
+- [自有商品多图文件交付](product-image-delivery-batch.md)（#1685，1–12 张，[实现 #1784 已合并](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1784)，[36522 限定试用已签收](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1685#issuecomment-7451073902)）。通用文件交付由 Product Asset 持有；原三图 v1 回执仍沿原规格读取及恢复，文件交付不等于平台草稿、正式素材采用或新增生图。
 - [Google Shopping 与 Meta 商品上传首版](google-meta-product-upload.md) — [#1617](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1617) 的设计候选，准入状态见 Issue。
 
 | 平台 | 当前领域合同 | 实际代码入口 |
@@ -16,13 +16,17 @@
 | Walmart 美国站 | [Walmart US](walmart-us.md)、[官方合同证据](walmart-us-contract-evidence.md)、[Feed 恢复](../listing/walmart-feed-recovery.md) | `internal/marketplace/walmart` |
 | Amazon 美国站 | [店铺授权与商品上传合同](amazon-us-product-publication.md)（隔离实现已准入） | Store Center、Listing Submission、Amazon SP-API |
 
-- [Shopify 店铺自助授权与商品草稿上传](shopify-product-draft.md)（#1613）。
+- [Shopify 店铺自助授权与商品草稿上传](shopify-product-draft.md)（#1613，已合入的 [#1615](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1615) 与 [#1625](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1625)；正式开放与客户试用见该 Issue）。
 - [Shopify 草稿上传已采用商品图片](shopify-draft-approved-image-transfer.md)（#1634，隔离候选）。
 - [工作台按颜色生成商品图组](shopify-color-image-sets.md)（#1637）。
-- [工作台同步图片到已有 Shopify 草稿](shopify-draft-image-sync.md)（#1639，设计候选）。
+- [工作台同步图片到已有 Shopify 草稿](shopify-draft-image-sync.md)（#1639，[实现 #1640 已合入并有开发店证据](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1639#issuecomment-7287674261)）；[新建草稿最多 12 张及规格配图 #1648](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1648) 已合入并有开发店证据，两种操作各沿原合同。
 - [单张返工设计候选](shopify-color-image-sets.md#1642-分色图组单张返工设计候选)（#1642，准入状态见 Issue）。
 
 当前代码中的平台目录不证明该平台全部站点、经营模式、官方应用、API 凭据或客户验收已经可用。Amazon 研究与来源采集是独立来源/研究能力，不自动等同于当前已开通的 Amazon Listing 平台适配器。
+
+## 与 Product / Listing 的复用边界
+
+[Product 跨域总合同](../catalog/product-domain-contracts.md) 定义通用商品事实、版本和素材批准；[Catalog 导航](../catalog/README.md) 定位生成、处理与通用文件交付合同。平台 adapter 消费当前授权的准确版本及正式素材，不复制通用商品、素材、生成计费或交付回执；真实平台差异留在站点/模式的规则、协议及原生校验。新增平台能力仍按实际合同准入，不能据通用文件规格推断各平台均支持上传。
 
 ## 三个不同的事实责任
 
