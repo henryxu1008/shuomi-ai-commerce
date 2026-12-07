@@ -3,6 +3,7 @@ package agent
 import "regexp"
 
 const WorkbenchContextContract = "workbench-scope-v1"
+const WorkbenchProductTaskContextContract = "workbench-product-task-context-v1"
 
 var workbenchContextDigest = regexp.MustCompile("^[a-f0-9]{64}$")
 
@@ -17,7 +18,7 @@ type WorkbenchContextRef struct {
 
 func (r WorkbenchContextRef) Absent() bool { return r == (WorkbenchContextRef{}) }
 func (r WorkbenchContextRef) Valid() bool {
-	return r.Contract == WorkbenchContextContract && ValidID(r.ConversationID) &&
+	return (r.Contract == WorkbenchContextContract || r.Contract == WorkbenchProductTaskContextContract) && ValidID(r.ConversationID) &&
 		ValidID(r.CommandKey) && workbenchContextDigest.MatchString(r.Digest)
 }
 func (r WorkbenchContextRef) ValidOrAbsent() bool { return r.Absent() || r.Valid() }

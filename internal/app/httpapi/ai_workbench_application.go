@@ -527,6 +527,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		productContext = projectWorkbenchProduct(product, routeInput.ChatGeneralProductFacts ||
 			profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work))
 	}
+	productTaskContext := sharedSellingPoints || profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work)
 	return func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
 		if input.ShortDescriptionPilot && !firstDescriptionPilotMessage(history, conversation) {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrInvalid
@@ -535,7 +536,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			InvocationID: invocationID, OperationID: input.OperationID, TargetPlatform: input.TargetPlatform, TaskSelection: input.TaskSelection,
 			TemplateID: input.TemplateID, TemplateRevision: input.TemplateRevision, KnowledgeBaseID: input.KnowledgeBaseID,
 			History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext,
-			RequireFullHistory: sharedSellingPoints}
+			RequireFullHistory: productTaskContext}
 		prepared, err := einoplanner.Prepare(request)
 		var start uint64
 		if recentHistoryAllowed && errors.Is(err, aicapability.ErrTextInputLimit) {
@@ -554,7 +555,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
 		}
-		return aiworkbench.PreparedPlan{HistoryStartSequence: start, MemberID: identity.EffectiveMemberID, InputHash: prepared.Quote.InputHash,
+		return aiworkbench.PreparedPlan{HistoryStartSequence: start, ProductTaskContext: productTaskContext, MemberID: identity.EffectiveMemberID, InputHash: prepared.Quote.InputHash,
 			ModelProfile: raw, Deadline: time.Now().Add(profile.DeadlineBound), FrozenScope: frozen}, nil
 	}, nil
 }
@@ -905,8 +906,12 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 				}
 			}
 		}
+		workContext, err := p.workbench.contentWorkbenchModelInput(ctx, c)
+		if err != nil {
+			return aiworkbench.ExecutionProposal{}, err
+		}
 		if err := texteino.CheckProjectSellingPointsQuote(identity, binding, profile, p.agent.config.Limits,
-			selection, goal, c.FrozenScope.EffectiveModelInput(), evidence); err != nil {
+			selection, goal, workContext, evidence); err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
 	}

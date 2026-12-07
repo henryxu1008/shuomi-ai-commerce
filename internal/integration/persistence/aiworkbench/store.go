@@ -879,6 +879,7 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		profile := json.RawMessage(append([]byte(nil), prepared.ModelProfile...))
 		selected := input.WorkScope()
 		selected.HistoryStartSequence = start
+		selected.ProductTaskContext = prepared.ProductTaskContext
 		workScope, _ := json.Marshal(selected)
 		state := string(aiworkbench.PlanningReadyToDispatch)
 		var inputHash *string
@@ -923,7 +924,12 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 	if command.SourceSequence == 0 || command.UserMessageID == "" {
 		return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 	}
-	history, err := s.historyPrefix(s.db.WithContext(ctx), scope, command.ConversationID, command.SourceSequence, 50, 64<<10)
+	var history []aiworkbench.Message
+	if command.WorkScope.ProductTaskContext {
+		history, err = s.productTaskHistory(ctx, command)
+	} else {
+		history, err = s.historyPrefix(s.db.WithContext(ctx), scope, command.ConversationID, command.SourceSequence, 50, 64<<10)
+	}
 	if err != nil {
 		return nil, aiworkbench.PlanningCommand{}, unavailable(err)
 	}
@@ -932,13 +938,46 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 		history[len(history)-1].Author != aiworkbench.AuthorUser {
 		return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 	}
-	if start := command.WorkScope.HistoryStartSequence; start != 0 {
+	if start := command.WorkScope.HistoryStartSequence; start != 0 && !command.WorkScope.ProductTaskContext {
 		history = recentHistoryTail(history, start)
 		if len(history) == 0 {
 			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 		}
 	}
 	return history, command, nil
+}
+
+func (s *Store) productTaskHistory(ctx context.Context, command aiworkbench.PlanningCommand) ([]aiworkbench.Message, error) {
+	start := command.WorkScope.HistoryStartSequence
+	if start == 0 {
+		start = 1
+	}
+	if command.SourceSequence < start || command.SourceSequence-start >= 50 {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	var rows []messageRow
+	if err := s.db.WithContext(ctx).
+		Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND sequence BETWEEN ? AND ?",
+			command.Scope.OrganizationID, command.Scope.ActorID, command.ConversationID, start, command.SourceSequence).
+		Order("sequence ASC").Limit(50).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if uint64(len(rows)) != command.SourceSequence-start+1 {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	history := make([]aiworkbench.Message, 0, len(rows))
+	var contentBytes int
+	for i, row := range rows {
+		contentBytes += len(row.Content)
+		if row.Sequence != start+uint64(i) || contentBytes > 64<<10 {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		history = append(history, aiworkbench.Message{
+			ID: row.ID, ConversationID: row.ConversationID, Sequence: row.Sequence,
+			Author: aiworkbench.MessageAuthor(row.AuthorKind), Content: row.Content, CreatedAt: row.CreatedAt.UTC(),
+		})
+	}
+	return history, nil
 }
 
 func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key string, terminal aiworkbench.PlanTerminal) (aiworkbench.PlanningCommand, bool, error) {

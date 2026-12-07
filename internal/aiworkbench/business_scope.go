@@ -395,7 +395,11 @@ func (c PlanningCommand) ScopeRef() agent.WorkbenchContextRef {
 		f.MemberID != c.MemberID || f.Digest() != c.ScopeDigest {
 		return agent.WorkbenchContextRef{}
 	}
-	return agent.WorkbenchContextRef{Contract: BusinessScopeVersion, ConversationID: c.ConversationID, CommandKey: c.IdempotencyKey, Digest: c.ScopeDigest}
+	contract := agent.WorkbenchContextContract
+	if c.WorkScope.ProductTaskContext {
+		contract = agent.WorkbenchProductTaskContextContract
+	}
+	return agent.WorkbenchContextRef{Contract: contract, ConversationID: c.ConversationID, CommandKey: c.IdempotencyKey, Digest: c.ScopeDigest}
 }
 
 type taskScopeCursor struct {
