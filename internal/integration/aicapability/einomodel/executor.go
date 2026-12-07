@@ -20,10 +20,11 @@ import (
 // deployment policy owner. The API key must never be stored in a Workbench or
 // invocation receipt.
 type QualifiedRoute struct {
-	CredentialOwner string
-	Profile         aicapability.ModelProfile
-	Endpoint        string
-	APIKey          string
+	CredentialOwner      string
+	ProductPlanningReady bool
+	Profile              aicapability.ModelProfile
+	Endpoint             string
+	APIKey               string
 }
 
 type InvocationLedger interface {
@@ -250,7 +251,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	guardCfg := GuardConfig{Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
-		ProviderID: p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
+		ProviderID: p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
 		MaximumResponseBytes: int64(p.MaximumOutputBytes), Timeout: p.DeadlineBound}
 	guardCfg.skillAuthoringDirectOpenAI = !usageOnly && (input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring || input.Operation == aicapability.OperationAIWorkbenchChatIntent) &&
@@ -316,7 +317,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	component, err := NewComponent(ctx, ComponentConfig{Adapter: guardCfg.Adapter, Endpoint: route.Endpoint,
 		ThinkingMode: p.ThinkingMode,
 		ProviderID:   p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion,
-		APIKey: route.APIKey, ModelID: p.ModelID, MaximumOutputTokens: guardCfg.MaximumOutputTokens}, guard)
+		ProductPlanning: guardCfg.ProductPlanning, APIKey: route.APIKey, ModelID: p.ModelID, MaximumOutputTokens: guardCfg.MaximumOutputTokens}, guard)
 	if err != nil {
 		diagnostic.emit(ctx, "component", "rejected_before_claim")
 		return TextOutput{}, ErrNotDispatched
@@ -351,7 +352,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			record.Outcome = aicapability.InvocationFailed
 			record.FinishedAt = time.Now().UTC()
 			record.ErrorCode = "reservation_failed_before_dispatch"
-			if aicapability.BailianProductTextFeedbackPolicy(p.AdapterPolicyVersion) {
+			if p.ProductTextFailureFeedback() {
 				switch cause := aicapability.CategoryOf(err); cause {
 				case aicapability.ErrorMemberPointLimit, aicapability.ErrorOrganizationPointBalance:
 					record.ErrorCategory = cause
@@ -445,7 +446,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		validErr = validate(output.Content)
 	}
 	if validErr != nil {
-		if aicapability.BailianProductTextFeedbackPolicy(p.AdapterPolicyVersion) {
+		if p.ProductTextFailureFeedback() {
 			record.ErrorCode = guard.textFailureCode
 			if record.ErrorCode == "" && generationErr == nil && errors.Is(validErr, ErrInvalid) {
 				record.ErrorCode = aicapability.TextOutputFormatInvalidCode

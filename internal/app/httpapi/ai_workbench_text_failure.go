@@ -56,7 +56,7 @@ func (a *aiWorkbenchApplication) planningFailureFeedback(ctx context.Context, sc
 	var model aicapability.ModelProfile
 	if a.agent == nil || a.agent.config.Ledger == nil || command.Scope != scope || command.WorkScope.TaskSelection == nil ||
 		command.PlannerInvocationID == "" || command.InputHash == "" || command.SourceSequence == 0 ||
-		json.Unmarshal(command.ModelProfile, &model) != nil || !aicapability.BailianProductTextFeedbackPolicy(model.AdapterPolicyVersion) {
+		json.Unmarshal(command.ModelProfile, &model) != nil || !model.ProductTextFailureFeedback() {
 		return nil
 	}
 	identity, err := a.freshWorkbenchIdentity(ctx, authz.PermissionWorkbenchChatRead)

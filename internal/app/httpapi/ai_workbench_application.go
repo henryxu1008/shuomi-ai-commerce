@@ -419,7 +419,20 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return unavailable()
 	}
 	profile := route.Profile
-	if profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy &&
+	work := input.WorkScope()
+	if route.ProductPlanningReady && einoplanner.SupportsProductPlanningScope(frozen, work) && (frozen.Scope.Kind != "project" || projectStep) {
+		routeInput.ProductPlanning = true
+		route, routeErr = p.routes.Resolve(ctx, routeInput)
+		if routeErr != nil || !route.Profile.UsesProductPlanning() {
+			return unavailable()
+		}
+		profile = route.Profile
+		if err := p.checkSharedPlanningExecution(ctx, identity, profile, executionProfile); err != nil {
+			return nil, err
+		}
+	} else if route.ProductPlanningReady && projectStep && !agentconfig.IsBailianProjectSellingPointsPrompt(executionProfile.PromptVersion) {
+		return unavailable()
+	} else if profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy &&
 		profile.PromptVersion == einoplanner.BailianProductContextPromptVersion {
 		var structuredPolicy string
 		if einoplanner.IsGeneralScopeWithoutStore(frozen) && governed.SupportsBailianGeneralProductPlanning(profile) {
@@ -462,7 +475,8 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if readErr != nil {
 			return nil, readErr
 		}
-		productContext = projectWorkbenchProduct(product, routeInput.ChatGeneralProductFacts)
+		productContext = projectWorkbenchProduct(product, routeInput.ChatGeneralProductFacts ||
+			profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work))
 	}
 	return func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
 		if input.ShortDescriptionPilot && !firstDescriptionPilotMessage(history, conversation) {
@@ -493,6 +507,38 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return aiworkbench.PreparedPlan{HistoryStartSequence: start, MemberID: identity.EffectiveMemberID, InputHash: prepared.Quote.InputHash,
 			ModelProfile: raw, Deadline: time.Now().Add(profile.DeadlineBound), FrozenScope: frozen}, nil
 	}, nil
+}
+
+func (p *workbenchPlanner) checkSharedPlanningExecution(ctx context.Context, i authidentity.AuthenticatedIdentity, planning, execution aicapability.ModelProfile) error {
+	if planning.ModelID != execution.ModelID || planning.ProviderID != execution.ProviderID ||
+		planning.ConnectionID != execution.ConnectionID || planning.CredentialVersion != execution.CredentialVersion ||
+		planning.EndpointIdentityDigest != execution.EndpointIdentityDigest || planning.RoutingPolicyVersion != execution.RoutingPolicyVersion ||
+		planning.OfficialTariff != execution.OfficialTariff ||
+		!governed.ValidRouteProfile(execution, aicapability.OperationProductContentDecision) {
+		return aiworkbench.ErrUnavailable
+	}
+	executionIdentity, err := p.agent.freshIdentity(ctx)
+	if err != nil || executionIdentity.TenantID != i.TenantID || executionIdentity.UserID != i.UserID ||
+		executionIdentity.EffectiveMemberID != i.EffectiveMemberID {
+		return review.ErrForbidden
+	}
+	configuration, err := p.agent.configuration.ReadAgent(ctx, agent.Scope{OrganizationID: i.TenantID, ActorID: i.UserID}, p.agent.definition.ID)
+	if err != nil {
+		return err
+	}
+	if configuration.Activation != "ENABLED" {
+		return agentconfig.ErrNotEnabled
+	}
+	mode, err := p.agent.configuration.ReadExecutionMode(ctx, agent.ExecutionIdentity{
+		OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID,
+	}, p.agent.modeSubject())
+	if err != nil {
+		return err
+	}
+	if mode.Mode != agent.ModeDefault {
+		return aiworkbench.ErrUnavailable
+	}
+	return nil
 }
 
 func firstDescriptionPilotMessage(history []aiworkbench.Message, conversation string) bool {
@@ -590,7 +636,8 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		if readErr != nil {
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 		}
-		productContext = projectWorkbenchProduct(product, planning.FullProductFacts)
+		productContext = projectWorkbenchProduct(product, planning.FullProductFacts ||
+			profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, selected))
 		priorGate := scopeGate
 		scopeGate = func(gateCtx context.Context) error {
 			if priorGate != nil {
@@ -609,6 +656,31 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			return err
 		}
 	}
+	if profile.UsesProductPlanning() {
+		if !einoplanner.SupportsProductPlanningScope(frozen, selected) {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
+		priorGate := scopeGate
+		scopeGate = func(gateCtx context.Context) error {
+			if priorGate != nil {
+				if err := priorGate(gateCtx); err != nil {
+					return err
+				}
+			}
+			i, err := p.agent.freshChatIdentity(gateCtx)
+			if err != nil || i.TenantID != command.Scope.OrganizationID || i.UserID != command.Scope.ActorID || i.EffectiveMemberID != command.MemberID {
+				return governed.ErrNotDispatched
+			}
+			execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
+			if err != nil {
+				return err
+			}
+			return p.checkSharedPlanningExecution(gateCtx, i, profile, execution)
+		}
+		if err := scopeGate(ctx); err != nil {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
+	}
 	prepared, err := einoplanner.Prepare(einoplanner.Request{Scope: command.Scope, MemberID: command.MemberID,
 		InvocationID: command.PlannerInvocationID, OperationID: selected.OperationID, TargetPlatform: selected.TargetPlatform, TaskSelection: selected.TaskSelection,
 		TemplateID: selected.TemplateID, TemplateRevision: selected.TemplateRevision, KnowledgeBaseID: selected.KnowledgeBaseID,
@@ -624,7 +696,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if frozen != nil && frozen.Scope.Kind == "project" {
 		checkStep := func(gateCtx context.Context) error {
 			managed, err := p.workbench.checkProjectStepPlanning(gateCtx, frozen)
-			if err != nil || !managed && planning.Scope == aicapability.BailianPlanningProjectStep {
+			if err != nil || !managed && (planning.Scope == aicapability.BailianPlanningProjectStep || profile.UsesProductPlanning()) {
 				return governed.ErrNotDispatched
 			}
 			if recentHistory || planning.SellingPointsCount {

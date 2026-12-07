@@ -36,7 +36,7 @@ func (f *descriptionPilotFixture) Credential(ctx context.Context, org, id string
 		Region: meta.Region, EndpointDigest: meta.EndpointDigest, Reference: meta.Reference, Enabled: meta.Enabled, KeyPresent: meta.KeyPresent}, nil
 }
 
-func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32, withScript, withIndependentSource bool) {
+func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32, withScript, withIndependentSource, sharedPlanning bool) {
 	t.Helper()
 	ctx := context.Background()
 	pool, err := db.DB()
@@ -88,6 +88,10 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		},
 		EndpointDigest: meta.EndpointDigest, PurposeLimits: limits,
 	}}}
+	if sharedPlanning {
+		platform.BailianTextEvidence[0].ProductPlanningContract = aicapability.ProductPlanningSchemaVersion
+		channel.TextModels[0].ProductPlanningContract = aicapability.ProductPlanningSchemaVersion
+	}
 	shared.Platform = platform
 	service := &d.SharedModelService{Repository: repo, Catalog: shared}
 	ref := channel.TextModels[0].Reference(meta.ConnectionID)
@@ -269,6 +273,13 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				answer = "Draft follows: " + answer
 			}
 		case 400:
+			if sharedPlanning {
+				require.JSONEq(t, aicapability.ProductPlanningTextFormat, string(wire.Text))
+				require.Contains(t, wire.Input, `"title":true`)
+				require.Contains(t, wire.Input, "Saved own product")
+				answer = `{"mode":"READY","text":"根据已选资料拟写英文标题"}`
+				break
+			}
 			if strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`) {
 				require.Empty(t, wire.Text, "saved text skills keep their display-text contract")
 				require.Contains(t, wire.Input, "Return actions.")

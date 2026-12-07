@@ -109,6 +109,7 @@ func TestProductReviewPostgresCanceledLock(t *testing.T) {
 }
 
 type titleGrants struct {
+	chatOnly  atomic.Bool
 	revoked   atomic.Bool
 	failed    atomic.Bool
 	failAt    atomic.Int32

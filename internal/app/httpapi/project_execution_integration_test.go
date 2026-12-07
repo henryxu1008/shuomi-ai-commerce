@@ -22,6 +22,7 @@ import (
 	ph "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	ps "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
@@ -165,6 +166,30 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 	require.NotEqual(t, chatLink, newLink)
 	require.Equal(t, before, calls.Load())
 	require.Equal(t, planningBefore, planningCalls.Load())
+	planner, _ := chat.service.Plan.(*workbenchPlanner)
+	var route governed.QualifiedRoute
+	if planner != nil {
+		route, _ = planner.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan})
+	}
+	if route.ProductPlanningReady {
+		selection.Parameters.Title, selection.Parameters.Description, selection.Parameters.SellingPoints = true, false, false
+		chatID := strings.TrimPrefix(newLink, "/workbench/ai/chat/")
+		msgPath := workbenchChatBase + "/" + chatID + "/messages"
+		message := map[string]any{"content": "Plan an English title for the selected product in this step.", "taskSelection": selection}
+		key := uuid.NewString()
+		var plan struct{ ProposalID string }
+		raw := request("POST", msgPath, key, 0, message, 200)
+		require.NoError(t, json.Unmarshal(raw, &plan))
+		require.NotEmpty(t, plan.ProposalID, string(raw))
+		checkSharedPlanningCommand(t, actor, chat, key, plan.ProposalID, selection, route.Profile.ModelID)
+		require.Equal(t, before+1, calls.Load())
+		require.JSONEq(t, string(raw), string(request("POST", msgPath, key, 0, message, 200)))
+		require.Equal(t, before+1, calls.Load())
+		var task struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(request("POST", workbenchChatBase+"/"+chatID+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString(), 0, nil, 200), &task))
+		require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.Task.State, task.Task.Reason)
+		return
+	}
 	if structuredPlanningOnly {
 		selection.Parameters.Title, selection.Parameters.Description, selection.Parameters.SellingPoints = true, false, false
 		chatID := strings.TrimPrefix(newLink, "/workbench/ai/chat/")

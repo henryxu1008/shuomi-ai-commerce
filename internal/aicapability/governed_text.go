@@ -210,6 +210,8 @@ type TextInputIdentity struct {
 	// Set by Workbench for an authorized product selection in a general conversation.
 	ChatGeneralProduct      bool `json:"-"`
 	ChatGeneralProductFacts bool `json:"-"`
+	// ProductPlanning is set by Workbench after authorizing a supported product scope.
+	ProductPlanning bool `json:"-"`
 	// Transient authorized content is never part of JSON, logs or snapshots.
 	ImageContent  []byte   `json:"-"`
 	ImageContents [][]byte `json:"-"`
@@ -242,6 +244,13 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		!SupportsObservedUsageFailure(input.Operation) ||
 		input.System == "" || input.Prompt == "" ||
 		!utf8.ValidString(input.System) || !utf8.ValidString(input.Prompt) {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	if input.ProductPlanning != input.Profile.UsesProductPlanning() ||
+		(input.Profile.PromptVersion == ProductPlanningPromptVersion || input.Profile.OutputSchemaVersion == ProductPlanningSchemaVersion) && !input.ProductPlanning ||
+		input.ProductPlanning && (input.Operation != OperationAIWorkbenchChatPlan || input.ChatTextSkill ||
+			input.ChatProjectStep || input.ChatGeneralProduct || input.ChatGeneralProductFacts ||
+			input.Profile.BillingMode != ModelPlatformPoints || input.Image != nil || len(input.Images) != 0) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if input.ChatTextSkill && (input.Operation != OperationAIWorkbenchChatPlan || input.Image != nil) {
@@ -296,6 +305,10 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	const framingBytes = 1024
 	promptBound := int64(len(wire) + framingBytes)
 	wireBound := len(wire) + framingBytes
+	if input.ProductPlanning {
+		promptBound += int64(len(ProductPlanningTextFormat))
+		wireBound += len(ProductPlanningTextFormat)
+	}
 	if format := BailianProjectPlanFormat(input.Profile.AdapterPolicyVersion); format != "" {
 		if input.Profile.AdapterPolicyVersion == BailianOptionalProjectPlanPolicy &&
 			(input.Operation != OperationAIWorkbenchProjectPlan || input.Profile.AdapterKind != "bailian-responses" ||
