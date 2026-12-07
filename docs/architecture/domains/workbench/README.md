@@ -2,7 +2,18 @@
 
 > **阅读索引，不新增 Agent/Task/Report 或资源账本。** 权威是[项目事实边界](../../project-boundaries.md)、[目标架构](../../project-target-architecture.md)及以下原合同。Refs [#1351](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1351)。
 
-## 根据用户目标查阅
+## 当前优先适用的范围
+
+2026-11-15 起，**新建定时计划只允许店铺经营日报**，日报可以复制新建。商品内容计划**新建、复制和 Chat「设为定时任务」已撤下**；已有商品内容计划仍可查看、编辑、控制并读取原任务、执行历史、审计及未决预留。早期 [定时主合同](ai-workbench-scheduled-tasks.md)中的商品内容新建场景是旧阶段产品范围，当前启用以 [#1297](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1297)、[编辑/复制增量](scheduled-plan-edit-copy.md)及实际实例配置为准。
+
+- **BusinessTask 不是 AgentRun 或 Temporal Workflow。** 用户任务只关联准确的原运行，不能按名称或时间凭空合并；原执行 owner 负责状态、取消与 UNKNOWN。
+- **Chat 不代表已有模型/工具的执行权限。** 保存会话、计划建议、执行批准、人工 Review/Apply、扣费、平台发布属于不同门禁，不能从 UI 可见性推断已经开放。
+- **Project 和 Report 不是实时商品或店铺事实。** 私有项目资源链接不授予访问权；报告是某一时点的授权快照，不能替代当前来源、审批或提交事实。
+- **计划保存≠已安排真实执行，任务完成≠已采用或发布。** 时区、修订、权限、额度/计量、原键恢复和准确运行结果都由原合同验证。
+
+最新 UI/菜单仅以[当前业务流程决定](../../../product/final-ui-ia-authority.md)为准，Figma 仅供参考。真实能力与产品验收参见 [#298](https://github.com/henryxu1008/shuomi-ai-commerce/issues/298)、[路线图 #137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137)及具体执行 Issue。原冻结合同保留。
+
+## 根据用户目标查阅（仅选当前任务所需合同）
 
 | 业务入口 | 当前合同/说明 | 事实 Owner |
 | --- | --- | --- |
@@ -23,6 +34,8 @@
 | 保存、收藏和下载个人报告 | [个人报告合同](ai-workbench-reports.md)、[报告交接](../../../engineering/integration/report-center-runtime-handoff.md) | `internal/reportcenter` 的不可变报告/收藏，不是来源事实或审核 |
 | Agent 能否调用 Tool、选择模型与预算 | [Commerce Tool Foundation](../../commerce-tool-foundation.md)、[AI Capability](../ai/ai-capability-platform.md)、[模型价格路由](../ai/model-route-pricing-management.md) | `internal/commercetool`、`internal/aicapability`、原 Model/Resource/Review owners |
 
+## 安装、保留实例与历史证据（仅相关运维任务查阅）
+
 - 内容 Chat 的空结构安装与文本用途准备见[定向准备合同](chat-local-open-preparation.md)；冻结空 scope 成功不代表完整 serving schema 或真实模型就绪。
 
 - 原 35444 保留数据接线见[正式入口设计](chat-35444-retained-wiring-design.md)，局部后续准入见[开发试用最小准入](chat-retained-minimal-admission-proposal.md)；仅替代无关 owner 重复全量备份要求，不放宽目标、冻结、原调用与预留检查。
@@ -32,14 +45,3 @@
 - 原实例更新前的[历史检查草案](../../../operations/runbooks/chat-35444-preflight-draft.md)仅保留阶段证据，仍不可执行；后续有界准入优先按正式合同核验。
 
 - 保留库的[隔离接线验证记录](../../../operations/runbooks/chat-retained-wiring-isolated.md)面向维护者，仅适用于登记隔离副本；历史原实例入口状态不替代当前正式准入。
-
-## 当前优先适用的范围
-
-2026-11-15 起，**新建定时计划只允许店铺经营日报**，日报可以复制新建。商品内容计划**新建、复制和 Chat「设为定时任务」已撤下**；已有商品内容计划仍可查看、编辑、控制并读取原任务、执行历史、审计及未决预留。早期 [定时主合同](ai-workbench-scheduled-tasks.md)中的商品内容新建场景是旧阶段产品范围，当前启用以 [#1297](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1297)、[编辑/复制增量](scheduled-plan-edit-copy.md)及实际实例配置为准。
-
-- **BusinessTask 不是 AgentRun 或 Temporal Workflow。** 用户任务只关联准确的原运行，不能按名称或时间凭空合并；原执行 owner 负责状态、取消与 UNKNOWN。
-- **Chat 不代表已有模型/工具的执行权限。** 保存会话、计划建议、执行批准、人工 Review/Apply、扣费、平台发布属于不同门禁，不能从 UI 可见性推断已经开放。
-- **Project 和 Report 不是实时商品或店铺事实。** 私有项目资源链接不授予访问权；报告是某一时点的授权快照，不能替代当前来源、审批或提交事实。
-- **计划保存≠已安排真实执行，任务完成≠已采用或发布。** 时区、修订、权限、额度/计量、原键恢复和准确运行结果都由原合同验证。
-
-最新 UI/菜单仅以[当前业务流程决定](../../../product/final-ui-ia-authority.md)为准，Figma 仅供参考。真实能力与产品验收参见 [#298](https://github.com/henryxu1008/shuomi-ai-commerce/issues/298)、[路线图 #137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137)及具体执行 Issue。原冻结合同保留、不作批量迁移。
