@@ -18,4 +18,4 @@
 
 ## 验证
 
-验证空库准备及版本链、已有技能及停用撤销状态保持不变、并发与重复启动不多建、冲突时事务回滚、初始化失败不阻止既有服务；验证技能库的官方模板目录和维护入口，普通用户无写入口。复用已有 PostgreSQL 测试夹具，不另造验收平台。原 35444 预览决定见 [固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/official-skill-automatic-preparation.md#L19)；当前实例操作须另行授权，保留既有数据、权限和预留。
+验证空库准备及版本链、已有技能及停用撤销状态保持不变、并发与重复启动不多建、冲突时事务回滚、初始化失败不阻止既有服务；验证技能库的官方模板目录和维护入口，普通用户无写入口。复用已有 PostgreSQL 测试夹具，不另造验收平台。原 35444 预览决定见 [固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/official-skill-automatic-preparation.md#L21)；当前实例操作须另行授权，保留既有数据、权限和预留。
