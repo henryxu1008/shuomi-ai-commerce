@@ -7,7 +7,7 @@
 [目标架构](project-target-architecture.md) 与
 [全新系统基线](../product/greenfield-no-legacy-migration.md)。
 
-> **2026-12-07 最新产品决定（[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)）：必须迁移 Eino ADK。** ADK 是统一文本 Agent Runtime 的正式目标选型，不再由 POC 的短期收益决定是否采用。§5 记录本次迁移设计。A1 达到 IMPLEMENTATION_READY，A2/B/C 保持 NOT_READY。§6–§8 记录原 Compose 的批准范围与历史验收。领域 owner、授权、预算、账本、事实和原请求恢复合同继续有效。
+> **2026-12-07 最新产品决定（[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)）：必须迁移 Eino ADK。** ADK 是统一文本 Agent Runtime 的正式目标选型，不再由 POC 的短期收益决定是否采用。§5 记录本次迁移设计。A1、A2、B、C 的设计均达到 IMPLEMENTATION_READY。§6–§8 记录原 Compose 的批准范围与历史验收。领域 owner、授权、预算、账本、事实和原请求恢复合同继续有效。
 
 状态：IMPLEMENTATION_READY（第一轮独立边界检查）；具体实现义务见下文。
 本文不是运行时实现、产品验收或上线批准。
@@ -257,7 +257,7 @@ audit_unavailable、dependency_unavailable、model_outcome_unknown、checkpoint_
 
 ### 5.1 当前选型与迁移设计候选（#1795）
 
-**Design Basis: Independent Architecture。** [两轮独立复核](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1800#issuecomment-7469310328) 针对基线 `e398c32ea272c93e1430539b7ad39991d1a0ae29`，A1 达到 IMPLEMENTATION_READY，仅覆盖原默认人工审核模式下获准的项目标题和精确 1／2 条卖点。A2/B/C 保持 NOT_READY。首版设计基线 `45dd7c5d577557c6a8fc89cb8decb763925318e2`；复用 Eino v0.9.21（Apache-2.0），不预先升级、不新增 Agent 服务。Eino ADK 负责通用 Agent 运行；Eino Model/AI Capability 负责受治理模型调用；Temporal 负责原持久业务工作流；Commerce Tool、领域 owner 与人工审核继续负责业务效果。实现只在本 Issue 适用准入完成后进入生产路径。
+**Design Basis: Independent Architecture。** A1 [两轮独立复核](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1800#issuecomment-7469310328) 绑定 `e398c32ea272c93e1430539b7ad39991d1a0ae29`。[A2/B/C 独立开工复核](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1800#issuecomment-7470019973) 绑定 `c670effa60d38ad2d60766ed6058482cf3bcf333`，A1、A2、B、C 均达到 IMPLEMENTATION_READY。A1 单独接纳范围仍为原默认人工审核模式下获准的项目标题和精确 1／2 条卖点。复用 Eino v0.9.21（Apache-2.0）。Eino ADK 负责通用 Agent 运行，Eino Model/AI Capability 负责受治理模型调用，Temporal 负责原持久业务工作流，Commerce Tool、领域 owner 与人工审核继续负责业务效果。
 
 **用户结果与边界。** 原商品标题优化和卖点生成继续通过正常商品入口、Chat 或项目步骤使用准确商品资料，形成可审核的结果；切换合格模型不改业务 Agent。后续所有实际使用通用 Agent Runtime 的消费者迁入同一 ADK 执行机制。不是所有 LLM 调用都需要 ReAct Loop；普通规划、意图分类、确定性业务服务不为迁移强加循环。图片生成/处理、刊登、履约、定时触发继续原 Temporal/业务 owner。禁止把 ADK 仅作为旧自研通用 Graph 的包装，长期维护两套通用 Runtime 或复制业务/运行事实。
 
