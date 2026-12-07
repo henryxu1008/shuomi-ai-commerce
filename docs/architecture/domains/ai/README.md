@@ -18,6 +18,7 @@
 - [关闭新 AI 执行并保留配置和历史读取](ai-disabled-application-lifecycle.md)：原 #1073/#1075 离线实施合同，原权限、原键与 UNKNOWN 不变；不授权真实调用或部署。
 - [Qwen4-Max 普通商品规划与项目步骤的执行策略](bailian-product-planning-policy.md) · #1781 设计候选，统一原用途、回执版本与目录派生边界。
 - [通过受管配置切换商品规划模型](model-neutral-product-planning.md) · #1781 跨模型增量设计候选。
+- [百炼商品规划格式核验](bailian-product-planning-verification.md) · #1781 设计候选，沿原平台核验取得精确格式回执。
 - [工作台商品方案与卖点失败反馈](workbench-text-failure-feedback.md)：#1782 设计候选，沿原调用终态、点数凭证和工作台权限读回。
 
 ## 官方技能的受控准备与商品入口
