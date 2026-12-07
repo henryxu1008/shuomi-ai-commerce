@@ -12,6 +12,12 @@ const (
 	TextUnexpectedReasoningCode = "text_unexpected_reasoning"
 )
 
+// ProductTextFailureFeedback includes the shared planning contract and the
+// original frozen Bailian product contracts.
+func (p ModelProfile) ProductTextFailureFeedback() bool {
+	return p.UsesProductPlanning() || BailianProductTextFeedbackPolicy(p.AdapterPolicyVersion)
+}
+
 // BailianProductTextFeedbackPolicy identifies the existing product planning
 // and project selling-point routes that can expose bounded failure details.
 func BailianProductTextFeedbackPolicy(policy string) bool {

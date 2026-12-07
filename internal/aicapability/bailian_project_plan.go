@@ -57,7 +57,7 @@ const BailianPlanningDecisionTextFormat = `{"format":{"type":"json_schema","name
 	`{"type":"object","additionalProperties":false,"required":["mode","assistant_text","goal_summary"],"properties":{` +
 	`"mode":{"type":"string","enum":["CLARIFY","READY"]},"assistant_text":{"type":"string"},"goal_summary":{"type":"string"}}}}}`
 
-const BailianBriefProjectStepTextMaxRunes = 48
+const BailianBriefProjectStepTextMaxRunes = ProductPlanningTextMaxRunes
 
 const BailianBriefProjectStepTextFormat = `{"format":{"type":"json_schema","name":"decision","strict":true,"schema":` +
 	`{"type":"object","additionalProperties":false,"required":["mode","text"],"properties":{` +

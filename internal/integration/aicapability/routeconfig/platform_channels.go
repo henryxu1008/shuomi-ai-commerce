@@ -106,7 +106,8 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 					return nil, err
 				}
 				for _, model := range publication.TextModels {
-					if _, ok := s.textModelEvidence(ctx, row.Registration.Template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL, model.PriceID); ok {
+					evidence, ok := s.textModelEvidence(ctx, row.Registration.Template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL, model.PriceID)
+					if ok && (model.ProductPlanningContract == "" || model.ProductPlanningContract == evidence.ProductPlanningContract) {
 						v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
 					}
 				}
@@ -229,7 +230,7 @@ func (s *PlatformChannels) admitted(ctx context.Context, org string, ref d.Model
 				hidden.reason = "PLATFORM_BINDING_REPLACED"
 				return hidden, nil
 			}
-			return s.resolveTextModelForScope(ctx, org, p.ConnectionID, model, optionalScope)
+			return s.resolveTextModelForScope(ctx, org, p.ConnectionID, model, optionalScope, false)
 		}
 		return hidden, nil
 	}

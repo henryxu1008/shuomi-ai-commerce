@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
@@ -24,7 +26,8 @@ func (r PlatformChannel) Validate(connection string) error {
 	}
 	seen := map[string]bool{}
 	for _, m := range r.TextModels {
-		if m.Validate() != nil || !ValidFact(m.Version, 128) || !ValidFact(m.PublicationVersion, 128) || seen[m.Model] {
+		if m.Validate() != nil || !ValidFact(m.Version, 128) || !ValidFact(m.PublicationVersion, 128) || seen[m.Model] ||
+			m.ProductPlanningContract != "" && m.ProductPlanningContract != aicapability.ProductPlanningSchemaVersion {
 			return ErrInvalid
 		}
 		seen[m.Model] = true

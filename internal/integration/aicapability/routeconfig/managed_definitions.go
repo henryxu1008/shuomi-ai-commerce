@@ -108,6 +108,7 @@ type modelDefinitions struct {
 	reason      string
 	model       string
 
+	productPlanningContract       string
 	verifiedShortTaskPriceVersion string
 	optionalScope                 d.Scope
 }

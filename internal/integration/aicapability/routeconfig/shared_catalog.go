@@ -406,6 +406,10 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			}
 			q.TextProfiles[def.Scope.Capability] = p
 			components = append(components, governed.ComponentExecutionBinding(p))
+			if def.ProductPlanningReady {
+				q.ProductPlanningReady = true
+				components = append(components, aicapability.ProductPlanningSchemaVersion)
+			}
 			if q.Text == nil {
 				q.Text = &p
 			}
@@ -573,5 +577,7 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
 	p.RoutingPolicyVersion = digest
-	return governed.RoutePolicy{CredentialOwner: q.CredentialOwner, Profile: p, AdmittedCredentialVersion: p.CredentialVersion, AdmittedEndpointIdentityDigest: p.EndpointIdentityDigest}, nil
+	return governed.RoutePolicy{CredentialOwner: q.CredentialOwner, Profile: p,
+		ProductPlanningReady:      q.ProductPlanningReady && key.Operation == aicapability.OperationAIWorkbenchChatPlan,
+		AdmittedCredentialVersion: p.CredentialVersion, AdmittedEndpointIdentityDigest: p.EndpointIdentityDigest}, nil
 }

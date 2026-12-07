@@ -26,6 +26,7 @@ const (
 // one capability. The admitted version is bound after restricted provisioning.
 type RoutePolicy struct {
 	CredentialOwner                string `json:"-"`
+	ProductPlanningReady           bool   `json:"-"`
 	Profile                        aicapability.ModelProfile
 	AdmittedCredentialVersion      string
 	AdmittedEndpointIdentityDigest string
@@ -73,7 +74,7 @@ func NewOrganizationRouteResolver(credentials credential.SecretReader, policies 
 	}
 	frozen := make(map[RouteKey]RoutePolicy, len(policies))
 	for key, policy := range policies {
-		if policy.CredentialOwner != "" || policy.Profile.BillingMode != "" || key.OrganizationID == "" || len(key.OrganizationID) > 128 ||
+		if policy.CredentialOwner != "" || policy.ProductPlanningReady || policy.Profile.UsesProductPlanning() || policy.Profile.BillingMode != "" || key.OrganizationID == "" || len(key.OrganizationID) > 128 ||
 			!aicapability.SupportsObservedUsageFailure(key.Operation) ||
 			policy.AdmittedEndpointIdentityDigest == "" {
 			return nil, ErrInvalid
@@ -118,6 +119,18 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	policy.Profile = policy.ShapeProfile()
+	if input.ProductPlanning {
+		if r.current == nil || policy.CredentialOwner != credential.PlatformOwner || !policy.ProductPlanningReady ||
+			input.Operation != aicapability.OperationAIWorkbenchChatPlan || !SupportsProductPlanning(policy.Profile) ||
+			input.ChatTextSkill || input.ChatProjectStep || input.ChatGeneralProduct || input.ChatGeneralProductFacts ||
+			input.Profile.AdapterPolicyVersion != "" && !input.Profile.UsesProductPlanning() {
+			return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
+		}
+		policy.Profile.PromptVersion = aicapability.ProductPlanningPromptVersion
+		policy.Profile.OutputSchemaVersion = aicapability.ProductPlanningSchemaVersion
+	} else if input.Profile.UsesProductPlanning() || policy.Profile.UsesProductPlanning() {
+		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
+	}
 	// Saved personal text skills share the planning budget but keep their
 	// original protocol. The same typed input selects it at quote and send.
 	frozen, hasFrozenPlanning := aicapability.LookupBailianPlanningPolicy(input.Profile.AdapterPolicyVersion)
@@ -210,7 +223,8 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	default:
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
-	route := QualifiedRoute{CredentialOwner: policy.CredentialOwner, Profile: policy.Profile, Endpoint: m.BaseURL, APIKey: row.APIKey}
+	route := QualifiedRoute{CredentialOwner: policy.CredentialOwner, Profile: policy.Profile, Endpoint: m.BaseURL, APIKey: row.APIKey,
+		ProductPlanningReady: policy.ProductPlanningReady}
 	if !sameRoute(route, route) {
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
@@ -229,7 +243,26 @@ func SupportsBailianGeneralProductPlanning(profile aicapability.ModelProfile) bo
 	return ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatPlan)
 }
 
+// SupportsProductPlanning selects implemented Responses protocols. A route
+// still needs exact registered model, tariff, credential and deployed evidence.
+func SupportsProductPlanning(p aicapability.ModelProfile) bool {
+	switch AdapterKind(p.AdapterKind) {
+	case AdapterOpenAIResponses:
+		return p.AdapterPolicyVersion == OpenAIResponsesPolicy
+	case AdapterGRSaiResponses:
+		return p.AdapterPolicyVersion == GRSaiResponsesPolicy
+	case AdapterBailianResponses:
+		return p.AdapterPolicyVersion == BailianShortBusinessPolicy
+	}
+	return false
+}
+
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	if p.PromptVersion == aicapability.ProductPlanningPromptVersion || p.OutputSchemaVersion == aicapability.ProductPlanningSchemaVersion {
+		if !p.UsesProductPlanning() || operation != aicapability.OperationAIWorkbenchChatPlan || !SupportsProductPlanning(p) {
+			return false
+		}
+	}
 	// This adapter policy is only available through the platform verification owner.
 	if p.AdapterPolicyVersion == BailianShortTaskVerificationPolicy {
 		return false
