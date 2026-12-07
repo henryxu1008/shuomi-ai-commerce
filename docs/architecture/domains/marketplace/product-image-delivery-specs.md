@@ -1,12 +1,10 @@
 # 通用商品图片交付文件
 
-[#1643](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1643) · Independent Architecture · **IMPLEMENTATION_READY**。现状核对基线为 `15d4d270d904af3106c476a35de927b393c12c85`。
+> **现行三图交付与基础处理合同（v1）。** #1643 已关闭，#1647 已合并；[M185 工作台三图试用](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1643#issuecomment-7340621812) 与 [撤权及三方恢复](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1643#issuecomment-7344074077) 已完成。1–12 张自选增量见 [v2 多图交付](product-image-delivery-batch.md)，保留 v1 请求、渲染版本、字节及回执。Shopify 送达另走 [新草稿](shopify-draft-approved-image-transfer.md) 或 [已有草稿](shopify-draft-image-sync.md)。开源引擎 #1822 仅评估，不改变原 renderer。原设计准入见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/marketplace/product-image-delivery-specs.md#L3-L9)。
 
 ## 用户结果和首版范围
 
-运营在现有商品图片工作台确定主图、使用场景和细节特写的素材来源。已有实拍可直接使用或加工，确实缺少画面时才选择生成。运营查看实际文件后确认，下载一套三张 1024 × 1024 PNG。按照[文件交付阶段决定](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1645#issuecomment-7333215985)和[用户确认的按图位选材方向](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1643#issuecomment-7337324575)推进。
-
-首版覆盖自有商品的通用素材，在同一已固定的原商品版本上处理三图。复用现有生成入口和已通过的候选。成品通过工作台下载。Shopify 草稿交付、变体配图、竖版交付额外规格、其他平台、批量加工和自由修图沿后续所需范围推进。此前提出的 Shopify 方图和通用竖版规格查阅[历史方案](https://github.com/henryxu1008/shuomi-ai-commerce/blob/815f335461e269b001aa114ff81db9628b18c9f4/docs/architecture/domains/marketplace/product-image-delivery-specs.md)。Legacy decision 为 N/A，历史候选、采用回执和生成、计费事实沿各自版本读取。
+运营从同一已固定商品版本选择主图、使用场景与细节特写，逐图预览、确认并下载三张 1024 × 1024 PNG。已有素材直接使用或加工，缺画面才沿独立生成计划报价并确认。其他尺寸、跨商品批量及自由修图不由本合同准入。
 
 ## 工作台流程
 
@@ -63,9 +61,4 @@ Asset 数据库由原 Product Asset 运维备份职责覆盖新表。私有对�
 
 ## 验收与状态
 
-- [M185 文件证据](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1645#issuecomment-7337278840)为真实实拍的主图补边、局部特写和已通过场景，三张离线 1024 × 1024 PNG 已逐张解码和核对摘要。真实首轮生图与扣费原记录保留。该证据仅覆盖当前离线文件和审图。[历史方图、竖版与损坏文件证据](product-image-delivery-specs-offline.md)保留。
-- 实现后从现有自有商品图片入口复现 M185 的三种操作。核对实际预览、确认后刷新找回、三张文件顺序以及下载摘要逐项一致。已有首轮场景可用于不新增扣费的验收。同看确认失败后的修正入口、已确认文件读回和窄屏键盘可操作性。
-- 批内关注权限撤销及跨企业/跨商品引用、并行同键同内容和不同内容、确认应答丢失、重启回执查回、无效格式或越界及超限、候选身份和输入字节变更。操作者确认主体完整及可核实细节。
-- 2026-12-02 独立架构复核通过。复核绑定状态更新前的设计文件 SHA-256 `f3fbef66afb79fd3e82d0222591d9789c3b05efd60d03721e4b4371dd72dbc32`。复核确认人工权限、容量重放和私有保留已达到开工条件。
-- 当前实现的合成用例覆盖预览字节进入 ZIP、原编号恢复、工作台查回和 Asset 运行角色的状态列写权限。以 [M185 原始实拍](https://commons.wikimedia.org/wiki/File:Logitech_M185_mouse_HS05.jpg) 对实际处理器做的离线核对，主图补边 801,421 B，特写裁切 1,231,717 B，均为 1024 × 1024 PNG。实拍作者 Hayden Schiff，许可为 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
-- 新版本的真实私有存储与三方恢复、M185 工作台整套操作和最终用户验收仍待试用。
+原验收清单、评审、离线 M185 及许可归属见 [原固定合同与证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/marketplace/product-image-delivery-specs.md#L66-L71) 与 [历史离线证据](product-image-delivery-specs-offline.md)。[36522 M185 三图实际预览、保存、刷新和下载](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1643#issuecomment-7340621812)，新增生成 0 次；[真实隔离成员撤权、Asset/容量/私有对象恢复](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1643#issuecomment-7344074077)，同一编号原 ZIP 恢复、容量仅记一次。[#1647 合并与 CI](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1643#issuecomment-7343583285)。整批质量、人工时间及客户交期仍由 #1645 跟踪。
