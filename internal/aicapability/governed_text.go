@@ -253,6 +253,12 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			input.Profile.BillingMode != ModelPlatformPoints || input.Image != nil || len(input.Images) != 0) {
 		return TextQuote{}, ErrTextEnvelope
 	}
+	sellingPointsOperation := input.Profile.ProjectSellingPointsOperation()
+	if input.Profile.HasProjectSellingPointsVersion() && (sellingPointsOperation != input.Operation ||
+		input.ProductPlanning || input.ChatTextSkill || input.ChatProjectStep || input.ChatGeneralProduct || input.ChatGeneralProductFacts ||
+		input.Profile.BillingMode != ModelPlatformPoints || input.Image != nil || len(input.Images) != 0) {
+		return TextQuote{}, ErrTextEnvelope
+	}
 	if input.ChatTextSkill && (input.Operation != OperationAIWorkbenchChatPlan || input.Image != nil) {
 		return TextQuote{}, ErrTextEnvelope
 	}
@@ -308,6 +314,10 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if input.ProductPlanning {
 		promptBound += int64(len(ProductPlanningTextFormat))
 		wireBound += len(ProductPlanningTextFormat)
+	}
+	if format := ProjectSellingPointsFormat(sellingPointsOperation); format != "" {
+		promptBound += int64(len(format))
+		wireBound += len(format)
 	}
 	if format := BailianProjectPlanFormat(input.Profile.AdapterPolicyVersion); format != "" {
 		if input.Profile.AdapterPolicyVersion == BailianOptionalProjectPlanPolicy &&

@@ -200,7 +200,8 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		if !content && agentconfig.StoredTitleVersion("v1.0.0", existing.State.Request.PolicyVersion, existing.State.Request.PromptVersion) {
 			input.AgentVersion = "v1.0.0"
 		}
-		if content && agentconfig.IsBailianContentPrompt(existing.State.Request.PromptVersion) {
+		if content && (agentconfig.IsBailianContentPrompt(existing.State.Request.PromptVersion) ||
+			agentconfig.SharedProjectSellingPoints(existing.State.Request)) {
 			input.Request.PromptVersion = existing.State.Request.PromptVersion
 		}
 		if method != nil {
@@ -259,14 +260,22 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	if a.selectTitleProfile == nil {
 		return agent.Request{}, agent.ErrUnavailable
 	}
-	profile, err := a.selectTitleProfile(ctx, scope.OrganizationID)
-	if !workbench.Absent() {
-		profile = agentconfig.ScopedContentProfileForPrompt(profile, expectedProfile.PromptVersion)
+	var profile aicapability.ModelProfile
+	if expectedProfile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision {
+		if !content || !request.ManualReviewOnly || !workbench.Valid() || selection.SellingPointsCount == 0 {
+			return agent.Request{}, agent.ErrInvalid
+		}
+		profile, err = a.projectSellingPointsProfile(ctx, scope.OrganizationID)
+	} else {
+		profile, err = a.selectTitleProfile(ctx, scope.OrganizationID)
+		if !workbench.Absent() {
+			profile = agentconfig.ScopedContentProfileForPrompt(profile, expectedProfile.PromptVersion)
+		}
 	}
 	if err != nil || profile.Validate() != nil || (expectedProfile.Validate() == nil && profile != expectedProfile) {
 		return agent.Request{}, agent.ErrUnavailable
 	}
-	if content && agentconfig.IsBailianContentPrompt(profile.PromptVersion) {
+	if content && (agentconfig.IsBailianContentPrompt(profile.PromptVersion) || profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision) {
 		input.Request.PromptVersion = profile.PromptVersion
 	}
 	input.ExecutionModelProfile = profile

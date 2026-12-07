@@ -22,9 +22,10 @@ type PlatformTextModel struct {
 	PlatformTextModelInput
 	// Set by the publication owner from exact verification evidence. An
 	// unverified revision must not make this model fall back to a legacy plan.
-	ProductPlanningContract string `json:"productPlanningContract,omitempty"`
-	Version                 string `json:"version"`
-	PublicationVersion      string `json:"publicationVersion"`
+	ProjectSellingPointsContract string `json:"projectSellingPointsContract,omitempty"`
+	ProductPlanningContract      string `json:"productPlanningContract,omitempty"`
+	Version                      string `json:"version"`
+	PublicationVersion           string `json:"publicationVersion"`
 }
 
 func (m PlatformTextModelInput) Validate() error {

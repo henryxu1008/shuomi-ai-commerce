@@ -60,6 +60,15 @@ func validTextConfigurationRequest(id string, request agent.Request) bool {
 	return request.ContentSelection.Absent() && request.ValidContentSelection() && agentconfig.Platform(request.Binding.TargetPlatform)
 }
 
+func validProjectSellingPointsConfiguration(id string, request agent.Request, profile aicapability.ModelProfile, baseID string, template *agentconfig.TemplateRef) bool {
+	if request.ContentSelection.SellingPointsCount == 0 && request.PromptVersion != aicapability.ProjectSellingPointsContentPromptVersion &&
+		!profile.HasProjectSellingPointsVersion() {
+		return true
+	}
+	return id == agentconfig.ContentAgentID && agentconfig.SharedProjectSellingPoints(request) &&
+		profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision && baseID == "" && template == nil
+}
+
 func snapshotQuery(db *gorm.DB, s agent.Scope, r agent.Request, agentID string) *gorm.DB {
 	if agentID == agentconfig.MaterialsAgentID || agentID == agentconfig.ImageAgentID && r.PolicyVersion == agentconfig.ImageAnalysisPolicyVersion {
 		// Prepare holds this Agent's existing row lock. Purpose and base are
@@ -124,6 +133,9 @@ func validStoredTextConfiguration(v agentconfig.Snapshot) bool {
 		request.PromptVersion = agentconfig.TitlePromptVersion
 		return validTextConfigurationRequest(v.AgentID, request)
 	}
+	if !validProjectSellingPointsConfiguration(v.AgentID, v.Request, v.ExecutionModelProfile, v.KnowledgeBaseID, v.Template) {
+		return false
+	}
 	if v.AgentID != agentconfig.MaterialsAgentID {
 		return validTextConfigurationRequest(v.AgentID, v.Request) && validMaterialsTextConfiguration(v.AgentID, v.AgentVersion, v.KnowledgeBaseID, v.ExecutionModelProfile)
 	}
@@ -170,6 +182,9 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	if !scopeOK(c.Scope) || !agentconfig.UUID(c.Request.Key) || !c.Request.Binding.Valid() || !validTextConfigurationRequest(c.AgentID, c.Request) || !agent.ValidID(c.AgentID) || !agent.ValidID(c.AgentVersion) || !c.Request.Limits.Valid() || !agent.ValidGoalSummary(c.Request.GoalSummary) || !agent.ValidID(c.Request.PolicyVersion) || !agent.ValidID(c.Request.PromptVersion) || !c.Request.ContextSnapshotRef.Absent() || !c.Request.ConfigurationSnapshotRef.Absent() || c.ExecutionModelProfile.Validate() != nil || (c.KnowledgeBaseID != "" && !agentconfig.UUID(c.KnowledgeBaseID)) {
+		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
+	}
+	if !validProjectSellingPointsConfiguration(c.AgentID, c.Request, c.ExecutionModelProfile, c.KnowledgeBaseID, c.Template) {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	if c.AgentID == agentconfig.ContentAgentID {

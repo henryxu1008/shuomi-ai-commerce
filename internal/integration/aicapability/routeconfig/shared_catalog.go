@@ -410,6 +410,11 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				q.ProductPlanningReady = true
 				components = append(components, aicapability.ProductPlanningSchemaVersion)
 			}
+			if def.ProjectSellingPointsPublished {
+				q.ProjectSellingPointsPublished = true
+				components = append(components, aicapability.ProjectSellingPointsContractVersion)
+			}
+			q.ProjectSellingPointsReady = q.ProjectSellingPointsReady || def.ProjectSellingPointsReady
 			if q.Text == nil {
 				q.Text = &p
 			}
@@ -578,6 +583,8 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 	}
 	p.RoutingPolicyVersion = digest
 	return governed.RoutePolicy{CredentialOwner: q.CredentialOwner, Profile: p,
-		ProductPlanningReady:      q.ProductPlanningReady && key.Operation == aicapability.OperationAIWorkbenchChatPlan,
-		AdmittedCredentialVersion: p.CredentialVersion, AdmittedEndpointIdentityDigest: p.EndpointIdentityDigest}, nil
+		ProductPlanningReady:          q.ProductPlanningReady && key.Operation == aicapability.OperationAIWorkbenchChatPlan,
+		ProjectSellingPointsPublished: q.ProjectSellingPointsPublished,
+		ProjectSellingPointsReady:     q.ProjectSellingPointsReady,
+		AdmittedCredentialVersion:     p.CredentialVersion, AdmittedEndpointIdentityDigest: p.EndpointIdentityDigest}, nil
 }

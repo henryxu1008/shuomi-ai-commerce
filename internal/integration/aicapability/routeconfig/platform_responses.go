@@ -23,6 +23,7 @@ type PlatformTextEvidence struct {
 	CredentialReference           string                   `json:"credentialReference"`
 	Model                         string                   `json:"model"`
 	ProductPlanningContract       string                   `json:"productPlanningContract,omitempty"`
+	ProjectSellingPointsContract  string                   `json:"projectSellingPointsContract,omitempty"`
 	Version                       string                   `json:"version"`
 	Purposes                      []aicapability.Operation `json:"purposes"`
 	MaximumPromptTokens           int64                    `json:"maximumPromptTokens"`
@@ -38,15 +39,16 @@ type PlatformTextEvidence struct {
 type OpenAITextEvidence = StandardResponsesTextEvidence
 
 type StandardResponsesTextEvidence struct {
-	ConnectionID            string                   `json:"connectionId"`
-	CredentialReference     string                   `json:"credentialReference"`
-	Model                   string                   `json:"model"`
-	ProductPlanningContract string                   `json:"productPlanningContract,omitempty"`
-	ServiceTier             string                   `json:"serviceTier"`
-	Version                 string                   `json:"version"`
-	Purposes                []aicapability.Operation `json:"purposes"`
-	MaximumPromptTokens     int64                    `json:"maximumPromptTokens"`
-	MaximumCompletionTokens int64                    `json:"maximumCompletionTokens"`
+	ConnectionID                 string                   `json:"connectionId"`
+	CredentialReference          string                   `json:"credentialReference"`
+	Model                        string                   `json:"model"`
+	ProductPlanningContract      string                   `json:"productPlanningContract,omitempty"`
+	ProjectSellingPointsContract string                   `json:"projectSellingPointsContract,omitempty"`
+	ServiceTier                  string                   `json:"serviceTier"`
+	Version                      string                   `json:"version"`
+	Purposes                     []aicapability.Operation `json:"purposes"`
+	MaximumPromptTokens          int64                    `json:"maximumPromptTokens"`
+	MaximumCompletionTokens      int64                    `json:"maximumCompletionTokens"`
 }
 
 type BailianTextEvidence struct {
@@ -141,7 +143,7 @@ func validStandardTextEvidence(row StandardResponsesTextEvidence, model string) 
 		strings.HasPrefix(row.CredentialReference, "channel-credential-v1:") && row.Model == model && row.ServiceTier == "default" &&
 		d.ValidFact(row.Version, 128) && row.MaximumPromptTokens >= 1 && row.MaximumPromptTokens <= 272000 &&
 		row.MaximumCompletionTokens >= 16 && row.MaximumCompletionTokens <= 4096 && validResponsesPurposes(row.Purposes) &&
-		validProductPlanningEvidence(row.ProductPlanningContract, row.Purposes)
+		validProductPlanningEvidence(row.ProductPlanningContract, row.Purposes) && validProjectSellingPointsEvidence(row.ProjectSellingPointsContract, row.Purposes)
 }
 
 func (row StandardResponsesTextEvidence) qualification() PlatformTextEvidence {
@@ -149,6 +151,7 @@ func (row StandardResponsesTextEvidence) qualification() PlatformTextEvidence {
 		ConnectionID: row.ConnectionID, CredentialReference: row.CredentialReference, Model: row.Model,
 		Version: row.Version, Purposes: row.Purposes, MaximumPromptTokens: row.MaximumPromptTokens,
 		MaximumCompletionTokens: row.MaximumCompletionTokens, ProductPlanningContract: row.ProductPlanningContract,
+		ProjectSellingPointsContract: row.ProjectSellingPointsContract,
 	}
 }
 
@@ -183,12 +186,19 @@ func ValidatePlatformTextEvidence(rows []PlatformTextEvidence) error {
 			!d.ValidFact(row.Version, 128) || row.MaximumPromptTokens < 1 || row.MaximumPromptTokens > 272000 ||
 			row.MaximumCompletionTokens < 1 || row.MaximumCompletionTokens > 4096 ||
 			row.InputMicrosPerMillion <= 0 || row.OutputMicrosPerMillion <= 0 ||
-			!validResponsesPurposes(row.Purposes) || !validProductPlanningEvidence(row.ProductPlanningContract, row.Purposes) || seen[key] {
+			!validResponsesPurposes(row.Purposes) || !validProductPlanningEvidence(row.ProductPlanningContract, row.Purposes) ||
+			!validProjectSellingPointsEvidence(row.ProjectSellingPointsContract, row.Purposes) || seen[key] {
 			return d.ErrInvalid
 		}
 		seen[key] = true
 	}
 	return nil
+}
+
+func validProjectSellingPointsEvidence(contract string, purposes []aicapability.Operation) bool {
+	return contract == "" || contract == aicapability.ProjectSellingPointsContractVersion &&
+		slices.Contains(purposes, aicapability.OperationAIWorkbenchChatPlan) &&
+		slices.Contains(purposes, aicapability.OperationProductContentDecision)
 }
 
 func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.CredentialReader, input PlatformPublishInput, revision, template string) (d.Payload, error) {
@@ -220,8 +230,10 @@ func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.Credential
 		if err != nil {
 			return d.Payload{}, err
 		}
-		if model.ProductPlanningContract == "" && resolved.productPlanningContract != "" {
+		if model.ProductPlanningContract != resolved.productPlanningContract && resolved.productPlanningContract != "" ||
+			model.ProjectSellingPointsContract != resolved.projectSellingPointsContract && resolved.projectSellingPointsContract != "" {
 			model.ProductPlanningContract = resolved.productPlanningContract
+			model.ProjectSellingPointsContract = resolved.projectSellingPointsContract
 			model.Version, model.PublicationVersion = revision, revision
 			release.TextModels[i] = model
 			resolved, err = s.resolveTextModelForScope(ctx, org, connection, model, d.Scope{}, false)
@@ -346,6 +358,17 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 	result.verifiedShortTaskPriceVersion = evidence.verifiedShortTaskPriceVersion
 	ref := model.Reference(connection)
 	scopes := managed.Catalog.sharedScopes(org)
+	if optionalScope == (d.Scope{}) {
+		result.projectSellingPointsContract = model.ProjectSellingPointsContract
+		hasPlanning := slices.Contains(scopes, d.Scope{OrganizationID: org, Capability: string(aicapability.OperationAIWorkbenchChatPlan)})
+		hasExecution := slices.Contains(scopes, d.Scope{OrganizationID: org, Capability: string(aicapability.OperationProductContentDecision)})
+		sellingPointsEvidence := hasPlanning && hasExecution && evidence.ProjectSellingPointsContract == aicapability.ProjectSellingPointsContractVersion &&
+			(adapter != governed.AdapterBailianResponses || result.verifiedShortTaskPriceVersion != "")
+		if publishing && result.projectSellingPointsContract == "" && sellingPointsEvidence {
+			result.projectSellingPointsContract = evidence.ProjectSellingPointsContract
+		}
+		result.projectSellingPointsReady = sellingPointsEvidence && result.projectSellingPointsContract == evidence.ProjectSellingPointsContract
+	}
 	required := aicapability.OperationAIWorkbenchChatPlan
 	if optionalScope != (d.Scope{}) {
 		scopes = []d.Scope{optionalScope}
@@ -429,8 +452,9 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 			CredentialOwner: credential.PlatformOwner, ConnectionProvider: provider, Manufacturer: manufacturer,
 			ConnectionEndpoint: endpoint, Region: region, ServiceType: "standard-sync",
 			Channel: channel, PriceID: model.PriceID, ReferenceVersion: ref.Version,
-			ProductPlanningReady: productPlanning,
-			BoundEvidenceVersion: evidence.Version, MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints})
+			ProductPlanningReady: productPlanning, ProjectSellingPointsPublished: result.projectSellingPointsContract != "",
+			ProjectSellingPointsReady: result.projectSellingPointsReady,
+			BoundEvidenceVersion:      evidence.Version, MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints})
 	}
 	if foundRequired {
 		result.reason = ""

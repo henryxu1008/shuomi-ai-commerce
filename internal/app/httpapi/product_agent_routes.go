@@ -239,7 +239,7 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 					return
 				}
 			}
-			if body.ManualReviewOnly && (!content || spec.action != "start") || content && spec.action == "start" && (body.ContentSelection == nil || !body.ContentSelection.Valid()) || (!content || spec.action != "start") && body.ContentSelection != nil {
+			if body.ManualReviewOnly && (!content || spec.action != "start") || content && spec.action == "start" && (body.ContentSelection == nil || !body.ContentSelection.Valid() || body.ContentSelection.SellingPointsCount != 0) || (!content || spec.action != "start") && body.ContentSelection != nil {
 				writeProductAgentError(c, agent.ErrInvalid)
 				return
 			}
@@ -419,7 +419,7 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 				return
 			}
 			result := productAgentResultDTO{RunID: state.RunID, RequestKey: key, OperationID: operationID, ProductKey: binding.ProductKey, CatalogVersion: binding.CatalogVersion, PublicationID: binding.PublicationID, TargetPlatform: binding.TargetPlatform, Phase: state.Phase, Revision: strconv.FormatUint(state.Revision, 10), StopReason: state.StopReason, HumanReviewRequired: true, Candidate: state.Candidate, Confidence: state.Confidence, Unresolved: state.Unresolved, Steps: []productAgentStepDTO{}, Tokens: state.Usage.Tokens, EstimatedCostMicros: state.Usage.CostMicros, Currency: state.Request.Limits.Currency, UsageStatus: "observed", CanSubmitReview: agentRunReviewable(state) && a.checkContentTitleSelection(state.Request.ContentSelection) == nil}
-			result.ContentSelection = state.Request.ContentSelection
+			result.ContentSelection = state.Request.ContentSelection.WithoutExecutionConstraints()
 			result.ImageAdvice = imageAdvice
 			result.CanResume = state.Phase == agent.Interrupted && currentAgentRequest(state)
 			if own {

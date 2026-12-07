@@ -57,6 +57,13 @@ func (p frozenSellingPlan) Decide(ctx context.Context, command aiworkbench.Plann
 func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
 	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, structuredPlanningOnly bool, oversized ...aiworkbench.TaskSelection) {
 	t.Helper()
+	runProjectExecutionFixture(t, actor, owner, routes, authDependencies, policy, chat, selection, calls, planningCalls, structuredPlanningOnly, nil, oversized...)
+}
+
+func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
+	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32,
+	structuredPlanningOnly bool, choose func(testing.TB, string), oversized ...aiworkbench.TaskSelection) {
+	t.Helper()
 	ctx := context.Background()
 	require.NoError(t, ps.InstallSchema(owner))
 	require.NoError(t, owner.Exec(`DROP TABLE ai_workbench_projects.execution_rounds;
@@ -171,6 +178,92 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 	var route governed.QualifiedRoute
 	if planner != nil {
 		route, _ = planner.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan})
+	}
+	if choose != nil {
+		func() {
+			originalBase := base
+			defer func() {
+				base = originalBase
+				choose(t, "first")
+			}()
+			seller := selection
+			seller.Parameters.Title, seller.Parameters.Description, seller.Parameters.SellingPoints = false, false, true
+			workbenchScope := aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
+			for index, model := range []string{"first", "second"} {
+				count := index + 1
+				choose(t, model)
+				var project pc.Receipt
+				require.NoError(t, json.Unmarshal(request("POST", originalBase+"/copy", uuid.NewString(), read(pc.StatusActive).Revision, struct{}{}, 200), &project))
+				base = ph.Base + "/" + project.ID
+				control(read(pc.StatusReady), "start", "", []int{0}, 200)
+				current := read(pc.StatusActive)
+				link := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
+				chatPath := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
+				message := map[string]any{"content": "Draft " + strconv.Itoa(count) + " English selling points from saved facts", "taskSelection": seller}
+				beforePlan := calls.Load()
+				key := uuid.NewString()
+				raw := request("POST", chatPath+"/messages", key, 0, message, 200)
+				var proposal struct{ ProposalID string }
+				require.NoError(t, json.Unmarshal(raw, &proposal))
+				require.NotEmpty(t, proposal.ProposalID, string(raw))
+				require.Contains(t, string(raw), `"sellingPointsCount":`+strconv.Itoa(count))
+				command, err := chat.store.GetCommand(actor, workbenchScope, key)
+				require.NoError(t, err)
+				var planning aicapability.ModelProfile
+				require.NoError(t, json.Unmarshal(command.ModelProfile, &planning))
+				require.Equal(t, aicapability.OperationAIWorkbenchChatPlan, planning.ProjectSellingPointsOperation())
+				frozen, err := chat.store.GetProposal(actor, workbenchScope, proposal.ProposalID)
+				require.NoError(t, err)
+				require.Equal(t, count, frozen.ContentSelection.SellingPointsCount)
+				var execution aicapability.ModelProfile
+				require.NoError(t, json.Unmarshal(frozen.ExecutionModelProfile, &execution))
+				require.Equal(t, aicapability.OperationProductContentDecision, execution.ProjectSellingPointsOperation())
+				require.Equal(t, planning.ModelID, execution.ModelID)
+				require.Equal(t, beforePlan+1, calls.Load())
+				confirm := chatPath + "/proposals/" + proposal.ProposalID + "/confirm"
+				var task struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(request("POST", confirm, uuid.NewString(), 0, nil, 200), &task))
+				require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.Task.State, task.Task.Reason)
+				require.Equal(t, beforePlan+2, calls.Load())
+				storedTask, err := chat.store.GetTask(actor, workbenchScope, task.Task.ID)
+				require.NoError(t, err)
+				run, err := chat.taskProjectionReader().Read(actor, workbenchScope, storedTask)
+				require.NoError(t, err)
+				require.NotNil(t, run.Run)
+				require.Equal(t, frozen.ContentSelection, run.Run.State.Request.ContentSelection)
+				require.True(t, run.Run.State.Request.ManualReviewOnly)
+				require.Len(t, run.Run.State.History, 1)
+				var audited canonicalinspect.Output
+				require.NoError(t, json.Unmarshal(run.Run.State.History[0].Output, &audited))
+				require.Len(t, audited.Snapshot.Sources, 1)
+				require.Len(t, run.Run.State.Candidate.Changes, 1)
+				require.Equal(t, []string{audited.Snapshot.Sources[0].Detail}, run.Run.State.Candidate.Changes[0].EvidenceIDs)
+				var reviewed struct{ Task workbenchTaskView }
+				taskPath := workbenchTaskBase + "/" + task.Task.ID
+				require.NoError(t, json.Unmarshal(request("POST", taskPath+"/review", uuid.NewString(), 0, nil, 200), &reviewed))
+				review := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)
+				require.Equal(t, "pending", review.State)
+				require.NotNil(t, review.Content)
+				require.Len(t, review.Content.After, 1)
+				var points []string
+				require.NoError(t, json.Unmarshal([]byte(review.Content.After[0].Value), &points))
+				require.Len(t, points, count)
+				require.Zero(t, review.Content.Selection.SellingPointsCount)
+				base = originalBase
+			}
+			choose(t, "withdraw second selling points")
+			resolver := planner.routes
+			operation := aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan}
+			currentRoute, err := resolver.Resolve(ctx, operation)
+			require.NoError(t, err)
+			require.True(t, currentRoute.ProductPlanningReady)
+			require.True(t, currentRoute.ProjectSellingPointsPublished)
+			require.False(t, currentRoute.ProjectSellingPointsReady)
+			operation.Profile = aicapability.ModelProfile{PromptVersion: aicapability.ProjectSellingPointsPlanPromptVersion, OutputSchemaVersion: aicapability.ProjectSellingPointsPlanSchemaVersion}
+			_, err = resolver.Resolve(ctx, operation)
+			require.ErrorIs(t, err, governed.ErrNotDispatched)
+		}()
+		before = calls.Load()
 	}
 	if route.ProductPlanningReady {
 		selection.Parameters.Title, selection.Parameters.Description, selection.Parameters.SellingPoints = true, false, false

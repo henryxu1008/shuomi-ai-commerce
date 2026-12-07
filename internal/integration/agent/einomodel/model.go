@@ -45,29 +45,30 @@ const (
 type WorkbenchContextReader func(context.Context, agent.ExecutionIdentity, agent.WorkbenchContextRef, string, agent.Binding, bool) (any, error)
 
 type AgentTextModel struct {
-	workbench          WorkbenchContextReader
-	research           bool
-	researchAdmission  ResearchModelAdmission
-	researchDispatch   func(context.Context, agent.ModelInput) error
-	diagnosis          bool
-	diagnosisAdmission DiagnosisModelAdmission
-	diagnosisDispatch  func(context.Context, agent.ModelInput) error
-	selection          bool
-	selectionAdmission SelectionModelAdmission
-	selectionDispatch  func(context.Context, agent.ModelInput) error
-	skills             SkillContext
-	content            bool
-	materials          bool
-	materialsAdmission MaterialsModelAdmission
-	materialsDispatch  func(context.Context, agent.ModelInput) error
-	knowledge          KnowledgeContext
-	executor           TextExecutor
-	snapshots          SnapshotReader
-	selectProfile      func(context.Context, string) (aicapability.ModelProfile, error)
-	routeReadiness     func(context.Context, string) TextRouteReadiness
-	tools              []commercetool.ToolRef
-	freshIdentity      func(context.Context) (authidentity.AuthenticatedIdentity, error)
-	executionResolver  func(context.Context) (agent.ExecutionIdentity, error)
+	workbench                  WorkbenchContextReader
+	research                   bool
+	researchAdmission          ResearchModelAdmission
+	researchDispatch           func(context.Context, agent.ModelInput) error
+	diagnosis                  bool
+	diagnosisAdmission         DiagnosisModelAdmission
+	diagnosisDispatch          func(context.Context, agent.ModelInput) error
+	selection                  bool
+	selectionAdmission         SelectionModelAdmission
+	selectionDispatch          func(context.Context, agent.ModelInput) error
+	skills                     SkillContext
+	content                    bool
+	materials                  bool
+	materialsAdmission         MaterialsModelAdmission
+	materialsDispatch          func(context.Context, agent.ModelInput) error
+	knowledge                  KnowledgeContext
+	executor                   TextExecutor
+	snapshots                  SnapshotReader
+	selectProfile              func(context.Context, string) (aicapability.ModelProfile, error)
+	selectSellingPointsProfile func(context.Context, string) (aicapability.ModelProfile, error)
+	routeReadiness             func(context.Context, string) TextRouteReadiness
+	tools                      []commercetool.ToolRef
+	freshIdentity              func(context.Context) (authidentity.AuthenticatedIdentity, error)
+	executionResolver          func(context.Context) (agent.ExecutionIdentity, error)
 }
 
 func NewAgentTextModel(executor TextExecutor, snapshots SnapshotReader,
@@ -192,10 +193,15 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		return p, agent.ErrUnavailable
 	}
 	p.profile = snapshot.ExecutionModelProfile
+	sharedSellingPoints := agentconfig.SharedProjectSellingPoints(snapshot.Request)
+	if (p.profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision) != sharedSellingPoints ||
+		in.ContentSelection.SellingPointsCount != 0 && !sharedSellingPoints {
+		return p, agent.ErrUnavailable
+	}
 	if previewEvidence != nil && (len(in.History) != 0 || !json.Valid(previewEvidence)) {
 		return p, agent.ErrInvalid
 	}
-	if previewEvidence != nil && in.PromptVersion != agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion &&
+	if previewEvidence != nil && !sharedSellingPoints && in.PromptVersion != agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion &&
 		(!m.content || in.PromptVersion != agentconfig.BailianScopedContentPromptVersion ||
 			in.Binding.ContextKind != contentagent.OwnProductContext || in.Binding.TargetPlatform != "product" ||
 			!in.WorkbenchContextRef.Valid() || !in.ContentSelection.DescriptionOnly() || in.ContentSelection.TargetLanguage != "en-US" ||
@@ -206,7 +212,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	}
 	shortDescriptionPilot := in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion
 	sellingPointsPolicy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(in.PromptVersion)
-	projectSellingPoints := sellingPointsPolicy != ""
+	projectSellingPoints := sellingPointsPolicy != "" || sharedSellingPoints
 	boundedBailian := m.content && agentconfig.IsBailianContentPrompt(in.PromptVersion)
 	bailianPolicy := governed.BailianResponsesPolicy
 	if projectSellingPoints {
@@ -241,12 +247,20 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	if m.research && (p.profile.PromptVersion != agentconfig.ResearchPromptVersion || p.profile.OutputSchemaVersion != agentconfig.ResearchActionVersion) {
 		return p, agent.ErrUnavailable
 	}
-	if p.profile.Validate() != nil || m.content && (!agentconfig.ValidContentPrompt(p.profile.PromptVersion, in.WorkbenchContextRef) || p.profile.OutputSchemaVersion != agentconfig.ContentActionVersion) || m.materials && (p.profile.PromptVersion != agentconfig.MaterialsPromptVersion || p.profile.OutputSchemaVersion != agentconfig.MaterialsActionVersion) || m.selection && (p.profile.PromptVersion != agentconfig.SelectionPromptVersion || p.profile.OutputSchemaVersion != agentconfig.SelectionActionVersion) {
+	if p.profile.Validate() != nil || m.content && (!agentconfig.ValidContentPrompt(p.profile.PromptVersion, in.WorkbenchContextRef) || !sharedSellingPoints && p.profile.OutputSchemaVersion != agentconfig.ContentActionVersion) || m.materials && (p.profile.PromptVersion != agentconfig.MaterialsPromptVersion || p.profile.OutputSchemaVersion != agentconfig.MaterialsActionVersion) || m.selection && (p.profile.PromptVersion != agentconfig.SelectionPromptVersion || p.profile.OutputSchemaVersion != agentconfig.SelectionActionVersion) {
 		return p, agent.ErrUnavailable
 	}
-	current, err := m.selectProfile(p.ctx, identity.OrganizationID)
-	if !in.WorkbenchContextRef.Absent() {
-		current = agentconfig.ScopedContentProfileForPrompt(current, in.PromptVersion)
+	var current aicapability.ModelProfile
+	if sharedSellingPoints {
+		if m.selectSellingPointsProfile == nil {
+			return p, agent.ErrUnavailable
+		}
+		current, err = m.selectSellingPointsProfile(p.ctx, identity.OrganizationID)
+	} else {
+		current, err = m.selectProfile(p.ctx, identity.OrganizationID)
+		if !in.WorkbenchContextRef.Absent() {
+			current = agentconfig.ScopedContentProfileForPrompt(current, in.PromptVersion)
+		}
 	}
 	if err != nil || current != p.profile {
 		return p, agent.ErrUnavailable
@@ -299,7 +313,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 				return p, agent.ErrInvalid
 			}
 			observation.Output, err = contentagent.CanonicalTextEvidence(*observation)
-		} else if boundedBailian && in.History[i].Tool == contentagent.CanonicalEvidenceTool() {
+		} else if (boundedBailian || sharedSellingPoints) && in.History[i].Tool == contentagent.CanonicalEvidenceTool() {
 			observation := &in.History[i]
 			observation.Output, err = contentagent.CanonicalTextEvidence(*observation)
 		} else if m.content {
@@ -352,7 +366,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 			WorkContext any
 			Input       any
 		}{workContext, input})
-	} else if boundedBailian {
+	} else if boundedBailian || sharedSellingPoints {
 		var evidence []boundedContentEvidence
 		if previewEvidence != nil {
 			evidence = []boundedContentEvidence{{Tool: contentagent.CanonicalEvidenceTool(), Output: previewEvidence}}
@@ -366,13 +380,13 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 				evidence = append(evidence, boundedContentEvidence{Tool: observation.Tool, Output: observation.Output})
 			}
 		}
-		if sellingPointsPolicy == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy {
+		if sharedSellingPoints || sellingPointsPolicy == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy {
 			p.sellingPointSource, err = requireSellingPointSource(in.Binding, evidence)
 			if err != nil {
 				return p, err
 			}
 		}
-		prompt, err = boundedBailianPrompt(in, evidence, remaining, workContext, allowedTools, p.knowledge, p.skill)
+		prompt, err = boundedContentPrompt(in, evidence, remaining, workContext, allowedTools, p.knowledge, p.skill)
 	} else {
 		prompt, err = json.Marshal(struct {
 			WorkContext  any `json:",omitempty"`
@@ -428,6 +442,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	}
 	if projectSellingPoints {
 		system = projectSellingPointsInstructions(sellingPointsPolicy)
+		if sharedSellingPoints {
+			system = sharedProjectSellingPointsInstructions(in.ContentSelection.SellingPointsCount)
+		}
 	} else if shortDescriptionPilot {
 		system = shortDescriptionPilotSystem
 	} else if m.content {
@@ -486,19 +503,28 @@ func (m *AgentTextModel) QuoteInitialDescriptionPoints(ctx context.Context, in a
 // QuoteInitialSingleSourceSellingPoints validates the confirmation quote with
 // the authorized projection. The runtime still requires its audited read.
 func (m *AgentTextModel) QuoteInitialSingleSourceSellingPoints(ctx context.Context, in agent.ModelInput, canonicalText json.RawMessage) error {
-	if len(canonicalText) == 0 || in.PromptVersion != agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion {
+	if len(canonicalText) == 0 || in.PromptVersion != agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion &&
+		in.PromptVersion != aicapability.ProjectSellingPointsContentPromptVersion {
 		return agent.ErrInvalid
 	}
 	_, err := m.prepare(ctx, in, canonicalText)
 	return err
 }
 
+func (m *AgentTextModel) WithProjectSellingPointsProfile(selectProfile func(context.Context, string) (aicapability.ModelProfile, error)) {
+	m.selectSellingPointsProfile = selectProfile
+}
+
 func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {
 	result := agent.ModelResult{InvocationID: in.InvocationID}
-	projectSellingPoints := agentconfig.IsBailianProjectSellingPointsPrompt(in.PromptVersion)
+	sharedSellingPoints := in.PromptVersion == aicapability.ProjectSellingPointsContentPromptVersion
+	projectSellingPoints := sharedSellingPoints || agentconfig.IsBailianProjectSellingPointsPrompt(in.PromptVersion)
 	sellingPointsPolicy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(in.PromptVersion)
 	shortSellingPointsCount := aicapability.BailianShortSellingPointsCount(sellingPointsPolicy)
-	bindSingleSource := sellingPointsPolicy == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy
+	if sharedSellingPoints {
+		shortSellingPointsCount = in.ContentSelection.SellingPointsCount
+	}
+	bindSingleSource := sharedSellingPoints || sellingPointsPolicy == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy
 	var sellingPointSources map[string]bool
 	if projectSellingPoints {
 		canonicalReads := 0
@@ -542,7 +568,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 			action, decodeErr = decodeProjectSellingPointsForCount(raw, shortSellingPointsCount)
 			if decodeErr == nil && bindSingleSource && action.Kind == "propose" {
 				change := &action.Candidate.Changes[0]
-				if len(change.EvidenceIDs) != 1 || change.EvidenceIDs[0] != aicapability.BailianSellingPointsSourceAlias {
+				if len(change.EvidenceIDs) != 1 || change.EvidenceIDs[0] != aicapability.ProjectSellingPointsSourceAlias {
 					decodeErr = sellingPointsOutputError("evidence_ids", "invalid_source_alias")
 				} else {
 					change.EvidenceIDs[0] = p.sellingPointSource

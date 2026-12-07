@@ -123,10 +123,13 @@ func marshalProductReviewProjection(view review.View, projection *productKnowled
 	}
 	if view.Content != nil {
 		dto.SchemaVersion, dto.Coverage = productContentReviewSchemaVersion, productContentReviewCoverage
-		dto.Content = view.Content
+		content := *view.Content
+		content.Selection = content.Selection.WithoutExecutionConstraints()
+		dto.Content = &content
 		if view.Execution != nil {
 			execution := *view.Execution
 			execution.WorkbenchContextRef = agent.WorkbenchContextRef{}
+			execution.ContentSelection = execution.ContentSelection.WithoutExecutionConstraints()
 			dto.Execution = &execution
 		}
 	}
@@ -248,7 +251,7 @@ func marshalProductReviewPage(page review.Page) ([]byte, error) {
 		items[index] = productReviewCollectionItemDTO{ProposalID: item.ID, ProductKey: item.ProductKey, BaseVersion: strconv.FormatUint(item.BaseVersion, 10), ProposalRevision: strconv.FormatUint(item.Revision, 10), State: item.State}
 		items[index].WorkbenchScoped = item.Execution != nil && !item.Execution.WorkbenchContextRef.Absent()
 		if !item.ContentSelection.Absent() {
-			selection := item.ContentSelection
+			selection := item.ContentSelection.WithoutExecutionConstraints()
 			items[index].ContentSelection = &selection
 			content = true
 		}

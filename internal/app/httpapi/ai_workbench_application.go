@@ -27,6 +27,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
 type AIWorkbenchDependencies struct {
@@ -402,17 +403,6 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if frozen != nil {
 		executionProfile = scopedWorkbenchContentProfile(executionProfile, projectStep, input.WorkScope(), agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion)
 	}
-	if agentconfig.IsBailianProjectSellingPointsPrompt(executionProfile.PromptVersion) {
-		evidence, readErr := p.agent.workbenchCanonicalText(ctx, agent.ExecutionIdentity{
-			OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
-		}, binding)
-		if readErr != nil {
-			return nil, readErr
-		}
-		if limitErr := texteino.CheckProjectSellingPointsEvidenceLimit(executionProfile, evidence); limitErr != nil {
-			return nil, limitErr
-		}
-	}
 	routeInput := aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan}
 	route, routeErr := p.routes.Resolve(ctx, routeInput)
 	if routeErr != nil {
@@ -420,7 +410,28 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	profile := route.Profile
 	work := input.WorkScope()
-	if route.ProductPlanningReady && einoplanner.SupportsProductPlanningScope(frozen, work) && (frozen.Scope.Kind != "project" || projectStep) {
+	if route.ProjectSellingPointsPublished && projectStep && work.TaskSelection != nil && work.TaskSelection.Parameters.SellingPointsOnly() {
+		if !route.ProjectSellingPointsReady || input.UseRecentProjectHistory || !einoplanner.SupportsProjectSellingPointsPlanning(frozen, work) {
+			return unavailable()
+		}
+		routeInput.Profile = aicapability.ModelProfile{PromptVersion: aicapability.ProjectSellingPointsPlanPromptVersion,
+			OutputSchemaVersion: aicapability.ProjectSellingPointsPlanSchemaVersion}
+		route, routeErr = p.routes.Resolve(ctx, routeInput)
+		if routeErr != nil {
+			return unavailable()
+		}
+		profile = route.Profile
+		executionProfile, err = p.agent.projectSellingPointsProfile(ctx, scope.OrganizationID)
+		if err != nil {
+			return unavailable()
+		}
+		if err := p.checkSharedPlanningExecution(ctx, identity, profile, executionProfile); err != nil {
+			return nil, err
+		}
+		if err := p.agent.checkSharedSellingPointSource(ctx, identity, binding, executionProfile); err != nil {
+			return nil, err
+		}
+	} else if route.ProductPlanningReady && einoplanner.SupportsProductPlanningScope(frozen, work) && (frozen.Scope.Kind != "project" || projectStep) {
 		routeInput.ProductPlanning = true
 		route, routeErr = p.routes.Resolve(ctx, routeInput)
 		if routeErr != nil || !route.Profile.UsesProductPlanning() {
@@ -461,6 +472,17 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 				return unavailable()
 			}
 			profile = route.Profile
+		}
+	}
+	if agentconfig.IsBailianProjectSellingPointsPrompt(executionProfile.PromptVersion) {
+		evidence, readErr := p.agent.workbenchCanonicalText(ctx, agent.ExecutionIdentity{
+			OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
+		}, binding)
+		if readErr != nil {
+			return nil, readErr
+		}
+		if limitErr := texteino.CheckProjectSellingPointsEvidenceLimit(executionProfile, evidence); limitErr != nil {
+			return nil, limitErr
 		}
 	}
 	planningPolicy, _ := aicapability.LookupBailianPlanningPolicy(profile.AdapterPolicyVersion)
@@ -656,8 +678,10 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			return err
 		}
 	}
-	if profile.UsesProductPlanning() {
-		if !einoplanner.SupportsProductPlanningScope(frozen, selected) {
+	sharedSellingPoints := profile.ProjectSellingPointsOperation() == aicapability.OperationAIWorkbenchChatPlan
+	if profile.UsesProductPlanning() || sharedSellingPoints {
+		if sharedSellingPoints && !einoplanner.SupportsProjectSellingPointsPlanning(frozen, selected) ||
+			!sharedSellingPoints && !einoplanner.SupportsProductPlanningScope(frozen, selected) {
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 		}
 		priorGate := scopeGate
@@ -670,6 +694,20 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			i, err := p.agent.freshChatIdentity(gateCtx)
 			if err != nil || i.TenantID != command.Scope.OrganizationID || i.UserID != command.Scope.ActorID || i.EffectiveMemberID != command.MemberID {
 				return governed.ErrNotDispatched
+			}
+			if sharedSellingPoints {
+				execution, err := p.agent.projectSellingPointsProfile(gateCtx, command.Scope.OrganizationID)
+				if err != nil {
+					return err
+				}
+				if err := p.checkSharedPlanningExecution(gateCtx, i, profile, execution); err != nil {
+					return err
+				}
+				binding, err := p.agent.workbenchSelectionBinding(gateCtx, i, selected)
+				if err != nil {
+					return err
+				}
+				return p.agent.checkSharedSellingPointSource(gateCtx, i, binding, execution)
 			}
 			execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
 			if err != nil {
@@ -696,7 +734,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if frozen != nil && frozen.Scope.Kind == "project" {
 		checkStep := func(gateCtx context.Context) error {
 			managed, err := p.workbench.checkProjectStepPlanning(gateCtx, frozen)
-			if err != nil || !managed && (planning.Scope == aicapability.BailianPlanningProjectStep || profile.UsesProductPlanning()) {
+			if err != nil || !managed && (planning.Scope == aicapability.BailianPlanningProjectStep || profile.UsesProductPlanning() || sharedSellingPoints) {
 				return governed.ErrNotDispatched
 			}
 			if recentHistory || planning.SellingPointsCount {
@@ -787,14 +825,34 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		return aiworkbench.ExecutionProposal{}, err
 	}
 	profile := baseProfile
-	if !c.ScopeRef().Absent() {
+	var selection reviewproposal.ContentSelection
+	if c.WorkScope.TaskSelection != nil {
+		selection = c.WorkScope.TaskSelection.Parameters
+	}
+	var planningProfile aicapability.ModelProfile
+	sharedSellingPoints := json.Unmarshal(c.ModelProfile, &planningProfile) == nil &&
+		planningProfile.ProjectSellingPointsOperation() == aicapability.OperationAIWorkbenchChatPlan
+	if sharedSellingPoints {
+		if !projectStep || i.EffectiveMemberID != c.MemberID || !einoplanner.SupportsProjectSellingPointsPlanning(c.FrozenScope, c.WorkScope) ||
+			sellingPointsCount < 1 || sellingPointsCount > 2 {
+			return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
+		}
+		selection.SellingPointsCount = sellingPointsCount
+		profile, err = p.agent.projectSellingPointsProfile(ctx, i.TenantID)
+		if err != nil {
+			return aiworkbench.ExecutionProposal{}, err
+		}
+		if err := p.checkSharedPlanningExecution(ctx, i, planningProfile, profile); err != nil {
+			return aiworkbench.ExecutionProposal{}, err
+		}
+	} else if !c.ScopeRef().Absent() {
 		sellingPrompt := agentconfig.BailianProjectSellingPointsPromptForCount(sellingPointsCount)
 		profile = scopedWorkbenchContentProfile(profile, projectStep, c.WorkScope, sellingPrompt)
 	}
-	if sellingPointsCount != 0 && aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion) != sellingPointsCount {
+	if !sharedSellingPoints && sellingPointsCount != 0 && aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion) != sellingPointsCount {
 		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
 	}
-	if agentconfig.IsBailianProjectSellingPointsPrompt(profile.PromptVersion) {
+	if sharedSellingPoints || agentconfig.IsBailianProjectSellingPointsPrompt(profile.PromptVersion) {
 		if !projectStep || i.EffectiveMemberID != c.MemberID {
 			return aiworkbench.ExecutionProposal{}, review.ErrForbidden
 		}
@@ -820,7 +878,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 			}
 		}
 		if err := texteino.CheckProjectSellingPointsQuote(identity, binding, profile, p.agent.config.Limits,
-			c.WorkScope.TaskSelection.Parameters, goal, c.FrozenScope.EffectiveModelInput(), evidence); err != nil {
+			selection, goal, c.FrozenScope.EffectiveModelInput(), evidence); err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
 	}
@@ -846,7 +904,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 	if c.WorkScope.TaskSelection != nil {
 		proposal.Kind = aiworkbench.ContentTaskKind
 		proposal.ContextKind = binding.ContextKind
-		proposal.ContentSelection = c.WorkScope.TaskSelection.Parameters
+		proposal.ContentSelection = selection
 		proposal.ExecutionLimits = p.agent.config.Limits
 		if c.WorkScope.ShortDescriptionPilot {
 			if mode.Mode != agent.ModeDefault || profile.PromptVersion != agentconfig.ShortDescriptionPilotPromptVersion {
@@ -1017,7 +1075,8 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 	}
 	var sellingPointEvidence json.RawMessage
-	if agentconfig.IsBailianProjectSellingPointsPrompt(profile.PromptVersion) {
+	sharedSellingPoints := profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision
+	if sharedSellingPoints || agentconfig.IsBailianProjectSellingPointsPrompt(profile.PromptVersion) {
 		if x.workbench == nil || p.WorkbenchContextRef.Absent() || a.selectTitleProfile == nil {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
@@ -1028,11 +1087,20 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if !projectStep {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProjectStepApprovalRequired
 		}
-		current, err := a.selectTitleProfile(ctx, i.TenantID)
-		if err != nil || scopedWorkbenchContentProfile(current, projectStep, aiworkbench.WorkScope{
-			TaskSelection: p.Selection(), TemplateID: p.TemplateID, KnowledgeBaseID: p.KnowledgeBaseID,
-		}, profile.PromptVersion) != profile {
-			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		if sharedSellingPoints {
+			current, err := a.projectSellingPointsProfile(ctx, i.TenantID)
+			if err != nil || current != profile || !managedProject || !manualOnly || p.ContentSelection.SellingPointsCount == 0 ||
+				!einoplanner.SupportsProjectSellingPointsPlanning(&frozen, aiworkbench.WorkScope{TaskSelection: p.Selection(),
+					TemplateID: p.TemplateID, TemplateRevision: p.TemplateRevision, KnowledgeBaseID: p.KnowledgeBaseID}) {
+				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+			}
+		} else {
+			current, err := a.selectTitleProfile(ctx, i.TenantID)
+			if err != nil || scopedWorkbenchContentProfile(current, projectStep, aiworkbench.WorkScope{
+				TaskSelection: p.Selection(), TemplateID: p.TemplateID, KnowledgeBaseID: p.KnowledgeBaseID,
+			}, profile.PromptVersion) != profile {
+				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+			}
 		}
 		identity := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
 		mode, err := a.configuration.ReadExecutionMode(ctx, identity, a.modeSubject())
@@ -1040,7 +1108,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			return aiworkbench.PreparedTask{}, err
 		}
 		if mode.Revision != p.ObservedModeRevision ||
-			aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion) != 0 && mode.Mode != agent.ModeDefault {
+			(sharedSellingPoints || aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion) != 0) && mode.Mode != agent.ModeDefault {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
 		workContext, err := a.authorizedContentWorkbenchInput(ctx, identity, p.WorkbenchContextRef)
@@ -1051,7 +1119,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		if profile.AdapterPolicyVersion == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy {
+		if sharedSellingPoints || profile.AdapterPolicyVersion == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy {
 			sellingPointEvidence = evidence
 		}
 	}
