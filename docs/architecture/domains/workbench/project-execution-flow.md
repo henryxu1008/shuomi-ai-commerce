@@ -1,17 +1,16 @@
 # 项目中心的执行状态与顺序
 
-> 执行 [#1761](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1761)，关联 [#298](https://github.com/henryxu1008/shuomi-ai-commerce/issues/298) 和 [#1743](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1743)。
-> Design Basis: Independent Architecture。Admission Status: IMPLEMENTATION_READY。两轮独立评审已完成，已核对最后一处停止与恢复修订 `071c4b0a4f1a45409cd47aab3280481c7c2cffb3`，实施验收按 §6。
+> **现行项目执行合同。** #1761 仍开放，关联 #298/#1743；原独立设计评审及停止与恢复修订见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/project-execution-flow.md#L3-L4)。原保温杯项目已有标题采用、近期对话规划及真实卖点异常记录，后续实际验收仍沿 [#1761](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1761) 与原 Agent/Review/Resource 回执，不凭已合并的能力或历史读回宣告完整项目验收。原七状态、顺序、封口、停止/再次执行保持。
 
 ## 1. 用户结果和交付范围
 
-2026-12-05 用户决定按「我的项目」原型推进。[原型项目状态及列表](https://github.com/zhonghaizhong/shuomi/blob/3ff7d797f8539901a1eb3d54b3f7daeb5456e6c8/src/components/workbench/showcase-project-center.tsx#L298-L320) · [暂停、停止、再次执行和复制](https://github.com/zhonghaizhong/shuomi/blob/3ff7d797f8539901a1eb3d54b3f7daeb5456e6c8/src/components/workbench/showcase-project-center.tsx#L389-L402)。
+现行 [在线原型及用户决定](../../../product/final-ui-ia-authority.md) 为权威；原 2026-12-05 原型节点与决定见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/project-execution-flow.md#L8-L8)。
 
 当前企业有管理权限的项目所有者打开「我的项目」，可筛选待启动、进行中、待确认、异常、已暂停、已停止和已完成的项目，看到真实完成数、当前步骤和下一步。已归档单独可查。同一项目只有一轮可以产生新任务。确认执行方案后，项目提示进入当前步骤的原业务入口。该步骤结束并有准确成果才开放下一步。暂停可恢复原轮次。停止后保留结果，用户可以再次评估后建立新轮次，或复制成独立项目。
 
 首个端到端能力为原项目 Chat 的单商品内容任务，沿原对象、字段、报价、用户确认、人工审核和采用。其他能力可像现在一样关联其已有记录。模板、最近访问、关联资料、已授权的成果链接继续走现有项目页面。阶段中的文字建议和权限尚待核对的资料可保存，执行前须通过适用业务条件检查。
 
-原型确认方案后的示例通过页面跳转继续逐项处理，[已启动项目评估恢复的提示也指明逐项处理](https://github.com/zhonghaizhong/shuomi/blob/3ff7d797f8539901a1eb3d54b3f7daeb5456e6c8/src/components/workbench/showcase-project-center.tsx#L292-L293)。这一轮承接该交互。跨店铺自动派发、批量执行、后台定时、项目级费用授权、真实平台发布、任意报告生成和旧项目迁移需要独立业务决定。当前项目范围的外部费用、采用和发布仍按各原入口确认。
+按原型逐项进入原业务入口，不建设第二调度器。跨店铺自动派发、批量执行、后台定时、项目级费用授权、真实平台发布、任意报告生成和旧项目迁移不在本合同内；实际费用、采用及发布各自确认。原交互依据见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/project-execution-flow.md#L14-L14)。
 
 ## 2. 事实、事务与接线
 
@@ -74,7 +73,7 @@
 
 ## 7. 任务中心对齐评估
 
-[任务中心原型](https://zhonghaizhong.github.io/shuomi/#/workbench/ai/tasks)将待启动、暂停、停止列为入口。样例的待启动包括等项目确认或等前序任务。原型的待处理入口打开相应业务详情，项目已暂停或停止时，禁止从项目关联步骤发起新动作。原任务已经完成时仍显示完成。[原型筛选和状态继承依据](https://github.com/zhonghaizhong/shuomi/blob/3ff7d797f8539901a1eb3d54b3f7daeb5456e6c8/src/components/workbench/showcase-task-center.tsx#L147-L180)。
+原任务中心原型走查见 [原固定合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/project-execution-flow.md#L77-L77)；本页仅定义项目上下文的联动。任务中心通用状态、读取及统计沿 [原生运行投影](task-center-native-run-projection.md) 与 [五状态统计](task-center-summary.md)。
 
 实际任务中心已有待确认、执行中、已完成、异常、已暂停等五种统计与筛选。部分原生记录目前显示在「全部」，例如建议已生成及已取消。来源不可读时仍显示「状态暂不可用」。首批对齐沿用原任务状态、审核、结果、工作范围及原业务详情。为按序执行的项目展示待启动／等待前序步骤，以及「项目已暂停／已停止」的上下文和返回项目入口。尚无原确认回执的步骤只展示为计划阶段，不计作已创建业务任务，也不增加收费或执行量。已经提交的任务继续展示真实业务阶段及历史结果。项目停止后，原任务的启动／恢复由运行 owner 阻止，已取得执行权的运行继续展示真实进展。原任务中断或取消不会自行改变项目轮次。
 
