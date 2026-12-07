@@ -12,9 +12,23 @@ Keep shared contracts provider-neutral; preserve routing, identity, governance, 
 
 ## Design
 
-- [Current shared contracts](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/ai/contracts.go) in `internal/ai` cover common image and usage types. The [current adapter import guard](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/ai/import_boundary_test.go) protects the separation. These are source snapshots, not new test results.
-- Current text integration uses the existing [Eino component](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/integration/aicapability/einomodel/component.go) with governed routing and exact purpose qualification. Do not recreate historical ChatCompleter/ListingKit wiring or the former OpenAI alias migration cycle.
-- Provider configuration and wire semantics remain in their respective adapters. Preserve existing error, async capability and SSRF-safe image download boundaries; no provider-specific bypass.
+### Contract package
+
+[Current shared contracts](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/ai/contracts.go) in `internal/ai` cover common image and usage types. The [current adapter import guard](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/ai/import_boundary_test.go) protects the separation. These are source snapshots, not new test results.
+### Compatibility boundary
+
+Do not recreate the former OpenAI alias migration cycle or historical ChatCompleter/ListingKit wiring.
+
+### Provider adapters
+
+Provider configuration and wire semantics remain in their respective adapters.
+
+### Runtime wiring
+
+Current text integration uses the existing [Eino component](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/integration/aicapability/einomodel/component.go) with governed routing and exact purpose qualification.
+### Error and security behavior
+
+Preserve existing error, async capability and SSRF-safe image download boundaries; no provider-specific bypass.
 
 ## Data flow
 
