@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,6 +9,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
@@ -54,4 +57,61 @@ func TestPlatformProductImageWithdrawalMustBeExplicit(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, request(field))
 	}
 	require.Equal(t, http.StatusServiceUnavailable, request(`,"default":{"enabled":false}`), "explicit withdrawal reaches the publication owner")
+}
+
+type bailianVerificationReadFixture map[d.Scope]d.Revision
+
+func (f bailianVerificationReadFixture) Current(_ context.Context, scope d.Scope) (d.Revision, error) {
+	if record, ok := f[scope]; ok {
+		return record, nil
+	}
+	return d.Revision{}, d.ErrNotFound
+}
+
+func TestPlatformSellingPointsVerificationReadsOriginalReference(t *testing.T) {
+	authorizer, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	const org, project = "platform-org", "project"
+	const connection = "uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1"
+	id := authidentity.AuthenticatedIdentity{UserID: "actor", TenantID: org, HomeOrganizationID: org, EffectiveOrganizationID: org,
+		EffectiveMemberID: "member", Roles: []string{"platform_admin"}, TokenExpiresAt: time.Now().Add(time.Minute),
+		OrganizationGrants: []authidentity.OrganizationGrant{{AuthorizationID: "member", OrganizationID: org, ProjectID: project, Roles: []string{"platform_admin"}}}}
+	records := bailianVerificationReadFixture{}
+	service := &qualified.PlatformChannels{Reader: records}
+	module := modelRoutePricingModule{authorizer: authorizer, services: ModelRoutePricingDependencies{PlatformChannels: &PlatformModelChannels{
+		Service: service, MaintainerOrganization: org, ProjectID: project,
+	}}}
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Request = c.Request.WithContext(authidentity.WithAuthenticatedIdentity(c.Request.Context(), id))
+	})
+	for _, route := range module.selectionRoutes() {
+		router.Handle(route.Method, route.Path, route.Handler)
+	}
+	request := func(method, path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, modelRouteBase+"/platform-channels/"+connection+"/"+path, nil)
+		reply := httptest.NewRecorder()
+		router.ServeHTTP(reply, req)
+		return reply
+	}
+	for _, stage := range []struct{ endpoint, mode string }{
+		{"bailian-selling-points-plan-verification", d.BailianSellingPointsPlanVerificationMode},
+		{"bailian-selling-points-content-verification", d.BailianSellingPointsContentVerificationMode},
+	} {
+		_, version := d.BailianSellingPointsProbe(stage.mode)
+		record := &d.BailianVerification{ConnectionID: connection, Mode: stage.mode, Model: credential.BailianResponsesModel, Status: "unconfirmed",
+			CredentialReference: "prior-credential", ProbeVersion: version, SchemaSHA256: strings.Repeat("a", 64), PriceID: "old-price", PriceVersion: "old-rate"}
+		scope := d.BailianSellingPointsVerificationScope(connection, record.CredentialReference, version, record.SchemaSHA256, record.PriceID, record.PriceVersion)
+		records[scope] = d.Revision{ID: "original", Scope: scope, Payload: d.Payload{BailianVerification: record}}
+		query := "?verificationReference=" + scope.Capability
+		read := request(http.MethodGet, stage.endpoint+query)
+		require.Equal(t, http.StatusOK, read.Code, read.Body.String())
+		require.Contains(t, read.Body.String(), "unconfirmed")
+		require.Contains(t, read.Body.String(), scope.Capability)
+		for _, invalid := range []string{"?", query + "&mode=other", query + "&verificationReference=" + scope.Capability, "?verificationReference=%ZZ"} {
+			require.Equal(t, http.StatusBadRequest, request(http.MethodGet, stage.endpoint+invalid).Code)
+		}
+		require.Equal(t, http.StatusBadRequest, request(http.MethodPost, stage.endpoint+query).Code)
+		require.Equal(t, http.StatusBadRequest, request(http.MethodGet, "bailian-product-planning-verification"+query).Code)
+	}
 }

@@ -90,7 +90,9 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 		modelRouteFailure(c, errModelRouteForbidden)
 		return
 	}
-	if c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery {
+	sellingPointsRead := c.Request.Method == http.MethodGet &&
+		(action == "bailian-selling-points-plan-verification-read" || action == "bailian-selling-points-content-verification-read")
+	if c.Request.URL.ForceQuery || c.Request.URL.RawQuery != "" && (!sellingPointsRead || len(c.Request.URL.RawQuery) > 512) {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
 	}
@@ -100,7 +102,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	}
 	isRead := action == "list" || action == "product-image-default" ||
 		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read" ||
-		action == "bailian-selling-points-plan-verification-read" || action == "bailian-selling-points-content-verification-read"
+		sellingPointsRead
 	if !isRead && !d.ValidFact(key, 128) {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
