@@ -1,9 +1,6 @@
 # Product Agent 标题文本供应商可替换合同（候选）
 
-> Status: **IMPLEMENTATION_READY**（2026-09-30 独立增量评审后）。Design Basis: **Independent Architecture**。
-> Product decision: 2026-09-30，用户要求使用 OpenAI 兼容接口，商品标题执行不锁定单一供应商。
-> Execution Issue: [#573](https://github.com/qq550723504/task-processor/issues/573)。
-> Baseline: `main @ 3098ada1393a3d49c3796f1e64701d749ed20c9e`。
+> **历史冻结合同**：2026-09-30 Independent Architecture / IMPLEMENTATION_READY，原 [#573](https://github.com/henryxu1008/shuomi-ai-commerce/issues/573) 已按工程范围关闭。当前模型定义、渠道、用途准入及计量见 [Eino 准入](eino-model-admission.md)、[企业统一模型](../../enterprise-shared-model-configuration.md)、[自有渠道用量](enterprise-owned-model-usage.md) 和 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)。下文早期部署 map、仅组织凭据写入、两项用量及硬上界的具体设计属于历史 route；后续受管配置与参考估算按各自现行合同，不能借旧候选恢复已退出的执行路径。原准确版本、审核及安全依据见[完整历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/ai/product-agent-text-provider-neutral.md)；冻结请求仍沿其原版本、原键与实际计量收尾，不以新规则改写历史。
 
 ## 1. 用户结果、范围与权威依据
 
@@ -24,27 +21,15 @@
 
 ## 2. 现状与根因
 
-| 现有路径 | 可复用部分 | 必须调整的锁定点 |
-| --- | --- | --- |
-| `internal/integration/openai` Manager、组织凭据解析器与 `sashabaranov/go-openai` | OpenAI Chat Completions 单次请求、精确配置版本、发送前重查、非流式 usage 存在性、请求/响应大小及 deadline | `APIStyle` 同时承担协议与供应商提示；泛用 `openai-compatible` 被记为 `openai`，不能准确标识真实供应商。现有 `NewOrganizationCredentialResolver` 只禁止全局回退，`ResolveClientConfig` 仍优先读取成员凭据；标题调用须限定组织凭据行，并以服务端准入策略声明的供应商 ID 记账。当前应用没有挂载旧 `listingkit` 凭据设置，须补真实的部署侧写入路径。 |
-| `internal/integration/agent/grsaitext` | quote→claim→额度预留→一次发送→实际 usage 结算，UNKNOWN 不重发 | `prepare` 只接受 `ProviderID=grsai`、`ModelID=gemini-2.5-flash`；输入/输出窗口常量和请求输出上限固定在当前模型。实现时将这个单一模型适配包改为供应商中性名称，不并行保留第二条执行路径。 |
-| `internal/aicapability`、Commercial owner | Invocation 事实和组织/成员点数预留及结算 | 需要把准确供应商、模型、配置与价格/费率版本写入既有事实，不能以接口名冒充供应商。 |
-
-OpenAI 官方 [Chat Completions API](https://developers.openai.com/api/reference/cli/resources/chat) 定义请求/响应协议；其 [Token 说明](https://developers.openai.com/api/docs/guides/token-counting) 解释输出上限参数涵盖生成 Token。第三方声称兼容只说明候选 wire 形状，不能替该供应商证明限额、usage 完整性、实际计费或模型窗口。现有 GRSAI 模型列表可作为该 route 的价格候选依据，不是其他 route 的价格。
+原问题为协议名冒充供应商身份、成员凭据覆盖组织路由、固定模型/限额及重复执行器。原源码路径和逐项锁定点见[历史调查](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/ai/product-agent-text-provider-neutral.md#2-现状与根因)，不得按早期包名重新建设已退休路径。
 
 ### 2.1 Eino 扩展适配器复用判断
 
-[eino-ext](https://github.com/cloudwego/eino-ext) 已提供 OpenAI、Claude、Gemini 等 ChatModel 适配器；本仓库当前只引入 `github.com/cloudwego/eino` 核心包，使用 `compose` 运行 Agent 图，文本传输已有 `sashabaranov/go-openai` SDK。当前产品决定限定 **OpenAI Chat Completions 兼容协议**，多个供应商可通过同一成熟 SDK 与不同的已准入 endpoint 接入，不需要自行实现各厂商 HTTP 客户端。实现前先核对 [eino-ext OpenAI 适配器](https://github.com/cloudwego/eino-ext/tree/main/components/model/openai) 与现有传输 seam；只有它能保持当前按组织解析/队列、原始 usage 字段存在性、请求大小/deadline、明确未发送与发送后 UNKNOWN、禁重试行为时才替换现有 SDK 调用。不能为接入 Eino 接口而丢掉这些已通过验证的门禁。
-
-该判断有具体技术依据：[eino-ext 的 OpenAI 响应转换](https://github.com/cloudwego/eino-ext/blob/main/libs/acl/openai/chat_model.go) 将 SDK 的 `resp.Usage` 取地址后填入 Eino `ResponseMeta.Usage`；只看转换后的整数无法区分原始 JSON 缺字段与观察到零。其适配器提供自定义 `HTTPClient` 和原始响应 modifier，可在受控 seam 校验；正式选用时须以当前版本和隔离测试证实。未来若产品决定接入非 OpenAI 兼容的原生协议，优先复用对应 eino-ext 适配器，按该 route 重新完成同一准入；本增量不提前实现原生协议。
+现行接入按 [Eino 准入](eino-model-admission.md)；原 [eino-ext](https://github.com/cloudwego/eino-ext) 选型依据与 wire/usage 字段存在性问题见[原比较](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/ai/product-agent-text-provider-neutral.md#21-eino-扩展适配器复用判断)。继续复用成熟适配器和现有有界传输，不能把缺失 usage 当作真实零，也不引入隐式重试。具体协议与型号资格由原 owner 持有。
 
 ### 2.2 Google 官方直连首条候选（Reuse Existing Architecture）
 
-[Google 官方兼容接口](https://ai.google.dev/gemini-api/docs/openai) 提供 `https://generativelanguage.googleapis.com/v1beta/openai/`，支持以 OpenAI Chat Completions 客户端直连。`gemini-2.5-flash` 的 [官方模型页](https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash) 列出输入 1,048,576、输出 65,536 token 限额；兼容接口文档还说明该模型可用 `reasoning_effort=none` 关闭思考。本路线复用现有兼容传输，不引入原生 Gemini 协议或第二个请求客户端。
-
-标题策略可选地冻结 `ReasoningEffort`，当前只接受空值或 `none`。空值沿用既有供应商请求，`none` 由现有 SDK 写入兼容请求，并随整个策略进入 quote 引用；不同参数配置必须重新报价。Google 候选采用 `none`，因为现有账本只根据完整 `prompt_tokens` 和 `completion_tokens` 两项结算，不能把单独计费的思考 token 隐藏在 `total_tokens` 里。传输继续拒绝缺失或不一致的完整 usage，发送后的不确定结果继续 UNKNOWN。此参数不授予路由准入：Google 原生 API 的 `maxOutputTokens` 硬上界和思考计量说明不能直接证明兼容接口 `max_tokens`/`max_completion_tokens` 的映射及实际响应计量。Google 兼容层当前为 beta，须针对精确 endpoint、模型和请求参数取得实测证据；未取得时保持执行关闭。
-
-2026-10-03 增量决定：本节的 2.5 Flash 兼容候选因新项目 404 未开放；3.8 Flash 兼容探针的计费完成量 109 超过请求 `max_tokens=64`，无法以该参数证明完整生成量硬上界。用户允许首条 3.8 Flash Google route 改走[原生 Interactions 增量设计](product-agent-google-interactions.md)。本节的 `reasoning_effort=none` 只保留为旧候选/兼容协议历史，不再作为 Google 3.8 的开工依据；其它已准入的 OpenAI 兼容供应商和本合同共同安全边界继续有效。新原生协议须独立达到 `IMPLEMENTATION_READY`，不能由本合同现有状态直接放行。
+原 Google 兼容候选、2.5 Flash 404、3.8 Flash 探针及输出上界反例均保留在[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/ai/product-agent-text-provider-neutral.md#22-google-官方直连首条候选reuse-existing-architecture)。后续 [原生 Interactions 增量](product-agent-google-interactions.md) 只按已批准范围适用；旧兼容参数不构成新 route 准入或真实使用许可。其他协议/模型同样不得借用不对应的用量、窗口或价格证据。
 
 ## 3. Owner、合同与接线
 
