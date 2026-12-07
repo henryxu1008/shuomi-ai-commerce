@@ -88,8 +88,17 @@ func TestPlatformSellingPointsVerificationReadsOriginalReference(t *testing.T) {
 	for _, route := range module.selectionRoutes() {
 		router.Handle(route.Method, route.Path, route.Handler)
 	}
-	request := func(method, path string) *httptest.ResponseRecorder {
+	request := func(method, path string, versions ...string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, modelRouteBase+"/platform-channels/"+connection+"/"+path, nil)
+		if method == http.MethodPost {
+			body := `{"expectedMemberId":"member","credentialRevision":"1","verificationReference":"ai.models.platform-bailian-verification.` + strings.Repeat("a", 64) + `"}`
+			req = httptest.NewRequest(method, req.URL.String(), strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "verification-request")
+		}
+		for _, version := range versions {
+			req.Header.Add("X-Project-Selling-Points-Verification-Version", version)
+		}
 		reply := httptest.NewRecorder()
 		router.ServeHTTP(reply, req)
 		return reply
@@ -108,10 +117,36 @@ func TestPlatformSellingPointsVerificationReadsOriginalReference(t *testing.T) {
 		require.Equal(t, http.StatusOK, read.Code, read.Body.String())
 		require.Contains(t, read.Body.String(), "unconfirmed")
 		require.Contains(t, read.Body.String(), scope.Capability)
+		for _, invalid := range [][]string{{""}, {"1"}, {"2, 2"}, {"2", "2"}} {
+			require.Equal(t, http.StatusBadRequest, request(http.MethodGet, stage.endpoint+query, invalid...).Code)
+			require.Equal(t, http.StatusBadRequest, request(http.MethodPost, stage.endpoint, invalid...).Code)
+		}
+		negotiated := request(http.MethodGet, stage.endpoint+query, "2")
+		if stage.mode == d.BailianSellingPointsContentVerificationMode {
+			require.Equal(t, http.StatusOK, negotiated.Code)
+			require.Equal(t, read.Body.String(), negotiated.Body.String(), "old references remain readable when opted in")
+			require.Equal(t, http.StatusForbidden, request(http.MethodPost, stage.endpoint, "2").Code, "a valid header reaches the original write authorization")
+		} else {
+			require.Equal(t, http.StatusBadRequest, negotiated.Code)
+		}
 		for _, invalid := range []string{"?", query + "&mode=other", query + "&verificationReference=" + scope.Capability, "?verificationReference=%ZZ"} {
 			require.Equal(t, http.StatusBadRequest, request(http.MethodGet, stage.endpoint+invalid).Code)
 		}
 		require.Equal(t, http.StatusBadRequest, request(http.MethodPost, stage.endpoint+query).Code)
 		require.Equal(t, http.StatusBadRequest, request(http.MethodGet, "bailian-product-planning-verification"+query).Code)
+	}
+	const contentEndpoint = "bailian-selling-points-content-verification"
+	record := &d.BailianVerification{ConnectionID: connection, Mode: d.BailianSellingPointsContentVerificationMode, Model: credential.BailianResponsesModel,
+		CredentialReference: "prior-credential", ProbeVersion: d.BailianSellingPointsContentFollowUpVersion,
+		SchemaSHA256: strings.Repeat("a", 64), PriceID: "old-price", PriceVersion: "old-rate", Status: "verified",
+		Normal: &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true, InputTokens: 35, OutputTokens: 28}}
+	scope := d.BailianSellingPointsVerificationScope(connection, record.CredentialReference, record.ProbeVersion, record.SchemaSHA256, record.PriceID, record.PriceVersion)
+	records[scope] = d.Revision{ID: "follow-up", Scope: scope, Payload: d.Payload{BailianVerification: record}}
+	query := "?verificationReference=" + scope.Capability
+	read := request(http.MethodGet, contentEndpoint+query)
+	require.Equal(t, http.StatusOK, read.Code, read.Body.String())
+	require.Contains(t, read.Body.String(), `"outputTokens":28`)
+	for _, field := range []string{"evidence", "quote", "previousAttempt"} {
+		require.NotContains(t, read.Body.String(), field)
 	}
 }

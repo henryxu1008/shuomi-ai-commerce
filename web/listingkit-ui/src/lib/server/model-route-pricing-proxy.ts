@@ -1,6 +1,7 @@
 import {z} from "zod";
 import {publicSearchEndpoint} from "../contracts/web-search";
-import {selectionEndpoint,sellingPointsVerificationReference} from "../contracts/platform-model-channels";
+import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,
+ selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader} from "../contracts/platform-model-channels";
 import {automaticFXStatus} from "../contracts/model-route-pricing";
 import {credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
@@ -44,6 +45,11 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   else return routeFailure(400,"INVALID");
  }else return routeFailure(400,"INVALID");
  const sellerMode=flow&&"sellingPointsMode" in flow?flow.sellingPointsMode:undefined;
+ const verificationVersion=request.headers.get(sellingPointsVerificationVersionHeader);
+ if(verificationVersion!==null){
+  if(sellerMode!=="project-selling-points-content"||verificationVersion!=="2")return routeFailure(400,"INVALID");
+  output=write?bailianSellingPointsGenerationVerificationReceipt:currentBailianSellingPointsGenerationVerification;
+ }
  const sellerRead=!!sellerMode&&request.method==="GET", requestedVerification=url.searchParams.get("verificationReference");
  if(url.search.length>512||(credentials||managed||flow||publicSearch)&&!sellerRead&&url.search!==""||request.url.endsWith("?")||request.headers.has("content-encoding"))return routeFailure(400,"INVALID");
  for(const [k,v] of url.searchParams){
@@ -59,6 +65,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  const controller=new AbortController(),abort=()=>controller.abort();request.signal.addEventListener("abort",abort,{once:true});if(request.signal.aborted)abort();const timer=setTimeout(abort,25000);let dispatched=false;
  try{
   const headers=new Headers({Accept:"application/json",Authorization:"Bearer "+token,"X-Requested-Organization-ID":org});let body:string|undefined;
+  if(verificationVersion!==null)headers.set(sellingPointsVerificationVersionHeader,verificationVersion);
   if(write){
    const payload=await readBoundedStrictJSON(request as unknown as Response,16*1024,controller.signal),parsed=(publicSearch?.input??flow?.input??managed?.input??(modelQuery?modelQueryInput:fxControl?z.strictObject({}):credentials?credentialInput:platform?priceInput:routeInput)).safeParse(payload);if(!parsed.success)return routeFailure(400,"INVALID");
    if(publish||managed?.input||flow?.input||publicSearch?.input){const key=request.headers.get("Idempotency-Key");if(!routeFact.safeParse(key).success)return routeFailure(400,"INVALID");headers.set("Idempotency-Key",key!)}

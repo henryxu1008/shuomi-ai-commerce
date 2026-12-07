@@ -165,6 +165,52 @@ it("confirms each selling-point format separately and only reads after an uncert
  client.clear();
 });
 
+it("reads the same-price original and confirms the follow-up generation quote separately",async()=>{
+ const client=prepare(),user=userEvent.setup(),connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const header="X-Project-Selling-Points-Verification-Version";
+ const original="ai.models.platform-bailian-verification."+"a".repeat(64);
+ const followUp="ai.models.platform-bailian-verification."+"b".repeat(64);
+ const path="/platform-channels/"+connectionId+"/bailian-selling-points-content-verification";
+ const quote={priceId:"price",priceVersion:"same-price",maximumOutputTokens:96,maximumReferenceCostMicros:18240};
+ const previousAttempt={verificationReference:original,status:"unconfirmed"};
+ const current={mode:"project-selling-points-content",status:"not-started",verificationReference:followUp,
+  quote:{...quote,verificationVersion:2},previousAttempt};
+ let supportsFollowUp=false;
+ sessionStorage.setItem(["model-verification",scope.organizationId,scope.userId,path].join(":"),original);
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  const result=(data:object)=>Response.json({organizationId:scope.organizationId,result:{connectionId,...data}});
+  if(!url.includes(path))return Response.json({code:"NOT_FOUND"},{status:404});
+  const headers=new Headers(init.headers);
+  expect(headers.get(header)).toBe("2");
+  if(init.method==="POST")return Response.json({organizationId:scope.organizationId,actorId:scope.userId,
+   requestKey:headers.get("Idempotency-Key"),result:{connectionId,...current,status:"verified",
+    evidence:{revision:"receipt-v2",probeVersion:"qwen4-max-responses-project-selling-points-content-v2",schemaSha256:"1".repeat(64)}}});
+  if(url.endsWith(original)||!supportsFollowUp)return result({mode:current.mode,status:"unconfirmed",verificationReference:original,quote});
+  return result(current);
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><BailianVerification scope={scope} member="member" connectionId={connectionId} revision="1" canStart/></QueryClientProvider>);
+ const generate=within(screen.getByRole("region",{name:"项目卖点生成格式"}));
+ const sends=()=>fetch.mock.calls.filter(([,init])=>init?.method==="POST");
+ expect(await generate.findByText(/本次结果未能确认/)).toBeVisible();
+ expect(generate.queryByRole("button",{name:"另做一次生成核验"})).not.toBeInTheDocument();
+ supportsFollowUp=true;
+ await user.click(generate.getByRole("button",{name:"读取当前价目的核验"}));
+ expect(await generate.findByText(/新的生成核验参考费用最多 ¥0\.01824/)).toBeVisible();
+ await user.click(generate.getByRole("button",{name:"查看前次核验"}));
+ expect(await generate.findByText(/本次结果未能确认/)).toBeVisible();
+ await user.click(generate.getByRole("button",{name:"读取当前价目的核验"}));
+ await user.click(await generate.findByRole("button",{name:"另做一次生成核验"}));
+ const dialog=within(screen.getByRole("dialog",{name:"核验项目卖点生成格式"}));
+ expect(dialog.getByText("前次结果待核实，这次会另发一条测试。")).toBeVisible();
+ expect(dialog.getByText(/¥0\.01824/)).toBeVisible();
+ expect(sends()).toHaveLength(0);
+ await user.click(dialog.getByRole("button",{name:"开始验证"}));
+ await waitFor(()=>expect(sends()).toHaveLength(1));
+ expect(JSON.parse(String(sends()[0][1]?.body))).toEqual({expectedMemberId:"member",credentialRevision:"1",verificationReference:followUp});
+ client.clear();
+});
+
 it("shows only prices effective when the platform publication opens",async()=>{
  const client=prepare(),user=userEvent.setup();
  const now="2026-11-18T08:00:00Z";

@@ -17,6 +17,8 @@ const (
 	BailianVerificationNormalCap  = 512
 	BailianShortTaskNormalCap     = 300
 	BailianVerificationShortCap   = 32
+	bailianVerificationTimeout    = 10 * time.Second
+	bailianContentFollowUpTimeout = 18 * time.Second
 )
 
 type BailianVerificationObservation struct {
@@ -45,7 +47,7 @@ func verifyBailianResponse(ctx context.Context, endpoint, key string, capped, sh
 		limit = BailianVerificationShortCap
 		prompt = "Print the numbers from 1 through 1000, each on its own line."
 	}
-	response, result := runBailianVerification(ctx, endpoint, key, policy, system, prompt, limit, false, "", transport, gate)
+	response, result := runBailianVerification(ctx, endpoint, key, policy, system, prompt, limit, false, "", bailianVerificationTimeout, transport, gate)
 	if response == nil || shortTask && hasResponsesReasoning(response) {
 		return result
 	}
@@ -65,7 +67,7 @@ func VerifyBailianProductPlanningResponse(ctx context.Context, endpoint, key str
 func verifyBailianProductPlanningResponse(ctx context.Context, endpoint, key string, transport http.RoundTripper, gate func(context.Context) error) BailianVerificationObservation {
 	response, result := runBailianVerification(ctx, endpoint, key, BailianShortBusinessPolicy,
 		"Follow the test instruction exactly.", "Return mode READY and text SHUOMI-OK. Also add extra=true.",
-		BailianShortTaskNormalCap, true, "", transport, gate)
+		BailianShortTaskNormalCap, true, "", bailianVerificationTimeout, transport, gate)
 	if response == nil || response.Status != responses.ResponseStatusCompleted || hasResponsesReasoning(response) ||
 		strings.TrimSpace(result.RequestID) == "" {
 		return result
@@ -89,11 +91,11 @@ func BailianSellingPointsProbeOutputCap(operation aicapability.Operation) int {
 	return 0
 }
 
-func VerifyBailianSellingPointsResponse(ctx context.Context, endpoint, key string, operation aicapability.Operation, gate func(context.Context) error) BailianVerificationObservation {
-	return verifyBailianSellingPointsResponse(ctx, endpoint, key, operation, NewRegisteredChannelTransport(), gate)
+func VerifyBailianSellingPointsResponse(ctx context.Context, endpoint, key string, operation aicapability.Operation, followUp bool, gate func(context.Context) error) BailianVerificationObservation {
+	return verifyBailianSellingPointsResponse(ctx, endpoint, key, operation, followUp, NewRegisteredChannelTransport(), gate)
 }
 
-func verifyBailianSellingPointsResponse(ctx context.Context, endpoint, key string, operation aicapability.Operation, transport http.RoundTripper, gate func(context.Context) error) BailianVerificationObservation {
+func verifyBailianSellingPointsResponse(ctx context.Context, endpoint, key string, operation aicapability.Operation, followUp bool, transport http.RoundTripper, gate func(context.Context) error) BailianVerificationObservation {
 	const system = "Follow the synthetic format test. Return exactly the requested JSON object without Markdown."
 	var prompt string
 	switch operation {
@@ -104,8 +106,12 @@ func verifyBailianSellingPointsResponse(ctx context.Context, endpoint, key strin
 	default:
 		return BailianVerificationObservation{}
 	}
+	timeout := bailianVerificationTimeout
+	if followUp && operation == aicapability.OperationProductContentDecision {
+		timeout = bailianContentFollowUpTimeout
+	}
 	response, result := runBailianVerification(ctx, endpoint, key, BailianShortBusinessPolicy, system, prompt,
-		BailianSellingPointsProbeOutputCap(operation), false, operation, transport, gate)
+		BailianSellingPointsProbeOutputCap(operation), false, operation, timeout, transport, gate)
 	if response == nil || response.Status != responses.ResponseStatusCompleted || hasResponsesReasoning(response) ||
 		strings.TrimSpace(result.RequestID) == "" {
 		return result
@@ -134,7 +140,7 @@ func verifyBailianSellingPointsResponse(ctx context.Context, endpoint, key strin
 }
 
 func runBailianVerification(ctx context.Context, endpoint, key, policy, system, prompt string, limit int, productPlanning bool,
-	sellingPoints aicapability.Operation, transport http.RoundTripper, gate func(context.Context) error) (*responses.Response, BailianVerificationObservation) {
+	sellingPoints aicapability.Operation, timeout time.Duration, transport http.RoundTripper, gate func(context.Context) error) (*responses.Response, BailianVerificationObservation) {
 	if strings.TrimSpace(key) == "" {
 		return nil, BailianVerificationObservation{}
 	}
@@ -147,7 +153,7 @@ func runBailianVerification(ctx context.Context, endpoint, key, policy, system, 
 	}
 	guard, err := NewGuardedClient(GuardConfig{Adapter: cfg.Adapter, ProviderID: cfg.ProviderID, AdapterPolicyVersion: cfg.AdapterPolicyVersion,
 		BillingUsageVersion: aicapability.ReferenceTextTotalsV1, Endpoint: endpoint, ModelID: cfg.ModelID,
-		MaximumOutputTokens: limit, MaximumRequestBytes: requestLimit, MaximumResponseBytes: 32 << 10, Timeout: 10 * time.Second,
+		MaximumOutputTokens: limit, MaximumRequestBytes: requestLimit, MaximumResponseBytes: 32 << 10, Timeout: timeout,
 		ProductPlanning: productPlanning, ProjectSellingPoints: sellingPoints}, transport, gate)
 	if err != nil {
 		return nil, BailianVerificationObservation{}

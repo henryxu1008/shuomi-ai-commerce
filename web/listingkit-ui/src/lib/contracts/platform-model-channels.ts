@@ -58,16 +58,31 @@ export const currentBailianProductPlanningVerification = z.strictObject({...cont
 export const bailianProductPlanningVerificationReceipt = z.strictObject({...receipt,result:bailianProductPlanningVerification});
 const bailianVerificationInput = z.strictObject({expectedMemberId:routeFact,credentialRevision:z.string().regex(/^[1-9][0-9]{0,18}$/)});
 export const sellingPointsVerificationReference = z.string().regex(/^ai\.models\.platform-bailian-verification\.[a-f0-9]{64}$/);
-const sellingPointsVerification = bailianVerification.omit({capped:true}).extend({
+export const sellingPointsVerificationVersionHeader = "X-Project-Selling-Points-Verification-Version";
+const sellingPointsQuote = z.strictObject({priceId:routeFact,priceVersion:routeFact,maximumOutputTokens:z.union([z.literal(64),z.literal(96)]),
+ maximumReferenceCostMicros:z.number().int().nonnegative().max(50000)});
+const sellingPointsEvidence = z.strictObject({revision:routeFact,probeVersion:z.enum(["qwen4-max-responses-project-selling-points-plan-v1",
+ "qwen4-max-responses-project-selling-points-content-v1"]),schemaSha256:z.string().regex(/^[a-f0-9]{64}$/)});
+const sellingPointsVerificationFields = bailianVerification.omit({capped:true}).extend({
  mode:z.enum(["project-selling-points-plan","project-selling-points-content"]),
  verificationReference:sellingPointsVerificationReference,
- quote:z.strictObject({priceId:routeFact,priceVersion:routeFact,maximumOutputTokens:z.union([z.literal(64),z.literal(96)]),
-  maximumReferenceCostMicros:z.number().int().nonnegative().max(50000)}).optional(),
- evidence:z.strictObject({revision:routeFact,probeVersion:z.enum(["qwen4-max-responses-project-selling-points-plan-v1",
-  "qwen4-max-responses-project-selling-points-content-v1"]),schemaSha256:z.string().regex(/^[a-f0-9]{64}$/)}).optional(),
-}).refine(result=>!result.evidence||result.status==="verified");
+ quote:sellingPointsQuote.optional(),
+ evidence:sellingPointsEvidence.optional(),
+});
+const sellingPointsVerification = sellingPointsVerificationFields.refine(result=>!result.evidence||result.status==="verified");
 export const currentBailianSellingPointsVerification=z.strictObject({...context,result:sellingPointsVerification});
 export const bailianSellingPointsVerificationReceipt=z.strictObject({...receipt,result:sellingPointsVerification});
+const sellingPointsGenerationVerification=sellingPointsVerificationFields.extend({
+ mode:z.literal("project-selling-points-content"),
+ quote:sellingPointsQuote.extend({maximumOutputTokens:z.literal(96),verificationVersion:z.literal(2).optional()}).optional(),
+ evidence:sellingPointsEvidence.extend({probeVersion:z.enum(["qwen4-max-responses-project-selling-points-content-v1",
+  "qwen4-max-responses-project-selling-points-content-v2"])}).optional(),
+ previousAttempt:z.strictObject({verificationReference:sellingPointsVerificationReference,status:z.literal("unconfirmed")}).optional(),
+}).refine(result=>(!result.evidence||result.status==="verified") &&
+ (!result.previousAttempt || result.previousAttempt.verificationReference!==result.verificationReference) &&
+ !!result.previousAttempt===(result.quote?.verificationVersion===2));
+export const currentBailianSellingPointsGenerationVerification=z.strictObject({...context,result:sellingPointsGenerationVerification});
+export const bailianSellingPointsGenerationVerificationReceipt=z.strictObject({...receipt,result:sellingPointsGenerationVerification});
 const sellingPointsVerificationInput=bailianVerificationInput.extend({verificationReference:sellingPointsVerificationReference});
 
 export function selectionEndpoint(parts: string[], method: string) {

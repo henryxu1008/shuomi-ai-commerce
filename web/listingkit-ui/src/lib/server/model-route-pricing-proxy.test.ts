@@ -199,3 +199,46 @@ it("forwards only an explicit same-origin public search and binds its reply to t
  expect(fetch.mock.calls[2][1].body).toBeUndefined();
  expect(await read.text()).not.toContain("snippet");
 });
+
+it("negotiates the follow-up generation quote only for opted-in content requests",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const path="/platform-channels/"+connectionId+"/bailian-selling-points-content-verification";
+ const header="X-Project-Selling-Points-Verification-Version";
+ const verificationReference="ai.models.platform-bailian-verification."+"b".repeat(64);
+ const previousReference="ai.models.platform-bailian-verification."+"a".repeat(64);
+ const current={connectionId,mode:"project-selling-points-content",verificationReference,status:"not-started",
+  quote:{priceId:"price",priceVersion:"version",maximumOutputTokens:96,maximumReferenceCostMicros:18240}};
+ const followUp={...current,quote:{...current.quote,verificationVersion:2},
+  previousAttempt:{verificationReference:previousReference,status:"unconfirmed"}};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const proxy=(req:Request)=>proxyModelRoutePricing(req,"token","maintainer");
+
+ for(const invalid of ["","1","2, 2"]){
+  expect((await proxy(request(undefined,{[header]:invalid},path,"GET"))).status).toBe(400);
+ }
+ expect((await proxy(request(undefined,{[header]:"2"},path.replace("content","plan"),"GET"))).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+
+ fetch.mockResolvedValueOnce(Response.json({organizationId:"org-a",result:followUp}));
+ expect((await proxy(request(undefined,{},path,"GET"))).status).toBe(502);
+ expect(new Headers(fetch.mock.calls.at(-1)?.[1].headers).has(header)).toBe(false);
+ fetch.mockResolvedValueOnce(Response.json({organizationId:"org-a",result:followUp}));
+ const newer=await proxy(request(undefined,{[header]:"2"},path,"GET"));
+ expect(newer.status).toBe(200);
+ expect((await newer.json()).result).toEqual(followUp);
+ expect(new Headers(fetch.mock.calls.at(-1)?.[1].headers).get(header)).toBe("2");
+
+ fetch.mockResolvedValueOnce(Response.json({organizationId:"org-a",result:current}));
+ const older=await proxy(request(undefined,{[header]:"2"},path,"GET"));
+ expect(older.status).toBe(200);
+ expect((await older.json()).result.quote.verificationVersion).toBeUndefined();
+
+ const body={expectedMemberId:"member",credentialRevision:"1",verificationReference};
+ const result={...followUp,status:"verified",evidence:{revision:"receipt-v2",
+  probeVersion:"qwen4-max-responses-project-selling-points-content-v2",schemaSha256:"1".repeat(64)}};
+ fetch.mockResolvedValueOnce(Response.json({organizationId:"org-a",actorId:"maintainer",requestKey:"original",result}));
+ const confirmed=await proxy(request(body,{[header]:"2"},path));
+ expect(confirmed.status).toBe(200);
+ expect((await confirmed.json()).result).toEqual(result);
+ expect(new Headers(fetch.mock.calls.at(-1)?.[1].headers).get(header)).toBe("2");
+});

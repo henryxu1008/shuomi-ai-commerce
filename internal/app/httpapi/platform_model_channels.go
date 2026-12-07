@@ -345,6 +345,12 @@ func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id aut
 	case "bailian-selling-points-content-verification-read", "bailian-selling-points-content-verification-start":
 		sellerMode = d.BailianSellingPointsContentVerificationMode
 	}
+	versions := c.Request.Header.Values("X-Project-Selling-Points-Verification-Version")
+	generationV2 := len(versions) != 0
+	if generationV2 && (sellerMode != d.BailianSellingPointsContentVerificationMode || len(versions) != 1 || versions[0] != "2") {
+		modelRouteFailure(c, d.ErrInvalid)
+		return
+	}
 	if c.Request.Method == http.MethodGet {
 		if sellerMode != "" {
 			query, queryErr := url.ParseQuery(c.Request.URL.RawQuery)
@@ -353,7 +359,7 @@ func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id aut
 				modelRouteFailure(c, d.ErrInvalid)
 				return
 			}
-			result, err = service.BailianSellingPointsVerification(ctx, connection, sellerMode, query.Get("verificationReference"))
+			result, err = service.BailianSellingPointsVerification(ctx, connection, sellerMode, query.Get("verificationReference"), generationV2)
 		} else if productPlanning {
 			result, err = service.BailianProductPlanningVerification(ctx, connection)
 		} else {
@@ -395,7 +401,7 @@ func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id aut
 				authz.AllowedOrganization(active, m.authorizer, fresh.UserID, fresh.EffectiveOrganizationID, fresh.Roles, authz.PermissionListingKitAdminWrite)
 		}
 		if sellerMode != "" {
-			result, err = service.VerifyBailianSellingPoints(ctx, connection, id.UserID, sellerMode, input.VerificationReference, revision, authorize)
+			result, err = service.VerifyBailianSellingPoints(ctx, connection, id.UserID, sellerMode, input.VerificationReference, revision, generationV2, authorize)
 		} else if productPlanning {
 			result, err = service.VerifyBailianProductPlanning(ctx, connection, id.UserID, revision, authorize)
 		} else {

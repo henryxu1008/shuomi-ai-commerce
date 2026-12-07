@@ -17,6 +17,12 @@ type BailianSellingPointsVerificationQuote struct {
 	PriceVersion               string `json:"priceVersion"`
 	MaximumOutputTokens        int    `json:"maximumOutputTokens"`
 	MaximumReferenceCostMicros int64  `json:"maximumReferenceCostMicros"`
+	VerificationVersion        int    `json:"verificationVersion,omitempty"`
+}
+
+type BailianSellingPointsPreviousAttempt struct {
+	VerificationReference string `json:"verificationReference"`
+	Status                string `json:"status"`
 }
 
 func sellerVerificationSchemaDigest(operation aicapability.Operation) string {
@@ -26,6 +32,10 @@ func sellerVerificationSchemaDigest(operation aicapability.Operation) string {
 
 func sellerVerificationScope(target bailianVerificationTarget, mode string) d.Scope {
 	op, version := d.BailianSellingPointsProbe(mode)
+	return sellerVerificationVersionScope(target, op, version)
+}
+
+func sellerVerificationVersionScope(target bailianVerificationTarget, op aicapability.Operation, version string) d.Scope {
 	return d.BailianSellingPointsVerificationScope(target.meta.ConnectionID, target.meta.Reference, version,
 		sellerVerificationSchemaDigest(op), target.priceID, target.tariff.PriceVersion)
 }
@@ -48,7 +58,28 @@ func (s *PlatformChannels) bailianSellingPointsTarget(ctx context.Context, conne
 	return target, err
 }
 
-func (s *PlatformChannels) BailianSellingPointsVerification(ctx context.Context, connection, mode, reference string) (BailianVerificationView, error) {
+func (s *PlatformChannels) sellingPointsPreviousAttempt(ctx context.Context, target bailianVerificationTarget) (*BailianSellingPointsPreviousAttempt, error) {
+	const mode = d.BailianSellingPointsContentVerificationMode
+	operation, version := d.BailianSellingPointsProbe(mode)
+	scope := sellerVerificationScope(target, mode)
+	revision, err := s.Reader.Current(ctx, scope)
+	if errors.Is(err, d.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !matchesSellingPointsRevision(revision, target, mode, operation, version) {
+		return nil, nil
+	}
+	record := revision.Payload.BailianVerification
+	if record.Status != "unconfirmed" || record.Normal == nil || !record.Normal.Sent || record.Normal.UsageKnown {
+		return nil, nil
+	}
+	return &BailianSellingPointsPreviousAttempt{VerificationReference: scope.Capability, Status: record.Status}, nil
+}
+
+func (s *PlatformChannels) BailianSellingPointsVerification(ctx context.Context, connection, mode, reference string, generationV2 bool) (BailianVerificationView, error) {
 	if operation, _ := d.BailianSellingPointsProbe(mode); operation == "" || !credential.IsRegisteredConnection(connection) {
 		return BailianVerificationView{}, d.ErrInvalid
 	}
@@ -57,27 +88,34 @@ func (s *PlatformChannels) BailianSellingPointsVerification(ctx context.Context,
 		if !ok {
 			return BailianVerificationView{}, d.ErrInvalid
 		}
-		return s.sellingPointsVerificationView(ctx, connection, mode, scope, nil)
+		return s.sellingPointsVerificationView(ctx, connection, mode, scope, nil, generationV2)
 	}
 	target, err := s.bailianSellingPointsTarget(ctx, connection)
 	if err != nil {
 		return BailianVerificationView{}, err
 	}
-	return s.sellingPointsVerificationView(ctx, connection, mode, sellerVerificationScope(target, mode), &target)
+	scope := sellerVerificationScope(target, mode)
+	if generationV2 && mode == d.BailianSellingPointsContentVerificationMode {
+		previous, readErr := s.sellingPointsPreviousAttempt(ctx, target)
+		if readErr != nil {
+			return BailianVerificationView{}, readErr
+		}
+		if previous != nil {
+			scope = sellerVerificationVersionScope(target, aicapability.OperationProductContentDecision, d.BailianSellingPointsContentFollowUpVersion)
+		}
+	}
+	return s.sellingPointsVerificationView(ctx, connection, mode, scope, &target, generationV2)
 }
 
-func (s *PlatformChannels) VerifyBailianSellingPoints(ctx context.Context, connection, actor, mode, reference string, credentialRevision int64, authorize func(context.Context) bool) (BailianVerificationView, error) {
+func (s *PlatformChannels) VerifyBailianSellingPoints(ctx context.Context, connection, actor, mode, reference string, credentialRevision int64, generationV2 bool, authorize func(context.Context) bool) (BailianVerificationView, error) {
 	operation, _ := d.BailianSellingPointsProbe(mode)
 	if _, ok := d.BailianVerificationReferenceScope(reference); operation == "" || !ok {
 		return BailianVerificationView{}, d.ErrInvalid
 	}
-	probe := func(active context.Context, endpoint, key string, _ bool, gate func(context.Context) error) governed.BailianVerificationObservation {
-		return governed.VerifyBailianSellingPointsResponse(active, endpoint, key, operation, gate)
-	}
-	return s.verifyBailianModeAtReference(ctx, connection, actor, credentialRevision, mode, reference, authorize, probe)
+	return s.verifyBailianModeAtReference(ctx, connection, actor, credentialRevision, mode, reference, generationV2, authorize, nil)
 }
 
-func (s *PlatformChannels) sellingPointsVerificationView(ctx context.Context, connection, mode string, scope d.Scope, target *bailianVerificationTarget) (BailianVerificationView, error) {
+func (s *PlatformChannels) sellingPointsVerificationView(ctx context.Context, connection, mode string, scope d.Scope, target *bailianVerificationTarget, generationV2 bool) (BailianVerificationView, error) {
 	revision, err := s.Reader.Current(ctx, scope)
 	view := BailianVerificationView{ConnectionID: connection, Mode: mode, Status: "not-started"}
 	switch {
@@ -96,30 +134,50 @@ func (s *PlatformChannels) sellingPointsVerificationView(ctx context.Context, co
 	view.VerificationReference = scope.Capability
 	if target == nil {
 		current, targetErr := s.bailianSellingPointsTarget(ctx, connection)
-		if targetErr != nil || sellerVerificationScope(current, mode) != scope {
+		if targetErr != nil {
 			return view, nil
 		}
 		target = &current
 	}
 	operation, version := d.BailianSellingPointsProbe(mode)
-	view.Quote = &BailianSellingPointsVerificationQuote{PriceID: target.priceID, PriceVersion: target.tariff.PriceVersion,
+	quote := &BailianSellingPointsVerificationQuote{PriceID: target.priceID, PriceVersion: target.tariff.PriceVersion,
 		MaximumOutputTokens: governed.BailianSellingPointsProbeOutputCap(operation), MaximumReferenceCostMicros: sellingPointsSampleCost(*target, operation)}
-	if verifiedSellingPointsRevision(revision, *target, mode) {
+	if scope == sellerVerificationScope(*target, mode) {
+		view.Quote = quote
+	} else if generationV2 && mode == d.BailianSellingPointsContentVerificationMode &&
+		scope == sellerVerificationVersionScope(*target, operation, d.BailianSellingPointsContentFollowUpVersion) {
+		version = d.BailianSellingPointsContentFollowUpVersion
+		previous, readErr := s.sellingPointsPreviousAttempt(ctx, *target)
+		if readErr != nil && view.Status == "not-started" {
+			return BailianVerificationView{}, readErr
+		}
+		if previous != nil {
+			quote.VerificationVersion = 2
+			view.Quote, view.PreviousAttempt = quote, previous
+		} else if view.Status == "not-started" {
+			return BailianVerificationView{}, d.ErrConflict
+		}
+	} else {
+		return view, nil
+	}
+	if verifiedSellingPointsRevision(revision, *target, mode, operation, version) {
 		view.Evidence = &BailianProductPlanningEvidence{Revision: revision.ID, ProbeVersion: version, SchemaSHA256: sellerVerificationSchemaDigest(operation)}
 	}
 	return view, nil
 }
 
-func verifiedSellingPointsRevision(revision d.Revision, target bailianVerificationTarget, mode string) bool {
-	operation, version := d.BailianSellingPointsProbe(mode)
+func matchesSellingPointsRevision(revision d.Revision, target bailianVerificationTarget, mode string, operation aicapability.Operation, version string) bool {
 	record := revision.Payload.BailianVerification
-	if operation == "" || revision.ID == "" || revision.Scope != sellerVerificationScope(target, mode) || record == nil {
-		return false
-	}
-	return record.Status == "verified" && record.Mode == mode && record.ProbeVersion == version &&
+	return revision.ID != "" && revision.Scope == sellerVerificationVersionScope(target, operation, version) &&
+		record != nil && record.Mode == mode && record.ProbeVersion == version &&
 		record.SchemaSHA256 == sellerVerificationSchemaDigest(operation) && record.ConnectionID == target.meta.ConnectionID &&
 		record.CredentialReference == target.meta.Reference && record.EndpointDigest == target.meta.EndpointDigest &&
-		record.Model == credential.BailianResponsesModel && record.PriceID == target.priceID && record.PriceVersion == target.tariff.PriceVersion &&
+		record.Model == credential.BailianResponsesModel && record.PriceID == target.priceID && record.PriceVersion == target.tariff.PriceVersion
+}
+
+func verifiedSellingPointsRevision(revision d.Revision, target bailianVerificationTarget, mode string, operation aicapability.Operation, version string) bool {
+	record := revision.Payload.BailianVerification
+	return matchesSellingPointsRevision(revision, target, mode, operation, version) && record.Status == "verified" &&
 		record.Capped == nil && successfulPilotProbe(record.Normal) && record.Normal.RequestHash != "" &&
 		record.Normal.InputTokens > 0 && record.Normal.InputTokens <= governed.BailianVerificationInputBound &&
 		record.Normal.OutputTokens > 0 && record.Normal.OutputTokens <= governed.BailianSellingPointsProbeOutputCap(operation)
@@ -135,16 +193,20 @@ func (s *PlatformChannels) currentBailianSellingPointsProof(ctx context.Context,
 		target.meta.EndpointDigest != row.EndpointDigest || target.shortVerificationRevision != row.ShortTaskVerificationRevision {
 		return ""
 	}
-	plan, err := s.Reader.Current(ctx, sellerVerificationScope(target, d.BailianSellingPointsPlanVerificationMode))
+	const planMode, contentMode = d.BailianSellingPointsPlanVerificationMode, d.BailianSellingPointsContentVerificationMode
+	planOp, planVersion := d.BailianSellingPointsProbe(planMode)
+	plan, err := s.Reader.Current(ctx, sellerVerificationScope(target, planMode))
 	if err != nil || plan.ID != refs.PlanningRevision ||
-		!verifiedSellingPointsRevision(plan, target, d.BailianSellingPointsPlanVerificationMode) {
+		!verifiedSellingPointsRevision(plan, target, planMode, planOp, planVersion) {
 		return ""
 	}
-	content, err := s.Reader.Current(ctx, sellerVerificationScope(target, d.BailianSellingPointsContentVerificationMode))
-	if err != nil || content.ID != refs.ContentRevision ||
-		!verifiedSellingPointsRevision(content, target, d.BailianSellingPointsContentVerificationMode) {
-		return ""
+	contentOp, contentVersion := d.BailianSellingPointsProbe(contentMode)
+	for _, version := range []string{contentVersion, d.BailianSellingPointsContentFollowUpVersion} {
+		content, readErr := s.Reader.Current(ctx, sellerVerificationVersionScope(target, contentOp, version))
+		if readErr == nil && content.ID == refs.ContentRevision && verifiedSellingPointsRevision(content, target, contentMode, contentOp, version) {
+			digest := sha256.Sum256([]byte(plan.ID + "\x00" + content.ID))
+			return hex.EncodeToString(digest[:])
+		}
 	}
-	digest := sha256.Sum256([]byte(plan.ID + "\x00" + content.ID))
-	return hex.EncodeToString(digest[:])
+	return ""
 }
