@@ -18,7 +18,7 @@ Status: IMPLEMENTATION_READY。独立高风险准入已对设计35c2326dff2476a4
 
 复用 [商品内容](domains/catalog/product-content-localization.md)、[Skill](domains/ai/skill-capability.md)、[四权限](domains/ai/enterprise-agent-permission-modes.md)、[Chat 会话运行](domains/workbench/ai-workbench-conversation-runtime.md)、[原 Agent Runtime](product-agent-runtime-contract.md)、[Provider-neutral 文本](domains/ai/product-agent-text-provider-neutral.md)、[全新系统基线](../product/greenfield-no-legacy-migration.md)。本文只替代 Chat 设计中“conversationOnly 必须没有 enabled ProductAgent”的组合限制，在显式有界配置下允许内容标题执行独立共存；Chat 自身仍无 planner/executor。
 
-产品/Figma Authority 沿 [最终 UI/IA](../product/final-ui-ia-authority.md) 和已批准 Skill 局部位置：文件 tg48P46SSXl6TBy9lZwg63、非归档 31:463，Chat 427:2467、我的智能体 4703:429、能力配置 4703:892、执行确认 4722:429、账户资料 432:534。沿原页面和操作，不新增页面/菜单或假启用状态；本文不声称今天重新验收 Figma 或运行 UI。
+产品界面及交互遵循[现行在线原型权威](../product/final-ui-ia-authority.md)。本次冻结合同原 Figma 节点见[历史版本](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1f78e1ea37a82b784160c70511e09712acbf621a/docs/architecture/content-agent-chat-coexistence.md#L21)，不作为新的界面验收依据。保持已批准 Skill、Chat 和配置操作的业务边界，不因本合同新增页面/菜单或假启用状态；原型与真实运行分别验收。
 
 非目标：Chat 模型消息/规划/BusinessTask 执行、重新启用独立标题 Agent、其它业务 Agent、POD/素材能力、自动发布、模板/技能自动发布启用、企业自动准入、自动调预算、迁移/映射/兼容层、新 IAM/账本/队列/Run owner、通用安装或验收平台。原已运行的无关 worker 不因本范围被关闭。真实调用和用户验收仍 NOT_RUN。
 

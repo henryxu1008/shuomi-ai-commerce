@@ -1,13 +1,10 @@
 # 定时生成单店经营日报：无模型执行与幂等保存
 
-> 归类说明（2026-11-19）：下文 DESIGN_ONLY、未实现及原实例 NOT_RUN 是设计/早期实施阶段记录，不是当前交付状态。本文 §12 已记录后续实施；[#1279](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1279)记录 #1280/#1287 已合并、原 35444 经单独授权更新及单次真实 Temporal 日报保存/刷新/下载实测。实测缺完整财务/订单来源，不能据此声称平台实时完整数据接通或用户验收完成；Issue 保持开放。本次未重新核查现场，原状态和预留金额不当作今天事实。
-> 无模型、仅已有数据、exact member/单店权限、独立两库原键回执和 UNKNOWN 占用边界保持；后续新建仅日报、已有内容计划保留，详见[编辑与复制合同](scheduled-plan-edit-copy.md)。本次仅文档归类，不执行安装、计划、平台采集、模型或预留操作。
-
-状态：**IMPLEMENTATION_READY（独立架构准入）/ DESIGN_ONLY（未实现）**。Design Basis：Independent Architecture。执行 Issue [#1279](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1279)。本轮只交付设计与独立评审，不写生产代码、不执行 schema、不更改原 35444、不调用模型、不发布商品、不处理或释放原预留。准入通过不扩大用户本轮授权，正式实施仍待后续任务。
+> Design Basis: Independent Architecture / IMPLEMENTATION_READY for #1279. [原设计阶段与时点证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10cb10165e8627b5d1bdbac89d9326927bfa8cfd/docs/architecture/domains/workbench/scheduled-store-daily-report.md#L3-L6)；[#1279](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1279) 记录 #1280/#1287 合并、单独授权的原 35444 更新及单次真实 Temporal 日报保存/刷新/下载实测。实测缺完整财务/订单来源，不证明平台实时完整数据或用户验收；当前现场未重新核实。新建/复制与既有计划保留规则统一见[定时任务主合同](ai-workbench-scheduled-tasks.md)，本文仅定义无模型日报业务与两库恢复。
 
 ## 1. 产品决定、范围与验收结果
 
-2026-11-14 用户先确认“按业务类型组织定时任务，优先单店经营日报，保留现有计划”的最小方案，再明确要求独立评审后台权限、无模型约束、跨库保存和幂等恢复。Figma 仅辅助理解流程，不作为布局/菜单/视觉权威；当前 AGENTS.md 的产品先行、Delivery Batch、架构准入及评审停止规则适用。
+2026-11-14 用户先确认“按业务类型组织定时任务，优先单店经营日报，保留现有计划”的最小方案，再明确要求独立评审后台权限、无模型约束、跨库保存和幂等恢复。界面遵循[现行在线原型权威](../../../product/final-ui-ia-authority.md)及最新用户决定。
 
 用户路径：任务中心 → 定时任务 → 新建 → 店铺经营报告 → 当前权限内的一家店铺 → 一次或每天及有限次数 → 核对并明确授权“到点汇总已有数据，保存到我的报告” → 后台触发 → 计划记录查看结果 → 我的报告刷新重开同一份日报。现有商品内容计划仍可查、控制和执行，四种文本字段继续作为该类型的参数。
 
@@ -15,9 +12,11 @@ Must：单店、上一自然日日报；精确时区/名义执行槽；只读已
 
 Threat Model：不信任浏览器传入的 org/member/role、计划成功或后台证明；不信任 Temporal payload 中的身份/业务输入；防跨租户、重建成员身份复用、撤权后新生成、重试覆盖/重复日报及不完整数据伪装完整。平台实时取数、数据商业真实性/人工录入质量不由本期证明；不同 owner 的读取不是全局 ACID 快照，报告必须展示各来源自己的时间/范围/缺项。没有新增安全风险豁免。
 
-依据：[当前领域边界](../../project-boundaries.md)、[定时内容任务](ai-workbench-scheduled-tasks.md)、[个人报告](ai-workbench-reports.md)、[店铺经营诊断](shop-operations-diagnosis-agent.md)、[当前产品基线](../../../product/greenfield-no-legacy-migration.md)。个人报告合同只在本文件明确的新类型、后台保存及历史访问处扩展；原类型行为不变。旧合同中的 Figma UI 权威引用由当前用户决定取代。
+依据：[当前领域边界](../../project-boundaries.md)、[定时内容任务](ai-workbench-scheduled-tasks.md)、[个人报告](ai-workbench-reports.md)、[店铺经营诊断](shop-operations-diagnosis-agent.md)、[当前产品基线](../../../product/greenfield-no-legacy-migration.md)。个人报告合同只在本文件明确的新类型、后台保存及历史访问处扩展；原类型行为不变。
 
 ## 2. 当前能力和真正缺口
+
+以下是原 #1279 开工前的历史基线，不是当前未实现清单；实际实现入口见 §12。
 
 调查基线 `main@e33501300a33495075a231710f00c9bd3a653d35`；相关定时/经营/报告后端代码与现有 35444 后端版本一致。原 35444 的只读配置调查显示已有 schedules、经营驾驶舱、报告中心，观察模块为 preparationOnly；诊断模型 policy 为零、正式 Supply 未配置。配置存在不是本轮运行/数据验收。本轮不再次访问或变更该实例。
 
@@ -125,7 +124,7 @@ CaptureScheduledDaily 先按 fixed key/fingerprint 查原 receipt；若已保存
 
 ## 9. UI、接口与有限范围
 
-原 `/workbench/ai/tasks?view=schedules` 增加业务类型选择/筛选；仅展示真正可用类型。新 kind 使用 typed store/spec 和核对保存授权，内容分支仍原表单/quote，不调用内容报价来造日报。新日报的服务端权限准入在 body kind 分派后准确检查；未知类型拒绝，不能通过 HTTP原通用agent gate绕过 report/store gate。availability 返回按 kind 的真实 readiness；报告不因 a.agent==nil、模型 policy 未配置或 conversationOnly 而被错误挡住，但不自动扩大原 Workbench/企业 allowlist。
+原 `/workbench/ai/tasks?view=schedules` 的业务类型选择/筛选按现行[定时任务主合同](ai-workbench-scheduled-tasks.md)展示；新建仅日报，不恢复商品内容新建。新 kind 使用 typed store/spec 和核对保存授权，原内容表单/quote 仅按既有计划编辑及历史合同使用，不调用内容报价来造日报。新日报的服务端权限准入在 body kind 分派后准确检查；未知类型拒绝，不能通过 HTTP原通用agent gate绕过 report/store gate。availability 返回按 kind 的真实 readiness；报告不因 a.agent==nil、模型 policy 未配置或 conversationOnly 而被错误挡住，但不自动扩大原 Workbench/企业 allowlist。
 
 计划列表与安全历史由原管理器显示；日报 occurrence 只提供原报告链接，不假装 BusinessTask。报告页增加“经营报告”用途分类，详情与下载复用原文档 renderer，不显示模型/积分信息或内部数据库/receipt 术语。任务中心全量统计不把 occurrence/report 当商品任务重复计数；本批不新增一个独立可执行 Agent。
 
@@ -136,9 +135,9 @@ CaptureScheduledDaily 先按 fixed key/fingerprint 查原 receipt；若已保存
 1. **权限与无模型**：HTTP不能伪造后台身份；exact member变更/企业停用/单店撤权/报告管理撤权阻断新保存；无商品/模型权限仍可在报告权限下生成；无 ProductAgent 配置仍 readiness 正确；Spy/受控注入证明模型、平台 mutation、AI ledger调用均0。历史列表/搜索/计数/详情/下载撤权不泄露；旧报告类型无变化。
 2. **约束与计划保留**：真实PG拒绝混合载荷/报告预算非0/旧内容预算0/假商品；保留已有一次/每天/每周、暂停、UNKNOWN 内容计划的全部ID/规则/摘要/登记hash和原active占用。验证内容字节不变、没有全量重登记、原预留不触碰；两库安装/能力关闭不误关既有模块。
 3. **跨库与恢复**：同槽并发、Report提交后丢响应、Workbench finalize失败/重启、BeginCapture提交后调用Report前崩溃且超过Temporal重试窗口、源数据在并发读取间变化、改期与老次重试、撤权后只读核实、旧写仍在途不清占用；必须一 occurrence/一 report、首个snapshot不变、仅精确本次CAS；实际两库事务与原稳定receipt，不能用mock“全局提交”替代。
-4. **用户路径与口径**：浏览器一次/每日单店核对 → 原后台触发 → 计划历史同份报告 → 我的报告刷新/下载；UTC+8前一天、跨午夜重试、显式0/缺失/部分覆盖与观察原周期。隔离验证用已有夹具/已有环境，不调用模型或发布商品；原35444启用/数据验证需后续授权，本轮 NOT_RUN。
+4. **用户路径与口径**：浏览器一次/每日单店核对 → 原后台触发 → 计划历史同份报告 → 我的报告刷新/下载；UTC+8前一天、跨午夜重试、显式0/缺失/部分覆盖与观察原周期。隔离验证用已有夹具/已有环境，不调用模型或发布商品；原隔离阶段现场验证 NOT_RUN；后续获准实测见 #1279，不能推断当前现场或用户验收。
 
-实施前仅能声明设计准入；实现结束为 In Review，用户/指定验证者确认产品可用。实现、合并、部署和产品验收分开，不用CI或设计评审冒充运行通过。
+设计准入、实现、合并、部署和用户验收分别查 #1279 的准确证据，不用 CI 或设计评审冒充运行通过。
 
 ## 11. 独立评审记录
 
@@ -148,17 +147,13 @@ CaptureScheduledDaily 先按 fixed key/fingerprint 查原 receipt；若已保存
 
 后台复用现有 `storeobservationsapp.Authorization`、`OfficialObservationAccess` 和 MemberScopedStoreRepository：以原 frozen org/actor/member 重新读取 exact IAM，并要求既有订单只读权限；只构造同一店铺的 Directory（不会列举其它店铺）。先核对当前核心权限和 Store 平台为 SHEIN，才进入该来源；不进入 TEMU QueryStore 或其它平台分支。`SavedOrderAmounts` 只调用 Repository / Access.Open(sync=false) / handle.Check，不调用 QueryObservedOrders、Starter、Sync 或平台 API；新注入只暴露此读取函数，没有同步入口。原凭据仅在现有 OfficialObservationAccess 内解密并验证，不进入报告。
 
-源失权、未配置、未同步、覆盖不足、最新同步未完成、未知时间、金额/币种缺失、超限都明确标记该可选来源不可用/不完整；不让它阻断具有核心权限的财务日报。只有 complete 才显示完整当日计数和原币总额；缺时间时不把 matched 数标完整，缺金额/币种不显示完整金额。保存前再次读取源当前权限；若已失权则去除临时订单数据，改为不可用提示，再执行核心权限的保存闸门。历史读取仍按本设计核心权限规则，不新增另一历史事实源或资金口径。本窄增量需独立复核后才进入正式接线，原设计其余部分冻结不变。
+源失权、未配置、未同步、覆盖不足、最新同步未完成、未知时间、金额/币种缺失、超限都明确标记该可选来源不可用/不完整；不让它阻断具有核心权限的财务日报。只有 complete 才显示完整当日计数和原币总额；缺时间时不把 matched 数标完整，缺金额/币种不显示完整金额。保存前再次读取源当前权限；若已失权则去除临时订单数据，改为不可用提示，再执行核心权限的保存闸门。历史读取仍按本设计核心权限规则，不新增另一历史事实源或资金口径。本窄增量的独立复核与接线见 §12，原其余合同保持。
 
-2026-11-14 第一轮，独立 Reviewer `daily_report_architecture_review` 只读核对设计候选 `920de860697a32f6859f4e3d6d4db6e0db2c0ae0` 及当前实际 ScheduledPlan/Temporal、HTTP-only report/cockpit authorizer、Report DB 事务和原内容预算约束。结论 **IMPLEMENTATION_READY**，BLOCKER=0、IMPLEMENTATION_TEST=1，无其它有效 finding。
-
-Finding：BeginCapture 已提交而 Report 调用前崩溃，若 Temporal 重试窗口耗尽，单纯查 receipt 的恢复扫描无法完成本次报告。Product requirement affected：本次已认领执行可在崩溃/重启后恢复，不能永久卡住核心路径。Classification：**IMPLEMENTATION_TEST**，属于原固定身份/幂等协议内的恢复接线细化，无需新恢复器或重开全局架构。Action：§7 明确原扫描按当前授权/开关和原 frozen occurrence/key 继续同次 Capture；§10第3组补上该崩溃窗口。Reviewer 已读取该两段实际增量，确认覆盖且无新 finding，维持 IMPLEMENTATION_READY。运行验证仍是实施阶段义务，不记为本轮 PASS。
-
-该设计现冻结。按 AGENTS finding 分类及停止规则，只有新实证 BLOCKER 可重开；实施细节在上述四组验证收敛，不因普通 main/元数据变化重复审核未变设计。本轮不派 Writer 写生产代码。准确最终 HEAD、CI 和独立评审证据继续记录在设计 PR，不在本文滚动更新。
+[原独立评审、BeginCapture 崩溃窗口的 finding 与增量复核](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10cb10165e8627b5d1bdbac89d9326927bfa8cfd/docs/architecture/domains/workbench/scheduled-store-daily-report.md#L153-L157) 已明确：同次恢复继续原 frozen occurrence/key 的 Capture，沿 §7、§10 验证，不新增恢复器；原准入为 IMPLEMENTATION_READY，不代表用户验收。
 
 ## 12. 本批实施接线与启用入口
 
-上文“本轮不派 Writer”描述设计评审阶段；用户随后明确授权在同一 #1280 实施本方案。新增代码沿用 Workbench / Store / Cockpit / Report 的现有 owner，不包含模型、平台同步或刊登调用。
+用户随后明确授权在同一 #1280 实施本方案。新增代码沿用 Workbench / Store / Cockpit / Report 的现有 owner，不包含模型、平台同步或刊登调用。
 
 - `internal/app/scheduledreport` 是有界组合消费者：exact IAM + active user + 企业状态、当前单店授权、Cockpit 只读 Snapshot、Report Capture。Report Center 的日报历史权限接线独立于 Chat/模型是否启用；执行端仍只有原 Temporal plan/slot 回调与原 30 秒恢复扫描。
 - 配置在既有 `aiWorkbench.schedules` 下显式设置 `storeDailyReports: true`。无模型模式仍使用 `conversationOnly: true`，不填规划或内容模型策略；既有完整内容模式可与日报共存。两库扩展、权限或端口未准备好，只不开放新日报创建，不关闭既有内容、Chat 或报告能力。关闭新类型后只回查该次已保存回执，不再次捕获。`conversationOnly` 的无模型存储启动不依赖此开关；保留已有 `schedules` 配置时仍接入原 worker 做回执核对，移除整个配置块时仅保留会话存储及报告读取，不另建恢复 worker。
@@ -166,6 +161,6 @@ Finding：BeginCapture 已提交而 Report 调用前崩溃，若 Temporal 重试
 - Report owner 复用 `report-center-schema-init --store-daily-report-only --dsn-file <本机私密 owner DSN 文件> --confirm-database reports`。仅安装当前 Report schema 的类型与来源扩展，保持原报告及既有权限；serving 不运行 DDL。
 - 新报告执行的 key 仅由原 occurrence 身份生成。Report DB 的事务在原键锁后先回查胜出结果，再检查权限、移除已失权的可选来源、重算最终正文摘要并提交；失败重试不能用临时读取的更新正文覆盖旧报告。Workbench 先提交 capture_started，再调用 Report；原扫描能够继续崩溃前已认领但尚未调用 Report 的执行。
 - 日报来源权限适用于历史列表、搜索、统计、详情、收藏与下载。下载日报前重新读取报告，不直接导出已失权的页面缓存。既有三类报告保持原来源合同；时间统一按原 UTC 接口格式输出。
-- 复用既有 Postgres/HTTP/Playwright 夹具验证；浏览器夹具的身份会话与名义 Temporal 回调受控，保存、当前单店权限、财务读取、两库事务及结果回查走真实代码。正式 Temporal 调度器未更改，沿用已完成的原调度验证；真实平台接入及原35444启用均不属于本批执行授权。
+- 复用既有 Postgres/HTTP/Playwright 夹具验证；浏览器夹具的身份会话与名义 Temporal 回调受控，保存、当前单店权限、财务读取、两库事务及结果回查走真实代码。正式 Temporal 调度器未更改，沿用已完成的原调度验证；原隔离实施授权不含真实平台接入与实例启用；后续获准试用证据见 #1279。
 
 SHEIN 可选来源的独立增量复核结论为 IMPLEMENTATION_READY，0 BLOCKER。原 reviewer 的两项 IMPLEMENTATION_TEST 均纳入实现：保存前 `orders.read` + 原店铺/连接 binding 的实时检查及最终字节脱敏；不按状态额外过滤、不改原订单状态，不承诺没有提供的状态分组。正文独立保留同步记录、原范围、取得时间及完整性，原币不换汇；缺失与超限不当作零。

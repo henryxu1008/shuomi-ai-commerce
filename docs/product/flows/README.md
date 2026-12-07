@@ -1,6 +1,6 @@
 # 当前业务流程阅读导航
 
-> **本页只整理入口和交接关系，不建立新的产品/领域合同。** 适用的用户决定按[产品决策与历史 UI/IA 参考](../final-ui-ia-authority.md)、[当前产品战略](../ai-commerce-agent-platform-strategy.md)及[总路线图 #137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137)读取；实际实现、权限和运行验收在相关原 Issue/PR。Figma 只作为业务流程参考，不是最终 UI/IA 标准。
+> **本页只整理入口和交接关系，不建立新的产品/领域合同。** 适用的用户决定按[在线原型权威及现行产品决定](../final-ui-ia-authority.md)、[当前产品战略](../ai-commerce-agent-platform-strategy.md)及[总路线图 #137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137)读取；实际实现、权限和运行验收在相关原 Issue/PR。目标 UI/IA 与交互以该权威文档指定的新在线原型为准，旧 Figma 仅作历史参考。
 
 ## 先选择你的用户起点
 

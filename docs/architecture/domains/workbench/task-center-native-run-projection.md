@@ -8,7 +8,7 @@ Status: IMPLEMENTATION_READY（Reuse Existing Architecture，非新独立架构�
 
 2026-10-18 用户明确批准先设计再实现，任务不限定采集商品或标题优化，保留数据并注意其它会话。来源是获取事实的方式；任务对象是获授权的商品/业务范围及原版本引用；目标由当前 capability/Agent 表达。不能将 `acquisition` 的实现分支当成全产品来源模型，更不能把其它上下文默认为采集。
 
-Product/Figma Authority：沿 [最终 UI/IA](../../../product/final-ui-ia-authority.md)，Figma `tg48P46SSXl6TBy9lZwg63` 的任务中心 [427:3005](https://www.figma.com/design/tg48P46SSXl6TBy9lZwg63?node-id=427-3005)，本轮已重新读取设计 context 与截图。复用 #800 的概览、筛选、列表/详情、响应式和静态资源。Figma 示例任务与数字不成为运行数据。
+产品界面和交互遵循[现行在线原型权威](../../../product/final-ui-ia-authority.md)，本合同继续约束任务投影的真实业务语义。复用 #800 的适用概览、筛选、列表/详情、响应式和静态资源；原型示例任务和数字不成为运行数据。原 Figma 节点与读图证据仅见[历史版本](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1f78e1ea37a82b784160c70511e09712acbf621a/docs/architecture/domains/workbench/task-center-native-run-projection.md#L11)。
 
 复用 [Chat/BusinessTask](ai-workbench-chat-business-task.md)、[Agent Runtime](../../product-agent-runtime-contract.md)、[商品内容](../catalog/product-content-localization.md)、[四种权限模式](../ai/enterprise-agent-permission-modes.md)、[内容与 Chat 共存](../../content-agent-chat-coexistence.md)。本批不撤销共存设计中 storage-only Chat 与 title-only 试用的执行限制，也不重新启用独立标题 Agent。
 
