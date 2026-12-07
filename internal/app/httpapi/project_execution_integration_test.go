@@ -232,12 +232,19 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.NotNil(t, run.Run)
 				require.Equal(t, frozen.ContentSelection, run.Run.State.Request.ContentSelection)
 				require.True(t, run.Run.State.Request.ManualReviewOnly)
-				require.Len(t, run.Run.State.History, 1)
-				var audited canonicalinspect.Output
-				require.NoError(t, json.Unmarshal(run.Run.State.History[0].Output, &audited))
-				require.Len(t, audited.Snapshot.Sources, 1)
+				var sourceIDs []string
+				for _, observation := range run.Run.State.History {
+					if observation.Tool != canonicalinspect.Definition().Ref {
+						continue
+					}
+					var audited canonicalinspect.Output
+					require.NoError(t, json.Unmarshal(observation.Output, &audited))
+					require.Len(t, audited.Snapshot.Sources, 1)
+					sourceIDs = append(sourceIDs, audited.Snapshot.Sources[0].Detail)
+				}
+				require.Len(t, sourceIDs, 1)
 				require.Len(t, run.Run.State.Candidate.Changes, 1)
-				require.Equal(t, []string{audited.Snapshot.Sources[0].Detail}, run.Run.State.Candidate.Changes[0].EvidenceIDs)
+				require.Equal(t, sourceIDs, run.Run.State.Candidate.Changes[0].EvidenceIDs)
 				var reviewed struct{ Task workbenchTaskView }
 				taskPath := workbenchTaskBase + "/" + task.Task.ID
 				require.NoError(t, json.Unmarshal(request("POST", taskPath+"/review", uuid.NewString(), 0, nil, 200), &reviewed))
