@@ -1,8 +1,6 @@
 # 两个中心 V1：研究证据分析合同增量
 
-> 归类与时点说明（2026-11-20）：本文按 Research 证据分析 read/inspection owner 归类，完整保留 2–5 个准确样本、版本/授权、人工决定分离与费用/UNKNOWN 的原合同；分析运行、预算和恢复仍归原 Agent/Resource，不建第二事实源。下文早期实施、指定历史部署及 Figma 依据不可读成当前授权或产品证据。[#1070](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1070) 仍 OPEN；原 #1075 合并与合成技术查验不证明真实机会发现、来源许可、模型预算、费用或用户验收。未执行的业务与运行验证保持 NOT_RUN；仅整理文档，不进行平台、模型、付费或实例操作。
-
-> **文档适用性校准（2026-11-17）：** 本文是 2026-11-02 冻结的“研究证据分析”有界增量，原文中的 `Product/Figma Authority` 是当时设计依据，不是今天的 UI/IA 权威。当前用户已撤销 Figma 的最终 UI/IA 约束；市场调研/智能选品的操作导航及智能市场启用方向以[最新产品决定](../../../product/flows/market-research-selection-centers-v1.md)为准。原 [PR #1075](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1075) 已合并；真实主动研究来源、模型、预算及用户验收仍按 [#1070](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1070) 分别核对。本文历史的 “Draft PR/尚未合并” 不得恢复为当前状态。详情参见 [Research 阅读导航](README.md)。本段不改变冻结合同的权限、证据、费用或恢复语义。
+> **当前适用范围（2026-12-07）**：2026-11-02 冻结的研究证据分析增量，保留 2–5 个准确样本、授权/版本、人工决定分离和原 Agent/Resource 的执行、费用与 UNKNOWN 恢复。原 [#1075](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1075) 已合并；当前业务及真实来源、模型、预算和验收状态见 [Research 阅读导航](README.md) 与 [#1070](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1070)，不能据合成验证推断真实机会发现。下方 Figma、Draft、实施及指定实例记录仅为历史证据；现行流程见 [产品决定](../../../product/flows/market-research-selection-centers-v1.md)，UI/IA 以 [新原型及产品决定](../../../product/final-ui-ia-authority.md) 为准。不改变冻结合同或授予新运行权限。
 
 Design Basis: **Independent Architecture**。状态：**FROZEN / IMPLEMENTATION_READY（源码实现、独立检查与必需CI完成）**。执行 #1072/#1073，父目标 #1070，沿同一 Draft PR #1075。设计源码核查基线 `366df3516865163636a68852d7d85cf68c530c48`；2026-11-02 实施开工同步 main `bee30be7dd322a1d5d5777038fa98d939a570545`，沿同一分支交付。
 
