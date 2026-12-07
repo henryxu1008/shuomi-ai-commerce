@@ -90,6 +90,12 @@ func TestPlatformSellingPointsVerificationReadsOriginalReference(t *testing.T) {
 	}
 	request := func(method, path string, versions ...string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, modelRouteBase+"/platform-channels/"+connection+"/"+path, nil)
+		if method == http.MethodPost {
+			body := `{"expectedMemberId":"member","credentialRevision":"1","verificationReference":"ai.models.platform-bailian-verification.` + strings.Repeat("a", 64) + `"}`
+			req = httptest.NewRequest(method, req.URL.String(), strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "verification-request")
+		}
 		for _, version := range versions {
 			req.Header.Add("X-Project-Selling-Points-Verification-Version", version)
 		}
@@ -119,6 +125,7 @@ func TestPlatformSellingPointsVerificationReadsOriginalReference(t *testing.T) {
 		if stage.mode == d.BailianSellingPointsContentVerificationMode {
 			require.Equal(t, http.StatusOK, negotiated.Code)
 			require.Equal(t, read.Body.String(), negotiated.Body.String(), "old references remain readable when opted in")
+			require.Equal(t, http.StatusForbidden, request(http.MethodPost, stage.endpoint, "2").Code, "a valid header reaches the original write authorization")
 		} else {
 			require.Equal(t, http.StatusBadRequest, negotiated.Code)
 		}
