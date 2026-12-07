@@ -25,6 +25,7 @@
 - [关闭新 AI 执行并保留配置和历史读取](ai-disabled-application-lifecycle.md)：原 #1073/#1075 离线实施合同，原权限、原键与 UNKNOWN 不变；不授权真实调用或部署。
 - [Qwen4-Max 普通商品规划与项目步骤的执行策略](bailian-product-planning-policy.md) · 原冻结用途、回执版本与目录派生边界；新共享规划适用范围以相应增量合同为准。
 - [通过受管配置切换商品规划模型](model-neutral-product-planning.md) · [#1798](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1798) 已合并的首切片；真实新合同试用 NOT_RUN。
+- [百炼商品规划格式核验](bailian-product-planning-verification.md) · #1781 已复核设计，沿原平台核验取得精确格式回执。
 - [工作台商品方案与卖点失败反馈](workbench-text-failure-feedback.md)：#1782 设计候选，沿原调用终态、点数凭证和工作台权限读回。
 
 ## 官方技能的受控准备与商品入口
@@ -103,4 +104,3 @@
 - [标题先导的本机操作入口](issue132-title-pilot-local-entry.md)：原 `R2_CANDIDATE`，仅讨论隔离运行装配、操作者授权、原键恢复；不等于受权启动、付款或正式评测。
 
 原路径与迁移记录见 [#1357](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1357)；本节为评测专项，不是 AI 全域开发前置。
-

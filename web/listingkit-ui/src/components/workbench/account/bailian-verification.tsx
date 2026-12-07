@@ -5,7 +5,11 @@ import {useQuery} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {ModelRouteError, modelRouteRequest, type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
-import {bailianVerificationReceipt, currentBailianVerification, bailianShortTaskVerificationReceipt, currentBailianShortTaskVerification} from "@/lib/contracts/platform-model-channels";
+import {
+ bailianVerificationReceipt, currentBailianVerification,
+ bailianShortTaskVerificationReceipt, currentBailianShortTaskVerification,
+ bailianProductPlanningVerificationReceipt, currentBailianProductPlanningVerification,
+} from "@/lib/contracts/platform-model-channels";
 import {AccountDialog} from "./account-dialog";
 import styles from "./model-route-pricing.module.css";
 
@@ -19,19 +23,31 @@ const checkTime = new Intl.DateTimeFormat("zh-CN",{dateStyle:"short",timeStyle:"
 
 type Props = {scope:ModelRouteScope; member:string; connectionId:string; revision:string; canStart:boolean; shortTaskAvailable?:boolean};
 
+const modes = {
+ standard:{operation:"bailian-verification", label:"标准调用", start:"验证调用", reread:"重新读取验证结果", dialog:"验证千问调用", pending:"待核对调用和用量",
+  current:currentBailianVerification, receipt:bailianVerificationReceipt, verified:resultMessages.verified},
+ shortTask:{operation:"bailian-short-task-verification", label:"短任务模式", start:"验证短任务模式", reread:"重新读取短任务验证结果", dialog:"验证千问短任务模式", pending:"待核对短任务模式",
+  current:currentBailianShortTaskVerification, receipt:bailianShortTaskVerificationReceipt, verified:"短任务模式的回复和用量已核对。"},
+ productPlanning:{operation:"bailian-product-planning-verification", label:"商品规划格式", start:"验证商品规划格式", reread:"重新读取商品规划格式验证结果", dialog:"验证千问商品规划格式", pending:"待核对商品规划格式",
+  current:currentBailianProductPlanningVerification, receipt:bailianProductPlanningVerificationReceipt, verified:"商品规划格式和本次用量已核对。"},
+};
+type VerificationRead = ReturnType<(typeof modes)[keyof typeof modes]["current"]["parse"]>;
+type VerificationReceipt = ReturnType<(typeof modes)[keyof typeof modes]["receipt"]["parse"]>;
+
 export function BailianVerification(props:Props) {
  return <>
-  <VerificationMode {...props} shortTask={false}/>
-  {props.shortTaskAvailable && <VerificationMode {...props} shortTask/>}
+  <VerificationMode {...props} mode="standard"/>
+  {props.shortTaskAvailable && <VerificationMode {...props} mode="shortTask"/>}
+  <VerificationMode {...props} mode="productPlanning"/>
  </>;
 }
 
-function VerificationMode({scope,member,connectionId,revision,canStart,shortTask}:Props & {shortTask:boolean}) {
- const operation = shortTask ? "bailian-short-task-verification" : "bailian-verification";
- const path = `/platform-channels/${connectionId}/${operation}`;
+function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Props & {mode:keyof typeof modes}) {
+ const config=modes[mode],productPlanning=mode==="productPlanning";
+ const path = `/platform-channels/${connectionId}/${config.operation}`;
  const query = useQuery({queryKey:["model-services",scope,path,revision],
-  queryFn:({signal})=>shortTask ? modelRouteRequest(scope,path,currentBailianShortTaskVerification,{signal}) :
-   modelRouteRequest(scope,path,currentBailianVerification,{signal}),retry:false,refetchOnWindowFocus:false,gcTime:0});
+  queryFn:({signal})=>modelRouteRequest<VerificationRead>(scope,path,config.current,{signal}),
+  retry:false,refetchOnWindowFocus:false,gcTime:0});
  const [confirming,setConfirming] = useState(false);
  const [sending,setSending] = useState(false);
  const [message,setMessage] = useState("");
@@ -39,6 +55,8 @@ function VerificationMode({scope,member,connectionId,revision,canStart,shortTask
  const active = useRef<AbortController|null>(null);
  useEffect(()=>()=>active.current?.abort(),[]);
  const result = query.data?.result;
+ const evidence = result && "evidence" in result ? result.evidence : undefined;
+ const capped = result && "capped" in result ? result.capped : undefined;
  const ready = result?.status==="not-started" && !query.isError && !query.isFetching && canStart && !mustRead && !!member;
 
  async function start() {
@@ -52,13 +70,14 @@ function VerificationMode({scope,member,connectionId,revision,canStart,shortTask
    const request = {method:"POST",signal:controller.signal,
     headers:{"Content-Type":"application/json","Idempotency-Key":crypto.randomUUID()},
     body:JSON.stringify({expectedMemberId:member,credentialRevision:revision})} as const;
-   if (shortTask) await modelRouteRequest(scope,path,bailianShortTaskVerificationReceipt,request);
-   else await modelRouteRequest(scope,path,bailianVerificationReceipt,request);
+   await modelRouteRequest<VerificationReceipt>(scope,path,config.receipt,request);
    if (!controller.signal.aborted && (await query.refetch()).isError) setMustRead(true);
   } catch(error) {
    if (controller.signal.aborted) return;
    const code = error instanceof ModelRouteError ? error.code : "OUTCOME_UNKNOWN";
-   if (code==="NEEDS_CONFIGURATION") setMessage("请确认渠道已启用，且关联了有效、满足测试费用上限的参考价。");
+   if (code==="NEEDS_CONFIGURATION") setMessage(productPlanning ?
+    "请先通过当前连接的短任务验证，并确认已关联有效的参考价。" :
+    "请确认渠道已启用，且关联了有效、满足测试费用上限的参考价。");
    else if (code==="FORBIDDEN") setMessage("当前账号无权验证此渠道。");
    else {
     setMustRead(true);
@@ -78,20 +97,28 @@ function VerificationMode({scope,member,connectionId,revision,canStart,shortTask
   }
  }
 
- return <section className={styles.stack} aria-label={shortTask ? "短任务模式" : "标准调用"}>
+ // Confirm support through a valid read. Older backends do not have this route.
+ if (productPlanning && !result) return null;
+ return <section className={styles.stack} aria-label={config.label}>
   {sending && <p role="status">正在验证调用…</p>}
-  {result && result.status!=="not-started" && <p role="status">{shortTask && result.status==="verified" ? "短任务模式的回复和用量已核对。" : resultMessages[result.status]}</p>}
+  {result && result.status!=="not-started" && <p role="status">{result.status==="verified" ? config.verified : resultMessages[result.status]}</p>}
   {result?.checkedAt && <p>记录时间 <time dateTime={result.checkedAt}>{checkTime.format(new Date(result.checkedAt))}</time></p>}
-  {result?.normal && <p>普通回复 · 输入 {result.normal.inputTokens} Token · 输出 {result.normal.outputTokens} Token · 参考费用 ¥{formatCurrencyMicros(result.normal.referenceCostMicros)}</p>}
-  {result?.capped && <p>输出上限测试 · 输入 {result.capped.inputTokens} Token · 输出 {result.capped.outputTokens} Token · 参考费用 ¥{formatCurrencyMicros(result.capped.referenceCostMicros)}</p>}
+  {result?.normal && <p>{productPlanning ? "格式测试" : "普通回复"} · 输入 {result.normal.inputTokens} Token · 输出 {result.normal.outputTokens} Token · 参考费用 ¥{formatCurrencyMicros(result.normal.referenceCostMicros)}</p>}
+  {capped && <p>输出上限测试 · 输入 {capped.inputTokens} Token · 输出 {capped.outputTokens} Token · 参考费用 ¥{formatCurrencyMicros(capped.referenceCostMicros)}</p>}
+  {evidence && <div className="break-all">
+   <p>核验记录 {evidence.revision}</p>
+   <p>测试版本 {evidence.probeVersion}</p>
+   <p>格式校验值 {evidence.schemaSha256}</p>
+  </div>}
+  {productPlanning && result?.status==="verified" && !evidence && <p>这份结果当前不能用于发布，请核对渠道和参考价。</p>}
   {message && <p role="alert">{message}</p>}
   {query.isError && <p role="alert">暂时无法读取验证结果。</p>}
-  {result?.status==="not-started" && <p>{shortTask ? "待核对短任务模式" : "待核对调用和用量"}</p>}
-  {(query.isError||mustRead||result?.status==="checking")&&
-   <Button variant="outline" disabled={query.isFetching||sending} onClick={()=>void reread()}>{shortTask ? "重新读取短任务验证结果" : "重新读取验证结果"}</Button>}
-  {result?.status==="not-started" && canStart && <Button variant="outline" disabled={!ready||sending} onClick={()=>setConfirming(true)}>{shortTask ? "验证短任务模式" : "验证调用"}</Button>}
-  {confirming && <AccountDialog title={shortTask ? "验证千问短任务模式" : "验证千问调用"} onClose={()=>setConfirming(false)}>
-   <p>将用此渠道向百炼发送最多两条短测试。参考费用最多 ¥0.05，由平台渠道承担。企业 AI 点数不参与结算。</p>
+  {result?.status==="not-started" && <p>{config.pending}</p>}
+  {(query.isError||mustRead||result?.status==="checking"||productPlanning&&result?.status==="unconfirmed")&&
+   <Button variant="outline" disabled={query.isFetching||sending} onClick={()=>void reread()}>{config.reread}</Button>}
+  {result?.status==="not-started" && canStart && <Button variant="outline" disabled={!ready||sending} onClick={()=>setConfirming(true)}>{config.start}</Button>}
+  {confirming && <AccountDialog title={config.dialog} onClose={()=>setConfirming(false)}>
+   <p>{productPlanning ? "将用此渠道向百炼发送一条测试，核对商品规划的回复格式和用量。" : "将用此渠道向百炼发送最多两条短测试。"}参考费用最多 ¥0.05，由平台渠道承担。企业 AI 点数不参与结算。</p>
    <div className={styles.actions}>
     <Button variant="outline" onClick={()=>setConfirming(false)}>取消</Button>
     <Button disabled={!ready} onClick={()=>void start()}>开始验证</Button>
