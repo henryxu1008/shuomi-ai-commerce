@@ -1,9 +1,6 @@
 # Enterprise custom roles v1 — Issue #598
 
-Status: IMPLEMENTATION_READY. Base: `b28e65f6c5deb6f30b440637362aca6696014a88`.
-Independent high-risk review of `a09cd146eb11ae9033525756662d5d6c388509a0`
-confirmed no current Must BLOCKER. The four implementation checks below remain
-required; this is architecture admission, not product acceptance or merge authority.
+**Current contract:** Membership owns enterprise role definitions/module policy; ZITADEL owns identity, membership and native role assignment. Use [Authentication and Organization Scope](auth-and-tenancy.md) for effective scope and live authorization. [#598](https://github.com/henryxu1008/shuomi-ai-commerce/issues/598) is closed for the approved engineering scope; actual member assignment, invitation, provider and product acceptance remain unverified. Preserve the original role-slot, module, CAS and scope restrictions. The historical Figma nodes below are workflow evidence, not current UI authority; use the [online prototype](../../../product/final-ui-ia-authority.md). Original independent admission and implementation checks: [frozen record](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/platform/identity/enterprise-custom-roles.md#L3-L6).
 
 ## Product outcome and authority
 
