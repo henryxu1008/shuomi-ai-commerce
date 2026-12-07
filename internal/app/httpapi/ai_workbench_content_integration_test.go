@@ -157,7 +157,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	var binding agent.Binding
 	if own {
 		product := collection.OwnProduct{Title: "Saved own product", Description: "Saved own product description", Images: []string{"https://images.example.org/own.png"}}
-		if qwenDaily {
+		if qwenDaily || selectSharedPlanning != nil {
 			product.Description += ". Capacity: 600 mL. Material: stainless steel."
 		}
 		if qwenDaily || a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
@@ -395,7 +395,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		if selectSharedPlanning != nil {
 			selectSharedPlanning(t, "first")
 		}
-		testProjectExecutionThroughOwners(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, false)
+		runProjectExecutionFixture(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, false, selectSharedPlanning)
 		return
 	}
 	if a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {

@@ -30,5 +30,5 @@ type ContentTemplate struct {
 }
 
 func (t ContentTemplate) Valid() bool {
-	return t.Schema == ContentParameterSchema && t.Selection.Valid()
+	return t.Schema == ContentParameterSchema && t.Selection.SellingPointsCount == 0 && t.Selection.Valid()
 }

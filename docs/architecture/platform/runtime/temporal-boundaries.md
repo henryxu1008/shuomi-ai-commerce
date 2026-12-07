@@ -57,6 +57,29 @@ where queue semantics are already the stable contract.
 Choosing Temporal should be an architecture decision, not the default for every
 new asynchronous feature.
 
+### Temporal and Agent execution
+
+[Eino ADK](../../product-agent-runtime-contract.md) owns the unified Agent
+execution mechanism; Temporal owns durable business workflow orchestration and
+schedule triggering. Do not introduce a second generic Agent loop in Temporal,
+or replace an existing durable business workflow with an Agent loop merely to
+adopt ADK. The runtime migration and frozen-version retirement are tracked in
+[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795).
+
+| Boundary | Fact owner |
+| --- | --- |
+| Schedule and occurrence | [Workbench schedule contract](../../domains/workbench/ai-workbench-scheduled-tasks.md); Temporal triggers, not business authorization |
+| Confirmed business intent | [BusinessTask](../../domains/workbench/ai-workbench-chat-business-task.md); references the actual run, not a second execution state |
+| Agent run and checkpoint | [Agent Runtime](../../product-agent-runtime-contract.md); exact claim, version, CAS and authorized recovery |
+| Report, image or other business result | Original domain owner; Temporal history alone is not a result receipt |
+| Model dispatch and settlement | [AI Capability](../../domains/ai/ai-capability-platform.md) and original Resource ledger; UNKNOWN is not permission to retry a paid call |
+
+Workflow retries must follow the owning operation's idempotency and recovery
+contract. A workflow failure, timeout or missing response does not prove an
+external effect was not dispatched. See the original owner before retrying;
+never derive a new invocation identity from a retry attempt. No import-guard
+exception or new runtime owner is granted by this distinction.
+
 ## Import Direction Rules
 
 Default rules for new code:

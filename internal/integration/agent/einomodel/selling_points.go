@@ -28,6 +28,10 @@ func projectSellingPointsInstructions(policy string) string {
 	return projectSellingPointsSystem
 }
 
+func sharedProjectSellingPointsInstructions(count int) string {
+	return fmt.Sprintf("Write exactly %d short selling points in Input.ContentSelection.targetLanguage for the exact saved product. Each point is at most %d characters. Follow only the confirmed goal and the authorized product read in Input.History. %s denotes the sole authorized source. For PROPOSE, set evidence_ids to [%q] and unresolved to []. If the facts do not support the requested count, use INTERRUPT and give one short unresolved fact; leave selling_points and evidence_ids empty. Return only the fixed JSON object. Do not request tools or change the product.", count, aicapability.BailianShortSellingPointMaxRunes, aicapability.ProjectSellingPointsSourceAlias, aicapability.ProjectSellingPointsSourceAlias)
+}
+
 type sellingPointsOutput struct {
 	Mode          string   `json:"mode"`
 	SellingPoints []string `json:"selling_points"`

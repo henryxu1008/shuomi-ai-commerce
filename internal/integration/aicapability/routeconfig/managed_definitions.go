@@ -109,6 +109,8 @@ type modelDefinitions struct {
 	model       string
 
 	productPlanningContract       string
+	projectSellingPointsContract  string
+	projectSellingPointsReady     bool
 	verifiedShortTaskPriceVersion string
 	optionalScope                 d.Scope
 }

@@ -20,7 +20,7 @@ type boundedContentEvidence struct {
 	Output json.RawMessage `json:",omitempty"`
 }
 
-func boundedBailianPrompt(in agent.ModelInput, evidence []boundedContentEvidence, remaining int, workContext any, tools []commercetool.ToolRef, knowledge *k.ContextBundle, method *skill.Package) ([]byte, error) {
+func boundedContentPrompt(in agent.ModelInput, evidence []boundedContentEvidence, remaining int, workContext any, tools []commercetool.ToolRef, knowledge *k.ContextBundle, method *skill.Package) ([]byte, error) {
 	input := struct {
 		GoalSummary        string
 		ContentSelection   reviewproposal.ContentSelection
@@ -62,26 +62,31 @@ func CheckProjectSellingPointsEvidenceLimit(profile aicapability.ModelProfile, c
 // placeholder run width is for sizing only and never leaves this function.
 func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage) error {
 	policy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion)
-	if policy == "" || profile.AdapterPolicyVersion != policy ||
+	shared := profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision
+	if !shared && (policy == "" || profile.AdapterPolicyVersion != policy) || shared && (selection.SellingPointsCount == 0 || selection.TargetLanguage != "en-US") ||
 		!limits.Valid() || !selection.SellingPointsOnly() || !agent.ValidGoalSummary(goal) || workContext == nil ||
 		aicapability.IsBailianNonThinkingSellingPointsPolicy(policy) && selection.TargetLanguage != "en-US" {
 		return agent.ErrInvalid
 	}
 	evidence := []boundedContentEvidence{{Tool: contentagent.CanonicalEvidenceTool(), Output: canonicalText}}
-	if policy == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy {
+	if shared || policy == aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy {
 		if _, err := requireSellingPointSource(binding, evidence); err != nil {
 			return err
 		}
 	}
-	prompt, err := boundedBailianPrompt(agent.ModelInput{GoalSummary: goal, ContentSelection: selection},
+	prompt, err := boundedContentPrompt(agent.ModelInput{GoalSummary: goal, ContentSelection: selection},
 		evidence, limits.ModelCalls, workContext, nil, nil, nil)
 	if err != nil {
 		return agent.ErrInvalid
 	}
+	system := projectSellingPointsInstructions(policy)
+	if shared {
+		system = sharedProjectSellingPointsInstructions(selection.SellingPointsCount)
+	}
 	quote, err := aicapability.QuoteText(aicapability.TextInputIdentity{
 		OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID,
 		Operation: aicapability.OperationProductContentDecision, AgentRunID: strings.Repeat("0", 36),
-		System: projectSellingPointsInstructions(policy), Prompt: string(prompt), Profile: profile,
+		System: system, Prompt: string(prompt), Profile: profile,
 	})
 	if errors.Is(err, aicapability.ErrTextInputLimit) {
 		return agent.ErrContentInputLimit

@@ -10,7 +10,11 @@
 | --- | --- | --- |
 | 产品战略、使用者及业务决策 | [产品索引](product/README.md)、[产品战略](product/ai-commerce-agent-platform-strategy.md) | 最新用户明确决定与已批准产品合同优先 |
 | 市场调研、智能选品及商品刊登流程 | [研究与选品操作](product/flows/market-research-selection-centers-v1.md)、[在线原型权威及产品决定](product/final-ui-ia-authority.md) | 新在线原型决定目标 UI/UX、IA 与交互；最新用户决定优先，领域合同约束真实业务 |
-| 事实 owner、授权、事务及恢复 | [架构合同索引](architecture/README.md)、[领域边界](architecture/project-boundaries.md)、[目标架构](architecture/project-target-architecture.md) | 领域合同决定谁拥有事实，不由页面或文件名推断 |
+| 跨域事实 owner、依赖、授权、事务及恢复 | [领域边界](architecture/project-boundaries.md)、[目标架构](architecture/project-target-architecture.md) | [完整架构索引](architecture/README.md)供检索，不作全量必读 |
+| 采集、标准商品、选品、刊登 | [Sourcing](architecture/domains/sourcing/README.md) · [Catalog](architecture/domains/catalog/README.md) · [Research](architecture/domains/research/README.md) · [Listing](architecture/domains/listing/README.md) | 只选择当前操作涉及的领域；不把来源、商品、研究及刊登事实合并 |
+| 模型接入、Agent 执行、Skill、图片 | [AI 领域导航](architecture/domains/ai/README.md)；[Agent Runtime](architecture/product-agent-runtime-contract.md)（修改运行机制时） | 模型用途与协议、通用运行、业务结果分别查原合同 |
+| Chat、项目、知识、任务、定时计划、报告 | [Workbench 领域导航](architecture/domains/workbench/README.md) | 按业务入口选择合同；运行、审核及结算仍由原 owner |
+| 身份、企业权限及商业资源 | [IAM](architecture/platform/identity/auth-and-tenancy.md) · [资源账本](architecture/unified-base-prepaid-resources.md) | 涉及权限、计费或恢复时沿相关 owner 合同核对，不从 UI 推断 |
 | 找代码、配置、构建和本地调试 | [开发入口](development/README.md)、[源码地图](development/repository-structure.md) | 源码和当前命令为准，准确实例配置另核 |
 | 接单、架构准入、评审与交接 | [工程索引](engineering/README.md)、[Issue 驱动规范](engineering/issue-driven-development.md)、[AGENTS.md](../AGENTS.md) | 既有规则只维护一个权威正文 |
 | 安装、使用、故障排查与恢复 | [运行与操作说明](operations/README.md) | 工程交付、实例就绪和客户验收分别确认 |

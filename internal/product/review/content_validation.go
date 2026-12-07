@@ -52,6 +52,12 @@ func validateContentProposal(ctx context.Context, base catalog.ProductSnapshot, 
 	if err != nil {
 		return proposal, err
 	}
-	_, err = applyContentPatch(base, selection, proposal.Changes)
-	return proposal, err
+	preview, err := applyContentPatch(base, selection, proposal.Changes)
+	if err != nil {
+		return proposal, err
+	}
+	if count := selection.SellingPointsCount; count != 0 && len(preview.SellingPoints) != count {
+		return proposal, reviewproposal.ErrOutputValidation
+	}
+	return proposal, nil
 }

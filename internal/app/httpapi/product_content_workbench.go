@@ -71,7 +71,7 @@ func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Contex
 				w.projectExecution.CheckProjectStepVersion(ctx, pc.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID},
 					pc.StepAdmission{ProjectID: step.ProjectID, RoundID: step.RoundID, MemberID: step.MemberID,
 						Version: step.Version, StepIntent: pc.StepIntent{StepID: step.StepID}}) != nil) ||
-				!managed && agentconfig.IsBailianProjectSellingPointsPrompt(request.PromptVersion) {
+				!managed && (agentconfig.IsBailianProjectSellingPointsPrompt(request.PromptVersion) || agentconfig.SharedProjectSellingPoints(request)) {
 				return nil, agent.ErrUnavailable
 			}
 		}

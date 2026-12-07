@@ -14,7 +14,8 @@ func IsShortDescriptionPilotPrompt(prompt string) bool {
 
 func ValidContentPrompt(prompt string, ref agent.WorkbenchContextRef) bool {
 	return ref.Absent() && (prompt == ContentPromptVersion || prompt == BailianContentPromptVersion) ||
-		ref.Valid() && (prompt == ScopedContentPromptVersion || prompt == BailianScopedContentPromptVersion || IsBailianProjectSellingPointsPrompt(prompt) || prompt == ShortDescriptionPilotPromptVersion)
+		ref.Valid() && (prompt == ScopedContentPromptVersion || prompt == BailianScopedContentPromptVersion || IsBailianProjectSellingPointsPrompt(prompt) ||
+			prompt == aicapability.ProjectSellingPointsContentPromptVersion || prompt == ShortDescriptionPilotPromptVersion)
 }
 
 func IsBailianContentPrompt(prompt string) bool {
@@ -86,12 +87,23 @@ func ScopedContentProfileForPrompt(profile aicapability.ModelProfile, prompt str
 	return profile
 }
 
+// SharedProjectSellingPoints identifies the confirmed exact-count project contract.
+func SharedProjectSellingPoints(request agent.Request) bool {
+	return request.PromptVersion == aicapability.ProjectSellingPointsContentPromptVersion &&
+		request.ManualReviewOnly && request.ContentSelection.SellingPointsOnly() &&
+		request.ContentSelection.SellingPointsCount != 0 && request.ContentSelection.TargetLanguage == "en-US" &&
+		request.WorkbenchContextRef.Valid() && request.Binding.ContextKind == "own_product" &&
+		request.Binding.TargetPlatform == "product" && request.SkillVersionRef.Absent() &&
+		request.ScheduledSource.Absent() && request.ValidScript() && !request.ScriptSelected()
+}
+
 // UsesFixedContentPreRead identifies the existing Workbench read-first path.
 func UsesFixedContentPreRead(request agent.Request) bool {
-	return (request.PromptVersion == BailianScopedContentPromptVersion || IsBailianProjectSellingPointsPrompt(request.PromptVersion)) &&
-		request.WorkbenchContextRef.Valid() && request.Binding.ContextKind == "own_product" &&
-		request.Binding.TargetPlatform == "product" && request.ContentSelection.Valid() &&
-		request.SkillVersionRef.Absent() && request.ScheduledSource.Absent()
+	return SharedProjectSellingPoints(request) ||
+		(request.PromptVersion == BailianScopedContentPromptVersion || IsBailianProjectSellingPointsPrompt(request.PromptVersion)) &&
+			request.WorkbenchContextRef.Valid() && request.Binding.ContextKind == "own_product" &&
+			request.Binding.TargetPlatform == "product" && request.ContentSelection.Valid() &&
+			request.SkillVersionRef.Absent() && request.ScheduledSource.Absent()
 }
 
 // ProjectContentADKEligible narrows the admitted read-first path to the A1
@@ -105,6 +117,6 @@ func ProjectContentADKEligible(request agent.Request) bool {
 	if request.ContentSelection.TitleOnly() {
 		return request.PromptVersion == BailianScopedContentPromptVersion
 	}
-	return request.ContentSelection.SellingPointsOnly() &&
+	return SharedProjectSellingPoints(request) || request.ContentSelection.SellingPointsOnly() &&
 		aicapability.BailianShortSellingPointsCount(BailianProjectSellingPointsPolicyForPrompt(request.PromptVersion)) != 0
 }

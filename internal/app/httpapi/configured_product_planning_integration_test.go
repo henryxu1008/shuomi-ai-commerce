@@ -63,7 +63,8 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 		})
 		fixture.platform.TextEvidence = append(fixture.platform.TextEvidence, qualified.PlatformTextEvidence{
 			ConnectionID: connection, CredentialReference: metadata.Reference, Model: model, Version: "verified-planning-fixture",
-			ProductPlanningContract: aicapability.ProductPlanningSchemaVersion, Purposes: []aicapability.Operation{plan, content},
+			ProductPlanningContract:      aicapability.ProductPlanningSchemaVersion,
+			ProjectSellingPointsContract: aicapability.ProjectSellingPointsContractVersion, Purposes: []aicapability.Operation{plan, content},
 			MaximumPromptTokens: 32_000, MaximumCompletionTokens: 2048, InputMicrosPerMillion: 1_000_000, OutputMicrosPerMillion: 2_000_000,
 		})
 	}
@@ -87,10 +88,14 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 	}
 	choose := func(tb testing.TB, name string) {
 		tb.Helper()
-		if name == "withdraw second evidence" || name == "restore second evidence" {
+		if name == "withdraw second evidence" || name == "restore second evidence" || name == "withdraw second selling points" {
 			for i := range fixture.platform.TextEvidence {
 				row := &fixture.platform.TextEvidence[i]
 				if row.Model == models["second"] {
+					if name == "withdraw second selling points" {
+						row.ProjectSellingPointsContract = ""
+						return
+					}
 					row.ProductPlanningContract = ""
 					if name == "restore second evidence" {
 						row.ProductPlanningContract = aicapability.ProductPlanningSchemaVersion
@@ -118,6 +123,8 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 	require.True(t, fixture.platform.Catalog.UsesOptionalProjectPlan(org))
 	_, _, err = fixture.service.ReadProjectPlan(ctx, org)
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration, "published GRSai model must not enter the separate optional project-plan operation")
+	settings.ProjectContentADK = true
+	settings.PlatformChannels = fixture.platform
 	settings.ChannelCredentials = fixture.channels
 	settings.CurrentTextPolicies = qualified.SharedTextReader{Service: fixture.service}
 	settings.TextTransport = acquisitionHTTPTransport(func(req *http.Request) (*http.Response, error) {
@@ -130,7 +137,32 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
 		require.Contains(t, []string{models["first"], models["second"]}, wire.Model)
 		var answer string
-		if len(wire.Text) != 0 {
+		switch {
+		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):
+			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
+			require.Contains(t, wire.Input, `"sellingPoints":true`)
+			require.NotContains(t, wire.Input, "original project goal")
+			if sharedPlanningFixtureLatestMessage(t, wire.Input) == "Simulate lost usage for the project selling points" {
+				result := fmt.Sprintf(`{"id":"selling-planning-%d","model":%q,"status":"in_progress","output":[]}`, calls.Add(1), wire.Model)
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(result))}, nil
+			}
+			count := 1
+			if wire.Model == models["second"] {
+				count = 2
+			}
+			answer = fmt.Sprintf(`{"mode":"READY","text":"Draft %d English selling points from saved facts","count":%d}`, count, count)
+		case strings.Contains(string(wire.Text), `"name":"project_selling_points_content"`):
+			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(content), string(wire.Text))
+			require.Contains(t, wire.Input, "Saved own product description")
+			require.Contains(t, wire.Input, "product.canonical.inspect")
+			if wire.Model == models["first"] {
+				require.Contains(t, wire.Input, `"sellingPointsCount":1`)
+				answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity"],"evidence_ids":["S1"],"unresolved":[]}`
+			} else {
+				require.Contains(t, wire.Input, `"sellingPointsCount":2`)
+				answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":["S1"],"unresolved":[]}`
+			}
+		case len(wire.Text) != 0:
 			require.JSONEq(t, aicapability.ProductPlanningTextFormat, string(wire.Text))
 			require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
 			require.Contains(t, wire.Input, `"title":true`)
@@ -144,9 +176,9 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 			if latest == "Ask which verified title fact to use" {
 				answer = `{"mode":"CLARIFY","text":"Which verified detail should I use?"}`
 			}
-		} else if strings.Contains(wire.Input, `"History":null`) {
+		case strings.Contains(wire.Input, `"History":null`):
 			answer = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
-		} else {
+		default:
 			body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
 			require.NoError(t, err)
 			answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "title")

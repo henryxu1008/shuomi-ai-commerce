@@ -15,7 +15,7 @@ const (
 // ProductTextFailureFeedback includes the shared planning contract and the
 // original frozen Bailian product contracts.
 func (p ModelProfile) ProductTextFailureFeedback() bool {
-	return p.UsesProductPlanning() || BailianProductTextFeedbackPolicy(p.AdapterPolicyVersion)
+	return p.UsesProductPlanning() || p.ProjectSellingPointsOperation() != "" || BailianProductTextFeedbackPolicy(p.AdapterPolicyVersion)
 }
 
 // BailianProductTextFeedbackPolicy identifies the existing product planning

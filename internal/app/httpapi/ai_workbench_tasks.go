@@ -81,10 +81,7 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 	if err != nil {
 		return false
 	}
-	current, err := a.selectTitleProfile(ctx, scope.OrganizationID)
-	if !request.WorkbenchContextRef.Absent() {
-		current = agentconfig.ScopedContentProfileForPrompt(current, request.PromptVersion)
-	}
+	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef)
 	return err == nil && current.Validate() == nil && current == snapshot.ExecutionModelProfile
 }
 
@@ -131,7 +128,7 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 	if productErr == nil {
 		view.ProductDetailsAvailable = true
 		if task.Kind == aiworkbench.ContentTaskKind {
-			view.TaskSelection = &aiworkbench.TaskSelection{Subject: aiworkbench.Subject{Kind: request.Binding.ContextKind, ID: request.Binding.ContextID, CatalogVersion: request.Binding.CatalogVersion, PublicationID: request.Binding.PublicationID}, Capability: task.Kind, Parameters: request.ContentSelection}
+			view.TaskSelection = &aiworkbench.TaskSelection{Subject: aiworkbench.Subject{Kind: request.Binding.ContextKind, ID: request.Binding.ContextID, CatalogVersion: request.Binding.CatalogVersion, PublicationID: request.Binding.PublicationID}, Capability: task.Kind, Parameters: request.ContentSelection.WithoutExecutionConstraints()}
 		}
 		view.OperationID, view.ProductKey, view.TargetPlatform = task.OperationID, task.ProductKey, task.TargetPlatform
 	}

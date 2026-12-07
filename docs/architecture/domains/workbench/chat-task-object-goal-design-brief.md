@@ -1,7 +1,7 @@
 # Chat 通用任务创建与首批内容执行
 
 Status: IMPLEMENTATION_READY。Design Basis: Independent Architecture。独立 Round 1 审核绑定设计 SHA `24c30d11be7adbd5b27c22e80e00c58c27a6d869`，无设计 BLOCKER；以下范围冻结后进入实现。
-Execution Issue: [#808](https://github.com/qq550723504/task-processor/issues/808)，Parent #298；一个 Delivery Batch、一个 Writer、一个主要 PR。本文先于生产代码；独立检查明确 IMPLEMENTATION_READY 后才开始实现。
+原执行 [#808](https://github.com/henryxu1008/shuomi-ai-commerce/issues/808) 已关闭，Parent #298；本合同定义已准入的商品内容任务选择、T0/T1/T2 与一次确认，不是待开工清单。通用 Chat/BusinessTask 归[原运行合同](ai-workbench-chat-business-task.md)，从 Chat 创建项目计划及项目步骤编排分别归[项目计划](chat-project-planning.md)、[项目执行](project-execution-flow.md)；后续 ADK 迁移归 #1795，不改变本文业务输入与审核边界。
 
 ## 1. 产品结果、范围和权威
 
@@ -9,7 +9,7 @@ Execution Issue: [#808](https://github.com/qq550723504/task-processor/issues/808
 
 用户于2026-10-18明确批准本草案并要求先独立架构检查，达到 IMPLEMENTATION_READY 后实现，保留数据并注意其它会话。新决定扩展 #576/#588 的单标题创建范围，不撤销现有运行/费用/权限底线。#798/#806 仅是已交付的统一浏览依赖，不提供新的执行许可。
 
-Product/Figma Authority：docs/product/final-ui-ia-authority.md；tg48P46SSXl6TBy9lZwg63，Chat427:2467、任务中心427:3005。本轮重读了Chat当前高保真context及截图，使用原会话/方案确认/任务详情结构与现有Card、Button、ContentSelectionFields、CollectionPicker、主题和资产；不新建工作台或品牌资产，不填原型示例数字。
+界面和交互遵循[现行在线原型权威](../../../product/final-ui-ia-authority.md)。[原 Figma 节点和走查记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/workbench/chat-task-object-goal-design-brief.md#L12) 仅供追溯。复用原会话/方案确认/任务详情及成熟组件，不新增工作台或品牌资产，不填原型示例数字。
 
 首批能力为 `product.content.localize` → 现 `product.content.agent/v1.0.0`，支持 title、description、sellingPoints、seoKeywords 及规范目标语言。业务对象支持 `own_product` 和 `acquisition` 两个原内容上下文；自有商品不按其采集/导入/手工来源排除。至少一条非标题字段路径属于Must。
 
@@ -163,7 +163,7 @@ Legacy decision: N/A（当前合格Workbench/Content owner演进）。没有Lega
 
 操作入口 `/workbench/ai/chat/new`：创建会话 → 从我的数据选商品 → 选语言与字段 → 填需求 → 核对对象版本、内容、执行权限与任务总上限 → 确认 → `/workbench/ai/tasks` 查看原运行/审核。描述与卖点等非标题字段可选；图片及尚未接入的对象类型不伪造可用入口。原 UNKNOWN 和未核实消息继续使用原键恢复。
 
-现有保留实例仍使用其原 schema/程序。本 PR 不切换运行、不执行真实 DDL、不生成新业务数据，也不调用真实 provider。当前模型需要的三列和两个组合 CHECK 尚未授权应用到保留库；直接把新程序指向缺少该模型的库会启动失败。这一部署前置不能通过自动迁移或清空数据规避。受控 HTTP/模型 fixture 与前端组件测试仅是开发证据，浏览器实测、真实 provider 和用户验收须如实保留 NOT_RUN。
+原 #808 交付时的保留实例、三列和两个组合 CHECK 的安装差距及 NOT_RUN 验收状态见[固定记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/domains/workbench/chat-task-object-goal-design-brief.md#L166)。当前部署前须核对目标实例的实际版本/schema 与权限，不能从旧记录推断当前缺项，也不能通过自动 DDL 或清空数据规避。受控 HTTP/模型 fixture 与前端测试不代替真实 provider 和用户验收。
 
 ## 13. 冻结合同内的实现修正
 

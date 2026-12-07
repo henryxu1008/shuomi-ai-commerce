@@ -20,3 +20,22 @@ func TestContentProjectionUsesWholeSelectedFieldSet(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, got.CanReview, "same count with an unselected field is not reviewable")
 }
+
+func TestConfirmedSellingPointsCountStaysOutOfPublicSelection(t *testing.T) {
+	frozen := reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 2}
+	proposal := ExecutionProposal{Kind: ContentTaskKind, ContextKind: "own_product",
+		OperationID: "fa5a9456-c8cb-43bf-ad1c-57a3e9f5199a", CatalogVersion: "3", PublicationID: "pub", ContentSelection: frozen}
+	require.True(t, frozen.Valid())
+	got := proposal.Selection()
+	require.True(t, got.Valid())
+	require.Zero(t, got.Parameters.SellingPointsCount)
+	got.Parameters.SellingPointsCount = 2
+	require.False(t, got.Valid(), "public message input cannot freeze the plan's count")
+
+	invalid := frozen
+	invalid.Description = true
+	require.False(t, invalid.Valid(), "a count applies only to the selected selling-points field")
+	invalid = frozen
+	invalid.SellingPointsCount = 3
+	require.False(t, invalid.Valid())
+}

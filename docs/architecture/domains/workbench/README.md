@@ -8,6 +8,7 @@
 
 - **BusinessTask 不是 AgentRun 或 Temporal Workflow。** 用户任务只关联准确的原运行，不能按名称或时间凭空合并；原执行 owner 负责状态、取消与 UNKNOWN。
 - **Chat 不代表已有模型/工具的执行权限。** 保存会话、计划建议、执行批准、人工 Review/Apply、扣费、平台发布属于不同门禁，不能从 UI 可见性推断已经开放。
+- **项目计划、执行轮次与业务任务是不同事实。** Chat 草案由 Workbench 保存；Project Center 持有已确认计划、私有关系与执行顺序；托管步骤仅在原确认回执存在时计为已创建的 BusinessTask，Agent/Review/Resource 持有实际结果。原关联任务比例、托管轮次步骤比例和任务中心五状态统计不可混用。
 - **Project 和 Report 不是实时商品或店铺事实。** 私有项目资源链接不授予访问权；报告是某一时点的授权快照，不能替代当前来源、审批或提交事实。
 - **计划保存≠已安排真实执行，任务完成≠已采用或发布。** 时区、修订、权限、额度/计量、原键恢复和准确运行结果都由原合同验证。
 
@@ -18,14 +19,14 @@
 | 业务入口 | 当前合同/说明 | 事实 Owner |
 | --- | --- | --- |
 | 硕米 Chat 保存会话、规划和确认单次业务任务 | [Chat + BusinessTask](ai-workbench-chat-business-task.md)、[会话单独运行](ai-workbench-conversation-runtime.md)、[完整商品智能体与内容 Chat 共存](chat-content-full-runtime-coexistence-candidate.md) | `internal/aiworkbench`；执行结果归原 Agent/Tool owner |
-| 项目中心组织现有任务和资料 | [Project Center](ai-workbench-project-center.md)、[固定工作范围](ai-workbench-work-scope.md) | `internal/aiworkbench/projectcenter`，私有项目链接不扩权 |
+| 项目中心管理私有项目、资料及个人模板 | [Project Center](ai-workbench-project-center.md)、[只读概览](project-center-overview-read.md)、[固定工作范围](ai-workbench-work-scope.md) | `internal/aiworkbench/projectcenter`，私有项目链接不扩权 |
 | 从 Chat 生成并确认项目计划 | [Chat 项目计划设计](chat-project-planning.md)，[#1743](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1743) | AI Workbench 持有生成草案，Project Center 持有已确认计划 |
-| 从我的项目确认执行方案、按顺序处理任务、暂停或停止项目 | [项目执行设计候选](project-execution-flow.md)，[#1761](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1761) | Project Center 持有执行轮次和顺序，Workbench 与原业务 owner 持有任务和实际结果 |
+| 从我的项目确认执行方案、按顺序处理任务、暂停或停止项目 | [已准入项目执行合同](project-execution-flow.md)，[#1761](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1761) | Project Center 持有执行轮次和顺序，Workbench 与原业务 owner 持有任务和实际结果 |
 | 项目卖点会话超长后按用户选择继续规划 | [项目卖点超长会话继续规划](project-step-recent-history.md)，[#1761](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1761) | Workbench 复用原会话、规划命令与报价范围 |
 | 在 Chat 创建个人标题技能、选择已启用的标题技能或执行项目操作 | [硕米 Chat 选择 Agent 技能与项目操作](../../chat-project-actions.md) | Skill 持有技能版本，AI Workbench 持有创作命令、会话与任务，标题运行与计量归原服务，Project Center 持有项目与关系 |
 | 在 Chat 创建并选用个人文字技能 | [硕米 Chat 创建并使用个人文字技能](../../chat-general-text-skills.md)，#1429 设计已进入实施准入 | Skill 持有私有技能和准确版本，AI Workbench 持有创作与消息命令 |
 | 在 Chat 一次发送多张图片并查看文字回答 | [硕米 Chat 多图提问](chat-image-questions.md)，#1485 | AI Workbench 持有消息和附件关系，原对象存储和模型/商业 owner 持有文件、容量及用量 |
-| 任务中心查看已有 BusinessTask / AgentRun、提案和审核 | [原生运行投影](task-center-native-run-projection.md)、[任务中心接线](../../../engineering/unified-task-center.md) | Workbench 只作授权投影；原运行、Review/Apply 与 Temporal 保持各自 Owner |
+| 任务中心查看已有 BusinessTask / AgentRun、提案和审核 | [原生运行投影](task-center-native-run-projection.md)、[五状态统计](task-center-summary.md)、[任务中心接线](../../../engineering/unified-task-center.md) | Workbench 只作授权投影；原运行、Review/Apply 与 Temporal 保持各自 Owner |
 | 回到原会话或任务查看商品方案、卖点失败及点数 | [失败反馈设计候选](../ai/workbench-text-failure-feedback.md)，[#1782](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1782) | AI Invocation 与 Resource 持有原事实，Workbench 只做授权投影 |
 | 确认商品方案前核对资料是否可执行 | [商品内容执行前检查设计候选](product-content-execution-preflight.md)，[#1783](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1783) | Workbench 展示约束，商品和 Agent owner 保留原资料与执行输入，AI Capability 保留报价 |
 | 在普通商品会话保留描述及 SKU 规格 | [普通商品事实规划设计候选](ordinary-product-facts-planning.md)，[#1783](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1783) | Catalog 持有商品及规格，Workbench 冻结选择及历史，AI Capability 持有报价和派发 |

@@ -12,6 +12,7 @@
 | 商品描述如何安全编辑、插图并保留版本 | [富文本内容合同](own-product-rich-description.md)、[编辑器与描述图片增量](rich-description-simple-editor-images.md) | `internal/product/description/`、`internal/product/collection/`、`internal/listing/completiondraft/` |
 | 本机来源图片试用的存储与容量边界在哪里 | [来源图片试用合同](own-product-source-media-trial.md)、[操作说明](../../../operations/runbooks/own-product-source-media-trial.md) | `internal/app/productsourcing/`、`internal/ledger/storagecapacity/` |
 | 来源图片、生成图和用户上传图什么时候可用于刊登 | [Product Domain Contracts](product-domain-contracts.md)、[素材来源与批准](../sourcing/source-business-flow.md) | `internal/product/asset/`、`internal/imageagent/` |
+| 准备通用商品图片文件、确认和下载 ZIP | [三图文件交付合同](../marketplace/product-image-delivery-specs.md)、[1–12 张自选交付增量](../marketplace/product-image-delivery-batch.md) | `internal/product/asset/`（交付意图、私有对象引用与回执），ImageAgent（原生成候选与费用） |
 | 查看已批准图片的事实检查与非执行性建议 | [图片事实与建议](product-image-facts-advice.md) | `internal/product/asset/`（已批准素材与纯检查），Listing/Marketplace（当前 Target 和规则） |
 | 分析一张有权读取的商品图片，查看只读视觉建议 | [单图视觉分析合同](product-image-visual-analysis.md) | Catalog/Source/Asset（准确图源和权限），Agent/受治理执行（分析与计量） |
 | 从商品资料带入目标平台的草稿 | [待补全草稿产品决定](../../../product/flows/supply-unbound-completion-drafts.md)、[对应架构合同](../listing/supply-unbound-completion-drafts.md) | `internal/listing/`、`internal/marketplace/` |
@@ -27,6 +28,6 @@
 
 ## 有效性与使用建议
 
-当前产品入口可以变化（如导航从“我的供应链”调整为“商品刊登”），而商品事实、不可变版本和授权边界不因 UI 路径变化而重新归属。历史 Figma 页面仅可辅助理解业务操作，不能作为新产品界面权威。
+当前产品入口可以变化（如导航从“我的供应链”调整为“商品刊登”），而商品事实、不可变版本和授权边界不因 UI 路径变化而重新归属。UI/IA 以 [新原型及现行产品决定](../../../product/final-ui-ia-authority.md) 为准；历史 Figma 页面仅用于追溯。
 
-原领域导航批次未移动这些合同。[Product Domain Contracts](product-domain-contracts.md) 现由 Catalog 导航，仍是 Product 跨域总合同；[来源业务闭环设计](../sourcing/source-business-flow.md) 后续已归类至 Sourcing。其它架构合同若需迁移，先审核消费者与 Markdown 锚点，再在独立 PR 更新。
+商品事实与素材批准以 [Product Domain Contracts](product-domain-contracts.md) 为权威，来源业务闭环见 [Sourcing 合同](../sourcing/source-business-flow.md)，下游消费见 [Listing 导航](../listing/README.md)；不因平台或入口新增而复制商品事实或素材批准。

@@ -78,7 +78,7 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 			failure = "invalid_completed_output"
 		}
 	}
-	if usage.Known && (c.config.ProductPlanning || aicapability.BailianProductTextFeedbackPolicy(c.config.AdapterPolicyVersion)) {
+	if usage.Known && (c.config.ProductPlanning || c.config.ProjectSellingPoints != "" || aicapability.BailianProductTextFeedbackPolicy(c.config.AdapterPolicyVersion)) {
 		c.guard.textFailureCode = responsesTextFailureCode(failure, hasResponseOutputText(response))
 	}
 	if c.config.Adapter == AdapterBailianResponses {
@@ -141,7 +141,10 @@ func fixedResponsesTextFormat(policy string) string {
 	}
 }
 
-func responsesTextFormat(policy string, productPlanning bool) string {
+func responsesTextFormat(policy string, productPlanning bool, sellingPoints aicapability.Operation) string {
+	if format := aicapability.ProjectSellingPointsFormat(sellingPoints); format != "" {
+		return format
+	}
 	if productPlanning {
 		return aicapability.ProductPlanningTextFormat
 	}
@@ -166,7 +169,7 @@ func (c *responsesTextComponent) respond(ctx context.Context, system, prompt str
 	if c.config.Adapter == AdapterOpenAIResponses {
 		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
 	}
-	if format := responsesTextFormat(c.config.AdapterPolicyVersion, c.config.ProductPlanning); format != "" {
+	if format := responsesTextFormat(c.config.AdapterPolicyVersion, c.config.ProductPlanning, c.config.ProjectSellingPoints); format != "" {
 		request.SetExtraFields(map[string]any{"text": json.RawMessage(format)})
 	}
 	response, err := c.service.New(ctx, request)
@@ -249,7 +252,7 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 		!strings.Contains(strings.ToLower(request.Instructions), "json") {
 		return false
 	}
-	if expected := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning); expected != "" {
+	if expected := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning, cfg.ProjectSellingPoints); expected != "" {
 		var format bytes.Buffer
 		if json.Compact(&format, request.Text) != nil || format.String() != expected {
 			return false

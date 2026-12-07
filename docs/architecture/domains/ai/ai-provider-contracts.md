@@ -1,93 +1,43 @@
 # Provider-Neutral AI Contracts Design
 
+> Historical migration design, not a new implementation plan. The [complete original design](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/ai/ai-provider-contracts.md) remains available at its immutable commit. Current model integration follows [Eino admission](eino-model-admission.md), [AI Capability](ai-capability-platform.md), [model-neutral product planning](model-neutral-product-planning.md) and [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781); this page does not grant new model qualifications.
+
 ## Context
 
-The ListingKit AI runtime already routes image and chat capabilities through
-common interfaces, but those contracts currently live in
-`internal/infra/clients/openai/types.go`. Gemini and GrsAI therefore depend on
-an OpenAI-named package even when they do not use OpenAI wire semantics. This
-couples provider adapters to one implementation package and makes future
-providers harder to add or test independently.
+The former OpenAI-named shared type package coupled otherwise independent provider adapters. The migration addressed that dependency, not provider feature parity.
 
 ## Goal
 
-Create a provider-neutral AI contract package without changing model routing,
-tenant identity propagation, capability governance, usage settlement, or
-provider request behavior.
+Keep shared contracts provider-neutral; preserve routing, identity, governance, settlement and actual wire behavior.
 
 ## Design
 
 ### Contract package
 
-Add `internal/ai` with the shared request/response models and interfaces:
-
-- chat messages, requests, choices, usage, and responses;
-- image generate/edit requests and image responses;
-- async image submit/query responses;
-- `ChatCompleter` and `ImageGenerator` interfaces;
-- provider-neutral async unsupported error.
-
-`ImageRouteSelection` remains in the routing layer because it describes the
-selected credential/configuration rather than a provider capability.
-
+[Current shared contracts](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/ai/contracts.go) in `internal/ai` cover common image and usage types. The [current adapter import guard](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/ai/import_boundary_test.go) protects the separation. These are source snapshots, not new test results.
 ### Compatibility boundary
 
-`internal/infra/clients/openai/types.go` keeps type aliases to `internal/ai`
-for one migration cycle. Existing imports and public constructors continue to
-compile while new provider code imports `internal/ai` directly. OpenAI keeps
-OpenAI-specific configuration, credential, and HTTP client types in its own
-package.
+Do not recreate the former OpenAI alias migration cycle or historical ChatCompleter/ListingKit wiring.
 
 ### Provider adapters
 
-- `internal/infra/clients/openai` implements the shared contracts for
-  OpenAI-compatible APIs.
-- `internal/infra/clients/geminiimage` imports only `internal/ai` for shared
-  image types and keeps Gemini `generateContent` translation local.
-- `internal/infra/clients/grsai` imports only `internal/ai` for shared image
-  types and keeps GrsAI async translation local.
+Provider configuration and wire semantics remain in their respective adapters.
 
 ### Runtime wiring
 
-`internal/listingkit/httpapi` and capability routing consume
-`internal/ai.ChatCompleter`/`internal/ai.ImageGenerator`. Provider selection
-remains in the existing builder and resolver; no new provider-selection logic
-is introduced in business services.
-
+Current text integration uses the existing [Eino component](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/integration/aicapability/einomodel/component.go) with governed routing and exact purpose qualification.
 ### Error and security behavior
 
-The migration must preserve existing errors and async capability behavior.
-Secondary image URL downloads continue to use the shared SSRF-safe transport;
-moving contracts must not introduce a provider-specific bypass.
+Preserve existing error, async capability and SSRF-safe image download boundaries; no provider-specific bypass.
 
 ## Data flow
 
-```text
-tenant/user identity + capability route
-              |
-              v
-      provider-neutral contract
-              |
-       provider adapter
-              |
-        model API request
-```
+Business contract → AI Capability/route qualification → provider adapter → supplier API. For Agent scheduling and recovery, use [the runtime contract](../../product-agent-runtime-contract.md); no second gateway or routing owner.
 
 ## Verification
 
-The migration is complete when:
-
-1. OpenAI, Gemini, and GrsAI packages compile without importing each other's
-   provider implementation types.
-2. Existing ListingKit routing, identity, governance, and image tests pass.
-3. Provider-specific request-shape tests remain green.
-4. `git diff --check` is clean and no behavior change is observed in the
-   relevant full Go test suites.
+Current source and applicable guards, not the old migration checklist, determine implementation evidence. The original checks are preserved in the [historical verification section](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/ai/ai-provider-contracts.md#verification).
 
 ## Non-goals
 
-- no LangGraph/Temporal workflow change;
-- no model-selection policy change;
-- no credential schema change;
-- no deletion of the OpenAI compatibility aliases in this change;
-- no provider feature parity work such as adding Gemini async generation.
+No restored compatibility aliases, parallel provider abstraction, automatic model admission, new routing policy, or broader authority for provider calls. Historical design decisions do not authorize current runtime or deployment changes.

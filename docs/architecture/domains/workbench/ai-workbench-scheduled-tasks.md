@@ -4,7 +4,9 @@
 
 按 2026-11-15 用户决定及 [#1297](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1297)：**新建仅开放店铺经营日报，日报可复制；商品内容计划的新建、复制及 Chat 定时入口已撤下。** 已有商品内容计划仍可查看、编辑、控制、读回执行历史与原键核实。未来设置的编辑范围以[编辑与复制合同](scheduled-plan-edit-copy.md)为准；[单店经营日报](scheduled-store-daily-report.md)定义日报业务，[操作说明](../../../operations/user-guides/ai-workbench-scheduled-tasks.md)提供使用入口。以下保留通用调度与原内容计划的执行/恢复合同，不恢复旧新建许可。
 
-设计依据：Independent Architecture，原 #1244 / #1245 已达到 IMPLEMENTATION_READY（[精确历史评审与基线](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1f78e1ea37a82b784160c70511e09712acbf621a/docs/architecture/domains/workbench/ai-workbench-scheduled-tasks.md#L3-L13)）。[#1244](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1244) 记录原实现、合并和获准试用，含一次真实定时本地化及积分结算，提案当时待审核、未采用/发布；不是当前实例或全部用户验收证明。交付状态和授权查原 Issue/PR，不从旧阶段重新推断。
+设计依据：Independent Architecture，原 #1244 / #1245 已达到 IMPLEMENTATION_READY（[精确历史评审与基线](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1f78e1ea37a82b784160c70511e09712acbf621a/docs/architecture/domains/workbench/ai-workbench-scheduled-tasks.md#L3-L13)）。[#1244](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1244) 记录原实现、合并和获准试用，含一次真实定时本地化及积分结算，提案当时待审核、未采用/发布；不是当前实例或全部用户验收证明。原批准工程范围已关闭；交付状态和授权查原 Issue/PR，不从旧阶段重新推断。下文候选、开工条件及旧入口描述为原阶段语境，冻结合同仍有效。
+
+**现行职责**：Workbench 唯一拥有计划、修订、发生记录及占用；[Temporal](../../platform/runtime/temporal-boundaries.md) 负责登记/触发和持久业务编排，不铸造执行授权。既有内容计划交接原 BusinessTask 与冻结版本的 AgentRun（ADK 迁移及旧恢复按[运行合同](../../product-agent-runtime-contract.md)）；日报直接消费原经营事实并保存报告，不调用模型。模型 invocation、用量与预留仍由原 AI/Resource owner 核实；触发失败、投影 ERROR 或 Temporal retry 不授权重发、换模或释放 UNKNOWN 占用。所有具体事务/权限/恢复条件见以下原合同及其增量，不另建调度或恢复平台。
 
 ## 1. 产品结果、边界和用户路径
 
