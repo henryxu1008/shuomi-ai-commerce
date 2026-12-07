@@ -9,6 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	k "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
@@ -60,7 +61,7 @@ func CheckProjectSellingPointsEvidenceLimit(profile aicapability.ModelProfile, c
 
 // CheckProjectSellingPointsQuote estimates one known initial decision. Its
 // placeholder run width is for sizing only and never leaves this function.
-func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage) error {
+func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest) error {
 	policy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion)
 	shared := profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision
 	if !shared && (policy == "" || profile.AdapterPolicyVersion != policy) || shared && (selection.SellingPointsCount == 0 || selection.TargetLanguage != "en-US") ||
@@ -83,11 +84,15 @@ func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, binding ag
 	if shared {
 		system = sharedProjectSellingPointsInstructions(selection.SellingPointsCount)
 	}
-	quote, err := aicapability.QuoteText(aicapability.TextInputIdentity{
+	input := aicapability.TextInputIdentity{
 		OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID,
 		Operation: aicapability.OperationProductContentDecision, AgentRunID: strings.Repeat("0", 36),
-		System: system, Prompt: string(prompt), Profile: profile,
-	})
+		System: system, Prompt: string(prompt), Profile: profile, Budget: budget,
+	}
+	quote, err := aicapability.QuoteText(input)
+	if err == nil {
+		err = governed.CheckDynamicResponsesWire(input, quote)
+	}
 	if errors.Is(err, aicapability.ErrTextInputLimit) {
 		return agent.ErrContentInputLimit
 	}
@@ -101,6 +106,31 @@ func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, binding ag
 		return agent.ErrContentQuoteLimit
 	}
 	return nil
+}
+
+func ContentTextBudget(capacity aicapability.TextCapacityEvidence, limits agent.Limits, spent agent.Usage, points int64, selection reviewproposal.ContentSelection) (aicapability.TextBudgetRequest, error) {
+	if capacity == (aicapability.TextCapacityEvidence{}) {
+		return aicapability.TextBudgetRequest{}, nil
+	}
+	if !limits.Valid() || spent.ModelCalls < 0 || spent.ModelCalls >= limits.ModelCalls ||
+		spent.Tokens < 0 || spent.Tokens >= limits.Tokens || spent.CostMicros < 0 || spent.CostMicros >= limits.CostMicros || points <= 0 {
+		return aicapability.TextBudgetRequest{}, aicapability.ErrTextBudgetInsufficient
+	}
+	var low, high int64
+	switch {
+	case selection.DescriptionOnly():
+		low, high = 128, 768
+	case selection.SellingPointsOnly() && selection.SellingPointsCount >= 1 && selection.SellingPointsCount <= 2:
+		count := int64(selection.SellingPointsCount)
+		low, high = 96*count, 384*count
+	default:
+		return aicapability.TextBudgetRequest{}, aicapability.ErrTextCapacityUnknown
+	}
+	return aicapability.TextBudgetRequest{
+		Capacity: capacity, MinimumOutput: low, DesiredOutput: high,
+		TokensRemaining: limits.Tokens - spent.Tokens, CostMicrosRemaining: limits.CostMicros - spent.CostMicros,
+		PointsRemaining: points,
+	}, nil
 }
 
 func requireSellingPointSource(binding agent.Binding, evidence []boundedContentEvidence) (string, error) {

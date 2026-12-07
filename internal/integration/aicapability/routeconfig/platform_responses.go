@@ -30,6 +30,7 @@ type PlatformTextEvidence struct {
 	MaximumCompletionTokens          int64                    `json:"maximumCompletionTokens"`
 	InputMicrosPerMillion            int64                    `json:"inputMicrosPerMillion"`
 	OutputMicrosPerMillion           int64                    `json:"outputMicrosPerMillion"`
+	textCapacity                     aicapability.TextCapacityEvidence
 	purposeLimits                    []BailianTextPurposeLimit
 	verifiedShortTaskPriceVersion    string
 	projectSellingPointsProofVersion string
@@ -40,16 +41,17 @@ type PlatformTextEvidence struct {
 type OpenAITextEvidence = StandardResponsesTextEvidence
 
 type StandardResponsesTextEvidence struct {
-	ConnectionID                 string                   `json:"connectionId"`
-	CredentialReference          string                   `json:"credentialReference"`
-	Model                        string                   `json:"model"`
-	ProductPlanningContract      string                   `json:"productPlanningContract,omitempty"`
-	ProjectSellingPointsContract string                   `json:"projectSellingPointsContract,omitempty"`
-	ServiceTier                  string                   `json:"serviceTier"`
-	Version                      string                   `json:"version"`
-	Purposes                     []aicapability.Operation `json:"purposes"`
-	MaximumPromptTokens          int64                    `json:"maximumPromptTokens"`
-	MaximumCompletionTokens      int64                    `json:"maximumCompletionTokens"`
+	ConnectionID                 string                            `json:"connectionId"`
+	CredentialReference          string                            `json:"credentialReference"`
+	Model                        string                            `json:"model"`
+	ProductPlanningContract      string                            `json:"productPlanningContract,omitempty"`
+	ProjectSellingPointsContract string                            `json:"projectSellingPointsContract,omitempty"`
+	ServiceTier                  string                            `json:"serviceTier"`
+	Version                      string                            `json:"version"`
+	Purposes                     []aicapability.Operation          `json:"purposes"`
+	MaximumPromptTokens          int64                             `json:"maximumPromptTokens"`
+	MaximumCompletionTokens      int64                             `json:"maximumCompletionTokens"`
+	TextCapacity                 aicapability.TextCapacityEvidence `json:"textCapacity,omitzero"`
 }
 
 type BailianTextEvidence struct {
@@ -150,7 +152,8 @@ func validStandardTextEvidence(row StandardResponsesTextEvidence, model string) 
 		strings.HasPrefix(row.CredentialReference, "channel-credential-v1:") && row.Model == model && row.ServiceTier == "default" &&
 		d.ValidFact(row.Version, 128) && row.MaximumPromptTokens >= 1 && row.MaximumPromptTokens <= 272000 &&
 		row.MaximumCompletionTokens >= 16 && row.MaximumCompletionTokens <= 4096 && validResponsesPurposes(row.Purposes) &&
-		validProductPlanningEvidence(row.ProductPlanningContract, row.Purposes) && validProjectSellingPointsEvidence(row.ProjectSellingPointsContract, row.Purposes)
+		validProductPlanningEvidence(row.ProductPlanningContract, row.Purposes) && validProjectSellingPointsEvidence(row.ProjectSellingPointsContract, row.Purposes) &&
+		(row.TextCapacity == (aicapability.TextCapacityEvidence{}) || row.TextCapacity.Valid())
 }
 
 func (row StandardResponsesTextEvidence) qualification() PlatformTextEvidence {
@@ -159,6 +162,7 @@ func (row StandardResponsesTextEvidence) qualification() PlatformTextEvidence {
 		Version: row.Version, Purposes: row.Purposes, MaximumPromptTokens: row.MaximumPromptTokens,
 		MaximumCompletionTokens: row.MaximumCompletionTokens, ProductPlanningContract: row.ProductPlanningContract,
 		ProjectSellingPointsContract: row.ProjectSellingPointsContract,
+		textCapacity:                 row.TextCapacity,
 	}
 }
 
@@ -460,7 +464,11 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		if productPlanning && !governed.SupportsProductPlanning(profile) {
 			return result, nil
 		}
-		result.values = append(result.values, Definition{Scope: scope, Text: &governed.RoutePolicy{Profile: profile,
+		var capacity aicapability.TextCapacityEvidence
+		if optionalScope == (d.Scope{}) && (op == aicapability.OperationAIWorkbenchChatPlan || op == aicapability.OperationProductContentDecision) {
+			capacity = evidence.textCapacity
+		}
+		result.values = append(result.values, Definition{Scope: scope, Text: &governed.RoutePolicy{Profile: profile, TextCapacity: capacity,
 			AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest, AdmittedCredentialVersion: evidence.CredentialReference}, ConnectionID: connection,
 			CredentialOwner: credential.PlatformOwner, ConnectionProvider: provider, Manufacturer: manufacturer,
 			ConnectionEndpoint: endpoint, Region: region, ServiceType: "standard-sync",

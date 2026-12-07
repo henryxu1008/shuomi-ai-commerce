@@ -370,9 +370,10 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 	}
 	card.OperationID, card.ProductKey, card.TargetPlatform = p.OperationID, p.ProductKey, p.TargetPlatform
 	card.TemplateID, card.TemplateRevision, card.KnowledgeBaseID = p.TemplateID, p.TemplateRevision, p.KnowledgeBaseID
-	var profile aicapability.ModelProfile
+	model, modelErr := aicapability.DecodeTextProfileSnapshot(p.ExecutionModelProfile)
+	profile := model.Profile
 	expectedLimits := a.agent.config.Limits
-	if json.Unmarshal(p.ExecutionModelProfile, &profile) == nil && profile.Validate() == nil {
+	if modelErr == nil {
 		card.SellingPointsCount = p.ContentSelection.SellingPointsCount
 		if card.SellingPointsCount == 0 && agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion) == profile.AdapterPolicyVersion {
 			card.SellingPointsCount = aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion)
@@ -398,6 +399,10 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
 			current, currentErr := a.agent.currentWorkbenchExecutionProfile(ctx, p.Scope.OrganizationID, profile.PromptVersion, p.WorkbenchContextRef)
 			card.ExecutionProfileReady = currentErr == nil && current.Validate() == nil && current == profile
+			if card.ExecutionProfileReady && model.Capacity != (aicapability.TextCapacityEvidence{}) {
+				capacity, err := a.agent.dynamicContentCapacity(ctx, p.Scope.OrganizationID, profile)
+				card.ExecutionProfileReady = err == nil && capacity == model.Capacity
+			}
 			card.TitleProfileReady = p.Kind == aiworkbench.TitleTaskKind && card.ExecutionProfileReady
 		}
 	}

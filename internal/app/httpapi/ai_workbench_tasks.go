@@ -12,6 +12,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -82,7 +83,14 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 		return false
 	}
 	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef)
-	return err == nil && current.Validate() == nil && current == snapshot.ExecutionModelProfile
+	if err != nil || current.Validate() != nil || current != snapshot.ExecutionModelProfile {
+		return false
+	}
+	if snapshot.DynamicTextCapacity == (aicapability.TextCapacityEvidence{}) {
+		return true
+	}
+	capacity, err := a.dynamicContentCapacity(ctx, scope.OrganizationID, current)
+	return err == nil && capacity == snapshot.DynamicTextCapacity
 }
 
 func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench.Scope, task aiworkbench.BusinessTask, includeDetails bool) (workbenchTaskView, error) {

@@ -151,6 +151,7 @@ type GuardConfig struct {
 	SingleImage                *SingleImageRequest `json:"-"`
 	chatImages                 *chatImageRequest   `json:"-"`
 	visionText                 *boundVisionText    `json:"-"`
+	responsesInput             *boundVisionText    `json:"-"`
 	skillAuthoringDirectOpenAI bool
 	Logger                     *logrus.Entry `json:"-"`
 	Adapter                    AdapterKind

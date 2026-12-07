@@ -189,6 +189,10 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		request.PromptVersion = agentconfig.TitleKnowledgePromptVersion
 	}
 	input := agentconfig.StartCommand{Scope: scope, MemberID: identity.MemberID, ExpectedModeRevision: expectedModeRevision, AgentID: a.definition.ID, AgentVersion: a.definition.Version, KnowledgeBaseID: baseID, Template: template, Request: request}
+	preview, _ := ctx.Value(workbenchQuoteKey{}).(workbenchQuote)
+	if preview.ref == workbench && preview.key == key && preview.binding == binding {
+		input.DynamicTextCapacity = preview.dynamicTextCapacity
+	}
 	existing, found, readErr := a.store.Lookup(ctx, input.Scope, binding, key)
 	if readErr != nil {
 		return agent.Request{}, readErr
@@ -279,7 +283,6 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		input.Request.PromptVersion = profile.PromptVersion
 	}
 	input.ExecutionModelProfile = profile
-	preview, _ := ctx.Value(workbenchQuoteKey{}).(workbenchQuote)
 	input.AdmitProjectContentADK = preview.admitProjectContentADK && preview.ref == workbench &&
 		preview.key == key && preview.binding == binding
 	snapshot, err := a.configuration.Prepare(ctx, input)

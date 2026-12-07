@@ -75,13 +75,17 @@ func (a *productAgentApplication) checkSharedSellingPointSource(ctx context.Cont
 	return texteino.CheckProjectSellingPointsEvidenceLimit(profile, evidence)
 }
 
-func (a *productAgentApplication) quoteWorkbenchSellingPoints(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any) (json.RawMessage, error) {
+func (a *productAgentApplication) quoteWorkbenchSellingPoints(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any, capacity aicapability.TextCapacityEvidence) (json.RawMessage, error) {
 	actor := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
 	evidence, err := a.workbenchCanonicalText(ctx, actor, binding)
 	if err != nil {
 		return nil, err
 	}
-	if err := texteino.CheckProjectSellingPointsQuote(actor, binding, profile, limits, selection, goal, workContext, evidence); err != nil {
+	budget, err := a.previewDynamicContentBudget(ctx, actor, capacity, limits, selection)
+	if err != nil {
+		return nil, err
+	}
+	if err := texteino.CheckProjectSellingPointsQuote(actor, binding, profile, limits, selection, goal, workContext, evidence, budget); err != nil {
 		return nil, err
 	}
 	return evidence, nil

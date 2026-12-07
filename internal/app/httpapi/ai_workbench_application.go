@@ -518,6 +518,17 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if input.UseRecentProjectHistory && !recentHistoryAllowed {
 		return nil, aiworkbench.ErrProposalStale
 	}
+	var dynamicBudget aicapability.TextBudgetRequest
+	dynamicDescription := einoplanner.IsGeneralScopeWithoutStore(frozen) && work.TaskSelection != nil &&
+		work.TaskSelection.Parameters.DescriptionOnly() && work.TextSkill == nil && len(work.ChatImages) == 0 &&
+		work.TemplateID == "" && work.KnowledgeBaseID == "" && !work.ShortDescriptionPilot
+	if route.TextCapacity != (aicapability.TextCapacityEvidence{}) && (sharedSellingPoints || dynamicDescription) {
+		dynamicBudget, err = p.dynamicPlanningBudget(ctx, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID,
+			ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}, route, executionProfile)
+		if err != nil {
+			return unavailable()
+		}
+	}
 	var productContext *einoplanner.ProductContext
 	if einoplanner.UsesProductContext(profile.PromptVersion) {
 		product, readErr := p.agent.workbenchProductSnapshot(ctx, identity, input.TaskSelection)
@@ -534,7 +545,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		request := einoplanner.Request{Scope: scope, MemberID: identity.EffectiveMemberID,
 			InvocationID: invocationID, OperationID: input.OperationID, TargetPlatform: input.TargetPlatform, TaskSelection: input.TaskSelection,
 			TemplateID: input.TemplateID, TemplateRevision: input.TemplateRevision, KnowledgeBaseID: input.KnowledgeBaseID,
-			History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext}
+			History: history, Profile: profile, Budget: dynamicBudget, FrozenScope: frozen, ProductContext: productContext}
 		prepared, err := einoplanner.Prepare(request)
 		var start uint64
 		if recentHistoryAllowed && errors.Is(err, aicapability.ErrTextInputLimit) {
@@ -549,7 +560,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, err
 		}
-		raw, err := json.Marshal(profile)
+		raw, err := (aicapability.TextProfileSnapshot{Profile: profile, Budget: dynamicBudget}).Encode()
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
 		}
@@ -596,10 +607,11 @@ func firstDescriptionPilotMessage(history []aiworkbench.Message, conversation st
 }
 
 func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.PlanningCommand, history []aiworkbench.Message) (aiworkbench.PlanTerminal, error) {
-	var profile aicapability.ModelProfile
-	if ctx == nil || json.Unmarshal(command.ModelProfile, &profile) != nil || profile.Validate() != nil || !time.Now().Before(command.Deadline) {
+	modelSnapshot, snapshotErr := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+	if ctx == nil || snapshotErr != nil || modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) || !time.Now().Before(command.Deadline) {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
+	profile := modelSnapshot.Profile
 	planning, _ := aicapability.LookupBailianPlanningPolicy(profile.AdapterPolicyVersion)
 	if planning.FullProductFacts {
 		if !einoplanner.UsesGeneralProductFacts(command.FrozenScope, command.WorkScope) || len(history) == 0 {
@@ -749,7 +761,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	prepared, err := einoplanner.Prepare(einoplanner.Request{Scope: command.Scope, MemberID: command.MemberID,
 		InvocationID: command.PlannerInvocationID, OperationID: selected.OperationID, TargetPlatform: selected.TargetPlatform, TaskSelection: selected.TaskSelection,
 		TemplateID: selected.TemplateID, TemplateRevision: selected.TemplateRevision, KnowledgeBaseID: selected.KnowledgeBaseID,
-		History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext})
+		History: history, Profile: profile, Budget: modelSnapshot.Budget, FrozenScope: frozen, ProductContext: productContext})
 	if err != nil || prepared.Quote.InputHash != command.InputHash {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
@@ -856,9 +868,9 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 	if c.WorkScope.TaskSelection != nil {
 		selection = c.WorkScope.TaskSelection.Parameters
 	}
-	var planningProfile aicapability.ModelProfile
-	sharedSellingPoints := json.Unmarshal(c.ModelProfile, &planningProfile) == nil &&
-		planningProfile.ProjectSellingPointsOperation() == aicapability.OperationAIWorkbenchChatPlan
+	planned, planErr := aicapability.DecodeTextProfileSnapshot(c.ModelProfile)
+	planningProfile := planned.Profile
+	sharedSellingPoints := planErr == nil && planningProfile.ProjectSellingPointsOperation() == aicapability.OperationAIWorkbenchChatPlan
 	if sharedSellingPoints {
 		if !projectStep || i.EffectiveMemberID != c.MemberID || !einoplanner.SupportsProjectSellingPointsPlanning(c.FrozenScope, c.WorkScope) ||
 			sellingPointsCount < 1 || sellingPointsCount > 2 {
@@ -878,6 +890,13 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 	}
 	if !sharedSellingPoints && sellingPointsCount != 0 && aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion) != sellingPointsCount {
 		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
+	}
+	var contentCapacity aicapability.TextCapacityEvidence
+	if planned.Budget != (aicapability.TextBudgetRequest{}) {
+		contentCapacity, err = p.agent.dynamicContentCapacity(ctx, i.TenantID, profile)
+		if err != nil {
+			return aiworkbench.ExecutionProposal{}, err
+		}
 	}
 	if sharedSellingPoints || agentconfig.IsBailianProjectSellingPointsPrompt(profile.PromptVersion) {
 		if !projectStep || i.EffectiveMemberID != c.MemberID {
@@ -904,12 +923,16 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 				}
 			}
 		}
+		budget, err := p.agent.previewDynamicContentBudget(ctx, identity, contentCapacity, p.agent.config.Limits, selection)
+		if err != nil {
+			return aiworkbench.ExecutionProposal{}, err
+		}
 		if err := texteino.CheckProjectSellingPointsQuote(identity, binding, profile, p.agent.config.Limits,
-			selection, goal, c.FrozenScope.EffectiveModelInput(), evidence); err != nil {
+			selection, goal, c.FrozenScope.EffectiveModelInput(), evidence, budget); err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
 	}
-	rawProfile, err := json.Marshal(profile)
+	rawProfile, err := (aicapability.TextProfileSnapshot{Profile: profile, Capacity: contentCapacity}).Encode()
 	if err != nil {
 		return aiworkbench.ExecutionProposal{}, err
 	}
@@ -1071,9 +1094,16 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	if err != nil || configuration.Activation != "ENABLED" || configuration.Revision != p.ObservedAgentRevision || configuration.ActivationEpoch != p.ObservedActivationEpoch {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrRevisionMismatch
 	}
-	var profile aicapability.ModelProfile
-	if json.Unmarshal(p.ExecutionModelProfile, &profile) != nil || profile.Validate() != nil {
+	modelSnapshot, snapshotErr := aicapability.DecodeTextProfileSnapshot(p.ExecutionModelProfile)
+	if snapshotErr != nil || modelSnapshot.Budget != (aicapability.TextBudgetRequest{}) {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
+	}
+	profile := modelSnapshot.Profile
+	if modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) {
+		current, capacityErr := a.dynamicContentCapacity(ctx, i.TenantID, profile)
+		if scheduledExecutionContext(ctx) || capacityErr != nil || current != modelSnapshot.Capacity {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
 	}
 	var template *agentconfig.TemplateRef
 	if p.TemplateID != "" {
@@ -1142,7 +1172,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		evidence, err := a.quoteWorkbenchSellingPoints(ctx, i, binding, profile, limits, p.ContentSelection, p.GoalSummary, workContext)
+		evidence, err := a.quoteWorkbenchSellingPoints(ctx, i, binding, profile, limits, p.ContentSelection, p.GoalSummary, workContext, modelSnapshot.Capacity)
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
@@ -1163,6 +1193,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		requestCtx = context.WithValue(requestCtx, workbenchQuoteKey{}, workbenchQuote{
 			ref: p.WorkbenchContextRef, key: key, binding: binding, checkInitialPoints: checkPoints,
 			sellingPointEvidence: sellingPointEvidence, admitProjectContentADK: admitADK,
+			dynamicTextCapacity: modelSnapshot.Capacity,
 		})
 	}
 	var manual []bool

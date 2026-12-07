@@ -158,20 +158,44 @@ func responsesReasoningEffort(policy string) shared.ReasoningEffort {
 	return shared.ReasoningEffortMedium
 }
 
-func (c *responsesTextComponent) respond(ctx context.Context, system, prompt string) (*responses.Response, error) {
+func responsesTextRequest(cfg ComponentConfig, system, prompt string) responses.ResponseNewParams {
 	request := responses.ResponseNewParams{
-		Model: c.config.ModelID, Instructions: openai.String(system),
+		Model: cfg.ModelID, Instructions: openai.String(system),
 		Input:           responses.ResponseNewParamsInputUnion{OfString: openai.String(prompt)},
-		Reasoning:       shared.ReasoningParam{Effort: responsesReasoningEffort(c.config.AdapterPolicyVersion)},
-		MaxOutputTokens: openai.Int(int64(c.config.MaximumOutputTokens)),
+		Reasoning:       shared.ReasoningParam{Effort: responsesReasoningEffort(cfg.AdapterPolicyVersion)},
+		MaxOutputTokens: openai.Int(int64(cfg.MaximumOutputTokens)),
 		Store:           openai.Bool(false), Background: openai.Bool(false),
 	}
-	if c.config.Adapter == AdapterOpenAIResponses {
+	if cfg.Adapter == AdapterOpenAIResponses {
 		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
 	}
-	if format := responsesTextFormat(c.config.AdapterPolicyVersion, c.config.ProductPlanning, c.config.ProjectSellingPoints); format != "" {
+	if format := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning, cfg.ProjectSellingPoints); format != "" {
 		request.SetExtraFields(map[string]any{"text": json.RawMessage(format)})
 	}
+	return request
+}
+
+// CheckDynamicResponsesWire projects the very same pinned SDK params used by
+// the send. The guarded transport still checks the actual bytes independently.
+func CheckDynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapability.TextQuote) error {
+	if quote.EffectiveBudget.OutputTokens == 0 {
+		return nil
+	}
+	profile := input.Profile
+	request := responsesTextRequest(ComponentConfig{
+		Adapter: AdapterKind(profile.AdapterKind), ModelID: profile.ModelID, AdapterPolicyVersion: profile.AdapterPolicyVersion,
+		ProductPlanning: profile.UsesProductPlanning(), ProjectSellingPoints: profile.ProjectSellingPointsOperation(),
+		MaximumOutputTokens: int(quote.EffectiveBudget.OutputTokens),
+	}, input.System, input.Prompt)
+	wire, err := request.MarshalJSON()
+	if err != nil || int64(len(wire)) > quote.EffectiveBudget.WireBytes {
+		return aicapability.ErrTextInputLimit
+	}
+	return nil
+}
+
+func (c *responsesTextComponent) respond(ctx context.Context, system, prompt string) (*responses.Response, error) {
+	request := responsesTextRequest(c.config, system, prompt)
 	response, err := c.service.New(ctx, request)
 	if err != nil || response == nil {
 		return nil, ErrOutcomeUnknown
@@ -238,6 +262,9 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 		} `json:"reasoning"`
 	}
 	if !decodeClosedSingleImageJSON(raw, &request) {
+		return false
+	}
+	if input := cfg.responsesInput; input != nil && (request.Input != input.Prompt || request.Instructions != input.System) {
 		return false
 	}
 	if cfg.Adapter == AdapterOpenAIResponses {

@@ -89,6 +89,17 @@ func snapshotView(row snapshotRow) (agentconfig.Snapshot, error) {
 	if len(row.Payload) > 8192 || digest(row.Payload) != row.Digest || json.Unmarshal(row.Payload, &v) != nil {
 		return v, agentconfig.ErrUnavailable
 	}
+	if v.ExecutionModelProfile == (aicapability.ModelProfile{}) {
+		var payload struct{ ExecutionModelProfile json.RawMessage }
+		if json.Unmarshal(row.Payload, &payload) != nil {
+			return v, agentconfig.ErrUnavailable
+		}
+		model, err := aicapability.DecodeTextProfileSnapshot(payload.ExecutionModelProfile)
+		if err != nil || !model.Capacity.Valid() || !validDynamicContentConfiguration(v.AgentID, v.Request, model.Capacity) {
+			return v, agentconfig.ErrUnavailable
+		}
+		v.ExecutionModelProfile, v.DynamicTextCapacity = model.Profile, model.Capacity
+	}
 	if v.ImageAnalysis != nil {
 		violations, err := strict.UnmarshalStrict(row.Payload, &v, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
 		if err != nil || len(violations) != 0 {
@@ -100,6 +111,13 @@ func snapshotView(row snapshotRow) (agentconfig.Snapshot, error) {
 	}
 	v.Digest = row.Digest
 	return v, nil
+}
+
+func validDynamicContentConfiguration(id string, request agent.Request, capacity aicapability.TextCapacityEvidence) bool {
+	return capacity == (aicapability.TextCapacityEvidence{}) || capacity.Valid() && id == agentconfig.ContentAgentID &&
+		request.WorkbenchContextRef.Valid() && request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() &&
+		(request.ContentSelection.DescriptionOnly() ||
+			request.ContentSelection.SellingPointsOnly() && agentconfig.SharedProjectSellingPoints(request))
 }
 
 // Only the storage reader accepts the finite historical material tuples. The
@@ -184,7 +202,8 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 	if !scopeOK(c.Scope) || !agentconfig.UUID(c.Request.Key) || !c.Request.Binding.Valid() || !validTextConfigurationRequest(c.AgentID, c.Request) || !agent.ValidID(c.AgentID) || !agent.ValidID(c.AgentVersion) || !c.Request.Limits.Valid() || !agent.ValidGoalSummary(c.Request.GoalSummary) || !agent.ValidID(c.Request.PolicyVersion) || !agent.ValidID(c.Request.PromptVersion) || !c.Request.ContextSnapshotRef.Absent() || !c.Request.ConfigurationSnapshotRef.Absent() || c.ExecutionModelProfile.Validate() != nil || (c.KnowledgeBaseID != "" && !agentconfig.UUID(c.KnowledgeBaseID)) {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
-	if !validProjectSellingPointsConfiguration(c.AgentID, c.Request, c.ExecutionModelProfile, c.KnowledgeBaseID, c.Template) {
+	if !validProjectSellingPointsConfiguration(c.AgentID, c.Request, c.ExecutionModelProfile, c.KnowledgeBaseID, c.Template) ||
+		!validDynamicContentConfiguration(c.AgentID, c.Request, c.DynamicTextCapacity) {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	if c.AgentID == agentconfig.ContentAgentID {
@@ -216,12 +235,13 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		Template                       *agentconfig.TemplateRef
 		KnowledgeBaseID                string
 		ExecutionModelProfile          aicapability.ModelProfile
+		DynamicTextCapacity            aicapability.TextCapacityEvidence `json:",omitzero"`
 		MemberID, ExpectedModeRevision string
 		ContentSelection               reviewproposal.ContentSelection         `json:",omitzero"`
 		SkillVersionRef                agent.SkillVersionRef                   `json:",omitzero"`
 		ScriptDescriptor               agent.ScriptDescriptor                  `json:",omitzero"`
 		ImageAnalysis                  *agentconfig.ImageAnalysisConfiguration `json:",omitempty"`
-	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
+	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.DynamicTextCapacity, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
 	if e != nil {
 		return agentconfig.Snapshot{}, e
 	}
@@ -288,8 +308,19 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 			agentconfig.ProjectContentADKEligible(request) {
 			request.RuntimeVersion = agent.RuntimeADKV1
 		}
-		result = agentconfig.Snapshot{ID: uuid.NewString(), Scope: c.Scope, MemberID: c.MemberID, ExpectedModeRevision: c.ExpectedModeRevision, AgentID: c.AgentID, AgentVersion: c.AgentVersion, KnowledgeBaseID: c.KnowledgeBaseID, Epoch: decimal(a.ActivationEpoch), AgentRevision: decimal(a.Revision), Template: c.Template, Request: request, ExecutionModelProfile: c.ExecutionModelProfile, ImageAnalysis: c.ImageAnalysis}
-		raw, e := json.Marshal(result)
+		result = agentconfig.Snapshot{ID: uuid.NewString(), Scope: c.Scope, MemberID: c.MemberID, ExpectedModeRevision: c.ExpectedModeRevision, AgentID: c.AgentID, AgentVersion: c.AgentVersion, KnowledgeBaseID: c.KnowledgeBaseID, Epoch: decimal(a.ActivationEpoch), AgentRevision: decimal(a.Revision), Template: c.Template, Request: request, ExecutionModelProfile: c.ExecutionModelProfile, DynamicTextCapacity: c.DynamicTextCapacity, ImageAnalysis: c.ImageAnalysis}
+		var snapshotPayload any = result
+		if c.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) {
+			model, err := (aicapability.TextProfileSnapshot{Profile: c.ExecutionModelProfile, Capacity: c.DynamicTextCapacity}).Encode()
+			if err != nil {
+				return err
+			}
+			snapshotPayload = struct {
+				agentconfig.Snapshot
+				ExecutionModelProfile json.RawMessage
+			}{result, model}
+		}
+		raw, e := json.Marshal(snapshotPayload)
 		if e != nil || len(raw) > 8192 {
 			return agentconfig.ErrInvalid
 		}
@@ -399,7 +430,7 @@ func (s *Store) Match(ctx context.Context, c agentconfig.StartCommand, ref agent
 		ScriptDescriptor agent.ScriptDescriptor                  `json:",omitzero"`
 		ImageAnalysis    *agentconfig.ImageAnalysisConfiguration `json:",omitempty"`
 	}{c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
-	if a != b || snap.AgentID != c.AgentID || snap.AgentVersion != c.AgentVersion || snap.Request.Key != c.Request.Key || snap.MemberID != c.MemberID || snap.ExpectedModeRevision != c.ExpectedModeRevision || !snap.Request.ModeSnapshotRef.Valid() {
+	if a != b || snap.AgentID != c.AgentID || snap.AgentVersion != c.AgentVersion || snap.Request.Key != c.Request.Key || snap.MemberID != c.MemberID || snap.ExpectedModeRevision != c.ExpectedModeRevision || snap.DynamicTextCapacity != c.DynamicTextCapacity || !snap.Request.ModeSnapshotRef.Valid() {
 		return snap, agentconfig.ErrConflict
 	}
 	return snap, nil

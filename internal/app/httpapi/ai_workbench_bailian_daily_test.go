@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -36,7 +37,7 @@ func (f *descriptionPilotFixture) Credential(ctx context.Context, org, id string
 		Region: meta.Region, EndpointDigest: meta.EndpointDigest, Reference: meta.Reference, Enabled: meta.Enabled, KeyPresent: meta.KeyPresent}, nil
 }
 
-func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32, withScript, withIndependentSource, sharedPlanning bool) {
+func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32, withScript, withIndependentSource, sharedPlanning, dynamicBudget bool) {
 	t.Helper()
 	ctx := context.Background()
 	pool, err := db.DB()
@@ -131,6 +132,14 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	settings.ChannelCredentials = f
 	current := qualified.SharedTextReader{Service: service}
 	settings.CurrentTextPolicies = current
+	if dynamicBudget {
+		platform.BailianTextEvidence[0].TextCapacity = aicapability.TextCapacityEvidence{
+			Version: "fixture-qwen-dynamic-v1", PriceVersion: qualifiedModel.Price.PriceVersion,
+			EndpointDigest: meta.EndpointDigest, ValidUntil: time.Now().Add(time.Hour).Unix(),
+			ContextTokens: 12000, InputTokens: 10000, OutputTokens: 280, WireBytes: 32 << 10,
+			ContextFraming: 48, BillingFraming: 72, OutputIncludesReasoning: true,
+		}
+	}
 	if shortBusiness {
 		resolver, e := governed.NewManagedOrganizationRouteResolver(f, current)
 		require.NoError(t, e)
@@ -244,6 +253,14 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			Text                json.RawMessage
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
+		if dynamicBudget && strings.Contains(wire.Input, "Plan an English description for the saved crew neck shirt.") {
+			require.Equal(t, 280, wire.MaxOutput)
+			wire.MaxOutput = 400 // Reuse the existing planning fixture response.
+		}
+		if dynamicBudget && strings.Contains(wire.Input, "按已保存规格拟写英文描述") {
+			require.Equal(t, 280, wire.MaxOutput)
+			wire.MaxOutput = 500 // Reuse the existing description fixture response.
+		}
 		expectedEffort := "medium"
 		if shortBusiness && (wire.MaxOutput == 2048 || wire.MaxOutput == 400 && !strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`)) {
 			expectedEffort = "none"

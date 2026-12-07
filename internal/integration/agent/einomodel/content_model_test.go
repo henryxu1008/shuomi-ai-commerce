@@ -370,7 +370,7 @@ func checkProjectPreflight(t *testing.T, ctx context.Context, model *AgentTextMo
 		return facts
 	}
 	quotePreview := func(limits agent.Limits, facts json.RawMessage) error {
-		return CheckProjectSellingPointsQuote(identity, input.Binding, profile, limits, input.ContentSelection, input.GoalSummary, struct{}{}, facts)
+		return CheckProjectSellingPointsQuote(identity, input.Binding, profile, limits, input.ContentSelection, input.GoalSummary, struct{}{}, facts, aicapability.TextBudgetRequest{})
 	}
 	sources := []map[string]string{{"detail": "fixture-source"}}
 	for _, tc := range []string{"600mL", `耐热 & <保温> \ "600mL"`, "哑光杯 😊 \n 600mL"} {

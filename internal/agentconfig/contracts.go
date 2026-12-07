@@ -159,6 +159,7 @@ type StartCommand struct {
 	Template                               *TemplateRef
 	Request                                agent.Request
 	ExecutionModelProfile                  aicapability.ModelProfile
+	DynamicTextCapacity                    aicapability.TextCapacityEvidence `json:"-"`
 }
 type Snapshot struct {
 	ImageAnalysis                                                *ImageAnalysisConfiguration `json:",omitempty"`
@@ -169,6 +170,7 @@ type Snapshot struct {
 	Template                                                     *TemplateRef
 	Request                                                      agent.Request
 	ExecutionModelProfile                                        aicapability.ModelProfile
+	DynamicTextCapacity                                          aicapability.TextCapacityEvidence `json:"-"`
 }
 type Capability struct {
 	ID         string    `json:"id"`

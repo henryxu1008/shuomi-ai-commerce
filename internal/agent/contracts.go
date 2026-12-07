@@ -176,6 +176,8 @@ type Quote struct {
 	Tokens, CostMicros int64
 	Currency           string
 	Known              bool
+	// Frozen read-only point ceiling used by the adapter for this quote.
+	BudgetMicropoints int64 `json:",omitempty"`
 	// Reference binds trusted route, scope, input and pricing; the runtime
 	// carries it unchanged. It contains no credentials or prompt content.
 	Reference string
@@ -258,6 +260,7 @@ type ModelInput struct {
 	History                                    []Observation
 	Validation                                 *Validation
 	UpperBound                                 Quote
+	UsageBeforeDecision                        Usage `json:"-"`
 	UserFeedback                               string
 	AgentRunID, AgentID, AgentVersion, TraceID string
 }
@@ -274,7 +277,7 @@ func (s State) ModelInput(definition commercetool.AgentDefinition) ModelInput {
 		ContextSnapshotRef:       s.Request.ContextSnapshotRef, Binding: s.Request.Binding,
 		GoalSummary:   s.Request.GoalSummary,
 		PolicyVersion: s.Request.PolicyVersion, PromptVersion: s.Request.PromptVersion,
-		History: s.History, Validation: s.Validation, UserFeedback: s.UserFeedback,
+		History: s.History, Validation: s.Validation, UserFeedback: s.UserFeedback, UsageBeforeDecision: s.Usage,
 		AgentRunID: s.RunID, AgentID: definition.ID, AgentVersion: definition.Version, TraceID: s.TraceID,
 	}
 }

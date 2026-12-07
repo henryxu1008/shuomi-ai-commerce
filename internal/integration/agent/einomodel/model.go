@@ -69,6 +69,7 @@ type AgentTextModel struct {
 	tools                      []commercetool.ToolRef
 	freshIdentity              func(context.Context) (authidentity.AuthenticatedIdentity, error)
 	executionResolver          func(context.Context) (agent.ExecutionIdentity, error)
+	readAvailableTextPoints    func(context.Context, agent.ExecutionIdentity) (int64, error)
 }
 
 func NewAgentTextModel(executor TextExecutor, snapshots SnapshotReader,
@@ -267,6 +268,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	}
 	// Invocation ID and upper bound are assigned after Quote. All model-visible
 	// observations, allowed tools and Knowledge are otherwise hashed whole.
+	frozenQuote := in.UpperBound
 	in.InvocationID = ""
 	in.UpperBound = agent.Quote{}
 	in.History = append([]agent.Observation(nil), in.History...)
@@ -464,7 +466,28 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		MemberID: identity.MemberID, Operation: operation,
 		AgentRunID: in.AgentRunID,
 		System:     system, Prompt: string(prompt), Profile: p.profile}
+	if snapshot.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) {
+		if !m.content || !snapshot.DynamicTextCapacity.CurrentAt(time.Now()) || m.readAvailableTextPoints == nil ||
+			(!in.ContentSelection.DescriptionOnly() && !sharedSellingPoints) {
+			return p, agent.ErrUnavailable
+		}
+		points := frozenQuote.BudgetMicropoints
+		if frozenQuote.Reference == "" {
+			points, err = m.readAvailableTextPoints(p.ctx, identity)
+			if err != nil {
+				return p, err
+			}
+		}
+		p.text.Budget, err = ContentTextBudget(snapshot.DynamicTextCapacity, snapshot.Request.Limits,
+			in.UsageBeforeDecision, points, in.ContentSelection)
+		if err != nil {
+			return p, err
+		}
+	}
 	p.quote, err = aicapability.QuoteText(p.text)
+	if err == nil {
+		err = governed.CheckDynamicResponsesWire(p.text, p.quote)
+	}
 	if shortDescriptionPilot && errors.Is(err, aicapability.ErrTextInputLimit) {
 		return p, agent.ErrDescriptionInputLimit
 	}
@@ -475,7 +498,8 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		return p, err
 	}
 	p.upper = agent.Quote{Tokens: p.quote.MaximumTokens, CostMicros: p.quote.MaximumCostMicros,
-		Currency: p.quote.Currency, UsageOnly: p.quote.BillingMode == aicapability.ModelUsageOnly, Known: true, Reference: p.quote.InputHash}
+		Currency: p.quote.Currency, UsageOnly: p.quote.BillingMode == aicapability.ModelUsageOnly, Known: true,
+		Reference: p.quote.InputHash, BudgetMicropoints: p.text.Budget.PointsRemaining}
 	if p.upper.Tokens > snapshot.Request.Limits.Tokens || !p.upper.UsageOnly && p.upper.CostMicros > snapshot.Request.Limits.CostMicros {
 		return p, agent.ErrUnavailable
 	}
@@ -497,6 +521,9 @@ func (m *AgentTextModel) QuoteInitialDescriptionPoints(ctx context.Context, in a
 	if err != nil {
 		return 0, err
 	}
+	if p.quote.EffectiveBudget.OutputTokens != 0 {
+		return p.quote.EffectiveBudget.MaximumMicropoints, nil
+	}
 	return p.profile.OfficialTariff.ReserveTextMicropoints(p.quote.MaximumTokens-p.profile.MaximumCompletionTokens, p.profile.MaximumCompletionTokens)
 }
 
@@ -513,6 +540,10 @@ func (m *AgentTextModel) QuoteInitialSingleSourceSellingPoints(ctx context.Conte
 
 func (m *AgentTextModel) WithProjectSellingPointsProfile(selectProfile func(context.Context, string) (aicapability.ModelProfile, error)) {
 	m.selectSellingPointsProfile = selectProfile
+}
+
+func (m *AgentTextModel) WithDynamicTextPoints(read func(context.Context, agent.ExecutionIdentity) (int64, error)) {
+	m.readAvailableTextPoints = read
 }
 
 func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {

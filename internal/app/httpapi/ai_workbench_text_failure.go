@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"strconv"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -53,10 +52,11 @@ func (a *aiWorkbenchApplication) planningFailureFeedback(ctx context.Context, sc
 	default:
 		return nil
 	}
-	var model aicapability.ModelProfile
+	snapshot, snapshotErr := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+	model := snapshot.Profile
 	if a.agent == nil || a.agent.config.Ledger == nil || command.Scope != scope || command.WorkScope.TaskSelection == nil ||
 		command.PlannerInvocationID == "" || command.InputHash == "" || command.SourceSequence == 0 ||
-		json.Unmarshal(command.ModelProfile, &model) != nil || !model.ProductTextFailureFeedback() {
+		snapshotErr != nil || !model.ProductTextFailureFeedback() {
 		return nil
 	}
 	identity, err := a.freshWorkbenchIdentity(ctx, authz.PermissionWorkbenchChatRead)

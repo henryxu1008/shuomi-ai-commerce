@@ -1,0 +1,144 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
+	"github.com/stretchr/testify/require"
+)
+
+func TestDynamicTextBudgetReachesOriginalWorkbenchReviews(t *testing.T) {
+	t.Run("Qwen ordinary description", func(t *testing.T) {
+		testProductAgentOwners(t, "own content chat qwen daily dynamic budget")
+	})
+	t.Run("official Responses project selling points", func(t *testing.T) {
+		testProductAgentOwnersWithPlanning(t, "own content chat", nil, func(settings *ProductAgentDependencies, calls *atomic.Int32) func(testing.TB, string) {
+			configureOfficialDynamicProductFixture(t, settings, calls)
+			return nil
+		})
+	})
+}
+
+func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32) {
+	t.Helper()
+	ctx, now := context.Background(), time.Now().UTC()
+	const organization, outputCap = "B", 260
+	const model, channel = credential.OpenAIResponsesModel, credential.OfficialOpenAIChannel
+	plan, content := aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision
+	contentAnchor := settings.ContentTextPolicies[organization]
+	contentAnchor.Profile.MaximumPromptTokens, contentAnchor.Profile.MaximumInputBytes = 32<<10, 128<<10
+	planAnchor := contentAnchor
+	planAnchor.Profile.PromptVersion, planAnchor.Profile.OutputSchemaVersion = einoplanner.ProductContextPromptVersion, "ai-workbench-plan-decision-v1"
+	f := newResponsesFixtureFor(t, organization, nil, map[aicapability.Operation]governed.RoutePolicy{
+		plan: planAnchor, content: contentAnchor,
+	}, false, content)
+	code, raw := f.request("create", "", uuid.NewString(), map[string]string{
+		"expectedMemberId": f.actor.EffectiveMemberID, "name": "Isolated dynamic fixture",
+		"template": credential.OpenAIResponsesTemplate, "apiKey": "synthetic-dynamic-fixture",
+	})
+	require.Equal(t, http.StatusOK, code, string(raw))
+	var registered struct{ Result credential.RegistrationResult }
+	require.NoError(t, json.Unmarshal(raw, &registered))
+	connection := registered.Result.Connection.ConnectionID
+	meta, err := f.channels.Metadata(ctx, credential.PlatformOwner, connection)
+	require.NoError(t, err)
+	const priceID = "fixture-dynamic-price"
+	price := d.PublishedModelPrice{ID: priceID, Provider: "openai", Model: model, Channel: channel,
+		PlatformConnectionID: connection, Region: "global", ServiceType: "standard-sync", Currency: "USD", UsageVersion: aicapability.ReferenceTextTotalsV1,
+		Rates:     aicapability.OfficialModelRates{InputText: 250_000, OutputText: 500_000},
+		SourceURL: "https://developers.openai.com/api/docs/pricing", VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)}
+	fx := d.PublishedFXRate{Currency: "USD", CNYMicrosPerCurrencyUnit: 7_000_000, SourceURL: "https://www.chinamoney.com.cn/",
+		RateDate: now.Format(time.DateOnly), VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)}
+	prices, err := f.prices.Publish(ctx, "platform", uuid.NewString(), d.PlatformPricesInput{
+		ExpectedRevision: d.NoRevision, Prices: []d.PublishedModelPrice{price}, FX: []d.PublishedFXRate{fx},
+	})
+	require.NoError(t, err)
+	require.Len(t, prices.Payload.PlatformPrices.Prices, 1)
+	f.platform.OpenAITextEvidence = []qualified.OpenAITextEvidence{{
+		ConnectionID: connection, CredentialReference: meta.Reference, Model: model, ServiceTier: "default", Version: "fixture-official-v1",
+		Purposes: []aicapability.Operation{plan, content}, ProductPlanningContract: aicapability.ProductPlanningSchemaVersion,
+		ProjectSellingPointsContract: aicapability.ProjectSellingPointsContractVersion, MaximumPromptTokens: 32 << 10, MaximumCompletionTokens: 512,
+		TextCapacity: aicapability.TextCapacityEvidence{
+			Version: "fixture-official-dynamic-v1", PriceVersion: prices.Payload.PlatformPrices.Prices[0].Version,
+			EndpointDigest: meta.EndpointDigest, ValidUntil: now.Add(time.Hour).Unix(),
+			ContextTokens: 40 << 10, InputTokens: 32 << 10, OutputTokens: outputCap, WireBytes: 32 << 10,
+			ContextFraming: 40, BillingFraming: 64, OutputIncludesReasoning: true,
+		},
+	}}
+	code, raw = f.request("publication", connection, uuid.NewString(), struct {
+		qualified.PlatformPublishInput
+		ExpectedMemberID string `json:"expectedMemberId"`
+	}{ExpectedMemberID: f.actor.EffectiveMemberID, PlatformPublishInput: qualified.PlatformPublishInput{
+		ExpectedRevision: d.NoRevision, Channel: d.PlatformChannel{ConnectionID: connection},
+		TextModel: &d.PlatformTextModelInput{Model: model, PriceID: priceID, Organizations: []string{organization}},
+	}})
+	require.Equal(t, http.StatusOK, code, string(raw))
+	options, err := f.service.TextChoices(ctx, organization)
+	require.NoError(t, err)
+	require.Len(t, options.Options, 1)
+	_, err = f.service.ChooseText(ctx, organization, "admin", uuid.NewString(), d.TextChoiceInput{
+		ExpectedRevision: options.Revision, Reference: options.Options[0].Reference, Quote: options.Options[0].Quote,
+	})
+	require.NoError(t, err)
+	settings.ProjectContentADK = true
+	settings.PlatformChannels, settings.ChannelCredentials = f.platform, f.channels
+	settings.CurrentTextPolicies = qualified.SharedTextReader{Service: f.service}
+	policy, err := settings.CurrentTextPolicies.ReadPolicy(ctx, governed.RouteKey{OrganizationID: organization, Operation: plan})
+	require.NoError(t, err)
+	require.True(t, policy.ProjectSellingPointsReady)
+	require.Equal(t, f.platform.OpenAITextEvidence[0].TextCapacity, policy.TextCapacity)
+	settings.TextTransport = acquisitionHTTPTransport(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, credential.OfficialOpenAIBaseURL+"/responses", req.URL.String())
+		var wire struct {
+			Model, Input string
+			MaxOutput    int64 `json:"max_output_tokens"`
+			Text         json.RawMessage
+		}
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
+		require.Equal(t, model, wire.Model)
+		var answer string
+		switch {
+		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):
+			require.EqualValues(t, outputCap, wire.MaxOutput)
+			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
+			answer = `{"mode":"READY","text":"Draft one English selling point from saved facts","count":1}`
+		case strings.Contains(string(wire.Text), `"name":"project_selling_points_content"`):
+			require.EqualValues(t, outputCap, wire.MaxOutput)
+			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(content), string(wire.Text))
+			require.Contains(t, wire.Input, "600 mL. Material: stainless steel")
+			require.Contains(t, wire.Input, `"sellingPointsCount":1`)
+			answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity"],"evidence_ids":["S1"],"unresolved":[]}`
+		case len(wire.Text) != 0:
+			require.JSONEq(t, aicapability.ProductPlanningTextFormat, string(wire.Text))
+			answer = `{"mode":"READY","text":"Draft one English title from saved facts"}`
+			if sharedPlanningFixtureLatestMessage(t, wire.Input) == "Ask which verified title fact to use" {
+				answer = `{"mode":"CLARIFY","text":"Which verified detail should I use?"}`
+			}
+		case strings.Contains(wire.Input, `"History":null`):
+			answer = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
+		default:
+			body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
+			require.NoError(t, err)
+			answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "title")
+		}
+		result := fmt.Sprintf(`{"id":"fixture-dynamic-%d","model":%q,"service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":180,"output_tokens":45,"total_tokens":225,"output_tokens_details":{"reasoning_tokens":10}}}`, calls.Add(1), model, answer)
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(result))}, nil
+	})
+}

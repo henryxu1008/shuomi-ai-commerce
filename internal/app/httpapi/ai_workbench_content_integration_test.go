@@ -157,7 +157,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	var binding agent.Binding
 	if own {
 		product := collection.OwnProduct{Title: "Saved own product", Description: "Saved own product description", Images: []string{"https://images.example.org/own.png"}}
-		if qwenDaily || selectSharedPlanning != nil {
+		if qwenDaily || sharedPlanning {
 			product.Description += ". Capacity: 600 mL. Material: stainless steel."
 		}
 		if qwenDaily || a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
@@ -478,15 +478,43 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			command, err := app.store.GetCommand(ctx, owner, key)
 			require.NoError(t, err)
 			require.EqualValues(t, 1, command.SourceSequence, "the rejected draft did not enter history")
-			var profile aicapability.ModelProfile
-			require.NoError(t, json.Unmarshal(command.ModelProfile, &profile))
+			model, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+			require.NoError(t, err)
+			profile := model.Profile
 			require.Equal(t, aicapability.BailianGeneralProductFactsPolicy, profile.AdapterPolicyVersion)
+			if a.config.PlatformChannels.BailianTextEvidence[0].TextCapacity.Valid() {
+				require.True(t, model.Budget.Capacity.Valid(), "the normal description command must freeze the dynamic quote")
+			}
 			proposal, err := app.store.GetProposal(ctx, owner, result.ProposalID)
 			require.NoError(t, err)
 			require.Equal(t, &factsSelection, proposal.Selection())
 			replay := call("POST", path, key, message, 200)
 			require.Contains(t, string(replay), result.ProposalID)
 			require.Equal(t, baselineCalls+1, calls.Load(), "replaying the same request must only read the saved proposal")
+			if model.Budget.Capacity.Valid() {
+				executionModel, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
+				require.NoError(t, err)
+				require.Equal(t, model.Budget.Capacity, executionModel.Capacity)
+				require.EqualValues(t, 280, executionModel.Capacity.OutputTokens)
+				confirm := workbenchChatBase + "/" + created.Conversation.ID + "/proposals/" + result.ProposalID + "/confirm"
+				var confirmed struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(call("POST", confirm, uuid.NewString(), nil, 200), &confirmed))
+				require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
+				task, err := app.store.GetTask(ctx, owner, confirmed.Task.ID)
+				require.NoError(t, err)
+				snapshot, err := a.configuration.LoadSnapshot(actor, agent.Scope{OrganizationID: "B", ActorID: "admin"}, task.ConfigurationSnapshotRef)
+				require.NoError(t, err)
+				require.Equal(t, executionModel.Capacity, snapshot.DynamicTextCapacity)
+				var reviewed struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+task.ID+"/review", uuid.NewString(), nil, 200), &reviewed))
+				result := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)
+				require.Equal(t, "pending", result.State)
+				require.NotNil(t, result.Content)
+				require.Len(t, result.Content.After, 1)
+				require.Equal(t, "description", result.Content.After[0].Field)
+				require.Equal(t, baselineCalls+2, calls.Load())
+				return
+			}
 
 			var member struct{ Limit, Used int64 }
 			require.NoError(t, f.owner.Raw(`

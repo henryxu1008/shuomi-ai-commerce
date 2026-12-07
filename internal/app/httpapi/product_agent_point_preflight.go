@@ -15,53 +15,78 @@ func (a *productAgentApplication) checkAgentModelPoints(ctx context.Context, ide
 	if required <= 0 {
 		return agent.ErrUnavailable
 	}
+	balance, err := a.agentModelOrgPoints(ctx, identity, missingBalance)
+	if err != nil {
+		return err
+	}
+	if balance < required {
+		return orgresource.ErrInsufficientBalance
+	}
+	member, err := a.agentModelMemberPoints(ctx, identity)
+	if err != nil {
+		return err
+	}
+	if member < required {
+		return orgresource.ErrMemberLimitExceeded
+	}
+	return nil
+}
+
+func (a *productAgentApplication) availableAgentModelPoints(ctx context.Context, identity agent.ExecutionIdentity) (int64, error) {
+	balance, err := a.agentModelOrgPoints(ctx, identity, orgresource.ErrInsufficientBalance)
+	if err != nil {
+		return 0, err
+	}
+	member, err := a.agentModelMemberPoints(ctx, identity)
+	return min(balance, member), err
+}
+
+func (a *productAgentApplication) agentModelOrgPoints(ctx context.Context, identity agent.ExecutionIdentity, missingBalance error) (int64, error) {
 	repo, err := resourceadapter.NewGormRepository(a.config.PointAccountingDB, resourceadapter.TransactionConfig{})
 	if err != nil {
-		return agent.ErrUnavailable
+		return 0, agent.ErrUnavailable
 	}
 	balances, err := repo.ReadBalances(ctx, identity.OrganizationID)
 	if err != nil || balances.OrganizationID != identity.OrganizationID {
-		return agent.ErrUnavailable
+		return 0, agent.ErrUnavailable
 	}
-	funded := false
 	for _, balance := range balances.Resources {
 		if balance.ResourceType != orgresource.ResourceAIPoint {
 			continue
 		}
 		if balance.UnitVersion != orgresource.AIPointQuantityUnitV1 {
-			return agent.ErrUnavailable
+			return 0, agent.ErrUnavailable
 		}
 		if balance.State == "not_recorded" && balance.Available == nil {
-			return missingBalance
+			return 0, missingBalance
 		}
 		if balance.State != "recorded" || balance.Available == nil {
-			return agent.ErrUnavailable
+			return 0, agent.ErrUnavailable
 		}
 		amount, err := orgresource.ParseAIPointQuantity(*balance.Available)
 		if err != nil {
-			return agent.ErrUnavailable
+			return 0, agent.ErrUnavailable
 		}
-		funded = amount.Micropoints >= required
-		break
+		return amount.Micropoints, nil
 	}
-	if !funded {
-		return orgresource.ErrInsufficientBalance
-	}
+	return 0, orgresource.ErrInsufficientBalance
+}
+
+func (a *productAgentApplication) agentModelMemberPoints(ctx context.Context, identity agent.ExecutionIdentity) (int64, error) {
 	limits, err := resourceadapter.NewGormMemberLimitRepository(a.config.PointAccountingDB, resourceadapter.TransactionConfig{})
 	if err != nil {
-		return agent.ErrUnavailable
+		return 0, agent.ErrUnavailable
 	}
 	limit, err := limits.ReadMonthlyLimit(ctx, identity.OrganizationID, identity.MemberID)
 	if errors.Is(err, orgresource.ErrMemberLimitUnavailable) {
-		return orgresource.ErrMemberLimitUnavailable
+		return 0, orgresource.ErrMemberLimitUnavailable
 	}
 	if err != nil || limit.UnitVersion != orgresource.AIPointQuantityUnitV1 || limit.OrganizationID != identity.OrganizationID ||
 		limit.MemberID != identity.MemberID || limit.MonthlyLimit < 0 || limit.Consumed < 0 || limit.Reserved < 0 {
-		return agent.ErrUnavailable
+		return 0, agent.ErrUnavailable
 	}
-	if limit.Consumed > limit.MonthlyLimit || limit.Reserved > limit.MonthlyLimit-limit.Consumed ||
-		required > limit.MonthlyLimit-limit.Consumed-limit.Reserved {
-		return orgresource.ErrMemberLimitExceeded
+	if limit.Consumed > limit.MonthlyLimit || limit.Reserved > limit.MonthlyLimit-limit.Consumed {
+		return 0, orgresource.ErrMemberLimitExceeded
 	}
-	return nil
+	return limit.MonthlyLimit - limit.Consumed - limit.Reserved, nil
 }

@@ -201,6 +201,7 @@ type TextInputIdentity struct {
 	System         string
 	Prompt         string
 	Profile        ModelProfile
+	Budget         TextBudgetRequest  `json:"-"`
 	Image          *SingleImageInput  `json:",omitempty"`
 	Images         []SingleImageInput `json:",omitempty"`
 	// Set by Workbench for a verified personal text skill on the ChatPlan route.
@@ -231,6 +232,7 @@ type TextQuote struct {
 	MaximumTokens     int64
 	MaximumCostMicros int64
 	Currency          string
+	EffectiveBudget   EffectiveTextBudget `json:",omitzero"`
 }
 
 // QuoteText is side-effect-free. A byte-level upper bound includes a fixed
@@ -383,6 +385,9 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	for _, image := range input.Images {
 		promptBound += SingleImagePromptTokenBound
 		wireBound += base64.StdEncoding.EncodedLen(image.ByteLength) + len("data:"+image.MediaType+";base64,")
+	}
+	if input.Budget != (TextBudgetRequest{}) {
+		return quoteDynamicText(input, profileDigest, wire, wireBound-len(wire)-framingBytes)
 	}
 	if wireBound > input.Profile.MaximumInputBytes || promptBound > input.Profile.MaximumPromptTokens {
 		return TextQuote{}, ErrTextInputLimit
