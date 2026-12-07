@@ -188,6 +188,11 @@ func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owne
 		var task struct{ Task workbenchTaskView }
 		require.NoError(t, json.Unmarshal(request("POST", workbenchChatBase+"/"+chatID+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString(), 0, nil, 200), &task))
 		require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.Task.State, task.Task.Reason)
+		require.Equal(t, "HUMAN_REVIEW_REQUIRED", task.Task.Reason)
+		require.True(t, task.Task.CanReview)
+		var reviewed struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+task.Task.ID+"/review", uuid.NewString(), 0, nil, 200), &reviewed))
+		require.NotEmpty(t, reviewed.Task.ReviewID)
 		return
 	}
 	if structuredPlanningOnly {

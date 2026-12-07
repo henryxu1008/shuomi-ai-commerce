@@ -278,6 +278,9 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				require.Contains(t, wire.Input, `"title":true`)
 				require.Contains(t, wire.Input, "Saved own product")
 				answer = `{"mode":"READY","text":"根据已选资料拟写英文标题"}`
+				if sharedPlanningFixtureLatestMessage(t, wire.Input) == "Ask which verified title fact to use" {
+					answer = `{"mode":"CLARIFY","text":"需要突出哪项已核实规格？"}`
+				}
 				break
 			}
 			if strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`) {

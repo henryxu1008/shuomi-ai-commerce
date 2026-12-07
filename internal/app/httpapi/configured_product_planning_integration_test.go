@@ -135,11 +135,15 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 			require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
 			require.Contains(t, wire.Input, `"title":true`)
 			require.Contains(t, wire.Input, "Saved own product")
-			if strings.Contains(wire.Input, "Simulate lost usage after sending") {
+			latest := sharedPlanningFixtureLatestMessage(t, wire.Input)
+			if latest == "Simulate lost usage after sending" {
 				result := fmt.Sprintf(`{"id":"product-planning-%d","model":%q,"status":"in_progress","output":[]}`, calls.Add(1), wire.Model)
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(result))}, nil
 			}
 			answer = `{"mode":"READY","text":"Draft one English title from saved facts"}`
+			if latest == "Ask which verified title fact to use" {
+				answer = `{"mode":"CLARIFY","text":"Which verified detail should I use?"}`
+			}
 		} else if strings.Contains(wire.Input, `"History":null`) {
 			answer = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
 		} else {

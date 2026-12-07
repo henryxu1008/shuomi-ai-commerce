@@ -1235,6 +1235,19 @@ func checkSharedProductPlanning(t *testing.T, actor context.Context, server *htt
 	firstProposal := send(firstKey)
 	checkSharedPlanningCommand(t, actor, app, firstKey, firstProposal, selection, firstModel)
 	require.Equal(t, before+1, calls.Load())
+	clarifyKey := uuid.NewString()
+	followUp, err := json.Marshal(workbenchMessageBody{Content: "Ask which verified title fact to use", TaskSelection: &selection})
+	require.NoError(t, err)
+	status, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", clarifyKey, string(followUp))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	clarified, err := app.store.GetCommand(actor, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, clarifyKey)
+	require.NoError(t, err)
+	require.Equal(t, aiworkbench.PlanningComplete, clarified.State)
+	require.Equal(t, aiworkbench.PlanClarify, clarified.Mode)
+	require.Empty(t, clarified.ProposalID)
+	require.Equal(t, before+2, calls.Load())
+	before++
 	if choose == nil {
 		return
 	}
@@ -1304,4 +1317,12 @@ func checkSharedPlanningCommand(t *testing.T, ctx context.Context, app *aiWorkbe
 	require.Equal(t, model, invocation.ModelID)
 	require.Equal(t, command.InputHash, invocation.InputHash)
 	require.True(t, invocation.UsageKnown)
+}
+
+func sharedPlanningFixtureLatestMessage(t *testing.T, prompt string) string {
+	t.Helper()
+	var input struct{ History [][2]string }
+	require.NoError(t, json.Unmarshal([]byte(prompt), &input))
+	require.NotEmpty(t, input.History)
+	return input.History[len(input.History)-1][1]
 }
