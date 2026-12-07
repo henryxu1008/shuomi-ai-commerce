@@ -11,7 +11,7 @@
 - **Project 和 Report 不是实时商品或店铺事实。** 私有项目资源链接不授予访问权；报告是某一时点的授权快照，不能替代当前来源、审批或提交事实。
 - **计划保存≠已安排真实执行，任务完成≠已采用或发布。** 时区、修订、权限、额度/计量、原键恢复和准确运行结果都由原合同验证。
 
-最新 UI/菜单仅以[当前业务流程决定](../../../product/final-ui-ia-authority.md)为准，Figma 仅供参考。真实能力与产品验收参见 [#298](https://github.com/henryxu1008/shuomi-ai-commerce/issues/298)、[路线图 #137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137)及具体执行 Issue。原冻结合同保留。
+目标 UI/UX、菜单和交互以[现行在线原型权威及产品决定](../../../product/final-ui-ia-authority.md)为准，旧 Figma 仅作历史参考。真实能力与产品验收参见 [#298](https://github.com/henryxu1008/shuomi-ai-commerce/issues/298)、[路线图 #137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137)及具体执行 Issue。原冻结合同保留。
 
 ## 根据用户目标查阅（仅选当前任务所需合同）
 
