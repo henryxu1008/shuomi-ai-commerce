@@ -233,18 +233,7 @@ F 为放大 10⁶ 的 CNY/1原币汇率，则 `S=Σ(uᵢ×rᵢ)`，精确原币�
 
 ### 4.7 参考价估算与历史上界路线退出
 
-2026-11-04 用户纠偏后，当前按本文件页首的参考价/估算合同推进。
-平台维护可追溯的参考价格、汇率及估算参数，原报价/调用冻结所用配置版本；
-费用和预算估算如实标明估算，不承诺厂商逐次账单精确匹配，也不扩大原预算/点数/调用上限。
-
-Flare 的 U/V、精确计费分项及单请求最坏费用研究 **DEFERRED**，继续检索/技术咨询路线 **CANCELLED**。
-旧调查与两问保留在 [Flare 历史设计](domains/ai/openai-flare-image-generation.md)，UNKNOWN 不改为已证明，
-ChatGPT 检索答复不记为厂商保证；上述事项不再阻止本阶段业务。
-
-实际仍缺的是原 direct wire/worker/source 消费及参考估算在原 reader/quote/usage 内的最小映射。
-不填假 Complete/BoundEvidenceVersion，不新增固定扣点或第二事实 owner，不因参考价调整重发旧请求。
-当前仅同步设计；资金/实际扣点/缺基础用量/超额恢复若须变更，先列明原 owner 的最小合同差异并报告，
-不以本次纠偏作为真实操作、发布配置、修改实例、合并或关单授权。
+原 Flare U/V 与精确费用研究 DEFERRED，继续检索/咨询 CANCELLED，UNKNOWN 不改为已证明。原决定与当时接线缺口见 [固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1ba5dc72c905e77cead25b79ae7d56b15f599179/docs/architecture/enterprise-shared-model-configuration.md#L441-L455)；[#1078](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1078) 已合并限定直连与 D1 参考估算，不恢复旧前置。实际执行资格按相应参考策略及原限制，不填假 Complete/BoundEvidenceVersion，不新增固定扣点或第二 owner，不改变原资金与恢复语义。
 
 ## 5. 状态、并发、失败与恢复
 
