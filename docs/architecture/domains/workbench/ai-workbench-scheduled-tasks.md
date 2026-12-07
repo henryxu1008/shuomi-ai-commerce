@@ -1,31 +1,28 @@
 # AI 工作台定时任务 V1：计划、触发与原业务任务交接
 
-> 归类说明（2026-11-19）：下文实现待完成、未授权部署及真实 provider NOT_RUN 是原设计/隔离验证阶段记录。[#1244](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1244) 已记录 #1245/#1253 合并、原试用实例经后续授权更新、一次真实定时本地化复测及原积分结算，并按当期范围关闭；英文提案仍待人工审核，未采用/发布，周期与恢复边界沿用隔离证据，不代表生产上线或用户逐项验收。本次未重新执行或核查现场，不把历史实例状态与金额当作今天事实。后续新建仅日报及已有内容计划保留，以本节以下当前产品口径及 #1297 为准。本次仅文档归类，不授权部署、模型调用、计划或账本操作。
-
 ## 当前产品开放口径（2026-11-17 文档校准）
 
-本文保留 2026-11-11 最初的**商品内容定时计划**设计与工程准入证据；不再以 §1 的“创建新商品内容计划”和 Chat 设为定时任务作为现行用户开放要求。按 2026-11-15 用户后续决定，**新建仅开放店铺经营日报、日报复制可用**；**已有商品内容计划**保留查看、编辑、控制、执行历史和原键核实。准确增量见 [编辑与复制合同](scheduled-plan-edit-copy.md)、[单店经营日报](scheduled-store-daily-report.md)、[操作说明](../../../operations/user-guides/ai-workbench-scheduled-tasks.md)和 [Issue #1297](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1297)。本段只标注产品范围，不改变冻结时的调度、权限、预算、幂等、UNKNOWN 或原业务记录；部署和用户验收按原 Issue/PR 另行核对。
+按 2026-11-15 用户决定及 [#1297](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1297)：**新建仅开放店铺经营日报，日报可复制；商品内容计划的新建、复制及 Chat 定时入口已撤下。** 已有商品内容计划仍可查看、编辑、控制、读回执行历史与原键核实。未来设置的编辑范围以[编辑与复制合同](scheduled-plan-edit-copy.md)为准；[单店经营日报](scheduled-store-daily-report.md)定义日报业务，[操作说明](../../../operations/user-guides/ai-workbench-scheduled-tasks.md)提供使用入口。以下保留通用调度与原内容计划的执行/恢复合同，不恢复旧新建许可。
 
-
-> **状态：IMPLEMENTATION_READY（架构准入）/ IMPLEMENTATION_IN_PROGRESS（实现待完成）**。Design Basis：Independent Architecture。跟踪 Issue [#1244](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1244)。用户已明确裁定：准确 HEAD 的 Codex 独立评审完成、无新 findings 且 PR 获 Codex 👍 即视为通过。本文件在 HEAD `b1ff3377bbfae782fcafcebb665fbe250afe3294` 的第二轮评审无新发现，[PR #1245](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1245) 收到 bot 👍，准确 CI [42994325637](https://github.com/henryxu1008/shuomi-ai-commerce/actions/runs/42994325637) SUCCESS；依用户本次明确决定，架构 **IMPLEMENTATION_READY**。这仅允许在原边界内开始实现，**不代表生产代码已实现、已部署或真实业务验收通过**。旧四条 BLOCKER 原始评论继续可追溯，设计修正在 §3.2，运行验证仍是实施义务。
->
-> 源码调查基线：`main@58111fce176ee0974f8d4893dec0cf02b1e43fe3`（2026-11-11）。正式实施前核对已合入的业务与导航增量。
+设计依据：Independent Architecture，原 #1244 / #1245 已达到 IMPLEMENTATION_READY（[精确历史评审与基线](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1f78e1ea37a82b784160c70511e09712acbf621a/docs/architecture/domains/workbench/ai-workbench-scheduled-tasks.md#L3-L13)）。[#1244](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1244) 记录原实现、合并和获准试用，含一次真实定时本地化及积分结算，提案当时待审核、未采用/发布；不是当前实例或全部用户验收证明。交付状态和授权查原 Issue/PR，不从旧阶段重新推断。
 
 ## 1. 产品结果、边界和用户路径
 
-有权使用当前企业的 AI 工作台的成员，可以将**已经支持的明确商品内容任务**安排为一次预约或有边界的每天／每周计划；关闭浏览器后由后台按计划产生一次独立业务任务。任务中心展示计划、下一次时间、触发记录、原 BusinessTask 与实际 AgentRun/Review 的结果；用户继续沿原人工审核/采用路径处理建议。
+有权使用当前企业 AI 工作台的成员，按文首现行开放范围安排一次预约或有边界的每日／每周计划；关闭浏览器后由后台产生原业务任务。任务中心展示计划、下一次时间、触发及原运行结果。已有商品内容计划继续沿原 BusinessTask、AgentRun/Review 和人工采用合同执行；日报沿原报告 owner。
 
-第一条可运行验收：选择一件有权访问、来源与 Catalog 版本可核实的已保存商品 → 选择内容本地化的字段及目标语言 → 看到确切时区、预约时间、对象与预算 → 显式保存计划 → 关闭浏览器 → 到点后台复核权限并生成唯一业务任务 → 打开原任务中心找到结果和提案 → 人工处理。
+原 #1244 历史内容计划验收路径（不作为当前新建许可）：选择一件有权访问、来源与 Catalog 版本可核实的已保存商品 → 选择内容本地化的字段及目标语言 → 看到确切时区、预约时间、对象与预算 → 显式保存计划 → 关闭浏览器 → 到点后台复核权限并生成唯一业务任务 → 打开原任务中心找到结果和提案 → 人工处理。
 
 **本批 Must**：精确时区；持久化预约及每日/每周规则；确认过的对象／业务动作／权限／预算边界；同触发不重复执行、不重复扣费；后端重启后可恢复；企业及成员隔离；撤权后不派发新执行；用户可查每次触发结果与真实失败原因；手动 BusinessTask 原合同及 Review/Apply 保持不变。
 
-**本批 Should**：用同一计划管理服务支持任务中心表单及 Chat 的“设为定时任务”；用户可编辑、暂停、恢复、终止；优先复用现有 UI 与 Temporal。
+**现行管理合同**：任务中心复用同一计划管理服务，编辑、暂停、恢复、终止等按现行 [#1297](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1297) 及[编辑与复制合同](scheduled-plan-edit-copy.md)；复用现有 UI 与 Temporal。旧 Chat 创建入口不再适用。
 
 **非范围**：任意 Agent/Prompt/Tool 的自动授权；市场、店铺新取数和连接器；外部上架、采购、付款或自动 Apply；新模型／新报告 owner；邮件／短信等通用通知；第二调度器或通用规则平台；历史数据迁移或 legacy 兼容。Chat 的自然语言日期语义解析仅能生成**候选**，不承担执行授权，属于可延期增强。
 
 批准依据：用户对 #1244 的需求与本次开始实现的明确意图；现有 `ai-workbench-chat-business-task.md`、`ai-workbench-work-scope.md`、`domains/catalog/product-content-localization.md`、`product-agent-runtime-contract.md`、`platform/runtime/temporal-boundaries.md`、`project-boundaries.md`、`organization-agent-configuration.md`；仓库现行 `AGENTS.md` 覆盖旧 Figma UI/IA 权威描述。Figma 仅供理解业务流程。
 
 ## 2. 现状与缺口
+
+以下为 #1244 开工前的历史源码差距，不是当前未实现清单；现有实现入口见 §9。
 
 - `internal/aiworkbench/service.go` 的 `Confirm` 经当前用户身份、当前提案及 `PreparedTask` 固化 BusinessTask 并立即 `Start`。同一个 proposal 只能确认一次，不能由定时器定期重放。
 - `internal/aiworkbench/selection.go` 已支持 `product.content.localize`；工作台会话及执行范围受限于原商品、项目／店铺和当前组织权限。
@@ -130,7 +127,7 @@
 
 ### 5.2 PostgreSQL → Temporal
 
-选择 **Workbench PostgreSQL 为持久计划意图及触发资格的唯一权威来源**；Temporal Schedule（周期）和 StartDelay（一次性，若锁定服务版本满足编辑/暂停语义）只执行触发。建议同库事务写计划 revision + 待登记命令，并由唯一有界的 sync/repair owner 以稳定外部 schedule_id 登记或更新 Temporal；远端响应丢失按精确 ID 与配置版本回读校验。**不可因 DB 提交成功而直接显示 ACTIVE**；待登记/不确定结果真实展示且不可假装计划正常执行。
+选择 **Workbench PostgreSQL 为持久计划意图及触发资格的唯一权威来源**；一次及周期均使用原 Temporal Schedule（见 §9），只执行触发，不以旧 StartDelay 候选作为并行调度方案。同库事务写计划 revision + 待登记命令，并由唯一有界的 sync/repair owner 以稳定外部 schedule_id 登记或更新 Temporal；远端响应丢失按精确 ID 与配置版本回读校验。**不可因 DB 提交成功而直接显示 ACTIVE**；待登记/不确定结果真实展示且不可假装计划正常执行。
 
 创建登记、更新、暂停、取消与 Temporal 不存在双写事务：每次在数据库中先序列化用户决定；worker 收到触发后必须重新读取有效 revision 和当前状态。注册完毕后反向持久化确认。若持久化确认丢失，使用原稳定身份核验恢复，禁止创建第二个调度器或自动改写已确认的执行规则。
 
@@ -146,13 +143,9 @@ Temporal 的 overlap policy 只覆盖它追踪的 Workflow 生命周期。若 Wo
 
 API 候选：`POST /schedules`、`GET /schedules`、`GET /schedules/{id}`、`PATCH /schedules/{id}`、`POST /schedules/{id}/pause`、`POST /schedules/{id}/resume`、`POST /schedules/{id}/close`、`GET /schedules/{id}/occurrences`；实际前缀及路由遵从现有 Workbench HTTP 规范。所有写入均含有界 operation key、expected revision 与服务器校验的 scope；GET 只读当前成员有权的计划/结果，分页游标绑定企业、操作者及筛选。用户不能通过请求载荷指定 actor/org/member 或绕开当前范围。
 
-UI 在“AI 工作台 → 任务中心”提供计划区、创建/编辑表单、明确下次执行时间、当前登记/暂停状态与每次运行详情。Chat 仅复用该创建合同，在用户确认结构化卡片后保存；不增加独立的导航体系，也不依赖 Figma 画板的菜单层级。计划的暂停、终止只禁止**未来**新执行；已经启动的实际业务任务按原取消、人工审核和结果处理合同执行。
+UI 在“AI 工作台 → 任务中心”提供计划区、创建/编辑表单、明确下次执行时间、当前登记/暂停状态与每次运行详情。现行新建范围遵从文首合同，不恢复旧 Chat 创建入口；不增加独立导航或以历史 Figma 作为 UI 权威。计划的暂停、终止只禁止**未来**新执行；已经启动的实际业务任务按原取消、人工审核和结果处理合同执行。
 
-**实施次序（同一 Delivery Batch、一个主要 PR）：**
-1. 本设计与独立适用评审达到 `IMPLEMENTATION_READY`，然后改正式生产代码；
-2. 先完成一次性内容本地化：schema/port/后台授权/一次触发/Task 及结果找回；
-3. 扩展周期 Schedule、暂停/恢复/编辑/结束、漏跑与追踪；
-4. 接入任务中心和 Chat 创建入口，完成定向测试、最终独立检查及准确 HEAD CI。
+原 #1244 实施次序及 Chat 创建历史计划见 [冻结历史记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1f78e1ea37a82b784160c70511e09712acbf621a/docs/architecture/domains/workbench/ai-workbench-scheduled-tasks.md#L151-L155)，不作为当前待办或开放范围。
 
 ## 7. 可验证的不变量
 
@@ -163,7 +156,7 @@ UI 在“AI 工作台 → 任务中心”提供计划区、创建/编辑表单�
 5. 第一次 AgentRun 未完成时下一槽不得产生并发模型运行；`UNKNOWN` 使用原执行身份查证，不自动付费重试。
 6. 实际执行的来源版本/摘要及配置、预算、用量回执可追溯；原任务中心可见且能打开原人工处理路径，派发成功不被误报为业务完成。
 7. 手动 Chat Confirm、原 Review/Apply、Catalog、Resource 不回归。不能通过计划选择扩大权限或自动对外刊登。
-8. 实施沿现有 installer、测试/CI，真实隔离 PostgreSQL / Temporal 证据与代码级单元回归分别记录；本批具体记录见 §9。真实 provider、部署与用户产品验收保持 **NOT_RUN**。
+8. 实施沿现有 installer、测试/CI，真实隔离 PostgreSQL / Temporal 证据与代码级单元回归分别记录；本批具体记录见 §9。原隔离验证阶段的真实 provider、部署与用户验收为 NOT_RUN；后续试用证据见文首 #1244，不推断当前现场或用户签收。
 
 ## 8. 设计评审待定点 / 当前权限
 
@@ -178,7 +171,7 @@ Threat Model 仅覆盖本批新增的后台执行权、跨租户访问、持久�
 - 执行内核：`internal/app/httpapi/ai_workbench_scheduled_execution.go` 只接受进程内后台 capability，从持久计划取身份，经当前组织状态、原 service IAM、Scope/Collection/Source、配置与发送前 gate；调用与手动任务相同的 Prepare/Start、Agent、invocation、积分及 Review。`read_only` 只对合法定时来源开放原人工建议路径。
 - B3 释放：精确 task/request/run 绑定、无 pending/UNKNOWN、原 invocation 已知计量及原积分服务同键结算成功后才签发释放摘要。Run/计量未知不会清占用或返还次数。恢复扫描使用有界游标，不用释放未决任务换取扫描前进。
 - B4 上限使用原 `OfficialModelTariff.ReserveTextMicropoints` × 原 `ModelCalls`，固定 `ai-micropoint-v1` 单位并检查总量溢出；UI 以 AI 积分展示，不混用参考 USD/CNY 的 `CostMicros`。
-- API、BFF 与 UI：`ai_workbench_scheduled_routes.go`、`lib/contracts/ai-workbench.ts`、`schedule-manager.tsx` / `schedule-form.tsx`。创建及控制保存原操作键；503/超时/响应丢失不视为未提交。控制回执重放先于未来时间／执行配置重验，当前访问授权不绕过；遗漏回调由原恢复循环只补记过窗 SKIPPED，不付费补跑或释放占用。修改只允许时间规则，保留原 scope、来源、配置、模式、次数与预算。
+- API、BFF 与 UI：`ai_workbench_scheduled_routes.go`、`lib/contracts/ai-workbench.ts`、`schedule-manager.tsx` / `schedule-form.tsx`。创建及控制保存原操作键；503/超时/响应丢失不视为未提交。控制回执重放先于未来时间／执行配置重验，当前访问授权不绕过；遗漏回调由原恢复循环只补记过窗 SKIPPED，不付费补跑或释放占用。原实现的仅修改时间规则限制已由[编辑与复制增量](scheduled-plan-edit-copy.md)替代；修订只约束未来任务，原任务冻结数据及回执不变。
 - 未提交命令的确定拒绝仍归原 `scheduled_plan_commands` owner：成功 create 与 `COMPLETED` 回执同事务、同 scope/key 锁保存；`REJECTED` 回执与成功提交竞争同一锁，阻止旧在途请求稍后提交。成功回执保留非空 plan/scoped FK/正 revision，拒绝回执只能空 plan/零 revision，不能伪造业务计划。只在拒绝决定已提交或已持久读回后返回 `commandAccepted:false`，提交回执未知不发证明；权限和依赖读取失败不写确定拒绝。前端只凭准确否定证明退休已有 unknown。拒绝及成功领取共用同锁的漏槽推进，256 槽尚未补齐时不提前写较晚 BLOCKED。
 - 真 PostgreSQL 的原子失败回滚、来源约束、CAS、未决公平扫描、提交后最终读回 503、两种来源和 Chat 项目范围、撤权/停用及 UNKNOWN 测试已执行；真 Temporal dev server 已验证登记、暂停/恢复、准确 nominal slot 和旧 revision 不覆盖。模型 transport 为合成隔离 fixture，无真实 provider 调用。准确 HEAD、最终 CI 和独立增量复核记录在 PR。
 

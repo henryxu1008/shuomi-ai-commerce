@@ -31,11 +31,7 @@ Threat Model：防止模型/浏览器自报权限、跨企业/私有交付泄漏
 
 ### 1.1 UI / IA Authority
 
-沿用 [最终 UI / IA](../../../product/final-ui-ia-authority.md)：
-Figma 文件 tg48P46SSXl6TBy9lZwg63，当前非归档页面 31:463。
-现有已准入配置流程引用“我的智能体”4703:429、能力配置4703:892、执行确认4722:429、Review4711:429。新增四种模式来自本次用户决定，只补现有配置和确认流程中的模式选择/说明，不新增顶层菜单或独立权限中心。
-
-这些引用不是本轮已重新检查 Figma 的声明。UI 正式实现前读取当前非归档节点，确认位置与既有组件；若节点与当前产品决定冲突，报告具体差异，不能恢复已被用户替换的“一律人工确认本地动作”要求。
+界面与交互遵循[现行在线原型权威](../../../product/final-ui-ia-authority.md)。四种模式来自已批准用户决定，本合同只约束现有配置和确认流程的模式选择/说明，不新增顶层菜单或独立权限中心。原 Figma 节点保留在[历史版本](https://github.com/henryxu1008/shuomi-ai-commerce/blob/1f78e1ea37a82b784160c70511e09712acbf621a/docs/architecture/domains/ai/enterprise-agent-permission-modes.md#L32-L38)。UI 实现前核对新原型的适用页面和版本；如与已批准权限合同冲突，报告差异并按原准入处理，不能恢复已被用户替换的“一律人工确认本地动作”要求。
 
 ### 1.2 四种模式
 
