@@ -18,6 +18,8 @@ Agents call current Service/Query ports through the composition root. Tool effec
 
 `internal/aicapability` and the selected provider adapters own model invocation contracts. Provider outputs are candidates, not authorization, prices, resource grants, deterministic readiness decisions or permission to publish. Model routes, credentials, budgets and immutable execution identities remain server-owned.
 
+The 2026-12-07 user decision selects Eino ADK as the mandatory target for the shared Agent Runtime ([#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795), [runtime migration design candidate](product-agent-runtime-contract.md#51-当前选型与迁移设计候选1795)). This is a target, not the currently deployed execution mechanism. Reuse ADK's native agent lifecycle, model/tool loop and handlers; do not merely wrap the existing general-purpose Compose runtime or keep two general-purpose runtimes indefinitely. Domain contracts remain framework-neutral. Existing AI Capability, Commerce Tool, Agent Store, authorization, resource and Review owners retain their authoritative facts. The migration design is NOT_READY until its independent admission; existing Compose records and recovery semantics remain valid. Temporal and ordinary deterministic service paths are not replaced by ADK. Model-neutral configuration and business contracts continue under #1781; no automatic model switching or extra paid calls.
+
 ## Runtime and consistency
 
 - `internal/app/*` assembles domain modules, native clients, database pools and workers. It does not absorb new domain policy.
