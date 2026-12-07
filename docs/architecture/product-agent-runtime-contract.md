@@ -7,7 +7,7 @@
 [目标架构](project-target-architecture.md) 与
 [全新系统基线](../product/greenfield-no-legacy-migration.md)。
 
-> **2026-12-07 最新产品决定（[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)）：必须迁移 Eino ADK。** ADK 是统一文本 Agent Runtime 的正式目标选型，不再由 POC 的短期收益决定是否采用。§5 是本次迁移设计候选（Independent Architecture / NOT_READY）；原合同的 IMPLEMENTATION_READY、§6–§8 的 Compose 实现与历史验收仅适用于各自已批准的原范围，不证明 ADK 迁移准入或完成。领域 owner、授权、预算、账本、事实和原请求恢复合同不变。实施前须完成 §5 的独立复核及实际缺口验证。
+> **2026-12-07 最新产品决定（[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)）：必须迁移 Eino ADK。** ADK 是统一文本 Agent Runtime 的正式目标选型，不再由 POC 的短期收益决定是否采用。§5 记录本次迁移设计。A1 达到 IMPLEMENTATION_READY，A2/B/C 保持 NOT_READY。§6–§8 记录原 Compose 的批准范围与历史验收。领域 owner、授权、预算、账本、事实和原请求恢复合同继续有效。
 
 状态：IMPLEMENTATION_READY（第一轮独立边界检查）；具体实现义务见下文。
 本文不是运行时实现、产品验收或上线批准。
@@ -257,7 +257,7 @@ audit_unavailable、dependency_unavailable、model_outcome_unknown、checkpoint_
 
 ### 5.1 当前选型与迁移设计候选（#1795）
 
-**Design Basis: Independent Architecture / NOT_READY。** 本节是 2026-12-07 用户明确要求迁移后的正式设计候选，不是生产实现、独立 Reviewer 结论或上线授权。首版设计基线 `45dd7c5d577557c6a8fc89cb8decb763925318e2`；复用 Eino v0.9.21（Apache-2.0），不预先升级、不新增 Agent 服务。Eino ADK 负责通用 Agent 运行；Eino Model/AI Capability 负责受治理模型调用；Temporal 负责原持久业务工作流；Commerce Tool、领域 owner 与人工审核继续负责业务效果。实现只在本 Issue 适用准入完成后进入生产路径。
+**Design Basis: Independent Architecture。** [两轮独立复核](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1800#issuecomment-7469310328) 针对基线 `e398c32ea272c93e1430539b7ad39991d1a0ae29`，A1 达到 IMPLEMENTATION_READY，仅覆盖原默认人工审核模式下获准的项目标题和精确 1／2 条卖点。A2/B/C 保持 NOT_READY。首版设计基线 `45dd7c5d577557c6a8fc89cb8decb763925318e2`；复用 Eino v0.9.21（Apache-2.0），不预先升级、不新增 Agent 服务。Eino ADK 负责通用 Agent 运行；Eino Model/AI Capability 负责受治理模型调用；Temporal 负责原持久业务工作流；Commerce Tool、领域 owner 与人工审核继续负责业务效果。实现只在本 Issue 适用准入完成后进入生产路径。
 
 **用户结果与边界。** 原商品标题优化和卖点生成继续通过正常商品入口、Chat 或项目步骤使用准确商品资料，形成可审核的结果；切换合格模型不改业务 Agent。后续所有实际使用通用 Agent Runtime 的消费者迁入同一 ADK 执行机制。不是所有 LLM 调用都需要 ReAct Loop；普通规划、意图分类、确定性业务服务不为迁移强加循环。图片生成/处理、刊登、履约、定时触发继续原 Temporal/业务 owner。禁止把 ADK 仅作为旧自研通用 Graph 的包装，长期维护两套通用 Runtime 或复制业务/运行事实。
 
@@ -372,7 +372,7 @@ A1 首先以实际项目商品步骤 HTTP/应用装配，使用隔离 PostgreSQL
 | 动态工具/其他消费者 | 按批覆盖准确工具选择、审计、native loop、DomainValidator、脚本/视觉约束及原人工流程；保留固定比较路径，不扩大业务功能 |
 | 收敛与退役 | 当前消费者清单逐项证明原生 ADK，列出替换的旧通用编排与保留 owner；旧冻结/未决任务和历史读回可验证；没有长期双通用 Runtime |
 
-复用既有 #47/#132、#1781、#1795 POC 和原集成测试证据。真实模型质量/费用、实际实例和用户验收另列；缺证据为 NOT_RUN/UNKNOWN，不预签。独立架构复核应重点验证桥接/Tool/Runner checkpoint 的实际固定版语义、持久版本与切换边界、原调用/状态 owner、首批真实消费者和现有实现冲突。该正式增量目前 **NOT_READY**；不得把作者自检、POC、文档 CI 或用户选型视为 IMPLEMENTATION_READY。禁止无授权真实付费、部署、库变更、合并或关闭 Issue。独立图片/Shopify 工作不等待本迁移。
+复用既有 #47/#132、#1781、#1795 POC 和原集成测试证据。真实模型质量/费用、实际实例和用户验收另列；缺证据为 NOT_RUN/UNKNOWN，不预签。独立架构复核已解除 A1 的来源补读和人工审核模式两个开工阻塞。上表的正常项目入口、账本和审核组合仍须在实施后验证。禁止无授权真实付费、部署、库变更、合并或关闭 Issue。独立图片/Shopify 工作不等待本迁移。
 
 ### 5.7 历史选型记录（仅追溯，不再决定目标）
 
