@@ -220,6 +220,7 @@
 - `domains/workbench/knowledge-original-file-deletion.md` — [知识库原文件删除与容量释放 V1](domains/workbench/knowledge-original-file-deletion.md)
 - `domains/ai/ai-capability-platform.md` — [AI Capability & Agent Platform 设计](domains/ai/ai-capability-platform.md)
 - `domains/ai/bailian-product-planning-policy.md` — [Qwen4-Max 普通商品规划与项目步骤的执行策略](domains/ai/bailian-product-planning-policy.md) · #1781 设计候选。
+- `domains/ai/model-neutral-product-planning.md` — [通过受管配置切换商品规划模型](domains/ai/model-neutral-product-planning.md) · #1781 跨模型增量设计候选。
 - `domains/ai/workbench-text-failure-feedback.md` — [工作台商品方案与卖点失败反馈](domains/ai/workbench-text-failure-feedback.md) · #1782 设计候选。
 - `domains/workbench/product-content-execution-preflight.md` — [商品内容生成的执行前检查](domains/workbench/product-content-execution-preflight.md) · #1783 设计候选。
 - `domains/workbench/ordinary-product-facts-planning.md` — [普通商品会话保留描述与 SKU 规格](domains/workbench/ordinary-product-facts-planning.md) · #1783 后续切片设计候选。

@@ -29,9 +29,10 @@ type ImageAdmission struct {
 	Billing            aicapability.OfficialModelBilling `json:"billing"`
 }
 type Definition struct {
-	CredentialOwner     string             `json:"-"`
-	OptionalProjectPlan bool               `json:"-"`
-	PrivateTrialPrice   *PrivateTrialPrice `json:"privateTrialPrice,omitempty"`
+	CredentialOwner      string             `json:"-"`
+	OptionalProjectPlan  bool               `json:"-"`
+	ProductPlanningReady bool               `json:"-"`
+	PrivateTrialPrice    *PrivateTrialPrice `json:"privateTrialPrice,omitempty"`
 	// Private management input: never browser-controlled or used to select a
 	// provider. It must match every existing endpoint digest on this connection.
 	ConnectionEndpoint string `json:"connectionEndpoint,omitempty"`

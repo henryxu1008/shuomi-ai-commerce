@@ -112,6 +112,7 @@ type ModelQualification struct {
 	Price                aicapability.OfficialModelTariff     `json:"price"`
 	Text                 *aicapability.ModelProfile           `json:"-"`
 	TextProfiles         map[string]aicapability.ModelProfile `json:"-"`
+	ProductPlanningReady bool                                 `json:"-"`
 	Image                *ImageProfile                        `json:"-"`
 }
 

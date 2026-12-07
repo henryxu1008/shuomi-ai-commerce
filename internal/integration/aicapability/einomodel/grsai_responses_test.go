@@ -129,6 +129,7 @@ func TestOfficialResponsesUsesOneBoundedSendAndStandardTier(t *testing.T) {
 		outcome      aicapability.InvocationOutcome
 	}{
 		{"complete", `"status":"completed","service_tier":"default",` + message + "," + usage, 200, nil, aicapability.InvocationSucceeded},
+		{"shared planning schema", `"status":"completed","service_tier":"default",` + message + "," + usage, 200, nil, aicapability.InvocationSucceeded},
 		{"output limit", `"status":"incomplete","service_tier":"default","incomplete_details":{"reason":"max_output_tokens"},` + usage, 200, ErrObservedInvalidSettled, aicapability.InvocationUsageObservedFailed},
 		{"other incomplete", `"status":"incomplete","service_tier":"default","incomplete_details":{"reason":"content_filter"},` + usage, 200, ErrOutcomeUnknown, aicapability.InvocationDispatched},
 		{"missing tier", `"status":"completed",` + usage, 200, ErrOutcomeUnknown, aicapability.InvocationDispatched},
@@ -155,6 +156,21 @@ func TestOfficialResponsesUsesOneBoundedSendAndStandardTier(t *testing.T) {
 				Operation: aicapability.OperationAIWorkbenchChatPlan, InvocationID: "official-fixture", System: "system", Prompt: "prompt", Profile: profile}
 			quote, err := aicapability.QuoteText(input)
 			require.NoError(t, err)
+			useSharedPlanning := tc.name == "shared planning schema"
+			if useSharedPlanning {
+				baseline := quote
+				profile.PromptVersion = aicapability.ProductPlanningPromptVersion
+				profile.OutputSchemaVersion = aicapability.ProductPlanningSchemaVersion
+				input.ProductPlanning, input.Profile = true, profile
+				quote, err = aicapability.QuoteText(input)
+				require.NoError(t, err)
+				require.Equal(t, int64(len(aicapability.ProductPlanningTextFormat)), quote.MaximumTokens-baseline.MaximumTokens)
+				require.NotEqual(t, baseline.InputHash, quote.InputHash)
+				tooSmall := input
+				tooSmall.Profile.MaximumPromptTokens = quote.MaximumTokens - profile.MaximumCompletionTokens - 1
+				_, err = aicapability.QuoteText(tooSmall)
+				require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+			}
 			ledger, sends := &recordingLedger{}, 0
 			executor := &Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
 				return QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: profile, Endpoint: endpoint, APIKey: "fixture-key"}, nil
@@ -167,7 +183,14 @@ func TestOfficialResponsesUsesOneBoundedSendAndStandardTier(t *testing.T) {
 				}
 				body, err := io.ReadAll(req.Body)
 				require.NoError(t, err)
-				require.JSONEq(t, `{"model":"gpt-6.2-sol","input":"prompt","instructions":"system","reasoning":{"effort":"medium"},"service_tier":"default","max_output_tokens":64,"store":false,"background":false}`, string(body))
+				expected := `{"model":"gpt-6.2-sol","input":"prompt","instructions":"system","reasoning":{"effort":"medium"},"service_tier":"default","max_output_tokens":64,"store":false,"background":false`
+				if useSharedPlanning {
+					expected += `,"text":` + aicapability.ProductPlanningTextFormat
+					cfg := GuardConfig{Adapter: AdapterOpenAIResponses, AdapterPolicyVersion: OpenAIResponsesPolicy,
+						ModelID: model, MaximumOutputTokens: 64, ProductPlanning: true}
+					require.False(t, validResponsesTextWire([]byte(strings.Replace(string(body), "product_planning", "changed_schema", 1)), cfg))
+				}
+				require.JSONEq(t, expected+"}", string(body))
 				raw := `{"id":"resp-test","model":"gpt-6.2-sol",` + tc.fields + "}"
 				return &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": []string{"application/json"}, "Location": []string{"https://elsewhere.example/v1/responses"}}, Body: io.NopCloser(strings.NewReader(raw))}, nil
 			})}

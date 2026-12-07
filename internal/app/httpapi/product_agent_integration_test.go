@@ -58,6 +58,9 @@ type agentFixtureGrants struct {
 func (g agentFixtureGrants) Load(ctx context.Context, source workbenchcontext.GrantSource, r workbenchcontext.GrantRequest) (workbenchcontext.GrantResult, error) {
 	result, err := g.base.Load(ctx, source, r)
 	for n := range result.Grants {
+		if g.base.chatOnly.Load() && r.Subject == "admin" && result.Grants[n].OrganizationID == "B" {
+			result.Grants[n].Roles = []string{authz.EnterpriseRoleKey("B", 2)}
+		}
 		if r.Subject == "reviewer" && result.Grants[n].OrganizationID == "B" {
 			result.Grants[n].Roles = []string{"listingkit_admin"}
 		}
@@ -161,6 +164,12 @@ func testProductAgentOwners(t *testing.T, mode string, imageProvider ...string) 
 }
 
 func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehearsal *titleRehearsal, imageProvider ...string) {
+	testProductAgentOwnersWithPlanning(t, mode, rehearsal, nil, imageProvider...)
+}
+
+type productPlanningFixture func(*ProductAgentDependencies, *atomic.Int32) func(testing.TB, string)
+
+func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *titleRehearsal, sharedPlanning productPlanningFixture, imageProvider ...string) {
 	managedCompatible := mode == "content flow chat managed-compatible"
 	platformRuntime := mode == "full runtime content flow chat platform-mini"
 	managedRuntime := mode == "full runtime content flow chat managed-mini" || managedCompatible || platformRuntime
@@ -196,7 +205,8 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 	qwenScript := strings.HasSuffix(mode, " qwen-script") || strings.HasSuffix(mode, " qwen-source")
 	withQwenSource := strings.HasSuffix(mode, " qwen-source")
 	mode = strings.TrimSuffix(strings.TrimSuffix(mode, " qwen-script"), " qwen-source")
-	qwenDaily := mode == "own content chat qwen daily"
+	qwenShared := mode == "own content chat qwen shared planning"
+	qwenDaily := mode == "own content chat qwen daily" || qwenShared
 	chatTasks := mode == "content flow chat" || mode == "content flow chat scheduled" || strings.HasPrefix(mode, "own content chat")
 	f := newAcquisitionHTTPFixture(t)
 	if withSkill {
@@ -664,6 +674,9 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 	}
 	auth, err := authz.NewListingKitAuthorizer(platformUsers, nil)
 	require.NoError(t, err)
+	if qwenShared || sharedPlanning != nil {
+		auth.SetRolePolicyReader(acquisitionCurrentPolicies{})
+	}
 	deps.authorizer = auth
 	// Keep the synthetic input bound below escapedBase's encoded prompt so the
 	// pre-Claim envelope rejection remains observable under the frozen profile.
@@ -762,7 +775,11 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 		configureDescriptionPilotFixture(t, &settings, &calls, strings.HasSuffix(mode, "insufficient"))
 	}
 	if qwenDaily || qwenScript {
-		configureBailianDailyFixture(t, &settings, f.owner, &calls, qwenScript, withQwenSource)
+		configureBailianDailyFixture(t, &settings, f.owner, &calls, qwenScript, withQwenSource, qwenShared)
+	}
+	var selectSharedPlanning func(testing.TB, string)
+	if sharedPlanning != nil {
+		selectSharedPlanning = sharedPlanning(&settings, &calls)
 	}
 	if contentTitleOnly {
 		settings.ContentTitleOnly, settings.AssetDB, settings.TextPolicies = true, nil, nil
@@ -927,7 +944,7 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 		return
 	}
 	if chatTasks {
-		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf)
+		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf, qwenShared || selectSharedPlanning != nil, selectSharedPlanning)
 		return
 	}
 	if strings.HasPrefix(mode, "own content ") {
