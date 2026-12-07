@@ -114,6 +114,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		}
 	}
 	model.WithWorkbenchContext(a.readContentWorkbenchContext)
+	model.WithProjectSellingPointsProfile(a.projectSellingPointsProfile)
 	a.model = model
 	a.reviews.WithWorkbenchAccess(a.authorizeWorkbenchReview)
 	a.policyAdoption, err = review.NewPolicyAdoptionService(reader, source, repository, a.authorizer, a.titlePolicyScope, a.resolveTitlePolicy)
@@ -168,7 +169,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		boundedContent.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}
 		boundedContent.StopOnInvalidCandidate = func(request agent.Request) bool {
 			policy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(request.PromptVersion)
-			return aicapability.BailianShortSellingPointsCount(policy) != 0
+			return agentconfig.SharedProjectSellingPoints(request) || aicapability.BailianShortSellingPointsCount(policy) != 0
 		}
 		boundedContent.BlockDynamicADKTools = boundedContent.StopOnInvalidCandidate
 		boundedContent.ADKSourceTool = sourceevidenceinspect.Definition().Ref
@@ -184,6 +185,28 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		a.descriptionPilotFixed, err = einoruntime.New(runtimeConfig)
 	}
 	return a, err
+}
+
+func (a *productAgentApplication) projectSellingPointsProfile(ctx context.Context, org string) (aicapability.ModelProfile, error) {
+	if a.titleRoutes == nil {
+		return aicapability.ModelProfile{}, agent.ErrUnavailable
+	}
+	route, err := a.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org,
+		Operation: aicapability.OperationProductContentDecision, Profile: aicapability.ModelProfile{
+			PromptVersion: aicapability.ProjectSellingPointsContentPromptVersion, OutputSchemaVersion: aicapability.ProjectSellingPointsContentSchemaVersion,
+		}})
+	return route.Profile, err
+}
+
+func (a *productAgentApplication) currentWorkbenchExecutionProfile(ctx context.Context, org, prompt string, ref agent.WorkbenchContextRef) (aicapability.ModelProfile, error) {
+	if prompt == aicapability.ProjectSellingPointsContentPromptVersion {
+		return a.projectSellingPointsProfile(ctx, org)
+	}
+	profile, err := a.selectTitleProfile(ctx, org)
+	if !ref.Absent() {
+		profile = agentconfig.ScopedContentProfileForPrompt(profile, prompt)
+	}
+	return profile, err
 }
 
 func (a *productAgentApplication) workbenchContentRuntime(request agent.Request) *einoruntime.Runtime {

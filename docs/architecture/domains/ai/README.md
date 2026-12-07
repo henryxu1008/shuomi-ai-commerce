@@ -26,6 +26,7 @@
 - [Qwen4-Max 普通商品规划与项目步骤的执行策略](bailian-product-planning-policy.md) · 原冻结用途、回执版本与目录派生边界；新共享规划适用范围以相应增量合同为准。
 - [通过受管配置切换商品规划模型](model-neutral-product-planning.md) · [#1798](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1798) 已合并的首切片；真实新合同试用 NOT_RUN。
 - [百炼商品规划格式核验](bailian-product-planning-verification.md) · #1781 已复核设计，沿原平台核验取得精确格式回执。
+- [项目卖点的跨模型业务合同](model-neutral-project-selling-points.md) · #1781 已复核设计，沿原项目、事实来源和审核表达精确条数。
 - [工作台商品方案与卖点失败反馈](workbench-text-failure-feedback.md)：#1782 设计候选，沿原调用终态、点数凭证和工作台权限读回。
 
 ## 官方技能的受控准备与商品入口

@@ -27,6 +27,8 @@ const (
 type RoutePolicy struct {
 	CredentialOwner                string `json:"-"`
 	ProductPlanningReady           bool   `json:"-"`
+	ProjectSellingPointsPublished  bool   `json:"-"`
+	ProjectSellingPointsReady      bool   `json:"-"`
 	Profile                        aicapability.ModelProfile
 	AdmittedCredentialVersion      string
 	AdmittedEndpointIdentityDigest string
@@ -74,7 +76,8 @@ func NewOrganizationRouteResolver(credentials credential.SecretReader, policies 
 	}
 	frozen := make(map[RouteKey]RoutePolicy, len(policies))
 	for key, policy := range policies {
-		if policy.CredentialOwner != "" || policy.ProductPlanningReady || policy.Profile.UsesProductPlanning() || policy.Profile.BillingMode != "" || key.OrganizationID == "" || len(key.OrganizationID) > 128 ||
+		if policy.CredentialOwner != "" || policy.ProductPlanningReady || policy.Profile.UsesProductPlanning() ||
+			policy.ProjectSellingPointsPublished || policy.ProjectSellingPointsReady || policy.Profile.HasProjectSellingPointsVersion() || policy.Profile.BillingMode != "" || key.OrganizationID == "" || len(key.OrganizationID) > 128 ||
 			!aicapability.SupportsObservedUsageFailure(key.Operation) ||
 			policy.AdmittedEndpointIdentityDigest == "" {
 			return nil, ErrInvalid
@@ -119,6 +122,22 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	policy.Profile = policy.ShapeProfile()
+	if input.Profile.HasProjectSellingPointsVersion() {
+		if r.current == nil || policy.CredentialOwner != credential.PlatformOwner || !policy.ProjectSellingPointsPublished || !policy.ProjectSellingPointsReady ||
+			input.Profile.ProjectSellingPointsOperation() != input.Operation || input.ProductPlanning ||
+			input.ChatTextSkill || input.ChatProjectStep || input.ChatGeneralProduct || input.ChatGeneralProductFacts {
+			return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
+		}
+		policy.Profile.PromptVersion, policy.Profile.OutputSchemaVersion = input.Profile.PromptVersion, input.Profile.OutputSchemaVersion
+		if input.Operation == aicapability.OperationProductContentDecision && policy.Profile.AdapterPolicyVersion == BailianResponsesPolicy {
+			policy.Profile.AdapterPolicyVersion = BailianShortBusinessPolicy
+		}
+		if !SupportsProductPlanning(policy.Profile) {
+			return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
+		}
+	} else if policy.Profile.HasProjectSellingPointsVersion() {
+		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
+	}
 	if input.ProductPlanning {
 		if r.current == nil || policy.CredentialOwner != credential.PlatformOwner || !policy.ProductPlanningReady ||
 			input.Operation != aicapability.OperationAIWorkbenchChatPlan || !SupportsProductPlanning(policy.Profile) ||
@@ -224,7 +243,8 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
 	route := QualifiedRoute{CredentialOwner: policy.CredentialOwner, Profile: policy.Profile, Endpoint: m.BaseURL, APIKey: row.APIKey,
-		ProductPlanningReady: policy.ProductPlanningReady}
+		ProductPlanningReady: policy.ProductPlanningReady, ProjectSellingPointsPublished: policy.ProjectSellingPointsPublished,
+		ProjectSellingPointsReady: policy.ProjectSellingPointsReady}
 	if !sameRoute(route, route) {
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
@@ -258,6 +278,9 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	if p.HasProjectSellingPointsVersion() && (p.ProjectSellingPointsOperation() != operation || !SupportsProductPlanning(p)) {
+		return false
+	}
 	if p.PromptVersion == aicapability.ProductPlanningPromptVersion || p.OutputSchemaVersion == aicapability.ProductPlanningSchemaVersion {
 		if !p.UsesProductPlanning() || operation != aicapability.OperationAIWorkbenchChatPlan || !SupportsProductPlanning(p) {
 			return false
@@ -295,7 +318,8 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			return operation == aicapability.OperationAIWorkbenchSkillAuthoring && p.BillingMode == aicapability.ModelPlatformPoints &&
 				p.MaximumPromptTokens <= aicapability.BailianSkillAuthoringInputCap && p.MaximumCompletionTokens <= aicapability.BailianSkillAuthoringOutputCap
 		case BailianShortBusinessPolicy:
-			return BailianShortBusinessPurpose(operation) && p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096
+			return (BailianShortBusinessPurpose(operation) || operation == aicapability.OperationProductContentDecision &&
+				p.ProjectSellingPointsOperation() == operation) && p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096
 		case BailianProjectPlanPilotPolicy:
 			return operation == aicapability.OperationAIWorkbenchProjectPlan &&
 				p.MaximumPromptTokens <= BailianProjectPlanInputCap && p.MaximumCompletionTokens <= BailianProjectPlanOutputCap

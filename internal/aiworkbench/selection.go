@@ -30,7 +30,7 @@ func (s TaskSelection) Valid() bool {
 	version, ve := strconv.ParseUint(s.Subject.CatalogVersion, 10, 63)
 	return err == nil && id.String() == s.Subject.ID && ve == nil && version > 0 && strconv.FormatUint(version, 10) == s.Subject.CatalogVersion &&
 		(s.Subject.Kind == "own_product" || s.Subject.Kind == "acquisition") && agent.ValidID(s.Subject.PublicationID) &&
-		s.Capability == ContentTaskKind && s.Parameters.Valid()
+		s.Capability == ContentTaskKind && s.Parameters.SellingPointsCount == 0 && s.Parameters.Valid()
 }
 func (m MessageInput) ValidSelection() bool {
 	if m.UseRecentProjectHistory && (m.TaskSelection == nil || m.ShortDescriptionPilot || m.ChatImages != nil || m.TextSkill != nil) {
@@ -75,7 +75,8 @@ func (p ExecutionProposal) Selection() *TaskSelection {
 	if p.Kind != ContentTaskKind {
 		return nil
 	}
-	return &TaskSelection{Subject: Subject{Kind: p.ContextKind, ID: p.OperationID, CatalogVersion: p.CatalogVersion, PublicationID: p.PublicationID}, Capability: p.Kind, Parameters: p.ContentSelection}
+	selection := p.ContentSelection.WithoutExecutionConstraints()
+	return &TaskSelection{Subject: Subject{Kind: p.ContextKind, ID: p.OperationID, CatalogVersion: p.CatalogVersion, PublicationID: p.PublicationID}, Capability: p.Kind, Parameters: selection}
 }
 
 // ValidCapability prevents interpreting a stored title receipt as a content run.
@@ -86,7 +87,7 @@ func (p ExecutionProposal) ValidCapability() bool {
 func (p ExecutionProposal) validCapability(readingRecordedTask bool) bool {
 	switch p.Kind {
 	case ContentTaskKind:
-		return p.Selection().Valid() && p.TargetPlatform == "product" && p.AgentID == agentconfig.ContentAgentID && (p.AgentVersion == agentconfig.ContentAgentVersion || readingRecordedTask && p.AgentVersion == agentconfig.ContentAgentVersionV1) && p.ExecutionLimits.Valid()
+		return p.ContentSelection.Valid() && p.Selection().Valid() && p.TargetPlatform == "product" && p.AgentID == agentconfig.ContentAgentID && (p.AgentVersion == agentconfig.ContentAgentVersion || readingRecordedTask && p.AgentVersion == agentconfig.ContentAgentVersionV1) && p.ExecutionLimits.Valid()
 	case TitleTaskKind:
 		return p.AgentID == agentconfig.TitleAgentID && (p.AgentVersion == "v1.0.0" || p.AgentVersion == agentconfig.TitleAgentVersion) && p.ContextKind == "" && p.ContentSelection.Absent() && p.ExecutionLimits == (agent.Limits{}) && (p.TargetPlatform == "shein" || p.TargetPlatform == "temu" || p.TargetPlatform == "amazon")
 	}

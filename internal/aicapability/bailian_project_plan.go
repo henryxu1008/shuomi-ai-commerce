@@ -104,7 +104,7 @@ const (
 	BailianProjectTwoShortSellingPointsPolicy        = "bailian-responses-no-thinking-project-two-short-selling-points-v3"
 	BailianProjectTwoSingleSourceSellingPointsPolicy = "bailian-responses-no-thinking-project-two-short-selling-points-single-source-v4"
 	BailianShortSellingPointMaxRunes                 = 96
-	BailianSellingPointsSourceAlias                  = "S1"
+	BailianSellingPointsSourceAlias                  = ProjectSellingPointsSourceAlias
 	BailianProjectSellingPointsTextFormat            = `{"format":{"type":"json_schema","name":"selling_points","strict":true,"schema":` +
 		`{"type":"object","properties":{"mode":{"type":"string","enum":["PROPOSE","INTERRUPT"]},` +
 		`"selling_points":{"type":"array","items":{"type":"string","minLength":1,"maxLength":180},"maxItems":6},` +

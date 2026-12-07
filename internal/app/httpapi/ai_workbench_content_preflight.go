@@ -61,6 +61,20 @@ func (a *productAgentApplication) workbenchCanonicalText(ctx context.Context, id
 	return contentagent.CanonicalTextFromInspection(inspection)
 }
 
+func (a *productAgentApplication) checkSharedSellingPointSource(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile) error {
+	evidence, err := a.workbenchCanonicalText(ctx, agent.ExecutionIdentity{
+		OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
+	}, binding)
+	if err != nil {
+		return err
+	}
+	source, err := contentagent.SingleCanonicalSellingPointSource(evidence, binding)
+	if err != nil || source == "" {
+		return agent.ErrUnavailable
+	}
+	return texteino.CheckProjectSellingPointsEvidenceLimit(profile, evidence)
+}
+
 func (a *productAgentApplication) quoteWorkbenchSellingPoints(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any) (json.RawMessage, error) {
 	actor := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
 	evidence, err := a.workbenchCanonicalText(ctx, actor, binding)

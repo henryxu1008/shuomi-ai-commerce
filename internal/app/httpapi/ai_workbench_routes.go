@@ -373,7 +373,8 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 	var profile aicapability.ModelProfile
 	expectedLimits := a.agent.config.Limits
 	if json.Unmarshal(p.ExecutionModelProfile, &profile) == nil && profile.Validate() == nil {
-		if agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion) == profile.AdapterPolicyVersion {
+		card.SellingPointsCount = p.ContentSelection.SellingPointsCount
+		if card.SellingPointsCount == 0 && agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion) == profile.AdapterPolicyVersion {
 			card.SellingPointsCount = aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion)
 		}
 		if card.SellingPointsCount != 0 && card.ExecutionMode != agent.ModeDefault {
@@ -395,10 +396,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		card.ProviderID, card.ModelID, card.Currency = profile.ProviderID, profile.ModelID, profile.Currency
 		card.MaximumTokens = profile.MaximumPromptTokens + profile.MaximumCompletionTokens
 		if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
-			current, currentErr := a.agent.selectTitleProfile(ctx, p.Scope.OrganizationID)
-			if !p.WorkbenchContextRef.Absent() {
-				current = agentconfig.ScopedContentProfileForPrompt(current, profile.PromptVersion)
-			}
+			current, currentErr := a.agent.currentWorkbenchExecutionProfile(ctx, p.Scope.OrganizationID, profile.PromptVersion, p.WorkbenchContextRef)
 			card.ExecutionProfileReady = currentErr == nil && current.Validate() == nil && current == profile
 			card.TitleProfileReady = p.Kind == aiworkbench.TitleTaskKind && card.ExecutionProfileReady
 		}

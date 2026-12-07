@@ -315,6 +315,7 @@ func platformChannelResponse(channel *d.PlatformChannel) *d.PlatformChannel {
 	view.TextModels = slices.Clone(channel.TextModels)
 	for index := range view.TextModels {
 		view.TextModels[index].ProductPlanningContract = ""
+		view.TextModels[index].ProjectSellingPointsContract = ""
 	}
 	return &view
 }
