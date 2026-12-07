@@ -1,6 +1,6 @@
 # 定时计划删除：保留结果的列表移除
 
-> Design Basis: Independent Architecture / IMPLEMENTATION_READY for #1288. [原设计及评审](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10cb10165e8627b5d1bdbac89d9326927bfa8cfd/docs/architecture/domains/workbench/scheduled-plan-deletion.md)；[交付、获准试用与待验收记录](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1288)。当前开放范围统一见[定时任务主合同](ai-workbench-scheduled-tasks.md)，完整编辑与复制见[对应增量](scheduled-plan-edit-copy.md)。本文仅定义删除合同，不推断当前实例状态或授予新操作权限。
+> Design Basis: Independent Architecture / IMPLEMENTATION_READY for #1288. [原设计及评审](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10cb10165e8627b5d1bdbac89d9326927bfa8cfd/docs/architecture/domains/workbench/scheduled-plan-deletion.md)；[交付及验收记录](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1288)。#1289 已合并，#1288 已关闭；原实例删除、刷新及保留日报实测只覆盖原试用范围，不代表当前实例或所有计划验收。当前开放范围统一见[定时任务主合同](ai-workbench-scheduled-tasks.md)，完整编辑与复制见[对应增量](scheduled-plan-edit-copy.md)。本文仅定义删除合同，不推断当前实例状态或授予新操作权限。
 
 ## Product outcome / Scope
 

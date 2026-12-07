@@ -1,6 +1,6 @@
 # 任务中心：多来源、多能力的原生运行投影
 
-Status: IMPLEMENTATION_READY（Reuse Existing Architecture，非新独立架构）。执行 [#798](https://github.com/qq550723504/task-processor/issues/798) 当前续作；本文件先于生产代码提交。实现及用户验收仍待完成。
+**现行合同：IMPLEMENTATION_READY / Reuse Existing Architecture**。[#798](https://github.com/henryxu1008/shuomi-ai-commerce/issues/798) 已按批准工程范围关闭；读取现有 BusinessTask、Review 和原生运行，不为原生运行伪造 BusinessTask，不把建议或图片完成解释为采用或发布。权限由原目录 canReadRuns 及原读取 owner 判定，与模型是否可执行无关；ADK/Temporal 的实际运行与恢复仍由原 owner 持有。原开工时点见[固定设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/workbench/task-center-native-run-projection.md#L3)，当前现场及产品验收不由工程关闭证明。以下保留原投影合同及历史范围。
 
 ## 产品结果与依据
 
