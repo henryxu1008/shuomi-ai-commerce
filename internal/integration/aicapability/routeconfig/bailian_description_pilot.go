@@ -98,10 +98,6 @@ func (s *PlatformChannels) QualifyDescriptionPilot(ctx context.Context, scope Ba
 	return BailianDescriptionPilotPolicies{Planning: plan, Content: content}, nil
 }
 
-func successfulPilotProbe(sample *d.BailianVerificationSample) bool {
-	return sample != nil && sample.Sent && sample.Passed && sample.UsageKnown
-}
-
 func (s *PlatformChannels) verifiedBailianTarget(ctx context.Context, connection, reference, endpoint string, shortTask bool) (bailianVerificationTarget, string, error) {
 	if s.Catalog == nil || s.Catalog.Managed == nil || s.Catalog.Managed.Registrations == nil ||
 		s.Catalog.Managed.Metadata == nil || s.Reader == nil {
@@ -115,16 +111,11 @@ func (s *PlatformChannels) verifiedBailianTarget(ctx context.Context, connection
 	if err != nil || target.meta.Reference != reference || target.meta.EndpointDigest != endpoint {
 		return bailianVerificationTarget{}, "", d.ErrNeedsConfiguration
 	}
-	key, mode := verificationScope(target.meta, shortTask)
-	revision, err := s.Reader.Current(ctx, key)
-	record := revision.Payload.BailianVerification
-	if err != nil || revision.Scope != key || revision.ID == "" || record == nil || record.Status != "verified" || record.Mode != mode ||
-		record.ConnectionID != connection || record.CredentialReference != reference || record.EndpointDigest != endpoint ||
-		record.Model != credential.BailianResponsesModel || record.PriceID != target.priceID || record.PriceVersion != target.tariff.PriceVersion ||
-		!successfulPilotProbe(record.Normal) || !successfulPilotProbe(record.Capped) {
-		return bailianVerificationTarget{}, "", d.ErrNeedsConfiguration
+	revision, err := s.matchingBailianVerificationRevision(ctx, target, shortTask)
+	if err != nil {
+		return bailianVerificationTarget{}, "", err
 	}
-	return target, revision.ID, nil
+	return target, revision, nil
 }
 
 func pilotPolicy(catalog *Catalog, target bailianVerificationTarget, org string, operation aicapability.Operation, prompt, version string, inputCap, maximumMicropoints int64) (governed.RoutePolicy, error) {

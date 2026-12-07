@@ -302,3 +302,123 @@ func TestBailianShortTaskVerificationStoresAndReplaysItsOwnReceipt(t *testing.T)
 	_, err = service.BailianVerification(ctx, connection, true)
 	require.ErrorIs(t, err, d.ErrUnavailable)
 }
+
+func TestBailianProductPlanningVerificationReplaysAndHidesStaleReleaseEvidence(t *testing.T) {
+	service, repo := newBailianVerificationFixture(t)
+	ctx := context.Background()
+	connection := repo.meta.ConnectionID
+	scope := d.BailianProductPlanningVerificationScope(connection, repo.meta.Reference)
+	allow := func(context.Context) bool { return true }
+	calls := 0
+	probe := func(active context.Context, _, _ string, capped bool, gate func(context.Context) error) governed.BailianVerificationObservation {
+		require.False(t, capped)
+		require.NoError(t, gate(active))
+		claim := repo.heads[scope].Payload.BailianVerification
+		require.NotEmpty(t, claim.ProbeVersion)
+		require.Len(t, claim.SchemaSHA256, 64)
+		require.Nil(t, claim.Capped)
+		calls++
+		return governed.BailianVerificationObservation{Sent: true, Passed: true, UsageKnown: true, InputTokens: 84, OutputTokens: 13, RequestID: "fixture"}
+	}
+	_, err := service.verifyBailianProductPlanning(ctx, connection, "admin", repo.meta.Revision, allow, probe)
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	require.Zero(t, calls)
+
+	publishShortVerificationFixture(t, service, repo)
+	got, err := service.verifyBailianProductPlanning(ctx, connection, "admin", repo.meta.Revision, allow, probe)
+	require.NoError(t, err)
+	require.Equal(t, "verified", got.Status)
+	require.Nil(t, got.Capped)
+	require.NotNil(t, got.Evidence)
+	require.Equal(t, repo.heads[scope].ID, got.Evidence.Revision)
+	require.Equal(t, repo.heads[scope].Payload.BailianVerification.SchemaSHA256, got.Evidence.SchemaSHA256)
+	require.NotEqual(t, "prior-short-proof", got.Evidence.Revision)
+	replayed, err := service.verifyBailianProductPlanning(ctx, connection, "admin", repo.meta.Revision, allow, probe)
+	require.NoError(t, err)
+	require.Equal(t, got, replayed)
+	require.Equal(t, 1, calls)
+	delete(repo.heads, d.PlatformPricesScope())
+	stale, err := service.BailianProductPlanningVerification(ctx, connection)
+	require.NoError(t, err)
+	require.Equal(t, "verified", stale.Status)
+	require.Equal(t, got.Normal, stale.Normal)
+	require.Nil(t, stale.Evidence)
+}
+
+func TestBailianProductPlanningDoesNotResendAfterUncertainty(t *testing.T) {
+	for _, tc := range []struct {
+		name, lostAcknowledgement, status string
+		observed                          governed.BailianVerificationObservation
+		wantSends                         int
+	}{
+		{"claim committed with lost acknowledgement", "start", "checking", governed.BailianVerificationObservation{}, 0},
+		{"supplier usage missing", "", "unconfirmed", governed.BailianVerificationObservation{Sent: true, RequestID: "original"}, 1},
+		{"terminal committed with lost acknowledgement", "finish", "not-verified", governed.BailianVerificationObservation{Sent: true, UsageKnown: true, InputTokens: 84, OutputTokens: 13, RequestID: "original"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			service, repo := newBailianVerificationFixture(t)
+			publishShortVerificationFixture(t, service, repo)
+			repo.lostAcknowledgement = tc.lostAcknowledgement
+			allow := func(context.Context) bool { return true }
+			sends := 0
+			probe := func(active context.Context, _, _ string, capped bool, gate func(context.Context) error) governed.BailianVerificationObservation {
+				require.False(t, capped)
+				require.NoError(t, gate(active))
+				sends++
+				return tc.observed
+			}
+			_, err := service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, allow, probe)
+			if tc.lostAcknowledgement != "" {
+				require.ErrorIs(t, err, d.ErrOutcomeUnknown)
+			} else {
+				require.NoError(t, err)
+			}
+			replayed, err := service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, allow, probe)
+			require.NoError(t, err)
+			require.Equal(t, tc.status, replayed.Status)
+			require.Equal(t, tc.wantSends, sends)
+			require.Nil(t, replayed.Evidence)
+			if tc.observed.UsageKnown {
+				require.NotNil(t, replayed.Normal)
+				require.Equal(t, tc.observed.OutputTokens, replayed.Normal.OutputTokens)
+			}
+		})
+	}
+}
+
+func TestBailianProductPlanningRejectsAuthorizationAndBudgetBeforeClaiming(t *testing.T) {
+	ctx := context.Background()
+	service, repo := newBailianVerificationFixture(t)
+	prices := repo.heads[d.PlatformPricesScope()]
+	price := prices.Payload.PlatformPrices.Prices[0]
+	price.Version = ""
+	price.Rates.InputText = 40_000_000
+	snapshot, err := d.FreezePlatformPrices(d.PlatformPricesInput{Prices: []d.PublishedModelPrice{price}}, "higher-price", nil, time.Now())
+	require.NoError(t, err)
+	prices.Payload.PlatformPrices = &snapshot
+	repo.heads[d.PlatformPricesScope()] = prices
+	publishShortVerificationFixture(t, service, repo)
+	probe := func(context.Context, string, string, bool, func(context.Context) error) governed.BailianVerificationObservation {
+		t.Fatal("a denied or over-budget attempt must not reach the provider")
+		return governed.BailianVerificationObservation{}
+	}
+	_, err = service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, nil, probe)
+	require.ErrorIs(t, err, ErrModelQueryForbidden)
+	_, err = service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, func(context.Context) bool { return true }, probe)
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	require.NotContains(t, repo.heads, d.BailianProductPlanningVerificationScope(repo.meta.ConnectionID, repo.meta.Reference))
+}
+
+func publishShortVerificationFixture(t *testing.T, service *PlatformChannels, repo *bailianVerificationFixture) {
+	t.Helper()
+	target, err := service.bailianVerificationQuoteTarget(context.Background(), repo.meta.ConnectionID)
+	require.NoError(t, err)
+	scope := d.BailianShortTaskVerificationScope(repo.meta.ConnectionID, repo.meta.Reference)
+	sample := &d.BailianVerificationSample{Sent: true, Passed: true, UsageKnown: true}
+	repo.heads[scope] = d.Revision{ID: "prior-short-proof", Scope: scope, Payload: d.Payload{BailianVerification: &d.BailianVerification{
+		Mode: d.BailianShortTaskVerificationMode, Status: "verified", ConnectionID: repo.meta.ConnectionID, CredentialReference: repo.meta.Reference,
+		EndpointDigest: repo.meta.EndpointDigest, Model: credential.BailianResponsesModel, PriceID: target.priceID, PriceVersion: target.tariff.PriceVersion,
+		Normal: sample, Capped: sample,
+	}}}
+}

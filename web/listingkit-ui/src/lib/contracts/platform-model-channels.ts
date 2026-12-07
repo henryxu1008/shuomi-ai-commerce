@@ -23,7 +23,7 @@ const textChoiceReceipt = z.strictObject({...receipt, revision: routeFact, refer
 
 export const platformChannelList = z.strictObject({...context, canWrite: z.boolean(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
  openAIResponsesRegistration: z.boolean().optional(), openAIResponsesOrganizations: organizations.optional(),
- bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(), bailianVerificationAvailable:z.boolean().optional(), bailianShortTaskVerificationAvailable:z.boolean().optional(),
+ bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(), bailianVerificationAvailable:z.boolean().optional(), bailianShortTaskVerificationAvailable:z.boolean().optional(), bailianProductPlanningVerificationAvailable:z.boolean().optional(),
  channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, verifiedTextModels:z.array(routeFact).max(32).optional()})).max(128),
  organizations: z.array(routeFact).max(128),
 });
@@ -48,6 +48,14 @@ export const bailianVerificationReceipt = z.strictObject({...receipt,result:bail
 const bailianShortTaskVerification = bailianVerification.extend({mode:z.literal("short-task")});
 export const currentBailianShortTaskVerification = z.strictObject({...context,result:bailianShortTaskVerification});
 export const bailianShortTaskVerificationReceipt = z.strictObject({...receipt,result:bailianShortTaskVerification});
+const bailianProductPlanningVerification = bailianVerification.omit({capped:true}).extend({
+ mode:z.literal("product-planning"),
+ evidence:z.strictObject({
+  revision:routeFact,probeVersion:z.literal("qwen4-max-responses-product-planning-probe-v1"),schemaSha256:z.string().regex(/^[a-f0-9]{64}$/),
+ }).optional(),
+}).refine(result=>!result.evidence||result.status==="verified");
+export const currentBailianProductPlanningVerification = z.strictObject({...context,result:bailianProductPlanningVerification});
+export const bailianProductPlanningVerificationReceipt = z.strictObject({...receipt,result:bailianProductPlanningVerification});
 const bailianVerificationInput = z.strictObject({expectedMemberId:routeFact,credentialRevision:z.string().regex(/^[1-9][0-9]{0,18}$/)});
 
 export function selectionEndpoint(parts: string[], method: string) {
@@ -76,6 +84,10 @@ export function selectionEndpoint(parts: string[], method: string) {
  if (length === 3 && second === "bailian-short-task-verification") {
   if (get) return {output:currentBailianShortTaskVerification,connectionId:first};
   if (post) return {input:bailianVerificationInput,output:bailianShortTaskVerificationReceipt,connectionId:first};
+ }
+ if (length === 3 && second === "bailian-product-planning-verification") {
+  if (get) return {output:currentBailianProductPlanningVerification,connectionId:first};
+  if (post) return {input:bailianVerificationInput,output:bailianProductPlanningVerificationReceipt,connectionId:first};
  }
  if (post && length === 3 && second==="publish") return {input:platformPublish,output:platformPublishReceipt,connectionId:first};
  if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:platformPublishReceipt,receiptKey:third,connectionId:first};
