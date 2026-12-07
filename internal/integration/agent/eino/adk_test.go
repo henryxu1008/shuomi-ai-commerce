@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	einomodel "github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
@@ -41,6 +44,70 @@ func adkRuntimeFixture(t *testing.T, actions ...agent.Action) (*Runtime, agent.R
 	request.ContentSelection = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
 	request.Limits.Steps, request.Limits.ModelCalls = 8, 2
 	return runtime, request, model, tools, validator
+}
+
+func TestADKModelEnforcesTheNativeToolSet(t *testing.T) {
+	ctx := context.Background()
+	source := &schema.ToolInfo{Name: adkSourceAlias}
+	unadmitted := &schema.ToolInfo{Name: "unadmitted_tool"}
+	for _, test := range []struct {
+		name     string
+		tools    []*schema.ToolInfo
+		extra    einomodel.Option
+		extraSet bool
+	}{
+		{name: "unknown", tools: []*schema.ToolInfo{unadmitted}},
+		{name: "missing"},
+		{name: "nil tool", tools: []*schema.ToolInfo{nil}},
+		{name: "duplicate", tools: []*schema.ToolInfo{source, source}},
+		{name: "deferred", tools: []*schema.ToolInfo{source}, extra: einomodel.WithDeferredTools([]*schema.ToolInfo{unadmitted}), extraSet: true},
+		{name: "search", tools: []*schema.ToolInfo{source}, extra: einomodel.WithToolSearchTool(unadmitted), extraSet: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			driver, supplier, gateway := adkModelFixture(t, "model")
+			options := []einomodel.Option{einomodel.WithTools(test.tools)}
+			if test.extraSet {
+				options = append(options, test.extra)
+			} else {
+				_, err := driver.WithTools(test.tools)
+				require.ErrorIs(t, err, agent.ErrInvalid)
+			}
+			_, err := driver.Generate(ctx, nil, options...)
+			require.ErrorIs(t, err, agent.ErrInvalid)
+			require.Equal(t, agent.StopTool, driver.last.State.StopReason)
+			require.Zero(t, supplier.calls)
+			require.Zero(t, gateway.calls)
+			require.Empty(t, driver.last.State.History)
+			require.Empty(t, driver.last.State.PendingInvocationID)
+		})
+	}
+}
+
+func TestADKModelUsesGovernedStateInsteadOfComposeRouteOrSDKMessages(t *testing.T) {
+	driver, supplier, gateway := adkModelFixture(t, "unused_legacy_route")
+	tools := []*schema.ToolInfo{{Name: adkSourceAlias}}
+	model, err := driver.WithTools(tools)
+	require.NoError(t, err)
+	message, err := model.Generate(context.Background(), []*schema.Message{schema.UserMessage("untrusted SDK message")}, einomodel.WithTools(tools))
+	require.NoError(t, err)
+	require.Empty(t, message.ToolCalls)
+	require.Equal(t, "propose", driver.last.Action.Kind)
+	require.Equal(t, 1, supplier.calls)
+	require.Zero(t, gateway.calls)
+	require.Equal(t, driver.record.State.Request.Binding, supplier.lastInput.Binding)
+	require.Empty(t, supplier.lastInput.UserFeedback)
+	require.Empty(t, supplier.lastInput.History)
+}
+
+func adkModelFixture(t *testing.T, legacyRoute string) (*adkExecution, *fakeModel, *fakeTools) {
+	t.Helper()
+	runtime, request, supplier, gateway, _ := adkRuntimeFixture(t, proposal("supported title"))
+	scope, err := runtime.config.Authorizer.Authorize(context.Background(), request.Binding)
+	require.NoError(t, err)
+	state := agent.State{RunID: "run-1", Scope: scope, Request: request, Phase: agent.Running}
+	driver := &adkExecution{execution: &execution{runtime: runtime, record: agent.Record{State: state}, last: &flowState{State: state, Next: legacyRoute}}}
+	driver.nativeTools()
+	return driver, supplier, gateway
 }
 
 func TestADKRuntimeDispatchesOnlyGovernedSourceReads(t *testing.T) {
