@@ -4,7 +4,7 @@
 
 ## 当前产品开放范围（2026-11-15最新决定）
 
-新建/复制范围及原计划保留规则统一遵循[定时任务主合同](ai-workbench-scheduled-tasks.md#当前产品开放口径2026-11-17-文档校准)；本文仅定义完整编辑和获准复制的增量合同。商品内容不得新建或复制；日报可复制，已有内容计划仍可编辑、控制、读回历史及核实原未知请求。
+新建/复制范围及原计划保留规则统一遵循[定时任务主合同](ai-workbench-scheduled-tasks.md)；本文仅定义完整编辑和获准复制的增量合同。商品内容不得新建或复制；日报可复制，已有内容计划仍可编辑、控制、读回历史及核实原未知请求。
 
 ## 用户结果与范围
 
@@ -87,4 +87,4 @@
 
 ## 第一轮评审处置
 
-[原独立评审及实施增量](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10cb10165e8627b5d1bdbac89d9326927bfa8cfd/docs/architecture/domains/workbench/scheduled-plan-edit-copy.md#L90-L96)：完整编辑准确六/七列权限及回退、旧 revision 拒绝、复制源行锁与指纹均已落实为上文合同及定向回归要求，不重复定义或恢复旧候选。部分安装仍拒绝。
+[原独立评审及实施增量](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10cb10165e8627b5d1bdbac89d9326927bfa8cfd/docs/architecture/domains/workbench/scheduled-plan-edit-copy.md#L90-L96)：完整编辑准确六/七列权限及回退、旧 revision 拒绝、复制源行锁与指纹均已纳入上文合同及定向回归要求，不重复定义或恢复旧候选。部分安装仍拒绝。
