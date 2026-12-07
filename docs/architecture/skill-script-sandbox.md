@@ -1,11 +1,8 @@
 # 技能脚本执行：Linux Docker + OpenSandbox + gVisor 接入设计
 
-> Design Basis: **Independent Architecture**。
-> Status: **APPROVED / IMPLEMENTATION_READY**。§23 已补独立 WSL profile 的 D-IT1 与真实 init/proc 验证；结论只适用于该环境，业务部署对应门槛仍待核对。用户于 2026-11-15 批准 §21 范围、§22 正式实现及后续有界真实验证。滚动实现/CI/评审见 #1293/PR #1298；不签发产品验收或自动开放试用。
-> 日期：2026-11-14；最近独立增量复核：2026-11-15；调查基线：main `cbaadd5efd9bc6ef2f8204550f926929deecf566`。
-> 初始授权：按 OpenSandbox + gVisor 设计接入现有技能库、尽量复用 Eino 和工具链，明确“先别改生产代码”。初始设计与独立评审阶段未执行安装/部署；后续获准的独立测试环境安装和 POC 见 §19，生产代码/依赖、真实模型及业务数据仍未改动；作者自检不替代独立评审。
-> 正式执行 Issue：[#1293](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1293)，状态唯一来源为 Issue 正文。设计分支 codex/skill-opensandbox-design 只承载前阶段文档；正式实现使用独立 codex/1293-skill-script。
-> 当前授权：按批准设计正式实现、必要隔离验证、提交/推送及维护一个主要 PR；先不合并或部署，不操作既有业务实例、真实模型或业务数据。复用独立 WSL 测试 Engine，不改变 Docker Desktop 配置或业务容器。Linux Docker + gVisor 优先，Kubernetes 非前置。§12–21 中“本轮不改生产代码/未接单”等措辞为各阶段历史停止点，由本段及 §22 的后续授权替代。
+> **现行合同**：Independent Architecture / APPROVED / IMPLEMENTATION_READY；仅针对 §21 已批准标题候选 Python 后处理。[#1293](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1293) / [#1298](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1298) 已合并并按批准工程范围关闭，独立 WSL2 的 OpenSandbox + gVisor 技术试用与原回执已核对；真实模型质量、业务环境部署和试用开放仍按各自证据及授权。Linux Docker + gVisor 优先，Kubernetes 非前置；D-IT1 §23 的真实 init/proc 结论只适用于该 profile。原 Skill 准入、调用身份、预算、UNKNOWN、Review 保持，不因 ADK 迁移授予通用 Shell 或任意脚本权限。
+>
+> 2026-11-14/15 的设计、POC、初始及后续授权、原 Writer 与环境约束见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/084d9fc432b3472c467a772acebe0c904da8332c/docs/architecture/skill-script-sandbox.md#L3-L8)、§19/§21–23 及 #1293。下文各阶段的“未实现/未启动/尚未试用”仅按当时范围解释，原冻结安全与执行正文保持；不得据隔离试用宣告实际业务部署或真实质量验收。
 
 ## 1. 已批准产品决定、用户结果和首版范围
 
