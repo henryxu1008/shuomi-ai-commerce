@@ -208,6 +208,8 @@ The system does not use a timeout alone as proof that publication failed.
 
 ## 9. Approval and standard-product invariants
 
+The original complete-set approval below applies only where its specific current acquisition/main-image contract retains these invariants. For full ImageSet selection and explicit partial-success adoption, the [current product image contract](product-image-agent.md) and Product Asset owner govern; do not generalize the historical one-main/every-slot requirement to all image sets.
+
 Approval is accepted only when all of the following are true:
 
 - the run and plan revision still match the command;
@@ -225,6 +227,8 @@ The v3 digest covers plan revision and, in declared slot order, slot ID, role, c
 Applying asset records, selecting the main asset, updating gallery selection, and writing the publication acknowledgement remain one ListingKit database transaction. Idempotent replay returns the stored acknowledgement only when its fingerprint is identical.
 
 ## 10. Public projection and workbench behavior
+
+The following original blocked-state rules describe the historical phase-one path. Current permitted actions must come from the original effect owner and [effect recovery contract](image-agent-effect-recovery.md), including separately admitted exact-original provider lookup where supported; no new paid generation follows from UNKNOWN, and no historical action list overrides current fences.
 
 The run DTO and frontend `ImageAgentRun` include `max_concurrent_slots`, using the normalized persisted run value as the source of truth.
 
