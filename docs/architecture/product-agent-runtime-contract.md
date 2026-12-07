@@ -257,7 +257,7 @@ audit_unavailable、dependency_unavailable、model_outcome_unknown、checkpoint_
 
 ### 5.1 当前选型与迁移设计候选（#1795）
 
-**Design Basis: Independent Architecture / NOT_READY。** 本节是 2026-12-07 用户明确要求迁移后的正式设计候选，不是生产实现、独立 Reviewer 结论或上线授权。固定硕米基线 `45dd7c5d577557c6a8fc89cb8decb763925318e2`；复用 Eino v0.9.21（Apache-2.0），不预先升级、不新增 Agent 服务。Eino ADK 负责通用 Agent 运行；Eino Model/AI Capability 负责受治理模型调用；Temporal 负责原持久业务工作流；Commerce Tool、领域 owner 与人工审核继续负责业务效果。实现只在本 Issue 适用准入完成后进入生产路径。
+**Design Basis: Independent Architecture / NOT_READY。** 本节是 2026-12-07 用户明确要求迁移后的正式设计候选，不是生产实现、独立 Reviewer 结论或上线授权。首版设计基线 `45dd7c5d577557c6a8fc89cb8decb763925318e2`；复用 Eino v0.9.21（Apache-2.0），不预先升级、不新增 Agent 服务。Eino ADK 负责通用 Agent 运行；Eino Model/AI Capability 负责受治理模型调用；Temporal 负责原持久业务工作流；Commerce Tool、领域 owner 与人工审核继续负责业务效果。实现只在本 Issue 适用准入完成后进入生产路径。
 
 **用户结果与边界。** 原商品标题优化和卖点生成继续通过正常商品入口、Chat 或项目步骤使用准确商品资料，形成可审核的结果；切换合格模型不改业务 Agent。后续所有实际使用通用 Agent Runtime 的消费者迁入同一 ADK 执行机制。不是所有 LLM 调用都需要 ReAct Loop；普通规划、意图分类、确定性业务服务不为迁移强加循环。图片生成/处理、刊登、履约、定时触发继续原 Temporal/业务 owner。禁止把 ADK 仅作为旧自研通用 Graph 的包装，长期维护两套通用 Runtime 或复制业务/运行事实。
 
@@ -265,17 +265,28 @@ audit_unavailable、dependency_unavailable、model_outcome_unknown、checkpoint_
 
 [固定版本 POC](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7462490863) 已在 Windows amd64、Go 1.26.5、Eino v0.9.21 编译并运行 ChatModelAgent、Runner、Handlers；标题、1 条与 2 条卖点使用原 Validator/Review 的 fixture 得到 pending。各一次预读、一次 Quote、一次受治理 Decide 替身；未配置原生工具、自动重试、failover 或 ADK store。现有 Compose 对照也通过。没有接入真实 PG、Resource 账本或供应商；没有证明同一原子 checkpoint、生产恢复、调用成本或可删除代码。此前单步对照的 NO-GO 意见只作为历史实测结论，不再决定是否迁移。
 
+本轮用主线 `1f78e1ea37a82b784160c70511e09712acbf621a` 核对装配及持久化。该主线增量仅涉及 Shopify 隐私处理，未改变下述 Agent 合同。
+
 固定版本可用接口以 [ChatModelAgentConfig](https://github.com/cloudwego/eino/blob/v0.9.21/adk/chatmodel.go#L260-L414)、[Runner](https://github.com/cloudwego/eino/blob/v0.9.21/adk/runner.go#L64-L151)、[Handlers](https://github.com/cloudwego/eino/blob/v0.9.21/adk/handler.go#L139-L259)、[BaseModel](https://github.com/cloudwego/eino/blob/v0.9.21/components/model/interface.go#L32-L71) 为准。Model 使用 BaseModel，工具需要相符的 WithTools 合同；MaxIterations 约束模型生成循环而非全部业务预算。GenModelInput/Handlers 可以组织输入和调用边界；优先 Handlers，不新写通用循环。Runner 提供非流式 Run/Query、Resume/ResumeWithParams、CheckPointStore；其内部取消/中断 checkpoint 保存行为不是原 Agent Store 的持久成功证明。使用 SDK 内部执行机制，不需要把 ADK DTO 扩散到领域合同。
 
 在固定基线搜索 `einoruntime.New` 的生产构造点（下表不包括测试；最终实施前再核对别名、动态装配和调用者）：
 
 | 批次 | 当前实际消费者 | 迁移责任与结果 |
 | --- | --- | --- |
-| A1 | [标题](../../internal/app/httpapi/product_agent_title_runtime.go)、[商品内容](../../internal/app/httpapi/product_content_application.go) | 先迁当前有界、已准入的 title-only、selling-points 入口；共享 ADK，保留现有任务选择、单次预读及生成、Validator、Review；有多步/脚本/固定流程对照的其他配置仍逐一列出，不冒充全部切换。 |
-| A2 | 同一标题/商品内容的剩余配置，包括商品描述、反馈、脚本及其他现有合同 | 按真实功能完成原路径和中断/恢复；保留脚本沙箱、安全输入输出及人工采用；不把不同内容字段做成不同 Runtime。 |
+| A1 | [项目当前商品步骤](../../internal/app/httpapi/project_execution.go) → [Workbench 确认和执行](../../internal/app/httpapi/ai_workbench_application.go) → [商品内容运行选择](../../internal/app/httpapi/product_content_application.go) | 先迁已准入且实际走固定预读的 title-only 和精确 1／2 条卖点合同。走同一批准、执行、结果和审核入口，具体分支见下文。 |
+| A2 | [采集标题](../../internal/app/httpapi/product_agent_title_runtime.go)、其余标题/商品内容配置、商品描述、脚本等现有合同 | 先完成其余标题入口，再按原功能迁其余商品内容。保留受限动态读取、反馈恢复、脚本沙箱和人工采用。专用标题试用继续用其自己的准入和配额。 |
 | B | [刊登资料](../../internal/app/httpapi/listing_materials_application.go)、[市场研究](../../internal/app/httpapi/market_research_application.go)、[选品](../../internal/app/httpapi/product_selection_application.go)、[经营诊断](../../internal/app/httpapi/shop_diagnosis_application.go) | 迁现有受限工具、领域提案和校验；验证动态工具循环；不借迁移扩大调研覆盖、外部副作用或已批准业务范围。 |
 | C | [自有商品整理](../../internal/app/httpapi/own_product_intake.go)、[单图视觉意见](../../internal/app/httpapi/image_analysis_application.go) | 两者也实际消费旧通用 Runtime；核对多模态输入、同一调用/图像限制及 DomainValidator，满足原合同后共用迁移后的运行机制。不能因只迁文本而遗漏共享 Runtime 消费者；不是 ImageAgent 生图 workflow。 |
 | 不迁 | Workbench 的直接 Chat/计划/意图等受治理模型调用，ImageAgent/Marketplace/Temporal 原业务流程 | 这些不是旧通用 Agent 执行器本身；保留各自运行合同。Workbench 通过原业务任务入口消费已迁移 Agent。 |
+
+A1 验收走现有项目当前商品步骤的正常 Workbench 入口。运营选择已保存自有商品，确认标题或卖点方案，任务保存精确请求后调用 `workbenchExecution.startTask`。读取和反馈走[原任务操作](../../internal/app/httpapi/ai_workbench_tasks.go)，审核走原 Review。A1 用现有执行配置认定入口资格，继续校验项目步骤、冻结范围和商品版本。已进入同一路由的其他任务（如定时、技能、脚本或其他字段组合）不自动迁入 A1。
+
+| A1 冻结合同 | 现路径与用量 | 必须保留的分支 |
+| --- | --- | --- |
+| 项目商品步骤，title-only，已准入且当前走固定商品预读的配置 | 普通确认 → 原 Content Agent 的预读路径。已读资料充分且候选有效时，验收一次 canonical read、一次受治理生成。运行上限取原冻结请求。 | 通用标题内容合同仍可按原资格请求有界来源读取、反馈或显式修正。若对应分支尚未接通，整个该配置继续由原执行器服务；不得给同一请求动态换 Runtime，也不得把合法分支改为错误。 |
+| 同入口，精确 1／2 条项目卖点（含当前两条单来源变体） | 从已确认的条数及原冻结输出策略确定业务合同。固定预读一次，单次模型决策，非法候选不自动修复。 | PROPOSE 通过原校验后待审核；缺必要事实的 INTERRUPT 保留原任务暂停和有界补充信息能力。保留原剩余预算和明确授权；续跑不是框架隐式重试。两条单来源变体沿用原别名映射。 |
+
+普通采集标题运行和专用标题试用是不同装配点，后者不能当作 A1 正常入口证据。固定版尚未证实如何让上述业务 INTERRUPT 在 ADK 原生生命周期中安全暂停，因此 A1 不能只以 PROPOSE 通过就开放该配置。将已用完原预算、已失效或原来禁止恢复的请求继续按原规则停止。#1781 已有标题规划跨模型证据可复用，原精确条数和来源合同的跨模型切换仍归 #1781。A1 先验证现有准入合同，整个 Issue 的跨模型验收仍按实际能力和证据记录。
 
 分批顺序是候选实施安排，#1781 正在交付的模型无关规划不被本节打断。#1795 负责 Runtime，#1781 负责模型能力/资格和业务输出合同，#1783 负责有界上下文。一个用户结果一个主要 PR；迁移各切片的公共文件由唯一 Writer 串行处理。市场调研完整业务能力、其他平台开放与图片商业化不是本批统一前置。
 
@@ -305,7 +316,7 @@ audit_unavailable、dependency_unavailable、model_outcome_unknown、checkpoint_
 | 结果 | ADK 事件终结后按原 typed Action 进行原纯校验与 Review/DomainProposal 交接 | 不能由模型、ADK final message 或结束事件决定采用、付款、刊登或业务成功 |
 | Checkpoint / Resume | Runner checkpoint 通过原 Store 原子提交；具体接口见 §5.5 | 单一持久 owner、原 claim/CAS、旧冻结合同、原调用身份/UNKNOWN 不变 |
 
-A1 不要求启用 native tool calls（已有固定预读）；只对原明确允许一次模型调用的场景设置 MaxIterations=1、EnableStreaming=false，且原 ModelCalls 上限仍独立核对。原需要多步或明确 repair 的场景到 A2/B 验证；不能把所有内容任务改为一次模型调用、也不能额外调用。未获准不得使用 ADK ModelRetryConfig、ModelFailoverConfig、隐式结构修复、摘要或自动切换渠道。适配器的 Stream/WithTools 等接口按该已准入能力明确支持或拒绝，不提供绕过受治理调用的默认实现。
+A1 使用非流式 Runner。固定预读由应用已批准的工具合同执行，模型不需要选择这次读取。只有原合同禁止更多生成且其停止/恢复合同可完整保留时，才能将 `MaxIterations` 设为 1。`Steps`、`ModelCalls`、报价及 deadline 继续使用原约束。对原允许的后续步骤，先验证 ADK 原生调度与受治理工具/暂停桥接，再启用对应配置。不得将所有标题、卖点或其他商品内容统一压成单次调用。未获准不得使用 ADK ModelRetryConfig、ModelFailoverConfig、隐式结构修复、摘要或自动切换渠道。适配器的 Stream/WithTools 等接口按该已准入能力明确支持或拒绝，不提供绕过受治理调用的默认实现。
 
 ### 5.4 模型、工具、预算、业务事实与失败
 
@@ -314,6 +325,7 @@ A1 不要求启用 native tool calls（已有固定预读）；只对原明确�
 3. 已知无发送且原预留关闭确认时按原 no-send 路径；已知用量但结构/事实校验失败只结算已发生用量、不采用；响应丢失、缺/矛盾用量、原派发/提交待核实仍由 AI Capability/Resource 原 invocation 判断，保留身份及预留，不自动重试。取消、timeout、Runner error 或 event iterator 结束均不构成未发送证明。
 4. 模型 Action、工具请求、外部内容与反馈是不可信数据；域校验只用可确定结构、数值、来源、版本和授权；不加入自由文本关键词穷举或第二模型互验。固定预读与后续工具只暴露真实已授权字段。保留原审计、候选 hash、失败诊断与 Review 幂等键，审核/采用不等于继续 Agent 推理。
 5. 运行绝对 deadline、step/model/token/cost、2 MiB Record 上限及原模型输出上限继续有效；SDK 产生的额外消息、事件与 blob 均计入相应边界。不得因序列化/压缩丢失已发生调用引用；禁止把原响应正文、密钥或未授权资料放入日志。ADK 取消后须等待原执行可确认的收尾/持久结果，不启动脱离 deadline 的额外付费操作。
+6. 每次已准入派发在本次 claim 的私有桥接内保留完整 `ModelResult` 与错误，对应一次确定的 invocation。该对象不从 ADK 文本反解，也不靠消息次数补记。事件可投影结构化建议或暂停信号；迭代器失败、取消、重复和缺事件时仍按原类型化派发结果确定用量和 UNKNOWN。需要跨运行保存的调用引用、审查输入和预算进入原 Record，不能靠进程内桥接或自由文本重建。以已知结算后出现 SDK 错误和派发后响应未知两个目标回归核对。
 
 ### 5.5 持久化、checkpoint、原子恢复与切换设计
 
@@ -321,15 +333,26 @@ A1 不要求启用 native tool calls（已有固定预读）；只对原明确�
 
 候选方案：借鉴现 Compose run-local checkpoint buffer，为每次已 claim 的运行提供有界 ADK CheckPointStore 适配，按准确 run identity 读取该记录已提交的框架 blob；仅在该次受限执行中暂存 SDK 的 checkpoint 写入。SDK event/interrupt 不是持久回执。完整 drain 与终态判定后，复用原 Store.Commit 在原 claimed revision 的同一 CAS 中提交控制字段、已发生调用引用和完整 checkpoint；只有确切提交成功且无未决 dispatch 才向消费者返回 Interrupted。Checkpoint 失败、超限、丢 ACK、取消中间状态按原合同停止/查原记录；不回退到旧 checkpoint 重发。Resume 先按原身份、精确 revision、反馈大小、授权、预算及原 deadline 取得唯一执行权，再用匹配版本 blob 调 ADK Resume；不从用户 session/模型消息建立新的恢复凭据。
 
-需在独立设计复核前明确并验证：固定版 Runner 的 Get/Set、取消/中断写入顺序、是否需要 Delete、iterator 结束及 context 取消下的行为、事件与 typed ModelResult 的生命周期、多个中断/恢复是否与原 Store.Commit/CAS 相容。暂存方案未被实际验证，不是准入结论；若固定版接口不能满足，提交最小同 owner 实现候选，不增加第二持久状态系统。未知外部效果原 owner 仍可只读核实，不能由 checkpoint 重新创建调用。
+固定版 [Runner 事件处理](https://github.com/cloudwego/eino/blob/v0.9.21/adk/runner.go#L264-L337) 对取消或业务中断先尝试 `Set`。保存失败会先发出错误事件，随后仍发出原取消或中断事件。恢复时 `Get` 返回本次 claim 读到的旧 blob，旧字节存在不代表本次 `Set` 成功。本版的这条 ChatModelAgent Runner 路径未要求 `Delete`，完成状态及 blob 清理由原 CAS 负责。仅当读完事件、收到合法业务中断、当前 run ID/claimed revision 对应的新暂存确认成功、无未决调用且原 CAS 确认时，才发布可恢复状态。失败保留调用事实，按原止损合同保存或回读，不把旧 blob 提升成新的可恢复版本。
 
-迁移需要明确的执行机制与 checkpoint 格式版本绑定，禁止把旧 Compose blob 交给 ADK 解码，禁止猜测状态或重算旧 fingerprint。**版本保存位置、旧行识别及必要 schema 变更是待冻结设计点**：应先核对当前 Record/Request/配置快照和原 Run DB 持久布局，优先原有可用版本引用；不足时由原 Store owner 设计最小兼容扩展和显式版本升级，保留旧记录、原精确键、hash、预算、价目与 invocation。既有 Run/冻结但未发送任务保持原执行合同，不进行未授权迁移、回填或恢复；已在途/UNKNOWN 仅原请求恢复。新任务经已批准切片选择 ADK 并冻结其执行版本，原任务按原版本读取和恢复；同一任务不得因为发布、重启或回滚而换运行机制/模型重发。
+Windows / Go 1.26.5 / Eino v0.9.21 的隔离 Spike 在缓存 postgres:16-alpine 上使用真实 Agent Store。固定版 ChatModelAgent 原生工具创建中断，原 CAS 写入后通过新 PG 连接读回同一 blob。原键只读、过期 revision 被拒，显式恢复可完成。第二次中断注入 `Set` 失败时，确实同时收到错误和中断事件，旧 blob 仍可读，原 Store 按停止结果提交且未再调用模型替身。该 probe 使用合成工具和模型，按调用方未使用第一次提交回复模拟回读，不是网络丢 ACK 注入。业务 `Action.Kind=interrupt` 的准确原生暂停桥接、取消时原账本和 typed ModelResult 收尾、真实业务 API/AgentConfig/Review 组合仍待验证。
+
+**执行版本候选。** 使用 `agent.Request` 的服务端可选执行版本（带 `json:",omitzero"`），只支持缺省的原 Compose 与明确的首个 ADK 版本。版本随原 [AgentConfig 快照 Prepare](../../internal/integration/persistence/agentconfig/snapshot.go) 进入已受 digest 保护的 Request JSON。Workbench 在确认时已将同一 Request 保存至 BusinessTask，任务可能先于 Run 写入。原 [Guard](../../internal/integration/persistence/agentconfig/guard.go) 比较启动请求与冻结快照，原 Run 再存同一 Request 及不透明 checkpoint。选择器读取这一字段分派已冻结请求；新版本同时声明对应精确 checkpoint 格式。版本未知、声明与 blob 不匹配或执行器不可用时按原失败/保留状态返回。模型 profile、权限、调用身份和业务选择继续用原合同。无需在 Workbench 加第二个选择字段、增加数据库列或把版本传给模型。
+
+| 现有时点 | 版本与回读规则 |
+| --- | --- |
+| 仅有规划建议，尚未确认、也未建立原配置快照 | 建立执行请求时由已批准的入口策略选择。原建议的资格、价格、范围、确认和后续权限检查照旧。 |
+| 已有配置快照（包括尚未建 Run 或确认响应丢失） | 在现有 Prepare 事务中，原作用域与键命中时先校验原输入指纹，直接使用原快照的执行版本。新建才冻结切换策略的值；该服务端选择同原预算一样属于冻结输出，不进入公共重试指纹。原模式、绑定及模型核验保持原样。 |
+| 已有 Workbench BusinessTask 或 Run | 使用原任务/Run 的 Request 和原配置快照核验，先匹配原键、作用域与载荷，再按适用的原 claim/CAS 处理。缺字段是原 Compose，旧 JSON/摘要应逐字节保持，旧 blob 只至原格式执行器。已有 pending、正在执行及 UNKNOWN 各自继续原回读或恢复规则。 |
+| 切换或回退部署 | 新建快照可切换获准入口；一个已冻结请求保持同一版本。关闭新 ADK 接纳后，原 ADK 任务仍用同版本回读/恢复，或在原合同许可时暂停，不能回退为 Compose 重发。放量前验证运行中所有实际消费进程均能识别两个值。 |
+
+原快照/任务/运行的 Request 摘要可用这一可选字段绑定新版本；已有摘要不重算、不回填、不补写执行版本。隔离序列化 Probe 使用现有 Request 样本验证缺省字段逐字节保持原请求 JSON 和样本哈希，显式版本改变摘要。业务提案、配置快照、确认、任务及 Store 的组合回归仍需覆盖已有配置快照但无 Run、原键异载荷、旧任务直接读取/显式恢复、新旧版本同时部署、回退和未知格式拒绝。在消费者可安全处理已冻结请求且无旧执行依赖后按退役条件移除过渡路径。
 
 过渡仅用于原冻结任务及未迁移的明确消费者，不得新增 Compose 通用能力分支。每个切片列出正常入口、已切换新任务、原记录读回、原待核实核对、回滚范围和所需旧路径。停止新 ADK admission 的回退只影响尚未建立的任务；已冻结 ADK 任务仍按原合同处理，必要时只读/暂停并保留恢复能力，不降级为 Compose 重发。原路径退役需证明全部适用消费者已迁移、无依赖原执行器的有效未完任务或原合同允许的明确处理方案、原历史/账本读回保持。只删除重复通用编排，不机械删除 Eino Compose 内部依赖或独立业务所需机制。
 
 ### 5.6 实施与验收
 
-A1 先做正式有界设计：在原 HTTP/应用装配、真实隔离 PostgreSQL、原 IAM/AgentConfig、Store、Resource 和 Review 接口的可重复测试中，让标题与卖点正常路径通过同一 ADK Runner；使用供应商 fixture、合成凭据，不要求真实消费。依据 #1781/#1798 的模型配置合同，不能把不同型号/条数专用策略重新埋进 ADK。之后 A2/B/C 按实际能力逐批完成，不为全部迁移一次性重写生产代码。
+A1 首先以实际项目商品步骤 HTTP/应用装配，使用隔离 PostgreSQL、原 IAM/AgentConfig、Store、Resource 和 Review 接口及供应商 fixture。用典型有效标题和两种卖点条数验证一次预读/一次合规生成，以及合法暂停/原反馈、无结果和 UNKNOWN 的相关失败路径。#1781/#1798 的受管配置证据用于其已经验证的用途；卖点条数和来源的通用合同收敛继续归 #1781。之后 A2/B/C 按实际能力逐批完成。
 
 | 验证维度 | 必须给出的证据 |
 | --- | --- |
