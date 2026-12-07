@@ -76,51 +76,15 @@ them merely as preference alternatives without a newly demonstrated blocker.
 
 ### 3.1 Existing reusable owners
 
-当前 main 已存在并应复用：
-
-| Capability | Current owner / evidence | V1 treatment |
-| --- | --- | --- |
-| Verified actor / Effective Organization | `internal/authidentity` + `internal/workbenchcontext` | reuse; no Knowledge IAM |
-| Permission decisions | `internal/authz` + current HTTP route policies | reuse; knowledge permissions are new named decisions only if required |
-| Agent execution / checkpoint | `internal/agent` + `internal/integration/agent/eino` | reuse; do not create another runtime |
-| Agent tool allowlist | `internal/commercetool` | reuse for existing Product tools; **V1 Knowledge context does not enter through a Commerce Tool**. It uses the pre-`Start` local materializer/reader contract; model-directed Knowledge Tool retrieval is Later. |
-| Governed model invocation | current AI Capability / Product Agent composition | reuse; knowledge does not call provider directly |
-| Product facts | `internal/product/catalog` | canonical; knowledge cannot override |
-| Source evidence | `internal/product/sourcing` | canonical source evidence; separate from enterprise knowledge |
-| Approved assets | `internal/product/asset` | canonical; knowledge files are not Product assets |
-| Candidate validation | `internal/product/review/proposal` / current Agent validator | reuse |
-| Human Review / Apply | `internal/product/review` | reuse; knowledge does not create a second approval system |
-| Current Product Agent | `internal/app/httpapi/product_agent_application.go` / routes | first consumer to extend, not a universal Chat backend |
-
-Current Product Agent already binds a run to verified Organization/actor, exact acquisition
-publication/Catalog version, bounded tools, governed model, budget and current Product Review.
-
-That path is the preferred first consumer.
+Current Knowledge consumes the existing trusted identity, permission, Agent, AI Capability, Product and Review owners. V1 pre-Start local materializer/reader is not a Commerce Tool or unrestricted retrieval; later admitted consumers retain their own exact scopes. Original baseline owner inventory and first-consumer investigation: [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/agent-knowledge-context.md#L79-L98).
 
 ### 3.2 Knowledge implementation is not currently delivered
 
-At the inspected baseline there is **no concrete `internal/knowledge` implementation
-directory** in main. Architecture documents reserve `internal/knowledge` as a target
-domain root, but that target placement is not implementation evidence.
-
-Therefore the first Knowledge slice needs a new current owner, persistence and HTTP/UI
-contract. It must not wrap a hidden legacy Knowledge service or infer that a target folder
-name means the product is already built.
+The original absence of an `internal/knowledge` implementation was a design baseline, not a current gap; see [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/agent-knowledge-context.md#L102-L108). #557/#558/#559 delivered their approved engineering scope. Use the current owner and its revision, permit and citation contracts, without a legacy wrapper or new Knowledge runtime.
 
 ### 3.3 Current UI capability state
 
-Current Console navigation still marks:
-
-- 硕米Chat: unavailable;
-- 项目中心: unavailable;
-- 知识库: unavailable;
-- 智能市场 / 智能体市场 / 我的智能体 / 智能体定制: unavailable.
-
-Task Center has limited connected slices, and the acquisition detail page has a bounded
-Product Agent title-diagnosis consumer.
-
-The final Figma target must not be projected as runtime availability until corresponding
-capability gates are proven.
+Original unavailable Console routes and first title consumer: [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/agent-knowledge-context.md#L112-L123). Current availability is determined by real composition, permission, admission and original owner reads; use [Workbench navigation](README.md) and the [current online prototype](../../../product/final-ui-ia-authority.md), not historical examples.
 
 ## 4. Proposed ownership
 

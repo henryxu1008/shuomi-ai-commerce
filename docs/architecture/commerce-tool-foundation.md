@@ -102,85 +102,27 @@ Phase 2A 期间只允许执行 `read`、`compute`、`propose` Tool，`write` 和
 
 ### 3.1 已有 AI Capability 治理能力
 
-`internal/aicapability` 已经拥有：
-
-- Provider-neutral AI capability 和 operation；
-- Model Catalog 和 Tenant Model Policy；
-- 路由、fallback、routing mode 和 execution plan；
-- tenant、user、business task、trace 和 idempotency 元数据；
-- 模型调用记录、用量、成本、延迟、哈希和结果状态；
-- AI 专用标准错误，包括 budget、Agent step limit、Tool denial 等分类。
-
-Commerce Tool 不得复制这些能力。AI-backed Tool Executor 必须把模型选择、凭据、
-Provider 重试、成本计算和模型调用记录委托给 `internal/aicapability`。确定性 Tool
-不能伪装成模型调用写入 AI Invocation Ledger。
+AI Capability 是模型调用、资格、凭据、用量、费用、Invocation 与恢复的权威，见 [AI Capability](domains/ai/ai-capability-platform.md)；确定性 Tool 不伪装成模型调用、不自建账本。原阶段源码调查见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/commerce-tool-foundation.md#L105-L116)。
 
 ### 3.2 已有可信身份与 Casbin 权限体系
 
-`internal/authidentity` 在 context 中保存已经验证的 tenant、user 和 roles，并将
-tenant/user scope 同步到 `internal/shared/aiidentity`。`internal/authz` 已使用 Casbin
-管理 ListingKit 权限。ListingKit Repository 的读取也已经按 tenant 和 owner 执行
-fail-closed 可见性检查。
-
-因此，Commerce Tool 只定义可注入的 Principal 和 Authorizer Port。生产适配器只从
-可信 context 解析身份，并把策略判断委托给现有 Casbin Authorizer。Tool JSON 输入
-永远不能把 tenant ID、user ID 或 roles 当成权限依据。
+复用既有可信身份与 Casbin；Principal/Authorizer Port 只消费服务端验证的当前 scope，模型 JSON 不提供 tenant/user/roles 权限。原证据见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/commerce-tool-foundation.md#L120-L127)。
 
 ### 3.3 已有 Schema 与可观测组件
 
-仓库已经锁定以下依赖：
-
-- 通过 `kin-openapi` 间接使用的 `github.com/santhosh-tekuri/jsonschema/v6`；
-- OpenTelemetry API 和 HTTP instrumentation；
-- 包含 `semver` 能力的 `golang.org/x/mod`。
-
-只有在生产代码实际引用时，才把对应依赖提升为 direct dependency。不得新增第二个
-JSON Schema Validator、自制 SemVer Parser 或新的 Trace 框架。
+现有 Tool Registry 复用 jsonschema/v6、OpenTelemetry 与 x/mod 版本校验，不另建 Validator、Trace 或版本解析引擎。Schema 安全策略与原确定性校验沿 §11；原依赖调查见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/commerce-tool-foundation.md#L131-L138)。
 
 ### 3.4 已有 Workflow 与 Feature Flag 所有者
 
-Temporal 继续拥有跨进程、可恢复的业务执行和 workflow-level retry。目标目录架构
-Phase 2 分支正在引入隔离的 OpenFeature Runtime。Phase 2B 的 Product Agent 开关和
-tenant allowlist 复用该 Runtime。Tool Registry 不成为工作流引擎，也不实现第二套
-Feature Flag。
+Temporal 持跨进程可恢复业务工作流和 workflow-level retry；ADK 持通用 Agent 调度，Tool Registry 仅持精确工具合同及准入，不另建工作流或 Feature Flag。原阶段 OpenFeature 选型见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/commerce-tool-foundation.md#L142-L145)，当前开关沿实际原 owner。
 
 ### 3.5 已有商品事实来源
 
-仓库已经存在：
-
-- `canonical.Product` 和字段 trace；
-- 中立的 `product/sourcing.SourceEnvelope`；
-- `catalog.ProductFacts` 和 `asset.Facts`；
-- 独立于 canonical product facts 保存的 ListingKit source lineage；
-- ProductEnrich 和 ProductImage 面向服务的接口。
-
-Tool Adapter 只把这些现有值投影为有版本的输出，不建立 Agent 自有的 canonical
-product、source envelope、asset catalog 或 marketplace rule store。
+商品事实及来源、素材、Listing 规则分别沿 [Product Domain Contracts](domains/catalog/product-domain-contracts.md) 和原领域合同。工具仅投影原授权事实，不建商品库、素材库或规则库；原调查见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/commerce-tool-foundation.md#L149-L158)。
 
 ## 4. 任务与实施顺序约束
 
-本节实施顺序记录设计当时的依赖；当前交付状态以 Issue 正文为准，C1 形式要求以
-§1.1–§1.2 的新产品决定为准，不因历史顺序恢复已被替代/延期的 Tool 前置。
-
-#134 不能在第一个变更中被诚实地一次性完成：
-
-- source evidence 依赖仍未完成的 #30 受控 1688 闭环；
-- marketplace readiness 依赖仍未完成的 #34 contract；
-- 文本提案仍依赖 #130 的受治理调用与原计量/UNKNOWN 边界，但按 §1.1 由现
-  GovernedModel Decision 承担；当前图片范围按 §1.2 的 C2-1 与原 owner 准入要求；
-- 目标架构迁移禁止新增生产代码继续导入 `internal/listingkit` 等退休根包。
-
-正确顺序是：
-
-1. 合并目标目录架构 Phase 2；
-2. 实现与框架无关的 #133 contract 和 registry；
-3. 通过目标方向的服务 Port 接入一个真实 canonical product inspection 切片；
-4. 在 #30 和相关 product 所有权迁移后接入 source/facts Tool；
-5. 文本提案沿 #130 与当前消费者合同落实 §1.1；C2-1 按 §1.2 补纯事实/建议及消费者，保留原准入；
-6. 在 #34 和 marketplace 规则所有权稳定后接入 readiness/rule Tool。
-
-在声明 AI-backed propose Tool 完成前，#134 应补充对 #130 的依赖。本文档不直接修改
-GitHub Issue 状态。
+原 #133/#134 交付顺序、依赖与 #30/#34/#130 的阶段前置见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/commerce-tool-foundation.md#L162-L183)。工程范围已关闭，后续增量按具体业务和原资格验证；C1 采用 §1.1，C2/C3 的阶段限制按 §1.2 与后续原合同，不恢复旧工具前置。
 
 ## 5. 目标
 
@@ -661,45 +603,28 @@ Phase 2A 复用或提升现有组件：
 | --- | --- | --- |
 | 权限策略 | Casbin | 通过 Authorizer Adapter 复用 |
 | 可信身份 | authidentity + aiidentity | 复用；Tool JSON 不携带身份 |
-| JSON Schema | santhosh-tekuri/jsonschema/v6 | 提升为 direct dependency |
+| JSON Schema | santhosh-tekuri/jsonschema/v6 | 已复用，精确版本见 go.mod |
 | 语义版本校验 | golang.org/x/mod/semver | 复用 |
 | Trace | OpenTelemetry | 复用 |
 | Durable Workflow | Temporal | 保持在 Tool Invocation Loop 外部 |
 | Feature Flag | 架构 Phase 2 引入的 OpenFeature Runtime | Phase 2B 复用 |
 | AI Routing/Cost/Ledger | internal/aicapability | 复用；不建第二套 AI Control Plane |
 
-Phase 2A 不引入 Agent Framework。进入 Phase 2B 后，再把 Eino 或其他候选作为可替换
-Runtime Adapter 对照本合同评估，而不是先选择框架再反向定义合同。
+原 Phase 2A 不引入运行框架的决定仅适用其当时范围；现行统一 Eino ADK 目标见 [运行合同](product-agent-runtime-contract.md) 和 #1795，不更改框架无关领域 ToolRef、Schema、可信身份及授权。
 
 ## 20. 交付切片
 
 ### 切片 A：#133 合同与不可变注册表
 
-- 增加 Contract Type 和校验；
-- 增加 JSON Schema 编译及 Input/Output 校验；
-- 增加不可变 Registry 和精确 Agent Allowlist 绑定；
-- 增加 Principal/Authorizer/Audit Port；
-- 增加 Risk、Timeout、Retry、Idempotency、Usage、Error Policy；
-- 使用测试证明 write/publish 被拒绝及 Framework Import Boundary；
-- 不增加公网 Endpoint 或 Agent Framework。
+原 #133 Registry 实现计划与必要验证见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/commerce-tool-foundation.md#L678-L684)；工程范围已关闭，不重复建设 Registry。
 
 ### 切片 B：Canonical Inspection 纵向切片
 
-- 增加或提取目标方向的 Canonical Read Port；
-- 增加领域所有者 Tool Adapter；
-- 接入现有 Casbin/Identity 和 Trace Adapter；
-- 增加 Typed Projection/Schema Parity Test；
-- 增加 Tenant/Owner Isolation 与禁止 Repository 直连的 Guard；
-- 通过 Fake Agent Test 使用的同一个 Registry Contract 执行。
+原 canonical inspection 首片与验证见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/commerce-tool-foundation.md#L688-L693)，实际工具合同沿 §16 和 [Canonical Inspection](commerce-tool-canonical-inspection.md)。
 
 ### 切片 C 及以后：按依赖门禁接入适配器
 
-- #30/product ownership 后接入 source/fact Tool；
-- C1 文本提案按 §1.1 复用原 governed model/Validator/Review；其它 AI-backed Tool 仍须 #130 及各自准入；
-- #34 和 marketplace ownership 后接入 readiness/marketplace Tool。
-
-切片 A 可以关闭 #133。切片 B 记录 #134 的部分证据。只有 Product Agent 所需的最小
-Tool Set 和所有声明的 Dependency Gate 真实完成后，#134 才能关闭。
+原 C 及后续交付门禁见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/commerce-tool-foundation.md#L697-L702)；#134 工程范围已关闭。新增工具按原领域、调用资格、授权与效果合同验证，不据历史顺序或目录引入新平台。
 
 ## 21. 测试与架构护栏
 
