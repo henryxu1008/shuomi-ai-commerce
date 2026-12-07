@@ -69,6 +69,7 @@ principal 或历史 CachedRead 集成证据不能证明 fresh grant，需验证 
 `internal/agent` 只拥有运行合同、预算/停止语义和结构化结果，不导入 provider SDK、
 GORM、marketplace client、retired Task/ListingKit owner。框架适配放在 Integration，
 应用只做组装。具体 Product 规则仍在 review/proposal、readiness、review 内。
+SDK DTO 留在 Integration，领域接口不得依赖框架 DTO；Store 必须原子 claim/CAS 保存控制字段与 checkpoint，保持 §5.5 的唯一执行权、原调用身份和原 UNKNOWN 恢复合同。
 
 只开放以下接口职责；具体 Go DTO 在实现时依据本合同确定：
 
