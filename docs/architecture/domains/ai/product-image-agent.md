@@ -1,13 +1,10 @@
 # 商品图片智能体 V1 — 完整图片能力设计
 
-> Classification and chronology (2026-11-20): This is the frozen full product image-set architecture, grouped with ImageAgent execution. It does not transfer Catalog source identity, Resource settlement, Product Asset approval, or Marketplace release authority. The separate [operations handoff](../../../operations/product-image-agent.md) remains at its original path. [Issue #612](https://github.com/henryxu1008/shuomi-ai-commerce/issues/612) closed for engineering scope and [PR #616](https://github.com/henryxu1008/shuomi-ai-commerce/pull/616) merged; design-stage and isolated results below retain their own time and scope. They establish neither current provider use or charges, current deployment, real platform use, nor product acceptance or authorization.
-
-> Status: **IMPLEMENTATION_READY**。2026-10-09 独立 Architecture Review R2 已解除唯一设计 BLOCKER；用户随后确认本线程统一完成本批必要共享接口与启动接线，正式开工依赖已满足。
-> Execution: [#612](https://github.com/qq550723504/task-processor/issues/612)；Parent: #137。
-> 当前调查基线：main `d95807f13475d27c0b8691f044cca6320a540d06`，2026-10-09。
-> Design Basis: **Independent Architecture**。评审证据与实施状态记在 #612 / 主要 PR #616；后续范围内实现沿本冻结合同推进。
-
-> [#1641 图片 Skill 事务与连接容量设计](#9-图片任务并行时的-skill-使用事务与容量1641) 保留现行停用保证，[独立增量复核](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1646#pullrequestreview-6056890710) 已签发 **IMPLEMENTATION_READY**。
+> **现行入口与适用范围。** 原完整商品图组合同 [#612](https://github.com/henryxu1008/shuomi-ai-commerce/issues/612) 工程范围已关闭、[#616](https://github.com/henryxu1008/shuomi-ai-commerce/pull/616) 已合并；下列 §7 是原冻结完整执行合同，不是重新开工的候选清单。运行职责见 [Image Agent Workflow](image-agent-workflow.md)，后续 Skill 事务/容量增量见 §9（[#1646](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1646) 已合并）。原历史设计、评审、基线与 Writer 记录见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/product-image-agent.md#L3-L10)；不据历史准入推断当前现场配置或全量商用。
+>
+> 现行图片能力区分生成、确定性处理、人工采用、文件交付和平台写入。通用交付见 [1–12 张文件交付](../marketplace/product-image-delivery-batch.md)（#1784 已合并）；Shopify [已有草稿同步](../marketplace/shopify-draft-image-sync.md)（#1640 已合并）与新草稿 #1648 分别沿原授权及回执。平台渠道计费与企业自有渠道用量分别沿原专项合同；§6/§7 的原按张点数约束限定于原冻结计费路径，不把自有渠道解释为平台扣点，不恢复已被后续批准的参考估算替代的前置。真实质量、每套合格图成本和商用验收仍由 [#1645](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1645) 跟踪。
+>
+> 图片处理不按供应商或计费方式扩大业务规格。当前 Go/x/image 已复用，开源引擎评估 [#1822](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1822) 尚未准入，不引入依赖或第二执行框架；现有解码资源上限缺口单独核实（[#1796 第五轮](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1796#issuecomment-7474497888)）。原冻结 renderer、清单、原图及回执不随新选型改写。
 
 ## 1. 用户结果与当前决定
 
@@ -25,13 +22,7 @@
 
 ## 2. Product / Figma Authority
 
-- [当前 UI / IA Authority](../../../product/final-ui-ia-authority.md)，Figma `tg48P46SSXl6TBy9lZwg63` / page `31:463`。
-- 2026-10-09 本 Writer 只读实查当前可见设计：`1998:539`、`1998:545` 完整 AI 重构图片设置；`2061:362` 背景；`2144:361` 语言；`4262:1294` 图片维护；`4908:429` 审核单图处理；`5198:429` 预览；`3395:389` 商品详情。
-- `1998:545` 已取得当前截图，明确官方 8+8、自定义指令、共用视觉素材/分别生成、主图/详情图、背景和语言。当前可见状态只展开八个官方主图任务；详情八项以本会话用户明确决定为依据，不冒称已观察到对应 Figma 状态。
-- “官方方案”是当前产品内容方案的标签，不能暗示其八项内容已由目标电商平台认证。共用视觉素材旁“减少重复生成”与当前用户决定冲突：仅共用原始素材，两组独立调用与计费；正式 UI 必须据此修正文案。
-- 背景设置为统一自然语言背景要求，默认白色；语言为英语、中文、西班牙语、法语、德语、日语。
-- Figma 的 token 计费文案与 #487 最新统一 AI 点数决定冲突时，沿领域计费决定：图片按实际生成张数与配置价格扣统一 `orgresource.ai_point`，真实 token 仅审计，不暗改成 token 消费。
-- Figma 中“数量不限”不能取消当前请求大小、执行预算、时间和资源边界；自定义任务的有界提交规则须在完整设计中明确，不能先实现无限派发。
+[现行在线原型与用户决定](../../../product/final-ui-ia-authority.md) 为 UI/IA 权威；旧 Figma 节点、当时截图、背景及语言选项、标签及文案差异见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/product-image-agent.md#L26-L34)，仅追溯原需求。主图/详情图内容模板不是平台认证或强制张数；共用仅限原始素材，不共享生成；配置、费用和数量上限由当前具体用途合同决定，不能以界面文案覆盖。
 
 ### 2.1 平台、类目规则与内容任务的关系
 
@@ -52,20 +43,11 @@
 | `internal/marketplace/shein/goods/images.go` | 当前 Marketplace owner 验证 SPU/SKC/SKU/站点详情位置、主图/方图/附图需要与允许条件、顺序、数量及真实尺寸；尺寸/类型约束有当前发布合同代码。图片计划应复用并版本绑定这些约束，不在 ImageAgent 再抄一套常量。 |
 | `internal/marketplace/imagepolicy` / `internal/app/httpapi/image_agent_policy.go` | 内部质量阈值与场景默认策略；不是官方类目发布规则，存在该 profile 不代表该平台/类目已可发布。 |
 
-本轮需要 Marketplace owner 提供计划可消费的窄图片要求投影，并与最终发布校验共享同一约束来源。官方动态标志与当前已核对的官方文档规则分别标明依据/版本；没有已核对规则或实际 adapter 的目标显示规则不可用，不伪造全平台支持，也不扩大成通用规则管理平台。
+原 Marketplace/Store 规则窄读取及最终发布校验共用约束来源；已核对官方规则和内部质量策略分开。原接缝及代码调查见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/product-image-agent.md#L44-L55)。无实际规则或接线时显示不可用，不建设第二规则平台。
 
 ## 3. 已实现能力与真实缺口
 
-| 已核对当前入口 | 可复用行为 / 限制 |
-| --- | --- |
-| `internal/imageagent/model.go` 的 Run/Plan/Slot | 已有商品运行、计划、多图片 slot 和有界并发；无须创建第二图片运行时。 |
-| `internal/imageagent/generation_execution.go` | 当前正式经济准入只接受 Main、单来源、product/zz/default/general 与 render_source_white_background；不能仅复制十六次请求来实现完整能力。 |
-| `internal/app/worker/imageagent/generation_provider.go` | 当前 GRSAI 同步 adapter、exact bytes、单次 dispatch、typed 成功观察与价格/凭据版本绑定可复用；能力工厂目前只构造白底行为。 |
-| [固定 Image owner 资源回执](source-white-background.md) | 固定 image owner 的跨库 immutable intent/terminal proof、资源 operation fence、成员 UTC 月限与 UNKNOWN 处理已独立准入；完整图片扩展需要覆盖实际新增边界。 |
-| `internal/imageagent/validation.go` / tools executor | 内部 SlotRole 与面向用户的主图/详情图分组不是同一概念；不能把所有轮播图都标为 Main 后全局放松原不变量。 |
-| `internal/agentconfig` 与其准入文档 | 企业启用、精确模板/配置版本存在，但正式模板仅支持 title-config-v1；图片参数不能冒名写入标题模板。 |
-| `web/.../acquisition/acquisition-page.tsx` | exact 商品详情与 ProductAgentPanel 已有；主图 hook 尚无视觉消费者。 |
-| 当前 Supply / Asset 合同 | 来源批准、完整集合与 exact inventory 消费存在；完整生成图片必须进入该 owner，不能保存第二套 Listing 私有批准事实。 |
+原单白底向完整图片集扩展时的源码调查与缺口见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/product-image-agent.md#L59-L68)，不作为当前待办。实际实现由 ImageAgent/Temporal、原配置与资源 owner、Product Asset、现有工作台及 Listing/Marketplace 分工；查看当前 [图片运行合同](image-agent-workflow.md) 与 [Catalog 导航](../catalog/README.md)。通用素材不以平台授权为生成前置，批准与交付各自核验；技术完成不等于客户商用。真实缺口以 #1645、#1822 和当前专项执行记录为准。
 
 ## 4. 建议粒度与完整操作路径
 
@@ -94,7 +76,7 @@
 | 图片候选/完整集合批准合同 → 当前 Product Asset owner → current consumer → Listing / 商品展示 | 未明确采用不进入 ApprovedAsset，旧批准/原 action 回执保留。 |
 | safe projection → 当前 BFF/Console → 页面内消费者 | 真实 loaded/denied/unavailable/partial/unknown，不伪造分数或计量。 |
 
-公共 runtime/启动装配由会话 `01a11f74-2565-78e0-9118-4fe1ff53e726` 唯一负责。本 Writer 提供明确能力/消费者/生命周期需求；未协调前不改共享导航、启动装配、Supply 或 agentconfig 公共写入合同。
+原公共装配 Writer 分配见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/product-image-agent.md#L97-L97) 及 §7.8 历史记录；后续按实际当前 Issue/PR 确定写入范围，不沿用历史会话身份。
 
 ## 6. 保持的安全、计费与恢复不变量
 
@@ -108,7 +90,7 @@
 
 ## 7. 执行合同候选
 
-下文是本轮技术方案，供独立评审；新增名字是拟实现合同，不冒称 main 已存在。
+以下保留原冻结完整图片集执行合同正文，新增名称及当时尚待实施的表述按原时点阅读。后续版本、适用计费模式、装配及实际开放状态沿页首与专项合同；不能据原供应商候选重启选型，也不能削弱原授权、费用与恢复不变量。§9 的后续增量及明确待决边界仍有效。
 
 ### 7.1 商品级计划与图片级配方
 
@@ -239,9 +221,7 @@ Threat Model沿已有#487/#503及当前Source/Asset/Store边界：不可信浏�
 
 ### 8.1 实际启动阻碍：通用集合与平台装配解耦（IMPLEMENTATION_READY）
 
-2026-10-10 在最终运行准备中发现可执行 BLOCKER：§4 允许无平台目标的通用素材生成与审核，但完整 ImageAgent 启动强制 Supply，Supply 又强制正式 SHEIN 应用。`TestFullImageGenericManifestNeedsCurrentOwnersWithoutOfficialPlatform` 在无 Supply/Store、具有当前 Product/config/resource/Image/Temporal 的 manifest 上实际 RED，失败原因为强制 Supply。受影响 Must 是通用商品整套参数→生成→人工选择→Asset 保存；阻塞层级为完整模式试用和正式交付，不涉及平台规则降低。
-
-最小组合修正只消费当前合格 owner：
+原启动 RED、评审准入、Legacy 决定与完整验证证据见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/product-image-agent.md#L242-L261)。该增量已随原工程范围交付；以下保留现行通用素材启动所需 owner/装配边界。
 
 - `imageAgent.assetDatabase` 显式声明与 `imageAgent.database` 同一物理 Image/Asset owner 的独立 `supply_asset_runtime` pool，最多8连接；API、worker、Asset 角色仍分离。已有 Asset 初始化/授权/启动校验不变。
 - Supply 是可选消费者。有 Supply 时其 Asset `DatabaseConfig` 必须与 image 的 Asset 配置完整一致，装配共用这一原窄 Asset pool；不开第二 owner/pool。无 Supply 时只打开 image 的该 Asset pool，不构造 Supply worker、官方应用或平台 adapter。
@@ -250,36 +230,23 @@ Threat Model沿已有#487/#503及当前Source/Asset/Store边界：不可信浏�
 - SourceMedia 与同根手动替换依赖当前 Product/Collections、current IAM 和既有 immutable storage，不以 Supply/正式应用为前置。保持现文件、权限、SSRF、不可覆盖与真实字节读回要求。
 - 不新增数据库、schema、状态、财务、准入回执、外部副作用、IAM 或通用启动/验收框架。不包装历史单图 overlay；此前无完整模式实例，使用当前明确 manifest，不新增旧配置兼容路径。
 
-contract → implementation → injection → consumer：当前 source/Review/组织执行授权与 Asset contracts → HTTP 有界原 owner 构造 → full ImageAgent 注入；有 Supply 时注入其已批准 ports → 采集通用面板/原 Supply 面板与 worker。前后端仅按实际规则配置开放平台选择；generic 仍无发布合规声称。
-
-验证限于本阻碍：先保留上述 RED，再验证无官方应用的 generic 配置/独立 Asset 角色与生命周期；错误角色、不同物理 owner、与其它 owner 混池拒绝；有 Supply 的单 Asset pool 与原 worker 保留；未接入平台来源/规则拒绝；当前来源授权/Asset 选择及 SourceMedia 不变量使用已有测试。其余冻结的状态/计费/UNKNOWN/恢复证据不重跑全局矩阵。2026-10-10 本增量经对应独立检查明确达到 IMPLEMENTATION_READY；仅对该启动 BLOCKER 进入正式装配修复，原冻结合同保持有效。
-
-Legacy decision: **EXTRACT | RETIRE**。抽取当前合格计划/逐图 effect/文件校验/资源计费/回执行为到正确 owner；不 Wrap 已退休 root ListingKit、Task-first 或旧 Service，不增加双读/双写/第二事实源、旧数据迁移或 compatibility。
-
-2026-10-09已按AGENTS完成两轮正常独立架构评审，技术设计收束为IMPLEMENTATION_READY。R1配置准入BLOCKER已由§7.2整套事务准入回执解除；R1的批准ACK/cancel、set digest/持久化、官方位置映射、Asset CAS/replay及多来源proof接缝为IMPLEMENTATION_TEST，正式实现与必要测试内收敛，不重开全局设计。正式实现使用本Delivery Batch一个Writer/分支/主要PR；复用现PG/Temporal/provider fixtures，不建设runner/验收平台。评审候选合同SHA256为417e65c9fdd0f1705d5e0a174fe63efc8647b78f36f532ffcc47035dcdb7179c；本次状态标记和R2提出的非阻塞停用文案清理不新增合同边界。
-
-最终交付检查包括完整用户路径、准确diff/当前运行组合、权限/错误副作用/数据保存。架构独立review已完成；正式实现进度与开发检查证据记录在#612/PR#616，设计准入不代表完整用户链或产品验收。最终交付检查、付费provider、真实平台与用户验收仍**NOT_RUN**。无合并、关单、共享/生产部署或真实数据授权。
+原装配验证沿 #612/#616，不把工程交付等同于当前实例、真实模型或用户验收。
 
 ### 8.2 受控试用的生成物实际字节读取（Reuse Existing Architecture / Ready）
 
-2026-10-10 用户明确选择“先用受控响应跑通完整流程”。既有 IsolatedTrialGeneratedURLPolicy 只允许配置 localhost 下经验证的精确生成物 key，明确不允许任意网络下载；generic material 的公网探测会拒绝该生成物，阻塞试用的预览/保存。对应独立复核分类为 IMPLEMENTATION_TEST，现 owner/合同足以覆盖，不需重开全局架构。
+原受控试用的 localhost URL 阻碍及复核见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/product-image-agent.md#L265-L269)；精确批准工件读取合同保持：
 
 复用当前 Image/Asset 候选核验、原不可变批准回执、canonical published-key 与 ImmutableObjectStore.ReadObject。MaterialTargetResolver 对已经 service 核实的生成候选/已批准生成物走独立只读 owner port：source tenant、原 Run/revision/slot/attempt/hash 与规范 published key、配置 PublicBase 精确匹配后，从当前 immutable owner 读取真实字节，继续原大小、完整解码、hash/尺寸校验。已批准素材可能由同企业其它成员生成，原 URL/身份必须来自已核实批准回执，不以当前 actor 重写原 owner key。API 预览和 worker 保存注入同一 port；没有 port 或证据拒绝，不回落到 URL 下载。原图仍走公共 HTTPS/SSRF 读取；手动素材保留已有 immutable storage 读取。没有任意 key/URL 的用户入口，也没有 localhost 下载豁免。
 
-仅补当前用户完整受控试用所需读取接线；不改变 schema、canonical owner、权限政策、批准事务、生成/计费状态、UNKNOWN、恢复或 provider POST。复用现 S3 uploader/worker object-store bridge；不得增加存储框架或验收 runner。验证为原 local generated URL 拒绝 RED，精确 key 读取/跨企业及身份/hash/key漂移拒绝、原图私网拒绝、真实字节损坏拒绝的有界 GREEN，以及 API/worker 同 port 和实际受控完整流程。独立评审已给上述最小边界，Issue 记录为 Reuse Existing Architecture / Ready 后实施；真实模型质量和用户验收保留 NOT_RUN。
 ### 8.3 受控启动发现的配置和报价接线修复
 
 Design Basis: Reuse Existing Architecture / Ready。完整 GRSAI 模式只消费当前企业凭据 owner；通用 worker 配置的全局 OpenAI 密钥校验不属于这条运行路径。专用配置加载仅检查当前 Image worker 数据库目标和有界角色，Generation/Admission/immutable storage 的完整校验仍由现有完整模式组合承担。计划报价读取同一已批准 worker 只读凭据能力，再返回已绑定的配置元数据；不增加 API 数据库凭据权限，不向客户端返回密钥，不创建新 owner、schema、状态、恢复或计费规则。验证：无全局 OpenAI key 的专用配置可加载；错 owner/角色仍拒绝；用真实隔离角色复现旧报价失败，并跑通原计划确认路径。
 
 ### 8.4 当前 Product 只读消费者的启动阻碍（IMPLEMENTATION_READY）
 
-受控实例实际启动失败于 `build full image Product context: review unavailable`。§8.1 所需快照/AppliedPublicationLookup 被误装配为完整 Review 写服务，且 acquisition 的 capability grants 只有 Supply 能获得 `product_title_proposals` SELECT。这是核心通用完整路径无法启动的 BLOCKER；不代表需要开放标题写操作或平台功能。
+原 Product 只读接线启动失败与复核见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/product-image-agent.md#L276-L282)；保留原窄读取和权限合同：
 
 最小修正复用已批准当前 Product owner 的两个只读合同：有界 Catalog snapshot reader 和 Review repository 的 AppliedPublicationLookup，不构造 Review producer/service，也不要求读取 `product_title_operations`。现 acquisition RuntimeCapabilities 增加显式 ImageSets 标志，仅在完整图片消费者存在时准入现有 `product_title_proposals` SELECT；所有共用 Product pool 的现消费者按一致 capability 校验。Supply 的原权限不变；ImageSets 不授予 Review INSERT/UPDATE、operations SELECT 或平台表权限。初始化仍只对明确空专用数据库安装已有 Review schema；无请求时 DDL、无新表/owner/事实/状态/迁移。
-
-原 live source 权限、actor/member、Apply lineage、bounded bytes 与租户检查保持；同一个冻结完整图片 Must 所需只读接线，没有新产品范围。先以真实隔离 narrow role 复现启动失败，再检查原始快照与现 Apply lineage 可读、额外写权限和未准入读取拒绝，最后完成实际页面流程。本增量经对应高风险边界检查后才修改正式接线，不重开全局架构。
-
-2026-10-10 现独立 Reviewer 对 §8.3/§8.4 的对应高风险边界检查明确达到 IMPLEMENTATION_READY，无新 BLOCKER。检查文档 SHA256 为 7B615DACCB6B7ED5DA5BAAB1474AB96DDB9CCEF5BB62F468DD3FBD4AAFF69D5B；本状态标记不改变合同。仅准入上述最小实现，权限测试、受控完整流程和用户验收分别取得实际证据。
 
 ### 8.5 刷新后的部分重生成模板读取（Reuse Existing Architecture / Ready）
 
@@ -287,22 +254,11 @@ Design Basis: Reuse Existing Architecture / Ready。完整 GRSAI 模式只消费
 
 ## 9. 图片任务并行时的 Skill 使用事务与容量（#1641）
 
-**Independent Architecture / IMPLEMENTATION_READY。** 运营同时处理多件商品时，报价、确认、生图、配置读取和结果采用应有明确的等待期限。本批唯一方案是缩短纯读取事务、为必要的嵌套连接预留容量，并保留现行 Skill 停用保证。依据为 [#1641](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1641)、本页 §6、§7.2、§7.6、[官方标题与图片方法产品决定](../../../product/final-ui-ia-authority.md#官方标题与图片方法2026-10-18-用户批准)及 [已完成的复现与方向复核](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1646#pullrequestreview-6056394884)。Legacy decision 为 N/A。范围包括商品图组的配置、Skill 使用、现有 ImageAgent worker 装配及原请求的容量反馈。真实供应商、发布、页面改版、通用调度及标题/Chat Skill 语义在范围外。
+**现行 Skill 事务与容量增量。** [#1641](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1641) / [#1646](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1646) 已合并限定实现；目标是缩短纯读取事务、为必要嵌套连接预留容量，保留原 Skill 停用保证。原准入、范围及证据见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/product-image-agent.md#L290-L290)。§9.2–§9.4 保留原合同，不由本次文档收敛改变。
 
 ### 9.1 根因与复现
 
-[PR #1631](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1631) 记录了 5 个活动 Skill/image 操作占满 5 个连接、灰色计划停在派发前。试用将原池上限调到 8。源码基线为 `5edddae5834842e6c6d1aec4e654a2afa1405d93`。当前应用把同一个 `configurationDB` 交给 Skill、配置和 worker 的模式/来源重验。图片 API、worker 的效果库角色、商用结算和 Asset 另有各自的连接池。 [装配](../../../../internal/app/httpapi/image_set_application.go) · [运行入口](../../../operations/product-image-agent.md)
-
-`AcquireUseForTarget` 用一个连接开启事务，对 `organization_agents` 中的图片 Agent 行和 `skill_capability.skills` 中的 Skill 行取得 `FOR SHARE`，并通过该锁保护精确版本读取。生成和图位报价在外围函数退出时才释放。进入 `GenerateQuotedSlot` 后，来源、用量、授权、配置、派发与获取供应商结果可能跨越多个 owner。生成授权复核会进入 `modeBoundImageContexts` 等原消费者。准备和确认也会在外层 Skill 事务持有期间对配置池另开事务。采用路径为不同 Skill ref 逐个借连接，跨来源组合存在单请求耗尽的风险，尚未在本轮执行该路径。 [Skill 准入](../../../../internal/integration/persistence/skill/use.go) · [生成](../../../../internal/imageagent/generation_execution.go) · [图片集消费者](../../../../internal/imageagent/image_set_service.go) · [采用](../../../../internal/imageagent/assetpublication/image_set_candidate.go)
-
-隔离复现使用 PostgreSQL 16.16，应用池 `MaxOpen=2 / MaxIdle=2`，只用于取证的独立会话上限 1。用原 `GenerationExecution`、`skillimage.Context`、PostgreSQL Skill/AgentConfiguration Store 和现有 Run/GenerationFact/Resource 测试夹具。两次场景均由不同 Run 驱动，首个 Run 通过原派发 CAS 进入进程内模拟供应商，第二个 Run 在真实 Skill 准入后的测试注入点调用真实 `ReadAgent`。一个场景卡在 `QuoteSlot → PrepareProvider`，另一个卡在 `GenerateQuotedSlot → RevalidateProvider`。测试以渠道通知派发和进入查询，以 `DB.Stats` 判断等待成立。独立配置读取期限设为 350ms。
-
-| 场景 | 持有和等待 | 取消后 |
-| --- | --- | --- |
-| 慢供应商下 A 生图、B 图位报价 | 2/2 个连接在用，2 个 PG 会话事务内空闲。两个 `FOR UPDATE NOWAIT` 探针分别在 Agent、Skill 行返回 `55P03`。B 和独立查询令 `WaitCount` 增 2，独立读取超时。 | 取消 B 后在用数降为 1，配置读取成功。取消 A 后在用数为 0，A 保留 `UNKNOWN`，相同 attempt 重入后模拟发送计数仍为 A=1、B=0。 |
-| 慢供应商下 A 生图、B 生图复核 | 同上。B 已准备效果和资源预留，卡在测试注入的配置复核，未取得发送许可。 | B 为 `GenerationNoEffect`，预留 `released`。A 为 `UNKNOWN`，归还连接并重入后发送计数仍为 A=1、B=0。 |
-
-测试命令为 `go test ./internal/imageagent/store -run '^TestIssue1641SharedSkillPoolSpike$' -count=1 -v`，两个子用例通过。效果和资源夹具使用临时 SQLite，来源字节、IAM 和供应商为测试替身。配置读取注入到真实方法的回调接缝，未经完整 HTTP 装配、Temporal 或真实供应商网络。这证明真实 Skill 事务占用配置池及两条生图相关消费者的等待条件。整套报价、采用、异步轮询、实际流量容量和修复后的表现尚待执行。临时夹具、命令与日志摘要在 Draft PR 记录，源码不进入仓库。
+原两连接 PostgreSQL 隔离复现、锁等待、取消与零重复发送证据见 [原冻结合同与历史证据](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/ai/product-image-agent.md#L294-L305)；原慢操作持 Skill 事务并占用共享配置池，嵌套查询导致容量不足。该证据不是当前生产容量测量或新并发承诺。
 
 ### 9.2 事务生命周期和原派发许可
 
