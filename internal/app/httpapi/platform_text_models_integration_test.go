@@ -320,8 +320,10 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 	_, err = prices.Publish(ctx, "platform", uuid.NewString(), d.PlatformPricesInput{ExpectedRevision: d.NoRevision, Prices: refs})
 	require.NoError(t, err)
 	revision := d.NoRevision
+	var publicationKey string
 	publish := func(model, price string, organizations []string) (int, []byte) {
-		return request("publication", connection, uuid.NewString(), struct {
+		publicationKey = uuid.NewString()
+		return request("publication", connection, publicationKey, struct {
 			qualified.PlatformPublishInput
 			ExpectedMemberID string `json:"expectedMemberId"`
 		}{ExpectedMemberID: actor.EffectiveMemberID, PlatformPublishInput: qualified.PlatformPublishInput{
@@ -354,7 +356,16 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 		})
 	}
 	require.NoError(t, qualified.ValidatePlatformTextEvidence(platform.TextEvidence))
-	accept(publish(models[0], refs[0].ID, []string{"org-a"}))
+	status, body = publish(models[0], refs[0].ID, []string{"org-a"})
+	accept(status, body)
+	require.NotContains(t, string(body), "productPlanningContract")
+	status, body = request("publication-receipt", connection, publicationKey, nil)
+	require.Equal(t, http.StatusOK, status, string(body))
+	require.NotContains(t, string(body), "productPlanningContract")
+	status, body = request("list", "", "", nil)
+	require.Equal(t, http.StatusOK, status, string(body))
+	require.Contains(t, string(body), models[0])
+	require.NotContains(t, string(body), "productPlanningContract")
 	options, err = service.TextChoices(ctx, "org-a")
 	require.NoError(t, err)
 	require.Len(t, options.Options, 1)

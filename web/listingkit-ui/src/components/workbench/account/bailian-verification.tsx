@@ -21,7 +21,7 @@ const resultMessages = {
 };
 const checkTime = new Intl.DateTimeFormat("zh-CN",{dateStyle:"short",timeStyle:"medium"});
 
-type Props = {scope:ModelRouteScope; member:string; connectionId:string; revision:string; canStart:boolean; shortTaskAvailable?:boolean; productPlanningAvailable?:boolean};
+type Props = {scope:ModelRouteScope; member:string; connectionId:string; revision:string; canStart:boolean; shortTaskAvailable?:boolean};
 
 const modes = {
  standard:{operation:"bailian-verification", label:"标准调用", start:"验证调用", reread:"重新读取验证结果", dialog:"验证千问调用", pending:"待核对调用和用量",
@@ -38,7 +38,7 @@ export function BailianVerification(props:Props) {
  return <>
   <VerificationMode {...props} mode="standard"/>
   {props.shortTaskAvailable && <VerificationMode {...props} mode="shortTask"/>}
-  {props.productPlanningAvailable && <VerificationMode {...props} mode="productPlanning"/>}
+  <VerificationMode {...props} mode="productPlanning"/>
  </>;
 }
 
@@ -97,6 +97,8 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
   }
  }
 
+ // Confirm support through a valid read. Older backends do not have this route.
+ if (productPlanning && !result) return null;
  return <section className={styles.stack} aria-label={config.label}>
   {sending && <p role="status">正在验证调用…</p>}
   {result && result.status!=="not-started" && <p role="status">{result.status==="verified" ? config.verified : resultMessages[result.status]}</p>}

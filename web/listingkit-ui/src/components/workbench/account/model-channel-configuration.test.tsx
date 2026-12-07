@@ -3,6 +3,7 @@ import {act,cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
+import {BailianVerification} from "./bailian-verification";
 
 function prepare() {
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true;}});
@@ -60,7 +61,7 @@ it("starts Bailian verification explicitly and rereads the original result after
    const result=submitted?{connectionId,status:"unconfirmed",normal:{inputTokens:50,outputTokens:20,referenceCostMicros:1100}}:{connectionId,status:"not-started"};
    return Response.json({organizationId:scope.organizationId,result});
   }
-  return Response.json({organizationId:scope.organizationId,canWrite:true,bailianResponsesRegistration:true,bailianVerificationAvailable:true,bailianShortTaskVerificationAvailable:true,bailianProductPlanningVerificationAvailable:true,channels:[{connection,publication,revision:"draft"}],organizations:["org-a"]});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,bailianResponsesRegistration:true,bailianVerificationAvailable:true,bailianShortTaskVerificationAvailable:true,channels:[{connection,publication,revision:"draft"}],organizations:["org-a"]});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
@@ -90,6 +91,24 @@ it("starts Bailian verification explicitly and rereads the original result after
  expect(await screen.findByText(/planning-revision/)).toBeVisible();
  expect(screen.queryByRole("button",{name:"验证商品规划格式"})).not.toBeInTheDocument();
  expect(fetch.mock.calls.filter(([url,init])=>url.endsWith("/bailian-product-planning-verification")&&init?.method==="POST")).toHaveLength(1);
+ client.clear();
+});
+
+it("retains both existing verification modes when the backend lacks the new route",async()=>{
+ const client=prepare(),connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const fetch=vi.fn(async(url:string)=>{
+  if(url.endsWith("/bailian-product-planning-verification"))return new Response("404 page not found",{status:404});
+  const result={connectionId,status:"not-started",...(url.endsWith("/bailian-short-task-verification")?{mode:"short-task"}:{})};
+  return Response.json({organizationId:scope.organizationId,result});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><BailianVerification scope={scope} member="member" connectionId={connectionId} revision="1" canStart shortTaskAvailable/></QueryClientProvider>);
+ expect(await screen.findByRole("button",{name:"验证调用"})).toBeEnabled();
+ expect(await screen.findByRole("button",{name:"验证短任务模式"})).toBeEnabled();
+ await waitFor(()=>expect(client.getQueryState(["model-services",scope,
+  "/platform-channels/"+connectionId+"/bailian-product-planning-verification","1"])?.status).toBe("error"));
+ expect(screen.queryByRole("region",{name:"商品规划格式"})).not.toBeInTheDocument();
+ expect(screen.queryByText("暂时无法读取验证结果。")).not.toBeInTheDocument();
  client.clear();
 });
 

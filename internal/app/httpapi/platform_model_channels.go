@@ -224,6 +224,9 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			credentialHTTPFailure(c, err)
 			return
 		}
+		for index := range rows {
+			rows[index].Publication = platformChannelResponse(rows[index].Publication)
+		}
 		out["canWrite"] = authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
 		out["channels"], out["organizations"] = rows, service.CatalogOrganizations()
 		if service.GRSaiResponsesRegistration {
@@ -239,7 +242,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			out["bailianResponsesOrganizations"] = service.CatalogResponsesOrganizations()
 		}
 		if service.CanVerifyBailian() {
-			out["bailianVerificationAvailable"], out["bailianShortTaskVerificationAvailable"], out["bailianProductPlanningVerificationAvailable"] = true, true, true
+			out["bailianVerificationAvailable"], out["bailianShortTaskVerificationAvailable"] = true, true
 		}
 		c.JSON(200, out)
 	case "create":
@@ -284,7 +287,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			modelRouteFailure(c, err)
 			return
 		}
-		out["revision"], out["result"] = r.ID, r.Payload.PlatformChannel
+		out["revision"], out["result"] = r.ID, platformChannelResponse(r.Payload.PlatformChannel)
 		c.JSON(200, out)
 	case "credentials", "credential-receipt":
 		var result credential.ManagementResult
@@ -300,6 +303,20 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		}
 		respond(result, err)
 	}
+}
+
+// The qualification marker is persisted by the publication owner. Keep it
+// out of the management response without changing the stored publication.
+func platformChannelResponse(channel *d.PlatformChannel) *d.PlatformChannel {
+	if channel == nil || len(channel.TextModels) == 0 {
+		return channel
+	}
+	view := *channel
+	view.TextModels = slices.Clone(channel.TextModels)
+	for index := range view.TextModels {
+		view.TextModels[index].ProductPlanningContract = ""
+	}
+	return &view
 }
 
 func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id authidentity.AuthenticatedIdentity, action string, out gin.H) {

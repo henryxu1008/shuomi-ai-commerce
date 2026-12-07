@@ -381,8 +381,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     <p>{evidenceMissing?"当前渠道或 API Key 缺少适用的调用及业务用途核对。":"已有当前 API Key 的核对记录，开放时还会检查所选企业的用途。"}</p>
     {bailianText&&list.data.bailianVerificationAvailable&&<BailianVerification key={id+":"+connection.revision}
      scope={scope} member={member} connectionId={connection.connectionId} revision={connection.revision}
-     shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable}
-     productPlanningAvailable={list.data.bailianProductPlanningVerificationAvailable} canStart={textWrite&&!blocked&&!!linkedPrice}/>}
+     shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={textWrite&&!blocked&&!!linkedPrice}/>}
    </section>}
    <section className={styles.history} aria-label="型号开放企业">
     <h3>开放企业</h3>
@@ -421,8 +420,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      {list.data.canWrite&&<Button variant="outline" disabled={blocked||!connection.enabled} onClick={()=>openTextModel(row,Date.now,item.model)}>设置 {item.model}</Button>}
      {bailianText&&list.data?.bailianVerificationAvailable&&<BailianVerification
       key={id+":"+connection.revision} scope={scope} member={member} connectionId={id} revision={connection.revision}
-      shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable}
-      productPlanningAvailable={list.data.bailianProductPlanningVerificationAvailable} canStart={list.data.canWrite&&!blocked&&connection.enabled&&connection.keyPresent&&!!item.priceId}/>}
+      shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={list.data.canWrite&&!blocked&&connection.enabled&&connection.keyPresent&&!!item.priceId}/>}
     </div>)}
    </section>:<p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {organizationCount} 家企业开放</p>}
    <div className={styles.actions}>
