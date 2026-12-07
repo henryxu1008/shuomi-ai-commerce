@@ -73,6 +73,7 @@ type ProductAgentDependencies struct {
 	Enabled                  bool
 	ContentOnly              bool
 	ContentTitleOnly         bool
+	ProjectContentADK        bool
 	AllowedOrganizationIDs   []string
 	Limits                   agent.Limits
 	// Code-owned transport injection for isolated protocol fixtures; never

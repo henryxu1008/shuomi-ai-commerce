@@ -77,6 +77,10 @@ func (r *revocableOwnProductReader) ReadItemForExecution(ctx context.Context, pr
 	return reader.ReadItemForExecution(ctx, proof, id)
 }
 
+func TestADKProjectContentUsesOriginalOwners(t *testing.T) {
+	testProductAgentOwners(t, "own content chat qwen daily adk")
+}
+
 func TestChatContentTasksUseOriginalOwnersForMultipleSources(t *testing.T) {
 	for _, mode := range []string{"content flow chat", "own content chat", "own content chat full_access", "full runtime content flow chat", "full runtime own content chat", "full runtime content flow chat mini", "full runtime content flow chat managed-mini", "content flow chat managed-compatible", "own content chat qwen pilot", "own content chat qwen pilot oversize", "own content chat qwen pilot insufficient", "own content chat qwen daily"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })

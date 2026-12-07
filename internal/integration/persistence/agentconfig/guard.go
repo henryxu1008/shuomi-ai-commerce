@@ -57,6 +57,16 @@ func (g *Guard) Claim(ctx context.Context, initial agent.Record, expected uint64
 	if e != nil || mode.Subject.Subject.Kind != agentconfig.RegisteredAgentSubject || mode.Subject.Subject.ID != snap.AgentID || mode.Subject.Definition.Version != snap.AgentVersion || mode.Binding.RequestKey != command.Key || mode.Binding.ContextKind != command.Binding.ContextKind || mode.Binding.ContextID != command.Binding.ContextID {
 		return agent.Record{}, false, agentconfig.ErrConflict
 	}
+	switch command.RuntimeVersion {
+	case "":
+	case agent.RuntimeADKV1:
+		if snap.AgentID != agentconfig.ContentAgentID || mode.Mode != agent.ModeDefault ||
+			!agentconfig.ProjectContentADKEligible(command) {
+			return agent.Record{}, false, agentconfig.ErrConflict
+		}
+	default:
+		return agent.Record{}, false, agentconfig.ErrConflict
+	}
 	if command.ScriptSelected() && mode.Mode != agent.ModeDefault && mode.Mode != agent.ModeReadOnly {
 		return agent.Record{}, false, agent.ErrManualReviewRequired
 	}

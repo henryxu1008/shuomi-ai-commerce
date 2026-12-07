@@ -85,3 +85,26 @@ func ScopedContentProfileForPrompt(profile aicapability.ModelProfile, prompt str
 	}
 	return profile
 }
+
+// UsesFixedContentPreRead identifies the existing Workbench read-first path.
+func UsesFixedContentPreRead(request agent.Request) bool {
+	return (request.PromptVersion == BailianScopedContentPromptVersion || IsBailianProjectSellingPointsPrompt(request.PromptVersion)) &&
+		request.WorkbenchContextRef.Valid() && request.Binding.ContextKind == "own_product" &&
+		request.Binding.TargetPlatform == "product" && request.ContentSelection.Valid() &&
+		request.SkillVersionRef.Absent() && request.ScheduledSource.Absent()
+}
+
+// ProjectContentADKEligible narrows the admitted read-first path to the A1
+// contract. The caller supplies a managed project admission and the Store
+// enforces the original mode at the snapshot boundary.
+func ProjectContentADKEligible(request agent.Request) bool {
+	if !request.ManualReviewOnly || !request.ValidContentSelection() || !UsesFixedContentPreRead(request) ||
+		!request.ValidScript() || request.ScriptSelected() {
+		return false
+	}
+	if request.ContentSelection.TitleOnly() {
+		return request.PromptVersion == BailianScopedContentPromptVersion
+	}
+	return request.ContentSelection.SellingPointsOnly() &&
+		aicapability.BailianShortSellingPointsCount(BailianProjectSellingPointsPolicyForPrompt(request.PromptVersion)) != 0
+}

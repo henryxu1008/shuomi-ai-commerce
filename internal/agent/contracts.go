@@ -113,7 +113,15 @@ func ValidID(s string) bool {
 
 // Scope comes from the current authorizer, never model or browser payload.
 type Scope struct{ OrganizationID, ActorID string }
+
+// RuntimeVersion is frozen with the execution request. An absent version
+// always selects the original runtime, including for tasks without a run.
+type RuntimeVersion string
+
+const RuntimeADKV1 RuntimeVersion = "eino-adk-v1"
+
 type Request struct {
+	RuntimeVersion               RuntimeVersion                  `json:",omitzero"`
 	ScriptDescriptor             ScriptDescriptor                `json:",omitzero"`
 	ScheduledSource              ScheduledSourceRef              `json:",omitzero"`
 	WorkbenchContextRef          WorkbenchContextRef             `json:",omitzero"`

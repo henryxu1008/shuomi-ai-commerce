@@ -97,6 +97,10 @@ func snapshotView(row snapshotRow) (agentconfig.Snapshot, error) {
 // normalized copy reuses existing structural checks, never leaves this helper
 // and cannot become an executable request or rewrite a stored snapshot.
 func validStoredTextConfiguration(v agentconfig.Snapshot) bool {
+	if v.Request.RuntimeVersion != "" && (v.Request.RuntimeVersion != agent.RuntimeADKV1 ||
+		v.AgentID != agentconfig.ContentAgentID || !agentconfig.ProjectContentADKEligible(v.Request)) {
+		return false
+	}
 	if v.ImageAnalysis != nil {
 		return v.ImageAnalysis.Valid(agentconfig.StartCommand{Scope: v.Scope, MemberID: v.MemberID, ExpectedModeRevision: v.ExpectedModeRevision, AgentID: v.AgentID, AgentVersion: v.AgentVersion, KnowledgeBaseID: v.KnowledgeBaseID, Template: v.Template, Request: v.Request, ExecutionModelProfile: v.ExecutionModelProfile})
 	}
@@ -140,7 +144,7 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 	}
 	identity := agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}
 	modeRevision, modeErr := agentconfig.ParseModeRevision(c.ExpectedModeRevision)
-	if !identity.Valid() || modeErr != nil || !c.Request.ModeSnapshotRef.Absent() {
+	if !identity.Valid() || modeErr != nil || !c.Request.ModeSnapshotRef.Absent() || c.Request.RuntimeVersion != "" {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	if c.AgentID == agentconfig.ImageAgentID && c.ImageAnalysis == nil {
@@ -254,6 +258,10 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		}
 		request := c.Request
 		request.ModeSnapshotRef = mode.Ref()
+		if c.AdmitProjectContentADK && c.AgentID == agentconfig.ContentAgentID && mode.Mode == agent.ModeDefault &&
+			agentconfig.ProjectContentADKEligible(request) {
+			request.RuntimeVersion = agent.RuntimeADKV1
+		}
 		result = agentconfig.Snapshot{ID: uuid.NewString(), Scope: c.Scope, MemberID: c.MemberID, ExpectedModeRevision: c.ExpectedModeRevision, AgentID: c.AgentID, AgentVersion: c.AgentVersion, KnowledgeBaseID: c.KnowledgeBaseID, Epoch: decimal(a.ActivationEpoch), AgentRevision: decimal(a.Revision), Template: c.Template, Request: request, ExecutionModelProfile: c.ExecutionModelProfile, ImageAnalysis: c.ImageAnalysis}
 		raw, e := json.Marshal(result)
 		if e != nil || len(raw) > 8192 {

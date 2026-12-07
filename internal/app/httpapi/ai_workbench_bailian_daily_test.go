@@ -329,6 +329,10 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 						}, input.History)
 						count = 2
 						answer = `{"mode":"READY","text":"生成两条英文卖点供审核，核验来源保护"}`
+					case "生成一条英文卖点供审核":
+						require.True(t, countedPlan)
+						count = 1
+						answer = `{"mode":"READY","text":"生成一条英文卖点供审核"}`
 					case "重新生成两条英文卖点供审核":
 						require.True(t, countedPlan)
 						count = 2
@@ -343,7 +347,9 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				}
 				require.Contains(t, wire.Input, `"title":true`)
 				require.Contains(t, wire.Input, `"targetLanguage":"en-US"`)
-				if strings.Contains(wire.Input, "只写英文标题，供我审核") {
+				if input.History[len(input.History)-1][1] == "生成英文标题，先询问资料用法" {
+					answer = `{"mode":"READY","text":"拟写英文标题前确认资料用法"}`
+				} else if strings.Contains(wire.Input, "只写英文标题，供我审核") {
 					answer = `{"mode":"READY","text":"根据已选资料拟写英文标题"}`
 				} else {
 					answer = `{"mode":"CLARIFY","text":"需要突出现有标题的哪项商品信息？"}`
@@ -392,12 +398,15 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		case 500:
 			require.Contains(t, wire.Input, "RemainingDecisions")
 			if len(wire.Text) != 0 {
+				onePoint := strings.Contains(wire.Input, "生成一条英文卖点供审核")
 				unobserved := strings.Contains(wire.Input, "核验来源保护")
 				countedOutput := unobserved || strings.Contains(wire.Input, "重新生成两条英文卖点供审核")
 				expectedFormat := aicapability.BailianProjectSellingPointsTextFormat
 				if countedOutput {
 					expectedFormat = aicapability.BailianSellingPointsFormat(aicapability.BailianProjectTwoSingleSourceSellingPointsPolicy)
 					require.Contains(t, wire.Instructions, `set evidence_ids to ["S1"]`)
+				} else if onePoint {
+					expectedFormat = aicapability.BailianSellingPointsFormat(aicapability.BailianProjectOneShortSellingPointPolicy)
 				} else if strings.Contains(wire.Input, "核验卖点回执待定") {
 					expectedFormat = aicapability.BailianSellingPointsFormat(aicapability.BailianProjectTwoShortSellingPointsPolicy)
 				}
@@ -413,6 +422,16 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 					answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":["unobserved-source"],"unresolved":[]}`
 					break
 				}
+				if onePoint {
+					body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
+					require.NoError(t, err)
+					var candidate agent.Action
+					require.NoError(t, json.Unmarshal([]byte(ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "selling_points")), &candidate))
+					source, err := json.Marshal(candidate.Candidate.Changes[0].EvidenceIDs)
+					require.NoError(t, err)
+					answer = fmt.Sprintf(`{"mode":"PROPOSE","selling_points":["600 mL capacity"],"evidence_ids":%s,"unresolved":[]}`, source)
+					break
+				}
 				if !countedOutput {
 					answer = `{"mode":"PROPOSE","selling_points":"incorrect type","evidence_ids":[],"unresolved":[]}`
 					break
@@ -423,7 +442,10 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
 				require.NoError(t, err)
 				answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "description")
-			} else if strings.Contains(wire.Input, "根据已选资料拟写英文标题") {
+			} else if strings.Contains(wire.Input, "拟写英文标题前确认资料用法") && !strings.Contains(wire.Input, "Use only recorded title facts.") {
+				require.Contains(t, wire.Input, "product.canonical.inspect")
+				answer = `{"Kind":"interrupt","Unresolved":["请确认只使用已保存商品资料。"]}`
+			} else if strings.Contains(wire.Input, "根据已选资料拟写英文标题") || strings.Contains(wire.Input, "Use only recorded title facts.") {
 				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
 				require.NoError(t, err)
 				answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "title")
