@@ -273,17 +273,17 @@ audit_unavailable、dependency_unavailable、model_outcome_unknown、checkpoint_
 
 | 批次 | 当前实际消费者 | 迁移责任与结果 |
 | --- | --- | --- |
-| A1 | [项目当前商品步骤](../../internal/app/httpapi/project_execution.go) → [Workbench 确认和执行](../../internal/app/httpapi/ai_workbench_application.go) → [商品内容运行选择](../../internal/app/httpapi/product_content_application.go) | 先迁已准入且实际走固定预读的 title-only 和精确 1／2 条卖点合同。走同一批准、执行、结果和审核入口，具体分支见下文。 |
+| A1 | [项目当前商品步骤](../../internal/app/httpapi/project_execution.go) → [Workbench 确认和执行](../../internal/app/httpapi/ai_workbench_application.go) → [商品内容运行选择](../../internal/app/httpapi/product_content_application.go) | 先迁已准入、原模式为默认人工审核且实际走固定预读的 title-only 和精确 1／2 条卖点合同。走同一批准、执行、结果和审核入口，具体分支见下文。 |
 | A2 | [采集标题](../../internal/app/httpapi/product_agent_title_runtime.go)、其余标题/商品内容配置、商品描述、脚本等现有合同 | 先完成其余标题入口，再按原功能迁其余商品内容。保留受限动态读取、反馈恢复、脚本沙箱和人工采用。专用标题试用继续用其自己的准入和配额。 |
 | B | [刊登资料](../../internal/app/httpapi/listing_materials_application.go)、[市场研究](../../internal/app/httpapi/market_research_application.go)、[选品](../../internal/app/httpapi/product_selection_application.go)、[经营诊断](../../internal/app/httpapi/shop_diagnosis_application.go) | 迁现有受限工具、领域提案和校验；验证动态工具循环；不借迁移扩大调研覆盖、外部副作用或已批准业务范围。 |
 | C | [自有商品整理](../../internal/app/httpapi/own_product_intake.go)、[单图视觉意见](../../internal/app/httpapi/image_analysis_application.go) | 两者也实际消费旧通用 Runtime；核对多模态输入、同一调用/图像限制及 DomainValidator，满足原合同后共用迁移后的运行机制。不能因只迁文本而遗漏共享 Runtime 消费者；不是 ImageAgent 生图 workflow。 |
 | 不迁 | Workbench 的直接 Chat/计划/意图等受治理模型调用，ImageAgent/Marketplace/Temporal 原业务流程 | 这些不是旧通用 Agent 执行器本身；保留各自运行合同。Workbench 通过原业务任务入口消费已迁移 Agent。 |
 
-A1 验收走现有项目当前商品步骤的正常 Workbench 入口。运营选择已保存自有商品，确认标题或卖点方案，任务保存精确请求后调用 `workbenchExecution.startTask`。读取和反馈走[原任务操作](../../internal/app/httpapi/ai_workbench_tasks.go)，审核走原 Review。A1 用现有执行配置认定入口资格，继续校验项目步骤、冻结范围和商品版本。已进入同一路由的其他任务（如定时、技能、脚本或其他字段组合）不自动迁入 A1。
+A1 验收走现有项目当前商品步骤的正常 Workbench 入口。运营选择已保存自有商品，确认标题或卖点方案，任务保存精确请求后调用 `workbenchExecution.startTask`。读取和反馈走[原任务操作](../../internal/app/httpapi/ai_workbench_tasks.go)，审核走原 Review。A1 用现有执行配置认定入口资格，继续校验项目步骤、冻结范围和商品版本。在原 AgentConfig 首次冻结时，只有同一事务取得的原执行模式为 `ModeDefault` 才可冻结 ADK 版本。原 FullAccess、AutoApprove 等其他已批准模式继续使用相应原执行路径；该切片不更改用户的执行模式、原采用权限或 Review 的授权规则。已进入同一路由的其他任务（如定时、技能、脚本或其他字段组合）不自动迁入 A1。
 
 | A1 冻结合同 | 现路径与用量 | 必须保留的分支 |
 | --- | --- | --- |
-| 项目商品步骤，title-only，已准入且当前走固定商品预读的配置 | 普通确认 → 原 Content Agent 的预读路径。已读资料充分且候选有效时，验收一次 canonical read、一次受治理生成。运行上限取原冻结请求。 | 通用标题内容合同仍可按原资格请求有界来源读取、反馈或显式修正。若对应分支尚未接通，整个该配置继续由原执行器服务；不得给同一请求动态换 Runtime，也不得把合法分支改为错误。 |
+| 项目商品步骤，title-only，已准入且当前走固定商品预读的配置 | 普通确认 → 原 Content Agent 的预读路径。已读资料充分且候选有效时，验收一次 canonical read、一次受治理生成。运行上限取原冻结请求。 | 原标题合同允许的来源读取映射到下面的固定 ADK 工具边界。保留反馈和原修正策略。首个成功范例只用商品预读和一次生成；资料不足时仍可在原权限和剩余预算内补读来源。若该配置的合法分支尚未接通，暂不对该配置启用 ADK；已冻结请求不可动态换执行器。 |
 | 同入口，精确 1／2 条项目卖点（含当前两条单来源变体） | 从已确认的条数及原冻结输出策略确定业务合同。固定预读一次，单次模型决策，非法候选不自动修复。 | PROPOSE 通过原校验后待审核；缺必要事实的 INTERRUPT 保留原任务暂停和有界补充信息能力。保留原剩余预算和明确授权；续跑不是框架隐式重试。两条单来源变体沿用原别名映射。 |
 
 普通采集标题运行和专用标题试用是不同装配点，后者不能当作 A1 正常入口证据。固定版的业务暂停生命周期已有隔离证据（见 §5.5），A1 还须通过正常任务入口验证合法暂停和反馈，保留原预算耗尽、失效及禁止恢复的结果。#1781 已有标题规划跨模型证据可复用，精确条数和来源合同的跨模型切换仍归 #1781。整个 Issue 的跨模型验收按实际用途及证据记录。
@@ -316,9 +316,13 @@ A1 验收走现有项目当前商品步骤的正常 Workbench 入口。运营选
 | 结果 | 按原 typed Action 执行原纯校验，再按现有重试或终态规则结束调度并交接 Review/DomainProposal | 不能由模型、ADK final message 或结束事件决定采用、付款、刊登或业务成功 |
 | Checkpoint / Resume | Runner checkpoint 通过原 Store 原子提交；具体接口见 §5.5 | 单一持久 owner、原 claim/CAS、旧冻结合同、原调用身份/UNKNOWN 不变 |
 
-A1 使用非流式 Runner。固定预读由应用已批准的工具合同执行，模型不需要选择这次读取。单次决策候选把一次 ChatModelAgent 生成设为 1，获准的多次显式决策由有界 ADK 生命周期调度。不得把这一配置当作整次业务运行只有一次调用的授权或限制。`Steps`、`ModelCalls`、报价及 deadline 继续使用原约束。对原允许的后续步骤，先验证 ADK 原生调度与受治理工具/暂停桥接，再启用对应配置。不得将所有标题、卖点或其他商品内容统一压成单次调用。未获准不得使用 ADK ModelRetryConfig、ModelFailoverConfig、隐式结构修复、摘要或自动切换渠道。适配器的 Stream/WithTools 等接口按该已准入能力明确支持或拒绝，不提供绕过受治理调用的默认实现。
+A1 使用非流式 Runner。固定预读由应用已批准的工具合同执行，模型不需要选择这次读取。单次决策候选把一次 ChatModelAgent 生成设为 1，获准的多次显式决策由有界 ADK 生命周期调度。不得把这一配置当作整次业务运行只有一次调用的授权或限制。`Steps`、`ModelCalls`、报价及 deadline 继续使用原约束。A1 标题可以借 ChatModelAgent 的原生工具循环进行合法补读，子 Agent 的生成上限必须容纳原合同允许的决策。外层只按已确认的反馈或原可修正校验结果继续，耗用始终由同一原预算约束。不得将所有标题、卖点或其他商品内容统一压成单次调用。未获准不得使用 ADK ModelRetryConfig、ModelFailoverConfig、隐式结构修复、摘要或自动切换渠道。适配器的 Stream/WithTools 等接口按该已准入能力明确支持或拒绝，不提供绕过受治理调用的默认实现。
 
-### 5.4 模型、工具、预算、业务事实与失败
+**A1 标题补读来源。** 固定 canonical pre-read 保持应用拥有的原网关调用。模型经原受治理解码器返回的 `Action.Kind=tool` 只在等于 A1 已授权的 `product.source-evidence.inspect@v2.0.0` 时映射到一个静态注册的 ADK 工具。重复要求固定预读、未知工具/版本或不在该次许可范围的引用按原工具拒绝语义停止。ADK 工具调用只做框架调度，网关的真实工具、参数、企业/成员、商品版本与业务任务均从原冻结 Binding 和当前授权得到。原前置 guard、步数、截止时间、原 step 派生 CallID、审计、状态大小和只读限制继续适用。审计或来源读取失败时停止后续生成；成功时将原审计观察追加到 typed History，让下次 Quote/Decide 消费它。SDK 的工具回执不作为商品证据、供应商直接调用或独立计量。精确条数卖点仍使用原禁止工具请求的合同。
+
+固定版隔离验证中，按同一标题请求的原固定读样本、原 ToolRef、工具网关与 Validator 接口替身完成原生来源补读。成功路径有一次来源读取、两次受治理调用替身和一次校验；第二次调用持有前次原调用身份及带审计来源观察。错误工具版本、读前撤权、审计失败均停止后续模型调用。该验证未将实际 HTTP 与 Tool Registry/审计存储接通。
+
+### 5.4 模型、工具、预算与业务结果
 
 1. 首次或恢复进入时按原 Authorizer、精确 Request/Scope/fingerprint、配置/技能/商品版本、当前项目停止 fence 核对；Store.Claim 确认成功后才可执行。重复/冲突/claim 结果不明只读取原记录，不启动 Runner。
 2. 调用前复用原 guard、Quote、Usage.Reserve、稳定 step/call ID、Invocation identity、真实调用 owner 的预留与单次派发；保留现 [steps.go](../../internal/integration/agent/eino/steps.go) 的语义，不复制费用公式或依赖 ADK 事件计算费用。新任务使用同一业务合同，型号仅通过 #1781 已准入配置改变。
@@ -346,7 +350,7 @@ Windows / Go 1.26.5 / Eino v0.9.21 的隔离 Spike 在缓存 postgres:16-alpine 
 | 现有时点 | 版本与回读规则 |
 | --- | --- |
 | 仅有规划建议，尚未确认、也未建立原配置快照 | 建立执行请求时由已批准的入口策略选择。原建议的资格、价格、范围、确认和后续权限检查照旧。 |
-| 已有配置快照（包括尚未建 Run 或确认响应丢失） | 在现有 Prepare 事务中，原作用域与键命中时先校验原输入指纹，直接使用原快照的执行版本。新建才冻结切换策略的值；该服务端选择同原预算一样属于冻结输出，不进入公共重试指纹。原模式、绑定及模型核验保持原样。 |
+| 已有配置快照（包括尚未建 Run 或确认响应丢失） | 在现有 Prepare 事务中，原作用域与键命中时先校验原输入指纹，直接使用原快照的执行版本。新建才选择切换策略的值，并以原事务刚确定的 ModeSnapshot 把 A1 限在 ModeDefault。该服务端选择同原预算一样属于冻结输出，不进入公共重试指纹。原模式、绑定及模型核验保持原样。 |
 | 已有 Workbench BusinessTask 或 Run | 使用原任务/Run 的 Request 和原配置快照核验，先匹配原键、作用域与载荷，再按适用的原 claim/CAS 处理。缺字段是原 Compose，旧 JSON/摘要应逐字节保持，旧 blob 只至原格式执行器。已有 pending、正在执行及 UNKNOWN 各自继续原回读或恢复规则。 |
 | 切换或回退部署 | 新建快照可切换获准入口；一个已冻结请求保持同一版本。关闭新 ADK 接纳后，原 ADK 任务仍用同版本回读/恢复，或在原合同许可时暂停，不能回退为 Compose 重发。放量前验证运行中所有实际消费进程均能识别两个值。 |
 
@@ -356,7 +360,7 @@ Windows / Go 1.26.5 / Eino v0.9.21 的隔离 Spike 在缓存 postgres:16-alpine 
 
 ### 5.6 实施与验收
 
-A1 首先以实际项目商品步骤 HTTP/应用装配，使用隔离 PostgreSQL、原 IAM/AgentConfig、Store、Resource 和 Review 接口及供应商 fixture。用典型有效标题和两种卖点条数验证一次预读/一次合规生成，以及合法暂停/原反馈、无结果和 UNKNOWN 的相关失败路径。#1781/#1798 的受管配置证据用于其已经验证的用途；卖点条数和来源的通用合同收敛继续归 #1781。之后 A2/B/C 按实际能力逐批完成。
+A1 首先以实际项目商品步骤 HTTP/应用装配，使用隔离 PostgreSQL、原 IAM/AgentConfig、Store、Resource 和 Review 接口及供应商 fixture。用典型有效标题和两种卖点条数验证默认人工审核模式的一次预读/一次合规生成；另验证合法来源补读、暂停/原反馈、无结果与 UNKNOWN。原已批准的其他模式验证仍走原路径，权限与采用行为保持原样。#1781/#1798 的受管配置证据用于其已经验证的用途；卖点条数和来源的通用合同收敛继续归 #1781。之后 A2/B/C 按实际能力逐批完成。
 
 | 验证维度 | 必须给出的证据 |
 | --- | --- |
