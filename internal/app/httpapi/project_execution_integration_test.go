@@ -212,6 +212,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				var planning aicapability.ModelProfile
 				require.NoError(t, json.Unmarshal(command.ModelProfile, &planning))
 				require.Equal(t, aicapability.OperationAIWorkbenchChatPlan, planning.ProjectSellingPointsOperation())
+				require.Equal(t, aicapability.ProjectSellingPointsBriefPlanPromptVersion, planning.PromptVersion)
 				frozen, err := chat.store.GetProposal(actor, workbenchScope, proposal.ProposalID)
 				require.NoError(t, err)
 				require.Equal(t, count, frozen.ContentSelection.SellingPointsCount)

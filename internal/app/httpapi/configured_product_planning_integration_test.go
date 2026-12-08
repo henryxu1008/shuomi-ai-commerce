@@ -131,8 +131,8 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 		require.Equal(t, credential.GRSaiResponsesBaseURL+"/responses", req.URL.String())
 		require.Equal(t, "Bearer synthetic-shared-planning-key", req.Header.Get("Authorization"))
 		var wire struct {
-			Model, Input string
-			Text         json.RawMessage
+			Model, Input, Instructions string
+			Text                       json.RawMessage
 		}
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
 		require.Contains(t, []string{models["first"], models["second"]}, wire.Model)
@@ -140,6 +140,7 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 		switch {
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
+			require.Contains(t, wire.Instructions, "1–48 Unicode characters")
 			require.Contains(t, wire.Input, `"sellingPoints":true`)
 			require.NotContains(t, wire.Input, "original project goal")
 			if sharedPlanningFixtureLatestMessage(t, wire.Input) == "Simulate lost usage for the project selling points" {
