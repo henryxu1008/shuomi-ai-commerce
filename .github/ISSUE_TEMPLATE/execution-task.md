@@ -10,13 +10,16 @@ assignees: ""
 
 ## 目标
 
-<!-- 一个可观察、独立交付的结果。 -->
+<!-- 一个可观察、独立交付的结果；普通有界任务简述即可。 -->
+- 上层产品目标 / 已批准决定（引用现有路线图、父 Issue 或领域合同）：
+- 用户场景与本批可观察结果（底层任务说明阻塞的用户操作或实际风险）：
+- 验收样例及适用范围（明确样例不等于永久产品限制；无专项样例写 N/A）：
 
 ## 范围
 
 - 领域 owner：
 - 主要修改区域：
-- 明确不做：
+- 明确不做（含不必要的专用分支、重复 owner 或额外操作，按本任务实际情况）：
 
 ## 依据与依赖
 
@@ -29,7 +32,7 @@ assignees: ""
 
 - 任务分类：Independent Architecture / Reuse Existing Architecture / N/A
 - 产品 / Figma Authority：
-- Architecture / Contract：
+- Architecture / Contract（复用现有能力及最小方案；有真实缺口才新增）：
 - Domain / Fact Owner：
 - 主要调用路径（contract → implementation → injection → consumer）：
 - 新增或修改的高风险边界：
