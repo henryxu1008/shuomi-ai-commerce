@@ -78,8 +78,15 @@ func planningProductDependencies(messages []messageRow, rows []commandRow) ([]*a
 			continue
 		}
 		var profile aicapability.ModelProfile
-		if len(row.PlannerModelProfile) == 0 || json.Unmarshal(row.PlannerModelProfile, &profile) != nil || profile.PromptVersion == "" {
+		if len(row.PlannerModelProfile) == 0 || json.Unmarshal(row.PlannerModelProfile, &profile) != nil {
 			return nil, aiworkbench.ErrUnavailable
+		}
+		if profile.PromptVersion == "" {
+			model, err := aicapability.DecodeTextProfileSnapshot(row.PlannerModelProfile)
+			if err != nil {
+				return nil, aiworkbench.ErrUnavailable
+			}
+			profile = model.Profile
 		}
 		if profile.PromptVersion != productContextPromptVersion {
 			continue

@@ -118,6 +118,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	ctx := context.Background()
 	a := m.application.content
 	qwenDaily := a.config.PlatformChannels != nil && len(a.config.PlatformChannels.BailianTextEvidence) > 0
+	qwenEstimate := qwenDaily && a.config.PlatformChannels.BailianTextEvidence[0].TextCapacity.UsesEstimate()
+	officialEstimate := a.config.PlatformChannels != nil && len(a.config.PlatformChannels.OpenAITextEvidence) > 0 &&
+		a.config.PlatformChannels.OpenAITextEvidence[0].TextCapacity.UsesEstimate()
 	miniRuntime := a.config.ContentTextPolicies["B"].Profile.AdapterPolicyVersion == governed.OpenAIMiniTextAdapterPolicy
 	require.NotNil(t, a)
 	if fullRuntime {
@@ -157,8 +160,12 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	var binding agent.Binding
 	if own {
 		product := collection.OwnProduct{Title: "Saved own product", Description: "Saved own product description", Images: []string{"https://images.example.org/own.png"}}
-		if qwenDaily || selectSharedPlanning != nil {
+		if qwenDaily || sharedPlanning {
 			product.Description += ". Capacity: 600 mL. Material: stainless steel."
+		}
+		if officialEstimate {
+			product.Variants = []collection.OwnVariant{{SourceID: "bottle-metal-600", SKU: "bottle-metal-600", Title: "600 mL stainless steel bottle",
+				Currency: "CNY", Attributes: map[string]string{"capacity": "600 mL", "material": "stainless steel", "color": "silver"}}}
 		}
 		if qwenDaily || a.config.PlatformChannels != nil && a.config.PlatformChannels.DescriptionPilot != nil {
 			product.Images[0] = "https://images.example.org/own.png?asset=" + strings.Repeat("a", 950)
@@ -391,6 +398,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return raw
 	}
 	if sharedPlanning {
+		if officialEstimate {
+			runProjectExecutionFixture(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, false, nil)
+			return
+		}
 		if selectSharedPlanning != nil {
 			t.Run("ordinary description evidence too large for generation", func(t *testing.T) {
 				identity, ok := authidentity.AuthenticatedIdentityFromContext(actor)
@@ -448,28 +459,30 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				Content: &agentconfig.ContentTemplate{Schema: agentconfig.ContentParameterSchema, Selection: selected.Parameters}},
 		})
 		require.NoError(t, e)
-		testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls)
-		t.Run("structured project planning", func(t *testing.T) {
-			variants := make([]collection.OwnVariant, 72)
-			for i := range variants {
-				sku := "fixture-bottle-" + strconv.Itoa(i+1)
-				variants[i] = collection.OwnVariant{SourceID: sku, SKU: sku, Title: "600 mL insulated bottle", Currency: "CNY",
-					Attributes: map[string]string{"finish": "brushed stainless steel", "capacity": "600 mL"}}
-			}
-			selectedFor := func(product collection.OwnProduct) aiworkbench.TaskSelection {
-				saved, err := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
-				require.NoError(t, err)
-				source, err := a.ownSource(actor, identity, saved.ItemID, nil)
-				require.NoError(t, err)
-				return aiworkbench.TaskSelection{Subject: aiworkbench.Subject{Kind: source.Binding.ContextKind, ID: source.Binding.ContextID,
-					CatalogVersion: source.Binding.CatalogVersion, PublicationID: source.Binding.PublicationID},
-					Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}}
-			}
-			manySKUs := selectedFor(collection.OwnProduct{Title: "Many saved bottle variants", Variants: variants})
-			longDescription := selectedFor(collection.OwnProduct{Title: "Product with a long description",
-				Description: strings.Repeat("Saved stainless steel product description. ", 135)})
-			testProjectExecutionThroughOwners(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, true, manySKUs, longDescription)
-		})
+		if !qwenEstimate {
+			testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls)
+			t.Run("structured project planning", func(t *testing.T) {
+				variants := make([]collection.OwnVariant, 72)
+				for i := range variants {
+					sku := "fixture-bottle-" + strconv.Itoa(i+1)
+					variants[i] = collection.OwnVariant{SourceID: sku, SKU: sku, Title: "600 mL insulated bottle", Currency: "CNY",
+						Attributes: map[string]string{"finish": "brushed stainless steel", "capacity": "600 mL"}}
+				}
+				selectedFor := func(product collection.OwnProduct) aiworkbench.TaskSelection {
+					saved, err := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
+					require.NoError(t, err)
+					source, err := a.ownSource(actor, identity, saved.ItemID, nil)
+					require.NoError(t, err)
+					return aiworkbench.TaskSelection{Subject: aiworkbench.Subject{Kind: source.Binding.ContextKind, ID: source.Binding.ContextID,
+						CatalogVersion: source.Binding.CatalogVersion, PublicationID: source.Binding.PublicationID},
+						Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}}
+				}
+				manySKUs := selectedFor(collection.OwnProduct{Title: "Many saved bottle variants", Variants: variants})
+				longDescription := selectedFor(collection.OwnProduct{Title: "Product with a long description",
+					Description: strings.Repeat("Saved stainless steel product description. ", 135)})
+				testProjectExecutionThroughOwners(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, true, manySKUs, longDescription)
+			})
+		}
 		t.Run("ordinary product facts planning", func(t *testing.T) {
 			variants := []collection.OwnVariant{
 				{SourceID: "black-m", SKU: "black-m", Currency: "CNY", Attributes: map[string]string{"color": "black", "size": "M"}},
@@ -497,11 +510,20 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			baselineCalls := calls.Load()
 			baselineLedger := snapshotOwnedChannelPointLedger(t, f.owner)
 			rejected := workbenchMessageBody{Content: strings.Repeat("Keep saved garment facts. ", 60), TaskSelection: &factsSelection}
-			require.JSONEq(t, `{"code":"INPUT_TOO_LARGE","messageAccepted":false}`, string(call("POST", path, key, rejected, 413)))
+			if !qwenEstimate {
+				require.JSONEq(t, `{"code":"INPUT_TOO_LARGE","messageAccepted":false}`, string(call("POST", path, key, rejected, 413)))
+			}
 			require.Equal(t, baselineCalls, calls.Load())
 			require.Equal(t, baselineLedger, snapshotOwnedChannelPointLedger(t, f.owner))
 
 			message := workbenchMessageBody{Content: "Plan an English description for the saved crew neck shirt.", TaskSelection: &factsSelection}
+			if qwenEstimate {
+				message.Content += strings.Repeat(" 保留所有已保存规格，准确描述面料和洗涤说明。", 38)
+				offer := fixtureEstimatedTextOffer(t, call("POST", path, key, message, 409))
+				message.EstimateConfirmation = &offer
+				require.Equal(t, baselineCalls, calls.Load())
+				require.Equal(t, baselineLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+			}
 			var result struct{ ProposalID string }
 			require.NoError(t, json.Unmarshal(call("POST", path, key, message, 200), &result))
 			require.NotEmpty(t, result.ProposalID)
@@ -509,15 +531,54 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			command, err := app.store.GetCommand(ctx, owner, key)
 			require.NoError(t, err)
 			require.EqualValues(t, 1, command.SourceSequence, "the rejected draft did not enter history")
-			var profile aicapability.ModelProfile
-			require.NoError(t, json.Unmarshal(command.ModelProfile, &profile))
+			model, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+			require.NoError(t, err)
+			profile := model.Profile
+			if qwenEstimate {
+				fact, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, command.PlannerInvocationID)
+				require.NoError(t, err)
+				require.Greater(t, fact.TextEstimate.EstimatedInput, profile.MaximumPromptTokens)
+			}
 			require.Equal(t, aicapability.BailianGeneralProductFactsPolicy, profile.AdapterPolicyVersion)
+			if a.config.PlatformChannels.BailianTextEvidence[0].TextCapacity.Valid() {
+				require.True(t, model.Budget.Capacity.Valid(), "the normal description command must freeze the dynamic quote")
+			}
 			proposal, err := app.store.GetProposal(ctx, owner, result.ProposalID)
 			require.NoError(t, err)
 			require.Equal(t, &factsSelection, proposal.Selection())
 			replay := call("POST", path, key, message, 200)
 			require.Contains(t, string(replay), result.ProposalID)
 			require.Equal(t, baselineCalls+1, calls.Load(), "replaying the same request must only read the saved proposal")
+			if model.Budget.Capacity.Valid() {
+				executionModel, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
+				require.NoError(t, err)
+				require.Equal(t, model.Budget.Capacity, executionModel.Capacity)
+				require.EqualValues(t, 280, executionModel.Capacity.OutputTokens)
+				confirm := workbenchChatBase + "/" + created.Conversation.ID + "/proposals/" + result.ProposalID + "/confirm"
+				confirmKey := uuid.NewString()
+				var confirmation any
+				if qwenEstimate {
+					confirmation = fixtureEstimatedTextOffer(t, call("POST", confirm, confirmKey, nil, 409))
+					require.Equal(t, baselineCalls+1, calls.Load())
+				}
+				var confirmed struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(call("POST", confirm, confirmKey, confirmation, 200), &confirmed))
+				require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
+				task, err := app.store.GetTask(ctx, owner, confirmed.Task.ID)
+				require.NoError(t, err)
+				snapshot, err := a.configuration.LoadSnapshot(actor, agent.Scope{OrganizationID: "B", ActorID: "admin"}, task.ConfigurationSnapshotRef)
+				require.NoError(t, err)
+				require.Equal(t, executionModel.Capacity, snapshot.DynamicTextCapacity)
+				var reviewed struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+task.ID+"/review", uuid.NewString(), nil, 200), &reviewed))
+				result := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)
+				require.Equal(t, "pending", result.State)
+				require.NotNil(t, result.Content)
+				require.Len(t, result.Content.After, 1)
+				require.Equal(t, "description", result.Content.After[0].Field)
+				require.Equal(t, baselineCalls+2, calls.Load())
+				return
+			}
 
 			var member struct{ Limit, Used int64 }
 			require.NoError(t, f.owner.Raw(`

@@ -1,0 +1,196 @@
+package orgresourceadapter
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const modelTextRiskControlID = "responses-estimated-text"
+
+// One active route is sufficient for the first admission. The control row
+// serializes all risk decisions, including in-flight exposure from prior versions.
+type modelTextRiskControlRow struct {
+	ID              string `gorm:"primaryKey;size:64"`
+	PolicyVersion   string `gorm:"size:128;not null"`
+	Scope           string `gorm:"size:128;not null"`
+	HoldMicropoints int64  `gorm:"not null;check:chk_text_risk_hold,hold_micropoints > 0"`
+	PlatformLimit   int64  `gorm:"not null;check:chk_text_risk_platform,platform_limit > 0"`
+	ScopeLimit      int64  `gorm:"not null;check:chk_text_risk_scope,scope_limit > 0"`
+	WindowSeconds   int64  `gorm:"not null;check:chk_text_risk_window,window_seconds > 0"`
+	Enabled         bool   `gorm:"not null;default:false"`
+	Tripped         bool   `gorm:"not null;default:false"`
+}
+
+func (modelTextRiskControlRow) TableName() string { return "saas_model_text_risk_controls" }
+
+type modelTextRiskHoldRow struct {
+	OrganizationID      string     `gorm:"primaryKey;size:128"`
+	ReservationID       string     `gorm:"primaryKey;size:128"`
+	DispatchFingerprint string     `gorm:"size:64;not null"`
+	PolicyVersion       string     `gorm:"size:128;not null"`
+	Scope               string     `gorm:"size:128;not null;index:idx_text_risk_scope_close,priority:1"`
+	HoldMicropoints     int64      `gorm:"not null;check:chk_text_risk_reservation,hold_micropoints > 0"`
+	PlatformMicropoints int64      `gorm:"not null;default:0;check:chk_text_risk_deviation,platform_micropoints >= 0"`
+	ClosedAt            *time.Time `gorm:"index:idx_text_risk_scope_close,priority:2;index:idx_text_risk_close"`
+}
+
+func (modelTextRiskHoldRow) TableName() string { return "saas_model_text_risk_holds" }
+
+func lockModelTextRisk(tx *gorm.DB) (modelTextRiskControlRow, error) {
+	var control modelTextRiskControlRow
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", modelTextRiskControlID).Take(&control).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return control, orgresource.ErrOwnerNotReservable
+	}
+	return control, err
+}
+
+func (c modelTextRiskControlRow) admits(estimate aicapability.TextEstimate, now time.Time) bool {
+	p := estimate.Capacity.EstimatePolicy
+	return c.Enabled && !c.Tripped && c.PolicyVersion == p.Version && c.Scope == p.Scope && c.HoldMicropoints == p.HoldMicropoints &&
+		c.WindowSeconds > 0 && c.WindowSeconds <= 30*24*60*60 && c.PlatformLimit >= c.HoldMicropoints && c.ScopeLimit >= c.HoldMicropoints &&
+		estimate.Capacity.CurrentAt(now)
+}
+
+func textRiskClock(tx *gorm.DB, localNow time.Time) (time.Time, error) {
+	if tx.Dialector.Name() != "postgres" {
+		return localNow, nil
+	}
+	var now time.Time
+	err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error
+	return now.UTC(), err
+}
+
+func withinTextRiskLimit(query *gorm.DB, limit int64) (bool, error) {
+	var within bool
+	err := query.Select("COALESCE(SUM(platform_micropoints), 0) <= ?", limit).Scan(&within).Error
+	return within, err
+}
+
+func (c modelTextRiskControlRow) withinWindow(tx *gorm.DB, now time.Time, committedScope string, newDebit int64) (bool, error) {
+	if newDebit > c.PlatformLimit || committedScope == c.Scope && newDebit > c.ScopeLimit {
+		return false, nil
+	}
+	windowStart := now.Add(-time.Duration(c.WindowSeconds) * time.Second)
+	window := tx.Model(&modelTextRiskHoldRow{}).Where("closed_at > ? AND platform_micropoints > 0", windowStart)
+	within, err := withinTextRiskLimit(window.Session(&gorm.Session{}), c.PlatformLimit-newDebit)
+	if err != nil || !within || committedScope != c.Scope {
+		return within, err
+	}
+	return withinTextRiskLimit(window.Where("scope = ?", c.Scope), c.ScopeLimit-newDebit)
+}
+
+func (c modelTextRiskControlRow) mayHold(tx *gorm.DB, fact aicapability.InvocationRecord, now time.Time) error {
+	if !c.admits(fact.TextEstimate, now) {
+		return orgresource.ErrOwnerNotReservable
+	}
+	// The first slice allows one in flight across the platform. An unknown
+	// hold participates regardless of its age, scope or policy version.
+	var active int64
+	if err := tx.Model(&modelTextRiskHoldRow{}).Where("closed_at IS NULL").Count(&active).Error; err != nil {
+		return err
+	}
+	if active != 0 {
+		return orgresource.ErrOwnerNotReservable
+	}
+	within, err := c.withinWindow(tx, now, c.Scope, c.HoldMicropoints)
+	if err != nil {
+		return err
+	}
+	if !within {
+		return orgresource.ErrOwnerNotReservable
+	}
+	return nil
+}
+
+func newModelTextRiskHold(fact aicapability.InvocationRecord, row organizationResourceReservationRow) modelTextRiskHoldRow {
+	p := fact.TextEstimate.Capacity.EstimatePolicy
+	return modelTextRiskHoldRow{OrganizationID: row.OrganizationID, ReservationID: row.ReservationID,
+		DispatchFingerprint: row.RequestFingerprint, PolicyVersion: p.Version, Scope: p.Scope, HoldMicropoints: p.HoldMicropoints}
+}
+
+func readModelTextRiskHold(tx *gorm.DB, fact aicapability.InvocationRecord, row organizationResourceReservationRow) (modelTextRiskHoldRow, error) {
+	var hold modelTextRiskHoldRow
+	if err := tx.Where("organization_id = ? AND reservation_id = ?", row.OrganizationID, row.ReservationID).Take(&hold).Error; err != nil {
+		return hold, err
+	}
+	if hold != newModelTextRiskHold(fact, row) {
+		return hold, orgresource.ErrInvalidOwnerProof
+	}
+	return hold, nil
+}
+
+func closeModelTextRisk(tx *gorm.DB, control modelTextRiskControlRow, fact aicapability.InvocationRecord, row organizationResourceReservationRow, deviation int64, now time.Time) (bool, error) {
+	hold, err := readModelTextRiskHold(tx, fact, row)
+	if err != nil {
+		return false, err
+	}
+	trip := deviation > hold.HoldMicropoints || fact.ErrorCode == aicapability.TextEstimatedUsageExceededCode
+	if !trip && deviation > 0 {
+		within, err := control.withinWindow(tx, now, hold.Scope, deviation)
+		if err != nil {
+			return false, err
+		}
+		trip = !within
+	}
+	newTrip := trip && !control.Tripped
+	if newTrip {
+		if err := tx.Model(&control).Update("tripped", true).Error; err != nil {
+			return false, err
+		}
+	}
+	return newTrip, tx.Model(&hold).Updates(map[string]any{"closed_at": now, "platform_micropoints": deviation}).Error
+}
+
+// AuthorizeEstimatedTextSend rechecks the original hold and current policy at
+// the existing guard. It neither creates a new hold nor authorizes a replay.
+func (r *GormModelInvocationRepository) AuthorizeEstimatedTextSend(ctx context.Context, expected aicapability.InvocationRecord) error {
+	fact, err := r.readFact(ctx, expected.TenantID, expected.InvocationID)
+	if err != nil || fact.TextEstimate == (aicapability.TextEstimate{}) || fact.Outcome != aicapability.InvocationDispatched ||
+		modelPointFingerprint(fact) != modelPointFingerprint(expected) {
+		return orgresource.ErrInvalidOwnerProof
+	}
+	if err := r.authorizer.AuthorizeModelInvocation(ctx, fact); err != nil {
+		return err
+	}
+	return r.runner.run(ctx, func(tx *gorm.DB) error {
+		var reserve organizationResourceOperationRow
+		org, id := fact.TenantID, fact.InvocationID
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("organization_id = ? AND operation_id = ?", org, modelPointKey("reserve", id)).Take(&reserve).Error; err != nil {
+			return err
+		}
+		control, err := lockModelTextRisk(tx)
+		if err != nil {
+			return err
+		}
+		now, err := textRiskClock(tx, r.now().UTC())
+		if err != nil {
+			return err
+		}
+		if !control.admits(fact.TextEstimate, now) {
+			return orgresource.ErrOwnerNotReservable
+		}
+		within, err := control.withinWindow(tx, now, control.Scope, control.HoldMicropoints)
+		if err != nil {
+			return err
+		}
+		if !within {
+			return orgresource.ErrOwnerNotReservable
+		}
+		_, row, err := readModelPointReservation(tx, fact, reserve, fact.TextEstimate.CustomerMicropoints)
+		if err != nil {
+			return err
+		}
+		if row.State != string(orgresource.ReservationReserved) {
+			return orgresource.ErrOwnerNotReservable
+		}
+		_, err = readModelTextRiskHold(tx, fact, row)
+		return err
+	})
+}

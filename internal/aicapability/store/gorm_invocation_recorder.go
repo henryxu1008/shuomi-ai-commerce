@@ -72,6 +72,14 @@ func (r *GormInvocationRecorder) SetUsageSettler(settler aicapability.Invocation
 	}
 }
 
+func (r *GormInvocationRecorder) AuthorizeEstimatedTextSend(ctx context.Context, record aicapability.InvocationRecord) error {
+	authorizer, ok := r.usageSettler.(aicapability.EstimatedTextSendAuthorizer)
+	if !ok {
+		return fmt.Errorf("estimated text send authority is unavailable")
+	}
+	return authorizer.AuthorizeEstimatedTextSend(ctx, record)
+}
+
 func (r *GormInvocationRecorder) ReserveAIInvocationUsage(ctx context.Context, tenantID, memberID, invocationID string, maximumTokens int64, occurredAt time.Time) error {
 	reservation, ok := r.usageSettler.(aicapability.InvocationUsageReservation)
 	if !ok {
@@ -121,6 +129,9 @@ func (r *GormInvocationRecorder) ResolveDispatchedInvocation(ctx context.Context
 	}
 	if retiredModelReviewIdentity(string(record.Capability), string(record.Operation)) {
 		return fmt.Errorf("retired model review fact")
+	}
+	if record.TextEstimate != (aicapability.TextEstimate{}) && record.BillingMode != aicapability.ModelPlatformPoints {
+		return fmt.Errorf("estimated text settlement requires platform points")
 	}
 	if r == nil || r.db == nil {
 		return fmt.Errorf("ai invocation recorder database is nil")
@@ -394,7 +405,21 @@ func validateUsage(record aicapability.InvocationRecord) error {
 			return fmt.Errorf("invalid billable usage metadata")
 		}
 	}
-	if record.OfficialTariff != (aicapability.OfficialModelTariff{}) || record.MaximumPromptTokens != 0 || record.MaximumCompletionTokens != 0 {
+	if estimate := record.TextEstimate; estimate != (aicapability.TextEstimate{}) {
+		if record.BillingMode != aicapability.ModelPlatformPoints || !validPricedTextOperationIdentity(record) ||
+			(record.Operation != aicapability.OperationAIWorkbenchChatPlan && record.Operation != aicapability.OperationProductContentDecision) ||
+			record.ProviderRejectionProof != nil || !estimate.Valid(record.OfficialTariff) ||
+			!record.OfficialTariff.MatchesWireModel(record.ModelID) || estimate.Capacity.InputTokens != record.MaximumPromptTokens ||
+			estimate.OutputLimit != record.MaximumCompletionTokens {
+			return fmt.Errorf("invalid frozen estimated text settlement")
+		}
+		if record.UsageKnown && (record.Outcome == aicapability.InvocationSucceeded || record.Outcome == aicapability.InvocationUsageObservedFailed) {
+			exceeded := estimate.UsageExceedsCapacity(int64(record.PromptTokens), int64(record.CompletionTokens))
+			if exceeded != (record.Outcome == aicapability.InvocationUsageObservedFailed && record.ErrorCode == aicapability.TextEstimatedUsageExceededCode) {
+				return fmt.Errorf("estimated text usage is inconsistent with the execution outcome")
+			}
+		}
+	} else if record.OfficialTariff != (aicapability.OfficialModelTariff{}) || record.MaximumPromptTokens != 0 || record.MaximumCompletionTokens != 0 {
 		if !validPricedTextOperationIdentity(record) || !record.OfficialTariff.Valid() || !record.OfficialTariff.MatchesWireModel(record.ModelID) || record.MaximumPromptTokens <= 0 || record.MaximumCompletionTokens <= 0 {
 			return fmt.Errorf("invalid frozen model point policy")
 		}
@@ -527,6 +552,17 @@ type invocationRow struct {
 
 func (invocationRow) TableName() string { return "ai_invocations" }
 
+// The native price slot carries the new contract as an envelope. The original
+// direct tariff representation is unchanged, and has no valid tariff fields
+// at the envelope root that an older process could settle as a strict record.
+type estimatedInvocationPricing struct {
+	Version  string                           `json:"version"`
+	Tariff   aicapability.OfficialModelTariff `json:"tariff"`
+	Estimate aicapability.TextEstimate        `json:"estimate"`
+}
+
+const estimatedInvocationPricingVersion = "responses-estimated-text-pricing-v1"
+
 func invocationRowFromRecord(record aicapability.InvocationRecord) invocationRow {
 	var rejection *string
 	if record.ProviderRejectionProof != nil {
@@ -540,7 +576,9 @@ func invocationRowFromRecord(record aicapability.InvocationRecord) invocationRow
 	}
 	billable, _ := json.Marshal(record.BillableUsage)
 	official := []byte("null")
-	if record.OfficialTariff != (aicapability.OfficialModelTariff{}) {
+	if record.TextEstimate != (aicapability.TextEstimate{}) {
+		official, _ = json.Marshal(estimatedInvocationPricing{Version: estimatedInvocationPricingVersion, Tariff: record.OfficialTariff, Estimate: record.TextEstimate})
+	} else if record.OfficialTariff != (aicapability.OfficialModelTariff{}) {
 		official, _ = json.Marshal(record.OfficialTariff)
 	}
 	startedAt := record.StartedAt.UTC()
@@ -604,13 +642,28 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 		}
 	}
 	var official aicapability.OfficialModelTariff
-	if row.OfficialTariffJSON != "" && row.OfficialTariffJSON != "null" && json.Unmarshal([]byte(row.OfficialTariffJSON), &official) != nil {
+	var estimate aicapability.TextEstimate
+	rawPrice := []byte(row.OfficialTariffJSON)
+	switch {
+	case bytes.HasPrefix(rawPrice, []byte(`{"version":`)):
+		var pricing estimatedInvocationPricing
+		if len(rawPrice) > 8<<10 || json.Unmarshal(rawPrice, &pricing) != nil || pricing.Version != estimatedInvocationPricingVersion ||
+			!pricing.Estimate.Valid(pricing.Tariff) {
+			return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted estimated text price")
+		}
+		canonical, err := json.Marshal(pricing)
+		if err != nil || !bytes.Equal(canonical, rawPrice) {
+			return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted estimated text price encoding")
+		}
+		official, estimate = pricing.Tariff, pricing.Estimate
+	case row.OfficialTariffJSON != "" && row.OfficialTariffJSON != "null" && json.Unmarshal(rawPrice, &official) != nil:
 		return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted official price")
 	}
 	if row.BillableUsageJSON != "" && json.Unmarshal([]byte(row.BillableUsageJSON), &billable) != nil {
 		return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted billable usage")
 	}
 	record := aicapability.InvocationRecord{
+		TextEstimate:           estimate,
 		ProviderRejectionProof: rejection,
 		BillableUsage:          billable,
 		OfficialTariff:         official, MaximumPromptTokens: row.MaximumPromptTokens, MaximumCompletionTokens: row.MaximumCompletionTokens,

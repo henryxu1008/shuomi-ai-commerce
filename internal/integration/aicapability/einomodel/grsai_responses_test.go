@@ -39,6 +39,29 @@ func TestObserveGRSaiResponsesUsage(t *testing.T) {
 	}
 }
 
+func TestResponsesEstimatedSettlementParsesTrustedUsageAboveWireLimit(t *testing.T) {
+	cfg := GuardConfig{Adapter: AdapterOpenAIResponses, ModelID: "fixture-model", MaximumOutputTokens: 256}
+	valid := `{"id":"resp-test","model":"fixture-model","status":"completed","service_tier":"default","usage":{"input_tokens":32,"output_tokens":257,"total_tokens":289,"output_tokens_details":{"reasoning_tokens":257}}}`
+	strict, _ := observeResponsesTextUsage([]byte(valid), cfg)
+	require.False(t, strict.Known)
+
+	cfg.estimatedSettlement = true
+	observed, id := observeResponsesTextUsage([]byte(valid), cfg)
+	require.True(t, observed.Known)
+	require.Equal(t, "resp-test", id)
+	require.Equal(t, 257, observed.CompletionTokens)
+	require.EqualValues(t, 257, observed.BillableUsage.OutputText)
+	for _, invalid := range []string{
+		strings.Replace(valid, `"total_tokens":289`, `"total_tokens":288`, 1),
+		strings.Replace(valid, `"model":"fixture-model"`, `"model":"another-model"`, 1),
+		strings.Replace(valid, `"reasoning_tokens":257`, `"reasoning_tokens":258`, 1),
+		strings.Replace(valid, `"service_tier":"default"`, `"service_tier":"priority"`, 1),
+	} {
+		rejected, _ := observeResponsesTextUsage([]byte(invalid), cfg)
+		require.False(t, rejected.Known, invalid)
+	}
+}
+
 func TestGRSaiResponsesUsesOneBoundedSendAndSettlesOnlyFinalUsage(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "synthetic-environment-key")
 	t.Setenv("OPENAI_ORG_ID", "synthetic-environment-org")

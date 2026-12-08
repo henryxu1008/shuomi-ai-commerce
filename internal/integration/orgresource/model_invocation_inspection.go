@@ -31,7 +31,7 @@ func (r *GormModelInvocationRepository) InspectModelInvocationReservation(ctx co
 		return ModelInvocationReservation{}, err
 	}
 	fingerprint := modelPointFingerprint(fact)
-	quantity, err := fact.OfficialTariff.ReserveTextMicropoints(fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
+	_, quantity, err := modelPointReserveTerms(fact)
 	if err != nil {
 		return ModelInvocationReservation{}, orgresource.ErrInvalidOwnerProof
 	}

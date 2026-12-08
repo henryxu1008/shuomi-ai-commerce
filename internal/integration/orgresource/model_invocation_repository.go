@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"log/slog"
 	"math"
 	"time"
 )
@@ -63,10 +64,23 @@ func (r *GormModelInvocationRepository) readFact(ctx context.Context, org, id st
 	if fact.BillingMode == aicapability.ModelUsageOnly || fact.TenantID != org || fact.InvocationID != id || modelPointBusinessScope(fact) == "" || fact.MemberID == "" || fact.UserID == "" || fact.InputHash == "" || fact.StartedAt.IsZero() || !fact.OfficialTariff.Valid() || !fact.OfficialTariff.MatchesWireModel(fact.ModelID) || fact.MaximumPromptTokens <= 0 || fact.MaximumCompletionTokens <= 0 || fact.MaximumPromptTokens > math.MaxInt64-fact.MaximumCompletionTokens {
 		return fact, orgresource.ErrInvalidOwnerProof
 	}
-	if _, err := fact.OfficialTariff.ReserveTextMicropoints(fact.MaximumPromptTokens, fact.MaximumCompletionTokens); err != nil {
+	if _, _, err := modelPointReserveTerms(fact); err != nil {
 		return fact, orgresource.ErrInvalidOwnerProof
 	}
 	return fact, nil
+}
+
+func modelPointReserveTerms(fact aicapability.InvocationRecord) (tokens, quantity int64, err error) {
+	if estimate := fact.TextEstimate; estimate != (aicapability.TextEstimate{}) {
+		if fact.BillingMode != aicapability.ModelPlatformPoints || !estimate.Valid(fact.OfficialTariff) ||
+			(fact.Operation != aicapability.OperationAIWorkbenchChatPlan && fact.Operation != aicapability.OperationProductContentDecision) ||
+			estimate.Capacity.InputTokens != fact.MaximumPromptTokens || estimate.OutputLimit != fact.MaximumCompletionTokens || fact.ProviderRejectionProof != nil {
+			return 0, 0, orgresource.ErrInvalidOwnerProof
+		}
+		return estimate.ReservedInput + estimate.OutputLimit, estimate.CustomerMicropoints, nil
+	}
+	quantity, err = fact.OfficialTariff.ReserveTextMicropoints(fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
+	return fact.MaximumPromptTokens + fact.MaximumCompletionTokens, quantity, err
 }
 
 func modelPointBusinessScope(fact aicapability.InvocationRecord) string {
@@ -96,37 +110,41 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 	if err != nil {
 		return err
 	}
-	if fact.MemberID != member || maximumTokens != fact.MaximumPromptTokens+fact.MaximumCompletionTokens || !at.UTC().Truncate(time.Microsecond).Equal(fact.StartedAt.UTC().Truncate(time.Microsecond)) {
+	frozenTokens, quantity, err := modelPointReserveTerms(fact)
+	if err != nil || fact.MemberID != member || maximumTokens != frozenTokens || !at.UTC().Truncate(time.Microsecond).Equal(fact.StartedAt.UTC().Truncate(time.Microsecond)) {
 		return orgresource.ErrInvalidOwnerProof
 	}
 	if err := r.authorizer.AuthorizeModelInvocation(ctx, fact); err != nil {
 		return err
 	}
 	fingerprint := modelPointFingerprint(fact)
-	quantity, _ := fact.OfficialTariff.ReserveTextMicropoints(fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
+	estimated := fact.TextEstimate != (aicapability.TextEstimate{})
 	err = r.runner.run(ctx, func(tx *gorm.DB) error {
 		op, err := lockFixedResourceOperation(tx, org, modelPointKey("reserve", id), "model_point_reserve", fingerprint)
 		if err != nil {
 			return err
 		}
 		if op.State == "succeeded" {
-			var receipt modelPointReceipt
-			if json.Unmarshal([]byte(op.ImmutableResult), &receipt) != nil {
-				return orgresource.ErrInvalidOwnerProof
-			}
-			var row organizationResourceReservationRow
-			if err := tx.Where("organization_id = ? AND reservation_id = ?", org, receipt.ReservationID).Take(&row).Error; err != nil {
-				return err
-			}
-			if !matchesModelPointReceipt(fact, fingerprint, quantity, receipt, row) {
-				return orgresource.ErrInvalidOwnerProof
-			}
-			return nil
+			_, _, err := readModelPointReservation(tx, fact, op, quantity)
+			return err
 		}
 		if op.State != "processing" || fact.Outcome != aicapability.InvocationDispatched {
 			return orgresource.ErrOwnerNotReservable
 		}
 		now := r.now().UTC()
+		if estimated {
+			control, err := lockModelTextRisk(tx)
+			if err != nil {
+				return err
+			}
+			now, err = textRiskClock(tx, now)
+			if err != nil {
+				return err
+			}
+			if err := control.mayHold(tx, fact, now); err != nil {
+				return err
+			}
+		}
 		month := orgresource.AIPointMonthStart(fact.StartedAt)
 		if !month.Equal(orgresource.AIPointMonthStart(now)) {
 			return orgresource.ErrMemberLimitVersionConflict
@@ -161,6 +179,12 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 		if err := tx.Omit("Events").Create(&row).Error; err != nil {
 			return err
 		}
+		if estimated {
+			risk := newModelTextRiskHold(fact, row)
+			if err := tx.Create(&risk).Error; err != nil {
+				return err
+			}
+		}
 		counter.Reserved += quantity
 		if err := tx.Save(&counter).Error; err != nil {
 			return err
@@ -184,6 +208,23 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 	default:
 		return err
 	}
+}
+
+func readModelPointReservation(tx *gorm.DB, fact aicapability.InvocationRecord, reserve organizationResourceOperationRow, quantity int64) (modelPointReceipt, organizationResourceReservationRow, error) {
+	var receipt modelPointReceipt
+	var row organizationResourceReservationRow
+	fingerprint := modelPointFingerprint(fact)
+	if reserve.State != "succeeded" || reserve.OperationType != "model_point_reserve" || reserve.RequestFingerprint != fingerprint ||
+		json.Unmarshal([]byte(reserve.ImmutableResult), &receipt) != nil {
+		return receipt, row, orgresource.ErrInvalidOwnerProof
+	}
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("organization_id = ? AND reservation_id = ?", fact.TenantID, receipt.ReservationID).Take(&row).Error; err != nil {
+		return receipt, row, err
+	}
+	if !matchesModelPointReceipt(fact, fingerprint, quantity, receipt, row) {
+		return receipt, row, orgresource.ErrInvalidOwnerProof
+	}
+	return receipt, row, nil
 }
 
 func matchesModelPointReceipt(fact aicapability.InvocationRecord, fingerprint string, quantity int64, receipt modelPointReceipt, row organizationResourceReservationRow) bool {
@@ -216,7 +257,16 @@ func modelPointTerminal(fact aicapability.InvocationRecord) (int64, bool, error)
 	if (fact.Outcome != aicapability.InvocationSucceeded && fact.Outcome != aicapability.InvocationUsageObservedFailed) || !fact.UsageKnown {
 		return 0, false, orgresource.ErrOwnerNotTerminal
 	}
-	if fact.PromptTokens < 0 || fact.CompletionTokens < 0 || fact.TotalTokens <= 0 && !fact.HasZeroReferenceUsage() || int64(fact.PromptTokens) > fact.MaximumPromptTokens || int64(fact.CompletionTokens) > fact.MaximumCompletionTokens || int64(fact.TotalTokens) != int64(fact.PromptTokens)+int64(fact.CompletionTokens) {
+	if fact.PromptTokens < 0 || fact.CompletionTokens < 0 || fact.TotalTokens <= 0 && !fact.HasZeroReferenceUsage() ||
+		int64(fact.TotalTokens) != int64(fact.PromptTokens)+int64(fact.CompletionTokens) {
+		return 0, false, orgresource.ErrInvalidOwnerProof
+	}
+	if estimate := fact.TextEstimate; estimate != (aicapability.TextEstimate{}) {
+		if estimate.UsageExceedsCapacity(int64(fact.PromptTokens), int64(fact.CompletionTokens)) !=
+			(fact.Outcome == aicapability.InvocationUsageObservedFailed && fact.ErrorCode == aicapability.TextEstimatedUsageExceededCode) {
+			return 0, false, orgresource.ErrInvalidOwnerProof
+		}
+	} else if int64(fact.PromptTokens) > fact.MaximumPromptTokens || int64(fact.CompletionTokens) > fact.MaximumCompletionTokens {
 		return 0, false, orgresource.ErrInvalidOwnerProof
 	}
 	if fact.BillableUsage == nil || fact.BillableUsage.Validate() != nil ||
@@ -254,15 +304,32 @@ func (r *GormModelInvocationRepository) ReleaseAIInvocationUsage(ctx context.Con
 func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicapability.InvocationRecord) error {
 	actual, noDispatch, err := modelPointTerminal(fact)
 	if err != nil {
+		if fact.TextEstimate != (aicapability.TextEstimate{}) && errors.Is(err, aicapability.ErrOfficialModelPrice) {
+			// The native usage fact is durable, but it has no representable
+			// settlement amount. Keep both holds and stop new authorization.
+			err = errors.Join(err, r.runner.run(ctx, func(tx *gorm.DB) error {
+				control, lockErr := lockModelTextRisk(tx)
+				if lockErr != nil {
+					return lockErr
+				}
+				return tx.Model(&control).Update("tripped", true).Error
+			}))
+		}
 		return err
 	}
-	quantity, _ := fact.OfficialTariff.ReserveTextMicropoints(fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
+	_, quantity, err := modelPointReserveTerms(fact)
+	if err != nil {
+		return orgresource.ErrInvalidOwnerProof
+	}
+	estimated := fact.TextEstimate != (aicapability.TextEstimate{})
 	fingerprint := modelPointFingerprint(fact)
 	fact.StartedAt = fact.StartedAt.UTC().Truncate(time.Microsecond)
 	fact.FinishedAt = fact.FinishedAt.UTC().Truncate(time.Microsecond)
 	proof := modelPointFactHash(fact)
 	org, id := fact.TenantID, fact.InvocationID
-	return r.runner.run(ctx, func(tx *gorm.DB) error {
+	var newlyTripped bool
+	err = r.runner.run(ctx, func(tx *gorm.DB) error {
+		newlyTripped = false
 		reserve, err := lockFixedResourceOperation(tx, org, modelPointKey("reserve", id), "model_point_reserve", fingerprint)
 		if err != nil {
 			return err
@@ -282,8 +349,7 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 		if !noDispatch {
 			state = "committed"
 		}
-		result := modelPointFinalResult{State: state, Proof: proof, Points: actual}
-		payload, _ := json.Marshal(result)
+		result := modelPointResult(fact, state, proof, actual, reserve.State == "succeeded")
 		if reserve.State == "processing" {
 			if !noDispatch {
 				return orgresource.ErrInvalidOwnerProof
@@ -292,19 +358,30 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 				return err
 			}
 		} else {
-			if reserve.State != "succeeded" {
-				return orgresource.ErrIdempotencyKeyConflict
+			var risk modelTextRiskControlRow
+			if estimated {
+				risk, err = lockModelTextRisk(tx)
+				if err != nil {
+					return err
+				}
+				now, err = textRiskClock(tx, now)
+				if err != nil {
+					return err
+				}
 			}
-			var receipt modelPointReceipt
-			if json.Unmarshal([]byte(reserve.ImmutableResult), &receipt) != nil {
-				return orgresource.ErrInvalidOwnerProof
-			}
-			var row organizationResourceReservationRow
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("organization_id = ? AND reservation_id = ?", org, receipt.ReservationID).Take(&row).Error; err != nil {
+			receipt, row, err := readModelPointReservation(tx, fact, reserve, quantity)
+			if err != nil {
 				return err
 			}
-			if !matchesModelPointReceipt(fact, fingerprint, quantity, receipt, row) || (row.State != string(orgresource.ReservationReserved) && row.State != string(orgresource.ReservationReconciliationRequired)) || actual > quantity {
+			charged := result.Points
+			if (row.State != string(orgresource.ReservationReserved) && row.State != string(orgresource.ReservationReconciliationRequired)) || charged > quantity {
 				return orgresource.ErrInvalidOwnerProof
+			}
+			if estimated {
+				newlyTripped, err = closeModelTextRisk(tx, risk, fact, row, result.Estimate.PlatformMicropoints, now)
+				if err != nil {
+					return err
+				}
 			}
 			counter, err := lockMemberMonth(tx, org, row.MemberID, receipt.Month)
 			if err != nil {
@@ -314,23 +391,23 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("organization_id = ? AND resource_type = ?", org, orgresource.ResourceAIPoint).Take(&bucket).Error; err != nil {
 				return err
 			}
-			if counter.Reserved < quantity || bucket.Reserved < quantity || counter.Consumed > math.MaxInt64-actual || bucket.Consumed > math.MaxInt64-actual {
+			if counter.Reserved < quantity || bucket.Reserved < quantity || counter.Consumed > math.MaxInt64-charged || bucket.Consumed > math.MaxInt64-charged {
 				return orgresource.ErrInvalidOwnerProof
 			}
 			credit := positiveCreditAllocation{availableAfter: bucket.Available}
-			if quantity > actual {
-				credit, err = applyPositiveCredit(ctx, tx, org, string(orgresource.ResourceAIPoint), quantity-actual, bucket.Available, now)
+			if quantity > charged {
+				credit, err = applyPositiveCredit(ctx, tx, org, string(orgresource.ResourceAIPoint), quantity-charged, bucket.Available, now)
 				if err != nil {
 					return err
 				}
 			}
 			counter.Reserved -= quantity
-			counter.Consumed += actual
+			counter.Consumed += charged
 			if err := tx.Save(&counter).Error; err != nil {
 				return err
 			}
 			bucket.Reserved -= quantity
-			bucket.Consumed += actual
+			bucket.Consumed += charged
 			bucket.Available = credit.availableAfter
 			if err := updateConsumerBucket(tx, bucket, now); err != nil {
 				return err
@@ -338,12 +415,20 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 			if err := tx.Model(&organizationResourceReservationRow{}).Where("organization_id = ? AND reservation_id = ?", org, row.ReservationID).Updates(map[string]any{"state": state, "settlement_operation_id": final.OperationID, "settled_at": now, "next_check_at": nil, "charge_evidence_id": proof}).Error; err != nil {
 				return err
 			}
-			if err := writeModelPointEvent(tx, row, bucket, final.OperationID, "model_point_"+state, credit.net, -quantity, actual, credit, string(payload), now); err != nil {
+			payload, _ := json.Marshal(result)
+			if err := writeModelPointEvent(tx, row, bucket, final.OperationID, "model_point_"+state, credit.net, -quantity, charged, credit, string(payload), now); err != nil {
 				return err
 			}
 		}
+		payload, _ := json.Marshal(result)
 		return completeImageOperation(tx, final, string(payload), now)
 	})
+	if err == nil && newlyTripped {
+		slog.WarnContext(ctx, "estimated product text paused after settlement", "invocation", modelPointHash(id),
+			"scope", fact.TextEstimate.Capacity.EstimatePolicy.Scope, "platformMicropoints", actual-min(actual, quantity),
+			"verifiedExecutionLimitExceeded", fact.ErrorCode == aicapability.TextEstimatedUsageExceededCode)
+	}
+	return err
 }
 func writeModelPointEvent(tx *gorm.DB, row organizationResourceReservationRow, bucket organizationResourceBucketRow, op, reason string, available, reserved, consumed int64, credit positiveCreditAllocation, payload string, now time.Time) error {
 	if err := tx.Create(&organizationResourceEventRow{QuantityUnit: resourceQuantityUnit(row.ResourceType), EventID: uuid.NewString(), OrganizationID: row.OrganizationID, OperationID: op, ReservationID: &row.ReservationID, ResourceType: row.ResourceType, Quantity: row.Quantity, AvailableDelta: available, ReservedDelta: reserved, ConsumedDelta: consumed, Reason: reason, SourceType: modelPointOwner, SourceIdentity: row.OwnerAttemptID, BalanceAfter: bucket.Available, AvailableAfter: bucket.Available, AllocatedAfter: bucket.Allocated, ReservedAfter: bucket.Reserved, ConsumedAfter: bucket.Consumed, GrossCredit: credit.gross, DebtRepaid: credit.debtRepaid, NetCredit: credit.net, CreatedAt: now}).Error; err != nil {

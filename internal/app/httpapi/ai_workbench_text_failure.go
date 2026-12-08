@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"strconv"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -18,6 +17,29 @@ type workbenchTextFailureFeedback struct {
 	Reason       string `json:"reason"`
 	PointsStatus string `json:"pointsStatus"`
 	Micropoints  string `json:"micropoints,omitempty"`
+}
+
+type workbenchEstimatedUsage struct {
+	Tokens             int    `json:"tokens"`
+	ChargedMicropoints string `json:"chargedMicropoints"`
+}
+
+func (a *aiWorkbenchApplication) estimatedUsage(ctx context.Context, identity authidentity.AuthenticatedIdentity, invocationID string,
+	operation aicapability.Operation, runID, inputHash string) *workbenchEstimatedUsage {
+	if a.agent == nil || a.agent.points == nil || a.agent.config.Ledger == nil {
+		return nil
+	}
+	fact, err := a.agent.config.Ledger.ReadModelInvocation(ctx, identity.TenantID, invocationID)
+	if err != nil || !usageInvocationOwnedBy(fact, identity) || fact.InvocationID != invocationID ||
+		fact.Operation != operation || fact.AgentRunID != runID || inputHash != "" && fact.InputHash != inputHash ||
+		fact.TextEstimate == (aicapability.TextEstimate{}) || !fact.UsageKnown {
+		return nil
+	}
+	receipt, err := a.agent.points.ReadTextFailurePointReceipt(ctx, fact)
+	if err != nil {
+		return nil
+	}
+	return &workbenchEstimatedUsage{Tokens: fact.TotalTokens, ChargedMicropoints: strconv.FormatInt(receipt.Micropoints, 10)}
 }
 
 type workbenchMessageFailure struct {
@@ -53,10 +75,11 @@ func (a *aiWorkbenchApplication) planningFailureFeedback(ctx context.Context, sc
 	default:
 		return nil
 	}
-	var model aicapability.ModelProfile
+	snapshot, snapshotErr := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+	model := snapshot.Profile
 	if a.agent == nil || a.agent.config.Ledger == nil || command.Scope != scope || command.WorkScope.TaskSelection == nil ||
 		command.PlannerInvocationID == "" || command.InputHash == "" || command.SourceSequence == 0 ||
-		json.Unmarshal(command.ModelProfile, &model) != nil || !model.ProductTextFailureFeedback() {
+		snapshotErr != nil || !model.ProductTextFailureFeedback() {
 		return nil
 	}
 	identity, err := a.freshWorkbenchIdentity(ctx, authz.PermissionWorkbenchChatRead)

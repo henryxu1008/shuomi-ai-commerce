@@ -12,6 +12,26 @@ import (
 type modelPointFinalResult struct {
 	State, Proof string
 	Points       int64
+	Estimate     modelPointEstimateResult `json:",omitzero"`
+}
+
+type modelPointEstimateResult struct {
+	ReferenceMicropoints int64
+	ReleasedMicropoints  int64
+	PlatformMicropoints  int64
+}
+
+func modelPointResult(fact aicapability.InvocationRecord, state, proof string, actual int64, held bool) modelPointFinalResult {
+	result := modelPointFinalResult{State: state, Proof: proof, Points: actual}
+	if estimate := fact.TextEstimate; estimate != (aicapability.TextEstimate{}) && held {
+		result.Points = min(estimate.CustomerMicropoints, actual)
+		result.Estimate = modelPointEstimateResult{
+			ReferenceMicropoints: actual,
+			ReleasedMicropoints:  estimate.CustomerMicropoints - result.Points,
+			PlatformMicropoints:  actual - result.Points,
+		}
+	}
+	return result
 }
 
 // ConfirmModelInvocationNoDispatchRelease verifies the existing owner's
@@ -44,14 +64,15 @@ func (r *GormModelInvocationRepository) confirmModelInvocationNoDispatchRelease(
 		return err
 	}
 	var result modelPointFinalResult
-	if final.State != "succeeded" || final.OperationType != "model_point_finalize" || final.RequestFingerprint != proof || final.CompletedAt == nil || json.Unmarshal([]byte(final.ImmutableResult), &result) != nil || result != (modelPointFinalResult{State: "released", Proof: proof, Points: 0}) {
+	if final.State != "succeeded" || final.OperationType != "model_point_finalize" || final.RequestFingerprint != proof || final.CompletedAt == nil || json.Unmarshal([]byte(final.ImmutableResult), &result) != nil {
 		return orgresource.ErrInvalidOwnerProof
 	}
 	var reserve organizationResourceOperationRow
 	if err = r.db.WithContext(ctx).Where("organization_id=? AND operation_id=?", org, modelPointKey("reserve", invocationID)).Take(&reserve).Error; err != nil {
 		return err
 	}
-	if reserve.OperationType != "model_point_reserve" || reserve.RequestFingerprint != modelPointFingerprint(fact) {
+	if reserve.OperationType != "model_point_reserve" || reserve.RequestFingerprint != modelPointFingerprint(fact) ||
+		result != modelPointResult(fact, "released", proof, 0, reserve.State == "succeeded") {
 		return orgresource.ErrInvalidOwnerProof
 	}
 	if reserve.State == "failed" && reserve.FailureCode == "model_not_dispatched" {
@@ -110,6 +131,9 @@ func (r *GormModelInvocationRepository) ConfirmModelInvocationSettlement(ctx con
 	}
 	state := string(orgresource.ReservationCommitted)
 	if noDispatch {
+		if fact.TextEstimate != (aicapability.TextEstimate{}) {
+			return r.confirmModelInvocationNoDispatchRelease(ctx, fact)
+		}
 		state = string(orgresource.ReservationReleased)
 	}
 	return r.confirmModelPointFinalization(ctx, fact, state, points)
@@ -126,7 +150,7 @@ func (r *GormModelInvocationRepository) confirmModelPointFinalization(ctx contex
 	var result modelPointFinalResult
 	if final.State != "succeeded" || final.OperationType != "model_point_finalize" || final.RequestFingerprint != proof ||
 		final.CompletedAt == nil || json.Unmarshal([]byte(final.ImmutableResult), &result) != nil ||
-		result != (modelPointFinalResult{State: state, Proof: proof, Points: points}) {
+		result != modelPointResult(fact, state, proof, points, true) {
 		return orgresource.ErrInvalidOwnerProof
 	}
 	return nil

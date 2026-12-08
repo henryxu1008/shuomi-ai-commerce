@@ -102,22 +102,24 @@ func run(manifestPath, moneyManifestPath string) error {
 			return fmt.Errorf("%s schema migration role requires CREATE on the public schema", owner.name)
 		}
 	}
-	if err := migrateOwnerSchemas(moneyDB, db); err != nil {
-		return err
+	if err := moneystore.AutoMigrate(moneyDB); err != nil {
+		return fmt.Errorf("migrate canonical money owner schema: %w", err)
 	}
 	if err := grantMoneyRuntimeAccess(moneyDB); err != nil {
 		return fmt.Errorf("grant canonical money runtime table access: %w", err)
 	}
-	if err := grantCommercialRuntimeAccess(db); err != nil {
-		return fmt.Errorf("grant commercial runtime table access: %w", err)
-	}
-	return nil
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := migrateCommercialOwnerSchema(tx); err != nil {
+			return err
+		}
+		if err := grantCommercialRuntimeAccess(tx); err != nil {
+			return fmt.Errorf("grant commercial runtime table access: %w", err)
+		}
+		return nil
+	})
 }
 
-func migrateOwnerSchemas(moneyDB, commercialDB *gorm.DB) error {
-	if err := moneystore.AutoMigrate(moneyDB); err != nil {
-		return fmt.Errorf("migrate canonical money owner schema: %w", err)
-	}
+func migrateCommercialOwnerSchema(commercialDB *gorm.DB) error {
 	if err := commercialstore.AutoMigrate(commercialDB); err != nil {
 		return fmt.Errorf("migrate commercial billing schema: %w", err)
 	}
@@ -137,13 +139,13 @@ func migrateOwnerSchemas(moneyDB, commercialDB *gorm.DB) error {
 	return nil
 }
 
-func grantCommercialRuntimeAccess(db interface{ Exec(string, ...any) *gorm.DB }) error {
+func grantCommercialRuntimeAccess(tx *gorm.DB) error {
 	for _, grant := range commercialRuntimeGrants() {
-		if err := db.Exec(grant).Error; err != nil {
+		if err := tx.Exec(grant).Error; err != nil {
 			return err
 		}
 	}
-	return nil
+	return orgresourceadapter.GrantEstimatedTextRiskRuntimePermissions(tx)
 }
 
 func commercialRuntimeGrants() []string {

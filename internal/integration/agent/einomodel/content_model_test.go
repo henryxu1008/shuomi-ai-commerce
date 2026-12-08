@@ -170,9 +170,9 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 				requirements := map[string][]string{"user_requirements": {strings.Repeat("不声称耐撞", 260)}}
 				actor := agent.ExecutionIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member"}
 				scoped := agentconfig.ScopedContentProfile(profile)
-				require.NoError(t, CheckProductTaskInputLowerBound(actor, scoped, struct{}{}, facts))
-				require.NoError(t, CheckProductTaskInputLowerBound(actor, scoped, requirements, nil))
-				require.ErrorIs(t, CheckProductTaskInputLowerBound(actor, scoped, requirements, facts), aicapability.ErrTextInputLimit)
+				require.NoError(t, CheckProductTaskInputLowerBound(actor, scoped, struct{}{}, facts, false))
+				require.NoError(t, CheckProductTaskInputLowerBound(actor, scoped, requirements, nil, false))
+				require.ErrorIs(t, CheckProductTaskInputLowerBound(actor, scoped, requirements, facts, false), aicapability.ErrTextInputLimit)
 				input.History[0].Output = json.RawMessage(`{"product_key":"product","catalog_version":"1","catalog_publication_id":"publication","snapshot":{"description":"` + strings.Repeat("A", 8000) + `","sources":[{"detail":"source-1"}]}}`)
 				_, err = model.Quote(ctx, input)
 				require.ErrorIs(t, err, agent.ErrContentInputLimit)
@@ -380,7 +380,7 @@ func checkProjectPreflight(t *testing.T, ctx context.Context, model *AgentTextMo
 		return facts
 	}
 	quotePreview := func(limits agent.Limits, facts json.RawMessage) error {
-		return CheckProjectSellingPointsQuote(identity, input.Binding, profile, limits, input.ContentSelection, input.GoalSummary, struct{}{}, facts)
+		return CheckProjectSellingPointsQuote(identity, input.Binding, profile, limits, input.ContentSelection, input.GoalSummary, struct{}{}, facts, aicapability.TextBudgetRequest{})
 	}
 	sources := []map[string]string{{"detail": "fixture-source"}}
 	for _, tc := range []string{"600mL", `耐热 & <保温> \ "600mL"`, "哑光杯 😊 \n 600mL"} {
@@ -394,12 +394,12 @@ func checkProjectPreflight(t *testing.T, ctx context.Context, model *AgentTextMo
 		require.ErrorIs(t, quotePreview(boundary, facts), agent.ErrContentQuoteLimit)
 		boundary.Tokens, boundary.CostMicros = actual.Tokens, actual.CostMicros-1
 		require.ErrorIs(t, quotePreview(boundary, facts), agent.ErrContentQuoteLimit)
-		require.NoError(t, CheckProjectSellingPointsEvidenceLimit(profile, facts))
+		require.NoError(t, CheckProjectSellingPointsEvidenceLimit(profile, facts, false))
 	}
 
 	// An escaped evidence-only rejection must imply a real input rejection.
 	oversized := setHistory(makeEvidence(strings.Repeat(`耐热<&\"600mL> `, 520), input.Binding, sources))
-	require.ErrorIs(t, CheckProjectSellingPointsEvidenceLimit(profile, oversized), agent.ErrContentInputLimit)
+	require.ErrorIs(t, CheckProjectSellingPointsEvidenceLimit(profile, oversized, false), agent.ErrContentInputLimit)
 	_, err := model.Quote(ctx, input)
 	require.ErrorIs(t, err, agent.ErrContentInputLimit)
 	require.ErrorIs(t, quotePreview(limits, oversized), agent.ErrContentInputLimit)

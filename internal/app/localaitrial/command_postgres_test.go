@@ -46,6 +46,7 @@ func TestPostgresTrialAIGrantNativeReadOnlyAndConcurrentFirstSource(t *testing.T
 	} {
 		require.NoError(t, owner.Exec(sql).Error)
 	}
+	require.NoError(t, orgresourceadapter.GrantEstimatedTextRiskRuntimePermissions(owner))
 	u, err := url.Parse(dsn)
 	require.NoError(t, err)
 	port, err := strconv.Atoi(u.Port())
@@ -92,7 +93,9 @@ func TestPostgresTrialAIGrantNativeReadOnlyAndConcurrentFirstSource(t *testing.T
 		if !result.Replayed {
 			fresh++
 		}
-		require.Equal(t, "10000", result.Snapshot.BalanceAfter)
+		require.Equal(t, "10000", result.Snapshot.Quantity)
+		require.Equal(t, orgresource.AIPointQuantityUnitV1, result.Snapshot.UnitVersion)
+		require.Equal(t, strconv.FormatInt(orgresource.TrialAIGrantMicropoints, 10), result.Snapshot.BalanceAfter)
 	}
 	require.Equal(t, 1, fresh)
 	result, err := Run(ctx, cfg, "native-recovery-operation", "grant")

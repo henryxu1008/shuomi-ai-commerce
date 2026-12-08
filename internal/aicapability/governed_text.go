@@ -172,9 +172,14 @@ func (p ModelProfile) CNYRatesCoverUSDTariff() bool {
 }
 
 func (p ModelProfile) CostFor(promptTokens, completionTokens int64) (int64, error) {
-	if promptTokens < 0 || completionTokens < 0 || promptTokens > p.MaximumPromptTokens ||
-		completionTokens > p.MaximumCompletionTokens ||
-		p.InputMicrosPerMillion <= 0 || p.OutputMicrosPerMillion <= 0 {
+	if promptTokens > p.MaximumPromptTokens || completionTokens > p.MaximumCompletionTokens {
+		return 0, ErrTextProfile
+	}
+	return p.textReferenceCost(promptTokens, completionTokens)
+}
+
+func (p ModelProfile) textReferenceCost(promptTokens, completionTokens int64) (int64, error) {
+	if promptTokens < 0 || completionTokens < 0 || p.InputMicrosPerMillion <= 0 || p.OutputMicrosPerMillion <= 0 {
 		return 0, ErrTextProfile
 	}
 	ceilMicros := func(tokens, rate int64) *big.Int {
@@ -191,18 +196,20 @@ func (p ModelProfile) CostFor(promptTokens, completionTokens int64) (int64, erro
 }
 
 type TextInputIdentity struct {
-	OrganizationID string
-	ActorID        string
-	MemberID       string
-	Operation      Operation
-	InvocationID   string
-	AgentRunID     string
-	BusinessTaskID string
-	System         string
-	Prompt         string
-	Profile        ModelProfile
-	Image          *SingleImageInput  `json:",omitempty"`
-	Images         []SingleImageInput `json:",omitempty"`
+	EstimateApproval string `json:"-"`
+	OrganizationID   string
+	ActorID          string
+	MemberID         string
+	Operation        Operation
+	InvocationID     string
+	AgentRunID       string
+	BusinessTaskID   string
+	System           string
+	Prompt           string
+	Profile          ModelProfile
+	Budget           TextBudgetRequest  `json:"-"`
+	Image            *SingleImageInput  `json:",omitempty"`
+	Images           []SingleImageInput `json:",omitempty"`
 	// Set by Workbench for a verified personal text skill on the ChatPlan route.
 	ChatTextSkill bool `json:"-"`
 	// Set by Workbench for an authorized project step on the ChatPlan route.
@@ -231,6 +238,19 @@ type TextQuote struct {
 	MaximumTokens     int64
 	MaximumCostMicros int64
 	Currency          string
+	EffectiveBudget   EffectiveTextBudget `json:",omitzero"`
+	Estimate          TextEstimate        `json:",omitzero"`
+	ApprovalDigest    string              `json:",omitempty"`
+}
+
+func (q TextQuote) ObservedReferenceCost(p ModelProfile, promptTokens, completionTokens int64) (int64, error) {
+	if q.Estimate == (TextEstimate{}) {
+		return p.CostFor(promptTokens, completionTokens)
+	}
+	if !q.Estimate.Valid(p.OfficialTariff) {
+		return 0, ErrTextProfile
+	}
+	return p.textReferenceCost(promptTokens, completionTokens)
 }
 
 // QuoteText is side-effect-free. A byte-level upper bound includes a fixed
@@ -383,6 +403,9 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	for _, image := range input.Images {
 		promptBound += SingleImagePromptTokenBound
 		wireBound += base64.StdEncoding.EncodedLen(image.ByteLength) + len("data:"+image.MediaType+";base64,")
+	}
+	if input.Budget != (TextBudgetRequest{}) {
+		return quoteDynamicText(input, profileDigest, wire, wireBound-len(wire)-framingBytes)
 	}
 	if wireBound > input.Profile.MaximumInputBytes || promptBound > input.Profile.MaximumPromptTokens {
 		return TextQuote{}, ErrTextInputLimit

@@ -37,9 +37,11 @@ type fakeModel struct {
 	observedInvalid    bool
 	observedUnresolved []string
 	lastInput          agent.ModelInput
+	lastQuoteUsage     agent.Usage
 }
 
-func (m *fakeModel) Quote(context.Context, agent.ModelInput) (agent.Quote, error) {
+func (m *fakeModel) Quote(_ context.Context, in agent.ModelInput) (agent.Quote, error) {
+	m.lastQuoteUsage = in.UsageBeforeDecision
 	return m.quote, nil
 }
 func (m *fakeModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {
@@ -300,6 +302,12 @@ func TestInterruptResumePreservesBudgetAndPlatform(t *testing.T) {
 	}
 	if model.lastFeedback != "user clarification" {
 		t.Fatal("resume lost the user input")
+	}
+	before := model.lastQuoteUsage
+	if before.Tokens != out.State.Usage.Tokens || before.CostMicros != out.State.Usage.CostMicros ||
+		before.ModelCalls != out.State.Usage.ModelCalls || model.lastInput.UsageBeforeDecision != before {
+		t.Fatalf("resumed Quote and Decide lost their pre-reservation usage: %+v %+v, want prior usage %+v",
+			before, model.lastInput.UsageBeforeDecision, out.State.Usage)
 	}
 	if _, err := r.Resume(context.Background(), req, out.State.Revision, "changed answer"); !errors.Is(err, agent.ErrConflict) || model.calls != 2 {
 		t.Fatal("duplicate resume executed", err)

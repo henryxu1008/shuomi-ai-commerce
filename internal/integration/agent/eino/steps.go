@@ -60,7 +60,7 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 		return
 	}
 	in := s.State.ModelInput(e.runtime.config.Definition)
-	quote, err := e.runtime.config.Model.Quote(ctx, clone(in))
+	quote, err := e.runtime.config.Model.Quote(ctx, cloneModelInput(in))
 	if errors.Is(err, agent.ErrDescriptionInputLimit) {
 		s.stop(agent.StopDescriptionInputLimit)
 		return
@@ -85,7 +85,7 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 	// Record dispatch identity before invoking the port, including on error.
 	s.State.History = append(s.State.History, agent.Observation{Step: s.State.Usage.Steps, CallID: in.InvocationID, InvocationID: in.InvocationID})
 	s.State.PendingInvocationID = in.InvocationID
-	result, err := e.runtime.config.Model.Decide(ctx, clone(in))
+	result, err := e.runtime.config.Model.Decide(ctx, cloneModelInput(in))
 	observedInvalid := errors.Is(err, agent.ErrModelInvalidOutput) && result.Usage.Known
 	evidenceMissing := errors.Is(err, agent.ErrModelDescriptionEvidenceMissing) && result.Usage.Known
 	if errors.Is(err, agent.ErrModelNotDispatched) && result.InvocationID == in.InvocationID &&
@@ -304,6 +304,13 @@ func (e *execution) validate(ctx context.Context, s *flowState) {
 	s.State.Repairs++
 	s.Action = agent.Action{}
 	s.Next = "model"
+}
+
+func cloneModelInput(input agent.ModelInput) agent.ModelInput {
+	copied := clone(input)
+	// The quote uses runtime usage without exposing it in the model prompt.
+	copied.UsageBeforeDecision = input.UsageBeforeDecision
+	return copied
 }
 
 // All values passed here have already been bounded and JSON-validated. Copies

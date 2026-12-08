@@ -69,6 +69,7 @@ type AgentTextModel struct {
 	tools                      []commercetool.ToolRef
 	freshIdentity              func(context.Context) (authidentity.AuthenticatedIdentity, error)
 	executionResolver          func(context.Context) (agent.ExecutionIdentity, error)
+	readAvailableTextPoints    func(context.Context, agent.ExecutionIdentity) (int64, error)
 }
 
 func NewAgentTextModel(executor TextExecutor, snapshots SnapshotReader,
@@ -194,6 +195,13 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	}
 	p.profile = snapshot.ExecutionModelProfile
 	sharedSellingPoints := agentconfig.SharedProjectSellingPoints(snapshot.Request)
+	estimated := snapshot.DynamicTextCapacity.UsesEstimate()
+	if estimated && (!m.content || len(snapshot.Request.EstimatedTextApproval) != 64 || snapshot.Request.Limits.ModelCalls != 1 ||
+		!snapshot.Request.ManualReviewOnly || !in.WorkbenchContextRef.Valid() || !in.ContextSnapshotRef.Absent() || !in.SkillVersionRef.Absent() ||
+		snapshot.Template != nil || snapshot.KnowledgeBaseID != "" || !snapshot.Request.ScheduledSource.Absent() ||
+		!sharedSellingPoints && !in.ContentSelection.DescriptionOnly()) {
+		return p, agent.ErrUnavailable
+	}
 	if (p.profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision) != sharedSellingPoints ||
 		in.ContentSelection.SellingPointsCount != 0 && !sharedSellingPoints {
 		return p, agent.ErrUnavailable
@@ -201,7 +209,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	if previewEvidence != nil && (len(in.History) != 0 || !json.Valid(previewEvidence)) {
 		return p, agent.ErrInvalid
 	}
-	if previewEvidence != nil && !sharedSellingPoints && in.PromptVersion != agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion &&
+	if previewEvidence != nil && !estimated && !sharedSellingPoints && in.PromptVersion != agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion &&
 		(!m.content || in.PromptVersion != agentconfig.BailianScopedContentPromptVersion ||
 			in.Binding.ContextKind != contentagent.OwnProductContext || in.Binding.TargetPlatform != "product" ||
 			!in.WorkbenchContextRef.Valid() || !in.ContentSelection.DescriptionOnly() || in.ContentSelection.TargetLanguage != "en-US" ||
@@ -267,6 +275,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	}
 	// Invocation ID and upper bound are assigned after Quote. All model-visible
 	// observations, allowed tools and Knowledge are otherwise hashed whole.
+	frozenQuote := in.UpperBound
 	in.InvocationID = ""
 	in.UpperBound = agent.Quote{}
 	in.History = append([]agent.Observation(nil), in.History...)
@@ -313,7 +322,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 				return p, agent.ErrInvalid
 			}
 			observation.Output, err = contentagent.CanonicalTextEvidence(*observation)
-		} else if (boundedBailian || sharedSellingPoints) && in.History[i].Tool == contentagent.CanonicalEvidenceTool() {
+		} else if (boundedBailian || sharedSellingPoints || estimated) && in.History[i].Tool == contentagent.CanonicalEvidenceTool() {
 			observation := &in.History[i]
 			observation.Output, err = contentagent.CanonicalTextEvidence(*observation)
 		} else if m.content {
@@ -334,7 +343,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		return p, err
 	}
 	allowedTools := m.tools
-	if projectSellingPoints {
+	if projectSellingPoints || estimated {
 		allowedTools = nil
 	}
 	if m.materials {
@@ -366,7 +375,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 			WorkContext any
 			Input       any
 		}{workContext, input})
-	} else if boundedBailian || sharedSellingPoints {
+	} else if boundedBailian || sharedSellingPoints || estimated {
 		var evidence []boundedContentEvidence
 		if previewEvidence != nil {
 			evidence = []boundedContentEvidence{{Tool: contentagent.CanonicalEvidenceTool(), Output: previewEvidence}}
@@ -385,6 +394,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 			if err != nil {
 				return p, err
 			}
+		}
+		if estimated && (len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() || remaining != 1 || in.UserFeedback != "" || in.Validation != nil) {
+			return p, agent.ErrUnavailable
 		}
 		prompt, err = boundedContentPrompt(in, evidence, remaining, workContext, allowedTools, p.knowledge, p.skill)
 	} else {
@@ -440,7 +452,12 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	if p.skill != nil {
 		system += "\n" + skillMethodSystem
 	}
-	if projectSellingPoints {
+	if estimated {
+		system, err = estimatedContentSystem(p.profile, in.ContentSelection)
+		if err != nil {
+			return p, err
+		}
+	} else if projectSellingPoints {
 		system = projectSellingPointsInstructions(sellingPointsPolicy)
 		if sharedSellingPoints {
 			system = sharedProjectSellingPointsInstructions(in.ContentSelection.SellingPointsCount)
@@ -463,8 +480,29 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	p.text = aicapability.TextInputIdentity{OrganizationID: identity.OrganizationID, ActorID: identity.ActorID,
 		MemberID: identity.MemberID, Operation: operation,
 		AgentRunID: in.AgentRunID,
-		System:     system, Prompt: string(prompt), Profile: p.profile}
+		System:     system, Prompt: string(prompt), Profile: p.profile, EstimateApproval: snapshot.Request.EstimatedTextApproval}
+	if snapshot.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) {
+		if !m.content || !snapshot.DynamicTextCapacity.CurrentAt(time.Now()) || m.readAvailableTextPoints == nil ||
+			(!in.ContentSelection.DescriptionOnly() && !sharedSellingPoints) {
+			return p, agent.ErrUnavailable
+		}
+		points := frozenQuote.BudgetMicropoints
+		if frozenQuote.Reference == "" {
+			points, err = m.readAvailableTextPoints(p.ctx, identity)
+			if err != nil {
+				return p, err
+			}
+		}
+		p.text.Budget, err = ContentTextBudget(snapshot.DynamicTextCapacity, snapshot.Request.Limits,
+			in.UsageBeforeDecision, points, in.ContentSelection)
+		if err != nil {
+			return p, err
+		}
+	}
 	p.quote, err = aicapability.QuoteText(p.text)
+	if err == nil {
+		err = governed.CheckDynamicResponsesWire(p.text, p.quote)
+	}
 	if shortDescriptionPilot && errors.Is(err, aicapability.ErrTextInputLimit) {
 		return p, agent.ErrDescriptionInputLimit
 	}
@@ -474,8 +512,13 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	if err != nil {
 		return p, err
 	}
+	if estimated && p.quote.ApprovalDigest != p.text.EstimateApproval {
+		return p, agent.ErrUnavailable
+	}
 	p.upper = agent.Quote{Tokens: p.quote.MaximumTokens, CostMicros: p.quote.MaximumCostMicros,
-		Currency: p.quote.Currency, UsageOnly: p.quote.BillingMode == aicapability.ModelUsageOnly, Known: true, Reference: p.quote.InputHash}
+		Currency: p.quote.Currency, UsageOnly: p.quote.BillingMode == aicapability.ModelUsageOnly, Known: true,
+		EstimatedSettlement: p.quote.Estimate != (aicapability.TextEstimate{}),
+		Reference:           p.quote.InputHash, BudgetMicropoints: p.text.Budget.PointsRemaining}
 	if p.upper.Tokens > snapshot.Request.Limits.Tokens || !p.upper.UsageOnly && p.upper.CostMicros > snapshot.Request.Limits.CostMicros {
 		return p, agent.ErrUnavailable
 	}
@@ -497,6 +540,9 @@ func (m *AgentTextModel) QuoteInitialDescriptionPoints(ctx context.Context, in a
 	if err != nil {
 		return 0, err
 	}
+	if p.quote.EffectiveBudget.OutputTokens != 0 {
+		return p.quote.EffectiveBudget.MaximumMicropoints, nil
+	}
 	return p.profile.OfficialTariff.ReserveTextMicropoints(p.quote.MaximumTokens-p.profile.MaximumCompletionTokens, p.profile.MaximumCompletionTokens)
 }
 
@@ -511,8 +557,26 @@ func (m *AgentTextModel) QuoteInitialSingleSourceSellingPoints(ctx context.Conte
 	return err
 }
 
+func (m *AgentTextModel) CheckConfirmedEstimatedText(ctx context.Context, in agent.ModelInput, canonicalText json.RawMessage) error {
+	if len(canonicalText) == 0 {
+		return agent.ErrInvalid
+	}
+	prepared, err := m.prepare(ctx, in, canonicalText)
+	if err != nil {
+		return err
+	}
+	if !prepared.upper.EstimatedSettlement {
+		return agent.ErrUnavailable
+	}
+	return nil
+}
+
 func (m *AgentTextModel) WithProjectSellingPointsProfile(selectProfile func(context.Context, string) (aicapability.ModelProfile, error)) {
 	m.selectSellingPointsProfile = selectProfile
+}
+
+func (m *AgentTextModel) WithDynamicTextPoints(read func(context.Context, agent.ExecutionIdentity) (int64, error)) {
+	m.readAvailableTextPoints = read
 }
 
 func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {
@@ -703,7 +767,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 	result.Usage = agent.ObservedUsage{Tokens: int64(output.Usage.TotalTokens), UsageOnly: p.upper.UsageOnly,
 		Currency: p.profile.Currency, Known: true}
 	if !p.upper.UsageOnly {
-		cost, costErr := p.profile.CostFor(int64(output.Usage.PromptTokens), int64(output.Usage.CompletionTokens))
+		cost, costErr := p.quote.ObservedReferenceCost(p.profile, int64(output.Usage.PromptTokens), int64(output.Usage.CompletionTokens))
 		if costErr != nil {
 			return result, governed.ErrOutcomeUnknown
 		}

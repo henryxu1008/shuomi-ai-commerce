@@ -27,6 +27,7 @@ const (
 )
 
 type InvocationRecord struct {
+	TextEstimate            TextEstimate            `json:",omitzero"`
 	BillingMode             ModelBillingMode        `json:",omitempty"`
 	ProviderRejectionProof  *ProviderRejectionProof `json:"providerRejectionProof,omitempty"`
 	BillableUsage           *BillableModelUsage     `json:"billableUsage,omitempty"`
@@ -135,4 +136,10 @@ type InvocationRecovery interface {
 type InvocationUsageReservation interface {
 	ReserveAIInvocationUsage(context.Context, string, string, string, int64, time.Time) error
 	ReleaseAIInvocationUsage(context.Context, string, string) error
+}
+
+// EstimatedTextSendAuthorizer checks the original customer and risk holds at
+// the transport gate. Only the existing unambiguous invocation claim may send.
+type EstimatedTextSendAuthorizer interface {
+	AuthorizeEstimatedTextSend(context.Context, InvocationRecord) error
 }

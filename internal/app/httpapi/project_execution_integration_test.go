@@ -54,6 +54,20 @@ func (p frozenSellingPlan) Decide(ctx context.Context, command aiworkbench.Plann
 	return terminal, err
 }
 
+func fixtureEstimatedTextOffer(t testing.TB, raw []byte) aiworkbench.EstimateConfirmation {
+	t.Helper()
+	var response struct {
+		Code     string
+		Estimate aiworkbench.TextEstimateOffer
+	}
+	require.NoError(t, json.Unmarshal(raw, &response))
+	require.Equal(t, "TEXT_ESTIMATE_CONFIRMATION_REQUIRED", response.Code, string(raw))
+	require.NotEmpty(t, response.Estimate.EstimatedMicropoints)
+	require.NotEmpty(t, response.Estimate.MaximumMicropoints)
+	require.Len(t, response.Estimate.Signature, 43)
+	return response.Estimate.EstimateConfirmation
+}
+
 func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
 	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, structuredPlanningOnly bool, oversized ...aiworkbench.TaskSelection) {
 	t.Helper()
@@ -179,51 +193,120 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 	if planner != nil {
 		route, _ = planner.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan})
 	}
-	if choose != nil {
+	dynamic := route.ProjectSellingPointsReady && route.TextCapacity.Valid()
+	estimated := dynamic && route.TextCapacity.UsesEstimate()
+	if choose != nil || dynamic {
 		func() {
 			originalBase := base
 			defer func() {
 				base = originalBase
-				choose(t, "first")
+				if choose != nil {
+					choose(t, "first")
+				}
 			}()
 			seller := selection
 			seller.Parameters.Title, seller.Parameters.Description, seller.Parameters.SellingPoints = false, false, true
 			workbenchScope := aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
-			for index, model := range []string{"first", "second"} {
+			models := []string{"first"}
+			if choose != nil || estimated {
+				models = append(models, "second")
+			}
+			for index, model := range models {
 				count := index + 1
-				choose(t, model)
+				if choose != nil {
+					choose(t, model)
+				}
 				var project pc.Receipt
 				require.NoError(t, json.Unmarshal(request("POST", originalBase+"/copy", uuid.NewString(), read(pc.StatusActive).Revision, struct{}{}, 200), &project))
 				base = ph.Base + "/" + project.ID
-				control(read(pc.StatusReady), "start", "", []int{0}, 200)
+				stages := []int{0}
+				if dynamic {
+					stages = append(stages, 1)
+				}
+				control(read(pc.StatusReady), "start", "", stages, 200)
 				current := read(pc.StatusActive)
+				if dynamic {
+					// Adopt the first step's title so the selling-point step must
+					// consume the new canonical product version from the project.
+					title := selection
+					title.Parameters.Title, title.Parameters.Description, title.Parameters.SellingPoints = true, false, false
+					firstLink := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
+					firstPath := workbenchChatBase + "/" + strings.TrimPrefix(firstLink, "/workbench/ai/chat/")
+					var planned struct{ ProposalID string }
+					require.NoError(t, json.Unmarshal(request("POST", firstPath+"/messages", uuid.NewString(), 0,
+						map[string]any{"content": "Prepare a title from saved facts", "taskSelection": title}, 200), &planned))
+					require.NotEmpty(t, planned.ProposalID)
+					var firstTask struct{ Task workbenchTaskView }
+					require.NoError(t, json.Unmarshal(request("POST", firstPath+"/proposals/"+planned.ProposalID+"/confirm",
+						uuid.NewString(), 0, nil, 200), &firstTask))
+					require.Equal(t, aiworkbench.TaskWaitingConfirmation, firstTask.Task.State, firstTask.Task.Reason)
+					require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+firstTask.Task.ID+"/review", uuid.NewString(),
+						0, nil, 200), &firstTask))
+					review := titleCall(t, server, "GET", titleBasePath+"/"+firstTask.Task.ReviewID, "admin", "B", "", "", 200)
+					accepted := titleDecision(t, server, review, "accept", "admin", "", 200)
+					applied := titleApply(t, server, accepted, uuid.NewString(), 200)
+					require.NotNil(t, applied.Receipt)
+					seller.Subject.CatalogVersion = strconv.FormatUint(applied.Receipt.ProductVersion, 10)
+					seller.Subject.PublicationID = applied.Receipt.PublicationID
+					if estimated {
+						selection.Subject = seller.Subject
+					}
+					current = read(pc.StatusActive)
+					require.Equal(t, 1, current.Execution.Completed)
+				}
 				link := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
 				chatPath := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
 				message := map[string]any{"content": "Draft " + strconv.Itoa(count) + " English selling points from saved facts", "taskSelection": seller}
 				beforePlan := calls.Load()
 				key := uuid.NewString()
+				if estimated {
+					offer := fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", key, 0, message, 409))
+					require.Equal(t, beforePlan, calls.Load(), "displaying an estimate must not call the provider")
+					_, err := chat.store.GetCommand(actor, workbenchScope, key)
+					require.Error(t, err)
+					changed := map[string]any{"content": "Changed after quoting", "taskSelection": seller, "estimateConfirmation": offer}
+					request("POST", chatPath+"/messages", key, 0, changed, 409)
+					require.Equal(t, beforePlan, calls.Load())
+					message["estimateConfirmation"] = offer
+				}
 				raw := request("POST", chatPath+"/messages", key, 0, message, 200)
 				var proposal struct{ ProposalID string }
 				require.NoError(t, json.Unmarshal(raw, &proposal))
-				require.NotEmpty(t, proposal.ProposalID, string(raw))
+				require.NotEmpty(t, proposal.ProposalID, "requested count %d, response %s", count, raw)
 				require.Contains(t, string(raw), `"sellingPointsCount":`+strconv.Itoa(count))
 				command, err := chat.store.GetCommand(actor, workbenchScope, key)
 				require.NoError(t, err)
-				var planning aicapability.ModelProfile
-				require.NoError(t, json.Unmarshal(command.ModelProfile, &planning))
+				planningSnapshot, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+				require.NoError(t, err)
+				planning := planningSnapshot.Profile
 				require.Equal(t, aicapability.OperationAIWorkbenchChatPlan, planning.ProjectSellingPointsOperation())
 				require.Equal(t, aicapability.ProjectSellingPointsBriefPlanPromptVersion, planning.PromptVersion)
 				frozen, err := chat.store.GetProposal(actor, workbenchScope, proposal.ProposalID)
 				require.NoError(t, err)
 				require.Equal(t, count, frozen.ContentSelection.SellingPointsCount)
-				var execution aicapability.ModelProfile
-				require.NoError(t, json.Unmarshal(frozen.ExecutionModelProfile, &execution))
+				require.Equal(t, seller.Subject.PublicationID, frozen.PublicationID)
+				executionSnapshot, err := aicapability.DecodeTextProfileSnapshot(frozen.ExecutionModelProfile)
+				require.NoError(t, err)
+				execution := executionSnapshot.Profile
 				require.Equal(t, aicapability.OperationProductContentDecision, execution.ProjectSellingPointsOperation())
 				require.Equal(t, planning.ModelID, execution.ModelID)
+				if dynamic {
+					require.Equal(t, route.TextCapacity, planningSnapshot.Budget.Capacity)
+					require.Equal(t, route.TextCapacity, executionSnapshot.Capacity)
+				}
 				require.Equal(t, beforePlan+1, calls.Load())
 				confirm := chatPath + "/proposals/" + proposal.ProposalID + "/confirm"
+				confirmKey := uuid.NewString()
+				var confirmation any
+				if estimated {
+					chat.agent.config.ProjectContentADK = false
+					request("POST", confirm, confirmKey, 0, nil, 503)
+					chat.agent.config.ProjectContentADK = true
+					confirmation = fixtureEstimatedTextOffer(t, request("POST", confirm, confirmKey, 0, nil, 409))
+					require.Equal(t, beforePlan+1, calls.Load(), "displaying the generation estimate must not call the provider")
+				}
 				var task struct{ Task workbenchTaskView }
-				require.NoError(t, json.Unmarshal(request("POST", confirm, uuid.NewString(), 0, nil, 200), &task))
+				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, 0, confirmation, 200), &task))
 				require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.Task.State, task.Task.Reason)
 				require.Equal(t, &seller, task.Task.TaskSelection)
 				require.Equal(t, beforePlan+2, calls.Load())
@@ -261,6 +344,49 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.Len(t, points, count)
 				require.Zero(t, review.Content.Selection.SellingPointsCount)
 				base = originalBase
+			}
+			if estimated {
+				var project pc.Receipt
+				require.NoError(t, json.Unmarshal(request("POST", originalBase+"/copy", uuid.NewString(), read(pc.StatusActive).Revision, struct{}{}, 200), &project))
+				base = ph.Base + "/" + project.ID
+				control(read(pc.StatusReady), "start", "", []int{0}, 200)
+				current := read(pc.StatusActive)
+				link := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
+				chatPath := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
+				key := uuid.NewString()
+				message := map[string]any{"content": "Fixture execution limit anomaly", "taskSelection": seller}
+				message["estimateConfirmation"] = fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", key, 0, message, 409))
+				var planned struct{ ProposalID string }
+				require.NoError(t, json.Unmarshal(request("POST", chatPath+"/messages", key, 0, message, 200), &planned))
+				require.NotEmpty(t, planned.ProposalID)
+				confirm := chatPath + "/proposals/" + planned.ProposalID + "/confirm"
+				confirmationKey := uuid.NewString()
+				approval := fixtureEstimatedTextOffer(t, request("POST", confirm, confirmationKey, 0, nil, 409))
+				beforeSend := calls.Load()
+				var failed struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmationKey, 0, approval, 200), &failed))
+				require.Equal(t, beforeSend+1, calls.Load())
+				require.Equal(t, aiworkbench.TaskError, failed.Task.State)
+				require.False(t, failed.Task.CanReview)
+				stored, err := chat.store.GetTask(actor, workbenchScope, failed.Task.ID)
+				require.NoError(t, err)
+				projection, err := chat.taskProjectionReader().Read(actor, workbenchScope, stored)
+				require.NoError(t, err)
+				require.NotNil(t, projection.Run)
+				state := projection.Run.State
+				require.Empty(t, state.PendingInvocationID)
+				require.EqualValues(t, route.TextCapacity.OutputTokens+181, state.Usage.Tokens)
+				last := state.History[len(state.History)-1]
+				fact, err := chat.agent.config.Ledger.ReadModelInvocation(actor, scope.OrganizationID, last.InvocationID)
+				require.NoError(t, err)
+				require.Equal(t, aicapability.TextEstimatedUsageExceededCode, fact.ErrorCode)
+				require.NoError(t, chat.agent.points.ConfirmModelInvocationSettlement(actor, scope.OrganizationID, fact.InvocationID, state.RunID))
+				var tripped bool
+				require.NoError(t, owner.Raw("SELECT tripped FROM saas_model_text_risk_controls WHERE id='responses-estimated-text'").Scan(&tripped).Error)
+				require.True(t, tripped)
+			}
+			if choose == nil {
+				return
 			}
 			chatPath := workbenchChatBase + "/" + strings.TrimPrefix(newLink, "/workbench/ai/chat/")
 			key := uuid.NewString()
@@ -367,6 +493,12 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			_, err = resolver.Resolve(ctx, operation)
 			require.ErrorIs(t, err, governed.ErrNotDispatched)
 		}()
+		if estimated {
+			return
+		}
+		if dynamic && choose == nil {
+			return
+		}
 		before = calls.Load()
 	}
 	if route.ProductPlanningReady {

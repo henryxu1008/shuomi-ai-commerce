@@ -115,6 +115,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	}
 	model.WithWorkbenchContext(a.readContentWorkbenchContext)
 	model.WithProjectSellingPointsProfile(a.projectSellingPointsProfile)
+	model.WithDynamicTextPoints(a.availableAgentModelPoints)
 	a.model = model
 	a.reviews.WithWorkbenchAccess(a.authorizeWorkbenchReview)
 	a.policyAdoption, err = review.NewPolicyAdoptionService(reader, source, repository, a.authorizer, a.titlePolicyScope, a.resolveTitlePolicy)
@@ -213,7 +214,7 @@ func (a *productAgentApplication) workbenchContentRuntime(request agent.Request)
 	if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
 		return a.descriptionPilotFixed
 	}
-	if agentconfig.UsesFixedContentPreRead(request) {
+	if request.EstimatedTextApproval != "" || agentconfig.UsesFixedContentPreRead(request) {
 		return a.bailianContentPreRead
 	}
 	return a.runtime

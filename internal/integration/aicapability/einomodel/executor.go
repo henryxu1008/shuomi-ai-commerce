@@ -24,6 +24,7 @@ type QualifiedRoute struct {
 	ProductPlanningReady          bool
 	ProjectSellingPointsPublished bool
 	ProjectSellingPointsReady     bool
+	TextCapacity                  aicapability.TextCapacityEvidence
 	Profile                       aicapability.ModelProfile
 	Endpoint                      string
 	APIKey                        string
@@ -96,6 +97,10 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		standardResponsesAdapter(AdapterKind(input.Profile.AdapterKind)) && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
+	if input.Budget != (aicapability.TextBudgetRequest{}) &&
+		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
 	return route, nil
 }
 
@@ -136,6 +141,15 @@ func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuo
 		InputHash: quote.InputHash, OfficialTariff: p.OfficialTariff,
 		MaximumPromptTokens: quote.MaximumTokens - p.MaximumCompletionTokens, MaximumCompletionTokens: p.MaximumCompletionTokens,
 		StartedAt: now, Attempt: 1, Outcome: aicapability.InvocationDispatched, Currency: p.Currency,
+	}
+	if quote.EffectiveBudget.OutputTokens != 0 {
+		record.MaximumPromptTokens = quote.EffectiveBudget.BillableInputTokens
+		record.MaximumCompletionTokens = quote.EffectiveBudget.OutputTokens
+	}
+	if quote.Estimate != (aicapability.TextEstimate{}) {
+		record.TextEstimate = quote.Estimate
+		record.MaximumPromptTokens = quote.Estimate.Capacity.InputTokens
+		record.CacheStatus = aicapability.CacheStatusNotApplicable
 	}
 	if p.BillingMode == aicapability.ModelUsageOnly {
 		record.RoutingKey = p.ClientName
@@ -208,6 +222,13 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if err != nil || quote != expected || input.InvocationID == "" || ctx == nil {
 		return TextOutput{}, ErrNotDispatched
 	}
+	estimated := quote.Estimate != (aicapability.TextEstimate{})
+	if estimated && (quote.ApprovalDigest == "" || input.EstimateApproval != quote.ApprovalDigest) {
+		return TextOutput{}, ErrNotDispatched
+	}
+	if err := CheckDynamicResponsesWire(input, quote); err != nil {
+		return TextOutput{}, ErrNotDispatched
+	}
 	// Admission and the final transport handoff share the frozen attempt bound.
 	// A shorter caller deadline (such as a Workbench command) wins.
 	boundedCtx, cancel := context.WithTimeout(ctx, input.Profile.DeadlineBound)
@@ -251,7 +272,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if usageOnly {
 		usageMapping = p.UsageMappingVersion
 	}
-	guardCfg := GuardConfig{Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID,
+	guardCfg := GuardConfig{Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
 		ProviderID: p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
@@ -260,7 +281,11 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		guardCfg.Adapter == AdapterOpenAICompatible && route.Endpoint == TitlePilotOpenAIEndpoint &&
 		p.ProviderID == "openai" && p.ModelID == aicapability.SingleImageMiniModel &&
 		p.OfficialTariff.Channel == "openai-direct" && p.OfficialTariff.UsageVersion == "openai-text-v1"
-	if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || isResponsesTextAdapter(guardCfg.Adapter) {
+	if effective := quote.EffectiveBudget; effective.OutputTokens != 0 {
+		guardCfg.MaximumOutputTokens = int(effective.OutputTokens)
+		guardCfg.MaximumRequestBytes = effective.WireBytes
+		guardCfg.responsesInput = &boundVisionText{System: input.System, Prompt: input.Prompt}
+	} else if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || isResponsesTextAdapter(guardCfg.Adapter) {
 		// Keep the actual SDK wire and framing within the amount quoted and reserved.
 		guardCfg.MaximumRequestBytes = min(guardCfg.MaximumRequestBytes, quote.MaximumTokens-p.MaximumCompletionTokens-128)
 	}
@@ -310,16 +335,24 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
 			return ErrNotDispatched
 		}
+		if estimated {
+			authorizer, ok := e.Ledger.(aicapability.EstimatedTextSendAuthorizer)
+			if !ok || authorizer.AuthorizeEstimatedTextSend(ctx, record) != nil {
+				diagnostic.emit(ctx, "estimated_risk", "send_refused")
+				return ErrNotDispatched
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		diagnostic.emit(ctx, "component", "rejected_before_claim")
 		return TextOutput{}, ErrNotDispatched
 	}
-	component, err := NewComponent(ctx, ComponentConfig{Adapter: guardCfg.Adapter, Endpoint: route.Endpoint,
+	componentConfig := ComponentConfig{Adapter: guardCfg.Adapter, Endpoint: route.Endpoint,
 		ThinkingMode: p.ThinkingMode,
 		ProviderID:   p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion,
-		ProductPlanning: guardCfg.ProductPlanning, ProjectSellingPoints: guardCfg.ProjectSellingPoints, APIKey: route.APIKey, ModelID: p.ModelID, MaximumOutputTokens: guardCfg.MaximumOutputTokens}, guard)
+		ProductPlanning: guardCfg.ProductPlanning, ProjectSellingPoints: guardCfg.ProjectSellingPoints, APIKey: route.APIKey, ModelID: p.ModelID, MaximumOutputTokens: guardCfg.MaximumOutputTokens}
+	component, err := NewComponent(ctx, componentConfig, guard)
 	if err != nil {
 		diagnostic.emit(ctx, "component", "rejected_before_claim")
 		return TextOutput{}, ErrNotDispatched
@@ -409,17 +442,18 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		}
 		return TextOutput{}, errOpenAIParameterRejected
 	}
-	if !output.Usage.Known || (usageOnly || input.Image != nil || guardCfg.visionText != nil || p.AdapterPolicyVersion == DashScopeDeepSeekV41FlashNonThinkingPolicy || p.OfficialTariff.IsReferenceEstimate()) && output.Usage.BillableUsage == nil || output.Usage.PromptTokens > int(record.MaximumPromptTokens) ||
-		output.Usage.CompletionTokens > int(p.MaximumCompletionTokens) ||
+	boundExceeded := output.Usage.PromptTokens > int(record.MaximumPromptTokens) || output.Usage.CompletionTokens > int(record.MaximumCompletionTokens)
+	if !output.Usage.Known || (usageOnly || input.Image != nil || guardCfg.visionText != nil || p.AdapterPolicyVersion == DashScopeDeepSeekV41FlashNonThinkingPolicy || p.OfficialTariff.IsReferenceEstimate()) && output.Usage.BillableUsage == nil ||
+		!estimated && boundExceeded ||
 		errors.Is(generationErr, ErrOutcomeUnknown) || errors.Is(generationErr, ErrUsageUnknown) {
 		category := "outcome_or_usage_unknown"
-		if output.Usage.Known && (output.Usage.PromptTokens > int(record.MaximumPromptTokens) || output.Usage.CompletionTokens > int(p.MaximumCompletionTokens)) {
+		if output.Usage.Known && !estimated && boundExceeded {
 			category = "usage_bound_exceeded"
 		}
 		diagnostic.emit(ctx, "usage", category)
 		return TextOutput{}, ErrOutcomeUnknown
 	}
-	if p.OfficialTariff.IsReferenceEstimate() {
+	if p.OfficialTariff.IsReferenceEstimate() && !estimated {
 		if _, err := p.OfficialTariff.SettlementMicropoints(*output.Usage.BillableUsage); err != nil {
 			return TextOutput{}, ErrOutcomeUnknown
 		}
@@ -435,15 +469,22 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	record.UsageKnown = true
 	if !usageOnly {
 		record.EstimatedCostKnown = true
-		record.EstimatedCostMicros, err = p.CostFor(int64(record.PromptTokens), int64(record.CompletionTokens))
+		record.EstimatedCostMicros, err = quote.ObservedReferenceCost(p, int64(record.PromptTokens), int64(record.CompletionTokens))
 		if err != nil {
 			diagnostic.emit(ctx, "cost_mapping", "rejected")
-			return TextOutput{}, ErrOutcomeUnknown
+			if !estimated {
+				return TextOutput{}, ErrOutcomeUnknown
+			}
+			record.EstimatedCostKnown = false
 		}
 	}
 	record.Outcome = aicapability.InvocationUsageObservedFailed
 	record.ErrorCategory = aicapability.ErrorStructuredOutputInvalid
 	validErr := generationErr
+	usageExceeded := estimated && quote.Estimate.UsageExceedsCapacity(int64(record.PromptTokens), int64(record.CompletionTokens))
+	if usageExceeded {
+		validErr = ErrInvalid
+	}
 	if validErr == nil && validate != nil {
 		validErr = validate(output.Content)
 	}
@@ -466,6 +507,10 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if validErr == nil {
 		record.Outcome = aicapability.InvocationSucceeded
 		record.ErrorCategory = ""
+	}
+	if usageExceeded {
+		record.ErrorCode = aicapability.TextEstimatedUsageExceededCode
+		diagnostic.emit(ctx, "estimated_risk", "verified_execution_limit_exceeded")
 	}
 	sum := sha256.Sum256([]byte(output.Content))
 	record.OutputHash = hex.EncodeToString(sum[:])

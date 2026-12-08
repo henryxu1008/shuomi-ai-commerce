@@ -1,0 +1,78 @@
+package httpapi
+
+import (
+	"context"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+)
+
+func (a *productAgentApplication) dynamicContentCapacity(ctx context.Context, org string, profile aicapability.ModelProfile) (aicapability.TextCapacityEvidence, error) {
+	if a.titleRoutes == nil {
+		return aicapability.TextCapacityEvidence{}, aicapability.ErrTextCapacityUnknown
+	}
+	route, err := a.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{
+		OrganizationID: org, Operation: aicapability.OperationProductContentDecision, Profile: profile,
+	})
+	if err != nil {
+		return aicapability.TextCapacityEvidence{}, err
+	}
+	if profile.ProjectSellingPointsOperation() == "" {
+		route.Profile = agentconfig.ScopedContentProfileForPrompt(route.Profile, profile.PromptVersion)
+	}
+	if route.Profile != profile || !route.TextCapacity.CurrentAt(time.Now()) || !route.TextCapacity.MatchesProfile(profile) {
+		return aicapability.TextCapacityEvidence{}, aicapability.ErrTextCapacityUnknown
+	}
+	return route.TextCapacity, nil
+}
+
+func (a *productAgentApplication) previewDynamicContentBudget(ctx context.Context, identity agent.ExecutionIdentity, capacity aicapability.TextCapacityEvidence, limits agent.Limits, selection reviewproposal.ContentSelection) (aicapability.TextBudgetRequest, error) {
+	if capacity == (aicapability.TextCapacityEvidence{}) {
+		return aicapability.TextBudgetRequest{}, nil
+	}
+	points, err := a.availableAgentModelPoints(ctx, identity)
+	if err != nil {
+		return aicapability.TextBudgetRequest{}, err
+	}
+	return texteino.ContentTextBudget(capacity, limits, agent.Usage{}, points, selection)
+}
+
+func (p *workbenchPlanner) dynamicPlanningBudget(ctx context.Context, identity agent.ExecutionIdentity, route governed.QualifiedRoute, executionProfile aicapability.ModelProfile) (aicapability.TextBudgetRequest, error) {
+	if !route.TextCapacity.CurrentAt(time.Now()) || !route.TextCapacity.MatchesProfile(route.Profile) {
+		return aicapability.TextBudgetRequest{}, aicapability.ErrTextCapacityUnknown
+	}
+	if _, err := p.agent.dynamicContentCapacity(ctx, identity.OrganizationID, executionProfile); err != nil {
+		return aicapability.TextBudgetRequest{}, err
+	}
+	cost, err := route.Profile.MaximumCost()
+	if err != nil {
+		return aicapability.TextBudgetRequest{}, err
+	}
+	points, err := p.agent.availableAgentModelPoints(ctx, identity)
+	if err != nil {
+		return aicapability.TextBudgetRequest{}, err
+	}
+	// The same planning shape applies to the two supported product tasks.
+	if points <= 0 {
+		return aicapability.TextBudgetRequest{}, aiworkbench.ErrUnavailable
+	}
+	tokens := route.Profile.MaximumPromptTokens + route.Profile.MaximumCompletionTokens
+	if route.TextCapacity.UsesEstimate() {
+		limits := p.agent.config.Limits
+		if !limits.Valid() || limits.Currency != route.Profile.Currency {
+			return aicapability.TextBudgetRequest{}, aiworkbench.ErrUnavailable
+		}
+		tokens, cost = limits.Tokens, limits.CostMicros
+	}
+	return aicapability.TextBudgetRequest{
+		Capacity: route.TextCapacity, MinimumOutput: 128, DesiredOutput: 768,
+		TokensRemaining:     tokens,
+		CostMicrosRemaining: cost, PointsRemaining: points,
+	}, nil
+}

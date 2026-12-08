@@ -26,6 +26,13 @@ func (p OfficialModelTariff) ReserveTextMicropoints(prompt, completion int64) (i
 	return p.ReservationMicropoints(BillableModelUsage{MappingVersion: p.UsageVersion, Complete: true, InputText: prompt, OutputText: completion})
 }
 
+func (p OfficialModelTariff) estimateTextMicropoints(prompt, completion int64) (int64, error) {
+	if !p.IsReferenceEstimate() {
+		return 0, ErrOfficialModelPrice
+	}
+	return p.micropoints(BillableModelUsage{MappingVersion: p.UsageVersion, Complete: true, InputText: prompt, OutputText: completion}, true)
+}
+
 // OfficialModelRates are currency micros per one million tokens. Cached inputs
 // are subsets of their corresponding total inputs, never additional tokens.
 type OfficialModelRates struct {

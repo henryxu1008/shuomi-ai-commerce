@@ -33,6 +33,7 @@ type RoutePolicy struct {
 	ProjectSellingPointsProofVersion string `json:"-"`
 	ProjectSellingPointsReady        bool   `json:"-"`
 	Profile                          aicapability.ModelProfile
+	TextCapacity                     aicapability.TextCapacityEvidence `json:"-"`
 	AdmittedCredentialVersion        string
 	AdmittedEndpointIdentityDigest   string
 }
@@ -81,7 +82,7 @@ func NewOrganizationRouteResolver(credentials credential.SecretReader, policies 
 	for key, policy := range policies {
 		if policy.CredentialOwner != "" || policy.ProductPlanningReady || policy.Profile.UsesProductPlanning() ||
 			policy.ProjectSellingPointsPublished || policy.ProjectSellingPointsReady || policy.ProjectSellingPointsProofVersion != "" || policy.Profile.HasProjectSellingPointsVersion() || policy.Profile.BillingMode != "" || key.OrganizationID == "" || len(key.OrganizationID) > 128 ||
-			!aicapability.SupportsObservedUsageFailure(key.Operation) ||
+			policy.TextCapacity != (aicapability.TextCapacityEvidence{}) || !aicapability.SupportsObservedUsageFailure(key.Operation) ||
 			policy.AdmittedEndpointIdentityDigest == "" {
 			return nil, ErrInvalid
 		}
@@ -255,7 +256,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	}
 	route := QualifiedRoute{CredentialOwner: policy.CredentialOwner, Profile: policy.Profile, Endpoint: m.BaseURL, APIKey: row.APIKey,
 		ProductPlanningReady: policy.ProductPlanningReady, ProjectSellingPointsPublished: policy.ProjectSellingPointsPublished,
-		ProjectSellingPointsReady: policy.ProjectSellingPointsReady}
+		ProjectSellingPointsReady: policy.ProjectSellingPointsReady, TextCapacity: policy.TextCapacity}
 	if !sameRoute(route, route) {
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}

@@ -22,9 +22,14 @@ func (a *modelTestAuthorizer) AuthorizeModelInvocation(context.Context, aicapabi
 func modelPointFixture(t *testing.T, operations ...aicapability.Operation) (*gorm.DB, *aistore.GormInvocationRecorder, *GormModelInvocationRepository, *modelTestAuthorizer, aicapability.InvocationRecord) {
 	t.Helper()
 	resource, native := openSQLiteStore(t), openSQLiteStore(t)
+	now := time.Date(2026, 9, 30, 23, 59, 0, 0, time.UTC)
+	return modelPointFixtureWithDatabases(t, resource, native, now, operations...)
+}
+
+func modelPointFixtureWithDatabases(t *testing.T, resource, native *gorm.DB, now time.Time, operations ...aicapability.Operation) (*gorm.DB, *aistore.GormInvocationRecorder, *GormModelInvocationRepository, *modelTestAuthorizer, aicapability.InvocationRecord) {
+	t.Helper()
 	require.NoError(t, AutoMigrate(resource))
 	require.NoError(t, aistore.AutoMigrateInvocationLedger(native))
-	now := time.Date(2026, 9, 30, 23, 59, 0, 0, time.UTC)
 	fact := aicapability.InvocationRecord{InvocationID: "invocation", TenantID: "org", UserID: "actor", MemberID: "member", AgentRunID: "run", InputHash: "input", Operation: aicapability.OperationProductAgentDecision, Outcome: aicapability.InvocationDispatched, StartedAt: now, MaximumPromptTokens: 10, MaximumCompletionTokens: 10, OfficialTariff: aicapability.OfficialModelTariff{UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: "synthetic", FXVersion: "fixture-fx-identity", Currency: "CNY", CNYMicrosPerCurrencyUnit: 1000000, Model: "fixture-model", Channel: "fixture-channel", UsageVersion: "openai-text-v1", Rates: aicapability.OfficialModelRates{InputText: 10000, OutputText: 20000}}, ModelID: "fixture-model", Currency: "CNY"}
 	if len(operations) == 1 {
 		fact.Operation = operations[0]
@@ -296,6 +301,73 @@ func TestModelPointsActualUsageReturnsRemainderDebtFirstToOriginalMonth(t *testi
 	require.EqualValues(t, 4, events[1].DebtRepaid)
 	require.EqualValues(t, 19, events[1].NetCredit)
 	require.Error(t, r.SettleAIInvocationUsage(ctx, "org", "member", fact.InvocationID, 999, fact.FinishedAt))
+}
+
+func TestEstimatedTextSettlesOriginalPointsAndManagedExposure(t *testing.T) {
+	for _, tc := range []struct {
+		actual, customer, released, deviation int
+		tripped                               bool
+	}{
+		{6, 6, 4, 0, false},
+		{10, 10, 0, 0, false},
+		{12, 10, 0, 2, false},
+		{15, 10, 0, 5, true},
+	} {
+		t.Run(fmt.Sprint(tc.actual), func(t *testing.T) {
+			ctx := context.Background()
+			db, recorder, repo, _, fact := modelPointFixture(t, aicapability.OperationProductContentDecision)
+			fact = estimatedModelInvocationFixture(t, db, fact, 86400)
+			won, err := recorder.ClaimInvocation(ctx, fact)
+			require.NoError(t, err)
+			require.True(t, won)
+			require.NoError(t, recorder.ReserveAIInvocationUsage(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, 10, fact.StartedAt))
+
+			fact.Outcome, fact.UsageKnown, fact.FinishedAt = aicapability.InvocationSucceeded, true, fact.StartedAt.Add(time.Second)
+			fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = tc.actual-1, 1, tc.actual
+			fact.BillableUsage = &aicapability.BillableModelUsage{
+				MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true, InputText: int64(tc.actual - 1), OutputText: 1,
+			}
+			require.NoError(t, recorder.RecordInvocation(ctx, fact))
+			require.NoError(t, recorder.RecordInvocation(ctx, fact))
+			var bucket organizationResourceBucketRow
+			require.NoError(t, db.Take(&bucket).Error)
+			require.EqualValues(t, tc.customer*1_000_000, bucket.Consumed)
+			require.EqualValues(t, (90+tc.released)*1_000_000, bucket.Available)
+			require.Zero(t, bucket.Reserved)
+			var risk modelTextRiskHoldRow
+			require.NoError(t, db.Take(&risk).Error)
+			require.EqualValues(t, tc.deviation*1_000_000, risk.PlatformMicropoints)
+			require.NotNil(t, risk.ClosedAt)
+			var control modelTextRiskControlRow
+			require.NoError(t, db.Take(&control).Error)
+			require.Equal(t, tc.tripped, control.Tripped)
+			require.NoError(t, repo.ConfirmModelInvocationSettlement(ctx, fact.TenantID, fact.InvocationID, fact.AgentRunID))
+		})
+	}
+}
+
+func estimatedModelInvocationFixture(t *testing.T, db *gorm.DB, fact aicapability.InvocationRecord, windowSeconds int64) aicapability.InvocationRecord {
+	t.Helper()
+	fact.InvocationID, fact.InputHash = "estimated-invocation", "estimated-input"
+	fact.CacheStatus = aicapability.CacheStatusNotApplicable
+	fact.BillingMode, fact.OfficialTariff.UsageVersion = aicapability.ModelPlatformPoints, aicapability.ReferenceTextTotalsV1
+	fact.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: 10000000000, OutputText: 10000000000}
+	fact.MaximumPromptTokens, fact.MaximumCompletionTokens = 50, 2
+	fact.TextEstimate = aicapability.TextEstimate{
+		Capacity: aicapability.TextCapacityEvidence{
+			Version: "fixture-capacity", PriceVersion: fact.OfficialTariff.PriceVersion, EndpointDigest: "fixture-endpoint", ValidUntil: 4_000_000_000,
+			ContextTokens: 60, InputTokens: 50, OutputTokens: 20, WireBytes: 2000, ContextFraming: 1, OutputIncludesReasoning: true,
+			EstimatePolicy: aicapability.TextEstimatePolicy{Version: "fixture-policy", Scope: "platform-account-model", HoldMicropoints: 2_000_000, InputMarginBPS: 1000},
+		},
+		EstimatedInput: 7, ReservedInput: 8, OutputLimit: 2, WireBytes: 2000,
+		EstimatedMicropoints: 9_000_000, CustomerMicropoints: 10_000_000,
+	}
+	require.NoError(t, db.Model(&organizationResourceBucketRow{}).Where("organization_id = ?", fact.TenantID).Update("available", 100_000_000).Error)
+	require.NoError(t, db.Model(&memberAIPointLimitRow{}).Where("organization_id = ?", fact.TenantID).Update("monthly_limit", 100_000_000).Error)
+	control := modelTextRiskControlRow{ID: modelTextRiskControlID, PolicyVersion: "fixture-policy", Scope: "platform-account-model",
+		HoldMicropoints: 2_000_000, PlatformLimit: 20_000_000, ScopeLimit: 20_000_000, WindowSeconds: windowSeconds, Enabled: true}
+	require.NoError(t, db.Create(&control).Error)
+	return fact
 }
 
 func TestModelPointsReleaseRequiresNativeNoDispatchAndFencesLateReserve(t *testing.T) {
