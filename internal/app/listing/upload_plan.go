@@ -101,6 +101,10 @@ func (r UploadPlanInputs) ReadUploadPlanFacts(ctx context.Context, plan preparat
 		if saved.Shopify != nil || saved.Input.TikTok != nil && saved.Input.TikTok.SaveMode == "AS_DRAFT" {
 			facts.PublicationMode = "platform_draft"
 		}
+		if facts.Ready && saved.Shopify != nil && a.Uploader.requireCurrentShopifyContent(ctx, scope, saved, selected) != nil {
+			facts.Ready = false
+			facts.ManualTargetRequired = true
+		}
 		if facts.Ready && saved.Shopify != nil {
 			if r.ShopifyStore == nil {
 				return facts, preparation.ErrUnavailable

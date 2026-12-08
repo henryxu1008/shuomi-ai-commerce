@@ -76,10 +76,10 @@ func buildSupplyMarketModule(ctx context.Context, db *gorm.DB, d SupplyMarketDep
 	if !ok || resolver == nil || db == nil || d.Storage == nil || a == nil || cfg == nil || cfg.ListingKit.Zitadel.TenantDirectoryToken == "" {
 		return empty, supplymarket.ErrUnavailable
 	}
-	if len(listing) > 5 {
+	if len(listing) > 6 {
 		return empty, supplymarket.ErrUnavailable
 	}
-	collections, e := buildProductCollectionService(ctx, db, deps, a, len(listing) >= 1 && listing[0], true, p != nil, len(listing) >= 2 && listing[1], len(listing) >= 3 && listing[2], len(listing) >= 4 && listing[3], len(listing) >= 5 && listing[4])
+	collections, e := buildProductCollectionService(ctx, db, deps, a, len(listing) >= 1 && listing[0], true, p != nil, len(listing) >= 2 && listing[1], len(listing) >= 3 && listing[2], len(listing) >= 4 && listing[3], len(listing) >= 5 && listing[4], len(listing) >= 6 && listing[5])
 	if e != nil {
 		return empty, e
 	}

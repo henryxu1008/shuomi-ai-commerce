@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,9 +17,12 @@ import (
 
 const shopifyPairingLifetime = 10 * time.Minute
 
+const ShopifyChannelPairingPrefix = "ch1:"
+
 var (
 	ErrShopifyOwnerRequired = errors.New("Shopify store owner authorization required")
 	shopifyDigest           = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	shopifyPairingState     = regexp.MustCompile(`^(?:[a-f0-9]{64}|ch1:[a-f0-9]{60})$`)
 	shopifyAppID            = regexp.MustCompile(`^gid://shopify/App/[1-9][0-9]{0,19}$`)
 	shopifyShopID           = regexp.MustCompile(`^gid://shopify/Shop/[1-9][0-9]{0,19}$`)
 	shopifyInstallID        = regexp.MustCompile(`^gid://shopify/AppInstallation/[1-9][0-9]{0,19}$`)
@@ -51,6 +55,10 @@ type ShopifyPairing struct {
 }
 
 func (ShopifyPairing) TableName() string { return "workbench_store_shopify_pairings" }
+func (p ShopifyPairing) ChannelConsent() bool {
+	return strings.HasPrefix(p.StateDigest, ShopifyChannelPairingPrefix)
+}
+
 func (p ShopifyPairing) Key() ShopifyPairingKey {
 	return ShopifyPairingKey{p.OrganizationID, p.StoreID, p.AttemptID}
 }
@@ -100,7 +108,7 @@ func (r *MemberScopedStoreRepository) shopifyTx(ctx context.Context, org, storeI
 }
 
 func (r *MemberScopedStoreRepository) BeginShopifyPairing(ctx context.Context, c OfficialConnectionCommand, appID, session, state string, now time.Time) (ShopifyPairing, error) {
-	if !validConnectionCommand(c) || !shopifyAppID.MatchString(appID) || !shopifyDigest.MatchString(session) || !shopifyDigest.MatchString(state) || now.IsZero() {
+	if !validConnectionCommand(c) || !shopifyAppID.MatchString(appID) || !shopifyDigest.MatchString(session) || !shopifyPairingState.MatchString(state) || now.IsZero() {
 		return ShopifyPairing{}, ErrNotFound
 	}
 	now = now.UTC().Truncate(time.Microsecond)

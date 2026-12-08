@@ -16,7 +16,7 @@ func (a *OfficialProductAccess) ShopifyProductBinding(ctx context.Context, subje
 
 func (a *OfficialProductAccess) shopifyProductMaterial(ctx context.Context, subject storecenter.ProductExecutionSubject, storeID string) (storecenter.ShopifyBinding, MerchantBinding, error) {
 	if a == nil || !a.applications.ShopifyConfigured() || ctx == nil ||
-		(subject.Purpose != storecenter.ProductPurposeRules && subject.Purpose != storecenter.ProductPurposePublish && subject.Purpose != storecenter.ProductPurposeStatus) {
+		(subject.Purpose != storecenter.ProductPurposeRules && subject.Purpose != storecenter.ProductPurposePublish && subject.Purpose != storecenter.ProductPurposeStatus && subject.Purpose != storecenter.ProductPurposeShopifyChannel) {
 		return storecenter.ShopifyBinding{}, MerchantBinding{}, ErrProductAccessChanged
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -55,6 +55,11 @@ type ShopifyDraftWrite struct {
 func (w *ShopifyDraftWrite) StartDeadline() time.Time { return w.transport.StartDeadline() }
 
 func (w *ShopifyDraftWrite) Create(ctx context.Context, draft shopify.Draft) (shopify.ProductObservation, error) {
+	observation, err := w.transport.Create(ctx, shopifyDraftWire(draft))
+	return shopifyObservation(observation), err
+}
+
+func shopifyDraftWire(draft shopify.Draft) wire.Draft {
 	input := wire.Draft{SourceKey: draft.SourceKey, Title: draft.Title, DescriptionHTML: draft.DescriptionHTML, Currency: draft.Currency}
 	for _, option := range draft.Options {
 		input.Options = append(input.Options, wire.DraftOption{Name: option.Name, Values: option.Values})
@@ -65,8 +70,7 @@ func (w *ShopifyDraftWrite) Create(ctx context.Context, draft shopify.Draft) (sh
 	for _, image := range draft.Images {
 		input.Images = append(input.Images, wire.DraftImage{URL: image.URL, Alt: image.Alt})
 	}
-	observation, err := w.transport.Create(ctx, input)
-	return shopifyObservation(observation), err
+	return input
 }
 
 func (w *ShopifyDraftWrite) StageImages(ctx context.Context, contents [][]byte) ([]string, error) {

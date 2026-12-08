@@ -19,6 +19,7 @@ import (
 )
 
 type OfficialIntent struct {
+	ShopifyChannel     *ShopifyChannelIntent              `json:"shopifyChannel,omitempty"`
 	Amazon             *AmazonIntent                      `json:"amazon,omitempty"`
 	Key                string                             `json:"key"`
 	Owner              collection.Scope                   `json:"owner"`
@@ -119,6 +120,9 @@ func PrepareOfficialIntent(ctx context.Context, sourceProof preparation.Authoriz
 	return OfficialIntentCommit{source: sourceProof, intent: body, hash: collection.Digest(body)}, nil
 }
 func OfficialIntentInputHash(value OfficialIntent) string {
+	if value.ShopifyChannel != nil {
+		return collection.Digest(ShopifyChannelPayload(value))
+	}
 	if value.Target.Platform == "amazon" {
 		return collection.Digest([]any{value.Kind, value.Owner, value.RecordID, value.RecordHash, value.Source, value.Target, value.Binding, value.PayloadFingerprint, value.Amazon})
 	}
@@ -156,6 +160,9 @@ func ValidateOfficialIntent(value OfficialIntent) error {
 	}
 	if value.Shelf != nil || value.Kind == "shelf_on" {
 		return validateShelfIntent(value)
+	}
+	if value.ShopifyChannel != nil || value.Kind == ShopifyReleaseKind || value.Kind == ShopifyRequestKind || ShopifyChannelActionForKind(value.Kind) != "" {
+		return validateShopifyChannelIntent(value)
 	}
 	if value.Target.Platform == "shopify" {
 		return validateShopifyIntent(value)

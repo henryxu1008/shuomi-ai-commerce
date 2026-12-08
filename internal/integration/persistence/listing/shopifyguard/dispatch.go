@@ -56,7 +56,7 @@ func ObserveDispatchEnd(tx *gorm.DB, scope Dispatch, claimOwner, claimTokenHash 
 		WHERE d.organization_id=? AND d.shop_key=? AND d.generation=? AND d.attempt_id=? AND d.epoch=?
 		AND a.organization_id=d.organization_id AND a.attempt_id=d.attempt_id AND a.store_id=d.shop_key::text
 		AND a.fence_epoch=d.epoch AND a.claim_owner_id=? AND a.claim_token_hash=?
-		AND a.platform='shopify' AND a.action='create_shopify_draft'`,
+		AND a.platform='shopify' AND a.action IN ('create_shopify_draft','activate_shopify_product','publish_shopify_channel')`,
 		scope.Organization, scope.ShopKey, scope.Generation, scope.AttemptID, scope.Epoch, claimOwner, claimTokenHash)
 	if observed.Error != nil {
 		return ErrUnavailable
@@ -190,4 +190,18 @@ func DrainReadyIsolated(ctx context.Context, db *gorm.DB, live *LiveIsolation, c
 		return nil
 	})
 	return ready && err == nil, err
+}
+func HasDispatch(tx *gorm.DB, scope Dispatch) (bool, error) {
+	enabled, err := installed(tx)
+	if err != nil || !enabled {
+		return false, ErrUnavailable
+	}
+	var found bool
+	err = tx.Raw("SELECT EXISTS (SELECT 1 FROM "+dispatchTable+
+		" WHERE organization_id=? AND shop_key=? AND generation=? AND attempt_id=? AND epoch=?)",
+		scope.Organization, scope.ShopKey, scope.Generation, scope.AttemptID, scope.Epoch).Row().Scan(&found)
+	if err != nil {
+		return false, ErrUnavailable
+	}
+	return found, nil
 }

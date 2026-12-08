@@ -66,11 +66,19 @@ func newOAuthClient(transport *http.Client, clientID, clientSecret, callbackURL 
 // AuthorizationURL is used after Shopify has initiated installation for the
 // selected store. Store Center must create the browser-bound state first.
 func (c *OAuthClient) AuthorizationURL(shop, state string) (string, error) {
+	return c.authorizationURL(shop, state, productWriteScope)
+}
+
+func (c *OAuthClient) ChannelAuthorizationURL(shop, state string) (string, error) {
+	return c.authorizationURL(shop, state, productWriteScope+","+publicationWriteScope)
+}
+
+func (c *OAuthClient) authorizationURL(shop, state, scopes string) (string, error) {
 	if c == nil || c.http == nil || !shopDomainPattern.MatchString(shop) || !oauthParameterPattern.MatchString(state) {
 		return "", ErrInvalidRequest
 	}
 	query := url.Values{
-		"client_id": {c.clientID}, "scope": {productWriteScope}, "redirect_uri": {c.callbackURL},
+		"client_id": {c.clientID}, "scope": {scopes}, "redirect_uri": {c.callbackURL},
 		"state": {state}, "grant_options[]": {"per-user"},
 	}
 	return "https://" + shop + "/admin/oauth/authorize?" + query.Encode(), nil
@@ -164,6 +172,14 @@ func (AccessToken) GoString() string { return "Shopify access token [redacted]" 
 type OwnerAccessToken struct{ AccessToken }
 
 func (c *OAuthClient) ExchangeOwnerCode(ctx context.Context, proof OwnerCallback) (OwnerAccessToken, error) {
+	return c.exchangeOwnerCode(ctx, proof, false)
+}
+
+func (c *OAuthClient) ExchangeChannelOwnerCode(ctx context.Context, proof OwnerCallback) (OwnerAccessToken, error) {
+	return c.exchangeOwnerCode(ctx, proof, true)
+}
+
+func (c *OAuthClient) exchangeOwnerCode(ctx context.Context, proof OwnerCallback, channel bool) (OwnerAccessToken, error) {
 	if c == nil || proof.client != c || proof.used == nil || ctx == nil || ctx.Err() != nil || !proof.used.CompareAndSwap(false, true) {
 		return OwnerAccessToken{}, ErrInvalidCallback
 	}
@@ -185,7 +201,9 @@ func (c *OAuthClient) ExchangeOwnerCode(ctx context.Context, proof OwnerCallback
 	if !decodeAdminJSON(raw, &response) || !validToken(response.Token) || response.ExpiresIn <= 0 || response.ExpiresIn > 24*60*60 {
 		return OwnerAccessToken{}, ErrTokenUnavailable
 	}
-	if response.Associated == nil || !response.Associated.AccountOwner || !writeScope(response.Scope) || !writeScope(response.UserScope) {
+	if response.Associated == nil || !response.Associated.AccountOwner || !writeScope(response.Scope) || !writeScope(response.UserScope) ||
+		channel && (!slices.Contains(strings.Split(response.Scope, ","), publicationWriteScope) ||
+			!slices.Contains(strings.Split(response.UserScope, ","), publicationWriteScope)) {
 		return OwnerAccessToken{}, ErrShopOwnerRequired
 	}
 	return OwnerAccessToken{AccessToken{Value: response.Token, ExpiresAt: now.Add(time.Duration(response.ExpiresIn) * time.Second)}}, nil

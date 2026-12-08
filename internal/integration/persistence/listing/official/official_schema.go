@@ -3,6 +3,7 @@ package officialpersistence
 import (
 	"context"
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/shopifyguard"
 	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/pgschema"
@@ -17,14 +18,14 @@ func InstallOfficialSchema(db *gorm.DB) error {
 	}
 	if err := db.Exec(`CREATE TABLE IF NOT EXISTS listing_submission_official_intents (
  organization_id varchar(128) NOT NULL, actor_id varchar(128) NOT NULL, member_id varchar(128) NOT NULL,
- intent_key varchar(128) NOT NULL, record_id uuid NOT NULL, kind varchar(16) NOT NULL CHECK(kind IN ('publish','image','global_create','shelf_on')),
+ intent_key varchar(128) NOT NULL, record_id uuid NOT NULL, kind varchar(16) NOT NULL CHECK(kind IN ('publish','image','global_create','shelf_on','shopify_release','shopify_request','shopify_activate','shopify_channel')),
  input_hash varchar(64) NOT NULL CHECK(input_hash ~ '^[0-9a-f]{64}$'), body_hash varchar(64) NOT NULL CHECK(body_hash ~ '^[0-9a-f]{64}$'), body_json jsonb NOT NULL,
  PRIMARY KEY(organization_id,intent_key),
  FOREIGN KEY(organization_id,actor_id,record_id) REFERENCES listing_target_records(organization_id,actor_id,id));
 CREATE TABLE IF NOT EXISTS listing_submission_official_receipts (
  organization_id varchar(128) NOT NULL, actor_id varchar(128) NOT NULL, member_id varchar(128) NOT NULL,
  attempt_id uuid NOT NULL, intent_key varchar(128) NOT NULL, store_id uuid NOT NULL, subject_id varchar(128) NOT NULL,
- kind varchar(16) NOT NULL CHECK(kind IN ('publish','image','global_create','shelf_on')), body_hash varchar(64) NOT NULL CHECK(body_hash ~ '^[0-9a-f]{64}$'), body_json jsonb NOT NULL,
+ kind varchar(16) NOT NULL CHECK(kind IN ('publish','image','global_create','shelf_on','shopify_release','shopify_request','shopify_activate','shopify_channel')), body_hash varchar(64) NOT NULL CHECK(body_hash ~ '^[0-9a-f]{64}$'), body_json jsonb NOT NULL,
  PRIMARY KEY(organization_id,attempt_id),
  FOREIGN KEY(organization_id,intent_key) REFERENCES listing_submission_official_intents(organization_id,intent_key),
  FOREIGN KEY(organization_id,attempt_id) REFERENCES listing_submission_execution_attempts(organization_id,attempt_id));
@@ -34,6 +35,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS listing_submission_official_permanent_effect O
 	return installWalmartSchema(db)
 }
 func VerifyOfficialSchema(ctx context.Context, db *gorm.DB) error {
+	return verifyOfficialSchema(ctx, db, false)
+}
+
+func VerifyShopifyChannelSchema(ctx context.Context, db *gorm.DB) error {
+	if submissionstore.VerifyShopifyChannelSchema(ctx, db) != nil {
+		return submission.ErrExecutionUnavailable
+	}
+	enabled, err := shopifyguard.ProjectionEnabled(db.WithContext(ctx))
+	if err != nil || !enabled {
+		return submission.ErrExecutionUnavailable
+	}
+	return verifyOfficialSchema(ctx, db, true)
+}
+
+func verifyOfficialSchema(ctx context.Context, db *gorm.DB, requireChannel bool) error {
 	if ctx == nil || db == nil || db.Dialector.Name() != "postgres" || submissionstore.VerifySchema(ctx, db) != nil || recordstore.VerifySchema(ctx, db) != nil {
 		return submission.ErrExecutionUnavailable
 	}
@@ -54,13 +70,18 @@ func VerifyOfficialSchema(ctx context.Context, db *gorm.DB) error {
  AND c.contype='c' AND c.convalidated AND NOT c.condeferrable`).Scan(&kinds).Error != nil {
 		return submission.ErrExecutionUnavailable
 	}
-	kindTables := map[string]bool{}
+	const legacyKindCheck = `CHECK (((kind)::text = ANY ((ARRAY['publish'::character varying, 'image'::character varying, 'global_create'::character varying, 'shelf_on'::character varying])::text[])))`
+	const channelKindCheck = `CHECK (((kind)::text = ANY ((ARRAY['publish'::character varying, 'image'::character varying, 'global_create'::character varying, 'shelf_on'::character varying, 'shopify_release'::character varying, 'shopify_request'::character varying, 'shopify_activate'::character varying, 'shopify_channel'::character varying])::text[])))`
+	legacy, channel := map[string]bool{}, map[string]bool{}
 	for _, c := range kinds {
-		if pgschema.SchemaConstraintEqual(c.Definition, `CHECK (((kind)::text = ANY ((ARRAY['publish'::character varying, 'image'::character varying, 'global_create'::character varying, 'shelf_on'::character varying])::text[])))`) {
-			kindTables[c.Relation] = true
+		if pgschema.SchemaConstraintEqual(c.Definition, legacyKindCheck) {
+			legacy[c.Relation] = true
+		}
+		if pgschema.SchemaConstraintEqual(c.Definition, channelKindCheck) {
+			channel[c.Relation] = true
 		}
 	}
-	if len(kindTables) != 2 {
+	if len(channel) != 2 && (requireChannel || len(legacy) != 2) {
 		return submission.ErrExecutionUnavailable
 	}
 	var ready bool

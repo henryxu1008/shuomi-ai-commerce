@@ -4,6 +4,7 @@ import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
 import {sameContentSelection,contentSelectionSchema} from "./content-selection";
 import {collectionVersion} from "./product-collection";
+import {chatListingReferenceVersion} from "./shopify-channel";
 import { isAcquisitionUUID } from "./product-acquisition";
 import { productKnowledgeSchema } from "./product-knowledge";
 import {executionModeSchema,modeRevisionSchema,modeSnapshotRefSchema,titlePolicyAdoptionSchema,contentPolicyAdoptionSchema} from "./execution-mode";
@@ -215,7 +216,7 @@ const projectPlanJob=z.strictObject({
  id,requirement:z.string().min(1).max(8192),state:z.enum(["PROCESSING","COMPLETE","NOT_SENT","INPUT_LIMIT","INVALID","UNKNOWN"]),draft:projectPlanDraft.optional(),
 }).refine(value=>(value.state==="COMPLETE")===Boolean(value.draft));
 export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
-export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" |
+export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
@@ -281,6 +282,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       if (path[5] === "recover-save") return "skill-authoring-save-recover";
       return null;
     }
+    if (path.length === 4 && path[3] === "listing") return method === "GET" ? "listing-reference-read" : method === "PATCH" ? "listing-reference-save" : null;
     if (path.length === 3) return method === "GET" ? "conversation-read" : method === "PATCH" ? "conversation-metadata" : null;
     if (path.length === 4 && path[3] === "messages" && method === "POST") return "message";
     if (path.length === 4 && path[3] === "intent" && method === "POST") return "store-route";
@@ -336,10 +338,12 @@ export const aiResponseSchemas = {
  "subject-read":z.strictObject({subject:aiTaskSubject,productKey:z.string().min(1).max(128)}),
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
     "conversation-create": z.object({ conversation, replay: z.boolean() }),
-    "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),
+    "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),
       latestFailure: z.strictObject({messageId: id, feedback: textFailureFeedback}).optional(),
       shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }),
     "conversation-metadata": z.object({ conversation }),
+    "listing-reference-read": chatListingReferenceVersion,
+    "listing-reference-save": chatListingReferenceVersion,
     "image-question-readiness": z.strictObject({available:z.boolean()}),
     "image-question-submit": z.strictObject({state:z.enum(["READY_TO_DISPATCH","COMPLETE","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT","PLANNER_UNKNOWN"]),
       userMessageId:id, sourceSequence:z.number().int().positive(), assistantMessageId:z.string()}),

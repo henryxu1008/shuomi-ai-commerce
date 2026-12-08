@@ -47,6 +47,35 @@ func (r EffectiveProductReader) ReadEffectiveTargetProduct(ctx context.Context, 
 	return current, nil
 }
 
+type AdoptedSourceContent struct {
+	ApplyReceiptID string `json:"applyReceiptId"`
+	Version        uint64 `json:"version,string"`
+	Title          string `json:"title"`
+	Description    string `json:"description,omitempty"`
+}
+
+// AdoptedContent returns an already approved Catalog head only when the original
+// Listing source and the current member's Review lineage identify the same item.
+func (r EffectiveProductReader) AdoptedContent(ctx context.Context, scope collection.Scope, original catalog.PublishedSnapshot) (*AdoptedSourceContent, error) {
+	snapshots, ok := r.Snapshots.(catalog.CompleteSnapshotReader)
+	lookup, canRead := r.Reviews.(review.AppliedPublicationLookup)
+	if !ok || !canRead {
+		return nil, record.ErrUnavailable
+	}
+	head, err := snapshots.GetCurrentSnapshot(ctx, original.Identity)
+	if err != nil {
+		return nil, record.ErrNotReady
+	}
+	if head.Version == original.Version && head.PublicationID == original.PublicationID {
+		return nil, nil
+	}
+	lineage, err := review.ResolveAppliedSnapshot(ctx, review.Scope{Org: scope.OrganizationID, Actor: scope.ActorID}, head, snapshots, lookup)
+	if err != nil || len(lineage.Applied) == 0 || !reflect.DeepEqual(lineage.Original, original) {
+		return nil, record.ErrNotReady
+	}
+	return &AdoptedSourceContent{ApplyReceiptID: lineage.Applied[0].ProposalID, Version: head.Version, Title: head.Snapshot.Title, Description: head.Snapshot.Description}, nil
+}
+
 type SourceImageReader struct {
 	Sources       record.TargetSourceSelector
 	Products      record.EffectiveTargetProductReader

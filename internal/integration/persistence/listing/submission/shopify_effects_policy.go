@@ -104,12 +104,47 @@ func (r *Repository) requireShopifyEffect(ctx context.Context, tx *gorm.DB, atte
 	if err != nil {
 		return err
 	}
+	if attempt.Target.Platform == "shopify" && intent.ShopifyChannel != nil {
+		enabled, err := shopifyguard.ProjectionEnabled(tx)
+		if err != nil || !enabled {
+			return submission.ErrExecutionUnavailable
+		}
+		return r.requireShopifyChannelPhase(ctx, tx, intent, attempt)
+	}
 	if attempt.Target.Platform != "shopify" || attempt.Action != submission.ShopifyDraftAction {
 		return submission.ErrExecutionEvidenceRequired
 	}
 	_, raw, err := submission.ShopifyDraftPayload(saved)
 	if err != nil || !submission.ShopifyPayloadMatchesIntent(intent, raw) {
 		return submission.ErrExecutionEvidenceRequired
+	}
+	return nil
+}
+func (r *Repository) requireShopifyChannelPhase(ctx context.Context, tx *gorm.DB, intent submission.OfficialIntent, attempt submission.ExecutionAttempt) error {
+	p := intent.ShopifyChannel
+	if p == nil || submission.ShopifyChannelActionForKind(intent.Kind) != attempt.Action ||
+		!r.now().Before(p.ConfirmationUntil) {
+		return submission.ErrExecutionEvidenceRequired
+	}
+	rootKey, err := submission.ShopifyChannelConfirmationKey(attempt.OrganizationID, intent.Binding.Shopify.ShopKey, p.ProductID, p.PublicationID)
+	if err != nil {
+		return err
+	}
+	root, err := readPersistedOfficialIntent(ctx, tx, attempt.OrganizationID, rootKey)
+	if err != nil || !submission.ShopifyChannelPhaseMatchesRoot(intent, root) {
+		return submission.ErrExecutionEvidenceRequired
+	}
+	original, err := r.readOfficialPrecedingReceipt(ctx, tx, attempt.OrganizationID, p.DraftReceiptID, "shopify", p.DraftHash)
+	if err != nil || original.Owner != intent.Owner || original.Binding != intent.Binding || original.RecordID != intent.RecordID ||
+		original.ProductKey != intent.Source.Source.ProductKey || original.Shopify == nil ||
+		original.Shopify.ID != p.ProductID || original.Shopify.Status != "DRAFT" {
+		return submission.ErrExecutionEvidenceRequired
+	}
+	if intent.Kind == submission.ShopifyChannelKind {
+		activation, err := r.readOfficialPrecedingReceipt(ctx, tx, attempt.OrganizationID, p.ActivationReceiptID, "shopify", "")
+		if err != nil || !submission.ShopifyActivationMatchesRoot(activation, root) {
+			return submission.ErrExecutionEvidenceRequired
+		}
 	}
 	return nil
 }

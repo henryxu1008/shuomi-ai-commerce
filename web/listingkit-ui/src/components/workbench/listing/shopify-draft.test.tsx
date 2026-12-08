@@ -126,7 +126,8 @@ it("shows the current permission error and keeps the original request available"
  expect(submit.mock.calls[1]?.slice(0,3)).toEqual(submit.mock.calls[0]?.slice(0,3));
 });
 
-it.each([undefined, 4])("submits confirmed Shopify prices with the visible target revision %s", async priorRevision => {
+it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopify prices at target revision %s using existing adoption %s", async (priorRevision, useAdopted) => {
+ const adopted = useAdopted ? {version:"2",applyReceiptId:"33333333-3333-4333-8333-333333333333",title:"Reviewed English travel pouch"} : undefined;
  vi.mocked(shopifySupplyRules).mockImplementation(async () => ({
   merchant: {store_id: storeId}, shopify: {currency: "USD", priorRevision},
  }) as Awaited<ReturnType<typeof shopifySupplyRules>>);
@@ -139,6 +140,7 @@ it.each([undefined, 4])("submits confirmed Shopify prices with the visible targe
    id: sourceId, preparationId: sourceId, collectionItemId: sourceId, collectionRevision: 1,
    source: {productKey: "fixture", publicationId: sourceId, version: "1", kind: "own"},
   },
+  adopted,
   product: {title: "Test travel pouch", variants: [{sku: "SAMPLE"}]},
   images: [],
  };
@@ -147,10 +149,12 @@ it.each([undefined, 4])("submits confirmed Shopify prices with the visible targe
   pending: null, verify: vi.fn(), retry: vi.fn()};
  render(<ShopifyDraftEditor scope={{organizationId: "org", userId: "user"}} source={source}
   storeId={storeId} storeName="Fixture shop" command={command} disabled={false}/>);
+ expect(screen.getByRole("heading",{name:adopted?.title ?? "Test travel pouch"})).toBeInTheDocument();
  fireEvent.change(await screen.findByRole("textbox", {name: "SAMPLE"}), {target: {value: "12.50"}});
  fireEvent.click(screen.getByRole("button", {name: "保存待上传资料"}));
  expect(execute).toHaveBeenCalledExactlyOnceWith("save-target", {
-  sourceId, storeId, expectedRevision: priorRevision ?? 0, effectiveVersion: "1",
+  sourceId, storeId, expectedRevision: priorRevision ?? 0, effectiveVersion: adopted?.version ?? "1",
+  ...(adopted ? {applyReceiptId:adopted.applyReceiptId} : {}),
   shopify: {currency: "USD", prices: ["12.50"], imageIds: []},
  });
 });

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/shopifyguard"
 	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -54,6 +55,13 @@ func (r *OfficialRepository) ResolveOfficial(ctx context.Context, proof submissi
 	attempt, err := kernel.Get(ctx, scope, body.ID)
 	if err != nil || attempt.Target != body.Target || attempt.IntentKey != body.IntentKey || attempt.PayloadFingerprint != body.PayloadFingerprint {
 		return submission.OfficialReceipt{}, submission.ErrExecutionEvidenceRequired
+	}
+	if body.ShopifyChannel != nil {
+		found, err := shopifyguard.HasDispatch(tx, shopifyguard.Dispatch{Organization: body.Owner.OrganizationID, ShopKey: body.Binding.Shopify.ShopKey,
+			Generation: body.Binding.ConnectionRevision, AttemptID: body.ID, Epoch: data.FenceEpoch})
+		if err != nil || !found {
+			return submission.OfficialReceipt{}, submission.ErrExecutionEvidenceRequired
+		}
 	}
 	_, err = kernel.ResolveUnknown(ctx, scope, body.ID, data.FenceEpoch, submission.ExecutionEvidence{Kind: submission.EvidenceProviderReadBack, Outcome: submission.ExecutionSucceeded, Reference: body.ID, Fingerprint: body.ResponseHash, ObservedAt: body.ObservedAt})
 	if err != nil {
