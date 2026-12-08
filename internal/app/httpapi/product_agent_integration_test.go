@@ -171,6 +171,8 @@ type productPlanningFixture func(*ProductAgentDependencies, *atomic.Int32) func(
 
 func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *titleRehearsal, sharedPlanning productPlanningFixture, imageProvider ...string) {
 	mode, unifiedADK := strings.CutPrefix(mode, "unified adk ")
+	mode, lowOwnTitleBudget := strings.CutSuffix(mode, " low task budget")
+	directOwnTitle := unifiedADK && mode == "own content default"
 	projectContentADK := mode == "own content chat qwen daily adk"
 	if projectContentADK {
 		mode = "own content chat qwen daily"
@@ -218,7 +220,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	qwenDaily := mode == "own content chat qwen daily" || qwenShared
 	chatTasks := mode == "content flow chat" || mode == "content flow chat scheduled" || strings.HasPrefix(mode, "own content chat")
 	f := newAcquisitionHTTPFixture(t)
-	if unifiedADK {
+	if unifiedADK && !lowOwnTitleBudget {
 		t.Cleanup(func() {
 			if t.Failed() {
 				return
@@ -229,7 +231,11 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 			for _, row := range records {
 				var record agent.Record
 				require.NoError(t, json.Unmarshal(row.Payload, &record))
-				require.Equal(t, agent.RuntimeADKV2, record.State.Request.RuntimeVersion, record.State.RunID)
+				wantRuntime := agent.RuntimeADKV2
+				if directOwnTitle {
+					wantRuntime = agent.RuntimeVersion("eino-adk-fixed-read-v1")
+				}
+				require.Equal(t, wantRuntime, record.State.Request.RuntimeVersion, record.State.RunID)
 			}
 		})
 	}
@@ -570,6 +576,13 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 			if strings.Contains(mode, " qualified") {
 				content = `{"Kind":"propose","DomainProposal":{"Kind":"listing-materials-v2","Payload":{"purpose":"materials-edit","proposal":{"images":[{"group":"skc","skc":0,"sku":0,"asset_id":"qualified-main","sort":1,"type":1},{"group":"skc","skc":0,"sku":0,"asset_id":"qualified-detail","sort":3,"type":2},{"group":"skc","skc":0,"sku":0,"asset_id":"qualified-square","sort":2,"type":5}],"evidenceIds":["` + evidence + `"]}}}}`
 			}
+		case directOwnTitle:
+			wire, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.Contains(t, string(wire), "Use only the facts and source identifiers in the already-observed product history.")
+			require.Contains(t, string(wire), `\"AllowedTools\":null`)
+			r.Body = io.NopCloser(strings.NewReader(string(wire)))
+			content = ownContentFixtureProposal(t, r)
 		case (strings.HasPrefix(mode, "content flow") || strings.HasPrefix(mode, "own content ") || mode == "supply content") && ((miniRuntime && (step-1)%2 == 0) || (!miniRuntime && (step-1)%3 == 0)):
 			content = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
 		case (strings.HasPrefix(mode, "content flow") || strings.HasPrefix(mode, "own content ") || mode == "supply content") && !miniRuntime && (step-1)%3 == 1:
@@ -977,7 +990,10 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 			testScheduledContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, &calls, strings.TrimPrefix(mode, "own content scheduled "))
 			return
 		}
-		testOwnContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, strings.TrimPrefix(mode, "own content "), &calls, scriptCreations)
+		testOwnContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, strings.TrimPrefix(mode, "own content "), &calls, scriptCreations, directOwnTitle, lowOwnTitleBudget)
+		if directOwnTitle {
+			require.Zero(t, plannerCalls.Load())
+		}
 		return
 	}
 	if strings.HasPrefix(mode, "content flow") {

@@ -319,7 +319,7 @@ Windows / Go 1.26.5 / Eino v0.9.21 的隔离 Spike 在缓存 postgres:16-alpine 
 
 ### 5.5.1 自有商品标题 · 固定资料后单次生成（#1795）
 
-**Independent Architecture · NOT_READY，待独立架构复核。** 依据 [用户确认的按需规划方向](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)、[原单次 HTTP 隔离证据](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7528408997) 与 [#1781 的现有消费边界](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781#issuecomment-7528346496)。
+**Independent Architecture · IMPLEMENTATION_READY，独立复核绑定 [设计提交 16b066b2](https://github.com/henryxu1008/shuomi-ai-commerce/commit/16b066b2f82d4eca0af8f03b8ceb29b7330c89b3)。** 依据 [用户确认的按需规划方向](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)、[原单次 HTTP 隔离证据](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7528408997) 与 [#1781 的现有消费边界](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781#issuecomment-7528346496)。
 
 商品运营人员从自有商品详情确认标题语言和商品版本。对启用现有统一 ADK 接纳、默认人工审核、仅标题、无模板／知识库／技能／脚本的**新请求**，直接准备建议。精确复用原内容入口和审核。项目、Chat、含自由需求、其它字段或模式仍走各自原合同；本切片不处理卖点、自动采用或平台刊登。
 

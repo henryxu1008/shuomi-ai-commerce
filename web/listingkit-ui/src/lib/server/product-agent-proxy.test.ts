@@ -85,7 +85,7 @@ it("passes only normalized optional Knowledge selection and rejects context auth
  }
 });
 
-it.each(["KNOWLEDGE_CONTEXT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE"])("preserves the pre-dispatch limit error %s", async (code) => {
+it.each(["KNOWLEDGE_CONTEXT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_QUOTE_LIMIT"])("preserves the pre-dispatch limit error %s", async (code) => {
  const response=await buildWorkbenchBrowserResponse(Response.json({code},{status:409}),"product-agent-result",key,{sourceMutation:true});
  expect(response.status).toBe(409);
  expect((await response.json()).code).toBe(code);

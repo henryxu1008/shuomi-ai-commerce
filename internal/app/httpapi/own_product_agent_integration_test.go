@@ -105,7 +105,7 @@ func ownContentFixtureProposal(t *testing.T, r *http.Request, fields ...string) 
 	return string(encoded)
 }
 
-func testOwnContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, module productAgentModule, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, configuration *configstore.Store, scenario string, calls, scriptCreations *atomic.Int32) {
+func testOwnContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, module productAgentModule, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, configuration *configstore.Store, scenario string, calls, scriptCreations *atomic.Int32, directOwnTitle, lowBudget bool) {
 	t.Helper()
 	ctx := context.Background()
 	live := &productReviewLiveOrganizationAccess{resolver: deps.organizationResolver, now: time.Now}
@@ -133,6 +133,9 @@ func testOwnContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, module
 	a := module.application.content
 	require.NotNil(t, a)
 	a.ownProducts = collections
+	if lowBudget {
+		a.config.Limits.CostMicros = 1
+	}
 	_, err = configuration.Execute(ctx, agentconfig.Command{Scope: agent.Scope{OrganizationID: "B", ActorID: "admin"}, Key: uuid.NewString(), AgentID: agentconfig.ContentAgentID, Operation: "enable", Absent: true})
 	require.NoError(t, err)
 	mode := agent.ExecutionMode(scenario)
@@ -173,15 +176,60 @@ func testOwnContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, module
 		scriptVersion = publishOwnTitleScriptFixture(t, server)
 		input = strings.TrimSuffix(input, "}") + fmt.Sprintf(`,"skillSelection":{"skillId":%q,"version":%d,"digest":%q}}`, scriptVersion.Metadata.ID, scriptVersion.Number, scriptVersion.Package.Digest)
 	}
+	type startReply struct {
+		code int
+		body []byte
+		err  error
+	}
+	var duplicate chan startReply
+	if directOwnTitle && !lowBudget {
+		duplicate = make(chan startReply, 1)
+		go func() {
+			status, response, startErr := acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, input)
+			duplicate <- startReply{status, response, startErr}
+		}()
+	}
 	code, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, input)
 	require.NoError(t, err)
+	if lowBudget {
+		require.Equal(t, http.StatusConflict, code, string(raw))
+		require.JSONEq(t, `{"code":"CONTENT_QUOTE_LIMIT"}`, string(raw))
+		require.Zero(t, calls.Load())
+		var runCount int64
+		require.NoError(t, f.owner.Table("product_agent_runs").Where("context_id = ?", item.Item.ID).Count(&runCount).Error)
+		require.Zero(t, runCount)
+		return
+	}
 	require.Equal(t, 200, code, string(raw))
 	var result productAgentResultDTO
 	require.NoError(t, json.Unmarshal(raw, &result))
+	if duplicate != nil {
+		reply := <-duplicate
+		require.NoError(t, reply.err)
+		require.Equal(t, http.StatusOK, reply.code, string(reply.body))
+		var same productAgentResultDTO
+		require.NoError(t, json.Unmarshal(reply.body, &same))
+		require.Equal(t, result.RunID, same.RunID)
+		if result.Phase != agent.HumanReviewRequired {
+			result = same
+		}
+	}
 	require.Equal(t, "own_product", result.ContextKind)
 	require.Equal(t, agent.HumanReviewRequired, result.Phase)
 	require.Len(t, result.Candidate.Changes, 1)
-	require.Equal(t, int32(3), calls.Load())
+	if directOwnTitle {
+		require.EqualValues(t, 1, calls.Load())
+		var reads []string
+		for _, step := range result.Steps {
+			if step.Tool != "" {
+				require.Equal(t, "recorded", step.AuditStatus)
+				reads = append(reads, step.Tool)
+			}
+		}
+		require.Equal(t, []string{"product.canonical.inspect", "product.source-evidence.inspect"}, reads)
+	} else {
+		require.EqualValues(t, 3, calls.Load())
+	}
 	reader := supplymarketapp.EffectiveProductReader{Snapshots: snapshots, Applied: a.reviewLookup}
 	choice, err := reader.ReadChoice(actor, collection.Scope{OrganizationID: "B", ActorID: "admin", MemberID: "member-B-admin"}, item)
 	require.NoError(t, err)

@@ -119,8 +119,9 @@ type Scope struct{ OrganizationID, ActorID string }
 type RuntimeVersion string
 
 const (
-	RuntimeADKV1 RuntimeVersion = "eino-adk-v1"
-	RuntimeADKV2 RuntimeVersion = "eino-adk-v2"
+	RuntimeADKV1          RuntimeVersion = "eino-adk-v1"
+	RuntimeADKV2          RuntimeVersion = "eino-adk-v2"
+	RuntimeADKFixedReadV1 RuntimeVersion = "eino-adk-fixed-read-v1"
 )
 
 type Request struct {

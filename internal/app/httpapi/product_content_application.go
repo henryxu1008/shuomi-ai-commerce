@@ -165,6 +165,17 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if err != nil {
 		return nil, err
 	}
+	directTitle := runtimeConfig
+	directTitle.SingleCallReadOnly = true
+	directTitle.Script = nil
+	directTitle.PreReadTools = []commercetool.ToolRef{
+		canonicalinspect.Definition().Ref,
+		sourceevidenceinspect.Definition().Ref,
+	}
+	a.directOwnTitle, err = einoruntime.New(directTitle)
+	if err != nil {
+		return nil, err
+	}
 	if a.config.PlatformChannels != nil {
 		boundedContent := runtimeConfig
 		boundedContent.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}
