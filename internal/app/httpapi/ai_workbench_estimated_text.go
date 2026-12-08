@@ -40,14 +40,6 @@ func (a *aiWorkbenchApplication) readPlanningBudget(ctx context.Context, owner a
 	return command, planned, nil
 }
 
-func (a *aiWorkbenchApplication) checkPlanningBudgetStart(ctx context.Context, owner aiworkbench.Scope, ref agent.WorkbenchContextRef) error {
-	if ref.Absent() {
-		return nil
-	}
-	_, _, err := a.readPlanningBudget(ctx, owner, ref)
-	return err
-}
-
 func (a *aiWorkbenchApplication) proposalGenerationLimits(ctx context.Context, p aiworkbench.ExecutionProposal) (agent.Limits, error) {
 	if p.WorkbenchContextRef.Absent() {
 		return a.agent.config.Limits, nil
@@ -100,11 +92,28 @@ func remainingEstimatedGenerationLimits(limits agent.Limits, budget aicapability
 	return limits, nil
 }
 
-func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner aiworkbench.Scope, request agent.Request) error {
+func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner aiworkbench.Scope, request agent.Request, firstRun bool) error {
 	if request.EstimatedTextApproval != "" && request.BudgetVersion != aicapability.AuthorizedTextBudgetVersion {
 		return aiworkbench.ErrProposalStale
 	}
-	return a.checkPlanningBudgetStart(ctx, owner, request.WorkbenchContextRef)
+	if request.WorkbenchContextRef.Absent() {
+		return nil
+	}
+	command, planned, err := a.readPlanningBudget(ctx, owner, request.WorkbenchContextRef)
+	if err != nil || !firstRun || !planned.Budget.Capacity.UsesEstimate() {
+		return err
+	}
+	// T1 may have committed before a restart or configuration change. T2
+	// can use the original request only while its limits fit today's remainder.
+	remaining, err := a.agent.generationLimitsAfterPlanning(ctx, command, planned)
+	if err != nil {
+		return err
+	}
+	if request.Limits.Tokens > remaining.Tokens || request.Limits.CostMicros > remaining.CostMicros ||
+		request.Limits.ModelCalls > remaining.ModelCalls || request.Limits.Currency != remaining.Currency {
+		return aiworkbench.ErrRevisionMismatch
+	}
+	return nil
 }
 
 // authorizeTextBudget binds the server-calculated estimate to a current business start.

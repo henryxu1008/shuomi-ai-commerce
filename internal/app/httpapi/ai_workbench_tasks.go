@@ -181,10 +181,12 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		view.CanResume = projection.CanResume && view.ProductDetailsAvailable && titleReady &&
 			!agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion)
 		if view.CanStart || view.CanResume {
-			if budgetErr := a.checkTaskBudgetStart(ctx, scope, request); budgetErr != nil {
+			if budgetErr := a.checkTaskBudgetStart(ctx, scope, request, view.CanStart && !found); budgetErr != nil {
 				view.CanStart, view.CanResume = false, false
 				if errors.Is(budgetErr, aiworkbench.ErrProposalStale) {
 					view.Reason = "BUDGET_CONFIRMATION_RETIRED"
+				} else if errors.Is(budgetErr, aiworkbench.ErrRevisionMismatch) || errors.Is(budgetErr, aicapability.ErrTextBudgetInsufficient) {
+					view.Reason = "EXECUTION_LIMITS_CHANGED"
 				}
 			}
 		}
@@ -495,7 +497,7 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		return false, err
 	}
 	if input.Action == aiworkbench.TaskActionResume {
-		if err := a.checkTaskBudgetStart(ctx, scope, request); err != nil {
+		if err := a.checkTaskBudgetStart(ctx, scope, request, false); err != nil {
 			return false, err
 		}
 		if agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion) {

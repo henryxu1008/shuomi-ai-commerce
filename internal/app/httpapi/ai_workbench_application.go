@@ -1412,7 +1412,7 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 			return false, err
 		}
 
-		if err := x.workbench.checkTaskBudgetStart(ctx, task.Scope, request); err != nil {
+		if err := x.workbench.checkTaskBudgetStart(ctx, task.Scope, request, true); err != nil {
 			return false, err
 		}
 	}

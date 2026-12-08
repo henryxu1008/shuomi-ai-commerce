@@ -652,6 +652,40 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 					require.NoError(t, json.Unmarshal(call("POST", saveTitle, uuid.NewString(), nil, 200), &titleTask))
 					require.True(t, titleTask.Task.CanReview, titleTask.Task.Reason)
 					require.Equal(t, baselineCalls+4, calls.Load())
+
+					// Simulate an acknowledged business confirmation followed by a
+					// restart before the original Agent Run has been claimed.
+					startKey := uuid.NewString()
+					var newPlan struct{ ProposalID string }
+					require.NoError(t, json.Unmarshal(call("POST", path, startKey, message, 200), &newPlan))
+					stagedPlan, err := app.store.GetProposal(actor, owner, newPlan.ProposalID)
+					require.NoError(t, err)
+					confirmKey := uuid.NewString()
+					prepared, err := app.service.Execute.Prepare(actor, stagedPlan, confirmKey)
+					require.NoError(t, err)
+					stagedTask, _, err := app.store.Confirm(actor, owner, stagedPlan.ConversationID, stagedPlan.ID, confirmKey, prepared)
+					require.NoError(t, err)
+					var request agent.Request
+					require.NoError(t, json.Unmarshal(stagedTask.ExecutionRequest, &request))
+					_, found, err := a.store.Lookup(actor, agent.Scope{OrganizationID: "B", ActorID: "admin"}, request.Binding, request.Key)
+					require.NoError(t, err)
+					require.False(t, found)
+					parent, err := app.store.GetCommand(actor, owner, startKey)
+					require.NoError(t, err)
+					parentUsage, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, parent.PlannerInvocationID)
+					require.NoError(t, err)
+					originalLimit := a.config.Limits.Tokens
+					t.Cleanup(func() { a.config.Limits.Tokens = originalLimit })
+					a.config.Limits.Tokens = int64(parentUsage.TotalTokens) + 1
+					blockedLedger := snapshotOwnedChannelPointLedger(t, f.owner)
+					taskStartPath := workbenchTaskBase + "/" + stagedTask.ID + "/start"
+					require.Contains(t, string(call("POST", taskStartPath, uuid.NewString(), nil, 409)), "REVISION_MISMATCH")
+					require.Equal(t, baselineCalls+5, calls.Load())
+					require.Equal(t, blockedLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+					a.config.Limits.Tokens = originalLimit
+					call("POST", taskStartPath, uuid.NewString(), nil, 200)
+					require.Equal(t, baselineCalls+6, calls.Load())
+
 					var memberLimit int64
 					require.NoError(t, f.owner.Raw(`SELECT monthly_limit FROM saas_member_ai_point_limits WHERE organization_id = 'B' AND member_id = ?`, identity.EffectiveMemberID).Scan(&memberLimit).Error)
 					t.Cleanup(func() {
@@ -663,7 +697,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 						AND m.month_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date`, identity.EffectiveMemberID).Error)
 					before := snapshotOwnedChannelPointLedger(t, f.owner)
 					require.JSONEq(t, `{"code":"CONTENT_POINTS_INSUFFICIENT","messageAccepted":false}`, string(call("POST", path, uuid.NewString(), message, 409)))
-					require.Equal(t, baselineCalls+4, calls.Load())
+					require.Equal(t, baselineCalls+6, calls.Load())
 					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
 				}
 				return
