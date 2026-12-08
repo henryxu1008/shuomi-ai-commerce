@@ -26,6 +26,10 @@ func (m *collectionSourceMediaDependencies) readAuthorizedPublished(ctx context.
 	return (productsourcing.SourceMedia{Storage: storage}).ReadAuthorizedPublished(ctx, originalActor, url, maximum)
 }
 
+func (m *collectionSourceMediaDependencies) readApprovedManualMedia(ctx context.Context, scope collection.Scope, approved asset.ApprovedAsset, maximum int64) ([]byte, error) {
+	return (productsourcing.SourceMedia{Storage: m.Storage}).ReadApprovedManualMedia(ctx, scope, approved, maximum)
+}
+
 func (m *collectionSourceMediaDependencies) matchesPublishedReference(ctx context.Context, originalActor, url string) bool {
 	return m != nil && (productsourcing.SourceMedia{Storage: m.Storage}).MatchesPublishedReference(ctx, originalActor, url)
 }

@@ -10,7 +10,6 @@ import (
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
 	podhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/pod/httpapi"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/scheduledreport"
 	imageworker "github.com/henryxu1008/shuomi-ai-commerce/internal/app/worker/imageagent"
 	billinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing/httpapi"
@@ -1139,8 +1138,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	if supplied.listing != nil {
 		listingDependencies := *supplied.listing
 		if media := supplied.collectionSourceMedia; !listingDependencies.shopifyPreviewOnly && supplied.officialStoreApplications.ShopifyConfigured() && media != nil && media.Storage != nil {
-			source := productsourcing.SourceMedia{Storage: media.Storage}
-			listingDependencies.shopifyManualImages = source.ReadApprovedManualMedia
+			listingDependencies.shopifyManualImages = media.readApprovedManualMedia
 		}
 		if supplied.officialStoreApplications.ShopifyConfigured() && !storeCapabilities.ShopifyLifecycle &&
 			supplied.fullImages != nil && supplied.fullImages.WorkerConfig != nil && cfg.ImageAgent.Generation.Enabled {
