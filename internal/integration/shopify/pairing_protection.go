@@ -16,16 +16,19 @@ var ErrPairingCredential = errors.New("Shopify pairing credential is unavailable
 
 // PairingBinding is the immutable context of a staged, online owner token.
 // SessionDigest is a server-derived digest, not the session cookie.
+// Channel consent authenticates the frozen state separately, so a legacy
+// confirmer cannot open a staged channel credential.
 type PairingBinding struct {
-	OrganizationID string
-	ActorID        string
-	MemberID       string
-	StoreID        string
-	AttemptID      string
-	SessionDigest  string
-	Installation   Installation
-	Generation     int64
-	ExpiresAt      time.Time
+	OrganizationID     string
+	ActorID            string
+	MemberID           string
+	StoreID            string
+	AttemptID          string
+	SessionDigest      string
+	Installation       Installation
+	Generation         int64
+	ExpiresAt          time.Time
+	ChannelStateDigest string `json:",omitempty"`
 }
 
 // InstallProofBinding is the separate AAD purpose for Shopify-first OAuth.

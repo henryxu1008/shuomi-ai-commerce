@@ -18,7 +18,7 @@ const (
 type ShopifyConnectionService interface {
 	Begin(context.Context, storecenter.OfficialConnectionCommand, string, string) (storecenter.OfficialConnectionBegin, error)
 	Launch(context.Context, storecenter.ShopifyPairingKey, string, string, string) (string, error)
-	Stage(context.Context, storecenter.ShopifyPairingKey, string, string, string) (string, error)
+	Stage(context.Context, storecenter.ShopifyPairingKey, string, string, string) (string, bool, error)
 	Confirm(context.Context, storecenter.ShopifyPairingKey, string, string) (storecenter.ShopifyBinding, error)
 }
 
@@ -76,14 +76,18 @@ func (h *Handler) ShopifyPairing(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"authorizationUrl": target})
 			return
 		}
-		domain, err := h.shopifyConnections.Stage(ctx, key, values["browser"], values["state"], values["query"])
+		domain, channelConsent, err := h.shopifyConnections.Stage(ctx, key, values["browser"], values["state"], values["query"])
 		if err != nil {
 			writeShopifyInstallationError(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"domain": domain})
+		result := gin.H{"domain": domain}
+		if channelConsent {
+			result["channelConsent"] = true
+		}
+		c.JSON(http.StatusOK, result)
 	case "confirm":
-		if len(values["state"]) != 43 || values["query"] != "" {
+		if (values["state"] != "" && len(values["state"]) != 43) || values["query"] != "" {
 			writeInvalid(c, "body", "invalid")
 			return
 		}

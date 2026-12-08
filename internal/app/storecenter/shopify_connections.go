@@ -92,26 +92,26 @@ func (a *ShopifyConnections) Launch(ctx context.Context, key storecenter.Shopify
 	return a.app.OAuth.AuthorizationURL(shop, state)
 }
 
-func (a *ShopifyConnections) Stage(ctx context.Context, key storecenter.ShopifyPairingKey, browser, state, query string) (string, error) {
+func (a *ShopifyConnections) Stage(ctx context.Context, key storecenter.ShopifyPairingKey, browser, state, query string) (string, bool, error) {
 	proof, err := a.app.OAuth.VerifyCallback(query, state, time.Now())
 	if err != nil {
-		return "", storecenter.ErrNotFound
+		return "", false, storecenter.ErrNotFound
 	}
 	session := shopifyDigestOf(browser)
 	row, err := a.store.ReadShopifyPairing(ctx, key, session, time.Now())
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if row.AppID != a.app.AppID {
-		return "", storecenter.ErrVersionConflict
+		return "", false, storecenter.ErrVersionConflict
 	}
 	window, err := a.checkChannelPairing(ctx, row, state, proof.Shop())
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	row, err = a.store.ClaimShopifyPairing(ctx, key, session, row.StateDigest, time.Now())
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	exchange := a.app.OAuth.ExchangeOwnerCode
 	if window != nil {
@@ -120,32 +120,32 @@ func (a *ShopifyConnections) Stage(ctx context.Context, key storecenter.ShopifyP
 	token, err := exchange(ctx, proof)
 	if err != nil {
 		if errors.Is(err, wire.ErrShopOwnerRequired) {
-			return "", storecenter.ErrShopifyOwnerRequired
+			return "", false, storecenter.ErrShopifyOwnerRequired
 		}
-		return "", storecenter.ErrOfficialConnectionUnavailable
+		return "", false, storecenter.ErrOfficialConnectionUnavailable
 	}
 	installation, err := a.app.Admin.Installation(ctx, proof.Shop(), token.Value, a.app.AppID)
 	if err != nil {
-		return "", storecenter.ErrOfficialConnectionUnavailable
+		return "", false, storecenter.ErrOfficialConnectionUnavailable
 	}
 	if window != nil {
 		if installation.ShopID != window.ShopID || installation.Domain != window.Domain {
-			return "", storecenter.ErrNotFound
+			return "", false, storecenter.ErrNotFound
 		}
 		if _, err := a.checkChannelPairing(ctx, row, state, installation.Domain); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 	generation, err := a.store.ShopifyPairingGeneration(ctx, key, session, shopifyIdentity(installation), time.Now())
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	keyID, ciphertext, err := a.app.Protection.Seal(pairingAAD(row, installation, generation), token, time.Now())
 	if err != nil {
-		return "", storecenter.ErrOfficialConnectionUnavailable
+		return "", false, storecenter.ErrOfficialConnectionUnavailable
 	}
 	staged, err := a.store.StageShopifyPairing(ctx, key, session, shopifyIdentity(installation), generation, keyID, ciphertext, time.Now())
-	return staged.Domain, err
+	return staged.Domain, staged.ChannelConsent(), err
 }
 
 func (a *ShopifyConnections) Confirm(ctx context.Context, key storecenter.ShopifyPairingKey, browser, state string) (storecenter.ShopifyBinding, error) {
@@ -167,9 +167,10 @@ func (a *ShopifyConnections) Confirm(ctx context.Context, key storecenter.Shopif
 	if row.State != "staged" {
 		return storecenter.ShopifyBinding{}, storecenter.ErrVersionConflict
 	}
-	window, err := a.checkChannelPairing(ctx, row, state, row.Domain)
-	if err != nil {
-		return storecenter.ShopifyBinding{}, err
+	if row.ChannelConsent() {
+		if _, err := a.checkChannelPairing(ctx, row, state, row.Domain); err != nil {
+			return storecenter.ShopifyBinding{}, err
+		}
 	}
 	expected := shopifyWireIdentity(row.ShopifyInstallation)
 	token, err := a.app.Protection.Open(pairingAAD(row, expected, row.Generation), row.KeyID, row.Ciphertext, time.Now())
@@ -184,7 +185,7 @@ func (a *ShopifyConnections) Confirm(ctx context.Context, key storecenter.Shopif
 	if err != nil || actual != expected {
 		return storecenter.ShopifyBinding{}, storecenter.ErrVersionConflict
 	}
-	if window != nil {
+	if row.ChannelConsent() {
 		if err := a.app.Admin.VerifyChannelInstallation(ctx, expected, token.Value); err != nil {
 			return storecenter.ShopifyBinding{}, storecenter.ErrShopifyOwnerRequired
 		}
@@ -240,8 +241,12 @@ func (a *ShopifyConnections) verifyServiceConnection(ctx context.Context, input 
 }
 
 func pairingAAD(row storecenter.ShopifyPairing, identity wire.Installation, generation int64) wire.PairingBinding {
-	return wire.PairingBinding{OrganizationID: row.OrganizationID, ActorID: row.ActorID, MemberID: row.MemberID, StoreID: row.StoreID,
+	binding := wire.PairingBinding{OrganizationID: row.OrganizationID, ActorID: row.ActorID, MemberID: row.MemberID, StoreID: row.StoreID,
 		AttemptID: row.AttemptID, SessionDigest: row.SessionDigest, Installation: identity, Generation: generation, ExpiresAt: row.ExpiresAt}
+	if row.ChannelConsent() {
+		binding.ChannelStateDigest = row.StateDigest
+	}
+	return binding
 }
 
 func shopifyIdentity(v wire.Installation) storecenter.ShopifyInstallation {

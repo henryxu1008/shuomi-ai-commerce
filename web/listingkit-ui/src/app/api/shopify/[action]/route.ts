@@ -17,7 +17,7 @@ const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,199}$/);
 const nonce = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
 const pairing = z.strictObject({
   store: z.uuid(), attempt: z.uuid(), organization: identifier, actor: identifier,
-  browser: nonce, state: nonce, domain: domain.optional(), launched: z.boolean().optional(),
+  browser: nonce, state: nonce, domain: domain.optional(), launched: z.boolean().optional(), channelConsent: z.literal(true).optional(),
 });
 type Pairing = z.infer<typeof pairing>;
 const installProof = z.strictObject({
@@ -27,7 +27,7 @@ type InstallProof = z.infer<typeof installProof>;
 const startInput = z.strictObject({ store: z.uuid(), version: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) });
 const startReply = z.object({ authorizationUrl: z.url(), attemptId: z.uuid() });
 const nextReply = z.object({ authorizationUrl: z.url() });
-const shopReply = z.object({ domain });
+const shopReply = z.object({ domain, channelConsent: z.literal(true).optional() });
 const confirmInstallInput = startInput.extend({ attempt: z.uuid() });
 const installSelection = shopReply.extend({
   storeVersion: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
@@ -201,7 +201,10 @@ const authenticated = serverAuth(async (request: NextRequest & { auth?: unknown 
   if (action === "confirm") {
     const data = z.strictObject({ store: z.uuid() }).safeParse(await readBoundedStrictJSON(new Response(request.body, { headers: request.headers }), 4096, request.signal));
     if (!data.success || data.data.store !== flow.store || !flow.domain) return json({ code: "SHOPIFY_RESTART_REQUIRED" }, 409);
-    const reply = await dispatch(token, flow, { action: "confirm", browser: flow.browser, state: flow.state, attemptId: flow.attempt }, request);
+    const reply = await dispatch(token, flow, {
+      action: "confirm", browser: flow.browser, attemptId: flow.attempt,
+      ...(flow.channelConsent ? { state: flow.state } : {}),
+    }, request);
     const result = shopReply.safeParse(reply?.body);
     if (!reply?.response.ok || !result.success || result.data.domain !== flow.domain) return json({ code: "SHOPIFY_RESTART_REQUIRED" }, 409);
     return savePairing(json(result.data), null);
@@ -220,7 +223,7 @@ const authenticated = serverAuth(async (request: NextRequest & { auth?: unknown 
     return output?.response.ok && url ? savePairing(redirect(url), { ...flow, launched: true }) : savePairing(redirect(`${returning}?shopify=restart#authorization`), null);
   }
   const staged = shopReply.safeParse(output?.body);
-  if (output?.response.ok && staged.success) return savePairing(redirect(selectedStore), { ...flow, domain: staged.data.domain });
+  if (output?.response.ok && staged.success) return savePairing(redirect(selectedStore), { ...flow, ...staged.data });
   const error = z.object({ code: z.string() }).safeParse(output?.body);
   const status = error.success && error.data.code === "SHOPIFY_OWNER_REQUIRED" ? "owner" : "restart";
   return savePairing(redirect(`${returning}?shopify=${status}#authorization`), null);

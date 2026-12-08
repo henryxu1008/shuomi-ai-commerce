@@ -62,16 +62,18 @@ func TestShopifyChannelPairingBindsOriginalConsentAndRejectsDowngrade(t *testing
 	_, err = connections.checkChannelPairing(ctx, row, strings.Repeat("b", 43), window.Domain)
 	require.ErrorIs(t, err, storecenter.ErrVersionConflict)
 	withoutWindow := ShopifyConnections{}
-	for _, proof := range []string{"", state} {
-		_, err = withoutWindow.checkChannelPairing(ctx, row, proof, window.Domain)
-		require.ErrorIs(t, err, storecenter.ErrVersionConflict)
-	}
+	require.True(t, row.ChannelConsent())
+	_, err = withoutWindow.checkChannelPairing(ctx, row, "", window.Domain)
+	require.ErrorIs(t, err, storecenter.ErrNotFound)
+	_, err = withoutWindow.checkChannelPairing(ctx, row, state, window.Domain)
+	require.ErrorIs(t, err, storecenter.ErrVersionConflict)
 	other := row
 	other.MemberID = "different-member"
 	_, err = connections.checkChannelPairing(ctx, other, state, window.Domain)
 	require.ErrorIs(t, err, storecenter.ErrVersionConflict)
 	ordinary := row
 	ordinary.StateDigest = shopifyDigestOf(state)
+	require.False(t, ordinary.ChannelConsent())
 	allowed, err = connections.checkChannelPairing(ctx, ordinary, state, window.Domain)
 	require.NoError(t, err)
 	require.Nil(t, allowed, "a prior draft pairing cannot acquire channel rights when a window opens")

@@ -28,7 +28,8 @@ func (a *ShopifyConnections) channelPairingWindow(ctx context.Context, pairing s
 // The existing pairing state digest freezes the authorized purpose and
 // private window. The random OAuth state remains in the original cookie.
 func channelPairingDigest(pairing storecenter.ShopifyPairing, state string, window ShopifyChannelWindow) string {
-	return collection.Digest([]any{"shopify-channel-pairing-v1", pairing.Key(), state, window})
+	digest := collection.Digest([]any{"shopify-channel-pairing-v1", pairing.Key(), state, window})
+	return storecenter.ShopifyChannelPairingPrefix + digest[:64-len(storecenter.ShopifyChannelPairingPrefix)]
 }
 
 func (a *ShopifyConnections) checkChannelPairing(ctx context.Context, pairing storecenter.ShopifyPairing, state, domain string) (*ShopifyChannelWindow, error) {
