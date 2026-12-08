@@ -147,6 +147,9 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			if estimated && strings.Contains(wire.Input, "Fixture execution limit anomaly") {
 				answer = `{"mode":"READY","text":"Fixture execution limit anomaly","count":1}`
 			}
+			if estimated && sharedPlanningFixtureLatestMessage(t, wire.Input) == "Fixture retired planning failure" {
+				answer = `{"mode":"READY","text":"","count":1}`
+			}
 			if estimated {
 				require.Contains(t, wire.Input, "bottle-metal-600")
 			}

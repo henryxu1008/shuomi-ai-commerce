@@ -353,6 +353,25 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				current := read(pc.StatusActive)
 				link := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
 				chatPath := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
+				failedPlanKey := uuid.NewString()
+				failedPlanMessage := map[string]any{"content": "Fixture retired planning failure", "taskSelection": seller}
+				failedPlanMessage["estimateConfirmation"] = fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", failedPlanKey, 0, failedPlanMessage, 409))
+				failedPlan := request("POST", chatPath+"/messages", failedPlanKey, 0, failedPlanMessage, 200)
+				require.Contains(t, string(failedPlan), string(aiworkbench.PlanningInvalidOutput))
+				command, err := chat.store.GetCommand(actor, workbenchScope, failedPlanKey)
+				require.NoError(t, err)
+				snapshot, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+				require.NoError(t, err)
+				known := chat.planningFailureFeedback(actor, workbenchScope, command)
+				require.NotNil(t, known)
+				require.Equal(t, "charged", known.PointsStatus)
+				require.NotEmpty(t, known.Micropoints)
+				snapshot.Profile.OutputSchemaVersion = "project-selling-points-plan-decision-v1"
+				command.ModelProfile, err = snapshot.Encode()
+				require.NoError(t, err)
+				priorCalls := calls.Load()
+				require.Equal(t, known, chat.planningFailureFeedback(actor, workbenchScope, command))
+				require.Equal(t, priorCalls, calls.Load())
 				key := uuid.NewString()
 				message := map[string]any{"content": "Fixture execution limit anomaly", "taskSelection": seller}
 				message["estimateConfirmation"] = fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", key, 0, message, 409))

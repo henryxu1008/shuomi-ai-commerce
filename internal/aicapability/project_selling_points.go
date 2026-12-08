@@ -42,3 +42,9 @@ func (p ModelProfile) HasProjectSellingPointsVersion() bool {
 		p.PromptVersion == retiredProjectSellingPointsPlanPromptVersion || p.OutputSchemaVersion == retiredProjectSellingPointsPlanSchemaVersion ||
 		p.OutputSchemaVersion == ProjectSellingPointsPlanSchemaVersion || p.OutputSchemaVersion == ProjectSellingPointsContentSchemaVersion
 }
+
+// IsRetiredProjectSellingPointsPlan identifies stored planning receipts for readback.
+func (p ModelProfile) IsRetiredProjectSellingPointsPlan() bool {
+	return p.OutputSchemaVersion == retiredProjectSellingPointsPlanSchemaVersion &&
+		(p.PromptVersion == retiredProjectSellingPointsPlanPromptVersion || p.PromptVersion == ProjectSellingPointsBriefPlanPromptVersion)
+}
