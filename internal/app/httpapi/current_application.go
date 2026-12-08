@@ -1381,6 +1381,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		chatConfig := *supplied.aiWorkbench
 		chatConfig.resolver, chatConfig.authorizer = workbench.authDependencies.organizationResolver, authorizer
 		chatConfig.ScheduleSourceDB = supplied.productAcquisitionDB
+		chatConfig.listingReferences = supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil
 		module, e := buildAIWorkbenchModule(ctx, chatConfig, productRuntime)
 		if e != nil {
 			return nil, fmt.Errorf("build AI Workbench: %w", e)

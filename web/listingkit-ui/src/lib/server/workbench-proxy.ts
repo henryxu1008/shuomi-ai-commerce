@@ -9,6 +9,7 @@ import { planPath, planMethods, planRequestSchema, planResponseSchema, type Plan
 import {officialConnectionViewSchema,officialConnectionBeginSchema,officialConnectionCompleteSchema,officialConnectionQuerySchema,officialConnectionRefreshSchema,officialApplicationListSchema,officialConnectionStartSchema,officialConnectionInstallSchema} from "@/lib/contracts/store-connection";
 import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts/browser-capture";
 import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
+import {chatListingReferenceVersion} from "@/lib/contracts/shopify-channel";
 import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiSkillAuthoringQuote, aiTitleSkillDraft, aiAuthoringPreview, aiAuthoringConfirm, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
@@ -352,7 +353,7 @@ const workbenchRouteAllowlist = [
     ["GET","image-question-readiness"], ["POST","image-question-submit"], ["GET","image-question-attachment"],
     ["GET","project-plan-readiness"], ["GET","project-plan-list"], ["GET","project-plan-read"], ["POST","project-plan-generate"],
     ["GET","subject-read"], ["GET","scope-options"], ["GET", "conversation-list"], ["POST", "conversation-create"],
-    ["GET", "conversation-read"], ["PATCH", "conversation-metadata"],
+    ["GET", "conversation-read"], ["PATCH", "conversation-metadata"], ["GET","listing-reference-read"], ["PATCH","listing-reference-save"],
     ["GET", "skill-authoring-catalog"], ["GET", "skill-authoring-list"], ["POST", "skill-authoring-quote"],
     ["POST", "skill-authoring-preview"], ["POST", "skill-authoring-confirm"], ["POST", "skill-authoring-recover-generation"], ["POST", "skill-authoring-save-package"],
     ["POST", "skill-authoring-validate"], ["POST", "skill-authoring-generate"], ["POST", "skill-authoring-save"], ["POST", "skill-authoring-save-recover"],
@@ -733,7 +734,7 @@ export async function buildWorkbenchUpstreamRequest(
         query = selected.size ? `?${selected.toString()}` : "";
       } else {
         if (!hasExactNoQuery(request)) return protocolError(400, "INVALID_REQUEST", "Query is not allowed");
-        if (action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && (action.startsWith("skill-authoring-") || action.startsWith("project-plan-"))) {
+        if (action === "listing-reference-read" || action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && (action.startsWith("skill-authoring-") || action.startsWith("project-plan-"))) {
           if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
         } else {
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
@@ -762,7 +763,7 @@ export async function buildWorkbenchUpstreamRequest(
             const raw = await readRequestBody(request, bodyLimit, "INPUT_TOO_LARGE");
             if (raw instanceof Response) return raw;
             const parsed = parseJSONBody(raw);
-            const schema = action === "project-plan-generate" ? projectPlanRequirement : action === "image-question-submit" ? aiChatImageBody : action === "chat-turn-submit" ? aiChatTurnBody : action === "skill-authoring-quote" ? aiSkillAuthoringQuote
+            const schema = action === "listing-reference-save" ? chatListingReferenceVersion : action === "project-plan-generate" ? projectPlanRequirement : action === "image-question-submit" ? aiChatImageBody : action === "chat-turn-submit" ? aiChatTurnBody : action === "skill-authoring-quote" ? aiSkillAuthoringQuote
               : action === "skill-authoring-preview" ? aiAuthoringPreview
               : action === "skill-authoring-confirm" ? aiAuthoringConfirm
               : action === "skill-authoring-save-package" ? aiAuthoringSavePackage

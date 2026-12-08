@@ -28,11 +28,12 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
 }) {
  const original = source.source.source;
  const adopted = appliedProposal?.state === "applied" && appliedProposal.input.product_key === original.productKey ? appliedProposal : undefined;
- const applied = adopted?.apply_receipt?.proposal_id ?? existing?.applyReceiptId;
- const version = adopted?.apply_receipt?.product_version ?? existing?.effectiveVersion ?? original.version;
+ const applied = source.adopted?.applyReceiptId ?? adopted?.apply_receipt?.proposal_id ?? existing?.applyReceiptId;
+ const version = source.adopted?.version ?? adopted?.apply_receipt?.product_version ?? existing?.effectiveVersion ?? original.version;
  const title = adopted?.policy === "product-content-review-v1" ? adopted.content.after.find(field=>field.field==="title")?.value
   : adopted?.after;
- const selectedTitle = title || existing?.shopify.title || source.product.title;
+ const selectedTitle = source.adopted?.title || title || existing?.shopify.title || source.product.title;
+ const selectedDescription = source.adopted ? source.adopted.description : source.product.description;
  const variants = source.product.variants?.length ? source.product.variants : [{sku: "", attributes: []}];
  const [shopifyRules, setShopifyRules] = useState<{storeId: string; sourceId: string; currency: string; priorRevision?: number}>();
  const [prices, setPrices] = useState(existing?.input.shopify.prices ?? variants.map(() => ""));
@@ -100,8 +101,8 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    <p className="text-sm text-muted-foreground">{storeName} · Shopify 草稿</p>
    <p className="text-sm text-muted-foreground">保存资料后，在上传计划中核对并确认发送。草稿可在 Shopify 后台查看。</p>
   </div>
-  {source.product.description ? <details className="text-sm"><summary>查看商品描述</summary>
-   <p className="max-h-36 overflow-auto whitespace-pre-wrap">{source.product.description}</p>
+  {selectedDescription ? <details className="text-sm"><summary>查看商品描述</summary>
+   <p className="max-h-36 overflow-auto whitespace-pre-wrap">{selectedDescription}</p>
   </details> : null}
   {currencyError ? <p role="alert">无法读取店铺币种。请检查店铺授权和服务状态后重试。</p> : null}
   {!currency && !currencyError ? <p role="status">正在读取店铺币种…</p> : null}

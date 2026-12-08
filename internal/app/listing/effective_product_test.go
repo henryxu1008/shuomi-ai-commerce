@@ -5,6 +5,7 @@ import (
 	"github.com/google/uuid"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/stretchr/testify/require"
@@ -60,6 +61,12 @@ func TestEffectiveProductRequiresExactOriginalOwnerAndAppliedTitleOnlyReceipt(t 
 	result, err := reader.ReadEffectiveTargetProduct(ctx, selected, 2, id)
 	require.NoError(t, err)
 	require.Equal(t, applied, result)
+	content, err := reader.AdoptedContent(ctx, scope, original)
+	require.NoError(t, err)
+	require.Equal(t, &AdoptedSourceContent{ApplyReceiptID: id, Version: 2, Title: "Reviewed title"}, content)
+
+	_, err = reader.AdoptedContent(ctx, collection.Scope{OrganizationID: scope.OrganizationID, ActorID: "other-actor", MemberID: scope.MemberID}, original)
+	require.ErrorIs(t, err, record.ErrNotReady)
 	_, err = reader.ReadEffectiveTargetProduct(ctx, selected, 2, "")
 	require.ErrorIs(t, err, record.ErrNotReady)
 	reviewOwner.record.State = "accepted"
@@ -90,4 +97,14 @@ func (v effectiveVersions) GetSnapshot(_ context.Context, id catalog.SnapshotIde
 		return catalog.PublishedSnapshot{}, catalog.ErrSnapshotNotReady
 	}
 	return p, nil
+}
+
+func (v effectiveVersions) GetCurrentSnapshot(ctx context.Context, id catalog.SnapshotIdentity) (catalog.PublishedSnapshot, error) {
+	var latest uint64
+	for version := range v {
+		if version > latest {
+			latest = version
+		}
+	}
+	return v.GetSnapshot(ctx, id, latest)
 }

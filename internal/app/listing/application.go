@@ -76,9 +76,11 @@ type SourceImageView struct {
 	Height int    `json:"height"`
 }
 type SourceDetail struct {
-	Source  preparation.SourceItem  `json:"source"`
-	Product catalog.ProductSnapshot `json:"product"`
-	Images  []SourceImageView       `json:"images"`
+	ContentChanged bool                    `json:"contentChanged,omitempty"`
+	Adopted        *AdoptedSourceContent   `json:"adopted,omitempty"`
+	Source         preparation.SourceItem  `json:"source"`
+	Product        catalog.ProductSnapshot `json:"product"`
+	Images         []SourceImageView       `json:"images"`
 }
 
 func (a *Application) Source(ctx context.Context, id string) (SourceDetail, error) {
@@ -86,7 +88,7 @@ func (a *Application) Source(ctx context.Context, id string) (SourceDetail, erro
 	if err != nil {
 		return SourceDetail{}, err
 	}
-	_, source, product, err := selected.Read(ctx)
+	scope, source, product, err := selected.Read(ctx)
 	if err != nil {
 		return SourceDetail{}, err
 	}
@@ -94,7 +96,22 @@ func (a *Application) Source(ctx context.Context, id string) (SourceDetail, erro
 	for _, image := range SourceImages(product) {
 		images = append(images, SourceImageView{image.ID, image.URL, image.Width, image.Height})
 	}
-	return SourceDetail{Source: source, Product: product.Snapshot, Images: images}, nil
+	detail := SourceDetail{Source: source, Product: product.Snapshot, Images: images}
+	if a.ShopifyChannel != nil && source.Source.Kind == "own" {
+		effective, ok := a.Products.(EffectiveProductReader)
+		if !ok {
+			return SourceDetail{}, record.ErrUnavailable
+		}
+		detail.Adopted, err = effective.AdoptedContent(ctx, scope, product)
+		if errors.Is(err, record.ErrNotReady) {
+			detail.ContentChanged = true
+			return detail, nil
+		}
+		if err != nil {
+			return SourceDetail{}, err
+		}
+	}
+	return detail, nil
 }
 
 type ShopifyStoreDetails struct {

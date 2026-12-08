@@ -12,7 +12,7 @@ const fixture = vi.hoisted(()=>{
     scope:{userId:"user",organizationId:"company"},source,sourceId,storeId,itemId,preparationId,taskId,reviewId,receiptId,conversationId,
     detail:{source,product:{title:"Thermos",variants:[]}},
     item:{id:itemId,title:"Thermos",source:original},
-    lookup:vi.fn(), confirm:vi.fn(), readDraft:vi.fn(), readTarget:vi.fn(), readReview:vi.fn(), operation:vi.fn(), title:vi.fn(),
+    listingReference:vi.fn(), lookup:vi.fn(), confirm:vi.fn(), readDraft:vi.fn(), readTarget:vi.fn(), readReview:vi.fn(), operation:vi.fn(), title:vi.fn(),
   };
 });
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({
@@ -32,9 +32,10 @@ vi.mock("@/lib/api/supply-chain",()=>({
 }));
 vi.mock("@/lib/api/product-title-review-client",()=>({fetchProductTitleProposal:fixture.readReview}));
 vi.mock("@/lib/api/product-collection",()=>({readCollectionItem:()=>Promise.resolve({item:fixture.item})}));
-vi.mock("@/lib/api/ai-workbench",()=>({requestAIWorkbench:()=>Promise.resolve({task:{
-  conversationId:fixture.conversationId,reviewId:fixture.reviewId,taskSelection:{subject:{id:fixture.itemId}},
-}})}));
+vi.mock("@/lib/api/ai-workbench",()=>({requestAIWorkbench:(input:{route:string})=>
+  input.route.startsWith("listing-reference") ? fixture.listingReference(input) : Promise.resolve({task:{
+    conversationId:fixture.conversationId,reviewId:fixture.reviewId,taskSelection:{subject:{id:fixture.itemId}},
+  }})}));
 vi.mock("../listing/use-listing-command",()=>({useListingCommand:()=>({ready:true,execute:fixture.operation})}));
 vi.mock("../listing/command-feedback",()=>({ListingCommandFeedback:()=>null}));
 vi.mock("../listing/upload-plan-panel",()=>({UploadPlanPanel:()=>null}));
@@ -46,9 +47,9 @@ vi.mock("../task-center/review-session",()=>({ProposalSession:()=><div>原标题
 vi.mock("../pod/collection-picker",()=>({CollectionPicker:({onSelect}:{onSelect:(value:unknown)=>void})=><button onClick={()=>onSelect(fixture.item)}>选择保温杯</button>}));
 
 const {scope,conversationId,itemId,preparationId,sourceId,storeId,receiptId}=fixture;
-const referenceKey=JSON.stringify(["chat-listing",scope.organizationId,scope.userId,"member",conversationId]);
+const retained = {itemId,preparationId,sourceId,storeId};
 function remember() {
-  localStorage.setItem(referenceKey,JSON.stringify({itemId,preparationId,sourceId,storeId}));
+  fixture.listingReference.mockResolvedValue({reference:retained,revision:1});
 }
 function open(withTitle=false) {
   render(<ChatListingPanel scope={scope} conversationId={conversationId} authorizationKey="authorization" enabled
@@ -58,6 +59,7 @@ function open(withTitle=false) {
 beforeEach(()=>{
   vi.clearAllMocks();
   localStorage.clear();
+  fixture.listingReference.mockResolvedValue({reference:{},revision:0});
   fixture.readDraft.mockResolvedValue({sourceId,storeId});
   fixture.readTarget.mockResolvedValue({id:fixture.reviewId,source:fixture.source,merchant:{store_id:storeId},shopify:{}});
   fixture.lookup.mockRejectedValue(new Error("no result yet"));
@@ -93,6 +95,10 @@ it("reopens an existing draft and reads the original channel result without crea
   open();
   expect(await screen.findByText("已发布到 Online Store")).toBeInTheDocument();
   expect(screen.getByText("Shopify 商品编号 55")).toBeInTheDocument();
+  cleanup();
+  localStorage.clear();
+  open();
+  expect(await screen.findByText("Shopify 商品编号 55")).toBeInTheDocument();
   expect(fixture.operation).not.toHaveBeenCalled();
   expect(fixture.title).not.toHaveBeenCalled();
   await waitFor(()=>expect(fixture.lookup).toHaveBeenCalledWith(scope,expect.objectContaining({sourceId,storeId,receiptId}),expect.any(AbortSignal)));
@@ -103,7 +109,7 @@ it("reuses the original confirmation after it cannot be found on reload",async()
   const productId="gid://shopify/Product/55", publicationId="gid://shopify/Publication/77";
   const key=fixture.taskId, expiresAt=new Date(Date.now()+60_000).toISOString();
   const request={sourceId,storeId,receiptId,previewHash:"b".repeat(64),expiresAt};
-  localStorage.setItem(referenceKey,JSON.stringify({itemId,preparationId,sourceId,storeId,release:{key,preview:{...request,productId,publicationId}}}));
+  fixture.listingReference.mockResolvedValue({reference:{...retained,release:{key,preview:{...request,productId,publicationId}}},revision:2});
   fixture.readDraft.mockResolvedValue({sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:productId}});
   fixture.lookup.mockRejectedValue(new SupplyAPIError("NOT_FOUND",404));
   fixture.confirm.mockResolvedValue({productId,publicationId,active:true,published:false,observed:true});

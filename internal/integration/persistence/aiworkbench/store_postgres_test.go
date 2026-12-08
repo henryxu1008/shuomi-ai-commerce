@@ -1007,3 +1007,43 @@ func TestArchivePreservesInflightPlannerTerminalization(t *testing.T) {
 	_, err = store.GetCommand(ctx, aiworkbench.Scope{OrganizationID: "org-b", ActorID: scope.ActorID}, key)
 	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
 }
+
+func TestWorkbenchListingReferenceRestoresOriginalInRuntimeRole(t *testing.T) {
+	ctx := context.Background()
+	db := workbenchDB(t)
+	const role = "ai_workbench_runtime"
+	require.NoError(t, db.Exec("CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS").Error)
+	require.NoError(t, GrantRuntime(db, role))
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		require.NoError(t, tx.Exec("SET LOCAL ROLE "+role).Error)
+		require.NoError(t, VerifySchema(ctx, tx))
+		require.NoError(t, VerifyListingReference(ctx, tx))
+		writer, err := New(tx)
+		require.NoError(t, err)
+		owner := aiworkbench.Scope{OrganizationID: "org-a", ActorID: "operator"}
+		conversation, _, err := writer.Create(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{})
+		require.NoError(t, err)
+		before, err := writer.ReadListingReference(ctx, owner, conversation.ID, "member-a")
+		require.NoError(t, err)
+		require.Zero(t, before.Revision)
+		selection := aiworkbench.ListingReference{
+			ItemID: uuid.NewString(), PreparationID: uuid.NewString(), SourceID: uuid.NewString(),
+			StoreID: uuid.NewString(), PlanID: uuid.NewString(),
+		}
+		saved, err := writer.SaveListingReference(ctx, owner, conversation.ID, "member-a", before.Revision, selection)
+		require.NoError(t, err)
+		require.Equal(t, selection, saved.Reference)
+		reopened, err := New(tx)
+		require.NoError(t, err)
+		recovered, err := reopened.ReadListingReference(ctx, owner, conversation.ID, "member-a")
+		require.NoError(t, err)
+		require.Equal(t, saved, recovered)
+		_, err = reopened.SaveListingReference(ctx, owner, conversation.ID, "member-a", before.Revision, aiworkbench.ListingReference{})
+		require.ErrorIs(t, err, aiworkbench.ErrRevisionMismatch)
+		_, err = reopened.ReadListingReference(ctx, owner, conversation.ID, "other-member")
+		require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+		_, err = reopened.ReadListingReference(ctx, aiworkbench.Scope{OrganizationID: "org-b", ActorID: owner.ActorID}, conversation.ID, "member-a")
+		require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+		return nil
+	}))
+}

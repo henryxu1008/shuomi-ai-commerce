@@ -19,6 +19,15 @@ export const shopifyChannelResult = shopifyChannelBase.extend({
 }).refine(value=>(!value.published || value.active && value.observed) && (value.canContinue === Boolean(value.continuation)) &&
   (!value.continuation || value.continuation.sourceId===value.sourceId && value.continuation.storeId===value.storeId && value.continuation.receiptId===value.receiptId));
 
+export const chatListingReference = z.strictObject({
+  itemId:collectionID.optional(), preparationId:collectionID.optional(), sourceId:collectionID.optional(),
+  storeId:collectionID.optional(), planId:collectionID.optional(),
+  release:z.strictObject({key:collectionID,preview:shopifyChannelPreview.omit({title:true,shopDomain:true})}).optional(),
+});
+export const chatListingReferenceVersion = z.strictObject({
+  reference:chatListingReference, revision:z.number().int().min(0).max(2**31),
+});
+
 export function shopifyChannelRequest(route:string) {
   switch (route) {
     case "shopify-channel-preview": return shopifyChannelBase;

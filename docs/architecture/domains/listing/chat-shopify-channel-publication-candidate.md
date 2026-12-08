@@ -44,7 +44,7 @@ Eino v0.9.21（仓库固定版本，[上游 Apache-2.0 许可](https://github.co
 ## 受控运行
 
 - 复用当前工作台、商品、店铺、资产和刊登服务。由原 Product owner 通过 `product-acquisition-init` 对空的独立 Product 数据库启用 `collections`、`supplyChain` 和 `shopifyChannelTrial`，再按实际需要启用已有能力。旧草稿实例继续使用原数据库和原配置。
-- 在该独立后端的 `supplyChain.shopifyChannelWindowFile` 指定受保护的绝对路径。由 Store owner 记录获准企业、操作者和成员，绑定唯一开发店、安装代次、Online Store 的渠道和 Publication GID，并填写写权限清单的证明、开始和截止时间。工作台构建使用 `NEXT_PUBLIC_SHOPIFY_CHAT_LISTING_ENABLED=true`。销售渠道尚未授权时，用户仍可在已有刊登入口核对草稿。
+- 在该独立后端的 `supplyChain.shopifyChannelWindowFile` 指定受保护的绝对路径。由 Store owner 记录获准企业、操作者和成员，绑定唯一开发店、安装代次、Online Store 的渠道和 Publication GID，并填写写权限清单的证明、开始和截止时间。沿原 Workbench schema 初始化入口使用空的独立 Workbench 数据库，持久保存对话对应的刊登引用。标准镜像从后端会话权限和试用配置读取入口资格。销售渠道尚未授权时，用户仍可在已有刊登入口核对草稿。
 - 确认既有安装有 `write_products`、`read_publications`、`write_publications`。有图片的商品须能把 Shopify 原图读回与已批准的图片内容对应；找不到完整原图证据时停在原草稿。
 - 工作台进入「硕米 Chat」并打开一段对话。选择「在对话中准备刊登」，选择自有商品和已授权店铺。标题不足时在原对话发起英文标题任务，确认并采用结果。资料齐全时直接核对草稿资料；从已有刊登开始则选「继续已有刊登或草稿」。最终核对商品与 Online Store，再明确确认发布。重开对话后可回查渠道状态，已送出的步骤沿用原操作。
 

@@ -62,7 +62,8 @@ func (s *ShopifyChannelPublicationService) sendPhase(ctx context.Context, origin
 	if err != nil || writer == nil || before.ProductID != p.ProductID || before.Published || before.Active != (kind == submission.ShopifyChannelKind) {
 		return stop(submission.NoSendFactsChanged)
 	}
-	if _, _, err := s.Upload.shopifyDraftFacts(call, root.Owner, original.target); err != nil {
+	current, _, err := s.Upload.shopifyDraftFacts(call, root.Owner, original.target)
+	if err != nil || s.Upload.channelDraftContentCurrent(call, root.Owner, original.target, current) != nil {
 		return stop(submission.NoSendFactsChanged)
 	}
 	deadline := writer.StartDeadline()
@@ -148,7 +149,7 @@ func (s *ShopifyChannelPublicationService) channelResult(ctx context.Context, or
 	if err != nil || observed.ProductID != p.ProductID {
 		return state, nil
 	}
-	state.Active, state.Published, state.Observed = observed.Active, observed.Active && observed.Published, true
+	state.Active, state.Observed = observed.Active, true
 	for _, phase := range []struct {
 		attempt  submission.ExecutionAttempt
 		kind     string
@@ -156,7 +157,7 @@ func (s *ShopifyChannelPublicationService) channelResult(ctx context.Context, or
 		result   *submission.ExecutionStatus
 	}{
 		{activate, submission.ShopifyActivateKind, state.Active, &state.Activation},
-		{publish, submission.ShopifyChannelKind, state.Published, &state.Publication},
+		{publish, submission.ShopifyChannelKind, state.Active && observed.Published, &state.Publication},
 	} {
 		if phase.attempt.Status != submission.ExecutionOutcomeUnknown || !phase.eligible {
 			continue
@@ -174,7 +175,8 @@ func (s *ShopifyChannelPublicationService) channelResult(ctx context.Context, or
 		}
 		*phase.result = submission.ExecutionSucceeded
 	}
-	if state.Activation == submission.ExecutionSucceeded && state.Active && !state.Published && state.Publication == "" {
+	state.Published = state.Publication == submission.ExecutionSucceeded && state.Active && observed.Published
+	if state.Activation == submission.ExecutionSucceeded && state.Active && !observed.Published && state.Publication == "" {
 		state.allowContinuation(p, s.now())
 	}
 	return state, nil

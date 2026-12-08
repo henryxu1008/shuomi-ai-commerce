@@ -88,8 +88,11 @@ func (s *UploadService) loadOriginalShopifyDraft(ctx context.Context, scope coll
 		}
 		return shopifyChannelDraft{receipt: receipt, target: saved}, nil
 	}
-	_, inventory, err := s.shopifyDraftFacts(ctx, scope, saved)
+	proof, inventory, err := s.shopifyDraftFacts(ctx, scope, saved)
 	if err != nil {
+		return shopifyChannelDraft{}, err
+	}
+	if err := s.channelDraftContentCurrent(ctx, scope, saved, proof); err != nil {
 		return shopifyChannelDraft{}, err
 	}
 	current, err := s.dependencies.ShopifyStores.Binding(ctx, scope, storeID, storecenter.ProductPurposePublish)
@@ -119,4 +122,23 @@ func (s *UploadService) loadOriginalShopifyDraft(ctx context.Context, scope coll
 		hashes = append(hashes, hash)
 	}
 	return shopifyChannelDraft{receipt: receipt, target: saved, imageHashes: hashes}, nil
+}
+
+func (s *UploadService) channelDraftContentCurrent(ctx context.Context, scope collection.Scope, saved record.TargetRecord, proof preparation.AuthorizedSource) error {
+	effective, ok := s.dependencies.Products.(EffectiveProductReader)
+	if !ok || saved.Source.Source.Kind != "own" {
+		return nil
+	}
+	_, _, original, err := proof.Read(ctx)
+	if err != nil {
+		return err
+	}
+	adopted, err := effective.AdoptedContent(ctx, scope, original)
+	if err != nil {
+		return err
+	}
+	if adopted != nil && (saved.ApplyReceiptID != adopted.ApplyReceiptID || saved.EffectiveVersion != adopted.Version) {
+		return record.ErrNotReady
+	}
+	return nil
 }

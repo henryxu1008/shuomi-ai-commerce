@@ -19,7 +19,7 @@ const channelPublicationAssociationsQuery = `query ChannelPublicationAssociation
 		id
 		resourcePublicationsV2(first:50, after:$after, catalogType:$catalog, onlyPublished:false) {
 			pageInfo { hasNextPage endCursor }
-			nodes { publication { id } }
+			nodes { isPublished publication { id } }
 		}
 	}
 }`
@@ -58,6 +58,7 @@ type channelPublicationNode struct {
 
 type channelAssociationNode struct {
 	Publication channelID `json:"publication"`
+	IsPublished *bool     `json:"isPublished"`
 }
 
 func (c *AdminClient) VerifyChannelScope(ctx context.Context, expected Installation, token, productID string, channel OnlineStorePublication) (ChannelPublicationObservation, error) {
@@ -67,7 +68,7 @@ func (c *AdminClient) VerifyChannelScope(ctx context.Context, expected Installat
 	if err := c.channelInstallation(ctx, expected, token, true); err != nil {
 		return ChannelPublicationObservation{}, err
 	}
-	return c.verifyChannelScope(ctx, expected.Domain, token, productID, channel)
+	return c.verifyChannelScope(ctx, expected.Domain, token, productID, channel, false)
 }
 
 func (c *AdminClient) ReadGuardedChannelResult(ctx context.Context, expected Installation, token, productID string, channel OnlineStorePublication) (ChannelPublicationObservation, error) {
@@ -77,10 +78,10 @@ func (c *AdminClient) ReadGuardedChannelResult(ctx context.Context, expected Ins
 	if err := c.channelInstallation(ctx, expected, token, false); err != nil {
 		return ChannelPublicationObservation{}, err
 	}
-	return c.verifyChannelScope(ctx, expected.Domain, token, productID, channel)
+	return c.verifyChannelScope(ctx, expected.Domain, token, productID, channel, true)
 }
 
-func (c *AdminClient) verifyChannelScope(ctx context.Context, domain, token, productID string, channel OnlineStorePublication) (ChannelPublicationObservation, error) {
+func (c *AdminClient) verifyChannelScope(ctx context.Context, domain, token, productID string, channel OnlineStorePublication, allowPublished bool) (ChannelPublicationObservation, error) {
 	seen := make(map[string]struct{})
 	found := false
 	for _, catalog := range []string{"APP", "MARKET", "COMPANY_LOCATION", "NONE"} {
@@ -122,7 +123,7 @@ func (c *AdminClient) verifyChannelScope(ctx context.Context, domain, token, pro
 			}
 			return data.Product.Associations, nil
 		}, func(node channelAssociationNode) bool {
-			return catalog == "APP" && node.Publication.ID == channel.PublicationID
+			return allowPublished && catalog == "APP" && node.Publication.ID == channel.PublicationID && node.IsPublished != nil && *node.IsPublished
 		})
 		if err != nil {
 			return ChannelPublicationObservation{}, err

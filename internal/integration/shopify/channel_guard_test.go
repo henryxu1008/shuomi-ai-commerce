@@ -13,7 +13,7 @@ import (
 func TestChannelPublicationGuardChecksLaterPagesAndCatalogs(t *testing.T) {
 	const product = "gid://shopify/Product/55"
 	channel := OnlineStorePublication{PublicationID: "gid://shopify/Publication/6", ChannelID: "gid://shopify/Channel/7"}
-	for _, scenario := range []string{"eligible", "staged market association", "incorrect POS channel", "another auto-published channel"} {
+	for _, scenario := range []string{"eligible", "staged market association", "scheduled online store", "incorrect POS channel", "another auto-published channel"} {
 		t.Run(scenario, func(t *testing.T) {
 			seen := map[string]int{}
 			admin := NewDevelopmentAdminClient(&http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
@@ -46,6 +46,9 @@ func TestChannelPublicationGuardChecksLaterPagesAndCatalogs(t *testing.T) {
 					return fixtureResponse(200, `{"data":{"publications":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}`), nil
 				case strings.Contains(q.Query, "ChannelPublicationAssociations"):
 					seen[catalog.(string)]++
+					if scenario == "scheduled online store" && catalog == "APP" {
+						return fixtureResponse(200, `{"data":{"product":{"id":"gid://shopify/Product/55","resourcePublicationsV2":{"pageInfo":{"hasNextPage":false},"nodes":[{"isPublished":false,"publication":{"id":"gid://shopify/Publication/6"}}]}}}}`), nil
+					}
 					if scenario == "staged market association" && catalog == "MARKET" {
 						return fixtureResponse(200, `{"data":{"product":{"id":"gid://shopify/Product/55","resourcePublicationsV2":{"pageInfo":{"hasNextPage":false},"nodes":[{"publication":{"id":"gid://shopify/Publication/9"}}]}}}}`), nil
 					}

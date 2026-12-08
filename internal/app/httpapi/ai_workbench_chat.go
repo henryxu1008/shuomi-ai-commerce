@@ -189,6 +189,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	offer := a.descriptionPilotOffer(ctx, conversation)
 	for {
 		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
+		if a.listingReferences && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
+			page["listingAvailable"] = true
+		}
 		if offer != nil {
 			page["shortDescriptionPilot"] = offer
 		}

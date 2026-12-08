@@ -3,17 +3,21 @@ package submissionpersistence_test
 import (
 	"context"
 	"errors"
+	"net/url"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
+	productapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	officialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/official"
 	prepstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/preparation"
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/shopifyguard"
 	effectsstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
@@ -47,6 +51,7 @@ func (a channelTestAuth) AuthorizeExecution(_ context.Context, scope collection.
 }
 
 type channelTestStore struct {
+	mu                                                     sync.Mutex
 	binding                                                storecenter.ProductMerchantBinding
 	window                                                 storeapp.ShopifyChannelWindow
 	drafts, activates, publishes                           int
@@ -74,19 +79,27 @@ func (s *channelTestStore) Preview(_ context.Context, _ storecenter.ProductExecu
 	return s.window, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil
 }
 func (s *channelTestStore) VerifyWrite(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string, _ storeapp.ShopifyChannelWindow) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil
 }
 func (s *channelTestStore) Activate(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.activates++
 	s.active = true
 	return errors.New("activation response lost")
 }
 func (s *channelTestStore) Publish(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.publishes++
 	s.published = true
 	return errors.New("channel response lost")
 }
 func (s *channelTestStore) Read(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ wire.OnlineStorePublication) (wire.ChannelPublicationObservation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return wire.ChannelPublicationObservation{ProductID: product, Active: s.active && s.revealActivation, Published: s.published && s.revealPublication}, nil
 }
 
@@ -102,7 +115,7 @@ func (s channelTestAssets) GetApprovedInventory(context.Context, asset.Inventory
 }
 
 func TestPostgresShopifyChannelRetainsBothOriginalAttempts(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	container, err := tcpostgres.Run(ctx, "postgres:16-alpine", tcpostgres.WithDatabase("shopify_channel"), tcpostgres.WithUsername("shopify_fixture"), tcpostgres.WithPassword("isolated-fixture"), tcpostgres.BasicWaitStrategies())
 	require.NoError(t, err)
@@ -114,14 +127,27 @@ func TestPostgresShopifyChannelRetainsBothOriginalAttempts(t *testing.T) {
 	pool, err := db.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, pool.Close()) })
-	for _, install := range []func(*gorm.DB) error{catalogstore.AutoMigrate, collectionstore.InstallSchema, prepstore.InstallSchema, prepstore.InstallOperationSchema, prepstore.InstallUploadPlanSchema, recordstore.InstallSchema, effectsstore.InstallSchema, officialstore.InstallOfficialSchema, assetstore.AutoMigrate} {
+	require.NoError(t, db.Exec("CREATE ROLE source_acquisition_runtime LOGIN PASSWORD 'trial-fixture-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS").Error)
+	for _, install := range []func(*gorm.DB) error{productapp.InstallAcquisitionSchema, collectionstore.InstallSchema, productapp.InstallListingSchema} {
 		require.NoError(t, install(db))
 	}
 	_, err = shopifyguard.InstallIsolated(ctx, db)
 	require.NoError(t, err)
+	capability := acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true, ShopifyChannelTrial: true}
+	require.NoError(t, acquisitionstore.GrantRuntimePermissions(ctx, db, capability))
+	require.NoError(t, db.Exec("CREATE DATABASE shopify_channel_assets").Error)
+	assetDSN, err := url.Parse(dsn)
+	require.NoError(t, err)
+	assetDSN.Path = "/shopify_channel_assets"
+	assetDB, err := gorm.Open(postgres.Open(assetDSN.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	assetPool, err := assetDB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, assetPool.Close()) })
+	require.NoError(t, assetstore.AutoMigrate(assetDB))
 	db = shopifyguard.RequireIsolated(db)
 	require.NoError(t, officialstore.VerifyShopifyChannelSchema(ctx, db))
-	saved, _ := temuEffectRecordFixture(t, ctx, db, db)
+	saved, _ := temuEffectRecordFixture(t, ctx, db, assetDB)
 	scope := collection.Scope{OrganizationID: saved.Merchant.OrganizationID, ActorID: "actor-a", MemberID: "member-a"}
 	snapshot := catalog.ProductSnapshot{Title: "Fixture"}
 	require.NoError(t, db.Model(&catalogstore.SnapshotVersionRecord{}).Where("tenant_id=? AND product_key=?", scope.OrganizationID, saved.Source.Source.ProductKey).
@@ -139,6 +165,16 @@ func TestPostgresShopifyChannelRetainsBothOriginalAttempts(t *testing.T) {
 	saved.Input = record.TargetInput{SourceID: saved.Source.ID, StoreID: binding.StoreID, EffectiveVersion: 1, Shopify: &input}
 	saved.Shopify, saved.RulesHash, saved.InventoryHash, saved.ProductHash = &draft, collection.Digest(binding.Shopify), collection.Digest(inventory), collection.Digest(snapshot)
 	replaceEffectFixtureRecord(t, db, saved)
+	runtimeDSN, err := url.Parse(dsn)
+	require.NoError(t, err)
+	runtimeDSN.User = url.UserPassword(acquisitionstore.RuntimeRole, "trial-fixture-password")
+	db, err = gorm.Open(postgres.Open(runtimeDSN.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	runtimePool, err := db.DB()
+	require.NoError(t, err)
+	runtimePool.SetMaxOpenConns(4)
+	t.Cleanup(func() { require.NoError(t, runtimePool.Close()) })
+	require.NoError(t, acquisitionstore.VerifyRuntimePermissions(ctx, db, capability))
 	authority := channelTestAuth{scope}
 	prepRepo, err := prepstore.NewRepository(ctx, db)
 	require.NoError(t, err)
@@ -170,6 +206,9 @@ func TestPostgresShopifyChannelRetainsBothOriginalAttempts(t *testing.T) {
 	original, err := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
 	require.NoError(t, err)
 	require.Equal(t, submission.ExecutionSucceeded, original.Status)
+	var responseObserved bool
+	require.NoError(t, db.Raw("SELECT response_observed FROM public.listing_shopify_dispatches WHERE attempt_id=?", original.AttemptID).Row().Scan(&responseObserved))
+	require.True(t, responseObserved, "the normal restricted runtime records the original draft response")
 	service, err := listingapp.NewShopifyChannelPublicationService(uploader, shop, official)
 	require.NoError(t, err)
 	query := listingapp.ShopifyChannelInput{SourceID: saved.Source.ID, StoreID: binding.StoreID, ReceiptID: original.AttemptID}
@@ -178,7 +217,20 @@ func TestPostgresShopifyChannelRetainsBothOriginalAttempts(t *testing.T) {
 	confirmation := query
 	confirmation.PreviewHash, confirmation.ExpiresAt = preview.PreviewHash, preview.ExpiresAt
 	key := uuid.NewString()
-	step, err := service.Confirm(ctx, scope, key, confirmation)
+	var requests sync.WaitGroup
+	results := make(chan error, 2)
+	for _, requestKey := range []string{key, uuid.NewString()} {
+		requests.Go(func() {
+			_, err := service.Confirm(ctx, scope, requestKey, confirmation)
+			results <- err
+		})
+	}
+	requests.Wait()
+	close(results)
+	for err := range results {
+		require.NoError(t, err)
+	}
+	step, err := service.Result(ctx, scope, query, preview.PublicationID)
 	require.NoError(t, err)
 	require.Equal(t, submission.ExecutionOutcomeUnknown, step.Activation)
 	require.Empty(t, step.Publication)

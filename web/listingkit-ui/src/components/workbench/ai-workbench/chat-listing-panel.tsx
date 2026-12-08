@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
@@ -17,8 +17,8 @@ import {
 import {SupplyAPIError} from "@/lib/api/supply-error";
 import {listWorkbenchStores,type WorkbenchStore} from "@/lib/api/workbench-stores";
 import type {AITaskSubject} from "@/lib/contracts/ai-workbench";
-import {collectionID,type CollectionItem} from "@/lib/contracts/product-collection";
-import {shopifyChannelPreview,type shopifyChannelResult} from "@/lib/contracts/shopify-channel";
+import {type CollectionItem} from "@/lib/contracts/product-collection";
+import {shopifyChannelPreview,type shopifyChannelResult,type chatListingReference} from "@/lib/contracts/shopify-channel";
 import {transferReceiptSchema,type ShopifySupplyTarget,type SupplyPreparation,type SupplyPublication,type SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import {uploadPlanReceiptSchema} from "@/lib/contracts/upload-plan";
 import {CollectionPicker} from "../pod/collection-picker";
@@ -28,17 +28,12 @@ import {ShopifyDraftEditor,ShopifyDraftResult} from "../listing/shopify-draft";
 import {UploadPlanPanel} from "../listing/upload-plan-panel";
 import {useListingCommand} from "../listing/use-listing-command";
 
-const releaseReference = shopifyChannelPreview.omit({title:true,shopDomain:true});
-const references = z.strictObject({
-  itemId:collectionID.optional(),preparationId:collectionID.optional(),sourceId:collectionID.optional(),
-  storeId:collectionID.optional(),planId:collectionID.optional(),reviewId:collectionID.optional(),
-  release:z.strictObject({key:collectionID,preview:releaseReference}).optional(),
-});
-type References = z.infer<typeof references>;
+
+type References = z.infer<typeof chatListingReference>;
 type TaskLink = {id:string;itemId:string};
 type ChannelResult = z.infer<typeof shopifyChannelResult>;
 type Preview = z.infer<typeof shopifyChannelPreview>;
-type ReleaseReference = z.infer<typeof releaseReference>;
+type ReleaseReference = NonNullable<References["release"]>["preview"];
 type Props = {
   scope:SupplyScope;conversationId:string;authorizationKey:string;enabled:boolean;
   titleTasks:readonly TaskLink[];onPrepareTitle?: (subject:AITaskSubject)=>void;
@@ -50,6 +45,9 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const [open,setOpen] = useState(false);
   const [refs,setRefs] = useState<References>({});
   const [ready,setReady] = useState(false);
+  const [savingReference,setSavingReference] = useState(false);
+  const referenceRevision = useRef(0), referenceWrite = useRef(false);
+  const referencePath = "chat/conversations/"+conversationId+"/listing";
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const [reviewLocked,setReviewLocked] = useState(false);
@@ -66,20 +64,37 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const [channel,setChannel] = useState<ChannelResult>();
   const [missingRelease,setMissingRelease] = useState<{key:string; expired:boolean}>();
 
-  function remember(next:References) {
-    try { localStorage.setItem(key,JSON.stringify(references.parse(next)));setRefs(next);return true; }
-    catch { setError("无法保留这次刊登的引用，请检查浏览器存储。");return false; }
+  async function remember(next:References) {
+    if (referenceWrite.current) return false;
+    referenceWrite.current=true;
+    setSavingReference(true);
+    try {
+      const saved=await requestAIWorkbench({route:"listing-reference-save",method:"PATCH",path:referencePath,scope,
+        body:{reference:next,revision:referenceRevision.current}});
+      referenceRevision.current=saved.revision;
+      setRefs(saved.reference);
+      return true;
+    } catch {
+      setError("暂时无法保存选择。请重新打开对话，核对上次已保存的刊登资料。");
+      return false;
+    } finally {
+      referenceWrite.current=false;
+      setSavingReference(false);
+    }
   }
 
   useEffect(()=>{
-    queueMicrotask(()=>{
-      try {
-        const raw = localStorage.getItem(key);
-        if (raw) { const value = references.parse(JSON.parse(raw));setRefs(value);setOpen(true); }
+    const abort=new AbortController();
+    void requestAIWorkbench({route:"listing-reference-read",method:"GET",path:referencePath,scope,signal:abort.signal})
+      .then(saved=>{
+        if (abort.signal.aborted) return;
+        referenceRevision.current=saved.revision;
+        setRefs(saved.reference);
+        setOpen(Object.keys(saved.reference).length>0);
         setReady(true);
-      } catch { setError("无法读取保留的刊登引用，请检查浏览器存储。"); }
-    });
-  },[key]);
+      }).catch(()=>{});
+    return ()=>abort.abort();
+  },[referencePath,scope]);
 
   const command = useListingCommand(scope,(result,intent)=>{
     if (intent.route === "transfer") {
@@ -137,21 +152,21 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
 
   const taskId = titleTasks.find(task=>task.itemId===refs.itemId)?.id;
   useEffect(()=>{
-    if (!taskId && !refs.reviewId) return;
+    if (!taskId) return;
     const abort = new AbortController();
     void (async()=>{
-      let reviewId = refs.reviewId;
+      let reviewId: string|undefined;
       if (taskId) {
         const response = await requestAIWorkbench({route:"task-read",method:"GET",path:"tasks/"+taskId,scope,signal:abort.signal});
         if (response.task.conversationId!==conversationId || response.task.taskSelection?.subject.id!==refs.itemId) return;
-        reviewId = response.task.reviewId ?? reviewId;
+        reviewId = response.task.reviewId;
       }
       if (!reviewId) return;
       const value = await fetchProductTitleProposal({organizationId:scope.organizationId,proposalId:reviewId,signal:abort.signal});
       if (!abort.signal.aborted) setReview(value);
     })().catch(()=>{if (!abort.signal.aborted) setError("标题任务暂时无法回查。");});
     return ()=>abort.abort();
-  },[scope,refs.reviewId,refs.itemId,taskId,conversationId,refresh]);
+  },[scope,refs.itemId,taskId,conversationId,refresh]);
 
   useEffect(()=>{
     const release = refs.release;
@@ -181,9 +196,10 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const savedTarget = target && target.source.id===refs.sourceId && target.merchant.store_id===refs.storeId ? target : undefined;
   const savedDraft = draft && draft.sourceId===refs.sourceId && draft.storeId===refs.storeId ? draft : undefined;
   const adopted = review?.state==="applied" && review.input.product_key===source?.source.source.productKey ? review : undefined;
+  const appliedReceipt = source?.adopted?.applyReceiptId ?? adopted?.proposal_id;
   const canManage = enabled && context.permissions.includes("workbench.supply.manage");
   const canSubmit = enabled && context.permissions.includes("workbench.listing.submit");
-  const blocked = busy || reviewLocked || !!command.pending || command.busy || !command.ready || !ready || !canManage;
+  const blocked = busy || savingReference || reviewLocked || !!command.pending || command.busy || !command.ready || !ready || !canManage;
   const locked = blocked || !!refs.planId || !!refs.release;
   const originalDraft = savedDraft?.shopify && savedDraft.receiptId && savedDraft.recordId;
 
@@ -196,9 +212,9 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     } finally { setBusy(false); }
   }
 
-  function chooseProduct(item:CollectionItem) {
+  async function chooseProduct(item:CollectionItem) {
     if (locked || item.source.kind!=="own") return;
-    if (remember({itemId:item.id,storeId:refs.storeId})) {setSelected(item);setReview(undefined);setChannel(undefined);setPreview(undefined);}
+    if (await remember({itemId:item.id,storeId:refs.storeId})) {setSelected(item);setReview(undefined);setChannel(undefined);setPreview(undefined);}
   }
 
   async function productSelectionForTitle() {
@@ -216,7 +232,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   }
 
   async function createPlan() {
-    if (!source || !store || !savedTarget || refs.planId || originalDraft) return;
+    if (!source || source.contentChanged || !store || !savedTarget || refs.planId || originalDraft || appliedReceipt && savedTarget.applyReceiptId!==appliedReceipt) return;
     const preparation = await readSupplyPreparation(scope,source.source.preparationId);
     void command.execute("create-upload-plan",{preparationId:preparation.id,expectedRevision:preparation.revision,
       storeId:store.id,sourceIds:[source.source.id],rule:"standard",publicationMode:"platform_draft"});
@@ -232,7 +248,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   async function publish(value:ReleaseReference) {
     const {sourceId,storeId,receiptId,previewHash,expiresAt,productId,publicationId}=value;
     const release=refs.release ?? {key:crypto.randomUUID(),preview:{sourceId,storeId,receiptId,previewHash,expiresAt,productId,publicationId}};
-    if (!refs.release && !remember({...refs,release})) return;
+    if (!refs.release && !await remember({...refs,release})) return;
     const v=release.preview;
     const result = await confirmShopifyChannel(scope,{sourceId:v.sourceId,storeId:v.storeId,receiptId:v.receiptId,previewHash:v.previewHash,expiresAt:v.expiresAt},release.key);
     if (result.productId!==v.productId || result.publicationId!==v.publicationId) throw new Error("publication");
@@ -240,6 +256,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   }
 
   const canUseTitle = !!refs.itemId && !!onPrepareTitle && !originalDraft && !refs.planId;
+  if (!ready) return null;
   return <Card className="grid gap-3 p-4">
     <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">商品刊登</h2>
       {!open ? <Button variant="outline" onClick={()=>setOpen(true)}>在对话中准备刊登</Button> : null}</div>
@@ -247,15 +264,15 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     {open ? <>
       <ListingCommandFeedback state={command}/>
       <label className="grid gap-1 text-sm">目标店铺
-        <Select value={refs.storeId??""} disabled={locked} onChange={e=>{
-          if (remember({...refs,storeId:e.target.value||undefined})) {setTarget(undefined);setDraft(undefined);setPreview(undefined);setChannel(undefined);}
+        <Select value={refs.storeId??""} disabled={locked} onChange={async e=>{
+          if (await remember({...refs,storeId:e.target.value||undefined})) {setTarget(undefined);setDraft(undefined);setPreview(undefined);setChannel(undefined);}
         }}>
           <option value="">选择已授权店铺</option>{stores.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
         </Select>
       </label>
       {!refs.sourceId ? <>
         <CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={locked}
-          isEligible={item=>item.source.kind==="own"} onSelect={chooseProduct} emptyMessage="还没有已保存的自有商品。"/>
+          isEligible={item=>item.source.kind==="own"} onSelect={item=>void chooseProduct(item)} emptyMessage="还没有已保存的自有商品。"/>
         {refs.itemId ? <p>{selected?.title || "已选择自有商品"}</p> : null}
         <div className="flex flex-wrap gap-2">
           {canUseTitle ? <Button variant="outline" disabled={blocked} onClick={()=>void run(productSelectionForTitle)}>在对话中准备英文标题</Button> : null}
@@ -267,7 +284,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
               <option value="">请选择</option>{preparations.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
             </Select>
           </label>
-          {sources.map(value=><Button key={value.id} variant="outline" disabled={locked} onClick={()=>{remember({...refs,sourceId:value.id,itemId:value.collectionItemId});setReview(undefined);}}>{value.title}</Button>)}
+          {sources.map(value=><Button key={value.id} variant="outline" disabled={locked} onClick={()=>void remember({...refs,sourceId:value.id,itemId:value.collectionItemId}).then(saved=>{if (saved) setReview(undefined);})}>{value.title}</Button>)}
         </details>
       </> : null}
       {source && canUseTitle ? <Button variant="outline" disabled={blocked} onClick={()=>void run(productSelectionForTitle)}>在对话中准备英文标题</Button> : null}
@@ -278,10 +295,14 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
           onDenied={()=>setError("当前权限无法读取标题审核。")} onChanged={()=>setRefresh(value=>value+1)}
           interactionLocked={!canManage||busy||command.busy||!!command.pending}/>
       </details> : null}
-      {source && store && !originalDraft && !refs.planId ? <>
-        <ShopifyDraftEditor key={JSON.stringify([source.source.id,store.id,savedTarget?.id,adopted?.proposal_id])} scope={scope} source={source}
+      {refs.sourceId && !originalDraft && !refs.planId && !refs.release ? <Button variant="outline" disabled={blocked} onClick={()=>void run(async()=>{
+        if (await remember({storeId:refs.storeId})) {setSelected(undefined);setReview(undefined);}
+      })}>更换商品</Button> : null}
+      {source?.contentChanged && !originalDraft ? <p role="status">商品资料已有变化。请从已保存商品重新选择当前版本，再准备刊登。</p> : null}
+      {source && !source.contentChanged && store && !originalDraft && !refs.planId ? <>
+        <ShopifyDraftEditor key={JSON.stringify([source.source.id,store.id,savedTarget?.id,appliedReceipt])} scope={scope} source={source}
           storeId={store.id} storeName={store.name} existing={savedTarget} appliedProposal={adopted} command={command} disabled={blocked}/>
-        {savedTarget ? <Button disabled={blocked || !!adopted && savedTarget.applyReceiptId!==adopted.proposal_id}
+        {savedTarget ? <Button disabled={blocked || !!appliedReceipt && savedTarget.applyReceiptId!==appliedReceipt}
           onClick={()=>void run(createPlan)}>核对 Shopify 草稿资料</Button> : null}
       </> : null}
       {refs.planId && !originalDraft ? <UploadPlanPanel scope={scope} storePlatform="shopify" storeName={store?.name}
@@ -308,8 +329,8 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         <Button variant="outline" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>回查渠道状态</Button>
         {channel?.continuation && canSubmit ? <Button disabled={busy} onClick={()=>void run(()=>publish(refs.release?.preview ?? {...channel.continuation!,productId:channel.productId,publicationId:channel.publicationId}))}>继续原渠道发布</Button> : null}
         {!channel && refs.release && missingRelease?.key===refs.release.key && canSubmit ?
-          missingRelease.expired ? <Button variant="outline" disabled={busy} onClick={()=>{
-            if (remember({...refs,release:undefined})) {setMissingRelease(undefined);setPreview(undefined);setError("");}
+          missingRelease.expired ? <Button variant="outline" disabled={busy} onClick={async()=>{
+            if (await remember({...refs,release:undefined})) {setMissingRelease(undefined);setPreview(undefined);setError("");}
           }}>重新核对发布资料</Button> :
             <Button disabled={busy} onClick={()=>void run(async()=>{try {await publish(refs.release!.preview);} finally {setRefresh(value=>value+1);}})}>继续原发布确认</Button> : null}
       </div> : null}
