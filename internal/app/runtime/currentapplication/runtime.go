@@ -246,7 +246,11 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		if err != nil {
 			return err
 		}
-		officialApplications, err = cfg.StoreCenter.Shopify.prepare(ctx, officialApplications, cfg.ShopifyPairingTrial)
+		var shopifyChannelWindow storeapp.ShopifyChannelWindowReader
+		if cfg.SupplyChain != nil {
+			shopifyChannelWindow = ReadShopifyChannelWindowFile(cfg.SupplyChain.ShopifyChannelWindowFile)
+		}
+		officialApplications, err = cfg.StoreCenter.Shopify.prepare(ctx, officialApplications, cfg.ShopifyPairingTrial, shopifyChannelWindow)
 		if err != nil {
 			return err
 		}

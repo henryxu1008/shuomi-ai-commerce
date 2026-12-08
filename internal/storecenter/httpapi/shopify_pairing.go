@@ -19,7 +19,7 @@ type ShopifyConnectionService interface {
 	Begin(context.Context, storecenter.OfficialConnectionCommand, string, string) (storecenter.OfficialConnectionBegin, error)
 	Launch(context.Context, storecenter.ShopifyPairingKey, string, string, string) (string, error)
 	Stage(context.Context, storecenter.ShopifyPairingKey, string, string, string) (string, error)
-	Confirm(context.Context, storecenter.ShopifyPairingKey, string) (storecenter.ShopifyBinding, error)
+	Confirm(context.Context, storecenter.ShopifyPairingKey, string, string) (storecenter.ShopifyBinding, error)
 }
 
 func (h *Handler) SetShopifyConnections(service ShopifyConnectionService) error {
@@ -83,11 +83,11 @@ func (h *Handler) ShopifyPairing(c *gin.Context) {
 		}
 		c.JSON(http.StatusOK, gin.H{"domain": domain})
 	case "confirm":
-		if values["state"] != "" || values["query"] != "" {
+		if len(values["state"]) != 43 || values["query"] != "" {
 			writeInvalid(c, "body", "invalid")
 			return
 		}
-		binding, err := h.shopifyConnections.Confirm(ctx, key, values["browser"])
+		binding, err := h.shopifyConnections.Confirm(ctx, key, values["browser"], values["state"])
 		if err != nil {
 			writeStoreError(c, err)
 			return

@@ -41,6 +41,12 @@ Eino v0.9.21（仓库固定版本，[上游 Apache-2.0 许可](https://github.co
 - 只在读回同一商品为 ACTIVE，且对所选 Publication 的 `publishedOnPublication` 为真后显示“已发布到 Online Store”。读回和证据时间随原回执保存；后续读到商家下架时展示平台最新状态并保留此前回执。该证据只说明渠道发布，库存可售、店铺面向公众可访问及成交分别有自己的条件。参考 [Shopify Product 状态与渠道字段](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/Product)。
 - 保留现有标题模型资格、预算、冻结请求、用量账本与原结果恢复。一次会话只引用采用回执、计划/确认及业务结果标识，刊登和商品事实由原 owner 持有。对话提交范围只允许一个商品和一个店铺；完整变体沿原 Target 及平台限制验证。连接丢失时用原记录恢复，重返工作台前按当前企业、成员和店铺授权重验。
 
+## 受控的店主渠道授权
+
+- 原 Shopify 测试应用采用原店主 OAuth 流程。只有当前受控窗口指定企业、操作者、成员、店铺、应用和 canonical 店域时，由 Workbench 发起的配对才同时请求商品和渠道写权限。将原随机 state、配对身份及窗口内容绑定到原配对的 state 摘要，不增加表或独立授权记录。其他配对与 Shopify 发起的安装沿原草稿权限执行。
+- Shopify 签名回调、原浏览器凭据、原 state、确切店域和当前窗口都须匹配，才可领取原配对。核对店主身份和在线令牌的应用与用户权限；首次确认前再核对同一窗口、店铺、安装及 Shopify 当前权限。窗口取消、替换或失效后，未确认的渠道配对不能继续。已确认的配对沿原记录回查。
+- Shopify 的写权限包含同用途的读权限，渠道写权限有效时可读取渠道。两次 mutation 始终照常核对同一店铺、安装代次、在线渠道证明和实际执行令牌。先完成该店主授权，再用新代次确认执行窗口和准备本轮唯一草稿。 [Shopify 授权合同](https://shopify.dev/docs/apps/build/authentication-authorization/authenticate-standalone-apps#confirm-the-granted-scopes)
+
 ## 受控运行
 
 - 复用当前工作台、商品、店铺、资产和刊登服务。由原 Product owner 通过 `product-acquisition-init` 对空的独立 Product 数据库启用 `collections`、`supplyChain` 和 `shopifyChannelTrial`，再按实际需要启用已有能力。旧草稿实例继续使用原数据库和原配置。

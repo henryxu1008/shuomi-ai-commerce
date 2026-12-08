@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+const publicationReadScope = "read_publications"
+const publicationWriteScope = "write_publications"
+
 const channelProductStatusQuery = `query ChannelPublicationStatus($id: ID!, $publication: ID!) {
 	product(id:$id) { id status publishedOnPublication(publicationId:$publication) }
 }`
@@ -45,13 +48,18 @@ func (*ChannelPublicationWrite) GoString() string { return "Shopify channel writ
 
 func (w *ChannelPublicationWrite) StartDeadline() time.Time { return w.expiresAt }
 
+func (c *AdminClient) VerifyChannelInstallation(ctx context.Context, expected Installation, token string) error {
+	return c.channelInstallation(ctx, expected, token, true)
+}
+
 func (c *AdminClient) channelInstallation(ctx context.Context, expected Installation, token string, write bool) error {
 	if c == nil || !c.developmentStoresOnly || !validGID(expected.ShopID, "Shop") || !validGID(expected.ID, "AppInstallation") {
 		return ErrInstallationUnavailable
 	}
 	current, scopes, err := c.readInstallationScopes(ctx, expected.Domain, token, expected.AppID)
-	if err != nil || current != expected || !slices.Contains(scopes, productWriteScope) ||
-		!slices.Contains(scopes, "read_publications") || write && !slices.Contains(scopes, "write_publications") {
+	canWrite := slices.Contains(scopes, publicationWriteScope)
+	canRead := canWrite || slices.Contains(scopes, publicationReadScope)
+	if err != nil || current != expected || !slices.Contains(scopes, productWriteScope) || !canRead || write && !canWrite {
 		return ErrInstallationUnavailable
 	}
 	return nil

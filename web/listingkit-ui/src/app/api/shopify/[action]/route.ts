@@ -201,7 +201,7 @@ const authenticated = serverAuth(async (request: NextRequest & { auth?: unknown 
   if (action === "confirm") {
     const data = z.strictObject({ store: z.uuid() }).safeParse(await readBoundedStrictJSON(new Response(request.body, { headers: request.headers }), 4096, request.signal));
     if (!data.success || data.data.store !== flow.store || !flow.domain) return json({ code: "SHOPIFY_RESTART_REQUIRED" }, 409);
-    const reply = await dispatch(token, flow, { action: "confirm", browser: flow.browser, attemptId: flow.attempt }, request);
+    const reply = await dispatch(token, flow, { action: "confirm", browser: flow.browser, state: flow.state, attemptId: flow.attempt }, request);
     const result = shopReply.safeParse(reply?.body);
     if (!reply?.response.ok || !result.success || result.data.domain !== flow.domain) return json({ code: "SHOPIFY_RESTART_REQUIRED" }, 409);
     return savePairing(json(result.data), null);

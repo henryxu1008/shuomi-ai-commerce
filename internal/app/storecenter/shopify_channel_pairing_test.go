@@ -1,0 +1,78 @@
+package storecenterapp
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
+	"github.com/stretchr/testify/require"
+)
+
+func TestShopifyChannelPairingBindsOriginalConsentAndRejectsDowngrade(t *testing.T) {
+	ctx := context.Background()
+	state := strings.Repeat("a", 43)
+	now := time.Now().UTC()
+	window := ShopifyChannelWindow{
+		Subject: storecenter.ProductExecutionSubject{
+			OrganizationID: "org", ActorID: "actor", MemberID: "member", Purpose: storecenter.ProductPurposeShopifyChannel,
+		},
+		StoreID: "store", ShopID: "gid://shopify/Shop/12", ApplicationID: "gid://shopify/App/34", Domain: "shop-one.myshopify.com",
+		AttestationID: "owner-approval", WritersDigest: strings.Repeat("0", 64),
+		OpensAt: now.Add(-time.Minute), ClosesAt: now.Add(time.Minute),
+	}
+	row := storecenter.ShopifyPairing{
+		OrganizationID: "org", ActorID: "actor", MemberID: "member", StoreID: "store", AttemptID: "attempt",
+		ShopifyInstallation: storecenter.ShopifyInstallation{AppID: window.ApplicationID},
+	}
+	current := window
+	available := true
+	connections := ShopifyConnections{app: ShopifyApplication{ChannelWindow: func(context.Context) (ShopifyChannelWindow, error) {
+		if !available {
+			return ShopifyChannelWindow{}, ErrProductAccessChanged
+		}
+		return current, nil
+	}}}
+	row.StateDigest = channelPairingDigest(row, state, window)
+	allowed, err := connections.checkChannelPairing(ctx, row, state, window.Domain)
+	require.NoError(t, err)
+	require.Equal(t, window, *allowed)
+
+	for _, tc := range []struct {
+		name, domain string
+		configure    func()
+	}{
+		{name: "different shop domain", domain: "unapproved.myshopify.com"},
+		{name: "replaced attestation", domain: window.Domain, configure: func() { current.AttestationID = "replacement" }},
+		{name: "withdrawn window", domain: window.Domain, configure: func() { available = false }},
+		{name: "expired window", domain: window.Domain, configure: func() { current.ClosesAt = now.Add(-time.Second) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current, available = window, true
+			if tc.configure != nil {
+				tc.configure()
+			}
+			allowed, err := connections.checkChannelPairing(ctx, row, state, tc.domain)
+			require.ErrorIs(t, err, storecenter.ErrVersionConflict)
+			require.Nil(t, allowed)
+		})
+	}
+	current, available = window, true
+	_, err = connections.checkChannelPairing(ctx, row, strings.Repeat("b", 43), window.Domain)
+	require.ErrorIs(t, err, storecenter.ErrVersionConflict)
+	withoutWindow := ShopifyConnections{}
+	for _, proof := range []string{"", state} {
+		_, err = withoutWindow.checkChannelPairing(ctx, row, proof, window.Domain)
+		require.ErrorIs(t, err, storecenter.ErrVersionConflict)
+	}
+	other := row
+	other.MemberID = "different-member"
+	_, err = connections.checkChannelPairing(ctx, other, state, window.Domain)
+	require.ErrorIs(t, err, storecenter.ErrVersionConflict)
+	ordinary := row
+	ordinary.StateDigest = shopifyDigestOf(state)
+	allowed, err = connections.checkChannelPairing(ctx, ordinary, state, window.Domain)
+	require.NoError(t, err)
+	require.Nil(t, allowed, "a prior draft pairing cannot acquire channel rights when a window opens")
+}

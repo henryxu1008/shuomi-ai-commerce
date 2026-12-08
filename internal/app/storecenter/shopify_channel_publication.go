@@ -17,6 +17,7 @@ import (
 type ShopifyChannelWindow struct {
 	Subject                                        storecenter.ProductExecutionSubject
 	StoreID, ShopID, ApplicationID, InstallationID string
+	Domain                                         string
 	Generation                                     int64
 	Channel                                        wire.OnlineStorePublication
 	AttestationID, WritersDigest                   string
@@ -37,10 +38,14 @@ type ShopifyChannelAccess struct {
 }
 
 func (w ShopifyChannelWindow) allows(subject storecenter.ProductExecutionSubject, expected MerchantBinding, current storecenter.ShopifyBinding, now time.Time) bool {
+	return w.active(now) && subject.Purpose == storecenter.ProductPurposeShopifyChannel && subject == w.Subject && w.StoreID == expected.StoreID &&
+		w.ShopID == current.ShopID && w.Domain == current.Domain && w.ApplicationID == current.AppID &&
+		w.InstallationID == current.InstallationID && w.Generation == current.Generation
+}
+
+func (w ShopifyChannelWindow) active(now time.Time) bool {
 	decoded, hashErr := hex.DecodeString(w.WritersDigest)
-	return hashErr == nil && len(decoded) == 32 && subject.Purpose == storecenter.ProductPurposeShopifyChannel && subject == w.Subject && w.StoreID == expected.StoreID &&
-		w.ShopID == current.ShopID && w.ApplicationID == current.AppID && w.InstallationID == current.InstallationID &&
-		w.Generation == current.Generation && authidentity.IsBoundedIdentifier(w.AttestationID) &&
+	return hashErr == nil && len(decoded) == 32 && authidentity.IsBoundedIdentifier(w.AttestationID) &&
 		!w.OpensAt.IsZero() && !now.Before(w.OpensAt) && now.Before(w.ClosesAt)
 }
 

@@ -113,3 +113,38 @@ func fixtureOAuthClient(t *testing.T, transport http.RoundTripper) *OAuthClient 
 	}
 	return client
 }
+
+func TestChannelOAuthRequestsAndVerifiesBothOwnerGrants(t *testing.T) {
+	for _, tc := range []struct {
+		name, appScope, ownerScope string
+		want                       error
+	}{
+		{"owner and app", "write_products,write_publications", "write_products,write_publications", nil},
+		{"app only", "write_products,write_publications", "write_products", ErrShopOwnerRequired},
+		{"owner only", "write_products", "write_products,write_publications", ErrShopOwnerRequired},
+		{"read only", "write_products,read_publications", "write_products,read_publications", ErrShopOwnerRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := `{"access_token":"fixture-token","scope":"` + tc.appScope + `","expires_in":3600,"associated_user_scope":"` + tc.ownerScope + `","associated_user":{"account_owner":true}}`
+			client := fixtureOAuthClient(t, transportFunc(func(req *http.Request) (*http.Response, error) {
+				return fixtureResponse(http.StatusOK, reply), nil
+			}))
+			link, err := client.ChannelAuthorizationURL(fixtureShop, fixtureNonce)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := url.Parse(link)
+			if err != nil || parsed.Host != fixtureShop || parsed.Query().Get("scope") != "write_products,write_publications" ||
+				parsed.Query().Get("grant_options[]") != "per-user" || parsed.Query().Get("state") != fixtureNonce {
+				t.Fatalf("unexpected channel authorization URL %q, %v", link, err)
+			}
+			proof, err := client.VerifyCallback(fixtureCallbackQuery(), fixtureNonce, time.Unix(1795450500, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.ExchangeChannelOwnerCode(context.Background(), proof); !errors.Is(err, tc.want) {
+				t.Fatalf("channel exchange returned %v, wanted %v", err, tc.want)
+			}
+		})
+	}
+}

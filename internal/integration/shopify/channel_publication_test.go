@@ -23,7 +23,7 @@ func TestChannelPublicationWireCorrelatesAndUsesOneMutation(t *testing.T) {
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&request))
 		switch {
 		case strings.Contains(request.Query, "ConfirmInstallation"):
-			scopes := strings.Replace(installationFixture, `{"handle":"write_products"}`, `{"handle":"write_products"},{"handle":"read_publications"},{"handle":"write_publications"}`, 1)
+			scopes := strings.Replace(installationFixture, `{"handle":"write_products"}`, `{"handle":"write_products"},{"handle":"write_publications"}`, 1)
 			scopes = strings.Replace(scopes, `"currencyCode":"USD"`, `"currencyCode":"USD","plan":{"partnerDevelopment":true}`, 1)
 			return fixtureResponse(http.StatusOK, scopes), nil
 		case strings.Contains(request.Query, "ChannelPublicationList"):
