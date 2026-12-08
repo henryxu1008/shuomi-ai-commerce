@@ -176,6 +176,13 @@ func (r *GormModelInvocationRepository) AuthorizeEstimatedTextSend(ctx context.C
 		if !control.admits(fact.TextEstimate, now) {
 			return orgresource.ErrOwnerNotReservable
 		}
+		within, err := control.withinWindow(tx, now, control.Scope, control.HoldMicropoints)
+		if err != nil {
+			return err
+		}
+		if !within {
+			return orgresource.ErrOwnerNotReservable
+		}
 		_, row, err := readModelPointReservation(tx, fact, reserve, fact.TextEstimate.CustomerMicropoints)
 		if err != nil {
 			return err

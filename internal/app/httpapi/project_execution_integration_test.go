@@ -54,6 +54,20 @@ func (p frozenSellingPlan) Decide(ctx context.Context, command aiworkbench.Plann
 	return terminal, err
 }
 
+func fixtureEstimatedTextOffer(t testing.TB, raw []byte) aiworkbench.EstimateConfirmation {
+	t.Helper()
+	var response struct {
+		Code     string
+		Estimate aiworkbench.TextEstimateOffer
+	}
+	require.NoError(t, json.Unmarshal(raw, &response))
+	require.Equal(t, "TEXT_ESTIMATE_CONFIRMATION_REQUIRED", response.Code, string(raw))
+	require.NotEmpty(t, response.Estimate.EstimatedMicropoints)
+	require.NotEmpty(t, response.Estimate.MaximumMicropoints)
+	require.Len(t, response.Estimate.Signature, 43)
+	return response.Estimate.EstimateConfirmation
+}
+
 func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
 	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, structuredPlanningOnly bool, oversized ...aiworkbench.TaskSelection) {
 	t.Helper()
@@ -285,6 +299,9 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				confirmKey := uuid.NewString()
 				var confirmation any
 				if estimated {
+					chat.agent.config.ProjectContentADK = false
+					request("POST", confirm, confirmKey, 0, nil, 503)
+					chat.agent.config.ProjectContentADK = true
 					confirmation = fixtureEstimatedTextOffer(t, request("POST", confirm, confirmKey, 0, nil, 409))
 					require.Equal(t, beforePlan+1, calls.Load(), "displaying the generation estimate must not call the provider")
 				}
@@ -327,6 +344,46 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.Len(t, points, count)
 				require.Zero(t, review.Content.Selection.SellingPointsCount)
 				base = originalBase
+			}
+			if estimated {
+				var project pc.Receipt
+				require.NoError(t, json.Unmarshal(request("POST", originalBase+"/copy", uuid.NewString(), read(pc.StatusActive).Revision, struct{}{}, 200), &project))
+				base = ph.Base + "/" + project.ID
+				control(read(pc.StatusReady), "start", "", []int{0}, 200)
+				current := read(pc.StatusActive)
+				link := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
+				chatPath := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
+				key := uuid.NewString()
+				message := map[string]any{"content": "Fixture execution limit anomaly", "taskSelection": seller}
+				message["estimateConfirmation"] = fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", key, 0, message, 409))
+				var planned struct{ ProposalID string }
+				require.NoError(t, json.Unmarshal(request("POST", chatPath+"/messages", key, 0, message, 200), &planned))
+				require.NotEmpty(t, planned.ProposalID)
+				confirm := chatPath + "/proposals/" + planned.ProposalID + "/confirm"
+				confirmationKey := uuid.NewString()
+				approval := fixtureEstimatedTextOffer(t, request("POST", confirm, confirmationKey, 0, nil, 409))
+				beforeSend := calls.Load()
+				var failed struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmationKey, 0, approval, 200), &failed))
+				require.Equal(t, beforeSend+1, calls.Load())
+				require.Equal(t, aiworkbench.TaskError, failed.Task.State)
+				require.False(t, failed.Task.CanReview)
+				stored, err := chat.store.GetTask(actor, workbenchScope, failed.Task.ID)
+				require.NoError(t, err)
+				projection, err := chat.taskProjectionReader().Read(actor, workbenchScope, stored)
+				require.NoError(t, err)
+				require.NotNil(t, projection.Run)
+				state := projection.Run.State
+				require.Empty(t, state.PendingInvocationID)
+				require.EqualValues(t, route.TextCapacity.OutputTokens+181, state.Usage.Tokens)
+				last := state.History[len(state.History)-1]
+				fact, err := chat.agent.config.Ledger.ReadModelInvocation(actor, scope.OrganizationID, last.InvocationID)
+				require.NoError(t, err)
+				require.Equal(t, aicapability.TextEstimatedUsageExceededCode, fact.ErrorCode)
+				require.NoError(t, chat.agent.points.ConfirmModelInvocationSettlement(actor, scope.OrganizationID, fact.InvocationID, state.RunID))
+				var tripped bool
+				require.NoError(t, owner.Raw("SELECT tripped FROM saas_model_text_risk_controls WHERE id='responses-estimated-text'").Scan(&tripped).Error)
+				require.True(t, tripped)
 			}
 			if choose == nil {
 				return

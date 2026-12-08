@@ -29,6 +29,9 @@ func TestResourceRuntimeRequiresExistingOwnerRoleAndExactOwnedPrivileges(t *test
 			db, err := gorm.Open(postgres.New(postgres.Config{Conn: pool}), &gorm.Config{})
 			require.NoError(t, err)
 			mock.ExpectQuery(regexp.QuoteMeta(resourceRuntimePermissionQuery)).WillReturnRows(sqlmock.NewRows([]string{"role_name", "required", "forbidden"}).AddRow(test.role, test.required, test.forbidden))
+			if test.valid {
+				mock.ExpectQuery(regexp.QuoteMeta(modelTextRiskRuntimePermissionQuery)).WillReturnRows(sqlmock.NewRows([]string{"allowed"}).AddRow(true))
+			}
 			err = VerifyRuntimePermissions(context.Background(), db)
 			if test.valid {
 				require.NoError(t, err)

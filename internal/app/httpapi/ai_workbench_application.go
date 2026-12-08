@@ -1201,6 +1201,10 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			p.TemplateID != "" || p.KnowledgeBaseID != "" || a.bailianContentPreRead == nil {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
+		if profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision &&
+			(!managedProject || !a.config.ProjectContentADK && !a.config.UnifiedTextAgentADK) {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
+		}
 		limits.ModelCalls = 1
 		manualOnly = true
 	}

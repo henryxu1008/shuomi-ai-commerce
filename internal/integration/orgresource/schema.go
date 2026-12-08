@@ -203,7 +203,20 @@ func AutoMigrate(db *gorm.DB) error {
 		}
 	}
 	if existing != 0 {
-		return VerifyQuantitySchema(db.Statement.Context, db)
+		if err := VerifyQuantitySchema(db.Statement.Context, db); err != nil {
+			return err
+		}
+		return db.Transaction(func(tx *gorm.DB) error {
+			control := tx.Migrator().HasTable(&modelTextRiskControlRow{})
+			holds := tx.Migrator().HasTable(&modelTextRiskHoldRow{})
+			if control != holds {
+				return errors.New("incomplete estimated text exposure schema")
+			}
+			if control {
+				return nil
+			}
+			return tx.Migrator().CreateTable(&modelTextRiskControlRow{}, &modelTextRiskHoldRow{})
+		})
 	}
 	models = append(models, &modelTextRiskControlRow{}, &modelTextRiskHoldRow{})
 	return db.Transaction(func(tx *gorm.DB) error { return tx.AutoMigrate(models...) })

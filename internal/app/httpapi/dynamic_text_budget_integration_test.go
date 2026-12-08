@@ -18,7 +18,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
@@ -46,20 +45,6 @@ func TestEstimatedTextProjectUsesConfirmedQuotesAndOriginalReview(t *testing.T) 
 
 func TestEstimatedTextQwenKeepsFullProductContext(t *testing.T) {
 	testProductAgentOwners(t, "own content chat qwen daily estimated budget")
-}
-
-func fixtureEstimatedTextOffer(t testing.TB, raw []byte) aiworkbench.EstimateConfirmation {
-	t.Helper()
-	var response struct {
-		Code     string
-		Estimate aiworkbench.TextEstimateOffer
-	}
-	require.NoError(t, json.Unmarshal(raw, &response))
-	require.Equal(t, "TEXT_ESTIMATE_CONFIRMATION_REQUIRED", response.Code, string(raw))
-	require.NotEmpty(t, response.Estimate.EstimatedMicropoints)
-	require.NotEmpty(t, response.Estimate.MaximumMicropoints)
-	require.Len(t, response.Estimate.Signature, 43)
-	return response.Estimate.EstimateConfirmation
 }
 
 func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32, estimated bool) {
@@ -148,6 +133,7 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
 		require.Equal(t, model, wire.Model)
 		var answer string
+		actualOutput := int64(45)
 		switch {
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):
 			require.EqualValues(t, outputCap, wire.MaxOutput)
@@ -155,6 +141,9 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			answer = `{"mode":"READY","text":"Draft one English selling point from saved facts","count":1}`
 			if estimated && strings.Contains(wire.Input, "Draft 2 English") {
 				answer = `{"mode":"READY","text":"Draft two English selling points","count":2}`
+			}
+			if estimated && strings.Contains(wire.Input, "Fixture execution limit anomaly") {
+				answer = `{"mode":"READY","text":"Fixture execution limit anomaly","count":1}`
 			}
 			if estimated {
 				require.Contains(t, wire.Input, "bottle-metal-600")
@@ -172,6 +161,9 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			if count == 2 {
 				answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":["S1"],"unresolved":[]}`
 			}
+			if estimated && strings.Contains(wire.Input, "Fixture execution limit anomaly") {
+				actualOutput = wire.MaxOutput + 1
+			}
 		case len(wire.Text) != 0:
 			require.JSONEq(t, aicapability.ProductPlanningTextFormat, string(wire.Text))
 			answer = `{"mode":"READY","text":"Draft one English title from saved facts"}`
@@ -185,7 +177,7 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			require.NoError(t, err)
 			answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "title")
 		}
-		result := fmt.Sprintf(`{"id":"fixture-dynamic-%d","model":%q,"service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":180,"output_tokens":45,"total_tokens":225,"output_tokens_details":{"reasoning_tokens":10}}}`, calls.Add(1), model, answer)
+		result := fmt.Sprintf(`{"id":"fixture-dynamic-%d","model":%q,"service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":180,"output_tokens":%d,"total_tokens":%d,"output_tokens_details":{"reasoning_tokens":10}}}`, calls.Add(1), model, answer, actualOutput, 180+actualOutput)
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
 			Body: io.NopCloser(strings.NewReader(result))}, nil
 	})

@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 )
 
@@ -167,6 +168,47 @@ func TestPostgresResourceRuntimeMonthlyLimitPermissions(t *testing.T) {
 	runtimePool, err := runtimeDB.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = runtimePool.Close() })
+	require.Error(t, VerifyRuntimePermissions(ctx, runtimeDB), "a prepared estimate schema requires its scoped grants")
+	for _, statement := range []string{
+		`GRANT SELECT ON TABLE saas_model_text_risk_controls TO commercial_owner_runtime`,
+		`GRANT UPDATE (tripped) ON TABLE saas_model_text_risk_controls TO commercial_owner_runtime`,
+		`GRANT SELECT, INSERT ON TABLE saas_model_text_risk_holds TO commercial_owner_runtime`,
+		`GRANT UPDATE (closed_at, platform_micropoints) ON TABLE saas_model_text_risk_holds TO commercial_owner_runtime`,
+	} {
+		require.NoError(t, owner.Exec(statement).Error)
+	}
+	require.NoError(t, VerifyRuntimePermissions(ctx, runtimeDB))
+	t.Run("estimated_text_reservation_and_settlement", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		_, recorder, _, authorizer, fact := modelPointFixtureWithDatabases(t, owner, owner, now, aicapability.OperationProductContentDecision)
+		fact = estimatedModelInvocationFixture(t, owner, fact, 86400)
+		repo, err := NewGormModelInvocationRepository(runtimeDB, TransactionConfig{}, recorder, authorizer)
+		require.NoError(t, err)
+		recorder.SetUsageSettler(repo)
+		acquired, err := recorder.ClaimInvocation(ctx, fact)
+		require.NoError(t, err)
+		require.True(t, acquired)
+		require.NoError(t, recorder.ReserveAIInvocationUsage(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, 10, fact.StartedAt))
+		require.NoError(t, repo.AuthorizeEstimatedTextSend(ctx, fact))
+
+		fact.Outcome, fact.UsageKnown, fact.FinishedAt = aicapability.InvocationSucceeded, true, time.Now().UTC().Truncate(time.Microsecond)
+		fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = 14, 1, 15
+		fact.BillableUsage = &aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true, InputText: 14, OutputText: 1}
+		require.NoError(t, recorder.RecordInvocation(ctx, fact))
+		require.NoError(t, repo.ConfirmModelInvocationSettlement(ctx, fact.TenantID, fact.InvocationID, fact.AgentRunID))
+		var hold modelTextRiskHoldRow
+		require.NoError(t, runtimeDB.Take(&hold).Error)
+		require.EqualValues(t, 5_000_000, hold.PlatformMicropoints)
+		require.NotNil(t, hold.ClosedAt)
+		var control modelTextRiskControlRow
+		require.NoError(t, runtimeDB.Take(&control).Error)
+		require.True(t, control.Tripped)
+	})
+	require.Error(t, runtimeDB.Model(&modelTextRiskControlRow{}).Where("id = ?", modelTextRiskControlID).Update("enabled", true).Error)
+	require.Error(t, runtimeDB.Exec("DELETE FROM saas_model_text_risk_controls WHERE id = ?", modelTextRiskControlID).Error)
+	require.NoError(t, owner.Exec("GRANT UPDATE (enabled) ON TABLE saas_model_text_risk_controls TO commercial_owner_runtime").Error)
+	require.Error(t, VerifyRuntimePermissions(ctx, runtimeDB), "the runtime cannot publish a policy")
+	require.NoError(t, owner.Exec("REVOKE UPDATE (enabled) ON TABLE saas_model_text_risk_controls FROM commercial_owner_runtime").Error)
 	require.NoError(t, VerifyRuntimePermissions(ctx, runtimeDB))
 	require.Error(t, VerifyRuntimePermissions(ctx, owner), "schema owner cannot run the application")
 	require.NoError(t, owner.Exec(`INSERT INTO saas_organization_resource_buckets (organization_id,resource_type,available,allocated,reserved,consumed,created_at,updated_at) VALUES ('org-member','data_row',10,0,0,0,now(),now())`).Error)
