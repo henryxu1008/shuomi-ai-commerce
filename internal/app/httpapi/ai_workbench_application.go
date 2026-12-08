@@ -439,7 +439,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if !route.ProjectSellingPointsReady {
 			return unavailable()
 		}
-		routeInput.Profile = aicapability.ModelProfile{PromptVersion: aicapability.ProjectSellingPointsPlanPromptVersion,
+		routeInput.Profile = aicapability.ModelProfile{PromptVersion: aicapability.ProjectSellingPointsBriefPlanPromptVersion,
 			OutputSchemaVersion: aicapability.ProjectSellingPointsPlanSchemaVersion}
 		route, routeErr = p.routes.Resolve(ctx, routeInput)
 		if routeErr != nil {
