@@ -586,6 +586,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const hasUnsentDraft = Boolean(content.trim());
   const canConfirmProject = canGenerateProject && proposalMatchesProject && draftHydrated && !hasUnsentDraft;
   function invalidateProposal(keepProductHistoryPreview = false) {
+    setPendingEstimate(undefined);
     setRecentHistoryAvailable(false);
     if (!keepProductHistoryPreview) setProductHistoryPreview(undefined);
     if (projectTask && activeProposal && !awaitingConfirm && !activeProposal.confirmedTaskId) setSupersededProposal(activeProposal.id);
