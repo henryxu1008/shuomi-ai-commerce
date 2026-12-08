@@ -1162,8 +1162,17 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
   const content=proposal.kind==="product.content.localize";
   const readiness=proposal.shortDescriptionPilot?"AVAILABLE":content?(execution.aiWorkbenchExecutionKind===proposal.kind?execution.aiWorkbenchExecutionReadiness:"UNAVAILABLE"):titleReadiness;
   const ready=content?proposal.executionProfileReady:proposal.titleProfileReady;
+  const goalPreviewLength = 80;
+  const sellingPointsGoal = proposal.sellingPointsCount === undefined ? [] : Array.from(proposal.goalSummary);
   return <Card className={styles.proposal}><div className={styles.proposalHead}><span>{confirmedTaskId?projectTask?"任务已提交":"已确认的执行方案":"待确认的执行方案"}</span><strong>{content?"商品内容建议":"标题建议"}</strong></div>
-    <p>{proposal.goalSummary}</p><dl><dt>企业</dt><dd>当前企业</dd>{proposal.businessScope ? <><dt>工作范围</dt><dd>{scopeLabel(proposal.businessScope)}</dd></> : null}{proposal.selectedStoreName!==undefined?<><dt>本次店铺</dt><dd>{proposal.selectedStoreName||"未选择"}</dd></>:null}<dt>商品</dt><dd>{!proposal.detailsAvailable ? "当前无权查看" : proposal.taskSelection?.subject.kind==="own_product" ? <Link href={`/workbench/data/mine/own/${proposal.taskSelection.subject.id}`}>查看所选商品</Link> : proposal.operationId ? <Link href={`/workbench/supply/acquisition/operation/${proposal.operationId}`}>查看所选商品</Link> : "已选择商品"}</dd>
+    {sellingPointsGoal.length > goalPreviewLength ? <details className={styles.goalDetails}>
+      <summary>
+        <span className={styles.goalPreview}>{sellingPointsGoal.slice(0, goalPreviewLength).join("").trimEnd()}…</span>
+        <span>查看完整规划</span>
+      </summary>
+      <p>{proposal.goalSummary}</p>
+    </details> : <p>{proposal.goalSummary}</p>}
+    <dl><dt>企业</dt><dd>当前企业</dd>{proposal.businessScope ? <><dt>工作范围</dt><dd>{scopeLabel(proposal.businessScope)}</dd></> : null}{proposal.selectedStoreName!==undefined?<><dt>本次店铺</dt><dd>{proposal.selectedStoreName||"未选择"}</dd></>:null}<dt>商品</dt><dd>{!proposal.detailsAvailable ? "当前无权查看" : proposal.taskSelection?.subject.kind==="own_product" ? <Link href={`/workbench/data/mine/own/${proposal.taskSelection.subject.id}`}>查看所选商品</Link> : proposal.operationId ? <Link href={`/workbench/supply/acquisition/operation/${proposal.operationId}`}>查看所选商品</Link> : "已选择商品"}</dd>
       {content?<>{!projectTask?<><dt>任务对象</dt><dd>{proposal.taskSelection?`${proposal.taskSelection.subject.kind==="own_product"?"自有商品":"源商品"} · 版本 ${proposal.taskSelection.subject.catalogVersion}`:"不可用"}</dd></>:null}<dt>语言与字段</dt><dd>{proposal.taskSelection?contentSelectionLabel(proposal.taskSelection.parameters):"不可用"}</dd></>:<><dt>目标平台</dt><dd>{proposal.targetPlatform ?? "不可用"}</dd></>}<dt>模板</dt><dd>{proposal.templateId ? "已选择" : "未选择"}</dd>
       <dt>知识库</dt><dd>{proposal.knowledgeBaseId ? "已选择" : "未选择"}</dd>{!projectTask?<><dt>执行模型</dt><dd>{proposal.providerId && proposal.modelId ? `${proposal.providerId} / ${proposal.modelId}` : "不可用"}</dd></>:null}
       {proposal.sellingPointsCount !== undefined && <><dt>卖点条数</dt><dd>{proposal.sellingPointsCount} 条简短卖点</dd></>}

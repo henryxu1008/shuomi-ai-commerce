@@ -16,7 +16,9 @@ func TestProjectSellingPointsUsesOnlyBoundedPlanFormat(t *testing.T) {
 		}
 	}
 	require.NoError(t, json.Unmarshal([]byte(ProjectSellingPointsFormat(OperationAIWorkbenchChatPlan)), &wire))
-	require.Equal(t, map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(ProductPlanningTextMaxRunes)}, wire.Format.Schema.Properties["text"])
+	require.Equal(t, "string", wire.Format.Schema.Properties["text"]["type"])
+	require.Equal(t, float64(1), wire.Format.Schema.Properties["text"]["minLength"])
+	require.NotContains(t, wire.Format.Schema.Properties["text"], "maxLength")
 
 	current := ModelProfile{PromptVersion: ProjectSellingPointsBriefPlanPromptVersion, OutputSchemaVersion: ProjectSellingPointsPlanSchemaVersion}
 	require.Equal(t, OperationAIWorkbenchChatPlan, current.ProjectSellingPointsOperation())

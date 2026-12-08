@@ -37,6 +37,8 @@ func TestDynamicTextBudgetReachesOriginalWorkbenchReviews(t *testing.T) {
 	})
 }
 
+const fixtureLongSellingPointsGoal = "Draft two English selling points about capacity and material using only verified facts."
+
 func TestEstimatedTextProjectUsesConfirmedQuotesAndOriginalReview(t *testing.T) {
 	testProductAgentOwnersWithPlanning(t, "own content chat", nil, func(settings *ProductAgentDependencies, calls *atomic.Int32) func(testing.TB, string) {
 		configureOfficialDynamicProductFixture(t, settings, calls, true)
@@ -142,7 +144,7 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
 			answer = `{"mode":"READY","text":"Draft one English selling point from saved facts","count":1}`
 			if estimated && strings.Contains(wire.Input, "Draft 2 English") {
-				answer = `{"mode":"READY","text":"Draft two English selling points","count":2}`
+				answer = fmt.Sprintf(`{"mode":"READY","text":%q,"count":2}`, fixtureLongSellingPointsGoal)
 			}
 			if estimated && strings.Contains(wire.Input, "Fixture execution limit anomaly") {
 				answer = `{"mode":"READY","text":"Fixture execution limit anomaly","count":1}`
@@ -164,6 +166,7 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			require.Contains(t, wire.Input, `"sellingPointsCount":`+strconv.Itoa(count))
 			answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity"],"evidence_ids":["S1"],"unresolved":[]}`
 			if count == 2 {
+				require.Contains(t, wire.Input, fixtureLongSellingPointsGoal)
 				answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":["S1"],"unresolved":[]}`
 			}
 			if estimated && strings.Contains(wire.Input, "Fixture execution limit anomaly") {

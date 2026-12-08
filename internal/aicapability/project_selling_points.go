@@ -1,7 +1,5 @@
 package aicapability
 
-import "strconv"
-
 const (
 	ProjectSellingPointsSourceAlias              = "S1"
 	ProjectSellingPointsContractVersion          = "project-selling-points-v1"
@@ -18,8 +16,7 @@ const (
 func ProjectSellingPointsFormat(operation Operation) string {
 	switch operation {
 	case OperationAIWorkbenchChatPlan:
-		return `{"format":{"type":"json_schema","name":"project_selling_points_plan","strict":true,"schema":{"type":"object","additionalProperties":false,"required":["mode","text","count"],"properties":{"mode":{"type":"string","enum":["CLARIFY","READY"]},"text":{"type":"string","minLength":1,"maxLength":` +
-			strconv.Itoa(ProductPlanningTextMaxRunes) + `},"count":{"type":"integer","enum":[0,1,2]}}}}}`
+		return `{"format":{"type":"json_schema","name":"project_selling_points_plan","strict":true,"schema":{"type":"object","additionalProperties":false,"required":["mode","text","count"],"properties":{"mode":{"type":"string","enum":["CLARIFY","READY"]},"text":{"type":"string","minLength":1},"count":{"type":"integer","enum":[0,1,2]}}}}}`
 	case OperationProductContentDecision:
 		return `{"format":{"type":"json_schema","name":"project_selling_points_content","strict":true,"schema":{"type":"object","additionalProperties":false,"required":["mode","selling_points","evidence_ids","unresolved"],"properties":{"mode":{"type":"string","enum":["PROPOSE","INTERRUPT"]},"selling_points":{"type":"array","items":{"type":"string"}},"evidence_ids":{"type":"array","items":{"type":"string"}},"unresolved":{"type":"array","items":{"type":"string"}}}}}}`
 	}

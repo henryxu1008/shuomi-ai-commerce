@@ -652,7 +652,7 @@ func TestNewSharedProjectSellingPointsRequiresCompleteHistory(t *testing.T) {
 	require.Contains(t, prepared.Identity.Prompt, latest.Content)
 	require.Equal(t, projectSellingPointsBriefSystemPrompt, prepared.Identity.System)
 
-	require.Contains(t, prepared.Identity.System, "1–48 Unicode characters")
+	require.Contains(t, prepared.Identity.System, "Use concise text")
 	require.Contains(t, prepared.Identity.System, "READY count 1 or 2")
 	require.Contains(t, prepared.Identity.System, "CLARIFY count 0")
 	retired := request
@@ -738,29 +738,38 @@ func TestSharedSellingPointsBriefDecisions(t *testing.T) {
 	for _, tc := range []struct {
 		mode   string
 		count  int
-		runes  int
+		text   string
 		reason error
 	}{
-		{"READY", 1, 48, nil},
-		{"READY", 2, 48, nil},
-		{"CLARIFY", 0, 48, nil},
-		{"READY", 0, 48, einomodel.TextInvalidFields},
-		{"READY", 3, 48, einomodel.TextInvalidFields},
-		{"CLARIFY", 1, 48, einomodel.TextInvalidFields},
-		{"READY", 1, 49, einomodel.TextTooLong},
+		{"READY", 1, strings.Repeat("𠮷", 49), nil},
+		{"READY", 2, strings.Repeat("𠮷", 128), nil},
+		{"CLARIFY", 0, strings.Repeat("𠮷", 128), nil},
+		{"READY", 0, "Goal", einomodel.TextInvalidFields},
+		{"READY", 3, "Goal", einomodel.TextInvalidFields},
+		{"CLARIFY", 1, "Question?", einomodel.TextInvalidFields},
+		{"CLARIFY", 0, strings.Repeat("𠮷", 128) + "a", einomodel.TextTooLong},
 	} {
-		raw, err := json.Marshal(map[string]any{"mode": tc.mode, "count": tc.count, "text": strings.Repeat("𠮷", tc.runes)})
+		raw, err := json.Marshal(map[string]any{"mode": tc.mode, "count": tc.count, "text": tc.text})
 		require.NoError(t, err)
 		decision, err := (Planner{Text: projectStepFixtureGenerator(raw)}).Decide(context.Background(), prepared)
-		require.ErrorIs(t, err, tc.reason, "%s / %d / %d", tc.mode, tc.count, tc.runes)
+		require.ErrorIs(t, err, tc.reason, "%s / %d / %d bytes", tc.mode, tc.count, len(tc.text))
 		if tc.reason == nil {
 			require.Equal(t, aiworkbench.PlanMode(tc.mode), decision.Mode)
 			require.Equal(t, tc.count, decision.SellingPointsCount)
+			if decision.Mode == aiworkbench.PlanReady {
+				require.Equal(t, tc.text, decision.GoalSummary)
+			} else {
+				require.Equal(t, tc.text, decision.AssistantText)
+			}
 		}
 	}
 }
 
 func TestSharedSellingPointsBriefRejectsInvalidTextWithClosedReasons(t *testing.T) {
+	profile := testProfile()
+	profile.PromptVersion = aicapability.ProjectSellingPointsBriefPlanPromptVersion
+	profile.OutputSchemaVersion = aicapability.ProjectSellingPointsPlanSchemaVersion
+	prepared := Prepared{Identity: aicapability.TextInputIdentity{Profile: profile}}
 	for _, tc := range []struct {
 		name string
 		text string
@@ -768,12 +777,12 @@ func TestSharedSellingPointsBriefRejectsInvalidTextWithClosedReasons(t *testing.
 	}{
 		{"empty", "", "empty_text"},
 		{"whitespace", " goal ", "text_outer_whitespace"},
-		{"too long", strings.Repeat("𠮷", 49), "text_too_long"},
+		{"too long", strings.Repeat("𠮷", 128) + "a", "text_too_long"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw, err := json.Marshal(map[string]any{"mode": "READY", "count": 1, "text": tc.text})
 			require.NoError(t, err)
-			_, err = parseSellingPointsBriefDecision(string(raw))
+			_, err = (Planner{Text: projectStepFixtureGenerator(raw)}).Decide(context.Background(), prepared)
 			require.ErrorIs(t, err, tc.want)
 			require.ErrorIs(t, err, einomodel.ErrInvalid)
 		})

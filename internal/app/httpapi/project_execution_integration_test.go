@@ -284,6 +284,9 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				frozen, err := chat.store.GetProposal(actor, workbenchScope, proposal.ProposalID)
 				require.NoError(t, err)
 				require.Equal(t, count, frozen.ContentSelection.SellingPointsCount)
+				if estimated && count == 2 {
+					require.Equal(t, fixtureLongSellingPointsGoal, frozen.GoalSummary)
+				}
 				require.Equal(t, seller.Subject.PublicationID, frozen.PublicationID)
 				executionSnapshot, err := aicapability.DecodeTextProfileSnapshot(frozen.ExecutionModelProfile)
 				require.NoError(t, err)
