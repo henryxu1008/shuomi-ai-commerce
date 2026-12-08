@@ -665,6 +665,31 @@ func TestNewSharedProjectSellingPointsRequiresCompleteHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, prepared.Quote, replay.Quote)
 
+	limited := request
+	limited.Profile = brief.Identity.Profile
+	limited.Profile.MaximumPromptTokens = 2400
+	limited.Profile.MaximumCompletionTokens = 400
+	limited.ProductContext = &ProductContext{
+		Title:       "600mL synthetic bottle",
+		Description: "A reusable double-wall stainless steel bottle with a threaded lid and silicone seal. Hand wash the lid and bottle with warm water.",
+	}
+	_, err = Prepare(limited)
+	require.NoError(t, err)
+	limited.ProductContext.Variants = []ProductVariant{
+		{SKU: "bottle-600-blue", Attributes: []ProductAttribute{
+			{Name: "capacity", Value: "600 mL"}, {Name: "finish", Value: "Matte navy blue"},
+			{Name: "body", Value: "Double-wall 304 stainless steel"}, {Name: "size", Value: "24 cm tall, 7 cm wide"},
+			{Name: "lid", Value: "Threaded polypropylene lid with silicone seal"},
+		}},
+		{SKU: "bottle-500-silver", Attributes: []ProductAttribute{
+			{Name: "capacity", Value: "500 mL"}, {Name: "finish", Value: "Brushed silver"},
+			{Name: "body", Value: "Double-wall 304 stainless steel"}, {Name: "size", Value: "21 cm tall, 7 cm wide"},
+			{Name: "lid", Value: "Threaded polypropylene lid with silicone seal"},
+		}},
+	}
+	_, err = Prepare(limited)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+
 	request.History = request.History[1:]
 	_, err = Prepare(request)
 	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
