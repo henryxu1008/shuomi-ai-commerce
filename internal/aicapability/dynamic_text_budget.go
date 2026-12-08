@@ -64,6 +64,7 @@ type TextBudgetRequest struct {
 	TokensRemaining     int64
 	CostMicrosRemaining int64
 	PointsRemaining     int64
+	ModelCallsRemaining int `json:",omitempty"`
 }
 
 type EffectiveTextBudget struct {
@@ -76,6 +77,9 @@ type EffectiveTextBudget struct {
 
 const dynamicTextBudgetVersion = "responses-dynamic-text-v1"
 const estimatedTextBudgetVersion = "responses-estimated-text-v1"
+
+// AuthorizedTextBudgetVersion freezes a business start using current server-side allowance.
+const AuthorizedTextBudgetVersion = "responses-authorized-budget-v1"
 const TextEstimatedUsageExceededCode = "estimated_text_usage_exceeds_capacity"
 
 // TextEstimatePolicy qualifies a specific Responses publication for managed
@@ -173,7 +177,8 @@ func DecodeTextProfileSnapshot(raw []byte) (TextProfileSnapshot, error) {
 
 func (s TextProfileSnapshot) valid() bool {
 	return s.Version == s.contractVersion() && s.Profile.Validate() == nil &&
-		(s.EstimateApproval == "" || s.Version == estimatedTextBudgetVersion && len(s.EstimateApproval) == 64) &&
+		(s.Version != AuthorizedTextBudgetVersion || len(s.EstimateApproval) == 64) &&
+		(s.EstimateApproval == "" || (s.Version == estimatedTextBudgetVersion || s.Version == AuthorizedTextBudgetVersion) && len(s.EstimateApproval) == 64) &&
 		(s.EstimatedMicropoints == 0 && s.MaximumMicropoints == 0 ||
 			s.Capacity.UsesEstimate() && s.EstimateApproval != "" && s.EstimatedMicropoints > 0 && s.MaximumMicropoints >= s.EstimatedMicropoints) &&
 		(s.Capacity.MatchesProfile(s.Profile) && s.Budget == (TextBudgetRequest{}) ||
@@ -181,7 +186,10 @@ func (s TextProfileSnapshot) valid() bool {
 }
 
 func (s TextProfileSnapshot) contractVersion() string {
-	if s.Capacity.EstimatePolicy != (TextEstimatePolicy{}) || s.Budget.Capacity.EstimatePolicy != (TextEstimatePolicy{}) {
+	if s.Capacity.UsesEstimate() || s.Budget.Capacity.UsesEstimate() {
+		if s.Version == AuthorizedTextBudgetVersion {
+			return AuthorizedTextBudgetVersion
+		}
 		return estimatedTextBudgetVersion
 	}
 	return dynamicTextBudgetVersion

@@ -9,6 +9,10 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 )
 
+func pointsUnavailable(err error) bool {
+	return errors.Is(err, orgresource.ErrInsufficientBalance) || errors.Is(err, orgresource.ErrMemberLimitExceeded) || errors.Is(err, orgresource.ErrMemberLimitUnavailable)
+}
+
 // checkAgentModelPoints reads funds for the already-authorized execution member.
 // Only the model invocation owner can reserve and settle the quoted amount.
 func (a *productAgentApplication) checkAgentModelPoints(ctx context.Context, identity agent.ExecutionIdentity, required int64, missingBalance error) error {

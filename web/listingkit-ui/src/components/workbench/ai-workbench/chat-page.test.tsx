@@ -1199,7 +1199,7 @@ it("creates content intent from a saved own product without an acquisition or ti
  fireEvent.change(screen.getByLabelText("需求"),{target:{value:"整理描述与卖点"}});
  fireEvent.click(screen.getByRole("button",{name:"发送消息"}));await screen.findByRole("button",{name:"重试同一消息"});
  const original=fixture.request.mock.calls.find(([v])=>v.route==="message")![0];
- expect(original.body).toEqual({content:"整理描述与卖点",taskSelection:{subject,capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true,sellingPoints:true}}});
+ expect(original.body).toEqual({content:"整理描述与卖点",budgetVersion:"responses-authorized-budget-v1",taskSelection:{subject,capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true,sellingPoints:true}}});
  expect(screen.getByLabelText("目标语言")).toBeDisabled();expect(screen.getByRole("button",{name:"选择我的商品"})).toBeDisabled();
  view.unmount();render(tree());await screen.findByRole("button",{name:"重试同一消息"});
  await waitFor(()=>expect(screen.getByRole("button",{name:"重试同一消息"})).toBeEnabled());
@@ -1640,7 +1640,7 @@ it.each([false,true])("sends the single Chat input with automatic or manual crea
   await screen.findByText(/请说明要创建的技能用途/);
   expect(screen.getByLabelText("需求")).toHaveValue("创建保留型号的标题技能");
  }
- expect(fixture.request.mock.calls.some(([v])=>v.route==="skill-authoring-preview"||v.route==="store-route")).toBe(false);
+ expect(fixture.request.mock.calls.some(([v])=>v.route==="skill-authoring-start"||v.route==="store-route")).toBe(false);
 });
 
 it("keeps the original skill draft open for editing after collapsing and reopening",async()=>{
@@ -2053,17 +2053,15 @@ it("confirms the offered product history without losing the edited requirement o
   expect(sent()[2][0]).toMatchObject({key:sent()[1][0].key, body:sent()[1][0].body});
 });
 
-it("clears an edited product quote and requires approval on the replacement request", async () => {
+it("starts product planning once under the authorized budget and shows actual usage", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   const subject = {kind:"own_product", id:operationId, catalogVersion:"3", publicationId:"effective-publication"};
-  const estimate = {signature:"s".repeat(43), expiresAt:2000000000, estimatedMicropoints:"6000000", maximumMicropoints:"10000000"};
+
   const sent = () => fixture.request.mock.calls.filter(([input]) => input.route === "message");
   fixture.request.mockImplementation(async ({route, body}) => {
     if (route === "conversation-read") return {conversation, messages:[], proposals:[], before:""};
     if (route === "subject-read") return {subject, productKey:"product"};
-    if (route === "message" && !(body && "estimateConfirmation" in body)) {
-      throw new AIWorkbenchError("TEXT_ESTIMATE_CONFIRMATION_REQUIRED", false, undefined, undefined, undefined, undefined, estimate);
-    }
+
     if (route === "message") return {state:"COMPLETE", estimatedUsage:{tokens:225, chargedMicropoints:"6000000"}};
     throw new Error(route);
   });
@@ -2072,24 +2070,13 @@ it("clears an edited product quote and requires approval on the replacement requ
   await screen.findByText(/版本 3/);
   fireEvent.change(screen.getByLabelText("需求"), {target:{value:"准备商品英文描述"}});
   fireEvent.click(screen.getByRole("button", {name:"发送消息"}));
-  await screen.findByRole("button", {name:"确认费用并发送"});
-  expect(screen.getByText(/最多扣 10 AI 点/)).toBeInTheDocument();
-  expect(sent()).toHaveLength(1);
-  expect(sent()[0][0].body).not.toHaveProperty("estimateConfirmation");
-  fireEvent.change(screen.getByLabelText("需求"), {target:{value:"准备商品英文描述，保留尺寸信息"}});
-  expect(screen.queryByRole("button", {name:"确认费用并发送"})).not.toBeInTheDocument();
-  expect(sent()).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", {name:"发送消息"}));
-  const replacement = await screen.findByRole("button", {name:"确认费用并发送"});
-  expect(sent()).toHaveLength(2);
-  expect(sent()[1][0].key).not.toBe(sent()[0][0].key);
-  expect(sent()[1][0].body).toMatchObject({content:"准备商品英文描述，保留尺寸信息"});
-  fireEvent.click(replacement);
   await screen.findByText(/扣除 6 AI 点/);
-  expect(sent()).toHaveLength(3);
-  expect(sent()[2][0]).toMatchObject({key:sent()[1][0].key, body:{
-    ...sent()[1][0].body, estimateConfirmation:{signature:estimate.signature, expiresAt:estimate.expiresAt},
-  }});
+  expect(sent()).toHaveLength(1);
+  expect(sent()[0][0].body).toMatchObject({
+    content:"准备商品英文描述",
+    budgetVersion:"responses-authorized-budget-v1",
+  });
+  expect(screen.queryByRole("button", {name:"确认费用并发送"})).not.toBeInTheDocument();
 });
 
 it("keeps one listing panel when a general conversation also mounts public search", async () => {
@@ -2110,4 +2097,25 @@ it("keeps one listing panel when a general conversation also mounts public searc
   error.mockRestore();
   fixture.context.permissions.splice(fixture.context.permissions.lastIndexOf("workbench.supply.read"),1);
  }
+});
+
+
+it("retires stored fee approvals without replaying or blocking the conversation",async()=>{
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ const subject={kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"};
+ const pendingKey="ai-workbench:pending-message-v2:"+JSON.stringify(["user-a","org-a",conversationId]);
+ sessionStorage.setItem(pendingKey,JSON.stringify({key:operationId,body:{content:"原商品需求",taskSelection:{subject,capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true}},estimateConfirmation:{quote:"retired-signature"}},route:"message",owner:{userId:"user-a",organizationId:"org-a"},conversationId}));
+ fixture.request.mockImplementation(async ({route})=>{
+  if(route==="conversation-read")return {conversation,messages:[],proposals:[],before:""};
+  throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+ });
+ const view=render(tree());
+ await screen.findByText(/原费用确认已失效/);
+ expect(screen.getByLabelText("需求")).toHaveValue("原商品需求");
+ expect(screen.queryByRole("button",{name:"重试同一消息"})).toBeNull();
+ expect(sessionStorage.getItem(pendingKey)).toBeNull();
+ view.unmount();
+ render(tree());
+ await waitFor(()=>expect(screen.getByLabelText("需求")).toHaveValue("原商品需求"));
+ expect(fixture.request.mock.calls.some(([input])=>input.route==="message")).toBe(false);
 });

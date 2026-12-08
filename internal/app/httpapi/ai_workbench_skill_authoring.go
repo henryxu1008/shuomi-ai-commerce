@@ -2,12 +2,10 @@ package httpapi
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,7 +32,6 @@ type workbenchSkillAuthoring struct {
 	access   *skillauth.Authorizer
 	routes   *governed.OrganizationRouteResolver
 	executor *governed.Executor
-	quoteKey [32]byte
 }
 
 type titleSkillDraft aiworkbench.TitleSkillDraft
@@ -193,9 +190,6 @@ func (a *aiWorkbenchApplication) attachSkillAuthoring(ctx context.Context, skill
 				}
 				return nil
 			}}}
-	if _, err := rand.Read(a.authoring.quoteKey[:]); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -226,12 +220,6 @@ func (a *aiWorkbenchApplication) authoringAccess(ctx context.Context, scope aiwo
 		return nil, "", aiworkbench.ErrNotFound
 	}
 	return personal, i.EffectiveMemberID, nil
-}
-
-type authoringQuoteInput struct {
-	Requirement  string `json:"requirement"`
-	SkillVersion uint64 `json:"skillVersion"`
-	SkillDigest  string `json:"skillDigest"`
 }
 
 func authoringInvocation(scope aiworkbench.Scope, conversation, key string) string {
@@ -296,40 +284,9 @@ func (p *workbenchSkillAuthoring) prepare(ctx context.Context, scope aiworkbench
 	return input, quote, points, version, nil
 }
 
-func (a *aiWorkbenchApplication) quoteSkillAuthoring(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, conversation, member string) error {
-	var body authoringQuoteInput
-	key, err := workbenchKey(c)
-	if err != nil || workbenchJSON(c, &body) != nil || strings.TrimSpace(body.Requirement) == "" || len(body.Requirement) > 8192 ||
-		body.SkillVersion != 1 || len(body.SkillDigest) != 64 {
-		return aiworkbench.ErrInvalid
-	}
-	row := wbstore.AuthoringDraft{ConversationID: conversation, Key: key, MemberID: member, Requirement: body.Requirement,
-		SkillVersion: body.SkillVersion, SkillDigest: body.SkillDigest, InvocationID: authoringInvocation(scope, conversation, key),
-		ExpiresAt: time.Now().UTC().Add(5 * time.Minute)}
-	_, quote, points, _, err := a.authoring.prepare(ctx, scope, row)
-	if err != nil {
-		return err
-	}
-	row.InputHash, row.ProfileDigest, row.MaximumPoints = quote.InputHash, quote.ProfileDigest, points
-	row, err = a.store.QuoteAuthoring(ctx, scope, row)
-	if err == nil {
-		result := gin.H{"key": row.Key, "expiresAt": row.ExpiresAt}
-		if quote.BillingMode == aicapability.ModelUsageOnly {
-			result["billingMode"] = aicapability.ModelUsageOnly
-		} else {
-			result["maximumMicropoints"] = strconv.FormatInt(row.MaximumPoints, 10)
-		}
-		workbenchReply(c, 200, result)
-	}
-	return err
-}
-
 func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, scope aiworkbench.Scope, row wbstore.AuthoringDraft) (wbstore.AuthoringDraft, error) {
-	if row.State == "UNKNOWN" {
-		return a.readSkillGeneration(ctx, scope, row, time.Now().UTC())
-	}
-	if row.State != "QUOTED" && row.State != "READY" {
-		return row, nil
+	if row.State != "READY" || row.Deadline == nil {
+		return a.readStartedSkill(ctx, scope, row)
 	}
 	now := time.Now().UTC()
 	calls, ok := a.agent.config.Ledger.(interface {
@@ -346,23 +303,11 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 		return a.readSkillGeneration(ctx, scope, row, now)
 	}
 	if !now.Before(row.ExpiresAt) {
-		if row.State == "READY" {
-			return a.readSkillGeneration(ctx, scope, row, now)
-		}
-		return row, aiworkbench.ErrProposalStale
+		return a.readSkillGeneration(ctx, scope, row, now)
 	}
 	in, quote, points, version, err := a.authoring.prepare(ctx, scope, row)
 	if err != nil || quote.InputHash != row.InputHash || quote.ProfileDigest != row.ProfileDigest || points != row.MaximumPoints {
-		if row.State == "READY" {
-			return a.readSkillGeneration(ctx, scope, row, now)
-		}
-		return row, aiworkbench.ErrProposalStale
-	}
-	if row.State == "QUOTED" {
-		row, err = a.store.ConfirmAuthoring(ctx, scope, row, now, now.Add(in.Profile.DeadlineBound))
-		if err != nil || row.State != "READY" || row.Deadline == nil {
-			return row, err
-		}
+		return a.readSkillGeneration(ctx, scope, row, now)
 	}
 	bounded, cancel := context.WithDeadline(ctx, *row.Deadline)
 	defer cancel()
@@ -614,10 +559,6 @@ func (a *aiWorkbenchApplication) handleSkillAuthoring(c *gin.Context, ctx contex
 		}
 		workbenchReply(c, 200, view)
 		return nil
-	case "skill-authoring-quote":
-		return a.quoteSkillAuthoring(c, ctx, scope, conversation, member)
-	case "skill-authoring-preview":
-		return a.previewSkillAuthoring(c, ctx, scope, conversation, member)
 	case "skill-authoring-list":
 		rows, err := a.store.AuthoringDrafts(ctx, scope, conversation, member)
 		if err != nil {
@@ -651,8 +592,8 @@ func (a *aiWorkbenchApplication) handleSkillAuthoring(c *gin.Context, ctx contex
 	}
 	var row wbstore.AuthoringDraft
 	var err error
-	if action == "skill-authoring-confirm" {
-		row, err = a.confirmSkillAuthoring(c, ctx, scope, conversation, member)
+	if action == "skill-authoring-start" {
+		row, err = a.startSkillAuthoring(c, ctx, scope, conversation, member)
 	} else if action == "skill-authoring-recover-generation" {
 		row, err = a.recoverSkillGeneration(c, ctx, scope, conversation, member)
 	} else {
@@ -665,11 +606,6 @@ func (a *aiWorkbenchApplication) handleSkillAuthoring(c *gin.Context, ctx contex
 		return aiworkbench.ErrNotFound
 	}
 	switch action {
-	case "skill-authoring-generate":
-		if workbenchEmptyBody(c) != nil {
-			return aiworkbench.ErrInvalid
-		}
-		row, err = a.generateSkillAuthoring(ctx, scope, row)
 	case "skill-authoring-save", "skill-authoring-save-package", "skill-authoring-save-recover":
 		if action == "skill-authoring-save-recover" && workbenchEmptyBody(c) != nil {
 			return aiworkbench.ErrInvalid

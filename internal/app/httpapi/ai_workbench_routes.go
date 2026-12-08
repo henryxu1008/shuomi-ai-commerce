@@ -238,9 +238,9 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusRequestEntityTooLarge, "CONTENT_EVIDENCE_TOO_LARGE"
 	case errors.Is(err, agent.ErrContentInputLimit):
 		status, code = http.StatusRequestEntityTooLarge, "CONTENT_INPUT_TOO_LARGE"
-	case errors.Is(err, agent.ErrContentQuoteLimit):
+	case errors.Is(err, agent.ErrContentQuoteLimit), errors.Is(err, aicapability.ErrTextBudgetInsufficient):
 		status, code = http.StatusConflict, "CONTENT_QUOTE_LIMIT"
-	case errors.As(err, &points) && points != nil && points.RequiredMicropoints > 0:
+	case pointsUnavailable(err), errors.As(err, &points) && points != nil && points.RequiredMicropoints > 0:
 		status, code = http.StatusConflict, "CONTENT_POINTS_INSUFFICIENT"
 	case messageRejected && errors.As(err, &recentProductHistory):
 		status, code = http.StatusRequestEntityTooLarge, "PRODUCT_RECENT_HISTORY_AVAILABLE"
@@ -269,7 +269,7 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 	if code == "SCHEDULE_COMMAND_REJECTED" {
 		body["commandAccepted"] = false
 	}
-	if code == "CONTENT_POINTS_INSUFFICIENT" {
+	if code == "CONTENT_POINTS_INSUFFICIENT" && points != nil {
 		body["requiredMicropoints"] = strconv.FormatInt(points.RequiredMicropoints, 10)
 	}
 	if messageRejected {
@@ -295,23 +295,23 @@ func workbenchReply(c *gin.Context, status int, value any) {
 }
 
 type workbenchMessageBody struct {
-	EstimateConfirmation    *aiworkbench.EstimateConfirmation `json:"estimateConfirmation,omitempty"`
-	RecentProductHistory    *aiworkbench.ProductHistoryRange  `json:"recentProductHistory,omitempty"`
-	UseRecentProjectHistory bool                              `json:"useRecentProjectHistory,omitempty"`
-	ShortDescriptionPilot   bool                              `json:"shortDescriptionPilot,omitempty"`
-	TextSkill               *aiworkbench.TextSkillSelection   `json:"textSkill,omitempty"`
-	TaskSelection           *aiworkbench.TaskSelection        `json:"taskSelection,omitempty"`
-	StoreChoice             *aiworkbench.StoreChoiceInput     `json:"storeChoice,omitempty"`
-	Content                 string                            `json:"content"`
-	OperationID             string                            `json:"operationId"`
-	TargetPlatform          string                            `json:"targetPlatform"`
-	TemplateID              string                            `json:"templateId,omitempty"`
-	TemplateRevision        string                            `json:"templateRevision,omitempty"`
-	KnowledgeBaseID         string                            `json:"knowledgeBaseId,omitempty"`
+	BudgetVersion           string                           `json:"budgetVersion,omitempty"`
+	RecentProductHistory    *aiworkbench.ProductHistoryRange `json:"recentProductHistory,omitempty"`
+	UseRecentProjectHistory bool                             `json:"useRecentProjectHistory,omitempty"`
+	ShortDescriptionPilot   bool                             `json:"shortDescriptionPilot,omitempty"`
+	TextSkill               *aiworkbench.TextSkillSelection  `json:"textSkill,omitempty"`
+	TaskSelection           *aiworkbench.TaskSelection       `json:"taskSelection,omitempty"`
+	StoreChoice             *aiworkbench.StoreChoiceInput    `json:"storeChoice,omitempty"`
+	Content                 string                           `json:"content"`
+	OperationID             string                           `json:"operationId"`
+	TargetPlatform          string                           `json:"targetPlatform"`
+	TemplateID              string                           `json:"templateId,omitempty"`
+	TemplateRevision        string                           `json:"templateRevision,omitempty"`
+	KnowledgeBaseID         string                           `json:"knowledgeBaseId,omitempty"`
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{EstimateConfirmation: b.EstimateConfirmation, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }
@@ -409,7 +409,6 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		}
 		card.UsageOnly = profile.BillingMode == aicapability.ModelUsageOnly
 		if model.Capacity.UsesEstimate() {
-			expectedLimits.ModelCalls = 1
 			if model.MaximumMicropoints > 0 {
 				card.EstimatedMicropoints = strconv.FormatInt(model.EstimatedMicropoints, 10)
 				card.MaximumMicropoints = strconv.FormatInt(model.MaximumMicropoints, 10)
@@ -431,6 +430,14 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		}
 	}
 	if p.Kind == aiworkbench.ContentTaskKind {
+		if !card.ShortDescriptionPilot && !p.WorkbenchContextRef.Absent() && card.ExecutionAuthorized {
+			var limitsErr error
+			expectedLimits, limitsErr = a.proposalGenerationLimits(ctx, p)
+			if limitsErr != nil {
+				card.ExecutionAuthorized = false
+				card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
+			}
+		}
 		card.MaximumTokens = p.ExecutionLimits.Tokens
 		if !card.UsageOnly {
 			card.MaximumCostMicros = p.ExecutionLimits.CostMicros
@@ -439,7 +446,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		card.MaximumSteps = p.ExecutionLimits.Steps
 		card.MaximumModelCalls = p.ExecutionLimits.ModelCalls
 		card.MaximumRuntimeSeconds = int64(p.ExecutionLimits.Runtime / time.Second)
-		if p.ExecutionLimits != expectedLimits {
+		if card.ExecutionAuthorized && p.ExecutionLimits != expectedLimits {
 			card.ExecutionAuthorized = false
 			card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
 		}
@@ -468,12 +475,11 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"POST", workbenchChatBase + "/:conversation_id/turns/:turn_key/recover", authz.PermissionWorkbenchChatUse, "chat-turn-recover", 2 * time.Minute},
 		{"GET", workbenchChatBase + "/skill-authoring", authz.PermissionWorkbenchChatUse, "skill-authoring-catalog", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/skill-authoring", authz.PermissionWorkbenchChatRead, "skill-authoring-list", 15 * time.Second},
-		{"POST", workbenchChatBase + "/:conversation_id/skill-authoring/quote", authz.PermissionWorkbenchChatUse, "skill-authoring-quote", 15 * time.Second},
-		{"POST", workbenchChatBase + "/:conversation_id/skill-authoring/preview", authz.PermissionWorkbenchChatUse, "skill-authoring-preview", 15 * time.Second},
-		{"POST", workbenchChatBase + "/:conversation_id/skill-authoring/:authoring_key/confirm", authz.PermissionWorkbenchChatUse, "skill-authoring-confirm", 2 * time.Minute},
+
+		{"POST", workbenchChatBase + "/:conversation_id/skill-authoring/:authoring_key/start", authz.PermissionWorkbenchChatUse, "skill-authoring-start", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/skill-authoring/:authoring_key/recover-generation", authz.PermissionWorkbenchChatUse, "skill-authoring-recover-generation", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/skill-authoring/validate", authz.PermissionWorkbenchChatUse, "skill-authoring-validate", 15 * time.Second},
-		{"POST", workbenchChatBase + "/:conversation_id/skill-authoring/:authoring_key/generate", authz.PermissionWorkbenchChatUse, "skill-authoring-generate", 2 * time.Minute},
+
 		{"POST", workbenchChatBase + "/:conversation_id/skill-authoring/:authoring_key/save", authz.PermissionWorkbenchChatUse, "skill-authoring-save", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/skill-authoring/:authoring_key/save-package", authz.PermissionWorkbenchChatUse, "skill-authoring-save-package", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/skill-authoring/:authoring_key/recover-save", authz.PermissionWorkbenchChatUse, "skill-authoring-save-recover", 15 * time.Second},
@@ -536,7 +542,7 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					a.publicSearch(c, ctx, scope)
 				case "chat-turn-submit", "chat-turn-read", "chat-turn-recover":
 					a.chatTurn(c, ctx, scope, spec.action)
-				case "skill-authoring-catalog", "skill-authoring-list", "skill-authoring-quote", "skill-authoring-preview", "skill-authoring-confirm", "skill-authoring-recover-generation", "skill-authoring-validate", "skill-authoring-generate", "skill-authoring-save", "skill-authoring-save-package", "skill-authoring-save-recover":
+				case "skill-authoring-catalog", "skill-authoring-list", "skill-authoring-start", "skill-authoring-recover-generation", "skill-authoring-validate", "skill-authoring-save", "skill-authoring-save-package", "skill-authoring-save-recover":
 					a.skillAuthoring(c, ctx, scope, spec.action)
 				case "subject-read":
 					a.readTaskSubject(c, ctx)

@@ -192,9 +192,12 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	preview, _ := ctx.Value(workbenchQuoteKey{}).(workbenchQuote)
 	if preview.ref == workbench && preview.key == key && preview.binding == binding {
 		input.DynamicTextCapacity = preview.dynamicTextCapacity
+		if preview.generationLimits.Valid() {
+			input.Request.Limits = preview.generationLimits
+		}
 		if preview.dynamicTextCapacity.UsesEstimate() {
+			input.Request.BudgetVersion = preview.budgetVersion
 			input.Request.EstimatedTextApproval = preview.estimatedTextApproval
-			input.Request.Limits.ModelCalls = 1
 		}
 	}
 	existing, found, readErr := a.store.Lookup(ctx, input.Scope, binding, key)
