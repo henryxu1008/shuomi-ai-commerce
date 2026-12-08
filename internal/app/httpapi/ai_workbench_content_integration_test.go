@@ -526,7 +526,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			require.Equal(t, baselineCalls, calls.Load())
 			require.Equal(t, baselineLedger, snapshotOwnedChannelPointLedger(t, f.owner))
 			message.BudgetVersion = aicapability.AuthorizedTextBudgetVersion
-			var result struct{ ProposalID string }
+			var result struct {
+				ProposalID string
+				Proposal   workbenchProposalCard
+			}
 			require.NoError(t, json.Unmarshal(call("POST", path, key, message, 200), &result))
 			require.NotEmpty(t, result.ProposalID)
 			owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
@@ -548,6 +551,15 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			proposal, err := app.store.GetProposal(ctx, owner, result.ProposalID)
 			require.NoError(t, err)
 			require.Equal(t, &factsSelection, proposal.Selection())
+			if qwenEstimate {
+				fact, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, command.PlannerInvocationID)
+				require.NoError(t, err)
+				require.Equal(t, model.Budget.TokensRemaining-int64(fact.TotalTokens), proposal.ExecutionLimits.Tokens)
+				require.Equal(t, model.Budget.CostMicrosRemaining-fact.EstimatedCostMicros, proposal.ExecutionLimits.CostMicros)
+				require.True(t, result.Proposal.ExecutionAuthorized, result.Proposal.ModeUnavailableReason)
+				require.Equal(t, proposal.ExecutionLimits.Tokens, result.Proposal.MaximumTokens)
+				require.Equal(t, proposal.ExecutionLimits.CostMicros, result.Proposal.MaximumCostMicros)
+			}
 			replay := call("POST", path, key, message, 200)
 			require.Contains(t, string(replay), result.ProposalID)
 			require.Equal(t, baselineCalls+1, calls.Load(), "replaying the same request must only read the saved proposal")
@@ -572,7 +584,29 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 					before := snapshotOwnedChannelPointLedger(t, f.owner)
 					setPlanningProfile(legacy)
 					require.Contains(t, string(call("POST", confirm, confirmKey, nil, 409)), "PROPOSAL_STALE")
+					spent, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, command.PlannerInvocationID)
+					require.NoError(t, err)
+					exhausted := model
+					exhausted.Budget.TokensRemaining = int64(spent.TotalTokens)
+					exhaustedProfile, err := exhausted.Encode()
+					require.NoError(t, err)
+					setPlanningProfile(exhaustedProfile)
+					require.Contains(t, string(call("POST", confirm, confirmKey, nil, 409)), "CONTENT_QUOTE_LIMIT")
 					setPlanningProfile(command.ModelProfile)
+					reservation, err := a.points.InspectModelInvocationReservation(actor, owner.OrganizationID, command.PlannerInvocationID)
+					require.NoError(t, err)
+					setReservationState := func(state string) {
+						update := f.owner.Exec(`UPDATE saas_organization_resource_reservations SET state = ?
+							WHERE organization_id = ? AND reservation_id = ?`, state, owner.OrganizationID, reservation.ReservationID)
+						require.NoError(t, update.Error)
+						require.EqualValues(t, 1, update.RowsAffected)
+					}
+					setReservationState("reconciliation_required")
+					require.Contains(t, string(call("POST", confirm, confirmKey, nil, 503)), "DEPENDENCY_UNAVAILABLE")
+					pending, err := a.points.InspectModelInvocationReservation(actor, owner.OrganizationID, command.PlannerInvocationID)
+					require.NoError(t, err)
+					require.Equal(t, "reconciliation_required", pending.State)
+					setReservationState(reservation.State)
 					require.Equal(t, baselineCalls+1, calls.Load())
 					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
 				}
@@ -585,6 +619,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				snapshot, err := a.configuration.LoadSnapshot(actor, agent.Scope{OrganizationID: "B", ActorID: "admin"}, task.ConfigurationSnapshotRef)
 				require.NoError(t, err)
 				require.Equal(t, executionModel.Capacity, snapshot.DynamicTextCapacity)
+				if qwenEstimate {
+					require.Equal(t, proposal.ExecutionLimits, snapshot.Request.Limits, "the Run must enforce the same remainder shown before confirmation")
+				}
 				var reviewed struct{ Task workbenchTaskView }
 				require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+task.ID+"/review", uuid.NewString(), nil, 200), &reviewed))
 				result := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)

@@ -67,16 +67,18 @@ func (p *workbenchPlanner) dynamicPlanningBudget(ctx context.Context, identity a
 		return aicapability.TextBudgetRequest{}, orgresource.ErrInsufficientBalance
 	}
 	tokens := route.Profile.MaximumPromptTokens + route.Profile.MaximumCompletionTokens
+	var modelCalls int
 	if route.TextCapacity.UsesEstimate() {
 		limits := p.agent.config.Limits
 		if !limits.Valid() || limits.Currency != route.Profile.Currency {
 			return aicapability.TextBudgetRequest{}, aiworkbench.ErrUnavailable
 		}
-		tokens, cost = limits.Tokens, limits.CostMicros
+		tokens, cost, modelCalls = limits.Tokens, limits.CostMicros, limits.ModelCalls
 	}
 	return aicapability.TextBudgetRequest{
 		Capacity: route.TextCapacity, MinimumOutput: 128, DesiredOutput: 768,
 		TokensRemaining:     tokens,
 		CostMicrosRemaining: cost, PointsRemaining: points,
+		ModelCallsRemaining: modelCalls,
 	}, nil
 }

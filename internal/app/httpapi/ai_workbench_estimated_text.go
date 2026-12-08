@@ -23,23 +23,81 @@ func authorizedBudgetStartRequired(frozen *aiworkbench.FrozenScope, work aiworkb
 		!work.ShortDescriptionPilot && work.TextSkill == nil && len(work.ChatImages) == 0
 }
 
-// Check the frozen parent too: planning and generation can use different pricing contracts.
+// The parent reference can carry an estimated budget even when the generation
+// model uses fixed pricing. Both stages must share that parent's allowance.
+func (a *aiWorkbenchApplication) readPlanningBudget(ctx context.Context, owner aiworkbench.Scope, ref agent.WorkbenchContextRef) (aiworkbench.PlanningCommand, aicapability.TextProfileSnapshot, error) {
+	command, err := a.store.GetCommand(ctx, owner, ref.CommandKey)
+	if err != nil || command.ScopeRef() != ref {
+		return command, aicapability.TextProfileSnapshot{}, aiworkbench.ErrUnavailable
+	}
+	planned, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+	if err != nil {
+		return command, planned, aiworkbench.ErrUnavailable
+	}
+	if planned.Budget.Capacity.UsesEstimate() && planned.Version != aicapability.AuthorizedTextBudgetVersion {
+		return command, planned, aiworkbench.ErrProposalStale
+	}
+	return command, planned, nil
+}
+
 func (a *aiWorkbenchApplication) checkPlanningBudgetStart(ctx context.Context, owner aiworkbench.Scope, ref agent.WorkbenchContextRef) error {
 	if ref.Absent() {
 		return nil
 	}
-	command, err := a.store.GetCommand(ctx, owner, ref.CommandKey)
-	if err != nil || command.ScopeRef() != ref {
-		return aiworkbench.ErrUnavailable
+	_, _, err := a.readPlanningBudget(ctx, owner, ref)
+	return err
+}
+
+func (a *aiWorkbenchApplication) proposalGenerationLimits(ctx context.Context, p aiworkbench.ExecutionProposal) (agent.Limits, error) {
+	if p.WorkbenchContextRef.Absent() {
+		return a.agent.config.Limits, nil
 	}
-	planned, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+	command, planned, err := a.readPlanningBudget(ctx, p.Scope, p.WorkbenchContextRef)
 	if err != nil {
-		return aiworkbench.ErrUnavailable
+		return agent.Limits{}, err
 	}
-	if planned.Budget.Capacity.UsesEstimate() && planned.Version != aicapability.AuthorizedTextBudgetVersion {
-		return aiworkbench.ErrProposalStale
+	return a.agent.generationLimitsAfterPlanning(ctx, command, planned)
+}
+
+func (a *productAgentApplication) generationLimitsAfterPlanning(ctx context.Context, command aiworkbench.PlanningCommand, planned aicapability.TextProfileSnapshot) (agent.Limits, error) {
+	limits := a.config.Limits
+	if !planned.Budget.Capacity.UsesEstimate() {
+		return limits, nil
 	}
-	return nil
+	if planned.Version != aicapability.AuthorizedTextBudgetVersion || a.config.Ledger == nil || a.points == nil {
+		return agent.Limits{}, aiworkbench.ErrUnavailable
+	}
+	fact, err := a.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.PlannerInvocationID)
+	if err != nil || fact.InvocationID != command.PlannerInvocationID || fact.TenantID != command.Scope.OrganizationID ||
+		fact.UserID != command.Scope.ActorID || fact.MemberID != command.MemberID || fact.InputHash != command.InputHash ||
+		fact.Operation != aicapability.OperationAIWorkbenchChatPlan || fact.BillingMode != aicapability.ModelPlatformPoints ||
+		fact.TextEstimate.Capacity != planned.Budget.Capacity || fact.Outcome != aicapability.InvocationSucceeded ||
+		!fact.UsageKnown || !fact.EstimatedCostKnown || fact.TotalTokens <= 0 || fact.EstimatedCostMicros < 0 ||
+		fact.Currency != limits.Currency || fact.Currency != planned.Profile.Currency {
+		return agent.Limits{}, aiworkbench.ErrUnavailable
+	}
+	// A terminal provider fact can precede Resource settlement. Retain any open
+	// hold and stop generation until the original owner confirms settlement.
+	reservation, err := a.points.InspectModelInvocationReservation(ctx, command.Scope.OrganizationID, command.PlannerInvocationID)
+	if err != nil || reservation.OrganizationID != fact.TenantID || reservation.InvocationID != fact.InvocationID ||
+		reservation.MemberID != fact.MemberID || reservation.State != "committed" || reservation.SettledAt == nil || reservation.SettledAt.IsZero() {
+		return agent.Limits{}, aiworkbench.ErrUnavailable
+	}
+	return remainingEstimatedGenerationLimits(limits, planned.Budget, fact)
+}
+
+func remainingEstimatedGenerationLimits(limits agent.Limits, budget aicapability.TextBudgetRequest, fact aicapability.InvocationRecord) (agent.Limits, error) {
+	tokens := min(limits.Tokens, budget.TokensRemaining)
+	cost := min(limits.CostMicros, budget.CostMicrosRemaining)
+	calls := min(limits.ModelCalls, budget.ModelCallsRemaining)
+	if !limits.Valid() || calls <= 1 || fact.TotalTokens <= 0 || fact.EstimatedCostMicros < 0 ||
+		int64(fact.TotalTokens) >= tokens || fact.EstimatedCostMicros >= cost {
+		return agent.Limits{}, aicapability.ErrTextBudgetInsufficient
+	}
+	limits.Tokens = tokens - int64(fact.TotalTokens)
+	limits.CostMicros = cost - fact.EstimatedCostMicros
+	limits.ModelCalls = 1
+	return limits, nil
 }
 
 func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner aiworkbench.Scope, request agent.Request) error {
@@ -65,13 +123,11 @@ func authorizeTextBudget(version string, quote aicapability.TextQuote) (string, 
 }
 
 func (a *productAgentApplication) estimateContentDecision(ctx context.Context, identity agent.ExecutionIdentity, binding agent.Binding,
-	selection reviewproposal.ContentSelection, goal string, workContext any, model aicapability.TextProfileSnapshot) (aicapability.TextQuote, json.RawMessage, error) {
+	selection reviewproposal.ContentSelection, goal string, workContext any, model aicapability.TextProfileSnapshot, limits agent.Limits) (aicapability.TextQuote, json.RawMessage, error) {
 	evidence, err := a.workbenchCanonicalText(ctx, identity, binding)
 	if err != nil {
 		return aicapability.TextQuote{}, nil, err
 	}
-	limits := a.config.Limits
-	limits.ModelCalls = 1
 	if limits.Currency != model.Profile.Currency {
 		return aicapability.TextQuote{}, nil, aiworkbench.ErrUnavailable
 	}

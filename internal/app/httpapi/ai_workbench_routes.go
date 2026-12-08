@@ -409,7 +409,6 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		}
 		card.UsageOnly = profile.BillingMode == aicapability.ModelUsageOnly
 		if model.Capacity.UsesEstimate() {
-			expectedLimits.ModelCalls = 1
 			if model.MaximumMicropoints > 0 {
 				card.EstimatedMicropoints = strconv.FormatInt(model.EstimatedMicropoints, 10)
 				card.MaximumMicropoints = strconv.FormatInt(model.MaximumMicropoints, 10)
@@ -431,6 +430,14 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		}
 	}
 	if p.Kind == aiworkbench.ContentTaskKind {
+		if !card.ShortDescriptionPilot && !p.WorkbenchContextRef.Absent() && card.ExecutionAuthorized {
+			var limitsErr error
+			expectedLimits, limitsErr = a.proposalGenerationLimits(ctx, p)
+			if limitsErr != nil {
+				card.ExecutionAuthorized = false
+				card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
+			}
+		}
 		card.MaximumTokens = p.ExecutionLimits.Tokens
 		if !card.UsageOnly {
 			card.MaximumCostMicros = p.ExecutionLimits.CostMicros
@@ -439,7 +446,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		card.MaximumSteps = p.ExecutionLimits.Steps
 		card.MaximumModelCalls = p.ExecutionLimits.ModelCalls
 		card.MaximumRuntimeSeconds = int64(p.ExecutionLimits.Runtime / time.Second)
-		if p.ExecutionLimits != expectedLimits {
+		if card.ExecutionAuthorized && p.ExecutionLimits != expectedLimits {
 			card.ExecutionAuthorized = false
 			card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
 		}

@@ -40,6 +40,7 @@ func (a *productAgentApplication) authorizeWorkbenchReview(ctx context.Context, 
 
 type workbenchQuoteKey struct{}
 type workbenchQuote struct {
+	generationLimits       agent.Limits
 	budgetVersion          string
 	estimatedTextApproval  string
 	ref                    agent.WorkbenchContextRef

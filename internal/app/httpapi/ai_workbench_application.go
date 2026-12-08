@@ -940,6 +940,10 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		selection = c.WorkScope.TaskSelection.Parameters
 	}
 	planned, planErr := aicapability.DecodeTextProfileSnapshot(c.ModelProfile)
+	limits, err := p.agent.generationLimitsAfterPlanning(ctx, c, planned)
+	if err != nil {
+		return aiworkbench.ExecutionProposal{}, err
+	}
 	planningProfile := planned.Profile
 	sharedSellingPoints := planErr == nil && planningProfile.ProjectSellingPointsOperation() == aicapability.OperationAIWorkbenchChatPlan
 	if sharedSellingPoints {
@@ -998,11 +1002,11 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		if err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
-		budget, err := p.agent.previewDynamicContentBudget(ctx, identity, contentCapacity, p.agent.config.Limits, selection)
+		budget, err := p.agent.previewDynamicContentBudget(ctx, identity, contentCapacity, limits, selection)
 		if err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
-		if err := texteino.CheckProjectSellingPointsQuote(identity, binding, profile, p.agent.config.Limits,
+		if err := texteino.CheckProjectSellingPointsQuote(identity, binding, profile, limits,
 			selection, goal, workContext, evidence, budget); err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
@@ -1017,7 +1021,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 			return aiworkbench.ExecutionProposal{}, err
 		}
 		identity := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
-		quote, _, err := p.agent.estimateContentDecision(ctx, identity, binding, selection, goal, workContext, model)
+		quote, _, err := p.agent.estimateContentDecision(ctx, identity, binding, selection, goal, workContext, model, limits)
 		if err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
@@ -1049,10 +1053,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		proposal.Kind = aiworkbench.ContentTaskKind
 		proposal.ContextKind = binding.ContextKind
 		proposal.ContentSelection = selection
-		proposal.ExecutionLimits = p.agent.config.Limits
-		if model.Capacity.UsesEstimate() {
-			proposal.ExecutionLimits.ModelCalls = 1
-		}
+		proposal.ExecutionLimits = limits
 		if c.WorkScope.ShortDescriptionPilot {
 			if mode.Mode != agent.ModeDefault || profile.PromptVersion != agentconfig.ShortDescriptionPilotPromptVersion {
 				return aiworkbench.ExecutionProposal{}, aiworkbench.ErrUnavailable
@@ -1164,9 +1165,6 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			return aiworkbench.PreparedTask{}, err
 		}
 		frozen = scope
-		if err := x.workbench.checkPlanningBudgetStart(ctx, p.Scope, p.WorkbenchContextRef); err != nil {
-			return aiworkbench.PreparedTask{}, err
-		}
 	}
 	if _, err := agentconfig.ParseModeRevision(p.ObservedModeRevision); err != nil {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
@@ -1211,6 +1209,12 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	}
 	requestCtx := ctx
 	limits := a.config.Limits
+	if x.workbench != nil && !p.WorkbenchContextRef.Absent() {
+		limits, err = x.workbench.proposalGenerationLimits(ctx, p)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+	}
 	estimate := modelSnapshot.Capacity.UsesEstimate()
 	if estimate {
 		if modelSnapshot.Version != aicapability.AuthorizedTextBudgetVersion || x.workbench == nil || x.workbench.plan == nil || modelSnapshot.EstimateApproval == "" || modelSnapshot.MaximumMicropoints <= 0 ||
@@ -1221,7 +1225,6 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			(!managedProject || !a.config.ProjectContentADK && !a.config.UnifiedTextAgentADK) {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 		}
-		limits.ModelCalls = 1
 		manualOnly = true
 	}
 	if profile.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
@@ -1302,7 +1305,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		quote, evidence, err := a.estimateContentDecision(ctx, identity, binding, p.ContentSelection, p.GoalSummary, workContext, modelSnapshot)
+		quote, evidence, err := a.estimateContentDecision(ctx, identity, binding, p.ContentSelection, p.GoalSummary, workContext, modelSnapshot, limits)
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
@@ -1328,6 +1331,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			dynamicTextCapacity:   modelSnapshot.Capacity,
 			estimatedTextApproval: estimateApproval,
 			budgetVersion:         modelSnapshot.Version,
+			generationLimits:      limits,
 		})
 	}
 	var manual []bool

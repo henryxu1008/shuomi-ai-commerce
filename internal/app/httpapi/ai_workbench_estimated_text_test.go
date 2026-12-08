@@ -5,7 +5,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	wbstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
@@ -36,5 +38,32 @@ func TestRetiredSkillQuoteCannotGenerate(t *testing.T) {
 	_, err := app.generateSkillAuthoring(context.Background(), aiworkbench.Scope{}, row)
 	if !errors.Is(err, aiworkbench.ErrProposalStale) {
 		t.Fatalf("unconfirmed legacy skill quote must not enter the generator, got %v", err)
+	}
+}
+
+func TestEstimatedGenerationUsesOnlyTheRemainingPlanningBudget(t *testing.T) {
+	limits := agent.Limits{Steps: 8, ModelCalls: 5, Tokens: 1000, CostMicros: 100, Currency: "CNY", Runtime: time.Minute}
+	budget := aicapability.TextBudgetRequest{ModelCallsRemaining: 2, TokensRemaining: 900, CostMicrosRemaining: 95}
+	planning := aicapability.InvocationRecord{TotalTokens: 400, EstimatedCostMicros: 60}
+	remaining, err := remainingEstimatedGenerationLimits(limits, budget, planning)
+	if err != nil || remaining.Tokens != 500 || remaining.CostMicros != 35 || remaining.ModelCalls != 1 {
+		t.Fatalf("generation received the wrong remainder: %+v, %v", remaining, err)
+	}
+	for _, quote := range []agent.Quote{
+		{Known: true, Currency: "CNY", Tokens: 600, CostMicros: 30},
+		{Known: true, Currency: "CNY", Tokens: 500, CostMicros: 36},
+	} {
+		var generation agent.Usage
+		if stop := generation.Reserve(limits, quote); stop != "" {
+			t.Fatalf("fixture must fit an independent allowance: %v", stop)
+		}
+		generation = agent.Usage{}
+		if stop := generation.Reserve(remaining, quote); stop == "" {
+			t.Fatalf("generation exceeded the two-stage allowance: %+v", quote)
+		}
+	}
+	budget.ModelCallsRemaining = 1
+	if _, err := remainingEstimatedGenerationLimits(limits, budget, planning); !errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
+		t.Fatalf("one frozen call was already spent on planning: %v", err)
 	}
 }

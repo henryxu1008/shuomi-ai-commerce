@@ -64,6 +64,7 @@ type TextBudgetRequest struct {
 	TokensRemaining     int64
 	CostMicrosRemaining int64
 	PointsRemaining     int64
+	ModelCallsRemaining int `json:",omitempty"`
 }
 
 type EffectiveTextBudget struct {
