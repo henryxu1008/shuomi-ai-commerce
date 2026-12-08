@@ -139,13 +139,13 @@ func migrateCommercialOwnerSchema(commercialDB *gorm.DB) error {
 	return nil
 }
 
-func grantCommercialRuntimeAccess(db interface{ Exec(string, ...any) *gorm.DB }) error {
+func grantCommercialRuntimeAccess(tx *gorm.DB) error {
 	for _, grant := range commercialRuntimeGrants() {
-		if err := db.Exec(grant).Error; err != nil {
+		if err := tx.Exec(grant).Error; err != nil {
 			return err
 		}
 	}
-	return nil
+	return orgresourceadapter.GrantEstimatedTextRiskRuntimePermissions(tx)
 }
 
 func commercialRuntimeGrants() []string {
@@ -167,10 +167,6 @@ func commercialRuntimeGrants() []string {
 		`GRANT SELECT, INSERT, UPDATE ON TABLE public.saas_member_ai_point_limits, public.saas_member_ai_point_months TO commercial_owner_runtime`,
 		`GRANT SELECT, INSERT, UPDATE ON TABLE public.saas_member_resource_positions TO commercial_owner_runtime`,
 		`GRANT SELECT, INSERT ON TABLE public.saas_organization_resource_source_claims, public.saas_organization_resource_events, public.saas_organization_resource_audit_logs TO commercial_owner_runtime`,
-		`GRANT SELECT ON TABLE public.saas_model_text_risk_controls TO commercial_owner_runtime`,
-		`GRANT UPDATE (tripped) ON TABLE public.saas_model_text_risk_controls TO commercial_owner_runtime`,
-		`GRANT SELECT, INSERT ON TABLE public.saas_model_text_risk_holds TO commercial_owner_runtime`,
-		`GRANT UPDATE (closed_at, platform_micropoints) ON TABLE public.saas_model_text_risk_holds TO commercial_owner_runtime`,
 		`GRANT USAGE, SELECT ON SEQUENCE public.saas_organization_resource_audit_logs_id_seq TO commercial_owner_runtime`,
 	}
 }

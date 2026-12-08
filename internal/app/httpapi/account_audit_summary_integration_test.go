@@ -106,6 +106,7 @@ func TestAccountAuditSummaryCommittedOwnersPostgres(t *testing.T) {
 	} {
 		require.NoError(t, owner.Exec(sql).Error)
 	}
+	require.NoError(t, resourceadapter.GrantEstimatedTextRiskRuntimePermissions(owner))
 	runtimeDB, err := gorm.Open(postgres.Open(fmt.Sprintf("host=127.0.0.1 port=%d dbname=issue347 user=commercial_owner_runtime password=synthetic-summary-password sslmode=disable", connection.Port)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	runtimePool, err := runtimeDB.DB()

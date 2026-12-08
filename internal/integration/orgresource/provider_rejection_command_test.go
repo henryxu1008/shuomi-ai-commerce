@@ -69,6 +69,7 @@ func prepareRecoveryCommandRoles(t *testing.T, resource, native *gorm.DB) (map[s
 		require.NoError(t, resource.Exec("GRANT SELECT,INSERT ON "+table+" TO commercial_owner_runtime").Error)
 	}
 	require.NoError(t, resource.Exec("GRANT USAGE,SELECT ON SEQUENCE saas_organization_resource_audit_logs_id_seq TO commercial_owner_runtime").Error)
+	require.NoError(t, GrantEstimatedTextRiskRuntimePermissions(resource))
 	return connections[0], connections[1]
 }
 

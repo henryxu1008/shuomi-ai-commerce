@@ -111,6 +111,7 @@ func newKnowledgeApplicationFixture(t *testing.T) *knowledgeApplicationFixture {
 		require.NoError(t, commercial.Exec("GRANT INSERT ON public."+table+" TO commercial_owner_runtime").Error)
 	}
 	require.NoError(t, commercial.Exec("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO commercial_owner_runtime").Error)
+	require.NoError(t, resourceadapter.GrantEstimatedTextRiskRuntimePermissions(commercial))
 	limit, err := resourceadapter.NewGormMemberLimitRepository(commercial, resourceadapter.TransactionConfig{})
 	require.NoError(t, err)
 	_, err = limit.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{UnitVersion: "ai-micropoint-v1", OrganizationID: "B", MemberID: "grant-B", ActorID: "admin", OperationID: "synthetic-limit", Target: 10000000})

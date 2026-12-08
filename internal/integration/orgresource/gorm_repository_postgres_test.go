@@ -169,14 +169,7 @@ func TestPostgresResourceRuntimeMonthlyLimitPermissions(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = runtimePool.Close() })
 	require.Error(t, VerifyRuntimePermissions(ctx, runtimeDB), "a prepared estimate schema requires its scoped grants")
-	for _, statement := range []string{
-		`GRANT SELECT ON TABLE saas_model_text_risk_controls TO commercial_owner_runtime`,
-		`GRANT UPDATE (tripped) ON TABLE saas_model_text_risk_controls TO commercial_owner_runtime`,
-		`GRANT SELECT, INSERT ON TABLE saas_model_text_risk_holds TO commercial_owner_runtime`,
-		`GRANT UPDATE (closed_at, platform_micropoints) ON TABLE saas_model_text_risk_holds TO commercial_owner_runtime`,
-	} {
-		require.NoError(t, owner.Exec(statement).Error)
-	}
+	require.NoError(t, GrantEstimatedTextRiskRuntimePermissions(owner))
 	require.NoError(t, VerifyRuntimePermissions(ctx, runtimeDB))
 	t.Run("estimated_text_reservation_and_settlement", func(t *testing.T) {
 		now := time.Now().UTC().Truncate(time.Microsecond)

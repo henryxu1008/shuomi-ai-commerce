@@ -9,6 +9,17 @@ import (
 
 const RuntimeRole = "commercial_owner_runtime"
 
+// GrantEstimatedTextRiskRuntimePermissions is used by the schema owner after
+// creating the risk tables, in the same transaction as their preparation.
+func GrantEstimatedTextRiskRuntimePermissions(tx *gorm.DB) error {
+	return tx.Exec(`
+GRANT SELECT ON TABLE public.saas_model_text_risk_controls TO commercial_owner_runtime;
+GRANT UPDATE (tripped) ON TABLE public.saas_model_text_risk_controls TO commercial_owner_runtime;
+GRANT SELECT, INSERT ON TABLE public.saas_model_text_risk_holds TO commercial_owner_runtime;
+GRANT UPDATE (closed_at, platform_micropoints) ON TABLE public.saas_model_text_risk_holds TO commercial_owner_runtime;
+`).Error
+}
+
 // The role is shared with the existing commercial owner. This check admits
 // only the resource owner's required DML on its own tables, not arbitrary
 // subscription/billing grants. It never grants, migrates, or changes a role.
