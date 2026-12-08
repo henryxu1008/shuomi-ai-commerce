@@ -2,11 +2,25 @@ package aicapability
 
 const (
 	GRSaiProductImageModel          = "gpt-image-2.6"
+	GRSaiFlareProductImageModel     = "gpt-image-2.5-flare"
 	GRSaiProductImageProtocol       = "grsai-product-image-async-v1"
 	GRSaiProductImageBaseURL        = "https://grsaiapi.com"
 	GRSaiProductImageChinaBaseURL   = "https://grsai.dakka.com.cn"
 	GRSaiProductImageMaxSourceBytes = 3 << 20
 )
+
+// GRSaiProductImageReferenceLimit is the admitted application limit for the
+// asynchronous enterprise route. A zero limit rejects an unknown model.
+func GRSaiProductImageReferenceLimit(model string) int {
+	switch model {
+	case GRSaiProductImageModel:
+		return 1
+	case GRSaiFlareProductImageModel:
+		return 3
+	default:
+		return 0
+	}
+}
 
 func GRSaiProductImageRegion(baseURL string) string {
 	switch baseURL {

@@ -86,7 +86,7 @@ type toapisProductImageTasks struct {
 	reference string
 }
 
-func (p toapisProductImageTasks) StartProductImage(ctx context.Context, prompt string, _ []byte) (string, error) {
+func (p toapisProductImageTasks) StartProductImage(ctx context.Context, prompt string, _ ...[]byte) (string, error) {
 	id, err := p.client.Start(ctx, prompt, p.reference)
 	if errors.Is(err, toapis.ErrPreflight) {
 		return "", &imageagent.ProviderDispatchError{State: imageagent.ProviderRejectedBeforeEffect, Err: err}
@@ -104,8 +104,8 @@ type ownedProductImageTasks struct {
 	logger *logrus.Entry
 }
 
-func (p ownedProductImageTasks) StartProductImage(ctx context.Context, prompt string, source []byte) (string, error) {
-	id, err := p.Client.StartProductImage(ctx, prompt, source)
+func (p ownedProductImageTasks) StartProductImage(ctx context.Context, prompt string, sources ...[]byte) (string, error) {
+	id, err := p.Client.StartProductImage(ctx, prompt, sources...)
 	if errors.Is(err, grsai.ErrProductImagePreflight) {
 		return "", &imageagent.ProviderDispatchError{State: imageagent.ProviderRejectedBeforeEffect, Err: err}
 	}

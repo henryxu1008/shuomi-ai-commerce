@@ -147,7 +147,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
      </div>
     </div>:isProductImageChannel(selectedChannel.registration?.template)?<div className={styles.history}>
      <h3>商品主图</h3>
-     <p>{selectedChannel.registration?.template==="toapis-product-image-v1"?"在商品图片流程中可选择 gpt-image-2.6-flare。企业通过自己的 ToAPIs 账户付费。":"在商品图片流程中可选择 gpt-image-2.6。企业通过自己的 GRSai 账户付费。"}</p>
+     <p>{selectedChannel.registration?.template==="toapis-product-image-v1"?"在商品图片流程中可选择 gpt-image-2.6-flare。企业通过自己的 ToAPIs 账户付费。":"在商品图片流程中可选择 gpt-image-2.6 和 gpt-image-2.5-flare。企业通过自己的 GRSai 账户付费。"}</p>
     </div>:<div className={styles.history}>
      <h3>尚未关联模型</h3>
      {query.data?.canAttach&&selectedChannel.enabled&&(query.data.bindingTemplates.includes(selectedChannel.registration!.template)?<>

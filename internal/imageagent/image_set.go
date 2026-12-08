@@ -171,6 +171,9 @@ func (q ImageGenerationQuote) ProductImageReferenceLimit() int {
 	if q.UsesPlatformProductImageDefault() && q.Billing.OfficialTariff.IsReferenceImageEstimate() && estimate.Validate() == nil {
 		return min(estimate.MaximumReferenceImages, agentconfig.MaxSetSourceReferences)
 	}
+	if q.UsesProviderUsage() && q.Provider == "grsai" && q.Protocol == aicapability.GRSaiProductImageProtocol {
+		return aicapability.GRSaiProductImageReferenceLimit(q.Model)
+	}
 	return 1
 }
 

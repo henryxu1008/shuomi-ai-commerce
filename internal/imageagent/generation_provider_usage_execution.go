@@ -13,7 +13,7 @@ type ProviderUsageImageResult struct {
 }
 
 type ProviderUsageImageTasks interface {
-	StartProductImage(context.Context, string, []byte) (string, error)
+	StartProductImage(context.Context, string, ...[]byte) (string, error)
 	LookupProductImage(context.Context, string) (ProviderUsageImageResult, error)
 }
 
@@ -35,12 +35,14 @@ func quoteProviderUsageImage(p PreparedGenerationProvider, input SlotExecutionIn
 		!input.ImageSet.Source.OwnProduct || input.ImageSet.Source.ContextKind != ImageSourceListing ||
 		input.TargetPlatform != "product" || input.ImageSet.Target.Platform != "product" || input.ImageSet.Route == nil ||
 		input.ImageSet.MaxPoints != 0 || slot.Recipe == nil || slot.Recipe.Quote != q ||
-		len(slot.SourceAssetIDs) != 1 || len(slot.Recipe.References) != 1 {
+		len(slot.SourceAssetIDs) == 0 || len(slot.SourceAssetIDs) > q.ProductImageReferenceLimit() ||
+		len(slot.Recipe.References) != len(slot.SourceAssetIDs) {
 		return SlotUsageQuote{}, SlotUsageQuote{}, ErrBudgetQuoteUnavailable
 	}
-	ref := slot.Recipe.References[0]
-	if ref.AssetID != slot.SourceAssetIDs[0] || !validProviderUsageSource(ref) {
-		return SlotUsageQuote{}, SlotUsageQuote{}, ErrBudgetQuoteUnavailable
+	for i, ref := range slot.Recipe.References {
+		if ref.AssetID != slot.SourceAssetIDs[i] || !validProviderUsageSource(ref) {
+			return SlotUsageQuote{}, SlotUsageQuote{}, ErrBudgetQuoteUnavailable
+		}
 	}
 	maximum := UsageVector{Images: 1, ModelCalls: 1}
 	fingerprint := generationHash(struct {
@@ -67,7 +69,7 @@ func (e *GenerationExecution) generateProviderUsage(ctx context.Context, input S
 			return e.recordProviderUsagePreflightFailure(ctx, intent, err)
 		}
 	}
-	id, err := p.ProviderUsage.StartProductImage(ctx, prompt, input.SourceBytes)
+	id, err := p.ProviderUsage.StartProductImage(ctx, prompt, input.SourceReferences...)
 	if err != nil {
 		if ProviderDispatchStateOf(err) == ProviderRejectedBeforeEffect {
 			return e.recordProviderUsagePreflightFailure(ctx, intent, err)
@@ -163,11 +165,7 @@ func (e *GenerationExecution) RecoverProviderUsage(ctx context.Context, input Sl
 	if err := e.authorize(ctx, input); err != nil {
 		return fact, err
 	}
-	source, err := e.dependencies.ReadSourceBytes(ctx, input)
-	if err != nil {
-		return fact, err
-	}
-	if err := ValidateImageSourceBytes(input.Slot.Recipe, [][]byte{source}, e.dependencies.MaxSourceBytes); err != nil {
+	if _, err := e.readSetSourceReferences(ctx, input); err != nil {
 		return fact, err
 	}
 	p, err := e.dependencies.PrepareProvider(ctx, input, func(context.Context, GenerationSuccess) error { return ErrProviderContractViolation })

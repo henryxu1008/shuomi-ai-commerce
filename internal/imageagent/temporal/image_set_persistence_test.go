@@ -36,8 +36,13 @@ func imageSetPersistenceFixture(t *testing.T) (*Activities, imageagent.Repositor
 
 func ownedDetailReference(t *testing.T) []byte {
 	t.Helper()
+	return ownedTestReference(t, 512, 1024)
+}
+
+func ownedTestReference(t *testing.T, width, height int) []byte {
+	t.Helper()
 	var data bytes.Buffer
-	require.NoError(t, png.Encode(&data, image.NewNRGBA(image.Rect(0, 0, 512, 1024))))
+	require.NoError(t, png.Encode(&data, image.NewNRGBA(image.Rect(0, 0, width, height))))
 	return data.Bytes()
 }
 
@@ -92,6 +97,19 @@ func prepareImageSetPersistenceFixture(t *testing.T, db *gorm.DB, ownedSource []
 				plan.Set.Source.CatalogHash = catalog.Manifest.Hash
 				plan.Set.PerSlotReferences = true
 			}
+			if metadata.Model == aicapability.GRSaiFlareProductImageModel {
+				third := ownedTestReference(t, 640, 512)
+				digest := sha256.Sum256(third)
+				detail.Recipe.References = append(detail.Recipe.References, imageagent.ImageSourceObservation{
+					AssetID: "source-3", MediaType: "image/png", Width: 640, Height: 512, Bytes: int64(len(third)), SHA256: hex.EncodeToString(digest[:]),
+				})
+				detail.SourceAssetIDs = append(detail.SourceAssetIDs, "source-3")
+				catalog, err = imageagent.NormalizeAssetCatalog(imageagent.AssetCatalog{ProductContext: catalog.ProductContext,
+					Assets: append(catalog.Assets, imageagent.ManagedProductOriginal("source-3", hash, 640, 512))})
+				require.NoError(t, err)
+				plan.SourceAssetIDs = append(plan.SourceAssetIDs, "source-3")
+				plan.Set.Source.CatalogHash = catalog.Manifest.Hash
+			}
 			plan.Slots = append(plan.Slots, detail)
 			limits.Images = 2
 		}
@@ -136,6 +154,159 @@ func ownedImageMetadata() imageagent.GenerationProviderMetadata {
 type isolatedOwnedImageTasks struct {
 	start  func(string, []byte) (string, error)
 	lookup func(string) (imageagent.ProviderUsageImageResult, error)
+}
+
+type isolatedFlareImageTasks struct {
+	start  func([][]byte) (string, error)
+	lookup func(string) (imageagent.ProviderUsageImageResult, error)
+}
+
+func (p isolatedFlareImageTasks) StartProductImage(_ context.Context, _ string, sources ...[]byte) (string, error) {
+	return p.start(sources)
+}
+
+func (p isolatedFlareImageTasks) LookupProductImage(_ context.Context, id string) (imageagent.ProviderUsageImageResult, error) {
+	return p.lookup(id)
+}
+
+func TestOwnedFlareImageRecoversOriginalTaskOnlyAfterCheckingEveryReference(t *testing.T) {
+	ctx := t.Context()
+	main := ownedTestReference(t, 1024, 1024)
+	detail := ownedDetailReference(t)
+	third := ownedTestReference(t, 640, 512)
+	metadata := ownedImageMetadata()
+	metadata.Model = aicapability.GRSaiFlareProductImageModel
+	activities, repo, activity := imageSetPersistenceFixtureWithSource(t, main, true, metadata, func(p *imageagent.Plan) {
+		primary := p.Slots[0].Recipe.References[0]
+		detail, third := p.Slots[1].Recipe.References[0], p.Slots[1].Recipe.References[1]
+		p.Slots[0].SourceAssetIDs = []string{third.AssetID, detail.AssetID, primary.AssetID}
+		p.Slots[0].Recipe.References = []imageagent.ImageSourceObservation{third, detail, primary}
+		p.Slots = p.Slots[:1]
+	})
+	input := slotExecutionInputV3(activity)
+	identity := slotEffectReservationV3(input).Identity
+	initial, err := repo.GetProjection(ctx, identity.RunScope)
+	require.NoError(t, err)
+	activity.BudgetAuthorization = true
+	activity.BudgetPolicy, err = initial.Run.Budget.Policy()
+	require.NoError(t, err)
+	facts := repo.(imageagent.GenerationFactRepository)
+	var reads []string
+	var submissions, lookups int
+	var changedSupplement, revokedSupplement bool
+	edit := isolatedFlareImageTasks{
+		start: func(sources [][]byte) (string, error) {
+			submissions++
+			require.Equal(t, [][]byte{third, detail, main}, sources)
+			return "flare-task", nil
+		},
+		lookup: func(id string) (imageagent.ProviderUsageImageResult, error) {
+			lookups++
+			require.Equal(t, "flare-task", id)
+			if lookups == 1 {
+				return imageagent.ProviderUsageImageResult{}, context.DeadlineExceeded
+			}
+			return imageagent.ProviderUsageImageResult{TaskID: id, Status: "succeeded", ResultURL: "https://images.example.org/structure.png", Digest: strings.Repeat("e", 64)}, nil
+		},
+	}
+	engine, err := imageagent.NewGenerationExecution(imageagent.GenerationExecutionDependencies{
+		Facts: facts, Resources: struct{ imageagent.GenerationResources }{}, Authorizer: allowGenerationExecution{},
+		ReadMemberLimit: func(context.Context, string, string) (imageagent.GenerationMemberLimit, error) {
+			t.Fatal("enterprise GRSai must not read platform member limits")
+			return imageagent.GenerationMemberLimit{}, nil
+		},
+		ReadSourceBytes: func(_ context.Context, in imageagent.SlotExecutionInput) ([]byte, error) {
+			require.Len(t, in.Slot.SourceAssetIDs, 1)
+			id := in.Slot.SourceAssetIDs[0]
+			reads = append(reads, id)
+			switch id {
+			case "source-1":
+				if revokedSupplement {
+					return nil, imageagent.ErrIdentityRequired
+				}
+				if changedSupplement {
+					return detail, nil
+				}
+				return main, nil
+			case "source-2":
+				return detail, nil
+			case "source-3":
+				return third, nil
+			default:
+				return nil, imageagent.ErrValidation
+			}
+		},
+		PrepareProvider: func(context.Context, imageagent.SlotExecutionInput, func(context.Context, imageagent.GenerationSuccess) error) (imageagent.PreparedGenerationProvider, error) {
+			return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: edit}, nil
+		},
+		RevalidateProvider: func(context.Context, imageagent.SlotExecutionInput, imageagent.GenerationProviderMetadata) error {
+			return nil
+		},
+		ReadProviderOutput: func(_ context.Context, slot imageagent.SlotExecutionInput, fact imageagent.GenerationFact) (imageagent.SlotGeneratedOutput, error) {
+			require.Equal(t, imageagent.GenerationSucceeded, fact.State)
+			require.Equal(t, "flare-task", fact.Success.RequestID)
+			return imageagent.SlotGeneratedOutput{SlotID: slot.Slot.ID, Attempt: 1, SourceAssetID: "source-3",
+				Assets: []imageagent.GeneratedAsset{{Bytes: main, ContentType: "image/png", Width: 1024, Height: 1024,
+					Operations: []string{"render_source_edit"}, ProviderReceiptID: "flare-task"}}}, nil
+		},
+		MaxSourceBytes: 3 << 20,
+	})
+	require.NoError(t, err)
+	recovery, err := imageagent.NewGenerationRecovery(repo.(imageagent.GenerationRecoveryFacts), struct {
+		imageagent.GenerationFinalizationResource
+	}{})
+	require.NoError(t, err)
+	activities.generationRecovery = recovery
+	activities.generationOutputRecovery = engine.ReadGenerationOutput
+	activities.stagedSlotExecutor = isolatedOwnedImageExecutor{engine, &recordingStagedExecutor{mutateResult: func(result *imageagent.SlotExecutionResult) {
+		require.Len(t, result.Candidates, 1)
+		result.Candidates[0].AssetID = "flare-candidate"
+		result.Candidates[0].Width, result.Candidates[0].Height = 1024, 1024
+		result.Candidates[0].Operations = []string{"render_source_edit"}
+	}}}
+	_, err = activities.ExecuteSlotV3(ctx, activity)
+	require.Error(t, err, "a lost status response leaves the accepted task for recovery")
+	require.Equal(t, 1, submissions, "generation failed before provider dispatch: %v", err)
+	ordered := []string{"source-3", "source-2", "source-1"}
+	require.Equal(t, ordered, reads)
+	fact, err := facts.ReadGenerationFact(ctx, identity)
+	require.NoError(t, err)
+	require.Equal(t, "flare-task", fact.ProviderTask.ID)
+	revokedSupplement = true
+	_, err = engine.RecoverProviderUsage(ctx, input, fact)
+	require.ErrorIs(t, err, imageagent.ErrIdentityRequired)
+	revokedSupplement = false
+	changedSupplement = true
+	_, err = engine.RecoverProviderUsage(ctx, input, fact)
+	require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
+	require.Equal(t, 1, lookups)
+	changedSupplement = false
+	reads = nil
+	recovered, err := activities.RecoverEffectV3(ctx, EffectRecoveryWorkflowInput{RunID: activity.RunID, Identity: activity.Identity,
+		PlanRevision: 1, Attempt: 1, Slot: activity.Slot, ImageSet: activity.ImageSet, AssetCatalog: activity.AssetCatalog,
+		TargetPlatform: activity.TargetPlatform, ActionID: "original-flare-task"})
+	require.NoError(t, err)
+	require.Equal(t, EffectRecoveryOutcomePublished, recovered.Outcome)
+	require.Equal(t, ordered, reads)
+	require.Equal(t, 1, submissions)
+	require.Equal(t, 2, lookups)
+	projection, err := activities.PersistImageSetSlotResult(ctx, PersistSlotResultV3ActivityInput{RunID: activity.RunID, Identity: activity.Identity,
+		PlanRevision: 1, AttemptKey: activity.IdempotencyKey, Result: SlotWorkflowV3Result{Published: recovered.Published,
+			Status: imageagent.SlotStatusAccepted, EffectPhase: imageagent.SlotEffectV3PublicationComplete}})
+	require.NoError(t, err)
+	require.Len(t, projection.Candidates, 1)
+	fact, err = facts.ReadGenerationFact(ctx, identity)
+	require.NoError(t, err)
+	require.Equal(t, imageagent.GenerationSucceeded, fact.State)
+	require.EqualValues(t, 1, fact.Success.ProviderImageCount)
+	require.Empty(t, fact.Reservation)
+	require.Empty(t, fact.Settlement)
+	reopened, err := repo.GetProjection(ctx, identity.RunScope)
+	require.NoError(t, err)
+	require.Len(t, reopened.Slots, 1)
+	require.Len(t, reopened.Slots[0].Candidates, 1)
+	require.Equal(t, "flare-candidate", reopened.Slots[0].Candidates[0].AssetID)
+	require.Equal(t, fact.TerminalProofDigest(), reopened.Slots[0].Candidates[0].GenerationProof.ProviderUsageProofDigest)
 }
 
 type isolatedReworkInventory struct {
@@ -198,8 +369,8 @@ func (e isolatedOwnedImageExecutor) BuildSlotResult(ctx context.Context, input i
 	return e.staged.BuildSlotResult(ctx, input, output)
 }
 
-func (p isolatedOwnedImageTasks) StartProductImage(_ context.Context, prompt string, source []byte) (string, error) {
-	return p.start(prompt, source)
+func (p isolatedOwnedImageTasks) StartProductImage(_ context.Context, prompt string, sources ...[]byte) (string, error) {
+	return p.start(prompt, sources[0])
 }
 
 func (p isolatedOwnedImageTasks) LookupProductImage(_ context.Context, id string) (imageagent.ProviderUsageImageResult, error) {
