@@ -3,6 +3,7 @@ package productsourcing
 import (
 	"context"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"net/url"
 	"path"
@@ -77,19 +78,59 @@ func readAuthorizedPublishedSourceMedia(ctx context.Context, storage sourceMedia
 	if !handled || err != nil {
 		return nil, handled, err
 	}
+	raw, err := readPublishedMediaObject(ctx, storage, key, maximum)
+	return raw, true, err
+}
+
+// ReadApprovedManualMedia reads the exact locally managed file in an already
+// authorized, frozen Asset inventory. The execution scope is obtained from the
+// saved Listing operation, and the upload owner is obtained from the approval.
+func (m SourceMedia) ReadApprovedManualMedia(ctx context.Context, execution collection.Scope, approved asset.ApprovedAsset, maximum int64) ([]byte, error) {
+	if ctx == nil || m.Storage == nil || execution.Validate() != nil {
+		return nil, collection.ErrUnavailable
+	}
+	proof := approved.SourceApproval
+	if proof == nil || proof.ManualMedia == nil || !proof.ManualMedia.Valid() ||
+		approved.SourceAssetID != "source-media-"+proof.ManualMedia.Hash ||
+		proof.ReferenceHash != asset.ReferenceHash(approved.SourceAssetID, approved.URL) {
+		return nil, collection.ErrForbidden
+	}
+	owner := collection.Scope{OrganizationID: execution.OrganizationID, ActorID: proof.ActorID, MemberID: proof.MemberID}
+	if owner.Validate() != nil {
+		return nil, collection.ErrForbidden
+	}
+	identity := collection.MediaIdentity{Hash: proof.ManualMedia.Hash, Bytes: proof.ManualMedia.Bytes}
+	key := mediaKey(owner, identity)
+	if m.Storage.PublicURL(key) != approved.URL {
+		return nil, collection.ErrForbidden
+	}
+	if identity.Bytes > maximum {
+		return nil, collection.ErrConflict
+	}
+	raw, err := readPublishedMediaObject(ctx, m.Storage, key, identity.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) != identity.Bytes {
+		return nil, collection.ErrConflict
+	}
+	return raw, nil
+}
+
+func readPublishedMediaObject(ctx context.Context, storage sourceMediaObjectReader, key string, maximum int64) ([]byte, error) {
 	if maximum < 1 || maximum > collection.MaxMediaBytes {
-		return nil, true, collection.ErrUnavailable
+		return nil, collection.ErrUnavailable
 	}
 	raw, meta, err := storage.ReadObject(ctx, key, maximum)
 	if err != nil {
-		return nil, true, collection.ErrUnavailable
+		return nil, collection.ErrUnavailable
 	}
 	if !meta.Exists || meta.ContentLength != int64(len(raw)) || len(raw) == 0 || int64(len(raw)) > maximum {
-		return nil, true, collection.ErrConflict
+		return nil, collection.ErrConflict
 	}
 	image, err := inspectSourceMedia(collection.MediaIdentity{Hash: path.Base(key), Bytes: meta.ContentLength}, raw)
 	if err != nil || image.MediaType != meta.ContentType {
-		return nil, true, collection.ErrConflict
+		return nil, collection.ErrConflict
 	}
-	return append([]byte(nil), raw...), true, nil
+	return append([]byte(nil), raw...), nil
 }

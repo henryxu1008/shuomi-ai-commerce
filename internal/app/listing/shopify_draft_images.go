@@ -24,22 +24,28 @@ func (s *UploadService) readShopifyDraftImages(ctx context.Context, scope collec
 	inventory asset.ApprovedAssetInventory, draft shopify.Draft,
 ) (shopifyDraftImages, error) {
 	var prepared shopifyDraftImages
-	read := s.dependencies.ShopifyGeneratedImages
 	source := asset.SourceSelection{TenantID: scope.OrganizationID, ProductKey: inventory.Scope.ProductKey,
 		EffectiveCatalogVersion: inventory.Scope.SourceSnapshotVersion, TargetPlatform: inventory.Scope.TargetPlatform}
 	for i, image := range draft.Images {
 		if wire.ValidPublicDraftImageURL(image.URL) {
 			continue
 		}
-		if read == nil {
-			return shopifyDraftImages{}, record.ErrNotReady
-		}
 		id := saved.Input.Shopify.ImageIDs[i]
 		index := slices.IndexFunc(inventory.Assets, func(item asset.ApprovedAsset) bool { return item.ID == id })
-		if index < 0 || inventory.Assets[index].URL != image.URL || inventory.Assets[index].GenerationEvidence == nil {
+		if index < 0 || inventory.Assets[index].URL != image.URL {
 			return shopifyDraftImages{}, record.ErrNotReady
 		}
-		content, err := read(ctx, source, inventory.Assets[index], wire.MaxStagedDraftImageBytes)
+		approved := inventory.Assets[index]
+		var content []byte
+		var err error
+		switch {
+		case approved.GenerationEvidence != nil && s.dependencies.ShopifyGeneratedImages != nil:
+			content, err = s.dependencies.ShopifyGeneratedImages(ctx, source, approved, wire.MaxStagedDraftImageBytes)
+		case approved.SourceApproval != nil && approved.SourceApproval.ManualMedia != nil && s.dependencies.ShopifyManualImages != nil:
+			content, err = s.dependencies.ShopifyManualImages(ctx, scope, approved, wire.MaxStagedDraftImageBytes)
+		default:
+			return shopifyDraftImages{}, record.ErrNotReady
+		}
 		if err != nil {
 			return shopifyDraftImages{}, err
 		}

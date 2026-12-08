@@ -22,7 +22,7 @@ import (
 const (
 	stagedHost                  = "shopify-staged-uploads.storage.googleapis.com"
 	stagedPostURL               = "https://" + stagedHost + "/"
-	stagedMimeType              = "image/png"
+	stagedPNGMIMEType           = "image/png"
 	MaxStagedDraftImageBytes    = 3 << 20
 	maxExistingDraftMediaAppend = 10
 	stagedUploadsQuery          = `mutation StageShopifyDraftImages($input: [StagedUploadInput!]!) {
@@ -49,7 +49,7 @@ type stagedImageTarget struct {
 	} `json:"parameters"`
 }
 
-// StageImages uploads approved PNG bytes to temporary storage for development
+// StageImages uploads approved JPEG or PNG bytes to temporary storage for development
 // stores. It cannot create products or media entries, and it does not grant
 // authorization to send a draft after staging.
 func (w *DraftWrite) StageImages(ctx context.Context, contents [][]byte) ([]string, error) {
@@ -63,10 +63,20 @@ func (w *DraftWrite) StageImages(ctx context.Context, contents [][]byte) ([]stri
 	prefix := uuid.NewString()
 	inputs := make([]stagedImageInput, len(contents))
 	for i, content := range contents {
-		if len(content) > MaxStagedDraftImageBytes || !bytes.HasPrefix(content, []byte("\x89PNG\r\n\x1a\n")) {
+		if len(content) > MaxStagedDraftImageBytes {
 			return nil, ErrInvalidRequest
 		}
-		inputs[i] = stagedImageInput{Filename: fmt.Sprintf("%s-%d.png", prefix, i+1), MIMEType: stagedMimeType, Method: "POST", Resource: "IMAGE"}
+		mimeType := http.DetectContentType(content)
+		var extension string
+		switch mimeType {
+		case stagedPNGMIMEType:
+			extension = ".png"
+		case "image/jpeg":
+			extension = ".jpg"
+		default:
+			return nil, ErrInvalidRequest
+		}
+		inputs[i] = stagedImageInput{Filename: fmt.Sprintf("%s-%d%s", prefix, i+1, extension), MIMEType: mimeType, Method: "POST", Resource: "IMAGE"}
 	}
 	expanded := len(contents) >= expandedDraftImages
 	targets, err := w.client.prepareStagedImages(ctx, w.installation, w.token, inputs, expanded)
@@ -87,7 +97,7 @@ func (w *DraftWrite) StageImages(ctx context.Context, contents [][]byte) ([]stri
 	group.SetLimit(parallel)
 	for i, target := range targets {
 		group.Go(func() error {
-			return target.upload(uploadContext, client, inputs[i].Filename, contents[i])
+			return target.upload(uploadContext, client, inputs[i].Filename, inputs[i].MIMEType, contents[i])
 		})
 	}
 	if err := group.Wait(); err != nil {
@@ -129,7 +139,7 @@ func (c *AdminClient) prepareStagedImages(ctx context.Context, installation Inst
 		}
 	}
 	for i, target := range targets {
-		if !target.valid(inputs[i].Filename) {
+		if !target.valid(inputs[i].Filename, inputs[i].MIMEType) {
 			return nil, fmt.Errorf("validate Shopify staged image target %d: %w", i+1, errAdminResponse)
 		}
 	}
@@ -153,7 +163,7 @@ func stagedResource(value string) (*url.URL, bool) {
 	return u, true
 }
 
-func (t stagedImageTarget) valid(filename string) bool {
+func (t stagedImageTarget) valid(filename, mimeType string) bool {
 	resource, ok := stagedResource(t.ResourceURL)
 	if !ok || (t.URL != stagedPostURL && t.URL != "https://"+stagedHost) ||
 		path.Base(resource.Path) != filename || len(t.Parameters) < 7 || len(t.Parameters) > 9 {
@@ -171,7 +181,7 @@ func (t stagedImageTarget) valid(filename string) bool {
 		}
 		seen[parameter.Name] = parameter.Value
 	}
-	return seen["Content-Type"] == stagedMimeType &&
+	return seen["Content-Type"] == mimeType &&
 		seen["key"] == strings.TrimPrefix(resource.Path, "/") &&
 		seen["x-goog-algorithm"] == "GOOG4-RSA-SHA256" &&
 		seen["x-goog-date"] != "" && seen["x-goog-credential"] != "" && seen["x-goog-signature"] != "" && seen["policy"] != "" &&
@@ -180,8 +190,8 @@ func (t stagedImageTarget) valid(filename string) bool {
 			seen["success_action_status"] == "201" || seen["success_action_status"] == "204")
 }
 
-func (t stagedImageTarget) upload(ctx context.Context, client *http.Client, filename string, contents []byte) error {
-	response, err := t.post(ctx, client, filename, contents)
+func (t stagedImageTarget) upload(ctx context.Context, client *http.Client, filename, mimeType string, contents []byte) error {
+	response, err := t.post(ctx, client, filename, mimeType, contents)
 	if err != nil {
 		return err
 	}
@@ -194,7 +204,7 @@ func (t stagedImageTarget) upload(ctx context.Context, client *http.Client, file
 	}
 }
 
-func (t stagedImageTarget) post(ctx context.Context, client *http.Client, filename string, contents []byte) (*http.Response, error) {
+func (t stagedImageTarget) post(ctx context.Context, client *http.Client, filename, mimeType string, contents []byte) (*http.Response, error) {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	for _, parameter := range t.Parameters {
@@ -204,7 +214,7 @@ func (t stagedImageTarget) post(ctx context.Context, client *http.Client, filena
 	}
 	header := make(textproto.MIMEHeader)
 	header.Set("Content-Disposition", multipart.FileContentDisposition("file", filename))
-	header.Set("Content-Type", stagedMimeType)
+	header.Set("Content-Type", mimeType)
 	file, err := form.CreatePart(header)
 	if err != nil {
 		return nil, errAdminResponse

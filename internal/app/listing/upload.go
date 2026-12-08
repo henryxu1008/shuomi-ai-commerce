@@ -59,6 +59,7 @@ type UploadDependencies struct {
 	ShopifyStores          ShopifyExecutionStore
 	ShopifyCurrentContent  func(context.Context, collection.Scope, record.TargetRecord, preparation.AuthorizedSource) error
 	ShopifyGeneratedImages func(context.Context, asset.SourceSelection, asset.ApprovedAsset, int64) ([]byte, error)
+	ShopifyManualImages    func(context.Context, collection.Scope, asset.ApprovedAsset, int64) ([]byte, error)
 	TemuStores             TemuExecutionStore
 	TikTokStores           TikTokExecutionStore
 	TikTokRules            record.TargetTikTokRuleReader

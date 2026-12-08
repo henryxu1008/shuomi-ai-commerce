@@ -96,7 +96,7 @@ func (w *DraftMediaWrite) Prepare(ctx context.Context, hashes [][32]byte) ([]*St
 			return nil, ErrInvalidRequest
 		}
 		seen[hash] = true
-		inputs[i] = stagedImageInput{Filename: fmt.Sprintf("%s-%d.png", prefix, i+1), MIMEType: stagedMimeType, Method: "POST", Resource: "IMAGE"}
+		inputs[i] = stagedImageInput{Filename: fmt.Sprintf("%s-%d.png", prefix, i+1), MIMEType: stagedPNGMIMEType, Method: "POST", Resource: "IMAGE"}
 	}
 	if !w.take(ctx) {
 		return nil, ErrInvalidRequest
@@ -124,7 +124,7 @@ func (w *DraftMediaWrite) upload(ctx context.Context, client *http.Client, image
 		sha256.Sum256(content) != image.digest || !w.take(ctx) || !image.attempted.CompareAndSwap(false, true) {
 		return ErrInvalidRequest
 	}
-	reply, err := image.target.post(ctx, client, image.filename, content)
+	reply, err := image.target.post(ctx, client, image.filename, stagedPNGMIMEType, content)
 	if err != nil {
 		return ErrDraftOutcomeUnknown
 	}

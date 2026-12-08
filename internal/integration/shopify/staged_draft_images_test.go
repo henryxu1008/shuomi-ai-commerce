@@ -1,9 +1,12 @@
 package shopify
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"strings"
@@ -32,7 +35,7 @@ func TestExpandedStagingBindsReorderedTargetsToTheOriginalPositions(t *testing.T
 	var targets []json.RawMessage
 	for i := range 12 {
 		filename := fmt.Sprintf("image-%d.png", i+1)
-		inputs = append(inputs, stagedImageInput{Filename: filename})
+		inputs = append(inputs, stagedImageInput{Filename: filename, MIMEType: stagedPNGMIMEType})
 		targets = append([]json.RawMessage{json.RawMessage(strings.ReplaceAll(stagedFixture, "image-1.png", filename))}, targets...)
 	}
 	client := NewAdminClient(&http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
@@ -45,7 +48,7 @@ func TestExpandedStagingBindsReorderedTargetsToTheOriginalPositions(t *testing.T
 	ordered, err := client.prepareStagedImages(context.Background(), productInstallation(), "fixture-token", inputs, true)
 	require.NoError(t, err)
 	for i, input := range inputs {
-		require.True(t, ordered[i].valid(input.Filename))
+		require.True(t, ordered[i].valid(input.Filename, input.MIMEType))
 	}
 	targets[0] = targets[1]
 	_, err = client.prepareStagedImages(context.Background(), productInstallation(), "fixture-token", inputs, true)
@@ -55,8 +58,8 @@ func TestExpandedStagingBindsReorderedTargetsToTheOriginalPositions(t *testing.T
 func TestStagedTargetBindsSignedObjectToApprovedFile(t *testing.T) {
 	var target stagedImageTarget
 	require.NoError(t, json.Unmarshal([]byte(stagedFixture), &target))
-	require.True(t, target.valid("image-1.png"))
-	require.False(t, target.valid("other.png"))
+	require.True(t, target.valid("image-1.png", stagedPNGMIMEType))
+	require.False(t, target.valid("other.png", stagedPNGMIMEType))
 	for name, change := range map[string]func(*stagedImageTarget){
 		"redirect destination": func(v *stagedImageTarget) { v.URL = "https://elsewhere.example/" },
 		"arbitrary storage host": func(v *stagedImageTarget) {
@@ -69,15 +72,29 @@ func TestStagedTargetBindsSignedObjectToApprovedFile(t *testing.T) {
 			var changed stagedImageTarget
 			require.NoError(t, json.Unmarshal([]byte(stagedFixture), &changed))
 			change(&changed)
-			require.False(t, changed.valid("image-1.png"))
+			require.False(t, changed.valid("image-1.png", stagedPNGMIMEType))
 		})
 	}
 }
 
 func TestStagedUploadSendsOnlySignedFormAndImage(t *testing.T) {
+	t.Run("PNG", func(t *testing.T) {
+		assertStagedUploadSendsOnlySignedFormAndImage(t, "image-1.png", stagedPNGMIMEType, []byte("\x89PNG\r\n\x1a\nfixture"))
+	})
+	t.Run("JPEG", func(t *testing.T) {
+		var contents bytes.Buffer
+		require.NoError(t, jpeg.Encode(&contents, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil))
+		assertStagedUploadSendsOnlySignedFormAndImage(t, "image-1.jpg", "image/jpeg", contents.Bytes())
+	})
+}
+
+func assertStagedUploadSendsOnlySignedFormAndImage(t *testing.T, filename, mimeType string, contents []byte) {
+	t.Helper()
 	var target stagedImageTarget
-	require.NoError(t, json.Unmarshal([]byte(stagedFixture), &target))
-	contents := []byte("\x89PNG\r\n\x1a\nfixture")
+	fixture := strings.NewReplacer("image-1.png", filename, stagedPNGMIMEType, mimeType).Replace(stagedFixture)
+	require.NoError(t, json.Unmarshal([]byte(fixture), &target))
+	require.True(t, target.valid(filename, mimeType))
+	require.False(t, target.valid(filename, "application/octet-stream"))
 	client := &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, stagedPostURL, req.URL.String())
 		require.Equal(t, http.MethodPost, req.Method)
@@ -97,9 +114,9 @@ func TestStagedUploadSendsOnlySignedFormAndImage(t *testing.T) {
 		file, err := reader.NextPart()
 		require.NoError(t, err)
 		require.Equal(t, "file", file.FormName())
-		require.Equal(t, "image-1.png", file.FileName())
-		require.Equal(t, stagedMimeType, file.Header.Get("Content-Type"))
-		require.Equal(t, `form-data; name="file"; filename="image-1.png"`, file.Header.Get("Content-Disposition"))
+		require.Equal(t, filename, file.FileName())
+		require.Equal(t, mimeType, file.Header.Get("Content-Type"))
+		require.Equal(t, fmt.Sprintf(`form-data; name="file"; filename=%q`, filename), file.Header.Get("Content-Disposition"))
 		data, err := io.ReadAll(file)
 		require.NoError(t, err)
 		require.Equal(t, contents, data)
@@ -107,14 +124,14 @@ func TestStagedUploadSendsOnlySignedFormAndImage(t *testing.T) {
 		require.ErrorIs(t, err, io.EOF)
 		return fixtureResponse(http.StatusCreated, ""), nil
 	})}
-	require.NoError(t, target.upload(context.Background(), client, "image-1.png", contents))
+	require.NoError(t, target.upload(context.Background(), client, filename, mimeType, contents))
 
 	draft := productDraft()
 	draft.Images = []DraftImage{{URL: target.ResourceURL}}
 	draft.Variants[0].ImageIndex = 1
 	input, err := draft.input()
 	require.NoError(t, err)
-	require.Equal(t, []draftFile{{URL: target.ResourceURL, Filename: "image-1.png", ContentType: "IMAGE"}}, input.Files)
+	require.Equal(t, []draftFile{{URL: target.ResourceURL, Filename: filename, ContentType: "IMAGE"}}, input.Files)
 	require.Equal(t, &input.Files[0], input.Variants[0].File)
 }
 
@@ -129,4 +146,29 @@ func TestStageRejectsNondevelopmentWriterAndOversizeBeforeRequest(t *testing.T) 
 	w.client = NewDevelopmentAdminClient(client)
 	_, err = w.StageImages(context.Background(), [][]byte{make([]byte, MaxStagedDraftImageBytes+1)})
 	require.ErrorIs(t, err, ErrInvalidRequest)
+	_, err = w.StageImages(context.Background(), [][]byte{[]byte("not an approved image")})
+	require.ErrorIs(t, err, ErrInvalidRequest)
+}
+
+func TestShopifyStagesOriginalJPEGWithMatchingRequestType(t *testing.T) {
+	var calls int
+	client := NewDevelopmentAdminClient(&http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		var request struct {
+			Variables struct{ Input []stagedImageInput }
+		}
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&request))
+		require.Len(t, request.Variables.Input, 1)
+		input := request.Variables.Input[0]
+		require.Equal(t, "image/jpeg", input.MIMEType)
+		require.True(t, strings.HasSuffix(input.Filename, ".jpg"))
+		require.Equal(t, "IMAGE", input.Resource)
+		return fixtureResponse(http.StatusOK, `{"data":{"stagedUploadsCreate":{"stagedTargets":[],"userErrors":[{"message":"fixture stop"}]}}}`), nil
+	})})
+	writer := &DraftWrite{client: client, installation: productInstallation(), token: "fixture-token", expiresAt: time.Now().Add(time.Minute)}
+	var raw bytes.Buffer
+	require.NoError(t, jpeg.Encode(&raw, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil))
+	_, err := writer.StageImages(context.Background(), [][]byte{raw.Bytes()})
+	require.Equal(t, 1, calls, "an approved JPEG must reach the signed upload request")
+	require.ErrorIs(t, err, errAdminResponse)
 }

@@ -464,3 +464,76 @@ func TestShopifyUploadRechecksAccessAndPreservesFrozenGalleryAfterStaging(t *tes
 	require.Equal(t, result, replay)
 	require.Equal(t, 1, store.writes)
 }
+
+func TestShopifyUploadStagesManualSourceForDurableExecution(t *testing.T) {
+	ctx := context.Background()
+	uploader, scope, records, _, ledger, receipts, _ := uploadFixture(t)
+	kernel, err := submission.NewExecutionKernel(&shopifyUploadFixtureRepository{tiktokUploadKernelRepository: tiktokUploadKernelRepository{kernel: ledger}})
+	require.NoError(t, err)
+	uploader.dependencies.Kernel = shopifyFixtureKernel{ledger, kernel}
+	saved := &records.saved
+	saved.Merchant.Platform, saved.Merchant.Site, saved.Merchant.ApplicationType = storecenter.PlatformShopify, "shopify", ""
+	saved.Merchant.ApplicationID, saved.Merchant.ApplicationRevision = "gid://shopify/App/32", "shopify-admin-2026-10"
+	saved.Merchant.Shopify = storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}
+	saved.Input.Draft, saved.Result, saved.ImageObservations = goods.OfficialDraftInput{}, goods.OfficialDraft{}, nil
+	saved.Input.Shopify = &shopify.Input{Currency: "USD", Prices: []string{"12.50"}, ImageIDs: []string{"manual"}, VariantImageIDs: []string{"manual"}}
+	const original = "https://localhost:36520/source-media-assets/product-source/upload.jpg"
+	const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	inventory := uploader.dependencies.Assets.(uploadAssets).inventory
+	inventory.Scope.TargetPlatform = "product"
+	manual := asset.ApprovedAsset{ID: "manual", URL: original, Role: asset.RoleMain, SourceApproval: &asset.SourceApprovalProvenance{
+		ManualMedia: &asset.ManualImageReference{Hash: digest, Bytes: int64(len("approved bytes"))},
+	}}
+	inventory.Assets = []asset.ApprovedAsset{manual}
+	uploader.dependencies.Assets = uploadAssets{inventory}
+	store := &stagingDraftFixture{shopifyDraftFixture: shopifyDraftFixture{binding: saved.Merchant}, stageError: errors.New("fixture staging failure")}
+	uploader.dependencies.ShopifyManualImages = func(_ context.Context, actual collection.Scope, approved asset.ApprovedAsset, maximum int64) ([]byte, error) {
+		require.Equal(t, scope, actual)
+		require.Equal(t, manual, approved)
+		require.Positive(t, maximum)
+		store.calls = append(store.calls, "read")
+		return []byte("approved bytes"), nil
+	}
+	draft, err := shopify.BuildDraft(*saved.Input.Shopify, catalog.ProductSnapshot{Title: "Original"}, inventory, "USD")
+	require.NoError(t, err)
+	saved.Shopify, saved.InventoryHash, saved.RulesHash = &draft, collection.Digest(inventory), collection.Digest(saved.Merchant.Shopify)
+	uploader.dependencies.ShopifyStores = store
+
+	repo := &activityAuthorizationRepo{
+		op: preparation.Operation{ID: uuid.NewString(), Owner: scope, Input: preparation.OperationInput{
+			Action: preparation.OperationUpload, StoreID: saved.Merchant.StoreID, PreparationID: saved.Source.PreparationID, ExpectedRevision: 1,
+		}},
+		item: preparation.OperationItem{SourceID: saved.Source.ID, RecordID: saved.ID, RecordRevision: saved.Revision, Status: preparation.ItemPending},
+	}
+	owner, err := preparation.NewOperationService(&preparation.Service{}, unusedOperationOwner{}, repo)
+	require.NoError(t, err)
+	_, err = owner.WithExecution(noSendOperationAuthorization{uploader.dependencies.Authorization.(*uploadAuth)})
+	require.NoError(t, err)
+	activities := OperationActivities{Operations: owner, Repository: repo, Uploader: uploader}
+	process := func() (preparation.OperationItem, error) {
+		return activities.Process(ctx, OperationExecution{OrganizationID: scope.OrganizationID, OperationID: repo.op.ID}, saved.Source.ID)
+	}
+	blocked, err := process()
+	require.NoError(t, err)
+	require.Equal(t, preparation.ItemFailed, blocked.Status)
+	require.Contains(t, blocked.Note, "未发送")
+	require.Equal(t, []string{"read", "verify", "stage"}, store.calls)
+	require.Zero(t, store.writes)
+	require.Empty(t, receipts.receipts)
+
+	store.stageError, store.calls = nil, nil
+	repo.op.ID = uuid.NewString()
+	repo.item.Status, repo.item.ResultReference, repo.item.Note = preparation.ItemPending, "", ""
+	result, err := process()
+	require.NoError(t, err)
+	require.Equal(t, preparation.ItemSucceeded, result.Status)
+	require.Equal(t, []string{"read", "verify", "stage", "verify", "create"}, store.calls)
+	require.Len(t, receipts.receipts, 1)
+	require.Contains(t, store.sent.Images[0].URL, "shopify-staged-uploads.storage.googleapis.com")
+	require.Equal(t, 1, store.sent.Variants[0].ImageIndex)
+	require.Equal(t, original, saved.Shopify.Images[0].URL)
+	confirmedDraft, err := uploader.readOriginalShopifyDraft(ctx, scope, saved.Source.ID, saved.Merchant.StoreID, result.ResultReference)
+	require.NoError(t, err)
+	require.Equal(t, []string{digest}, confirmedDraft.imageHashes)
+	require.Equal(t, 1, store.writes)
+}
