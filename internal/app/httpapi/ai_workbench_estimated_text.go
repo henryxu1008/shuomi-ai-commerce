@@ -48,6 +48,9 @@ func (a *aiWorkbenchApplication) proposalGenerationLimits(ctx context.Context, p
 	if err != nil {
 		return agent.Limits{}, err
 	}
+	if planned.Profile.IsRetiredProjectSellingPointsPlan() {
+		return agent.Limits{}, aiworkbench.ErrProposalStale
+	}
 	return a.agent.generationLimitsAfterPlanning(ctx, command, planned)
 }
 
@@ -100,8 +103,14 @@ func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner
 		return nil
 	}
 	command, planned, err := a.readPlanningBudget(ctx, owner, request.WorkbenchContextRef)
-	if err != nil || !firstRun || !planned.Budget.Capacity.UsesEstimate() {
+	if err != nil || !firstRun {
 		return err
+	}
+	if planned.Profile.IsRetiredProjectSellingPointsPlan() {
+		return aiworkbench.ErrProposalStale
+	}
+	if !planned.Budget.Capacity.UsesEstimate() {
+		return nil
 	}
 	// T1 may have committed before a restart or configuration change. T2
 	// can use the original request only while its limits fit today's remainder.

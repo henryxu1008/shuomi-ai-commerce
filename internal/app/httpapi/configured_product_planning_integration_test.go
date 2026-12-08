@@ -142,18 +142,18 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 		switch {
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
-			require.Contains(t, wire.Instructions, "question empty")
+			require.Equal(t, aicapability.ProjectSellingPointsPlanSystemPrompt, wire.Instructions)
 			require.Contains(t, wire.Input, `"sellingPoints":true`)
 			require.NotContains(t, wire.Input, "original project goal")
 			if sharedPlanningFixtureLatestMessage(t, wire.Input) == "Simulate lost usage for the project selling points" {
 				result := fmt.Sprintf(`{"id":"selling-planning-%d","model":%q,"status":"in_progress","output":[]}`, calls.Add(1), wire.Model)
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(result))}, nil
 			}
-			count := 1
+			count := "ONE"
 			if wire.Model == models["second"] {
-				count = 2
+				count = "TWO"
 			}
-			answer = fmt.Sprintf(`{"mode":"READY","count":%d,"question":""}`, count)
+			answer = fmt.Sprintf(`{"decision":{"mode":"READY","count":%q}}`, count)
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_content"`):
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(content), string(wire.Text))
 			require.Contains(t, wire.Input, "Saved own product description")

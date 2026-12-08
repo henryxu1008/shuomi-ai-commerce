@@ -20,7 +20,7 @@ func TestBailianProjectSellingPointsVerificationChecksBothWires(t *testing.T) {
 		op    aicapability.Operation
 		reply string
 	}{
-		{aicapability.OperationAIWorkbenchChatPlan, `{"mode":"READY","count":2,"question":""}`},
+		{aicapability.OperationAIWorkbenchChatPlan, `{"decision":{"mode":"READY","count":"ONE"}}`},
 		{aicapability.OperationProductContentDecision, `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel"],"evidence_ids":["S1"],"unresolved":[]}`},
 	} {
 		t.Run(string(stage.op), func(t *testing.T) {
@@ -38,6 +38,11 @@ func TestBailianProjectSellingPointsVerificationChecksBothWires(t *testing.T) {
 					require.LessOrEqual(t, len(wire), 1536)
 					require.Contains(t, string(wire), aicapability.ProjectSellingPointsFormat(stage.op))
 					require.Contains(t, string(wire), `"effort":"none"`)
+					if stage.op == aicapability.OperationAIWorkbenchChatPlan {
+						require.Contains(t, string(wire), aicapability.ProjectSellingPointsPlanSystemPrompt)
+						require.Contains(t, string(wire), `"max_output_tokens":64`)
+						require.Contains(t, string(wire), "Write exactly one English selling point")
+					}
 					raw := fmt.Sprintf(`{"id":"test-seller-response","model":"qwen4-max","status":"completed","store":false,"background":false,"service_tier":"default","output":[{"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":35,"output_tokens":28,"total_tokens":63}}`, reply)
 					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(raw))}, nil
 				})

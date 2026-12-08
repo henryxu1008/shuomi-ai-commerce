@@ -300,6 +300,27 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				confirmKey := uuid.NewString()
 
 				if estimated {
+					retired := planningSnapshot
+					retired.Profile.PromptVersion = "project-selling-points-plan-context-v3"
+					retired.Profile.OutputSchemaVersion = "project-selling-points-plan-decision-v3"
+					oldProfile, err := retired.Encode()
+					require.NoError(t, err)
+					setPlanProfile := func(snapshot []byte) {
+						t.Helper()
+						result := owner.Exec(`UPDATE ai_workbench.commands SET planner_model_profile = CAST(? AS jsonb)
+							WHERE organization_id = ? AND actor_id = ? AND idempotency_key = ?`,
+							string(snapshot), workbenchScope.OrganizationID, workbenchScope.ActorID, key)
+						require.NoError(t, result.Error)
+						require.EqualValues(t, 1, result.RowsAffected)
+					}
+					setPlanProfile(oldProfile)
+					priorRequest := agent.Request{WorkbenchContextRef: frozen.WorkbenchContextRef}
+					require.ErrorIs(t, chat.checkTaskBudgetStart(actor, workbenchScope, priorRequest, true), aiworkbench.ErrProposalStale)
+					require.NoError(t, chat.checkTaskBudgetStart(actor, workbenchScope, priorRequest, false))
+					request("POST", confirm, uuid.NewString(), 0, nil, 409)
+					require.Equal(t, beforePlan+1, calls.Load(), "retired plans must not generate")
+					setPlanProfile(command.ModelProfile)
+
 					chat.agent.config.ProjectContentADK = false
 					request("POST", confirm, confirmKey, 0, nil, 503)
 					chat.agent.config.ProjectContentADK = true
@@ -369,8 +390,8 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.NotNil(t, known)
 				require.Equal(t, "charged", known.PointsStatus)
 				require.NotEmpty(t, known.Micropoints)
-				snapshot.Profile.PromptVersion = "project-selling-points-plan-context-v2"
-				snapshot.Profile.OutputSchemaVersion = "project-selling-points-plan-decision-v2"
+				snapshot.Profile.PromptVersion = "project-selling-points-plan-context-v3"
+				snapshot.Profile.OutputSchemaVersion = "project-selling-points-plan-decision-v3"
 				command.ModelProfile, err = snapshot.Encode()
 				require.NoError(t, err)
 				priorCalls := calls.Load()

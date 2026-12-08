@@ -140,9 +140,9 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):
 			require.EqualValues(t, outputCap, wire.MaxOutput)
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
-			answer = `{"mode":"READY","count":1,"question":""}`
+			answer = `{"decision":{"mode":"READY","count":"ONE"}}`
 			if estimated && strings.Contains(wire.Input, "Draft 2 English") {
-				answer = `{"mode":"READY","count":2,"question":""}`
+				answer = `{"decision":{"mode":"READY","count":"TWO"}}`
 			}
 			if estimated && sharedPlanningFixtureLatestMessage(t, wire.Input) == "Fixture retired planning failure" {
 				answer = `{"mode":"READY","count":1,"text":"Retired required summary"}`
