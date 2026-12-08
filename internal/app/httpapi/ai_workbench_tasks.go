@@ -180,12 +180,14 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		view.CanReconcile = projection.CanReconcile
 		view.CanResume = projection.CanResume && view.ProductDetailsAvailable && titleReady &&
 			!agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion)
-		if view.CanStart || view.CanResume {
-			if budgetErr := a.checkTaskBudgetStart(ctx, scope, request, view.CanStart && !found); budgetErr != nil {
+		if view.ProductDetailsAvailable && (projection.CanStart || projection.CanResume) {
+			budgetErr := a.checkTaskBudgetStart(ctx, scope, request, projection.CanStart && !found)
+			if errors.Is(budgetErr, errRetiredSellingPointsPlan) {
 				view.CanStart, view.CanResume = false, false
-				if errors.Is(budgetErr, errRetiredSellingPointsPlan) {
-					view.Reason = "PLANNING_FORMAT_RETIRED"
-				} else if errors.Is(budgetErr, aiworkbench.ErrProposalStale) {
+				view.Reason = "PLANNING_FORMAT_RETIRED"
+			} else if (view.CanStart || view.CanResume) && budgetErr != nil {
+				view.CanStart, view.CanResume = false, false
+				if errors.Is(budgetErr, aiworkbench.ErrProposalStale) {
 					view.Reason = "BUDGET_CONFIRMATION_RETIRED"
 				} else if errors.Is(budgetErr, aiworkbench.ErrRevisionMismatch) || errors.Is(budgetErr, aicapability.ErrTextBudgetInsufficient) {
 					view.Reason = "EXECUTION_LIMITS_CHANGED"

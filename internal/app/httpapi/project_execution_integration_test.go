@@ -469,6 +469,13 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.NoError(t, json.Unmarshal(request("GET", taskPath, "", 0, nil, 200), &task))
 				require.False(t, task.Task.CanResume)
 				require.Equal(t, "PLANNING_FORMAT_RETIRED", task.Task.Reason)
+				selectTitleProfile := chat.agent.selectTitleProfile
+				chat.agent.selectTitleProfile = nil
+				unavailableModel := request("GET", taskPath, "", 0, nil, 200)
+				chat.agent.selectTitleProfile = selectTitleProfile
+				require.NoError(t, json.Unmarshal(unavailableModel, &task))
+				require.False(t, task.Task.CanResume)
+				require.Equal(t, "PLANNING_FORMAT_RETIRED", task.Task.Reason)
 				beforeResume := calls.Load()
 				ledgerBeforeResume := snapshotOwnedChannelPointLedger(t, owner)
 				resume := map[string]string{"revision": task.Task.AgentRevision, "feedback": "Use the recorded capacity."}
