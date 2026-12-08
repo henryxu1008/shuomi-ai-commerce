@@ -34,6 +34,8 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+const fixtureLongSellingPointsGoal = "Draft two English selling points about capacity and material using only verified facts."
+
 type frozenSellingPlan struct {
 	aiworkbench.PlanningPort
 	prompt string
@@ -284,6 +286,9 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				frozen, err := chat.store.GetProposal(actor, workbenchScope, proposal.ProposalID)
 				require.NoError(t, err)
 				require.Equal(t, count, frozen.ContentSelection.SellingPointsCount)
+				if estimated && count == 2 {
+					require.Equal(t, fixtureLongSellingPointsGoal, frozen.GoalSummary)
+				}
 				require.Equal(t, seller.Subject.PublicationID, frozen.PublicationID)
 				executionSnapshot, err := aicapability.DecodeTextProfileSnapshot(frozen.ExecutionModelProfile)
 				require.NoError(t, err)
@@ -353,6 +358,25 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				current := read(pc.StatusActive)
 				link := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
 				chatPath := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
+				failedPlanKey := uuid.NewString()
+				failedPlanMessage := map[string]any{"content": "Fixture retired planning failure", "taskSelection": seller}
+				failedPlanMessage["estimateConfirmation"] = fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", failedPlanKey, 0, failedPlanMessage, 409))
+				failedPlan := request("POST", chatPath+"/messages", failedPlanKey, 0, failedPlanMessage, 200)
+				require.Contains(t, string(failedPlan), string(aiworkbench.PlanningInvalidOutput))
+				command, err := chat.store.GetCommand(actor, workbenchScope, failedPlanKey)
+				require.NoError(t, err)
+				snapshot, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+				require.NoError(t, err)
+				known := chat.planningFailureFeedback(actor, workbenchScope, command)
+				require.NotNil(t, known)
+				require.Equal(t, "charged", known.PointsStatus)
+				require.NotEmpty(t, known.Micropoints)
+				snapshot.Profile.OutputSchemaVersion = "project-selling-points-plan-decision-v1"
+				command.ModelProfile, err = snapshot.Encode()
+				require.NoError(t, err)
+				priorCalls := calls.Load()
+				require.Equal(t, known, chat.planningFailureFeedback(actor, workbenchScope, command))
+				require.Equal(t, priorCalls, calls.Load())
 				key := uuid.NewString()
 				message := map[string]any{"content": "Fixture execution limit anomaly", "taskSelection": seller}
 				message["estimateConfirmation"] = fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", key, 0, message, 409))
@@ -489,7 +513,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			require.True(t, currentRoute.ProductPlanningReady)
 			require.True(t, currentRoute.ProjectSellingPointsPublished)
 			require.False(t, currentRoute.ProjectSellingPointsReady)
-			operation.Profile = aicapability.ModelProfile{PromptVersion: aicapability.ProjectSellingPointsPlanPromptVersion, OutputSchemaVersion: aicapability.ProjectSellingPointsPlanSchemaVersion}
+			operation.Profile = aicapability.ModelProfile{PromptVersion: aicapability.ProjectSellingPointsBriefPlanPromptVersion, OutputSchemaVersion: aicapability.ProjectSellingPointsPlanSchemaVersion}
 			_, err = resolver.Resolve(ctx, operation)
 			require.ErrorIs(t, err, governed.ErrNotDispatched)
 		}()

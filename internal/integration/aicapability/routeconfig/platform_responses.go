@@ -24,6 +24,7 @@ type PlatformTextEvidence struct {
 	Model                            string                   `json:"model"`
 	ProductPlanningContract          string                   `json:"productPlanningContract,omitempty"`
 	ProjectSellingPointsContract     string                   `json:"projectSellingPointsContract,omitempty"`
+	ProjectSellingPointsPlanSHA256   string                   `json:"projectSellingPointsPlanSha256,omitempty"`
 	Version                          string                   `json:"version"`
 	Purposes                         []aicapability.Operation `json:"purposes"`
 	MaximumPromptTokens              int64                    `json:"maximumPromptTokens"`
@@ -41,17 +42,18 @@ type PlatformTextEvidence struct {
 type OpenAITextEvidence = StandardResponsesTextEvidence
 
 type StandardResponsesTextEvidence struct {
-	ConnectionID                 string                            `json:"connectionId"`
-	CredentialReference          string                            `json:"credentialReference"`
-	Model                        string                            `json:"model"`
-	ProductPlanningContract      string                            `json:"productPlanningContract,omitempty"`
-	ProjectSellingPointsContract string                            `json:"projectSellingPointsContract,omitempty"`
-	ServiceTier                  string                            `json:"serviceTier"`
-	Version                      string                            `json:"version"`
-	Purposes                     []aicapability.Operation          `json:"purposes"`
-	MaximumPromptTokens          int64                             `json:"maximumPromptTokens"`
-	MaximumCompletionTokens      int64                             `json:"maximumCompletionTokens"`
-	TextCapacity                 aicapability.TextCapacityEvidence `json:"textCapacity,omitzero"`
+	ConnectionID                   string                            `json:"connectionId"`
+	CredentialReference            string                            `json:"credentialReference"`
+	Model                          string                            `json:"model"`
+	ProductPlanningContract        string                            `json:"productPlanningContract,omitempty"`
+	ProjectSellingPointsContract   string                            `json:"projectSellingPointsContract,omitempty"`
+	ProjectSellingPointsPlanSHA256 string                            `json:"projectSellingPointsPlanSha256,omitempty"`
+	ServiceTier                    string                            `json:"serviceTier"`
+	Version                        string                            `json:"version"`
+	Purposes                       []aicapability.Operation          `json:"purposes"`
+	MaximumPromptTokens            int64                             `json:"maximumPromptTokens"`
+	MaximumCompletionTokens        int64                             `json:"maximumCompletionTokens"`
+	TextCapacity                   aicapability.TextCapacityEvidence `json:"textCapacity,omitzero"`
 }
 
 type BailianTextEvidence struct {
@@ -161,8 +163,9 @@ func (row StandardResponsesTextEvidence) qualification() PlatformTextEvidence {
 		ConnectionID: row.ConnectionID, CredentialReference: row.CredentialReference, Model: row.Model,
 		Version: row.Version, Purposes: row.Purposes, MaximumPromptTokens: row.MaximumPromptTokens,
 		MaximumCompletionTokens: row.MaximumCompletionTokens, ProductPlanningContract: row.ProductPlanningContract,
-		ProjectSellingPointsContract: row.ProjectSellingPointsContract,
-		textCapacity:                 row.TextCapacity,
+		ProjectSellingPointsContract:   row.ProjectSellingPointsContract,
+		ProjectSellingPointsPlanSHA256: row.ProjectSellingPointsPlanSHA256,
+		textCapacity:                   row.TextCapacity,
 	}
 }
 
@@ -304,7 +307,11 @@ func (s *PlatformChannels) textModelEvidence(ctx context.Context, template, conn
 		for _, row := range s.OpenAITextEvidence {
 			if row.ConnectionID == connection && row.CredentialReference == credentialReference && row.Model == model &&
 				ValidateOpenAITextEvidence([]OpenAITextEvidence{row}) == nil {
-				return row.qualification(), true
+				evidence := row.qualification()
+				if evidence.ProjectSellingPointsPlanSHA256 != sellerVerificationSchemaDigest(aicapability.OperationAIWorkbenchChatPlan) {
+					evidence.ProjectSellingPointsContract = ""
+				}
+				return evidence, true
 			}
 		}
 		return PlatformTextEvidence{}, false
@@ -315,6 +322,9 @@ func (s *PlatformChannels) textModelEvidence(ctx context.Context, template, conn
 	for _, evidence := range s.TextEvidence {
 		if evidence.ConnectionID == connection && evidence.CredentialReference == credentialReference && evidence.Model == model &&
 			ValidatePlatformTextEvidence([]PlatformTextEvidence{evidence}) == nil {
+			if evidence.ProjectSellingPointsPlanSHA256 != sellerVerificationSchemaDigest(aicapability.OperationAIWorkbenchChatPlan) {
+				evidence.ProjectSellingPointsContract = ""
+			}
 			return evidence, true
 		}
 	}

@@ -2,6 +2,7 @@ package routeconfiguration
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +66,28 @@ func TestBailianSellingPointsRequireTwoCurrentReceipts(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, aicapability.ProjectSellingPointsContractVersion, evidence.ProjectSellingPointsContract)
 	require.Len(t, evidence.projectSellingPointsProofVersion, 64)
+	planScope, _ := d.BailianVerificationReferenceScope(plan.VerificationReference)
+	retired := repo.heads[planScope]
+	original := *retired.Payload.BailianVerification
+	original.ProbeVersion = "qwen4-max-responses-project-selling-points-plan-v1"
+	original.SchemaSHA256 = strings.Repeat("b", 64)
+	retired.Scope = d.BailianSellingPointsVerificationScope(connection, original.CredentialReference, original.ProbeVersion,
+		original.SchemaSHA256, original.PriceID, original.PriceVersion)
+	retired.ID, retired.Payload.BailianVerification = "retired-plan-fixture", &original
+	repo.heads[retired.Scope] = retired
+	row.ProjectSellingPointsVerification.PlanningRevision = retired.ID
+	unqualified, ok := service.textModelEvidence(ctx, credential.BailianResponsesTemplate, connection, repo.meta.Reference, row.Model, repo.meta.BaseURL, "beijing-qwen")
+	require.True(t, ok, "the retired proof does not disable ordinary text")
+	require.Empty(t, unqualified.ProjectSellingPointsContract)
+	history, err := service.BailianSellingPointsVerification(ctx, connection, d.BailianSellingPointsPlanVerificationMode, retired.Scope.Capability, false)
+	require.NoError(t, err)
+	require.Equal(t, "verified", history.Status)
+	require.Nil(t, history.Quote)
+	_, err = service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision,
+		d.BailianSellingPointsPlanVerificationMode, retired.Scope.Capability, false, allow, probe)
+	require.ErrorIs(t, err, d.ErrConflict)
+	require.Equal(t, 2, calls)
+	row.ProjectSellingPointsVerification.PlanningRevision = plan.Evidence.Revision
 	contentScope, _ := d.BailianVerificationReferenceScope(content.VerificationReference)
 	delete(repo.heads, contentScope)
 	after, ok := service.textModelEvidence(ctx, credential.BailianResponsesTemplate, connection, repo.meta.Reference, row.Model, repo.meta.BaseURL, "beijing-qwen")

@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -86,6 +87,7 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 		ConnectionID: connection, CredentialReference: meta.Reference, Model: model, ServiceTier: "default", Version: "fixture-official-v1",
 		Purposes: []aicapability.Operation{plan, content}, ProductPlanningContract: aicapability.ProductPlanningSchemaVersion,
 		ProjectSellingPointsContract: aicapability.ProjectSellingPointsContractVersion, MaximumPromptTokens: 32 << 10, MaximumCompletionTokens: 512,
+		ProjectSellingPointsPlanSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(aicapability.ProjectSellingPointsFormat(plan)))),
 		TextCapacity: aicapability.TextCapacityEvidence{
 			Version: "fixture-official-dynamic-v1", PriceVersion: prices.Payload.PlatformPrices.Prices[0].Version,
 			EndpointDigest: meta.EndpointDigest, ValidUntil: now.Add(time.Hour).Unix(),
@@ -140,10 +142,13 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
 			answer = `{"mode":"READY","text":"Draft one English selling point from saved facts","count":1}`
 			if estimated && strings.Contains(wire.Input, "Draft 2 English") {
-				answer = `{"mode":"READY","text":"Draft two English selling points","count":2}`
+				answer = fmt.Sprintf(`{"mode":"READY","text":%q,"count":2}`, fixtureLongSellingPointsGoal)
 			}
 			if estimated && strings.Contains(wire.Input, "Fixture execution limit anomaly") {
 				answer = `{"mode":"READY","text":"Fixture execution limit anomaly","count":1}`
+			}
+			if estimated && sharedPlanningFixtureLatestMessage(t, wire.Input) == "Fixture retired planning failure" {
+				answer = `{"mode":"READY","text":"","count":1}`
 			}
 			if estimated {
 				require.Contains(t, wire.Input, "bottle-metal-600")
@@ -159,6 +164,7 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			require.Contains(t, wire.Input, `"sellingPointsCount":`+strconv.Itoa(count))
 			answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity"],"evidence_ids":["S1"],"unresolved":[]}`
 			if count == 2 {
+				require.Contains(t, wire.Input, fixtureLongSellingPointsGoal)
 				answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":["S1"],"unresolved":[]}`
 			}
 			if estimated && strings.Contains(wire.Input, "Fixture execution limit anomaly") {

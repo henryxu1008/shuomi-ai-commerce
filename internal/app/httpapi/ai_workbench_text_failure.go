@@ -79,7 +79,7 @@ func (a *aiWorkbenchApplication) planningFailureFeedback(ctx context.Context, sc
 	model := snapshot.Profile
 	if a.agent == nil || a.agent.config.Ledger == nil || command.Scope != scope || command.WorkScope.TaskSelection == nil ||
 		command.PlannerInvocationID == "" || command.InputHash == "" || command.SourceSequence == 0 ||
-		snapshotErr != nil || !model.ProductTextFailureFeedback() {
+		snapshotErr != nil || !(model.ProductTextFailureFeedback() || model.IsRetiredProjectSellingPointsPlan()) {
 		return nil
 	}
 	identity, err := a.freshWorkbenchIdentity(ctx, authz.PermissionWorkbenchChatRead)

@@ -152,6 +152,11 @@
 .proposal { border-inline-start: .2rem solid var(--primary); }
 .proposalHead { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: space-between; color: var(--primary); font-size: var(--body-text-size); }
 .proposal p { font-size: var(--body-text-size); margin: .8rem 0; }
+.goalDetails { margin: .8rem 0; font-size: var(--body-text-size); overflow-wrap: anywhere; }
+.goalDetails summary { cursor: pointer; }
+.goalPreview { display: block; margin-bottom: .35rem; }
+.goalDetails[open] .goalPreview { display: none; }
+.goalDetails p { white-space: pre-wrap; }
 .proposal dl { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: .45rem 1rem; margin-bottom: 1rem; font-size: var(--body-text-size); }
 .proposal dt { color: var(--muted-foreground); }
 .proposal dd { overflow-wrap: anywhere; }

@@ -291,7 +291,7 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 		return aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: op,
 			Profile: aicapability.ModelProfile{PromptVersion: prompt, OutputSchemaVersion: schema}}
 	}
-	planInput := stageIdentity(chat, aicapability.ProjectSellingPointsPlanPromptVersion, aicapability.ProjectSellingPointsPlanSchemaVersion)
+	planInput := stageIdentity(chat, aicapability.ProjectSellingPointsBriefPlanPromptVersion, aicapability.ProjectSellingPointsPlanSchemaVersion)
 	contentInput := stageIdentity(content, aicapability.ProjectSellingPointsContentPromptVersion, aicapability.ProjectSellingPointsContentSchemaVersion)
 	seed := func(mode, probeVersion string, capped *d.BailianVerificationSample) string {
 		record := &d.BailianVerification{ConnectionID: connection, CredentialReference: metadata.Reference, EndpointDigest: metadata.EndpointDigest,
@@ -347,6 +347,10 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 		require.Equal(t, input.Operation, admitted.Profile.ProjectSellingPointsOperation())
 		require.Equal(t, selected.Price.PriceVersion, admitted.Profile.CostPricingVersion)
 	}
+	retiredPlan := planInput
+	retiredPlan.Profile.OutputSchemaVersion = "project-selling-points-plan-decision-v1"
+	_, err = resolver.Resolve(ctx, retiredPlan)
+	require.ErrorIs(t, err, governed.ErrNotDispatched)
 	ordinaryInput := aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: chat}
 	ordinaryBefore, err := resolver.Resolve(ctx, ordinaryInput)
 	require.NoError(t, err)
