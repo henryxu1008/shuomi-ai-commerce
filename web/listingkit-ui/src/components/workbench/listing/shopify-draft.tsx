@@ -9,22 +9,31 @@ import {inventorySchema, shopifyTargetInputSchema, type ShopifySupplyTarget, typ
 import {SupplyAPIError} from "@/lib/api/supply-error";
 import {SHOPIFY_MAX_DRAFT_IMAGES} from "@/lib/contracts/shopify-model";
 import type {z} from "zod";
+import type {ProductTitleProposal} from "@/lib/api/product-title-review";
 import {ProductImageSetPanel} from "../acquisition/product-image-set-panel";
 import type {ListingCommandState} from "./use-listing-command";
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
-export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, command, disabled, imagesAvailable = false}: {
+export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, imagesAvailable = false}: {
  scope: SupplyScope;
  source: SupplySourceDetail;
  storeId: string;
  storeName: string;
  existing?: ShopifySupplyTarget;
+ appliedProposal?: ProductTitleProposal;
  command: ListingCommandState;
  disabled: boolean;
  imagesAvailable?: boolean;
 }) {
  const original = source.source.source;
+ const adopted = appliedProposal?.state === "applied" && appliedProposal.input.product_key === original.productKey ? appliedProposal : undefined;
+ const applied = source.adopted?.applyReceiptId ?? adopted?.apply_receipt?.proposal_id ?? existing?.applyReceiptId;
+ const version = source.adopted?.version ?? adopted?.apply_receipt?.product_version ?? existing?.effectiveVersion ?? original.version;
+ const title = adopted?.policy === "product-content-review-v1" ? adopted.content.after.find(field=>field.field==="title")?.value
+  : adopted?.after;
+ const selectedTitle = source.adopted?.title || title || existing?.shopify.title || source.product.title;
+ const selectedDescription = source.adopted ? source.adopted.description : source.product.description;
  const variants = source.product.variants?.length ? source.product.variants : [{sku: "", attributes: []}];
  const [shopifyRules, setShopifyRules] = useState<{storeId: string; sourceId: string; currency: string; priorRevision?: number}>();
  const [prices, setPrices] = useState(existing?.input.shopify.prices ?? variants.map(() => ""));
@@ -41,7 +50,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  useEffect(() => {
   const controller = new AbortController();
   void shopifySupplyRules(scope, {
-   sourceId, storeId, expectedRevision: revision, effectiveVersion: original.version, shopify: {currency: "", prices: []},
+   sourceId, storeId, expectedRevision: revision, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency: "", prices: []},
   }, controller.signal).then(value => {
    if (controller.signal.aborted) return;
    if (value.merchant.store_id === storeId) setShopifyRules({storeId, sourceId, ...value.shopify});
@@ -50,12 +59,12 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    if (!controller.signal.aborted) setCurrencyError(true);
   });
   return () => controller.abort();
- }, [scope, sourceId, storeId, revision, original.version]);
+ }, [scope, sourceId, storeId, revision, version, applied]);
  useEffect(() => {
   const controller = new AbortController();
   void supplyInventory(scope, {
    itemId: sourceId, originalPublicationId: original.publicationId, originalSnapshotVersion: original.version,
-   effectiveCatalogVersion: original.version, targetPlatform: "product",
+   effectiveCatalogVersion: version, ...(applied ? {applyReceiptId:applied} : {}), targetPlatform: "product",
   }, controller.signal).then(value => {
    if (!controller.signal.aborted) {
     setImages(value.assets.filter(image => image.role !== "design" && image.url.startsWith("https://")));
@@ -65,15 +74,15 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    if (!controller.signal.aborted) setImageError(true);
   });
   return () => controller.abort();
- }, [scope, sourceId, original.version, original.publicationId, imageRefresh]);
+ }, [scope, sourceId, original.version, original.publicationId, version, applied, imageRefresh]);
  const imageIds = selectedImages.filter(id => images?.some(image => image.id === id));
  const variantImageIds = variants.map((_, index) => imageIds.includes(variantImages[index]) ? variantImages[index] : "");
  const input = shopifyTargetInputSchema.safeParse({
-  sourceId, storeId, expectedRevision: existing?.revision ?? currentRules?.priorRevision ?? 0, effectiveVersion: original.version, shopify: {currency, prices, imageIds, ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
+  sourceId, storeId, expectedRevision: existing?.revision ?? currentRules?.priorRevision ?? 0, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency, prices, imageIds, ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
  });
  const staleSelection = images !== undefined &&
   (imageIds.length !== selectedImages.length || variantImages.some(id => id && !imageIds.includes(id)));
- const canSave = !!source.product.title?.trim() && input.success && !disabled && !staleSelection &&
+ const canSave = !!selectedTitle?.trim() && input.success && !disabled && !staleSelection &&
   (!imageError && images !== undefined || imageError && selectedImages.length === 0);
  return <div className="space-y-5">
  {imagesAvailable ? <ProductImageSetPanel colorGroupsAvailable kind="supply" contextId={sourceId}
@@ -88,12 +97,12 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   if (canSave && input.success) void command.execute("save-target", input.data);
  }}>
   <div>
-   <h3 className="font-semibold">{source.product.title || "未命名商品"}</h3>
+   <h3 className="font-semibold">{selectedTitle || "未命名商品"}</h3>
    <p className="text-sm text-muted-foreground">{storeName} · Shopify 草稿</p>
    <p className="text-sm text-muted-foreground">保存资料后，在上传计划中核对并确认发送。草稿可在 Shopify 后台查看。</p>
   </div>
-  {source.product.description ? <details className="text-sm"><summary>查看商品描述</summary>
-   <p className="max-h-36 overflow-auto whitespace-pre-wrap">{source.product.description}</p>
+  {selectedDescription ? <details className="text-sm"><summary>查看商品描述</summary>
+   <p className="max-h-36 overflow-auto whitespace-pre-wrap">{selectedDescription}</p>
   </details> : null}
   {currencyError ? <p role="alert">无法读取店铺币种。请检查店铺授权和服务状态后重试。</p> : null}
   {!currency && !currencyError ? <p role="status">正在读取店铺币种…</p> : null}

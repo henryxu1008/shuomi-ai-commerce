@@ -104,7 +104,7 @@ var schemaStatements = []string{
     CONSTRAINT listing_submission_execution_attempts_no_send_check CHECK ((
         evidence_kind IS DISTINCT FROM 'local_no_send' OR
         (((platform = 'tiktokshop' AND action IN ('tiktok_upload_image', 'tiktok_create_global', 'tiktok_publish_us')) OR
-          (platform = 'shopify' AND action = 'create_shopify_draft')) AND
+          (platform = 'shopify' AND action IN ('create_shopify_draft','activate_shopify_product','publish_shopify_channel'))) AND
          evidence_reference = attempt_id::text AND evidence_reason IN ('preflight_unavailable', 'facts_changed', 'access_recheck_failed', 'image_content_changed', 'payload_invalid') AND finished_at < lease_expires_at)
     ) IS TRUE),
     CONSTRAINT listing_submission_execution_attempts_evidence_value_check CHECK (
@@ -585,13 +585,40 @@ func noSendConstraintDefinition(shopify, google, isolatedAmazon bool) string {
 	return strings.Replace(priorNoSendConstraint, tiktok, "(("+strings.Join(actions, ") OR (")+"))", 1)
 }
 
-func matchesNoSendConstraint(actual string, shopify, isolatedAmazon bool) bool {
-	return pgschema.SchemaConstraintEqual(actual, noSendConstraintDefinition(shopify, false, isolatedAmazon)) ||
-		pgschema.SchemaConstraintEqual(actual, noSendConstraintDefinition(shopify, true, isolatedAmazon))
+func shopifyChannelConstraint(google, isolatedAmazon bool) string {
+	return strings.Replace(noSendConstraintDefinition(true, google, isolatedAmazon),
+		"((action)::text = 'create_shopify_draft'::text)",
+		"((action)::text = ANY ((ARRAY['create_shopify_draft'::character varying, 'activate_shopify_product'::character varying, 'publish_shopify_channel'::character varying])::text[]))", 1)
 }
 
-// InstallIsolatedAmazonNoSendSchemaTx extends only an explicitly installed
-// synthetic Amazon Product schema. Existing Google and Shopify branches stay admitted.
+func matchesNoSendConstraint(actual string, shopify, isolatedAmazon bool) bool {
+	return pgschema.SchemaConstraintEqual(actual, noSendConstraintDefinition(shopify, false, isolatedAmazon)) ||
+		pgschema.SchemaConstraintEqual(actual, noSendConstraintDefinition(shopify, true, isolatedAmazon)) ||
+		shopify && matchesShopifyChannelConstraint(actual, isolatedAmazon)
+}
+
+func matchesShopifyChannelConstraint(actual string, isolatedAmazon bool) bool {
+	return pgschema.SchemaConstraintEqual(actual, shopifyChannelConstraint(false, isolatedAmazon)) ||
+		pgschema.SchemaConstraintEqual(actual, shopifyChannelConstraint(true, isolatedAmazon))
+}
+
+func VerifyShopifyChannelSchema(ctx context.Context, db *gorm.DB) error {
+	if err := VerifyShopifySchema(ctx, db); err != nil {
+		return err
+	}
+	var definition string
+	var isolatedAmazon bool
+	query := "SELECT pg_get_constraintdef(oid), " + isolatedAmazonNoSendSchemaPresent +
+		" FROM pg_constraint WHERE conrelid='public.listing_submission_execution_attempts'::regclass AND conname=? AND convalidated"
+	if err := db.WithContext(ctx).Raw(query, noSendConstraintName).Row().Scan(&definition, &isolatedAmazon); err != nil {
+		return err
+	}
+	if !matchesShopifyChannelConstraint(definition, isolatedAmazon) {
+		return fmt.Errorf("submission schema lacks the Shopify channel execution actions")
+	}
+	return nil
+}
+
 func InstallIsolatedAmazonNoSendSchemaTx(ctx context.Context, tx *sql.Tx) error {
 	if tx == nil {
 		return errors.New("install isolated Amazon no-send constraint: transaction required")
@@ -611,6 +638,9 @@ func InstallIsolatedAmazonNoSendSchemaTx(ctx context.Context, tx *sql.Tx) error 
 	}
 	hasGoogle := pgschema.SchemaConstraintEqual(actual, noSendConstraintDefinition(hasShopify, true, false))
 	next := noSendConstraintDefinition(hasShopify, hasGoogle, true)
+	if matchesShopifyChannelConstraint(actual, false) {
+		next = shopifyChannelConstraint(pgschema.SchemaConstraintEqual(actual, shopifyChannelConstraint(true, false)), true)
+	}
 	_, err := tx.ExecContext(ctx, `ALTER TABLE public.listing_submission_execution_attempts DROP CONSTRAINT `+
 		noSendConstraintName+`, ADD CONSTRAINT `+noSendConstraintName+" "+next)
 	return err

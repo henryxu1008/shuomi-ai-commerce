@@ -71,6 +71,6 @@ func TestOfflineRecordCapabilityIsExplicitForEveryProductConsumer(t *testing.T) 
 	require.False(t, cap.SupplyChain)
 	_, _, err = collectionAcquisitionOptions([]bool{false, false, false, false, false, false, false, true})
 	require.Error(t, err)
-	_, _, err = collectionAcquisitionOptions(make([]bool, 9))
+	_, _, err = collectionAcquisitionOptions(make([]bool, 10))
 	require.Error(t, err)
 }

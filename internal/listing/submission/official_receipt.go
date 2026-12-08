@@ -35,6 +35,7 @@ func ImageSubjectID(contentHash, site string, imageType int) (string, error) {
 // Record remains the payload owner, and the existing execution attempt remains
 // the sole owner of success / UNKNOWN / the stable target fence.
 type OfficialReceipt struct {
+	ShopifyChannel     *ShopifyChannelEvidence            `json:"shopifyChannel,omitempty"`
 	ID                 string                             `json:"id"`
 	Owner              collection.Scope                   `json:"owner"`
 	Kind               string                             `json:"kind"`
@@ -142,6 +143,9 @@ func ValidateOfficialReceipt(value OfficialReceipt) error {
 	}
 	if value.Shelf != nil || value.Kind == "shelf_on" {
 		return validateShelfReceipt(value)
+	}
+	if value.ShopifyChannel != nil || ShopifyChannelActionForKind(value.Kind) != "" {
+		return validateShopifyChannelReceipt(value)
 	}
 	if value.Target.Platform == "shopify" {
 		return validateShopifyReceipt(value)

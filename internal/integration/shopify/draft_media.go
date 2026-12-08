@@ -222,7 +222,11 @@ func (c *AdminClient) readDraftMediaEvidence(ctx context.Context, expected Insta
 }
 
 func (c *AdminClient) readDraftMediaEvidenceBounded(ctx context.Context, expected Installation, token, productID string, images *http.Client, query string, limit int) (DraftMediaEvidence, error) {
-	view, gallery, err := c.readDraftMedia(ctx, expected, token, productID, query, limit)
+	return c.readDraftMediaEvidenceAtStatus(ctx, expected, token, productID, images, query, limit, "DRAFT")
+}
+
+func (c *AdminClient) readDraftMediaEvidenceAtStatus(ctx context.Context, expected Installation, token, productID string, images *http.Client, query string, limit int, status string) (DraftMediaEvidence, error) {
+	view, gallery, err := c.readDraftMediaAtStatus(ctx, expected, token, productID, query, limit, status)
 	if err != nil {
 		return DraftMediaEvidence{}, err
 	}
@@ -254,6 +258,10 @@ func (c *AdminClient) inspectDraftMedia(ctx context.Context, expected Installati
 }
 
 func (c *AdminClient) readDraftMedia(ctx context.Context, expected Installation, token, productID, query string, limit int) (DraftMediaObservation, []draftGalleryMedia, error) {
+	return c.readDraftMediaAtStatus(ctx, expected, token, productID, query, limit, "DRAFT")
+}
+
+func (c *AdminClient) readDraftMediaAtStatus(ctx context.Context, expected Installation, token, productID, query string, limit int, status string) (DraftMediaObservation, []draftGalleryMedia, error) {
 	if ctx == nil || !validGID(productID, "Product") {
 		return DraftMediaObservation{}, nil, ErrInvalidRequest
 	}
@@ -268,7 +276,7 @@ func (c *AdminClient) readDraftMedia(ctx context.Context, expected Installation,
 		return DraftMediaObservation{}, nil, ErrDraftUnverified
 	}
 	product := data.Product
-	if product == nil || product.ID != productID || product.Status != "DRAFT" || product.Title == "" ||
+	if product == nil || product.ID != productID || product.Status != status || product.Title == "" ||
 		!product.Media.complete(limit) || !product.Variants.complete(draftMediaVariantLimit) || len(product.Variants.Nodes) == 0 {
 		return DraftMediaObservation{}, nil, ErrDraftUnverified
 	}

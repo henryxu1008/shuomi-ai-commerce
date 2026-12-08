@@ -48,6 +48,18 @@ func TestPairingCredentialCannotBeMovedBetweenAuthorizations(t *testing.T) {
 			t.Fatalf("different pairing opened a credential: %v", err)
 		}
 	}
+	channel := binding
+	channel.ChannelStateDigest = "ch1:" + fixtureSourceKey[:60]
+	channelKey, channelProof, err := protection.Seal(channel, credential, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := protection.Open(channel, channelKey, channelProof, now); err != nil {
+		t.Fatalf("channel pairing could not open its credential: %v", err)
+	}
+	if _, err := protection.Open(binding, channelKey, channelProof, now); !errors.Is(err, ErrPairingCredential) {
+		t.Fatalf("legacy pairing opened a channel credential: %v", err)
+	}
 	if _, err := protection.Open(binding, key, sealed, binding.ExpiresAt); !errors.Is(err, ErrPairingCredential) {
 		t.Fatalf("expired pairing opened a credential: %v", err)
 	}

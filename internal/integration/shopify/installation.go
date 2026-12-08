@@ -38,8 +38,13 @@ func (c *AdminClient) Installation(ctx context.Context, shop, token, appID strin
 // ReadInstallationAccess exposes an explicit lack of product scope only when
 // the response otherwise verifies the exact app, Shop and current installation.
 func (c *AdminClient) ReadInstallationAccess(ctx context.Context, shop, token, appID string) (Installation, bool, error) {
+	value, scopes, err := c.readInstallationScopes(ctx, shop, token, appID)
+	return value, slices.Contains(scopes, productWriteScope), err
+}
+
+func (c *AdminClient) readInstallationScopes(ctx context.Context, shop, token, appID string) (Installation, []string, error) {
 	if !validGID(appID, "App") {
-		return Installation{}, false, ErrInvalidRequest
+		return Installation{}, nil, ErrInvalidRequest
 	}
 	var data struct {
 		Shop struct {
@@ -62,24 +67,21 @@ func (c *AdminClient) ReadInstallationAccess(ctx context.Context, shop, token, a
 	}
 	if err := c.query(ctx, shop, token, installationQuery, nil, &data); err != nil {
 		if errors.Is(err, ErrInvalidRequest) {
-			return Installation{}, false, err
+			return Installation{}, nil, err
 		}
-		return Installation{}, false, ErrInstallationUnavailable
+		return Installation{}, nil, ErrInstallationUnavailable
 	}
 	if !validGID(data.Shop.ID, "Shop") || data.Shop.MyshopifyDomain != shop ||
 		c.developmentStoresOnly && !data.Shop.Plan.PartnerDevelopment || !currencyPattern.MatchString(data.Shop.CurrencyCode) || !validGID(data.Current.ID, "AppInstallation") ||
 		data.Current.App.ID != appID || data.Current.Scopes == nil {
-		return Installation{}, false, ErrInstallationUnavailable
+		return Installation{}, nil, ErrInstallationUnavailable
 	}
-	writeProducts := slices.ContainsFunc(data.Current.Scopes, func(scope struct {
-		Handle string `json:"handle"`
-	}) bool {
-		return scope.Handle == productWriteScope
-	})
+	scopes := make([]string, 0, len(data.Current.Scopes))
 	for _, scope := range data.Current.Scopes {
 		if !oauthParameterPattern.MatchString(scope.Handle) {
-			return Installation{}, false, ErrInstallationUnavailable
+			return Installation{}, nil, ErrInstallationUnavailable
 		}
+		scopes = append(scopes, scope.Handle)
 	}
-	return Installation{ShopID: data.Shop.ID, Domain: shop, Currency: data.Shop.CurrencyCode, ID: data.Current.ID, AppID: appID}, writeProducts, nil
+	return Installation{ShopID: data.Shop.ID, Domain: shop, Currency: data.Shop.CurrencyCode, ID: data.Current.ID, AppID: appID}, scopes, nil
 }

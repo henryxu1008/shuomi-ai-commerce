@@ -78,6 +78,18 @@ CREATE ROLE retained_reader NOLOGIN`).Error)
 		return listingFeatureFixture{owner: owner, runtime: openSupplyFeatureTestDB(t, parsed.String()), manifest: path, database: name, baseTables: tables}
 	}
 
+	t.Run("Shopify channel trial initializes the restricted serving role", func(t *testing.T) {
+		f := newFixture(t, func(m *acquisitionInitManifest) { m.SupplyChain = true; m.ShopifyChannelTrial = true })
+		caps := acquisitionstore.RuntimeCapabilities{Collections: true, CompletionDrafts: true, SupplyChain: true, ShopifyChannelTrial: true}
+		require.NoError(t, acquisitionstore.VerifyRuntimePermissions(ctx, f.runtime, caps))
+		const dispatches = "public.listing_shopify_dispatches"
+		require.Error(t, f.runtime.Exec("UPDATE "+dispatches+" SET epoch=2").Error)
+		require.Error(t, f.runtime.Exec("DELETE FROM "+dispatches).Error)
+		require.NoError(t, f.runtime.Exec("UPDATE "+dispatches+" SET response_observed=true WHERE false").Error)
+		require.Error(t, f.runtime.Exec("UPDATE public.listing_shopify_frozen_generations SET sealed_locally=true").Error)
+		require.Error(t, InitializeAcquisitionDatabase(ctx, f.manifest, f.database), "the isolated capability cannot be added by rerunning a fresh initializer")
+	})
+
 	for _, tc := range []struct {
 		name      string
 		configure func(*acquisitionInitManifest)

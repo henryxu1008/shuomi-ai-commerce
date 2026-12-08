@@ -35,12 +35,17 @@ func InstallGooglePlanSchema(ctx context.Context, db *gorm.DB) error {
 			AND conname=? AND contype='c' AND convalidated AND NOT condeferrable AND NOT condeferred`, noSendConstraintName).Row().Scan(&existing, &isolatedAmazon); err != nil {
 			return err
 		}
-		hasShopify := pgschema.SchemaConstraintEqual(existing, noSendConstraintDefinition(true, false, isolatedAmazon))
+		hasChannel := pgschema.SchemaConstraintEqual(existing, shopifyChannelConstraint(false, isolatedAmazon))
+		hasShopify := hasChannel || pgschema.SchemaConstraintEqual(existing, noSendConstraintDefinition(true, false, isolatedAmazon))
 		if !hasShopify && !pgschema.SchemaConstraintEqual(existing, noSendConstraintDefinition(false, false, isolatedAmazon)) {
 			return errors.New("Google Merchant requires the current Listing submission no-send constraint")
 		}
+		definition := noSendConstraintDefinition(hasShopify, true, isolatedAmazon)
+		if hasChannel {
+			definition = shopifyChannelConstraint(true, isolatedAmazon)
+		}
 		if err := tx.Exec("ALTER TABLE public." + AttemptTable + " DROP CONSTRAINT " + noSendConstraintName +
-			", ADD CONSTRAINT " + noSendConstraintName + " " + noSendConstraintDefinition(hasShopify, true, isolatedAmazon)).Error; err != nil {
+			", ADD CONSTRAINT " + noSendConstraintName + " " + definition).Error; err != nil {
 			return err
 		}
 		if err := tx.Exec(`CREATE TABLE public.workbench_listing_google_upload_plans (

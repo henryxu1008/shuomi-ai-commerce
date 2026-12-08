@@ -76,7 +76,7 @@ func (k *ExecutionKernel) prepareBeforeSend(ctx context.Context, command Acquire
 }
 
 func (k *ExecutionKernel) PrepareShopifyExecution(ctx context.Context, command AcquireExecutionCommand) (TikTokPreparedAcquisition, error) {
-	if k == nil || command.Target.Platform != "shopify" || command.Action != ShopifyDraftAction {
+	if k == nil || command.Target.Platform != "shopify" || !shopifyGuardedAction(command.Action) {
 		return TikTokPreparedAcquisition{}, ErrExecutionInvalid
 	}
 	return k.prepareGuardedExecution(ctx, command)
@@ -252,7 +252,7 @@ func tikTokNoSendAction(action string) bool {
 func supportsLocalNoSend(platform, action string) bool {
 	return platform == "tiktokshop" && tikTokNoSendAction(action) ||
 		platform == "googlemerchant" && action == GoogleInsertAction ||
-		platform == "shopify" && action == ShopifyDraftAction ||
+		platform == "shopify" && shopifyGuardedAction(action) ||
 		platform == "amazon" && action == AmazonSubmitAction
 }
 
@@ -274,4 +274,7 @@ func validNoSendAttempt(a ExecutionAttempt) bool {
 	return a.Evidence != nil && a.Evidence.Kind == EvidenceLocalNoSend && a.Evidence.Reference == a.AttemptID &&
 		validLocalNoSend(a, a.Evidence.Reason) && a.Evidence.Fingerprint == noSendFingerprint(a, a.Evidence.Reason) &&
 		a.FinishedAt != nil && a.FinishedAt.Before(a.LeaseExpiresAt)
+}
+func shopifyGuardedAction(action string) bool {
+	return action == ShopifyDraftAction || action == ShopifyActivateAction || action == ShopifyChannelAction
 }

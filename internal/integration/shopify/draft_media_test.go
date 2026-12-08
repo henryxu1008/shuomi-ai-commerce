@@ -88,13 +88,14 @@ func TestReadDraftMediaEvidenceRequiresOriginalsForEachGalleryImage(t *testing.T
 	video := `{"id":"gid://shopify/Video/11","status":"READY","mediaContentType":"VIDEO"}`
 	image := `{"id":"gid://shopify/MediaImage/11","status":"READY","mediaContentType":"IMAGE","originalSource":{"url":"` + second + `","fileSize":"11"}}`
 	for _, test := range []struct {
-		name, body string
-		reads      int32
-		secondType string
-		complete   bool
-		err        error
+		name, body, status string
+		reads              int32
+		secondType         string
+		complete           bool
+		err                error
 	}{
 		{name: "complete originals", body: strings.Replace(original, video, image, 1), reads: 2, complete: true},
+		{name: "approved originals remain verifiable after activation", body: strings.Replace(strings.Replace(original, video, image, 1), "DRAFT", "ACTIVE", 1), status: "ACTIVE", reads: 2, complete: true},
 		{name: "processing is still incomplete", body: strings.Replace(original, video, strings.Replace(image, "READY", "PROCESSING", 1), 1), reads: 1},
 		{name: "unsafe second original is not downloaded", body: strings.Replace(original, video, strings.Replace(image, second, "https://elsewhere.example/second", 1), 1), reads: 1},
 		{name: "non-image is visible and has no original hash", body: original, reads: 1, secondType: "VIDEO"},
@@ -121,7 +122,11 @@ func TestReadDraftMediaEvidenceRequiresOriginalsForEachGalleryImage(t *testing.T
 				}
 				return fixtureResponse(200, body), nil
 			})}
-			got, err := admin.readDraftMediaEvidence(context.Background(), productInstallation(), "fixture-token", "gid://shopify/Product/55", images)
+			status := test.status
+			if status == "" {
+				status = "DRAFT"
+			}
+			got, err := admin.readDraftMediaEvidenceAtStatus(context.Background(), productInstallation(), "fixture-token", "gid://shopify/Product/55", images, inspectDraftMediaQuery, draftMediaLimit, status)
 			if err != test.err || requests.Load() != test.reads || calls != 2 {
 				t.Fatalf("unexpected draft evidence: reads %d, Admin queries %d, error %v", requests.Load(), calls, err)
 			}

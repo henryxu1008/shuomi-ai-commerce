@@ -68,6 +68,9 @@ func validateWorkbenchPrivilegesForEdit(db *gorm.DB, role string, enable bool) e
 		"scheduled_plans":       {"deleted", "state", "revision", "consumed_occurrences", "active_occurrence_id", "updated_at", "registration_state", "rule_start_at", "frequency", "time_zone", "once_at_utc", "local_hour", "local_minute", "local_weekday", "until_utc"},
 		"scheduled_occurrences": {"state", "business_task_id", "updated_at", "reason", "reconciliation_digest"},
 	}
+	if db.Migrator().HasColumn("ai_workbench.conversations", "listing_reference") {
+		columns["conversations"] = append(columns["conversations"], "listing_reference")
+	}
 	turnLayout, err := chatTurnLayout(db)
 	if err != nil {
 		return err
@@ -187,6 +190,9 @@ func GrantRuntime(db *gorm.DB, role string) error {
 		"GRANT UPDATE (state, error_code, finished_at) ON ai_workbench.task_action_receipts TO " + quoted,
 		"GRANT UPDATE (task_selection, goal_summary, execution_spec, max_occurrences, per_run_upper_bound_micros, total_upper_bound_micros, deleted, state, revision, consumed_occurrences, active_occurrence_id, updated_at, registration_state, rule_start_at, frequency, time_zone, once_at_utc, local_hour, local_minute, local_weekday, until_utc) ON ai_workbench.scheduled_plans TO " + quoted,
 		"GRANT UPDATE (state, business_task_id, updated_at, reason, reconciliation_digest) ON ai_workbench.scheduled_occurrences TO " + quoted,
+	}
+	if db.Migrator().HasColumn("ai_workbench.conversations", "listing_reference") {
+		statements = append(statements, "GRANT UPDATE (listing_reference) ON ai_workbench.conversations TO "+quoted)
 	}
 	turnLayout, err := chatTurnLayout(db)
 	if err != nil {

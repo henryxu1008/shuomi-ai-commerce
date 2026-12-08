@@ -16,6 +16,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/stretchr/testify/require"
 )
@@ -61,6 +63,7 @@ type shopifyDraftFixture struct {
 	binding         storecenter.ProductMerchantBinding
 	writes          int
 	preflight, send error
+	changeCatalog   func()
 }
 
 func (f *shopifyDraftFixture) StartDeadline() time.Time { return time.Now().Add(5 * time.Second) }
@@ -71,6 +74,9 @@ func (f *shopifyDraftFixture) Binding(context.Context, collection.Scope, string,
 func (f *shopifyDraftFixture) VerifyDraftWrite(_ context.Context, _ collection.Scope, expected storecenter.ProductMerchantBinding) (ShopifyDraftWriter, error) {
 	if expected != f.binding {
 		return nil, record.ErrConflict
+	}
+	if f.changeCatalog != nil {
+		f.changeCatalog()
 	}
 	return f, f.preflight
 }
@@ -85,7 +91,8 @@ func (f *shopifyDraftFixture) Create(_ context.Context, draft shopify.Draft) (sh
 func TestShopifyUploadRetainsDraftAndDoesNotResendUnknown(t *testing.T) {
 	for _, lost := range []bool{false, true} {
 		t.Run(map[bool]string{false: "platform draft", true: "response lost"}[lost], func(t *testing.T) {
-			ctx := context.Background()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
 			uploader, scope, records, legacy, ledger, receipts, _ := uploadFixture(t)
 			repository := &shopifyUploadFixtureRepository{tiktokUploadKernelRepository: tiktokUploadKernelRepository{kernel: ledger}}
 			kernel, err := submission.NewExecutionKernel(repository)
@@ -119,6 +126,36 @@ func TestShopifyUploadRetainsDraftAndDoesNotResendUnknown(t *testing.T) {
 			require.Equal(t, submission.ExecutionNotSent, refused.Status)
 			require.Zero(t, store.writes, "a legacy in-memory permit cannot override the Product send check")
 			repository.rejectSend = false
+
+			selected, err := uploader.dependencies.Sources.SelectForExecution(ctx, scope, saved.Source.ID)
+			require.NoError(t, err)
+			_, _, original, err := selected.Read(ctx)
+			require.NoError(t, err)
+			adopted := original
+			adopted.Version++
+			adopted.PublicationID, adopted.Snapshot.Title = "review:english", "Reviewed English title"
+			id := uuid.NewString()
+			reviews := &effectiveReviewFixture{record: review.Record{
+				ID: id, Org: scope.OrganizationID, Owner: scope.ActorID, State: "applied", Revision: 2,
+				Policy: "title-review-v1", Before: original.Snapshot.Title, Title: adopted.Snapshot.Title, BasePublicationID: original.PublicationID,
+				Input:    review.CreateInput{ProductKey: original.Identity.ProductKey, BaseVersion: original.Version},
+				Original: reviewproposal.Proposal{Changes: []reviewproposal.FieldChange{{Field: "title", Value: adopted.Snapshot.Title}}},
+				Receipt:  &review.Receipt{ProposalID: id, Actor: scope.ActorID, Revision: 2, ProductVersion: adopted.Version, PublicationID: adopted.PublicationID, At: time.Now()},
+			}}
+			catalogHead := effectiveVersions{original.Version: original, adopted.Version: adopted}
+			product := EffectiveProductReader{Reviews: reviews, Snapshots: catalogHead}
+			uploader.dependencies.ShopifyCurrentContent = product.RequireCurrentShopifyContent
+			_, err = uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
+			require.ErrorIs(t, err, record.ErrNotReady, "the retained target revision does not protect an outdated Catalog head")
+			require.Zero(t, store.writes)
+			delete(catalogHead, adopted.Version)
+			store.changeCatalog = func() { catalogHead[adopted.Version] = adopted }
+			refused, err = uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
+			require.NoError(t, err)
+			require.Equal(t, submission.ExecutionNotSent, refused.Status, "recheck the current approved content after Shopify verification")
+			require.Zero(t, store.writes)
+			delete(catalogHead, adopted.Version)
+			store.changeCatalog = nil
 			if lost {
 				store.send = errors.New("response lost")
 			}
@@ -128,10 +165,41 @@ func TestShopifyUploadRetainsDraftAndDoesNotResendUnknown(t *testing.T) {
 			if lost {
 				require.Equal(t, submission.ExecutionOutcomeUnknown, result.Status)
 				require.Empty(t, receipts.receipts)
+				_, err = uploader.readOriginalShopifyDraft(ctx, scope, saved.Source.ID, saved.Merchant.StoreID, result.AttemptID)
+				require.ErrorIs(t, err, record.ErrForbidden, "an unconfirmed creation cannot authorize a channel publication")
 			} else {
 				require.Equal(t, submission.ExecutionSucceeded, result.Status)
 				require.Equal(t, "gid://shopify/Product/57", result.Shopify.ID)
 				require.Equal(t, "DRAFT", result.Shopify.Status)
+
+				original, err := uploader.readOriginalShopifyDraft(ctx, scope, saved.Source.ID, saved.Merchant.StoreID, result.AttemptID)
+				require.NoError(t, err)
+				require.Equal(t, result.Shopify.ID, original.receipt.Shopify.ID)
+				require.Equal(t, saved.ID, original.target.ID)
+				require.Equal(t, 1, store.writes, "an existing draft is read without creating another one")
+
+				_, err = uploader.readOriginalShopifyDraft(ctx, scope, uuid.NewString(), saved.Merchant.StoreID, result.AttemptID)
+				require.ErrorIs(t, err, record.ErrConflict, "an existing product cannot authorize a different listing source")
+
+				binding := store.binding
+				store.binding.ConnectionRevision++
+				_, err = uploader.readOriginalShopifyDraft(ctx, scope, saved.Source.ID, saved.Merchant.StoreID, result.AttemptID)
+				require.ErrorIs(t, err, record.ErrConflict, "a changed installation must not inherit the original confirmation")
+				store.binding = binding
+
+				target := *saved
+				saved.EffectiveVersion++
+				_, err = uploader.readOriginalShopifyDraft(ctx, scope, saved.Source.ID, saved.Merchant.StoreID, result.AttemptID)
+				require.ErrorIs(t, err, record.ErrConflict, "an edited target must be reconciled with the originally confirmed draft")
+				*saved = target
+
+				other := scope
+				other.ActorID, other.MemberID = "actor-b", "member-b"
+				uploader.dependencies.Authorization.(*uploadAuth).scope = other
+				_, err = uploader.readOriginalShopifyDraft(ctx, other, saved.Source.ID, saved.Merchant.StoreID, result.AttemptID)
+				require.ErrorIs(t, err, record.ErrForbidden, "a same-organization member cannot publish using another member's receipt")
+				uploader.dependencies.Authorization.(*uploadAuth).scope = scope
+				require.Equal(t, 1, store.writes)
 			}
 			again, err := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
 			require.NoError(t, err)

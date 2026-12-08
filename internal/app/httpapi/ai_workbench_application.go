@@ -31,6 +31,7 @@ import (
 )
 
 type AIWorkbenchDependencies struct {
+	listingReferences      bool
 	ChatImages             *ChatImageStorage
 	Search                 *websearch.Service
 	ChatTurnsEnabled       bool
@@ -50,6 +51,7 @@ type AIWorkbenchDependencies struct {
 }
 
 type aiWorkbenchApplication struct {
+	listingReferences      bool
 	projectExecution       *projectcenter.Service
 	chatImages             *ChatImageStorage
 	projectPlanning        *workbenchProjectPlanning

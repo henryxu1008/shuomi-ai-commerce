@@ -139,7 +139,7 @@ func (a OrganizationExecutionAuthorizer) AuthorizeProductExecution(ctx context.C
 	permissions := []string{preparation.PermissionRead, authz.PermissionWorkbenchStoreRead}
 	switch subject.Purpose {
 	case storecenter.ProductPurposeRules, storecenter.ProductPurposeStatus:
-	case storecenter.ProductPurposePublish, storecenter.ProductPurposeImage, storecenter.ProductPurposeShelfOn:
+	case storecenter.ProductPurposePublish, storecenter.ProductPurposeImage, storecenter.ProductPurposeShelfOn, storecenter.ProductPurposeShopifyChannel:
 		permissions = append(permissions, collection.PermissionRead, preparation.PermissionManage, preparation.PermissionSubmit)
 	default:
 		return storecenter.ProductExecutionAuthorization{}, storecenter.ErrNotFound
@@ -160,7 +160,7 @@ func (a OrganizationExecutionAuthorizer) AuthorizeProductExecution(ctx context.C
 			return storecenter.ProductExecutionAuthorization{}, storecenter.ErrNotFound
 		}
 	}
-	canWrite := subject.Purpose == storecenter.ProductPurposePublish || subject.Purpose == storecenter.ProductPurposeImage || subject.Purpose == storecenter.ProductPurposeShelfOn
+	canWrite := subject.Purpose == storecenter.ProductPurposePublish || subject.Purpose == storecenter.ProductPurposeImage || subject.Purpose == storecenter.ProductPurposeShelfOn || subject.Purpose == storecenter.ProductPurposeShopifyChannel
 	return storecenter.ProductExecutionAuthorization{Allowed: true, Access: storecenter.StoreMemberAccess{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: scope.MemberID, Administrator: a.Permissions.IsTenantAdmin("", roles), CanWrite: canWrite}}, nil
 }
 

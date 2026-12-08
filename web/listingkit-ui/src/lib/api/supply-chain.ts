@@ -1,3 +1,4 @@
+import {shopifyChannelBase,shopifyChannelConfirmation,shopifyChannelPreview,shopifyChannelQuery,shopifyChannelResult} from "../contracts/shopify-channel";
 import {
  matchesShopifyMediaPreview, shopifyMediaConfirmInput, shopifyMediaConfirmSchema,
  shopifyMediaPreviewInput, shopifyMediaPreviewSchema, type ShopifyMediaConfirmInput, type ShopifyMediaPreviewInput,
@@ -273,3 +274,16 @@ export async function previewUploadPlan(scope:SupplyScope,id:string,input:z.inpu
 export async function previewColorSplit(scope:SupplyScope,request:z.input<typeof c.colorSplitRequestSchema>,signal?:AbortSignal){const command=c.colorSplitRequestSchema.parse(request),value=await send(base+"/shein-color-split-preview",scope,c.colorSplitPlanSchema,signal,{method:"POST",command});if(JSON.stringify(value.request)!==JSON.stringify(command))throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);return value;}
 
 export async function listColorSplitFamilies(scope:SupplyScope,source:string,store:string,signal?:AbortSignal){const value=await send(`${base}/sources/${collectionID.parse(source)}/stores/${collectionID.parse(store)}/color-splits`,scope,z.object({items:z.array(c.colorSplitReceiptSchema).max(40)}).strict(),signal);if(value.items.some(f=>f.records.some(r=>r.source.id!==source||r.input.storeId!==store)))throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);return value;}
+export function previewShopifyChannel(scope:SupplyScope,input:z.input<typeof shopifyChannelBase>,signal?:AbortSignal) {
+ return send(base+"/shopify-channel/preview",scope,shopifyChannelPreview,signal,{method:"POST",command:shopifyChannelBase.parse(input)});
+}
+
+export function confirmShopifyChannel(scope:SupplyScope,input:z.input<typeof shopifyChannelConfirmation>,key:string,signal?:AbortSignal) {
+ return send(base+"/shopify-channel/confirm",scope,shopifyChannelResult,signal,{
+  method:"POST",command:shopifyChannelConfirmation.parse(input),key:collectionID.parse(key),mutates:true,
+ });
+}
+
+export function readShopifyChannel(scope:SupplyScope,input:z.input<typeof shopifyChannelQuery>,signal?:AbortSignal) {
+ return send(base+"/shopify-channel/result",scope,shopifyChannelResult,signal,{method:"POST",command:shopifyChannelQuery.parse(input)});
+}

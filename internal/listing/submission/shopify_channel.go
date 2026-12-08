@@ -1,0 +1,243 @@
+package submission
+
+import (
+	"context"
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+)
+
+const (
+	ShopifyReleaseKind    = "shopify_release"
+	ShopifyRequestKind    = "shopify_request"
+	ShopifyActivateKind   = "shopify_activate"
+	ShopifyChannelKind    = "shopify_channel"
+	ShopifyActivateAction = "activate_shopify_product"
+	ShopifyChannelAction  = "publish_shopify_channel"
+)
+
+type ShopifyChannelIntent struct {
+	DraftReceiptID      string    `json:"draftReceiptId"`
+	DraftHash           string    `json:"draftHash"`
+	ProductID           string    `json:"productId"`
+	PublicationID       string    `json:"publicationId"`
+	ChannelID           string    `json:"channelId"`
+	PreviewHash         string    `json:"previewHash"`
+	ConfirmationUntil   time.Time `json:"confirmationUntil"`
+	ParentHash          string    `json:"parentHash,omitempty"`
+	ActivationReceiptID string    `json:"activationReceiptId,omitempty"`
+	RequestKey          string    `json:"requestKey,omitempty"`
+}
+
+type ShopifyChannelEvidence struct {
+	ProductID     string `json:"productId"`
+	PublicationID string `json:"publicationId"`
+	Active        bool   `json:"active"`
+	Published     bool   `json:"published"`
+}
+
+func shopifyNumericGID(value, kind string) bool {
+	number, ok := strings.CutPrefix(value, "gid://shopify/"+kind+"/")
+	if !ok || number == "" || number[0] < '1' || number[0] > '9' {
+		return false
+	}
+	_, err := strconv.ParseUint(number, 10, 64)
+	return err == nil
+}
+
+func ShopifyChannelConfirmationKey(org, shop, product, publication string) (string, error) {
+	if !authidentity.IsBoundedIdentifier(org) || !collection.ValidID(shop) || !shopifyNumericGID(product, "Product") || !shopifyNumericGID(publication, "Publication") {
+		return "", ErrExecutionInvalid
+	}
+	return "shopify-release-" + digestExecutionParts(org, shop, product, publication), nil
+}
+
+func ShopifyChannelExecutionTarget(org, shop, product, publication, kind string) (ExecutionTarget, error) {
+	key, err := ShopifyChannelConfirmationKey(org, shop, product, publication)
+	if err != nil {
+		return ExecutionTarget{}, err
+	}
+	target := ExecutionTarget{Platform: "shopify", StoreID: shop}
+	switch kind {
+	case ShopifyReleaseKind, ShopifyRequestKind:
+		target.SubjectID = key
+	case ShopifyActivateKind:
+		target.SubjectID = "shopify-activate-" + digestExecutionParts(org, shop, product)
+	case ShopifyChannelKind:
+		target.SubjectID = "shopify-channel-" + digestExecutionParts(org, shop, product, publication)
+	default:
+		return ExecutionTarget{}, ErrExecutionInvalid
+	}
+	return target, nil
+}
+
+func ShopifyChannelActionForKind(kind string) string {
+	switch kind {
+	case ShopifyActivateKind:
+		return ShopifyActivateAction
+	case ShopifyChannelKind:
+		return ShopifyChannelAction
+	default:
+		return ""
+	}
+}
+
+func ShopifyChannelPhaseKey(root, kind string) string {
+	if ShopifyChannelActionForKind(kind) == "" {
+		return ""
+	}
+	return kind + "-" + digestExecutionParts(root, kind)
+}
+
+func ShopifyChannelPayload(value OfficialIntent) []byte {
+	raw, _ := json.Marshal([]any{value.Kind, value.Owner, value.RecordID, value.RecordHash, value.Source, value.Binding, value.Target, value.ShopifyChannel})
+	return raw
+}
+
+func shopifyChannelPayloadFingerprint(value OfficialIntent) string {
+	action := ShopifyChannelActionForKind(value.Kind)
+	if action == "" {
+		action = ShopifyReleaseKind
+	}
+	return digestExecutionParts(value.Target.Platform, value.Target.StoreID, value.Target.SubjectID, action, string(ShopifyChannelPayload(value)))
+}
+
+func validateShopifyChannelIntent(v OfficialIntent) error {
+	p := v.ShopifyChannel
+	if p == nil || !v.Binding.ValidShopifyApplication() || !collection.ValidID(p.DraftReceiptID) ||
+		!isExecutionDigest(p.DraftHash) || !isExecutionDigest(p.PreviewHash) || !shopifyNumericGID(p.ChannelID, "Channel") ||
+		!p.ConfirmationUntil.After(v.CreatedAt) || p.ConfirmationUntil.After(v.CreatedAt.Add(5*time.Minute)) ||
+		v.Amazon != nil || v.Shelf != nil || v.Image != nil || v.TikTok != nil || v.Walmart != nil ||
+		v.TemuImage != nil || len(v.TemuImages) != 0 || v.TemuRenewalFrom != "" {
+		return ErrExecutionEvidenceRequired
+	}
+	root, err := ShopifyChannelConfirmationKey(v.Owner.OrganizationID, v.Binding.Shopify.ShopKey, p.ProductID, p.PublicationID)
+	if err != nil {
+		return err
+	}
+	target, err := ShopifyChannelExecutionTarget(v.Owner.OrganizationID, v.Binding.Shopify.ShopKey, p.ProductID, p.PublicationID, v.Kind)
+	if err != nil || v.Target != target || v.PayloadFingerprint != shopifyChannelPayloadFingerprint(v) {
+		return ErrExecutionEvidenceRequired
+	}
+	if v.Kind == ShopifyRequestKind {
+		if collection.ValidID(p.RequestKey) && v.Key == ShopifyChannelRequestKey(p.RequestKey) &&
+			isExecutionDigest(p.ParentHash) && p.ActivationReceiptID == "" {
+			return nil
+		}
+		return ErrExecutionEvidenceRequired
+	}
+	if p.RequestKey != "" {
+		return ErrExecutionEvidenceRequired
+	}
+	if v.Kind == ShopifyReleaseKind {
+		if v.Key == root && p.ParentHash == "" && p.ActivationReceiptID == "" {
+			return nil
+		}
+		return ErrExecutionEvidenceRequired
+	}
+	if v.Key != ShopifyChannelPhaseKey(root, v.Kind) || !isExecutionDigest(p.ParentHash) ||
+		v.Kind == ShopifyActivateKind && p.ActivationReceiptID != "" || v.Kind == ShopifyChannelKind && !collection.ValidID(p.ActivationReceiptID) {
+		return ErrExecutionEvidenceRequired
+	}
+	return nil
+}
+
+func PrepareShopifyChannelConfirmation(ctx context.Context, proof preparation.AuthorizedSource, saved record.TargetRecord, original OfficialReceipt, publicationID, channelID, previewHash string, until, now time.Time) (OfficialIntentCommit, error) {
+	owner, source, _, err := proof.Read(ctx)
+	if err != nil || ValidateOfficialReceipt(original) != nil || original.Owner != owner || original.Shopify == nil || original.Shopify.Status != "DRAFT" ||
+		source != saved.Source || original.RecordID != saved.ID || original.Binding != saved.Merchant ||
+		original.ProductKey != source.Source.ProductKey || record.IsLocalTrial(saved) || !record.PublicationReady(saved) {
+		return OfficialIntentCommit{}, ErrExecutionEvidenceRequired
+	}
+	target, err := ShopifyChannelExecutionTarget(owner.OrganizationID, saved.Merchant.Shopify.ShopKey, original.Shopify.ID, publicationID, ShopifyReleaseKind)
+	if err != nil {
+		return OfficialIntentCommit{}, err
+	}
+	body := OfficialIntent{Key: target.SubjectID, Owner: owner, Kind: ShopifyReleaseKind, RecordID: saved.ID, RecordHash: collection.Digest(saved),
+		Source: source, Target: target, Binding: saved.Merchant, CreatedAt: now.UTC().Truncate(time.Microsecond), ShopifyChannel: &ShopifyChannelIntent{
+			DraftReceiptID: original.ID, DraftHash: collection.Digest(original), ProductID: original.Shopify.ID, PublicationID: publicationID,
+			ChannelID: channelID, PreviewHash: previewHash, ConfirmationUntil: until.UTC().Truncate(time.Microsecond),
+		}}
+	return sealShopifyChannelIntent(proof, body)
+}
+
+func PrepareShopifyChannelPhase(ctx context.Context, proof preparation.AuthorizedSource, root OfficialIntent, kind string, activation *OfficialReceipt) (OfficialIntentCommit, error) {
+	owner, source, _, err := proof.Read(ctx)
+	if err != nil || ValidateOfficialIntent(root) != nil || root.Kind != ShopifyReleaseKind || owner != root.Owner || source != root.Source {
+		return OfficialIntentCommit{}, ErrExecutionEvidenceRequired
+	}
+	body := root
+	p := *root.ShopifyChannel
+	p.ParentHash = collection.Digest(root)
+	switch kind {
+	case ShopifyActivateKind:
+		if activation != nil {
+			return OfficialIntentCommit{}, ErrExecutionEvidenceRequired
+		}
+	case ShopifyChannelKind:
+		if activation == nil || !ShopifyActivationMatchesRoot(*activation, root) {
+			return OfficialIntentCommit{}, ErrExecutionEvidenceRequired
+		}
+		p.ActivationReceiptID = activation.ID
+	default:
+		return OfficialIntentCommit{}, ErrExecutionInvalid
+	}
+	body.Target, err = ShopifyChannelExecutionTarget(owner.OrganizationID, root.Binding.Shopify.ShopKey, p.ProductID, p.PublicationID, kind)
+	if err != nil {
+		return OfficialIntentCommit{}, err
+	}
+	body.Kind, body.Key, body.ShopifyChannel = kind, ShopifyChannelPhaseKey(root.Key, kind), &p
+	return sealShopifyChannelIntent(proof, body)
+}
+
+func sealShopifyChannelIntent(proof preparation.AuthorizedSource, body OfficialIntent) (OfficialIntentCommit, error) {
+	body.PayloadFingerprint = shopifyChannelPayloadFingerprint(body)
+	body.InputHash = OfficialIntentInputHash(body)
+	if ValidateOfficialIntent(body) != nil {
+		return OfficialIntentCommit{}, ErrExecutionEvidenceRequired
+	}
+	return OfficialIntentCommit{source: proof, intent: body, hash: collection.Digest(body)}, nil
+}
+
+func ShopifyActivationMatchesRoot(activation OfficialReceipt, root OfficialIntent) bool {
+	return root.ShopifyChannel != nil && root.Kind == ShopifyReleaseKind && ValidateOfficialReceipt(activation) == nil &&
+		activation.Owner == root.Owner && activation.Binding == root.Binding && activation.RecordID == root.RecordID &&
+		activation.Kind == ShopifyActivateKind && activation.IntentKey == ShopifyChannelPhaseKey(root.Key, ShopifyActivateKind) &&
+		activation.ShopifyChannel != nil && activation.ShopifyChannel.ProductID == root.ShopifyChannel.ProductID &&
+		activation.ShopifyChannel.PublicationID == root.ShopifyChannel.PublicationID
+}
+
+func ShopifyChannelPhaseMatchesRoot(child, root OfficialIntent) bool {
+	if ValidateOfficialIntent(root) != nil || root.Kind != ShopifyReleaseKind || ValidateOfficialIntent(child) != nil ||
+		ShopifyChannelActionForKind(child.Kind) == "" || child.Owner != root.Owner || child.Binding != root.Binding ||
+		child.RecordID != root.RecordID || child.RecordHash != root.RecordHash || child.Source != root.Source ||
+		child.Key != ShopifyChannelPhaseKey(root.Key, child.Kind) || child.ShopifyChannel.ParentHash != collection.Digest(root) {
+		return false
+	}
+	p := *child.ShopifyChannel
+	p.ParentHash, p.ActivationReceiptID = "", ""
+	return p == *root.ShopifyChannel
+}
+func ShopifyChannelRequestKey(key string) string {
+	return "shopify-command-" + digestExecutionParts(key)
+}
+
+func PrepareShopifyChannelRequest(ctx context.Context, proof preparation.AuthorizedSource, root OfficialIntent, key string) (OfficialIntentCommit, error) {
+	owner, source, _, err := proof.Read(ctx)
+	if err != nil || ValidateOfficialIntent(root) != nil || root.Kind != ShopifyReleaseKind ||
+		owner != root.Owner || source != root.Source || !collection.ValidID(key) {
+		return OfficialIntentCommit{}, ErrExecutionEvidenceRequired
+	}
+	body := root
+	p := *root.ShopifyChannel
+	p.ParentHash = root.InputHash
+	p.RequestKey = key
+	body.Kind, body.Key, body.ShopifyChannel = ShopifyRequestKind, ShopifyChannelRequestKey(key), &p
+	return sealShopifyChannelIntent(proof, body)
+}

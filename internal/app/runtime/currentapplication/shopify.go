@@ -224,7 +224,7 @@ func (c *ShopifyConfig) validate() error {
 	return nil
 }
 
-func (c *ShopifyConfig) prepare(ctx context.Context, registry *storeapp.OfficialApplicationRegistry, pairingTrial bool) (*storeapp.OfficialApplicationRegistry, error) {
+func (c *ShopifyConfig) prepare(ctx context.Context, registry *storeapp.OfficialApplicationRegistry, pairingTrial bool, channelWindow storeapp.ShopifyChannelWindowReader) (*storeapp.OfficialApplicationRegistry, error) {
 	if c == nil {
 		return registry, nil
 	}
@@ -275,7 +275,7 @@ func (c *ShopifyConfig) prepare(ctx context.Context, registry *storeapp.Official
 		return nil, err
 	}
 	return storeapp.WithShopifyApplication(registry, storeapp.ShopifyApplication{AppID: c.ApplicationGID, InstallURL: c.InstallURL,
-		OAuth: oauth, Admin: admin, Issuer: issuer, Protection: protection, StartedInstallation: c.StartedInstallation, LifecycleNotifications: c.LifecycleNotifications})
+		OAuth: oauth, Admin: admin, Issuer: issuer, Protection: protection, ChannelWindow: channelWindow, StartedInstallation: c.StartedInstallation, LifecycleNotifications: c.LifecycleNotifications})
 }
 
 func parseShopifySigningKey(raw []byte) (*ecdsa.PrivateKey, error) {

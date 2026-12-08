@@ -224,7 +224,7 @@ func (r *Repository) Acquire(ctx context.Context, reservation submission.Executi
 			if !r.immutableOfficialEffects {
 				return mutation{}, submission.ErrExecutionEvidenceRequired
 			}
-			if found && fence.CurrentStatus != string(submission.ExecutionNotSent) {
+			if found && (attempt.Action != submission.ShopifyDraftAction || fence.CurrentStatus != string(submission.ExecutionNotSent)) {
 				if fence.CurrentStatus == string(submission.ExecutionSucceeded) {
 					return mutation{}, submission.ErrExecutionTargetSucceeded
 				}

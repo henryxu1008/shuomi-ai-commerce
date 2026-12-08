@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS ai_workbench.conversations (
     organization_id text NOT NULL CHECK (octet_length(organization_id) BETWEEN 1 AND 128),
     owner_user_id text NOT NULL CHECK (octet_length(owner_user_id) BETWEEN 1 AND 128),
     business_scope jsonb CONSTRAINT ai_workbench_fixed_scope CHECK (business_scope IS NULL OR (jsonb_typeof(business_scope) = 'object' AND octet_length(business_scope::text) <= 1024 AND business_scope->>'version' IS NOT DISTINCT FROM 'workbench-scope-v1' AND ((business_scope->>'kind' = 'general' AND NOT (business_scope ?| array['projectId','storeId'])) OR (business_scope->>'kind' = 'project' AND coalesce(business_scope->>'projectId','') <> '') OR (business_scope->>'kind' = 'store' AND NOT (business_scope ? 'projectId') AND coalesce(business_scope->>'storeId','') <> '')) IS TRUE)),
+    listing_reference jsonb CONSTRAINT ai_workbench_listing_reference CHECK
+        (listing_reference IS NULL OR (jsonb_typeof(listing_reference) = 'object' AND octet_length(listing_reference::text) <= 2048)),
     title text NOT NULL DEFAULT '' CHECK (octet_length(title) <= 256),
     favorite boolean NOT NULL DEFAULT false,
     lifecycle text NOT NULL CHECK (lifecycle IN ('ACTIVE', 'ARCHIVED')),

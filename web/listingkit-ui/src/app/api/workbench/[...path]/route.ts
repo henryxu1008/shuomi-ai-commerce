@@ -155,7 +155,7 @@ async function handleWorkbenchRequest(
   const shopifyMediaPreviewRequest=supplyAction==="shopify-draft-media-preview";
   const skillGeneration = ["skill-authoring-generate", "skill-authoring-confirm", "skill-authoring-recover-generation"].includes(workbenchAction);
   const googleListing = path[0] === "supply-preparations" && path[1] === "google";
-  const timeout = setTimeout(abort, googleListing ? GOOGLE_LISTING_TIMEOUT_MS : shopifyMediaPreviewRequest?SHOPIFY_MEDIA_PREVIEW_TIMEOUT_MS:amazonListingRequest?105000:sheinPublicationRequest?SHEIN_PUBLICATION_TIMEOUT_MS:planPath(request.method,path)?52000:imageSetRequest ? IMAGE_SET_TIMEOUT_MS : agentRequest || skillGeneration ?125000:dispatchState.acquisitionRequest ? ACQUISITION_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS);
+  const timeout = setTimeout(abort, supplyAction.startsWith("shopify-channel-") ? 130000 : googleListing ? GOOGLE_LISTING_TIMEOUT_MS : shopifyMediaPreviewRequest?SHOPIFY_MEDIA_PREVIEW_TIMEOUT_MS:amazonListingRequest?105000:sheinPublicationRequest?SHEIN_PUBLICATION_TIMEOUT_MS:planPath(request.method,path)?52000:imageSetRequest ? IMAGE_SET_TIMEOUT_MS : agentRequest || skillGeneration ?125000:dispatchState.acquisitionRequest ? ACQUISITION_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS);
   try {
     const scopedRequest = new NextRequest(request, { signal: controller.signal });
     const result = await Promise.race([
@@ -198,6 +198,7 @@ function isSourceMutation(method: string, path: string[]) {
   if(method==="POST"&&analysisRoutes.some(a=>analysisMethods[a]==="POST"&&analysisPath(path,a)!==null))return true;
   if(method==="POST"&&materialsPath(method,path))return true;
   if(method==="POST"&&planPath(method,path))return true;
+  if(supplyPath(method,path)==="shopify-channel-confirm")return true;
   if (collectionPath(method.toUpperCase(), path) === "command") return true;
   const workbench = aiWorkbenchPath(method, path);
   if (workbench?.startsWith("project-plan-")) return workbench === "project-plan-generate";

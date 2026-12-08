@@ -1,0 +1,251 @@
+package listingapp
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
+	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
+	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
+)
+
+type ShopifyChannelProvider interface {
+	Channel(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding) (storeapp.ShopifyChannelWindow, error)
+	Preview(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, string, shopify.Draft, []string) (storeapp.ShopifyChannelWindow, wire.ChannelPublicationObservation, error)
+	VerifyWrite(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, string, shopify.Draft, []string, storeapp.ShopifyChannelWindow) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error)
+	Read(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, string, wire.OnlineStorePublication) (wire.ChannelPublicationObservation, error)
+}
+
+type ShopifyChannelPublicationService struct {
+	Upload      *UploadService
+	Store       ShopifyChannelProvider
+	Resolutions submission.OfficialResolutionRepository
+	now         func() time.Time
+}
+
+func NewShopifyChannelPublicationService(upload *UploadService, store ShopifyChannelProvider, recovery submission.OfficialResolutionRepository) (*ShopifyChannelPublicationService, error) {
+	if upload == nil || store == nil || recovery == nil {
+		return nil, record.ErrUnavailable
+	}
+	return &ShopifyChannelPublicationService{Upload: upload, Store: store, Resolutions: recovery, now: time.Now}, nil
+}
+
+type ShopifyChannelInput struct {
+	SourceID    string    `json:"sourceId"`
+	StoreID     string    `json:"storeId"`
+	ReceiptID   string    `json:"receiptId"`
+	PreviewHash string    `json:"previewHash,omitempty"`
+	ExpiresAt   time.Time `json:"expiresAt,omitempty,omitzero"`
+}
+
+type ShopifyChannelPreview struct {
+	SourceID      string    `json:"sourceId"`
+	StoreID       string    `json:"storeId"`
+	ReceiptID     string    `json:"receiptId"`
+	ProductID     string    `json:"productId"`
+	PublicationID string    `json:"publicationId"`
+	Title         string    `json:"title"`
+	ShopDomain    string    `json:"shopDomain"`
+	PreviewHash   string    `json:"previewHash"`
+	ExpiresAt     time.Time `json:"expiresAt"`
+}
+
+type ShopifyChannelResult struct {
+	Continuation  *ShopifyChannelInput       `json:"continuation,omitempty"`
+	SourceID      string                     `json:"sourceId"`
+	StoreID       string                     `json:"storeId"`
+	ReceiptID     string                     `json:"receiptId"`
+	ProductID     string                     `json:"productId"`
+	PublicationID string                     `json:"publicationId"`
+	Activation    submission.ExecutionStatus `json:"activation,omitempty"`
+	Publication   submission.ExecutionStatus `json:"publication,omitempty"`
+	Active        bool                       `json:"active"`
+	Published     bool                       `json:"published"`
+	Observed      bool                       `json:"observed"`
+	CanContinue   bool                       `json:"canContinue"`
+}
+
+func (s *ShopifyChannelPublicationService) Preview(ctx context.Context, scope collection.Scope, in ShopifyChannelInput) (ShopifyChannelPreview, error) {
+	if ctx == nil {
+		return ShopifyChannelPreview{}, record.ErrInvalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	original, err := s.Upload.readOriginalShopifyDraft(ctx, scope, in.SourceID, in.StoreID, in.ReceiptID)
+	if err != nil {
+		return ShopifyChannelPreview{}, err
+	}
+	draft, _, err := submission.ShopifyDraftPayload(original.target)
+	if err != nil {
+		return ShopifyChannelPreview{}, err
+	}
+	subject := shopifyProductSubject(scope, storecenter.ProductPurposeShopifyChannel)
+	window, observed, err := s.Store.Preview(ctx, subject, original.target.Merchant, original.receipt.Shopify.ID, draft, original.imageHashes)
+	if err != nil || observed.Active || observed.Published || observed.ProductID != original.receipt.Shopify.ID {
+		return ShopifyChannelPreview{}, record.ErrNotReady
+	}
+	domainReader, ok := s.Upload.dependencies.ShopifyStores.(interface {
+		ShopifyPlanDomain(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (string, error)
+	})
+	if !ok {
+		return ShopifyChannelPreview{}, record.ErrUnavailable
+	}
+	domain, err := domainReader.ShopifyPlanDomain(ctx, scope, original.target.Merchant)
+	if err != nil {
+		return ShopifyChannelPreview{}, err
+	}
+	now := s.now().UTC()
+	until := now.Add(4 * time.Minute)
+	if window.ClosesAt.Before(until) {
+		until = window.ClosesAt
+	}
+	until = until.Truncate(time.Microsecond)
+	if !until.After(now) {
+		return ShopifyChannelPreview{}, record.ErrNotReady
+	}
+	return ShopifyChannelPreview{SourceID: in.SourceID, StoreID: in.StoreID, ReceiptID: in.ReceiptID, ProductID: original.receipt.Shopify.ID,
+		PublicationID: window.Channel.PublicationID, Title: draft.Title, ShopDomain: domain,
+		PreviewHash: shopifyChannelPreviewHash(original, window, until), ExpiresAt: until}, nil
+}
+
+func shopifyChannelPreviewHash(original shopifyChannelDraft, window storeapp.ShopifyChannelWindow, expires time.Time) string {
+	return collection.Digest([]any{original.receipt, collection.Digest(original.target), window, expires.UTC()})
+}
+
+func (s *ShopifyChannelPublicationService) Confirm(ctx context.Context, scope collection.Scope, key string, in ShopifyChannelInput) (ShopifyChannelResult, error) {
+	if ctx == nil || !collection.ValidID(key) || len(in.PreviewHash) != 64 || in.ExpiresAt.IsZero() {
+		return ShopifyChannelResult{}, record.ErrInvalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	original, err := s.Upload.readOriginalShopifyDraft(ctx, scope, in.SourceID, in.StoreID, in.ReceiptID)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+
+	if command, e := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, submission.ShopifyChannelRequestKey(key)); e == nil {
+		if command.Kind != submission.ShopifyRequestKind || command.ShopifyChannel == nil || command.ShopifyChannel.RequestKey != key ||
+			command.ShopifyChannel.PreviewHash != in.PreviewHash || !command.ShopifyChannel.ConfirmationUntil.Equal(in.ExpiresAt) ||
+			command.ShopifyChannel.DraftReceiptID != original.receipt.ID || command.RecordHash != collection.Digest(original.target) {
+			return ShopifyChannelResult{}, record.ErrConflict
+		}
+		root, readErr := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, command.Target.SubjectID)
+		if readErr == nil {
+			if root.InputHash != command.ShopifyChannel.ParentHash {
+				return ShopifyChannelResult{}, record.ErrConflict
+			}
+			return s.advance(ctx, original, root)
+		}
+		if !errors.Is(readErr, submission.ErrExecutionNotFound) {
+			return ShopifyChannelResult{}, readErr
+		}
+	} else if !errors.Is(e, submission.ErrExecutionNotFound) {
+		return ShopifyChannelResult{}, e
+	}
+
+	subject := shopifyProductSubject(scope, storecenter.ProductPurposeShopifyChannel)
+	window, err := s.Store.Channel(ctx, subject, original.target.Merchant)
+	now := s.now().UTC()
+	if err != nil || !now.Before(in.ExpiresAt) || in.ExpiresAt.After(now.Add(5*time.Minute)) ||
+		in.ExpiresAt.After(window.ClosesAt) || shopifyChannelPreviewHash(original, window, in.ExpiresAt) != in.PreviewHash {
+		return ShopifyChannelResult{}, record.ErrNotReady
+	}
+	proof, err := s.Upload.source(ctx, scope, original.target)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	confirmation, err := submission.PrepareShopifyChannelConfirmation(ctx, proof, original.target, original.receipt, window.Channel.PublicationID, window.Channel.ChannelID, in.PreviewHash, in.ExpiresAt, now)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	root, err := confirmation.Read(ctx)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	command, err := submission.PrepareShopifyChannelRequest(ctx, proof, root, key)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	if _, err = s.Upload.dependencies.Intents.PrepareOfficial(ctx, command); err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	root, err = s.Upload.dependencies.Intents.PrepareOfficial(ctx, confirmation)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	return s.advance(ctx, original, root)
+}
+
+func (s *ShopifyChannelPublicationService) Result(ctx context.Context, scope collection.Scope, in ShopifyChannelInput, publicationID string) (ShopifyChannelResult, error) {
+	if ctx == nil {
+		return ShopifyChannelResult{}, record.ErrInvalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	original, err := s.Upload.loadOriginalShopifyDraft(ctx, scope, in.SourceID, in.StoreID, in.ReceiptID, false)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	if publicationID == "" {
+		discovery, ok := s.Upload.dependencies.Intents.(interface {
+			FindShopifyChannelConfirmation(context.Context, collection.Scope, string) (submission.OfficialIntent, error)
+		})
+		if !ok {
+			return ShopifyChannelResult{}, record.ErrUnavailable
+		}
+		root, err := discovery.FindShopifyChannelConfirmation(ctx, scope, in.ReceiptID)
+		if err != nil {
+			return ShopifyChannelResult{}, err
+		}
+		return s.channelResult(ctx, original, root)
+	}
+	key, err := submission.ShopifyChannelConfirmationKey(scope.OrganizationID, original.target.Merchant.Shopify.ShopKey, original.receipt.Shopify.ID, publicationID)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	root, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, key)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	return s.channelResult(ctx, original, root)
+}
+
+func (s *ShopifyChannelPublicationService) advance(ctx context.Context, original shopifyChannelDraft, root submission.OfficialIntent) (ShopifyChannelResult, error) {
+	state, err := s.channelResult(ctx, original, root)
+	if err != nil || state.Publication != "" || !s.now().Before(root.ShopifyChannel.ConfirmationUntil) {
+		return state, err
+	}
+	if state.Activation == "" {
+		if err := s.sendPhase(ctx, original, root, submission.ShopifyActivateKind, nil); err != nil {
+			return state, err
+		}
+		state, err = s.channelResult(ctx, original, root)
+		if err != nil {
+			return state, err
+		}
+	}
+	if !state.CanContinue {
+		return state, nil
+	}
+	activation, err := s.readActivation(ctx, root)
+	if err != nil {
+		return state, err
+	}
+	if err := s.sendPhase(ctx, original, root, submission.ShopifyChannelKind, &activation); err != nil {
+		return state, err
+	}
+	return s.channelResult(ctx, original, root)
+}
+
+func (s *ShopifyChannelPublicationService) readActivation(ctx context.Context, root submission.OfficialIntent) (submission.OfficialReceipt, error) {
+	a, err := s.Upload.dependencies.Kernel.ReadIntent(ctx, submission.ExecutionScope{OrganizationID: root.Owner.OrganizationID}, submission.ShopifyChannelPhaseKey(root.Key, submission.ShopifyActivateKind))
+	if err != nil || a.Status != submission.ExecutionSucceeded {
+		return submission.OfficialReceipt{}, record.ErrNotReady
+	}
+	return s.Upload.dependencies.Receipts.ReadOfficial(ctx, root.Owner, a.AttemptID)
+}

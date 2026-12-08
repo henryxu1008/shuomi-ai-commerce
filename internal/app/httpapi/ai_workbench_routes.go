@@ -24,6 +24,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
@@ -135,6 +136,12 @@ func buildAIWorkbenchModule(ctx context.Context, cfg AIWorkbenchDependencies, ag
 	app, err := buildAIWorkbenchApplication(ctx, cfg, agentRuntime)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.listingReferences {
+		if err := workstore.VerifyListingReference(ctx, cfg.DB); err != nil {
+			return nil, err
+		}
+		app.listingReferences = true
 	}
 	return aiWorkbenchModule{routes: aiWorkbenchRoutes(app), application: app}, nil
 }
@@ -461,6 +468,8 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"POST", workbenchChatBase, authz.PermissionWorkbenchChatUse, "create", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id", authz.PermissionWorkbenchChatRead, "get-conversation", 15 * time.Second},
 		{"PATCH", workbenchChatBase + "/:conversation_id", authz.PermissionWorkbenchChatUse, "metadata", 15 * time.Second},
+		{"GET", workbenchChatBase + "/:conversation_id/listing", authz.PermissionWorkbenchChatRead, "listing-reference", 15 * time.Second},
+		{"PATCH", workbenchChatBase + "/:conversation_id/listing", authz.PermissionWorkbenchChatUse, "listing-reference", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/messages", authz.PermissionWorkbenchChatUse, "message", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/intent", authz.PermissionWorkbenchChatUse, "store-route", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/store-overview", authz.PermissionWorkbenchChatUse, "store-overview", 15 * time.Second},
@@ -524,6 +533,8 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					a.createConversation(c, ctx, scope)
 				case "get-conversation":
 					a.getConversation(c, ctx, scope)
+				case "listing-reference":
+					a.listingReference(c, ctx, scope)
 				case "metadata":
 					a.changeConversation(c, ctx, scope)
 				case "message":
