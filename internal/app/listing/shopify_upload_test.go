@@ -241,6 +241,7 @@ func TestShopifyUploadRetainsDraftAndDoesNotResendUnknown(t *testing.T) {
 type stagingDraftFixture struct {
 	shopifyDraftFixture
 	stageError    error
+	stageDelay    time.Duration
 	accessRevoked bool
 	calls         []string
 	sent          shopify.Draft
@@ -256,6 +257,7 @@ func (f *stagingDraftFixture) VerifyDraftWrite(ctx context.Context, scope collec
 }
 
 func (f *stagingDraftFixture) StageImages(_ context.Context, images [][]byte) ([]string, error) {
+	time.Sleep(f.stageDelay)
 	f.calls = append(f.calls, "stage")
 	if len(images) != 1 || string(images[0]) != "approved bytes" {
 		return nil, errors.New("wrong staged content")
@@ -499,6 +501,18 @@ func TestShopifyUploadStagesManualSourceForDurableExecution(t *testing.T) {
 	saved.Shopify, saved.InventoryHash, saved.RulesHash = &draft, collection.Digest(inventory), collection.Digest(saved.Merchant.Shopify)
 	uploader.dependencies.ShopifyStores = store
 
+	selectionCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	selected, err := uploader.dependencies.Sources.SelectForExecution(selectionCtx, scope, saved.Source.ID)
+	require.NoError(t, err)
+	_, _, originalSnapshot, err := selected.Read(selectionCtx)
+	require.NoError(t, err)
+	reader := EffectiveProductReader{
+		Reviews:   &effectiveReviewFixture{},
+		Snapshots: effectiveVersions{originalSnapshot.Version: originalSnapshot},
+	}
+	uploader.dependencies.ShopifyCurrentContent = reader.RequireCurrentShopifyContent
+
 	repo := &activityAuthorizationRepo{
 		op: preparation.Operation{ID: uuid.NewString(), Owner: scope, Input: preparation.OperationInput{
 			Action: preparation.OperationUpload, StoreID: saved.Merchant.StoreID, PreparationID: saved.Source.PreparationID, ExpectedRevision: 1,
@@ -521,7 +535,9 @@ func TestShopifyUploadStagesManualSourceForDurableExecution(t *testing.T) {
 	require.Zero(t, store.writes)
 	require.Empty(t, receipts.receipts)
 
-	store.stageError, store.calls = nil, nil
+	// The collection owner's proof expires after five seconds. Slow staging
+	// must not prevent this unchanged, still-authorized draft from being sent.
+	store.stageError, store.calls, store.stageDelay = nil, nil, 5150*time.Millisecond
 	repo.op.ID = uuid.NewString()
 	repo.item.Status, repo.item.ResultReference, repo.item.Note = preparation.ItemPending, "", ""
 	result, err := process()
