@@ -167,6 +167,11 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 				require.Contains(t, wire.Input, fixtureLongSellingPointsGoal)
 				answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":["S1"],"unresolved":[]}`
 			}
+			if estimated {
+				items, err := json.Marshal([]string{fixtureSellingPointCapacity, fixtureSellingPointMaterial}[:count])
+				require.NoError(t, err)
+				answer = fmt.Sprintf(`{"mode":"PROPOSE","selling_points":%s,"evidence_ids":["S1"],"unresolved":[]}`, items)
+			}
 			if estimated && strings.Contains(wire.Input, "Fixture execution limit anomaly") {
 				actualOutput = wire.MaxOutput + 1
 			}

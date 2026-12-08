@@ -28,8 +28,12 @@ func projectSellingPointsInstructions(policy string) string {
 	return projectSellingPointsSystem
 }
 
-func sharedProjectSellingPointsInstructions(count int) string {
-	return fmt.Sprintf("Write exactly %d short selling points in Input.ContentSelection.targetLanguage for the exact saved product. Each point is at most %d characters. Follow only the confirmed goal and the authorized product read in Input.History. %s denotes the sole authorized source. For PROPOSE, set evidence_ids to [%q] and unresolved to []. If the facts do not support the requested count, use INTERRUPT and give one short unresolved fact; leave selling_points and evidence_ids empty. Return only the fixed JSON object. Do not request tools or change the product.", count, aicapability.BailianShortSellingPointMaxRunes, aicapability.ProjectSellingPointsSourceAlias, aicapability.ProjectSellingPointsSourceAlias)
+func sharedProjectSellingPointsInstructions(count int, prompt string) string {
+	length := ""
+	if prompt == aicapability.ProjectSellingPointsContentPromptV1 {
+		length = fmt.Sprintf(" Each point is at most %d characters.", aicapability.BailianShortSellingPointMaxRunes)
+	}
+	return fmt.Sprintf("Write exactly %d short selling points in Input.ContentSelection.targetLanguage for the exact saved product.%s Follow only the confirmed goal and the authorized product read in Input.History. %s denotes the sole authorized source. For PROPOSE, set evidence_ids to [%q] and unresolved to []. If the facts do not support the requested count, use INTERRUPT and give one short unresolved fact; leave selling_points and evidence_ids empty. Return only the fixed JSON object. Do not request tools or change the product.", count, length, aicapability.ProjectSellingPointsSourceAlias, aicapability.ProjectSellingPointsSourceAlias)
 }
 
 type sellingPointsOutput struct {
@@ -40,10 +44,10 @@ type sellingPointsOutput struct {
 }
 
 func decodeProjectSellingPoints(raw string) (agent.Action, error) {
-	return decodeProjectSellingPointsForCount(raw, 0)
+	return decodeProjectSellingPointsForCount(raw, 0, "")
 }
 
-func decodeProjectSellingPointsForCount(raw string, count int) (agent.Action, error) {
+func decodeProjectSellingPointsForCount(raw string, count int, prompt string) (agent.Action, error) {
 	if len(raw) > agent.MaxModelOutputBytes {
 		return agent.Action{}, sellingPointsOutputError("", "output_too_large")
 	}
@@ -71,6 +75,9 @@ func decodeProjectSellingPointsForCount(raw string, count int) (agent.Action, er
 	if count != 0 {
 		pointLimit, pointLength = count, aicapability.BailianShortSellingPointMaxRunes
 		evidenceLimit, unresolvedLimit, unresolvedLength = count, 1, aicapability.BailianShortSellingPointMaxRunes
+	}
+	if prompt == aicapability.ProjectSellingPointsContentPromptVersion {
+		pointLength = 0 // The shared candidate uses the Review validator's byte bound.
 	}
 	for _, field := range []struct {
 		name                    string
@@ -146,7 +153,7 @@ func sellingPointsArrayRejection(values []string, maxItems, maxCharacters int) s
 		return "too_many_items"
 	}
 	for _, value := range values {
-		if utf8.RuneCountInString(value) > maxCharacters {
+		if maxCharacters > 0 && utf8.RuneCountInString(value) > maxCharacters {
 			return "item_too_long"
 		}
 		if review.ValidateTitle(value) != nil {

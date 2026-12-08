@@ -453,7 +453,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			return unavailable()
 		}
 		profile = route.Profile
-		executionProfile, err = p.agent.projectSellingPointsProfile(ctx, scope.OrganizationID)
+		executionProfile, err = p.agent.projectSellingPointsProfile(ctx, scope.OrganizationID, aicapability.ProjectSellingPointsContentPromptVersion)
 		if err != nil {
 			return unavailable()
 		}
@@ -795,7 +795,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 				return governed.ErrNotDispatched
 			}
 			if sharedSellingPoints {
-				execution, err := p.agent.projectSellingPointsProfile(gateCtx, command.Scope.OrganizationID)
+				execution, err := p.agent.projectSellingPointsProfile(gateCtx, command.Scope.OrganizationID, aicapability.ProjectSellingPointsContentPromptVersion)
 				if err != nil {
 					return err
 				}
@@ -938,7 +938,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 			return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
 		}
 		selection.SellingPointsCount = sellingPointsCount
-		profile, err = p.agent.projectSellingPointsProfile(ctx, i.TenantID)
+		profile, err = p.agent.projectSellingPointsProfile(ctx, i.TenantID, aicapability.ProjectSellingPointsContentPromptVersion)
 		if err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
@@ -1244,7 +1244,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProjectStepApprovalRequired
 		}
 		if sharedSellingPoints {
-			current, err := a.projectSellingPointsProfile(ctx, i.TenantID)
+			current, err := a.projectSellingPointsProfile(ctx, i.TenantID, profile.PromptVersion)
 			if err != nil || current != profile || !managedProject || !manualOnly || p.ContentSelection.SellingPointsCount == 0 ||
 				!einoplanner.SupportsProjectSellingPointsPlanning(&frozen, aiworkbench.WorkScope{TaskSelection: p.Selection(),
 					TemplateID: p.TemplateID, TemplateRevision: p.TemplateRevision, KnowledgeBaseID: p.KnowledgeBaseID}) {

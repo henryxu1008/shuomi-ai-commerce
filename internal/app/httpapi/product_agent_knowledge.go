@@ -273,7 +273,7 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		if !content || !request.ManualReviewOnly || !workbench.Valid() || selection.SellingPointsCount == 0 {
 			return agent.Request{}, agent.ErrInvalid
 		}
-		profile, err = a.projectSellingPointsProfile(ctx, scope.OrganizationID)
+		profile, err = a.projectSellingPointsProfile(ctx, scope.OrganizationID, expectedProfile.PromptVersion)
 	} else {
 		profile, err = a.selectTitleProfile(ctx, scope.OrganizationID)
 		if !workbench.Absent() {

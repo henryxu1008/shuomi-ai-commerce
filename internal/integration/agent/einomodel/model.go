@@ -64,7 +64,7 @@ type AgentTextModel struct {
 	executor                   TextExecutor
 	snapshots                  SnapshotReader
 	selectProfile              func(context.Context, string) (aicapability.ModelProfile, error)
-	selectSellingPointsProfile func(context.Context, string) (aicapability.ModelProfile, error)
+	selectSellingPointsProfile func(context.Context, string, string) (aicapability.ModelProfile, error)
 	routeReadiness             func(context.Context, string) TextRouteReadiness
 	tools                      []commercetool.ToolRef
 	freshIdentity              func(context.Context) (authidentity.AuthenticatedIdentity, error)
@@ -263,7 +263,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		if m.selectSellingPointsProfile == nil {
 			return p, agent.ErrUnavailable
 		}
-		current, err = m.selectSellingPointsProfile(p.ctx, identity.OrganizationID)
+		current, err = m.selectSellingPointsProfile(p.ctx, identity.OrganizationID, in.PromptVersion)
 	} else {
 		current, err = m.selectProfile(p.ctx, identity.OrganizationID)
 		if !in.WorkbenchContextRef.Absent() {
@@ -460,7 +460,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	} else if projectSellingPoints {
 		system = projectSellingPointsInstructions(sellingPointsPolicy)
 		if sharedSellingPoints {
-			system = sharedProjectSellingPointsInstructions(in.ContentSelection.SellingPointsCount)
+			system = sharedProjectSellingPointsInstructions(in.ContentSelection.SellingPointsCount, p.profile.PromptVersion)
 		}
 	} else if shortDescriptionPilot {
 		system = shortDescriptionPilotSystem
@@ -550,7 +550,7 @@ func (m *AgentTextModel) QuoteInitialDescriptionPoints(ctx context.Context, in a
 // the authorized projection. The runtime still requires its audited read.
 func (m *AgentTextModel) QuoteInitialSingleSourceSellingPoints(ctx context.Context, in agent.ModelInput, canonicalText json.RawMessage) error {
 	if len(canonicalText) == 0 || in.PromptVersion != agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion &&
-		in.PromptVersion != aicapability.ProjectSellingPointsContentPromptVersion {
+		!aicapability.IsProjectSellingPointsContentPrompt(in.PromptVersion) {
 		return agent.ErrInvalid
 	}
 	_, err := m.prepare(ctx, in, canonicalText)
@@ -571,7 +571,7 @@ func (m *AgentTextModel) CheckConfirmedEstimatedText(ctx context.Context, in age
 	return nil
 }
 
-func (m *AgentTextModel) WithProjectSellingPointsProfile(selectProfile func(context.Context, string) (aicapability.ModelProfile, error)) {
+func (m *AgentTextModel) WithProjectSellingPointsProfile(selectProfile func(context.Context, string, string) (aicapability.ModelProfile, error)) {
 	m.selectSellingPointsProfile = selectProfile
 }
 
@@ -581,7 +581,7 @@ func (m *AgentTextModel) WithDynamicTextPoints(read func(context.Context, agent.
 
 func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent.ModelResult, error) {
 	result := agent.ModelResult{InvocationID: in.InvocationID}
-	sharedSellingPoints := in.PromptVersion == aicapability.ProjectSellingPointsContentPromptVersion
+	sharedSellingPoints := aicapability.IsProjectSellingPointsContentPrompt(in.PromptVersion)
 	projectSellingPoints := sharedSellingPoints || agentconfig.IsBailianProjectSellingPointsPrompt(in.PromptVersion)
 	sellingPointsPolicy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(in.PromptVersion)
 	shortSellingPointsCount := aicapability.BailianShortSellingPointsCount(sellingPointsPolicy)
@@ -629,7 +629,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		}
 		var decodeErr error
 		if projectSellingPoints {
-			action, decodeErr = decodeProjectSellingPointsForCount(raw, shortSellingPointsCount)
+			action, decodeErr = decodeProjectSellingPointsForCount(raw, shortSellingPointsCount, p.profile.PromptVersion)
 			if decodeErr == nil && bindSingleSource && action.Kind == "propose" {
 				change := &action.Candidate.Changes[0]
 				if len(change.EvidenceIDs) != 1 || change.EvidenceIDs[0] != aicapability.ProjectSellingPointsSourceAlias {
