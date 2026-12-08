@@ -25,6 +25,7 @@ vi.mock("@/lib/api/account",async original=>({...await original<object>(),getAcc
 vi.mock("@/lib/api/store-connection",async original=>({...await original<object>(),getStoreConnection:fixture.connection}));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => fixture.context }));
 vi.mock("../pod/collection-picker",()=>({CollectionPicker:({onSelect,disabled,isEligible}:{onSelect:(item:unknown)=>void;disabled:boolean;isEligible?:(item:{source:{kind:string;operationId?:string}})=>boolean})=>{const own={id:operationId,title:"Imported own product",source:{kind:"own",productKey:"product",version:"1",publicationId:operationId}},acquired={id:operationId,title:"采集商品",source:{kind:"acquisition",operationId,productKey:"product"}};return <>{(!isEligible||isEligible(own))&&<button disabled={disabled} onClick={()=>onSelect(own)}>选择我的商品</button>}{(!isEligible||isEligible(acquired))&&<button disabled={disabled} onClick={()=>onSelect(acquired)}>选择采集商品</button>}</>}}));
+vi.mock("./chat-listing-panel", () => ({ ChatListingPanel: () => <h2>商品刊登</h2> }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: fixture.push }), useSearchParams: () => fixture.search }));
 
 const conversationId = "550e8400-e29b-41d4-a716-446655440000";
@@ -2082,4 +2083,24 @@ it("clears an edited product quote and requires approval on the replacement requ
   expect(sent()[2][0]).toMatchObject({key:sent()[1][0].key, body:{
     ...sent()[1][0].body, estimateConfirmation:{signature:estimate.signature, expiresAt:estimate.expiresAt},
   }});
+});
+
+it("keeps one listing panel when a general conversation also mounts public search", async () => {
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ fixture.request.mockResolvedValue({conversation:general,messages:[],proposals:[],before:"",listingAvailable:true});
+ fixture.context.permissions.push("workbench.supply.read");
+ const duplicateKeys:string[]=[];
+ const error=vi.spyOn(console,"error").mockImplementation((message,...args)=>{
+  if(typeof message==="string" && message.includes("two children with the same key")) duplicateKeys.push([message,...args].join(" "));
+ });
+ try {
+  const view=render(tree());
+  expect(await screen.findByRole("heading",{name:"商品刊登"})).toBeInTheDocument();
+  view.rerender(tree());
+  expect(screen.getAllByRole("heading",{name:"商品刊登"})).toHaveLength(1);
+  expect(duplicateKeys).toEqual([]);
+ } finally {
+  error.mockRestore();
+  fixture.context.permissions.splice(fixture.context.permissions.lastIndexOf("workbench.supply.read"),1);
+ }
 });
