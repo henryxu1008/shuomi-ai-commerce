@@ -616,3 +616,79 @@ func TestBailianBriefProjectStepDecisions(t *testing.T) {
 	require.Equal(t, "旧方案", old.AssistantText)
 	require.Equal(t, "旧目标", old.GoalSummary)
 }
+
+func TestNewSharedProjectSellingPointsRequiresCompleteHistory(t *testing.T) {
+	owner := aiworkbench.Scope{OrganizationID: "fixture-org", ActorID: "fixture-actor"}
+	frozen := aiworkbench.FrozenScope{
+		Owner: owner, MemberID: "fixture-member", ConversationID: "fixture-conversation",
+		Scope: aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "project",
+			ProjectID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"},
+		ProjectRevision: 1,
+		ModelInput:      aiworkbench.ScopeModelInput{ProjectTitle: "600mL synthetic bottle"},
+	}
+	selection := aiworkbench.TaskSelection{
+		Subject: aiworkbench.Subject{Kind: "own_product", ID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			CatalogVersion: "7", PublicationID: "review:" + strings.Repeat("a", 64)},
+		Capability: aiworkbench.ContentTaskKind,
+		Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true},
+	}
+	profile := testProfile()
+	profile.BillingMode = aicapability.ModelPlatformPoints
+	profile.AdapterKind = string(einomodel.AdapterBailianResponses)
+	profile.AdapterPolicyVersion = einomodel.BailianShortBusinessPolicy
+	profile.PromptVersion = aicapability.ProjectSellingPointsPlanPromptVersion
+	profile.OutputSchemaVersion = aicapability.ProjectSellingPointsPlanSchemaVersion
+	first := aiworkbench.Message{ID: "message-1", ConversationID: frozen.ConversationID,
+		Sequence: 1, Author: aiworkbench.AuthorUser, Content: "Don't claim that the bottle is leakproof."}
+	latest := aiworkbench.Message{ID: "message-2", ConversationID: frozen.ConversationID,
+		Sequence: 2, Author: aiworkbench.AuthorUser, Content: "Plan one English selling point."}
+	request := Request{Scope: owner, MemberID: frozen.MemberID, InvocationID: "fixture-call",
+		Profile: profile, FrozenScope: &frozen, TaskSelection: &selection,
+		ProductContext: &ProductContext{Title: "600mL synthetic bottle"},
+		History:        []aiworkbench.Message{first, latest}, RequireFullHistory: true}
+	prepared, err := Prepare(request)
+	require.NoError(t, err)
+	require.Contains(t, prepared.Identity.Prompt, first.Content)
+	require.Contains(t, prepared.Identity.Prompt, latest.Content)
+
+	request.History = request.History[1:]
+	_, err = Prepare(request)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+
+	request.RequireFullHistory = false
+	old, err := Prepare(request)
+	require.NoError(t, err)
+	require.Contains(t, old.Identity.Prompt, latest.Content)
+	require.NotContains(t, old.Identity.Prompt, first.Content)
+
+	request.RequireFullHistory = true
+	request.ProductContext.Variants = []ProductVariant{
+		{SKU: "keep-600", Attributes: []ProductAttribute{{Name: "capacity", Value: "600mL"}}},
+		{SKU: "keep-500", Attributes: []ProductAttribute{{Name: "capacity", Value: "500mL"}}},
+	}
+	turn := func(sequence uint64, id string, author aiworkbench.MessageAuthor, content string) aiworkbench.Message {
+		return aiworkbench.Message{ID: id, ConversationID: frozen.ConversationID, Sequence: sequence, Author: author, Content: content}
+	}
+	request.History = []aiworkbench.Message{
+		first,
+		turn(2, "m-2", aiworkbench.AuthorAssistant, strings.Repeat("较早的合成资料。", 600)),
+		turn(3, "m-3", aiworkbench.AuthorUser, "Use the saved dimensions."),
+		turn(4, "m-4", aiworkbench.AuthorAssistant, "Which locale?"),
+		turn(5, "m-5", aiworkbench.AuthorUser, "en-US. Don't claim it is leakproof."),
+	}
+	_, err = Prepare(request)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+	fresh, start, err := PrepareRecentProductHistory(request, nil)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, start)
+	require.Contains(t, fresh.Identity.Prompt, "keep-500")
+	require.Contains(t, fresh.Identity.Prompt, "keep-600")
+	require.Contains(t, fresh.Identity.Prompt, request.History[4].Content)
+	require.NotContains(t, fresh.Identity.Prompt, request.History[1].Content)
+	request.History = request.History[2:]
+	request.HistoryStartSequence = start
+	replayed, err := Prepare(request)
+	require.NoError(t, err)
+	require.Equal(t, fresh.Quote, replayed.Quote)
+
+}

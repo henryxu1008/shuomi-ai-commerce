@@ -33,6 +33,10 @@ func (s TaskSelection) Valid() bool {
 		s.Capability == ContentTaskKind && s.Parameters.SellingPointsCount == 0 && s.Parameters.Valid()
 }
 func (m MessageInput) ValidSelection() bool {
+	if recent := m.RecentProductHistory; recent != nil &&
+		(!recent.Valid() || m.TaskSelection == nil || m.UseRecentProjectHistory || m.ShortDescriptionPilot || m.ChatImages != nil || m.TextSkill != nil) {
+		return false
+	}
 	if m.UseRecentProjectHistory && (m.TaskSelection == nil || m.ShortDescriptionPilot || m.ChatImages != nil || m.TextSkill != nil) {
 		return false
 	}

@@ -384,7 +384,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		}
 	}
 	unavailable := func() (aiworkbench.PlanPreparer, error) {
-		if input.UseRecentProjectHistory {
+		if input.UseRecentProjectHistory || input.RecentProductHistory != nil {
 			return nil, aiworkbench.ErrProposalStale
 		}
 		return func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
@@ -524,8 +524,36 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if readErr != nil {
 			return nil, readErr
 		}
-		productContext = projectWorkbenchProduct(product, routeInput.ChatGeneralProductFacts ||
+		productContext = projectWorkbenchProduct(product, routeInput.ChatGeneralProductFacts || sharedSellingPoints ||
 			profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work))
+	}
+	productTaskContext := sharedSellingPoints || profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work)
+	if input.RecentProductHistory != nil && !productTaskContext {
+		return nil, aiworkbench.ErrProposalStale
+	}
+	executionIdentity := agent.ExecutionIdentity{
+		OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
+	}
+	generationEvidence := sharedEvidence
+	if productTaskContext && !sharedSellingPoints {
+		if executionProfile.PromptVersion == agentconfig.BailianScopedContentPromptVersion {
+			generationEvidence, err = p.agent.workbenchCanonicalText(ctx, executionIdentity, binding)
+		} else {
+			var inspection json.RawMessage
+			inspection, err = p.agent.workbenchCanonicalInspection(ctx, executionIdentity, binding)
+			if err == nil {
+				generationEvidence, err = texteino.ProductTaskEvidenceForPrompt(inspection, work.TaskSelection.Parameters)
+				if err != nil {
+					err = agent.ErrContentInputLimit
+				}
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	checkGeneration := func(history []aiworkbench.Message) error {
+		return texteino.CheckProductTaskInputLowerBound(executionIdentity, executionProfile, frozen.ProductTaskInput(history), generationEvidence)
 	}
 	return func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
 		if input.ShortDescriptionPilot && !firstDescriptionPilotMessage(history, conversation) {
@@ -534,9 +562,28 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		request := einoplanner.Request{Scope: scope, MemberID: identity.EffectiveMemberID,
 			InvocationID: invocationID, OperationID: input.OperationID, TargetPlatform: input.TargetPlatform, TaskSelection: input.TaskSelection,
 			TemplateID: input.TemplateID, TemplateRevision: input.TemplateRevision, KnowledgeBaseID: input.KnowledgeBaseID,
-			History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext}
+			History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext,
+			RequireFullHistory: productTaskContext}
 		prepared, err := einoplanner.Prepare(request)
+		if err == nil && productTaskContext {
+			err = checkGeneration(history)
+		}
 		var start uint64
+		if productTaskContext && (input.RecentProductHistory != nil || errors.Is(err, aicapability.ErrTextInputLimit)) {
+			recent, first, recentErr := einoplanner.PrepareRecentProductHistory(request, checkGeneration)
+			if recentErr != nil {
+				return aiworkbench.PreparedPlan{}, recentErr
+			}
+			window := aiworkbench.ProductHistoryRange{Start: first, End: history[len(history)-1].Sequence}
+			if input.RecentProductHistory == nil {
+				return aiworkbench.PreparedPlan{HistoryStartSequence: first, ProductTaskContext: true},
+					&aiworkbench.RecentProductHistoryAvailable{Range: window}
+			}
+			if *input.RecentProductHistory != window {
+				return aiworkbench.PreparedPlan{}, aiworkbench.ErrProposalStale
+			}
+			prepared, start, err = recent, first, nil
+		}
 		if recentHistoryAllowed && errors.Is(err, aicapability.ErrTextInputLimit) {
 			recent, first, recentErr := einoplanner.PrepareRecentProjectStep(request)
 			if recentErr == nil {
@@ -553,7 +600,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
 		}
-		return aiworkbench.PreparedPlan{HistoryStartSequence: start, MemberID: identity.EffectiveMemberID, InputHash: prepared.Quote.InputHash,
+		return aiworkbench.PreparedPlan{HistoryStartSequence: start, ProductTaskContext: productTaskContext, MemberID: identity.EffectiveMemberID, InputHash: prepared.Quote.InputHash,
 			ModelProfile: raw, Deadline: time.Now().Add(profile.DeadlineBound), FrozenScope: frozen}, nil
 	}, nil
 }
@@ -686,6 +733,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 		}
 		productContext = projectWorkbenchProduct(product, planning.FullProductFacts ||
+			selected.ProductTaskContext && profile.ProjectSellingPointsOperation() == aicapability.OperationAIWorkbenchChatPlan ||
 			profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, selected))
 		priorGate := scopeGate
 		scopeGate = func(gateCtx context.Context) error {
@@ -749,11 +797,12 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	prepared, err := einoplanner.Prepare(einoplanner.Request{Scope: command.Scope, MemberID: command.MemberID,
 		InvocationID: command.PlannerInvocationID, OperationID: selected.OperationID, TargetPlatform: selected.TargetPlatform, TaskSelection: selected.TaskSelection,
 		TemplateID: selected.TemplateID, TemplateRevision: selected.TemplateRevision, KnowledgeBaseID: selected.KnowledgeBaseID,
-		History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext})
+		History: history, Profile: profile, FrozenScope: frozen, ProductContext: productContext,
+		RequireFullHistory: selected.ProductTaskContext, HistoryStartSequence: selected.HistoryStartSequence})
 	if err != nil || prepared.Quote.InputHash != command.InputHash {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
-	recentHistory := command.WorkScope.HistoryStartSequence != 0
+	recentHistory := command.WorkScope.HistoryStartSequence != 0 && !command.WorkScope.ProductTaskContext
 	if recentHistory && (frozen == nil || frozen.Scope.Kind != "project" ||
 		planning.Scope != aicapability.BailianPlanningProjectStep || !planning.Brief) {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
@@ -904,8 +953,12 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 				}
 			}
 		}
+		workContext, err := p.workbench.contentWorkbenchModelInput(ctx, c)
+		if err != nil {
+			return aiworkbench.ExecutionProposal{}, err
+		}
 		if err := texteino.CheckProjectSellingPointsQuote(identity, binding, profile, p.agent.config.Limits,
-			selection, goal, c.FrozenScope.EffectiveModelInput(), evidence); err != nil {
+			selection, goal, workContext, evidence); err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
 	}

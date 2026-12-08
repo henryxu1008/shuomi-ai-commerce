@@ -1998,3 +1998,49 @@ it("unlocks the approved pilot example after a restored mismatched requirement i
   expect(generate).toBeEnabled();
   expect(fixture.request.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
 });
+
+it("confirms the offered product history without losing the edited requirement or the original receipt", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const subject = {kind:"own_product", id:operationId, catalogVersion:"3", publicationId:"effective-publication"};
+  const range = {startSequence:3, sourceSequence:5};
+  const history = [
+    {ID:"early-message", Author:"USER", Sequence:1, CreatedAt:"2026-01-01T00:00:00Z", Content:"保留所有事实"},
+    {ID:"early-reply", Author:"ASSISTANT", Sequence:2, CreatedAt:"2026-01-01T00:01:00Z", Content:"已收到"},
+    {ID:"recent-message", Author:"USER", Sequence:3, CreatedAt:"2026-01-01T00:02:00Z", Content:"请使用美式英文"},
+    {ID:"recent-reply", Author:"ASSISTANT", Sequence:4, CreatedAt:"2026-01-01T00:03:00Z", Content:"已确认语言"},
+  ];
+  const sent = () => fixture.request.mock.calls.filter(([input]) => input.route === "message");
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation, messages:history, proposals:[], before:""};
+    if (route === "subject-read") return {subject, productKey:"product"};
+    if (route === "message" && sent().length === 1) {
+      throw new AIWorkbenchError("PRODUCT_RECENT_HISTORY_AVAILABLE", false, undefined, undefined, undefined, range);
+    }
+    if (route === "message") return {state:"PLANNER_UNKNOWN"};
+    throw new Error(route);
+  });
+  render(tree());
+  await screen.findByText("请使用美式英文");
+  fireEvent.click(screen.getByRole("button", {name:"选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  const input = screen.getByLabelText("需求");
+  fireEvent.change(input, {target:{value:"准备商品英文描述"}});
+  fireEvent.click(screen.getByRole("button", {name:"发送消息"}));
+  const boundary = await screen.findByRole("link", {name:"查看本次使用的第一条消息"});
+  expect(boundary).toHaveAttribute("href", "#product-history-start");
+  expect(document.getElementById("product-history-start")).toHaveTextContent("请使用美式英文");
+  expect(screen.getByRole("button", {name:"改用完整对话"})).toBeEnabled();
+  expect(sent()).toHaveLength(1);
+  expect(sent()[0][0].body).not.toHaveProperty("recentProductHistory");
+  fireEvent.change(input, {target:{value:"准备商品英文描述。不要声称防漏。"}});
+  const accept = screen.getByRole("button", {name:"确认使用这段对话"});
+  await waitFor(() => expect(accept).toBeEnabled());
+  fireEvent.click(accept);
+  const recovered = await screen.findByRole("button", {name:"核对原消息"});
+  expect(sent()[1][0].key).not.toBe(sent()[0][0].key);
+  expect(sent()[1][0].body).toMatchObject({content:"准备商品英文描述。不要声称防漏。", recentProductHistory:range});
+  await waitFor(() => expect(recovered).toBeEnabled());
+  fireEvent.click(recovered);
+  await waitFor(() => expect(sent()).toHaveLength(3));
+  expect(sent()[2][0]).toMatchObject({key:sent()[1][0].key, body:sent()[1][0].body});
+});
