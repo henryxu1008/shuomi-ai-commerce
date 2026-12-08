@@ -4,7 +4,7 @@
 
 ## 用户结果与范围
 
-运营在硕米 Chat 选一件已保存的自有商品及一个已授权的 Shopify 开发店。可以请硕米生成英文标题，采用后在同一段对话看到更新的刊登预览；也可以直接使用已有商品资料。用户确认 Shopify 草稿，再核对 Shopify Online Store 和原商品后确认发布。再次打开对话仍能查到同一商品和渠道的最新结果。沿用原商品刊登入口、业务规则及权限。
+运营在硕米 Chat 选一件已保存的自有商品及一个已授权的 Shopify 开发店。可以请硕米生成英文标题，采用后在同一段对话看到更新的刊登预览，也可以直接使用已有商品资料。用户确认 Shopify 草稿，再核对 Shopify Online Store 和原商品后确认发布。再次打开对话仍能查到同一商品和渠道的最新结果。沿用原商品刊登入口、业务规则及权限。
 
 首版只使用一个开发店、一件商品和一个 Online Store 渠道。现有变体、价格和已采用的图片随完整商品交接。新增文案类型、批量商品、第二平台、其他渠道、库存改写、覆盖已有在售商品、正式客户开放及订单不在本批。失去足够资料时允许保留草稿，请运营在原商品或目标资料入口补充，再核对原计划。开发店真实发布、模型付费和实例更新分别使用原授权流程。当前候选与下列草稿合同并存，#1613 及原 Writer 继续负责店主授权、草稿上传与公开开通问题。
 
@@ -22,6 +22,16 @@
 
 Eino v0.9.21（仓库固定版本，[上游 Apache-2.0 许可](https://github.com/cloudwego/eino/blob/v0.9.21/LICENSE)）继续复用已批准的文本运行。刊登准备与渠道发布直接调用现有领域服务，遵守 [Commerce Tool 读、计算、提案上限](../../commerce-tool-foundation.md)。现有提交持久化能力及其一次性 SendPermit 支持单步外部发送。当前 [Shopify 发送入口](../../../../internal/listing/submission/tiktok_no_send.go)、[数据库约束](../../../../internal/integration/persistence/listing/submission/schema.go) 与 [草稿专用持久化 guard](../../../../internal/integration/persistence/listing/submission/shopify_effects_policy.go) 都只接受建草稿。发布需在原 Listing owner 内加入两项显式动作，分别绑定同一原草稿回执、固定发布确认和各自阶段的稳定意图键。已有媒体同步提供分步证据的先例。必须逐一更新动作白名单、专用发送校验、Shopify dispatch guard、约束检查及 schema 版本，避免部署时将草稿限定的旧约束误报为支持发布。Official intent/receipt 的 kind 检查和 schema verifier 同步扩展。首版验证使用隔离开发 schema 的新初始化，验证原建草稿行为；旧 schema 不开放新动作。保留实例的数据库演进需按当前初始化/演进规则和受影响实例走单独核对，当前范围不执行。原草稿动作、权限、唯一键和旧回执合同保持原样。媒体专用存储继续服务图片同步，发布复用原提交内核，不引入新框架。Legacy decision 为 N/A，现有活跃草稿合同继续服务原有路径。
 
+## 三个业务起点与续接
+
+| 现有状态 | 从哪里继续 |
+| --- | --- |
+| 已有商品，需要补英文标题 | Workbench 组织目标，沿原标题任务生成带来源候选。用户采用后，把该回执绑定的商品版本交给原 Target 和 UploadPlan。 |
+| 已有合格资料，或标题已采用 | 通过原 Catalog、Review、Asset 和 Listing 校验目标店的价格、规格、商品内容和图片，按该来源版本直接进入刊登核对。此路径模型调用为零。 |
+| 有可核实的硕米 Shopify 草稿 | 以有权的 SourceID 与 StoreID 调用 [Publication](../../../../internal/app/listing/publication.go)，沿原 Shopify 草稿回执与 [ShopifyStatusService](../../../../internal/app/listing/shopify_status.go) 读回同一个 Product GID。上述展示读回只用于发现和查回。渠道预览与确认必须由 Listing owner 从受权的原 OfficialReceipt 读取原意图及原目标记录，精确核对同一企业、操作者和成员、原 SourceID/来源版本及采用回执、稳定店铺、原 Product GID 和当前有效连接。任一项错配只保留现有查询权限，停在草稿阶段。这条路径不再次执行 productSet。回执待核实时沿草稿原尝试核实。只有 Shopify 后台的商品 ID 时不取得刊登或发布资格。 |
+
+入口使用平台中立的商品加工、刊登准备、提交、发布和回查语义。Shopify 渠道、安装、API 字段与限流在原适配层和领域边界处理。对话保存原来源、采用、计划、确认及结果引用，重开时逐一重验当前权限、版本和安装，从原 owner 回查。模型提案或聊天消息不能驱动已确认阶段的状态迁移。沿现有运行、许可和恢复入口组织后续动作。
+
 ## 公开副作用和原操作身份
 
 - 新发布权限独立于现有草稿。Store Center 只给已核实开发店的显式店主授权代次开通，平台 scope 要求为现有 `write_products` 和发布目的所需的 `read_publications`、`write_publications`。同时核对当前应用、canonical Shop、安装身份和 Shopify 用户适用权限。列表及结果也沿当前企业和店铺访问控制。每次实际 mutation 前重验当前授权、同一安装和目的，并使用平台校验过的同一有界服务端令牌。重装或重新授权需新确认，旧操作仍能在有权时按原商品只读核对。参见 [渠道列表](https://shopify.dev/docs/api/admin-graphql/2026-10/queries/publications)、[发布](https://shopify.dev/docs/api/admin-graphql/2026-10/mutations/publishablePublish) 和 [激活用的商品更新](https://shopify.dev/docs/api/admin-graphql/2026-10/mutations/productUpdate)。
@@ -35,6 +45,7 @@ Eino v0.9.21（仓库固定版本，[上游 Apache-2.0 许可](https://github.co
 
 - 设计评审集中核对两件事。第一，平台能否证明只对确认渠道产生该副作用，包括激活、已有渠道绑定及自动发布。第二，现有 Listing 提交存储是否能按两次外部动作持久化证据并在重启后安全关联；给出可复用的现有接口及唯一索引落点后才能冻结实现。公开商家开通仍走 #1613，已有的授权、图片和草稿证据可复用。
 - 复用一件已准备的多变体开发店商品资料。离线先验证标题采用改变预览和提交 payload，变体及资产保持原集合，旧预览、跨企业、不足权限及超出渠道范围均拒绝。用已有 Shopify fixture transport 覆盖激活后回执丢失及渠道发布后回执丢失，再从原记录查回并证明重复确认不会再次送出已发阶段。
+- 在同一隔离持久层和 Shopify 替身上分开验证三个起点。已有合格资料的路径新增模型调用为零，已有草稿路径新增 productSet 为零。再次打开对话读回相同业务引用，跨企业或已撤权时拒绝。
 - 产品验证沿真实 Chat 完成“生成 → 采用 → 核对草稿 → 创建草稿 → 确认发布 → 重新打开对话读回”。按原应用权限、已授权开发店和真实写入许可执行。核对同一 Shopify Product GID、实际标题与变体、目标渠道读回。若仍缺真实权限或开发店隔离证明，标注实际停在草稿或指定阶段；模型付费、开发店发布、部署、合并及公开开通的状态分开记录。
 
 [执行 Issue #1842](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1842) 关联 #137 与 #1613。阶段执行证据与批准记录写入该 Issue 或主 PR。
