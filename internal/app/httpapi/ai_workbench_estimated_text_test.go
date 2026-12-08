@@ -67,3 +67,17 @@ func TestEstimatedGenerationUsesOnlyTheRemainingPlanningBudget(t *testing.T) {
 		t.Fatalf("one frozen call was already spent on planning: %v", err)
 	}
 }
+
+func TestUsageOnlyGenerationUsesTokensAndCallsWithoutReferenceCost(t *testing.T) {
+	limits := agent.Limits{Steps: 6, ModelCalls: 4, Tokens: 1000, CostMicros: 100, Currency: "CNY", Runtime: time.Minute}
+	budget := aicapability.TextTaskBudget{Tokens: 600, ModelCalls: 3}
+	planning := aicapability.InvocationRecord{TotalTokens: 200, BillingMode: aicapability.ModelUsageOnly}
+	got, err := remainingWorkbenchGenerationLimits(limits, budget, planning)
+	if err != nil || got.Tokens != 400 || got.ModelCalls != 2 || got.CostMicros != limits.CostMicros {
+		t.Fatalf("unexpected UsageOnly task remainder: %+v, %v", got, err)
+	}
+	planning.TotalTokens = 600
+	if _, err = remainingWorkbenchGenerationLimits(limits, budget, planning); !errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
+		t.Fatalf("exhausted UsageOnly task must not run: %v", err)
+	}
+}

@@ -113,6 +113,7 @@ const shortDescriptionSystemPrompt = `Check if the request is clear for the sele
 type Request struct {
 	EstimateApproval string
 	Budget           aicapability.TextBudgetRequest
+	TaskBudget       aicapability.TextTaskBudget
 	ProductContext   *ProductContext
 	FrozenScope      *aiworkbench.FrozenScope
 	TaskSelection    *aiworkbench.TaskSelection
@@ -488,7 +489,7 @@ func prepareEnvelope(request Request, scopeInput *aiworkbench.ScopeModelInput, c
 	identity := aicapability.TextInputIdentity{
 		OrganizationID: request.Scope.OrganizationID, ActorID: request.Scope.ActorID, MemberID: request.MemberID,
 		Operation: aicapability.OperationAIWorkbenchChatPlan, InvocationID: request.InvocationID,
-		System: system, Prompt: string(prompt), Profile: request.Profile, Budget: request.Budget, ProductPlanning: sharedPlanning, EstimateApproval: request.EstimateApproval,
+		System: system, Prompt: string(prompt), Profile: request.Profile, Budget: request.Budget, TaskBudget: request.TaskBudget, ProductPlanning: sharedPlanning, EstimateApproval: request.EstimateApproval,
 	}
 	if sharedPlanning {
 		identity.System = compactProductPlanningSystemPrompt

@@ -295,10 +295,41 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 					require.Equal(t, route.TextCapacity, planningSnapshot.Budget.Capacity)
 					require.Equal(t, route.TextCapacity, executionSnapshot.Capacity)
 				}
+				if dynamic && !estimated {
+					usage, err := chat.agent.config.Ledger.ReadModelInvocation(actor, workbenchScope.OrganizationID, command.PlannerInvocationID)
+					require.NoError(t, err)
+					require.True(t, usage.UsageKnown)
+					require.Positive(t, usage.TotalTokens)
+					remaining, err := chat.agent.generationLimitsAfterPlanning(actor, command, planningSnapshot)
+					require.NoError(t, err)
+					require.Equal(t, chat.agent.config.Limits.Tokens-int64(usage.TotalTokens), remaining.Tokens)
+					require.Equal(t, chat.agent.config.Limits.CostMicros-usage.EstimatedCostMicros, remaining.CostMicros)
+					require.Equal(t, chat.agent.config.Limits.ModelCalls-1, remaining.ModelCalls)
+				}
 				require.Equal(t, beforePlan+1, calls.Load())
 				confirm := chatPath + "/proposals/" + proposal.ProposalID + "/confirm"
 				confirmKey := uuid.NewString()
 
+				if dynamic && !estimated {
+					original := chat.agent.config.Limits
+					chat.agent.config.Limits.ModelCalls = 1
+					request("POST", confirm, confirmKey, 0, nil, 409)
+					chat.agent.config.Limits = original
+					require.Equal(t, beforePlan+1, calls.Load(), "spent planning allowance must stop generation")
+
+					reservation, err := chat.agent.points.InspectModelInvocationReservation(actor, workbenchScope.OrganizationID, command.PlannerInvocationID)
+					require.NoError(t, err)
+					update := func(state string) {
+						result := owner.Exec(`UPDATE saas_organization_resource_reservations SET state = ?
+							WHERE organization_id = ? AND reservation_id = ?`, state, workbenchScope.OrganizationID, reservation.ReservationID)
+						require.NoError(t, result.Error)
+						require.EqualValues(t, 1, result.RowsAffected)
+					}
+					update("reconciliation_required")
+					request("POST", confirm, confirmKey, 0, nil, 503)
+					require.Equal(t, beforePlan+1, calls.Load(), "unsettled planning cannot open a generation allowance")
+					update(reservation.State)
+				}
 				if estimated {
 					retired := planningSnapshot
 					retired.Profile.PromptVersion = "project-selling-points-plan-context-v3"
@@ -661,9 +692,9 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		workbenchScope := aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
 		command, err := chat.store.GetCommand(actor, workbenchScope, key)
 		require.NoError(t, err)
-		var profile aicapability.ModelProfile
-		require.NoError(t, json.Unmarshal(command.ModelProfile, &profile))
-		require.Equal(t, aicapability.BailianBriefProjectStepPolicy, profile.AdapterPolicyVersion)
+		snapshot, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+		require.NoError(t, err)
+		require.Equal(t, aicapability.BailianBriefProjectStepPolicy, snapshot.Profile.AdapterPolicyVersion)
 		proposal, err := chat.store.GetProposal(actor, workbenchScope, result.ProposalID)
 		require.NoError(t, err)
 		require.Equal(t, selection.Parameters, proposal.ContentSelection)
