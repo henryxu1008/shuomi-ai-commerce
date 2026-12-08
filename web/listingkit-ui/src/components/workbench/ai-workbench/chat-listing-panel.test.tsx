@@ -12,9 +12,10 @@ const fixture = vi.hoisted(()=>{
     scope:{userId:"user",organizationId:"company"},source,sourceId,storeId,itemId,preparationId,taskId,reviewId,receiptId,conversationId,
     detail:{source,product:{title:"Thermos",variants:[]}},
     item:{id:itemId,title:"Thermos",source:original},
-    listingReference:vi.fn(), lookup:vi.fn(), confirm:vi.fn(), readDraft:vi.fn(), readTarget:vi.fn(), readReview:vi.fn(), operation:vi.fn(), title:vi.fn(),
+    navigate:vi.fn(), listingReference:vi.fn(), lookup:vi.fn(), confirm:vi.fn(), readDraft:vi.fn(), readDraftStatus:vi.fn(), readTarget:vi.fn(), readReview:vi.fn(), operation:vi.fn(), title:vi.fn(),
   };
 });
+vi.mock("next/navigation",()=>({useRouter:()=>({push:fixture.navigate})}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({
   effectiveMemberId:"member",permissions:["workbench.supply.manage","workbench.listing.submit"],roles:[],
 })}));
@@ -25,7 +26,7 @@ vi.mock("@/lib/api/supply-chain",()=>({
   readSupplySource:()=>Promise.resolve(fixture.detail),
   readSupplyPreparation:()=>Promise.resolve({id:fixture.preparationId,revision:1}),
   readSupplyPublication:fixture.readDraft,
-  readSupplyPublicationStatus:fixture.readDraft,
+  readSupplyPublicationStatus:fixture.readDraftStatus,
   readSupplySavedTarget:fixture.readTarget,
   readShopifyChannel:fixture.lookup,
   previewShopifyChannel:vi.fn(),confirmShopifyChannel:fixture.confirm,
@@ -38,7 +39,8 @@ vi.mock("@/lib/api/ai-workbench",()=>({requestAIWorkbench:(input:{route:string})
   }})}));
 vi.mock("../listing/use-listing-command",()=>({useListingCommand:()=>({ready:true,execute:fixture.operation})}));
 vi.mock("../listing/command-feedback",()=>({ListingCommandFeedback:()=>null}));
-vi.mock("../listing/upload-plan-panel",()=>({UploadPlanPanel:()=>null}));
+vi.mock("../listing/upload-plan-panel",()=>({UploadPlanPanel:({onOperation}:{onOperation:(id:string)=>void})=>
+  <button onClick={()=>onOperation(fixture.taskId)}>查看原操作</button>}));
 vi.mock("../listing/shopify-draft",()=>({
   ShopifyDraftEditor:({appliedProposal}:{appliedProposal?:{proposal_id:string}})=><div>{appliedProposal?"采用过的标题":"原商品资料"}</div>,
   ShopifyDraftResult:()=><div>原草稿</div>,
@@ -118,4 +120,18 @@ it("reuses the original confirmation after it cannot be found on reload",async()
   expect(fixture.confirm).not.toHaveBeenCalled();
   await act(async()=>fireEvent.click(resume));
   expect(fixture.confirm).toHaveBeenCalledExactlyOnceWith(scope,request,key);
+});
+
+it("opens the original operation and guides a definitively unsent draft to the existing Listing page",async()=>{
+  const planId=fixture.reviewId;
+  fixture.listingReference.mockResolvedValue({reference:{...retained,planId},revision:2});
+  fixture.readDraftStatus.mockResolvedValue({sourceId,storeId,shopifyAttemptStatus:"not_sent"});
+  open();
+  await act(async()=>fireEvent.click(await screen.findByRole("button",{name:"回查原草稿"})));
+  const link=await screen.findByRole("link",{name:"打开刊登页面"});
+  expect(link).toHaveAttribute("href",`/workbench/listing/waiting?preparation=${preparationId}&store=${storeId}`);
+  fireEvent.click(screen.getByRole("button",{name:"查看原操作"}));
+  expect(fixture.navigate).toHaveBeenCalledWith(`/workbench/listing/waiting?preparation=${preparationId}&store=${storeId}&operation=${fixture.taskId}&plan=${planId}`);
+  expect(fixture.operation).not.toHaveBeenCalled();
+  expect(fixture.confirm).not.toHaveBeenCalled();
 });

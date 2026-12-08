@@ -1,6 +1,8 @@
 "use client";
 
 import {useEffect,useRef,useState} from "react";
+import Link from "next/link";
+import {useRouter} from "next/navigation";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
@@ -21,6 +23,7 @@ import {type CollectionItem} from "@/lib/contracts/product-collection";
 import {shopifyChannelPreview,type shopifyChannelResult,type chatListingReference} from "@/lib/contracts/shopify-channel";
 import {transferReceiptSchema,type ShopifySupplyTarget,type SupplyPreparation,type SupplyPublication,type SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import {uploadPlanReceiptSchema} from "@/lib/contracts/upload-plan";
+import {listingStageHref} from "@/lib/workbench/listing-navigation";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ProposalSession} from "../task-center/review-session";
 import {ListingCommandFeedback} from "../listing/command-feedback";
@@ -41,6 +44,7 @@ type Props = {
 
 export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,titleTasks,onPrepareTitle}:Props) {
   const context = useWorkbenchContext();
+  const router = useRouter();
   const key = JSON.stringify(["chat-listing",scope.organizationId,scope.userId,context.effectiveMemberId,conversationId]);
   const [open,setOpen] = useState(false);
   const [refs,setRefs] = useState<References>({});
@@ -203,6 +207,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const blocked = busy || savingReference || reviewLocked || !!command.pending || command.busy || !command.ready || !ready || !canManage;
   const locked = blocked || !!refs.planId || !!refs.release;
   const originalDraft = savedDraft?.shopify && savedDraft.receiptId && savedDraft.recordId;
+  const listingContext = {preparation:refs.preparationId,store:refs.storeId,plan:refs.planId,mode:"platform" as const};
 
   async function run(action:()=>Promise<void>) {
     setBusy(true);setError("");
@@ -309,10 +314,19 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       </> : null}
       {refs.planId && !originalDraft ? <UploadPlanPanel scope={scope} storePlatform="shopify" storeName={store?.name}
         planId={refs.planId} reload={refresh} command={command} blocked={blocked} canSubmit={canSubmit}
-        onOpen={()=>undefined} onLoaded={()=>undefined} onItem={()=>undefined} onOperation={()=>setRefresh(value=>value+1)} onReview={()=>undefined}/> : null}
+        onOpen={()=>undefined} onLoaded={()=>undefined}
+        onItem={()=>router.push(listingStageHref("missing",listingContext))}
+        onOperation={operation=>router.push(listingStageHref("waiting",{...listingContext,operation}))}
+        onReview={(_,operation)=>router.push(listingStageHref("review",{...listingContext,operation}))}/> : null}
+      {savedDraft?.shopifyAttemptStatus==="outcome_unknown" ? <p role="status">Shopify 草稿结果待核实。请继续回查原草稿。</p> : null}
+      {savedDraft?.shopifyAttemptStatus==="claimed" ? <p role="status">Shopify 草稿正在处理，可稍后回查。</p> : null}
+      {savedDraft?.shopifyAttemptStatus==="not_sent" && refs.planId ? <div className="flex flex-wrap items-center gap-2">
+        <p role="status">上次草稿没有发送。核对当前资料后，可从刊登页面新建上传计划。</p>
+        <Button asChild variant="outline"><Link href={listingStageHref("waiting",{...listingContext,plan:undefined})}>打开刊登页面</Link></Button>
+      </div> : null}
       {source && store && !originalDraft ? <Button variant="outline" disabled={busy} onClick={()=>void run(async()=>{
         const result=await readSupplyPublicationStatus(scope,source.source.id,store.id,undefined,savedDraft?.receiptId);
-        setDraft(result);setRefresh(value=>value+1);
+        setDraft(result);
       })}>回查原草稿</Button> : null}
       {originalDraft && source && store ? <>
         <ShopifyDraftResult scope={scope} sourceId={source.source.id} storeId={store.id} publication={savedDraft}/>
