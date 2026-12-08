@@ -240,11 +240,12 @@ func TestShopifyUploadRetainsDraftAndDoesNotResendUnknown(t *testing.T) {
 
 type stagingDraftFixture struct {
 	shopifyDraftFixture
-	stageError    error
-	stageDelay    time.Duration
-	accessRevoked bool
-	calls         []string
-	sent          shopify.Draft
+	expiredBeforeSend bool
+	stageError        error
+	stageDelay        time.Duration
+	accessRevoked     bool
+	calls             []string
+	sent              shopify.Draft
 }
 
 func (f *stagingDraftFixture) VerifyDraftWrite(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) (ShopifyDraftWriter, error) {
@@ -268,8 +269,18 @@ func (f *stagingDraftFixture) StageImages(_ context.Context, images [][]byte) ([
 	return []string{"https://shopify-staged-uploads.storage.googleapis.com/tmp/123/products/abc/image.png"}, f.stageError
 }
 
+func (f *stagingDraftFixture) StartDeadline() time.Time {
+	if f.expiredBeforeSend {
+		return time.Now().Add(-time.Second)
+	}
+	return f.shopifyDraftFixture.StartDeadline()
+}
+
 func (f *stagingDraftFixture) Create(ctx context.Context, draft shopify.Draft) (shopify.ProductObservation, error) {
 	f.calls = append(f.calls, "create")
+	if f.expiredBeforeSend {
+		return shopify.ProductObservation{}, errors.New("draft write authorization expired")
+	}
 	f.sent = draft
 	return f.shopifyDraftFixture.Create(ctx, draft)
 }
@@ -534,6 +545,18 @@ func TestShopifyUploadStagesManualSourceForDurableExecution(t *testing.T) {
 	require.Equal(t, []string{"read", "verify", "stage"}, store.calls)
 	require.Zero(t, store.writes)
 	require.Empty(t, receipts.receipts)
+
+	store.stageError, store.calls, store.expiredBeforeSend = nil, nil, true
+	repo.op.ID = uuid.NewString()
+	repo.item.Status, repo.item.ResultReference, repo.item.Note = preparation.ItemPending, "", ""
+	expired, err := process()
+	require.NoError(t, err)
+	require.Equal(t, preparation.ItemFailed, expired.Status)
+	require.Contains(t, expired.Note, "未发送")
+	require.Equal(t, []string{"read", "verify", "stage", "verify"}, store.calls)
+	require.Zero(t, store.writes)
+	require.Empty(t, receipts.receipts)
+	store.expiredBeforeSend = false
 
 	// The collection owner's proof expires after five seconds. Slow staging
 	// must not prevent this unchanged, still-authorized draft from being sent.
