@@ -1815,3 +1815,39 @@ it("forwards a recent product-history window only with the message-specific reje
   const wrongRoute = await buildWorkbenchBrowserResponse(Response.json(valid,{status:413}), "ai-chat-turn-submit");
   expect((await wrongRoute.json()).recentProductHistory).toBeUndefined();
 });
+
+it("forwards uploaded original approval and inventory at the exact adopted version", async () => {
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost");
+  const selection = {itemId: storeId, originalPublicationId: "catalog:original", originalSnapshotVersion: "1", effectiveCatalogVersion: "2", applyReceiptId: operationKey, targetPlatform:"product"};
+  async function post(action: "approve" | "inventory", body: unknown) {
+    const path = ["supply-preparations", "images", action];
+    const headers = {cookie: `${WORKBENCH_COOKIE_NAME}=org-b`, Origin:"http://localhost", "X-Expected-User-ID":"user-1",
+      "X-Expected-Organization-ID":"org-b", "Content-Type":"application/json", ...(action === "approve" ? {"Idempotency-Key":operationKey} : {})};
+    return buildWorkbenchUpstreamRequest(new Request(`http://localhost/api/workbench/${path.join("/")}`,
+      {method:"POST", headers, body:JSON.stringify(body)}), path, "server-token", "user-1");
+  }
+  const approval = {selection, uploadedOriginals:true, images:[{id:storeId,role:"gallery"}], approved:[]};
+  const command = await post("approve", approval);
+  expect(command).not.toBeInstanceOf(Response);
+  if (!(command instanceof Response)) {
+    expect(JSON.parse(String(command.init.body))).toEqual(approval);
+    expect(new Headers(command.init.headers).get("Idempotency-Key")).toBe(operationKey);
+  }
+  const inventory = await post("inventory", selection);
+  expect(inventory).not.toBeInstanceOf(Response);
+  if (!(inventory instanceof Response)) expect(JSON.parse(String(inventory.init.body))).toEqual(selection);
+
+  expect(await post("approve", {...approval, uploadedOriginals:undefined})).toHaveProperty("status",400);
+  expect(await post("inventory", {...selection, applyReceiptId:undefined})).toHaveProperty("status",400);
+  expect(await post("approve", {...approval, images:[{id:storeId,role:"gallery",url:"https://untrusted.example/photo.jpg"}]})).toHaveProperty("status",400);
+});
+
+it("preserves the definitive uploaded-original conflict only on the approval route", async () => {
+  const response = () => Response.json({code:"UPLOADED_ORIGINALS_CHANGED"},{status:409});
+  const approval = await buildWorkbenchBrowserResponse(response(),"supply-approve",undefined,{sourceMutation:true});
+  expect(approval.status).toBe(409);
+  await expect(approval.json()).resolves.toMatchObject({code:"UPLOADED_ORIGINALS_CHANGED"});
+  const inventory = await buildWorkbenchBrowserResponse(response(),"supply-inventory");
+  expect(inventory.status).toBe(502);
+  await expect(inventory.json()).resolves.toMatchObject({code:"DEPENDENCY_UNAVAILABLE"});
+});

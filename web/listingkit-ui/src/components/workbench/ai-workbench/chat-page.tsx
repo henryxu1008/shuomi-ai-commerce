@@ -1098,7 +1098,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {error ? <ConsoleState kind="error" title="操作状态">{error} <Button variant="outline" onClick={() => void detail.refetch()}>刷新状态</Button></ConsoleState> : null}
     {detail.data?.pages[0]?.listingAvailable && current.businessScope?.kind==="general" &&
       execution.effectiveMemberId && !execution.error && !execution.isSwitching && execution.permissions.includes("workbench.supply.read") &&
-      <ChatListingPanel key={JSON.stringify([scope,authorizationKey,id])} scope={scope} conversationId={id} authorizationKey={authorizationKey} enabled={!current.Archived&&canUse}
+      <ChatListingPanel key={JSON.stringify(["listing",scope,authorizationKey,id])} scope={scope} conversationId={id} authorizationKey={authorizationKey} enabled={!current.Archived&&canUse}
         titleTasks={detail.data?.pages.flatMap(page=>page.proposals.flatMap(proposal=>proposal.confirmedTaskId && proposal.taskSelection?.subject.kind==="own_product" &&
           proposal.taskSelection.parameters.title && !proposal.taskSelection.parameters.description && !proposal.taskSelection.parameters.sellingPoints && !proposal.taskSelection.parameters.seoKeywords
           ? [{id:proposal.confirmedTaskId,itemId:proposal.taskSelection.subject.id}] : []))??[]}

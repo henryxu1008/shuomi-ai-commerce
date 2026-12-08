@@ -19,6 +19,7 @@ import (
 )
 
 type Application struct {
+	MatchesUploadedOriginal func(context.Context, string, string) bool
 	ShopifyChannel          *ShopifyChannelPublicationService
 	Amazon                  *AmazonListingService
 	CockpitSubmissionStores func(context.Context, collection.Scope, []string) ([]CockpitSubmissionStore, error)
@@ -70,10 +71,11 @@ type Application struct {
 	ValidateDraftRead func(context.Context, collection.Scope, record.TargetRecord) error
 }
 type SourceImageView struct {
-	ID     string `json:"id"`
-	URL    string `json:"url"`
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
+	Uploaded bool   `json:"uploaded,omitempty"`
+	ID       string `json:"id"`
+	URL      string `json:"url"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
 }
 type SourceDetail struct {
 	ContentChanged bool                    `json:"contentChanged,omitempty"`
@@ -94,7 +96,11 @@ func (a *Application) Source(ctx context.Context, id string) (SourceDetail, erro
 	}
 	images := []SourceImageView{}
 	for _, image := range SourceImages(product) {
-		images = append(images, SourceImageView{image.ID, image.URL, image.Width, image.Height})
+		view := SourceImageView{ID: image.ID, URL: image.URL, Width: image.Width, Height: image.Height}
+		if source.Source.Kind == "own" && a.MatchesUploadedOriginal != nil {
+			view.Uploaded = a.MatchesUploadedOriginal(ctx, scope.ActorID, image.URL)
+		}
+		images = append(images, view)
 	}
 	detail := SourceDetail{Source: source, Product: product.Snapshot, Images: images}
 	if a.ShopifyChannel != nil && source.Source.Kind == "own" {

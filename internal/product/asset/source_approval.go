@@ -90,16 +90,19 @@ type ApprovedImageChoice struct {
 	AssetID  string `json:"assetId"`
 }
 type SourceApprovalCommand struct {
-	ActionID  string                 `json:"actionId"`
-	Selection SourceSelectionRequest `json:"selection"`
-	Images    []SourceImageChoice    `json:"images"`
-	Approved  []ApprovedImageChoice  `json:"approved"`
+	UploadedOriginals bool                   `json:"uploadedOriginals,omitempty"`
+	ActionID          string                 `json:"actionId"`
+	Selection         SourceSelectionRequest `json:"selection"`
+	Images            []SourceImageChoice    `json:"images"`
+	Approved          []ApprovedImageChoice  `json:"approved"`
 }
 type SourceApprovalService struct {
-	selections SourceSelectionReader
-	repository Repository
-	approvals  ApprovalCommitReader
-	guard      SourceApprovalCommitGuard
+	uploadedOriginal       UploadedOriginalReader
+	requireCurrentOriginal func(context.Context, SourceSelectionRequest) error
+	selections             SourceSelectionReader
+	repository             Repository
+	approvals              ApprovalCommitReader
+	guard                  SourceApprovalCommitGuard
 }
 
 type SourceApprovalCommitGuard func(context.Context, SourceSelection, ApprovalCommit) error
@@ -151,6 +154,9 @@ func (s *SourceApprovalService) Approve(ctx context.Context, input SourceApprova
 			return ApprovalReceipt{}, ErrRepositoryStateInvalid
 		}
 		byID[image.ID] = image
+	}
+	if input.UploadedOriginals {
+		return s.approveUploadedOriginals(ctx, input, selection, commit, existing, existingErr == nil, byID)
 	}
 	selectedSources := map[string]bool{}
 	for _, choice := range input.Images {

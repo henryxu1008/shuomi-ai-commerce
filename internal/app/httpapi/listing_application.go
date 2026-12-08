@@ -36,6 +36,7 @@ import (
 )
 
 type ListingDependencies struct {
+	uploadedOriginals    *collectionSourceMediaDependencies
 	ShopifyChannelWindow storeapp.ShopifyChannelWindowReader
 	// Injected before any execution/rules consumer captures Store access.
 	localDraftPolicy       *record.LocalTrialPolicy
@@ -44,6 +45,7 @@ type ListingDependencies struct {
 	NewWorker              listingapp.OperationWorkerFactory
 	Worker                 *listingapp.OperationWorker
 	shopifyGeneratedImages imageapp.GeneratedMaterialByteReader
+	shopifyManualImages    func(context.Context, collection.Scope, asset.ApprovedAsset, int64) ([]byte, error)
 	shopifyOwnedImages     listingapp.ShopifyOwnedSourceReader
 	shopifyPreviewOnly     bool
 	shopifyMediaTrial      *listingapp.ShopifyMediaConfirmation
@@ -201,6 +203,10 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	}
 	stageProjection := core.app.StageProjection
 	app := &listingapp.Application{Preparations: preparations, Sources: sources, Operations: operations, Execution: listingapp.OperationApplication{Service: operations, Repository: operationsRepo, Starter: d.Starter}, Targets: targets, Records: records, Products: effective, Rules: rules, TemuRules: temuRules, TikTokRules: tiktokRules, TikTokCatalog: tiktokRules, TikTokStatusStores: listingapp.OfficialTikTokRuleStore{Access: access}, WalmartRules: walmartRules, WalmartCatalog: walmartRules, WalmartStatusStores: walmartStores, WalmartResults: official, Assets: assets, Approvals: approvals, Authorization: auth, PublicationReceipts: official, PublicationStores: listingapp.OfficialRuleStore{Access: access}, TargetMerchants: listingapp.OfficialTargetMerchantStore{Access: access}}
+	if d.uploadedOriginals != nil {
+		app.MatchesUploadedOriginal = d.uploadedOriginals.matchesPublishedReference
+		approvals.WithUploadedOriginals(d.uploadedOriginals.readUploadedOriginal, selections.RequireCurrentUploadedOriginal)
+	}
 	if apps.ShopifyConfigured() && (d.shopifyGeneratedImages != nil || d.shopifyMediaTrialEnabled()) {
 		inventoryRepo, e := assetstore.NewRepository(d.AssetDB)
 		if e != nil {
@@ -236,7 +242,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 		}
 		currentShopifyContent = reader.RequireCurrentShopifyContent
 	}
-	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{ShopifyCurrentContent: currentShopifyContent, ShopifyGeneratedImages: d.shopifyGeneratedImages, Sources: sources, Products: effective, Assets: assets, Rules: rules, TemuRules: temuRules, TemuImages: imageProbe, TikTokRules: tiktokRules, TikTokImages: imageProbe, WalmartRules: walmartRules, WalmartImages: imageProbe, ShopifyStores: listingapp.OfficialShopifyExecutionStore{Access: access}, TikTokStores: listingapp.OfficialTikTokExecutionStore{Access: access}, WalmartStores: listingapp.OfficialWalmartExecutionStore{Access: access}, WalmartReadStores: walmartStores, Records: records, Authorization: executionAuth, Stores: listingapp.OfficialExecutionStore{Access: access}, TemuStores: listingapp.OfficialTemuExecutionStore{Access: access}, Images: imageProbe, Kernel: kernel, Intents: official, Receipts: official, ReviewGate: stageProjection.RequireUploadReady})
+	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{ShopifyCurrentContent: currentShopifyContent, ShopifyGeneratedImages: d.shopifyGeneratedImages, ShopifyManualImages: d.shopifyManualImages, Sources: sources, Products: effective, Assets: assets, Rules: rules, TemuRules: temuRules, TemuImages: imageProbe, TikTokRules: tiktokRules, TikTokImages: imageProbe, WalmartRules: walmartRules, WalmartImages: imageProbe, ShopifyStores: listingapp.OfficialShopifyExecutionStore{Access: access}, TikTokStores: listingapp.OfficialTikTokExecutionStore{Access: access}, WalmartStores: listingapp.OfficialWalmartExecutionStore{Access: access}, WalmartReadStores: walmartStores, Records: records, Authorization: executionAuth, Stores: listingapp.OfficialExecutionStore{Access: access}, TemuStores: listingapp.OfficialTemuExecutionStore{Access: access}, Images: imageProbe, Kernel: kernel, Intents: official, Receipts: official, ReviewGate: stageProjection.RequireUploadReady})
 	if err != nil {
 		return empty, err
 	}

@@ -240,10 +240,12 @@ func TestShopifyUploadRetainsDraftAndDoesNotResendUnknown(t *testing.T) {
 
 type stagingDraftFixture struct {
 	shopifyDraftFixture
-	stageError    error
-	accessRevoked bool
-	calls         []string
-	sent          shopify.Draft
+	expiredBeforeSend bool
+	stageError        error
+	stageDelay        time.Duration
+	accessRevoked     bool
+	calls             []string
+	sent              shopify.Draft
 }
 
 func (f *stagingDraftFixture) VerifyDraftWrite(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) (ShopifyDraftWriter, error) {
@@ -256,6 +258,7 @@ func (f *stagingDraftFixture) VerifyDraftWrite(ctx context.Context, scope collec
 }
 
 func (f *stagingDraftFixture) StageImages(_ context.Context, images [][]byte) ([]string, error) {
+	time.Sleep(f.stageDelay)
 	f.calls = append(f.calls, "stage")
 	if len(images) != 1 || string(images[0]) != "approved bytes" {
 		return nil, errors.New("wrong staged content")
@@ -266,8 +269,18 @@ func (f *stagingDraftFixture) StageImages(_ context.Context, images [][]byte) ([
 	return []string{"https://shopify-staged-uploads.storage.googleapis.com/tmp/123/products/abc/image.png"}, f.stageError
 }
 
+func (f *stagingDraftFixture) StartDeadline() time.Time {
+	if f.expiredBeforeSend {
+		return time.Now().Add(-time.Second)
+	}
+	return f.shopifyDraftFixture.StartDeadline()
+}
+
 func (f *stagingDraftFixture) Create(ctx context.Context, draft shopify.Draft) (shopify.ProductObservation, error) {
 	f.calls = append(f.calls, "create")
+	if f.expiredBeforeSend {
+		return shopify.ProductObservation{}, errors.New("draft write authorization expired")
+	}
 	f.sent = draft
 	return f.shopifyDraftFixture.Create(ctx, draft)
 }
@@ -462,5 +475,104 @@ func TestShopifyUploadRechecksAccessAndPreservesFrozenGalleryAfterStaging(t *tes
 	replay, err := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
 	require.NoError(t, err)
 	require.Equal(t, result, replay)
+	require.Equal(t, 1, store.writes)
+}
+
+func TestShopifyUploadStagesManualSourceForDurableExecution(t *testing.T) {
+	ctx := context.Background()
+	uploader, scope, records, _, ledger, receipts, _ := uploadFixture(t)
+	kernel, err := submission.NewExecutionKernel(&shopifyUploadFixtureRepository{tiktokUploadKernelRepository: tiktokUploadKernelRepository{kernel: ledger}})
+	require.NoError(t, err)
+	uploader.dependencies.Kernel = shopifyFixtureKernel{ledger, kernel}
+	saved := &records.saved
+	saved.Merchant.Platform, saved.Merchant.Site, saved.Merchant.ApplicationType = storecenter.PlatformShopify, "shopify", ""
+	saved.Merchant.ApplicationID, saved.Merchant.ApplicationRevision = "gid://shopify/App/32", "shopify-admin-2026-10"
+	saved.Merchant.Shopify = storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}
+	saved.Input.Draft, saved.Result, saved.ImageObservations = goods.OfficialDraftInput{}, goods.OfficialDraft{}, nil
+	saved.Input.Shopify = &shopify.Input{Currency: "USD", Prices: []string{"12.50"}, ImageIDs: []string{"manual"}, VariantImageIDs: []string{"manual"}}
+	const original = "https://localhost:36520/source-media-assets/product-source/upload.jpg"
+	const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	inventory := uploader.dependencies.Assets.(uploadAssets).inventory
+	inventory.Scope.TargetPlatform = "product"
+	manual := asset.ApprovedAsset{ID: "manual", URL: original, Role: asset.RoleMain, SourceApproval: &asset.SourceApprovalProvenance{
+		ManualMedia: &asset.ManualImageReference{Hash: digest, Bytes: int64(len("approved bytes"))},
+	}}
+	inventory.Assets = []asset.ApprovedAsset{manual}
+	uploader.dependencies.Assets = uploadAssets{inventory}
+	store := &stagingDraftFixture{shopifyDraftFixture: shopifyDraftFixture{binding: saved.Merchant}, stageError: errors.New("fixture staging failure")}
+	uploader.dependencies.ShopifyManualImages = func(_ context.Context, actual collection.Scope, approved asset.ApprovedAsset, maximum int64) ([]byte, error) {
+		require.Equal(t, scope, actual)
+		require.Equal(t, manual, approved)
+		require.Positive(t, maximum)
+		store.calls = append(store.calls, "read")
+		return []byte("approved bytes"), nil
+	}
+	draft, err := shopify.BuildDraft(*saved.Input.Shopify, catalog.ProductSnapshot{Title: "Original"}, inventory, "USD")
+	require.NoError(t, err)
+	saved.Shopify, saved.InventoryHash, saved.RulesHash = &draft, collection.Digest(inventory), collection.Digest(saved.Merchant.Shopify)
+	uploader.dependencies.ShopifyStores = store
+
+	selectionCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	selected, err := uploader.dependencies.Sources.SelectForExecution(selectionCtx, scope, saved.Source.ID)
+	require.NoError(t, err)
+	_, _, originalSnapshot, err := selected.Read(selectionCtx)
+	require.NoError(t, err)
+	reader := EffectiveProductReader{
+		Reviews:   &effectiveReviewFixture{},
+		Snapshots: effectiveVersions{originalSnapshot.Version: originalSnapshot},
+	}
+	uploader.dependencies.ShopifyCurrentContent = reader.RequireCurrentShopifyContent
+
+	repo := &activityAuthorizationRepo{
+		op: preparation.Operation{ID: uuid.NewString(), Owner: scope, Input: preparation.OperationInput{
+			Action: preparation.OperationUpload, StoreID: saved.Merchant.StoreID, PreparationID: saved.Source.PreparationID, ExpectedRevision: 1,
+		}},
+		item: preparation.OperationItem{SourceID: saved.Source.ID, RecordID: saved.ID, RecordRevision: saved.Revision, Status: preparation.ItemPending},
+	}
+	owner, err := preparation.NewOperationService(&preparation.Service{}, unusedOperationOwner{}, repo)
+	require.NoError(t, err)
+	_, err = owner.WithExecution(noSendOperationAuthorization{uploader.dependencies.Authorization.(*uploadAuth)})
+	require.NoError(t, err)
+	activities := OperationActivities{Operations: owner, Repository: repo, Uploader: uploader}
+	process := func() (preparation.OperationItem, error) {
+		return activities.Process(ctx, OperationExecution{OrganizationID: scope.OrganizationID, OperationID: repo.op.ID}, saved.Source.ID)
+	}
+	blocked, err := process()
+	require.NoError(t, err)
+	require.Equal(t, preparation.ItemFailed, blocked.Status)
+	require.Contains(t, blocked.Note, "未发送")
+	require.Equal(t, []string{"read", "verify", "stage"}, store.calls)
+	require.Zero(t, store.writes)
+	require.Empty(t, receipts.receipts)
+
+	store.stageError, store.calls, store.expiredBeforeSend = nil, nil, true
+	repo.op.ID = uuid.NewString()
+	repo.item.Status, repo.item.ResultReference, repo.item.Note = preparation.ItemPending, "", ""
+	expired, err := process()
+	require.NoError(t, err)
+	require.Equal(t, preparation.ItemFailed, expired.Status)
+	require.Contains(t, expired.Note, "未发送")
+	require.Equal(t, []string{"read", "verify", "stage", "verify"}, store.calls)
+	require.Zero(t, store.writes)
+	require.Empty(t, receipts.receipts)
+	store.expiredBeforeSend = false
+
+	// The collection owner's proof expires after five seconds. Slow staging
+	// must not prevent this unchanged, still-authorized draft from being sent.
+	store.stageError, store.calls, store.stageDelay = nil, nil, 5150*time.Millisecond
+	repo.op.ID = uuid.NewString()
+	repo.item.Status, repo.item.ResultReference, repo.item.Note = preparation.ItemPending, "", ""
+	result, err := process()
+	require.NoError(t, err)
+	require.Equal(t, preparation.ItemSucceeded, result.Status)
+	require.Equal(t, []string{"read", "verify", "stage", "verify", "create"}, store.calls)
+	require.Len(t, receipts.receipts, 1)
+	require.Contains(t, store.sent.Images[0].URL, "shopify-staged-uploads.storage.googleapis.com")
+	require.Equal(t, 1, store.sent.Variants[0].ImageIndex)
+	require.Equal(t, original, saved.Shopify.Images[0].URL)
+	confirmedDraft, err := uploader.readOriginalShopifyDraft(ctx, scope, saved.Source.ID, saved.Merchant.StoreID, result.ResultReference)
+	require.NoError(t, err)
+	require.Equal(t, []string{digest}, confirmedDraft.imageHashes)
 	require.Equal(t, 1, store.writes)
 }

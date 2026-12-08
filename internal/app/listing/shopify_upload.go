@@ -186,11 +186,17 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 			return stop(submission.NoSendAccessRecheckFailed)
 		}
 	}
-	if err := s.requireCurrentShopifyContent(ctx, scope, saved, proof); err != nil {
-		return stop(submission.NoSendFactsChanged)
+	recheckContent := s.dependencies.ShopifyCurrentContent != nil
+	if recheckContent {
+		// The intent's source proof can expire during image staging and store
+		// verification. Reauthorize the same saved source immediately before sending.
+		currentSource, err := s.source(ctx, scope, saved)
+		if err != nil || s.requireCurrentShopifyContent(ctx, scope, saved, currentSource) != nil {
+			return stop(submission.NoSendFactsChanged)
+		}
 	}
 	permitContext := ctx
-	if expanded {
+	if expanded || recheckContent {
 		deadline := writer.StartDeadline()
 		if !time.Now().Before(deadline) || ctx.Err() != nil {
 			return stop(submission.NoSendPreflightUnavailable)

@@ -1310,7 +1310,7 @@ export async function buildWorkbenchBrowserResponse(
     if(!parsedBody||!payload)return invalid();
     if(upstream.ok){const checked=parseSupplyResponse(contract.slice(7) as SupplyRoute,payload,expectedStoreId);return upstream.status===200 && checked?new NextResponse(JSON.stringify(checked),{status:200,headers:safeJSONHeaders()}):invalid();}
     const standard=parseWorkbenchErrorEnvelopePayload(payload);const code=typeof payload.code==="string"?payload.code:standard.success?standard.data.code:"";
-    const statuses:Record<string,number>={...acquisitionErrorStatuses,INVALID_REQUEST:400,PERMISSION_DENIED:403,NOT_FOUND:404,REVISION_CONFLICT:409,NOT_READY:409,SPLIT_ALREADY_EXISTS:409,OUTCOME_UNKNOWN:409,...(contract.startsWith("supply-materials-")?materialsErrorStatuses:{})};
+    const statuses:Record<string,number>={...acquisitionErrorStatuses,INVALID_REQUEST:400,PERMISSION_DENIED:403,NOT_FOUND:404,REVISION_CONFLICT:409,NOT_READY:409,SPLIT_ALREADY_EXISTS:409,OUTCOME_UNKNOWN:409,...(contract==="supply-approve"?{UPLOADED_ORIGINALS_CHANGED:409}:{}),...(contract.startsWith("supply-materials-")?materialsErrorStatuses:{})};
     if(statuses[code]!==upstream.status)return invalid();
     const response=protocolError(upstream.status,code,"Supply request could not be completed",options.requestId??"");
     if(code==="ORGANIZATION_ACCESS_REVOKED"||code==="ORGANIZATION_ACCESS_DENIED")clearSelectionCookie(response);return response;

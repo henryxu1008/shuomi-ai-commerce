@@ -107,6 +107,7 @@ func (r SourceImageReader) ReadSourceSelection(ctx context.Context, input asset.
 	}
 	result := asset.SourceSelection{TenantID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: scope.MemberID, ItemID: source.ID, ProductKey: source.Source.ProductKey, OriginalPublicationID: original.PublicationID, OriginalSnapshotVersion: original.Version, EffectiveCatalogVersion: input.EffectiveCatalogVersion, TargetPlatform: input.TargetPlatform, Images: SourceImages(original)}
 	result.ApplyReceiptID = input.ApplyReceiptID
+	result.OwnProduct = source.Source.Kind == "own"
 	for _, source := range original.Snapshot.Sources {
 		if source.Type == "agent_generated" || source.Platform == "pod_artwork" || source.ReferenceType == "pod-artwork-v1" {
 			result.GeneratedArtwork = true
@@ -117,6 +118,42 @@ func (r SourceImageReader) ReadSourceSelection(ctx context.Context, input asset.
 	}
 	return result, nil
 }
+func (r SourceImageReader) RequireCurrentUploadedOriginal(ctx context.Context, input asset.SourceSelectionRequest) error {
+	scope, err := r.Authorization.Authorize(ctx, preparation.PermissionManage)
+	if err != nil {
+		return asset.ErrSourceApprovalForbidden
+	}
+	selected, err := r.Sources.Select(ctx, input.ItemID)
+	if err != nil {
+		return asset.ErrSourceApprovalForbidden
+	}
+	owner, source, original, err := selected.Read(ctx)
+	if err != nil || owner != scope || source.ID != input.ItemID || source.Source.Kind != "own" ||
+		original.PublicationID != input.OriginalPublicationID || original.Version != input.OriginalSnapshotVersion {
+		return asset.ErrApprovalConflict
+	}
+	effective, ok := r.Products.(EffectiveProductReader)
+	if !ok {
+		return asset.ErrRepositoryUnavailable
+	}
+	snapshots, ok := effective.Snapshots.(catalog.CompleteSnapshotReader)
+	if !ok {
+		return asset.ErrRepositoryUnavailable
+	}
+	current, err := snapshots.GetCurrentSnapshot(ctx, original.Identity)
+	if err != nil {
+		return asset.ErrRepositoryUnavailable
+	}
+	if current.Identity == original.Identity && current.Version > input.EffectiveCatalogVersion {
+		return asset.ErrUploadedOriginalsChanged
+	}
+	frozen, err := effective.ReadEffectiveTargetProduct(ctx, selected, input.EffectiveCatalogVersion, input.ApplyReceiptID)
+	if err != nil || current.Identity != frozen.Identity || current.Version != frozen.Version || current.PublicationID != frozen.PublicationID {
+		return asset.ErrApprovalConflict
+	}
+	return nil
+}
+
 func SourceImages(snapshot catalog.PublishedSnapshot) []asset.SourceImage {
 	result := make([]asset.SourceImage, 0, len(snapshot.Snapshot.Images))
 	seen := map[string]bool{}
