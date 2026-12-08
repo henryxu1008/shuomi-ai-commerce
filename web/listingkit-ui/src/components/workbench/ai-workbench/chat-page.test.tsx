@@ -1337,12 +1337,12 @@ it("confirms a content proposal without exposing internal execution units",async
  cleanup();render(tree());expect(await screen.findByRole("button",{name:"确认并创建任务"})).toBeDisabled();
 });
 
-it("shows the frozen selling-point count and lets the user expand the full plan before confirmation", async () => {
+it("shows the frozen selling-point count and the original requirements before confirmation", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   const goalStart = "𠮷".repeat(80);
-  const goalSummary = goalStart + "仅使用已核实的容量和材质资料。";
+  const requirements = goalStart + "仅使用已核实的容量和材质资料。";
   const proposal = {id: operationId, digest: "a".repeat(64), sourceSequence: 1, kind: "product.content.localize",
-    goalSummary, sellingPointsCount: 2, detailsAvailable: true,
+    goalSummary: "生成商品卖点", userRequirements: [requirements], sellingPointsCount: 2, detailsAvailable: true,
     executionProfileReady: true, executionAuthorized: true, humanReviewRequired: true};
   fixture.request.mockImplementation(async ({route}) => {
     if (route === "conversation-read") return {conversation, messages: [{ID: operationId, Sequence: 1, Author: "USER",
@@ -1352,10 +1352,10 @@ it("shows the frozen selling-point count and lets the user expand the full plan 
   render(tree());
   expect(await screen.findByText("2 条简短卖点")).toBeVisible();
   expect(screen.getByText(goalStart + "…")).toBeVisible();
-  const summary = screen.getByText("查看完整规划");
-  expect(screen.getByText(goalSummary)).not.toBeVisible();
+  const summary = screen.getByText("查看完整要求");
+  expect(screen.getByText(requirements)).not.toBeVisible();
   fireEvent.click(summary);
-  expect(screen.getByText(goalSummary)).toBeVisible();
+  expect(screen.getByText(requirements)).toBeVisible();
   expect(screen.getByRole("button", {name: "确认并创建任务"})).toBeEnabled();
 });
 

@@ -140,15 +140,12 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):
 			require.EqualValues(t, outputCap, wire.MaxOutput)
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
-			answer = `{"mode":"READY","text":"Draft one English selling point from saved facts","count":1}`
+			answer = `{"mode":"READY","count":1,"question":""}`
 			if estimated && strings.Contains(wire.Input, "Draft 2 English") {
-				answer = fmt.Sprintf(`{"mode":"READY","text":%q,"count":2}`, fixtureLongSellingPointsGoal)
-			}
-			if estimated && strings.Contains(wire.Input, "Fixture execution limit anomaly") {
-				answer = `{"mode":"READY","text":"Fixture execution limit anomaly","count":1}`
+				answer = `{"mode":"READY","count":2,"question":""}`
 			}
 			if estimated && sharedPlanningFixtureLatestMessage(t, wire.Input) == "Fixture retired planning failure" {
-				answer = `{"mode":"READY","text":"","count":1}`
+				answer = `{"mode":"READY","count":1,"text":"Retired required summary"}`
 			}
 			if estimated {
 				require.Contains(t, wire.Input, "bottle-metal-600")
@@ -157,6 +154,7 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			require.EqualValues(t, outputCap, wire.MaxOutput)
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(content), string(wire.Text))
 			require.Contains(t, wire.Input, "600 mL. Material: stainless steel")
+			require.NotContains(t, wire.Input, `"GoalSummary"`)
 			count := 1
 			if estimated && strings.Contains(wire.Input, `"sellingPointsCount":2`) {
 				count = 2
@@ -164,7 +162,13 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			require.Contains(t, wire.Input, `"sellingPointsCount":`+strconv.Itoa(count))
 			answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity"],"evidence_ids":["S1"],"unresolved":[]}`
 			if count == 2 {
-				require.Contains(t, wire.Input, fixtureLongSellingPointsGoal)
+				var input struct {
+					WorkContext struct {
+						UserRequirements []string `json:"user_requirements"`
+					}
+				}
+				require.NoError(t, json.Unmarshal([]byte(wire.Input), &input))
+				require.Equal(t, []string{fixtureLongSellingPointsRequirements}, input.WorkContext.UserRequirements)
 				answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":["S1"],"unresolved":[]}`
 			}
 			if estimated {

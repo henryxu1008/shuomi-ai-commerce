@@ -338,6 +338,7 @@ type workbenchProposalCard struct {
 	SourceSequence        uint64                     `json:"sourceSequence"`
 	GoalSummary           string                     `json:"goalSummary"`
 	SellingPointsCount    int                        `json:"sellingPointsCount,omitempty"`
+	UserRequirements      []string                   `json:"userRequirements,omitempty"`
 	OperationID           string                     `json:"operationId,omitempty"`
 	ProductKey            string                     `json:"productKey,omitempty"`
 	TargetPlatform        string                     `json:"targetPlatform,omitempty"`
@@ -395,6 +396,15 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		if card.SellingPointsCount == 0 && agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion) == profile.AdapterPolicyVersion {
 			card.SellingPointsCount = aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion)
 		}
+		if aicapability.IsProjectSellingPointsContentPrompt(profile.PromptVersion) {
+			if profile.PromptVersion == aicapability.ProjectSellingPointsContentPromptVersion && p.WorkbenchContextRef.Contract == agent.WorkbenchProductTaskContextContract {
+				identity := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
+				input, err := a.agent.authorizedContentWorkbenchInput(ctx, identity, p.WorkbenchContextRef)
+				if requirements, ok := input.(aiworkbench.ProductTaskContext); err == nil && ok {
+					card.UserRequirements = requirements.UserRequirements
+				}
+			}
+		}
 		if card.SellingPointsCount != 0 && card.ExecutionMode != agent.ModeDefault {
 			card.ExecutionAuthorized = false
 		}
@@ -425,6 +435,9 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 			if card.ExecutionProfileReady && model.Capacity != (aicapability.TextCapacityEvidence{}) {
 				capacity, err := a.agent.dynamicContentCapacity(ctx, p.Scope.OrganizationID, profile)
 				card.ExecutionProfileReady = err == nil && capacity == model.Capacity
+			}
+			if aicapability.IsProjectSellingPointsContentPrompt(profile.PromptVersion) && len(card.UserRequirements) == 0 {
+				card.ExecutionProfileReady = false
 			}
 			card.TitleProfileReady = p.Kind == aiworkbench.TitleTaskKind && card.ExecutionProfileReady
 		}

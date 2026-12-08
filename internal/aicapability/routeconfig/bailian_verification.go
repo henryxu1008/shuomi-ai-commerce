@@ -28,7 +28,7 @@ const (
 func BailianSellingPointsProbe(mode string) (aicapability.Operation, string) {
 	switch mode {
 	case BailianSellingPointsPlanVerificationMode:
-		return aicapability.OperationAIWorkbenchChatPlan, "qwen4-max-responses-project-selling-points-plan-v2"
+		return aicapability.OperationAIWorkbenchChatPlan, "qwen4-max-responses-project-selling-points-plan-v3"
 	case BailianSellingPointsContentVerificationMode:
 		return aicapability.OperationProductContentDecision, "qwen4-max-responses-project-selling-points-content-v1"
 	}

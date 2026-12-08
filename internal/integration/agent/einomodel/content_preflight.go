@@ -21,15 +21,19 @@ type boundedContentEvidence struct {
 	Output json.RawMessage `json:",omitempty"`
 }
 
-func boundedContentPrompt(in agent.ModelInput, evidence []boundedContentEvidence, remaining int, workContext any, tools []commercetool.ToolRef, knowledge *k.ContextBundle, method *skill.Package) ([]byte, error) {
+func boundedContentPrompt(promptVersion string, in agent.ModelInput, evidence []boundedContentEvidence, remaining int, workContext any, tools []commercetool.ToolRef, knowledge *k.ContextBundle, method *skill.Package) ([]byte, error) {
+	goal := &in.GoalSummary
+	if promptVersion == aicapability.ProjectSellingPointsContentPromptVersion {
+		goal = nil
+	}
 	input := struct {
-		GoalSummary        string
+		GoalSummary        *string `json:",omitempty"`
 		ContentSelection   reviewproposal.ContentSelection
 		History            []boundedContentEvidence
 		RemainingDecisions int
 		UserFeedback       string            `json:",omitempty"`
 		Validation         *agent.Validation `json:",omitempty"`
-	}{in.GoalSummary, in.ContentSelection, evidence, remaining, in.UserFeedback, in.Validation}
+	}{goal, in.ContentSelection, evidence, remaining, in.UserFeedback, in.Validation}
 	return json.Marshal(struct {
 		WorkContext  any `json:",omitempty"`
 		Input        any
@@ -80,7 +84,7 @@ func QuoteEstimatedInitialContent(identity agent.ExecutionIdentity, binding agen
 	if err != nil {
 		return aicapability.TextQuote{}, err
 	}
-	prompt, err := boundedContentPrompt(agent.ModelInput{GoalSummary: goal, ContentSelection: selection}, evidence, 1, workContext, nil, nil, nil)
+	prompt, err := boundedContentPrompt(profile.PromptVersion, agent.ModelInput{GoalSummary: goal, ContentSelection: selection}, evidence, 1, workContext, nil, nil, nil)
 	if err != nil {
 		return aicapability.TextQuote{}, err
 	}
@@ -171,7 +175,7 @@ func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, binding ag
 			return err
 		}
 	}
-	prompt, err := boundedContentPrompt(agent.ModelInput{GoalSummary: goal, ContentSelection: selection},
+	prompt, err := boundedContentPrompt(profile.PromptVersion, agent.ModelInput{GoalSummary: goal, ContentSelection: selection},
 		evidence, limits.ModelCalls, workContext, nil, nil, nil)
 	if err != nil {
 		return agent.ErrInvalid

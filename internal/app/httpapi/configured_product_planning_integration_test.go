@@ -142,7 +142,7 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 		switch {
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
-			require.Contains(t, wire.Instructions, "Use concise text")
+			require.Contains(t, wire.Instructions, "question empty")
 			require.Contains(t, wire.Input, `"sellingPoints":true`)
 			require.NotContains(t, wire.Input, "original project goal")
 			if sharedPlanningFixtureLatestMessage(t, wire.Input) == "Simulate lost usage for the project selling points" {
@@ -153,11 +153,12 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 			if wire.Model == models["second"] {
 				count = 2
 			}
-			answer = fmt.Sprintf(`{"mode":"READY","text":"Draft %d English selling points from saved facts","count":%d}`, count, count)
+			answer = fmt.Sprintf(`{"mode":"READY","count":%d,"question":""}`, count)
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_content"`):
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(content), string(wire.Text))
 			require.Contains(t, wire.Input, "Saved own product description")
 			require.Contains(t, wire.Input, "product.canonical.inspect")
+			require.NotContains(t, wire.Input, `"GoalSummary"`)
 			if wire.Model == models["first"] {
 				require.Contains(t, wire.Input, `"sellingPointsCount":1`)
 				answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity"],"evidence_ids":["S1"],"unresolved":[]}`

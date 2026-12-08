@@ -34,7 +34,9 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-const fixtureLongSellingPointsGoal = "Draft two English selling points about capacity and material using only verified facts."
+var fixtureLongSellingPointsRequirements = "Draft 2 English selling points for the 600 mL bottle, each 110 to 140 characters. " +
+	strings.Repeat("只使用已核实的容量和不锈钢材质。", 16)
+
 const fixtureSellingPointCapacity = "A 600 mL bottle for people who want a clearly stated capacity when choosing how much of their drink to bring along."
 const fixtureSellingPointMaterial = "A stainless steel body for shoppers who want the material clearly identified when comparing bottles for everyday use."
 
@@ -246,7 +248,12 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				}
 				link := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
 				chatPath := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
-				message := map[string]any{"content": "Draft " + strconv.Itoa(count) + " English selling points from saved facts", "taskSelection": seller}
+				requirements := "Draft " + strconv.Itoa(count) + " English selling points from saved facts"
+				if estimated && count == 2 {
+					requirements = fixtureLongSellingPointsRequirements
+					require.Greater(t, len(requirements), 512)
+				}
+				message := map[string]any{"content": requirements, "taskSelection": seller}
 				beforePlan := calls.Load()
 				key := uuid.NewString()
 				if estimated {
@@ -258,7 +265,10 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				}
 				message["budgetVersion"] = aicapability.AuthorizedTextBudgetVersion
 				raw := request("POST", chatPath+"/messages", key, 0, message, 200)
-				var proposal struct{ ProposalID string }
+				var proposal struct {
+					ProposalID string
+					Proposal   workbenchProposalCard
+				}
 				require.NoError(t, json.Unmarshal(raw, &proposal))
 				require.NotEmpty(t, proposal.ProposalID, "requested count %d, response %s", count, raw)
 				require.Contains(t, string(raw), `"sellingPointsCount":`+strconv.Itoa(count))
@@ -272,9 +282,8 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				frozen, err := chat.store.GetProposal(actor, workbenchScope, proposal.ProposalID)
 				require.NoError(t, err)
 				require.Equal(t, count, frozen.ContentSelection.SellingPointsCount)
-				if estimated && count == 2 {
-					require.Equal(t, fixtureLongSellingPointsGoal, frozen.GoalSummary)
-				}
+				require.Equal(t, "生成商品卖点", frozen.GoalSummary)
+				require.Equal(t, []string{requirements}, proposal.Proposal.UserRequirements)
 				require.Equal(t, seller.Subject.PublicationID, frozen.PublicationID)
 				executionSnapshot, err := aicapability.DecodeTextProfileSnapshot(frozen.ExecutionModelProfile)
 				require.NoError(t, err)
@@ -360,7 +369,8 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.NotNil(t, known)
 				require.Equal(t, "charged", known.PointsStatus)
 				require.NotEmpty(t, known.Micropoints)
-				snapshot.Profile.OutputSchemaVersion = "project-selling-points-plan-decision-v1"
+				snapshot.Profile.PromptVersion = "project-selling-points-plan-context-v2"
+				snapshot.Profile.OutputSchemaVersion = "project-selling-points-plan-decision-v2"
 				command.ModelProfile, err = snapshot.Encode()
 				require.NoError(t, err)
 				priorCalls := calls.Load()

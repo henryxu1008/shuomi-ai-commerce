@@ -89,7 +89,7 @@ it("binds project selling-point verification to the confirmed stage and price re
   expect(await (await proxy(request(input,{},path))).json()).toEqual({code:"OUTCOME_UNKNOWN"});
  }
  const verified={...result,status:"verified",evidence:{revision:"verified-plan-fixture",
-  probeVersion:"qwen4-max-responses-project-selling-points-plan-v2",schemaSha256:"1".repeat(64)}};
+  probeVersion:"qwen4-max-responses-project-selling-points-plan-v3",schemaSha256:"1".repeat(64)}};
  fetch.mockResolvedValueOnce(Response.json({...receipt,result:verified}));
  expect((await proxy(request(input,{},path))).status).toBe(200);
  expect(JSON.parse(fetch.mock.calls.at(-1)?.[1].body)).toEqual(input);

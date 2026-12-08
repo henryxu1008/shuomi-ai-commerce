@@ -61,7 +61,7 @@ export const sellingPointsVerificationReference = z.string().regex(/^ai\.models\
 export const sellingPointsVerificationVersionHeader = "X-Project-Selling-Points-Verification-Version";
 const sellingPointsQuote = z.strictObject({priceId:routeFact,priceVersion:routeFact,maximumOutputTokens:z.union([z.literal(64),z.literal(96)]),
  maximumReferenceCostMicros:z.number().int().nonnegative().max(50000)});
-const sellingPointsEvidence = z.strictObject({revision:routeFact,probeVersion:z.enum(["qwen4-max-responses-project-selling-points-plan-v2",
+const sellingPointsEvidence = z.strictObject({revision:routeFact,probeVersion:z.enum(["qwen4-max-responses-project-selling-points-plan-v2", "qwen4-max-responses-project-selling-points-plan-v3",
  "qwen4-max-responses-project-selling-points-content-v1"]),schemaSha256:z.string().regex(/^[a-f0-9]{64}$/)});
 const sellingPointsVerificationFields = bailianVerification.omit({capped:true}).extend({
  mode:z.enum(["project-selling-points-plan","project-selling-points-content"]),
