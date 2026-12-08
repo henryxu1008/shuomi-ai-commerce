@@ -169,6 +169,11 @@ func testOwnContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, module
 	require.NoError(t, json.Unmarshal(raw, &preview))
 	require.Equal(t, "1", preview.CatalogVersion)
 	input := `{"expectedModeRevision":"` + revision + `","targetPlatform":"product","contentSelection":{"targetLanguage":"en-US","title":true},"ownSource":{"catalogVersion":"` + preview.CatalogVersion + `","publicationId":"` + preview.PublicationID + `"}}`
+	expectedTitle := "Reviewed own product title"
+	if directOwnTitle {
+		input = strings.Replace(input, `"targetLanguage":"en-US"`, `"targetLanguage":"de-DE"`, 1)
+		expectedTitle = "Gespeichertes Produkt"
+	}
 	key := uuid.NewString()
 	path := base + "/runs"
 	var scriptVersion skill.Version
@@ -298,7 +303,7 @@ func testOwnContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, module
 	require.Equal(t, mode != agent.ModeReadOnly, choice.Optimized)
 	if mode != agent.ModeReadOnly {
 		require.Equal(t, uint64(2), choice.Selection.EffectiveVersion)
-		require.Equal(t, "Reviewed own product title", choice.Product.Title)
+		require.Equal(t, expectedTitle, choice.Product.Title)
 	}
 	before := calls.Load()
 	if choice.Optimized {

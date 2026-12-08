@@ -580,9 +580,11 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 			wire, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
 			require.Contains(t, string(wire), "Use only the facts and source identifiers in the already-observed product history.")
+			require.Contains(t, string(wire), "Propose only the title in OutputContract.targetLanguage")
+			require.Contains(t, string(wire), `\"targetLanguage\":\"de-DE\"`)
 			require.Contains(t, string(wire), `\"AllowedTools\":null`)
 			r.Body = io.NopCloser(strings.NewReader(string(wire)))
-			content = ownContentFixtureProposal(t, r)
+			content = strings.Replace(ownContentFixtureProposal(t, r), "Reviewed own product title", "Gespeichertes Produkt", 1)
 		case (strings.HasPrefix(mode, "content flow") || strings.HasPrefix(mode, "own content ") || mode == "supply content") && ((miniRuntime && (step-1)%2 == 0) || (!miniRuntime && (step-1)%3 == 0)):
 			content = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
 		case (strings.HasPrefix(mode, "content flow") || strings.HasPrefix(mode, "own content ") || mode == "supply content") && !miniRuntime && (step-1)%3 == 1:
