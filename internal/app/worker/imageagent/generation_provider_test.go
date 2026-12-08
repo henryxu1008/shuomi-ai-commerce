@@ -33,6 +33,10 @@ import (
 
 func TestOwnedGRSaiImageAdmissionMatchesWireContract(t *testing.T) {
 	require.Equal(t, grsai.ProductImageModel, aicapability.GRSaiProductImageModel)
+	require.Equal(t, grsai.ProductImageFlareModel, aicapability.GRSaiFlareProductImageModel)
+	for _, model := range []string{grsai.ProductImageModel, grsai.ProductImageFlareModel, "unknown"} {
+		require.Equal(t, aicapability.GRSaiProductImageReferenceLimit(model), grsai.ProductImageReferenceLimit(model))
+	}
 	require.Equal(t, grsai.ProductImageBaseURL, aicapability.GRSaiProductImageBaseURL)
 	require.Equal(t, grsai.ProductImageChinaBaseURL, aicapability.GRSaiProductImageChinaBaseURL)
 	require.Equal(t, grsai.ProductImageMaxSourceBytes, aicapability.GRSaiProductImageMaxSourceBytes)

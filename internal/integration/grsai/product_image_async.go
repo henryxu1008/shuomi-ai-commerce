@@ -18,11 +18,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 )
 
 const (
 	ProductImageModel          = "gpt-image-2.6"
+	ProductImageFlareModel     = "gpt-image-2.5-flare"
 	ProductImageBaseURL        = "https://grsaiapi.com"
 	ProductImageChinaBaseURL   = "https://grsai.dakka.com.cn"
 	ProductImageMaxSourceBytes = 3 << 20
@@ -69,7 +69,7 @@ func (*ProductImageDispatchDiagnostic) Unwrap() error { return errProductImageOu
 // dispatch claim first and durably record the returned ID before any lookup.
 func (c *Client) StartProductImage(ctx context.Context, prompt string, sources ...[]byte) (string, error) {
 	if !c.productImageConfigured() || ctx == nil || strings.TrimSpace(prompt) == "" || len(prompt) > 16<<10 || !utf8.ValidString(prompt) ||
-		len(sources) == 0 || len(sources) > aicapability.GRSaiProductImageReferenceLimit(c.cfg.Model) {
+		len(sources) == 0 || len(sources) > ProductImageReferenceLimit(c.cfg.Model) {
 		return "", ErrProductImagePreflight
 	}
 	mediaTypes := make([]string, len(sources))
@@ -157,7 +157,19 @@ func (c *Client) ReadProductImageResult(ctx context.Context, taskID string) (Pro
 }
 
 func (c *Client) productImageConfigured() bool {
-	return c != nil && (c.cfg.SubmitURL == ProductImageBaseURL || c.cfg.SubmitURL == ProductImageChinaBaseURL) && aicapability.GRSaiProductImageReferenceLimit(c.cfg.Model) > 0 && strings.TrimSpace(c.cfg.APIKey) != ""
+	return c != nil && (c.cfg.SubmitURL == ProductImageBaseURL || c.cfg.SubmitURL == ProductImageChinaBaseURL) && ProductImageReferenceLimit(c.cfg.Model) > 0 && strings.TrimSpace(c.cfg.APIKey) != ""
+}
+
+// ProductImageReferenceLimit bounds the input accepted by this async adapter.
+func ProductImageReferenceLimit(model string) int {
+	switch model {
+	case ProductImageModel:
+		return 1
+	case ProductImageFlareModel:
+		return 3
+	default:
+		return 0
+	}
 }
 
 func (c *Client) readProductImageResponse(ctx context.Context, method, endpoint string, body io.Reader) (submitResponse, ProductImageDispatchDiagnostic) {
