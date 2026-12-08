@@ -24,7 +24,7 @@ import { requestAIWorkbench, type AIScope, AIWorkbenchError } from "@/lib/api/ai
 import { formatMicropoints } from "@/lib/contracts/ai-points";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { WorkScopePicker, scopeLabel, scopeSelection } from "./work-scope-picker";
-import { aiChatSkillRevision, aiChatTurnBody, aiCreateBody, aiMessageBody, aiStoreChoice, aiStoreRouteBody, titleSkillSnapshotFits, type WorkScopeOption, type WorkScopeSelection, type AIConversation, type AIProposal, type ProductHistoryRange, type TextEstimateConfirmation, type TextEstimateOffer, type EstimatedUsage } from "@/lib/contracts/ai-workbench";
+import { aiChatSkillRevision, aiChatTurnBody, aiCreateBody, aiMessageBody, aiStoreChoice, aiStoreRouteBody, titleSkillSnapshotFits, type WorkScopeOption, type WorkScopeSelection, type AIConversation, type AIProposal, type ProductHistoryRange, type EstimatedUsage } from "@/lib/contracts/ai-workbench";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
 import {executionModeLabels,executionModeAdoptionText} from "../agents/execution-mode-settings";
 import {ChatSkillAuthoring, ChatSkillDrawer, ChatSkillTurn, ContinueTextSkill, GeneralSkillAuthoring, TitleSkillDraftFields, type ChatSkillRevision, type SelectedTextSkill} from "./chat-skill-authoring";
@@ -61,7 +61,6 @@ function ChatViewNavigation({ mode, operationId }: { mode: ChatMode | "detail"; 
 }
 type MessageBody = ReturnType<typeof aiMessageBody.parse> | ReturnType<typeof aiStoreRouteBody.parse> | ReturnType<typeof aiChatTurnBody.parse>;
 type PendingMessage = { key: string; body: MessageBody; route?: "message"|"store-route"|"chat-turn"; draftId?: string; draftSlot?: "handoff" | "resolved"; owner?: AIScope; conversationId?: string };
-type PendingEstimate = {offer: TextEstimateOffer; message: PendingMessage} | {offer: TextEstimateOffer; proposalId: string};
 type LocalDraft = { id:string; text:string; submitted?:true; clarifySkillPurpose?:true; skillRevision?:ChatSkillRevision };
 function readLocalDraft(raw:string | null): LocalDraft | null {
   if(raw===null)return null;
@@ -99,7 +98,8 @@ const stateText: Record<string, string> = {
   PROPOSAL_STALE: "商品或会话已变化，请刷新并重新提出方案。",
   CONTENT_INPUT_TOO_LARGE: "这件商品的规格资料超出本次内容生成可处理的范围。请改选资料较少的商品后再试。",
   CONTENT_EVIDENCE_TOO_LARGE: "这件商品的资料太多，暂时无法读取并生成内容。请改选资料较少的商品后再试。",
-  CONTENT_QUOTE_LIMIT: "按现有设置，这次卖点生成超出单次预算。请改选资料较少的商品后再试。",
+  CONTENT_QUOTE_LIMIT: "本次任务超过当前单次上限。请减少本次要处理的范围后重试。",
+  CONTENT_POINTS_INSUFFICIENT: "企业可用点数或成员额度不足。补足额度后可重新提交。",
   REVISION_MISMATCH: "会话内容已变化，请刷新后重试当前编辑。",
   DEPENDENCY_UNAVAILABLE: "服务暂不可用，请稍后重试。",
   FORBIDDEN: "当前企业或权限已变化，请重新加载。",
@@ -470,12 +470,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [templateId, setTemplateId] = useState("");
   const [templateRevision, setTemplateRevision] = useState("");
   const [pendingMessage, setPendingMessage] = useState<PendingMessage | null>(null);
-  const [pendingEstimate, setPendingEstimate] = useState<PendingEstimate>();
+
   const [planningUsage, setPlanningUsage] = useState<EstimatedUsage>();
-  const estimateButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (pendingEstimate) estimateButton.current?.focus();
-  }, [pendingEstimate]);
+
   const [recentHistoryAvailable, setRecentHistoryAvailable] = useState(false);
   const [productHistoryPreview, setProductHistoryPreview] = useState<{conversationId:string; range:ProductHistoryRange}>();
   const [messageChecked,setMessageChecked] = useState("");
@@ -586,7 +583,6 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const hasUnsentDraft = Boolean(content.trim());
   const canConfirmProject = canGenerateProject && proposalMatchesProject && draftHydrated && !hasUnsentDraft;
   function invalidateProposal(keepProductHistoryPreview = false) {
-    setPendingEstimate(undefined);
     setRecentHistoryAvailable(false);
     if (!keepProductHistoryPreview) setProductHistoryPreview(undefined);
     if (projectTask && activeProposal && !awaitingConfirm && !activeProposal.confirmedTaskId) setSupersededProposal(activeProposal.id);
@@ -698,14 +694,29 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       if(source===messageStorageKey && (!("owner" in value) || !value.owner || typeof value.owner!=="object" || !("userId" in value.owner) || value.owner.userId!==scope.userId || !("organizationId" in value.owner) || value.owner.organizationId!==scope.organizationId || !("conversationId" in value) || value.conversationId!==id)) throw new Error("invalid pending owner");
       const route = "route" in value && value.route === "chat-turn" ? "chat-turn" : "route" in value && value.route === "store-route" ? "store-route" : "message";
       if ("route" in value && value.route !== "chat-turn" && value.route !== "store-route" && value.route !== "message") throw new Error("invalid route");
-      const checked = route === "chat-turn" ? aiChatTurnBody.safeParse(value.body) : route === "store-route" ? aiStoreRouteBody.safeParse(value.body) : aiMessageBody.safeParse(value.body);
+      let body = value.body;
+      let retiredFee = false;
+      if (route === "message" && body !== null && typeof body === "object" && "estimateConfirmation" in body) {
+        retiredFee = true;
+        const {estimateConfirmation: _retiredSignature, ...draft} = body;
+        body = draft;
+      }
+      const checked = route === "chat-turn" ? aiChatTurnBody.safeParse(body) : route === "store-route" ? aiStoreRouteBody.safeParse(body) : aiMessageBody.safeParse(body);
       if (!checked.success) throw new Error("invalid pending body");
       const draftId="draftId" in value && typeof value.draftId === "string" && isAcquisitionUUID(value.draftId) ? value.draftId : undefined;
       const draftSlot="draftSlot" in value && (value.draftSlot === "handoff" || value.draftSlot === "resolved") ? value.draftSlot : undefined;
       if (("draftId" in value || "draftSlot" in value) && (!draftId || !draftSlot)) throw new Error("invalid draft identity");
-      setPendingMessage({ key: value.key, body: checked.data, route, draftId, draftSlot });
+      if (retiredFee) {
+        if (!preserveMessageInput({key:value.key, body:checked.data, route, draftId, draftSlot})) throw new Error("cannot retain the original draft");
+        sessionStorage.removeItem(source);
+        setActiveMessageKey(messageStorageKey);
+        setPendingMessage(null);
+        setError("原费用确认已失效，需求已保留。请先核对会话里的已有结果，再决定是否重新发送。");
+      } else {
+        setPendingMessage({ key: value.key, body: checked.data, route, draftId, draftSlot });
+      }
       setContent(checked.data.content);
-      if(route === "message") { const normal=aiMessageBody.parse(value.body);
+      if(route === "message") { const normal=aiMessageBody.parse(body);
         if (!("textSkill" in normal)) {
           if("taskSelection" in normal){setSubject(normal.taskSelection.subject);setParameters(normal.taskSelection.parameters)}else{setOperationId(normal.operationId);setSelectedProductName("");setPlatform(normal.targetPlatform)}
           const context = "shortDescriptionPilot" in normal ? undefined : normal;
@@ -773,9 +784,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const productHistoryOnlyCurrent = productHistoryOffer && productHistoryOffer.startSequence === productHistoryOffer.sourceSequence;
   const canConfirmProductHistory = productHistoryOnlyCurrent || Boolean(productHistoryFirstMessage);
   const pendingRecentHistory = pendingMessage && ("useRecentProjectHistory" in pendingMessage.body || "recentProductHistory" in pendingMessage.body);
-  async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, approvedMessage?: PendingMessage) {
-    if (pendingEstimate && !approvedMessage) return;
-    const originalMessage = approvedMessage ?? pendingMessage;
+  async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange) {
+
+    const originalMessage = pendingMessage;
     if(imageDraftLocked || useRecentProjectHistory && !offerRecentHistory || confirmedProductHistory && (confirmedProductHistory !== productHistoryOffer || !canConfirmProductHistory))return;
     if(!originalMessage&&(conversationImages.pictures.length||conversationImages.pending)){
       if(pending||imageSendLocked||!current||current.Archived||projectTask)return;
@@ -815,7 +826,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     if(!pilotDraft&&!textSkill&&!useChatTurn&&!originalMessage && contentTasks && (!conversationStore.ready || conversationStore.choice?.kind==="store" && !subject)) { setError("当前尚不支持直接查询所选店铺，请先选择商品任务。");return; }
     const intentRoute = !pilotDraft&&!useChatTurn&&(originalMessage?.route === "store-route" || !originalMessage && !textSkill && current?.businessScope?.kind === "general" && !subject && (contentTasks || !isAcquisitionUUID(operationId)));
     const draft = originalMessage ?? pilotDraft ?? { key: crypto.randomUUID(), body: textSkill ? {content,textSkill:{id:textSkill.id,version:textSkill.version,digest:textSkill.digest}} : useChatTurn ? {content,...(revisionContext??(creatorSelected?{creatorOnly:true}:{}))} : intentRoute ? {content} : {
-      content, ...(contentTasks?{taskSelection:{subject,capability:"product.content.localize",parameters}}:{operationId,targetPlatform:platform}),
+      content, ...(contentTasks?{taskSelection:{subject,capability:"product.content.localize",parameters},budgetVersion:"responses-authorized-budget-v1"}:{operationId,targetPlatform:platform}),
       ...(knowledgeBaseId ? { knowledgeBaseId } : {}), ...(templateId ? { templateId, templateRevision } : {}), ...(contentTasks&&conversationStore.choice?{storeChoice:conversationStore.choice}:{}),
       ...(useRecentProjectHistory ? {useRecentProjectHistory:true} : {}),
       ...(confirmedProductHistory ? {recentProductHistory:confirmedProductHistory} : {}),
@@ -875,16 +886,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         setError(current => current === failureMessage ? "" : current);
       }
     } catch (cause) { if (!controller.signal.aborted) {
-      if (cause instanceof AIWorkbenchError && cause.messageAccepted === false && cause.estimate && saved.route === "message") {
-        if (!preserveMessageInput(saved, false, false)) {setDraftSaveError("无法保存原需求，请检查浏览器存储。"); return;}
-        try {sessionStorage.removeItem(activeMessageKey);}
-        catch {setDraftSaveError("无法更新消息恢复记录，请检查浏览器存储。"); return;}
-        setPendingMessage(null);
-        setActiveMessageKey(messageStorageKey);
-        setPendingEstimate({offer: cause.estimate, message: saved});
-        return;
-      }
-      if(cause instanceof AIWorkbenchError&&cause.messageAccepted===false&&["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","TEXT_SKILL_UNAVAILABLE","TEXT_SKILL_INPUT_LIMIT","PROJECT_RECENT_HISTORY_AVAILABLE","PRODUCT_RECENT_HISTORY_AVAILABLE","INPUT_TOO_LARGE","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE"].includes(cause.code)){
+
+      if(cause instanceof AIWorkbenchError&&cause.messageAccepted===false&&["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","TEXT_SKILL_UNAVAILABLE","TEXT_SKILL_INPUT_LIMIT","PROJECT_RECENT_HISTORY_AVAILABLE","PRODUCT_RECENT_HISTORY_AVAILABLE","INPUT_TOO_LARGE","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_POINTS_INSUFFICIENT","CONTENT_QUOTE_LIMIT"].includes(cause.code)){
         const revision = "revision" in saved.body && saved.body.revision && saved.body.skill ? {skill:saved.body.skill,revision:saved.body.revision} : undefined;
         if(!preserveMessageInput(saved,false,false,revision)){setDraftSaveError("无法保存原需求，请勿刷新，检查浏览器存储后重试。");return;}
         try{sessionStorage.removeItem(activeMessageKey)}catch{setDraftSaveError("无法更新消息恢复记录，请检查浏览器存储后重试。");return;}
@@ -914,8 +917,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     } }
     finally { setPending(false); abort.current = null; }
   }
-  async function confirm(proposalId:string, estimateConfirmation?: TextEstimateConfirmation) {
-    if (pendingEstimate && !estimateConfirmation) return;
+  async function confirm(proposalId:string) {
+
     const previous = confirmReceipts[proposalId];
     if (pending || projectSaveLocked || pendingConfirmationId && pendingConfirmationId!==proposalId || projectTask && !previous && (!canConfirmProject || supersededProposal===proposalId)) return;
     const key = confirmReceipts[proposalId]?.key || crypto.randomUUID();
@@ -932,7 +935,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     setPending(true); setError(""); const controller = new AbortController(); abort.current = controller;
     try {
       const receipt = await requestAIWorkbench({ route: "confirm", method: "POST",
-        path: `chat/conversations/${id}/proposals/${proposalId}/confirm`, scope, key, signal: controller.signal, body: estimateConfirmation });
+        path: `chat/conversations/${id}/proposals/${proposalId}/confirm`, scope, key, signal: controller.signal });
       if (controller.signal.aborted) return;
       const completed = { ...receipts, [proposalId]: { key, taskId: receipt.task.id } };
       setConfirmReceipts(completed);
@@ -940,20 +943,13 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       if (projectTask) {setLastConfirmedTask({proposalId,taskId:receipt.task.id});await detail.refetch();}
       else router.push("/workbench/ai/tasks/"+receipt.task.id);
     } catch (cause) { if (!controller.signal.aborted) {
-      if (cause instanceof AIWorkbenchError && cause.estimate) {
-        const quoted = {...receipts, [proposalId]: {key}};
-        setConfirmReceipts(quoted);
-        try {sessionStorage.setItem(confirmationStorageKey, JSON.stringify(quoted));}
-        catch { /* the same key remains available while editing this conversation */ }
-        setPendingEstimate({offer: cause.estimate, proposalId});
-        return;
-      }
-      if (cause instanceof AIWorkbenchError && cause.code === "CONTENT_POINTS_INSUFFICIENT" && cause.requiredMicropoints !== undefined) {
+
+      if (cause instanceof AIWorkbenchError && cause.code === "CONTENT_POINTS_INSUFFICIENT") {
         const rejected = {...receipts, [proposalId]: {key, pointsRejected:true as const}};
         setConfirmReceipts(rejected);
         try { sessionStorage.setItem(confirmationStorageKey,JSON.stringify(rejected)); }
         catch { /* the same key is retained in this open conversation */ }
-        setError(`启动生成需预留 ${formatMicropoints(cause.requiredMicropoints)} AI 点。补足额度后，可确认原方案。`);
+        setError(cause.requiredMicropoints === undefined ? errorText(cause) : `启动生成需预留 ${formatMicropoints(cause.requiredMicropoints)} AI 点。补足额度后，可确认原方案。`);
         return;
       }
       if (projectAvailable && cause instanceof AIWorkbenchError && ["PROPOSAL_STALE","CONVERSATION_ARCHIVED","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_QUOTE_LIMIT"].includes(cause.code)) {
@@ -980,20 +976,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     catch (cause) { setError(errorText(cause)); }
     finally { setPending(false); }
   }
-  function approveEstimate() {
-    if (!pendingEstimate || !canUse || current?.Archived) return;
-    const approved = pendingEstimate;
-    const {signature, expiresAt} = approved.offer;
-    setPendingEstimate(undefined);
-    if ("message" in approved) {
-      if (approved.message.conversationId !== id || approved.message.owner?.organizationId !== scope.organizationId ||
-        approved.message.owner?.userId !== scope.userId) return;
-      const body = aiMessageBody.safeParse({...approved.message.body, estimateConfirmation: {signature, expiresAt}});
-      if (body.success) void send(false, false, undefined, {...approved.message, body: body.data});
-    } else {
-      void confirm(approved.proposalId, {signature, expiresAt});
-    }
-  }
+
   if (detail.isPending) return <ConsoleState kind="loading" title="正在读取会话" />;
   if (detail.isError || !current) return <ConsoleState kind="error" title="会话不可用">{errorText(detail.error)} <Button variant="outline" onClick={() => void detail.refetch()}>重试</Button></ConsoleState>;
   if (newest?.scopeUnavailable) return <ConsoleState kind="unavailable" title="工作范围暂不可读"><Button variant="outline" onClick={()=>void detail.refetch()}>重新读取</Button></ConsoleState>;
@@ -1036,19 +1019,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}
     {current.businessScope && current.businessScope.kind !== "general" ? <p>查看当前企业所有可见店铺，请进入通用业务会话。<Link href="/workbench/ai/chat/new">新建通用会话</Link></p> : null}
     {activeProposal ? <ProposalCard proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
-      disabled={pending || Boolean(pendingEstimate) || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
+      disabled={pending || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
       recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
       confirmedTaskId={activeProposal.confirmedTaskId ?? confirmReceipts[activeProposal.id]?.taskId} onConfirm={() => void confirm(activeProposal.id)} /> : null}
     {planningUsage ? <p role="status">本次方案已用 {planningUsage.tokens.toLocaleString("zh-CN")} Token，扣除 {formatMicropoints(planningUsage.chargedMicropoints)} AI 点。</p> : null}
-    {canUse && !current.Archived && pendingEstimate ? <Card className="space-y-3 p-4" role="group" aria-label="确认本次 AI 点数">
-      <h2>{"message" in pendingEstimate ? "查看方案费用" : "查看生成费用"}</h2>
-      {"message" in pendingEstimate ? <p className="whitespace-pre-wrap break-words">{pendingEstimate.message.body.content}</p> : null}
-      <p>预计 {formatMicropoints(pendingEstimate.offer.estimatedMicropoints)} AI 点，最多扣 {formatMicropoints(pendingEstimate.offer.maximumMicropoints)} AI 点。</p>
-      <div className={styles.toolbar}>
-        <Button ref={estimateButton} disabled={pending} onClick={approveEstimate}>{"message" in pendingEstimate ? "确认费用并发送" : "确认费用并生成"}</Button>
-        <Button variant="outline" disabled={pending} onClick={() => {setPendingEstimate(undefined); composerInput.current?.focus();}}>取消</Button>
-      </div>
-    </Card> : null}
+
     {projectTask && activeProposal && !activeProposal.confirmedTaskId && !awaitingConfirm && draftHydrated && hasUnsentDraft ? <p role="status">有新的需求草稿，请先生成新方案。</p> : null}
     {lastConfirmedTask && lastConfirmedTask.proposalId!==activeProposal?.id ? <Card className="space-y-3 p-4">
       <h2>任务已提交</h2>
@@ -1113,7 +1088,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <label className={styles.promptLabel}>要处理的文字<Textarea ref={textSkillInput} rows={5} value={pendingMessage?.body.content ?? content} disabled={Boolean(pendingMessage) || pending || !draftHydrated} onChange={event=>updateConversationDraft(event.target.value)} /></label>
       {draftSaveError && <p role="status">{draftSaveError}</p>}
       <div className={styles.toolbar}>
-        <Button disabled={pending || Boolean(pendingEstimate) || imageDraftLocked || !draftHydrated || messageChecked!==messageStorageKey || Boolean(draftSaveError) && !pendingMessage || !pendingMessage && (!canChooseTextSkill || !content.trim())} onClick={()=>void send()}>{pending ? "处理中…" : pendingMessage ? "核对原消息" : "发送消息"}</Button>
+        <Button disabled={pending || imageDraftLocked || !draftHydrated || messageChecked!==messageStorageKey || Boolean(draftSaveError) && !pendingMessage || !pendingMessage && (!canChooseTextSkill || !content.trim())} onClick={()=>void send()}>{pending ? "处理中…" : pendingMessage ? "核对原消息" : "发送消息"}</Button>
         {!pendingMessage && <Button type="button" variant="ghost" onClick={()=>setTextSkill(undefined)}>取消选用</Button>}
       </div>
     </Card> : null}
@@ -1144,7 +1119,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <ChatImagePicker draft={conversationImages} disabled={pending||Boolean(pendingMessage)||Boolean(conversationImages.pending)}/>
       <div className={styles.toolbar}>{(conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
         <Button disabled={pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":"发送消息"}</Button>:
-        <Button disabled={Boolean(pendingEstimate) || Boolean(pilotOffer && !canPlan && subject && !pendingMessage) || creatorSelected&&!pendingMessage&&!canChatTurn || Boolean(library.launch||library.error)&&!pendingMessage || pending || imageDraftLocked || projectSaveLocked || !pendingMessage && (projectTask&&!canGenerateProject || projectAvailable&&(awaitingConfirm||visibleSkill==="create-project")) || !draftHydrated || messageChecked!==messageStorageKey || !!messageRecoveryError || !!draftSaveError && !pendingMessage || !pendingMessage && !(canChatTurn&&(creatorSelected||revisionContext||!subject&&(contentTasks||!isAcquisitionUUID(operationId)))) && (!contextReady || contentTasks && (!conversationStore.ready || conversationStore.choice?.kind==="store" && !subject)) || (!pendingMessage && canChatTurn&&(creatorSelected||revisionContext||!subject&&(contentTasks||!isAcquisitionUUID(operationId))) ? false : !pendingMessage && current.businessScope?.kind === "general" && !subject && (contentTasks || !isAcquisitionUUID(operationId)) ? !canRoute : !pendingMessage&&(contentTasks?!aiTaskSelection.safeParse({subject,capability:"product.content.localize",parameters}).success:!isAcquisitionUUID(operationId))) || !content.trim() || Boolean(templateId) !== Boolean(templateRevision) || Boolean(productHistoryOffer && !canConfirmProductHistory)} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : "发送消息"}</Button>}
+        <Button disabled={Boolean(pilotOffer && !canPlan && subject && !pendingMessage) || creatorSelected&&!pendingMessage&&!canChatTurn || Boolean(library.launch||library.error)&&!pendingMessage || pending || imageDraftLocked || projectSaveLocked || !pendingMessage && (projectTask&&!canGenerateProject || projectAvailable&&(awaitingConfirm||visibleSkill==="create-project")) || !draftHydrated || messageChecked!==messageStorageKey || !!messageRecoveryError || !!draftSaveError && !pendingMessage || !pendingMessage && !(canChatTurn&&(creatorSelected||revisionContext||!subject&&(contentTasks||!isAcquisitionUUID(operationId)))) && (!contextReady || contentTasks && (!conversationStore.ready || conversationStore.choice?.kind==="store" && !subject)) || (!pendingMessage && canChatTurn&&(creatorSelected||revisionContext||!subject&&(contentTasks||!isAcquisitionUUID(operationId))) ? false : !pendingMessage && current.businessScope?.kind === "general" && !subject && (contentTasks || !isAcquisitionUUID(operationId)) ? !canRoute : !pendingMessage&&(contentTasks?!aiTaskSelection.safeParse({subject,capability:"product.content.localize",parameters}).success:!isAcquisitionUUID(operationId))) || !content.trim() || Boolean(templateId) !== Boolean(templateRevision) || Boolean(productHistoryOffer && !canConfirmProductHistory)} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : "发送消息"}</Button>}
         {pilotOffer && !pendingMessage && !conversationImages.pictures.length && !conversationImages.pending ? <>
           <Button variant="outline" disabled={!canSendPilot || pending || !draftHydrated || !content.trim() || messageChecked !== messageStorageKey || Boolean(messageRecoveryError || draftSaveError)}
             onClick={() => void send(true)}>用千问试写短描述</Button>
@@ -1186,6 +1161,6 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
     {!confirmedTaskId && canUse && proposal.detailsAvailable && readiness === "AVAILABLE" && !ready ? <p>提案的执行配置已变化，请重新提出方案。</p> : null}
     {!confirmedTaskId && canUse && proposal.detailsAvailable && !proposal.executionAuthorized ? <p>{proposal.modeUnavailableReason==="EXECUTION_LIMITS_CHANGED"?"任务执行上限已变化，请重新提出方案。":"需要当前企业的执行权限；已有方案仍可查看。"}</p> : null}
     {confirmedTaskId ? <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
-      canUse ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":proposal.maximumMicropoints?"查看费用并继续":"确认并创建任务"}</Button> : null}
+      canUse ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
   </Card>;
 }

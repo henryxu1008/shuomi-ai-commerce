@@ -19,8 +19,8 @@ const artworkAgentBase = "/api/v1/workbench/pod-artwork"
 func (m fullImageModule) artworkRoutes() []httproute.Descriptor {
 	result := []httproute.Descriptor{}
 	for _, a := range []struct{ method, path, action string }{
-		{http.MethodPost, "/prepare", "prepare"}, {http.MethodGet, "/by-key/:context_id/:request_id", "by-key"}, {http.MethodGet, "/runs/:run_id", "read"},
-		{http.MethodPost, "/runs/:run_id/confirm", "confirm"}, {http.MethodPost, "/runs/:run_id/save", "save"},
+		{http.MethodPost, "/start", "start"}, {http.MethodGet, "/by-key/:context_id/:request_id", "by-key"}, {http.MethodGet, "/runs/:run_id", "read"},
+		{http.MethodPost, "/runs/:run_id/save", "save"},
 		{http.MethodPost, "/runs/:run_id/recover", "recover"}, {http.MethodPost, "/runs/:run_id/resume", "resume"},
 		{http.MethodPost, "/runs/:run_id/cancel", "cancel"},
 	} {
@@ -43,8 +43,6 @@ type artworkPrepareBody struct {
 }
 type artworkCommandBody struct {
 	PlanRevision int64  `json:"planRevision"`
-	PlanDigest   string `json:"planDigest,omitempty"`
-	QuoteDigest  string `json:"quoteDigest,omitempty"`
 	ResultDigest string `json:"resultDigest,omitempty"`
 	SlotID       string `json:"slotId,omitempty"`
 	Attempt      int    `json:"attempt,omitempty"`
@@ -94,16 +92,14 @@ func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 		var prepared imageagent.PreparedArtwork
 		prepared, err = a.runs().GetPreparedArtworkByKey(ctx, c.Param("context_id"), c.Param("request_id"))
 		p = prepared.Projection
-	} else if action == "prepare" {
+	} else if action == "start" {
 		var body artworkPrepareBody
 		err = readFullImageJSON(c.Request, &body)
 		if err == nil && !acquisitionHTTPUUID(body.ContextID) {
 			err = imageagent.ErrValidation
 		}
 		if err == nil {
-			var prepared imageagent.PreparedArtwork
-			prepared, err = a.service.PrepareArtwork(ctx, imageagent.PrepareArtworkInput{RequestID: key, ContextID: body.ContextID, Theme: body.Theme, Requirements: body.Requirements, ExpectedModeRevision: body.ExpectedModeRevision, Template: body.Template})
-			p = prepared.Projection
+			p, err = a.service.StartArtwork(ctx, imageagent.PrepareArtworkInput{RequestID: key, ContextID: body.ContextID, Theme: body.Theme, Requirements: body.Requirements, ExpectedModeRevision: body.ExpectedModeRevision, Template: body.Template})
 		}
 	} else {
 		runID := c.Param("run_id")
@@ -133,14 +129,8 @@ func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 				}
 				if err == nil {
 					switch action {
-					case "confirm":
-						if body.ResultDigest != "" || body.SlotID != "" || body.Attempt != 0 {
-							err = imageagent.ErrValidation
-							break
-						}
-						p, err = a.service.ConfirmArtwork(ctx, imageagent.ConfirmArtworkInput{RunID: runID, ActionID: key, ExpectedRevision: body.PlanRevision, PlanDigest: body.PlanDigest, QuoteDigest: body.QuoteDigest})
 					case "save":
-						if body.PlanDigest != "" || body.QuoteDigest != "" || body.SlotID != "" || body.Attempt != 0 {
+						if body.SlotID != "" || body.Attempt != 0 {
 							err = imageagent.ErrValidation
 							break
 						}
@@ -159,7 +149,7 @@ func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 						err = imageagent.ErrValidation
 					}
 				}
-				if err == nil && action != "confirm" {
+				if err == nil {
 					prepared, err = a.runs().GetPreparedArtwork(ctx, runID)
 					p = prepared.Projection
 				}
@@ -245,20 +235,16 @@ func validateArtworkCommandBody(action string, b artworkCommandBody) error {
 		return imageagent.ErrValidation
 	}
 	switch action {
-	case "confirm":
-		if !agentconfig.ImageDigest(b.PlanDigest) || !agentconfig.ImageDigest(b.QuoteDigest) || b.ResultDigest != "" || b.SlotID != "" || b.Attempt != 0 {
-			return imageagent.ErrValidation
-		}
 	case "save":
-		if !agentconfig.ImageDigest(b.ResultDigest) || b.PlanDigest != "" || b.QuoteDigest != "" || b.SlotID != "" || b.Attempt != 0 {
+		if !agentconfig.ImageDigest(b.ResultDigest) || b.SlotID != "" || b.Attempt != 0 {
 			return imageagent.ErrValidation
 		}
 	case "recover":
-		if b.SlotID != "artwork" || b.Attempt <= 0 || b.ResultDigest != "" || b.PlanDigest != "" || b.QuoteDigest != "" {
+		if b.SlotID != "artwork" || b.Attempt <= 0 || b.ResultDigest != "" {
 			return imageagent.ErrValidation
 		}
 	case "resume", "cancel":
-		if b.SlotID != "" || b.Attempt != 0 || b.ResultDigest != "" || b.PlanDigest != "" || b.QuoteDigest != "" {
+		if b.SlotID != "" || b.Attempt != 0 || b.ResultDigest != "" {
 			return imageagent.ErrValidation
 		}
 	default:

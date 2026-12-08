@@ -79,37 +79,6 @@ func (s *Store) AuthoringDrafts(ctx context.Context, scope aiworkbench.Scope, co
 	return rows, nil
 }
 
-func (s *Store) QuoteAuthoring(ctx context.Context, scope aiworkbench.Scope, quote AuthoringDraft) (AuthoringDraft, error) {
-	quote.OrganizationID, quote.ActorID = scope.OrganizationID, scope.ActorID
-	quote.State = "QUOTED"
-	result := s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&quote)
-	if result.Error != nil {
-		return AuthoringDraft{}, aiworkbench.ErrUnavailable
-	}
-	if result.RowsAffected == 1 {
-		return quote, nil
-	}
-	original, err := s.AuthoringDraft(ctx, scope, quote.ConversationID, quote.Key)
-	if err != nil {
-		return original, err
-	}
-	if original.MemberID != quote.MemberID || original.InputHash != quote.InputHash || original.SkillDigest != quote.SkillDigest ||
-		original.SkillVersion != quote.SkillVersion || original.MaximumPoints != quote.MaximumPoints || original.State != "QUOTED" {
-		return original, aiworkbench.ErrIdempotencyConflict
-	}
-	return original, nil
-}
-
-func (s *Store) ConfirmAuthoring(ctx context.Context, scope aiworkbench.Scope, row AuthoringDraft, now, deadline time.Time) (AuthoringDraft, error) {
-	result := s.authoringQuery(ctx, scope, row.ConversationID).
-		Where("key = ? AND member_id = ? AND state = 'QUOTED' AND expires_at > ?", row.Key, row.MemberID, now).
-		Updates(map[string]any{"state": "READY", "deadline": deadline})
-	if result.Error != nil {
-		return row, aiworkbench.ErrUnavailable
-	}
-	return s.AuthoringDraft(ctx, scope, row.ConversationID, row.Key)
-}
-
 func (s *Store) FinishAuthoring(ctx context.Context, scope aiworkbench.Scope, row AuthoringDraft, state, generated string) (AuthoringDraft, error) {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		store := &Store{db: tx}
@@ -182,9 +151,10 @@ func (s *Store) AuthoringDispatch(ctx context.Context, scope aiworkbench.Scope, 
 	})
 }
 
-func (s *Store) StartAuthoring(ctx context.Context, scope aiworkbench.Scope, row AuthoringDraft) (AuthoringDraft, error) {
+func (s *Store) StartAuthoring(ctx context.Context, scope aiworkbench.Scope, row AuthoringDraft) (AuthoringDraft, bool, error) {
 	row.OrganizationID, row.ActorID, row.State = scope.OrganizationID, scope.ActorID, "READY"
 	var result AuthoringDraft
+	var created bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		store := &Store{db: tx}
 		if err := store.lockKey(tx, scope, "skill-authoring:"+row.ConversationID+":"+row.Key); err != nil {
@@ -214,10 +184,10 @@ func (s *Store) StartAuthoring(ctx context.Context, scope aiworkbench.Scope, row
 		if err := tx.Create(&row).Error; err != nil {
 			return aiworkbench.ErrUnavailable
 		}
-		result = row
+		result, created = row, true
 		return nil
 	})
-	return result, err
+	return result, created, err
 }
 
 func (row AuthoringDraft) MatchesAuthoringInput(other AuthoringDraft) bool {
@@ -231,31 +201,6 @@ func sameAuthoringReference(left, right *string) bool {
 		return left == nil && right == nil
 	}
 	return *left == *right
-}
-
-// AuthoringConfirmation checks absence only after serializing with confirmation.
-func (s *Store) AuthoringConfirmation(ctx context.Context, scope aiworkbench.Scope, conversation, key string, expires time.Time) (AuthoringDraft, error) {
-	var row AuthoringDraft
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		store := &Store{db: tx}
-		if err := store.lockKey(tx, scope, "skill-authoring:"+conversation+":"+key); err != nil {
-			return aiworkbench.ErrUnavailable
-		}
-		var err error
-		row, err = store.AuthoringDraft(ctx, scope, conversation, key)
-		if !errors.Is(err, aiworkbench.ErrNotFound) {
-			return err
-		}
-		var expired bool
-		if err := tx.Raw("SELECT clock_timestamp() >= ?", expires).Scan(&expired).Error; err != nil {
-			return aiworkbench.ErrUnavailable
-		}
-		if expired {
-			return aiworkbench.ErrProposalStale
-		}
-		return aiworkbench.ErrUnavailable
-	})
-	return row, err
 }
 
 func (s *Store) FreezeAuthoringSave(ctx context.Context, scope aiworkbench.Scope, row AuthoringDraft, saveKey, contentDigest, content string) (AuthoringDraft, error) {

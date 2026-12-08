@@ -427,7 +427,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				beforeCalls := calls.Load()
 				beforeLedger := snapshotOwnedChannelPointLedger(t, f.owner)
 				result := call("POST", workbenchChatBase+"/"+created.Conversation.ID+"/messages", uuid.NewString(),
-					workbenchMessageBody{Content: "Write an English product description using the saved facts.", TaskSelection: &selection}, http.StatusRequestEntityTooLarge)
+					workbenchMessageBody{Content: "Write an English product description using the saved facts.", TaskSelection: &selection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}, http.StatusRequestEntityTooLarge)
 				require.JSONEq(t, `{"code":"CONTENT_INPUT_TOO_LARGE","messageAccepted":false}`, string(result))
 				require.Equal(t, beforeCalls, calls.Load())
 				require.Equal(t, beforeLedger, snapshotOwnedChannelPointLedger(t, f.owner))
@@ -509,7 +509,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			key := uuid.NewString()
 			baselineCalls := calls.Load()
 			baselineLedger := snapshotOwnedChannelPointLedger(t, f.owner)
-			rejected := workbenchMessageBody{Content: strings.Repeat("Keep saved garment facts. ", 60), TaskSelection: &factsSelection}
+			rejected := workbenchMessageBody{Content: strings.Repeat("Keep saved garment facts. ", 60), TaskSelection: &factsSelection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}
 			if !qwenEstimate {
 				require.JSONEq(t, `{"code":"INPUT_TOO_LARGE","messageAccepted":false}`, string(call("POST", path, key, rejected, 413)))
 			}
@@ -519,12 +519,17 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			message := workbenchMessageBody{Content: "Plan an English description for the saved crew neck shirt.", TaskSelection: &factsSelection}
 			if qwenEstimate {
 				message.Content += strings.Repeat(" 保留所有已保存规格，准确描述面料和洗涤说明。", 38)
-				offer := fixtureEstimatedTextOffer(t, call("POST", path, key, message, 409))
-				message.EstimateConfirmation = &offer
-				require.Equal(t, baselineCalls, calls.Load())
-				require.Equal(t, baselineLedger, snapshotOwnedChannelPointLedger(t, f.owner))
 			}
-			var result struct{ ProposalID string }
+			// An abandoned estimate-only request is rejected even when this
+			// fixture serves the same business purpose under a fixed contract.
+			call("POST", path, key, message, 409)
+			require.Equal(t, baselineCalls, calls.Load())
+			require.Equal(t, baselineLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+			message.BudgetVersion = aicapability.AuthorizedTextBudgetVersion
+			var result struct {
+				ProposalID string
+				Proposal   workbenchProposalCard
+			}
 			require.NoError(t, json.Unmarshal(call("POST", path, key, message, 200), &result))
 			require.NotEmpty(t, result.ProposalID)
 			owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
@@ -546,6 +551,15 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			proposal, err := app.store.GetProposal(ctx, owner, result.ProposalID)
 			require.NoError(t, err)
 			require.Equal(t, &factsSelection, proposal.Selection())
+			if qwenEstimate {
+				fact, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, command.PlannerInvocationID)
+				require.NoError(t, err)
+				require.Equal(t, model.Budget.TokensRemaining-int64(fact.TotalTokens), proposal.ExecutionLimits.Tokens)
+				require.Equal(t, model.Budget.CostMicrosRemaining-fact.EstimatedCostMicros, proposal.ExecutionLimits.CostMicros)
+				require.True(t, result.Proposal.ExecutionAuthorized, result.Proposal.ModeUnavailableReason)
+				require.Equal(t, proposal.ExecutionLimits.Tokens, result.Proposal.MaximumTokens)
+				require.Equal(t, proposal.ExecutionLimits.CostMicros, result.Proposal.MaximumCostMicros)
+			}
 			replay := call("POST", path, key, message, 200)
 			require.Contains(t, string(replay), result.ProposalID)
 			require.Equal(t, baselineCalls+1, calls.Load(), "replaying the same request must only read the saved proposal")
@@ -556,19 +570,58 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				require.EqualValues(t, 280, executionModel.Capacity.OutputTokens)
 				confirm := workbenchChatBase + "/" + created.Conversation.ID + "/proposals/" + result.ProposalID + "/confirm"
 				confirmKey := uuid.NewString()
-				var confirmation any
 				if qwenEstimate {
-					confirmation = fixtureEstimatedTextOffer(t, call("POST", confirm, confirmKey, nil, 409))
+					legacyPlan := model
+					legacyPlan.Version = ""
+					legacy, err := legacyPlan.Encode()
+					require.NoError(t, err)
+					setPlanningProfile := func(profile []byte) {
+						update := f.owner.Exec(`UPDATE ai_workbench.commands SET planner_model_profile = ?::jsonb
+							WHERE organization_id = 'B' AND actor_id = 'admin' AND idempotency_key = ?`, string(profile), key)
+						require.NoError(t, update.Error)
+						require.EqualValues(t, 1, update.RowsAffected)
+					}
+					before := snapshotOwnedChannelPointLedger(t, f.owner)
+					setPlanningProfile(legacy)
+					require.Contains(t, string(call("POST", confirm, confirmKey, nil, 409)), "PROPOSAL_STALE")
+					spent, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, command.PlannerInvocationID)
+					require.NoError(t, err)
+					exhausted := model
+					exhausted.Budget.TokensRemaining = int64(spent.TotalTokens)
+					exhaustedProfile, err := exhausted.Encode()
+					require.NoError(t, err)
+					setPlanningProfile(exhaustedProfile)
+					require.Contains(t, string(call("POST", confirm, confirmKey, nil, 409)), "CONTENT_QUOTE_LIMIT")
+					setPlanningProfile(command.ModelProfile)
+					reservation, err := a.points.InspectModelInvocationReservation(actor, owner.OrganizationID, command.PlannerInvocationID)
+					require.NoError(t, err)
+					setReservationState := func(state string) {
+						update := f.owner.Exec(`UPDATE saas_organization_resource_reservations SET state = ?
+							WHERE organization_id = ? AND reservation_id = ?`, state, owner.OrganizationID, reservation.ReservationID)
+						require.NoError(t, update.Error)
+						require.EqualValues(t, 1, update.RowsAffected)
+					}
+					setReservationState("reconciliation_required")
+					require.Contains(t, string(call("POST", confirm, confirmKey, nil, 503)), "DEPENDENCY_UNAVAILABLE")
+					pending, err := a.points.InspectModelInvocationReservation(actor, owner.OrganizationID, command.PlannerInvocationID)
+					require.NoError(t, err)
+					require.Equal(t, "reconciliation_required", pending.State)
+					setReservationState(reservation.State)
 					require.Equal(t, baselineCalls+1, calls.Load())
+					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
 				}
+
 				var confirmed struct{ Task workbenchTaskView }
-				require.NoError(t, json.Unmarshal(call("POST", confirm, confirmKey, confirmation, 200), &confirmed))
+				require.NoError(t, json.Unmarshal(call("POST", confirm, confirmKey, nil, 200), &confirmed))
 				require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
 				task, err := app.store.GetTask(ctx, owner, confirmed.Task.ID)
 				require.NoError(t, err)
 				snapshot, err := a.configuration.LoadSnapshot(actor, agent.Scope{OrganizationID: "B", ActorID: "admin"}, task.ConfigurationSnapshotRef)
 				require.NoError(t, err)
 				require.Equal(t, executionModel.Capacity, snapshot.DynamicTextCapacity)
+				if qwenEstimate {
+					require.Equal(t, proposal.ExecutionLimits, snapshot.Request.Limits, "the Run must enforce the same remainder shown before confirmation")
+				}
 				var reviewed struct{ Task workbenchTaskView }
 				require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+task.ID+"/review", uuid.NewString(), nil, 200), &reviewed))
 				result := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)
@@ -577,6 +630,89 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				require.Len(t, result.Content.After, 1)
 				require.Equal(t, "description", result.Content.After[0].Field)
 				require.Equal(t, baselineCalls+2, calls.Load())
+				titleSelection := factsSelection
+				titleSelection.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
+				titleRequest := workbenchMessageBody{
+					Content:       "Plan an English title for the saved crew neck shirt.",
+					TaskSelection: &titleSelection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion,
+				}
+				var titleConversation struct{ Conversation aiworkbench.Conversation }
+				titleCreateBody := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+				titleCode, titleRaw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), titleCreateBody)
+				require.NoError(t, err)
+				require.Equal(t, 200, titleCode, string(titleRaw))
+				require.NoError(t, json.Unmarshal(titleRaw, &titleConversation))
+				titlePath := workbenchChatBase + "/" + titleConversation.Conversation.ID
+				var titlePlan struct{ ProposalID string }
+				require.NoError(t, json.Unmarshal(call("POST", titlePath+"/messages", uuid.NewString(), titleRequest, 200), &titlePlan))
+				require.NotEmpty(t, titlePlan.ProposalID)
+				saveTitle := titlePath + "/proposals/" + titlePlan.ProposalID + "/confirm"
+				var titleTask struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(call("POST", saveTitle, uuid.NewString(), nil, 200), &titleTask))
+				require.True(t, titleTask.Task.CanReview, titleTask.Task.Reason)
+				frozenTitle, err := app.store.GetTask(actor, owner, titleTask.Task.ID)
+				require.NoError(t, err)
+				titleConfig, err := a.configuration.LoadSnapshot(actor, agent.Scope{OrganizationID: "B", ActorID: "admin"}, frozenTitle.ConfigurationSnapshotRef)
+				require.NoError(t, err)
+				require.True(t, titleConfig.Request.ContentSelection.TitleOnly())
+				require.Equal(t, model.Budget.Capacity, titleConfig.DynamicTextCapacity)
+				require.Equal(t, qwenEstimate, titleConfig.DynamicTextCapacity.UsesEstimate())
+				require.Equal(t, baselineCalls+4, calls.Load())
+				var titleReview struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+titleTask.Task.ID+"/review", uuid.NewString(), nil, 200), &titleReview))
+				titleResult := titleCall(t, server, "GET", titleBasePath+"/"+titleReview.Task.ReviewID, "admin", "B", "", "", 200)
+				require.Equal(t, "pending", titleResult.State)
+				require.NotNil(t, titleResult.Content)
+				require.Len(t, titleResult.Content.After, 1)
+				require.Equal(t, "title", titleResult.Content.After[0].Field)
+				if qwenEstimate {
+					// Simulate an acknowledged business confirmation followed by a
+					// restart before the original Agent Run has been claimed.
+					startKey := uuid.NewString()
+					var newPlan struct{ ProposalID string }
+					require.NoError(t, json.Unmarshal(call("POST", path, startKey, message, 200), &newPlan))
+					stagedPlan, err := app.store.GetProposal(actor, owner, newPlan.ProposalID)
+					require.NoError(t, err)
+					confirmKey := uuid.NewString()
+					prepared, err := app.service.Execute.Prepare(actor, stagedPlan, confirmKey)
+					require.NoError(t, err)
+					stagedTask, _, err := app.store.Confirm(actor, owner, stagedPlan.ConversationID, stagedPlan.ID, confirmKey, prepared)
+					require.NoError(t, err)
+					var request agent.Request
+					require.NoError(t, json.Unmarshal(stagedTask.ExecutionRequest, &request))
+					_, found, err := a.store.Lookup(actor, agent.Scope{OrganizationID: "B", ActorID: "admin"}, request.Binding, request.Key)
+					require.NoError(t, err)
+					require.False(t, found)
+					parent, err := app.store.GetCommand(actor, owner, startKey)
+					require.NoError(t, err)
+					parentUsage, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, parent.PlannerInvocationID)
+					require.NoError(t, err)
+					originalLimit := a.config.Limits.Tokens
+					t.Cleanup(func() { a.config.Limits.Tokens = originalLimit })
+					a.config.Limits.Tokens = int64(parentUsage.TotalTokens) + 1
+					blockedLedger := snapshotOwnedChannelPointLedger(t, f.owner)
+					taskStartPath := workbenchTaskBase + "/" + stagedTask.ID + "/start"
+					require.Contains(t, string(call("POST", taskStartPath, uuid.NewString(), nil, 409)), "REVISION_MISMATCH")
+					require.Equal(t, baselineCalls+5, calls.Load())
+					require.Equal(t, blockedLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+					a.config.Limits.Tokens = originalLimit
+					call("POST", taskStartPath, uuid.NewString(), nil, 200)
+					require.Equal(t, baselineCalls+6, calls.Load())
+
+					var memberLimit int64
+					require.NoError(t, f.owner.Raw(`SELECT monthly_limit FROM saas_member_ai_point_limits WHERE organization_id = 'B' AND member_id = ?`, identity.EffectiveMemberID).Scan(&memberLimit).Error)
+					t.Cleanup(func() {
+						require.NoError(t, f.owner.Exec(`UPDATE saas_member_ai_point_limits SET monthly_limit = ? WHERE organization_id = 'B' AND member_id = ?`, memberLimit, identity.EffectiveMemberID).Error)
+					})
+					require.NoError(t, f.owner.Exec(`UPDATE saas_member_ai_point_limits l SET monthly_limit = m.consumed + m.reserved
+						FROM saas_member_ai_point_months m WHERE l.organization_id = 'B' AND l.member_id = ?
+						AND l.organization_id = m.organization_id AND l.member_id = m.member_id
+						AND m.month_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date`, identity.EffectiveMemberID).Error)
+					before := snapshotOwnedChannelPointLedger(t, f.owner)
+					require.JSONEq(t, `{"code":"CONTENT_POINTS_INSUFFICIENT","messageAccepted":false}`, string(call("POST", path, uuid.NewString(), message, 409)))
+					require.Equal(t, baselineCalls+6, calls.Load())
+					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
+				}
 				return
 			}
 

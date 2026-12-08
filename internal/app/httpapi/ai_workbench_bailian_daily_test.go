@@ -261,13 +261,14 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			Text                json.RawMessage
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
-		if dynamicBudget && strings.Contains(wire.Input, "Plan an English description for the saved crew neck shirt.") {
+		if dynamicBudget && (strings.Contains(wire.Input, "Plan an English description for the saved crew neck shirt.") || strings.Contains(wire.Input, "Plan an English title for the saved crew neck shirt.")) {
 			require.Equal(t, 280, wire.MaxOutput)
 			wire.MaxOutput = 400 // Reuse the existing planning fixture response.
 		}
-		if dynamicBudget && strings.Contains(wire.Input, "按已保存规格拟写英文描述") {
+		if dynamicBudget && (strings.Contains(wire.Input, "按已保存规格拟写英文描述") ||
+			strings.Contains(wire.Input, "根据已选资料拟写英文标题") && strings.Contains(wire.Input, "Saved crew neck shirt")) {
 			require.Equal(t, 280, wire.MaxOutput)
-			wire.MaxOutput = 500 // Reuse the existing description fixture response.
+			wire.MaxOutput = 500 // Reuse the existing content fixture response.
 		}
 		expectedEffort := "medium"
 		if shortBusiness && (wire.MaxOutput == 2048 || wire.MaxOutput == 400 && !strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`)) {
@@ -399,6 +400,8 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 					}
 					require.NotContains(t, wire.Input, "white-l")
 					answer = `{"mode":"READY","text":"按已保存规格拟写英文描述"}`
+				} else if strings.Contains(wire.Input, "Plan an English title for the saved crew neck shirt.") {
+					answer = "{\"mode\":\"READY\",\"text\":\"根据已选资料拟写英文标题\"}"
 				} else if strings.Contains(wire.Input, "检验无效规划回执") {
 					answer = `{"mode":"READY","text":"草拟描述","tool_calls":[]}`
 				} else if strings.Contains(wire.Input, "整理成英文商品描述和卖点") {
@@ -693,22 +696,30 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		{"写一份按已有事实整理英文商品标题的个人文字技能", "COMPLETE"},
 		{"检验技能草稿非法格式", "INVALID"},
 	} {
-		input := authoringPreviewInput{Requirement: example.requirement, SkillVersion: catalog.Skill.Version, SkillDigest: catalog.Skill.Digest}
-		var preview struct{ Key, Quote string }
+		input := authoringStartInput{Requirement: example.requirement, SkillVersion: catalog.Skill.Version, SkillDigest: catalog.Skill.Digest}
+		key := uuid.NewString()
 		callCount := calls.Load()
-		require.NoError(t, json.Unmarshal(request("POST", directSkill+"/preview", "", input), &preview))
-		require.Equal(t, callCount, calls.Load(), "a preview is read-only with respect to the supplier")
-		confirmPath := directSkill + "/" + preview.Key + "/confirm"
-		body := authoringConfirmInput{authoringPreviewInput: input, Quote: preview.Quote}
-		result := request("POST", confirmPath, "", body)
+		startPath := directSkill + "/" + key + "/start"
+		result := request("POST", startPath, key, input)
 		require.Contains(t, string(result), `"state":"`+example.state+`"`)
 		if example.state == "COMPLETE" {
 			require.Contains(t, string(result), `"purpose":"chat-text"`)
 			require.Contains(t, string(result), `"fixture-title"`)
 		}
 		require.Contains(t, string(result), `"billing":"committed"`)
-		request("POST", confirmPath, "", body)
-		require.Equal(t, callCount+1, calls.Load(), "confirming the original skill request again must not send or settle twice")
+		request("POST", startPath, key, input)
+		request("POST", directSkill+"/"+key+"/recover-generation", "", nil)
+		conflict, err := json.Marshal(authoringStartInput{Requirement: input.Requirement + " changed", SkillVersion: input.SkillVersion, SkillDigest: input.SkillDigest})
+		require.NoError(t, err)
+		status, raw, err := acquisitionHTTPRequest(server, "POST", startPath, "admin", "B", key, string(conflict))
+		require.NoError(t, err)
+		require.Equal(t, 409, status, string(raw))
+		require.Equal(t, callCount+1, calls.Load(), "replaying or altering the original skill request cannot dispatch again")
+	}
+	for _, path := range []string{"/quote", "/preview", "/" + uuid.NewString() + "/confirm", "/" + uuid.NewString() + "/generate"} {
+		status, raw, err := acquisitionHTTPRequest(server, "POST", directSkill+path, "admin", "B", uuid.NewString(), "{}")
+		require.NoError(t, err)
+		require.Equal(t, 404, status, string(raw))
 	}
 	var bucket struct{ Consumed, Reserved int64 }
 	require.NoError(t, app.agent.config.RunDB.Raw(`SELECT consumed, reserved FROM saas_organization_resource_buckets WHERE organization_id='B' AND resource_type='ai_point'`).Scan(&bucket).Error)

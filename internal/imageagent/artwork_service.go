@@ -72,6 +72,18 @@ func (s *Service) GetPreparedArtwork(ctx context.Context, runID string) (Prepare
 	return (&RunReader{repository: s.repository}).GetPreparedArtwork(ctx, runID)
 }
 
+// StartArtwork freezes one generation request and admits it through the original image workflow.
+func (s *Service) StartArtwork(ctx context.Context, input PrepareArtworkInput) (RunProjection, error) {
+	prepared, err := s.PrepareArtwork(ctx, input)
+	if err != nil {
+		return RunProjection{}, err
+	}
+	return s.ConfirmArtwork(ctx, ConfirmArtworkInput{
+		RunID: prepared.Projection.Run.ID, ActionID: input.RequestID,
+		ExpectedRevision: prepared.Projection.Plan.Revision, PlanDigest: prepared.PlanDigest, QuoteDigest: prepared.QuoteDigest,
+	})
+}
+
 func (s *Service) PrepareArtwork(ctx context.Context, input PrepareArtworkInput) (PreparedArtwork, error) {
 	id, err := s.executionIdentity(ctx)
 	if err != nil {
@@ -86,7 +98,10 @@ func (s *Service) PrepareArtwork(ctx context.Context, input PrepareArtworkInput)
 	id.BusinessTaskID = input.ContextID
 	runID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(ArtworkSchema+":"+id.TenantID+":"+id.UserID+":"+input.ContextID+":"+input.RequestID)).String()
 	scope := RunScope{TenantID: id.TenantID, OwnerUserID: id.UserID, RunID: runID}
-	intent := generationHash(input)
+	intent := generationHash(struct {
+		BudgetVersion string
+		Input         PrepareArtworkInput
+	}{"artwork-authorized-budget-v1", input})
 	if current, readErr := s.repository.GetProjection(ctx, scope); readErr == nil {
 		if current.Plan.Artwork == nil || current.Plan.Artwork.InputDigest != intent || current.Run.IdempotencyKey != input.RequestID {
 			return PreparedArtwork{}, ErrRevisionConflict

@@ -58,20 +58,6 @@ func (p frozenSellingPlan) Decide(ctx context.Context, command aiworkbench.Plann
 	return terminal, err
 }
 
-func fixtureEstimatedTextOffer(t testing.TB, raw []byte) aiworkbench.EstimateConfirmation {
-	t.Helper()
-	var response struct {
-		Code     string
-		Estimate aiworkbench.TextEstimateOffer
-	}
-	require.NoError(t, json.Unmarshal(raw, &response))
-	require.Equal(t, "TEXT_ESTIMATE_CONFIRMATION_REQUIRED", response.Code, string(raw))
-	require.NotEmpty(t, response.Estimate.EstimatedMicropoints)
-	require.NotEmpty(t, response.Estimate.MaximumMicropoints)
-	require.Len(t, response.Estimate.Signature, 43)
-	return response.Estimate.EstimateConfirmation
-}
-
 func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
 	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, structuredPlanningOnly bool, oversized ...aiworkbench.TaskSelection) {
 	t.Helper()
@@ -264,15 +250,13 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				beforePlan := calls.Load()
 				key := uuid.NewString()
 				if estimated {
-					offer := fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", key, 0, message, 409))
+					request("POST", chatPath+"/messages", key, 0, message, 409)
 					require.Equal(t, beforePlan, calls.Load(), "displaying an estimate must not call the provider")
 					_, err := chat.store.GetCommand(actor, workbenchScope, key)
 					require.Error(t, err)
-					changed := map[string]any{"content": "Changed after quoting", "taskSelection": seller, "estimateConfirmation": offer}
-					request("POST", chatPath+"/messages", key, 0, changed, 409)
-					require.Equal(t, beforePlan, calls.Load())
-					message["estimateConfirmation"] = offer
+
 				}
+				message["budgetVersion"] = aicapability.AuthorizedTextBudgetVersion
 				raw := request("POST", chatPath+"/messages", key, 0, message, 200)
 				var proposal struct{ ProposalID string }
 				require.NoError(t, json.Unmarshal(raw, &proposal))
@@ -305,16 +289,16 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.Equal(t, beforePlan+1, calls.Load())
 				confirm := chatPath + "/proposals/" + proposal.ProposalID + "/confirm"
 				confirmKey := uuid.NewString()
-				var confirmation any
+
 				if estimated {
 					chat.agent.config.ProjectContentADK = false
 					request("POST", confirm, confirmKey, 0, nil, 503)
 					chat.agent.config.ProjectContentADK = true
-					confirmation = fixtureEstimatedTextOffer(t, request("POST", confirm, confirmKey, 0, nil, 409))
-					require.Equal(t, beforePlan+1, calls.Load(), "displaying the generation estimate must not call the provider")
+
+					require.Equal(t, beforePlan+1, calls.Load(), "disabled execution must not call the provider")
 				}
 				var task struct{ Task workbenchTaskView }
-				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, 0, confirmation, 200), &task))
+				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, 0, nil, 200), &task))
 				require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.Task.State, task.Task.Reason)
 				require.Equal(t, &seller, task.Task.TaskSelection)
 				require.Equal(t, beforePlan+2, calls.Load())
@@ -365,8 +349,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				link := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
 				chatPath := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
 				failedPlanKey := uuid.NewString()
-				failedPlanMessage := map[string]any{"content": "Fixture retired planning failure", "taskSelection": seller}
-				failedPlanMessage["estimateConfirmation"] = fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", failedPlanKey, 0, failedPlanMessage, 409))
+				failedPlanMessage := map[string]any{"content": "Fixture retired planning failure", "taskSelection": seller, "budgetVersion": aicapability.AuthorizedTextBudgetVersion}
 				failedPlan := request("POST", chatPath+"/messages", failedPlanKey, 0, failedPlanMessage, 200)
 				require.Contains(t, string(failedPlan), string(aiworkbench.PlanningInvalidOutput))
 				command, err := chat.store.GetCommand(actor, workbenchScope, failedPlanKey)
@@ -384,17 +367,16 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.Equal(t, known, chat.planningFailureFeedback(actor, workbenchScope, command))
 				require.Equal(t, priorCalls, calls.Load())
 				key := uuid.NewString()
-				message := map[string]any{"content": "Fixture execution limit anomaly", "taskSelection": seller}
-				message["estimateConfirmation"] = fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", key, 0, message, 409))
+				message := map[string]any{"content": "Fixture execution limit anomaly", "taskSelection": seller, "budgetVersion": aicapability.AuthorizedTextBudgetVersion}
 				var planned struct{ ProposalID string }
 				require.NoError(t, json.Unmarshal(request("POST", chatPath+"/messages", key, 0, message, 200), &planned))
 				require.NotEmpty(t, planned.ProposalID)
 				confirm := chatPath + "/proposals/" + planned.ProposalID + "/confirm"
 				confirmationKey := uuid.NewString()
-				approval := fixtureEstimatedTextOffer(t, request("POST", confirm, confirmationKey, 0, nil, 409))
+
 				beforeSend := calls.Load()
 				var failed struct{ Task workbenchTaskView }
-				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmationKey, 0, approval, 200), &failed))
+				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmationKey, 0, nil, 200), &failed))
 				require.Equal(t, beforeSend+1, calls.Load())
 				require.Equal(t, aiworkbench.TaskError, failed.Task.State)
 				require.False(t, failed.Task.CanReview)
@@ -420,7 +402,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			}
 			chatPath := workbenchChatBase + "/" + strings.TrimPrefix(newLink, "/workbench/ai/chat/")
 			key := uuid.NewString()
-			message := map[string]any{"content": "Draft two selling points from saved facts", "taskSelection": seller}
+			message := map[string]any{"content": "Draft two selling points from saved facts", "taskSelection": seller, "budgetVersion": aicapability.AuthorizedTextBudgetVersion}
 			var awaiting struct{ ProposalID string }
 			require.NoError(t, json.Unmarshal(request("POST", chatPath+"/messages", key, 0, message, 200), &awaiting))
 			require.NotEmpty(t, awaiting.ProposalID)
@@ -457,7 +439,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			seedTurn("仅使用已核对的资料", "已确认范围")
 
 			unknownKey := uuid.NewString()
-			unknownMessage := map[string]any{"content": "Simulate lost usage for the project selling points", "taskSelection": seller}
+			unknownMessage := map[string]any{"content": "Simulate lost usage for the project selling points", "taskSelection": seller, "budgetVersion": aicapability.AuthorizedTextBudgetVersion}
 			beforeUnknown := calls.Load()
 			beforeRecentLedger := snapshotOwnedChannelPointLedger(t, owner)
 			readOffer := func() aiworkbench.ProductHistoryRange {
@@ -686,14 +668,14 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		beforeEstimates := calls.Load()
 		ledgerBeforeEstimates := snapshotOwnedChannelPointLedger(t, owner)
 		preflightKey := uuid.NewString()
-		largeMessage := map[string]any{"content": "生成英文卖点供审核", "taskSelection": oversized[0]}
+		largeMessage := map[string]any{"content": "生成英文卖点供审核", "taskSelection": oversized[0], "budgetVersion": aicapability.AuthorizedTextBudgetVersion}
 		for range 2 {
 			rejected := request("POST", messagePath, preflightKey, 0, largeMessage, 413)
 			require.JSONEq(t, `{"code":"CONTENT_INPUT_TOO_LARGE","messageAccepted":false}`, string(rejected))
 		}
 		require.Equal(t, beforeEstimates, calls.Load(), "fixed evidence rejection precedes the paid planner")
 		require.Equal(t, ledgerBeforeEstimates, snapshotOwnedChannelPointLedger(t, owner))
-		lateMessage := map[string]any{"content": "检查后起草英文卖点", "taskSelection": oversized[1]}
+		lateMessage := map[string]any{"content": "检查后起草英文卖点", "taskSelection": oversized[1], "budgetVersion": aicapability.AuthorizedTextBudgetVersion}
 		lateKey := uuid.NewString()
 		clarified := request("POST", messagePath, lateKey, 0, lateMessage, 200)
 		require.Contains(t, string(clarified), `"proposalId":""`)
@@ -736,7 +718,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		finishTurn(beginTurn(strings.Repeat("较早的商品讨论。", 240)), "较早的回复")
 		firstOpen, secondOpen := beginTurn("先查看商品"), beginTurn("先核对标题")
 		finishTurn(firstOpen, "要先查看什么资料？")
-		body := map[string]any{"content": "确认使用近期对话生成两条英文卖点", "taskSelection": selection}
+		body := map[string]any{"content": "确认使用近期对话生成两条英文卖点", "taskSelection": selection, "budgetVersion": aicapability.AuthorizedTextBudgetVersion}
 		// The adjacent user and assistant belong to different commands.
 		require.JSONEq(t, `{"code":"INPUT_TOO_LARGE","messageAccepted":false}`,
 			string(request("POST", messagePath, uuid.NewString(), 0, body, 413)))
@@ -765,7 +747,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		// Model the interruption after T0. If the frozen start cannot be read,
 		// the normal message entry must stop before a call or a points action.
 		originalMsg, originalMsgKey := messagePath, uuid.NewString()
-		input := aiworkbench.MessageInput{Content: "确认使用近期对话生成两条英文卖点", TaskSelection: &selection, UseRecentProjectHistory: true}
+		input := aiworkbench.MessageInput{Content: "确认使用近期对话生成两条英文卖点", TaskSelection: &selection, UseRecentProjectHistory: true, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}
 		prepare, err := chat.service.Plan.Admission(actor, workbenchScope, sellingConversation, input)
 		require.NoError(t, err)
 		staged, _, err := chat.store.AppendUser(actor, workbenchScope, sellingConversation, originalMsgKey, input, prepare)
@@ -901,7 +883,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		require.Equal(t, second, ready.Execution.CurrentStepID)
 		retryLink := control(ready, "open", second, nil, 200).Href
 		require.NotEqual(t, originalLink, retryLink)
-		originalBody := map[string]any{"content": "确认使用近期对话生成两条英文卖点", "taskSelection": selection, "useRecentProjectHistory": true}
+		originalBody := map[string]any{"content": "确认使用近期对话生成两条英文卖点", "taskSelection": selection, "budgetVersion": aicapability.AuthorizedTextBudgetVersion, "useRecentProjectHistory": true}
 		request("POST", originalMsg, originalMsgKey, 0, originalBody, 200)
 		request("POST", originalMsg, uuid.NewString(), 0, originalBody, 409)
 		taskDetails("POST", failedPath, uuid.NewString(), 409)
@@ -917,7 +899,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		require.Equal(t, beforeRetry, calls.Load())
 
 		retryPath := planSelling(retryLink, uuid.NewString(),
-			map[string]any{"content": "重新生成两条英文卖点供审核", "taskSelection": selection})
+			map[string]any{"content": "重新生成两条英文卖点供审核", "taskSelection": selection, "budgetVersion": aicapability.AuthorizedTextBudgetVersion})
 		success := taskDetails("POST", retryPath, uuid.NewString(), 200)
 		require.NotEqual(t, failedTask.ID, success.ID)
 		require.Equal(t, aiworkbench.TaskWaitingConfirmation, success.State, success.Reason)
@@ -967,7 +949,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			control(read(pc.StatusReady), "start", "", []int{1}, 200)
 			active := read(pc.StatusActive)
 			link := control(active, "open", active.Execution.CurrentStepID, nil, 200).Href
-			path := planSelling(link, uuid.NewString(), map[string]any{"content": "生成一条英文卖点供审核", "taskSelection": selection})
+			path := planSelling(link, uuid.NewString(), map[string]any{"content": "生成一条英文卖点供审核", "taskSelection": selection, "budgetVersion": aicapability.AuthorizedTextBudgetVersion})
 			beforeGeneration := calls.Load()
 			task := taskDetails("POST", path, uuid.NewString(), 200)
 			require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.State, task.Reason)
@@ -1033,7 +1015,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		historical := *chat.service
 		historical.Plan = frozenSellingPlan{chat.service.Plan, agentconfig.BailianProjectSellingPointsPromptVersion}
 		legacyCommand, err := historical.Message(actor, workbenchScope, legacyChat, uuid.NewString(),
-			aiworkbench.MessageInput{Content: "核验历史英文卖点方案", TaskSelection: &selection})
+			aiworkbench.MessageInput{Content: "核验历史英文卖点方案", TaskSelection: &selection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion})
 		require.NoError(t, err)
 		require.NotEmpty(t, legacyCommand.ProposalID)
 		legacyPath := workbenchChatBase + "/" + legacyChat + "/proposals/" + legacyCommand.ProposalID + "/confirm"
@@ -1059,7 +1041,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		unknownChat := strings.TrimPrefix(unknownLink, "/workbench/ai/chat/")
 		historical.Plan = frozenSellingPlan{chat.service.Plan, agentconfig.BailianProjectTwoShortSellingPointsPromptVersion}
 		unknownCommand, err := historical.Message(actor, workbenchScope, unknownChat, uuid.NewString(),
-			aiworkbench.MessageInput{Content: "核验卖点回执待定", TaskSelection: &selection})
+			aiworkbench.MessageInput{Content: "核验卖点回执待定", TaskSelection: &selection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion})
 		require.NoError(t, err)
 		require.NotEmpty(t, unknownCommand.ProposalID)
 		unknownPath := workbenchChatBase + "/" + unknownChat + "/proposals/" + unknownCommand.ProposalID + "/confirm"

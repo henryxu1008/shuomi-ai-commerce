@@ -26,7 +26,13 @@ func TestPODArtworkRegistrationHasExactCreativeSchema(t *testing.T) {
 }
 
 func TestPODArtworkRoutesAndCommandsKeepExactBoundaries(t *testing.T) {
+	var starts int
 	for _, route := range (fullImageModule{}).artworkRoutes() {
+		require.NotContains(t, route.Path, "/prepare")
+		require.NotContains(t, route.Path, "/confirm")
+		if route.Path == artworkAgentBase+"/start" && route.Method == http.MethodPost {
+			starts++
+		}
 		want := authz.PermissionImageAgentWrite
 		if route.Method == http.MethodGet {
 			want = authz.PermissionImageAgentRead
@@ -34,7 +40,7 @@ func TestPODArtworkRoutesAndCommandsKeepExactBoundaries(t *testing.T) {
 		require.Equal(t, want, route.Permission)
 	}
 	require.Error(t, validateArtworkCommandBody("confirm", artworkCommandBody{PlanRevision: 1}))
-	require.NoError(t, validateArtworkCommandBody("confirm", artworkCommandBody{PlanRevision: 1, PlanDigest: strings.Repeat("a", 64), QuoteDigest: strings.Repeat("b", 64)}))
+	require.Equal(t, 1, starts)
 	require.Error(t, validateArtworkCommandBody("cancel", artworkCommandBody{PlanRevision: 1, ResultDigest: strings.Repeat("c", 64)}))
 	require.Error(t, validateArtworkHTTPRun("org", "actor", "member", "run", imageagent.RunProjection{}))
 }

@@ -37,7 +37,7 @@ func TestDynamicTextBudgetReachesOriginalWorkbenchReviews(t *testing.T) {
 	})
 }
 
-func TestEstimatedTextProjectUsesConfirmedQuotesAndOriginalReview(t *testing.T) {
+func TestEstimatedTextProjectUsesAuthorizedBudgetAndOriginalReview(t *testing.T) {
 	testProductAgentOwnersWithPlanning(t, "own content chat", nil, func(settings *ProductAgentDependencies, calls *atomic.Int32) func(testing.TB, string) {
 		configureOfficialDynamicProductFixture(t, settings, calls, true)
 		return nil

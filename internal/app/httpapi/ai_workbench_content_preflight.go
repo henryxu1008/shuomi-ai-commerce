@@ -120,6 +120,8 @@ func contentPreflightClarification(err error) string {
 		return contentEvidenceLimitText + planningUsage
 	case errors.Is(err, agent.ErrContentQuoteLimit):
 		return contentQuoteLimitText + planningUsage
+	case errors.Is(err, aicapability.ErrTextBudgetInsufficient):
+		return "本次规划已使用部分额度，剩余预算不足以生成所选内容。可缩小这次的处理范围后重新发起。"
 	default:
 		return "当前商品或配置已变化，请刷新选择后重新提交。"
 	}

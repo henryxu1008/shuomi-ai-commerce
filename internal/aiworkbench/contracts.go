@@ -86,14 +86,15 @@ type Message struct {
 }
 
 type MessageInput struct {
-	EstimateConfirmation    *EstimateConfirmation `json:",omitempty"`
-	RecentProductHistory    *ProductHistoryRange  `json:",omitempty"`
-	UseRecentProjectHistory bool                  `json:",omitempty"`
-	ShortDescriptionPilot   bool                  `json:",omitempty"`
-	ChatImages              []ChatImage           `json:",omitempty"`
-	TextSkill               *TextSkillSelection   `json:",omitempty"`
-	TaskSelection           *TaskSelection        `json:",omitempty"`
-	StoreChoice             *StoreChoiceInput     `json:",omitempty"`
+	BudgetVersion string `json:",omitempty"`
+
+	RecentProductHistory    *ProductHistoryRange `json:",omitempty"`
+	UseRecentProjectHistory bool                 `json:",omitempty"`
+	ShortDescriptionPilot   bool                 `json:",omitempty"`
+	ChatImages              []ChatImage          `json:",omitempty"`
+	TextSkill               *TextSkillSelection  `json:",omitempty"`
+	TaskSelection           *TaskSelection       `json:",omitempty"`
+	StoreChoice             *StoreChoiceInput    `json:",omitempty"`
 	Content                 string
 	OperationID             string
 	TargetPlatform          string
@@ -101,19 +102,6 @@ type MessageInput struct {
 	TemplateRevision        string
 	KnowledgeBaseID         string
 }
-
-type EstimateConfirmation struct {
-	Signature string `json:"signature"`
-	ExpiresAt int64  `json:"expiresAt"`
-}
-
-type TextEstimateOffer struct {
-	EstimateConfirmation
-	EstimatedMicropoints string `json:"estimatedMicropoints"`
-	MaximumMicropoints   string `json:"maximumMicropoints"`
-}
-
-func (TextEstimateOffer) Error() string { return "review the estimated points before dispatch" }
 
 // WorkScope is the exact server-authorized selection frozen with a planning
 // command. It contains no mutable provider or model-selected execution facts.

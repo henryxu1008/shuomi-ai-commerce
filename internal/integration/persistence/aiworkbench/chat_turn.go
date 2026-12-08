@@ -203,7 +203,7 @@ func (s *Store) bindChatTurnAuthoring(ctx context.Context, expected aiworkbench.
 			candidate.Deadline = &deadline
 		}
 		candidate.CreatedAt = now.UTC()
-		child, err := store.StartAuthoring(ctx, scope, candidate)
+		child, _, err := store.StartAuthoring(ctx, scope, candidate)
 		if err != nil {
 			return err
 		}

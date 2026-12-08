@@ -1,0 +1,69 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	wbstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+)
+
+func TestRetiredTextFeeRequestCannotStartPlanning(t *testing.T) {
+	quote := aicapability.TextQuote{
+		Estimate:       aicapability.TextEstimate{EstimatedMicropoints: 1000000, CustomerMicropoints: 2000000},
+		ApprovalDigest: strings.Repeat("a", 64),
+	}
+	for _, oldVersion := range []string{"", "responses-estimated-text-v1"} {
+		if _, err := authorizeTextBudget(oldVersion, quote); !errors.Is(err, aiworkbench.ErrProposalStale) {
+			t.Fatalf("retired request %q must require a new business action, got %v", oldVersion, err)
+		}
+	}
+	if got, err := authorizeTextBudget(aicapability.AuthorizedTextBudgetVersion, quote); err != nil || got != quote.ApprovalDigest {
+		t.Fatalf("direct action lost its server budget binding: %q %v", got, err)
+	}
+	quote.ApprovalDigest = ""
+	if _, err := authorizeTextBudget(aicapability.AuthorizedTextBudgetVersion, quote); !errors.Is(err, aiworkbench.ErrUnavailable) {
+		t.Fatalf("missing budget binding must reject the new request, got %v", err)
+	}
+}
+
+func TestRetiredSkillQuoteCannotGenerate(t *testing.T) {
+	app := &aiWorkbenchApplication{agent: &productAgentApplication{}}
+	row := wbstore.AuthoringDraft{State: "QUOTED"}
+	_, err := app.generateSkillAuthoring(context.Background(), aiworkbench.Scope{}, row)
+	if !errors.Is(err, aiworkbench.ErrProposalStale) {
+		t.Fatalf("unconfirmed legacy skill quote must not enter the generator, got %v", err)
+	}
+}
+
+func TestEstimatedGenerationUsesOnlyTheRemainingPlanningBudget(t *testing.T) {
+	limits := agent.Limits{Steps: 8, ModelCalls: 5, Tokens: 1000, CostMicros: 100, Currency: "CNY", Runtime: time.Minute}
+	budget := aicapability.TextBudgetRequest{ModelCallsRemaining: 2, TokensRemaining: 900, CostMicrosRemaining: 95}
+	planning := aicapability.InvocationRecord{TotalTokens: 400, EstimatedCostMicros: 60}
+	remaining, err := remainingEstimatedGenerationLimits(limits, budget, planning)
+	if err != nil || remaining.Tokens != 500 || remaining.CostMicros != 35 || remaining.ModelCalls != 1 {
+		t.Fatalf("generation received the wrong remainder: %+v, %v", remaining, err)
+	}
+	for _, quote := range []agent.Quote{
+		{Known: true, Currency: "CNY", Tokens: 600, CostMicros: 30},
+		{Known: true, Currency: "CNY", Tokens: 500, CostMicros: 36},
+	} {
+		var generation agent.Usage
+		if stop := generation.Reserve(limits, quote); stop != "" {
+			t.Fatalf("fixture must fit an independent allowance: %v", stop)
+		}
+		generation = agent.Usage{}
+		if stop := generation.Reserve(remaining, quote); stop == "" {
+			t.Fatalf("generation exceeded the two-stage allowance: %+v", quote)
+		}
+	}
+	budget.ModelCallsRemaining = 1
+	if _, err := remainingEstimatedGenerationLimits(limits, budget, planning); !errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
+		t.Fatalf("one frozen call was already spent on planning: %v", err)
+	}
+}

@@ -102,3 +102,36 @@ func TestCancelPreparedArtworkUsesOnlyTheOriginalRepository(t *testing.T) {
 	_, err = service.ConfirmArtwork(ctx, imageagent.ConfirmArtworkInput{RunID: prepared.Projection.Run.ID, ActionID: uuid.NewString(), ExpectedRevision: 1, PlanDigest: prepared.PlanDigest, QuoteDigest: prepared.QuoteDigest})
 	require.ErrorIs(t, err, imageagent.ErrCommandBlocked)
 }
+
+func TestArtworkStartUsesOneAdmissionAndKeepsRecoveryReadOnly(t *testing.T) {
+	_, _, _, _, _, quotes, ctx, _ := imageSetServiceFixture(t)
+	config := &artworkConfigurationFixture{setConfigurationFixture: setConfigurationFixture{enabled: true}}
+	workflows := &recordingWorkflowClient{startErr: errors.New("workflow ACK lost")}
+	service, err := imageagent.NewService(store.NewMemoryRepository(), workflows, staticCatalogResolver{}, imageagent.WithOrganizationScope(), imageagent.WithArtworkDependencies(imageagent.ArtworkDependencies{Configuration: config, Quotes: quotes, HardLimits: agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 1, Points: 100, ElapsedSeconds: 300}}))
+	require.NoError(t, err)
+	input := imageagent.PrepareArtworkInput{RequestID: uuid.NewString(), ContextID: "one-action", Theme: "原创森林动物", ExpectedModeRevision: "0"}
+	original, err := service.StartArtwork(ctx, input)
+	require.ErrorContains(t, err, "workflow ACK lost")
+	require.Equal(t, input.RequestID, original.Run.ImageAdmission.Command.ConfirmActionID)
+	recovered, err := service.GetPreparedArtworkByKey(ctx, input.ContextID, input.RequestID)
+	require.NoError(t, err)
+	require.Equal(t, original.Run.ID, recovered.Projection.Run.ID)
+	require.Len(t, workflows.starts, 1)
+	changed := input
+	changed.Theme = "另一主题"
+	_, err = service.StartArtwork(ctx, changed)
+	require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
+	require.Len(t, workflows.starts, 1)
+	workflows.startErr = nil
+	replayed, err := service.StartArtwork(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, original.Run.ImageAdmission, replayed.Run.ImageAdmission)
+	require.Equal(t, 1, config.admissions)
+	require.Equal(t, workflows.starts[0], workflows.starts[1])
+	changed = input
+	changed.ContextID = "different-context"
+	_, err = service.StartArtwork(ctx, changed)
+	require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
+	require.Equal(t, 1, config.admissions)
+	require.Len(t, workflows.starts, 2)
+}
