@@ -78,7 +78,7 @@ func readAuthorizedPublishedSourceMedia(ctx context.Context, storage sourceMedia
 	if !handled || err != nil {
 		return nil, handled, err
 	}
-	raw, err := readPublishedMediaObject(ctx, storage, key, maximum)
+	raw, _, err := readPublishedMediaObject(ctx, storage, key, maximum)
 	return raw, true, err
 }
 
@@ -107,7 +107,7 @@ func (m SourceMedia) ReadApprovedManualMedia(ctx context.Context, execution coll
 	if identity.Bytes > maximum {
 		return nil, collection.ErrConflict
 	}
-	raw, err := readPublishedMediaObject(ctx, m.Storage, key, identity.Bytes)
+	raw, _, err := readPublishedMediaObject(ctx, m.Storage, key, identity.Bytes)
 	if err != nil {
 		return nil, err
 	}
@@ -117,20 +117,37 @@ func (m SourceMedia) ReadApprovedManualMedia(ctx context.Context, execution coll
 	return raw, nil
 }
 
-func readPublishedMediaObject(ctx context.Context, storage sourceMediaObjectReader, key string, maximum int64) ([]byte, error) {
+// ReadUploadedOriginal proves the saved image belongs to the authorized
+// source uploader and reports metadata from its verified JPEG/PNG bytes.
+func (m SourceMedia) ReadUploadedOriginal(ctx context.Context, uploader, savedURL string) (asset.UploadedOriginal, error) {
+	key, handled, err := publishedSourceMediaKey(ctx, m.Storage, uploader, savedURL)
+	if err != nil || !handled {
+		return asset.UploadedOriginal{}, asset.ErrSourceApprovalForbidden
+	}
+	_, image, err := readPublishedMediaObject(ctx, m.Storage, key, collection.MaxMediaBytes)
+	if err != nil {
+		return asset.UploadedOriginal{}, err
+	}
+	return asset.UploadedOriginal{
+		Media: asset.ManualImageReference{Hash: image.Hash, Bytes: image.Bytes},
+		Width: image.Width, Height: image.Height,
+	}, nil
+}
+
+func readPublishedMediaObject(ctx context.Context, storage sourceMediaObjectReader, key string, maximum int64) ([]byte, collection.MediaImage, error) {
 	if maximum < 1 || maximum > collection.MaxMediaBytes {
-		return nil, collection.ErrUnavailable
+		return nil, collection.MediaImage{}, collection.ErrUnavailable
 	}
 	raw, meta, err := storage.ReadObject(ctx, key, maximum)
 	if err != nil {
-		return nil, collection.ErrUnavailable
+		return nil, collection.MediaImage{}, collection.ErrUnavailable
 	}
 	if !meta.Exists || meta.ContentLength != int64(len(raw)) || len(raw) == 0 || int64(len(raw)) > maximum {
-		return nil, collection.ErrConflict
+		return nil, collection.MediaImage{}, collection.ErrConflict
 	}
 	image, err := inspectSourceMedia(collection.MediaIdentity{Hash: path.Base(key), Bytes: meta.ContentLength}, raw)
 	if err != nil || image.MediaType != meta.ContentType {
-		return nil, collection.ErrConflict
+		return nil, collection.MediaImage{}, collection.ErrConflict
 	}
-	return append([]byte(nil), raw...), nil
+	return append([]byte(nil), raw...), image, nil
 }

@@ -461,3 +461,77 @@ func TestGenericSourceSelectionProbesRealDimensionsThroughTheMaterialResolver(t 
 	require.Zero(t, candidates.calls)
 	require.Equal(t, 2, reads)
 }
+
+func TestUploadedOriginalsKeepApprovalVersionAndReplayWithoutRereading(t *testing.T) {
+	source, original := setSelectionFixture()
+	_, repo := setSelectionService(t, source, &setCandidateReader{})
+	checkUploadedOriginalApproval(t, context.Background(), repo, source, original)
+}
+
+func checkUploadedOriginalApproval(t *testing.T, ctx context.Context, repo productasset.Repository, source *setSourceReader, original productasset.ImageSetCommand) {
+	t.Helper()
+	source.selection.OwnProduct = true
+	service, err := productasset.NewSourceApprovalService(source, repo, repo.(productasset.ApprovalCommitReader))
+	require.NoError(t, err)
+	current, reads := uint64(2), 0
+	advanceDuringRead := false
+	service.WithUploadedOriginals(func(context.Context, string, string) (productasset.UploadedOriginal, error) {
+		reads++
+		if advanceDuringRead {
+			current++
+		}
+		return productasset.UploadedOriginal{Media: productasset.ManualImageReference{Hash: strings.Repeat("a", 64), Bytes: 50}, Width: 16, Height: 20}, nil
+	}, func(_ context.Context, params productasset.SourceSelectionRequest) error {
+		if params.EffectiveCatalogVersion != current {
+			return productasset.ErrApprovalConflict
+		}
+		return nil
+	})
+	command := func(key string, version uint64) productasset.SourceApprovalCommand {
+		source.selection.EffectiveCatalogVersion = version
+		selection := original.Source
+		selection.EffectiveCatalogVersion = version
+		return productasset.SourceApprovalCommand{ActionID: key, Selection: selection, UploadedOriginals: true,
+			Images: []productasset.SourceImageChoice{{ID: source.selection.Images[0].ID, Role: productasset.RoleMain}}}
+	}
+	_, err = service.Approve(ctx, command("stale-uploaded-original", 1))
+	require.ErrorIs(t, err, productasset.ErrApprovalConflict)
+	require.Zero(t, reads)
+	first := command("first-uploaded-original", 2)
+	firstReceipt, err := service.Approve(ctx, first)
+	require.NoError(t, err)
+	require.Len(t, firstReceipt.AssetIDs, 1)
+	require.Equal(t, 1, reads)
+	_, err = service.Approve(ctx, command("same-version", 2))
+	require.ErrorIs(t, err, productasset.ErrApprovalConflict)
+
+	current = 3
+	replay, err := service.Approve(ctx, first)
+	require.NoError(t, err)
+	require.Equal(t, firstReceipt, replay)
+	require.Equal(t, 1, reads)
+	first.Images[0].Role = productasset.RoleGallery
+	_, err = service.Approve(ctx, first)
+	require.ErrorIs(t, err, productasset.ErrApprovalConflict)
+
+	second, err := service.Approve(ctx, command("new-version", 3))
+	require.NoError(t, err)
+	advanceDuringRead = true
+	current = 4
+	_, err = service.Approve(ctx, command("catalog-changed-during-read", 4))
+	require.ErrorIs(t, err, productasset.ErrApprovalConflict)
+	_, err = repo.(productasset.ApprovalCommitReader).ReadApprovalCommit(ctx, source.selection.TenantID, "catalog-changed-during-read")
+	require.ErrorIs(t, err, productasset.ErrApprovedAssetsNotReady)
+
+	reader := repo.(productasset.ImageSetInventoryReader)
+	for version, receipt := range map[uint64]productasset.ApprovalReceipt{2: firstReceipt, 3: second} {
+		inventory, err := reader.ReadImageSetInventory(ctx, productasset.InventoryScope{TenantID: source.selection.TenantID, ProductKey: source.selection.ProductKey, TargetPlatform: "product", SourceSnapshotVersion: version})
+		require.NoError(t, err)
+		require.Equal(t, receipt.ActionID, inventory.ApprovalActionID)
+		require.Equal(t, second.ActionID, inventory.Head.ActionID)
+		require.Len(t, inventory.Assets, 1)
+		proof := inventory.Assets[0]
+		require.Equal(t, "source-media-"+proof.SourceApproval.ManualMedia.Hash, proof.SourceAssetID)
+		require.Equal(t, productasset.ReferenceHash(proof.SourceAssetID, proof.URL), proof.SourceApproval.ReferenceHash)
+	}
+}

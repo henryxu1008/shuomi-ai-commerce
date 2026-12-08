@@ -15,6 +15,19 @@ vi.mock("@/lib/api/supply-chain", () => ({
  shopifySupplyRules: vi.fn(),
  supplyInventory: vi.fn(),
 }));
+const approveUploaded = vi.hoisted(() => vi.fn());
+vi.mock("@/components/providers/workbench-context-provider", () => ({
+ useWorkbenchContext: () => ({user:{id:"user"}, effectiveOrganization:{id:"org"}, permissions:["workbench.supply.manage"]}),
+}));
+vi.mock("./use-listing-command", () => ({
+ useListingCommand: (scope: {userId:string; organizationId:string}, onSaved:(value:unknown, intent:unknown)=>void) => ({
+  pending:null, busy:false, error:null, foreign:false, ready:true, verify:vi.fn(),
+  execute:(route:string, body:unknown) => {
+   approveUploaded(route, body);
+   onSaved({}, {...scope, route, command:body});
+  },
+ }),
+}));
 afterEach(() => {cleanup(); sessionStorage.clear(); vi.restoreAllMocks(); vi.resetAllMocks()});
 
 const sourceId = "11111111-1111-4111-8111-111111111111";
@@ -132,7 +145,7 @@ it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopif
   merchant: {store_id: storeId}, shopify: {currency: "USD", priorRevision},
  }) as Awaited<ReturnType<typeof shopifySupplyRules>>);
  vi.mocked(supplyInventory).mockResolvedValue({
-  scope: {tenant_id: "org", product_key: "fixture", target_platform: "product", source_snapshot_version: "1"},
+  scope: {tenant_id: "org", product_key: "fixture", target_platform: "product", source_snapshot_version: adopted?.version ?? "1"},
   assets: [],
  });
  const source: SupplySourceDetail = {
@@ -246,4 +259,37 @@ it("removes the old admin link after a failed recheck and keeps the receipt", as
  await screen.findByRole("status");
  expect(screen.queryByRole("link", {name: "在 Shopify 后台打开商品"})).toBeNull();
  expect(screen.getByText("商品编号 12345")).toBeTruthy();
+});
+
+it("adopts a saved upload and refreshes the same version before selecting it for Shopify", async () => {
+ const applyReceiptId = "33333333-3333-4333-8333-333333333333";
+ const source:SupplySourceDetail = {
+  source:{id:sourceId, preparationId:sourceId, collectionItemId:sourceId, collectionRevision:1,
+   source:{productKey:"fixture", publicationId:sourceId, version:"1", kind:"own"}},
+  adopted:{version:"2", title:"Reviewed tray", applyReceiptId},
+  product:{title:"Tray", variants:[{sku:"INK"}]},
+  images:[
+   {id:sourceId, url:"https://localhost:36520/source-media-assets/source-media-trial/product-source/fixture", width:16, height:20, uploaded:true},
+   {id:storeId, url:"https://untrusted.example/photo.jpg",width:16,height:20},
+  ],
+ };
+ const inventoryScope = {tenant_id:"org",product_key:"fixture",target_platform:"product" as const,source_snapshot_version:"2"};
+ vi.mocked(supplyInventory).mockResolvedValueOnce({scope:inventoryScope,assets:[]}).mockResolvedValue({
+  scope:inventoryScope, assets:[{id:"approved-ink",role:"gallery",url:source.images[0].url}],
+ });
+ vi.mocked(shopifySupplyRules).mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD"}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ const execute = vi.fn<ListingCommandState["execute"]>();
+ const command:ListingCommandState = {execute,busy:false,error:null,foreign:false,ready:true,pending:null,verify:vi.fn(),retry:vi.fn()};
+ render(<ShopifyDraftEditor scope={mediaScope} source={source} storeId={storeId} storeName="开发店" command={command} disabled={false}/>);
+ const image = await screen.findByRole("checkbox",{name:"使用来源图 1"});
+ expect(screen.queryByRole("checkbox",{name:"使用来源图 2"})).toBeNull();
+ expect(screen.getByRole("button",{name:"确认采用所选图片"})).toBeDisabled();
+ fireEvent.click(image);
+ fireEvent.click(screen.getByRole("button",{name:"确认采用所选图片"}));
+ const selection = {itemId:sourceId, originalPublicationId:sourceId, originalSnapshotVersion:"1", effectiveCatalogVersion:"2", applyReceiptId, targetPlatform:"product"};
+ expect(approveUploaded).toHaveBeenCalledExactlyOnceWith("approve",{selection,uploadedOriginals:true,images:[{id:sourceId,role:"gallery"}],approved:[]});
+ fireEvent.click(await screen.findByRole("checkbox",{name:"选择图片 1"}));
+ expect(supplyInventory).toHaveBeenLastCalledWith(mediaScope,selection,expect.any(AbortSignal));
+ expect(screen.queryByRole("button",{name:"确认采用所选图片"})).toBeNull();
+ expect(execute).not.toHaveBeenCalled();
 });

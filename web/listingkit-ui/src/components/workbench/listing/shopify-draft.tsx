@@ -12,6 +12,7 @@ import type {z} from "zod";
 import type {ProductTitleProposal} from "@/lib/api/product-title-review";
 import {ProductImageSetPanel} from "../acquisition/product-image-set-panel";
 import type {ListingCommandState} from "./use-listing-command";
+import {UploadedOriginalsControl} from "./uploaded-originals-control";
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
@@ -67,15 +68,22 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    effectiveCatalogVersion: version, ...(applied ? {applyReceiptId:applied} : {}), targetPlatform: "product",
   }, controller.signal).then(value => {
    if (!controller.signal.aborted) {
-    setImages(value.assets.filter(image => image.role !== "design" && image.url.startsWith("https://")));
+    if (value.scope.tenant_id !== scope.organizationId || value.scope.product_key !== original.productKey ||
+      value.scope.target_platform !== "product" || value.scope.source_snapshot_version !== version) {
+     setImages(undefined);
+     setImageError(true);
+     return;
+    }
+    setImages(value.assets);
     setImageError(false);
    }
   }).catch(() => {
    if (!controller.signal.aborted) setImageError(true);
   });
   return () => controller.abort();
- }, [scope, sourceId, original.version, original.publicationId, version, applied, imageRefresh]);
- const imageIds = selectedImages.filter(id => images?.some(image => image.id === id));
+ }, [scope, sourceId, original.version, original.publicationId, original.productKey, version, applied, imageRefresh]);
+ const usableImages = images?.filter(image => image.role !== "design" && image.url.startsWith("https://"));
+ const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
  const variantImageIds = variants.map((_, index) => imageIds.includes(variantImages[index]) ? variantImages[index] : "");
  const input = shopifyTargetInputSchema.safeParse({
   sourceId, storeId, expectedRevision: existing?.revision ?? currentRules?.priorRevision ?? 0, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency, prices, imageIds, ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
@@ -126,9 +134,9 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
      setVariantImages(variantImageIds);
     }}>移除失效的选择</Button>
    </div> : null}
-   {imageError ? <p>暂时无法读取已批准图片。</p> : !images ? <p role="status">正在读取已批准图片…</p> :
-    images.length === 0 ? <p>暂无可上传的已批准图片。</p> : <div className="flex flex-wrap gap-3">
-     {images.map((image, index) => <label key={image.id} className="grid items-center justify-items-center gap-2 rounded border p-2">
+   {imageError ? <p>暂时无法读取已批准图片。</p> : !usableImages ? <p role="status">正在读取已批准图片…</p> :
+    usableImages.length === 0 ? <p>暂无可上传的已批准图片。</p> : <div className="flex flex-wrap gap-3">
+     {usableImages.map((image, index) => <label key={image.id} className="grid items-center justify-items-center gap-2 rounded border p-2">
       <Image src={image.url} alt="" width={64} height={64} unoptimized className="size-16 rounded object-cover"/>
       <input type="checkbox" aria-label={`选择图片 ${index + 1}`} checked={imageIds.includes(image.id)}
        disabled={selectedImages.length >= SHOPIFY_MAX_DRAFT_IMAGES && !imageIds.includes(image.id)}
@@ -141,6 +149,9 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
      </label>)}
     </div>}
   </fieldset>
+ {source.images.some(image => image.uploaded) ? <UploadedOriginalsControl key={JSON.stringify([scope.organizationId, scope.userId, sourceId, version, applied])}
+  scope={scope} source={source} version={version} applyReceiptId={applied} available={images?.length === 0 && !imageError} disabled={disabled || command.busy}
+  onAdopted={() => { setImages(undefined); setImageRefresh(value => value + 1); }} /> : null}
   {imageIds.length > 0 && variants.length <= 30 ? <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">规格配图（可选）</legend>
    {variants.map((variant, index) => {

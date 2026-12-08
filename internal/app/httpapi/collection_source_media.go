@@ -26,6 +26,10 @@ func (m *collectionSourceMediaDependencies) readAuthorizedPublished(ctx context.
 	return (productsourcing.SourceMedia{Storage: storage}).ReadAuthorizedPublished(ctx, originalActor, url, maximum)
 }
 
+func (m *collectionSourceMediaDependencies) readUploadedOriginal(ctx context.Context, actor, savedURL string) (asset.UploadedOriginal, error) {
+	return (productsourcing.SourceMedia{Storage: m.Storage}).ReadUploadedOriginal(ctx, actor, savedURL)
+}
+
 func (m *collectionSourceMediaDependencies) readApprovedManualMedia(ctx context.Context, scope collection.Scope, approved asset.ApprovedAsset, maximum int64) ([]byte, error) {
 	return (productsourcing.SourceMedia{Storage: m.Storage}).ReadApprovedManualMedia(ctx, scope, approved, maximum)
 }

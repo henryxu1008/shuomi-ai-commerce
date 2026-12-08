@@ -27,6 +27,13 @@ func TestAnalysisReadsAuthorizedPublishedMediaWithoutWriteGrantOrPublicFallback(
 	ctx := authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "reader", EffectiveMemberID: "reader-member"})
 	media := SourceMedia{Storage: storage}
 	published := storage.PublicURL(key)
+	metadata, err := media.ReadUploadedOriginal(ctx, "original-owner", published)
+	require.NoError(t, err)
+	require.Equal(t, asset.UploadedOriginal{Media: asset.ManualImageReference{Hash: hash, Bytes: int64(len(raw))}, Width: 2, Height: 2}, metadata)
+	_, err = media.ReadUploadedOriginal(ctx, "wrong-owner", published)
+	require.ErrorIs(t, err, asset.ErrSourceApprovalForbidden)
+	_, err = media.ReadUploadedOriginal(ctx, "original-owner", "https://external.example/image.png")
+	require.ErrorIs(t, err, asset.ErrSourceApprovalForbidden)
 	require.True(t, media.MatchesPublishedReference(ctx, "original-owner", published))
 	require.False(t, media.MatchesPublishedReference(ctx, "wrong-owner", published))
 	require.False(t, media.MatchesPublishedReference(ctx, "original-owner", "https://localhost:36520/"+key))

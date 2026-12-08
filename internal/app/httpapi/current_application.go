@@ -1139,6 +1139,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		listingDependencies := *supplied.listing
 		if media := supplied.collectionSourceMedia; !listingDependencies.shopifyPreviewOnly && supplied.officialStoreApplications.ShopifyConfigured() && media != nil && media.Storage != nil {
 			listingDependencies.shopifyManualImages = media.readApprovedManualMedia
+			listingDependencies.uploadedOriginals = media
 		}
 		if supplied.officialStoreApplications.ShopifyConfigured() && !storeCapabilities.ShopifyLifecycle &&
 			supplied.fullImages != nil && supplied.fullImages.WorkerConfig != nil && cfg.ImageAgent.Generation.Enabled {

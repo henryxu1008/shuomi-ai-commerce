@@ -36,6 +36,7 @@ import (
 )
 
 type ListingDependencies struct {
+	uploadedOriginals    *collectionSourceMediaDependencies
 	ShopifyChannelWindow storeapp.ShopifyChannelWindowReader
 	// Injected before any execution/rules consumer captures Store access.
 	localDraftPolicy       *record.LocalTrialPolicy
@@ -202,6 +203,10 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	}
 	stageProjection := core.app.StageProjection
 	app := &listingapp.Application{Preparations: preparations, Sources: sources, Operations: operations, Execution: listingapp.OperationApplication{Service: operations, Repository: operationsRepo, Starter: d.Starter}, Targets: targets, Records: records, Products: effective, Rules: rules, TemuRules: temuRules, TikTokRules: tiktokRules, TikTokCatalog: tiktokRules, TikTokStatusStores: listingapp.OfficialTikTokRuleStore{Access: access}, WalmartRules: walmartRules, WalmartCatalog: walmartRules, WalmartStatusStores: walmartStores, WalmartResults: official, Assets: assets, Approvals: approvals, Authorization: auth, PublicationReceipts: official, PublicationStores: listingapp.OfficialRuleStore{Access: access}, TargetMerchants: listingapp.OfficialTargetMerchantStore{Access: access}}
+	if d.uploadedOriginals != nil {
+		app.MatchesUploadedOriginal = d.uploadedOriginals.matchesPublishedReference
+		approvals.WithUploadedOriginals(d.uploadedOriginals.readUploadedOriginal, selections.RequireCurrentUploadedOriginal)
+	}
 	if apps.ShopifyConfigured() && (d.shopifyGeneratedImages != nil || d.shopifyMediaTrialEnabled()) {
 		inventoryRepo, e := assetstore.NewRepository(d.AssetDB)
 		if e != nil {

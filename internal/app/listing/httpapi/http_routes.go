@@ -513,7 +513,7 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 					return
 				}
 				in.ActionID = key
-				if app.SourceMaterialsOnly && len(in.Approved) != 0 {
+				if app.SourceMaterialsOnly && (len(in.Approved) != 0 || in.UploadedOriginals) {
 					listingError(c, preparation.ErrInvalid)
 					return
 				}
