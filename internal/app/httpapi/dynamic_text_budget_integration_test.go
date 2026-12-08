@@ -37,8 +37,6 @@ func TestDynamicTextBudgetReachesOriginalWorkbenchReviews(t *testing.T) {
 	})
 }
 
-const fixtureLongSellingPointsGoal = "Draft two English selling points about capacity and material using only verified facts."
-
 func TestEstimatedTextProjectUsesConfirmedQuotesAndOriginalReview(t *testing.T) {
 	testProductAgentOwnersWithPlanning(t, "own content chat", nil, func(settings *ProductAgentDependencies, calls *atomic.Int32) func(testing.TB, string) {
 		configureOfficialDynamicProductFixture(t, settings, calls, true)

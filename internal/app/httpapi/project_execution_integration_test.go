@@ -34,6 +34,8 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+const fixtureLongSellingPointsGoal = "Draft two English selling points about capacity and material using only verified facts."
+
 type frozenSellingPlan struct {
 	aiworkbench.PlanningPort
 	prompt string
