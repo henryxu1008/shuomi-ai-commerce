@@ -729,9 +729,13 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				}
 				if !qwenEstimate {
 					var queued struct{ Conversation aiworkbench.Conversation }
-					require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), createBody, 200), &queued))
+					queuedBody := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+					code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), queuedBody)
+					require.NoError(t, err)
+					require.Equal(t, 200, code, string(raw))
+					require.NoError(t, json.Unmarshal(raw, &queued))
 					queuedKey := uuid.NewString()
-					queuedInput := aiworkbench.MessageInput{Content: message.Content, TaskSelection: &factsSelection, BudgetVersion: message.BudgetVersion}
+					queuedInput := message.input()
 					prepare, err := app.plan.Admission(actor, owner, queued.Conversation.ID, queuedInput)
 					require.NoError(t, err)
 					staged, _, err := app.store.AppendUser(actor, owner, queued.Conversation.ID, queuedKey, queuedInput, prepare)
@@ -739,10 +743,11 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 					require.Equal(t, aiworkbench.PlanningReadyToDispatch, staged.State)
 
 					original := a.config.Limits.Tokens
+					t.Cleanup(func() { a.config.Limits.Tokens = original })
 					a.config.Limits.Tokens = 1
 					before := snapshotOwnedChannelPointLedger(t, f.owner)
 					var result struct{ State aiworkbench.PlanningState }
-					raw := call("POST", workbenchChatBase+"/"+queued.Conversation.ID+"/messages", queuedKey, message, 200)
+					raw = call("POST", workbenchChatBase+"/"+queued.Conversation.ID+"/messages", queuedKey, message, 200)
 					a.config.Limits.Tokens = original
 					require.NoError(t, json.Unmarshal(raw, &result))
 					require.Equal(t, aiworkbench.PlanningFailedBeforeDispatch, result.State)
