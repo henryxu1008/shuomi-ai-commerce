@@ -128,10 +128,41 @@ func TestShopifyUploadRetainsDraftAndDoesNotResendUnknown(t *testing.T) {
 			if lost {
 				require.Equal(t, submission.ExecutionOutcomeUnknown, result.Status)
 				require.Empty(t, receipts.receipts)
+				_, err = uploader.readOriginalShopifyDraft(ctx, scope, saved.Source.ID, saved.Merchant.StoreID, result.AttemptID)
+				require.ErrorIs(t, err, record.ErrForbidden, "an unconfirmed creation cannot authorize a channel publication")
 			} else {
 				require.Equal(t, submission.ExecutionSucceeded, result.Status)
 				require.Equal(t, "gid://shopify/Product/57", result.Shopify.ID)
 				require.Equal(t, "DRAFT", result.Shopify.Status)
+
+				original, err := uploader.readOriginalShopifyDraft(ctx, scope, saved.Source.ID, saved.Merchant.StoreID, result.AttemptID)
+				require.NoError(t, err)
+				require.Equal(t, result.Shopify.ID, original.receipt.Shopify.ID)
+				require.Equal(t, saved.ID, original.target.ID)
+				require.Equal(t, 1, store.writes, "an existing draft is read without creating another one")
+
+				_, err = uploader.readOriginalShopifyDraft(ctx, scope, uuid.NewString(), saved.Merchant.StoreID, result.AttemptID)
+				require.ErrorIs(t, err, record.ErrConflict, "an existing product cannot authorize a different listing source")
+
+				binding := store.binding
+				store.binding.ConnectionRevision++
+				_, err = uploader.readOriginalShopifyDraft(ctx, scope, saved.Source.ID, saved.Merchant.StoreID, result.AttemptID)
+				require.ErrorIs(t, err, record.ErrConflict, "a changed installation must not inherit the original confirmation")
+				store.binding = binding
+
+				target := *saved
+				saved.EffectiveVersion++
+				_, err = uploader.readOriginalShopifyDraft(ctx, scope, saved.Source.ID, saved.Merchant.StoreID, result.AttemptID)
+				require.ErrorIs(t, err, record.ErrConflict, "an edited target must be reconciled with the originally confirmed draft")
+				*saved = target
+
+				other := scope
+				other.ActorID, other.MemberID = "actor-b", "member-b"
+				uploader.dependencies.Authorization.(*uploadAuth).scope = other
+				_, err = uploader.readOriginalShopifyDraft(ctx, other, saved.Source.ID, saved.Merchant.StoreID, result.AttemptID)
+				require.ErrorIs(t, err, record.ErrForbidden, "a same-organization member cannot publish using another member's receipt")
+				uploader.dependencies.Authorization.(*uploadAuth).scope = scope
+				require.Equal(t, 1, store.writes)
 			}
 			again, err := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
 			require.NoError(t, err)
