@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -86,6 +87,7 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 		ConnectionID: connection, CredentialReference: meta.Reference, Model: model, ServiceTier: "default", Version: "fixture-official-v1",
 		Purposes: []aicapability.Operation{plan, content}, ProductPlanningContract: aicapability.ProductPlanningSchemaVersion,
 		ProjectSellingPointsContract: aicapability.ProjectSellingPointsContractVersion, MaximumPromptTokens: 32 << 10, MaximumCompletionTokens: 512,
+		ProjectSellingPointsPlanSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(aicapability.ProjectSellingPointsFormat(plan)))),
 		TextCapacity: aicapability.TextCapacityEvidence{
 			Version: "fixture-official-dynamic-v1", PriceVersion: prices.Payload.PlatformPrices.Prices[0].Version,
 			EndpointDigest: meta.EndpointDigest, ValidUntil: now.Add(time.Hour).Unix(),

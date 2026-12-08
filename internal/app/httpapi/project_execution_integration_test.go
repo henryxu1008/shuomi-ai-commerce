@@ -489,7 +489,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			require.True(t, currentRoute.ProductPlanningReady)
 			require.True(t, currentRoute.ProjectSellingPointsPublished)
 			require.False(t, currentRoute.ProjectSellingPointsReady)
-			operation.Profile = aicapability.ModelProfile{PromptVersion: aicapability.ProjectSellingPointsPlanPromptVersion, OutputSchemaVersion: aicapability.ProjectSellingPointsPlanSchemaVersion}
+			operation.Profile = aicapability.ModelProfile{PromptVersion: aicapability.ProjectSellingPointsBriefPlanPromptVersion, OutputSchemaVersion: aicapability.ProjectSellingPointsPlanSchemaVersion}
 			_, err = resolver.Resolve(ctx, operation)
 			require.ErrorIs(t, err, governed.ErrNotDispatched)
 		}()

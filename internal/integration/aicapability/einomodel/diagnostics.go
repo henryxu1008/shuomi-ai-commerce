@@ -24,10 +24,13 @@ type textDiagnosticKey struct{}
 type TextValidationReason string
 
 const (
-	TextInvalidJSON   TextValidationReason = "invalid_json"
-	TextInvalidFields TextValidationReason = "invalid_fields"
-	TextInvalidMode   TextValidationReason = "invalid_mode"
-	TextInvalidText   TextValidationReason = "invalid_text"
+	TextInvalidJSON     TextValidationReason = "invalid_json"
+	TextInvalidFields   TextValidationReason = "invalid_fields"
+	TextInvalidMode     TextValidationReason = "invalid_mode"
+	TextInvalidText     TextValidationReason = "invalid_text"
+	TextEmpty           TextValidationReason = "empty_text"
+	TextOuterWhitespace TextValidationReason = "text_outer_whitespace"
+	TextTooLong         TextValidationReason = "text_too_long"
 )
 
 func (r TextValidationReason) Error() string { return ErrInvalid.Error() }
@@ -37,7 +40,7 @@ func (d *textDiagnostics) setOutputValidationReason(err error) {
 	var reason TextValidationReason
 	if errors.As(err, &reason) {
 		switch reason {
-		case TextInvalidJSON, TextInvalidFields, TextInvalidMode, TextInvalidText:
+		case TextInvalidJSON, TextInvalidFields, TextInvalidMode, TextInvalidText, TextEmpty, TextOuterWhitespace, TextTooLong:
 			d.set("validation_reason", string(reason))
 		}
 	}

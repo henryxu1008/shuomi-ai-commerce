@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -65,7 +66,8 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 			ConnectionID: connection, CredentialReference: metadata.Reference, Model: model, Version: "verified-planning-fixture",
 			ProductPlanningContract:      aicapability.ProductPlanningSchemaVersion,
 			ProjectSellingPointsContract: aicapability.ProjectSellingPointsContractVersion, Purposes: []aicapability.Operation{plan, content},
-			MaximumPromptTokens: 32_000, MaximumCompletionTokens: 2048, InputMicrosPerMillion: 1_000_000, OutputMicrosPerMillion: 2_000_000,
+			ProjectSellingPointsPlanSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(aicapability.ProjectSellingPointsFormat(plan)))),
+			MaximumPromptTokens:            32_000, MaximumCompletionTokens: 2048, InputMicrosPerMillion: 1_000_000, OutputMicrosPerMillion: 2_000_000,
 		})
 	}
 	require.NoError(t, qualified.ValidatePlatformTextEvidence(fixture.platform.TextEvidence))
