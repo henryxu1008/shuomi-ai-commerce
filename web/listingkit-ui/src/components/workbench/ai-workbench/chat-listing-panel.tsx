@@ -197,6 +197,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const savedDraft = draft && draft.sourceId===refs.sourceId && draft.storeId===refs.storeId ? draft : undefined;
   const adopted = review?.state==="applied" && review.input.product_key===source?.source.source.productKey ? review : undefined;
   const appliedReceipt = source?.adopted?.applyReceiptId ?? adopted?.proposal_id;
+  const needsTarget = !savedTarget || Boolean(appliedReceipt && savedTarget.applyReceiptId!==appliedReceipt);
   const canManage = enabled && context.permissions.includes("workbench.supply.manage");
   const canSubmit = enabled && context.permissions.includes("workbench.listing.submit");
   const blocked = busy || savingReference || reviewLocked || !!command.pending || command.busy || !command.ready || !ready || !canManage;
@@ -299,10 +300,11 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         if (await remember({storeId:refs.storeId})) {setSelected(undefined);setReview(undefined);}
       })}>更换商品</Button> : null}
       {source?.contentChanged && !originalDraft ? <p role="status">商品资料已有变化。请从已保存商品重新选择当前版本，再准备刊登。</p> : null}
-      {source && !source.contentChanged && store && !originalDraft && !refs.planId ? <>
+      {source && !source.contentChanged && store && !originalDraft && (!refs.planId || needsTarget) ? <>
+        {refs.planId && needsTarget ? <p role="status">商品已采用新资料。请保存并重新核对 Shopify 草稿。</p> : null}
         <ShopifyDraftEditor key={JSON.stringify([source.source.id,store.id,savedTarget?.id,appliedReceipt])} scope={scope} source={source}
           storeId={store.id} storeName={store.name} existing={savedTarget} appliedProposal={adopted} command={command} disabled={blocked}/>
-        {savedTarget ? <Button disabled={blocked || !!appliedReceipt && savedTarget.applyReceiptId!==appliedReceipt}
+        {savedTarget && !refs.planId ? <Button disabled={blocked || needsTarget}
           onClick={()=>void run(createPlan)}>核对 Shopify 草稿资料</Button> : null}
       </> : null}
       {refs.planId && !originalDraft ? <UploadPlanPanel scope={scope} storePlatform="shopify" storeName={store?.name}

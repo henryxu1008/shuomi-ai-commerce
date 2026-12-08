@@ -228,7 +228,15 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	if d.shopifyPreviewOnly {
 		return listingModule{app: app, routes: listinghttp.ListingRoutes(app, binder.Bind), executionAuthorization: executionAuth}, nil
 	}
-	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{ShopifyGeneratedImages: d.shopifyGeneratedImages, Sources: sources, Products: effective, Assets: assets, Rules: rules, TemuRules: temuRules, TemuImages: imageProbe, TikTokRules: tiktokRules, TikTokImages: imageProbe, WalmartRules: walmartRules, WalmartImages: imageProbe, ShopifyStores: listingapp.OfficialShopifyExecutionStore{Access: access}, TikTokStores: listingapp.OfficialTikTokExecutionStore{Access: access}, WalmartStores: listingapp.OfficialWalmartExecutionStore{Access: access}, WalmartReadStores: walmartStores, Records: records, Authorization: executionAuth, Stores: listingapp.OfficialExecutionStore{Access: access}, TemuStores: listingapp.OfficialTemuExecutionStore{Access: access}, Images: imageProbe, Kernel: kernel, Intents: official, Receipts: official, ReviewGate: stageProjection.RequireUploadReady})
+	var currentShopifyContent func(context.Context, collection.Scope, record.TargetRecord, preparation.AuthorizedSource) error
+	if d.ShopifyChannelWindow != nil {
+		reader, ok := effective.(listingapp.EffectiveProductReader)
+		if !ok {
+			return empty, preparation.ErrUnavailable
+		}
+		currentShopifyContent = reader.RequireCurrentShopifyContent
+	}
+	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{ShopifyCurrentContent: currentShopifyContent, ShopifyGeneratedImages: d.shopifyGeneratedImages, Sources: sources, Products: effective, Assets: assets, Rules: rules, TemuRules: temuRules, TemuImages: imageProbe, TikTokRules: tiktokRules, TikTokImages: imageProbe, WalmartRules: walmartRules, WalmartImages: imageProbe, ShopifyStores: listingapp.OfficialShopifyExecutionStore{Access: access}, TikTokStores: listingapp.OfficialTikTokExecutionStore{Access: access}, WalmartStores: listingapp.OfficialWalmartExecutionStore{Access: access}, WalmartReadStores: walmartStores, Records: records, Authorization: executionAuth, Stores: listingapp.OfficialExecutionStore{Access: access}, TemuStores: listingapp.OfficialTemuExecutionStore{Access: access}, Images: imageProbe, Kernel: kernel, Intents: official, Receipts: official, ReviewGate: stageProjection.RequireUploadReady})
 	if err != nil {
 		return empty, err
 	}

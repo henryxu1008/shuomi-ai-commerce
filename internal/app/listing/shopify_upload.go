@@ -186,6 +186,9 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 			return stop(submission.NoSendAccessRecheckFailed)
 		}
 	}
+	if err := s.requireCurrentShopifyContent(ctx, scope, saved, proof); err != nil {
+		return stop(submission.NoSendFactsChanged)
+	}
 	permitContext := ctx
 	if expanded {
 		deadline := writer.StartDeadline()
@@ -233,6 +236,9 @@ func (s *UploadService) shopifyDraftFacts(ctx context.Context, scope collection.
 	if err != nil {
 		return preparation.AuthorizedSource{}, asset.ApprovedAssetInventory{}, err
 	}
+	if err := s.requireCurrentShopifyContent(ctx, scope, saved, proof); err != nil {
+		return preparation.AuthorizedSource{}, asset.ApprovedAssetInventory{}, err
+	}
 	product, err := s.dependencies.Products.ReadEffectiveTargetProduct(ctx, proof, saved.EffectiveVersion, saved.ApplyReceiptID)
 	if err != nil || product.Identity.TenantID != scope.OrganizationID || product.Identity.ProductKey != saved.Source.Source.ProductKey ||
 		product.Version != saved.EffectiveVersion || collection.Digest(product.Snapshot) != saved.ProductHash {
@@ -253,6 +259,13 @@ func (s *UploadService) shopifyDraftFacts(ctx context.Context, scope collection.
 		return preparation.AuthorizedSource{}, asset.ApprovedAssetInventory{}, record.ErrNotReady
 	}
 	return proof, inventory, nil
+}
+
+func (s *UploadService) requireCurrentShopifyContent(ctx context.Context, scope collection.Scope, saved record.TargetRecord, proof preparation.AuthorizedSource) error {
+	if s == nil || s.dependencies.ShopifyCurrentContent == nil {
+		return nil
+	}
+	return s.dependencies.ShopifyCurrentContent(ctx, scope, saved, proof)
 }
 
 func shopifyNotSent(recordID, attemptID string) UploadResult {

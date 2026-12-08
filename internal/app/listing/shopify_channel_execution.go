@@ -62,8 +62,7 @@ func (s *ShopifyChannelPublicationService) sendPhase(ctx context.Context, origin
 	if err != nil || writer == nil || before.ProductID != p.ProductID || before.Published || before.Active != (kind == submission.ShopifyChannelKind) {
 		return stop(submission.NoSendFactsChanged)
 	}
-	current, _, err := s.Upload.shopifyDraftFacts(call, root.Owner, original.target)
-	if err != nil || s.Upload.channelDraftContentCurrent(call, root.Owner, original.target, current) != nil {
+	if _, _, err := s.Upload.shopifyDraftFacts(call, root.Owner, original.target); err != nil {
 		return stop(submission.NoSendFactsChanged)
 	}
 	deadline := writer.StartDeadline()
