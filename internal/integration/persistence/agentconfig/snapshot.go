@@ -61,12 +61,13 @@ func validTextConfigurationRequest(id string, request agent.Request) bool {
 }
 
 func validProjectSellingPointsConfiguration(id string, request agent.Request, profile aicapability.ModelProfile, baseID string, template *agentconfig.TemplateRef) bool {
-	if request.ContentSelection.SellingPointsCount == 0 && request.PromptVersion != aicapability.ProjectSellingPointsContentPromptVersion &&
+	if request.ContentSelection.SellingPointsCount == 0 && !aicapability.IsProjectSellingPointsContentPrompt(request.PromptVersion) &&
 		!profile.HasProjectSellingPointsVersion() {
 		return true
 	}
 	return id == agentconfig.ContentAgentID && agentconfig.SharedProjectSellingPoints(request) &&
-		profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision && baseID == "" && template == nil
+		profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision &&
+		profile.PromptVersion == request.PromptVersion && baseID == "" && template == nil
 }
 
 func snapshotQuery(db *gorm.DB, s agent.Scope, r agent.Request, agentID string) *gorm.DB {

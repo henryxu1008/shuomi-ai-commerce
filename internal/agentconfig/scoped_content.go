@@ -15,7 +15,7 @@ func IsShortDescriptionPilotPrompt(prompt string) bool {
 func ValidContentPrompt(prompt string, ref agent.WorkbenchContextRef) bool {
 	return ref.Absent() && (prompt == ContentPromptVersion || prompt == BailianContentPromptVersion) ||
 		ref.Valid() && (prompt == ScopedContentPromptVersion || prompt == BailianScopedContentPromptVersion || IsBailianProjectSellingPointsPrompt(prompt) ||
-			prompt == aicapability.ProjectSellingPointsContentPromptVersion || prompt == ShortDescriptionPilotPromptVersion)
+			aicapability.IsProjectSellingPointsContentPrompt(prompt) || prompt == ShortDescriptionPilotPromptVersion)
 }
 
 func IsBailianContentPrompt(prompt string) bool {
@@ -89,7 +89,7 @@ func ScopedContentProfileForPrompt(profile aicapability.ModelProfile, prompt str
 
 // SharedProjectSellingPoints identifies the confirmed exact-count project contract.
 func SharedProjectSellingPoints(request agent.Request) bool {
-	return request.PromptVersion == aicapability.ProjectSellingPointsContentPromptVersion &&
+	return aicapability.IsProjectSellingPointsContentPrompt(request.PromptVersion) &&
 		request.ManualReviewOnly && request.ContentSelection.SellingPointsOnly() &&
 		request.ContentSelection.SellingPointsCount != 0 && request.ContentSelection.TargetLanguage == "en-US" &&
 		request.WorkbenchContextRef.Valid() && request.Binding.ContextKind == "own_product" &&

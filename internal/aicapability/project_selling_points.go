@@ -5,7 +5,8 @@ const (
 	ProjectSellingPointsContractVersion          = "project-selling-points-v1"
 	ProjectSellingPointsBriefPlanPromptVersion   = "project-selling-points-plan-context-v2"
 	ProjectSellingPointsPlanSchemaVersion        = "project-selling-points-plan-decision-v2"
-	ProjectSellingPointsContentPromptVersion     = "project-selling-points-content-context-v1"
+	ProjectSellingPointsContentPromptVersion     = "project-selling-points-content-context-v2"
+	ProjectSellingPointsContentPromptV1          = "project-selling-points-content-context-v1"
 	ProjectSellingPointsContentSchemaVersion     = "project-selling-points-content-decision-v1"
 	retiredProjectSellingPointsPlanPromptVersion = "project-selling-points-plan-context-v1"
 	retiredProjectSellingPointsPlanSchemaVersion = "project-selling-points-plan-decision-v1"
@@ -28,16 +29,20 @@ func (p ModelProfile) ProjectSellingPointsOperation() Operation {
 	switch {
 	case p.PromptVersion == ProjectSellingPointsBriefPlanPromptVersion && p.OutputSchemaVersion == ProjectSellingPointsPlanSchemaVersion:
 		return OperationAIWorkbenchChatPlan
-	case p.PromptVersion == ProjectSellingPointsContentPromptVersion && p.OutputSchemaVersion == ProjectSellingPointsContentSchemaVersion:
+	case IsProjectSellingPointsContentPrompt(p.PromptVersion) && p.OutputSchemaVersion == ProjectSellingPointsContentSchemaVersion:
 		return OperationProductContentDecision
 	}
 	return ""
 }
 
 func (p ModelProfile) HasProjectSellingPointsVersion() bool {
-	return p.PromptVersion == ProjectSellingPointsBriefPlanPromptVersion || p.PromptVersion == ProjectSellingPointsContentPromptVersion ||
+	return p.PromptVersion == ProjectSellingPointsBriefPlanPromptVersion || IsProjectSellingPointsContentPrompt(p.PromptVersion) ||
 		p.PromptVersion == retiredProjectSellingPointsPlanPromptVersion || p.OutputSchemaVersion == retiredProjectSellingPointsPlanSchemaVersion ||
 		p.OutputSchemaVersion == ProjectSellingPointsPlanSchemaVersion || p.OutputSchemaVersion == ProjectSellingPointsContentSchemaVersion
+}
+
+func IsProjectSellingPointsContentPrompt(prompt string) bool {
+	return prompt == ProjectSellingPointsContentPromptVersion || prompt == ProjectSellingPointsContentPromptV1
 }
 
 // IsRetiredProjectSellingPointsPlan identifies stored planning receipts for readback.

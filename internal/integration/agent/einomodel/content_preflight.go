@@ -41,7 +41,7 @@ func boundedContentPrompt(in agent.ModelInput, evidence []boundedContentEvidence
 
 func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewproposal.ContentSelection) (string, error) {
 	if profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision {
-		return sharedProjectSellingPointsInstructions(selection.SellingPointsCount), nil
+		return sharedProjectSellingPointsInstructions(selection.SellingPointsCount, profile.PromptVersion), nil
 	}
 	system := bailianBoundedContentSystem
 	if !agentconfig.IsBailianContentPrompt(profile.PromptVersion) {
@@ -125,7 +125,7 @@ func CheckProductTaskInputLowerBound(identity agent.ExecutionIdentity, profile a
 	}
 	if profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision {
 		// The only supported counts, 1 and 2, serialize to the same width.
-		system = sharedProjectSellingPointsInstructions(1)
+		system = sharedProjectSellingPointsInstructions(1, profile.PromptVersion)
 	}
 	type requiredInput struct {
 		History []boundedContentEvidence
@@ -178,7 +178,7 @@ func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, binding ag
 	}
 	system := projectSellingPointsInstructions(policy)
 	if shared {
-		system = sharedProjectSellingPointsInstructions(selection.SellingPointsCount)
+		system = sharedProjectSellingPointsInstructions(selection.SellingPointsCount, profile.PromptVersion)
 	}
 	input := aicapability.TextInputIdentity{
 		OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID,

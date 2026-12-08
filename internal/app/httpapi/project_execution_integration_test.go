@@ -35,6 +35,8 @@ import (
 )
 
 const fixtureLongSellingPointsGoal = "Draft two English selling points about capacity and material using only verified facts."
+const fixtureSellingPointCapacity = "A 600 mL bottle for people who want a clearly stated capacity when choosing how much of their drink to bring along."
+const fixtureSellingPointMaterial = "A stainless steel body for shoppers who want the material clearly identified when comparing bottles for everyday use."
 
 type frozenSellingPlan struct {
 	aiworkbench.PlanningPort
@@ -294,6 +296,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.NoError(t, err)
 				execution := executionSnapshot.Profile
 				require.Equal(t, aicapability.OperationProductContentDecision, execution.ProjectSellingPointsOperation())
+				require.Equal(t, aicapability.ProjectSellingPointsContentPromptVersion, execution.PromptVersion)
 				require.Equal(t, planning.ModelID, execution.ModelID)
 				if dynamic {
 					require.Equal(t, route.TextCapacity, planningSnapshot.Budget.Capacity)
@@ -347,6 +350,9 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				var points []string
 				require.NoError(t, json.Unmarshal([]byte(review.Content.After[0].Value), &points))
 				require.Len(t, points, count)
+				if estimated {
+					require.Equal(t, []string{fixtureSellingPointCapacity, fixtureSellingPointMaterial}[:count], points)
+				}
 				require.Zero(t, review.Content.Selection.SellingPointsCount)
 				base = originalBase
 			}

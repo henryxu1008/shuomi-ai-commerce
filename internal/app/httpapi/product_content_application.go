@@ -188,20 +188,20 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	return a, err
 }
 
-func (a *productAgentApplication) projectSellingPointsProfile(ctx context.Context, org string) (aicapability.ModelProfile, error) {
+func (a *productAgentApplication) projectSellingPointsProfile(ctx context.Context, org, prompt string) (aicapability.ModelProfile, error) {
 	if a.titleRoutes == nil {
 		return aicapability.ModelProfile{}, agent.ErrUnavailable
 	}
 	route, err := a.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org,
 		Operation: aicapability.OperationProductContentDecision, Profile: aicapability.ModelProfile{
-			PromptVersion: aicapability.ProjectSellingPointsContentPromptVersion, OutputSchemaVersion: aicapability.ProjectSellingPointsContentSchemaVersion,
+			PromptVersion: prompt, OutputSchemaVersion: aicapability.ProjectSellingPointsContentSchemaVersion,
 		}})
 	return route.Profile, err
 }
 
 func (a *productAgentApplication) currentWorkbenchExecutionProfile(ctx context.Context, org, prompt string, ref agent.WorkbenchContextRef) (aicapability.ModelProfile, error) {
-	if prompt == aicapability.ProjectSellingPointsContentPromptVersion {
-		return a.projectSellingPointsProfile(ctx, org)
+	if aicapability.IsProjectSellingPointsContentPrompt(prompt) {
+		return a.projectSellingPointsProfile(ctx, org, prompt)
 	}
 	profile, err := a.selectTitleProfile(ctx, org)
 	if !ref.Absent() {

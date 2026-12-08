@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/sirupsen/logrus"
 	logtest "github.com/sirupsen/logrus/hooks/test"
@@ -41,6 +42,33 @@ func TestModelActionStrictRejectionDistinguishesProtocolFailures(t *testing.T) {
 	}
 }
 
+func TestSharedProjectSellingPointsUseReviewTextBound(t *testing.T) {
+	point := strings.Repeat("𠮷", 1024)
+	encode := func(value string) string {
+		raw, err := json.Marshal(sellingPointsOutput{
+			Mode: "PROPOSE", SellingPoints: []string{value}, EvidenceIDs: []string{aicapability.ProjectSellingPointsSourceAlias}, Unresolved: []string{},
+		})
+		require.NoError(t, err)
+		return string(raw)
+	}
+	raw := encode(point)
+	action, err := decodeProjectSellingPointsForCount(raw, 1, aicapability.ProjectSellingPointsContentPromptVersion)
+	require.NoError(t, err)
+	var points []string
+	require.NoError(t, json.Unmarshal([]byte(action.Candidate.Changes[0].Value), &points))
+	require.Equal(t, []string{point}, points)
+
+	_, err = decodeProjectSellingPointsForCount(encode(point+"a"), 1, aicapability.ProjectSellingPointsContentPromptVersion)
+	require.ErrorIs(t, err, governed.ErrInvalid)
+	_, err = decodeProjectSellingPointsForCount(raw, 1, aicapability.ProjectSellingPointsContentPromptV1)
+	var rejection *actionOutputError
+	require.ErrorAs(t, err, &rejection)
+	require.Equal(t, "item_too_long", rejection.Reason)
+
+	require.Contains(t, sharedProjectSellingPointsInstructions(1, aicapability.ProjectSellingPointsContentPromptV1), "Each point is at most 96 characters.")
+	require.NotContains(t, sharedProjectSellingPointsInstructions(1, aicapability.ProjectSellingPointsContentPromptVersion), "96")
+}
+
 func TestShortProjectSellingPointsEnforceFrozenCount(t *testing.T) {
 	for _, tc := range []struct {
 		name, raw string
@@ -54,7 +82,7 @@ func TestShortProjectSellingPointsEnforceFrozenCount(t *testing.T) {
 		{"insufficient facts", `{"mode":"INTERRUPT","selling_points":[],"evidence_ids":[],"unresolved":["Not enough verified facts"]}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			action, err := decodeProjectSellingPointsForCount(tc.raw, 2)
+			action, err := decodeProjectSellingPointsForCount(tc.raw, 2, "")
 			if tc.accepted {
 				require.NoError(t, err)
 				require.NotEmpty(t, action.Kind)
