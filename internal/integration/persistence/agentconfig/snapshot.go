@@ -125,7 +125,7 @@ func validDynamicContentConfiguration(id string, request agent.Request, capacity
 	return capacity == (aicapability.TextCapacityEvidence{}) || capacity.Valid() && id == agentconfig.ContentAgentID &&
 		request.WorkbenchContextRef.Valid() && request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() &&
 		(request.ContentSelection.DescriptionOnly() ||
-			request.BudgetVersion == aicapability.AuthorizedTextBudgetVersion && request.ContentSelection.TitleOnly() ||
+			request.ContentSelection.TitleOnly() && (!capacity.UsesEstimate() || request.BudgetVersion == aicapability.AuthorizedTextBudgetVersion) ||
 			request.ContentSelection.SellingPointsOnly() && agentconfig.SharedProjectSellingPoints(request))
 }
 

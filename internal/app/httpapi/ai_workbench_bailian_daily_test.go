@@ -265,9 +265,10 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			require.Equal(t, 280, wire.MaxOutput)
 			wire.MaxOutput = 400 // Reuse the existing planning fixture response.
 		}
-		if dynamicBudget && (strings.Contains(wire.Input, "按已保存规格拟写英文描述") || strings.Contains(wire.Input, "根据已选资料拟写英文标题") && estimatedBudget) {
+		if dynamicBudget && (strings.Contains(wire.Input, "按已保存规格拟写英文描述") ||
+			strings.Contains(wire.Input, "根据已选资料拟写英文标题") && strings.Contains(wire.Input, "Saved crew neck shirt")) {
 			require.Equal(t, 280, wire.MaxOutput)
-			wire.MaxOutput = 500 // Reuse the existing description fixture response.
+			wire.MaxOutput = 500 // Reuse the existing content fixture response.
 		}
 		expectedEffort := "medium"
 		if shortBusiness && (wire.MaxOutput == 2048 || wire.MaxOutput == 400 && !strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`)) {

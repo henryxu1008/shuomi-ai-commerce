@@ -630,29 +630,42 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				require.Len(t, result.Content.After, 1)
 				require.Equal(t, "description", result.Content.After[0].Field)
 				require.Equal(t, baselineCalls+2, calls.Load())
+				titleSelection := factsSelection
+				titleSelection.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
+				titleRequest := workbenchMessageBody{
+					Content:       "Plan an English title for the saved crew neck shirt.",
+					TaskSelection: &titleSelection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion,
+				}
+				var titleConversation struct{ Conversation aiworkbench.Conversation }
+				titleCreateBody := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+				titleCode, titleRaw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), titleCreateBody)
+				require.NoError(t, err)
+				require.Equal(t, 200, titleCode, string(titleRaw))
+				require.NoError(t, json.Unmarshal(titleRaw, &titleConversation))
+				titlePath := workbenchChatBase + "/" + titleConversation.Conversation.ID
+				var titlePlan struct{ ProposalID string }
+				require.NoError(t, json.Unmarshal(call("POST", titlePath+"/messages", uuid.NewString(), titleRequest, 200), &titlePlan))
+				require.NotEmpty(t, titlePlan.ProposalID)
+				saveTitle := titlePath + "/proposals/" + titlePlan.ProposalID + "/confirm"
+				var titleTask struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(call("POST", saveTitle, uuid.NewString(), nil, 200), &titleTask))
+				require.True(t, titleTask.Task.CanReview, titleTask.Task.Reason)
+				frozenTitle, err := app.store.GetTask(actor, owner, titleTask.Task.ID)
+				require.NoError(t, err)
+				titleConfig, err := a.configuration.LoadSnapshot(actor, agent.Scope{OrganizationID: "B", ActorID: "admin"}, frozenTitle.ConfigurationSnapshotRef)
+				require.NoError(t, err)
+				require.True(t, titleConfig.Request.ContentSelection.TitleOnly())
+				require.Equal(t, model.Budget.Capacity, titleConfig.DynamicTextCapacity)
+				require.Equal(t, qwenEstimate, titleConfig.DynamicTextCapacity.UsesEstimate())
+				require.Equal(t, baselineCalls+4, calls.Load())
+				var titleReview struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+titleTask.Task.ID+"/review", uuid.NewString(), nil, 200), &titleReview))
+				titleResult := titleCall(t, server, "GET", titleBasePath+"/"+titleReview.Task.ReviewID, "admin", "B", "", "", 200)
+				require.Equal(t, "pending", titleResult.State)
+				require.NotNil(t, titleResult.Content)
+				require.Len(t, titleResult.Content.After, 1)
+				require.Equal(t, "title", titleResult.Content.After[0].Field)
 				if qwenEstimate {
-					titleSelection := factsSelection
-					titleSelection.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
-					titleRequest := workbenchMessageBody{
-						Content:       "Plan an English title for the saved crew neck shirt.",
-						TaskSelection: &titleSelection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion,
-					}
-					var titleConversation struct{ Conversation aiworkbench.Conversation }
-					titleCreateBody := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
-					titleCode, titleRaw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), titleCreateBody)
-					require.NoError(t, err)
-					require.Equal(t, 200, titleCode, string(titleRaw))
-					require.NoError(t, json.Unmarshal(titleRaw, &titleConversation))
-					titlePath := workbenchChatBase + "/" + titleConversation.Conversation.ID
-					var titlePlan struct{ ProposalID string }
-					require.NoError(t, json.Unmarshal(call("POST", titlePath+"/messages", uuid.NewString(), titleRequest, 200), &titlePlan))
-					require.NotEmpty(t, titlePlan.ProposalID)
-					saveTitle := titlePath + "/proposals/" + titlePlan.ProposalID + "/confirm"
-					var titleTask struct{ Task workbenchTaskView }
-					require.NoError(t, json.Unmarshal(call("POST", saveTitle, uuid.NewString(), nil, 200), &titleTask))
-					require.True(t, titleTask.Task.CanReview, titleTask.Task.Reason)
-					require.Equal(t, baselineCalls+4, calls.Load())
-
 					// Simulate an acknowledged business confirmation followed by a
 					// restart before the original Agent Run has been claimed.
 					startKey := uuid.NewString()
