@@ -11,6 +11,8 @@ Follow [Issue-driven development V1](https://github.com/qq550723504/shuomi-ai-co
 - Parent Issue / slice (if applicable):
 - Scope owner / implementing session / independent Reviewer:
 - Acceptance covered by this PR; remaining slices or dependencies:
+- Goal alignment: approved parent outcome / current user-visible result; explain any mismatch or narrower acceptance sample (do not promote sample constraints into product requirements).
+- Reuse / simplest viable path: existing owner and component reused; explain only material new abstractions, special cases, extra model calls or user steps and why needed. Routine bounded changes: one short sentence or N/A with reason.
 
 | Issue acceptance criterion | Evidence / result | Verified SHA | Remaining limitation or blocker |
 | --- | --- | --- | --- |
@@ -70,6 +72,7 @@ Maintain rolling evidence here, not in repository commits. Historical evidence i
 - Remaining blockers: missing condition / owner / unblock condition / level (start, slice, merge, rollout), or none:
 
 - [ ] Independent review examined the full slice diff and applicable call paths, including sibling success/failure paths and platform branches; resolved threads, green CI or a completed review alone are not full acceptance.
+- [ ] Within the existing review, check the actual user outcome, approved scope/non-goals, test sample vs. product constraint, and unnecessary complexity or repeated implementation. Cite relevant evidence or N/A with reason; classify concrete findings using the existing rules. Do not add another review round or gate for this checklist.
 - [ ] No duplicate review was triggered for an already-running review of the same SHA; final reviewed SHA is recorded and old Security Review is not presented as current approval.
 
 # Merge and Production Authority
