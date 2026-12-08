@@ -525,10 +525,13 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		EstimatedSettlement: p.quote.Estimate != (aicapability.TextEstimate{}),
 		Reference:           p.quote.InputHash, BudgetMicropoints: p.text.Budget.PointsRemaining}
 	if p.upper.Tokens > snapshot.Request.Limits.Tokens {
+		if snapshot.Request.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion {
+			return p, agent.ErrContentQuoteLimit
+		}
 		return p, agent.ErrUnavailable
 	}
 	if !p.upper.UsageOnly && p.upper.CostMicros > snapshot.Request.Limits.CostMicros {
-		if directOwnTitle {
+		if directOwnTitle || snapshot.Request.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion {
 			return p, agent.ErrContentQuoteLimit
 		}
 		return p, agent.ErrUnavailable

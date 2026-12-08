@@ -626,6 +626,15 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				require.Equal(t, executionModel.Capacity, snapshot.DynamicTextCapacity)
 				if qwenEstimate {
 					require.Equal(t, proposal.ExecutionLimits, snapshot.Request.Limits, "the Run must enforce the same remainder shown before confirmation")
+				} else {
+					usage, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, command.PlannerInvocationID)
+					require.NoError(t, err)
+					require.True(t, usage.UsageKnown)
+					require.Positive(t, usage.TotalTokens)
+					require.Equal(t, aicapability.WorkbenchTaskBudgetVersion, snapshot.Request.BudgetVersion)
+					require.Equal(t, a.config.Limits.Tokens-int64(usage.TotalTokens), snapshot.Request.Limits.Tokens)
+					require.Equal(t, a.config.Limits.CostMicros-usage.EstimatedCostMicros, snapshot.Request.Limits.CostMicros)
+					require.Equal(t, a.config.Limits.ModelCalls-1, snapshot.Request.Limits.ModelCalls)
 				}
 				var reviewed struct{ Task workbenchTaskView }
 				require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+task.ID+"/review", uuid.NewString(), nil, 200), &reviewed))
@@ -716,6 +725,32 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 					before := snapshotOwnedChannelPointLedger(t, f.owner)
 					require.JSONEq(t, `{"code":"CONTENT_POINTS_INSUFFICIENT","messageAccepted":false}`, string(call("POST", path, uuid.NewString(), message, 409)))
 					require.Equal(t, baselineCalls+6, calls.Load())
+					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
+				}
+				if !qwenEstimate {
+					var queued struct{ Conversation aiworkbench.Conversation }
+					require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), createBody, 200), &queued))
+					queuedKey := uuid.NewString()
+					queuedInput := aiworkbench.MessageInput{Content: message.Content, TaskSelection: &factsSelection, BudgetVersion: message.BudgetVersion}
+					prepare, err := app.plan.Admission(actor, owner, queued.Conversation.ID, queuedInput)
+					require.NoError(t, err)
+					staged, _, err := app.store.AppendUser(actor, owner, queued.Conversation.ID, queuedKey, queuedInput, prepare)
+					require.NoError(t, err)
+					require.Equal(t, aiworkbench.PlanningReadyToDispatch, staged.State)
+
+					original := a.config.Limits.Tokens
+					a.config.Limits.Tokens = 1
+					before := snapshotOwnedChannelPointLedger(t, f.owner)
+					var result struct{ State aiworkbench.PlanningState }
+					raw := call("POST", workbenchChatBase+"/"+queued.Conversation.ID+"/messages", queuedKey, message, 200)
+					a.config.Limits.Tokens = original
+					require.NoError(t, json.Unmarshal(raw, &result))
+					require.Equal(t, aiworkbench.PlanningFailedBeforeDispatch, result.State)
+					row, err := app.store.GetCommand(actor, owner, queuedKey)
+					require.NoError(t, err)
+					require.Equal(t, staged.InputHash, row.InputHash)
+					require.Equal(t, staged.PlannerInvocationID, row.PlannerInvocationID)
+					require.Equal(t, baselineCalls+2, calls.Load())
 					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
 				}
 				return
@@ -1276,10 +1311,11 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			if err != nil {
 				return prepared, err
 			}
-			var profile aicapability.ModelProfile
-			if err = json.Unmarshal(prepared.ModelProfile, &profile); err != nil {
+			snapshot, err := aicapability.DecodeTextProfileSnapshot(prepared.ModelProfile)
+			if err != nil {
 				return prepared, err
 			}
+			profile := snapshot.Profile
 			profile.PromptVersion = "ai-workbench-chat-plan-v3"
 			prepared.ModelProfile, err = json.Marshal(profile)
 			return prepared, err
@@ -1566,8 +1602,9 @@ func checkSharedPlanningCommand(t *testing.T, ctx context.Context, app *aiWorkbe
 	command, err := app.store.GetCommand(ctx, scope, key)
 	require.NoError(t, err)
 	require.Equal(t, aiworkbench.PlanningComplete, command.State)
-	var profile aicapability.ModelProfile
-	require.NoError(t, json.Unmarshal(command.ModelProfile, &profile))
+	snapshot, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+	require.NoError(t, err)
+	profile := snapshot.Profile
 	require.True(t, profile.UsesProductPlanning())
 	require.Equal(t, model, profile.ModelID)
 	proposal, err := app.store.GetProposal(ctx, scope, id)

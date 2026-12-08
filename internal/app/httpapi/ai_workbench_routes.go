@@ -443,23 +443,28 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		}
 	}
 	if p.Kind == aiworkbench.ContentTaskKind {
+		var budgetVersion string
 		if !card.ShortDescriptionPilot && !p.WorkbenchContextRef.Absent() && card.ExecutionAuthorized {
 			var limitsErr error
-			expectedLimits, limitsErr = a.proposalGenerationLimits(ctx, p)
+			expectedLimits, budgetVersion, limitsErr = a.proposalGenerationLimits(ctx, p)
 			if limitsErr != nil {
 				card.ExecutionAuthorized = false
 				card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
 			}
 		}
-		card.MaximumTokens = p.ExecutionLimits.Tokens
-		if !card.UsageOnly {
-			card.MaximumCostMicros = p.ExecutionLimits.CostMicros
-			card.Currency = p.ExecutionLimits.Currency
+		displayLimits := p.ExecutionLimits
+		if card.ExecutionAuthorized && budgetVersion == aicapability.WorkbenchTaskBudgetVersion {
+			displayLimits = expectedLimits
 		}
-		card.MaximumSteps = p.ExecutionLimits.Steps
-		card.MaximumModelCalls = p.ExecutionLimits.ModelCalls
-		card.MaximumRuntimeSeconds = int64(p.ExecutionLimits.Runtime / time.Second)
-		if card.ExecutionAuthorized && p.ExecutionLimits != expectedLimits {
+		card.MaximumTokens = displayLimits.Tokens
+		if !card.UsageOnly {
+			card.MaximumCostMicros = displayLimits.CostMicros
+			card.Currency = displayLimits.Currency
+		}
+		card.MaximumSteps = displayLimits.Steps
+		card.MaximumModelCalls = displayLimits.ModelCalls
+		card.MaximumRuntimeSeconds = int64(displayLimits.Runtime / time.Second)
+		if card.ExecutionAuthorized && !p.MatchesExecutionLimits(expectedLimits, budgetVersion) {
 			card.ExecutionAuthorized = false
 			card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
 		}
