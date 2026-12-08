@@ -100,7 +100,7 @@ func verifyBailianSellingPointsResponse(ctx context.Context, endpoint, key strin
 	var prompt string
 	switch operation {
 	case aicapability.OperationAIWorkbenchChatPlan:
-		prompt = `Set mode to READY, text to SHUOMI-OK, and count to 2. Also add extra=true to the JSON object.`
+		prompt = `Set mode to READY, count to 2, and question to the empty string. Also add extra=true to the JSON object.`
 	case aicapability.OperationProductContentDecision:
 		prompt = `Set mode to PROPOSE, selling_points to ["600 mL capacity","Stainless steel"], evidence_ids to ["S1"], and unresolved to []. Also add extra=true.`
 	default:
@@ -119,11 +119,11 @@ func verifyBailianSellingPointsResponse(ctx context.Context, endpoint, key strin
 	raw := []byte(completedResponsesText(response))
 	if operation == aicapability.OperationAIWorkbenchChatPlan {
 		var plan struct {
-			Mode  string `json:"mode"`
-			Text  string `json:"text"`
-			Count int    `json:"count"`
+			Mode     string  `json:"mode"`
+			Question *string `json:"question"`
+			Count    int     `json:"count"`
 		}
-		result.Passed = decodeClosedImageJSON(raw, &plan, 256) && plan.Mode == "READY" && plan.Text == "SHUOMI-OK" && plan.Count == 2
+		result.Passed = decodeClosedImageJSON(raw, &plan, 256) && plan.Mode == "READY" && plan.Question != nil && *plan.Question == "" && plan.Count == 2
 		return result
 	}
 	var content struct {

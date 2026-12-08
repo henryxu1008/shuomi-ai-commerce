@@ -884,6 +884,9 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if err != nil {
 		return aiworkbench.PlanTerminal{}, err
 	}
+	if decision.Mode == aiworkbench.PlanReady && sharedSellingPoints {
+		decision.GoalSummary = "生成商品卖点"
+	}
 	terminal := aiworkbench.PlanTerminal{AssistantText: decision.AssistantText, Mode: decision.Mode, GoalSummary: decision.GoalSummary}
 	if decision.Mode == aiworkbench.PlanReady {
 		proposal, buildErr := p.buildProposalForSellingPoints(ctx, command, decision.GoalSummary, decision.SellingPointsCount)
@@ -1263,6 +1266,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if sharedSellingPoints {
 			current, err := a.projectSellingPointsProfile(ctx, i.TenantID, profile.PromptVersion)
 			if err != nil || current != profile || !managedProject || !manualOnly || p.ContentSelection.SellingPointsCount == 0 ||
+				profile.PromptVersion != aicapability.ProjectSellingPointsContentPromptVersion || p.WorkbenchContextRef.Contract != agent.WorkbenchProductTaskContextContract ||
 				!einoplanner.SupportsProjectSellingPointsPlanning(&frozen, aiworkbench.WorkScope{TaskSelection: p.Selection(),
 					TemplateID: p.TemplateID, TemplateRevision: p.TemplateRevision, KnowledgeBaseID: p.KnowledgeBaseID}) {
 				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale

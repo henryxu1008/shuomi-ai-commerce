@@ -652,7 +652,7 @@ func TestNewSharedProjectSellingPointsRequiresCompleteHistory(t *testing.T) {
 	require.Contains(t, prepared.Identity.Prompt, latest.Content)
 	require.Equal(t, projectSellingPointsBriefSystemPrompt, prepared.Identity.System)
 
-	require.Contains(t, prepared.Identity.System, "Use concise text")
+	require.Contains(t, prepared.Identity.System, "question empty")
 	require.Contains(t, prepared.Identity.System, "READY count 1 or 2")
 	require.Contains(t, prepared.Identity.System, "CLARIFY count 0")
 	retired := request
@@ -736,30 +736,30 @@ func TestSharedSellingPointsBriefDecisions(t *testing.T) {
 	profile.OutputSchemaVersion = aicapability.ProjectSellingPointsPlanSchemaVersion
 	prepared := Prepared{Identity: aicapability.TextInputIdentity{Profile: profile}}
 	for _, tc := range []struct {
-		mode   string
-		count  int
-		text   string
-		reason error
+		mode     string
+		count    int
+		question string
+		reason   error
 	}{
-		{"READY", 1, strings.Repeat("𠮷", 49), nil},
-		{"READY", 2, strings.Repeat("𠮷", 128), nil},
-		{"CLARIFY", 0, strings.Repeat("𠮷", 128), nil},
-		{"READY", 0, "Goal", einomodel.TextInvalidFields},
-		{"READY", 3, "Goal", einomodel.TextInvalidFields},
+		{"READY", 1, "", nil},
+		{"READY", 2, "", nil},
+		{"CLARIFY", 0, "需要一条还是两条？", nil},
+		{"READY", 0, "", einomodel.TextInvalidFields},
+		{"READY", 3, "", einomodel.TextInvalidFields},
 		{"CLARIFY", 1, "Question?", einomodel.TextInvalidFields},
-		{"CLARIFY", 0, strings.Repeat("𠮷", 128) + "a", einomodel.TextTooLong},
+		{"READY", 1, "Unexpected question?", einomodel.TextInvalidFields},
 	} {
-		raw, err := json.Marshal(map[string]any{"mode": tc.mode, "count": tc.count, "text": tc.text})
+		raw, err := json.Marshal(map[string]any{"mode": tc.mode, "count": tc.count, "question": tc.question})
 		require.NoError(t, err)
 		decision, err := (Planner{Text: projectStepFixtureGenerator(raw)}).Decide(context.Background(), prepared)
-		require.ErrorIs(t, err, tc.reason, "%s / %d / %d bytes", tc.mode, tc.count, len(tc.text))
+		require.ErrorIs(t, err, tc.reason, "%s / %d / %d bytes", tc.mode, tc.count, len(tc.question))
 		if tc.reason == nil {
 			require.Equal(t, aiworkbench.PlanMode(tc.mode), decision.Mode)
 			require.Equal(t, tc.count, decision.SellingPointsCount)
 			if decision.Mode == aiworkbench.PlanReady {
-				require.Equal(t, tc.text, decision.GoalSummary)
+				require.Empty(t, decision.GoalSummary)
 			} else {
-				require.Equal(t, tc.text, decision.AssistantText)
+				require.Equal(t, tc.question, decision.AssistantText)
 			}
 		}
 	}
@@ -777,10 +777,10 @@ func TestSharedSellingPointsBriefRejectsInvalidTextWithClosedReasons(t *testing.
 	}{
 		{"empty", "", "empty_text"},
 		{"whitespace", " goal ", "text_outer_whitespace"},
-		{"too long", strings.Repeat("𠮷", 128) + "a", "text_too_long"},
+		{"whitespace only", " ", "text_outer_whitespace"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, err := json.Marshal(map[string]any{"mode": "READY", "count": 1, "text": tc.text})
+			raw, err := json.Marshal(map[string]any{"mode": "CLARIFY", "count": 0, "question": tc.text})
 			require.NoError(t, err)
 			_, err = (Planner{Text: projectStepFixtureGenerator(raw)}).Decide(context.Background(), prepared)
 			require.ErrorIs(t, err, tc.want)

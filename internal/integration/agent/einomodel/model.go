@@ -399,7 +399,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		if estimated && (len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() || remaining != 1 || in.UserFeedback != "" || in.Validation != nil) {
 			return p, agent.ErrUnavailable
 		}
-		prompt, err = boundedContentPrompt(in, evidence, remaining, workContext, allowedTools, p.knowledge, p.skill)
+		prompt, err = boundedContentPrompt(p.profile.PromptVersion, in, evidence, remaining, workContext, allowedTools, p.knowledge, p.skill)
 	} else {
 		prompt, err = json.Marshal(struct {
 			WorkContext  any `json:",omitempty"`

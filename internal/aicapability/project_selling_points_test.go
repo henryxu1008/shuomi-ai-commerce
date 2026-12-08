@@ -16,13 +16,16 @@ func TestProjectSellingPointsUsesOnlyBoundedPlanFormat(t *testing.T) {
 		}
 	}
 	require.NoError(t, json.Unmarshal([]byte(ProjectSellingPointsFormat(OperationAIWorkbenchChatPlan)), &wire))
-	require.Equal(t, "string", wire.Format.Schema.Properties["text"]["type"])
-	require.Equal(t, float64(1), wire.Format.Schema.Properties["text"]["minLength"])
-	require.NotContains(t, wire.Format.Schema.Properties["text"], "maxLength")
+	require.Equal(t, "string", wire.Format.Schema.Properties["question"]["type"])
+	require.NotContains(t, wire.Format.Schema.Properties["question"], "minLength")
+	require.NotContains(t, wire.Format.Schema.Properties, "text")
 
 	current := ModelProfile{PromptVersion: ProjectSellingPointsBriefPlanPromptVersion, OutputSchemaVersion: ProjectSellingPointsPlanSchemaVersion}
 	require.Equal(t, OperationAIWorkbenchChatPlan, current.ProjectSellingPointsOperation())
-	current.OutputSchemaVersion = "project-selling-points-plan-decision-v1"
-	require.True(t, current.HasProjectSellingPointsVersion(), "retired requests must not enter ordinary planning")
-	require.Empty(t, current.ProjectSellingPointsOperation(), "the retired schema cannot dispatch")
+	for _, version := range []string{"v1", "v2"} {
+		retired := ModelProfile{PromptVersion: "project-selling-points-plan-context-" + version, OutputSchemaVersion: "project-selling-points-plan-decision-" + version}
+		require.True(t, retired.HasProjectSellingPointsVersion(), "retired requests must not enter ordinary planning")
+		require.True(t, retired.IsRetiredProjectSellingPointsPlan(), "stored old receipts must be readable")
+		require.Empty(t, retired.ProjectSellingPointsOperation(), "the retired schema cannot dispatch")
+	}
 }

@@ -20,7 +20,7 @@ func TestBailianProjectSellingPointsVerificationChecksBothWires(t *testing.T) {
 		op    aicapability.Operation
 		reply string
 	}{
-		{aicapability.OperationAIWorkbenchChatPlan, `{"mode":"READY","text":"SHUOMI-OK","count":2}`},
+		{aicapability.OperationAIWorkbenchChatPlan, `{"mode":"READY","count":2,"question":""}`},
 		{aicapability.OperationProductContentDecision, `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel"],"evidence_ids":["S1"],"unresolved":[]}`},
 	} {
 		t.Run(string(stage.op), func(t *testing.T) {
