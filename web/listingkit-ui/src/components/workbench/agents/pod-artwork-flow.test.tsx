@@ -79,3 +79,14 @@ it("identifies and opens the original artwork by its full run reference without 
  await screen.findByText("尚未开始生成");
  expect(fetch).toHaveBeenCalledWith(expect.stringContaining(`/runs/${runId}`),expect.anything());expect(post).not.toHaveBeenCalled();
 });
+
+
+it("allows a new start after an old fee-only command was left in the browser",async()=>{
+ const old={kind:"prepare",key:id,body:{contextId:id,theme:"旧图案",requirements:"水彩风格",expectedModeRevision:"0"}};
+ localStorage.setItem(`resource.pending:${JSON.stringify([scope.userId,scope.organizationId,"pod-artwork"])}`,JSON.stringify(old));
+ mount();
+ const generate=await screen.findByRole("button",{name:"生成一张图案"});
+ await waitFor(()=>expect(generate).toBeEnabled());
+ expect(screen.queryByRole("button",{name:"重试同一请求"})).toBeNull();
+ expect(post).not.toHaveBeenCalled();
+});

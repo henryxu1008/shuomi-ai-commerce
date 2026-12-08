@@ -1015,7 +1015,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		historical := *chat.service
 		historical.Plan = frozenSellingPlan{chat.service.Plan, agentconfig.BailianProjectSellingPointsPromptVersion}
 		legacyCommand, err := historical.Message(actor, workbenchScope, legacyChat, uuid.NewString(),
-			aiworkbench.MessageInput{Content: "核验历史英文卖点方案", TaskSelection: &selection})
+			aiworkbench.MessageInput{Content: "核验历史英文卖点方案", TaskSelection: &selection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion})
 		require.NoError(t, err)
 		require.NotEmpty(t, legacyCommand.ProposalID)
 		legacyPath := workbenchChatBase + "/" + legacyChat + "/proposals/" + legacyCommand.ProposalID + "/confirm"
@@ -1041,7 +1041,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		unknownChat := strings.TrimPrefix(unknownLink, "/workbench/ai/chat/")
 		historical.Plan = frozenSellingPlan{chat.service.Plan, agentconfig.BailianProjectTwoShortSellingPointsPromptVersion}
 		unknownCommand, err := historical.Message(actor, workbenchScope, unknownChat, uuid.NewString(),
-			aiworkbench.MessageInput{Content: "核验卖点回执待定", TaskSelection: &selection})
+			aiworkbench.MessageInput{Content: "核验卖点回执待定", TaskSelection: &selection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion})
 		require.NoError(t, err)
 		require.NotEmpty(t, unknownCommand.ProposalID)
 		unknownPath := workbenchChatBase + "/" + unknownChat + "/proposals/" + unknownCommand.ProposalID + "/confirm"

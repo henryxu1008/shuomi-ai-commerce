@@ -128,4 +128,10 @@ func TestArtworkStartUsesOneAdmissionAndKeepsRecoveryReadOnly(t *testing.T) {
 	require.Equal(t, original.Run.ImageAdmission, replayed.Run.ImageAdmission)
 	require.Equal(t, 1, config.admissions)
 	require.Equal(t, workflows.starts[0], workflows.starts[1])
+	changed = input
+	changed.ContextID = "different-context"
+	_, err = service.StartArtwork(ctx, changed)
+	require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
+	require.Equal(t, 1, config.admissions)
+	require.Len(t, workflows.starts, 2)
 }

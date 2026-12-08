@@ -625,7 +625,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 						AND l.organization_id = m.organization_id AND l.member_id = m.member_id
 						AND m.month_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date`, identity.EffectiveMemberID).Error)
 					before := snapshotOwnedChannelPointLedger(t, f.owner)
-					require.JSONEq(t, `{"code":"CONTENT_POINTS_INSUFFICIENT","messageAccepted":false}`, string(call("POST", path+"/messages", uuid.NewString(), message, 409)))
+					require.JSONEq(t, `{"code":"CONTENT_POINTS_INSUFFICIENT","messageAccepted":false}`, string(call("POST", path, uuid.NewString(), message, 409)))
 					require.Equal(t, baselineCalls+4, calls.Load())
 					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
 				}

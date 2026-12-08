@@ -2101,16 +2101,21 @@ it("keeps one listing panel when a general conversation also mounts public searc
 
 
 it("retires stored fee approvals without replaying or blocking the conversation",async()=>{
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ const subject={kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"};
  const pendingKey="ai-workbench:pending-message-v2:"+JSON.stringify(["user-a","org-a",conversationId]);
- sessionStorage.setItem(pendingKey,JSON.stringify({key:operationId,body:{content:"原商品需求",operationId,targetPlatform:"amazon",estimateConfirmation:"old-signature"},route:"message",owner:{userId:"user-a",organizationId:"org-a"},conversationId}));
+ sessionStorage.setItem(pendingKey,JSON.stringify({key:operationId,body:{content:"原商品需求",taskSelection:{subject,capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true}},estimateConfirmation:{quote:"retired-signature"}},route:"message",owner:{userId:"user-a",organizationId:"org-a"},conversationId}));
  fixture.request.mockImplementation(async ({route})=>{
   if(route==="conversation-read")return {conversation,messages:[],proposals:[],before:""};
   throw new AIWorkbenchError("OUTCOME_UNKNOWN");
  });
- render(tree());
+ const view=render(tree());
  await screen.findByText(/原费用确认已失效/);
  expect(screen.getByLabelText("需求")).toHaveValue("原商品需求");
  expect(screen.queryByRole("button",{name:"重试同一消息"})).toBeNull();
  expect(sessionStorage.getItem(pendingKey)).toBeNull();
+ view.unmount();
+ render(tree());
+ await waitFor(()=>expect(screen.getByLabelText("需求")).toHaveValue("原商品需求"));
  expect(fixture.request.mock.calls.some(([input])=>input.route==="message")).toBe(false);
 });
