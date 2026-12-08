@@ -427,7 +427,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				beforeCalls := calls.Load()
 				beforeLedger := snapshotOwnedChannelPointLedger(t, f.owner)
 				result := call("POST", workbenchChatBase+"/"+created.Conversation.ID+"/messages", uuid.NewString(),
-					workbenchMessageBody{Content: "Write an English product description using the saved facts.", TaskSelection: &selection}, http.StatusRequestEntityTooLarge)
+					workbenchMessageBody{Content: "Write an English product description using the saved facts.", TaskSelection: &selection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}, http.StatusRequestEntityTooLarge)
 				require.JSONEq(t, `{"code":"CONTENT_INPUT_TOO_LARGE","messageAccepted":false}`, string(result))
 				require.Equal(t, beforeCalls, calls.Load())
 				require.Equal(t, beforeLedger, snapshotOwnedChannelPointLedger(t, f.owner))
