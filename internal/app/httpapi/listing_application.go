@@ -36,6 +36,7 @@ import (
 )
 
 type ListingDependencies struct {
+	ShopifyChannelWindow storeapp.ShopifyChannelWindowReader
 	// Injected before any execution/rules consumer captures Store access.
 	localDraftPolicy       *record.LocalTrialPolicy
 	AssetDB                *gorm.DB
@@ -230,6 +231,18 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{ShopifyGeneratedImages: d.shopifyGeneratedImages, Sources: sources, Products: effective, Assets: assets, Rules: rules, TemuRules: temuRules, TemuImages: imageProbe, TikTokRules: tiktokRules, TikTokImages: imageProbe, WalmartRules: walmartRules, WalmartImages: imageProbe, ShopifyStores: listingapp.OfficialShopifyExecutionStore{Access: access}, TikTokStores: listingapp.OfficialTikTokExecutionStore{Access: access}, WalmartStores: listingapp.OfficialWalmartExecutionStore{Access: access}, WalmartReadStores: walmartStores, Records: records, Authorization: executionAuth, Stores: listingapp.OfficialExecutionStore{Access: access}, TemuStores: listingapp.OfficialTemuExecutionStore{Access: access}, Images: imageProbe, Kernel: kernel, Intents: official, Receipts: official, ReviewGate: stageProjection.RequireUploadReady})
 	if err != nil {
 		return empty, err
+	}
+	if d.ShopifyChannelWindow != nil {
+		if !apps.ShopifyConfigured() {
+			return empty, errors.New("Shopify channel trial requires a configured development application")
+		}
+		if err := officialstore.VerifyShopifyChannelSchema(ctx, productDB); err != nil {
+			return empty, err
+		}
+		app.ShopifyChannel, err = listingapp.NewShopifyChannelPublicationService(uploader, storeapp.ShopifyChannelAccess{Access: access, Window: d.ShopifyChannelWindow}, official)
+		if err != nil {
+			return empty, err
+		}
 	}
 	app.ShopifyStatus = &listingapp.ShopifyStatusService{Store: access, Attempts: effects, Kernel: kernel, Intents: official, Resolutions: official, Records: records, Assets: assets}
 	app.WalmartFeedSource = official

@@ -26,15 +26,16 @@ const planPrivileges = `,('product_acquisition_plans','SELECT'),('product_acquis
  ('product_acquisition_rule_commands','SELECT'),('product_acquisition_rule_commands','INSERT')`
 
 type RuntimeCapabilities struct {
-	OfflineRecords   bool
-	CompletionDrafts bool
-	AcquisitionPlans bool
-	Collections      bool
-	SupplyChain      bool
-	SupplyMarket     bool
-	POD              bool
-	ImageSets        bool
-	GoogleMerchant   bool
+	ShopifyChannelTrial bool
+	OfflineRecords      bool
+	CompletionDrafts    bool
+	AcquisitionPlans    bool
+	Collections         bool
+	SupplyChain         bool
+	SupplyMarket        bool
+	POD                 bool
+	ImageSets           bool
+	GoogleMerchant      bool
 }
 
 // GrantAcquisitionPlanPermissions is explicit owner maintenance. Existing
@@ -108,6 +109,9 @@ func runtimePermissionsFor(capability RuntimeCapabilities) string {
 	if capability.OfflineRecords {
 		admitted += `,('listing_shein_records','SELECT'),('listing_shein_records','INSERT'),('listing_shein_record_operations','SELECT'),('listing_shein_record_operations','INSERT')`
 	}
+	if capability.ShopifyChannelTrial {
+		admitted += ",('listing_shopify_frozen_generations','SELECT'),('listing_shopify_restricted_sources','SELECT'),('listing_shopify_dispatches','SELECT'),('listing_shopify_dispatches','INSERT')"
+	}
 	admitted += ")"
 	query := strings.Replace(runtimePermissionQuery, admittedPrivileges, admitted, 1)
 	if capability.SupplyChain {
@@ -115,6 +119,17 @@ func runtimePermissionsFor(capability RuntimeCapabilities) string {
 		// Google route separately requires both privileges and its configured app.
 		query = strings.Replace(query, "AND NOT EXISTS(SELECT 1 FROM admitted a WHERE",
 			"AND NOT (n.nspname='public' AND c.relname='workbench_listing_google_upload_plans' AND p.privilege_type IN ('SELECT','INSERT')) AND NOT EXISTS(SELECT 1 FROM admitted a WHERE", 1)
+	}
+	if capability.ShopifyChannelTrial {
+		query = strings.Replace(query, " AS required_privileges", `
+			AND has_column_privilege(subject.runtime_role,'public.listing_shopify_dispatches','response_observed','UPDATE')
+			AS required_privileges`, 1)
+		query = strings.Replace(query, "AND NOT EXISTS(SELECT 1 FROM admitted a WHERE", `AND NOT (
+			n.nspname='public' AND c.relname='listing_shopify_dispatches' AND p.privilege_type='UPDATE'
+			AND NOT has_table_privilege(subject.runtime_role,c.oid,'UPDATE')
+			AND NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+				AND a.attname<>'response_observed' AND has_column_privilege(subject.runtime_role,c.oid,a.attnum,'UPDATE'))
+			) AND NOT EXISTS(SELECT 1 FROM admitted a WHERE`, 1)
 	}
 	return query
 }
@@ -257,7 +272,8 @@ func GrantRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...R
 		pod := len(capabilities) == 1 && capabilities[0].POD
 		plans := len(capabilities) == 1 && capabilities[0].AcquisitionPlans
 		completion := len(capabilities) == 1 && capabilities[0].CompletionDrafts
-		if (supply || market || pod || plans || completion) && !enabled || pod && !market {
+		shopifyChannel := len(capabilities) == 1 && capabilities[0].ShopifyChannelTrial
+		if (supply || market || pod || plans || completion) && !enabled || pod && !market || shopifyChannel && !supply {
 			return sourcing.ErrAcquisitionUnavailable
 		}
 		if enabled {
@@ -292,6 +308,14 @@ func GrantRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...R
 		}
 		if supply {
 			statements = append(statements, preparationRuntimeGrant, listingRecordRuntimeGrant, listingExecutionRuntimeGrant, listingReviewRuntimeGrant)
+		}
+		if shopifyChannel {
+			if err := officialstore.VerifyShopifyChannelSchema(ctx, tx); err != nil {
+				return err
+			}
+			statements = append(statements,
+				"GRANT SELECT ON public.listing_shopify_frozen_generations,public.listing_shopify_restricted_sources TO source_acquisition_runtime",
+				"GRANT SELECT,INSERT,UPDATE(response_observed) ON public.listing_shopify_dispatches TO source_acquisition_runtime")
 		}
 		if plans {
 			if _, err := planstore.NewRepository(ctx, tx); err != nil {
@@ -377,7 +401,7 @@ func VerifyRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...
 	if len(capabilities) == 1 {
 		capability = capabilities[0]
 	}
-	if (capability.OfflineRecords || capability.SupplyChain || capability.SupplyMarket || capability.POD || capability.AcquisitionPlans || capability.CompletionDrafts) && !capability.Collections || capability.POD && !capability.SupplyMarket {
+	if (capability.OfflineRecords || capability.SupplyChain || capability.SupplyMarket || capability.POD || capability.AcquisitionPlans || capability.CompletionDrafts) && !capability.Collections || capability.POD && !capability.SupplyMarket || capability.ShopifyChannelTrial && !capability.SupplyChain {
 		return sourcing.ErrAcquisitionUnavailable
 	}
 	var required, forbidden bool
@@ -430,6 +454,11 @@ func verifyRuntimeSchema(ctx context.Context, db *gorm.DB, capability RuntimeCap
 			return err
 		}
 		if err := officialstore.VerifyOfficialSchema(ctx, db); err != nil {
+			return err
+		}
+	}
+	if capability.ShopifyChannelTrial {
+		if err := officialstore.VerifyShopifyChannelSchema(ctx, db); err != nil {
 			return err
 		}
 	}

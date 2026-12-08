@@ -46,15 +46,23 @@ func (r *Repository) requireTikTokEffect(ctx context.Context, tx *gorm.DB, a sub
 	return nil
 }
 func readOfficialAttemptIntent(ctx context.Context, tx *gorm.DB, a submission.ExecutionAttempt) (submission.OfficialIntent, error) {
+	intent, err := readPersistedOfficialIntent(ctx, tx, a.OrganizationID, a.IntentKey)
+	if err != nil || intent.Target != a.Target || intent.PayloadFingerprint != a.PayloadFingerprint {
+		return submission.OfficialIntent{}, submission.ErrExecutionEvidenceRequired
+	}
+	return intent, nil
+}
+
+func readPersistedOfficialIntent(ctx context.Context, tx *gorm.DB, org, key string) (submission.OfficialIntent, error) {
 	var row struct {
 		ActorID, MemberID, RecordID, Kind, InputHash, BodyHash string
 		BodyJSON                                               []byte
 	}
-	if tx.WithContext(ctx).Table("listing_submission_official_intents").Where("organization_id=? AND intent_key=?", a.OrganizationID, a.IntentKey).Take(&row).Error != nil {
+	if tx.WithContext(ctx).Table("listing_submission_official_intents").Where("organization_id=? AND intent_key=?", org, key).Take(&row).Error != nil {
 		return submission.OfficialIntent{}, submission.ErrExecutionEvidenceRequired
 	}
 	var intent submission.OfficialIntent
-	if len(row.BodyJSON) > submission.MaxExecutionPayloadBytes || json.Unmarshal(row.BodyJSON, &intent) != nil || submission.ValidateOfficialIntent(intent) != nil || intent.Key != a.IntentKey || intent.Owner.OrganizationID != a.OrganizationID || intent.Owner.ActorID != row.ActorID || intent.Owner.MemberID != row.MemberID || intent.RecordID != row.RecordID || intent.Kind != row.Kind || intent.InputHash != row.InputHash || collection.Digest(intent) != row.BodyHash || intent.Target != a.Target || intent.PayloadFingerprint != a.PayloadFingerprint {
+	if len(row.BodyJSON) > submission.MaxExecutionPayloadBytes || json.Unmarshal(row.BodyJSON, &intent) != nil || submission.ValidateOfficialIntent(intent) != nil || intent.Key != key || intent.Owner.OrganizationID != org || intent.Owner.ActorID != row.ActorID || intent.Owner.MemberID != row.MemberID || intent.RecordID != row.RecordID || intent.Kind != row.Kind || intent.InputHash != row.InputHash || collection.Digest(intent) != row.BodyHash {
 		return submission.OfficialIntent{}, submission.ErrExecutionEvidenceRequired
 	}
 	return intent, nil
@@ -84,15 +92,22 @@ func readCurrentOfficialEffect(ctx context.Context, tx *gorm.DB, a submission.Ex
 }
 
 func (r *Repository) readTikTokPrecedingReceipt(ctx context.Context, tx *gorm.DB, org string, ref submission.TikTokReceiptReference) (submission.OfficialReceipt, error) {
+	if ref.Hash == "" {
+		return submission.OfficialReceipt{}, submission.ErrExecutionEvidenceRequired
+	}
+	return r.readOfficialPrecedingReceipt(ctx, tx, org, ref.ID, "tiktokshop", ref.Hash)
+}
+
+func (r *Repository) readOfficialPrecedingReceipt(ctx context.Context, tx *gorm.DB, org, id, platform, digest string) (submission.OfficialReceipt, error) {
 	var row struct {
 		ActorID, MemberID, IntentKey, StoreID, SubjectID, Kind, BodyHash string
 		BodyJSON                                                         []byte
 	}
-	if tx.WithContext(ctx).Table("listing_submission_official_receipts").Where("organization_id=? AND attempt_id=?", org, ref.ID).Take(&row).Error != nil {
+	if tx.WithContext(ctx).Table("listing_submission_official_receipts").Where("organization_id=? AND attempt_id=?", org, id).Take(&row).Error != nil {
 		return submission.OfficialReceipt{}, submission.ErrExecutionEvidenceRequired
 	}
 	var body submission.OfficialReceipt
-	if len(row.BodyJSON) > submission.MaxExecutionPayloadBytes || json.Unmarshal(row.BodyJSON, &body) != nil || submission.ValidateOfficialReceipt(body) != nil || body.Target.Platform != "tiktokshop" || body.ID != ref.ID || body.Owner.OrganizationID != org || body.Owner.ActorID != row.ActorID || body.Owner.MemberID != row.MemberID || body.IntentKey != row.IntentKey || body.Target.StoreID != row.StoreID || body.Target.SubjectID != row.SubjectID || body.Kind != row.Kind || collection.Digest(body) != row.BodyHash || row.BodyHash != ref.Hash {
+	if len(row.BodyJSON) > submission.MaxExecutionPayloadBytes || json.Unmarshal(row.BodyJSON, &body) != nil || submission.ValidateOfficialReceipt(body) != nil || body.Target.Platform != platform || body.ID != id || body.Owner.OrganizationID != org || body.Owner.ActorID != row.ActorID || body.Owner.MemberID != row.MemberID || body.IntentKey != row.IntentKey || body.Target.StoreID != row.StoreID || body.Target.SubjectID != row.SubjectID || body.Kind != row.Kind || collection.Digest(body) != row.BodyHash || digest != "" && row.BodyHash != digest {
 		return body, submission.ErrExecutionEvidenceRequired
 	}
 	attempt, found, err := r.findByID(ctx, tx, org, body.ID, false)

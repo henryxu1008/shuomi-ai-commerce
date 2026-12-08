@@ -1,0 +1,318 @@
+"use client";
+
+import {useEffect,useState} from "react";
+import {z} from "zod";
+import {Button} from "@/components/ui/button";
+import {Card} from "@/components/ui/card";
+import {Select} from "@/components/ui/select";
+import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
+import {requestAIWorkbench} from "@/lib/api/ai-workbench";
+import {readCollectionBatch,readCollectionItem} from "@/lib/api/product-collection";
+import {fetchProductTitleProposal} from "@/lib/api/product-title-review-client";
+import type {ProductTitleProposal} from "@/lib/api/product-title-review";
+import {
+  confirmShopifyChannel,listSupplyPreparations,listSupplySources,previewShopifyChannel,readShopifyChannel,
+  readSupplyPreparation,readSupplyPublication,readSupplyPublicationStatus,readSupplySource,readSupplySavedTarget,type SupplyScope,
+} from "@/lib/api/supply-chain";
+import {SupplyAPIError} from "@/lib/api/supply-error";
+import {listWorkbenchStores,type WorkbenchStore} from "@/lib/api/workbench-stores";
+import type {AITaskSubject} from "@/lib/contracts/ai-workbench";
+import {collectionID,type CollectionItem} from "@/lib/contracts/product-collection";
+import {shopifyChannelPreview,type shopifyChannelResult} from "@/lib/contracts/shopify-channel";
+import {transferReceiptSchema,type ShopifySupplyTarget,type SupplyPreparation,type SupplyPublication,type SupplySourceDetail} from "@/lib/contracts/supply-chain";
+import {uploadPlanReceiptSchema} from "@/lib/contracts/upload-plan";
+import {CollectionPicker} from "../pod/collection-picker";
+import {ProposalSession} from "../task-center/review-session";
+import {ListingCommandFeedback} from "../listing/command-feedback";
+import {ShopifyDraftEditor,ShopifyDraftResult} from "../listing/shopify-draft";
+import {UploadPlanPanel} from "../listing/upload-plan-panel";
+import {useListingCommand} from "../listing/use-listing-command";
+
+const releaseReference = shopifyChannelPreview.omit({title:true,shopDomain:true});
+const references = z.strictObject({
+  itemId:collectionID.optional(),preparationId:collectionID.optional(),sourceId:collectionID.optional(),
+  storeId:collectionID.optional(),planId:collectionID.optional(),reviewId:collectionID.optional(),
+  release:z.strictObject({key:collectionID,preview:releaseReference}).optional(),
+});
+type References = z.infer<typeof references>;
+type TaskLink = {id:string;itemId:string};
+type ChannelResult = z.infer<typeof shopifyChannelResult>;
+type Preview = z.infer<typeof shopifyChannelPreview>;
+type ReleaseReference = z.infer<typeof releaseReference>;
+type Props = {
+  scope:SupplyScope;conversationId:string;authorizationKey:string;enabled:boolean;
+  titleTasks:readonly TaskLink[];onPrepareTitle?: (subject:AITaskSubject)=>void;
+};
+
+export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,titleTasks,onPrepareTitle}:Props) {
+  const context = useWorkbenchContext();
+  const key = JSON.stringify(["chat-listing",scope.organizationId,scope.userId,context.effectiveMemberId,conversationId]);
+  const [open,setOpen] = useState(false);
+  const [refs,setRefs] = useState<References>({});
+  const [ready,setReady] = useState(false);
+  const [error,setError] = useState("");
+  const [busy,setBusy] = useState(false);
+  const [reviewLocked,setReviewLocked] = useState(false);
+  const [refresh,setRefresh] = useState(0);
+  const [stores,setStores] = useState<WorkbenchStore[]>([]);
+  const [preparations,setPreparations] = useState<SupplyPreparation[]>([]);
+  const [sources,setSources] = useState<{id:string;collectionItemId:string;title:string}[]>([]);
+  const [selected,setSelected] = useState<CollectionItem>();
+  const [detail,setDetail] = useState<SupplySourceDetail>();
+  const [target,setTarget] = useState<ShopifySupplyTarget>();
+  const [draft,setDraft] = useState<SupplyPublication>();
+  const [review,setReview] = useState<ProductTitleProposal>();
+  const [preview,setPreview] = useState<Preview>();
+  const [channel,setChannel] = useState<ChannelResult>();
+  const [missingRelease,setMissingRelease] = useState<{key:string; expired:boolean}>();
+
+  function remember(next:References) {
+    try { localStorage.setItem(key,JSON.stringify(references.parse(next)));setRefs(next);return true; }
+    catch { setError("无法保留这次刊登的引用，请检查浏览器存储。");return false; }
+  }
+
+  useEffect(()=>{
+    queueMicrotask(()=>{
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) { const value = references.parse(JSON.parse(raw));setRefs(value);setOpen(true); }
+        setReady(true);
+      } catch { setError("无法读取保留的刊登引用，请检查浏览器存储。"); }
+    });
+  },[key]);
+
+  const command = useListingCommand(scope,(result,intent)=>{
+    if (intent.route === "transfer") {
+      const request = intent.command as {itemIds?:string[]};
+      const receipt = transferReceiptSchema.safeParse(result);
+      if (request.itemIds?.length!==1 || request.itemIds[0]!==refs.itemId || !receipt.success || receipt.data.preparation.count!==1) return;
+      const preparationId = receipt.data.preparation.id;
+      void listSupplySources(scope,preparationId,{limit:2}).then(page=>{
+        const source = page.items[0];
+        if (page.total!==1 || !source || source.collectionItemId!==refs.itemId || source.source.kind!=="own") throw new Error("source");
+        remember({...refs,preparationId,sourceId:source.id});
+      }).catch(()=>setError("暂时无法读取固定的商品资料，请核对已有刊登。"));
+    }
+    if (intent.route === "create-upload-plan") {
+      const plan = uploadPlanReceiptSchema.safeParse(result);
+      if (plan.success && plan.data.plan.input.preparationId===refs.preparationId && plan.data.plan.input.storeId===refs.storeId && plan.data.plan.count===1) remember({...refs,planId:plan.data.plan.id});
+    }
+    setRefresh(value=>value+1);
+  });
+
+  useEffect(()=>{
+    if (!open) return;
+    const abort = new AbortController();
+    void listWorkbenchStores({page:1,pageSize:100,status:"active"},scope.organizationId,abort.signal).then(value=>{
+      if (!abort.signal.aborted) setStores(value.items.filter(store=>store.platform==="shopify"));
+    }).catch(()=>{if (!abort.signal.aborted) setError("暂时无法读取已授权店铺。");});
+    void listSupplyPreparations(scope,{limit:50},abort.signal).then(value=>{if (!abort.signal.aborted) setPreparations(value.items);}).catch(()=>{});
+    return ()=>abort.abort();
+  },[scope,open]);
+  useEffect(()=>{
+    if (!refs.preparationId || refs.sourceId) return;
+    const abort = new AbortController();
+    void listSupplySources(scope,refs.preparationId,{limit:12},abort.signal).then(async value=>{
+      const items = await Promise.all(value.items.filter(source=>source.source.kind==="own").map(async source=>{
+        const detail=await readSupplySource(scope,source.id,abort.signal);
+        return {id:source.id,collectionItemId:source.collectionItemId,title:detail.product.title||"未命名商品"};
+      }));
+      if (!abort.signal.aborted) setSources(items);
+    }).catch(()=>{if (!abort.signal.aborted) setError("暂时无法读取本批商品。");});
+    return ()=>abort.abort();
+  },[scope,refs.preparationId,refs.sourceId]);
+  useEffect(()=>{
+    if (!refs.sourceId || !refs.storeId) return;
+    const abort = new AbortController(), sourceId=refs.sourceId, storeId=refs.storeId;
+    void Promise.all([
+      readSupplySource(scope,sourceId,abort.signal),
+      readSupplySavedTarget(scope,sourceId,storeId,abort.signal).catch(e=>{if (e instanceof SupplyAPIError && e.status===404) return undefined;throw e;}),
+      readSupplyPublication(scope,sourceId,storeId,abort.signal),
+    ]).then(([source,saved,publication])=>{
+      if (abort.signal.aborted) return;
+      setDetail(source);setTarget(saved && "shopify" in saved?saved:undefined);setDraft(publication);
+    }).catch(()=>{if (!abort.signal.aborted) setError("暂时无法读取这件商品和店铺的原刊登记录。");});
+    return ()=>abort.abort();
+  },[scope,refs.sourceId,refs.storeId,refresh]);
+
+  const taskId = titleTasks.find(task=>task.itemId===refs.itemId)?.id;
+  useEffect(()=>{
+    if (!taskId && !refs.reviewId) return;
+    const abort = new AbortController();
+    void (async()=>{
+      let reviewId = refs.reviewId;
+      if (taskId) {
+        const response = await requestAIWorkbench({route:"task-read",method:"GET",path:"tasks/"+taskId,scope,signal:abort.signal});
+        if (response.task.conversationId!==conversationId || response.task.taskSelection?.subject.id!==refs.itemId) return;
+        reviewId = response.task.reviewId ?? reviewId;
+      }
+      if (!reviewId) return;
+      const value = await fetchProductTitleProposal({organizationId:scope.organizationId,proposalId:reviewId,signal:abort.signal});
+      if (!abort.signal.aborted) setReview(value);
+    })().catch(()=>{if (!abort.signal.aborted) setError("标题任务暂时无法回查。");});
+    return ()=>abort.abort();
+  },[scope,refs.reviewId,refs.itemId,taskId,conversationId,refresh]);
+
+  useEffect(()=>{
+    const release = refs.release;
+    const original = draft?.shopify && draft.recordId && draft.receiptId && draft.sourceId===refs.sourceId && draft.storeId===refs.storeId ? draft : undefined;
+    if (!release && !original) return;
+    const abort = new AbortController(), value=release?.preview ?? {sourceId:original!.sourceId,storeId:original!.storeId,receiptId:original!.receiptId!,publicationId:undefined,productId:original!.shopify!.id};
+    void readShopifyChannel(scope,{sourceId:value.sourceId,storeId:value.storeId,receiptId:value.receiptId,publicationId:value.publicationId},abort.signal)
+      .then(result=>{
+        if (abort.signal.aborted || result.productId!==value.productId || value.publicationId && result.publicationId!==value.publicationId) return;
+        setMissingRelease(undefined);
+        setChannel(result);
+      })
+      .catch(e=>{
+        if (abort.signal.aborted) return;
+        if (e instanceof SupplyAPIError && e.status===404) {
+          if (release) setMissingRelease({key:release.key, expired:Date.parse(release.preview.expiresAt)<=Date.now()});
+        } else {
+          setMissingRelease(undefined);
+          setError("渠道结果暂时无法核实，可继续查回原操作。");
+        }
+      });
+    return ()=>abort.abort();
+  },[scope,refs.release,refs.sourceId,refs.storeId,draft,refresh]);
+
+  const store = stores.find(value=>value.id===refs.storeId);
+  const source = detail?.source.id===refs.sourceId ? detail : undefined;
+  const savedTarget = target && target.source.id===refs.sourceId && target.merchant.store_id===refs.storeId ? target : undefined;
+  const savedDraft = draft && draft.sourceId===refs.sourceId && draft.storeId===refs.storeId ? draft : undefined;
+  const adopted = review?.state==="applied" && review.input.product_key===source?.source.source.productKey ? review : undefined;
+  const canManage = enabled && context.permissions.includes("workbench.supply.manage");
+  const canSubmit = enabled && context.permissions.includes("workbench.listing.submit");
+  const blocked = busy || reviewLocked || !!command.pending || command.busy || !command.ready || !ready || !canManage;
+  const locked = blocked || !!refs.planId || !!refs.release;
+  const originalDraft = savedDraft?.shopify && savedDraft.receiptId && savedDraft.recordId;
+
+  async function run(action:()=>Promise<void>) {
+    setBusy(true);setError("");
+    try { await action(); }
+    catch (e) {
+      setError(e instanceof SupplyAPIError && e.code==="OUTCOME_UNKNOWN" ? "结果待核实。请用原操作回查。" :
+        e instanceof SupplyAPIError && e.code==="NOT_READY" ? "当前资料、店铺授权或指定渠道还不能继续。" : "操作暂未完成，请重新核对商品和店铺。");
+    } finally { setBusy(false); }
+  }
+
+  function chooseProduct(item:CollectionItem) {
+    if (locked || item.source.kind!=="own") return;
+    if (remember({itemId:item.id,storeId:refs.storeId})) {setSelected(item);setReview(undefined);setChannel(undefined);setPreview(undefined);}
+  }
+
+  async function productSelectionForTitle() {
+    if (!refs.itemId || !onPrepareTitle) return;
+    const value = selected?.id===refs.itemId ? selected : (await readCollectionItem(scope,refs.itemId)).item;
+    onPrepareTitle({kind:"own_product",id:value.id,catalogVersion:value.source.version,publicationId:value.source.publicationId});
+  }
+
+  async function prepareProduct() {
+    if (!refs.itemId) return;
+    const {item} = await readCollectionItem(scope,refs.itemId);
+    const batch = await readCollectionBatch(scope,item.batchId);
+    if (item.source.kind!=="own" || !batch.supplyTransferSupported) throw new Error("item");
+    void command.execute("transfer",{batchId:batch.id,expectedRevision:batch.revision,itemIds:[item.id]});
+  }
+
+  async function createPlan() {
+    if (!source || !store || !savedTarget || refs.planId || originalDraft) return;
+    const preparation = await readSupplyPreparation(scope,source.source.preparationId);
+    void command.execute("create-upload-plan",{preparationId:preparation.id,expectedRevision:preparation.revision,
+      storeId:store.id,sourceIds:[source.source.id],rule:"standard",publicationMode:"platform_draft"});
+  }
+
+  async function prepareChannel() {
+    if (!source || !store || !savedDraft?.receiptId) return;
+    const value = await previewShopifyChannel(scope,{sourceId:source.source.id,storeId:store.id,receiptId:savedDraft.receiptId});
+    if (value.productId!==savedDraft.shopify?.id) throw new Error("product");
+    setPreview(value);
+  }
+
+  async function publish(value:ReleaseReference) {
+    const {sourceId,storeId,receiptId,previewHash,expiresAt,productId,publicationId}=value;
+    const release=refs.release ?? {key:crypto.randomUUID(),preview:{sourceId,storeId,receiptId,previewHash,expiresAt,productId,publicationId}};
+    if (!refs.release && !remember({...refs,release})) return;
+    const v=release.preview;
+    const result = await confirmShopifyChannel(scope,{sourceId:v.sourceId,storeId:v.storeId,receiptId:v.receiptId,previewHash:v.previewHash,expiresAt:v.expiresAt},release.key);
+    if (result.productId!==v.productId || result.publicationId!==v.publicationId) throw new Error("publication");
+    setPreview(undefined);setMissingRelease(undefined);setChannel(result);
+  }
+
+  const canUseTitle = !!refs.itemId && !!onPrepareTitle && !originalDraft && !refs.planId;
+  return <Card className="grid gap-3 p-4">
+    <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">商品刊登</h2>
+      {!open ? <Button variant="outline" onClick={()=>setOpen(true)}>在对话中准备刊登</Button> : null}</div>
+    {error ? <p role="alert">{error}</p> : null}
+    {open ? <>
+      <ListingCommandFeedback state={command}/>
+      <label className="grid gap-1 text-sm">目标店铺
+        <Select value={refs.storeId??""} disabled={locked} onChange={e=>{
+          if (remember({...refs,storeId:e.target.value||undefined})) {setTarget(undefined);setDraft(undefined);setPreview(undefined);setChannel(undefined);}
+        }}>
+          <option value="">选择已授权店铺</option>{stores.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
+        </Select>
+      </label>
+      {!refs.sourceId ? <>
+        <CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={locked}
+          isEligible={item=>item.source.kind==="own"} onSelect={chooseProduct} emptyMessage="还没有已保存的自有商品。"/>
+        {refs.itemId ? <p>{selected?.title || "已选择自有商品"}</p> : null}
+        <div className="flex flex-wrap gap-2">
+          {canUseTitle ? <Button variant="outline" disabled={blocked} onClick={()=>void run(productSelectionForTitle)}>在对话中准备英文标题</Button> : null}
+          {refs.itemId ? <Button disabled={blocked} onClick={()=>void run(prepareProduct)}>确认商品资料来源</Button> : null}
+        </div>
+        <details><summary>继续已有刊登或草稿</summary>
+          <label className="grid gap-1 text-sm">选择已有刊登
+            <Select value={refs.preparationId??""} disabled={locked} onChange={e=>remember({preparationId:e.target.value||undefined,storeId:refs.storeId})}>
+              <option value="">请选择</option>{preparations.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
+            </Select>
+          </label>
+          {sources.map(value=><Button key={value.id} variant="outline" disabled={locked} onClick={()=>{remember({...refs,sourceId:value.id,itemId:value.collectionItemId});setReview(undefined);}}>{value.title}</Button>)}
+        </details>
+      </> : null}
+      {source && canUseTitle ? <Button variant="outline" disabled={blocked} onClick={()=>void run(productSelectionForTitle)}>在对话中准备英文标题</Button> : null}
+      {taskId ? <Button variant="outline" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>回查标题任务</Button> : null}
+      {review && !originalDraft ? <details open={review.state!=="applied"}><summary>标题审核</summary>
+        <ProposalSession key={review.proposal_id} proposalId={review.proposal_id} organizationId={scope.organizationId}
+          scope={key} userId={scope.userId} roles={[...context.roles]} permissions={[...context.permissions]} onLocked={setReviewLocked}
+          onDenied={()=>setError("当前权限无法读取标题审核。")} onChanged={()=>setRefresh(value=>value+1)}
+          interactionLocked={!canManage||busy||command.busy||!!command.pending}/>
+      </details> : null}
+      {source && store && !originalDraft && !refs.planId ? <>
+        <ShopifyDraftEditor key={JSON.stringify([source.source.id,store.id,savedTarget?.id,adopted?.proposal_id])} scope={scope} source={source}
+          storeId={store.id} storeName={store.name} existing={savedTarget} appliedProposal={adopted} command={command} disabled={blocked}/>
+        {savedTarget ? <Button disabled={blocked || !!adopted && savedTarget.applyReceiptId!==adopted.proposal_id}
+          onClick={()=>void run(createPlan)}>核对 Shopify 草稿资料</Button> : null}
+      </> : null}
+      {refs.planId && !originalDraft ? <UploadPlanPanel scope={scope} storePlatform="shopify" storeName={store?.name}
+        planId={refs.planId} reload={refresh} command={command} blocked={blocked} canSubmit={canSubmit}
+        onOpen={()=>undefined} onLoaded={()=>undefined} onItem={()=>undefined} onOperation={()=>setRefresh(value=>value+1)} onReview={()=>undefined}/> : null}
+      {source && store && !originalDraft ? <Button variant="outline" disabled={busy} onClick={()=>void run(async()=>{
+        const result=await readSupplyPublicationStatus(scope,source.source.id,store.id,undefined,savedDraft?.receiptId);
+        setDraft(result);setRefresh(value=>value+1);
+      })}>回查原草稿</Button> : null}
+      {originalDraft && source && store ? <>
+        <ShopifyDraftResult scope={scope} sourceId={source.source.id} storeId={store.id} publication={savedDraft}/>
+        {!refs.release && !channel && !preview ? <Button disabled={busy || !canSubmit} onClick={()=>void run(prepareChannel)}>核对发布到 Online Store</Button> : null}
+      </> : null}
+      {preview && !refs.release ? <div className="grid gap-2 rounded border p-3">
+        <p>{preview.title} · {preview.shopDomain} · Online Store</p>
+        <p>确认后，发布到所选店铺的 Online Store。</p>
+        <div className="flex flex-wrap gap-2"><Button disabled={busy || !canSubmit} onClick={()=>void run(async()=>{try {await publish(preview);} finally {setRefresh(value=>value+1);}})}>确认发布</Button>
+        <Button variant="outline" disabled={busy} onClick={()=>setPreview(undefined)}>返回核对</Button></div>
+      </div> : null}
+      {refs.release || channel ? <div className="grid gap-2 rounded border p-3" role="status">
+        <p>{channel?.published ? "已发布到 Online Store" : channel?.active ? "商品已激活，Online Store 尚未证实发布" :
+          channel?.activation==="not_sent" || channel?.publication==="not_sent" ? "此次操作未发送，请检查店铺资格" : "正在核对原渠道操作"}</p>
+        <p>Shopify 商品编号 {(channel?.productId ?? refs.release!.preview.productId).split("/").at(-1)}</p>
+        <Button variant="outline" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>回查渠道状态</Button>
+        {channel?.continuation && canSubmit ? <Button disabled={busy} onClick={()=>void run(()=>publish(refs.release?.preview ?? {...channel.continuation!,productId:channel.productId,publicationId:channel.publicationId}))}>继续原渠道发布</Button> : null}
+        {!channel && refs.release && missingRelease?.key===refs.release.key && canSubmit ?
+          missingRelease.expired ? <Button variant="outline" disabled={busy} onClick={()=>{
+            if (remember({...refs,release:undefined})) {setMissingRelease(undefined);setPreview(undefined);setError("");}
+          }}>重新核对发布资料</Button> :
+            <Button disabled={busy} onClick={()=>void run(async()=>{try {await publish(refs.release!.preview);} finally {setRefresh(value=>value+1);}})}>继续原发布确认</Button> : null}
+      </div> : null}
+    </> : null}
+  </Card>;
+}

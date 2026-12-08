@@ -165,6 +165,9 @@ func receiptMatchesIntent(body submission.OfficialReceipt, intent submission.Off
 	if body.Owner != intent.Owner || body.Kind != intent.Kind || body.Target != intent.Target || body.IntentKey != intent.Key || body.PayloadFingerprint != intent.PayloadFingerprint || body.Binding != intent.Binding {
 		return false
 	}
+	if intent.ShopifyChannel != nil || body.ShopifyChannel != nil {
+		return submission.ShopifyChannelReceiptMatchesIntent(body, intent)
+	}
 	if body.Kind == "shelf_on" {
 		return body.Shelf != nil && intent.Shelf != nil && body.RecordID == intent.RecordID && body.Shelf.SKC == intent.Shelf.SKC && body.Shelf.Site == "shein-us"
 	}
@@ -205,7 +208,7 @@ func (r *OfficialRepository) CompleteOfficial(ctx context.Context, proof submiss
 	}
 	defer tx.Rollback()
 	guardErr := guardShopifyGeneration(tx, body.Target.Platform, body.Owner.OrganizationID, body.Binding.Shopify.ShopKey, body.Binding.ConnectionRevision, true)
-	frozenShopify := body.Shopify != nil && errors.Is(guardErr, submission.ErrExecutionNotFound)
+	frozenShopify := (body.Shopify != nil || body.ShopifyChannel != nil) && errors.Is(guardErr, submission.ErrExecutionNotFound)
 	if guardErr != nil && !frozenShopify {
 		return submission.OfficialReceipt{}, guardErr
 	}
@@ -213,7 +216,7 @@ func (r *OfficialRepository) CompleteOfficial(ctx context.Context, proof submiss
 	if err != nil || !receiptMatchesIntent(body, intent) {
 		return submission.OfficialReceipt{}, submission.ErrExecutionEvidenceRequired
 	}
-	if body.Shopify != nil {
+	if body.Shopify != nil || body.ShopifyChannel != nil {
 		if tx.Exec("SET LOCAL synchronous_commit=on").Error != nil {
 			return submission.OfficialReceipt{}, submission.ErrExecutionUnavailable
 		}
@@ -395,4 +398,32 @@ func advisoryLock(db *gorm.DB, parts ...string) error {
 		_, _ = hash.Write([]byte(part))
 	}
 	return db.Exec("SELECT pg_advisory_xact_lock(?)", int64(binary.BigEndian.Uint64(hash.Sum(nil)[:8]))).Error
+}
+func (r *OfficialRepository) FindShopifyChannelConfirmation(ctx context.Context, scope collection.Scope, draftReceiptID string) (submission.OfficialIntent, error) {
+	if ctx == nil || scope.Validate() != nil || !collection.ValidID(draftReceiptID) {
+		return submission.OfficialIntent{}, submission.ErrExecutionInvalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, submission.ExecutionTimeout)
+	defer cancel()
+	var keys []string
+	result := r.db.WithContext(ctx).Model(&officialIntentRow{}).
+		Where("organization_id=? AND actor_id=? AND member_id=? AND kind=? AND body_json->'shopifyChannel'->>'draftReceiptId'=?", scope.OrganizationID, scope.ActorID, scope.MemberID, submission.ShopifyReleaseKind, draftReceiptID).
+		Limit(2).Pluck("intent_key", &keys)
+	if result.Error != nil {
+		return submission.OfficialIntent{}, submission.ErrExecutionUnavailable
+	}
+	if len(keys) == 0 {
+		return submission.OfficialIntent{}, submission.ErrExecutionNotFound
+	}
+	if len(keys) != 1 {
+		return submission.OfficialIntent{}, submission.ErrExecutionIntentConflict
+	}
+	value, err := r.ReadOfficialIntent(ctx, scope, keys[0])
+	if err != nil {
+		return submission.OfficialIntent{}, err
+	}
+	if value.Kind != submission.ShopifyReleaseKind || value.ShopifyChannel == nil || value.ShopifyChannel.DraftReceiptID != draftReceiptID {
+		return submission.OfficialIntent{}, submission.ErrExecutionEvidenceRequired
+	}
+	return value, nil
 }

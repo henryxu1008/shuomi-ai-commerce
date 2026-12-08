@@ -22,11 +22,12 @@ type ProductExecutionSubject struct {
 }
 
 const (
-	ProductPurposeRules   = "product_rules"
-	ProductPurposePublish = "product_publish"
-	ProductPurposeImage   = "supply_image_transform"
-	ProductPurposeStatus  = "product_status"
-	ProductPurposeShelfOn = "product_shelf_on"
+	ProductPurposeRules          = "product_rules"
+	ProductPurposePublish        = "product_publish"
+	ProductPurposeImage          = "supply_image_transform"
+	ProductPurposeStatus         = "product_status"
+	ProductPurposeShelfOn        = "product_shelf_on"
+	ProductPurposeShopifyChannel = "shopify_channel_publish"
 )
 
 type ProductExecutionAuthorization struct {
@@ -207,7 +208,7 @@ func (r shopifyPreviewProductReader) ReadProductExecution(ctx context.Context, s
 }
 
 func (r *MemberScopedStoreRepository) ReadProductExecution(ctx context.Context, subject ProductExecutionSubject, storeID string, authorization ProductExecutionAuthorizer, now time.Time) (ProductExecutionMaterial, error) {
-	if isNilDependency(authorization) || (subject.Purpose != ProductPurposeRules && subject.Purpose != ProductPurposePublish && subject.Purpose != ProductPurposeImage && subject.Purpose != ProductPurposeStatus && subject.Purpose != ProductPurposeShelfOn) {
+	if isNilDependency(authorization) || (subject.Purpose != ProductPurposeRules && subject.Purpose != ProductPurposePublish && subject.Purpose != ProductPurposeImage && subject.Purpose != ProductPurposeStatus && subject.Purpose != ProductPurposeShelfOn && subject.Purpose != ProductPurposeShopifyChannel) {
 		return ProductExecutionMaterial{}, ErrNotFound
 	}
 	material, err := r.readOfficialMaterial(ctx, StoreMemberAccess{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}, storeID, now, func(ctx context.Context) (ProductExecutionAuthorization, error) {

@@ -1,0 +1,43 @@
+package submission
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestShopifyChannelPhaseIdentityKeepsActivationAndPublicationSeparate(t *testing.T) {
+	const org = "org-a"
+	const shop = "7c0d5322-e7ef-4e76-90f5-cab27558bfbc"
+	const product = "gid://shopify/Product/55"
+	const publication = "gid://shopify/Publication/10"
+	root, err := ShopifyChannelConfirmationKey(org, shop, product, publication)
+	require.NoError(t, err)
+	require.Equal(t, root, mustChannelKey(t, org, shop, product, publication))
+	require.NotEqual(t, root, mustChannelKey(t, "org-b", shop, product, publication))
+
+	activate, err := ShopifyChannelExecutionTarget(org, shop, product, publication, ShopifyActivateKind)
+	require.NoError(t, err)
+	publish, err := ShopifyChannelExecutionTarget(org, shop, product, publication, ShopifyChannelKind)
+	require.NoError(t, err)
+	require.NotEqual(t, activate.SubjectID, publish.SubjectID)
+	require.Equal(t, activate.StoreID, publish.StoreID)
+	require.NotEqual(t, ShopifyChannelPhaseKey(root, ShopifyActivateKind), ShopifyChannelPhaseKey(root, ShopifyChannelKind))
+
+	const another = "gid://shopify/Publication/11"
+	second, err := ShopifyChannelExecutionTarget(org, shop, product, another, ShopifyActivateKind)
+	require.NoError(t, err)
+	require.Equal(t, activate, second, "activation applies to the product as a whole")
+	second, err = ShopifyChannelExecutionTarget(org, shop, product, another, ShopifyChannelKind)
+	require.NoError(t, err)
+	require.NotEqual(t, publish, second)
+	_, err = ShopifyChannelConfirmationKey(org, shop, publication, product)
+	require.Error(t, err)
+}
+
+func mustChannelKey(t *testing.T, org, shop, product, publication string) string {
+	t.Helper()
+	key, err := ShopifyChannelConfirmationKey(org, shop, product, publication)
+	require.NoError(t, err)
+	return key
+}

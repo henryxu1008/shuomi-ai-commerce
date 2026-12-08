@@ -103,6 +103,9 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 		{"GET", "/temu-create-metrics", "temu-create-metrics", preparation.PermissionRead},
 		{"GET", "/submission-overview-metrics", "submission-overview-metrics", preparation.PermissionRead},
 		{"POST", "/shein-sales-mapping-preview", "shein-sales-mapping-preview", preparation.PermissionManage},
+		{"POST", "/shopify-channel/preview", "shopify-channel-preview", preparation.PermissionSubmit},
+		{"POST", "/shopify-channel/confirm", "shopify-channel-confirm", preparation.PermissionSubmit},
+		{"POST", "/shopify-channel/result", "shopify-channel-result", preparation.PermissionRead},
 		{"POST", "/shopify-draft-media-preview", "shopify-draft-media-preview", preparation.PermissionManage},
 		{"POST", "/shopify-draft-media-confirm", "shopify-draft-media-confirm", preparation.PermissionSubmit},
 		{"POST", "/shein-completion-preview", "shein-completion-preview", preparation.PermissionManage},
@@ -138,7 +141,13 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 		if spec.action == "shopify-draft-media-confirm" && !shopifyMediaConfirmation {
 			continue
 		}
+		if strings.HasPrefix(spec.path, "/shopify-channel/") && app != nil && app.ShopifyChannel == nil {
+			continue
+		}
 		budget := 20 * time.Second
+		if strings.HasPrefix(spec.path, "/shopify-channel/") {
+			budget = 125 * time.Second
+		}
 		if strings.HasPrefix(spec.path, "/shein-publication/") || strings.Contains(spec.path, "/status") {
 			budget = 30 * time.Second
 		}
@@ -260,6 +269,8 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 						}
 					}
 				}
+			case "shopify-channel-preview", "shopify-channel-confirm", "shopify-channel-result":
+				output, err = handleShopifyChannel(ctx, app, spec.action, spec.permission, c.Request)
 			case "shein-status", "shein-shelf-prepare", "shein-shelf-confirm", "shein-shelf-result":
 				var in listingapp.SheinShelfInput
 				key, e := listingBody(c.Request, &in, spec.action == "shein-shelf-prepare" || spec.action == "shein-shelf-confirm")

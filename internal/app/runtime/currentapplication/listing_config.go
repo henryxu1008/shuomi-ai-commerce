@@ -3,6 +3,7 @@ package currentapplication
 import (
 	"errors"
 	"net"
+	"path/filepath"
 	"reflect"
 	"strconv"
 
@@ -12,10 +13,11 @@ import (
 // Supply uses the current Product and Store owners, the existing Asset owner,
 // and the Temporal SDK. Presence is explicit admission; omitted stays closed.
 type SupplyChainConfig struct {
-	AssetDatabase           DatabaseConfig                            `json:"assetDatabase"`
-	TemporalAddress         string                                    `json:"temporalAddress,omitempty"`
-	TemporalNamespace       string                                    `json:"temporalNamespace,omitempty"`
-	ShopifyPreviewArtifacts *coreconfig.ImageAgentArtifactStoreConfig `json:"shopifyPreviewArtifacts,omitempty"`
+	ShopifyChannelWindowFile string                                    `json:"shopifyChannelWindowFile,omitempty"`
+	AssetDatabase            DatabaseConfig                            `json:"assetDatabase"`
+	TemporalAddress          string                                    `json:"temporalAddress,omitempty"`
+	TemporalNamespace        string                                    `json:"temporalNamespace,omitempty"`
+	ShopifyPreviewArtifacts  *coreconfig.ImageAgentArtifactStoreConfig `json:"shopifyPreviewArtifacts,omitempty"`
 }
 
 // SourceMaterials admits only original source approval and Product diagnostics.
@@ -71,6 +73,10 @@ func (c *Config) validateListing() error {
 	}
 	if c.ImageAgent != nil && !sameDatabaseTarget(s.AssetDatabase, c.ImageAgent.Database) || c.ProductAgent != nil && c.ProductAgent.Enabled && !c.ProductAgent.ContentTitleOnly && !c.ProductAgent.ContentOnly && !sameDatabaseTarget(s.AssetDatabase, c.ProductAgent.AssetDatabase) {
 		return errors.New("supply must use the current canonical Asset database")
+	}
+	if s.ShopifyChannelWindowFile != "" && (!filepath.IsAbs(s.ShopifyChannelWindowFile) || !boundedValue(s.ShopifyChannelWindowFile, 4096) ||
+		!net.ParseIP(c.Listen.Host).IsLoopback() || store.Shopify == nil || s.ShopifyPreviewArtifacts != nil || c.AIWorkbench == nil) {
+		return errors.New("Shopify channel trial requires a private absolute window file, loopback, a Shopify development application and Chat")
 	}
 	if s.ShopifyPreviewArtifacts != nil {
 		return c.validateShopifyPreview(s, store)

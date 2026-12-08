@@ -173,3 +173,21 @@ it("keeps plan preview read-only, continue keyed, and original-plan filters boun
  expect(await buildWorkbenchUpstreamRequest(new Request(base+id,{headers:scope}),stages,"token","actor-a")).not.toBeInstanceOf(Response);
  for(const value of ["other",`${id}&planId=${id}`]){const bad=await buildWorkbenchUpstreamRequest(new Request(base+value,{headers:scope}),stages,"token","actor-a");expect(bad).toBeInstanceOf(Response);}
 });
+it("requires the original key and checks the draft identity for a Shopify channel confirmation",async()=>{
+ vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
+ const path=["supply-preparations","shopify-channel","confirm"];
+ const body={sourceId:id,storeId:id,receiptId:id,previewHash:"a".repeat(64),expiresAt:"2026-12-08T12:00:00Z"};
+ const request=(key?:string)=>new Request("http://localhost/api/workbench/"+path.join("/"),{
+  method:"POST",headers:{...scope,Origin:"http://localhost","Content-Type":"application/json",...key?{"Idempotency-Key":key}:{}},
+  body:JSON.stringify(body),
+ });
+ expect(await buildWorkbenchUpstreamRequest(request(),path,"server-token","actor-a")).toBeInstanceOf(Response);
+ const upstream=await buildWorkbenchUpstreamRequest(request(id),path,"server-token","actor-a");
+ expect(upstream).not.toBeInstanceOf(Response);if(upstream instanceof Response)throw Error("confirm rejected");
+ expect(upstream.sourceMutation).toBe(true);
+ expect(upstream.expectedStoreId).toBe(JSON.stringify(body));
+ const result={sourceId:id,storeId:id,receiptId:id,productId:"gid://shopify/Product/55",publicationId:"gid://shopify/Publication/77",active:true,published:false,observed:true,canContinue:false};
+ const browser=(value:unknown)=>buildWorkbenchBrowserResponse(Response.json(value),upstream.responseContract,upstream.expectedStoreId,{sourceMutation:true});
+ expect((await browser(result)).status).toBe(200);
+ expect(await (await browser({...result,receiptId:"550e8400-e29b-41d4-a716-446655440001"})).json()).toMatchObject({code:"OUTCOME_UNKNOWN"});
+});

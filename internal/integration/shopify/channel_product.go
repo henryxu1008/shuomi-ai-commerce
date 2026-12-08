@@ -1,0 +1,131 @@
+package shopify
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"slices"
+	"strings"
+)
+
+var ErrChannelProductChanged = errors.New("Shopify product differs from the confirmed draft")
+
+const channelDraftProductQuery = `query ChannelDraftProduct($id:ID!) {
+	product(id:$id) {
+		id status title descriptionHtml
+		metafield(namespace:"$app",key:"product_upload_source") { value }
+		media(first:13,sortKey:POSITION) { pageInfo { hasNextPage } nodes { id status mediaContentType } }
+		variants(first:31) {
+			pageInfo { hasNextPage }
+			nodes { sku price selectedOptions { name value } media(first:2) { pageInfo { hasNextPage } nodes { id } } }
+		}
+	}
+}`
+
+type channelProductMedia struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Type   string `json:"mediaContentType"`
+}
+
+type channelProductVariant struct {
+	SKU     string                       `json:"sku"`
+	Price   string                       `json:"price"`
+	Options []DraftMediaOption           `json:"selectedOptions"`
+	Media   channelConnection[channelID] `json:"media"`
+}
+
+func (c *AdminClient) VerifyChannelProduct(ctx context.Context, expected Installation, token, productID string, draft Draft, imageHashes []string) error {
+	if !validGID(productID, "Product") || !sourceKeyPattern.MatchString(draft.SourceKey) || len(draft.Variants) == 0 || len(imageHashes) != len(draft.Images) {
+		return ErrInvalidRequest
+	}
+	var data struct {
+		Product *struct {
+			ID              string `json:"id"`
+			Status          string `json:"status"`
+			Title           string `json:"title"`
+			DescriptionHTML string `json:"descriptionHtml"`
+			Source          *struct {
+				Value string `json:"value"`
+			} `json:"metafield"`
+			Media    channelConnection[channelProductMedia]   `json:"media"`
+			Variants channelConnection[channelProductVariant] `json:"variants"`
+		} `json:"product"`
+	}
+	if err := c.query(ctx, expected.Domain, token, channelDraftProductQuery, map[string]string{"id": productID}, &data); err != nil || data.Product == nil {
+		return ErrChannelProductChanged
+	}
+	product := data.Product
+	if product.ID != productID || product.Status != "DRAFT" && product.Status != "ACTIVE" || product.Title != draft.Title ||
+		product.DescriptionHTML != draft.DescriptionHTML || product.Source == nil || product.Source.Value != draft.SourceKey ||
+		!completeChannelProductPage(product.Media, len(draft.Images)) || !completeChannelProductPage(product.Variants, len(draft.Variants)) {
+		return ErrChannelProductChanged
+	}
+	for _, media := range product.Media.Nodes {
+		if media.ID == "" || media.Type != "IMAGE" || media.Status != "READY" {
+			return ErrChannelProductChanged
+		}
+	}
+	if len(imageHashes) > 0 {
+		images := newDraftOriginalClient()
+		defer images.CloseIdleConnections()
+		evidence, err := c.readDraftMediaEvidenceAtStatus(ctx, expected, token, productID, images, newDraftMediaQuery, maxDraftImages, product.Status)
+		if err != nil || evidence.ID != productID || !matchesChannelGallery(product.Media.Nodes, evidence.Gallery, imageHashes) {
+			return ErrChannelProductChanged
+		}
+	}
+	for i, expected := range draft.Variants {
+		actual := product.Variants.Nodes[i]
+		if actual.SKU != expected.SKU || normalizeChannelPrice(actual.Price) != normalizeChannelPrice(expected.Price) ||
+			!matchChannelOptions(actual.Options, draft.Options, expected.Values) {
+			return ErrChannelProductChanged
+		}
+		mediaCount := 0
+		if expected.ImageIndex > 0 {
+			mediaCount = 1
+		}
+		if !completeChannelProductPage(actual.Media, mediaCount) ||
+			mediaCount == 1 && (expected.ImageIndex > len(product.Media.Nodes) || actual.Media.Nodes[0].ID != product.Media.Nodes[expected.ImageIndex-1].ID) {
+			return ErrChannelProductChanged
+		}
+	}
+	return nil
+}
+
+func completeChannelProductPage[T any](value channelConnection[T], count int) bool {
+	return value.Nodes != nil && len(value.Nodes) == count && value.PageInfo.HasNextPage != nil && !*value.PageInfo.HasNextPage
+}
+
+func normalizeChannelPrice(price string) string {
+	if strings.Contains(price, ".") {
+		return strings.TrimSuffix(strings.TrimRight(price, "0"), ".")
+	}
+	return price
+}
+
+func matchChannelOptions(actual []DraftMediaOption, options []DraftOption, values []string) bool {
+	if len(options) == 0 {
+		return len(actual) == 1 && actual[0] == (DraftMediaOption{Name: "Title", Value: "Default Title"})
+	}
+	if len(actual) != len(options) || len(values) != len(options) {
+		return false
+	}
+	for i, option := range options {
+		if !slices.Contains(actual, DraftMediaOption{Name: option.Name, Value: values[i]}) {
+			return false
+		}
+	}
+	return true
+}
+func matchesChannelGallery(current []channelProductMedia, proven []DraftGalleryEvidence, hashes []string) bool {
+	if len(current) != len(proven) || len(current) != len(hashes) {
+		return false
+	}
+	for i, item := range proven {
+		if item.ID != current[i].ID || item.Type != "IMAGE" || item.Status != "READY" ||
+			item.Hash == ([32]byte{}) || hex.EncodeToString(item.Hash[:]) != hashes[i] {
+			return false
+		}
+	}
+	return true
+}

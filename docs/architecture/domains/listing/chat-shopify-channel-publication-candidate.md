@@ -1,6 +1,6 @@
 # 对话加工商品并发布到 Shopify Online Store
 
-状态为 Independent Architecture / NOT_READY。本候选等待 [#1842](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1842) 的独立复核与实施准入。
+适用设计为 Independent Architecture。固定设计、实施准入、代码核验和受控试用状态见 [#1842](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1842)。
 
 ## 用户结果与范围
 
@@ -40,6 +40,13 @@ Eino v0.9.21（仓库固定版本，[上游 Apache-2.0 许可](https://github.co
 - 先拿到同一商品已激活的读回，再开始指定渠道的发布。两步分别先持久化尝试，再按原许可规则送出，每阶段在专用 guard 下原子登记送出许可，由原 SendPermit 约束唯一发送和有界 Shopify 调用时限。同一数据库事务只承载许可、证据或状态转换，外部发送发生在事务之外。网络超时、进程重启、响应丢失和证据落库失败都沿原 Product GID 与 Publication GID 读回相应阶段。渠道已存在时按真实读回收敛，未观察到结果对应待核实；刚读到未发布不能证明原请求未发送。若激活已被核实且发布阶段尚未创建，用户在原确认仍有效并重验授权后可继续唯一尚未开始的阶段。已创建阶段的结果不明时只查原操作。已录为确定未发送的阶段保持终态，首版不重新申请该阶段的发送许可。取消仅撤回尚未发送的步骤，已发步骤保持原证据并继续核对。已激活而渠道未证实的商品显示“已激活，渠道结果待核实”或相应失败原因，禁止自动反向修改、创建新商品或另起一次发布。
 - 只在读回同一商品为 ACTIVE，且对所选 Publication 的 `publishedOnPublication` 为真后显示“已发布到 Online Store”。读回和证据时间随原回执保存；后续读到商家下架时展示平台最新状态并保留此前回执。该证据只说明渠道发布，库存可售、店铺面向公众可访问及成交分别有自己的条件。参考 [Shopify Product 状态与渠道字段](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/Product)。
 - 保留现有标题模型资格、预算、冻结请求、用量账本与原结果恢复。一次会话只引用采用回执、计划/确认及业务结果标识，刊登和商品事实由原 owner 持有。对话提交范围只允许一个商品和一个店铺；完整变体沿原 Target 及平台限制验证。连接丢失时用原记录恢复，重返工作台前按当前企业、成员和店铺授权重验。
+
+## 受控运行
+
+- 复用当前工作台、商品、店铺、资产和刊登服务。由原 Product owner 通过 `product-acquisition-init` 对空的独立 Product 数据库启用 `collections`、`supplyChain` 和 `shopifyChannelTrial`，再按实际需要启用已有能力。旧草稿实例继续使用原数据库和原配置。
+- 在该独立后端的 `supplyChain.shopifyChannelWindowFile` 指定受保护的绝对路径。由 Store owner 记录获准企业、操作者和成员，绑定唯一开发店、安装代次、Online Store 的渠道和 Publication GID，并填写写权限清单的证明、开始和截止时间。工作台构建使用 `NEXT_PUBLIC_SHOPIFY_CHAT_LISTING_ENABLED=true`。销售渠道尚未授权时，用户仍可在已有刊登入口核对草稿。
+- 确认既有安装有 `write_products`、`read_publications`、`write_publications`。有图片的商品须能把 Shopify 原图读回与已批准的图片内容对应；找不到完整原图证据时停在原草稿。
+- 工作台进入「硕米 Chat」并打开一段对话。选择「在对话中准备刊登」，选择自有商品和已授权店铺。标题不足时在原对话发起英文标题任务，确认并采用结果。资料齐全时直接核对草稿资料；从已有刊登开始则选「继续已有刊登或草稿」。最终核对商品与 Online Store，再明确确认发布。重开对话后可回查渠道状态，已送出的步骤沿用原操作。
 
 ## 开工与验收
 

@@ -19,6 +19,7 @@ import (
 )
 
 type Application struct {
+	ShopifyChannel          *ShopifyChannelPublicationService
 	Amazon                  *AmazonListingService
 	CockpitSubmissionStores func(context.Context, collection.Scope, []string) ([]CockpitSubmissionStore, error)
 	TemuCreateSource        TemuCreateMetricsSource
