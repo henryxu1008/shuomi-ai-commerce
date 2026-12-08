@@ -86,12 +86,13 @@ type Message struct {
 }
 
 type MessageInput struct {
-	UseRecentProjectHistory bool                `json:",omitempty"`
-	ShortDescriptionPilot   bool                `json:",omitempty"`
-	ChatImages              []ChatImage         `json:",omitempty"`
-	TextSkill               *TextSkillSelection `json:",omitempty"`
-	TaskSelection           *TaskSelection      `json:",omitempty"`
-	StoreChoice             *StoreChoiceInput   `json:",omitempty"`
+	RecentProductHistory    *ProductHistoryRange `json:",omitempty"`
+	UseRecentProjectHistory bool                 `json:",omitempty"`
+	ShortDescriptionPilot   bool                 `json:",omitempty"`
+	ChatImages              []ChatImage          `json:",omitempty"`
+	TextSkill               *TextSkillSelection  `json:",omitempty"`
+	TaskSelection           *TaskSelection       `json:",omitempty"`
+	StoreChoice             *StoreChoiceInput    `json:",omitempty"`
 	Content                 string
 	OperationID             string
 	TargetPlatform          string
@@ -103,6 +104,7 @@ type MessageInput struct {
 // WorkScope is the exact server-authorized selection frozen with a planning
 // command. It contains no mutable provider or model-selected execution facts.
 type WorkScope struct {
+	ProductTaskContext    bool                `json:"product_task_context,omitempty"`
 	HistoryStartSequence  uint64              `json:"history_start_sequence,omitempty"`
 	ShortDescriptionPilot bool                `json:"short_description_pilot,omitempty"`
 	ChatImages            []ChatImage         `json:"chat_images,omitempty"`
@@ -146,6 +148,7 @@ func (m MessageInput) WorkScope() WorkScope {
 }
 
 type PreparedPlan struct {
+	ProductTaskContext   bool
 	HistoryStartSequence uint64
 	FrozenScope          *FrozenScope
 	MemberID             string

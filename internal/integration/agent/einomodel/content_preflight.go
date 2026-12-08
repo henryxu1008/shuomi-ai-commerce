@@ -59,6 +59,39 @@ func CheckProjectSellingPointsEvidenceLimit(profile aicapability.ModelProfile, c
 	return nil
 }
 
+// CheckProductTaskInputLowerBound quotes only fields already known to be
+// required in the generation input. Planning has not supplied a goal yet.
+func CheckProductTaskInputLowerBound(identity agent.ExecutionIdentity, profile aicapability.ModelProfile, workContext any, canonicalText json.RawMessage) error {
+	system := contentTextSystem
+	if profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion {
+		system = bailianBoundedContentSystem
+	}
+	if profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision {
+		// The only supported counts, 1 and 2, serialize to the same width.
+		system = sharedProjectSellingPointsInstructions(1)
+	}
+	type requiredInput struct {
+		History []boundedContentEvidence
+	}
+	var fixedInput *requiredInput
+	if len(canonicalText) != 0 {
+		fixedInput = &requiredInput{History: []boundedContentEvidence{{Tool: contentagent.CanonicalEvidenceTool(), Output: canonicalText}}}
+	}
+	prompt, err := json.Marshal(struct {
+		WorkContext any
+		Input       *requiredInput `json:",omitempty"`
+	}{workContext, fixedInput})
+	if err != nil {
+		return agent.ErrInvalid
+	}
+	_, err = aicapability.QuoteText(aicapability.TextInputIdentity{
+		OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID,
+		Operation: aicapability.OperationProductContentDecision, AgentRunID: strings.Repeat("0", 36),
+		System: system, Prompt: string(prompt), Profile: profile,
+	})
+	return err
+}
+
 // CheckProjectSellingPointsQuote estimates one known initial decision. Its
 // placeholder run width is for sizing only and never leaves this function.
 func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest) error {

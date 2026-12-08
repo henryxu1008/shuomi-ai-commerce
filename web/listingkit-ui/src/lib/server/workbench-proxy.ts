@@ -9,7 +9,7 @@ import { planPath, planMethods, planRequestSchema, planResponseSchema, type Plan
 import {officialConnectionViewSchema,officialConnectionBeginSchema,officialConnectionCompleteSchema,officialConnectionQuerySchema,officialConnectionRefreshSchema,officialApplicationListSchema,officialConnectionStartSchema,officialConnectionInstallSchema} from "@/lib/contracts/store-connection";
 import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts/browser-capture";
 import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
-import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiSkillAuthoringQuote, aiTitleSkillDraft, aiAuthoringPreview, aiAuthoringConfirm, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiSkillAuthoringQuote, aiTitleSkillDraft, aiAuthoringPreview, aiAuthoringConfirm, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
 import { NextResponse } from "next/server";
@@ -1342,7 +1342,7 @@ export async function buildWorkbenchBrowserResponse(
       AUTHENTICATION_REQUIRED: 401, ORGANIZATION_SELECTION_REQUIRED: 409, ORGANIZATION_ACCESS_DENIED: 403,
       ORGANIZATION_ACCESS_REVOKED: 403, ORGANIZATION_SUSPENDED: 403, PERMISSION_DENIED: 403,
       ORGANIZATION_CONTEXT_CHANGED: 409, IDENTITY_CONTEXT_CHANGED: 409, OUTCOME_UNKNOWN: 503,
-      INPUT_TOO_LARGE: 413, PROJECT_RECENT_HISTORY_AVAILABLE: 413, CONTENT_INPUT_TOO_LARGE: 413, CONTENT_EVIDENCE_TOO_LARGE: 413, CONTENT_QUOTE_LIMIT: 409,
+      INPUT_TOO_LARGE: 413, PROJECT_RECENT_HISTORY_AVAILABLE: 413, PRODUCT_RECENT_HISTORY_AVAILABLE: 413, CONTENT_INPUT_TOO_LARGE: 413, CONTENT_EVIDENCE_TOO_LARGE: 413, CONTENT_QUOTE_LIMIT: 409,
       CONTENT_POINTS_INSUFFICIENT: 409, DEADLINE_EXCEEDED: 504 };
     if (statuses[code] !== upstream.status) return unavailable();
     let response = protocolError(upstream.status, code, "AI Workbench request could not be completed", options.requestId ?? "");
@@ -1355,6 +1355,12 @@ export async function buildWorkbenchBrowserResponse(
     if(code==="SCHEDULE_COMMAND_REJECTED"){
       if(!contract.startsWith("ai-schedule-")||contract==="ai-schedule-quote"||payload.commandAccepted!==false)return unavailable();
       response=new NextResponse(JSON.stringify({...await response.json(),commandAccepted:false}),{status:response.status,headers:response.headers});
+    }
+    if (code === "PRODUCT_RECENT_HISTORY_AVAILABLE") {
+      const history = aiProductHistoryRange.safeParse(payload.recentProductHistory);
+      if (contract !== "ai-message" || payload.messageAccepted !== false || !history.success) return unavailable();
+      return new NextResponse(JSON.stringify({...await response.json(), messageAccepted: false, recentProductHistory: history.data}),
+        {status: response.status, headers: response.headers});
     }
     const messageRejected = contract === "ai-message" &&
       ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "PROJECT_RECENT_HISTORY_AVAILABLE", "INPUT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_EVIDENCE_TOO_LARGE"].includes(code);

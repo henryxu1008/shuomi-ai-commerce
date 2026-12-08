@@ -1,12 +1,13 @@
 package aicapability
 
 const (
-	ProjectSellingPointsSourceAlias          = "S1"
-	ProjectSellingPointsContractVersion      = "project-selling-points-v1"
-	ProjectSellingPointsPlanPromptVersion    = "project-selling-points-plan-context-v1"
-	ProjectSellingPointsPlanSchemaVersion    = "project-selling-points-plan-decision-v1"
-	ProjectSellingPointsContentPromptVersion = "project-selling-points-content-context-v1"
-	ProjectSellingPointsContentSchemaVersion = "project-selling-points-content-decision-v1"
+	ProjectSellingPointsSourceAlias            = "S1"
+	ProjectSellingPointsContractVersion        = "project-selling-points-v1"
+	ProjectSellingPointsPlanPromptVersion      = "project-selling-points-plan-context-v1"
+	ProjectSellingPointsBriefPlanPromptVersion = "project-selling-points-plan-context-v2"
+	ProjectSellingPointsPlanSchemaVersion      = "project-selling-points-plan-decision-v1"
+	ProjectSellingPointsContentPromptVersion   = "project-selling-points-content-context-v1"
+	ProjectSellingPointsContentSchemaVersion   = "project-selling-points-content-decision-v1"
 )
 
 // Each schema is independent of the selected provider and the confirmed count.
@@ -24,7 +25,7 @@ func ProjectSellingPointsFormat(operation Operation) string {
 // ProjectSellingPointsOperation recognizes only the exact frozen pairs.
 func (p ModelProfile) ProjectSellingPointsOperation() Operation {
 	switch {
-	case p.PromptVersion == ProjectSellingPointsPlanPromptVersion && p.OutputSchemaVersion == ProjectSellingPointsPlanSchemaVersion:
+	case IsProjectSellingPointsPlanPrompt(p.PromptVersion) && p.OutputSchemaVersion == ProjectSellingPointsPlanSchemaVersion:
 		return OperationAIWorkbenchChatPlan
 	case p.PromptVersion == ProjectSellingPointsContentPromptVersion && p.OutputSchemaVersion == ProjectSellingPointsContentSchemaVersion:
 		return OperationProductContentDecision
@@ -32,7 +33,11 @@ func (p ModelProfile) ProjectSellingPointsOperation() Operation {
 	return ""
 }
 
+func IsProjectSellingPointsPlanPrompt(version string) bool {
+	return version == ProjectSellingPointsPlanPromptVersion || version == ProjectSellingPointsBriefPlanPromptVersion
+}
+
 func (p ModelProfile) HasProjectSellingPointsVersion() bool {
-	return p.PromptVersion == ProjectSellingPointsPlanPromptVersion || p.PromptVersion == ProjectSellingPointsContentPromptVersion ||
+	return IsProjectSellingPointsPlanPrompt(p.PromptVersion) || p.PromptVersion == ProjectSellingPointsContentPromptVersion ||
 		p.OutputSchemaVersion == ProjectSellingPointsPlanSchemaVersion || p.OutputSchemaVersion == ProjectSellingPointsContentSchemaVersion
 }

@@ -119,5 +119,20 @@ func (a *productAgentApplication) authorizedContentWorkbenchInput(ctx context.Co
 	if err != nil || current.TenantID != owner.OrganizationID || current.UserID != owner.ActorID || current.EffectiveMemberID != identity.MemberID || w.authorizeProductHistory(ctx, owner, ref.ConversationID, seq, current) != nil {
 		return nil, agent.ErrUnavailable
 	}
-	return f.EffectiveModelInput(), nil
+	return w.contentWorkbenchModelInput(ctx, command)
+}
+
+func (a *aiWorkbenchApplication) contentWorkbenchModelInput(ctx context.Context, command aiworkbench.PlanningCommand) (any, error) {
+	if command.FrozenScope == nil {
+		return nil, agent.ErrUnavailable
+	}
+	if !command.WorkScope.ProductTaskContext {
+		return command.FrozenScope.EffectiveModelInput(), nil
+	}
+	history, stored, err := a.store.HistoryForCommand(ctx, command.Scope, command.IdempotencyKey)
+	if err != nil || stored.ScopeRef() != command.ScopeRef() || stored.InputHash != command.InputHash ||
+		stored.SourceSequence != command.SourceSequence || stored.UserMessageID != command.UserMessageID {
+		return nil, agent.ErrUnavailable
+	}
+	return stored.ProductTaskContext(history)
 }

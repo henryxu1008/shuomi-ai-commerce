@@ -163,6 +163,16 @@ func TestContentTwoCallDecisionInstructionUsesFrozenBudget(t *testing.T) {
 				require.NotContains(t, executor.input.Prompt, "image-metadata-")
 				require.NotContains(t, executor.input.Prompt, input.ConfigurationSnapshotRef.ID)
 				require.LessOrEqual(t, quote.Tokens, int64(8500))
+				// Each retained fragment fits alone. Together the known values
+				// exceed the earliest quote regardless of the goal the planner returns.
+				facts, err := json.Marshal(map[string]string{"description": strings.Repeat("保温", 500)})
+				require.NoError(t, err)
+				requirements := map[string][]string{"user_requirements": {strings.Repeat("不声称耐撞", 260)}}
+				actor := agent.ExecutionIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member"}
+				scoped := agentconfig.ScopedContentProfile(profile)
+				require.NoError(t, CheckProductTaskInputLowerBound(actor, scoped, struct{}{}, facts))
+				require.NoError(t, CheckProductTaskInputLowerBound(actor, scoped, requirements, nil))
+				require.ErrorIs(t, CheckProductTaskInputLowerBound(actor, scoped, requirements, facts), aicapability.ErrTextInputLimit)
 				input.History[0].Output = json.RawMessage(`{"product_key":"product","catalog_version":"1","catalog_publication_id":"publication","snapshot":{"description":"` + strings.Repeat("A", 8000) + `","sources":[{"detail":"source-1"}]}}`)
 				_, err = model.Quote(ctx, input)
 				require.ErrorIs(t, err, agent.ErrContentInputLimit)

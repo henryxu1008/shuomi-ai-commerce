@@ -252,6 +252,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.NoError(t, err)
 				planning := planningSnapshot.Profile
 				require.Equal(t, aicapability.OperationAIWorkbenchChatPlan, planning.ProjectSellingPointsOperation())
+				require.Equal(t, aicapability.ProjectSellingPointsBriefPlanPromptVersion, planning.PromptVersion)
 				frozen, err := chat.store.GetProposal(actor, workbenchScope, proposal.ProposalID)
 				require.NoError(t, err)
 				require.Equal(t, count, frozen.ContentSelection.SellingPointsCount)
@@ -317,13 +318,72 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			require.NoError(t, json.Unmarshal(request("POST", chatPath+"/messages", key, 0, message, 200), &awaiting))
 			require.NotEmpty(t, awaiting.ProposalID)
 
+			var recentProject pc.Receipt
+			require.NoError(t, json.Unmarshal(request("POST", originalBase+"/copy", uuid.NewString(), read(pc.StatusActive).Revision, struct{}{}, 200), &recentProject))
+			base = ph.Base + "/" + recentProject.ID
+			control(read(pc.StatusReady), "start", "", []int{0}, 200)
+			current := read(pc.StatusActive)
+			link := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
+			base = originalBase
+			recentConversation := strings.TrimPrefix(link, "/workbench/ai/chat/")
+			recentMessagePath := workbenchChatBase + "/" + recentConversation + "/messages"
+			seedKey := uuid.NewString()
+			request("POST", recentMessagePath, seedKey, 0, message, 200)
+			seed, err := chat.store.GetCommand(actor, workbenchScope, seedKey)
+			require.NoError(t, err)
+			seedTurn := func(user, assistant string) {
+				t.Helper()
+				key := uuid.NewString()
+				_, _, err := chat.store.AppendUser(actor, workbenchScope, recentConversation, key,
+					aiworkbench.MessageInput{Content: user, TaskSelection: &seller}, func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
+						return aiworkbench.PreparedPlan{FrozenScope: seed.FrozenScope, MemberID: seed.MemberID,
+							InputHash: seed.InputHash, ModelProfile: seed.ModelProfile, Deadline: time.Now().Add(time.Minute)}, nil
+					})
+				require.NoError(t, err)
+				_, _, err = chat.store.CompletePlan(actor, workbenchScope, key,
+					aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: assistant})
+				require.NoError(t, err)
+			}
+			for range 3 {
+				seedTurn("Earlier product discussion", strings.Repeat("既有说明", 1000))
+			}
+			seedTurn("仅使用已核对的资料", "已确认范围")
+
 			unknownKey := uuid.NewString()
 			unknownMessage := map[string]any{"content": "Simulate lost usage for the project selling points", "taskSelection": seller}
 			beforeUnknown := calls.Load()
-			request("POST", chatPath+"/messages", unknownKey, 0, unknownMessage, http.StatusAccepted)
+			beforeRecentLedger := snapshotOwnedChannelPointLedger(t, owner)
+			readOffer := func() aiworkbench.ProductHistoryRange {
+				t.Helper()
+				var rejected struct {
+					Code                 string
+					MessageAccepted      *bool
+					RecentProductHistory aiworkbench.ProductHistoryRange
+				}
+				raw := request("POST", recentMessagePath, uuid.NewString(), 0, unknownMessage, http.StatusRequestEntityTooLarge)
+				require.NoError(t, json.Unmarshal(raw, &rejected))
+				require.Equal(t, "PRODUCT_RECENT_HISTORY_AVAILABLE", rejected.Code, string(raw))
+				require.NotNil(t, rejected.MessageAccepted)
+				require.False(t, *rejected.MessageAccepted)
+				require.True(t, rejected.RecentProductHistory.Valid())
+				return rejected.RecentProductHistory
+			}
+			oldWindow := readOffer()
+			seedTurn("请继续核对容量", "已确认产品")
+			unknownMessage["recentProductHistory"] = oldWindow
+			request("POST", recentMessagePath, uuid.NewString(), 0, unknownMessage, http.StatusConflict)
+			require.Equal(t, beforeUnknown, calls.Load())
+			require.Equal(t, beforeRecentLedger, snapshotOwnedChannelPointLedger(t, owner))
+			delete(unknownMessage, "recentProductHistory")
+			frozenWindow := readOffer()
+			unknownMessage["recentProductHistory"] = frozenWindow
+			request("POST", recentMessagePath, unknownKey, 0, unknownMessage, http.StatusAccepted)
 			require.Equal(t, beforeUnknown+1, calls.Load())
 			command, err := chat.store.GetCommand(actor, workbenchScope, unknownKey)
 			require.NoError(t, err)
+			require.True(t, command.WorkScope.ProductTaskContext)
+			require.Equal(t, frozenWindow.Start, command.WorkScope.HistoryStartSequence)
+			require.Equal(t, frozenWindow.End, command.SourceSequence)
 			ledger := chat.agent.config.Ledger
 			pending, err := ledger.ReadModelInvocation(actor, workbenchScope.OrganizationID, command.PlannerInvocationID)
 			require.NoError(t, err)
@@ -331,7 +391,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			require.False(t, pending.UsageKnown)
 			pointLedger := snapshotOwnedChannelPointLedger(t, owner)
 			choose(t, "first")
-			request("POST", chatPath+"/messages", unknownKey, 0, unknownMessage, http.StatusAccepted)
+			request("POST", recentMessagePath, unknownKey, 0, unknownMessage, http.StatusAccepted)
 			require.Equal(t, beforeUnknown+1, calls.Load())
 			retained, err := ledger.ReadModelInvocation(actor, workbenchScope.OrganizationID, command.PlannerInvocationID)
 			require.NoError(t, err)

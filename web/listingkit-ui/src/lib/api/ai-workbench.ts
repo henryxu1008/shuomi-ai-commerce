@@ -1,10 +1,10 @@
-import { aiResponseSchemas, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { aiProductHistoryRange, aiResponseSchemas, parseAIWorkbenchResponse, type AIWorkbenchRoute, type ProductHistoryRange } from "@/lib/contracts/ai-workbench";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
 import { readBoundedStrictJSON } from "./strict-json-response";
 
 export class AIWorkbenchError extends Error {
   constructor(public code: string,public readonly messageAccepted?:false,public readonly conversationAccepted?:false,public readonly commandAccepted?:false,
-    public readonly requiredMicropoints?: string) { super(code); }
+    public readonly requiredMicropoints?: string, public readonly recentProductHistory?: ProductHistoryRange) { super(code); }
 }
 export type AIScope = { userId: string; organizationId: string };
 
@@ -49,8 +49,11 @@ export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRe
     const points = input.route === "confirm" && response.status === 409 && code === "CONTENT_POINTS_INSUFFICIENT" &&
       payload && typeof payload === "object" && "requiredMicropoints" in payload
       ? positiveMicropoints.safeParse(payload.requiredMicropoints) : undefined;
+    const history = input.route === "message" && response.status === 413 && code === "PRODUCT_RECENT_HISTORY_AVAILABLE" &&
+      notAccepted && payload && typeof payload === "object" && "recentProductHistory" in payload
+      ? aiProductHistoryRange.safeParse(payload.recentProductHistory) : undefined;
     throw new AIWorkbenchError(code,notAccepted?false:undefined,createRejected?false:undefined,commandRejected?false:undefined,
-      points?.success ? points.data : undefined);
+      points?.success ? points.data : undefined, history?.success ? history.data : undefined);
   }
   const checked = parseAIWorkbenchResponse(input.route, response.status, payload);
   if (!checked) throw new AIWorkbenchError(input.method === "GET" ? "DEPENDENCY_UNAVAILABLE" : "OUTCOME_UNKNOWN");

@@ -391,6 +391,37 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return raw
 	}
 	if sharedPlanning {
+		if selectSharedPlanning != nil {
+			t.Run("ordinary description evidence too large for generation", func(t *testing.T) {
+				identity, ok := authidentity.AuthenticatedIdentityFromContext(actor)
+				require.True(t, ok)
+				product := collection.OwnProduct{Title: "Saved bottle with extensive instructions",
+					Description: strings.Repeat("Only use the recorded bottle specifications. ", 168)}
+				saved, err := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
+				require.NoError(t, err)
+				source, err := a.ownSource(actor, identity, saved.ItemID, nil)
+				require.NoError(t, err)
+				selection := aiworkbench.TaskSelection{
+					Subject: aiworkbench.Subject{Kind: source.Binding.ContextKind, ID: source.Binding.ContextID,
+						CatalogVersion: source.Binding.CatalogVersion, PublicationID: source.Binding.PublicationID},
+					Capability: aiworkbench.ContentTaskKind,
+					Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true},
+				}
+				create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+				status, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), create)
+				require.NoError(t, err)
+				require.Equal(t, http.StatusOK, status, string(raw))
+				var created struct{ Conversation aiworkbench.Conversation }
+				require.NoError(t, json.Unmarshal(raw, &created))
+				beforeCalls := calls.Load()
+				beforeLedger := snapshotOwnedChannelPointLedger(t, f.owner)
+				result := call("POST", workbenchChatBase+"/"+created.Conversation.ID+"/messages", uuid.NewString(),
+					workbenchMessageBody{Content: "Write an English product description using the saved facts.", TaskSelection: &selection}, http.StatusRequestEntityTooLarge)
+				require.JSONEq(t, `{"code":"CONTENT_INPUT_TOO_LARGE","messageAccepted":false}`, string(result))
+				require.Equal(t, beforeCalls, calls.Load())
+				require.Equal(t, beforeLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+			})
+		}
 		checkSharedProductPlanning(t, actor, server, app, selected, f.grants, calls, selectSharedPlanning)
 		if selectSharedPlanning != nil {
 			selectSharedPlanning(t, "first")
