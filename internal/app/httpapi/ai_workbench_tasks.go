@@ -180,6 +180,14 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		view.CanReconcile = projection.CanReconcile
 		view.CanResume = projection.CanResume && view.ProductDetailsAvailable && titleReady &&
 			!agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion)
+		if view.CanStart || view.CanResume {
+			if budgetErr := a.checkTaskBudgetStart(ctx, scope, request); budgetErr != nil {
+				view.CanStart, view.CanResume = false, false
+				if errors.Is(budgetErr, aiworkbench.ErrProposalStale) {
+					view.Reason = "BUDGET_CONFIRMATION_RETIRED"
+				}
+			}
+		}
 		view.CanReview = projection.CanReview && view.ProductDetailsAvailable && found && agentRunReviewable(run.State)
 		_, modeErr := a.agent.configuration.CheckRegisteredTextExecutionMode(ctx, agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}, request.ConfigurationSnapshotRef, request.ModeSnapshotRef)
 		if freezeErr != nil || modeErr != nil {
@@ -487,6 +495,9 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		return false, err
 	}
 	if input.Action == aiworkbench.TaskActionResume {
+		if err := a.checkTaskBudgetStart(ctx, scope, request); err != nil {
+			return false, err
+		}
 		if agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion) {
 			return false, aiworkbench.ErrUnavailable
 		}

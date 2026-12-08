@@ -12,6 +12,7 @@ export const taskState: Record<string, string> = { RUNNING: "执行中", WAITING
 export const projectTaskState: Record<string, string> = { paused: "项目已暂停", stopping: "项目正在停止", stopped: "项目已停止" };
 const reasonText: Record<string, string> = { EXECUTION_MODE_CHANGED:"权限模式或准入已变化，保留原任务并重新确认新运行", START_NOT_CLAIMED: "执行尚未启动，可使用原任务启动", EXECUTION_OUTCOME_UNKNOWN: "执行结果无法确认，不会自动重发模型请求",
   PROJECT_EXECUTION_STOPPED: "原任务保留在这里，无法再启动或继续。",
+  BUDGET_CONFIRMATION_RETIRED: "原费用确认已失效。请在会话里重新发起。",
   EXECUTION_PROFILE_UNAVAILABLE:"当前执行模型配置不可用，请检查配置。",
   TITLE_PROFILE_UNAVAILABLE: "原任务使用的标题模型配置已不可用，请检查企业配置",
   HUMAN_REVIEW_REQUIRED: "需要人工审核标题建议", AGENT_RESULT_NOT_REVIEWABLE: "标题建议未通过验证，无法提交审核",

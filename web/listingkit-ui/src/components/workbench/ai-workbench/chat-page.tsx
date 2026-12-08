@@ -98,7 +98,8 @@ const stateText: Record<string, string> = {
   PROPOSAL_STALE: "商品或会话已变化，请刷新并重新提出方案。",
   CONTENT_INPUT_TOO_LARGE: "这件商品的规格资料超出本次内容生成可处理的范围。请改选资料较少的商品后再试。",
   CONTENT_EVIDENCE_TOO_LARGE: "这件商品的资料太多，暂时无法读取并生成内容。请改选资料较少的商品后再试。",
-  CONTENT_QUOTE_LIMIT: "按现有设置，这次卖点生成超出单次预算。请改选资料较少的商品后再试。",
+  CONTENT_QUOTE_LIMIT: "本次任务超过当前单次上限。请减少本次要处理的范围后重试。",
+  CONTENT_POINTS_INSUFFICIENT: "企业可用点数或成员额度不足。补足额度后可重新提交。",
   REVISION_MISMATCH: "会话内容已变化，请刷新后重试当前编辑。",
   DEPENDENCY_UNAVAILABLE: "服务暂不可用，请稍后重试。",
   FORBIDDEN: "当前企业或权限已变化，请重新加载。",
@@ -693,14 +694,29 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       if(source===messageStorageKey && (!("owner" in value) || !value.owner || typeof value.owner!=="object" || !("userId" in value.owner) || value.owner.userId!==scope.userId || !("organizationId" in value.owner) || value.owner.organizationId!==scope.organizationId || !("conversationId" in value) || value.conversationId!==id)) throw new Error("invalid pending owner");
       const route = "route" in value && value.route === "chat-turn" ? "chat-turn" : "route" in value && value.route === "store-route" ? "store-route" : "message";
       if ("route" in value && value.route !== "chat-turn" && value.route !== "store-route" && value.route !== "message") throw new Error("invalid route");
-      const checked = route === "chat-turn" ? aiChatTurnBody.safeParse(value.body) : route === "store-route" ? aiStoreRouteBody.safeParse(value.body) : aiMessageBody.safeParse(value.body);
+      let body = value.body;
+      let retiredFee = false;
+      if (route === "message" && body !== null && typeof body === "object" && "estimateConfirmation" in body) {
+        retiredFee = true;
+        const {estimateConfirmation: _retiredSignature, ...draft} = body;
+        body = draft;
+      }
+      const checked = route === "chat-turn" ? aiChatTurnBody.safeParse(body) : route === "store-route" ? aiStoreRouteBody.safeParse(body) : aiMessageBody.safeParse(body);
       if (!checked.success) throw new Error("invalid pending body");
       const draftId="draftId" in value && typeof value.draftId === "string" && isAcquisitionUUID(value.draftId) ? value.draftId : undefined;
       const draftSlot="draftSlot" in value && (value.draftSlot === "handoff" || value.draftSlot === "resolved") ? value.draftSlot : undefined;
       if (("draftId" in value || "draftSlot" in value) && (!draftId || !draftSlot)) throw new Error("invalid draft identity");
-      setPendingMessage({ key: value.key, body: checked.data, route, draftId, draftSlot });
+      if (retiredFee) {
+        if (!preserveMessageInput({key:value.key, body:checked.data, route, draftId, draftSlot})) throw new Error("cannot retain the original draft");
+        sessionStorage.removeItem(source);
+        setActiveMessageKey(messageStorageKey);
+        setPendingMessage(null);
+        setError("原费用确认已失效，需求已保留。请先核对会话里的已有结果，再决定是否重新发送。");
+      } else {
+        setPendingMessage({ key: value.key, body: checked.data, route, draftId, draftSlot });
+      }
       setContent(checked.data.content);
-      if(route === "message") { const normal=aiMessageBody.parse(value.body);
+      if(route === "message") { const normal=aiMessageBody.parse(body);
         if (!("textSkill" in normal)) {
           if("taskSelection" in normal){setSubject(normal.taskSelection.subject);setParameters(normal.taskSelection.parameters)}else{setOperationId(normal.operationId);setSelectedProductName("");setPlatform(normal.targetPlatform)}
           const context = "shortDescriptionPilot" in normal ? undefined : normal;
@@ -871,7 +887,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       }
     } catch (cause) { if (!controller.signal.aborted) {
 
-      if(cause instanceof AIWorkbenchError&&cause.messageAccepted===false&&["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","TEXT_SKILL_UNAVAILABLE","TEXT_SKILL_INPUT_LIMIT","PROJECT_RECENT_HISTORY_AVAILABLE","PRODUCT_RECENT_HISTORY_AVAILABLE","INPUT_TOO_LARGE","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE"].includes(cause.code)){
+      if(cause instanceof AIWorkbenchError&&cause.messageAccepted===false&&["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","TEXT_SKILL_UNAVAILABLE","TEXT_SKILL_INPUT_LIMIT","PROJECT_RECENT_HISTORY_AVAILABLE","PRODUCT_RECENT_HISTORY_AVAILABLE","INPUT_TOO_LARGE","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_POINTS_INSUFFICIENT","CONTENT_QUOTE_LIMIT"].includes(cause.code)){
         const revision = "revision" in saved.body && saved.body.revision && saved.body.skill ? {skill:saved.body.skill,revision:saved.body.revision} : undefined;
         if(!preserveMessageInput(saved,false,false,revision)){setDraftSaveError("无法保存原需求，请勿刷新，检查浏览器存储后重试。");return;}
         try{sessionStorage.removeItem(activeMessageKey)}catch{setDraftSaveError("无法更新消息恢复记录，请检查浏览器存储后重试。");return;}
@@ -928,12 +944,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       else router.push("/workbench/ai/tasks/"+receipt.task.id);
     } catch (cause) { if (!controller.signal.aborted) {
 
-      if (cause instanceof AIWorkbenchError && cause.code === "CONTENT_POINTS_INSUFFICIENT" && cause.requiredMicropoints !== undefined) {
+      if (cause instanceof AIWorkbenchError && cause.code === "CONTENT_POINTS_INSUFFICIENT") {
         const rejected = {...receipts, [proposalId]: {key, pointsRejected:true as const}};
         setConfirmReceipts(rejected);
         try { sessionStorage.setItem(confirmationStorageKey,JSON.stringify(rejected)); }
         catch { /* the same key is retained in this open conversation */ }
-        setError(`启动生成需预留 ${formatMicropoints(cause.requiredMicropoints)} AI 点。补足额度后，可确认原方案。`);
+        setError(cause.requiredMicropoints === undefined ? errorText(cause) : `启动生成需预留 ${formatMicropoints(cause.requiredMicropoints)} AI 点。补足额度后，可确认原方案。`);
         return;
       }
       if (projectAvailable && cause instanceof AIWorkbenchError && ["PROPOSAL_STALE","CONVERSATION_ARCHIVED","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_QUOTE_LIMIT"].includes(cause.code)) {
@@ -1145,6 +1161,6 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
     {!confirmedTaskId && canUse && proposal.detailsAvailable && readiness === "AVAILABLE" && !ready ? <p>提案的执行配置已变化，请重新提出方案。</p> : null}
     {!confirmedTaskId && canUse && proposal.detailsAvailable && !proposal.executionAuthorized ? <p>{proposal.modeUnavailableReason==="EXECUTION_LIMITS_CHANGED"?"任务执行上限已变化，请重新提出方案。":"需要当前企业的执行权限；已有方案仍可查看。"}</p> : null}
     {confirmedTaskId ? <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
-      canUse ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":proposal.maximumMicropoints?"查看费用并继续":"确认并创建任务"}</Button> : null}
+      canUse ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
   </Card>;
 }

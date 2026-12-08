@@ -343,6 +343,10 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if err != nil {
 		return nil, err
 	}
+	work := input.WorkScope()
+	if input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
+		return nil, aiworkbench.ErrProposalStale
+	}
 	if fixed == nil && input.StoreChoice != nil {
 		return nil, aiworkbench.ErrUnavailable
 	}
@@ -414,7 +418,6 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return unavailable()
 	}
 	profile := route.Profile
-	work := input.WorkScope()
 	legacySellingPoints := agentconfig.IsBailianProjectSellingPointsPrompt(executionProfile.PromptVersion)
 	projectSellingPoints := projectStep && work.TaskSelection != nil && work.TaskSelection.Parameters.SellingPointsOnly()
 	sharedSellingPoints := route.ProjectSellingPointsPublished && projectSellingPoints && !input.UseRecentProjectHistory &&
@@ -531,6 +534,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if route.TextCapacity != (aicapability.TextCapacityEvidence{}) && (sharedSellingPoints || dynamicContent) {
 		dynamicBudget, err = p.dynamicPlanningBudget(ctx, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID,
 			ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}, route, executionProfile)
+		if pointsUnavailable(err) {
+			return nil, err
+		}
 		if err != nil {
 			return unavailable()
 		}
@@ -1158,6 +1164,9 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			return aiworkbench.PreparedTask{}, err
 		}
 		frozen = scope
+		if err := x.workbench.checkPlanningBudgetStart(ctx, p.Scope, p.WorkbenchContextRef); err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
 	}
 	if _, err := agentconfig.ParseModeRevision(p.ObservedModeRevision); err != nil {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
@@ -1387,9 +1396,6 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 		}
 		return false, nil
 	}
-	if request.EstimatedTextApproval != "" && request.BudgetVersion != aicapability.AuthorizedTextBudgetVersion {
-		return false, aiworkbench.ErrProposalStale
-	}
 	binding, err := a.workbenchCurrentBinding(ctx, i, request.Binding)
 	if err != nil || binding != request.Binding {
 		return false, aiworkbench.ErrRevisionMismatch
@@ -1399,6 +1405,10 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 			return false, aiworkbench.ErrUnavailable
 		}
 		if _, err := x.workbench.authorizedFrozenScope(ctx, task.Scope, request.WorkbenchContextRef, false); err != nil {
+			return false, err
+		}
+
+		if err := x.workbench.checkTaskBudgetStart(ctx, task.Scope, request); err != nil {
 			return false, err
 		}
 	}

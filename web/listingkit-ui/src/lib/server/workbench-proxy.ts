@@ -1349,7 +1349,8 @@ export async function buildWorkbenchBrowserResponse(
     if (statuses[code] !== upstream.status) return unavailable();
     let response = protocolError(upstream.status, code, "AI Workbench request could not be completed", options.requestId ?? "");
 
-    if (code === "CONTENT_POINTS_INSUFFICIENT") {
+    if (code === "CONTENT_POINTS_INSUFFICIENT" && contract !== "ai-confirm" && contract !== "ai-message") return unavailable();
+    if (code === "CONTENT_POINTS_INSUFFICIENT" && payload.requiredMicropoints !== undefined) {
       const required = positiveMicropoints.safeParse(payload.requiredMicropoints);
       if (contract !== "ai-confirm" || !required.success) return unavailable();
       response = new NextResponse(JSON.stringify({...await response.json(), requiredMicropoints: required.data}),
@@ -1366,7 +1367,7 @@ export async function buildWorkbenchBrowserResponse(
         {status: response.status, headers: response.headers});
     }
     const messageRejected = contract === "ai-message" &&
-      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "PROJECT_RECENT_HISTORY_AVAILABLE", "INPUT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_EVIDENCE_TOO_LARGE"].includes(code);
+      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "PROJECT_RECENT_HISTORY_AVAILABLE", "INPUT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_EVIDENCE_TOO_LARGE", "CONTENT_POINTS_INSUFFICIENT", "CONTENT_QUOTE_LIMIT"].includes(code);
     const turnRejected = (contract === "ai-chat-turn-submit" || contract === "ai-image-question-submit") && code === "INVALID_REQUEST";
     const imageCapacityRejected = contract === "ai-image-question-submit" && code === "STORAGE_LIMIT_EXCEEDED";
     if (payload.messageAccepted === false && (messageRejected || turnRejected || imageCapacityRejected)) {

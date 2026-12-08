@@ -2098,3 +2098,19 @@ it("keeps one listing panel when a general conversation also mounts public searc
   fixture.context.permissions.splice(fixture.context.permissions.lastIndexOf("workbench.supply.read"),1);
  }
 });
+
+
+it("retires stored fee approvals without replaying or blocking the conversation",async()=>{
+ const pendingKey="ai-workbench:pending-message-v2:"+JSON.stringify(["user-a","org-a",conversationId]);
+ sessionStorage.setItem(pendingKey,JSON.stringify({key:operationId,body:{content:"原商品需求",operationId,targetPlatform:"amazon",estimateConfirmation:"old-signature"},route:"message",owner:{userId:"user-a",organizationId:"org-a"},conversationId}));
+ fixture.request.mockImplementation(async ({route})=>{
+  if(route==="conversation-read")return {conversation,messages:[],proposals:[],before:""};
+  throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+ });
+ render(tree());
+ await screen.findByText(/原费用确认已失效/);
+ expect(screen.getByLabelText("需求")).toHaveValue("原商品需求");
+ expect(screen.queryByRole("button",{name:"重试同一消息"})).toBeNull();
+ expect(sessionStorage.getItem(pendingKey)).toBeNull();
+ expect(fixture.request.mock.calls.some(([input])=>input.route==="message")).toBe(false);
+});

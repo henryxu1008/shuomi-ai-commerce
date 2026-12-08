@@ -10,6 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
@@ -40,6 +41,9 @@ func (a *productAgentApplication) previewDynamicContentBudget(ctx context.Contex
 	if err != nil {
 		return aicapability.TextBudgetRequest{}, err
 	}
+	if points <= 0 {
+		return aicapability.TextBudgetRequest{}, orgresource.ErrInsufficientBalance
+	}
 	return texteino.ContentTextBudget(capacity, limits, agent.Usage{}, points, selection)
 }
 
@@ -60,7 +64,7 @@ func (p *workbenchPlanner) dynamicPlanningBudget(ctx context.Context, identity a
 	}
 	// The same planning shape applies to the two supported product tasks.
 	if points <= 0 {
-		return aicapability.TextBudgetRequest{}, aiworkbench.ErrUnavailable
+		return aicapability.TextBudgetRequest{}, orgresource.ErrInsufficientBalance
 	}
 	tokens := route.Profile.MaximumPromptTokens + route.Profile.MaximumCompletionTokens
 	if route.TextCapacity.UsesEstimate() {

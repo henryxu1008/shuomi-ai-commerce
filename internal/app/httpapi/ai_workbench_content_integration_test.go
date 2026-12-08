@@ -509,7 +509,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			key := uuid.NewString()
 			baselineCalls := calls.Load()
 			baselineLedger := snapshotOwnedChannelPointLedger(t, f.owner)
-			rejected := workbenchMessageBody{Content: strings.Repeat("Keep saved garment facts. ", 60), TaskSelection: &factsSelection}
+			rejected := workbenchMessageBody{Content: strings.Repeat("Keep saved garment facts. ", 60), TaskSelection: &factsSelection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}
 			if !qwenEstimate {
 				require.JSONEq(t, `{"code":"INPUT_TOO_LARGE","messageAccepted":false}`, string(call("POST", path, key, rejected, 413)))
 			}
@@ -519,11 +519,13 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			message := workbenchMessageBody{Content: "Plan an English description for the saved crew neck shirt.", TaskSelection: &factsSelection}
 			if qwenEstimate {
 				message.Content += strings.Repeat(" 保留所有已保存规格，准确描述面料和洗涤说明。", 38)
-				call("POST", path, key, message, 409)
-				message.BudgetVersion = aicapability.AuthorizedTextBudgetVersion
-				require.Equal(t, baselineCalls, calls.Load())
-				require.Equal(t, baselineLedger, snapshotOwnedChannelPointLedger(t, f.owner))
 			}
+			// An abandoned estimate-only request is rejected even when this
+			// fixture serves the same business purpose under a fixed contract.
+			call("POST", path, key, message, 409)
+			require.Equal(t, baselineCalls, calls.Load())
+			require.Equal(t, baselineLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+			message.BudgetVersion = aicapability.AuthorizedTextBudgetVersion
 			var result struct{ ProposalID string }
 			require.NoError(t, json.Unmarshal(call("POST", path, key, message, 200), &result))
 			require.NotEmpty(t, result.ProposalID)
@@ -556,6 +558,24 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				require.EqualValues(t, 280, executionModel.Capacity.OutputTokens)
 				confirm := workbenchChatBase + "/" + created.Conversation.ID + "/proposals/" + result.ProposalID + "/confirm"
 				confirmKey := uuid.NewString()
+				if qwenEstimate {
+					legacyPlan := model
+					legacyPlan.Version = ""
+					legacy, err := legacyPlan.Encode()
+					require.NoError(t, err)
+					setPlanningProfile := func(profile []byte) {
+						update := f.owner.Exec(`UPDATE ai_workbench.commands SET planner_model_profile = ?::jsonb
+							WHERE organization_id = 'B' AND actor_id = 'admin' AND idempotency_key = ?`, string(profile), key)
+						require.NoError(t, update.Error)
+						require.EqualValues(t, 1, update.RowsAffected)
+					}
+					before := snapshotOwnedChannelPointLedger(t, f.owner)
+					setPlanningProfile(legacy)
+					require.Contains(t, string(call("POST", confirm, confirmKey, nil, 409)), "PROPOSAL_STALE")
+					setPlanningProfile(command.ModelProfile)
+					require.Equal(t, baselineCalls+1, calls.Load())
+					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
+				}
 
 				var confirmed struct{ Task workbenchTaskView }
 				require.NoError(t, json.Unmarshal(call("POST", confirm, confirmKey, nil, 200), &confirmed))
@@ -595,6 +615,19 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 					require.NoError(t, json.Unmarshal(call("POST", saveTitle, uuid.NewString(), nil, 200), &titleTask))
 					require.True(t, titleTask.Task.CanReview, titleTask.Task.Reason)
 					require.Equal(t, baselineCalls+4, calls.Load())
+					var memberLimit int64
+					require.NoError(t, f.owner.Raw(`SELECT monthly_limit FROM saas_member_ai_point_limits WHERE organization_id = 'B' AND member_id = ?`, identity.EffectiveMemberID).Scan(&memberLimit).Error)
+					t.Cleanup(func() {
+						require.NoError(t, f.owner.Exec(`UPDATE saas_member_ai_point_limits SET monthly_limit = ? WHERE organization_id = 'B' AND member_id = ?`, memberLimit, identity.EffectiveMemberID).Error)
+					})
+					require.NoError(t, f.owner.Exec(`UPDATE saas_member_ai_point_limits l SET monthly_limit = m.consumed + m.reserved
+						FROM saas_member_ai_point_months m WHERE l.organization_id = 'B' AND l.member_id = ?
+						AND l.organization_id = m.organization_id AND l.member_id = m.member_id
+						AND m.month_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date`, identity.EffectiveMemberID).Error)
+					before := snapshotOwnedChannelPointLedger(t, f.owner)
+					require.JSONEq(t, `{"code":"CONTENT_POINTS_INSUFFICIENT","messageAccepted":false}`, string(call("POST", path+"/messages", uuid.NewString(), message, 409)))
+					require.Equal(t, baselineCalls+4, calls.Load())
+					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
 				}
 				return
 			}

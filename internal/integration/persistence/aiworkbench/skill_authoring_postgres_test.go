@@ -139,7 +139,8 @@ func TestSkillAuthoringRevisionCannotOverwriteConfirmedPackage(t *testing.T) {
 	require.Equal(t, root.Key, root.AuthoringRevision())
 	require.Equal(t, "generated root", root.Generated)
 
-	first, _, err := store.StartAuthoring(ctx, scope, makeRevision("2", root.Key))
+	firstRequest := makeRevision("2", root.Key)
+	first, _, err := store.StartAuthoring(ctx, scope, firstRequest)
 	require.NoError(t, err)
 	late, _, err := store.StartAuthoring(ctx, scope, makeRevision("3", root.Key))
 	require.NoError(t, err)
@@ -172,7 +173,7 @@ func TestSkillAuthoringRevisionCannotOverwriteConfirmedPackage(t *testing.T) {
 	require.ErrorIs(t, err, aiworkbench.ErrProposalStale)
 	_, err = store.AuthoringDraft(ctx, scope, conversation.ID, neverStarted.Key)
 	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
-	original, created, err := store.StartAuthoring(ctx, scope, makeRevision("2", root.Key))
+	original, created, err := store.StartAuthoring(ctx, scope, firstRequest)
 	require.NoError(t, err)
 	require.False(t, created)
 	require.Equal(t, first.Key, original.Key)
@@ -230,7 +231,7 @@ func TestSkillAuthoringUpgradeRetainsOriginalSaveAndRestrictedRole(t *testing.T)
 		require.Equal(t, originalBody, recovered.SaveContent)
 		fresh := AuthoringDraft{ConversationID: conversation.ID, Key: uuid.NewString(), MemberID: "member-a", Requirement: "New script",
 			FormatVersion: 2, SkillVersion: 2, SkillDigest: strings.Repeat("a", 64), InputHash: strings.Repeat("b", 64),
-			ProfileDigest: strings.Repeat("c", 64), InvocationID: strings.Repeat("e", 64), ExpiresAt: deadline, Deadline: &deadline, Deadline: &now}
+			ProfileDigest: strings.Repeat("c", 64), InvocationID: strings.Repeat("e", 64), ExpiresAt: deadline, Deadline: &now}
 		fresh, _, err = runtime.StartAuthoring(ctx, scope, fresh)
 		require.NoError(t, err)
 		fresh, err = runtime.FinishAuthoring(ctx, scope, fresh, "COMPLETE", "new draft")

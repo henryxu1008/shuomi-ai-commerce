@@ -238,9 +238,9 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusRequestEntityTooLarge, "CONTENT_EVIDENCE_TOO_LARGE"
 	case errors.Is(err, agent.ErrContentInputLimit):
 		status, code = http.StatusRequestEntityTooLarge, "CONTENT_INPUT_TOO_LARGE"
-	case errors.Is(err, agent.ErrContentQuoteLimit):
+	case errors.Is(err, agent.ErrContentQuoteLimit), errors.Is(err, aicapability.ErrTextBudgetInsufficient):
 		status, code = http.StatusConflict, "CONTENT_QUOTE_LIMIT"
-	case errors.As(err, &points) && points != nil && points.RequiredMicropoints > 0:
+	case pointsUnavailable(err), errors.As(err, &points) && points != nil && points.RequiredMicropoints > 0:
 		status, code = http.StatusConflict, "CONTENT_POINTS_INSUFFICIENT"
 	case messageRejected && errors.As(err, &recentProductHistory):
 		status, code = http.StatusRequestEntityTooLarge, "PRODUCT_RECENT_HISTORY_AVAILABLE"
@@ -269,7 +269,7 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 	if code == "SCHEDULE_COMMAND_REJECTED" {
 		body["commandAccepted"] = false
 	}
-	if code == "CONTENT_POINTS_INSUFFICIENT" {
+	if code == "CONTENT_POINTS_INSUFFICIENT" && points != nil {
 		body["requiredMicropoints"] = strconv.FormatInt(points.RequiredMicropoints, 10)
 	}
 	if messageRejected {

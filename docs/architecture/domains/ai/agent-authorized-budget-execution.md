@@ -1,6 +1,6 @@
 # 智能体在已授权额度内执行
 
-设计依据为 Independent Architecture，候选状态为 `NOT_READY`。原始基线为 `3d37eaf83be1de20d339fbfa5b47e4252fde5c64`。本候选供 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) 的原模型与预算负责人组织设计复核，关联 [#137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137) 和 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)。
+设计依据为 Independent Architecture，硬切与单张 POD 增量已独立复核，实施准入为 `IMPLEMENTATION_READY`。原始基线为 `3d37eaf83be1de20d339fbfa5b47e4252fde5c64`，复核及实施证据记录在 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)。关联 [#137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137) 和 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)。
 
 ## 用户结果和适用范围
 
