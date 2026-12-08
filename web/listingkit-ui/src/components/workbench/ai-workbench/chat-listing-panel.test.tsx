@@ -127,7 +127,8 @@ it("opens the original operation and guides a definitively unsent draft to the e
   fixture.listingReference.mockResolvedValue({reference:{...retained,planId},revision:2});
   fixture.readDraftStatus.mockResolvedValue({sourceId,storeId,shopifyAttemptStatus:"not_sent"});
   open();
-  await act(async()=>fireEvent.click(await screen.findByRole("button",{name:"回查原草稿"})));
+  const readback=await screen.findByRole("button",{name:"回查原草稿"});
+  await act(async()=>fireEvent.click(readback));
   const link=await screen.findByRole("link",{name:"打开刊登页面"});
   expect(link).toHaveAttribute("href",`/workbench/listing/waiting?preparation=${preparationId}&store=${storeId}`);
   fireEvent.click(screen.getByRole("button",{name:"查看原操作"}));
