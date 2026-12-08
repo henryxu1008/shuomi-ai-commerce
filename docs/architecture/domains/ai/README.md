@@ -27,6 +27,7 @@
 - [百炼项目卖点两段格式核验](bailian-project-selling-points-verification.md) · #1781 已准入的独立设计。原平台连接分别验证规划和生成，合取两段当前回执进入原发布流程。
 - [百炼卖点生成核验等待边界](bailian-selling-points-generation-timeout.md) · #1781 生成核验独立设计。原待核实记录保留，一次独立报价验证更长等待时间。
 - [商品文本的单次模型预算](dynamic-text-budget.md) · #1781 P0 独立设计，覆盖容量证据、动态报价、原发送守卫及 #1783 输入预检接缝。
+- [智能体在已授权额度内执行](agent-authorized-budget-execution.md) · #1781 费用交互与旧费用确认退役，复用原预算、身份和账本。
 - [工作台商品方案与卖点失败反馈](workbench-text-failure-feedback.md)：#1782 设计候选，沿原调用终态、点数凭证和工作台权限读回。
 
 ## 官方技能的受控准备与商品入口
