@@ -214,7 +214,7 @@ func (a *productAgentApplication) workbenchContentRuntime(request agent.Request)
 	if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
 		return a.descriptionPilotFixed
 	}
-	if agentconfig.UsesFixedContentPreRead(request) {
+	if request.EstimatedTextApproval != "" || agentconfig.UsesFixedContentPreRead(request) {
 		return a.bailianContentPreRead
 	}
 	return a.runtime

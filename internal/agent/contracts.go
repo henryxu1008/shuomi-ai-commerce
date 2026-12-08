@@ -124,6 +124,7 @@ const (
 )
 
 type Request struct {
+	EstimatedTextApproval        string                          `json:",omitempty"`
 	RuntimeVersion               RuntimeVersion                  `json:",omitzero"`
 	ScriptDescriptor             ScriptDescriptor                `json:",omitzero"`
 	ScheduledSource              ScheduledSourceRef              `json:",omitzero"`
@@ -172,10 +173,11 @@ type Authorizer interface {
 }
 
 type Quote struct {
-	UsageOnly          bool `json:",omitempty"`
-	Tokens, CostMicros int64
-	Currency           string
-	Known              bool
+	UsageOnly           bool `json:",omitempty"`
+	EstimatedSettlement bool `json:",omitempty"`
+	Tokens, CostMicros  int64
+	Currency            string
+	Known               bool
 	// Frozen read-only point ceiling used by the adapter for this quote.
 	BudgetMicropoints int64 `json:",omitempty"`
 	// Reference binds trusted route, scope, input and pricing; the runtime

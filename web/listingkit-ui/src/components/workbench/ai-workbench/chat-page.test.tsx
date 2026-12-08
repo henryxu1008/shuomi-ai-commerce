@@ -2044,3 +2044,34 @@ it("confirms the offered product history without losing the edited requirement o
   await waitFor(() => expect(sent()).toHaveLength(3));
   expect(sent()[2][0]).toMatchObject({key:sent()[1][0].key, body:sent()[1][0].body});
 });
+
+it("requires a click on the offered maximum points before sending the same product request", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const subject = {kind:"own_product", id:operationId, catalogVersion:"3", publicationId:"effective-publication"};
+  const estimate = {signature:"s".repeat(43), expiresAt:2000000000, estimatedMicropoints:"6000000", maximumMicropoints:"10000000"};
+  const sent = () => fixture.request.mock.calls.filter(([input]) => input.route === "message");
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation, messages:[], proposals:[], before:""};
+    if (route === "subject-read") return {subject, productKey:"product"};
+    if (route === "message" && sent().length === 1) {
+      throw new AIWorkbenchError("TEXT_ESTIMATE_CONFIRMATION_REQUIRED", false, undefined, undefined, undefined, undefined, estimate);
+    }
+    if (route === "message") return {state:"COMPLETE", estimatedUsage:{tokens:225, chargedMicropoints:"6000000"}};
+    throw new Error(route);
+  });
+  render(tree());
+  fireEvent.click(await screen.findByRole("button", {name:"选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  fireEvent.change(screen.getByLabelText("需求"), {target:{value:"准备商品英文描述"}});
+  fireEvent.click(screen.getByRole("button", {name:"发送消息"}));
+  const confirm = await screen.findByRole("button", {name:"确认费用并发送"});
+  expect(screen.getByText(/最多扣 10 AI 点/)).toBeInTheDocument();
+  expect(sent()).toHaveLength(1);
+  expect(sent()[0][0].body).not.toHaveProperty("estimateConfirmation");
+  fireEvent.click(confirm);
+  await screen.findByText(/扣除 6 AI 点/);
+  expect(sent()).toHaveLength(2);
+  expect(sent()[1][0]).toMatchObject({key:sent()[0][0].key, body:{
+    ...sent()[0][0].body, estimateConfirmation:{signature:estimate.signature, expiresAt:estimate.expiresAt},
+  }});
+});

@@ -210,7 +210,9 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	qwenScript := strings.HasSuffix(mode, " qwen-script") || strings.HasSuffix(mode, " qwen-source")
 	withQwenSource := strings.HasSuffix(mode, " qwen-source")
 	mode = strings.TrimSuffix(strings.TrimSuffix(mode, " qwen-script"), " qwen-source")
-	dynamicBudget := strings.HasSuffix(mode, " dynamic budget")
+	estimatedBudget := strings.HasSuffix(mode, " estimated budget")
+	mode = strings.TrimSuffix(mode, " estimated budget")
+	dynamicBudget := strings.HasSuffix(mode, " dynamic budget") || estimatedBudget
 	mode = strings.TrimSuffix(mode, " dynamic budget")
 	qwenShared := mode == "own content chat qwen shared planning"
 	qwenDaily := mode == "own content chat qwen daily" || qwenShared
@@ -798,7 +800,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		configureDescriptionPilotFixture(t, &settings, &calls, strings.HasSuffix(mode, "insufficient"))
 	}
 	if qwenDaily || qwenScript {
-		configureBailianDailyFixture(t, &settings, f.owner, &calls, qwenScript, withQwenSource, qwenShared, dynamicBudget)
+		configureBailianDailyFixture(t, &settings, f.owner, &calls, qwenScript, withQwenSource, qwenShared, dynamicBudget, estimatedBudget)
 	}
 	var selectSharedPlanning func(testing.TB, string)
 	if sharedPlanning != nil {

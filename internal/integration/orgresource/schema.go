@@ -205,6 +205,7 @@ func AutoMigrate(db *gorm.DB) error {
 	if existing != 0 {
 		return VerifyQuantitySchema(db.Statement.Context, db)
 	}
+	models = append(models, &modelTextRiskControlRow{}, &modelTextRiskHoldRow{})
 	return db.Transaction(func(tx *gorm.DB) error { return tx.AutoMigrate(models...) })
 }
 

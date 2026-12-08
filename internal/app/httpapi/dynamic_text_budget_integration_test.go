@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
@@ -29,13 +31,38 @@ func TestDynamicTextBudgetReachesOriginalWorkbenchReviews(t *testing.T) {
 	})
 	t.Run("official Responses project selling points", func(t *testing.T) {
 		testProductAgentOwnersWithPlanning(t, "own content chat", nil, func(settings *ProductAgentDependencies, calls *atomic.Int32) func(testing.TB, string) {
-			configureOfficialDynamicProductFixture(t, settings, calls)
+			configureOfficialDynamicProductFixture(t, settings, calls, false)
 			return nil
 		})
 	})
 }
 
-func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32) {
+func TestEstimatedTextProjectUsesConfirmedQuotesAndOriginalReview(t *testing.T) {
+	testProductAgentOwnersWithPlanning(t, "own content chat", nil, func(settings *ProductAgentDependencies, calls *atomic.Int32) func(testing.TB, string) {
+		configureOfficialDynamicProductFixture(t, settings, calls, true)
+		return nil
+	})
+}
+
+func TestEstimatedTextQwenKeepsFullProductContext(t *testing.T) {
+	testProductAgentOwners(t, "own content chat qwen daily estimated budget")
+}
+
+func fixtureEstimatedTextOffer(t testing.TB, raw []byte) aiworkbench.EstimateConfirmation {
+	t.Helper()
+	var response struct {
+		Code     string
+		Estimate aiworkbench.TextEstimateOffer
+	}
+	require.NoError(t, json.Unmarshal(raw, &response))
+	require.Equal(t, "TEXT_ESTIMATE_CONFIRMATION_REQUIRED", response.Code, string(raw))
+	require.NotEmpty(t, response.Estimate.EstimatedMicropoints)
+	require.NotEmpty(t, response.Estimate.MaximumMicropoints)
+	require.Len(t, response.Estimate.Signature, 43)
+	return response.Estimate.EstimateConfirmation
+}
+
+func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32, estimated bool) {
 	t.Helper()
 	ctx, now := context.Background(), time.Now().UTC()
 	const organization, outputCap = "B", 260
@@ -81,6 +108,14 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			ContextFraming: 40, BillingFraming: 64, OutputIncludesReasoning: true,
 		},
 	}}
+	if estimated {
+		evidence := &f.platform.OpenAITextEvidence[0].TextCapacity
+		evidence.BillingFraming = 0
+		evidence.EstimatePolicy = aicapability.TextEstimatePolicy{Version: "fixture-risk-v1", Scope: "fixture-official-route", HoldMicropoints: 2_000_000, InputMarginBPS: 1000}
+		require.NoError(t, settings.PointAccountingDB.Exec(`INSERT INTO saas_model_text_risk_controls
+			(id,policy_version,scope,hold_micropoints,platform_limit,scope_limit,window_seconds,enabled)
+			VALUES ('responses-estimated-text',?,?,2000000,20000000,20000000,86400,true)`, evidence.EstimatePolicy.Version, evidence.EstimatePolicy.Scope).Error)
+	}
 	code, raw = f.request("publication", connection, uuid.NewString(), struct {
 		qualified.PlatformPublishInput
 		ExpectedMemberID string `json:"expectedMemberId"`
@@ -118,12 +153,25 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			require.EqualValues(t, outputCap, wire.MaxOutput)
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
 			answer = `{"mode":"READY","text":"Draft one English selling point from saved facts","count":1}`
+			if estimated && strings.Contains(wire.Input, "Draft 2 English") {
+				answer = `{"mode":"READY","text":"Draft two English selling points","count":2}`
+			}
+			if estimated {
+				require.Contains(t, wire.Input, "bottle-metal-600")
+			}
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_content"`):
 			require.EqualValues(t, outputCap, wire.MaxOutput)
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(content), string(wire.Text))
 			require.Contains(t, wire.Input, "600 mL. Material: stainless steel")
-			require.Contains(t, wire.Input, `"sellingPointsCount":1`)
+			count := 1
+			if estimated && strings.Contains(wire.Input, `"sellingPointsCount":2`) {
+				count = 2
+			}
+			require.Contains(t, wire.Input, `"sellingPointsCount":`+strconv.Itoa(count))
 			answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity"],"evidence_ids":["S1"],"unresolved":[]}`
+			if count == 2 {
+				answer = `{"mode":"PROPOSE","selling_points":["600 mL capacity","Stainless steel construction"],"evidence_ids":["S1"],"unresolved":[]}`
+			}
 		case len(wire.Text) != 0:
 			require.JSONEq(t, aicapability.ProductPlanningTextFormat, string(wire.Text))
 			answer = `{"mode":"READY","text":"Draft one English title from saved facts"}`

@@ -192,6 +192,10 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	preview, _ := ctx.Value(workbenchQuoteKey{}).(workbenchQuote)
 	if preview.ref == workbench && preview.key == key && preview.binding == binding {
 		input.DynamicTextCapacity = preview.dynamicTextCapacity
+		if preview.dynamicTextCapacity.UsesEstimate() {
+			input.Request.EstimatedTextApproval = preview.estimatedTextApproval
+			input.Request.Limits.ModelCalls = 1
+		}
 	}
 	existing, found, readErr := a.store.Lookup(ctx, input.Scope, binding, key)
 	if readErr != nil {
@@ -334,6 +338,8 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	modelInput := initial.ModelInput(a.definition)
 	var quoteErr error
 	switch {
+	case input.DynamicTextCapacity.UsesEstimate():
+		quoteErr = a.model.CheckConfirmedEstimatedText(ctx, modelInput, preview.sellingPointEvidence)
 	case len(preview.sellingPointEvidence) != 0:
 		quoteErr = a.model.QuoteInitialSingleSourceSellingPoints(ctx, modelInput, preview.sellingPointEvidence)
 	case preview.checkInitialPoints:

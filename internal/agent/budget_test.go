@@ -1,9 +1,48 @@
 package agent
 
 import (
+	"math"
 	"testing"
 	"time"
 )
+
+func TestEstimatedSettlementRetainsKnownUsageAboveQuote(t *testing.T) {
+	limits := Limits{Steps: 4, ModelCalls: 2, Tokens: 100, CostMicros: 50, Currency: "USD", Runtime: time.Minute}
+	quote := Quote{Tokens: 20, CostMicros: 10, Currency: "USD", Known: true, EstimatedSettlement: true}
+	used := Usage{Tokens: 70, CostMicros: 30}
+	if stop := used.Reserve(limits, quote); stop != "" {
+		t.Fatal(stop)
+	}
+	reserved := used
+	if stop := used.Settle(quote, ObservedUsage{}); stop != StopUsageUnknown || used != reserved {
+		t.Fatalf("unknown usage changed the reservation: stop %q, usage %+v", stop, used)
+	}
+	strict := quote
+	strict.EstimatedSettlement = false
+	observed := ObservedUsage{Tokens: 40, CostMicros: 30, Currency: "USD", Known: true}
+	if stop := used.Settle(strict, observed); stop != StopUsageUnknown || used != reserved {
+		t.Fatalf("strict settlement accepted usage beyond the bound: stop %q, usage %+v", stop, used)
+	}
+	if stop := used.Settle(quote, observed); stop != "" {
+		t.Fatalf("trusted actual usage should settle: %q", stop)
+	}
+	if used != (Usage{Tokens: 110, CostMicros: 60, Steps: 1, ModelCalls: 1}) {
+		t.Fatalf("observed consumption was not retained: %+v", used)
+	}
+	if stop := used.Reserve(limits, quote); stop != StopTokens {
+		t.Fatalf("a subsequent model call could exceed the Run budget: %q", stop)
+	}
+}
+
+func TestEstimatedSettlementRejectsUnrepresentableUsageWithoutMutatingReservation(t *testing.T) {
+	quote := Quote{Tokens: 10, CostMicros: 10, Currency: "USD", Known: true, EstimatedSettlement: true}
+	used := Usage{Tokens: 11, CostMicros: 10}
+	reserved := used
+	observed := ObservedUsage{Tokens: math.MaxInt64, CostMicros: 10, Currency: "USD", Known: true}
+	if stop := used.Settle(quote, observed); stop != StopUsageUnknown || used != reserved {
+		t.Fatalf("unrepresentable accounting changed the reservation: stop %q, usage %+v", stop, used)
+	}
+}
 
 func TestBudgetRejectsBeforeDispatch(t *testing.T) {
 	limits := Limits{Steps: 4, ModelCalls: 2, Tokens: 100, CostMicros: 50, Currency: "USD", Runtime: time.Minute}

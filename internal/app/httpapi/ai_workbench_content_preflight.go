@@ -65,7 +65,7 @@ func (a *productAgentApplication) workbenchCanonicalInspection(ctx context.Conte
 	return canonicalinspect.Project(source.Effective)
 }
 
-func (a *productAgentApplication) checkSharedSellingPointSource(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile) error {
+func (a *productAgentApplication) checkSharedSellingPointSource(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile, estimate bool) error {
 	evidence, err := a.workbenchCanonicalText(ctx, agent.ExecutionIdentity{
 		OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID,
 	}, binding)
@@ -76,7 +76,7 @@ func (a *productAgentApplication) checkSharedSellingPointSource(ctx context.Cont
 	if err != nil || source == "" {
 		return agent.ErrUnavailable
 	}
-	return texteino.CheckProjectSellingPointsEvidenceLimit(profile, evidence)
+	return texteino.CheckProjectSellingPointsEvidenceLimit(profile, evidence, estimate)
 }
 
 func (a *productAgentApplication) quoteWorkbenchSellingPoints(ctx context.Context, identity authidentity.AuthenticatedIdentity, binding agent.Binding, profile aicapability.ModelProfile, limits agent.Limits, selection reviewproposal.ContentSelection, goal string, workContext any, capacity aicapability.TextCapacityEvidence) (json.RawMessage, error) {

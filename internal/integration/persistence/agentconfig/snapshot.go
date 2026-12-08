@@ -114,6 +114,13 @@ func snapshotView(row snapshotRow) (agentconfig.Snapshot, error) {
 }
 
 func validDynamicContentConfiguration(id string, request agent.Request, capacity aicapability.TextCapacityEvidence) bool {
+	if capacity.UsesEstimate() {
+		if len(request.EstimatedTextApproval) != 64 || !request.ManualReviewOnly || request.Limits.ModelCalls != 1 {
+			return false
+		}
+	} else if request.EstimatedTextApproval != "" {
+		return false
+	}
 	return capacity == (aicapability.TextCapacityEvidence{}) || capacity.Valid() && id == agentconfig.ContentAgentID &&
 		request.WorkbenchContextRef.Valid() && request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() &&
 		(request.ContentSelection.DescriptionOnly() ||
@@ -236,12 +243,13 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		KnowledgeBaseID                string
 		ExecutionModelProfile          aicapability.ModelProfile
 		DynamicTextCapacity            aicapability.TextCapacityEvidence `json:",omitzero"`
+		EstimatedTextApproval          string                            `json:",omitempty"`
 		MemberID, ExpectedModeRevision string
 		ContentSelection               reviewproposal.ContentSelection         `json:",omitzero"`
 		SkillVersionRef                agent.SkillVersionRef                   `json:",omitzero"`
 		ScriptDescriptor               agent.ScriptDescriptor                  `json:",omitzero"`
 		ImageAnalysis                  *agentconfig.ImageAnalysisConfiguration `json:",omitempty"`
-	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.DynamicTextCapacity, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
+	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.DynamicTextCapacity, c.Request.EstimatedTextApproval, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
 	if e != nil {
 		return agentconfig.Snapshot{}, e
 	}
@@ -430,7 +438,8 @@ func (s *Store) Match(ctx context.Context, c agentconfig.StartCommand, ref agent
 		ScriptDescriptor agent.ScriptDescriptor                  `json:",omitzero"`
 		ImageAnalysis    *agentconfig.ImageAnalysisConfiguration `json:",omitempty"`
 	}{c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
-	if a != b || snap.AgentID != c.AgentID || snap.AgentVersion != c.AgentVersion || snap.Request.Key != c.Request.Key || snap.MemberID != c.MemberID || snap.ExpectedModeRevision != c.ExpectedModeRevision || snap.DynamicTextCapacity != c.DynamicTextCapacity || !snap.Request.ModeSnapshotRef.Valid() {
+	if a != b || snap.AgentID != c.AgentID || snap.AgentVersion != c.AgentVersion || snap.Request.Key != c.Request.Key || snap.MemberID != c.MemberID || snap.ExpectedModeRevision != c.ExpectedModeRevision || snap.DynamicTextCapacity != c.DynamicTextCapacity ||
+		snap.Request.EstimatedTextApproval != c.Request.EstimatedTextApproval || !snap.Request.ModeSnapshotRef.Valid() {
 		return snap, agentconfig.ErrConflict
 	}
 	return snap, nil

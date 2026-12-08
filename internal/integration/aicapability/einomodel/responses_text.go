@@ -341,8 +341,14 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 		}
 	}
 	u := response.Usage
-	if u == nil || !observedCounter(u.Input, 1<<30) || !observedCounter(u.Output, int64(cfg.MaximumOutputTokens)) ||
-		!observedCounter(u.Total, 2<<30) || *u.Input+*u.Output != *u.Total ||
+	outputLimit, totalLimit := int64(cfg.MaximumOutputTokens), int64(2<<30)
+	if cfg.estimatedSettlement {
+		// A trusted counter larger than the requested output limit is an
+		// execution anomaly. Preserve it for settlement and circuit breaking.
+		outputLimit, totalLimit = 1<<30, 1<<31-1
+	}
+	if u == nil || !observedCounter(u.Input, 1<<30) || !observedCounter(u.Output, outputLimit) ||
+		!observedCounter(u.Total, totalLimit) || *u.Input+*u.Output != *u.Total ||
 		u.Details != nil && u.Details.Reasoning != nil && !observedCounter(u.Details.Reasoning, *u.Output) {
 		return ObservedUsage{}, response.ID
 	}

@@ -43,5 +43,8 @@ func (r *GormModelInvocationRepository) ReadTextFailurePointReceipt(ctx context.
 	if err := r.confirmModelPointFinalization(ctx, fact, state, points); err != nil {
 		return TextFailurePointReceipt{}, err
 	}
+	if fact.TextEstimate != (aicapability.TextEstimate{}) {
+		points = min(points, fact.TextEstimate.CustomerMicropoints)
+	}
 	return TextFailurePointReceipt{State: state, Micropoints: points}, nil
 }

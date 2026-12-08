@@ -19,6 +19,29 @@ type workbenchTextFailureFeedback struct {
 	Micropoints  string `json:"micropoints,omitempty"`
 }
 
+type workbenchEstimatedUsage struct {
+	Tokens             int    `json:"tokens"`
+	ChargedMicropoints string `json:"chargedMicropoints"`
+}
+
+func (a *aiWorkbenchApplication) estimatedUsage(ctx context.Context, identity authidentity.AuthenticatedIdentity, invocationID string,
+	operation aicapability.Operation, runID, inputHash string) *workbenchEstimatedUsage {
+	if a.agent == nil || a.agent.points == nil || a.agent.config.Ledger == nil {
+		return nil
+	}
+	fact, err := a.agent.config.Ledger.ReadModelInvocation(ctx, identity.TenantID, invocationID)
+	if err != nil || !usageInvocationOwnedBy(fact, identity) || fact.InvocationID != invocationID ||
+		fact.Operation != operation || fact.AgentRunID != runID || inputHash != "" && fact.InputHash != inputHash ||
+		fact.TextEstimate == (aicapability.TextEstimate{}) || !fact.UsageKnown {
+		return nil
+	}
+	receipt, err := a.agent.points.ReadTextFailurePointReceipt(ctx, fact)
+	if err != nil {
+		return nil
+	}
+	return &workbenchEstimatedUsage{Tokens: fact.TotalTokens, ChargedMicropoints: strconv.FormatInt(receipt.Micropoints, 10)}
+}
+
 type workbenchMessageFailure struct {
 	MessageID string                        `json:"messageId"`
 	Feedback  *workbenchTextFailureFeedback `json:"feedback"`

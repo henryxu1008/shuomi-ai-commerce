@@ -89,3 +89,50 @@ func TestModelPointConcurrentTerminalUsesOneImmutableWinner(t *testing.T) {
 	require.Contains(t, []int{3, 7}, winner.TotalTokens)
 	require.NoError(t, recorder.RecordInvocation(ctx, winner))
 }
+
+func TestEstimatedInvocationPersistsTrustedUsageBeyondTheReservation(t *testing.T) {
+	ctx := context.Background()
+	recorder := NewGormInvocationRecorder(newInvocationLedgerDB(t))
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	original := aicapability.InvocationRecord{
+		InvocationID: "estimated-product-text", TenantID: "org", UserID: "actor", MemberID: "member", AgentRunID: "run",
+		InputHash: "estimated-input", Operation: aicapability.OperationProductContentDecision, Outcome: aicapability.InvocationDispatched,
+		BillingMode: aicapability.ModelPlatformPoints, ModelID: "fixture-model", StartedAt: now, Currency: "CNY",
+		MaximumPromptTokens: 500, MaximumCompletionTokens: 50,
+		OfficialTariff: aicapability.OfficialModelTariff{
+			UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: "fixture-price", FXVersion: "fixture-fx", Currency: "CNY",
+			CNYMicrosPerCurrencyUnit: 1000000, Model: "fixture-model", Channel: "fixture", UsageVersion: aicapability.ReferenceTextTotalsV1,
+			Rates: aicapability.OfficialModelRates{InputText: 1000000, OutputText: 1000000},
+		},
+		TextEstimate: aicapability.TextEstimate{
+			Capacity: aicapability.TextCapacityEvidence{
+				Version: "capacity-v1", PriceVersion: "fixture-price", EndpointDigest: "fixture-endpoint", ValidUntil: 4_000_000_000,
+				ContextTokens: 600, InputTokens: 500, OutputTokens: 100, WireBytes: 2000, ContextFraming: 8, OutputIncludesReasoning: true,
+				EstimatePolicy: aicapability.TextEstimatePolicy{Version: "fixture-risk", Scope: "platform-route", HoldMicropoints: 1000, InputMarginBPS: 1000},
+			},
+			EstimatedInput: 100, ReservedInput: 110, OutputLimit: 50, WireBytes: 2000,
+			EstimatedMicropoints: 15000, CustomerMicropoints: 16000,
+		},
+	}
+	won, err := recorder.ClaimInvocation(ctx, original)
+	require.NoError(t, err)
+	require.True(t, won)
+	replayed, err := recorder.ReadModelInvocation(ctx, original.TenantID, original.InvocationID)
+	require.NoError(t, err)
+	require.Equal(t, original.TextEstimate, replayed.TextEstimate)
+
+	terminal := original
+	terminal.Outcome, terminal.UsageKnown, terminal.FinishedAt = aicapability.InvocationSucceeded, true, now.Add(time.Second)
+	terminal.PromptTokens, terminal.CompletionTokens, terminal.TotalTokens = 150, 30, 180
+	terminal.BillableUsage = &aicapability.BillableModelUsage{
+		MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true, InputText: 150, OutputText: 30,
+	}
+	wrongPolicy := terminal
+	wrongPolicy.TextEstimate.Capacity.EstimatePolicy.Version = "another-risk-policy"
+	require.Error(t, recorder.RecordInvocation(ctx, wrongPolicy))
+	require.NoError(t, recorder.RecordInvocation(ctx, terminal))
+	replayed, err = recorder.ReadModelInvocation(ctx, original.TenantID, original.InvocationID)
+	require.NoError(t, err)
+	require.Equal(t, 180, replayed.TotalTokens)
+	require.Equal(t, original.TextEstimate, replayed.TextEstimate)
+}

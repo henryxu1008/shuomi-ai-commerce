@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { micropoints } from "./ai-points";
+import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
 import {sameContentSelection,contentSelectionSchema} from "./content-selection";
@@ -40,6 +40,7 @@ const message = z.object({
   kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),
 }).superRefine((m,ctx)=>{if((m.kind==="AGENT_SKILL_REF")!==(!!m.turnKey)||m.kind==="AGENT_SKILL_REF"&&(m.Author!=="ASSISTANT"||m.Content!=="技能草稿"))ctx.addIssue({code:"custom",message:"Invalid skill reference"});if(m.kind==="STORE_OVERVIEW_REF"){if(m.Author!=="ASSISTANT"||m.Content!=="店铺概况"||!m.storeQueryStatus||Boolean(m.currentStoreOverview)===Boolean(m.storeOverviewUnavailable))ctx.addIssue({code:"custom",message:"Invalid store reference"});}else if(m.storeQueryStatus||m.currentStoreOverview||m.storeOverviewUnavailable)ctx.addIssue({code:"custom",message:"Unexpected store projection"});});
 const proposal = z.object({
+  estimatedMicropoints: positiveMicropoints.optional(), maximumMicropoints: positiveMicropoints.optional(),
   shortDescriptionPilot: z.boolean().optional(),
  selectedStoreId:scopeId.optional(),selectedStoreName:z.string().max(512).optional(),
  businessScope:scopeView.optional(),
@@ -59,8 +60,11 @@ const textFailureFeedback = z.discriminatedUnion("pointsStatus", [
   z.strictObject({reason: failureReason, pointsStatus: z.enum(["not_charged", "provider_usage", "pending"])}),
 ]);
 export type AITextFailureFeedback = z.infer<typeof textFailureFeedback>;
+const estimatedUsage = z.object({tokens: z.number().int().nonnegative(), chargedMicropoints: micropoints});
+export type EstimatedUsage = z.infer<typeof estimatedUsage>;
 
 const task = z.object({
+  estimatedUsage: estimatedUsage.optional(),
   failureFeedback: textFailureFeedback.optional(),
  selectedStoreName:z.string().max(512).optional(),
  projectExecutionState:z.enum(["active","paused","stopping","stopped"]).optional(),
@@ -104,7 +108,14 @@ export const aiProductHistoryRange = z.strictObject({
 }).refine(({startSequence, sourceSequence}) => sourceSequence - startSequence >= 2 && sourceSequence - startSequence < 50);
 export type ProductHistoryRange = z.infer<typeof aiProductHistoryRange>;
 
-const aiBusinessMessageBody=z.union([aiTitleMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,taskSelection:aiTaskSelection,useRecentProjectHistory:z.literal(true).optional(),recentProductHistory:aiProductHistoryRange.optional(),templateId:id.optional(),templateRevision:aiTitleMessageBody.shape.templateRevision,knowledgeBaseId:id.optional(),storeChoice:aiStoreChoice.optional()})]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
+export const aiTextEstimateConfirmation = z.strictObject({signature: z.string().regex(/^[A-Za-z0-9_-]{43}$/), expiresAt: z.number().int().positive()});
+export const aiTextEstimateOffer = aiTextEstimateConfirmation.extend({
+  estimatedMicropoints: positiveMicropoints, maximumMicropoints: positiveMicropoints,
+}).refine(value => BigInt(value.maximumMicropoints) >= BigInt(value.estimatedMicropoints));
+export type TextEstimateConfirmation = z.infer<typeof aiTextEstimateConfirmation>;
+export type TextEstimateOffer = z.infer<typeof aiTextEstimateOffer>;
+
+const aiBusinessMessageBody=z.union([aiTitleMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,taskSelection:aiTaskSelection,useRecentProjectHistory:z.literal(true).optional(),recentProductHistory:aiProductHistoryRange.optional(),templateId:id.optional(),templateRevision:aiTitleMessageBody.shape.templateRevision,knowledgeBaseId:id.optional(),storeChoice:aiStoreChoice.optional(),estimateConfirmation:aiTextEstimateConfirmation.optional()})]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
 const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.shape.content, taskSelection: aiTaskSelection, shortDescriptionPilot: z.literal(true)})
   .refine(({taskSelection: {subject, parameters}}) => subject.kind === "own_product" && parameters.description &&
     !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords);
@@ -335,7 +346,7 @@ export const aiResponseSchemas = {
     "image-question-attachment": z.never(),
     message: z.object({ state: z.enum(["READY_TO_DISPATCH", "COMPLETE", "FAILED_BEFORE_DISPATCH", "PLANNER_INVALID_OUTPUT", "PLANNER_UNKNOWN"]),
       userMessageId: id.optional(), sourceSequence: z.number().int().positive().optional(), assistantMessageId: z.string().optional(), proposalId: z.string().optional(), proposal: proposal.optional(),scopeUnavailable:z.boolean().optional(),
-      failureFeedback: textFailureFeedback.optional() }),
+      failureFeedback: textFailureFeedback.optional(), estimatedUsage: estimatedUsage.optional() }),
     "store-route":z.object({state:z.enum(["COMPLETE","ROUTING_RESULT_LOST","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT"])}),
     "store-overview":z.object({state:z.literal("COMPLETE"),replay:z.boolean()}),
     confirm: z.object({ task, replay: z.boolean() }),

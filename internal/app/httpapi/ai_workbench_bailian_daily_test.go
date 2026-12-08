@@ -37,7 +37,7 @@ func (f *descriptionPilotFixture) Credential(ctx context.Context, org, id string
 		Region: meta.Region, EndpointDigest: meta.EndpointDigest, Reference: meta.Reference, Enabled: meta.Enabled, KeyPresent: meta.KeyPresent}, nil
 }
 
-func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32, withScript, withIndependentSource, sharedPlanning, dynamicBudget bool) {
+func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32, withScript, withIndependentSource, sharedPlanning, dynamicBudget, estimatedBudget bool) {
 	t.Helper()
 	ctx := context.Background()
 	pool, err := db.DB()
@@ -139,6 +139,14 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			ContextTokens: 12000, InputTokens: 10000, OutputTokens: 280, WireBytes: 32 << 10,
 			ContextFraming: 48, BillingFraming: 72, OutputIncludesReasoning: true,
 		}
+	}
+	if estimatedBudget {
+		evidence := &platform.BailianTextEvidence[0].TextCapacity
+		evidence.BillingFraming = 0
+		evidence.EstimatePolicy = aicapability.TextEstimatePolicy{Version: "fixture-risk-v1", Scope: "fixture-qwen-route", HoldMicropoints: 2_000_000, InputMarginBPS: 1000}
+		require.NoError(t, db.Exec(`INSERT INTO saas_model_text_risk_controls
+			(id,policy_version,scope,hold_micropoints,platform_limit,scope_limit,window_seconds,enabled)
+			VALUES ('responses-estimated-text',?,?,2000000,20000000,20000000,86400,true)`, evidence.EstimatePolicy.Version, evidence.EstimatePolicy.Scope).Error)
 	}
 	if shortBusiness {
 		resolver, e := governed.NewManagedOrganizationRouteResolver(f, current)
@@ -379,7 +387,11 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				require.NoError(t, json.Unmarshal([]byte(wire.Input), &input))
 				require.NotEmpty(t, input.History)
 				if strings.Contains(wire.Input, "Plan an English description for the saved crew neck shirt.") {
-					require.Equal(t, [][2]string{{"USER", "Plan an English description for the saved crew neck shirt."}}, input.History)
+					if estimatedBudget {
+						require.Contains(t, input.History[len(input.History)-1][1], "保留所有已保存规格")
+					} else {
+						require.Equal(t, [][2]string{{"USER", "Plan an English description for the saved crew neck shirt."}}, input.History)
+					}
 					require.Contains(t, wire.Input, `"task_selection":{"targetLanguage":"en-US","description":true}`)
 					require.Contains(t, wire.Input, `"description":"Cotton jersey with a \"ribbed\" crew neck. Saved care: machine wash cold."`)
 					for _, sku := range []string{"black-m", "black-l", "white-m"} {

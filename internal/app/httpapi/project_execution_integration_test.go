@@ -180,6 +180,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		route, _ = planner.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan})
 	}
 	dynamic := route.ProjectSellingPointsReady && route.TextCapacity.Valid()
+	estimated := dynamic && route.TextCapacity.UsesEstimate()
 	if choose != nil || dynamic {
 		func() {
 			originalBase := base
@@ -193,7 +194,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			seller.Parameters.Title, seller.Parameters.Description, seller.Parameters.SellingPoints = false, false, true
 			workbenchScope := aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
 			models := []string{"first"}
-			if choose != nil {
+			if choose != nil || estimated {
 				models = append(models, "second")
 			}
 			for index, model := range models {
@@ -233,6 +234,9 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 					require.NotNil(t, applied.Receipt)
 					seller.Subject.CatalogVersion = strconv.FormatUint(applied.Receipt.ProductVersion, 10)
 					seller.Subject.PublicationID = applied.Receipt.PublicationID
+					if estimated {
+						selection.Subject = seller.Subject
+					}
 					current = read(pc.StatusActive)
 					require.Equal(t, 1, current.Execution.Completed)
 				}
@@ -241,10 +245,20 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				message := map[string]any{"content": "Draft " + strconv.Itoa(count) + " English selling points from saved facts", "taskSelection": seller}
 				beforePlan := calls.Load()
 				key := uuid.NewString()
+				if estimated {
+					offer := fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", key, 0, message, 409))
+					require.Equal(t, beforePlan, calls.Load(), "displaying an estimate must not call the provider")
+					_, err := chat.store.GetCommand(actor, workbenchScope, key)
+					require.Error(t, err)
+					changed := map[string]any{"content": "Changed after quoting", "taskSelection": seller, "estimateConfirmation": offer}
+					request("POST", chatPath+"/messages", key, 0, changed, 409)
+					require.Equal(t, beforePlan, calls.Load())
+					message["estimateConfirmation"] = offer
+				}
 				raw := request("POST", chatPath+"/messages", key, 0, message, 200)
 				var proposal struct{ ProposalID string }
 				require.NoError(t, json.Unmarshal(raw, &proposal))
-				require.NotEmpty(t, proposal.ProposalID, string(raw))
+				require.NotEmpty(t, proposal.ProposalID, "requested count %d, response %s", count, raw)
 				require.Contains(t, string(raw), `"sellingPointsCount":`+strconv.Itoa(count))
 				command, err := chat.store.GetCommand(actor, workbenchScope, key)
 				require.NoError(t, err)
@@ -268,8 +282,14 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				}
 				require.Equal(t, beforePlan+1, calls.Load())
 				confirm := chatPath + "/proposals/" + proposal.ProposalID + "/confirm"
+				confirmKey := uuid.NewString()
+				var confirmation any
+				if estimated {
+					confirmation = fixtureEstimatedTextOffer(t, request("POST", confirm, confirmKey, 0, nil, 409))
+					require.Equal(t, beforePlan+1, calls.Load(), "displaying the generation estimate must not call the provider")
+				}
 				var task struct{ Task workbenchTaskView }
-				require.NoError(t, json.Unmarshal(request("POST", confirm, uuid.NewString(), 0, nil, 200), &task))
+				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, 0, confirmation, 200), &task))
 				require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.Task.State, task.Task.Reason)
 				require.Equal(t, &seller, task.Task.TaskSelection)
 				require.Equal(t, beforePlan+2, calls.Load())
@@ -416,6 +436,9 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			_, err = resolver.Resolve(ctx, operation)
 			require.ErrorIs(t, err, governed.ErrNotDispatched)
 		}()
+		if estimated {
+			return
+		}
 		if dynamic && choose == nil {
 			return
 		}

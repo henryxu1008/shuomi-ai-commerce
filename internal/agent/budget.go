@@ -1,6 +1,9 @@
 package agent
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 type Limits struct {
 	Steps, ModelCalls  int
@@ -37,7 +40,7 @@ func (u *Usage) Reserve(l Limits, q Quote) StopReason {
 		return StopModelCalls
 	}
 	if !q.Known || q.Tokens <= 0 || q.CostMicros < 0 ||
-		q.UsageOnly && (q.CostMicros != 0 || q.Currency != "") || !q.UsageOnly && q.Currency != l.Currency {
+		q.UsageOnly && (q.CostMicros != 0 || q.Currency != "" || q.EstimatedSettlement) || !q.UsageOnly && q.Currency != l.Currency {
 		return StopUsageUnknown
 	}
 	if q.Tokens > l.Tokens-u.Tokens {
@@ -55,8 +58,26 @@ func (u *Usage) Reserve(l Limits, q Quote) StopReason {
 
 func (u *Usage) Settle(q Quote, observed ObservedUsage) StopReason {
 	if !observed.Known || observed.UsageOnly != q.UsageOnly || observed.Currency != q.Currency ||
-		q.UsageOnly && (q.CostMicros != 0 || observed.CostMicros != 0 || q.Currency != "") || observed.Tokens < 0 ||
-		observed.CostMicros < 0 || observed.Tokens > q.Tokens || observed.CostMicros > q.CostMicros {
+		q.UsageOnly && (q.CostMicros != 0 || observed.CostMicros != 0 || q.Currency != "" || q.EstimatedSettlement) ||
+		observed.Tokens < 0 || observed.CostMicros < 0 {
+		return StopUsageUnknown
+	}
+	if q.EstimatedSettlement {
+		// The reservation is an admission estimate. Keep the observed amount
+		// for subsequent Run checks, leaving point settlement to Resource.
+		if q.Tokens <= 0 || q.CostMicros < 0 || u.Tokens < q.Tokens || u.CostMicros < q.CostMicros {
+			return StopUsageUnknown
+		}
+		tokensBefore := u.Tokens - q.Tokens
+		costBefore := u.CostMicros - q.CostMicros
+		if observed.Tokens > math.MaxInt64-tokensBefore || observed.CostMicros > math.MaxInt64-costBefore {
+			return StopUsageUnknown
+		}
+		u.Tokens = tokensBefore + observed.Tokens
+		u.CostMicros = costBefore + observed.CostMicros
+		return ""
+	}
+	if observed.Tokens > q.Tokens || observed.CostMicros > q.CostMicros {
 		return StopUsageUnknown
 	}
 	u.Tokens -= q.Tokens - observed.Tokens

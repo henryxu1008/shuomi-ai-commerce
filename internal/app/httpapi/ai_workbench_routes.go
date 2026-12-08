@@ -288,27 +288,30 @@ func workbenchReply(c *gin.Context, status int, value any) {
 }
 
 type workbenchMessageBody struct {
-	RecentProductHistory    *aiworkbench.ProductHistoryRange `json:"recentProductHistory,omitempty"`
-	UseRecentProjectHistory bool                             `json:"useRecentProjectHistory,omitempty"`
-	ShortDescriptionPilot   bool                             `json:"shortDescriptionPilot,omitempty"`
-	TextSkill               *aiworkbench.TextSkillSelection  `json:"textSkill,omitempty"`
-	TaskSelection           *aiworkbench.TaskSelection       `json:"taskSelection,omitempty"`
-	StoreChoice             *aiworkbench.StoreChoiceInput    `json:"storeChoice,omitempty"`
-	Content                 string                           `json:"content"`
-	OperationID             string                           `json:"operationId"`
-	TargetPlatform          string                           `json:"targetPlatform"`
-	TemplateID              string                           `json:"templateId,omitempty"`
-	TemplateRevision        string                           `json:"templateRevision,omitempty"`
-	KnowledgeBaseID         string                           `json:"knowledgeBaseId,omitempty"`
+	EstimateConfirmation    *aiworkbench.EstimateConfirmation `json:"estimateConfirmation,omitempty"`
+	RecentProductHistory    *aiworkbench.ProductHistoryRange  `json:"recentProductHistory,omitempty"`
+	UseRecentProjectHistory bool                              `json:"useRecentProjectHistory,omitempty"`
+	ShortDescriptionPilot   bool                              `json:"shortDescriptionPilot,omitempty"`
+	TextSkill               *aiworkbench.TextSkillSelection   `json:"textSkill,omitempty"`
+	TaskSelection           *aiworkbench.TaskSelection        `json:"taskSelection,omitempty"`
+	StoreChoice             *aiworkbench.StoreChoiceInput     `json:"storeChoice,omitempty"`
+	Content                 string                            `json:"content"`
+	OperationID             string                            `json:"operationId"`
+	TargetPlatform          string                            `json:"targetPlatform"`
+	TemplateID              string                            `json:"templateId,omitempty"`
+	TemplateRevision        string                            `json:"templateRevision,omitempty"`
+	KnowledgeBaseID         string                            `json:"knowledgeBaseId,omitempty"`
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{EstimateConfirmation: b.EstimateConfirmation, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }
 
 type workbenchProposalCard struct {
+	EstimatedMicropoints  string                     `json:"estimatedMicropoints,omitempty"`
+	MaximumMicropoints    string                     `json:"maximumMicropoints,omitempty"`
 	ShortDescriptionPilot bool                       `json:"shortDescriptionPilot,omitempty"`
 	SelectedStoreID       string                     `json:"selectedStoreId,omitempty"`
 	SelectedStoreName     *string                    `json:"selectedStoreName,omitempty"`
@@ -398,6 +401,13 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 			}
 		}
 		card.UsageOnly = profile.BillingMode == aicapability.ModelUsageOnly
+		if model.Capacity.UsesEstimate() {
+			expectedLimits.ModelCalls = 1
+			if model.MaximumMicropoints > 0 {
+				card.EstimatedMicropoints = strconv.FormatInt(model.EstimatedMicropoints, 10)
+				card.MaximumMicropoints = strconv.FormatInt(model.MaximumMicropoints, 10)
+			}
+		}
 		if !card.UsageOnly {
 			card.MaximumCostMicros, _ = profile.MaximumCost()
 		}

@@ -11,6 +11,7 @@ import { KnowledgeCitations } from "../task-center/knowledge-citations";
 import { executionModeLabels } from "../agents/execution-mode-settings";
 import { taskState, taskReason, errorText } from "./task-presentation";
 import {contentSelectionLabel} from "@/lib/contracts/content-selection";
+import {formatMicropoints} from "@/lib/contracts/ai-points";
 import styles from "./task-detail.module.css";
 
 type TaskAction = "start" | "resume" | "review";
@@ -128,6 +129,8 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
         <dt>企业</dt><dd>当前企业</dd><dt>商品标识</dt><dd>{item.productDetailsAvailable ? item.productKey || "暂无商品标识" : "当前无权查看"}</dd>
         <dt>执行模型</dt><dd>{item.providerId && item.modelId ? `${item.providerId} / ${item.modelId}` : "尚无可用执行记录"}</dd>
         <dt>用量</dt><dd>{usage}</dd>
+        {item.estimatedUsage ? <><dt>模型实际用量</dt><dd>{item.estimatedUsage.tokens.toLocaleString("zh-CN")} Token</dd>
+          <dt>实际扣费</dt><dd>{formatMicropoints(item.estimatedUsage.chargedMicropoints)} AI 点</dd></> : null}
         <dt>执行权限</dt><dd>{item.executionMode?`${executionModeLabels[item.executionMode]} · 版本 ${item.modeRevision}`:"权限模式不可用"}</dd><dt>审核</dt><dd>{item.policyAdoption?"按策略采用，未经逐项人工审阅":item.reviewState ? taskReason(item.reviewState,item.kind) ?? "状态暂不可用" : "尚未生成"}</dd>
         </dl></details>
       <KnowledgeCitations knowledge={item.knowledge} />

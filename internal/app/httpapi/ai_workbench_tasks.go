@@ -20,6 +20,7 @@ import (
 )
 
 type workbenchTaskView struct {
+	EstimatedUsage             *workbenchEstimatedUsage   `json:"estimatedUsage,omitempty"`
 	HistoryUnavailable         bool                       `json:"-"`
 	SelectedStoreName          *string                    `json:"selectedStoreName,omitempty"`
 	BusinessScope              *aiworkbench.ScopeView     `json:"businessScope,omitempty"`
@@ -223,6 +224,17 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		}
 	}
 	if found && view.ProductDetailsAvailable {
+		if includeDetails && run.State.Request.EstimatedTextApproval != "" && freezeErr == nil {
+			identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+			if ok && identity.EffectiveMemberID == frozen.MemberID {
+				for _, observation := range run.State.History {
+					if observation.InvocationID != "" {
+						view.EstimatedUsage = a.estimatedUsage(ctx, identity, observation.InvocationID, aicapability.OperationProductContentDecision, run.State.RunID, "")
+						break
+					}
+				}
+			}
+		}
 		if includeDetails && freezeErr == nil && view.State == aiworkbench.TaskError && view.ProjectHref != "" {
 			view.FailureFeedback = a.sellingPointsFailureFeedback(ctx, scope, run.State, frozen.MemberID)
 		}
