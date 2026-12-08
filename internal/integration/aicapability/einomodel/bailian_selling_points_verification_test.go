@@ -41,7 +41,7 @@ func TestBailianProjectSellingPointsVerificationChecksBothWires(t *testing.T) {
 					if stage.op == aicapability.OperationAIWorkbenchChatPlan {
 						require.Contains(t, string(wire), aicapability.ProjectSellingPointsPlanSystemPrompt)
 						require.Contains(t, string(wire), `"max_output_tokens":64`)
-						require.Contains(t, string(wire), "Write exactly one English selling point")
+						require.Contains(t, string(wire), `\"USER\",\"Write exactly one English selling point`)
 					}
 					raw := fmt.Sprintf(`{"id":"test-seller-response","model":"qwen4-max","status":"completed","store":false,"background":false,"service_tier":"default","output":[{"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":35,"output_tokens":28,"total_tokens":63}}`, reply)
 					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(raw))}, nil

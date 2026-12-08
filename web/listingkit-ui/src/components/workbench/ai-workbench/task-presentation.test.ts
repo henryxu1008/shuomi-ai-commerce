@@ -8,6 +8,7 @@ describe("task reason", () => {
     expect(taskReason("HUMAN_REVIEW_REQUIRED", "product.title.optimize")).toBe("需要人工审核标题建议");
   });
   it("explains known stopped-task reasons without exposing internal codes", () => {
+    expect(taskReason("PLANNING_FORMAT_RETIRED", "product.content.localize")).toBe("原方案已失效，请回到会话重新发起。");
     expect(taskReason("budget_cost", "product.content.localize")).toBe("任务已达到费用上限，无法继续");
     expect(taskReason("budget_tokens", "product.content.localize")).toBe("任务已达到处理量上限，无法继续");
     expect(taskReason("description_evidence_missing", "product.content.localize")).toBe("商品资料不足，本次未生成短描述。请核对模型建议补充的资料。");

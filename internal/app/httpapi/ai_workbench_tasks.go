@@ -183,7 +183,9 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		if view.CanStart || view.CanResume {
 			if budgetErr := a.checkTaskBudgetStart(ctx, scope, request, view.CanStart && !found); budgetErr != nil {
 				view.CanStart, view.CanResume = false, false
-				if errors.Is(budgetErr, aiworkbench.ErrProposalStale) {
+				if errors.Is(budgetErr, errRetiredSellingPointsPlan) {
+					view.Reason = "PLANNING_FORMAT_RETIRED"
+				} else if errors.Is(budgetErr, aiworkbench.ErrProposalStale) {
 					view.Reason = "BUDGET_CONFIRMATION_RETIRED"
 				} else if errors.Is(budgetErr, aiworkbench.ErrRevisionMismatch) || errors.Is(budgetErr, aicapability.ErrTextBudgetInsufficient) {
 					view.Reason = "EXECUTION_LIMITS_CHANGED"
@@ -424,7 +426,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		if !crossedOwner {
 			state = aiworkbench.TaskActionFailed
 			failureCode := "DEPENDENCY_UNAVAILABLE"
-			if errors.Is(actionErr, aiworkbench.ErrRevisionMismatch) || errors.Is(actionErr, agent.ErrConflict) {
+			if errors.Is(actionErr, aiworkbench.ErrRevisionMismatch) || errors.Is(actionErr, agent.ErrConflict) || errors.Is(actionErr, errRetiredSellingPointsPlan) {
 				failureCode = "REVISION_MISMATCH"
 				actionErr = aiworkbench.ErrRevisionMismatch
 			} else {

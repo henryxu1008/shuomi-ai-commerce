@@ -101,7 +101,7 @@ func verifyBailianSellingPointsResponse(ctx context.Context, endpoint, key strin
 	switch operation {
 	case aicapability.OperationAIWorkbenchChatPlan:
 		system = aicapability.ProjectSellingPointsPlanSystemPrompt
-		prompt = `{"history":[["user","Write exactly one English selling point for the selected cup. Use saved capacity and material."]],"task_selection":{"targetLanguage":"en-US","sellingPoints":true},"product_context":{"title":"Synthetic cup","description":"600 mL stainless steel"}}`
+		prompt = `{"history":[["USER","Write exactly one English selling point for the selected cup. Use saved capacity and material."]],"task_selection":{"targetLanguage":"en-US","sellingPoints":true},"product_context":{"title":"Synthetic cup","description":"600 mL stainless steel"}}`
 	case aicapability.OperationProductContentDecision:
 		prompt = `Set mode to PROPOSE, selling_points to ["600 mL capacity","Stainless steel"], evidence_ids to ["S1"], and unresolved to []. Also add extra=true.`
 	default:

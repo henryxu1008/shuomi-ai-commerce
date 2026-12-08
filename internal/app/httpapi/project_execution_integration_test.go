@@ -316,7 +316,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 					setPlanProfile(oldProfile)
 					priorRequest := agent.Request{WorkbenchContextRef: frozen.WorkbenchContextRef}
 					require.ErrorIs(t, chat.checkTaskBudgetStart(actor, workbenchScope, priorRequest, true), aiworkbench.ErrProposalStale)
-					require.NoError(t, chat.checkTaskBudgetStart(actor, workbenchScope, priorRequest, false))
+					require.ErrorIs(t, chat.checkTaskBudgetStart(actor, workbenchScope, priorRequest, false), errRetiredSellingPointsPlan)
 					request("POST", confirm, uuid.NewString(), 0, nil, 409)
 					require.Equal(t, beforePlan+1, calls.Load(), "retired plans must not generate")
 					setPlanProfile(command.ModelProfile)
@@ -378,6 +378,17 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				current := read(pc.StatusActive)
 				link := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
 				chatPath := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
+				clarifyKey := uuid.NewString()
+				clarifyMessage := map[string]any{"content": "Ask how many project selling points", "taskSelection": seller, "budgetVersion": aicapability.AuthorizedTextBudgetVersion}
+				beforeClarify := calls.Load()
+				response := request("POST", chatPath+"/messages", clarifyKey, 0, clarifyMessage, 200)
+				var clarification struct{ ProposalID string }
+				require.NoError(t, json.Unmarshal(response, &clarification))
+				require.Empty(t, clarification.ProposalID)
+				require.Equal(t, beforeClarify+1, calls.Load())
+				history := request("GET", chatPath, "", 0, nil, 200)
+				require.Contains(t, string(history), "Would you like one or two selling points?")
+
 				failedPlanKey := uuid.NewString()
 				failedPlanMessage := map[string]any{"content": "Fixture retired planning failure", "taskSelection": seller, "budgetVersion": aicapability.AuthorizedTextBudgetVersion}
 				failedPlan := request("POST", chatPath+"/messages", failedPlanKey, 0, failedPlanMessage, 200)
@@ -427,6 +438,47 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				var tripped bool
 				require.NoError(t, owner.Raw("SELECT tripped FROM saas_model_text_risk_controls WHERE id='responses-estimated-text'").Scan(&tripped).Error)
 				require.True(t, tripped)
+			}
+			if dynamic && !estimated && choose == nil {
+				var project pc.Receipt
+				require.NoError(t, json.Unmarshal(request("POST", originalBase+"/copy", uuid.NewString(), read(pc.StatusActive).Revision, struct{}{}, 200), &project))
+				base = ph.Base + "/" + project.ID
+				control(read(pc.StatusReady), "start", "", []int{0}, 200)
+				current := read(pc.StatusActive)
+				link := control(current, "open", current.Execution.CurrentStepID, nil, 200).Href
+				chatPath := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
+				key := uuid.NewString()
+				message := map[string]any{"content": "Fixture retired fixed-price resume", "taskSelection": seller, "budgetVersion": aicapability.AuthorizedTextBudgetVersion}
+				var plan struct{ ProposalID string }
+				require.NoError(t, json.Unmarshal(request("POST", chatPath+"/messages", key, 0, message, 200), &plan))
+				require.NotEmpty(t, plan.ProposalID)
+				var task struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(request("POST", chatPath+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString(), 0, nil, 200), &task))
+				require.Equal(t, agent.Interrupted, task.Task.AgentPhase)
+				require.True(t, task.Task.CanResume, "%+v", task.Task)
+				result := owner.Exec(`UPDATE ai_workbench.commands
+					SET planner_model_profile = jsonb_set(jsonb_set(planner_model_profile,
+						'{Profile,PromptVersion}', to_jsonb(CAST(? AS text))),
+						'{Profile,OutputSchemaVersion}', to_jsonb(CAST(? AS text)))
+					WHERE organization_id = ? AND actor_id = ? AND idempotency_key = ?`,
+					"project-selling-points-plan-context-v3", "project-selling-points-plan-decision-v3",
+					workbenchScope.OrganizationID, workbenchScope.ActorID, key)
+				require.NoError(t, result.Error)
+				require.EqualValues(t, 1, result.RowsAffected)
+				taskPath := workbenchTaskBase + "/" + task.Task.ID
+				require.NoError(t, json.Unmarshal(request("GET", taskPath, "", 0, nil, 200), &task))
+				require.False(t, task.Task.CanResume)
+				require.Equal(t, "PLANNING_FORMAT_RETIRED", task.Task.Reason)
+				beforeResume := calls.Load()
+				ledgerBeforeResume := snapshotOwnedChannelPointLedger(t, owner)
+				resume := map[string]string{"revision": task.Task.AgentRevision, "feedback": "Use the recorded capacity."}
+				resumeKey := uuid.NewString()
+				rejected := request("POST", taskPath+"/resume", resumeKey, 0, resume, 409)
+				replay := request("POST", taskPath+"/resume", resumeKey, 0, resume, 409)
+				require.JSONEq(t, string(rejected), string(replay))
+				require.Equal(t, beforeResume, calls.Load(), "retired fixed-price work must not send when resumed")
+				require.Equal(t, ledgerBeforeResume, snapshotOwnedChannelPointLedger(t, owner))
+				base = originalBase
 			}
 			if choose == nil {
 				return
