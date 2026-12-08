@@ -142,7 +142,7 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 		switch {
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
-			require.Contains(t, wire.Instructions, "1–48 Unicode characters")
+			require.Contains(t, wire.Instructions, "Use concise text")
 			require.Contains(t, wire.Input, `"sellingPoints":true`)
 			require.NotContains(t, wire.Input, "original project goal")
 			if sharedPlanningFixtureLatestMessage(t, wire.Input) == "Simulate lost usage for the project selling points" {
