@@ -140,9 +140,12 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):
 			require.EqualValues(t, outputCap, wire.MaxOutput)
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
-			answer = `{"mode":"READY","count":1,"question":""}`
+			answer = `{"decision":{"mode":"READY","count":"ONE"}}`
 			if estimated && strings.Contains(wire.Input, "Draft 2 English") {
-				answer = `{"mode":"READY","count":2,"question":""}`
+				answer = `{"decision":{"mode":"READY","count":"TWO"}}`
+			}
+			if estimated && sharedPlanningFixtureLatestMessage(t, wire.Input) == "Ask how many project selling points" {
+				answer = `{"decision":{"mode":"CLARIFY","question":"Would you like one or two selling points?"}}`
 			}
 			if estimated && sharedPlanningFixtureLatestMessage(t, wire.Input) == "Fixture retired planning failure" {
 				answer = `{"mode":"READY","count":1,"text":"Retired required summary"}`
@@ -175,6 +178,9 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 				items, err := json.Marshal([]string{fixtureSellingPointCapacity, fixtureSellingPointMaterial}[:count])
 				require.NoError(t, err)
 				answer = fmt.Sprintf(`{"mode":"PROPOSE","selling_points":%s,"evidence_ids":["S1"],"unresolved":[]}`, items)
+			}
+			if !estimated && strings.Contains(wire.Input, "Fixture retired fixed-price resume") {
+				answer = `{"mode":"INTERRUPT","selling_points":[],"evidence_ids":[],"unresolved":["Please confirm which fact to emphasize."]}`
 			}
 			if estimated && strings.Contains(wire.Input, "Fixture execution limit anomaly") {
 				actualOutput = wire.MaxOutput + 1

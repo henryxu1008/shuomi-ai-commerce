@@ -650,13 +650,10 @@ func TestNewSharedProjectSellingPointsRequiresCompleteHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, prepared.Identity.Prompt, first.Content)
 	require.Contains(t, prepared.Identity.Prompt, latest.Content)
-	require.Equal(t, projectSellingPointsBriefSystemPrompt, prepared.Identity.System)
-
-	require.Contains(t, prepared.Identity.System, "question empty")
-	require.Contains(t, prepared.Identity.System, "READY count 1 or 2")
-	require.Contains(t, prepared.Identity.System, "CLARIFY count 0")
+	require.Equal(t, aicapability.ProjectSellingPointsPlanSystemPrompt, prepared.Identity.System)
 	retired := request
-	retired.Profile.OutputSchemaVersion = "project-selling-points-plan-decision-v1"
+	retired.Profile.PromptVersion = "project-selling-points-plan-context-v3"
+	retired.Profile.OutputSchemaVersion = "project-selling-points-plan-decision-v3"
 	_, err = Prepare(retired)
 	require.Error(t, err, "the original planning format must not build a quote")
 	replay, err := Prepare(request)
@@ -672,7 +669,15 @@ func TestNewSharedProjectSellingPointsRequiresCompleteHistory(t *testing.T) {
 		Description: "A reusable double-wall stainless steel bottle with a threaded lid and silicone seal. Hand wash the lid and bottle with warm water.",
 	}
 	_, err = Prepare(limited)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit, "the longer format counts against the same fixed budget")
+	wide := limited
+	wide.Profile.MaximumPromptTokens = prepared.Identity.Profile.MaximumPromptTokens
+	sized, err := Prepare(wide)
 	require.NoError(t, err)
+	require.Contains(t, sized.Identity.Prompt, limited.ProductContext.Description)
+	limited.Profile.MaximumPromptTokens = sized.Quote.MaximumTokens - limited.Profile.MaximumCompletionTokens
+	_, err = Prepare(limited)
+	require.NoError(t, err, "a fixed route admits the complete context at its computed bound")
 	limited.ProductContext.Variants = []ProductVariant{
 		{SKU: "bottle-600-blue", Attributes: []ProductAttribute{
 			{Name: "capacity", Value: "600 mL"}, {Name: "finish", Value: "Matte navy blue"},
@@ -736,23 +741,25 @@ func TestSharedSellingPointsBriefDecisions(t *testing.T) {
 	profile.OutputSchemaVersion = aicapability.ProjectSellingPointsPlanSchemaVersion
 	prepared := Prepared{Identity: aicapability.TextInputIdentity{Profile: profile}}
 	for _, tc := range []struct {
+		reply    string
 		mode     string
 		count    int
 		question string
 		reason   error
 	}{
-		{"READY", 1, "", nil},
-		{"READY", 2, "", nil},
-		{"CLARIFY", 0, "需要一条还是两条？", nil},
-		{"READY", 0, "", einomodel.TextInvalidFields},
-		{"READY", 3, "", einomodel.TextInvalidFields},
-		{"CLARIFY", 1, "Question?", einomodel.TextInvalidFields},
-		{"READY", 1, "Unexpected question?", einomodel.TextInvalidFields},
+		{`{"decision":{"mode":"READY","count":"ONE"}}`, "READY", 1, "", nil},
+		{`{"decision":{"mode":"READY","count":"TWO"}}`, "READY", 2, "", nil},
+		{`{"decision":{"mode":"CLARIFY","question":"需要一条还是两条？"}}`, "CLARIFY", 0, "需要一条还是两条？", nil},
+		{`{"decision":{"mode":"READY","count":1.0}}`, "", 0, "", einomodel.TextInvalidFields},
+		{`{"decision":{"mode":"READY","count":"ONE","question":null}}`, "", 0, "", einomodel.TextInvalidFields},
+		{`{"decision":{"mode":"CLARIFY","count":null,"question":"How many?"}}`, "", 0, "", einomodel.TextInvalidFields},
+		{`{"decision":{"mode":"CLARIFY","question":null}}`, "", 0, "", einomodel.TextInvalidFields},
+		{`{"decision":{"mode":"READY","count":"ONE","count":"TWO"}}`, "", 0, "", einomodel.TextInvalidFields},
+		{`{"decision":{"mode":"READY","count":"ONE"}}[]`, "", 0, "", einomodel.TextInvalidJSON},
+		{`{"mode":"READY","count":1,"question":""}`, "", 0, "", einomodel.TextInvalidFields},
 	} {
-		raw, err := json.Marshal(map[string]any{"mode": tc.mode, "count": tc.count, "question": tc.question})
-		require.NoError(t, err)
-		decision, err := (Planner{Text: projectStepFixtureGenerator(raw)}).Decide(context.Background(), prepared)
-		require.ErrorIs(t, err, tc.reason, "%s / %d / %d bytes", tc.mode, tc.count, len(tc.question))
+		decision, err := (Planner{Text: projectStepFixtureGenerator([]byte(tc.reply))}).Decide(context.Background(), prepared)
+		require.ErrorIs(t, err, tc.reason, tc.reply)
 		if tc.reason == nil {
 			require.Equal(t, aiworkbench.PlanMode(tc.mode), decision.Mode)
 			require.Equal(t, tc.count, decision.SellingPointsCount)
@@ -780,7 +787,7 @@ func TestSharedSellingPointsBriefRejectsInvalidTextWithClosedReasons(t *testing.
 		{"whitespace only", " ", "text_outer_whitespace"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, err := json.Marshal(map[string]any{"mode": "CLARIFY", "count": 0, "question": tc.text})
+			raw, err := json.Marshal(map[string]any{"decision": map[string]string{"mode": "CLARIFY", "question": tc.text}})
 			require.NoError(t, err)
 			_, err = (Planner{Text: projectStepFixtureGenerator(raw)}).Decide(context.Background(), prepared)
 			require.ErrorIs(t, err, tc.want)

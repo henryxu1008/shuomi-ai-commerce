@@ -180,8 +180,12 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		view.CanReconcile = projection.CanReconcile
 		view.CanResume = projection.CanResume && view.ProductDetailsAvailable && titleReady &&
 			!agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion)
-		if view.CanStart || view.CanResume {
-			if budgetErr := a.checkTaskBudgetStart(ctx, scope, request, view.CanStart && !found); budgetErr != nil {
+		if view.ProductDetailsAvailable && (projection.CanStart || projection.CanResume) {
+			budgetErr := a.checkTaskBudgetStart(ctx, scope, request, projection.CanStart && !found)
+			if errors.Is(budgetErr, errRetiredSellingPointsPlan) {
+				view.CanStart, view.CanResume = false, false
+				view.Reason = "PLANNING_FORMAT_RETIRED"
+			} else if (view.CanStart || view.CanResume) && budgetErr != nil {
 				view.CanStart, view.CanResume = false, false
 				if errors.Is(budgetErr, aiworkbench.ErrProposalStale) {
 					view.Reason = "BUDGET_CONFIRMATION_RETIRED"
@@ -424,7 +428,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		if !crossedOwner {
 			state = aiworkbench.TaskActionFailed
 			failureCode := "DEPENDENCY_UNAVAILABLE"
-			if errors.Is(actionErr, aiworkbench.ErrRevisionMismatch) || errors.Is(actionErr, agent.ErrConflict) {
+			if errors.Is(actionErr, aiworkbench.ErrRevisionMismatch) || errors.Is(actionErr, agent.ErrConflict) || errors.Is(actionErr, errRetiredSellingPointsPlan) {
 				failureCode = "REVISION_MISMATCH"
 				actionErr = aiworkbench.ErrRevisionMismatch
 			} else {

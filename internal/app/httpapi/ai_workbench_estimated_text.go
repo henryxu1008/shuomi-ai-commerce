@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -11,6 +12,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
+
+var errRetiredSellingPointsPlan = fmt.Errorf("retired project selling points plan: %w", aiworkbench.ErrProposalStale)
 
 // These scopes previously accepted an estimate-only first request. A new
 // command must express the current action even when today's route is fixed-price.
@@ -47,6 +50,9 @@ func (a *aiWorkbenchApplication) proposalGenerationLimits(ctx context.Context, p
 	command, planned, err := a.readPlanningBudget(ctx, p.Scope, p.WorkbenchContextRef)
 	if err != nil {
 		return agent.Limits{}, err
+	}
+	if planned.Profile.IsRetiredProjectSellingPointsPlan() {
+		return agent.Limits{}, errRetiredSellingPointsPlan
 	}
 	return a.agent.generationLimitsAfterPlanning(ctx, command, planned)
 }
@@ -100,8 +106,16 @@ func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner
 		return nil
 	}
 	command, planned, err := a.readPlanningBudget(ctx, owner, request.WorkbenchContextRef)
-	if err != nil || !firstRun || !planned.Budget.Capacity.UsesEstimate() {
+	if err != nil {
 		return err
+	}
+	// Both start and resume can send to the model. Readback and Review retain
+	// their original owners and do not use this dispatch check.
+	if planned.Profile.IsRetiredProjectSellingPointsPlan() {
+		return errRetiredSellingPointsPlan
+	}
+	if !firstRun || !planned.Budget.Capacity.UsesEstimate() {
+		return nil
 	}
 	// T1 may have committed before a restart or configuration change. T2
 	// can use the original request only while its limits fit today's remainder.

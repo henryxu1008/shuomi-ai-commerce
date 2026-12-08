@@ -58,3 +58,23 @@
 - 新发起的共享卖点规划只选择准确的新回执及成对的生成用途资格。旧规划回执、配置版本和旧费用确认保留只读账务与历史核对能力，停用于新派发。旧未确认方案需从原业务入口重新发起。切换前沿已有 owner 核对未发送、已预留、已发送和待核实记录，按原键、报文与账务证据收尾。缺可信用量走原 UNKNOWN 路径。原幂等键、跨租户与商品权限验证继续生效，不迁移历史、不转换旧授权、不发第二次。
 - 复用现有 SDK 模拟传输及 HTTP／PostgreSQL 夹具。先复现有效旧回执正文超过 512 字节时无法形成方案，再验证两套已支持同协议的模型夹具使用统一新回执，保温杯原样例及超过 512 字节的多字节**用户需求**分别走通规划、确认、生成、待审。检查确认卡与发出的需求原文一致，语言、商品来源、精确 1／2 条和用户长度要求完好。覆盖疑问澄清、错格式、投影缺失、额度不足、旧方案不可派发和同键回查。核对运营只进行一次业务确认，发送次数及账本与原请求一致。
 - 设计独立复核并明确获得 IMPLEMENTATION_READY 后进入正式实现，准确候选通过必需 CI 和组合验证后，按另行授权核验真实模型新 Schema、更新保留实例及复测真实卖点。旧规划的真实资格不能证明新回执符合准入。
+
+## 已复核增量 · 项目规划与格式核验共用卖点决策
+
+**Independent Architecture / IMPLEMENTATION_READY。** 独立评审通过，绑定候选 blob `3c3a7f225198997eda4ebd908237e9f931596edd`。评审基线为 `357afd7aa16e0c4f68e4b2538fd7d4f0df681081`，涉及 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795) 的项目步骤和 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) 持有的模型资格。依据上节用户确认的精确 1／2 条、原需求生成及[授权内执行](agent-authorized-budget-execution.md)。运营在原项目步骤提出明确的单条或双条英文卖点需求，收到显示条数的方案，确认一次后生成并进入原人工审核。需求无法确定时继续显示一条动态澄清问题。只覆盖现有 en-US 单源卖点路径和规划核验。生成格式、普通商品规划、项目编排、上架与采用不在本次范围。
+
+[35444 实测](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7525700245) 证明合成核验通过后，真实项目的单条规划仍可能返回业务无法接受的结果。该笔回执为 `invalid_fields`，正文未存，具体失配未知。[离线核对](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7525827615) 已证实 v3 出站格式与本地业务接受集合不一致，现有探针直接把预期字段值告诉模型。只在探针调用现有 v3 解析器能消除两处实现漂移，但无法消除 v3 格式允许的矛盾组合，因此候选把互斥选择直接进 Schema。
+
+### 合同与接线
+
+- AI Capability 定义一个闭合版本化 Responses 格式及纯结构解码。根须为对象，`decision` 字段含两个互斥的闭合子对象。READY 只带单条或双条的闭合字符串枚举 `ONE`／`TWO`，在共享解码后映射为原域内整数 1 或 2。CLARIFY 只带非空澄清文本。Workbench 将后一种转换为现有 “条数 0、无方案” 域内决定，接着沿现有助手消息文本安全和字节约束。文本空白、越界、无效 UTF-8、重复或额外的键、尾随内容、非枚举或错误字段类型皆拒绝。程序只判断结构和确定性条件，仍由模型从已授权的用户原文提出条数或澄清，用户确认事实和条数。
+- 复用项目现有 `sigs.k8s.io/json` 严格解码，消除重复键和不精确键名。用已固定的 `santhosh-tekuri/jsonschema/v6 v6.0.2`（Apache-2.0）在原 Go 测试验证 Schema 接受集合与共享解码，沿用已有严格解码和现有封闭错误诊断，无新增运行时依赖或通用平台。传输沿原 Eino 受管 Responses 及 `openai-go/v3 v3.42.0`。上游官方材料明确百炼支持组合约束，OpenAI Responses 接受闭合对象下的嵌套 `anyOf`。当前渠道是否实际执行此精确新格式，须由现有用途核验提供证据。 [百炼结构化输出](https://help.aliyun.com/zh/model-studio/qwen-structured-output) · [OpenAI Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)
+
+```json
+{"type":"object","additionalProperties":false,"required":["decision"],"properties":{"decision":{"anyOf":[{"type":"object","additionalProperties":false,"required":["mode","count"],"properties":{"mode":{"type":"string","enum":["READY"]},"count":{"type":"string","enum":["ONE","TWO"]}}},{"type":"object","additionalProperties":false,"required":["mode","question"],"properties":{"mode":{"type":"string","enum":["CLARIFY"]},"question":{"type":"string","minLength":1}}}]}}}
+```
+
+- Workbench 从原选品、必要事实和用户原文走既有授权、预读、规划、方案、任务与审核。AI Capability 向原 Workbench 规划器和现有平台核验适配器提供同一格式、业务规划的系统提示、结构解码与分类结果；平台核验只额外比对固定合成样例的决策值，以“请为选中的合成不锈钢杯写一条英文卖点，限于已有容量及材质”为输入语义，使用业务同形状的有界合成投影，不指示结果枚举、字段值或预填答案。真实企业内容、凭据和商品记录不作为探针输入。保持一条独立探针，原上限与价目重验，实际 SDK 字节若超过既有 1536 边界则不能开启；使用精简合成样例并以隔离 SDK 实测为准，不提高上限。
+- RouteConfig 继续持资格、同一发布两段证明和模型选择。规划提示、Schema 版本、精确格式摘要和核验探针升级，原公开用户选择及审批卡不增字段。新规划只选新资格，不从 v3 或其他模型回退。复用生成用途证据前核对同一端点、凭据、价目和未变的生成格式，保持原生成提示。授权、预算预留、账本、任务、运行、事实来源及 Review owner 沿上节，沿用旧产品语义和业务确认。
+- 不迁移历史或转签授权。已有已知失败、UNKNOWN、账务、未确认与已确认历史按原键和快照读取。旧未确认方案不发，需用户在原项目创建新请求。切换前核对当前是否有会被新版阻断的未完成规划或生成，保留原配置直到原 owner 收尾或按原只读结算规则处理。已发请求原身份对账，重启、撤权、同键并发及权限/价目变化遵循原守卫，无重复扣费或付费补发。只存现有字段级安全分类、用量和摘要，无原始回复。
+- 隔离验收复用原 HTTP／PostgreSQL／SDK 夹具。 合法的一条、两条和澄清跑通，精确验证同一 Schema、系统提示及结构解码被探针和业务消费。错类型、重复键、同时携带条数与问题、READY 0、空澄清及超出字节边界在相应层拒绝。用测试替身从原项目发送到精确条数待审核，核对原确认原文、无迁移及旧请求零新增发送。合成探针和真实单条、双条试用仍需各自有效授权与证据。

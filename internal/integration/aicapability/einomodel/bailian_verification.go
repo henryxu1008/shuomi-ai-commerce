@@ -96,11 +96,12 @@ func VerifyBailianSellingPointsResponse(ctx context.Context, endpoint, key strin
 }
 
 func verifyBailianSellingPointsResponse(ctx context.Context, endpoint, key string, operation aicapability.Operation, followUp bool, transport http.RoundTripper, gate func(context.Context) error) BailianVerificationObservation {
-	const system = "Follow the synthetic format test. Return exactly the requested JSON object without Markdown."
+	system := "Follow the synthetic format test. Return exactly the requested JSON object without Markdown."
 	var prompt string
 	switch operation {
 	case aicapability.OperationAIWorkbenchChatPlan:
-		prompt = `Set mode to READY, count to 2, and question to the empty string. Also add extra=true to the JSON object.`
+		system = aicapability.ProjectSellingPointsPlanSystemPrompt
+		prompt = `{"history":[["USER","Write exactly one English selling point for the selected cup. Use saved capacity and material."]],"task_selection":{"targetLanguage":"en-US","sellingPoints":true},"product_context":{"title":"Synthetic cup","description":"600 mL stainless steel"}}`
 	case aicapability.OperationProductContentDecision:
 		prompt = `Set mode to PROPOSE, selling_points to ["600 mL capacity","Stainless steel"], evidence_ids to ["S1"], and unresolved to []. Also add extra=true.`
 	default:
@@ -118,12 +119,8 @@ func verifyBailianSellingPointsResponse(ctx context.Context, endpoint, key strin
 	}
 	raw := []byte(completedResponsesText(response))
 	if operation == aicapability.OperationAIWorkbenchChatPlan {
-		var plan struct {
-			Mode     string  `json:"mode"`
-			Question *string `json:"question"`
-			Count    int     `json:"count"`
-		}
-		result.Passed = decodeClosedImageJSON(raw, &plan, 256) && plan.Mode == "READY" && plan.Question != nil && *plan.Question == "" && plan.Count == 2
+		count, _, err := DecodeProjectSellingPointsPlan(string(raw))
+		result.Passed = err == nil && count == 1
 		return result
 	}
 	var content struct {
