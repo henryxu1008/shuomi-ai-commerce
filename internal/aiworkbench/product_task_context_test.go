@@ -1,6 +1,7 @@
 package aiworkbench
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -16,10 +17,13 @@ func TestProductTaskContextUsesOriginalUserRequirements(t *testing.T) {
 		FrozenScope: frozen, ScopeDigest: frozen.Digest(), UserMessageID: "m3", SourceSequence: 3,
 		WorkScope: WorkScope{ProductTaskContext: true},
 	}
+	requirements := "为 600mL 保温杯写一条英文卖点，单句约 110–140 字符。" +
+		strings.Repeat("仅使用已核实的容量与材质。", 16)
+	require.Greater(t, len(requirements), 512)
 	history := []Message{
 		{ID: "m1", ConversationID: frozen.ConversationID, Sequence: 1, Author: AuthorUser, Content: "不要宣称防漏。"},
 		{ID: "m2", ConversationID: frozen.ConversationID, Sequence: 2, Author: AuthorAssistant, Content: "为你准备文案。"},
-		{ID: "m3", ConversationID: frozen.ConversationID, Sequence: 3, Author: AuthorUser, Content: "请写一条英文卖点。"},
+		{ID: "m3", ConversationID: frozen.ConversationID, Sequence: 3, Author: AuthorUser, Content: requirements},
 	}
 	require.Equal(t, agent.WorkbenchProductTaskContextContract, command.ScopeRef().Contract)
 	context, err := command.ProductTaskContext(history)
