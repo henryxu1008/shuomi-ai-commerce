@@ -10,10 +10,18 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing"
 	commercialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
+	moneystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/money"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+func migrateOwnerSchemas(moneyDB, commercialDB *gorm.DB) error {
+	if err := moneystore.AutoMigrate(moneyDB); err != nil {
+		return err
+	}
+	return commercialDB.Transaction(migrateCommercialOwnerSchema)
+}
 
 func TestFreshCommercialOwnerInstallsFiveFenDataRowOfferWithoutOverwritingIt(t *testing.T) {
 	moneyDB := openOwnerSchemaTestDB(t, "money-price")
