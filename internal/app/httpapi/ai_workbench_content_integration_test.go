@@ -746,6 +746,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 					t.Cleanup(func() { a.config.Limits.Tokens = original })
 					a.config.Limits.Tokens = 1
 					before := snapshotOwnedChannelPointLedger(t, f.owner)
+					beforeReplay := calls.Load()
 					var result struct{ State aiworkbench.PlanningState }
 					raw = call("POST", workbenchChatBase+"/"+queued.Conversation.ID+"/messages", queuedKey, message, 200)
 					a.config.Limits.Tokens = original
@@ -755,7 +756,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 					require.NoError(t, err)
 					require.Equal(t, staged.InputHash, row.InputHash)
 					require.Equal(t, staged.PlannerInvocationID, row.PlannerInvocationID)
-					require.Equal(t, baselineCalls+2, calls.Load())
+					require.Equal(t, beforeReplay, calls.Load())
 					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
 				}
 				return
