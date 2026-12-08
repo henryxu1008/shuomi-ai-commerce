@@ -11,20 +11,19 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
-	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
 
-func TestAuthoringQuoteDeadlineIsUniqueToItsServerIssuedKey(t *testing.T) {
+func TestAuthoringRequestDeadlineIsUniqueToItsServerIssuedKey(t *testing.T) {
 	key, err := uuid.NewV7()
 	require.NoError(t, err)
 	issued, nanos := key.Time().UnixTime()
-	expires, err := authoringQuoteDeadline(key.String())
+	expires, err := authoringRequestDeadline(key.String())
 	require.NoError(t, err)
-	require.Equal(t, time.Unix(issued, nanos).UTC().Add(authoringQuoteLifetime), expires)
-	_, err = authoringQuoteDeadline(uuid.NewString())
+	require.Equal(t, time.Unix(issued, nanos).UTC().Add(authoringRequestLifetime), expires)
+	_, err = authoringRequestDeadline(uuid.NewString())
 	require.Error(t, err)
 }
 
@@ -193,27 +192,6 @@ func TestTextSkillRecoveryUsesOnlyFrozenInput(t *testing.T) {
 		require.Equal(t, cmd.PlannerInvocationID, restored.input.InvocationID)
 		_, err = prepareFrozenTextSkill(cmd, "替换笔记", "整理待办表格", profile)
 		require.ErrorIs(t, err, governed.ErrNotDispatched)
-	}
-}
-
-func TestAuthoringQuoteBindsScopeRevisionInputPriceAndExpiry(t *testing.T) {
-	signer := &workbenchSkillAuthoring{quoteKey: [32]byte{42}}
-	root, revision := "root", "revision"
-	row := workstore.AuthoringDraft{OrganizationID: "org", ActorID: "actor", MemberID: "member", ConversationID: "chat", Key: "key",
-		SkillVersion: 2, SkillDigest: "locked", InputHash: "input", ProfileDigest: "profile", MaximumPoints: 100,
-		Requirement: "modify", InputSnapshot: "draft", RootKey: &root, BaseRevision: &revision, ExpiresAt: time.Now()}
-	original := signer.signAuthoringQuote(row)
-	require.Len(t, original, 43)
-	for _, alter := range []func(*workstore.AuthoringDraft){
-		func(r *workstore.AuthoringDraft) { r.MemberID = "other member" },
-		func(r *workstore.AuthoringDraft) { r.BaseRevision = nil },
-		func(r *workstore.AuthoringDraft) { r.InputSnapshot = "other draft" },
-		func(r *workstore.AuthoringDraft) { r.MaximumPoints++ },
-		func(r *workstore.AuthoringDraft) { r.ExpiresAt = r.ExpiresAt.Add(time.Second) },
-	} {
-		tampered := row
-		alter(&tampered)
-		require.NotEqual(t, original, signer.signAuthoringQuote(tampered))
 	}
 }
 

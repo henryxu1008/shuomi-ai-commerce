@@ -109,14 +109,7 @@ export const aiProductHistoryRange = z.strictObject({
 }).refine(({startSequence, sourceSequence}) => sourceSequence - startSequence >= 2 && sourceSequence - startSequence < 50);
 export type ProductHistoryRange = z.infer<typeof aiProductHistoryRange>;
 
-export const aiTextEstimateConfirmation = z.strictObject({signature: z.string().regex(/^[A-Za-z0-9_-]{43}$/), expiresAt: z.number().int().positive()});
-export const aiTextEstimateOffer = aiTextEstimateConfirmation.extend({
-  estimatedMicropoints: positiveMicropoints, maximumMicropoints: positiveMicropoints,
-}).refine(value => BigInt(value.maximumMicropoints) >= BigInt(value.estimatedMicropoints));
-export type TextEstimateConfirmation = z.infer<typeof aiTextEstimateConfirmation>;
-export type TextEstimateOffer = z.infer<typeof aiTextEstimateOffer>;
-
-const aiBusinessMessageBody=z.union([aiTitleMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,taskSelection:aiTaskSelection,useRecentProjectHistory:z.literal(true).optional(),recentProductHistory:aiProductHistoryRange.optional(),templateId:id.optional(),templateRevision:aiTitleMessageBody.shape.templateRevision,knowledgeBaseId:id.optional(),storeChoice:aiStoreChoice.optional(),estimateConfirmation:aiTextEstimateConfirmation.optional()})]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
+const aiBusinessMessageBody=z.union([aiTitleMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,taskSelection:aiTaskSelection,useRecentProjectHistory:z.literal(true).optional(),recentProductHistory:aiProductHistoryRange.optional(),templateId:id.optional(),templateRevision:aiTitleMessageBody.shape.templateRevision,knowledgeBaseId:id.optional(),storeChoice:aiStoreChoice.optional(),budgetVersion:z.literal("responses-authorized-budget-v1").optional()})]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
 const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.shape.content, taskSelection: aiTaskSelection, shortDescriptionPilot: z.literal(true)})
   .refine(({taskSelection: {subject, parameters}}) => subject.kind === "own_product" && parameters.description &&
     !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords);
@@ -146,11 +139,6 @@ const scheduleQuote=z.object({consumedOccurrences:decimal.optional(),storeName:z
 export type AIScheduleQuote=z.infer<typeof scheduleQuote>;
 const scheduledSave=z.object({plan:schedulePlan.refine(validScheduleBudget),planSaved:z.literal(true)});
 
-export const aiSkillAuthoringQuote = z.strictObject({
-  requirement: z.string().trim().min(1).max(8192),
-  skillVersion: z.number().int().positive(),
-  skillDigest: z.string().regex(/^[a-f0-9]{64}$/),
-});
 export const aiTitleSkillDraft = z.strictObject({
   name: z.string().max(64),
   displayName: z.string().max(512),
@@ -172,14 +160,13 @@ export const aiChatImageBody=z.strictObject({content:aiTitleMessageBody.shape.co
   .refine(value=>value.images.reduce((sum,image)=>sum+base64Bytes(image),0)<=maximumChatImagesTotal);
 export const aiChatTurnBody=z.strictObject({content:aiTitleMessageBody.shape.content,creatorOnly:z.literal(true).optional(),skill:aiChatSkillReference.optional(),revision:aiChatSkillRevisionSnapshot.optional()}).refine(value=>value.creatorOnly ? !value.skill&&!value.revision : !value.revision||value.skill?.version===2);
 export const aiAuthoringValidation = aiTitleSkillDraft.extend({skillVersion: z.literal(3).optional()});
-const authoringPreviewFields = {
-  ...aiSkillAuthoringQuote.shape,
+export const aiAuthoringStart = z.strictObject({
+  requirement: z.string().trim().min(1).max(8192),
+  skillVersion: z.number().int().positive(),
+  skillDigest: z.string().regex(/^[a-f0-9]{64}$/),
   root: id.optional(), baseRevision: id.optional(), snapshot: aiTitleSkillDraft.optional(),
-};
-export const aiAuthoringPreview = z.strictObject(authoringPreviewFields);
-export type AIAuthoringPreview = z.infer<typeof aiAuthoringPreview>;
-const authoringQuoteToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-export const aiAuthoringConfirm = z.strictObject({...authoringPreviewFields, quote: authoringQuoteToken});
+});
+export type AIAuthoringStart = z.infer<typeof aiAuthoringStart>;
 export const aiAuthoringSavePackage = z.strictObject({revision: id, draft: aiTitleSkillDraft});
 const authoringJob = z.strictObject({
   key: id, requirement: z.string().max(8192),
@@ -220,8 +207,8 @@ export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | 
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
-  "skill-authoring-catalog" | "skill-authoring-list" | "skill-authoring-quote" | "skill-authoring-preview" | "skill-authoring-confirm" |
-  "skill-authoring-validate" | "skill-authoring-generate" | "skill-authoring-recover-generation" | "skill-authoring-save" | "skill-authoring-save-package" | "skill-authoring-save-recover";
+  "skill-authoring-catalog" | "skill-authoring-list" | "skill-authoring-start" |
+  "skill-authoring-validate" | "skill-authoring-recover-generation" | "skill-authoring-save" | "skill-authoring-save-package" | "skill-authoring-save-recover";
 
 const projectPlanPilotPrefix = "qwen-project-plan:";
 
@@ -270,12 +257,9 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
     if (path[3] === "skill-authoring") {
       if (path.length === 4 && method === "GET") return "skill-authoring-list";
       if (method !== "POST") return null;
-      if (path.length === 5 && path[4] === "quote") return "skill-authoring-quote";
-      if (path.length === 5 && path[4] === "preview") return "skill-authoring-preview";
       if (path.length === 5 && path[4] === "validate") return "skill-authoring-validate";
       if (path.length !== 6 || !isAcquisitionUUID(path[4] ?? "")) return null;
-      if (path[5] === "generate") return "skill-authoring-generate";
-      if (path[5] === "confirm") return "skill-authoring-confirm";
+      if (path[5] === "start") return "skill-authoring-start";
       if (path[5] === "recover-generation") return "skill-authoring-recover-generation";
       if (path[5] === "save") return "skill-authoring-save";
       if (path[5] === "save-package") return "skill-authoring-save-package";
@@ -315,15 +299,9 @@ export const aiResponseSchemas = {
  "chat-turn-submit":chatTurnResult,"chat-turn-read":chatTurnResult,"chat-turn-recover":chatTurnResult,
  "skill-authoring-catalog": authoringCatalog,
  "skill-authoring-list": z.strictObject({drafts: z.array(authoringJob).max(8)}),
- "skill-authoring-quote": z.union([
-  z.strictObject({key: id, maximumMicropoints: decimal, expiresAt: timestamp}),
-  z.strictObject({key: id, billingMode: z.literal("usage_only"), expiresAt: timestamp}),
- ]),
- "skill-authoring-preview": z.strictObject({key: id, expiresAt: timestamp, quote: authoringQuoteToken}),
- "skill-authoring-confirm": authoringJob,
+ "skill-authoring-start": authoringJob,
  "skill-authoring-recover-generation": authoringJob,
  "skill-authoring-validate": z.strictObject({valid: z.literal(true)}),
- "skill-authoring-generate": authoringJob,
  "skill-authoring-save": authoringJob,
  "skill-authoring-save-package": authoringJob,
  "skill-authoring-save-recover": authoringJob,

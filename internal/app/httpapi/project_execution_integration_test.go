@@ -58,20 +58,6 @@ func (p frozenSellingPlan) Decide(ctx context.Context, command aiworkbench.Plann
 	return terminal, err
 }
 
-func fixtureEstimatedTextOffer(t testing.TB, raw []byte) aiworkbench.EstimateConfirmation {
-	t.Helper()
-	var response struct {
-		Code     string
-		Estimate aiworkbench.TextEstimateOffer
-	}
-	require.NoError(t, json.Unmarshal(raw, &response))
-	require.Equal(t, "TEXT_ESTIMATE_CONFIRMATION_REQUIRED", response.Code, string(raw))
-	require.NotEmpty(t, response.Estimate.EstimatedMicropoints)
-	require.NotEmpty(t, response.Estimate.MaximumMicropoints)
-	require.Len(t, response.Estimate.Signature, 43)
-	return response.Estimate.EstimateConfirmation
-}
-
 func testProjectExecutionThroughOwners(t *testing.T, actor context.Context, owner *gorm.DB, routes []httproute.Descriptor, authDependencies routeAuthDependencies,
 	policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, selection aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, structuredPlanningOnly bool, oversized ...aiworkbench.TaskSelection) {
 	t.Helper()
@@ -264,14 +250,12 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				beforePlan := calls.Load()
 				key := uuid.NewString()
 				if estimated {
-					offer := fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", key, 0, message, 409))
+					request("POST", chatPath+"/messages", key, 0, message, 409)
 					require.Equal(t, beforePlan, calls.Load(), "displaying an estimate must not call the provider")
 					_, err := chat.store.GetCommand(actor, workbenchScope, key)
 					require.Error(t, err)
-					changed := map[string]any{"content": "Changed after quoting", "taskSelection": seller, "estimateConfirmation": offer}
-					request("POST", chatPath+"/messages", key, 0, changed, 409)
-					require.Equal(t, beforePlan, calls.Load())
-					message["estimateConfirmation"] = offer
+
+					message["budgetVersion"] = aicapability.AuthorizedTextBudgetVersion
 				}
 				raw := request("POST", chatPath+"/messages", key, 0, message, 200)
 				var proposal struct{ ProposalID string }
@@ -305,16 +289,16 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.Equal(t, beforePlan+1, calls.Load())
 				confirm := chatPath + "/proposals/" + proposal.ProposalID + "/confirm"
 				confirmKey := uuid.NewString()
-				var confirmation any
+
 				if estimated {
 					chat.agent.config.ProjectContentADK = false
 					request("POST", confirm, confirmKey, 0, nil, 503)
 					chat.agent.config.ProjectContentADK = true
-					confirmation = fixtureEstimatedTextOffer(t, request("POST", confirm, confirmKey, 0, nil, 409))
-					require.Equal(t, beforePlan+1, calls.Load(), "displaying the generation estimate must not call the provider")
+
+					require.Equal(t, beforePlan+1, calls.Load(), "disabled execution must not call the provider")
 				}
 				var task struct{ Task workbenchTaskView }
-				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, 0, confirmation, 200), &task))
+				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, 0, nil, 200), &task))
 				require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.Task.State, task.Task.Reason)
 				require.Equal(t, &seller, task.Task.TaskSelection)
 				require.Equal(t, beforePlan+2, calls.Load())
@@ -366,7 +350,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				chatPath := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
 				failedPlanKey := uuid.NewString()
 				failedPlanMessage := map[string]any{"content": "Fixture retired planning failure", "taskSelection": seller}
-				failedPlanMessage["estimateConfirmation"] = fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", failedPlanKey, 0, failedPlanMessage, 409))
+				failedPlanMessage["budgetVersion"] = aicapability.AuthorizedTextBudgetVersion
 				failedPlan := request("POST", chatPath+"/messages", failedPlanKey, 0, failedPlanMessage, 200)
 				require.Contains(t, string(failedPlan), string(aiworkbench.PlanningInvalidOutput))
 				command, err := chat.store.GetCommand(actor, workbenchScope, failedPlanKey)
@@ -385,16 +369,16 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.Equal(t, priorCalls, calls.Load())
 				key := uuid.NewString()
 				message := map[string]any{"content": "Fixture execution limit anomaly", "taskSelection": seller}
-				message["estimateConfirmation"] = fixtureEstimatedTextOffer(t, request("POST", chatPath+"/messages", key, 0, message, 409))
+				message["budgetVersion"] = aicapability.AuthorizedTextBudgetVersion
 				var planned struct{ ProposalID string }
 				require.NoError(t, json.Unmarshal(request("POST", chatPath+"/messages", key, 0, message, 200), &planned))
 				require.NotEmpty(t, planned.ProposalID)
 				confirm := chatPath + "/proposals/" + planned.ProposalID + "/confirm"
 				confirmationKey := uuid.NewString()
-				approval := fixtureEstimatedTextOffer(t, request("POST", confirm, confirmationKey, 0, nil, 409))
+
 				beforeSend := calls.Load()
 				var failed struct{ Task workbenchTaskView }
-				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmationKey, 0, approval, 200), &failed))
+				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmationKey, 0, nil, 200), &failed))
 				require.Equal(t, beforeSend+1, calls.Load())
 				require.Equal(t, aiworkbench.TaskError, failed.Task.State)
 				require.False(t, failed.Task.CanReview)

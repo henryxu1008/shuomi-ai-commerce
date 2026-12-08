@@ -35,18 +35,15 @@ func TestSkillAuthoringConcurrentSaveAndLostResponseReuseOneSkill(t *testing.T) 
 	conversation, _, err := store.Create(ctx, scope, uuid.NewString(), aiworkbench.CreateInput{})
 	require.NoError(t, err)
 	now := time.Now().UTC()
-	job, err := store.QuoteAuthoring(ctx, scope, AuthoringDraft{
+	deadline := now.Add(time.Minute)
+	job, created, err := store.StartAuthoring(ctx, scope, AuthoringDraft{
 		ConversationID: conversation.ID, Key: uuid.NewString(), MemberID: "member-a", Requirement: "Keep the verified model number",
 		SkillVersion: 1, SkillDigest: strings.Repeat("a", 64), InputHash: strings.Repeat("b", 64), ProfileDigest: strings.Repeat("c", 64),
-		InvocationID: strings.Repeat("d", 64), MaximumPoints: 1000, ExpiresAt: now.Add(time.Minute),
+		InvocationID: strings.Repeat("d", 64), MaximumPoints: 1000, ExpiresAt: deadline, Deadline: &deadline,
 	})
 	require.NoError(t, err)
-	require.Equal(t, "QUOTED", job.State)
-	visible, err := store.AuthoringDrafts(ctx, scope, conversation.ID, "member-a")
-	require.NoError(t, err)
-	require.Empty(t, visible)
-	job, err = store.ConfirmAuthoring(ctx, scope, job, now, now.Add(time.Minute))
-	require.NoError(t, err)
+	require.True(t, created)
+	require.Equal(t, "READY", job.State)
 	job, err = store.FinishAuthoring(ctx, scope, job, "COMPLETE", "{}")
 	require.NoError(t, err)
 
@@ -114,7 +111,7 @@ func TestSkillAuthoringRevisionCannotOverwriteConfirmedPackage(t *testing.T) {
 			ProfileDigest: strings.Repeat("c", 64), InvocationID: strings.Repeat(digit, 64), ExpiresAt: expires, Deadline: &deadline}
 	}
 	expires := time.Now().Add(time.Minute)
-	root, err := store.StartAuthoring(ctx, scope, makeJob("1", expires))
+	root, _, err := store.StartAuthoring(ctx, scope, makeJob("1", expires))
 	require.NoError(t, err)
 	root, err = store.FinishAuthoring(ctx, scope, root, "COMPLETE", "generated root")
 	require.NoError(t, err)
@@ -124,7 +121,7 @@ func TestSkillAuthoringRevisionCannotOverwriteConfirmedPackage(t *testing.T) {
 		job.InputSnapshot = "{\"name\":\"script-skill\"}"
 		return job
 	}
-	unconfirmed, err := store.StartAuthoring(ctx, scope, makeRevision("6", root.Key))
+	unconfirmed, _, err := store.StartAuthoring(ctx, scope, makeRevision("6", root.Key))
 	require.NoError(t, err)
 	unconfirmed, err = store.FinishAuthoring(ctx, scope, unconfirmed, "UNKNOWN", "")
 	require.NoError(t, err)
@@ -142,14 +139,14 @@ func TestSkillAuthoringRevisionCannotOverwriteConfirmedPackage(t *testing.T) {
 	require.Equal(t, root.Key, root.AuthoringRevision())
 	require.Equal(t, "generated root", root.Generated)
 
-	first, err := store.StartAuthoring(ctx, scope, makeRevision("2", root.Key))
+	first, _, err := store.StartAuthoring(ctx, scope, makeRevision("2", root.Key))
 	require.NoError(t, err)
-	late, err := store.StartAuthoring(ctx, scope, makeRevision("3", root.Key))
+	late, _, err := store.StartAuthoring(ctx, scope, makeRevision("3", root.Key))
 	require.NoError(t, err)
 	require.NoError(t, store.AuthoringDispatch(ctx, scope, late))
 	first, err = store.FinishAuthoring(ctx, scope, first, "COMPLETE", "first revision")
 	require.NoError(t, err)
-	_, err = store.StartAuthoring(ctx, scope, makeRevision("4", root.Key))
+	_, _, err = store.StartAuthoring(ctx, scope, makeRevision("4", root.Key))
 	require.ErrorIs(t, err, aiworkbench.ErrProposalStale)
 	require.ErrorIs(t, store.AuthoringDispatch(ctx, scope, late), aiworkbench.ErrProposalStale)
 
@@ -167,17 +164,18 @@ func TestSkillAuthoringRevisionCannotOverwriteConfirmedPackage(t *testing.T) {
 	require.Equal(t, first.Key, recovered.AuthoringRevision())
 	require.Equal(t, 2, recovered.SaveFormat)
 	require.Equal(t, scriptPackage, recovered.SaveContent)
-	_, err = store.StartAuthoring(ctx, scope, makeRevision("4", first.Key))
+	_, _, err = store.StartAuthoring(ctx, scope, makeRevision("4", first.Key))
 	require.ErrorIs(t, err, aiworkbench.ErrProposalStale)
 
 	neverStarted := makeJob("5", time.Now().Add(-time.Second))
-	_, err = store.StartAuthoring(ctx, scope, neverStarted)
+	_, _, err = store.StartAuthoring(ctx, scope, neverStarted)
 	require.ErrorIs(t, err, aiworkbench.ErrProposalStale)
-	_, err = store.AuthoringConfirmation(ctx, scope, conversation.ID, neverStarted.Key, neverStarted.ExpiresAt)
-	require.ErrorIs(t, err, aiworkbench.ErrProposalStale)
-	confirmed, err := store.AuthoringConfirmation(ctx, scope, conversation.ID, first.Key, time.Now().Add(-time.Second))
+	_, err = store.AuthoringDraft(ctx, scope, conversation.ID, neverStarted.Key)
+	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+	original, created, err := store.StartAuthoring(ctx, scope, makeRevision("2", root.Key))
 	require.NoError(t, err)
-	require.Equal(t, first.Key, confirmed.Key)
+	require.False(t, created)
+	require.Equal(t, first.Key, original.Key)
 }
 
 func TestSkillAuthoringUpgradeRetainsOriginalSaveAndRestrictedRole(t *testing.T) {
@@ -192,12 +190,12 @@ func TestSkillAuthoringUpgradeRetainsOriginalSaveAndRestrictedRole(t *testing.T)
 	conversation, _, err := store.Create(ctx, scope, uuid.NewString(), aiworkbench.CreateInput{})
 	require.NoError(t, err)
 	now := time.Now().UTC()
-	row, err := store.QuoteAuthoring(ctx, scope, AuthoringDraft{ConversationID: conversation.ID, Key: uuid.NewString(), MemberID: "member-a",
+	deadline := now.Add(time.Minute)
+	row, created, err := store.StartAuthoring(ctx, scope, AuthoringDraft{ConversationID: conversation.ID, Key: uuid.NewString(), MemberID: "member-a",
 		Requirement: "Keep model number", SkillVersion: 1, SkillDigest: strings.Repeat("a", 64), InputHash: strings.Repeat("b", 64),
-		ProfileDigest: strings.Repeat("c", 64), InvocationID: strings.Repeat("d", 64), ExpiresAt: now.Add(time.Minute)})
+		ProfileDigest: strings.Repeat("c", 64), InvocationID: strings.Repeat("d", 64), ExpiresAt: deadline, Deadline: &deadline})
 	require.NoError(t, err)
-	row, err = store.ConfirmAuthoring(ctx, scope, row, now, now.Add(time.Minute))
-	require.NoError(t, err)
+	require.True(t, created)
 	row, err = store.FinishAuthoring(ctx, scope, row, "COMPLETE", "historical draft")
 	require.NoError(t, err)
 	key := uuid.NewString()
@@ -232,15 +230,15 @@ func TestSkillAuthoringUpgradeRetainsOriginalSaveAndRestrictedRole(t *testing.T)
 		require.Equal(t, originalBody, recovered.SaveContent)
 		fresh := AuthoringDraft{ConversationID: conversation.ID, Key: uuid.NewString(), MemberID: "member-a", Requirement: "New script",
 			FormatVersion: 2, SkillVersion: 2, SkillDigest: strings.Repeat("a", 64), InputHash: strings.Repeat("b", 64),
-			ProfileDigest: strings.Repeat("c", 64), InvocationID: strings.Repeat("e", 64), ExpiresAt: now.Add(time.Minute), Deadline: &now}
-		fresh, err = runtime.StartAuthoring(ctx, scope, fresh)
+			ProfileDigest: strings.Repeat("c", 64), InvocationID: strings.Repeat("e", 64), ExpiresAt: deadline, Deadline: &deadline, Deadline: &now}
+		fresh, _, err = runtime.StartAuthoring(ctx, scope, fresh)
 		require.NoError(t, err)
 		fresh, err = runtime.FinishAuthoring(ctx, scope, fresh, "COMPLETE", "new draft")
 		require.NoError(t, err)
 		child := fresh
 		child.Key, child.InvocationID, child.RootKey, child.BaseRevision, child.CurrentRevision = uuid.NewString(), strings.Repeat("f", 64), &fresh.Key, &fresh.Key, nil
 		child.State, child.Generated = "", ""
-		child, err = runtime.StartAuthoring(ctx, scope, child)
+		child, _, err = runtime.StartAuthoring(ctx, scope, child)
 		require.NoError(t, err)
 		require.NoError(t, runtime.AuthoringDispatch(ctx, scope, child))
 		child, err = runtime.FinishAuthoring(ctx, scope, child, "COMPLETE", "edited draft")

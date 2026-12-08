@@ -193,6 +193,7 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	if preview.ref == workbench && preview.key == key && preview.binding == binding {
 		input.DynamicTextCapacity = preview.dynamicTextCapacity
 		if preview.dynamicTextCapacity.UsesEstimate() {
+			input.Request.BudgetVersion = preview.budgetVersion
 			input.Request.EstimatedTextApproval = preview.estimatedTextApproval
 			input.Request.Limits.ModelCalls = 1
 		}

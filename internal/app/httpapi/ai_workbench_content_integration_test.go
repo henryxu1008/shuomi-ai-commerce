@@ -519,8 +519,8 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			message := workbenchMessageBody{Content: "Plan an English description for the saved crew neck shirt.", TaskSelection: &factsSelection}
 			if qwenEstimate {
 				message.Content += strings.Repeat(" 保留所有已保存规格，准确描述面料和洗涤说明。", 38)
-				offer := fixtureEstimatedTextOffer(t, call("POST", path, key, message, 409))
-				message.EstimateConfirmation = &offer
+				call("POST", path, key, message, 409)
+				message.BudgetVersion = aicapability.AuthorizedTextBudgetVersion
 				require.Equal(t, baselineCalls, calls.Load())
 				require.Equal(t, baselineLedger, snapshotOwnedChannelPointLedger(t, f.owner))
 			}
@@ -556,13 +556,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				require.EqualValues(t, 280, executionModel.Capacity.OutputTokens)
 				confirm := workbenchChatBase + "/" + created.Conversation.ID + "/proposals/" + result.ProposalID + "/confirm"
 				confirmKey := uuid.NewString()
-				var confirmation any
-				if qwenEstimate {
-					confirmation = fixtureEstimatedTextOffer(t, call("POST", confirm, confirmKey, nil, 409))
-					require.Equal(t, baselineCalls+1, calls.Load())
-				}
+
 				var confirmed struct{ Task workbenchTaskView }
-				require.NoError(t, json.Unmarshal(call("POST", confirm, confirmKey, confirmation, 200), &confirmed))
+				require.NoError(t, json.Unmarshal(call("POST", confirm, confirmKey, nil, 200), &confirmed))
 				require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
 				task, err := app.store.GetTask(ctx, owner, confirmed.Task.ID)
 				require.NoError(t, err)
@@ -577,6 +573,29 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				require.Len(t, result.Content.After, 1)
 				require.Equal(t, "description", result.Content.After[0].Field)
 				require.Equal(t, baselineCalls+2, calls.Load())
+				if qwenEstimate {
+					titleSelection := factsSelection
+					titleSelection.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
+					titleRequest := workbenchMessageBody{
+						Content:       "Plan an English title for the saved crew neck shirt.",
+						TaskSelection: &titleSelection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion,
+					}
+					var titleConversation struct{ Conversation aiworkbench.Conversation }
+					titleCreateBody := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+					titleCode, titleRaw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), titleCreateBody)
+					require.NoError(t, err)
+					require.Equal(t, 200, titleCode, string(titleRaw))
+					require.NoError(t, json.Unmarshal(titleRaw, &titleConversation))
+					titlePath := workbenchChatBase + "/" + titleConversation.Conversation.ID
+					var titlePlan struct{ ProposalID string }
+					require.NoError(t, json.Unmarshal(call("POST", titlePath+"/messages", uuid.NewString(), titleRequest, 200), &titlePlan))
+					require.NotEmpty(t, titlePlan.ProposalID)
+					saveTitle := titlePath + "/proposals/" + titlePlan.ProposalID + "/confirm"
+					var titleTask struct{ Task workbenchTaskView }
+					require.NoError(t, json.Unmarshal(call("POST", saveTitle, uuid.NewString(), nil, 200), &titleTask))
+					require.True(t, titleTask.Task.CanReview, titleTask.Task.Reason)
+					require.Equal(t, baselineCalls+4, calls.Load())
+				}
 				return
 			}
 

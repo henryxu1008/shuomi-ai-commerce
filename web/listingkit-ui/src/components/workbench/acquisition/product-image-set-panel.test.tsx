@@ -130,14 +130,14 @@ it.each(["single","multiple"])("uses the platform default and sends exact %s per
   const card=within(review).getByRole("heading",{name:"商品识别主图"}).closest("article")!;
   expect(within(card).getAllByRole("img",{name:"本图使用的原始素材"}).map(img=>img.getAttribute("src")))
    .toEqual([originals[2]!.displayUrl,originals[0]!.displayUrl,originals[1]!.displayUrl]);
-  const confirmButton=await screen.findByRole("button",{name:"确认点数并生成"});
+  const confirmButton=await screen.findByRole("button",{name:/确认生成 [0-9]+ 张图片/});
   fireEvent.click(within(refs).getAllByRole("button",{name:"设为主参考"})[0]!);
   expect(confirmButton).toBeDisabled();
   fireEvent.click(confirmButton);
   expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/confirm"))).toBe(false);
   fireEvent.click(screen.getByRole("button",{name:"准备整套图片计划（2 项）"}));
-  await waitFor(()=>expect(screen.getByRole("button",{name:"确认点数并生成"})).toBeEnabled());
-  fireEvent.click(screen.getByRole("button",{name:"确认点数并生成"}));
+  await waitFor(()=>expect(screen.getByRole("button",{name:/确认生成 [0-9]+ 张图片/})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:/确认生成 [0-9]+ 张图片/}));
   const regeneration=await screen.findAllByRole("checkbox",{name:/重新生成此项/});
   fireEvent.click(regeneration[0]!);
   const regenerateButton=screen.getByRole("button",{name:"准备所选 1 项的新计划"});
@@ -598,14 +598,14 @@ it.each(["fresh","restored","no-text"])("uses explicitly corrected copy for %s r
  fetch.mockImplementation((url,init)=>String(url).includes(`/templates/${parentTemplateId}/revisions/2`)?Promise.resolve(Response.json(parentTemplate)):String(url).endsWith(`/text-proposals/${reviewId}`)?Promise.resolve(Response.json(reviewed)):String(url).endsWith("/regenerate")?Promise.resolve(++regenerations===1?Response.json({code:"IMAGE_TEXT_REVIEW_CHANGED"},{status:409}):Response.json(projection(),{status:201})):real(url,init));
  let view=render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
  if(scenario==="restored")fireEvent.click(await screen.findByRole("button",{name:"继续原操作"}));
- else{fireEvent.click((await screen.findAllByRole("checkbox",{name:"重新生成此项，另行确认点数"}))[1]);const button=screen.getByRole("button",{name:"准备所选 1 项的新计划"});await waitFor(()=>expect(button).toBeEnabled());fireEvent.click(button)}
+ else{fireEvent.click((await screen.findAllByRole("checkbox",{name:"重新生成此项"}))[1]);const button=screen.getByRole("button",{name:"准备所选 1 项的新计划"});await waitFor(()=>expect(button).toBeEnabled());fireEvent.click(button)}
  await screen.findByText(/审核译文已变化/);
  const archived=Object.keys(localStorage).find(key=>key.includes(":verified-intent:"))!,raw=localStorage.getItem(archived)!;
  expect(JSON.parse(raw).body).toMatchObject(rejected.body);
  expect(localStorage.getItem(storage+":intent")).toBeNull();if(scenario==="restored")expect(raw).toBe(restoredRaw);
  // Correction must also survive a reload, without replaying or rewriting the rejected request.
  view.unmount();view=render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
- fireEvent.click((await screen.findAllByRole("checkbox",{name:"重新生成此项，另行确认点数"}))[1]);
+ fireEvent.click((await screen.findAllByRole("checkbox",{name:"重新生成此项"}))[1]);
  const correction=within(await screen.findByRole("region",{name:"重新生成文案纠正"}));
  expect(correction.getByText("目标语言：法语（fr）")).toBeVisible();
  const button=screen.getByRole("button",{name:"准备所选 1 项的新计划"});expect(button).toBeDisabled();expect(regenerations).toBe(1);
@@ -618,8 +618,8 @@ it.each(["fresh","restored","no-text"])("uses explicitly corrected copy for %s r
  await waitFor(()=>expect(button).toBeEnabled());
  if(scenario==="no-text"){
   // A different slot subset requires a fresh explicit text choice.
-  fireEvent.click(screen.getAllByRole("checkbox",{name:"重新生成此项，另行确认点数"})[0]);expect(screen.getByRole("button",{name:"准备所选 2 项的新计划"})).toBeDisabled();
-  fireEvent.click(screen.getAllByRole("checkbox",{name:"重新生成此项，另行确认点数"})[0]);expect(button).toBeDisabled();
+  fireEvent.click(screen.getAllByRole("checkbox",{name:"重新生成此项"})[0]);expect(screen.getByRole("button",{name:"准备所选 2 项的新计划"})).toBeDisabled();
+  fireEvent.click(screen.getAllByRole("checkbox",{name:"重新生成此项"})[0]);expect(button).toBeDisabled();
   fireEvent.change(within(screen.getByRole("region",{name:"重新生成文案纠正"})).getByRole("combobox",{name:"图片文字方式"}),{target:{value:"none"}});
  }
  fireEvent.click(button);
@@ -659,7 +659,7 @@ it.each(["image-method-prompt-v1","image-method-visual-brief-v2","image-method-v
  expect(imageSetRunSchema.safeParse(state).success).toBe(false);
  render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>String(url).endsWith(`/runs/${runId}`))).toBe(true));
- expect(screen.queryByRole("button",{name:"确认点数并生成"})).toBeNull();
+ expect(screen.queryByRole("button",{name:/确认生成 [0-9]+ 张图片/})).toBeNull();
  expect(screen.queryByRole("button",{name:"人工批准并保存素材"})).toBeNull();
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
@@ -976,13 +976,13 @@ it.each([["image-method-visual-brief-v4",1],["image-method-visual-brief-v4",2]] 
  await screen.findByRole("option",{name:/标准商品套图/});fireEvent.change(screen.getByLabelText("使用的方法/技能（可选）"),{target:{value:`${skillId}:${version}`}});
  await prepare();await screen.findByText(/计划使用的方法：标准商品套图/);
  const request=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"));expect(JSON.parse(String(request?.[1]?.body)).skill).toEqual({skillId,version,digest:skillDigest});
- expect(screen.getByRole("button",{name:"确认点数并生成"})).toBeEnabled();
+ expect(screen.getByRole("button",{name:/确认生成 [0-9]+ 张图片/})).toBeEnabled();
 });
 it("preselects the library image version and passes it with explicitly selected existing originals",async()=>{
  const skillId="2bb819bd-af13-4e68-95e0-1cc86130fb1f",date="2026-10-18T00:00:00Z",selection={skillId,version:2,digest:"f".repeat(64)};
  const method={skill:{id:skillId,owner:{kind:"PLATFORM",id:"official"},creator:"maintainer",headVersion:3,revision:3,createdAt:date,updatedAt:date},version:2,package:{name:"product-image-standard",displayName:"标准商品套图",description:"原图方法",target:"product-image",digest:selection.digest,files:null},state:"ENABLED",visibility:"SHARED",allowCopy:true,allowExport:true,createdAt:date};
  const real=fetch.getMockImplementation()!;fetch.mockImplementation((url,init)=>String(url).endsWith("/skills/organization/image-candidates")?Promise.resolve(Response.json({items:[method]})):real(url,init));
- render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialSkill={selection}/>);await screen.findByRole("option",{name:/标准商品套图/});expect(screen.getByLabelText("使用的方法/技能（可选）")).toHaveValue(`${skillId}:2`);expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);await prepare();await screen.findByRole("button",{name:"确认点数并生成"});const request=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"))!;expect(JSON.parse(String(request[1]!.body))).toMatchObject({skill:selection,sharedOriginalIds:["original"]});
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialSkill={selection}/>);await screen.findByRole("option",{name:/标准商品套图/});expect(screen.getByLabelText("使用的方法/技能（可选）")).toHaveValue(`${skillId}:2`);expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);await prepare();await screen.findByRole("button",{name:/确认生成 [0-9]+ 张图片/});const request=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"))!;expect(JSON.parse(String(request[1]!.body))).toMatchObject({skill:selection,sharedOriginalIds:["original"]});
 });
 it.each([0,1,2])("discovers preset %s beyond a same-name mismatch and prepares its exact persisted version with the original skill",async index=>{
  const {selection,exact}=genericEntry(index);
@@ -992,7 +992,7 @@ it.each([0,1,2])("discovers preset %s beyond a same-name mismatch and prepares i
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
  fireEvent.click(await screen.findByRole("checkbox",{name:"共用原始素材 素材 1"}));
  const prepare=screen.getByRole("button",{name:"准备整套图片计划（1 项）"});await waitFor(()=>expect(prepare).toBeEnabled());fireEvent.click(prepare);
- await screen.findByRole("button",{name:"确认点数并生成"});
+ await screen.findByRole("button",{name:/确认生成 [0-9]+ 张图片/});
  const request=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"))!;
  expect(JSON.parse(String(request[1]!.body))).toMatchObject({template:{templateId:exact.templateId,revision:"7"},skill:selection,sharedOriginalIds:["original"],selectedTaskIds:[...exact.image.carousel,...exact.image.detail].map(t=>t.id)});
  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
@@ -1041,7 +1041,7 @@ it("does not overwrite a manual template choice with delayed generic discovery",
 it("does not rediscover a template when restoring an existing frozen run",async()=>{
  const {selection}=genericEntry(0);localStorage.setItem(`product-image-set:actor:org:acquisition:${operation}:run`,runId);
  render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialSkill={selection}/>);
- await screen.findByRole("button",{name:"确认点数并生成"});
+ await screen.findByRole("button",{name:/确认生成 [0-9]+ 张图片/});
  expect(fetch.mock.calls.some(([url])=>String(url).includes("cursor=exact-next"))).toBe(false);
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
@@ -1067,7 +1067,7 @@ it.each(["prepare","regenerate"] as const)("refreshes the mode after a definite 
  render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={action==="regenerate"?runId:undefined}/>);
  const name=action==="prepare"?"准备整套图片计划（2 项）":"准备所选 1 项的新计划";
  if(action==="prepare")await prepare();else{
-  const checks=await screen.findAllByRole("checkbox",{name:"重新生成此项，另行确认点数"});fireEvent.click(checks[0]);
+  const checks=await screen.findAllByRole("checkbox",{name:"重新生成此项"});fireEvent.click(checks[0]);
   const button=screen.getByRole("button",{name});await waitFor(()=>expect(button).toBeEnabled());fireEvent.click(button);
  }
  await screen.findByRole("alert");await waitFor(()=>expect(calls.mode).toHaveBeenCalledTimes(2));
@@ -1140,7 +1140,7 @@ it("restores a historical run even when the current source version is unavailabl
  fireEvent.click(await screen.findByRole("button",{name:"选择原图 1"}));
  expect(screen.getByRole("img",{name:"拟采用：原图 1"})).toHaveAttribute("src","https://images.test/historical.png");
  expect(screen.queryByRole("button",{name:/准备整套图片计划/})).not.toBeInTheDocument();expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
- fireEvent.click(screen.getAllByRole("checkbox",{name:"重新生成此项，另行确认点数"})[0]);const regenerate=screen.getByRole("button",{name:"准备所选 1 项的新计划"});await waitFor(()=>expect(regenerate).toBeEnabled());fireEvent.click(regenerate);
+ fireEvent.click(screen.getAllByRole("checkbox",{name:"重新生成此项"})[0]);const regenerate=screen.getByRole("button",{name:"准备所选 1 项的新计划"});await waitFor(()=>expect(regenerate).toBeEnabled());fireEvent.click(regenerate);
  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/regenerate"))).toBe(true));
  const request=fetch.mock.calls.find(([url])=>String(url).endsWith("/regenerate"))!;expect(request[0]).toContain(`/runs/${runId}/regenerate`);
  expect(JSON.parse(String(request[1]!.body))).toMatchObject({effectiveCatalogVersion:"2",applyReceiptId:operation,selectedTaskIds:["main"],sharedOriginalIds:["original"],template:{templateId,revision:"1"}});
@@ -1306,7 +1306,7 @@ it("can select an untouched source original outside the generation references wi
 });
 it("runs both groups from shared originals and saves only a previewed explicit complete selection",async()=>{
  const saved=vi.fn();render(<StrictMode><ProductImageSetPanel kind="acquisition" contextId={operation} onSaved={saved}/></StrictMode>);
- await prepare();fireEvent.click(await screen.findByRole("button",{name:"确认点数并生成"}));
+ await prepare();fireEvent.click(await screen.findByRole("button",{name:/确认生成 [0-9]+ 张图片/}));
  const choices=await screen.findAllByRole("button",{name:"选择采用"});expect(choices).toHaveLength(2);choices.forEach(button=>fireEvent.click(button));
  fireEvent.click(screen.getByRole("button",{name:"预览完整选择"}));fireEvent.click(await screen.findByRole("button",{name:"人工批准并保存素材"}));
  await screen.findByText("本次批准已保存为正式商品素材。");expect(saved).toHaveBeenCalledOnce();
@@ -1323,7 +1323,7 @@ it("continues the same confirmation after a definite capacity rejection",async()
   return real(url,init);
  });
  render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
- await prepare();fireEvent.click(await screen.findByRole("button",{name:"确认点数并生成"}));
+ await prepare();fireEvent.click(await screen.findByRole("button",{name:/确认生成 [0-9]+ 张图片/}));
  expect(await screen.findByText("当前图片任务较多，请稍后继续原操作。")).toBeVisible();
  fireEvent.click(screen.getByRole("button",{name:"继续原确认"}));
  await waitFor(()=>expect(fetch.mock.calls.filter(([url])=>String(url).endsWith("/confirm"))).toHaveLength(2));
@@ -1335,7 +1335,7 @@ it("retains an uncertain preparation across reload and verifies its original key
  const view=render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);await prepare();await screen.findByRole("button",{name:"核实原请求"});
  const first=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"))!;const key=new Headers(first[1]!.headers).get("Idempotency-Key");
  view.unmount();render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
- fireEvent.click(await screen.findByRole("button",{name:"核实原请求"}));await screen.findByRole("button",{name:"确认点数并生成"});
+ fireEvent.click(await screen.findByRole("button",{name:"核实原请求"}));await screen.findByRole("button",{name:/确认生成 [0-9]+ 张图片/});
  expect(fetch.mock.calls.filter(([url])=>String(url).endsWith("/prepare"))).toHaveLength(1);
  expect(fetch.mock.calls.find(([url])=>String(url).endsWith(`/by-key/${key}`))?.[1]?.method).toBe("GET");
  expect(localStorage.getItem(`product-image-set:actor:org:acquisition:${operation}:intent`)).toBeNull();
@@ -1358,7 +1358,7 @@ it("discards a late preparation response after the user changes enterprise",asyn
  const first=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"))!;
  calls.context={...calls.context,effectiveOrganization:{id:"other"}};view.rerender(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
  expect(first[1]!.signal?.aborted).toBe(true);await act(async()=>resolve(Response.json(state,{status:201})));
- expect(screen.queryByRole("button",{name:"确认点数并生成"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:/确认生成 [0-9]+ 张图片/})).not.toBeInTheDocument();
  expect(localStorage.getItem(`product-image-set:actor:org:acquisition:${operation}:intent`)).not.toBeNull();
  expect(localStorage.getItem(`product-image-set:actor:other:acquisition:${operation}:run`)).toBeNull();
 });
@@ -1390,10 +1390,10 @@ it("prepares the displayed immutable default content version even after the temp
  const real=fetch.getMockImplementation()!;
  fetch.mockImplementation((url,init)=>String(url).includes("/revisions/")?Promise.resolve(Response.json({...template,revision:"2",version:"1"})):String(url).includes("/templates?")?Promise.resolve(Response.json({items:[{...template,revision:"2",version:"2"}],nextCursor:""})):real(url,init));
  render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);await prepare();
- await screen.findByRole("button",{name:"确认点数并生成"});
+ await screen.findByRole("button",{name:/确认生成 [0-9]+ 张图片/});
  const select=screen.getByLabelText("图片模板") as HTMLSelectElement;
  expect(select.selectedOptions[0].textContent).toBe("Two groups v1");
- await screen.findByRole("button",{name:"确认点数并生成"});
+ await screen.findByRole("button",{name:/确认生成 [0-9]+ 张图片/});
  const request=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"))!;
  expect(JSON.parse(String(request[1]!.body)).template).toEqual({templateId,revision:"1"});
 });
@@ -1426,7 +1426,7 @@ it("restores and prepares the exact large catalog version without numeric conver
   return real(url,init);
  });
  render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);await prepare();
- await screen.findByRole("button",{name:"确认点数并生成"});
+ await screen.findByRole("button",{name:/确认生成 [0-9]+ 张图片/});
  const request=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"))!;
  expect(JSON.parse(String(request[1]!.body)).effectiveCatalogVersion).toBe(version);
 });
@@ -1438,7 +1438,7 @@ it("uses the restored custom parent template rather than the current default for
  const real=fetch.getMockImplementation()!;
  fetch.mockImplementation((url,init)=>String(url).includes(`/templates/${parentTemplateId}/revisions/2`)?Promise.resolve(Response.json(parentTemplate)):String(url).endsWith("/regenerate")?Promise.resolve(Response.json(state,{status:201})):real(url,init));
  render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
- fireEvent.click(await screen.findByRole("checkbox",{name:"重新生成此项，另行确认点数"}));
+ fireEvent.click(await screen.findByRole("checkbox",{name:"重新生成此项"}));
  fireEvent.click(screen.getByRole("checkbox",{name:"共用原始素材 素材 1"}));
  const button=screen.getByRole("button",{name:"准备所选 1 项的新计划"});await waitFor(()=>expect(button).toBeEnabled());fireEvent.click(button);
  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/regenerate"))).toBe(true));
@@ -1591,7 +1591,7 @@ it.each(["prepare","regenerate"] as const)("enforces the official per-type maxim
  await screen.findByText(/规则 current-official-rules/);
  let positions:HTMLElement[],sorts:HTMLElement[],types:HTMLElement[];
  if(action==="regenerate"){
-  const slots=screen.getAllByRole("checkbox",{name:"重新生成此项，另行确认点数"});slots.forEach(slot=>fireEvent.click(slot));
+  const slots=screen.getAllByRole("checkbox",{name:"重新生成此项"});slots.forEach(slot=>fireEvent.click(slot));
   positions=slots.map(slot=>within(slot.closest("article")!).getByLabelText("官方图片位置"));
   sorts=slots.map(slot=>within(slot.closest("article")!).getByLabelText("官方图片排序"));
   types=slots.map(slot=>within(slot.closest("article")!).getByLabelText("官方图片类型"));
@@ -1621,7 +1621,7 @@ it.each(["prepare","regenerate"] as const)("requires unique official group sorts
  await screen.findByText(/规则 current-official-rules/);
  let positions:HTMLElement[],sorts:HTMLElement[],types:HTMLElement[];
  if(action==="regenerate"){
-  const slots=screen.getAllByRole("checkbox",{name:"重新生成此项，另行确认点数"});slots.forEach(slot=>fireEvent.click(slot));
+  const slots=screen.getAllByRole("checkbox",{name:"重新生成此项"});slots.forEach(slot=>fireEvent.click(slot));
   positions=slots.map(slot=>within(slot.closest("article")!).getByLabelText("官方图片位置"));
   sorts=slots.map(slot=>within(slot.closest("article")!).getByLabelText("官方图片排序"));
   types=slots.map(slot=>within(slot.closest("article")!).getByLabelText("官方图片类型"));
@@ -1650,7 +1650,7 @@ it("requires current compatible placements before regenerating a historical SHEI
  fetch.mockImplementation((url,init)=>String(url).endsWith("/requirements")?Promise.resolve(Response.json(changed)):String(url).endsWith(`/runs/${runId}`)?Promise.resolve(Response.json(p)):String(url).endsWith("/regenerate")?Promise.resolve(Response.json(state,{status:201})):real(url,init));
  render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
  await screen.findByText(/规则 changed-rules/);
- const regenerateSlot=screen.getAllByRole("checkbox",{name:"重新生成此项，另行确认点数"})[0];
+ const regenerateSlot=screen.getAllByRole("checkbox",{name:"重新生成此项"})[0];
  fireEvent.click(regenerateSlot);
  const prepareSubset=screen.getByRole("button",{name:"准备所选 1 项的新计划"});
  expect(prepareSubset).toBeDisabled();
@@ -1706,7 +1706,7 @@ it(`restores a SHEIN ${restoration} run's saved target and current rules for ori
  const preview=fetch.mock.calls.find(([url])=>String(url).endsWith("/preview"))!;
  expect(JSON.parse(String(preview[1]!.body)).choices[0].official_placement).toEqual({group:"spu",skc:0,sku:0,type:1,sort:1,site:"US"});
  fireEvent.click(screen.getByRole("checkbox",{name:"共用原始素材 素材 1"}));
- fireEvent.click(screen.getAllByRole("checkbox",{name:"重新生成此项，另行确认点数"})[0]);
+ fireEvent.click(screen.getAllByRole("checkbox",{name:"重新生成此项"})[0]);
  fireEvent.click(screen.getByRole("button",{name:"准备所选 1 项的新计划"}));
  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/regenerate"))).toBe(true));
  const regeneration=fetch.mock.calls.find(([url])=>String(url).endsWith("/regenerate"))!;
@@ -1769,7 +1769,7 @@ it(`can replay an unresolved ${action} with its original key and frozen body aft
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
  view.unmount();render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
  fireEvent.click(await screen.findByRole("button",{name:"继续原操作"}));
- await screen.findByRole("button",{name:"确认点数并生成"});
+ await screen.findByRole("button",{name:/确认生成 [0-9]+ 张图片/});
  const requests=fetch.mock.calls.filter(([url])=>String(url).endsWith(`/${action}`));expect(requests).toHaveLength(1);
  expect(new Headers(requests[0][1]!.headers).get("Idempotency-Key")).toBe(requestKey);
  expect(JSON.parse(String(requests[0][1]!.body))).toEqual(body);

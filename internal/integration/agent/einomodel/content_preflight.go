@@ -73,7 +73,7 @@ func QuoteEstimatedInitialContent(identity agent.ExecutionIdentity, binding agen
 		if _, err := requireSellingPointSource(binding, evidence); err != nil {
 			return aicapability.TextQuote{}, err
 		}
-	} else if !selection.DescriptionOnly() {
+	} else if !selection.DescriptionOnly() && !selection.TitleOnly() {
 		return aicapability.TextQuote{}, agent.ErrInvalid
 	}
 	system, err := estimatedContentSystem(profile, selection)
@@ -214,7 +214,7 @@ func ContentTextBudget(capacity aicapability.TextCapacityEvidence, limits agent.
 	}
 	var low, high int64
 	switch {
-	case selection.DescriptionOnly():
+	case selection.DescriptionOnly(), selection.TitleOnly():
 		low, high = 128, 768
 	case selection.SellingPointsOnly() && selection.SellingPointsCount >= 1 && selection.SellingPointsCount <= 2:
 		count := int64(selection.SellingPointsCount)

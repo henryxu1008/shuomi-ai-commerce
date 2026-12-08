@@ -124,6 +124,7 @@ const (
 )
 
 type Request struct {
+	BudgetVersion                string                          `json:",omitempty"`
 	EstimatedTextApproval        string                          `json:",omitempty"`
 	RuntimeVersion               RuntimeVersion                  `json:",omitzero"`
 	ScriptDescriptor             ScriptDescriptor                `json:",omitzero"`

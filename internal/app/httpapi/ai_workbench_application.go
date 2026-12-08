@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -79,12 +78,11 @@ type aiWorkbenchApplication struct {
 }
 
 type workbenchPlanner struct {
-	estimateQuoteKey [32]byte
-	workbench        *aiWorkbenchApplication
-	agent            *productAgentApplication
-	routes           *governed.OrganizationRouteResolver
-	model            einoplanner.Planner
-	text             *governed.Executor
+	workbench *aiWorkbenchApplication
+	agent     *productAgentApplication
+	routes    *governed.OrganizationRouteResolver
+	model     einoplanner.Planner
+	text      *governed.Executor
 }
 
 type workbenchPlannerScopeGate struct{}
@@ -268,9 +266,6 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	planner := &workbenchPlanner{agent: a, routes: resolver, text: executor, model: einoplanner.Planner{Text: &titleGatedPlanningText{
 		executor: executor, selectTitleProfile: a.selectTitleProfile,
 	}}}
-	if _, err := rand.Read(planner.estimateQuoteKey[:]); err != nil {
-		return nil, err
-	}
 	app := &aiWorkbenchApplication{search: cfg.Search, chatTurnsEnabled: cfg.ChatTurnsEnabled, store: store, agent: a, plan: planner, allowedOrganizationIDs: append([]string(nil), cfg.AllowedOrganizationIDs...)}
 	app.chatImages = cfg.ChatImages
 	app.dailyReportsEnabled = cfg.StoreDailyReports
@@ -299,6 +294,9 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 }
 
 func (p *workbenchPlanner) Admission(ctx context.Context, scope aiworkbench.Scope, id string, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
+	if input.BudgetVersion != "" && (input.BudgetVersion != aicapability.AuthorizedTextBudgetVersion || input.TaskSelection == nil || input.ShortDescriptionPilot || input.TextSkill != nil || len(input.ChatImages) != 0) {
+		return nil, aiworkbench.ErrInvalid
+	}
 	c, err := p.workbench.store.Get(ctx, scope, id)
 	if err != nil {
 		return nil, err
@@ -526,10 +524,11 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return nil, aiworkbench.ErrProposalStale
 	}
 	var dynamicBudget aicapability.TextBudgetRequest
-	dynamicDescription := einoplanner.IsGeneralScopeWithoutStore(frozen) && work.TaskSelection != nil &&
-		work.TaskSelection.Parameters.DescriptionOnly() && work.TextSkill == nil && len(work.ChatImages) == 0 &&
+	dynamicContent := einoplanner.IsGeneralScopeWithoutStore(frozen) && work.TaskSelection != nil &&
+		(work.TaskSelection.Parameters.DescriptionOnly() || input.BudgetVersion == aicapability.AuthorizedTextBudgetVersion && work.TaskSelection.Parameters.TitleOnly()) &&
+		work.TextSkill == nil && len(work.ChatImages) == 0 &&
 		work.TemplateID == "" && work.KnowledgeBaseID == "" && !work.ShortDescriptionPilot
-	if route.TextCapacity != (aicapability.TextCapacityEvidence{}) && (sharedSellingPoints || dynamicDescription) {
+	if route.TextCapacity != (aicapability.TextCapacityEvidence{}) && (sharedSellingPoints || dynamicContent) {
 		dynamicBudget, err = p.dynamicPlanningBudget(ctx, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID,
 			ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}, route, executionProfile)
 		if err != nil {
@@ -615,11 +614,15 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, err
 		}
-		approval, err := p.approvePlanningEstimate(ctx, scope, conversation, input, frozen, history[len(history)-1].Sequence, prepared.Quote)
+		approval, err := authorizeTextBudget(input.BudgetVersion, prepared.Quote)
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, err
 		}
-		raw, err := (aicapability.TextProfileSnapshot{Profile: profile, Budget: dynamicBudget, EstimateApproval: approval}).Encode()
+		snapshot := aicapability.TextProfileSnapshot{Profile: profile, Budget: dynamicBudget, EstimateApproval: approval}
+		if approval != "" {
+			snapshot.Version = aicapability.AuthorizedTextBudgetVersion
+		}
+		raw, err := snapshot.Encode()
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
 		}
@@ -667,7 +670,8 @@ func firstDescriptionPilotMessage(history []aiworkbench.Message, conversation st
 
 func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.PlanningCommand, history []aiworkbench.Message) (aiworkbench.PlanTerminal, error) {
 	modelSnapshot, snapshotErr := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
-	if ctx == nil || snapshotErr != nil || modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) || !time.Now().Before(command.Deadline) {
+	if ctx == nil || snapshotErr != nil || modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) || !time.Now().Before(command.Deadline) ||
+		modelSnapshot.Budget.Capacity.UsesEstimate() && modelSnapshot.Version != aicapability.AuthorizedTextBudgetVersion {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	profile := modelSnapshot.Profile
@@ -999,7 +1003,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 	}
 	model := aicapability.TextProfileSnapshot{Profile: profile, Capacity: contentCapacity}
 	if model.Capacity.UsesEstimate() {
-		if !planned.Budget.Capacity.UsesEstimate() || c.FrozenScope == nil || c.WorkScope.TemplateID != "" || c.WorkScope.KnowledgeBaseID != "" {
+		if planned.Version != aicapability.AuthorizedTextBudgetVersion || !planned.Budget.Capacity.UsesEstimate() || c.FrozenScope == nil || c.WorkScope.TemplateID != "" || c.WorkScope.KnowledgeBaseID != "" {
 			return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
 		}
 		workContext, err := p.workbench.contentWorkbenchModelInput(ctx, c)
@@ -1011,6 +1015,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		if err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
+		model.Version = aicapability.AuthorizedTextBudgetVersion
 		model.EstimateApproval = quote.ApprovalDigest
 		model.EstimatedMicropoints = quote.Estimate.EstimatedMicropoints
 		model.MaximumMicropoints = quote.Estimate.CustomerMicropoints
@@ -1199,7 +1204,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	limits := a.config.Limits
 	estimate := modelSnapshot.Capacity.UsesEstimate()
 	if estimate {
-		if x.workbench == nil || x.workbench.plan == nil || modelSnapshot.EstimateApproval == "" || modelSnapshot.MaximumMicropoints <= 0 ||
+		if modelSnapshot.Version != aicapability.AuthorizedTextBudgetVersion || x.workbench == nil || x.workbench.plan == nil || modelSnapshot.EstimateApproval == "" || modelSnapshot.MaximumMicropoints <= 0 ||
 			p.TemplateID != "" || p.KnowledgeBaseID != "" || a.bailianContentPreRead == nil {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
@@ -1292,8 +1297,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		confirmation, _ := ctx.Value(confirmedGenerationEstimateKey{}).(*aiworkbench.EstimateConfirmation)
-		estimateApproval, err = x.workbench.plan.approveTextEstimate(confirmation, quote, "generation", p.Scope, p.ConversationID, p.ID, p.Digest, i.EffectiveMemberID, key)
+		estimateApproval, err = authorizeTextBudget(modelSnapshot.Version, quote)
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
@@ -1314,6 +1318,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			sellingPointEvidence: sellingPointEvidence, admitProjectContentADK: admitADK,
 			dynamicTextCapacity:   modelSnapshot.Capacity,
 			estimatedTextApproval: estimateApproval,
+			budgetVersion:         modelSnapshot.Version,
 		})
 	}
 	var manual []bool
@@ -1381,6 +1386,9 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 			return true, err
 		}
 		return false, nil
+	}
+	if request.EstimatedTextApproval != "" && request.BudgetVersion != aicapability.AuthorizedTextBudgetVersion {
+		return false, aiworkbench.ErrProposalStale
 	}
 	binding, err := a.workbenchCurrentBinding(ctx, i, request.Binding)
 	if err != nil || binding != request.Binding {

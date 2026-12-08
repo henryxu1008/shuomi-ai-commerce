@@ -196,10 +196,11 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	p.profile = snapshot.ExecutionModelProfile
 	sharedSellingPoints := agentconfig.SharedProjectSellingPoints(snapshot.Request)
 	estimated := snapshot.DynamicTextCapacity.UsesEstimate()
-	if estimated && (!m.content || len(snapshot.Request.EstimatedTextApproval) != 64 || snapshot.Request.Limits.ModelCalls != 1 ||
+	if estimated && (!m.content || snapshot.Request.BudgetVersion != aicapability.AuthorizedTextBudgetVersion ||
+		len(snapshot.Request.EstimatedTextApproval) != 64 || snapshot.Request.Limits.ModelCalls != 1 ||
 		!snapshot.Request.ManualReviewOnly || !in.WorkbenchContextRef.Valid() || !in.ContextSnapshotRef.Absent() || !in.SkillVersionRef.Absent() ||
 		snapshot.Template != nil || snapshot.KnowledgeBaseID != "" || !snapshot.Request.ScheduledSource.Absent() ||
-		!sharedSellingPoints && !in.ContentSelection.DescriptionOnly()) {
+		!sharedSellingPoints && !in.ContentSelection.DescriptionOnly() && !in.ContentSelection.TitleOnly()) {
 		return p, agent.ErrUnavailable
 	}
 	if (p.profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision) != sharedSellingPoints ||
@@ -483,7 +484,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		System:     system, Prompt: string(prompt), Profile: p.profile, EstimateApproval: snapshot.Request.EstimatedTextApproval}
 	if snapshot.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) {
 		if !m.content || !snapshot.DynamicTextCapacity.CurrentAt(time.Now()) || m.readAvailableTextPoints == nil ||
-			(!in.ContentSelection.DescriptionOnly() && !sharedSellingPoints) {
+			(!in.ContentSelection.DescriptionOnly() && !in.ContentSelection.TitleOnly() && !sharedSellingPoints) {
 			return p, agent.ErrUnavailable
 		}
 		points := frozenQuote.BudgetMicropoints

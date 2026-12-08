@@ -43,7 +43,7 @@ export function TitleAgentConfirmation({scope,organization,platform,template,kno
   <h2 id={`${id}-title`}>{contentSelection ? "确认内容完善与本地化" : "确认标题优化"}</h2><p>当前企业 · {organization}</p>
   {contentSelection && <p>{contentSelectionLabel(contentSelection)}</p>}
   <p id={`${id}-description`}>{!executionMode?"尚未读取当前权限模式，暂不能执行。":`${executionModeLabels[executionMode.mode]} · 配置版本 ${executionMode.revision}。${executionMode.mode==="full_access"?(contentSelection?"完整合法的原内容建议可按策略直接采用，未经逐项人工审阅。":"合格标题可按策略直接采用，未经逐项人工审阅。"):executionMode.mode==="auto_approve"?(contentSelection?"仅标题建议可按程序校验自动采用；含描述、卖点或SEO字段时整组保留人工审核。":"通过确定性规则的标题可自动采用，无法判断的内容需要人工确认。"):executionMode.mode==="read_only"?"仅保存建议和诊断，不修改商品。":"建议由本人审核后采用。"}`}商品事实以当前已保存版本为准。</p>
-  <p>素材查询平台：{platform}。发送前重新检查企业权限、模型能力和成员额度；完整输入参与既有预算与计费，当前未报价。</p>
+  <p>素材查询平台：{platform}。开始前会核对企业权限、模型和成员可用点数。</p>
   <p>{template?`采用模板：${template.name} · v${template.version}。最终平台和知识以本页确认为准。`:"本次不使用模板。"}</p>
   {(knowledgeAvailable&&knowledgeReadable)||defaultKnowledge?<label className="mt-4 flex items-center gap-2"><input type="checkbox" checked={useKnowledge} onChange={event=>{setUseKnowledge(event.target.checked);setBaseId("");setSources([]);setFailure("");if(event.target.checked){if(knowledgeAvailable&&knowledgeReadable)void load();else setFailure("当前企业知识不可用，请明确取消使用知识。")}else{request.current?.abort();setLoading(false)}}}/>使用企业知识（可选）</label>:<p>{knowledgeAvailable?"当前身份无权读取企业知识；本次可不使用知识。":"当前环境未开放企业知识；本次仅使用商品证据。"}</p>}
   {useKnowledge&&<div className="mt-4 rounded-lg border border-border bg-secondary p-4">

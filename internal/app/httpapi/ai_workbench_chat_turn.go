@@ -247,7 +247,7 @@ func (p workbenchChatTurnSkills) Bind(ctx context.Context, command aiworkbench.C
 	if err != nil {
 		return command, aiworkbench.ErrUnavailable
 	}
-	input := authoringPreviewInput{Requirement: command.Envelope.Input.Content, SkillVersion: command.Envelope.Creator.Version, SkillDigest: command.Envelope.Creator.Digest}
+	input := authoringStartInput{Requirement: command.Envelope.Input.Content, SkillVersion: command.Envelope.Creator.Version, SkillDigest: command.Envelope.Creator.Digest}
 	if revision := command.Envelope.Input.Revision; revision != nil {
 		input.Root, input.BaseRevision = revision.Root, revision.BaseRevision
 		var snapshot titleSkillDraft
@@ -267,7 +267,7 @@ func (p workbenchChatTurnSkills) Bind(ctx context.Context, command aiworkbench.C
 		}
 		if err == nil {
 			candidate.InputHash, candidate.ProfileDigest, candidate.MaximumPoints = quote.InputHash, quote.ProfileDigest, points
-			candidate.ExpiresAt, err = authoringQuoteDeadline(candidate.Key)
+			candidate.ExpiresAt, err = authoringRequestDeadline(candidate.Key)
 			deadline := time.Now().UTC().Add(identity.Profile.DeadlineBound)
 			candidate.Deadline = &deadline
 		}

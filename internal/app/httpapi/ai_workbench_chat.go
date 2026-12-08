@@ -379,14 +379,8 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 	if body.ShortDescriptionPilot {
 		ctx = context.WithValue(ctx, descriptionPilotMessageKey{}, key)
 	}
-	ctx = context.WithValue(ctx, planningEstimateCommandKey{}, key)
 	command, err := a.service.Message(ctx, scope, id, key, body.input())
 	if err != nil {
-		var offer *aiworkbench.TextEstimateOffer
-		if errors.As(err, &offer) {
-			workbenchReply(c, http.StatusConflict, gin.H{"code": "TEXT_ESTIMATE_CONFIRMATION_REQUIRED", "messageAccepted": false, "estimate": offer})
-			return
-		}
 		writeAIWorkbenchError(c, err)
 		return
 	}
@@ -461,15 +455,7 @@ func (a *aiWorkbenchApplication) confirmProposal(c *gin.Context, ctx context.Con
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
-	model, modelErr := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
-	if modelErr == nil && model.Capacity.UsesEstimate() && c.Request.ContentLength != 0 {
-		var confirmation aiworkbench.EstimateConfirmation
-		if workbenchJSON(c, &confirmation) != nil {
-			writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
-			return
-		}
-		ctx = context.WithValue(ctx, confirmedGenerationEstimateKey{}, &confirmation)
-	} else if workbenchEmptyBody(c) != nil {
+	if workbenchEmptyBody(c) != nil {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
@@ -480,11 +466,6 @@ func (a *aiWorkbenchApplication) confirmProposal(c *gin.Context, ctx context.Con
 	}
 	task, replay, err := a.service.Confirm(ctx, scope, conversationID, proposalID, key)
 	if err != nil && task.ID == "" {
-		var offer *aiworkbench.TextEstimateOffer
-		if errors.As(err, &offer) {
-			workbenchReply(c, http.StatusConflict, gin.H{"code": "TEXT_ESTIMATE_CONFIRMATION_REQUIRED", "estimate": offer})
-			return
-		}
 		if errors.Is(err, aiworkbench.ErrRevisionMismatch) {
 			err = aiworkbench.ErrProposalStale
 		}
