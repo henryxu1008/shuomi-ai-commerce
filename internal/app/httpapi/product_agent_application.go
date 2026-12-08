@@ -117,6 +117,7 @@ type productAgentApplication struct {
 	runtime                 *einoruntime.Runtime
 	titlePilotFixed         *einoruntime.Runtime
 	descriptionPilotFixed   *einoruntime.Runtime
+	directOwnTitle          *einoruntime.Runtime
 	bailianContentPreRead   *einoruntime.Runtime
 	titlePilotPublisher     *sourcing.InternalProducer
 	store                   *agentstore.Store

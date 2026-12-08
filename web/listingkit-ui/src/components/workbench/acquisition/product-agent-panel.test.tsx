@@ -202,13 +202,14 @@ it.each(["CONFIGURATION_CHANGED", "AGENT_DEFINITION_UNAVAILABLE"])("preserves an
     expect(screen.queryByRole("button", {name:"重新确认配置"})).toBeNull();
 });
 
-it.each(["CONFIGURATION_CHANGED", "AGENT_DEFINITION_UNAVAILABLE"])("allows reconfirmation after an original restored Start receives a definite zero-Claim response: %s", async code => {
+it.each(["CONFIGURATION_CHANGED", "AGENT_DEFINITION_UNAVAILABLE", "CONTENT_QUOTE_LIMIT"])("allows reconfirmation after an original restored Start receives a definite zero-Claim response: %s", async code => {
     fixture.params = new URLSearchParams({agent_key:op,agent_mode_revision:"0",agent_platform:"shein",agent_actor:"actor",agent_org:"org"});
     window.history.replaceState(null,"",`/?${fixture.params}`);
     fixture.request.mockRejectedValueOnce(new ProductAgentError(code));
     render(<ProductAgentPanel {...props}/>);
     fireEvent.click(screen.getByText("使用原请求核实启动"));
-    await screen.findByRole("alert");
+    const alert = await screen.findByRole("alert");
+    if (code === "CONTENT_QUOTE_LIMIT") expect(alert).toHaveTextContent("本次预计费用超过任务预算，尚未开始生成");
     expect(new URL(window.location.href).searchParams.get("agent_key")).toBe(op);
     fireEvent.click(screen.getByRole("button", {name:"重新确认配置"}));
     expect(new URL(window.location.href).searchParams.has("agent_key")).toBe(false);

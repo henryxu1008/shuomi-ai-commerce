@@ -153,6 +153,10 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	}
 	switch request.RuntimeVersion {
 	case "", agent.RuntimeADKV2:
+	case agent.RuntimeADKFixedReadV1:
+		if !r.config.SingleCallReadOnly || len(r.config.PreReadTools) != 2 {
+			return agent.Record{}, false, agent.ErrInvalid
+		}
 	case agent.RuntimeADKV1:
 		if r.config.ADKSourceTool == (commercetool.ToolRef{}) || request.ScriptSelected() ||
 			request.Limits.ModelCalls > 8 || request.Limits.Steps > 16 {

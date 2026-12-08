@@ -301,7 +301,11 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 						}
 					} else if err == nil {
 						var attempted bool
-						record, attempted, err = a.runtime.StartWithClaimAttempt(ctx, request)
+						runtime := a.runtime
+						if request.RuntimeVersion == agent.RuntimeADKFixedReadV1 {
+							runtime = a.directOwnTitle
+						}
+						record, attempted, err = runtime.StartWithClaimAttempt(ctx, request)
 						runMayExist = runMayExist || attempted
 					}
 				}
@@ -327,7 +331,7 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 					err = agent.ErrUnavailable // Scoped results and actions use their original Task and Review.
 				}
 				if err == nil && spec.action == "resume" {
-					if !currentAgentRequest(record.State) {
+					if !currentAgentRequest(record.State) || record.State.Request.RuntimeVersion == agent.RuntimeADKFixedReadV1 {
 						writeProductAgentRunError(c, agent.ErrConflict, true)
 						return
 					}
@@ -562,6 +566,8 @@ func writeProductAgentError(c *gin.Context, err error) {
 		status, code = 503, skill.ErrUnavailable.Error()
 	case errors.Is(err, agent.ErrContentInputLimit):
 		status, code = http.StatusConflict, "CONTENT_INPUT_TOO_LARGE"
+	case errors.Is(err, agent.ErrContentQuoteLimit):
+		status, code = http.StatusConflict, "CONTENT_QUOTE_LIMIT"
 	case errors.Is(err, knowledge.ErrContextTooLarge):
 		status, code = 409, knowledge.ErrContextTooLarge.Error()
 	case errors.Is(err, knowledge.ErrForbidden):

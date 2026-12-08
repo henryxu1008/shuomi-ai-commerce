@@ -81,6 +81,11 @@ func TestADKProjectContentUsesOriginalOwners(t *testing.T) {
 	testProductAgentOwners(t, "own content chat qwen daily adk")
 }
 
+func TestUnifiedADKOwnTitleDirect(t *testing.T) {
+	t.Run("single generation", func(t *testing.T) { testProductAgentOwners(t, "unified adk own content default") })
+	t.Run("over task budget", func(t *testing.T) { testProductAgentOwners(t, "unified adk own content default low task budget") })
+}
+
 func TestUnifiedADKConsumersUseOriginalOwners(t *testing.T) {
 	for _, scenario := range []struct{ name, mode, model string }{
 		{"acquisition_title", "observed canonical", ""},
