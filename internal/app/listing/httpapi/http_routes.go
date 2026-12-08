@@ -660,6 +660,8 @@ func listingError(c *gin.Context, err error) {
 		status, code = http.StatusNotFound, "NOT_FOUND"
 	case errors.Is(err, record.ErrSplitExists):
 		status, code = http.StatusConflict, "SPLIT_ALREADY_EXISTS"
+	case errors.Is(err, asset.ErrUploadedOriginalsChanged):
+		status, code = http.StatusConflict, "UPLOADED_ORIGINALS_CHANGED"
 	case errors.Is(err, submission.ErrExecutionIntentConflict), errors.Is(err, preparation.ErrConflict), errors.Is(err, record.ErrConflict), errors.Is(err, asset.ErrApprovalConflict):
 		status, code = http.StatusConflict, "REVISION_CONFLICT"
 	case errors.Is(err, submission.ErrExecutionTargetClaimed), errors.Is(err, submission.ErrExecutionTargetSucceeded), errors.Is(err, record.ErrNotReady):

@@ -117,7 +117,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       if (plan.success && plan.data.plan.input.preparationId===refs.preparationId && plan.data.plan.input.storeId===refs.storeId && plan.data.plan.count===1) remember({...refs,planId:plan.data.plan.id});
     }
     setRefresh(value=>value+1);
-  });
+  },()=>setRefresh(value=>value+1));
 
   useEffect(()=>{
     if (!open) return;
@@ -308,7 +308,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       {source && !source.contentChanged && store && !originalDraft && (!refs.planId || needsTarget) ? <>
         {refs.planId && needsTarget ? <p role="status">商品已采用新资料。请保存并重新核对 Shopify 草稿。</p> : null}
         <ShopifyDraftEditor key={JSON.stringify([source.source.id,store.id,savedTarget?.id,appliedReceipt])} scope={scope} source={source}
-          storeId={store.id} storeName={store.name} existing={savedTarget} appliedProposal={adopted} command={command} disabled={blocked}/>
+          storeId={store.id} storeName={store.name} existing={savedTarget} appliedProposal={adopted} inventoryRevision={refresh} command={command} disabled={blocked}/>
         {savedTarget && !refs.planId ? <Button disabled={blocked || needsTarget}
           onClick={()=>void run(createPlan)}>核对 Shopify 草稿资料</Button> : null}
       </> : null}

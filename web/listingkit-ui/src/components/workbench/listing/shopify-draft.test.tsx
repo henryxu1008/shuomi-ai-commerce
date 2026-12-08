@@ -293,3 +293,29 @@ it("adopts a saved upload and refreshes the same version before selecting it for
  expect(screen.queryByRole("button",{name:"确认采用所选图片"})).toBeNull();
  expect(execute).not.toHaveBeenCalled();
 });
+it("reloads the same product version when the general recovery confirms adoption", async () => {
+ const source:SupplySourceDetail = {
+  source:{id:sourceId, preparationId:sourceId, collectionItemId:sourceId, collectionRevision:1,
+   source:{productKey:"fixture", publicationId:sourceId, version:"1", kind:"own"}},
+  product:{title:"Tray", variants:[{sku:"INK"}]},
+  images:[],
+ };
+ const scope = {tenant_id:"org",product_key:"fixture",target_platform:"product" as const,source_snapshot_version:"1"};
+ vi.mocked(supplyInventory).mockResolvedValueOnce({scope,assets:[]}).mockResolvedValueOnce({
+  scope,assets:[{id:"confirmed",role:"gallery",url:"https://fixture-images.test/confirmed.png"}],
+ });
+ vi.mocked(shopifySupplyRules).mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD"}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ const command:ListingCommandState={execute:vi.fn(),busy:false,error:null,foreign:false,ready:true,pending:null,verify:vi.fn(),retry:vi.fn()};
+ const editor=(inventoryRevision:number)=><ShopifyDraftEditor scope={mediaScope} source={source}
+  storeId={storeId} storeName="开发店" command={command} disabled={false} inventoryRevision={inventoryRevision}/>;
+ const {rerender}=render(editor(0));
+ await waitFor(()=>expect(supplyInventory).toHaveBeenCalledTimes(1));
+ expect(screen.queryByRole("checkbox",{name:"选择图片 1"})).not.toBeInTheDocument();
+ rerender(editor(1));
+ expect(await screen.findByRole("checkbox",{name:"选择图片 1"})).toBeEnabled();
+ expect(supplyInventory).toHaveBeenCalledTimes(2);
+ expect(supplyInventory).toHaveBeenLastCalledWith(mediaScope,{
+  itemId:sourceId,originalPublicationId:sourceId,originalSnapshotVersion:"1",effectiveCatalogVersion:"1",targetPlatform:"product",
+ },expect.any(AbortSignal));
+ expect(command.execute).not.toHaveBeenCalled();
+});

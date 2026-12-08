@@ -4,13 +4,14 @@ import { useWorkbenchContext } from "@/components/providers/workbench-context-pr
 import { requiresDraftPurpose,SupplyAPIError, supplyCommand, readSupplyCommand, type SupplyScope, type SupplyIntent } from "@/lib/api/supply-chain";
 import { parseSupplyIntent } from "@/lib/api/supply-intent";
 
-export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,intent:SupplyIntent)=>void){
+export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,intent:SupplyIntent)=>void,onUploadedOriginalsChanged?:(intent:SupplyIntent)=>void){
  const context=useWorkbenchContext();
  const pending=context.pendingSupplyIntent;
  const [busy,setBusy]=useState(false);const [error,setError]=useState<string|null>(null);
  const alive=useRef(true);const active=useRef(false);const abort=useRef<AbortController|null>(null);
  const saved=useRef(onSaved);
- useEffect(()=>{saved.current=onSaved},[onSaved]);
+ const originalsChanged=useRef(onUploadedOriginalsChanged);
+ useEffect(()=>{saved.current=onSaved;originalsChanged.current=onUploadedOriginalsChanged},[onSaved,onUploadedOriginalsChanged]);
  const pendingSource=pending?.draftSourceId??(pending?.command as {sourceId?:string;request?:{sourceId?:string}}|undefined)?.sourceId??(pending?.command as {request?:{sourceId?:string}}|undefined)?.request?.sourceId;
  const unresolvedPurpose=!!pending&&requiresDraftPurpose(pending);
  const purposeMismatch=unresolvedPurpose?scope.draftKind!=="local"||!scope.draftSourceId:(pending?.draftKind??"official")!==(scope.draftKind??"official");
@@ -35,7 +36,12 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
   }catch(failure){
    if(!alive.current)return;
    const code=failure instanceof SupplyAPIError?failure.code:"OUTCOME_UNKNOWN";
-   if(!verify && failure instanceof SupplyAPIError && failure.status>=400 && failure.status<500 && code!=="OUTCOME_UNKNOWN"){
+   const adoptionEnded=failure instanceof SupplyAPIError&&failure.status===409&&code==="UPLOADED_ORIGINALS_CHANGED"&&
+    intent.route==="approve"&&(intent.command as {uploadedOriginals?:true}).uploadedOriginals===true;
+   if(adoptionEnded){
+    if(!context.setPendingSupplyIntent(null)){setError("BROWSER_STORAGE_UNAVAILABLE");return}
+    originalsChanged.current?.(intent);
+   }else if(!verify && failure instanceof SupplyAPIError && failure.status>=400 && failure.status<500 && code!=="OUTCOME_UNKNOWN"){
     context.setPendingSupplyIntent(null);
    }
    setError(code);

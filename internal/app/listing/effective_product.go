@@ -136,15 +136,19 @@ func (r SourceImageReader) RequireCurrentUploadedOriginal(ctx context.Context, i
 	if !ok {
 		return asset.ErrRepositoryUnavailable
 	}
-	current, err := effective.AdoptedContent(ctx, scope, original)
-	if err != nil {
-		return asset.ErrApprovalConflict
+	snapshots, ok := effective.Snapshots.(catalog.CompleteSnapshotReader)
+	if !ok {
+		return asset.ErrRepositoryUnavailable
 	}
-	if current == nil {
-		if input.EffectiveCatalogVersion != original.Version || input.ApplyReceiptID != "" {
-			return asset.ErrApprovalConflict
-		}
-	} else if current.Version != input.EffectiveCatalogVersion || current.ApplyReceiptID != input.ApplyReceiptID {
+	current, err := snapshots.GetCurrentSnapshot(ctx, original.Identity)
+	if err != nil {
+		return asset.ErrRepositoryUnavailable
+	}
+	if current.Identity == original.Identity && current.Version > input.EffectiveCatalogVersion {
+		return asset.ErrUploadedOriginalsChanged
+	}
+	frozen, err := effective.ReadEffectiveTargetProduct(ctx, selected, input.EffectiveCatalogVersion, input.ApplyReceiptID)
+	if err != nil || current.Identity != frozen.Identity || current.Version != frozen.Version || current.PublicationID != frozen.PublicationID {
 		return asset.ErrApprovalConflict
 	}
 	return nil

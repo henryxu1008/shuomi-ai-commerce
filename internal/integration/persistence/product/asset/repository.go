@@ -509,6 +509,7 @@ func mapRepositoryError(operation string, err error) error {
 		productasset.ErrInvalidApproval,
 		productasset.ErrInvalidInventoryScope,
 		productasset.ErrApprovalConflict,
+		productasset.ErrUploadedOriginalsChanged,
 		productasset.ErrApprovedAssetsNotReady,
 		productasset.ErrInventoryTooLarge,
 		productasset.ErrRepositoryUnavailable,

@@ -16,7 +16,7 @@ import {UploadedOriginalsControl} from "./uploaded-originals-control";
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
-export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, imagesAvailable = false}: {
+export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, imagesAvailable = false, inventoryRevision = 0}: {
  scope: SupplyScope;
  source: SupplySourceDetail;
  storeId: string;
@@ -26,6 +26,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  command: ListingCommandState;
  disabled: boolean;
  imagesAvailable?: boolean;
+ inventoryRevision?: number;
 }) {
  const original = source.source.source;
  const adopted = appliedProposal?.state === "applied" && appliedProposal.input.product_key === original.productKey ? appliedProposal : undefined;
@@ -81,7 +82,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    if (!controller.signal.aborted) setImageError(true);
   });
   return () => controller.abort();
- }, [scope, sourceId, original.version, original.publicationId, original.productKey, version, applied, imageRefresh]);
+ }, [scope, sourceId, original.version, original.publicationId, original.productKey, version, applied, imageRefresh, inventoryRevision]);
  const usableImages = images?.filter(image => image.role !== "design" && image.url.startsWith("https://"));
  const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
  const variantImageIds = variants.map((_, index) => imageIds.includes(variantImages[index]) ? variantImages[index] : "");

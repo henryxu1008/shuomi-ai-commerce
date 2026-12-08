@@ -475,6 +475,7 @@ func checkUploadedOriginalApproval(t *testing.T, ctx context.Context, repo produ
 	require.NoError(t, err)
 	current, reads := uint64(2), 0
 	advanceDuringRead := false
+	catalogUnavailable := false
 	service.WithUploadedOriginals(func(context.Context, string, string) (productasset.UploadedOriginal, error) {
 		reads++
 		if advanceDuringRead {
@@ -482,8 +483,11 @@ func checkUploadedOriginalApproval(t *testing.T, ctx context.Context, repo produ
 		}
 		return productasset.UploadedOriginal{Media: productasset.ManualImageReference{Hash: strings.Repeat("a", 64), Bytes: 50}, Width: 16, Height: 20}, nil
 	}, func(_ context.Context, params productasset.SourceSelectionRequest) error {
+		if catalogUnavailable {
+			return productasset.ErrRepositoryUnavailable
+		}
 		if params.EffectiveCatalogVersion != current {
-			return productasset.ErrApprovalConflict
+			return productasset.ErrUploadedOriginalsChanged
 		}
 		return nil
 	})
@@ -495,21 +499,29 @@ func checkUploadedOriginalApproval(t *testing.T, ctx context.Context, repo produ
 			Images: []productasset.SourceImageChoice{{ID: source.selection.Images[0].ID, Role: productasset.RoleMain}}}
 	}
 	_, err = service.Approve(ctx, command("stale-uploaded-original", 1))
-	require.ErrorIs(t, err, productasset.ErrApprovalConflict)
-	require.Zero(t, reads)
+	require.ErrorIs(t, err, productasset.ErrUploadedOriginalsChanged)
+	_, err = repo.(productasset.ApprovalCommitReader).ReadApprovalCommit(ctx, source.selection.TenantID, "stale-uploaded-original")
+	require.ErrorIs(t, err, productasset.ErrApprovedAssetsNotReady)
+	catalogUnavailable = true
+	_, err = service.Approve(ctx, command("unknown-current-version", 2))
+	require.ErrorIs(t, err, productasset.ErrRepositoryUnavailable)
+	catalogUnavailable = false
+	require.Equal(t, 1, reads)
 	first := command("first-uploaded-original", 2)
 	firstReceipt, err := service.Approve(ctx, first)
 	require.NoError(t, err)
 	require.Len(t, firstReceipt.AssetIDs, 1)
-	require.Equal(t, 1, reads)
+	require.Equal(t, 2, reads)
 	_, err = service.Approve(ctx, command("same-version", 2))
-	require.ErrorIs(t, err, productasset.ErrApprovalConflict)
+	require.ErrorIs(t, err, productasset.ErrUploadedOriginalsChanged)
+	_, err = repo.(productasset.ApprovalCommitReader).ReadApprovalCommit(ctx, source.selection.TenantID, "same-version")
+	require.ErrorIs(t, err, productasset.ErrApprovedAssetsNotReady)
 
 	current = 3
 	replay, err := service.Approve(ctx, first)
 	require.NoError(t, err)
 	require.Equal(t, firstReceipt, replay)
-	require.Equal(t, 1, reads)
+	require.Equal(t, 2, reads)
 	first.Images[0].Role = productasset.RoleGallery
 	_, err = service.Approve(ctx, first)
 	require.ErrorIs(t, err, productasset.ErrApprovalConflict)
@@ -519,7 +531,7 @@ func checkUploadedOriginalApproval(t *testing.T, ctx context.Context, repo produ
 	advanceDuringRead = true
 	current = 4
 	_, err = service.Approve(ctx, command("catalog-changed-during-read", 4))
-	require.ErrorIs(t, err, productasset.ErrApprovalConflict)
+	require.ErrorIs(t, err, productasset.ErrUploadedOriginalsChanged)
 	_, err = repo.(productasset.ApprovalCommitReader).ReadApprovalCommit(ctx, source.selection.TenantID, "catalog-changed-during-read")
 	require.ErrorIs(t, err, productasset.ErrApprovedAssetsNotReady)
 

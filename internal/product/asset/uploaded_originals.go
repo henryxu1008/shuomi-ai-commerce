@@ -1,6 +1,9 @@
 package asset
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // UploadedOriginal describes only the bytes independently verified by the
 // configured source-media owner for a saved product image.
@@ -39,17 +42,21 @@ func (s *SourceApprovalService) approveUploadedOriginals(ctx context.Context, in
 	if err != nil {
 		return ApprovalReceipt{}, err
 	}
-	if inventory.ApprovalActionID == input.ActionID {
+	if inventory.ApprovalActionID != "" {
+		// The competing approval won this version. Check again for the exact
+		// receipt in case it committed after the first lookup.
 		saved, err := s.approvals.ReadApprovalCommit(ctx, selection.TenantID, input.ActionID)
+		if errors.Is(err, ErrApprovedAssetsNotReady) && inventory.ApprovalActionID != input.ActionID {
+			return ApprovalReceipt{}, ErrUploadedOriginalsChanged
+		}
 		if err != nil {
 			return ApprovalReceipt{}, err
 		}
 		return uploadedOriginalReceipt(saved, input.Selection, digest)
 	}
-	if inventory.ApprovalActionID != "" {
-		return ApprovalReceipt{}, ErrApprovalConflict
-	}
-	if err := s.requireCurrentOriginal(ctx, input.Selection); err != nil {
+	// A known newer version is definitive only under the action's unique
+	// receipt insert, which waits for any in-flight commit of the original key.
+	if err := s.requireCurrentOriginal(ctx, input.Selection); err != nil && !errors.Is(err, ErrUploadedOriginalsChanged) {
 		return ApprovalReceipt{}, err
 	}
 	chosen := make(map[string]bool, len(input.Images))
@@ -77,9 +84,17 @@ func (s *SourceApprovalService) approveUploadedOriginals(ctx context.Context, in
 	}
 	commit.ImageSet = &ImageSetSelection{Schema: ImageSetSelectionSchema, Source: input.Selection, ExpectedHead: inventory.Head, RequestDigest: digest}
 	commit.ImageSet.Digest = ImageSetSelectionDigest(commit)
-	return writer.CommitSourceApproval(ctx, commit, func(ctx context.Context) error {
+	receipt, err := writer.CommitSourceApproval(ctx, commit, func(ctx context.Context) error {
 		return s.requireCurrentOriginal(ctx, input.Selection)
 	})
+	if errors.Is(err, ErrApprovalConflict) {
+		// The same key can commit in another request with a different CAS base.
+		saved, lookupErr := s.approvals.ReadApprovalCommit(ctx, selection.TenantID, input.ActionID)
+		if lookupErr == nil {
+			return uploadedOriginalReceipt(saved, input.Selection, digest)
+		}
+	}
+	return receipt, err
 }
 
 func uploadedOriginalReceipt(commit ApprovalCommit, selection SourceSelectionRequest, digest string) (ApprovalReceipt, error) {

@@ -44,15 +44,22 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
       stored.data.originalSnapshotVersion === original.version;
   }
 
-  const command = useListingCommand(scope, (_receipt, intent) => {
+  function refreshSelection(intent: SupplyIntent) {
     if (matches(intent)) {
       setSelected({});
       onAdopted();
     }
-  });
+  }
+  const command = useListingCommand(scope, (_receipt, intent) => refreshSelection(intent), refreshSelection);
   const pending = command.pending ?? undefined;
   const ownPending = matches(pending);
-  if (!canManage || !selection.success || (!ownPending && (!available || images.length === 0))) return null;
+  if (!canManage) return null;
+  if (!ownPending && command.error === "UPLOADED_ORIGINALS_CHANGED") {
+    return <p role="alert" className="text-sm text-destructive">
+      这次确认未采用图片。请重新打开刊登资料查看最新版本和图库。
+    </p>;
+  }
+  if (!selection.success || (!ownPending && (!available || images.length === 0))) return null;
   const locked = disabled || command.busy || !!pending || !command.ready;
   const choices = images.flatMap(image => selected[image.id] ? [{id: image.id, role: selected[image.id]}] : []);
   const pendingChoices = ownPending
@@ -71,7 +78,6 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
       确认采用所选图片
     </Button>}
     {command.error ? <p role="alert" className="text-sm text-destructive">{
-      command.error === "REVISION_CONFLICT" ? "商品版本或已采用图片有变化，请重新打开刊登资料后核对。" :
       ownPending ? "暂时无法核实。请保留原确认。" : "未能采用所选图片，请核对图片后再试。"
     }</p> : null}
   </section>;

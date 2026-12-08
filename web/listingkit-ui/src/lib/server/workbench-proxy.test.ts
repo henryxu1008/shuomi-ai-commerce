@@ -1841,3 +1841,13 @@ it("forwards uploaded original approval and inventory at the exact adopted versi
   expect(await post("inventory", {...selection, applyReceiptId:undefined})).toHaveProperty("status",400);
   expect(await post("approve", {...approval, images:[{id:storeId,role:"gallery",url:"https://untrusted.example/photo.jpg"}]})).toHaveProperty("status",400);
 });
+
+it("preserves the definitive uploaded-original conflict only on the approval route", async () => {
+  const response = () => Response.json({code:"UPLOADED_ORIGINALS_CHANGED"},{status:409});
+  const approval = await buildWorkbenchBrowserResponse(response(),"supply-approve",undefined,{sourceMutation:true});
+  expect(approval.status).toBe(409);
+  await expect(approval.json()).resolves.toMatchObject({code:"UPLOADED_ORIGINALS_CHANGED"});
+  const inventory = await buildWorkbenchBrowserResponse(response(),"supply-inventory");
+  expect(inventory.status).toBe(502);
+  await expect(inventory.json()).resolves.toMatchObject({code:"DEPENDENCY_UNAVAILABLE"});
+});

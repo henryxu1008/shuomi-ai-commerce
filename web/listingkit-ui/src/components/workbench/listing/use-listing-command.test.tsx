@@ -81,3 +81,32 @@ it("keeps the existing explicitly scoped official retry on its original key",asy
  await act(async()=>{result.current.retry()});await waitFor(()=>expect(f.saved).toHaveBeenCalled());
  expect(f.write).toHaveBeenCalledWith(prior,expect.any(AbortSignal));expect(loadSupplyIntent()).toBeNull();
 });
+it.each(["UPLOADED_ORIGINALS_CHANGED", "REVISION_CONFLICT", "DEPENDENCY_UNAVAILABLE", "PERMISSION_DENIED"])(
+ "keeps only genuinely unresolved uploaded-original approvals after %s", async code=>{
+  const prior={
+   ...actor,key:importIds.saved,route:"approve" as const,
+   command:{uploadedOriginals:true,selection:{itemId:importIds.source,originalPublicationId:importIds.source,
+    originalSnapshotVersion:"1",effectiveCatalogVersion:"1",targetPlatform:"product"},
+    images:[{id:importIds.source,role:"main"}],approved:[]},
+  };
+  sessionStorage.clear();
+  expect(saveSupplyIntent(prior)).toBe(true);
+  f.context.pendingSupplyIntent=loadSupplyIntent();
+  const status=code==="PERMISSION_DENIED"?403:code==="DEPENDENCY_UNAVAILABLE"?503:409;
+  f.read.mockRejectedValue(new SupplyAPIError(code,status));
+  const ended=vi.fn();
+  const {result}=renderHook(()=>useListingCommand(actor,f.saved,ended));
+  await act(async()=>{result.current.verify()});
+  await waitFor(()=>expect(result.current.error).toBe(code));
+  expect(f.read).toHaveBeenCalledExactlyOnceWith(prior,expect.any(AbortSignal));
+  expect(f.write).not.toHaveBeenCalled();
+  expect(f.saved).not.toHaveBeenCalled();
+  if(code==="UPLOADED_ORIGINALS_CHANGED"){
+   expect(ended).toHaveBeenCalledExactlyOnceWith(prior);
+   expect(loadSupplyIntent()).toBeNull();
+  }else{
+   expect(ended).not.toHaveBeenCalled();
+   expect(loadSupplyIntent()).toEqual(prior);
+  }
+ },
+);
