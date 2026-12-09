@@ -77,7 +77,7 @@ func (a *listingMaterialsApplication) projectRun(ctx context.Context, recordID s
 	if err != nil {
 		return materialsRunDTO{}, err
 	}
-	out.CanResume = s.Phase == agent.Interrupted && s.Request.PolicyVersion == materials.PolicyVersion && s.Request.PromptVersion == materials.PromptVersion
+	out.CanResume = s.Request.RuntimeVersion != "" && s.Phase == agent.Interrupted && s.Request.PolicyVersion == materials.PolicyVersion && s.Request.PromptVersion == materials.PromptVersion
 	if s.PendingInvocationID != "" || s.Phase == agent.Running || s.StopReason == agent.StopUsageUnknown || s.StopReason == agent.StopModelUnknown {
 		out.UsageStatus = "unknown_reserved"
 	}

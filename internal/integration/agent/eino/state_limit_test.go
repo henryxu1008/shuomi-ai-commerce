@@ -96,16 +96,16 @@ func TestOverflowPreservesCandidateValidationAssociation(t *testing.T) {
 	assertBoundedRecord(t, out)
 }
 
-func TestOversizedCheckpointStopsWithoutLosingCallEvidence(t *testing.T) {
+func TestADKCheckpointPreservesLargeToolEvidence(t *testing.T) {
 	action := agent.Action{Kind: "tool", Tool: canonicalinspect.Definition().Ref}
 	r, req, model, tools, _, _, _ := fixture(t, action, agent.Action{Kind: "interrupt"})
 	tools.output = json.RawMessage(`"` + strings.Repeat("a", 900<<10) + `"`)
 	out, err := r.Start(context.Background(), req)
-	if err != nil || out.State.StopReason != agent.StopTooLarge || out.State.Phase != agent.Stopped || len(out.Checkpoint) != 0 {
-		t.Fatalf("oversized checkpoint exposed as resumable: phase=%s reason=%s bytes=%d err=%v", out.State.Phase, out.State.StopReason, len(out.Checkpoint), err)
+	if err != nil || out.State.Phase != agent.Interrupted || len(out.Checkpoint) == 0 {
+		t.Fatalf("expected a bounded ADK interruption: phase=%s reason=%s bytes=%d err=%v", out.State.Phase, out.State.StopReason, len(out.Checkpoint), err)
 	}
 	if len(out.State.History) != 3 || len(out.State.History[1].Output) != len(tools.output) || model.calls != 2 {
-		t.Fatal("SDK checkpoint size failure lost call evidence")
+		t.Fatal("ADK interruption lost call evidence")
 	}
 	assertBoundedRecord(t, out)
 }

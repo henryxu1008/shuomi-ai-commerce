@@ -81,18 +81,30 @@ func TestContentConfigurationReplayBindsLanguageAndFieldSet(t *testing.T) {
 	direct.Request.Key = uuid.NewString()
 	direct.Request.Binding.ContextKind = "own_product"
 	direct.Request.ContentSelection = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
-	oldDirect, err := store.Prepare(ctx, direct)
+	original, err := store.Prepare(ctx, direct)
 	require.NoError(t, err)
-	require.Empty(t, oldDirect.Request.RuntimeVersion)
+	require.Equal(t, agent.RuntimeADKFixedReadV2, original.Request.RuntimeVersion)
 
-	upgraded := store.WithUnifiedADK()
-	oldReplay, err := upgraded.Prepare(ctx, direct)
+	legacy := original
+	legacy.Digest = ""
+	legacy.Request.RuntimeVersion = ""
+	legacyPayload, err := json.Marshal(legacy)
 	require.NoError(t, err)
-	require.Equal(t, oldDirect, oldReplay, "a snapshot without a Run keeps its original digest, version and limits")
+	legacy.Digest = digest(legacyPayload)
+	legacyRow := db.Model(&snapshotRow{}).Where("id = ?", legacy.ID).
+		Updates(map[string]any{"payload": legacyPayload, "digest": legacy.Digest})
+	require.NoError(t, legacyRow.Error)
+	require.EqualValues(t, 1, legacyRow.RowsAffected)
+	legacyRef := agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: legacy.ID, Digest: legacy.Digest}
+	historical, err := store.LoadSnapshot(ctx, scope, legacyRef)
+	require.NoError(t, err)
+	require.Equal(t, legacy, historical)
+	_, err = store.Prepare(ctx, direct)
+	require.ErrorIs(t, err, agentconfig.ErrUnavailable)
 
 	// Seed an already frozen v1 snapshot, using the same command fingerprint
 	// and envelope that the previous writer stored before creating a Run.
-	v1 := oldDirect
+	v1 := original
 	v1.Digest = ""
 	v1.Request.RuntimeVersion = agent.RuntimeADKFixedReadV1
 	v1.Request.Limits.ModelCalls = 1
@@ -102,20 +114,20 @@ func TestContentConfigurationReplayBindsLanguageAndFieldSet(t *testing.T) {
 	result := db.Model(&snapshotRow{}).Where("id = ?", v1.ID).Updates(map[string]any{"payload": payload, "digest": v1.Digest})
 	require.NoError(t, result.Error)
 	require.EqualValues(t, 1, result.RowsAffected)
-	v1Replay, err := upgraded.Prepare(ctx, direct)
+	v1Replay, err := store.Prepare(ctx, direct)
 	require.NoError(t, err)
 	require.Equal(t, v1, v1Replay, "an earlier fixed-read snapshot without a Run must retain the original v1 input")
 
 	direct.Request.Key = uuid.NewString()
-	newDirect, err := upgraded.Prepare(ctx, direct)
+	newDirect, err := store.Prepare(ctx, direct)
 	require.NoError(t, err)
 	require.Equal(t, agent.RuntimeADKFixedReadV2, newDirect.Request.RuntimeVersion)
 	require.Equal(t, 1, newDirect.Request.Limits.ModelCalls)
 	restarted, err := store.Prepare(ctx, direct)
 	require.NoError(t, err)
-	require.Equal(t, newDirect, restarted, "disabling new ADK admission does not change an existing snapshot")
+	require.Equal(t, newDirect, restarted, "a replay preserves the original frozen ADK request")
 	changed := direct
 	changed.Request.ContentSelection.TargetLanguage = "de"
-	_, err = upgraded.Prepare(ctx, changed)
+	_, err = store.Prepare(ctx, changed)
 	require.ErrorIs(t, err, agentconfig.ErrConflict)
 }

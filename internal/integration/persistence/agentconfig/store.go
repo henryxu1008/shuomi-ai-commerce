@@ -29,7 +29,6 @@ var executionModesSQL string
 type Store struct {
 	db              *gorm.DB
 	checkImageSkill func(context.Context, *gorm.DB, agentconfig.ImageStartCommand) error
-	admitUnifiedADK bool
 }
 
 func New(db *gorm.DB) (*Store, error) {
@@ -37,13 +36,6 @@ func New(db *gorm.DB) (*Store, error) {
 		return nil, agentconfig.ErrUnavailable
 	}
 	return &Store{db: db}, nil
-}
-
-// WithUnifiedADK affects new executable configuration snapshots only.
-func (s *Store) WithUnifiedADK() *Store {
-	configured := *s
-	configured.admitUnifiedADK = true
-	return &configured
 }
 
 // InstallSchema is an explicit fresh-install operation, never a constructor or

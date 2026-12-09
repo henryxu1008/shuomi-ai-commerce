@@ -205,7 +205,7 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 	if !identity.Valid() || modeErr != nil || !c.Request.ModeSnapshotRef.Absent() || c.Request.RuntimeVersion != "" {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
-	if c.AgentID == agentconfig.ImageAgentID && c.ImageAnalysis == nil {
+	if !unifiedADKConfiguration(c.AgentID, c.AgentVersion, c.ImageAnalysis) {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	if c.AgentID == agentconfig.DiagnosisAgentID && (c.AgentVersion != agentconfig.DiagnosisAgentVersion || c.Template != nil || c.KnowledgeBaseID != "" || !validDiagnosisTextProfile(c.ExecutionModelProfile)) {
@@ -280,8 +280,15 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 			if old.Fingerprint != fp {
 				return agentconfig.ErrConflict
 			}
-			result, e = snapshotView(old)
-			return e
+			matched, err := snapshotView(old)
+			if err != nil {
+				return err
+			}
+			if matched.Request.RuntimeVersion == "" {
+				return agentconfig.ErrUnavailable
+			}
+			result = matched
+			return nil
 		}
 		if !errors.Is(e, gorm.ErrRecordNotFound) {
 			return e
@@ -322,16 +329,11 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		}
 		request := c.Request
 		request.ModeSnapshotRef = mode.Ref()
-		if s.admitUnifiedADK && unifiedADKConfiguration(c.AgentID, c.AgentVersion, c.ImageAnalysis) {
-			request.RuntimeVersion = agent.RuntimeADKV2
-			if c.AgentID == agentconfig.ContentAgentID && mode.Mode == agent.ModeDefault &&
-				c.Template == nil && c.KnowledgeBaseID == "" && agentconfig.DirectOwnTitleADKEligible(request) {
-				request.RuntimeVersion = agent.RuntimeADKFixedReadV2
-				request.Limits.ModelCalls = 1
-			}
-		} else if c.AdmitProjectContentADK && c.AgentID == agentconfig.ContentAgentID && mode.Mode == agent.ModeDefault &&
-			agentconfig.ProjectContentADKEligible(request) {
-			request.RuntimeVersion = agent.RuntimeADKV1
+		request.RuntimeVersion = agent.RuntimeADKV2
+		if c.AgentID == agentconfig.ContentAgentID && mode.Mode == agent.ModeDefault &&
+			c.Template == nil && c.KnowledgeBaseID == "" && agentconfig.DirectOwnTitleADKEligible(request) {
+			request.RuntimeVersion = agent.RuntimeADKFixedReadV2
+			request.Limits.ModelCalls = 1
 		}
 		result = agentconfig.Snapshot{ID: uuid.NewString(), Scope: c.Scope, MemberID: c.MemberID, ExpectedModeRevision: c.ExpectedModeRevision, AgentID: c.AgentID, AgentVersion: c.AgentVersion, KnowledgeBaseID: c.KnowledgeBaseID, Epoch: decimal(a.ActivationEpoch), AgentRevision: decimal(a.Revision), Template: c.Template, Request: request, ExecutionModelProfile: c.ExecutionModelProfile, DynamicTextCapacity: c.DynamicTextCapacity, ImageAnalysis: c.ImageAnalysis}
 		var snapshotPayload any = result

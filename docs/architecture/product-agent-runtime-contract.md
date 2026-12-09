@@ -7,7 +7,7 @@
 [目标架构](project-target-architecture.md) 与
 [全新系统基线](../product/greenfield-no-legacy-migration.md)。
 
-> **现行运行权威**：用户决定必须迁移 Eino ADK（[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)）。A1/A2/B/C 已独立准入，[#1800](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1800) 与 [#1807](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1807) 已合并。新任务受两项服务端接纳开关及冻结版本控制，统一接纳默认关闭；§5 为现行执行、checkpoint、切换与退役合同。§3–§4 为原通用不变量，§8 保留原 Compose/首个文本路径及冻结恢复依据，不得作为新通用编排或单供应商选型要求。实际部署、存量任务处置与退役仍待原证据，不将合并写成上线。
+> **现行运行权威**：用户决定必须迁移 Eino ADK（[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)）。A1/A2/B/C 已独立准入，[#1800](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1800) 与 [#1807](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1807) 已合并。已启用部署的八类 Product Agent 入口统一通过 ADK 执行，按已冻结 ADK 版本处理原请求；§5 为现行执行、checkpoint、切换与退役合同。§3–§4 为原通用不变量，§8 保留原 Compose/首个文本路径及冻结恢复依据，不得作为新通用编排或单供应商选型要求。实际部署、存量任务处置与退役仍待原证据，不将合并写成上线。
 >
 > 模型治理与当前估算/费用沿 [AI Capability](domains/ai/ai-capability-platform.md)、[企业共享模型](enterprise-shared-model-configuration.md) 和 [自有渠道用量](domains/ai/enterprise-owned-model-usage.md)：§4.2/§8 原最坏费用及固定供应商细节仅适用原冻结合同，现行参考估算与独立用量约束以各用途后续批准合同为准；不从旧 Ready 推定新能力、不释放 UNKNOWN。模型无关规划及精确卖点首切片已分别由 [#1798](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1798)、[#1810](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1810) 合入；其余业务用途仍按 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)。
 >
@@ -309,13 +309,13 @@ Windows / Go 1.26.5 / Eino v0.9.21 的隔离 Spike 在缓存 postgres:16-alpine 
 | B | 刊登资料、市场研究、选品、经营诊断。公开查询、Owner 事实及业务审核入口保持原样。 | 每个注册 Agent 独立限定既有只读/计算 ToolRef，原 DomainValidator 验证结构、已观察证据及所绑定版本。市场研究的供应商意图、候选类目与诊断事实仍由原 owner 负责授权与应用。没有新外部写入、调研源、平台或模型用途。 |
 | C | 自有商品整理和单图视觉意见。两者复用通用 ADK 调度及原保守结果合同。 | 两者依旧只能调用模型一次，不能用工具循环追问、恢复模型或重试无效输出。整理没有动态工具，继续保留原持久输入；视觉按原配置完成固定预读、原图片绑定与用量核计，只传原已授权单图。结果继续交原 DomainValidator。ImageAgent 生图、素材处理和刊登/调度的业务 workflow 不在切换范围。 |
 
-**合同与注入。** 沿用 ProductAgent 的应用装配，新增唯一当前应用配置 `productAgent.unifiedTextAgentADK`，缺省关闭。由原 AgentConfig Store 装配一次并注入现有消费者的 Prepare。明确注册的当前 8 个运行合同（标题、商品内容、刊登资料、研究、选品、诊断、商品整理、单图分析）均在原 Prepare 事务读取旧键、完成原模式与业务校验后，对新快照冻结 `eino-adk-v2`。生图与素材单独使用原 Prepare 入口，无 ADK 版本。当前应用缺少某个既有消费者的资格时，仍由该消费者原入口拒绝。未启用全量接纳时，A1 的原局部开关继续选择 v1；两开关均启用时新任务选择 v2。执行侧不看当前开关。旧键及缺字段 JSON/摘要不改写；读取 Guard 仍逐字段比对冻结请求和当前许可。
+**合同与注入。** 沿用 ProductAgent 的应用装配，切换阶段曾用清单开关控制接纳，现行 ADK-only 接纳见 §5.5.2。由原 AgentConfig Store 装配一次并注入现有消费者的 Prepare。明确注册的当前 8 个运行合同（标题、商品内容、刊登资料、研究、选品、诊断、商品整理、单图分析）均在原 Prepare 事务读取旧键、完成原模式与业务校验后，对新快照冻结 `eino-adk-v2`。生图与素材单独使用原 Prepare 入口，无 ADK 版本。当前应用缺少某个既有消费者的资格时，仍由该消费者原入口拒绝。A1 冻结的 ADK v1 继续由原版本执行，新请求按当前 ADK v2 合同冻结。旧键及缺字段 JSON/摘要不改写；读取 Guard 仍逐字段比对冻结请求和当前许可。
 
 **框架及状态。** 同一 ADK 执行器根据冻结版本选用稳定的 Agent 名、工具别名及 checkpoint 头，v1 拓扑和读取保持现状。v2 固定预读首先完成装配声明的零到两项原已授权工具；多次预读谓词、History 及审计沿用现有步骤。SDK 原生工具仅注册原 Definition 中本装配允许且未用于固定预读的精确只读/计算引用。模型的 typed Action 只匹配这些内部名字，SDK 调用接受空参数，真实绑定、工具入参、step ID、审计及权限仍由原网关得出。脚本调用只在已有候选与原动作允许运行时发生，复用其原唯一回执与禁止 Resume 规则。可修正候选、明确反馈、单次合同、预算与现有停止行为沿用原步骤，由 SDK 循环或退出。v2 checkpoint 只在原成功 claim 后读取，同一次原 CAS 提交 terminal 状态或暂停与 blob；未知版本/格式、无授权、过期、并发和未决调用按原合同拒绝或回读。仍由原账本判定 UNKNOWN，事件失败不授权重发。
 
-**编排与治理的实现分工。** [ADK 适配器](../../internal/integration/agent/eino/adk.go) 用 Runner 调度执行和恢复，ChatModelAgent 调用原受治理模型并调度原生工具，LoopAgent 按原校验结果继续或退出。适配器把业务 Action 转为原生工具调用或中断，并在 `WithTools` 和生成收到的 SDK 选项中核对同一组注册名称。名称在已冻结 SDK 格式中保持稳定。工具固定接受 `{}`，原网关从可信 Binding 取得真实入参。SDK 消息只作调度之用，原业务 State 生成供应商请求及历史。固定预读、报价、计量、权限、校验、脚本回执和提交仍复用原步骤。原 [Compose Graph](../../internal/integration/agent/eino/runtime.go) 只在冻结版本选择 Compose 时构造；旧分支字段留在共享载荷中，保持 Compose checkpoint 和现有载荷大小约束。
+**编排与治理的实现分工。** [ADK 适配器](../../internal/integration/agent/eino/adk.go) 用 Runner 调度执行和恢复，ChatModelAgent 调用原受治理模型并调度原生工具，LoopAgent 按原校验结果继续或退出。适配器把业务 Action 转为原生工具调用或中断，并在 `WithTools` 和生成收到的 SDK 选项中核对同一组注册名称。名称在已冻结 SDK 格式中保持稳定。工具固定接受 `{}`，原网关从可信 Binding 取得真实入参。SDK 消息只作调度之用，原业务 State 生成供应商请求及历史。固定预读、报价、计量、权限、校验、脚本回执和提交仍复用原步骤。自建 Compose Graph 已退出当前源码执行路径。共享步骤载荷保留原字段，保持现有 ADK checkpoint 与大小约束。
 
-**迁移与核验。** 旧冻结快照可能无 Run，且可能依赖旧格式继续原键恢复。启用全量接纳后所有可切换的新冻结走 ADK；旧 Compose 的构建、编解码和回读路径仅用于过渡及关闭接纳的回退。实际退役须核对所有运行进程已兼容，以及已冻结无 Run、可恢复或未决的旧任务按原 owner 处理完毕，不能以隔离测试推断部署状态。版本选择只涉及配置与新请求，既有任务可用同一二进制恢复。每个表项复用当前正常 API、隔离 PostgreSQL 与供应商 fixture 回归，核对实际冻结版本及结果；补最小动态工具/多固定预读/脚本或单次合同回归，复用 A1 已覆盖的 CAS、管控、计量与人工审核证据，针对 v1/v2 兼容和有差异路径单独验证。跨模型卖点合同沿 #1781 的准入证据。
+**迁移与核验。** 旧冻结快照可能无 Run，且可能依赖旧格式继续原键恢复。新冻结走 ADK；旧 Compose 记录只按 §5.5.2 的历史边界处理。实际部署前核对运行进程和需继续的旧任务。既有 ADK 任务按原版本恢复。每个表项复用当前正常 API、隔离 PostgreSQL 与供应商 fixture 回归，核对实际冻结版本及结果；补最小动态工具/多固定预读/脚本或单次合同回归，复用 A1 已覆盖的 CAS、管控、计量与人工审核证据，针对 v1/v2 兼容和有差异路径单独验证。跨模型卖点合同沿 #1781 的准入证据。
 
 ### 5.5.1 自有商品标题 · 固定资料后单次生成（#1795）
 
@@ -337,6 +337,14 @@ Windows / Go 1.26.5 / Eino v0.9.21 的隔离 Spike 在缓存 postgres:16-alpine 
 - **模型输入。** 仅在 v2 中，沿原 Eino v0.9.21 Runner 和 `SingleCallReadOnly`。两项原工具仍先成功完成并保留完整原审计。原商品观察及可引用来源原样进入模型。对第二项来源观察核对已记审计、已执行的精确工具及其 `requested_reference` 与被冻结的商品、版本和发布标识一致；按同一类型化投影派生公开诊断（告警、缺失字段、诊断是否完整）。已采用标题后，顶层来源发布可以指向更早的原发布；绑定校验始终读取 `requested_reference`。无权限、无审计、损坏、错绑定或无法完整投影直接停止，沿原发前失败路径。来源历史、哈希、追溯标识仍由原状态和审计读取。保持原标题语言、响应结构、来源校验和人工审核，输出不新增语义判定机制。
 - **治理及回退。** 建 Run 前沿用原空输入最低费用检查。两项审计完成后，在原受治理模型的单一输入投影中生成最终报价与发送内容，同一冻结版本用于 Quote/Decide 和 wire，沿用授权、费用上限、账本、幂等键、CAS、原未决调用及所有者。v1 模型仍收到原输入。两种版本复用同一个固定预读执行器、审计和既有结果读取入口；两种版本均不从反馈续发，也不追加修复调用。停止接纳后，兼容版本仍处理原键和待审核。仅当已停止新版本写入、核对无 v2 快照（含未建 Run）及 Run 后，才可回退到不认识 v2 的二进制。
 - **验证。** 用原 HTTP、专用 PostgreSQL 和供应商替身核对：v1 原模型请求、v2 留下诊断且不发历史链、两项审计、语言、合法来源、一次生成和人工待审；覆盖初始发布和经人工采用的发布，商品、商品版本、发布标识错绑、缺失审计和超预算时零发送，已有诊断保留其不完整标志；同键同输入、异输入、旧快照无 Run、禁止续发和其它模式回归。复用 #1781 的计量结果及 #1783 的事实 owner；本次未修改这些公共合同。候选合入与部署各沿明确范围。真实费用与标题质量使用同一个合成商品和市场语言，一次另获授权的试跑，保留实际 Token、账本花费和待审结果。
+
+### 5.5.2 Product Agent 只执行 ADK（#1795）
+
+**Independent Architecture · IMPLEMENTATION_READY。** 独立复核签收设计 `671b47954819b9d2a74a007c3fa8c85e79a94adc`。用户确认全量迁移并撤销旧执行兼容。运营人员通过原八类已获准入口提交、查询和审核。[35444 切换与历史回读](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7543808771)与[删除自建 Compose 的隔离试验](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7543986130)提供现行证据。现有 ADK 运行版本继续使用各自已冻结的识别名、checkpoint 和输入合同。
+
+- **配置、装配、作用域。** 移除 `productAgent.unifiedTextAgentADK`、`projectContentADK` 及对应的 BFF / AgentConfig 接纳标志。已启用 ProductAgent 的部署在原 AgentConfig Prepare 为当前八类合法新请求冻结 ADK v2，原直接标题条件仍选择固定预读 ADK v2。未注册的执行版本拒绝冻结。资格、组织、身份、权限、审核和预算均由原 owner 验证，其他生图和 Temporal 工作流继续原入口。实际升级前按目标实例核对并严格预检清单。清单移除上述两个旧开关，35444 的保留版本还须移除本地试用字段 `productAgent.directOwnTitleADK`。严格清单拒绝退役字段；继续按既有模块配置装配。
+- **执行与历史。** 删除自建 Compose Graph 的组装、执行与回退。在创建工作台任务之前，原 Prepare 按原键、作用域、成员和指纹核对快照；有效 ADK 快照按原版本返回。Compose 快照若被要求准备或执行，拒绝推进，Run 层也在 Claim 前拒绝空运行版本。旧快照和结果原地保存，原 GET、人工审核和已发生调用核查按既有权限与事实回复；旧 Compose 不提供开始或继续入口。市场研究、选品和经营诊断由原结果投影标明能否继续；包含这些接口的后端和工作台使用同一候选配对发布。原已过期 Running 的保护性停止仍由同一 owner 按原 CAS 完成，该动作无模型派发。实际升级前核对可继续的旧任务与在途调用。不转换 checkpoint、重新申请预算或重发调用。保留 ADK 使用的 Eino 原生中断接口与既有共享载荷判界。
+- **故障与验证。** 同键异输入继续按原指纹冲突，原 CAS 保留，已派发 UNKNOWN 从原 Run 和账本读取。估算卖点保留受管理项目、成员、预读、预算与审批门槛；快照已存在但尚未建任务时，ADK 原键沿当前合同继续确认。验证覆盖八类正常入口、旧 Compose 拒绝、ADK 冻结重用、旧结果只读与零额外派发。公网发布、实例清单修改、付费调用及预留处置另循授权。
 
 ### 5.6 实施与验收
 

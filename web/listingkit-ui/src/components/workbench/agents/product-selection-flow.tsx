@@ -596,7 +596,7 @@ export function ProductSelectionFlow({
           {run.data.unresolved.length ? (
             <p>未解决信息：{run.data.unresolved.join("；")}</p>
           ) : null}
-          {run.data.phase === "interrupted" ? (
+          {run.data.canResume === true && run.data.phase === "interrupted" ? (
             <Button
               disabled={locked || !entry.canUse || !textReady}
               onClick={() =>
