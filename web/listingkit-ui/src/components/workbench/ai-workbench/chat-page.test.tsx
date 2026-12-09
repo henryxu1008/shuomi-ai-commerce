@@ -1185,8 +1185,14 @@ it("discards an A response that arrives after A to B to A context switching", as
 });
 
 
-it.each([false, true])("only requests direct title preparation when the conversation advertises it (%s)", async ready => {
+it.each([
+  {ready: false, direct: false, planning: true},
+  {ready: true, direct: false, planning: true},
+  {ready: true, direct: true, planning: true},
+  {ready: true, direct: true, planning: false},
+])("keeps the original title message and prepares directly only by choice ($ready/$direct/$planning)", async ({ready, direct, planning}) => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  if (!planning) fixture.context.aiWorkbenchPlanningReadiness = "UNAVAILABLE";
   const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
   const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
   fixture.request.mockImplementation(async ({route}) => {
@@ -1202,12 +1208,14 @@ it.each([false, true])("only requests direct title preparation when the conversa
   fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
   fireEvent.click(screen.getByRole("checkbox", {name: "标题"}));
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: "按已选商品拟写英文标题"}});
-  const send = screen.getByRole("button", {name: "发送消息"});
+  if (!ready) expect(screen.queryByRole("button", {name: "直接准备标题方案"})).toBeNull();
+  if (!planning) expect(screen.getByRole("button", {name: "发送消息"})).toBeDisabled();
+  const send = screen.getByRole("button", {name: direct ? "直接准备标题方案" : "发送消息"});
   await waitFor(() => expect(send).toBeEnabled());
   fireEvent.click(send);
   await waitFor(() => expect(fixture.request.mock.calls.some(([input]) => input.route === "message")).toBe(true));
   const body = fixture.request.mock.calls.find(([input]) => input.route === "message")?.[0].body;
-  if (ready) expect(body).toMatchObject({prepareProductContent: true});
+  if (direct) expect(body).toMatchObject({prepareProductContent: true});
   else expect(body).not.toHaveProperty("prepareProductContent");
 });
 
