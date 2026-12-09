@@ -24,6 +24,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
 	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -36,6 +37,37 @@ func (f *descriptionPilotFixture) Credential(ctx context.Context, org, id string
 	}
 	return d.Credential{OrganizationID: org, ConnectionID: id, Provider: meta.Provider, Channel: meta.Channel,
 		Region: meta.Region, EndpointDigest: meta.EndpointDigest, Reference: meta.Reference, Enabled: meta.Enabled, KeyPresent: meta.KeyPresent}, nil
+}
+
+const directContentFixtureMessage = "Prepare the selected saved product content for review."
+
+func directContentFixtureCandidate(t *testing.T, input string) string {
+	t.Helper()
+	var prompt struct {
+		Input struct {
+			ContentSelection reviewproposal.ContentSelection
+		}
+	}
+	require.NoError(t, json.Unmarshal([]byte(input), &prompt))
+	selection := prompt.Input.ContentSelection
+	body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": input}}})
+	require.NoError(t, err)
+	request := &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}
+	if selection.TitleOnly() {
+		return ownContentFixtureProposal(t, request, "title")
+	}
+	require.True(t, selection.SellingPointsOnly())
+	points := []string{"600 mL capacity", "Stainless steel material", "Black option", "White option", "Available in size M"}
+	require.Positive(t, selection.SellingPointsCount)
+	require.LessOrEqual(t, selection.SellingPointsCount, len(points))
+	var action agent.Action
+	require.NoError(t, json.Unmarshal([]byte(ownContentFixtureProposal(t, request, "selling_points")), &action))
+	value, err := json.Marshal(points[:selection.SellingPointsCount])
+	require.NoError(t, err)
+	action.Candidate.Changes[0].Value = string(value)
+	result, err := json.Marshal(action)
+	require.NoError(t, err)
+	return string(result)
 }
 
 func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32, withScript, withIndependentSource, sharedPlanning, dynamicBudget, estimatedBudget bool) {
@@ -334,6 +366,12 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		n := calls.Add(1)
 		var answer string
 		switch wire.MaxOutput {
+		case 280:
+			if !strings.Contains(wire.Input, directContentFixtureMessage) {
+				return nil, fmt.Errorf("unexpected daily Qwen output cap: %d", wire.MaxOutput)
+			}
+			require.Empty(t, wire.Text)
+			answer = directContentFixtureCandidate(t, wire.Input)
 		case 256:
 			require.Empty(t, wire.Text)
 			answer = `{"kind":"CREATE_TITLE_SKILL","status":""}`

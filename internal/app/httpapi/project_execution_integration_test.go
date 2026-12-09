@@ -318,6 +318,10 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 	require.NotEqual(t, chatLink, newLink)
 	require.Equal(t, before, calls.Load())
 	require.Equal(t, planningBefore, planningCalls.Load())
+	if strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTP") {
+		checkUnifiedSavedProductContentHTTP(t, actor, owner, chat, server, strings.TrimPrefix(newLink, "/workbench/ai/chat/"), selection, calls, planningCalls)
+		return
+	}
 	planner, _ := chat.service.Plan.(*workbenchPlanner)
 	var route governed.QualifiedRoute
 	if planner != nil {

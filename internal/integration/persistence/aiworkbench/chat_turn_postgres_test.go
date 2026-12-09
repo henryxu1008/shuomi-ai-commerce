@@ -52,6 +52,10 @@ func TestChatTurnSchemaUpgradeKeepsExistingRequestsAndHasBoundedGrants(t *testin
 	require.False(t, allowed)
 	require.NoError(t, db.Raw("SELECT has_column_privilege('ai_workbench_runtime','ai_workbench.commands','tool_key','UPDATE')").Scan(&allowed).Error)
 	require.True(t, allowed)
+	require.True(t, store.CanPrepareDirectContent(ctx))
+	require.NoError(t, db.Exec("ALTER TABLE ai_workbench.commands DROP CONSTRAINT ai_workbench_command_shape,ADD CONSTRAINT ai_workbench_command_shape "+priorChatTurnCommandShape).Error)
+	require.True(t, store.CanChatTurns(ctx), "existing V2 Chat turns retain their original schema contract")
+	require.False(t, store.CanPrepareDirectContent(ctx))
 	require.NoError(t, db.Exec("ALTER TABLE ai_workbench.commands DROP CONSTRAINT ai_workbench_turn_tool,ADD CONSTRAINT ai_workbench_turn_tool CHECK (true)").Error)
 	require.False(t, store.CanChatTurns(ctx), "same-named weakened constraint cannot enable new Chat traffic")
 }

@@ -25,6 +25,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUnifiedSavedProductContentHTTPEstimated(t *testing.T) {
+	for _, number := range []int{0, 1, 2, 5} {
+		t.Run(strconv.Itoa(number), func(t *testing.T) {
+			testProductAgentOwnersWithPlanning(t, "unified adk own content chat", nil,
+				func(settings *ProductAgentDependencies, calls *atomic.Int32) func(testing.TB, string) {
+					configureOfficialDynamicProductFixture(t, settings, calls, true)
+					return nil
+				})
+		})
+	}
+}
+
 func TestDynamicTextBudgetReachesOriginalWorkbenchReviews(t *testing.T) {
 	t.Run("Qwen ordinary description", func(t *testing.T) {
 		testProductAgentOwners(t, "own content chat qwen daily dynamic budget")
@@ -157,6 +169,9 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 		var answer string
 		actualOutput := int64(45)
 		switch {
+		case strings.Contains(wire.Input, directContentFixtureMessage):
+			require.Empty(t, wire.Text)
+			answer = directContentFixtureCandidate(t, wire.Input)
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):
 			require.EqualValues(t, outputCap, wire.MaxOutput)
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
