@@ -183,6 +183,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		cards = append(cards, card)
 	}
 	projected := a.projectStoreMessages(ctx, scope, messages)
+	messageListingAvailable := a.projectMessageListings(ctx, scope, conversation, projected)
 	var failure *workbenchMessageFailure
 	if before == 0 {
 		failure = a.latestPlanningFailure(ctx, scope, messages)
@@ -192,6 +193,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
 		if a.listingReferences && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
 			page["listingAvailable"] = true
+		}
+		if messageListingAvailable {
+			page["messageListingAvailable"] = true
 		}
 		if offer != nil {
 			page["shortDescriptionPilot"] = offer

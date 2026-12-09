@@ -1392,6 +1392,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		modules = append(modules, module)
 		projectChat = module.(aiWorkbenchModule).application
+		if supplyRuntime != nil {
+			projectChat.attachMessageListings(ctx, chatConfig.DB, planCollections, supplyRuntime.app)
+		}
 		if e := projectChat.attachSkillAuthoring(ctx, workbenchSkillService, workbenchSkillRepo, workbenchSkillAccess); e != nil {
 			return nil, fmt.Errorf("build Chat skill authoring: %w", e)
 		}

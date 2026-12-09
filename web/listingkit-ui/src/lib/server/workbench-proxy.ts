@@ -11,6 +11,7 @@ import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts
 import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
 import {chatListingReferenceVersion} from "@/lib/contracts/shopify-channel";
 import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import {messageListingActions,messageListingBind,messageListingStage} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
 import { NextResponse } from "next/server";
@@ -354,6 +355,7 @@ const workbenchRouteAllowlist = [
     ["GET","project-plan-readiness"], ["GET","project-plan-list"], ["GET","project-plan-read"], ["POST","project-plan-generate"],
     ["GET","subject-read"], ["GET","scope-options"], ["GET", "conversation-list"], ["POST", "conversation-create"],
     ["GET", "conversation-read"], ["PATCH", "conversation-metadata"], ["GET","listing-reference-read"], ["PATCH","listing-reference-save"],
+    ["GET", "message-listing-read"], ["POST", "message-listing-bind"], ["POST", "message-listing-action"], ["POST", "message-listing-continue"],
     ["GET", "skill-authoring-catalog"], ["GET", "skill-authoring-list"],
     ["POST", "skill-authoring-start"], ["POST", "skill-authoring-recover-generation"], ["POST", "skill-authoring-save-package"],
     ["POST", "skill-authoring-validate"], ["POST", "skill-authoring-save"], ["POST", "skill-authoring-save-recover"],
@@ -734,12 +736,12 @@ export async function buildWorkbenchUpstreamRequest(
         query = selected.size ? `?${selected.toString()}` : "";
       } else {
         if (!hasExactNoQuery(request)) return protocolError(400, "INVALID_REQUEST", "Query is not allowed");
-        if (action === "listing-reference-read" || action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && (action.startsWith("skill-authoring-") || action.startsWith("project-plan-"))) {
+        if (action === "listing-reference-read" || action === "message-listing-read" || action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && (action.startsWith("skill-authoring-") || action.startsWith("project-plan-"))) {
           if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
         } else {
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
           if (assertion) return assertion;
-          if (["image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","schedule-create","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
+          if (["message-listing-bind", "message-listing-action", "image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","schedule-create","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
             const projectKey = action === "project-plan-generate" ? request.headers.get("Idempotency-Key") ?? "" : "";
             const key = action === "project-plan-generate"
               ? (isProjectPlanRequestKey(projectKey) ? projectKey : null)
@@ -752,19 +754,22 @@ export async function buildWorkbenchUpstreamRequest(
             if (!/^[1-9][0-9]*$/.test(revision)) return protocolError(400, "INVALID_REQUEST", "If-Match is invalid");
             headers.set("If-Match", revision);
           }
-          if (["chat-turn-recover", "task-start", "task-review", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action) ||
+          if (["message-listing-continue", "chat-turn-recover", "task-start", "task-review", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action) ||
             action === "confirm") {
             if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
           } else {
             if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding"))
               return protocolError(400, "INVALID_REQUEST", "Content type is invalid");
-            const bodyLimit = action === "project-plan-generate" ? 50 * 1024
+            const listingStage = action === "message-listing-action" ? messageListingStage.safeParse(path.at(-1)) : null;
+            const bodyLimit = listingStage?.success && listingStage.data === "target" ? 96 * 1024
+              : action === "project-plan-generate" ? 50 * 1024
               : action === "image-question-submit" ? maximumChatImageWire
               : action === "chat-turn-submit" || action.startsWith("skill-authoring-") ? 96 * 1024 : 16 * 1024;
             const raw = await readRequestBody(request, bodyLimit, "INPUT_TOO_LARGE");
             if (raw instanceof Response) return raw;
             const parsed = parseJSONBody(raw);
-            const schema = action === "listing-reference-save" ? chatListingReferenceVersion : action === "project-plan-generate" ? projectPlanRequirement : action === "image-question-submit" ? aiChatImageBody : action === "chat-turn-submit" ? aiChatTurnBody
+            const schema = action === "message-listing-bind" ? messageListingBind : listingStage?.success ? messageListingActions[listingStage.data]
+              : action === "listing-reference-save" ? chatListingReferenceVersion : action === "project-plan-generate" ? projectPlanRequirement : action === "image-question-submit" ? aiChatImageBody : action === "chat-turn-submit" ? aiChatTurnBody
               : action === "skill-authoring-start" ? aiAuthoringStart
               : action === "skill-authoring-save-package" ? aiAuthoringSavePackage
               : action === "skill-authoring-save" ? aiTitleSkillDraft

@@ -36,6 +36,7 @@ import {WorkbenchViewNav,workbenchViewPage} from "../console/workbench-view-nav"
 import {ChatStorePicker,chatStoreChoiceKey,type ChatStoreChoice,type ChatStoreState} from "./chat-store-picker";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel} from "./chat-listing-panel";
+import {ChatMessageListing} from "./chat-message-listing";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {contentSelectionLabel,type ContentSelection} from "@/lib/contracts/content-selection";
 import {useChatLibrarySkill,ChatLibrarySkillSelection} from "./chat-library-skill";
@@ -478,6 +479,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [messageChecked,setMessageChecked] = useState("");
   const [messageRecoveryError,setMessageRecoveryError] = useState("");
   const [lastConfirmedTask,setLastConfirmedTask] = useState<{proposalId:string;taskId:string}>();
+  const [listingOrigin,setListingOrigin] = useState<{conversation:string;message:string}>();
   const [confirmReceipts, setConfirmReceipts] = useState<Record<string, ConfirmationReceipt>>({});
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -521,6 +523,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const userEdited = useRef(false);
   useEffect(()=>{let active=true;queueMicrotask(()=>{if(!active || !newest || newest.scopeUnavailable || draftHandoff.current || messageChecked!==messageStorageKey || messageRecoveryError)return;try{const saved=readLocalDraft(sessionStorage.getItem(conversationDraftKey(scope,id)));const resolved=readLocalDraft(sessionStorage.getItem(resolvedDraftKey(scope,id)));const pendingRaw=sessionStorage.getItem(pendingComposeStorageKey(scope));if(saved && pendingRaw){const pending=JSON.parse(pendingRaw) as PendingCreate;if(pending.owner?.userId===scope.userId && pending.owner?.organizationId===scope.organizationId && pending.conversationId===id && pending.key===saved.id){sessionStorage.removeItem(pendingComposeStorageKey(scope));if(pending.context)sessionStorage.removeItem(composeDraftKey(scope,pending.context));}}const messageRaw=sessionStorage.getItem(activeMessageKey);if(messageRaw){const message=JSON.parse(messageRaw) as PendingMessage;if(saved && message.draftId!==saved.id)setDeferredDraft(saved);if(message.draftId && message.draftSlot)activeDraft.current={id:message.draftId,slot:message.draftSlot};}else if(resolved){activeDraft.current={id:resolved.id,slot:"resolved"};if(saved)setDeferredDraft(saved);if(!userEdited.current){setContent(resolved.text);setClarifySkillPurpose(!!resolved.clarifySkillPurpose);setCreatorSelected(!!resolved.clarifySkillPurpose);setRevisionContext(resolved.skillRevision);setHasRecoveredRevision(Boolean(resolved.skillRevision));}}else if(saved){activeDraft.current={id:saved.id,slot:"handoff"};if(!userEdited.current){setContent(saved.text);setClarifySkillPurpose(!!saved.clarifySkillPurpose);setCreatorSelected(!!saved.clarifySkillPurpose);setRevisionContext(saved.skillRevision);setHasRecoveredRevision(Boolean(saved.skillRevision));}}draftHandoff.current=true;setDraftHydrated(true);setDraftSaveError("");}catch{setDraftSaveError("本地草稿不可读取，请保留记录并检查浏览器存储。");}});return()=>{active=false};},[newest,messageStorageKey,messageChecked,messageRecoveryError,activeMessageKey,scope,id,draftRetry]);
   const messages = detail.data?.pages.slice().reverse().flatMap(page => page.messages) ?? [];
+  const messageListingAvailable = Boolean(newest?.messageListingAvailable && execution.effectiveMemberId &&
+    !execution.error && !execution.isSwitching && execution.permissions.includes("workbench.supply.read"));
+  const listingManage = canUse && !current?.Archived && execution.permissions.includes("workbench.supply.manage");
+  const listingSubmit = canUse && !current?.Archived && execution.permissions.includes("workbench.listing.submit");
+  const listingTitle = messages.find(message=>message.ID===listingOrigin?.message)?.listingTitle;
   const latestUser = newest?.messages.filter(m => m.Author === "USER").at(-1)?.Sequence ?? 0;
   const activeProposal = newest?.proposals.find(p => p.sourceSequence === latestUser);
   const pendingConfirmationId = projectAvailable ? Object.keys(confirmReceipts).find(proposalId =>
@@ -1003,6 +1010,17 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {showAuthoring !== undefined && execution.effectiveMemberId && <div hidden={!showAuthoring}>
       <ChatSkillAuthoring scope={scope} authorizationKey={authorizationKey} conversation={id} readOnly={!canUse||current.Archived} onClose={closeTitleAuthoring}/>
     </div>}
+    {detail.data?.pages[0]?.listingAvailable && current.businessScope?.kind==="general" &&
+      execution.effectiveMemberId && !execution.error && !execution.isSwitching && execution.permissions.includes("workbench.supply.read") &&
+      <ChatListingPanel key={JSON.stringify(["listing",scope,authorizationKey,id])} scope={scope} conversationId={id} authorizationKey={authorizationKey} enabled={!current.Archived&&canUse}
+        titleTasks={detail.data?.pages.flatMap(page=>page.proposals.flatMap(proposal=>proposal.confirmedTaskId && proposal.taskSelection?.subject.kind==="own_product" &&
+          proposal.taskSelection.parameters.title && !proposal.taskSelection.parameters.description && !proposal.taskSelection.parameters.sellingPoints && !proposal.taskSelection.parameters.seoKeywords
+          ? [{id:proposal.confirmedTaskId,itemId:proposal.taskSelection.subject.id}] : []))??[]}
+        onPrepareTitle={contentTasks&&canPlan&&!pending&&!pendingMessage ? value=>{
+          invalidateProposal();setSubject(value);setParameters({targetLanguage:"en-US",title:true});
+          updateConversationDraft("请使用已保存的商品资料和有来源的事实，拟一个用于刊登的英文商品标题。");
+          composerInput.current?.focus();
+        } : undefined}/>}
     <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} aria-label="会话消息">{messages.length ? messages.map(item => <Card key={item.ID} id={productHistoryFirstMessage?.ID === item.ID ? "product-history-start" : undefined} className={item.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
       <small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}</small>{item.kind!=="AGENT_SKILL_REF"?item.textSkillVersion ? <div className={styles.textSkillReply}>
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed
@@ -1013,8 +1031,19 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         {Array.from({length:item.imageCount??0},(_,index)=><ChatHistoryImage key={index} scope={scope} conversation={id} message={item.ID} index={index}/>)}
       </div>}
       {item.kind==="AGENT_SKILL_REF"&&item.turnKey?<ChatSkillTurn scope={scope} authorizationKey={authorizationKey} conversation={id} turnKey={item.turnKey} readOnly={!canUse||current.Archived} onRecover={pendingMessage?.route==="chat-turn"&&pendingMessage.key===item.turnKey?send:undefined} onRevise={revision=>{if(pending||pendingMessage||!selectSkillRevision(revision))return;library.choose();setTextSkill(undefined);clearSkillPurposeHint();setCreatorSelected(false);composerInput.current?.focus();}}/>:null}
+      {messageListingAvailable && item.Author==="USER" && (listingManage || item.listingBound) ?
+        <Button size="sm" variant="outline" onClick={()=>setListingOrigin({conversation:id,message:item.ID})}>
+          {item.listingBound?"查看刊登":"核对刊登"}
+        </Button> : null}
       {item.kind === "STORE_OVERVIEW_REF" ? !historyProjectionFresh || detail.isFetching || detail.isError ? <p>正在重新核对店铺权限…</p> : item.currentStoreOverview ? <div><p>全部可见店铺：当前可查看 {item.currentStoreOverview.total} 家店铺。</p><p>平台：{Object.entries(item.currentStoreOverview.platforms).map(([name,count])=>`${name} ${count} 家`).join("、") || "暂无"}。</p><p>状态：启用 {item.currentStoreOverview.statuses.active ?? 0} 家、停用 {item.currentStoreOverview.statuses.disabled ?? 0} 家、删除中 {item.currentStoreOverview.statuses.deleting ?? 0} 家。</p><p>经营类型未确认：{item.currentStoreOverview.operatingTypeUnknown} 家。读取开始时间：{new Date(item.currentStoreOverview.readStartedAt).toLocaleString("zh-CN")}</p><Link href="/workbench/stores">前往店铺中心</Link></div> : <p>当前无权查看或店铺数据暂不可用。</p> : null}</Card>) : <ConsoleState kind="empty" title="开始讨论">先选定已有商品，再描述任务目标。</ConsoleState>}
       {detail.hasNextPage ? <Button variant="outline" disabled={detail.isFetching} onClick={() => void loadEarlierMessages()}>{detail.isFetchingNextPage ? "正在加载…" : "加载更早消息"}</Button> : null}</div></Card>
+    {messageListingAvailable&&listingOrigin?.conversation===id?<ChatMessageListing
+      key={JSON.stringify([authorizationKey,id,listingOrigin.message])}
+      scope={scope} conversation={id} message={listingOrigin.message} authorizationKey={authorizationKey}
+      canManage={listingManage} canSubmit={listingSubmit}
+      title={listingTitle}
+      onClose={()=>setListingOrigin(undefined)} onChanged={()=>{void detail.refetch();}}
+    />:null}
     {canUse && !current.Archived && current.businessScope?.kind === "general" ? <Button variant="outline" disabled={!overviewReady||overviewBusy} onClick={()=>void explicitStoreOverview()}>{overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"查看全部可见店铺概况"}</Button> : null}
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}
     {current.businessScope && current.businessScope.kind !== "general" ? <p>查看当前企业所有可见店铺，请进入通用业务会话。<Link href="/workbench/ai/chat/new">新建通用会话</Link></p> : null}
@@ -1071,17 +1100,6 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {canStartSkillAuthoring && creatorSelected && (clarifySkillPurpose || !canChatTurn) && canUse && !current.Archived && !pending && !pendingMessage && content.trim() &&
       <ContinueTextSkill scope={scope} authorizationKey={authorizationKey} onContinue={choice=>openTextAuthoring(choice,content)}/>}
     {error ? <ConsoleState kind="error" title="操作状态">{error} <Button variant="outline" onClick={() => void detail.refetch()}>刷新状态</Button></ConsoleState> : null}
-    {detail.data?.pages[0]?.listingAvailable && current.businessScope?.kind==="general" &&
-      execution.effectiveMemberId && !execution.error && !execution.isSwitching && execution.permissions.includes("workbench.supply.read") &&
-      <ChatListingPanel key={JSON.stringify(["listing",scope,authorizationKey,id])} scope={scope} conversationId={id} authorizationKey={authorizationKey} enabled={!current.Archived&&canUse}
-        titleTasks={detail.data?.pages.flatMap(page=>page.proposals.flatMap(proposal=>proposal.confirmedTaskId && proposal.taskSelection?.subject.kind==="own_product" &&
-          proposal.taskSelection.parameters.title && !proposal.taskSelection.parameters.description && !proposal.taskSelection.parameters.sellingPoints && !proposal.taskSelection.parameters.seoKeywords
-          ? [{id:proposal.confirmedTaskId,itemId:proposal.taskSelection.subject.id}] : []))??[]}
-        onPrepareTitle={contentTasks&&canPlan&&!pending&&!pendingMessage ? value=>{
-          invalidateProposal();setSubject(value);setParameters({targetLanguage:"en-US",title:true});
-          updateConversationDraft("请使用已保存的商品资料和有来源的事实，拟一个用于刊登的英文商品标题。");
-          composerInput.current?.focus();
-        } : undefined}/>}
     {current.businessScope?.kind === "general" && execution.effectiveMemberId && !execution.error && !execution.isSwitching && <ChatPublicSearch key={JSON.stringify([scope, authorizationKey, id])} scope={scope} id={id} member={execution.effectiveMemberId} canUse={canUse && !current.Archived} />}
     {!current.Archived && canUse && usingTextSkill ? <Card className={styles.composer}>
       <h2>{textSkill?.name || "使用个人文字技能"}</h2>

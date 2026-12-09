@@ -1,0 +1,13 @@
+.panel:modal {
+  margin: 0 0 0 auto;
+  width: min(100%, 48rem);
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  background: var(--background);
+}
+
+.panel [data-slot="resource-dialog-heading"] {
+  align-items: center;
+}

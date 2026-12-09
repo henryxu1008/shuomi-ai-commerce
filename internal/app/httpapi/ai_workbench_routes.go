@@ -511,6 +511,9 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"PATCH", workbenchChatBase + "/:conversation_id", authz.PermissionWorkbenchChatUse, "metadata", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/listing", authz.PermissionWorkbenchChatRead, "listing-reference", 15 * time.Second},
 		{"PATCH", workbenchChatBase + "/:conversation_id/listing", authz.PermissionWorkbenchChatUse, "listing-reference", 15 * time.Second},
+		{"GET", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatRead, "message-listing", time.Minute},
+		{"POST", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatUse, "message-listing-bind", 15 * time.Second},
+		{"POST", workbenchChatBase + "/:conversation_id/listing/messages/:message_id/:listing_action", authz.PermissionWorkbenchChatUse, "message-listing-action", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/messages", authz.PermissionWorkbenchChatUse, "message", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/intent", authz.PermissionWorkbenchChatUse, "store-route", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/store-overview", authz.PermissionWorkbenchChatUse, "store-overview", 15 * time.Second},
@@ -576,6 +579,8 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					a.getConversation(c, ctx, scope)
 				case "listing-reference":
 					a.listingReference(c, ctx, scope)
+				case "message-listing", "message-listing-bind", "message-listing-action":
+					a.messageListing(c, ctx, scope, spec.action)
 				case "metadata":
 					a.changeConversation(c, ctx, scope)
 				case "message":

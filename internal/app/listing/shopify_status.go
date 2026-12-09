@@ -58,7 +58,14 @@ func (s *ShopifyStatusService) read(ctx context.Context, view PublicationView) (
 	if err != nil {
 		return view, err
 	}
+	return s.readAttempt(ctx, view, attempt)
+}
+
+func (s *ShopifyStatusService) readAttempt(ctx context.Context, view PublicationView, attempt submission.ExecutionAttempt) (PublicationView, error) {
+	subject := shopifyProductSubject(view.shopifyScope, storecenter.ProductPurposeStatus)
+	scope := submission.ExecutionScope{OrganizationID: view.shopifyScope.OrganizationID}
 	view.ShopifyAttemptID, view.ShopifyAttemptStatus = attempt.AttemptID, attempt.Status
+	var err error
 	if attempt.Status == submission.ExecutionClaimed && !time.Now().Before(attempt.LeaseExpiresAt) {
 		attempt, err = s.Kernel.Expire(ctx, scope, attempt.AttemptID)
 		if err != nil {

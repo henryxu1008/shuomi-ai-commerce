@@ -64,7 +64,7 @@ export function UploadPlanPanel({scope,storePlatform,storeName,planId,autoPrevie
 
 type ShopifyDraftConfirmation = NonNullable<UploadPlanPreview["items"][number]["facts"]["shopifyConfirmation"]>;
 
-function ShopifyDraftDetails({draft}:{draft:ShopifyDraftConfirmation}){
+export function ShopifyDraftDetails({draft}:{draft:ShopifyDraftConfirmation}){
  return <div className="space-y-3">
   <h3 className="break-words font-semibold">{draft.title}</h3>
   {draft.description?<details>

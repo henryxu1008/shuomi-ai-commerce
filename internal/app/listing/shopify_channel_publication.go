@@ -145,12 +145,10 @@ func (s *ShopifyChannelPublicationService) Confirm(ctx context.Context, scope co
 		return ShopifyChannelResult{}, e
 	}
 
-	subject := shopifyProductSubject(scope, storecenter.ProductPurposeShopifyChannel)
-	window, err := s.Store.Channel(ctx, subject, original.target.Merchant)
 	now := s.now().UTC()
-	if err != nil || !now.Before(in.ExpiresAt) || in.ExpiresAt.After(now.Add(5*time.Minute)) ||
-		in.ExpiresAt.After(window.ClosesAt) || shopifyChannelPreviewHash(original, window, in.ExpiresAt) != in.PreviewHash {
-		return ShopifyChannelResult{}, record.ErrNotReady
+	window, err := s.confirmationWindow(ctx, scope, original, in, now)
+	if err != nil {
+		return ShopifyChannelResult{}, err
 	}
 	proof, err := s.Upload.source(ctx, scope, original.target)
 	if err != nil {
@@ -180,6 +178,30 @@ func (s *ShopifyChannelPublicationService) Confirm(ctx context.Context, scope co
 		return ShopifyChannelResult{}, err
 	}
 	return s.resumeShopifyChannelRequest(ctx, original, request, canonical)
+}
+
+// CheckConfirmation verifies a preview before a caller freezes a new request.
+// The original Confirm repeats this check before persisting a first request.
+func (s *ShopifyChannelPublicationService) CheckConfirmation(ctx context.Context, scope collection.Scope, in ShopifyChannelInput) error {
+	if ctx == nil || len(in.PreviewHash) != 64 || in.ExpiresAt.IsZero() {
+		return record.ErrInvalid
+	}
+	original, err := s.Upload.readOriginalShopifyDraft(ctx, scope, in.SourceID, in.StoreID, in.ReceiptID)
+	if err != nil {
+		return err
+	}
+	_, err = s.confirmationWindow(ctx, scope, original, in, s.now().UTC())
+	return err
+}
+
+func (s *ShopifyChannelPublicationService) confirmationWindow(ctx context.Context, scope collection.Scope, original shopifyChannelDraft, in ShopifyChannelInput, now time.Time) (storeapp.ShopifyChannelWindow, error) {
+	subject := shopifyProductSubject(scope, storecenter.ProductPurposeShopifyChannel)
+	window, err := s.Store.Channel(ctx, subject, original.target.Merchant)
+	if err != nil || !now.Before(in.ExpiresAt) || in.ExpiresAt.After(now.Add(5*time.Minute)) ||
+		in.ExpiresAt.After(window.ClosesAt) || shopifyChannelPreviewHash(original, window, in.ExpiresAt) != in.PreviewHash {
+		return storeapp.ShopifyChannelWindow{}, record.ErrNotReady
+	}
+	return window, nil
 }
 
 func (s *ShopifyChannelPublicationService) resumeShopifyChannelRequest(ctx context.Context, original shopifyChannelDraft, request, root submission.OfficialIntent) (ShopifyChannelResult, error) {
@@ -227,6 +249,45 @@ func (s *ShopifyChannelPublicationService) Result(ctx context.Context, scope col
 		return ShopifyChannelResult{}, err
 	}
 	return s.channelResult(ctx, original, root)
+}
+
+// ReadRequestResult reads the alias accepted for this specific confirmation.
+// Discovering a channel root for the draft alone does not prove this request.
+func (s *ShopifyChannelPublicationService) ReadRequestResult(ctx context.Context, scope collection.Scope, key string, in ShopifyChannelInput) (ShopifyChannelResult, error) {
+	if ctx == nil || !collection.ValidID(key) || len(in.PreviewHash) != 64 || in.ExpiresAt.IsZero() {
+		return ShopifyChannelResult{}, record.ErrInvalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	original, err := s.Upload.loadOriginalShopifyDraft(ctx, scope, in.SourceID, in.StoreID, in.ReceiptID, false)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	request, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, submission.ShopifyChannelRequestKey(key))
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	if request.Kind != submission.ShopifyRequestKind || request.ShopifyChannel == nil || request.ShopifyChannel.RequestKey != key ||
+		request.ShopifyChannel.PreviewHash != in.PreviewHash || !request.ShopifyChannel.ConfirmationUntil.Equal(in.ExpiresAt) ||
+		request.ShopifyChannel.DraftReceiptID != original.receipt.ID || request.RecordHash != collection.Digest(original.target) {
+		return ShopifyChannelResult{}, record.ErrConflict
+	}
+	root, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, request.Target.SubjectID)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	if !submission.ShopifyChannelRequestMatchesRoot(request, root) {
+		return ShopifyChannelResult{}, record.ErrConflict
+	}
+	result, err := s.channelResult(ctx, original, root)
+	if result.CanContinue && s.now().Before(request.ShopifyChannel.ConfirmationUntil) {
+		// A second dialog is not the canonical preview. Keep its own accepted
+		// alias and original window for any explicit continuation.
+		result.Continuation = &in
+	} else {
+		result.Continuation, result.CanContinue = nil, false
+	}
+	return result, err
 }
 
 func (s *ShopifyChannelPublicationService) advance(ctx context.Context, original shopifyChannelDraft, root submission.OfficialIntent) (ShopifyChannelResult, error) {
