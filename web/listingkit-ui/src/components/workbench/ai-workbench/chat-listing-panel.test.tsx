@@ -122,6 +122,27 @@ it("reuses the original confirmation after it cannot be found on reload",async()
   expect(fixture.confirm).toHaveBeenCalledExactlyOnceWith(scope,request,key);
 });
 
+it("continues the server's original channel confirmation from a second conversation",async()=>{
+  const productId="gid://shopify/Product/55", publicationId="gid://shopify/Publication/77";
+  const originalKey=fixture.taskId, expiresAt=new Date(Date.now()+60_000).toISOString();
+  const canonical={sourceId,storeId,receiptId,previewHash:"a".repeat(64),expiresAt};
+  const second={...canonical,previewHash:"b".repeat(64),expiresAt:new Date(Date.now()+65_000).toISOString()};
+  fixture.listingReference.mockResolvedValue({reference:{...retained,release:{key:originalKey,preview:{...second,productId,publicationId}}},revision:2});
+  fixture.readDraft.mockResolvedValue({sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:productId}});
+  fixture.lookup.mockResolvedValue({sourceId,storeId,receiptId,productId,publicationId,active:true,published:false,observed:true,canContinue:true,continuation:canonical});
+  fixture.confirm.mockResolvedValue({productId,publicationId,active:true,published:true,observed:true});
+  open();
+  const resume=await screen.findByRole("button",{name:"继续原渠道发布"});
+  expect(fixture.confirm).not.toHaveBeenCalled();
+  await act(async()=>fireEvent.click(resume));
+  expect(fixture.confirm).toHaveBeenCalledExactlyOnceWith(scope,canonical,expect.any(String));
+  const savedKey=fixture.confirm.mock.calls[0]?.[2];
+  expect(savedKey).not.toBe(originalKey);
+  expect(fixture.listingReference).toHaveBeenCalledWith(expect.objectContaining({method:"PATCH",body:{revision:2,reference:{
+    ...retained,release:{key:savedKey,preview:{...canonical,productId,publicationId}},
+  }}}));
+});
+
 it("opens the original operation and guides a definitively unsent draft to the existing Listing page",async()=>{
   const planId=fixture.reviewId;
   fixture.listingReference.mockResolvedValue({reference:{...retained,planId},revision:2});
