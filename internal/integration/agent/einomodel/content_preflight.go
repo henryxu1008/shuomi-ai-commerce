@@ -245,7 +245,7 @@ func ContentTextBudget(capacity aicapability.TextCapacityEvidence, limits agent.
 func matchesDirectContentSelection(workContext any, selection reviewproposal.ContentSelection) bool {
 	work, ok := workContext.(aiworkbench.ProductTaskContext)
 	return ok && work.DirectContentSelection != nil && *work.DirectContentSelection == selection &&
-		(selection.TitleOnly() || selection.SellingPointsOnly() && selection.SellingPointsCount > 0)
+		selection.ReadyForDirectGeneration()
 }
 
 func requireSellingPointSource(binding agent.Binding, evidence []boundedContentEvidence) (string, error) {

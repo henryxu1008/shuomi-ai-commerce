@@ -48,8 +48,7 @@ func (w WorkScope) DirectSelection() (reviewproposal.ContentSelection, bool) {
 	}
 	parameters := s.Parameters
 	parameters.SellingPointsCount = w.RequestedSellingPointsCount
-	return parameters, parameters.Valid() &&
-		(parameters.TitleOnly() || parameters.SellingPointsOnly() && parameters.SellingPointsCount > 0)
+	return parameters, parameters.ReadyForDirectGeneration()
 }
 
 // DirectContentAccepted proves that this is the completed, server-frozen
@@ -84,7 +83,7 @@ func (m MessageInput) ValidSelection() bool {
 	if m.WantsDirectContent() {
 		_, valid := m.WorkScope().DirectSelection()
 		if !valid || m.RecentProductHistory != nil || m.UseRecentProjectHistory ||
-			m.RequestedSellingPointsCount != nil && (*m.RequestedSellingPointsCount <= 0 || !m.TaskSelection.Parameters.SellingPointsOnly()) {
+			m.RequestedSellingPointsCount != nil && (*m.RequestedSellingPointsCount <= 0 || !m.TaskSelection.Parameters.SellingPoints) {
 			return false
 		}
 	}

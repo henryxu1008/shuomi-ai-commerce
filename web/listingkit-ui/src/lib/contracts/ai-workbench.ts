@@ -125,10 +125,8 @@ const aiContentMessageBody = z.strictObject({
   useRecentProjectHistory, recentProductHistory, templateId, templateRevision, knowledgeBaseId}) => {
   if (!prepareProductContent && requestedSellingPointsCount === undefined) return true;
   if (subject.kind !== "own_product" || useRecentProjectHistory || recentProductHistory ||
-    templateId || templateRevision || knowledgeBaseId || parameters.description || parameters.seoKeywords) return false;
-  return requestedSellingPointsCount !== undefined
-    ? Boolean(parameters.sellingPoints && !parameters.title)
-    : Boolean(parameters.title && !parameters.sellingPoints);
+    templateId || templateRevision || knowledgeBaseId) return false;
+  return Boolean(parameters.sellingPoints) === (requestedSellingPointsCount !== undefined);
 });
 const aiBusinessMessageBody=z.union([aiTitleMessageBody,aiContentMessageBody]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
 const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.shape.content, taskSelection: aiTaskSelection, shortDescriptionPilot: z.literal(true)})

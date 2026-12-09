@@ -26,8 +26,8 @@ import (
 )
 
 func TestUnifiedSavedProductContentHTTPEstimated(t *testing.T) {
-	for _, number := range []int{0, 1, 2, 5} {
-		t.Run(strconv.Itoa(number), func(t *testing.T) {
+	for _, name := range directContentFixtureCases {
+		t.Run(name, func(t *testing.T) {
 			testProductAgentOwnersWithPlanning(t, "unified adk own content chat", nil,
 				func(settings *ProductAgentDependencies, calls *atomic.Int32) func(testing.TB, string) {
 					configureOfficialDynamicProductFixture(t, settings, calls, true)

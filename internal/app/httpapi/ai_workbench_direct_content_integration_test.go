@@ -12,28 +12,54 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
+var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
+
 func TestUnifiedSavedProductContentHTTP(t *testing.T) {
 	t.Run("fixed", func(t *testing.T) {
-		for _, number := range []int{0, 1, 2, 5} {
-			t.Run(strconv.Itoa(number), func(t *testing.T) {
+		for _, name := range directContentFixtureCases {
+			t.Run(name, func(t *testing.T) {
 				testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 			})
 		}
 	})
 }
 
+func TestUnifiedSavedProductContentHTTPLegacyQualification(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) {
+		testProductAgentOwners(t, "own content chat qwen shared planning")
+	})
+}
+
 func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication, server *httptest.Server,
 	projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32) {
 	t.Helper()
-	number, err := strconv.Atoi(t.Name()[strings.LastIndex(t.Name(), "/")+1:])
-	require.NoError(t, err)
+	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
+	var exact reviewproposal.ContentSelection
+	switch testCase {
+	case "legacy":
+		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 2}
+	case "japanese":
+		exact = reviewproposal.ContentSelection{TargetLanguage: "ja-JP", Title: true, SellingPoints: true, SellingPointsCount: 2}
+	case "german":
+		exact = reviewproposal.ContentSelection{TargetLanguage: "de-DE", Title: true, Description: true, SellingPoints: true, SellingPointsCount: 3}
+	default:
+		number, err := strconv.Atoi(testCase)
+		require.NoError(t, err)
+		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: number == 0, SellingPoints: number != 0, SellingPointsCount: number}
+	}
+	count := exact.SellingPointsCount
 	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 	create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
 	code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), create)
@@ -43,14 +69,16 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	require.NoError(t, json.Unmarshal(raw, &ordinary))
 	require.NotEmpty(t, ordinary.Conversation.ID)
 
-	selected.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: number == 0, SellingPoints: number != 0}
-	message := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, PrepareProductContent: number == 0}
-	if number != 0 {
-		message.RequestedSellingPointsCount = &number
+	selected.Parameters = exact.WithoutExecutionConstraints()
+	message := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, PrepareProductContent: count == 0}
+	if count != 0 {
+		message.RequestedSellingPointsCount = &count
 	}
 	body, err := json.Marshal(message)
 	require.NoError(t, err)
 
+	var ordinaryRun agent.Record
+	var ordinaryReviewID string
 	for _, route := range []struct{ name, conversation string }{{"ordinary", ordinary.Conversation.ID}, {"project", projectChat}} {
 		t.Run(route.name, func(t *testing.T) {
 			path := workbenchChatBase + "/" + route.conversation
@@ -63,10 +91,23 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			}
 			var page struct{ DirectProductContentAvailable bool }
 			require.NoError(t, json.Unmarshal(get("GET", path, "", "", http.StatusOK), &page))
-			require.True(t, page.DirectProductContentAvailable)
 			before, planningBefore := calls.Load(), planningCalls.Load()
 			ledgerBefore := snapshotOwnedChannelPointLedger(t, db)
 			messageKey := uuid.NewString()
+			if testCase == "legacy" {
+				base, err := app.agent.selectTitleProfile(ctx, scope.OrganizationID)
+				require.NoError(t, err)
+				legacy := agentconfig.ScopedContentProfileForPrompt(base, agentconfig.BailianProjectTwoShortSellingPointsPromptVersion)
+				require.NoError(t, legacy.Validate())
+				require.Equal(t, aicapability.BailianProjectTwoShortSellingPointsPolicy, legacy.AdapterPolicyVersion)
+				require.False(t, page.DirectProductContentAvailable)
+				get("POST", path+"/messages", messageKey, string(body), http.StatusServiceUnavailable)
+				require.Equal(t, before, calls.Load())
+				require.Equal(t, planningBefore, planningCalls.Load())
+				require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
+				return
+			}
+			require.True(t, page.DirectProductContentAvailable)
 			var plan struct {
 				ProposalID string
 				Proposal   workbenchProposalCard
@@ -75,7 +116,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			require.NoError(t, json.Unmarshal(received, &plan))
 			require.NotEmpty(t, plan.ProposalID)
 			require.True(t, plan.Proposal.ExecutionAuthorized, plan.Proposal.ModeUnavailableReason)
-			require.Equal(t, number, plan.Proposal.SellingPointsCount)
+			require.Equal(t, count, plan.Proposal.SellingPointsCount)
 			require.Equal(t, before, calls.Load())
 			require.Equal(t, planningBefore, planningCalls.Load())
 			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
@@ -118,23 +159,36 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			run, found, err := app.agent.store.Lookup(ctx, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, request.Binding, confirmKey)
 			require.NoError(t, err)
 			require.True(t, found)
-			require.NotEmpty(t, request.RuntimeVersion)
-			require.Len(t, run.State.Candidate.Changes, 1)
-			change := run.State.Candidate.Changes[0]
-			require.NotEmpty(t, change.EvidenceIDs)
-			if number == 0 {
-				require.Equal(t, "title", change.Field)
-			} else {
-				require.Equal(t, "selling_points", change.Field)
-				var points []string
-				require.NoError(t, json.Unmarshal([]byte(change.Value), &points))
-				require.Len(t, points, number)
+			if route.name == "ordinary" {
+				ordinaryRun = run
 			}
+			require.NotEmpty(t, request.RuntimeVersion)
+			require.Equal(t, exact, request.ContentSelection)
+			var fields []string
+			for _, change := range run.State.Candidate.Changes {
+				fields = append(fields, change.Field)
+				require.NotEmpty(t, change.EvidenceIDs)
+				if change.Field == "selling_points" {
+					var points []string
+					require.NoError(t, json.Unmarshal([]byte(change.Value), &points))
+					require.Len(t, points, count)
+				}
+				if change.Field == "title" && exact.TargetLanguage == "ja-JP" {
+					require.Equal(t, "ステンレス製ボトル 600 mL", change.Value)
+				}
+				if change.Field == "description" && exact.TargetLanguage == "de-DE" {
+					require.Equal(t, "Flasche aus Edelstahl mit 600 ml Fassungsvermögen.", change.Value)
+				}
+			}
+			require.ElementsMatch(t, exact.Fields(), fields)
 			taskPath := workbenchTaskBase + "/" + taskID
 			var reviewed struct{ Task workbenchTaskView }
 			require.NoError(t, json.Unmarshal(get("POST", taskPath+"/review", uuid.NewString(), "", http.StatusOK), &reviewed))
 			require.NotEmpty(t, reviewed.Task.ReviewID)
 			require.Equal(t, "pending", reviewed.Task.ReviewState)
+			if route.name == "ordinary" {
+				ordinaryReviewID = reviewed.Task.ReviewID
+			}
 			identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 			require.True(t, ok)
 			binding, err := app.agent.workbenchSelectionBinding(ctx, identity, message.input().WorkScope())
@@ -149,6 +203,36 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				return len(rows)
 			}
 			require.Equal(t, readReservations(ledgerBefore)+1, readReservations(snapshotOwnedChannelPointLedger(t, db)))
+		})
+	}
+	if strings.HasSuffix(t.Name(), "/fixed/0") && ordinaryRun.State.RunID != "" {
+		t.Run("current version at dispatch", func(t *testing.T) {
+			request := ordinaryRun.State.Request
+			identity := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: "member-B-admin"}
+			_, err := app.agent.readContentWorkbenchContext(ctx, identity, request.WorkbenchContextRef, request.Key, request.Binding, true)
+			require.NoError(t, err)
+			view := titleCall(t, server, "GET", titleBasePath+"/"+ordinaryReviewID, "admin", "B", "", "", http.StatusOK)
+			accepted := titleDecision(t, server, view, "accept", "admin", "", http.StatusOK)
+			applied := titleApply(t, server, accepted, uuid.NewString(), http.StatusOK)
+			require.NotNil(t, applied.Receipt)
+			require.NotEqual(t, request.Binding.PublicationID, applied.Receipt.PublicationID)
+			before := calls.Load()
+			_, err = app.agent.readContentWorkbenchContext(ctx, identity, request.WorkbenchContextRef, request.Key, request.Binding, true)
+			require.ErrorIs(t, err, aiworkbench.ErrRevisionMismatch)
+			require.NoError(t, app.agent.authorizeWorkbenchReview(ctx, *agentExecutionProvenance(ordinaryRun.State)))
+			actor, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+			require.True(t, ok)
+			source, err := app.agent.ownSource(ctx, actor, request.Binding.ContextID, nil)
+			require.NoError(t, err)
+			reviews, ok := app.agent.reviewLookup.(review.Store)
+			require.True(t, ok)
+			listing := listingapp.EffectiveProductReader{Reviews: reviews, Snapshots: app.agent.snapshots}
+			adopted, err := listing.AdoptedContent(ctx, collection.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: identity.MemberID}, source.Original)
+			require.NoError(t, err)
+			require.NotNil(t, adopted)
+			require.Equal(t, applied.Receipt.ProductVersion, adopted.Version)
+			require.Equal(t, ordinaryRun.State.Candidate.Changes[0].Value, adopted.Title)
+			require.Equal(t, before, calls.Load())
 		})
 	}
 }

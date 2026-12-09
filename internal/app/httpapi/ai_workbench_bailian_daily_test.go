@@ -53,18 +53,37 @@ func directContentFixtureCandidate(t *testing.T, input string) string {
 	body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": input}}})
 	require.NoError(t, err)
 	request := &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}
-	if selection.TitleOnly() {
-		return ownContentFixtureProposal(t, request, "title")
-	}
-	require.True(t, selection.SellingPointsOnly())
-	points := []string{"600 mL capacity", "Stainless steel material", "Black option", "White option", "Available in size M"}
-	require.Positive(t, selection.SellingPointsCount)
-	require.LessOrEqual(t, selection.SellingPointsCount, len(points))
+	require.True(t, selection.ReadyForDirectGeneration())
 	var action agent.Action
-	require.NoError(t, json.Unmarshal([]byte(ownContentFixtureProposal(t, request, "selling_points")), &action))
-	value, err := json.Marshal(points[:selection.SellingPointsCount])
-	require.NoError(t, err)
-	action.Candidate.Changes[0].Value = string(value)
+	require.NoError(t, json.Unmarshal([]byte(ownContentFixtureProposal(t, request, selection.Fields()...)), &action))
+	for i := range action.Candidate.Changes {
+		change := &action.Candidate.Changes[i]
+		switch change.Field {
+		case "title":
+			switch selection.TargetLanguage {
+			case "ja-JP":
+				change.Value = "ステンレス製ボトル 600 mL"
+			case "de-DE":
+				change.Value = "Edelstahlflasche, 600 ml"
+			}
+		case "description":
+			if selection.TargetLanguage == "de-DE" {
+				change.Value = "Flasche aus Edelstahl mit 600 ml Fassungsvermögen."
+			}
+		case "selling_points":
+			points := []string{"600 mL capacity", "Stainless steel material", "Black option", "White option", "Available in size M"}
+			switch selection.TargetLanguage {
+			case "ja-JP":
+				points = []string{"容量600 mL", "ステンレス製"}
+			case "de-DE":
+				points = []string{"600 ml Fassungsvermögen", "Aus Edelstahl", "Als Flasche geformt"}
+			}
+			require.LessOrEqual(t, selection.SellingPointsCount, len(points))
+			value, err := json.Marshal(points[:selection.SellingPointsCount])
+			require.NoError(t, err)
+			change.Value = string(value)
+		}
+	}
 	result, err := json.Marshal(action)
 	require.NoError(t, err)
 	return string(result)

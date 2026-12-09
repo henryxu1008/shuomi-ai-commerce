@@ -24,7 +24,8 @@ it("accepts an explicit selling-point count without exposing execution selection
  for(const requestedSellingPointsCount of [0,-1,1.5,"5"]) {
   expect(aiMessageBody.safeParse({...request,requestedSellingPointsCount}).success).toBe(false);
  }
- expect(aiMessageBody.safeParse({...request,taskSelection:selection}).success).toBe(false);
+ expect(aiMessageBody.safeParse({...request,taskSelection:selection}).success).toBe(true);
+ expect(aiMessageBody.safeParse({...request,taskSelection:{...selection,parameters:{targetLanguage:"en-US",title:true}}}).success).toBe(false);
  expect(aiMessageBody.safeParse({...request,taskSelection:{...taskSelection,subject:{...taskSelection.subject,kind:"acquisition"}}}).success).toBe(false);
  expect(aiMessageBody.safeParse({content:"Localize",taskSelection:{...taskSelection,parameters:{...taskSelection.parameters,sellingPointsCount:5}}}).success).toBe(false);
 });

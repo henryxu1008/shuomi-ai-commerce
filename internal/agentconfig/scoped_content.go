@@ -109,7 +109,7 @@ func DirectWorkbenchContent(request agent.Request) bool {
 		request.Binding.ContextKind == "own_product" && request.Binding.TargetPlatform == "product" &&
 		request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() && !request.ScriptSelected() &&
 		(request.PromptVersion == ScopedContentPromptVersion || request.PromptVersion == BailianScopedContentPromptVersion) &&
-		(s.TitleOnly() || s.SellingPointsOnly() && s.SellingPointsCount > 0)
+		s.ReadyForDirectGeneration()
 }
 
 // UsesFixedContentPreRead identifies the existing Workbench read-first path.

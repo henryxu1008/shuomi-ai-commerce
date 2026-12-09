@@ -519,9 +519,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     (directContentAvailable || canPlan && execution.aiWorkbenchExecutionReadiness === "AVAILABLE");
   const explicitOwnContent = directContentAvailable && subject?.kind === "own_product" &&
     (current?.businessScope?.kind === "general" || projectTask) &&
-    !templateId && !knowledgeBaseId && !parameters.description && !parameters.seoKeywords;
-  const explicitTitle = explicitOwnContent && parameters.title && !parameters.sellingPoints;
-  const canSpecifySellingPoints = explicitOwnContent && parameters.sellingPoints && !parameters.title;
+    !templateId && !knowledgeBaseId;
+  const explicitContentWithoutSellingPoints = explicitOwnContent && !parameters.sellingPoints &&
+    (parameters.title || parameters.description || parameters.seoKeywords);
+  const titleOnly = parameters.title && !parameters.description && !parameters.seoKeywords && !parameters.sellingPoints;
+  const canSpecifySellingPoints = explicitOwnContent && parameters.sellingPoints;
   const invalidSellingPoints = Boolean(canSpecifySellingPoints && sellingPointsCount &&
     (!/^[1-9][0-9]*$/.test(sellingPointsCount) || !Number.isSafeInteger(Number(sellingPointsCount))));
   const conversationImages=useChatImageDraft(scope,execution.effectiveMemberId??"","conversation:"+id,
@@ -820,14 +822,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     Boolean(draftSaveError) && !pendingMessage || messageContextUnavailable || subjectRequired || !content.trim() ||
     Boolean(templateId) !== Boolean(templateRevision) || Boolean(productHistoryOffer && !canConfirmProductHistory);
   const requiresPlanning = !pendingMessage && !canPlan && Boolean(subject) && !canSendChatTurn && !directCount;
-  const showDirectTitleAction = Boolean(explicitTitle && !pendingMessage && !offerRecentHistory &&
+  const showDirectContentAction = Boolean(explicitContentWithoutSellingPoints && !pendingMessage && !offerRecentHistory &&
     !productHistoryOffer && !creatorSelected && !revisionContext && !conversationImages.pending && !conversationImages.pictures.length);
 
-  async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareTitleDirectly = false) {
+  async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false) {
 
     const originalMessage = pendingMessage;
-    if (prepareTitleDirectly && !explicitTitle) return;
-    if (!useDescriptionPilot && requiresPlanning && !prepareTitleDirectly) return;
+    if (prepareContentDirectly && !explicitContentWithoutSellingPoints) return;
+    if (!useDescriptionPilot && requiresPlanning && !prepareContentDirectly) return;
     if(imageDraftLocked || useRecentProjectHistory && !offerRecentHistory || confirmedProductHistory && (confirmedProductHistory !== productHistoryOffer || !canConfirmProductHistory))return;
     if(!originalMessage&&(conversationImages.pictures.length||conversationImages.pending)){
       if(pending||imageSendLocked||!current||current.Archived||projectTask)return;
@@ -871,7 +873,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       return;
     }
     const exactContent = !useRecentProjectHistory && !confirmedProductHistory
-      ? prepareTitleDirectly ? {prepareProductContent: true as const}
+      ? prepareContentDirectly ? {prepareProductContent: true as const}
         : canSpecifySellingPoints && sellingPointsCount ? {requestedSellingPointsCount: Number(sellingPointsCount)} : {}
       : {};
     const draft = originalMessage ?? pilotDraft ?? { key: crypto.randomUUID(), body: textSkill ? {content,textSkill:{id:textSkill.id,version:textSkill.version,digest:textSkill.digest}} : useChatTurn ? {content,...(revisionContext??(creatorSelected?{creatorOnly:true}:{}))} : intentRoute ? {content} : {
@@ -1177,9 +1179,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <div className={styles.toolbar}>{(conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
         <Button disabled={pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":"发送消息"}</Button>:
         <Button disabled={messageSendDisabled || requiresPlanning} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : "发送消息"}</Button>}
-        {showDirectTitleAction ? (
+        {showDirectContentAction ? (
           <Button type="button" variant="outline" disabled={messageSendDisabled}
-            onClick={() => void send(false, false, undefined, true)}>直接准备标题方案</Button>
+            onClick={() => void send(false, false, undefined, true)}>{titleOnly ? "直接准备标题方案" : "直接准备内容方案"}</Button>
         ) : null}
         {pilotOffer && !pendingMessage && !conversationImages.pictures.length && !conversationImages.pending ? <>
           <Button variant="outline" disabled={!canSendPilot || pending || !draftHydrated || !content.trim() || messageChecked !== messageStorageKey || Boolean(messageRecoveryError || draftSaveError)}
@@ -1213,7 +1215,7 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
     <dl><dt>企业</dt><dd>当前企业</dd>{proposal.businessScope ? <><dt>工作范围</dt><dd>{scopeLabel(proposal.businessScope)}</dd></> : null}{proposal.selectedStoreName!==undefined?<><dt>本次店铺</dt><dd>{proposal.selectedStoreName||"未选择"}</dd></>:null}<dt>商品</dt><dd>{!proposal.detailsAvailable ? "当前无权查看" : proposal.taskSelection?.subject.kind==="own_product" ? <Link href={`/workbench/data/mine/own/${proposal.taskSelection.subject.id}`}>查看所选商品</Link> : proposal.operationId ? <Link href={`/workbench/supply/acquisition/operation/${proposal.operationId}`}>查看所选商品</Link> : "已选择商品"}</dd>
       {content?<>{!projectTask?<><dt>任务对象</dt><dd>{proposal.taskSelection?`${proposal.taskSelection.subject.kind==="own_product"?"自有商品":"源商品"} · 版本 ${proposal.taskSelection.subject.catalogVersion}`:"不可用"}</dd></>:null}<dt>语言与字段</dt><dd>{proposal.taskSelection?contentSelectionLabel(proposal.taskSelection.parameters):"不可用"}</dd></>:<><dt>目标平台</dt><dd>{proposal.targetPlatform ?? "不可用"}</dd></>}<dt>模板</dt><dd>{proposal.templateId ? "已选择" : "未选择"}</dd>
       <dt>知识库</dt><dd>{proposal.knowledgeBaseId ? "已选择" : "未选择"}</dd>{!projectTask?<><dt>执行模型</dt><dd>{proposal.providerId && proposal.modelId ? `${proposal.providerId} / ${proposal.modelId}` : "不可用"}</dd></>:null}
-      {proposal.sellingPointsCount !== undefined && <><dt>卖点条数</dt><dd>{proposal.sellingPointsCount} 条简短卖点</dd></>}
+      {proposal.sellingPointsCount !== undefined && <><dt>卖点条数</dt><dd>{proposal.sellingPointsCount} 条卖点</dd></>}
       {proposal.usageOnly && <><dt>AI 点数</dt><dd>企业自有，不消耗硕米 AI 点数</dd></>}
       {proposal.estimatedMicropoints && proposal.maximumMicropoints ? <><dt>预计费用</dt><dd>{formatMicropoints(proposal.estimatedMicropoints)} AI 点</dd>
         <dt>最高扣费</dt><dd>{formatMicropoints(proposal.maximumMicropoints)} AI 点</dd></> : null}
