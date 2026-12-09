@@ -153,7 +153,7 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	}
 	switch request.RuntimeVersion {
 	case "", agent.RuntimeADKV2:
-	case agent.RuntimeADKFixedReadV1:
+	case agent.RuntimeADKFixedReadV1, agent.RuntimeADKFixedReadV2:
 		if !r.config.SingleCallReadOnly || len(r.config.PreReadTools) != 2 {
 			return agent.Record{}, false, agent.ErrInvalid
 		}

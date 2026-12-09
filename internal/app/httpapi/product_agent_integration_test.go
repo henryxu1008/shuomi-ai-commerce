@@ -233,7 +233,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 				require.NoError(t, json.Unmarshal(row.Payload, &record))
 				wantRuntime := agent.RuntimeADKV2
 				if directOwnTitle {
-					wantRuntime = agent.RuntimeVersion("eino-adk-fixed-read-v1")
+					wantRuntime = agent.RuntimeADKFixedReadV2
 				}
 				require.Equal(t, wantRuntime, record.State.Request.RuntimeVersion, record.State.RunID)
 			}
@@ -583,6 +583,8 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 			require.Contains(t, string(wire), "Propose only the title in OutputContract.targetLanguage")
 			require.Contains(t, string(wire), `\"targetLanguage\":\"de-DE\"`)
 			require.Contains(t, string(wire), `\"AllowedTools\":null`)
+			require.Contains(t, string(wire), "diagnostics_partial")
+			require.NotContains(t, string(wire), "requested_reference")
 			r.Body = io.NopCloser(strings.NewReader(string(wire)))
 			content = strings.Replace(ownContentFixtureProposal(t, r), "Reviewed own product title", "Gespeichertes Produkt", 1)
 		case (strings.HasPrefix(mode, "content flow") || strings.HasPrefix(mode, "own content ") || mode == "supply content") && ((miniRuntime && (step-1)%2 == 0) || (!miniRuntime && (step-1)%3 == 0)):

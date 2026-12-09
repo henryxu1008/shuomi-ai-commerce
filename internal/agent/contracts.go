@@ -122,7 +122,13 @@ const (
 	RuntimeADKV1          RuntimeVersion = "eino-adk-v1"
 	RuntimeADKV2          RuntimeVersion = "eino-adk-v2"
 	RuntimeADKFixedReadV1 RuntimeVersion = "eino-adk-fixed-read-v1"
+	RuntimeADKFixedReadV2 RuntimeVersion = "eino-adk-fixed-read-v2"
 )
+
+// UsesFixedReadADK selects the shared fixed pre-read, single-decision runtime.
+func (v RuntimeVersion) UsesFixedReadADK() bool {
+	return v == RuntimeADKFixedReadV1 || v == RuntimeADKFixedReadV2
+}
 
 type Request struct {
 	BudgetVersion                string                          `json:",omitempty"`

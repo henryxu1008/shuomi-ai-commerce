@@ -2,6 +2,7 @@ package agentconfigpersistence
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -89,10 +90,26 @@ func TestContentConfigurationReplayBindsLanguageAndFieldSet(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, oldDirect, oldReplay, "a snapshot without a Run keeps its original digest, version and limits")
 
+	// Seed an already frozen v1 snapshot, using the same command fingerprint
+	// and envelope that the previous writer stored before creating a Run.
+	v1 := oldDirect
+	v1.Digest = ""
+	v1.Request.RuntimeVersion = agent.RuntimeADKFixedReadV1
+	v1.Request.Limits.ModelCalls = 1
+	payload, err := json.Marshal(v1)
+	require.NoError(t, err)
+	v1.Digest = digest(payload)
+	result := db.Model(&snapshotRow{}).Where("id = ?", v1.ID).Updates(map[string]any{"payload": payload, "digest": v1.Digest})
+	require.NoError(t, result.Error)
+	require.EqualValues(t, 1, result.RowsAffected)
+	v1Replay, err := upgraded.Prepare(ctx, direct)
+	require.NoError(t, err)
+	require.Equal(t, v1, v1Replay, "an earlier fixed-read snapshot without a Run must retain the original v1 input")
+
 	direct.Request.Key = uuid.NewString()
 	newDirect, err := upgraded.Prepare(ctx, direct)
 	require.NoError(t, err)
-	require.Equal(t, agent.RuntimeADKFixedReadV1, newDirect.Request.RuntimeVersion)
+	require.Equal(t, agent.RuntimeADKFixedReadV2, newDirect.Request.RuntimeVersion)
 	require.Equal(t, 1, newDirect.Request.Limits.ModelCalls)
 	restarted, err := store.Prepare(ctx, direct)
 	require.NoError(t, err)

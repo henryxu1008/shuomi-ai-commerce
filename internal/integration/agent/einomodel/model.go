@@ -136,7 +136,12 @@ func (m *AgentTextModel) RouteReadinessForVerifiedOrganization(ctx context.Conte
 	}
 }
 
-func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previewEvidence json.RawMessage) (preparedAgentText, error) {
+type textPrepareOptions struct {
+	previewEvidence         json.RawMessage
+	initialDirectTitleQuote bool
+}
+
+func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, options textPrepareOptions) (preparedAgentText, error) {
 	var p preparedAgentText
 	if m == nil || ctx == nil || ctx.Err() != nil || !in.ConfigurationSnapshotRef.ValidOrAbsent() ||
 		!in.SkillVersionRef.ValidOrAbsent() || !in.SkillVersionRef.Absent() && (!m.content || !in.ContentSelection.TitleOnly()) ||
@@ -207,6 +212,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 		in.ContentSelection.SellingPointsCount != 0 && !sharedSellingPoints {
 		return p, agent.ErrUnavailable
 	}
+	previewEvidence := options.previewEvidence
 	if previewEvidence != nil && (len(in.History) != 0 || !json.Valid(previewEvidence)) {
 		return p, agent.ErrInvalid
 	}
@@ -279,7 +285,17 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	frozenQuote := in.UpperBound
 	in.InvocationID = ""
 	in.UpperBound = agent.Quote{}
+	directOwnTitle := snapshot.Request.RuntimeVersion.UsesFixedReadADK()
+	compactTitle := snapshot.Request.RuntimeVersion == agent.RuntimeADKFixedReadV2
+	if options.initialDirectTitleQuote && (!compactTitle || len(in.History) != 0) {
+		return p, agent.ErrInvalid
+	}
 	in.History = append([]agent.Observation(nil), in.History...)
+	if compactTitle && !options.initialDirectTitleQuote {
+		if err := projectDirectTitleSourceDiagnostics(in.Binding, in.History); err != nil {
+			return p, err
+		}
+	}
 	for i := range in.History {
 		if m.diagnosis {
 			if in.History[i].Tool == agentconfig.DiagnosisInspectToolRef() {
@@ -343,7 +359,6 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 	if err != nil {
 		return p, err
 	}
-	directOwnTitle := snapshot.Request.RuntimeVersion == agent.RuntimeADKFixedReadV1
 	allowedTools := m.tools
 	if projectSellingPoints || estimated || directOwnTitle {
 		allowedTools = nil
@@ -540,8 +555,15 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, previ
 }
 
 func (m *AgentTextModel) Quote(ctx context.Context, in agent.ModelInput) (agent.Quote, error) {
-	p, err := m.prepare(ctx, in, nil)
+	p, err := m.prepare(ctx, in, textPrepareOptions{})
 	return p.upper, err
+}
+
+// CheckInitialDirectTitleQuote applies the pre-run budget check without an
+// audited model input. The dispatch path still requires both audited reads.
+func (m *AgentTextModel) CheckInitialDirectTitleQuote(ctx context.Context, in agent.ModelInput) error {
+	_, err := m.prepare(ctx, in, textPrepareOptions{initialDirectTitleQuote: true})
+	return err
 }
 
 // QuoteInitialDescriptionPoints prices the first decision with the authorized
@@ -550,7 +572,7 @@ func (m *AgentTextModel) QuoteInitialDescriptionPoints(ctx context.Context, in a
 	if len(canonicalText) == 0 || in.PromptVersion != agentconfig.BailianScopedContentPromptVersion {
 		return 0, agent.ErrInvalid
 	}
-	p, err := m.prepare(ctx, in, canonicalText)
+	p, err := m.prepare(ctx, in, textPrepareOptions{previewEvidence: canonicalText})
 	if err != nil {
 		return 0, err
 	}
@@ -567,7 +589,7 @@ func (m *AgentTextModel) QuoteInitialSingleSourceSellingPoints(ctx context.Conte
 		!aicapability.IsProjectSellingPointsContentPrompt(in.PromptVersion) {
 		return agent.ErrInvalid
 	}
-	_, err := m.prepare(ctx, in, canonicalText)
+	_, err := m.prepare(ctx, in, textPrepareOptions{previewEvidence: canonicalText})
 	return err
 }
 
@@ -575,7 +597,7 @@ func (m *AgentTextModel) CheckConfirmedEstimatedText(ctx context.Context, in age
 	if len(canonicalText) == 0 {
 		return agent.ErrInvalid
 	}
-	prepared, err := m.prepare(ctx, in, canonicalText)
+	prepared, err := m.prepare(ctx, in, textPrepareOptions{previewEvidence: canonicalText})
 	if err != nil {
 		return err
 	}
@@ -628,7 +650,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 	if in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion && len(in.History) != 1 {
 		return result, agent.ErrUnavailable
 	}
-	p, err := m.prepare(ctx, in, nil)
+	p, err := m.prepare(ctx, in, textPrepareOptions{})
 	if err != nil || p.upper != in.UpperBound || !agent.ValidID(in.InvocationID) {
 		return result, agent.ErrUnavailable
 	}
