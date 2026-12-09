@@ -35,7 +35,7 @@ func TestRetiredTextFeeRequestCannotStartPlanning(t *testing.T) {
 func TestRetiredSkillQuoteCannotGenerate(t *testing.T) {
 	app := &aiWorkbenchApplication{agent: &productAgentApplication{}}
 	row := wbstore.AuthoringDraft{State: "QUOTED"}
-	_, err := app.generateSkillAuthoring(context.Background(), aiworkbench.Scope{}, row)
+	_, err := app.generateSkillAuthoring(context.Background(), aiworkbench.Scope{}, row, nil, nil)
 	if !errors.Is(err, aiworkbench.ErrProposalStale) {
 		t.Fatalf("unconfirmed legacy skill quote must not enter the generator, got %v", err)
 	}

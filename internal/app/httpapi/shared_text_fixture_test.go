@@ -7,6 +7,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
@@ -95,7 +96,7 @@ func configuredSelectionSharedReader(t *testing.T, settings *ProductAgentDepende
 
 // The Chat and content consumers use the same real current selection, channel
 // metadata, published fixture tariff and SharedTextReader; the provider is local.
-func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, planner governed.RoutePolicy, managedTemplate string, platform bool) qualified.SharedTextReader {
+func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, planner governed.RoutePolicy, managedTemplate string, platform, storeBudgetFixture, standaloneSkillBudget, chatImageBudgetFixture bool) qualified.SharedTextReader {
 	t.Helper()
 	ctx, now := context.Background(), time.Now().UTC()
 	connection, err := newHTTPChannelFixture(db).owner.Metadata(ctx, "B", "default")
@@ -122,6 +123,15 @@ func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies
 	require.NoError(t, err)
 	var defs []qualified.Definition
 	policies := map[aicapability.Operation]governed.RoutePolicy{aicapability.OperationAIWorkbenchChatPlan: planner, aicapability.OperationProductContentDecision: settings.ContentTextPolicies["B"]}
+	if chatImageBudgetFixture {
+		vision := planner
+		vision.Profile.AdapterPolicyVersion = aicapability.ChatImageAdapterPolicy
+		vision.Profile.PromptVersion = aicapability.ChatImagePromptVersion
+		vision.Profile.OutputSchemaVersion = aicapability.ChatImageAnswerVersion
+		vision.Profile.MaximumInputBytes = aicapability.MaximumChatImageWire
+		vision.Profile.MaximumPromptTokens = 30_000
+		policies[aicapability.OperationAIWorkbenchChatImages] = vision
+	}
 	if owned || platform {
 		storeRoute := planner
 		storeRoute.Profile.PromptVersion, storeRoute.Profile.OutputSchemaVersion = einorouter.PromptVersion, einorouter.SchemaVersion
@@ -136,7 +146,29 @@ func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies
 	}
 	for op, policy := range policies {
 		copy := policy
-		defs = append(defs, qualified.Definition{ConnectionID: connection.ConnectionID, ConnectionProvider: connection.Provider, Manufacturer: "openai", Region: connection.Region, ServiceType: "standard-sync", Channel: connection.Channel, PriceID: "chat-fixture-price", ReferenceVersion: "chat-shared-v1", BoundEvidenceVersion: "fixture-bound", Scope: d.Scope{OrganizationID: "B", Capability: string(op)}, Text: &copy, MaximumCostMicros: settings.Limits.CostMicros})
+		def := qualified.Definition{ConnectionID: connection.ConnectionID, ConnectionProvider: connection.Provider, Manufacturer: "openai", Region: connection.Region, ServiceType: "standard-sync", Channel: connection.Channel, PriceID: "chat-fixture-price", ReferenceVersion: "chat-shared-v1", BoundEvidenceVersion: "fixture-bound", Scope: d.Scope{OrganizationID: "B", Capability: string(op)}, Text: &copy, MaximumCostMicros: settings.Limits.CostMicros}
+		if platform && op == aicapability.OperationAIWorkbenchStoreRoute && storeBudgetFixture {
+			book, err := prices.Current(ctx)
+			require.NoError(t, err)
+			profile := policy.ShapeProfile()
+			profile.OfficialTariff, err = book.Payload.PlatformPrices.Resolve(def.PriceID, profile.ModelID, connection.Channel, now)
+			require.NoError(t, err)
+			whole, err := einorouter.Prepare(aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, "member-B-admin", "preflight",
+				storeRouteBudgetQuestion, aicapability.TextProfileSnapshot{Profile: profile})
+			require.NoError(t, err)
+			prompt := whole.Quote.MaximumTokens - profile.MaximumCompletionTokens
+			def.MaximumCostMicros, err = profile.CostFor(prompt, 80)
+			require.NoError(t, err)
+			def.MaximumMicropoints, err = profile.OfficialTariff.ReserveTextMicropoints(prompt, storeRoutePointOutput)
+			require.NoError(t, err)
+		}
+		if platform && standaloneSkillBudget && op == aicapability.OperationAIWorkbenchSkillAuthoring {
+			def.MaximumCostMicros, def.MaximumMicropoints = 80_000, 8_000_000
+		}
+		if chatImageBudgetFixture && op == aicapability.OperationAIWorkbenchChatImages {
+			def.MaximumCostMicros, def.MaximumMicropoints = 70_000, 30_000_000
+		}
+		defs = append(defs, def)
 	}
 	if title, ok := settings.TextPolicies["B"]; ok && planner.Profile.AdapterPolicyVersion == governed.OpenAIMiniTextAdapterPolicy {
 		defs = append(defs, qualified.Definition{ConnectionID: connection.ConnectionID, ConnectionProvider: connection.Provider, Manufacturer: "openai", Region: connection.Region, ServiceType: "standard-sync", Channel: connection.Channel, PriceID: "chat-fixture-price", ReferenceVersion: "chat-shared-v1", BoundEvidenceVersion: "fixture-bound", Scope: d.Scope{OrganizationID: "B", Capability: string(aicapability.OperationProductAgentDecision)}, Text: &title, MaximumCostMicros: settings.Limits.CostMicros})
@@ -160,6 +192,9 @@ func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies
 		if managedTemplate == credential.CompatibleMiniTemplate {
 			selection.DefaultChannel = credential.CompatibleOpenAIChannel
 		}
+	}
+	if chatImageBudgetFixture {
+		selection.Multimodal = selection.Text
 	}
 	if !platform {
 		_, err = service.Publish(ctx, "B", "admin", uuid.NewString(), d.SharedModelInput{ExpectedRevision: d.NoRevision, Selection: selection})

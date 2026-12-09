@@ -1,6 +1,8 @@
 package aicapability
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -70,4 +72,29 @@ func TestChatImageQuoteRejectsPartialAdmission(t *testing.T) {
 		_, err := QuoteText(in)
 		require.Error(t, err)
 	}
+}
+
+func TestChatImagesQuoteFitsAuthorizedAnswerAndWireIndependently(t *testing.T) {
+	in := chatImageQuoteInput(t)
+	in.Profile.PromptVersion, in.Profile.OutputSchemaVersion = ChatImagePromptVersion, ChatImageAnswerVersion
+	endpoint := sha256.Sum256([]byte(OfficialOpenAITextEndpoint))
+	in.Profile.EndpointIdentityDigest = hex.EncodeToString(endpoint[:])
+	in.Images[0].ByteLength = 28000
+	original, err := QuoteText(in)
+	require.NoError(t, err)
+	inputTokens := original.MaximumTokens - in.Profile.MaximumCompletionTokens
+	const output = int64(3)
+	require.Greater(t, in.Profile.MaximumCompletionTokens, output)
+	cost, err := in.Profile.CostFor(inputTokens, output)
+	require.NoError(t, err)
+	points, err := in.Profile.OfficialTariff.ReserveTextMicropoints(inputTokens, output)
+	require.NoError(t, err)
+	in.TaskBudget = TextTaskBudget{Tokens: inputTokens + output, CostMicros: cost, ModelCalls: 1, Currency: in.Profile.Currency}
+	in.Budget = TextBudgetRequest{AllocationVersion: ChatImageAllocationV1, TokensRemaining: in.TaskBudget.Tokens,
+		CostMicrosRemaining: cost, PointsRemaining: points, ModelCallsRemaining: 1}
+	quote, err := QuoteText(in)
+	require.NoError(t, err)
+	require.Equal(t, output, quote.EffectiveBudget.OutputTokens)
+	require.Equal(t, inputTokens, quote.EffectiveBudget.BillableInputTokens)
+	require.Greater(t, quote.EffectiveBudget.WireBytes, int64(in.Images[0].ByteLength))
 }

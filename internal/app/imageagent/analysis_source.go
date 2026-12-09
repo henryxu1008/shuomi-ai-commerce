@@ -208,7 +208,7 @@ func (r *AnalysisSources) readSelected(ctx context.Context, b agent.Binding, kin
 // FreezeImageAnalysis derives content identity from the authorized original
 // reader before the existing configuration owner commits Prepare. No provider,
 // Run, reserve, image copy or new durable permit is created here.
-func (r *AnalysisSources) FreezeImageAnalysis(ctx context.Context, c agentconfig.StartCommand, kind, imageID, inventoryDigest, applyReceiptID string) (agentconfig.StartCommand, error) {
+func (r *AnalysisSources) FreezeImageAnalysis(ctx context.Context, c agentconfig.StartCommand, kind, imageID, inventoryDigest, applyReceiptID string, maximumMicropoints int64) (agentconfig.StartCommand, error) {
 	if ctx == nil || ctx.Err() != nil {
 		return agentconfig.StartCommand{}, agent.ErrInvalid
 	}
@@ -233,7 +233,7 @@ func (r *AnalysisSources) FreezeImageAnalysis(ctx context.Context, c agentconfig
 		return agentconfig.StartCommand{}, agent.ErrInvalid
 	}
 	description := aicapability.SingleImageInput{ContentSHA256: analysisEvidenceHash(content), MediaType: "image/" + format, ByteLength: len(content), Width: decoded.Width, Height: decoded.Height}
-	frozen, err := agentconfig.FreezeImageAnalysis(c, kind, imageID, inventoryDigest, applyReceiptID, description)
+	frozen, err := agentconfig.FreezeAuthorizedImageAnalysis(c, kind, imageID, inventoryDigest, applyReceiptID, description, maximumMicropoints)
 	if err != nil {
 		return agentconfig.StartCommand{}, err
 	}
@@ -242,6 +242,30 @@ func (r *AnalysisSources) FreezeImageAnalysis(ctx context.Context, c agentconfig
 	}
 	c.ImageAnalysis = &frozen
 	return c, nil
+}
+
+// ReadAnalysisPreview returns only the exact authorized bytes already sealed
+// in the original preparation. It does not require or start an Agent Run.
+func (r *AnalysisSources) ReadAnalysisPreview(ctx context.Context, snapshot agentconfig.Snapshot) ([]byte, error) {
+	a := snapshot.ImageAnalysis
+	if a == nil || a.Schema != agentconfig.ImageAnalysisAuthorizedSchema {
+		return nil, agentconfig.ErrChanged
+	}
+	resolved, err := r.resolve(ctx, snapshot.Request.Binding, *a)
+	if err != nil {
+		return nil, err
+	}
+	content, err := r.readSelected(ctx, snapshot.Request.Binding, a.Kind, resolved)
+	if err != nil {
+		return nil, err
+	}
+	if err := governed.ValidateSingleImageContent(a.Image, content); err != nil {
+		return nil, agentconfig.ErrChanged
+	}
+	if scope, err := r.authority.Authorize(ctx, snapshot.Request.Binding); err != nil || scope != snapshot.Scope {
+		return nil, agentconfig.ErrForbidden
+	}
+	return content, nil
 }
 
 func (r *AnalysisSources) CheckImageAnalysis(ctx context.Context, in agent.ModelInput, a agentconfig.ImageAnalysisConfiguration) error {

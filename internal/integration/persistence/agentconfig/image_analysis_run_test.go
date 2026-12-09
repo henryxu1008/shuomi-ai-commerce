@@ -105,7 +105,7 @@ func nativeAnalysisRun(t *testing.T, scenario string) {
 	ctx := authidentity.WithAuthenticatedIdentity(context.Background(), id)
 	source, err := imageapp.NewAnalysisSources(facts, facts, facts, facts)
 	require.NoError(t, err)
-	c, err = source.FreezeImageAnalysis(ctx, c, "source", "catalog-image-1", "", "")
+	c, err = source.FreezeImageAnalysis(ctx, c, "source", "catalog-image-1", "", "", 0)
 	require.NoError(t, err)
 	snap, err := configuration.Prepare(context.Background(), c)
 	require.NoError(t, err)
@@ -135,7 +135,12 @@ func nativeAnalysisRun(t *testing.T, scenario string) {
 		opinion = `{ "approval":true }`
 	}
 	executor := &governed.Executor{Ledger: ledger, Admission: governed.NewBoundedAdmission(), Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil }, Resolve: func(context.Context, aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
-		return governed.QualifiedRoute{Profile: c.ExecutionModelProfile, Endpoint: endpoint, APIKey: "synthetic-only"}, nil
+		return governed.QualifiedRoute{
+			Profile: c.ExecutionModelProfile, Endpoint: endpoint, APIKey: "synthetic-only",
+			TextPurposeSpendLimits: aicapability.TextPurposeSpendLimits{
+				MaximumCostMicros: c.Request.Limits.CostMicros, MaximumMicropoints: c.ImageAnalysis.MaximumMicropoints,
+			},
+		}, nil
 	}, BaseTransport: nativeAnalysisTransport(func(request *http.Request) (*http.Response, error) {
 		sends.Add(1)
 		var auditCount int64
@@ -150,7 +155,7 @@ func nativeAnalysisRun(t *testing.T, scenario string) {
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"id":"fixture","object":"chat.completion","created":1,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":30,"completion_tokens":5,"total_tokens":35,%s}}`, aicapability.SingleImageMiniModel, opinion, usage)))}, nil
 	})}
-	model, err := agentmodel.NewImageAnalysisModel(executor, configuration, func(context.Context, string) (aicapability.ModelProfile, error) { return c.ExecutionModelProfile, nil }, definition.AllowedTools, func(context.Context) (authidentity.AuthenticatedIdentity, error) { return id, nil }, source)
+	model, err := agentmodel.NewImageAnalysisModel(executor, configuration, func(context.Context, string) (aicapability.ModelProfile, error) { return c.ExecutionModelProfile, nil }, definition.AllowedTools, func(context.Context) (authidentity.AuthenticatedIdentity, error) { return id, nil }, source, func(context.Context, agent.ExecutionIdentity) (int64, error) { return 1_000_000, nil })
 	require.NoError(t, err)
 	guard, err := NewGuard(db, configuration, runs, func(string, string) (agent.Limits, error) { return c.Request.Limits, nil }, func(context.Context) (agent.ExecutionIdentity, error) {
 		return agent.ExecutionIdentity{OrganizationID: id.TenantID, ActorID: id.UserID, MemberID: id.EffectiveMemberID}, nil

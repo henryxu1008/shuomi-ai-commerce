@@ -1,7 +1,7 @@
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
-import {ChatSkillAuthoring,ChatSkillTurn} from "./chat-skill-authoring";
+import {ChatSkillAuthoring,ChatSkillTurn,GeneralSkillAuthoring} from "./chat-skill-authoring";
 import {requestAIWorkbench} from "@/lib/api/ai-workbench";
 import type {AISkillAuthoringJob} from "@/lib/contracts/ai-workbench";
 vi.mock("@/lib/api/ai-workbench",async original=>({...await original<object>(),requestAIWorkbench:vi.fn().mockResolvedValue({valid:true})}));
@@ -98,4 +98,127 @@ it.each(["committed", "usage_only"] as const)("shows the saved billing mode of a
  const label = screen.queryByText("企业自有模型 · 硕米只记录用量");
  if (billing === "usage_only") expect(label).toBeVisible();
  else expect(label).not.toBeInTheDocument();
+});
+
+it.each([false, true])("allows a new explicit request after a failed independent generation (revision=%s)", async revise => {
+ const scope={userId:"member",organizationId:"store"},conversation="71800231-9982-4f11-8123-45951e48dd04";
+ const key="6ce6627e-b82c-4a3a-8fac-63d9e6bbca58";
+ const selected={version:3,name:"创建技能",digest:"d".repeat(64),description:"创建文字技能"};
+ const draft={name:"fixture",displayName:"原草稿",description:"整理商品",instructions:"已生成的原规则"};
+ const completed:AISkillAuthoringJob={key,generationKey:key,revision:key,state:"COMPLETE",requirement:"生成初稿",billing:"committed",
+  savePending:false,savedSkillId:null,purpose:"chat-text",draft};
+ const starts:string[]=[];
+ const request=vi.mocked(requestAIWorkbench);
+ request.mockImplementation(async args=>{
+  if(args.route==="skill-authoring-list")return {drafts:revise?[completed]:[]};
+  if(args.route==="skill-authoring-catalog")return {skill:selected,ready:true};
+  if(args.route==="skill-authoring-start" && args.key) {
+   starts.push(args.key);
+   const base=revise?completed:{...completed,key:args.key,revision:args.key};
+   if(starts.length===1)return {...base,generationKey:args.key,state:"FAILED",billing:"released",draft:revise?draft:null};
+   return {...base,generationKey:args.key,revision:args.key,draft:{...draft,instructions:"成功的新规则"}};
+  }
+  return {valid:true};
+ });
+ try {
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  render(<QueryClientProvider client={client}><GeneralSkillAuthoring scope={scope} memberId="member" authorizationKey="member"
+   conversation={conversation} selected={selected} expectedVersion={null} expectedDigest={null} initialRequirement="编写整理规则" onClose={vi.fn()}/></QueryClientProvider>);
+  if (revise) {
+   fireEvent.click(await screen.findByRole("button",{name:"原草稿"}));
+   fireEvent.change(screen.getByLabelText("正文"),{target:{value:"保留手工修改"}});
+   fireEvent.change(screen.getByLabelText("让 Chat 修改"),{target:{value:"核对商品型号"}});
+  }
+  const button=()=>screen.getByRole("button",{name:revise?"生成修改":"生成草稿"});
+  await waitFor(()=>expect(button()).toBeEnabled());
+  fireEvent.click(button());
+  await screen.findByText(/本次未能生成草稿/);
+  if (revise) {
+   expect(screen.getByLabelText("正文")).toHaveValue("保留手工修改");
+   expect(screen.getByLabelText("让 Chat 修改")).toHaveValue("核对商品型号");
+  } else {
+   expect(screen.getByLabelText("技能需求")).toHaveValue("编写整理规则");
+  }
+  await waitFor(()=>expect(button()).toBeEnabled());
+  fireEvent.click(button());
+  await waitFor(()=>expect(screen.getByLabelText("正文")).toHaveValue("成功的新规则"));
+  expect(starts).toHaveLength(2);
+  expect(starts[0]).not.toBe(starts[1]);
+ } finally {
+  request.mockReset().mockResolvedValue({valid:true});
+ }
+});
+
+it("restores the submitted local edits when the original revision failed while the page was closed", async () => {
+ const scope={userId:"member",organizationId:"store"},conversation="bc3fa5e8-1c73-4795-8626-1f875046e32a";
+ const key="113af868-46dd-4e76-b981-99897177cc82",attempt="3185c862-de1d-4d03-8764-9e3c78a67821";
+ const selected={version:3,name:"创建技能",digest:"d".repeat(64),description:"创建文字技能"};
+ const root={name:"fixture",displayName:"原草稿",description:"整理商品",instructions:"已生成的原规则"};
+ const storage="ai-workbench:skill-generation:"+JSON.stringify([scope.userId,scope.organizationId,"member",conversation]);
+ const input={requirement:"核对商品型号",skillVersion:selected.version,skillDigest:selected.digest,root:key,baseRevision:key,
+  snapshot:{...root,instructions:"保留提交前的手工修改"}};
+ sessionStorage.setItem(storage,JSON.stringify({key:attempt,input}));
+ const request=vi.mocked(requestAIWorkbench);
+ request.mockImplementation(async args=>{
+  if(args.route==="skill-authoring-list")return {drafts:[]};
+  if(args.route==="skill-authoring-catalog")return {skill:selected,ready:true};
+  if(args.route==="skill-authoring-recover-generation")return {key,generationKey:attempt,revision:key,state:"FAILED",
+   requirement:input.requirement,billing:"released",savePending:false,savedSkillId:null,purpose:"chat-text",draft:root};
+  return {valid:true};
+ });
+ try {
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  render(<QueryClientProvider client={client}><GeneralSkillAuthoring scope={scope} memberId="member" authorizationKey="member"
+   conversation={conversation} selected={selected} expectedVersion={null} expectedDigest={null} initialRequirement="" onClose={vi.fn()}/></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button",{name:"核实原生成请求"}));
+  await waitFor(()=>expect(screen.getByLabelText("正文")).toHaveValue("保留提交前的手工修改"));
+  expect(screen.getByLabelText("让 Chat 修改")).toHaveValue("核对商品型号");
+  expect(screen.getByRole("button",{name:"生成修改"})).toBeEnabled();
+  expect(sessionStorage.getItem(storage)).toBeNull();
+ } finally {
+  sessionStorage.removeItem(storage);
+  request.mockReset().mockResolvedValue({valid:true});
+ }
+});
+
+it.each(["advanced", "saved"] as const)("keeps unapplied edits after the original draft is %s elsewhere", async changed => {
+ const scope={userId:"member",organizationId:"store"},conversation="bc3fa5e8-1c73-4795-8626-1f875046e32a";
+ const key="113af868-46dd-4e76-b981-99897177cc82",attempt="3185c862-de1d-4d03-8764-9e3c78a67821";
+ const otherRevision="29719178-624a-4bca-a32a-9d39934daceae";
+ const selected={version:3,name:"创建技能",digest:"d".repeat(64),description:"创建文字技能"};
+ const current={name:"fixture",displayName:"当前草稿",description:"整理商品",instructions:"另一页面的正文"};
+ const storage="ai-workbench:skill-generation:"+JSON.stringify([scope.userId,scope.organizationId,"member",conversation]);
+ const input={requirement:"核对商品型号",skillVersion:selected.version,skillDigest:selected.digest,root:key,baseRevision:key,
+  snapshot:{...current,instructions:"保留未经保存的编辑"}};
+ sessionStorage.setItem(storage,JSON.stringify({key:attempt,input}));
+ const request=vi.mocked(requestAIWorkbench);
+ request.mockImplementation(async args=>{
+  if(args.route==="skill-authoring-list")return {drafts:[]};
+  if(args.route==="skill-authoring-catalog")return {skill:selected,ready:true};
+  if(args.route==="skill-authoring-recover-generation")return {
+   key,generationKey:attempt,revision:changed==="advanced"?otherRevision:key,state:"FAILED",requirement:input.requirement,
+   billing:"released",savePending:false,savedSkillId:changed==="saved"?otherRevision:null,purpose:"chat-text",draft:current,
+  };
+  return {valid:true};
+ });
+ const tree=()=> <QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>
+  <GeneralSkillAuthoring scope={scope} memberId="member" authorizationKey="member" conversation={conversation} selected={selected}
+   expectedVersion={null} expectedDigest={null} initialRequirement="" onClose={vi.fn()}/>
+ </QueryClientProvider>;
+ try {
+  const first=render(tree());
+  fireEvent.click(await screen.findByRole("button",{name:"核实原生成请求"}));
+  expect((await screen.findByLabelText<HTMLTextAreaElement>("未应用的编辑")).value).toContain("保留未经保存的编辑");
+  expect(screen.queryByRole("button",{name:"生成修改"})).not.toBeInTheDocument();
+  first.unmount();
+  render(tree());
+  expect((await screen.findByLabelText<HTMLTextAreaElement>("未应用的编辑")).value).toContain("保留未经保存的编辑");
+  expect(request.mock.calls.filter(([args])=>args.route==="skill-authoring-recover-generation")).toHaveLength(1);
+  expect(screen.queryByRole("button",{name:"保存并在 Chat 启用"})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"已取回编辑，清除这份副本"}));
+  expect(sessionStorage.getItem(storage)).toBeNull();
+ } finally {
+  sessionStorage.removeItem(storage);
+  request.mockReset().mockResolvedValue({valid:true});
+ }
 });

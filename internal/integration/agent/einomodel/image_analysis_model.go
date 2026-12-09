@@ -31,10 +31,11 @@ type ImageAnalysisModel struct {
 	tools         []commercetool.ToolRef
 	freshIdentity func(context.Context) (authidentity.AuthenticatedIdentity, error)
 	source        ImageAnalysisSource
+	readPoints    func(context.Context, agent.ExecutionIdentity) (int64, error)
 }
 
-func NewImageAnalysisModel(executor TextExecutor, snapshots SnapshotReader, selectProfile func(context.Context, string) (aicapability.ModelProfile, error), tools []commercetool.ToolRef, freshIdentity func(context.Context) (authidentity.AuthenticatedIdentity, error), source ImageAnalysisSource) (*ImageAnalysisModel, error) {
-	if executor == nil || snapshots == nil || selectProfile == nil || freshIdentity == nil || source == nil {
+func NewImageAnalysisModel(executor TextExecutor, snapshots SnapshotReader, selectProfile func(context.Context, string) (aicapability.ModelProfile, error), tools []commercetool.ToolRef, freshIdentity func(context.Context) (authidentity.AuthenticatedIdentity, error), source ImageAnalysisSource, readPoints func(context.Context, agent.ExecutionIdentity) (int64, error)) (*ImageAnalysisModel, error) {
+	if executor == nil || snapshots == nil || selectProfile == nil || freshIdentity == nil || source == nil || readPoints == nil {
 		return nil, agent.ErrUnavailable
 	}
 	if len(tools) < 1 || len(tools) > 2 {
@@ -47,7 +48,7 @@ func NewImageAnalysisModel(executor TextExecutor, snapshots SnapshotReader, sele
 			return nil, agent.ErrInvalid
 		}
 	}
-	return &ImageAnalysisModel{executor: executor, snapshots: snapshots, selectProfile: selectProfile, tools: append([]commercetool.ToolRef(nil), tools...), freshIdentity: freshIdentity, source: source}, nil
+	return &ImageAnalysisModel{executor: executor, snapshots: snapshots, selectProfile: selectProfile, tools: append([]commercetool.ToolRef(nil), tools...), freshIdentity: freshIdentity, source: source, readPoints: readPoints}, nil
 }
 
 const imageAnalysisSystem = `Inspect only the supplied single image for visible subject, framing/cropping, background and obvious clarity doubts. Return one JSON object, no markdown:
@@ -79,7 +80,7 @@ func (m *ImageAnalysisModel) prepare(ctx context.Context, in agent.ModelInput) (
 	}
 	p.ctx, p.identity = resolved, id
 	s, err := m.snapshots.LoadSnapshot(resolved, agent.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}, in.ConfigurationSnapshotRef)
-	if err != nil || s.Scope != (agent.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}) || s.MemberID != id.MemberID || s.ImageAnalysis == nil ||
+	if err != nil || s.Scope != (agent.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}) || s.MemberID != id.MemberID || s.ImageAnalysis == nil || s.ImageAnalysis.Schema != agentconfig.ImageAnalysisAuthorizedSchema ||
 		s.AgentID != agentconfig.ImageAgentID || s.AgentVersion != agentconfig.ImageAgentVersion || s.Template != nil || s.KnowledgeBaseID != "" ||
 		s.Request.Binding != in.Binding || s.Request.ModeSnapshotRef != in.ModeSnapshotRef || s.Request.PolicyVersion != in.PolicyVersion || s.Request.PromptVersion != in.PromptVersion || s.Request.GoalSummary != in.GoalSummary ||
 		!s.Request.ContextSnapshotRef.Absent() || !s.Request.SkillVersionRef.Absent() || !s.Request.ContentSelection.Absent() || !s.Request.ConfigurationSnapshotRef.Absent() {
@@ -117,25 +118,66 @@ func (m *ImageAnalysisModel) prepare(ctx context.Context, in agent.ModelInput) (
 		return p, agent.ErrInvalid
 	}
 	prompt, err := json.Marshal(struct {
-		Binding   agent.Binding
-		Selection agentconfig.ImageAnalysisConfiguration
-		Evidence  json.RawMessage
-	}{in.Binding, p.analysis, evidence})
+		Binding       agent.Binding
+		Kind, ImageID string
+		Image         aicapability.SingleImageInput
+		Evidence      json.RawMessage
+	}{in.Binding, p.analysis.Kind, p.analysis.ImageID, p.analysis.Image, evidence})
 	if err != nil {
 		return p, agent.ErrInvalid
 	}
 	image := p.analysis.Image
 	p.text = aicapability.TextInputIdentity{OrganizationID: id.OrganizationID, ActorID: id.ActorID, MemberID: id.MemberID, Operation: aicapability.OperationProductImageAnalysis, AgentRunID: in.AgentRunID, Profile: current, System: imageAnalysisSystem, Prompt: string(prompt), Image: &image, ImageContent: append([]byte(nil), content...)}
+	if current.SupportsImageAnalysisAllocation() {
+		if err := m.allocate(&p, s.Request.Limits, in); err != nil {
+			return p, err
+		}
+	}
 	p.quote, err = aicapability.QuoteText(p.text)
+	if errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
+		return p, agent.ErrContentQuoteLimit
+	}
+	if errors.Is(err, aicapability.ErrTextInputLimit) {
+		return p, agent.ErrContentInputLimit
+	}
 	if err != nil {
 		return p, err
 	}
-	p.upper = agent.Quote{Tokens: p.quote.MaximumTokens, CostMicros: p.quote.MaximumCostMicros, Currency: p.quote.Currency, Known: true, Reference: p.quote.InputHash}
-	maximum, err := current.OfficialTariff.ReserveTextMicropoints(p.quote.MaximumTokens-current.MaximumCompletionTokens, current.MaximumCompletionTokens)
-	if err != nil || maximum > p.analysis.MaximumMicropoints || p.upper.Tokens > s.Request.Limits.Tokens || p.upper.CostMicros > s.Request.Limits.CostMicros {
-		return p, agent.ErrUnavailable
+	maximum := p.quote.EffectiveBudget.MaximumMicropoints
+	if p.text.Budget.AllocationVersion == "" {
+		maximum, err = current.OfficialTariff.ReserveTextMicropoints(p.quote.MaximumTokens-current.MaximumCompletionTokens, current.MaximumCompletionTokens)
 	}
+	if err != nil || maximum > p.analysis.MaximumMicropoints || p.quote.MaximumTokens > s.Request.Limits.Tokens || p.quote.MaximumCostMicros > s.Request.Limits.CostMicros {
+		return p, agent.ErrContentQuoteLimit
+	}
+	p.upper = agent.Quote{Tokens: p.quote.MaximumTokens, CostMicros: p.quote.MaximumCostMicros, Currency: p.quote.Currency,
+		Known: true, Reference: p.quote.InputHash, BudgetMicropoints: p.quote.EffectiveBudget.MaximumMicropoints}
 	return p, nil
+}
+
+func (m *ImageAnalysisModel) allocate(p *preparedImageAnalysis, limits agent.Limits, in agent.ModelInput) error {
+	spent := in.UsageBeforeDecision
+	task := aicapability.TextTaskBudget{Tokens: limits.Tokens - spent.Tokens, CostMicros: limits.CostMicros - spent.CostMicros,
+		ModelCalls: limits.ModelCalls - spent.ModelCalls, Currency: limits.Currency}
+	if !task.ValidFor(p.text.Profile) {
+		return agent.ErrContentQuoteLimit
+	}
+	budget := aicapability.TextBudgetRequest{AllocationVersion: aicapability.ImageAnalysisAllocationV1,
+		TokensRemaining: task.Tokens, CostMicrosRemaining: task.CostMicros,
+		PointsRemaining: p.analysis.MaximumMicropoints, ModelCallsRemaining: task.ModelCalls}
+	if in.UpperBound.Known {
+		budget.TokensRemaining = min(budget.TokensRemaining, in.UpperBound.Tokens)
+		budget.CostMicrosRemaining = min(budget.CostMicrosRemaining, in.UpperBound.CostMicros)
+		budget.PointsRemaining = min(budget.PointsRemaining, in.UpperBound.BudgetMicropoints)
+	} else {
+		points, err := m.readPoints(p.ctx, p.identity)
+		if err != nil {
+			return err
+		}
+		budget.PointsRemaining = min(budget.PointsRemaining, points)
+	}
+	p.text.Budget, p.text.TaskBudget = budget, task
+	return nil
 }
 
 func (m *ImageAnalysisModel) Quote(ctx context.Context, in agent.ModelInput) (agent.Quote, error) {

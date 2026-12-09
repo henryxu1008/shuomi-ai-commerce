@@ -65,6 +65,18 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 // projection as the governed model; the read supplied here grants no send.
 func QuoteEstimatedInitialContent(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile,
 	selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest) (aicapability.TextQuote, error) {
+	return quoteInitialContent(identity, binding, profile, selection, goal, workContext, canonicalText, budget, true)
+}
+
+// QuoteKnownEstimatedInitialContent uses the original quote without granting
+// send permission. Its input omits the unknown goal from the planning result.
+func QuoteKnownEstimatedInitialContent(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile,
+	selection reviewproposal.ContentSelection, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest) (aicapability.TextQuote, error) {
+	return quoteInitialContent(identity, binding, profile, selection, "", workContext, canonicalText, budget, false)
+}
+
+func quoteInitialContent(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile,
+	selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest, checkWire bool) (aicapability.TextQuote, error) {
 	if !budget.Capacity.UsesEstimate() || !identity.Valid() || !binding.Valid() || !selection.Valid() || !agent.ValidGoalSummary(goal) ||
 		workContext == nil || !json.Valid(canonicalText) {
 		return aicapability.TextQuote{}, agent.ErrInvalid
@@ -94,7 +106,7 @@ func QuoteEstimatedInitialContent(identity agent.ExecutionIdentity, binding agen
 		System: system, Prompt: string(prompt), Profile: profile, Budget: budget,
 	}
 	quote, err := aicapability.QuoteText(input)
-	if err == nil {
+	if err == nil && checkWire {
 		err = governed.CheckDynamicResponsesWire(input, quote)
 	}
 	return quote, err
@@ -216,20 +228,14 @@ func ContentTextBudget(capacity aicapability.TextCapacityEvidence, limits agent.
 		spent.Tokens < 0 || spent.Tokens >= limits.Tokens || spent.CostMicros < 0 || spent.CostMicros >= limits.CostMicros || points <= 0 {
 		return aicapability.TextBudgetRequest{}, aicapability.ErrTextBudgetInsufficient
 	}
-	var low, high int64
-	switch {
-	case selection.DescriptionOnly(), selection.TitleOnly():
-		low, high = 128, 768
-	case selection.SellingPointsOnly() && selection.SellingPointsCount >= 1 && selection.SellingPointsCount <= 2:
-		count := int64(selection.SellingPointsCount)
-		low, high = 96*count, 384*count
-	default:
+	if !selection.DescriptionOnly() && !selection.TitleOnly() &&
+		!(selection.SellingPointsOnly() && selection.SellingPointsCount >= 1 && selection.SellingPointsCount <= 2) {
 		return aicapability.TextBudgetRequest{}, aicapability.ErrTextCapacityUnknown
 	}
 	return aicapability.TextBudgetRequest{
-		Capacity: capacity, MinimumOutput: low, DesiredOutput: high,
+		AllocationVersion: aicapability.QualifiedTextAllocationV1, Capacity: capacity,
 		TokensRemaining: limits.Tokens - spent.Tokens, CostMicrosRemaining: limits.CostMicros - spent.CostMicros,
-		PointsRemaining: points,
+		PointsRemaining: points, ModelCallsRemaining: limits.ModelCalls - spent.ModelCalls,
 	}, nil
 }
 

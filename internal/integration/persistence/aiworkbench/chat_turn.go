@@ -14,7 +14,7 @@ import (
 
 func decodeTurn(raw []byte) (aiworkbench.ChatTurnEnvelope, error) {
 	var envelope aiworkbench.ChatTurnEnvelope
-	if len(raw) == 0 || len(raw) > 98304 || json.Unmarshal(raw, &envelope) != nil || envelope.Version != 1 || envelope.Input.Content == "" || len(envelope.Input.Content) > 8192 {
+	if len(raw) == 0 || len(raw) > 98304 || json.Unmarshal(raw, &envelope) != nil || !envelope.ValidBudgetContract() || envelope.Input.Content == "" || len(envelope.Input.Content) > 8192 {
 		return envelope, aiworkbench.ErrInvalid
 	}
 	if envelope.Input.CreatorOnly && (envelope.Input.Skill != nil || envelope.Input.Revision != nil) {

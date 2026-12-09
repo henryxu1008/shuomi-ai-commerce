@@ -48,10 +48,24 @@ func TestEstimatedTextQwenKeepsFullProductContext(t *testing.T) {
 	testProductAgentOwners(t, "own content chat qwen daily estimated budget")
 }
 
+func TestBailianStrictSharedPlanningOutgrowsRetiredProfile(t *testing.T) {
+	testProductAgentOwners(t, "own content chat qwen shared planning dynamic budget")
+}
+
+func TestIssue1783GenerationAdmissionHTTP(t *testing.T) {
+	for _, scope := range []string{"ordinary", "project"} {
+		t.Run(scope, func(t *testing.T) {
+			testProductAgentOwnersWithPlanning(t, "own content chat", nil, func(settings *ProductAgentDependencies, calls *atomic.Int32) func(testing.TB, string) {
+				configureOfficialDynamicProductFixture(t, settings, calls, true)
+				return nil
+			})
+		})
+	}
+}
 func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32, estimated bool) {
 	t.Helper()
 	ctx, now := context.Background(), time.Now().UTC()
-	const organization, outputCap = "B", 260
+	const organization, outputCap = "B", 500
 	const model, channel = credential.OpenAIResponsesModel, credential.OfficialOpenAIChannel
 	plan, content := aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision
 	contentAnchor := settings.ContentTextPolicies[organization]
@@ -97,6 +111,9 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 	}}
 	if estimated {
 		evidence := &f.platform.OpenAITextEvidence[0].TextCapacity
+		if strings.HasSuffix(t.Name(), "Issue1783GenerationAdmissionHTTP/project") {
+			evidence.InputTokens = 10_000
+		}
 		evidence.BillingFraming = 0
 		evidence.EstimatePolicy = aicapability.TextEstimatePolicy{Version: "fixture-risk-v1", Scope: "fixture-official-route", HoldMicropoints: 2_000_000, InputMarginBPS: 1000}
 		require.NoError(t, settings.PointAccountingDB.Exec(`INSERT INTO saas_model_text_risk_controls
@@ -133,6 +150,10 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 		}
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
 		require.Equal(t, model, wire.Model)
+		if strings.Contains(wire.Input, "Plan an English title for the selected product in this step.") ||
+			len(wire.Text) == 0 && strings.Contains(wire.Input, "Draft one English title from saved facts") {
+			require.EqualValues(t, outputCap, wire.MaxOutput)
+		}
 		var answer string
 		actualOutput := int64(45)
 		switch {
@@ -140,6 +161,9 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			require.EqualValues(t, outputCap, wire.MaxOutput)
 			require.JSONEq(t, aicapability.ProjectSellingPointsFormat(plan), string(wire.Text))
 			answer = `{"decision":{"mode":"READY","count":"ONE"}}`
+			if strings.HasSuffix(t.Name(), "Issue1783GenerationAdmissionHTTP/project") {
+				answer = `{"decision":{"mode":"READY","count":"TWO"}}`
+			}
 			if estimated && strings.Contains(wire.Input, "Draft 2 English") {
 				answer = `{"decision":{"mode":"READY","count":"TWO"}}`
 			}
@@ -149,7 +173,10 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			if estimated && sharedPlanningFixtureLatestMessage(t, wire.Input) == "Fixture retired planning failure" {
 				answer = `{"mode":"READY","count":1,"text":"Retired required summary"}`
 			}
-			if estimated {
+			if estimated && strings.HasSuffix(t.Name(), "Issue1783GenerationAdmissionHTTP/project") {
+				require.Contains(t, wire.Input, "rivet-01")
+				require.Contains(t, wire.Input, "rivet-30")
+			} else if estimated {
 				require.Contains(t, wire.Input, "bottle-metal-600")
 			}
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_content"`):
@@ -186,10 +213,22 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			}
 		case len(wire.Text) != 0:
 			require.JSONEq(t, aicapability.ProductPlanningTextFormat, string(wire.Text))
+			if strings.HasSuffix(t.Name(), "Issue1783GenerationAdmissionHTTP/ordinary") {
+				require.Contains(t, wire.Input, "rivet-01")
+				require.Contains(t, wire.Input, "rivet-30")
+			}
 			answer = `{"mode":"READY","text":"Draft one English title from saved facts"}`
 			if sharedPlanningFixtureLatestMessage(t, wire.Input) == "Ask which verified title fact to use" {
 				answer = `{"mode":"CLARIFY","text":"Which verified detail should I use?"}`
 			}
+		case strings.HasSuffix(t.Name(), "Issue1783GenerationAdmissionHTTP/ordinary"):
+			for i := 1; i <= 30; i++ {
+				require.Contains(t, wire.Input, fmt.Sprintf("rivet-%02d", i))
+			}
+			require.Contains(t, wire.Input, "304不锈钢")
+			body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
+			require.NoError(t, err)
+			answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, "description")
 		case strings.Contains(wire.Input, `"History":null`):
 			answer = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
 		default:

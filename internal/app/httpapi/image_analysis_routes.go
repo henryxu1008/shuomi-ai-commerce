@@ -55,7 +55,7 @@ func imageAnalysisRoutes(a *imageAnalysisApplication) []httproute.Descriptor {
 		{"/api/v1/workbench/supply-preparations/sources/:source_id/images/analysis", "source_id", "collection"},
 		{"/api/v1/workbench/collections/items/:item_id/images/analysis", "item_id", "own_product"},
 	} {
-		for _, action := range []struct{ method, suffix, name string }{{"GET", "", "sources"}, {"GET", "/runs", "recent"}, {"POST", "/prepare", "prepare"}, {"GET", "/by-key/:request_key", "read"}, {"POST", "/by-key/:request_key/confirm", "confirm"}} {
+		for _, action := range []struct{ method, suffix, name string }{{"GET", "", "sources"}, {"GET", "/runs", "recent"}, {"POST", "/prepare", "prepare"}, {"GET", "/by-key/:request_key", "read"}, {"GET", "/by-key/:request_key/preview", "preview"}, {"POST", "/by-key/:request_key/confirm", "confirm"}} {
 			owner, action := owner, action
 			out = append(out, httproute.Descriptor{Method: action.method, Path: owner.base + action.suffix, Module: "product-image-analysis", Permission: authz.PermissionWorkbenchAgentUse, AuthPolicy: httproute.AuthPolicyVerifiedIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite, RequestTimeout: 2 * time.Minute, Handler: func(c *gin.Context) {
 				if a == nil {
@@ -150,6 +150,17 @@ func imageAnalysisRoutes(a *imageAnalysisApplication) []httproute.Descriptor {
 				}
 				if snapshot.Request.Binding.ContextKind != owner.kind || snapshot.Request.Binding.ContextID != id {
 					writeProductAgentError(c, agentconfig.ErrConflict)
+					return
+				}
+				if action.name == "preview" {
+					content, err := a.sources.ReadAnalysisPreview(ctx, snapshot)
+					if err != nil {
+						writeProductAgentError(c, err)
+						return
+					}
+					c.Header("Cache-Control", "private, no-store")
+					c.Header("X-Content-Type-Options", "nosniff")
+					c.Data(http.StatusOK, snapshot.ImageAnalysis.Image.MediaType, content)
 					return
 				}
 				if action.name == "confirm" {

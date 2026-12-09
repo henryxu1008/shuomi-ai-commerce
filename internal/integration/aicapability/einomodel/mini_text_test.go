@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/stretchr/testify/require"
 )
 
@@ -159,5 +160,151 @@ func TestOpenAIMiniTextRejectsUnboundedOrExtraWire(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			require.False(t, validBoundedOpenAITextWire([]byte(changed), aicapability.SingleImageMiniModel, 512))
 		})
+	}
+}
+
+func TestOfficialMiniAllocatesWithinFrozenTextBudget(t *testing.T) {
+	const endpoint = "https://api.openai.com/v1"
+	for _, billing := range []aicapability.ModelBillingMode{aicapability.ModelPlatformPoints, aicapability.ModelUsageOnly} {
+		t.Run(string(billing), func(t *testing.T) {
+			profile := testTextProfile(endpoint)
+			profile.BillingMode = billing
+			profile.ProviderID, profile.ModelID, profile.Currency = "openai", aicapability.SingleImageMiniModel, "CNY"
+			profile.ConnectionID = aicapability.ScopedCommandID("uc-", "fixture", "org", "actor", "mini")
+			profile.AdapterPolicyVersion, profile.UsageMappingVersion = OpenAIMiniTextAdapterPolicy, "openai-text-v1"
+			profile.OfficialTariff.Model, profile.OfficialTariff.Channel = profile.ModelID, "openai-direct"
+			if billing == aicapability.ModelUsageOnly {
+				profile.Currency, profile.CostPricingVersion = "", ""
+				profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = 0, 0
+				profile.OfficialTariff = aicapability.OfficialModelTariff{}
+			}
+			input := aicapability.TextInputIdentity{
+				OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: aicapability.OperationAIWorkbenchChatPlan,
+				InvocationID: "fixture", System: "system", Prompt: "prompt", Profile: profile,
+			}
+			full, err := aicapability.QuoteText(input)
+			require.NoError(t, err)
+			inputBound := full.MaximumTokens - profile.MaximumCompletionTokens
+			input.TaskBudget = aicapability.TextTaskBudget{
+				Tokens: inputBound + 20, CostMicros: full.MaximumCostMicros, ModelCalls: 1, Currency: profile.Currency,
+			}
+			input.Budget = aicapability.MiniTextBudget(profile, input.TaskBudget.Tokens, input.TaskBudget.CostMicros, 1, 1_000_000)
+			quote, err := aicapability.QuoteText(input)
+			require.NoError(t, err, "the real remaining budget can fit a smaller output")
+			require.EqualValues(t, 20, quote.EffectiveBudget.OutputTokens)
+			require.EqualValues(t, inputBound+20, quote.MaximumTokens)
+
+			ledger, sends := &recordingLedger{}, 0
+			executor := &Executor{
+				Ledger: ledger, Admission: NewBoundedAdmission(),
+				Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+					return QualifiedRoute{Profile: profile, Endpoint: endpoint, APIKey: "fixture-only"}, nil
+				},
+				Authorize:           func(context.Context, aicapability.TextInputIdentity) error { return nil },
+				AuthorizeInvocation: func(context.Context, aicapability.InvocationRecord) error { return nil },
+				BaseTransport: imageFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					sends++
+					var wire struct {
+						Maximum int64 `json:"max_completion_tokens"`
+					}
+					require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
+					require.EqualValues(t, 20, wire.Maximum)
+					return singleImageResponse(), nil
+				}),
+			}
+			_, err = executor.Generate(context.Background(), input, quote, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, sends)
+			require.Equal(t, billing != aicapability.ModelUsageOnly, ledger.reserved)
+			require.Len(t, ledger.records, 2)
+			require.EqualValues(t, 20, ledger.records[1].MaximumCompletionTokens)
+
+			input.InvocationID = "pending-mini-fixture"
+			pending := &recordingLedger{}
+			executor.Ledger = pending
+			executor.BaseTransport = imageFixtureTransport(func(*http.Request) (*http.Response, error) {
+				sends++
+				return nil, errors.New("fixture response lost after handoff")
+			})
+			_, err = executor.Generate(context.Background(), input, quote, nil)
+			require.ErrorIs(t, err, ErrOutcomeUnknown)
+			_, err = executor.Generate(context.Background(), input, quote, nil)
+			require.ErrorIs(t, err, ErrOutcomeUnknown)
+			require.Equal(t, 2, sends, "same pending invocation must not send a second time")
+			require.Equal(t, billing != aicapability.ModelUsageOnly, pending.reserved)
+			require.EqualValues(t, 20, pending.records[0].MaximumCompletionTokens)
+			require.Equal(t, aicapability.InvocationDispatched, pending.records[0].Outcome)
+			input.Profile.AdapterPolicyVersion = RegisteredCompatibleMiniPolicy
+			_, err = aicapability.QuoteText(input)
+			require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
+		})
+	}
+}
+
+func TestOfficialMiniPurposeRechecksPlatformSpendAtHandoff(t *testing.T) {
+	for _, operation := range []aicapability.Operation{aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchSkillAuthoring} {
+		t.Run(string(operation), func(t *testing.T) { testMiniPurposeSpendAtHandoff(t, operation) })
+	}
+}
+
+func testMiniPurposeSpendAtHandoff(t *testing.T, operation aicapability.Operation) {
+	const endpoint = aicapability.OfficialOpenAITextEndpoint
+	p := testTextProfile(endpoint)
+	p.ProviderID, p.ModelID, p.Currency = "openai", aicapability.SingleImageMiniModel, "CNY"
+	p.BillingMode = aicapability.ModelPlatformPoints
+	p.ConnectionID = aicapability.ScopedCommandID("uc-", "fixture", "org", "actor", "store-route")
+	p.AdapterPolicyVersion, p.UsageMappingVersion = OpenAIMiniTextAdapterPolicy, "openai-text-v1"
+	p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.OfficialOpenAIChannel
+	input := aicapability.TextInputIdentity{
+		OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: operation,
+		InvocationID: "purpose-spend", System: "system", Prompt: "prompt", Profile: p,
+	}
+	whole, err := aicapability.QuoteText(input)
+	require.NoError(t, err)
+	input.TaskBudget = aicapability.TextTaskBudget{Tokens: whole.MaximumTokens, CostMicros: whole.MaximumCostMicros, ModelCalls: 1, Currency: p.Currency}
+	input.Budget = aicapability.MiniTextBudget(p, input.TaskBudget.Tokens, input.TaskBudget.CostMicros, 1, 1_000_000)
+	quote, err := aicapability.QuoteText(input)
+	require.NoError(t, err)
+
+	route := QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: p, Endpoint: endpoint, APIKey: "fixture-only"}
+	route.TextPurposeSpendLimits.MaximumCostMicros = quote.MaximumCostMicros
+	ledger, sends := &recordingLedger{}, 0
+	executor := &Executor{
+		Ledger: ledger, Admission: NewBoundedAdmission(),
+		Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
+		Resolve:   func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) { return route, nil },
+		BaseTransport: imageFixtureTransport(func(*http.Request) (*http.Response, error) {
+			sends++
+			return singleImageResponse(), nil
+		}),
+	}
+	_, err = executor.GenerateWithGate(context.Background(), input, quote, nil, func(context.Context) (func(), error) {
+		require.True(t, ledger.reserved, "zero extra point cap allows the original admission")
+		route.TextPurposeSpendLimits.MaximumMicropoints = quote.EffectiveBudget.MaximumMicropoints - 1
+		return nil, nil
+	})
+	require.ErrorIs(t, err, ErrNoDispatchReleased)
+	require.Zero(t, sends)
+	require.Len(t, ledger.records, 2)
+	require.Equal(t, quote.InputHash, ledger.records[1].InputHash)
+	require.Equal(t, aicapability.InvocationFailed, ledger.records[1].Outcome)
+
+	input.InvocationID = "cost-cut-before-claim"
+	executor.Ledger = &recordingLedger{}
+	route.TextPurposeSpendLimits.MaximumMicropoints = 0
+	route.TextPurposeSpendLimits.MaximumCostMicros--
+	_, err = executor.Generate(context.Background(), input, quote, nil)
+	require.ErrorIs(t, err, ErrNotDispatched)
+	require.Empty(t, executor.Ledger.(*recordingLedger).records)
+	require.Zero(t, sends)
+
+	if operation == aicapability.OperationAIWorkbenchSkillAuthoring {
+		input.TaskBudget, input.Budget = aicapability.TextTaskBudget{}, aicapability.TextBudgetRequest{}
+		points, err := p.OfficialTariff.ReserveTextMicropoints(whole.MaximumTokens-p.MaximumCompletionTokens, p.MaximumCompletionTokens)
+		require.NoError(t, err)
+		route.TextPurposeSpendLimits = aicapability.TextPurposeSpendLimits{MaximumCostMicros: whole.MaximumCostMicros, MaximumMicropoints: points}
+		require.True(t, miniPurposeAdmitted(route, input, whole))
+		route.TextPurposeSpendLimits.MaximumMicropoints--
+		require.False(t, miniPurposeAdmitted(route, input, whole), "a fixed authoring quote must count the original paid reservation")
 	}
 }

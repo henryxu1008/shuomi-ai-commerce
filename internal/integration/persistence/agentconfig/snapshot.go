@@ -100,10 +100,21 @@ func snapshotViewWithTextCheck(row snapshotRow, checkText func(agentconfig.Snaps
 			return v, agentconfig.ErrUnavailable
 		}
 		model, err := aicapability.DecodeTextProfileSnapshot(payload.ExecutionModelProfile)
-		if err != nil || !model.Capacity.Valid() || !validDynamicContentConfiguration(v.AgentID, v.Request, model.Capacity) {
+		if err != nil {
+			return v, agentconfig.ErrUnavailable
+		}
+		if model.AllocationVersion == aicapability.MiniTextAllocationV1 {
+			if !validMiniTextAllocation(v.AgentID, v.Request, model.Profile) || v.Template != nil || v.KnowledgeBaseID != "" {
+				return v, agentconfig.ErrUnavailable
+			}
+		} else if !model.Capacity.Valid() || !validDynamicContentConfiguration(v.AgentID, v.Request, model.Capacity) {
+			return v, agentconfig.ErrUnavailable
+		}
+		if model.AllocationVersion != "" && model.EstimateApproval != v.Request.EstimatedTextApproval {
 			return v, agentconfig.ErrUnavailable
 		}
 		v.ExecutionModelProfile, v.DynamicTextCapacity = model.Profile, model.Capacity
+		v.TextAllocationVersion, v.FrozenTextBudget = model.AllocationVersion, model.FrozenExecutionBudget
 	}
 	if v.ImageAnalysis != nil {
 		violations, err := strict.UnmarshalStrict(row.Payload, &v, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
@@ -131,6 +142,13 @@ func validDynamicContentConfiguration(id string, request agent.Request, capacity
 		(request.ContentSelection.DescriptionOnly() ||
 			request.ContentSelection.TitleOnly() && (!capacity.UsesEstimate() || request.BudgetVersion == aicapability.AuthorizedTextBudgetVersion) ||
 			request.ContentSelection.SellingPointsOnly() && agentconfig.SharedProjectSellingPoints(request))
+}
+
+func validMiniTextAllocation(agentID string, request agent.Request, profile aicapability.ModelProfile) bool {
+	return agentID == agentconfig.ContentAgentID && profile.SupportsMiniTextAllocation() &&
+		request.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion && request.WorkbenchContextRef.Valid() &&
+		request.Binding.ContextKind == "own_product" && request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() &&
+		request.EstimatedTextApproval == "" && (request.ContentSelection.TitleOnly() || request.ContentSelection.DescriptionOnly())
 }
 
 // Only the storage reader accepts the finite historical material tuples. The
@@ -193,7 +211,7 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 	if c.ImageAnalysis != nil {
 		frozen := *c.ImageAnalysis
 		c.ImageAnalysis = &frozen
-		if !frozen.Valid(c) {
+		if frozen.Schema != agentconfig.ImageAnalysisAuthorizedSchema || !frozen.Valid(c) {
 			return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 		}
 	}
@@ -222,7 +240,13 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	if !validProjectSellingPointsConfiguration(c.AgentID, c.Request, c.ExecutionModelProfile, c.KnowledgeBaseID, c.Template) ||
-		!validDynamicContentConfiguration(c.AgentID, c.Request, c.DynamicTextCapacity) {
+		!validDynamicContentConfiguration(c.AgentID, c.Request, c.DynamicTextCapacity) ||
+		(c.DynamicTextCapacity != (aicapability.TextCapacityEvidence{})) != (c.TextAllocationVersion == aicapability.QualifiedTextAllocationV1) ||
+		c.DynamicTextCapacity.UsesEstimate() && !c.FrozenTextBudget.FitsRemaining(c.Request.Limits.Tokens, c.Request.Limits.CostMicros, c.Request.Limits.ModelCalls) ||
+		c.TextAllocationVersion == aicapability.MiniTextAllocationV1 &&
+			(!validMiniTextAllocation(c.AgentID, c.Request, c.ExecutionModelProfile) || c.Template != nil || c.KnowledgeBaseID != "") ||
+		c.TextAllocationVersion != "" && c.TextAllocationVersion != aicapability.MiniTextAllocationV1 &&
+			c.TextAllocationVersion != aicapability.QualifiedTextAllocationV1 {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	if c.AgentID == agentconfig.ContentAgentID {
@@ -255,13 +279,15 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		KnowledgeBaseID                string
 		ExecutionModelProfile          aicapability.ModelProfile
 		DynamicTextCapacity            aicapability.TextCapacityEvidence `json:",omitzero"`
+		TextAllocationVersion          string                            `json:",omitempty"`
+		FrozenTextBudget               aicapability.TextBudgetRequest    `json:",omitzero"`
 		EstimatedTextApproval          string                            `json:",omitempty"`
 		MemberID, ExpectedModeRevision string
 		ContentSelection               reviewproposal.ContentSelection         `json:",omitzero"`
 		SkillVersionRef                agent.SkillVersionRef                   `json:",omitzero"`
 		ScriptDescriptor               agent.ScriptDescriptor                  `json:",omitzero"`
 		ImageAnalysis                  *agentconfig.ImageAnalysisConfiguration `json:",omitempty"`
-	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.DynamicTextCapacity, c.Request.EstimatedTextApproval, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
+	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.DynamicTextCapacity, c.TextAllocationVersion, c.FrozenTextBudget, c.Request.EstimatedTextApproval, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
 	if e != nil {
 		return agentconfig.Snapshot{}, e
 	}
@@ -335,10 +361,15 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 			request.RuntimeVersion = agent.RuntimeADKFixedReadV2
 			request.Limits.ModelCalls = 1
 		}
-		result = agentconfig.Snapshot{ID: uuid.NewString(), Scope: c.Scope, MemberID: c.MemberID, ExpectedModeRevision: c.ExpectedModeRevision, AgentID: c.AgentID, AgentVersion: c.AgentVersion, KnowledgeBaseID: c.KnowledgeBaseID, Epoch: decimal(a.ActivationEpoch), AgentRevision: decimal(a.Revision), Template: c.Template, Request: request, ExecutionModelProfile: c.ExecutionModelProfile, DynamicTextCapacity: c.DynamicTextCapacity, ImageAnalysis: c.ImageAnalysis}
+		result = agentconfig.Snapshot{ID: uuid.NewString(), Scope: c.Scope, MemberID: c.MemberID, ExpectedModeRevision: c.ExpectedModeRevision, AgentID: c.AgentID, AgentVersion: c.AgentVersion, KnowledgeBaseID: c.KnowledgeBaseID, Epoch: decimal(a.ActivationEpoch), AgentRevision: decimal(a.Revision), Template: c.Template, Request: request, ExecutionModelProfile: c.ExecutionModelProfile, DynamicTextCapacity: c.DynamicTextCapacity,
+			TextAllocationVersion: c.TextAllocationVersion, FrozenTextBudget: c.FrozenTextBudget, ImageAnalysis: c.ImageAnalysis}
 		var snapshotPayload any = result
-		if c.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) {
-			model, err := (aicapability.TextProfileSnapshot{Profile: c.ExecutionModelProfile, Capacity: c.DynamicTextCapacity}).Encode()
+		if c.TextAllocationVersion != "" {
+			model, err := (aicapability.TextProfileSnapshot{
+				Version: request.BudgetVersion, Profile: c.ExecutionModelProfile, Capacity: c.DynamicTextCapacity,
+				AllocationVersion: c.TextAllocationVersion, FrozenExecutionBudget: c.FrozenTextBudget,
+				EstimateApproval: request.EstimatedTextApproval,
+			}).Encode()
 			if err != nil {
 				return err
 			}
@@ -466,6 +497,7 @@ func (s *Store) Match(ctx context.Context, c agentconfig.StartCommand, ref agent
 		ImageAnalysis    *agentconfig.ImageAnalysisConfiguration `json:",omitempty"`
 	}{c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
 	if a != b || snap.AgentID != c.AgentID || snap.AgentVersion != c.AgentVersion || snap.Request.Key != c.Request.Key || snap.MemberID != c.MemberID || snap.ExpectedModeRevision != c.ExpectedModeRevision || snap.DynamicTextCapacity != c.DynamicTextCapacity ||
+		snap.TextAllocationVersion != c.TextAllocationVersion || snap.FrozenTextBudget != c.FrozenTextBudget ||
 		snap.Request.EstimatedTextApproval != c.Request.EstimatedTextApproval || !snap.Request.ModeSnapshotRef.Valid() {
 		return snap, agentconfig.ErrConflict
 	}

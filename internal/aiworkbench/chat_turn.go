@@ -41,12 +41,37 @@ func (b *ChatTurnAuthoringBinding) Allows(profileDigest string, maximumPoints in
 
 // ChatTurnEnvelope is frozen once at admission. A replay does not reload the
 // available catalog or replace the explicitly selected version.
+const ChatTurnSharedBudgetVersion = 2
+
 type ChatTurnEnvelope struct {
-	Version      int                       `json:"version"`
-	Input        ChatTurnInput             `json:"input"`
-	Creator      *ChatSkillReference       `json:"creator,omitempty"`
-	Authoring    *ChatTurnAuthoringBinding `json:"authoring,omitempty"`
-	GeneralScope bool                      `json:"generalScope"`
+	Version      int                         `json:"version"`
+	Input        ChatTurnInput               `json:"input"`
+	Creator      *ChatSkillReference         `json:"creator,omitempty"`
+	Authoring    *ChatTurnAuthoringBinding   `json:"authoring,omitempty"`
+	GeneralScope bool                        `json:"generalScope"`
+	TaskBudget   aicapability.TextTaskBudget `json:"taskBudget,omitzero"`
+}
+
+func (e ChatTurnEnvelope) ValidBudgetContract() bool {
+	switch e.Version {
+	case 1:
+		return e.TaskBudget == (aicapability.TextTaskBudget{})
+	case ChatTurnSharedBudgetVersion:
+		if e.TaskBudget.Tokens <= 0 || e.TaskBudget.ModelCalls <= 0 ||
+			(e.Creator == nil) != (e.Authoring == nil) ||
+			e.Input.Skill != nil && (e.Creator == nil || *e.Input.Skill != *e.Creator) ||
+			e.Input.Skill == nil && e.Creator != nil && e.TaskBudget.ModelCalls < 2 {
+			return false
+		}
+		billing := aicapability.ModelUsageOnly
+		if e.TaskBudget.Currency != "" {
+			billing = aicapability.ModelPlatformPoints
+		}
+		return (e.Authoring == nil || e.Authoring.BillingMode == billing) &&
+			e.TaskBudget.ValidFor(aicapability.ModelProfile{BillingMode: billing, Currency: e.TaskBudget.Currency})
+	default:
+		return false
+	}
 }
 
 // ParseDecision applies the frozen allow-list to both live output and receipts.

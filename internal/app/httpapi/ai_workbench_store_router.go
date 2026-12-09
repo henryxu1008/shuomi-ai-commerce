@@ -2,8 +2,8 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -38,6 +38,10 @@ func (g gatedStoreRouteText) Generate(ctx context.Context, input aicapability.Te
 		}
 		if err := authorize(gateCtx, g.command.Scope, g.command.ConversationID, g.command.MemberID); err != nil {
 			return err
+		}
+		if input.Operation == aicapability.OperationAIWorkbenchStoreRoute &&
+			(!g.router.allowed[g.command.Scope.OrganizationID] || !textTaskBudget(g.router.app.agent.config.Limits, input.Profile).Covers(quote)) {
+			return governed.ErrNotDispatched
 		}
 		return g.router.app.store.VerifyStoreRouteDispatch(gateCtx, g.command)
 	}
@@ -74,17 +78,37 @@ func (p *workbenchStoreRouter) Admit(ctx context.Context, scope aiworkbench.Scop
 		return aiworkbench.StoreRouteRequest{}, aiworkbench.ErrUnavailable
 	}
 	profile := route.Profile
-	// Fail before T0 if the current route cannot form the approved envelope;
-	// the final calculation repeats with the owner-assigned invocation ID.
-	if _, err = einorouter.Prepare(scope, member, "preflight", content, profile); err != nil {
+	task := textTaskBudget(p.app.agent.config.Limits, profile)
+	snapshot := aicapability.TextProfileSnapshot{Profile: profile}
+	if profile.SupportsMiniTextAllocation() {
+		var points int64
+		if profile.BillingMode != aicapability.ModelUsageOnly {
+			points, err = p.app.agent.availableAgentModelPoints(ctx, agent.ExecutionIdentity{
+				OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
+			})
+			if err != nil {
+				return aiworkbench.StoreRouteRequest{}, aiworkbench.ErrUnavailable
+			}
+			task.CostMicros = min(task.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros)
+			if limit := route.TextPurposeSpendLimits.MaximumMicropoints; limit > 0 {
+				points = min(points, limit)
+			}
+		}
+		snapshot.AllocationVersion = aicapability.MiniTextAllocationV1
+		snapshot.TaskBudget = task
+		snapshot.Budget = aicapability.MiniTextBudget(profile, task.Tokens, task.CostMicros, task.ModelCalls, points)
+	}
+	// Reject before T0. The owner-assigned invocation then freezes the same budget.
+	preflight, err := einorouter.Prepare(scope, member, "preflight", content, snapshot)
+	if err != nil || !task.Covers(preflight.Quote) {
 		return aiworkbench.StoreRouteRequest{}, aiworkbench.ErrUnavailable
 	}
 	return aiworkbench.StoreRouteRequest{Content: content, MemberID: member, Prepare: func(invocation string) (aiworkbench.StoreRoutePrepared, error) {
-		prepared, err := einorouter.Prepare(scope, member, invocation, content, profile)
+		prepared, err := einorouter.Prepare(scope, member, invocation, content, snapshot)
 		if err != nil {
 			return aiworkbench.StoreRoutePrepared{}, err
 		}
-		wire, err := json.Marshal(profile)
+		wire, err := snapshot.Encode()
 		if err != nil {
 			return aiworkbench.StoreRoutePrepared{}, aiworkbench.ErrUnavailable
 		}
@@ -96,11 +120,19 @@ func (p *workbenchStoreRouter) Decide(ctx context.Context, command aiworkbench.S
 	if err := p.Authorize(ctx, command.Scope, command.ConversationID, command.MemberID); err != nil {
 		return aiworkbench.StoreRoute{}, err
 	}
-	var profile aicapability.ModelProfile
-	if json.Unmarshal(command.ModelProfile, &profile) != nil {
+	snapshot, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+	if err != nil {
 		return aiworkbench.StoreRoute{}, aiworkbench.ErrUnavailable
 	}
-	prepared, err := einorouter.Prepare(command.Scope, command.MemberID, command.InvocationID, command.Content, profile)
+	if snapshot.Profile.SupportsMiniTextAllocation() {
+		// An old pending command keeps its original identity for recovery.
+		if snapshot.AllocationVersion != aicapability.MiniTextAllocationV1 || snapshot.TaskBudget == (aicapability.TextTaskBudget{}) {
+			return aiworkbench.StoreRoute{}, governed.ErrNotDispatched
+		}
+	} else if snapshot != (aicapability.TextProfileSnapshot{Profile: snapshot.Profile}) {
+		return aiworkbench.StoreRoute{}, governed.ErrNotDispatched
+	}
+	prepared, err := einorouter.Prepare(command.Scope, command.MemberID, command.InvocationID, command.Content, snapshot)
 	if err != nil || prepared.Quote.InputHash != command.InputHash {
 		return aiworkbench.StoreRoute{}, aiworkbench.ErrUnavailable
 	}

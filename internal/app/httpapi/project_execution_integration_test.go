@@ -186,6 +186,157 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 	}
 	dynamic := route.ProjectSellingPointsReady && route.TextCapacity.Valid()
 	estimated := dynamic && route.TextCapacity.UsesEstimate()
+	if strings.HasPrefix(t.Name(), "TestBailianStrictSharedPlanningOutgrowsRetiredProfile") {
+		path := workbenchChatBase + "/" + strings.TrimPrefix(newLink, "/workbench/ai/chat/")
+		key := uuid.NewString()
+		message := workbenchMessageBody{
+			Content:       "Draft the saved garment title. " + strings.Repeat("Keep all verified SKU and fabric details. ", 57),
+			TaskSelection: &selection, BudgetVersion: aicapability.AuthorizedTextBudgetVersion,
+		}
+		var plan struct{ ProposalID string }
+		require.NoError(t, json.Unmarshal(request("POST", path+"/messages", key, 0, message, 200), &plan))
+		require.NotEmpty(t, plan.ProposalID)
+		require.EqualValues(t, before+1, calls.Load())
+		command, err := chat.store.GetCommand(actor, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, key)
+		require.NoError(t, err)
+		fact, err := chat.agent.config.Ledger.ReadModelInvocation(ctx, "B", command.PlannerInvocationID)
+		require.NoError(t, err)
+		require.Greater(t, fact.MaximumPromptTokens, int64(2400))
+		require.EqualValues(t, 720, fact.MaximumCompletionTokens)
+		var confirmed struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(request("POST", path+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString(), 0, nil, 200), &confirmed))
+		require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
+		var reviewed struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+confirmed.Task.ID+"/review", uuid.NewString(), 0, nil, 200), &reviewed))
+		require.NotEmpty(t, reviewed.Task.ReviewID)
+		require.EqualValues(t, before+2, calls.Load())
+		return
+	}
+	if strings.HasSuffix(t.Name(), "Issue1783GenerationAdmissionHTTP/project") {
+		require.True(t, estimated)
+		target := selection
+		target.Parameters.Title, target.Parameters.Description, target.Parameters.SellingPoints = false, false, true
+		message, err := json.Marshal(workbenchMessageBody{Content: "Draft two English selling points from all the saved bottle specifications.",
+			TaskSelection: &target, BudgetVersion: aicapability.AuthorizedTextBudgetVersion})
+		require.NoError(t, err)
+		path := workbenchChatBase + "/" + strings.TrimPrefix(newLink, "/workbench/ai/chat/") + "/messages"
+		key := uuid.NewString()
+		ledger := snapshotOwnedChannelPointLedger(t, owner)
+		before := calls.Load()
+		code, raw, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, string(message))
+		require.NoError(t, err)
+		require.EqualValues(t, before, calls.Load(), "first provider send must be avoided; HTTP %d %s", code, raw)
+		require.Equal(t, http.StatusRequestEntityTooLarge, code, string(raw))
+		require.JSONEq(t, `{"code":"CONTENT_INPUT_TOO_LARGE","messageAccepted":false}`, string(raw))
+		require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, owner))
+		_, err = chat.store.GetCommand(actor, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, key)
+		require.Error(t, err)
+		return
+	}
+	if dynamic && choose == nil && route.ProductPlanningReady {
+		originalBase := base
+		var copy pc.Receipt
+		require.NoError(t, json.Unmarshal(request("POST", originalBase+"/copy", uuid.NewString(), read(pc.StatusActive).Revision, struct{}{}, 200), &copy))
+		base = ph.Base + "/" + copy.ID
+		control(read(pc.StatusReady), "start", "", []int{0}, 200)
+		active := read(pc.StatusActive)
+		link := control(active, "open", active.Execution.CurrentStepID, nil, 200).Href
+		path := workbenchChatBase + "/" + strings.TrimPrefix(link, "/workbench/ai/chat/")
+		title := selection
+		title.Parameters.Title, title.Parameters.Description, title.Parameters.SellingPoints = true, false, false
+		key := uuid.NewString()
+		message := map[string]any{"content": "Plan an English title for the selected product in this step.", "taskSelection": title}
+		beforeTitle := calls.Load()
+		if estimated {
+			request("POST", path+"/messages", key, 0, message, http.StatusConflict)
+			require.Equal(t, beforeTitle, calls.Load())
+		}
+		message["budgetVersion"] = aicapability.AuthorizedTextBudgetVersion
+		if estimated {
+			preRead := chat.agent.bailianContentPreRead
+			func() {
+				chat.agent.bailianContentPreRead = nil
+				defer func() { chat.agent.bailianContentPreRead = preRead }()
+				rejected := request("POST", path+"/messages", uuid.NewString(), 0, message, http.StatusOK)
+				require.Contains(t, string(rejected), string(aiworkbench.PlanningFailedBeforeDispatch))
+				require.Equal(t, beforeTitle, calls.Load())
+			}()
+		}
+		var result struct{ ProposalID string }
+		raw := request("POST", path+"/messages", key, 0, message, 200)
+		require.NoError(t, json.Unmarshal(raw, &result))
+		require.NotEmpty(t, result.ProposalID, string(raw))
+		checkSharedPlanningCommand(t, actor, chat, key, result.ProposalID, title, route.Profile.ModelID)
+		scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+		command, err := chat.store.GetCommand(actor, scope, key)
+		require.NoError(t, err)
+		planned, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+		require.NoError(t, err)
+		require.Equal(t, route.TextCapacity, planned.Budget.Capacity)
+		legacy := aicapability.TextProfileSnapshot{Profile: planned.Profile, TaskBudget: textTaskBudget(chat.agent.config.Limits, planned.Profile)}
+		legacyCommand := command
+		legacyCommand.ModelProfile, err = legacy.Encode()
+		require.NoError(t, err)
+		legacy, err = aicapability.DecodeTextProfileSnapshot(legacyCommand.ModelProfile)
+		require.NoError(t, err)
+		require.ErrorIs(t, chat.checkPlanningTaskContract(actor, legacyCommand, legacy), aiworkbench.ErrProposalStale)
+		_, err = planner.Decide(actor, legacyCommand, nil)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		require.JSONEq(t, string(raw), string(request("POST", path+"/messages", key, 0, message, 200)))
+		require.Equal(t, beforeTitle+1, calls.Load())
+
+		proposal, err := chat.store.GetProposal(actor, scope, result.ProposalID)
+		require.NoError(t, err)
+		model, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
+		require.NoError(t, err)
+		require.Equal(t, route.TextCapacity, model.Capacity)
+		fact, err := chat.agent.config.Ledger.ReadModelInvocation(actor, scope.OrganizationID, command.PlannerInvocationID)
+		require.NoError(t, err)
+		require.Positive(t, fact.TotalTokens)
+		var task struct{ Task workbenchTaskView }
+		confirm := path + "/proposals/" + result.ProposalID + "/confirm"
+		setPlanProfile := func(snapshot []byte) {
+			t.Helper()
+			result := owner.Exec(`UPDATE ai_workbench.commands SET planner_model_profile = CAST(? AS jsonb)
+				WHERE organization_id = ? AND actor_id = ? AND idempotency_key = ?`,
+				string(snapshot), scope.OrganizationID, scope.ActorID, key)
+			require.NoError(t, result.Error)
+			require.EqualValues(t, 1, result.RowsAffected)
+		}
+		setPlanProfile(legacyCommand.ModelProfile)
+		request("POST", confirm, uuid.NewString(), 0, nil, http.StatusConflict)
+		require.Equal(t, beforeTitle+1, calls.Load())
+		setPlanProfile(command.ModelProfile)
+		confirmKey := uuid.NewString()
+		raw = request("POST", confirm, confirmKey, 0, nil, 200)
+		require.NoError(t, json.Unmarshal(raw, &task))
+		require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.Task.State, task.Task.Reason)
+		require.True(t, task.Task.CanReview)
+		storedTask, err := chat.store.GetTask(actor, scope, task.Task.ID)
+		require.NoError(t, err)
+		projection, err := chat.taskProjectionReader().Read(actor, scope, storedTask)
+		require.NoError(t, err)
+		require.NotNil(t, projection.Run)
+		require.Equal(t, chat.agent.config.Limits.Tokens-int64(fact.TotalTokens), projection.Run.State.Request.Limits.Tokens)
+		if estimated {
+			require.EqualValues(t, 1, projection.Run.State.Request.Limits.ModelCalls)
+		}
+		afterTitle := calls.Load()
+		require.Greater(t, afterTitle, beforeTitle+1)
+		var repeated struct {
+			Task   workbenchTaskView
+			Replay bool
+		}
+		require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, 0, nil, 200), &repeated))
+		require.True(t, repeated.Replay)
+		require.Equal(t, task.Task, repeated.Task)
+		require.Equal(t, afterTitle, calls.Load())
+		var reviewed struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+task.Task.ID+"/review", uuid.NewString(), 0, nil, 200), &reviewed))
+		require.NotEmpty(t, reviewed.Task.ReviewID)
+		base = originalBase
+		before = calls.Load()
+	}
 	if choose != nil || dynamic {
 		func() {
 			originalBase := base
@@ -225,7 +376,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 					firstPath := workbenchChatBase + "/" + strings.TrimPrefix(firstLink, "/workbench/ai/chat/")
 					var planned struct{ ProposalID string }
 					require.NoError(t, json.Unmarshal(request("POST", firstPath+"/messages", uuid.NewString(), 0,
-						map[string]any{"content": "Prepare a title from saved facts", "taskSelection": title}, 200), &planned))
+						map[string]any{"content": "Prepare a title from saved facts", "taskSelection": title, "budgetVersion": aicapability.AuthorizedTextBudgetVersion}, 200), &planned))
 					require.NotEmpty(t, planned.ProposalID)
 					var firstTask struct{ Task workbenchTaskView }
 					require.NoError(t, json.Unmarshal(request("POST", firstPath+"/proposals/"+planned.ProposalID+"/confirm",
@@ -352,6 +503,27 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 					setPlanProfile(command.ModelProfile)
 
 				}
+				if estimated {
+					// Confirm after the real Resource availability has moved in both directions.
+					// The mock transport still requires the originally quoted output on each call.
+					delta := int64(500_000)
+					if count == 2 {
+						delta = -delta
+					}
+					updateAvailable := func(delta int64) {
+						t.Helper()
+						require.NoError(t, owner.Exec(`UPDATE saas_organization_resource_buckets SET available=available+?
+							WHERE organization_id=? AND resource_type='ai_point'`, delta, workbenchScope.OrganizationID).Error)
+						require.NoError(t, owner.Exec(`UPDATE saas_member_ai_point_limits SET monthly_limit=monthly_limit+?
+							WHERE organization_id=? AND member_id=?`, delta, workbenchScope.OrganizationID, command.MemberID).Error)
+					}
+					updateAvailable(delta)
+					defer updateAvailable(-delta)
+					identity := agent.ExecutionIdentity{OrganizationID: workbenchScope.OrganizationID, ActorID: workbenchScope.ActorID, MemberID: command.MemberID}
+					currentPoints, err := chat.agent.availableAgentModelPoints(actor, identity)
+					require.NoError(t, err)
+					require.Equal(t, executionSnapshot.FrozenExecutionBudget.PointsRemaining+delta, currentPoints)
+				}
 				var task struct{ Task workbenchTaskView }
 				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, 0, nil, 200), &task))
 				require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.Task.State, task.Task.Reason)
@@ -362,6 +534,12 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				run, err := chat.taskProjectionReader().Read(actor, workbenchScope, storedTask)
 				require.NoError(t, err)
 				require.NotNil(t, run.Run)
+				if estimated {
+					scope := agent.Scope{OrganizationID: workbenchScope.OrganizationID, ActorID: workbenchScope.ActorID}
+					model, err := chat.agent.configuration.LoadSnapshot(actor, scope, run.Run.State.Request.ConfigurationSnapshotRef)
+					require.NoError(t, err)
+					require.Equal(t, executionSnapshot.FrozenExecutionBudget, model.FrozenTextBudget)
+				}
 				require.Equal(t, frozen.ContentSelection, run.Run.State.Request.ContentSelection)
 				require.True(t, run.Run.State.Request.ManualReviewOnly)
 				require.Equal(t, agent.RuntimeADKV2, run.Run.State.Request.RuntimeVersion)

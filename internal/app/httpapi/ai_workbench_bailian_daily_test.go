@@ -55,6 +55,10 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	planning := settings.ContentTextPolicies["B"]
 	planning.Profile.PromptVersion, planning.Profile.OutputSchemaVersion = "ai-workbench-chat-plan-v4", "ai-workbench-plan-decision-v1"
 	authoring := planning
+	strictShared := strings.HasPrefix(t.Name(), "TestBailianStrictSharedPlanningOutgrowsRetiredProfile")
+	if strictShared {
+		planning.Profile.MaximumPromptTokens, planning.Profile.MaximumCompletionTokens = 2400, 400
+	}
 	authoring.Profile.PromptVersion, authoring.Profile.OutputSchemaVersion = "ai-workbench-skill-authoring-v2", "personal-title-skill-draft-v2"
 	var definitions []qualified.Definition
 	var limits []qualified.BailianTextPurposeLimit
@@ -77,6 +81,10 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			Scope: d.Scope{OrganizationID: "B", Capability: string(candidate.limit.Operation)},
 			Text:  &policy, MaximumCostMicros: 300_000, MaximumMicropoints: candidate.points,
 		})
+	}
+	if strictShared {
+		limits[0].MaximumPromptTokens, limits[0].MaximumCompletionTokens = 5000, 720
+		definitions[0].MaximumMicropoints = 20_000_000
 	}
 	catalog, err := qualified.NewCatalog(definitions)
 	require.NoError(t, err)
@@ -139,6 +147,9 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			ContextTokens: 12000, InputTokens: 10000, OutputTokens: 280, WireBytes: 32 << 10,
 			ContextFraming: 48, BillingFraming: 72, OutputIncludesReasoning: true,
 		}
+	}
+	if strictShared {
+		platform.BailianTextEvidence[0].TextCapacity.OutputTokens = 720
 	}
 	if estimatedBudget {
 		evidence := &platform.BailianTextEvidence[0].TextCapacity
@@ -261,6 +272,26 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			Text                json.RawMessage
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
+		strictFixtureRequest := strictShared && (strings.Contains(wire.Input, "Draft the saved garment description.") ||
+			strings.Contains(wire.Input, "Draft the saved garment title."))
+		if strictFixtureRequest && len(wire.Text) != 0 {
+			require.GreaterOrEqual(t, wire.MaxOutput, 16)
+			require.LessOrEqual(t, wire.MaxOutput, 720)
+			require.JSONEq(t, aicapability.ProductPlanningTextFormat, string(wire.Text))
+			require.Equal(t, "none", wire.Reasoning.Effort)
+			if strings.Contains(wire.Input, "Draft the saved garment description.") {
+				for _, sku := range []string{"fixture-black-m", "fixture-black-l", "fixture-white-m"} {
+					require.Contains(t, wire.Input, sku)
+				}
+			}
+			n := calls.Add(1)
+			answer := `{"mode":"READY","text":"Draft the saved garment title."}`
+			if strings.Contains(wire.Input, "Draft the saved garment description.") {
+				answer = `{"mode":"READY","text":"Draft the saved garment description."}`
+			}
+			result := fmt.Sprintf(`{"id":"daily-plan-%d","model":"qwen4-max","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":180,"output_tokens":45,"total_tokens":225}}`, n, answer)
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(result))}, nil
+		}
 		if dynamicBudget && (strings.Contains(wire.Input, "Plan an English description for the saved crew neck shirt.") || strings.Contains(wire.Input, "Plan an English title for the saved crew neck shirt.")) {
 			require.Equal(t, 280, wire.MaxOutput)
 			wire.MaxOutput = 400 // Reuse the existing planning fixture response.
@@ -428,6 +459,16 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				}
 			}
 		case 500:
+			if strictFixtureRequest {
+				field := "description"
+				if strings.Contains(wire.Input, "Draft the saved garment title.") {
+					field = "title"
+				}
+				body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": wire.Input}}})
+				require.NoError(t, err)
+				answer = ownContentFixtureProposal(t, &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}, field)
+				break
+			}
 			require.Contains(t, wire.Input, "RemainingDecisions")
 			if len(wire.Text) != 0 {
 				onePoint := strings.Contains(wire.Input, "生成一条英文卖点供审核")

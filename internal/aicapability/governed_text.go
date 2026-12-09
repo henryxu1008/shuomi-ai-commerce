@@ -260,9 +260,21 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if err := input.Profile.Validate(); err != nil {
 		return TextQuote{}, err
 	}
+	miniIntentBudget := input.Budget.AllocationVersion == MiniTextAllocationV1 &&
+		(input.Operation == OperationAIWorkbenchChatIntent || input.Operation == OperationAIWorkbenchSkillAuthoring ||
+			input.Operation == OperationAIWorkbenchStoreRoute)
+	miniTextSkill := input.ChatTextSkill && input.Operation == OperationAIWorkbenchChatPlan &&
+		input.Budget.AllocationVersion == MiniTextAllocationV1 && input.Profile.SupportsMiniTextAllocation()
+	chatImageBudget := input.Budget.AllocationVersion == ChatImageAllocationV1
+	imageAnalysisBudget := input.Budget.AllocationVersion == ImageAnalysisAllocationV1
+	if chatImageBudget && (input.Operation != OperationAIWorkbenchChatImages || !input.TaskBudget.ValidFor(input.Profile)) ||
+		imageAnalysisBudget && (input.Operation != OperationProductImageAnalysis || !input.TaskBudget.ValidFor(input.Profile)) {
+		return TextQuote{}, ErrTextEnvelope
+	}
 	if input.TaskBudget != (TextTaskBudget{}) &&
-		(input.Operation != OperationAIWorkbenchChatPlan || input.Budget.Capacity.UsesEstimate() ||
-			!input.TaskBudget.ValidFor(input.Profile) || input.ChatTextSkill || input.Image != nil || len(input.Images) != 0) {
+		(!chatImageBudget && !imageAnalysisBudget && (input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || len(input.Images) != 0) ||
+			input.Budget.Capacity.UsesEstimate() || !input.TaskBudget.ValidFor(input.Profile) ||
+			input.ChatTextSkill && !miniTextSkill || input.Image != nil && !imageAnalysisBudget) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if !validTextFact(input.OrganizationID, 128) ||
@@ -392,7 +404,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += int64(len(BailianSkillAuthoringJSONFormat))
 		wireBound += len(BailianSkillAuthoringJSONFormat)
 	}
-	if input.ChatTextSkill && promptBound > input.Profile.MaximumPromptTokens {
+	if input.ChatTextSkill && !miniTextSkill && promptBound > input.Profile.MaximumPromptTokens {
 		// The model only receives these two strings. The quote's identity fields
 		// and the JSON escaping around the strings are not model input. Keep
 		// the existing framing allowance and leave previously valid quotes intact
@@ -410,7 +422,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += SingleImagePromptTokenBound
 		wireBound += base64.StdEncoding.EncodedLen(image.ByteLength) + len("data:"+image.MediaType+";base64,")
 	}
-	if input.Budget != (TextBudgetRequest{}) {
+	if input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 && !chatImageBudget && !imageAnalysisBudget {
 		quote, err := quoteDynamicText(input, profileDigest, wire, wireBound-len(wire)-framingBytes)
 		if err != nil {
 			return TextQuote{}, err
@@ -419,6 +431,27 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	}
 	if wireBound > input.Profile.MaximumInputBytes || promptBound > input.Profile.MaximumPromptTokens {
 		return TextQuote{}, ErrTextInputLimit
+	}
+	if imageAnalysisBudget {
+		quote, err := quoteImageAnalysis(input, profileDigest, wire, promptBound, int64(wireBound))
+		if err != nil {
+			return TextQuote{}, err
+		}
+		return bindTextTaskBudget(quote, input.TaskBudget)
+	}
+	if chatImageBudget {
+		quote, err := quoteChatImages(input, profileDigest, wire, promptBound, int64(wireBound))
+		if err != nil {
+			return TextQuote{}, err
+		}
+		return bindTextTaskBudget(quote, input.TaskBudget)
+	}
+	if input.Budget.AllocationVersion == MiniTextAllocationV1 {
+		quote, err := quoteMiniText(input, profileDigest, wire, promptBound)
+		if err != nil {
+			return TextQuote{}, err
+		}
+		return bindTextTaskBudget(quote, input.TaskBudget)
 	}
 	sum := sha256.Sum256(wire)
 	quote := TextQuote{InputHash: hex.EncodeToString(sum[:]), ProfileDigest: profileDigest, BillingMode: input.Profile.BillingMode,

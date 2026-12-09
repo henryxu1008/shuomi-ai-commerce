@@ -25,6 +25,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
@@ -229,7 +230,9 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 			}
 		}
 		profile := policy.ShapeProfile()
-		if !allowed || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchStoreRoute) || profile.PromptVersion != einorouter.PromptVersion || profile.OutputSchemaVersion != einorouter.SchemaVersion || profile.Currency != a.config.Limits.Currency || profile.MaximumPromptTokens+profile.MaximumCompletionTokens > a.config.Limits.Tokens || profile.MaximumCompletionTokens > 4096 || profile.MaximumInputBytes > 128<<10 || profile.MaximumOutputBytes > 16<<10 {
+		if !allowed || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchStoreRoute) || profile.PromptVersion != einorouter.PromptVersion || profile.OutputSchemaVersion != einorouter.SchemaVersion || profile.Currency != a.config.Limits.Currency ||
+			(!profile.OfficialMiniTextShape() && profile.MaximumPromptTokens+profile.MaximumCompletionTokens > a.config.Limits.Tokens) ||
+			profile.MaximumCompletionTokens > 4096 || profile.MaximumInputBytes > 128<<10 || profile.MaximumOutputBytes > 16<<10 {
 			return nil, aiworkbench.ErrUnavailable
 		}
 		routes[governed.RouteKey{OrganizationID: org, Operation: aicapability.OperationAIWorkbenchStoreRoute}] = policy
@@ -531,9 +534,26 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		(work.TaskSelection.Parameters.DescriptionOnly() || input.BudgetVersion == aicapability.AuthorizedTextBudgetVersion && work.TaskSelection.Parameters.TitleOnly()) &&
 		work.TextSkill == nil && len(work.ChatImages) == 0 &&
 		work.TemplateID == "" && work.KnowledgeBaseID == "" && !work.ShortDescriptionPilot
-	if route.TextCapacity != (aicapability.TextCapacityEvidence{}) && (sharedSellingPoints || dynamicContent) {
+	dynamicProjectTitle := profile.UsesProductPlanning() && projectTitleBudgetScope(frozen, work, projectStep)
+	if route.TextCapacity != (aicapability.TextCapacityEvidence{}) && (sharedSellingPoints || dynamicContent || dynamicProjectTitle) {
+		if dynamicProjectTitle && route.TextCapacity.UsesEstimate() {
+			if input.BudgetVersion != aicapability.AuthorizedTextBudgetVersion {
+				return nil, aiworkbench.ErrProposalStale
+			}
+			if p.agent.bailianContentPreRead == nil {
+				return unavailable()
+			}
+		}
+		var strictProductPlanning bool
+		if strictProductPlanningScope(frozen, work, projectStep) {
+			if strictProfile, ok := route.StrictProductPlanningProfile(); ok {
+				profile, route.Profile = strictProfile, strictProfile
+				strictProductPlanning = true
+			}
+		}
 		dynamicBudget, err = p.dynamicPlanningBudget(ctx, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID,
 			ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}, route, executionProfile)
+		dynamicBudget.StrictProductPlanning = strictProductPlanning
 		if pointsUnavailable(err) {
 			return nil, err
 		}
@@ -550,6 +570,24 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if dynamicBudget != (aicapability.TextBudgetRequest{}) {
 			dynamicBudget.TokensRemaining = min(dynamicBudget.TokensRemaining, taskBudget.Tokens)
 			dynamicBudget.CostMicrosRemaining = min(dynamicBudget.CostMicrosRemaining, taskBudget.CostMicros)
+		} else if miniTextBudgetScope(frozen, work, projectStep) &&
+			profile.SupportsMiniTextAllocation() && executionProfile.SupportsMiniTextAllocation() {
+			if !sameMiniTextAllocationRoute(profile, executionProfile) {
+				return unavailable()
+			}
+			var points int64
+			if profile.BillingMode != aicapability.ModelUsageOnly {
+				points, err = p.agent.availableAgentModelPoints(ctx, agent.ExecutionIdentity{
+					OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID,
+				})
+				if err != nil {
+					return nil, err
+				}
+				if points <= 0 {
+					return nil, orgresource.ErrInsufficientBalance
+				}
+			}
+			dynamicBudget = aicapability.MiniTextBudget(profile, taskBudget.Tokens, taskBudget.CostMicros, taskBudget.ModelCalls, points)
 		}
 	}
 	var productContext *einoplanner.ProductContext
@@ -570,7 +608,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	generationEvidence := sharedEvidence
 	if productTaskContext && !sharedSellingPoints {
-		if executionProfile.PromptVersion == agentconfig.BailianScopedContentPromptVersion {
+		if executionProfile.PromptVersion == agentconfig.BailianScopedContentPromptVersion || dynamicBudget.Capacity.UsesEstimate() {
 			generationEvidence, err = p.agent.workbenchCanonicalText(ctx, executionIdentity, binding)
 		} else {
 			var inspection json.RawMessage
@@ -586,9 +624,57 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			return nil, err
 		}
 	}
+	var generationBudget aicapability.TextBudgetRequest
+	if productTaskContext && dynamicBudget.Capacity.UsesEstimate() {
+		contentCapacity, err := p.agent.dynamicContentCapacity(ctx, identity.TenantID, executionProfile)
+		if err != nil {
+			return nil, err
+		}
+		selection := work.TaskSelection.Parameters
+		if sharedSellingPoints {
+			selection.SellingPointsCount = 1
+		}
+		generationBudget, err = texteino.ContentTextBudget(contentCapacity, p.agent.config.Limits, agent.Usage{}, dynamicBudget.PointsRemaining, selection)
+		if err != nil {
+			return nil, err
+		}
+	}
 	checkGeneration := func(history []aiworkbench.Message) error {
-		return texteino.CheckProductTaskInputLowerBound(executionIdentity, executionProfile, frozen.ProductTaskInput(history), generationEvidence,
-			dynamicBudget.Capacity.UsesEstimate())
+		if generationBudget == (aicapability.TextBudgetRequest{}) {
+			return texteino.CheckProductTaskInputLowerBound(executionIdentity, executionProfile, frozen.ProductTaskInput(history), generationEvidence, dynamicBudget.Capacity.UsesEstimate())
+		}
+		selection := work.TaskSelection.Parameters
+		if sharedSellingPoints {
+			selection.SellingPointsCount = 1
+		}
+		check := func(history []aiworkbench.Message, selection reviewproposal.ContentSelection) error {
+			_, err := texteino.QuoteKnownEstimatedInitialContent(executionIdentity, binding, executionProfile, selection, frozen.ProductTaskInput(history), generationEvidence, generationBudget)
+			return err
+		}
+		bounds := func(history []aiworkbench.Message) error {
+			err := check(history, selection)
+			if !sharedSellingPoints || err == nil {
+				return err
+			}
+			if !errors.Is(err, aicapability.ErrTextInputLimit) && !errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
+				return err
+			}
+			two := selection
+			two.SellingPointsCount = 2
+			other := check(history, two)
+			if errors.Is(other, aicapability.ErrTextInputLimit) && errors.Is(err, aicapability.ErrTextInputLimit) ||
+				errors.Is(other, aicapability.ErrTextBudgetInsufficient) && errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
+				return err
+			}
+			// The planning decision may yield a feasible selection or a distinct limitation.
+			return nil
+		}
+		err := bounds(history)
+		if errors.Is(err, aicapability.ErrTextInputLimit) && len(history) > 0 &&
+			errors.Is(bounds(history[len(history)-1:]), aicapability.ErrTextInputLimit) {
+			return agent.ErrContentInputLimit
+		}
+		return err
 	}
 	return func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
 		if input.ShortDescriptionPilot && !firstDescriptionPilotMessage(history, conversation) {
@@ -635,7 +721,8 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, err
 		}
-		snapshot := aicapability.TextProfileSnapshot{Profile: profile, Budget: dynamicBudget, TaskBudget: taskBudget, EstimateApproval: approval}
+		snapshot := aicapability.TextProfileSnapshot{Profile: profile, Budget: dynamicBudget, TaskBudget: taskBudget,
+			AllocationVersion: dynamicBudget.AllocationVersion, EstimateApproval: approval}
 		if approval != "" {
 			snapshot.Version = aicapability.AuthorizedTextBudgetVersion
 		}
@@ -648,12 +735,21 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}, nil
 }
 
+func sameWorkbenchTextRoute(planning, execution aicapability.ModelProfile) bool {
+	return planning.ModelID == execution.ModelID && planning.ProviderID == execution.ProviderID &&
+		planning.ConnectionID == execution.ConnectionID && planning.CredentialVersion == execution.CredentialVersion &&
+		planning.EndpointIdentityDigest == execution.EndpointIdentityDigest && planning.RoutingPolicyVersion == execution.RoutingPolicyVersion &&
+		planning.OfficialTariff == execution.OfficialTariff
+}
+
+func sameMiniTextAllocationRoute(planning, execution aicapability.ModelProfile) bool {
+	return planning.SupportsMiniTextAllocation() && execution.SupportsMiniTextAllocation() &&
+		planning.BillingMode == execution.BillingMode && sameWorkbenchTextRoute(planning, execution) &&
+		governed.ValidRouteProfile(execution, aicapability.OperationProductContentDecision)
+}
+
 func (p *workbenchPlanner) checkSharedPlanningExecution(ctx context.Context, i authidentity.AuthenticatedIdentity, planning, execution aicapability.ModelProfile) error {
-	if planning.ModelID != execution.ModelID || planning.ProviderID != execution.ProviderID ||
-		planning.ConnectionID != execution.ConnectionID || planning.CredentialVersion != execution.CredentialVersion ||
-		planning.EndpointIdentityDigest != execution.EndpointIdentityDigest || planning.RoutingPolicyVersion != execution.RoutingPolicyVersion ||
-		planning.OfficialTariff != execution.OfficialTariff ||
-		!governed.ValidRouteProfile(execution, aicapability.OperationProductContentDecision) {
+	if !sameWorkbenchTextRoute(planning, execution) || !governed.ValidRouteProfile(execution, aicapability.OperationProductContentDecision) {
 		return aiworkbench.ErrUnavailable
 	}
 	executionIdentity, err := p.agent.freshIdentity(ctx)
@@ -688,6 +784,7 @@ func firstDescriptionPilotMessage(history []aiworkbench.Message, conversation st
 func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.PlanningCommand, history []aiworkbench.Message) (aiworkbench.PlanTerminal, error) {
 	modelSnapshot, snapshotErr := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
 	if ctx == nil || snapshotErr != nil || modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) || !time.Now().Before(command.Deadline) ||
+		modelSnapshot.Budget != (aicapability.TextBudgetRequest{}) && modelSnapshot.AllocationVersion == "" ||
 		modelSnapshot.Budget.Capacity.UsesEstimate() && modelSnapshot.Version != aicapability.AuthorizedTextBudgetVersion {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
@@ -703,10 +800,10 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		}
 	}
 	if command.WorkScope.TextSkill != nil {
-		return p.replyWithTextSkill(ctx, command, history, profile)
+		return p.replyWithTextSkill(ctx, command, history, modelSnapshot)
 	}
 	if len(command.WorkScope.ChatImages) != 0 {
-		return p.replyWithChatImages(ctx, command, history, profile)
+		return p.replyWithChatImages(ctx, command, history, modelSnapshot)
 	}
 	if command.FrozenScope != nil && p.workbench != nil {
 		if err := p.workbench.checkPlanningTaskContract(ctx, command, modelSnapshot); err != nil {
@@ -714,6 +811,10 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		}
 	}
 	if p.agent == nil || p.agent.selectTitleProfile == nil || p.workbench != nil && p.agent.workbenchKind(aiworkbench.ContentTaskKind) && command.FrozenScope == nil {
+		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
+	if profile.UsesProductPlanning() && modelSnapshot.Budget.Capacity.UsesEstimate() &&
+		projectTitleBudgetScope(command.FrozenScope, command.WorkScope, true) && p.agent.bailianContentPreRead == nil {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	if command.WorkScope.ShortDescriptionPilot {
@@ -742,7 +843,13 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			if err != nil || i.TenantID != command.Scope.OrganizationID || i.UserID != command.Scope.ActorID {
 				return review.ErrForbidden
 			}
-			return p.workbench.scopes.reader.Check(authidentity.WithAuthenticatedIdentity(gateCtx, i), *frozen, i.EffectiveMemberID, true)
+			if err := p.workbench.scopes.reader.Check(authidentity.WithAuthenticatedIdentity(gateCtx, i), *frozen, i.EffectiveMemberID, true); err != nil {
+				return err
+			}
+			if err := p.workbench.checkFixedProjectTitleBudget(gateCtx, command, modelSnapshot); err != nil {
+				return err
+			}
+			return p.workbench.checkFixedMiniTextBudget(gateCtx, command, modelSnapshot)
 		}
 	}
 	selected := command.WorkScope
@@ -803,6 +910,25 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			return err
 		}
 	}
+	if modelSnapshot.AllocationVersion == aicapability.MiniTextAllocationV1 {
+		priorGate := scopeGate
+		if priorGate == nil {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
+		scopeGate = func(gateCtx context.Context) error {
+			if err := priorGate(gateCtx); err != nil {
+				return err
+			}
+			execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
+			if err != nil || !sameMiniTextAllocationRoute(profile, execution) {
+				return governed.ErrNotDispatched
+			}
+			return nil
+		}
+		if err := scopeGate(ctx); err != nil {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
+	}
 	sharedSellingPoints := profile.ProjectSellingPointsOperation() == aicapability.OperationAIWorkbenchChatPlan
 	if profile.UsesProductPlanning() || sharedSellingPoints {
 		if sharedSellingPoints && !einoplanner.SupportsProjectSellingPointsPlanning(frozen, selected) ||
@@ -834,6 +960,9 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 				}
 				return p.agent.checkSharedSellingPointSource(gateCtx, i, binding, execution, modelSnapshot.Budget.Capacity.UsesEstimate())
 			}
+			if err := p.checkStrictProductPlanningDispatch(gateCtx, command, modelSnapshot); err != nil {
+				return err
+			}
 			execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
 			if err != nil {
 				return err
@@ -852,7 +981,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if err != nil || prepared.Quote.InputHash != command.InputHash {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
-	if modelSnapshot.Version == aicapability.WorkbenchTaskBudgetVersion || modelSnapshot.Budget.Capacity.UsesEstimate() {
+	if modelSnapshot.Version == aicapability.WorkbenchTaskBudgetVersion || modelSnapshot.AllocationVersion == aicapability.QualifiedTextAllocationV1 {
 		checkBudget := func() error {
 			current := textTaskBudget(p.agent.config.Limits, profile)
 			if !current.Covers(prepared.Quote) {
@@ -1006,12 +1135,15 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 	if !sharedSellingPoints && sellingPointsCount != 0 && aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion) != sellingPointsCount {
 		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
 	}
+	if planned.AllocationVersion == aicapability.MiniTextAllocationV1 && !sameMiniTextAllocationRoute(planned.Profile, profile) {
+		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
+	}
 	if planned.Version == aicapability.WorkbenchTaskBudgetVersion &&
 		(planned.Profile.BillingMode == aicapability.ModelUsageOnly) != (profile.BillingMode == aicapability.ModelUsageOnly) {
 		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
 	}
 	var contentCapacity aicapability.TextCapacityEvidence
-	if planned.Budget != (aicapability.TextBudgetRequest{}) {
+	if planned.Budget.Capacity != (aicapability.TextCapacityEvidence{}) {
 		contentCapacity, err = p.agent.dynamicContentCapacity(ctx, i.TenantID, profile)
 		if err != nil {
 			return aiworkbench.ExecutionProposal{}, err
@@ -1056,6 +1188,9 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		}
 	}
 	model := aicapability.TextProfileSnapshot{Profile: profile, Capacity: contentCapacity}
+	if contentCapacity != (aicapability.TextCapacityEvidence{}) {
+		model.AllocationVersion = aicapability.QualifiedTextAllocationV1
+	}
 	if model.Capacity.UsesEstimate() {
 		if planned.Version != aicapability.AuthorizedTextBudgetVersion || !planned.Budget.Capacity.UsesEstimate() || c.FrozenScope == nil || c.WorkScope.TemplateID != "" || c.WorkScope.KnowledgeBaseID != "" {
 			return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
@@ -1065,11 +1200,12 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 			return aiworkbench.ExecutionProposal{}, err
 		}
 		identity := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
-		quote, _, err := p.agent.estimateContentDecision(ctx, identity, binding, selection, goal, workContext, model, limits)
+		quote, budget, _, err := p.agent.estimateContentDecision(ctx, identity, binding, selection, goal, workContext, model, limits)
 		if err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
 		model.Version = aicapability.AuthorizedTextBudgetVersion
+		model.FrozenExecutionBudget = budget
 		model.EstimateApproval = quote.ApprovalDigest
 		model.EstimatedMicropoints = quote.Estimate.EstimatedMicropoints
 		model.MaximumMicropoints = quote.Estimate.CustomerMicropoints
@@ -1125,12 +1261,18 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 }
 
 func (p *workbenchPlanner) FailureState(ctx context.Context, c aiworkbench.PlanningCommand, callErr error) aiworkbench.PlanningState {
-	fact, err := p.agent.config.Ledger.ReadModelInvocation(ctx, c.Scope.OrganizationID, c.PlannerInvocationID)
 	operation := aicapability.OperationAIWorkbenchChatPlan
 	if len(c.WorkScope.ChatImages) != 0 {
 		operation = aicapability.OperationAIWorkbenchChatImages
 	}
+	checkStartedBeforeDeadline := time.Now().Before(c.Deadline)
+	fact, err := p.agent.config.Ledger.ReadModelInvocation(ctx, c.Scope.OrganizationID, c.PlannerInvocationID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// A concurrent image reply may still claim the original request. Only a
+		// read started after the dispatch deadline can establish absence.
+		if operation == aicapability.OperationAIWorkbenchChatImages && checkStartedBeforeDeadline {
+			return aiworkbench.PlanningReadyToDispatch
+		}
 		if errors.Is(callErr, governed.ErrNotDispatched) && !errors.Is(callErr, governed.ErrOutcomeUnknown) {
 			return aiworkbench.PlanningFailedBeforeDispatch
 		}
@@ -1248,7 +1390,8 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	profile := modelSnapshot.Profile
 	if modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) {
 		current, capacityErr := a.dynamicContentCapacity(ctx, i.TenantID, profile)
-		if scheduledExecutionContext(ctx) || capacityErr != nil || current != modelSnapshot.Capacity {
+		if scheduledExecutionContext(ctx) || capacityErr != nil || current != modelSnapshot.Capacity ||
+			modelSnapshot.AllocationVersion != aicapability.QualifiedTextAllocationV1 {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
 	}
@@ -1259,14 +1402,21 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	requestCtx := ctx
 	limits := a.config.Limits
 	budgetVersion := modelSnapshot.Version
+	allocationVersion := modelSnapshot.AllocationVersion
 	if x.workbench != nil && !p.WorkbenchContextRef.Absent() {
-		var parentVersion string
-		limits, parentVersion, err = x.workbench.proposalGenerationLimits(ctx, p)
+		var parent aicapability.TextProfileSnapshot
+		limits, parent, err = x.workbench.proposalGenerationLimits(ctx, p)
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		if parentVersion == aicapability.WorkbenchTaskBudgetVersion {
-			budgetVersion = parentVersion
+		if parent.Version == aicapability.WorkbenchTaskBudgetVersion {
+			budgetVersion = parent.Version
+		}
+		if parent.AllocationVersion == aicapability.MiniTextAllocationV1 {
+			if !sameMiniTextAllocationRoute(parent.Profile, profile) {
+				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+			}
+			allocationVersion = parent.AllocationVersion
 		}
 	}
 	estimate := modelSnapshot.Capacity.UsesEstimate()
@@ -1359,7 +1509,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		quote, evidence, err := a.estimateContentDecision(ctx, identity, binding, p.ContentSelection, p.GoalSummary, workContext, modelSnapshot, limits)
+		quote, _, evidence, err := a.estimateContentDecision(ctx, identity, binding, p.ContentSelection, p.GoalSummary, workContext, modelSnapshot, limits)
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
@@ -1382,6 +1532,8 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			ref: p.WorkbenchContextRef, key: key, binding: binding, checkInitialPoints: checkPoints,
 			sellingPointEvidence:  sellingPointEvidence,
 			dynamicTextCapacity:   modelSnapshot.Capacity,
+			textAllocationVersion: allocationVersion,
+			frozenTextBudget:      modelSnapshot.FrozenExecutionBudget,
 			estimatedTextApproval: estimateApproval,
 			budgetVersion:         budgetVersion,
 			generationLimits:      limits,

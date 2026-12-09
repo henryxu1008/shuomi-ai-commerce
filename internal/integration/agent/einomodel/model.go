@@ -502,22 +502,50 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		AgentRunID: in.AgentRunID,
 		System:     system, Prompt: string(prompt), Profile: p.profile, EstimateApproval: snapshot.Request.EstimatedTextApproval}
 	if snapshot.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) {
-		if !m.content || !snapshot.DynamicTextCapacity.CurrentAt(time.Now()) || m.readAvailableTextPoints == nil ||
+		if snapshot.TextAllocationVersion != aicapability.QualifiedTextAllocationV1 ||
+			!m.content || !snapshot.DynamicTextCapacity.CurrentAt(time.Now()) || m.readAvailableTextPoints == nil ||
 			(!in.ContentSelection.DescriptionOnly() && !in.ContentSelection.TitleOnly() && !sharedSellingPoints) {
 			return p, agent.ErrUnavailable
 		}
+		if estimated {
+			frozen := snapshot.FrozenTextBudget
+			limits, spent := snapshot.Request.Limits, in.UsageBeforeDecision
+			if frozen.Capacity != snapshot.DynamicTextCapacity ||
+				!frozen.FitsRemaining(limits.Tokens-spent.Tokens, limits.CostMicros-spent.CostMicros, limits.ModelCalls-spent.ModelCalls) {
+				return p, aicapability.ErrTextBudgetInsufficient
+			}
+			p.text.Budget = frozen
+		} else {
+			points := frozenQuote.BudgetMicropoints
+			if frozenQuote.Reference == "" {
+				points, err = m.readAvailableTextPoints(p.ctx, identity)
+				if err != nil {
+					return p, err
+				}
+			}
+			p.text.Budget, err = ContentTextBudget(snapshot.DynamicTextCapacity, snapshot.Request.Limits,
+				in.UsageBeforeDecision, points, in.ContentSelection)
+			if err != nil {
+				return p, err
+			}
+		}
+	} else if snapshot.TextAllocationVersion == aicapability.MiniTextAllocationV1 {
+		limits, spent := snapshot.Request.Limits, in.UsageBeforeDecision
+		if spent.Tokens < 0 || spent.CostMicros < 0 || spent.ModelCalls < 0 {
+			return p, agent.ErrUnavailable
+		}
 		points := frozenQuote.BudgetMicropoints
-		if frozenQuote.Reference == "" {
+		if p.profile.BillingMode != aicapability.ModelUsageOnly && frozenQuote.Reference == "" {
+			if m.readAvailableTextPoints == nil {
+				return p, agent.ErrUnavailable
+			}
 			points, err = m.readAvailableTextPoints(p.ctx, identity)
 			if err != nil {
 				return p, err
 			}
 		}
-		p.text.Budget, err = ContentTextBudget(snapshot.DynamicTextCapacity, snapshot.Request.Limits,
-			in.UsageBeforeDecision, points, in.ContentSelection)
-		if err != nil {
-			return p, err
-		}
+		p.text.Budget = aicapability.MiniTextBudget(p.profile, limits.Tokens-spent.Tokens,
+			limits.CostMicros-spent.CostMicros, limits.ModelCalls-spent.ModelCalls, points)
 	}
 	p.quote, err = aicapability.QuoteText(p.text)
 	if err == nil {

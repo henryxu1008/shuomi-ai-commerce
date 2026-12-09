@@ -28,7 +28,7 @@ func analysisStart(t *testing.T, s *Store) agentconfig.StartCommand {
 	p := aicapability.ModelProfile{ConnectionID: "fixture-connection", ClientName: "openai-mini", ProviderID: "openai", AdapterKind: "openai-compatible", ModelID: aicapability.SingleImageMiniModel, EndpointIdentityDigest: strings.Repeat("a", 64), CredentialVersion: "credential", RoutingPolicyVersion: "shared-choice", AdapterPolicyVersion: aicapability.SingleImageMiniAdapterPolicy, PromptVersion: agentconfig.ImageAnalysisPromptVersion, OutputSchemaVersion: agentconfig.ImageAnalysisResultVersion, UsageMappingVersion: "openai-text-v1", CostPricingVersion: "budget", Currency: "CNY", InputMicrosPerMillion: 1000000, OutputMicrosPerMillion: 1000000, MaximumPromptTokens: 8000, MaximumCompletionTokens: 1024, MaximumInputBytes: 8192, MaximumOutputBytes: 16384, DeadlineBound: time.Minute,
 		OfficialTariff: aicapability.OfficialModelTariff{UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: "synthetic-price", FXVersion: "fixture-fx", Currency: "CNY", CNYMicrosPerCurrencyUnit: 1000000, Model: aicapability.SingleImageMiniModel, Channel: "openai-direct", UsageVersion: "openai-text-v1", Rates: aicapability.OfficialModelRates{InputText: 10000, CachedInputText: 1000, OutputText: 20000}}}
 	c := agentconfig.StartCommand{Scope: scope, MemberID: id.MemberID, ExpectedModeRevision: mr.Revision, AgentID: agentconfig.ImageAgentID, AgentVersion: agentconfig.ImageAgentVersion, ExecutionModelProfile: p, Request: agent.Request{Key: uuid.NewString(), Binding: agent.Binding{ContextKind: "own_product", ContextID: uuid.NewString(), ProductKey: "product", CatalogVersion: "1", PublicationID: "publication", TargetPlatform: "product"}, PolicyVersion: agentconfig.ImageAnalysisPolicyVersion, PromptVersion: agentconfig.ImageAnalysisPromptVersion, Limits: agent.Limits{Steps: 6, ModelCalls: 1, Tokens: 10000, CostMicros: 10000, Currency: "CNY", Runtime: 2 * time.Minute}}}
-	a, err := agentconfig.FreezeImageAnalysis(c, "source", "catalog-image-1", "", "", aicapability.SingleImageInput{ContentSHA256: strings.Repeat("b", 64), MediaType: "image/png", ByteLength: 256, Width: 64, Height: 64})
+	a, err := agentconfig.FreezeAuthorizedImageAnalysis(c, "source", "catalog-image-1", "", "", aicapability.SingleImageInput{ContentSHA256: strings.Repeat("b", 64), MediaType: "image/png", ByteLength: 256, Width: 64, Height: 64}, 0)
 	require.NoError(t, err)
 	c.ImageAnalysis = &a
 	return c
@@ -92,7 +92,7 @@ func TestImageAnalysisPreparationBindsCrossContextKeyAndRetainsOriginalReceipt(t
 	require.NoError(t, err)
 	other := c
 	other.Request.Binding.ContextKind, other.Request.Binding.ContextID = "acquisition", uuid.NewString()
-	a, err := agentconfig.FreezeImageAnalysis(other, "source", "catalog-image-1", "", "", c.ImageAnalysis.Image)
+	a, err := agentconfig.FreezeAuthorizedImageAnalysis(other, "source", "catalog-image-1", "", "", c.ImageAnalysis.Image, 0)
 	require.NoError(t, err)
 	other.ImageAnalysis = &a
 	_, err = s.Prepare(ctx, other)
@@ -110,7 +110,7 @@ func TestImageAnalysisPreparationBindsCrossContextKeyAndRetainsOriginalReceipt(t
 	require.Error(t, err)
 	newIntent := c
 	newIntent.Request.Key = uuid.NewString()
-	a, err = agentconfig.FreezeImageAnalysis(newIntent, "source", "catalog-image-1", "", "", c.ImageAnalysis.Image)
+	a, err = agentconfig.FreezeAuthorizedImageAnalysis(newIntent, "source", "catalog-image-1", "", "", c.ImageAnalysis.Image, 0)
 	require.NoError(t, err)
 	newIntent.ImageAnalysis = &a
 	_, err = s.Prepare(ctx, newIntent)

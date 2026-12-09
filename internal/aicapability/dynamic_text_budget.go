@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -55,16 +56,39 @@ func (e TextCapacityEvidence) MatchesProfile(p ModelProfile) bool {
 		p.BillingMode == ModelPlatformPoints && p.OfficialTariff.IsReferenceEstimate()
 }
 
+// PlanningTokenBounds carries the current, separately qualified shared planning bounds.
+type PlanningTokenBounds struct {
+	InputTokens, OutputTokens int64
+}
+
 // TextBudgetRequest is frozen by the server at the original quote boundary.
 // Resource and Run still authorize spending through their original owners.
 type TextBudgetRequest struct {
-	Capacity            TextCapacityEvidence
-	MinimumOutput       int64
-	DesiredOutput       int64
-	TokensRemaining     int64
-	CostMicrosRemaining int64
-	PointsRemaining     int64
-	ModelCallsRemaining int `json:",omitempty"`
+	AllocationVersion     string `json:",omitempty"`
+	Capacity              TextCapacityEvidence
+	MinimumOutput         int64
+	DesiredOutput         int64
+	TokensRemaining       int64
+	CostMicrosRemaining   int64
+	PointsRemaining       int64
+	ModelCallsRemaining   int  `json:",omitempty"`
+	StrictProductPlanning bool `json:",omitempty"`
+}
+
+func (b TextBudgetRequest) ValidStrictProductPlanning(profile ModelProfile) bool {
+	return b.StrictProductPlanning && b.AllocationVersion == QualifiedTextAllocationV1 &&
+		b.MinimumOutput == 0 && b.DesiredOutput == 0 && b.ModelCallsRemaining > 0 &&
+		b.TokensRemaining > 0 && b.CostMicrosRemaining > 0 && b.PointsRemaining > 0 &&
+		profile.AdapterKind == "bailian-responses" && profile.UsesProductPlanning() &&
+		!b.Capacity.UsesEstimate() && b.Capacity.MatchesProfile(profile)
+}
+
+// FitsRemaining checks the frozen planning inputs without rereading or changing the point quote.
+func (b TextBudgetRequest) FitsRemaining(tokens, costMicros int64, modelCalls int) bool {
+	return b.AllocationVersion == QualifiedTextAllocationV1 && b.MinimumOutput == 0 && b.DesiredOutput == 0 &&
+		b.TokensRemaining > 0 && b.TokensRemaining <= tokens &&
+		b.CostMicrosRemaining > 0 && b.CostMicrosRemaining <= costMicros &&
+		b.ModelCallsRemaining > 0 && b.ModelCallsRemaining <= modelCalls && b.PointsRemaining > 0
 }
 
 type EffectiveTextBudget struct {
@@ -73,6 +97,46 @@ type EffectiveTextBudget struct {
 	OutputTokens        int64
 	WireBytes           int64
 	MaximumMicropoints  int64
+}
+
+const (
+	QualifiedTextAllocationV1  = "qualified-text-allocation-v1"
+	MiniTextAllocationV1       = "mini-text-allocation-v1"
+	OpenAIMiniTextPolicy       = "openai-mini-text-v1"
+	OfficialOpenAITextEndpoint = "https://api.openai.com/v1"
+)
+
+// OfficialMiniTextShape describes the deployment anchor before channel registration.
+func (p ModelProfile) OfficialMiniTextShape() bool {
+	endpoint := sha256.Sum256([]byte(OfficialOpenAITextEndpoint))
+	return p.ProviderID == "openai" && p.ModelID == SingleImageMiniModel &&
+		p.AdapterKind == "openai-compatible" && p.AdapterPolicyVersion == OpenAIMiniTextPolicy &&
+		p.UsageMappingVersion == "openai-text-v1" && p.ImagePromptTokenEstimate == 0 &&
+		p.EndpointIdentityDigest == hex.EncodeToString(endpoint[:])
+}
+
+func (p ModelProfile) SupportsMiniTextAllocation() bool {
+	return p.OfficialMiniTextShape() && IsScopedCommandID("uc-", p.ConnectionID)
+}
+
+// TextPurposeSpendLimits carries the existing platform limits for one purpose.
+// A zero point limit leaves the member budget in force.
+type TextPurposeSpendLimits struct {
+	MaximumCostMicros  int64
+	MaximumMicropoints int64
+}
+
+func (l TextPurposeSpendLimits) Covers(cost, points int64) bool {
+	return l.MaximumCostMicros > 0 && cost > 0 && cost <= l.MaximumCostMicros &&
+		l.MaximumMicropoints >= 0 && points > 0 && (l.MaximumMicropoints == 0 || points <= l.MaximumMicropoints)
+}
+
+func MiniTextBudget(profile ModelProfile, tokens, costMicros int64, modelCalls int, points int64) TextBudgetRequest {
+	if profile.BillingMode == ModelUsageOnly {
+		costMicros, points = 0, 0
+	}
+	return TextBudgetRequest{AllocationVersion: MiniTextAllocationV1, TokensRemaining: tokens,
+		CostMicrosRemaining: costMicros, ModelCallsRemaining: modelCalls, PointsRemaining: points}
 }
 
 const dynamicTextBudgetVersion = "responses-dynamic-text-v1"
@@ -161,19 +225,23 @@ func (e TextEstimate) UsageExceedsCapacity(promptTokens, outputTokens int64) boo
 // TextProfileSnapshot extends an existing opaque model-profile slot. A reader
 // of the legacy profile shape cannot execute the nested versioned shape.
 type TextProfileSnapshot struct {
-	Version              string
-	Profile              ModelProfile
-	Capacity             TextCapacityEvidence `json:",omitzero"`
-	Budget               TextBudgetRequest    `json:",omitzero"`
-	TaskBudget           TextTaskBudget       `json:",omitzero"`
-	EstimateApproval     string               `json:",omitempty"`
-	EstimatedMicropoints int64                `json:",omitempty"`
-	MaximumMicropoints   int64                `json:",omitempty"`
+	Version               string
+	AllocationVersion     string            `json:",omitempty"`
+	FrozenExecutionBudget TextBudgetRequest `json:",omitzero"`
+	Profile               ModelProfile
+	Capacity              TextCapacityEvidence `json:",omitzero"`
+	Budget                TextBudgetRequest    `json:",omitzero"`
+	TaskBudget            TextTaskBudget       `json:",omitzero"`
+	EstimateApproval      string               `json:",omitempty"`
+	EstimatedMicropoints  int64                `json:",omitempty"`
+	MaximumMicropoints    int64                `json:",omitempty"`
 }
 
 func (s TextProfileSnapshot) Encode() ([]byte, error) {
-	if s.Capacity == (TextCapacityEvidence{}) && s.Budget == (TextBudgetRequest{}) && s.TaskBudget == (TextTaskBudget{}) {
-		if s.EstimateApproval != "" || s.EstimatedMicropoints != 0 || s.MaximumMicropoints != 0 {
+	if s.AllocationVersion != MiniTextAllocationV1 && s.Capacity == (TextCapacityEvidence{}) &&
+		s.Budget == (TextBudgetRequest{}) && s.TaskBudget == (TextTaskBudget{}) {
+		if s.EstimateApproval != "" || s.EstimatedMicropoints != 0 || s.MaximumMicropoints != 0 ||
+			s.AllocationVersion != "" || s.FrozenExecutionBudget != (TextBudgetRequest{}) {
 			return nil, ErrTextProfile
 		}
 		return json.Marshal(s.Profile)
@@ -181,6 +249,9 @@ func (s TextProfileSnapshot) Encode() ([]byte, error) {
 	s.Version = s.contractVersion()
 	if !s.valid() {
 		return nil, ErrTextProfile
+	}
+	if s.AllocationVersion != "" {
+		s.Version = s.AllocationVersion + "/" + s.Version
 	}
 	return json.Marshal(s)
 }
@@ -196,6 +267,13 @@ func DecodeTextProfileSnapshot(raw []byte) (TextProfileSnapshot, error) {
 		}
 		return s, nil
 	}
+	if s.AllocationVersion != "" {
+		version, found := strings.CutPrefix(s.Version, s.AllocationVersion+"/")
+		if !found {
+			return TextProfileSnapshot{}, ErrTextProfile
+		}
+		s.Version = version
+	}
 	if !s.valid() {
 		return TextProfileSnapshot{}, ErrTextProfile
 	}
@@ -203,6 +281,47 @@ func DecodeTextProfileSnapshot(raw []byte) (TextProfileSnapshot, error) {
 }
 
 func (s TextProfileSnapshot) valid() bool {
+	if s.FrozenExecutionBudget.StrictProductPlanning || s.Budget.StrictProductPlanning &&
+		(s.AllocationVersion != QualifiedTextAllocationV1 || !s.Budget.ValidStrictProductPlanning(s.Profile)) {
+		return false
+	}
+	if s.AllocationVersion == MiniTextAllocationV1 || s.AllocationVersion == ChatImageAllocationV1 {
+		eligible := s.Profile.SupportsMiniTextAllocation()
+		if s.AllocationVersion == ChatImageAllocationV1 {
+			eligible = s.Profile.SupportsChatImageAllocation() && s.TaskBudget != (TextTaskBudget{})
+		}
+		if !eligible || s.Profile.Validate() != nil ||
+			s.Version != s.contractVersion() || s.Capacity != (TextCapacityEvidence{}) ||
+			s.FrozenExecutionBudget != (TextBudgetRequest{}) || s.EstimateApproval != "" ||
+			s.EstimatedMicropoints != 0 || s.MaximumMicropoints != 0 {
+			return false
+		}
+		if s.TaskBudget == (TextTaskBudget{}) {
+			return s.Budget == (TextBudgetRequest{})
+		}
+		return s.TaskBudget.ValidFor(s.Profile) && s.Budget.validFixedAllocation(s.Profile, s.AllocationVersion) &&
+			s.Budget.TokensRemaining <= s.TaskBudget.Tokens && s.Budget.CostMicrosRemaining <= s.TaskBudget.CostMicros &&
+			s.Budget.ModelCallsRemaining <= s.TaskBudget.ModelCalls
+	}
+	if s.AllocationVersion == "" {
+		if s.Budget.AllocationVersion != "" || s.FrozenExecutionBudget != (TextBudgetRequest{}) {
+			return false
+		}
+	} else {
+		if s.AllocationVersion != QualifiedTextAllocationV1 ||
+			(s.Budget == (TextBudgetRequest{}) && s.Capacity == (TextCapacityEvidence{})) ||
+			(s.Budget != (TextBudgetRequest{}) && s.Budget.AllocationVersion != s.AllocationVersion) {
+			return false
+		}
+		if s.Capacity.UsesEstimate() {
+			if s.FrozenExecutionBudget.AllocationVersion != s.AllocationVersion ||
+				s.FrozenExecutionBudget.Capacity != s.Capacity || len(s.EstimateApproval) != 64 {
+				return false
+			}
+		} else if s.FrozenExecutionBudget != (TextBudgetRequest{}) {
+			return false
+		}
+	}
 	if s.TaskBudget != (TextTaskBudget{}) {
 		return s.Version == WorkbenchTaskBudgetVersion && s.Profile.Validate() == nil &&
 			s.TaskBudget.ValidFor(s.Profile) && s.Capacity == (TextCapacityEvidence{}) &&
@@ -235,13 +354,27 @@ func (s TextProfileSnapshot) contractVersion() string {
 func quoteDynamicText(input TextInputIdentity, profileDigest string, legacyEnvelope []byte, formatBytes int) (TextQuote, error) {
 	p, budget := input.Profile, input.Budget
 	e := budget.Capacity
-	if !e.MatchesProfile(p) ||
+	if !e.MatchesProfile(p) || budget.StrictProductPlanning &&
+		(input.Operation != OperationAIWorkbenchChatPlan || !input.ProductPlanning || !budget.ValidStrictProductPlanning(p)) ||
 		(input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision) ||
 		input.Image != nil || len(input.Images) != 0 || input.ChatTextSkill {
 		return TextQuote{}, ErrTextCapacityUnknown
 	}
-	if budget.MinimumOutput < 16 || budget.DesiredOutput < budget.MinimumOutput ||
-		budget.TokensRemaining <= 0 || budget.CostMicrosRemaining <= 0 || budget.PointsRemaining <= 0 {
+	minimumOutput, desiredOutput := budget.MinimumOutput, budget.DesiredOutput
+	switch budget.AllocationVersion {
+	case QualifiedTextAllocationV1:
+		if minimumOutput != 0 || desiredOutput != 0 || budget.ModelCallsRemaining <= 0 {
+			return TextQuote{}, ErrTextBudgetInsufficient
+		}
+		minimumOutput, desiredOutput = 16, e.OutputTokens // Responses wire minimum and qualified maximum.
+	case "":
+		if minimumOutput < 16 || desiredOutput < minimumOutput {
+			return TextQuote{}, ErrTextBudgetInsufficient
+		}
+	default:
+		return TextQuote{}, ErrTextBudgetInsufficient
+	}
+	if budget.TokensRemaining <= 0 || budget.CostMicrosRemaining <= 0 || budget.PointsRemaining <= 0 {
 		return TextQuote{}, ErrTextBudgetInsufficient
 	}
 	textBytes := int64(len(input.System)) + int64(len(input.Prompt)) + int64(formatBytes)
@@ -259,33 +392,17 @@ func quoteDynamicText(input TextInputIdentity, profileDigest string, legacyEnvel
 		version = estimatedTextBudgetVersion
 	}
 	if textBytes >= wireBytes || contextInput > inputLimit || billableInput > billingInputLimit ||
-		e.ContextTokens-contextInput < budget.MinimumOutput {
+		e.ContextTokens-contextInput < minimumOutput {
 		return TextQuote{}, ErrTextInputLimit
 	}
 	upper := min(outputLimit, e.ContextTokens-contextInput,
-		budget.DesiredOutput, budget.TokensRemaining-billableInput)
+		desiredOutput, budget.TokensRemaining-billableInput)
 	selected := EffectiveTextBudget{ContextInputTokens: contextInput, BillableInputTokens: billableInput, WireBytes: wireBytes}
-	var selectedCost int64
-	for lower := budget.MinimumOutput; lower <= upper; {
-		candidate := lower + (upper-lower)/2
-		cost, err := priceCost(billableInput, candidate)
-		if err != nil {
-			return TextQuote{}, err
-		}
-		points, err := pricePoints(billableInput, candidate)
-		if err != nil {
-			return TextQuote{}, err
-		}
-		if cost > budget.CostMicrosRemaining || points > budget.PointsRemaining {
-			upper = candidate - 1
-			continue
-		}
-		selected.OutputTokens, selected.MaximumMicropoints, selectedCost = candidate, points, cost
-		lower = candidate + 1
+	output, selectedCost, points, err := fitTextOutput(minimumOutput, upper, billableInput, budget, priceCost, pricePoints)
+	if err != nil {
+		return TextQuote{}, err
 	}
-	if selected.OutputTokens == 0 {
-		return TextQuote{}, ErrTextBudgetInsufficient
-	}
+	selected.OutputTokens, selected.MaximumMicropoints = output, points
 	if version == estimatedTextBudgetVersion {
 		estimated.OutputLimit, estimated.CustomerMicropoints = selected.OutputTokens, selected.MaximumMicropoints
 		points, err := pricePoints(estimated.EstimatedInput, estimated.OutputLimit)
@@ -294,17 +411,10 @@ func quoteDynamicText(input TextInputIdentity, profileDigest string, legacyEnvel
 		}
 		estimated.EstimatedMicropoints = points
 	}
-	frozen, err := json.Marshal(struct {
-		Version   string
-		Envelope  json.RawMessage
-		Budget    TextBudgetRequest
-		Effective EffectiveTextBudget
-		Estimate  TextEstimate `json:",omitzero"`
-	}{Version: version, Envelope: legacyEnvelope, Budget: budget, Effective: selected, Estimate: estimated})
+	inputHash, err := dynamicTextInputHash(version, legacyEnvelope, budget, selected, estimated)
 	if err != nil {
-		return TextQuote{}, ErrTextEnvelope
+		return TextQuote{}, err
 	}
-	sum := sha256.Sum256(frozen)
 	var approvalDigest string
 	if version == estimatedTextBudgetVersion {
 		// The approval predates creation of a Run or task. Bind the content
@@ -321,7 +431,94 @@ func quoteDynamicText(input TextInputIdentity, profileDigest string, legacyEnvel
 		digest := sha256.Sum256(approved)
 		approvalDigest = hex.EncodeToString(digest[:])
 	}
-	return TextQuote{BillingMode: p.BillingMode, InputHash: hex.EncodeToString(sum[:]), ProfileDigest: profileDigest,
+	return TextQuote{BillingMode: p.BillingMode, InputHash: inputHash, ProfileDigest: profileDigest,
 		MaximumTokens: billableInput + selected.OutputTokens, MaximumCostMicros: selectedCost, Currency: p.Currency,
 		EffectiveBudget: selected, Estimate: estimated, ApprovalDigest: approvalDigest}, nil
+}
+
+func (b TextBudgetRequest) validFixedAllocation(profile ModelProfile, version string) bool {
+	if b.StrictProductPlanning || b.AllocationVersion != version || b.Capacity != (TextCapacityEvidence{}) ||
+		b.MinimumOutput != 0 || b.DesiredOutput != 0 || b.TokensRemaining <= 0 || b.ModelCallsRemaining <= 0 {
+		return false
+	}
+	if profile.BillingMode == ModelUsageOnly {
+		return b.CostMicrosRemaining == 0 && b.PointsRemaining == 0
+	}
+	return b.CostMicrosRemaining > 0 && b.PointsRemaining > 0
+}
+
+func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byte, promptBound int64) (TextQuote, error) {
+	p, budget := input.Profile, input.Budget
+	if !p.SupportsMiniTextAllocation() ||
+		(input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision &&
+			input.Operation != OperationAIWorkbenchChatIntent && input.Operation != OperationAIWorkbenchSkillAuthoring &&
+			input.Operation != OperationAIWorkbenchStoreRoute) ||
+		input.ChatTextSkill && (input.Operation != OperationAIWorkbenchChatPlan || !input.TaskBudget.ValidFor(p)) ||
+		input.Image != nil || len(input.Images) != 0 {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	if !budget.validFixedAllocation(p, MiniTextAllocationV1) {
+		return TextQuote{}, ErrTextBudgetInsufficient
+	}
+	upper := min(p.MaximumCompletionTokens, budget.TokensRemaining-promptBound)
+	if upper <= 0 {
+		return TextQuote{}, ErrTextBudgetInsufficient
+	}
+	effective := EffectiveTextBudget{ContextInputTokens: promptBound, BillableInputTokens: promptBound,
+		OutputTokens: upper, WireBytes: min(int64(p.MaximumInputBytes), promptBound-128)}
+	var cost int64
+	if p.BillingMode != ModelUsageOnly {
+		output, selectedCost, points, err := fitTextOutput(1, upper, promptBound, budget, p.CostFor, p.OfficialTariff.ReserveTextMicropoints)
+		if err != nil {
+			return TextQuote{}, err
+		}
+		effective.OutputTokens, effective.MaximumMicropoints, cost = output, points, selectedCost
+	}
+	hash, err := dynamicTextInputHash(MiniTextAllocationV1, envelope, budget, effective, TextEstimate{})
+	if err != nil {
+		return TextQuote{}, err
+	}
+	return TextQuote{BillingMode: p.BillingMode, InputHash: hash, ProfileDigest: profileDigest, Currency: p.Currency,
+		MaximumTokens: promptBound + effective.OutputTokens, MaximumCostMicros: cost, EffectiveBudget: effective}, nil
+}
+
+func fitTextOutput(minimumOutput, upper, inputTokens int64, budget TextBudgetRequest,
+	priceCost, pricePoints func(int64, int64) (int64, error)) (int64, int64, int64, error) {
+	var output, selectedCost, selectedPoints int64
+	for lower := minimumOutput; lower <= upper; {
+		candidate := lower + (upper-lower)/2
+		cost, err := priceCost(inputTokens, candidate)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		points, err := pricePoints(inputTokens, candidate)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		if cost > budget.CostMicrosRemaining || points > budget.PointsRemaining {
+			upper = candidate - 1
+			continue
+		}
+		output, selectedCost, selectedPoints = candidate, cost, points
+		lower = candidate + 1
+	}
+	if output == 0 {
+		return 0, 0, 0, ErrTextBudgetInsufficient
+	}
+	return output, selectedCost, selectedPoints, nil
+}
+
+func dynamicTextInputHash(version string, envelope []byte, budget TextBudgetRequest, effective EffectiveTextBudget, estimate TextEstimate) (string, error) {
+	frozen, err := json.Marshal(struct {
+		Version   string
+		Envelope  json.RawMessage
+		Budget    TextBudgetRequest
+		Effective EffectiveTextBudget
+		Estimate  TextEstimate `json:",omitzero"`
+	}{Version: version, Envelope: envelope, Budget: budget, Effective: effective, Estimate: estimate})
+	if err != nil {
+		return "", ErrTextEnvelope
+	}
+	sum := sha256.Sum256(frozen)
+	return hex.EncodeToString(sum[:]), nil
 }

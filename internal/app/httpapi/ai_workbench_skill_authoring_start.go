@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -116,13 +118,27 @@ func (a *aiWorkbenchApplication) startSkillAuthoring(c *gin.Context, ctx context
 	if !errors.Is(err, aiworkbench.ErrNotFound) {
 		return row, err
 	}
-	model, estimate, points, _, err := a.authoring.prepare(ctx, scope, row)
+	model, quote, points, version, err := a.prepareSkillAuthoring(ctx, scope, row, nil)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	row.ExpiresAt = now.Add(authoringRequestLifetime)
+	if errors.Is(err, aicapability.ErrTextBudgetInsufficient) && model.Profile.SupportsMiniTextAllocation() {
+		wire, wireErr := json.Marshal(model)
+		profileDigest, profileErr := model.Profile.Digest()
+		if wireErr != nil || profileErr != nil {
+			return row, aiworkbench.ErrUnavailable
+		}
+		digest := sha256.Sum256(append([]byte("skill-authoring-budget-rejected-v1\x00"), wire...))
+		row.InputHash, row.ProfileDigest = hex.EncodeToString(digest[:]), profileDigest
+		stored, storeErr := a.store.RejectAuthoringBudget(ctx, scope, row)
+		if storeErr != nil {
+			return row, storeErr
+		}
+		return a.readStartedSkill(ctx, scope, stored)
+	}
 	if err != nil {
 		return row, err
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	row.InputHash, row.ProfileDigest, row.MaximumPoints = estimate.InputHash, estimate.ProfileDigest, points
-	row.ExpiresAt = now.Add(authoringRequestLifetime)
+	row.InputHash, row.ProfileDigest, row.MaximumPoints = quote.InputHash, quote.ProfileDigest, points
 	deadline := now.Add(model.Profile.DeadlineBound).Truncate(time.Microsecond)
 	row.Deadline = &deadline
 	started, created, err := a.store.StartAuthoring(ctx, scope, row)
@@ -132,7 +148,11 @@ func (a *aiWorkbenchApplication) startSkillAuthoring(c *gin.Context, ctx context
 	if !created {
 		return a.readStartedSkill(ctx, scope, started)
 	}
-	return a.generateSkillAuthoring(ctx, scope, started)
+	var prepared *preparedSkillAuthoring
+	if model.Budget.AllocationVersion == aicapability.MiniTextAllocationV1 {
+		prepared = &preparedSkillAuthoring{input: model, quote: quote, points: points, version: version}
+	}
+	return a.generateSkillAuthoring(ctx, scope, started, nil, prepared)
 }
 
 func (a *aiWorkbenchApplication) readStartedSkill(ctx context.Context, scope aiworkbench.Scope, row wbstore.AuthoringDraft) (wbstore.AuthoringDraft, error) {

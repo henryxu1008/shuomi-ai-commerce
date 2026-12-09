@@ -152,7 +152,19 @@ func (s *Store) AuthoringDispatch(ctx context.Context, scope aiworkbench.Scope, 
 }
 
 func (s *Store) StartAuthoring(ctx context.Context, scope aiworkbench.Scope, row AuthoringDraft) (AuthoringDraft, bool, error) {
-	row.OrganizationID, row.ActorID, row.State = scope.OrganizationID, scope.ActorID, "READY"
+	return s.startAuthoring(ctx, scope, row, "READY")
+}
+
+func (s *Store) RejectAuthoringBudget(ctx context.Context, scope aiworkbench.Scope, row AuthoringDraft) (AuthoringDraft, error) {
+	if row.Deadline != nil || row.MaximumPoints != 0 || len(row.InputHash) != 64 || len(row.ProfileDigest) != 64 {
+		return AuthoringDraft{}, aiworkbench.ErrInvalid
+	}
+	stored, _, err := s.startAuthoring(ctx, scope, row, "FAILED")
+	return stored, err
+}
+
+func (s *Store) startAuthoring(ctx context.Context, scope aiworkbench.Scope, row AuthoringDraft, state string) (AuthoringDraft, bool, error) {
+	row.OrganizationID, row.ActorID, row.State = scope.OrganizationID, scope.ActorID, state
 	var result AuthoringDraft
 	var created bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

@@ -5,7 +5,7 @@ const id="11111111-1111-4111-8111-111111111111",key="22222222-2222-4222-8222-222
 afterEach(()=>vi.unstubAllGlobals());
 it("uses one explicit POST and preserves the original key on transport uncertainty",async()=>{
  const fetch=vi.fn().mockRejectedValue(Error("response lost"));vi.stubGlobal("fetch",fetch);
- await expect(analysisRequest(scope,"prepare",analysisResultSchema,{requestKey:key,body:{kind:"source",imageId:"img",catalogVersion:"1",publicationId:"pub",expectedModeRevision:"0"}})).rejects.toMatchObject({code:"OUTCOME_UNKNOWN"});
+ await expect(analysisRequest(scope,"prepare",analysisResultSchema,{requestKey:key,body:{version:"selected-image-v2",kind:"source",imageId:"img",catalogVersion:"1",publicationId:"pub",expectedModeRevision:"0"}})).rejects.toMatchObject({code:"OUTCOME_UNKNOWN"});
  expect(fetch).toHaveBeenCalledTimes(1);const [url,options]=fetch.mock.calls[0];expect(url).toContain(`/sources/${id}/images/analysis/prepare`);expect(new Headers(options.headers).get("Idempotency-Key")).toBe(key);
 });
 it("does not turn a failed readonly history request into an uncertain new action",async()=>{

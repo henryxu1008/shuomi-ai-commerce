@@ -446,7 +446,9 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		var budgetVersion string
 		if !card.ShortDescriptionPilot && !p.WorkbenchContextRef.Absent() && card.ExecutionAuthorized {
 			var limitsErr error
-			expectedLimits, budgetVersion, limitsErr = a.proposalGenerationLimits(ctx, p)
+			var planning aicapability.TextProfileSnapshot
+			expectedLimits, planning, limitsErr = a.proposalGenerationLimits(ctx, p)
+			budgetVersion = planning.Version
 			if limitsErr != nil {
 				card.ExecutionAuthorized = false
 				card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"

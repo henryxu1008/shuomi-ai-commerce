@@ -1238,7 +1238,7 @@ export async function buildWorkbenchBrowserResponse(
       return protocolError(502,"DEPENDENCY_UNAVAILABLE","Image file is unavailable",options.requestId??"");
     }
   }
-  if ((contract === "ai-image-question-attachment" || contract === "image-set-originals") && upstream.ok) {
+  if ((contract === "ai-image-question-attachment" || contract === "image-set-originals" || contract === "product-agent-image-analysis-preview") && upstream.ok) {
     const managedOriginal = contract === "image-set-originals";
     const type = upstream.headers.get("content-type");
     try {
@@ -1247,7 +1247,7 @@ export async function buildWorkbenchBrowserResponse(
       if (!data.length) throw new InvalidUpstreamBodyError();
       return new NextResponse(new Uint8Array(data),{headers:{"Content-Type":type,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
     } catch {
-      return protocolError(502,"DEPENDENCY_UNAVAILABLE",managedOriginal ? "Original image is unavailable" : "Chat image is unavailable",options.requestId??"");
+      return protocolError(502,"DEPENDENCY_UNAVAILABLE","Image is unavailable",options.requestId??"");
     }
   }
   let body: Uint8Array;
@@ -1369,7 +1369,7 @@ export async function buildWorkbenchBrowserResponse(
     const messageRejected = contract === "ai-message" &&
       ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "PROJECT_RECENT_HISTORY_AVAILABLE", "INPUT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_EVIDENCE_TOO_LARGE", "CONTENT_POINTS_INSUFFICIENT", "CONTENT_QUOTE_LIMIT"].includes(code);
     const turnRejected = (contract === "ai-chat-turn-submit" || contract === "ai-image-question-submit") && code === "INVALID_REQUEST";
-    const imageCapacityRejected = contract === "ai-image-question-submit" && code === "STORAGE_LIMIT_EXCEEDED";
+    const imageCapacityRejected = contract === "ai-image-question-submit" && ["STORAGE_LIMIT_EXCEEDED", "CONTENT_QUOTE_LIMIT"].includes(code);
     if (payload.messageAccepted === false && (messageRejected || turnRejected || imageCapacityRejected)) {
       response=new NextResponse(JSON.stringify({...await response.json(),messageAccepted:false}),{status:response.status,headers:response.headers});
     }

@@ -159,6 +159,8 @@ type StartCommand struct {
 	Request                                agent.Request
 	ExecutionModelProfile                  aicapability.ModelProfile
 	DynamicTextCapacity                    aicapability.TextCapacityEvidence `json:"-"`
+	TextAllocationVersion                  string                            `json:"-"`
+	FrozenTextBudget                       aicapability.TextBudgetRequest    `json:"-"`
 }
 type Snapshot struct {
 	ImageAnalysis                                                *ImageAnalysisConfiguration `json:",omitempty"`
@@ -170,6 +172,8 @@ type Snapshot struct {
 	Request                                                      agent.Request
 	ExecutionModelProfile                                        aicapability.ModelProfile
 	DynamicTextCapacity                                          aicapability.TextCapacityEvidence `json:"-"`
+	TextAllocationVersion                                        string                            `json:"-"`
+	FrozenTextBudget                                             aicapability.TextBudgetRequest    `json:"-"`
 }
 type Capability struct {
 	ID         string    `json:"id"`

@@ -177,7 +177,7 @@ func TestStoreRouteFrozenQuoteReconstructsWithOriginalInvocation(t *testing.T) {
 	key := uuid.NewString()
 	content := "我有几个店铺"
 	request := aiworkbench.StoreRouteRequest{Content: content, MemberID: "member-a", Prepare: func(invocation string) (aiworkbench.StoreRoutePrepared, error) {
-		prepared, e := einorouter.Prepare(scope, "member-a", invocation, content, profile)
+		prepared, e := einorouter.Prepare(scope, "member-a", invocation, content, aicapability.TextProfileSnapshot{Profile: profile})
 		if e != nil {
 			return aiworkbench.StoreRoutePrepared{}, e
 		}
@@ -192,7 +192,7 @@ func TestStoreRouteFrozenQuoteReconstructsWithOriginalInvocation(t *testing.T) {
 	require.Equal(t, original.InvocationID, stored.InvocationID)
 	var frozen aicapability.ModelProfile
 	require.NoError(t, json.Unmarshal(stored.ModelProfile, &frozen))
-	prepared, err := einorouter.Prepare(scope, stored.MemberID, stored.InvocationID, stored.Content, frozen)
+	prepared, err := einorouter.Prepare(scope, stored.MemberID, stored.InvocationID, stored.Content, aicapability.TextProfileSnapshot{Profile: frozen})
 	require.NoError(t, err)
 	require.Equal(t, stored.InputHash, prepared.Quote.InputHash)
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -172,6 +173,11 @@ type productPlanningFixture func(*ProductAgentDependencies, *atomic.Int32) func(
 func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *titleRehearsal, sharedPlanning productPlanningFixture, imageProvider ...string) {
 	mode, unifiedADK := strings.CutPrefix(mode, "unified adk ")
 	mode, lowOwnTitleBudget := strings.CutSuffix(mode, " low task budget")
+	mode, miniAllocation := strings.CutSuffix(mode, " mini budget allocation")
+	mode, turnBudgetFixture := strings.CutSuffix(mode, " turn budget")
+	mode, standaloneSkillBudget := strings.CutSuffix(mode, " standalone skill budget")
+	mode, storeBudgetFixture := strings.CutSuffix(mode, " store route budget")
+	mode, chatImageBudgetFixture := strings.CutSuffix(mode, " image question budget")
 	directOwnTitle := mode == "own content default"
 	managedCompatible := mode == "content flow chat managed-compatible"
 	platformRuntime := mode == "full runtime content flow chat platform-mini"
@@ -323,33 +329,87 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 			raw, e := io.ReadAll(r.Body)
 			require.NoError(t, e)
 			r.Body = io.NopCloser(strings.NewReader(string(raw)))
+			if chatImageBudgetFixture && strings.Contains(string(raw), chatImageQuestionSystem) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"chat-image-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":"已按顺序查看两张图片。"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1200,"completion_tokens":10,"total_tokens":1210,"prompt_tokens_details":{"cached_tokens":0}}}`))
+				return
+			}
 			if miniRuntime {
 				var wire map[string]json.RawMessage
 				require.NoError(t, json.Unmarshal(raw, &wire))
 				require.JSONEq(t, `"gpt-5.4-mini-2026-03-17"`, string(wire["model"]))
-				require.JSONEq(t, `512`, string(wire["max_completion_tokens"]))
+				if miniAllocation && strings.Contains(string(raw), miniAllocationFixtureGoal) || turnBudgetFixture || storeBudgetFixture || standaloneSkillBudget {
+					var output int
+					require.NoError(t, json.Unmarshal(wire["max_completion_tokens"], &output))
+					require.Positive(t, output)
+					require.LessOrEqual(t, output, 512)
+				} else {
+					require.JSONEq(t, `512`, string(wire["max_completion_tokens"]))
+				}
 				require.NotContains(t, wire, "max_tokens")
 				require.JSONEq(t, `"none"`, string(wire["reasoning_effort"]))
 				require.JSONEq(t, `false`, string(wire["store"]))
 			}
 			if strings.Contains(string(raw), "Classify the user's current question only") {
+				if storeBudgetFixture {
+					calls.Add(1)
+				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"id":"route-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":"{\"kind\":\"STORE_OVERVIEW\",\"status\":\"ALL_NON_DELETED\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`))
 				return
 			}
 			if managedRuntime && strings.Contains(string(raw), "Identify the intent of the current Chat message") {
+				if turnBudgetFixture {
+					calls.Add(1)
+				}
 				decision := `{"kind":"STORE_OVERVIEW","status":"ALL_NON_DELETED"}`
 				if strings.Contains(string(raw), "创建标题技能") {
 					decision = `{"kind":"CREATE_TITLE_SKILL","status":""}`
+					if turnBudgetFixture {
+						var request struct{ Messages []struct{ Content string } }
+						require.NoError(t, json.Unmarshal(raw, &request))
+						require.NotEmpty(t, request.Messages)
+						var facts struct {
+							AvailableCreator *aiworkbench.ChatSkillReference
+						}
+						require.NoError(t, json.Unmarshal([]byte(request.Messages[len(request.Messages)-1].Content), &facts))
+						if facts.AvailableCreator == nil {
+							decision = `{"kind":"CLARIFY","status":""}`
+						}
+					}
 				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = fmt.Fprintf(w, `{"id":"intent-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`, decision)
 				return
 			}
-			if managedRuntime && strings.Contains(string(raw), "Draft one personal product-title skill") {
+			if managedRuntime && (strings.Contains(string(raw), "Draft one personal product-title skill") ||
+				strings.Contains(string(raw), "Draft one personal text skill")) {
+				if turnBudgetFixture || standaloneSkillBudget {
+					calls.Add(1)
+				}
 				draft := `{"name":"fixture-title","displayName":"模拟标题技能","description":"保留产品事实","instructions":"保留核实后的型号。"}`
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = fmt.Fprintf(w, `{"id":"authoring-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`, draft)
+				return
+			}
+			if standaloneSkillBudget && strings.Contains(string(raw), "Process only the supplied text using the personal skill") {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"text-skill-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":"已核对商品备注"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`))
+				return
+			}
+			if miniAllocation && strings.Contains(string(raw), miniAllocationFixtureGoal) {
+				const reply = `{"id":"mini-allocation-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`
+				w.Header().Set("Content-Type", "application/json")
+				if strings.Contains(string(raw), "Plan one content suggestion for the exact server-selected subject") {
+					plannerCalls.Add(1)
+					_, _ = fmt.Fprintf(w, reply, `{"mode":"READY","assistant_text":"Review the planned title","goal_summary":"`+miniAllocationFixtureGoal+`"}`)
+				} else if calls.Add(1)%2 == 1 {
+					_, _ = fmt.Fprintf(w, reply, `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`)
+				} else {
+					_, _ = fmt.Fprintf(w, reply, ownContentFixtureProposal(t, r, "title"))
+				}
 				return
 			}
 			if strings.Contains(string(raw), "Plan one content suggestion for the exact server-selected subject") {
@@ -798,7 +858,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		planner.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
 		planner.Profile.MaximumInputBytes = 64 << 10
 		planner.Profile.MaximumCompletionTokens = 512
-		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, managedTemplate, platformRuntime)
+		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, managedTemplate, platformRuntime, storeBudgetFixture, standaloneSkillBudget, chatImageBudgetFixture)
 	}
 	if chatTasks && fullRuntime && !miniRuntime {
 		planner := settings.ContentTextPolicies["B"]
@@ -806,7 +866,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		planner.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
 		planner.Profile.MaximumInputBytes = 128 << 10
 		planner.Profile.MaximumCompletionTokens = 4096
-		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, "", false)
+		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, "", false, false, false, false)
 	}
 	if strings.HasPrefix(mode, "own content chat qwen pilot") {
 		configureDescriptionPilotFixture(t, &settings, &calls, strings.HasSuffix(mode, "insufficient"))
@@ -981,7 +1041,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		return
 	}
 	if chatTasks {
-		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf, qwenShared || sharedPlanning != nil, selectSharedPlanning)
+		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf, qwenShared || sharedPlanning != nil, selectSharedPlanning, miniAllocation, turnBudgetFixture, storeBudgetFixture, standaloneSkillBudget, chatImageBudgetFixture)
 		return
 	}
 	if strings.HasPrefix(mode, "own content ") {

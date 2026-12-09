@@ -138,3 +138,69 @@ func TestEstimatedTextKeepsFullInputAndFreezesIndependentCustomerLimit(t *testin
 		t.Fatalf("quote did not bind the risk policy version: %+v %v", next, err)
 	}
 }
+
+func TestQualifiedTextAllocationUsesModelHeadroomAndFreezesContract(t *testing.T) {
+	profile := testTextProfile()
+	profile.AdapterKind = "openai-responses"
+	profile.BillingMode = ModelPlatformPoints
+	profile.OfficialTariff.UsageVersion = ReferenceTextTotalsV1
+	profile.MaximumPromptTokens, profile.MaximumCompletionTokens = 1000, 500
+	capacity := TextCapacityEvidence{
+		Version: "fixture", PriceVersion: profile.OfficialTariff.PriceVersion, EndpointDigest: profile.EndpointIdentityDigest,
+		ValidUntil: 4_000_000_000, ContextTokens: 1500, InputTokens: 1000, OutputTokens: 500,
+		WireBytes: 2000, ContextFraming: 18, BillingFraming: 31, OutputIncludesReasoning: true,
+	}
+	input := TextInputIdentity{
+		OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: OperationProductContentDecision,
+		AgentRunID: "run", Profile: profile, System: "Return one selling point.", Prompt: "The bottle holds 600 mL.",
+		Budget: TextBudgetRequest{
+			AllocationVersion: QualifiedTextAllocationV1, Capacity: capacity,
+			TokensRemaining: 1500, CostMicrosRemaining: 1_000_000, PointsRemaining: 1_000_000, ModelCallsRemaining: 1,
+		},
+	}
+	quote, err := QuoteText(input)
+	if err != nil || quote.EffectiveBudget.OutputTokens != 500 {
+		t.Fatalf("qualified capacity was not used: %+v %v", quote, err)
+	}
+	input.Budget.TokensRemaining = quote.EffectiveBudget.BillableInputTokens + 75
+	smaller, err := QuoteText(input)
+	if err != nil || smaller.EffectiveBudget.OutputTokens != 75 || quote.InputHash == smaller.InputHash {
+		t.Fatalf("task remainder was not used: %+v %v", smaller, err)
+	}
+	input.Budget.ModelCallsRemaining = 0
+	if _, err = QuoteText(input); !errors.Is(err, ErrTextBudgetInsufficient) {
+		t.Fatalf("wanted no quote after model calls were used, got %v", err)
+	}
+
+	// Estimated generation saves the initial allowance in its model snapshot.
+	capacity.BillingFraming = 0
+	capacity.EstimatePolicy = TextEstimatePolicy{Version: "v1", Scope: "fixture", HoldMicropoints: 1000, InputMarginBPS: 1000}
+	input.Budget.Capacity, input.Budget.ModelCallsRemaining, input.Budget.TokensRemaining = capacity, 1, 1500
+	funded, err := QuoteText(input)
+	if err != nil || funded.Estimate.OutputLimit != 500 {
+		t.Fatalf("expected enough points for the full capability: %+v %v", funded, err)
+	}
+	input.Budget.PointsRemaining, err = profile.OfficialTariff.estimateTextMicropoints(funded.Estimate.ReservedInput, 420)
+	if err != nil {
+		t.Fatal(err)
+	}
+	estimate, err := QuoteText(input)
+	if err != nil || estimate.Estimate.OutputLimit != 420 || estimate.ApprovalDigest == funded.ApprovalDigest {
+		t.Fatalf("a changed balance would have selected a different allocation: %+v %v", estimate, err)
+	}
+	model := TextProfileSnapshot{
+		Version: AuthorizedTextBudgetVersion, Profile: profile, Capacity: capacity,
+		AllocationVersion: QualifiedTextAllocationV1, FrozenExecutionBudget: input.Budget, EstimateApproval: estimate.ApprovalDigest,
+	}
+	raw, err := model.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var priorReader struct{ Version string }
+	if err := json.Unmarshal(raw, &priorReader); err != nil || priorReader.Version != QualifiedTextAllocationV1+"/"+AuthorizedTextBudgetVersion {
+		t.Fatalf("prior reader did not see a distinct serialized version: %+v %v", priorReader, err)
+	}
+	if decoded, err := DecodeTextProfileSnapshot(raw); err != nil || decoded != model {
+		t.Fatalf("allocation and approval changed across the stored snapshot: %+v %v", decoded, err)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -16,11 +17,15 @@ import (
 
 type workbenchInvocationReadFixture struct {
 	ProductAgentInvocationLedger
-	fact aicapability.InvocationRecord
-	err  error
+	fact         aicapability.InvocationRecord
+	err          error
+	beforeReturn func()
 }
 
 func (l workbenchInvocationReadFixture) ReadModelInvocation(context.Context, string, string) (aicapability.InvocationRecord, error) {
+	if l.beforeReturn != nil {
+		l.beforeReturn()
+	}
 	return l.fact, l.err
 }
 
@@ -46,4 +51,20 @@ func TestWorkbenchPlannerFailureRequiresAuthoritativeAbsenceForReclaim(t *testin
 			require.Equal(t, tc.want, p.FailureState(context.Background(), command, tc.callErr))
 		})
 	}
+}
+
+func TestChatImageFailureRequiresAbsenceReadAfterDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		command := aiworkbench.PlanningCommand{
+			Scope:               aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"},
+			PlannerInvocationID: "original-image-request", Deadline: time.Now().Add(time.Second),
+			WorkScope: aiworkbench.WorkScope{ChatImages: []aiworkbench.ChatImage{{}}},
+		}
+		ledger := workbenchInvocationReadFixture{err: gorm.ErrRecordNotFound, beforeReturn: func() {
+			time.Sleep(time.Until(command.Deadline) + time.Millisecond)
+		}}
+		planner := workbenchPlanner{agent: &productAgentApplication{config: ProductAgentDependencies{Ledger: ledger}}}
+		require.Equal(t, aiworkbench.PlanningReadyToDispatch, planner.FailureState(context.Background(), command, governed.ErrNotDispatched))
+		require.Equal(t, aiworkbench.PlanningFailedBeforeDispatch, planner.FailureState(context.Background(), command, governed.ErrNotDispatched))
+	})
 }

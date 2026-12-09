@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -102,7 +102,7 @@ func (a *aiWorkbenchApplication) postChatImages(c *gin.Context, ctx context.Cont
 			}
 			c.JSON(http.StatusConflict, body)
 		case provenUnaccepted && errors.Is(err, storagecapacity.ErrRejected):
-			writeAIWorkbenchError(c, &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrInvalid})
+			writeAIWorkbenchError(c, &aiworkbench.MessageNotAcceptedError{Cause: aicapability.ErrTextBudgetInsufficient})
 		case errors.Is(err, storagecapacity.ErrConflict):
 			writeAIWorkbenchError(c, aiworkbench.ErrIdempotencyConflict)
 		default:
@@ -163,7 +163,7 @@ func chatImageModelInput(scope aiworkbench.Scope, member, invocation, operation,
 func (p *workbenchPlanner) admitChatImages(ctx context.Context, scope aiworkbench.Scope, conversation aiworkbench.Conversation, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
 	a := p.workbench
 	upload, ok := ctx.Value(chatImageUploadKey{}).(chatImageUpload)
-	if !ok || a == nil || !input.ValidSelection() || !a.chatImages.available() || p.routes == nil || len(upload.images) != len(input.ChatImages) {
+	if !ok || a == nil || a.agent == nil || !input.ValidSelection() || !a.chatImages.available() || p.routes == nil || len(upload.images) != len(input.ChatImages) {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	fresh, conversation, member, err := a.checkChatImageConversation(ctx, scope, conversation.ID, authz.PermissionWorkbenchChatUse, false)
@@ -175,32 +175,60 @@ func (p *workbenchPlanner) admitChatImages(ctx context.Context, scope aiworkbenc
 		return nil, err
 	}
 	route, err := p.routes.Resolve(fresh, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatImages})
-	if err != nil {
+	if err != nil || !route.Profile.SupportsChatImageAllocation() || route.TextPurposeSpendLimits.MaximumCostMicros <= 0 ||
+		route.TextPurposeSpendLimits.MaximumMicropoints <= 0 {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	operation := aiworkbench.ChatImageOperation(scope, member, conversation.ID, upload.key)
-	model := chatImageModelInput(scope, member, "", operation, input.Content, input.ChatImages, route.Profile)
-	if _, err = aicapability.QuoteText(model); err != nil {
+	reject := func() (aiworkbench.PlanPreparer, error) {
 		return nil, a.chatImages.rejectBudget(fresh, scope.OrganizationID, operation, input.Content, input.ChatImages)
 	}
-	profile, err := json.Marshal(route.Profile)
+	task := textTaskBudget(a.agent.config.Limits, route.Profile)
+	if !task.ValidFor(route.Profile) {
+		return reject()
+	}
+	points, err := a.agent.availableAgentModelPoints(fresh, agent.ExecutionIdentity{
+		OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
+	})
+	if pointsUnavailable(err) {
+		return reject()
+	}
+	if err != nil {
+		return nil, err
+	}
+	budget := aicapability.TextBudgetRequest{
+		AllocationVersion: aicapability.ChatImageAllocationV1,
+		TokensRemaining:   task.Tokens, ModelCallsRemaining: task.ModelCalls,
+		CostMicrosRemaining: min(task.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros),
+		PointsRemaining:     min(points, route.TextPurposeSpendLimits.MaximumMicropoints),
+	}
+	model := chatImageModelInput(scope, member, "", operation, input.Content, input.ChatImages, route.Profile)
+	model.Budget, model.TaskBudget = budget, task
+	quote, err := aicapability.QuoteText(model)
+	if errors.Is(err, aicapability.ErrTextBudgetInsufficient) || errors.Is(err, aicapability.ErrTextInputLimit) {
+		return reject()
+	}
+	if err != nil {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	profile, err := (aicapability.TextProfileSnapshot{Profile: route.Profile, AllocationVersion: budget.AllocationVersion,
+		Budget: budget, TaskBudget: task}).Encode()
 	if err != nil {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	if err = a.chatImages.store(fresh, scope.OrganizationID, operation, input.Content, input.ChatImages, upload.images); err != nil {
 		return nil, err
 	}
-	return func(_ []aiworkbench.Message, invocation string) (aiworkbench.PreparedPlan, error) {
-		model.InvocationID = invocation
-		quote, err := aicapability.QuoteText(model)
+	return func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
 		return aiworkbench.PreparedPlan{MemberID: member, FrozenScope: &frozen, InputHash: quote.InputHash,
-			ModelProfile: profile, Deadline: time.Now().Add(route.Profile.DeadlineBound)}, err
+			ModelProfile: profile, Deadline: time.Now().Add(route.Profile.DeadlineBound)}, nil
 	}, nil
 }
 
-func (p *workbenchPlanner) replyWithChatImages(ctx context.Context, command aiworkbench.PlanningCommand, history []aiworkbench.Message, profile aicapability.ModelProfile) (aiworkbench.PlanTerminal, error) {
+func (p *workbenchPlanner) replyWithChatImages(ctx context.Context, command aiworkbench.PlanningCommand, history []aiworkbench.Message, snapshot aicapability.TextProfileSnapshot) (aiworkbench.PlanTerminal, error) {
 	a := p.workbench
-	if a == nil || p.text == nil || !command.ScopeRef().Valid() || len(history) == 0 ||
+	if a == nil || a.agent == nil || p.text == nil || snapshot.AllocationVersion != aicapability.ChatImageAllocationV1 ||
+		!command.ScopeRef().Valid() || len(history) == 0 ||
 		!aiworkbench.ValidChatImageSelection(command.WorkScope.ChatImages) {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
@@ -223,10 +251,17 @@ func (p *workbenchPlanner) replyWithChatImages(ctx context.Context, command aiwo
 	}
 	operation := aiworkbench.ChatImageOperation(command.Scope, command.MemberID, command.ConversationID, command.IdempotencyKey)
 	images := command.WorkScope.ChatImages
-	model := chatImageModelInput(command.Scope, command.MemberID, command.PlannerInvocationID, operation, message.Content, images, profile)
+	model := chatImageModelInput(command.Scope, command.MemberID, command.PlannerInvocationID, operation, message.Content, images, snapshot.Profile)
+	model.Budget, model.TaskBudget = snapshot.Budget, snapshot.TaskBudget
 	quote, err := aicapability.QuoteText(model)
 	if err != nil || quote.InputHash != command.InputHash {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
+	checkBudget := func(context.Context) error {
+		if !textTaskBudget(a.agent.config.Limits, snapshot.Profile).Covers(quote) {
+			return governed.ErrNotDispatched
+		}
+		return nil
 	}
 	for n, image := range images {
 		data, found, err := a.chatImages.read(fresh, operation, n, image)
@@ -236,13 +271,15 @@ func (p *workbenchPlanner) replyWithChatImages(ctx context.Context, command aiwo
 		model.ImageContents = append(model.ImageContents, data)
 	}
 	var answer string
-	_, err = p.text.GenerateWithGate(fresh, model, quote, func(raw string) error {
+	_, err = p.text.GenerateWithGates(fresh, model, quote, func(raw string) error {
 		var parseErr error
 		answer, parseErr = einoplanner.ParseTextReply(raw)
 		return parseErr
-	}, func(gate context.Context) (func(), error) {
-		_, err := check(gate)
-		return nil, err
+	}, checkBudget, func(gate context.Context) (func(), error) {
+		if _, err := check(gate); err != nil {
+			return nil, err
+		}
+		return nil, checkBudget(gate)
 	})
 	return aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: answer}, err
 }

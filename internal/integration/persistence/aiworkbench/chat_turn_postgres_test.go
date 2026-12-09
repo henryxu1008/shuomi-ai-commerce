@@ -36,6 +36,7 @@ func TestChatTurnSchemaUpgradeKeepsExistingRequestsAndHasBoundedGrants(t *testin
 	retained, err := store.Get(ctx, scope, chat.ID)
 	require.NoError(t, err)
 	require.Equal(t, chat.ID, retained.ID)
+
 	require.NoError(t, validateBoundedWorkbenchPrivileges(db, "ai_workbench_runtime"))
 	var allowed bool
 	require.NoError(t, db.Raw("SELECT has_column_privilege('ai_workbench_runtime','ai_workbench.commands','turn_input','UPDATE')").Scan(&allowed).Error)
@@ -44,6 +45,39 @@ func TestChatTurnSchemaUpgradeKeepsExistingRequestsAndHasBoundedGrants(t *testin
 	require.True(t, allowed)
 	require.NoError(t, db.Exec("ALTER TABLE ai_workbench.commands DROP CONSTRAINT ai_workbench_turn_tool,ADD CONSTRAINT ai_workbench_turn_tool CHECK (true)").Error)
 	require.False(t, store.CanChatTurns(ctx), "same-named weakened constraint cannot enable new Chat traffic")
+}
+
+const chatTurnV1InputConstraint = `CHECK (((turn_input IS NULL) OR ((jsonb_typeof(turn_input) = 'object'::text) AND ((turn_input ->> 'version'::text) = '1'::text) AND (octet_length((turn_input)::text) <= 98304))))`
+
+func TestChatTurnSchemaRejectsObsoleteLayoutWithoutRewritingOriginalTurn(t *testing.T) {
+	db := workbenchDB(t)
+	ctx := context.Background()
+	require.NoError(t, db.Exec("CREATE ROLE ai_workbench_runtime NOLOGIN").Error)
+	require.NoError(t, GrantRuntime(db, "ai_workbench_runtime"))
+	store, err := New(db)
+	require.NoError(t, err)
+	scope := aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}
+	chat, _, err := store.CreateScoped(ctx, scope, uuid.NewString(), aiworkbench.CreateInput{MemberID: "member"}, &aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}, nil)
+	require.NoError(t, err)
+	ref := &aiworkbench.ChatSkillReference{Version: 2, Digest: strings.Repeat("a", 64)}
+	key := uuid.NewString()
+	envelope := aiworkbench.ChatTurnEnvelope{Version: 1, Input: aiworkbench.ChatTurnInput{Content: "保留已核实的商品型号", Skill: ref}, Creator: ref, GeneralScope: true,
+		Authoring: &aiworkbench.ChatTurnAuthoringBinding{ProfileDigest: strings.Repeat("d", 64), BillingMode: aicapability.ModelUsageOnly}}
+	request := aiworkbench.StoreRouteRequest{MemberID: "member", Content: envelope.Input.Content}
+	original, _, err := store.BeginChatTurn(ctx, scope, chat.ID, key, envelope, request)
+	require.NoError(t, err)
+	for _, body := range []string{`{}`, `{"version":3}`} {
+		require.Error(t, db.Exec("UPDATE ai_workbench.commands SET turn_input=?::jsonb WHERE idempotency_key=?", body, key).Error)
+	}
+	require.NoError(t, db.Exec("ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check, ADD CONSTRAINT commands_turn_input_check "+chatTurnV1InputConstraint).Error)
+	require.False(t, store.CanChatTurns(ctx))
+	require.ErrorIs(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime"), aiworkbench.ErrUnavailable)
+	require.False(t, store.CanChatTurns(ctx))
+	restored, replay, err := store.ReplayChatTurn(ctx, scope, chat.ID, key, "member", envelope.Input)
+	require.NoError(t, err)
+	require.True(t, replay)
+	require.Equal(t, original, restored)
+
 }
 
 func TestChatTurnManualBindingIsAtomicScopedAndExpiresOnlyBeforeBinding(t *testing.T) {

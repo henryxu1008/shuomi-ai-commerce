@@ -25,6 +25,8 @@ type QualifiedRoute struct {
 	ProjectSellingPointsPublished bool
 	ProjectSellingPointsReady     bool
 	TextCapacity                  aicapability.TextCapacityEvidence
+	strictProductPlanningBounds   aicapability.PlanningTokenBounds
+	TextPurposeSpendLimits        aicapability.TextPurposeSpendLimits
 	Profile                       aicapability.ModelProfile
 	Endpoint                      string
 	APIKey                        string
@@ -34,6 +36,18 @@ type InvocationLedger interface {
 	aicapability.InvocationDispatchClaimer
 	aicapability.InvocationRecorder
 	aicapability.InvocationUsageReservation
+}
+
+// StrictProductPlanningProfile selects current strict bounds without changing the base route.
+func (r QualifiedRoute) StrictProductPlanningProfile() (aicapability.ModelProfile, bool) {
+	bounds, p := r.strictProductPlanningBounds, r.Profile
+	if bounds == (aicapability.PlanningTokenBounds{}) || r.CredentialOwner != credential.PlatformOwner ||
+		p.AdapterKind != string(AdapterBailianResponses) || !p.UsesProductPlanning() ||
+		r.TextCapacity.UsesEstimate() || !r.TextCapacity.CurrentAt(time.Now()) || !r.TextCapacity.MatchesProfile(p) {
+		return aicapability.ModelProfile{}, false
+	}
+	p.MaximumPromptTokens, p.MaximumCompletionTokens = bounds.InputTokens, bounds.OutputTokens
+	return p, ValidRouteProfile(p, aicapability.OperationAIWorkbenchChatPlan)
 }
 
 // Executor uses the same native invocation and ResourceAIPoint owners for
@@ -76,7 +90,7 @@ func dispatchContextActive(ctx context.Context) bool {
 	return !bounded || time.Now().Before(deadline)
 }
 
-func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIdentity) (QualifiedRoute, error) {
+func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIdentity, quote aicapability.TextQuote) (QualifiedRoute, error) {
 	if e == nil || e.Ledger == nil || e.Admission == nil || e.Resolve == nil || e.Authorize == nil || !dispatchContextActive(ctx) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
@@ -97,11 +111,44 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		standardResponsesAdapter(AdapterKind(input.Profile.AdapterKind)) && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
-	if input.Budget != (aicapability.TextBudgetRequest{}) &&
+	if input.Budget != (aicapability.TextBudgetRequest{}) && input.Budget.AllocationVersion != aicapability.MiniTextAllocationV1 &&
+		input.Budget.AllocationVersion != aicapability.ChatImageAllocationV1 &&
+		input.Budget.AllocationVersion != aicapability.ImageAnalysisAllocationV1 &&
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
+	if input.Operation == aicapability.OperationAIWorkbenchChatImages && input.Budget.AllocationVersion != aicapability.ChatImageAllocationV1 {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if (input.Budget.AllocationVersion == aicapability.ChatImageAllocationV1 || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1) &&
+		(!input.TaskBudget.Covers(quote) || !route.TextPurposeSpendLimits.Covers(quote.MaximumCostMicros, quote.EffectiveBudget.MaximumMicropoints)) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if (input.Operation == aicapability.OperationAIWorkbenchStoreRoute || input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
+		input.Profile.SupportsMiniTextAllocation() && !miniPurposeAdmitted(route, input, quote) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
 	return route, nil
+}
+
+func miniPurposeAdmitted(route QualifiedRoute, input aicapability.TextInputIdentity, quote aicapability.TextQuote) bool {
+	dynamic := input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1
+	if input.Operation == aicapability.OperationAIWorkbenchStoreRoute && !dynamic || dynamic && !input.TaskBudget.Covers(quote) {
+		return false
+	}
+	if input.Profile.BillingMode == aicapability.ModelUsageOnly {
+		return true
+	}
+	points := quote.EffectiveBudget.MaximumMicropoints
+	if !dynamic {
+		var err error
+		output := input.Profile.MaximumCompletionTokens
+		points, err = input.Profile.OfficialTariff.ReserveTextMicropoints(quote.MaximumTokens-output, output)
+		if err != nil {
+			return false
+		}
+	}
+	return route.CredentialOwner == credential.PlatformOwner && route.TextPurposeSpendLimits.Covers(quote.MaximumCostMicros, points)
 }
 
 func capabilityFor(operation aicapability.Operation) aicapability.Capability {
@@ -250,7 +297,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			panic(recovered) // The existing Eino recovery owner remains authoritative.
 		}
 	}()
-	route, err := e.admitted(ctx, input)
+	route, err := e.admitted(ctx, input, quote)
 	if err != nil {
 		diagnostic.emit(ctx, "admission", "rejected_before_claim")
 		return TextOutput{}, err
@@ -284,7 +331,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if effective := quote.EffectiveBudget; effective.OutputTokens != 0 {
 		guardCfg.MaximumOutputTokens = int(effective.OutputTokens)
 		guardCfg.MaximumRequestBytes = effective.WireBytes
-		guardCfg.responsesInput = &boundVisionText{System: input.System, Prompt: input.Prompt}
+		if isResponsesTextAdapter(guardCfg.Adapter) {
+			guardCfg.responsesInput = &boundVisionText{System: input.System, Prompt: input.Prompt}
+		}
 	} else if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || isResponsesTextAdapter(guardCfg.Adapter) {
 		// Keep the actual SDK wire and framing within the amount quoted and reserved.
 		guardCfg.MaximumRequestBytes = min(guardCfg.MaximumRequestBytes, quote.MaximumTokens-p.MaximumCompletionTokens-128)
@@ -306,7 +355,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
 			return ErrNotDispatched
 		}
-		current, checkErr := e.admitted(ctx, input)
+		current, checkErr := e.admitted(ctx, input, quote)
 		if checkErr != nil || !sameRoute(route, current) {
 			return ErrNotDispatched
 		}
@@ -316,8 +365,11 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			if permitErr != nil {
 				return permitErr
 			}
-			if route.CredentialOwner != "" {
-				current, err := e.admitted(ctx, input)
+			// Chat images use the original enterprise deployment binding, whose
+			// implicit credential owner must also be rechecked after this gate.
+			if route.CredentialOwner != "" || input.Operation == aicapability.OperationAIWorkbenchChatImages ||
+				input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 {
+				current, err := e.admitted(ctx, input, quote)
 				if err != nil || !sameRoute(route, current) {
 					return ErrNotDispatched
 				}
@@ -327,7 +379,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			if err := e.AuthorizeInvocation(ctx, record); err != nil {
 				return ErrNotDispatched
 			}
-			current, err := e.admitted(ctx, input)
+			current, err := e.admitted(ctx, input, quote)
 			if err != nil || !sameRoute(route, current) {
 				return ErrNotDispatched
 			}

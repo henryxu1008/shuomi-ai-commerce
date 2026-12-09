@@ -332,6 +332,16 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				return q, nil
 			}
 			p.OfficialTariff = price
+			if def.Scope.Capability == string(aicapability.OperationProductImageAnalysis) && p.OfficialSingleImageAnalysisShape() {
+				in, out, err := price.NativeCNYTextRates()
+				if err != nil {
+					q.Reason = "COST_BOUND_MISSING"
+					return q, nil
+				}
+				p.InputMicrosPerMillion = max(p.InputMicrosPerMillion, in)
+				p.OutputMicrosPerMillion = max(p.OutputMicrosPerMillion, out)
+				p.CostPricingVersion = price.PriceVersion
+			}
 			if officialResponses {
 				in, out, err := price.ReferenceCNYTextRates()
 				if err != nil || def.MaximumMicropoints <= 0 {
@@ -387,8 +397,13 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 					return q, nil
 				}
 			}
+			operation := aicapability.Operation(def.Scope.Capability)
+			dynamicPurpose := operation == aicapability.OperationAIWorkbenchChatImages && p.SupportsChatImageAllocation() ||
+				operation == aicapability.OperationProductImageAnalysis && p.SupportsImageAnalysisAllocation() ||
+				(operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
+					resolved.owner == credential.PlatformOwner && p.SupportsMiniTextAllocation()
 			maximum, err := p.MaximumCost()
-			if err != nil || maximum > costLimit {
+			if err != nil || costLimit <= 0 || !dynamicPurpose && maximum > costLimit {
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
 			}
@@ -399,9 +414,17 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			}
 			if def.MaximumMicropoints > 0 {
 				points, err := price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
-				if err != nil || points > def.MaximumMicropoints {
+				if err != nil || !dynamicPurpose && points > def.MaximumMicropoints {
 					q.Reason = "POINT_BUDGET_EXCEEDED"
 					return q, nil
+				}
+			}
+			if dynamicPurpose {
+				if q.TextPurposeSpendLimits == nil {
+					q.TextPurposeSpendLimits = make(map[string]aicapability.TextPurposeSpendLimits)
+				}
+				q.TextPurposeSpendLimits[def.Scope.Capability] = aicapability.TextPurposeSpendLimits{
+					MaximumCostMicros: costLimit, MaximumMicropoints: def.MaximumMicropoints,
 				}
 			}
 			q.TextProfiles[def.Scope.Capability] = p
@@ -415,6 +438,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			components = append(components, governed.ComponentExecutionBinding(p))
 			if def.ProductPlanningReady {
 				q.ProductPlanningReady = true
+				q.StrictProductPlanningBounds = qualifyStrictProductPlanning(def, p)
 				components = append(components, aicapability.ProductPlanningSchemaVersion)
 			}
 			if def.ProjectSellingPointsPublished {
@@ -559,6 +583,30 @@ func (c *SharedCatalog) options(ctx context.Context, org string, only d.ModelCat
 	return out, nil
 }
 
+// qualifyStrictProductPlanning admits only the separately proven range whose
+// maximum remains inside the original purpose's cost and point budgets.
+func qualifyStrictProductPlanning(def Definition, profile aicapability.ModelProfile) aicapability.PlanningTokenBounds {
+	bounds := def.Text.StrictProductPlanningBounds
+	capacity := def.Text.TextCapacity
+	if def.Scope.Capability != string(aicapability.OperationAIWorkbenchChatPlan) ||
+		profile.AdapterPolicyVersion != governed.BailianShortBusinessPolicy ||
+		bounds.InputTokens <= profile.MaximumPromptTokens && bounds.OutputTokens <= profile.MaximumCompletionTokens ||
+		bounds.InputTokens > capacity.InputTokens || bounds.OutputTokens > capacity.OutputTokens ||
+		capacity.UsesEstimate() || !capacity.CurrentAt(time.Now()) || !capacity.MatchesProfile(profile) {
+		return aicapability.PlanningTokenBounds{}
+	}
+	profile.MaximumPromptTokens, profile.MaximumCompletionTokens = bounds.InputTokens, bounds.OutputTokens
+	if !governed.ValidRouteProfile(profile, aicapability.OperationAIWorkbenchChatPlan) {
+		return aicapability.PlanningTokenBounds{}
+	}
+	cost, costErr := profile.MaximumCost()
+	points, pointsErr := profile.OfficialTariff.ReserveTextMicropoints(bounds.InputTokens, bounds.OutputTokens)
+	if costErr != nil || cost > def.MaximumCostMicros || pointsErr != nil || points > def.MaximumMicropoints {
+		return aicapability.PlanningTokenBounds{}
+	}
+	return bounds
+}
+
 // SharedTextReader preserves each opened Agent's existing prompt/schema and
 // smaller budget. All operations obtain their chosen model from one current.
 type SharedTextReader struct{ Service d.SharedCategoryReader }
@@ -592,7 +640,11 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
 	p.RoutingPolicyVersion = digest
-	return governed.RoutePolicy{CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],
+	var strictBounds aicapability.PlanningTokenBounds
+	if key.Operation == aicapability.OperationAIWorkbenchChatPlan {
+		strictBounds = q.StrictProductPlanningBounds
+	}
+	return governed.RoutePolicy{TextPurposeSpendLimits: q.TextPurposeSpendLimits[string(key.Operation)], StrictProductPlanningBounds: strictBounds, CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],
 		ProductPlanningReady:             q.ProductPlanningReady && key.Operation == aicapability.OperationAIWorkbenchChatPlan,
 		ProjectSellingPointsPublished:    q.ProjectSellingPointsPublished,
 		ProjectSellingPointsReady:        q.ProjectSellingPointsReady,

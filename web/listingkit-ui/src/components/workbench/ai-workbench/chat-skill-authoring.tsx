@@ -216,7 +216,7 @@ export function ChatSkillAuthoring({scope,authorizationKey,conversation,initialJ
  </Card>;
 }
 
-type PendingGeneration = {key: string; input?: AIAuthoringStart};
+type PendingGeneration = {key: string; input?: AIAuthoringStart; editsToReview?: boolean};
 const generalEditorFields = [
   ["displayName", "技能名称"], ["name", "技能标识（小写英文字母、数字和连字符）"],
   ["description", "用途"], ["instructions", "正文"],
@@ -241,7 +241,9 @@ function readGenerationPointer(pointer: string): PendingGeneration | undefined {
   if (!raw || isAcquisitionUUID(raw)) return;
   const value = JSON.parse(raw);
   const input = aiAuthoringStart.safeParse(value?.input);
-  if (isAcquisitionUUID(value?.key) && input.success) return {key: value.key, input: input.data};
+  if (isAcquisitionUUID(value?.key) && input.success) {
+    return {key: value.key, input: input.data, editsToReview: value.editsToReview === true && !!input.data.snapshot};
+  }
 }
 
 export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conversation, selected, initialRequirement, expectedVersion, expectedDigest, onClose, onUseTextSkill }: {
@@ -297,7 +299,8 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
   }, [pointer]);
 
   const pending = useMemo(() => original ?? (job?.state === "READY" ? {key: job.generationKey ?? job.key} : undefined), [original, job]);
-  const recheck = pending ?? (job?.state === "UNKNOWN" ? {key: job.generationKey ?? job.key} : undefined);
+  const unapplied = original?.editsToReview ? original.input?.snapshot : undefined;
+  const recheck = unapplied ? undefined : pending ?? (job?.state === "UNKNOWN" ? {key: job.generationKey ?? job.key} : undefined);
   const editable = Boolean(draft && job && !job.savedSkillId && !job.savePending && !saveCheck && !pending);
   const input = useMemo<AIAuthoringStart | undefined>(() => {
     if (!skill || !pointerReady || pending || saveCheck || job?.savePending || job?.savedSkillId) return;
@@ -329,7 +332,30 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
     setCanContinue(false);
   }
 
-  function displayJob(result: AISkillAuthoringJob) {
+  function displayJob(result: AISkillAuthoringJob, request?: PendingGeneration) {
+    if (result.state === "FAILED") {
+      const submitted = request?.input;
+      if (request && submitted?.snapshot) {
+        if (result.key !== submitted.root || result.revision !== submitted.baseRevision ||
+          !result.draft || result.savedSkillId || result.savePending) {
+          const retained = {...request, editsToReview: true};
+          try { sessionStorage.setItem(pointer, JSON.stringify(retained)); }
+          catch { /* The original pointer still retains the edits for recovery. */ }
+          setOriginal(retained);
+          return;
+        }
+        if (!job) {
+          setJob(result);
+          setDraft(submitted.snapshot);
+          setRevisionRequest(submitted.requirement);
+        }
+      } else if (!job && submitted && !submitted.root) {
+        setRequirement(submitted.requirement);
+      }
+      clearGeneration(result.generationKey ?? result.key);
+      setNotice(generalGenerationStatus.FAILED);
+      return;
+    }
     setJob(result);
     setDraft(result.draft ?? undefined);
     setRevisionRequest("");
@@ -373,7 +399,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
         ? await requestAIWorkbench({route: "skill-authoring-start", method: "POST", scope, path: endpoint + "/start", signal,
             body: request.input, key: request.key})
         : await requestAIWorkbench({route: "skill-authoring-recover-generation", method: "POST", scope, path: endpoint + "/recover-generation", signal});
-      if (!signal.aborted) {displayJob(result); void list.refetch();}
+      if (!signal.aborted) {displayJob(result, request); void list.refetch();}
     }, error => {
       if (!(error instanceof AIWorkbenchError)) return;
       if (!start && error.code === "NOT_FOUND" && request.input) {
@@ -427,8 +453,17 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
       <Button key={item.generationKey ?? item.key} variant="outline" disabled={busy || Boolean(pending)} onClick={() => displayJob(item)}>
         {item.state === "READY" || item.state === "UNKNOWN" ? "查看待核实的生成" : item.draft?.displayName || generalGenerationStatus[item.state]}
       </Button>)}</div> : null}
+    {unapplied && original && <div className={styles.draftEditor}>
+      <p role="status">原草稿已在其他页面更新或保存。你可以复制这次未保存的编辑。</p>
+      <label className={styles.field}>未应用的编辑<Textarea readOnly rows={8} value={[
+        ...generalEditorFields.map(([key, label]) => label + "\n" + unapplied[key]),
+        "修改要求\n" + original.input?.requirement,
+        ...(unapplied.script ? ["脚本用途\n" + unapplied.script.description, "Python 代码\n" + unapplied.script.source] : []),
+      ].join("\n\n")} /></label>
+      <Button variant="outline" disabled={busy} onClick={() => clearGeneration(original.key)}>已取回编辑，清除这份副本</Button>
+    </div>}
     {recheck && <Button variant="outline" disabled={busy} onClick={() => generate(recheck)}>核实原生成请求</Button>}
-    {canContinue && original?.input && <Button disabled={busy} onClick={() => generate(original, true)}>继续原生成</Button>}
+    {canContinue && !unapplied && original?.input && <Button disabled={busy} onClick={() => generate(original, true)}>继续原生成</Button>}
     {job && <div className={styles.jobContent}>
       <p className={styles.generationStatus} role="status">{job.superseded ? "这次修改未覆盖当前草稿。" : generalGenerationStatus[job.state]}</p>
       {job.billing === "usage_only" && <p>{ownedModelUsageNotice}</p>}
