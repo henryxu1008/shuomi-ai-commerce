@@ -177,6 +177,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	mode, turnBudgetFixture := strings.CutSuffix(mode, " turn budget")
 	mode, standaloneSkillBudget := strings.CutSuffix(mode, " standalone skill budget")
 	mode, storeBudgetFixture := strings.CutSuffix(mode, " store route budget")
+	mode, chatImageBudgetFixture := strings.CutSuffix(mode, " image question budget")
 	directOwnTitle := unifiedADK && mode == "own content default"
 	projectContentADK := mode == "own content chat qwen daily adk"
 	if projectContentADK {
@@ -332,6 +333,12 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 			raw, e := io.ReadAll(r.Body)
 			require.NoError(t, e)
 			r.Body = io.NopCloser(strings.NewReader(string(raw)))
+			if chatImageBudgetFixture && strings.Contains(string(raw), chatImageQuestionSystem) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"chat-image-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":"已按顺序查看两张图片。"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1200,"completion_tokens":10,"total_tokens":1210,"prompt_tokens_details":{"cached_tokens":0}}}`))
+				return
+			}
 			if miniRuntime {
 				var wire map[string]json.RawMessage
 				require.NoError(t, json.Unmarshal(raw, &wire))
@@ -856,7 +863,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		planner.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
 		planner.Profile.MaximumInputBytes = 64 << 10
 		planner.Profile.MaximumCompletionTokens = 512
-		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, managedTemplate, platformRuntime, storeBudgetFixture, standaloneSkillBudget)
+		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, managedTemplate, platformRuntime, storeBudgetFixture, standaloneSkillBudget, chatImageBudgetFixture)
 	}
 	if chatTasks && fullRuntime && !miniRuntime {
 		planner := settings.ContentTextPolicies["B"]
@@ -864,7 +871,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		planner.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
 		planner.Profile.MaximumInputBytes = 128 << 10
 		planner.Profile.MaximumCompletionTokens = 4096
-		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, "", false, false, false)
+		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, "", false, false, false, false)
 	}
 	if strings.HasPrefix(mode, "own content chat qwen pilot") {
 		configureDescriptionPilotFixture(t, &settings, &calls, strings.HasSuffix(mode, "insufficient"))
@@ -1039,7 +1046,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		return
 	}
 	if chatTasks {
-		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf, qwenShared || sharedPlanning != nil, selectSharedPlanning, miniAllocation, turnBudgetFixture, storeBudgetFixture, standaloneSkillBudget)
+		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf, qwenShared || sharedPlanning != nil, selectSharedPlanning, miniAllocation, turnBudgetFixture, storeBudgetFixture, standaloneSkillBudget, chatImageBudgetFixture)
 		return
 	}
 	if strings.HasPrefix(mode, "own content ") {

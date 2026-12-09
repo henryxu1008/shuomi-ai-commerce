@@ -285,8 +285,12 @@ func (s TextProfileSnapshot) valid() bool {
 		(s.AllocationVersion != QualifiedTextAllocationV1 || !s.Budget.ValidStrictProductPlanning(s.Profile)) {
 		return false
 	}
-	if s.AllocationVersion == MiniTextAllocationV1 {
-		if !s.Profile.SupportsMiniTextAllocation() || s.Profile.Validate() != nil ||
+	if s.AllocationVersion == MiniTextAllocationV1 || s.AllocationVersion == ChatImageAllocationV1 {
+		eligible := s.Profile.SupportsMiniTextAllocation()
+		if s.AllocationVersion == ChatImageAllocationV1 {
+			eligible = s.Profile.SupportsChatImageAllocation() && s.TaskBudget != (TextTaskBudget{})
+		}
+		if !eligible || s.Profile.Validate() != nil ||
 			s.Version != s.contractVersion() || s.Capacity != (TextCapacityEvidence{}) ||
 			s.FrozenExecutionBudget != (TextBudgetRequest{}) || s.EstimateApproval != "" ||
 			s.EstimatedMicropoints != 0 || s.MaximumMicropoints != 0 {
@@ -295,7 +299,7 @@ func (s TextProfileSnapshot) valid() bool {
 		if s.TaskBudget == (TextTaskBudget{}) {
 			return s.Budget == (TextBudgetRequest{})
 		}
-		return s.TaskBudget.ValidFor(s.Profile) && s.Budget.validMini(s.Profile) &&
+		return s.TaskBudget.ValidFor(s.Profile) && s.Budget.validFixedAllocation(s.Profile, s.AllocationVersion) &&
 			s.Budget.TokensRemaining <= s.TaskBudget.Tokens && s.Budget.CostMicrosRemaining <= s.TaskBudget.CostMicros &&
 			s.Budget.ModelCallsRemaining <= s.TaskBudget.ModelCalls
 	}
@@ -432,8 +436,8 @@ func quoteDynamicText(input TextInputIdentity, profileDigest string, legacyEnvel
 		EffectiveBudget: selected, Estimate: estimated, ApprovalDigest: approvalDigest}, nil
 }
 
-func (b TextBudgetRequest) validMini(profile ModelProfile) bool {
-	if b.StrictProductPlanning || b.AllocationVersion != MiniTextAllocationV1 || b.Capacity != (TextCapacityEvidence{}) ||
+func (b TextBudgetRequest) validFixedAllocation(profile ModelProfile, version string) bool {
+	if b.StrictProductPlanning || b.AllocationVersion != version || b.Capacity != (TextCapacityEvidence{}) ||
 		b.MinimumOutput != 0 || b.DesiredOutput != 0 || b.TokensRemaining <= 0 || b.ModelCallsRemaining <= 0 {
 		return false
 	}
@@ -453,7 +457,7 @@ func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byt
 		input.Image != nil || len(input.Images) != 0 {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if !budget.validMini(p) {
+	if !budget.validFixedAllocation(p, MiniTextAllocationV1) {
 		return TextQuote{}, ErrTextBudgetInsufficient
 	}
 	upper := min(p.MaximumCompletionTokens, budget.TokensRemaining-promptBound)

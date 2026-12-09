@@ -1798,6 +1798,17 @@ it("forwards a proven storage rejection only for the image question submit route
   }
 });
 
+it("preserves proof that a picture question exceeded the available model budget", async () => {
+  for (const contract of ["ai-image-question-submit", "ai-chat-turn-submit"] as const) {
+    for (const proof of [false, undefined]) {
+      const response = await buildWorkbenchBrowserResponse(
+        Response.json({code:"CONTENT_QUOTE_LIMIT", messageAccepted:proof}, {status:409}), contract);
+      expect(response.status).toBe(409);
+      expect((await response.json()).messageAccepted).toBe(contract === "ai-image-question-submit" ? proof : undefined);
+    }
+  }
+});
+
 it("forwards a recent product-history window only with the message-specific rejection proof", async () => {
   const valid = {code:"PRODUCT_RECENT_HISTORY_AVAILABLE", messageAccepted:false,
     recentProductHistory:{startSequence:3, sourceSequence:5}};

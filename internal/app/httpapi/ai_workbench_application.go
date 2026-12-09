@@ -803,7 +803,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		return p.replyWithTextSkill(ctx, command, history, modelSnapshot)
 	}
 	if len(command.WorkScope.ChatImages) != 0 {
-		return p.replyWithChatImages(ctx, command, history, profile)
+		return p.replyWithChatImages(ctx, command, history, modelSnapshot)
 	}
 	if command.FrozenScope != nil && p.workbench != nil {
 		if err := p.workbench.checkPlanningTaskContract(ctx, command, modelSnapshot); err != nil {
@@ -1261,12 +1261,18 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 }
 
 func (p *workbenchPlanner) FailureState(ctx context.Context, c aiworkbench.PlanningCommand, callErr error) aiworkbench.PlanningState {
-	fact, err := p.agent.config.Ledger.ReadModelInvocation(ctx, c.Scope.OrganizationID, c.PlannerInvocationID)
 	operation := aicapability.OperationAIWorkbenchChatPlan
 	if len(c.WorkScope.ChatImages) != 0 {
 		operation = aicapability.OperationAIWorkbenchChatImages
 	}
+	checkStartedBeforeDeadline := time.Now().Before(c.Deadline)
+	fact, err := p.agent.config.Ledger.ReadModelInvocation(ctx, c.Scope.OrganizationID, c.PlannerInvocationID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// A concurrent image reply may still claim the original request. Only a
+		// read started after the dispatch deadline can establish absence.
+		if operation == aicapability.OperationAIWorkbenchChatImages && checkStartedBeforeDeadline {
+			return aiworkbench.PlanningReadyToDispatch
+		}
 		if errors.Is(callErr, governed.ErrNotDispatched) && !errors.Is(callErr, governed.ErrOutcomeUnknown) {
 			return aiworkbench.PlanningFailedBeforeDispatch
 		}

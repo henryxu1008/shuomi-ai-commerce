@@ -24,6 +24,8 @@ func chatImageExecutionInput(t *testing.T) aicapability.TextInputIdentity {
 	in.AgentRunID = ""
 	in.Operation = aicapability.OperationAIWorkbenchChatImages
 	in.Profile.AdapterPolicyVersion = aicapability.ChatImageAdapterPolicy
+	in.Profile.PromptVersion = aicapability.ChatImagePromptVersion
+	in.Profile.OutputSchemaVersion = aicapability.ChatImageAnswerVersion
 	in.Profile.MaximumInputBytes = aicapability.MaximumChatImageWire
 	var b bytes.Buffer
 	require.NoError(t, png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 3, 3))))
@@ -39,19 +41,29 @@ func chatImageExecutionInput(t *testing.T) aicapability.TextInputIdentity {
 
 func TestChatImagesExecutorSendsBothInOrderOnce(t *testing.T) {
 	in := chatImageExecutionInput(t)
+	whole, err := aicapability.QuoteText(in)
+	require.NoError(t, err)
+	const output = int64(8)
+	tokens := whole.MaximumTokens - in.Profile.MaximumCompletionTokens + output
+	in.TaskBudget = aicapability.TextTaskBudget{Tokens: tokens, CostMicros: whole.MaximumCostMicros, ModelCalls: 1, Currency: in.Profile.Currency}
+	in.Budget = aicapability.TextBudgetRequest{AllocationVersion: aicapability.ChatImageAllocationV1, TokensRemaining: tokens,
+		CostMicrosRemaining: whole.MaximumCostMicros, PointsRemaining: 10_000_000, ModelCallsRemaining: 1}
 	q, err := aicapability.QuoteText(in)
 	require.NoError(t, err)
+	require.Equal(t, output, q.EffectiveBudget.OutputTokens)
 	ledger := &recordingLedger{}
 	sends := 0
 	e := singleImageExecutor(in, ledger, imageFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		sends++
 		var wire struct {
-			Messages []struct{ Content json.RawMessage }
+			MaximumOutput int64 `json:"max_completion_tokens"`
+			Messages      []struct{ Content json.RawMessage }
 		}
 		body, readErr := io.ReadAll(r.Body)
 		require.NoError(t, readErr)
 		require.NoError(t, json.Unmarshal(body, &wire))
 		require.Len(t, wire.Messages, 2)
+		require.Equal(t, output, wire.MaximumOutput)
 		var parts []struct {
 			Text     string
 			ImageURL *struct{ URL, Detail string } `json:"image_url"`
@@ -65,6 +77,20 @@ func TestChatImagesExecutorSendsBothInOrderOnce(t *testing.T) {
 		}
 		return singleImageResponse(), nil
 	}))
+	resolve := e.Resolve
+	purposePoints := q.EffectiveBudget.MaximumMicropoints - 1
+	e.Resolve = func(ctx context.Context, input aicapability.TextInputIdentity) (QualifiedRoute, error) {
+		route, err := resolve(ctx, input)
+		route.TextPurposeSpendLimits = aicapability.TextPurposeSpendLimits{MaximumCostMicros: q.MaximumCostMicros, MaximumMicropoints: purposePoints}
+		return route, err
+	}
+	if purposePoints > 0 {
+		_, err = e.Generate(context.Background(), in, q, nil)
+		require.ErrorIs(t, err, ErrNotDispatched)
+		require.Empty(t, ledger.records)
+		require.Zero(t, sends)
+	}
+	purposePoints = q.EffectiveBudget.MaximumMicropoints
 	changed := in
 	changed.ImageContents = [][]byte{in.ImageContents[1], in.ImageContents[0]}
 	_, err = e.Generate(context.Background(), changed, q, nil)

@@ -96,7 +96,7 @@ func configuredSelectionSharedReader(t *testing.T, settings *ProductAgentDepende
 
 // The Chat and content consumers use the same real current selection, channel
 // metadata, published fixture tariff and SharedTextReader; the provider is local.
-func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, planner governed.RoutePolicy, managedTemplate string, platform, storeBudgetFixture, standaloneSkillBudget bool) qualified.SharedTextReader {
+func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, planner governed.RoutePolicy, managedTemplate string, platform, storeBudgetFixture, standaloneSkillBudget, chatImageBudgetFixture bool) qualified.SharedTextReader {
 	t.Helper()
 	ctx, now := context.Background(), time.Now().UTC()
 	connection, err := newHTTPChannelFixture(db).owner.Metadata(ctx, "B", "default")
@@ -123,6 +123,15 @@ func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies
 	require.NoError(t, err)
 	var defs []qualified.Definition
 	policies := map[aicapability.Operation]governed.RoutePolicy{aicapability.OperationAIWorkbenchChatPlan: planner, aicapability.OperationProductContentDecision: settings.ContentTextPolicies["B"]}
+	if chatImageBudgetFixture {
+		vision := planner
+		vision.Profile.AdapterPolicyVersion = aicapability.ChatImageAdapterPolicy
+		vision.Profile.PromptVersion = aicapability.ChatImagePromptVersion
+		vision.Profile.OutputSchemaVersion = aicapability.ChatImageAnswerVersion
+		vision.Profile.MaximumInputBytes = aicapability.MaximumChatImageWire
+		vision.Profile.MaximumPromptTokens = 30_000
+		policies[aicapability.OperationAIWorkbenchChatImages] = vision
+	}
 	if owned || platform {
 		storeRoute := planner
 		storeRoute.Profile.PromptVersion, storeRoute.Profile.OutputSchemaVersion = einorouter.PromptVersion, einorouter.SchemaVersion
@@ -156,6 +165,9 @@ func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies
 		if platform && standaloneSkillBudget && op == aicapability.OperationAIWorkbenchSkillAuthoring {
 			def.MaximumCostMicros, def.MaximumMicropoints = 80_000, 8_000_000
 		}
+		if chatImageBudgetFixture && op == aicapability.OperationAIWorkbenchChatImages {
+			def.MaximumCostMicros, def.MaximumMicropoints = 70_000, 30_000_000
+		}
 		defs = append(defs, def)
 	}
 	if title, ok := settings.TextPolicies["B"]; ok && planner.Profile.AdapterPolicyVersion == governed.OpenAIMiniTextAdapterPolicy {
@@ -180,6 +192,9 @@ func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies
 		if managedTemplate == credential.CompatibleMiniTemplate {
 			selection.DefaultChannel = credential.CompatibleOpenAIChannel
 		}
+	}
+	if chatImageBudgetFixture {
+		selection.Multimodal = selection.Text
 	}
 	if !platform {
 		_, err = service.Publish(ctx, "B", "admin", uuid.NewString(), d.SharedModelInput{ExpectedRevision: d.NoRevision, Selection: selection})

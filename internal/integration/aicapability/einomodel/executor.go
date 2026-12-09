@@ -112,7 +112,13 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if input.Budget != (aicapability.TextBudgetRequest{}) && input.Budget.AllocationVersion != aicapability.MiniTextAllocationV1 &&
+		input.Budget.AllocationVersion != aicapability.ChatImageAllocationV1 &&
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if input.Operation == aicapability.OperationAIWorkbenchChatImages &&
+		(input.Budget.AllocationVersion != aicapability.ChatImageAllocationV1 || !input.TaskBudget.Covers(quote) ||
+			!route.TextPurposeSpendLimits.Covers(quote.MaximumCostMicros, quote.EffectiveBudget.MaximumMicropoints)) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if (input.Operation == aicapability.OperationAIWorkbenchStoreRoute || input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&

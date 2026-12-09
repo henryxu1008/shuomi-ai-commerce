@@ -388,8 +388,9 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				}
 			}
 			operation := aicapability.Operation(def.Scope.Capability)
-			dynamicPurpose := (operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
-				resolved.owner == credential.PlatformOwner && p.SupportsMiniTextAllocation()
+			dynamicPurpose := operation == aicapability.OperationAIWorkbenchChatImages && p.SupportsChatImageAllocation() ||
+				(operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
+					resolved.owner == credential.PlatformOwner && p.SupportsMiniTextAllocation()
 			maximum, err := p.MaximumCost()
 			if err != nil || costLimit <= 0 || !dynamicPurpose && maximum > costLimit {
 				q.Reason = "COST_BOUND_MISSING"

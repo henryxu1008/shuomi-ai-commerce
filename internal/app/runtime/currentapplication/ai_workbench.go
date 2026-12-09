@@ -168,8 +168,7 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 		profile := policy.ShapeProfile()
 		if !allowed[org] || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatImages) ||
 			profile.PromptVersion != aicapability.ChatImagePromptVersion || profile.OutputSchemaVersion != aicapability.ChatImageAnswerVersion ||
-			profile.Currency != cfg.ProductAgent.Currency || profile.MaximumPromptTokens+profile.MaximumCompletionTokens > cfg.ProductAgent.Tokens ||
-			profile.MaximumCompletionTokens > 4096 || profile.MaximumOutputBytes > 16<<10 {
+			profile.Currency != cfg.ProductAgent.Currency || profile.MaximumCompletionTokens > 4096 || profile.MaximumOutputBytes > 16<<10 {
 			return errors.New("Chat image policy invalid")
 		}
 		bound := false
