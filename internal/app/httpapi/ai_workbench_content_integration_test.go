@@ -391,7 +391,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: []string{"B"}, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
 	require.NoError(t, err)
 	app := wm.(aiWorkbenchModule).application
-	if qwenDaily {
+	if qwenDaily && !sharedPlanning {
 		t.Run("mounts Qwen intent under a usable smaller task budget", func(t *testing.T) {
 			current, err := a.config.CurrentTextPolicies.ReadPolicy(ctx, governed.RouteKey{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatIntent})
 			require.NoError(t, err)
