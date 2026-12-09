@@ -342,8 +342,8 @@ Windows / Go 1.26.5 / Eino v0.9.21 的隔离 Spike 在缓存 postgres:16-alpine 
 
 **Independent Architecture · 待独立复核。** 用户确认全量迁移并撤销旧执行兼容。运营人员通过原八类已获准入口提交、查询和审核。[35444 切换与历史回读](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7543808771)与[删除自建 Compose 的隔离试验](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7543986130)提供现行证据。现有 ADK 运行版本继续使用各自已冻结的识别名、checkpoint 和输入合同。
 
-- **配置、装配、作用域。** 移除 `productAgent.unifiedTextAgentADK`、`projectContentADK` 及对应的 BFF / AgentConfig 接纳标志。已启用 ProductAgent 的部署在原 AgentConfig Prepare 为当前八类合法新请求冻结 ADK v2，原直接标题条件仍选择固定预读 ADK v2。未注册的执行版本拒绝冻结。资格、组织、身份、权限、审核和预算均由原 owner 验证，其他生图和 Temporal 工作流继续原入口。升级时删除清单中的旧运行器字段。严格清单显式拒绝已退役字段，启动不自动悄悄切换模块。
-- **执行与历史。** 删除自建 Compose Graph 的组装、执行与回退。在创建工作台任务之前，原 Prepare 按原键、作用域、成员和指纹核对快照；有效 ADK 快照按原版本返回。Compose 快照若被要求准备或执行，拒绝推进，Run 层也在 Claim 前拒绝空运行版本。旧快照和结果原地保存，原 GET、人工审核和已发生调用核查按既有权限与事实回复。不转换 checkpoint、重新申请预算或重发调用。保留 ADK 使用的 Eino 原生中断接口与既有共享载荷判界。
+- **配置、装配、作用域。** 移除 `productAgent.unifiedTextAgentADK`、`projectContentADK` 及对应的 BFF / AgentConfig 接纳标志。已启用 ProductAgent 的部署在原 AgentConfig Prepare 为当前八类合法新请求冻结 ADK v2，原直接标题条件仍选择固定预读 ADK v2。未注册的执行版本拒绝冻结。资格、组织、身份、权限、审核和预算均由原 owner 验证，其他生图和 Temporal 工作流继续原入口。实际升级前按目标实例核对并严格预检清单。清单移除上述两个旧开关，35444 的保留版本还须移除本地试用字段 `productAgent.directOwnTitleADK`。严格清单拒绝退役字段；继续按既有模块配置装配。
+- **执行与历史。** 删除自建 Compose Graph 的组装、执行与回退。在创建工作台任务之前，原 Prepare 按原键、作用域、成员和指纹核对快照；有效 ADK 快照按原版本返回。Compose 快照若被要求准备或执行，拒绝推进，Run 层也在 Claim 前拒绝空运行版本。旧快照和结果原地保存，原 GET、人工审核和已发生调用核查按既有权限与事实回复；旧 Compose 不提供开始或继续入口。原已过期 Running 的保护性停止仍由同一 owner 按原 CAS 完成，该动作无模型派发。实际升级前核对可继续的旧任务与在途调用。不转换 checkpoint、重新申请预算或重发调用。保留 ADK 使用的 Eino 原生中断接口与既有共享载荷判界。
 - **故障与验证。** 同键异输入继续按原指纹冲突，原 CAS 保留，已派发 UNKNOWN 从原 Run 和账本读取。估算卖点保留受管理项目、成员、预读、预算与审批门槛；快照已存在但尚未建任务时，ADK 原键沿当前合同继续确认。验证覆盖八类正常入口、旧 Compose 拒绝、ADK 冻结重用、旧结果只读与零额外派发。公网发布、实例清单修改、付费调用及预留处置另循授权。
 
 ### 5.6 实施与验收
