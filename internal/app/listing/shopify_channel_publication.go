@@ -229,6 +229,40 @@ func (s *ShopifyChannelPublicationService) Result(ctx context.Context, scope col
 	return s.channelResult(ctx, original, root)
 }
 
+// ReadRequestResult reads the alias accepted for this specific confirmation.
+// Discovering a channel root for the draft alone does not prove this request.
+func (s *ShopifyChannelPublicationService) ReadRequestResult(ctx context.Context, scope collection.Scope, key string, in ShopifyChannelInput) (ShopifyChannelResult, error) {
+	if ctx == nil || !collection.ValidID(key) || len(in.PreviewHash) != 64 || in.ExpiresAt.IsZero() {
+		return ShopifyChannelResult{}, record.ErrInvalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	original, err := s.Upload.loadOriginalShopifyDraft(ctx, scope, in.SourceID, in.StoreID, in.ReceiptID, false)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	request, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, submission.ShopifyChannelRequestKey(key))
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	if request.Kind != submission.ShopifyRequestKind || request.ShopifyChannel == nil || request.ShopifyChannel.RequestKey != key ||
+		request.ShopifyChannel.PreviewHash != in.PreviewHash || !request.ShopifyChannel.ConfirmationUntil.Equal(in.ExpiresAt) ||
+		request.ShopifyChannel.DraftReceiptID != original.receipt.ID || request.RecordHash != collection.Digest(original.target) {
+		return ShopifyChannelResult{}, record.ErrConflict
+	}
+	root, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, request.Target.SubjectID)
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	if !submission.ShopifyChannelRequestMatchesRoot(request, root) {
+		return ShopifyChannelResult{}, record.ErrConflict
+	}
+	result, err := s.channelResult(ctx, original, root)
+	// The message surface can only query its frozen confirmation.
+	result.Continuation, result.CanContinue = nil, false
+	return result, err
+}
+
 func (s *ShopifyChannelPublicationService) advance(ctx context.Context, original shopifyChannelDraft, root submission.OfficialIntent) (ShopifyChannelResult, error) {
 	state, err := s.channelResult(ctx, original, root)
 	if err != nil || state.Publication != "" || !s.now().Before(root.ShopifyChannel.ConfirmationUntil) {

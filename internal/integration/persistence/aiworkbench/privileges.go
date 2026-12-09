@@ -86,7 +86,7 @@ func validateWorkbenchPrivilegesForEdit(db *gorm.DB, role string, enable bool) e
 		columns["scheduled_plans"] = append(columns["scheduled_plans"], editable...)
 	}
 	tables := []string{"conversations", "metadata_audit", "messages", "commands", "execution_proposals", "business_tasks", "task_action_receipts", "scheduled_plans", "scheduled_occurrences", "scheduled_plan_commands"}
-	for _, table := range []string{"project_step_conversations", "project_step_proposal_seals"} {
+	for _, table := range []string{"project_step_conversations", "project_step_proposal_seals", "message_listing_bindings", "message_listing_stages"} {
 		if db.Migrator().HasTable("ai_workbench." + table) {
 			tables = append(tables, table)
 		}
@@ -204,7 +204,7 @@ func GrantRuntime(db *gorm.DB, role string) error {
 	if len(editable) > len(scheduledEditColumns) {
 		statements = append(statements, "GRANT UPDATE(report_spec) ON ai_workbench.scheduled_plans TO "+quoted)
 	}
-	for _, table := range []string{"project_step_conversations", "project_step_proposal_seals"} {
+	for _, table := range []string{"project_step_conversations", "project_step_proposal_seals", "message_listing_bindings", "message_listing_stages"} {
 		if db.Migrator().HasTable("ai_workbench." + table) {
 			statements = append(statements, "GRANT SELECT, INSERT ON ai_workbench."+table+" TO "+quoted)
 		}

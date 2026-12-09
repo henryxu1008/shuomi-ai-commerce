@@ -19,6 +19,8 @@ type projectedWorkbenchMessage struct {
 	aiworkbench.Message
 	StoreOverview            *storecenter.VisibleStoreOverview `json:"currentStoreOverview,omitempty"`
 	StoreOverviewUnavailable bool                              `json:"storeOverviewUnavailable,omitempty"`
+	ListingBound             bool                              `json:"listingBound,omitempty"`
+	ListingTitle             *messageListingTitle              `json:"listingTitle,omitempty"`
 }
 
 func (a *aiWorkbenchApplication) projectStoreMessages(ctx context.Context, scope aiworkbench.Scope, messages []aiworkbench.Message) []projectedWorkbenchMessage {

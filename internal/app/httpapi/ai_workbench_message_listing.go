@@ -1,0 +1,294 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
+	"gorm.io/gorm"
+)
+
+type messageListingDependencies struct {
+	items  *collection.Service
+	supply *listingapp.Application
+}
+
+type messageListingTitle struct {
+	ItemID     string `json:"itemId"`
+	TaskID     string `json:"taskId"`
+	ProposalID string `json:"proposalId"`
+}
+
+func (a *aiWorkbenchApplication) attachMessageListings(ctx context.Context, db *gorm.DB, items *collection.Service, supply *listingapp.Application) {
+	if a.listingReferences && items != nil && supply != nil && supply.ShopifyChannel != nil &&
+		supply.Preparations != nil && supply.UploadPlans != nil && supply.Operations != nil &&
+		workstore.VerifyMessageListings(ctx, db) == nil {
+		a.messageListings = &messageListingDependencies{items: items, supply: supply}
+	}
+}
+
+func messageListingConversation(conversation aiworkbench.Conversation) bool {
+	return conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general"
+}
+
+func (a *aiWorkbenchApplication) projectMessageListings(ctx context.Context, scope aiworkbench.Scope, conversation aiworkbench.Conversation, page []projectedWorkbenchMessage) bool {
+	if a.messageListings == nil || !messageListingConversation(conversation) {
+		return false
+	}
+	ctx, err := a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchListingRead)
+	if err != nil {
+		return false
+	}
+	id, _ := authidentity.AuthenticatedIdentityFromContext(ctx)
+	ids := make([]string, 0, len(page))
+	for _, message := range page {
+		ids = append(ids, message.ID)
+	}
+	bindings, err := a.store.MessageListingsPage(ctx, scope, conversation.ID, id.EffectiveMemberID, ids)
+	if err != nil {
+		return false
+	}
+	for i := range page {
+		_, page[i].ListingBound = bindings[page[i].ID]
+	}
+	proposals, err := a.store.MessageListingProposals(ctx, scope, conversation.ID, ids)
+	if err != nil {
+		return true
+	}
+	choices := make(map[string]messageListingTitle)
+	ambiguous := make(map[string]bool)
+	for _, proposal := range proposals {
+		if a.proposalHistoryUnavailable(ctx, scope, proposal, id) {
+			continue
+		}
+		card, err := a.proposalReceiptCard(ctx, scope, proposal)
+		if err != nil || card.ConfirmedTaskID == "" || card.TaskSelection == nil || card.TaskSelection.Subject.Kind != "own_product" {
+			continue
+		}
+		source := proposal.SourceUserMessageID
+		if _, exists := choices[source]; exists {
+			ambiguous[source] = true
+		}
+		choices[source] = messageListingTitle{ItemID: card.TaskSelection.Subject.ID, TaskID: card.ConfirmedTaskID, ProposalID: proposal.ID}
+	}
+	for i := range page {
+		if choice, ok := choices[page[i].ID]; ok && !ambiguous[page[i].ID] {
+			page[i].ListingTitle = &choice
+		}
+	}
+	return true
+}
+
+type bindMessageListingInput struct {
+	ItemID         string `json:"itemId"`
+	StoreID        string `json:"storeId"`
+	SourceID       string `json:"sourceId,omitempty"`
+	DraftReceiptID string `json:"draftReceiptId,omitempty"`
+	TaskID         string `json:"taskId,omitempty"`
+	ProposalID     string `json:"proposalId,omitempty"`
+}
+
+func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, action string) {
+	conversationID, messageID := c.Param("conversation_id"), c.Param("message_id")
+	if !acquisitionHTTPUUID(conversationID) || !acquisitionHTTPUUID(messageID) || c.Request.URL.RawQuery != "" {
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+		return
+	}
+	if a.messageListings == nil {
+		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+		return
+	}
+	permission := authz.PermissionWorkbenchListingRead
+	if c.Request.Method == http.MethodPost {
+		permission = authz.PermissionWorkbenchListingManage
+	}
+	stageKind := aiworkbench.MessageListingStageKind(c.Param("listing_action"))
+	if stageKind == aiworkbench.MessageListingDraft || stageKind == aiworkbench.MessageListingPublish {
+		permission = authz.PermissionWorkbenchListingSubmit
+	}
+	ctx, err := a.scopeIdentity(ctx, scope, permission)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	conversation, err := a.store.Get(ctx, scope, conversationID)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	if _, allowed := a.authorizedConversation(ctx, scope, conversation); !allowed || !messageListingConversation(conversation) {
+		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+		return
+	}
+	i, _ := authidentity.AuthenticatedIdentityFromContext(ctx)
+	owner := collection.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: i.EffectiveMemberID}
+	bindings, err := a.store.MessageListingsPage(ctx, scope, conversationID, owner.MemberID, []string{messageID})
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	binding, found := bindings[messageID]
+	if action == "message-listing-bind" {
+		binding, err = a.bindMessageListing(c, ctx, scope, owner, conversationID, messageID, binding)
+		if err != nil {
+			writeAIWorkbenchError(c, messageListingError(err))
+			return
+		}
+		found = true
+	}
+	if !found {
+		if action == "message-listing" {
+			workbenchReply(c, http.StatusOK, gin.H{"bound": false})
+			return
+		}
+		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+		return
+	}
+	if action == "message-listing-action" {
+		err = a.runMessageListingStage(c, ctx, scope, owner, conversationID, binding, stageKind)
+		if err != nil {
+			writeAIWorkbenchError(c, messageListingError(err))
+			return
+		}
+		bindings, err = a.store.MessageListingsPage(ctx, scope, conversationID, owner.MemberID, []string{messageID})
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		binding, found = bindings[messageID]
+		if !found {
+			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+			return
+		}
+	}
+	view, err := a.readMessageListing(ctx, scope, owner, binding, action == "message-listing")
+	if err != nil {
+		writeAIWorkbenchError(c, messageListingError(err))
+		return
+	}
+	workbenchReply(c, http.StatusOK, view)
+}
+
+func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, conversation, message string, prior aiworkbench.MessageListingBinding) (aiworkbench.MessageListingBinding, error) {
+	var in bindMessageListingInput
+	key, err := workbenchKey(c)
+	if err != nil || workbenchJSONLimit(c, &in, 2048) != nil || !acquisitionHTTPUUID(in.ItemID) || !acquisitionHTTPUUID(in.StoreID) ||
+		(in.TaskID == "") != (in.ProposalID == "") || in.DraftReceiptID != "" && (in.SourceID == "" || in.TaskID != "") {
+		return aiworkbench.MessageListingBinding{}, aiworkbench.ErrInvalid
+	}
+	if prior.RequestKey != "" {
+		if prior.RequestKey != key || prior.Selection.ItemID != in.ItemID || prior.Selection.StoreID != in.StoreID ||
+			prior.Selection.SourceID != in.SourceID || prior.Selection.DraftReceiptID != in.DraftReceiptID ||
+			prior.Selection.ProposalID != in.ProposalID || prior.Selection.TaskID != in.TaskID {
+			return aiworkbench.MessageListingBinding{}, aiworkbench.ErrIdempotencyConflict
+		}
+		return prior, nil
+	}
+	item, shop, version, err := a.currentMessageListingItem(ctx, scope, owner, in.ItemID, in.StoreID)
+	if err != nil {
+		return aiworkbench.MessageListingBinding{}, err
+	}
+	selection := aiworkbench.MessageListingSelection{
+		ItemID: item.ID, ItemVersion: version, StoreID: shop.ID, StoreVersion: shop.Version,
+		SourceID: in.SourceID, DraftReceiptID: in.DraftReceiptID,
+	}
+	if in.TaskID != "" {
+		selection.TaskID, selection.ProposalID, selection.ProposalDigest = in.TaskID, in.ProposalID, ""
+		selection.ProposalDigest, err = a.messageListingAdoption(ctx, scope, conversation, message, selection, item)
+		if err != nil {
+			return aiworkbench.MessageListingBinding{}, err
+		}
+	}
+	if selection.SourceID != "" {
+		source, err := a.messageListings.supply.Source(ctx, selection.SourceID)
+		if err != nil || source.Source.CollectionItemID != item.ID || source.Source.Source != item.Source {
+			return aiworkbench.MessageListingBinding{}, aiworkbench.ErrNotFound
+		}
+	}
+	if selection.DraftReceiptID != "" {
+		_, err := a.messageListings.supply.ReadSelectedShopifyDraft(ctx, selection.SourceID, selection.StoreID, selection.DraftReceiptID, version)
+		if err != nil {
+			return aiworkbench.MessageListingBinding{}, err
+		}
+	}
+	result, _, err := a.store.BindMessageListing(ctx, scope, conversation, message, owner.MemberID, key, selection)
+	return result, err
+}
+
+func (a *aiWorkbenchApplication) currentMessageListingItem(ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, itemID, storeID string) (collection.Item, aiworkbench.StoreScopeFacts, uint64, error) {
+	var empty aiworkbench.StoreScopeFacts
+	storeRead := a.scopes.reader.Store
+	if storeRead == nil {
+		return collection.Item{}, empty, 0, aiworkbench.ErrUnavailable
+	}
+	shop, err := storeRead(ctx, scope, storeID)
+	if err != nil || shop.ID != storeID || shop.Platform != string(storecenter.PlatformShopify) {
+		return collection.Item{}, empty, 0, aiworkbench.ErrNotFound
+	}
+	detail, err := a.messageListings.items.ReadItem(ctx, itemID)
+	if err != nil || detail.Item.ID != itemID || detail.Item.Source.Kind != "own" || detail.Item.ArchivedAt != nil {
+		return collection.Item{}, empty, 0, aiworkbench.ErrNotFound
+	}
+	effective, ok := a.messageListings.supply.Products.(listingapp.EffectiveProductReader)
+	if !ok {
+		return collection.Item{}, empty, 0, aiworkbench.ErrUnavailable
+	}
+	version, err := effective.ItemContentVersion(ctx, owner, detail.Item)
+	return detail.Item, shop, version, err
+}
+
+func (a *aiWorkbenchApplication) messageListingAdoption(ctx context.Context, scope aiworkbench.Scope, conversation, message string, selection aiworkbench.MessageListingSelection, item collection.Item) (string, error) {
+	if a.agent == nil || a.agent.reviews == nil {
+		return "", aiworkbench.ErrUnavailable
+	}
+	proposal, err := a.store.GetProposal(ctx, scope, selection.ProposalID)
+	if err != nil || proposal.ConversationID != conversation || proposal.SourceUserMessageID != message ||
+		proposal.ProductKey != item.Source.ProductKey || !proposal.ContentSelection.TitleOnly() {
+		return "", aiworkbench.ErrNotFound
+	}
+	task, err := a.store.GetTask(ctx, scope, selection.TaskID)
+	if err != nil || task.ConversationID != conversation || task.SourceMessageID != message ||
+		task.ProposalID != proposal.ID || task.ProposalDigest != proposal.Digest || task.ProductKey != item.Source.ProductKey {
+		return "", aiworkbench.ErrNotFound
+	}
+	view, err := a.taskView(ctx, scope, task, false)
+	if err != nil || !view.ProductDetailsAvailable || view.ReviewID == "" {
+		return "", aiworkbench.ErrNotFound
+	}
+	review, err := a.agent.reviews.Get(ctx, view.ReviewID)
+	if err != nil || review.State != "applied" || review.Receipt == nil || review.Receipt.ProductVersion != selection.ItemVersion ||
+		review.Receipt.Actor != scope.ActorID || review.Input.ProductKey != item.Source.ProductKey || review.Execution == nil ||
+		review.Execution.RequestKey != task.ExecutionRequestKey {
+		return "", aiworkbench.ErrProposalStale
+	}
+	return proposal.Digest, nil
+}
+
+func messageListingError(err error) error {
+	switch {
+	case errors.Is(err, preparation.ErrInvalid), errors.Is(err, record.ErrInvalid), errors.Is(err, collection.ErrInvalid):
+		return aiworkbench.ErrInvalid
+	case errors.Is(err, preparation.ErrForbidden), errors.Is(err, record.ErrForbidden), errors.Is(err, collection.ErrForbidden),
+		errors.Is(err, preparation.ErrNotFound), errors.Is(err, record.ErrNotFound), errors.Is(err, collection.ErrNotFound):
+		return aiworkbench.ErrNotFound
+	case errors.Is(err, preparation.ErrConflict), errors.Is(err, record.ErrConflict), errors.Is(err, record.ErrNotReady):
+		return aiworkbench.ErrProposalStale
+	case errors.Is(err, submission.ErrExecutionNotFound):
+		return aiworkbench.ErrNotFound
+	case errors.Is(err, preparation.ErrUnknown), errors.Is(err, submission.ErrExecutionOutcomeUnknown):
+		return aiworkbench.ErrUnavailable
+	default:
+		return err
+	}
+}

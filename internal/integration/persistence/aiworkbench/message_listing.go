@@ -1,0 +1,232 @@
+package aiworkbenchpersistence
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"gorm.io/gorm"
+)
+
+type messageListingRow struct {
+	MessageID  string
+	RequestKey string
+	Selection  json.RawMessage
+}
+
+func (r messageListingRow) binding() (aiworkbench.MessageListingBinding, error) {
+	result := aiworkbench.MessageListingBinding{MessageID: r.MessageID, RequestKey: r.RequestKey}
+	if err := json.Unmarshal(r.Selection, &result.Selection); err != nil || !result.Selection.Valid() {
+		return aiworkbench.MessageListingBinding{}, aiworkbench.ErrUnavailable
+	}
+	return result, nil
+}
+
+const messageListingScope = "organization_id=? AND owner_user_id=? AND conversation_id=? AND member_id=?"
+
+func VerifyMessageListings(ctx context.Context, db *gorm.DB) error {
+	var ready bool
+	err := db.WithContext(ctx).Raw(`SELECT count(*)=2 AND COALESCE(bool_and(
+		has_table_privilege(current_user,oid,'SELECT') AND has_table_privilege(current_user,oid,'INSERT') AND
+		NOT has_any_column_privilege(current_user,oid,'UPDATE') AND
+		NOT has_table_privilege(current_user,oid,'DELETE,TRUNCATE,REFERENCES,TRIGGER')),false)
+		FROM pg_class WHERE relnamespace='ai_workbench'::regnamespace AND relkind='r' AND
+		relname IN ('message_listing_bindings','message_listing_stages')`).Scan(&ready).Error
+	if err != nil || !ready {
+		return aiworkbench.ErrUnavailable
+	}
+	return nil
+}
+
+func (s *Store) BindMessageListing(ctx context.Context, scope aiworkbench.Scope, conversation, message, member, key string, selection aiworkbench.MessageListingSelection) (aiworkbench.MessageListingBinding, bool, error) {
+	var result aiworkbench.MessageListingBinding
+	if !validScope(scope) || !validKey(conversation) || !validKey(message) || !validKey(key) || member == "" || len(member) > 128 || !selection.Valid() {
+		return result, false, aiworkbench.ErrInvalid
+	}
+	raw, err := json.Marshal(selection)
+	if err != nil {
+		return result, false, unavailable(err)
+	}
+	created := false
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.lockMessageListingConversation(tx, scope, conversation); err != nil {
+			return err
+		}
+		var author struct{ AuthorKind string }
+		err := tx.Table("ai_workbench.messages").Select("author_kind").
+			Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND id=?", scope.OrganizationID, scope.ActorID, conversation, message).
+			Take(&author).Error
+		if err != nil {
+			return missing(err)
+		}
+		if author.AuthorKind != string(aiworkbench.AuthorUser) {
+			return aiworkbench.ErrNotFound
+		}
+		write := tx.Exec(`INSERT INTO ai_workbench.message_listing_bindings
+			(message_id, organization_id, owner_user_id, conversation_id, member_id, request_key, selection)
+			VALUES (?,?,?,?,?,?,?::jsonb) ON CONFLICT DO NOTHING`, message, scope.OrganizationID, scope.ActorID, conversation, member, key, string(raw))
+		if write.Error != nil {
+			return unavailable(write.Error)
+		}
+		if write.RowsAffected == 1 {
+			created = true
+			result = aiworkbench.MessageListingBinding{MessageID: message, RequestKey: key, Selection: selection}
+			return nil
+		}
+		prior, err := readMessageListing(tx, scope, conversation, message, member)
+		if errors.Is(err, aiworkbench.ErrNotFound) {
+			return aiworkbench.ErrIdempotencyConflict
+		}
+		if err != nil {
+			return err
+		}
+		if prior.RequestKey != key || prior.Selection != selection {
+			return aiworkbench.ErrIdempotencyConflict
+		}
+		result = prior
+		return nil
+	})
+	return result, created && err == nil, err
+}
+
+func (s *Store) FreezeMessageListingStage(ctx context.Context, scope aiworkbench.Scope, conversation, message, member string, stage aiworkbench.MessageListingStage) (aiworkbench.MessageListingStage, bool, error) {
+	if !validScope(scope) || !validKey(conversation) || !validKey(message) || member == "" || !stage.Valid() {
+		return aiworkbench.MessageListingStage{}, false, aiworkbench.ErrInvalid
+	}
+	won := false
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.lockMessageListingConversation(tx, scope, conversation); err != nil {
+			return err
+		}
+		if _, err := readMessageListing(tx, scope, conversation, message, member); err != nil {
+			return err
+		}
+		write := tx.Exec(`INSERT INTO ai_workbench.message_listing_stages
+			(message_id, organization_id, owner_user_id, kind, request_key, fingerprint, input)
+			VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+			message, scope.OrganizationID, scope.ActorID, stage.Kind, stage.Key, stage.Fingerprint, stage.Input)
+		if write.Error != nil {
+			return unavailable(write.Error)
+		}
+		if write.RowsAffected == 1 {
+			won = true
+			return nil
+		}
+		var frozen aiworkbench.MessageListingStage
+		err := tx.Table("ai_workbench.message_listing_stages").Select("kind, request_key AS key, fingerprint, input").
+			Where("message_id=? AND organization_id=? AND owner_user_id=? AND kind=?", message, scope.OrganizationID, scope.ActorID, stage.Kind).
+			Take(&frozen).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return unavailable(err)
+		}
+		if frozen != stage {
+			return aiworkbench.ErrIdempotencyConflict
+		}
+		return nil
+	})
+	if err != nil {
+		return aiworkbench.MessageListingStage{}, false, err
+	}
+	return stage, won, nil
+}
+
+func (s *Store) MessageListingsPage(ctx context.Context, scope aiworkbench.Scope, conversation, member string, messages []string) (map[string]aiworkbench.MessageListingBinding, error) {
+	result := make(map[string]aiworkbench.MessageListingBinding, len(messages))
+	if !validScope(scope) || !validKey(conversation) || member == "" || len(messages) > 50 {
+		return nil, aiworkbench.ErrInvalid
+	}
+	if len(messages) == 0 {
+		return result, nil
+	}
+	for _, message := range messages {
+		if !validKey(message) {
+			return nil, aiworkbench.ErrInvalid
+		}
+	}
+	db := s.db.WithContext(ctx)
+	var rows []messageListingRow
+	if err := db.Table("ai_workbench.message_listing_bindings").Select("message_id, request_key, selection").
+		Where(messageListingScope, scope.OrganizationID, scope.ActorID, conversation, member).
+		Where("message_id IN ?", messages).Find(&rows).Error; err != nil {
+		return nil, unavailable(err)
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		binding, err := row.binding()
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, binding.MessageID)
+		result[binding.MessageID] = binding
+	}
+	if len(ids) == 0 {
+		return result, nil
+	}
+	var stages []struct {
+		MessageID string
+		aiworkbench.MessageListingStage
+	}
+	if err := db.Table("ai_workbench.message_listing_stages").Select("message_id, kind, request_key AS key, fingerprint, input").
+		Where("organization_id=? AND owner_user_id=? AND message_id IN ?", scope.OrganizationID, scope.ActorID, ids).
+		Order("kind").Find(&stages).Error; err != nil {
+		return nil, unavailable(err)
+	}
+	for _, row := range stages {
+		if !row.MessageListingStage.Valid() {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		binding := result[row.MessageID]
+		binding.Stages = append(binding.Stages, row.MessageListingStage)
+		result[row.MessageID] = binding
+	}
+	return result, nil
+}
+
+func (s *Store) lockMessageListingConversation(db *gorm.DB, scope aiworkbench.Scope, conversation string) error {
+	row, err := s.lookupConversation(db, scope, conversation, true)
+	if err != nil {
+		return err
+	}
+	if row.Lifecycle != "ACTIVE" {
+		return aiworkbench.ErrConversationArchived
+	}
+	return nil
+}
+
+func readMessageListing(db *gorm.DB, scope aiworkbench.Scope, conversation, message, member string) (aiworkbench.MessageListingBinding, error) {
+	var row messageListingRow
+	err := db.Table("ai_workbench.message_listing_bindings").Select("message_id, request_key, selection").
+		Where(messageListingScope, scope.OrganizationID, scope.ActorID, conversation, member).
+		Where("message_id=?", message).Take(&row).Error
+	if err != nil {
+		return aiworkbench.MessageListingBinding{}, missing(err)
+	}
+	return row.binding()
+}
+
+// MessageListingProposals reads proposals for the exact user messages shown.
+func (s *Store) MessageListingProposals(ctx context.Context, scope aiworkbench.Scope, conversation string, messages []string) ([]aiworkbench.ExecutionProposal, error) {
+	if len(messages) == 0 {
+		return nil, nil
+	}
+	if !validScope(scope) || !validKey(conversation) || len(messages) > 50 {
+		return nil, aiworkbench.ErrInvalid
+	}
+	var rows []proposalRow
+	if err := s.db.WithContext(ctx).Where("organization_id=? AND owner_user_id=? AND conversation_id=?", scope.OrganizationID, scope.ActorID, conversation).
+		Where("source_user_message_id IN ?", messages).Order("source_sequence, id").Limit(50).Find(&rows).Error; err != nil {
+		return nil, unavailable(err)
+	}
+	result := make([]aiworkbench.ExecutionProposal, 0, len(rows))
+	for _, row := range rows {
+		if row.Digest != proposalDigest(row) {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		item := proposal(row)
+		if item.ContentSelection.TitleOnly() {
+			result = append(result, item)
+		}
+	}
+	return result, nil
+}

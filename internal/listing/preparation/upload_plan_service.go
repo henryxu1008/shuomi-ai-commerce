@@ -169,6 +169,19 @@ func (s *UploadPlanService) ReadContinuation(ctx context.Context, id, key string
 	}
 	return s.repository.FindUploadPlanAdvance(ctx, scope, id, key, "")
 }
+
+// ReadConfirmedContinuation validates the frozen input of a previously accepted
+// confirmation without advancing the plan or starting its execution.
+func (s *UploadPlanService) ReadConfirmedContinuation(ctx context.Context, id, key string, in UploadPlanContinueInput) (UploadPlanAdvanceReceipt, error) {
+	scope, err := s.authorize(ctx, PermissionRead)
+	if err != nil {
+		return UploadPlanAdvanceReceipt{}, err
+	}
+	if !collection.ValidID(id) || !collection.ValidID(key) || in.Validate() != nil {
+		return UploadPlanAdvanceReceipt{}, ErrInvalid
+	}
+	return s.repository.FindUploadPlanAdvance(ctx, scope, id, key, collection.Digest(in.normalized()))
+}
 func (s *UploadPlanService) List(ctx context.Context, q Query) (collection.Page[UploadPlan], error) {
 	if q.Validate() != nil {
 		return collection.Page[UploadPlan]{}, ErrInvalid

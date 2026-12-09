@@ -87,6 +87,20 @@ func (s *Service) ReadByKey(ctx context.Context, key string) (TransferReceipt, e
 	return s.repository.ReadByKey(ctx, scope, key)
 }
 
+// ReadTransfer checks the exact frozen handoff without transferring again.
+func (s *Service) ReadTransfer(ctx context.Context, key string, input TransferInput) (TransferReceipt, error) {
+	scope, err := s.authorize(ctx, PermissionRead)
+	if err != nil {
+		return TransferReceipt{}, err
+	}
+	if !collection.ValidID(key) || input.Validate() != nil {
+		return TransferReceipt{}, ErrInvalid
+	}
+	input.ItemIDs = append([]string(nil), input.ItemIDs...)
+	sort.Strings(input.ItemIDs)
+	return s.repository.FindTransfer(ctx, scope, key, input)
+}
+
 func (s *Service) List(ctx context.Context, query Query) (collection.Page[Preparation], error) {
 	if ctx == nil {
 		return collection.Page[Preparation]{}, ErrForbidden

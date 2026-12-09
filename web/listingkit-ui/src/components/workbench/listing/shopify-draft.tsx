@@ -23,7 +23,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  storeName: string;
  existing?: ShopifySupplyTarget;
  appliedProposal?: ProductTitleProposal;
- command: ListingCommandState;
+ command: Pick<ListingCommandState,"execute"|"busy">;
  disabled: boolean;
  imagesAvailable?: boolean;
  inventoryRevision?: number;
@@ -174,8 +174,8 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
 
 const statusLabels = {DRAFT: "草稿", ACTIVE: "已启用", ARCHIVED: "已归档", UNLISTED: "未列出"};
 
-export function ShopifyDraftResult({scope, sourceId, storeId, publication}: {
- scope: SupplyScope; sourceId: string; storeId: string; publication?: SupplyPublication;
+export function ShopifyDraftResult({scope, sourceId, storeId, publication, receiptOnly = false}: {
+ scope: SupplyScope; sourceId: string; storeId: string; publication?: SupplyPublication; receiptOnly?: boolean;
 }) {
  const [latest, setLatest] = useState<SupplyPublication>();
  const [resultHidden, setResultHidden] = useState(false);
@@ -219,7 +219,7 @@ export function ShopifyDraftResult({scope, sourceId, storeId, publication}: {
  }
  return <div className="mt-2 space-y-1 text-xs">
   {result ? <>
-   <p className="font-medium">已创建 Shopify 草稿</p>
+   <p className="font-medium">{receiptOnly?"Shopify 草稿回执":"已创建 Shopify 草稿"}</p>
    <p className="break-all">商品编号 {result.id.split("/").at(-1)}</p>
    {current ? <p>当前状态 {statusLabels[current.status]}</p> : null}
    {latest?.shopifyAdminUrl ? <Button asChild variant="link" size="sm" className="px-0">
@@ -230,9 +230,9 @@ export function ShopifyDraftResult({scope, sourceId, storeId, publication}: {
    {gallery?.status === "unverified" ? <p>草稿已创建，图片顺序或规格配图待核对。</p> : null}
    {gallery?.status === "processing" || (!gallery && media.some(state => state === "PROCESSING" || state === "UPLOADED")) ? <p>图片正在处理。</p> : null}
   </> : null}
-  <Button variant="outline" size="sm" onClick={() => void check()} disabled={checking}>
+  {!receiptOnly?<Button variant="outline" size="sm" onClick={() => void check()} disabled={checking}>
    {checking ? "正在查看…" : "查看 Shopify 结果"}
-  </Button>
+  </Button>:null}
   {message ? <p role="status">{message}</p> : null}
  </div>;
 }

@@ -1,0 +1,341 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+)
+
+type messageListingView struct {
+	Bound         bool                                  `json:"bound"`
+	Stale         bool                                  `json:"stale,omitempty"`
+	ItemID        string                                `json:"itemId"`
+	StoreID       string                                `json:"storeId"`
+	StoreName     string                                `json:"storeName"`
+	PreparationID string                                `json:"preparationId,omitempty"`
+	SourceID      string                                `json:"sourceId,omitempty"`
+	TargetID      string                                `json:"targetId,omitempty"`
+	PlanID        string                                `json:"planId,omitempty"`
+	Stages        []aiworkbench.MessageListingStageKind `json:"stages,omitempty"`
+	Draft         *listingapp.PublicationView           `json:"draft,omitempty"`
+	Channel       *listingapp.ShopifyChannelResult      `json:"channel,omitempty"`
+}
+
+type messageListingDraftInput struct {
+	PlanID string `json:"planId"`
+	preparation.UploadPlanContinueInput
+}
+
+type messageListingTargetHandoff struct {
+	SourceID string `json:"sourceId"`
+	StoreID  string `json:"storeId"`
+	Digest   string `json:"digest"`
+}
+
+func (a *aiWorkbenchApplication) readMessageListing(ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, binding aiworkbench.MessageListingBinding, verifyRemote bool) (messageListingView, error) {
+	sel := binding.Selection
+	view := messageListingView{Bound: true, ItemID: sel.ItemID, StoreID: sel.StoreID}
+	_, shop, version, err := a.currentMessageListingItem(ctx, scope, owner, sel.ItemID, sel.StoreID)
+	if err != nil && !errors.Is(err, record.ErrNotReady) {
+		return view, err
+	}
+	view.StoreName = shop.Name
+	view.Stale = version != sel.ItemVersion || shop.Version != sel.StoreVersion
+	supply := a.messageListings.supply
+	for _, stage := range binding.Stages {
+		view.Stages = append(view.Stages, stage.Kind)
+	}
+	if sel.SourceID != "" {
+		source, err := supply.Source(ctx, sel.SourceID)
+		if err != nil || source.Source.CollectionItemID != sel.ItemID {
+			return view, aiworkbench.ErrNotFound
+		}
+		view.SourceID, view.PreparationID = source.Source.ID, source.Source.PreparationID
+	}
+	if stage := messageListingStage(binding, aiworkbench.MessageListingTransfer); stage.Key != "" {
+		if err := readMessageListingTransfer(ctx, supply, stage, &view); err != nil && !messageListingPending(err) {
+			return view, err
+		}
+	}
+	if stage := messageListingStage(binding, aiworkbench.MessageListingPlan); stage.Key != "" {
+		if err := readMessageListingPlan(ctx, supply, stage, &view); err != nil && !messageListingPending(err) {
+			return view, err
+		}
+	}
+	if stage := messageListingStage(binding, aiworkbench.MessageListingTarget); stage.Key != "" {
+		var in messageListingTargetHandoff
+		if json.Unmarshal([]byte(stage.Input), &in) != nil || in.SourceID != view.SourceID || in.StoreID != view.StoreID {
+			return view, aiworkbench.ErrUnavailable
+		}
+		target, err := supply.ReadTargetCommand(ctx, stage.Key)
+		if err == nil {
+			if target.Record.Source.ID != in.SourceID || target.Record.Input.StoreID != in.StoreID ||
+				target.Record.EffectiveVersion != sel.ItemVersion || collection.Digest(target.Record.Input) != in.Digest {
+				return view, aiworkbench.ErrUnavailable
+			}
+			view.TargetID = target.Record.ID
+		} else if !errors.Is(err, record.ErrNotFound) {
+			return view, err
+		}
+	}
+	if sel.DraftReceiptID != "" {
+		draft, err := supply.ReadSelectedShopifyDraft(ctx, sel.SourceID, sel.StoreID, sel.DraftReceiptID, 0)
+		if err != nil {
+			return view, err
+		}
+		view.Draft = &draft
+	}
+	if verifyRemote {
+		if stage := messageListingStage(binding, aiworkbench.MessageListingDraft); stage.Key != "" {
+			if err := readMessageListingDraft(ctx, supply, stage, sel.ItemVersion, &view); err != nil && !messageListingPending(err) {
+				return view, err
+			}
+		}
+		if stage := messageListingStage(binding, aiworkbench.MessageListingPublish); stage.Key != "" {
+			var in listingapp.ShopifyChannelInput
+			if json.Unmarshal([]byte(stage.Input), &in) != nil || in.SourceID != view.SourceID || in.StoreID != sel.StoreID {
+				return view, aiworkbench.ErrUnavailable
+			}
+			channel, err := supply.ShopifyChannel.ReadRequestResult(ctx, owner, stage.Key, in)
+			if err == nil {
+				view.Channel = &channel
+			} else if !messageListingPending(err) {
+				return view, err
+			}
+		} else if sel.DraftReceiptID != "" {
+			// This is the user's explicitly selected original draft. Its known
+			// channel receipt is visible without attributing a new write.
+			channel, err := supply.ShopifyChannel.Result(ctx, owner, listingapp.ShopifyChannelInput{
+				SourceID: sel.SourceID, StoreID: sel.StoreID, ReceiptID: sel.DraftReceiptID,
+			}, "")
+			if err == nil {
+				channel.Continuation, channel.CanContinue = nil, false
+				view.Channel = &channel
+			} else if !messageListingPending(err) {
+				return view, err
+			}
+		}
+	}
+	return view, nil
+}
+
+func messageListingPending(err error) bool {
+	return errors.Is(err, preparation.ErrNotFound) || errors.Is(err, submission.ErrExecutionNotFound)
+}
+
+func messageListingStage(binding aiworkbench.MessageListingBinding, kind aiworkbench.MessageListingStageKind) aiworkbench.MessageListingStage {
+	for _, stage := range binding.Stages {
+		if stage.Kind == kind {
+			return stage
+		}
+	}
+	return aiworkbench.MessageListingStage{}
+}
+
+func readMessageListingTransfer(ctx context.Context, supply *listingapp.Application, stage aiworkbench.MessageListingStage, view *messageListingView) error {
+	var in preparation.TransferInput
+	if json.Unmarshal([]byte(stage.Input), &in) != nil || len(in.ItemIDs) != 1 || in.ItemIDs[0] != view.ItemID || view.SourceID != "" {
+		return aiworkbench.ErrUnavailable
+	}
+	receipt, err := supply.Preparations.ReadTransfer(ctx, stage.Key, in)
+	if err != nil {
+		return err
+	}
+	sources, err := supply.Preparations.ListSources(ctx, receipt.Preparation.ID, preparation.Query{Limit: 2})
+	if err != nil {
+		return err
+	}
+	if sources.Total != 1 || len(sources.Items) != 1 || sources.Items[0].CollectionItemID != view.ItemID {
+		return aiworkbench.ErrUnavailable
+	}
+	view.PreparationID, view.SourceID = receipt.Preparation.ID, sources.Items[0].ID
+	return nil
+}
+
+func readMessageListingPlan(ctx context.Context, supply *listingapp.Application, stage aiworkbench.MessageListingStage, view *messageListingView) error {
+	var in preparation.UploadPlanInput
+	if json.Unmarshal([]byte(stage.Input), &in) != nil || in.PreparationID != view.PreparationID || in.StoreID != view.StoreID ||
+		len(in.SourceIDs) != 1 || in.SourceIDs[0] != view.SourceID || in.PublicationMode != "platform_draft" {
+		return aiworkbench.ErrUnavailable
+	}
+	receipt, err := supply.UploadPlans.ReadCreation(ctx, stage.Key)
+	if err != nil {
+		return err
+	}
+	if receipt.Plan.Count != 1 || collection.Digest(receipt.Plan.Input) != collection.Digest(in) {
+		return aiworkbench.ErrUnavailable
+	}
+	view.PlanID = receipt.Plan.ID
+	return nil
+}
+
+func readMessageListingDraft(ctx context.Context, supply *listingapp.Application, stage aiworkbench.MessageListingStage, version uint64, view *messageListingView) error {
+	var in messageListingDraftInput
+	if json.Unmarshal([]byte(stage.Input), &in) != nil || in.PlanID != view.PlanID || len(in.SourceIDs) != 1 || in.SourceIDs[0] != view.SourceID {
+		return aiworkbench.ErrUnavailable
+	}
+	receipt, err := supply.UploadPlans.ReadConfirmedContinuation(ctx, in.PlanID, stage.Key, in.UploadPlanContinueInput)
+	if err != nil {
+		return err
+	}
+	if receipt.PlanID != in.PlanID || len(receipt.OperationIDs) != 1 {
+		return aiworkbench.ErrUnavailable
+	}
+	operation, err := supply.Operations.Read(ctx, receipt.OperationIDs[0])
+	if err != nil {
+		return err
+	}
+	if operation.Input.PlanID != in.PlanID || operation.Input.PlanCommandKey != stage.Key ||
+		operation.Input.StoreID != view.StoreID || operation.Input.Action != preparation.OperationUpload ||
+		len(operation.Input.SourceIDs) != 1 || operation.Input.SourceIDs[0] != view.SourceID ||
+		len(operation.Input.TargetApprovals) != 1 || operation.Input.TargetApprovals[0].SourceID != view.SourceID {
+		return aiworkbench.ErrUnavailable
+	}
+	draft, err := supply.ReadShopifyDraftOperation(ctx, operation.ID, view.SourceID, view.StoreID, operation.Input.TargetApprovals[0].RecordID, version)
+	if err == nil {
+		view.Draft = &draft
+	}
+	return err
+}
+
+func (a *aiWorkbenchApplication) runMessageListingStage(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, conversation string, binding aiworkbench.MessageListingBinding, kind aiworkbench.MessageListingStageKind) error {
+	key, err := workbenchKey(c)
+	if err != nil {
+		return err
+	}
+	var input any
+	switch kind {
+	case aiworkbench.MessageListingTransfer:
+		input = &preparation.TransferInput{}
+	case aiworkbench.MessageListingTarget:
+		input = &record.TargetInput{}
+	case aiworkbench.MessageListingPlan:
+		input = &preparation.UploadPlanInput{}
+	case aiworkbench.MessageListingDraft:
+		input = &messageListingDraftInput{}
+	case aiworkbench.MessageListingPublish:
+		input = &listingapp.ShopifyChannelInput{}
+	default:
+		return aiworkbench.ErrInvalid
+	}
+	var maximum int64 = 3072
+	if kind == aiworkbench.MessageListingTarget {
+		maximum = record.MaxPayloadBytes
+	}
+	if workbenchJSONLimit(c, input, maximum) != nil {
+		return aiworkbench.ErrInvalid
+	}
+	handoff := input
+	if target, ok := input.(*record.TargetInput); ok {
+		handoff = messageListingTargetHandoff{SourceID: target.SourceID, StoreID: target.StoreID, Digest: collection.Digest(target)}
+	}
+	stage, err := aiworkbench.NewMessageListingStage(kind, key, handoff)
+	if err != nil {
+		return err
+	}
+	if existing := messageListingStage(binding, kind); existing.Key != "" {
+		if existing != stage {
+			return aiworkbench.ErrIdempotencyConflict
+		}
+		return nil
+	}
+	view, err := a.readMessageListing(ctx, scope, owner, binding, kind == aiworkbench.MessageListingPublish)
+	if err != nil {
+		return err
+	}
+	if view.Stale {
+		return aiworkbench.ErrProposalStale
+	}
+	if messageListingStage(binding, aiworkbench.MessageListingTarget).Key != "" && view.TargetID == "" {
+		return aiworkbench.ErrUnavailable
+	}
+	if err := a.preflightMessageListingStage(ctx, binding.Selection, view, input); err != nil {
+		return err
+	}
+	_, first, err := a.store.FreezeMessageListingStage(ctx, scope, conversation, binding.MessageID, owner.MemberID, stage)
+	if err != nil || !first {
+		return err
+	}
+	supply := a.messageListings.supply
+	switch in := input.(type) {
+	case *preparation.TransferInput:
+		_, err = supply.Preparations.Transfer(ctx, key, *in)
+	case *record.TargetInput:
+		_, err = supply.Targets.Create(ctx, key, *in)
+	case *preparation.UploadPlanInput:
+		_, err = supply.UploadPlans.Create(ctx, key, *in)
+	case *messageListingDraftInput:
+		receipt, advanceErr := supply.UploadPlans.Continue(ctx, in.PlanID, key, in.UploadPlanContinueInput)
+		if advanceErr != nil {
+			return advanceErr
+		}
+		for _, operation := range receipt.OperationIDs {
+			if _, err = supply.Execution.EnsureExecution(ctx, operation); err != nil {
+				return err
+			}
+		}
+	case *listingapp.ShopifyChannelInput:
+		_, err = supply.ShopifyChannel.Confirm(ctx, owner, key, *in)
+	}
+	return err
+}
+
+func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Context, selection aiworkbench.MessageListingSelection, view messageListingView, input any) error {
+	supply := a.messageListings.supply
+	switch in := input.(type) {
+	case *preparation.TransferInput:
+		if in.Validate() != nil || view.SourceID != "" || len(in.ItemIDs) != 1 || in.ItemIDs[0] != selection.ItemID {
+			return aiworkbench.ErrInvalid
+		}
+		item, err := a.messageListings.items.ReadItem(ctx, selection.ItemID)
+		if err != nil || item.Item.BatchID != in.BatchID {
+			return aiworkbench.ErrNotFound
+		}
+	case *record.TargetInput:
+		if in.Shopify == nil || view.SourceID == "" || view.Draft != nil || view.PlanID != "" ||
+			in.SourceID != view.SourceID || in.StoreID != view.StoreID || in.EffectiveVersion != selection.ItemVersion {
+			return aiworkbench.ErrProposalStale
+		}
+	case *preparation.UploadPlanInput:
+		if in.Validate() != nil || view.SourceID == "" || view.Draft != nil || in.PreparationID != view.PreparationID || in.StoreID != view.StoreID ||
+			in.PublicationMode != "platform_draft" || in.TitleTemplateID != "" || len(in.SourceIDs) != 1 || in.SourceIDs[0] != view.SourceID {
+			return aiworkbench.ErrInvalid
+		}
+		target, err := supply.ReadTarget(ctx, view.SourceID, view.StoreID)
+		if err != nil || !record.PublicationReady(target) || target.EffectiveVersion != selection.ItemVersion ||
+			view.TargetID != "" && view.TargetID != target.ID {
+			return aiworkbench.ErrProposalStale
+		}
+	case *messageListingDraftInput:
+		if in.Validate() != nil || view.PlanID == "" || in.PlanID != view.PlanID || view.Draft != nil ||
+			len(in.SourceIDs) != 1 || in.SourceIDs[0] != view.SourceID {
+			return aiworkbench.ErrInvalid
+		}
+		preview, err := supply.UploadPlans.Preview(ctx, in.PlanID, in.UploadPlanContinueInput)
+		if err != nil {
+			return err
+		}
+		if preview.Hash != in.PreviewHash || len(preview.Items) != 1 || preview.Items[0].Step != preparation.OperationUpload ||
+			preview.Items[0].Facts.ShopifyConfirmation == nil ||
+			view.TargetID != "" && view.TargetID != preview.Items[0].Facts.Target.RecordID {
+			return aiworkbench.ErrProposalStale
+		}
+	case *listingapp.ShopifyChannelInput:
+		if len(in.PreviewHash) != 64 || in.ExpiresAt.IsZero() || view.Draft == nil || view.Draft.Shopify == nil ||
+			view.Channel != nil || in.SourceID != view.SourceID || in.StoreID != view.StoreID || in.ReceiptID != view.Draft.ReceiptID {
+			return aiworkbench.ErrProposalStale
+		}
+		if _, err := supply.ReadSelectedShopifyDraft(ctx, in.SourceID, in.StoreID, in.ReceiptID, selection.ItemVersion); err != nil {
+			return err
+		}
+	}
+	return nil
+}

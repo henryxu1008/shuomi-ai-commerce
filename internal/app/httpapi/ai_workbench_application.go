@@ -53,6 +53,7 @@ type AIWorkbenchDependencies struct {
 
 type aiWorkbenchApplication struct {
 	listingReferences      bool
+	messageListings        *messageListingDependencies
 	projectExecution       *projectcenter.Service
 	chatImages             *ChatImageStorage
 	projectPlanning        *workbenchProjectPlanning
