@@ -139,6 +139,33 @@ func (r *GormModelInvocationRepository) ConfirmModelInvocationSettlement(ctx con
 	return r.confirmModelPointFinalization(ctx, fact, state, points)
 }
 
+// ConfirmWorkbenchIntentEstimateSettlement reads the original Resource receipt.
+// The finalize transaction commits the customer settlement and risk closure together.
+func (r *GormModelInvocationRepository) ConfirmWorkbenchIntentEstimateSettlement(ctx context.Context, org, invocationID string) error {
+	fact, err := r.readFact(ctx, org, invocationID)
+	if err != nil {
+		return err
+	}
+	if fact.Operation != aicapability.OperationAIWorkbenchChatIntent ||
+		fact.TextEstimate.AllocationVersion != aicapability.WorkbenchSkillEstimateV1 || fact.Outcome != aicapability.InvocationSucceeded {
+		return orgresource.ErrInvalidOwnerProof
+	}
+	if err = r.authorizer.AuthorizeModelInvocation(ctx, fact); err != nil {
+		return err
+	}
+	points, noDispatch, err := modelPointTerminal(fact)
+	if err != nil || noDispatch {
+		return orgresource.ErrInvalidOwnerProof
+	}
+	view, err := r.InspectModelInvocationReservation(ctx, org, invocationID)
+	finalKey := modelPointKey("finalize", invocationID)
+	if err != nil || view.State != string(orgresource.ReservationCommitted) || view.SettlementOperationID == nil ||
+		*view.SettlementOperationID != finalKey || view.SettledAt == nil {
+		return orgresource.ErrInvalidOwnerProof
+	}
+	return r.confirmModelPointFinalization(ctx, fact, string(orgresource.ReservationCommitted), points)
+}
+
 func (r *GormModelInvocationRepository) confirmModelPointFinalization(ctx context.Context, fact aicapability.InvocationRecord, state string, points int64) error {
 	fact.StartedAt = fact.StartedAt.UTC().Truncate(time.Microsecond)
 	fact.FinishedAt = fact.FinishedAt.UTC().Truncate(time.Microsecond)

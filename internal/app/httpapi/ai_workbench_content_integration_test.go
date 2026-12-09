@@ -393,6 +393,24 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: []string{"B"}, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
 	require.NoError(t, err)
 	app := wm.(aiWorkbenchModule).application
+	if qwenDaily && !sharedPlanning {
+		t.Run("mounts Qwen intent under a usable smaller task budget", func(t *testing.T) {
+			current, err := a.config.CurrentTextPolicies.ReadPolicy(ctx, governed.RouteKey{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatIntent})
+			require.NoError(t, err)
+			require.True(t, current.Profile.RequiresWorkbenchSkillBudget())
+			original, originalScopes := a.config.Limits.Tokens, a.workbenchScopes
+			a.config.Limits.Tokens = 8000
+			t.Cleanup(func() {
+				a.config.Limits.Tokens = original
+				a.workbenchScopes = originalScopes
+			})
+			require.Less(t, a.config.Limits.Tokens, current.Profile.MaximumPromptTokens+current.Profile.MaximumCompletionTokens)
+			_, err = buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: true,
+				AllowedOrganizationIDs: []string{"B"}, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy},
+				ChatIntentTextPolicies: map[string]governed.RoutePolicy{"B": current}}, m.application)
+			require.NoError(t, err)
+		})
+	}
 	if chatTurns {
 		require.NoError(t, skillstore.InstallSchema(ctx, f.owner))
 		repo, err := skillstore.New(f.owner)
@@ -551,7 +569,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 		version, _, profile := app.resolveChatTurnCreator(actor, owner, created.Conversation.ID)
 		require.NotNil(t, version)
-		require.True(t, profile.SupportsMiniTextAllocation())
+		require.True(t, profile.Profile.SupportsMiniTextAllocation())
 		if platformRuntime {
 			route, err := app.authoring.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: owner.OrganizationID, Operation: authoringOperation})
 			require.NoError(t, err)
@@ -1199,7 +1217,11 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		})
 		require.NoError(t, e)
 		if !qwenEstimate {
-			testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls)
+			if validateSkillEstimate := testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls); validateSkillEstimate != nil {
+				// Complete the existing Workbench fixture before charging its separate
+				// estimate cases or leaving an unresolved risk hold.
+				defer validateSkillEstimate()
+			}
 			t.Run("structured project planning", func(t *testing.T) {
 				variants := make([]collection.OwnVariant, 72)
 				for i := range variants {

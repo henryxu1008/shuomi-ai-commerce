@@ -120,7 +120,8 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 	if input.Operation == aicapability.OperationAIWorkbenchChatImages && input.Budget.AllocationVersion != aicapability.ChatImageAllocationV1 {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
-	if (input.Budget.AllocationVersion == aicapability.ChatImageAllocationV1 || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1) &&
+	if (input.Budget.AllocationVersion == aicapability.ChatImageAllocationV1 || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 ||
+		input.Budget.AllocationVersion == aicapability.WorkbenchSkillEstimateV1) &&
 		(!input.TaskBudget.Covers(quote) || !route.TextPurposeSpendLimits.Covers(quote.MaximumCostMicros, quote.EffectiveBudget.MaximumMicropoints)) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
@@ -128,7 +129,30 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		input.Profile.SupportsMiniTextAllocation() && !miniPurposeAdmitted(route, input, quote) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
+	if input.Profile.RequiresWorkbenchSkillBudget() && input.Budget.AllocationVersion != aicapability.WorkbenchSkillEstimateV1 {
+		if input.Operation == aicapability.OperationAIWorkbenchChatIntent ||
+			input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring && route.TextCapacity.UsesEstimate() &&
+				route.TextCapacity.MatchesProfile(route.Profile) && !fixedProfileWithinTextPurpose(route) {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
+	}
 	return route, nil
+}
+
+func (r QualifiedRoute) WorkbenchSkillEstimateReady(operation aicapability.Operation, now time.Time) bool {
+	return r.CredentialOwner == credential.PlatformOwner && r.Profile.SupportsWorkbenchSkillEstimate(operation) &&
+		r.TextCapacity.UsesEstimate() && r.TextCapacity.CurrentAt(now) && r.TextCapacity.MatchesProfile(r.Profile) &&
+		r.TextPurposeSpendLimits.MaximumCostMicros > 0
+}
+
+// The catalog admits dynamic quotes on a shared authoring route. The fixed
+// general draft still has to fit the whole configured profile before sending.
+func fixedProfileWithinTextPurpose(route QualifiedRoute) bool {
+	profile := route.Profile
+	cost, costErr := profile.MaximumCost()
+	points, pointsErr := profile.OfficialTariff.ReserveTextMicropoints(profile.MaximumPromptTokens, profile.MaximumCompletionTokens)
+	return costErr == nil && pointsErr == nil && route.CredentialOwner == credential.PlatformOwner &&
+		route.TextPurposeSpendLimits.Covers(cost, points)
 }
 
 func miniPurposeAdmitted(route QualifiedRoute, input aicapability.TextInputIdentity, quote aicapability.TextQuote) bool {

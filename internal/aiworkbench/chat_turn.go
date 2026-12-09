@@ -29,8 +29,9 @@ type ChatTurnInput struct {
 
 // ChatTurnAuthoringBinding is server-owned admission data for a new child.
 type ChatTurnAuthoringBinding struct {
-	ProfileDigest string                        `json:"profileDigest"`
-	BillingMode   aicapability.ModelBillingMode `json:"billingMode"`
+	ProfileDigest  string                        `json:"profileDigest"`
+	BillingMode    aicapability.ModelBillingMode `json:"billingMode"`
+	EstimateDigest string                        `json:"estimateDigest,omitempty"`
 }
 
 func (b *ChatTurnAuthoringBinding) Allows(profileDigest string, maximumPoints int64) bool {
@@ -44,18 +45,27 @@ func (b *ChatTurnAuthoringBinding) Allows(profileDigest string, maximumPoints in
 const ChatTurnSharedBudgetVersion = 2
 
 type ChatTurnEnvelope struct {
-	Version      int                         `json:"version"`
-	Input        ChatTurnInput               `json:"input"`
-	Creator      *ChatSkillReference         `json:"creator,omitempty"`
-	Authoring    *ChatTurnAuthoringBinding   `json:"authoring,omitempty"`
-	GeneralScope bool                        `json:"generalScope"`
-	TaskBudget   aicapability.TextTaskBudget `json:"taskBudget,omitzero"`
+	Version            int                         `json:"version"`
+	Input              ChatTurnInput               `json:"input"`
+	Creator            *ChatSkillReference         `json:"creator,omitempty"`
+	Authoring          *ChatTurnAuthoringBinding   `json:"authoring,omitempty"`
+	GeneralScope       bool                        `json:"generalScope"`
+	TaskBudget         aicapability.TextTaskBudget `json:"taskBudget,omitzero"`
+	EstimateAllocation string                      `json:"estimateAllocation,omitempty"`
+}
+
+func (e ChatTurnEnvelope) UsesSkillEstimate() bool {
+	return e.Version == ChatTurnSharedBudgetVersion && e.EstimateAllocation == aicapability.WorkbenchSkillEstimateV1
 }
 
 func (e ChatTurnEnvelope) ValidBudgetContract() bool {
+	estimated := e.UsesSkillEstimate()
+	if e.EstimateAllocation != "" && !estimated {
+		return false
+	}
 	switch e.Version {
 	case 1:
-		return e.TaskBudget == (aicapability.TextTaskBudget{})
+		return e.TaskBudget == (aicapability.TextTaskBudget{}) && (e.Authoring == nil || e.Authoring.EstimateDigest == "")
 	case ChatTurnSharedBudgetVersion:
 		if e.TaskBudget.Tokens <= 0 || e.TaskBudget.ModelCalls <= 0 ||
 			(e.Creator == nil) != (e.Authoring == nil) ||
@@ -66,6 +76,11 @@ func (e ChatTurnEnvelope) ValidBudgetContract() bool {
 		billing := aicapability.ModelUsageOnly
 		if e.TaskBudget.Currency != "" {
 			billing = aicapability.ModelPlatformPoints
+		}
+		if estimated && billing != aicapability.ModelPlatformPoints ||
+			e.Authoring != nil && (estimated && len(e.Authoring.EstimateDigest) != 64 ||
+				!estimated && e.Authoring.EstimateDigest != "") {
+			return false
 		}
 		return (e.Authoring == nil || e.Authoring.BillingMode == billing) &&
 			e.TaskBudget.ValidFor(aicapability.ModelProfile{BillingMode: billing, Currency: e.TaskBudget.Currency})

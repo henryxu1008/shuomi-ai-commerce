@@ -48,6 +48,18 @@ func (e TextCapacityEvidence) CurrentAt(now time.Time) bool {
 	return e.Valid() && now.Unix() < e.ValidUntil
 }
 
+func validTextDigest(value string) bool {
+	if len(value) != sha256.Size*2 {
+		return false
+	}
+	raw, err := hex.DecodeString(value)
+	return err == nil && hex.EncodeToString(raw) == value
+}
+
+func (p TextEstimatePolicy) SameRiskControl(other TextEstimatePolicy) bool {
+	return p.Version == other.Version && p.Scope == other.Scope && p.HoldMicropoints == other.HoldMicropoints
+}
+
 func (e TextCapacityEvidence) UsesEstimate() bool { return e.EstimatePolicy != (TextEstimatePolicy{}) }
 
 func (e TextCapacityEvidence) MatchesProfile(p ModelProfile) bool {
@@ -101,6 +113,7 @@ type EffectiveTextBudget struct {
 
 const (
 	QualifiedTextAllocationV1  = "qualified-text-allocation-v1"
+	WorkbenchSkillEstimateV1   = "workbench-skill-estimate-v1"
 	MiniTextAllocationV1       = "mini-text-allocation-v1"
 	OpenAIMiniTextPolicy       = "openai-mini-text-v1"
 	OfficialOpenAITextEndpoint = "https://api.openai.com/v1"
@@ -146,6 +159,33 @@ const estimatedTextBudgetVersion = "responses-estimated-text-v1"
 const AuthorizedTextBudgetVersion = "responses-authorized-budget-v1"
 
 const WorkbenchTaskBudgetVersion = "workbench-text-task-budget-v1"
+
+// WorkbenchSkillEstimateShape describes the managed model before RouteConfig
+// injects the selected tariff and exact purpose evidence.
+func (p ModelProfile) WorkbenchSkillEstimateShape() bool {
+	return p.AdapterKind == "bailian-responses" && p.ProviderID == "bailian" &&
+		p.ModelID == "qwen4-max" && p.BillingMode != ModelUsageOnly
+}
+
+// RequiresWorkbenchSkillBudget also recognizes an admitted route with missing
+// evidence, so loss of qualification cannot reactivate the fixed quote.
+func (p ModelProfile) RequiresWorkbenchSkillBudget() bool {
+	return p.WorkbenchSkillEstimateShape() && p.BillingMode == ModelPlatformPoints
+}
+
+func (p ModelProfile) SupportsWorkbenchSkillEstimate(operation Operation) bool {
+	return p.RequiresWorkbenchSkillBudget() &&
+		(operation == OperationAIWorkbenchChatIntent && p.AdapterPolicyVersion == BailianMediumResponsesPolicy ||
+			operation == OperationAIWorkbenchSkillAuthoring && p.AdapterPolicyVersion == BailianSkillAuthoringJSONPolicy)
+}
+
+func (b TextBudgetRequest) validWorkbenchSkillEstimate(p ModelProfile, task TextTaskBudget) bool {
+	return b.AllocationVersion == WorkbenchSkillEstimateV1 && b.Capacity.UsesEstimate() && b.Capacity.MatchesProfile(p) &&
+		task.ValidFor(p) && !b.StrictProductPlanning && b.MinimumOutput == 0 && b.DesiredOutput == 0 &&
+		b.TokensRemaining > 0 && b.TokensRemaining <= task.Tokens &&
+		b.CostMicrosRemaining > 0 && b.CostMicrosRemaining <= task.CostMicros &&
+		b.PointsRemaining > 0 && b.ModelCallsRemaining > 0 && b.ModelCallsRemaining <= task.ModelCalls
+}
 
 // TextTaskBudget bounds a Workbench task independently of its first call's
 // pricing and capacity evidence. Usage-only channels have no monetary bound.
@@ -194,6 +234,7 @@ func (p TextEstimatePolicy) reserveInput(estimated int64) int64 {
 // TextEstimate freezes the figures that the original invocation and Resource
 // owners check independently from the physical capability limits.
 type TextEstimate struct {
+	AllocationVersion    string `json:",omitempty"`
 	Capacity             TextCapacityEvidence
 	EstimatedInput       int64
 	ReservedInput        int64
@@ -204,7 +245,8 @@ type TextEstimate struct {
 }
 
 func (e TextEstimate) Valid(tariff OfficialModelTariff) bool {
-	if !e.Capacity.Valid() || e.Capacity.EstimatePolicy == (TextEstimatePolicy{}) ||
+	if e.AllocationVersion != "" && e.AllocationVersion != WorkbenchSkillEstimateV1 ||
+		!e.Capacity.Valid() || e.Capacity.EstimatePolicy == (TextEstimatePolicy{}) ||
 		!tariff.IsReferenceEstimate() || tariff.PriceVersion != e.Capacity.PriceVersion ||
 		e.EstimatedInput <= 0 || e.EstimatedInput > e.Capacity.InputTokens ||
 		e.ReservedInput != e.Capacity.EstimatePolicy.reserveInput(e.EstimatedInput) ||
@@ -215,6 +257,20 @@ func (e TextEstimate) Valid(tariff OfficialModelTariff) bool {
 	estimate, err := tariff.estimateTextMicropoints(e.EstimatedInput, e.OutputLimit)
 	ceiling, ceilingErr := tariff.estimateTextMicropoints(e.ReservedInput, e.OutputLimit)
 	return err == nil && ceilingErr == nil && e.EstimatedMicropoints == estimate && e.CustomerMicropoints == ceiling
+}
+
+// AllowsInvocation is shared by the Invocation and Resource owners when accepting
+// a persisted estimated dispatch or receipt, independently of a live publication.
+func (e TextEstimate) AllowsInvocation(fact InvocationRecord) bool {
+	switch e.AllocationVersion {
+	case WorkbenchSkillEstimateV1:
+		return fact.ProviderID == "bailian" && fact.ModelID == "qwen4-max" &&
+			(fact.Operation == OperationAIWorkbenchChatIntent || fact.Operation == OperationAIWorkbenchSkillAuthoring)
+	case "":
+		return fact.Operation == OperationAIWorkbenchChatPlan || fact.Operation == OperationProductContentDecision
+	default:
+		return false
+	}
 }
 
 func (e TextEstimate) UsageExceedsCapacity(promptTokens, outputTokens int64) bool {
@@ -285,6 +341,13 @@ func (s TextProfileSnapshot) valid() bool {
 		(s.AllocationVersion != QualifiedTextAllocationV1 || !s.Budget.ValidStrictProductPlanning(s.Profile)) {
 		return false
 	}
+	if s.AllocationVersion == WorkbenchSkillEstimateV1 {
+		return s.Version == WorkbenchTaskBudgetVersion && s.Profile.Validate() == nil &&
+			s.Profile.SupportsWorkbenchSkillEstimate(OperationAIWorkbenchChatIntent) &&
+			s.Budget.validWorkbenchSkillEstimate(s.Profile, s.TaskBudget) &&
+			s.Capacity == (TextCapacityEvidence{}) && s.FrozenExecutionBudget == (TextBudgetRequest{}) &&
+			validTextDigest(s.EstimateApproval) && s.EstimatedMicropoints > 0 && s.MaximumMicropoints >= s.EstimatedMicropoints
+	}
 	if s.AllocationVersion == MiniTextAllocationV1 || s.AllocationVersion == ChatImageAllocationV1 {
 		eligible := s.Profile.SupportsMiniTextAllocation()
 		if s.AllocationVersion == ChatImageAllocationV1 {
@@ -354,15 +417,16 @@ func (s TextProfileSnapshot) contractVersion() string {
 func quoteDynamicText(input TextInputIdentity, profileDigest string, legacyEnvelope []byte, formatBytes int) (TextQuote, error) {
 	p, budget := input.Profile, input.Budget
 	e := budget.Capacity
+	workbenchSkill := budget.AllocationVersion == WorkbenchSkillEstimateV1 && p.SupportsWorkbenchSkillEstimate(input.Operation)
 	if !e.MatchesProfile(p) || budget.StrictProductPlanning &&
 		(input.Operation != OperationAIWorkbenchChatPlan || !input.ProductPlanning || !budget.ValidStrictProductPlanning(p)) ||
-		(input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision) ||
+		(!workbenchSkill && input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision) ||
 		input.Image != nil || len(input.Images) != 0 || input.ChatTextSkill {
 		return TextQuote{}, ErrTextCapacityUnknown
 	}
 	minimumOutput, desiredOutput := budget.MinimumOutput, budget.DesiredOutput
 	switch budget.AllocationVersion {
-	case QualifiedTextAllocationV1:
+	case QualifiedTextAllocationV1, WorkbenchSkillEstimateV1:
 		if minimumOutput != 0 || desiredOutput != 0 || budget.ModelCallsRemaining <= 0 {
 			return TextQuote{}, ErrTextBudgetInsufficient
 		}
@@ -386,6 +450,9 @@ func quoteDynamicText(input TextInputIdentity, profileDigest string, legacyEnvel
 	version := dynamicTextBudgetVersion
 	if e.EstimatePolicy != (TextEstimatePolicy{}) {
 		estimated = TextEstimate{Capacity: e, EstimatedInput: contextInput, ReservedInput: e.EstimatePolicy.reserveInput(contextInput), WireBytes: wireBytes}
+		if workbenchSkill {
+			estimated.AllocationVersion = WorkbenchSkillEstimateV1
+		}
 		contextInput, billableInput = estimated.ReservedInput, estimated.ReservedInput
 		inputLimit, outputLimit, billingInputLimit = e.InputTokens, e.OutputTokens, e.InputTokens
 		priceCost, pricePoints = p.textReferenceCost, p.OfficialTariff.estimateTextMicropoints

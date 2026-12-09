@@ -272,8 +272,40 @@ func (a *aiWorkbenchApplication) prepareSkillAuthoring(ctx context.Context, scop
 	input = aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: row.MemberID,
 		InvocationID: row.InvocationID, Operation: authoringOperation, System: system + "\n\n" + version.Package.Files[0].Text,
 		Prompt: string(raw), Profile: route.Profile}
+	if route.Profile.RequiresWorkbenchSkillBudget() && authoredTarget(row.SkillVersion) == skill.TitleTarget {
+		if workbenchSkillEstimateDigest(route, authoringOperation) == "" {
+			return input, quote, 0, version, aicapability.ErrTextCapacityUnknown
+		}
+		frozen := textTaskBudget(a.agent.config.Limits, input.Profile)
+		current := frozen
+		if parent != nil {
+			frozen, current, err = a.chatTurnAuthoringBudgets(ctx, *parent, route)
+			if err != nil {
+				return input, quote, 0, version, err
+			}
+		}
+		input.TaskBudget = frozen
+		input.Budget, err = a.workbenchSkillEstimateBudget(ctx, scope, row.MemberID, frozen, route, row.MaximumPoints)
+		if err == nil {
+			quote, err = aicapability.QuoteText(input)
+		}
+		if err == nil && row.InputHash == "" {
+			input.Budget.PointsRemaining = quote.EffectiveBudget.MaximumMicropoints
+			var rebuilt aicapability.TextQuote
+			rebuilt, err = aicapability.QuoteText(input)
+			if err == nil && (rebuilt.Estimate != quote.Estimate || rebuilt.MaximumCostMicros != quote.MaximumCostMicros) {
+				err = aiworkbench.ErrUnavailable
+			}
+			quote = rebuilt
+		}
+		if err == nil && !current.Covers(quote) {
+			err = aicapability.ErrTextBudgetInsufficient
+		}
+		input.EstimateApproval = quote.ApprovalDigest
+		return input, quote, quote.EffectiveBudget.MaximumMicropoints, version, err
+	}
 	if parent != nil {
-		frozen, current, err := a.chatTurnAuthoringBudgets(ctx, *parent, route.Profile)
+		frozen, current, err := a.chatTurnAuthoringBudgets(ctx, *parent, route)
 		if err != nil {
 			return input, quote, 0, version, err
 		}
@@ -292,6 +324,9 @@ func (a *aiWorkbenchApplication) prepareSkillAuthoring(ctx context.Context, scop
 	}
 	if quote.BillingMode == aicapability.ModelUsageOnly {
 		return input, quote, 0, version, nil
+	}
+	if input.Profile.RequiresWorkbenchSkillBudget() && !fixedWorkbenchSkillTaskCovers(a.agent.config.Limits, input.Profile) {
+		return input, quote, 0, version, aicapability.ErrTextBudgetInsufficient
 	}
 	points, err := input.Profile.OfficialTariff.ReserveTextMicropoints(quote.MaximumTokens-input.Profile.MaximumCompletionTokens, input.Profile.MaximumCompletionTokens)
 	if err != nil {
@@ -394,17 +429,23 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 			current.ProfileDigest != row.ProfileDigest || current.MaximumPoints != row.MaximumPoints {
 			return aiworkbench.ErrUnavailable
 		}
-		if standalone != nil && !textTaskBudget(a.agent.config.Limits, in.Profile).Covers(quote) {
+		if standalone != nil && !textTaskBudget(a.agent.config.Limits, in.Profile).Covers(quote) ||
+			standalone == nil && parent == nil && in.Profile.RequiresWorkbenchSkillBudget() &&
+				!fixedWorkbenchSkillTaskCovers(a.agent.config.Limits, in.Profile) {
 			return aicapability.ErrTextBudgetInsufficient
 		}
-		if parent != nil && parent.Envelope.Version == aiworkbench.ChatTurnSharedBudgetVersion {
+		if parent != nil && parent.Envelope.Version != 1 {
 			command, readErr := a.store.ReadChatTurn(fresh, scope, row.ConversationID, parent.Route.IdempotencyKey, member)
 			if readErr != nil || command.ToolState != "BOUND" || command.ToolKey != row.Key ||
 				command.Envelope.Creator == nil || command.Envelope.Creator.Digest != row.SkillDigest ||
 				command.Envelope.Creator.Version != row.SkillVersion || !command.Envelope.Authoring.Allows(row.ProfileDigest, row.MaximumPoints) {
 				return aiworkbench.ErrUnavailable
 			}
-			frozen, current, err := a.chatTurnAuthoringBudgets(fresh, command, in.Profile)
+			route, err := a.authoring.routes.Resolve(fresh, in)
+			if err != nil {
+				return aiworkbench.ErrUnavailable
+			}
+			frozen, current, err := a.chatTurnAuthoringBudgets(fresh, command, route)
 			if err != nil || frozen != in.TaskBudget || !current.Covers(quote) {
 				return aiworkbench.ErrProposalStale
 			}
@@ -633,13 +674,15 @@ func (a *aiWorkbenchApplication) handleSkillAuthoring(c *gin.Context, ctx contex
 		}
 		if routeErr == nil && format != 0 {
 			title, err := a.authoring.skills.Authoring(ctx, uint64(format))
-			if err == nil {
+			titleReady := err == nil && (!route.Profile.RequiresWorkbenchSkillBudget() ||
+				route.WorkbenchSkillEstimateReady(authoringOperation, time.Now()))
+			if titleReady {
 				view["skill"], view["ready"], view["scripts"] = choice(title), true, format == 2
-			} else if !errors.Is(err, skill.ErrNotFound) && !errors.Is(err, skill.ErrNotEnabled) {
+			} else if err != nil && !errors.Is(err, skill.ErrNotFound) && !errors.Is(err, skill.ErrNotEnabled) {
 				return aiworkbench.ErrUnavailable
 			}
 			if generalErr == nil && format == 2 {
-				if err == nil {
+				if titleReady {
 					view["titleSkill"] = choice(title)
 				}
 				view["skill"], view["ready"] = choice(general), true

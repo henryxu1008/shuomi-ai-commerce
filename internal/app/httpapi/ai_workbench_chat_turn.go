@@ -95,30 +95,36 @@ func (p chatTurnGateway) Authorize(ctx context.Context, scope aiworkbench.Scope,
 	}
 	return nil
 }
-func (a *aiWorkbenchApplication) resolveChatTurnCreator(ctx context.Context, scope aiworkbench.Scope, conversation string) (*aiworkbench.ChatSkillReference, *aiworkbench.ChatTurnAuthoringBinding, aicapability.ModelProfile) {
+func (a *aiWorkbenchApplication) resolveChatTurnCreator(ctx context.Context, scope aiworkbench.Scope, conversation string) (*aiworkbench.ChatSkillReference, *aiworkbench.ChatTurnAuthoringBinding, governed.QualifiedRoute) {
 	if a.authoring == nil {
-		return nil, nil, aicapability.ModelProfile{}
+		return nil, nil, governed.QualifiedRoute{}
 	}
 	personal, _, err := a.authoringAccess(ctx, scope, conversation, true)
 	if err != nil {
-		return nil, nil, aicapability.ModelProfile{}
+		return nil, nil, governed.QualifiedRoute{}
 	}
 	route, err := a.authoring.routes.Resolve(personal, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: authoringOperation})
 	format := authoringProfileFormat(route.Profile)
 	if err != nil || format == 0 {
-		return nil, nil, aicapability.ModelProfile{}
+		return nil, nil, governed.QualifiedRoute{}
 	}
 	version, versionErr := a.authoring.skills.Authoring(personal, uint64(format))
 	digest, digestErr := route.Profile.Digest()
 	if versionErr != nil || digestErr != nil {
-		return nil, nil, aicapability.ModelProfile{}
+		return nil, nil, governed.QualifiedRoute{}
 	}
 	mode := route.Profile.BillingMode
 	if mode == "" {
 		mode = aicapability.ModelPlatformPoints
 	}
-	return &aiworkbench.ChatSkillReference{Version: uint64(format), Digest: version.Package.Digest},
-		&aiworkbench.ChatTurnAuthoringBinding{ProfileDigest: digest, BillingMode: mode}, route.Profile
+	binding := &aiworkbench.ChatTurnAuthoringBinding{ProfileDigest: digest, BillingMode: mode}
+	if route.Profile.RequiresWorkbenchSkillBudget() {
+		binding.EstimateDigest = workbenchSkillEstimateDigest(route, authoringOperation)
+		if binding.EstimateDigest == "" {
+			return nil, nil, route
+		}
+	}
+	return &aiworkbench.ChatSkillReference{Version: uint64(format), Digest: version.Package.Digest}, binding, route
 }
 
 func sameMiniChatTurnRoute(intent, authoring aicapability.ModelProfile) bool {
@@ -137,13 +143,22 @@ func (p chatTurnGateway) Admit(ctx context.Context, scope aiworkbench.Scope, con
 	if err != nil {
 		return request, err
 	}
-	creator, authoring, authoringProfile := p.app.resolveChatTurnCreator(ctx, scope, conversation)
+	creator, authoring, authoringRoute := p.app.resolveChatTurnCreator(ctx, scope, conversation)
+	authoringProfile := authoringRoute.Profile
 	envelope := aiworkbench.ChatTurnEnvelope{Version: 1, Input: p.input, Creator: creator, Authoring: authoring,
 		GeneralScope: row.BusinessScope != nil && row.BusinessScope.Kind == "general"}
 	request.Content, request.MemberID = content, member
 	if p.input.Skill != nil {
 		if creator == nil || *p.input.Skill != *creator {
 			return request, aiworkbench.ErrProposalStale
+		}
+		if authoringProfile.RequiresWorkbenchSkillBudget() {
+			envelope.Version = aiworkbench.ChatTurnSharedBudgetVersion
+			envelope.EstimateAllocation = aicapability.WorkbenchSkillEstimateV1
+			envelope.TaskBudget = textTaskBudget(p.app.agent.config.Limits, authoringProfile)
+			if !envelope.ValidBudgetContract() {
+				return request, aicapability.ErrTextBudgetInsufficient
+			}
 		}
 		if authoringProfile.SupportsMiniTextAllocation() {
 			envelope.Version = aiworkbench.ChatTurnSharedBudgetVersion
@@ -184,7 +199,24 @@ func (p chatTurnGateway) Admit(ctx context.Context, scope aiworkbench.Scope, con
 			}
 		}
 		budget = aicapability.MiniTextBudget(profile, task.Tokens, task.CostMicros, task.ModelCalls, points)
-	} else if authoring != nil && profile.RoutingPolicyVersion != authoringProfile.RoutingPolicyVersion {
+	} else if profile.RequiresWorkbenchSkillBudget() {
+		if workbenchSkillEstimateDigest(route, aicapability.OperationAIWorkbenchChatIntent) == "" {
+			return request, aicapability.ErrTextCapacityUnknown
+		}
+		envelope.Version = aiworkbench.ChatTurnSharedBudgetVersion
+		envelope.EstimateAllocation = aicapability.WorkbenchSkillEstimateV1
+		envelope.TaskBudget = textTaskBudget(p.app.agent.config.Limits, profile)
+		if envelope.TaskBudget.ModelCalls < 2 || authoring == nil || !sameWorkbenchSkillEstimateRoute(route, authoringRoute) {
+			envelope.Creator, envelope.Authoring = nil, nil
+		}
+		if !envelope.ValidBudgetContract() {
+			return request, aicapability.ErrTextBudgetInsufficient
+		}
+		budget, err = p.app.workbenchSkillEstimateBudget(ctx, scope, member, envelope.TaskBudget, route, 0)
+		if err != nil {
+			return request, err
+		}
+	} else if authoring != nil && (authoring.EstimateDigest != "" || profile.RoutingPolicyVersion != authoringProfile.RoutingPolicyVersion) {
 		return request, aiworkbench.ErrProposalStale
 	}
 	request.TurnInput, err = json.Marshal(envelope)
@@ -200,6 +232,11 @@ func (p chatTurnGateway) Admit(ctx context.Context, scope aiworkbench.Scope, con
 			return aiworkbench.StoreRoutePrepared{}, err
 		}
 		snapshot := aicapability.TextProfileSnapshot{Profile: profile, TaskBudget: envelope.TaskBudget, Budget: budget, AllocationVersion: budget.AllocationVersion}
+		if envelope.UsesSkillEstimate() {
+			snapshot.EstimateApproval = prepared.Quote.ApprovalDigest
+			snapshot.EstimatedMicropoints = prepared.Quote.Estimate.EstimatedMicropoints
+			snapshot.MaximumMicropoints = prepared.Quote.Estimate.CustomerMicropoints
+		}
 		wire, err := snapshot.Encode()
 		return aiworkbench.StoreRoutePrepared{InputHash: prepared.Quote.InputHash, ModelProfile: wire, ModelTimeout: profile.DeadlineBound}, err
 	}
@@ -215,13 +252,19 @@ func (p chatTurnGateway) Decide(ctx context.Context, command aiworkbench.StoreRo
 	if err != nil || snapshot.TaskBudget != envelope.TaskBudget {
 		return aiworkbench.StoreRoute{}, aiworkbench.ErrUnavailable
 	}
-	if !p.app.chatTurnsEnabled || envelope.Version == 1 && snapshot.Profile.SupportsMiniTextAllocation() {
+	if !p.app.chatTurnsEnabled || envelope.Version == 1 && (snapshot.Profile.SupportsMiniTextAllocation() || snapshot.Profile.RequiresWorkbenchSkillBudget()) {
 		// The original routing service can only read and settle any existing invocation.
 		return aiworkbench.StoreRoute{}, governed.ErrNotDispatched
 	}
 	prepared, err := einorouter.PrepareChat(command.Scope, command.MemberID, command.InvocationID, envelope, snapshot.Profile, snapshot.Budget)
 	if err != nil || prepared.Quote.InputHash != command.InputHash {
 		return aiworkbench.StoreRoute{}, aiworkbench.ErrUnavailable
+	}
+	if envelope.UsesSkillEstimate() {
+		if !matchesWorkbenchSkillEstimate(snapshot, prepared.Quote) {
+			return aiworkbench.StoreRoute{}, aiworkbench.ErrProposalStale
+		}
+		prepared.Identity.EstimateApproval = snapshot.EstimateApproval
 	}
 	authorize := func(ctx context.Context, scope aiworkbench.Scope, conversation, member string) error {
 		if !p.app.chatTurnsEnabled {
@@ -230,14 +273,20 @@ func (p chatTurnGateway) Decide(ctx context.Context, command aiworkbench.StoreRo
 		if err := p.Authorize(ctx, scope, conversation, member); err != nil {
 			return err
 		}
-		if envelope.Version == aiworkbench.ChatTurnSharedBudgetVersion &&
+		if envelope.Version != 1 &&
 			!textTaskBudget(p.app.agent.config.Limits, snapshot.Profile).Covers(prepared.Quote) {
 			return aicapability.ErrTextBudgetInsufficient
 		}
-		if envelope.Version == aiworkbench.ChatTurnSharedBudgetVersion && envelope.Authoring != nil {
+		if envelope.Version != 1 && envelope.Authoring != nil {
 			creator, binding, authoring := p.app.resolveChatTurnCreator(ctx, scope, conversation)
-			if creator == nil || *creator != *envelope.Creator || binding == nil || *binding != *envelope.Authoring ||
-				!sameMiniChatTurnRoute(snapshot.Profile, authoring) || p.app.agent.config.Limits.ModelCalls < 2 {
+			if creator == nil || *creator != *envelope.Creator || binding == nil || *binding != *envelope.Authoring || p.app.agent.config.Limits.ModelCalls < 2 {
+				return aiworkbench.ErrProposalStale
+			}
+			if envelope.UsesSkillEstimate() {
+				if !sameWorkbenchSkillEstimateRoute(governed.QualifiedRoute{Profile: snapshot.Profile, TextCapacity: snapshot.Budget.Capacity}, authoring) {
+					return aiworkbench.ErrProposalStale
+				}
+			} else if !sameMiniChatTurnRoute(snapshot.Profile, authoring.Profile) {
 				return aiworkbench.ErrProposalStale
 			}
 		}
@@ -300,9 +349,14 @@ func (p workbenchChatTurnRoutes) Recover(ctx context.Context, scope aiworkbench.
 
 // Read the original invocation and Resource settlement before authorizing a
 // second call. The two remainders keep current limits out of the frozen quote.
-func (a *aiWorkbenchApplication) chatTurnAuthoringBudgets(ctx context.Context, command aiworkbench.ChatTurnCommand, profile aicapability.ModelProfile) (frozen, current aicapability.TextTaskBudget, err error) {
+func (a *aiWorkbenchApplication) chatTurnAuthoringBudgets(ctx context.Context, command aiworkbench.ChatTurnCommand, authoring governed.QualifiedRoute) (frozen, current aicapability.TextTaskBudget, err error) {
 	envelope, route := command.Envelope, command.Route
+	profile := authoring.Profile
+	estimated := envelope.UsesSkillEstimate()
 	if envelope.Version == 1 {
+		if profile.RequiresWorkbenchSkillBudget() {
+			return frozen, current, aiworkbench.ErrProposalStale
+		}
 		if profile.SupportsMiniTextAllocation() {
 			if envelope.Input.Skill != nil {
 				return frozen, current, aiworkbench.ErrProposalStale
@@ -314,13 +368,14 @@ func (a *aiWorkbenchApplication) chatTurnAuthoringBudgets(ctx context.Context, c
 		}
 		return frozen, current, nil
 	}
-	if !envelope.ValidBudgetContract() || !profile.SupportsMiniTextAllocation() || !governed.ValidRouteProfile(profile, authoringOperation) ||
+	if !envelope.ValidBudgetContract() || (!estimated && !profile.SupportsMiniTextAllocation()) || !governed.ValidRouteProfile(profile, authoringOperation) ||
 		route.State != "COMPLETE" || route.Result != "CREATE_TITLE_SKILL" ||
 		!envelope.TaskBudget.ValidFor(profile) || envelope.Creator == nil || envelope.Authoring == nil {
 		return frozen, current, aiworkbench.ErrProposalStale
 	}
 	digest, err := profile.Digest()
-	if err != nil || digest != envelope.Authoring.ProfileDigest || profile.BillingMode != envelope.Authoring.BillingMode {
+	if err != nil || digest != envelope.Authoring.ProfileDigest || profile.BillingMode != envelope.Authoring.BillingMode ||
+		estimated && envelope.Authoring.EstimateDigest != workbenchSkillEstimateDigest(authoring, authoringOperation) {
 		return frozen, current, aiworkbench.ErrProposalStale
 	}
 	frozen = envelope.TaskBudget
@@ -336,12 +391,15 @@ func (a *aiWorkbenchApplication) chatTurnAuthoringBudgets(ctx context.Context, c
 	}
 
 	snapshot, err := aicapability.DecodeTextProfileSnapshot(route.ModelProfile)
-	if err != nil || snapshot.AllocationVersion != aicapability.MiniTextAllocationV1 ||
-		snapshot.TaskBudget != frozen || !sameMiniChatTurnRoute(snapshot.Profile, profile) {
+	if err != nil || snapshot.TaskBudget != frozen ||
+		estimated && (snapshot.AllocationVersion != aicapability.WorkbenchSkillEstimateV1 ||
+			!sameWorkbenchSkillEstimateRoute(governed.QualifiedRoute{Profile: snapshot.Profile, TextCapacity: snapshot.Budget.Capacity}, authoring)) ||
+		!estimated && (snapshot.AllocationVersion != aicapability.MiniTextAllocationV1 || !sameMiniChatTurnRoute(snapshot.Profile, profile)) {
 		return frozen, current, aiworkbench.ErrProposalStale
 	}
 	prepared, err := einorouter.PrepareChat(route.Scope, route.MemberID, route.InvocationID, envelope, snapshot.Profile, snapshot.Budget)
-	if err != nil || prepared.Quote.InputHash != route.InputHash || a.agent.config.Ledger == nil {
+	if err != nil || prepared.Quote.InputHash != route.InputHash || a.agent.config.Ledger == nil ||
+		estimated && !matchesWorkbenchSkillEstimate(snapshot, prepared.Quote) {
 		return frozen, current, aiworkbench.ErrProposalStale
 	}
 	var readReservation func(context.Context, string, string) (orgresourceadapter.ModelInvocationReservation, error)
@@ -357,8 +415,9 @@ func (a *aiWorkbenchApplication) chatTurnAuthoringBudgets(ctx context.Context, c
 	if err != nil || fact.OutputHash == "" || fact.BillingMode != intent.BillingMode || fact.Currency != intent.Currency ||
 		fact.ConfigurationVersion != intent.RoutingPolicyVersion || fact.CredentialReference != intent.CredentialVersion ||
 		fact.ProviderID != intent.ProviderID || fact.ModelID != intent.ModelID || fact.OfficialTariff != intent.OfficialTariff ||
-		fact.PolicyVersion != policy || fact.TotalTokens < 0 || int64(fact.TotalTokens) > prepared.Quote.MaximumTokens ||
-		fact.EstimatedCostMicros < 0 || fact.EstimatedCostMicros > prepared.Quote.MaximumCostMicros ||
+		fact.PolicyVersion != policy || fact.TotalTokens < 0 || fact.EstimatedCostMicros < 0 ||
+		estimated && (fact.TextEstimate != prepared.Quote.Estimate || !a.confirmWorkbenchSkillEstimate(ctx, fact)) ||
+		!estimated && (int64(fact.TotalTokens) > prepared.Quote.MaximumTokens || fact.EstimatedCostMicros > prepared.Quote.MaximumCostMicros) ||
 		(fact.BillingMode == aicapability.ModelUsageOnly && (fact.EstimatedCostKnown || fact.EstimatedCostMicros != 0)) ||
 		(fact.BillingMode != aicapability.ModelUsageOnly && (!fact.EstimatedCostKnown || fact.TotalTokens == 0)) {
 		return frozen, current, aiworkbench.ErrUnavailable
@@ -426,6 +485,9 @@ func (p workbenchChatTurnSkills) Bind(ctx context.Context, command aiworkbench.C
 		}
 	}
 	if err != nil {
+		if command.Envelope.UsesSkillEstimate() && errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
+			return p.app.store.RejectChatTurnAuthoringBudget(fresh, command)
+		}
 		original, readErr := p.app.store.ResolveChatTurnBinding(fresh, command)
 		if readErr == nil && original.ToolState != "PENDING" {
 			return original, nil

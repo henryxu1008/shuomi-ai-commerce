@@ -407,7 +407,7 @@ func validateUsage(record aicapability.InvocationRecord) error {
 	}
 	if estimate := record.TextEstimate; estimate != (aicapability.TextEstimate{}) {
 		if record.BillingMode != aicapability.ModelPlatformPoints || !validPricedTextOperationIdentity(record) ||
-			(record.Operation != aicapability.OperationAIWorkbenchChatPlan && record.Operation != aicapability.OperationProductContentDecision) ||
+			!estimate.AllowsInvocation(record) ||
 			record.ProviderRejectionProof != nil || !estimate.Valid(record.OfficialTariff) ||
 			!record.OfficialTariff.MatchesWireModel(record.ModelID) || estimate.Capacity.InputTokens != record.MaximumPromptTokens ||
 			estimate.OutputLimit != record.MaximumCompletionTokens {
