@@ -311,6 +311,14 @@ func (s *Store) ListAgents(ctx context.Context, scope agent.Scope, cursor, activ
 	return out, next, nil
 }
 func (s *Store) Templates(ctx context.Context, scope agent.Scope, id, cursor, lifecycle string, size int) ([]agentconfig.Template, string, error) {
+	return s.templates(ctx, scope, id, cursor, lifecycle, "", size)
+}
+
+func (s *Store) ActiveProductImageTemplates(ctx context.Context, scope agent.Scope, cursor string) ([]agentconfig.Template, string, error) {
+	return s.templates(ctx, scope, agentconfig.ImageAgentID, cursor, "ACTIVE", "product", 1)
+}
+
+func (s *Store) templates(ctx context.Context, scope agent.Scope, id, cursor, lifecycle, target string, size int) ([]agentconfig.Template, string, error) {
 	if !scopeOK(scope) || size < 1 || size > 100 || (cursor != "" && !agentconfig.UUID(cursor)) || (lifecycle != "" && lifecycle != "ACTIVE" && lifecycle != "ARCHIVED") {
 		return nil, "", agentconfig.ErrInvalid
 	}
@@ -320,6 +328,16 @@ func (s *Store) Templates(ctx context.Context, scope agent.Scope, id, cursor, li
 	}
 	if lifecycle != "" {
 		q = q.Where("lifecycle=?", lifecycle)
+	}
+	if target != "" {
+		q = q.Where(`EXISTS (
+			SELECT 1 FROM agent_configuration.template_revisions AS revisions
+			WHERE revisions.organization_id = templates.organization_id
+				AND revisions.agent_id = templates.agent_id
+				AND revisions.template_id = templates.template_id
+				AND revisions.version = templates.head_revision
+				AND revisions.target_platform = ?
+		)`, target)
 	}
 	var rows []templateRow
 	if e := q.Order("template_id").Limit(size + 1).Find(&rows).Error; e != nil {

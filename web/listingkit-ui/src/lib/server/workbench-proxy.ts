@@ -596,7 +596,7 @@ export async function buildWorkbenchUpstreamRequest(
       if(imageSetMethods[action]==="GET"){
         if(!(await requestHasNoBody(request))||request.headers.has("Idempotency-Key"))return protocolError(400,"INVALID_REQUEST","Image read request invalid");
         const deliveryRead=action==="delivery-status"||action==="delivery-download";
-        const allowed=deliveryRead?["publicationId","originalVersion","effectiveVersion","applyReceiptId"]:action==="sources"?["effectiveCatalogVersion","applyReceiptId"]:action==="originals"?["effectiveCatalogVersion","applyReceiptId","publicationId"]:action==="recent"?["cursor"]:[];
+        const allowed=deliveryRead?["publicationId","originalVersion","effectiveVersion","applyReceiptId"]:action==="sources"?["effectiveCatalogVersion","applyReceiptId"]:action==="originals"?["effectiveCatalogVersion","applyReceiptId","publicationId"]:action==="recent"?["cursor"]:action==="member-templates"?["effectiveCatalogVersion","applyReceiptId","cursor"]:action==="member-settings"||action==="member-default-template"?["effectiveCatalogVersion","applyReceiptId"]:[];
         for(const key of url.searchParams.keys()){
           const values=url.searchParams.getAll(key);const value=values[0]??"";
           if(!allowed.includes(key)||values.length!==1||!value||key==="effectiveCatalogVersion"&&!catalogVersionSchema.safeParse(value).success||(key==="applyReceiptId"||key==="cursor")&&!isAcquisitionUUID(value))return protocolError(400,"INVALID_REQUEST","Image query invalid");

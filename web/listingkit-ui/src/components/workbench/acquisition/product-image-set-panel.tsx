@@ -23,7 +23,7 @@ import {imageTemplatesPageSchema,imageTemplateSchema,carouselTasks,detailTasks,t
 import {genericImagePresetForSkill,matchesGenericImagePreset} from "@/lib/image-template-presets";
 import {ImageSetError,imageSetRequest,type ImageSetScope} from "@/lib/api/product-image-set";
 import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
-import {imageSetApprovalSchema,imageSetRunSchema,imageSetSourcesSchema,imageSetRecentSchema,imageSetInventorySchema,imageSetPreviewSchema,imageSetAcceptedSchema,imageSetRequirementsSchema,imageSetRequestSchema,imageCompositionSchema,managedImageSetOriginalPath,maxImageSetImages,providerImageUsageUnit,type ImageSetRun,type ImageSetPrepare,type ImageSetChoice,type ImageSetSelection,type ImageSetRequirements,type ImageSetInventory,type ImageSetRoute,type ImageRouteSelection} from "@/lib/contracts/product-image-set";
+import {imageMemberDefaultTemplateSchema,imageMemberSettingsSchema,imageMemberTemplatesSchema,imageSetApprovalSchema,imageSetRunSchema,imageSetSourcesSchema,imageSetRecentSchema,imageSetInventorySchema,imageSetPreviewSchema,imageSetAcceptedSchema,imageSetRequirementsSchema,imageSetRequestSchema,imageCompositionSchema,managedImageSetOriginalPath,maxImageSetImages,providerImageUsageUnit,type ImageSetRun,type ImageSetPrepare,type ImageSetChoice,type ImageSetSelection,type ImageSetRequirements,type ImageSetInventory,type ImageSetRoute,type ImageRouteSelection} from "@/lib/contracts/product-image-set";
 
 import {ImagePlanRoutePicker} from "./image-plan-route-picker";
 import {ImageTextCopy,imageTextLanguageNames} from "./image-text-copy";
@@ -31,7 +31,8 @@ import {ProductImageDelivery} from "./product-image-delivery";
 import {ProductImageAnalysisPanel} from "./product-image-analysis-panel";
 import {ModelServicesLink} from "../account/model-services-link";
 
-type Props={colorGroupsAvailable?:boolean;translationItemId?:string;kind:ImageSetScope["kind"];contextId:string;target?:ImageSetPrepare["target"];effectiveVersion?:string;applyReceiptId?:string;onSaved?:()=>void;initialRunId?:string;initialSkill?:SkillSelection};
+type Props={ownProduct?:boolean;colorGroupsAvailable?:boolean;translationItemId?:string;kind:ImageSetScope["kind"];contextId:string;target?:ImageSetPrepare["target"];effectiveVersion?:string;applyReceiptId?:string;onSaved?:()=>void;initialRunId?:string;initialSkill?:SkillSelection};
+type RunImageTemplate=Pick<ImageAgentTemplate,"image"|"targetPlatform"|"templateId"|"version">&{name?:string};
 type Intent={action:ImageSetRoute;runId?:string;requestKey?:string;body:unknown};
 type RetainedRequest={key:string;raw:string;intent:Intent;reason?:"IMAGE_ROUTE_CHANGED"};
 type PhotoView={url:string;label:string;width?:number;height?:number};
@@ -40,7 +41,7 @@ const stateNames:Record<string,string>={awaiting_plan_approval:"等待确认生�
 const reasons:Record<string,string>={COLOR_IMAGE_REWORK_CONFIRMED:"这个图位已有一次确认的返工，请查看原任务。",IMAGE_ROUTE_CHANGED:"所选图片模型版本已不可用，请重新读取并显式选择模型后准备新计划。原任务和准确技能版本保留，不会自动切换百炼。",IMAGE_TEXT_REVIEW_CHANGED:"审核译文已变化或不可用于本次图片，请重新读取并确认文案后准备计划；原请求和准确技能版本已保留。",IMAGE_METHOD_UNAVAILABLE:"所选图片技能版本已不可用，请重新选择或明确不使用技能，再准备新计划。原请求仍可核实。",OUTCOME_UNKNOWN:"本次请求结果尚未确认，请核实原请求。",IMAGE_UNAVAILABLE:"当前图片执行或依赖不可用。",IMAGE_AGENT_DISABLED:"请先由管理员启用商品图片智能体。",IMAGE_BLOCKED:"当前素材、任务依据或平台位置不满足要求，请核实后重新准备。",IMAGE_CONFIGURATION_CHANGED:"配置已变化，请重新读取并准备计划。",IMAGE_CONFLICT:"原任务或版本已变化，请读取当前结果。",IMAGE_SELECTION_CHANGED:"正式图片集合或规则已变化，请刷新后重新选择。",FORBIDDEN:"当前身份没有这项操作的权限。",IMAGE_ASSETS_NOT_READY:"图片或结算依据尚未收束，请继续核实原任务。",IMAGE_NOT_FOUND:"原请求暂未找到，请保留原编号继续核实。"};
 const labels=new Map<string,string>([...carouselTasks,...detailTasks].map(task=>[task.purpose,task.label]));
 
-function ownedImageSourcesReady(template:ImageAgentTemplate,tasks:string[],sources:Pick<ImageSetPrepare,"sharedOriginalIds"|"carouselOriginalIds"|"detailOriginalIds">){
+function ownedImageSourcesReady(template:Pick<ImageAgentTemplate,"image">,tasks:string[],sources:Pick<ImageSetPrepare,"sharedOriginalIds"|"carouselOriginalIds"|"detailOriginalIds">){
  if(template.image.shareOriginals)return sources.sharedOriginalIds?.length===1;
  const usesCarousel=template.image.carousel.some(task=>tasks.includes(task.id));
  const usesDetail=template.image.detail.some(task=>tasks.includes(task.id));
@@ -51,13 +52,18 @@ export function ProductImageSetPanel(props:Props){
  const context=useWorkbenchContext(),userId=context.user?.id,organizationId=context.effectiveOrganization?.id;
  if(!userId||!organizationId||context.isSwitching||context.isLoading||context.error||context.blockingError||context.selectionRequired)return null;
  const permissions=context.permissions??[];
- return <div className="space-y-4"><ProductImageAnalysisPanel kind={props.kind} contextId={props.contextId}/>{permissions.includes("listingkit.image_agent.read")&&<ScopedImageSetPanel key={`${userId}:${organizationId}:${props.kind}:${props.contextId}:${permissions.join(",")}`} {...props} imageWriteAllowed={permissions.includes("listingkit.image_agent.write")} scope={{userId,organizationId,kind:props.kind,contextId:props.contextId}}/>}</div>;
+ const memberRead=props.kind==="supply"&&!!props.ownProduct&&props.target?.Platform!=="shein"&&
+  !permissions.includes("workbench.agent.read")&&!permissions.includes("workbench.agent.configure");
+ return <div className="space-y-4"><ProductImageAnalysisPanel kind={props.kind} contextId={props.contextId}/>{permissions.includes("listingkit.image_agent.read")&&<ScopedImageSetPanel key={`${userId}:${organizationId}:${props.kind}:${props.contextId}:${permissions.join(",")}`} {...props} memberRead={memberRead} imageWriteAllowed={permissions.includes("listingkit.image_agent.write")} scope={{userId,organizationId,kind:props.kind,contextId:props.contextId}}/>}</div>;
 }
 
-function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,target,effectiveVersion,applyReceiptId,onSaved,initialRunId,initialSkill,translationItemId}:Props&{scope:ImageSetScope;imageWriteAllowed:boolean}){
+function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvailable,target,effectiveVersion,applyReceiptId,onSaved,initialRunId,initialSkill,translationItemId}:Props&{scope:ImageSetScope;memberRead:boolean;imageWriteAllowed:boolean}){
  const context=useWorkbenchContext();
  const [modeNonce,setModeNonce]=useState(0);
- const executionMode=useConfigurationRead(scope,"execution-modes/registered_agent/product.image.agent",executionModeViewSchema,modeNonce);
+ const [memberSettings,setMemberSettings]=useState<z.infer<typeof imageMemberSettingsSchema>>();
+ const configuredMode=useConfigurationRead(scope,"execution-modes/registered_agent/product.image.agent",executionModeViewSchema,modeNonce,!memberRead);
+ const executionMode=memberRead?memberSettings?.mode:configuredMode.data;
+ const memberModeNonce=memberRead?modeNonce:0;
  const storageKey=`product-image-set:${scope.userId}:${scope.organizationId}:${scope.kind}:${scope.contextId}`;
  const active=useRef(true),flight=useRef(false),abort=useRef<AbortController|null>(null);
  const savedCallback=useRef(onSaved),notified=useRef("");
@@ -88,7 +94,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
  const [reworkOriginals,setReworkOriginals]=useState<Record<string,string[]>>({});
  const routeRun=useRef("");
  const [textDraft,setTextDraft]=useState<{key:string;tasksKey:string;value:ImageSetPrepare["text"]|null}>();
- const [runTemplate,setRunTemplate]=useState<ImageAgentTemplate>();
+ const [runTemplate,setRunTemplate]=useState<RunImageTemplate>();
  const [runSources,setRunSources]=useState<z.infer<typeof imageSetSourcesSchema>>();
  const [method,setMethod]=useState<SkillSelection|undefined>(initialSkill),[methodReady,setMethodReady]=useState(!initialSkill);
  const initialPreset=genericImagePresetForSkill(initialSkill),hasInitialSkill=!!initialSkill;
@@ -133,6 +139,20 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
  const blockMedia=useCallback((blocked:boolean)=>setMediaBlocked(blocked),[]);
  const {userId,organizationId,kind,contextId}=scope;
  const stableScope=useMemo(()=>({userId,organizationId,kind,contextId}),[userId,organizationId,kind,contextId]);
+ const settingsQuery=useMemo(()=>{
+  const query=new URLSearchParams();
+  if(effectiveVersion)query.set("effectiveCatalogVersion",effectiveVersion);
+  if(applyReceiptId)query.set("applyReceiptId",applyReceiptId);
+  return query.toString();
+ },[effectiveVersion,applyReceiptId]);
+ const readTemplatesPage=useCallback((cursor:string,signal?:AbortSignal)=>{
+  if(memberRead){
+   const query=new URLSearchParams(settingsQuery);
+   if(cursor)query.set("cursor",cursor);
+   return imageSetRequest(stableScope,"member-templates",imageMemberTemplatesSchema,{query:query.toString(),signal});
+  }
+  return configurationRequest(stableScope,`product.image.agent/templates?pageSize=1${cursor?"&cursor="+encodeURIComponent(cursor):""}`,imageTemplatesPageSchema,{signal});
+ },[memberRead,settingsQuery,stableScope]);
  const locked=busy||!!intent||mediaBlocked;
  const colorRework=run?.plan.Regeneration?.ColorRework;
  const colorReworkNotSaved=run?.pendingCommand?.Phase==="approval.not_saved";
@@ -145,8 +165,10 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
  const unresolvedRun=!run?.releaseSummary&&(!!run?.pendingCommand||!!run?.recoverableEffects?.length||!!run?.outputRecoverySummary);
  const releasedIntent=!!intent&&imageIntentTargetsReleasedRun(intent,run);
  const executionDisabled=run?.modeUnavailableReason==="EXECUTION_DISABLED";
- const mayStartSeparatePlan=imageWriteAllowed&&!executionDisabled&&entry?.agent.activation==="ENABLED"&&entry.canUse&&
-  !!executionMode.data&&executionMode.data.mode!=="read_only"&&kind==="supply"&&platform==="product"&&
+ const activation=memberRead?memberSettings?.activation:entry?.agent.activation;
+ const canReadQuote=memberRead?activation==="ENABLED":!!entry?.canUse;
+ const mayStartSeparatePlan=imageWriteAllowed&&!executionDisabled&&activation==="ENABLED"&&canReadQuote&&
+  !!executionMode&&executionMode.mode!=="read_only"&&kind==="supply"&&platform==="product"&&
   run?.status==="blocked"&&run.generationAdmitted&&run.unitVersion===providerImageUsageUnit&&
   run.slots[0]?.recipe.Quote.Model==="gpt-image-2.6"&&run.plan.Target.Platform==="product"&&
   !colorRework&&!run.pendingCommand&&!run.releaseSummary&&!run.outputRecoverySummary&&
@@ -207,9 +229,14 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   const templateBinding=JSON.stringify([p.runId,p.template]);
   if(runTemplateBinding.current!==templateBinding){
    try{
-    const pinned=await configurationRequest(stableScope,`product.image.agent/templates/${p.template.templateId}/revisions/${p.template.revision}`,imageTemplateSchema,{signal});if(!isCurrent())return;
-    if(pinned.templateId!==p.template.templateId||pinned.version!==p.template.revision)throw new Error("原任务模板版本不一致");
-    setRunTemplate(pinned);runTemplateBinding.current=templateBinding;
+    if(memberRead){
+     setRunTemplate(p.memberTemplate?{image:p.memberTemplate,targetPlatform:p.plan.Target.Platform,templateId:p.template.templateId,version:p.template.revision}:undefined);
+    }else{
+     const pinned=await configurationRequest(stableScope,`product.image.agent/templates/${p.template.templateId}/revisions/${p.template.revision}`,imageTemplateSchema,{signal});if(!isCurrent())return;
+     if(pinned.templateId!==p.template.templateId||pinned.version!==p.template.revision)throw new Error("原任务模板版本不一致");
+     setRunTemplate(pinned);
+    }
+    runTemplateBinding.current=templateBinding;
    }catch(e){if(!isCurrent())return;fail(e)}
   }
   const current=await imageSetRequest(stableScope,"inventory",imageSetInventorySchema,{runId:id,signal});if(!isCurrent())return;setInventory(current);
@@ -228,7 +255,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   if(p.pendingCommand?.Phase==="approval.not_saved")setMessage("商品素材已更新，本次图片未保存。");
   if(p.status==="completed"){setMessage("本次批准已保存为正式商品素材。");if(notified.current!==p.runId){notified.current=p.runId;savedCallback.current?.()}}
   return p;
- },[stableScope,remember,fail,clearIntent,setPhoto,setPreview,setSelected,setRegenerate,setRegenerationTextDraft,setColorReworkDraft,setPositions]);
+ },[stableScope,memberRead,remember,fail,clearIntent,setPhoto,setPreview,setSelected,setRegenerate,setRegenerationTextDraft,setColorReworkDraft,setPositions]);
  useEffect(()=>{
   const controller=new AbortController();abort.current=controller;
   void (async()=>{
@@ -238,29 +265,47 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
     const restoredIntent=saved?parseImageIntent(saved):undefined;
     if(restoredIntent){savedIntentRaw.current=saved;setIntent(restoredIntent)}
     else if(saved)localStorage.removeItem(storageKey+":intent");
-    const agent=await configurationRequest(stableScope,"product.image.agent",catalogEntrySchema,{signal:controller.signal});if(controller.signal.aborted)return;setEntry(agent);
-    if(!agent.canReadRuns)return;
-    const query=new URLSearchParams();if(effectiveVersion)query.set("effectiveCatalogVersion",effectiveVersion);if(applyReceiptId)query.set("applyReceiptId",applyReceiptId);
+    if(memberRead){
+     setLoading(true);
+     setMemberSettings(undefined);
+    }
+    const request={signal:controller.signal,query:settingsQuery};
+    let currentSettings:z.infer<typeof imageMemberSettingsSchema>|undefined;
+    if(memberRead){
+     try{currentSettings=await imageSetRequest(stableScope,"member-settings",imageMemberSettingsSchema,request)}
+     catch(e){if(!controller.signal.aborted)fail(e)}
+    }
+    if(controller.signal.aborted)return;
+    const agent=memberRead?undefined:await configurationRequest(stableScope,"product.image.agent",catalogEntrySchema,{signal:controller.signal});
+    if(controller.signal.aborted)return;
+    setMemberSettings(currentSettings);setEntry(agent);
+    if(agent&&!agent.canReadRuns)return;
     let source:z.infer<typeof imageSetSourcesSchema>|undefined;setSources(undefined);
-    try{source=await imageSetRequest(stableScope,"sources",imageSetSourcesSchema,{query:query.toString(),signal:controller.signal});if(controller.signal.aborted)return;setSources(source)}catch(e){if(controller.signal.aborted)return;fail(e)}
+    try{source=await imageSetRequest(stableScope,"sources",imageSetSourcesSchema,request);if(controller.signal.aborted)return;setSources(source)}catch(e){if(controller.signal.aborted)return;fail(e)}
     // Recover the known run before optional template or recent-run discovery.
     const savedRunId=restoredIntent?.action==="regenerate"?undefined:restoredIntent?.runId;
     const id=initialRunId??localStorage.getItem(storageKey+":run")??savedRunId;
     if(id){try{await readRun(id,controller.signal)}catch(e){if(!controller.signal.aborted)fail(e)}}
     if(controller.signal.aborted)return;
-    const defaultRef=agent.agent.defaultTemplate;
-    const preset=!defaultRef&&!id&&!saved?initialPreset:undefined;
-    if(agent.agent.activation!=="NOT_ENABLED"){
+    const defaultRef=agent?.agent.defaultTemplate;
+    let memberDefault:ImageAgentTemplate|null=null;
+    if(memberRead&&currentSettings?.activation==="ENABLED"){try{
+     const result=await imageSetRequest(stableScope,"member-default-template",imageMemberDefaultTemplateSchema,request);
+     if(controller.signal.aborted)return;
+     memberDefault=result.template;
+    }catch(e){if(!controller.signal.aborted)fail(e)}}
+    const preset=!defaultRef&&!memberDefault&&!id&&!saved?initialPreset:undefined;
+    if(memberRead?currentSettings?.activation==="ENABLED":agent?.agent.activation!=="NOT_ENABLED"){
      // Each image template may contain 64 KiB; a single row fits the 128 KiB response cap.
      try{
-      let page=await configurationRequest(stableScope,"product.image.agent/templates?pageSize=1",imageTemplatesPageSchema,{signal:controller.signal});if(controller.signal.aborted)return;
+      let page=await readTemplatesPage("",controller.signal);if(controller.signal.aborted)return;
       const rows=[...page.items],seen=new Set<string>();let pages=1;
       setTemplates(rows);setCursor(page.nextCursor);
       // Discovery reads existing enterprise facts only. Never create a template
       // during navigation, replace a default, or touch a restored run/request.
       while(preset&&!rows.some(t=>matchesGenericImagePreset(t,preset))&&page.nextCursor&&pages<20&&!templateEdited.current){
        if(seen.has(page.nextCursor))break;seen.add(page.nextCursor);
-       page=await configurationRequest(stableScope,`product.image.agent/templates?pageSize=1&cursor=${encodeURIComponent(page.nextCursor)}`,imageTemplatesPageSchema,{signal:controller.signal});if(controller.signal.aborted)return;
+       page=await readTemplatesPage(page.nextCursor,controller.signal);if(controller.signal.aborted)return;
        rows.push(...page.items.filter(t=>!rows.some(v=>v.templateId===t.templateId&&v.version===t.version)));pages++;
        setTemplates([...rows]);setCursor(page.nextCursor);
       }
@@ -268,6 +313,10 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
      }catch(e){if(!controller.signal.aborted)fail(e)}
      }
     if(controller.signal.aborted)return;
+    if(memberDefault&&!templateEdited.current){
+     installTemplate(memberDefault,source?.evidence);
+     if(hasInitialSkill&&!id&&!saved)setTemplateNotice("已保留企业默认模板的任务和数量。可以为本次计划另选模板。");
+    }
     if(defaultRef){try{
      const pinned=await configurationRequest(stableScope,`product.image.agent/templates/${defaultRef.templateId}/revisions/${defaultRef.revision}`,imageTemplateSchema,{signal:controller.signal});if(controller.signal.aborted)return;
      if(pinned.templateId!==defaultRef.templateId||pinned.version!==defaultRef.revision||pinned.lifecycle!=="ACTIVE")throw new ImageSetError("IMAGE_CONFIGURATION_CHANGED",409);
@@ -277,7 +326,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
     await readRecentRuns(controller.signal);
    }catch(e){if(!controller.signal.aborted)fail(e)}finally{if(!controller.signal.aborted)setLoading(false)}
   })();return()=>controller.abort();
- },[stableScope,storageKey,effectiveVersion,applyReceiptId,initialRunId,initialPreset,hasInitialSkill,readRun,readRecentRuns,fail]);
+ },[stableScope,storageKey,memberRead,settingsQuery,memberModeNonce,initialRunId,initialPreset,hasInitialSkill,readRun,readRecentRuns,readTemplatesPage,fail]);
  const running=run&&["executing","evaluating","repairing"].includes(run.status);
  const checkingCancellation=intent?.action==="cancel"&&intent.runId===run?.runId;
  const refreshingCancellation=checkingCancellation||!!cancellationReceipt&&!cancellationReceipt.FailureCode&&!cancellationReconciling;
@@ -383,7 +432,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   if(selectedTarget.Platform==="shein"&&!currentOfficialPositions(selectedTasks.map(id=>positions[id]),requirements))return;
   const selectedSource=parent?.plan.Source??preparationSources.source;
   const originals=(group?:"carousel"|"detail")=>[...new Set(parent!.slots.filter(slot=>selectedTasks.includes(slot.slotId)&&(!group||slot.recipe.Placement.Group===group)).flatMap(slot=>slot.recipe.References.map(ref=>ref.AssetID)))];
-  if(!executionMode.data){setError("尚未读取当前权限模式，请刷新后确认。");return}
+  if(!executionMode){setError("尚未读取当前权限模式，请刷新后确认。");return}
   let text:ImageSetPrepare["text"]|null=grouped?{mode:"none"}:textSelection;
  if(parent){
   const inherited=parent.plan.Text;
@@ -392,7 +441,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   if(!text){setError("请先核对目标语言文案，或明确选择不加文字。");return}
   const selectedMethod=parent?parent.plan.Method?{skillId:parent.plan.Method.Skill.id,version:parent.plan.Method.Skill.version,digest:parent.plan.Method.Skill.digest}:undefined:method;
   const chosenRoute=routeDraft===undefined?run?.plan.Route:routeDraft;
-  const body:ImageSetPrepare={...(chosenRoute?{route:chosenRoute}:{}),text,expectedModeRevision:executionMode.data.revision,...selectedMethod?{skill:selectedMethod}:{},template:{templateId:content.templateId,revision:content.version},target:selectedTarget,selectedTaskIds:selectedTasks,effectiveCatalogVersion:selectedSource.EffectiveVersion,...selectedSource.ApplyReceiptID?{applyReceiptId:selectedSource.ApplyReceiptID}:{},...content.image.shareOriginals?{sharedOriginalIds:parent?originals():shared}:{carouselOriginalIds:parent?originals("carousel"):groups&&!groups.carousel?[]:carousel,detailOriginalIds:parent?originals("detail"):groups&&!groups.detail?[]:detail},...selectedTarget.Platform==="shein"?{officialPlacements:Object.fromEntries(selectedTasks.flatMap(id=>{const position=positions[id];return position?[[id,position]]:[]}))}:{}};
+  const body:ImageSetPrepare={...(chosenRoute?{route:chosenRoute}:{}),text,expectedModeRevision:executionMode.revision,...selectedMethod?{skill:selectedMethod}:{},template:{templateId:content.templateId,revision:content.version},target:selectedTarget,selectedTaskIds:selectedTasks,effectiveCatalogVersion:selectedSource.EffectiveVersion,...selectedSource.ApplyReceiptID?{applyReceiptId:selectedSource.ApplyReceiptID}:{},...content.image.shareOriginals?{sharedOriginalIds:parent?originals():shared}:{carouselOriginalIds:parent?originals("carousel"):groups&&!groups.carousel?[]:carousel,detailOriginalIds:parent?originals("detail"):groups&&!groups.detail?[]:detail},...selectedTarget.Platform==="shein"?{officialPlacements:Object.fromEntries(selectedTasks.flatMap(id=>{const position=positions[id];return position?[[id,position]]:[]}))}:{}};
   if(usePerSlot){
    const originalsBySlot=parent?parent.slots.filter(slot=>selectedTasks.includes(slot.slotId)).map(slot=>({
     taskId:slot.slotId,color:"",originalIds:reworkOriginals[photoReworkKey(parent.runId,slot.slotId)]??slot.recipe.References.map(ref=>ref.AssetID),
@@ -421,7 +470,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   void send({action:parent?"regenerate":"prepare",runId:parent?.runId,requestKey:crypto.randomUUID(),body});
  }
  function prepareColorRework(){
-  if(locked||!run?.colorReworkAvailable||!inventory||!executionMode.data||!runTemplate||!run.plan.Route||
+  if(locked||!run?.colorReworkAvailable||!inventory||!executionMode||!runTemplate||!run.plan.Route||
     !colorReworkDraft||colorReworkDraft.runId!==run.runId||
     !inventory.target.assets.some(image=>image.run_id===run.runId&&image.plan_revision===run.planRevision&&image.slot_id===colorReworkDraft.slotId)||
     inventory.target.approval_action_id!==inventory.target.head.action_id)return;
@@ -430,7 +479,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   const skill=run.plan.Method?.Skill;
   const body:ImageSetPrepare={
    colorRework:{slotId:colorReworkDraft.slotId,head:inventory.target.head,...text.data?{composition:text.data}:{},...colorReworkDraft.originalIds?originalSelection(colorReworkDraft.originalIds):{}},
-   route:run.plan.Route,text:{mode:"none"},expectedModeRevision:executionMode.data.revision,
+   route:run.plan.Route,text:{mode:"none"},expectedModeRevision:executionMode.revision,
    template:run.template,target:{Platform:"product"},effectiveCatalogVersion:run.plan.Source.EffectiveVersion,
    ...run.plan.Source.ApplyReceiptID?{applyReceiptId:run.plan.Source.ApplyReceiptID}:{},
    ...skill?{skill:{skillId:skill.id,version:skill.version,digest:skill.digest}}:{},
@@ -501,7 +550,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
  const {OriginalPublicationID,OriginalVersion,EffectiveVersion,ApplyReceiptID}=sources?.source??{};
  const deliverySource=useMemo(()=>OriginalPublicationID&&OriginalVersion&&EffectiveVersion?{publicationId:OriginalPublicationID,originalVersion:OriginalVersion,effectiveVersion:EffectiveVersion,...ApplyReceiptID?{applyReceiptId:ApplyReceiptID}:{}}:undefined,[OriginalPublicationID,OriginalVersion,EffectiveVersion,ApplyReceiptID]);
  const generation=entry?.capabilities.find(capability=>capability.id==="image.generate");
- const available=!executionDisabled&&entry?.agent.activation==="ENABLED"&&entry.canUse&&(generation?.readiness==="AVAILABLE"||(selectedOwnedRoute||selectedPlatformDefault)&&routeReady);
+ const available=!executionDisabled&&imageWriteAllowed&&activation==="ENABLED"&&canReadQuote&&(memberRead?routeReady&&!!executionMode&&executionMode.mode!=="read_only":generation?.readiness==="AVAILABLE"||(selectedOwnedRoute||selectedPlatformDefault)&&routeReady);
  const allTasks=template?[...template.image.carousel.map(t=>({...t,group:"carousel" as const})),...template.image.detail.map(t=>({...t,group:"detail" as const}))]:[];
  const individualReferences=!!sources?.perSlotReferencesAvailable&&(selectedGRSai||selectedPlatformDefault)&&platform==="product";
  const pickScope=JSON.stringify([sources?.source.OriginalPublicationID,sources?.source.EffectiveVersion,template?.templateId,template?.version,groupByColor?colorOption:null]);
@@ -523,9 +572,9 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   pick.originalIds.every(id=>pick.originals.some(original=>original.id===id)))&&distinctOriginals<=16;
  const preparePositionsReady=currentOfficialPositions(tasks.map(id=>positions[id]),requirements),regeneratePositionsReady=currentOfficialPositions(regenerate.map(id=>positions[id]),requirements);
  const positionHint="请选择当前规则允许的位置和类型，并为同一图片组设置不重复的排序。";
- const canPrepare=available&&canPrepareFromCurrentRun&&routeReady&&methodReady&&!!executionMode.data&&!!template&&compatibleImageTemplate(template,platform)&&tasks.length>0&&(individualReferences?slotPicksReady:(template.image.shareOriginals?shared.length>0:(!template.image.carousel.some(t=>tasks.includes(t.id))||carousel.length>0)&&(!template.image.detail.some(t=>tasks.includes(t.id))||detail.length>0)))&&(platform==="product"||preparePositionsReady)&&(!selectedOwnedRoute||individualReferences||platform==="product"&&ownedImageSourcesReady(template,tasks,{sharedOriginalIds:shared,carouselOriginalIds:carousel,detailOriginalIds:detail}));
- const canPrepareColors=available&&canPrepareFromCurrentRun&&routeReady&&methodReady&&!!executionMode.data&&(individualReferences?slotPicksReady:colorGroupsReady&&colorTemplateReady)&&colorImageCountReady&&(selectedOwnedRoute||selectedPlatformDefault)&&platform==="product";
- const canRegenerate=available&&!unresolvedRun&&routeReady&&methodReady&&!!executionMode.data&&!!runTemplate&&compatibleImageTemplate(runTemplate,run?.plan.Target.Platform)&&!!runSources&&regenerate.length>0&&regenerate.every(id=>[...runTemplate.image.carousel,...runTemplate.image.detail].some(task=>task.id===id))&&(!needsRegenerationReview||!!regenerationTextSelection)&&(run?.plan.Target.Platform!=="shein"||regeneratePositionsReady);
+ const canPrepare=available&&canPrepareFromCurrentRun&&routeReady&&methodReady&&!!executionMode&&!!template&&compatibleImageTemplate(template,platform)&&tasks.length>0&&(individualReferences?slotPicksReady:(template.image.shareOriginals?shared.length>0:(!template.image.carousel.some(t=>tasks.includes(t.id))||carousel.length>0)&&(!template.image.detail.some(t=>tasks.includes(t.id))||detail.length>0)))&&(platform==="product"||preparePositionsReady)&&(!selectedOwnedRoute||individualReferences||platform==="product"&&ownedImageSourcesReady(template,tasks,{sharedOriginalIds:shared,carouselOriginalIds:carousel,detailOriginalIds:detail}));
+ const canPrepareColors=available&&canPrepareFromCurrentRun&&routeReady&&methodReady&&!!executionMode&&(individualReferences?slotPicksReady:colorGroupsReady&&colorTemplateReady)&&colorImageCountReady&&(selectedOwnedRoute||selectedPlatformDefault)&&platform==="product";
+ const canRegenerate=available&&!unresolvedRun&&routeReady&&methodReady&&!!executionMode&&!!runTemplate&&compatibleImageTemplate(runTemplate,run?.plan.Target.Platform)&&!!runSources&&regenerate.length>0&&regenerate.every(id=>[...runTemplate.image.carousel,...runTemplate.image.detail].some(task=>task.id===id))&&(!needsRegenerationReview||!!regenerationTextSelection)&&(run?.plan.Target.Platform!=="shein"||regeneratePositionsReady);
  function originalChoices(group:string,values:string[],change:(next:string[])=>void){const max=selectedOwnedRoute?1:8;return <section className="space-y-3"><h4 className="text-sm font-medium">{group} · {values.length}/{max}</h4><div className="grid grid-cols-3 gap-2 sm:grid-cols-4">{eligibleOriginals.map((image,i)=><label key={image.id} className={`rounded-lg border p-2 ${values.includes(image.id)?"border-success-foreground bg-success":"border-border"}`}><OriginalThumbnail url={image.displayUrl} width={100} alt={`原始素材 ${image.originalPosition??i+1}`} className="h-20 w-full object-contain"/><span className="mt-2 flex items-center gap-1 text-xs"><input type="checkbox" aria-label={`${group} 素材 ${image.originalPosition??i+1}`} disabled={locked||!values.includes(image.id)&&values.length>=max} checked={values.includes(image.id)} onChange={e=>{invalidateReferencePreview();change(e.target.checked?[...values,image.id]:values.filter(id=>id!==image.id));}}/>原图 {image.originalPosition??i+1}</span></label>)}</div></section>}
  const displayedSlots=run?.plan.ColorImages?.groups.flatMap(group=>run.slots.filter(slot=>slot.recipe.Placement.Color===group.color))??run?.slots??[];
  const official=run?.plan.Target.Platform==="shein";
@@ -557,9 +606,9 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   </div>
  ):null;
  return <Card className="space-y-5 p-6">
-  <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">商品图片智能体</h2><p className="mt-1 text-sm text-muted-foreground">整套主图与详情图 · 真实素材 · 逐图人工审核</p></div><Button asChild variant="outline" size="sm"><Link href="/workbench/agents/mine/product.image.agent">配置与模板</Link></Button></div>
+  <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">商品图片智能体</h2><p className="mt-1 text-sm text-muted-foreground">整套主图与详情图 · 真实素材 · 逐图人工审核</p></div>{!memberRead?<Button asChild variant="outline" size="sm"><Link href="/workbench/agents/mine/product.image.agent">配置与模板</Link></Button>:null}</div>
   {error?<p role="alert" className="rounded-lg bg-warning p-3 text-sm">{reasons[error]??error}</p>:null}{message?<p role="status" className="text-sm text-success-foreground">{message}</p>:null}
-  {loading?<p className="text-sm text-muted-foreground">正在读取企业配置与真实商品素材…</p>:!available&&!executionDisabled?<p className="text-sm text-muted-foreground">{entry?.agent.activation==="DISABLED"?"智能体已停用，已有任务仍可核实与审核。":generation?.reason||"当前无法生成商品图片。"}</p>:null}
+  {loading?<p className="text-sm text-muted-foreground">正在读取企业配置与真实商品素材…</p>:!available&&!executionDisabled?<p className="text-sm text-muted-foreground">{activation==="DISABLED"?"商品生图已停用，已有任务仍可核实。":memberRead&&activation==="NOT_ENABLED"?"请联系企业管理员启用商品生图。":memberRead&&canReadQuote&&!imageWriteAllowed?"可查看模型和报价。生成图片需要企业授予生图权限。":generation?.reason||"当前无法生成商品图片。"}</p>:null}
   {!loading&&!executionDisabled&&entry?.agent.activation==="ENABLED"&&generation?.readiness==="NEEDS_CONFIGURATION"&&!(sources&&entry.canUse)&&<ModelServicesLink category="image-generation"/>}
   {checkingCancellation&&acceptedCancellation===imageIntentRequestId(intent)?<p role="status" className="text-sm">已提交取消</p>:null}
   {intent?<div className={readOnlyIntent?"rounded-lg border border-border bg-muted p-4 text-sm":"rounded-lg border border-warning-foreground bg-warning p-4 text-sm"}><p>保留原请求：{intent.requestKey??(intent.action==="restart"?intent.runId:(intent.body as {actionId:string}).actionId)}</p><p className="mt-1 text-xs">{releasedIntent?"该任务未生成，点数已释放。原请求和编号保留，仅支持只读核实。":executionDisabled?"原请求和编号保留，仅支持只读核实。":"继续操作沿用原编号与参数；暂未找到不能视为未执行。"}</p><Button className="mt-3" variant="outline" disabled={busy} onClick={()=>void verify()}>核实原请求</Button>{canReplayIntent&&intent.action==="confirm"&&run&&run.runId===intent.runId&&(!run.confirmationActionId||run.confirmationActionId===(intent.body as {actionId:string}).actionId)&&run.status!=="completed"&&run.status!=="cancelled"?<Button className="ml-2" variant="outline" disabled={busy} onClick={()=>void send(intent,true)}>继续原确认</Button>:null}{canReplayIntent&&intent.action!=="confirm"?<Button className="ml-2" variant="outline" disabled={busy} onClick={()=>void send(intent,true)}>{checkingCancellation?"继续原取消":"继续原操作"}</Button>:null}</div>:null}
@@ -570,13 +619,14 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
    {retainedRequests.map(record=><details key={record.key} className="break-all text-muted-foreground"><summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">原请求编号：{imageIntentRequestId(record.intent)}</summary><div className="mt-2 space-y-2"><p>原任务：{record.intent.runId??"尚未创建"} · 操作：{({prepare:"准备图片计划",regenerate:"重新准备图片计划",recover:"核实原调用",cancel:"取消剩余工作",restart:"恢复原失败任务",confirm:"确认生成图片",resume:"核实原保存"} as Partial<Record<ImageSetRoute,string>>)[record.intent.action]}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{record.raw}</pre></div></details>)}
   </section>:null}
   {!loading&&sources&&context.permissions.includes("listingkit.image_agent.write")?<SkillPicker scope={stableScope} target="product-image" initialSelection={initialSkill} disabled={locked} onChange={onMethodChange}/>:null}
-  {!loading&&sources?.delivery&&deliverySource&&platform==="product"&&<ProductImageDelivery key={JSON.stringify(deliverySource)} scope={stableScope} source={deliverySource} spec={sources.delivery} canWrite={sources.delivery.writeEnabled&&imageWriteAllowed&&!!executionMode.data&&executionMode.data.mode!=="read_only"} materials={deliveryMaterials} tasks={allTasks.map(task=>({id:task.id,label:labels.get(task.purpose)??task.brief??task.id}))} onGeneration={(chosen)=>{if(chosen.length){invalidateReferencePreview();setGroupByColor(false);setTasks(chosen)}generationOptions.current?.focus();}}/>}
+  {!loading&&sources?.delivery&&deliverySource&&platform==="product"&&<ProductImageDelivery key={JSON.stringify(deliverySource)} scope={stableScope} source={deliverySource} spec={sources.delivery} canWrite={sources.delivery.writeEnabled&&imageWriteAllowed&&!!executionMode&&executionMode.mode!=="read_only"} materials={deliveryMaterials} tasks={allTasks.map(task=>({id:task.id,label:labels.get(task.purpose)??task.brief??task.id}))} onGeneration={(chosen)=>{if(chosen.length){invalidateReferencePreview();setGroupByColor(false);setTasks(chosen)}generationOptions.current?.focus();}}/>}
   <div ref={generationOptions} tabIndex={-1} className="outline-none" />
   {!loading&&sources&&mayStartSeparatePlan?<section className="space-y-2 rounded-lg border border-border p-4 text-sm">
    <p>原任务仍待核实，GRSai 仍可能扣费。另建的计划需要单独确认。</p>
    <Button disabled={locked} variant="outline" onClick={()=>editSeparatePlan(!editingSeparatePlan)}>{editingSeparatePlan?"取消另建":"另建生成计划"}</Button>
   </section>:null}
-  {!loading&&sources&&entry?.canUse?<ImagePlanRoutePicker key={routeNonce} scope={stableScope} value={intent&&(intent.action==="prepare"||intent.action==="regenerate")?(intent.body as ImageSetPrepare).route??null:routeDraft===undefined?run?.plan.Route??null:routeDraft} disabled={locked||unresolvedRun&&!editingSeparatePlan} onChange={selectRoute} onValidity={setRouteReady} allowOwned={platform==="product"&&kind==="supply"} grsaiOnly={editingSeparatePlan} preferPlatformDefault={!run&&!intent&&routeDraft===undefined} onOwnedSelection={onOwnedSelection} modelSettings={executionDisabled?undefined:<ModelServicesLink category="image-generation"/>}/>:null}
+  {!loading&&sources&&canReadQuote?<ImagePlanRoutePicker key={routeNonce} scope={stableScope} value={intent&&(intent.action==="prepare"||intent.action==="regenerate")?(intent.body as ImageSetPrepare).route??null:routeDraft===undefined?run?.plan.Route??null:routeDraft} disabled={locked||unresolvedRun&&!editingSeparatePlan} onChange={selectRoute} onValidity={setRouteReady} allowOwned={platform==="product"&&kind==="supply"} grsaiOnly={editingSeparatePlan} preferPlatformDefault={!run&&!intent&&routeDraft===undefined} onOwnedSelection={onOwnedSelection} modelSettings={executionDisabled?undefined:<ModelServicesLink category="image-generation"/>}/>:null}
+  {!loading&&memberRead&&activation==="ENABLED"&&!templates.length&&!template?<p className="text-sm text-muted-foreground">暂无可用的商品图片模板，请联系企业管理员添加。</p>:null}
   {!loading&&sources&&!sources.originals.length?<p className="text-sm text-muted-foreground">当前商品没有原始图片，补充真实素材后才能准备生成计划。</p>:null}
   {available&&sources?<>
    {selectedOwnedRoute&&!individualReferences?<p className="text-sm text-muted-foreground">可生成主图、轮播图和详情图。请选择一张共用原图，或为每个需要生成的图片组各选一张。</p>:null}
@@ -584,7 +634,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
    {platform==="shein"&&requirements&&tasks.length>0&&!preparePositionsReady?<p className="text-sm text-warning-foreground">{positionHint}</p>:null}
    {templateNotice?<p role="status" className="rounded-lg bg-accent/40 p-4 text-sm">{templateNotice}</p>:null}
    <div className="grid gap-4 sm:grid-cols-2"><label className="space-y-2 text-sm">图片模板<Select disabled={locked} value={template?`${template.templateId}:${template.version}`:""} onChange={e=>{const t=templates.find(v=>`${v.templateId}:${v.version}`===e.target.value);if(t&&compatibleImageTemplate(t,platform)){invalidateReferencePreview();templateEdited.current=true;setTemplateNotice("");installTemplate(t,sources.evidence)}}}><option value="">选择模板</option>{template&&!templates.some(t=>t.templateId===template.templateId&&t.version===template.version)?<option disabled={!compatibleImageTemplate(template,platform)} value={`${template.templateId}:${template.version}`}>{template.name} v{template.version}</option>:null}{templates.filter(t=>t.lifecycle==="ACTIVE").map(t=><option key={`${t.templateId}:${t.version}`} disabled={!compatibleImageTemplate(t,platform)} value={`${t.templateId}:${t.version}`}>{t.name} v{t.version}</option>)}</Select></label><label className="space-y-2 text-sm">素材目标<Select disabled={locked} value={platform} onChange={e=>{invalidateReferencePreview();setPlatform(e.target.value as typeof platform);setRequirements(undefined);setPositions({});setPreview(null)}}><option value="product">通用商品素材</option>{editorTarget?<option value="shein">当前 SHEIN 店铺与类目</option>:null}</Select></label></div>
-   {cursor?<Button size="sm" variant="outline" disabled={locked} onClick={()=>{void configurationRequest(stableScope,`product.image.agent/templates?pageSize=1&cursor=${encodeURIComponent(cursor)}`,imageTemplatesPageSchema).then(page=>{if(active.current){setTemplates(old=>[...old,...page.items.filter(t=>!old.some(v=>v.templateId===t.templateId))]);setCursor(page.nextCursor)}}).catch(fail)}}>读取更多模板</Button>:null}
+   {cursor?<Button size="sm" variant="outline" disabled={locked} onClick={()=>{void readTemplatesPage(cursor).then(page=>{if(active.current){setTemplates(old=>[...old,...page.items.filter(t=>!old.some(v=>v.templateId===t.templateId))]);setCursor(page.nextCursor)}}).catch(fail)}}>读取更多模板</Button>:null}
    {platform==="shein"?<section className="rounded-lg bg-muted p-4 text-sm"><p>店铺 {editorTarget?.StoreID} · 站点 {editorTarget?.Site} · 类目 {editorTarget?.CategoryID}</p><Button variant="outline" size="sm" className="mt-2" disabled={locked} onClick={()=>void loadRules()}>读取当前图片规则</Button>{restoredTarget&&target&&JSON.stringify(restoredTarget)!==JSON.stringify(target)?<Button variant="outline" size="sm" className="ml-2 mt-2" disabled={locked} onClick={useCurrentTarget}>使用当前页面目标准备新计划</Button>:null}{requirements?<><p className="mt-2">规则 {requirements.version} · 当前生成尺寸 {requirements.nativeWidth} × {requirements.nativeHeight}</p>{requirements.groups.map(g=><p key={`${g.group}:${g.skc}:${g.sku}`} className="mt-1 text-xs">{g.group} / SKC {g.skc+1}{g.group==="sku"?` / SKU ${g.sku+1}`:""}：{g.types.map(t=>`类型 ${t.type}，${t.minimum}–${t.maximum} 张${t.nativeCompatible?"":"（当前生成尺寸不适用）"}`).join("；")}</p>)}</>:null}</section>:null}
    {(colorGroupsAvailable||selectedPlatformDefault)&&!!sources.colorOptions?.length&&<label className="flex items-center gap-2 text-sm">
     <input type="checkbox" checked={groupByColor} disabled={locked} onChange={event=>{invalidateReferencePreview();setGroupByColor(event.target.checked);}}/>按颜色生成图组
@@ -688,7 +738,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
     <label className="block text-sm" htmlFor={`composition-${slot.slotId}`}>构图要求（可选）</label>
     <Input id={`composition-${slot.slotId}`} autoFocus placeholder="例如：展示外套结构，画面不出现人物" value={colorReworkDraft.composition}
      disabled={locked} onChange={event=>setColorReworkDraft({...colorReworkDraft,composition:event.target.value})}/>
-    <div className="flex flex-wrap gap-2"><Button disabled={locked||!runTemplate||!executionMode.data||!imageCompositionSchema.safeParse(colorReworkDraft.composition).success} onClick={prepareColorRework}>准备这张图片</Button>
+    <div className="flex flex-wrap gap-2"><Button disabled={locked||!runTemplate||!executionMode||!imageCompositionSchema.safeParse(colorReworkDraft.composition).success} onClick={prepareColorRework}>准备这张图片</Button>
     <Button variant="ghost" disabled={locked} onClick={()=>setColorReworkDraft(undefined)}>取消</Button></div>
     {!imageCompositionSchema.safeParse(colorReworkDraft.composition).success?<p role="alert" className="text-sm">请将构图要求写成一行，并缩短后重试。</p>:null}
    </div>:null}
@@ -712,7 +762,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
    {cancellationReceipt?<p role="status" className="text-sm">{cancellationReconciling?"已停止派发，原结果待核实":cancellationReceipt.FailureCode?"取消尚未完成，可继续原取消":"正在取消"}</p>:null}
    {!executionDisabled&&run.pendingCommand&&!colorReworkNotSaved&&!cancellationReconciling&&(!cancellationReceipt||cancellationReceipt.FailureCode)?<Button variant="outline" disabled={locked} onClick={()=>void send({action:"resume",runId:run.runId,body:{actionId:run.pendingCommand!.ActionID}})}>{cancellationReceipt?"继续原取消":"继续核实原保存操作"}</Button>:null}
    {!executionDisabled&&run.status==="failed"&&run.generationAdmitted&&!run.regenerationAvailable&&!run.pendingCommand?<div className="rounded-lg bg-warning p-3 text-sm"><p>{run.unitVersion===providerImageUsageUnit?"任务未完成。恢复会沿用原任务和期限，先核实已提交的生成请求。":"工作流未完成。恢复沿用原任务、点数预算和期限；原调用未明时先核实，超期后不派发新图片。"}</p><Button className="mt-2" variant="outline" disabled={locked} onClick={()=>void send({action:"restart",runId:run.runId,body:{planRevision:run.planRevision,planDigest:run.planDigest,quoteDigest:run.quoteDigest}})}>恢复原失败任务</Button></div>:null}
-   {run.regenerationAvailable?<div><p className="mb-2 text-xs text-muted-foreground">{runTemplate?`重新生成沿用原任务模板 ${runTemplate.name} v${runTemplate.version} 和原始素材。${run.unitVersion===providerImageUsageUnit?`另行确认 ${imageRunProvider(run)} 调用次数。`:"请核对本次需要重新生成的图片。"}`:"原任务模板尚不可读取，暂不能重新生成。"}</p>{correctingRegeneration&&runTemplate&&runSources?<section aria-label="重新生成文案纠正" className="mb-4 space-y-3"><p className="text-sm text-warning-foreground">原审核译文已被明确拒绝。请按原任务模板和来源重新读取并确认文案，或明确选择不加文字；原计划、准确技能和原请求保留。取消重新生成勾选后可准备整套新计划。</p><ImageTextCopy key={regenerationTextKey} scope={scope} source={run.plan.Source} language={runTemplate.image.language} templateKey={`${runTemplate.templateId}:${runTemplate.version}`} taskIds={regenerate} taskLabels={Object.fromEntries([...runTemplate.image.carousel,...runTemplate.image.detail].map(t=>[t.id,labels.get(t.purpose)??t.brief??t.id]))} ownItemId={translationItemId} initialMode="reviewed" disabled={locked} onChange={value=>setRegenerationTextDraft({key:regenerationTextKey,value})}/></section>:null}{official&&requirements&&regenerate.length>0&&!regeneratePositionsReady?<p className="mb-2 text-sm text-warning-foreground">{positionHint}</p>:null}<Button variant="outline" disabled={locked||!canRegenerate} onClick={()=>newPreparation(run)}>准备所选 {regenerate.length} 项的新计划</Button></div>:null}
+   {run.regenerationAvailable?<div><p className="mb-2 text-xs text-muted-foreground">{runTemplate?`重新生成沿用原任务模板${runTemplate.name?` ${runTemplate.name}`:""} v${runTemplate.version} 和原始素材。${run.unitVersion===providerImageUsageUnit?`另行确认 ${imageRunProvider(run)} 调用次数。`:"请核对本次需要重新生成的图片。"}`:"原任务模板尚不可读取，暂不能重新生成。"}</p>{correctingRegeneration&&runTemplate&&runSources?<section aria-label="重新生成文案纠正" className="mb-4 space-y-3"><p className="text-sm text-warning-foreground">原审核译文已被明确拒绝。请按原任务模板和来源重新读取并确认文案，或明确选择不加文字；原计划、准确技能和原请求保留。取消重新生成勾选后可准备整套新计划。</p><ImageTextCopy key={regenerationTextKey} scope={scope} source={run.plan.Source} language={runTemplate.image.language} templateKey={`${runTemplate.templateId}:${runTemplate.version}`} taskIds={regenerate} taskLabels={Object.fromEntries([...runTemplate.image.carousel,...runTemplate.image.detail].map(t=>[t.id,labels.get(t.purpose)??t.brief??t.id]))} ownItemId={translationItemId} initialMode="reviewed" disabled={locked} onChange={value=>setRegenerationTextDraft({key:regenerationTextKey,value})}/></section>:null}{official&&requirements&&regenerate.length>0&&!regeneratePositionsReady?<p className="mb-2 text-sm text-warning-foreground">{positionHint}</p>:null}<Button variant="outline" disabled={locked||!canRegenerate} onClick={()=>newPreparation(run)}>准备所选 {regenerate.length} 项的新计划</Button></div>:null}
    {!executionDisabled&&run.status!=="completed"&&run.status!=="cancelled"&&run.status!=="failed"&&!run.pendingCommand?<Button variant="ghost" disabled={locked} onClick={()=>void send({action:"cancel",runId:run.runId,body:{actionId:crypto.randomUUID(),planRevision:run.planRevision}})}>{colorRework?run.status==="awaiting_plan_approval"?"取消本次重做计划":run.status==="awaiting_final_approval"?"保留当前图片":"取消剩余工作":"取消剩余工作"}</Button>:null}
    {originRunId&&(["cancelled","failed","completed"].includes(run.status)||colorReworkNotSaved)?<Button variant="outline" disabled={locked} onClick={()=>void backToOriginalImages()}>返回当前图片</Button>:null}
    {run.approvalAvailable&&inventory?<section className="space-y-4"><h3 className="font-semibold">选择本次完整正式素材集合</h3><p className="text-sm text-muted-foreground">仅保存下面明确采用的图片，按组内顺序保存。未选择的结果保留在原任务中。</p>{!run.plan.ColorImages&&<><div className="flex flex-wrap gap-2">{runSources?.originals.filter(image=>!image.managed).map((image,i)=><Button key={image.id} variant="outline" size="sm" disabled={locked} onClick={()=>choose({key:`source:${image.id}`,url:image.displayUrl,label:`原图 ${image.originalPosition??i+1}`,choice:{kind:"source",source_id:image.id,presentation:{group:"carousel",order:1}}})}>选择原图 {image.originalPosition??i+1}</Button>)}</div>{([inventory.target,inventory.generic] as const).map((pool,poolIndex)=>pool?.assets.length?<div key={poolIndex} className="space-y-2"><p className="text-xs text-muted-foreground">{poolIndex?"已批准的通用素材（采用到当前平台）":"当前正式素材"}</p><div className="flex flex-wrap gap-2">{pool.assets.map((image,i)=><Button key={image.id} variant="outline" size="sm" disabled={locked} onClick={()=>choose({key:`approved:${pool.approval_action_id}:${image.id}`,url:image.url,label:`${poolIndex?"通用":"正式"}素材 ${i+1}`,choice:{kind:"approved",approval_action_id:pool.approval_action_id,asset_id:image.id,...poolIndex?{generic_head:pool.head}:{},presentation:image.presentation??{group:"carousel",order:1},...image.official_placement?{official_placement:image.official_placement}:{}}})}>采用素材 {i+1}</Button>)}</div></div>:null)}
@@ -959,7 +1009,7 @@ function ReleasedImageResult({run,scope,busy,onRefresh}:{run:ImageSetRun;scope:I
 }
 
 function sourceIdentity(source:ImageSetRun["plan"]["Source"]){return JSON.stringify([source.ContextKind,source.ProductID,source.OperationID,source.OriginalPublicationID,source.OriginalVersion,source.EffectiveVersion,source.ApplyReceiptID??""])}
-function compatibleImageTemplate(template:ImageAgentTemplate|undefined,platform:string|undefined){return !!template&&(template.targetPlatform==="product"||template.targetPlatform===platform)}
+function compatibleImageTemplate(template:Pick<ImageAgentTemplate,"targetPlatform">|undefined,platform:string|undefined){return !!template&&(template.targetPlatform==="product"||template.targetPlatform===platform)}
 type OfficialPosition=NonNullable<ImageSetPrepare["officialPlacements"]>[string];
 function toPosition(p:OfficialPosition):NonNullable<ImageSetChoice["official_placement"]>{return {group:p.Group,skc:p.SKC,sku:p.SKU,type:p.Type,sort:p.Sort,site:p.Site}}
 function fromPosition(p:NonNullable<ImageSetChoice["official_placement"]>):OfficialPosition{return {Group:p.group,SKC:p.skc,SKU:p.sku,Type:p.type,Sort:p.sort,Site:p.site}}
