@@ -187,6 +187,27 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 	}
 	dynamic := route.ProjectSellingPointsReady && route.TextCapacity.Valid()
 	estimated := dynamic && route.TextCapacity.UsesEstimate()
+	if strings.HasSuffix(t.Name(), "Issue1783GenerationAdmissionHTTP/project") {
+		require.True(t, estimated)
+		target := selection
+		target.Parameters.Title, target.Parameters.Description, target.Parameters.SellingPoints = false, false, true
+		message, err := json.Marshal(workbenchMessageBody{Content: "Draft two English selling points from all the saved bottle specifications.",
+			TaskSelection: &target, BudgetVersion: aicapability.AuthorizedTextBudgetVersion})
+		require.NoError(t, err)
+		path := workbenchChatBase + "/" + strings.TrimPrefix(newLink, "/workbench/ai/chat/") + "/messages"
+		key := uuid.NewString()
+		ledger := snapshotOwnedChannelPointLedger(t, owner)
+		before := calls.Load()
+		code, raw, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, string(message))
+		require.NoError(t, err)
+		require.EqualValues(t, before, calls.Load(), "first provider send must be avoided; HTTP %d %s", code, raw)
+		require.Equal(t, http.StatusRequestEntityTooLarge, code, string(raw))
+		require.JSONEq(t, `{"code":"CONTENT_INPUT_TOO_LARGE","messageAccepted":false}`, string(raw))
+		require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, owner))
+		_, err = chat.store.GetCommand(actor, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, key)
+		require.Error(t, err)
+		return
+	}
 	if dynamic && choose == nil && route.ProductPlanningReady {
 		originalBase := base
 		var copy pc.Receipt

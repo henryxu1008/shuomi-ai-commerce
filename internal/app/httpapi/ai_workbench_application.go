@@ -598,7 +598,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	generationEvidence := sharedEvidence
 	if productTaskContext && !sharedSellingPoints {
-		if executionProfile.PromptVersion == agentconfig.BailianScopedContentPromptVersion {
+		if executionProfile.PromptVersion == agentconfig.BailianScopedContentPromptVersion || dynamicBudget.Capacity.UsesEstimate() {
 			generationEvidence, err = p.agent.workbenchCanonicalText(ctx, executionIdentity, binding)
 		} else {
 			var inspection json.RawMessage
@@ -614,9 +614,57 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			return nil, err
 		}
 	}
+	var generationBudget aicapability.TextBudgetRequest
+	if productTaskContext && dynamicBudget.Capacity.UsesEstimate() {
+		contentCapacity, err := p.agent.dynamicContentCapacity(ctx, identity.TenantID, executionProfile)
+		if err != nil {
+			return nil, err
+		}
+		selection := work.TaskSelection.Parameters
+		if sharedSellingPoints {
+			selection.SellingPointsCount = 1
+		}
+		generationBudget, err = texteino.ContentTextBudget(contentCapacity, p.agent.config.Limits, agent.Usage{}, dynamicBudget.PointsRemaining, selection)
+		if err != nil {
+			return nil, err
+		}
+	}
 	checkGeneration := func(history []aiworkbench.Message) error {
-		return texteino.CheckProductTaskInputLowerBound(executionIdentity, executionProfile, frozen.ProductTaskInput(history), generationEvidence,
-			dynamicBudget.Capacity.UsesEstimate())
+		if generationBudget == (aicapability.TextBudgetRequest{}) {
+			return texteino.CheckProductTaskInputLowerBound(executionIdentity, executionProfile, frozen.ProductTaskInput(history), generationEvidence, dynamicBudget.Capacity.UsesEstimate())
+		}
+		selection := work.TaskSelection.Parameters
+		if sharedSellingPoints {
+			selection.SellingPointsCount = 1
+		}
+		check := func(history []aiworkbench.Message, selection reviewproposal.ContentSelection) error {
+			_, err := texteino.QuoteKnownEstimatedInitialContent(executionIdentity, binding, executionProfile, selection, frozen.ProductTaskInput(history), generationEvidence, generationBudget)
+			return err
+		}
+		bounds := func(history []aiworkbench.Message) error {
+			err := check(history, selection)
+			if !sharedSellingPoints || err == nil {
+				return err
+			}
+			if !errors.Is(err, aicapability.ErrTextInputLimit) && !errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
+				return err
+			}
+			two := selection
+			two.SellingPointsCount = 2
+			other := check(history, two)
+			if errors.Is(other, aicapability.ErrTextInputLimit) && errors.Is(err, aicapability.ErrTextInputLimit) ||
+				errors.Is(other, aicapability.ErrTextBudgetInsufficient) && errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
+				return err
+			}
+			// The planning decision may yield a feasible selection or a distinct limitation.
+			return nil
+		}
+		err := bounds(history)
+		if errors.Is(err, aicapability.ErrTextInputLimit) && len(history) > 0 &&
+			errors.Is(bounds(history[len(history)-1:]), aicapability.ErrTextInputLimit) {
+			return agent.ErrContentInputLimit
+		}
+		return err
 	}
 	return func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
 		if input.ShortDescriptionPilot && !firstDescriptionPilotMessage(history, conversation) {

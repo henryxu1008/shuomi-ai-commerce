@@ -532,6 +532,66 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		}
 		return
 	}
+	if officialEstimate && strings.Contains(t.Name(), "Issue1783GenerationAdmissionHTTP") {
+		identity, ok := authidentity.AuthenticatedIdentityFromContext(actor)
+		require.True(t, ok)
+		variants := make([]collection.OwnVariant, 30)
+		for i := range variants {
+			sku := fmt.Sprintf("rivet-%02d", i+1)
+			variants[i] = collection.OwnVariant{
+				SourceID: sku, SKU: sku, Currency: "CNY", Title: "Stainless steel drink bottle",
+				Attributes: map[string]string{
+					"容量": fmt.Sprintf("%d mL", 450+25*i),
+					"外观": fmt.Sprintf("色号%02d，哑光，按仓库已核对规格名称", i+1),
+					"尺寸": fmt.Sprintf("%d cm 高，65 mm 直径，旋纹瓶口", 17+i),
+				},
+			}
+		}
+		product := collection.OwnProduct{Title: "Adopted Title: Rivet Stainless Steel Bottle",
+			Description: "已核实均为304不锈钢，所列容量对应各自规格。手洗瓶身及瓶盖。型号 RIVET-C1。", Variants: variants}
+		saved, err := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
+		require.NoError(t, err)
+		source, err := a.ownSource(actor, identity, saved.ItemID, nil)
+		require.NoError(t, err)
+		target := aiworkbench.TaskSelection{Subject: aiworkbench.Subject{
+			Kind: source.Binding.ContextKind, ID: source.Binding.ContextID,
+			CatalogVersion: source.Binding.CatalogVersion, PublicationID: source.Binding.PublicationID,
+		}, Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}}
+		if strings.HasSuffix(t.Name(), "/project") {
+			runProjectExecutionFixture(t, actor, f.owner, routes, deps, auth, app, target, calls, planningCalls, false, nil)
+			return
+		}
+		var created struct{ Conversation aiworkbench.Conversation }
+		create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+		code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), create)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code, string(raw))
+		require.NoError(t, json.Unmarshal(raw, &created))
+		path := workbenchChatBase + "/" + created.Conversation.ID
+		message := workbenchMessageBody{Content: "Write an English product description using all saved bottle sizes and sources.",
+			TaskSelection: &target, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}
+		body, err := json.Marshal(message)
+		require.NoError(t, err)
+		key := uuid.NewString()
+		before := calls.Load()
+		code, raw, err = acquisitionHTTPRequest(server, "POST", path+"/messages", "admin", "B", key, string(body))
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code, "provider sends=%d response=%s", calls.Load()-before, raw)
+		require.EqualValues(t, before+1, calls.Load())
+		var proposal struct{ ProposalID string }
+		require.NoError(t, json.Unmarshal(raw, &proposal))
+		require.NotEmpty(t, proposal.ProposalID, string(raw))
+		var confirmed struct{ Task workbenchTaskView }
+		raw = call("POST", path+"/proposals/"+proposal.ProposalID+"/confirm", uuid.NewString(), nil, http.StatusOK)
+		require.NoError(t, json.Unmarshal(raw, &confirmed))
+		require.Equal(t, aiworkbench.TaskWaitingConfirmation, confirmed.Task.State, confirmed.Task.Reason)
+		var reviewed struct{ Task workbenchTaskView }
+		raw = call("POST", workbenchTaskBase+"/"+confirmed.Task.ID+"/review", uuid.NewString(), nil, http.StatusOK)
+		require.NoError(t, json.Unmarshal(raw, &reviewed))
+		require.NotEmpty(t, reviewed.Task.ReviewID)
+		require.EqualValues(t, before+2, calls.Load())
+		return
+	}
 	if sharedPlanning {
 		if officialEstimate {
 			runProjectExecutionFixture(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, false, nil)

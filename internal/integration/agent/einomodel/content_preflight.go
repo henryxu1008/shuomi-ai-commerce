@@ -65,6 +65,18 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 // projection as the governed model; the read supplied here grants no send.
 func QuoteEstimatedInitialContent(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile,
 	selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest) (aicapability.TextQuote, error) {
+	return quoteInitialContent(identity, binding, profile, selection, goal, workContext, canonicalText, budget, true)
+}
+
+// QuoteKnownEstimatedInitialContent uses the original quote without granting
+// send permission. Its input omits the unknown goal from the planning result.
+func QuoteKnownEstimatedInitialContent(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile,
+	selection reviewproposal.ContentSelection, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest) (aicapability.TextQuote, error) {
+	return quoteInitialContent(identity, binding, profile, selection, "", workContext, canonicalText, budget, false)
+}
+
+func quoteInitialContent(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile,
+	selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest, checkWire bool) (aicapability.TextQuote, error) {
 	if !budget.Capacity.UsesEstimate() || !identity.Valid() || !binding.Valid() || !selection.Valid() || !agent.ValidGoalSummary(goal) ||
 		workContext == nil || !json.Valid(canonicalText) {
 		return aicapability.TextQuote{}, agent.ErrInvalid
@@ -94,7 +106,7 @@ func QuoteEstimatedInitialContent(identity agent.ExecutionIdentity, binding agen
 		System: system, Prompt: string(prompt), Profile: profile, Budget: budget,
 	}
 	quote, err := aicapability.QuoteText(input)
-	if err == nil {
+	if err == nil && checkWire {
 		err = governed.CheckDynamicResponsesWire(input, quote)
 	}
 	return quote, err
