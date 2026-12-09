@@ -340,10 +340,11 @@ Windows / Go 1.26.5 / Eino v0.9.21 的隔离 Spike 在缓存 postgres:16-alpine 
 
 ### 5.5.2 已启用部署的新任务默认采用 ADK（#1795）
 
-**Independent Architecture · 待独立复核。** [#1795 的全量迁移决定](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)覆盖已获准的八类 Product Agent 入口。运营人员继续用原入口提交任务、查原编号和人工采用。部署未填写运行器选项时，新请求默认冻结到已经启用并验证过的 ADK 路径。[35444 切换与历史回读](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7543808771)和[移除旧编排的隔离证据](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7543986130)分别证明现有配置可切换和旧整理查阅可独立保留。
+**Independent Architecture · 待第二轮独立复核。** [#1795 的全量迁移决定](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)覆盖已获准的八类 Product Agent 入口。运营人员继续用原入口提交任务、查原编号和人工采用。部署未填写运行器选项时，新请求默认冻结到已经启用并验证过的 ADK 路径。[35444 切换与历史回读](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7543808771)和[移除旧编排的隔离证据](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7543986130)分别证明现有配置可切换和旧整理查阅可独立保留。
 
 - **配置与装配。** 只在 current-application 的现有 `productAgent.unifiedTextAgentADK` 解释默认值。未配置或为 `null` 时取 `true`，显式 `true` 或 `false` 继续按原值执行。验证沿原严格清单解码；显式 `false` 重新序列化后仍须保留本字段，便于有意回退。ProductAgent 的现有启用、安装、能力、模式和组织准入先按原合同处理，禁止在下游 BFF 或 AgentConfig 再定义一个默认来源。BFF 仍消费已解析的布尔值。
 - **新请求和回退。** 仅由原 AgentConfig 为已获准的新请求选择既有冻结版本。统一接纳启用时复用原通用 ADK v2 和固定预读标题选择；关闭时复用原 A1 局部开关与 Compose 的选择。显式关闭只影响此后新冻结，旧请求键继续读取和使用已冻结的准确版本。回退演练使用支持现有 ADK 与 Compose 的进程，不重新冻结或重发。
+- **项目估算卖点的回退缺口。** 现有 Workbench 会先持久化 AgentConfig 快照，再创建已确认的任务。该窗口中断后，应用不得以当前开关拒绝已冻结 ADK 的原键。在原 AgentConfig Prepare 的同一事务里先核对同键指纹与快照，命中有效 ADK 时继续原确认；其他历史运行仍沿原权限和接纳条件。仅缺少快照时按当前开关选择运行器，若此用途没有选中 ADK，事务拒绝并且不落快照或模式记录。Workbench 保留受管理项目、原资料、成员、报价、审批、预算和项目状态门槛；配置键、持久指纹、权限策略和表结构保持原合同。断点验证须先冻结、随后模拟两开关关闭，再证明同键继续，异键拒绝且零新派发。
 - **运行、账本与失败。** 本轮不移动数据库、事实 owner、任务状态、授权、模型价格、预算、调用或副作用。继续复用已固定的 Eino ADK 和原 Agent Store、AgentConfig、Resource、ToolGateway 前置许可、原领取和 CAS、原 checkpoint 格式以及 UNKNOWN 读回。既有请求发生响应丢失、撤权、并发或恢复时仍按原精确版本和权限处理；不得改写快照、归零原预留、跨版本恢复或重新发送。
 - **验证和退役。** 用严格清单覆盖省略、`null`、显式开关、非法类型和禁用模块，复用八类隔离 HTTP/PostgreSQL 的冻结与旧编号证据，再验证默认启用经过当前程序装配。当前提交保留旧执行器及回退选项。实际部署另循授权；关闭旧入口和删除自建 Compose 之前，运行 owner 核对所有相关进程与仍可执行的旧快照。原历史查询、已派发结果与账本由原 owner 保留。继续使用 ADK 的 Eino 中断接口。
 
