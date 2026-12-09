@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/stretchr/testify/require"
+	"slices"
 	"testing"
 	"time"
 )
@@ -32,10 +33,11 @@ func TestImageSetSourcePreservesFrozenPublicOriginalWithManagedReader(t *testing
 	_, scope, records, _, _, _, auth := uploadFixture(t)
 	source := records.saved.Source
 	const location = "https://storage.example.org/product-source/owner/hash"
+	const public = "https://images.example.org/gallery.png"
 	original := catalog.PublishedSnapshot{
 		Identity:      catalog.SnapshotIdentity{TenantID: scope.OrganizationID, ProductKey: source.Source.ProductKey},
 		PublicationID: source.Source.PublicationID, Version: 1,
-		Snapshot: catalog.ProductSnapshot{Title: "Original", Images: []catalog.Image{{URL: location}}},
+		Snapshot: catalog.ProductSnapshot{Title: "Original", Images: []catalog.Image{{URL: location}, {URL: "https://127.0.0.1/hidden.png"}, {URL: public}}},
 	}
 	collections, err := collection.NewService(uploadCollections{}, auth, uploadUnusedSources{})
 	require.NoError(t, err)
@@ -66,13 +68,20 @@ func TestImageSetSourcePreservesFrozenPublicOriginalWithManagedReader(t *testing
 	input := imageagent.PrepareImageSetInput{ContextID: source.ID, Target: imageagent.ImageTargetSelection{Platform: "product"}}
 	legacy, err := reader.ReadImageSetSource(ctx, identity, input)
 	require.NoError(t, err)
-	require.Equal(t, location, legacy.Catalog.Assets[0].URL)
+	originals := SourceImages(original)
+	managedID, publicID := originals[0].ID, originals[2].ID
+	require.Equal(t, map[string]int{managedID: 1, publicID: 3}, legacy.OriginalPositions)
+	legacyIndex := slices.IndexFunc(legacy.Catalog.Assets, func(a imageagent.AuthorizedAsset) bool { return a.ID == managedID })
+	require.NotEqual(t, -1, legacyIndex)
+	require.Equal(t, location, legacy.Catalog.Assets[legacyIndex].URL)
 	input.ListManagedOriginals = true
 	current, err := reader.ReadImageSetSource(ctx, identity, input)
 	require.NoError(t, err)
-	require.Equal(t, legacy.Catalog.Assets[0].ID, current.Catalog.Assets[0].ID)
-	require.Empty(t, current.Catalog.Assets[0].URL)
-	require.NotEmpty(t, current.Catalog.Assets[0].ManagedProductOriginalDigest())
+	require.Equal(t, legacy.OriginalPositions, current.OriginalPositions)
+	currentIndex := slices.IndexFunc(current.Catalog.Assets, func(a imageagent.AuthorizedAsset) bool { return a.ID == managedID })
+	require.NotEqual(t, -1, currentIndex)
+	require.Empty(t, current.Catalog.Assets[currentIndex].URL)
+	require.NotEmpty(t, current.Catalog.Assets[currentIndex].ManagedProductOriginalDigest())
 	require.NotEqual(t, legacy.Catalog.Manifest.Hash, current.Catalog.Manifest.Hash)
 	input.ListManagedOriginals = false
 	reloaded, err := reader.ReadImageSetSource(ctx, identity, input)
