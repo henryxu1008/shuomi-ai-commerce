@@ -288,7 +288,13 @@ function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvai
     if(id){try{await readRun(id,controller.signal)}catch(e){if(!controller.signal.aborted)fail(e)}}
     if(controller.signal.aborted)return;
     const defaultRef=agent?.agent.defaultTemplate;
-    const preset=!defaultRef&&!id&&!saved?initialPreset:undefined;
+    let memberDefault:ImageAgentTemplate|null=null;
+    if(memberRead&&currentSettings?.activation==="ENABLED"){try{
+     const result=await imageSetRequest(stableScope,"member-default-template",imageMemberDefaultTemplateSchema,request);
+     if(controller.signal.aborted)return;
+     memberDefault=result.template;
+    }catch(e){if(!controller.signal.aborted)fail(e)}}
+    const preset=!defaultRef&&!memberDefault&&!id&&!saved?initialPreset:undefined;
     if(memberRead?currentSettings?.activation==="ENABLED":agent?.agent.activation!=="NOT_ENABLED"){
      // Each image template may contain 64 KiB; a single row fits the 128 KiB response cap.
      try{
@@ -307,11 +313,10 @@ function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvai
      }catch(e){if(!controller.signal.aborted)fail(e)}
      }
     if(controller.signal.aborted)return;
-    if(memberRead&&currentSettings?.activation==="ENABLED"){try{
-     const result=await imageSetRequest(stableScope,"member-default-template",imageMemberDefaultTemplateSchema,request);
-     if(controller.signal.aborted)return;
-     if(result.template&&!templateEdited.current)installTemplate(result.template,source?.evidence);
-    }catch(e){if(!controller.signal.aborted)fail(e)}}
+    if(memberDefault&&!templateEdited.current){
+     installTemplate(memberDefault,source?.evidence);
+     if(hasInitialSkill&&!id&&!saved)setTemplateNotice("已保留企业默认模板的任务和数量。可以为本次计划另选模板。");
+    }
     if(defaultRef){try{
      const pinned=await configurationRequest(stableScope,`product.image.agent/templates/${defaultRef.templateId}/revisions/${defaultRef.revision}`,imageTemplateSchema,{signal:controller.signal});if(controller.signal.aborted)return;
      if(pinned.templateId!==defaultRef.templateId||pinned.version!==defaultRef.revision||pinned.lifecycle!=="ACTIVE")throw new ImageSetError("IMAGE_CONFIGURATION_CHANGED",409);
