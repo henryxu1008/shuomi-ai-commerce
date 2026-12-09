@@ -9,6 +9,7 @@ type OwnedProductImageOption struct {
 	ConnectionID, CredentialVersion                     string
 	EndpointDigest, ChannelName                         string
 	Provider, Model, Protocol, BaseURL, Channel, Region string
+	ConfiguredMaximumReferences                         int
 }
 
 type OwnedProductImageReader interface {

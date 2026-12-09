@@ -106,6 +106,90 @@ func TestImageSetFlareOptionResolvesToTheEnterpriseWorkerAdapter(t *testing.T) {
 	require.Equal(t, 1, requests)
 }
 
+func TestConfiguredGRSaiImageUsesExactLimitAndRecoversWithItsOriginalConnection(t *testing.T) {
+	const model = "configured-image-v3"
+	resolver := &generationConfigTestResolver{resolved: &generationFixtureConfig{CacheKey: "enterprise-grsai",
+		Config: &openai.ClientConfig{APIKey: "fixture-only", APIStyle: "grsai", Model: aicapability.GRSaiProductImageModel,
+			BaseURL: grsai.ProductImageChinaBaseURL, Timeout: time.Second}}}
+	m := resolver.metadata("org-1")
+	original := d.OwnedProductImageOption{BindingID: strings.Repeat("a", 64), RevisionID: strings.Repeat("b", 64),
+		ConnectionID: m.ConnectionID, CredentialVersion: m.Reference, EndpointDigest: m.EndpointDigest, ChannelName: "GRSai",
+		Provider: m.Provider, Model: aicapability.GRSaiProductImageModel, Protocol: aicapability.GRSaiProductImageProtocol,
+		BaseURL: m.BaseURL, Channel: m.Channel, Region: m.Region}
+	configured := original
+	configured.BindingID, configured.RevisionID = strings.Repeat("c", 64), strings.Repeat("d", 64)
+	configured.Model, configured.ConfiguredMaximumReferences = model, 2
+	options := &ownedRouteQuoteFixture{syntheticFactoryCurrent(resolver, 1), []d.OwnedProductImageOption{original, configured}}
+	var post, lookup int
+	transport := qwenFactoryTransport(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, "Bearer fixture-only", req.Header.Get("Authorization"))
+		if req.Method == http.MethodGet {
+			lookup++
+			require.Equal(t, "/v1/api/result?id=configured-task", req.URL.RequestURI())
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"configured-task","status":"running"}`))}, nil
+		}
+		require.Equal(t, http.MethodPost, req.Method)
+		post++
+		var body struct {
+			Model  string   `json:"model"`
+			Images []string `json:"images"`
+		}
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
+		require.Equal(t, model, body.Model)
+		require.Equal(t, []string{"data:image/jpeg;base64,/9j/Ag==", "data:image/jpeg;base64,/9j/AQ=="}, body.Images)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"configured-task","status":"running"}`))}, nil
+	})
+	factory := generationProviderFactory{credentials: resolver, current: options, profile: synchronousEditProfile{},
+		price:              config.ImageAgentGenerationConfig{Enabled: true, OwnedGRSaiProductImage: true, UnitVersion: aicapability.AIPointMicrounitV1, MaximumMicropoints: 1},
+		providerHTTPClient: &http.Client{Transport: transport}}
+	ctx := syntheticGenerationContext()
+	identity := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: "org-1", UserID: "actor", MemberID: "member"}
+	reader := imageGenerationQuoteReader{factory: factory}
+	rows, err := reader.ReadImageGenerationOptions(ctx, identity)
+	require.NoError(t, err)
+	require.Equal(t, model, rows[len(rows)-1].Model)
+	require.Equal(t, 2, rows[len(rows)-1].MaximumReferences)
+	selected := rows[len(rows)-1].Route
+	quote, err := reader.ReadImageGenerationQuote(ctx, identity, selected)
+	require.NoError(t, err)
+	require.True(t, quote.Valid())
+	input := imageagent.SlotExecutionInput{TargetPlatform: "product", ImageSet: &imageagent.ImageSetPlan{
+		Route: selected, Source: imageagent.ImageSourceBinding{OwnProduct: true, ContextKind: imageagent.ImageSourceListing},
+	}}
+	observe := func(context.Context, imageagent.GenerationSuccess) error { return nil }
+	provider, err := factory.prepare(ctx, input, observe)
+	require.NoError(t, err)
+	first, second := []byte{255, 216, 255, 1}, []byte{255, 216, 255, 2}
+	_, err = provider.ProviderUsage.StartProductImage(ctx, "preserve the product", second, first, first)
+	require.Error(t, err)
+	require.Zero(t, post)
+	task, err := provider.ProviderUsage.StartProductImage(ctx, "preserve the product", second, first)
+	require.NoError(t, err)
+
+	options.options = []d.OwnedProductImageOption{original}
+	_, err = factory.prepare(ctx, input, observe)
+	require.ErrorIs(t, err, imageagent.ErrImageRouteChanged)
+	intent := imageagent.GenerationIntent{Identity: imageagent.SlotExternalEffectIdentity{RunScope: imageagent.RunScope{TenantID: "org-1", OwnerUserID: "actor"}}, MemberID: "member",
+		Provider: quote.Provider, Protocol: quote.Protocol, Model: quote.Model, ConnectionID: quote.ConnectionID,
+		CredentialReference: quote.CredentialReference, BillingMode: quote.BillingMode, ConfiguredMaximumReferences: quote.ConfiguredMaximumReferences}
+	result, err := factory.readAcceptedGRSaiImage(ctx, intent, task)
+	require.NoError(t, err)
+	require.Equal(t, task, result.TaskID)
+	stale := intent
+	stale.CredentialReference = "old-key-version"
+	_, err = factory.readAcceptedGRSaiImage(ctx, stale, task)
+	require.ErrorIs(t, err, imageagent.ErrImageRouteChanged)
+	otherMember := intent
+	otherMember.MemberID = "different-member"
+	_, err = factory.readAcceptedGRSaiImage(ctx, otherMember, task)
+	require.ErrorIs(t, err, imageagent.ErrImageRouteChanged)
+	factory.price.OwnedGRSaiProductImage = false
+	_, err = factory.readAcceptedGRSaiImage(ctx, intent, task)
+	require.ErrorIs(t, err, imageagent.ErrImageRouteChanged)
+	require.Equal(t, 1, post)
+	require.Equal(t, 1, lookup)
+}
+
 func TestImageSetQuoteUsesOriginalProviderResolutionWithoutCallingProvider(t *testing.T) {
 	for _, route := range []struct{ model, quality string }{{"gpt-image-2.5", "auto"}, {"gpt-image-2-vip", "medium"}} {
 		t.Run(route.model, func(t *testing.T) {

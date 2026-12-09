@@ -90,6 +90,7 @@ type ImageGenerationOption struct {
 	UnitVersion           string               `json:"unitVersion"`
 	Route                 *ImageRouteSelection `json:"route,omitempty"`
 	Model                 string               `json:"model"`
+	Provider              string               `json:"provider,omitempty"`
 	Quality               string               `json:"quality"`
 	Resolution            string               `json:"resolution"`
 	Points                int64                "json:\"points,string\""
@@ -605,6 +606,9 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 				}
 				for _, id := range slotIDs {
 					recipe.References = append(recipe.References, observations[id])
+				}
+				if promptVersion == imageSetCompositionPromptV2 && input.PerSlot != nil && len(recipe.References) > 1 {
+					recipe.PromptVersion = imageSetCompositionPromptV3
 				}
 				key := agentconfig.RequiredTaskEvidence(task.Purpose)
 				if key != "" {

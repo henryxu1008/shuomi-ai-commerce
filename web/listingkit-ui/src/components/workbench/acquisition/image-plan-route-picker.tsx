@@ -22,7 +22,7 @@ export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,o
  const selected=options.find(option=>optionKey(option.route)===optionKey(value));
  const valid=!!selected,owned=selected?.unitVersion===providerImageUsageUnit;
  const platformSelected=selected?.route?.BindingID===platformImageBinding;
- const toapis=selected?.model==="gpt-image-2.6-flare"&&owned;
+ const toapis=selected?.provider==="toapis"&&owned;
  const provider=toapis?"ToAPIs":"GRSai";
  const showChoices=!!platformDefault||options.some(option=>option.unitVersion===providerImageUsageUnit);
  const defaultModel=options.find(option=>!option.route);

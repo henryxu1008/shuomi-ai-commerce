@@ -35,7 +35,7 @@ func (c ImageSlotClosure) CandidateProof() *ImageGenerationProof {
 }
 
 func (q ImageGenerationQuote) MatchesGenerationIntent(intent GenerationIntent) bool {
-	return q.Valid() && q.BillingMode == intent.BillingMode && q.ConnectionID == intent.ConnectionID && q.Billing == intent.Billing && q.Provider == intent.Provider && q.Model == intent.Model && q.Protocol == intent.Protocol && q.Resolution == intent.Resolution && q.Quality == intent.Quality && q.PriceVersion == intent.PriceVersion && q.Points == intent.Points && q.RouteReference == intent.RouteReference && q.CredentialReference == intent.CredentialReference && q.ConfigurationVersion == intent.ConfigurationVersion
+	return q.Valid() && q.BillingMode == intent.BillingMode && q.ConnectionID == intent.ConnectionID && q.ConfiguredMaximumReferences == intent.ConfiguredMaximumReferences && q.Billing == intent.Billing && q.Provider == intent.Provider && q.Model == intent.Model && q.Protocol == intent.Protocol && q.Resolution == intent.Resolution && q.Quality == intent.Quality && q.PriceVersion == intent.PriceVersion && q.Points == intent.Points && q.RouteReference == intent.RouteReference && q.CredentialReference == intent.CredentialReference && q.ConfigurationVersion == intent.ConfigurationVersion
 }
 
 // This is a view of original generation/settlement facts, never a new resource

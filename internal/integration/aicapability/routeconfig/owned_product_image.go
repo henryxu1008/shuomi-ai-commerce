@@ -6,11 +6,49 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 )
+
+const MaximumExtraOwnedImageModelsPerOrganization = 16
+
+// OwnedImageEvidence is supplied by the trusted model configuration.
+type OwnedImageEvidence struct {
+	OrganizationID      string `json:"organizationId"`
+	ConnectionID        string `json:"connectionId"`
+	CredentialReference string `json:"credentialReference"`
+	EndpointDigest      string `json:"endpointDigest"`
+	Model               string `json:"model"`
+	Version             string `json:"version"`
+	MaximumReferences   int    `json:"maximumReferences"`
+}
+
+func ValidateOwnedImageEvidence(rows []OwnedImageEvidence) error {
+	if len(rows) > 128 {
+		return d.ErrInvalid
+	}
+	counts := make(map[string]int)
+	seen := make(map[[3]string]bool)
+	for _, row := range rows {
+		endpoint, err := hex.DecodeString(row.EndpointDigest)
+		key := [3]string{row.OrganizationID, row.ConnectionID, row.Model}
+		if !credential.ValidID(row.OrganizationID) || row.OrganizationID == credential.PlatformOwner ||
+			!credential.IsRegisteredConnection(row.ConnectionID) || !credential.ValidID(row.CredentialReference) ||
+			err != nil || len(endpoint) != sha256.Size || strings.ToLower(row.EndpointDigest) != row.EndpointDigest ||
+			!d.ValidFact(row.Model, 128) || aicapability.GRSaiProductImageReferenceLimit(row.Model) != 0 ||
+			!d.ValidFact(row.Version, 64) || row.MaximumReferences < 1 || row.MaximumReferences > aicapability.GRSaiProductImageProtocolMaximumReferences ||
+			seen[key] || counts[row.OrganizationID] >= MaximumExtraOwnedImageModelsPerOrganization {
+			return d.ErrInvalid
+		}
+		counts[row.OrganizationID]++
+		seen[key] = true
+	}
+	return nil
+}
 
 func (c *SharedCatalog) ReadOwnedProductImages(ctx context.Context, org string) ([]d.OwnedProductImageOption, error) {
 	if c == nil || c.Managed == nil || c.Managed.Registrations == nil || c.Managed.Metadata == nil {
@@ -70,6 +108,18 @@ func (c *SharedCatalog) ReadOwnedProductImages(ctx context.Context, org string) 
 			flare.BindingID = ownedProductImageDigest(flare.Protocol, org, row.ConnectionID, flare.Model)
 			flare.RevisionID = ownedProductImageDigest(flare.BindingID, metadata.Reference, metadata.EndpointDigest)
 			options = append(options, flare)
+			for _, evidence := range c.Managed.OwnedImageEvidence {
+				if evidence.OrganizationID != org || evidence.ConnectionID != row.ConnectionID ||
+					evidence.CredentialReference != metadata.Reference || evidence.EndpointDigest != metadata.EndpointDigest {
+					continue
+				}
+				configured := option
+				configured.Model, configured.ConfiguredMaximumReferences = evidence.Model, evidence.MaximumReferences
+				configured.BindingID = ownedProductImageDigest(option.Protocol, org, row.ConnectionID, evidence.Model)
+				configured.RevisionID = ownedProductImageDigest(configured.BindingID, metadata.Reference, metadata.EndpointDigest,
+					evidence.Version, strconv.Itoa(evidence.MaximumReferences))
+				options = append(options, configured)
+			}
 		}
 	}
 	return options, nil

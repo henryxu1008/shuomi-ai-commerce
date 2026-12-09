@@ -71,7 +71,7 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 			}
 			return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: toapisProductImageTasks{toapis.NewClient(cfg.APIKey, f.providerHTTPClient), source}}, nil
 		}
-		tasks := ownedProductImageTasks{Client: f.grsaiClient(cfg, true)}
+		tasks := ownedProductImageTasks{Client: f.grsaiClient(cfg, true, metadata.ImageQuote().ProductImageReferenceLimit())}
 		if f.logger != nil {
 			node := "global"
 			if cfg.BaseURL == grsai.ProductImageChinaBaseURL {
@@ -124,7 +124,7 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 			return client.GenerateImageWithRoute(ctx, req, ai.ImageRouteSelection{CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion})
 		}
 	} else {
-		client := f.grsaiClient(cfg, false)
+		client := f.grsaiClient(cfg, false, 0)
 		observer := func(ctx context.Context, observation grsai.GenerationObservation) error {
 			proof := imageagent.GenerationSuccess{ResponseID: observation.ResponseID, RequestID: observation.RequestID, ResultDigest: observation.ResultDigest, UsageKnown: observation.UsageKnown, InputTokens: int64(observation.Usage.PromptTokens), OutputTokens: int64(observation.Usage.CompletionTokens), TotalTokens: int64(observation.Usage.TotalTokens)}
 			return observe(ctx, proof.WithResultLocator(observation.ResultURL, observation.ResultUnavailable))
@@ -172,12 +172,13 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	}}, nil
 }
 
-func (f generationProviderFactory) grsaiClient(cfg *openai.ClientConfig, publicOnly bool) *grsai.Client {
+func (f generationProviderFactory) grsaiClient(cfg *openai.ClientConfig, publicOnly bool, maximumProductImageReferences int) *grsai.Client {
 	transport := f.providerHTTPClient
 	if transport == nil && publicOnly {
 		transport = httpimage.NewPublicImageHTTPClient()
 	}
-	return grsai.NewClient(grsai.Config{APIKey: cfg.APIKey, Model: cfg.Model, SubmitURL: cfg.BaseURL, Timeout: cfg.Timeout, HTTPClient: transport})
+	return grsai.NewClient(grsai.Config{APIKey: cfg.APIKey, Model: cfg.Model, SubmitURL: cfg.BaseURL, Timeout: cfg.Timeout, HTTPClient: transport,
+		MaximumProductImageReferences: maximumProductImageReferences})
 }
 
 type synchronousImageProvider interface {

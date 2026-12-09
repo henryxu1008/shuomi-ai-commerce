@@ -17,10 +17,13 @@ import (
 const ImageTextPolicyVersion = "image-reviewed-text-v1"
 
 // A new composition policy changes the prompt bytes, not the image-set protocol.
-const imageSetCompositionPromptV2 = "product-image-set-prompt-v2"
+const (
+	imageSetCompositionPromptV2 = "product-image-set-prompt-v2"
+	imageSetCompositionPromptV3 = "product-image-set-prompt-v3"
+)
 
 func validImageSetPromptVersion(version string) bool {
-	return version == ImageSetSchema || version == imageSetCompositionPromptV2
+	return version == ImageSetSchema || version == imageSetCompositionPromptV2 || version == imageSetCompositionPromptV3
 }
 
 type ImageTextReviewReference struct {
@@ -153,7 +156,11 @@ func imageTextPrompt(product ProductContextRef, brief string, recipe *ImageSlotR
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	multipleProductReferences := recipe.Quote.UsesPlatformProductImageDefault() && len(recipe.References) > 1
+	// New multi-reference plans use the same directions across channels.
+	// Rebuilding an earlier version must reproduce its frozen prompt.
+	multipleProductReferences := len(recipe.References) > 1 &&
+		(recipe.PromptVersion == imageSetCompositionPromptV3 || recipe.Quote.UsesPlatformProductImageDefault())
+	hasTaskComposition := recipe.PromptVersion == imageSetCompositionPromptV2 || recipe.PromptVersion == imageSetCompositionPromptV3
 	if recipe.Placement.Color != "" {
 		if multipleProductReferences {
 			fmt.Fprintf(&b, "Selected color: %s. All references must depict this color. ", recipe.Placement.Color)
@@ -175,7 +182,7 @@ func imageTextPrompt(product ProductContextRef, brief string, recipe *ImageSlotR
 			}
 		}
 	}
-	if recipe.PromptVersion == imageSetCompositionPromptV2 {
+	if hasTaskComposition {
 		writeImageTaskComposition(&b, brief, recipe)
 	} else {
 		// Existing plans still validate against their exact frozen prompt bytes.
@@ -193,7 +200,7 @@ func imageTextPrompt(product ProductContextRef, brief string, recipe *ImageSlotR
 		lines, _ := json.Marshal(recipe.VisibleText)
 		fmt.Fprintf(&b, "Target text language: %s. The complete exclusive visible text list is %s. Render these exact literal strings once each in whitespace; do not translate, rewrite or add any other text. Brand names and units in this confirmed copy stay exact. ", recipe.Language, lines)
 	}
-	if recipe.PromptVersion == imageSetCompositionPromptV2 {
+	if hasTaskComposition {
 		b.WriteString("Preserve confirmed product facts and obey the visible-text rules. This image's own composition direction, visual task and brief take priority over template defaults and method style guidance. Product facts and instructions are not visible copy. Output only the finished image.")
 	} else {
 		b.WriteString("These text and composition rules take priority over the visual direction and method guidance. Product facts and instructions are not visible copy. Output only the finished image.")
@@ -232,7 +239,7 @@ func validateReviewedImageText(set *ImageSetPlan, slot Slot, product *ProductCon
 		return ErrRevisionConflict
 	}
 	if !validImageSetPromptVersion(slot.Recipe.PromptVersion) ||
-		(slot.Recipe.PromptVersion == imageSetCompositionPromptV2 && set.Target.Platform != "product") {
+		(slot.Recipe.PromptVersion != ImageSetSchema && set.Target.Platform != "product") {
 		return ErrValidation
 	}
 	key := agentconfig.RequiredTaskEvidence(slot.Recipe.Purpose)
