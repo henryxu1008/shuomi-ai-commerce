@@ -300,6 +300,7 @@ type researchRunDTO struct {
 	ContextID                string                         `json:"contextId"`
 	RequestKey               string                         `json:"requestKey"`
 	Phase                    agent.Phase                    `json:"phase"`
+	CanResume                bool                           `json:"canResume"`
 	Revision                 string                         `json:"revision"`
 	StopReason               agent.StopReason               `json:"stopReason,omitempty"`
 	ConfigurationSnapshotRef agent.ConfigurationSnapshotRef `json:"configurationSnapshotRef"`
@@ -331,7 +332,7 @@ func (a *marketResearchApplication) projectRun(ctx context.Context, run agent.Re
 	if frozen.MemberID != id.MemberID || s.Scope != (agent.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}) {
 		return researchRunDTO{}, agentconfig.ErrForbidden
 	}
-	out := researchRunDTO{RunID: s.RunID, ContextID: s.Request.Binding.ContextID, RequestKey: s.Request.Key, Phase: s.Phase, Revision: strconv.FormatUint(s.Revision, 10), StopReason: s.StopReason, ConfigurationSnapshotRef: s.Request.ConfigurationSnapshotRef, ModeSnapshotRef: mode.Ref(), ExecutionMode: mode.Mode, ModeRevision: mode.Revision, GoalSummary: s.Request.GoalSummary, Unresolved: append([]string{}, s.Unresolved...), Tokens: s.Usage.Tokens, CostMicros: s.Usage.CostMicros, Currency: s.Request.Limits.Currency, UsageStatus: "observed"}
+	out := researchRunDTO{RunID: s.RunID, ContextID: s.Request.Binding.ContextID, RequestKey: s.Request.Key, Phase: s.Phase, CanResume: s.Phase == agent.Interrupted && s.Request.RuntimeVersion != "", Revision: strconv.FormatUint(s.Revision, 10), StopReason: s.StopReason, ConfigurationSnapshotRef: s.Request.ConfigurationSnapshotRef, ModeSnapshotRef: mode.Ref(), ExecutionMode: mode.Mode, ModeRevision: mode.Revision, GoalSummary: s.Request.GoalSummary, Unresolved: append([]string{}, s.Unresolved...), Tokens: s.Usage.Tokens, CostMicros: s.Usage.CostMicros, Currency: s.Request.Limits.Currency, UsageStatus: "observed"}
 	out.ReferencePriceVersion = frozen.ExecutionModelProfile.OfficialTariff.ReferencePriceVersion()
 	if s.Validation != nil {
 		out.Unresolved = append(out.Unresolved, s.Validation.Unresolved...)

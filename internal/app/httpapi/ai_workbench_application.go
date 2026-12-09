@@ -1427,6 +1427,7 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 	}
 	var request agent.Request
 	if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Key != task.ExecutionRequestKey ||
+		request.RuntimeVersion == "" ||
 		request.GoalSummary != task.GoalSummary ||
 		request.ConfigurationSnapshotRef != task.ConfigurationSnapshotRef || request.ContextSnapshotRef != task.ContextSnapshotRef {
 		return false, aiworkbench.ErrUnavailable

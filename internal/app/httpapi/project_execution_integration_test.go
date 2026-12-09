@@ -366,6 +366,18 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.True(t, run.Run.State.Request.ManualReviewOnly)
 				require.Equal(t, agent.RuntimeADKV2, run.Run.State.Request.RuntimeVersion)
 				require.EqualValues(t, 1, run.Run.State.Usage.ModelCalls)
+				if estimated && index == 0 {
+					legacyTask := storedTask
+					legacyRequest := run.Run.State.Request
+					legacyRequest.RuntimeVersion = ""
+					legacyTask.ExecutionRequest, err = json.Marshal(legacyRequest)
+					require.NoError(t, err)
+					execution := workbenchExecution{agent: chat.agent, workbench: chat}
+					crossedOwner, err := execution.startTask(actor, legacyTask)
+					require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
+					require.False(t, crossedOwner)
+					require.Equal(t, beforePlan+2, calls.Load())
+				}
 				var sourceIDs []string
 				for _, observation := range run.Run.State.History {
 					if observation.Tool != canonicalinspect.Definition().Ref {
@@ -1041,6 +1053,35 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		require.Equal(t, sourceIDs, successState.Candidate.Changes[0].EvidenceIDs)
 		require.Equal(t, 1, read(pc.StatusConfirmation).Execution.Completed)
 		require.Equal(t, beforeRetry+2, calls.Load())
+
+		{
+			originalBase := base
+			var onePointProject pc.Receipt
+			require.NoError(t, json.Unmarshal(request("POST", base+"/copy", uuid.NewString(), read(pc.StatusConfirmation).Revision,
+				struct{}{}, 200), &onePointProject))
+			base = ph.Base + "/" + onePointProject.ID
+			control(read(pc.StatusReady), "start", "", []int{1}, 200)
+			active := read(pc.StatusActive)
+			link := control(active, "open", active.Execution.CurrentStepID, nil, 200).Href
+			path := planSelling(link, uuid.NewString(), map[string]any{"content": "生成一条英文卖点供审核", "taskSelection": selection, "budgetVersion": aicapability.AuthorizedTextBudgetVersion})
+			beforeGeneration := calls.Load()
+			task := taskDetails("POST", path, uuid.NewString(), 200)
+			require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.State, task.Reason)
+			receipt := taskDetails("POST", workbenchTaskBase+"/"+task.ID+"/review", uuid.NewString(), 200)
+			review := titleCall(t, server, "GET", titleBasePath+"/"+receipt.ReviewID, "admin", "B", "", "", 200)
+			require.NotNil(t, review.Content)
+			require.Equal(t, "pending", review.State)
+			require.Len(t, review.Content.After, 1)
+			require.JSONEq(t, `["600 mL capacity"]`, review.Content.After[0].Value)
+			frozen, err := chat.store.GetTask(actor, workbenchScope, task.ID)
+			require.NoError(t, err)
+			var onePointRequest agent.Request
+			require.NoError(t, json.Unmarshal(frozen.ExecutionRequest, &onePointRequest))
+			require.Equal(t, agent.RuntimeADKV2, onePointRequest.RuntimeVersion)
+			require.Equal(t, agentconfig.BailianProjectOneShortSellingPointPromptVersion, onePointRequest.PromptVersion)
+			require.Equal(t, beforeGeneration+1, calls.Load())
+			base = originalBase
+		}
 
 		// A separate synthetic project retains a proposal frozen before the v2
 		// change. Run it through the normal confirmation, then test an unknown

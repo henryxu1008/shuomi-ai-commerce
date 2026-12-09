@@ -392,6 +392,13 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
+	if input.Action == aiworkbench.TaskActionStart || input.Action == aiworkbench.TaskActionResume {
+		var request agent.Request
+		if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.RuntimeVersion == "" {
+			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+			return
+		}
+	}
 	receipt, replay, err := a.store.BeginTaskAction(ctx, scope, input)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
