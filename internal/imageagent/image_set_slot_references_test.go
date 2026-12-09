@@ -57,3 +57,35 @@ func TestColorReworkRetainsOrderedReferencesFromSortedObservations(t *testing.T)
 	require.Equal(t, []ImageSourceObservation{z, a}, plan.Slots[0].Recipe.References)
 	require.Equal(t, recipe.Prompt, plan.Slots[0].Recipe.Prompt)
 }
+
+func TestMultiReferencePromptIsSharedByRoutesAndPreservesOlderPlans(t *testing.T) {
+	product := ProductContextRef{Title: "Test product"}
+	const brief = "Focus on the visible hinge"
+	const primaryReference = "first photo as the primary reference"
+	platform := ImageSlotRecipe{
+		Purpose: "detail_evidence", Placement: ImagePlacement{Color: "white"},
+		References: []ImageSourceObservation{{AssetID: "overall"}, {AssetID: "hinge"}},
+		Quote: ImageGenerationQuote{Provider: "openai", Model: aicapability.FlareImageModel, Protocol: aicapability.FlareImageProtocol,
+			RouteReference: d.PlatformProductImageRouteReference("fixture")},
+		PromptVersion: imageSetCompositionPromptV2,
+	}
+	enterprise := platform
+	enterprise.Quote = ImageGenerationQuote{Provider: "grsai", Model: aicapability.GRSaiFlareProductImageModel,
+		Protocol: aicapability.GRSaiProductImageProtocol, BillingMode: aicapability.ModelUsageOnly}
+
+	oldPlatformPrompt := imageTextPrompt(product, brief, &platform)
+	oldEnterprisePrompt := imageTextPrompt(product, brief, &enterprise)
+	require.Contains(t, oldPlatformPrompt, primaryReference)
+	require.Contains(t, oldEnterprisePrompt, "The single reference and this color apply")
+	require.NotContains(t, oldEnterprisePrompt, primaryReference)
+
+	platform.PromptVersion, enterprise.PromptVersion = imageSetCompositionPromptV3, imageSetCompositionPromptV3
+	newPrompt := imageTextPrompt(product, brief, &enterprise)
+	require.Equal(t, oldPlatformPrompt, newPrompt)
+	require.Equal(t, newPrompt, imageTextPrompt(product, brief, &platform))
+	require.Contains(t, newPrompt, brief)
+
+	// A replacement may use fewer references while retaining its parent's version.
+	enterprise.References = enterprise.References[:1]
+	require.Equal(t, oldEnterprisePrompt, imageTextPrompt(product, brief, &enterprise))
+}
