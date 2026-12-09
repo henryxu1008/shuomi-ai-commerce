@@ -126,13 +126,13 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if (input.Operation == aicapability.OperationAIWorkbenchStoreRoute || input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
-		input.Profile.SupportsMiniTextAllocation() && !purposeTextSpendAdmitted(route, input, quote) {
+		input.Profile.SupportsMiniTextAllocation() && !miniPurposeAdmitted(route, input, quote) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if input.Profile.RequiresWorkbenchSkillBudget() && input.Budget.AllocationVersion != aicapability.WorkbenchSkillEstimateV1 {
 		if input.Operation == aicapability.OperationAIWorkbenchChatIntent ||
 			input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring && route.TextCapacity.UsesEstimate() &&
-				!purposeTextSpendAdmitted(route, input, quote) {
+				!fixedProfileWithinTextPurpose(route) {
 			return QualifiedRoute{}, ErrNotDispatched
 		}
 	}
@@ -145,7 +145,17 @@ func (r QualifiedRoute) WorkbenchSkillEstimateReady(operation aicapability.Opera
 		r.TextPurposeSpendLimits.MaximumCostMicros > 0
 }
 
-func purposeTextSpendAdmitted(route QualifiedRoute, input aicapability.TextInputIdentity, quote aicapability.TextQuote) bool {
+// The catalog admits dynamic quotes on a shared authoring route. The fixed
+// general draft still has to fit the whole configured profile before sending.
+func fixedProfileWithinTextPurpose(route QualifiedRoute) bool {
+	profile := route.Profile
+	cost, costErr := profile.MaximumCost()
+	points, pointsErr := profile.OfficialTariff.ReserveTextMicropoints(profile.MaximumPromptTokens, profile.MaximumCompletionTokens)
+	return costErr == nil && pointsErr == nil && route.CredentialOwner == credential.PlatformOwner &&
+		route.TextPurposeSpendLimits.Covers(cost, points)
+}
+
+func miniPurposeAdmitted(route QualifiedRoute, input aicapability.TextInputIdentity, quote aicapability.TextQuote) bool {
 	dynamic := input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1
 	if input.Operation == aicapability.OperationAIWorkbenchStoreRoute && !dynamic || dynamic && !input.TaskBudget.Covers(quote) {
 		return false

@@ -867,120 +867,126 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	require.EqualValues(t, 14, calls.Load(), "the quota rejection did not reach the provider")
 	require.NoError(t, db.Exec("UPDATE saas_member_ai_point_limits SET monthly_limit=? WHERE organization_id='B' AND member_id=?", originalLimit, member).Error)
 
-	t.Run("estimated title skill sends once from explicit and standalone entries", func(t *testing.T) {
-		var choices struct {
-			TitleSkill aiworkbench.ChatSkillReference
-		}
-		require.NoError(t, json.Unmarshal(request("GET", workbenchChatBase+"/skill-authoring", "", nil), &choices))
-		const requirement = "按核实的商品型号编写英文标题技能"
-		explicit := aiworkbench.ChatTurnInput{Content: requirement, Skill: &choices.TitleSkill}
-		path, key, before := newConversation()+"/turns", uuid.NewString(), calls.Load()
-		require.Contains(t, string(request("POST", path, key, explicit)), `"state":"COMPLETE"`)
-		request("POST", path, key, explicit)
-		require.Equal(t, before+1, calls.Load())
-		key, before = uuid.NewString(), calls.Load()
-		path = newConversation() + "/skill-authoring/" + key + "/start"
-		standalone := authoringStartInput{Requirement: requirement, SkillVersion: choices.TitleSkill.Version, SkillDigest: choices.TitleSkill.Digest}
-		require.Contains(t, string(request("POST", path, key, standalone)), `"state":"COMPLETE"`)
-		request("POST", path, key, standalone)
-		require.Equal(t, before+1, calls.Load())
-	})
-	t.Run("frozen V1 turn never sends after the cut", func(t *testing.T) {
-		path, key := newConversation(), uuid.NewString()
-		conversation := strings.TrimPrefix(path, workbenchChatBase+"/")
-		owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
-		profileRoute, err := router.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatIntent})
-		require.NoError(t, err)
-		input := aiworkbench.ChatTurnInput{Content: "创建保留已核实规格的标题技能", CreatorOnly: true}
-		oldTurn := aiworkbench.ChatTurnEnvelope{Version: 1, Input: input, GeneralScope: true}
-		frozen, reused, err := app.store.BeginChatTurn(ctx, owner, conversation, key, oldTurn,
-			aiworkbench.StoreRouteRequest{Content: input.Content, MemberID: member, Prepare: func(invocation string) (aiworkbench.StoreRoutePrepared, error) {
-				prepared, err := einorouter.PrepareChat(owner, member, invocation, oldTurn, profileRoute.Profile, aicapability.TextBudgetRequest{})
-				if err != nil {
-					return aiworkbench.StoreRoutePrepared{}, err
-				}
-				snapshot := aicapability.TextProfileSnapshot{Profile: profileRoute.Profile}
-				wire, err := snapshot.Encode()
-				return aiworkbench.StoreRoutePrepared{InputHash: prepared.Quote.InputHash, ModelProfile: wire, ModelTimeout: profileRoute.Profile.DeadlineBound}, err
-			}})
-		require.NoError(t, err)
-		require.False(t, reused)
-		before := calls.Load()
-		wire, err := json.Marshal(input)
-		require.NoError(t, err)
-		_, raw, err := acquisitionHTTPRequest(server, "POST", path+"/turns", "admin", "B", key, string(wire))
-		require.NoError(t, err)
-		require.NotContains(t, string(raw), `"state":"COMPLETE"`)
-		require.Equal(t, before, calls.Load())
-		original, err := app.store.ReadChatTurn(ctx, owner, conversation, key, member)
-		require.NoError(t, err)
-		require.Equal(t, frozen.Route.InvocationID, original.Route.InvocationID)
-		require.Equal(t, 1, original.Envelope.Version)
-	})
-	t.Run("fixed general draft preserves its purpose limits", func(t *testing.T) {
-		original := app.authoring.executor.Resolve
-		t.Cleanup(func() { app.authoring.executor.Resolve = original })
-		for _, cap := range []aicapability.TextPurposeSpendLimits{
-			{MaximumCostMicros: 1, MaximumMicropoints: 30_000_000},
-			{MaximumCostMicros: 300_000, MaximumMicropoints: 1},
-		} {
-			app.authoring.executor.Resolve = func(ctx context.Context, input aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
-				route, err := original(ctx, input)
-				route.TextPurposeSpendLimits = cap
-				return route, err
+	return func() {
+		t.Run("estimated title skill sends once from explicit and standalone entries", func(t *testing.T) {
+			var choices struct {
+				TitleSkill aiworkbench.ChatSkillReference
 			}
-			key, before := uuid.NewString(), calls.Load()
-			input := authoringStartInput{Requirement: "按核实的商品事实写一份个人文字技能", SkillVersion: catalog.Skill.Version, SkillDigest: catalog.Skill.Digest}
+			require.NoError(t, json.Unmarshal(request("GET", workbenchChatBase+"/skill-authoring", "", nil), &choices))
+			const requirement = "按核实的商品型号编写英文标题技能"
+			explicit := aiworkbench.ChatTurnInput{Content: requirement, Skill: &choices.TitleSkill}
+			path, key, before := newConversation()+"/turns", uuid.NewString(), calls.Load()
+			require.Contains(t, string(request("POST", path, key, explicit)), `"state":"COMPLETE"`)
+			request("POST", path, key, explicit)
+			require.Equal(t, before+1, calls.Load())
+			key, before = uuid.NewString(), calls.Load()
+			path = newConversation() + "/skill-authoring/" + key + "/start"
+			standalone := authoringStartInput{Requirement: requirement, SkillVersion: choices.TitleSkill.Version, SkillDigest: choices.TitleSkill.Digest}
+			require.Contains(t, string(request("POST", path, key, standalone)), `"state":"COMPLETE"`)
+			request("POST", path, key, standalone)
+			require.Equal(t, before+1, calls.Load())
+		})
+		t.Run("frozen V1 turn never sends after the cut", func(t *testing.T) {
+			path, key := newConversation(), uuid.NewString()
+			conversation := strings.TrimPrefix(path, workbenchChatBase+"/")
+			owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+			profileRoute, err := router.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatIntent})
+			require.NoError(t, err)
+			input := aiworkbench.ChatTurnInput{Content: "创建保留已核实规格的标题技能", CreatorOnly: true}
+			oldTurn := aiworkbench.ChatTurnEnvelope{Version: 1, Input: input, GeneralScope: true}
+			frozen, reused, err := app.store.BeginChatTurn(ctx, owner, conversation, key, oldTurn,
+				aiworkbench.StoreRouteRequest{Content: input.Content, MemberID: member, Prepare: func(invocation string) (aiworkbench.StoreRoutePrepared, error) {
+					prepared, err := einorouter.PrepareChat(owner, member, invocation, oldTurn, profileRoute.Profile, aicapability.TextBudgetRequest{})
+					if err != nil {
+						return aiworkbench.StoreRoutePrepared{}, err
+					}
+					snapshot := aicapability.TextProfileSnapshot{Profile: profileRoute.Profile}
+					wire, err := snapshot.Encode()
+					return aiworkbench.StoreRoutePrepared{InputHash: prepared.Quote.InputHash, ModelProfile: wire, ModelTimeout: profileRoute.Profile.DeadlineBound}, err
+				}})
+			require.NoError(t, err)
+			require.False(t, reused)
+			before := calls.Load()
 			wire, err := json.Marshal(input)
 			require.NoError(t, err)
-			_, raw, err := acquisitionHTTPRequest(server, "POST", newConversation()+"/skill-authoring/"+key+"/start", "admin", "B", key, string(wire))
+			_, raw, err := acquisitionHTTPRequest(server, "POST", path+"/turns", "admin", "B", key, string(wire))
 			require.NoError(t, err)
 			require.NotContains(t, string(raw), `"state":"COMPLETE"`)
-			require.Equal(t, before, calls.Load(), "the fixed draft cannot exceed the current purpose limits")
-		}
-	})
-	t.Run("retired skill estimate qualifications are unavailable without fallback", func(t *testing.T) {
-		evidence := app.agent.config.PlatformChannels.BailianTextEvidence[0].PurposeLimits
-		original := append([]qualified.BailianTextPurposeLimit(nil), evidence...)
-		t.Cleanup(func() { copy(evidence, original) })
-		for i := range evidence {
-			evidence[i].SkillCapacity = aicapability.TextCapacityEvidence{}
-		}
-		m := aiWorkbenchModule{application: app}
-		require.Equal(t, string(governed.RouteNeedsConfiguration), m.ChatIntentReadiness(context.Background(), "B"))
-		raw := request("GET", workbenchChatBase+"/skill-authoring", "", nil)
-		require.NotContains(t, string(raw), `"titleSkill"`)
-		require.Contains(t, string(raw), `"ready":true`)
-		before := calls.Load()
-		input := aiworkbench.ChatTurnInput{Content: "创建保留商品型号的标题技能", CreatorOnly: true}
-		require.Contains(t, string(request("POST", newConversation()+"/turns", uuid.NewString(), input)), `"state":"NOT_STARTED"`)
-		require.Equal(t, before, calls.Load())
-	})
-	t.Run("settled intent exhausts task while customer is capped", func(t *testing.T) {
-		old := app.agent.config.Limits.Tokens
-		app.agent.config.Limits.Tokens = 3600
-		t.Cleanup(func() { app.agent.config.Limits.Tokens = old })
-		before := calls.Load()
-		path, key := newConversation(), uuid.NewString()
-		input := aiworkbench.ChatTurnInput{Content: bailianIntentOverBudget, CreatorOnly: true}
-		require.Contains(t, string(request("POST", path+"/turns", key, input)), `"state":"NOT_STARTED"`)
-		var settlement struct {
-			Points, Reference, Platform int64
-		}
-		require.NoError(t, db.Raw(`SELECT (immutable_result_snapshot::jsonb->>'Points')::bigint AS points,
+			require.Equal(t, before, calls.Load())
+			original, err := app.store.ReadChatTurn(ctx, owner, conversation, key, member)
+			require.NoError(t, err)
+			require.Equal(t, frozen.Route.InvocationID, original.Route.InvocationID)
+			require.Equal(t, 1, original.Envelope.Version)
+		})
+		t.Run("fixed general draft preserves its purpose limits", func(t *testing.T) {
+			original := app.authoring.executor.Resolve
+			t.Cleanup(func() { app.authoring.executor.Resolve = original })
+			route, err := original(ctx, aicapability.TextInputIdentity{OrganizationID: "B", Operation: authoringOperation})
+			require.NoError(t, err)
+			cost, err := route.Profile.MaximumCost()
+			require.NoError(t, err)
+			points, err := route.Profile.OfficialTariff.ReserveTextMicropoints(route.Profile.MaximumPromptTokens, route.Profile.MaximumCompletionTokens)
+			require.NoError(t, err)
+			for _, cap := range []aicapability.TextPurposeSpendLimits{
+				{MaximumCostMicros: cost - 1, MaximumMicropoints: points},
+				{MaximumCostMicros: cost, MaximumMicropoints: points - 1},
+			} {
+				app.authoring.executor.Resolve = func(ctx context.Context, input aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
+					route, err := original(ctx, input)
+					route.TextPurposeSpendLimits = cap
+					return route, err
+				}
+				key, before := uuid.NewString(), calls.Load()
+				input := authoringStartInput{Requirement: "按核实的商品事实写一份个人文字技能", SkillVersion: catalog.Skill.Version, SkillDigest: catalog.Skill.Digest}
+				wire, err := json.Marshal(input)
+				require.NoError(t, err)
+				_, raw, err := acquisitionHTTPRequest(server, "POST", newConversation()+"/skill-authoring/"+key+"/start", "admin", "B", key, string(wire))
+				require.NoError(t, err)
+				require.NotContains(t, string(raw), `"state":"COMPLETE"`)
+				require.Equal(t, before, calls.Load(), "the fixed draft cannot exceed the current purpose limits")
+			}
+		})
+		t.Run("retired skill estimate qualifications are unavailable without fallback", func(t *testing.T) {
+			evidence := app.agent.config.PlatformChannels.BailianTextEvidence[0].PurposeLimits
+			original := append([]qualified.BailianTextPurposeLimit(nil), evidence...)
+			t.Cleanup(func() { copy(evidence, original) })
+			for i := range evidence {
+				evidence[i].SkillCapacity = aicapability.TextCapacityEvidence{}
+			}
+			m := aiWorkbenchModule{application: app}
+			require.Equal(t, string(governed.RouteNeedsConfiguration), m.ChatIntentReadiness(context.Background(), "B"))
+			raw := request("GET", workbenchChatBase+"/skill-authoring", "", nil)
+			require.NotContains(t, string(raw), `"titleSkill"`)
+			require.Contains(t, string(raw), `"ready":true`)
+			before := calls.Load()
+			input := aiworkbench.ChatTurnInput{Content: "创建保留商品型号的标题技能", CreatorOnly: true}
+			require.Contains(t, string(request("POST", newConversation()+"/turns", uuid.NewString(), input)), `"state":"NOT_STARTED"`)
+			require.Equal(t, before, calls.Load())
+		})
+		t.Run("settled intent exhausts task while customer is capped", func(t *testing.T) {
+			old := app.agent.config.Limits.Tokens
+			app.agent.config.Limits.Tokens = 3600
+			t.Cleanup(func() { app.agent.config.Limits.Tokens = old })
+			before := calls.Load()
+			path, key := newConversation(), uuid.NewString()
+			input := aiworkbench.ChatTurnInput{Content: bailianIntentOverBudget, CreatorOnly: true}
+			require.Contains(t, string(request("POST", path+"/turns", key, input)), `"state":"NOT_STARTED"`)
+			var settlement struct {
+				Points, Reference, Platform int64
+			}
+			require.NoError(t, db.Raw(`SELECT (immutable_result_snapshot::jsonb->>'Points')::bigint AS points,
 			(immutable_result_snapshot::jsonb->'Estimate'->>'ReferenceMicropoints')::bigint AS reference,
 			(immutable_result_snapshot::jsonb->'Estimate'->>'PlatformMicropoints')::bigint AS platform
 			FROM saas_organization_resource_operations
 			WHERE organization_id='B' AND operation_type='model_point_finalize'
 			  AND immutable_result_snapshot::jsonb->'Estimate'->>'ReferenceMicropoints' = '3736000'`).Scan(&settlement).Error)
-		require.Positive(t, settlement.Platform)
-		require.EqualValues(t, 3_736_000, settlement.Reference)
-		require.Positive(t, settlement.Points)
-		require.Equal(t, settlement.Reference, settlement.Points+settlement.Platform)
-		require.Contains(t, string(request("POST", path+"/turns", key, input)), `"state":"NOT_STARTED"`)
-		require.Equal(t, before+1, calls.Load())
-	})
-	return func() {
+			require.Positive(t, settlement.Platform)
+			require.EqualValues(t, 3_736_000, settlement.Reference)
+			require.Positive(t, settlement.Points)
+			require.Equal(t, settlement.Reference, settlement.Points+settlement.Platform)
+			require.Contains(t, string(request("POST", path+"/turns", key, input)), `"state":"NOT_STARTED"`)
+			require.Equal(t, before+1, calls.Load())
+		})
 		t.Run("unknown intent holds risk and never sends the second stage", func(t *testing.T) {
 			before := calls.Load()
 			path, key := newConversation()+"/turns", uuid.NewString()

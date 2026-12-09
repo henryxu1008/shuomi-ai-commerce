@@ -80,3 +80,11 @@ func (a *aiWorkbenchApplication) confirmWorkbenchSkillEstimate(ctx context.Conte
 	return a.agent.points != nil &&
 		a.agent.points.ConfirmWorkbenchIntentEstimateSettlement(ctx, fact.TenantID, fact.InvocationID) == nil
 }
+
+// The other authoring target still uses the static profile. The startup anchor
+// no longer enforces that profile on title drafts, so check it at this path.
+func fixedWorkbenchSkillTaskCovers(limits agent.Limits, profile aicapability.ModelProfile) bool {
+	task := textTaskBudget(limits, profile)
+	cost, err := profile.MaximumCost()
+	return err == nil && task.ValidFor(profile) && task.Tokens >= profile.MaximumPromptTokens+profile.MaximumCompletionTokens && task.CostMicros >= cost
+}

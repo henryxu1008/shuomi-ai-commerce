@@ -1212,9 +1212,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		})
 		require.NoError(t, e)
 		if !qwenEstimate {
-			if validateUnknown := testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls); validateUnknown != nil {
-				// Leave the unresolved risk hold only after other fixture operations.
-				defer validateUnknown()
+			if validateSkillEstimate := testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls); validateSkillEstimate != nil {
+				// Complete the existing Workbench fixture before charging its separate
+				// estimate cases or leaving an unresolved risk hold.
+				defer validateSkillEstimate()
 			}
 			t.Run("structured project planning", func(t *testing.T) {
 				variants := make([]collection.OwnVariant, 72)

@@ -325,7 +325,7 @@ func (a *aiWorkbenchApplication) prepareSkillAuthoring(ctx context.Context, scop
 	if quote.BillingMode == aicapability.ModelUsageOnly {
 		return input, quote, 0, version, nil
 	}
-	if input.Profile.RequiresWorkbenchSkillBudget() && !textTaskBudget(a.agent.config.Limits, input.Profile).Covers(quote) {
+	if input.Profile.RequiresWorkbenchSkillBudget() && !fixedWorkbenchSkillTaskCovers(a.agent.config.Limits, input.Profile) {
 		return input, quote, 0, version, aicapability.ErrTextBudgetInsufficient
 	}
 	points, err := input.Profile.OfficialTariff.ReserveTextMicropoints(quote.MaximumTokens-input.Profile.MaximumCompletionTokens, input.Profile.MaximumCompletionTokens)
@@ -429,8 +429,9 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 			current.ProfileDigest != row.ProfileDigest || current.MaximumPoints != row.MaximumPoints {
 			return aiworkbench.ErrUnavailable
 		}
-		if (standalone != nil || parent == nil && in.Profile.RequiresWorkbenchSkillBudget()) &&
-			!textTaskBudget(a.agent.config.Limits, in.Profile).Covers(quote) {
+		if standalone != nil && !textTaskBudget(a.agent.config.Limits, in.Profile).Covers(quote) ||
+			standalone == nil && parent == nil && in.Profile.RequiresWorkbenchSkillBudget() &&
+				!fixedWorkbenchSkillTaskCovers(a.agent.config.Limits, in.Profile) {
 			return aicapability.ErrTextBudgetInsufficient
 		}
 		if parent != nil && parent.Envelope.Version != 1 {

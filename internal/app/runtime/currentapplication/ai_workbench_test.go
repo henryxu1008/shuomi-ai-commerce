@@ -242,7 +242,7 @@ func TestWorkbenchQwenSkillPoliciesAcceptSmallerTaskBudget(t *testing.T) {
 		policy := plan
 		policy.AdmittedEndpointIdentityDigest = governed.EndpointIdentityDigest("https://dashscope.aliyuncs.com/api/v2/apps/protocols/compatible-mode/v1")
 		p := &policy.Profile
-		p.ConnectionID = aicapability.ScopedCommandID("uc-", "qwen-workbench-fixture")
+		p.ConnectionID = aicapability.ScopedCommandID("uc-", "create-channel-v1", "org", "actor", "qwen-workbench-fixture")
 		p.ProviderID, p.ModelID, p.AdapterKind = "bailian", "qwen4-max", "bailian-responses"
 		p.AdapterPolicyVersion, p.UsageMappingVersion = governed.BailianResponsesPolicy, aicapability.ReferenceTextTotalsV1
 		p.BillingMode = aicapability.ModelPlatformPoints
