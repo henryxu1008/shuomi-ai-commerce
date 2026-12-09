@@ -430,6 +430,7 @@ func proposalMatchesSelection(p *aiworkbench.ExecutionProposal, raw json.RawMess
 		selectionMatches = p.Selection() != nil && *p.Selection() == *selected.TaskSelection && selected.OperationID == "" && selected.TargetPlatform == ""
 	}
 	return selectionMatches &&
+		(selected.RequestedSellingPointsCount == 0 || p.ContentSelection.SellingPointsCount == selected.RequestedSellingPointsCount) &&
 		p.TemplateID == selected.TemplateID && p.TemplateRevision == selected.TemplateRevision &&
 		p.KnowledgeBaseID == selected.KnowledgeBaseID
 }
@@ -767,7 +768,8 @@ func (s *Store) ReplayCommand(ctx context.Context, scope aiworkbench.Scope, conv
 	if row.Operation != messageOperation || row.ConversationID != conversationID || row.RequestFingerprint != messageFingerprint(conversationID, input) {
 		return aiworkbench.PlanningCommand{}, false, aiworkbench.ErrIdempotencyConflict
 	}
-	return command(row), true, nil
+	result, err := checkedMessageCommand(row)
+	return result, err == nil, err
 }
 
 func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, conversationID, key string, input aiworkbench.MessageInput, prepare aiworkbench.PlanPreparer) (aiworkbench.PlanningCommand, bool, error) {
@@ -794,8 +796,9 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			if existing.Operation != messageOperation || existing.ConversationID != conversationID || existing.RequestFingerprint != fingerprint {
 				return aiworkbench.ErrIdempotencyConflict
 			}
-			result, replay = command(existing), true
-			return nil
+			result, err = checkedMessageCommand(existing)
+			replay = err == nil
+			return err
 		}
 		row, err := s.lookupConversation(tx, scope, conversationID, true)
 		if err != nil {
@@ -877,8 +880,14 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		} else if prepared.FrozenScope != nil {
 			return aiworkbench.ErrInvalid
 		}
+		direct := prepared.DirectContent != nil
+		if direct != input.WantsDirectContent() || direct && (prepared.FrozenScope == nil || !prepared.ProductTaskContext ||
+			prepared.Unavailable || start != 0 || prepared.InputHash != "" ||
+			len(prepared.ModelProfile) != 0 || !prepared.Deadline.IsZero()) {
+			return aiworkbench.ErrInvalid
+		}
 		if !validName(prepared.MemberID) ||
-			!prepared.Unavailable && (!validDigest(prepared.InputHash) || !json.Valid(prepared.ModelProfile) || prepared.Deadline.IsZero()) {
+			!direct && !prepared.Unavailable && (!validDigest(prepared.InputHash) || !json.Valid(prepared.ModelProfile) || prepared.Deadline.IsZero()) {
 			return aiworkbench.ErrInvalid
 		}
 		if err := tx.Create(&message).Error; err != nil {
@@ -890,14 +899,15 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		sourceSequence := row.NextSequence
 		row.NextSequence++
 		row.UpdatedAt = now
-		if err := tx.Model(&conversationRow{}).Where("id = ? AND organization_id = ? AND owner_user_id = ?", conversationID, scope.OrganizationID, scope.ActorID).
-			Updates(map[string]any{"title": row.Title, "next_sequence": row.NextSequence, "updated_at": row.UpdatedAt}).Error; err != nil {
-			return err
-		}
+
 		profile := json.RawMessage(append([]byte(nil), prepared.ModelProfile...))
 		selected := input.WorkScope()
 		selected.HistoryStartSequence = start
 		selected.ProductTaskContext = prepared.ProductTaskContext
+		if direct {
+			selected.DirectContentVersion = aiworkbench.DirectContentVersion
+			selected.HistoryStartSequence = sourceSequence
+		}
 		workScope, _ := json.Marshal(selected)
 		state := string(aiworkbench.PlanningReadyToDispatch)
 		var inputHash *string
@@ -905,7 +915,7 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		if prepared.Unavailable {
 			state = string(aiworkbench.PlanningFailedBeforeDispatch)
 			profile = nil
-		} else {
+		} else if !direct {
 			inputHash = &prepared.InputHash
 			startedAt, deadline = &now, &prepared.Deadline
 		}
@@ -915,6 +925,30 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			PlannerInvocationID: &invocationID, MemberID: &prepared.MemberID, PlannerInputHash: inputHash,
 			WorkScopeJSON: workScope, PlannerModelProfile: profile, FrozenScopeJSON: scopeJSON, ScopeDigest: scopeHash,
 			PlannerStartedAt: startedAt, PlannerDeadline: deadline, CreatedAt: now}
+		if direct {
+			receipt.PlannerInvocationID = nil
+			terminal := *prepared.DirectContent
+			if terminal.Proposal == nil || terminal.Mode != aiworkbench.PlanReady || !terminal.Proposal.WorkbenchContextRef.Absent() {
+				return aiworkbench.ErrInvalid
+			}
+			proposal := *terminal.Proposal
+			proposal.WorkbenchContextRef = command(receipt).ScopeRef()
+			terminal.Proposal = &proposal
+			if !validPlanTerminal(terminal) {
+				return aiworkbench.ErrInvalid
+			}
+			if err := writePlanReply(tx, &receipt, row.NextSequence, terminal, digest(terminal), now); err != nil {
+				return err
+			}
+			if !isDirectContentReceipt(receipt) {
+				return aiworkbench.ErrInvalid
+			}
+			row.NextSequence++
+		}
+		if err := tx.Model(&conversationRow{}).Where("id = ? AND organization_id = ? AND owner_user_id = ?", conversationID, scope.OrganizationID, scope.ActorID).
+			Updates(map[string]any{"title": row.Title, "next_sequence": row.NextSequence, "updated_at": row.UpdatedAt}).Error; err != nil {
+			return err
+		}
 		if err := tx.Create(&receipt).Error; err != nil {
 			return err
 		}
@@ -1002,11 +1036,7 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 	if s == nil || s.db == nil {
 		return aiworkbench.PlanningCommand{}, false, aiworkbench.ErrUnavailable
 	}
-	if ctx == nil || !validScope(scope) || !validKey(key) || len(terminal.AssistantText) == 0 || len(terminal.AssistantText) > 16384 ||
-		!utf8.ValidString(terminal.AssistantText) || (terminal.Mode != aiworkbench.PlanClarify && terminal.Mode != aiworkbench.PlanReady) ||
-		len(terminal.GoalSummary) > 512 ||
-		(terminal.Mode == aiworkbench.PlanReady && (!validProposal(terminal.Proposal) || terminal.Proposal.GoalSummary != terminal.GoalSummary)) ||
-		(terminal.Mode == aiworkbench.PlanClarify && (terminal.Proposal != nil || terminal.GoalSummary != "")) {
+	if ctx == nil || !validScope(scope) || !validKey(key) || !validPlanTerminal(terminal) {
 		return aiworkbench.PlanningCommand{}, false, aiworkbench.ErrInvalid
 	}
 	terminalDigest := digest(terminal)
@@ -1025,7 +1055,7 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 		if err != nil {
 			return missing(err)
 		}
-		if receipt.Operation != messageOperation {
+		if receipt.Operation != messageOperation || receipt.PlannerInvocationID == nil || command(receipt).WorkScope.DirectContentVersion != "" {
 			return aiworkbench.ErrIdempotencyConflict
 		}
 		if receipt.State == string(aiworkbench.PlanningComplete) {
@@ -1050,50 +1080,8 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 		// An in-flight command may terminalize after ARCHIVED. It gains no
 		// permission to append another USER message or confirm a proposal.
 		now := time.Now().UTC().Truncate(time.Microsecond)
-		assistantID := uuid.NewString()
-		assistant := messageRow{ID: assistantID, OrganizationID: scope.OrganizationID, OwnerUserID: scope.ActorID,
-			ConversationID: receipt.ConversationID, Sequence: row.NextSequence,
-			AuthorKind: string(aiworkbench.AuthorAssistant), Content: terminal.AssistantText, CreatedAt: now}
-		if err := tx.Create(&assistant).Error; err != nil {
+		if err := writePlanReply(tx, &receipt, row.NextSequence, terminal, terminalDigest, now); err != nil {
 			return err
-		}
-		var proposalID *string
-		if terminal.Proposal != nil {
-			p := terminal.Proposal
-			if !proposalMatchesSelection(p, receipt.WorkScopeJSON) {
-				return aiworkbench.ErrInvalid
-			}
-			id := uuid.NewString()
-			proposed := proposalRow{ID: id, OrganizationID: scope.OrganizationID, OwnerUserID: scope.ActorID,
-				ConversationID: receipt.ConversationID, SourceUserMessageID: *receipt.UserMessageID,
-				AssistantMessageID: assistantID, SourceSequence: *receipt.SourceSequence,
-				Kind: p.Kind, GoalSummary: p.GoalSummary, OperationID: p.OperationID,
-				ProductKey: p.ProductKey, CatalogVersion: p.CatalogVersion, PublicationID: p.PublicationID,
-				TargetPlatform: p.TargetPlatform, AgentID: p.AgentID, AgentVersion: p.AgentVersion,
-				ObservedAgentRevision: p.ObservedAgentRevision, ObservedActivationEpoch: p.ObservedActivationEpoch,
-				ObservedModeRevision: p.ObservedModeRevision,
-				TemplateID:           p.TemplateID, TemplateRevision: p.TemplateRevision, KnowledgeBaseID: p.KnowledgeBaseID,
-				KnowledgeRevisionSetDigest: p.KnowledgeRevisionSetDigest,
-				ExecutionModelProfile:      append([]byte(nil), p.ExecutionModelProfile...), CreatedAt: now}
-			if len(receipt.FrozenScopeJSON) != 0 {
-				ref := command(receipt).ScopeRef()
-				if !ref.Valid() || p.WorkbenchContextRef != ref {
-					return aiworkbench.ErrInvalid
-				}
-				proposed.WorkbenchContextRef = &ref
-			} else if !p.WorkbenchContextRef.Absent() {
-				return aiworkbench.ErrInvalid
-			}
-			if p.Kind == aiworkbench.ContentTaskKind {
-				proposed.ContextKind = &p.ContextKind
-				proposed.ContentSelection = &p.ContentSelection
-				proposed.ExecutionLimits = &p.ExecutionLimits
-			}
-			proposed.Digest = proposalDigest(proposed)
-			if err := tx.Create(&proposed).Error; err != nil {
-				return err
-			}
-			proposalID = &id
 		}
 		row.NextSequence++
 		row.UpdatedAt = now
@@ -1101,22 +1089,16 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 			Updates(map[string]any{"next_sequence": row.NextSequence, "updated_at": row.UpdatedAt}).Error; err != nil {
 			return err
 		}
-		mode := string(terminal.Mode)
-		updates := map[string]any{"state": string(aiworkbench.PlanningComplete), "assistant_message_id": assistantID,
-			"terminal_digest": terminalDigest, "mode": mode, "committed_at": now}
-		if proposalID != nil {
-			updates["proposal_id"] = *proposalID
+		updates := map[string]any{"state": receipt.State, "assistant_message_id": *receipt.AssistantMessageID,
+			"terminal_digest": *receipt.TerminalDigest, "mode": *receipt.Mode, "committed_at": *receipt.CommittedAt}
+		if receipt.ProposalID != nil {
+			updates["proposal_id"] = *receipt.ProposalID
 		}
 		if err := tx.Model(&commandRow{}).Where("organization_id = ? AND actor_id = ? AND idempotency_key = ?", scope.OrganizationID, scope.ActorID, key).
 			Updates(updates).Error; err != nil {
 			return err
 		}
-		receipt.State = string(aiworkbench.PlanningComplete)
-		receipt.AssistantMessageID = &assistantID
-		receipt.ProposalID = proposalID
-		receipt.TerminalDigest = &terminalDigest
-		receipt.Mode = &mode
-		receipt.CommittedAt = &now
+
 		result = command(receipt)
 		return nil
 	})
@@ -1166,7 +1148,7 @@ func (s *Store) FinalizePlanning(ctx context.Context, scope aiworkbench.Scope, k
 			Take(&row).Error; err != nil {
 			return missing(err)
 		}
-		if row.Operation != messageOperation {
+		if row.Operation != messageOperation || row.PlannerInvocationID == nil || command(row).WorkScope.DirectContentVersion != "" {
 			return aiworkbench.ErrIdempotencyConflict
 		}
 		if row.State == string(state) || row.State == string(aiworkbench.PlanningComplete) {
@@ -1209,7 +1191,7 @@ func (s *Store) GetCommand(ctx context.Context, scope aiworkbench.Scope, key str
 	if !found || row.Operation != messageOperation {
 		return aiworkbench.PlanningCommand{}, aiworkbench.ErrNotFound
 	}
-	return command(row), nil
+	return checkedMessageCommand(row)
 }
 
 func (s *Store) ListMessages(ctx context.Context, scope aiworkbench.Scope, conversationID string, limit int) ([]aiworkbench.Message, error) {

@@ -112,6 +112,7 @@ export type ProductHistoryRange = z.infer<typeof aiProductHistoryRange>;
 const aiContentMessageBody = z.strictObject({
   content: aiTitleMessageBody.shape.content,
   taskSelection: aiTaskSelection,
+  prepareProductContent: z.literal(true).optional(),
   requestedSellingPointsCount: z.number().int().positive().optional(),
   useRecentProjectHistory: z.literal(true).optional(),
   recentProductHistory: aiProductHistoryRange.optional(),
@@ -120,10 +121,15 @@ const aiContentMessageBody = z.strictObject({
   knowledgeBaseId: id.optional(),
   storeChoice: aiStoreChoice.optional(),
   budgetVersion: z.literal("responses-authorized-budget-v1").optional(),
-}).refine(({requestedSellingPointsCount,taskSelection:{subject,parameters}}) =>
-  requestedSellingPointsCount === undefined ||
-  subject.kind === "own_product" && parameters.sellingPoints && !parameters.title && !parameters.description && !parameters.seoKeywords,
-);
+}).refine(({prepareProductContent, requestedSellingPointsCount, taskSelection:{subject,parameters},
+  useRecentProjectHistory, recentProductHistory, templateId, templateRevision, knowledgeBaseId}) => {
+  if (!prepareProductContent && requestedSellingPointsCount === undefined) return true;
+  if (subject.kind !== "own_product" || useRecentProjectHistory || recentProductHistory ||
+    templateId || templateRevision || knowledgeBaseId || parameters.description || parameters.seoKeywords) return false;
+  return requestedSellingPointsCount !== undefined
+    ? Boolean(parameters.sellingPoints && !parameters.title)
+    : Boolean(parameters.title && !parameters.sellingPoints);
+});
 const aiBusinessMessageBody=z.union([aiTitleMessageBody,aiContentMessageBody]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
 const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.shape.content, taskSelection: aiTaskSelection, shortDescriptionPilot: z.literal(true)})
   .refine(({taskSelection: {subject, parameters}}) => subject.kind === "own_product" && parameters.description &&

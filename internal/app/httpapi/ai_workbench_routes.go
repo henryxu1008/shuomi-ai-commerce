@@ -295,23 +295,25 @@ func workbenchReply(c *gin.Context, status int, value any) {
 }
 
 type workbenchMessageBody struct {
-	BudgetVersion           string                           `json:"budgetVersion,omitempty"`
-	RecentProductHistory    *aiworkbench.ProductHistoryRange `json:"recentProductHistory,omitempty"`
-	UseRecentProjectHistory bool                             `json:"useRecentProjectHistory,omitempty"`
-	ShortDescriptionPilot   bool                             `json:"shortDescriptionPilot,omitempty"`
-	TextSkill               *aiworkbench.TextSkillSelection  `json:"textSkill,omitempty"`
-	TaskSelection           *aiworkbench.TaskSelection       `json:"taskSelection,omitempty"`
-	StoreChoice             *aiworkbench.StoreChoiceInput    `json:"storeChoice,omitempty"`
-	Content                 string                           `json:"content"`
-	OperationID             string                           `json:"operationId"`
-	TargetPlatform          string                           `json:"targetPlatform"`
-	TemplateID              string                           `json:"templateId,omitempty"`
-	TemplateRevision        string                           `json:"templateRevision,omitempty"`
-	KnowledgeBaseID         string                           `json:"knowledgeBaseId,omitempty"`
+	PrepareProductContent       bool                             `json:"prepareProductContent,omitempty"`
+	RequestedSellingPointsCount *int                             `json:"requestedSellingPointsCount,omitempty"`
+	BudgetVersion               string                           `json:"budgetVersion,omitempty"`
+	RecentProductHistory        *aiworkbench.ProductHistoryRange `json:"recentProductHistory,omitempty"`
+	UseRecentProjectHistory     bool                             `json:"useRecentProjectHistory,omitempty"`
+	ShortDescriptionPilot       bool                             `json:"shortDescriptionPilot,omitempty"`
+	TextSkill                   *aiworkbench.TextSkillSelection  `json:"textSkill,omitempty"`
+	TaskSelection               *aiworkbench.TaskSelection       `json:"taskSelection,omitempty"`
+	StoreChoice                 *aiworkbench.StoreChoiceInput    `json:"storeChoice,omitempty"`
+	Content                     string                           `json:"content"`
+	OperationID                 string                           `json:"operationId"`
+	TargetPlatform              string                           `json:"targetPlatform"`
+	TemplateID                  string                           `json:"templateId,omitempty"`
+	TemplateRevision            string                           `json:"templateRevision,omitempty"`
+	KnowledgeBaseID             string                           `json:"knowledgeBaseId,omitempty"`
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }

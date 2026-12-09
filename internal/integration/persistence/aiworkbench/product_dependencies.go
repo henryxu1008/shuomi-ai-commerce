@@ -77,6 +77,14 @@ func planningProductDependencies(messages []messageRow, rows []commandRow) ([]*a
 		if row.Operation != messageOperation {
 			continue
 		}
+		c, err := checkedMessageCommand(row)
+		if err != nil {
+			return nil, err
+		}
+		if c.DirectContentAccepted() {
+			result = append(result, c.WorkScope.TaskSelection)
+			continue
+		}
 		var profile aicapability.ModelProfile
 		if len(row.PlannerModelProfile) == 0 || json.Unmarshal(row.PlannerModelProfile, &profile) != nil {
 			return nil, aiworkbench.ErrUnavailable

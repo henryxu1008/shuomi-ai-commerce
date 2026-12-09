@@ -438,6 +438,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [subject,setSubject]=useState<AITaskSubject|null>(null);
   const [conversationStore,setConversationStore]=useState<ChatStoreState>({choice:undefined,ready:false});
   const [parameters,setParameters]=useState<ContentSelection>({targetLanguage:"en-US",description:true});
+  const [sellingPointsCount, setSellingPointsCount] = useState("");
   const [platform, setPlatform] = useState<"shein" | "temu" | "amazon">("shein");
   const [content, setContent] = useState("");
   const library=useChatLibrarySkill(scope,libraryReturn("/workbench/ai/chat/"+id,search),authorizationKey);
@@ -514,6 +515,13 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     !templateId && !knowledgeBaseId && conversationStore.choice?.kind !== "store" &&
     !textSkill && !creatorSelected && !revisionContext && !library.launch && !library.error);
   const current = newest?.conversation;
+  const explicitOwnContent = contentTasks && subject?.kind === "own_product" &&
+    (current?.businessScope?.kind === "general" || projectTask) &&
+    !templateId && !knowledgeBaseId && !parameters.description && !parameters.seoKeywords;
+  const explicitTitle = explicitOwnContent && parameters.title && !parameters.sellingPoints;
+  const canSpecifySellingPoints = explicitOwnContent && parameters.sellingPoints && !parameters.title;
+  const invalidSellingPoints = Boolean(canSpecifySellingPoints && sellingPointsCount &&
+    (!/^[1-9][0-9]*$/.test(sellingPointsCount) || !Number.isSafeInteger(Number(sellingPointsCount))));
   const conversationImages=useChatImageDraft(scope,execution.effectiveMemberId??"","conversation:"+id,
     canUse&&current?.businessScope?.kind==="general"&&!current.Archived&&!projectTask,authorizationKey);
   const canChatTurn=canUse&&Boolean(current?.businessScope)&&execution.aiWorkbenchChatTurnsReady&&(execution.aiWorkbenchChatIntentReadiness==="AVAILABLE"||!!revisionContext);
@@ -718,7 +726,15 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       setContent(checked.data.content);
       if(route === "message") { const normal=aiMessageBody.parse(body);
         if (!("textSkill" in normal)) {
-          if("taskSelection" in normal){setSubject(normal.taskSelection.subject);setParameters(normal.taskSelection.parameters)}else{setOperationId(normal.operationId);setSelectedProductName("");setPlatform(normal.targetPlatform)}
+          if ("taskSelection" in normal) {
+            setSubject(normal.taskSelection.subject);
+            setParameters(normal.taskSelection.parameters);
+            setSellingPointsCount("requestedSellingPointsCount" in normal ? String(normal.requestedSellingPointsCount ?? "") : "");
+          } else {
+            setOperationId(normal.operationId);
+            setSelectedProductName("");
+            setPlatform(normal.targetPlatform);
+          }
           const context = "shortDescriptionPilot" in normal ? undefined : normal;
           setTemplateId(context?.templateId ?? "");setTemplateRevision(context?.templateRevision ?? "");setKnowledgeBaseId(context?.knowledgeBaseId ?? "");if(context?.templateId || context?.templateRevision || context?.knowledgeBaseId)setContextExpanded(true);
         }
@@ -825,8 +841,16 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     const useChatTurn=originalMessage?.route==="chat-turn"||!pilotDraft&&!originalMessage&&!textSkill&&canChatTurn&&Boolean(creatorSelected||revisionContext||(!subject&&(contentTasks||!isAcquisitionUUID(operationId))));
     if(!pilotDraft&&!textSkill&&!useChatTurn&&!originalMessage && contentTasks && (!conversationStore.ready || conversationStore.choice?.kind==="store" && !subject)) { setError("当前尚不支持直接查询所选店铺，请先选择商品任务。");return; }
     const intentRoute = !pilotDraft&&!useChatTurn&&(originalMessage?.route === "store-route" || !originalMessage && !textSkill && current?.businessScope?.kind === "general" && !subject && (contentTasks || !isAcquisitionUUID(operationId)));
+    if (!originalMessage && !pilotDraft && !useRecentProjectHistory && !confirmedProductHistory && invalidSellingPoints) {
+      setError("请填写大于 0 的整数作为卖点条数。");
+      return;
+    }
+    const exactContent = !useRecentProjectHistory && !confirmedProductHistory
+      ? explicitTitle ? {prepareProductContent: true as const}
+        : canSpecifySellingPoints && sellingPointsCount ? {requestedSellingPointsCount: Number(sellingPointsCount)} : {}
+      : {};
     const draft = originalMessage ?? pilotDraft ?? { key: crypto.randomUUID(), body: textSkill ? {content,textSkill:{id:textSkill.id,version:textSkill.version,digest:textSkill.digest}} : useChatTurn ? {content,...(revisionContext??(creatorSelected?{creatorOnly:true}:{}))} : intentRoute ? {content} : {
-      content, ...(contentTasks?{taskSelection:{subject,capability:"product.content.localize",parameters},budgetVersion:"responses-authorized-budget-v1"}:{operationId,targetPlatform:platform}),
+      content, ...(contentTasks?{taskSelection:{subject,capability:"product.content.localize",parameters},budgetVersion:"responses-authorized-budget-v1",...exactContent}:{operationId,targetPlatform:platform}),
       ...(knowledgeBaseId ? { knowledgeBaseId } : {}), ...(templateId ? { templateId, templateRevision } : {}), ...(contentTasks&&conversationStore.choice?{storeChoice:conversationStore.choice}:{}),
       ...(useRecentProjectHistory ? {useRecentProjectHistory:true} : {}),
       ...(confirmedProductHistory ? {recentProductHistory:confirmedProductHistory} : {}),
@@ -1095,6 +1119,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {!current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品及待处理内容，确认方案后启动内容 Agent。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
       {contentTasks&&!pendingMessage&&conversationStore.choice?.kind==="store"&&!subject?<p>暂不支持直接查询所选店铺；选择商品后可继续商品任务。</p>:null}
       {contentTasks&&(canPlan||pilotOffer)?<ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onSubject={value=>{invalidateProposal();setSubject(value);}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null}
+      {canSpecifySellingPoints && canPlan ? (
+        <label className={styles.promptLabel}>
+          卖点条数（选填）
+          <input className="rounded-md border border-input bg-background px-3 py-2" type="text" inputMode="numeric"
+            value={sellingPointsCount} disabled={pending || Boolean(pendingMessage) || projectAvailable && awaitingConfirm}
+            onChange={event => { invalidateProposal(); setSellingPointsCount(event.target.value); }} />
+        </label>
+      ) : null}
       {!contentTasks&&canPlan?<div className={styles.formGrid}><fieldset disabled={pending||Boolean(pendingMessage)}><legend>选择商品</legend><CollectionPicker authorizationKey={authorizationKey} scope={scope} kind="product" disabled={pending||Boolean(pendingMessage)} isEligible={item=>item.source.kind==="acquisition"&&isAcquisitionUUID(item.source.operationId??"")} emptyMessage="当前页没有可用于标题任务的采集商品。" onSelect={item=>{setOperationId(item.source.operationId??"");setSelectedProductName(item.title||"未命名商品")}}/>{operationId?<p>已选择：{selectedProductName||"已保存商品"}</p>:<p>请选择已保存的采集商品。</p>}</fieldset>
         <label>目标平台<Select disabled={Boolean(pendingMessage)} value={platform} onChange={e => setPlatform(e.target.value as typeof platform)}><option value="shein">SHEIN</option><option value="temu">Temu</option><option value="amazon">Amazon</option></Select></label></div>:null}
       <label className={styles.promptLabel}>需求<Textarea ref={composerInput} disabled={Boolean(pendingMessage)||Boolean(conversationImages.pending)||conversationImages.recoveryBlocked||conversationImages.busy||!draftHydrated||projectAvailable&&awaitingConfirm} rows={4} value={conversationImages.pending?.content??content} onPaste={conversationImages.available&&!pendingMessage&&!conversationImages.pending?conversationImages.paste:undefined} onDrop={conversationImages.available&&!pendingMessage&&!conversationImages.pending?conversationImages.drop:undefined} onDragOver={event=>{if(conversationImages.available&&event.dataTransfer.types.includes("Files"))event.preventDefault();}} onChange={event=>updateConversationDraft(event.target.value)} placeholder={contentTasks?"例如：请根据已保存资料，将描述和卖点整理成英文。":"例如：请优化这个商品的标题，突出已有证据支持的卖点。"} /></label>{draftSaveError ? <p role="status">{draftSaveError}</p> : null}

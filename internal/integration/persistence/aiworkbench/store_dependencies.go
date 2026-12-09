@@ -57,10 +57,13 @@ func planningStoreDependencies(messages []messageRow, rows []commandRow) ([]agen
 		if row.Operation != messageOperation {
 			return nil, aiworkbench.ErrUnavailable
 		}
+		cmd, err := checkedMessageCommand(row)
+		if err != nil {
+			return nil, err
+		}
 		if len(row.FrozenScopeJSON) == 0 {
 			continue
 		}
-		cmd := command(row)
 		if cmd.FrozenScope == nil || cmd.FrozenScope.Validate() != nil {
 			return nil, aiworkbench.ErrUnavailable
 		}

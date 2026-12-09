@@ -17,7 +17,8 @@ func TestStoreDependenciesBindOriginalCommandsAndRejectMissingOwners(t *testing.
 	digest := frozen.Digest()
 	member := "member"
 	id := "assistant-1"
-	row := commandRow{Operation: messageOperation, AssistantMessageID: &id, FrozenScopeJSON: body, ScopeDigest: &digest, OrganizationID: "org", ActorID: "actor", ConversationID: "conversation", MemberID: &member, IdempotencyKey: "11111111-1111-4111-8111-111111111111"}
+	invocation := "original-planner"
+	row := commandRow{Operation: messageOperation, AssistantMessageID: &id, PlannerInvocationID: &invocation, FrozenScopeJSON: body, ScopeDigest: &digest, OrganizationID: "org", ActorID: "actor", ConversationID: "conversation", MemberID: &member, IdempotencyKey: "11111111-1111-4111-8111-111111111111"}
 	messages := []messageRow{{ID: id}}
 	refs, err := planningStoreDependencies(messages, []commandRow{row})
 	require.NoError(t, err)
