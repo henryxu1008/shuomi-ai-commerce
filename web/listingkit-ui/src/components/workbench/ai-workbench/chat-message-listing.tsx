@@ -185,7 +185,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
         <details onToggle={event=>setSelectionOpen(event.currentTarget.open)}>
           <summary>继续已有刊登或 Shopify 草稿</summary>
           <label className="grid gap-1">已有刊登
-            <Select value={selectedPreparation} disabled={!storeId||busy} onChange={event=>{setPreparation(event.target.value);setOriginal(undefined);}}>
+            <Select value={selectedPreparation} disabled={!storeId||busy} onChange={event=>{setPreparation(event.target.value);setSourceList(undefined);setOriginal(undefined);}}>
               <option value="">选择已有刊登</option>{preparations.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
             </Select>
           </label>
