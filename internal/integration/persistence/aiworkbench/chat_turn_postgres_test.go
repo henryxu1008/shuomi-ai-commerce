@@ -168,11 +168,15 @@ func TestChatTurnSchemaUpgradeRefusesUnapprovedOrDriftingTargets(t *testing.T) {
 		failure      error
 	}{
 		{"extra input check", `ALTER TABLE ai_workbench.commands ADD CONSTRAINT another_turn_check CHECK (turn_input IS NULL OR turn_input->>'version'='1')`, aiworkbench.ErrUnavailable},
+		{"unexpected commands trigger", `CREATE FUNCTION ai_workbench.reject_new_turn() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'unexpected commands trigger'; END $$;
+			CREATE TRIGGER reject_new_turn BEFORE INSERT ON ai_workbench.commands FOR EACH ROW EXECUTE FUNCTION ai_workbench.reject_new_turn()`, aiworkbench.ErrUnavailable},
 		{"altered input check", `ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check, ADD CONSTRAINT commands_turn_input_check CHECK (true)`, aiworkbench.ErrUnavailable},
 		{"missing original tool uniqueness", `DO $$ DECLARE constraint_name text; BEGIN
 			SELECT conname INTO STRICT constraint_name FROM pg_constraint
 				WHERE conrelid='ai_workbench.commands'::regclass AND pg_get_constraintdef(oid)='UNIQUE (organization_id, actor_id, conversation_id, tool_key)';
 			EXECUTE format('ALTER TABLE ai_workbench.commands DROP CONSTRAINT %I', constraint_name); END $$`, aiworkbench.ErrUnavailable},
+		{"cross-owner read grant", `CREATE TABLE public.other_owner_records (id int); GRANT SELECT ON public.other_owner_records TO ai_workbench_runtime`, aiworkbench.ErrInvalid},
 		{"unexpected write grant", `GRANT UPDATE(turn_input) ON ai_workbench.commands TO ai_workbench_runtime`, aiworkbench.ErrInvalid},
 		{"unsafe runtime role", `ALTER ROLE ai_workbench_runtime CREATEDB`, aiworkbench.ErrInvalid},
 		{"wrong runtime membership", `CREATE ROLE chat_turn_extra NOLOGIN; GRANT chat_turn_extra TO ai_workbench_runtime`, aiworkbench.ErrInvalid},

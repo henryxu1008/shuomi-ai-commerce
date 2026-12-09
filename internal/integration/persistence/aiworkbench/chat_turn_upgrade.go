@@ -103,6 +103,10 @@ func validateChatTurnRuntimeRole(tx *gorm.DB, role string) error {
 	if err != nil || member {
 		return aiworkbench.ErrInvalid
 	}
+	unsafe, err := hasCrossOwnerRelationPrivilege(tx, role)
+	if err != nil || unsafe {
+		return aiworkbench.ErrInvalid
+	}
 	return validateBoundedWorkbenchPrivileges(tx, role)
 }
 
@@ -166,6 +170,9 @@ func verifyChatTurnUpgradeBoundary(tx *gorm.DB) error {
 	    SELECT 1 FROM pg_inherits
 	    WHERE inhrelid IN ('ai_workbench.commands'::regclass,'ai_workbench.messages'::regclass,'ai_workbench.skill_authoring_drafts'::regclass)
 	       OR inhparent IN ('ai_workbench.commands'::regclass,'ai_workbench.messages'::regclass,'ai_workbench.skill_authoring_drafts'::regclass))
+	  AND NOT EXISTS (
+	    SELECT 1 FROM pg_trigger WHERE NOT tgisinternal
+	      AND tgrelid IN ('ai_workbench.commands'::regclass,'ai_workbench.messages'::regclass,'ai_workbench.skill_authoring_drafts'::regclass))
 	  AND NOT EXISTS (
 	    SELECT 1 FROM pg_attribute WHERE NOT attisdropped AND (atthasdef OR attgenerated<>'' OR attidentity<>'')
 	    AND ((attrelid='ai_workbench.commands'::regclass AND attname IN ('turn_input','tool_state','tool_key'))
