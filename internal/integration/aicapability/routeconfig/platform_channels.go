@@ -31,6 +31,7 @@ type PlatformChannels struct {
 	BailianResponsesRegistration      bool
 	OpenAIResponsesRegistration       bool
 	GRSaiResponsesRegistration        bool
+	PlatformGRSaiImageRegistration    bool
 }
 
 type PlatformChannelView struct {
@@ -149,6 +150,9 @@ func (s *PlatformChannels) Publish(ctx context.Context, actor, key string, input
 			registration, err := s.Catalog.Managed.Registrations.Registration(ctx, credential.PlatformOwner, release.ConnectionID)
 			if err != nil {
 				return d.Payload{}, d.ErrNotFound
+			}
+			if registration.Template == credential.PlatformGRSaiImageTemplate {
+				return d.Payload{}, d.ErrInvalid
 			}
 			if isPlatformResponsesTemplate(registration.Template) {
 				return s.publishTextModel(ctx, tx, input, revision, registration.Template)

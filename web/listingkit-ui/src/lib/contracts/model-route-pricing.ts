@@ -7,7 +7,7 @@ const modelCategory=z.enum(["text","image-generation","multimodal"]);
 const nonnegative=z.number().int().min(0).max(1e12);
 const positive=nonnegative.refine(v=>v>0);
 export const officialRates=z.strictObject({inputText:nonnegative,cachedInputText:nonnegative,inputImage:nonnegative,cachedInputImage:nonnegative,outputText:nonnegative,outputImage:nonnegative,outputImagePerItem:nonnegative.optional()});
-export const publishedModelManufacturers=["openai","google","qwen","deepseek","anthropic"] as const;
+export const publishedModelManufacturers=["openai","google","qwen","deepseek","anthropic","grsai"] as const;
 const officialPrice=z.strictObject({wireModel:routeFact.optional(),unitVersion:aiPointUnit,priceVersion:routeFact,fxVersion:routeFact,currency:z.string().regex(/^[A-Z]{3}$/),cnyMicrosPerCurrencyUnit:positive,model:routeFact,channel:routeFact,usageVersion:routeFact,rates:officialRates});
 export const modelReference=z.strictObject({id:routeFact.max(64),version:routeFact});
 const sharedSelection=z.strictObject({schemaVersion:z.literal(1),unitVersion:aiPointUnit,defaultChannel:routeFact,text:modelReference,image:modelReference,multimodal:modelReference});

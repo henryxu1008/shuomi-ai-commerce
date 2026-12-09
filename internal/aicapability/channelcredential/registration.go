@@ -36,6 +36,7 @@ const (
 
 // PlatformOwner is reserved for platform-owned channels, never an IdP organization.
 const PlatformOwner = "platform-model-channel-owner"
+const PlatformGRSaiImageTemplate = "platform-grsai-product-image-v1"
 
 type RegistrationInput struct {
 	Template string `json:"template"`
@@ -144,6 +145,11 @@ func NewRegistrationCommand(org, actor, key string, input RegistrationInput) (Re
 			return RegistrationCommand{}, ErrInvalid
 		}
 		base, channel, provider = GRSaiResponsesBaseURL, GRSaiResponsesChannel, "grsai"
+	case PlatformGRSaiImageTemplate:
+		if org != PlatformOwner || input.BaseURL != "" {
+			return RegistrationCommand{}, ErrInvalid
+		}
+		base, channel, provider, region = aicapability.GRSaiProductImageChinaBaseURL, aicapability.GRSaiPlatformImageChannel, "grsai", "cn"
 	case GRSaiImageTemplate:
 		if org == PlatformOwner || input.BaseURL != "" && input.BaseURL != aicapability.GRSaiProductImageChinaBaseURL {
 			return RegistrationCommand{}, ErrInvalid

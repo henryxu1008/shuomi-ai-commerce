@@ -119,6 +119,12 @@ type BillableModelUsage struct {
 }
 
 func (u BillableModelUsage) Validate() error {
+	if u.MappingVersion == GRSaiImageCountV1 {
+		if u == (BillableModelUsage{MappingVersion: GRSaiImageCountV1, Complete: true, OutputImageItems: 1}) {
+			return nil
+		}
+		return ErrOfficialModelPrice
+	}
 	if u.MappingVersion == ReferenceImagesTotalsV1 {
 		return u.validateReferenceImages()
 	}
@@ -166,7 +172,10 @@ func (p OfficialModelTariff) Validate() error {
 		}
 	}
 	rates := []int64{p.Rates.InputText, p.Rates.CachedInputText, p.Rates.InputImage, p.Rates.CachedInputImage, p.Rates.OutputText, p.Rates.OutputImage}
-	if p.UsageVersion == "qwen-image-count-v1" {
+	if p.UsageVersion == GRSaiImageCountV1 && (p.Channel != GRSaiPlatformImageChannel || p.Model != GRSaiFlareProductImageModel || p.Currency != "CNY" || p.WireModel != "") {
+		return ErrOfficialModelPrice
+	}
+	if p.UsageVersion == "qwen-image-count-v1" || p.UsageVersion == GRSaiImageCountV1 {
 		for _, rate := range rates {
 			if rate != 0 {
 				return ErrOfficialModelPrice

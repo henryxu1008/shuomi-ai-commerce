@@ -201,13 +201,14 @@ func TestOwnedGRSaiImageSetFreezesAReferenceForEachOutput(t *testing.T) {
 }
 
 func TestOwnedFlareImageConfirmsAndSubmitsOneOutputWithThreeOrderedReferences(t *testing.T) {
-	t.Run("original-flare", func(t *testing.T) { testOwnedMultiReferenceConfirmation(t, false) })
-	t.Run("configured-model-with-mixed-sources", func(t *testing.T) { testOwnedMultiReferenceConfirmation(t, true) })
+	t.Run("original-flare", func(t *testing.T) { testOwnedMultiReferenceConfirmation(t, false, false) })
+	t.Run("configured-model-with-mixed-sources", func(t *testing.T) { testOwnedMultiReferenceConfirmation(t, true, false) })
+	t.Run("platform-grsai-no-owned-key", func(t *testing.T) { testOwnedMultiReferenceConfirmation(t, false, true) })
 }
 
-func testOwnedMultiReferenceConfirmation(t *testing.T, configured bool) {
+func testOwnedMultiReferenceConfirmation(t *testing.T, configured, platform bool) {
 	t.Helper()
-	service, _, workflows, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
+	service, repo, workflows, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
 	input.ContextKind = imageagent.ImageSourceListing
 	input.Route = &imageagent.ImageRouteSelection{BindingID: strings.Repeat("b", 64), RevisionID: strings.Repeat("c", 64)}
 	input.SelectedTaskIDs = []string{"identity"}
@@ -220,6 +221,20 @@ func testOwnedMultiReferenceConfirmation(t *testing.T, configured bool) {
 		CredentialReference: "grsai-key", ConnectionID: "grsai-connection"}
 	if configured {
 		metadata.Model, metadata.ConfiguredMaximumReferences = "configured-image-fixture", 3
+	}
+	if platform {
+		input.Route.BindingID = d.PlatformGRSaiProductImageBinding
+		metadata.ConnectionID = aicapability.ScopedCommandID("uc-", "platform-image-fixture", "platform", "admin", "grsai")
+		metadata.RouteReference = d.PlatformGRSaiProductImageRouteReference(metadata.ConnectionID)
+		metadata.ConfiguredMaximumReferences, metadata.BillingMode = 3, aicapability.ModelPlatformPoints
+		metadata.Points, metadata.PriceVersion = 13_000_000, "platform-grsai-price"
+		metadata.Billing = imageagent.ImageBilling{
+			OfficialTariff: aicapability.OfficialModelTariff{UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: metadata.PriceVersion,
+				FXVersion: "cny", Currency: "CNY", CNYMicrosPerCurrencyUnit: 1_000_000, Model: metadata.Model, Channel: aicapability.GRSaiPlatformImageChannel,
+				UsageVersion: aicapability.GRSaiImageCountV1, Rates: aicapability.OfficialModelRates{OutputImagePerItem: 130_000}},
+			BoundEvidenceVersion: aicapability.GRSaiProductImageProtocol,
+			UsageBound:           aicapability.BillableModelUsage{MappingVersion: aicapability.GRSaiImageCountV1, Complete: true, OutputImageItems: 1},
+		}
 	}
 	quotes.quote = metadata.ImageQuote()
 	preparation := &contexts.preparation
@@ -248,11 +263,18 @@ func testOwnedMultiReferenceConfirmation(t *testing.T, configured bool) {
 	preparation.Catalog, err = imageagent.NormalizeAssetCatalog(imageagent.AssetCatalog{ProductContext: preparation.Catalog.ProductContext, Assets: assets})
 	require.NoError(t, err)
 	preparation.Source.CatalogHash = preparation.Catalog.Manifest.Hash
-
+	if platform {
+		service, err = imageagent.NewService(repo, workflows, staticCatalogResolver{catalog: preparation.Catalog},
+			imageagent.WithOrganizationScope(), imageagent.WithTenantStartGate(imageagent.TenantAllowlistStartGate{Enabled: true}),
+			imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{PlatformDefaultEnabled: true,
+				Configuration: config, Contexts: contexts, Quotes: quotes,
+				HardLimits: agentconfig.ImageRunLimits{UnitVersion: aicapability.AIPointMicrounitV1, Images: 32, Points: 25_000_000, ElapsedSeconds: 3600}}))
+		require.NoError(t, err)
+	}
 	prepared, err := service.PrepareImageSet(ctx, input)
 	require.NoError(t, err)
 	require.Empty(t, workflows.starts)
-	require.Zero(t, prepared.Points)
+	require.Equal(t, metadata.Points, prepared.Points)
 	command := confirmSetInput(prepared)
 	confirmed, err := service.ConfirmImagePlan(ctx, command)
 	require.NoError(t, err)

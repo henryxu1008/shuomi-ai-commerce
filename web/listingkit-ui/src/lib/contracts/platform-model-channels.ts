@@ -21,7 +21,7 @@ export const currentTextChoice = z.strictObject({...context, view: z.strictObjec
 const selectTextChoice = z.strictObject({expectedRevision: routeFact, reference: modelReference, quote: routeFact, expectedMemberId: routeFact});
 const textChoiceReceipt = z.strictObject({...receipt, revision: routeFact, reference: modelReference});
 
-export const platformChannelList = z.strictObject({...context, canWrite: z.boolean(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
+export const platformChannelList = z.strictObject({...context, canWrite: z.boolean(), platformGRSaiImageRegistration:z.boolean().optional(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
  openAIResponsesRegistration: z.boolean().optional(), openAIResponsesOrganizations: organizations.optional(),
  bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(), bailianVerificationAvailable:z.boolean().optional(), bailianShortTaskVerificationAvailable:z.boolean().optional(),
  channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, verifiedTextModels:z.array(routeFact).max(32).optional()})).max(128),
@@ -94,7 +94,7 @@ export function selectionEndpoint(parts: string[], method: string) {
   if (post && length === 3 && second === "select") return {input:selectTextChoice,output:textChoiceReceipt};
   if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:textChoiceReceipt,receiptKey:third};
  }
- if (family === "platform-product-image-default") {
+ if (family === "platform-product-image-default" || family === "platform-product-image-grsai") {
   if (get && length === 1) return {output:currentPlatformProductImageDefault};
   if (post && length === 2 && first === "publish") return {input:platformProductImagePublish,output:platformProductImageReceipt};
   if (get && length === 3 && first === "receipts" && routeFact.safeParse(second).success) return {output:platformProductImageReceipt,receiptKey:second};

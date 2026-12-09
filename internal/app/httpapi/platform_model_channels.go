@@ -62,6 +62,9 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-channels/:id/bailian-selling-points-content-verification", "bailian-selling-points-content-verification-read", true},
 		{"POST", "/platform-channels/:id/bailian-selling-points-content-verification", "bailian-selling-points-content-verification-start", true},
 		{"GET", "/platform-product-image-default", "product-image-default", true},
+		{"GET", "/platform-product-image-grsai", "product-image-grsai", true},
+		{"POST", "/platform-product-image-grsai/publish", "product-image-grsai-publication", true},
+		{"GET", "/platform-product-image-grsai/receipts/:key", "product-image-grsai-receipt", true},
 		{"POST", "/platform-product-image-default/publish", "product-image-publication", true},
 		{"GET", "/platform-product-image-default/receipts/:key", "product-image-receipt", true},
 	}
@@ -100,7 +103,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	isRead := action == "list" || action == "product-image-default" ||
+	isRead := action == "list" || action == "product-image-default" || action == "product-image-grsai" ||
 		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read" ||
 		sellingPointsRead
 	if !isRead && !d.ValidFact(key, 128) {
@@ -183,18 +186,24 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		"bailian-selling-points-plan-verification-read", "bailian-selling-points-plan-verification-start",
 		"bailian-selling-points-content-verification-read", "bailian-selling-points-content-verification-start":
 		m.serveBailianVerification(c, id, action, out)
-	case "product-image-default", "product-image-publication", "product-image-receipt":
+	case "product-image-default", "product-image-publication", "product-image-receipt",
+		"product-image-grsai", "product-image-grsai-publication", "product-image-grsai-receipt":
+		grsai := action == "product-image-grsai" || action == "product-image-grsai-publication" || action == "product-image-grsai-receipt"
+		current, publish, receipt := service.CurrentProductImageDefault, service.PublishProductImageDefault, service.ProductImageDefaultReceipt
+		if grsai {
+			current, publish, receipt = service.CurrentPlatformGRSaiProductImage, service.PublishPlatformGRSaiProductImage, service.PlatformGRSaiProductImageReceipt
+		}
 		var r d.Revision
 		var err error
 		switch action {
-		case "product-image-default":
-			r, err = service.CurrentProductImageDefault(ctx)
+		case "product-image-default", "product-image-grsai":
+			r, err = current(ctx)
 			if errors.Is(err, d.ErrNotFound) {
 				out["revision"], out["result"] = d.NoRevision, d.PlatformProductImageDefault{}
 				c.JSON(http.StatusOK, out)
 				return
 			}
-		case "product-image-publication":
+		case "product-image-publication", "product-image-grsai-publication":
 			var input struct {
 				ExpectedRevision string `json:"expectedRevision"`
 				ExpectedMemberID string `json:"expectedMemberId"`
@@ -212,21 +221,21 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 				modelRouteFailure(c, d.ErrInvalid)
 				return
 			}
-			r, err = service.PublishProductImageDefault(ctx, actor, key, qualified.PlatformProductImagePublishInput{
+			r, err = publish(ctx, actor, key, qualified.PlatformProductImagePublishInput{
 				ExpectedRevision: input.ExpectedRevision,
 				Default: d.PlatformProductImageDefault{
 					Enabled: *input.Default.Enabled, ConnectionID: input.Default.ConnectionID,
 					PriceID: input.Default.PriceID, DeadlineSeconds: input.Default.DeadlineSeconds,
 				},
 			})
-		case "product-image-receipt":
-			r, err = service.ProductImageDefaultReceipt(ctx, actor, key)
+		case "product-image-receipt", "product-image-grsai-receipt":
+			r, err = receipt(ctx, actor, key)
 		}
 		if err != nil {
 			modelRouteFailure(c, err)
 			return
 		}
-		out["revision"], out["result"] = r.ID, r.Payload.PlatformProductImageDefault
+		out["revision"], out["result"] = r.ID, r.Payload.PublishedProductImage(grsai)
 		c.JSON(http.StatusOK, out)
 	case "list":
 		rows, err := service.List(ctx)
@@ -239,6 +248,9 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		}
 		out["canWrite"] = authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
 		out["channels"], out["organizations"] = rows, service.CatalogOrganizations()
+		if service.PlatformGRSaiImageRegistration {
+			out["platformGRSaiImageRegistration"] = true
+		}
 		if service.GRSaiResponsesRegistration {
 			out["grsaiResponsesRegistration"] = true
 			out["grsaiOrganizations"] = service.CatalogResponsesOrganizations()
@@ -263,7 +275,8 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		if !platformDecode(c, &input, func() string { return input.ExpectedMemberID }, id) {
 			return
 		}
-		if input.Template == credential.GRSaiResponsesTemplate && !service.GRSaiResponsesRegistration ||
+		if input.Template == credential.PlatformGRSaiImageTemplate && !service.PlatformGRSaiImageRegistration ||
+			input.Template == credential.GRSaiResponsesTemplate && !service.GRSaiResponsesRegistration ||
 			input.Template == credential.OpenAIResponsesTemplate && !service.OpenAIResponsesRegistration ||
 			input.Template == credential.BailianResponsesTemplate && !service.BailianResponsesRegistration {
 			modelRouteFailure(c, d.ErrNeedsConfiguration)

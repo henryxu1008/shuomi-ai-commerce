@@ -1312,7 +1312,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 				if supplied.modelRoutePricing == nil || supplied.modelRoutePricing.PlatformChannels == nil || supplied.modelRoutePricing.PlatformChannels.Service == nil || policies == nil {
 					return nil, errors.New("platform product image default requires the platform model owner")
 				}
-				policies = productImagePolicies{SharedCategoryReader: policies, ProductImageDefaultReader: supplied.modelRoutePricing.PlatformChannels.Service}
+				policies = productImagePolicies{SharedCategoryReader: policies, ProductImageDefaultReader: supplied.modelRoutePricing.PlatformChannels.Service, PlatformGRSaiProductImageReader: supplied.modelRoutePricing.PlatformChannels.Service}
 			}
 			full, dependencies, e := buildFullImageApplication(ctx, supplied.productAcquisitionDB, supplied.imageAgentDB, supplied.fullImages.WorkerDB, supplied.agentConfigurationDB, supplied.commercialOwnerDB, supplied.fullImages.AssetDB, supplied.imageAgentWorkflows, products, live, supplyRuntime, imagePreparationSources, cfg, supplied.fullImages.WorkerConfig, supplied.productCollections == 1, logger, policies, supplied.fullImages.ChannelCredentials, confirmedCopy, supplied.collectionSourceMedia)
 			if e != nil {

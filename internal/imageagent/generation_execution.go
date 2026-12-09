@@ -187,7 +187,7 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 	intent = GenerationIntent{Billing: m.Billing, Identity: id, MemberID: input.OrganizationIdentity.MemberID, CatalogHash: input.AssetCatalog.Manifest.Hash, SourceDigest: sourceDigest, PromptVersion: m.PromptVersion, RouteReference: m.RouteReference, CredentialReference: m.CredentialReference, ConfigurationVersion: m.ConfigurationVersion, Provider: m.Provider, Model: m.Model, Protocol: m.Protocol, Resolution: "1024x1024", Quality: GenerationRouteQuality(m.Provider, m.Model, m.Protocol), PriceVersion: m.PriceVersion, Points: m.Points, LimitVersion: limit.Version, MonthStart: limit.MonthStart}
 	intent.BillingMode, intent.ConnectionID = m.BillingMode, m.ConnectionID
 	intent.ConfiguredMaximumReferences = m.ConfiguredMaximumReferences
-	if intent.UsesProviderUsage() {
+	if m.ImageQuote().UsesAsyncProductImage() {
 		intent.Quality = m.ImageQuote().Quality
 		if _, ok := e.dependencies.Facts.(GenerationProviderTaskRepository); !ok || e.dependencies.ReadProviderOutput == nil {
 			return reject(ErrBudgetQuoteUnavailable)
@@ -274,7 +274,7 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 	input.SourceBytes = data
 	input.SourceDigest = intent.SourceDigest
 	input.SourceReferences = references
-	if intent.UsesProviderUsage() {
+	if intent.UsesAsyncProductImage() {
 		return e.generateProviderUsage(ctx, input, intent, provider)
 	}
 	output, dispatchErr := provider.Executor.GenerateQuotedSlot(ctx, input, base)
@@ -362,7 +362,7 @@ func (e *GenerationExecution) authorize(ctx context.Context, input SlotExecution
 }
 func quoteGenerationProvider(ctx context.Context, p PreparedGenerationProvider, input SlotExecutionInput, policy BudgetPolicy) (SlotUsageQuote, SlotUsageQuote, error) {
 	m := p.Metadata
-	if m.BillingMode == aicapability.ModelUsageOnly {
+	if m.ImageQuote().UsesAsyncProductImage() {
 		return quoteProviderUsageImage(p, input)
 	}
 	if p.Executor == nil || !validImageBilling(m.Billing, m.Model, m.PriceVersion, m.Points) || !validGenerationRoute(m.Provider, m.Model, m.Protocol) || m.Points <= 0 || m.PriceVersion == "" || m.RouteReference == "" || m.CredentialReference == "" || m.ConfigurationVersion == "" || m.PromptVersion == "" {

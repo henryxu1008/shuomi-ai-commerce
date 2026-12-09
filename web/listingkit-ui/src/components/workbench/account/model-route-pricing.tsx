@@ -509,7 +509,7 @@ function pricePeriod({effectiveFrom,effectiveUntil}:EffectiveInterval, at:number
 function PriceListAmounts({price}:{price:PriceRow}) {
  const amounts = (Object.keys(rateLabels) as (keyof typeof rateLabels)[])
   .filter(key => (price.rates[key] ?? 0) > 0);
- const main = price.serviceType === "image-sync"
+ const main = (price.serviceType === "image-sync" || price.serviceType === "image-async")
   ? amounts.filter(key => key === "outputImage" || key === "outputImagePerItem")
   : amounts.filter(key => key === "inputText" || key === "outputText");
  return <span className={styles.priceAmounts}>
@@ -789,7 +789,7 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
       </span>
      </summary>
      <fieldset disabled={editingDisabled} className={`${styles.form} ${styles.priceDetails}`}>
-      <div className={styles.grid}>{(["id","region","serviceType","channel","model","currency","usageVersion","sourceUrl","verifiedAt","effectiveFrom","effectiveUntil"] as const).map(field=><label className={styles.field} key={field}><span>{{id:"价目标识",region:"适用地区",serviceType:"服务类型（standard-sync / image-sync）",channel:"准确渠道",model:"准确模型版本",currency:"官网币种",usageVersion:"已准入用量映射",sourceUrl:"参考价格来源",verifiedAt:"核验时间（含时区）",effectiveFrom:"生效时间（含时区）",effectiveUntil:"失效时间（含时区）"}[field]}</span><input value={price[field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,[field]:event.target.value}:p)})}/></label>)}<label className={styles.field}>模型厂商<select value={price.provider} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,provider:event.target.value as typeof p.provider}:p)})}>{publishedModelManufacturers.map(provider=><option key={provider}>{provider}</option>)}</select></label>
+      <div className={styles.grid}>{(["id","region","serviceType","channel","model","currency","usageVersion","sourceUrl","verifiedAt","effectiveFrom","effectiveUntil"] as const).map(field=><label className={styles.field} key={field}><span>{{id:"价目标识",region:"适用地区",serviceType:"服务类型",channel:"准确渠道",model:"准确模型版本",currency:"官网币种",usageVersion:"已准入用量映射",sourceUrl:"参考价格来源",verifiedAt:"核验时间（含时区）",effectiveFrom:"生效时间（含时区）",effectiveUntil:"失效时间（含时区）"}[field]}</span><input value={price[field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,[field]:event.target.value}:p)})}/></label>)}<label className={styles.field}>模型厂商<select value={price.provider} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,provider:event.target.value as typeof p.provider}:p)})}>{publishedModelManufacturers.map(provider=><option key={provider}>{provider}</option>)}</select></label>
  {canPublish&&channelData&&<label className={styles.field}>仅用于指定平台渠道
    <select value={price.platformConnectionId??""} onChange={event=>{
     const channel=channelData.channels.find(item=>item.connection.connectionId===event.target.value)?.connection;
@@ -798,6 +798,12 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
     edit({...input,prices:input.prices.map((p,i)=>{
      if(i!==index)return p;
      if(!channel)return {...p,platformConnectionId:undefined};
+     if(channel.registration?.template==="platform-grsai-product-image-v1"){
+      const same=p.platformConnectionId===channel.connectionId&&p.channel===channel.channel;
+      return {...p,...(same?{}:{rates:zeroRates,...interval}),platformConnectionId:channel.connectionId,channel:channel.channel,
+       provider:"grsai",model:"gpt-image-2.5-flare",region:"cn",serviceType:"image-async",usageVersion:"grsai-images-count-v1",
+       currency:"CNY",sourceUrl:"https://grsai.ai/models",image:{width:1024,height:1024,quality:"auto"}};
+     }
      const model=bailianText?"qwen4-max":officialText?"gpt-6.2-sol":channel.channel==="grsai-responses"?(p.channel===channel.channel?p.model:""):"gpt-5.4-mini-2026-03-17";
      const usageVersion=channel.channel==="openai-direct"&&!officialText?"openai-text-v1":"reference-text-totals-v1";
      const currency=bailianText?"CNY":officialText?"USD":p.currency;

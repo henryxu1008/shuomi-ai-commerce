@@ -14,7 +14,7 @@ import (
 )
 
 func platformProductImagePurpose(input imageagent.SlotExecutionInput, selection *imageagent.ImageRouteSelection) bool {
-	if selection == nil || selection.BindingID != d.PlatformProductImageDefaultBinding {
+	if selection == nil || !d.IsPlatformProductImageBinding(selection.BindingID) {
 		return true
 	}
 	return input.Artwork == nil && input.ImageSet != nil && input.ImageSet.Source.OwnProduct &&

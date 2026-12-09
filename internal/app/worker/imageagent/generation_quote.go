@@ -82,6 +82,18 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 			}
 		}
 	}
+	if reader, ok := r.factory.current.(d.PlatformGRSaiProductImageReader); ok && r.factory.price.PlatformDefaultProductImage {
+		platform, digest, err := reader.ReadPlatformGRSaiProductImage(ctx, identity.TenantID)
+		if err == nil && platform.Ready && digest != "" {
+			route := imageagent.ImageRouteSelection{BindingID: d.PlatformGRSaiProductImageBinding, RevisionID: digest}
+			quote, err := r.ReadImageGenerationQuote(ctx, identity, &route)
+			if err == nil {
+				row := project(&route, quote)
+				row.ChannelName = platform.ChannelName
+				rows = append(rows, row)
+			}
+		}
+	}
 	if e == nil {
 		rows = append(rows, project(nil, q))
 	}

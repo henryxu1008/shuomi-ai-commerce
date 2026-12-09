@@ -11,6 +11,12 @@ import (
 
 const platformProductImageDefaultCapability = "ai.models.platform-product-image-default"
 const PlatformProductImageDefaultBinding = "platform-product-image-default"
+const PlatformGRSaiProductImageBinding = "platform-product-image-grsai"
+
+func PlatformGRSaiProductImageRouteReference(connectionID string) string {
+	digest := sha256.Sum256([]byte(connectionID))
+	return PlatformGRSaiProductImageBinding + ":" + hex.EncodeToString(digest[:])
+}
 
 func PlatformProductImageRouteReference(connectionID string) string {
 	digest := sha256.Sum256([]byte(connectionID))
@@ -24,6 +30,18 @@ func IsPlatformProductImageRouteReference(reference string) bool {
 	}
 	_, err := hex.DecodeString(digest)
 	return err == nil
+}
+
+func IsPlatformProductImageBinding(binding string) bool {
+	return binding == PlatformProductImageDefaultBinding || binding == PlatformGRSaiProductImageBinding
+}
+
+type PlatformGRSaiProductImageReader interface {
+	ReadPlatformGRSaiProductImage(ctx context.Context, org string) (ModelQualification, string, error)
+}
+
+func PlatformGRSaiProductImageScope() Scope {
+	return Scope{OrganizationID: credential.PlatformOwner, Capability: "ai.models.platform-product-image-grsai-option"}
 }
 
 type ProductImageDefaultReader interface {
@@ -54,4 +72,11 @@ func (r PlatformProductImageDefault) Validate() error {
 		return ErrInvalid
 	}
 	return nil
+}
+
+func (p Payload) PublishedProductImage(grsai bool) *PlatformProductImageDefault {
+	if grsai {
+		return p.PlatformGRSaiProductImage
+	}
+	return p.PlatformProductImageDefault
 }
