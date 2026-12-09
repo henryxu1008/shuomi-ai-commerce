@@ -50,6 +50,8 @@ type workbenchQuote struct {
 	admitProjectContentADK bool
 	sellingPointEvidence   json.RawMessage
 	dynamicTextCapacity    aicapability.TextCapacityEvidence
+	textAllocationVersion  string
+	frozenTextBudget       aicapability.TextBudgetRequest
 }
 
 func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Context, identity agent.ExecutionIdentity, ref agent.WorkbenchContextRef, key string, binding agent.Binding, send bool) (any, error) {

@@ -358,6 +358,27 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 
 					require.Equal(t, beforePlan+1, calls.Load(), "disabled execution must not call the provider")
 				}
+				if estimated {
+					// Confirm after the real Resource availability has moved in both directions.
+					// The mock transport still requires the originally quoted output on each call.
+					delta := int64(500_000)
+					if count == 2 {
+						delta = -delta
+					}
+					updateAvailable := func(delta int64) {
+						t.Helper()
+						require.NoError(t, owner.Exec(`UPDATE saas_organization_resource_buckets SET available=available+?
+							WHERE organization_id=? AND resource_type='ai_point'`, delta, workbenchScope.OrganizationID).Error)
+						require.NoError(t, owner.Exec(`UPDATE saas_member_ai_point_limits SET monthly_limit=monthly_limit+?
+							WHERE organization_id=? AND member_id=?`, delta, workbenchScope.OrganizationID, command.MemberID).Error)
+					}
+					updateAvailable(delta)
+					defer updateAvailable(-delta)
+					identity := agent.ExecutionIdentity{OrganizationID: workbenchScope.OrganizationID, ActorID: workbenchScope.ActorID, MemberID: command.MemberID}
+					currentPoints, err := chat.agent.availableAgentModelPoints(actor, identity)
+					require.NoError(t, err)
+					require.Equal(t, executionSnapshot.FrozenExecutionBudget.PointsRemaining+delta, currentPoints)
+				}
 				var task struct{ Task workbenchTaskView }
 				require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, 0, nil, 200), &task))
 				require.Equal(t, aiworkbench.TaskWaitingConfirmation, task.Task.State, task.Task.Reason)
@@ -368,6 +389,12 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				run, err := chat.taskProjectionReader().Read(actor, workbenchScope, storedTask)
 				require.NoError(t, err)
 				require.NotNil(t, run.Run)
+				if estimated {
+					scope := agent.Scope{OrganizationID: workbenchScope.OrganizationID, ActorID: workbenchScope.ActorID}
+					model, err := chat.agent.configuration.LoadSnapshot(actor, scope, run.Run.State.Request.ConfigurationSnapshotRef)
+					require.NoError(t, err)
+					require.Equal(t, executionSnapshot.FrozenExecutionBudget, model.FrozenTextBudget)
+				}
 				require.Equal(t, frozen.ContentSelection, run.Run.State.Request.ContentSelection)
 				require.True(t, run.Run.State.Request.ManualReviewOnly)
 				require.Equal(t, agent.RuntimeADKV1, run.Run.State.Request.RuntimeVersion)

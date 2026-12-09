@@ -51,7 +51,7 @@ func TestEstimatedTextQwenKeepsFullProductContext(t *testing.T) {
 func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgentDependencies, calls *atomic.Int32, estimated bool) {
 	t.Helper()
 	ctx, now := context.Background(), time.Now().UTC()
-	const organization, outputCap = "B", 260
+	const organization, outputCap = "B", 500
 	const model, channel = credential.OpenAIResponsesModel, credential.OfficialOpenAIChannel
 	plan, content := aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision
 	contentAnchor := settings.ContentTextPolicies[organization]

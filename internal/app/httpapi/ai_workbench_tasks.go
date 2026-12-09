@@ -91,7 +91,8 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 		return true
 	}
 	capacity, err := a.dynamicContentCapacity(ctx, scope.OrganizationID, current)
-	return err == nil && capacity == snapshot.DynamicTextCapacity
+	return err == nil && capacity == snapshot.DynamicTextCapacity &&
+		snapshot.TextAllocationVersion == aicapability.QualifiedTextAllocationV1
 }
 
 func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench.Scope, task aiworkbench.BusinessTask, includeDetails bool) (workbenchTaskView, error) {

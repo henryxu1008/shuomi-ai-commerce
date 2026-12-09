@@ -66,19 +66,20 @@ func (p *workbenchPlanner) dynamicPlanningBudget(ctx context.Context, identity a
 	if points <= 0 {
 		return aicapability.TextBudgetRequest{}, orgresource.ErrInsufficientBalance
 	}
-	tokens := route.Profile.MaximumPromptTokens + route.Profile.MaximumCompletionTokens
-	var modelCalls int
-	if route.TextCapacity.UsesEstimate() {
-		limits := p.agent.config.Limits
-		if !limits.Valid() || limits.Currency != route.Profile.Currency {
-			return aicapability.TextBudgetRequest{}, aiworkbench.ErrUnavailable
-		}
-		tokens, cost, modelCalls = limits.Tokens, limits.CostMicros, limits.ModelCalls
+	limits := p.agent.config.Limits
+	if !limits.Valid() || limits.Currency != route.Profile.Currency {
+		return aicapability.TextBudgetRequest{}, aiworkbench.ErrUnavailable
+	}
+	tokens := limits.Tokens
+	if !route.TextCapacity.UsesEstimate() {
+		tokens = min(tokens, route.Profile.MaximumPromptTokens+route.Profile.MaximumCompletionTokens)
+		cost = min(cost, limits.CostMicros)
+	} else {
+		cost = limits.CostMicros
 	}
 	return aicapability.TextBudgetRequest{
-		Capacity: route.TextCapacity, MinimumOutput: 128, DesiredOutput: 768,
-		TokensRemaining:     tokens,
-		CostMicrosRemaining: cost, PointsRemaining: points,
-		ModelCallsRemaining: modelCalls,
+		AllocationVersion: aicapability.QualifiedTextAllocationV1, Capacity: route.TextCapacity,
+		TokensRemaining: tokens, CostMicrosRemaining: cost, PointsRemaining: points,
+		ModelCallsRemaining: limits.ModelCalls,
 	}, nil
 }

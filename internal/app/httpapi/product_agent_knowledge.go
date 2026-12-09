@@ -192,6 +192,8 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	preview, _ := ctx.Value(workbenchQuoteKey{}).(workbenchQuote)
 	if preview.ref == workbench && preview.key == key && preview.binding == binding {
 		input.DynamicTextCapacity = preview.dynamicTextCapacity
+		input.TextAllocationVersion = preview.textAllocationVersion
+		input.FrozenTextBudget = preview.frozenTextBudget
 		if preview.generationLimits.Valid() {
 			input.Request.Limits = preview.generationLimits
 		}

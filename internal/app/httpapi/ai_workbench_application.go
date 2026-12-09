@@ -635,7 +635,8 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, err
 		}
-		snapshot := aicapability.TextProfileSnapshot{Profile: profile, Budget: dynamicBudget, TaskBudget: taskBudget, EstimateApproval: approval}
+		snapshot := aicapability.TextProfileSnapshot{Profile: profile, Budget: dynamicBudget, TaskBudget: taskBudget,
+			AllocationVersion: dynamicBudget.AllocationVersion, EstimateApproval: approval}
 		if approval != "" {
 			snapshot.Version = aicapability.AuthorizedTextBudgetVersion
 		}
@@ -688,6 +689,7 @@ func firstDescriptionPilotMessage(history []aiworkbench.Message, conversation st
 func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.PlanningCommand, history []aiworkbench.Message) (aiworkbench.PlanTerminal, error) {
 	modelSnapshot, snapshotErr := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
 	if ctx == nil || snapshotErr != nil || modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) || !time.Now().Before(command.Deadline) ||
+		modelSnapshot.Budget != (aicapability.TextBudgetRequest{}) && modelSnapshot.AllocationVersion != aicapability.QualifiedTextAllocationV1 ||
 		modelSnapshot.Budget.Capacity.UsesEstimate() && modelSnapshot.Version != aicapability.AuthorizedTextBudgetVersion {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
@@ -852,7 +854,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if err != nil || prepared.Quote.InputHash != command.InputHash {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
-	if modelSnapshot.Version == aicapability.WorkbenchTaskBudgetVersion || modelSnapshot.Budget.Capacity.UsesEstimate() {
+	if modelSnapshot.Version == aicapability.WorkbenchTaskBudgetVersion || modelSnapshot.AllocationVersion == aicapability.QualifiedTextAllocationV1 {
 		checkBudget := func() error {
 			current := textTaskBudget(p.agent.config.Limits, profile)
 			if !current.Covers(prepared.Quote) {
@@ -1056,6 +1058,9 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		}
 	}
 	model := aicapability.TextProfileSnapshot{Profile: profile, Capacity: contentCapacity}
+	if contentCapacity != (aicapability.TextCapacityEvidence{}) {
+		model.AllocationVersion = aicapability.QualifiedTextAllocationV1
+	}
 	if model.Capacity.UsesEstimate() {
 		if planned.Version != aicapability.AuthorizedTextBudgetVersion || !planned.Budget.Capacity.UsesEstimate() || c.FrozenScope == nil || c.WorkScope.TemplateID != "" || c.WorkScope.KnowledgeBaseID != "" {
 			return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
@@ -1065,11 +1070,12 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 			return aiworkbench.ExecutionProposal{}, err
 		}
 		identity := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
-		quote, _, err := p.agent.estimateContentDecision(ctx, identity, binding, selection, goal, workContext, model, limits)
+		quote, budget, _, err := p.agent.estimateContentDecision(ctx, identity, binding, selection, goal, workContext, model, limits)
 		if err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
 		model.Version = aicapability.AuthorizedTextBudgetVersion
+		model.FrozenExecutionBudget = budget
 		model.EstimateApproval = quote.ApprovalDigest
 		model.EstimatedMicropoints = quote.Estimate.EstimatedMicropoints
 		model.MaximumMicropoints = quote.Estimate.CustomerMicropoints
@@ -1248,7 +1254,8 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	profile := modelSnapshot.Profile
 	if modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) {
 		current, capacityErr := a.dynamicContentCapacity(ctx, i.TenantID, profile)
-		if scheduledExecutionContext(ctx) || capacityErr != nil || current != modelSnapshot.Capacity {
+		if scheduledExecutionContext(ctx) || capacityErr != nil || current != modelSnapshot.Capacity ||
+			modelSnapshot.AllocationVersion != aicapability.QualifiedTextAllocationV1 {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
 	}
@@ -1360,7 +1367,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		quote, evidence, err := a.estimateContentDecision(ctx, identity, binding, p.ContentSelection, p.GoalSummary, workContext, modelSnapshot, limits)
+		quote, _, evidence, err := a.estimateContentDecision(ctx, identity, binding, p.ContentSelection, p.GoalSummary, workContext, modelSnapshot, limits)
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
@@ -1384,6 +1391,8 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			ref: p.WorkbenchContextRef, key: key, binding: binding, checkInitialPoints: checkPoints,
 			sellingPointEvidence: sellingPointEvidence, admitProjectContentADK: admitADK,
 			dynamicTextCapacity:   modelSnapshot.Capacity,
+			textAllocationVersion: modelSnapshot.AllocationVersion,
+			frozenTextBudget:      modelSnapshot.FrozenExecutionBudget,
 			estimatedTextApproval: estimateApproval,
 			budgetVersion:         budgetVersion,
 			generationLimits:      limits,

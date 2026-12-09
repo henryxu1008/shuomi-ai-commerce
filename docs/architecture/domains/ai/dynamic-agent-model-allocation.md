@@ -1,6 +1,6 @@
 # 智能体模型调用的动态预算
 
-**Design Basis：Independent Architecture。状态：NOT_READY。** 执行 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)。现状基线 `5b40deb524b4bcdbcb1ef1e5ae4335472182254d`。沿[事实边界](../../project-boundaries.md)、[AI Capability](ai-capability-platform.md)、[授权内执行](agent-authorized-budget-execution.md)、[单次模型预算](dynamic-text-budget.md)和[任务余量](workbench-task-model-budget.md)。
+**Design Basis：Independent Architecture。** 首个增量经独立复核达到 IMPLEMENTATION_READY，其余用途仍为 NOT_READY。 执行 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)。现状基线 `5b40deb524b4bcdbcb1ef1e5ae4335472182254d`。沿[事实边界](../../project-boundaries.md)、[AI Capability](ai-capability-platform.md)、[授权内执行](agent-authorized-budget-execution.md)、[单次模型预算](dynamic-text-budget.md)和[任务余量](workbench-task-model-budget.md)。
 
 ## 用户结果与范围
 
@@ -45,3 +45,11 @@
 1. 新同一份冻结商品事实在不同合格容量、不同任务余额下得到不同请求上限。使用相同输入和模拟实际发送的单条卖点先复现 384，再断言容量 500 时发送 500，剩余 Token 或预算减少时随实际约束降低。增加不同 SKU 数与中英文全输入、原输出结构、超限不发送与重启回读的离线样本。达到 500 只证明没有旧分配截断，待审核结果须通过原业务校验。
 2. 正常入口层核对普通、项目、授权内直接执行，以及规划和生成的已耗、未决、结算、同键不同内容与 UNKNOWN。固定报价、参考价、估算和自有用量各用留存测试或最小隔离证据，原 Resource 记录对账。每个实际协议校对 SDK 报文、拒绝边界和最终模型用量。无付费试跑、渠道发布、实例变更或外部商品写入。
 3. 最终逐项核对表中仍可派发的每类入口及其可配置分支。旧业务固定值的静态引用必须能归入只读历史或核验探针，或在关闭前给出具体尚未替换的正常入口。代码、运行和未验证事项记在 Issue/PR。
+
+## 后续用途的证据缺口
+
+- 结构化普通规划的 2400/400 仍有正常入口。准备阶段只有在已有型号走短业务且未命中共享规划合同后，才尝试该派生版本。`SupportsBailianGeneralProductPlanning` 在发送前先用整份型号的 2400/400 作资格判断，超过时不能进入该版本。应分别确认普通入口依赖的原结构化回执、带多 SKU 的最终报文和资格窗口。可用同一个已发布共享规划合同与对应用途回执时，沿记录过的模型无关路径切换，待同一业务输入走通后才移除旧回执的派发。单纯放宽 `ValidRouteShape` 会把当前接入限制当成模型真实容量。旧描述、卖点及新项目方案仍分别有路由裁切、Profile 检查或输送前资格，避免只改其中一层。
+- 通用平台 Responses 核验数据在 `platform_responses.go` 仅注入 ChatPlan 和 ContentDecision。`QuoteText` 的动态路径也只接受这两个用途。其余用途应按已发布精确路由记录其实际 Schema、字节与计量边界，并沿 `SharedCatalog` 的用途键传给共用报价。店铺路由、ChatIntent、技能和新项目方案的现有传输均经过 `Executor`；待能力证明后才替换以整档型号容量拒绝启动的两套检查。店铺或权限原因的拒绝仍沿原合同。
+- 历史整档固定 Token 报价与仅记用量不是切换成本模式的理由。候选用已认证的硬能力约束完整输入，取当前任务余量拟合参数后，仍按原价目与预留函数计费。没有费率的自有渠道继续用原 Token 预留与实际用量，不能借平台价目伪造价格或借旧报价上限冒充已核验的上下文容量。历史固定价路线能够证明的发送范围可在原范围内收缩，需先明确用量映射和发送报文如何与有效上限绑定。
+- 定时计划的授权合计仍从原发生次数、冻结计划和可占用总量读回，执行节点分配不能据此重新获得整体额度。`prepareScheduledExecution` 目前重算并相等比对整档型号的点数授权，而且只直接解码 `ModelProfile`。迁移应在保留原授权身份和上限的前提下，用独立版本加载原 Profile、精确到每次发生的消耗与预留证据，验证同一发生键不会额外取得预留。对模型前后已有 UNKNOWN 的场景先查原账本。
+- 当前图片输入只有特定模型与明细级别判定，`SingleImagePromptTokenBound` 等代表已批准的每图保守计量，不是输出业务上限。按原合格图像身份和上界重新分配输出即可。没有能覆盖所用模型和图片明细配置的证据时，不用图片大小做 Token 估算。工具送回模型的结果，则将真实序列化作为下一轮输入沿当前 Run 扣减。

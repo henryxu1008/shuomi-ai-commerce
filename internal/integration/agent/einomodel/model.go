@@ -502,21 +502,32 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		AgentRunID: in.AgentRunID,
 		System:     system, Prompt: string(prompt), Profile: p.profile, EstimateApproval: snapshot.Request.EstimatedTextApproval}
 	if snapshot.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) {
-		if !m.content || !snapshot.DynamicTextCapacity.CurrentAt(time.Now()) || m.readAvailableTextPoints == nil ||
+		if snapshot.TextAllocationVersion != aicapability.QualifiedTextAllocationV1 ||
+			!m.content || !snapshot.DynamicTextCapacity.CurrentAt(time.Now()) || m.readAvailableTextPoints == nil ||
 			(!in.ContentSelection.DescriptionOnly() && !in.ContentSelection.TitleOnly() && !sharedSellingPoints) {
 			return p, agent.ErrUnavailable
 		}
-		points := frozenQuote.BudgetMicropoints
-		if frozenQuote.Reference == "" {
-			points, err = m.readAvailableTextPoints(p.ctx, identity)
+		if estimated {
+			frozen := snapshot.FrozenTextBudget
+			limits, spent := snapshot.Request.Limits, in.UsageBeforeDecision
+			if frozen.Capacity != snapshot.DynamicTextCapacity ||
+				!frozen.FitsRemaining(limits.Tokens-spent.Tokens, limits.CostMicros-spent.CostMicros, limits.ModelCalls-spent.ModelCalls) {
+				return p, aicapability.ErrTextBudgetInsufficient
+			}
+			p.text.Budget = frozen
+		} else {
+			points := frozenQuote.BudgetMicropoints
+			if frozenQuote.Reference == "" {
+				points, err = m.readAvailableTextPoints(p.ctx, identity)
+				if err != nil {
+					return p, err
+				}
+			}
+			p.text.Budget, err = ContentTextBudget(snapshot.DynamicTextCapacity, snapshot.Request.Limits,
+				in.UsageBeforeDecision, points, in.ContentSelection)
 			if err != nil {
 				return p, err
 			}
-		}
-		p.text.Budget, err = ContentTextBudget(snapshot.DynamicTextCapacity, snapshot.Request.Limits,
-			in.UsageBeforeDecision, points, in.ContentSelection)
-		if err != nil {
-			return p, err
 		}
 	}
 	p.quote, err = aicapability.QuoteText(p.text)

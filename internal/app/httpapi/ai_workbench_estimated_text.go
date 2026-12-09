@@ -39,6 +39,9 @@ func textTaskBudget(limits agent.Limits, profile aicapability.ModelProfile) aica
 // per-stage budget. Managed project provenance is a persisted binding, not a
 // check of whether the project is still in its planning state.
 func (a *aiWorkbenchApplication) checkPlanningTaskContract(ctx context.Context, command aiworkbench.PlanningCommand, planned aicapability.TextProfileSnapshot) error {
+	if planned.Budget != (aicapability.TextBudgetRequest{}) && planned.AllocationVersion != aicapability.QualifiedTextAllocationV1 {
+		return aiworkbench.ErrProposalStale
+	}
 	if planned.Version == aicapability.WorkbenchTaskBudgetVersion || planned.Budget.Capacity.UsesEstimate() ||
 		!workbenchTextTaskBudgetScope(command.FrozenScope, command.WorkScope, true) {
 		return nil
@@ -238,18 +241,29 @@ func authorizeTextBudget(version string, quote aicapability.TextQuote) (string, 
 }
 
 func (a *productAgentApplication) estimateContentDecision(ctx context.Context, identity agent.ExecutionIdentity, binding agent.Binding,
-	selection reviewproposal.ContentSelection, goal string, workContext any, model aicapability.TextProfileSnapshot, limits agent.Limits) (aicapability.TextQuote, json.RawMessage, error) {
+	selection reviewproposal.ContentSelection, goal string, workContext any, model aicapability.TextProfileSnapshot, limits agent.Limits) (aicapability.TextQuote, aicapability.TextBudgetRequest, json.RawMessage, error) {
 	evidence, err := a.workbenchCanonicalText(ctx, identity, binding)
 	if err != nil {
-		return aicapability.TextQuote{}, nil, err
+		return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, err
 	}
 	if limits.Currency != model.Profile.Currency {
-		return aicapability.TextQuote{}, nil, aiworkbench.ErrUnavailable
+		return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, aiworkbench.ErrUnavailable
 	}
-	budget, err := a.previewDynamicContentBudget(ctx, identity, model.Capacity, limits, selection)
-	if err != nil {
-		return aicapability.TextQuote{}, nil, err
+	budget := model.FrozenExecutionBudget
+	if budget == (aicapability.TextBudgetRequest{}) {
+		budget, err = a.previewDynamicContentBudget(ctx, identity, model.Capacity, limits, selection)
+		if err != nil {
+			return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, err
+		}
+	} else if !budget.FitsRemaining(limits.Tokens, limits.CostMicros, limits.ModelCalls) {
+		return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, aicapability.ErrTextBudgetInsufficient
 	}
 	quote, err := texteino.QuoteEstimatedInitialContent(identity, binding, model.Profile, selection, goal, workContext, evidence, budget)
-	return quote, evidence, err
+	if err == nil && model.EstimateApproval != "" &&
+		(quote.ApprovalDigest != model.EstimateApproval ||
+			quote.Estimate.EstimatedMicropoints != model.EstimatedMicropoints ||
+			quote.Estimate.CustomerMicropoints != model.MaximumMicropoints) {
+		err = aiworkbench.ErrProposalStale
+	}
+	return quote, budget, evidence, err
 }
