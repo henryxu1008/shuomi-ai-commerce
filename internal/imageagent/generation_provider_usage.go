@@ -26,8 +26,45 @@ func (f GenerationFact) HasSuccessProof() bool {
 	return f.State == GenerationSucceeded && (f.Intent.UsesProviderUsage() || f.Settlement.State == "committed") && f.Validate() == nil
 }
 
+// AsyncProductImageUsageReceipt projects the original task and any committed
+// enterprise charge for both initial staging and recovery.
+func (f GenerationFact) AsyncProductImageUsageReceipt() (SlotUsageReceipt, error) {
+	if !f.Intent.UsesAsyncProductImage() || !f.HasSuccessProof() {
+		return SlotUsageReceipt{}, ErrRevisionConflict
+	}
+	receipt := SlotUsageReceipt{Actual: UsageVector{Images: 1, ModelCalls: 1}, ProviderRequestIDs: []string{f.ProviderTask.ID}, CostBasis: UsageCostUnavailable}
+	if f.Intent.UsesPlatformGRSaiProductImage() {
+		receipt.Actual.CostMicros = aicapability.ReferenceImageCNYMicros(f.Settlement.Points)
+		receipt.CostBasis = UsageCostActual
+	}
+	return receipt, nil
+}
+
 func (i GenerationIntent) UsesProviderUsage() bool {
 	return i.BillingMode == aicapability.ModelUsageOnly
+}
+
+func (i GenerationIntent) UsesPlatformGRSaiProductImage() bool {
+	return i.imageQuote().UsesPlatformGRSaiProductImage()
+}
+
+func (i GenerationIntent) imageQuote() ImageGenerationQuote {
+	return ImageGenerationQuote{
+		Billing: i.Billing, Provider: i.Provider, Model: i.Model, Protocol: i.Protocol,
+		Resolution: i.Resolution, Quality: i.Quality, PriceVersion: i.PriceVersion, Points: i.Points,
+		RouteReference: i.RouteReference, CredentialReference: i.CredentialReference,
+		ConfigurationVersion: i.ConfigurationVersion, BillingMode: i.BillingMode,
+		ConnectionID: i.ConnectionID, ConfiguredMaximumReferences: i.ConfiguredMaximumReferences,
+	}
+}
+
+func (i GenerationIntent) UsesAsyncProductImage() bool {
+	return i.UsesProviderUsage() || i.UsesPlatformGRSaiProductImage()
+}
+
+func (f GenerationFact) ReleasesReservationWithoutOutput() bool {
+	return f.State == GenerationNoEffect ||
+		f.State == GenerationSupplierFailed && f.Intent.UsesPlatformGRSaiProductImage()
 }
 
 func (i GenerationIntent) validProviderUsage() bool {
@@ -43,7 +80,7 @@ func (f GenerationFact) RecordProviderTask(id string, acceptedAt time.Time) (Gen
 	if err := f.Validate(); err != nil {
 		return f, err
 	}
-	if !f.Intent.UsesProviderUsage() || !aicapability.ValidProductImageTaskID(id) || acceptedAt.IsZero() {
+	if !f.Intent.UsesAsyncProductImage() || !aicapability.ValidProductImageTaskID(id) || acceptedAt.IsZero() {
 		return f, ErrValidation
 	}
 	if f.ProviderTask.ID != "" {
@@ -63,7 +100,7 @@ func (f GenerationFact) RecordProviderFailure(id, status, digest string) (Genera
 	if err := f.Validate(); err != nil {
 		return f, err
 	}
-	if !f.Intent.UsesProviderUsage() || id == "" || f.ProviderTask.ID != id ||
+	if !f.Intent.UsesAsyncProductImage() || id == "" || f.ProviderTask.ID != id ||
 		!validProviderFailure(status, digest) {
 		return f, ErrValidation
 	}
@@ -95,6 +132,13 @@ func (f GenerationFact) recordProviderSuccess(success GenerationSuccess) (Genera
 }
 
 func (f GenerationFact) validProviderSuccess(success GenerationSuccess) bool {
+	if f.Intent.UsesPlatformGRSaiProductImage() {
+		return f.ProviderTask.ID != "" && success.ResponseID == f.ProviderTask.ID &&
+			(success.RequestID == "" || success.RequestID == f.ProviderTask.ID) &&
+			success.ResultURL != "" && success.ProviderImageCount == 0 &&
+			success.BillableUsage.MappingVersion == aicapability.GRSaiImageCountV1 &&
+			success.BillableUsage.Validate() == nil && !success.UsageKnown && validGenerationSuccess(success)
+	}
 	return f.ProviderTask.ID != "" && success.ResponseID == f.ProviderTask.ID && success.ProviderImageCount == 1 &&
 		success.BillableUsage == (aicapability.BillableModelUsage{}) && !success.UsageKnown &&
 		success.InputTokens == 0 && success.OutputTokens == 0 && success.TotalTokens == 0 && validGenerationSuccess(success)
@@ -104,9 +148,17 @@ func validProviderFailure(status, digest string) bool {
 	return (status == "failed" || status == "violation") && generationDigest(digest)
 }
 
-func (f GenerationFact) validateProviderUsage() error {
-	if f.Reservation != (GenerationReservationReceipt{}) || f.Settlement != (GenerationSettlementReceipt{}) ||
-		f.ObservedOverage != (GenerationSuccess{}) || f.ProviderOutputInvalid && f.State != GenerationSucceeded {
+func (f GenerationFact) validateAsyncProductImage() error {
+	if f.ObservedOverage != (GenerationSuccess{}) || f.ProviderOutputInvalid && f.State != GenerationSucceeded {
+		return ErrValidation
+	}
+	if f.Intent.UsesProviderUsage() {
+		if f.Reservation != (GenerationReservationReceipt{}) || f.Settlement != (GenerationSettlementReceipt{}) {
+			return ErrValidation
+		}
+	} else if (f.Reservation != (GenerationReservationReceipt{}) && !f.matchesReceipt(f.Reservation)) ||
+		(f.State != GenerationPrepared && f.State != GenerationNoEffect && f.Reservation.ReservationID == "") ||
+		(f.Settlement != (GenerationSettlementReceipt{}) && !f.matchesSettlement(f.Settlement)) {
 		return ErrValidation
 	}
 	task := f.ProviderTask

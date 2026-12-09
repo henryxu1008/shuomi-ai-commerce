@@ -126,7 +126,7 @@ func (r *GormImageGenerationRepository) FinalizeImageGeneration(ctx context.Cont
 	if err != nil {
 		return imageagent.GenerationSettlementReceipt{}, err
 	}
-	if fact.State != imageagent.GenerationSucceeded && fact.State != imageagent.GenerationNoEffect {
+	if fact.State != imageagent.GenerationSucceeded && !fact.ReleasesReservationWithoutOutput() {
 		return imageagent.GenerationSettlementReceipt{}, orgresource.ErrOwnerNotTerminal
 	}
 	actual := int64(0)
@@ -180,7 +180,7 @@ func (r *GormImageGenerationRepository) FinalizeImageGeneration(ctx context.Cont
 			if !matchesImageReservation(fact, reservation) || reservation.State != string(orgresource.ReservationReserved) {
 				return orgresource.ErrInvalidOwnerProof
 			}
-			if fact.State == imageagent.GenerationSucceeded && fact.Reservation != receipt {
+			if fact.State != imageagent.GenerationNoEffect && fact.Reservation != receipt {
 				return orgresource.ErrInvalidOwnerProof
 			}
 			counter, err := lockMemberMonth(tx, id.TenantID, reservation.MemberID, *reservation.MemberMonthStart)

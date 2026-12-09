@@ -17,10 +17,10 @@ import (
 )
 
 func main() {
-	target := flag.String("target", "", "fixed target: run, review, project-stops, invocation-provider-rejection, invocation-billing-mode, managed-model-channels, owned-grsai-product-image, owned-toapis-product-image, platform-grsai-text, platform-openai-text, or platform-bailian-text")
+	target := flag.String("target", "", "fixed target: run, review, project-stops, invocation-provider-rejection, invocation-billing-mode, managed-model-channels, owned-grsai-product-image, owned-toapis-product-image, platform-grsai-product-image, platform-grsai-text, platform-openai-text, or platform-bailian-text")
 	flag.Parse()
 	env := "PRODUCT_AGENT_SCHEMA_DSN"
-	if flag.NArg() != 0 || (*target != "run" && *target != "review" && *target != "project-stops" && *target != "invocation-provider-rejection" && *target != "invocation-billing-mode" && *target != "managed-model-channels" && *target != "owned-grsai-product-image" && *target != "owned-toapis-product-image" && *target != "platform-grsai-text" && *target != "platform-openai-text" && *target != "platform-bailian-text") {
+	if flag.NArg() != 0 || (*target != "run" && *target != "review" && *target != "project-stops" && *target != "invocation-provider-rejection" && *target != "invocation-billing-mode" && *target != "managed-model-channels" && *target != "owned-grsai-product-image" && *target != "owned-toapis-product-image" && *target != "platform-grsai-product-image" && *target != "platform-grsai-text" && *target != "platform-openai-text" && *target != "platform-bailian-text") {
 		fmt.Fprintln(os.Stderr, "requires a supported --target, see --help")
 		os.Exit(2)
 	}
@@ -66,6 +66,8 @@ func main() {
 		result, err = productagentruntime.PreparePlatformBailianText(ctx, db)
 	} else if *target == "platform-openai-text" {
 		result, err = productagentruntime.PreparePlatformOpenAIText(ctx, db)
+	} else if *target == "platform-grsai-product-image" {
+		result, err = productagentruntime.PreparePlatformGRSaiProductImage(ctx, db)
 	} else if *target == "platform-grsai-text" {
 		result, err = productagentruntime.PreparePlatformGRSaiText(ctx, db)
 	} else if *target == "invocation-provider-rejection" {

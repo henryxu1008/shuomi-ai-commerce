@@ -99,7 +99,7 @@ func (r *gormRepository) RecordGenerationProviderFailure(ctx context.Context, in
 
 func (r *gormRepository) RecordInvalidGenerationProviderOutput(ctx context.Context, intent imageagent.GenerationIntent, proof string) (imageagent.GenerationFact, error) {
 	return r.mutateGenerationFactWithEffect(ctx, intent, true, func(fact *imageagent.GenerationFact, row slotExternalEffectV3Record) (imageagent.GenerationFact, error) {
-		if !intent.UsesProviderUsage() || fact.State != imageagent.GenerationSucceeded || fact.TerminalProofDigest() != proof ||
+		if !intent.UsesAsyncProductImage() || !fact.HasSuccessProof() || fact.TerminalProofDigest() != proof ||
 			row.StagingManifestFingerprint != "" {
 			return *fact, imageagent.ErrRevisionConflict
 		}

@@ -14,7 +14,7 @@ import styles from "./model-route-pricing.module.css";
 
 const definitiveFailures=new Set(["INVALID","FORBIDDEN","CONFLICT","NEEDS_CONFIGURATION","CHANNEL_LIMIT","NOT_FOUND","AUTHENTICATION_REQUIRED","PERMISSION_DENIED","ORGANIZATION_ACCESS_REVOKED","ORGANIZATION_ACCESS_DENIED","ORGANIZATION_SUSPENDED","ORGANIZATION_SELECTION_REQUIRED","ORGANIZATION_CONTEXT_CHANGED","IDENTITY_CONTEXT_CHANGED"]);
 function isProductImageChannel(template?:string){return template==="grsai-product-image-v1"||template==="toapis-product-image-v1"}
-const names={"openai-mini-v1":"OpenAI 官方","openai-compatible-mini-v1":"OpenAI-compatible","grsai-product-image-v1":"GRSai 商品图片","toapis-product-image-v1":"ToAPIs 商品图片","grsai-responses-v1":"GRSai 文本","openai-responses-v1":"OpenAI 官方文本","bailian-responses-v1":"阿里云百炼文本"};
+const names={"openai-mini-v1":"OpenAI 官方","openai-compatible-mini-v1":"OpenAI-compatible","grsai-product-image-v1":"GRSai 商品图片","platform-grsai-product-image-v1":"平台 GRSai 商品图片","toapis-product-image-v1":"ToAPIs 商品图片","grsai-responses-v1":"GRSai 文本","openai-responses-v1":"OpenAI 官方文本","bailian-responses-v1":"阿里云百炼文本"};
 type Props={
  scope:ModelRouteScope;
  memberId:string;

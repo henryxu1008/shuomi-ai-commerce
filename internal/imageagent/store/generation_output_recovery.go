@@ -152,9 +152,16 @@ func (r *gormRepository) RecoverGenerationStaging(ctx context.Context, reservati
 				receipt.ProviderRequestIDs = []string{fact.Success.RequestID}
 			}
 			expectedCost := int64(0)
-			if intent.Billing.OfficialTariff.IsReferenceImageEstimate() {
+			switch {
+			case intent.Billing.OfficialTariff.IsReferenceImageEstimate():
 				expectedCost = aicapability.ReferenceImageCNYMicros(intent.Points)
 				receipt.ProviderRequestIDs = []string{fact.Success.ResultDigest}
+			case intent.UsesPlatformGRSaiProductImage():
+				expectedCost = aicapability.ReferenceImageCNYMicros(intent.Points)
+				receipt, err = fact.AsyncProductImageUsageReceipt()
+				if err != nil {
+					return err
+				}
 			}
 			if current.Quote.Maximum.Images != 1 || current.Quote.Maximum.ModelCalls != 1 || current.Quote.Maximum.CostMicros != expectedCost {
 				return imageagent.ErrRevisionConflict

@@ -139,10 +139,18 @@ func NewGenerationFact(intent GenerationIntent) (GenerationFact, error) {
 		}
 		return GenerationFact{Version: 4, Intent: intent, IntentID: generationHash(intent.Identity), Fingerprint: generationHash(intent), State: GenerationPrepared}, nil
 	}
+	if intent.UsesPlatformGRSaiProductImage() {
+		if !intent.imageQuote().Valid() || intent.LimitVersion <= 0 || !validGenerationMonth(intent.MonthStart) ||
+			intent.InputProtocol != ImageSetSchema || !generationDigest(intent.InputDigest) ||
+			!validImageSetPromptVersion(intent.PromptVersion) {
+			return GenerationFact{}, ErrValidation
+		}
+		return GenerationFact{Version: 5, Intent: intent, IntentID: generationHash(intent.Identity), Fingerprint: generationHash(intent), State: GenerationPrepared}, nil
+	}
 	if intent.BillingMode != "" || intent.ConnectionID != "" || intent.ConfiguredMaximumReferences != 0 || strings.TrimSpace(intent.PriceVersion) != intent.PriceVersion || intent.PriceVersion == "" || len(intent.PriceVersion) > 192 ||
 		!validImageBilling(intent.Billing, intent.Model, intent.PriceVersion, intent.Points) || intent.Points <= 0 || intent.LimitVersion <= 0 ||
 		!validGenerationRoute(intent.Provider, intent.Model, intent.Protocol) || intent.Quality != GenerationRouteQuality(intent.Provider, intent.Model, intent.Protocol) ||
-		intent.MonthStart.IsZero() || intent.MonthStart != time.Date(intent.MonthStart.UTC().Year(), intent.MonthStart.UTC().Month(), 1, 0, 0, 0, 0, time.UTC) {
+		!validGenerationMonth(intent.MonthStart) {
 		return GenerationFact{}, ErrValidation
 	}
 	version := 1
@@ -170,6 +178,10 @@ func NewGenerationFact(intent GenerationIntent) (GenerationFact, error) {
 	}
 	return GenerationFact{Version: version, Intent: intent, IntentID: generationHash(intent.Identity), Fingerprint: generationHash(intent), State: GenerationPrepared}, nil
 }
+func validGenerationMonth(month time.Time) bool {
+	return !month.IsZero() && month == time.Date(month.UTC().Year(), month.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
 func (f GenerationFact) BindReservation(receipt GenerationReservationReceipt) (GenerationFact, error) {
 	if err := f.Validate(); err != nil {
 		return f, err
@@ -229,7 +241,7 @@ func (f GenerationFact) RecordSuccess(success GenerationSuccess) (GenerationFact
 	if err := f.Validate(); err != nil {
 		return f, err
 	}
-	if f.Intent.UsesProviderUsage() {
+	if f.Intent.UsesAsyncProductImage() {
 		return f.recordProviderSuccess(success)
 	}
 	if success.ProviderImageCount != 0 {
@@ -273,8 +285,8 @@ func (f GenerationFact) Validate() error {
 	if err != nil || f.Version != base.Version || f.IntentID != base.IntentID || f.Fingerprint != base.Fingerprint {
 		return ErrValidation
 	}
-	if f.Intent.UsesProviderUsage() {
-		return f.validateProviderUsage()
+	if f.Intent.UsesAsyncProductImage() {
+		return f.validateAsyncProductImage()
 	}
 	if f.ProviderTask != (GenerationProviderTask{}) || f.ProviderOutputInvalid || f.Success.ProviderImageCount != 0 || f.ObservedOverage.ProviderImageCount != 0 {
 		return ErrValidation
@@ -327,7 +339,7 @@ func (f GenerationFact) BindSettlement(receipt GenerationSettlementReceipt) (Gen
 	return f, nil
 }
 func (f GenerationFact) TerminalProofDigest() string {
-	if f.Intent.UsesProviderUsage() {
+	if f.Intent.UsesAsyncProductImage() {
 		return f.providerUsageProofDigest()
 	}
 	if f.State != GenerationSucceeded && f.State != GenerationNoEffect {
@@ -347,7 +359,7 @@ func (f GenerationFact) matchesSettlement(r GenerationSettlementReceipt) bool {
 		actual, err := f.Intent.Billing.ActualMicropoints(f.Intent.Model, f.Success.BillableUsage)
 		return err == nil && r.Points == actual && r.State == "committed" && r.ReservationID == f.Reservation.ReservationID
 	}
-	if f.State != GenerationNoEffect || r.Points != 0 {
+	if !f.ReleasesReservationWithoutOutput() || r.Points != 0 {
 		return false
 	}
 	if f.Reservation.ReservationID != "" {

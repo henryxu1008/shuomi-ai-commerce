@@ -125,7 +125,7 @@ func hasProductImageOption(ctx context.Context, quotes imageagent.ImageSetQuoteR
 		if option.Route == nil || !option.Route.Valid() {
 			continue
 		}
-		if platform && option.Route.BindingID == d.PlatformProductImageDefaultBinding && option.Points > 0 ||
+		if platform && d.IsPlatformProductImageBinding(option.Route.BindingID) && option.Points > 0 ||
 			!platform && option.UnitVersion == agentconfig.ProviderImageUsageUnit {
 			return true
 		}

@@ -1,6 +1,8 @@
 package aicapability
 
 const (
+	GRSaiPlatformImageChannel                  = "grsai-platform-product-image"
+	GRSaiImageCountV1                          = "grsai-images-count-v1"
 	GRSaiProductImageModel                     = "gpt-image-2.6"
 	GRSaiFlareProductImageModel                = "gpt-image-2.5-flare"
 	GRSaiProductImageProtocol                  = "grsai-product-image-async-v1"
