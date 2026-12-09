@@ -1,6 +1,6 @@
 # 商品生图成员读取工作设置
 
-[#1711](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1711) · Independent Architecture · 待独立复核
+[#1711](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1711) · Independent Architecture · IMPLEMENTATION_READY
 
 ## 用户结果与依据
 
