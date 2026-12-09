@@ -31,6 +31,7 @@ type ImageAdmission struct {
 type Definition struct {
 	CredentialOwner                  string             `json:"-"`
 	OptionalProjectPlan              bool               `json:"-"`
+	RequireProjectPlanEstimate       bool               `json:"-"`
 	ProductPlanningReady             bool               `json:"-"`
 	ProjectSellingPointsPublished    bool               `json:"-"`
 	ProjectSellingPointsProofVersion string             `json:"-"`
@@ -59,22 +60,27 @@ type Definition struct {
 	MaximumMicropoints int64 `json:"maximumMicropoints,omitempty"`
 }
 type Catalog struct {
-	definitions          map[d.Scope]map[string]Definition
-	optionalProjectPlans map[d.Scope]bool
+	definitions           map[d.Scope]map[string]Definition
+	optionalProjectPlans  map[d.Scope]bool
+	estimatedProjectPlans map[d.Scope]bool
 }
 
 func NewCatalog(defs []Definition) (*Catalog, error) {
 	if len(defs) > 128 {
 		return nil, d.ErrInvalid
 	}
-	c := &Catalog{definitions: map[d.Scope]map[string]Definition{}, optionalProjectPlans: map[d.Scope]bool{}}
+	c := &Catalog{definitions: map[d.Scope]map[string]Definition{},
+		optionalProjectPlans: map[d.Scope]bool{}, estimatedProjectPlans: map[d.Scope]bool{}}
 	for _, def := range defs {
 		if def.OptionalProjectPlan && def.Scope.Capability != string(aicapability.OperationAIWorkbenchProjectPlan) ||
-			c.definitions[def.Scope] != nil && def.OptionalProjectPlan != c.optionalProjectPlans[def.Scope] {
+			def.RequireProjectPlanEstimate && !def.OptionalProjectPlan ||
+			c.definitions[def.Scope] != nil && (def.OptionalProjectPlan != c.optionalProjectPlans[def.Scope] ||
+				def.RequireProjectPlanEstimate != c.estimatedProjectPlans[def.Scope]) {
 			return nil, d.ErrInvalid
 		}
 		if def.OptionalProjectPlan {
 			c.optionalProjectPlans[def.Scope] = true
+			c.estimatedProjectPlans[def.Scope] = def.RequireProjectPlanEstimate
 		}
 		if def.ManufacturerModel != "" && !d.ValidFact(def.ManufacturerModel, 128) {
 			return nil, d.ErrInvalid
@@ -91,7 +97,7 @@ func NewCatalog(defs []Definition) (*Catalog, error) {
 			def.Text = &p
 			id = p.Profile.ClientName
 			if governed.IsBailianPilotPolicy(p.Profile.AdapterPolicyVersion) || p.Profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy ||
-				p.Profile.AdapterPolicyVersion == aicapability.BailianOptionalProjectPlanPolicy ||
+				aicapability.IsBailianOrdinaryProjectPlanPolicy(p.Profile.AdapterPolicyVersion) ||
 				p.Profile.AdapterPolicyVersion == aicapability.BailianSkillAuthoringJSONPolicy ||
 				!governed.ValidRouteShape(p.ShapeProfile(), aicapability.Operation(def.Scope.Capability)) || def.MaximumCostMicros <= 0 {
 				return nil, d.ErrInvalid

@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
@@ -31,6 +32,7 @@ const projectPlanPilotSystem = `Draft an editable project plan in the user's lan
 type workbenchProjectPlanning struct {
 	routes   *governed.OrganizationRouteResolver
 	executor *governed.Executor
+	agent    *productAgentApplication
 }
 
 type projectPlanView struct {
@@ -51,6 +53,7 @@ func (a *aiWorkbenchApplication) attachProjectPlanning(ctx context.Context) erro
 	}
 	a.projectPlanning = &workbenchProjectPlanning{
 		routes: routes,
+		agent:  a.agent,
 		executor: &governed.Executor{
 			Ledger: cfg.Ledger, AuthorizeInvocation: a.agent.AuthorizeModelInvocation,
 			Logger: cfg.TextLogger, Admission: a.agent.textAdmission, Resolve: routes.Resolve, BaseTransport: cfg.TextTransport,
@@ -129,27 +132,33 @@ func projectDraftID(scope aiworkbench.Scope, conversation, key string) string {
 }
 
 func (p *workbenchProjectPlanning) profile(ctx context.Context, org string) (aicapability.ModelProfile, error) {
+	route, err := p.route(ctx, org)
+	return route.Profile, err
+}
+
+func (p *workbenchProjectPlanning) route(ctx context.Context, org string) (governed.QualifiedRoute, error) {
 	route, err := p.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: projectPlanOperation})
 	profile := route.Profile
 	wantPrompt := pc.PlanPromptVersion
 	if _, pilot := ctx.Value(projectPlanPilotScopeKey{}).(projectPlanPilotRequest); pilot {
 		if profile.AdapterPolicyVersion != governed.BailianProjectPlanPilotPolicy {
-			return aicapability.ModelProfile{}, aiworkbench.ErrUnavailable
+			return governed.QualifiedRoute{}, aiworkbench.ErrUnavailable
 		}
 		wantPrompt = pc.PlanPilotPromptVersion
 	}
 	if err != nil || profile.PromptVersion != wantPrompt || profile.OutputSchemaVersion != pc.PlanSchemaVersion ||
 		profile.MaximumCompletionTokens > 4096 || profile.MaximumOutputBytes > pc.PlanMaxBytes || profile.DeadlineBound > 90*time.Second {
-		return aicapability.ModelProfile{}, aiworkbench.ErrUnavailable
+		return governed.QualifiedRoute{}, aiworkbench.ErrUnavailable
 	}
-	return profile, nil
+	return route, nil
 }
 
 func (p *workbenchProjectPlanning) quote(ctx context.Context, scope aiworkbench.Scope, row wbstore.ProjectPlanDraft) (aicapability.TextInputIdentity, aicapability.TextQuote, int64, error) {
-	profile, err := p.profile(ctx, scope.OrganizationID)
+	route, err := p.route(ctx, scope.OrganizationID)
 	if err != nil {
 		return aicapability.TextInputIdentity{}, aicapability.TextQuote{}, 0, err
 	}
+	profile := route.Profile
 	payload, _ := json.Marshal(struct {
 		Requirement string `json:"requirement"`
 	}{row.Requirement})
@@ -162,6 +171,12 @@ func (p *workbenchProjectPlanning) quote(ctx context.Context, scope aiworkbench.
 		InvocationID: row.InvocationID, Operation: projectPlanOperation, Profile: profile,
 		System: system, Prompt: string(payload),
 	}
+	if profile.SupportsWorkbenchProjectPlanEstimate(projectPlanOperation) {
+		input.TaskBudget, input.Budget, err = p.estimatedBudget(ctx, scope, row.MemberID, route)
+		if err != nil {
+			return input, aicapability.TextQuote{}, 0, err
+		}
+	}
 	quote, err := aicapability.QuoteText(input)
 	if err != nil {
 		return input, quote, 0, err
@@ -169,8 +184,38 @@ func (p *workbenchProjectPlanning) quote(ctx context.Context, scope aiworkbench.
 	if quote.BillingMode == aicapability.ModelUsageOnly {
 		return input, quote, 0, nil
 	}
+	if quote.Estimate.AllocationVersion == aicapability.WorkbenchProjectPlanEstimateV1 {
+		input.EstimateApproval = quote.ApprovalDigest
+		return input, quote, quote.Estimate.CustomerMicropoints, nil
+	}
 	points, err := profile.OfficialTariff.ReserveTextMicropoints(quote.MaximumTokens-profile.MaximumCompletionTokens, profile.MaximumCompletionTokens)
 	return input, quote, points, err
+}
+
+func (p *workbenchProjectPlanning) estimatedBudget(ctx context.Context, scope aiworkbench.Scope, member string, route governed.QualifiedRoute) (aicapability.TextTaskBudget, aicapability.TextBudgetRequest, error) {
+	var allowance aicapability.TextBudgetRequest
+	if !route.WorkbenchProjectPlanEstimateReady(time.Now()) || p.agent == nil {
+		return aicapability.TextTaskBudget{}, allowance, aiworkbench.ErrUnavailable
+	}
+	task := textTaskBudget(p.agent.config.Limits, route.Profile)
+	if !task.ValidFor(route.Profile) {
+		return task, allowance, aicapability.ErrTextBudgetInsufficient
+	}
+	points, err := p.agent.availableAgentModelPoints(ctx, agent.ExecutionIdentity{
+		OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
+	})
+	if pointsUnavailable(err) || err == nil && points <= 0 {
+		return task, allowance, aicapability.ErrTextBudgetInsufficient
+	}
+	if err != nil {
+		return task, allowance, err
+	}
+	allowance = aicapability.TextBudgetRequest{
+		AllocationVersion: aicapability.WorkbenchProjectPlanEstimateV1, Capacity: route.TextCapacity,
+		TokensRemaining: task.Tokens, CostMicrosRemaining: min(task.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros),
+		ModelCallsRemaining: task.ModelCalls, PointsRemaining: min(points, route.TextPurposeSpendLimits.MaximumMicropoints),
+	}
+	return task, allowance, nil
 }
 
 func (a *aiWorkbenchApplication) generateProjectPlan(ctx context.Context, scope aiworkbench.Scope, conversation, member, key, requirement string) (wbstore.ProjectPlanDraft, error) {
@@ -210,24 +255,31 @@ func (a *aiWorkbenchApplication) generateProjectPlan(ctx context.Context, scope 
 	}
 	input, quote, points, err := a.projectPlanning.quote(ctx, scope, row)
 	inputLimited := errors.Is(err, aicapability.ErrTextInputLimit)
-	if err != nil && !inputLimited {
+	budgetLimited := errors.Is(err, aicapability.ErrTextBudgetInsufficient)
+	if err != nil && !inputLimited && !budgetLimited {
 		return row, aiworkbench.ErrUnavailable
 	}
 	row.Deadline, row.ExpiresAt = now.Add(input.Profile.DeadlineBound), now.Add(input.Profile.DeadlineBound)
-	if inputLimited {
+	if inputLimited || budgetLimited {
 		// Commit the unsent receipt under the original key. If a concurrent
 		// attempt has already won this key, return its existing draft instead.
 		row.State = wbstore.PlanNotSent
 		row.ProfileDigest, _ = input.Profile.Digest()
-		return a.store.BeginProjectPlan(ctx, scope, row)
+		if budgetLimited {
+			raw, _ := json.Marshal([]string{"project-plan-budget-not-sent-v1", row.ID, row.MemberID, row.Requirement})
+			digest := sha256.Sum256(raw)
+			row.InputHash = hex.EncodeToString(digest[:])
+		}
+		row, _, err = a.store.BeginProjectPlan(ctx, scope, row)
+		return row, err
 	}
 	row.InputHash, row.ProfileDigest, row.MaximumPoints = quote.InputHash, quote.ProfileDigest, points
-	row, err = a.store.BeginProjectPlan(ctx, scope, row)
+	row, created, err := a.store.BeginProjectPlan(ctx, scope, row)
 	if err != nil {
 		return row, err
 	}
-	if row.InputHash != quote.InputHash || row.ProfileDigest != quote.ProfileDigest || row.MaximumPoints != points {
-		return row, aiworkbench.ErrProposalStale
+	if !created {
+		return a.recoverProjectPlan(ctx, scope, row, false)
 	}
 	won, err := a.store.ClaimProjectPlan(ctx, scope, row)
 	if err != nil {
@@ -242,6 +294,10 @@ func (a *aiWorkbenchApplication) generateProjectPlan(ctx context.Context, scope 
 		current, err := a.projectPlanConversation(gateCtx, scope, conversation, true)
 		if err != nil || current != member {
 			return aiworkbench.ErrNotFound
+		}
+		if quote.Estimate.AllocationVersion == aicapability.WorkbenchProjectPlanEstimateV1 &&
+			!textTaskBudget(a.agent.config.Limits, input.Profile).Covers(quote) {
+			return aicapability.ErrTextBudgetInsufficient
 		}
 		return nil
 	}

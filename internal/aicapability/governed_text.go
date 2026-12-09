@@ -267,8 +267,11 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	miniTextSkill := input.ChatTextSkill && input.Operation == OperationAIWorkbenchChatPlan &&
 		input.Budget.AllocationVersion == MiniTextAllocationV1 && input.Profile.SupportsMiniTextAllocation()
 	workbenchSkillBudget := input.Budget.AllocationVersion == WorkbenchSkillEstimateV1
+	projectPlanBudget := input.Budget.AllocationVersion == WorkbenchProjectPlanEstimateV1
 	if workbenchSkillBudget && (!input.Profile.SupportsWorkbenchSkillEstimate(input.Operation) ||
-		!input.Budget.validWorkbenchSkillEstimate(input.Profile, input.TaskBudget)) ||
+		!input.Budget.validWorkbenchEstimate(input.Profile, input.TaskBudget)) ||
+		projectPlanBudget != input.Profile.SupportsWorkbenchProjectPlanEstimate(input.Operation) ||
+		projectPlanBudget && !input.Budget.validWorkbenchEstimate(input.Profile, input.TaskBudget) ||
 		input.TaskBinding != "" && (!workbenchSkillBudget || !validTextDigest(input.TaskBinding)) {
 		return TextQuote{}, ErrTextEnvelope
 	}
@@ -279,8 +282,8 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if input.TaskBudget != (TextTaskBudget{}) &&
-		(!chatImageBudget && !imageAnalysisBudget && !workbenchSkillBudget && (input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || len(input.Images) != 0) ||
-			input.Budget.Capacity.UsesEstimate() && !workbenchSkillBudget || !input.TaskBudget.ValidFor(input.Profile) ||
+		(!chatImageBudget && !imageAnalysisBudget && !workbenchSkillBudget && !projectPlanBudget && (input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || len(input.Images) != 0) ||
+			input.Budget.Capacity.UsesEstimate() && !workbenchSkillBudget && !projectPlanBudget || !input.TaskBudget.ValidFor(input.Profile) ||
 			input.ChatTextSkill && !miniTextSkill || input.Image != nil && !imageAnalysisBudget) {
 		return TextQuote{}, ErrTextEnvelope
 	}
@@ -366,7 +369,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		wireBound += len(format)
 	}
 	if format := BailianProjectPlanFormat(input.Profile.AdapterPolicyVersion); format != "" {
-		if input.Profile.AdapterPolicyVersion == BailianOptionalProjectPlanPolicy &&
+		if IsBailianOrdinaryProjectPlanPolicy(input.Profile.AdapterPolicyVersion) &&
 			(input.Operation != OperationAIWorkbenchProjectPlan || input.Profile.AdapterKind != "bailian-responses" ||
 				input.Profile.BillingMode != ModelPlatformPoints || input.Image != nil || len(input.Images) != 0) {
 			return TextQuote{}, ErrTextEnvelope

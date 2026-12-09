@@ -33,7 +33,8 @@ type AIWorkbenchConfig struct {
 	SkillAuthoringTextPolicies map[string]governed.RoutePolicy `json:"skillAuthoringTextPolicies,omitempty"`
 	ProjectPlanTextPolicies    map[string]governed.RoutePolicy `json:"projectPlanTextPolicies,omitempty"`
 
-	OptionalProjectPlanOrganizations []string `json:"optionalProjectPlanOrganizations,omitempty"`
+	OptionalProjectPlanOrganizations  []string `json:"optionalProjectPlanOrganizations,omitempty"`
+	EstimatedProjectPlanOrganizations []string `json:"estimatedProjectPlanOrganizations,omitempty"`
 }
 
 func (w *AIWorkbenchConfig) validate(cfg *Config) error {
@@ -75,6 +76,15 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	for i, org := range w.OptionalProjectPlanOrganizations {
 		if !slices.Contains(w.AllowedOrganizationIDs, org) || slices.Contains(w.OptionalProjectPlanOrganizations[:i], org) {
 			return errors.New("optional project planning requires distinct allowed organizations")
+		}
+	}
+	for i, org := range w.EstimatedProjectPlanOrganizations {
+		if !slices.Contains(w.OptionalProjectPlanOrganizations, org) ||
+			slices.Contains(w.EstimatedProjectPlanOrganizations[:i], org) {
+			return errors.New("estimated project planning requires distinct optional project planning organizations")
+		}
+		if _, found := w.ProjectPlanTextPolicies[org]; !found {
+			return errors.New("estimated project planning requires its project policy anchor")
 		}
 	}
 	if err := w.validateSchedules(cfg); err != nil {
@@ -201,21 +211,24 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	}
 	for org, policy := range w.ProjectPlanTextPolicies {
 		profile := policy.ShapeProfile()
+		estimated := slices.Contains(w.EstimatedProjectPlanOrganizations, org)
 		if !allowed[org] || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchProjectPlan) ||
 			profile.PromptVersion != pc.PlanPromptVersion || profile.OutputSchemaVersion != pc.PlanSchemaVersion ||
-			profile.Currency != cfg.ProductAgent.Currency || profile.MaximumPromptTokens+profile.MaximumCompletionTokens > cfg.ProductAgent.Tokens ||
+			profile.Currency != cfg.ProductAgent.Currency ||
+			!estimated && profile.MaximumPromptTokens+profile.MaximumCompletionTokens > cfg.ProductAgent.Tokens ||
 			profile.MaximumCompletionTokens > 4096 || profile.MaximumOutputBytes > pc.PlanMaxBytes || profile.DeadlineBound > 90*time.Second {
 			return errors.New("Chat project planning policy invalid")
 		}
 		bound := false
 		for _, binding := range cfg.ModelRoutePricing.Bindings {
 			if binding.Scope.OrganizationID == org && binding.Scope.Capability == string(aicapability.OperationAIWorkbenchProjectPlan) &&
-				binding.Text != nil && binding.ReferenceVersion != "" && binding.ConnectionID != "" && binding.PriceID != "" {
+				binding.Text != nil && binding.ReferenceVersion != "" && binding.ConnectionID != "" && binding.PriceID != "" &&
+				(!estimated || binding.MaximumMicropoints > 0) {
 				bound = true
 				break
 			}
 		}
-		if !bound && !slices.Contains(w.OptionalProjectPlanOrganizations, org) {
+		if !bound && (estimated || !slices.Contains(w.OptionalProjectPlanOrganizations, org)) {
 			return errors.New("Chat project planning requires its current priced model binding")
 		}
 	}

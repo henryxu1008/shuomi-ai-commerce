@@ -280,6 +280,9 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	if !sameRoute(route, route) {
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
+	if route.Profile.SupportsWorkbenchProjectPlanEstimate(input.Operation) && !route.WorkbenchProjectPlanEstimateReady(time.Now()) {
+		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+	}
 	return route, RouteAvailable, nil
 }
 
@@ -355,7 +358,7 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 		case BailianProjectPlanPilotPolicy:
 			return operation == aicapability.OperationAIWorkbenchProjectPlan &&
 				p.MaximumPromptTokens <= BailianProjectPlanInputCap && p.MaximumCompletionTokens <= BailianProjectPlanOutputCap
-		case aicapability.BailianOptionalProjectPlanPolicy:
+		case aicapability.BailianOptionalProjectPlanPolicy, aicapability.BailianEstimatedProjectPlanPolicy:
 			return operation == aicapability.OperationAIWorkbenchProjectPlan && p.BillingMode == aicapability.ModelPlatformPoints &&
 				p.MaximumPromptTokens <= BailianProjectPlanInputCap && p.MaximumCompletionTokens <= BailianProjectPlanOutputCap
 		case aicapability.BailianProjectSellingPointsPolicy, aicapability.BailianProjectSellingPointsNonThinkingPolicy,

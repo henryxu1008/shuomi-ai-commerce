@@ -6,6 +6,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
@@ -260,5 +261,45 @@ func TestWorkbenchQwenSkillPoliciesAcceptSmallerTaskBudget(t *testing.T) {
 	cfg.ModelRoutePricing.Bindings = nil
 	if w.validate(cfg) == nil {
 		t.Fatal("a purpose anchor does not replace its current model binding")
+	}
+}
+
+func TestWorkbenchEstimatedProjectPlanAnchorCanExceedTaskBudget(t *testing.T) {
+	cfg := agentRuntimeConfig()
+	cfg.ProductCollections = true
+	cfg.ProjectCenter = &ProjectCenterConfig{}
+	cfg.ProductAgent.Tokens = 3500
+	original := cfg.ProductAgent.TextPolicies["org"]
+	cfg.ProductAgent.ContentTextPolicies = map[string]governed.RoutePolicy{"org": original}
+	plan := original
+	plan.Profile.ClientName, plan.Profile.PromptVersion = "chat", "ai-workbench-chat-plan-v3"
+	plan.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
+	plan.Profile.MaximumPromptTokens, plan.Profile.MaximumCompletionTokens, plan.Profile.MaximumInputBytes = 2400, 400, 64<<10
+	project := plan
+	project.Profile.ClientName, project.Profile.ConnectionID = "project", "project-fixture"
+	project.Profile.PromptVersion, project.Profile.OutputSchemaVersion = pc.PlanPromptVersion, pc.PlanSchemaVersion
+	project.Profile.MaximumPromptTokens, project.Profile.MaximumCompletionTokens = 4096, 1024
+	project.Profile.MaximumOutputBytes = pc.PlanMaxBytes
+	w := &AIWorkbenchConfig{Enabled: true, ContentTasks: true, Database: cfg.ProductAgent.Database,
+		AllowedOrganizationIDs: []string{"org"}, OptionalProjectPlanOrganizations: []string{"org"},
+		PlanningTextPolicies: map[string]governed.RoutePolicy{"org": plan}, ProjectPlanTextPolicies: map[string]governed.RoutePolicy{"org": project}}
+	w.Database.User = "ai_workbench_runtime"
+	cfg.AIWorkbench = w
+	cfg.ModelRoutePricing = &ModelRoutePricingConfig{Bindings: []qualified.Definition{{
+		Scope: routeconfig.Scope{OrganizationID: "org", Capability: string(aicapability.OperationAIWorkbenchProjectPlan)},
+		Text:  &project, ConnectionID: project.Profile.ConnectionID, PriceID: "fixture", ReferenceVersion: "fixture", MaximumMicropoints: 7_168_000,
+	}}}
+	if w.validate(cfg) == nil {
+		t.Fatal("the fixed optional purpose must still fit the whole task")
+	}
+	if err := json.Unmarshal([]byte(`{"estimatedProjectPlanOrganizations":["org"]}`), w); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.validate(cfg); err != nil {
+		t.Fatalf("an estimate-only optional project plan uses its smaller task budget: %v", err)
+	}
+	cfg.ModelRoutePricing.Bindings[0].MaximumMicropoints = 0
+	if err := w.validate(cfg); err == nil {
+		t.Fatal("estimated project planning still requires its original positive purpose spend limit")
 	}
 }

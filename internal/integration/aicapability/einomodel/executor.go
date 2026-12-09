@@ -121,8 +121,12 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if (input.Budget.AllocationVersion == aicapability.ChatImageAllocationV1 || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 ||
-		input.Budget.AllocationVersion == aicapability.WorkbenchSkillEstimateV1) &&
+		input.Budget.AllocationVersion == aicapability.WorkbenchSkillEstimateV1 || input.Budget.AllocationVersion == aicapability.WorkbenchProjectPlanEstimateV1) &&
 		(!input.TaskBudget.Covers(quote) || !route.TextPurposeSpendLimits.Covers(quote.MaximumCostMicros, quote.EffectiveBudget.MaximumMicropoints)) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if input.Profile.SupportsWorkbenchProjectPlanEstimate(input.Operation) &&
+		(input.Budget.AllocationVersion != aicapability.WorkbenchProjectPlanEstimateV1 || !route.WorkbenchProjectPlanEstimateReady(time.Now())) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if (input.Operation == aicapability.OperationAIWorkbenchStoreRoute || input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
@@ -143,6 +147,13 @@ func (r QualifiedRoute) WorkbenchSkillEstimateReady(operation aicapability.Opera
 	return r.CredentialOwner == credential.PlatformOwner && r.Profile.SupportsWorkbenchSkillEstimate(operation) &&
 		r.TextCapacity.UsesEstimate() && r.TextCapacity.CurrentAt(now) && r.TextCapacity.MatchesProfile(r.Profile) &&
 		r.TextPurposeSpendLimits.MaximumCostMicros > 0
+}
+
+func (r QualifiedRoute) WorkbenchProjectPlanEstimateReady(now time.Time) bool {
+	return r.CredentialOwner == credential.PlatformOwner && r.Profile.SupportsWorkbenchProjectPlanEstimate(aicapability.OperationAIWorkbenchProjectPlan) &&
+		r.TextCapacity.UsesEstimate() && r.TextCapacity.CurrentAt(now) && r.TextCapacity.MatchesProfile(r.Profile) &&
+		r.TextCapacity.InputTokens <= r.Profile.MaximumPromptTokens && r.TextCapacity.OutputTokens <= r.Profile.MaximumCompletionTokens &&
+		r.TextPurposeSpendLimits.MaximumCostMicros > 0 && r.TextPurposeSpendLimits.MaximumMicropoints > 0
 }
 
 // The catalog admits dynamic quotes on a shared authoring route. The fixed
