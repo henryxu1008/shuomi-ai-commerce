@@ -190,38 +190,52 @@ func (s *Store) Confirm(ctx context.Context, scope aiworkbench.Scope, conversati
 		} else if found {
 			return aiworkbench.ErrRevisionMismatch
 		}
-		var proposal proposalRow
+		var proposalRecord proposalRow
 		if err := tx.Where("id = ? AND organization_id = ? AND owner_user_id = ? AND conversation_id = ?",
-			proposalID, scope.OrganizationID, scope.ActorID, conversationID).Take(&proposal).Error; err != nil {
+			proposalID, scope.OrganizationID, scope.ActorID, conversationID).Take(&proposalRecord).Error; err != nil {
 			return missing(err)
 		}
-		if proposalDigest(proposal) != proposal.Digest || !validDigest(proposal.Digest) ||
-			proposal.Digest != prepared.ProposalDigest {
+		if proposalDigest(proposalRecord) != proposalRecord.Digest || !validDigest(proposalRecord.Digest) ||
+			proposalRecord.Digest != prepared.ProposalDigest {
 			return aiworkbench.ErrRevisionMismatch
 		}
-		if err := authorizeProjectStepConfirmation(ctx, tx, scope, conversation, proposal, key); err != nil {
+		if err := authorizeProjectStepConfirmation(ctx, tx, scope, conversation, proposalRecord, key); err != nil {
 			return err
 		}
-		sourceCurrent, err := isCurrentProposalSource(tx, scope, proposal)
+		sourceCurrent, err := isCurrentProposalSource(tx, scope, proposalRecord)
 		if err != nil {
 			return err
 		}
 		if !sourceCurrent {
 			return aiworkbench.ErrRevisionMismatch
 		}
-		canonical, _, err := validatePreparedTask(prepared, proposal, key)
+		canonical, request, err := validatePreparedTask(prepared, proposalRecord, key)
 		if err != nil {
 			return err
+		}
+		if proposalRecord.WorkbenchContextRef != nil {
+			original, found, err := s.lookupCommand(tx, scope, proposalRecord.WorkbenchContextRef.CommandKey)
+			if err != nil {
+				return err
+			}
+			command, err := checkedMessageCommand(original)
+			if !found || err != nil || command.ScopeRef() != *proposalRecord.WorkbenchContextRef {
+				return aiworkbench.ErrProposalStale
+			}
+			if command.DirectContentAccepted() &&
+				(!command.MatchesDirectContentProposal(proposal(proposalRecord)) || !request.ManualReviewOnly) {
+				return aiworkbench.ErrProposalStale
+			}
 		}
 		configJSON, _ := json.Marshal(prepared.ConfigurationSnapshotRef)
 		contextJSON, _ := json.Marshal(prepared.ContextSnapshotRef)
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		row := taskRow{ID: uuid.NewString(), OrganizationID: scope.OrganizationID, OwnerUserID: scope.ActorID,
-			ConversationID: conversationID, SourceMessageID: proposal.SourceUserMessageID,
-			ProposalID: proposalID, ProposalDigest: proposal.Digest, ConfirmationFingerprint: fingerprint,
-			Kind: proposal.Kind, Title: initialTitle(proposal.GoalSummary), GoalSummary: proposal.GoalSummary,
-			OperationID: proposal.OperationID, ProductKey: proposal.ProductKey, TargetPlatform: proposal.TargetPlatform,
-			AgentID: proposal.AgentID, AgentVersion: proposal.AgentVersion, ExecutionRequestKey: key,
+			ConversationID: conversationID, SourceMessageID: proposalRecord.SourceUserMessageID,
+			ProposalID: proposalID, ProposalDigest: proposalRecord.Digest, ConfirmationFingerprint: fingerprint,
+			Kind: proposalRecord.Kind, Title: initialTitle(proposalRecord.GoalSummary), GoalSummary: proposalRecord.GoalSummary,
+			OperationID: proposalRecord.OperationID, ProductKey: proposalRecord.ProductKey, TargetPlatform: proposalRecord.TargetPlatform,
+			AgentID: proposalRecord.AgentID, AgentVersion: proposalRecord.AgentVersion, ExecutionRequestKey: key,
 			ConfigurationSnapshotRef: configJSON, ContextSnapshotRef: contextJSON,
 			ExecutionRequestDigest: digest(json.RawMessage(canonical)), ExecutionRequest: canonical, CreatedAt: now}
 		if err := tx.Create(&row).Error; err != nil {
@@ -232,7 +246,7 @@ func (s *Store) Confirm(ctx context.Context, scope aiworkbench.Scope, conversati
 	})
 	if err != nil {
 		for _, known := range []error{aiworkbench.ErrInvalid, aiworkbench.ErrNotFound, aiworkbench.ErrIdempotencyConflict,
-			aiworkbench.ErrConversationArchived, aiworkbench.ErrRevisionMismatch, aiworkbench.ErrProjectStepApprovalRequired,
+			aiworkbench.ErrConversationArchived, aiworkbench.ErrRevisionMismatch, aiworkbench.ErrProposalStale, aiworkbench.ErrProjectStepApprovalRequired,
 			aiworkbench.ErrProjectStepSealed} {
 			if errors.Is(err, known) {
 				return aiworkbench.BusinessTask{}, false, err

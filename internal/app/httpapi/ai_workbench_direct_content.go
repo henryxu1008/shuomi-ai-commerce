@@ -17,6 +17,9 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		input.BudgetVersion != "" && input.BudgetVersion != aicapability.AuthorizedTextBudgetVersion {
 		return nil, aiworkbench.ErrInvalid
 	}
+	if !p.workbench.store.CanPrepareDirectContent(ctx) {
+		return nil, aiworkbench.ErrUnavailable
+	}
 	a := p.agent
 	if a.selectTitleProfile == nil {
 		return nil, aiworkbench.ErrUnavailable
@@ -37,12 +40,7 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	if mode.Mode != agent.ModeDefault {
 		return nil, aiworkbench.ErrProposalStale
 	}
-	base, err := a.selectTitleProfile(ctx, actor.OrganizationID)
-	if err != nil {
-		return nil, err
-	}
-	profile := agentconfig.ScopedContentProfile(base)
-	capacity, err := a.dynamicContentCapacity(ctx, actor.OrganizationID, profile)
+	profile, capacity, err := a.directContentRoute(ctx, actor.OrganizationID)
 	if err != nil {
 		return nil, err
 	}
@@ -90,4 +88,53 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	return func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
 		return aiworkbench.PreparedPlan{DirectContent: &terminal, ProductTaskContext: true, FrozenScope: scope, MemberID: actor.MemberID}, nil
 	}, nil
+}
+
+func (a *productAgentApplication) directContentRoute(ctx context.Context, organization string) (aicapability.ModelProfile, aicapability.TextCapacityEvidence, error) {
+	if a == nil || a.selectTitleProfile == nil {
+		return aicapability.ModelProfile{}, aicapability.TextCapacityEvidence{}, aiworkbench.ErrUnavailable
+	}
+	base, err := a.selectTitleProfile(ctx, organization)
+	if err != nil {
+		return aicapability.ModelProfile{}, aicapability.TextCapacityEvidence{}, err
+	}
+	profile := agentconfig.ScopedContentProfile(base)
+	capacity, err := a.dynamicContentCapacity(ctx, organization, profile)
+	return profile, capacity, err
+}
+
+func (a *aiWorkbenchApplication) directProductContentAvailable(ctx context.Context, chat aiworkbench.Conversation) bool {
+	if chat.Archived || chat.BusinessScope == nil || a.plan == nil || a.agent == nil ||
+		!a.agent.workbenchKind(aiworkbench.ContentTaskKind) || !a.store.CanPrepareDirectContent(ctx) {
+		return false
+	}
+	identity, err := a.agent.freshChatIdentity(ctx)
+	if err != nil || chat.Scope != (aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}) ||
+		a.store.ConversationMember(ctx, chat.Scope, chat.ID, identity.EffectiveMemberID) != nil {
+		return false
+	}
+	if chat.BusinessScope.Kind != "general" {
+		if chat.BusinessScope.Kind != "project" {
+			return false
+		}
+		frozen, err := a.scopes.reader.Freeze(ctx, chat.Scope, chat.ID, identity.EffectiveMemberID, *chat.BusinessScope)
+		if err != nil {
+			return false
+		}
+		active, err := a.checkProjectStepPlanning(authidentity.WithAuthenticatedIdentity(ctx, identity), &frozen)
+		if err != nil || !active {
+			return false
+		}
+	}
+	actor := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
+	mode, err := a.agent.configuration.ReadExecutionMode(ctx, actor, a.agent.modeSubject())
+	if err != nil || mode.Mode != agent.ModeDefault {
+		return false
+	}
+	configuration, err := a.agent.configuration.ReadAgent(ctx, agent.Scope{OrganizationID: actor.OrganizationID, ActorID: actor.ActorID}, a.agent.definition.ID)
+	if err != nil || configuration.Activation != "ENABLED" {
+		return false
+	}
+	profile, _, err := a.agent.directContentRoute(ctx, actor.OrganizationID)
+	return err == nil && a.agent.config.Limits.Valid() && a.agent.config.Limits.Currency == profile.Currency
 }

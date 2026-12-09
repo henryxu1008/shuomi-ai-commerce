@@ -4,6 +4,8 @@ package aiworkbenchpersistence
 
 import (
 	"context"
+	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,6 +99,44 @@ func TestDirectContentReplyRollsBackAndReplaysOriginalProposal(t *testing.T) {
 	require.Equal(t, []*aiworkbench.TaskSelection{&selection}, dependencies)
 	_, err = store.StoreDependencies(ctx, owner, chat.ID, accepted.SourceSequence+1)
 	require.NoError(t, err)
+	configuration := agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: uuid.NewString(), Digest: accepted.TerminalDigest}
+	confirmKey := uuid.NewString()
+	request := agent.Request{
+		Key: confirmKey, WorkbenchContextRef: proposal.WorkbenchContextRef, ContentSelection: proposal.ContentSelection,
+		GoalSummary: proposal.GoalSummary, ConfigurationSnapshotRef: configuration, Limits: proposal.ExecutionLimits,
+		PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: agentconfig.ScopedContentPromptVersion,
+		Binding: agent.Binding{ContextKind: proposal.ContextKind, ContextID: proposal.OperationID, ProductKey: proposal.ProductKey,
+			CatalogVersion: proposal.CatalogVersion, PublicationID: proposal.PublicationID, TargetPlatform: proposal.TargetPlatform},
+	}
+	encoded, err := json.Marshal(request)
+	require.NoError(t, err)
+	prepared := aiworkbench.PreparedTask{ProposalDigest: proposal.Digest, ConfigurationSnapshotRef: configuration, ExecutionRequest: encoded}
+	_, _, err = store.Confirm(ctx, owner, chat.ID, proposal.ID, confirmKey, prepared)
+	require.Error(t, err, "direct confirmation must remain manual")
+	request.ManualReviewOnly = true
+	prepared.ExecutionRequest, err = json.Marshal(request)
+	require.NoError(t, err)
+	type confirmation struct {
+		task   aiworkbench.BusinessTask
+		replay bool
+		err    error
+	}
+	results := make(chan confirmation, 2)
+	var confirmationCalls sync.WaitGroup
+	for range 2 {
+		confirmationCalls.Go(func() {
+			task, replay, err := store.Confirm(ctx, owner, chat.ID, proposal.ID, confirmKey, prepared)
+			results <- confirmation{task: task, replay: replay, err: err}
+		})
+	}
+	confirmationCalls.Wait()
+	first, second := <-results, <-results
+	require.NoError(t, first.err)
+	require.NoError(t, second.err)
+	require.NotEmpty(t, first.task.ID)
+	require.Equal(t, first.task.ID, second.task.ID)
+	require.NotEqual(t, first.replay, second.replay)
+
 	require.Error(t, db.Exec(`UPDATE ai_workbench.commands SET planner_invocation_id = ? WHERE idempotency_key = ?`,
 		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", key).Error)
 }

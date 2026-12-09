@@ -515,7 +515,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     !templateId && !knowledgeBaseId && conversationStore.choice?.kind !== "store" &&
     !textSkill && !creatorSelected && !revisionContext && !library.launch && !library.error);
   const current = newest?.conversation;
-  const explicitOwnContent = contentTasks && subject?.kind === "own_product" &&
+  const explicitOwnContent = newest?.directProductContentAvailable === true && contentTasks && subject?.kind === "own_product" &&
     (current?.businessScope?.kind === "general" || projectTask) &&
     !templateId && !knowledgeBaseId && !parameters.description && !parameters.seoKeywords;
   const explicitTitle = explicitOwnContent && parameters.title && !parameters.sellingPoints;
@@ -1122,7 +1122,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {canSpecifySellingPoints && canPlan ? (
         <label className={styles.promptLabel}>
           卖点条数（选填）
-          <input className="rounded-md border border-input bg-background px-3 py-2" type="text" inputMode="numeric"
+          <Input type="text" inputMode="numeric"
             value={sellingPointsCount} disabled={pending || Boolean(pendingMessage) || projectAvailable && awaitingConfirm}
             onChange={event => { invalidateProposal(); setSellingPointsCount(event.target.value); }} />
         </label>

@@ -188,6 +188,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		failure = a.latestPlanningFailure(ctx, scope, messages)
 	}
 	offer := a.descriptionPilotOffer(ctx, conversation)
+	directContentAvailable := before == 0 && a.directProductContentAvailable(ctx, conversation)
 	for {
 		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
 		if a.listingReferences && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
@@ -195,6 +196,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		}
 		if offer != nil {
 			page["shortDescriptionPilot"] = offer
+		}
+		if directContentAvailable {
+			page["directProductContentAvailable"] = true
 		}
 		if failure != nil {
 			for _, message := range projected {

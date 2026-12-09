@@ -1184,6 +1184,33 @@ it("discards an A response that arrives after A to B to A context switching", as
   expect(screen.getByText("企业甲的当前内容")).toBeVisible();
 });
 
+
+it.each([false, true])("only requests direct title preparation when the conversation advertises it (%s)", async ready => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
+  const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "",
+      directProductContentAvailable: ready ? true : undefined};
+    if (route === "subject-read") return {subject, productKey: "product"};
+    if (route === "message") return {state: "COMPLETE", sourceSequence: 1, userMessageId: operationId};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
+  fireEvent.click(screen.getByRole("checkbox", {name: "标题"}));
+  fireEvent.change(screen.getByLabelText("需求"), {target: {value: "按已选商品拟写英文标题"}});
+  const send = screen.getByRole("button", {name: "发送消息"});
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  await waitFor(() => expect(fixture.request.mock.calls.some(([input]) => input.route === "message")).toBe(true));
+  const body = fixture.request.mock.calls.find(([input]) => input.route === "message")?.[0].body;
+  if (ready) expect(body).toMatchObject({prepareProductContent: true});
+  else expect(body).not.toHaveProperty("prepareProductContent");
+});
+
 it("creates content intent from a saved own product without an acquisition or title route and restores its exact unknown request",async()=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";fixture.context.aiWorkbenchTitleReadiness="UNAVAILABLE";
  const subject={kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"};
