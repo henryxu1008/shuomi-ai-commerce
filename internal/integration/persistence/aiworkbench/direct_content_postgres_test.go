@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/stretchr/testify/require"
@@ -45,7 +46,7 @@ func TestDirectContentReplyRollsBackAndReplaysOriginalProposal(t *testing.T) {
 				ContextKind: selection.Subject.Kind, OperationID: selection.Subject.ID, CatalogVersion: selection.Subject.CatalogVersion,
 				PublicationID: selection.Subject.PublicationID, ProductKey: "product-1", TargetPlatform: "product",
 				ContentSelection: selected, AgentID: agentconfig.ContentAgentID, AgentVersion: agentconfig.ContentAgentVersion,
-				ExecutionLimits:       agent.Limits{Steps: 4, ModelCalls: 2, Tokens: 4000, CostMicros: 5000, Currency: "USD", Runtime: time.Minute},
+				ExecutionLimits:       agent.Limits{Steps: 4, ModelCalls: 1, Tokens: 4000, CostMicros: 5000, Currency: "USD", Runtime: time.Minute},
 				ObservedAgentRevision: "revision-1", ObservedModeRevision: "0", ObservedActivationEpoch: "epoch-1",
 				ExecutionModelProfile: []byte(`{"profile_id":"fixture-execution"}`),
 			}
@@ -114,6 +115,11 @@ func TestDirectContentReplyRollsBackAndReplaysOriginalProposal(t *testing.T) {
 	_, _, err = store.Confirm(ctx, owner, chat.ID, proposal.ID, confirmKey, prepared)
 	require.Error(t, err, "direct confirmation must remain manual")
 	request.ManualReviewOnly = true
+	prepared.ExecutionRequest, err = json.Marshal(request)
+	require.NoError(t, err)
+	_, _, err = store.Confirm(ctx, owner, chat.ID, proposal.ID, confirmKey, prepared)
+	require.ErrorIs(t, err, aiworkbench.ErrProposalStale, "a direct proposal cannot use the model-planned confirmation contract")
+	request.BudgetVersion = aicapability.WorkbenchDirectContentBudgetVersion
 	prepared.ExecutionRequest, err = json.Marshal(request)
 	require.NoError(t, err)
 	type confirmation struct {

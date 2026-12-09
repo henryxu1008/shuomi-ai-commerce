@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 )
 
@@ -222,8 +223,9 @@ func (s *Store) Confirm(ctx context.Context, scope aiworkbench.Scope, conversati
 			if !found || err != nil || command.ScopeRef() != *proposalRecord.WorkbenchContextRef {
 				return aiworkbench.ErrProposalStale
 			}
-			if command.DirectContentAccepted() &&
-				(!command.MatchesDirectContentProposal(proposal(proposalRecord)) || !request.ManualReviewOnly) {
+			direct := command.DirectContentAccepted()
+			if direct != (request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion) ||
+				direct && (!command.MatchesDirectContentProposal(proposal(proposalRecord)) || !request.ManualReviewOnly) {
 				return aiworkbench.ErrProposalStale
 			}
 		}
