@@ -252,7 +252,7 @@ func (a *aiWorkbenchApplication) prepareSkillAuthoring(ctx context.Context, scop
 	}
 	route, err := p.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: authoringOperation})
 	format := authoringProfileFormat(route.Profile)
-	if err != nil || format == 0 || authoringReleaseFormat(row.SkillVersion) != format || (row.FormatVersion > 0 && row.FormatVersion != format) {
+	if err != nil || format == 0 || authoringReleaseFormat(row.SkillVersion) != format || row.FormatVersion != format {
 		return input, quote, 0, version, aiworkbench.ErrUnavailable
 	}
 	raw, err := json.Marshal(struct {
@@ -412,11 +412,7 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 		return a.store.CheckAuthoringBase(gateCtx, scope, row)
 	}
 	output, err := a.authoring.executor.GenerateWithGates(bounded, in, quote, func(raw string) error {
-		format := row.FormatVersion
-		if format == 0 {
-			format = 1
-		}
-		_, err := parseAuthoredSkillDraft(raw, format, authoredTarget(row.SkillVersion))
+		_, err := parseAuthoredSkillDraft(raw, row.FormatVersion, authoredTarget(row.SkillVersion))
 		logAuthoringDraftRejection(bounded, a.authoring.executor.Logger, row.InvocationID, err)
 		return err
 	}, gate, func(gateCtx context.Context) (func(), error) {

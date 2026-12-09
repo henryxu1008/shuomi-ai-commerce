@@ -179,7 +179,7 @@ func TestSkillAuthoringRevisionCannotOverwriteConfirmedPackage(t *testing.T) {
 	require.Equal(t, first.Key, original.Key)
 }
 
-func TestSkillAuthoringUpgradeRetainsOriginalSaveAndRestrictedRole(t *testing.T) {
+func TestSkillAuthoringCurrentLayoutRetainsOriginalSaveAndRestrictedRole(t *testing.T) {
 	ctx := context.Background()
 	db := workbenchDB(t)
 	const role = "ai_workbench_runtime"
@@ -203,16 +203,7 @@ func TestSkillAuthoringUpgradeRetainsOriginalSaveAndRestrictedRole(t *testing.T)
 	const originalBody = "original SKILL.md bytes awaiting recovery"
 	row, err = store.FreezeAuthoringSave(ctx, scope, row, key, strings.Repeat("a", 64), originalBody)
 	require.NoError(t, err)
-	require.NoError(t, db.Exec(`ALTER TABLE ai_workbench.skill_authoring_drafts
-		DROP COLUMN format_version, DROP COLUMN input_snapshot, DROP COLUMN root_key,
-		DROP COLUMN base_revision, DROP COLUMN current_revision, DROP COLUMN save_format,
-		DROP CONSTRAINT skill_authoring_drafts_save_content_check,
-		ADD CHECK (octet_length(save_content)<=16384)`).Error)
-	require.NoError(t, validateBoundedWorkbenchPrivileges(db, role))
-	require.NoError(t, InstallSkillAuthoringUpgrade(ctx, db, role))
-	require.NoError(t, InstallSkillAuthoringUpgrade(ctx, db, role))
-	// Start the runtime connection after the owner DDL, as serving does.
-	// PostgreSQL cached result plans from before the DDL cannot be reused.
+	require.True(t, store.CanAuthorSkills(ctx))
 	runtimeDB, err := gorm.Open(postgres.Open(db.Dialector.(*postgres.Dialector).Config.DSN))
 	require.NoError(t, err)
 	rawRuntime, err := runtimeDB.DB()
@@ -248,4 +239,21 @@ func TestSkillAuthoringUpgradeRetainsOriginalSaveAndRestrictedRole(t *testing.T)
 		require.NoError(t, err)
 		return nil
 	}))
+	// Only the test fixture presents an obsolete table. Runtime probes it
+	// without installing fields, granting privileges or changing a draft.
+	require.NoError(t, db.Exec(`ALTER TABLE ai_workbench.skill_authoring_drafts
+		DROP COLUMN format_version, DROP COLUMN input_snapshot, DROP COLUMN root_key,
+		DROP COLUMN base_revision, DROP COLUMN current_revision, DROP COLUMN save_format,
+		DROP CONSTRAINT skill_authoring_drafts_save_content_check,
+		ADD CHECK (octet_length(save_content)<=16384)`).Error)
+	require.NoError(t, validateBoundedWorkbenchPrivileges(db, role))
+	require.False(t, store.CanAuthorSkills(ctx))
+	var preserved struct {
+		SaveKey     string
+		SaveContent string
+	}
+	require.NoError(t, db.Raw("SELECT save_key, save_content FROM ai_workbench.skill_authoring_drafts WHERE organization_id=? AND actor_id=? AND conversation_id=? AND key=?",
+		scope.OrganizationID, scope.ActorID, conversation.ID, row.Key).Scan(&preserved).Error)
+	require.Equal(t, key, preserved.SaveKey)
+	require.Equal(t, originalBody, preserved.SaveContent)
 }
