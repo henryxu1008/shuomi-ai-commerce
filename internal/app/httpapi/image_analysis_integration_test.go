@@ -176,6 +176,28 @@ func testImageAnalysisHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture,
 	require.Equal(t, "completed", approved.Status)
 	require.Equal(t, expectedPoints, approved.ActualMicropoints)
 	require.EqualValues(t, 2, calls.Load())
+
+	expectedHistory := 2
+	if snapshot.ExecutionModelProfile.SupportsImageAnalysisAllocation() {
+		// The current task cost limit excludes even a one-token response at the
+		// qualified rate. The existing point balance still permits previous runs.
+		formerLimits := a.limits
+		a.limits.CostMicros = 1
+		limitedKey := uuid.NewString()
+		var limited imageAnalysisResultDTO
+		require.NoError(t, json.Unmarshal(call("POST", base+"/prepare", limitedKey, intent, 200), &limited))
+		limitedPath := base + "/by-key/" + limitedKey
+		limitedConsent := imageAnalysisConfirmBody{Version: imageAnalysisSendVersion, PreparationID: limited.PreparationID,
+			ConfigurationDigest: limited.ConfigurationDigest, SelectionDigest: limited.SelectionDigest, ContentSHA256: limited.ContentSHA256, ModelID: limited.ModelID}
+		require.NoError(t, json.Unmarshal(call("POST", limitedPath+"/confirm", "", limitedConsent, 200), &limited))
+		require.Equal(t, "not_sent", limited.Status)
+		require.Equal(t, "0", limited.ActualMicropoints)
+		require.EqualValues(t, 2, calls.Load())
+		require.JSONEq(t, string(call("GET", limitedPath, "", nil, 200)), string(call("POST", limitedPath+"/confirm", "", limitedConsent, 200)))
+		require.EqualValues(t, 2, calls.Load())
+		a.limits = formerLimits
+		expectedHistory++
+	}
 	before = reads
 	_, err = parent.configuration.Execute(context.Background(), agentconfig.Command{Scope: agent.Scope{OrganizationID: "B", ActorID: "admin"}, AgentID: agentconfig.ImageAgentID, Operation: "disable", Key: uuid.NewString(), Expected: 1})
 	require.NoError(t, err)
@@ -188,7 +210,7 @@ func testImageAnalysisHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture,
 		} `json:"items"`
 	}
 	require.NoError(t, json.Unmarshal(call("GET", base+"/runs", "", nil, 200), &recent))
-	require.Len(t, recent.Items, 2)
+	require.Len(t, recent.Items, expectedHistory)
 	require.Equal(t, before, reads, "disabled/current model removal does not refresh original history or preparation")
 	require.EqualValues(t, 2, calls.Load())
 }

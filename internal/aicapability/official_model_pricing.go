@@ -87,7 +87,23 @@ func (p OfficialModelTariff) ReferencePriceVersion() string {
 // ReferenceCNYTextRates returns the conservative CNY rates from the same
 // frozen USD reference tariff that reserves and settles AI points.
 func (p OfficialModelTariff) ReferenceCNYTextRates() (input, output int64, err error) {
-	if p.Currency != "USD" || !p.IsReferenceEstimate() || !p.Valid() {
+	if p.Currency != "USD" || !p.IsReferenceEstimate() {
+		return 0, 0, ErrOfficialModelPrice
+	}
+	return p.cnyTextRates()
+}
+
+// NativeCNYTextRates returns conservative CNY rates for a native OpenAI
+// Completions tariff. The input rate assumes no cache discount.
+func (p OfficialModelTariff) NativeCNYTextRates() (input, output int64, err error) {
+	if p.UsageVersion != "openai-text-v1" {
+		return 0, 0, ErrOfficialModelPrice
+	}
+	return p.cnyTextRates()
+}
+
+func (p OfficialModelTariff) cnyTextRates() (input, output int64, err error) {
+	if !p.Valid() || p.Rates.InputText <= 0 || p.Rates.OutputText <= 0 {
 		return 0, 0, ErrOfficialModelPrice
 	}
 	convert := func(rate int64) *big.Int {

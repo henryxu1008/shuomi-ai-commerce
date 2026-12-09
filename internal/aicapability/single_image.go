@@ -65,6 +65,10 @@ func quoteImageAnalysis(input TextInputIdentity, profileDigest string, envelope 
 	if !p.SupportsImageAnalysisAllocation() {
 		return TextQuote{}, ErrTextEnvelope
 	}
+	nativeInput, nativeOutput, err := p.OfficialTariff.NativeCNYTextRates()
+	if err != nil || p.Currency != "CNY" || p.InputMicrosPerMillion < nativeInput || p.OutputMicrosPerMillion < nativeOutput {
+		return TextQuote{}, ErrTextProfile
+	}
 	if !budget.validFixedAllocation(p, ImageAnalysisAllocationV1) {
 		return TextQuote{}, ErrTextBudgetInsufficient
 	}

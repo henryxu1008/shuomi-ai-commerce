@@ -332,6 +332,16 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				return q, nil
 			}
 			p.OfficialTariff = price
+			if def.Scope.Capability == string(aicapability.OperationProductImageAnalysis) && p.OfficialSingleImageAnalysisShape() {
+				in, out, err := price.NativeCNYTextRates()
+				if err != nil {
+					q.Reason = "COST_BOUND_MISSING"
+					return q, nil
+				}
+				p.InputMicrosPerMillion = max(p.InputMicrosPerMillion, in)
+				p.OutputMicrosPerMillion = max(p.OutputMicrosPerMillion, out)
+				p.CostPricingVersion = price.PriceVersion
+			}
 			if officialResponses {
 				in, out, err := price.ReferenceCNYTextRates()
 				if err != nil || def.MaximumMicropoints <= 0 {
