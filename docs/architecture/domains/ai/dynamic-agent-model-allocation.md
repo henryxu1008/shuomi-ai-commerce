@@ -101,7 +101,7 @@
 
 ## 第五增量候选 · 已核验百炼共享规划的严格容量
 
-**Design Basis · Independent Architecture，NOT_READY。** 实施起点为 #1862 候选 `d4840a368bc7044f8dd396408c8e1cfd079e317d` 与主线 `541199eb6b4972ab919dfe02d81cb9a6d0a9de78`。按本文件的旧业务 Token 规则退出决定、[严格动态预算](dynamic-text-budget.md#证据计算和冻结)与[共享商品规划](model-neutral-product-planning.md)，本增量让已发布共享商品规划的百炼普通自有商品描述、项目当前步骤标题所用的严格规划按已独立核验的完整输入和任务余量工作。生成继续用当前独立资格。独立创建项目、独立技能、平台配置和开通、旧短派生协议、公网发送和试用不在本增量。
+**Design Basis · Independent Architecture，IMPLEMENTATION_READY。** 独立复核绑定设计 `1b8b5f013946f3d680408ee8346f5d7fd121a2af`，结果见 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)。实施起点为 #1862 候选 `d4840a368bc7044f8dd396408c8e1cfd079e317d` 与主线 `541199eb6b4972ab919dfe02d81cb9a6d0a9de78`。按本文件的旧业务 Token 规则退出决定、[严格动态预算](dynamic-text-budget.md#证据计算和冻结)与[共享商品规划](model-neutral-product-planning.md)，本增量让已发布共享商品规划的百炼普通自有商品描述、项目当前步骤标题所用的严格规划按已独立核验的完整输入和任务余量工作。生成继续用当前独立资格。独立创建项目、独立技能、平台配置和开通、旧短派生协议、公网发送和试用不在本增量。
 
 ### 缺口和合同
 

@@ -48,6 +48,10 @@ func TestEstimatedTextQwenKeepsFullProductContext(t *testing.T) {
 	testProductAgentOwners(t, "own content chat qwen daily estimated budget")
 }
 
+func TestBailianStrictSharedPlanningOutgrowsRetiredProfile(t *testing.T) {
+	testProductAgentOwners(t, "own content chat qwen shared planning dynamic budget")
+}
+
 func TestIssue1783GenerationAdmissionHTTP(t *testing.T) {
 	for _, scope := range []string{"ordinary", "project"} {
 		t.Run(scope, func(t *testing.T) {

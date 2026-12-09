@@ -10,9 +10,49 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
+
+func strictProductPlanningScope(frozen *aiworkbench.FrozenScope, work aiworkbench.WorkScope, projectStep bool) bool {
+	return einoplanner.UsesGeneralProductFacts(frozen, work) || projectTitleBudgetScope(frozen, work, projectStep)
+}
+
+// Only the planning send gate stops an old, unsent request after its scope is
+// adopted. A successful plan and its original proposal remain readable.
+func (p *workbenchPlanner) checkStrictProductPlanningDispatch(ctx context.Context, command aiworkbench.PlanningCommand, model aicapability.TextProfileSnapshot) error {
+	if model.Profile.AdapterKind != string(governed.AdapterBailianResponses) || model.Budget.Capacity.UsesEstimate() {
+		return nil
+	}
+	eligible := strictProductPlanningScope(command.FrozenScope, command.WorkScope, true)
+	if eligible && command.FrozenScope.Scope.Kind == "project" {
+		_, managed, err := p.workbench.store.ProjectStepForConversation(ctx, command.Scope, command.ConversationID)
+		if err != nil {
+			return err
+		}
+		eligible = managed
+	}
+	if !eligible {
+		if model.Budget.StrictProductPlanning {
+			return governed.ErrNotDispatched
+		}
+		return nil
+	}
+	if model.Budget.StrictProductPlanning {
+		return nil // The executor rechecks the exact current qualification.
+	}
+	route, err := p.routes.Resolve(ctx, aicapability.TextInputIdentity{
+		OrganizationID: command.Scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan, ProductPlanning: true,
+	})
+	if err != nil {
+		return governed.ErrNotDispatched
+	}
+	if _, wider := route.StrictProductPlanningProfile(); wider {
+		return governed.ErrNotDispatched
+	}
+	return nil
+}
 
 func (a *productAgentApplication) dynamicContentCapacity(ctx context.Context, org string, profile aicapability.ModelProfile) (aicapability.TextCapacityEvidence, error) {
 	if a.titleRoutes == nil {

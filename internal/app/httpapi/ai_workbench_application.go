@@ -542,8 +542,16 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 				return unavailable()
 			}
 		}
+		var strictProductPlanning bool
+		if strictProductPlanningScope(frozen, work, projectStep) {
+			if strictProfile, ok := route.StrictProductPlanningProfile(); ok {
+				profile, route.Profile = strictProfile, strictProfile
+				strictProductPlanning = true
+			}
+		}
 		dynamicBudget, err = p.dynamicPlanningBudget(ctx, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID,
 			ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}, route, executionProfile)
+		dynamicBudget.StrictProductPlanning = strictProductPlanning
 		if pointsUnavailable(err) {
 			return nil, err
 		}
@@ -949,6 +957,9 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 					return err
 				}
 				return p.agent.checkSharedSellingPointSource(gateCtx, i, binding, execution, modelSnapshot.Budget.Capacity.UsesEstimate())
+			}
+			if err := p.checkStrictProductPlanningDispatch(gateCtx, command, modelSnapshot); err != nil {
+				return err
 			}
 			execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
 			if err != nil {

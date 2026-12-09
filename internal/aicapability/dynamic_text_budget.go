@@ -56,17 +56,31 @@ func (e TextCapacityEvidence) MatchesProfile(p ModelProfile) bool {
 		p.BillingMode == ModelPlatformPoints && p.OfficialTariff.IsReferenceEstimate()
 }
 
+// PlanningTokenBounds carries the current, separately qualified shared planning bounds.
+type PlanningTokenBounds struct {
+	InputTokens, OutputTokens int64
+}
+
 // TextBudgetRequest is frozen by the server at the original quote boundary.
 // Resource and Run still authorize spending through their original owners.
 type TextBudgetRequest struct {
-	AllocationVersion   string `json:",omitempty"`
-	Capacity            TextCapacityEvidence
-	MinimumOutput       int64
-	DesiredOutput       int64
-	TokensRemaining     int64
-	CostMicrosRemaining int64
-	PointsRemaining     int64
-	ModelCallsRemaining int `json:",omitempty"`
+	AllocationVersion     string `json:",omitempty"`
+	Capacity              TextCapacityEvidence
+	MinimumOutput         int64
+	DesiredOutput         int64
+	TokensRemaining       int64
+	CostMicrosRemaining   int64
+	PointsRemaining       int64
+	ModelCallsRemaining   int  `json:",omitempty"`
+	StrictProductPlanning bool `json:",omitempty"`
+}
+
+func (b TextBudgetRequest) ValidStrictProductPlanning(profile ModelProfile) bool {
+	return b.StrictProductPlanning && b.AllocationVersion == QualifiedTextAllocationV1 &&
+		b.MinimumOutput == 0 && b.DesiredOutput == 0 && b.ModelCallsRemaining > 0 &&
+		b.TokensRemaining > 0 && b.CostMicrosRemaining > 0 && b.PointsRemaining > 0 &&
+		profile.AdapterKind == "bailian-responses" && profile.UsesProductPlanning() &&
+		!b.Capacity.UsesEstimate() && b.Capacity.MatchesProfile(profile)
 }
 
 // FitsRemaining checks the frozen planning inputs without rereading or changing the point quote.
@@ -250,6 +264,10 @@ func DecodeTextProfileSnapshot(raw []byte) (TextProfileSnapshot, error) {
 }
 
 func (s TextProfileSnapshot) valid() bool {
+	if s.FrozenExecutionBudget.StrictProductPlanning || s.Budget.StrictProductPlanning &&
+		(s.AllocationVersion != QualifiedTextAllocationV1 || !s.Budget.ValidStrictProductPlanning(s.Profile)) {
+		return false
+	}
 	if s.AllocationVersion == MiniTextAllocationV1 {
 		if !s.Profile.SupportsMiniTextAllocation() || s.Profile.Validate() != nil ||
 			s.Version != s.contractVersion() || s.Capacity != (TextCapacityEvidence{}) ||
@@ -315,7 +333,8 @@ func (s TextProfileSnapshot) contractVersion() string {
 func quoteDynamicText(input TextInputIdentity, profileDigest string, legacyEnvelope []byte, formatBytes int) (TextQuote, error) {
 	p, budget := input.Profile, input.Budget
 	e := budget.Capacity
-	if !e.MatchesProfile(p) ||
+	if !e.MatchesProfile(p) || budget.StrictProductPlanning &&
+		(input.Operation != OperationAIWorkbenchChatPlan || !input.ProductPlanning || !budget.ValidStrictProductPlanning(p)) ||
 		(input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision) ||
 		input.Image != nil || len(input.Images) != 0 || input.ChatTextSkill {
 		return TextQuote{}, ErrTextCapacityUnknown
@@ -397,7 +416,7 @@ func quoteDynamicText(input TextInputIdentity, profileDigest string, legacyEnvel
 }
 
 func (b TextBudgetRequest) validMini(profile ModelProfile) bool {
-	if b.AllocationVersion != MiniTextAllocationV1 || b.Capacity != (TextCapacityEvidence{}) ||
+	if b.StrictProductPlanning || b.AllocationVersion != MiniTextAllocationV1 || b.Capacity != (TextCapacityEvidence{}) ||
 		b.MinimumOutput != 0 || b.DesiredOutput != 0 || b.TokensRemaining <= 0 || b.ModelCallsRemaining <= 0 {
 		return false
 	}

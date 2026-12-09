@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/stretchr/testify/require"
 )
 
@@ -53,4 +55,46 @@ func TestBailianPurposeLimitsRequireCompleteEvidence(t *testing.T) {
 	}
 	evidence.Purposes = []aicapability.Operation{chat, chat}
 	require.ErrorIs(t, ValidateBailianTextEvidence([]BailianTextEvidence{evidence}), d.ErrInvalid)
+}
+
+func TestStrictPlanningUsesOnlyCurrentProofWithinOriginalCostAndPointBounds(t *testing.T) {
+	_, fixture := newBailianVerificationFixture(t)
+	meta := fixture.meta
+	price, err := fixture.heads[d.PlatformPricesScope()].Payload.PlatformPrices.Resolve("beijing-qwen", credential.BailianResponsesModel, meta.Channel, time.Now())
+	require.NoError(t, err)
+	profile := aicapability.ModelProfile{
+		ClientName: "fixture", ConnectionID: meta.ConnectionID, CredentialVersion: meta.Reference,
+		EndpointIdentityDigest: meta.EndpointDigest, RoutingPolicyVersion: "fixture-v1",
+		ProviderID: meta.Provider, ModelID: credential.BailianResponsesModel, AdapterKind: string(governed.AdapterBailianResponses),
+		AdapterPolicyVersion: governed.BailianShortBusinessPolicy, PromptVersion: "fixture-plan", OutputSchemaVersion: "fixture-actions",
+		BillingMode: aicapability.ModelPlatformPoints, OfficialTariff: price, UsageMappingVersion: price.UsageVersion,
+		CostPricingVersion: price.PriceVersion, Currency: "CNY", InputMicrosPerMillion: price.Rates.InputText, OutputMicrosPerMillion: price.Rates.OutputText,
+		MaximumPromptTokens: 2400, MaximumCompletionTokens: 400, MaximumInputBytes: 1 << 15, MaximumOutputBytes: 1 << 15, DeadlineBound: time.Second,
+	}
+	bounds := aicapability.PlanningTokenBounds{InputTokens: 5000, OutputTokens: 720}
+	capacity := aicapability.TextCapacityEvidence{Version: "strict-proof", PriceVersion: price.PriceVersion, EndpointDigest: meta.EndpointDigest,
+		ValidUntil: time.Now().Add(time.Hour).Unix(), ContextTokens: 8192, InputTokens: 5000, OutputTokens: 720, WireBytes: 1 << 15,
+		ContextFraming: 40, BillingFraming: 40, OutputIncludesReasoning: true}
+	def := Definition{Scope: d.Scope{OrganizationID: "org", Capability: string(aicapability.OperationAIWorkbenchChatPlan)},
+		MaximumCostMicros: 300_000, MaximumMicropoints: 20_000_000}
+	for _, test := range []struct {
+		name   string
+		mutate func(*Definition)
+	}{
+		{"no explicit purpose", func(d *Definition) { d.Text.StrictProductPlanningBounds = aicapability.PlanningTokenBounds{} }},
+		{"above strict proof", func(d *Definition) { d.Text.StrictProductPlanningBounds.InputTokens++ }},
+		{"expired proof", func(d *Definition) { d.Text.TextCapacity.ValidUntil = 1 }},
+		{"other endpoint", func(d *Definition) { d.Text.TextCapacity.EndpointDigest = strings.Repeat("b", 64) }},
+		{"other price", func(d *Definition) { d.Text.TextCapacity.PriceVersion = "another-price" }},
+		{"over purpose cost", func(d *Definition) { d.MaximumCostMicros = 60_000 }},
+		{"over purpose points", func(d *Definition) { d.MaximumMicropoints = 4_000_000 }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := def
+			candidate.Text = &governed.RoutePolicy{TextCapacity: capacity, StrictProductPlanningBounds: bounds}
+			require.Equal(t, bounds, qualifyStrictProductPlanning(candidate, profile))
+			test.mutate(&candidate)
+			require.Empty(t, qualifyStrictProductPlanning(candidate, profile))
+		})
+	}
 }

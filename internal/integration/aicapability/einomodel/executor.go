@@ -25,6 +25,7 @@ type QualifiedRoute struct {
 	ProjectSellingPointsPublished bool
 	ProjectSellingPointsReady     bool
 	TextCapacity                  aicapability.TextCapacityEvidence
+	strictProductPlanningBounds   aicapability.PlanningTokenBounds
 	Profile                       aicapability.ModelProfile
 	Endpoint                      string
 	APIKey                        string
@@ -34,6 +35,18 @@ type InvocationLedger interface {
 	aicapability.InvocationDispatchClaimer
 	aicapability.InvocationRecorder
 	aicapability.InvocationUsageReservation
+}
+
+// StrictProductPlanningProfile selects current strict bounds without changing the base route.
+func (r QualifiedRoute) StrictProductPlanningProfile() (aicapability.ModelProfile, bool) {
+	bounds, p := r.strictProductPlanningBounds, r.Profile
+	if bounds == (aicapability.PlanningTokenBounds{}) || r.CredentialOwner != credential.PlatformOwner ||
+		p.AdapterKind != string(AdapterBailianResponses) || !p.UsesProductPlanning() ||
+		r.TextCapacity.UsesEstimate() || !r.TextCapacity.CurrentAt(time.Now()) || !r.TextCapacity.MatchesProfile(p) {
+		return aicapability.ModelProfile{}, false
+	}
+	p.MaximumPromptTokens, p.MaximumCompletionTokens = bounds.InputTokens, bounds.OutputTokens
+	return p, ValidRouteProfile(p, aicapability.OperationAIWorkbenchChatPlan)
 }
 
 // Executor uses the same native invocation and ResourceAIPoint owners for

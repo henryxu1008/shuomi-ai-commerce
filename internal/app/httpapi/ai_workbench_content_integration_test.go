@@ -690,6 +690,111 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.EqualValues(t, before+2, calls.Load())
 		return
 	}
+	if strings.HasPrefix(t.Name(), "TestBailianStrictSharedPlanningOutgrowsRetiredProfile") {
+		variants := make([]collection.OwnVariant, 0, 3)
+		for _, sku := range []string{"fixture-black-m", "fixture-black-l", "fixture-white-m"} {
+			variants = append(variants, collection.OwnVariant{SourceID: sku, SKU: sku, Currency: "CNY",
+				Attributes: map[string]string{"material": "cotton jersey", "fit": "standard"}})
+		}
+		identity, ok := authidentity.AuthenticatedIdentityFromContext(actor)
+		require.True(t, ok)
+		product := collection.OwnProduct{Title: "Saved crew neck garment", Description: "Cotton jersey. Machine wash cold.", Variants: variants}
+		saved, err := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
+		require.NoError(t, err)
+		source, err := a.ownSource(actor, identity, saved.ItemID, nil)
+		require.NoError(t, err)
+		target := aiworkbench.TaskSelection{Subject: aiworkbench.Subject{Kind: source.Binding.ContextKind, ID: source.Binding.ContextID,
+			CatalogVersion: source.Binding.CatalogVersion, PublicationID: source.Binding.PublicationID}, Capability: aiworkbench.ContentTaskKind,
+			Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}}
+		var created struct{ Conversation aiworkbench.Conversation }
+		create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(create), 200), &created))
+		path := workbenchChatBase + "/" + created.Conversation.ID
+		message := workbenchMessageBody{Content: "Draft the saved garment description. " + strings.Repeat("Keep all verified SKU and fabric details. ", 57),
+			TaskSelection: &target, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}
+		owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+		var queued struct{ Conversation aiworkbench.Conversation }
+		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(create), 200), &queued))
+		oldKey := uuid.NewString()
+		old := workbenchMessageBody{Content: "Describe the saved garment.", TaskSelection: &target, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}
+		input := old.input()
+		limits := a.config.PlatformChannels.BailianTextEvidence[0].PurposeLimits
+		staged := func() aiworkbench.PlanningCommand {
+			savedLimit := limits[0]
+			defer func() { limits[0] = savedLimit }()
+			limits[0].MaximumPromptTokens, limits[0].MaximumCompletionTokens = 2400, 400
+			prepare, err := app.plan.Admission(actor, owner, queued.Conversation.ID, input)
+			require.NoError(t, err)
+			command, _, err := app.store.AppendUser(actor, owner, queued.Conversation.ID, oldKey, input, prepare)
+			require.NoError(t, err)
+			require.Equal(t, aiworkbench.PlanningReadyToDispatch, command.State)
+			frozen, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+			require.NoError(t, err)
+			require.False(t, frozen.Budget.StrictProductPlanning)
+			return command
+		}()
+		ledger := snapshotOwnedChannelPointLedger(t, f.owner)
+		originalCalls := calls.Load()
+		var oldReplay struct{ State aiworkbench.PlanningState }
+		oldRaw := call("POST", workbenchChatBase+"/"+queued.Conversation.ID+"/messages", oldKey, old, 200)
+		require.NoError(t, json.Unmarshal(oldRaw, &oldReplay))
+		require.Equal(t, aiworkbench.PlanningFailedBeforeDispatch, oldReplay.State)
+		original, err := app.store.GetCommand(actor, owner, oldKey)
+		require.NoError(t, err)
+		require.Equal(t, staged.InputHash, original.InputHash)
+		require.Equal(t, staged.PlannerInvocationID, original.PlannerInvocationID)
+		require.EqualValues(t, originalCalls, calls.Load())
+		require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, f.owner))
+
+		key, before := uuid.NewString(), calls.Load()
+		var result struct{ ProposalID string }
+		require.NoError(t, json.Unmarshal(call("POST", path+"/messages", key, message, 200), &result))
+		require.NotEmpty(t, result.ProposalID)
+		require.EqualValues(t, before+1, calls.Load())
+		command, err := app.store.GetCommand(actor, owner, key)
+		require.NoError(t, err)
+		fact, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, command.PlannerInvocationID)
+		require.NoError(t, err)
+		require.Greater(t, fact.MaximumPromptTokens, int64(2400))
+		require.EqualValues(t, 720, fact.MaximumCompletionTokens)
+		require.Contains(t, string(call("POST", path+"/messages", key, message, 200)), result.ProposalID)
+		require.EqualValues(t, before+1, calls.Load())
+		var confirmed struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", path+"/proposals/"+result.ProposalID+"/confirm", uuid.NewString(), nil, 200), &confirmed))
+		require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
+		var reviewed struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+confirmed.Task.ID+"/review", uuid.NewString(), nil, 200), &reviewed))
+		require.NotEmpty(t, reviewed.Task.ReviewID)
+		require.EqualValues(t, before+2, calls.Load())
+		var narrowed struct{ Conversation aiworkbench.Conversation }
+		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(create), 200), &narrowed))
+		narrowedKey := uuid.NewString()
+		func() {
+			previousTokens := a.config.Limits.Tokens
+			defer func() { a.config.Limits.Tokens = previousTokens }()
+			a.config.Limits.Tokens = fact.MaximumPromptTokens + 70
+			var narrowedPlan struct{ ProposalID string }
+			raw := call("POST", workbenchChatBase+"/"+narrowed.Conversation.ID+"/messages", narrowedKey, message, 200)
+			require.NoError(t, json.Unmarshal(raw, &narrowedPlan))
+			require.NotEmpty(t, narrowedPlan.ProposalID)
+		}()
+		narrowedCommand, err := app.store.GetCommand(actor, owner, narrowedKey)
+		require.NoError(t, err)
+		narrowedFact, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, narrowedCommand.PlannerInvocationID)
+		require.NoError(t, err)
+		require.Equal(t, fact.MaximumPromptTokens, narrowedFact.MaximumPromptTokens)
+		require.EqualValues(t, 70, narrowedFact.MaximumCompletionTokens)
+		require.EqualValues(t, before+3, calls.Load())
+		// Ordinary titles stay on the pre-existing narrow profile, even with a dynamic request.
+		title := target
+		title.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
+		outOfScope := message
+		outOfScope.TaskSelection = &title
+		call("POST", path+"/messages", uuid.NewString(), outOfScope, 413)
+		require.EqualValues(t, before+3, calls.Load())
+		runProjectExecutionFixture(t, actor, f.owner, routes, deps, auth, app, title, calls, planningCalls, false, nil)
+		return
+	}
 	if sharedPlanning {
 		if officialEstimate {
 			runProjectExecutionFixture(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, false, nil)

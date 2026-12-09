@@ -475,10 +475,18 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 			return result, nil
 		}
 		var capacity aicapability.TextCapacityEvidence
+		var strictBounds aicapability.PlanningTokenBounds
 		if optionalScope == (d.Scope{}) && (op == aicapability.OperationAIWorkbenchChatPlan || op == aicapability.OperationProductContentDecision) {
 			capacity = evidence.textCapacity
 		}
+		if productPlanning && profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy && i >= 0 &&
+			capacity.Valid() && !capacity.UsesEstimate() {
+			limit := evidence.purposeLimits[i]
+			strictBounds = aicapability.PlanningTokenBounds{InputTokens: min(limit.MaximumPromptTokens, capacity.InputTokens),
+				OutputTokens: min(limit.MaximumCompletionTokens, capacity.OutputTokens)}
+		}
 		result.values = append(result.values, Definition{Scope: scope, Text: &governed.RoutePolicy{Profile: profile, TextCapacity: capacity,
+			StrictProductPlanningBounds:    strictBounds,
 			AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest, AdmittedCredentialVersion: evidence.CredentialReference}, ConnectionID: connection,
 			CredentialOwner: credential.PlatformOwner, ConnectionProvider: provider, Manufacturer: manufacturer,
 			ConnectionEndpoint: endpoint, Region: region, ServiceType: "standard-sync",

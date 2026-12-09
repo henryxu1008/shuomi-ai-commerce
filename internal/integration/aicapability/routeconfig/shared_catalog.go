@@ -415,6 +415,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			components = append(components, governed.ComponentExecutionBinding(p))
 			if def.ProductPlanningReady {
 				q.ProductPlanningReady = true
+				q.StrictProductPlanningBounds = qualifyStrictProductPlanning(def, p)
 				components = append(components, aicapability.ProductPlanningSchemaVersion)
 			}
 			if def.ProjectSellingPointsPublished {
@@ -559,6 +560,30 @@ func (c *SharedCatalog) options(ctx context.Context, org string, only d.ModelCat
 	return out, nil
 }
 
+// qualifyStrictProductPlanning admits only the separately proven range whose
+// maximum remains inside the original purpose's cost and point budgets.
+func qualifyStrictProductPlanning(def Definition, profile aicapability.ModelProfile) aicapability.PlanningTokenBounds {
+	bounds := def.Text.StrictProductPlanningBounds
+	capacity := def.Text.TextCapacity
+	if def.Scope.Capability != string(aicapability.OperationAIWorkbenchChatPlan) ||
+		profile.AdapterPolicyVersion != governed.BailianShortBusinessPolicy ||
+		bounds.InputTokens <= profile.MaximumPromptTokens && bounds.OutputTokens <= profile.MaximumCompletionTokens ||
+		bounds.InputTokens > capacity.InputTokens || bounds.OutputTokens > capacity.OutputTokens ||
+		capacity.UsesEstimate() || !capacity.CurrentAt(time.Now()) || !capacity.MatchesProfile(profile) {
+		return aicapability.PlanningTokenBounds{}
+	}
+	profile.MaximumPromptTokens, profile.MaximumCompletionTokens = bounds.InputTokens, bounds.OutputTokens
+	if !governed.ValidRouteProfile(profile, aicapability.OperationAIWorkbenchChatPlan) {
+		return aicapability.PlanningTokenBounds{}
+	}
+	cost, costErr := profile.MaximumCost()
+	points, pointsErr := profile.OfficialTariff.ReserveTextMicropoints(bounds.InputTokens, bounds.OutputTokens)
+	if costErr != nil || cost > def.MaximumCostMicros || pointsErr != nil || points > def.MaximumMicropoints {
+		return aicapability.PlanningTokenBounds{}
+	}
+	return bounds
+}
+
 // SharedTextReader preserves each opened Agent's existing prompt/schema and
 // smaller budget. All operations obtain their chosen model from one current.
 type SharedTextReader struct{ Service d.SharedCategoryReader }
@@ -592,7 +617,11 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
 	p.RoutingPolicyVersion = digest
-	return governed.RoutePolicy{CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],
+	var strictBounds aicapability.PlanningTokenBounds
+	if key.Operation == aicapability.OperationAIWorkbenchChatPlan {
+		strictBounds = q.StrictProductPlanningBounds
+	}
+	return governed.RoutePolicy{StrictProductPlanningBounds: strictBounds, CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],
 		ProductPlanningReady:             q.ProductPlanningReady && key.Operation == aicapability.OperationAIWorkbenchChatPlan,
 		ProjectSellingPointsPublished:    q.ProjectSellingPointsPublished,
 		ProjectSellingPointsReady:        q.ProjectSellingPointsReady,

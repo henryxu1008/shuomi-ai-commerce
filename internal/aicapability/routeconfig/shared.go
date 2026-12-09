@@ -114,6 +114,7 @@ type ModelQualification struct {
 	TextProfiles                     map[string]aicapability.ModelProfile         `json:"-"`
 	TextCapacities                   map[string]aicapability.TextCapacityEvidence `json:"-"`
 	ProductPlanningReady             bool                                         `json:"-"`
+	StrictProductPlanningBounds      aicapability.PlanningTokenBounds             `json:"-"`
 	ProjectSellingPointsPublished    bool                                         `json:"-"`
 	ProjectSellingPointsProofVersion string                                       `json:"-"`
 	ProjectSellingPointsReady        bool                                         `json:"-"`
