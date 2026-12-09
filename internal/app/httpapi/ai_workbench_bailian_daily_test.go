@@ -951,7 +951,9 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 			original := append([]qualified.BailianTextPurposeLimit(nil), evidence...)
 			t.Cleanup(func() { copy(evidence, original) })
 			for i := range evidence {
-				evidence[i].SkillCapacity = aicapability.TextCapacityEvidence{}
+				if evidence[i].SkillCapacity.UsesEstimate() {
+					evidence[i].SkillCapacity.PriceVersion = "retired-price"
+				}
 			}
 			m := aiWorkbenchModule{application: app}
 			require.Equal(t, string(governed.RouteNeedsConfiguration), m.ChatIntentReadiness(context.Background(), "B"))
@@ -962,6 +964,10 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 			input := aiworkbench.ChatTurnInput{Content: "创建保留商品型号的标题技能", CreatorOnly: true}
 			require.Contains(t, string(request("POST", newConversation()+"/turns", uuid.NewString(), input)), `"state":"NOT_STARTED"`)
 			require.Equal(t, before, calls.Load())
+			key := uuid.NewString()
+			general := authoringStartInput{Requirement: "整理已保存商品事实，生成个人文字技能", SkillVersion: catalog.Skill.Version, SkillDigest: catalog.Skill.Digest}
+			require.Contains(t, string(request("POST", newConversation()+"/skill-authoring/"+key+"/start", key, general)), `"state":"COMPLETE"`)
+			require.Equal(t, before+1, calls.Load(), "stale title evidence does not disable the still-qualified general draft")
 		})
 		t.Run("settled intent exhausts task while customer is capped", func(t *testing.T) {
 			old := app.agent.config.Limits.Tokens

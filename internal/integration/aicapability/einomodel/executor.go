@@ -132,7 +132,7 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 	if input.Profile.RequiresWorkbenchSkillBudget() && input.Budget.AllocationVersion != aicapability.WorkbenchSkillEstimateV1 {
 		if input.Operation == aicapability.OperationAIWorkbenchChatIntent ||
 			input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring && route.TextCapacity.UsesEstimate() &&
-				!fixedProfileWithinTextPurpose(route) {
+				route.TextCapacity.MatchesProfile(route.Profile) && !fixedProfileWithinTextPurpose(route) {
 			return QualifiedRoute{}, ErrNotDispatched
 		}
 	}
