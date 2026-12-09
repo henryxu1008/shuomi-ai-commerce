@@ -16,4 +16,10 @@ Workbench 继续持有消息关联和各阶段的原请求键。原 Listing Subm
 
 36520 的已知 Chat V1 约束先按已合入的 `--chat-turn-only` 升到 V1/V2，随后独立安装消息刊登表。使用配对前后端确认旧会话、原回执和新消息入口。停止试用时保留新增表和任何已经记录的阶段。恢复旧应用前按精确版本核对它能否读取当前 Chat 布局，已发或待核实的原操作按原键回查。
 
+
+`--message-listings-only` 由 Workbench schema owner 使用。连接通过私有 `AI_WORKBENCH_SCHEMA_DSN` 提供。
+
+```text
+go run ./cmd/ai-workbench-schema-init --message-listings-only --runtime-role ai_workbench_runtime --expected-database <approved-database> --expected-server-address <approved-server-IP> --expected-server-port <approved-server-port>
+```
 复用[隔离结构副本和 #1877 正常入口证据](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1842#issuecomment-7559660254)。本次新增验证集中在 owner 入口的全缺安装、重复执行、错误目标或部分安装、权限漂移及失败回滚。核对原消息和授权，随后用配对候选确认正常 Chat 入口。已验证的独立 Shopify 发布试用留在原证据。

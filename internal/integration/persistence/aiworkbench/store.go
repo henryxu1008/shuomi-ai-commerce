@@ -25,7 +25,7 @@ import (
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
-//go:embed schema.sql project_steps.sql
+//go:embed schema.sql project_steps.sql message_listing.sql
 var schemaFiles embed.FS
 
 const (
@@ -159,7 +159,10 @@ func InstallSchema(db *gorm.DB) error {
 	if err := db.Exec(string(sql)).Error; err != nil {
 		return err
 	}
-	return installProjectStepTables(db)
+	if err := installProjectStepTables(db); err != nil {
+		return err
+	}
+	return installMessageListingTables(db)
 }
 
 func New(db *gorm.DB) (*Store, error) {
