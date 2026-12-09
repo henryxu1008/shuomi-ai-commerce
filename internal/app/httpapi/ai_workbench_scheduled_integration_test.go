@@ -37,12 +37,12 @@ func TestScheduledContentUsesOriginalOwnersWithoutBrowserToken(t *testing.T) {
 }
 
 func TestScheduledChatContentKeepsScopeAndOriginalSourceOwners(t *testing.T) {
-	for _, mode := range []string{"own content chat scheduled", "content flow chat scheduled"} {
+	for _, mode := range []string{"own content chat scheduled", "content flow chat scheduled", "own content chat scheduled recovery"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
 	}
 }
 
-func testScheduleExistingChatProposal(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, w *aiWorkbenchApplication, proposalID string, calls *atomic.Int32, projectRevoked *atomic.Bool, deps routeAuthDependencies) {
+func testScheduleExistingChatProposal(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, w *aiWorkbenchApplication, proposalID string, calls *atomic.Int32, projectRevoked *atomic.Bool, deps routeAuthDependencies, resume bool) {
 	require.NoError(t, w.connectScheduledExecution(ctx, w.agent.config.ReviewDB, f.db))
 	owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 	p, err := w.store.GetProposal(ctx, owner, proposalID)
@@ -70,12 +70,19 @@ func testScheduleExistingChatProposal(t *testing.T, ctx context.Context, f *acqu
 	testScheduledTaskListing(t, w, deps, task.ID, "all", true)
 	frozen, err := w.store.ReadFrozenScope(ctx, owner, task.WorkbenchContextRef)
 	require.NoError(t, err)
-	testScheduledTaskListing(t, w, deps, task.ID, "project&projectId="+frozen.Scope.ProjectID, true)
+	if frozen.Scope.Kind == "project" {
+		testScheduledTaskListing(t, w, deps, task.ID, "project&projectId="+frozen.Scope.ProjectID, true)
+	}
 	var request agent.Request
 	require.NoError(t, json.Unmarshal(task.ExecutionRequest, &request))
 	run, found, err := w.agent.store.Lookup(worker, agent.Scope{OrganizationID: "B", ActorID: "admin"}, request.Binding, request.Key)
 	require.NoError(t, err)
 	require.True(t, found)
+	if resume {
+		require.Equal(t, agent.Interrupted, run.State.Phase, "stop=%s", run.State.StopReason)
+		testScheduledOccurrenceHTTPResume(t, ctx, w, deps, task, occurrence, run, calls)
+		return
+	}
 	require.Equal(t, agent.HumanReviewRequired, run.State.Phase, "stop=%s", run.State.StopReason)
 	before := calls.Load()
 	require.Positive(t, before)
@@ -339,4 +346,46 @@ func testScheduledHistoryAfterGoalEdit(t *testing.T, w *aiWorkbenchApplication, 
 	// An invalid resume stops at ordinary body validation, after authorization,
 	// without dispatching a model, creating a review, or changing task state.
 	call("POST", workbenchTaskBase+"/"+task.ID+"/resume", uuid.NewString(), map[string]any{}, 400)
+}
+
+func testScheduledOccurrenceHTTPResume(t *testing.T, ctx context.Context, w *aiWorkbenchApplication, deps routeAuthDependencies,
+	task aiworkbench.BusinessTask, occurrence aiworkbench.ScheduledOccurrence, run agent.Record, calls *atomic.Int32,
+) {
+	t.Helper()
+	server := httptest.NewServer(buildCurrentApplicationHTTPServer(aiWorkbenchRoutes(w), deps).Handler)
+	defer server.Close()
+	path := workbenchTaskBase + "/" + task.ID
+	status, raw, err := acquisitionHTTPRequest(server, "GET", path, "admin", "B", "", "")
+	require.NoError(t, err)
+	require.Equal(t, 200, status, string(raw))
+	var detail struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(raw, &detail))
+	require.True(t, detail.Task.CanResume, detail.Task.Reason)
+	require.Equal(t, occurrence.ID, detail.Task.ScheduledOccurrenceID)
+	forged := run.State.Request
+	forged.ScheduledSource.OccurrenceID = uuid.NewString()
+	require.ErrorIs(t, w.checkTaskBudgetStart(ctx, task.Scope, forged, false), aiworkbench.ErrProposalStale)
+	forged = run.State.Request
+	forged.Limits.Tokens++
+	require.ErrorIs(t, w.checkTaskBudgetStart(ctx, task.Scope, forged, false), aiworkbench.ErrProposalStale)
+	body, err := json.Marshal(map[string]string{"revision": strconv.FormatUint(run.State.Revision, 10), "feedback": "Use only the confirmed original product fields."})
+	require.NoError(t, err)
+	key := uuid.NewString()
+	status, raw, err = acquisitionHTTPRequest(server, "POST", path+"/resume", "admin", "B", key, string(body))
+	require.NoError(t, err)
+	require.Equal(t, 200, status, string(raw))
+	require.NoError(t, json.Unmarshal(raw, &detail))
+	require.Equal(t, run.State.RunID, detail.Task.AgentRunID)
+	require.Equal(t, agent.HumanReviewRequired, detail.Task.AgentPhase)
+	before := calls.Load()
+	status, raw, err = acquisitionHTTPRequest(server, "POST", path+"/resume", "admin", "B", key, string(body))
+	require.NoError(t, err)
+	require.Equal(t, 200, status, string(raw))
+	require.Equal(t, before, calls.Load(), "the original resume receipt must not send again")
+	done, err := w.ReconcileScheduled(context.Background(), occurrence.PlanID, occurrence.ScheduledAtUTC)
+	require.NoError(t, err)
+	require.True(t, done)
+	plan, err := w.store.ReadScheduledPlan(context.Background(), task.Scope, occurrence.PlanID)
+	require.NoError(t, err)
+	require.Empty(t, plan.ActiveOccurrenceID)
 }
