@@ -396,9 +396,12 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			current, err := a.config.CurrentTextPolicies.ReadPolicy(ctx, governed.RouteKey{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatIntent})
 			require.NoError(t, err)
 			require.True(t, current.Profile.RequiresWorkbenchSkillBudget())
-			original := a.config.Limits.Tokens
+			original, originalScopes := a.config.Limits.Tokens, a.workbenchScopes
 			a.config.Limits.Tokens = 8000
-			t.Cleanup(func() { a.config.Limits.Tokens = original })
+			t.Cleanup(func() {
+				a.config.Limits.Tokens = original
+				a.workbenchScopes = originalScopes
+			})
 			require.Less(t, a.config.Limits.Tokens, current.Profile.MaximumPromptTokens+current.Profile.MaximumCompletionTokens)
 			_, err = buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: true,
 				AllowedOrganizationIDs: []string{"B"}, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy},
