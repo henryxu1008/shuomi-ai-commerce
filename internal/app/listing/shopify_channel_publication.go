@@ -136,10 +136,7 @@ func (s *ShopifyChannelPublicationService) Confirm(ctx context.Context, scope co
 		}
 		root, readErr := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, command.Target.SubjectID)
 		if readErr == nil {
-			if root.InputHash != command.ShopifyChannel.ParentHash {
-				return ShopifyChannelResult{}, record.ErrConflict
-			}
-			return s.advance(ctx, original, root)
+			return s.resumeShopifyChannelRequest(ctx, original, command, root)
 		}
 		if !errors.Is(readErr, submission.ErrExecutionNotFound) {
 			return ShopifyChannelResult{}, readErr
@@ -171,13 +168,30 @@ func (s *ShopifyChannelPublicationService) Confirm(ctx context.Context, scope co
 	if err != nil {
 		return ShopifyChannelResult{}, err
 	}
-	if _, err = s.Upload.dependencies.Intents.PrepareOfficial(ctx, command); err != nil {
-		return ShopifyChannelResult{}, err
-	}
-	root, err = s.Upload.dependencies.Intents.PrepareOfficial(ctx, confirmation)
+	request, err := s.Upload.dependencies.Intents.PrepareOfficial(ctx, command)
 	if err != nil {
 		return ShopifyChannelResult{}, err
 	}
+	canonical, err := s.Upload.dependencies.Intents.PrepareOfficial(ctx, confirmation)
+	if errors.Is(err, submission.ErrExecutionIntentConflict) {
+		canonical, err = s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, root.Key)
+	}
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	return s.resumeShopifyChannelRequest(ctx, original, request, canonical)
+}
+
+func (s *ShopifyChannelPublicationService) resumeShopifyChannelRequest(ctx context.Context, original shopifyChannelDraft, request, root submission.OfficialIntent) (ShopifyChannelResult, error) {
+	if !submission.ShopifyChannelRequestMatchesRoot(request, root) {
+		return ShopifyChannelResult{}, record.ErrConflict
+	}
+	until := request.ShopifyChannel.ConfirmationUntil
+	if !s.now().Before(until) {
+		return s.channelResult(ctx, original, root)
+	}
+	ctx, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
 	return s.advance(ctx, original, root)
 }
 

@@ -253,8 +253,12 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
 
   async function publish(value:ReleaseReference) {
     const {sourceId,storeId,receiptId,previewHash,expiresAt,productId,publicationId}=value;
-    const release=refs.release ?? {key:crypto.randomUUID(),preview:{sourceId,storeId,receiptId,previewHash,expiresAt,productId,publicationId}};
-    if (!refs.release && !await remember({...refs,release})) return;
+    const saved=refs.release?.preview;
+    if (saved && (saved.sourceId!==sourceId || saved.storeId!==storeId || saved.receiptId!==receiptId ||
+      saved.productId!==productId || saved.publicationId!==publicationId)) throw new Error("publication");
+    const retained=saved?.previewHash===previewHash && saved.expiresAt===expiresAt ? refs.release : undefined;
+    const release=retained ?? {key:crypto.randomUUID(),preview:{sourceId,storeId,receiptId,previewHash,expiresAt,productId,publicationId}};
+    if (!retained && !await remember({...refs,release})) return;
     const v=release.preview;
     const result = await confirmShopifyChannel(scope,{sourceId:v.sourceId,storeId:v.storeId,receiptId:v.receiptId,previewHash:v.previewHash,expiresAt:v.expiresAt},release.key);
     if (result.productId!==v.productId || result.publicationId!==v.publicationId) throw new Error("publication");
@@ -343,7 +347,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
           channel?.activation==="not_sent" || channel?.publication==="not_sent" ? "此次操作未发送，请检查店铺资格" : "正在核对原渠道操作"}</p>
         <p>Shopify 商品编号 {(channel?.productId ?? refs.release!.preview.productId).split("/").at(-1)}</p>
         <Button variant="outline" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>回查渠道状态</Button>
-        {channel?.continuation && canSubmit ? <Button disabled={busy} onClick={()=>void run(()=>publish(refs.release?.preview ?? {...channel.continuation!,productId:channel.productId,publicationId:channel.publicationId}))}>继续原渠道发布</Button> : null}
+        {channel?.continuation && canSubmit ? <Button disabled={busy} onClick={()=>void run(()=>publish({...channel.continuation!,productId:channel.productId,publicationId:channel.publicationId}))}>继续原渠道发布</Button> : null}
         {!channel && refs.release && missingRelease?.key===refs.release.key && canSubmit ?
           missingRelease.expired ? <Button variant="outline" disabled={busy} onClick={async()=>{
             if (await remember({...refs,release:undefined})) {setMissingRelease(undefined);setPreview(undefined);setError("");}
