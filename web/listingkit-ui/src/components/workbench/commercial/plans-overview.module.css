@@ -184,6 +184,26 @@
   margin: 0;
 }
 
+.rows .storageUsage {
+  display: grid;
+  justify-items: end;
+  min-width: 0;
+  gap: 5px;
+}
+
+.storageMeter {
+  width: min(9rem, 100%);
+  height: 8px;
+}
+
+.storageMeter::-webkit-meter-bar {
+  background: var(--border);
+  border: 0;
+}
+
+.storageMeter::-webkit-meter-optimum-value { background: var(--console-blue); }
+.storageMeter::-moz-meter-bar { background: var(--console-blue); }
+
 .rows small { font-size: var(--caption-text-size); }
 
 .rows li > div { flex: 1 1 135px; }
@@ -211,6 +231,26 @@
 }
 
 .details p { margin-top: 6px; }
+
+@container (min-width: 1000px) {
+  .billingPanel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3.6fr);
+    align-items: center;
+    gap: 18px;
+  }
+
+  .metrics { margin-top: 0; }
+
+  .entries {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .entry { padding-inline: 12px; }
+  .entry header { gap: 8px; }
+  .entryIcon { width: 32px; height: 32px; }
+}
 
 @container (max-width: 690px) {
   .columns { grid-template-columns: minmax(0, 1fr); }

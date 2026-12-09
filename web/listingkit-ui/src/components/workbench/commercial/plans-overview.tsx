@@ -66,6 +66,10 @@ export function PlansOverview({ data, storage }: { data: CommercialOverview; sto
   const capacity = storage?.state === "available" ? storage.summary : undefined;
   const storageStatus = storage?.state === "loading" ? "正在读取存储容量…" : "暂时无法读取存储容量";
   const storageRemaining = capacity ? formatStorageCapacity(capacity.remaining_bytes) : storageStatus;
+  const storageOccupied = capacity && formatStorageCapacity(capacity.occupied_bytes);
+  const storageRatio = capacity && capacity.quota_bytes !== "0"
+    ? Math.min(1, Number(capacity.occupied_bytes) / Number(capacity.quota_bytes))
+    : undefined;
 
   const metrics = [
     { title: "店铺服务期数", value: periods.balance, detail: periods.detail, tone: "purple" },
@@ -83,7 +87,7 @@ export function PlansOverview({ data, storage }: { data: CommercialOverview; sto
 
   return (
     <div className={styles.stack}>
-      <Card className={styles.panel} role="region" aria-labelledby="plans-billing-model">
+      <Card className={`${styles.panel} ${styles.billingPanel}`} role="region" aria-labelledby="plans-billing-model">
         <header>
           <p className={styles.eyebrow}>当前计费方式</p>
           <h2 id="plans-billing-model">{data.base_plan.name} · 按需使用</h2>
@@ -139,7 +143,19 @@ export function PlansOverview({ data, storage }: { data: CommercialOverview; sto
             {storage ? (
               <div>
                 <dt>企业存储</dt>
-                <dd>{capacity ? `已占用 ${formatStorageCapacity(capacity.occupied_bytes)}` : storage.state === "loading" ? "读取中" : "暂不可用"}</dd>
+                <dd className={styles.storageUsage}>
+                  <span>{capacity ? `已占用 ${storageOccupied}` : storage.state === "loading" ? "读取中" : "暂不可用"}</span>
+                  {capacity && storageRatio !== undefined ? (
+                    <meter
+                      className={styles.storageMeter}
+                      aria-label="企业存储占用比例"
+                      aria-valuetext={`已占用 ${storageOccupied}，总容量 ${formatStorageCapacity(capacity.quota_bytes)}`}
+                      min={0}
+                      max={1}
+                      value={storageRatio}
+                    />
+                  ) : null}
+                </dd>
               </div>
             ) : null}
           </dl>
