@@ -393,14 +393,37 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
+	var retiredStart, canReconcile bool
 	if input.Action == aiworkbench.TaskActionStart || input.Action == aiworkbench.TaskActionResume {
 		var request agent.Request
-		if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.RuntimeVersion == "" {
+		if json.Unmarshal(task.ExecutionRequest, &request) != nil ||
+			(input.Action == aiworkbench.TaskActionResume && request.RuntimeVersion == "") {
 			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 			return
 		}
+		retiredStart = request.RuntimeVersion == ""
+		if retiredStart {
+			if !task.WorkbenchContextRef.Absent() {
+				if _, err := a.authorizedFrozenScope(ctx, scope, task.WorkbenchContextRef, false); err != nil {
+					writeAIWorkbenchError(c, err)
+					return
+				}
+			}
+			projection, err := a.taskProjectionReader().Read(ctx, scope, task)
+			if err != nil {
+				writeAIWorkbenchError(c, err)
+				return
+			}
+			canReconcile = projection.CanReconcile
+		}
 	}
-	receipt, replay, err := a.store.BeginTaskAction(ctx, scope, input)
+	var receipt aiworkbench.TaskActionReceipt
+	var replay bool
+	if retiredStart {
+		receipt, replay, err = a.store.BeginRetiredTaskReconciliation(ctx, scope, input, canReconcile)
+	} else {
+		receipt, replay, err = a.store.BeginTaskAction(ctx, scope, input)
+	}
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return

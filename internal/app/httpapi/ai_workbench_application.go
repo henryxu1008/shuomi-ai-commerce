@@ -1579,7 +1579,6 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 	}
 	var request agent.Request
 	if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Key != task.ExecutionRequestKey ||
-		request.RuntimeVersion == "" ||
 		request.GoalSummary != task.GoalSummary ||
 		request.ConfigurationSnapshotRef != task.ConfigurationSnapshotRef || request.ContextSnapshotRef != task.ContextSnapshotRef {
 		return false, aiworkbench.ErrUnavailable
@@ -1592,13 +1591,19 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 	if err != nil {
 		return false, err
 	}
+	// An exact expired run can be fenced without re-entering its executor.
+	now := time.Now()
+	if found && current.State.Request == request && current.State.Phase == agent.Running &&
+		now.After(current.State.Deadline.Add(30*time.Second)) {
+		_, err = a.store.FinalizeExpiredRunning(ctx, scope, request.Binding, request.Key, current.State.Revision, now)
+		return true, err
+	}
+	if request.RuntimeVersion == "" {
+		return false, aiworkbench.ErrUnavailable
+	}
 	if found {
 		if current.State.Request != request {
 			return false, agent.ErrConflict
-		}
-		if current.State.Phase == agent.Running && time.Now().After(current.State.Deadline.Add(30*time.Second)) {
-			_, err = a.store.FinalizeExpiredRunning(ctx, scope, request.Binding, request.Key, current.State.Revision, time.Now())
-			return true, err
 		}
 		if agentRunReviewable(current.State) {
 			_, err = a.finishTitleCandidate(ctx, current)

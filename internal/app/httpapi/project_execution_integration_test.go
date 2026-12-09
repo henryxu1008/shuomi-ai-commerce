@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -38,6 +40,121 @@ var fixtureLongSellingPointsRequirements = "Draft 2 English selling points for t
 
 const fixtureSellingPointCapacity = "A 600 mL bottle for people who want a clearly stated capacity when choosing how much of their drink to bring along."
 const fixtureSellingPointMaterial = "A stainless steel body for shoppers who want the material clearly identified when comparing bottles for everyday use."
+
+func testRetiredWorkbenchRunReconciliation(t *testing.T, owner *gorm.DB, server *httptest.Server,
+	chat *aiWorkbenchApplication, task aiworkbench.BusinessTask, original agent.Record) {
+	t.Helper()
+	path := workbenchTaskBase + "/" + task.ID
+	request := original.State.Request
+	writeTask := func(r agent.Request) {
+		t.Helper()
+		raw, err := json.Marshal(r)
+		require.NoError(t, err)
+		digest := sha256.Sum256(raw)
+		result := owner.Exec(`UPDATE ai_workbench.business_tasks SET execution_request=CAST(? AS jsonb),
+			execution_request_key=?, execution_request_digest=? WHERE id=?`, string(raw), r.Key, hex.EncodeToString(digest[:]), task.ID)
+		require.NoError(t, result.Error)
+		require.EqualValues(t, 1, result.RowsAffected)
+	}
+	writeRun := func(r agent.Record) {
+		t.Helper()
+		raw, err := json.Marshal(r)
+		require.NoError(t, err)
+		result := owner.Exec(`UPDATE product_agent_runs SET phase=?, revision=?, payload=? WHERE run_id=?`,
+			r.State.Phase, r.State.Revision, raw, r.State.RunID)
+		require.NoError(t, result.Error)
+		require.EqualValues(t, 1, result.RowsAffected)
+	}
+	t.Cleanup(func() {
+		writeRun(original)
+		writeTask(original.State.Request)
+	})
+	call := func(method, suffix, key, body string, want int) []byte {
+		t.Helper()
+		code, raw, err := acquisitionHTTPRequest(server, method, path+suffix, "admin", "B", key, body)
+		require.NoError(t, err)
+		require.Equal(t, want, code, string(raw))
+		return raw
+	}
+	lookup := func(key string) (agent.Record, bool) {
+		t.Helper()
+		record, found, err := chat.agent.store.Lookup(context.Background(), original.State.Scope, request.Binding, key)
+		require.NoError(t, err)
+		return record, found
+	}
+	facts := func() [4]int64 {
+		t.Helper()
+		var count [4]int64
+		for i, table := range []string{"ai_invocations", "saas_organization_resource_events", "product_title_proposals", "ai_workbench.task_action_receipts"} {
+			require.NoError(t, owner.Table(table).Count(&count[i]).Error)
+		}
+		return count
+	}
+	oldKey := uuid.NewString()
+	_, replay, err := chat.store.BeginTaskAction(context.Background(), task.Scope,
+		aiworkbench.TaskActionInput{TaskID: task.ID, Key: oldKey, Action: aiworkbench.TaskActionStart})
+	require.NoError(t, err)
+	require.False(t, replay)
+	require.NoError(t, chat.store.FinishTaskAction(context.Background(), task.Scope, oldKey, aiworkbench.TaskActionComplete))
+	before := facts()
+	request.RuntimeVersion = ""
+	request.Key = uuid.NewString()
+	writeTask(request)
+	call("POST", "/start", uuid.NewString(), "", 503)
+	_, found := lookup(request.Key)
+	require.False(t, found, "a retired request must never claim a new run")
+
+	request.Key = original.State.Request.Key
+	writeTask(request)
+	call("POST", "/start", uuid.NewString(), "", 503)
+	mismatched, found := lookup(request.Key)
+	require.True(t, found)
+	require.Equal(t, original, mismatched, "a run with a different frozen request must remain untouched")
+
+	now := time.Now().UTC()
+	retired := original
+	retired.State.Request = request
+	retired.State.Phase = agent.Running
+	retired.State.StartedAt = now.Add(-3 * time.Minute)
+	retired.State.Deadline = now.Add(time.Minute)
+	retired.State.PendingInvocationID = strings.Repeat("9", 64)
+	writeRun(retired)
+	call("POST", "/start", uuid.NewString(), "", 503)
+	unchanged, found := lookup(request.Key)
+	require.True(t, found)
+	require.Equal(t, retired, unchanged, "an unexpired retired run must remain running")
+
+	retired.State.Deadline = now.Add(-time.Minute)
+	writeRun(retired)
+	feedback := `{"revision":"` + strconv.FormatUint(retired.State.Revision, 10) + `","feedback":"must not resume"}`
+	call("POST", "/resume", uuid.NewString(), feedback, 503)
+	status, raw, err := acquisitionHTTPRequest(server, "POST", path+"/start", "admin", "A", uuid.NewString(), "")
+	require.NoError(t, err)
+	require.Equal(t, 503, status, string(raw), "the other enterprise has no admitted Workbench configuration")
+	unchanged, found = lookup(request.Key)
+	require.True(t, found)
+	require.Equal(t, retired, unchanged, "the other enterprise cannot reconcile the original run")
+	raw = call("GET", "", "", "", 200)
+	require.Contains(t, string(raw), `"canReconcile":true`)
+	require.Contains(t, string(raw), `"canStart":false`)
+	call("POST", "/start", oldKey, "", 409)
+	require.Equal(t, before, facts(), "a rejected retired action must not claim a receipt")
+
+	key := uuid.NewString()
+	raw = call("POST", "/start", key, "", 200)
+	require.Contains(t, string(raw), `"replay":false`)
+	require.Contains(t, string(raw), `"reason":"EXECUTION_OUTCOME_UNKNOWN"`)
+	require.Contains(t, string(call("POST", "/start", key, "", 200)), `"replay":true`)
+	call("POST", "/start", uuid.NewString(), "", 503)
+	stopped, found := lookup(request.Key)
+	require.True(t, found)
+	retired.State.Phase = agent.Stopped
+	retired.State.StopReason = agent.StopExecutionOutcomeUnknown
+	retired.State.Revision++
+	require.Equal(t, retired, stopped, "reconciliation preserves the original request, invocation and usage")
+	before[3]++
+	require.Equal(t, before, facts(), "only the single reconciliation receipt may be added")
+}
 
 type frozenSellingPlan struct {
 	aiworkbench.PlanningPort
@@ -545,15 +662,9 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.Equal(t, agent.RuntimeADKV2, run.Run.State.Request.RuntimeVersion)
 				require.EqualValues(t, 1, run.Run.State.Usage.ModelCalls)
 				if estimated && index == 0 {
-					legacyTask := storedTask
-					legacyRequest := run.Run.State.Request
-					legacyRequest.RuntimeVersion = ""
-					legacyTask.ExecutionRequest, err = json.Marshal(legacyRequest)
-					require.NoError(t, err)
-					execution := workbenchExecution{agent: chat.agent, workbench: chat}
-					crossedOwner, err := execution.startTask(actor, legacyTask)
-					require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
-					require.False(t, crossedOwner)
+					t.Run("reconcile expired retired run", func(t *testing.T) {
+						testRetiredWorkbenchRunReconciliation(t, owner, server, chat, storedTask, *run.Run)
+					})
 					require.Equal(t, beforePlan+2, calls.Load())
 				}
 				var sourceIDs []string
