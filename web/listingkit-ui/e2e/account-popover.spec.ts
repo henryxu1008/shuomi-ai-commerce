@@ -490,6 +490,25 @@ test("keeps catalog prices, purchase destinations and entitlement details in the
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/workbench/plans");
+  const plansBilling = page.getByRole("region", { name: "基础方案 · 按需使用" });
+  const billingTitle = plansBilling.getByRole("heading", { name: "基础方案 · 按需使用" });
+  const firstMetric = plansBilling.getByText("店铺服务期数", { exact: true });
+  const management = page.getByRole("region", { name: "管理入口" });
+  const entryCards = management.getByRole("article");
+  const distinctRows = async () => new Set(await entryCards.evaluateAll(cards =>
+    cards.map(card => Math.round(card.getBoundingClientRect().top))
+  )).size;
+  await expect(entryCards).toHaveCount(5);
+  await expect.poll(distinctRows).toBe(1);
+  const billingBox = await billingTitle.boundingBox();
+  const metricBox = await firstMetric.boundingBox();
+  expect(metricBox!.x).toBeGreaterThan(billingBox!.x + billingBox!.width);
+  await expect(page.getByRole("meter", { name: "企业存储占用比例" })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(distinctRows).toBe(5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("link", { name: "进入套餐方案", exact: true }).click();
   const charges = page.getByRole("region", { name: "收费构成" });
   const priceCards = charges.getByRole("link");
