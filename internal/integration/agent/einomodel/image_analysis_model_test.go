@@ -69,7 +69,7 @@ func (e *analysisExecutorFixture) GenerateWithGate(ctx context.Context, input ai
 	}
 	return out, nil
 }
-func analysisModelFixture(t *testing.T) (*ImageAnalysisModel, context.Context, agent.ModelInput, *analysisExecutorFixture, *analysisSourceFixture) {
+func analysisModelFixture(t *testing.T, dynamic bool) (*ImageAnalysisModel, context.Context, agent.ModelInput, *analysisExecutorFixture, *analysisSourceFixture) {
 	t.Helper()
 	var b bytes.Buffer
 	require.NoError(t, png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 2, 2))))
@@ -77,21 +77,26 @@ func analysisModelFixture(t *testing.T) (*ImageAnalysisModel, context.Context, a
 	p := aicapability.ModelProfile{ConnectionID: "fixture-connection", ClientName: "mini", ProviderID: "openai", AdapterKind: "openai-compatible", ModelID: aicapability.SingleImageMiniModel, EndpointIdentityDigest: strings.Repeat("a", 64), CredentialVersion: "fixture", RoutingPolicyVersion: "shared", AdapterPolicyVersion: aicapability.SingleImageMiniAdapterPolicy, PromptVersion: agentconfig.ImageAnalysisPromptVersion, OutputSchemaVersion: agentconfig.ImageAnalysisResultVersion, UsageMappingVersion: "openai-text-v1", CostPricingVersion: "budget", Currency: "CNY", InputMicrosPerMillion: 1000000, OutputMicrosPerMillion: 1000000, MaximumPromptTokens: 16000, MaximumCompletionTokens: 1024, MaximumInputBytes: 32 << 10, MaximumOutputBytes: 16384, DeadlineBound: time.Minute, OfficialTariff: aicapability.OfficialModelTariff{UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: "fixture", FXVersion: "fixture", Currency: "CNY", CNYMicrosPerCurrencyUnit: 1000000, Model: aicapability.SingleImageMiniModel, Channel: "openai-direct", UsageVersion: "openai-text-v1", Rates: aicapability.OfficialModelRates{InputText: 10000, CachedInputText: 1000, OutputText: 20000}}}
 	i := authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member", TokenExpiresAt: time.Now().Add(time.Hour)}
 	c := agentconfig.StartCommand{Scope: agent.Scope{OrganizationID: "org", ActorID: "actor"}, MemberID: "member", ExpectedModeRevision: "1", AgentID: agentconfig.ImageAgentID, AgentVersion: agentconfig.ImageAgentVersion, ExecutionModelProfile: p, Request: agent.Request{Key: uuid.NewString(), Binding: agent.Binding{ContextKind: "own_product", ContextID: uuid.NewString(), ProductKey: "product", CatalogVersion: "1", PublicationID: "publication", TargetPlatform: "product"}, PolicyVersion: agentconfig.ImageAnalysisPolicyVersion, PromptVersion: agentconfig.ImageAnalysisPromptVersion, Limits: agent.Limits{Steps: 6, ModelCalls: 1, Tokens: 18000, CostMicros: 20000, Currency: "CNY", Runtime: time.Minute}}}
-	a, err := agentconfig.FreezeImageAnalysis(c, "source", "catalog-image-1", "", "", aicapability.SingleImageInput{ContentSHA256: agentTextHash(content), MediaType: "image/png", ByteLength: len(content), Width: 2, Height: 2})
+	if dynamic {
+		p.EndpointIdentityDigest = agentTextHash([]byte(aicapability.OfficialOpenAITextEndpoint))
+		c.ExecutionModelProfile = p
+		c.Request.Limits.Tokens = 9_000
+	}
+	a, err := agentconfig.FreezeAuthorizedImageAnalysis(c, "source", "catalog-image-1", "", "", aicapability.SingleImageInput{ContentSHA256: agentTextHash(content), MediaType: "image/png", ByteLength: len(content), Width: 2, Height: 2}, 0)
 	require.NoError(t, err)
 	ref := agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: uuid.NewString(), Digest: strings.Repeat("c", 64)}
 	c.Request.ModeSnapshotRef = agent.ModeSnapshotRef{Kind: agent.ExecutionModeSnapshotKind, ID: uuid.NewString(), Digest: strings.Repeat("d", 64)}
 	s := agentconfig.Snapshot{Scope: c.Scope, MemberID: c.MemberID, ExpectedModeRevision: c.ExpectedModeRevision, AgentID: c.AgentID, AgentVersion: c.AgentVersion, Request: c.Request, ExecutionModelProfile: p, ImageAnalysis: &a}
 	source := &analysisSourceFixture{content: content}
 	executor := &analysisExecutorFixture{raw: visualOpinionFixture}
-	model, err := NewImageAnalysisModel(executor, testSnapshotReader{s}, func(context.Context, string) (aicapability.ModelProfile, error) { return p, nil }, []commercetool.ToolRef{canonicalinspect.Definition().Ref}, func(context.Context) (authidentity.AuthenticatedIdentity, error) { return i, nil }, source)
+	model, err := NewImageAnalysisModel(executor, testSnapshotReader{s}, func(context.Context, string) (aicapability.ModelProfile, error) { return p, nil }, []commercetool.ToolRef{canonicalinspect.Definition().Ref}, func(context.Context) (authidentity.AuthenticatedIdentity, error) { return i, nil }, source, func(context.Context, agent.ExecutionIdentity) (int64, error) { return 1_000_000, nil })
 	require.NoError(t, err)
 	in := agent.ModelInput{ConfigurationSnapshotRef: ref, ModeSnapshotRef: c.Request.ModeSnapshotRef, Binding: c.Request.Binding, PolicyVersion: c.Request.PolicyVersion, PromptVersion: c.Request.PromptVersion, AgentRunID: uuid.NewString(), AgentID: agentconfig.ImageAnalysisAgentID, AgentVersion: agentconfig.ImageAnalysisVersion, History: []agent.Observation{{Step: 1, Tool: canonicalinspect.Definition().Ref, CallID: uuid.NewString(), AuditStatus: commercetool.AuditStatusRecorded, Output: json.RawMessage(`{"snapshot":"exact version"}`)}}}
 	return model, authidentity.WithAuthenticatedIdentity(context.Background(), i), in, executor, source
 }
 
 func TestImageAnalysisModelUsesOriginalExecutorAndServerBoundReadonlyResult(t *testing.T) {
-	m, ctx, in, e, source := analysisModelFixture(t)
+	m, ctx, in, e, source := analysisModelFixture(t, false)
 	q, err := m.Quote(ctx, in)
 	require.NoError(t, err)
 	in.UpperBound, in.InvocationID = q, uuid.NewString()
@@ -114,10 +119,32 @@ func TestImageAnalysisModelUsesOriginalExecutorAndServerBoundReadonlyResult(t *t
 	require.Equal(t, agentTextHash([]byte(e.raw)), result.ModelOutputSHA256)
 }
 
+func TestImageAnalysisModelReusesItsSmallerAuthorizedAllocationWithoutRepricing(t *testing.T) {
+	m, ctx, in, e, _ := analysisModelFixture(t, true)
+	reads := 0
+	m.readPoints = func(context.Context, agent.ExecutionIdentity) (int64, error) {
+		reads++
+		require.Equal(t, 1, reads)
+		return 60_000, nil
+	}
+	quote, err := m.Quote(ctx, in)
+	require.NoError(t, err)
+	require.Less(t, quote.Tokens, int64(9_000))
+	require.Positive(t, quote.BudgetMicropoints)
+	require.LessOrEqual(t, quote.BudgetMicropoints, int64(60_000))
+
+	in.UpperBound, in.InvocationID = quote, uuid.NewString()
+	_, err = m.Decide(ctx, in)
+	require.NoError(t, err)
+	require.Equal(t, 1, e.calls)
+	require.Equal(t, 1, reads)
+	require.Equal(t, aicapability.ImageAnalysisAllocationV1, e.input.Budget.AllocationVersion)
+}
+
 func TestImageAnalysisModelRequiresAuditedPrereadAndExactBytes(t *testing.T) {
 	for _, scenario := range []string{"missing", "unrecorded", "duplicate", "wrong bytes", "anonymous"} {
 		t.Run(scenario, func(t *testing.T) {
-			m, ctx, in, e, s := analysisModelFixture(t)
+			m, ctx, in, e, s := analysisModelFixture(t, false)
 			switch scenario {
 			case "missing":
 				in.History = nil
@@ -140,7 +167,7 @@ func TestImageAnalysisModelRequiresAuditedPrereadAndExactBytes(t *testing.T) {
 func TestImageAnalysisModelFreshRefusalIsKnownNoSendAndInvalidNeedsSettlement(t *testing.T) {
 	for _, scenario := range []string{"before decide", "final handoff", "profile before decide", "profile final handoff", "invalid settled", "invalid unsettled"} {
 		t.Run(scenario, func(t *testing.T) {
-			m, ctx, in, e, s := analysisModelFixture(t)
+			m, ctx, in, e, s := analysisModelFixture(t, false)
 			q, err := m.Quote(ctx, in)
 			require.NoError(t, err)
 			in.UpperBound, in.InvocationID = q, uuid.NewString()

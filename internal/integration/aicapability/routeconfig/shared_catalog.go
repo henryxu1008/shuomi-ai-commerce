@@ -389,6 +389,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			}
 			operation := aicapability.Operation(def.Scope.Capability)
 			dynamicPurpose := operation == aicapability.OperationAIWorkbenchChatImages && p.SupportsChatImageAllocation() ||
+				operation == aicapability.OperationProductImageAnalysis && p.SupportsImageAnalysisAllocation() ||
 				(operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
 					resolved.owner == credential.PlatformOwner && p.SupportsMiniTextAllocation()
 			maximum, err := p.MaximumCost()

@@ -1238,7 +1238,7 @@ export async function buildWorkbenchBrowserResponse(
       return protocolError(502,"DEPENDENCY_UNAVAILABLE","Image file is unavailable",options.requestId??"");
     }
   }
-  if ((contract === "ai-image-question-attachment" || contract === "image-set-originals") && upstream.ok) {
+  if ((contract === "ai-image-question-attachment" || contract === "image-set-originals" || contract === "product-agent-image-analysis-preview") && upstream.ok) {
     const managedOriginal = contract === "image-set-originals";
     const type = upstream.headers.get("content-type");
     try {
@@ -1247,7 +1247,7 @@ export async function buildWorkbenchBrowserResponse(
       if (!data.length) throw new InvalidUpstreamBodyError();
       return new NextResponse(new Uint8Array(data),{headers:{"Content-Type":type,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
     } catch {
-      return protocolError(502,"DEPENDENCY_UNAVAILABLE",managedOriginal ? "Original image is unavailable" : "Chat image is unavailable",options.requestId??"");
+      return protocolError(502,"DEPENDENCY_UNAVAILABLE","Image is unavailable",options.requestId??"");
     }
   }
   let body: Uint8Array;

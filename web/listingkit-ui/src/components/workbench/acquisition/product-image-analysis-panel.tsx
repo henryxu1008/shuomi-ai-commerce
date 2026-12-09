@@ -7,7 +7,7 @@ import {useWorkbenchContext} from "@/components/providers/workbench-context-prov
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {Select} from "@/components/ui/select";
-import {AnalysisError,analysisRequest,type AnalysisScope} from "@/lib/api/product-image-analysis";
+import {AnalysisError,analysisRequest,requestAnalysisPreview,type AnalysisScope} from "@/lib/api/product-image-analysis";
 import {analysisSourcesSchema,analysisResultSchema,analysisRecentSchema,type AnalysisSources,type AnalysisResult,type AnalysisRecent} from "@/lib/contracts/product-image-analysis";
 import {formatMicropoints} from "@/lib/contracts/ai-points";
 import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
@@ -39,7 +39,8 @@ function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
  const mode=useConfigurationRead(scope,"execution-modes/registered_agent/product.image.agent",executionModeViewSchema);
  const storageKey=`product-image-analysis:${scope.userId}:${scope.organizationId}:${scope.kind}:${scope.contextId}`;
  const [sources,setSources]=useState<AnalysisSources>(),[recent,setRecent]=useState<AnalysisRecent>(),[result,setResult]=useState<AnalysisResult>();
- const [selected,setSelected]=useState(""),[consent,setConsent]=useState(false),[pending,setPending]=useState<Pending|undefined>(()=>{if(typeof window==="undefined")return;try{const raw=localStorage.getItem(storageKey),v=raw?pendingSchema.safeParse(JSON.parse(raw)):null;return v?.success?v.data:undefined}catch{return}}),[busy,setBusy]=useState(false),[error,setError]=useState(""),[nonce,setNonce]=useState(0);
+ const [selected,setSelected]=useState(""),[pending,setPending]=useState<Pending|undefined>(()=>{if(typeof window==="undefined")return;try{const raw=localStorage.getItem(storageKey),v=raw?pendingSchema.safeParse(JSON.parse(raw)):null;return v?.success?v.data:undefined}catch{return}}),[busy,setBusy]=useState(false),[error,setError]=useState(""),[nonce,setNonce]=useState(0);
+ const [preview,setPreview]=useState<{key:string;digest:string;url:string}>(),[loadedPreview,setLoadedPreview]=useState(""),[previewFailed,setPreviewFailed]=useState("");
  const active=useRef(true),flight=useRef(false),controller=useRef<AbortController|null>(null);
  useEffect(()=>{active.current=true;return()=>{active.current=false;controller.current?.abort()}},[]);
  const {userId,organizationId,kind,contextId}=scope;
@@ -48,21 +49,35 @@ function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
   analysisRequest(stableScope,"sources",analysisSourcesSchema,{signal:abort.signal}).then(v=>{if(!abort.signal.aborted)setSources(v)}),
   analysisRequest(stableScope,"recent",analysisRecentSchema,{signal:abort.signal}).then(v=>{if(!abort.signal.aborted)setRecent(v)})
  ]).then(results=>{if(!abort.signal.aborted&&results.some(v=>v.status==="rejected"))setError("图片来源或历史暂不可读；不会自动执行检查。")});return()=>abort.abort()},[stableScope,nonce]);
+ const previewKey=result?.status==="prepared"&&result.sendAvailable?result.requestKey:"";
+ const previewDigest=result?.contentSha256??"";
+ useEffect(()=>{
+  if(!previewKey||!previewDigest)return;
+  const abort=new AbortController();
+  let url="";
+  void requestAnalysisPreview(stableScope,previewKey,previewDigest,abort.signal).then(blob=>{
+   if(abort.signal.aborted)return;
+   url=URL.createObjectURL(blob);
+   setPreview({key:previewKey,digest:previewDigest,url});
+  }).catch(()=>{if(!abort.signal.aborted)setPreviewFailed(previewKey)});
+  return()=>{abort.abort();if(url)URL.revokeObjectURL(url)};
+ },[stableScope,previewKey,previewDigest]);
+ const previewURL=preview?.key===previewKey&&preview.digest===previewDigest?preview.url:undefined;
  function remember(p:Pending){localStorage.setItem(storageKey,JSON.stringify(p));setPending(p)}
  async function run(action:"prepare"|"confirm"|"read",key?:string){
-  if(flight.current)return;flight.current=true;setBusy(true);setError("");setConsent(false);const abort=new AbortController();controller.current=abort;
+  if(flight.current)return;flight.current=true;setBusy(true);setError("");const abort=new AbortController();controller.current=abort;
   try{
    let body:unknown;
    if(action==="prepare"){
     if(!sources?.ready||!canRun||!mode.data||pending?.uncertain)throw new AnalysisError("CONFIGURATION_CHANGED",409);
     const image=sources.choices.find(v=>`${v.kind}:${v.id}`===selected);if(!image)throw new AnalysisError("INVALID_REQUEST",400);
     key=crypto.randomUUID();remember({key,uncertain:true});
-    body={kind:image.kind,imageId:image.id,catalogVersion:sources.catalogVersion,publicationId:sources.publicationId,expectedModeRevision:mode.data.revision,...image.kind==="approved"?{inventoryDigest:sources.inventoryDigest}:{}};
+    body={version:"selected-image-v2",kind:image.kind,imageId:image.id,catalogVersion:sources.catalogVersion,publicationId:sources.publicationId,expectedModeRevision:mode.data.revision,...image.kind==="approved"?{inventoryDigest:sources.inventoryDigest}:{}};
    }else if(action==="confirm"){
-    if(!canRun||!result||result.status!=="prepared"||!consent||!selectionMatches)throw new AnalysisError("CONFIGURATION_CHANGED",409);
+    if(!ready||!result?.sendAvailable||result.status!=="prepared"||!previewURL||loadedPreview!==previewURL||previewFailed===previewKey||!selectionMatches||pending?.uncertain)throw new AnalysisError("CONFIGURATION_CHANGED",409);
     key=result.requestKey;remember({key,uncertain:true});
-    const {preparationId,configurationDigest,quoteDigest,selectionDigest,contentSha256,modelId,maximumMicropoints}=result;
-    body={confirmed:true,preparationId,configurationDigest,quoteDigest,selectionDigest,contentSha256,modelId,maximumMicropoints};
+    const {preparationId,configurationDigest,selectionDigest,contentSha256,modelId}=result;
+    body={version:"selected-image-v2",preparationId,configurationDigest,selectionDigest,contentSha256,modelId};
    }
    const value=await analysisRequest(scope,action,analysisResultSchema,{requestKey:key,body,signal:abort.signal});
    if(!active.current||abort.signal.aborted)return;
@@ -87,16 +102,18 @@ function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
    {!sources.ready&&sources.reason==="MODEL_NOT_READY"&&<ModelServicesLink category="multimodal"/>}
    {sources.ready&&!mode.data&&<p role="status">正在核实原智能体执行模式；核实前不会发送图片。</p>}
    {sources.inventoryStatus!=="READY"&&<p className="text-sm text-muted-foreground">批准素材{sources.inventoryStatus==="NOT_READY"?"尚未准备好":"状态未知"}；已有来源图仍按自身准入检查。</p>}
-   <label className="block space-y-2"><span>待检查图片</span><Select value={selected} disabled={busy||pending?.uncertain} onChange={e=>{setSelected(e.target.value);setConsent(false);setResult(undefined)}}><option value="">选择一张已有图片</option>{sources.choices.map(v=><option key={`${v.kind}:${v.id}`} value={`${v.kind}:${v.id}`}>{v.kind==="source"?"来源图":"批准素材"} · {v.id}</option>)}</Select></label>
-   {selectedImage&&<Image src={selectedImage.url} alt="待检查的已有图片" width={160} height={160} unoptimized className="max-h-40 object-contain"/>}
-   <Button disabled={!ready||!selected||busy||pending?.uncertain} onClick={()=>void run("prepare")}>准备单图检查</Button>
+   <label className="block space-y-2"><span>待检查图片</span><Select value={selected} disabled={busy||pending?.uncertain} onChange={e=>{setSelected(e.target.value);setResult(undefined)}}><option value="">选择一张已有图片</option>{sources.choices.map(v=><option key={`${v.kind}:${v.id}`} value={`${v.kind}:${v.id}`}>{v.kind==="source"?"来源图":"批准素材"} · {v.id}</option>)}</Select></label>
+   {selectedImage&&!previewKey&&<Image src={selectedImage.url} alt="待检查的已有图片" width={160} height={160} unoptimized className="max-h-40 object-contain"/>}
+   <Button disabled={!ready||!selected||busy||pending?.uncertain} onClick={()=>void run("prepare")}>核对所选图片</Button>
   </>}
   {error&&<p role="alert">{error}</p>}
   {pending&&<div className="space-y-2 text-sm"><p className="break-all">原请求编号：{pending.key}</p><Button variant="outline" disabled={busy} onClick={()=>void run("read",pending.key)}>核实原请求</Button></div>}
   {result&&<section className="space-y-3" aria-label="原检查结果">
    <p className="break-all">{result.kind==="source"?"来源图":"批准素材"} {result.imageId} · 商品版本 {result.catalogVersion} · {result.width}×{result.height}</p>
-   <p>模型 {result.modelId} · 费用上界 {formatMicropoints(result.maximumMicropoints)} 点{result.actualMicropoints!==""?` · 实际 ${formatMicropoints(result.actualMicropoints)} 点`:""}</p>
-   {result.status==="prepared"?<><p>准备完成，尚未向模型发送图片。</p><label className="flex items-start gap-2"><input type="checkbox" checked={consent} disabled={!ready||!selectionMatches||busy||pending?.uncertain} onChange={e=>setConsent(e.target.checked)}/><span>我同意将上述准确图片发送给已配置模型，费用不超过上述上界。</span></label><Button disabled={!ready||!selectionMatches||!consent||busy||pending?.uncertain} onClick={()=>void run("confirm")}>确认发送图片并检查</Button></>:result.status==="unknown"?<p role="status">结果尚未确认；保留原请求和原占用，仅查询原结果。</p>:result.status==="not_sent"?<p>已确认未发送，实际用量为零；原请求不会自动重试。</p>:result.status==="failed"?<p>检查未完成可展示结果；已确认用量仍按原账本结算，不自动重试。</p>:<>
+   <p>模型 {result.modelId}{result.actualMicropoints!==""?` · 实际 ${formatMicropoints(result.actualMicropoints)} 点`:""}</p>
+   {result.status==="prepared"?result.sendAvailable?<>{previewURL?<Image src={previewURL} alt="即将发送给模型的图片" width={160} height={160} unoptimized className="max-h-40 object-contain" onLoad={()=>setLoadedPreview(previewURL)} onError={()=>setPreviewFailed(previewKey)}/>:null}
+    {previewFailed===previewKey?<p role="status">无法核对这张图片，请重新核对后再发送。</p>:null}
+    <Button disabled={!ready||!selectionMatches||!previewURL||loadedPreview!==previewURL||previewFailed===previewKey||busy||pending?.uncertain} onClick={()=>void run("confirm")}>发送所选图片并检查</Button></>:<p>这次准备已失效，请重新核对图片。</p>:result.status==="unknown"?<p role="status">结果尚未确认；保留原请求和原占用，仅查询原结果。</p>:result.status==="not_sent"?<p>已确认未发送，实际用量为零；原请求不会自动重试。</p>:result.status==="failed"?<p>检查未完成可展示结果；已确认用量仍按原账本结算，不自动重试。</p>:<>
     <h4 className="font-medium">只读建议</h4>
     {result.opinion?.observations.map((v,i)=><p key={`o${i}`}>{areas[v.area]} · {observationLabels[v.status]}：{v.reason}</p>)}
     {result.opinion?.suggestions.map((v,i)=><p key={`s${i}`}>{areas[v.area]} · {suggestionLabels[v.action]}：{v.reason}</p>)}

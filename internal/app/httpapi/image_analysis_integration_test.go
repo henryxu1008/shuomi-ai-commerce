@@ -60,6 +60,7 @@ func configureImageAnalysisFixture(s *ProductAgentDependencies, row httpModelFix
 	p.Profile.OfficialTariff.Model = p.Profile.ModelID
 	p.Profile.OfficialTariff.Channel = "openai-direct"
 	p.Profile.OfficialTariff.Rates.CachedInputText = 1000
+	p.TextPurposeSpendLimits = aicapability.TextPurposeSpendLimits{MaximumCostMicros: 3_000, MaximumMicropoints: 100_000}
 	s.ImageAnalysisPolicies = map[string]governed.RoutePolicy{"B": p}
 	s.TextTransport = analysisFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
@@ -113,7 +114,7 @@ func testImageAnalysisHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture,
 	require.True(t, source.Ready, source.Reason)
 	require.NotEmpty(t, source.Choices)
 	key := uuid.NewString()
-	intent := imageAnalysisPrepareBody{Kind: "source", ImageID: source.Choices[0].ID, CatalogVersion: source.CatalogVersion, PublicationID: source.PublicationID, ExpectedModeRevision: "0"}
+	intent := imageAnalysisPrepareBody{Version: imageAnalysisSendVersion, Kind: "source", ImageID: source.Choices[0].ID, CatalogVersion: source.CatalogVersion, PublicationID: source.PublicationID, ExpectedModeRevision: "0"}
 	var prepared imageAnalysisResultDTO
 	require.NoError(t, json.Unmarshal(call("POST", base+"/prepare", key, intent, 200), &prepared))
 	require.Equal(t, "prepared", prepared.Status)
@@ -121,10 +122,13 @@ func testImageAnalysisHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture,
 	before := reads
 	call("GET", base+"/by-key/"+key, "", nil, 200)
 	require.Equal(t, before, reads, "pre-claim receipt read does not download images")
-	consent := imageAnalysisConfirmBody{PreparationID: prepared.PreparationID, ConfigurationDigest: prepared.ConfigurationDigest, QuoteDigest: prepared.QuoteDigest, SelectionDigest: prepared.SelectionDigest, ContentSHA256: prepared.ContentSHA256, ModelID: prepared.ModelID, MaximumMicropoints: prepared.MaximumMicropoints, Confirmed: false}
+	consent := imageAnalysisConfirmBody{PreparationID: prepared.PreparationID, ConfigurationDigest: prepared.ConfigurationDigest, SelectionDigest: prepared.SelectionDigest, ContentSHA256: prepared.ContentSHA256, ModelID: prepared.ModelID}
 	call("POST", base+"/by-key/"+key+"/confirm", "", consent, 400)
 	require.Zero(t, calls.Load())
-	consent.Confirmed = true
+	require.True(t, prepared.SendAvailable)
+	require.Equal(t, pngBytes.Bytes(), call("GET", base+"/by-key/"+key+"/preview", "", nil, 200))
+	require.Zero(t, calls.Load())
+	consent.Version = imageAnalysisSendVersion
 	parent.config.Ledger = &analysisReadbackFailureLedger{ProductAgentInvocationLedger: parent.config.Ledger}
 	var uncertain struct {
 		Code string `json:"code"`
@@ -157,10 +161,10 @@ func testImageAnalysisHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture,
 	require.NoError(t, json.Unmarshal(call("GET", base, "", nil, 200), &source))
 	require.Equal(t, "READY", source.InventoryStatus)
 	approvedKey := uuid.NewString()
-	approvedIntent := imageAnalysisPrepareBody{Kind: "approved", ImageID: "approved-native-source", CatalogVersion: source.CatalogVersion, PublicationID: source.PublicationID, InventoryDigest: source.InventoryDigest, ExpectedModeRevision: "0"}
+	approvedIntent := imageAnalysisPrepareBody{Version: imageAnalysisSendVersion, Kind: "approved", ImageID: "approved-native-source", CatalogVersion: source.CatalogVersion, PublicationID: source.PublicationID, InventoryDigest: source.InventoryDigest, ExpectedModeRevision: "0"}
 	var approved imageAnalysisResultDTO
 	require.NoError(t, json.Unmarshal(call("POST", base+"/prepare", approvedKey, approvedIntent, 200), &approved))
-	approvedConsent := imageAnalysisConfirmBody{PreparationID: approved.PreparationID, ConfigurationDigest: approved.ConfigurationDigest, QuoteDigest: approved.QuoteDigest, SelectionDigest: approved.SelectionDigest, ContentSHA256: approved.ContentSHA256, ModelID: approved.ModelID, MaximumMicropoints: approved.MaximumMicropoints, Confirmed: true}
+	approvedConsent := imageAnalysisConfirmBody{Version: imageAnalysisSendVersion, PreparationID: approved.PreparationID, ConfigurationDigest: approved.ConfigurationDigest, SelectionDigest: approved.SelectionDigest, ContentSHA256: approved.ContentSHA256, ModelID: approved.ModelID}
 	require.NoError(t, json.Unmarshal(call("POST", base+"/by-key/"+approvedKey+"/confirm", "", approvedConsent, 200), &approved))
 	if approved.Status != "completed" {
 		s, _, _ := parent.configuration.FindImageAnalysisPreparation(context.Background(), agent.Scope{OrganizationID: "B", ActorID: "admin"}, approvedKey)

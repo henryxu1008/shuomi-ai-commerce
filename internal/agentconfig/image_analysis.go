@@ -12,12 +12,13 @@ import (
 )
 
 const (
-	ImageAnalysisAgentID       = "product.image.analysis"
-	ImageAnalysisVersion       = "v1.0.0"
-	ImageAnalysisSchema        = "image-analysis-config-v1"
-	ImageAnalysisPolicyVersion = "product-image-analysis-policy-v1"
-	ImageAnalysisPromptVersion = "product-image-analysis-v1"
-	ImageAnalysisResultVersion = "image-analysis-result-v1"
+	ImageAnalysisAgentID          = "product.image.analysis"
+	ImageAnalysisVersion          = "v1.0.0"
+	ImageAnalysisSchema           = "image-analysis-config-v1"
+	ImageAnalysisAuthorizedSchema = "image-analysis-config-v2"
+	ImageAnalysisPolicyVersion    = "product-image-analysis-policy-v1"
+	ImageAnalysisPromptVersion    = "product-image-analysis-v1"
+	ImageAnalysisResultVersion    = "image-analysis-result-v1"
 )
 
 // ImageAnalysisConfiguration is an immutable preparation intent in the original
@@ -42,8 +43,9 @@ func ImageAnalysisBinding(b agent.Binding) bool {
 func ImageAnalysisProfileAdmissible(p aicapability.ModelProfile, ceiling agent.Limits) bool {
 	cost, err := p.MaximumCost()
 	return aicapability.SingleImageProfileShape(p) && p.PromptVersion == ImageAnalysisPromptVersion && p.OutputSchemaVersion == ImageAnalysisResultVersion &&
-		ceiling.Valid() && ceiling.ModelCalls >= 1 && ceiling.Steps >= 4 && ceiling.Currency == p.Currency && err == nil && cost <= ceiling.CostMicros &&
-		p.MaximumPromptTokens > aicapability.SingleImagePromptEstimate(p)+1024 && p.MaximumPromptTokens+p.MaximumCompletionTokens <= ceiling.Tokens
+		ceiling.Valid() && ceiling.ModelCalls >= 1 && ceiling.Steps >= 4 && ceiling.Currency == p.Currency && err == nil &&
+		p.MaximumPromptTokens > aicapability.SingleImagePromptEstimate(p)+1024 &&
+		(p.OfficialSingleImageAnalysisShape() || cost <= ceiling.CostMicros && p.MaximumPromptTokens+p.MaximumCompletionTokens <= ceiling.Tokens)
 }
 
 func imageAnalysisHash(v any) string {
@@ -52,7 +54,12 @@ func imageAnalysisHash(v any) string {
 	return hex.EncodeToString(h[:])
 }
 
-func FreezeImageAnalysis(c StartCommand, kind, imageID, inventoryDigest, applyReceiptID string, image aicapability.SingleImageInput) (ImageAnalysisConfiguration, error) {
+func FreezeAuthorizedImageAnalysis(c StartCommand, kind, imageID, inventoryDigest, applyReceiptID string, image aicapability.SingleImageInput, maximumMicropoints int64) (ImageAnalysisConfiguration, error) {
+	return freezeImageAnalysis(c, kind, imageID, inventoryDigest, applyReceiptID, image, ImageAnalysisAuthorizedSchema, maximumMicropoints)
+}
+
+func freezeImageAnalysis(c StartCommand, kind, imageID, inventoryDigest, applyReceiptID string, image aicapability.SingleImageInput, schema string, maximumMicropoints int64) (ImageAnalysisConfiguration, error) {
+	dynamic := schema == ImageAnalysisAuthorizedSchema && c.ExecutionModelProfile.SupportsImageAnalysisAllocation()
 	invalid := func() (ImageAnalysisConfiguration, error) { return ImageAnalysisConfiguration{}, ErrInvalid }
 	if !agent.ValidID(c.Scope.OrganizationID) || !agent.ValidID(c.Scope.ActorID) || !agent.ValidID(c.MemberID) || !UUID(c.Request.Key) ||
 		c.AgentID != ImageAgentID || c.AgentVersion != ImageAgentVersion || c.Template != nil || c.KnowledgeBaseID != "" ||
@@ -61,7 +68,7 @@ func FreezeImageAnalysis(c StartCommand, kind, imageID, inventoryDigest, applyRe
 		!c.Request.ContentSelection.Absent() || !c.Request.SkillVersionRef.Absent() || !c.Request.ValidContentSelection() ||
 		!aicapability.SingleImageProfile(c.ExecutionModelProfile) || c.ExecutionModelProfile.PromptVersion != ImageAnalysisPromptVersion || c.ExecutionModelProfile.OutputSchemaVersion != ImageAnalysisResultVersion ||
 		!c.Request.Limits.Valid() || c.Request.Limits.ModelCalls != 1 || c.Request.Limits.Currency != c.ExecutionModelProfile.Currency ||
-		c.Request.Limits.Tokens < c.ExecutionModelProfile.MaximumPromptTokens+c.ExecutionModelProfile.MaximumCompletionTokens ||
+		!dynamic && c.Request.Limits.Tokens < c.ExecutionModelProfile.MaximumPromptTokens+c.ExecutionModelProfile.MaximumCompletionTokens ||
 		!agent.ValidID(imageID) || applyReceiptID != "" && !agent.ValidID(applyReceiptID) {
 		return invalid()
 	}
@@ -83,7 +90,7 @@ func FreezeImageAnalysis(c StartCommand, kind, imageID, inventoryDigest, applyRe
 		return invalid()
 	}
 	maximumCost, err := c.ExecutionModelProfile.MaximumCost()
-	if err != nil || maximumCost > c.Request.Limits.CostMicros || c.Request.Limits.Steps < steps ||
+	if err != nil || !dynamic && maximumCost > c.Request.Limits.CostMicros || c.Request.Limits.Steps < steps ||
 		c.ExecutionModelProfile.MaximumPromptTokens <= aicapability.SingleImagePromptEstimate(c.ExecutionModelProfile)+1024 {
 		return invalid()
 	}
@@ -101,7 +108,10 @@ func FreezeImageAnalysis(c StartCommand, kind, imageID, inventoryDigest, applyRe
 	if err != nil {
 		return invalid()
 	}
-	a := ImageAnalysisConfiguration{Schema: ImageAnalysisSchema, ExecutionID: ImageAnalysisAgentID, ExecutionVersion: ImageAnalysisVersion, Kind: kind, ImageID: imageID, InventoryDigest: inventoryDigest, ApplyReceiptID: applyReceiptID, Image: image, MaximumMicropoints: maximum}
+	if dynamic && maximumMicropoints > 0 {
+		maximum = min(maximum, maximumMicropoints)
+	}
+	a := ImageAnalysisConfiguration{Schema: schema, ExecutionID: ImageAnalysisAgentID, ExecutionVersion: ImageAnalysisVersion, Kind: kind, ImageID: imageID, InventoryDigest: inventoryDigest, ApplyReceiptID: applyReceiptID, Image: image, MaximumMicropoints: maximum}
 	profileDigest, _ := c.ExecutionModelProfile.Digest()
 	a.QuoteDigest = imageAnalysisHash(struct {
 		Scope                     agent.Scope
@@ -114,6 +124,9 @@ func FreezeImageAnalysis(c StartCommand, kind, imageID, inventoryDigest, applyRe
 }
 
 func (a ImageAnalysisConfiguration) Valid(c StartCommand) bool {
-	expected, err := FreezeImageAnalysis(c, a.Kind, a.ImageID, a.InventoryDigest, a.ApplyReceiptID, a.Image)
+	if a.Schema != ImageAnalysisSchema && a.Schema != ImageAnalysisAuthorizedSchema {
+		return false
+	}
+	expected, err := freezeImageAnalysis(c, a.Kind, a.ImageID, a.InventoryDigest, a.ApplyReceiptID, a.Image, a.Schema, a.MaximumMicropoints)
 	return err == nil && a == expected
 }

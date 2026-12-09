@@ -266,13 +266,15 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	miniTextSkill := input.ChatTextSkill && input.Operation == OperationAIWorkbenchChatPlan &&
 		input.Budget.AllocationVersion == MiniTextAllocationV1 && input.Profile.SupportsMiniTextAllocation()
 	chatImageBudget := input.Budget.AllocationVersion == ChatImageAllocationV1
-	if chatImageBudget && (input.Operation != OperationAIWorkbenchChatImages || !input.TaskBudget.ValidFor(input.Profile)) {
+	imageAnalysisBudget := input.Budget.AllocationVersion == ImageAnalysisAllocationV1
+	if chatImageBudget && (input.Operation != OperationAIWorkbenchChatImages || !input.TaskBudget.ValidFor(input.Profile)) ||
+		imageAnalysisBudget && (input.Operation != OperationProductImageAnalysis || !input.TaskBudget.ValidFor(input.Profile)) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if input.TaskBudget != (TextTaskBudget{}) &&
-		(!chatImageBudget && (input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || len(input.Images) != 0) ||
+		(!chatImageBudget && !imageAnalysisBudget && (input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || len(input.Images) != 0) ||
 			input.Budget.Capacity.UsesEstimate() || !input.TaskBudget.ValidFor(input.Profile) ||
-			input.ChatTextSkill && !miniTextSkill || input.Image != nil) {
+			input.ChatTextSkill && !miniTextSkill || input.Image != nil && !imageAnalysisBudget) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if !validTextFact(input.OrganizationID, 128) ||
@@ -420,7 +422,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += SingleImagePromptTokenBound
 		wireBound += base64.StdEncoding.EncodedLen(image.ByteLength) + len("data:"+image.MediaType+";base64,")
 	}
-	if input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 && !chatImageBudget {
+	if input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 && !chatImageBudget && !imageAnalysisBudget {
 		quote, err := quoteDynamicText(input, profileDigest, wire, wireBound-len(wire)-framingBytes)
 		if err != nil {
 			return TextQuote{}, err
@@ -429,6 +431,13 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	}
 	if wireBound > input.Profile.MaximumInputBytes || promptBound > input.Profile.MaximumPromptTokens {
 		return TextQuote{}, ErrTextInputLimit
+	}
+	if imageAnalysisBudget {
+		quote, err := quoteImageAnalysis(input, profileDigest, wire, promptBound, int64(wireBound))
+		if err != nil {
+			return TextQuote{}, err
+		}
+		return bindTextTaskBudget(quote, input.TaskBudget)
 	}
 	if chatImageBudget {
 		quote, err := quoteChatImages(input, profileDigest, wire, promptBound, int64(wireBound))

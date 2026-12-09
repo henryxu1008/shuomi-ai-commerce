@@ -35,6 +35,7 @@ type imageAnalysisApplication struct {
 	materials imageapp.AnalysisMaterialReader
 	canonical *canonicalinspect.Invoker
 	approved  *assetinspect.Invoker
+	route     func(context.Context, string) (governed.QualifiedRoute, error)
 	profile   func(context.Context, string) (aicapability.ModelProfile, error)
 	limits    agent.Limits
 }
@@ -69,18 +70,22 @@ func buildImageAnalysisApplication(parent *productAgentApplication, supply *list
 	if err != nil {
 		return nil, err
 	}
-	a.profile = func(ctx context.Context, org string) (aicapability.ModelProfile, error) {
+	a.route = func(ctx context.Context, org string) (governed.QualifiedRoute, error) {
 		if _, ok := parent.config.ImageAnalysisPolicies[org]; !ok {
-			return aicapability.ModelProfile{}, agent.ErrUnavailable
+			return governed.QualifiedRoute{}, agent.ErrUnavailable
 		}
 		r, e := routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductImageAnalysis})
 		if e != nil {
-			return aicapability.ModelProfile{}, e
+			return governed.QualifiedRoute{}, e
 		}
 		if !agentconfig.ImageAnalysisProfileAdmissible(r.Profile, a.limits) {
-			return aicapability.ModelProfile{}, agent.ErrUnavailable
+			return governed.QualifiedRoute{}, agent.ErrUnavailable
 		}
-		return r.Profile, nil
+		return r, nil
+	}
+	a.profile = func(ctx context.Context, org string) (aicapability.ModelProfile, error) {
+		r, err := a.route(ctx, org)
+		return r.Profile, err
 	}
 	fresh := analysisPrincipal{a}
 	permissions, err := commercetoolauth.NewCasbinAuthorizer(parent.authorizer)
@@ -189,7 +194,14 @@ func (a *imageAnalysisApplication) runtime(approved bool) (*einoruntime.Runtime,
 		}
 		return nil
 	}}
-	m, err := model.NewImageAnalysisModel(executor, a.parent.configuration, a.profile, d.AllowedTools, a.parent.freshIdentity, a.sources)
+	m, err := model.NewImageAnalysisModel(executor, a.parent.configuration, a.profile, d.AllowedTools, a.parent.freshIdentity, a.sources,
+		func(ctx context.Context, identity agent.ExecutionIdentity) (int64, error) {
+			points, err := a.parent.availableAgentModelPoints(ctx, identity)
+			if pointsUnavailable(err) {
+				return 0, agent.ErrContentQuoteLimit
+			}
+			return points, err
+		})
 	if err != nil {
 		return nil, err
 	}

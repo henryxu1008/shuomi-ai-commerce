@@ -13,7 +13,10 @@ import (
 	"strconv"
 )
 
+const imageAnalysisSendVersion = "selected-image-v2"
+
 type imageAnalysisPrepareBody struct {
+	Version              string `json:"version"`
 	Kind                 string `json:"kind"`
 	ImageID              string `json:"imageId"`
 	CatalogVersion       string `json:"catalogVersion"`
@@ -22,19 +25,18 @@ type imageAnalysisPrepareBody struct {
 	ExpectedModeRevision string `json:"expectedModeRevision"`
 }
 type imageAnalysisConfirmBody struct {
+	Version             string `json:"version"`
 	PreparationID       string `json:"preparationId"`
 	ConfigurationDigest string `json:"configurationDigest"`
-	QuoteDigest         string `json:"quoteDigest"`
 	SelectionDigest     string `json:"selectionDigest"`
 	ContentSHA256       string `json:"contentSha256"`
 	ModelID             string `json:"modelId"`
-	MaximumMicropoints  string `json:"maximumMicropoints"`
-	Confirmed           bool   `json:"confirmed"`
 }
 
 func (c imageAnalysisConfirmBody) matches(s agentconfig.Snapshot) bool {
-	return s.ImageAnalysis != nil && c.Confirmed && c.PreparationID == s.ID && c.ConfigurationDigest == s.Digest && c.QuoteDigest == s.ImageAnalysis.QuoteDigest &&
-		c.SelectionDigest == s.ImageAnalysis.Image.SelectionDigest && c.ContentSHA256 == s.ImageAnalysis.Image.ContentSHA256 && c.ModelID == s.ExecutionModelProfile.ModelID && c.MaximumMicropoints == strconv.FormatInt(s.ImageAnalysis.MaximumMicropoints, 10)
+	return s.ImageAnalysis != nil && s.ImageAnalysis.Schema == agentconfig.ImageAnalysisAuthorizedSchema &&
+		c.Version == imageAnalysisSendVersion && c.PreparationID == s.ID && c.ConfigurationDigest == s.Digest &&
+		c.SelectionDigest == s.ImageAnalysis.Image.SelectionDigest && c.ContentSHA256 == s.ImageAnalysis.Image.ContentSHA256 && c.ModelID == s.ExecutionModelProfile.ModelID
 }
 
 type imageAnalysisChoice struct {
@@ -157,6 +159,9 @@ func (a *imageAnalysisApplication) preparation(ctx context.Context, key string) 
 }
 
 func (a *imageAnalysisApplication) prepare(ctx context.Context, kind, id, key string, in imageAnalysisPrepareBody) (agentconfig.Snapshot, error) {
+	if in.Version != imageAnalysisSendVersion {
+		return agentconfig.Snapshot{}, agent.ErrInvalid
+	}
 	existing, found, err := a.preparation(ctx, key)
 	if err != nil {
 		return existing, err
@@ -164,7 +169,7 @@ func (a *imageAnalysisApplication) prepare(ctx context.Context, kind, id, key st
 	if found {
 		b := existing.Request.Binding
 		v := existing.ImageAnalysis
-		if b.ContextKind != kind || b.ContextID != id || b.CatalogVersion != in.CatalogVersion || b.PublicationID != in.PublicationID || v == nil || v.Kind != in.Kind || v.ImageID != in.ImageID || v.InventoryDigest != in.InventoryDigest || existing.ExpectedModeRevision != in.ExpectedModeRevision {
+		if b.ContextKind != kind || b.ContextID != id || b.CatalogVersion != in.CatalogVersion || b.PublicationID != in.PublicationID || v == nil || v.Schema != agentconfig.ImageAnalysisAuthorizedSchema || v.Kind != in.Kind || v.ImageID != in.ImageID || v.InventoryDigest != in.InventoryDigest || existing.ExpectedModeRevision != in.ExpectedModeRevision {
 			return agentconfig.Snapshot{}, agentconfig.ErrConflict
 		}
 		return existing, nil
@@ -180,12 +185,21 @@ func (a *imageAnalysisApplication) prepare(ctx context.Context, kind, id, key st
 	if err != nil {
 		return existing, err
 	}
-	p, err := a.profile(ctx, i.TenantID)
+	route, err := a.route(ctx, i.TenantID)
 	if err != nil {
 		return existing, err
 	}
-	c := agentconfig.StartCommand{Scope: agent.Scope{OrganizationID: i.TenantID, ActorID: i.UserID}, MemberID: i.EffectiveMemberID, ExpectedModeRevision: in.ExpectedModeRevision, AgentID: agentconfig.ImageAgentID, AgentVersion: agentconfig.ImageAgentVersion, ExecutionModelProfile: p, Request: agent.Request{Key: key, Binding: b, PolicyVersion: agentconfig.ImageAnalysisPolicyVersion, PromptVersion: agentconfig.ImageAnalysisPromptVersion, Limits: a.limits}}
-	c, err = a.sources.FreezeImageAnalysis(ctx, c, in.Kind, in.ImageID, in.InventoryDigest, "")
+	limits := a.limits
+	var maximumMicropoints int64
+	if route.Profile.SupportsImageAnalysisAllocation() {
+		if route.TextPurposeSpendLimits.MaximumCostMicros <= 0 || route.TextPurposeSpendLimits.MaximumMicropoints < 0 {
+			return existing, agent.ErrUnavailable
+		}
+		limits.CostMicros = min(limits.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros)
+		maximumMicropoints = route.TextPurposeSpendLimits.MaximumMicropoints
+	}
+	c := agentconfig.StartCommand{Scope: agent.Scope{OrganizationID: i.TenantID, ActorID: i.UserID}, MemberID: i.EffectiveMemberID, ExpectedModeRevision: in.ExpectedModeRevision, AgentID: agentconfig.ImageAgentID, AgentVersion: agentconfig.ImageAgentVersion, ExecutionModelProfile: route.Profile, Request: agent.Request{Key: key, Binding: b, PolicyVersion: agentconfig.ImageAnalysisPolicyVersion, PromptVersion: agentconfig.ImageAnalysisPromptVersion, Limits: limits}}
+	c, err = a.sources.FreezeImageAnalysis(ctx, c, in.Kind, in.ImageID, in.InventoryDigest, "", maximumMicropoints)
 	if err != nil {
 		return existing, err
 	}
@@ -207,7 +221,7 @@ type imageAnalysisResultDTO struct {
 	ModelID             string                    `json:"modelId"`
 	PreparationID       string                    `json:"preparationId"`
 	ConfigurationDigest string                    `json:"configurationDigest"`
-	QuoteDigest         string                    `json:"quoteDigest"`
+	SendAvailable       bool                      `json:"sendAvailable"`
 	SelectionDigest     string                    `json:"selectionDigest"`
 	ContentSHA256       string                    `json:"contentSha256"`
 	MaximumMicropoints  string                    `json:"maximumMicropoints"`
@@ -225,7 +239,7 @@ func (a *imageAnalysisApplication) result(ctx context.Context, s agentconfig.Sna
 		return imageAnalysisResultDTO{}, agent.ErrInvalid
 	}
 	b := s.Request.Binding
-	out := imageAnalysisResultDTO{ContextKind: b.ContextKind, ContextID: b.ContextID, RequestKey: s.Request.Key, CatalogVersion: b.CatalogVersion, PublicationID: b.PublicationID, UnitVersion: aicapability.AIPointMicrounitV1, Status: "prepared", Kind: v.Kind, ImageID: v.ImageID, ModelID: s.ExecutionModelProfile.ModelID, PreparationID: s.ID, ConfigurationDigest: s.Digest, QuoteDigest: v.QuoteDigest, SelectionDigest: v.Image.SelectionDigest, ContentSHA256: v.Image.ContentSHA256, MaximumMicropoints: strconv.FormatInt(v.MaximumMicropoints, 10), Width: v.Image.Width, Height: v.Image.Height}
+	out := imageAnalysisResultDTO{ContextKind: b.ContextKind, ContextID: b.ContextID, RequestKey: s.Request.Key, CatalogVersion: b.CatalogVersion, PublicationID: b.PublicationID, UnitVersion: aicapability.AIPointMicrounitV1, Status: "prepared", Kind: v.Kind, ImageID: v.ImageID, ModelID: s.ExecutionModelProfile.ModelID, PreparationID: s.ID, ConfigurationDigest: s.Digest, SendAvailable: v.Schema == agentconfig.ImageAnalysisAuthorizedSchema, SelectionDigest: v.Image.SelectionDigest, ContentSHA256: v.Image.ContentSHA256, MaximumMicropoints: strconv.FormatInt(v.MaximumMicropoints, 10), Width: v.Image.Width, Height: v.Image.Height}
 	r, found, err := a.parent.store.Lookup(ctx, s.Scope, b, s.Request.Key)
 	if err != nil || !found {
 		return out, err
@@ -235,6 +249,7 @@ func (a *imageAnalysisApplication) result(ctx context.Context, s agentconfig.Sna
 	if r.State.Request != want {
 		return out, agent.ErrConflict
 	}
+	out.SendAvailable = false
 	out.RunID = r.State.RunID
 	out.StopReason = string(r.State.StopReason)
 	out.Status = "unknown"

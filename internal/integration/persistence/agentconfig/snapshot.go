@@ -211,7 +211,7 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 	if c.ImageAnalysis != nil {
 		frozen := *c.ImageAnalysis
 		c.ImageAnalysis = &frozen
-		if !frozen.Valid(c) {
+		if frozen.Schema != agentconfig.ImageAnalysisAuthorizedSchema || !frozen.Valid(c) {
 			return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 		}
 	}
