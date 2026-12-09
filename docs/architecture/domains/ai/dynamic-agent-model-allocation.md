@@ -101,14 +101,15 @@
 
 ## 第五增量候选 · 已核验百炼共享规划的严格容量
 
-**Design Basis · Independent Architecture。** 实施起点为 #1862 候选 `d4840a368bc7044f8dd396408c8e1cfd079e317d` 与主线 `541199eb6b4972ab919dfe02d81cb9a6d0a9de78`。按本文件的旧业务 Token 规则退出决定、[严格动态预算](dynamic-text-budget.md#证据计算和冻结)与[共享商品规划](model-neutral-product-planning.md)，本增量让已发布共享商品规划的百炼普通自有商品描述、项目当前步骤标题所用的严格规划按已独立核验的完整输入和任务余量工作。生成继续用当前独立资格。独立创建项目、独立技能、平台配置和开通、旧短派生协议、公网发送和试用不在本增量。
+**Design Basis · Independent Architecture，NOT_READY。** 实施起点为 #1862 候选 `d4840a368bc7044f8dd396408c8e1cfd079e317d` 与主线 `541199eb6b4972ab919dfe02d81cb9a6d0a9de78`。按本文件的旧业务 Token 规则退出决定、[严格动态预算](dynamic-text-budget.md#证据计算和冻结)与[共享商品规划](model-neutral-product-planning.md)，本增量让已发布共享商品规划的百炼普通自有商品描述、项目当前步骤标题所用的严格规划按已独立核验的完整输入和任务余量工作。生成继续用当前独立资格。独立创建项目、独立技能、平台配置和开通、旧短派生协议、公网发送和试用不在本增量。
 
 ### 缺口和合同
 
 - 原平台目录用 `min(部署用途锚点, 同渠道型号证明, 用途 limit)` 建立基准 profile。用途、协议、额度仍由原 RouteConfig 和当前企业模型选择校验。共享规划在 `OrganizationRouteResolver` 换成已验证的共享 Schema 后沿用基准 profile 上的旧 2400/400；严格 `QuoteText` 的双重上界和 Workbench 规划预算预裁切都会使用它。同输入、端点、价目、点数和任务额度的离线对照中，旧 profile 拒绝 2,784 的输入，夹具中同用途已有独立证明且配置允许的 profile 可以分配 1,000 输出。真实配置缺同用途证明时，不能以此扩容。
 - 复用现有 `BailianTextEvidence` 与 `StandardResponsesTextEvidence`。只有当前平台发布/企业选中路由的连接、端点、凭据代次、型号、价目、服务等级、共享规划回执和明确 ChatPlan purpose limit 均已合格，且具有同一价目和端点的未过期严格 `TextCapacity`，才可给共享 ChatPlan 产生严格用途上界。两维分别取原明确 purpose limit 与严格容量证据中较小的值，purpose limit 已受型号证明和协议范围约束。保留字节、期限、上下文与业务输出合同。上界有效且较基准 profile 有新增空间时，使用真实价目验证其最大参考费用和最高点数均在原 ChatPlan 锚点预算内；无法确认的组合不增加原资格，不以生成回执、估算数据、配置默认值或其他用途挪用核验。用于这一判断的整个矩形仅是现有用途可核验的获准范围，实际请求仍由原 allocator 对完整输入、上下文、输出需求、任务余量和实时点数分配，原子预留按本次计算值。
-- `PlatformChannels` 在构造真实 ChatPlan Definition 时传递明确用途上限；`SharedCatalog.qualifyDefinitions` 在原价目、权限、锚点均已确认后输出只读的严格共享规划上界，通过 `SharedTextReader` 返回给原 resolver。只有 Workbench 已授权的共享 `ProductPlanning` 分支选择该上界并形成当前 profile，原旧短协议、其他用途及估算无需新字段。专用项目卖点规划与生成的独立回执、项目普通规划和普通描述保持各自合同。当前资格本身的来源仍只有原目录，派发不得使用调用方闭环单独制造容量。
-- 只在现有路由范围替换两个有歧义的数字来源。新规划继续用原 `QualifiedTextAllocationV1`、原规划冻结 profile、证据及报价摘要，不修改旧序列化、数据、计量或定价。Profile 与冻结输入摘要进入现有 command 和 Invocation，实际发送仍二次对比当前准入和准确 SDK payload。授权撤销、用途/容量/价目变更或部署组件混用时，更新后的有效 profile 或容量不同会使旧未发请求拒发，同键不另行启动。证据过期时派发继续按现有容量有效期守卫。已发/UNKNOWN、原预留及已完成方案的自身读回继续使用原身份。不新增数据库表和兼容派发器，回退沿原停发规则，缺条件的请求维持当前已准入路径。
+- `PlatformChannels` 在构造真实 ChatPlan Definition 时传递明确用途上限；`SharedCatalog.qualifyDefinitions` 在原价目、权限、锚点均已确认后输出私有严格共享规划上界，通过 `SharedTextReader` 返回给原 resolver。私有字段排除目录通用 ProfileVersion 摘要，宽规划不另换共用 RoutingPolicyVersion。基础 `ProductPlanning` 路由始终返回基档和可选范围。只有工作台服务端按原 `WorkScope` 证实普通英文描述或当前项目标题、无模板、知识、图片、个人技能或试点，且已选共享规划和当前严格 `QualifiedTextAllocationV1` 时，才用原 resolver 的同一派生函数得到宽 profile。提取后仍须成功取得现有独立生成用途资格和动态预算；失败即停止，不能用宽档转固定报价。普通标题和专项卖点保持原流程。既有 route owner 是资格的唯一来源。
+- 扩档选择写入已有服务端 `TextBudgetRequest` 的省略零值字段，继续用原 `QualifiedTextAllocationV1`、冻结 profile、严格容量与报价摘要。旧 worker 忽略该字段时无法重建新 InputHash，旧请求的序列化和计算保持原样。宽值的生产发送 resolver 只认共享 ChatPlan 和已冻结的非零严格动态预算选择，重读该 scope 的当前成对严格容量和宽上界，匹配价目、期限、用途并保留原实际 SDK 检查。调用方仅送来宽 profile、标志或静态预算时拒绝，不能用旧模式消费宽档。应用继续从原冻结 WorkScope 验证选中范围。
+- 当适用范围已得到宽资格，原未发且尚未选用该严格分配的规划在 Workbench 原发送守卫停止。同键不重算、不替换原请求身份；已发、UNKNOWN、原预留和已完成方案继续沿原读回、确认与结算。当前权限、证据、发布、价目或尺寸变化引起不匹配即拒发。不新增数据库表或兼容派发器，沿原停发和回退规则。未开通宽范围的既有资格保持当前路径。
 - 复用现有 Eino 路由/调度、固定 openai-go v3.42.0 的 Responses 发包、`CostFor`、`ReserveTextMicropoints`、Executor 与 Resource，不引入新适配器或计数调用。跨阶段只减原规划实际结清的可信用量，权限、项目绑定、内容待审与人工采用继续由现有 owner 持有。
 
 ### 落地与验证
