@@ -268,11 +268,11 @@ func TestOwnedFlareImageConfirmsAndSubmitsOneOutputWithThreeOrderedReferences(t 
 				}
 				require.NoError(t, json.NewDecoder(req.Body).Decode(&request))
 				require.Equal(t, aicapability.GRSaiFlareProductImageModel, request.Model)
-				require.Equal(t, execution.Slot.Recipe.Prompt, request.Prompt)
 				require.Len(t, request.Images, len(ordered))
 				for i, id := range ordered {
 					require.Equal(t, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(originals[id]), request.Images[i])
 				}
+				require.Equal(t, execution.Slot.Recipe.Prompt, request.Prompt)
 				reply = `{"id":"flare-task","status":"running"}`
 			}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(reply))}, nil
