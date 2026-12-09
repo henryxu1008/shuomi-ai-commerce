@@ -69,9 +69,9 @@
 
 ### 证据和分配
 
-- 当前 `QuoteText` 对普通文本以最终业务输入和原报价 framing 取得输入上界，却总以 Profile 最大输出报价；`bindTextTaskBudget` 只事后整档比较。生成 `AgentTextModel.prepare` 同样使用整档输出。官方 Mini 已有精确型号、端点、注册资格、用途、原字节边界、计量格式和 SDK 发包检查，适用原 `validBoundedOpenAITextWire`。`max_completion_tokens` 由固定版本 Eino OpenAI 组件传入，原发送守卫要求值相等，结算继续以原用量口径比对冻结额度。仅在这份已核验硬边界内下调输出。输入上界仍是原合格报价所用同一输入估计及实际字节守卫，不换计量或把估算视为新供应商能力，不放宽原 Profile 和上下文／风险边界。未证明较小输出的兼容网关、老标题试点、其他 SDK 或多模态仍沿各自迁移阶段。
+- 当前 `QuoteText` 对普通文本以最终业务输入和原报价 framing 取得输入上界，却总以 Profile 最大输出报价；`bindTextTaskBudget` 只事后整档比较。生成 `AgentTextModel.prepare` 同样使用整档输出。官方 Mini 已有精确型号、端点、注册资格、用途、原字节边界、计量格式和 SDK 发包检查，适用原 `validBoundedOpenAITextWire`。`max_completion_tokens` 由固定版本 Eino OpenAI 组件传入，原发送守卫要求值相等，结算继续以原用量口径比对冻结额度。仅在这份已核验硬边界内下调输出。输入上界仍是原合格报价所用同一输入估计及实际字节守卫，不换计量或把估算视为新供应商能力，不放宽原 Profile 和上下文／风险边界。以原注册 ID、官方端点、精确型号和原计量映射共同限定资格。未证明较小输出的兼容网关、老标题试点、其他 SDK 或多模态仍沿各自迁移阶段。Mini 的动态报价使用原 Chat Completions 字节边界和守卫，分配后复用实际报文的 max_completion_tokens 校验，原 Responses 的能力查验和预检继续只适用于其自身合同。
 - AI Capability 以原可确认输入上界、已准入 Profile 最大输出、实际任务 Token 余量和调用数，得出本次可行最大输出；使用该协议已有正整数输出硬条件。平台点数再按同一 `CostFor`、`ReserveTextMicropoints` 和当前企业／成员可用点数下调，沿原整数与价格合同。企业自有路由的预算货币、费用与点数必须为空或零，沿原用量授权和发送审计，不调用 Resource 点数预留。复用现有动态分配中的单调求上限算法，区别在输入上界来源和实际费率。没有可用余量即零发送。
-- Workbench 使用原 `TextTaskBudget` 冻结两阶段的整体授权，原规划命令存本次分配输入。生成扣掉现有同一规划 Invocation 已结算的实际用量（企业自有须有可信用量，平台须同一原报价和预留结清），在 Run 轮次用决策前真实剩余量再次计算。Quote 和 Decide 使用同一冻结点数，Resource 再判断现实余额。持久预算标记落原 `TextProfileSnapshot`、原 Proposal 及 AgentConfig 的模型快照，内层分配版本、有效输出和实际输入摘要进入原指纹，旧 decoder 必须拒绝新版快照。新版本不能生成不支持的协议或未采用的用途。旧方案和未发请求已落在同一迁移范围时拒绝继续派发，已发回执、可信用量、原预留与 UNKNOWN 按原键完成，部署沿先前停发切换协议。
+- Workbench 使用原 `TextTaskBudget` 冻结两阶段的整体授权，原规划命令存本次分配输入。生成扣掉现有同一规划 Invocation 已结算的实际用量（企业自有须有可信用量，平台须同一原报价和预留结清），在 Run 轮次用决策前真实剩余量再次计算。Quote 和 Decide 使用同一冻结点数，Resource 再判断现实余额。规划的持久预算标记落原 `TextProfileSnapshot`。手动 Proposal 通过已经签封的父命令引用消费标记，AgentConfig 模型快照存派发标记，内层分配版本、有效输出和实际输入摘要进入原指纹。Proposal 保留原模型形状以便既有独立定时计划继续读取并按其自己的冻结授权行动，旧 decoder 必须拒绝新版快照。新版本不能生成不支持的协议或未采用的用途。旧方案和未发请求已落在同一迁移范围时拒绝继续派发，已发回执、可信用量、原预留与 UNKNOWN 按原键完成，部署沿先前停发切换协议。
 - 正常入口只采用当前同一选择的规划和内容路由都具上述资格的情形，继续区分普通授权与 Project Center 已证明的当前步骤。无模板、知识、图片、已保存技能、旧试点或定时发生。消费侧只提供业务选择及原授权，AI Capability 持分配，原 Executor 验实际 SDK 字节和固定上限，并记录实际有效输入／输出及原 Invocation。无新持久事实 owner、点数、外部请求、费率、供应商特判分支，也不恢复报价交互。
 
 ### 验收
