@@ -24,6 +24,7 @@ func main() {
 	deletionOnly := flag.Bool("schedule-deletion-only", false, "add only the scheduled-plan deletion marker and its bounded runtime grant")
 	editPermissions := flag.String("schedule-edit-permissions", "", "enable or disable only installed scheduled-plan editing column grants")
 	chatTurnsOnly := flag.Bool("chat-turn-only", false, "install or advance the recognized Chat Turn schema; retain existing requests")
+	messageListingsOnly := flag.Bool("message-listings-only", false, "prepare message listing bindings and stages in the approved Workbench database")
 	projectStepsOnly := flag.Bool("project-steps-only", false, "prepare project step bindings and sealed proposals")
 	emptyScopeOnly := flag.Bool("empty-scope-only", false, "upgrade only the recognized empty Workbench baseline")
 	expectedDB := flag.String("expected-database", "", "explicit approved database name")
@@ -31,7 +32,7 @@ func main() {
 	expectedPort := flag.Int("expected-server-port", 0, "explicit approved PostgreSQL server port")
 	flag.Parse()
 	selected := 0
-	for _, enabled := range []bool{*modeOnly, *dailyOnly, *deletionOnly, *emptyScopeOnly, *chatTurnsOnly, *projectStepsOnly, *editPermissions != ""} {
+	for _, enabled := range []bool{*modeOnly, *dailyOnly, *deletionOnly, *emptyScopeOnly, *chatTurnsOnly, *projectStepsOnly, *messageListingsOnly, *editPermissions != ""} {
 		if enabled {
 			selected++
 		}
@@ -73,6 +74,19 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("Project step schema ready")
+		return
+	}
+	if *messageListingsOnly {
+		if *role != "ai_workbench_runtime" || *expectedDB == "" || *expectedAddress == "" || *expectedPort < 1 {
+			fmt.Fprintln(os.Stderr, "Message listing schema requires exact target and ai_workbench_runtime")
+			os.Exit(2)
+		}
+		target := store.ChatTurnTarget{Database: *expectedDB, Address: *expectedAddress, Port: *expectedPort}
+		if err := store.InstallMessageListings(ctx, db, *role, target); err != nil {
+			fmt.Fprintln(os.Stderr, "Message listing schema not installed")
+			os.Exit(1)
+		}
+		fmt.Println("Selected message listing schema verified; existing Workbench records retained")
 		return
 	}
 	if *chatTurnsOnly {
