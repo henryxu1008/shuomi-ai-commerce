@@ -579,7 +579,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
   {!loading&&sources&&entry?.canUse?<ImagePlanRoutePicker key={routeNonce} scope={stableScope} value={intent&&(intent.action==="prepare"||intent.action==="regenerate")?(intent.body as ImageSetPrepare).route??null:routeDraft===undefined?run?.plan.Route??null:routeDraft} disabled={locked||unresolvedRun&&!editingSeparatePlan} onChange={selectRoute} onValidity={setRouteReady} allowOwned={platform==="product"&&kind==="supply"} grsaiOnly={editingSeparatePlan} preferPlatformDefault={!run&&!intent&&routeDraft===undefined} onOwnedSelection={onOwnedSelection} modelSettings={executionDisabled?undefined:<ModelServicesLink category="image-generation"/>}/>:null}
   {!loading&&sources&&!sources.originals.length?<p className="text-sm text-muted-foreground">当前商品没有原始图片，补充真实素材后才能准备生成计划。</p>:null}
   {available&&sources?<>
-   {selectedOwnedRoute?<p className="text-sm text-muted-foreground">可生成主图、轮播图和详情图。请选择一张共用原图，或为每个需要生成的图片组各选一张。</p>:null}
+   {selectedOwnedRoute&&!individualReferences?<p className="text-sm text-muted-foreground">可生成主图、轮播图和详情图。请选择一张共用原图，或为每个需要生成的图片组各选一张。</p>:null}
    {template&&!compatibleImageTemplate(template,platform)?<p className="text-sm text-warning-foreground">当前模板不适用于此素材目标，请选择匹配的模板或切换目标。</p>:null}
    {platform==="shein"&&requirements&&tasks.length>0&&!preparePositionsReady?<p className="text-sm text-warning-foreground">{positionHint}</p>:null}
    {templateNotice?<p role="status" className="rounded-lg bg-accent/40 p-4 text-sm">{templateNotice}</p>:null}
@@ -682,7 +682,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
     {runSources?.perSlotReferencesAvailable&&runSources.colorOptions?<OriginalReferenceList title="返工参考原图"
      choices={runSources.originals.filter(original=>runSources.colorOptions?.find(option=>option.name===run.plan.ColorImages?.option)?.groups.find(group=>group.value===slot.recipe.Placement.Color)?.originalIds.includes(original.id))}
      allOriginals={runSources.originals} selected={colorReworkDraft.originalIds??slot.recipe.References.map(ref=>ref.AssetID)}
-     maximum={selectedPlatformDefault&&(!routeDraft||routeDraft.RevisionID===run.plan.Route?.RevisionID)?maximumReferences:slot.recipe.References.length}
+     maximum={routeReady&&(!routeDraft||routeDraft.RevisionID===run.plan.Route?.RevisionID)?maximumReferences:slot.recipe.References.length}
      disabled={locked} onPreview={setPhoto}
      onSelect={ids=>setColorReworkDraft({...colorReworkDraft,originalIds:ids.length===slot.recipe.References.length&&slot.recipe.References.every((ref,i)=>ref.AssetID===ids[i])?undefined:ids})}/>:null}
     <label className="block text-sm" htmlFor={`composition-${slot.slotId}`}>构图要求（可选）</label>

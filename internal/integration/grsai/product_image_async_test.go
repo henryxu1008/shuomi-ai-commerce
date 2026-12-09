@@ -125,3 +125,42 @@ func TestProductImageAsyncReportsSafeSubmissionDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+func TestProductImageAsyncFlarePreservesReferencesAndLooksUpOriginalTask(t *testing.T) {
+	sources := [][]byte{
+		{0xff, 0xd8, 0xff, 0xe0, 0, 3},
+		{0xff, 0xd8, 0xff, 0xe0, 0, 1},
+		{0xff, 0xd8, 0xff, 0xe0, 0, 2},
+	}
+	expected := make([]string, len(sources))
+	for i, data := range sources {
+		expected[i] = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)
+	}
+	calls := []string{}
+	client := NewClient(Config{APIKey: "test-key", Model: "gpt-image-2.5-flare", SubmitURL: ProductImageChinaBaseURL, HTTPClient: &http.Client{
+		Transport: productImageTransport(func(r *http.Request) (*http.Response, error) {
+			calls = append(calls, r.Method+" "+r.URL.RequestURI())
+			reply := `{"id":"flare-image","status":"succeeded","results":[{"url":"https://media.example.test/structure.png"}]}`
+			if r.Method == http.MethodPost {
+				var got submitRequest
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+				require.Equal(t, "gpt-image-2.5-flare", got.Model)
+				require.Equal(t, "async", got.ReplyType)
+				require.Equal(t, "auto", got.Quality)
+				require.Equal(t, "1024x1024", got.AspectRatio)
+				require.Equal(t, expected, got.Images)
+				reply = `{"id":"flare-image","status":"running"}`
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(reply))}, nil
+		}),
+	}})
+	_, err := client.StartProductImage(t.Context(), "Preserve this product", append(sources, sources[0])...)
+	require.ErrorIs(t, err, ErrProductImagePreflight)
+	require.Empty(t, calls)
+	task, err := client.StartProductImage(t.Context(), "Preserve this product", sources...)
+	require.NoError(t, err)
+	result, err := client.ReadProductImageResult(t.Context(), task)
+	require.NoError(t, err)
+	require.Equal(t, ProductImageSucceeded, result.State)
+	require.Equal(t, []string{"POST /v1/api/generate", "GET /v1/api/result?id=flare-image"}, calls)
+}

@@ -27,7 +27,7 @@ export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,o
  const showChoices=!!platformDefault||options.some(option=>option.unitVersion===providerImageUsageUnit);
  const defaultModel=options.find(option=>!option.route);
  useEffect(()=>onValidity(valid),[valid,onValidity]);
- const maximumReferences=platformSelected?selected?.maximumReferences??1:1;
+ const maximumReferences=selected?.maximumReferences??1;
  useEffect(()=>onOwnedSelection?.(owned,owned&&!toapis,platformSelected,maximumReferences),[owned,toapis,platformSelected,maximumReferences,onOwnedSelection]);
  useEffect(()=>{if(preferPlatformDefault&&!disabled&&platformDefault?.route)onChange(platformDefault.route)},[preferPlatformDefault,disabled,platformDefault,onChange]);
  return <section aria-label={platformDefault?"图片模型":"企业配置的图片模型"} className="space-y-2 rounded-lg border border-border p-4">

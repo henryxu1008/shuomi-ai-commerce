@@ -33,3 +33,25 @@ it("rejects a per-plan route option or a unitless price as current enterprise re
  const view=render(<ImagePlanRoutePicker scope={scope} value={null} disabled={false} onChange={vi.fn()} onValidity={validity}/>);await waitFor(()=>expect(validity).toHaveBeenLastCalledWith(false));expect(screen.getByRole("textbox")).toHaveValue("尚未取得可用的企业模型");view.unmount();
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,options:[{...response.options[0],unitVersion:undefined}]})));render(<ImagePlanRoutePicker scope={scope} value={null} disabled={false} onChange={vi.fn()} onValidity={validity}/>);await screen.findByText(/企业图片模型读取失败/);expect(validity).toHaveBeenLastCalledWith(false);
 });
+
+
+it("uses the server limit for explicitly selected GRSai Flare and accepts every admitted connection",async()=>{
+ const owned=(index:number,flare:boolean)=>({unitVersion:"provider-image-count-v1",model:flare?"gpt-image-2.5-flare":"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",channelName:"GRSai",
+  route:{BindingID:`grsai-${index}-${flare}`,RevisionID:"test-revision"},...(flare?{maximumReferences:3}:{})});
+ const options=[...response.options,
+  {...response.options[0],route:{BindingID:"platform-product-image-default",RevisionID:"platform-fixture"},maximumReferences:3},
+  ...Array.from({length:128},(_,index)=>[owned(index,false),owned(index,true)]).flat()];
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,options})));
+ const change=vi.fn(),validity=vi.fn(),selection=vi.fn();
+ const props={scope,value:null,disabled:false,onChange:change,onValidity:validity,onOwnedSelection:selection,allowOwned:true};
+ const view=render(<ImagePlanRoutePicker {...props}/>);
+ const picker=await screen.findByRole("combobox");
+ expect(screen.getAllByRole("option")).toHaveLength(258);
+ expect(change).not.toHaveBeenCalled();
+ fireEvent.change(picker,{target:{value:"grsai-0-true/test-revision"}});
+ expect(change).toHaveBeenCalledExactlyOnceWith(owned(0,true).route);
+ view.rerender(<ImagePlanRoutePicker {...props} value={owned(0,true).route}/>);
+ await waitFor(()=>expect(selection).toHaveBeenLastCalledWith(true,true,false,3));
+ view.rerender(<ImagePlanRoutePicker {...props} value={owned(0,false).route}/>);
+ await waitFor(()=>expect(selection).toHaveBeenLastCalledWith(true,true,false,1));
+});

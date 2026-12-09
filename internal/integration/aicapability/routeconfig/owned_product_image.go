@@ -64,6 +64,13 @@ func (c *SharedCatalog) ReadOwnedProductImages(ctx context.Context, org string) 
 		option.ConnectionID, option.ChannelName = row.ConnectionID, row.Name
 		option.CredentialVersion, option.EndpointDigest = metadata.Reference, metadata.EndpointDigest
 		options = append(options, option)
+		if option.Channel == credential.GRSaiImageChannel {
+			flare := option
+			flare.Model = aicapability.GRSaiFlareProductImageModel
+			flare.BindingID = ownedProductImageDigest(flare.Protocol, org, row.ConnectionID, flare.Model)
+			flare.RevisionID = ownedProductImageDigest(flare.BindingID, metadata.Reference, metadata.EndpointDigest)
+			options = append(options, flare)
+		}
 	}
 	return options, nil
 }
