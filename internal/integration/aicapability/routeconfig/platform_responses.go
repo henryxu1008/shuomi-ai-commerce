@@ -75,10 +75,8 @@ type BailianTextPurposeLimit struct {
 	MaximumPromptTokens     int64                  `json:"maximumPromptTokens"`
 	MaximumCompletionTokens int64                  `json:"maximumCompletionTokens"`
 	// SkillCapacity is separately verified for this exact intent or draft wire.
-	SkillCapacity aicapability.TextCapacityEvidence `json:"skillCapacity,omitzero"`
-	// The contract stays selected if the independently managed evidence expires or is withdrawn.
-	ProjectPlanBudgetVersion string                      `json:"projectPlanBudgetVersion,omitempty"`
-	ProjectPlanEstimate      *BailianProjectPlanEstimate `json:"projectPlanEstimate,omitempty"`
+	SkillCapacity       aicapability.TextCapacityEvidence `json:"skillCapacity,omitzero"`
+	ProjectPlanEstimate *BailianProjectPlanEstimate       `json:"projectPlanEstimate,omitempty"`
 }
 
 type BailianProjectPlanEstimate struct {
@@ -125,9 +123,7 @@ func (row BailianTextEvidence) validPurposeLimits() bool {
 				capacity.OutputTokens < 16 || capacity.OutputTokens > 4096) {
 			return false
 		}
-		if (limit.ProjectPlanBudgetVersion != "" || limit.ProjectPlanEstimate != nil) &&
-			(limit.Operation != aicapability.OperationAIWorkbenchProjectPlan ||
-				limit.ProjectPlanBudgetVersion != aicapability.WorkbenchProjectPlanEstimateV1) {
+		if limit.ProjectPlanEstimate != nil && limit.Operation != aicapability.OperationAIWorkbenchProjectPlan {
 			return false
 		}
 		seen[limit.Operation] = true
@@ -504,10 +500,9 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		if optionalScope == (d.Scope{}) && (op == aicapability.OperationAIWorkbenchChatPlan || op == aicapability.OperationProductContentDecision) {
 			capacity = evidence.textCapacity
 		}
-		if optionalScope != (d.Scope{}) && i >= 0 && evidence.purposeLimits[i].ProjectPlanBudgetVersion != "" {
-			limit := evidence.purposeLimits[i]
-			qualified := limit.ProjectPlanEstimate
-			if limit.ProjectPlanBudgetVersion != aicapability.WorkbenchProjectPlanEstimateV1 || qualified == nil {
+		if optionalScope != (d.Scope{}) && managed.Catalog.estimatedProjectPlans[scope] {
+			qualified := evidence.purposeLimits[i].ProjectPlanEstimate
+			if qualified == nil {
 				return result, nil
 			}
 			format := aicapability.BailianProjectPlanFormat(aicapability.BailianEstimatedProjectPlanPolicy)

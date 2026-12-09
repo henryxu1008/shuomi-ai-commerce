@@ -204,7 +204,7 @@ func (p *workbenchProjectPlanning) estimatedBudget(ctx context.Context, scope ai
 	points, err := p.agent.availableAgentModelPoints(ctx, agent.ExecutionIdentity{
 		OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
 	})
-	if pointsUnavailable(err) {
+	if pointsUnavailable(err) || err == nil && points <= 0 {
 		return task, allowance, aicapability.ErrTextBudgetInsufficient
 	}
 	if err != nil {

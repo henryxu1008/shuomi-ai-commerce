@@ -62,7 +62,7 @@ func TestChatProjectPlanHTTPThroughOwners(t *testing.T) {
 }
 
 type projectPlanEstimateFixture struct {
-	lowTokens, lowPoints, withdrawEvidence, stopRisk bool
+	lowTokens, lowPoints, withdrawEvidence, stopRisk, tightenAtSend bool
 }
 
 func TestIssue1781OptionalProjectPlanBudgetProbe(t *testing.T) {
@@ -75,6 +75,7 @@ func TestIssue1781OptionalProjectPlanBudgetProbe(t *testing.T) {
 		{name: "insufficient_member_points", options: projectPlanEstimateFixture{lowPoints: true}},
 		{name: "withdrawn_evidence_cannot_reactivate_fixed_quote", options: projectPlanEstimateFixture{withdrawEvidence: true}},
 		{name: "disabled_risk_control_cannot_send", options: projectPlanEstimateFixture{stopRisk: true}},
+		{name: "purpose_cost_tightens_after_reservation", options: projectPlanEstimateFixture{tightenAtSend: true}},
 		{name: "same_schema_lower_sdk_output"},
 		{name: "unknown_usage_retains_original_hold", state: workstore.PlanUnknown},
 	} {
@@ -187,6 +188,7 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 			AllowedOrganizationIDs: []string{org}, Limits: agent.Limits{Currency: "CNY"}}}
 	var platform *qualified.PlatformChannels
 	var pilot *qualified.BailianProjectPlanPilot
+	var sendProbe *projectPlanSendLimitProbe
 	expectedTariff := model.Profile.OfficialTariff
 	usageInput, usageOutput := 20, 10
 	if qwenPilot || qwenOptional {
@@ -244,7 +246,12 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 					(id,policy_version,scope,hold_micropoints,platform_limit,scope_limit,window_seconds,enabled)
 					VALUES ('responses-estimated-text',?,?,2000000,20000000,20000000,86400,true)`, policy.Version, policy.Scope).Error)
 			}
-			product.config.CurrentTextPolicies = configureOptionalProjectPlanFixture(t, owner, f, platform, org, shortRevision, receipt.PriceID, model, estimated)
+			current := configureOptionalProjectPlanFixture(t, owner, f, platform, org, shortRevision, receipt.PriceID, model, estimated)
+			product.config.CurrentTextPolicies = current
+			if estimate != nil && estimate.tightenAtSend {
+				sendProbe = &projectPlanSendLimitProbe{RoutePolicyReader: current, db: owner, organization: org}
+				product.config.CurrentTextPolicies = sendProbe
+			}
 		}
 		if failureState == workstore.PlanInvalid && !wrongStages {
 			usageInput, usageOutput = 289, 1024
@@ -334,10 +341,6 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 			call("GET", generationPath+"/"+key, "", nil, http.StatusNotFound)
 			require.Zero(t, sends.Load()+qwenSends.Load())
 			return
-		case estimate.lowPoints:
-			_, err := limit.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{UnitVersion: aicapability.AIPointMicrounitV1,
-				OrganizationID: org, MemberID: member, ActorID: actor, OperationID: "plan-fixture-low-limit", ExpectedVersion: initialMemberLimit.Version, Target: 1})
-			require.NoError(t, err)
 		case estimate.stopRisk:
 			require.NoError(t, owner.Exec("UPDATE saas_model_text_risk_controls SET enabled=false").Error)
 		}
@@ -381,8 +384,16 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 		call("POST", workbenchChatBase+"/"+other.Conversation.ID+"/project-plans", key, map[string]string{"requirement": requirement}, 503)
 		require.Zero(t, qwenSends.Load(), "readiness and mismatched input cannot send")
 	}
+	if estimate != nil && estimate.lowPoints {
+		_, err := limit.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{UnitVersion: aicapability.AIPointMicrounitV1,
+			OrganizationID: org, MemberID: member, ActorID: actor, OperationID: "plan-fixture-low-limit", ExpectedVersion: initialMemberLimit.Version, Target: 0})
+		require.NoError(t, err)
+	}
+	if sendProbe != nil {
+		sendProbe.armed.Store(true)
+	}
 	var job projectPlanView
-	if qwenPilot || estimate != nil && !estimate.lowTokens && !estimate.lowPoints && !estimate.stopRisk {
+	if qwenPilot || estimate != nil && !estimate.lowTokens && !estimate.lowPoints && !estimate.stopRisk && !estimate.tightenAtSend {
 		type result struct {
 			status int
 			raw    []byte
@@ -409,7 +420,7 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 	if qwenPilot {
 		platform.ProjectPlanPilot = nil
 	}
-	if estimate != nil && (estimate.lowTokens || estimate.lowPoints || estimate.stopRisk) {
+	if estimate != nil && (estimate.lowTokens || estimate.lowPoints || estimate.stopRisk || estimate.tightenAtSend) {
 		if sent := sends.Load() + qwenSends.Load(); sent != 0 {
 			t.Errorf("insufficient budget or stopped risk must prevent model dispatch, got %d sends", sent)
 		}
@@ -419,7 +430,11 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 		var balance struct{ Reserved, Consumed int64 }
 		require.NoError(t, owner.Table("saas_organization_resource_buckets").
 			Select("reserved, consumed").Where("organization_id=? AND resource_type='ai_point'", org).Take(&balance).Error)
-		if invocationCount != 0 && !estimate.stopRisk || balance.Reserved != 0 || balance.Consumed != 0 {
+		if sendProbe != nil {
+			require.True(t, sendProbe.tightened.Load(), "purpose costs only changed after the original reservation")
+			require.EqualValues(t, 1, invocationCount)
+		}
+		if invocationCount != 0 && !estimate.stopRisk && !estimate.tightenAtSend || balance.Reserved != 0 || balance.Consumed != 0 {
 			t.Errorf("preflight rejection must leave no invocation or charges, got invocations=%d reserved=%d consumed=%d micropoints",
 				invocationCount, balance.Reserved, balance.Consumed)
 		}
@@ -551,7 +566,8 @@ func configureOptionalProjectPlanFixture(t *testing.T, db *gorm.DB, provider *de
 	definition := func(op aicapability.Operation, route *governed.RoutePolicy) qualified.Definition {
 		return qualified.Definition{Scope: d.Scope{OrganizationID: org, Capability: string(op)}, Text: route,
 			ConnectionID: project.Profile.ConnectionID, ReferenceVersion: "fixture-anchors-v1", PriceID: priceID,
-			MaximumCostMicros: 300_000, MaximumMicropoints: 7_168_000, OptionalProjectPlan: op == projectPlanOperation}
+			MaximumCostMicros: 300_000, MaximumMicropoints: 7_168_000, OptionalProjectPlan: op == projectPlanOperation,
+			RequireProjectPlanEstimate: op == projectPlanOperation && estimate != nil}
 	}
 	catalog, err := qualified.NewCatalog([]qualified.Definition{
 		definition(chat, &ordinary), definition(skill, &ordinary), definition(projectPlanOperation, &project),
@@ -559,10 +575,6 @@ func configureOptionalProjectPlanFixture(t *testing.T, db *gorm.DB, provider *de
 	require.NoError(t, err)
 	platform.Catalog.Catalog, platform.Catalog.Managed.Catalog = catalog, catalog
 	platform.Catalog.Platform, platform.Catalog.Credentials = platform, provider
-	var budgetVersion string
-	if estimate != nil {
-		budgetVersion = aicapability.WorkbenchProjectPlanEstimateV1
-	}
 	platform.BailianTextEvidence = []qualified.BailianTextEvidence{{
 		StandardResponsesTextEvidence: qualified.StandardResponsesTextEvidence{
 			ConnectionID: meta.ConnectionID, CredentialReference: meta.Reference, Model: credential.BailianResponsesModel,
@@ -573,7 +585,7 @@ func configureOptionalProjectPlanFixture(t *testing.T, db *gorm.DB, provider *de
 		PurposeLimits: []qualified.BailianTextPurposeLimit{
 			{Operation: chat, MaximumPromptTokens: 2400, MaximumCompletionTokens: 400},
 			{Operation: skill, MaximumPromptTokens: 2400, MaximumCompletionTokens: 400},
-			{Operation: projectPlanOperation, MaximumPromptTokens: 4096, MaximumCompletionTokens: 1024, ProjectPlanBudgetVersion: budgetVersion, ProjectPlanEstimate: estimate},
+			{Operation: projectPlanOperation, MaximumPromptTokens: 4096, MaximumCompletionTokens: 1024, ProjectPlanEstimate: estimate},
 		},
 	}}
 	require.NoError(t, routestore.InstallSchema(ctx, db))
@@ -603,4 +615,26 @@ func (p projectPlanTestPolicies) ReadPolicy(_ context.Context, key governed.Rout
 		return governed.RoutePolicy{}, governed.ErrNotDispatched
 	}
 	return p.policy, nil
+}
+
+type projectPlanSendLimitProbe struct {
+	governed.RoutePolicyReader
+	db           *gorm.DB
+	organization string
+	armed        atomic.Bool
+	tightened    atomic.Bool
+}
+
+func (p *projectPlanSendLimitProbe) ReadPolicy(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
+	policy, err := p.RoutePolicyReader.ReadPolicy(ctx, key)
+	if err != nil || !p.armed.Load() || key.Operation != projectPlanOperation {
+		return policy, err
+	}
+	var reserved int64
+	err = p.db.WithContext(ctx).Raw("SELECT reserved FROM saas_organization_resource_buckets WHERE organization_id=? AND resource_type='ai_point'", p.organization).Scan(&reserved).Error
+	if reserved > 0 {
+		p.tightened.Store(true)
+		policy.TextPurposeSpendLimits.MaximumCostMicros = 1
+	}
+	return policy, err
 }

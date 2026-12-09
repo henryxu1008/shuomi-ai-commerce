@@ -227,6 +227,8 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 			scope := defs[i].Scope
 			defs[i].OptionalProjectPlan = scope.Capability == string(aicapability.OperationAIWorkbenchProjectPlan) &&
 				slices.Contains(c.AIWorkbench.OptionalProjectPlanOrganizations, scope.OrganizationID)
+			defs[i].RequireProjectPlanEstimate = defs[i].OptionalProjectPlan &&
+				slices.Contains(c.AIWorkbench.EstimatedProjectPlanOrganizations, scope.OrganizationID)
 		}
 	}
 	if _, e := qualified.NewCatalog(defs); e != nil {
