@@ -128,9 +128,18 @@ func TestOfficialMiniWorkbenchUsesRemainingTextBudget(t *testing.T) {
 	})
 }
 
+func TestOfficialMiniChatTurnSharesBudgetWithSkillDraft(t *testing.T) {
+	t.Run("platform", func(t *testing.T) {
+		testProductAgentOwners(t, "full runtime content flow chat platform-mini turn budget")
+	})
+	t.Run("enterprise", func(t *testing.T) {
+		testProductAgentOwners(t, "full runtime content flow chat managed-mini turn budget")
+	})
+}
+
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
-func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string), miniAllocation bool) {
+func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string), miniAllocation, turnBudgetFixture bool) {
 	ctx := context.Background()
 	a := m.application.content
 	qwenDaily := a.config.PlatformChannels != nil && len(a.config.PlatformChannels.BailianTextEvidence) > 0
@@ -412,6 +421,95 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, e)
 		require.Equal(t, status, code, string(raw))
 		return raw
+	}
+	if turnBudgetFixture {
+		var created struct{ Conversation aiworkbench.Conversation }
+		body := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(body), 200), &created))
+		path := workbenchChatBase + "/" + created.Conversation.ID + "/turns"
+		owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+		identity, ok := authidentity.AuthenticatedIdentityFromContext(actor)
+		require.True(t, ok)
+		ledgerBefore := snapshotOwnedChannelPointLedger(t, f.owner)
+		baselineCalls := calls.Load()
+		submit := func(key string, input aiworkbench.ChatTurnInput) (aiworkbench.ChatTurnResult, aiworkbench.ChatTurnCommand) {
+			t.Helper()
+			raw := call("POST", path, key, input, 200)
+			var result aiworkbench.ChatTurnResult
+			require.NoError(t, json.Unmarshal(raw, &result))
+			command, err := app.store.ReadChatTurn(actor, owner, created.Conversation.ID, key, identity.EffectiveMemberID)
+			require.NoError(t, err)
+			require.Equal(t, aiworkbench.ChatTurnSharedBudgetVersion, command.Envelope.Version)
+			return result, command
+		}
+
+		a.config.Limits.ModelCalls = 1
+		limited, command := submit(uuid.NewString(), aiworkbench.ChatTurnInput{Content: "创建标题技能，保留已核对的规格"})
+		require.Nil(t, command.Envelope.Creator)
+		require.Equal(t, "CLARIFY", limited.Kind, "one call cannot authorize both inference and a draft")
+		require.Empty(t, limited.Authoring)
+		require.Equal(t, baselineCalls+1, calls.Load())
+
+		a.config.Limits.ModelCalls = 2
+		key := uuid.NewString()
+		request := aiworkbench.ChatTurnInput{Content: "创建标题技能，保留已核对的材料"}
+		automatic, command := submit(key, request)
+		require.Equal(t, "COMPLETE", automatic.State, string(automatic.Authoring))
+		require.Equal(t, "CREATE_TITLE_SKILL", automatic.Kind)
+		require.NotNil(t, automatic.Skill)
+		require.Equal(t, "BOUND", command.ToolState)
+		require.Equal(t, 2, command.Envelope.TaskBudget.ModelCalls)
+		require.Equal(t, baselineCalls+3, calls.Load())
+		child, err := app.store.AuthoringDraft(actor, owner, created.Conversation.ID, command.ToolKey)
+		require.NoError(t, err)
+		intentFact, err := a.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, command.Route.InvocationID)
+		require.NoError(t, err)
+		childFact, err := a.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, child.InvocationID)
+		require.NoError(t, err)
+		require.Equal(t, aicapability.OperationAIWorkbenchChatIntent, intentFact.Operation)
+		require.Equal(t, aicapability.OperationAIWorkbenchSkillAuthoring, childFact.Operation)
+		require.Equal(t, child.InputHash, childFact.InputHash)
+		require.Equal(t, aicapability.InvocationSucceeded, childFact.Outcome)
+		require.LessOrEqual(t, int64(intentFact.TotalTokens+childFact.TotalTokens), command.Envelope.TaskBudget.Tokens)
+
+		totalTokens := a.config.Limits.Tokens
+		a.config.Limits.Tokens = int64(intentFact.TotalTokens) + childFact.MaximumPromptTokens
+		tightKey := uuid.NewString()
+		tight := call("POST", path, tightKey, request, http.StatusConflict)
+		require.Contains(t, string(tight), "CONTENT_QUOTE_LIMIT")
+		require.Equal(t, baselineCalls+4, calls.Load(), "only the intent fits the original task authorization")
+		partial, err := app.store.ReadChatTurn(actor, owner, created.Conversation.ID, tightKey, identity.EffectiveMemberID)
+		require.NoError(t, err)
+		require.Equal(t, "PENDING", partial.ToolState)
+		require.Empty(t, partial.ToolKey)
+		a.config.Limits.Tokens = totalTokens
+		call("POST", path, tightKey, request, http.StatusConflict)
+		require.Equal(t, baselineCalls+4, calls.Load(), "increasing current limits does not enlarge the frozen authorization")
+
+		a.config.Limits.ModelCalls = 1
+		replay, same := submit(key, request)
+		require.Equal(t, automatic, replay)
+		require.Equal(t, child.Key, same.ToolKey)
+		require.Equal(t, baselineCalls+4, calls.Load(), "same key reads the original child after limits shrink")
+		explicit, manual := submit(uuid.NewString(), aiworkbench.ChatTurnInput{Content: "保留核对后的型号", Skill: automatic.Skill})
+		require.Equal(t, "COMPLETE", explicit.State)
+		require.Contains(t, string(explicit.Authoring), "fixture-title")
+		require.Empty(t, manual.Route.InvocationID)
+		require.Equal(t, baselineCalls+5, calls.Load(), "explicit selection uses the sole authorized call")
+		if ownedRuntime {
+			require.Zero(t, child.MaximumPoints)
+			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, f.owner))
+		} else {
+			require.Positive(t, child.MaximumPoints)
+			require.LessOrEqual(t, intentFact.EstimatedCostMicros+childFact.EstimatedCostMicros, command.Envelope.TaskBudget.CostMicros)
+			for _, invocation := range []string{intentFact.InvocationID, childFact.InvocationID} {
+				settlement, err := a.points.InspectModelInvocationReservation(ctx, owner.OrganizationID, invocation)
+				require.NoError(t, err)
+				require.Equal(t, "committed", settlement.State)
+				require.NotNil(t, settlement.SettlementOperationID)
+			}
+		}
+		return
 	}
 	if miniAllocation {
 		a.config.Limits.ModelCalls = 3

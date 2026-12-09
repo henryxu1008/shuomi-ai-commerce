@@ -116,7 +116,7 @@ func (a *aiWorkbenchApplication) startSkillAuthoring(c *gin.Context, ctx context
 	if !errors.Is(err, aiworkbench.ErrNotFound) {
 		return row, err
 	}
-	model, estimate, points, _, err := a.authoring.prepare(ctx, scope, row)
+	model, estimate, points, _, err := a.prepareSkillAuthoring(ctx, scope, row, nil)
 	if err != nil {
 		return row, err
 	}
@@ -132,7 +132,7 @@ func (a *aiWorkbenchApplication) startSkillAuthoring(c *gin.Context, ctx context
 	if !created {
 		return a.readStartedSkill(ctx, scope, started)
 	}
-	return a.generateSkillAuthoring(ctx, scope, started)
+	return a.generateSkillAuthoring(ctx, scope, started, nil)
 }
 
 func (a *aiWorkbenchApplication) readStartedSkill(ctx context.Context, scope aiworkbench.Scope, row wbstore.AuthoringDraft) (wbstore.AuthoringDraft, error) {

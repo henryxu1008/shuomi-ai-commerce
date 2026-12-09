@@ -49,7 +49,17 @@ func InstallChatTurnSchema(ctx context.Context, db *gorm.DB, role string) error 
 			return err
 		}
 		if layout == 1 {
-			if !(&Store{db: tx}).CanChatTurns(ctx) {
+			store := &Store{db: tx}
+			if store.CanChatTurns(ctx) {
+				return nil
+			}
+			if !store.canChatTurns(ctx, chatTurnV1InputConstraint) {
+				return aiworkbench.ErrUnavailable
+			}
+			if err := tx.Exec("ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check, ADD CONSTRAINT commands_turn_input_check " + chatTurnInputConstraint).Error; err != nil {
+				return err
+			}
+			if !store.CanChatTurns(ctx) {
 				return aiworkbench.ErrUnavailable
 			}
 			return nil

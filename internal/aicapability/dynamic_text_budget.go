@@ -410,7 +410,8 @@ func (b TextBudgetRequest) validMini(profile ModelProfile) bool {
 func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byte, promptBound int64) (TextQuote, error) {
 	p, budget := input.Profile, input.Budget
 	if !p.SupportsMiniTextAllocation() ||
-		(input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision) ||
+		(input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision &&
+			input.Operation != OperationAIWorkbenchChatIntent && input.Operation != OperationAIWorkbenchSkillAuthoring) ||
 		input.ChatTextSkill || input.Image != nil || len(input.Images) != 0 {
 		return TextQuote{}, ErrTextEnvelope
 	}

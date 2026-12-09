@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -241,7 +242,8 @@ func authoredTarget(version uint64) string {
 	return skill.TitleTarget
 }
 
-func (p *workbenchSkillAuthoring) prepare(ctx context.Context, scope aiworkbench.Scope, row wbstore.AuthoringDraft) (aicapability.TextInputIdentity, aicapability.TextQuote, int64, skill.Version, error) {
+func (a *aiWorkbenchApplication) prepareSkillAuthoring(ctx context.Context, scope aiworkbench.Scope, row wbstore.AuthoringDraft, parent *aiworkbench.ChatTurnCommand) (aicapability.TextInputIdentity, aicapability.TextQuote, int64, skill.Version, error) {
+	p := a.authoring
 	var input aicapability.TextInputIdentity
 	var quote aicapability.TextQuote
 	version, err := p.skills.Authoring(ctx, row.SkillVersion)
@@ -270,6 +272,16 @@ func (p *workbenchSkillAuthoring) prepare(ctx context.Context, scope aiworkbench
 	input = aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: row.MemberID,
 		InvocationID: row.InvocationID, Operation: authoringOperation, System: system + "\n\n" + version.Package.Files[0].Text,
 		Prompt: string(raw), Profile: route.Profile}
+	if parent != nil {
+		frozen, current, err := a.chatTurnAuthoringBudgets(ctx, *parent, route.Profile)
+		if err != nil {
+			return input, quote, 0, version, err
+		}
+		if frozen != (aicapability.TextTaskBudget{}) {
+			input, quote, err = a.quoteChatTurnAuthoring(ctx, input, row, frozen, current)
+			return input, quote, quote.EffectiveBudget.MaximumMicropoints, version, err
+		}
+	}
 	quote, err = aicapability.QuoteText(input)
 	if err != nil {
 		return input, quote, 0, version, aiworkbench.ErrUnavailable
@@ -284,7 +296,33 @@ func (p *workbenchSkillAuthoring) prepare(ctx context.Context, scope aiworkbench
 	return input, quote, points, version, nil
 }
 
-func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, scope aiworkbench.Scope, row wbstore.AuthoringDraft) (wbstore.AuthoringDraft, error) {
+func (a *aiWorkbenchApplication) quoteChatTurnAuthoring(ctx context.Context, input aicapability.TextInputIdentity, row wbstore.AuthoringDraft, frozen, current aicapability.TextTaskBudget) (aicapability.TextInputIdentity, aicapability.TextQuote, error) {
+	points := row.MaximumPoints
+	if row.InputHash == "" && input.Profile.BillingMode != aicapability.ModelUsageOnly {
+		var err error
+		points, err = a.agent.availableAgentModelPoints(ctx, agent.ExecutionIdentity{
+			OrganizationID: input.OrganizationID, ActorID: input.ActorID, MemberID: input.MemberID,
+		})
+		if err != nil {
+			return input, aicapability.TextQuote{}, err
+		}
+	}
+	input.TaskBudget = frozen
+	input.Budget = aicapability.MiniTextBudget(input.Profile, frozen.Tokens, frozen.CostMicros, frozen.ModelCalls, points)
+	quote, err := aicapability.QuoteText(input)
+	if err == nil && row.InputHash == "" && points != quote.EffectiveBudget.MaximumMicropoints {
+		// Bind the effective reservation, which the draft already persists, rather
+		// than the mutable available balance used during admission.
+		input.Budget.PointsRemaining = quote.EffectiveBudget.MaximumMicropoints
+		quote, err = aicapability.QuoteText(input)
+	}
+	if err == nil && !current.Covers(quote) {
+		err = aicapability.ErrTextBudgetInsufficient
+	}
+	return input, quote, err
+}
+
+func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, scope aiworkbench.Scope, row wbstore.AuthoringDraft, parent *aiworkbench.ChatTurnCommand) (wbstore.AuthoringDraft, error) {
 	if row.State != "READY" || row.Deadline == nil {
 		return a.readStartedSkill(ctx, scope, row)
 	}
@@ -302,23 +340,36 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 	if found || row.Deadline != nil && !now.Before(*row.Deadline) {
 		return a.readSkillGeneration(ctx, scope, row, now)
 	}
-	if !now.Before(row.ExpiresAt) {
+	if !now.Before(row.ExpiresAt) || parent != nil && !a.chatTurnsEnabled {
 		return a.readSkillGeneration(ctx, scope, row, now)
 	}
-	in, quote, points, version, err := a.authoring.prepare(ctx, scope, row)
+	in, quote, points, version, err := a.prepareSkillAuthoring(ctx, scope, row, parent)
 	if err != nil || quote.InputHash != row.InputHash || quote.ProfileDigest != row.ProfileDigest || points != row.MaximumPoints {
 		return a.readSkillGeneration(ctx, scope, row, now)
 	}
 	bounded, cancel := context.WithDeadline(ctx, *row.Deadline)
 	defer cancel()
 	gate := func(gateCtx context.Context) error {
-		_, member, err := a.authoringAccess(gateCtx, scope, row.ConversationID, true)
-		if err != nil || member != row.MemberID || !time.Now().Before(row.ExpiresAt) {
+		fresh, member, err := a.authoringAccess(gateCtx, scope, row.ConversationID, true)
+		if err != nil || member != row.MemberID || !time.Now().Before(row.ExpiresAt) || parent != nil && !a.chatTurnsEnabled {
 			return aiworkbench.ErrUnavailable
 		}
 		current, err := a.store.AuthoringDraft(gateCtx, scope, row.ConversationID, row.Key)
-		if err != nil || current.State != "READY" {
+		if err != nil || current.State != "READY" || current.InputHash != row.InputHash || current.InvocationID != row.InvocationID ||
+			current.ProfileDigest != row.ProfileDigest || current.MaximumPoints != row.MaximumPoints {
 			return aiworkbench.ErrUnavailable
+		}
+		if parent != nil && parent.Envelope.Version == aiworkbench.ChatTurnSharedBudgetVersion {
+			command, readErr := a.store.ReadChatTurn(fresh, scope, row.ConversationID, parent.Route.IdempotencyKey, member)
+			if readErr != nil || command.ToolState != "BOUND" || command.ToolKey != row.Key ||
+				command.Envelope.Creator == nil || command.Envelope.Creator.Digest != row.SkillDigest ||
+				command.Envelope.Creator.Version != row.SkillVersion || !command.Envelope.Authoring.Allows(row.ProfileDigest, row.MaximumPoints) {
+				return aiworkbench.ErrUnavailable
+			}
+			frozen, current, err := a.chatTurnAuthoringBudgets(fresh, command, in.Profile)
+			if err != nil || frozen != in.TaskBudget || !current.Covers(quote) {
+				return aiworkbench.ErrProposalStale
+			}
 		}
 		return a.store.CheckAuthoringBase(gateCtx, scope, row)
 	}

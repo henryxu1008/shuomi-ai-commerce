@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS ai_workbench.commands (
     planner_deadline timestamptz,
     route_commit_deadline timestamptz,
     route_result text CHECK (route_result IS NULL OR route_result IN ('STORE_OVERVIEW','PRODUCT_TASK','CLARIFY','CREATE_TITLE_SKILL')),
-    turn_input jsonb CHECK (turn_input IS NULL OR (jsonb_typeof(turn_input)='object' AND turn_input->>'version'='1' AND octet_length(turn_input::text)<=98304)),
+    turn_input jsonb CHECK (turn_input IS NULL OR ((jsonb_typeof(turn_input)='object' AND turn_input->>'version' IN ('1','2') AND octet_length(turn_input::text)<=98304) IS TRUE)),
     tool_state text CHECK (tool_state IS NULL OR tool_state IN ('PENDING','BOUND','NOT_STARTED')),
     tool_key uuid,
     CONSTRAINT ai_workbench_turn_tool CHECK (((tool_key IS NULL AND tool_state IS DISTINCT FROM 'BOUND') OR (tool_key IS NOT NULL AND tool_state='BOUND')) AND
