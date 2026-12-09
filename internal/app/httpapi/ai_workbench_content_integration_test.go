@@ -391,6 +391,21 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: []string{"B"}, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
 	require.NoError(t, err)
 	app := wm.(aiWorkbenchModule).application
+	if qwenDaily {
+		t.Run("mounts Qwen intent under a usable smaller task budget", func(t *testing.T) {
+			current, err := a.config.CurrentTextPolicies.ReadPolicy(ctx, governed.RouteKey{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatIntent})
+			require.NoError(t, err)
+			require.True(t, current.Profile.RequiresWorkbenchSkillBudget())
+			original := a.config.Limits.Tokens
+			a.config.Limits.Tokens = 8000
+			t.Cleanup(func() { a.config.Limits.Tokens = original })
+			require.Less(t, a.config.Limits.Tokens, current.Profile.MaximumPromptTokens+current.Profile.MaximumCompletionTokens)
+			_, err = buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: true,
+				AllowedOrganizationIDs: []string{"B"}, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy},
+				ChatIntentTextPolicies: map[string]governed.RoutePolicy{"B": current}}, m.application)
+			require.NoError(t, err)
+		})
+	}
 	if chatTurns {
 		require.NoError(t, skillstore.InstallSchema(ctx, f.owner))
 		repo, err := skillstore.New(f.owner)
@@ -1197,7 +1212,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		})
 		require.NoError(t, e)
 		if !qwenEstimate {
-			testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls)
+			if validateUnknown := testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls); validateUnknown != nil {
+				// Leave the unresolved risk hold only after other fixture operations.
+				defer validateUnknown()
+			}
 			t.Run("structured project planning", func(t *testing.T) {
 				variants := make([]collection.OwnVariant, 72)
 				for i := range variants {

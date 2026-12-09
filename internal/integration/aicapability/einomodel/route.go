@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -105,7 +106,11 @@ func (r *OrganizationRouteResolver) Resolve(ctx context.Context, input aicapabil
 // Readiness reads the same scoped policy and credential as Resolve. It is a
 // current configuration hint, never execution authorization or provider health.
 func (r *OrganizationRouteResolver) Readiness(ctx context.Context, input aicapability.TextInputIdentity) RouteReadiness {
-	_, status, _ := r.resolve(ctx, input)
+	route, status, err := r.resolve(ctx, input)
+	if err == nil && input.Operation == aicapability.OperationAIWorkbenchChatIntent && route.Profile.RequiresWorkbenchSkillBudget() &&
+		!route.WorkbenchSkillEstimateReady(input.Operation, time.Now()) {
+		return RouteNeedsConfiguration
+	}
 	return status
 }
 

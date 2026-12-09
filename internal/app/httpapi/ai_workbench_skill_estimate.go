@@ -14,9 +14,7 @@ import (
 )
 
 func workbenchSkillEstimateDigest(route governed.QualifiedRoute, operation aicapability.Operation) string {
-	if !route.Profile.SupportsWorkbenchSkillEstimate(operation) || !route.TextCapacity.UsesEstimate() ||
-		!route.TextCapacity.CurrentAt(time.Now()) || !route.TextCapacity.MatchesProfile(route.Profile) ||
-		route.TextPurposeSpendLimits.MaximumCostMicros <= 0 {
+	if !route.WorkbenchSkillEstimateReady(operation, time.Now()) {
 		return ""
 	}
 	raw, err := json.Marshal(struct {

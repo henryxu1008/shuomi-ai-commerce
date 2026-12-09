@@ -185,7 +185,7 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	}
 	for org, policy := range w.ChatIntentTextPolicies {
 		profile := policy.ShapeProfile()
-		if !allowed[org] || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatIntent) || profile.PromptVersion != einorouter.ChatPromptVersion || profile.OutputSchemaVersion != einorouter.ChatSchemaVersion || profile.Currency != cfg.ProductAgent.Currency || profile.MaximumPromptTokens+profile.MaximumCompletionTokens > cfg.ProductAgent.Tokens || profile.MaximumCompletionTokens > 4096 || profile.MaximumInputBytes > 128<<10 || profile.MaximumOutputBytes > 16<<10 {
+		if !allowed[org] || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatIntent) || profile.PromptVersion != einorouter.ChatPromptVersion || profile.OutputSchemaVersion != einorouter.ChatSchemaVersion || profile.Currency != cfg.ProductAgent.Currency || (!profile.WorkbenchSkillEstimateShape() && profile.MaximumPromptTokens+profile.MaximumCompletionTokens > cfg.ProductAgent.Tokens) || profile.MaximumCompletionTokens > 4096 || profile.MaximumInputBytes > 128<<10 || profile.MaximumOutputBytes > 16<<10 {
 			return errors.New("Chat intent policy invalid")
 		}
 		bound := false
@@ -225,7 +225,7 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 		versionTwo := profile.PromptVersion == "ai-workbench-skill-authoring-v2" && profile.OutputSchemaVersion == "personal-title-skill-draft-v2"
 		if !allowed[org] || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchSkillAuthoring) ||
 			(!versionOne && !versionTwo) || profile.Currency != cfg.ProductAgent.Currency ||
-			(!profile.OfficialMiniTextShape() && profile.MaximumPromptTokens+profile.MaximumCompletionTokens > cfg.ProductAgent.Tokens) ||
+			(!profile.OfficialMiniTextShape() && !profile.WorkbenchSkillEstimateShape() && profile.MaximumPromptTokens+profile.MaximumCompletionTokens > cfg.ProductAgent.Tokens) ||
 			profile.MaximumCompletionTokens > 4096 || profile.MaximumInputBytes > 128<<10 || profile.MaximumOutputBytes > 16<<10 {
 			return errors.New("Chat skill authoring policy invalid")
 		}

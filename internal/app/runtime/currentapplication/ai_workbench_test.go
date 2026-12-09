@@ -217,3 +217,48 @@ func TestOfficialMiniSkillAuthoringCanStartWithSmallerTaskBudget(t *testing.T) {
 		t.Fatal("shape alone must not qualify as a skill authoring route")
 	}
 }
+
+// The Qwen-purpose deployment policies are anchors. A valid prompt shape with a
+// shorter authorized task budget must reach the current purpose resolver.
+func TestWorkbenchQwenSkillPoliciesAcceptSmallerTaskBudget(t *testing.T) {
+	cfg := agentRuntimeConfig()
+	plan := cfg.ProductAgent.TextPolicies["org"]
+	plan.Profile.ClientName, plan.Profile.PromptVersion = "chat", "ai-workbench-chat-plan-v1"
+	plan.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
+	plan.Profile.MaximumPromptTokens, plan.Profile.MaximumCompletionTokens, plan.Profile.MaximumInputBytes = 4096, 512, 64<<10
+	cfg.ProductAgent.Tokens = 4608
+	w := &AIWorkbenchConfig{Enabled: true, Database: cfg.ProductAgent.Database, PlanningTextPolicies: map[string]governed.RoutePolicy{"org": plan}}
+	w.Database.User = "ai_workbench_runtime"
+	cfg.AIWorkbench = w
+	cfg.ModelRoutePricing = &ModelRoutePricingConfig{}
+	for _, entry := range []struct {
+		operation      aicapability.Operation
+		prompt, output string
+		policies       *map[string]governed.RoutePolicy
+	}{
+		{aicapability.OperationAIWorkbenchChatIntent, "ai-workbench-chat-intent-v1", "ai-workbench-chat-intent-decision-v1", &w.ChatIntentTextPolicies},
+		{aicapability.OperationAIWorkbenchSkillAuthoring, "ai-workbench-skill-authoring-v2", "personal-title-skill-draft-v2", &w.SkillAuthoringTextPolicies},
+	} {
+		policy := plan
+		policy.AdmittedEndpointIdentityDigest = governed.EndpointIdentityDigest("https://dashscope.aliyuncs.com/api/v2/apps/protocols/compatible-mode/v1")
+		p := &policy.Profile
+		p.ConnectionID = aicapability.ScopedCommandID("uc-", "qwen-workbench-fixture")
+		p.ProviderID, p.ModelID, p.AdapterKind = "bailian", "qwen4-max", "bailian-responses"
+		p.AdapterPolicyVersion, p.UsageMappingVersion = governed.BailianResponsesPolicy, aicapability.ReferenceTextTotalsV1
+		p.BillingMode = aicapability.ModelPlatformPoints
+		p.PromptVersion, p.OutputSchemaVersion = entry.prompt, entry.output
+		p.MaximumPromptTokens, p.MaximumCompletionTokens = 8192, 256
+		*entry.policies = map[string]governed.RoutePolicy{"org": policy}
+		cfg.ModelRoutePricing.Bindings = append(cfg.ModelRoutePricing.Bindings, qualified.Definition{
+			Scope: routeconfig.Scope{OrganizationID: "org", Capability: string(entry.operation)},
+			Text:  &policy, ReferenceVersion: "fixture", ConnectionID: p.ConnectionID, PriceID: "fixture",
+		})
+	}
+	if err := w.validate(cfg); err != nil {
+		t.Fatalf("current Qwen workbench purposes must resolve per request: %v", err)
+	}
+	cfg.ModelRoutePricing.Bindings = nil
+	if w.validate(cfg) == nil {
+		t.Fatal("a purpose anchor does not replace its current model binding")
+	}
+}

@@ -160,11 +160,17 @@ const AuthorizedTextBudgetVersion = "responses-authorized-budget-v1"
 
 const WorkbenchTaskBudgetVersion = "workbench-text-task-budget-v1"
 
-// RequiresWorkbenchSkillBudget identifies the current model and billing scope even
-// when its evidence is missing. Losing qualification must not reactivate a fixed quote.
-func (p ModelProfile) RequiresWorkbenchSkillBudget() bool {
+// WorkbenchSkillEstimateShape describes the managed model before RouteConfig
+// injects the selected tariff and exact purpose evidence.
+func (p ModelProfile) WorkbenchSkillEstimateShape() bool {
 	return p.AdapterKind == "bailian-responses" && p.ProviderID == "bailian" &&
-		p.ModelID == "qwen4-max" && p.BillingMode == ModelPlatformPoints
+		p.ModelID == "qwen4-max" && p.BillingMode != ModelUsageOnly
+}
+
+// RequiresWorkbenchSkillBudget also recognizes an admitted route with missing
+// evidence, so loss of qualification cannot reactivate the fixed quote.
+func (p ModelProfile) RequiresWorkbenchSkillBudget() bool {
+	return p.WorkbenchSkillEstimateShape() && p.BillingMode == ModelPlatformPoints
 }
 
 func (p ModelProfile) SupportsWorkbenchSkillEstimate(operation Operation) bool {

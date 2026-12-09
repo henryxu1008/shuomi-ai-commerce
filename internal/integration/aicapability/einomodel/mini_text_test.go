@@ -303,8 +303,8 @@ func testMiniPurposeSpendAtHandoff(t *testing.T, operation aicapability.Operatio
 		points, err := p.OfficialTariff.ReserveTextMicropoints(whole.MaximumTokens-p.MaximumCompletionTokens, p.MaximumCompletionTokens)
 		require.NoError(t, err)
 		route.TextPurposeSpendLimits = aicapability.TextPurposeSpendLimits{MaximumCostMicros: whole.MaximumCostMicros, MaximumMicropoints: points}
-		require.True(t, miniPurposeAdmitted(route, input, whole))
+		require.True(t, purposeTextSpendAdmitted(route, input, whole))
 		route.TextPurposeSpendLimits.MaximumMicropoints--
-		require.False(t, miniPurposeAdmitted(route, input, whole), "a fixed authoring quote must count the original paid reservation")
+		require.False(t, purposeTextSpendAdmitted(route, input, whole), "a fixed authoring quote must count the original paid reservation")
 	}
 }

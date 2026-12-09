@@ -325,6 +325,9 @@ func (a *aiWorkbenchApplication) prepareSkillAuthoring(ctx context.Context, scop
 	if quote.BillingMode == aicapability.ModelUsageOnly {
 		return input, quote, 0, version, nil
 	}
+	if input.Profile.RequiresWorkbenchSkillBudget() && !textTaskBudget(a.agent.config.Limits, input.Profile).Covers(quote) {
+		return input, quote, 0, version, aicapability.ErrTextBudgetInsufficient
+	}
 	points, err := input.Profile.OfficialTariff.ReserveTextMicropoints(quote.MaximumTokens-input.Profile.MaximumCompletionTokens, input.Profile.MaximumCompletionTokens)
 	if err != nil {
 		return input, quote, 0, version, aiworkbench.ErrUnavailable
@@ -426,7 +429,8 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 			current.ProfileDigest != row.ProfileDigest || current.MaximumPoints != row.MaximumPoints {
 			return aiworkbench.ErrUnavailable
 		}
-		if standalone != nil && !textTaskBudget(a.agent.config.Limits, in.Profile).Covers(quote) {
+		if (standalone != nil || parent == nil && in.Profile.RequiresWorkbenchSkillBudget()) &&
+			!textTaskBudget(a.agent.config.Limits, in.Profile).Covers(quote) {
 			return aicapability.ErrTextBudgetInsufficient
 		}
 		if parent != nil && parent.Envelope.Version != 1 {
@@ -669,13 +673,15 @@ func (a *aiWorkbenchApplication) handleSkillAuthoring(c *gin.Context, ctx contex
 		}
 		if routeErr == nil && format != 0 {
 			title, err := a.authoring.skills.Authoring(ctx, uint64(format))
-			if err == nil {
+			titleReady := err == nil && (!route.Profile.RequiresWorkbenchSkillBudget() ||
+				route.WorkbenchSkillEstimateReady(authoringOperation, time.Now()))
+			if titleReady {
 				view["skill"], view["ready"], view["scripts"] = choice(title), true, format == 2
-			} else if !errors.Is(err, skill.ErrNotFound) && !errors.Is(err, skill.ErrNotEnabled) {
+			} else if err != nil && !errors.Is(err, skill.ErrNotFound) && !errors.Is(err, skill.ErrNotEnabled) {
 				return aiworkbench.ErrUnavailable
 			}
 			if generalErr == nil && format == 2 {
-				if err == nil {
+				if titleReady {
 					view["titleSkill"] = choice(title)
 				}
 				view["skill"], view["ready"] = choice(general), true

@@ -21,6 +21,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
 	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
@@ -604,7 +605,7 @@ const (
 	bailianIntentUnknown    = "创建标题技能，核对意图用量回执缺失"
 )
 
-func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWorkbenchApplication, selected, acquired aiworkbench.TaskSelection, template agentconfig.Receipt, kf *consumerKnowledgeFixture, calls *atomic.Int32) {
+func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWorkbenchApplication, selected, acquired aiworkbench.TaskSelection, template agentconfig.Receipt, kf *consumerKnowledgeFixture, calls *atomic.Int32) func() {
 	t.Helper()
 	request := func(method, path, key string, body any) []byte {
 		var input string
@@ -677,7 +678,7 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		}
 	})
 	if t.Failed() {
-		return
+		return nil
 	}
 	authoring := request("POST", newConversation()+"/turns", uuid.NewString(), aiworkbench.ChatTurnInput{Content: "创建标题技能，保留核实后的型号", CreatorOnly: true})
 	require.Contains(t, string(authoring), `"state":"COMPLETE"`, "the skill draft must be produced, not merely settled")
@@ -884,6 +885,77 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		request("POST", path, key, standalone)
 		require.Equal(t, before+1, calls.Load())
 	})
+	t.Run("frozen V1 turn never sends after the cut", func(t *testing.T) {
+		path, key := newConversation(), uuid.NewString()
+		conversation := strings.TrimPrefix(path, workbenchChatBase+"/")
+		owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+		profileRoute, err := router.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatIntent})
+		require.NoError(t, err)
+		input := aiworkbench.ChatTurnInput{Content: "创建保留已核实规格的标题技能", CreatorOnly: true}
+		oldTurn := aiworkbench.ChatTurnEnvelope{Version: 1, Input: input, GeneralScope: true}
+		frozen, reused, err := app.store.BeginChatTurn(ctx, owner, conversation, key, oldTurn,
+			aiworkbench.StoreRouteRequest{Content: input.Content, MemberID: member, Prepare: func(invocation string) (aiworkbench.StoreRoutePrepared, error) {
+				prepared, err := einorouter.PrepareChat(owner, member, invocation, oldTurn, profileRoute.Profile, aicapability.TextBudgetRequest{})
+				if err != nil {
+					return aiworkbench.StoreRoutePrepared{}, err
+				}
+				snapshot := aicapability.TextProfileSnapshot{Profile: profileRoute.Profile}
+				wire, err := snapshot.Encode()
+				return aiworkbench.StoreRoutePrepared{InputHash: prepared.Quote.InputHash, ModelProfile: wire, ModelTimeout: profileRoute.Profile.DeadlineBound}, err
+			}})
+		require.NoError(t, err)
+		require.False(t, reused)
+		before := calls.Load()
+		wire, err := json.Marshal(input)
+		require.NoError(t, err)
+		_, raw, err := acquisitionHTTPRequest(server, "POST", path+"/turns", "admin", "B", key, string(wire))
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), `"state":"COMPLETE"`)
+		require.Equal(t, before, calls.Load())
+		original, err := app.store.ReadChatTurn(ctx, owner, conversation, key, member)
+		require.NoError(t, err)
+		require.Equal(t, frozen.Route.InvocationID, original.Route.InvocationID)
+		require.Equal(t, 1, original.Envelope.Version)
+	})
+	t.Run("fixed general draft preserves its purpose limits", func(t *testing.T) {
+		original := app.authoring.executor.Resolve
+		t.Cleanup(func() { app.authoring.executor.Resolve = original })
+		for _, cap := range []aicapability.TextPurposeSpendLimits{
+			{MaximumCostMicros: 1, MaximumMicropoints: 30_000_000},
+			{MaximumCostMicros: 300_000, MaximumMicropoints: 1},
+		} {
+			app.authoring.executor.Resolve = func(ctx context.Context, input aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
+				route, err := original(ctx, input)
+				route.TextPurposeSpendLimits = cap
+				return route, err
+			}
+			key, before := uuid.NewString(), calls.Load()
+			input := authoringStartInput{Requirement: "按核实的商品事实写一份个人文字技能", SkillVersion: catalog.Skill.Version, SkillDigest: catalog.Skill.Digest}
+			wire, err := json.Marshal(input)
+			require.NoError(t, err)
+			_, raw, err := acquisitionHTTPRequest(server, "POST", newConversation()+"/skill-authoring/"+key+"/start", "admin", "B", key, string(wire))
+			require.NoError(t, err)
+			require.NotContains(t, string(raw), `"state":"COMPLETE"`)
+			require.Equal(t, before, calls.Load(), "the fixed draft cannot exceed the current purpose limits")
+		}
+	})
+	t.Run("retired skill estimate qualifications are unavailable without fallback", func(t *testing.T) {
+		evidence := app.agent.config.PlatformChannels.BailianTextEvidence[0].PurposeLimits
+		original := append([]qualified.BailianTextPurposeLimit(nil), evidence...)
+		t.Cleanup(func() { copy(evidence, original) })
+		for i := range evidence {
+			evidence[i].SkillCapacity = aicapability.TextCapacityEvidence{}
+		}
+		m := aiWorkbenchModule{application: app}
+		require.Equal(t, string(governed.RouteNeedsConfiguration), m.ChatIntentReadiness(context.Background(), "B"))
+		raw := request("GET", workbenchChatBase+"/skill-authoring", "", nil)
+		require.NotContains(t, string(raw), `"titleSkill"`)
+		require.Contains(t, string(raw), `"ready":true`)
+		before := calls.Load()
+		input := aiworkbench.ChatTurnInput{Content: "创建保留商品型号的标题技能", CreatorOnly: true}
+		require.Contains(t, string(request("POST", newConversation()+"/turns", uuid.NewString(), input)), `"state":"NOT_STARTED"`)
+		require.Equal(t, before, calls.Load())
+	})
 	t.Run("settled intent exhausts task while customer is capped", func(t *testing.T) {
 		old := app.agent.config.Limits.Tokens
 		app.agent.config.Limits.Tokens = 3600
@@ -895,12 +967,12 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		var settlement struct {
 			Points, Reference, Platform int64
 		}
-		require.NoError(t, db.Raw(`SELECT (immutable_result->>'Points')::bigint AS points,
-			(immutable_result->'Estimate'->>'ReferenceMicropoints')::bigint AS reference,
-			(immutable_result->'Estimate'->>'PlatformMicropoints')::bigint AS platform
+		require.NoError(t, db.Raw(`SELECT (immutable_result_snapshot::jsonb->>'Points')::bigint AS points,
+			(immutable_result_snapshot::jsonb->'Estimate'->>'ReferenceMicropoints')::bigint AS reference,
+			(immutable_result_snapshot::jsonb->'Estimate'->>'PlatformMicropoints')::bigint AS platform
 			FROM saas_organization_resource_operations
 			WHERE organization_id='B' AND operation_type='model_point_finalize'
-			  AND immutable_result->'Estimate'->>'ReferenceMicropoints' = '3736000'`).Scan(&settlement).Error)
+			  AND immutable_result_snapshot::jsonb->'Estimate'->>'ReferenceMicropoints' = '3736000'`).Scan(&settlement).Error)
 		require.Positive(t, settlement.Platform)
 		require.EqualValues(t, 3_736_000, settlement.Reference)
 		require.Positive(t, settlement.Points)
@@ -908,19 +980,29 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		require.Contains(t, string(request("POST", path+"/turns", key, input)), `"state":"NOT_STARTED"`)
 		require.Equal(t, before+1, calls.Load())
 	})
-	t.Run("unknown intent holds risk and never sends the second stage", func(t *testing.T) {
-		before := calls.Load()
-		path, key := newConversation()+"/turns", uuid.NewString()
-		input := aiworkbench.ChatTurnInput{Content: bailianIntentUnknown, CreatorOnly: true}
-		require.Contains(t, string(request("POST", path, key, input)), `"state":"UNKNOWN"`)
-		require.Contains(t, string(request("GET", path+"/"+key, "", nil)), `"state":"UNKNOWN"`)
-		require.Contains(t, string(request("POST", path+"/"+key+"/recover", "", nil)), `"state":"UNKNOWN"`)
-		require.Contains(t, string(request("POST", path, key, input)), `"state":"UNKNOWN"`)
-		another := aiworkbench.ChatTurnInput{Content: "新请求创建一份核实商品事实的标题技能", CreatorOnly: true}
-		require.Contains(t, string(request("POST", newConversation()+"/turns", uuid.NewString(), another)), `"state":"NOT_STARTED"`)
-		require.Equal(t, before+1, calls.Load())
-		var active int64
-		require.NoError(t, db.Raw("SELECT count(*) FROM saas_model_text_risk_holds WHERE closed_at IS NULL").Scan(&active).Error)
-		require.EqualValues(t, 1, active)
-	})
+	return func() {
+		t.Run("unknown intent holds risk and never sends the second stage", func(t *testing.T) {
+			before := calls.Load()
+			path, key := newConversation()+"/turns", uuid.NewString()
+			input := aiworkbench.ChatTurnInput{Content: bailianIntentUnknown, CreatorOnly: true}
+			raw, err := json.Marshal(input)
+			require.NoError(t, err)
+			for _, step := range []struct{ path, key, body string }{
+				{path, key, string(raw)},
+				{path + "/" + key + "/recover", "", ""},
+				{path, key, string(raw)},
+			} {
+				status, body, err := acquisitionHTTPRequest(server, "POST", step.path, "admin", "B", step.key, step.body)
+				require.NoError(t, err)
+				require.Equal(t, 503, status, string(body))
+				require.Contains(t, string(request("GET", path+"/"+key, "", nil)), `"state":"PROCESSING"`)
+			}
+			another := aiworkbench.ChatTurnInput{Content: "新请求创建一份核实商品事实的标题技能", CreatorOnly: true}
+			require.Contains(t, string(request("POST", newConversation()+"/turns", uuid.NewString(), another)), `"state":"NOT_STARTED"`)
+			require.Equal(t, before+1, calls.Load())
+			var active int64
+			require.NoError(t, db.Raw("SELECT count(*) FROM saas_model_text_risk_holds WHERE closed_at IS NULL").Scan(&active).Error)
+			require.EqualValues(t, 1, active)
+		})
+	}
 }

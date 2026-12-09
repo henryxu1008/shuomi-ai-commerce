@@ -126,13 +126,26 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if (input.Operation == aicapability.OperationAIWorkbenchStoreRoute || input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
-		input.Profile.SupportsMiniTextAllocation() && !miniPurposeAdmitted(route, input, quote) {
+		input.Profile.SupportsMiniTextAllocation() && !purposeTextSpendAdmitted(route, input, quote) {
 		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if input.Profile.RequiresWorkbenchSkillBudget() && input.Budget.AllocationVersion != aicapability.WorkbenchSkillEstimateV1 {
+		if input.Operation == aicapability.OperationAIWorkbenchChatIntent ||
+			input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring && route.TextCapacity.UsesEstimate() &&
+				!purposeTextSpendAdmitted(route, input, quote) {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
 	}
 	return route, nil
 }
 
-func miniPurposeAdmitted(route QualifiedRoute, input aicapability.TextInputIdentity, quote aicapability.TextQuote) bool {
+func (r QualifiedRoute) WorkbenchSkillEstimateReady(operation aicapability.Operation, now time.Time) bool {
+	return r.CredentialOwner == credential.PlatformOwner && r.Profile.SupportsWorkbenchSkillEstimate(operation) &&
+		r.TextCapacity.UsesEstimate() && r.TextCapacity.CurrentAt(now) && r.TextCapacity.MatchesProfile(r.Profile) &&
+		r.TextPurposeSpendLimits.MaximumCostMicros > 0
+}
+
+func purposeTextSpendAdmitted(route QualifiedRoute, input aicapability.TextInputIdentity, quote aicapability.TextQuote) bool {
 	dynamic := input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1
 	if input.Operation == aicapability.OperationAIWorkbenchStoreRoute && !dynamic || dynamic && !input.TaskBudget.Covers(quote) {
 		return false
