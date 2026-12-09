@@ -71,7 +71,7 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 			}
 			return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: toapisProductImageTasks{toapis.NewClient(cfg.APIKey, f.providerHTTPClient), source}}, nil
 		}
-		tasks := ownedProductImageTasks{Client: f.grsaiClient(cfg, true, metadata.ConfiguredMaximumReferences)}
+		tasks := ownedProductImageTasks{Client: f.grsaiClient(cfg, true, metadata.ImageQuote().ProductImageReferenceLimit())}
 		if f.logger != nil {
 			node := "global"
 			if cfg.BaseURL == grsai.ProductImageChinaBaseURL {
@@ -172,13 +172,13 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	}}, nil
 }
 
-func (f generationProviderFactory) grsaiClient(cfg *openai.ClientConfig, publicOnly bool, configuredMaximumReferences int) *grsai.Client {
+func (f generationProviderFactory) grsaiClient(cfg *openai.ClientConfig, publicOnly bool, maximumProductImageReferences int) *grsai.Client {
 	transport := f.providerHTTPClient
 	if transport == nil && publicOnly {
 		transport = httpimage.NewPublicImageHTTPClient()
 	}
 	return grsai.NewClient(grsai.Config{APIKey: cfg.APIKey, Model: cfg.Model, SubmitURL: cfg.BaseURL, Timeout: cfg.Timeout, HTTPClient: transport,
-		ConfiguredMaximumProductImageReferences: configuredMaximumReferences})
+		MaximumProductImageReferences: maximumProductImageReferences})
 }
 
 type synchronousImageProvider interface {

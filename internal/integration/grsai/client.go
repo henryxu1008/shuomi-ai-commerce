@@ -17,12 +17,12 @@ import (
 )
 
 type Config struct {
-	APIKey                                  string
-	Model                                   string
-	SubmitURL                               string
-	Timeout                                 time.Duration
-	HTTPClient                              *http.Client
-	ConfiguredMaximumProductImageReferences int
+	APIKey                        string
+	Model                         string
+	SubmitURL                     string
+	Timeout                       time.Duration
+	HTTPClient                    *http.Client
+	MaximumProductImageReferences int
 	// MaxReferenceMaterializedBytes bounds estimated base64 bytes across edits.
 	MaxReferenceMaterializedBytes int64
 }
