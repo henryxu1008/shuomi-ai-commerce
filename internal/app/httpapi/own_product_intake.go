@@ -262,6 +262,16 @@ func (a *ownIntakeApplication) read(ctx context.Context, key string) (ownIntakeR
 		return out, agentconfig.ErrNotFound
 	}
 	s, err := a.parent.configuration.LoadSnapshot(ctx, intakeScope(id), run.State.Request.ConfigurationSnapshotRef)
+	if errors.Is(err, agentconfig.ErrUnavailable) && run.State.Phase == agent.Stopped && run.State.StopReason == agent.StopModelUnknown {
+		if err := a.parent.configuration.CheckOwnIntakeUnknownHistory(ctx, id, run); err != nil {
+			return out, err
+		}
+		fresh, err := a.identity(ctx)
+		if err != nil || fresh != id {
+			return out, agentconfig.ErrForbidden
+		}
+		return ownIntakeResult{RequestKey: key, Phase: run.State.Phase, StopReason: run.State.StopReason}, nil
+	}
 	if err != nil {
 		return out, err
 	}

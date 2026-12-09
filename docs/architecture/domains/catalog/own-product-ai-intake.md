@@ -41,6 +41,8 @@ Collection owner 发布时逐行产生 Catalog 的可空库存及 `OwnStockDecla
 - `agentconfig` 新增仅面向 `product.own.intake.agent` 的固定 Agent/Policy/Prompt/候选 Schema 版本组合。`Prepare` 和 `LoadSnapshot` 对该组合显式匹配上述绑定、无模板/知识库/写工具、有界预算及已准入的模型 Profile。执行模式由现有 Agent 配置 owner 冻结，录入仅采用人工核对。`agent_configuration` 原配置快照记录成员、绑定和摘要、Agent/Prompt/Schema、模式及路由预算元数据，经现有 `ConfigurationSnapshotRef` 传入 Run。输入原文和图片字节仅存在于本次获准调用的请求内存，只有摘要进入配置快照，配置加载保持现有大小和完整性检查。使用 `product_agent_runs` 原作用域、ContextKind、ContextID、键和持久化状态；无需修改表或借用 `ImageAnalysisBinding`。复用后者下游有界单图传输和计量基础，保持商品图分析操作原校验独立。
 - 准备和确认分别重验成员、权限、绑定和原输入。确认必须带原请求与所确认 Quote，服务端重新计算输入摘要并核对原快照；同键异输入拒绝，不能替换模型输入。Governed Model 的 `InputHash` 和 Quote 绑定快照摘要、当前执行身份、原调用键和可信路由/价格。尚未确认或能证明从未派发时，可重新提交原输入继续准备；如果发送结果不确定，只按原调用及 Run 键核实，未知不自动重发。Agent 的候选作为有界 `DomainProposal` 存在原 Run；专属 validator 匹配 Scope/Member、Binding、Snapshot 和真实调用回执，返回前验证类型、事实证据和冻结图库身份，表单采纳前复核当前图库。重开页面可凭原键读取同一运行及结果，鉴权需重新检查，读取不要求重新发送资料或触发模型。迟到结果只可应用在同一当前表单、相同企业成员和输入快照，输入/选图变化需重新生成。结果读取沿现有 Run 保留规则。
 
+- 已停止、保留原调用编号且结果待核实的商品整理 v1.0.0，请求操作者仍可沿原状态查询按键读回停止状态。原企业、操作者、成员及冻结快照与 Run 的匹配继续由原配置存储校验。该读回仅返回原请求键和状态，开始与确认继续要求当前版本。原调用核实及结算沿现有调用和商业账本。
+
 取消、超时和结果未知沿原运行和调用记录核实。已确认的用户表单值保留，失败可继续手工录入。商品保存、AI 调用和已确认媒体分别沿原 owner，失败不伪装成共同提交。无新业务事实表、跨库事务、迁移或第二运行系统。Legacy decision 为 N/A。
 
 ## 独立验收
