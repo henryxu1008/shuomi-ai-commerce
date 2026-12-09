@@ -602,7 +602,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
      {!group.originalIds.length?<p className="text-sm">缺少此颜色的原图。请先在商品资料补图。</p>:<div className="flex flex-wrap gap-3">
       {group.originalIds.map((id,index)=>{const image=eligibleOriginals.find(entry=>entry.id===id);return image?<label key={id} className="grid gap-2 rounded border p-2 text-xs">
        <OriginalThumbnail url={image.displayUrl} width={80} alt="" className="size-20 object-contain"/>
-       <span><input type="radio" name={`color-original-${group.value}`} checked={colorOriginals[group.value]===id} onChange={()=>{invalidateReferencePreview();setColorOriginals(previous=>({...previous,[group.value]:id}));}}/> {individualReferences?`${group.value} · ${originalReferenceLabel(id,eligibleOriginals)}`:`${group.value}原图 ${index+1}`}</span>
+       <span><input type="radio" name={`color-original-${group.value}`} checked={colorOriginals[group.value]===id} onChange={()=>{invalidateReferencePreview();setColorOriginals(previous=>({...previous,[group.value]:id}));}}/> {individualReferences||image.originalPosition!==undefined?`${group.value} · ${originalReferenceLabel(id,eligibleOriginals)}`:`${group.value}原图 ${index+1}`}</span>
       </label>:null})}
      </div>}
     </fieldset>)}
