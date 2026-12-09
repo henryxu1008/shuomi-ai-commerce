@@ -2,6 +2,7 @@ package aiworkbenchpersistence
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -77,12 +78,15 @@ func (s *Store) ProjectPlans(ctx context.Context, scope aiworkbench.Scope, conve
 	return rows, next, nil
 }
 
-func (s *Store) BeginProjectPlan(ctx context.Context, scope aiworkbench.Scope, draft ProjectPlanDraft) (ProjectPlanDraft, error) {
-	rejectedBeforeQuote := draft.State == PlanNotSent && draft.InputHash == "" && draft.MaximumPoints == 0
+func (s *Store) BeginProjectPlan(ctx context.Context, scope aiworkbench.Scope, draft ProjectPlanDraft) (ProjectPlanDraft, bool, error) {
+	rawHash, hashErr := hex.DecodeString(draft.InputHash)
+	rejectedBeforeQuote := draft.State == PlanNotSent && draft.MaximumPoints == 0 &&
+		(draft.InputHash == "" || hashErr == nil && len(rawHash) == 32)
 	if draft.OrganizationID != scope.OrganizationID || draft.ActorID != scope.ActorID ||
 		draft.State != PlanReady && !rejectedBeforeQuote {
-		return ProjectPlanDraft{}, aiworkbench.ErrInvalid
+		return ProjectPlanDraft{}, false, aiworkbench.ErrInvalid
 	}
+	created := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var conversation conversationRow
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
@@ -95,6 +99,7 @@ func (s *Store) BeginProjectPlan(ctx context.Context, scope aiworkbench.Scope, d
 		if insert.Error != nil || insert.RowsAffected == 0 {
 			return insert.Error
 		}
+		created = true
 		if conversation.Title == "" && conversation.NextSequence == 1 {
 			conversation.Title = initialTitle(draft.Requirement)
 		}
@@ -103,16 +108,16 @@ func (s *Store) BeginProjectPlan(ctx context.Context, scope aiworkbench.Scope, d
 			Updates(map[string]any{"title": conversation.Title, "updated_at": draft.CreatedAt}).Error
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ProjectPlanDraft{}, aiworkbench.ErrNotFound
+		return ProjectPlanDraft{}, false, aiworkbench.ErrNotFound
 	}
 	if err != nil {
-		return ProjectPlanDraft{}, aiworkbench.ErrUnavailable
+		return ProjectPlanDraft{}, false, aiworkbench.ErrUnavailable
 	}
 	row, err := s.ProjectPlan(ctx, scope, draft.ConversationID, draft.MemberID, draft.ID)
 	if err == nil && row.Requirement != draft.Requirement {
-		return ProjectPlanDraft{}, aiworkbench.ErrIdempotencyConflict
+		return ProjectPlanDraft{}, false, aiworkbench.ErrIdempotencyConflict
 	}
-	return row, err
+	return row, created && err == nil, err
 }
 
 func (s *Store) ClaimProjectPlan(ctx context.Context, scope aiworkbench.Scope, draft ProjectPlanDraft) (bool, error) {

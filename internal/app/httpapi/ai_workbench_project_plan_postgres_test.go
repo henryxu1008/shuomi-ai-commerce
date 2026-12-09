@@ -56,13 +56,40 @@ func TestChatProjectPlanHTTPThroughOwners(t *testing.T) {
 		{name: "Qwen missing usage", pilot: true, failureState: workstore.PlanUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testChatProjectPlanHTTPThroughOwners(t, tc.pilot, tc.optional, tc.failureState, tc.wrongStages)
+			testChatProjectPlanHTTPThroughOwners(t, tc.pilot, tc.optional, tc.failureState, tc.wrongStages, nil)
 		})
 	}
 }
 
-func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional bool, failureState string, wrongStages bool) {
+type projectPlanEstimateFixture struct {
+	lowTokens, lowPoints, withdrawEvidence, stopRisk bool
+}
+
+func TestIssue1781OptionalProjectPlanBudgetProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		options projectPlanEstimateFixture
+		state   string
+	}{
+		{name: "one_task_token_must_not_send", options: projectPlanEstimateFixture{lowTokens: true}},
+		{name: "insufficient_member_points", options: projectPlanEstimateFixture{lowPoints: true}},
+		{name: "withdrawn_evidence_cannot_reactivate_fixed_quote", options: projectPlanEstimateFixture{withdrawEvidence: true}},
+		{name: "disabled_risk_control_cannot_send", options: projectPlanEstimateFixture{stopRisk: true}},
+		{name: "same_schema_lower_sdk_output"},
+		{name: "unknown_usage_retains_original_hold", state: workstore.PlanUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testChatProjectPlanHTTPThroughOwners(t, false, true, tc.state, false, &tc.options)
+		})
+	}
+}
+
+func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional bool, failureState string, wrongStages bool, estimate *projectPlanEstimateFixture) {
 	t.Helper()
+	expectedOutputCap := 1024
+	if estimate != nil && !estimate.lowTokens {
+		expectedOutputCap = 256
+	}
 	owner, dbConfig := commercialPostgres(t, "postgres:16-alpine")
 	ctx := context.Background()
 	open := func(database, role, password string) *gorm.DB {
@@ -91,7 +118,7 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 	now := time.Now().UTC()
 	limit, err := points.NewGormMemberLimitRepository(owner, points.TransactionConfig{})
 	require.NoError(t, err)
-	_, err = limit.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{UnitVersion: aicapability.AIPointMicrounitV1,
+	initialMemberLimit, err := limit.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{UnitVersion: aicapability.AIPointMicrounitV1,
 		OrganizationID: org, MemberID: member, ActorID: actor, OperationID: "plan-fixture-limit", Target: 10000000})
 	require.NoError(t, err)
 	require.NoError(t, owner.Exec(`INSERT INTO saas_organization_resource_buckets
@@ -189,7 +216,35 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 				StartsAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute)}
 		} else {
 			prompt, format = projectPlanSystem, aicapability.BailianProjectPlanFormat(aicapability.BailianOptionalProjectPlanPolicy)
-			product.config.CurrentTextPolicies = configureOptionalProjectPlanFixture(t, owner, f, platform, org, shortRevision, receipt.PriceID, model)
+			var estimated *qualified.BailianProjectPlanEstimate
+			if estimate != nil {
+				policy := aicapability.TextEstimatePolicy{Version: "project-fixture-risk-v1", Scope: "fixture-qwen-project-plan",
+					HoldMicropoints: 2_000_000, InputMarginBPS: 1000}
+				encoded, err := json.Marshal(struct {
+					Requirement string `json:"requirement"`
+				}{requirement})
+				require.NoError(t, err)
+				const framing = 1024
+				estimatedInput := int64(len(prompt) + len(encoded) + len(format) + framing)
+				reserved := estimatedInput + (estimatedInput*policy.InputMarginBPS+9999)/10000
+				tokens := reserved + 256
+				if estimate.lowTokens {
+					tokens = 1
+				}
+				product.config.Limits = agent.Limits{Steps: 1, ModelCalls: 1, Tokens: tokens, CostMicros: 300_000, Currency: "CNY", Runtime: time.Minute}
+				product.config.PointAccountingDB = owner
+				schema := sha256.Sum256([]byte(format))
+				estimated = &qualified.BailianProjectPlanEstimate{SchemaSHA256: hex.EncodeToString(schema[:]),
+					Capacity: aicapability.TextCapacityEvidence{
+						Version: "fixture-project-plan-v1", EndpointDigest: f.meta.EndpointDigest, PriceVersion: expectedTariff.PriceVersion,
+						ValidUntil: now.Add(time.Hour).Unix(), ContextTokens: 8192, InputTokens: 4096, OutputTokens: 1024,
+						WireBytes: 16 << 10, ContextFraming: framing, OutputIncludesReasoning: true, EstimatePolicy: policy,
+					}}
+				require.NoError(t, owner.Exec(`INSERT INTO saas_model_text_risk_controls
+					(id,policy_version,scope,hold_micropoints,platform_limit,scope_limit,window_seconds,enabled)
+					VALUES ('responses-estimated-text',?,?,2000000,20000000,20000000,86400,true)`, policy.Version, policy.Scope).Error)
+			}
+			product.config.CurrentTextPolicies = configureOptionalProjectPlanFixture(t, owner, f, platform, org, shortRevision, receipt.PriceID, model, estimated)
 		}
 		if failureState == workstore.PlanInvalid && !wrongStages {
 			usageInput, usageOutput = 289, 1024
@@ -202,13 +257,18 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 				Reasoning                  struct{ Effort string }
 				Text                       json.RawMessage
 			}
+			raw, readErr := io.ReadAll(r.Body)
 			if r.Method != "POST" || r.URL.String() != f.meta.BaseURL+"/responses" ||
-				r.Header.Get("Authorization") != "Bearer pilot-fixture-key" || json.NewDecoder(r.Body).Decode(&wire) != nil ||
+				r.Header.Get("Authorization") != "Bearer pilot-fixture-key" || readErr != nil || json.Unmarshal(raw, &wire) != nil ||
 				wire.Input != `{"requirement":"`+requirement+`"}` || wire.Instructions != prompt ||
-				wire.Model != credential.BailianResponsesModel || wire.Maximum != 1024 || wire.Reasoning.Effort != "none" ||
+				wire.Model != credential.BailianResponsesModel || wire.Maximum != expectedOutputCap || wire.Reasoning.Effort != "none" ||
 				wire.Store == nil || *wire.Store || wire.Background == nil || *wire.Background ||
 				string(wire.Text) != format {
 				return nil, fmt.Errorf("unexpected Qwen project plan request")
+			}
+			if estimate != nil {
+				digest := sha256.Sum256(wire.Text)
+				t.Logf("synthetic SDK wire: bytes=%d schema-format-sha256=%x max_output_tokens=%d", len(raw), digest, wire.Maximum)
 			}
 			qwenSends.Add(1)
 			data := fmt.Sprintf(`{"id":"project-fixture","model":"qwen4-max","service_tier":"default","store":false,"background":false,"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}}`, result)
@@ -263,6 +323,25 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 	}, 200), &created))
 	conversation := created.Conversation
 	generationPath, key := workbenchChatBase+"/"+conversation.ID+"/project-plans", uuid.NewString()
+	if estimate != nil {
+		switch {
+		case estimate.withdrawEvidence:
+			limits := platform.BailianTextEvidence[0].PurposeLimits
+			limits[len(limits)-1].ProjectPlanEstimate = nil
+			require.NoError(t, json.Unmarshal(call("GET", workbenchChatBase+"/project-plans", "", nil, 200), &readiness))
+			require.False(t, readiness.Available)
+			call("POST", generationPath, key, map[string]string{"requirement": requirement}, http.StatusServiceUnavailable)
+			call("GET", generationPath+"/"+key, "", nil, http.StatusNotFound)
+			require.Zero(t, sends.Load()+qwenSends.Load())
+			return
+		case estimate.lowPoints:
+			_, err := limit.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{UnitVersion: aicapability.AIPointMicrounitV1,
+				OrganizationID: org, MemberID: member, ActorID: actor, OperationID: "plan-fixture-low-limit", ExpectedVersion: initialMemberLimit.Version, Target: 1})
+			require.NoError(t, err)
+		case estimate.stopRisk:
+			require.NoError(t, owner.Exec("UPDATE saas_model_text_risk_controls SET enabled=false").Error)
+		}
+	}
 	revokedKey := "qwen-project-plan:" + uuid.NewString()
 	call("POST", generationPath, revokedKey, map[string]string{"requirement": requirement}, http.StatusServiceUnavailable)
 	call("GET", generationPath+"/"+revokedKey, "", nil, http.StatusNotFound)
@@ -303,7 +382,7 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 		require.Zero(t, qwenSends.Load(), "readiness and mismatched input cannot send")
 	}
 	var job projectPlanView
-	if qwenPilot {
+	if qwenPilot || estimate != nil && !estimate.lowTokens && !estimate.lowPoints && !estimate.stopRisk {
 		type result struct {
 			status int
 			raw    []byte
@@ -330,6 +409,29 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 	if qwenPilot {
 		platform.ProjectPlanPilot = nil
 	}
+	if estimate != nil && (estimate.lowTokens || estimate.lowPoints || estimate.stopRisk) {
+		if sent := sends.Load() + qwenSends.Load(); sent != 0 {
+			t.Errorf("insufficient budget or stopped risk must prevent model dispatch, got %d sends", sent)
+		}
+		var invocationCount int64
+		require.NoError(t, owner.Table("ai_invocations").
+			Where("operation=?", projectPlanOperation).Count(&invocationCount).Error)
+		var balance struct{ Reserved, Consumed int64 }
+		require.NoError(t, owner.Table("saas_organization_resource_buckets").
+			Select("reserved, consumed").Where("organization_id=? AND resource_type='ai_point'", org).Take(&balance).Error)
+		if invocationCount != 0 && !estimate.stopRisk || balance.Reserved != 0 || balance.Consumed != 0 {
+			t.Errorf("preflight rejection must leave no invocation or charges, got invocations=%d reserved=%d consumed=%d micropoints",
+				invocationCount, balance.Reserved, balance.Consumed)
+		}
+
+		if job.State != workstore.PlanNotSent || job.Draft != nil {
+			t.Errorf("request must retain the unsent receipt, got state %q", job.State)
+		}
+		require.JSONEq(t, string(call("POST", generationPath, key, map[string]string{"requirement": requirement}, 200)),
+			string(call("GET", generationPath+"/"+key, "", nil, 200)))
+		return
+	}
+
 	if failureState != "" {
 		require.Equal(t, "PROCESSING", job.State)
 		require.Nil(t, job.Draft)
@@ -406,7 +508,14 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 		var draft workstore.ProjectPlanDraft
 		require.NoError(t, owner.Where("id=?", job.ID).Take(&draft).Error)
 		require.Positive(t, draft.MaximumPoints)
-		require.LessOrEqual(t, draft.MaximumPoints, pilot.MaximumMicropoints)
+		if pilot != nil {
+			require.LessOrEqual(t, draft.MaximumPoints, pilot.MaximumMicropoints)
+		}
+		if estimate != nil {
+			var active int
+			require.NoError(t, owner.Raw("SELECT count(*) FROM saas_model_text_risk_holds WHERE closed_at IS NULL").Scan(&active).Error)
+			require.Equal(t, 1, active)
+		}
 		require.Equal(t, draft.MaximumPoints, balance.Reserved)
 		require.Zero(t, balance.Consumed)
 		return
@@ -425,7 +534,7 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 	require.Equal(t, expectedCharge, balance.Consumed)
 }
 
-func configureOptionalProjectPlanFixture(t *testing.T, db *gorm.DB, provider *descriptionPilotFixture, platform *qualified.PlatformChannels, org, shortRevision, priceID string, project governed.RoutePolicy) qualified.SharedTextReader {
+func configureOptionalProjectPlanFixture(t *testing.T, db *gorm.DB, provider *descriptionPilotFixture, platform *qualified.PlatformChannels, org, shortRevision, priceID string, project governed.RoutePolicy, estimate *qualified.BailianProjectPlanEstimate) qualified.SharedTextReader {
 	t.Helper()
 	ctx := context.Background()
 	meta := provider.meta
@@ -450,6 +559,10 @@ func configureOptionalProjectPlanFixture(t *testing.T, db *gorm.DB, provider *de
 	require.NoError(t, err)
 	platform.Catalog.Catalog, platform.Catalog.Managed.Catalog = catalog, catalog
 	platform.Catalog.Platform, platform.Catalog.Credentials = platform, provider
+	var budgetVersion string
+	if estimate != nil {
+		budgetVersion = aicapability.WorkbenchProjectPlanEstimateV1
+	}
 	platform.BailianTextEvidence = []qualified.BailianTextEvidence{{
 		StandardResponsesTextEvidence: qualified.StandardResponsesTextEvidence{
 			ConnectionID: meta.ConnectionID, CredentialReference: meta.Reference, Model: credential.BailianResponsesModel,
@@ -460,7 +573,7 @@ func configureOptionalProjectPlanFixture(t *testing.T, db *gorm.DB, provider *de
 		PurposeLimits: []qualified.BailianTextPurposeLimit{
 			{Operation: chat, MaximumPromptTokens: 2400, MaximumCompletionTokens: 400},
 			{Operation: skill, MaximumPromptTokens: 2400, MaximumCompletionTokens: 400},
-			{Operation: projectPlanOperation, MaximumPromptTokens: 4096, MaximumCompletionTokens: 1024},
+			{Operation: projectPlanOperation, MaximumPromptTokens: 4096, MaximumCompletionTokens: 1024, ProjectPlanBudgetVersion: budgetVersion, ProjectPlanEstimate: estimate},
 		},
 	}}
 	require.NoError(t, routestore.InstallSchema(ctx, db))

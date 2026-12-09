@@ -112,11 +112,12 @@ type EffectiveTextBudget struct {
 }
 
 const (
-	QualifiedTextAllocationV1  = "qualified-text-allocation-v1"
-	WorkbenchSkillEstimateV1   = "workbench-skill-estimate-v1"
-	MiniTextAllocationV1       = "mini-text-allocation-v1"
-	OpenAIMiniTextPolicy       = "openai-mini-text-v1"
-	OfficialOpenAITextEndpoint = "https://api.openai.com/v1"
+	QualifiedTextAllocationV1      = "qualified-text-allocation-v1"
+	WorkbenchSkillEstimateV1       = "workbench-skill-estimate-v1"
+	WorkbenchProjectPlanEstimateV1 = "workbench-project-plan-estimate-v1"
+	MiniTextAllocationV1           = "mini-text-allocation-v1"
+	OpenAIMiniTextPolicy           = "openai-mini-text-v1"
+	OfficialOpenAITextEndpoint     = "https://api.openai.com/v1"
 )
 
 // OfficialMiniTextShape describes the deployment anchor before channel registration.
@@ -179,8 +180,13 @@ func (p ModelProfile) SupportsWorkbenchSkillEstimate(operation Operation) bool {
 			operation == OperationAIWorkbenchSkillAuthoring && p.AdapterPolicyVersion == BailianSkillAuthoringJSONPolicy)
 }
 
-func (b TextBudgetRequest) validWorkbenchSkillEstimate(p ModelProfile, task TextTaskBudget) bool {
-	return b.AllocationVersion == WorkbenchSkillEstimateV1 && b.Capacity.UsesEstimate() && b.Capacity.MatchesProfile(p) &&
+func (p ModelProfile) SupportsWorkbenchProjectPlanEstimate(operation Operation) bool {
+	return operation == OperationAIWorkbenchProjectPlan && p.RequiresWorkbenchSkillBudget() &&
+		p.AdapterPolicyVersion == BailianEstimatedProjectPlanPolicy
+}
+
+func (b TextBudgetRequest) validWorkbenchEstimate(p ModelProfile, task TextTaskBudget) bool {
+	return b.Capacity.UsesEstimate() && b.Capacity.MatchesProfile(p) &&
 		task.ValidFor(p) && !b.StrictProductPlanning && b.MinimumOutput == 0 && b.DesiredOutput == 0 &&
 		b.TokensRemaining > 0 && b.TokensRemaining <= task.Tokens &&
 		b.CostMicrosRemaining > 0 && b.CostMicrosRemaining <= task.CostMicros &&
@@ -245,7 +251,7 @@ type TextEstimate struct {
 }
 
 func (e TextEstimate) Valid(tariff OfficialModelTariff) bool {
-	if e.AllocationVersion != "" && e.AllocationVersion != WorkbenchSkillEstimateV1 ||
+	if e.AllocationVersion != "" && e.AllocationVersion != WorkbenchSkillEstimateV1 && e.AllocationVersion != WorkbenchProjectPlanEstimateV1 ||
 		!e.Capacity.Valid() || e.Capacity.EstimatePolicy == (TextEstimatePolicy{}) ||
 		!tariff.IsReferenceEstimate() || tariff.PriceVersion != e.Capacity.PriceVersion ||
 		e.EstimatedInput <= 0 || e.EstimatedInput > e.Capacity.InputTokens ||
@@ -266,6 +272,8 @@ func (e TextEstimate) AllowsInvocation(fact InvocationRecord) bool {
 	case WorkbenchSkillEstimateV1:
 		return fact.ProviderID == "bailian" && fact.ModelID == "qwen4-max" &&
 			(fact.Operation == OperationAIWorkbenchChatIntent || fact.Operation == OperationAIWorkbenchSkillAuthoring)
+	case WorkbenchProjectPlanEstimateV1:
+		return fact.ProviderID == "bailian" && fact.ModelID == "qwen4-max" && fact.Operation == OperationAIWorkbenchProjectPlan
 	case "":
 		return fact.Operation == OperationAIWorkbenchChatPlan || fact.Operation == OperationProductContentDecision
 	default:
@@ -344,7 +352,7 @@ func (s TextProfileSnapshot) valid() bool {
 	if s.AllocationVersion == WorkbenchSkillEstimateV1 {
 		return s.Version == WorkbenchTaskBudgetVersion && s.Profile.Validate() == nil &&
 			s.Profile.SupportsWorkbenchSkillEstimate(OperationAIWorkbenchChatIntent) &&
-			s.Budget.validWorkbenchSkillEstimate(s.Profile, s.TaskBudget) &&
+			s.Budget.validWorkbenchEstimate(s.Profile, s.TaskBudget) &&
 			s.Capacity == (TextCapacityEvidence{}) && s.FrozenExecutionBudget == (TextBudgetRequest{}) &&
 			validTextDigest(s.EstimateApproval) && s.EstimatedMicropoints > 0 && s.MaximumMicropoints >= s.EstimatedMicropoints
 	}
@@ -418,15 +426,16 @@ func quoteDynamicText(input TextInputIdentity, profileDigest string, legacyEnvel
 	p, budget := input.Profile, input.Budget
 	e := budget.Capacity
 	workbenchSkill := budget.AllocationVersion == WorkbenchSkillEstimateV1 && p.SupportsWorkbenchSkillEstimate(input.Operation)
+	projectPlan := budget.AllocationVersion == WorkbenchProjectPlanEstimateV1 && p.SupportsWorkbenchProjectPlanEstimate(input.Operation)
 	if !e.MatchesProfile(p) || budget.StrictProductPlanning &&
 		(input.Operation != OperationAIWorkbenchChatPlan || !input.ProductPlanning || !budget.ValidStrictProductPlanning(p)) ||
-		(!workbenchSkill && input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision) ||
+		(!workbenchSkill && !projectPlan && input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision) ||
 		input.Image != nil || len(input.Images) != 0 || input.ChatTextSkill {
 		return TextQuote{}, ErrTextCapacityUnknown
 	}
 	minimumOutput, desiredOutput := budget.MinimumOutput, budget.DesiredOutput
 	switch budget.AllocationVersion {
-	case QualifiedTextAllocationV1, WorkbenchSkillEstimateV1:
+	case QualifiedTextAllocationV1, WorkbenchSkillEstimateV1, WorkbenchProjectPlanEstimateV1:
 		if minimumOutput != 0 || desiredOutput != 0 || budget.ModelCallsRemaining <= 0 {
 			return TextQuote{}, ErrTextBudgetInsufficient
 		}
@@ -450,8 +459,8 @@ func quoteDynamicText(input TextInputIdentity, profileDigest string, legacyEnvel
 	version := dynamicTextBudgetVersion
 	if e.EstimatePolicy != (TextEstimatePolicy{}) {
 		estimated = TextEstimate{Capacity: e, EstimatedInput: contextInput, ReservedInput: e.EstimatePolicy.reserveInput(contextInput), WireBytes: wireBytes}
-		if workbenchSkill {
-			estimated.AllocationVersion = WorkbenchSkillEstimateV1
+		if workbenchSkill || projectPlan {
+			estimated.AllocationVersion = budget.AllocationVersion
 		}
 		contextInput, billableInput = estimated.ReservedInput, estimated.ReservedInput
 		inputLimit, outputLimit, billingInputLimit = e.InputTokens, e.OutputTokens, e.InputTokens

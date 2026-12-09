@@ -12,6 +12,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 )
@@ -75,6 +76,14 @@ type BailianTextPurposeLimit struct {
 	MaximumCompletionTokens int64                  `json:"maximumCompletionTokens"`
 	// SkillCapacity is separately verified for this exact intent or draft wire.
 	SkillCapacity aicapability.TextCapacityEvidence `json:"skillCapacity,omitzero"`
+	// The contract stays selected if the independently managed evidence expires or is withdrawn.
+	ProjectPlanBudgetVersion string                      `json:"projectPlanBudgetVersion,omitempty"`
+	ProjectPlanEstimate      *BailianProjectPlanEstimate `json:"projectPlanEstimate,omitempty"`
+}
+
+type BailianProjectPlanEstimate struct {
+	SchemaSHA256 string                            `json:"schemaSha256"`
+	Capacity     aicapability.TextCapacityEvidence `json:"capacity"`
 }
 
 func ValidateBailianTextEvidence(rows []BailianTextEvidence) error {
@@ -114,6 +123,11 @@ func (row BailianTextEvidence) validPurposeLimits() bool {
 			((limit.Operation != aicapability.OperationAIWorkbenchChatIntent && limit.Operation != aicapability.OperationAIWorkbenchSkillAuthoring) ||
 				!capacity.UsesEstimate() || !capacity.Valid() || capacity.EndpointDigest != row.EndpointDigest ||
 				capacity.OutputTokens < 16 || capacity.OutputTokens > 4096) {
+			return false
+		}
+		if (limit.ProjectPlanBudgetVersion != "" || limit.ProjectPlanEstimate != nil) &&
+			(limit.Operation != aicapability.OperationAIWorkbenchProjectPlan ||
+				limit.ProjectPlanBudgetVersion != aicapability.WorkbenchProjectPlanEstimateV1) {
 			return false
 		}
 		seen[limit.Operation] = true
@@ -489,6 +503,24 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		}
 		if optionalScope == (d.Scope{}) && (op == aicapability.OperationAIWorkbenchChatPlan || op == aicapability.OperationProductContentDecision) {
 			capacity = evidence.textCapacity
+		}
+		if optionalScope != (d.Scope{}) && i >= 0 && evidence.purposeLimits[i].ProjectPlanBudgetVersion != "" {
+			limit := evidence.purposeLimits[i]
+			qualified := limit.ProjectPlanEstimate
+			if limit.ProjectPlanBudgetVersion != aicapability.WorkbenchProjectPlanEstimateV1 || qualified == nil {
+				return result, nil
+			}
+			format := aicapability.BailianProjectPlanFormat(aicapability.BailianEstimatedProjectPlanPolicy)
+			digest := sha256.Sum256([]byte(format))
+			capacity = qualified.Capacity
+			if qualified.SchemaSHA256 != hex.EncodeToString(digest[:]) || profile.PromptVersion != pc.PlanPromptVersion ||
+				profile.OutputSchemaVersion != pc.PlanSchemaVersion || !capacity.Valid() || !capacity.UsesEstimate() ||
+				capacity.EndpointDigest != profile.EndpointIdentityDigest || capacity.InputTokens > profile.MaximumPromptTokens ||
+				capacity.OutputTokens < 16 || capacity.OutputTokens > profile.MaximumCompletionTokens ||
+				capacity.PriceVersion != result.verifiedShortTaskPriceVersion {
+				return result, nil
+			}
+			profile.AdapterPolicyVersion = aicapability.BailianEstimatedProjectPlanPolicy
 		}
 		if productPlanning && profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy && i >= 0 &&
 			capacity.Valid() && !capacity.UsesEstimate() {

@@ -4,6 +4,12 @@ import "fmt"
 
 const BailianProjectPlanStructuredPolicy = "bailian-responses-no-thinking-project-plan-v2"
 const BailianOptionalProjectPlanPolicy = "bailian-responses-no-thinking-optional-project-plan-v1"
+const BailianEstimatedProjectPlanPolicy = "bailian-responses-no-thinking-estimated-project-plan-v1"
+
+func IsBailianOrdinaryProjectPlanPolicy(policy string) bool {
+	return policy == BailianOptionalProjectPlanPolicy || policy == BailianEstimatedProjectPlanPolicy
+}
+
 const (
 	BailianProjectStepStructuredPolicy    = "bailian-responses-no-thinking-project-step-v1"
 	BailianBriefProjectStepPolicy         = "bailian-responses-no-thinking-project-step-v2"
@@ -87,7 +93,7 @@ func BailianProjectPlanFormat(policy string) string {
 	switch policy {
 	case BailianProjectPlanStructuredPolicy:
 		return BailianProjectPlanTextFormat
-	case BailianOptionalProjectPlanPolicy:
+	case BailianOptionalProjectPlanPolicy, BailianEstimatedProjectPlanPolicy:
 		return projectPlanFormatPrefix + `"minItems":1,"maxItems":10,` + projectPlanFormatSuffix
 	default:
 		return ""

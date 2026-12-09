@@ -27,8 +27,9 @@ func TestProjectPlanClaimsOnlyOnceAndScopesItsReceipt(t *testing.T) {
 		MemberID: "member", State: PlanReady, InvocationID: uuid.NewString(), Requirement: "杯子选品",
 		InputHash: "input", ProfileDigest: "profile", CreatedAt: now, ExpiresAt: now.Add(time.Minute), Deadline: now.Add(time.Minute),
 	}
-	saved, err := store.BeginProjectPlan(ctx, scope, draft)
+	saved, created, err := store.BeginProjectPlan(ctx, scope, draft)
 	require.NoError(t, err)
+	require.True(t, created)
 	require.Equal(t, PlanReady, saved.State)
 	named, err := store.Get(ctx, scope, conversation.ID)
 	require.NoError(t, err)
@@ -36,7 +37,7 @@ func TestProjectPlanClaimsOnlyOnceAndScopesItsReceipt(t *testing.T) {
 
 	other := draft
 	other.Requirement = "不同目标"
-	_, err = store.BeginProjectPlan(ctx, scope, other)
+	_, _, err = store.BeginProjectPlan(ctx, scope, other)
 	require.ErrorIs(t, err, aiworkbench.ErrIdempotencyConflict)
 	_, err = store.ProjectPlan(ctx, scope, conversation.ID, "member-replaced", draft.ID)
 	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
@@ -74,7 +75,7 @@ func TestProjectPlanClaimsOnlyOnceAndScopesItsReceipt(t *testing.T) {
 		later = draft
 		later.ID, later.InvocationID = uuid.NewString(), uuid.NewString()
 		later.CreatedAt = now.Add(time.Second * time.Duration((offset+1)/2))
-		_, err := store.BeginProjectPlan(ctx, scope, later)
+		_, _, err := store.BeginProjectPlan(ctx, scope, later)
 		require.NoError(t, err)
 	}
 	var seen []string
