@@ -97,7 +97,7 @@ func prepareImageSetPersistenceFixture(t *testing.T, db *gorm.DB, ownedSource []
 				plan.Set.Source.CatalogHash = catalog.Manifest.Hash
 				plan.Set.PerSlotReferences = true
 			}
-			if metadata.Model == aicapability.GRSaiFlareProductImageModel {
+			if metadata.ImageQuote().ProductImageReferenceLimit() >= 3 {
 				third := ownedTestReference(t, 640, 512)
 				digest := sha256.Sum256(third)
 				detail.Recipe.References = append(detail.Recipe.References, imageagent.ImageSourceObservation{
@@ -170,12 +170,21 @@ func (p isolatedFlareImageTasks) LookupProductImage(_ context.Context, id string
 }
 
 func TestOwnedFlareImageRecoversOriginalTaskOnlyAfterCheckingEveryReference(t *testing.T) {
+	t.Run("original-flare", func(t *testing.T) { testOwnedMultiReferenceRecovery(t, false) })
+	t.Run("configured-model-after-withdrawal", func(t *testing.T) { testOwnedMultiReferenceRecovery(t, true) })
+}
+
+func testOwnedMultiReferenceRecovery(t *testing.T, configured bool) {
+	t.Helper()
 	ctx := t.Context()
 	main := ownedTestReference(t, 1024, 1024)
 	detail := ownedDetailReference(t)
 	third := ownedTestReference(t, 640, 512)
 	metadata := ownedImageMetadata()
 	metadata.Model = aicapability.GRSaiFlareProductImageModel
+	if configured {
+		metadata.Model, metadata.ConfiguredMaximumReferences = "configured-product-image", 3
+	}
 	activities, repo, activity := imageSetPersistenceFixtureWithSource(t, main, true, metadata, func(p *imageagent.Plan) {
 		primary := p.Slots[0].Recipe.References[0]
 		detail, third := p.Slots[1].Recipe.References[0], p.Slots[1].Recipe.References[1]
@@ -194,6 +203,7 @@ func TestOwnedFlareImageRecoversOriginalTaskOnlyAfterCheckingEveryReference(t *t
 	var reads []string
 	var submissions, lookups int
 	var changedSupplement, revokedSupplement bool
+	var withdrawn bool
 	edit := isolatedFlareImageTasks{
 		start: func(sources [][]byte) (string, error) {
 			submissions++
@@ -237,7 +247,16 @@ func TestOwnedFlareImageRecoversOriginalTaskOnlyAfterCheckingEveryReference(t *t
 			}
 		},
 		PrepareProvider: func(context.Context, imageagent.SlotExecutionInput, func(context.Context, imageagent.GenerationSuccess) error) (imageagent.PreparedGenerationProvider, error) {
+			if withdrawn {
+				return imageagent.PreparedGenerationProvider{}, imageagent.ErrImageRouteChanged
+			}
 			return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: edit}, nil
+		},
+		ReadAcceptedGRSaiImage: func(ctx context.Context, intent imageagent.GenerationIntent, id string) (imageagent.ProviderUsageImageResult, error) {
+			require.True(t, configured)
+			require.True(t, withdrawn)
+			require.True(t, metadata.ImageQuote().MatchesGenerationIntent(intent))
+			return edit.LookupProductImage(ctx, id)
 		},
 		RevalidateProvider: func(context.Context, imageagent.SlotExecutionInput, imageagent.GenerationProviderMetadata) error {
 			return nil
@@ -272,6 +291,7 @@ func TestOwnedFlareImageRecoversOriginalTaskOnlyAfterCheckingEveryReference(t *t
 	fact, err := facts.ReadGenerationFact(ctx, identity)
 	require.NoError(t, err)
 	require.Equal(t, "flare-task", fact.ProviderTask.ID)
+	withdrawn = configured
 	revokedSupplement = true
 	_, err = engine.RecoverProviderUsage(ctx, input, fact)
 	require.ErrorIs(t, err, imageagent.ErrIdentityRequired)

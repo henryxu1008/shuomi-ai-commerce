@@ -14,28 +14,29 @@ import (
 // GenerationIntent belongs to the existing V3 attempt, not to a second job.
 // No mutable URL, secret, balance or browser-selected month is stored here.
 type GenerationIntent struct {
-	Billing              ImageBilling
-	Identity             SlotExternalEffectIdentity
-	MemberID             string
-	CatalogHash          string
-	SourceDigest         string
-	PromptVersion        string
-	RouteReference       string
-	CredentialReference  string
-	ConfigurationVersion string
-	Provider             string
-	Model                string
-	Protocol             string
-	Resolution           string
-	Quality              string
-	PriceVersion         string
-	Points               int64 "json:\",string\""
-	LimitVersion         int64
-	MonthStart           time.Time
-	InputProtocol        string                        `json:",omitempty"`
-	InputDigest          string                        `json:",omitempty"`
-	BillingMode          aicapability.ModelBillingMode `json:",omitempty"`
-	ConnectionID         string                        `json:",omitempty"`
+	Billing                     ImageBilling
+	Identity                    SlotExternalEffectIdentity
+	MemberID                    string
+	CatalogHash                 string
+	SourceDigest                string
+	PromptVersion               string
+	RouteReference              string
+	CredentialReference         string
+	ConfigurationVersion        string
+	Provider                    string
+	Model                       string
+	Protocol                    string
+	Resolution                  string
+	Quality                     string
+	PriceVersion                string
+	Points                      int64 "json:\",string\""
+	LimitVersion                int64
+	MonthStart                  time.Time
+	InputProtocol               string                        `json:",omitempty"`
+	InputDigest                 string                        `json:",omitempty"`
+	BillingMode                 aicapability.ModelBillingMode `json:",omitempty"`
+	ConnectionID                string                        `json:",omitempty"`
+	ConfiguredMaximumReferences int                           `json:",omitempty"`
 }
 
 type GenerationReservationReceipt struct {
@@ -138,7 +139,7 @@ func NewGenerationFact(intent GenerationIntent) (GenerationFact, error) {
 		}
 		return GenerationFact{Version: 4, Intent: intent, IntentID: generationHash(intent.Identity), Fingerprint: generationHash(intent), State: GenerationPrepared}, nil
 	}
-	if intent.BillingMode != "" || intent.ConnectionID != "" || strings.TrimSpace(intent.PriceVersion) != intent.PriceVersion || intent.PriceVersion == "" || len(intent.PriceVersion) > 192 ||
+	if intent.BillingMode != "" || intent.ConnectionID != "" || intent.ConfiguredMaximumReferences != 0 || strings.TrimSpace(intent.PriceVersion) != intent.PriceVersion || intent.PriceVersion == "" || len(intent.PriceVersion) > 192 ||
 		!validImageBilling(intent.Billing, intent.Model, intent.PriceVersion, intent.Points) || intent.Points <= 0 || intent.LimitVersion <= 0 ||
 		!validGenerationRoute(intent.Provider, intent.Model, intent.Protocol) || intent.Quality != GenerationRouteQuality(intent.Provider, intent.Model, intent.Protocol) ||
 		intent.MonthStart.IsZero() || intent.MonthStart != time.Date(intent.MonthStart.UTC().Year(), intent.MonthStart.UTC().Month(), 1, 0, 0, 0, 0, time.UTC) {

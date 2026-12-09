@@ -93,7 +93,7 @@ func buildOrganizationGenerationWithCurrent(cfg config.ImageAgentGenerationConfi
 	platformStop, _ := repository.(imageagent.PlatformProductImageStopReader)
 	factory := generationProviderFactory{current: current, credentials: organizationCredentialAdmission{resolver: credentials}, price: cfg, profile: profile, logger: componentLogger, facts: facts, artifacts: artifacts, platformStop: platformStop}
 	executor, err := imageagent.NewGenerationExecution(imageagent.GenerationExecutionDependencies{Facts: facts, Resources: resources, Authorizer: executionAuthorizer, MaxSourceBytes: productimage.MaxInlineArtifactBytes, ColorReworkInventory: colorReworkInventory,
-		PrepareProvider: factory.prepare, RevalidateProvider: factory.revalidate,
+		PrepareProvider: factory.prepare, RevalidateProvider: factory.revalidate, ReadAcceptedGRSaiImage: factory.readAcceptedGRSaiImage,
 		ReadProviderOutput: generationOutputRecovery(nil, logger),
 		ReadMemberLimit: func(ctx context.Context, org, member string) (imageagent.GenerationMemberLimit, error) {
 			read, err := limits.ReadMonthlyLimit(ctx, org, member)

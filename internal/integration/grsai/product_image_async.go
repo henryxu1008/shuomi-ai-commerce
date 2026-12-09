@@ -69,7 +69,7 @@ func (*ProductImageDispatchDiagnostic) Unwrap() error { return errProductImageOu
 // dispatch claim first and durably record the returned ID before any lookup.
 func (c *Client) StartProductImage(ctx context.Context, prompt string, sources ...[]byte) (string, error) {
 	if !c.productImageConfigured() || ctx == nil || strings.TrimSpace(prompt) == "" || len(prompt) > 16<<10 || !utf8.ValidString(prompt) ||
-		len(sources) == 0 || len(sources) > ProductImageReferenceLimit(c.cfg.Model) {
+		len(sources) == 0 || len(sources) > c.productImageReferenceLimit() {
 		return "", ErrProductImagePreflight
 	}
 	mediaTypes := make([]string, len(sources))
@@ -157,7 +157,18 @@ func (c *Client) ReadProductImageResult(ctx context.Context, taskID string) (Pro
 }
 
 func (c *Client) productImageConfigured() bool {
-	return c != nil && (c.cfg.SubmitURL == ProductImageBaseURL || c.cfg.SubmitURL == ProductImageChinaBaseURL) && ProductImageReferenceLimit(c.cfg.Model) > 0 && strings.TrimSpace(c.cfg.APIKey) != ""
+	return c != nil && (c.cfg.SubmitURL == ProductImageBaseURL || c.cfg.SubmitURL == ProductImageChinaBaseURL) && c.productImageReferenceLimit() > 0 && strings.TrimSpace(c.cfg.APIKey) != ""
+}
+
+func (c *Client) productImageReferenceLimit() int {
+	limit := c.cfg.ConfiguredMaximumProductImageReferences
+	if limit == 0 {
+		return ProductImageReferenceLimit(c.cfg.Model)
+	}
+	if limit < 1 || limit > 3 || strings.TrimSpace(c.cfg.Model) == "" {
+		return 0
+	}
+	return limit
 }
 
 // ProductImageReferenceLimit bounds the input accepted by this async adapter.

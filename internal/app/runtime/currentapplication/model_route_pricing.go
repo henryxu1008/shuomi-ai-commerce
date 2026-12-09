@@ -27,6 +27,7 @@ type ModelRoutePricingConfig struct {
 	BailianDescriptionPilot        *qualified.BailianDescriptionPilot `json:"bailianDescriptionPilot,omitempty"`
 	BailianProjectPlanPilot        *qualified.BailianProjectPlanPilot `json:"bailianProjectPlanPilot,omitempty"`
 	PlatformTextEvidence           []qualified.PlatformTextEvidence   `json:"platformTextEvidence,omitempty"`
+	OwnedImageEvidence             []qualified.OwnedImageEvidence     `json:"ownedImageEvidence,omitempty"`
 	AutomaticFX                    *AutomaticFXConfig                 `json:"automaticFX,omitempty"`
 }
 
@@ -89,6 +90,9 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 		}
 	}
 	if err := qualified.ValidatePlatformTextEvidence(m.PlatformTextEvidence); err != nil {
+		return nil, err
+	}
+	if err := qualified.ValidateOwnedImageEvidence(m.OwnedImageEvidence); err != nil {
 		return nil, err
 	}
 	if err := m.AutomaticFX.validate(); err != nil {

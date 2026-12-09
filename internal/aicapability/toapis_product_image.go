@@ -13,7 +13,14 @@ const (
 	ToAPIsProductImageBaseURL  = "https://api.toapis.cn"
 )
 
-func OwnedProductImageQuality(provider, model, protocol string) string {
+func OwnedProductImageQuality(provider, model, protocol string, configuredMaximumReferences int) string {
+	if configuredMaximumReferences != 0 {
+		if provider == "grsai" && protocol == GRSaiProductImageProtocol && model != "" &&
+			configuredMaximumReferences > 0 && configuredMaximumReferences <= GRSaiProductImageProtocolMaximumReferences {
+			return "auto"
+		}
+		return ""
+	}
 	switch {
 	case provider == "grsai" && protocol == GRSaiProductImageProtocol && GRSaiProductImageReferenceLimit(model) > 0:
 		return "auto"

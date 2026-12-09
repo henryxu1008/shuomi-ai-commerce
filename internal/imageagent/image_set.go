@@ -110,6 +110,7 @@ type ImageGenerationQuote struct {
 	RouteReference, CredentialReference, ConfigurationVersion string
 	BillingMode                                               aicapability.ModelBillingMode `json:",omitempty"`
 	ConnectionID                                              string                        `json:",omitempty"`
+	ConfiguredMaximumReferences                               int                           `json:",omitempty"`
 }
 
 type ImageSlotRecipe struct {
@@ -147,10 +148,10 @@ func (q ImageGenerationQuote) Valid() bool {
 		return false
 	}
 	if q.UsesProviderUsage() {
-		quality := aicapability.OwnedProductImageQuality(q.Provider, q.Model, q.Protocol)
+		quality := aicapability.OwnedProductImageQuality(q.Provider, q.Model, q.Protocol, q.ConfiguredMaximumReferences)
 		return quality != "" && q.Quality == quality && q.Points == 0 && q.PriceVersion == "" && q.Billing == (ImageBilling{}) && canonicalImageValue(q.ConnectionID)
 	}
-	return q.BillingMode == "" && q.ConnectionID == "" && validImageBilling(q.Billing, q.Model, q.PriceVersion, q.Points) && validGenerationRoute(q.Provider, q.Model, q.Protocol) && q.Quality == GenerationRouteQuality(q.Provider, q.Model, q.Protocol) && q.Points > 0 && canonicalImageValue(q.PriceVersion)
+	return q.BillingMode == "" && q.ConnectionID == "" && q.ConfiguredMaximumReferences == 0 && validImageBilling(q.Billing, q.Model, q.PriceVersion, q.Points) && validGenerationRoute(q.Provider, q.Model, q.Protocol) && q.Quality == GenerationRouteQuality(q.Provider, q.Model, q.Protocol) && q.Points > 0 && canonicalImageValue(q.PriceVersion)
 }
 
 func (q ImageGenerationQuote) UsesProviderUsage() bool {
@@ -172,6 +173,9 @@ func (q ImageGenerationQuote) ProductImageReferenceLimit() int {
 		return min(estimate.MaximumReferenceImages, agentconfig.MaxSetSourceReferences)
 	}
 	if q.UsesProviderUsage() && q.Provider == "grsai" && q.Protocol == aicapability.GRSaiProductImageProtocol {
+		if q.ConfiguredMaximumReferences != 0 {
+			return q.ConfiguredMaximumReferences
+		}
 		return aicapability.GRSaiProductImageReferenceLimit(q.Model)
 	}
 	return 1

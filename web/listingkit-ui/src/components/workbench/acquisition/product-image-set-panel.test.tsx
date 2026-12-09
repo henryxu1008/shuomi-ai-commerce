@@ -228,7 +228,7 @@ it("shows and freezes the selected original for each of four GRSai outputs",asyn
   if(url.pathname.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,
    source:listingSource,perSlotReferencesAvailable:true,manualReplacementAvailable:false,evidence:{},originals}));
   if(url.pathname.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,
-   options:[{unitVersion:providerImageUsageUnit,model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route,channelName:"企业 GRSai"}]}));
+   options:[{unitVersion:providerImageUsageUnit,provider:"grsai",model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route,channelName:"企业 GRSai"}]}));
   if(url.pathname.endsWith("/prepare")){
    const prepared=projection();
    return Promise.resolve(Response.json(imageSetRunSchema.parse({...prepared,images:4,unitVersion:providerImageUsageUnit,points:"0",
@@ -332,7 +332,7 @@ it.each([
  const pending=projection(),submitted=projection("awaiting_final_approval",templateId);
  const owned=<T extends ReturnType<typeof projection>>(run:T)=>({...run,unitVersion:providerImageUsageUnit,
   points:"0",settledPoints:"0",plan:{...run.plan,Route:route,Source:listingSource},
-  slots:run.slots.map(slot=>({...slot,recipe:{...slot.recipe,Quote:{Points:"0",Model:modelId,BillingMode:"usage_only"}},
+  slots:run.slots.map(slot=>({...slot,recipe:{...slot.recipe,Quote:{Points:"0",Model:modelId,Provider:provider.toLowerCase(),BillingMode:"usage_only"}},
    closure:slot.closure&&{UnitVersion:providerImageUsageUnit,Kind:"provider_usage",Points:"0"}}))});
  let confirmed=false;
  const real=fetch.getMockImplementation()!;
@@ -340,8 +340,8 @@ it.each([
   const url=String(input);
   if(url.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,
    options:[
-    {unitVersion:providerImageUsageUnit,model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route:{BindingID:sha,RevisionID:digest},channelName:"企业 GRSai"},
-    {unitVersion:providerImageUsageUnit,model:"gpt-image-2.6-flare",quality:"high",resolution:"1024x1024",points:"0",route:{BindingID:digest,RevisionID:sha},channelName:"企业 ToAPIs"},
+    {unitVersion:providerImageUsageUnit,provider:"grsai",model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route:{BindingID:sha,RevisionID:digest},channelName:"企业 GRSai"},
+    {unitVersion:providerImageUsageUnit,provider:"toapis",model:"gpt-image-2.6-flare",quality:"high",resolution:"1024x1024",points:"0",route:{BindingID:digest,RevisionID:sha},channelName:"企业 ToAPIs"},
    ]}));
   if(new URL(url,"http://localhost").pathname.endsWith("/images/sources"))return Promise.resolve(Response.json({
    contextKind:"supply",contextId:operation,source:listingSource,manualReplacementAvailable:false,originals:[primary],evidence:{}}));
@@ -404,7 +404,7 @@ it("quotes the selected template images for every color and shows each frozen or
  fetch.mockImplementation((input,init)=>{
   const url=new URL(String(input),"https://app.test"),path=url.pathname;
   if(path.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,
-   options:[{unitVersion:providerImageUsageUnit,model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route,channelName:"企业 GRSai"}]}));
+   options:[{unitVersion:providerImageUsageUnit,provider:"grsai",model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route,channelName:"企业 GRSai"}]}));
   if(path.includes("/revisions/")&&path.includes("/templates/"))return Promise.resolve(Response.json(exactTemplate));
   if(path.endsWith("/templates"))return Promise.resolve(Response.json({items:[exactTemplate],nextCursor:""}));
   if(path.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,source:listingSource,
@@ -464,7 +464,7 @@ it("freezes the white structural image requirement and previews a one-position r
  fetch.mockImplementation((input,init)=>{
   const path=new URL(String(input),"https://app.test").pathname;
   if(path.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,
-   options:[{unitVersion:providerImageUsageUnit,model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route,channelName:"企业 GRSai"}]}));
+   options:[{unitVersion:providerImageUsageUnit,provider:"grsai",model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route,channelName:"企业 GRSai"}]}));
   if(path.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,source:listingSource,manualReplacementAvailable:false,
    originals:originals.map(o=>({id:o.ID,displayUrl:o.DisplayURL,width:o.Width,height:o.Height})),evidence:{}}));
   if(path.endsWith("/inventory"))return Promise.resolve(Response.json({target:{head,approval_action_id:templateId,assets},generic:null}));
@@ -1886,8 +1886,8 @@ it.each([
    originals:colorPhotos,
    colorOptions:[{name:"颜色",groups:colors}]}));
   if(path.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,options:[
-   {unitVersion:providerImageUsageUnit,model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route:oldRoute,channelName:"GRSai 全球"},
-   {unitVersion:providerImageUsageUnit,model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route:newRoute,channelName:"GRSai 中国大陆"},
+   {unitVersion:providerImageUsageUnit,provider:"grsai",model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route:oldRoute,channelName:"GRSai 全球"},
+   {unitVersion:providerImageUsageUnit,provider:"grsai",model:"gpt-image-2.6",quality:"auto",resolution:"1024x1024",points:"0",route:newRoute,channelName:"GRSai 中国大陆"},
    {unitVersion:"ai-micropoint-v1",model:"qwen-image-3.0-pro",quality:"auto",resolution:"1024x1024",points:"10000000"},
   ]}));
   if(path.endsWith("/images/runs"))return Promise.resolve(Response.json({items:(prepared?[fresh,oldRun]:[oldRun]).map(p=>({

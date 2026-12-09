@@ -58,27 +58,70 @@ func (f generationProviderFactory) resolveOwnedProductImage(ctx context.Context,
 		if !send {
 			return config, meta, nil
 		}
-		if f.credentials == nil {
+		key, err := f.ownedProductImageKey(ctx, identity.TenantID, option)
+		if err != nil {
 			return reject()
 		}
-		secret, err := f.credentials.Resolve(ctx, identity.TenantID, option.ConnectionID, option.CredentialVersion)
-		m := secret.Metadata
-		if err != nil || secret.APIKey == "" || !m.Enabled || m.OrganizationID != identity.TenantID ||
-			m.ConnectionID != option.ConnectionID || m.Reference != option.CredentialVersion || m.EndpointDigest != option.EndpointDigest ||
-			m.BaseURL != config.BaseURL || m.Provider != option.Provider || m.Channel != option.Channel || m.Region != option.Region {
-			return reject()
-		}
-		config.APIKey = secret.APIKey
+		config.APIKey = key
 		return config, meta, nil
 	}
 	return reject()
+}
+
+func (f generationProviderFactory) ownedProductImageKey(ctx context.Context, tenant string, option d.OwnedProductImageOption) (string, error) {
+	if f.credentials == nil {
+		return "", imageagent.ErrImageRouteChanged
+	}
+	secret, err := f.credentials.Resolve(ctx, tenant, option.ConnectionID, option.CredentialVersion)
+	m := secret.Metadata
+	if err != nil || secret.APIKey == "" || !m.Enabled || m.OrganizationID != tenant ||
+		m.ConnectionID != option.ConnectionID || m.Reference != option.CredentialVersion || m.EndpointDigest != option.EndpointDigest ||
+		m.BaseURL != option.BaseURL || m.Provider != option.Provider || m.Channel != option.Channel || m.Region != option.Region {
+		return "", imageagent.ErrImageRouteChanged
+	}
+	return secret.APIKey, nil
+}
+
+// Read only the original accepted ID, including when its configured model is
+// absent from today's options. The approved connection and Key must still match.
+func (f generationProviderFactory) readAcceptedGRSaiImage(ctx context.Context, intent imageagent.GenerationIntent, taskID string) (imageagent.ProviderUsageImageResult, error) {
+	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+	tenant := intent.Identity.TenantID
+	if !ok || tenant == "" || identity.TenantID != tenant || identity.EffectiveOrganizationID != tenant ||
+		identity.UserID != intent.Identity.OwnerUserID || identity.EffectiveMemberID != intent.MemberID ||
+		!intent.UsesProviderUsage() || intent.Provider != "grsai" || intent.Protocol != aicapability.GRSaiProductImageProtocol ||
+		intent.ConfiguredMaximumReferences == 0 || !aicapability.ValidProductImageTaskID(taskID) {
+		return imageagent.ProviderUsageImageResult{}, imageagent.ErrImageRouteChanged
+	}
+	options, err := f.ownedProductImageOptions(ctx, tenant)
+	if err != nil {
+		return imageagent.ProviderUsageImageResult{}, err
+	}
+	for _, option := range options {
+		if option.Provider != intent.Provider || option.Protocol != intent.Protocol ||
+			option.ConnectionID != intent.ConnectionID || option.CredentialVersion != intent.CredentialReference {
+			continue
+		}
+		key, err := f.ownedProductImageKey(ctx, tenant, option)
+		if err != nil {
+			return imageagent.ProviderUsageImageResult{}, err
+		}
+		config := &openai.ClientConfig{Model: intent.Model, APIKey: key, BaseURL: option.BaseURL, Timeout: 25 * time.Second}
+		client := f.grsaiClient(config, true, intent.ConfiguredMaximumReferences)
+		result, err := client.ReadProductImageResult(ctx, taskID)
+		if err != nil {
+			return imageagent.ProviderUsageImageResult{}, imageagent.ErrProviderContractViolation
+		}
+		return imageagent.ProviderUsageImageResult{TaskID: result.TaskID, Status: string(result.State), ResultURL: result.ResultURL, Digest: result.ResultDigest}, nil
+	}
+	return imageagent.ProviderUsageImageResult{}, imageagent.ErrImageRouteChanged
 }
 
 func ownedProductImageMetadata(option d.OwnedProductImageOption) imageagent.GenerationProviderMetadata {
 	return imageagent.GenerationProviderMetadata{Provider: option.Provider, Model: option.Model,
 		Protocol: option.Protocol, RouteReference: option.BindingID,
 		CredentialReference: option.CredentialVersion, ConfigurationVersion: option.RevisionID, PromptVersion: imageagent.ImageSetSchema,
-		ConnectionID: option.ConnectionID, BillingMode: aicapability.ModelUsageOnly}
+		ConnectionID: option.ConnectionID, BillingMode: aicapability.ModelUsageOnly, ConfiguredMaximumReferences: option.ConfiguredMaximumReferences}
 }
 
 type toapisProductImageTasks struct {

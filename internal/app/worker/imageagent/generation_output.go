@@ -95,7 +95,7 @@ func generationOutputRecovery(fetch func(context.Context, string) ([]byte, error
 			logOutputRecoveryFailure(logger, input.RunID, "inspect_result", imageagent.ErrInvalidGeneratedOutput)
 			return imageagent.SlotGeneratedOutput{}, imageagent.ErrInvalidGeneratedOutput
 		}
-		if fact.Intent.BillingMode == aicapability.ModelUsageOnly && aicapability.OwnedProductImageQuality(fact.Intent.Provider, fact.Intent.Model, fact.Intent.Protocol) != "" {
+		if fact.Intent.BillingMode == aicapability.ModelUsageOnly && aicapability.OwnedProductImageQuality(fact.Intent.Provider, fact.Intent.Model, fact.Intent.Protocol, fact.Intent.ConfiguredMaximumReferences) != "" {
 			data, err = normalizeOwnedProductImagePNG(data, contentType, width, height)
 			if err != nil {
 				logOutputRecoveryFailure(logger, input.RunID, "inspect_result", err)

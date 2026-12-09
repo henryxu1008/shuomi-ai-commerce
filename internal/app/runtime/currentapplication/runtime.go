@@ -1212,6 +1212,13 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		if e != nil {
 			return e
 		}
+		if len(cfg.ModelRoutePricing.OwnedImageEvidence) != 0 {
+			managed := manage.Catalog.(*qualified.SharedCatalog).Managed
+			if managed == nil {
+				return errors.New("configured product image models require managed channel access")
+			}
+			managed.OwnedImageEvidence = cfg.ModelRoutePricing.OwnedImageEvidence
+		}
 		if org := cfg.ModelRoutePricing.PlatformMaintainerOrganization; org != "" {
 			sharedCatalog := manage.Catalog.(*qualified.SharedCatalog)
 			if !d.ValidFact(org, 128) || !d.ValidFact(cfg.Identity.ProjectID, 128) ||

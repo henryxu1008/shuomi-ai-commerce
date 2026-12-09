@@ -12,10 +12,11 @@ import (
 )
 
 type ManagedDefinitions struct {
-	Catalog       *Catalog
-	Bindings      d.ManagedBindingReader
-	Registrations credential.RegistrationReader
-	Metadata      credential.MetadataReader
+	Catalog            *Catalog
+	Bindings           d.ManagedBindingReader
+	Registrations      credential.RegistrationReader
+	Metadata           credential.MetadataReader
+	OwnedImageEvidence []OwnedImageEvidence `json:"ownedImageEvidence,omitempty"`
 }
 
 func (r *ManagedDefinitions) Supports(org, template string) bool {
