@@ -465,8 +465,33 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 		require.NoError(t, err)
 		require.True(t, found)
 
+		originalSnapshot, originalRun := snapshot, run
+		originalRef := unknown.Ref
+		writeRecords := func(currentSnapshot agentconfig.Snapshot, currentRun agent.Record, ref agent.ConfigurationSnapshotRef) {
+			t.Helper()
+			currentSnapshot.Digest = ""
+			snapshotPayload, err := json.Marshal(currentSnapshot)
+			require.NoError(t, err)
+			require.Equal(t, ref.Digest, intakeDigest(snapshotPayload))
+			update := f.owner.Table("agent_configuration.start_snapshots").Where("id = ?", currentSnapshot.ID).
+				Updates(map[string]any{"agent_version": currentSnapshot.AgentVersion, "payload": snapshotPayload, "digest": ref.Digest})
+			require.NoError(t, update.Error)
+			require.EqualValues(t, 1, update.RowsAffected)
+
+			runPayload, err := json.Marshal(currentRun)
+			require.NoError(t, err)
+			update = f.owner.Table("product_agent_runs").Where("run_id = ?", currentRun.State.RunID).
+				Updates(map[string]any{"fingerprint": currentRun.State.Fingerprint, "payload": runPayload, "phase": currentRun.State.Phase})
+			require.NoError(t, update.Error)
+			require.EqualValues(t, 1, update.RowsAffected)
+		}
+		// Restore the original Run before the enclosing test checks the runtime
+		// version of every newly frozen request.
+		t.Cleanup(func() { writeRecords(originalSnapshot, originalRun, originalRef) })
+
 		// Reproduce an intake frozen by the original single-image contract.
 		snapshot.AgentVersion = "v1.0.0"
+		snapshot.Request.RuntimeVersion = ""
 		snapshot.Request.PromptVersion = "own-product-intake-prompt-v1"
 		snapshot.ExecutionModelProfile.PromptVersion = snapshot.Request.PromptVersion
 		snapshot.ExecutionModelProfile.OutputSchemaVersion = "own-product-intake-candidate-v1"
@@ -478,10 +503,6 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 			snapshotPayload, err := json.Marshal(snapshot)
 			require.NoError(t, err)
 			unknown.Ref.Digest = intakeDigest(snapshotPayload)
-			update := f.owner.Table("agent_configuration.start_snapshots").Where("id = ?", snapshot.ID).
-				Updates(map[string]any{"agent_version": snapshot.AgentVersion, "payload": snapshotPayload, "digest": unknown.Ref.Digest})
-			require.NoError(t, update.Error)
-			require.EqualValues(t, 1, update.RowsAffected)
 
 			run.State.Request = snapshot.Request
 			run.State.Request.ConfigurationSnapshotRef = unknown.Ref
@@ -492,12 +513,7 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 			}{scope, run.State.Request, definition})
 			require.NoError(t, err)
 			run.State.Fingerprint = intakeDigest(fingerprint)
-			runPayload, err := json.Marshal(run)
-			require.NoError(t, err)
-			update = f.owner.Table("product_agent_runs").Where("run_id = ?", run.State.RunID).
-				Updates(map[string]any{"fingerprint": run.State.Fingerprint, "payload": runPayload, "phase": run.State.Phase})
-			require.NoError(t, update.Error)
-			require.EqualValues(t, 1, update.RowsAffected)
+			writeRecords(snapshot, run, unknown.Ref)
 		}
 		writeFixture()
 
