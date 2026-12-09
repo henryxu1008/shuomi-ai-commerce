@@ -270,7 +270,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		if !strings.Contains(wire.Messages[len(wire.Messages)-1].Content, "Synthetic product B") {
 			require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, binding.ContextID)
 		}
-		require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, goal.Load())
+		if pilotScenario != "own content chat scheduled recovery" || !strings.Contains(wire.Messages[len(wire.Messages)-1].Content, "整理英文标题") {
+			require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, goal.Load())
+		}
 		if os.Getenv("CODEX_PRODUCT_CONTEXT_FIXTURE") == "1" {
 			require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, `"product_context"`)
 			if own && !strings.Contains(wire.Messages[len(wire.Messages)-1].Content, "Synthetic product B") {
@@ -1807,7 +1809,30 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	before := calls.Load()
 	require.Zero(t, before, "planning never starts a content run")
 	if scheduled {
-		testScheduleExistingChatProposal(t, actor, f, app, planned.ProposalID, calls, &projectRevoked, deps)
+		resume := pilotScenario == "own content chat scheduled recovery"
+		if resume {
+			var general struct{ Conversation aiworkbench.Conversation }
+			create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+			require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(create), 200), &general))
+			title := selected
+			title.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
+			key := uuid.NewString()
+			require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase+"/"+general.Conversation.ID+"/messages", key,
+				map[string]any{"content": "整理英文标题", "taskSelection": title}, 200), &planned))
+			owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+			command, err := app.store.GetCommand(actor, owner, key)
+			require.NoError(t, err)
+			profile, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+			require.NoError(t, err)
+			legacy, err := (aicapability.TextProfileSnapshot{Profile: profile.Profile}).Encode()
+			require.NoError(t, err)
+			require.NoError(t, f.owner.Exec(`UPDATE ai_workbench.commands SET planner_model_profile = CAST(? AS jsonb)
+				WHERE organization_id=? AND actor_id=? AND idempotency_key=?`, string(legacy), owner.OrganizationID, owner.ActorID, key).Error)
+			parent, snapshot, err := app.readPlanningBudget(actor, owner, command.ScopeRef())
+			require.NoError(t, err)
+			require.ErrorIs(t, app.checkPlanningTaskContract(actor, parent, snapshot), aiworkbench.ErrProposalStale)
+		}
+		testScheduleExistingChatProposal(t, actor, f, app, planned.ProposalID, calls, &projectRevoked, deps, resume)
 		return
 	}
 	confirmPath := workbenchChatBase + "/" + created.Conversation.ID + "/proposals/" + planned.ProposalID + "/confirm"

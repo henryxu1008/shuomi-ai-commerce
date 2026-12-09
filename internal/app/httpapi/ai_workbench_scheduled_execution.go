@@ -92,6 +92,38 @@ func (a *productAgentApplication) currentAgentIdentity(ctx context.Context) (aut
 	return authidentity.AuthenticatedIdentity{TenantID: i.OrganizationID, EffectiveOrganizationID: i.OrganizationID, UserID: i.ActorID, EffectiveMemberID: i.MemberID, Roles: roles}, nil
 }
 
+// A browser may continue the independent allowance of an already bound
+// occurrence. Keep its original browser authority and verify the durable
+// schedule and task; only the worker can construct scheduled execution context.
+func (a *aiWorkbenchApplication) checkScheduledTaskBudgetOwner(ctx context.Context, owner aiworkbench.Scope, request agent.Request) error {
+	if a.agent == nil || a.store == nil || request.ScheduledSource.OccurrenceID != request.Key {
+		return aiworkbench.ErrProposalStale
+	}
+	i, err := a.agent.freshIdentity(ctx)
+	if err != nil || i.TenantID != owner.OrganizationID || i.UserID != owner.ActorID {
+		return review.ErrForbidden
+	}
+	source := request.ScheduledSource
+	plan, err := a.store.ReadScheduledPlan(ctx, owner, source.PlanID)
+	if err != nil || plan.Report != nil || plan.MemberID != i.EffectiveMemberID || plan.ActiveOccurrenceID != source.OccurrenceID {
+		return aiworkbench.ErrProposalStale
+	}
+	occurrence, err := a.store.ReadActiveScheduledOccurrence(ctx, owner, plan.ID, source.OccurrenceID)
+	if err != nil || occurrence.BusinessTaskID == "" ||
+		occurrence.ID != aiworkbench.ScheduledOccurrenceID(owner, plan.ID, occurrence.ScheduledAtUTC) {
+		return aiworkbench.ErrProposalStale
+	}
+	task, err := a.store.GetTask(ctx, owner, occurrence.BusinessTaskID)
+	var frozen agent.Request
+	if err != nil || task.Kind != aiworkbench.ContentTaskKind || task.ScheduledOccurrenceID != occurrence.ID ||
+		task.ExecutionRequestKey != request.Key || task.ProposalDigest != occurrence.PayloadDigest ||
+		json.Unmarshal(task.ExecutionRequest, &frozen) != nil || frozen != request {
+		return aiworkbench.ErrProposalStale
+	}
+	identity := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
+	return a.agent.checkManualReviewMode(ctx, identity, request)
+}
+
 func (a *productAgentApplication) authorizeScheduledSend(ctx context.Context, input aicapability.TextInputIdentity) error {
 	i, _, err := a.scheduledPrincipal(ctx)
 	if err != nil {
