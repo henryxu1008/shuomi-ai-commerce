@@ -22,6 +22,7 @@ import (
 
 const (
 	ProductImageModel          = "gpt-image-2.6"
+	ProductImageFlareModel     = "gpt-image-2.5-flare"
 	ProductImageBaseURL        = "https://grsaiapi.com"
 	ProductImageChinaBaseURL   = "https://grsai.dakka.com.cn"
 	ProductImageMaxSourceBytes = 3 << 20
@@ -66,25 +67,38 @@ func (*ProductImageDispatchDiagnostic) Unwrap() error { return errProductImageOu
 
 // StartProductImage sends a single POST. The caller must persist the original
 // dispatch claim first and durably record the returned ID before any lookup.
-func (c *Client) StartProductImage(ctx context.Context, prompt string, source []byte) (string, error) {
-	if !c.productImageConfigured() || ctx == nil || strings.TrimSpace(prompt) == "" || len(prompt) > 16<<10 || !utf8.ValidString(prompt) || len(source) == 0 || len(source) > ProductImageMaxSourceBytes {
+func (c *Client) StartProductImage(ctx context.Context, prompt string, sources ...[]byte) (string, error) {
+	if !c.productImageConfigured() || ctx == nil || strings.TrimSpace(prompt) == "" || len(prompt) > 16<<10 || !utf8.ValidString(prompt) ||
+		len(sources) == 0 || len(sources) > ProductImageReferenceLimit(c.cfg.Model) {
 		return "", ErrProductImagePreflight
 	}
-	media := http.DetectContentType(source)
-	if media != "image/jpeg" && media != "image/png" {
-		return "", ErrProductImagePreflight
+	mediaTypes := make([]string, len(sources))
+	var encodedSize int
+	for i, source := range sources {
+		if len(source) == 0 || len(source) > ProductImageMaxSourceBytes {
+			return "", ErrProductImagePreflight
+		}
+		media := http.DetectContentType(source)
+		if media != "image/jpeg" && media != "image/png" {
+			return "", ErrProductImagePreflight
+		}
+		mediaTypes[i] = media
+		encodedSize += base64EncodedSize(len(source))
 	}
-	release, err := c.referenceMaterialization.acquire(ctx, int64(base64EncodedSize(len(source))))
+	release, err := c.referenceMaterialization.acquire(ctx, int64(encodedSize))
 	if err != nil {
 		return "", ErrProductImagePreflight
 	}
 	defer release()
-	image, err := exactImageInput(&ai.ImageEditRequest{Image: source, ImageContentType: media})
-	if err != nil {
-		return "", ErrProductImagePreflight
+	images := make([]string, len(sources))
+	for i, source := range sources {
+		images[i], err = exactImageInput(&ai.ImageEditRequest{Image: source, ImageContentType: mediaTypes[i]})
+		if err != nil {
+			return "", ErrProductImagePreflight
+		}
 	}
 	body, err := json.Marshal(submitRequest{
-		Model: ProductImageModel, Prompt: prompt, Images: []string{image},
+		Model: c.cfg.Model, Prompt: prompt, Images: images,
 		AspectRatio: "1024x1024", Quality: "auto", ReplyType: "async",
 	})
 	if err != nil {
@@ -143,7 +157,19 @@ func (c *Client) ReadProductImageResult(ctx context.Context, taskID string) (Pro
 }
 
 func (c *Client) productImageConfigured() bool {
-	return c != nil && (c.cfg.SubmitURL == ProductImageBaseURL || c.cfg.SubmitURL == ProductImageChinaBaseURL) && c.cfg.Model == ProductImageModel && strings.TrimSpace(c.cfg.APIKey) != ""
+	return c != nil && (c.cfg.SubmitURL == ProductImageBaseURL || c.cfg.SubmitURL == ProductImageChinaBaseURL) && ProductImageReferenceLimit(c.cfg.Model) > 0 && strings.TrimSpace(c.cfg.APIKey) != ""
+}
+
+// ProductImageReferenceLimit bounds the input accepted by this async adapter.
+func ProductImageReferenceLimit(model string) int {
+	switch model {
+	case ProductImageModel:
+		return 1
+	case ProductImageFlareModel:
+		return 3
+	default:
+		return 0
+	}
 }
 
 func (c *Client) readProductImageResponse(ctx context.Context, method, endpoint string, body io.Reader) (submitResponse, ProductImageDispatchDiagnostic) {

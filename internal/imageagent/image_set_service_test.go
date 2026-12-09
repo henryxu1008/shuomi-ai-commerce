@@ -26,6 +26,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/tools"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/grsai"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
@@ -197,6 +198,91 @@ func TestOwnedGRSaiImageSetFreezesAReferenceForEachOutput(t *testing.T) {
 		require.Equal(t, []string{expected}, confirmed.Plan.Slots[i].SourceAssetIDs)
 		require.Equal(t, expected, confirmed.Plan.Slots[i].Recipe.References[0].AssetID)
 	}
+}
+
+func TestOwnedFlareImageConfirmsAndSubmitsOneOutputWithThreeOrderedReferences(t *testing.T) {
+	service, _, workflows, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
+	input.ContextKind = imageagent.ImageSourceListing
+	input.Route = &imageagent.ImageRouteSelection{BindingID: strings.Repeat("b", 64), RevisionID: strings.Repeat("c", 64)}
+	input.SelectedTaskIDs = []string{"identity"}
+	input.SharedOriginalIDs = nil
+	ordered := []string{"source-c", "source-a", "source-b"}
+	input.PerSlot = &imageagent.ImageSetSlotReferences{Selections: []imageagent.ImageSetSlotOriginal{{TaskID: "identity", OriginalIDs: ordered}}}
+	quotes.quote = imageagent.GenerationProviderMetadata{Provider: "grsai", Model: aicapability.GRSaiFlareProductImageModel,
+		Protocol: aicapability.GRSaiProductImageProtocol, BillingMode: aicapability.ModelUsageOnly,
+		ConfigurationVersion: input.Route.RevisionID, RouteReference: input.Route.BindingID,
+		CredentialReference: "grsai-key", ConnectionID: "grsai-connection"}.ImageQuote()
+	preparation := &contexts.preparation
+	preparation.Source.ContextKind, preparation.OwnProduct = input.ContextKind, true
+	preparation.Observations = nil
+	var assets []imageagent.AuthorizedAsset
+	originals := map[string][]byte{}
+	for index, id := range []string{"source-a", "source-b", "source-c"} {
+		const height = 512
+		width := 512 + index
+		var data bytes.Buffer
+		require.NoError(t, png.Encode(&data, image.NewNRGBA(image.Rect(0, 0, width, height))))
+		digest := sha256.Sum256(data.Bytes())
+		hash := hex.EncodeToString(digest[:])
+		originals[id] = data.Bytes()
+		assets = append(assets, imageagent.ManagedProductOriginal(id, hash, width, height))
+		preparation.Observations = append(preparation.Observations, imageagent.ImageSourceObservation{
+			AssetID: id, SHA256: hash, Bytes: int64(data.Len()), Width: width, Height: height, MediaType: "image/png",
+		})
+	}
+	var err error
+	preparation.Catalog, err = imageagent.NormalizeAssetCatalog(imageagent.AssetCatalog{ProductContext: preparation.Catalog.ProductContext, Assets: assets})
+	require.NoError(t, err)
+	preparation.Source.CatalogHash = preparation.Catalog.Manifest.Hash
+
+	prepared, err := service.PrepareImageSet(ctx, input)
+	require.NoError(t, err)
+	require.Empty(t, workflows.starts)
+	require.Zero(t, prepared.Points)
+	command := confirmSetInput(prepared)
+	confirmed, err := service.ConfirmImagePlan(ctx, command)
+	require.NoError(t, err)
+	require.Len(t, workflows.starts, 1)
+	require.Equal(t, 1, confirmed.Run.Budget.MaxModelCalls)
+	require.Len(t, confirmed.Plan.Slots, 1)
+	execution, err := imageagent.ImageSetSlotExecutionInput(confirmed, "identity", 1)
+	require.NoError(t, err)
+	require.Equal(t, ordered, execution.Slot.SourceAssetIDs)
+	for _, id := range execution.Slot.SourceAssetIDs {
+		execution.SourceReferences = append(execution.SourceReferences, originals[id])
+	}
+	require.NoError(t, imageagent.ValidateImageSetExecution(execution))
+
+	var calls []string
+	client := grsai.NewClient(grsai.Config{APIKey: "synthetic-only", Model: execution.Slot.Recipe.Quote.Model,
+		SubmitURL: grsai.ProductImageChinaBaseURL, HTTPClient: &http.Client{Transport: imageSetTestTransport(func(req *http.Request) (*http.Response, error) {
+			calls = append(calls, req.Method+" "+req.URL.RequestURI())
+			reply := `{"id":"flare-task","status":"succeeded","results":[{"url":"https://images.example.org/structure.png"}]}`
+			if req.Method == http.MethodPost {
+				var request struct {
+					Model  string   `json:"model"`
+					Images []string `json:"images"`
+				}
+				require.NoError(t, json.NewDecoder(req.Body).Decode(&request))
+				require.Equal(t, aicapability.GRSaiFlareProductImageModel, request.Model)
+				require.Len(t, request.Images, len(ordered))
+				for i, id := range ordered {
+					require.Equal(t, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(originals[id]), request.Images[i])
+				}
+				reply = `{"id":"flare-task","status":"running"}`
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(reply))}, nil
+		})}})
+	task, err := client.StartProductImage(ctx, execution.Slot.Recipe.Prompt, execution.SourceReferences...)
+	require.NoError(t, err)
+	result, err := client.ReadProductImageResult(ctx, task)
+	require.NoError(t, err)
+	require.Equal(t, grsai.ProductImageSucceeded, result.State)
+	require.Equal(t, []string{"POST /v1/api/generate", "GET /v1/api/result?id=flare-task"}, calls)
+	replayed, err := service.ConfirmImagePlan(ctx, command)
+	require.NoError(t, err)
+	require.Equal(t, confirmed.Run.ID, replayed.Run.ID)
+	require.Equal(t, 1, config.admissions)
 }
 
 func TestPlatformProductImageConfirmsOneOutputWithOrderedPrivateReferences(t *testing.T) {

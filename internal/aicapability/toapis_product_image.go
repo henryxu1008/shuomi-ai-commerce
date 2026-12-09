@@ -15,7 +15,7 @@ const (
 
 func OwnedProductImageQuality(provider, model, protocol string) string {
 	switch {
-	case provider == "grsai" && model == GRSaiProductImageModel && protocol == GRSaiProductImageProtocol:
+	case provider == "grsai" && protocol == GRSaiProductImageProtocol && GRSaiProductImageReferenceLimit(model) > 0:
 		return "auto"
 	case provider == ToAPIsProductImageProvider && model == ToAPIsProductImageModel && protocol == ToAPIsProductImageProtocol:
 		return "high"

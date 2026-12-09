@@ -2,17 +2,109 @@ package imageagentworker
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/grsai"
 	openai "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 	"github.com/stretchr/testify/require"
 )
+
+type ownedRouteQuoteFixture struct {
+	*sharedImageFixture
+	options []d.OwnedProductImageOption
+}
+
+func (f ownedRouteQuoteFixture) ReadOwnedProductImages(_ context.Context, org string) ([]d.OwnedProductImageOption, error) {
+	if org != "org-1" {
+		return nil, nil
+	}
+	return f.options, nil
+}
+
+func TestImageSetFlareOptionResolvesToTheEnterpriseWorkerAdapter(t *testing.T) {
+	const flareModel = aicapability.GRSaiFlareProductImageModel
+	resolver := &generationConfigTestResolver{resolved: &generationFixtureConfig{CacheKey: "enterprise-grsai",
+		Config: &openai.ClientConfig{APIKey: "fixture-only", APIStyle: "grsai", Model: aicapability.GRSaiProductImageModel,
+			BaseURL: grsai.ProductImageChinaBaseURL, Timeout: time.Second}}}
+	m := resolver.metadata("org-1")
+	original := d.OwnedProductImageOption{BindingID: strings.Repeat("a", 64), RevisionID: strings.Repeat("b", 64),
+		ConnectionID: m.ConnectionID, CredentialVersion: m.Reference, EndpointDigest: m.EndpointDigest, ChannelName: "GRSai",
+		Provider: m.Provider, Model: aicapability.GRSaiProductImageModel, Protocol: aicapability.GRSaiProductImageProtocol,
+		BaseURL: m.BaseURL, Channel: m.Channel, Region: m.Region}
+	flare := original
+	flare.BindingID, flare.RevisionID, flare.Model = strings.Repeat("c", 64), strings.Repeat("d", 64), flareModel
+	options := ownedRouteQuoteFixture{syntheticFactoryCurrent(resolver, 1), []d.OwnedProductImageOption{original, flare}}
+	var requests int
+	transport := qwenFactoryTransport(func(req *http.Request) (*http.Response, error) {
+		requests++
+		require.Equal(t, http.MethodPost, req.Method)
+		require.Equal(t, "Bearer fixture-only", req.Header.Get("Authorization"))
+		var body struct {
+			Model  string   `json:"model"`
+			Images []string `json:"images"`
+		}
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
+		require.Equal(t, flareModel, body.Model)
+		require.Equal(t, []string{"data:image/jpeg;base64,/9j/Aw==", "data:image/jpeg;base64,/9j/AQ==", "data:image/jpeg;base64,/9j/Ag=="}, body.Images)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"flare-task","status":"running"}`))}, nil
+	})
+	factory := generationProviderFactory{credentials: resolver, current: options, profile: synchronousEditProfile{},
+		price:              config.ImageAgentGenerationConfig{Enabled: true, OwnedGRSaiProductImage: true, UnitVersion: aicapability.AIPointMicrounitV1, MaximumMicropoints: 1},
+		providerHTTPClient: &http.Client{Transport: transport}}
+	ctx := syntheticGenerationContext()
+	id := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: "org-1", UserID: "actor", MemberID: "member"}
+	reader := imageGenerationQuoteReader{factory: factory}
+	rows, err := reader.ReadImageGenerationOptions(ctx, id)
+	require.NoError(t, err)
+	var selected *imageagent.ImageRouteSelection
+	for _, row := range rows {
+		if row.UnitVersion != agentconfig.ProviderImageUsageUnit {
+			continue
+		}
+		switch row.Model {
+		case aicapability.GRSaiProductImageModel:
+			require.Zero(t, row.MaximumReferences)
+		case flareModel:
+			require.Equal(t, 3, row.MaximumReferences)
+			require.Zero(t, row.Points)
+			selected = row.Route
+		}
+	}
+	require.NotNil(t, selected)
+	quote, err := reader.ReadImageGenerationQuote(ctx, id, selected)
+	require.NoError(t, err)
+	require.Equal(t, flareModel, quote.Model)
+	pinned := imageagent.SlotExecutionInput{TargetPlatform: "product", ImageSet: &imageagent.ImageSetPlan{
+		Route: selected, Source: imageagent.ImageSourceBinding{OwnProduct: true, ContextKind: imageagent.ImageSourceListing},
+	}}
+	observe := func(context.Context, imageagent.GenerationSuccess) error { return nil }
+	stale := pinned
+	stalePlan := *pinned.ImageSet
+	stalePlan.Route = &imageagent.ImageRouteSelection{BindingID: selected.BindingID, RevisionID: original.RevisionID}
+	stale.ImageSet = &stalePlan
+	_, err = factory.prepare(ctx, stale, observe)
+	require.ErrorIs(t, err, imageagent.ErrImageRouteChanged)
+	prepared, err := factory.prepare(ctx, pinned, observe)
+	require.NoError(t, err)
+	require.Zero(t, requests)
+	task, err := prepared.ProviderUsage.StartProductImage(ctx, "preserve the product",
+		[]byte{255, 216, 255, 3}, []byte{255, 216, 255, 1}, []byte{255, 216, 255, 2})
+	require.NoError(t, err)
+	require.Equal(t, "flare-task", task)
+	require.Equal(t, 1, requests)
+}
 
 func TestImageSetQuoteUsesOriginalProviderResolutionWithoutCallingProvider(t *testing.T) {
 	for _, route := range []struct{ model, quality string }{{"gpt-image-2.5", "auto"}, {"gpt-image-2-vip", "medium"}} {

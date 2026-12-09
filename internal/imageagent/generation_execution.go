@@ -81,6 +81,29 @@ func (e *GenerationExecution) QuoteSlot(ctx context.Context, input SlotExecution
 	_, quote, err := quoteGenerationProvider(ctx, provider, input, policy)
 	return quote, err
 }
+
+// readSetSourceReferences uses the frozen slot order for both generation and
+// original-task recovery. Each read still runs through the source owner.
+func (e *GenerationExecution) readSetSourceReferences(ctx context.Context, input SlotExecutionInput) ([][]byte, error) {
+	references := make([][]byte, 0, len(input.Slot.SourceAssetIDs))
+	for _, id := range input.Slot.SourceAssetIDs {
+		narrowed := input
+		narrowed.Slot.SourceAssetIDs = []string{id}
+		data, err := e.dependencies.ReadSourceBytes(ctx, narrowed)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) == 0 || len(data) > e.dependencies.MaxSourceBytes {
+			return nil, ErrValidation
+		}
+		references = append(references, append([]byte(nil), data...))
+	}
+	if err := ValidateImageSourceBytes(input.Slot.Recipe, references, e.dependencies.MaxSourceBytes); err != nil {
+		return nil, err
+	}
+	return references, nil
+}
+
 func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input SlotExecutionInput, expected SlotUsageQuote) (SlotGeneratedOutput, error) {
 	reject := func(err error) (SlotGeneratedOutput, error) {
 		return SlotGeneratedOutput{}, &ProviderDispatchError{State: ProviderRejectedBeforeEffect, Err: err}
@@ -133,20 +156,8 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 			return reject(err)
 		}
 	} else if input.ImageSet != nil {
-		for _, id := range input.Slot.SourceAssetIDs {
-			sourceInput := input
-			sourceInput.Slot = input.Slot
-			sourceInput.Slot.SourceAssetIDs = []string{id}
-			bytes, readErr := e.dependencies.ReadSourceBytes(ctx, sourceInput)
-			if readErr != nil {
-				return reject(readErr)
-			}
-			if len(bytes) == 0 || len(bytes) > e.dependencies.MaxSourceBytes {
-				return reject(ErrValidation)
-			}
-			references = append(references, append([]byte(nil), bytes...))
-		}
-		if err := ValidateImageSourceBytes(input.Slot.Recipe, references, e.dependencies.MaxSourceBytes); err != nil {
+		references, err = e.readSetSourceReferences(ctx, input)
+		if err != nil {
 			return reject(err)
 		}
 		data = references[0]
