@@ -23,7 +23,7 @@ func main() {
 	dailyOnly := flag.Bool("store-daily-report-only", false, "install the bounded deterministic report extension; retain all existing plans and grants")
 	deletionOnly := flag.Bool("schedule-deletion-only", false, "add only the scheduled-plan deletion marker and its bounded runtime grant")
 	editPermissions := flag.String("schedule-edit-permissions", "", "enable or disable only installed scheduled-plan editing column grants")
-	chatTurnsOnly := flag.Bool("chat-turn-only", false, "install only Chat skill handoff references and bounded grants; retain existing requests")
+	chatTurnsOnly := flag.Bool("chat-turn-only", false, "install or advance the recognized Chat Turn schema; retain existing requests")
 	projectStepsOnly := flag.Bool("project-steps-only", false, "prepare project step bindings and sealed proposals")
 	emptyScopeOnly := flag.Bool("empty-scope-only", false, "upgrade only the recognized empty Workbench baseline")
 	expectedDB := flag.String("expected-database", "", "explicit approved database name")
@@ -80,12 +80,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Chat turn schema requires exact target and ai_workbench_runtime")
 			os.Exit(2)
 		}
-		var matches bool
-		if db.WithContext(ctx).Raw("SELECT current_database()=? AND host(inet_server_addr())=? AND inet_server_port()=?", *expectedDB, *expectedAddress, *expectedPort).Scan(&matches).Error != nil || !matches {
-			fmt.Fprintln(os.Stderr, "Chat turn schema target does not match")
-			os.Exit(1)
-		}
-		if err := store.InstallChatTurnSchema(ctx, db, *role); err != nil {
+		target := store.ChatTurnTarget{Database: *expectedDB, Address: *expectedAddress, Port: *expectedPort}
+		if err := store.InstallChatTurnSchema(ctx, db, *role, target); err != nil {
 			fmt.Fprintln(os.Stderr, "Chat turn schema not installed")
 			os.Exit(1)
 		}

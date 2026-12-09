@@ -14,7 +14,16 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+func chatTurnTestTarget(t *testing.T, db *gorm.DB) ChatTurnTarget {
+	t.Helper()
+	var target ChatTurnTarget
+	require.NoError(t, db.Raw("SELECT current_database() AS database, host(inet_server_addr()) AS address, inet_server_port() AS port").Scan(&target).Error)
+	require.NotEmpty(t, target.Address)
+	return target
+}
 
 func TestChatTurnSchemaUpgradeKeepsExistingRequestsAndHasBoundedGrants(t *testing.T) {
 	db := workbenchDB(t)
@@ -30,8 +39,8 @@ func TestChatTurnSchemaUpgradeKeepsExistingRequestsAndHasBoundedGrants(t *testin
 	ALTER TABLE ai_workbench.commands DROP CONSTRAINT ai_workbench_turn_authoring,DROP CONSTRAINT ai_workbench_turn_tool,DROP CONSTRAINT ai_workbench_command_shape,DROP COLUMN turn_input,DROP COLUMN tool_state,DROP COLUMN tool_key`).Error)
 	require.NoError(t, db.Exec(chatTurnOriginalChecks).Error)
 	require.False(t, store.CanChatTurns(ctx))
-	require.NoError(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime"))
-	require.NoError(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime"))
+	require.NoError(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime", chatTurnTestTarget(t, db)))
+	require.NoError(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime", chatTurnTestTarget(t, db)))
 	require.True(t, store.CanChatTurns(ctx))
 	retained, err := store.Get(ctx, scope, chat.ID)
 	require.NoError(t, err)
@@ -47,9 +56,22 @@ func TestChatTurnSchemaUpgradeKeepsExistingRequestsAndHasBoundedGrants(t *testin
 	require.False(t, store.CanChatTurns(ctx), "same-named weakened constraint cannot enable new Chat traffic")
 }
 
-const chatTurnV1InputConstraint = `CHECK (((turn_input IS NULL) OR ((jsonb_typeof(turn_input) = 'object'::text) AND ((turn_input ->> 'version'::text) = '1'::text) AND (octet_length((turn_input)::text) <= 98304))))`
+// Reproduce the installed predicate from before the current V1/V2 constraint.
+const installV1ChatTurnInputCheck = `ALTER TABLE ai_workbench.commands
+	DROP CONSTRAINT commands_turn_input_check,
+	ADD CONSTRAINT commands_turn_input_check CHECK (turn_input IS NULL OR
+		(jsonb_typeof(turn_input)='object' AND turn_input->>'version'='1' AND octet_length(turn_input::text)<=98304))`
 
-func TestChatTurnSchemaRejectsObsoleteLayoutWithoutRewritingOriginalTurn(t *testing.T) {
+func chatTurnInputConstraintOID(t *testing.T, db *gorm.DB) uint32 {
+	t.Helper()
+	var oid uint32
+	require.NoError(t, db.Raw(`SELECT oid FROM pg_constraint
+		WHERE conrelid='ai_workbench.commands'::regclass AND conname='commands_turn_input_check'`).Scan(&oid).Error)
+	require.NotZero(t, oid)
+	return oid
+}
+
+func TestChatTurnSchemaUpgradesV1WithoutRewritingOriginalTurn(t *testing.T) {
 	db := workbenchDB(t)
 	ctx := context.Background()
 	require.NoError(t, db.Exec("CREATE ROLE ai_workbench_runtime NOLOGIN").Error)
@@ -57,7 +79,8 @@ func TestChatTurnSchemaRejectsObsoleteLayoutWithoutRewritingOriginalTurn(t *test
 	store, err := New(db)
 	require.NoError(t, err)
 	scope := aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}
-	chat, _, err := store.CreateScoped(ctx, scope, uuid.NewString(), aiworkbench.CreateInput{MemberID: "member"}, &aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}, nil)
+	createKey := uuid.NewString()
+	chat, _, err := store.CreateScoped(ctx, scope, createKey, aiworkbench.CreateInput{MemberID: "member"}, &aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}, nil)
 	require.NoError(t, err)
 	ref := &aiworkbench.ChatSkillReference{Version: 2, Digest: strings.Repeat("a", 64)}
 	key := uuid.NewString()
@@ -69,15 +92,152 @@ func TestChatTurnSchemaRejectsObsoleteLayoutWithoutRewritingOriginalTurn(t *test
 	for _, body := range []string{`{}`, `{"version":3}`} {
 		require.Error(t, db.Exec("UPDATE ai_workbench.commands SET turn_input=?::jsonb WHERE idempotency_key=?", body, key).Error)
 	}
-	require.NoError(t, db.Exec("ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check, ADD CONSTRAINT commands_turn_input_check "+chatTurnV1InputConstraint).Error)
+	require.NoError(t, db.Exec(installV1ChatTurnInputCheck).Error)
 	require.False(t, store.CanChatTurns(ctx))
-	require.ErrorIs(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime"), aiworkbench.ErrUnavailable)
-	require.False(t, store.CanChatTurns(ctx))
+	oldConstraint := chatTurnInputConstraintOID(t, db)
+	target := chatTurnTestTarget(t, db)
+	var originalWire string
+	require.NoError(t, db.Raw("SELECT turn_input::text FROM ai_workbench.commands WHERE idempotency_key=?", key).Scan(&originalWire).Error)
+	messages, _, err := store.ListMessagesPage(ctx, scope, chat.ID, 0, 50)
+	require.NoError(t, err)
+
+	// Concurrent approved owner calls collapse to one upgrade.
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- InstallChatTurnSchema(ctx, db, "ai_workbench_runtime", target) }()
+	}
+	for range 2 {
+		require.NoError(t, <-results)
+	}
+	require.True(t, store.CanChatTurns(ctx))
+	newConstraint := chatTurnInputConstraintOID(t, db)
+	require.NotEqual(t, oldConstraint, newConstraint)
+	require.NoError(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime", target))
+	require.Equal(t, newConstraint, chatTurnInputConstraintOID(t, db), "a current installation must not replace the constraint")
+	var currentWire string
+	require.NoError(t, db.Raw("SELECT turn_input::text FROM ai_workbench.commands WHERE idempotency_key=?", key).Scan(&currentWire).Error)
+	require.Equal(t, originalWire, currentWire)
+	var sqlNull bool
+	require.NoError(t, db.Raw("SELECT turn_input IS NULL FROM ai_workbench.commands WHERE idempotency_key=?", createKey).Scan(&sqlNull).Error)
+	require.True(t, sqlNull, "existing non-turn commands keep SQL NULL")
+	currentMessages, _, err := store.ListMessagesPage(ctx, scope, chat.ID, 0, 50)
+	require.NoError(t, err)
+	require.Equal(t, messages, currentMessages)
 	restored, replay, err := store.ReplayChatTurn(ctx, scope, chat.ID, key, "member", envelope.Input)
 	require.NoError(t, err)
 	require.True(t, replay)
 	require.Equal(t, original, restored)
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL ROLE ai_workbench_runtime").Error; err != nil {
+			return err
+		}
+		envelope.Version = aiworkbench.ChatTurnSharedBudgetVersion
+		envelope.TaskBudget = aicapability.TextTaskBudget{Tokens: 3000, ModelCalls: 1}
+		command, _, err := (&Store{db: tx}).BeginChatTurn(ctx, scope, chat.ID, uuid.NewString(), envelope, request)
+		require.NoError(t, err)
+		require.Equal(t, envelope, command.Envelope)
+		return nil
+	}))
+}
 
+func TestChatTurnSchemaUpgradeRefusesUnapprovedOrDriftingTargets(t *testing.T) {
+	db := workbenchDB(t)
+	ctx := context.Background()
+	const role = "ai_workbench_runtime"
+	require.NoError(t, db.Exec("CREATE ROLE ai_workbench_runtime NOLOGIN").Error)
+	require.NoError(t, GrantRuntime(db, role))
+	target := chatTurnTestTarget(t, db)
+	require.NoError(t, db.Exec(installV1ChatTurnInputCheck).Error)
+	original := chatTurnInputConstraintOID(t, db)
+	// Name, server address, and server port are checked independently.
+	for _, wrong := range []ChatTurnTarget{
+		{Database: target.Database + "_other", Address: target.Address, Port: target.Port},
+		{Database: target.Database, Address: "192.0.2.1", Port: target.Port},
+		{Database: target.Database, Address: target.Address, Port: target.Port - 1},
+	} {
+		require.ErrorIs(t, InstallChatTurnSchema(ctx, db, role, wrong), aiworkbench.ErrInvalid)
+		require.Equal(t, original, chatTurnInputConstraintOID(t, db))
+	}
+	require.ErrorIs(t, db.Transaction(func(tx *gorm.DB) error {
+		require.NoError(t, tx.Exec("SET LOCAL ROLE ai_workbench_runtime").Error)
+		return InstallChatTurnSchema(ctx, tx, role, target)
+	}), aiworkbench.ErrInvalid)
+
+	for _, tc := range []struct {
+		name, change string
+		failure      error
+	}{
+		{"extra input check", `ALTER TABLE ai_workbench.commands ADD CONSTRAINT another_turn_check CHECK (turn_input IS NULL OR turn_input->>'version'='1')`, aiworkbench.ErrUnavailable},
+		{"unexpected commands trigger", `CREATE FUNCTION ai_workbench.reject_new_turn() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'unexpected commands trigger'; END $$;
+			CREATE TRIGGER reject_new_turn BEFORE INSERT ON ai_workbench.commands FOR EACH ROW EXECUTE FUNCTION ai_workbench.reject_new_turn()`, aiworkbench.ErrUnavailable},
+		{"altered input check", `ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check, ADD CONSTRAINT commands_turn_input_check CHECK (true)`, aiworkbench.ErrUnavailable},
+		{"missing original tool uniqueness", `DO $$ DECLARE constraint_name text; BEGIN
+			SELECT conname INTO STRICT constraint_name FROM pg_constraint
+				WHERE conrelid='ai_workbench.commands'::regclass AND pg_get_constraintdef(oid)='UNIQUE (organization_id, actor_id, conversation_id, tool_key)';
+			EXECUTE format('ALTER TABLE ai_workbench.commands DROP CONSTRAINT %I', constraint_name); END $$`, aiworkbench.ErrUnavailable},
+		{"cross-owner read grant", `CREATE TABLE public.other_owner_records (id int); GRANT SELECT ON public.other_owner_records TO ai_workbench_runtime`, aiworkbench.ErrInvalid},
+		{"unexpected write grant", `GRANT UPDATE(turn_input) ON ai_workbench.commands TO ai_workbench_runtime`, aiworkbench.ErrInvalid},
+		{"unsafe runtime role", `ALTER ROLE ai_workbench_runtime CREATEDB`, aiworkbench.ErrInvalid},
+		{"wrong runtime membership", `CREATE ROLE chat_turn_extra NOLOGIN; GRANT chat_turn_extra TO ai_workbench_runtime`, aiworkbench.ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.ErrorIs(t, db.Transaction(func(tx *gorm.DB) error {
+				require.NoError(t, tx.Exec(tc.change).Error)
+				return InstallChatTurnSchema(ctx, tx, role, target)
+			}), tc.failure)
+			require.Equal(t, original, chatTurnInputConstraintOID(t, db))
+		})
+	}
+
+	t.Run("commands lock timeout rolls back", func(t *testing.T) {
+		locker := db.Begin()
+		require.NoError(t, locker.Error)
+		defer locker.Rollback()
+		require.NoError(t, locker.Exec("LOCK TABLE ai_workbench.commands IN ACCESS SHARE MODE").Error)
+		var state interface{ SQLState() string }
+		err := InstallChatTurnSchema(ctx, db, role, target)
+		require.ErrorAs(t, err, &state)
+		require.Equal(t, "55P03", state.SQLState())
+		require.Equal(t, original, chatTurnInputConstraintOID(t, db))
+	})
+	require.NoError(t, InstallChatTurnSchema(ctx, db, role, target))
+	require.ErrorIs(t, db.Transaction(func(tx *gorm.DB) error {
+		require.NoError(t, tx.Exec("SET LOCAL ROLE ai_workbench_runtime").Error)
+		return InstallChatTurnSchema(ctx, tx, role, target)
+	}), aiworkbench.ErrInvalid, "the runtime role cannot verify a current layout through the owner operation")
+}
+
+func TestChatTurnSchemaUpgradeValidatesAllExistingRows(t *testing.T) {
+	db := workbenchDB(t)
+	ctx := context.Background()
+	const role = "ai_workbench_runtime"
+	require.NoError(t, db.Exec("CREATE ROLE ai_workbench_runtime NOLOGIN").Error)
+	require.NoError(t, GrantRuntime(db, role))
+	target := chatTurnTestTarget(t, db)
+	store, err := New(db)
+	require.NoError(t, err)
+	key := uuid.NewString()
+	_, _, err = store.CreateScoped(ctx, aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}, key, aiworkbench.CreateInput{MemberID: "member"},
+		&aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}, nil)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(installV1ChatTurnInputCheck).Error)
+	original := chatTurnInputConstraintOID(t, db)
+	for _, invalid := range []string{`{}`, `{"version": null}`} {
+		require.NoError(t, db.Exec("UPDATE ai_workbench.commands SET turn_input=?::jsonb WHERE idempotency_key=?", invalid, key).Error,
+			"the original CHECK allowed an unknown result")
+		var state interface{ SQLState() string }
+		err := InstallChatTurnSchema(ctx, db, role, target)
+		require.ErrorAs(t, err, &state)
+		require.Equal(t, "23514", state.SQLState())
+		require.Equal(t, original, chatTurnInputConstraintOID(t, db))
+		var retained string
+		require.NoError(t, db.Raw("SELECT turn_input::text FROM ai_workbench.commands WHERE idempotency_key=?", key).Scan(&retained).Error)
+		require.JSONEq(t, invalid, retained)
+	}
+	require.NoError(t, db.Exec("UPDATE ai_workbench.commands SET turn_input=NULL WHERE idempotency_key=?", key).Error)
+	require.NoError(t, InstallChatTurnSchema(ctx, db, role, target))
+	require.True(t, store.CanChatTurns(ctx))
 }
 
 func TestChatTurnManualBindingIsAtomicScopedAndExpiresOnlyBeforeBinding(t *testing.T) {
