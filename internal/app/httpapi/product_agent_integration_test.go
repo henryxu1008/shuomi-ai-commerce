@@ -172,6 +172,7 @@ type productPlanningFixture func(*ProductAgentDependencies, *atomic.Int32) func(
 func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *titleRehearsal, sharedPlanning productPlanningFixture, imageProvider ...string) {
 	mode, unifiedADK := strings.CutPrefix(mode, "unified adk ")
 	mode, lowOwnTitleBudget := strings.CutSuffix(mode, " low task budget")
+	mode, miniAllocation := strings.CutSuffix(mode, " mini budget allocation")
 	directOwnTitle := unifiedADK && mode == "own content default"
 	projectContentADK := mode == "own content chat qwen daily adk"
 	if projectContentADK {
@@ -331,7 +332,14 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 				var wire map[string]json.RawMessage
 				require.NoError(t, json.Unmarshal(raw, &wire))
 				require.JSONEq(t, `"gpt-5.4-mini-2026-03-17"`, string(wire["model"]))
-				require.JSONEq(t, `512`, string(wire["max_completion_tokens"]))
+				if miniAllocation && strings.Contains(string(raw), miniAllocationFixtureGoal) {
+					var output int
+					require.NoError(t, json.Unmarshal(wire["max_completion_tokens"], &output))
+					require.Positive(t, output)
+					require.LessOrEqual(t, output, 512)
+				} else {
+					require.JSONEq(t, `512`, string(wire["max_completion_tokens"]))
+				}
 				require.NotContains(t, wire, "max_tokens")
 				require.JSONEq(t, `"none"`, string(wire["reasoning_effort"]))
 				require.JSONEq(t, `false`, string(wire["store"]))
@@ -354,6 +362,19 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 				draft := `{"name":"fixture-title","displayName":"模拟标题技能","description":"保留产品事实","instructions":"保留核实后的型号。"}`
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = fmt.Fprintf(w, `{"id":"authoring-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`, draft)
+				return
+			}
+			if miniAllocation && strings.Contains(string(raw), miniAllocationFixtureGoal) {
+				const reply = `{"id":"mini-allocation-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`
+				w.Header().Set("Content-Type", "application/json")
+				if strings.Contains(string(raw), "Plan one content suggestion for the exact server-selected subject") {
+					plannerCalls.Add(1)
+					_, _ = fmt.Fprintf(w, reply, `{"mode":"READY","assistant_text":"Review the planned title","goal_summary":"`+miniAllocationFixtureGoal+`"}`)
+				} else if calls.Add(1)%2 == 1 {
+					_, _ = fmt.Fprintf(w, reply, `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`)
+				} else {
+					_, _ = fmt.Fprintf(w, reply, ownContentFixtureProposal(t, r, "title"))
+				}
 				return
 			}
 			if strings.Contains(string(raw), "Plan one content suggestion for the exact server-selected subject") {
@@ -986,7 +1007,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		return
 	}
 	if chatTasks {
-		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf, qwenShared || sharedPlanning != nil, selectSharedPlanning)
+		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf, qwenShared || sharedPlanning != nil, selectSharedPlanning, miniAllocation)
 		return
 	}
 	if strings.HasPrefix(mode, "own content ") {

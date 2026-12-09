@@ -117,9 +117,20 @@ func TestChatContentTasksUseOriginalOwnersForMultipleSources(t *testing.T) {
 	}
 }
 
+const miniAllocationFixtureGoal = "Prepare a title from the saved Mini allocation facts"
+
+func TestOfficialMiniWorkbenchUsesRemainingTextBudget(t *testing.T) {
+	t.Run("platform", func(t *testing.T) {
+		testProductAgentOwners(t, "full runtime content flow chat platform-mini mini budget allocation")
+	})
+	t.Run("enterprise", func(t *testing.T) {
+		testProductAgentOwners(t, "full runtime content flow chat managed-mini mini budget allocation")
+	})
+}
+
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
-func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string)) {
+func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string), miniAllocation bool) {
 	ctx := context.Background()
 	a := m.application.content
 	qwenDaily := a.config.PlatformChannels != nil && len(a.config.PlatformChannels.BailianTextEvidence) > 0
@@ -401,6 +412,125 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, e)
 		require.Equal(t, status, code, string(raw))
 		return raw
+	}
+	if miniAllocation {
+		a.config.Limits.ModelCalls = 3
+		owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+		identity, ok := authidentity.AuthenticatedIdentityFromContext(actor)
+		require.True(t, ok)
+		ledgerBefore := snapshotOwnedChannelPointLedger(t, f.owner)
+		product := collection.OwnProduct{Title: "Saved insulated bottle", Description: "An insulated 600 mL bottle."}
+		saved, err := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
+		require.NoError(t, err)
+		source, err := a.ownSource(actor, identity, saved.ItemID, nil)
+		require.NoError(t, err)
+		title := aiworkbench.TaskSelection{
+			Subject: aiworkbench.Subject{Kind: source.Binding.ContextKind, ID: source.Binding.ContextID,
+				CatalogVersion: source.Binding.CatalogVersion, PublicationID: source.Binding.PublicationID},
+			Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true},
+		}
+		plan := func() (string, string, aicapability.InvocationRecord) {
+			t.Helper()
+			var created struct{ Conversation aiworkbench.Conversation }
+			createBody := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+			require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(createBody), 200), &created))
+			path, key := workbenchChatBase+"/"+created.Conversation.ID, uuid.NewString()
+			message := workbenchMessageBody{Content: miniAllocationFixtureGoal, TaskSelection: &title, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}
+			var result struct{ ProposalID string }
+			raw := call("POST", path+"/messages", key, message, 200)
+			require.NoError(t, json.Unmarshal(raw, &result))
+			require.NotEmpty(t, result.ProposalID, string(raw))
+			command, err := app.store.GetCommand(actor, owner, key)
+			require.NoError(t, err)
+			model, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+			require.NoError(t, err)
+			require.Equal(t, aicapability.MiniTextAllocationV1, model.AllocationVersion)
+			fact, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, command.PlannerInvocationID)
+			require.NoError(t, err)
+			require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
+			require.JSONEq(t, string(raw), string(call("POST", path+"/messages", key, message, 200)))
+			return path, result.ProposalID, fact
+		}
+		path, proposal, full := plan()
+		require.EqualValues(t, 512, full.MaximumCompletionTokens)
+		confirm, key := path+"/proposals/"+proposal+"/confirm", uuid.NewString()
+		var receipt struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", confirm, key, nil, 200), &receipt))
+		require.True(t, receipt.Task.CanReview, receipt.Task.Reason)
+		stored, err := app.store.GetTask(actor, owner, receipt.Task.ID)
+		require.NoError(t, err)
+		run, err := app.taskProjectionReader().Read(actor, owner, stored)
+		require.NoError(t, err)
+		require.NotNil(t, run.Run)
+		require.Equal(t, a.config.Limits.Tokens-int64(full.TotalTokens), run.Run.State.Request.Limits.Tokens)
+		snapshot, err := configuration.LoadSnapshot(actor, agent.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID}, run.Run.State.Request.ConfigurationSnapshotRef)
+		require.NoError(t, err)
+		require.Equal(t, aicapability.MiniTextAllocationV1, snapshot.TextAllocationVersion)
+		require.EqualValues(t, 2, calls.Load())
+		call("POST", confirm, key, nil, 200)
+		require.EqualValues(t, 2, calls.Load())
+
+		baseline := a.config.Limits
+		a.config.Limits.Tokens = full.MaximumPromptTokens + 80
+		_, _, smaller := plan()
+		a.config.Limits = baseline
+		require.Positive(t, smaller.MaximumCompletionTokens)
+		require.Less(t, smaller.MaximumCompletionTokens, full.MaximumCompletionTokens)
+		require.Equal(t, full.MaximumPromptTokens+80, smaller.MaximumPromptTokens+smaller.MaximumCompletionTokens)
+		require.EqualValues(t, 2, sharedPlannerCalls.Load())
+		if ownedRuntime {
+			require.Equal(t, aicapability.ModelUsageOnly, smaller.BillingMode)
+			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, f.owner))
+		} else {
+			reservation, err := a.points.InspectModelInvocationReservation(actor, owner.OrganizationID, smaller.InvocationID)
+			require.NoError(t, err)
+			require.Equal(t, "committed", reservation.State)
+		}
+		// Simulate a qualified channel changing after planning was sent but before a proposal is stored.
+		var changedConversation struct{ Conversation aiworkbench.Conversation }
+		createBody := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(createBody), 200), &changedConversation))
+		originalSelect := a.selectTitleProfile
+		beforeSwitch := sharedPlannerCalls.Load()
+		a.selectTitleProfile = func(ctx context.Context, org string) (aicapability.ModelProfile, error) {
+			profile, err := originalSelect(ctx, org)
+			if sharedPlannerCalls.Load() > beforeSwitch {
+				profile.ConnectionID = aicapability.ScopedCommandID("uc-", "fixture", org, "admin", "different-official-mini")
+			}
+			return profile, err
+		}
+		defer func() { a.selectTitleProfile = originalSelect }()
+		message, err := json.Marshal(workbenchMessageBody{Content: miniAllocationFixtureGoal, TaskSelection: &title,
+			BudgetVersion: aicapability.AuthorizedTextBudgetVersion})
+		require.NoError(t, err)
+		switchPath, switchKey := workbenchChatBase+"/"+changedConversation.Conversation.ID+"/messages", uuid.NewString()
+		status, raw, err := acquisitionHTTPRequest(server, "POST", switchPath, "admin", "B", switchKey, string(message))
+		require.NoError(t, err)
+		require.True(t, status == http.StatusOK || status == http.StatusAccepted || status == http.StatusConflict, string(raw))
+		var switched struct{ ProposalID string }
+		require.NoError(t, json.Unmarshal(raw, &switched))
+		require.Empty(t, switched.ProposalID, string(raw))
+		switchCommand, err := app.store.GetCommand(actor, owner, switchKey)
+		require.NoError(t, err)
+		switchFact, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, switchCommand.PlannerInvocationID)
+		require.NoError(t, err)
+		require.True(t, switchFact.UsageKnown)
+		require.Equal(t, aicapability.InvocationSucceeded, switchFact.Outcome)
+		require.Equal(t, switchCommand.InputHash, switchFact.InputHash)
+		replayStatus, replay, err := acquisitionHTTPRequest(server, "POST", switchPath, "admin", "B", switchKey, string(message))
+		require.NoError(t, err)
+		require.Equal(t, status, replayStatus)
+		require.JSONEq(t, string(raw), string(replay))
+		require.Equal(t, beforeSwitch+1, sharedPlannerCalls.Load())
+		require.EqualValues(t, 2, calls.Load())
+		if ownedRuntime {
+			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, f.owner))
+		} else {
+			settlement, err := a.points.InspectModelInvocationReservation(actor, owner.OrganizationID, switchFact.InvocationID)
+			require.NoError(t, err)
+			require.Equal(t, "committed", settlement.State)
+		}
+		return
 	}
 	if sharedPlanning {
 		if officialEstimate {

@@ -161,3 +161,81 @@ func TestOpenAIMiniTextRejectsUnboundedOrExtraWire(t *testing.T) {
 		})
 	}
 }
+
+func TestOfficialMiniAllocatesWithinFrozenTextBudget(t *testing.T) {
+	const endpoint = "https://api.openai.com/v1"
+	for _, billing := range []aicapability.ModelBillingMode{aicapability.ModelPlatformPoints, aicapability.ModelUsageOnly} {
+		t.Run(string(billing), func(t *testing.T) {
+			profile := testTextProfile(endpoint)
+			profile.BillingMode = billing
+			profile.ProviderID, profile.ModelID, profile.Currency = "openai", aicapability.SingleImageMiniModel, "CNY"
+			profile.ConnectionID = aicapability.ScopedCommandID("uc-", "fixture", "org", "actor", "mini")
+			profile.AdapterPolicyVersion, profile.UsageMappingVersion = OpenAIMiniTextAdapterPolicy, "openai-text-v1"
+			profile.OfficialTariff.Model, profile.OfficialTariff.Channel = profile.ModelID, "openai-direct"
+			if billing == aicapability.ModelUsageOnly {
+				profile.Currency, profile.CostPricingVersion = "", ""
+				profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = 0, 0
+				profile.OfficialTariff = aicapability.OfficialModelTariff{}
+			}
+			input := aicapability.TextInputIdentity{
+				OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: aicapability.OperationAIWorkbenchChatPlan,
+				InvocationID: "fixture", System: "system", Prompt: "prompt", Profile: profile,
+			}
+			full, err := aicapability.QuoteText(input)
+			require.NoError(t, err)
+			inputBound := full.MaximumTokens - profile.MaximumCompletionTokens
+			input.TaskBudget = aicapability.TextTaskBudget{
+				Tokens: inputBound + 20, CostMicros: full.MaximumCostMicros, ModelCalls: 1, Currency: profile.Currency,
+			}
+			input.Budget = aicapability.MiniTextBudget(profile, input.TaskBudget.Tokens, input.TaskBudget.CostMicros, 1, 1_000_000)
+			quote, err := aicapability.QuoteText(input)
+			require.NoError(t, err, "the real remaining budget can fit a smaller output")
+			require.EqualValues(t, 20, quote.EffectiveBudget.OutputTokens)
+			require.EqualValues(t, inputBound+20, quote.MaximumTokens)
+
+			ledger, sends := &recordingLedger{}, 0
+			executor := &Executor{
+				Ledger: ledger, Admission: NewBoundedAdmission(),
+				Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+					return QualifiedRoute{Profile: profile, Endpoint: endpoint, APIKey: "fixture-only"}, nil
+				},
+				Authorize:           func(context.Context, aicapability.TextInputIdentity) error { return nil },
+				AuthorizeInvocation: func(context.Context, aicapability.InvocationRecord) error { return nil },
+				BaseTransport: imageFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					sends++
+					var wire struct {
+						Maximum int64 `json:"max_completion_tokens"`
+					}
+					require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
+					require.EqualValues(t, 20, wire.Maximum)
+					return singleImageResponse(), nil
+				}),
+			}
+			_, err = executor.Generate(context.Background(), input, quote, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, sends)
+			require.Equal(t, billing != aicapability.ModelUsageOnly, ledger.reserved)
+			require.Len(t, ledger.records, 2)
+			require.EqualValues(t, 20, ledger.records[1].MaximumCompletionTokens)
+
+			input.InvocationID = "pending-mini-fixture"
+			pending := &recordingLedger{}
+			executor.Ledger = pending
+			executor.BaseTransport = imageFixtureTransport(func(*http.Request) (*http.Response, error) {
+				sends++
+				return nil, errors.New("fixture response lost after handoff")
+			})
+			_, err = executor.Generate(context.Background(), input, quote, nil)
+			require.ErrorIs(t, err, ErrOutcomeUnknown)
+			_, err = executor.Generate(context.Background(), input, quote, nil)
+			require.ErrorIs(t, err, ErrOutcomeUnknown)
+			require.Equal(t, 2, sends, "same pending invocation must not send a second time")
+			require.Equal(t, billing != aicapability.ModelUsageOnly, pending.reserved)
+			require.EqualValues(t, 20, pending.records[0].MaximumCompletionTokens)
+			require.Equal(t, aicapability.InvocationDispatched, pending.records[0].Outcome)
+			input.Profile.AdapterPolicyVersion = RegisteredCompatibleMiniPolicy
+			_, err = aicapability.QuoteText(input)
+			require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
+		})
+	}
+}

@@ -97,7 +97,7 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		standardResponsesAdapter(AdapterKind(input.Profile.AdapterKind)) && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
-	if input.Budget != (aicapability.TextBudgetRequest{}) &&
+	if input.Budget != (aicapability.TextBudgetRequest{}) && input.Budget.AllocationVersion != aicapability.MiniTextAllocationV1 &&
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
@@ -284,7 +284,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if effective := quote.EffectiveBudget; effective.OutputTokens != 0 {
 		guardCfg.MaximumOutputTokens = int(effective.OutputTokens)
 		guardCfg.MaximumRequestBytes = effective.WireBytes
-		guardCfg.responsesInput = &boundVisionText{System: input.System, Prompt: input.Prompt}
+		if isResponsesTextAdapter(guardCfg.Adapter) {
+			guardCfg.responsesInput = &boundVisionText{System: input.System, Prompt: input.Prompt}
+		}
 	} else if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || isResponsesTextAdapter(guardCfg.Adapter) {
 		// Keep the actual SDK wire and framing within the amount quoted and reserved.
 		guardCfg.MaximumRequestBytes = min(guardCfg.MaximumRequestBytes, quote.MaximumTokens-p.MaximumCompletionTokens-128)

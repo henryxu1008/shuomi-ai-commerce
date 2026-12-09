@@ -96,7 +96,14 @@ func snapshotView(row snapshotRow) (agentconfig.Snapshot, error) {
 			return v, agentconfig.ErrUnavailable
 		}
 		model, err := aicapability.DecodeTextProfileSnapshot(payload.ExecutionModelProfile)
-		if err != nil || !model.Capacity.Valid() || !validDynamicContentConfiguration(v.AgentID, v.Request, model.Capacity) {
+		if err != nil {
+			return v, agentconfig.ErrUnavailable
+		}
+		if model.AllocationVersion == aicapability.MiniTextAllocationV1 {
+			if !validMiniTextAllocation(v.AgentID, v.Request, model.Profile) || v.Template != nil || v.KnowledgeBaseID != "" {
+				return v, agentconfig.ErrUnavailable
+			}
+		} else if !model.Capacity.Valid() || !validDynamicContentConfiguration(v.AgentID, v.Request, model.Capacity) {
 			return v, agentconfig.ErrUnavailable
 		}
 		if model.AllocationVersion != "" && model.EstimateApproval != v.Request.EstimatedTextApproval {
@@ -131,6 +138,13 @@ func validDynamicContentConfiguration(id string, request agent.Request, capacity
 		(request.ContentSelection.DescriptionOnly() ||
 			request.ContentSelection.TitleOnly() && (!capacity.UsesEstimate() || request.BudgetVersion == aicapability.AuthorizedTextBudgetVersion) ||
 			request.ContentSelection.SellingPointsOnly() && agentconfig.SharedProjectSellingPoints(request))
+}
+
+func validMiniTextAllocation(agentID string, request agent.Request, profile aicapability.ModelProfile) bool {
+	return agentID == agentconfig.ContentAgentID && profile.SupportsMiniTextAllocation() &&
+		request.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion && request.WorkbenchContextRef.Valid() &&
+		request.Binding.ContextKind == "own_product" && request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() &&
+		request.EstimatedTextApproval == "" && (request.ContentSelection.TitleOnly() || request.ContentSelection.DescriptionOnly())
 }
 
 // Only the storage reader accepts the finite historical material tuples. The
@@ -224,7 +238,11 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 	if !validProjectSellingPointsConfiguration(c.AgentID, c.Request, c.ExecutionModelProfile, c.KnowledgeBaseID, c.Template) ||
 		!validDynamicContentConfiguration(c.AgentID, c.Request, c.DynamicTextCapacity) ||
 		(c.DynamicTextCapacity != (aicapability.TextCapacityEvidence{})) != (c.TextAllocationVersion == aicapability.QualifiedTextAllocationV1) ||
-		c.DynamicTextCapacity.UsesEstimate() && !c.FrozenTextBudget.FitsRemaining(c.Request.Limits.Tokens, c.Request.Limits.CostMicros, c.Request.Limits.ModelCalls) {
+		c.DynamicTextCapacity.UsesEstimate() && !c.FrozenTextBudget.FitsRemaining(c.Request.Limits.Tokens, c.Request.Limits.CostMicros, c.Request.Limits.ModelCalls) ||
+		c.TextAllocationVersion == aicapability.MiniTextAllocationV1 &&
+			(!validMiniTextAllocation(c.AgentID, c.Request, c.ExecutionModelProfile) || c.Template != nil || c.KnowledgeBaseID != "") ||
+		c.TextAllocationVersion != "" && c.TextAllocationVersion != aicapability.MiniTextAllocationV1 &&
+			c.TextAllocationVersion != aicapability.QualifiedTextAllocationV1 {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	if c.AgentID == agentconfig.ContentAgentID {
@@ -340,7 +358,7 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		result = agentconfig.Snapshot{ID: uuid.NewString(), Scope: c.Scope, MemberID: c.MemberID, ExpectedModeRevision: c.ExpectedModeRevision, AgentID: c.AgentID, AgentVersion: c.AgentVersion, KnowledgeBaseID: c.KnowledgeBaseID, Epoch: decimal(a.ActivationEpoch), AgentRevision: decimal(a.Revision), Template: c.Template, Request: request, ExecutionModelProfile: c.ExecutionModelProfile, DynamicTextCapacity: c.DynamicTextCapacity,
 			TextAllocationVersion: c.TextAllocationVersion, FrozenTextBudget: c.FrozenTextBudget, ImageAnalysis: c.ImageAnalysis}
 		var snapshotPayload any = result
-		if c.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) {
+		if c.TextAllocationVersion != "" {
 			model, err := (aicapability.TextProfileSnapshot{
 				Version: request.BudgetVersion, Profile: c.ExecutionModelProfile, Capacity: c.DynamicTextCapacity,
 				AllocationVersion: c.TextAllocationVersion, FrozenExecutionBudget: c.FrozenTextBudget,

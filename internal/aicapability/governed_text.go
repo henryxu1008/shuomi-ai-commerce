@@ -410,7 +410,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += SingleImagePromptTokenBound
 		wireBound += base64.StdEncoding.EncodedLen(image.ByteLength) + len("data:"+image.MediaType+";base64,")
 	}
-	if input.Budget != (TextBudgetRequest{}) {
+	if input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 {
 		quote, err := quoteDynamicText(input, profileDigest, wire, wireBound-len(wire)-framingBytes)
 		if err != nil {
 			return TextQuote{}, err
@@ -419,6 +419,13 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	}
 	if wireBound > input.Profile.MaximumInputBytes || promptBound > input.Profile.MaximumPromptTokens {
 		return TextQuote{}, ErrTextInputLimit
+	}
+	if input.Budget.AllocationVersion == MiniTextAllocationV1 {
+		quote, err := quoteMiniText(input, profileDigest, wire, promptBound)
+		if err != nil {
+			return TextQuote{}, err
+		}
+		return bindTextTaskBudget(quote, input.TaskBudget)
 	}
 	sum := sha256.Sum256(wire)
 	quote := TextQuote{InputHash: hex.EncodeToString(sum[:]), ProfileDigest: profileDigest, BillingMode: input.Profile.BillingMode,

@@ -529,6 +529,23 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 				return p, err
 			}
 		}
+	} else if snapshot.TextAllocationVersion == aicapability.MiniTextAllocationV1 {
+		limits, spent := snapshot.Request.Limits, in.UsageBeforeDecision
+		if spent.Tokens < 0 || spent.CostMicros < 0 || spent.ModelCalls < 0 {
+			return p, agent.ErrUnavailable
+		}
+		points := frozenQuote.BudgetMicropoints
+		if p.profile.BillingMode != aicapability.ModelUsageOnly && frozenQuote.Reference == "" {
+			if m.readAvailableTextPoints == nil {
+				return p, agent.ErrUnavailable
+			}
+			points, err = m.readAvailableTextPoints(p.ctx, identity)
+			if err != nil {
+				return p, err
+			}
+		}
+		p.text.Budget = aicapability.MiniTextBudget(p.profile, limits.Tokens-spent.Tokens,
+			limits.CostMicros-spent.CostMicros, limits.ModelCalls-spent.ModelCalls, points)
 	}
 	p.quote, err = aicapability.QuoteText(p.text)
 	if err == nil {

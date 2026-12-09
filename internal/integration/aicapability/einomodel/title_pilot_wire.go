@@ -1,11 +1,13 @@
 package einomodel
 
+import "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+
 const (
 	TitlePilotOpenAIAdapterPolicy  = "openai-title-pilot-v1"
-	TitlePilotOpenAIEndpoint       = "https://api.openai.com/v1"
+	TitlePilotOpenAIEndpoint       = aicapability.OfficialOpenAITextEndpoint
 	TitlePilotPromptTokens         = 16_384
 	TitlePilotCompletionTokens     = 2_048
-	OpenAIMiniTextAdapterPolicy    = "openai-mini-text-v1"
+	OpenAIMiniTextAdapterPolicy    = aicapability.OpenAIMiniTextPolicy
 	RegisteredCompatibleMiniPolicy = "registered-compatible-mini-v1"
 )
 

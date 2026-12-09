@@ -32,6 +32,11 @@ func projectTitleBudgetScope(frozen *aiworkbench.FrozenScope, work aiworkbench.W
 		work.TaskSelection.Subject.Kind == "own_product" && work.TaskSelection.Parameters.TitleOnly()
 }
 
+func miniTextBudgetScope(frozen *aiworkbench.FrozenScope, work aiworkbench.WorkScope, projectStep bool) bool {
+	return workbenchTextTaskBudgetScope(frozen, work, projectStep) && work.TaskSelection.Subject.Kind == "own_product" &&
+		(work.TaskSelection.Parameters.TitleOnly() || work.TaskSelection.Parameters.DescriptionOnly())
+}
+
 func textTaskBudget(limits agent.Limits, profile aicapability.ModelProfile) aicapability.TextTaskBudget {
 	budget := aicapability.TextTaskBudget{Tokens: limits.Tokens, CostMicros: limits.CostMicros, ModelCalls: limits.ModelCalls, Currency: limits.Currency}
 	if profile.BillingMode == aicapability.ModelUsageOnly {
@@ -47,8 +52,11 @@ func (a *aiWorkbenchApplication) checkPlanningTaskContract(ctx context.Context, 
 	if err := a.checkFixedProjectTitleBudget(ctx, command, planned); err != nil {
 		return err
 	}
-	if planned.Budget != (aicapability.TextBudgetRequest{}) && planned.AllocationVersion != aicapability.QualifiedTextAllocationV1 {
+	if planned.Budget != (aicapability.TextBudgetRequest{}) && planned.AllocationVersion == "" {
 		return aiworkbench.ErrProposalStale
+	}
+	if err := a.checkFixedMiniTextBudget(ctx, command, planned); err != nil {
+		return err
 	}
 	if planned.Version == aicapability.WorkbenchTaskBudgetVersion || planned.Budget.Capacity.UsesEstimate() ||
 		!workbenchTextTaskBudgetScope(command.FrozenScope, command.WorkScope, true) {
@@ -92,6 +100,36 @@ func (a *aiWorkbenchApplication) checkFixedProjectTitleBudget(ctx context.Contex
 	return nil
 }
 
+func (a *aiWorkbenchApplication) checkFixedMiniTextBudget(ctx context.Context, command aiworkbench.PlanningCommand, planned aicapability.TextProfileSnapshot) error {
+	if planned.AllocationVersion != "" || !planned.Profile.SupportsMiniTextAllocation() ||
+		!miniTextBudgetScope(command.FrozenScope, command.WorkScope, true) {
+		return nil
+	}
+	if command.FrozenScope.Scope.Kind == "project" {
+		_, managed, err := a.store.ProjectStepForConversation(ctx, command.Scope, command.ConversationID)
+		if err != nil || !managed {
+			return err
+		}
+	}
+	if a.plan == nil || a.plan.routes == nil || a.agent == nil || a.agent.selectTitleProfile == nil {
+		return aiworkbench.ErrUnavailable
+	}
+	route, err := a.plan.routes.Resolve(ctx, aicapability.TextInputIdentity{
+		OrganizationID: command.Scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan,
+	})
+	if err != nil {
+		return aiworkbench.ErrProposalStale
+	}
+	content, err := a.agent.selectTitleProfile(ctx, command.Scope.OrganizationID)
+	if err != nil {
+		return aiworkbench.ErrProposalStale
+	}
+	if route.Profile == planned.Profile && sameMiniTextAllocationRoute(route.Profile, content) {
+		return aiworkbench.ErrProposalStale
+	}
+	return nil
+}
+
 // These scopes previously accepted an estimate-only first request. A new
 // command must express the current action even when today's route is fixed-price.
 func authorizedBudgetStartRequired(frozen *aiworkbench.FrozenScope, work aiworkbench.WorkScope, projectStep bool) bool {
@@ -120,25 +158,25 @@ func (a *aiWorkbenchApplication) readPlanningBudget(ctx context.Context, owner a
 	return command, planned, nil
 }
 
-func (a *aiWorkbenchApplication) proposalGenerationLimits(ctx context.Context, p aiworkbench.ExecutionProposal) (agent.Limits, string, error) {
+func (a *aiWorkbenchApplication) proposalGenerationLimits(ctx context.Context, p aiworkbench.ExecutionProposal) (agent.Limits, aicapability.TextProfileSnapshot, error) {
 	if p.WorkbenchContextRef.Absent() {
-		return a.agent.config.Limits, "", nil
+		return a.agent.config.Limits, aicapability.TextProfileSnapshot{}, nil
 	}
 	command, planned, err := a.readPlanningBudget(ctx, p.Scope, p.WorkbenchContextRef)
 	if err != nil {
-		return agent.Limits{}, "", err
+		return agent.Limits{}, aicapability.TextProfileSnapshot{}, err
 	}
 	if planned.Profile.IsRetiredProjectSellingPointsPlan() {
-		return agent.Limits{}, "", errRetiredSellingPointsPlan
+		return agent.Limits{}, aicapability.TextProfileSnapshot{}, errRetiredSellingPointsPlan
 	}
 	if scheduledExecutionContext(ctx) {
-		return p.ExecutionLimits, "", nil
+		return p.ExecutionLimits, aicapability.TextProfileSnapshot{}, nil
 	}
 	if err = a.checkPlanningTaskContract(ctx, command, planned); err != nil {
-		return agent.Limits{}, "", err
+		return agent.Limits{}, aicapability.TextProfileSnapshot{}, err
 	}
 	limits, err := a.agent.generationLimitsAfterPlanning(ctx, command, planned)
-	return limits, planned.Version, err
+	return limits, planned, err
 }
 
 func (a *productAgentApplication) generationLimitsAfterPlanning(ctx context.Context, command aiworkbench.PlanningCommand, planned aicapability.TextProfileSnapshot) (agent.Limits, error) {

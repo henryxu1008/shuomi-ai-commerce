@@ -65,7 +65,7 @@
 
 ## 第三增量候选 · 官方 Mini 商品任务用原报价边界动态分配
 
-**Independent Architecture，NOT_READY。** 代码基线 `143d1bb123f42e9b498bde81816f0d7862c4f8b9`。目标是普通商品标题／描述、项目当前步骤标题在已启用的官方 OpenAI Mini 路由上按实际剩余预算启动，避免整档输出预留大于余量就直接失败。首个范围仅当前有效注册的官方 Mini Chat Completions 文本协议、已有 Workbench 因果归属的人工任务，覆盖其原平台点数与企业自有只记用量。沿原 [Eino 模型准入](eino-model-admission.md)、[企业自有模型用量](enterprise-owned-model-usage.md)、[跨阶段模型预算](workbench-task-model-budget.md)和[授权内执行](agent-authorized-budget-execution.md)。
+**Independent Architecture，独立复核达到 IMPLEMENTATION_READY。** 代码基线 `143d1bb123f42e9b498bde81816f0d7862c4f8b9`。目标是普通商品标题／描述、项目当前步骤标题在已启用的官方 OpenAI Mini 路由上按实际剩余预算启动，避免整档输出预留大于余量就直接失败。首个范围仅当前有效注册的官方 Mini Chat Completions 文本协议、已有 Workbench 因果归属的人工任务，覆盖其原平台点数与企业自有只记用量。沿原 [Eino 模型准入](eino-model-admission.md)、[企业自有模型用量](enterprise-owned-model-usage.md)、[跨阶段模型预算](workbench-task-model-budget.md)和[授权内执行](agent-authorized-budget-execution.md)。
 
 ### 证据和分配
 
