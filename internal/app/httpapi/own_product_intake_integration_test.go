@@ -549,6 +549,37 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 		writeFixture()
 		resultAtStatus("GET", ownIntakeBase+"/"+unknownKey, "", nil, 503)
 		require.Equal(t, beforeUnknown+1, calls.Load(), "historical lookup and confirm cannot dispatch")
+
+		t.Run("old freeze without a run cannot start", func(t *testing.T) {
+			key := uuid.NewString()
+			var prepared ownIntakePrepared
+			response := call("POST", ownIntakeBase+"/prepare", key, body, 200)
+			require.NoError(t, json.Unmarshal(response, &prepared))
+			unstarted, err := parent.configuration.LoadSnapshot(ctx, scope, prepared.Ref)
+			require.NoError(t, err)
+			unstarted.AgentVersion = snapshot.AgentVersion
+			unstarted.Request.RuntimeVersion = ""
+			unstarted.Request.PromptVersion = snapshot.Request.PromptVersion
+			unstarted.ExecutionModelProfile.PromptVersion = snapshot.ExecutionModelProfile.PromptVersion
+			unstarted.ExecutionModelProfile.OutputSchemaVersion = snapshot.ExecutionModelProfile.OutputSchemaVersion
+			unstarted.Digest = ""
+			payload, err := json.Marshal(unstarted)
+			require.NoError(t, err)
+			prepared.Ref.Digest = intakeDigest(payload)
+			update := f.owner.Table("agent_configuration.start_snapshots").Where("id = ?", unstarted.ID).
+				Updates(map[string]any{"agent_version": unstarted.AgentVersion, "payload": payload, "digest": prepared.Ref.Digest})
+			require.NoError(t, update.Error)
+			require.EqualValues(t, 1, update.RowsAffected)
+
+			beforeRead := calls.Load()
+			resultAtStatus("GET", ownIntakeBase+"/"+key, "", nil, 404)
+			confirm := ownIntakeConfirm{ownIntakeBody: body, Ref: prepared.Ref, QuoteDigest: prepared.Quote.InputHash}
+			resultAtStatus("POST", ownIntakeBase+"/"+key+"/confirm", key, confirm, 503)
+			_, found, err := parent.store.LookupContext(ctx, scope, agent.OwnProductIntakeContextKind, key, key)
+			require.NoError(t, err)
+			require.False(t, found, "a historical freeze cannot claim a run")
+			require.Equal(t, beforeRead, calls.Load(), "a historical freeze cannot dispatch")
+		})
 	})
 }
 
