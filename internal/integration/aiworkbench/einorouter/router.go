@@ -50,7 +50,8 @@ func PrepareChat(scope aiworkbench.Scope, member, invocation string, input aiwor
 	return Prepared{Identity: identity, Quote: quote, chat: &input}, nil
 }
 
-func Prepare(scope aiworkbench.Scope, member, invocation, question string, profile aicapability.ModelProfile) (Prepared, error) {
+func Prepare(scope aiworkbench.Scope, member, invocation, question string, snapshot aicapability.TextProfileSnapshot) (Prepared, error) {
+	profile := snapshot.Profile
 	if question == "" || len(question) > 8192 || !utf8.ValidString(question) || invocation == "" || profile.PromptVersion != PromptVersion || profile.OutputSchemaVersion != SchemaVersion {
 		return Prepared{}, aiworkbench.ErrInvalid
 	}
@@ -60,7 +61,8 @@ func Prepare(scope aiworkbench.Scope, member, invocation, question string, profi
 	if err != nil {
 		return Prepared{}, aiworkbench.ErrInvalid
 	}
-	identity := aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member, InvocationID: invocation, Operation: aicapability.OperationAIWorkbenchStoreRoute, System: systemPrompt, Prompt: string(raw), Profile: profile}
+	identity := aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member, InvocationID: invocation, Operation: aicapability.OperationAIWorkbenchStoreRoute, System: systemPrompt, Prompt: string(raw), Profile: profile,
+		Budget: snapshot.Budget, TaskBudget: snapshot.TaskBudget}
 	quote, err := aicapability.QuoteText(identity)
 	if err != nil {
 		return Prepared{}, err

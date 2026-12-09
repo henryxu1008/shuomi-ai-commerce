@@ -116,9 +116,9 @@
 
 复用现有百炼 HTTP fixtures。对同一可生成完整 SKU 的普通商品描述和选中项目步骤标题，先复现旧严格档案拒绝；再以真实 RouteConfig → Resolver 装配验证相同的共享规划 Schema、发送动态输出并到原方案/待审核。至少验证同用途上界、较小的实际任务余量、独立报告和原结算，对缺明确目的/错误端点价目/过期/估算及超原锚点预算确认不会取宽上界，验证同一旧键与证据变更无新增发送。已通过的旧估算、项目分支与历史回读证据按其范围复用。生产启用需匹配当时现行发布与证据，合成用例不替代真实渠道资格。
 
-## 第六增量候选 · 店铺意图按单次授权分配
+## 第六增量 · 店铺意图按单次授权分配
 
-**Design Basis · Independent Architecture，NOT_READY。** 实施起点为草稿 #1862 的 `5e5d3d9f1f3e3394bd36bd6cefda78303e4016fe` 和主线 `541199eb6b4972ab919dfe02d81cb9a6d0a9de78`。用户在普通会话里询问店铺概况时，若该会话未采用 `/turns`，现有页面将问题发给 `/intent`。该入口应在已授用途与额度内完成意图识别。实际店铺查询仍由已有的 `/store-overview` 和 Store Center 读取。目标沿[授权内执行](agent-authorized-budget-execution.md)、[模型准入](eino-model-admission.md)和本文件官方 Mini 分配合同。
+**Design Basis · Independent Architecture，IMPLEMENTATION_READY。** 独立复核绑定设计提交 `ef85a05ca737e0415e417c95d97f713c9f4f9ac8` 与文档 blob `4c03bfedee3051a5e82cb0b69bee7c186f77ff52`。 实施起点为草稿 #1862 的 `5e5d3d9f1f3e3394bd36bd6cefda78303e4016fe` 和主线 `541199eb6b4972ab919dfe02d81cb9a6d0a9de78`。用户在普通会话里询问店铺概况时，若该会话未采用 `/turns`，现有页面将问题发给 `/intent`。该入口应在已授用途与额度内完成意图识别。实际店铺查询仍由已有的 `/store-overview` 和 Store Center 读取。目标沿[授权内执行](agent-authorized-budget-execution.md)、[模型准入](eino-model-admission.md)和本文件官方 Mini 分配合同。
 
 ### 范围与接缝
 

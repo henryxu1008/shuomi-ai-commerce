@@ -387,8 +387,9 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 					return q, nil
 				}
 			}
+			dynamicStoreRoute := def.Scope.Capability == string(aicapability.OperationAIWorkbenchStoreRoute) && p.SupportsMiniTextAllocation()
 			maximum, err := p.MaximumCost()
-			if err != nil || maximum > costLimit {
+			if err != nil || costLimit <= 0 || !dynamicStoreRoute && maximum > costLimit {
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
 			}
@@ -399,9 +400,14 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			}
 			if def.MaximumMicropoints > 0 {
 				points, err := price.ReserveTextMicropoints(p.MaximumPromptTokens, p.MaximumCompletionTokens)
-				if err != nil || points > def.MaximumMicropoints {
+				if err != nil || !dynamicStoreRoute && points > def.MaximumMicropoints {
 					q.Reason = "POINT_BUDGET_EXCEEDED"
 					return q, nil
+				}
+			}
+			if dynamicStoreRoute {
+				q.StoreRouteSpendLimits = aicapability.StoreRouteSpendLimits{
+					MaximumCostMicros: costLimit, MaximumMicropoints: def.MaximumMicropoints,
 				}
 			}
 			q.TextProfiles[def.Scope.Capability] = p
@@ -617,11 +623,15 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}
 	p.RoutingPolicyVersion = digest
+	var storeRouteSpend aicapability.StoreRouteSpendLimits
+	if key.Operation == aicapability.OperationAIWorkbenchStoreRoute {
+		storeRouteSpend = q.StoreRouteSpendLimits
+	}
 	var strictBounds aicapability.PlanningTokenBounds
 	if key.Operation == aicapability.OperationAIWorkbenchChatPlan {
 		strictBounds = q.StrictProductPlanningBounds
 	}
-	return governed.RoutePolicy{StrictProductPlanningBounds: strictBounds, CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],
+	return governed.RoutePolicy{StoreRouteSpendLimits: storeRouteSpend, StrictProductPlanningBounds: strictBounds, CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],
 		ProductPlanningReady:             q.ProductPlanningReady && key.Operation == aicapability.OperationAIWorkbenchChatPlan,
 		ProjectSellingPointsPublished:    q.ProjectSellingPointsPublished,
 		ProjectSellingPointsReady:        q.ProjectSellingPointsReady,

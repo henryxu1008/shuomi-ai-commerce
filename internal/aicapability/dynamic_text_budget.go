@@ -106,12 +106,30 @@ const (
 	OfficialOpenAITextEndpoint = "https://api.openai.com/v1"
 )
 
-func (p ModelProfile) SupportsMiniTextAllocation() bool {
+// OfficialMiniTextShape describes the deployment anchor before channel registration.
+func (p ModelProfile) OfficialMiniTextShape() bool {
 	endpoint := sha256.Sum256([]byte(OfficialOpenAITextEndpoint))
 	return p.ProviderID == "openai" && p.ModelID == SingleImageMiniModel &&
 		p.AdapterKind == "openai-compatible" && p.AdapterPolicyVersion == OpenAIMiniTextPolicy &&
 		p.UsageMappingVersion == "openai-text-v1" && p.ImagePromptTokenEstimate == 0 &&
-		IsScopedCommandID("uc-", p.ConnectionID) && p.EndpointIdentityDigest == hex.EncodeToString(endpoint[:])
+		p.EndpointIdentityDigest == hex.EncodeToString(endpoint[:])
+}
+
+func (p ModelProfile) SupportsMiniTextAllocation() bool {
+	return p.OfficialMiniTextShape() && IsScopedCommandID("uc-", p.ConnectionID)
+}
+
+// StoreRouteSpendLimits carries the existing platform purpose limits for a
+// single store intent. A zero point limit leaves the member budget in force.
+type StoreRouteSpendLimits struct {
+	MaximumCostMicros  int64
+	MaximumMicropoints int64
+}
+
+func (l StoreRouteSpendLimits) Covers(q TextQuote) bool {
+	return l.MaximumCostMicros > 0 && q.MaximumCostMicros > 0 && q.MaximumCostMicros <= l.MaximumCostMicros &&
+		l.MaximumMicropoints >= 0 && q.EffectiveBudget.MaximumMicropoints > 0 &&
+		(l.MaximumMicropoints == 0 || q.EffectiveBudget.MaximumMicropoints <= l.MaximumMicropoints)
 }
 
 func MiniTextBudget(profile ModelProfile, tokens, costMicros int64, modelCalls int, points int64) TextBudgetRequest {
@@ -430,7 +448,8 @@ func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byt
 	p, budget := input.Profile, input.Budget
 	if !p.SupportsMiniTextAllocation() ||
 		(input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision &&
-			input.Operation != OperationAIWorkbenchChatIntent && input.Operation != OperationAIWorkbenchSkillAuthoring) ||
+			input.Operation != OperationAIWorkbenchChatIntent && input.Operation != OperationAIWorkbenchSkillAuthoring &&
+			input.Operation != OperationAIWorkbenchStoreRoute) ||
 		input.ChatTextSkill || input.Image != nil || len(input.Images) != 0 {
 		return TextQuote{}, ErrTextEnvelope
 	}

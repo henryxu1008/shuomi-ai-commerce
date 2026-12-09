@@ -137,9 +137,23 @@ func TestOfficialMiniChatTurnSharesBudgetWithSkillDraft(t *testing.T) {
 	})
 }
 
+const (
+	storeRouteBudgetQuestion = "我有几个店铺"
+	storeRoutePointOutput    = int64(32)
+)
+
+func TestOfficialMiniStoreRouteUsesSingleRequestBudget(t *testing.T) {
+	t.Run("platform", func(t *testing.T) {
+		testProductAgentOwners(t, "full runtime content flow chat platform-mini store route budget")
+	})
+	t.Run("enterprise", func(t *testing.T) {
+		testProductAgentOwners(t, "full runtime content flow chat managed-mini store route budget")
+	})
+}
+
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
-func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string), miniAllocation, turnBudgetFixture bool) {
+func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string), miniAllocation, turnBudgetFixture, testStoreBudget bool) {
 	ctx := context.Background()
 	a := m.application.content
 	qwenDaily := a.config.PlatformChannels != nil && len(a.config.PlatformChannels.BailianTextEvidence) > 0
@@ -358,10 +372,14 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	if ownedRuntime || platformRuntime {
 		storeRoute := policy
 		storeRoute.Profile.PromptVersion, storeRoute.Profile.OutputSchemaVersion = einorouter.PromptVersion, einorouter.SchemaVersion
+		if testStoreBudget {
+			storeRoute.Profile.MaximumPromptTokens = 32_768
+			a.config.Limits.Tokens = storeRoute.Profile.MaximumPromptTokens
+		}
 		routePolicies = map[string]governed.RoutePolicy{"B": storeRoute}
 	}
 	var intentPolicies map[string]governed.RoutePolicy
-	chatTurns := ownedRuntime || platformRuntime || qwenDaily
+	chatTurns := !testStoreBudget && (ownedRuntime || platformRuntime || qwenDaily)
 	if chatTurns {
 		intentPolicies = map[string]governed.RoutePolicy{"B": fixtureChatIntentPolicy(policy)}
 	}
@@ -382,7 +400,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, app.attachSkillAuthoring(ctx, skills, repo, access))
 		require.NotNil(t, app.authoring)
 	}
-	if runStoreRoute {
+	if runStoreRoute || testStoreBudget {
 		require.Equal(t, "AVAILABLE", wm.(aiWorkbenchModule).StoreRouteReadiness(ctx, "B"))
 		require.Equal(t, "UNAVAILABLE", wm.(aiWorkbenchModule).StoreRouteReadiness(ctx, "A"))
 		require.NoError(t, storecenter.AutoMigrateStoreRepository(f.owner))
@@ -421,6 +439,98 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, e)
 		require.Equal(t, status, code, string(raw))
 		return raw
+	}
+	if testStoreBudget {
+		var created struct{ Conversation aiworkbench.Conversation }
+		body := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(body), 200), &created))
+		path := workbenchChatBase + "/" + created.Conversation.ID
+		owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+		identity, ok := authidentity.AuthenticatedIdentityFromContext(actor)
+		require.True(t, ok)
+		const question = storeRouteBudgetQuestion
+		const output = int64(64)
+		input := map[string]string{"content": question}
+		gateway := app.storeRoute.Gateway.(*workbenchStoreRouter)
+		route, err := gateway.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchStoreRoute})
+		require.NoError(t, err)
+		require.True(t, route.Profile.SupportsMiniTextAllocation())
+		whole, err := einorouter.Prepare(owner, identity.EffectiveMemberID, "preflight", question, aicapability.TextProfileSnapshot{Profile: route.Profile})
+		require.NoError(t, err)
+		prompt := whole.Quote.MaximumTokens - route.Profile.MaximumCompletionTokens
+		a.config.Limits.Tokens, a.config.Limits.ModelCalls = prompt+output, 1
+		ledgerBefore := snapshotOwnedChannelPointLedger(t, f.owner)
+		baselineCalls := calls.Load()
+		key := uuid.NewString()
+		result := call("POST", path+"/intent", key, input, 200)
+		require.Contains(t, string(result), `"state":"COMPLETE"`)
+		command, found, err := app.store.ReplayStoreRoute(actor, owner, created.Conversation.ID, key, identity.EffectiveMemberID, question)
+		require.NoError(t, err)
+		require.True(t, found)
+		snapshot, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+		require.NoError(t, err)
+		require.Equal(t, aicapability.MiniTextAllocationV1, snapshot.AllocationVersion)
+		fact, err := a.config.Ledger.ReadModelInvocation(ctx, "B", command.InvocationID)
+		require.NoError(t, err)
+		require.Equal(t, command.InputHash, fact.InputHash)
+		if ownedRuntime {
+			require.Equal(t, output, fact.MaximumCompletionTokens)
+		} else {
+			require.Equal(t, storeRoutePointOutput, fact.MaximumCompletionTokens)
+			require.Equal(t, route.StoreRouteSpendLimits.MaximumMicropoints, snapshot.Budget.PointsRemaining)
+			require.Equal(t, route.StoreRouteSpendLimits.MaximumCostMicros, snapshot.TaskBudget.CostMicros)
+			require.Greater(t, whole.Quote.MaximumCostMicros, snapshot.TaskBudget.CostMicros)
+		}
+		require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
+		require.Equal(t, baselineCalls+1, calls.Load())
+
+		// An unsent command frozen by the old worker remains at its original
+		// identity for the existing timeout recovery. It cannot be repriced.
+		legacyKey := uuid.NewString()
+		_, _, err = app.store.BeginStoreRoute(actor, owner, created.Conversation.ID, legacyKey, aiworkbench.StoreRouteRequest{
+			Content: question, MemberID: identity.EffectiveMemberID,
+			Prepare: func(invocation string) (aiworkbench.StoreRoutePrepared, error) {
+				bare := aicapability.TextProfileSnapshot{Profile: route.Profile}
+				prepared, err := einorouter.Prepare(owner, identity.EffectiveMemberID, invocation, question, bare)
+				if err != nil {
+					return aiworkbench.StoreRoutePrepared{}, err
+				}
+				wire, err := bare.Encode()
+				return aiworkbench.StoreRoutePrepared{InputHash: prepared.Quote.InputHash, ModelProfile: wire, ModelTimeout: route.Profile.DeadlineBound}, err
+			},
+		})
+		require.NoError(t, err)
+		legacy, found, err := app.store.ReplayStoreRoute(actor, owner, created.Conversation.ID, legacyKey, identity.EffectiveMemberID, question)
+		require.NoError(t, err)
+		require.True(t, found)
+		_, err = gateway.Decide(actor, legacy)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		exists, err := gateway.InvocationExists(ctx, legacy.InvocationID)
+		require.NoError(t, err)
+		require.False(t, exists)
+
+		staleKey := uuid.NewString()
+		admission, err := gateway.Admit(actor, owner, created.Conversation.ID, identity.EffectiveMemberID, question)
+		require.NoError(t, err)
+		_, _, err = app.store.BeginStoreRoute(actor, owner, created.Conversation.ID, staleKey, admission)
+		require.NoError(t, err)
+		a.config.Limits.Tokens = prompt
+		require.Contains(t, string(call("POST", path+"/intent", staleKey, input, 200)), "FAILED_BEFORE_DISPATCH")
+		require.JSONEq(t, string(result), string(call("POST", path+"/intent", key, input, 200)))
+		require.Contains(t, string(call("POST", path+"/intent", uuid.NewString(), input, 200)), "FAILED_BEFORE_DISPATCH")
+		require.Equal(t, baselineCalls+1, calls.Load())
+		overview := call("GET", path, "", nil, 200)
+		require.Contains(t, string(overview), `"currentStoreOverview"`)
+		require.Contains(t, string(overview), `"total":0`)
+		if ownedRuntime {
+			require.Equal(t, aicapability.ModelUsageOnly, fact.BillingMode)
+			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, f.owner))
+		} else {
+			settlement, err := a.points.InspectModelInvocationReservation(ctx, "B", command.InvocationID)
+			require.NoError(t, err)
+			require.Equal(t, "committed", settlement.State)
+		}
+		return
 	}
 	if turnBudgetFixture {
 		var created struct{ Conversation aiworkbench.Conversation }

@@ -175,6 +175,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	mode, lowOwnTitleBudget := strings.CutSuffix(mode, " low task budget")
 	mode, miniAllocation := strings.CutSuffix(mode, " mini budget allocation")
 	mode, turnBudgetFixture := strings.CutSuffix(mode, " turn budget")
+	mode, storeBudgetFixture := strings.CutSuffix(mode, " store route budget")
 	directOwnTitle := unifiedADK && mode == "own content default"
 	projectContentADK := mode == "own content chat qwen daily adk"
 	if projectContentADK {
@@ -334,7 +335,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 				var wire map[string]json.RawMessage
 				require.NoError(t, json.Unmarshal(raw, &wire))
 				require.JSONEq(t, `"gpt-5.4-mini-2026-03-17"`, string(wire["model"]))
-				if miniAllocation && strings.Contains(string(raw), miniAllocationFixtureGoal) || turnBudgetFixture {
+				if miniAllocation && strings.Contains(string(raw), miniAllocationFixtureGoal) || turnBudgetFixture || storeBudgetFixture {
 					var output int
 					require.NoError(t, json.Unmarshal(wire["max_completion_tokens"], &output))
 					require.Positive(t, output)
@@ -347,6 +348,9 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 				require.JSONEq(t, `false`, string(wire["store"]))
 			}
 			if strings.Contains(string(raw), "Classify the user's current question only") {
+				if storeBudgetFixture {
+					calls.Add(1)
+				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"id":"route-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":"{\"kind\":\"STORE_OVERVIEW\",\"status\":\"ALL_NON_DELETED\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`))
 				return
@@ -844,7 +848,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		planner.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
 		planner.Profile.MaximumInputBytes = 64 << 10
 		planner.Profile.MaximumCompletionTokens = 512
-		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, managedTemplate, platformRuntime)
+		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, managedTemplate, platformRuntime, storeBudgetFixture)
 	}
 	if chatTasks && fullRuntime && !miniRuntime {
 		planner := settings.ContentTextPolicies["B"]
@@ -852,7 +856,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		planner.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
 		planner.Profile.MaximumInputBytes = 128 << 10
 		planner.Profile.MaximumCompletionTokens = 4096
-		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, "", false)
+		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, "", false, false)
 	}
 	if strings.HasPrefix(mode, "own content chat qwen pilot") {
 		configureDescriptionPilotFixture(t, &settings, &calls, strings.HasSuffix(mode, "insufficient"))
@@ -1027,7 +1031,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		return
 	}
 	if chatTasks {
-		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf, qwenShared || sharedPlanning != nil, selectSharedPlanning, miniAllocation, turnBudgetFixture)
+		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf, qwenShared || sharedPlanning != nil, selectSharedPlanning, miniAllocation, turnBudgetFixture, storeBudgetFixture)
 		return
 	}
 	if strings.HasPrefix(mode, "own content ") {

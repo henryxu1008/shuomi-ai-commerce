@@ -260,10 +260,11 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if err := input.Profile.Validate(); err != nil {
 		return TextQuote{}, err
 	}
-	chatTurnBudget := input.Budget.AllocationVersion == MiniTextAllocationV1 &&
-		(input.Operation == OperationAIWorkbenchChatIntent || input.Operation == OperationAIWorkbenchSkillAuthoring)
+	miniIntentBudget := input.Budget.AllocationVersion == MiniTextAllocationV1 &&
+		(input.Operation == OperationAIWorkbenchChatIntent || input.Operation == OperationAIWorkbenchSkillAuthoring ||
+			input.Operation == OperationAIWorkbenchStoreRoute)
 	if input.TaskBudget != (TextTaskBudget{}) &&
-		(input.Operation != OperationAIWorkbenchChatPlan && !chatTurnBudget || input.Budget.Capacity.UsesEstimate() ||
+		(input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || input.Budget.Capacity.UsesEstimate() ||
 			!input.TaskBudget.ValidFor(input.Profile) || input.ChatTextSkill || input.Image != nil || len(input.Images) != 0) {
 		return TextQuote{}, ErrTextEnvelope
 	}

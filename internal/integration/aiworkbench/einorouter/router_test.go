@@ -26,7 +26,7 @@ func (f *controlledText) Generate(_ context.Context, _ aicapability.TextInputIde
 
 func TestControlledRouteOnlyUsesCurrentQuestionAndClosedOutput(t *testing.T) {
 	p := aicapability.ModelProfile{ClientName: "fixture", ProviderID: "fixture", AdapterKind: "openai-compatible", ModelID: "model-a", EndpointIdentityDigest: "endpoint", CredentialVersion: "credential", RoutingPolicyVersion: "route", AdapterPolicyVersion: "adapter", PromptVersion: PromptVersion, OutputSchemaVersion: SchemaVersion, UsageMappingVersion: "usage", CostPricingVersion: "price", Currency: "CNY", InputMicrosPerMillion: 1, OutputMicrosPerMillion: 1, MaximumPromptTokens: 10000, MaximumCompletionTokens: 500, MaximumInputBytes: 8192, MaximumOutputBytes: 4096, DeadlineBound: time.Minute, OfficialTariff: aicapability.OfficialModelTariff{UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: "price", FXVersion: "fx", Currency: "CNY", CNYMicrosPerCurrencyUnit: 1000000, Model: "model-a", Channel: "fixture", UsageVersion: "openai-text-v1", Rates: aicapability.OfficialModelRates{InputText: 1, OutputText: 1}}}
-	prepared, err := Prepare(aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}, "member", "invocation", "我有几个店铺", p)
+	prepared, err := Prepare(aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}, "member", "invocation", "我有几个店铺", aicapability.TextProfileSnapshot{Profile: p})
 	require.NoError(t, err)
 	require.Equal(t, aicapability.OperationAIWorkbenchStoreRoute, prepared.Identity.Operation)
 	require.Contains(t, prepared.Identity.Prompt, "我有几个店铺")

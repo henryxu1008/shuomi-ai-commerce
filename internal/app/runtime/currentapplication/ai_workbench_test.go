@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
 )
@@ -56,6 +57,7 @@ func TestStoreRoutePolicyNeedsItsOwnExplicitContract(t *testing.T) {
 	policy.Profile.ClientName = "chat"
 	policy.Profile.PromptVersion = "ai-workbench-chat-plan-v1"
 	policy.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
+	policy.Profile.MaximumPromptTokens = 4096
 	policy.Profile.MaximumCompletionTokens = 1024
 	policy.Profile.MaximumInputBytes = 128 << 10
 	policy.Profile.MaximumOutputBytes = 16 << 10
@@ -69,6 +71,25 @@ func TestStoreRoutePolicyNeedsItsOwnExplicitContract(t *testing.T) {
 	if err := w.validate(cfg); err != nil {
 		t.Fatal(err)
 	}
+	fixed := route
+	cfg.ProductAgent.Tokens = policy.Profile.MaximumPromptTokens + policy.Profile.MaximumCompletionTokens
+	fixed.Profile.MaximumPromptTokens++
+	w.StoreRouteTextPolicies["org"] = fixed
+	if err := w.validate(cfg); err == nil {
+		t.Fatal("fixed store route exceeds the configured task allowance")
+	}
+
+	route = fixed
+	route.AdmittedEndpointIdentityDigest = governed.EndpointIdentityDigest(aicapability.OfficialOpenAITextEndpoint)
+	route.Profile.ProviderID = "openai"
+	route.Profile.ModelID = aicapability.SingleImageMiniModel
+	route.Profile.AdapterPolicyVersion = aicapability.OpenAIMiniTextPolicy
+	route.Profile.UsageMappingVersion = "openai-text-v1"
+	w.StoreRouteTextPolicies["org"] = route
+	if err := w.validate(cfg); err != nil {
+		t.Fatalf("official Mini capacity should be allocated at request time: %v", err)
+	}
+
 	route.Profile.PromptVersion = policy.Profile.PromptVersion
 	w.StoreRouteTextPolicies["org"] = route
 	if err := w.validate(cfg); err == nil {

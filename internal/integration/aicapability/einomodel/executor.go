@@ -26,6 +26,7 @@ type QualifiedRoute struct {
 	ProjectSellingPointsReady     bool
 	TextCapacity                  aicapability.TextCapacityEvidence
 	strictProductPlanningBounds   aicapability.PlanningTokenBounds
+	StoreRouteSpendLimits         aicapability.StoreRouteSpendLimits
 	Profile                       aicapability.ModelProfile
 	Endpoint                      string
 	APIKey                        string
@@ -89,7 +90,7 @@ func dispatchContextActive(ctx context.Context) bool {
 	return !bounded || time.Now().Before(deadline)
 }
 
-func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIdentity) (QualifiedRoute, error) {
+func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIdentity, quote aicapability.TextQuote) (QualifiedRoute, error) {
 	if e == nil || e.Ledger == nil || e.Admission == nil || e.Resolve == nil || e.Authorize == nil || !dispatchContextActive(ctx) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
@@ -112,6 +113,12 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 	}
 	if input.Budget != (aicapability.TextBudgetRequest{}) && input.Budget.AllocationVersion != aicapability.MiniTextAllocationV1 &&
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if input.Operation == aicapability.OperationAIWorkbenchStoreRoute && input.Profile.SupportsMiniTextAllocation() &&
+		(input.Budget.AllocationVersion != aicapability.MiniTextAllocationV1 || !input.TaskBudget.Covers(quote) ||
+			input.Profile.BillingMode != aicapability.ModelUsageOnly &&
+				(route.CredentialOwner != credential.PlatformOwner || !route.StoreRouteSpendLimits.Covers(quote))) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	return route, nil
@@ -263,7 +270,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			panic(recovered) // The existing Eino recovery owner remains authoritative.
 		}
 	}()
-	route, err := e.admitted(ctx, input)
+	route, err := e.admitted(ctx, input, quote)
 	if err != nil {
 		diagnostic.emit(ctx, "admission", "rejected_before_claim")
 		return TextOutput{}, err
@@ -321,7 +328,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
 			return ErrNotDispatched
 		}
-		current, checkErr := e.admitted(ctx, input)
+		current, checkErr := e.admitted(ctx, input, quote)
 		if checkErr != nil || !sameRoute(route, current) {
 			return ErrNotDispatched
 		}
@@ -332,7 +339,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				return permitErr
 			}
 			if route.CredentialOwner != "" {
-				current, err := e.admitted(ctx, input)
+				current, err := e.admitted(ctx, input, quote)
 				if err != nil || !sameRoute(route, current) {
 					return ErrNotDispatched
 				}
@@ -342,7 +349,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			if err := e.AuthorizeInvocation(ctx, record); err != nil {
 				return ErrNotDispatched
 			}
-			current, err := e.admitted(ctx, input)
+			current, err := e.admitted(ctx, input, quote)
 			if err != nil || !sameRoute(route, current) {
 				return ErrNotDispatched
 			}

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/stretchr/testify/require"
 )
 
@@ -238,4 +239,56 @@ func TestOfficialMiniAllocatesWithinFrozenTextBudget(t *testing.T) {
 			require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
 		})
 	}
+}
+
+func TestOfficialMiniStoreRouteRechecksPlatformSpendAtHandoff(t *testing.T) {
+	const endpoint = aicapability.OfficialOpenAITextEndpoint
+	p := testTextProfile(endpoint)
+	p.ProviderID, p.ModelID, p.Currency = "openai", aicapability.SingleImageMiniModel, "CNY"
+	p.BillingMode = aicapability.ModelPlatformPoints
+	p.ConnectionID = aicapability.ScopedCommandID("uc-", "fixture", "org", "actor", "store-route")
+	p.AdapterPolicyVersion, p.UsageMappingVersion = OpenAIMiniTextAdapterPolicy, "openai-text-v1"
+	p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.OfficialOpenAIChannel
+	input := aicapability.TextInputIdentity{
+		OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: aicapability.OperationAIWorkbenchStoreRoute,
+		InvocationID: "store-route", System: "system", Prompt: "prompt", Profile: p,
+	}
+	whole, err := aicapability.QuoteText(input)
+	require.NoError(t, err)
+	input.TaskBudget = aicapability.TextTaskBudget{Tokens: whole.MaximumTokens, CostMicros: whole.MaximumCostMicros, ModelCalls: 1, Currency: p.Currency}
+	input.Budget = aicapability.MiniTextBudget(p, input.TaskBudget.Tokens, input.TaskBudget.CostMicros, 1, 1_000_000)
+	quote, err := aicapability.QuoteText(input)
+	require.NoError(t, err)
+
+	route := QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: p, Endpoint: endpoint, APIKey: "fixture-only"}
+	route.StoreRouteSpendLimits.MaximumCostMicros = quote.MaximumCostMicros
+	ledger, sends := &recordingLedger{}, 0
+	executor := &Executor{
+		Ledger: ledger, Admission: NewBoundedAdmission(),
+		Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
+		Resolve:   func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) { return route, nil },
+		BaseTransport: imageFixtureTransport(func(*http.Request) (*http.Response, error) {
+			sends++
+			return singleImageResponse(), nil
+		}),
+	}
+	_, err = executor.GenerateWithGate(context.Background(), input, quote, nil, func(context.Context) (func(), error) {
+		require.True(t, ledger.reserved, "zero extra point cap allows the original admission")
+		route.StoreRouteSpendLimits.MaximumMicropoints = quote.EffectiveBudget.MaximumMicropoints - 1
+		return nil, nil
+	})
+	require.ErrorIs(t, err, ErrNoDispatchReleased)
+	require.Zero(t, sends)
+	require.Len(t, ledger.records, 2)
+	require.Equal(t, quote.InputHash, ledger.records[1].InputHash)
+	require.Equal(t, aicapability.InvocationFailed, ledger.records[1].Outcome)
+
+	input.InvocationID = "cost-cut-before-claim"
+	executor.Ledger = &recordingLedger{}
+	route.StoreRouteSpendLimits.MaximumMicropoints = 0
+	route.StoreRouteSpendLimits.MaximumCostMicros--
+	_, err = executor.Generate(context.Background(), input, quote, nil)
+	require.ErrorIs(t, err, ErrNotDispatched)
+	require.Empty(t, executor.Ledger.(*recordingLedger).records)
+	require.Zero(t, sends)
 }
