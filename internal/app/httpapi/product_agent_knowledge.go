@@ -349,6 +349,8 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		quoteErr = a.model.QuoteInitialSingleSourceSellingPoints(ctx, modelInput, preview.sellingPointEvidence)
 	case preview.checkInitialPoints:
 		quoteErr = a.checkWorkbenchDescriptionPoints(ctx, identity, binding, modelInput)
+	case request.RuntimeVersion == agent.RuntimeADKFixedReadV2:
+		quoteErr = a.model.CheckInitialDirectTitleQuote(ctx, modelInput)
 	default:
 		_, quoteErr = a.model.Quote(ctx, modelInput)
 	}

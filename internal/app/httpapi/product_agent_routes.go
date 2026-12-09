@@ -302,7 +302,7 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 					} else if err == nil {
 						var attempted bool
 						runtime := a.runtime
-						if request.RuntimeVersion == agent.RuntimeADKFixedReadV1 {
+						if request.RuntimeVersion.UsesFixedReadADK() {
 							runtime = a.directOwnTitle
 						}
 						record, attempted, err = runtime.StartWithClaimAttempt(ctx, request)
@@ -331,7 +331,7 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 					err = agent.ErrUnavailable // Scoped results and actions use their original Task and Review.
 				}
 				if err == nil && spec.action == "resume" {
-					if !currentAgentRequest(record.State) || record.State.Request.RuntimeVersion == agent.RuntimeADKFixedReadV1 {
+					if !currentAgentRequest(record.State) || record.State.Request.RuntimeVersion.UsesFixedReadADK() {
 						writeProductAgentRunError(c, agent.ErrConflict, true)
 						return
 					}
