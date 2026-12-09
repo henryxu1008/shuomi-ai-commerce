@@ -1,6 +1,6 @@
 # Chat 来源消息与单商品刊登关联
 
-**Design Basis · Independent Architecture · NOT_READY。** 依据 #1842 用户选择及 [前次源码结论](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1842#issuecomment-7545881519)，代码基线为 main `6d51e9acfe5d98739ddcb3a97405e947d1b461b0`。范围是已有单商品流程的消息入口、关联记录与私有会话投影。沿用[原 Shopify 发布合同](chat-shopify-channel-publication-candidate.md)、[Workbench 会话合同](../workbench/ai-workbench-conversation-runtime.md)及[现行界面决定](../../../product/final-ui-ia-authority.md)。本阶段仅设计和独立复核。
+**Design Basis · Independent Architecture · IMPLEMENTATION_READY。 [固定设计复核](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1842#issuecomment-7550086436)。** 依据 #1842 用户选择及 [前次源码结论](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1842#issuecomment-7545881519)，代码基线为 main `6d51e9acfe5d98739ddcb3a97405e947d1b461b0`。范围是已有单商品流程的消息入口、关联记录与私有会话投影。沿用[原 Shopify 发布合同](chat-shopify-channel-publication-candidate.md)、[Workbench 会话合同](../workbench/ai-workbench-conversation-runtime.md)及[现行界面决定](../../../product/final-ui-ia-authority.md)。本阶段仅设计和独立复核。
 
 ## 用户操作与事实归属
 
