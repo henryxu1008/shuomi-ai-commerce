@@ -92,7 +92,7 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 }
 
 func (a *productAgentApplication) directContentRoute(ctx context.Context, organization string) (aicapability.ModelProfile, aicapability.TextCapacityEvidence, error) {
-	if a == nil || a.selectTitleProfile == nil {
+	if a == nil || a.selectTitleProfile == nil || a.bailianContentPreRead == nil {
 		return aicapability.ModelProfile{}, aicapability.TextCapacityEvidence{}, aiworkbench.ErrUnavailable
 	}
 	base, err := a.selectTitleProfile(ctx, organization)
