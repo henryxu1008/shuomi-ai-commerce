@@ -78,6 +78,13 @@ func TestInstallMessageListingsPreservesRetainedWorkbench(t *testing.T) {
 	require.NoError(t, db.Exec("GRANT SELECT ON "+stages+" TO PUBLIC").Error)
 	require.Error(t, InstallMessageListings(ctx, db, role, target))
 	require.NoError(t, db.Exec("REVOKE SELECT ON "+stages+" FROM PUBLIC").Error)
+	require.NoError(t, db.Exec("CREATE COLLATION ai_workbench.fixture_member_case_fold (provider=icu, locale='und-u-ks-level2', deterministic=false)").Error)
+	require.NoError(t, db.Exec("ALTER TABLE "+bindings+" ALTER COLUMN member_id TYPE text COLLATE ai_workbench.fixture_member_case_fold").Error)
+	var foldedIdentityMatches bool
+	require.NoError(t, db.Raw("SELECT count(*)=1 FROM "+bindings+" WHERE member_id='MEMBER-A'").Scan(&foldedIdentityMatches).Error)
+	require.True(t, foldedIdentityMatches)
+	require.Error(t, InstallMessageListings(ctx, db, role, target), "member identity must retain its original equality")
+	require.NoError(t, db.Exec("ALTER TABLE "+bindings+" ALTER COLUMN member_id TYPE text COLLATE pg_catalog.\"default\"").Error)
 	require.NoError(t, db.Exec("ALTER TABLE "+stages+" ADD CHECK (true)").Error)
 	require.Error(t, InstallMessageListings(ctx, db, role, target))
 }
