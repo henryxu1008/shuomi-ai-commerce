@@ -44,7 +44,7 @@ func CanonicalTextFromInspection(raw json.RawMessage) (json.RawMessage, error) {
 // CanonicalSellingPointSources returns the Detail IDs in an audited text
 // projection for the exact frozen product, version and publication.
 func CanonicalSellingPointSources(raw json.RawMessage, binding agent.Binding) (map[string]bool, error) {
-	observation, err := boundSellingPointEvidence(raw, binding)
+	observation, err := boundCanonicalEvidence(raw, binding)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ func SingleCanonicalSellingPointSource(raw json.RawMessage, binding agent.Bindin
 // CanonicalSellingPointSourceShape reports source records for the exact frozen
 // product, and returns its usable source ID only when there is one record.
 func CanonicalSellingPointSourceShape(raw json.RawMessage, binding agent.Binding) (string, int, error) {
-	observation, err := boundSellingPointEvidence(raw, binding)
+	observation, err := boundCanonicalEvidence(raw, binding)
 	if err != nil {
 		return "", 0, err
 	}
@@ -78,7 +78,14 @@ func CanonicalSellingPointSourceShape(raw json.RawMessage, binding agent.Binding
 	return observation.Snapshot.Sources[0].Detail, count, nil
 }
 
-func boundSellingPointEvidence(raw json.RawMessage, binding agent.Binding) (canonicalinspect.Output, error) {
+// ValidateCanonicalEvidenceBinding checks the canonical read's exact product,
+// version and publication using the same boundary as the citation readers.
+func ValidateCanonicalEvidenceBinding(raw json.RawMessage, binding agent.Binding) error {
+	_, err := boundCanonicalEvidence(raw, binding)
+	return err
+}
+
+func boundCanonicalEvidence(raw json.RawMessage, binding agent.Binding) (canonicalinspect.Output, error) {
 	var observation canonicalinspect.Output
 	if json.Unmarshal(raw, &observation) != nil || observation.ProductKey != binding.ProductKey ||
 		observation.CatalogVersion != binding.CatalogVersion || observation.CatalogPublicationID != binding.PublicationID {

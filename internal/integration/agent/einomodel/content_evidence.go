@@ -7,7 +7,6 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing/tools/sourceevidenceinspect"
@@ -75,9 +74,7 @@ func projectDirectTitleSourceDiagnostics(binding agent.Binding, history []agent.
 		}
 	}
 
-	var canonical canonicalinspect.Output
-	if json.Unmarshal(history[0].Output, &canonical) != nil || canonical.ProductKey != binding.ProductKey ||
-		canonical.CatalogVersion != binding.CatalogVersion || canonical.CatalogPublicationID != binding.PublicationID {
+	if err := contentagent.ValidateCanonicalEvidenceBinding(history[0].Output, binding); err != nil {
 		return agent.ErrInvalid
 	}
 
