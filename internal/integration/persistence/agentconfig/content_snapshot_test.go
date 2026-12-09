@@ -75,4 +75,30 @@ func TestContentConfigurationReplayBindsLanguageAndFieldSet(t *testing.T) {
 	_, acquired, err := guard.Claim(ctx, agent.Record{State: agent.State{Scope: scope, Request: request}}, 0)
 	require.ErrorIs(t, err, agentconfig.ErrUnavailable)
 	require.False(t, acquired)
+
+	direct := start
+	direct.Request.Key = uuid.NewString()
+	direct.Request.Binding.ContextKind = "own_product"
+	direct.Request.ContentSelection = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
+	oldDirect, err := store.Prepare(ctx, direct)
+	require.NoError(t, err)
+	require.Empty(t, oldDirect.Request.RuntimeVersion)
+
+	upgraded := store.WithUnifiedADK()
+	oldReplay, err := upgraded.Prepare(ctx, direct)
+	require.NoError(t, err)
+	require.Equal(t, oldDirect, oldReplay, "a snapshot without a Run keeps its original digest, version and limits")
+
+	direct.Request.Key = uuid.NewString()
+	newDirect, err := upgraded.Prepare(ctx, direct)
+	require.NoError(t, err)
+	require.Equal(t, agent.RuntimeADKFixedReadV1, newDirect.Request.RuntimeVersion)
+	require.Equal(t, 1, newDirect.Request.Limits.ModelCalls)
+	restarted, err := store.Prepare(ctx, direct)
+	require.NoError(t, err)
+	require.Equal(t, newDirect, restarted, "disabling new ADK admission does not change an existing snapshot")
+	changed := direct
+	changed.Request.ContentSelection.TargetLanguage = "de"
+	_, err = upgraded.Prepare(ctx, changed)
+	require.ErrorIs(t, err, agentconfig.ErrConflict)
 }

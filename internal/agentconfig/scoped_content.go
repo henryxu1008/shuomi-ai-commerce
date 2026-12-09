@@ -107,6 +107,13 @@ func UsesFixedContentPreRead(request agent.Request) bool {
 			request.SkillVersionRef.Absent() && request.ScheduledSource.Absent()
 }
 
+func DirectOwnTitleADKEligible(request agent.Request) bool {
+	return request.Binding.ContextKind == "own_product" && request.Binding.TargetPlatform == "product" &&
+		request.ContentSelection.TitleOnly() && request.WorkbenchContextRef.Absent() && request.GoalSummary == "" &&
+		request.ScheduledSource.Absent() && request.SkillVersionRef.Absent() && !request.ScriptSelected() &&
+		ValidContentPrompt(request.PromptVersion, request.WorkbenchContextRef)
+}
+
 // ProjectContentADKEligible narrows the admitted read-first path to the A1
 // contract. The caller supplies a managed project admission and the Store
 // enforces the original mode at the snapshot boundary.

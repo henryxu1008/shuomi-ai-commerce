@@ -69,6 +69,10 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 		s.stop(agent.StopContentInputLimit)
 		return
 	}
+	if errors.Is(err, agent.ErrContentQuoteLimit) {
+		s.stop(agent.StopCost)
+		return
+	}
 	if err != nil {
 		s.stop(agent.StopDependency)
 		return

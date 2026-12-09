@@ -208,6 +208,7 @@ type TextInputIdentity struct {
 	Prompt           string
 	Profile          ModelProfile
 	Budget           TextBudgetRequest  `json:"-"`
+	TaskBudget       TextTaskBudget     `json:"-"`
 	Image            *SingleImageInput  `json:",omitempty"`
 	Images           []SingleImageInput `json:",omitempty"`
 	// Set by Workbench for a verified personal text skill on the ChatPlan route.
@@ -258,6 +259,11 @@ func (q TextQuote) ObservedReferenceCost(p ModelProfile, promptTokens, completio
 func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if err := input.Profile.Validate(); err != nil {
 		return TextQuote{}, err
+	}
+	if input.TaskBudget != (TextTaskBudget{}) &&
+		(input.Operation != OperationAIWorkbenchChatPlan || input.Budget.Capacity.UsesEstimate() ||
+			!input.TaskBudget.ValidFor(input.Profile) || input.ChatTextSkill || input.Image != nil || len(input.Images) != 0) {
+		return TextQuote{}, ErrTextEnvelope
 	}
 	if !validTextFact(input.OrganizationID, 128) ||
 		!validTextFact(input.ActorID, 128) || !validTextFact(input.MemberID, 128) ||
@@ -405,7 +411,11 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		wireBound += base64.StdEncoding.EncodedLen(image.ByteLength) + len("data:"+image.MediaType+";base64,")
 	}
 	if input.Budget != (TextBudgetRequest{}) {
-		return quoteDynamicText(input, profileDigest, wire, wireBound-len(wire)-framingBytes)
+		quote, err := quoteDynamicText(input, profileDigest, wire, wireBound-len(wire)-framingBytes)
+		if err != nil {
+			return TextQuote{}, err
+		}
+		return bindTextTaskBudget(quote, input.TaskBudget)
 	}
 	if wireBound > input.Profile.MaximumInputBytes || promptBound > input.Profile.MaximumPromptTokens {
 		return TextQuote{}, ErrTextInputLimit
@@ -419,5 +429,24 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			return TextQuote{}, err
 		}
 	}
+	return bindTextTaskBudget(quote, input.TaskBudget)
+}
+
+func bindTextTaskBudget(quote TextQuote, budget TextTaskBudget) (TextQuote, error) {
+	if budget == (TextTaskBudget{}) {
+		return quote, nil
+	}
+	if !budget.Covers(quote) {
+		return TextQuote{}, ErrTextBudgetInsufficient
+	}
+	envelope, err := json.Marshal(struct {
+		Version, InputHash string
+		Budget             TextTaskBudget
+	}{WorkbenchTaskBudgetVersion, quote.InputHash, budget})
+	if err != nil {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	digest := sha256.Sum256(envelope)
+	quote.InputHash = hex.EncodeToString(digest[:])
 	return quote, nil
 }

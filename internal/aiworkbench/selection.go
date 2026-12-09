@@ -4,6 +4,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"strconv"
 )
@@ -98,21 +99,32 @@ func (p ExecutionProposal) validCapability(readingRecordedTask bool) bool {
 	return false
 }
 func (p ExecutionProposal) MatchesRequest(r agent.Request) bool {
-	return p.matchesRequest(r, false)
+	return p.matchesRequest(r, false, false)
 }
 
-// MatchesRecordedRequest also recognizes the original content agent version
-// when reading an already saved task and its immutable execution request.
-func (p ExecutionProposal) MatchesRecordedRequest(r agent.Request) bool {
-	return p.matchesRequest(r, true)
+// MatchesTaskRequest receives the domain fields projected from an immutable
+// task row. Proposal admission has already bounded the stored request.
+func (p ExecutionProposal) MatchesTaskRequest(r agent.Request, historical bool) bool {
+	return p.matchesRequest(r, historical, true)
 }
 
-func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask bool) bool {
+func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask, taskFields bool) bool {
 	if !p.validCapability(readingRecordedTask) {
 		return false
 	}
 	if p.Kind == ContentTaskKind {
-		return r.Binding.ContextKind == p.ContextKind && r.ContentSelection == p.ContentSelection && r.Limits == p.ExecutionLimits && r.PolicyVersion == reviewproposal.ContentPolicyVersion && agentconfig.ValidContentPrompt(r.PromptVersion, r.WorkbenchContextRef)
+		matchesLimits := p.ExecutionLimits == r.Limits
+		if r.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion {
+			if !r.ScheduledSource.Absent() || !r.WorkbenchContextRef.Valid() {
+				return false
+			}
+			if !taskFields {
+				matchesLimits = r.WorkbenchContextRef == p.WorkbenchContextRef && p.MatchesExecutionLimits(r.Limits, r.BudgetVersion)
+			}
+		}
+		return r.Binding.ContextKind == p.ContextKind && r.ContentSelection == p.ContentSelection &&
+			matchesLimits &&
+			r.PolicyVersion == reviewproposal.ContentPolicyVersion && agentconfig.ValidContentPrompt(r.PromptVersion, r.WorkbenchContextRef)
 	}
 	prompt := "product-title-agent-v1"
 	if !r.ContextSnapshotRef.Absent() {
@@ -125,6 +137,17 @@ func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask b
 		}
 	}
 	return r.Binding.ContextKind == "acquisition" && r.ContentSelection.Absent() && r.PolicyVersion == "title-review-v1" && r.PromptVersion == prompt
+}
+
+func (p ExecutionProposal) MatchesExecutionLimits(limits agent.Limits, budgetVersion string) bool {
+	if budgetVersion != aicapability.WorkbenchTaskBudgetVersion {
+		return p.ExecutionLimits == limits
+	}
+	baseline := p.ExecutionLimits
+	return p.WorkbenchContextRef.Valid() && limits.Valid() && limits.Currency == baseline.Currency &&
+		limits.Steps <= baseline.Steps && limits.Runtime <= baseline.Runtime &&
+		limits.ModelCalls < baseline.ModelCalls && limits.Tokens <= baseline.Tokens &&
+		limits.CostMicros <= baseline.CostMicros
 }
 
 func reviewableFields(r agent.Request, c reviewproposal.Candidate) bool {

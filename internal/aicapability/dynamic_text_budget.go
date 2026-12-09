@@ -80,6 +80,32 @@ const estimatedTextBudgetVersion = "responses-estimated-text-v1"
 
 // AuthorizedTextBudgetVersion freezes a business start using current server-side allowance.
 const AuthorizedTextBudgetVersion = "responses-authorized-budget-v1"
+
+const WorkbenchTaskBudgetVersion = "workbench-text-task-budget-v1"
+
+// TextTaskBudget bounds a Workbench task independently of its first call's
+// pricing and capacity evidence. Usage-only channels have no monetary bound.
+type TextTaskBudget struct {
+	Tokens, CostMicros int64
+	ModelCalls         int
+	Currency           string
+}
+
+func (b TextTaskBudget) ValidFor(p ModelProfile) bool {
+	if b.Tokens <= 0 || b.ModelCalls <= 0 || b.Currency != p.Currency {
+		return false
+	}
+	if p.BillingMode == ModelUsageOnly {
+		return b.Currency == "" && b.CostMicros == 0
+	}
+	return b.Currency != "" && b.CostMicros > 0
+}
+
+func (b TextTaskBudget) Covers(q TextQuote) bool {
+	return b.ModelCalls > 0 && q.Currency == b.Currency && q.MaximumTokens > 0 &&
+		q.MaximumTokens <= b.Tokens && q.MaximumCostMicros >= 0 && q.MaximumCostMicros <= b.CostMicros
+}
+
 const TextEstimatedUsageExceededCode = "estimated_text_usage_exceeds_capacity"
 
 // TextEstimatePolicy qualifies a specific Responses publication for managed
@@ -139,13 +165,14 @@ type TextProfileSnapshot struct {
 	Profile              ModelProfile
 	Capacity             TextCapacityEvidence `json:",omitzero"`
 	Budget               TextBudgetRequest    `json:",omitzero"`
+	TaskBudget           TextTaskBudget       `json:",omitzero"`
 	EstimateApproval     string               `json:",omitempty"`
 	EstimatedMicropoints int64                `json:",omitempty"`
 	MaximumMicropoints   int64                `json:",omitempty"`
 }
 
 func (s TextProfileSnapshot) Encode() ([]byte, error) {
-	if s.Capacity == (TextCapacityEvidence{}) && s.Budget == (TextBudgetRequest{}) {
+	if s.Capacity == (TextCapacityEvidence{}) && s.Budget == (TextBudgetRequest{}) && s.TaskBudget == (TextTaskBudget{}) {
 		if s.EstimateApproval != "" || s.EstimatedMicropoints != 0 || s.MaximumMicropoints != 0 {
 			return nil, ErrTextProfile
 		}
@@ -176,6 +203,13 @@ func DecodeTextProfileSnapshot(raw []byte) (TextProfileSnapshot, error) {
 }
 
 func (s TextProfileSnapshot) valid() bool {
+	if s.TaskBudget != (TextTaskBudget{}) {
+		return s.Version == WorkbenchTaskBudgetVersion && s.Profile.Validate() == nil &&
+			s.TaskBudget.ValidFor(s.Profile) && s.Capacity == (TextCapacityEvidence{}) &&
+			s.EstimateApproval == "" && s.EstimatedMicropoints == 0 && s.MaximumMicropoints == 0 &&
+			!s.Budget.Capacity.UsesEstimate() &&
+			(s.Budget == (TextBudgetRequest{}) || s.Budget.Capacity.MatchesProfile(s.Profile))
+	}
 	return s.Version == s.contractVersion() && s.Profile.Validate() == nil &&
 		(s.Version != AuthorizedTextBudgetVersion || len(s.EstimateApproval) == 64) &&
 		(s.EstimateApproval == "" || (s.Version == estimatedTextBudgetVersion || s.Version == AuthorizedTextBudgetVersion) && len(s.EstimateApproval) == 64) &&
@@ -186,6 +220,9 @@ func (s TextProfileSnapshot) valid() bool {
 }
 
 func (s TextProfileSnapshot) contractVersion() string {
+	if s.TaskBudget != (TextTaskBudget{}) {
+		return WorkbenchTaskBudgetVersion
+	}
 	if s.Capacity.UsesEstimate() || s.Budget.Capacity.UsesEstimate() {
 		if s.Version == AuthorizedTextBudgetVersion {
 			return AuthorizedTextBudgetVersion

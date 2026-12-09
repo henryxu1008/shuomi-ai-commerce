@@ -76,6 +76,26 @@ func TestGovernedTextQuoteBindsCompleteInputAndReservesCeiling(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestPlanningQuoteBindsFrozenTaskBudget(t *testing.T) {
+	profile := testTextProfile()
+	input := TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: OperationAIWorkbenchChatPlan,
+		System: "system", Prompt: "prompt", Profile: profile}
+	original, err := QuoteText(input)
+	require.NoError(t, err)
+	input.TaskBudget = TextTaskBudget{Tokens: original.MaximumTokens, CostMicros: original.MaximumCostMicros, Currency: profile.Currency, ModelCalls: 2}
+	frozen, err := QuoteText(input)
+	require.NoError(t, err)
+	require.NotEqual(t, original.InputHash, frozen.InputHash)
+	require.Equal(t, original.MaximumTokens, frozen.MaximumTokens)
+	input.TaskBudget.ModelCalls++
+	changed, err := QuoteText(input)
+	require.NoError(t, err)
+	require.NotEqual(t, frozen.InputHash, changed.InputHash)
+	input.TaskBudget.Tokens--
+	_, err = QuoteText(input)
+	require.ErrorIs(t, err, ErrTextBudgetInsufficient)
+}
+
 func TestChatTextSkillQuoteUsesModelInputWithinExistingProfile(t *testing.T) {
 	profile := testTextProfile()
 	profile.MaximumPromptTokens = 4096

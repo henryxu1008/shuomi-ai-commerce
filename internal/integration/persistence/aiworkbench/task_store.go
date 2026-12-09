@@ -404,8 +404,5 @@ func taskRequestMatchesRow(row taskRow, r agent.Request, readingRecordedTask boo
 		p.ContentSelection = r.ContentSelection
 		p.ExecutionLimits = r.Limits
 	}
-	if readingRecordedTask {
-		return p.MatchesRecordedRequest(r)
-	}
-	return p.MatchesRequest(r)
+	return p.MatchesTaskRequest(r, readingRecordedTask)
 }

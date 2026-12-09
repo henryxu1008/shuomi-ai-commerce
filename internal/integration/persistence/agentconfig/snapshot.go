@@ -143,6 +143,12 @@ func validStoredTextConfiguration(v agentconfig.Snapshot) bool {
 		if !unifiedADKConfiguration(v.AgentID, v.AgentVersion, v.ImageAnalysis) {
 			return false
 		}
+	case agent.RuntimeADKFixedReadV1:
+		if v.AgentID != agentconfig.ContentAgentID || v.AgentVersion != agentconfig.ContentAgentVersion ||
+			v.ImageAnalysis != nil || v.Template != nil || v.KnowledgeBaseID != "" ||
+			v.Request.Limits.ModelCalls != 1 || !agentconfig.DirectOwnTitleADKEligible(v.Request) {
+			return false
+		}
 	default:
 		return false
 	}
@@ -314,6 +320,11 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		request.ModeSnapshotRef = mode.Ref()
 		if s.admitUnifiedADK && unifiedADKConfiguration(c.AgentID, c.AgentVersion, c.ImageAnalysis) {
 			request.RuntimeVersion = agent.RuntimeADKV2
+			if c.AgentID == agentconfig.ContentAgentID && mode.Mode == agent.ModeDefault &&
+				c.Template == nil && c.KnowledgeBaseID == "" && agentconfig.DirectOwnTitleADKEligible(request) {
+				request.RuntimeVersion = agent.RuntimeADKFixedReadV1
+				request.Limits.ModelCalls = 1
+			}
 		} else if c.AdmitProjectContentADK && c.AgentID == agentconfig.ContentAgentID && mode.Mode == agent.ModeDefault &&
 			agentconfig.ProjectContentADKEligible(request) {
 			request.RuntimeVersion = agent.RuntimeADKV1

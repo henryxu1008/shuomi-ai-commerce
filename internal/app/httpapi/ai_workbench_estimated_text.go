@@ -15,6 +15,46 @@ import (
 
 var errRetiredSellingPointsPlan = fmt.Errorf("retired project selling points plan: %w", aiworkbench.ErrProposalStale)
 
+func workbenchTextTaskBudgetScope(frozen *aiworkbench.FrozenScope, work aiworkbench.WorkScope, projectStep bool) bool {
+	if frozen == nil || work.TaskSelection == nil || work.TemplateID != "" || work.KnowledgeBaseID != "" ||
+		work.ShortDescriptionPilot || work.TextSkill != nil || len(work.ChatImages) != 0 {
+		return false
+	}
+	selection := work.TaskSelection.Parameters
+	if einoplanner.IsGeneralScopeWithoutStore(frozen) {
+		return selection.TitleOnly() || selection.DescriptionOnly()
+	}
+	return projectStep && (selection.TitleOnly() || einoplanner.SupportsProjectSellingPointsPlanning(frozen, work))
+}
+
+func textTaskBudget(limits agent.Limits, profile aicapability.ModelProfile) aicapability.TextTaskBudget {
+	budget := aicapability.TextTaskBudget{Tokens: limits.Tokens, CostMicros: limits.CostMicros, ModelCalls: limits.ModelCalls, Currency: limits.Currency}
+	if profile.BillingMode == aicapability.ModelUsageOnly {
+		budget.CostMicros, budget.Currency = 0, ""
+	}
+	return budget
+}
+
+// Legacy unsent work in the adopted scopes must not replay with an independent
+// per-stage budget. Managed project provenance is a persisted binding, not a
+// check of whether the project is still in its planning state.
+func (a *aiWorkbenchApplication) checkPlanningTaskContract(ctx context.Context, command aiworkbench.PlanningCommand, planned aicapability.TextProfileSnapshot) error {
+	if planned.Version == aicapability.WorkbenchTaskBudgetVersion || planned.Budget.Capacity.UsesEstimate() ||
+		!workbenchTextTaskBudgetScope(command.FrozenScope, command.WorkScope, true) {
+		return nil
+	}
+	if command.FrozenScope.Scope.Kind == "project" {
+		_, managed, err := a.store.ProjectStepForConversation(ctx, command.Scope, command.ConversationID)
+		if err != nil {
+			return err
+		}
+		if !managed {
+			return nil
+		}
+	}
+	return aiworkbench.ErrProposalStale
+}
+
 // These scopes previously accepted an estimate-only first request. A new
 // command must express the current action even when today's route is fixed-price.
 func authorizedBudgetStartRequired(frozen *aiworkbench.FrozenScope, work aiworkbench.WorkScope, projectStep bool) bool {
@@ -43,58 +83,96 @@ func (a *aiWorkbenchApplication) readPlanningBudget(ctx context.Context, owner a
 	return command, planned, nil
 }
 
-func (a *aiWorkbenchApplication) proposalGenerationLimits(ctx context.Context, p aiworkbench.ExecutionProposal) (agent.Limits, error) {
+func (a *aiWorkbenchApplication) proposalGenerationLimits(ctx context.Context, p aiworkbench.ExecutionProposal) (agent.Limits, string, error) {
 	if p.WorkbenchContextRef.Absent() {
-		return a.agent.config.Limits, nil
+		return a.agent.config.Limits, "", nil
 	}
 	command, planned, err := a.readPlanningBudget(ctx, p.Scope, p.WorkbenchContextRef)
 	if err != nil {
-		return agent.Limits{}, err
+		return agent.Limits{}, "", err
 	}
 	if planned.Profile.IsRetiredProjectSellingPointsPlan() {
-		return agent.Limits{}, errRetiredSellingPointsPlan
+		return agent.Limits{}, "", errRetiredSellingPointsPlan
 	}
-	return a.agent.generationLimitsAfterPlanning(ctx, command, planned)
+	if scheduledExecutionContext(ctx) {
+		return p.ExecutionLimits, "", nil
+	}
+	if err = a.checkPlanningTaskContract(ctx, command, planned); err != nil {
+		return agent.Limits{}, "", err
+	}
+	limits, err := a.agent.generationLimitsAfterPlanning(ctx, command, planned)
+	return limits, planned.Version, err
 }
 
 func (a *productAgentApplication) generationLimitsAfterPlanning(ctx context.Context, command aiworkbench.PlanningCommand, planned aicapability.TextProfileSnapshot) (agent.Limits, error) {
 	limits := a.config.Limits
-	if !planned.Budget.Capacity.UsesEstimate() {
+	estimated := planned.Budget.Capacity.UsesEstimate()
+	shared := planned.Version == aicapability.WorkbenchTaskBudgetVersion
+	if !estimated && !shared {
 		return limits, nil
 	}
-	if planned.Version != aicapability.AuthorizedTextBudgetVersion || a.config.Ledger == nil || a.points == nil {
+	if a.config.Ledger == nil || estimated && planned.Version != aicapability.AuthorizedTextBudgetVersion {
 		return agent.Limits{}, aiworkbench.ErrUnavailable
 	}
 	fact, err := a.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.PlannerInvocationID)
+	usageOnly := planned.Profile.BillingMode == aicapability.ModelUsageOnly
 	if err != nil || fact.InvocationID != command.PlannerInvocationID || fact.TenantID != command.Scope.OrganizationID ||
 		fact.UserID != command.Scope.ActorID || fact.MemberID != command.MemberID || fact.InputHash != command.InputHash ||
-		fact.Operation != aicapability.OperationAIWorkbenchChatPlan || fact.BillingMode != aicapability.ModelPlatformPoints ||
-		fact.TextEstimate.Capacity != planned.Budget.Capacity || fact.Outcome != aicapability.InvocationSucceeded ||
-		!fact.UsageKnown || !fact.EstimatedCostKnown || fact.TotalTokens <= 0 || fact.EstimatedCostMicros < 0 ||
-		fact.Currency != limits.Currency || fact.Currency != planned.Profile.Currency {
+		fact.Operation != aicapability.OperationAIWorkbenchChatPlan || (fact.BillingMode == aicapability.ModelUsageOnly) != usageOnly ||
+		estimated && fact.TextEstimate.Capacity != planned.Budget.Capacity || fact.Outcome != aicapability.InvocationSucceeded ||
+		!fact.UsageKnown || fact.TotalTokens < 0 || fact.Currency != planned.Profile.Currency {
+		return agent.Limits{}, aiworkbench.ErrUnavailable
+	}
+	if usageOnly {
+		if !shared || fact.EstimatedCostKnown || fact.EstimatedCostMicros != 0 {
+			return agent.Limits{}, aiworkbench.ErrUnavailable
+		}
+		return remainingWorkbenchGenerationLimits(limits, planned.TaskBudget, fact)
+	}
+	if a.points == nil || fact.TotalTokens == 0 || !fact.EstimatedCostKnown || fact.EstimatedCostMicros < 0 || fact.Currency != limits.Currency {
 		return agent.Limits{}, aiworkbench.ErrUnavailable
 	}
 	// A terminal provider fact can precede Resource settlement. Retain any open
 	// hold and stop generation until the original owner confirms settlement.
 	reservation, err := a.points.InspectModelInvocationReservation(ctx, command.Scope.OrganizationID, command.PlannerInvocationID)
 	if err != nil || reservation.OrganizationID != fact.TenantID || reservation.InvocationID != fact.InvocationID ||
-		reservation.MemberID != fact.MemberID || reservation.State != "committed" || reservation.SettledAt == nil || reservation.SettledAt.IsZero() {
+		reservation.MemberID != fact.MemberID || reservation.State != "committed" ||
+		reservation.SettledAt == nil || reservation.SettledAt.IsZero() ||
+		reservation.SettlementOperationID == nil || *reservation.SettlementOperationID == "" {
 		return agent.Limits{}, aiworkbench.ErrUnavailable
 	}
-	return remainingEstimatedGenerationLimits(limits, planned.Budget, fact)
+	if estimated {
+		return remainingEstimatedGenerationLimits(limits, planned.Budget, fact)
+	}
+	return remainingWorkbenchGenerationLimits(limits, planned.TaskBudget, fact)
 }
 
 func remainingEstimatedGenerationLimits(limits agent.Limits, budget aicapability.TextBudgetRequest, fact aicapability.InvocationRecord) (agent.Limits, error) {
-	tokens := min(limits.Tokens, budget.TokensRemaining)
-	cost := min(limits.CostMicros, budget.CostMicrosRemaining)
-	calls := min(limits.ModelCalls, budget.ModelCallsRemaining)
-	if !limits.Valid() || calls <= 1 || fact.TotalTokens <= 0 || fact.EstimatedCostMicros < 0 ||
-		int64(fact.TotalTokens) >= tokens || fact.EstimatedCostMicros >= cost {
+	result, err := remainingWorkbenchGenerationLimits(limits, aicapability.TextTaskBudget{
+		Tokens: budget.TokensRemaining, CostMicros: budget.CostMicrosRemaining, ModelCalls: budget.ModelCallsRemaining, Currency: limits.Currency,
+	}, fact)
+	if err != nil {
+		return agent.Limits{}, err
+	}
+	result.ModelCalls = 1
+	return result, nil
+}
+
+func remainingWorkbenchGenerationLimits(limits agent.Limits, budget aicapability.TextTaskBudget, fact aicapability.InvocationRecord) (agent.Limits, error) {
+	tokens := min(limits.Tokens, budget.Tokens)
+	calls := min(limits.ModelCalls, budget.ModelCalls)
+	if !limits.Valid() || calls <= 1 || fact.TotalTokens < 0 || int64(fact.TotalTokens) >= tokens {
 		return agent.Limits{}, aicapability.ErrTextBudgetInsufficient
 	}
+	if fact.BillingMode != aicapability.ModelUsageOnly {
+		cost := min(limits.CostMicros, budget.CostMicros)
+		if budget.Currency != limits.Currency || fact.EstimatedCostMicros < 0 || fact.EstimatedCostMicros >= cost {
+			return agent.Limits{}, aicapability.ErrTextBudgetInsufficient
+		}
+		limits.CostMicros = cost - fact.EstimatedCostMicros
+	}
 	limits.Tokens = tokens - int64(fact.TotalTokens)
-	limits.CostMicros = cost - fact.EstimatedCostMicros
-	limits.ModelCalls = 1
+	limits.ModelCalls = calls - 1
 	return limits, nil
 }
 
@@ -103,6 +181,9 @@ func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner
 		return aiworkbench.ErrProposalStale
 	}
 	if request.WorkbenchContextRef.Absent() {
+		if request.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion {
+			return aiworkbench.ErrProposalStale
+		}
 		return nil
 	}
 	command, planned, err := a.readPlanningBudget(ctx, owner, request.WorkbenchContextRef)
@@ -114,7 +195,17 @@ func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner
 	if planned.Profile.IsRetiredProjectSellingPointsPlan() {
 		return errRetiredSellingPointsPlan
 	}
-	if !firstRun || !planned.Budget.Capacity.UsesEstimate() {
+	if scheduledExecutionContext(ctx) && request.ScheduledSource.Valid() {
+		return nil
+	}
+	if err = a.checkPlanningTaskContract(ctx, command, planned); err != nil {
+		return err
+	}
+	shared := planned.Version == aicapability.WorkbenchTaskBudgetVersion
+	if shared != (request.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion) {
+		return aiworkbench.ErrProposalStale
+	}
+	if !shared && (!firstRun || !planned.Budget.Capacity.UsesEstimate()) {
 		return nil
 	}
 	// T1 may have committed before a restart or configuration change. T2
@@ -124,7 +215,8 @@ func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner
 		return err
 	}
 	if request.Limits.Tokens > remaining.Tokens || request.Limits.CostMicros > remaining.CostMicros ||
-		request.Limits.ModelCalls > remaining.ModelCalls || request.Limits.Currency != remaining.Currency {
+		request.Limits.ModelCalls > remaining.ModelCalls || request.Limits.Currency != remaining.Currency ||
+		request.Limits.Steps > remaining.Steps || request.Limits.Runtime > remaining.Runtime {
 		return aiworkbench.ErrRevisionMismatch
 	}
 	return nil

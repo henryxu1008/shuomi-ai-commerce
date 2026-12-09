@@ -198,6 +198,8 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		if preview.dynamicTextCapacity.UsesEstimate() {
 			input.Request.BudgetVersion = preview.budgetVersion
 			input.Request.EstimatedTextApproval = preview.estimatedTextApproval
+		} else if preview.budgetVersion == aicapability.WorkbenchTaskBudgetVersion {
+			input.Request.BudgetVersion = preview.budgetVersion
 		}
 	}
 	existing, found, readErr := a.store.Lookup(ctx, input.Scope, binding, key)
