@@ -41,7 +41,7 @@ var fixtureLongSellingPointsRequirements = "Draft 2 English selling points for t
 const fixtureSellingPointCapacity = "A 600 mL bottle for people who want a clearly stated capacity when choosing how much of their drink to bring along."
 const fixtureSellingPointMaterial = "A stainless steel body for shoppers who want the material clearly identified when comparing bottles for everyday use."
 
-func testRetiredWorkbenchRunReconciliation(t *testing.T, owner *gorm.DB, server *httptest.Server,
+func testRetiredWorkbenchRunReconciliation(t *testing.T, actor context.Context, owner *gorm.DB, server *httptest.Server,
 	chat *aiWorkbenchApplication, task aiworkbench.BusinessTask, original agent.Record) {
 	t.Helper()
 	path := workbenchTaskBase + "/" + task.ID
@@ -140,11 +140,33 @@ func testRetiredWorkbenchRunReconciliation(t *testing.T, owner *gorm.DB, server 
 	call("POST", "/start", oldKey, "", 409)
 	require.Equal(t, before, facts(), "a rejected retired action must not claim a receipt")
 
+	retiredTask, err := chat.store.GetTask(actor, task.Scope, task.ID)
+	require.NoError(t, err)
+	execution := workbenchExecution{agent: chat.agent, workbench: chat}
+	crossedOwner, err := execution.startTask(actor, retiredTask)
+	require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
+	require.False(t, crossedOwner, "automatic starts must not enter retired run reconciliation")
+
+	// Pause one eligible action after it claims its receipt. Let another
+	// eligible action finish the original run through the full HTTP path.
+	projection, err := chat.taskProjectionReader().Read(actor, task.Scope, retiredTask)
+	require.NoError(t, err)
+	require.True(t, projection.CanReconcile)
+	competing := aiworkbench.TaskActionInput{TaskID: task.ID, Key: uuid.NewString(), Action: aiworkbench.TaskActionStart}
+	_, replay, err = chat.store.BeginRetiredTaskReconciliation(actor, task.Scope, competing, projection.CanReconcile)
+	require.NoError(t, err)
+	require.False(t, replay)
+
 	key := uuid.NewString()
 	raw = call("POST", "/start", key, "", 200)
 	require.Contains(t, string(raw), `"replay":false`)
 	require.Contains(t, string(raw), `"reason":"EXECUTION_OUTCOME_UNKNOWN"`)
+	crossedOwner, err = chat.performTaskAction(actor, task.Scope, retiredTask, competing, true)
+	require.NoError(t, err)
+	require.False(t, crossedOwner, "an admitted action reads back a completed run without another mutation")
+	require.NoError(t, chat.store.FinishTaskAction(actor, task.Scope, competing.Key, aiworkbench.TaskActionComplete))
 	require.Contains(t, string(call("POST", "/start", key, "", 200)), `"replay":true`)
+	require.Contains(t, string(call("POST", "/start", competing.Key, "", 200)), `"replay":true`)
 	call("POST", "/start", uuid.NewString(), "", 503)
 	stopped, found := lookup(request.Key)
 	require.True(t, found)
@@ -152,8 +174,8 @@ func testRetiredWorkbenchRunReconciliation(t *testing.T, owner *gorm.DB, server 
 	retired.State.StopReason = agent.StopExecutionOutcomeUnknown
 	retired.State.Revision++
 	require.Equal(t, retired, stopped, "reconciliation preserves the original request, invocation and usage")
-	before[3]++
-	require.Equal(t, before, facts(), "only the single reconciliation receipt may be added")
+	before[3] += 2
+	require.Equal(t, before, facts(), "only the two eligible reconciliation receipts may be added")
 }
 
 type frozenSellingPlan struct {
@@ -663,7 +685,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 				require.EqualValues(t, 1, run.Run.State.Usage.ModelCalls)
 				if estimated && index == 0 {
 					t.Run("reconcile expired retired run", func(t *testing.T) {
-						testRetiredWorkbenchRunReconciliation(t, owner, server, chat, storedTask, *run.Run)
+						testRetiredWorkbenchRunReconciliation(t, actor, owner, server, chat, storedTask, *run.Run)
 					})
 					require.Equal(t, beforePlan+2, calls.Load())
 				}
