@@ -134,6 +134,10 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 		}
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
 		require.Equal(t, model, wire.Model)
+		if strings.Contains(wire.Input, "Plan an English title for the selected product in this step.") ||
+			len(wire.Text) == 0 && strings.Contains(wire.Input, "Draft one English title from saved facts") {
+			require.EqualValues(t, outputCap, wire.MaxOutput)
+		}
 		var answer string
 		actualOutput := int64(45)
 		switch {

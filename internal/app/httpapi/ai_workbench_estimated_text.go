@@ -27,6 +27,11 @@ func workbenchTextTaskBudgetScope(frozen *aiworkbench.FrozenScope, work aiworkbe
 	return projectStep && (selection.TitleOnly() || einoplanner.SupportsProjectSellingPointsPlanning(frozen, work))
 }
 
+func projectTitleBudgetScope(frozen *aiworkbench.FrozenScope, work aiworkbench.WorkScope, projectStep bool) bool {
+	return projectStep && workbenchTextTaskBudgetScope(frozen, work, projectStep) && frozen.Scope.Kind == "project" &&
+		work.TaskSelection.Subject.Kind == "own_product" && work.TaskSelection.Parameters.TitleOnly()
+}
+
 func textTaskBudget(limits agent.Limits, profile aicapability.ModelProfile) aicapability.TextTaskBudget {
 	budget := aicapability.TextTaskBudget{Tokens: limits.Tokens, CostMicros: limits.CostMicros, ModelCalls: limits.ModelCalls, Currency: limits.Currency}
 	if profile.BillingMode == aicapability.ModelUsageOnly {
@@ -39,6 +44,9 @@ func textTaskBudget(limits agent.Limits, profile aicapability.ModelProfile) aica
 // per-stage budget. Managed project provenance is a persisted binding, not a
 // check of whether the project is still in its planning state.
 func (a *aiWorkbenchApplication) checkPlanningTaskContract(ctx context.Context, command aiworkbench.PlanningCommand, planned aicapability.TextProfileSnapshot) error {
+	if err := a.checkFixedProjectTitleBudget(ctx, command, planned); err != nil {
+		return err
+	}
 	if planned.Budget != (aicapability.TextBudgetRequest{}) && planned.AllocationVersion != aicapability.QualifiedTextAllocationV1 {
 		return aiworkbench.ErrProposalStale
 	}
@@ -56,6 +64,32 @@ func (a *aiWorkbenchApplication) checkPlanningTaskContract(ctx context.Context, 
 		}
 	}
 	return aiworkbench.ErrProposalStale
+}
+
+// Retire an unsent fixed request when its original shared route is now
+// covered by dynamic capacity. A terminal receipt is read independently.
+func (a *aiWorkbenchApplication) checkFixedProjectTitleBudget(ctx context.Context, command aiworkbench.PlanningCommand, planned aicapability.TextProfileSnapshot) error {
+	if planned.Budget != (aicapability.TextBudgetRequest{}) || !planned.Profile.UsesProductPlanning() ||
+		!projectTitleBudgetScope(command.FrozenScope, command.WorkScope, true) {
+		return nil
+	}
+	_, managed, err := a.store.ProjectStepForConversation(ctx, command.Scope, command.ConversationID)
+	if err != nil || !managed {
+		return err
+	}
+	if a.plan == nil || a.plan.routes == nil {
+		return aiworkbench.ErrUnavailable
+	}
+	route, err := a.plan.routes.Resolve(ctx, aicapability.TextInputIdentity{
+		OrganizationID: command.Scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatPlan, ProductPlanning: true,
+	})
+	if err != nil {
+		return aiworkbench.ErrProposalStale
+	}
+	if route.Profile == planned.Profile && route.TextCapacity != (aicapability.TextCapacityEvidence{}) {
+		return aiworkbench.ErrProposalStale
+	}
+	return nil
 }
 
 // These scopes previously accepted an estimate-only first request. A new

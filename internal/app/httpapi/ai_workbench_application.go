@@ -531,7 +531,16 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		(work.TaskSelection.Parameters.DescriptionOnly() || input.BudgetVersion == aicapability.AuthorizedTextBudgetVersion && work.TaskSelection.Parameters.TitleOnly()) &&
 		work.TextSkill == nil && len(work.ChatImages) == 0 &&
 		work.TemplateID == "" && work.KnowledgeBaseID == "" && !work.ShortDescriptionPilot
-	if route.TextCapacity != (aicapability.TextCapacityEvidence{}) && (sharedSellingPoints || dynamicContent) {
+	dynamicProjectTitle := profile.UsesProductPlanning() && projectTitleBudgetScope(frozen, work, projectStep)
+	if route.TextCapacity != (aicapability.TextCapacityEvidence{}) && (sharedSellingPoints || dynamicContent || dynamicProjectTitle) {
+		if dynamicProjectTitle && route.TextCapacity.UsesEstimate() {
+			if input.BudgetVersion != aicapability.AuthorizedTextBudgetVersion {
+				return nil, aiworkbench.ErrProposalStale
+			}
+			if p.agent.bailianContentPreRead == nil {
+				return unavailable()
+			}
+		}
 		dynamicBudget, err = p.dynamicPlanningBudget(ctx, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID,
 			ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}, route, executionProfile)
 		if pointsUnavailable(err) {
@@ -718,6 +727,10 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if p.agent == nil || p.agent.selectTitleProfile == nil || p.workbench != nil && p.agent.workbenchKind(aiworkbench.ContentTaskKind) && command.FrozenScope == nil {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
+	if profile.UsesProductPlanning() && modelSnapshot.Budget.Capacity.UsesEstimate() &&
+		projectTitleBudgetScope(command.FrozenScope, command.WorkScope, true) && p.agent.bailianContentPreRead == nil {
+		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
 	if command.WorkScope.ShortDescriptionPilot {
 		if !command.WorkScope.ValidShortDescriptionPilot() || !command.ScopeRef().Valid() || command.FrozenScope.Scope.Kind != "general" ||
 			command.SourceSequence != 1 || !firstDescriptionPilotMessage(history, command.ConversationID) ||
@@ -744,7 +757,10 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			if err != nil || i.TenantID != command.Scope.OrganizationID || i.UserID != command.Scope.ActorID {
 				return review.ErrForbidden
 			}
-			return p.workbench.scopes.reader.Check(authidentity.WithAuthenticatedIdentity(gateCtx, i), *frozen, i.EffectiveMemberID, true)
+			if err := p.workbench.scopes.reader.Check(authidentity.WithAuthenticatedIdentity(gateCtx, i), *frozen, i.EffectiveMemberID, true); err != nil {
+				return err
+			}
+			return p.workbench.checkFixedProjectTitleBudget(gateCtx, command, modelSnapshot)
 		}
 	}
 	selected := command.WorkScope

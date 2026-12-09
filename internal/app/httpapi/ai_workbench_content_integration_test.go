@@ -547,6 +547,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			if qwenEstimate {
 				fact, err := a.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, command.PlannerInvocationID)
 				require.NoError(t, err)
+				require.EqualValues(t, aicapability.BailianPlanningInputCap, profile.MaximumPromptTokens)
 				require.Greater(t, fact.TextEstimate.EstimatedInput, profile.MaximumPromptTokens)
 			}
 			require.Equal(t, aicapability.BailianGeneralProductFactsPolicy, profile.AdapterPolicyVersion)
