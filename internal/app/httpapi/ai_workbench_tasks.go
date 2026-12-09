@@ -167,8 +167,9 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		}
 	}
 	if _, err := a.agent.freshIdentity(ctx); err == nil && (task.Kind != aiworkbench.ContentTaskKind || task.AgentVersion == agentconfig.ContentAgentVersion) {
+		runnable := request.RuntimeVersion != ""
 		titleReady := true
-		if projection.CanStart || projection.CanResume {
+		if runnable && (projection.CanStart || projection.CanResume) {
 			titleReady = a.agent.frozenTitleProfileReady(ctx, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, request)
 			if !titleReady {
 				view.Reason = "TITLE_PROFILE_UNAVAILABLE"
@@ -177,11 +178,11 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 				}
 			}
 		}
-		view.CanStart = projection.CanStart && view.ProductDetailsAvailable && titleReady
+		view.CanStart = runnable && projection.CanStart && view.ProductDetailsAvailable && titleReady
 		view.CanReconcile = projection.CanReconcile
-		view.CanResume = projection.CanResume && view.ProductDetailsAvailable && titleReady &&
+		view.CanResume = runnable && projection.CanResume && view.ProductDetailsAvailable && titleReady &&
 			!agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion)
-		if view.ProductDetailsAvailable && (projection.CanStart || projection.CanResume) {
+		if runnable && view.ProductDetailsAvailable && (projection.CanStart || projection.CanResume) {
 			budgetErr := a.checkTaskBudgetStart(ctx, scope, request, projection.CanStart && !found)
 			if errors.Is(budgetErr, errRetiredSellingPointsPlan) {
 				view.CanStart, view.CanResume = false, false
@@ -391,6 +392,13 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 	} else if workbenchEmptyBody(c) != nil {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
+	}
+	if input.Action == aiworkbench.TaskActionStart || input.Action == aiworkbench.TaskActionResume {
+		var request agent.Request
+		if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.RuntimeVersion == "" {
+			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+			return
+		}
 	}
 	receipt, replay, err := a.store.BeginTaskAction(ctx, scope, input)
 	if err != nil {

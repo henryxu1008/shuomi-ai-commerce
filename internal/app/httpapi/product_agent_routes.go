@@ -425,7 +425,7 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 			result := productAgentResultDTO{RunID: state.RunID, RequestKey: key, OperationID: operationID, ProductKey: binding.ProductKey, CatalogVersion: binding.CatalogVersion, PublicationID: binding.PublicationID, TargetPlatform: binding.TargetPlatform, Phase: state.Phase, Revision: strconv.FormatUint(state.Revision, 10), StopReason: state.StopReason, HumanReviewRequired: true, Candidate: state.Candidate, Confidence: state.Confidence, Unresolved: state.Unresolved, Steps: []productAgentStepDTO{}, Tokens: state.Usage.Tokens, EstimatedCostMicros: state.Usage.CostMicros, Currency: state.Request.Limits.Currency, UsageStatus: "observed", CanSubmitReview: agentRunReviewable(state) && a.checkContentTitleSelection(state.Request.ContentSelection) == nil}
 			result.ContentSelection = state.Request.ContentSelection.WithoutExecutionConstraints()
 			result.ImageAdvice = imageAdvice
-			result.CanResume = state.Phase == agent.Interrupted && currentAgentRequest(state)
+			result.CanResume = state.Request.RuntimeVersion != "" && state.Phase == agent.Interrupted && currentAgentRequest(state)
 			if own {
 				result.ContextKind = contentagent.OwnProductContext
 			}

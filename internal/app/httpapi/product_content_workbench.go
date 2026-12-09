@@ -40,18 +40,17 @@ func (a *productAgentApplication) authorizeWorkbenchReview(ctx context.Context, 
 
 type workbenchQuoteKey struct{}
 type workbenchQuote struct {
-	generationLimits       agent.Limits
-	budgetVersion          string
-	estimatedTextApproval  string
-	ref                    agent.WorkbenchContextRef
-	key                    string
-	binding                agent.Binding
-	checkInitialPoints     bool
-	admitProjectContentADK bool
-	sellingPointEvidence   json.RawMessage
-	dynamicTextCapacity    aicapability.TextCapacityEvidence
-	textAllocationVersion  string
-	frozenTextBudget       aicapability.TextBudgetRequest
+	generationLimits      agent.Limits
+	budgetVersion         string
+	estimatedTextApproval string
+	ref                   agent.WorkbenchContextRef
+	key                   string
+	binding               agent.Binding
+	checkInitialPoints    bool
+	sellingPointEvidence  json.RawMessage
+	dynamicTextCapacity   aicapability.TextCapacityEvidence
+	textAllocationVersion string
+	frozenTextBudget      aicapability.TextBudgetRequest
 }
 
 func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Context, identity agent.ExecutionIdentity, ref agent.WorkbenchContextRef, key string, binding agent.Binding, send bool) (any, error) {

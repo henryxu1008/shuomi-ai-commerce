@@ -191,7 +191,7 @@ func fixture(t *testing.T, actions ...agent.Action) (*Runtime, agent.Request, *f
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := agent.Request{Key: "request-1", Binding: agent.Binding{ContextKind: "acquisition", ContextID: "operation-1", ProductKey: "product-1", CatalogVersion: "1", PublicationID: "pub-1", TargetPlatform: "shein"}, PolicyVersion: "title-v1", PromptVersion: "prompt-v1", Limits: agent.Limits{Steps: 30, ModelCalls: 10, Tokens: 100, CostMicros: 100, Currency: "USD", Runtime: time.Minute}}
+	r := agent.Request{RuntimeVersion: agent.RuntimeADKV2, Key: "request-1", Binding: agent.Binding{ContextKind: "acquisition", ContextID: "operation-1", ProductKey: "product-1", CatalogVersion: "1", PublicationID: "pub-1", TargetPlatform: "shein"}, PolicyVersion: "title-v1", PromptVersion: "prompt-v1", Limits: agent.Limits{Steps: 30, ModelCalls: 10, Tokens: 100, CostMicros: 100, Currency: "USD", Runtime: time.Minute}}
 	return runtime, r, m, tools, validator, auth, store
 }
 func proposal(value string) agent.Action {
@@ -222,7 +222,7 @@ func TestRuntimeReportsWhetherClaimWasAttempted(t *testing.T) {
 	}
 }
 
-func TestGraphReadsProposesRepairsAndStopsForHuman(t *testing.T) {
+func TestAgentReadsProposesRepairsAndStopsForHuman(t *testing.T) {
 	r, req, model, tools, validator, _, _ := fixture(t, agent.Action{Kind: "tool", Tool: canonicalinspect.Definition().Ref}, proposal("bad"), proposal("still bad"), proposal("supported title"))
 	out, err := r.Start(context.Background(), req)
 	if err != nil {

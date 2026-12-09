@@ -77,10 +77,6 @@ func (r *revocableOwnProductReader) ReadItemForExecution(ctx context.Context, pr
 	return reader.ReadItemForExecution(ctx, proof, id)
 }
 
-func TestADKProjectContentUsesOriginalOwners(t *testing.T) {
-	testProductAgentOwners(t, "own content chat qwen daily adk")
-}
-
 func TestUnifiedADKOwnTitleDirect(t *testing.T) {
 	t.Run("single generation", func(t *testing.T) { testProductAgentOwners(t, "unified adk own content default") })
 	t.Run("over task budget", func(t *testing.T) { testProductAgentOwners(t, "unified adk own content default low task budget") })

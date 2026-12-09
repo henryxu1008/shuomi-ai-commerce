@@ -294,8 +294,6 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		input.Request.PromptVersion = profile.PromptVersion
 	}
 	input.ExecutionModelProfile = profile
-	input.AdmitProjectContentADK = preview.admitProjectContentADK && preview.ref == workbench &&
-		preview.key == key && preview.binding == binding
 	snapshot, err := a.configuration.Prepare(ctx, input)
 	if err != nil {
 		return agent.Request{}, err

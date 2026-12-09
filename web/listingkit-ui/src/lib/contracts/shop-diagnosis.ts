@@ -101,6 +101,7 @@ export const diagnosisRunSchema = z
       "human_review_required",
       "stopped",
     ]),
+    canResume: z.boolean().optional(),
     revision: configVersion,
     stopReason: text(128).optional(),
     configurationSnapshotRef: materialsConfigurationRefSchema,

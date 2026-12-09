@@ -73,8 +73,6 @@ type ProductAgentDependencies struct {
 	Enabled                  bool
 	ContentOnly              bool
 	ContentTitleOnly         bool
-	ProjectContentADK        bool
-	UnifiedTextAgentADK      bool
 	AllowedOrganizationIDs   []string
 	Limits                   agent.Limits
 	// Code-owned transport injection for isolated protocol fixtures; never
@@ -306,9 +304,6 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 	a.configuration, err = configstore.New(cfg.RunDB)
 	if err != nil {
 		return nil, err
-	}
-	if cfg.UnifiedTextAgentADK {
-		a.configuration = a.configuration.WithUnifiedADK()
 	}
 	reader, err := catalogstore.NewBoundedSnapshotReader(productDB, 1<<20)
 	if err != nil {

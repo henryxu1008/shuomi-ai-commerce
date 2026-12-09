@@ -135,7 +135,6 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 		ExpectedRevision: options.Revision, Reference: options.Options[0].Reference, Quote: options.Options[0].Quote,
 	})
 	require.NoError(t, err)
-	settings.ProjectContentADK = true
 	settings.PlatformChannels, settings.ChannelCredentials = f.platform, f.channels
 	settings.CurrentTextPolicies = qualified.SharedTextReader{Service: f.service}
 	policy, err := settings.CurrentTextPolicies.ReadPolicy(ctx, governed.RouteKey{OrganizationID: organization, Operation: plan})
