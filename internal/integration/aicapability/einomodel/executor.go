@@ -362,7 +362,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			if permitErr != nil {
 				return permitErr
 			}
-			if route.CredentialOwner != "" {
+			// Chat images use the original enterprise deployment binding, whose
+			// implicit credential owner must also be rechecked after this gate.
+			if route.CredentialOwner != "" || input.Operation == aicapability.OperationAIWorkbenchChatImages {
 				current, err := e.admitted(ctx, input, quote)
 				if err != nil || !sameRoute(route, current) {
 					return ErrNotDispatched
