@@ -258,6 +258,41 @@ func TestFullImageTemplateReferenceUsesTheOriginalScopedSnapshot(t *testing.T) {
 	}
 }
 
+func TestFullImageMemberTemplateSerializesEmptyGroupsAsArrays(t *testing.T) {
+	mainTask := agentconfig.ContentTask{ID: "scene", Purpose: "usage_scene"}
+	detailTask := agentconfig.ContentTask{ID: "detail", Purpose: "detail_closeup"}
+	for _, tt := range []struct {
+		name             string
+		carousel, detail []agentconfig.ContentTask
+	}{
+		{name: "carousel only", carousel: []agentconfig.ContentTask{mainTask}},
+		{name: "detail only", detail: []agentconfig.ContentTask{detailTask}},
+		{name: "both groups", carousel: []agentconfig.ContentTask{mainTask}, detail: []agentconfig.ContentTask{detailTask}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			frozen := agentconfig.SetTemplate{
+				Schema: agentconfig.ImageConfigurationSchema, Mode: "standard", Background: "Workshop", Language: "en",
+				Carousel: tt.carousel, Detail: tt.detail,
+			}
+			require.NoError(t, frozen.Validate())
+			original, err := json.Marshal(frozen)
+			require.NoError(t, err)
+			encoded, err := json.Marshal(fullImageMemberTemplate(frozen))
+			require.NoError(t, err)
+			var response agentconfig.SetTemplate
+			require.NoError(t, json.Unmarshal(encoded, &response))
+			// A JSON null unmarshals to nil, while [] keeps an empty slice.
+			expected := frozen
+			expected.Carousel = append([]agentconfig.ContentTask{}, tt.carousel...)
+			expected.Detail = append([]agentconfig.ContentTask{}, tt.detail...)
+			require.Equal(t, expected, response)
+			unchanged, err := json.Marshal(frozen)
+			require.NoError(t, err)
+			require.Equal(t, original, unchanged)
+		})
+	}
+}
+
 func TestFullImageRunRequiresOriginalMemberAndExplicitSourceOwner(t *testing.T) {
 	identity := authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member"}
 	p := imageagent.RunProjection{Run: imageagent.Run{ScopeProtocol: imageagent.OrganizationScopeProtocol, ID: "run", TenantID: "org", UserID: "actor", MemberID: "member", BusinessTaskID: "context"}, Plan: imageagent.Plan{Set: &imageagent.ImageSetPlan{Source: imageagent.ImageSourceBinding{ContextKind: imageagent.ImageSourceAcquisition, OperationID: "context"}}}}

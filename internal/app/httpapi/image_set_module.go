@@ -88,6 +88,17 @@ func fullImageSource(source imageagent.ImageSourceBinding) fullImageSourceRespon
 	return fullImageSourceResponse{ImageSourceBinding: source, OriginalVersion: strconv.FormatUint(source.OriginalVersion, 10), EffectiveVersion: strconv.FormatUint(source.EffectiveVersion, 10)}
 }
 
+func fullImageMemberTemplate(template agentconfig.SetTemplate) agentconfig.SetTemplate {
+	// The workbench expects arrays even when a frozen template has an empty group.
+	if template.Carousel == nil {
+		template.Carousel = []agentconfig.ContentTask{}
+	}
+	if template.Detail == nil {
+		template.Detail = []agentconfig.ContentTask{}
+	}
+	return template
+}
+
 func imageSetOriginalDisplay(source imageagent.ImageSourceBinding, original imageagent.AuthorizedAsset) string {
 	if original.ManagedProductOriginalDigest() == "" {
 		return original.DisplayURL
@@ -897,7 +908,7 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 	response["confirmationActionId"], response["generationAdmitted"] = "", p.Run.ImageAdmission != nil
 	response["template"] = template
 	if includeMemberTemplate && snapshot.TargetPlatform == "product" {
-		response["memberTemplate"] = snapshot.Parameters
+		response["memberTemplate"] = fullImageMemberTemplate(snapshot.Parameters)
 	}
 	response["executionModeAvailable"], response["generationAllowed"], response["modeUnavailableReason"] = false, false, "EXECUTION_MODE_NOT_FROZEN"
 	modeIdentity := agent.ExecutionIdentity{OrganizationID: p.Run.TenantID, ActorID: p.Run.UserID, MemberID: p.Run.MemberID}
