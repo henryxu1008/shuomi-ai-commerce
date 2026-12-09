@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +47,7 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 		{name: "confirmed-output", status: "succeeded", locator: "https://images.example.test/output.png", settlement: "committed"},
 		{name: "confirmed-no-output", status: "failed", settlement: "released"},
 		{name: "malformed-success", status: "succeeded"},
+		{name: "contradictory-failure", status: "failed", locator: "https://images.example.test/output.png"},
 		{name: "late-confirmed-output", status: "succeeded", lateStatus: "succeeded", settlement: "committed"},
 		{name: "late-confirmed-no-output", status: "succeeded", lateStatus: "failed", settlement: "released"},
 		{name: "insufficient-balance", deny: true, settlement: "no_reservation"},
@@ -52,6 +55,16 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 		t.Run(scenario.name, func(t *testing.T) {
 			ctx := context.Background()
 			owner, commercial, limits, seed := generationPointDatabases(t, true)
+			var policy imageagent.BudgetPolicy
+			recoverOutput := scenario.lateStatus == "succeeded"
+			if recoverOutput {
+				var scope imageagent.RunScope
+				scope, policy = initializeBudgetedSlotEffectRun(t, owner, "run-platform-grsai-output-recovery")
+				seed.Identity.RunScope = scope
+				require.NoError(t, owner.db.Model(&runRecord{}).Where("id = ?", scope.RunID).Updates(map[string]any{
+					"scope_protocol": imageagent.OrganizationScopeProtocol, "member_id": seed.MemberID,
+				}).Error)
+			}
 			catalog, err := owner.GetAssetCatalog(ctx, seed.Identity.RunScope)
 			require.NoError(t, err)
 
@@ -111,7 +124,10 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 				PlanRevision: 1, Attempt: 1, IdempotencyKey: "attempt", TargetPlatform: "product", Slot: slot, ImageSet: set, AssetCatalog: catalog,
 				OrganizationIdentity: imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, RunID: seed.Identity.RunID,
 					TenantID: seed.Identity.TenantID, UserID: seed.Identity.OwnerUserID, MemberID: seed.MemberID, BusinessTaskID: "task-" + seed.Identity.RunID}}
-			require.NoError(t, slotEffectV3IdentityWhere(owner.db.Model(&slotExternalEffectV3Record{}), seed.Identity).Update("input_fingerprint", imageagent.SlotExecutionFingerprint(input)).Error)
+			fingerprint := imageagent.SlotExecutionFingerprint(input)
+			if !recoverOutput {
+				require.NoError(t, slotEffectV3IdentityWhere(owner.db.Model(&slotExternalEffectV3Record{}), seed.Identity).Update("input_fingerprint", fingerprint).Error)
+			}
 			resources, err := resourceadapter.NewGormImageGenerationRepository(commercial, resourceadapter.TransactionConfig{}, owner, generationPointTestAuth{})
 			require.NoError(t, err)
 			provider := &platformGRSaiFixture{t: t, source: data, result: imageagent.ProviderUsageImageResult{
@@ -140,9 +156,29 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 				},
 			})
 			require.NoError(t, err)
-			quote, err := generation.QuoteSlot(ctx, input, imageagent.BudgetPolicy{})
+			quote, err := generation.QuoteSlot(ctx, input, policy)
 			require.NoError(t, err)
 			require.EqualValues(t, 130_000, quote.Maximum.CostMicros)
+			reservation := imageagent.SlotEffectV3Reservation{
+				Identity: seed.Identity, IdempotencyKey: input.IdempotencyKey, InputFingerprint: fingerprint, Policy: policy, Quote: quote,
+			}
+			if recoverOutput {
+				encodedSet, err := json.Marshal(set)
+				require.NoError(t, err)
+				recipe, err := json.Marshal(slot.Recipe)
+				require.NoError(t, err)
+				facts, err := json.Marshal(catalog.ProductContext)
+				require.NoError(t, err)
+				require.NoError(t, owner.db.Model(&assetCatalogManifestRecord{}).Where("run_id = ?", seed.Identity.RunID).Update("product_context_json", facts).Error)
+				require.NoError(t, owner.db.Model(&planRecord{}).Where("run_id = ? AND revision = ?", seed.Identity.RunID, seed.Identity.PlanRevision).Update("set_json", encodedSet).Error)
+				require.NoError(t, owner.db.Model(&slotRecord{}).Where("run_id = ? AND id = ?", seed.Identity.RunID, seed.Identity.SlotID).Updates(map[string]any{
+					"role": string(slot.Role), "brief": slot.Brief, "idempotency_key": slot.IdempotencyKey,
+					"style_reference_ids": []byte("[]"), "recipe_json": recipe,
+				}).Error)
+				_, won, err := owner.ReserveSlotProviderV3(ctx, reservation)
+				require.NoError(t, err)
+				require.True(t, won)
+			}
 			generated, err := generation.GenerateQuotedSlot(ctx, input, quote)
 			if scenario.settlement == "committed" && scenario.lateStatus == "" {
 				require.NoError(t, err)
@@ -160,10 +196,30 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 				provider.result.Status = scenario.lateStatus
 				if scenario.lateStatus == "succeeded" {
 					provider.result.ResultURL = "https://images.example.test/output.png"
+					_, err := owner.MarkSlotProviderBudgetUnknownV3(ctx, reservation)
+					require.NoError(t, err)
 				}
 				fact, err = generation.RecoverProviderUsage(ctx, input, fact)
 				require.NoError(t, err)
 				wantLookups++
+			}
+			if recoverOutput {
+				manifest := v3StagingManifest()
+				id := fact.Intent.Identity
+				ownerKey, err := imageagent.ArtifactOwnerKey(id.OwnerUserID)
+				require.NoError(t, err)
+				manifest.Assets[0].ObjectKey = fmt.Sprintf("image-agent/staging/%s/%s/%s/%d/%s/%d/0-%s.png",
+					id.TenantID, ownerKey, id.RunID, id.PlanRevision, id.SlotID, id.Attempt, manifest.Assets[0].SHA256)
+				manifest.Assets[0].Width, manifest.Assets[0].Height = 1024, 1024
+				manifest.Assets[0].ProviderReceiptID = provider.result.TaskID
+				for replay := 0; replay < 2; replay++ {
+					effect, err := owner.RecoverGenerationStaging(ctx, reservation, fact.Intent, fact.TerminalProofDigest(), manifest)
+					require.NoError(t, err)
+					require.Equal(t, imageagent.SlotEffectV3StagingPrepared, effect.Phase)
+					require.Equal(t, imageagent.UsageCostActual, effect.Receipt.CostBasis)
+					require.EqualValues(t, 130_000, effect.Receipt.Actual.CostMicros)
+					require.Equal(t, []string{provider.result.TaskID}, effect.Receipt.ProviderRequestIDs)
+				}
 			}
 			require.Equal(t, scenario.settlement, fact.Settlement.State)
 			if scenario.deny {

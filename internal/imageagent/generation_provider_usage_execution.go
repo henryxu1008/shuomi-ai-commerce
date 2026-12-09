@@ -106,22 +106,16 @@ func (e *GenerationExecution) generateProviderUsage(ctx context.Context, input S
 			if err != nil {
 				return generationUnknown(err)
 			}
-			output.UsageReceipt = asyncProductImageUsageReceipt(fact)
+			output.UsageReceipt, err = fact.AsyncProductImageUsageReceipt()
+			if err != nil {
+				return generationUnknown(err)
+			}
 			return output, nil
 		case GenerationSupplierFailed:
 			return generationUnknown(ErrCommandBlocked)
 		}
 	}
 	return e.markProviderUsageUnknown(ctx, intent, ErrCommandBlocked)
-}
-
-func asyncProductImageUsageReceipt(fact GenerationFact) SlotUsageReceipt {
-	receipt := SlotUsageReceipt{Actual: UsageVector{Images: 1, ModelCalls: 1}, ProviderRequestIDs: []string{fact.ProviderTask.ID}, CostBasis: UsageCostUnavailable}
-	if fact.Intent.UsesPlatformGRSaiProductImage() {
-		receipt.Actual.CostMicros = aicapability.ReferenceImageCNYMicros(fact.Settlement.Points)
-		receipt.CostBasis = UsageCostActual
-	}
-	return receipt
 }
 
 func (e *GenerationExecution) recordProviderUsagePreflightFailure(ctx context.Context, intent GenerationIntent, cause error) (SlotGeneratedOutput, error) {
@@ -248,6 +242,9 @@ func (e *GenerationExecution) readProviderUsage(ctx context.Context, input SlotE
 		}
 		fact, err = e.dependencies.Facts.RecordGenerationSuccess(finalCtx, fact.Intent, success)
 	case "failed", "violation":
+		if fact.Intent.UsesPlatformGRSaiProductImage() && result.ResultURL != "" {
+			return fact, ErrProviderContractViolation
+		}
 		repository, ok := e.dependencies.Facts.(GenerationProviderTaskRepository)
 		if !ok {
 			return fact, ErrCommandBlocked

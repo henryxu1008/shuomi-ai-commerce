@@ -26,6 +26,20 @@ func (f GenerationFact) HasSuccessProof() bool {
 	return f.State == GenerationSucceeded && (f.Intent.UsesProviderUsage() || f.Settlement.State == "committed") && f.Validate() == nil
 }
 
+// AsyncProductImageUsageReceipt projects the original task and any committed
+// enterprise charge for both initial staging and recovery.
+func (f GenerationFact) AsyncProductImageUsageReceipt() (SlotUsageReceipt, error) {
+	if !f.Intent.UsesAsyncProductImage() || !f.HasSuccessProof() {
+		return SlotUsageReceipt{}, ErrRevisionConflict
+	}
+	receipt := SlotUsageReceipt{Actual: UsageVector{Images: 1, ModelCalls: 1}, ProviderRequestIDs: []string{f.ProviderTask.ID}, CostBasis: UsageCostUnavailable}
+	if f.Intent.UsesPlatformGRSaiProductImage() {
+		receipt.Actual.CostMicros = aicapability.ReferenceImageCNYMicros(f.Settlement.Points)
+		receipt.CostBasis = UsageCostActual
+	}
+	return receipt, nil
+}
+
 func (i GenerationIntent) UsesProviderUsage() bool {
 	return i.BillingMode == aicapability.ModelUsageOnly
 }
