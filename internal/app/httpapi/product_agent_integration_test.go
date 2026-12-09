@@ -647,6 +647,11 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 			content = `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`
 		case (strings.HasPrefix(mode, "content flow") || strings.HasPrefix(mode, "own content ") || mode == "supply content") && !miniRuntime && (step-1)%3 == 1:
 			content = `{"Kind":"tool","Tool":{"ID":"product.source-evidence.inspect","Version":"v2.0.0"}}`
+		case mode == "own content chat scheduled recovery":
+			content = ownContentFixtureProposal(t, r, "title")
+			if step == 3 {
+				content = `{"Kind":"interrupt","Unresolved":["confirm the original title fields"]}`
+			}
 		case strings.HasPrefix(mode, "own content "):
 			if chatTasks {
 				content = ownContentFixtureProposal(t, r, "description", "selling_points")
