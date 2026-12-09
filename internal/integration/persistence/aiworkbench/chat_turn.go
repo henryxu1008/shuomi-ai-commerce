@@ -136,16 +136,22 @@ func (s *Store) ReplayChatTurn(ctx context.Context, scope aiworkbench.Scope, con
 // READY and BOUND commit together; a read or a concurrent candidate cannot mint
 // another root. Model I/O stays outside this Workbench transaction.
 func (s *Store) BindChatTurnAuthoring(ctx context.Context, expected aiworkbench.ChatTurnCommand, candidate AuthoringDraft) (aiworkbench.ChatTurnCommand, error) {
-	return s.bindChatTurnAuthoring(ctx, expected, &candidate)
+	return s.bindChatTurnAuthoring(ctx, expected, &candidate, false)
 }
 
 // ResolveChatTurnBinding is a write-side check used only by an admitted send
 // or its explicit recovery. History uses ReadChatTurn and never finalizes it.
 func (s *Store) ResolveChatTurnBinding(ctx context.Context, expected aiworkbench.ChatTurnCommand) (aiworkbench.ChatTurnCommand, error) {
-	return s.bindChatTurnAuthoring(ctx, expected, nil)
+	return s.bindChatTurnAuthoring(ctx, expected, nil, false)
 }
 
-func (s *Store) bindChatTurnAuthoring(ctx context.Context, expected aiworkbench.ChatTurnCommand, prepared *AuthoringDraft) (aiworkbench.ChatTurnCommand, error) {
+// RejectChatTurnAuthoringBudget records a definite budget rejection against the
+// original parent. A concurrent successful binding remains authoritative.
+func (s *Store) RejectChatTurnAuthoringBudget(ctx context.Context, expected aiworkbench.ChatTurnCommand) (aiworkbench.ChatTurnCommand, error) {
+	return s.bindChatTurnAuthoring(ctx, expected, nil, true)
+}
+
+func (s *Store) bindChatTurnAuthoring(ctx context.Context, expected aiworkbench.ChatTurnCommand, prepared *AuthoringDraft, budgetRejected bool) (aiworkbench.ChatTurnCommand, error) {
 	var result aiworkbench.ChatTurnCommand
 	scope, key := expected.Route.Scope, expected.Route.IdempotencyKey
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -172,7 +178,10 @@ func (s *Store) bindChatTurnAuthoring(ctx context.Context, expected aiworkbench.
 		if err = tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
 			return err
 		}
-		if !now.Before(current.AdmissionUntil) {
+		if budgetRejected && !current.Envelope.UsesSkillEstimate() {
+			return aiworkbench.ErrInvalid
+		}
+		if budgetRejected || !now.Before(current.AdmissionUntil) {
 			if err = tx.Model(&commandRow{}).Where("organization_id=? AND actor_id=? AND idempotency_key=?", scope.OrganizationID, scope.ActorID, key).Update("tool_state", "NOT_STARTED").Error; err != nil {
 				return err
 			}

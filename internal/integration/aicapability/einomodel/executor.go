@@ -120,7 +120,8 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 	if input.Operation == aicapability.OperationAIWorkbenchChatImages && input.Budget.AllocationVersion != aicapability.ChatImageAllocationV1 {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
-	if (input.Budget.AllocationVersion == aicapability.ChatImageAllocationV1 || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1) &&
+	if (input.Budget.AllocationVersion == aicapability.ChatImageAllocationV1 || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 ||
+		input.Budget.AllocationVersion == aicapability.WorkbenchSkillEstimateV1) &&
 		(!input.TaskBudget.Covers(quote) || !route.TextPurposeSpendLimits.Covers(quote.MaximumCostMicros, quote.EffectiveBudget.MaximumMicropoints)) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}

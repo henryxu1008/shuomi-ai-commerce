@@ -549,7 +549,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 		version, _, profile := app.resolveChatTurnCreator(actor, owner, created.Conversation.ID)
 		require.NotNil(t, version)
-		require.True(t, profile.SupportsMiniTextAllocation())
+		require.True(t, profile.Profile.SupportsMiniTextAllocation())
 		if platformRuntime {
 			route, err := app.authoring.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: owner.OrganizationID, Operation: authoringOperation})
 			require.NoError(t, err)

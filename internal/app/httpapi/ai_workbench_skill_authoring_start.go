@@ -121,7 +121,8 @@ func (a *aiWorkbenchApplication) startSkillAuthoring(c *gin.Context, ctx context
 	model, quote, points, version, err := a.prepareSkillAuthoring(ctx, scope, row, nil)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	row.ExpiresAt = now.Add(authoringRequestLifetime)
-	if errors.Is(err, aicapability.ErrTextBudgetInsufficient) && model.Profile.SupportsMiniTextAllocation() {
+	if errors.Is(err, aicapability.ErrTextBudgetInsufficient) &&
+		(model.Profile.SupportsMiniTextAllocation() || model.Profile.RequiresWorkbenchSkillBudget() && authoredTarget(row.SkillVersion) == skill.TitleTarget) {
 		wire, wireErr := json.Marshal(model)
 		profileDigest, profileErr := model.Profile.Digest()
 		if wireErr != nil || profileErr != nil {
@@ -149,7 +150,8 @@ func (a *aiWorkbenchApplication) startSkillAuthoring(c *gin.Context, ctx context
 		return a.readStartedSkill(ctx, scope, started)
 	}
 	var prepared *preparedSkillAuthoring
-	if model.Budget.AllocationVersion == aicapability.MiniTextAllocationV1 {
+	if model.Budget.AllocationVersion == aicapability.MiniTextAllocationV1 ||
+		model.Budget.AllocationVersion == aicapability.WorkbenchSkillEstimateV1 {
 		prepared = &preparedSkillAuthoring{input: model, quote: quote, points: points, version: version}
 	}
 	return a.generateSkillAuthoring(ctx, scope, started, nil, prepared)

@@ -220,6 +220,8 @@
 
 ## 百炼 Chat 意图与标题技能草稿的统一任务预算候选
 
+当前开工依据见[百炼标题技能的估算预算设计](bailian-chat-skill-estimated-task-budget.md)。本节的严格计量调查记录适用旧候选。
+
 **Independent Architecture · NOT_READY。** 用户要求清理旧 Token 规则及旧兼容，沿[已授权额度内执行](agent-authorized-budget-execution.md)、[动态文本预算](dynamic-text-budget.md)、[百炼现有非思考用途准入](bailian-qwen-short-business.md)和[原技能草稿合同](../../chat-project-actions.md)。用户在通用 Chat 发起或明确选用标题技能，原编辑草稿按任务授权产生。预算不足时回到原草稿状态或原确定的未开始状态。限当前已准入的平台点数百炼 Responses 路径，覆盖 `/turns` 从文字识别意图再创建标题技能、`/turns` 明确选用技能、独立 `/skill-authoring/:key/start` 创建标题技能。独立修订沿同一发送边界，切换前验证当前草稿快照及归属。其他模型、个人文字技能用途、Shopify、资格发布和实例操作留在各自范围。原 Skill 编辑及保存行为、版本与权限继续生效。
 
 ### 正常入口对照

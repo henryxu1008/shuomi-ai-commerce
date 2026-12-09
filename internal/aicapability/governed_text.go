@@ -197,6 +197,7 @@ func (p ModelProfile) textReferenceCost(promptTokens, completionTokens int64) (i
 
 type TextInputIdentity struct {
 	EstimateApproval string `json:"-"`
+	TaskBinding      string `json:"-"`
 	OrganizationID   string
 	ActorID          string
 	MemberID         string
@@ -265,6 +266,12 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			input.Operation == OperationAIWorkbenchStoreRoute)
 	miniTextSkill := input.ChatTextSkill && input.Operation == OperationAIWorkbenchChatPlan &&
 		input.Budget.AllocationVersion == MiniTextAllocationV1 && input.Profile.SupportsMiniTextAllocation()
+	workbenchSkillBudget := input.Budget.AllocationVersion == WorkbenchSkillEstimateV1
+	if workbenchSkillBudget && (!input.Profile.SupportsWorkbenchSkillEstimate(input.Operation) ||
+		!input.Budget.validWorkbenchSkillEstimate(input.Profile, input.TaskBudget)) ||
+		input.TaskBinding != "" && (!workbenchSkillBudget || !validTextDigest(input.TaskBinding)) {
+		return TextQuote{}, ErrTextEnvelope
+	}
 	chatImageBudget := input.Budget.AllocationVersion == ChatImageAllocationV1
 	imageAnalysisBudget := input.Budget.AllocationVersion == ImageAnalysisAllocationV1
 	if chatImageBudget && (input.Operation != OperationAIWorkbenchChatImages || !input.TaskBudget.ValidFor(input.Profile)) ||
@@ -272,8 +279,8 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if input.TaskBudget != (TextTaskBudget{}) &&
-		(!chatImageBudget && !imageAnalysisBudget && (input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || len(input.Images) != 0) ||
-			input.Budget.Capacity.UsesEstimate() || !input.TaskBudget.ValidFor(input.Profile) ||
+		(!chatImageBudget && !imageAnalysisBudget && !workbenchSkillBudget && (input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || len(input.Images) != 0) ||
+			input.Budget.Capacity.UsesEstimate() && !workbenchSkillBudget || !input.TaskBudget.ValidFor(input.Profile) ||
 			input.ChatTextSkill && !miniTextSkill || input.Image != nil && !imageAnalysisBudget) {
 		return TextQuote{}, ErrTextEnvelope
 	}
@@ -338,10 +345,11 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		ProfileDigest  string
 		System         string
 		Prompt         string
+		TaskBinding    string             `json:",omitempty"`
 		Image          *SingleImageInput  `json:",omitempty"`
 		Images         []SingleImageInput `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
-		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.Image, input.Images}
+		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images}
 	wire, err := json.Marshal(envelope)
 	if err != nil {
 		return TextQuote{}, ErrTextEnvelope
