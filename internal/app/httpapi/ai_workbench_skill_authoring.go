@@ -278,9 +278,13 @@ func (a *aiWorkbenchApplication) prepareSkillAuthoring(ctx context.Context, scop
 			return input, quote, 0, version, err
 		}
 		if frozen != (aicapability.TextTaskBudget{}) {
-			input, quote, err = a.quoteChatTurnAuthoring(ctx, input, row, frozen, current)
+			input, quote, err = a.quoteMiniSkillAuthoring(ctx, input, row, frozen, current, route.TextPurposeSpendLimits)
 			return input, quote, quote.EffectiveBudget.MaximumMicropoints, version, err
 		}
+	} else if route.Profile.SupportsMiniTextAllocation() {
+		task := textTaskBudget(a.agent.config.Limits, input.Profile)
+		input, quote, err = a.quoteMiniSkillAuthoring(ctx, input, row, task, task, route.TextPurposeSpendLimits)
+		return input, quote, quote.EffectiveBudget.MaximumMicropoints, version, err
 	}
 	quote, err = aicapability.QuoteText(input)
 	if err != nil {
@@ -296,19 +300,37 @@ func (a *aiWorkbenchApplication) prepareSkillAuthoring(ctx context.Context, scop
 	return input, quote, points, version, nil
 }
 
-func (a *aiWorkbenchApplication) quoteChatTurnAuthoring(ctx context.Context, input aicapability.TextInputIdentity, row wbstore.AuthoringDraft, frozen, current aicapability.TextTaskBudget) (aicapability.TextInputIdentity, aicapability.TextQuote, error) {
+func (a *aiWorkbenchApplication) quoteMiniSkillAuthoring(ctx context.Context, input aicapability.TextInputIdentity, row wbstore.AuthoringDraft, frozen, current aicapability.TextTaskBudget, spend aicapability.TextPurposeSpendLimits) (aicapability.TextInputIdentity, aicapability.TextQuote, error) {
 	points := row.MaximumPoints
 	if row.InputHash == "" && input.Profile.BillingMode != aicapability.ModelUsageOnly {
 		var err error
 		points, err = a.agent.availableAgentModelPoints(ctx, agent.ExecutionIdentity{
 			OrganizationID: input.OrganizationID, ActorID: input.ActorID, MemberID: input.MemberID,
 		})
+		if pointsUnavailable(err) {
+			return input, aicapability.TextQuote{}, aicapability.ErrTextBudgetInsufficient
+		}
 		if err != nil {
 			return input, aicapability.TextQuote{}, err
 		}
+		if spend.MaximumMicropoints > 0 {
+			points = min(points, spend.MaximumMicropoints)
+		}
+	}
+	cost := frozen.CostMicros
+	if input.Profile.BillingMode != aicapability.ModelUsageOnly {
+		maximum, err := input.Profile.MaximumCost()
+		if err != nil || spend.MaximumCostMicros <= 0 {
+			return input, aicapability.TextQuote{}, aiworkbench.ErrUnavailable
+		}
+		// Clamp only for a purpose whose whole profile would exceed its cap.
+		// This depends on the frozen route, not the points before allocation.
+		if maximum > spend.MaximumCostMicros {
+			cost = min(cost, spend.MaximumCostMicros)
+		}
 	}
 	input.TaskBudget = frozen
-	input.Budget = aicapability.MiniTextBudget(input.Profile, frozen.Tokens, frozen.CostMicros, frozen.ModelCalls, points)
+	input.Budget = aicapability.MiniTextBudget(input.Profile, frozen.Tokens, cost, frozen.ModelCalls, points)
 	quote, err := aicapability.QuoteText(input)
 	if err == nil && row.InputHash == "" && points != quote.EffectiveBudget.MaximumMicropoints {
 		// Bind the effective reservation, which the draft already persists, rather
@@ -322,7 +344,14 @@ func (a *aiWorkbenchApplication) quoteChatTurnAuthoring(ctx context.Context, inp
 	return input, quote, err
 }
 
-func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, scope aiworkbench.Scope, row wbstore.AuthoringDraft, parent *aiworkbench.ChatTurnCommand) (wbstore.AuthoringDraft, error) {
+type preparedSkillAuthoring struct {
+	input   aicapability.TextInputIdentity
+	quote   aicapability.TextQuote
+	points  int64
+	version skill.Version
+}
+
+func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, scope aiworkbench.Scope, row wbstore.AuthoringDraft, parent *aiworkbench.ChatTurnCommand, standalone *preparedSkillAuthoring) (wbstore.AuthoringDraft, error) {
 	if row.State != "READY" || row.Deadline == nil {
 		return a.readStartedSkill(ctx, scope, row)
 	}
@@ -343,8 +372,14 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 	if !now.Before(row.ExpiresAt) || parent != nil && !a.chatTurnsEnabled {
 		return a.readSkillGeneration(ctx, scope, row, now)
 	}
-	in, quote, points, version, err := a.prepareSkillAuthoring(ctx, scope, row, parent)
-	if err != nil || quote.InputHash != row.InputHash || quote.ProfileDigest != row.ProfileDigest || points != row.MaximumPoints {
+	var prepared preparedSkillAuthoring
+	if standalone != nil {
+		prepared = *standalone
+	} else {
+		prepared.input, prepared.quote, prepared.points, prepared.version, err = a.prepareSkillAuthoring(ctx, scope, row, parent)
+	}
+	in, quote := prepared.input, prepared.quote
+	if err != nil || quote.InputHash != row.InputHash || quote.ProfileDigest != row.ProfileDigest || prepared.points != row.MaximumPoints {
 		return a.readSkillGeneration(ctx, scope, row, now)
 	}
 	bounded, cancel := context.WithDeadline(ctx, *row.Deadline)
@@ -358,6 +393,9 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 		if err != nil || current.State != "READY" || current.InputHash != row.InputHash || current.InvocationID != row.InvocationID ||
 			current.ProfileDigest != row.ProfileDigest || current.MaximumPoints != row.MaximumPoints {
 			return aiworkbench.ErrUnavailable
+		}
+		if standalone != nil && !textTaskBudget(a.agent.config.Limits, in.Profile).Covers(quote) {
+			return aicapability.ErrTextBudgetInsufficient
 		}
 		if parent != nil && parent.Envelope.Version == aiworkbench.ChatTurnSharedBudgetVersion {
 			command, readErr := a.store.ReadChatTurn(fresh, scope, row.ConversationID, parent.Route.IdempotencyKey, member)
@@ -385,7 +423,7 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 		if err := gate(gateCtx); err != nil {
 			return nil, err
 		}
-		release, err := a.authoring.repo.AcquireAuthoring(gateCtx, version.Ref())
+		release, err := a.authoring.repo.AcquireAuthoring(gateCtx, prepared.version.Ref())
 		if err != nil {
 			return nil, err
 		}
@@ -534,7 +572,10 @@ func (a *aiWorkbenchApplication) authoringView(ctx context.Context, scope aiwork
 		}
 	}
 	billing := "pending"
-	if row.State != "QUOTED" {
+	if row.State == "FAILED" && row.Deadline == nil {
+		// A preflight rejection did not create an invocation or hold.
+		billing = "released"
+	} else if row.State != "QUOTED" {
 		if fact, matches := a.readAuthoringInvocation(ctx, scope, row); matches {
 			if fact.BillingMode == aicapability.ModelUsageOnly {
 				billing = string(aicapability.ModelUsageOnly)

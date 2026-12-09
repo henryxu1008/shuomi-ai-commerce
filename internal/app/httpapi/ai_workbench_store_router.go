@@ -89,8 +89,8 @@ func (p *workbenchStoreRouter) Admit(ctx context.Context, scope aiworkbench.Scop
 			if err != nil {
 				return aiworkbench.StoreRouteRequest{}, aiworkbench.ErrUnavailable
 			}
-			task.CostMicros = min(task.CostMicros, route.StoreRouteSpendLimits.MaximumCostMicros)
-			if limit := route.StoreRouteSpendLimits.MaximumMicropoints; limit > 0 {
+			task.CostMicros = min(task.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros)
+			if limit := route.TextPurposeSpendLimits.MaximumMicropoints; limit > 0 {
 				points = min(points, limit)
 			}
 		}

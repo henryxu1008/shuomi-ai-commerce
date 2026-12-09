@@ -96,7 +96,7 @@ func configuredSelectionSharedReader(t *testing.T, settings *ProductAgentDepende
 
 // The Chat and content consumers use the same real current selection, channel
 // metadata, published fixture tariff and SharedTextReader; the provider is local.
-func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, planner governed.RoutePolicy, managedTemplate string, platform, storeBudgetFixture bool) qualified.SharedTextReader {
+func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, planner governed.RoutePolicy, managedTemplate string, platform, storeBudgetFixture, standaloneSkillBudget bool) qualified.SharedTextReader {
 	t.Helper()
 	ctx, now := context.Background(), time.Now().UTC()
 	connection, err := newHTTPChannelFixture(db).owner.Metadata(ctx, "B", "default")
@@ -152,6 +152,9 @@ func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies
 			require.NoError(t, err)
 			def.MaximumMicropoints, err = profile.OfficialTariff.ReserveTextMicropoints(prompt, storeRoutePointOutput)
 			require.NoError(t, err)
+		}
+		if platform && standaloneSkillBudget && op == aicapability.OperationAIWorkbenchSkillAuthoring {
+			def.MaximumCostMicros, def.MaximumMicropoints = 80_000, 8_000_000
 		}
 		defs = append(defs, def)
 	}

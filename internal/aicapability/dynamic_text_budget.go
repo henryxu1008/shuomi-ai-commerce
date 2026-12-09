@@ -119,17 +119,16 @@ func (p ModelProfile) SupportsMiniTextAllocation() bool {
 	return p.OfficialMiniTextShape() && IsScopedCommandID("uc-", p.ConnectionID)
 }
 
-// StoreRouteSpendLimits carries the existing platform purpose limits for a
-// single store intent. A zero point limit leaves the member budget in force.
-type StoreRouteSpendLimits struct {
+// TextPurposeSpendLimits carries the existing platform limits for one purpose.
+// A zero point limit leaves the member budget in force.
+type TextPurposeSpendLimits struct {
 	MaximumCostMicros  int64
 	MaximumMicropoints int64
 }
 
-func (l StoreRouteSpendLimits) Covers(q TextQuote) bool {
-	return l.MaximumCostMicros > 0 && q.MaximumCostMicros > 0 && q.MaximumCostMicros <= l.MaximumCostMicros &&
-		l.MaximumMicropoints >= 0 && q.EffectiveBudget.MaximumMicropoints > 0 &&
-		(l.MaximumMicropoints == 0 || q.EffectiveBudget.MaximumMicropoints <= l.MaximumMicropoints)
+func (l TextPurposeSpendLimits) Covers(cost, points int64) bool {
+	return l.MaximumCostMicros > 0 && cost > 0 && cost <= l.MaximumCostMicros &&
+		l.MaximumMicropoints >= 0 && points > 0 && (l.MaximumMicropoints == 0 || points <= l.MaximumMicropoints)
 }
 
 func MiniTextBudget(profile ModelProfile, tokens, costMicros int64, modelCalls int, points int64) TextBudgetRequest {

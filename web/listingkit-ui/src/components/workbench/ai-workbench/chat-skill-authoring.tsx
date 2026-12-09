@@ -329,7 +329,23 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
     setCanContinue(false);
   }
 
-  function displayJob(result: AISkillAuthoringJob) {
+  function displayJob(result: AISkillAuthoringJob, request?: PendingGeneration) {
+    if (result.state === "FAILED") {
+      const submitted = request?.input;
+      if (!job && submitted) {
+        if (submitted.snapshot && result.key === submitted.root && result.revision === submitted.baseRevision &&
+          result.draft && !result.savedSkillId && !result.savePending) {
+          setJob(result);
+          setDraft(submitted.snapshot);
+          setRevisionRequest(submitted.requirement);
+        } else if (!submitted.root) {
+          setRequirement(submitted.requirement);
+        }
+      }
+      clearGeneration(result.generationKey ?? result.key);
+      setNotice(generalGenerationStatus.FAILED);
+      return;
+    }
     setJob(result);
     setDraft(result.draft ?? undefined);
     setRevisionRequest("");
@@ -373,7 +389,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
         ? await requestAIWorkbench({route: "skill-authoring-start", method: "POST", scope, path: endpoint + "/start", signal,
             body: request.input, key: request.key})
         : await requestAIWorkbench({route: "skill-authoring-recover-generation", method: "POST", scope, path: endpoint + "/recover-generation", signal});
-      if (!signal.aborted) {displayJob(result); void list.refetch();}
+      if (!signal.aborted) {displayJob(result, request); void list.refetch();}
     }, error => {
       if (!(error instanceof AIWorkbenchError)) return;
       if (!start && error.code === "NOT_FOUND" && request.input) {

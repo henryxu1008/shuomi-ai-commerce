@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
 )
 
@@ -179,5 +181,39 @@ func TestScheduledWorkbenchRequiresExplicitExecutionAndTemporal(t *testing.T) {
 		if copy.validateSchedules(cfg) == nil {
 			t.Fatal("incomplete scheduled execution admitted")
 		}
+	}
+}
+
+func TestOfficialMiniSkillAuthoringCanStartWithSmallerTaskBudget(t *testing.T) {
+	cfg := agentRuntimeConfig()
+	plan := cfg.ProductAgent.TextPolicies["org"]
+	plan.Profile.ClientName = "chat"
+	plan.Profile.PromptVersion = "ai-workbench-chat-plan-v1"
+	plan.Profile.OutputSchemaVersion = "ai-workbench-plan-decision-v1"
+	plan.Profile.MaximumPromptTokens = 4096
+	plan.Profile.MaximumCompletionTokens = 512
+	plan.Profile.MaximumInputBytes = 64 << 10
+	cfg.ProductAgent.Tokens = 4608
+	w := &AIWorkbenchConfig{Enabled: true, Database: cfg.ProductAgent.Database, PlanningTextPolicies: map[string]governed.RoutePolicy{"org": plan}}
+	w.Database.User = "ai_workbench_runtime"
+	cfg.AIWorkbench = w
+	authoring := plan
+	authoring.Profile.PromptVersion = "ai-workbench-skill-authoring-v2"
+	authoring.Profile.OutputSchemaVersion = "personal-title-skill-draft-v2"
+	authoring.Profile.MaximumPromptTokens = 16384
+	authoring.AdmittedEndpointIdentityDigest = governed.EndpointIdentityDigest(aicapability.OfficialOpenAITextEndpoint)
+	authoring.Profile.ProviderID, authoring.Profile.ModelID = "openai", aicapability.SingleImageMiniModel
+	authoring.Profile.AdapterPolicyVersion, authoring.Profile.UsageMappingVersion = aicapability.OpenAIMiniTextPolicy, "openai-text-v1"
+	w.SkillAuthoringTextPolicies = map[string]governed.RoutePolicy{"org": authoring}
+	cfg.ModelRoutePricing = &ModelRoutePricingConfig{Bindings: []qualified.Definition{{
+		Scope: routeconfig.Scope{OrganizationID: "org", Capability: string(aicapability.OperationAIWorkbenchSkillAuthoring)},
+		Text:  &authoring, ReferenceVersion: "fixture", ConnectionID: "fixture", PriceID: "fixture",
+	}}}
+	if err := w.validate(cfg); err != nil {
+		t.Fatalf("official Mini skill should use a per-request allowance: %v", err)
+	}
+	cfg.ModelRoutePricing.Bindings = nil
+	if w.validate(cfg) == nil {
+		t.Fatal("shape alone must not qualify as a skill authoring route")
 	}
 }

@@ -26,7 +26,7 @@ type QualifiedRoute struct {
 	ProjectSellingPointsReady     bool
 	TextCapacity                  aicapability.TextCapacityEvidence
 	strictProductPlanningBounds   aicapability.PlanningTokenBounds
-	StoreRouteSpendLimits         aicapability.StoreRouteSpendLimits
+	TextPurposeSpendLimits        aicapability.TextPurposeSpendLimits
 	Profile                       aicapability.ModelProfile
 	Endpoint                      string
 	APIKey                        string
@@ -115,13 +115,31 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
-	if input.Operation == aicapability.OperationAIWorkbenchStoreRoute && input.Profile.SupportsMiniTextAllocation() &&
-		(input.Budget.AllocationVersion != aicapability.MiniTextAllocationV1 || !input.TaskBudget.Covers(quote) ||
-			input.Profile.BillingMode != aicapability.ModelUsageOnly &&
-				(route.CredentialOwner != credential.PlatformOwner || !route.StoreRouteSpendLimits.Covers(quote))) {
+	if (input.Operation == aicapability.OperationAIWorkbenchStoreRoute || input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
+		input.Profile.SupportsMiniTextAllocation() && !miniPurposeAdmitted(route, input, quote) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	return route, nil
+}
+
+func miniPurposeAdmitted(route QualifiedRoute, input aicapability.TextInputIdentity, quote aicapability.TextQuote) bool {
+	dynamic := input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1
+	if input.Operation == aicapability.OperationAIWorkbenchStoreRoute && !dynamic || dynamic && !input.TaskBudget.Covers(quote) {
+		return false
+	}
+	if input.Profile.BillingMode == aicapability.ModelUsageOnly {
+		return true
+	}
+	points := quote.EffectiveBudget.MaximumMicropoints
+	if !dynamic {
+		var err error
+		output := input.Profile.MaximumCompletionTokens
+		points, err = input.Profile.OfficialTariff.ReserveTextMicropoints(quote.MaximumTokens-output, output)
+		if err != nil {
+			return false
+		}
+	}
+	return route.CredentialOwner == credential.PlatformOwner && route.TextPurposeSpendLimits.Covers(quote.MaximumCostMicros, points)
 }
 
 func capabilityFor(operation aicapability.Operation) aicapability.Capability {

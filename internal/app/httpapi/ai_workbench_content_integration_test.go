@@ -151,9 +151,18 @@ func TestOfficialMiniStoreRouteUsesSingleRequestBudget(t *testing.T) {
 	})
 }
 
+func TestOfficialMiniStandaloneSkillUsesTaskBudget(t *testing.T) {
+	t.Run("platform", func(t *testing.T) {
+		testProductAgentOwners(t, "full runtime content flow chat platform-mini standalone skill budget")
+	})
+	t.Run("enterprise", func(t *testing.T) {
+		testProductAgentOwners(t, "full runtime content flow chat managed-mini standalone skill budget")
+	})
+}
+
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
-func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string), miniAllocation, turnBudgetFixture, testStoreBudget bool) {
+func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string), miniAllocation, turnBudgetFixture, testStoreBudget, standaloneSkillBudget bool) {
 	ctx := context.Background()
 	a := m.application.content
 	qwenDaily := a.config.PlatformChannels != nil && len(a.config.PlatformChannels.BailianTextEvidence) > 0
@@ -477,8 +486,8 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			require.Equal(t, output, fact.MaximumCompletionTokens)
 		} else {
 			require.Equal(t, storeRoutePointOutput, fact.MaximumCompletionTokens)
-			require.Equal(t, route.StoreRouteSpendLimits.MaximumMicropoints, snapshot.Budget.PointsRemaining)
-			require.Equal(t, route.StoreRouteSpendLimits.MaximumCostMicros, snapshot.TaskBudget.CostMicros)
+			require.Equal(t, route.TextPurposeSpendLimits.MaximumMicropoints, snapshot.Budget.PointsRemaining)
+			require.Equal(t, route.TextPurposeSpendLimits.MaximumCostMicros, snapshot.TaskBudget.CostMicros)
 			require.Greater(t, whole.Quote.MaximumCostMicros, snapshot.TaskBudget.CostMicros)
 		}
 		require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
@@ -530,6 +539,141 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			require.NoError(t, err)
 			require.Equal(t, "committed", settlement.State)
 		}
+		return
+	}
+	if standaloneSkillBudget {
+		var created struct{ Conversation aiworkbench.Conversation }
+		body := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(body), 200), &created))
+		path := workbenchChatBase + "/" + created.Conversation.ID + "/skill-authoring"
+		owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+		version, _, profile := app.resolveChatTurnCreator(actor, owner, created.Conversation.ID)
+		require.NotNil(t, version)
+		require.True(t, profile.SupportsMiniTextAllocation())
+		if platformRuntime {
+			route, err := app.authoring.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: owner.OrganizationID, Operation: authoringOperation})
+			require.NoError(t, err)
+			maximum, err := route.Profile.MaximumCost()
+			require.NoError(t, err)
+			require.Greater(t, maximum, route.TextPurposeSpendLimits.MaximumCostMicros)
+			points, err := route.Profile.OfficialTariff.ReserveTextMicropoints(route.Profile.MaximumPromptTokens, route.Profile.MaximumCompletionTokens)
+			require.NoError(t, err)
+			require.Greater(t, points, route.TextPurposeSpendLimits.MaximumMicropoints)
+		}
+		input := authoringStartInput{Requirement: "起草一项保留规格的标题技能", SkillVersion: version.Version, SkillDigest: version.Digest}
+		start := func(key string, request authoringStartInput) []byte {
+			return call("POST", path+"/"+key+"/start", key, request, 200)
+		}
+		ledger := snapshotOwnedChannelPointLedger(t, f.owner)
+		baseline := calls.Load()
+		originalTokens := a.config.Limits.Tokens
+		a.config.Limits.Tokens, a.config.Limits.ModelCalls = 1, 1
+		rejectedKey := uuid.NewString()
+		rejected := start(rejectedKey, input)
+		require.Contains(t, string(rejected), `"state":"FAILED"`)
+		require.Equal(t, baseline, calls.Load(), "insufficient task allowance must stop before the first send")
+		rejectedRow, err := app.store.AuthoringDraft(actor, owner, created.Conversation.ID, rejectedKey)
+		require.NoError(t, err)
+		require.Zero(t, rejectedRow.MaximumPoints)
+		claimed, err := a.config.Ledger.(interface {
+			HasInvocationID(context.Context, string) (bool, error)
+		}).HasInvocationID(ctx, rejectedRow.InvocationID)
+		require.NoError(t, err)
+		require.False(t, claimed)
+		require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, f.owner))
+
+		a.config.Limits.Tokens = originalTokens
+		require.JSONEq(t, string(rejected), string(start(rejectedKey, input)))
+		require.JSONEq(t, string(rejected), string(call("POST", path+"/"+rejectedKey+"/recover-generation", "", nil, 200)))
+		key := uuid.NewString()
+		wire, err := json.Marshal(input)
+		require.NoError(t, err)
+		type response struct {
+			status int
+			body   []byte
+			err    error
+		}
+		concurrent := make(chan response, 2)
+		for range 2 {
+			go func() {
+				status, raw, err := acquisitionHTTPRequest(server, "POST", path+"/"+key+"/start", "admin", "B", key, string(wire))
+				concurrent <- response{status: status, body: raw, err: err}
+			}()
+		}
+		for range 2 {
+			result := <-concurrent
+			require.NoError(t, result.err)
+			require.Equal(t, 200, result.status, string(result.body))
+		}
+		require.Contains(t, string(start(key, input)), `"state":"COMPLETE"`)
+		require.EqualValues(t, baseline+1, calls.Load(), "same-key requests share the original dispatch")
+		stored, err := app.store.AuthoringDraft(actor, owner, created.Conversation.ID, key)
+		require.NoError(t, err)
+		fact, err := a.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, stored.InvocationID)
+		require.NoError(t, err)
+
+		const output = int64(64)
+		a.config.Limits.Tokens = fact.MaximumPromptTokens + output
+		tightKey := uuid.NewString()
+		tight := start(tightKey, input)
+		require.Contains(t, string(tight), `"state":"COMPLETE"`)
+		require.Contains(t, string(tight), "fixture-title")
+		tightRow, err := app.store.AuthoringDraft(actor, owner, created.Conversation.ID, tightKey)
+		require.NoError(t, err)
+		tightFact, err := a.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, tightRow.InvocationID)
+		require.NoError(t, err)
+		require.Equal(t, tightRow.InputHash, tightFact.InputHash)
+		require.Equal(t, output, tightFact.MaximumCompletionTokens)
+		require.Equal(t, aicapability.InvocationSucceeded, tightFact.Outcome)
+		require.EqualValues(t, baseline+2, calls.Load())
+		a.config.Limits.Tokens = 1
+		require.JSONEq(t, string(tight), string(start(tightKey, input)))
+		require.EqualValues(t, baseline+2, calls.Load())
+		if ownedRuntime {
+			require.Equal(t, aicapability.ModelUsageOnly, tightFact.BillingMode)
+			require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, f.owner))
+		} else {
+			hold, err := a.points.InspectModelInvocationReservation(ctx, owner.OrganizationID, tightRow.InvocationID)
+			require.NoError(t, err)
+			require.Equal(t, "committed", hold.State)
+		}
+
+		// A refused revision must leave the existing editable draft selected.
+		revision := input
+		revision.Root, revision.BaseRevision = key, key
+		revision.Snapshot = &titleSkillDraft{Name: "fixture-title", DisplayName: "原草稿", Description: "保留商品资料", Instructions: "保留核实后的规格。"}
+		revisionKey := uuid.NewString()
+		refused := start(revisionKey, revision)
+		require.Contains(t, string(refused), `"state":"FAILED"`)
+		after, err := app.store.AuthoringDraft(actor, owner, created.Conversation.ID, key)
+		require.NoError(t, err)
+		require.Equal(t, key, after.AuthoringRevision())
+		require.EqualValues(t, baseline+2, calls.Load())
+
+		a.config.Limits.Tokens = originalTokens
+		editKey := uuid.NewString()
+		edited := start(editKey, revision)
+		require.Contains(t, string(edited), `"state":"COMPLETE"`)
+		require.Contains(t, string(edited), `"revision":"`+editKey+`"`)
+
+		personal, _, err := app.authoringAccess(actor, owner, created.Conversation.ID, true)
+		require.NoError(t, err)
+		general, err := app.authoring.skills.Authoring(personal, skill.GeneralAuthoringVersion)
+		require.NoError(t, err)
+		generalKey := uuid.NewString()
+		textDraft := start(generalKey, authoringStartInput{Requirement: "起草用于核对商品文字的技能", SkillVersion: skill.GeneralAuthoringVersion, SkillDigest: general.Package.Digest})
+		require.Contains(t, string(textDraft), `"purpose":"chat-text"`)
+		require.Contains(t, string(textDraft), `"state":"COMPLETE"`)
+		var saved struct {
+			Draft        titleSkillDraft
+			SavedSkillID *string `json:"savedSkillId"`
+		}
+		require.NoError(t, json.Unmarshal(textDraft, &saved))
+		require.Nil(t, saved.SavedSkillID, "generation must not save the draft")
+		save := call("POST", path+"/"+generalKey+"/save-package", uuid.NewString(), authoringSaveInput{Revision: generalKey, Draft: saved.Draft}, 200)
+		require.NoError(t, json.Unmarshal(save, &saved))
+		require.NotNil(t, saved.SavedSkillID, "only explicit confirmation saves the private skill")
+		require.EqualValues(t, baseline+4, calls.Load())
 		return
 	}
 	if turnBudgetFixture {

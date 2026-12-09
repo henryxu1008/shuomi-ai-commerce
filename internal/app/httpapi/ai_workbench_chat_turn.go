@@ -444,7 +444,7 @@ func (p workbenchChatTurnSkills) view(ctx context.Context, command aiworkbench.C
 		return aiworkbench.ChatTurnSkillResult{}, aiworkbench.ErrNotFound
 	}
 	if run {
-		row, err = p.app.generateSkillAuthoring(fresh, command.Route.Scope, row, &command)
+		row, err = p.app.generateSkillAuthoring(fresh, command.Route.Scope, row, &command, nil)
 		if err != nil {
 			return aiworkbench.ChatTurnSkillResult{}, err
 		}

@@ -150,9 +150,9 @@
 - 首次请求原有两个事务边界仍为 `BeginProjectPlan` 的源会话和草案写入、`ClaimProjectPlan` 的单次原子送权。`BeginProjectPlan` 的原 INSERT 结果在内部标明插入胜者，仅实际插入 READY 的请求可以进入原 `ClaimProjectPlan`。同键竞态输者沿现有身份和需求核对后读取胜者，当前余额或报价变化不改写结果。读到原行、过期、已发或 UNKNOWN 时，沿现有账本读取及原结果收敛，不更换调用、不中途更新有效预算、不重新派发。不同内容仍按原键冲突。已知无效用量按原价和原记录结清。生成用量和人工确认保存分开，无新任务、数据库事实或运行/恢复 owner。没有对历史请求重报的兼容层。
 - 验证复用 #1743 的千问普通项目入口，先重跑 1 Token 的零派发 RED，再覆盖低于整档但足以完成草稿、实际较小 SDK 上限、原额度不足零发送和原费用收紧；验证编辑确认与原项目/会话回读、同键并发、重复回读、撤权及原 UNKNOWN。专项试用不重复发送。观察普通同用途与已发回执的现有行为，最终证据绑定具体 SHA。
 
-## 第八增量候选 · 独立技能草稿的动态预算
+## 第八增量 · 独立技能草稿的动态预算
 
-**Design Basis · Independent Architecture，NOT_READY。** 基线为 #1862 `09ae06e1cadd3df4d9535ac2d8a03ce18332af74` 和主线 `a720cd49d409cff658ef8becd2f2d023b463f91e`。普通用户通过 Chat 选中的技能发起或修改个人草稿，服务在已授权额度内自动分配并返回原可编辑草稿。复用[授权内执行](agent-authorized-budget-execution.md)、本文件 Mini 同协议动态边界、第四增量现有父子预算、原 Skill 版本/编辑/人工保存。范围仅当前已准入官方注册 OpenAI Mini 的独立 `OperationAIWorkbenchSkillAuthoring`。标题草稿和现有个人文字草稿沿原版本与格式。不存在新的技能运行、工具、权限、渠道或公开范围。百炼和其他固定路线、合作方脚本行为与项目计划证据不在本增量。
+**Design Basis · Independent Architecture，IMPLEMENTATION_READY。** 独立复核绑定 `a7cebad9b08f0fc0b8364fd4e26b049bf74f139b` 与文档 blob `9061eab79ef089ce7bba239125349fbcef149c59`。 基线为 #1862 `09ae06e1cadd3df4d9535ac2d8a03ce18332af74` 和主线 `a720cd49d409cff658ef8becd2f2d023b463f91e`。普通用户通过 Chat 选中的技能发起或修改个人草稿，服务在已授权额度内自动分配并返回原可编辑草稿。复用[授权内执行](agent-authorized-budget-execution.md)、本文件 Mini 同协议动态边界、第四增量现有父子预算、原 Skill 版本/编辑/人工保存。范围仅当前已准入官方注册 OpenAI Mini 的独立 `OperationAIWorkbenchSkillAuthoring`。标题草稿和现有个人文字草稿沿原版本与格式。不存在新的技能运行、工具、权限、渠道或公开范围。百炼和其他固定路线、合作方脚本行为与项目计划证据不在本增量。
 
 ### 现状与原资格
 

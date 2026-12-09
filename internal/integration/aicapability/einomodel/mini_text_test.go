@@ -241,7 +241,13 @@ func TestOfficialMiniAllocatesWithinFrozenTextBudget(t *testing.T) {
 	}
 }
 
-func TestOfficialMiniStoreRouteRechecksPlatformSpendAtHandoff(t *testing.T) {
+func TestOfficialMiniPurposeRechecksPlatformSpendAtHandoff(t *testing.T) {
+	for _, operation := range []aicapability.Operation{aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchSkillAuthoring} {
+		t.Run(string(operation), func(t *testing.T) { testMiniPurposeSpendAtHandoff(t, operation) })
+	}
+}
+
+func testMiniPurposeSpendAtHandoff(t *testing.T, operation aicapability.Operation) {
 	const endpoint = aicapability.OfficialOpenAITextEndpoint
 	p := testTextProfile(endpoint)
 	p.ProviderID, p.ModelID, p.Currency = "openai", aicapability.SingleImageMiniModel, "CNY"
@@ -250,8 +256,8 @@ func TestOfficialMiniStoreRouteRechecksPlatformSpendAtHandoff(t *testing.T) {
 	p.AdapterPolicyVersion, p.UsageMappingVersion = OpenAIMiniTextAdapterPolicy, "openai-text-v1"
 	p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.OfficialOpenAIChannel
 	input := aicapability.TextInputIdentity{
-		OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: aicapability.OperationAIWorkbenchStoreRoute,
-		InvocationID: "store-route", System: "system", Prompt: "prompt", Profile: p,
+		OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: operation,
+		InvocationID: "purpose-spend", System: "system", Prompt: "prompt", Profile: p,
 	}
 	whole, err := aicapability.QuoteText(input)
 	require.NoError(t, err)
@@ -261,7 +267,7 @@ func TestOfficialMiniStoreRouteRechecksPlatformSpendAtHandoff(t *testing.T) {
 	require.NoError(t, err)
 
 	route := QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: p, Endpoint: endpoint, APIKey: "fixture-only"}
-	route.StoreRouteSpendLimits.MaximumCostMicros = quote.MaximumCostMicros
+	route.TextPurposeSpendLimits.MaximumCostMicros = quote.MaximumCostMicros
 	ledger, sends := &recordingLedger{}, 0
 	executor := &Executor{
 		Ledger: ledger, Admission: NewBoundedAdmission(),
@@ -274,7 +280,7 @@ func TestOfficialMiniStoreRouteRechecksPlatformSpendAtHandoff(t *testing.T) {
 	}
 	_, err = executor.GenerateWithGate(context.Background(), input, quote, nil, func(context.Context) (func(), error) {
 		require.True(t, ledger.reserved, "zero extra point cap allows the original admission")
-		route.StoreRouteSpendLimits.MaximumMicropoints = quote.EffectiveBudget.MaximumMicropoints - 1
+		route.TextPurposeSpendLimits.MaximumMicropoints = quote.EffectiveBudget.MaximumMicropoints - 1
 		return nil, nil
 	})
 	require.ErrorIs(t, err, ErrNoDispatchReleased)
@@ -285,10 +291,20 @@ func TestOfficialMiniStoreRouteRechecksPlatformSpendAtHandoff(t *testing.T) {
 
 	input.InvocationID = "cost-cut-before-claim"
 	executor.Ledger = &recordingLedger{}
-	route.StoreRouteSpendLimits.MaximumMicropoints = 0
-	route.StoreRouteSpendLimits.MaximumCostMicros--
+	route.TextPurposeSpendLimits.MaximumMicropoints = 0
+	route.TextPurposeSpendLimits.MaximumCostMicros--
 	_, err = executor.Generate(context.Background(), input, quote, nil)
 	require.ErrorIs(t, err, ErrNotDispatched)
 	require.Empty(t, executor.Ledger.(*recordingLedger).records)
 	require.Zero(t, sends)
+
+	if operation == aicapability.OperationAIWorkbenchSkillAuthoring {
+		input.TaskBudget, input.Budget = aicapability.TextTaskBudget{}, aicapability.TextBudgetRequest{}
+		points, err := p.OfficialTariff.ReserveTextMicropoints(whole.MaximumTokens-p.MaximumCompletionTokens, p.MaximumCompletionTokens)
+		require.NoError(t, err)
+		route.TextPurposeSpendLimits = aicapability.TextPurposeSpendLimits{MaximumCostMicros: whole.MaximumCostMicros, MaximumMicropoints: points}
+		require.True(t, miniPurposeAdmitted(route, input, whole))
+		route.TextPurposeSpendLimits.MaximumMicropoints--
+		require.False(t, miniPurposeAdmitted(route, input, whole), "a fixed authoring quote must count the original paid reservation")
+	}
 }
