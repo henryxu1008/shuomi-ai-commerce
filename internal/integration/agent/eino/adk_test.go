@@ -28,6 +28,27 @@ func TestRuntimeRejectsUnknownFrozenExecutionVersionBeforeClaim(t *testing.T) {
 	require.False(t, store.exists)
 }
 
+func TestRuntimeRejectsRetiredComposeBeforeClaim(t *testing.T) {
+	runtime, request, model, tools, _, _, store := fixture(t, proposal("original title"))
+	request.RuntimeVersion = ""
+	_, attempted, err := runtime.StartWithClaimAttempt(context.Background(), request)
+	require.ErrorIs(t, err, agent.ErrInvalid)
+	require.False(t, attempted)
+	require.Zero(t, model.calls)
+	require.Zero(t, tools.calls)
+	require.False(t, store.exists)
+}
+
+func TestADKCheckpointRejectsOversizedPayload(t *testing.T) {
+	buffer := &checkpointBuffer{key: "run"}
+	checkpoint := adkCheckpoint{checkpointBuffer: buffer, format: adkV2CheckpointFormat}
+	err := checkpoint.Set(context.Background(), "run", make([]byte, agent.MaxStateBytes))
+	require.ErrorIs(t, err, agent.ErrInvalid)
+	require.True(t, buffer.tooLarge)
+	require.False(t, buffer.saved)
+	require.Empty(t, buffer.data)
+}
+
 func adkRuntimeFixture(t *testing.T, actions ...agent.Action) (*Runtime, agent.Request, *fakeModel, *fakeTools, *fakeValidator) {
 	t.Helper()
 	base, request, model, tools, validator, _, _ := fixture(t, actions...)

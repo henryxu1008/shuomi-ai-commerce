@@ -1,5 +1,4 @@
-// Package einoruntime adapts the bounded Agent contract to Eino ADK and the
-// original Compose checkpoint format during migration.
+// Package einoruntime adapts the bounded Agent contract to Eino ADK.
 package einoruntime
 
 import (
@@ -152,7 +151,7 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 		return agent.Record{}, false, agent.ErrInvalid
 	}
 	switch request.RuntimeVersion {
-	case "", agent.RuntimeADKV2:
+	case agent.RuntimeADKV2:
 	case agent.RuntimeADKFixedReadV1, agent.RuntimeADKFixedReadV2:
 		if !r.config.SingleCallReadOnly || len(r.config.PreReadTools) != 2 {
 			return agent.Record{}, false, agent.ErrInvalid
@@ -165,7 +164,6 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	default:
 		return agent.Record{}, false, agent.ErrInvalid
 	}
-	useADK := request.RuntimeVersion != ""
 	if r.config.SingleCallReadOnly && (expected != 0 || request.Limits.ModelCalls != 1) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
@@ -216,30 +214,12 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	defer cancel()
 	checkpoint := &checkpointBuffer{key: record.State.RunID, data: append([]byte(nil), record.Checkpoint...)}
 	next := "model"
-	if useADK && expected != 0 {
+	if expected != 0 {
 		// Retain the existing size accounting for the shared step payload.
 		next = "resume"
 	}
 	flow := &execution{runtime: r, record: record, last: &flowState{State: record.State, Next: next}, checkpoint: checkpoint, feedback: feedback}
-	var runErr error
-	if useADK {
-		runErr = flow.runADK(ctx, expected != 0)
-	} else {
-		graph, err := flow.graph(ctx)
-		if err != nil {
-			return agent.Record{}, true, fmt.Errorf("%w: graph construction: %v", agent.ErrUnavailable, err)
-		}
-		result, err := graph.Invoke(ctx, flow.last, compose.WithCheckPointID(record.State.RunID))
-		if result != nil {
-			flow.last = result
-		}
-		if _, interrupted := compose.ExtractInterruptInfo(err); interrupted && checkpoint.saved {
-			flow.last.State.Phase = agent.Interrupted
-		} else {
-			runErr = err
-		}
-	}
-	if runErr != nil && (!useADK || flow.last.State.Phase != agent.Stopped) {
+	if runErr := flow.runADK(ctx, expected != 0); runErr != nil && flow.last.State.Phase != agent.Stopped {
 		flow.last.stop(agent.StopDependency)
 		if checkpoint.tooLarge {
 			flow.last.stop(agent.StopTooLarge)
@@ -288,7 +268,7 @@ func digest(value any) (string, error) {
 type flowState struct {
 	State  agent.State
 	Action agent.Action
-	// Next still contributes to the serialized payload and only routes Compose.
+	// Next remains in the serialized payload for existing ADK checkpoints.
 	Next string
 }
 
@@ -315,40 +295,6 @@ type execution struct {
 	last       *flowState
 	checkpoint *checkpointBuffer
 	feedback   string
-}
-
-func (e *execution) graph(ctx context.Context) (compose.Runnable[*flowState, *flowState], error) {
-	g := compose.NewGraph[*flowState, *flowState]()
-	nodes := map[string]func(context.Context, *flowState){"model": e.model, "tool": e.tool, "validate": e.validate, "resume": e.resume, "script": e.script}
-	entry := "model"
-	branches := map[string]bool{"model": true, "tool": true, "validate": true, "resume": true, "script": true, compose.END: true}
-	if e.runtime.config.SingleCallReadOnly || len(e.runtime.config.PreReadTools) > 0 {
-		entry = "pre_read"
-		nodes[entry] = func(ctx context.Context, s *flowState) { e.preRead(ctx, s) }
-		branches[entry] = true
-	}
-	for name, action := range nodes {
-		if err := g.AddLambdaNode(name, compose.InvokableLambda(func(ctx context.Context, s *flowState) (*flowState, error) {
-			e.last = s
-			if !fits(s, agent.MaxStateBytes-stateHeadroom) {
-				s.stop(agent.StopTooLarge)
-			} else if e.guard(ctx, s) {
-				action(ctx, s)
-			}
-			return s, nil
-		})); err != nil {
-			return nil, err
-		}
-	}
-	for name := range nodes {
-		if err := g.AddBranch(name, compose.NewGraphBranch(func(_ context.Context, s *flowState) (string, error) { return s.Next, nil }, branches)); err != nil {
-			return nil, err
-		}
-	}
-	if err := g.AddEdge(compose.START, entry); err != nil {
-		return nil, err
-	}
-	return g.Compile(ctx, compose.WithCheckPointStore(e.checkpoint), compose.WithInterruptBeforeNodes([]string{"resume"}), compose.WithMaxRunSteps(e.record.State.Request.Limits.Steps*2+5))
 }
 
 func (e *execution) guard(ctx context.Context, s *flowState) bool {

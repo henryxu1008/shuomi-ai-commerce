@@ -151,7 +151,6 @@ type Receipt struct {
 	CommittedAt    time.Time `json:"committedAt"`
 }
 type StartCommand struct {
-	AdmitProjectContentADK                 bool
 	ImageAnalysis                          *ImageAnalysisConfiguration `json:",omitempty"`
 	MemberID, ExpectedModeRevision         string
 	Scope                                  agent.Scope

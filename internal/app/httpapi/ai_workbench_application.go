@@ -1275,8 +1275,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			p.TemplateID != "" || p.KnowledgeBaseID != "" || a.bailianContentPreRead == nil {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
-		if profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision &&
-			(!managedProject || !a.config.ProjectContentADK && !a.config.UnifiedTextAgentADK) {
+		if profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision && !managedProject {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 		}
 		manualOnly = true
@@ -1374,7 +1373,6 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		// Preparation precedes the project owner's confirmation. Managed
 		// project identity was resolved by Prepare; no prepared snapshot can
 		// run until the original confirmation has created its Task.
-		admitADK := a.config.ProjectContentADK && a.bailianContentPreRead != nil && managedProject
 		checkPoints := !manualOnly && einoplanner.IsGeneralScopeWithoutStore(&frozen) &&
 			p.TemplateID == "" && p.KnowledgeBaseID == "" && p.ContextKind == "own_product" &&
 			p.ContentSelection.TargetLanguage == "en-US" && p.ContentSelection.DescriptionOnly() &&
@@ -1382,7 +1380,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion && profile.BillingMode == aicapability.ModelPlatformPoints
 		requestCtx = context.WithValue(requestCtx, workbenchQuoteKey{}, workbenchQuote{
 			ref: p.WorkbenchContextRef, key: key, binding: binding, checkInitialPoints: checkPoints,
-			sellingPointEvidence: sellingPointEvidence, admitProjectContentADK: admitADK,
+			sellingPointEvidence:  sellingPointEvidence,
 			dynamicTextCapacity:   modelSnapshot.Capacity,
 			estimatedTextApproval: estimateApproval,
 			budgetVersion:         budgetVersion,
