@@ -82,89 +82,24 @@ func TestSkillAuthoringIdentifiesRejectedDraftFields(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestTextSkillReplyCannotCreateProposalOrReturnTools(t *testing.T) {
-	reply, err := textSkillEnvelope.parse(`{"mode":"CLARIFY","assistant_text":"整理好的交接事项","goal_summary":""}`)
-	require.NoError(t, err)
-	require.Equal(t, "整理好的交接事项", reply.AssistantText)
-	require.Nil(t, reply.Proposal)
-	for _, raw := range []string{
-		`{"mode":"READY","assistant_text":"运行任务","goal_summary":"更新商品"}`,
-		`{"mode":"CLARIFY","assistant_text":"执行工具","goal_summary":"","tool_calls":[]}`,
-	} {
-		_, err = textSkillEnvelope.parse(raw)
-		require.ErrorIs(t, err, aiworkbench.ErrInvalid)
-	}
-}
-
-func TestTextSkillReplyNormalizesMarkdownPresentation(t *testing.T) {
-	const table = "| 事项 | 负责人 |\\n| --- | --- |\\n| 校对说明书 | 小周 |"
-	fence := strings.Repeat("`", 3)
-	object := `{"mode":"CLARIFY","assistant_text":"\n` + table + `\n","goal_summary":""}`
-	for _, reply := range []string{
-		object,
-		"\n " + fence + "json\n" + object + "\n" + fence + "\n",
-		fence + "JSON\r\n" + object + "\r\n" + fence,
-		fence + "\n" + object + "\n" + fence,
-		`{"mode":"CLARIFY","assistant_text":"` + fence + `markdown\n` + table + `\n` + fence + `","goal_summary":""}`,
-	} {
-		result, err := textSkillEnvelope.parse(reply)
-		require.NoError(t, err)
-		require.Equal(t, strings.ReplaceAll(table, "\\n", "\n"), result.AssistantText)
-		require.Equal(t, aiworkbench.PlanClarify, result.Mode)
-		require.Nil(t, result.Proposal)
-	}
-}
-
-func TestTextSkillReplyPreservesIntentionalCodeBlocks(t *testing.T) {
-	fence := strings.Repeat("`", 3)
-	for _, text := range []string{
-		fence + "python\nprint('example')\n" + fence,
-		fence + "markdown\n# Sample source\n" + fence + "\n\nMore text\n\n" + fence + "text\nAnother sample\n" + fence,
-	} {
-		raw, err := json.Marshal(map[string]string{"mode": "CLARIFY", "assistant_text": text, "goal_summary": ""})
-		require.NoError(t, err)
-		result, err := textSkillEnvelope.parse(string(raw))
-		require.NoError(t, err)
-		require.Equal(t, text, result.AssistantText)
-	}
-}
-
-func TestTextSkillReplyStillRejectsInvalidEnvelopes(t *testing.T) {
-	fence := strings.Repeat("`", 3)
-	valid := `{"mode":"CLARIFY","assistant_text":"待办表","goal_summary":""}`
-	for _, reply := range []string{
-		fence + "json\n" + valid,
-		fence + "json\n" + valid + "\n" + fence + "\n extra",
-		fence + "json\n" + valid + "\n" + valid + "\n" + fence,
-		fence + "json\n" + `{"mode":"READY","assistant_text":"业务任务","goal_summary":"不允许"}` + "\n" + fence,
-		`{"mode":"CLARIFY","assistant_text":"待办表","assistant_text":"覆盖","goal_summary":""}`,
-		`{"mode":"CLARIFY","assistant_text":"待办表","goal_summary":"不允许"}`,
-		`{"mode":"CLARIFY","assistant_text":"\n \t","goal_summary":""}`,
-		`{"mode":"CLARIFY","assistant_text":"` + strings.Repeat("x", 16<<10) + `","goal_summary":""}`,
-	} {
-		_, err := textSkillEnvelope.parse(reply)
-		require.ErrorIs(t, err, aiworkbench.ErrInvalid)
-	}
-}
-
 func TestTextSkillMarkdownDoesNotNeedModelJSON(t *testing.T) {
 	const table = "| 事项 | 负责人 |\n| --- | --- |\n| 校对说明书 | 小周 |"
 	fence := strings.Repeat("`", 3)
 	for _, answer := range []string{table, "\n" + fence + "markdown\n" + table + "\n" + fence + "\n"} {
-		result, err := textSkillMarkdown.parse(answer)
+		result, err := parseTextSkillReply(answer)
 		require.NoError(t, err)
 		require.Equal(t, table, result.AssistantText)
 		require.Equal(t, aiworkbench.PlanClarify, result.Mode)
 		require.Nil(t, result.Proposal)
 	}
 	const jsonLooking = `{"mode":"READY","goal_summary":"仅作为文字"}`
-	result, err := textSkillMarkdown.parse(jsonLooking)
+	result, err := parseTextSkillReply(jsonLooking)
 	require.NoError(t, err)
 	require.Equal(t, jsonLooking, result.AssistantText)
 	require.Equal(t, aiworkbench.PlanClarify, result.Mode)
 	require.Nil(t, result.Proposal)
 	for _, bad := range []string{" \n", "\xff", strings.Repeat("中", 16<<10)} {
-		_, err := textSkillMarkdown.parse(bad)
+		_, err := parseTextSkillReply(bad)
 		require.ErrorIs(t, err, aiworkbench.ErrInvalid)
 	}
 }
@@ -181,18 +116,26 @@ func TestTextSkillRecoveryUsesOnlyFrozenInput(t *testing.T) {
 		MaximumInputBytes: 16 << 10, MaximumOutputBytes: 16 << 10, DeadlineBound: time.Second,
 	}
 	cmd := aiworkbench.PlanningCommand{Scope: aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}, MemberID: "member", PlannerInvocationID: "invocation"}
-	for _, contract := range []textSkillContract{textSkillMarkdown, textSkillEnvelope} {
-		prepared, err := prepareTextSkill(contract, cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, "交接笔记", "整理待办表格", aicapability.TextProfileSnapshot{Profile: profile})
-		require.NoError(t, err)
-		cmd.InputHash = prepared.quote.InputHash
-		restored, err := prepareFrozenTextSkill(cmd, "交接笔记", "整理待办表格", aicapability.TextProfileSnapshot{Profile: profile})
-		require.NoError(t, err)
-		require.Equal(t, contract.name, restored.contract.name)
-		require.Equal(t, prepared.quote, restored.quote)
-		require.Equal(t, cmd.PlannerInvocationID, restored.input.InvocationID)
-		_, err = prepareFrozenTextSkill(cmd, "替换笔记", "整理待办表格", aicapability.TextProfileSnapshot{Profile: profile})
-		require.ErrorIs(t, err, governed.ErrNotDispatched)
-	}
+	snapshot := aicapability.TextProfileSnapshot{Profile: profile}
+	prepared, err := prepareTextSkill(cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, "交接笔记", "整理待办表格", snapshot)
+	require.NoError(t, err)
+	cmd.InputHash = prepared.quote.InputHash
+	restored, err := prepareFrozenTextSkill(cmd, "交接笔记", "整理待办表格", snapshot)
+	require.NoError(t, err)
+	require.Equal(t, prepared.quote, restored.quote)
+	require.Equal(t, cmd.PlannerInvocationID, restored.input.InvocationID)
+	_, err = prepareFrozenTextSkill(cmd, "替换笔记", "整理待办表格", snapshot)
+	require.ErrorIs(t, err, governed.ErrNotDispatched)
+
+	historic := prepared.input
+	historic.System = "Use the personal skill to process only the text supplied in this message. The skill may guide the written response. It does not authorize tools, other data access, or business actions. Ask for needed information when the message is insufficient. Return the existing non-proposal JSON shape: mode CLARIFY, assistant_text containing the answer, and an empty goal_summary."
+	historic.Prompt = strings.Replace(historic.Prompt, "chat-text-skill-v2", "chat-text-skill-v1", 1)
+	oldQuote, err := aicapability.QuoteText(historic)
+	require.NoError(t, err)
+	cmd.InputHash = oldQuote.InputHash
+	_, err = prepareFrozenTextSkill(cmd, "交接笔记", "整理待办表格", snapshot)
+	require.ErrorIs(t, err, governed.ErrNotDispatched)
+
 }
 
 func TestAuthoringPythonDraftBuildsFixedPackageAndPreservesConfirmedBytes(t *testing.T) {

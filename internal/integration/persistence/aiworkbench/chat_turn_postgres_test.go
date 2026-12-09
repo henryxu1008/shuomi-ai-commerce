@@ -47,7 +47,9 @@ func TestChatTurnSchemaUpgradeKeepsExistingRequestsAndHasBoundedGrants(t *testin
 	require.False(t, store.CanChatTurns(ctx), "same-named weakened constraint cannot enable new Chat traffic")
 }
 
-func TestChatTurnSchemaAcceptsVersionTwoWithoutRewritingOriginalTurn(t *testing.T) {
+const chatTurnV1InputConstraint = `CHECK (((turn_input IS NULL) OR ((jsonb_typeof(turn_input) = 'object'::text) AND ((turn_input ->> 'version'::text) = '1'::text) AND (octet_length((turn_input)::text) <= 98304))))`
+
+func TestChatTurnSchemaRejectsObsoleteLayoutWithoutRewritingOriginalTurn(t *testing.T) {
 	db := workbenchDB(t)
 	ctx := context.Background()
 	require.NoError(t, db.Exec("CREATE ROLE ai_workbench_runtime NOLOGIN").Error)
@@ -57,8 +59,6 @@ func TestChatTurnSchemaAcceptsVersionTwoWithoutRewritingOriginalTurn(t *testing.
 	scope := aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}
 	chat, _, err := store.CreateScoped(ctx, scope, uuid.NewString(), aiworkbench.CreateInput{MemberID: "member"}, &aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}, nil)
 	require.NoError(t, err)
-	// A current v1 installation can retain its exact pending ChatTurn while
-	// the owner activates v2. An absent/unknown envelope version is rejected.
 	ref := &aiworkbench.ChatSkillReference{Version: 2, Digest: strings.Repeat("a", 64)}
 	key := uuid.NewString()
 	envelope := aiworkbench.ChatTurnEnvelope{Version: 1, Input: aiworkbench.ChatTurnInput{Content: "保留已核实的商品型号", Skill: ref}, Creator: ref, GeneralScope: true,
@@ -66,22 +66,18 @@ func TestChatTurnSchemaAcceptsVersionTwoWithoutRewritingOriginalTurn(t *testing.
 	request := aiworkbench.StoreRouteRequest{MemberID: "member", Content: envelope.Input.Content}
 	original, _, err := store.BeginChatTurn(ctx, scope, chat.ID, key, envelope, request)
 	require.NoError(t, err)
+	for _, body := range []string{`{}`, `{"version":3}`} {
+		require.Error(t, db.Exec("UPDATE ai_workbench.commands SET turn_input=?::jsonb WHERE idempotency_key=?", body, key).Error)
+	}
 	require.NoError(t, db.Exec("ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check, ADD CONSTRAINT commands_turn_input_check "+chatTurnV1InputConstraint).Error)
 	require.False(t, store.CanChatTurns(ctx))
-	require.NoError(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime"))
-	require.NoError(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime"))
+	require.ErrorIs(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime"), aiworkbench.ErrUnavailable)
+	require.False(t, store.CanChatTurns(ctx))
 	restored, replay, err := store.ReplayChatTurn(ctx, scope, chat.ID, key, "member", envelope.Input)
 	require.NoError(t, err)
 	require.True(t, replay)
 	require.Equal(t, original, restored)
-	envelope.Version = aiworkbench.ChatTurnSharedBudgetVersion
-	envelope.TaskBudget = aicapability.TextTaskBudget{Tokens: 4000, ModelCalls: 1}
-	v2, _, err := store.BeginChatTurn(ctx, scope, chat.ID, uuid.NewString(), envelope, request)
-	require.NoError(t, err)
-	require.Equal(t, envelope.TaskBudget, v2.Envelope.TaskBudget)
-	for _, body := range []string{`{}`, `{"version":3}`} {
-		require.Error(t, db.Exec("UPDATE ai_workbench.commands SET turn_input=?::jsonb WHERE idempotency_key=?", body, key).Error)
-	}
+
 }
 
 func TestChatTurnManualBindingIsAtomicScopedAndExpiresOnlyBeforeBinding(t *testing.T) {

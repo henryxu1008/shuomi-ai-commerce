@@ -15,26 +15,13 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 )
 
-type textSkillContract struct {
-	name   string
-	system string
-	decode func(string) (string, error)
-}
+const (
+	textSkillContract = "chat-text-skill-v2"
+	textSkillSystem   = "Process only the supplied text using the personal skill. No tools, outside data or business actions. Ask when information is needed. Return the answer directly as text or Markdown. For tables write Markdown rows directly. Do not wrap the answer in JSON or a code fence."
+)
 
-var textSkillEnvelope = textSkillContract{
-	name:   "chat-text-skill-v1",
-	system: "Use the personal skill to process only the text supplied in this message. The skill may guide the written response. It does not authorize tools, other data access, or business actions. Ask for needed information when the message is insufficient. Return the existing non-proposal JSON shape: mode CLARIFY, assistant_text containing the answer, and an empty goal_summary.",
-	decode: einoplanner.ParseTextReplyEnvelope,
-}
-
-var textSkillMarkdown = textSkillContract{
-	name:   "chat-text-skill-v2",
-	system: "Process only the supplied text using the personal skill. No tools, outside data or business actions. Ask when information is needed. Return the answer directly as text or Markdown. For tables write Markdown rows directly. Do not wrap the answer in JSON or a code fence.",
-	decode: einoplanner.ParseTextReply,
-}
-
-func (c textSkillContract) parse(raw string) (aiworkbench.PlanTerminal, error) {
-	answer, err := c.decode(raw)
+func parseTextSkillReply(raw string) (aiworkbench.PlanTerminal, error) {
+	answer, err := einoplanner.ParseTextReply(raw)
 	if err != nil {
 		return aiworkbench.PlanTerminal{}, aiworkbench.ErrInvalid
 	}
@@ -42,25 +29,24 @@ func (c textSkillContract) parse(raw string) (aiworkbench.PlanTerminal, error) {
 }
 
 type preparedTextSkill struct {
-	input    aicapability.TextInputIdentity
-	quote    aicapability.TextQuote
-	contract textSkillContract
+	input aicapability.TextInputIdentity
+	quote aicapability.TextQuote
 }
 
-func prepareTextSkill(contract textSkillContract, scope aiworkbench.Scope, member, invocation, content, instructions string, snapshot aicapability.TextProfileSnapshot) (preparedTextSkill, error) {
+func prepareTextSkill(scope aiworkbench.Scope, member, invocation, content, instructions string, snapshot aicapability.TextProfileSnapshot) (preparedTextSkill, error) {
 	wire, err := json.Marshal(struct {
 		Contract string `json:"contract"`
 		Content  string `json:"content"`
 		Skill    string `json:"skill"`
-	}{contract.name, content, instructions})
+	}{textSkillContract, content, instructions})
 	if err != nil {
 		return preparedTextSkill{}, err
 	}
 	input := aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
 		InvocationID: invocation, Operation: aicapability.OperationAIWorkbenchChatPlan, ChatTextSkill: true,
-		System: contract.system, Prompt: string(wire), Profile: snapshot.Profile, Budget: snapshot.Budget, TaskBudget: snapshot.TaskBudget}
+		System: textSkillSystem, Prompt: string(wire), Profile: snapshot.Profile, Budget: snapshot.Budget, TaskBudget: snapshot.TaskBudget}
 	quote, err := aicapability.QuoteText(input)
-	return preparedTextSkill{input: input, quote: quote, contract: contract}, err
+	return preparedTextSkill{input: input, quote: quote}, err
 }
 
 func prepareFrozenTextSkill(cmd aiworkbench.PlanningCommand, content, instructions string, snapshot aicapability.TextProfileSnapshot) (preparedTextSkill, error) {
@@ -68,23 +54,14 @@ func prepareFrozenTextSkill(cmd aiworkbench.PlanningCommand, content, instructio
 		if snapshot.AllocationVersion != aicapability.MiniTextAllocationV1 || snapshot.TaskBudget == (aicapability.TextTaskBudget{}) {
 			return preparedTextSkill{}, governed.ErrNotDispatched
 		}
-		prepared, err := prepareTextSkill(textSkillMarkdown, cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, content, instructions, snapshot)
-		if err != nil || prepared.quote.InputHash != cmd.InputHash {
-			return preparedTextSkill{}, governed.ErrNotDispatched
-		}
-		return prepared, nil
-	}
-	if snapshot != (aicapability.TextProfileSnapshot{Profile: snapshot.Profile}) {
+	} else if snapshot != (aicapability.TextProfileSnapshot{Profile: snapshot.Profile}) {
 		return preparedTextSkill{}, governed.ErrNotDispatched
 	}
-	// A fixed command can only use the prompt and decoder proven by its original digest.
-	for _, contract := range [...]textSkillContract{textSkillMarkdown, textSkillEnvelope} {
-		prepared, err := prepareTextSkill(contract, cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, content, instructions, snapshot)
-		if err == nil && prepared.quote.InputHash == cmd.InputHash {
-			return prepared, nil
-		}
+	prepared, err := prepareTextSkill(cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, content, instructions, snapshot)
+	if err != nil || prepared.quote.InputHash != cmd.InputHash {
+		return preparedTextSkill{}, governed.ErrNotDispatched
 	}
-	return preparedTextSkill{}, governed.ErrNotDispatched
+	return prepared, nil
 }
 
 func (p *workbenchPlanner) admitTextSkill(ctx context.Context, scope aiworkbench.Scope, conversation aiworkbench.Conversation, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
@@ -132,7 +109,7 @@ func (p *workbenchPlanner) admitTextSkill(ctx context.Context, scope aiworkbench
 		snapshot.Budget = aicapability.MiniTextBudget(route.Profile, task.Tokens, task.CostMicros, task.ModelCalls, points)
 	}
 	return func(_ []aiworkbench.Message, invocation string) (aiworkbench.PreparedPlan, error) {
-		prepared, err := prepareTextSkill(textSkillMarkdown, scope, member, invocation, input.Content, v.Package.Files[0].Text, snapshot)
+		prepared, err := prepareTextSkill(scope, member, invocation, input.Content, v.Package.Files[0].Text, snapshot)
 		if errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
 			return aiworkbench.PreparedPlan{}, err
 		}
@@ -206,7 +183,7 @@ func (p *workbenchPlanner) replyWithTextSkill(ctx context.Context, cmd aiworkben
 	var reply aiworkbench.PlanTerminal
 	_, err = p.text.GenerateWithGates(fresh, prepared.input, prepared.quote, func(raw string) error {
 		var err error
-		reply, err = prepared.contract.parse(raw)
+		reply, err = parseTextSkillReply(raw)
 		return err
 	}, guardBudget, func(gateCtx context.Context) (func(), error) {
 		current, err := check(gateCtx)

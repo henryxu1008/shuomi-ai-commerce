@@ -675,19 +675,6 @@ func parseShortDescriptionDecision(raw string) (Decision, error) {
 	return Decision{}, einomodel.ErrInvalid
 }
 
-// ParseTextReplyEnvelope reads the original frozen text-skill reply contract.
-// The closed JSON schema and the no-proposal constraint still apply.
-func ParseTextReplyEnvelope(raw string) (string, error) {
-	if len(raw) > maxDecisionBytes || !utf8.ValidString(raw) {
-		return "", einomodel.ErrInvalid
-	}
-	decision, err := decodeDecision(unwrapReplyFence(strings.TrimSpace(raw), "", "json"))
-	if err != nil || decision.Mode != aiworkbench.PlanClarify || decision.GoalSummary != "" {
-		return "", einomodel.ErrInvalid
-	}
-	return ParseTextReply(decision.AssistantText)
-}
-
 // ParseTextReply reads only display text. JSON-looking content is never
 // decoded as a decision under this contract.
 func ParseTextReply(raw string) (string, error) {
