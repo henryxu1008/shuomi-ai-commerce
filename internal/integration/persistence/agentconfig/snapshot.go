@@ -86,6 +86,10 @@ func snapshotQuery(db *gorm.DB, s agent.Scope, r agent.Request, agentID string) 
 	return db.Where("organization_id=? AND actor_id=? AND context_kind=? AND context_id=? AND request_key=?", s.OrganizationID, s.ActorID, r.Binding.ContextKind, r.Binding.ContextID, r.Key)
 }
 func snapshotView(row snapshotRow) (agentconfig.Snapshot, error) {
+	return snapshotViewWithTextCheck(row, validStoredTextConfiguration)
+}
+
+func snapshotViewWithTextCheck(row snapshotRow, checkText func(agentconfig.Snapshot) bool) (agentconfig.Snapshot, error) {
 	var v agentconfig.Snapshot
 	if len(row.Payload) > 8192 || digest(row.Payload) != row.Digest || json.Unmarshal(row.Payload, &v) != nil {
 		return v, agentconfig.ErrUnavailable
@@ -107,7 +111,7 @@ func snapshotView(row snapshotRow) (agentconfig.Snapshot, error) {
 			return v, agentconfig.ErrUnavailable
 		}
 	}
-	if v.ID != row.ID || v.Scope.OrganizationID != row.OrganizationID || v.Scope.ActorID != row.ActorID || v.AgentID != row.AgentID || v.AgentVersion != row.AgentVersion || v.Epoch != decimal(row.ActivationEpoch) || v.AgentRevision != decimal(row.AgentRevision) || v.Request.Binding.ContextKind != row.ContextKind || v.Request.Binding.ContextID != row.ContextID || v.Request.Key != row.RequestKey || !validStoredTextConfiguration(v) || !v.Request.Limits.Valid() || !agent.ValidGoalSummary(v.Request.GoalSummary) || v.ExecutionModelProfile.Validate() != nil {
+	if v.ID != row.ID || v.Scope.OrganizationID != row.OrganizationID || v.Scope.ActorID != row.ActorID || v.AgentID != row.AgentID || v.AgentVersion != row.AgentVersion || v.Epoch != decimal(row.ActivationEpoch) || v.AgentRevision != decimal(row.AgentRevision) || v.Request.Binding.ContextKind != row.ContextKind || v.Request.Binding.ContextID != row.ContextID || v.Request.Key != row.RequestKey || !checkText(v) || !v.Request.Limits.Valid() || !agent.ValidGoalSummary(v.Request.GoalSummary) || v.ExecutionModelProfile.Validate() != nil {
 		return v, agentconfig.ErrUnavailable
 	}
 	v.Digest = row.Digest
@@ -408,21 +412,29 @@ func validSelectionTextProfile(p aicapability.ModelProfile) bool {
 	return p.PromptVersion == agentconfig.SelectionPromptVersion && p.OutputSchemaVersion == agentconfig.SelectionActionVersion
 }
 func (s *Store) LoadSnapshot(ctx context.Context, scope agent.Scope, ref agent.ConfigurationSnapshotRef) (agentconfig.Snapshot, error) {
-	if !scopeOK(scope) || ref.Absent() || !ref.ValidOrAbsent() {
-		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
-	}
-	var row snapshotRow
-	e := s.db.WithContext(ctx).Where("id=? AND organization_id=? AND actor_id=?", ref.ID, scope.OrganizationID, scope.ActorID).Take(&row).Error
-	if errors.Is(e, gorm.ErrRecordNotFound) {
-		return agentconfig.Snapshot{}, agentconfig.ErrUnavailable
-	}
-	if e != nil {
-		return agentconfig.Snapshot{}, e
-	}
-	if row.Digest != ref.Digest {
-		return agentconfig.Snapshot{}, agentconfig.ErrUnavailable
+	row, err := s.loadSnapshotRow(ctx, scope, ref)
+	if err != nil {
+		return agentconfig.Snapshot{}, err
 	}
 	return snapshotView(row)
+}
+
+func (s *Store) loadSnapshotRow(ctx context.Context, scope agent.Scope, ref agent.ConfigurationSnapshotRef) (snapshotRow, error) {
+	if !scopeOK(scope) || ref.Absent() || !ref.ValidOrAbsent() {
+		return snapshotRow{}, agentconfig.ErrInvalid
+	}
+	var row snapshotRow
+	err := s.db.WithContext(ctx).Where("id=? AND organization_id=? AND actor_id=?", ref.ID, scope.OrganizationID, scope.ActorID).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return snapshotRow{}, agentconfig.ErrUnavailable
+	}
+	if err != nil {
+		return snapshotRow{}, err
+	}
+	if row.Digest != ref.Digest {
+		return snapshotRow{}, agentconfig.ErrUnavailable
+	}
+	return row, nil
 }
 
 // Match checks the normalized public selection against a retained receipt.

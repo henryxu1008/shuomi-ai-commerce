@@ -30,6 +30,7 @@ import (
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
@@ -443,6 +444,96 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 	require.JSONEq(t, string(unknownResult), string(call("POST", ownIntakeBase+"/"+unknownKey+"/confirm", unknownKey, unknown, 200)))
 	require.Equal(t, beforeUnknown+1, calls.Load(), "an uncertain provider result must never be redispatched")
 
+	t.Run("read stopped v1 intake by original key", func(t *testing.T) {
+		scope := agent.Scope{OrganizationID: "B", ActorID: "admin"}
+		resultAtStatus := func(method, path, key string, body any, status int) []byte {
+			t.Helper()
+			raw := ""
+			if body != nil {
+				encoded, err := json.Marshal(body)
+				require.NoError(t, err)
+				raw = string(encoded)
+			}
+			got, result, err := acquisitionHTTPRequest(server, method, path, scope.ActorID, scope.OrganizationID, key, raw)
+			require.NoError(t, err)
+			require.Equal(t, status, got, string(result))
+			return result
+		}
+		snapshot, err := parent.configuration.LoadSnapshot(ctx, scope, unknown.Ref)
+		require.NoError(t, err)
+		run, found, err := parent.store.LookupContext(ctx, scope, agent.OwnProductIntakeContextKind, unknownKey, unknownKey)
+		require.NoError(t, err)
+		require.True(t, found)
+
+		// Reproduce an intake frozen by the original single-image contract.
+		snapshot.AgentVersion = "v1.0.0"
+		snapshot.Request.PromptVersion = "own-product-intake-prompt-v1"
+		snapshot.ExecutionModelProfile.PromptVersion = snapshot.Request.PromptVersion
+		snapshot.ExecutionModelProfile.OutputSchemaVersion = "own-product-intake-candidate-v1"
+		snapshot.Digest = ""
+		definition := agentconfig.OwnIntakeDefinition()
+		definition.Version = snapshot.AgentVersion
+		writeFixture := func() {
+			t.Helper()
+			snapshotPayload, err := json.Marshal(snapshot)
+			require.NoError(t, err)
+			unknown.Ref.Digest = intakeDigest(snapshotPayload)
+			update := f.owner.Table("agent_configuration.start_snapshots").Where("id = ?", snapshot.ID).
+				Updates(map[string]any{"agent_version": snapshot.AgentVersion, "payload": snapshotPayload, "digest": unknown.Ref.Digest})
+			require.NoError(t, update.Error)
+			require.EqualValues(t, 1, update.RowsAffected)
+
+			run.State.Request = snapshot.Request
+			run.State.Request.ConfigurationSnapshotRef = unknown.Ref
+			fingerprint, err := json.Marshal(struct {
+				Scope      agent.Scope
+				Request    agent.Request
+				Definition commercetool.AgentDefinition
+			}{scope, run.State.Request, definition})
+			require.NoError(t, err)
+			run.State.Fingerprint = intakeDigest(fingerprint)
+			runPayload, err := json.Marshal(run)
+			require.NoError(t, err)
+			update = f.owner.Table("product_agent_runs").Where("run_id = ?", run.State.RunID).
+				Updates(map[string]any{"fingerprint": run.State.Fingerprint, "payload": runPayload, "phase": run.State.Phase})
+			require.NoError(t, update.Error)
+			require.EqualValues(t, 1, update.RowsAffected)
+		}
+		writeFixture()
+
+		var originalReserveCount int64
+		holds := func() *gorm.DB {
+			return f.owner.Table("saas_organization_resource_reservations").
+				Where("organization_id = ? AND owner_attempt_id = ? AND state = 'reserved'", "B", run.State.PendingInvocationID)
+		}
+		require.NoError(t, holds().Count(&originalReserveCount).Error)
+		require.EqualValues(t, 1, originalReserveCount)
+		for range 2 {
+			response := resultAtStatus("GET", ownIntakeBase+"/"+unknownKey, "", nil, 200)
+			require.JSONEq(t, string(unknownResult), string(response))
+		}
+		other, _, err := acquisitionHTTPRequest(server, "GET", ownIntakeBase+"/"+unknownKey, "admin", "C", "", "")
+		require.NoError(t, err)
+		require.NotEqual(t, 200, other)
+		resultAtStatus("POST", ownIntakeBase+"/"+unknownKey+"/confirm", unknownKey, unknown, 503)
+		after, found, err := parent.store.LookupContext(ctx, scope, agent.OwnProductIntakeContextKind, unknownKey, unknownKey)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, run, after)
+		require.NoError(t, holds().Count(&originalReserveCount).Error)
+		require.EqualValues(t, 1, originalReserveCount)
+
+		originalMember := snapshot.MemberID
+		snapshot.MemberID = "another-fixture-member"
+		writeFixture()
+		resultAtStatus("GET", ownIntakeBase+"/"+unknownKey, "", nil, 403)
+
+		snapshot.MemberID = originalMember
+		run.State.Phase = agent.Interrupted
+		writeFixture()
+		resultAtStatus("GET", ownIntakeBase+"/"+unknownKey, "", nil, 503)
+		require.Equal(t, beforeUnknown+1, calls.Load(), "historical lookup and confirm cannot dispatch")
+	})
 }
 
 func runOwnIntakeBrowser(t *testing.T, backend string) {
