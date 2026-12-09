@@ -1128,7 +1128,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         titleTasks={detail.data?.pages.flatMap(page=>page.proposals.flatMap(proposal=>proposal.confirmedTaskId && proposal.taskSelection?.subject.kind==="own_product" &&
           proposal.taskSelection.parameters.title && !proposal.taskSelection.parameters.description && !proposal.taskSelection.parameters.sellingPoints && !proposal.taskSelection.parameters.seoKeywords
           ? [{id:proposal.confirmedTaskId,itemId:proposal.taskSelection.subject.id}] : []))??[]}
-        onPrepareTitle={contentTasks&&(canPlan||directContentAvailable)&&!pending&&!pendingMessage ? value=>{
+        onPrepareTitle={contentTasks&&canPlan&&!pending&&!pendingMessage ? value=>{
           invalidateProposal();setSubject(value);setParameters({targetLanguage:"en-US",title:true});
           updateConversationDraft("请使用已保存的商品资料和有来源的事实，拟一个用于刊登的英文商品标题。");
           composerInput.current?.focus();
