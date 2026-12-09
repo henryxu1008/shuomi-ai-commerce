@@ -85,6 +85,11 @@ func TestInstallMessageListingsPreservesRetainedWorkbench(t *testing.T) {
 	require.True(t, foldedIdentityMatches)
 	require.Error(t, InstallMessageListings(ctx, db, role, target), "member identity must retain its original equality")
 	require.NoError(t, db.Exec("ALTER TABLE "+bindings+" ALTER COLUMN member_id TYPE text COLLATE pg_catalog.\"default\"").Error)
-	require.NoError(t, db.Exec("ALTER TABLE "+stages+" ADD CHECK (true)").Error)
+	require.NoError(t, db.Exec("ALTER TABLE "+stages+" ADD CONSTRAINT drift_check CHECK (true)").Error)
 	require.Error(t, InstallMessageListings(ctx, db, role, target))
+	require.NoError(t, db.Exec("ALTER TABLE "+stages+" DROP CONSTRAINT drift_check").Error)
+	require.NoError(t, InstallMessageListings(ctx, db, role, target))
+	require.NoError(t, db.Exec("ALTER TABLE "+stages+" ADD COLUMN drift text").Error)
+	require.NoError(t, db.Exec("ALTER TABLE "+stages+" DROP COLUMN drift").Error)
+	require.Error(t, InstallMessageListings(ctx, db, role, target), "a dropped column is still a layout change")
 }

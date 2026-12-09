@@ -131,8 +131,8 @@ func verifyMessageListingTable(tx *gorm.DB, role string, table messageListingTab
 			(a.grantee<>(?::regrole)::oid OR a.is_grantable OR a.privilege_type NOT IN ('SELECT','INSERT')))
 		AND (SELECT string_agg(a.attname||':'||format_type(a.atttypid,a.atttypmod),',' ORDER BY a.attnum)
 			FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped)=?
-		AND NOT EXISTS (SELECT 1 FROM pg_attribute a JOIN pg_type t ON t.oid=a.atttypid WHERE a.attrelid=c.oid AND a.attnum>0 AND
-			(a.attisdropped OR NOT a.attnotnull OR a.atthasdef OR a.attidentity<>'' OR a.attgenerated<>'' OR a.attcollation<>t.typcollation OR a.attacl IS NOT NULL))
+		AND NOT EXISTS (SELECT 1 FROM pg_attribute a LEFT JOIN pg_type t ON t.oid=a.atttypid WHERE a.attrelid=c.oid AND a.attnum>0 AND
+			(a.attisdropped OR t.oid IS NULL OR NOT a.attnotnull OR a.atthasdef OR a.attidentity<>'' OR a.attgenerated<>'' OR a.attcollation<>t.typcollation OR a.attacl IS NOT NULL))
 		AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid=c.oid AND i.indisunique AND
 			NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid=c.oid AND k.conindid=i.indexrelid AND k.contype IN ('p','u')))
 		FROM pg_class c WHERE c.oid=to_regclass(?)`, role, table.columns, qualified).Scan(&exact).Error; err != nil || !exact {
