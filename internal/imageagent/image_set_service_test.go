@@ -248,6 +248,8 @@ func TestOwnedFlareImageConfirmsAndSubmitsOneOutputWithThreeOrderedReferences(t 
 	execution, err := imageagent.ImageSetSlotExecutionInput(confirmed, "identity", 1)
 	require.NoError(t, err)
 	require.Equal(t, ordered, execution.Slot.SourceAssetIDs)
+	require.Contains(t, execution.Slot.Recipe.Prompt, "first photo as the primary reference")
+	require.Contains(t, execution.Slot.Recipe.Prompt, "remaining photos to confirm details")
 	for _, id := range execution.Slot.SourceAssetIDs {
 		execution.SourceReferences = append(execution.SourceReferences, originals[id])
 	}
@@ -261,6 +263,7 @@ func TestOwnedFlareImageConfirmsAndSubmitsOneOutputWithThreeOrderedReferences(t 
 			if req.Method == http.MethodPost {
 				var request struct {
 					Model  string   `json:"model"`
+					Prompt string   `json:"prompt"`
 					Images []string `json:"images"`
 				}
 				require.NoError(t, json.NewDecoder(req.Body).Decode(&request))
@@ -269,6 +272,7 @@ func TestOwnedFlareImageConfirmsAndSubmitsOneOutputWithThreeOrderedReferences(t 
 				for i, id := range ordered {
 					require.Equal(t, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(originals[id]), request.Images[i])
 				}
+				require.Equal(t, execution.Slot.Recipe.Prompt, request.Prompt)
 				reply = `{"id":"flare-task","status":"running"}`
 			}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(reply))}, nil

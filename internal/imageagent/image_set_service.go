@@ -606,6 +606,9 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 				for _, id := range slotIDs {
 					recipe.References = append(recipe.References, observations[id])
 				}
+				if promptVersion == imageSetCompositionPromptV2 && input.PerSlot != nil && len(recipe.References) > 1 {
+					recipe.PromptVersion = imageSetCompositionPromptV3
+				}
 				key := agentconfig.RequiredTaskEvidence(task.Purpose)
 				if key != "" {
 					fact := resolved.Evidence[key]
