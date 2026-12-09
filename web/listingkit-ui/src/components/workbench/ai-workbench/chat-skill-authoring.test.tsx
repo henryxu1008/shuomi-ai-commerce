@@ -123,7 +123,7 @@ it.each([false, true])("allows a new explicit request after a failed independent
  try {
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   render(<QueryClientProvider client={client}><GeneralSkillAuthoring scope={scope} memberId="member" authorizationKey="member"
-   conversation={conversation} selected={selected} initialRequirement="编写整理规则" onClose={vi.fn()}/></QueryClientProvider>);
+   conversation={conversation} selected={selected} expectedVersion={null} expectedDigest={null} initialRequirement="编写整理规则" onClose={vi.fn()}/></QueryClientProvider>);
   if (revise) {
    fireEvent.click(await screen.findByRole("button",{name:"原草稿"}));
    fireEvent.change(screen.getByLabelText("正文"),{target:{value:"保留手工修改"}});
@@ -169,7 +169,7 @@ it("restores the submitted local edits when the original revision failed while t
  try {
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   render(<QueryClientProvider client={client}><GeneralSkillAuthoring scope={scope} memberId="member" authorizationKey="member"
-   conversation={conversation} selected={selected} initialRequirement="" onClose={vi.fn()}/></QueryClientProvider>);
+   conversation={conversation} selected={selected} expectedVersion={null} expectedDigest={null} initialRequirement="" onClose={vi.fn()}/></QueryClientProvider>);
   fireEvent.click(await screen.findByRole("button",{name:"核实原生成请求"}));
   await waitFor(()=>expect(screen.getByLabelText("正文")).toHaveValue("保留提交前的手工修改"));
   expect(screen.getByLabelText("让 Chat 修改")).toHaveValue("核对商品型号");
