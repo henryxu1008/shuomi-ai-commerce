@@ -16,7 +16,7 @@ type ContentSelection struct {
 	Title          bool   `json:"title,omitempty"`
 	Description    bool   `json:"description,omitempty"`
 	SellingPoints  bool   `json:"sellingPoints,omitempty"`
-	// A nonzero count is a confirmed constraint for project content execution.
+	// A nonzero count is the exact confirmed constraint for selling points.
 	SellingPointsCount int  `json:"sellingPointsCount,omitempty"`
 	SEOKeywords        bool `json:"seoKeywords,omitempty"`
 }
@@ -33,7 +33,7 @@ func (s ContentSelection) Valid() bool {
 	if s.TargetLanguage == "" || len(s.TargetLanguage) > 128 || !utf8.ValidString(s.TargetLanguage) || strings.TrimSpace(s.TargetLanguage) != s.TargetLanguage || len(s.Fields()) == 0 {
 		return false
 	}
-	if count := s.SellingPointsCount; count < 0 || count > 2 ||
+	if count := s.SellingPointsCount; count < 0 ||
 		count != 0 && (!s.SellingPoints || s.Title || s.Description || s.SEOKeywords) {
 		return false
 	}

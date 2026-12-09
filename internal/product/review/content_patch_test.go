@@ -1,12 +1,14 @@
 package review
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/stretchr/testify/require"
 )
 
@@ -99,4 +101,29 @@ func TestContentPatchPreservesRichDescriptionUnlessExplicitlyReplaced(t *testing
 	values, err := snapshotContentValues(base, selection)
 	require.NoError(t, err)
 	require.Equal(t, "cotton", values[0].Value)
+}
+
+func TestContentReviewChecksTheConfirmedSellingPointCount(t *testing.T) {
+	base := catalog.ProductSnapshot{Title: "Saved bottle"}
+	source := sourcing.SourceEnvelope{
+		Identity:     sourcing.SourceIdentity{SourceType: sourcing.SourceTypeManualImport, SourcePlatform: "fixture", SourceID: "bottle"},
+		RawReference: sourcing.RawSourceReference{ReferenceID: "saved-facts"},
+	}
+	selection, err := reviewproposal.NewContentSelection("en-US", []string{"selling_points"})
+	require.NoError(t, err)
+	selection.SellingPointsCount = 5
+	candidate := reviewproposal.Candidate{Changes: []reviewproposal.FieldChange{{
+		Field:       "selling_points",
+		Value:       "[\"600 mL capacity\",\"Stainless steel body\",\"600 mL volume\",\"Stainless steel construction\",\"Bottle with a stated 600 mL capacity\"]",
+		EvidenceIDs: []string{"saved-facts"},
+	}}}
+
+	proposal, err := validateContentProposal(context.Background(), base, source, selection, candidate)
+	require.NoError(t, err)
+	require.True(t, proposal.Validation.Valid)
+	require.Equal(t, candidate.Changes, proposal.Changes)
+
+	candidate.Changes[0].Value = "[\"600 mL capacity\",\"Stainless steel body\"]"
+	_, err = validateContentProposal(context.Background(), base, source, selection, candidate)
+	require.ErrorIs(t, err, reviewproposal.ErrOutputValidation)
 }

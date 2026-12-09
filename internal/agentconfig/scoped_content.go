@@ -89,10 +89,11 @@ func ScopedContentProfileForPrompt(profile aicapability.ModelProfile, prompt str
 
 // SharedProjectSellingPoints identifies the confirmed exact-count project contract.
 func SharedProjectSellingPoints(request agent.Request) bool {
+	count := request.ContentSelection.SellingPointsCount
 	return aicapability.IsProjectSellingPointsContentPrompt(request.PromptVersion) &&
 		(request.PromptVersion != aicapability.ProjectSellingPointsContentPromptVersion || request.WorkbenchContextRef.Contract == agent.WorkbenchProductTaskContextContract) &&
 		request.ManualReviewOnly && request.ContentSelection.SellingPointsOnly() &&
-		request.ContentSelection.SellingPointsCount != 0 && request.ContentSelection.TargetLanguage == "en-US" &&
+		(count == 1 || count == 2) && request.ContentSelection.TargetLanguage == "en-US" &&
 		request.WorkbenchContextRef.Valid() && request.Binding.ContextKind == "own_product" &&
 		request.Binding.TargetPlatform == "product" && request.SkillVersionRef.Absent() &&
 		request.ScheduledSource.Absent() && request.ValidScript() && !request.ScriptSelected()
