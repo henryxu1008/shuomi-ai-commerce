@@ -168,6 +168,14 @@ func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask, 
 	}
 	if p.Kind == ContentTaskKind {
 		matchesLimits := p.ExecutionLimits == r.Limits
+		if r.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion {
+			if !agentconfig.DirectWorkbenchContent(r) {
+				return false
+			}
+			if !taskFields {
+				matchesLimits = r.WorkbenchContextRef == p.WorkbenchContextRef && p.MatchesExecutionLimits(r.Limits, r.BudgetVersion)
+			}
+		}
 		if r.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion {
 			if !r.ScheduledSource.Absent() || !r.WorkbenchContextRef.Valid() {
 				return false
@@ -194,13 +202,17 @@ func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask, 
 }
 
 func (p ExecutionProposal) MatchesExecutionLimits(limits agent.Limits, budgetVersion string) bool {
-	if budgetVersion != aicapability.WorkbenchTaskBudgetVersion {
+	if budgetVersion != aicapability.WorkbenchTaskBudgetVersion && budgetVersion != aicapability.WorkbenchDirectContentBudgetVersion {
 		return p.ExecutionLimits == limits
 	}
 	baseline := p.ExecutionLimits
+	callsAllowed := limits.ModelCalls < baseline.ModelCalls
+	if budgetVersion == aicapability.WorkbenchDirectContentBudgetVersion {
+		callsAllowed = limits.ModelCalls == 1 && limits.ModelCalls <= baseline.ModelCalls
+	}
 	return p.WorkbenchContextRef.Valid() && limits.Valid() && limits.Currency == baseline.Currency &&
 		limits.Steps <= baseline.Steps && limits.Runtime <= baseline.Runtime &&
-		limits.ModelCalls < baseline.ModelCalls && limits.Tokens <= baseline.Tokens &&
+		callsAllowed && limits.Tokens <= baseline.Tokens &&
 		limits.CostMicros <= baseline.CostMicros
 }
 

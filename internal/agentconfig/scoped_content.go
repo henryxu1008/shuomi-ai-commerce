@@ -99,9 +99,22 @@ func SharedProjectSellingPoints(request agent.Request) bool {
 		request.ScheduledSource.Absent() && request.ValidScript() && !request.ScriptSelected()
 }
 
+// DirectWorkbenchContent describes the frozen request shape. Workbench verifies
+// the exact source command and selected fields again before dispatch.
+func DirectWorkbenchContent(request agent.Request) bool {
+	s := request.ContentSelection
+	return request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion &&
+		request.ManualReviewOnly && request.Limits.ModelCalls == 1 &&
+		request.WorkbenchContextRef.Contract == agent.WorkbenchProductTaskContextContract && request.WorkbenchContextRef.Valid() &&
+		request.Binding.ContextKind == "own_product" && request.Binding.TargetPlatform == "product" &&
+		request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() && !request.ScriptSelected() &&
+		(request.PromptVersion == ScopedContentPromptVersion || request.PromptVersion == BailianScopedContentPromptVersion) &&
+		(s.TitleOnly() || s.SellingPointsOnly() && s.SellingPointsCount > 0)
+}
+
 // UsesFixedContentPreRead identifies the existing Workbench read-first path.
 func UsesFixedContentPreRead(request agent.Request) bool {
-	return SharedProjectSellingPoints(request) ||
+	return DirectWorkbenchContent(request) || SharedProjectSellingPoints(request) ||
 		(request.PromptVersion == BailianScopedContentPromptVersion || IsBailianProjectSellingPointsPrompt(request.PromptVersion)) &&
 			request.WorkbenchContextRef.Valid() && request.Binding.ContextKind == "own_product" &&
 			request.Binding.TargetPlatform == "product" && request.ContentSelection.Valid() &&

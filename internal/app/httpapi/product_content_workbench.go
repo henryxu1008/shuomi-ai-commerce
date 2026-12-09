@@ -96,6 +96,11 @@ func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Contex
 				!request.ScheduledSource.Absent() {
 				return nil, agent.ErrUnavailable
 			}
+			if send {
+				if err := w.checkTaskBudgetStart(ctx, owner, request, false); err != nil {
+					return nil, err
+				}
+			}
 		}
 		return input, err
 	}

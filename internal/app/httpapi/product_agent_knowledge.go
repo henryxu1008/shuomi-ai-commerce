@@ -200,7 +200,7 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		if preview.dynamicTextCapacity.UsesEstimate() {
 			input.Request.BudgetVersion = preview.budgetVersion
 			input.Request.EstimatedTextApproval = preview.estimatedTextApproval
-		} else if preview.budgetVersion == aicapability.WorkbenchTaskBudgetVersion {
+		} else if preview.budgetVersion == aicapability.WorkbenchTaskBudgetVersion || preview.budgetVersion == aicapability.WorkbenchDirectContentBudgetVersion {
 			input.Request.BudgetVersion = preview.budgetVersion
 		}
 	}
@@ -345,6 +345,8 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	switch {
 	case input.DynamicTextCapacity.UsesEstimate():
 		quoteErr = a.model.CheckConfirmedEstimatedText(ctx, modelInput, preview.sellingPointEvidence)
+	case request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion:
+		quoteErr = a.model.CheckConfirmedDirectContent(ctx, modelInput, preview.sellingPointEvidence)
 	case len(preview.sellingPointEvidence) != 0:
 		quoteErr = a.model.QuoteInitialSingleSourceSellingPoints(ctx, modelInput, preview.sellingPointEvidence)
 	case preview.checkInitialPoints:

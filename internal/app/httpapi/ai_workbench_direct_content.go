@@ -44,12 +44,13 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	if err != nil {
 		return nil, err
 	}
-	limits := a.config.Limits
-	if !limits.Valid() || limits.Currency != profile.Currency {
+	limits, err := directContentGenerationLimits(a.config.Limits, a.config.Limits)
+	if err != nil || limits.Currency != profile.Currency {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	const goal = "按已选字段和语言为商品生成待审核的内容。"
 	workContext := scope.ProductTaskInput([]aiworkbench.Message{{Author: aiworkbench.AuthorUser, Content: input.Content}})
+	workContext.DirectContentSelection = &selection
 	model := aicapability.TextProfileSnapshot{Profile: profile, Capacity: capacity, AllocationVersion: aicapability.QualifiedTextAllocationV1}
 	if capacity.UsesEstimate() {
 		quote, budget, _, err := a.estimateContentDecision(ctx, actor, binding, selection, goal, workContext, model, limits)

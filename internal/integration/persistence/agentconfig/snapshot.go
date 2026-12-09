@@ -61,6 +61,11 @@ func validTextConfigurationRequest(id string, request agent.Request) bool {
 }
 
 func validProjectSellingPointsConfiguration(id string, request agent.Request, profile aicapability.ModelProfile, baseID string, template *agentconfig.TemplateRef) bool {
+	if request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion {
+		return id == agentconfig.ContentAgentID && agentconfig.DirectWorkbenchContent(request) &&
+			!profile.HasProjectSellingPointsVersion() && profile.PromptVersion == request.PromptVersion &&
+			profile.OutputSchemaVersion == agentconfig.ContentActionVersion && baseID == "" && template == nil
+	}
 	if request.ContentSelection.SellingPointsCount == 0 && !aicapability.IsProjectSellingPointsContentPrompt(request.PromptVersion) &&
 		!profile.HasProjectSellingPointsVersion() {
 		return true
@@ -130,6 +135,9 @@ func snapshotViewWithTextCheck(row snapshotRow, checkText func(agentconfig.Snaps
 }
 
 func validDynamicContentConfiguration(id string, request agent.Request, capacity aicapability.TextCapacityEvidence) bool {
+	if request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion && !capacity.Valid() {
+		return false
+	}
 	if capacity.UsesEstimate() {
 		if len(request.EstimatedTextApproval) != 64 || !request.ManualReviewOnly || request.Limits.ModelCalls != 1 {
 			return false
@@ -141,7 +149,8 @@ func validDynamicContentConfiguration(id string, request agent.Request, capacity
 		request.WorkbenchContextRef.Valid() && request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() &&
 		(request.ContentSelection.DescriptionOnly() ||
 			request.ContentSelection.TitleOnly() && (!capacity.UsesEstimate() || request.BudgetVersion == aicapability.AuthorizedTextBudgetVersion) ||
-			request.ContentSelection.SellingPointsOnly() && agentconfig.SharedProjectSellingPoints(request))
+			request.ContentSelection.SellingPointsOnly() && agentconfig.SharedProjectSellingPoints(request) ||
+			agentconfig.DirectWorkbenchContent(request))
 }
 
 func validMiniTextAllocation(agentID string, request agent.Request, profile aicapability.ModelProfile) bool {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
@@ -148,6 +149,9 @@ func (a *aiWorkbenchApplication) readPlanningBudget(ctx context.Context, owner a
 	if err != nil || command.ScopeRef() != ref {
 		return command, aicapability.TextProfileSnapshot{}, aiworkbench.ErrUnavailable
 	}
+	if command.DirectContentAccepted() {
+		return command, aicapability.TextProfileSnapshot{Version: aicapability.WorkbenchDirectContentBudgetVersion}, nil
+	}
 	planned, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
 	if err != nil {
 		return command, planned, aiworkbench.ErrUnavailable
@@ -166,6 +170,13 @@ func (a *aiWorkbenchApplication) proposalGenerationLimits(ctx context.Context, p
 	if err != nil {
 		return agent.Limits{}, aicapability.TextProfileSnapshot{}, err
 	}
+	if planned.Version == aicapability.WorkbenchDirectContentBudgetVersion {
+		if !command.MatchesDirectContentProposal(p) || scheduledExecutionContext(ctx) {
+			return agent.Limits{}, planned, aiworkbench.ErrProposalStale
+		}
+		limits, err := directContentGenerationLimits(p.ExecutionLimits, a.agent.config.Limits)
+		return limits, planned, err
+	}
 	if planned.Profile.IsRetiredProjectSellingPointsPlan() {
 		return agent.Limits{}, aicapability.TextProfileSnapshot{}, errRetiredSellingPointsPlan
 	}
@@ -177,6 +188,15 @@ func (a *aiWorkbenchApplication) proposalGenerationLimits(ctx context.Context, p
 	}
 	limits, err := a.agent.generationLimitsAfterPlanning(ctx, command, planned)
 	return limits, planned, err
+}
+
+func directContentGenerationLimits(frozen, current agent.Limits) (agent.Limits, error) {
+	if !current.Valid() || !frozen.Valid() || current.Currency != frozen.Currency {
+		return agent.Limits{}, aiworkbench.ErrRevisionMismatch
+	}
+	return agent.Limits{Currency: frozen.Currency, ModelCalls: 1, Tokens: min(frozen.Tokens, current.Tokens),
+		CostMicros: min(frozen.CostMicros, current.CostMicros), Steps: min(frozen.Steps, current.Steps),
+		Runtime: min(frozen.Runtime, current.Runtime)}, nil
 }
 
 func (a *productAgentApplication) generationLimitsAfterPlanning(ctx context.Context, command aiworkbench.PlanningCommand, planned aicapability.TextProfileSnapshot) (agent.Limits, error) {
@@ -252,11 +272,12 @@ func remainingWorkbenchGenerationLimits(limits agent.Limits, budget aicapability
 }
 
 func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner aiworkbench.Scope, request agent.Request, firstRun bool) error {
-	if request.EstimatedTextApproval != "" && request.BudgetVersion != aicapability.AuthorizedTextBudgetVersion {
+	direct := request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion
+	if request.EstimatedTextApproval != "" && request.BudgetVersion != aicapability.AuthorizedTextBudgetVersion && !direct {
 		return aiworkbench.ErrProposalStale
 	}
 	if request.WorkbenchContextRef.Absent() {
-		if request.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion {
+		if request.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion || direct {
 			return aiworkbench.ErrProposalStale
 		}
 		return nil
@@ -264,6 +285,26 @@ func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner
 	command, planned, err := a.readPlanningBudget(ctx, owner, request.WorkbenchContextRef)
 	if err != nil {
 		return err
+	}
+	if direct || planned.Version == aicapability.WorkbenchDirectContentBudgetVersion {
+		if !direct || planned.Version != request.BudgetVersion || !agentconfig.DirectWorkbenchContent(request) {
+			return aiworkbench.ErrProposalStale
+		}
+		proposal, err := a.store.GetProposal(ctx, owner, command.ProposalID)
+		if err != nil || !command.MatchesDirectContentProposal(proposal) || !proposal.MatchesRequest(request) ||
+			request.Binding.ContextID != proposal.OperationID || request.Binding.ProductKey != proposal.ProductKey ||
+			request.Binding.PublicationID != proposal.PublicationID || request.Binding.CatalogVersion != proposal.CatalogVersion {
+			return aiworkbench.ErrProposalStale
+		}
+		limits, err := directContentGenerationLimits(proposal.ExecutionLimits, a.agent.config.Limits)
+		if err != nil {
+			return err
+		}
+		proposal.ExecutionLimits = limits
+		if !proposal.MatchesExecutionLimits(request.Limits, request.BudgetVersion) {
+			return aiworkbench.ErrRevisionMismatch
+		}
+		return nil
 	}
 	// Both start and resume can send to the model. Readback and Review retain
 	// their original owners and do not use this dispatch check.

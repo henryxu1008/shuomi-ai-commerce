@@ -457,7 +457,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 			}
 		}
 		displayLimits := p.ExecutionLimits
-		if card.ExecutionAuthorized && budgetVersion == aicapability.WorkbenchTaskBudgetVersion {
+		if card.ExecutionAuthorized && (budgetVersion == aicapability.WorkbenchTaskBudgetVersion || budgetVersion == aicapability.WorkbenchDirectContentBudgetVersion) {
 			displayLimits = expectedLimits
 		}
 		card.MaximumTokens = displayLimits.Tokens

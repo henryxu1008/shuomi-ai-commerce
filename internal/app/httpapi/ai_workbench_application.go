@@ -1422,7 +1422,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		if parent.Version == aicapability.WorkbenchTaskBudgetVersion {
+		if parent.Version == aicapability.WorkbenchTaskBudgetVersion || parent.Version == aicapability.WorkbenchDirectContentBudgetVersion {
 			budgetVersion = parent.Version
 		}
 		if parent.AllocationVersion == aicapability.MiniTextAllocationV1 {
@@ -1464,6 +1464,13 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 	}
 	var sellingPointEvidence json.RawMessage
+	if budgetVersion == aicapability.WorkbenchDirectContentBudgetVersion && !estimate {
+		actor := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
+		sellingPointEvidence, err = a.workbenchCanonicalText(ctx, actor, binding)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+	}
 	sharedSellingPoints := profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision
 	if sharedSellingPoints || agentconfig.IsBailianProjectSellingPointsPrompt(profile.PromptVersion) {
 		if x.workbench == nil || p.WorkbenchContextRef.Absent() || a.selectTitleProfile == nil {
