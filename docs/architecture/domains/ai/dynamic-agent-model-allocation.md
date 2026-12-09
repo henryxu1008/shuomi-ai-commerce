@@ -170,9 +170,9 @@
 
 复用现有隔离 Mini 两类 HTTP fixture。独立新增、编辑旧草稿和文字草稿先验证本次 SDK 报文缩小输出、单次生成及原人工保存，最终交付至少对有实际修改的路径覆盖低额度零发送、成功及失败的同键零重派发、平台结清和 UsageOnly 无点数变化、最后发送时用途限额/权限收紧，验证 `/turns` 的第四增量原范围。相关测试只用合成请求与替身，记录固定 SHA。
 
-## 第九增量候选 · 使用已保存文字技能的单次预算
+## 第九增量 · 使用已保存文字技能的单次预算
 
-**Design Basis · Independent Architecture，NOT_READY。** 代码基线是草稿 #1862 的 `ba996ac186796ad3687ae98ef6c20c2b8660d5c6`，组合主线 `a720cd49d409cff658ef8becd2f2d023b463f91e`。普通 Chat 使用明确选中的个人私有文字技能处理本条文字，结果沿原普通对话返回。在已有授权内直接执行。只讨论已经符合当前平台点数或企业自有资格的官方注册 Mini。本次不做新的技能创建、工具、历史消息输入、商品任务、供应商、价格或资格发布。沿[授权内执行](agent-authorized-budget-execution.md)与本文件现有官方 Mini 合同。
+**Design Basis · Independent Architecture，IMPLEMENTATION_READY。** 独立复核绑定 "6959ef941c18f97c5646b8a2dedd951281403f89" 及文档 blob "7f5572bb201f2c24b46d177559333f7b2913184e"。 代码基线是草稿 #1862 的 `ba996ac186796ad3687ae98ef6c20c2b8660d5c6`，组合主线 `a720cd49d409cff658ef8becd2f2d023b463f91e`。普通 Chat 使用明确选中的个人私有文字技能处理本条文字，结果沿原普通对话返回。在已有授权内直接执行。只讨论已经符合当前平台点数或企业自有资格的官方注册 Mini。本次不做新的技能创建、工具、历史消息输入、商品任务、供应商、价格或资格发布。沿[授权内执行](agent-authorized-budget-execution.md)与本文件现有官方 Mini 合同。
 
 - 正常入口 `POST /chat/conversations/:id/messages` → `admitTextSkill` → 原 `AppendUser` → `replyWithTextSkill` → Executor。用第八增量的实际保存回执选择私有技能，明确传 `textSkill`。当前用完整档案最大输出；同一 HTTP/隔离 PostgreSQL 下，现有平台点数和企业自有的正向对照均完成。将任务额度减到 1 Token 后，两类仍各向替身发送一次并返回 COMPLETE。企业自有对照复用当前隔离 fixture 的独立连接池，满足原发送同时持有官方版本和个人技能的两个读锁及原发送凭据读。没有运行真实服务或模型。
 - 只允许原已批准 `ChatPlan` 路由的 `ChatTextSkill`、精确官方 Mini、无图片、无工具、无项目和商品结构的单次任务消费新分配。在原同用途已可运行资格内复用现有 Mini 分配器、当前文本模型的绑定及 SDK，以原真实 system、完整本条消息与拿到的私有技能版本构成输入。动态路径使用现有已核验 Mini 的完整报文上界和物理字节复核；原固定文字回复的特殊长度处理不能自动用于本合同。动态业务结果仍为 Markdown 或原纯文本，不能转发为业务行动或结构化提案。沿原用于多种来源的 ChatPlan 本身已有资格，暂不松动共用目录或启动对其他消费者的准入。

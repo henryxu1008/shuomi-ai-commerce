@@ -449,7 +449,8 @@ func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byt
 		(input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision &&
 			input.Operation != OperationAIWorkbenchChatIntent && input.Operation != OperationAIWorkbenchSkillAuthoring &&
 			input.Operation != OperationAIWorkbenchStoreRoute) ||
-		input.ChatTextSkill || input.Image != nil || len(input.Images) != 0 {
+		input.ChatTextSkill && (input.Operation != OperationAIWorkbenchChatPlan || !input.TaskBudget.ValidFor(p)) ||
+		input.Image != nil || len(input.Images) != 0 {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if !budget.validMini(p) {

@@ -800,7 +800,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		}
 	}
 	if command.WorkScope.TextSkill != nil {
-		return p.replyWithTextSkill(ctx, command, history, profile)
+		return p.replyWithTextSkill(ctx, command, history, modelSnapshot)
 	}
 	if len(command.WorkScope.ChatImages) != 0 {
 		return p.replyWithChatImages(ctx, command, history, profile)

@@ -263,9 +263,11 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	miniIntentBudget := input.Budget.AllocationVersion == MiniTextAllocationV1 &&
 		(input.Operation == OperationAIWorkbenchChatIntent || input.Operation == OperationAIWorkbenchSkillAuthoring ||
 			input.Operation == OperationAIWorkbenchStoreRoute)
+	miniTextSkill := input.ChatTextSkill && input.Operation == OperationAIWorkbenchChatPlan &&
+		input.Budget.AllocationVersion == MiniTextAllocationV1 && input.Profile.SupportsMiniTextAllocation()
 	if input.TaskBudget != (TextTaskBudget{}) &&
 		(input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || input.Budget.Capacity.UsesEstimate() ||
-			!input.TaskBudget.ValidFor(input.Profile) || input.ChatTextSkill || input.Image != nil || len(input.Images) != 0) {
+			!input.TaskBudget.ValidFor(input.Profile) || input.ChatTextSkill && !miniTextSkill || input.Image != nil || len(input.Images) != 0) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if !validTextFact(input.OrganizationID, 128) ||
@@ -395,7 +397,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += int64(len(BailianSkillAuthoringJSONFormat))
 		wireBound += len(BailianSkillAuthoringJSONFormat)
 	}
-	if input.ChatTextSkill && promptBound > input.Profile.MaximumPromptTokens {
+	if input.ChatTextSkill && !miniTextSkill && promptBound > input.Profile.MaximumPromptTokens {
 		// The model only receives these two strings. The quote's identity fields
 		// and the JSON escaping around the strings are not model input. Keep
 		// the existing framing allowance and leave previously valid quotes intact

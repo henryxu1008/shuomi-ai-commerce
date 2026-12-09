@@ -390,6 +390,12 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 				_, _ = fmt.Fprintf(w, `{"id":"authoring-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`, draft)
 				return
 			}
+			if standaloneSkillBudget && strings.Contains(string(raw), "Process only the supplied text using the personal skill") {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"text-skill-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":"已核对商品备注"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`))
+				return
+			}
 			if miniAllocation && strings.Contains(string(raw), miniAllocationFixtureGoal) {
 				const reply = `{"id":"mini-allocation-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`
 				w.Header().Set("Content-Type", "application/json")

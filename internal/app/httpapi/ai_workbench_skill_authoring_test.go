@@ -182,15 +182,15 @@ func TestTextSkillRecoveryUsesOnlyFrozenInput(t *testing.T) {
 	}
 	cmd := aiworkbench.PlanningCommand{Scope: aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}, MemberID: "member", PlannerInvocationID: "invocation"}
 	for _, contract := range []textSkillContract{textSkillMarkdown, textSkillEnvelope} {
-		prepared, err := prepareTextSkill(contract, cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, "交接笔记", "整理待办表格", profile)
+		prepared, err := prepareTextSkill(contract, cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, "交接笔记", "整理待办表格", aicapability.TextProfileSnapshot{Profile: profile})
 		require.NoError(t, err)
 		cmd.InputHash = prepared.quote.InputHash
-		restored, err := prepareFrozenTextSkill(cmd, "交接笔记", "整理待办表格", profile)
+		restored, err := prepareFrozenTextSkill(cmd, "交接笔记", "整理待办表格", aicapability.TextProfileSnapshot{Profile: profile})
 		require.NoError(t, err)
 		require.Equal(t, contract.name, restored.contract.name)
 		require.Equal(t, prepared.quote, restored.quote)
 		require.Equal(t, cmd.PlannerInvocationID, restored.input.InvocationID)
-		_, err = prepareFrozenTextSkill(cmd, "替换笔记", "整理待办表格", profile)
+		_, err = prepareFrozenTextSkill(cmd, "替换笔记", "整理待办表格", aicapability.TextProfileSnapshot{Profile: profile})
 		require.ErrorIs(t, err, governed.ErrNotDispatched)
 	}
 }

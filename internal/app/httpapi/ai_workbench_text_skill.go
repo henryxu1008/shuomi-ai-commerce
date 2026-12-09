@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -46,7 +47,7 @@ type preparedTextSkill struct {
 	contract textSkillContract
 }
 
-func prepareTextSkill(contract textSkillContract, scope aiworkbench.Scope, member, invocation, content, instructions string, profile aicapability.ModelProfile) (preparedTextSkill, error) {
+func prepareTextSkill(contract textSkillContract, scope aiworkbench.Scope, member, invocation, content, instructions string, snapshot aicapability.TextProfileSnapshot) (preparedTextSkill, error) {
 	wire, err := json.Marshal(struct {
 		Contract string `json:"contract"`
 		Content  string `json:"content"`
@@ -56,16 +57,29 @@ func prepareTextSkill(contract textSkillContract, scope aiworkbench.Scope, membe
 		return preparedTextSkill{}, err
 	}
 	input := aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
-		InvocationID: invocation, Operation: aicapability.OperationAIWorkbenchChatPlan, ChatTextSkill: true, System: contract.system, Prompt: string(wire), Profile: profile}
+		InvocationID: invocation, Operation: aicapability.OperationAIWorkbenchChatPlan, ChatTextSkill: true,
+		System: contract.system, Prompt: string(wire), Profile: snapshot.Profile, Budget: snapshot.Budget, TaskBudget: snapshot.TaskBudget}
 	quote, err := aicapability.QuoteText(input)
 	return preparedTextSkill{input: input, quote: quote, contract: contract}, err
 }
 
-func prepareFrozenTextSkill(cmd aiworkbench.PlanningCommand, content, instructions string, profile aicapability.ModelProfile) (preparedTextSkill, error) {
-	// New admission uses Markdown. An earlier in-flight command can only use
-	// its original prompt and decoder, as proven by its durable input digest.
+func prepareFrozenTextSkill(cmd aiworkbench.PlanningCommand, content, instructions string, snapshot aicapability.TextProfileSnapshot) (preparedTextSkill, error) {
+	if snapshot.Profile.SupportsMiniTextAllocation() {
+		if snapshot.AllocationVersion != aicapability.MiniTextAllocationV1 || snapshot.TaskBudget == (aicapability.TextTaskBudget{}) {
+			return preparedTextSkill{}, governed.ErrNotDispatched
+		}
+		prepared, err := prepareTextSkill(textSkillMarkdown, cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, content, instructions, snapshot)
+		if err != nil || prepared.quote.InputHash != cmd.InputHash {
+			return preparedTextSkill{}, governed.ErrNotDispatched
+		}
+		return prepared, nil
+	}
+	if snapshot != (aicapability.TextProfileSnapshot{Profile: snapshot.Profile}) {
+		return preparedTextSkill{}, governed.ErrNotDispatched
+	}
+	// A fixed command can only use the prompt and decoder proven by its original digest.
 	for _, contract := range [...]textSkillContract{textSkillMarkdown, textSkillEnvelope} {
-		prepared, err := prepareTextSkill(contract, cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, content, instructions, profile)
+		prepared, err := prepareTextSkill(contract, cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, content, instructions, snapshot)
 		if err == nil && prepared.quote.InputHash == cmd.InputHash {
 			return prepared, nil
 		}
@@ -99,24 +113,45 @@ func (p *workbenchPlanner) admitTextSkill(ctx context.Context, scope aiworkbench
 	if err != nil {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	profile, err := json.Marshal(route.Profile)
-	if err != nil {
-		return nil, aiworkbench.ErrUnavailable
+	snapshot := aicapability.TextProfileSnapshot{Profile: route.Profile}
+	if route.Profile.SupportsMiniTextAllocation() {
+		task := textTaskBudget(a.agent.config.Limits, route.Profile)
+		var points int64
+		if route.Profile.BillingMode != aicapability.ModelUsageOnly {
+			points, err = a.agent.availableAgentModelPoints(fresh, agent.ExecutionIdentity{
+				OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
+			})
+			if pointsUnavailable(err) {
+				points = 0
+			} else if err != nil {
+				return nil, err
+			}
+		}
+		snapshot.TaskBudget = task
+		snapshot.AllocationVersion = aicapability.MiniTextAllocationV1
+		snapshot.Budget = aicapability.MiniTextBudget(route.Profile, task.Tokens, task.CostMicros, task.ModelCalls, points)
 	}
 	return func(_ []aiworkbench.Message, invocation string) (aiworkbench.PreparedPlan, error) {
-		prepared, err := prepareTextSkill(textSkillMarkdown, scope, member, invocation, input.Content, v.Package.Files[0].Text, route.Profile)
+		prepared, err := prepareTextSkill(textSkillMarkdown, scope, member, invocation, input.Content, v.Package.Files[0].Text, snapshot)
+		if errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
+			return aiworkbench.PreparedPlan{}, err
+		}
 		if errors.Is(err, aicapability.ErrTextInputLimit) {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrTextSkillInputLimit
 		}
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrInvalid
 		}
+		profile, err := snapshot.Encode()
+		if err != nil {
+			return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
+		}
 		return aiworkbench.PreparedPlan{FrozenScope: &frozen, MemberID: member, InputHash: prepared.quote.InputHash,
 			ModelProfile: profile, Deadline: time.Now().Add(route.Profile.DeadlineBound)}, nil
 	}, nil
 }
 
-func (p *workbenchPlanner) replyWithTextSkill(ctx context.Context, cmd aiworkbench.PlanningCommand, history []aiworkbench.Message, profile aicapability.ModelProfile) (aiworkbench.PlanTerminal, error) {
+func (p *workbenchPlanner) replyWithTextSkill(ctx context.Context, cmd aiworkbench.PlanningCommand, history []aiworkbench.Message, snapshot aicapability.TextProfileSnapshot) (aiworkbench.PlanTerminal, error) {
 	a := p.workbench
 	if a == nil || a.authoring == nil || p.text == nil || !cmd.ScopeRef().Valid() || cmd.FrozenScope.Scope.Kind != "general" || cmd.FrozenScope.StoreChoice != nil || len(history) == 0 {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
@@ -155,16 +190,25 @@ func (p *workbenchPlanner) replyWithTextSkill(ctx context.Context, cmd aiworkben
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	release()
-	prepared, err := prepareFrozenTextSkill(cmd, message.Content, v.Package.Files[0].Text, profile)
+	prepared, err := prepareFrozenTextSkill(cmd, message.Content, v.Package.Files[0].Text, snapshot)
 	if err != nil {
 		return aiworkbench.PlanTerminal{}, err
 	}
+	var guardBudget func(context.Context) error
+	if snapshot.AllocationVersion == aicapability.MiniTextAllocationV1 {
+		guardBudget = func(context.Context) error {
+			if !textTaskBudget(a.agent.config.Limits, snapshot.Profile).Covers(prepared.quote) {
+				return governed.ErrNotDispatched
+			}
+			return nil
+		}
+	}
 	var reply aiworkbench.PlanTerminal
-	_, err = p.text.GenerateWithGate(fresh, prepared.input, prepared.quote, func(raw string) error {
+	_, err = p.text.GenerateWithGates(fresh, prepared.input, prepared.quote, func(raw string) error {
 		var err error
 		reply, err = prepared.contract.parse(raw)
 		return err
-	}, func(gateCtx context.Context) (func(), error) {
+	}, guardBudget, func(gateCtx context.Context) (func(), error) {
 		current, err := check(gateCtx)
 		if err != nil {
 			return nil, err
@@ -178,7 +222,14 @@ func (p *workbenchPlanner) replyWithTextSkill(ctx context.Context, cmd aiworkben
 			releaseOfficial()
 			return nil, err
 		}
-		return func() { releaseSkill(); releaseOfficial() }, nil
+		release := func() { releaseSkill(); releaseOfficial() }
+		if guardBudget != nil {
+			if err := guardBudget(gateCtx); err != nil {
+				release()
+				return nil, err
+			}
+		}
+		return release, nil
 	})
 	return reply, err
 }

@@ -674,6 +674,91 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, json.Unmarshal(save, &saved))
 		require.NotNil(t, saved.SavedSkillID, "only explicit confirmation saves the private skill")
 		require.EqualValues(t, baseline+4, calls.Load())
+
+		var savedRef struct {
+			SavedSkill aiworkbench.TextSkillSelection
+		}
+		require.NoError(t, json.Unmarshal(save, &savedRef))
+		require.NotEmpty(t, savedRef.SavedSkill.ID)
+		ownerPool, err := f.owner.DB()
+		require.NoError(t, err)
+		ownerPool.SetMaxOpenConns(8) // The isolated owner serves both Skill leases and the final route read.
+		messagePath := workbenchChatBase + "/" + created.Conversation.ID + "/messages"
+		const note = "核对这条商品备注"
+		message := map[string]any{"content": note, "textSkill": savedRef.SavedSkill}
+		messageInput := aiworkbench.MessageInput{Content: note, TextSkill: &savedRef.SavedSkill}
+		textLedger := snapshotOwnedChannelPointLedger(t, f.owner)
+		a.config.Limits.Tokens = 1
+		rejectedMessage := uuid.NewString()
+		raw := call("POST", messagePath, rejectedMessage, message, 409)
+		require.JSONEq(t, `{"code":"CONTENT_QUOTE_LIMIT","messageAccepted":false}`, string(raw))
+		_, exists, err := app.store.ReplayCommand(actor, owner, created.Conversation.ID, rejectedMessage, messageInput)
+		require.NoError(t, err)
+		require.False(t, exists, "unaccepted input must leave no model command")
+		require.EqualValues(t, baseline+4, calls.Load())
+		require.Equal(t, textLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+
+		a.config.Limits.Tokens = originalTokens
+		messageKey := uuid.NewString()
+		require.Contains(t, string(call("POST", messagePath, messageKey, message, 200)), `"state":"COMPLETE"`)
+		first, exists, err := app.store.ReplayCommand(actor, owner, created.Conversation.ID, messageKey, messageInput)
+		require.NoError(t, err)
+		require.True(t, exists)
+		originalFact, err := a.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, first.PlannerInvocationID)
+		require.NoError(t, err)
+		a.config.Limits.Tokens = originalFact.MaximumPromptTokens + 56
+		smallerKey := uuid.NewString()
+		result := call("POST", messagePath, smallerKey, message, 200)
+		require.Contains(t, string(result), `"state":"COMPLETE"`)
+		require.Contains(t, string(result), `"proposalId":""`)
+		command, exists, err := app.store.ReplayCommand(actor, owner, created.Conversation.ID, smallerKey, messageInput)
+		require.NoError(t, err)
+		require.True(t, exists)
+		snapshot, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+		require.NoError(t, err)
+		require.Equal(t, aicapability.MiniTextAllocationV1, snapshot.AllocationVersion)
+		invocation, err := a.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, command.PlannerInvocationID)
+		require.NoError(t, err)
+		require.Equal(t, command.InputHash, invocation.InputHash)
+		require.EqualValues(t, 56, invocation.MaximumCompletionTokens)
+		a.config.Limits.Tokens = 1
+		require.JSONEq(t, string(result), string(call("POST", messagePath, smallerKey, message, 200)))
+		require.EqualValues(t, baseline+6, calls.Load(), "an exact replay must not seek additional model permission")
+
+		_, err = prepareFrozenTextSkill(command, note, saved.Draft.Instructions, aicapability.TextProfileSnapshot{Profile: snapshot.Profile})
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		a.config.Limits.Tokens = originalTokens
+		long := call("POST", messagePath, uuid.NewString(), map[string]any{
+			"content": strings.Repeat("甲\"\\", 1250), "textSkill": savedRef.SavedSkill,
+		}, http.StatusRequestEntityTooLarge)
+		require.JSONEq(t, `{"code":"TEXT_SKILL_INPUT_LIMIT","messageAccepted":false}`, string(long))
+		require.EqualValues(t, baseline+6, calls.Load())
+		if ownedRuntime {
+			require.Equal(t, aicapability.ModelUsageOnly, invocation.BillingMode)
+			require.Equal(t, textLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+		} else {
+			reservation, err := a.points.InspectModelInvocationReservation(ctx, owner.OrganizationID, invocation.InvocationID)
+			require.NoError(t, err)
+			require.Equal(t, "committed", reservation.State)
+		}
+
+		pendingKey := uuid.NewString()
+		prepare, err := app.plan.Admission(actor, owner, created.Conversation.ID, messageInput)
+		require.NoError(t, err)
+		pending, _, err := app.store.AppendUser(actor, owner, created.Conversation.ID, pendingKey, messageInput, prepare)
+		require.NoError(t, err)
+		selected, _, err := app.authoring.skills.Read(personal, "personal", savedRef.SavedSkill.ID, savedRef.SavedSkill.Version)
+		require.NoError(t, err)
+		_, err = app.authoring.skills.Execute(personal, "personal", skill.Command{
+			Operation: "disable", ID: savedRef.SavedSkill.ID, Version: savedRef.SavedSkill.Version,
+			Expected: selected.Metadata.Revision, Key: uuid.NewString(),
+		})
+		require.NoError(t, err)
+		stopped, err := app.service.Message(actor, owner, created.Conversation.ID, pendingKey, messageInput)
+		require.NoError(t, err)
+		require.Equal(t, pending.PlannerInvocationID, stopped.PlannerInvocationID)
+		require.Equal(t, aiworkbench.PlanningFailedBeforeDispatch, stopped.State)
+		require.EqualValues(t, baseline+6, calls.Load(), "disabling the selected skill fences a previously frozen request")
 		return
 	}
 	if turnBudgetFixture {
