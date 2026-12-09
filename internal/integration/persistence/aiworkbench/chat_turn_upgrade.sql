@@ -7,8 +7,16 @@ ALTER TABLE ai_workbench.messages DROP CONSTRAINT messages_check; ALTER TABLE ai
 ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_route_result_check; ALTER TABLE ai_workbench.commands ADD CONSTRAINT commands_route_result_check CHECK (route_result IS NULL OR route_result IN ('STORE_OVERVIEW','PRODUCT_TASK','CLARIFY','CREATE_TITLE_SKILL'));
 ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_check; ALTER TABLE ai_workbench.commands ADD CONSTRAINT ai_workbench_command_shape CHECK ((operation = 'conversation_create' AND state = 'COMPLETE'
             AND user_message_id IS NULL AND planner_invocation_id IS NULL)
+        OR ((operation = 'chat_message_plan' AND state = 'COMPLETE' AND mode = 'READY'
+            AND work_scope->>'direct_content_version' = 'saved-product-content-v1'
+            AND frozen_scope IS NOT NULL AND scope_digest IS NOT NULL AND member_id IS NOT NULL
+            AND user_message_id IS NOT NULL AND source_sequence IS NOT NULL AND assistant_message_id IS NOT NULL
+            AND proposal_id IS NOT NULL AND terminal_digest IS NOT NULL AND committed_at IS NOT NULL
+            AND planner_invocation_id IS NULL AND planner_input_hash IS NULL AND planner_model_profile IS NULL
+            AND planner_started_at IS NULL AND planner_deadline IS NULL AND route_commit_deadline IS NULL AND route_result IS NULL) IS TRUE)
         OR (operation IN ('chat_message_plan','chat_intent_route') AND user_message_id IS NOT NULL
             AND source_sequence IS NOT NULL AND planner_invocation_id IS NOT NULL
+            AND work_scope->'direct_content_version' IS NULL
             AND member_id IS NOT NULL
             AND work_scope IS NOT NULL
             AND (state = 'FAILED_BEFORE_DISPATCH' OR

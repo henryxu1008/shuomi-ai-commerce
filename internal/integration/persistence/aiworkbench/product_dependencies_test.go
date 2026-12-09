@@ -14,8 +14,9 @@ func TestProductDependenciesRejectMissingOrAmbiguousMessageOwners(t *testing.T) 
 	work, err := json.Marshal(aiworkbench.WorkScope{TaskSelection: selection})
 	require.NoError(t, err)
 	id := "assistant-1"
+	invocation := "original-planner"
 	messages := []messageRow{{ID: id, AuthorKind: "ASSISTANT", Sequence: 2}}
-	cmd := commandRow{Operation: messageOperation, AssistantMessageID: &id, WorkScopeJSON: work, PlannerModelProfile: json.RawMessage(`{"PromptVersion":"ai-workbench-chat-plan-v4"}`)}
+	cmd := commandRow{Operation: messageOperation, AssistantMessageID: &id, PlannerInvocationID: &invocation, WorkScopeJSON: work, PlannerModelProfile: json.RawMessage(`{"PromptVersion":"ai-workbench-chat-plan-v4"}`)}
 	result, err := planningProductDependencies(messages, []commandRow{cmd})
 	require.NoError(t, err)
 	require.Equal(t, []*aiworkbench.TaskSelection{selection}, result)

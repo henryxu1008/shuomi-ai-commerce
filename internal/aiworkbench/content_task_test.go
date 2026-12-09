@@ -29,13 +29,16 @@ func TestConfirmedSellingPointsCountStaysOutOfPublicSelection(t *testing.T) {
 	got := proposal.Selection()
 	require.True(t, got.Valid())
 	require.Zero(t, got.Parameters.SellingPointsCount)
-	got.Parameters.SellingPointsCount = 2
+	got.Parameters.SellingPointsCount = 5
 	require.False(t, got.Valid(), "public message input cannot freeze the plan's count")
 
-	invalid := frozen
-	invalid.Description = true
-	require.False(t, invalid.Valid(), "a count applies only to the selected selling-points field")
+	combined := frozen
+	combined.Description = true
+	require.True(t, combined.ReadyForDirectGeneration())
+	invalid := combined
+	invalid.SellingPoints = false
+	require.False(t, invalid.Valid(), "a count requires the selling-points field to be selected")
 	invalid = frozen
-	invalid.SellingPointsCount = 3
+	invalid.SellingPointsCount = -1
 	require.False(t, invalid.Valid())
 }

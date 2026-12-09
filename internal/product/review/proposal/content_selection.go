@@ -16,7 +16,7 @@ type ContentSelection struct {
 	Title          bool   `json:"title,omitempty"`
 	Description    bool   `json:"description,omitempty"`
 	SellingPoints  bool   `json:"sellingPoints,omitempty"`
-	// A nonzero count is a confirmed constraint for project content execution.
+	// A nonzero count is the exact confirmed constraint for selling points.
 	SellingPointsCount int  `json:"sellingPointsCount,omitempty"`
 	SEOKeywords        bool `json:"seoKeywords,omitempty"`
 }
@@ -33,8 +33,7 @@ func (s ContentSelection) Valid() bool {
 	if s.TargetLanguage == "" || len(s.TargetLanguage) > 128 || !utf8.ValidString(s.TargetLanguage) || strings.TrimSpace(s.TargetLanguage) != s.TargetLanguage || len(s.Fields()) == 0 {
 		return false
 	}
-	if count := s.SellingPointsCount; count < 0 || count > 2 ||
-		count != 0 && (!s.SellingPoints || s.Title || s.Description || s.SEOKeywords) {
+	if count := s.SellingPointsCount; count < 0 || count != 0 && !s.SellingPoints {
 		return false
 	}
 	tag, err := language.Parse(s.TargetLanguage)
@@ -44,6 +43,12 @@ func (s ContentSelection) Valid() bool {
 	// Raw does not infer a likely language for an unspecified `und` tag.
 	base, _, _ := tag.Raw()
 	return base.String() != "und"
+}
+
+// ReadyForDirectGeneration requires the user to specify the quantity when
+// their selection includes selling points.
+func (s ContentSelection) ReadyForDirectGeneration() bool {
+	return s.Valid() && (!s.SellingPoints || s.SellingPointsCount > 0)
 }
 
 func NewContentSelection(locale string, fields []string) (ContentSelection, error) {

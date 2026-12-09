@@ -102,6 +102,7 @@ Large tool outputs use a title-evidence-v1 view: evidence contains exact whole f
 Use Kind=interrupt when required evidence is absent. A proposal never applies changes. Address deterministic Validation failures with at most two repairs. Report uncertainty honestly.`
 
 type preparedAgentText struct {
+	directContent      bool
 	sellingPointSource string
 	requestKey         string
 	skill              *skill.Package
@@ -198,25 +199,43 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	if (m.selection || m.diagnosis || m.research) && (snapshot.KnowledgeBaseID != "" || snapshot.Template != nil) {
 		return p, agent.ErrUnavailable
 	}
+	p.requestKey = snapshot.Request.Key
+	var workContext any
+	if !in.WorkbenchContextRef.Absent() {
+		if m.workbench == nil {
+			return p, agent.ErrUnavailable
+		}
+		workContext, err = m.workbench(p.ctx, identity, in.WorkbenchContextRef, p.requestKey, in.Binding, false)
+		if err != nil || workContext == nil {
+			return p, agent.ErrUnavailable
+		}
+	}
 	p.profile = snapshot.ExecutionModelProfile
 	sharedSellingPoints := agentconfig.SharedProjectSellingPoints(snapshot.Request)
+	directContent := agentconfig.DirectWorkbenchContent(snapshot.Request) &&
+		matchesDirectContentSelection(workContext, in.ContentSelection)
+	p.directContent = directContent
+	if (snapshot.Request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion) != directContent ||
+		directContent && !snapshot.DynamicTextCapacity.MatchesProfile(p.profile) {
+		return p, agent.ErrUnavailable
+	}
 	estimated := snapshot.DynamicTextCapacity.UsesEstimate()
-	if estimated && (!m.content || snapshot.Request.BudgetVersion != aicapability.AuthorizedTextBudgetVersion ||
+	if estimated && (!m.content || snapshot.Request.BudgetVersion != aicapability.AuthorizedTextBudgetVersion && !directContent ||
 		len(snapshot.Request.EstimatedTextApproval) != 64 || snapshot.Request.Limits.ModelCalls != 1 ||
 		!snapshot.Request.ManualReviewOnly || !in.WorkbenchContextRef.Valid() || !in.ContextSnapshotRef.Absent() || !in.SkillVersionRef.Absent() ||
 		snapshot.Template != nil || snapshot.KnowledgeBaseID != "" || !snapshot.Request.ScheduledSource.Absent() ||
-		!sharedSellingPoints && !in.ContentSelection.DescriptionOnly() && !in.ContentSelection.TitleOnly()) {
+		!sharedSellingPoints && !directContent && !in.ContentSelection.DescriptionOnly() && !in.ContentSelection.TitleOnly()) {
 		return p, agent.ErrUnavailable
 	}
 	if (p.profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision) != sharedSellingPoints ||
-		in.ContentSelection.SellingPointsCount != 0 && !sharedSellingPoints {
+		in.ContentSelection.SellingPointsCount != 0 && !sharedSellingPoints && !directContent {
 		return p, agent.ErrUnavailable
 	}
 	previewEvidence := options.previewEvidence
 	if previewEvidence != nil && (len(in.History) != 0 || !json.Valid(previewEvidence)) {
 		return p, agent.ErrInvalid
 	}
-	if previewEvidence != nil && !estimated && !sharedSellingPoints && in.PromptVersion != agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion &&
+	if previewEvidence != nil && !estimated && !sharedSellingPoints && !directContent && in.PromptVersion != agentconfig.BailianProjectTwoSingleSourceSellingPointsPromptVersion &&
 		(!m.content || in.PromptVersion != agentconfig.BailianScopedContentPromptVersion ||
 			in.Binding.ContextKind != contentagent.OwnProductContext || in.Binding.TargetPlatform != "product" ||
 			!in.WorkbenchContextRef.Valid() || !in.ContentSelection.DescriptionOnly() || in.ContentSelection.TargetLanguage != "en-US" ||
@@ -339,7 +358,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 				return p, agent.ErrInvalid
 			}
 			observation.Output, err = contentagent.CanonicalTextEvidence(*observation)
-		} else if (boundedBailian || sharedSellingPoints || estimated) && in.History[i].Tool == contentagent.CanonicalEvidenceTool() {
+		} else if (boundedBailian || sharedSellingPoints || estimated || directContent) && in.History[i].Tool == contentagent.CanonicalEvidenceTool() {
 			observation := &in.History[i]
 			observation.Output, err = contentagent.CanonicalTextEvidence(*observation)
 		} else if m.content {
@@ -360,7 +379,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		return p, err
 	}
 	allowedTools := m.tools
-	if projectSellingPoints || estimated || directOwnTitle {
+	if projectSellingPoints || estimated || directOwnTitle || directContent {
 		allowedTools = nil
 	}
 	if m.materials {
@@ -369,16 +388,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 			allowedTools = []commercetool.ToolRef{agentconfig.MaterialsRulesToolRef()}
 		}
 	}
-	p.requestKey = snapshot.Request.Key
-	var workContext any
 	if !in.WorkbenchContextRef.Absent() {
-		if m.workbench == nil {
-			return p, agent.ErrUnavailable
-		}
-		workContext, err = m.workbench(p.ctx, identity, in.WorkbenchContextRef, p.requestKey, in.Binding, false)
-		if err != nil || workContext == nil {
-			return p, agent.ErrUnavailable
-		}
 		in.WorkbenchContextRef = agent.WorkbenchContextRef{}
 	}
 	var prompt []byte
@@ -392,7 +402,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 			WorkContext any
 			Input       any
 		}{workContext, input})
-	} else if boundedBailian || sharedSellingPoints || estimated {
+	} else if boundedBailian || sharedSellingPoints || estimated || directContent {
 		var evidence []boundedContentEvidence
 		if previewEvidence != nil {
 			evidence = []boundedContentEvidence{{Tool: contentagent.CanonicalEvidenceTool(), Output: previewEvidence}}
@@ -412,7 +422,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 				return p, err
 			}
 		}
-		if estimated && (len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() || remaining != 1 || in.UserFeedback != "" || in.Validation != nil) {
+		if (estimated || directContent) && (len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() || remaining != 1 || in.UserFeedback != "" || in.Validation != nil) {
 			return p, agent.ErrUnavailable
 		}
 		prompt, err = boundedContentPrompt(p.profile.PromptVersion, in, evidence, remaining, workContext, allowedTools, p.knowledge, p.skill)
@@ -472,7 +482,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	if p.skill != nil {
 		system += "\n" + skillMethodSystem
 	}
-	if estimated {
+	if estimated || directContent {
 		system, err = estimatedContentSystem(p.profile, in.ContentSelection)
 		if err != nil {
 			return p, err
@@ -504,7 +514,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	if snapshot.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) {
 		if snapshot.TextAllocationVersion != aicapability.QualifiedTextAllocationV1 ||
 			!m.content || !snapshot.DynamicTextCapacity.CurrentAt(time.Now()) || m.readAvailableTextPoints == nil ||
-			(!in.ContentSelection.DescriptionOnly() && !in.ContentSelection.TitleOnly() && !sharedSellingPoints) {
+			(!in.ContentSelection.DescriptionOnly() && !in.ContentSelection.TitleOnly() && !sharedSellingPoints && !directContent) {
 			return p, agent.ErrUnavailable
 		}
 		if estimated {
@@ -618,6 +628,17 @@ func (m *AgentTextModel) QuoteInitialSingleSourceSellingPoints(ctx context.Conte
 		return agent.ErrInvalid
 	}
 	_, err := m.prepare(ctx, in, textPrepareOptions{previewEvidence: canonicalText})
+	return err
+}
+
+func (m *AgentTextModel) CheckConfirmedDirectContent(ctx context.Context, in agent.ModelInput, canonicalText json.RawMessage) error {
+	if len(canonicalText) == 0 {
+		return agent.ErrInvalid
+	}
+	prepared, err := m.prepare(ctx, in, textPrepareOptions{previewEvidence: canonicalText})
+	if err == nil && !prepared.directContent {
+		return agent.ErrUnavailable
+	}
 	return err
 }
 
@@ -756,15 +777,19 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		if err != nil {
 			return nil, err
 		}
-		if shortSellingPointsCount != 0 && mode.Mode != agent.ModeDefault {
+		if (shortSellingPointsCount != 0 || p.directContent) && mode.Mode != agent.ModeDefault {
 			return nil, agent.ErrUnavailable
 		}
 		if !in.WorkbenchContextRef.Absent() {
 			if m.workbench == nil {
 				return nil, agent.ErrUnavailable
 			}
-			if _, err = m.workbench(gateCtx, identity, in.WorkbenchContextRef, p.requestKey, in.Binding, true); err != nil {
+			work, err := m.workbench(gateCtx, identity, in.WorkbenchContextRef, p.requestKey, in.Binding, true)
+			if err != nil {
 				return nil, err
+			}
+			if p.directContent && !matchesDirectContentSelection(work, in.ContentSelection) {
+				return nil, agent.ErrUnavailable
 			}
 		}
 		if m.materials {

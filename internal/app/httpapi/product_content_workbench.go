@@ -30,8 +30,8 @@ func (a *productAgentApplication) authorizeWorkbenchReview(ctx context.Context, 
 		run.State.Request.WorkbenchContextRef != execution.WorkbenchContextRef {
 		return review.ErrNotFound
 	}
-	_, err = a.readContentWorkbenchContext(ctx, agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID},
-		execution.WorkbenchContextRef, execution.RequestKey, execution.Binding, true)
+	_, err = a.workbenchContentContext(ctx, agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID},
+		execution.WorkbenchContextRef, execution.RequestKey, execution.Binding, workbenchReviewContext)
 	if err != nil {
 		return review.ErrNotFound
 	}
@@ -53,7 +53,23 @@ type workbenchQuote struct {
 	frozenTextBudget      aicapability.TextBudgetRequest
 }
 
+type workbenchContentPurpose uint8
+
+const (
+	workbenchReadContext workbenchContentPurpose = iota
+	workbenchSendContext
+	workbenchReviewContext
+)
+
 func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Context, identity agent.ExecutionIdentity, ref agent.WorkbenchContextRef, key string, binding agent.Binding, send bool) (any, error) {
+	purpose := workbenchReadContext
+	if send {
+		purpose = workbenchSendContext
+	}
+	return a.workbenchContentContext(ctx, identity, ref, key, binding, purpose)
+}
+
+func (a *productAgentApplication) workbenchContentContext(ctx context.Context, identity agent.ExecutionIdentity, ref agent.WorkbenchContextRef, key string, binding agent.Binding, purpose workbenchContentPurpose) (any, error) {
 	if a == nil || a.workbenchScopes == nil {
 		return nil, agent.ErrUnavailable
 	}
@@ -62,7 +78,7 @@ func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Contex
 	// T1 quote has not created a Task. Its exact, server-only authorization
 	// is never accepted for a send or for subsequent runtime work.
 	preview, ok := ctx.Value(workbenchQuoteKey{}).(workbenchQuote)
-	if !ok || send || preview.ref != ref || preview.key != key || preview.binding != binding {
+	if !ok || purpose != workbenchReadContext || preview.ref != ref || preview.key != key || preview.binding != binding {
 		task, err := w.store.TaskForExecution(ctx, owner, key)
 		if err != nil || task.ScheduledOccurrenceID == "" && task.ConversationID != ref.ConversationID || task.WorkbenchContextRef != ref {
 			return nil, agent.ErrUnavailable
@@ -71,7 +87,7 @@ func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Contex
 		if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Binding != binding {
 			return nil, agent.ErrUnavailable
 		}
-		if send && task.ScheduledOccurrenceID == "" {
+		if purpose != workbenchReadContext && task.ScheduledOccurrenceID == "" {
 			step, managed, err := w.store.ProjectStepForConversation(ctx, owner, task.ConversationID)
 			if err != nil || managed && (w.projectExecution == nil || step.MemberID != identity.MemberID ||
 				w.projectExecution.CheckProjectStepVersion(ctx, pc.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID},
@@ -83,11 +99,35 @@ func (a *productAgentApplication) readContentWorkbenchContext(ctx context.Contex
 		}
 		// The review reader also asks for the live product proof. Only the
 		// model dispatch carries a trial route and requires live trial admission.
-		if send && ctx.Value(descriptionPilotScopeKey{}) != nil && request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
+		if purpose == workbenchSendContext && ctx.Value(descriptionPilotScopeKey{}) != nil && request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
 			if _, err := a.descriptionPilotTaskContext(ctx, agent.Scope{OrganizationID: identity.OrganizationID, ActorID: identity.ActorID}, request); err != nil {
 				return nil, err
 			}
 		}
+		input, err := a.authorizedContentWorkbenchInput(ctx, identity, ref)
+		if work, ok := input.(aiworkbench.ProductTaskContext); ok && work.DirectContentSelection != nil {
+			command, readErr := w.store.GetCommand(ctx, owner, ref.CommandKey)
+			if readErr != nil || task.ProposalID != command.ProposalID || task.SourceMessageID != command.UserMessageID ||
+				request.ContentSelection != *work.DirectContentSelection || !request.ManualReviewOnly ||
+				!request.ScheduledSource.Absent() {
+				return nil, agent.ErrUnavailable
+			}
+			if purpose == workbenchSendContext {
+				if err := w.checkTaskBudgetStart(ctx, owner, request, false); err != nil {
+					return nil, err
+				}
+				current, err := a.freshIdentity(ctx)
+				if err != nil || current.TenantID != identity.OrganizationID || current.UserID != identity.ActorID ||
+					current.EffectiveMemberID != identity.MemberID {
+					return nil, review.ErrForbidden
+				}
+				activeBinding, err := a.workbenchCurrentBinding(ctx, current, binding)
+				if err != nil || activeBinding != binding {
+					return nil, aiworkbench.ErrRevisionMismatch
+				}
+			}
+		}
+		return input, err
 	}
 	return a.authorizedContentWorkbenchInput(ctx, identity, ref)
 }
@@ -123,7 +163,21 @@ func (a *productAgentApplication) authorizedContentWorkbenchInput(ctx context.Co
 	if err != nil || current.TenantID != owner.OrganizationID || current.UserID != owner.ActorID || current.EffectiveMemberID != identity.MemberID || w.authorizeProductHistory(ctx, owner, ref.ConversationID, seq, current) != nil {
 		return nil, agent.ErrUnavailable
 	}
-	return w.contentWorkbenchModelInput(ctx, command)
+	input, err := w.contentWorkbenchModelInput(ctx, command)
+	if err != nil || !command.DirectContentAccepted() {
+		return input, err
+	}
+	proposal, err := w.store.GetProposal(ctx, owner, command.ProposalID)
+	if err != nil || !command.MatchesDirectContentProposal(proposal) {
+		return nil, agent.ErrUnavailable
+	}
+	work, ok := input.(aiworkbench.ProductTaskContext)
+	if !ok {
+		return nil, agent.ErrUnavailable
+	}
+	selection := proposal.ContentSelection
+	work.DirectContentSelection = &selection
+	return work, nil
 }
 
 func (a *aiWorkbenchApplication) contentWorkbenchModelInput(ctx context.Context, command aiworkbench.PlanningCommand) (any, error) {

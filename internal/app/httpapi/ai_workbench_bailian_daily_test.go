@@ -24,6 +24,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
 	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -36,6 +37,56 @@ func (f *descriptionPilotFixture) Credential(ctx context.Context, org, id string
 	}
 	return d.Credential{OrganizationID: org, ConnectionID: id, Provider: meta.Provider, Channel: meta.Channel,
 		Region: meta.Region, EndpointDigest: meta.EndpointDigest, Reference: meta.Reference, Enabled: meta.Enabled, KeyPresent: meta.KeyPresent}, nil
+}
+
+const directContentFixtureMessage = "Prepare the selected saved product content for review."
+
+func directContentFixtureCandidate(t *testing.T, input string) string {
+	t.Helper()
+	var prompt struct {
+		Input struct {
+			ContentSelection reviewproposal.ContentSelection
+		}
+	}
+	require.NoError(t, json.Unmarshal([]byte(input), &prompt))
+	selection := prompt.Input.ContentSelection
+	body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": input}}})
+	require.NoError(t, err)
+	request := &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}
+	require.True(t, selection.ReadyForDirectGeneration())
+	var action agent.Action
+	require.NoError(t, json.Unmarshal([]byte(ownContentFixtureProposal(t, request, selection.Fields()...)), &action))
+	for i := range action.Candidate.Changes {
+		change := &action.Candidate.Changes[i]
+		switch change.Field {
+		case "title":
+			switch selection.TargetLanguage {
+			case "ja-JP":
+				change.Value = "ステンレス製ボトル 600 mL"
+			case "de-DE":
+				change.Value = "Edelstahlflasche, 600 ml"
+			}
+		case "description":
+			if selection.TargetLanguage == "de-DE" {
+				change.Value = "Flasche aus Edelstahl mit 600 ml Fassungsvermögen."
+			}
+		case "selling_points":
+			points := []string{"600 mL capacity", "Stainless steel material", "Black option", "White option", "Available in size M"}
+			switch selection.TargetLanguage {
+			case "ja-JP":
+				points = []string{"容量600 mL", "ステンレス製"}
+			case "de-DE":
+				points = []string{"600 ml Fassungsvermögen", "Aus Edelstahl", "Als Flasche geformt"}
+			}
+			require.LessOrEqual(t, selection.SellingPointsCount, len(points))
+			value, err := json.Marshal(points[:selection.SellingPointsCount])
+			require.NoError(t, err)
+			change.Value = string(value)
+		}
+	}
+	result, err := json.Marshal(action)
+	require.NoError(t, err)
+	return string(result)
 }
 
 func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32, withScript, withIndependentSource, sharedPlanning, dynamicBudget, estimatedBudget bool) {
@@ -334,6 +385,12 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		n := calls.Add(1)
 		var answer string
 		switch wire.MaxOutput {
+		case 280:
+			if !strings.Contains(wire.Input, directContentFixtureMessage) {
+				return nil, fmt.Errorf("unexpected daily Qwen output cap: %d", wire.MaxOutput)
+			}
+			require.Empty(t, wire.Text)
+			answer = directContentFixtureCandidate(t, wire.Input)
 		case 256:
 			require.Empty(t, wire.Text)
 			answer = `{"kind":"CREATE_TITLE_SKILL","status":""}`

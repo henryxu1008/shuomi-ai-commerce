@@ -81,3 +81,17 @@ func TestUsageOnlyGenerationUsesTokensAndCallsWithoutReferenceCost(t *testing.T)
 		t.Fatalf("exhausted UsageOnly task must not run: %v", err)
 	}
 }
+
+func TestDirectContentGenerationLimitsUseFrozenAndCurrentAuthority(t *testing.T) {
+	frozen := agent.Limits{Steps: 6, ModelCalls: 1, Tokens: 4000, CostMicros: 100, Currency: "CNY", Runtime: time.Minute}
+	current := agent.Limits{Steps: 8, ModelCalls: 3, Tokens: 3000, CostMicros: 200, Currency: "CNY", Runtime: 45 * time.Second}
+	limits, err := directContentGenerationLimits(frozen, current)
+	want := agent.Limits{Steps: 6, ModelCalls: 1, Tokens: 3000, CostMicros: 100, Currency: "CNY", Runtime: 45 * time.Second}
+	if err != nil || limits != want {
+		t.Fatalf("expected the original single call and the smallest current limits, got %+v, %v", limits, err)
+	}
+	current.Currency = "USD"
+	if _, err := directContentGenerationLimits(frozen, current); !errors.Is(err, aiworkbench.ErrRevisionMismatch) {
+		t.Fatalf("currency change must prevent execution, got %v", err)
+	}
+}

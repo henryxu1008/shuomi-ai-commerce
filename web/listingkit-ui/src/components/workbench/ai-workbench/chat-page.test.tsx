@@ -1184,6 +1184,84 @@ it("discards an A response that arrives after A to B to A context switching", as
   expect(screen.getByText("企业甲的当前内容")).toBeVisible();
 });
 
+
+it.each([
+  {ready: false, direct: false, planning: true},
+  {ready: true, direct: false, planning: true},
+  {ready: true, direct: true, planning: true},
+  {ready: true, direct: true, planning: false},
+])("keeps the original title message and prepares directly only by choice ($ready/$direct/$planning)", async ({ready, direct, planning}) => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  if (!planning) fixture.context.aiWorkbenchPlanningReadiness = "UNAVAILABLE";
+  const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
+  const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "",
+      directProductContentAvailable: ready ? true : undefined};
+    if (route === "subject-read") return {subject, productKey: "product"};
+    if (route === "message") return {state: "COMPLETE", sourceSequence: 1, userMessageId: operationId};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
+  fireEvent.click(screen.getByRole("checkbox", {name: "标题"}));
+  fireEvent.change(screen.getByLabelText("需求"), {target: {value: "按已选商品拟写英文标题"}});
+  if (!ready) expect(screen.queryByRole("button", {name: "直接准备标题方案"})).toBeNull();
+  if (!planning) expect(screen.getByRole("button", {name: "发送消息"})).toBeDisabled();
+  const send = screen.getByRole("button", {name: direct ? "直接准备标题方案" : "发送消息"});
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  await waitFor(() => expect(fixture.request.mock.calls.some(([input]) => input.route === "message")).toBe(true));
+  const body = fixture.request.mock.calls.find(([input]) => input.route === "message")?.[0].body;
+  if (direct) expect(body).toMatchObject({prepareProductContent: true});
+  else expect(body).not.toHaveProperty("prepareProductContent");
+});
+
+
+it.each([
+  {language: "ja-JP", description: false, count: 2},
+  {language: "de-DE", description: true, count: 3},
+])("submits and reads back an exact count with mixed fields in $language", async ({language, description, count}) => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
+  const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
+  const parameters = {targetLanguage: language, title: true, ...(description ? {description: true} : {}), sellingPoints: true};
+  const selection = {subject, capability: "product.content.localize", parameters};
+  const proposal = {id: operationId, digest: "a".repeat(64), sourceSequence: 1, kind: "product.content.localize",
+    goalSummary: "按已选商品生成内容", taskSelection: selection, sellingPointsCount: count, detailsAvailable: true,
+    humanReviewRequired: true, titleProfileReady: false, executionProfileReady: true, executionAuthorized: true};
+  let submitted = false;
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation: scoped, before: "", directProductContentAvailable: true,
+      messages: submitted ? [{ID: operationId, ConversationID: conversationId, Sequence: 1, Author: "USER",
+        Content: "按已选商品生成内容", CreatedAt: conversation.CreatedAt}] : [],
+      proposals: submitted ? [proposal] : []};
+    if (route === "subject-read") return {subject, productKey: "product"};
+    if (route === "message") {
+      submitted = true;
+      return {state: "COMPLETE", userMessageId: operationId, sourceSequence: 1, proposalId: operationId, proposal};
+    }
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  fireEvent.change(screen.getByLabelText("目标语言"), {target: {value: language}});
+  fireEvent.click(screen.getByRole("checkbox", {name: "标题"}));
+  if (!description) fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
+  fireEvent.click(screen.getByRole("checkbox", {name: "卖点"}));
+  fireEvent.change(screen.getByLabelText("卖点条数（选填）"), {target: {value: String(count)}});
+  fireEvent.change(screen.getByLabelText("需求"), {target: {value: "按已选商品生成内容"}});
+  const send = screen.getByRole("button", {name: "发送消息"});
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  expect(await screen.findByText(count + " 条卖点", {exact: true})).toBeVisible();
+  expect(fixture.request.mock.calls.find(([input]) => input.route === "message")?.[0].body)
+    .toMatchObject({requestedSellingPointsCount: count, taskSelection: selection});
+});
+
 it("creates content intent from a saved own product without an acquisition or title route and restores its exact unknown request",async()=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";fixture.context.aiWorkbenchTitleReadiness="UNAVAILABLE";
  const subject={kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"};
@@ -1350,7 +1428,7 @@ it("shows the frozen selling-point count and the original requirements before co
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
   render(tree());
-  expect(await screen.findByText("2 条简短卖点")).toBeVisible();
+  expect(await screen.findByText("2 条卖点")).toBeVisible();
   expect(screen.getByText(goalStart + "…")).toBeVisible();
   const summary = screen.getByText("查看完整要求");
   expect(screen.getByText(requirements)).not.toBeVisible();

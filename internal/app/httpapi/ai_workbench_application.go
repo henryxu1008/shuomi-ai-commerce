@@ -348,7 +348,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return nil, err
 	}
 	work := input.WorkScope()
-	if input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
+	if !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
 		return nil, aiworkbench.ErrProposalStale
 	}
 	if fixed == nil && input.StoreChoice != nil {
@@ -357,6 +357,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	binding, err := p.agent.workbenchSelectionBinding(ctx, identity, input.WorkScope())
 	if err != nil {
 		return nil, err
+	}
+	if input.WantsDirectContent() {
+		return p.acceptDirectContent(ctx, identity, input, frozen, projectStep, binding)
 	}
 	if input.ShortDescriptionPilot {
 		if !input.WorkScope().ValidShortDescriptionPilot() || frozen == nil || frozen.Scope.Kind != "general" {
@@ -1335,6 +1338,16 @@ func (x workbenchExecution) Prepare(ctx context.Context, p aiworkbench.Execution
 			}
 			return x.prepareTask(ctx, p, key, true, true)
 		}
+		command, err := x.workbench.store.GetCommand(ctx, p.Scope, p.WorkbenchContextRef.CommandKey)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+		if command.DirectContentAccepted() {
+			if !command.MatchesDirectContentProposal(p) {
+				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+			}
+			return x.prepareTask(ctx, p, key, true, false)
+		}
 	}
 	return x.prepareTask(ctx, p, key, false, false)
 }
@@ -1410,7 +1423,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		if parent.Version == aicapability.WorkbenchTaskBudgetVersion {
+		if parent.Version == aicapability.WorkbenchTaskBudgetVersion || parent.Version == aicapability.WorkbenchDirectContentBudgetVersion {
 			budgetVersion = parent.Version
 		}
 		if parent.AllocationVersion == aicapability.MiniTextAllocationV1 {
@@ -1452,6 +1465,13 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 	}
 	var sellingPointEvidence json.RawMessage
+	if budgetVersion == aicapability.WorkbenchDirectContentBudgetVersion && !estimate {
+		actor := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
+		sellingPointEvidence, err = a.workbenchCanonicalText(ctx, actor, binding)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+	}
 	sharedSellingPoints := profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision
 	if sharedSellingPoints || agentconfig.IsBailianProjectSellingPointsPrompt(profile.PromptVersion) {
 		if x.workbench == nil || p.WorkbenchContextRef.Absent() || a.selectTitleProfile == nil {

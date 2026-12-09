@@ -16,8 +16,22 @@ it("accepts explicit source-neutral content and rejects mixed or model-selected 
  expect(aiMessageBody.safeParse({content:"Localize",taskSelection:selection,operationId:id,targetPlatform:"shein"}).success).toBe(false);
  expect(aiMessageBody.safeParse({content:"Title",operationId:id,targetPlatform:"shein"}).success).toBe(true);
 });
+
+it("accepts an explicit selling-point count without exposing execution selection",()=>{
+ const taskSelection={...selection,parameters:{targetLanguage:"en-US",sellingPoints:true}};
+ const request={content:"Localize",taskSelection,requestedSellingPointsCount:5};
+ expect(aiMessageBody.safeParse(request)).toMatchObject({success:true,data:request});
+ for(const requestedSellingPointsCount of [0,-1,1.5,"5"]) {
+  expect(aiMessageBody.safeParse({...request,requestedSellingPointsCount}).success).toBe(false);
+ }
+ expect(aiMessageBody.safeParse({...request,taskSelection:selection}).success).toBe(true);
+ expect(aiMessageBody.safeParse({...request,taskSelection:{...selection,parameters:{targetLanguage:"en-US",title:true}}}).success).toBe(false);
+ expect(aiMessageBody.safeParse({...request,taskSelection:{...taskSelection,subject:{...taskSelection.subject,kind:"acquisition"}}}).success).toBe(false);
+ expect(aiMessageBody.safeParse({content:"Localize",taskSelection:{...taskSelection,parameters:{...taskSelection.parameters,sellingPointsCount:5}}}).success).toBe(false);
+});
+
 it("keeps the effective subject and complete task limits on a content proposal",()=>{
- const value={state:"COMPLETE",userMessageId:id,sourceSequence:1,assistantMessageId:id,proposalId:id,proposal:{id,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"Localize",taskSelection:selection,targetPlatform:"product",humanReviewRequired:true,detailsAvailable:true,titleProfileReady:false,executionProfileReady:true,executionAuthorized:true,maximumTokens:6000,maximumCostMicros:1000,maximumSteps:8,maximumModelCalls:3,maximumRuntimeSeconds:60}};
+ const value={state:"COMPLETE",userMessageId:id,sourceSequence:1,assistantMessageId:id,proposalId:id,proposal:{id,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"Localize",sellingPointsCount:5,taskSelection:{...selection,parameters:{targetLanguage:"en-US",sellingPoints:true}},targetPlatform:"product",humanReviewRequired:true,detailsAvailable:true,titleProfileReady:false,executionProfileReady:true,executionAuthorized:true,maximumTokens:6000,maximumCostMicros:1000,maximumSteps:8,maximumModelCalls:3,maximumRuntimeSeconds:60}};
  expect(parseAIWorkbenchResponse("message",200,value)).toMatchObject({proposal:value.proposal});
 });
 

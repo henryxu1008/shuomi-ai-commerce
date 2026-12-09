@@ -49,7 +49,7 @@ const proposal = z.object({
  kind:z.enum(["product.title.optimize","product.content.localize"]).optional(),taskSelection:aiTaskSelection.optional(),executionProfileReady:z.boolean().optional(),maximumSteps:z.number().int().positive().optional(),maximumModelCalls:z.number().int().positive().optional(),maximumRuntimeSeconds:z.number().int().positive().optional(),
   executionMode:executionModeSchema.optional(),modeRevision:modeRevisionSchema.optional(),modeUnavailableReason:z.string().optional(),
   id, confirmedTaskId: id.optional(), digest: z.string().length(64), sourceSequence: z.number().int().positive(),
-  goalSummary: z.string(), sellingPointsCount:z.number().int().min(1).max(2).optional(), userRequirements:z.array(z.string().min(1)).min(1).max(50).optional(), operationId: z.string().optional(), productKey: z.string().optional(),
+  goalSummary: z.string(), sellingPointsCount:z.number().int().positive().optional(), userRequirements:z.array(z.string().min(1)).min(1).max(50).optional(), operationId: z.string().optional(), productKey: z.string().optional(),
   targetPlatform: z.enum(["shein", "temu", "amazon","product"]).optional(),
   templateId: z.string().optional(), templateRevision: z.string().optional(), knowledgeBaseId: z.string().optional(),
   providerId: z.string().optional(), modelId: z.string().optional(), maximumTokens: z.number().int().optional(),
@@ -110,7 +110,26 @@ export const aiProductHistoryRange = z.strictObject({
 }).refine(({startSequence, sourceSequence}) => sourceSequence - startSequence >= 2 && sourceSequence - startSequence < 50);
 export type ProductHistoryRange = z.infer<typeof aiProductHistoryRange>;
 
-const aiBusinessMessageBody=z.union([aiTitleMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,taskSelection:aiTaskSelection,useRecentProjectHistory:z.literal(true).optional(),recentProductHistory:aiProductHistoryRange.optional(),templateId:id.optional(),templateRevision:aiTitleMessageBody.shape.templateRevision,knowledgeBaseId:id.optional(),storeChoice:aiStoreChoice.optional(),budgetVersion:z.literal("responses-authorized-budget-v1").optional()})]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
+const aiContentMessageBody = z.strictObject({
+  content: aiTitleMessageBody.shape.content,
+  taskSelection: aiTaskSelection,
+  prepareProductContent: z.literal(true).optional(),
+  requestedSellingPointsCount: z.number().int().positive().optional(),
+  useRecentProjectHistory: z.literal(true).optional(),
+  recentProductHistory: aiProductHistoryRange.optional(),
+  templateId: id.optional(),
+  templateRevision: aiTitleMessageBody.shape.templateRevision,
+  knowledgeBaseId: id.optional(),
+  storeChoice: aiStoreChoice.optional(),
+  budgetVersion: z.literal("responses-authorized-budget-v1").optional(),
+}).refine(({prepareProductContent, requestedSellingPointsCount, taskSelection:{subject,parameters},
+  useRecentProjectHistory, recentProductHistory, templateId, templateRevision, knowledgeBaseId}) => {
+  if (!prepareProductContent && requestedSellingPointsCount === undefined) return true;
+  if (subject.kind !== "own_product" || useRecentProjectHistory || recentProductHistory ||
+    templateId || templateRevision || knowledgeBaseId) return false;
+  return Boolean(parameters.sellingPoints) === (requestedSellingPointsCount !== undefined);
+});
+const aiBusinessMessageBody=z.union([aiTitleMessageBody,aiContentMessageBody]).refine(value=>Boolean(value.templateId)===Boolean(value.templateRevision));
 const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.shape.content, taskSelection: aiTaskSelection, shortDescriptionPilot: z.literal(true)})
   .refine(({taskSelection: {subject, parameters}}) => subject.kind === "own_product" && parameters.description &&
     !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords);
@@ -326,6 +345,7 @@ export const aiResponseSchemas = {
     "conversation-create": z.object({ conversation, replay: z.boolean() }),
     "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),
       latestFailure: z.strictObject({messageId: id, feedback: textFailureFeedback}).optional(),
+      directProductContentAvailable: z.literal(true).optional(),
       shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }),
     "conversation-metadata": z.object({ conversation }),
     "listing-reference-read": chatListingReferenceVersion,

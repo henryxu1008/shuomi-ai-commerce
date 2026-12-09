@@ -1,10 +1,13 @@
 package aiworkbench
 
+import reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+
 // ProductTaskContext carries the selected source messages into preflight and generation.
 // Message text remains user input. It grants no additional authority.
 type ProductTaskContext struct {
 	ScopeModelInput
-	UserRequirements []string `json:"user_requirements"`
+	UserRequirements       []string                         `json:"user_requirements"`
+	DirectContentSelection *reviewproposal.ContentSelection `json:"-"`
 }
 
 // ProductTaskInput projects user text from the caller's authorized history window.

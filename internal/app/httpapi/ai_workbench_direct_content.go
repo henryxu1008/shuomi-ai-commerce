@@ -1,0 +1,141 @@
+package httpapi
+
+import (
+	"context"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
+)
+
+func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity authidentity.AuthenticatedIdentity, input aiworkbench.MessageInput, scope *aiworkbench.FrozenScope, projectStep bool, binding agent.Binding) (aiworkbench.PlanPreparer, error) {
+	selection, valid := input.WorkScope().DirectSelection()
+	if !valid || scope == nil || scope.Scope.Kind != "general" && !projectStep || !input.ValidSelection() ||
+		input.BudgetVersion != "" && input.BudgetVersion != aicapability.AuthorizedTextBudgetVersion {
+		return nil, aiworkbench.ErrInvalid
+	}
+	if !p.workbench.store.CanPrepareDirectContent(ctx) {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	a := p.agent
+	if a.selectTitleProfile == nil {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	owner := agent.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}
+	configuration, err := a.configuration.ReadAgent(ctx, owner, a.definition.ID)
+	if err != nil {
+		return nil, err
+	}
+	if configuration.Activation != "ENABLED" {
+		return nil, agentconfig.ErrNotEnabled
+	}
+	actor := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
+	mode, err := a.configuration.ReadExecutionMode(ctx, actor, a.modeSubject())
+	if err != nil {
+		return nil, err
+	}
+	if mode.Mode != agent.ModeDefault {
+		return nil, aiworkbench.ErrProposalStale
+	}
+	profile, capacity, err := a.directContentRoute(ctx, actor.OrganizationID)
+	if err != nil {
+		return nil, err
+	}
+	limits, err := directContentGenerationLimits(a.config.Limits, a.config.Limits)
+	if err != nil || limits.Currency != profile.Currency {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	const goal = "按已选字段和语言为商品生成待审核的内容。"
+	workContext := scope.ProductTaskInput([]aiworkbench.Message{{Author: aiworkbench.AuthorUser, Content: input.Content}})
+	workContext.DirectContentSelection = &selection
+	model := aicapability.TextProfileSnapshot{Profile: profile, Capacity: capacity, AllocationVersion: aicapability.QualifiedTextAllocationV1}
+	if capacity.UsesEstimate() {
+		quote, budget, _, err := a.estimateContentDecision(ctx, actor, binding, selection, goal, workContext, model, limits)
+		if err != nil {
+			return nil, err
+		}
+		model.Version = aicapability.AuthorizedTextBudgetVersion
+		model.FrozenExecutionBudget, model.EstimateApproval = budget, quote.ApprovalDigest
+		model.EstimatedMicropoints, model.MaximumMicropoints = quote.Estimate.EstimatedMicropoints, quote.Estimate.CustomerMicropoints
+	} else {
+		evidence, err := a.workbenchCanonicalText(ctx, actor, binding)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := a.previewDynamicContentBudget(ctx, actor, capacity, limits, selection); err != nil {
+			return nil, err
+		}
+		if err := texteino.CheckProductTaskInputLowerBound(actor, profile, workContext, evidence, false); err != nil {
+			return nil, err
+		}
+	}
+	raw, err := model.Encode()
+	if err != nil {
+		return nil, err
+	}
+	terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady, GoalSummary: goal, AssistantText: "已准备好商品内容方案。确认后开始生成，生成结果会先交给你审核。",
+		Proposal: &aiworkbench.ExecutionProposal{
+			Scope: scope.Owner, Kind: aiworkbench.ContentTaskKind, GoalSummary: goal,
+			OperationID: binding.ContextID, ProductKey: binding.ProductKey, ContextKind: binding.ContextKind,
+			CatalogVersion: binding.CatalogVersion, PublicationID: binding.PublicationID, TargetPlatform: binding.TargetPlatform,
+			ContentSelection: selection, ExecutionLimits: limits, ExecutionModelProfile: raw,
+			AgentID: a.definition.ID, AgentVersion: a.definition.Version,
+			ObservedAgentRevision: configuration.Revision, ObservedActivationEpoch: configuration.ActivationEpoch,
+			ObservedModeRevision: mode.Revision,
+		}}
+	return func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
+		return aiworkbench.PreparedPlan{DirectContent: &terminal, ProductTaskContext: true, FrozenScope: scope, MemberID: actor.MemberID}, nil
+	}, nil
+}
+
+func (a *productAgentApplication) directContentRoute(ctx context.Context, organization string) (aicapability.ModelProfile, aicapability.TextCapacityEvidence, error) {
+	if a == nil || a.selectTitleProfile == nil || a.bailianContentPreRead == nil {
+		return aicapability.ModelProfile{}, aicapability.TextCapacityEvidence{}, aiworkbench.ErrUnavailable
+	}
+	base, err := a.selectTitleProfile(ctx, organization)
+	if err != nil {
+		return aicapability.ModelProfile{}, aicapability.TextCapacityEvidence{}, err
+	}
+	profile := agentconfig.ScopedContentProfile(base)
+	capacity, err := a.dynamicContentCapacity(ctx, organization, profile)
+	return profile, capacity, err
+}
+
+func (a *aiWorkbenchApplication) directProductContentAvailable(ctx context.Context, chat aiworkbench.Conversation) bool {
+	if chat.Archived || chat.BusinessScope == nil || a.plan == nil || a.agent == nil ||
+		!a.agent.workbenchKind(aiworkbench.ContentTaskKind) || !a.store.CanPrepareDirectContent(ctx) {
+		return false
+	}
+	identity, err := a.agent.freshChatIdentity(ctx)
+	if err != nil || chat.Scope != (aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}) ||
+		a.store.ConversationMember(ctx, chat.Scope, chat.ID, identity.EffectiveMemberID) != nil {
+		return false
+	}
+	if chat.BusinessScope.Kind != "general" {
+		if chat.BusinessScope.Kind != "project" {
+			return false
+		}
+		frozen, err := a.scopes.reader.Freeze(ctx, chat.Scope, chat.ID, identity.EffectiveMemberID, *chat.BusinessScope)
+		if err != nil {
+			return false
+		}
+		active, err := a.checkProjectStepPlanning(authidentity.WithAuthenticatedIdentity(ctx, identity), &frozen)
+		if err != nil || !active {
+			return false
+		}
+	}
+	actor := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
+	mode, err := a.agent.configuration.ReadExecutionMode(ctx, actor, a.agent.modeSubject())
+	if err != nil || mode.Mode != agent.ModeDefault {
+		return false
+	}
+	configuration, err := a.agent.configuration.ReadAgent(ctx, agent.Scope{OrganizationID: actor.OrganizationID, ActorID: actor.ActorID}, a.agent.definition.ID)
+	if err != nil || configuration.Activation != "ENABLED" {
+		return false
+	}
+	profile, _, err := a.agent.directContentRoute(ctx, actor.OrganizationID)
+	return err == nil && a.agent.config.Limits.Valid() && a.agent.config.Limits.Currency == profile.Currency
+}

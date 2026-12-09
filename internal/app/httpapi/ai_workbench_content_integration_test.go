@@ -1154,6 +1154,11 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		runProjectExecutionFixture(t, actor, f.owner, routes, deps, auth, app, title, calls, planningCalls, false, nil)
 		return
 	}
+	if strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTP") {
+		runProjectExecutionFixture(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, false, nil)
+		return
+	}
+
 	if sharedPlanning {
 		if officialEstimate {
 			runProjectExecutionFixture(t, actor, f.owner, routes, deps, auth, app, selected, calls, planningCalls, false, nil)

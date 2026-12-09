@@ -8,6 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	k "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
@@ -58,6 +59,9 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 	if err != nil {
 		return "", err
 	}
+	if selection.SellingPointsCount != 0 {
+		system += " Use ContentSelection.sellingPointsCount as the exact number of selling points. Return the existing Candidate field with that exact number of items."
+	}
 	return system + "\nOutputContract=" + string(contract), nil
 }
 
@@ -89,7 +93,7 @@ func quoteInitialContent(identity agent.ExecutionIdentity, binding agent.Binding
 		if _, err := requireSellingPointSource(binding, evidence); err != nil {
 			return aicapability.TextQuote{}, err
 		}
-	} else if !selection.DescriptionOnly() && !selection.TitleOnly() {
+	} else if !selection.DescriptionOnly() && !selection.TitleOnly() && !matchesDirectContentSelection(workContext, selection) {
 		return aicapability.TextQuote{}, agent.ErrInvalid
 	}
 	system, err := estimatedContentSystem(profile, selection)
@@ -228,15 +232,20 @@ func ContentTextBudget(capacity aicapability.TextCapacityEvidence, limits agent.
 		spent.Tokens < 0 || spent.Tokens >= limits.Tokens || spent.CostMicros < 0 || spent.CostMicros >= limits.CostMicros || points <= 0 {
 		return aicapability.TextBudgetRequest{}, aicapability.ErrTextBudgetInsufficient
 	}
-	if !selection.DescriptionOnly() && !selection.TitleOnly() &&
-		!(selection.SellingPointsOnly() && selection.SellingPointsCount >= 1 && selection.SellingPointsCount <= 2) {
-		return aicapability.TextBudgetRequest{}, aicapability.ErrTextCapacityUnknown
+	if !selection.Valid() {
+		return aicapability.TextBudgetRequest{}, agent.ErrInvalid
 	}
 	return aicapability.TextBudgetRequest{
 		AllocationVersion: aicapability.QualifiedTextAllocationV1, Capacity: capacity,
 		TokensRemaining: limits.Tokens - spent.Tokens, CostMicrosRemaining: limits.CostMicros - spent.CostMicros,
 		PointsRemaining: points, ModelCallsRemaining: limits.ModelCalls - spent.ModelCalls,
 	}, nil
+}
+
+func matchesDirectContentSelection(workContext any, selection reviewproposal.ContentSelection) bool {
+	work, ok := workContext.(aiworkbench.ProductTaskContext)
+	return ok && work.DirectContentSelection != nil && *work.DirectContentSelection == selection &&
+		selection.ReadyForDirectGeneration()
 }
 
 func requireSellingPointSource(binding agent.Binding, evidence []boundedContentEvidence) (string, error) {

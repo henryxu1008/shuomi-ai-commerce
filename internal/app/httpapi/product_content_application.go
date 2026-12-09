@@ -181,7 +181,8 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		boundedContent.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}
 		boundedContent.StopOnInvalidCandidate = func(request agent.Request) bool {
 			policy := agentconfig.BailianProjectSellingPointsPolicyForPrompt(request.PromptVersion)
-			return agentconfig.SharedProjectSellingPoints(request) || aicapability.BailianShortSellingPointsCount(policy) != 0
+			return agentconfig.DirectWorkbenchContent(request) || agentconfig.SharedProjectSellingPoints(request) ||
+				aicapability.BailianShortSellingPointsCount(policy) != 0
 		}
 		boundedContent.BlockDynamicADKTools = boundedContent.StopOnInvalidCandidate
 		boundedContent.ADKSourceTool = sourceevidenceinspect.Definition().Ref

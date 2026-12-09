@@ -33,7 +33,60 @@ func (s TaskSelection) Valid() bool {
 		(s.Subject.Kind == "own_product" || s.Subject.Kind == "acquisition") && agent.ValidID(s.Subject.PublicationID) &&
 		s.Capability == ContentTaskKind && s.Parameters.SellingPointsCount == 0 && s.Parameters.Valid()
 }
+
+const DirectContentVersion = "saved-product-content-v1"
+
+// DirectSelection applies the explicit user count while preserving the original
+// public TaskSelection, which carries no execution-only constraints.
+func (w WorkScope) DirectSelection() (reviewproposal.ContentSelection, bool) {
+	s := w.TaskSelection
+	if s == nil || !s.Valid() || s.Subject.Kind != "own_product" ||
+		w.OperationID != "" || w.TargetPlatform != "" || w.TemplateID != "" ||
+		w.TemplateRevision != "" || w.KnowledgeBaseID != "" ||
+		w.ShortDescriptionPilot || w.TextSkill != nil || len(w.ChatImages) != 0 {
+		return reviewproposal.ContentSelection{}, false
+	}
+	parameters := s.Parameters
+	parameters.SellingPointsCount = w.RequestedSellingPointsCount
+	return parameters, parameters.ReadyForDirectGeneration()
+}
+
+// DirectContentAccepted proves that this is the completed, server-frozen
+// branch of a message command. The proposal must still be matched by its owner.
+func (c PlanningCommand) DirectContentAccepted() bool {
+	_, valid := c.WorkScope.DirectSelection()
+	return valid && c.WorkScope.DirectContentVersion == DirectContentVersion &&
+		c.Operation == "chat_message_plan" && c.State == PlanningComplete && c.Mode == PlanReady &&
+		c.ScopeRef().Valid() && c.WorkScope.ProductTaskContext &&
+		c.SourceSequence != 0 && c.WorkScope.HistoryStartSequence == c.SourceSequence &&
+		c.UserMessageID != "" && c.AssistantMessageID != "" && c.ProposalID != "" &&
+		len(c.RequestFingerprint) == 64 && len(c.TerminalDigest) == 64 && c.CommittedAt != nil &&
+		c.PlannerInvocationID == "" && c.InputHash == "" && len(c.ModelProfile) == 0 &&
+		c.StartedAt.IsZero() && c.Deadline.IsZero()
+}
+
+func (c PlanningCommand) MatchesDirectContentProposal(p ExecutionProposal) bool {
+	selection, _ := c.WorkScope.DirectSelection()
+	selected := p.Selection()
+	return c.DirectContentAccepted() && p.ValidCapability() && c.ScopeRef() == p.WorkbenchContextRef &&
+		c.Scope == p.Scope && c.ConversationID == p.ConversationID && c.ProposalID == p.ID &&
+		c.UserMessageID == p.SourceUserMessageID && c.AssistantMessageID == p.AssistantMessageID &&
+		c.SourceSequence == p.SourceSequence && selected != nil && *selected == *c.WorkScope.TaskSelection &&
+		selection == p.ContentSelection
+}
+
+func (m MessageInput) WantsDirectContent() bool {
+	return m.PrepareProductContent || m.RequestedSellingPointsCount != nil
+}
+
 func (m MessageInput) ValidSelection() bool {
+	if m.WantsDirectContent() {
+		_, valid := m.WorkScope().DirectSelection()
+		if !valid || m.RecentProductHistory != nil || m.UseRecentProjectHistory ||
+			m.RequestedSellingPointsCount != nil && (*m.RequestedSellingPointsCount <= 0 || !m.TaskSelection.Parameters.SellingPoints) {
+			return false
+		}
+	}
 	if recent := m.RecentProductHistory; recent != nil &&
 		(!recent.Valid() || m.TaskSelection == nil || m.UseRecentProjectHistory || m.ShortDescriptionPilot || m.ChatImages != nil || m.TextSkill != nil) {
 		return false
@@ -114,6 +167,14 @@ func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask, 
 	}
 	if p.Kind == ContentTaskKind {
 		matchesLimits := p.ExecutionLimits == r.Limits
+		if r.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion {
+			if !agentconfig.DirectWorkbenchContent(r) {
+				return false
+			}
+			if !taskFields {
+				matchesLimits = r.WorkbenchContextRef == p.WorkbenchContextRef && p.MatchesExecutionLimits(r.Limits, r.BudgetVersion)
+			}
+		}
 		if r.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion {
 			if !r.ScheduledSource.Absent() || !r.WorkbenchContextRef.Valid() {
 				return false
@@ -140,13 +201,17 @@ func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask, 
 }
 
 func (p ExecutionProposal) MatchesExecutionLimits(limits agent.Limits, budgetVersion string) bool {
-	if budgetVersion != aicapability.WorkbenchTaskBudgetVersion {
+	if budgetVersion != aicapability.WorkbenchTaskBudgetVersion && budgetVersion != aicapability.WorkbenchDirectContentBudgetVersion {
 		return p.ExecutionLimits == limits
 	}
 	baseline := p.ExecutionLimits
+	callsAllowed := limits.ModelCalls < baseline.ModelCalls
+	if budgetVersion == aicapability.WorkbenchDirectContentBudgetVersion {
+		callsAllowed = limits.ModelCalls == 1 && limits.ModelCalls <= baseline.ModelCalls
+	}
 	return p.WorkbenchContextRef.Valid() && limits.Valid() && limits.Currency == baseline.Currency &&
 		limits.Steps <= baseline.Steps && limits.Runtime <= baseline.Runtime &&
-		limits.ModelCalls < baseline.ModelCalls && limits.Tokens <= baseline.Tokens &&
+		callsAllowed && limits.Tokens <= baseline.Tokens &&
 		limits.CostMicros <= baseline.CostMicros
 }
 

@@ -159,6 +159,7 @@ const estimatedTextBudgetVersion = "responses-estimated-text-v1"
 const AuthorizedTextBudgetVersion = "responses-authorized-budget-v1"
 
 const WorkbenchTaskBudgetVersion = "workbench-text-task-budget-v1"
+const WorkbenchDirectContentBudgetVersion = "workbench-direct-content-budget-v1"
 
 // WorkbenchSkillEstimateShape describes the managed model before RouteConfig
 // injects the selected tariff and exact purpose evidence.
@@ -392,9 +393,14 @@ func (s TextProfileSnapshot) valid() bool {
 			!s.Budget.Capacity.UsesEstimate() &&
 			(s.Budget == (TextBudgetRequest{}) || s.Budget.Capacity.MatchesProfile(s.Profile))
 	}
+	estimateAuthorized := s.Version == AuthorizedTextBudgetVersion || s.Version == WorkbenchDirectContentBudgetVersion && s.Capacity.UsesEstimate()
+	if s.Version == WorkbenchDirectContentBudgetVersion &&
+		(s.Budget != (TextBudgetRequest{}) || s.AllocationVersion != QualifiedTextAllocationV1 || !s.Capacity.MatchesProfile(s.Profile)) {
+		return false
+	}
 	return s.Version == s.contractVersion() && s.Profile.Validate() == nil &&
-		(s.Version != AuthorizedTextBudgetVersion || len(s.EstimateApproval) == 64) &&
-		(s.EstimateApproval == "" || (s.Version == estimatedTextBudgetVersion || s.Version == AuthorizedTextBudgetVersion) && len(s.EstimateApproval) == 64) &&
+		(!estimateAuthorized || len(s.EstimateApproval) == 64) &&
+		(s.EstimateApproval == "" || (s.Version == estimatedTextBudgetVersion || estimateAuthorized) && len(s.EstimateApproval) == 64) &&
 		(s.EstimatedMicropoints == 0 && s.MaximumMicropoints == 0 ||
 			s.Capacity.UsesEstimate() && s.EstimateApproval != "" && s.EstimatedMicropoints > 0 && s.MaximumMicropoints >= s.EstimatedMicropoints) &&
 		(s.Capacity.MatchesProfile(s.Profile) && s.Budget == (TextBudgetRequest{}) ||
@@ -406,10 +412,13 @@ func (s TextProfileSnapshot) contractVersion() string {
 		return WorkbenchTaskBudgetVersion
 	}
 	if s.Capacity.UsesEstimate() || s.Budget.Capacity.UsesEstimate() {
-		if s.Version == AuthorizedTextBudgetVersion {
-			return AuthorizedTextBudgetVersion
+		if s.Version == AuthorizedTextBudgetVersion || s.Version == WorkbenchDirectContentBudgetVersion {
+			return s.Version
 		}
 		return estimatedTextBudgetVersion
+	}
+	if s.Version == WorkbenchDirectContentBudgetVersion {
+		return s.Version
 	}
 	return dynamicTextBudgetVersion
 }

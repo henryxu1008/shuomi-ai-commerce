@@ -157,8 +157,16 @@ CREATE TABLE IF NOT EXISTS ai_workbench.commands (
         REFERENCES ai_workbench.messages (organization_id, owner_user_id, conversation_id, id),
     CONSTRAINT ai_workbench_command_shape CHECK ((operation = 'conversation_create' AND state = 'COMPLETE'
             AND user_message_id IS NULL AND planner_invocation_id IS NULL)
+        OR ((operation = 'chat_message_plan' AND state = 'COMPLETE' AND mode = 'READY'
+            AND work_scope->>'direct_content_version' = 'saved-product-content-v1'
+            AND frozen_scope IS NOT NULL AND scope_digest IS NOT NULL AND member_id IS NOT NULL
+            AND user_message_id IS NOT NULL AND source_sequence IS NOT NULL AND assistant_message_id IS NOT NULL
+            AND proposal_id IS NOT NULL AND terminal_digest IS NOT NULL AND committed_at IS NOT NULL
+            AND planner_invocation_id IS NULL AND planner_input_hash IS NULL AND planner_model_profile IS NULL
+            AND planner_started_at IS NULL AND planner_deadline IS NULL AND route_commit_deadline IS NULL AND route_result IS NULL) IS TRUE)
         OR (operation IN ('chat_message_plan','chat_intent_route') AND user_message_id IS NOT NULL
             AND source_sequence IS NOT NULL AND planner_invocation_id IS NOT NULL
+            AND work_scope->'direct_content_version' IS NULL
             AND member_id IS NOT NULL
             AND work_scope IS NOT NULL
             AND (state = 'FAILED_BEFORE_DISPATCH' OR
