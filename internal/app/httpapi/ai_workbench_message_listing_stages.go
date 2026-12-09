@@ -129,6 +129,9 @@ func (a *aiWorkbenchApplication) readMessageListing(ctx context.Context, scope a
 			}
 		}
 	}
+	if channel := view.Channel; channel != nil && (!channel.Active || channel.Activation != submission.ExecutionSucceeded || channel.Publication != "") {
+		channel.Continuation, channel.CanContinue = nil, false
+	}
 	return view, nil
 }
 
