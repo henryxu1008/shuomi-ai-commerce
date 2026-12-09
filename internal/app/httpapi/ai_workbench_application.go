@@ -249,7 +249,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 				break
 			}
 		}
-		if !allowed || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatIntent) || profile.PromptVersion != einorouter.ChatPromptVersion || profile.OutputSchemaVersion != einorouter.ChatSchemaVersion || profile.Currency != a.config.Limits.Currency || profile.MaximumPromptTokens+profile.MaximumCompletionTokens > a.config.Limits.Tokens || profile.MaximumCompletionTokens > 4096 || profile.MaximumInputBytes > 128<<10 || profile.MaximumOutputBytes > 16<<10 {
+		if !allowed || !governed.ValidRouteShape(profile, aicapability.OperationAIWorkbenchChatIntent) || profile.PromptVersion != einorouter.ChatPromptVersion || profile.OutputSchemaVersion != einorouter.ChatSchemaVersion || profile.Currency != a.config.Limits.Currency || (!profile.WorkbenchSkillEstimateShape() && profile.MaximumPromptTokens+profile.MaximumCompletionTokens > a.config.Limits.Tokens) || profile.MaximumCompletionTokens > 4096 || profile.MaximumInputBytes > 128<<10 || profile.MaximumOutputBytes > 16<<10 {
 			return nil, aiworkbench.ErrUnavailable
 		}
 		routes[governed.RouteKey{OrganizationID: org, Operation: aicapability.OperationAIWorkbenchChatIntent}] = policy
@@ -1569,6 +1569,10 @@ func (x workbenchExecution) Start(ctx context.Context, task aiworkbench.Business
 // startTask reports whether the Agent owner mutation may have begun. A known
 // pre-owner failure must leave the HTTP action receipt retryable with a new key.
 func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.BusinessTask) (bool, error) {
+	return x.startTaskAction(ctx, task, false)
+}
+
+func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbench.BusinessTask, reconcileRetired bool) (bool, error) {
 	a := x.agent
 	if a == nil || !a.workbenchKind(task.Kind) {
 		return false, aiworkbench.ErrUnavailable
@@ -1579,7 +1583,8 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 	}
 	var request agent.Request
 	if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Key != task.ExecutionRequestKey ||
-		request.RuntimeVersion == "" ||
+		(request.RuntimeVersion == "" && !reconcileRetired) ||
+		(request.RuntimeVersion != "" && reconcileRetired) ||
 		request.GoalSummary != task.GoalSummary ||
 		request.ConfigurationSnapshotRef != task.ConfigurationSnapshotRef || request.ContextSnapshotRef != task.ContextSnapshotRef {
 		return false, aiworkbench.ErrUnavailable
@@ -1596,15 +1601,27 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 		if current.State.Request != request {
 			return false, agent.ErrConflict
 		}
-		if current.State.Phase == agent.Running && time.Now().After(current.State.Deadline.Add(30*time.Second)) {
-			_, err = a.store.FinalizeExpiredRunning(ctx, scope, request.Binding, request.Key, current.State.Revision, time.Now())
+		now := time.Now()
+		if current.State.Phase == agent.Running && now.After(current.State.Deadline.Add(30*time.Second)) {
+			_, err = a.store.FinalizeExpiredRunning(ctx, scope, request.Binding, request.Key, current.State.Revision, now)
 			return true, err
+		}
+		if reconcileRetired {
+			// Another action may have finished the original run after this
+			// action claimed its receipt. Return the current result for readback.
+			if current.State.Phase == agent.Running {
+				return false, aiworkbench.ErrUnavailable
+			}
+			return false, nil
 		}
 		if agentRunReviewable(current.State) {
 			_, err = a.finishTitleCandidate(ctx, current)
 			return true, err
 		}
 		return false, nil
+	}
+	if reconcileRetired {
+		return false, aiworkbench.ErrUnavailable
 	}
 	binding, err := a.workbenchCurrentBinding(ctx, i, request.Binding)
 	if err != nil || binding != request.Binding {

@@ -70,6 +70,6 @@ function CompletionDraftEditor({scope,sourceId,preparationId,itemId,canManage,on
      <p id="completion-internal-note-hint" className="text-xs text-muted-foreground">仅工作台可见 · {new TextEncoder().encode(internalNote).length} / {COMPLETION_INTERNAL_NOTE_MAX_BYTES} 字节</p>
     </div>
    </fieldset><p className="text-xs text-muted-foreground">允许留空。新增描述图片只随候选版本保存，不改变固定来源或SKU图片。平台带入使用纯文字，图片仍需另行批准。</p>{!completionInputSchema.safeParse(input).success?<p role="alert" className="text-sm text-destructive">内容超出长度上限或包含无效字符。</p>:null}<Button type="submit" disabled={blocked||mediaBlocked||!completionInputSchema.safeParse(input).success}>保存待补全草稿</Button><Button className="ml-2" variant="outline" disabled={command.busy||!!command.pending||loading||mediaBlocked} onClick={refresh}>重新读取保存版本</Button></form></div>
-  <ProductImageSetPanel kind="supply" contextId={sourceId} translationItemId={source.source.source.kind==="own"?source.source.collectionItemId:undefined}/>
+  <ProductImageSetPanel kind="supply" contextId={sourceId} ownProduct={source.source.source.kind==="own"} translationItemId={source.source.source.kind==="own"?source.source.collectionItemId:undefined}/>
  </>:null}</div>;
 }

@@ -53,6 +53,7 @@ type ImageTargetSelection struct {
 
 type ImageSetPreparation struct {
 	ColorOptions           []ImageColorOption `json:"-"`
+	OriginalPositions      map[string]int     `json:"-"`
 	OwnProduct             bool               `json:"-"`
 	EffectivePublicationID string             `json:"-"`
 	GeneratedArtwork       bool               `json:"-"`

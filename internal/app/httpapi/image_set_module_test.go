@@ -297,10 +297,12 @@ func (r imageSetHTTPRepository) GetProjection(_ context.Context, s imageagent.Ru
 }
 
 type imageSetHTTPSource struct {
-	binding imageagent.ImageSourceBinding
-	owned   bool
-	err     error
-	input   imageagent.PrepareImageSetInput
+	binding   imageagent.ImageSourceBinding
+	owned     bool
+	err       error
+	input     imageagent.PrepareImageSetInput
+	catalog   imageagent.AssetCatalog
+	positions map[string]int
 }
 
 func (r *imageSetHTTPSource) ReadImageSetSource(_ context.Context, _ imageagent.ExecutionIdentity, input imageagent.PrepareImageSetInput) (imageagent.ImageSetPreparation, error) {
@@ -308,7 +310,43 @@ func (r *imageSetHTTPSource) ReadImageSetSource(_ context.Context, _ imageagent.
 	if r.err != nil {
 		return imageagent.ImageSetPreparation{}, r.err
 	}
-	return imageagent.ImageSetPreparation{Source: r.binding, OwnProduct: r.owned}, nil
+	return imageagent.ImageSetPreparation{Source: r.binding, OwnProduct: r.owned, Catalog: r.catalog, OriginalPositions: r.positions}, nil
+}
+
+func TestImageSetSourcesUseGalleryPositionsWithoutReorderingCatalog(t *testing.T) {
+	const sourceID = "d1abe8da-b381-4924-8d15-d79bdbfacf70"
+	sources := &imageSetHTTPSource{
+		binding: imageagent.ImageSourceBinding{ContextKind: imageagent.ImageSourceListing, OperationID: sourceID, OriginalVersion: 1, EffectiveVersion: 1},
+		owned:   true, positions: map[string]int{"a": 5, "b": 1, "c": 3, "d": 2, "e": 4, "f": 6},
+	}
+	for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
+		sources.catalog.Assets = append(sources.catalog.Assets, imageagent.AuthorizedAsset{ID: id, URL: "https://images.example.org/" + id + ".png"})
+	}
+	service, err := imageagent.NewService(imageSetHTTPRepository{}, imageSetHTTPWorkflow{}, closedImageSetCatalog{}, imageagent.WithOrganizationScope())
+	require.NoError(t, err)
+	module := fullImageModule{application: &fullImageApplication{service: service, readSources: sources}, bind: func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil }}
+	router := gin.New()
+	for _, route := range module.routes() {
+		router.Handle(route.Method, route.Path, route.Handler)
+	}
+	identity := authidentity.AuthenticatedIdentity{TenantID: "org", EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member"}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/workbench/supply-preparations/sources/"+sourceID+"/images/sources", nil)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request.WithContext(authidentity.WithAuthenticatedIdentity(request.Context(), identity)))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var body struct {
+		Originals []struct {
+			ID       string `json:"id"`
+			Position int    `json:"originalPosition"`
+		} `json:"originals"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+	require.Len(t, body.Originals, 6)
+	for index, id := range []string{"b", "d", "c", "e", "a", "f"} {
+		require.Equal(t, id, body.Originals[index].ID)
+		require.Equal(t, index+1, body.Originals[index].Position)
+	}
+	require.Equal(t, "a", sources.catalog.Assets[0].ID)
 }
 
 func TestOwnedImageConfirmationChecksCurrentProductOwnership(t *testing.T) {

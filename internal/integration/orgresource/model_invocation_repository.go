@@ -73,7 +73,7 @@ func (r *GormModelInvocationRepository) readFact(ctx context.Context, org, id st
 func modelPointReserveTerms(fact aicapability.InvocationRecord) (tokens, quantity int64, err error) {
 	if estimate := fact.TextEstimate; estimate != (aicapability.TextEstimate{}) {
 		if fact.BillingMode != aicapability.ModelPlatformPoints || !estimate.Valid(fact.OfficialTariff) ||
-			(fact.Operation != aicapability.OperationAIWorkbenchChatPlan && fact.Operation != aicapability.OperationProductContentDecision) ||
+			!estimate.AllowsInvocation(fact) ||
 			estimate.Capacity.InputTokens != fact.MaximumPromptTokens || estimate.OutputLimit != fact.MaximumCompletionTokens || fact.ProviderRejectionProof != nil {
 			return 0, 0, orgresource.ErrInvalidOwnerProof
 		}

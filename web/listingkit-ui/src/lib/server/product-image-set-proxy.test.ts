@@ -111,3 +111,17 @@ it("binds failed-run restart to the original run and strict plan while retaining
  expect(bad.status).toBe(503);expect((await bad.json()).code).toBe("OUTCOME_UNKNOWN");
  expect((await buildWorkbenchBrowserResponse(Response.json({runId:run,status:"accepted"},{status:202}),"image-set-restart",expected,{sourceMutation:true})).status).toBe(202);
 });
+
+it("limits picture settings to the listing source and binds the response to that source",async()=>{
+ const listing=["supply-preparations","sources",context,"images"];
+ const action="member-settings";
+ const readRequest=new Request(`http://localhost:3000/api/workbench/${listing.join("/")}/${action}?effectiveCatalogVersion=1`,{headers:request("GET","/member-settings").headers});
+ const read=await buildWorkbenchUpstreamRequest(readRequest,[...listing,action],"token","actor");
+ expect(read).not.toBeInstanceOf(Response);
+ const unrelated=await buildWorkbenchUpstreamRequest(request("GET","/member-settings"),[...path,action],"token","actor");
+ expect(unrelated).toBeInstanceOf(Response);
+ const binding=JSON.stringify({kind:"supply",contextId:context});
+ const payload={contextKind:"supply",contextId:context,activation:"ENABLED",mode:{mode:"default",revision:"0"}};
+ expect((await buildWorkbenchBrowserResponse(Response.json(payload),"image-set-member-settings",binding)).status).toBe(200);
+ expect((await buildWorkbenchBrowserResponse(Response.json({...payload,contextId:run}),"image-set-member-settings",binding)).status).toBe(502);
+});

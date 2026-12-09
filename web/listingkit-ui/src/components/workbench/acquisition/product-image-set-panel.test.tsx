@@ -70,9 +70,9 @@ it.each(["single","multiple","platform-grsai"])("sends exact per-slot references
  const route=grsai?{BindingID:"platform-product-image-grsai",RevisionID:sha}:defaultRoute;
  const listingSource={...source,ContextKind:"supply"};
  const originals=[
-  {id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024},
-  {id:"detail",displayUrl:"https://images.test/detail.png",width:1024,height:1024},
-  {id:"angle",displayUrl:"https://images.test/angle.png",width:1024,height:1024},
+  {id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024,...grsai?{originalPosition:1}:{}},
+  {id:"detail",displayUrl:"https://images.test/detail.png",width:1024,height:1024,...grsai?{originalPosition:4}:{}},
+  {id:"angle",displayUrl:"https://images.test/angle.png",width:1024,height:1024,...grsai?{originalPosition:6}:{}},
  ];
  let preparations=0;
  const real=fetch.getMockImplementation()!;
@@ -122,7 +122,14 @@ it.each(["single","multiple","platform-grsai"])("sends exact per-slot references
   fireEvent.click(within(refs).getAllByRole("button",{name:"设为主参考"})[1]!);
   expect(within(refs).getByRole("combobox",{name:"商品识别主图 · 主参考"})).toHaveValue("angle");
  }
- fireEvent.change(within(refs).getByRole("combobox",{name:`细节特写${suffix}`}),{target:{value:"detail"}});
+ const detailPicker=within(refs).getByRole("combobox",{name:`细节特写${suffix}`});
+ if(grsai){
+  expect(within(detailPicker).getByRole("option",{name:/^原图 4\b/})).toHaveValue("detail");
+  expect(within(detailPicker).getByRole("option",{name:/^原图 6\b/})).toHaveValue("angle");
+  expect(within(detailPicker).queryByRole("option",{name:/^原图 2\b/})).not.toBeInTheDocument();
+ }
+ fireEvent.change(detailPicker,{target:{value:"detail"}});
+ if(grsai)expect(within(refs).getByRole("img",{name:"细节特写 · 主参考 · 原图 4"})).toHaveAttribute("src",originals[1]!.displayUrl);
  const button=screen.getByRole("button",{name:"准备整套图片计划（2 项）"});
  await waitFor(()=>expect(button).toBeEnabled());
  fireEvent.click(button);
@@ -2312,4 +2319,63 @@ it("keeps the accepted cancellation until it reads the original receipt",async()
  expect(await screen.findByText("正在取消")).toBeVisible();
  expect(localStorage.getItem(key)).toBeNull();
  expect(screen.queryByText("已取消")).toBeNull();
+});
+
+
+it.each([{activation:"ENABLED",disabled:false},{activation:"NOT_ENABLED",disabled:true}])(
+ "uses the product settings path for ordinary members when activation is $activation",
+ async({activation,disabled})=>{
+  calls.context.permissions=["listingkit.image_agent.read","workbench.agent.use"];
+  const listingSource={...source,ContextKind:"supply"};
+  const scope={contextKind:"supply",contextId:operation};
+  const real=fetch.getMockImplementation()!;
+  fetch.mockImplementation((input,init)=>{
+   const path=new URL(String(input),"https://app.test").pathname;
+   if(path.endsWith("/member-settings"))return Promise.resolve(Response.json({...scope,activation,...disabled?{}:{mode:{mode:"default",revision:"0"}}}));
+   if(path.endsWith("/member-templates"))return Promise.resolve(Response.json({...scope,items:[template],nextCursor:""}));
+   if(path.endsWith("/member-default-template"))return Promise.resolve(Response.json({...scope,template}));
+   if(path.endsWith("/images/sources"))return Promise.resolve(Response.json({...scope,source:listingSource,
+    manualReplacementAvailable:false,evidence:{},originals:[{id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024}]}));
+   if(path.endsWith("/model-options"))return Promise.resolve(Response.json({...scope,options:[
+    {unitVersion:"ai-micropoint-v1",model:"gpt-image-2.5-flare",quality:"auto",resolution:"1024x1024",
+     points:"13000000",route:{BindingID:"platform-product-image-grsai",RevisionID:sha},channelName:"平台 GRSai",maximumReferences:3},
+   ]}));
+   return real(input,init);
+  });
+  render(<ProductImageSetPanel kind="supply" contextId={operation} ownProduct/>);
+  if(disabled){
+   expect(await screen.findByText("请联系企业管理员启用商品生图。")).toBeInTheDocument();
+   expect(fetch.mock.calls.some(([url])=>String(url).includes("/member-templates")||String(url).endsWith("/model-options"))).toBe(false);
+  }else{
+   const model=await screen.findByRole("option",{name:"平台 GRSai · gpt-image-2.5-flare"});
+   fireEvent.change(screen.getByRole("combobox",{name:"图片模型"}),{target:{value:(model as HTMLOptionElement).value}});
+   expect(await screen.findByText(/每张预留 13 点/)).toBeInTheDocument();
+   expect(screen.queryByRole("button",{name:/准备.*图片|确认生成/})).not.toBeInTheDocument();
+  }
+  // The neighboring image-analysis panel still reads its own execution mode.
+  expect(calls.mode).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls.some(([url])=>String(url).includes("/agents/product.image.agent"))).toBe(false);
+  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+ }
+);
+
+it("keeps reading an original own-product task when the member loses settings access",async()=>{
+ calls.context.permissions=["listingkit.image_agent.read"];
+ const listingSource={...source,ContextKind:"supply"};
+ const scope={contextKind:"supply",contextId:operation};
+ const original=projection("completed",operation);
+ const real=fetch.getMockImplementation()!;
+ fetch.mockImplementation((input,init)=>{
+  const path=new URL(String(input),"https://app.test").pathname;
+  if(path.endsWith("/member-settings"))return Promise.resolve(Response.json({code:"FORBIDDEN"},{status:403}));
+  if(path.endsWith("/images/sources"))return Promise.resolve(Response.json({...scope,source:listingSource,
+   manualReplacementAvailable:false,evidence:{},originals:[]}));
+  if(path.endsWith(`/runs/${runId}`))return Promise.resolve(Response.json({...original,plan:{...original.plan,Source:listingSource}}));
+  return real(input,init);
+ });
+ render(<ProductImageSetPanel kind="supply" contextId={operation} ownProduct initialRunId={runId}/>);
+ expect(await screen.findByText("本次批准已保存为正式商品素材。")).toBeInTheDocument();
+ expect(fetch.mock.calls.some(([url])=>String(url).endsWith(`/runs/${runId}`))).toBe(true);
+ expect(fetch.mock.calls.some(([url])=>String(url).includes("/member-templates")||String(url).endsWith("/model-options"))).toBe(false);
+ expect(screen.queryByRole("button",{name:/确认生成/})).not.toBeInTheDocument();
 });

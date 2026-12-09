@@ -73,6 +73,8 @@ type BailianTextPurposeLimit struct {
 	Operation               aicapability.Operation `json:"operation"`
 	MaximumPromptTokens     int64                  `json:"maximumPromptTokens"`
 	MaximumCompletionTokens int64                  `json:"maximumCompletionTokens"`
+	// SkillCapacity is separately verified for this exact intent or draft wire.
+	SkillCapacity aicapability.TextCapacityEvidence `json:"skillCapacity,omitzero"`
 }
 
 func ValidateBailianTextEvidence(rows []BailianTextEvidence) error {
@@ -106,6 +108,12 @@ func (row BailianTextEvidence) validPurposeLimits() bool {
 		if !slices.Contains(row.Purposes, limit.Operation) || seen[limit.Operation] ||
 			limit.MaximumPromptTokens < 1 || limit.MaximumPromptTokens > row.MaximumPromptTokens ||
 			limit.MaximumCompletionTokens < 16 || limit.MaximumCompletionTokens > row.MaximumCompletionTokens {
+			return false
+		}
+		if capacity := limit.SkillCapacity; capacity != (aicapability.TextCapacityEvidence{}) &&
+			((limit.Operation != aicapability.OperationAIWorkbenchChatIntent && limit.Operation != aicapability.OperationAIWorkbenchSkillAuthoring) ||
+				!capacity.UsesEstimate() || !capacity.Valid() || capacity.EndpointDigest != row.EndpointDigest ||
+				capacity.OutputTokens < 16 || capacity.OutputTokens > 4096) {
 			return false
 		}
 		seen[limit.Operation] = true
@@ -476,6 +484,9 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		}
 		var capacity aicapability.TextCapacityEvidence
 		var strictBounds aicapability.PlanningTokenBounds
+		if adapter == governed.AdapterBailianResponses && i >= 0 && optionalScope == (d.Scope{}) {
+			capacity = evidence.purposeLimits[i].SkillCapacity
+		}
 		if optionalScope == (d.Scope{}) && (op == aicapability.OperationAIWorkbenchChatPlan || op == aicapability.OperationProductContentDecision) {
 			capacity = evidence.textCapacity
 		}

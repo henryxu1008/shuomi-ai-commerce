@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -132,6 +134,9 @@ func (m fullImageModule) routes() []httproute.Descriptor {
 			{http.MethodGet, "/sources", "sources"}, {http.MethodPost, "/prepare", "prepare"},
 			{http.MethodGet, "/originals/:asset_id", "originals"},
 			{http.MethodGet, "/model-options", "model-options"},
+			{http.MethodGet, "/member-settings", "member-settings"},
+			{http.MethodGet, "/member-templates", "member-templates"},
+			{http.MethodGet, "/member-default-template", "member-default-template"},
 			{http.MethodPost, "/requirements", "requirements"},
 			{http.MethodGet, "/runs", "recent"},
 			{http.MethodGet, "/by-key/:request_id", "verify-prepare"},
@@ -143,7 +148,7 @@ func (m fullImageModule) routes() []httproute.Descriptor {
 			{http.MethodPost, "/runs/:run_id/cancel", "cancel"}, {http.MethodPost, "/runs/:run_id/recover", "recover"}, {http.MethodPost, "/runs/:run_id/resume", "resume"},
 		} {
 			owner, action := owner, action
-			if action.name == "originals" && owner.kind != imageagent.ImageSourceListing {
+			if (action.name == "originals" || strings.HasPrefix(action.name, "member-")) && owner.kind != imageagent.ImageSourceListing {
 				continue
 			}
 			permission := authz.PermissionImageAgentWrite
@@ -183,7 +188,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		m.handleDelivery(c, contextID, action)
 		return
 	}
-	if !acquisitionHTTPUUID(contextID) || action != "sources" && action != "originals" && action != "recent" && c.Request.URL.RawQuery != "" {
+	if !acquisitionHTTPUUID(contextID) || action != "sources" && action != "originals" && action != "recent" && !strings.HasPrefix(action, "member-") && c.Request.URL.RawQuery != "" {
 		writeFullImageError(c, imageagent.ErrValidation, false)
 		return
 	}
@@ -193,6 +198,10 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		return
 	}
 	exec := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: identity.TenantID, UserID: identity.UserID, MemberID: identity.EffectiveMemberID, BusinessTaskID: contextID}
+	if strings.HasPrefix(action, "member-") {
+		a.memberSettings(c, ctx, exec, action)
+		return
+	}
 	if action == "model-options" {
 		if !emptyAcquisitionImageBody(c) {
 			return
@@ -286,7 +295,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			writeFullImageError(c, e, false)
 			return
 		}
-		response, e := a.response(ctx, p)
+		response, e := a.response(ctx, p, false)
 		if e != nil {
 			writeFullImageError(c, e, false)
 			return
@@ -377,9 +386,20 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			writeFullImageError(c, imageagent.ErrRunNotFound, false)
 			return
 		}
-		originals := make([]gin.H, 0, len(source.Catalog.Assets))
-		for _, original := range source.Catalog.Assets {
+		ordered := source.Catalog.Assets
+		if len(source.OriginalPositions) != 0 {
+			// The asset catalog is sorted by ID for its digest; presentation follows the product gallery.
+			ordered = slices.Clone(ordered)
+			sort.SliceStable(ordered, func(i, j int) bool {
+				return source.OriginalPositions[ordered[i].ID] < source.OriginalPositions[ordered[j].ID]
+			})
+		}
+		originals := make([]gin.H, 0, len(ordered))
+		for _, original := range ordered {
 			row := gin.H{"id": original.ID, "displayUrl": imageSetOriginalDisplay(source.Source, original), "width": original.Width, "height": original.Height}
+			if position := source.OriginalPositions[original.ID]; position > 0 {
+				row["originalPosition"] = position
+			}
 			if original.ManagedProductOriginalDigest() != "" {
 				row["managed"] = true
 			}
@@ -494,7 +514,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			writeFullImageError(c, e, true)
 			return
 		}
-		response, e := a.response(ctx, prepared.Projection)
+		response, e := a.response(ctx, prepared.Projection, false)
 		if e != nil {
 			// Preparation has committed. A later read error cannot invalidate
 			// that mutation or release its original recovery key.
@@ -561,7 +581,11 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		if !emptyAcquisitionImageBody(c) {
 			return
 		}
-		response, e := a.response(ctx, p)
+		memberScope := collection.Scope{OrganizationID: exec.TenantID, ActorID: exec.UserID, MemberID: exec.MemberID}
+		includeMemberTemplate := kind == imageagent.ImageSourceListing && liveSource.OwnProduct &&
+			p.Plan.Set.Source.OwnProduct && p.Plan.Set.Target.Platform == "product" &&
+			a.memberSettingsAccess != nil && a.memberSettingsAccess(ctx, memberScope) == nil
+		response, e := a.response(ctx, p, includeMemberTemplate)
 		if e != nil {
 			writeFullImageError(c, e, false)
 			return
@@ -781,7 +805,7 @@ func fullImageSelection(p imageagent.RunProjection, body fullImageSelectionBody)
 	return command, nil
 }
 
-func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunProjection) (gin.H, error) {
+func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunProjection, includeMemberTemplate bool) (gin.H, error) {
 	prepared, err := imageagent.PreparedImageSetFromProjection(p)
 	if err != nil {
 		return nil, err
@@ -872,6 +896,9 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 	}
 	response["confirmationActionId"], response["generationAdmitted"] = "", p.Run.ImageAdmission != nil
 	response["template"] = template
+	if includeMemberTemplate && snapshot.TargetPlatform == "product" {
+		response["memberTemplate"] = snapshot.Parameters
+	}
 	response["executionModeAvailable"], response["generationAllowed"], response["modeUnavailableReason"] = false, false, "EXECUTION_MODE_NOT_FROZEN"
 	modeIdentity := agent.ExecutionIdentity{OrganizationID: p.Run.TenantID, ActorID: p.Run.UserID, MemberID: p.Run.MemberID}
 	if p.Plan.Set.ModeSnapshotRef.Valid() && snapshot.ModeSnapshotRef == p.Plan.Set.ModeSnapshotRef {

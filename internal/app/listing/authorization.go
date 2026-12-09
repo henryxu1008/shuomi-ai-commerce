@@ -75,6 +75,25 @@ func (a OrganizationExecutionAuthorizer) AuthorizeExecution(ctx context.Context,
 	return a.authorizePermission(ctx, scope, permission)
 }
 
+// AuthorizeImageMemberSettings checks the live member's permissions for the
+// product image workspace. The workspace validates product ownership separately.
+func (a OrganizationExecutionAuthorizer) AuthorizeImageMemberSettings(ctx context.Context, scope collection.Scope) error {
+	roles, err := a.current(ctx, scope)
+	if err != nil {
+		return err
+	}
+	for _, permission := range []string{authz.PermissionImageAgentRead, authz.PermissionWorkbenchAgentUse} {
+		allowed, err := authz.AuthorizeOrganization(ctx, a.Permissions, scope.ActorID, scope.OrganizationID, roles, permission)
+		if err != nil {
+			return collection.ErrUnavailable
+		}
+		if !allowed {
+			return collection.ErrForbidden
+		}
+	}
+	return nil
+}
+
 // A manual image delivery still checks its Supply source separately.
 func (a OrganizationExecutionAuthorizer) AuthorizeImageWrite(ctx context.Context, scope collection.Scope) error {
 	return a.authorizePermission(ctx, scope, authz.PermissionImageAgentWrite)

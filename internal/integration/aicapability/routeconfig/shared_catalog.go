@@ -401,7 +401,10 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			dynamicPurpose := operation == aicapability.OperationAIWorkbenchChatImages && p.SupportsChatImageAllocation() ||
 				operation == aicapability.OperationProductImageAnalysis && p.SupportsImageAnalysisAllocation() ||
 				(operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
-					resolved.owner == credential.PlatformOwner && p.SupportsMiniTextAllocation()
+					resolved.owner == credential.PlatformOwner && p.SupportsMiniTextAllocation() ||
+				(operation == aicapability.OperationAIWorkbenchChatIntent || operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
+					resolved.owner == credential.PlatformOwner && p.RequiresWorkbenchSkillBudget() &&
+					def.Text.TextCapacity.UsesEstimate() && def.Text.TextCapacity.MatchesProfile(p)
 			maximum, err := p.MaximumCost()
 			if err != nil || costLimit <= 0 || !dynamicPurpose && maximum > costLimit {
 				q.Reason = "COST_BOUND_MISSING"

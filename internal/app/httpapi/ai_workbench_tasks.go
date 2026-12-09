@@ -393,14 +393,37 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
+	var retiredStart, canReconcile bool
 	if input.Action == aiworkbench.TaskActionStart || input.Action == aiworkbench.TaskActionResume {
 		var request agent.Request
-		if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.RuntimeVersion == "" {
+		if json.Unmarshal(task.ExecutionRequest, &request) != nil ||
+			(input.Action == aiworkbench.TaskActionResume && request.RuntimeVersion == "") {
 			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 			return
 		}
+		retiredStart = request.RuntimeVersion == ""
+		if retiredStart {
+			if !task.WorkbenchContextRef.Absent() {
+				if _, err := a.authorizedFrozenScope(ctx, scope, task.WorkbenchContextRef, false); err != nil {
+					writeAIWorkbenchError(c, err)
+					return
+				}
+			}
+			projection, err := a.taskProjectionReader().Read(ctx, scope, task)
+			if err != nil {
+				writeAIWorkbenchError(c, err)
+				return
+			}
+			canReconcile = projection.CanReconcile
+		}
 	}
-	receipt, replay, err := a.store.BeginTaskAction(ctx, scope, input)
+	var receipt aiworkbench.TaskActionReceipt
+	var replay bool
+	if retiredStart {
+		receipt, replay, err = a.store.BeginRetiredTaskReconciliation(ctx, scope, input, canReconcile)
+	} else {
+		receipt, replay, err = a.store.BeginTaskAction(ctx, scope, input)
+	}
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return
@@ -429,7 +452,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		}
 		return
 	}
-	crossedOwner, actionErr := a.performTaskAction(ctx, scope, task, input)
+	crossedOwner, actionErr := a.performTaskAction(ctx, scope, task, input, retiredStart)
 	state := aiworkbench.TaskActionComplete
 	var code []string
 	if actionErr != nil {
@@ -474,7 +497,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 // crossedOwner means the Agent or Review mutation may have started. An error
 // after that point cannot authorize automatic same-key redispatch.
 func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope aiworkbench.Scope,
-	task aiworkbench.BusinessTask, input aiworkbench.TaskActionInput) (crossedOwner bool, err error) {
+	task aiworkbench.BusinessTask, input aiworkbench.TaskActionInput, reconcileRetired bool) (crossedOwner bool, err error) {
 	if a.agent == nil || !a.agent.workbenchKind(task.Kind) {
 		return false, aiworkbench.ErrUnavailable
 	}
@@ -484,7 +507,7 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		}
 	}
 	if input.Action == aiworkbench.TaskActionStart {
-		return (workbenchExecution{agent: a.agent, workbench: a}).startTask(ctx, task)
+		return (workbenchExecution{agent: a.agent, workbench: a}).startTaskAction(ctx, task, reconcileRetired)
 	}
 	var request agent.Request
 	if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Key != task.ExecutionRequestKey {

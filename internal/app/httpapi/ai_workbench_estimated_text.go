@@ -270,8 +270,14 @@ func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner
 	if planned.Profile.IsRetiredProjectSellingPointsPlan() {
 		return errRetiredSellingPointsPlan
 	}
-	if scheduledExecutionContext(ctx) && request.ScheduledSource.Valid() {
-		return nil
+	if !request.ScheduledSource.Absent() {
+		if !request.ScheduledSource.Valid() || !request.ManualReviewOnly {
+			return aiworkbench.ErrProposalStale
+		}
+		if scheduledExecutionContext(ctx) {
+			return nil
+		}
+		return a.checkScheduledTaskBudgetOwner(ctx, owner, request)
 	}
 	if err = a.checkPlanningTaskContract(ctx, command, planned); err != nil {
 		return err

@@ -70,13 +70,26 @@ func actionReceipt(row taskActionRow) (aiworkbench.TaskActionReceipt, error) {
 // BeginTaskAction serializes one scoped key before calling an external owner.
 // The receipt is never used as the Agent or Review state source.
 func (s *Store) BeginTaskAction(ctx context.Context, scope aiworkbench.Scope, input aiworkbench.TaskActionInput) (aiworkbench.TaskActionReceipt, bool, error) {
+	return s.beginTaskAction(ctx, scope, input, actionFingerprint(input), true)
+}
+
+// BeginRetiredTaskReconciliation reuses the original action key and receipt
+// owner. A pre-retirement start receipt cannot attest to a reconciliation.
+func (s *Store) BeginRetiredTaskReconciliation(ctx context.Context, scope aiworkbench.Scope, input aiworkbench.TaskActionInput, eligible bool) (aiworkbench.TaskActionReceipt, bool, error) {
+	if input.Action != aiworkbench.TaskActionStart {
+		return aiworkbench.TaskActionReceipt{}, false, aiworkbench.ErrInvalid
+	}
+	fingerprint := digest("retired-run-reconciliation:" + actionFingerprint(input))
+	return s.beginTaskAction(ctx, scope, input, fingerprint, eligible)
+}
+
+func (s *Store) beginTaskAction(ctx context.Context, scope aiworkbench.Scope, input aiworkbench.TaskActionInput, fingerprint string, allowClaim bool) (aiworkbench.TaskActionReceipt, bool, error) {
 	if s == nil || s.db == nil || ctx == nil || !validScope(scope) || !validTaskActionInput(input) {
 		return aiworkbench.TaskActionReceipt{}, false, aiworkbench.ErrInvalid
 	}
 	if _, err := s.GetTask(ctx, scope, input.TaskID); err != nil {
 		return aiworkbench.TaskActionReceipt{}, false, err
 	}
-	fingerprint := actionFingerprint(input)
 	var result aiworkbench.TaskActionReceipt
 	var replay bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -96,6 +109,9 @@ func (s *Store) BeginTaskAction(ctx context.Context, scope aiworkbench.Scope, in
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
+		}
+		if !allowClaim {
+			return aiworkbench.ErrUnavailable
 		}
 		row = taskActionRow{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID,
 			IdempotencyKey: input.Key, TaskID: input.TaskID, Action: string(input.Action),

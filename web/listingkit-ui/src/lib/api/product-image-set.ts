@@ -1,7 +1,7 @@
 import {z} from "zod";
 import {readBoundedStrictJSON} from "./strict-json-response";
 import {isAcquisitionUUID} from "../contracts/product-acquisition";
-import {imageSetMethods,imageSetRequestSchema,imageSetSuccessStatus,imageSetResponseMatches,type ImageSetRoute} from "../contracts/product-image-set";
+import {imageMemberReadRoutes,imageSetMethods,imageSetRequestSchema,imageSetSuccessStatus,imageSetResponseMatches,type ImageSetRoute} from "../contracts/product-image-set";
 
 export type ImageSetScope={userId:string;organizationId:string;kind:"acquisition"|"supply";contextId:string};
 export class ImageSetError extends Error { constructor(public code:string,public status=500,public capacityRetry=false,public winnerRunId?:string){super(code)} }
@@ -19,7 +19,7 @@ export async function imageSetRequest<T>(scope:ImageSetScope,action:ImageSetRout
    if(!isAcquisitionUUID(options.deliveryActionId??""))throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
    path+="/delivery/actions/"+options.deliveryActionId+(action==="delivery-close"?"/close":"");
   }else throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
- }else if(action==="model-options"||action==="sources"||action==="prepare"||action==="requirements")path+="/"+action;
+ }else if(action==="model-options"||action==="sources"||action==="prepare"||action==="requirements"||imageMemberReadRoutes.some(route=>route===action))path+="/"+action;
  else if(action==="verify-prepare"){
   if(!isAcquisitionUUID(options.requestKey??""))throw new ImageSetError("INVALID_IMAGE_REQUEST",400);path+="/by-key/"+options.requestKey;
  }else if(action==="recent")path+="/runs";

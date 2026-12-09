@@ -63,6 +63,8 @@ type fullImageApplication struct {
 	publicURLs             imageagent.DurableAssetPublicURLResolver
 	trial                  *imageagent.IsolatedTrialGeneratedURLPolicy
 	configuration          *configstore.Store
+	memberConfiguration    imageMemberConfigurationReader
+	memberSettingsAccess   func(context.Context, collection.Scope) error
 	recent                 imageagent.ImageSetRunReader
 	generationFacts        imageGenerationFactReader
 	gate                   imageagent.TenantAllowlistStartGate
@@ -282,7 +284,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 				return nil, empty, err
 			}
 		}
-		return &fullImageApplication{delivery: delivery, history: history, executionDisabled: true, skills: skills, artwork: artwork, readSources: readSources, contexts: contexts, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, recent: recent, generationFacts: generationFacts, rules: rules, manualAvailable: manual != nil}, empty, nil
+		return &fullImageApplication{delivery: delivery, history: history, executionDisabled: true, skills: skills, artwork: artwork, readSources: readSources, contexts: contexts, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, rules: rules, manualAvailable: manual != nil}, empty, nil
 	}
 	configPool, err := configurationDB.DB()
 	if err != nil {
@@ -385,7 +387,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	if artwork != nil {
 		dependencies.ArtworkPublisher = artwork
 	}
-	return &fullImageApplication{platformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}, dependencies, nil
+	return &fullImageApplication{platformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}, dependencies, nil
 }
 
 type imagePreparationProductReader struct {

@@ -270,7 +270,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		if !strings.Contains(wire.Messages[len(wire.Messages)-1].Content, "Synthetic product B") {
 			require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, binding.ContextID)
 		}
-		require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, goal.Load())
+		if pilotScenario != "own content chat scheduled recovery" || !strings.Contains(wire.Messages[len(wire.Messages)-1].Content, "整理英文标题") {
+			require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, goal.Load())
+		}
 		if os.Getenv("CODEX_PRODUCT_CONTEXT_FIXTURE") == "1" {
 			require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, `"product_context"`)
 			if own && !strings.Contains(wire.Messages[len(wire.Messages)-1].Content, "Synthetic product B") {
@@ -391,6 +393,24 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: []string{"B"}, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
 	require.NoError(t, err)
 	app := wm.(aiWorkbenchModule).application
+	if qwenDaily && !sharedPlanning {
+		t.Run("mounts Qwen intent under a usable smaller task budget", func(t *testing.T) {
+			current, err := a.config.CurrentTextPolicies.ReadPolicy(ctx, governed.RouteKey{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatIntent})
+			require.NoError(t, err)
+			require.True(t, current.Profile.RequiresWorkbenchSkillBudget())
+			original, originalScopes := a.config.Limits.Tokens, a.workbenchScopes
+			a.config.Limits.Tokens = 8000
+			t.Cleanup(func() {
+				a.config.Limits.Tokens = original
+				a.workbenchScopes = originalScopes
+			})
+			require.Less(t, a.config.Limits.Tokens, current.Profile.MaximumPromptTokens+current.Profile.MaximumCompletionTokens)
+			_, err = buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: true,
+				AllowedOrganizationIDs: []string{"B"}, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy},
+				ChatIntentTextPolicies: map[string]governed.RoutePolicy{"B": current}}, m.application)
+			require.NoError(t, err)
+		})
+	}
 	if chatTurns {
 		require.NoError(t, skillstore.InstallSchema(ctx, f.owner))
 		repo, err := skillstore.New(f.owner)
@@ -549,7 +569,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 		version, _, profile := app.resolveChatTurnCreator(actor, owner, created.Conversation.ID)
 		require.NotNil(t, version)
-		require.True(t, profile.SupportsMiniTextAllocation())
+		require.True(t, profile.Profile.SupportsMiniTextAllocation())
 		if platformRuntime {
 			route, err := app.authoring.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: owner.OrganizationID, Operation: authoringOperation})
 			require.NoError(t, err)
@@ -1197,7 +1217,11 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		})
 		require.NoError(t, e)
 		if !qwenEstimate {
-			testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls)
+			if validateSkillEstimate := testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls); validateSkillEstimate != nil {
+				// Complete the existing Workbench fixture before charging its separate
+				// estimate cases or leaving an unresolved risk hold.
+				defer validateSkillEstimate()
+			}
 			t.Run("structured project planning", func(t *testing.T) {
 				variants := make([]collection.OwnVariant, 72)
 				for i := range variants {
@@ -1807,7 +1831,30 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	before := calls.Load()
 	require.Zero(t, before, "planning never starts a content run")
 	if scheduled {
-		testScheduleExistingChatProposal(t, actor, f, app, planned.ProposalID, calls, &projectRevoked, deps)
+		resume := pilotScenario == "own content chat scheduled recovery"
+		if resume {
+			var general struct{ Conversation aiworkbench.Conversation }
+			create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+			require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(create), 200), &general))
+			title := selected
+			title.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
+			key := uuid.NewString()
+			require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase+"/"+general.Conversation.ID+"/messages", key,
+				map[string]any{"content": "整理英文标题", "taskSelection": title}, 200), &planned))
+			owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+			command, err := app.store.GetCommand(actor, owner, key)
+			require.NoError(t, err)
+			profile, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
+			require.NoError(t, err)
+			legacy, err := (aicapability.TextProfileSnapshot{Profile: profile.Profile}).Encode()
+			require.NoError(t, err)
+			require.NoError(t, f.owner.Exec(`UPDATE ai_workbench.commands SET planner_model_profile = CAST(? AS jsonb)
+				WHERE organization_id=? AND actor_id=? AND idempotency_key=?`, string(legacy), owner.OrganizationID, owner.ActorID, key).Error)
+			parent, snapshot, err := app.readPlanningBudget(actor, owner, command.ScopeRef())
+			require.NoError(t, err)
+			require.ErrorIs(t, app.checkPlanningTaskContract(actor, parent, snapshot), aiworkbench.ErrProposalStale)
+		}
+		testScheduleExistingChatProposal(t, actor, f, app, planned.ProposalID, calls, &projectRevoked, deps, resume)
 		return
 	}
 	confirmPath := workbenchChatBase + "/" + created.Conversation.ID + "/proposals/" + planned.ProposalID + "/confirm"
