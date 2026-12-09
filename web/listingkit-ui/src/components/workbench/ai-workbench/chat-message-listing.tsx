@@ -44,6 +44,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
   const [original,setOriginal] = useState<SupplyPublication>();
   const [source,setSource] = useState<SupplySourceDetail>();
   const [target,setTarget] = useState<ShopifySupplyTarget>();
+  const [editingTarget,setEditingTarget] = useState(false);
   const [draftPreview,setDraftPreview] = useState<UploadPlanPreview>();
   const [channelPreview,setChannelPreview] = useState<z.infer<typeof shopifyChannelPreview>>();
   const [busy,setBusy] = useState(false);
@@ -147,6 +148,10 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
   }
 
   function bind(value:BindInput){void run(signal=>save("bind",value,signal));}
+  async function continueOriginal(kind:"draft"|"publication",signal:AbortSignal){
+    await requestAIWorkbench({route:"message-listing-continue",method:"POST",path:`${path}/continue-${kind}`,scope,signal});
+    await read(signal);
+  }
   const storeName = view?.storeName ?? stores.find(store=>store.id===(view?.storeId??storeId))?.name;
   const staged = (kind:MessageListingStage)=>view?.stages?.includes(kind)??false;
   const locked = busy || !!view?.stale;
@@ -175,17 +180,25 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
         {product&&storeId?<Button disabled={busy} onClick={()=>bind({itemId:product.id,storeId})}>核对所选商品</Button>:null}
         {title&&storeId?<Button variant="outline" disabled={busy} onClick={()=>bind({...title,storeId})}>使用此消息已采用的标题</Button>:null}
         <details onToggle={event=>setSelectionOpen(event.currentTarget.open)}>
-          <summary>继续已有 Shopify 草稿</summary>
+          <summary>继续已有刊登或 Shopify 草稿</summary>
           <label className="grid gap-1">已有刊登
             <Select value={selectedPreparation} disabled={!storeId||busy} onChange={event=>setPreparation(event.target.value)}>
               <option value="">选择已有刊登</option>{preparations.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
             </Select>
           </label>
-          {sources.map(choice=><Button key={choice.source.id} variant="outline" disabled={!storeId||busy} onClick={()=>void run(async signal=>{
-            const draft=await readSupplyPublication(scope,choice.source.id,storeId,signal);
-            if (!draft.shopify || !draft.receiptId || !draft.recordId) throw new Error("missing draft");
-            setOriginal(draft);
-          })}>{choice.product.title}</Button>)}
+          {sources.map(choice=><div className="space-y-2 rounded border p-3" key={choice.source.id}>
+            <p>{choice.product.title}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" disabled={!storeId||busy} onClick={()=>bind({
+                itemId:choice.source.collectionItemId,storeId,sourceId:choice.source.id,
+              })}>核对已有资料</Button>
+              <Button variant="outline" disabled={!storeId||busy} onClick={()=>void run(async signal=>{
+                const draft=await readSupplyPublication(scope,choice.source.id,storeId,signal);
+                if (!draft.shopify || !draft.receiptId || !draft.recordId) throw new Error("missing draft");
+                setOriginal(draft);
+              })}>查询已有草稿</Button>
+            </div>
+          </div>)}
           {original&&storeId?<Button disabled={busy} onClick={()=>{
             const choice=sources.find(value=>value.source.id===original.sourceId);
             if (choice&&original.receiptId) bind({itemId:choice.source.collectionItemId,storeId,sourceId:original.sourceId,draftReceiptId:original.receiptId});
@@ -202,7 +215,9 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
           await save("transfer",{batchId:batch.id,expectedRevision:batch.revision,itemIds:[view.itemId]},signal);
         })}>确认商品资料来源</Button>:null}
         {!view.sourceId&&staged("transfer")?<p role="status">商品资料待核实。</p>:null}
-        {source&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?<ShopifyDraftEditor
+        {validTarget&&canManage&&!editingTarget&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?
+          <Button variant="outline" disabled={locked} onClick={()=>setEditingTarget(true)}>编辑价格和图片</Button>:null}
+        {source&&(!validTarget||editingTarget)&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?<ShopifyDraftEditor
           scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
           command={{busy,execute:(route,body)=>{if (route==="save-target"&&body&&typeof body==="object") void run(signal=>save("target",body,signal));}}} disabled={locked}
         />:null}
@@ -227,7 +242,9 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
             return save("draft",{planId:draftPreview.plan.id,expectedRevision:draftPreview.plan.revision,previewHash:draftPreview.hash,sourceIds:[view.sourceId]},signal);
           })}>确认保存 Shopify 草稿</Button>
         </div>:null}
-        {staged("draft")&&!originalDraft?<p role="status">{view.draft?.shopifyAttemptStatus==="not_sent"?"原草稿未发送。":"草稿创建结果待核实，请回查原刊登。"}</p>:null}
+        {view.draftCanContinue&&canSubmit?<Button disabled={locked}
+          onClick={()=>void run(signal=>continueOriginal("draft",signal))}>继续保存原草稿</Button>:null}
+        {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{view.draft?.shopifyAttemptStatus==="not_sent"?"原草稿未发送。":"草稿创建结果待核实，请回查原刊登。"}</p>:null}
         {originalDraft?<ShopifyDraftResult scope={scope} sourceId={originalDraft.sourceId} storeId={originalDraft.storeId} publication={originalDraft} receiptOnly/>:null}
         {originalDraft&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<Button disabled={locked} onClick={()=>void run(async signal=>{
           const value=await previewShopifyChannel(scope,{sourceId:originalDraft.sourceId,storeId:originalDraft.storeId,receiptId:originalDraft.receiptId!},signal);
@@ -246,6 +263,14 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
           {view.channel?.published?"已发布到 Online Store":view.channel?.active?"商品已激活，Online Store 发布尚未核实":view.channel?.activation==="not_sent"?"原发布未发送。":"原发布结果待核实，请回查原刊登。"}
           {view.channel?` · Shopify 商品编号 ${view.channel.productId.split("/").at(-1)}`:""}
         </p>:null}
+        {view.channel?.canContinue&&view.channel.continuation&&canSubmit?
+          <Button disabled={locked} onClick={()=>void run(async signal=>{
+            if (staged("publish")) {
+              await continueOriginal("publication",signal);
+              return;
+            }
+            if (view.channel?.continuation) await save("publish",view.channel.continuation,signal);
+          })}>继续原渠道发布</Button>:null}
       </>:null}
     </div>
   </ResourceDialog>;

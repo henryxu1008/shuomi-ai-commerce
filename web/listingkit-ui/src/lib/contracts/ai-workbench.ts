@@ -205,7 +205,7 @@ const projectPlanJob=z.strictObject({
 }).refine(value=>(value.state==="COMPLETE")===Boolean(value.draft));
 export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
 export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" |
-  "message-listing-read" | "message-listing-bind" | "message-listing-action" |
+  "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-continue" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
@@ -271,6 +271,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
     if (path.length === 4 && path[3] === "listing") return method === "GET" ? "listing-reference-read" : method === "PATCH" ? "listing-reference-save" : null;
     if (path[3] === "listing" && path[4] === "messages" && isAcquisitionUUID(path[5] ?? "")) {
       if (path.length === 6) return method === "GET" ? "message-listing-read" : method === "POST" ? "message-listing-bind" : null;
+      if (path.length === 7 && method === "POST" && (path[6] === "continue-publication" || path[6] === "continue-draft")) return "message-listing-continue";
       if (path.length === 7 && method === "POST" && messageListingStage.safeParse(path[6]).success) return "message-listing-action";
       return null;
     }
@@ -332,6 +333,7 @@ export const aiResponseSchemas = {
     "message-listing-read": messageListingView,
     "message-listing-bind": messageListingView,
     "message-listing-action": messageListingView,
+    "message-listing-continue": messageListingView,
     "image-question-readiness": z.strictObject({available:z.boolean()}),
     "image-question-submit": z.strictObject({state:z.enum(["READY_TO_DISPATCH","COMPLETE","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT","PLANNER_UNKNOWN"]),
       userMessageId:id, sourceSequence:z.number().int().positive(), assistantMessageId:z.string()}),

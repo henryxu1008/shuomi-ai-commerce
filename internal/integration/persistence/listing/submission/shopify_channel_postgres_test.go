@@ -216,6 +216,14 @@ func TestPostgresShopifyChannelRetainsBothOriginalAttempts(t *testing.T) {
 	require.NoError(t, err)
 	confirmation := query
 	confirmation.PreviewHash, confirmation.ExpiresAt = preview.PreviewHash, preview.ExpiresAt
+	require.NoError(t, service.CheckConfirmation(ctx, scope, confirmation))
+	expired := confirmation
+	expired.ExpiresAt = time.Now().Add(-time.Minute).UTC()
+	require.ErrorIs(t, service.CheckConfirmation(ctx, scope, expired), record.ErrNotReady)
+	differentHash := confirmation
+	differentHash.PreviewHash = collection.Digest("different preview")
+	require.ErrorIs(t, service.CheckConfirmation(ctx, scope, differentHash), record.ErrNotReady)
+	require.Equal(t, []int{1, 0, 0}, []int{shop.drafts, shop.activates, shop.publishes})
 	secondPreview, err := service.Preview(ctx, scope, query)
 	require.NoError(t, err)
 	secondConfirmation := query
@@ -264,7 +272,11 @@ func TestPostgresShopifyChannelRetainsBothOriginalAttempts(t *testing.T) {
 	require.NotNil(t, step.Continuation)
 	require.Contains(t, []string{confirmation.PreviewHash, secondConfirmation.PreviewHash}, step.Continuation.PreviewHash)
 	require.Equal(t, 0, shop.publishes)
-	step, err = service.Confirm(ctx, scope, uuid.NewString(), *step.Continuation)
+	originalRequest, err = service.ReadRequestResult(ctx, scope, secondKey, secondConfirmation)
+	require.NoError(t, err)
+	require.True(t, originalRequest.CanContinue)
+	require.Equal(t, &secondConfirmation, originalRequest.Continuation)
+	step, err = service.Confirm(ctx, scope, secondKey, *originalRequest.Continuation)
 	require.NoError(t, err)
 	require.Equal(t, submission.ExecutionOutcomeUnknown, step.Publication)
 	require.True(t, step.Active)

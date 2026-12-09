@@ -28,6 +28,7 @@ export const messageListingView = z.discriminatedUnion("bound", [
   z.strictObject({
     bound: z.literal(true), stale: z.boolean().optional(), itemId: collectionID, storeId: collectionID, storeName: z.string().max(512).optional(),
     preparationId: collectionID.optional(), sourceId: collectionID.optional(), targetId: collectionID.optional(), planId: collectionID.optional(),
+    draftCanContinue: z.boolean().optional(),
     stages: z.array(messageListingStage).max(5).optional(),
     draft: publicationSchema.optional(), channel: shopifyChannelResult.optional(),
   }),

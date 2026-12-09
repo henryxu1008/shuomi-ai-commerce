@@ -355,7 +355,7 @@ const workbenchRouteAllowlist = [
     ["GET","project-plan-readiness"], ["GET","project-plan-list"], ["GET","project-plan-read"], ["POST","project-plan-generate"],
     ["GET","subject-read"], ["GET","scope-options"], ["GET", "conversation-list"], ["POST", "conversation-create"],
     ["GET", "conversation-read"], ["PATCH", "conversation-metadata"], ["GET","listing-reference-read"], ["PATCH","listing-reference-save"],
-    ["GET", "message-listing-read"], ["POST", "message-listing-bind"], ["POST", "message-listing-action"],
+    ["GET", "message-listing-read"], ["POST", "message-listing-bind"], ["POST", "message-listing-action"], ["POST", "message-listing-continue"],
     ["GET", "skill-authoring-catalog"], ["GET", "skill-authoring-list"],
     ["POST", "skill-authoring-start"], ["POST", "skill-authoring-recover-generation"], ["POST", "skill-authoring-save-package"],
     ["POST", "skill-authoring-validate"], ["POST", "skill-authoring-save"], ["POST", "skill-authoring-save-recover"],
@@ -754,7 +754,7 @@ export async function buildWorkbenchUpstreamRequest(
             if (!/^[1-9][0-9]*$/.test(revision)) return protocolError(400, "INVALID_REQUEST", "If-Match is invalid");
             headers.set("If-Match", revision);
           }
-          if (["chat-turn-recover", "task-start", "task-review", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action) ||
+          if (["message-listing-continue", "chat-turn-recover", "task-start", "task-review", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action) ||
             action === "confirm") {
             if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
           } else {

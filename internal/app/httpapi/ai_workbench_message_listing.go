@@ -114,7 +114,8 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 		permission = authz.PermissionWorkbenchListingManage
 	}
 	stageKind := aiworkbench.MessageListingStageKind(c.Param("listing_action"))
-	if stageKind == aiworkbench.MessageListingDraft || stageKind == aiworkbench.MessageListingPublish {
+	if stageKind == aiworkbench.MessageListingDraft || stageKind == aiworkbench.MessageListingPublish ||
+		stageKind == messageListingContinuePublication || stageKind == messageListingContinueDraft {
 		permission = authz.PermissionWorkbenchListingSubmit
 	}
 	ctx, err := a.scopeIdentity(ctx, scope, permission)
@@ -129,6 +130,10 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 	}
 	if _, allowed := a.authorizedConversation(ctx, scope, conversation); !allowed || !messageListingConversation(conversation) {
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+		return
+	}
+	if action != "message-listing" && conversation.Archived {
+		writeAIWorkbenchError(c, aiworkbench.ErrConversationArchived)
 		return
 	}
 	i, _ := authidentity.AuthenticatedIdentityFromContext(ctx)
@@ -156,7 +161,14 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 		return
 	}
 	if action == "message-listing-action" {
-		err = a.runMessageListingStage(c, ctx, scope, owner, conversationID, binding, stageKind)
+		switch stageKind {
+		case messageListingContinuePublication:
+			err = a.continueMessageListingPublication(c, ctx, scope, owner, binding)
+		case messageListingContinueDraft:
+			err = a.continueMessageListingDraft(c, ctx, scope, owner, binding)
+		default:
+			err = a.runMessageListingStage(c, ctx, scope, owner, conversationID, binding, stageKind)
+		}
 		if err != nil {
 			writeAIWorkbenchError(c, messageListingError(err))
 			return
