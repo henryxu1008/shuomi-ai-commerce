@@ -32,11 +32,7 @@ import (
 )
 
 func TestOwnedGRSaiImageAdmissionMatchesWireContract(t *testing.T) {
-	require.Equal(t, grsai.ProductImageModel, aicapability.GRSaiProductImageModel)
-	require.Equal(t, grsai.ProductImageFlareModel, aicapability.GRSaiFlareProductImageModel)
-	for _, model := range []string{grsai.ProductImageModel, grsai.ProductImageFlareModel, "unknown"} {
-		require.Equal(t, aicapability.GRSaiProductImageReferenceLimit(model), grsai.ProductImageReferenceLimit(model))
-	}
+	require.Equal(t, aicapability.GRSaiProductImageProtocolMaximumReferences, grsai.ProductImageMaximumReferences)
 	require.Equal(t, grsai.ProductImageBaseURL, aicapability.GRSaiProductImageBaseURL)
 	require.Equal(t, grsai.ProductImageChinaBaseURL, aicapability.GRSaiProductImageChinaBaseURL)
 	require.Equal(t, grsai.ProductImageMaxSourceBytes, aicapability.GRSaiProductImageMaxSourceBytes)
@@ -47,7 +43,7 @@ func TestOwnedGRSaiLogsOnlySafeSubmissionDiagnostic(t *testing.T) {
 	const requestID = "ba45c931-c2b8-4f61-a1f3-e738f9c11043"
 	tasks := ownedProductImageTasks{
 		Client: grsai.NewClient(grsai.Config{
-			APIKey: "private-key", Model: grsai.ProductImageModel, SubmitURL: grsai.ProductImageChinaBaseURL,
+			APIKey: "private-key", Model: aicapability.GRSaiProductImageModel, SubmitURL: grsai.ProductImageChinaBaseURL, MaximumProductImageReferences: 1,
 			HTTPClient: &http.Client{Transport: qwenFactoryTransport(func(r *http.Request) (*http.Response, error) {
 				require.Equal(t, http.MethodPost, r.Method)
 				return &http.Response{

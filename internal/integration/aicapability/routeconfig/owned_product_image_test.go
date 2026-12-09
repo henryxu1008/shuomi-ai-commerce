@@ -2,6 +2,7 @@ package routeconfiguration
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -51,6 +52,25 @@ func TestOwnedProductImageOptionsPreserveGRSaiRouteAndBindFlareSeparately(t *tes
 	require.Equal(t, old.ConnectionID, flare.ConnectionID)
 	require.Equal(t, old.CredentialVersion, flare.CredentialVersion)
 
+	catalog.Managed.OwnedImageEvidence = []OwnedImageEvidence{{
+		OrganizationID: org, ConnectionID: id, CredentialReference: f.meta.Reference, EndpointDigest: f.meta.EndpointDigest,
+		Model: "synthetic-image-v3", Version: "fixture-v1", MaximumReferences: 2,
+	}}
+	require.NoError(t, ValidateOwnedImageEvidence(catalog.Managed.OwnedImageEvidence))
+	configured, err := catalog.ReadOwnedProductImages(t.Context(), org)
+	require.NoError(t, err)
+	require.Len(t, configured, 3)
+	require.Equal(t, options, configured[:2])
+	require.Equal(t, "synthetic-image-v3", configured[2].Model)
+	require.Equal(t, 2, configured[2].ConfiguredMaximumReferences)
+	require.NotEqual(t, flare.RevisionID, configured[2].RevisionID)
+
+	f.meta.Revision++
+	f.meta = f.meta.WithIdentity()
+	rotated, err := catalog.ReadOwnedProductImages(t.Context(), org)
+	require.NoError(t, err)
+	require.Len(t, rotated, 2)
+
 	other, err := catalog.ReadOwnedProductImages(t.Context(), "other-org")
 	require.NoError(t, err)
 	require.Empty(t, other)
@@ -58,4 +78,24 @@ func TestOwnedProductImageOptionsPreserveGRSaiRouteAndBindFlareSeparately(t *tes
 	revoked, err := catalog.ReadOwnedProductImages(t.Context(), org)
 	require.NoError(t, err)
 	require.Empty(t, revoked)
+}
+
+func TestOwnedImageEvidenceRejectsDuplicateModelsAndExcessOptions(t *testing.T) {
+	const org = "test-org"
+	id := aicapability.ScopedCommandID("uc-", "create-channel-v1", org, "editor", "key")
+	meta := (credential.Metadata{OrganizationID: org, ConnectionID: id, Provider: "grsai", Channel: credential.GRSaiImageChannel,
+		BaseURL: aicapability.GRSaiProductImageChinaBaseURL, Region: "cn", Account: "fixture", Revision: 1}).WithIdentity()
+	first := OwnedImageEvidence{OrganizationID: org, ConnectionID: id, CredentialReference: meta.Reference, EndpointDigest: meta.EndpointDigest,
+		Model: "fixture-0", Version: "fixture-v1", MaximumReferences: 3}
+	require.Error(t, ValidateOwnedImageEvidence([]OwnedImageEvidence{first, first}))
+	tooManyReferences := first
+	tooManyReferences.MaximumReferences++
+	require.Error(t, ValidateOwnedImageEvidence([]OwnedImageEvidence{tooManyReferences}))
+	rows := make([]OwnedImageEvidence, MaximumExtraOwnedImageModelsPerOrganization+1)
+	for i := range rows {
+		rows[i] = first
+		rows[i].Model = "fixture-" + strconv.Itoa(i)
+	}
+	require.NoError(t, ValidateOwnedImageEvidence(rows[:MaximumExtraOwnedImageModelsPerOrganization]))
+	require.Error(t, ValidateOwnedImageEvidence(rows))
 }

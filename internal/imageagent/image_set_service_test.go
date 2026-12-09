@@ -201,6 +201,12 @@ func TestOwnedGRSaiImageSetFreezesAReferenceForEachOutput(t *testing.T) {
 }
 
 func TestOwnedFlareImageConfirmsAndSubmitsOneOutputWithThreeOrderedReferences(t *testing.T) {
+	t.Run("original-flare", func(t *testing.T) { testOwnedMultiReferenceConfirmation(t, false) })
+	t.Run("configured-model-with-mixed-sources", func(t *testing.T) { testOwnedMultiReferenceConfirmation(t, true) })
+}
+
+func testOwnedMultiReferenceConfirmation(t *testing.T, configured bool) {
+	t.Helper()
 	service, _, workflows, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
 	input.ContextKind = imageagent.ImageSourceListing
 	input.Route = &imageagent.ImageRouteSelection{BindingID: strings.Repeat("b", 64), RevisionID: strings.Repeat("c", 64)}
@@ -208,10 +214,14 @@ func TestOwnedFlareImageConfirmsAndSubmitsOneOutputWithThreeOrderedReferences(t 
 	input.SharedOriginalIDs = nil
 	ordered := []string{"source-c", "source-a", "source-b"}
 	input.PerSlot = &imageagent.ImageSetSlotReferences{Selections: []imageagent.ImageSetSlotOriginal{{TaskID: "identity", OriginalIDs: ordered}}}
-	quotes.quote = imageagent.GenerationProviderMetadata{Provider: "grsai", Model: aicapability.GRSaiFlareProductImageModel,
+	metadata := imageagent.GenerationProviderMetadata{Provider: "grsai", Model: aicapability.GRSaiFlareProductImageModel,
 		Protocol: aicapability.GRSaiProductImageProtocol, BillingMode: aicapability.ModelUsageOnly,
 		ConfigurationVersion: input.Route.RevisionID, RouteReference: input.Route.BindingID,
-		CredentialReference: "grsai-key", ConnectionID: "grsai-connection"}.ImageQuote()
+		CredentialReference: "grsai-key", ConnectionID: "grsai-connection"}
+	if configured {
+		metadata.Model, metadata.ConfiguredMaximumReferences = "configured-image-fixture", 3
+	}
+	quotes.quote = metadata.ImageQuote()
 	preparation := &contexts.preparation
 	preparation.Source.ContextKind, preparation.OwnProduct = input.ContextKind, true
 	preparation.Observations = nil
@@ -225,7 +235,11 @@ func TestOwnedFlareImageConfirmsAndSubmitsOneOutputWithThreeOrderedReferences(t 
 		digest := sha256.Sum256(data.Bytes())
 		hash := hex.EncodeToString(digest[:])
 		originals[id] = data.Bytes()
-		assets = append(assets, imageagent.ManagedProductOriginal(id, hash, width, height))
+		asset := imageagent.ManagedProductOriginal(id, hash, width, height)
+		if configured && id == "source-b" {
+			asset = imageagent.AuthorizedAsset{ID: id, Type: imageagent.AuthorizedAssetSource, URL: "https://images.example.org/original.png", Width: width, Height: height}
+		}
+		assets = append(assets, asset)
 		preparation.Observations = append(preparation.Observations, imageagent.ImageSourceObservation{
 			AssetID: id, SHA256: hash, Bytes: int64(data.Len()), Width: width, Height: height, MediaType: "image/png",
 		})
@@ -257,7 +271,8 @@ func TestOwnedFlareImageConfirmsAndSubmitsOneOutputWithThreeOrderedReferences(t 
 
 	var calls []string
 	client := grsai.NewClient(grsai.Config{APIKey: "synthetic-only", Model: execution.Slot.Recipe.Quote.Model,
-		SubmitURL: grsai.ProductImageChinaBaseURL, HTTPClient: &http.Client{Transport: imageSetTestTransport(func(req *http.Request) (*http.Response, error) {
+		SubmitURL: grsai.ProductImageChinaBaseURL, MaximumProductImageReferences: metadata.ImageQuote().ProductImageReferenceLimit(),
+		HTTPClient: &http.Client{Transport: imageSetTestTransport(func(req *http.Request) (*http.Response, error) {
 			calls = append(calls, req.Method+" "+req.URL.RequestURI())
 			reply := `{"id":"flare-task","status":"succeeded","results":[{"url":"https://images.example.org/structure.png"}]}`
 			if req.Method == http.MethodPost {
@@ -267,7 +282,7 @@ func TestOwnedFlareImageConfirmsAndSubmitsOneOutputWithThreeOrderedReferences(t 
 					Images []string `json:"images"`
 				}
 				require.NoError(t, json.NewDecoder(req.Body).Decode(&request))
-				require.Equal(t, aicapability.GRSaiFlareProductImageModel, request.Model)
+				require.Equal(t, metadata.Model, request.Model)
 				require.Len(t, request.Images, len(ordered))
 				for i, id := range ordered {
 					require.Equal(t, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(originals[id]), request.Images[i])

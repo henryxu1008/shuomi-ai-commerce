@@ -58,6 +58,9 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 			unit = agentconfig.ProviderImageUsageUnit
 		}
 		row := imageagent.ImageGenerationOption{ReferencePriceVersion: q.Billing.OfficialTariff.ReferencePriceVersion(), UnitVersion: unit, Route: route, Model: q.Model, Quality: q.Quality, Resolution: q.Resolution, Points: q.Points}
+		if q.UsesProviderUsage() {
+			row.Provider = q.Provider
+		}
 		if maximum := q.ProductImageReferenceLimit(); maximum > 1 {
 			row.MaximumReferences = maximum
 		}

@@ -90,6 +90,7 @@ type ImageGenerationOption struct {
 	UnitVersion           string               `json:"unitVersion"`
 	Route                 *ImageRouteSelection `json:"route,omitempty"`
 	Model                 string               `json:"model"`
+	Provider              string               `json:"provider,omitempty"`
 	Quality               string               `json:"quality"`
 	Resolution            string               `json:"resolution"`
 	Points                int64                "json:\"points,string\""

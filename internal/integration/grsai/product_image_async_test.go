@@ -33,7 +33,7 @@ func testProductImageAsyncUsesOriginalTaskAndExactReference(t *testing.T, origin
 			require.Nil(t, r.GetBody)
 			var got submitRequest
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
-			require.Equal(t, submitRequest{Model: ProductImageModel, Prompt: "Preserve this coat", Images: []string{"data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)}, AspectRatio: "1024x1024", Quality: "auto", ReplyType: "async"}, got)
+			require.Equal(t, submitRequest{Model: "gpt-image-2.6", Prompt: "Preserve this coat", Images: []string{"data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)}, AspectRatio: "1024x1024", Quality: "auto", ReplyType: "async"}, got)
 			reply = `{"id":"14-task-one","status":"running"}`
 		} else {
 			require.Equal(t, "14-task-one", r.URL.Query().Get("id"))
@@ -41,7 +41,7 @@ func testProductImageAsyncUsesOriginalTaskAndExactReference(t *testing.T, origin
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(reply))}, nil
 	})
-	client := NewClient(Config{APIKey: "test-key", Model: ProductImageModel, SubmitURL: origin, HTTPClient: &http.Client{Transport: transport}})
+	client := NewClient(Config{APIKey: "test-key", Model: "gpt-image-2.6", MaximumProductImageReferences: 1, SubmitURL: origin, HTTPClient: &http.Client{Transport: transport}})
 	id, err := client.StartProductImage(t.Context(), "Preserve this coat", data)
 	require.NoError(t, err)
 	require.Equal(t, []string{"POST " + origin + "/v1/api/generate"}, requests)
@@ -56,7 +56,7 @@ func testProductImageAsyncUsesOriginalTaskAndExactReference(t *testing.T, origin
 
 func TestProductImageAsyncRejectsUntrustedRouteAndMismatchedResult(t *testing.T) {
 	var called bool
-	client := NewClient(Config{APIKey: "test-key", Model: ProductImageModel, SubmitURL: "https://other.example.test/v1", HTTPClient: &http.Client{Transport: productImageTransport(func(*http.Request) (*http.Response, error) {
+	client := NewClient(Config{APIKey: "test-key", Model: "gpt-image-2.6", MaximumProductImageReferences: 1, SubmitURL: "https://other.example.test/v1", HTTPClient: &http.Client{Transport: productImageTransport(func(*http.Request) (*http.Response, error) {
 		called = true
 		return nil, context.Canceled
 	})}})
@@ -66,7 +66,7 @@ func TestProductImageAsyncRejectsUntrustedRouteAndMismatchedResult(t *testing.T)
 	require.Error(t, err)
 	require.False(t, called)
 
-	client = NewClient(Config{APIKey: "test-key", Model: ProductImageModel, SubmitURL: ProductImageBaseURL, HTTPClient: &http.Client{Transport: productImageTransport(func(*http.Request) (*http.Response, error) {
+	client = NewClient(Config{APIKey: "test-key", Model: "gpt-image-2.6", MaximumProductImageReferences: 1, SubmitURL: ProductImageBaseURL, HTTPClient: &http.Client{Transport: productImageTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"wrong-task","status":"succeeded","results":[{"url":"https://media.example.test/coat.png"}]}`))}, nil
 	})}})
 	_, err = client.ReadProductImageResult(t.Context(), "14-task-one")
@@ -75,7 +75,7 @@ func TestProductImageAsyncRejectsUntrustedRouteAndMismatchedResult(t *testing.T)
 
 func TestProductImageAsyncDistinguishesPreflightFromAttemptedTransport(t *testing.T) {
 	calls := 0
-	client := NewClient(Config{APIKey: "test-key", Model: ProductImageModel, SubmitURL: ProductImageBaseURL, HTTPClient: &http.Client{Transport: productImageTransport(func(*http.Request) (*http.Response, error) {
+	client := NewClient(Config{APIKey: "test-key", Model: "gpt-image-2.6", MaximumProductImageReferences: 1, SubmitURL: ProductImageBaseURL, HTTPClient: &http.Client{Transport: productImageTransport(func(*http.Request) (*http.Response, error) {
 		calls++
 		return nil, context.DeadlineExceeded
 	})}})
@@ -104,7 +104,7 @@ func TestProductImageAsyncReportsSafeSubmissionDiagnostics(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			client := NewClient(Config{APIKey: "private-api-key", Model: ProductImageModel, SubmitURL: ProductImageBaseURL, HTTPClient: &http.Client{Transport: productImageTransport(func(r *http.Request) (*http.Response, error) {
+			client := NewClient(Config{APIKey: "private-api-key", Model: "gpt-image-2.6", MaximumProductImageReferences: 1, SubmitURL: ProductImageBaseURL, HTTPClient: &http.Client{Transport: productImageTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
 				require.Equal(t, http.MethodPost, r.Method)
 				if tc.transportError != nil {
@@ -137,7 +137,7 @@ func TestProductImageAsyncFlarePreservesReferencesAndLooksUpOriginalTask(t *test
 		expected[i] = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)
 	}
 	calls := []string{}
-	client := NewClient(Config{APIKey: "test-key", Model: "gpt-image-2.5-flare", SubmitURL: ProductImageChinaBaseURL, HTTPClient: &http.Client{
+	client := NewClient(Config{APIKey: "test-key", Model: "gpt-image-2.5-flare", MaximumProductImageReferences: 3, SubmitURL: ProductImageChinaBaseURL, HTTPClient: &http.Client{
 		Transport: productImageTransport(func(r *http.Request) (*http.Response, error) {
 			calls = append(calls, r.Method+" "+r.URL.RequestURI())
 			reply := `{"id":"flare-image","status":"succeeded","results":[{"url":"https://media.example.test/structure.png"}]}`

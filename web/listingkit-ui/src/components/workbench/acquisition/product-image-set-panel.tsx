@@ -856,7 +856,7 @@ function ImageSetPhoto({photo,alt,className,onPreview}:{photo:PhotoView;alt:stri
 
 type ImageResultState = Pick<ImageSetRun, "status" | "releaseSummary" | "outputRecoverySummary" | "modeUnavailableReason"> & Partial<Pick<ImageSetRun, "recoverableEffects">>;
 
-function imageRunProvider(run:{slots:Array<{recipe:{Quote:{Model?:string}}}>}){return run.slots[0]?.recipe.Quote.Model==="gpt-image-2.6-flare"?"ToAPIs":"GRSai";}
+function imageRunProvider(run:{slots:Array<{recipe:{Quote:{Provider?:string}}}>}){return run.slots[0]?.recipe.Quote.Provider==="toapis"?"ToAPIs":"GRSai";}
 
 function providerImageUsageLabel(run:ImageSetRun){
  if(run.providerImageCount)return `${imageRunProvider(run)} 已确认生成 ${run.providerImageCount} 张`;

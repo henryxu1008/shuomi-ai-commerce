@@ -26,7 +26,23 @@ const imageRouteSelectionSchema=z.strictObject({BindingID:z.string().min(1).max(
 export type ImageRouteSelection=z.infer<typeof imageRouteSelectionSchema>;
 export const providerImageUsageUnit="provider-image-count-v1";
 const imageUnits=z.union([aiPointUnit,z.literal(providerImageUsageUnit)]);
-export const imageGenerationOptionsSchema=z.strictObject({contextKind:z.enum(["acquisition","supply"]),contextId:uuid,options:z.array(z.strictObject({referencePriceVersion:id.optional(),route:imageRouteSelectionSchema.optional(),model:id,quality:z.enum(["auto","medium","high"]),resolution:z.literal("1024x1024"),unitVersion:imageUnits,points:micropoints,channelName:id.optional(),maximumReferences:positive.min(2).max(8).optional()}).refine(v=>(v.maximumReferences===undefined||!!v.route&&(v.unitVersion===providerImageUsageUnit?v.model==="gpt-image-2.5-flare"&&v.maximumReferences<=3:v.route.BindingID==="platform-product-image-default"))&&(v.unitVersion===providerImageUsageUnit?v.points==="0"&&!!v.route&&!!v.channelName&&(v.model==="gpt-image-2.6-flare"?v.quality==="high":v.quality!=="high"):v.points!=="0"&&v.quality!=="high"))).min(1).max(258)});
+const imageGenerationOptionSchema=z.strictObject({
+ referencePriceVersion:id.optional(),route:imageRouteSelectionSchema.optional(),model:id,
+ provider:z.enum(["grsai","toapis"]).optional(),quality:z.enum(["auto","medium","high"]),
+ resolution:z.literal("1024x1024"),unitVersion:imageUnits,points:micropoints,channelName:id.optional(),
+ maximumReferences:positive.min(2).max(8).optional(),
+}).refine(option=>{
+ if(option.unitVersion===providerImageUsageUnit){
+  if(option.points!=="0"||!option.route||!option.channelName)return false;
+  if(option.provider==="toapis")return option.quality==="high"&&option.maximumReferences===undefined;
+  return option.provider==="grsai"&&option.quality==="auto"&&(option.maximumReferences??1)<=3;
+ }
+ return !option.provider&&option.points!=="0"&&option.quality!=="high"&&
+  (option.maximumReferences===undefined||option.route?.BindingID==="platform-product-image-default");
+});
+// 128 enterprise connections (up to two original models each), two default
+// routes, and the server's sixteen additional configured models per enterprise.
+export const imageGenerationOptionsSchema=z.strictObject({contextKind:z.enum(["acquisition","supply"]),contextId:uuid,options:z.array(imageGenerationOptionSchema).min(1).max(274)});
 export const imageCompositionSchema=z.string().refine(value=>new TextEncoder().encode(value).length<=2048&&!/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value));
 const orderedOriginalIds=z.array(id).min(2).max(8).refine(ids=>new Set(ids).size===ids.length);
 const originalSelectionFields={originalId:id.optional(),originalIds:orderedOriginalIds.optional()};
@@ -45,7 +61,7 @@ export type ImageSetSelection=z.infer<typeof imageSetSelectionSchema>;
 const source=z.object({ContextKind:z.enum(["acquisition","supply"]),ProductID:id,OperationID:id,OriginalPublicationID:id,OriginalVersion:catalogVersionSchema,EffectiveVersion:catalogVersionSchema,ApplyReceiptID:uuid.optional()});
 const placement=z.object({Group:z.enum(["carousel","detail"]),Order:positive.max(32),VariantID:id.optional(),Color:id.optional()});
 const visibleText=z.string().min(1).refine(value=>[...value].length<=32);
-const recipe=z.object({Composition:imageCompositionSchema.optional(),Purpose:id,Background:z.string().max(1024),Language:id,Placement:placement,OfficialPlacement:officialImagePositionSchema.optional(),VisibleText:z.array(visibleText).max(2).optional(),References:z.array(z.object({AssetID:id})).min(1).max(8),Quote:z.object({Points:micropoints,Model:id.optional(),Quality:id.optional(),Resolution:id.optional(),ConfigurationVersion:id.optional(),PriceVersion:id.optional(),BillingMode:z.literal("usage_only").optional()}).refine(v=>v.BillingMode==="usage_only"?v.Points==="0":v.Points!=="0")});
+const recipe=z.object({Composition:imageCompositionSchema.optional(),Purpose:id,Background:z.string().max(1024),Language:id,Placement:placement,OfficialPlacement:officialImagePositionSchema.optional(),VisibleText:z.array(visibleText).max(2).optional(),References:z.array(z.object({AssetID:id})).min(1).max(8),Quote:z.object({Points:micropoints,Provider:id.optional(),Model:id.optional(),Quality:id.optional(),Resolution:id.optional(),ConfigurationVersion:id.optional(),PriceVersion:id.optional(),BillingMode:z.literal("usage_only").optional()}).refine(v=>v.BillingMode==="usage_only"?v.Points==="0":v.Points!=="0")});
 const original=z.object({ID:id,DisplayURL:originalDisplayURL,Width:integer,Height:integer});
 const status=z.enum(["planning","awaiting_plan_approval","executing","evaluating","repairing","awaiting_final_approval","blocked","completed","failed","cancelled"]);
 const releaseSummary=z.strictObject({unitVersion:aiPointUnit,releasedPoints:positiveMicropoints});

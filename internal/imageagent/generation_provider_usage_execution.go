@@ -20,12 +20,12 @@ type ProviderUsageImageTasks interface {
 func (m GenerationProviderMetadata) ImageQuote() ImageGenerationQuote {
 	quality := GenerationRouteQuality(m.Provider, m.Model, m.Protocol)
 	if m.BillingMode != "" {
-		quality = aicapability.OwnedProductImageQuality(m.Provider, m.Model, m.Protocol)
+		quality = aicapability.OwnedProductImageQuality(m.Provider, m.Model, m.Protocol, m.ConfiguredMaximumReferences)
 	}
 	return ImageGenerationQuote{Billing: m.Billing, Provider: m.Provider, Model: m.Model, Protocol: m.Protocol,
 		Resolution: "1024x1024", Quality: quality, PriceVersion: m.PriceVersion, Points: m.Points,
 		RouteReference: m.RouteReference, CredentialReference: m.CredentialReference, ConfigurationVersion: m.ConfigurationVersion,
-		BillingMode: m.BillingMode, ConnectionID: m.ConnectionID}
+		BillingMode: m.BillingMode, ConnectionID: m.ConnectionID, ConfiguredMaximumReferences: m.ConfiguredMaximumReferences}
 }
 
 func quoteProviderUsageImage(p PreparedGenerationProvider, input SlotExecutionInput) (SlotUsageQuote, SlotUsageQuote, error) {
@@ -168,6 +168,14 @@ func (e *GenerationExecution) RecoverProviderUsage(ctx context.Context, input Sl
 	if _, err := e.readSetSourceReferences(ctx, input); err != nil {
 		return fact, err
 	}
+	if fact.Intent.ConfiguredMaximumReferences > 0 {
+		if e.dependencies.ReadAcceptedGRSaiImage == nil || input.Slot.Recipe == nil {
+			return fact, ErrCommandBlocked
+		}
+		return e.readProviderUsage(ctx, input, fact, input.Slot.Recipe.Quote, func(ctx context.Context, taskID string) (ProviderUsageImageResult, error) {
+			return e.dependencies.ReadAcceptedGRSaiImage(ctx, fact.Intent, taskID)
+		})
+	}
 	p, err := e.dependencies.PrepareProvider(ctx, input, func(context.Context, GenerationSuccess) error { return ErrProviderContractViolation })
 	if err != nil {
 		return fact, err
@@ -176,20 +184,36 @@ func (e *GenerationExecution) RecoverProviderUsage(ctx context.Context, input Sl
 }
 
 func (e *GenerationExecution) lookupProviderUsage(ctx context.Context, input SlotExecutionInput, fact GenerationFact, p PreparedGenerationProvider) (GenerationFact, error) {
+	if p.ProviderUsage == nil {
+		return fact, ErrRevisionConflict
+	}
+	return e.readProviderUsage(ctx, input, fact, p.Metadata.ImageQuote(), func(ctx context.Context, taskID string) (ProviderUsageImageResult, error) {
+		if err := e.dependencies.RevalidateProvider(ctx, input, p.Metadata); err != nil {
+			return ProviderUsageImageResult{}, err
+		}
+		result, err := p.ProviderUsage.LookupProductImage(ctx, taskID)
+		if err != nil {
+			return ProviderUsageImageResult{}, ErrProviderContractViolation
+		}
+		return result, nil
+	})
+}
+
+func (e *GenerationExecution) readProviderUsage(ctx context.Context, input SlotExecutionInput, fact GenerationFact, quote ImageGenerationQuote, lookup func(context.Context, string) (ProviderUsageImageResult, error)) (GenerationFact, error) {
 	digest, err := ImageSlotGenerationInputDigest(input)
 	if err != nil || fact.Validate() != nil || !fact.Intent.UsesProviderUsage() || fact.Intent.InputDigest != digest ||
-		!p.Metadata.ImageQuote().MatchesGenerationIntent(fact.Intent) || p.ProviderUsage == nil ||
+		!quote.MatchesGenerationIntent(fact.Intent) ||
 		fact.ProviderTask.ID == "" || !time.Now().Before(fact.ProviderTask.AcceptedAt.Add(2*time.Hour)) {
 		return fact, ErrRevisionConflict
 	}
 	if err := e.authorize(ctx, input); err != nil {
 		return fact, err
 	}
-	if err := e.dependencies.RevalidateProvider(ctx, input, p.Metadata); err != nil {
+	result, err := lookup(ctx, fact.ProviderTask.ID)
+	if err != nil {
 		return fact, err
 	}
-	result, err := p.ProviderUsage.LookupProductImage(ctx, fact.ProviderTask.ID)
-	if err != nil || result.TaskID != fact.ProviderTask.ID {
+	if result.TaskID != fact.ProviderTask.ID {
 		return fact, ErrProviderContractViolation
 	}
 	finalCtx, cancel := generationFinalizationContext(ctx)

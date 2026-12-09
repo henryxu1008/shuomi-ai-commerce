@@ -31,7 +31,7 @@ func (i GenerationIntent) UsesProviderUsage() bool {
 }
 
 func (i GenerationIntent) validProviderUsage() bool {
-	quality := aicapability.OwnedProductImageQuality(i.Provider, i.Model, i.Protocol)
+	quality := aicapability.OwnedProductImageQuality(i.Provider, i.Model, i.Protocol, i.ConfiguredMaximumReferences)
 	return quality != "" && i.Quality == quality &&
 		i.InputProtocol == ImageSetSchema && validImageSetPromptVersion(i.PromptVersion) &&
 		generationDigest(i.InputDigest) && canonicalImageValue(i.ConnectionID) &&

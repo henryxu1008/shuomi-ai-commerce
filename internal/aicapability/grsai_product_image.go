@@ -1,12 +1,13 @@
 package aicapability
 
 const (
-	GRSaiProductImageModel          = "gpt-image-2.6"
-	GRSaiFlareProductImageModel     = "gpt-image-2.5-flare"
-	GRSaiProductImageProtocol       = "grsai-product-image-async-v1"
-	GRSaiProductImageBaseURL        = "https://grsaiapi.com"
-	GRSaiProductImageChinaBaseURL   = "https://grsai.dakka.com.cn"
-	GRSaiProductImageMaxSourceBytes = 3 << 20
+	GRSaiProductImageModel                     = "gpt-image-2.6"
+	GRSaiFlareProductImageModel                = "gpt-image-2.5-flare"
+	GRSaiProductImageProtocol                  = "grsai-product-image-async-v1"
+	GRSaiProductImageBaseURL                   = "https://grsaiapi.com"
+	GRSaiProductImageChinaBaseURL              = "https://grsai.dakka.com.cn"
+	GRSaiProductImageMaxSourceBytes            = 3 << 20
+	GRSaiProductImageProtocolMaximumReferences = 3
 )
 
 // GRSaiProductImageReferenceLimit is the admitted application limit for the
