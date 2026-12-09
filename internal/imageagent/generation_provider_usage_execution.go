@@ -31,10 +31,10 @@ func (m GenerationProviderMetadata) ImageQuote() ImageGenerationQuote {
 func quoteProviderUsageImage(p PreparedGenerationProvider, input SlotExecutionInput) (SlotUsageQuote, SlotUsageQuote, error) {
 	q := p.Metadata.ImageQuote()
 	slot := input.Slot
-	if p.ProviderUsage == nil || !q.Valid() || !q.UsesProviderUsage() || input.Artwork != nil || input.ImageSet == nil ||
+	if p.ProviderUsage == nil || !q.Valid() || !q.UsesAsyncProductImage() || input.Artwork != nil || input.ImageSet == nil ||
 		!input.ImageSet.Source.OwnProduct || input.ImageSet.Source.ContextKind != ImageSourceListing ||
 		input.TargetPlatform != "product" || input.ImageSet.Target.Platform != "product" || input.ImageSet.Route == nil ||
-		input.ImageSet.MaxPoints != 0 || slot.Recipe == nil || slot.Recipe.Quote != q ||
+		(q.UsesProviderUsage() && input.ImageSet.MaxPoints != 0 || !q.UsesProviderUsage() && input.ImageSet.MaxPoints < q.Points) || slot.Recipe == nil || slot.Recipe.Quote != q ||
 		len(slot.SourceAssetIDs) == 0 || len(slot.SourceAssetIDs) > q.ProductImageReferenceLimit() ||
 		len(slot.Recipe.References) != len(slot.SourceAssetIDs) {
 		return SlotUsageQuote{}, SlotUsageQuote{}, ErrBudgetQuoteUnavailable
@@ -45,6 +45,9 @@ func quoteProviderUsageImage(p PreparedGenerationProvider, input SlotExecutionIn
 		}
 	}
 	maximum := UsageVector{Images: 1, ModelCalls: 1}
+	if q.UsesPlatformGRSaiProductImage() {
+		maximum.CostMicros = aicapability.ReferenceImageCNYMicros(q.Points)
+	}
 	fingerprint := generationHash(struct {
 		Quote ImageGenerationQuote
 		Input string
@@ -103,13 +106,22 @@ func (e *GenerationExecution) generateProviderUsage(ctx context.Context, input S
 			if err != nil {
 				return generationUnknown(err)
 			}
-			output.UsageReceipt = SlotUsageReceipt{Actual: UsageVector{Images: 1, ModelCalls: 1}, ProviderRequestIDs: []string{fact.ProviderTask.ID}, CostBasis: UsageCostUnavailable}
+			output.UsageReceipt = asyncProductImageUsageReceipt(fact)
 			return output, nil
 		case GenerationSupplierFailed:
 			return generationUnknown(ErrCommandBlocked)
 		}
 	}
 	return e.markProviderUsageUnknown(ctx, intent, ErrCommandBlocked)
+}
+
+func asyncProductImageUsageReceipt(fact GenerationFact) SlotUsageReceipt {
+	receipt := SlotUsageReceipt{Actual: UsageVector{Images: 1, ModelCalls: 1}, ProviderRequestIDs: []string{fact.ProviderTask.ID}, CostBasis: UsageCostUnavailable}
+	if fact.Intent.UsesPlatformGRSaiProductImage() {
+		receipt.Actual.CostMicros = aicapability.ReferenceImageCNYMicros(fact.Settlement.Points)
+		receipt.CostBasis = UsageCostActual
+	}
+	return receipt
 }
 
 func (e *GenerationExecution) recordProviderUsagePreflightFailure(ctx context.Context, intent GenerationIntent, cause error) (SlotGeneratedOutput, error) {
@@ -120,11 +132,11 @@ func (e *GenerationExecution) recordProviderUsagePreflightFailure(ctx context.Co
 	finalCtx, cancel := generationFinalizationContext(ctx)
 	defer cancel()
 	proof := GenerationRejection{Kind: "source_edit_preflight", Digest: generationHash([]string{intent.Protocol, intent.InputDigest, "preflight"})}
-	fact, err := recorder.RecordGenerationRejection(finalCtx, intent, proof)
+	_, err := recorder.RecordGenerationRejection(finalCtx, intent, proof)
 	if err != nil {
 		return generationUnknown(err)
 	}
-	if err := closeGenerationCapacity(finalCtx, e.dependencies.StorageCapacity, fact); err != nil {
+	if err := e.finalize(finalCtx, intent); err != nil {
 		return generationUnknown(err)
 	}
 	return SlotGeneratedOutput{}, &ProviderDispatchError{State: ProviderRejectedBeforeEffect, Err: cause}
@@ -137,7 +149,7 @@ func (e *GenerationExecution) ReadGenerationOutput(ctx context.Context, input Sl
 		return SlotGeneratedOutput{}, ErrInvalidGeneratedOutput
 	}
 	output, err := e.dependencies.ReadProviderOutput(ctx, input, fact)
-	if !fact.Intent.UsesProviderUsage() || !errors.Is(err, ErrInvalidGeneratedOutput) {
+	if !fact.Intent.UsesAsyncProductImage() || !errors.Is(err, ErrInvalidGeneratedOutput) {
 		return output, err
 	}
 	repository, ok := e.dependencies.Facts.(GenerationProviderTaskRepository)
@@ -159,7 +171,7 @@ func (e *GenerationExecution) ReadGenerationOutput(ctx context.Context, input Sl
 // RecoverProviderUsage only queries a previously accepted task. The worker
 // invokes it after restoring and checking the original live execution identity.
 func (e *GenerationExecution) RecoverProviderUsage(ctx context.Context, input SlotExecutionInput, fact GenerationFact) (GenerationFact, error) {
-	if e == nil || !fact.Intent.UsesProviderUsage() || fact.ProviderTask.ID == "" || fact.TerminalProofDigest() != "" {
+	if e == nil || !fact.Intent.UsesAsyncProductImage() || fact.ProviderTask.ID == "" || fact.TerminalProofDigest() != "" {
 		return fact, nil
 	}
 	if err := e.authorize(ctx, input); err != nil {
@@ -188,6 +200,12 @@ func (e *GenerationExecution) lookupProviderUsage(ctx context.Context, input Slo
 		return fact, ErrRevisionConflict
 	}
 	return e.readProviderUsage(ctx, input, fact, p.Metadata.ImageQuote(), func(ctx context.Context, taskID string) (ProviderUsageImageResult, error) {
+		if fact.Intent.UsesPlatformGRSaiProductImage() {
+			if e.dependencies.ReadAcceptedGRSaiImage == nil {
+				return ProviderUsageImageResult{}, ErrCommandBlocked
+			}
+			return e.dependencies.ReadAcceptedGRSaiImage(ctx, fact.Intent, taskID)
+		}
 		if err := e.dependencies.RevalidateProvider(ctx, input, p.Metadata); err != nil {
 			return ProviderUsageImageResult{}, err
 		}
@@ -201,7 +219,7 @@ func (e *GenerationExecution) lookupProviderUsage(ctx context.Context, input Slo
 
 func (e *GenerationExecution) readProviderUsage(ctx context.Context, input SlotExecutionInput, fact GenerationFact, quote ImageGenerationQuote, lookup func(context.Context, string) (ProviderUsageImageResult, error)) (GenerationFact, error) {
 	digest, err := ImageSlotGenerationInputDigest(input)
-	if err != nil || fact.Validate() != nil || !fact.Intent.UsesProviderUsage() || fact.Intent.InputDigest != digest ||
+	if err != nil || fact.Validate() != nil || !fact.Intent.UsesAsyncProductImage() || fact.Intent.InputDigest != digest ||
 		!quote.MatchesGenerationIntent(fact.Intent) ||
 		fact.ProviderTask.ID == "" || !time.Now().Before(fact.ProviderTask.AcceptedAt.Add(2*time.Hour)) {
 		return fact, ErrRevisionConflict
@@ -224,6 +242,10 @@ func (e *GenerationExecution) readProviderUsage(ctx context.Context, input SlotE
 	case "succeeded":
 		success := GenerationSuccess{ResponseID: result.TaskID, RequestID: result.TaskID,
 			ResultDigest: result.Digest, ProviderImageCount: 1}.WithResultLocator(result.ResultURL, "")
+		if fact.Intent.UsesPlatformGRSaiProductImage() {
+			success.ProviderImageCount = 0
+			success.BillableUsage = aicapability.BillableModelUsage{MappingVersion: aicapability.GRSaiImageCountV1, Complete: true, OutputImageItems: 1}
+		}
 		fact, err = e.dependencies.Facts.RecordGenerationSuccess(finalCtx, fact.Intent, success)
 	case "failed", "violation":
 		repository, ok := e.dependencies.Facts.(GenerationProviderTaskRepository)
@@ -234,10 +256,16 @@ func (e *GenerationExecution) readProviderUsage(ctx context.Context, input SlotE
 	default:
 		return fact, ErrProviderContractViolation
 	}
-	if err == nil {
-		err = closeGenerationCapacity(finalCtx, e.dependencies.StorageCapacity, fact)
+	if err != nil {
+		return fact, err
 	}
-	return fact, err
+	if fact.Intent.UsesPlatformGRSaiProductImage() {
+		if err := e.finalize(finalCtx, fact.Intent); err != nil {
+			return fact, err
+		}
+		return e.dependencies.Facts.ReadGenerationFact(finalCtx, fact.Intent.Identity)
+	}
+	return fact, closeGenerationCapacity(finalCtx, e.dependencies.StorageCapacity, fact)
 }
 
 func (e *GenerationExecution) markProviderUsageUnknown(ctx context.Context, intent GenerationIntent, cause error) (SlotGeneratedOutput, error) {

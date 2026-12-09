@@ -49,7 +49,7 @@ func (s Scope) Valid() bool {
 		return false
 	}
 	if s.OrganizationID == credential.PlatformOwner {
-		if s == PlatformProductImageDefaultScope() {
+		if s == PlatformProductImageDefaultScope() || s == PlatformGRSaiProductImageScope() {
 			return true
 		}
 		if digest, ok := strings.CutPrefix(s.Capability, bailianVerificationPrefix); ok {
@@ -167,6 +167,7 @@ type Catalog interface {
 }
 type Payload struct {
 	BailianVerification         *BailianVerification         `json:"bailianVerification,omitempty"`
+	PlatformGRSaiProductImage   *PlatformProductImageDefault `json:"platformGRSaiProductImage,omitempty"`
 	PlatformProductImageDefault *PlatformProductImageDefault `json:"platformProductImageDefault,omitempty"`
 	PlatformChannel             *PlatformChannel             `json:"platformChannel,omitempty"`
 	PlatformPrices              *PlatformPricesSnapshot      `json:"platformPrices,omitempty"`

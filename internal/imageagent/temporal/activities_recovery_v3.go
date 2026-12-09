@@ -81,7 +81,7 @@ func (a *Activities) RecoverEffectV3(ctx context.Context, input EffectRecoveryWo
 			return EffectRecoveryResult{}, persistedSlotEffectV3RepositoryError(err)
 		}
 	}
-	if (automaticLookup || strings.TrimSpace(input.ActionID) != "") && executionInput.Slot.Recipe != nil && executionInput.Slot.Recipe.Quote.UsesProviderUsage() &&
+	if (automaticLookup || strings.TrimSpace(input.ActionID) != "") && executionInput.Slot.Recipe != nil && executionInput.Slot.Recipe.Quote.UsesAsyncProductImage() &&
 		(effect.Phase == imageagent.SlotEffectV3ProviderUnknown || effect.Phase == imageagent.SlotEffectV3ProviderClaimed) {
 		lookupCtx := ctx
 		cancel := func() {}
@@ -98,6 +98,9 @@ func (a *Activities) RecoverEffectV3(ctx context.Context, input EffectRecoveryWo
 				return EffectRecoveryResult{}, lookupErr
 			}
 			return effectRecoveryBlockedPhaseResult(EffectRecoveryOutcomeProviderUnknown, imageagent.SlotEffectV3ProviderUnknown, slotProviderOutcomeUnknownCode), nil
+		}
+		if fact.Intent.UsesPlatformGRSaiProductImage() && fact.State == imageagent.GenerationSupplierFailed && fact.Settlement.State == "released" {
+			return effectRecoveryBlockedPhaseResult(EffectRecoveryOutcomeProviderUnknown, effect.Phase, imageagent.ImageProviderFailedCode), nil
 		}
 		if automaticLookup && (fact.ProviderTask.ID == "" || fact.State != imageagent.GenerationSucceeded) {
 			outcome := EffectRecoveryOutcomeProviderUnknown
@@ -178,7 +181,7 @@ func (a *Activities) lookupOriginalProviderUsage(ctx context.Context, input imag
 	if !ok {
 		return imageagent.GenerationFact{}, imageagent.ErrCommandBlocked
 	}
-	if !fact.Intent.UsesProviderUsage() || fact.ProviderTask.ID == "" || fact.TerminalProofDigest() != "" {
+	if !fact.Intent.UsesAsyncProductImage() || fact.ProviderTask.ID == "" || fact.TerminalProofDigest() != "" {
 		return fact, nil
 	}
 	if automatic {
@@ -470,11 +473,17 @@ func (a *Activities) reconcileEffectRecoveryProjection(ctx context.Context, inpu
 	if err != nil {
 		return err
 	}
-	if closure := result.Closure; updated.Slots[slotIndex].Slot.Status == imageagent.SlotStatusBlocked && closure != nil && closure.ProviderUsageProofDigest != "" {
-		// Supplier terminal evidence can arrive without changing the effect phase.
-		commitID, err = updateFingerprint("effect_recovery_provider_usage_closed", []string{commitID, closure.ProviderUsageProofDigest})
-		if err != nil {
-			return err
+	if closure := result.Closure; updated.Slots[slotIndex].Slot.Status == imageagent.SlotStatusBlocked && closure != nil {
+		proof := closure.ProviderUsageProofDigest
+		if closure.Kind == imageagent.PaidImageProviderFailedClosure {
+			proof = closure.SettlementProofDigest
+		}
+		if proof != "" {
+			// Supplier terminal evidence can arrive without changing the effect phase.
+			commitID, err = updateFingerprint("effect_recovery_provider_usage_closed", []string{commitID, proof})
+			if err != nil {
+				return err
+			}
 		}
 	}
 	candidateIDs := make([]string, 0, len(updated.Slots[slotIndex].Candidates))

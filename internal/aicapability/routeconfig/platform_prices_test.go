@@ -2,11 +2,47 @@ package routeconfig
 
 import (
 	"encoding/json"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
-	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/stretchr/testify/require"
 )
+
+func TestPlatformGRSaiImagePriceRequiresDedicatedConnectionAndOneOutputRate(t *testing.T) {
+	now := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	price := PublishedModelPrice{
+		ID: "synthetic-platform-grsai", PlatformConnectionID: aicapability.ScopedCommandID("uc-", "test", "platform", "admin", "grsai"),
+		Region: "cn", ServiceType: "image-async", Provider: "grsai", Channel: aicapability.GRSaiPlatformImageChannel,
+		Model: aicapability.GRSaiFlareProductImageModel, Currency: "CNY", UsageVersion: aicapability.GRSaiImageCountV1,
+		Image: &OfficialImagePriceScope{Width: 1024, Height: 1024, Quality: "auto"},
+		Rates: aicapability.OfficialModelRates{OutputImagePerItem: 130_000}, SourceURL: "https://grsai.ai/models",
+		VerifiedAt: now, EffectiveFrom: now, EffectiveUntil: now.Add(time.Hour),
+	}
+	snapshot, err := FreezePlatformPrices(PlatformPricesInput{Prices: []PublishedModelPrice{price}}, "synthetic-revision", nil, now)
+	require.NoError(t, err)
+	tariff, err := snapshot.Resolve(price.ID, price.Model, price.Channel, now)
+	require.NoError(t, err)
+	points, err := tariff.ReservationMicropoints(aicapability.BillableModelUsage{
+		MappingVersion: aicapability.GRSaiImageCountV1, Complete: true, OutputImageItems: 1,
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 13_000_000, points)
+
+	for _, change := range []func(*PublishedModelPrice){
+		func(p *PublishedModelPrice) { p.PlatformConnectionID = "" },
+		func(p *PublishedModelPrice) { p.Model = "gpt-image-2.6" },
+		func(p *PublishedModelPrice) { p.Currency = "USD" },
+		func(p *PublishedModelPrice) { p.Rates.InputImage = 1 },
+		func(p *PublishedModelPrice) { p.SourceURL = "https://grsai.ai:444/models" },
+		func(p *PublishedModelPrice) { p.SourceURL = "https://grsai.ai/models?" },
+	} {
+		changed := price
+		change(&changed)
+		_, err := FreezePlatformPrices(PlatformPricesInput{Prices: []PublishedModelPrice{changed}}, "synthetic-revision", nil, now)
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+}
 
 func TestDeepSeekOfficialPriceSourcesRemainExact(t *testing.T) {
 	for _, raw := range []string{"https://api-docs.deepseek.com/zh-cn/news/news260910/", "https://deepseek.com/", "https://www.deepseek.com/"} {

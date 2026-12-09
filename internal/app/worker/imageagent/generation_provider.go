@@ -57,7 +57,7 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	if err != nil {
 		return imageagent.PreparedGenerationProvider{}, err
 	}
-	if metadata.BillingMode == aicapability.ModelUsageOnly {
+	if metadata.ImageQuote().UsesAsyncProductImage() {
 		if input.ImageSet == nil || input.Artwork != nil || !input.ImageSet.Source.OwnProduct || input.TargetPlatform != "product" {
 			return imageagent.PreparedGenerationProvider{}, imageagent.ErrImageRouteChanged
 		}
@@ -224,6 +224,9 @@ func (f generationProviderFactory) resolveChannel(ctx context.Context, send bool
 		return invalid()
 	}
 	if len(choices) == 1 && choices[0] != nil {
+		if choices[0].BindingID == d.PlatformGRSaiProductImageBinding {
+			return f.resolvePlatformGRSaiProductImage(ctx, *choices[0], send)
+		}
 		if choices[0].BindingID == d.PlatformProductImageDefaultBinding {
 			return f.resolvePlatformProductImage(ctx, *choices[0], send)
 		}

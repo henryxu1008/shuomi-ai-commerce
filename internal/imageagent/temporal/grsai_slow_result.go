@@ -15,7 +15,7 @@ const (
 
 func isGRSaiImageSetSlot(set *imageagent.ImageSetPlan, slot imageagent.Slot) bool {
 	return set != nil && set.Source.OwnProduct && slot.Recipe != nil &&
-		slot.Recipe.Quote.Provider == "grsai" && slot.Recipe.Quote.UsesProviderUsage()
+		slot.Recipe.Quote.Provider == "grsai" && slot.Recipe.Quote.UsesAsyncProductImage()
 }
 
 func canPublishExistingSlot(phase imageagent.SlotEffectV3Phase) bool {

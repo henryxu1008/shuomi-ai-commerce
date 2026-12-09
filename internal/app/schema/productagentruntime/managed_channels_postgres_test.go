@@ -101,4 +101,28 @@ ADD CONSTRAINT ai_channel_registrations_template_check CHECK (template IN ('open
 	verified, err = PrepareOwnedGRSaiProductImage(ctx, f.db)
 	require.NoError(t, err)
 	require.Equal(t, "VERIFIED", verified.Outcome)
+
+	require.False(t, channelstore.PlatformGRSaiImageRegistrationEnabled(ctx, runtime))
+	platform, err := credential.NewRegistrationCommand(credential.PlatformOwner, "actor", "fourth", credential.RegistrationInput{
+		Template: credential.PlatformGRSaiImageTemplate, Name: "Platform image", APIKey: "synthetic-platform-key",
+	})
+	require.NoError(t, err)
+	_, err = channels.CreateRegistration(ctx, platform)
+	require.Error(t, err)
+	updated, err = PreparePlatformGRSaiProductImage(ctx, f.db)
+	require.NoError(t, err)
+	require.Equal(t, "UPDATED", updated.Outcome)
+	require.True(t, channelstore.PlatformGRSaiImageRegistrationEnabled(ctx, runtime))
+	platformResult, err := channels.CreateRegistration(ctx, platform)
+	require.NoError(t, err)
+	require.Equal(t, credential.PlatformGRSaiImageTemplate, platformResult.Registration.Template)
+	require.NotEqual(t, created.Registration.ConnectionID, platformResult.Registration.ConnectionID)
+	for _, want := range []credential.Registration{existing.Registration, created.Registration, toapisResult.Registration} {
+		got, err := channels.Registration(ctx, want.OrganizationID, want.ConnectionID)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	verified, err = PreparePlatformGRSaiProductImage(ctx, f.db)
+	require.NoError(t, err)
+	require.Equal(t, "VERIFIED", verified.Outcome)
 }

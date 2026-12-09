@@ -64,8 +64,10 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();localStorage.clear()});
 
-it.each(["single","multiple"])("uses the platform default and sends exact %s per-slot references in a points plan",async(mode)=>{
- const route={BindingID:"platform-product-image-default",RevisionID:digest};
+it.each(["single","multiple","platform-grsai"])("sends exact per-slot references for the %s points plan",async(mode)=>{
+ const defaultRoute={BindingID:"platform-product-image-default",RevisionID:digest};
+ const grsai=mode==="platform-grsai", multiple=mode!=="single";
+ const route=grsai?{BindingID:"platform-product-image-grsai",RevisionID:sha}:defaultRoute;
  const listingSource={...source,ContextKind:"supply"};
  const originals=[
   {id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024},
@@ -79,35 +81,41 @@ it.each(["single","multiple"])("uses the platform default and sends exact %s per
   if(url.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,source:listingSource,
    manualReplacementAvailable:false,perSlotReferencesAvailable:true,evidence:{},originals}));
   if(url.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,options:[
-   {unitVersion:"ai-micropoint-v1",model:"gpt-image-2.5-flare-2026-09-08",quality:"auto",resolution:"1024x1024",points:"10000000",route,channelName:"平台渠道",...mode==="multiple"?{maximumReferences:3}:{}},
+   {unitVersion:"ai-micropoint-v1",model:"gpt-image-2.5-flare-2026-09-08",quality:"auto",resolution:"1024x1024",points:"10000000",route:defaultRoute,channelName:"平台渠道",...multiple?{maximumReferences:3}:{}},
+   ...grsai?[{unitVersion:"ai-micropoint-v1",model:"gpt-image-2.5-flare",quality:"auto",resolution:"1024x1024",points:"13000000",route,channelName:"平台 GRSai",maximumReferences:3}]:[],
   ]}));
-  if(mode==="multiple"&&url.endsWith("/prepare")){
+  if(multiple&&url.endsWith("/prepare")){
    const request=JSON.parse(String(init?.body));
    const plan={...state.plan,Source:listingSource,Route:route,PerSlotReferences:true};
    preparations++;
    state={...state,plan,planDigest:preparations===1?sha:digest,originals:originals.map(photo=>({ID:photo.id,DisplayURL:photo.displayUrl,Width:photo.width,Height:photo.height})),
     slots:state.slots.map(slot=>{
      const pick=request.perSlot.selections.find((item:{taskId:string})=>item.taskId===slot.slotId);
-     return {...slot,recipe:{...slot.recipe,References:(pick.originalIds??[pick.originalId]).map((id:string)=>({AssetID:id}))}};
+     return {...slot,recipe:{...slot.recipe,...grsai?{Quote:{...slot.recipe.Quote,Model:"gpt-image-2.5-flare",BillingMode:"platform_points"}}:{},References:(pick.originalIds??[pick.originalId]).map((id:string)=>({AssetID:id}))}};
     })};
    return Promise.resolve(Response.json(state,{status:201}));
   }
-  if(mode==="multiple"&&url.endsWith("/confirm")){
+  if(multiple&&url.endsWith("/confirm")){
    const confirmed=projection("awaiting_final_approval",JSON.parse(String(init?.body)).actionId);
    state={...confirmed,plan:state.plan,planDigest:state.planDigest,originals:state.originals,
     slots:confirmed.slots.map((slot,i)=>({...slot,recipe:state.slots[i]!.recipe}))};
    return Promise.resolve(Response.json({runId,status:"accepted"},{status:202}));
   }
-  if(mode==="multiple"&&url.endsWith("/regenerate"))return Promise.resolve(Response.json(state,{status:201}));
+  if(multiple&&url.endsWith("/regenerate"))return Promise.resolve(Response.json(state,{status:201}));
   return real(input,init);
  });
  render(<ProductImageSetPanel kind="supply" contextId={operation}/>);
  const model=await screen.findByRole("combobox",{name:"图片模型"});
- await waitFor(()=>expect(model).toHaveValue(`${route.BindingID}/${route.RevisionID}`));
+ await waitFor(()=>expect(model).toHaveValue(`${defaultRoute.BindingID}/${defaultRoute.RevisionID}`));
+ if(grsai){
+  fireEvent.change(model,{target:{value:`${route.BindingID}/${route.RevisionID}`}});
+  expect(await screen.findByText(/每张预留 13 点/)).toBeVisible();
+  expect(model).toHaveValue(`${route.BindingID}/${route.RevisionID}`);
+ }
  const refs=await screen.findByRole("region",{name:"逐张选择参考原图"});
- const suffix=mode==="multiple"?" · 主参考":"";
+ const suffix=multiple?" · 主参考":"";
  fireEvent.change(within(refs).getByRole("combobox",{name:`商品识别主图${suffix}`}),{target:{value:"original"}});
- if(mode==="multiple"){
+ if(multiple){
   const supplement=within(refs).getByRole("combobox",{name:"添加补充参考图"});
   fireEvent.change(supplement,{target:{value:"detail"}});
   fireEvent.change(supplement,{target:{value:"angle"}});
@@ -121,11 +129,11 @@ it.each(["single","multiple"])("uses the platform default and sends exact %s per
  await waitFor(()=>{
   const post=fetch.mock.calls.find(([url,init])=>String(url).endsWith("/prepare")&&init?.method==="POST");
   expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({route,perSlot:{selections:[
-   mode==="multiple"?{taskId:"main",originalIds:["angle","original","detail"]}:{taskId:"main",originalId:"original"},
+   multiple?{taskId:"main",originalIds:["angle","original","detail"]}:{taskId:"main",originalId:"original"},
    {taskId:"detail",originalId:"detail"},
   ]}});
  });
- if(mode==="multiple"){
+ if(multiple){
   const review=await screen.findByRole("region",{name:"核对本次参考原图"});
   const card=within(review).getByRole("heading",{name:"商品识别主图"}).closest("article")!;
   expect(within(card).getAllByRole("img",{name:"本图使用的原始素材"}).map(img=>img.getAttribute("src")))

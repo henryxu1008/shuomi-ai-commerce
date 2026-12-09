@@ -218,7 +218,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		if kind != imageagent.ImageSourceListing || !source.OwnProduct {
 			filtered := make([]imageagent.ImageGenerationOption, 0, len(rows))
 			for _, row := range rows {
-				if row.UnitVersion != agentconfig.ProviderImageUsageUnit && (row.Route == nil || row.Route.BindingID != d.PlatformProductImageDefaultBinding) {
+				if row.UnitVersion != agentconfig.ProviderImageUsageUnit && (row.Route == nil || !d.IsPlatformProductImageBinding(row.Route.BindingID)) {
 					filtered = append(filtered, row)
 				}
 			}
@@ -408,7 +408,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			writeFullImageError(c, err, false)
 			return
 		}
-		platformDefault := a.platformDefaultEnabled && body.Route != nil && body.Route.BindingID == d.PlatformProductImageDefaultBinding
+		platformDefault := a.platformDefaultEnabled && body.Route != nil && d.IsPlatformProductImageBinding(body.Route.BindingID)
 		if (body.ColorImages != nil || body.PerSlot != nil && body.PerSlot.ColorOption != "") && (a.trial == nil && !platformDefault || action != "prepare") {
 			writeFullImageError(c, imageagent.ErrValidation, false)
 			return
@@ -857,7 +857,7 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 		originals = append(originals, gin.H{"ID": original.ID, "DisplayURL": imageSetOriginalDisplay(p.Plan.Set.Source, original), "Width": original.Width, "Height": original.Height})
 	}
 	response := gin.H{"runId": p.Run.ID, "status": p.Run.Status, "planRevision": p.Plan.Revision, "planDigest": prepared.PlanDigest, "quoteDigest": prepared.QuoteDigest, "images": prepared.Images, "unitVersion": "ai-micropoint-v1", "points": strconv.FormatInt(prepared.Points, 10), "settledPoints": strconv.FormatInt(settled, 10), "plan": fullImagePlanResponse{ImageSetPlan: p.Plan.Set, Source: fullImageSource(p.Plan.Set.Source)}, "slots": slots, "resultDigest": p.ResultDigest, "originals": originals, "recoverableEffects": p.RecoverableEffects, "pendingCommand": p.PendingCommand, "approvalAvailable": p.Run.Status == imageagent.RunStatusAwaitingFinalApproval && p.ResultDigest != "" && closed, "regenerationAvailable": closed && p.Plan.Set.ColorImages == nil, "block": p.Run.Block}
-	platformDefault := a.platformDefaultEnabled && p.Plan.Set.Route != nil && p.Plan.Set.Route.BindingID == d.PlatformProductImageDefaultBinding
+	platformDefault := a.platformDefaultEnabled && p.Plan.Set.Route != nil && d.IsPlatformProductImageBinding(p.Plan.Set.Route.BindingID)
 	response["colorReworkAvailable"] = (a.trial != nil || platformDefault) && closed && imageagent.ColorImageReworkParent(p)
 	if imageagent.ImageSetUsesProviderUsage(p.Plan) {
 		response["unitVersion"] = agentconfig.ProviderImageUsageUnit

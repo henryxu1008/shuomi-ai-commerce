@@ -29,7 +29,7 @@ func closeGenerationCapacity(ctx context.Context, w storagecapacity.Writer, f Ge
 	noGeneration := f.State == GenerationNoEffect
 	invalidOutput := f.State == GenerationSucceeded && (f.ProviderOutputInvalid || f.Success.ResultUnavailable == "invalid_result") &&
 		(f.Intent.UsesProviderUsage() || f.Settlement.State == "committed")
-	supplierFailed := f.Intent.UsesProviderUsage() && f.State == GenerationSupplierFailed
+	supplierFailed := f.Intent.UsesAsyncProductImage() && f.State == GenerationSupplierFailed
 	if w == nil || !noGeneration && !invalidOutput && !supplierFailed {
 		return nil
 	}

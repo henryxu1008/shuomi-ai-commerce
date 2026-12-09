@@ -3,6 +3,7 @@ package imageagent
 import "github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 
 const providerUsageUnit = agentconfig.ProviderImageUsageUnit
+const PaidImageProviderFailedClosure = "paid_provider_failed"
 
 func (c ImageSlotClosure) Valid(attempt int) bool {
 	if c.Kind == "not_dispatched" {
@@ -16,14 +17,15 @@ func (c ImageSlotClosure) Valid(attempt int) bool {
 			c.Points == 0 && c.SettlementProofDigest == "" && agentconfig.ImageDigest(c.ProviderUsageProofDigest)
 	}
 	return c.UnitVersion == "ai-micropoint-v1" && c.ProviderUsageProofDigest == "" && agentconfig.ImageDigest(c.SettlementProofDigest) &&
-		(c.Kind == "settled" && c.Points >= 0 || c.Kind == "no_generation" && c.Points == 0)
+		(c.Kind == "settled" && c.Points >= 0 || (c.Kind == "no_generation" || c.Kind == PaidImageProviderFailedClosure) && c.Points == 0)
 }
 
 func (c ImageSlotClosure) MatchesQuote(quote ImageGenerationQuote) bool {
 	if c.Kind == "not_dispatched" {
 		return true
 	}
-	return (c.UnitVersion == providerUsageUnit) == quote.UsesProviderUsage() && c.Points <= quote.Points
+	return (c.Kind != PaidImageProviderFailedClosure || quote.UsesPlatformGRSaiProductImage()) &&
+		(c.UnitVersion == providerUsageUnit) == quote.UsesProviderUsage() && c.Points <= quote.Points
 }
 
 func (c ImageSlotClosure) CandidateProof() *ImageGenerationProof {
@@ -58,12 +60,14 @@ func ImageGenerationClosure(fact GenerationFact) (*ImageSlotClosure, error) {
 		}
 		return &ImageSlotClosure{UnitVersion: providerUsageUnit, Kind: kind, IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, ProviderUsageProofDigest: fact.TerminalProofDigest()}, nil
 	}
-	if fact.Settlement == (GenerationSettlementReceipt{}) || fact.State != GenerationSucceeded && fact.State != GenerationNoEffect {
+	if fact.Settlement == (GenerationSettlementReceipt{}) || fact.State != GenerationSucceeded && !fact.ReleasesReservationWithoutOutput() {
 		return nil, ErrCommandBlocked
 	}
 	closure := &ImageSlotClosure{UnitVersion: fact.Settlement.UnitVersion, IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, SettlementProofDigest: fact.Settlement.ProofDigest}
 	if fact.State == GenerationSucceeded {
 		closure.Kind, closure.Points = "settled", fact.Settlement.Points
+	} else if fact.State == GenerationSupplierFailed {
+		closure.Kind = PaidImageProviderFailedClosure
 	} else {
 		closure.Kind = "no_generation"
 	}

@@ -355,7 +355,7 @@ function ScopedImageSetPanel({scope,imageWriteAllowed,colorGroupsAvailable,targe
      await imageSetRequest(stableScope,"approval",imageSetApprovalSchema,{runId:intent.runId,approvalId:body.actionId,signal:controller.signal});if(controller.signal.aborted)return;clearIntent();setMessage("原保存动作已由不可变批准回执核实。");return;
     }
     const slot=p.slots.find(value=>value.slotId===body.slotId&&value.attempt===body.attempt);
-    const recovered=intent.action==="recover"&&p.planRevision===body.planRevision&&slot&&["accepted","blocked","rejected"].includes(slot.status)&&slot.closure&&["settled","no_generation","provider_usage","provider_failed","provider_no_generation"].includes(slot.closure.Kind)&&!p.recoverableEffects?.some(effect=>effect.SlotID===body.slotId&&effect.Attempt===body.attempt);
+    const recovered=intent.action==="recover"&&p.planRevision===body.planRevision&&slot&&["accepted","blocked","rejected"].includes(slot.status)&&slot.closure&&["settled","no_generation","provider_usage","provider_failed","paid_provider_failed","provider_no_generation"].includes(slot.closure.Kind)&&!p.recoverableEffects?.some(effect=>effect.SlotID===body.slotId&&effect.Attempt===body.attempt);
     const confirmationObserved=["awaiting_final_approval","completed","cancelled"].includes(p.status)||["blocked","failed"].includes(p.status)&&(p.regenerationAvailable||!!p.recoverableEffects?.length);
     const confirmed=intent.action==="confirm"&&p.generationAdmitted&&p.confirmationActionId===body.actionId&&p.planRevision===body.planRevision&&p.planDigest===body.planDigest&&p.quoteDigest===body.quoteDigest&&confirmationObserved;
     const restarted=intent.action==="restart"&&p.generationAdmitted&&p.planRevision===body.planRevision&&p.planDigest===body.planDigest&&p.quoteDigest===body.quoteDigest&&!["failed","planning","awaiting_plan_approval"].includes(p.status);
@@ -860,7 +860,7 @@ function imageRunProvider(run:{slots:Array<{recipe:{Quote:{Provider?:string}}}>}
 
 function providerImageUsageLabel(run:ImageSetRun){
  if(run.providerImageCount)return `${imageRunProvider(run)} 已确认生成 ${run.providerImageCount} 张`;
- if(run.slots.every(slot=>slot.closure?.Kind==="provider_failed"))return `${imageRunProvider(run)} 确认生成失败`;
+ if(run.slots.every(slot=>slot.closure?.Kind==="provider_failed"||slot.closure?.Kind==="paid_provider_failed"))return `${imageRunProvider(run)} 确认生成失败`;
  if(run.slots.every(slot=>slot.closure?.Kind==="not_dispatched"))return `尚未提交至 ${imageRunProvider(run)}`;
  if(run.slots.every(slot=>slot.closure))return "本次已结束，未生成图片";
  if(run.status==="awaiting_plan_approval")return "等待确认生成";

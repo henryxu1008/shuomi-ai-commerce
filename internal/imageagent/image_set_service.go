@@ -114,7 +114,7 @@ type ImageSetDependencies struct {
 }
 
 func (s *Service) imageSetStartAllowed(ctx context.Context, org string, route *ImageRouteSelection, kind ImageSourceContextKind, target string) bool {
-	if route != nil && route.BindingID == d.PlatformProductImageDefaultBinding {
+	if route != nil && d.IsPlatformProductImageBinding(route.BindingID) {
 		return s.imageSets.PlatformDefaultEnabled && org != "" && kind == ImageSourceListing && target == "product"
 	}
 	return s.tenantStartAllowed(ctx, org)
@@ -355,7 +355,7 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 	if input.PerSlot == nil && input.ColorImages != nil && (!quote.UsesProviderUsage() || !input.ColorImages.Matches(resolved.ColorOptions)) {
 		return PreparedImageSet{}, ErrValidation
 	}
-	if quote.UsesProviderUsage() || quote.UsesPlatformProductImageDefault() {
+	if quote.UsesAsyncProductImage() || quote.UsesPlatformProductImageDefault() {
 		if !resolved.OwnProduct || input.ContextKind != ImageSourceListing || input.Target.Platform != "product" ||
 			len(input.SharedOriginalIDs) > 1 || len(input.CarouselOriginalIDs) > 1 || len(input.DetailOriginalIDs) > 1 {
 			return PreparedImageSet{}, ErrValidation

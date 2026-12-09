@@ -73,6 +73,8 @@ func officialPriceHost(raw, provider string) bool {
 	}
 	h := strings.ToLower(u.Hostname())
 	switch provider {
+	case "grsai":
+		return strings.EqualFold(u.Host, "grsai.ai") && u.EscapedPath() == "/models" && !u.ForceQuery && u.RawQuery == ""
 	case "openai":
 		return h == "developers.openai.com" || h == "openai.com"
 	case "google":
@@ -113,7 +115,15 @@ func FreezePlatformPrices(in PlatformPricesInput, revision string, previous *Pla
 		if p.Version != "" || !ValidFact(p.Region, 64) || !ValidFact(p.ServiceType, 64) || !ValidFact(p.ID, 64) || !ValidFact(p.Model, 128) || !ValidFact(p.Channel, 128) || !officialPriceHost(p.SourceURL, p.Provider) || !validPriceInterval(p.VerifiedAt, p.EffectiveFrom, p.EffectiveUntil, now) {
 			return out, ErrInvalid
 		}
-		if p.Channel == credential.BailianResponsesChannel {
+		if p.Channel == aicapability.GRSaiPlatformImageChannel || p.UsageVersion == aicapability.GRSaiImageCountV1 {
+			if !credential.IsRegisteredConnection(p.PlatformConnectionID) ||
+				p.Provider != "grsai" || p.Channel != aicapability.GRSaiPlatformImageChannel || p.Region != "cn" ||
+				p.Model != aicapability.GRSaiFlareProductImageModel || p.ServiceType != "image-async" ||
+				p.UsageVersion != aicapability.GRSaiImageCountV1 || p.Currency != "CNY" ||
+				p.Image == nil || p.Image.Width != 1024 || p.Image.Height != 1024 || p.Image.Quality != "auto" {
+				return out, ErrInvalid
+			}
+		} else if p.Channel == credential.BailianResponsesChannel {
 			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "qwen" ||
 				p.Model != credential.BailianResponsesModel || p.Region != credential.BailianResponsesRegion || p.Currency != "CNY" ||
 				p.ServiceType != "standard-sync" || p.Image != nil || p.UsageVersion != aicapability.ReferenceTextTotalsV1 {

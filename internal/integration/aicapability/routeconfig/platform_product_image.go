@@ -18,22 +18,45 @@ type PlatformProductImagePublishInput struct {
 }
 
 func (s *PlatformChannels) CurrentProductImageDefault(ctx context.Context) (d.Revision, error) {
+	return s.currentProductImage(ctx, false)
+}
+
+func (s *PlatformChannels) CurrentPlatformGRSaiProductImage(ctx context.Context) (d.Revision, error) {
+	return s.currentProductImage(ctx, true)
+}
+
+func productImagePublicationScope(grsai bool) d.Scope {
+	if grsai {
+		return d.PlatformGRSaiProductImageScope()
+	}
+	return d.PlatformProductImageDefaultScope()
+}
+
+func (s *PlatformChannels) currentProductImage(ctx context.Context, grsai bool) (d.Revision, error) {
 	if s == nil || s.Reader == nil {
 		return d.Revision{}, d.ErrUnavailable
 	}
-	scope := d.PlatformProductImageDefaultScope()
+	scope := productImagePublicationScope(grsai)
 	r, err := s.Reader.Current(ctx, scope)
 	if err != nil {
 		return d.Revision{}, err
 	}
 	if r.Scope != scope || r.SchemaVersion != 1 || !d.ValidFact(r.ID, 128) ||
-		r.Payload.PlatformProductImageDefault == nil || r.Payload.PlatformProductImageDefault.Validate() != nil {
+		r.Payload.PublishedProductImage(grsai) == nil || r.Payload.PublishedProductImage(grsai).Validate() != nil {
 		return d.Revision{}, d.ErrUnavailable
 	}
 	return r, nil
 }
 
 func (s *PlatformChannels) PublishProductImageDefault(ctx context.Context, actor, key string, input PlatformProductImagePublishInput) (d.Revision, error) {
+	return s.publishProductImage(ctx, actor, key, input, false)
+}
+
+func (s *PlatformChannels) PublishPlatformGRSaiProductImage(ctx context.Context, actor, key string, input PlatformProductImagePublishInput) (d.Revision, error) {
+	return s.publishProductImage(ctx, actor, key, input, true)
+}
+
+func (s *PlatformChannels) publishProductImage(ctx context.Context, actor, key string, input PlatformProductImagePublishInput, grsai bool) (d.Revision, error) {
 	if input.Default.Validate() != nil || !d.ValidFact(actor, 128) || !d.ValidFact(key, 128) || !d.ValidFact(input.ExpectedRevision, 128) {
 		return d.Revision{}, d.ErrInvalid
 	}
@@ -49,7 +72,7 @@ func (s *PlatformChannels) PublishProductImageDefault(ctx context.Context, actor
 	}
 	digest := sha256.Sum256(raw)
 	return s.Writer.Publish(ctx, d.Command{
-		Scope: d.PlatformProductImageDefaultScope(), ActorID: actor, Key: key, Fingerprint: hex.EncodeToString(digest[:]),
+		Scope: productImagePublicationScope(grsai), ActorID: actor, Key: key, Fingerprint: hex.EncodeToString(digest[:]),
 		Input: d.Input{ExpectedRevision: input.ExpectedRevision},
 	}, func(tx d.CredentialReader, revision string) (d.Payload, error) {
 		if input.Default.Enabled {
@@ -62,25 +85,40 @@ func (s *PlatformChannels) PublishProductImageDefault(ctx context.Context, actor
 			if err := locker.LockPlatformSelection(ctx, input.Default.ConnectionID); err != nil {
 				return d.Payload{}, err
 			}
-			if _, err := s.qualifyProductImageDefault(ctx, s.MaintainerOrganization, revision, input.Default); err != nil {
+			qualify := s.qualifyProductImageDefault
+			if grsai {
+				qualify = s.qualifyPlatformGRSaiProductImage
+			}
+			if _, err := qualify(ctx, s.MaintainerOrganization, revision, input.Default); err != nil {
 				return d.Payload{}, err
 			}
+		}
+		if grsai {
+			return d.Payload{PlatformGRSaiProductImage: &input.Default}, nil
 		}
 		return d.Payload{PlatformProductImageDefault: &input.Default}, nil
 	})
 }
 
 func (s *PlatformChannels) ProductImageDefaultReceipt(ctx context.Context, actor, key string) (d.Revision, error) {
+	return s.productImageReceipt(ctx, actor, key, false)
+}
+
+func (s *PlatformChannels) PlatformGRSaiProductImageReceipt(ctx context.Context, actor, key string) (d.Revision, error) {
+	return s.productImageReceipt(ctx, actor, key, true)
+}
+
+func (s *PlatformChannels) productImageReceipt(ctx context.Context, actor, key string, grsai bool) (d.Revision, error) {
 	if s == nil || s.Writer == nil {
 		return d.Revision{}, d.ErrUnavailable
 	}
-	scope := d.PlatformProductImageDefaultScope()
+	scope := productImagePublicationScope(grsai)
 	r, err := s.Writer.Receipt(ctx, scope, key)
 	if err != nil {
 		return d.Revision{}, err
 	}
-	if r.Scope != scope || r.ActorID != actor || r.Key != key || r.Payload.PlatformProductImageDefault == nil ||
-		r.Payload.PlatformProductImageDefault.Validate() != nil {
+	if r.Scope != scope || r.ActorID != actor || r.Key != key || r.Payload.PublishedProductImage(grsai) == nil ||
+		r.Payload.PublishedProductImage(grsai).Validate() != nil {
 		return d.Revision{}, d.ErrNotFound
 	}
 	return r, nil

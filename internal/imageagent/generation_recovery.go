@@ -59,7 +59,7 @@ func (r *generationRecovery) ReconcileExistingGeneration(ctx context.Context, id
 	if fact.Intent.UsesProviderUsage() {
 		return fact.State, closeGenerationCapacity(ctx, r.capacity, fact)
 	}
-	if fact.State != GenerationNoEffect && fact.State != GenerationSucceeded {
+	if !fact.ReleasesReservationWithoutOutput() && fact.State != GenerationSucceeded {
 		return fact.State, ErrRevisionConflict
 	}
 	if fact.Settlement != (GenerationSettlementReceipt{}) {

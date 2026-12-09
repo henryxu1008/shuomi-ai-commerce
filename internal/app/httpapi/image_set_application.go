@@ -73,6 +73,7 @@ type fullImageApplication struct {
 type productImagePolicies struct {
 	d.SharedCategoryReader
 	d.ProductImageDefaultReader
+	d.PlatformGRSaiProductImageReader
 }
 
 func (p productImagePolicies) ReadOwnedProductImages(ctx context.Context, org string) ([]d.OwnedProductImageOption, error) {

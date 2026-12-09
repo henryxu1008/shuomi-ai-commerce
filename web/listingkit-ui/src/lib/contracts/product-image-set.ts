@@ -38,11 +38,13 @@ const imageGenerationOptionSchema=z.strictObject({
   return option.provider==="grsai"&&option.quality==="auto"&&(option.maximumReferences??1)<=3;
  }
  return !option.provider&&option.points!=="0"&&option.quality!=="high"&&
-  (option.maximumReferences===undefined||option.route?.BindingID==="platform-product-image-default");
+  (option.route?.BindingID==="platform-product-image-grsai"
+   ? option.model==="gpt-image-2.5-flare"&&option.quality==="auto"&&(option.maximumReferences??1)<=3
+   : option.maximumReferences===undefined||option.route?.BindingID==="platform-product-image-default");
 });
-// 128 enterprise connections (up to two original models each), two default
+// 128 enterprise connections (up to two original models each), three platform or default
 // routes, and the server's sixteen additional configured models per enterprise.
-export const imageGenerationOptionsSchema=z.strictObject({contextKind:z.enum(["acquisition","supply"]),contextId:uuid,options:z.array(imageGenerationOptionSchema).min(1).max(274)});
+export const imageGenerationOptionsSchema=z.strictObject({contextKind:z.enum(["acquisition","supply"]),contextId:uuid,options:z.array(imageGenerationOptionSchema).min(1).max(275)});
 export const imageCompositionSchema=z.string().refine(value=>new TextEncoder().encode(value).length<=2048&&!/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value));
 const orderedOriginalIds=z.array(id).min(2).max(8).refine(ids=>new Set(ids).size===ids.length);
 const originalSelectionFields={originalId:id.optional(),originalIds:orderedOriginalIds.optional()};
@@ -61,7 +63,7 @@ export type ImageSetSelection=z.infer<typeof imageSetSelectionSchema>;
 const source=z.object({ContextKind:z.enum(["acquisition","supply"]),ProductID:id,OperationID:id,OriginalPublicationID:id,OriginalVersion:catalogVersionSchema,EffectiveVersion:catalogVersionSchema,ApplyReceiptID:uuid.optional()});
 const placement=z.object({Group:z.enum(["carousel","detail"]),Order:positive.max(32),VariantID:id.optional(),Color:id.optional()});
 const visibleText=z.string().min(1).refine(value=>[...value].length<=32);
-const recipe=z.object({Composition:imageCompositionSchema.optional(),Purpose:id,Background:z.string().max(1024),Language:id,Placement:placement,OfficialPlacement:officialImagePositionSchema.optional(),VisibleText:z.array(visibleText).max(2).optional(),References:z.array(z.object({AssetID:id})).min(1).max(8),Quote:z.object({Points:micropoints,Provider:id.optional(),Model:id.optional(),Quality:id.optional(),Resolution:id.optional(),ConfigurationVersion:id.optional(),PriceVersion:id.optional(),BillingMode:z.literal("usage_only").optional()}).refine(v=>v.BillingMode==="usage_only"?v.Points==="0":v.Points!=="0")});
+const recipe=z.object({Composition:imageCompositionSchema.optional(),Purpose:id,Background:z.string().max(1024),Language:id,Placement:placement,OfficialPlacement:officialImagePositionSchema.optional(),VisibleText:z.array(visibleText).max(2).optional(),References:z.array(z.object({AssetID:id})).min(1).max(8),Quote:z.object({Points:micropoints,Provider:id.optional(),Model:id.optional(),Quality:id.optional(),Resolution:id.optional(),ConfigurationVersion:id.optional(),PriceVersion:id.optional(),BillingMode:z.enum(["usage_only","platform_points"]).optional()}).refine(v=>v.BillingMode==="usage_only"?v.Points==="0":v.Points!=="0")});
 const original=z.object({ID:id,DisplayURL:originalDisplayURL,Width:integer,Height:integer});
 const status=z.enum(["planning","awaiting_plan_approval","executing","evaluating","repairing","awaiting_final_approval","blocked","completed","failed","cancelled"]);
 const releaseSummary=z.strictObject({unitVersion:aiPointUnit,releasedPoints:positiveMicropoints});

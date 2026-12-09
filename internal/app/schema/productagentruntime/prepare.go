@@ -49,6 +49,10 @@ func PreparePlatformOpenAIText(ctx context.Context, db *gorm.DB) (Result, error)
 	return prepareChannelTemplate(ctx, db, "platform-openai-text", channelstore.EnableOpenAIResponsesRegistration)
 }
 
+func PreparePlatformGRSaiProductImage(ctx context.Context, db *gorm.DB) (Result, error) {
+	return prepareChannelTemplate(ctx, db, "platform-grsai-product-image", channelstore.EnablePlatformGRSaiImageRegistration)
+}
+
 func PreparePlatformGRSaiText(ctx context.Context, db *gorm.DB) (Result, error) {
 	return prepareChannelTemplate(ctx, db, "platform-grsai-text", channelstore.EnableGRSaiResponsesRegistration)
 }

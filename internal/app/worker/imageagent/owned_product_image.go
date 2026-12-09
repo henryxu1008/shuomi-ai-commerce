@@ -89,9 +89,20 @@ func (f generationProviderFactory) readAcceptedGRSaiImage(ctx context.Context, i
 	tenant := intent.Identity.TenantID
 	if !ok || tenant == "" || identity.TenantID != tenant || identity.EffectiveOrganizationID != tenant ||
 		identity.UserID != intent.Identity.OwnerUserID || identity.EffectiveMemberID != intent.MemberID ||
-		!intent.UsesProviderUsage() || intent.Provider != "grsai" || intent.Protocol != aicapability.GRSaiProductImageProtocol ||
+		!intent.UsesAsyncProductImage() || intent.Provider != "grsai" || intent.Protocol != aicapability.GRSaiProductImageProtocol ||
 		intent.ConfiguredMaximumReferences == 0 || !aicapability.ValidProductImageTaskID(taskID) {
 		return imageagent.ProviderUsageImageResult{}, imageagent.ErrImageRouteChanged
+	}
+	if intent.UsesPlatformGRSaiProductImage() {
+		if !f.price.PlatformDefaultProductImage {
+			return imageagent.ProviderUsageImageResult{}, imageagent.ErrImageRouteChanged
+		}
+		key, err := f.platformGRSaiProductImageKey(ctx, intent.ConnectionID, intent.CredentialReference)
+		if err != nil {
+			return imageagent.ProviderUsageImageResult{}, err
+		}
+		cfg := &openai.ClientConfig{Model: intent.Model, APIKey: key, BaseURL: aicapability.GRSaiProductImageChinaBaseURL, Timeout: 25 * time.Second}
+		return (ownedProductImageTasks{Client: f.grsaiClient(cfg, true, intent.ConfiguredMaximumReferences)}).LookupProductImage(ctx, taskID)
 	}
 	options, err := f.ownedProductImageOptions(ctx, tenant)
 	if err != nil {
