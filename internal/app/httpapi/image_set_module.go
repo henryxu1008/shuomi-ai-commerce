@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -377,9 +379,20 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			writeFullImageError(c, imageagent.ErrRunNotFound, false)
 			return
 		}
-		originals := make([]gin.H, 0, len(source.Catalog.Assets))
-		for _, original := range source.Catalog.Assets {
+		ordered := source.Catalog.Assets
+		if len(source.OriginalPositions) != 0 {
+			// The asset catalog is sorted by ID for its digest; presentation follows the product gallery.
+			ordered = slices.Clone(ordered)
+			sort.SliceStable(ordered, func(i, j int) bool {
+				return source.OriginalPositions[ordered[i].ID] < source.OriginalPositions[ordered[j].ID]
+			})
+		}
+		originals := make([]gin.H, 0, len(ordered))
+		for _, original := range ordered {
 			row := gin.H{"id": original.ID, "displayUrl": imageSetOriginalDisplay(source.Source, original), "width": original.Width, "height": original.Height}
+			if position := source.OriginalPositions[original.ID]; position > 0 {
+				row["originalPosition"] = position
+			}
 			if original.ManagedProductOriginalDigest() != "" {
 				row["managed"] = true
 			}

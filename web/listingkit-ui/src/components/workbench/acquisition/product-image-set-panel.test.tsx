@@ -70,9 +70,9 @@ it.each(["single","multiple","platform-grsai"])("sends exact per-slot references
  const route=grsai?{BindingID:"platform-product-image-grsai",RevisionID:sha}:defaultRoute;
  const listingSource={...source,ContextKind:"supply"};
  const originals=[
-  {id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024},
-  {id:"detail",displayUrl:"https://images.test/detail.png",width:1024,height:1024},
-  {id:"angle",displayUrl:"https://images.test/angle.png",width:1024,height:1024},
+  {id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024,...grsai?{originalPosition:1}:{}},
+  {id:"detail",displayUrl:"https://images.test/detail.png",width:1024,height:1024,...grsai?{originalPosition:4}:{}},
+  {id:"angle",displayUrl:"https://images.test/angle.png",width:1024,height:1024,...grsai?{originalPosition:6}:{}},
  ];
  let preparations=0;
  const real=fetch.getMockImplementation()!;
@@ -122,7 +122,14 @@ it.each(["single","multiple","platform-grsai"])("sends exact per-slot references
   fireEvent.click(within(refs).getAllByRole("button",{name:"设为主参考"})[1]!);
   expect(within(refs).getByRole("combobox",{name:"商品识别主图 · 主参考"})).toHaveValue("angle");
  }
- fireEvent.change(within(refs).getByRole("combobox",{name:`细节特写${suffix}`}),{target:{value:"detail"}});
+ const detailPicker=within(refs).getByRole("combobox",{name:`细节特写${suffix}`});
+ if(grsai){
+  expect(within(detailPicker).getByRole("option",{name:/^原图 4\b/})).toHaveValue("detail");
+  expect(within(detailPicker).getByRole("option",{name:/^原图 6\b/})).toHaveValue("angle");
+  expect(within(detailPicker).queryByRole("option",{name:/^原图 2\b/})).not.toBeInTheDocument();
+ }
+ fireEvent.change(detailPicker,{target:{value:"detail"}});
+ if(grsai)expect(within(refs).getByRole("img",{name:"细节特写 · 主参考 · 原图 4"})).toHaveAttribute("src",originals[1]!.displayUrl);
  const button=screen.getByRole("button",{name:"准备整套图片计划（2 项）"});
  await waitFor(()=>expect(button).toBeEnabled());
  fireEvent.click(button);
