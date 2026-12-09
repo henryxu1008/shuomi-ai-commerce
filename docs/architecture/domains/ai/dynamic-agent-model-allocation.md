@@ -206,7 +206,7 @@
 **Independent Architecture，待独立复核。** 依据当前用户明确的「不要去做兼容」「以前做的兼容也要清理」及[直接执行的硬切](agent-authorized-budget-execution.md)。当前同一 #1862 未合并，基线 `c266def08a5ecf23f9940d3372c6704d23a8901a`。本组处理已经实查的两个旧兼容接缝。终态、已发、待核实记录及费用继续可由原 owner 查询，无改写/迁移/自动补发。
 
 - **私有文字技能旧 JSON 回退。** 当前所有模型的新 `admitTextSkill` 都使用原 Markdown 业务输出，但 `prepareFrozenTextSkill` 对非 Mini 腰档仍试旧 JSON 提示字面和摘要，再用旧 parser 开始一次新的派发。删除这个可派发备选及其已废弃生产解析入口。沿原消息、准确 Skill/资格、当前 Markdown 文本、原分配和原 Invocation。旧未发 JSON 摘要拒绝走模型，新非 Mini 的当前 Markdown 保持原可用资格及计量。原已经写入的对话内容和调用状态只读沿原记录。验证同一测试包含新 Markdown 能执行、旧 JSON 精确原摘要也无权派发、同键账本按原保留。
-- **Chat Turn 旧布局自动升级。** #1862 给 `InstallChatTurnSchema` 新增了将只承认 envelope V1 的已存在布局自动 ALTER 成接受 V1/V2 的兼容支路。删除该支路及生产中重构旧约束的常量/参数。保留原正常首次安装现行布局、权限核对以及现行布局幂等重跑。发现已有不合现行合同的布局时拒绝启用且不写表；此项不执行真实库检查、迁移、删行或实例升级。验证空白正常安装、重复同一布局、旧布局原检查和存量原记录均不被写动。当前非 Mini 的正常 `/turns` 仍主动产生 V1（包括现用百炼流程），不是可以直接删掉的单一历史读兼容；另需先把当前流程切至同等新合同，保留 [已有的计价、权限与旧已发](agent-authorized-budget-execution.md) 不变量，再移除它的旧执行支路。采购/项目/模型平台及数据库实际操作不在本组。
+- **Chat Turn 结构演进。** 服务启动与请求处理不升级数据库。用户后续批准原 owner 在显式 `--chat-turn-only` 操作中，仅对完全匹配的现行 V1 布局替换唯一输入 CHECK，见[结构升级专项设计](chat-turn-v1-v2-schema-upgrade.md)。异常布局继续停止，已发及待核实沿[原计价、权限与恢复边界](agent-authorized-budget-execution.md)。仍由正常入口写出的 V1 按各用途当前执行合同处理，此安装动作不新增旧未发送任务的派发资格。
 
 
 ### 已废弃的兼容清理 · 私有技能旧布局

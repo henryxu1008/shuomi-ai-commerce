@@ -13,7 +13,7 @@
 
 ### 有界安装与开启
 
-复用现有试用环境、当前企业连接、有效资费与 owner，保持其他模块配置。`aiWorkbench.chatTurnsEnabled` 默认关闭。已有当前 schema 由原 Workbench owner 显式执行以下操作；它仅增加父消息与原技能草稿的关联字段及限定权限，不改写已有业务行：
+复用现有试用环境、当前企业连接、有效资费与 owner，保持其他模块配置。`aiWorkbench.chatTurnsEnabled` 默认关闭。复用原 Workbench owner 显式执行以下操作。已完整安装的 V1 布局只替换一项输入约束，现行布局校验后直接返回。原首次安装继续增加 Chat 关联及权限。各分支保留已有业务行。升级前按[切换与恢复约定](../../architecture/domains/ai/chat-turn-v1-v2-schema-upgrade.md#切换与验收)停止受影响的新写入，并保留已发请求的原查询入口。
 
 ```powershell
 $env:AI_WORKBENCH_SCHEMA_DSN = '<private owner DSN>'

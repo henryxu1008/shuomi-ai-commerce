@@ -27,7 +27,10 @@ func (s *Store) CanChatTurns(ctx context.Context) bool {
 	if s == nil || s.db == nil || ctx == nil {
 		return false
 	}
-	db := s.db.WithContext(ctx)
+	return canChatTurnLayout(s.db.WithContext(ctx), chatTurnInputConstraint)
+}
+
+func canChatTurnLayout(db *gorm.DB, inputConstraint string) bool {
 	version, err := chatTurnLayout(db)
 	if err != nil || version != 1 {
 		return false
@@ -36,5 +39,5 @@ func (s *Store) CanChatTurns(ctx context.Context) bool {
 	if db.Raw(`SELECT count(*) FROM pg_attribute WHERE attnum>0 AND NOT attisdropped AND NOT attnotnull AND ((attrelid='ai_workbench.commands'::regclass AND ((attname='turn_input' AND atttypid='jsonb'::regtype) OR (attname='tool_state' AND atttypid='text'::regtype) OR (attname='tool_key' AND atttypid='uuid'::regtype))) OR (attrelid='ai_workbench.messages'::regclass AND attname='turn_key' AND atttypid='uuid'::regtype))`).Scan(&columns).Error != nil || columns != 4 {
 		return false
 	}
-	return verifyChatTurnConstraints(db)
+	return verifyChatTurnConstraints(db, inputConstraint)
 }

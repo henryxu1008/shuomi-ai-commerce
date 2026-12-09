@@ -30,18 +30,32 @@ ALTER TABLE ai_workbench.commands DROP CONSTRAINT IF EXISTS commands_check; ALTE
         AND (operation <> 'chat_intent_route' OR route_commit_deadline IS NOT NULL OR (state='FAILED_BEFORE_DISPATCH' AND planner_model_profile IS NULL AND planner_input_hash IS NULL AND planner_started_at IS NULL AND planner_deadline IS NULL AND assistant_message_id IS NOT NULL))
         OR (operation = 'chat_store_overview' AND state = 'COMPLETE' AND member_id IS NOT NULL AND user_message_id IS NOT NULL AND source_sequence IS NOT NULL AND assistant_message_id IS NOT NULL AND planner_invocation_id IS NULL AND planner_input_hash IS NULL AND planner_model_profile IS NULL AND route_result = 'STORE_OVERVIEW'));`
 
-func InstallChatTurnSchema(ctx context.Context, db *gorm.DB, role string) error {
-	if ctx == nil || db == nil || db.Dialector.Name() != "postgres" || role != "ai_workbench_runtime" {
+// ChatTurnTarget identifies the approved database from the server's own view.
+type ChatTurnTarget struct {
+	Database string
+	Address  string
+	Port     int
+}
+
+func InstallChatTurnSchema(ctx context.Context, db *gorm.DB, role string, target ChatTurnTarget) error {
+	if ctx == nil || db == nil || db.Dialector.Name() != "postgres" || role != "ai_workbench_runtime" || target.Database == "" || target.Address == "" || target.Port < 1 || target.Port > 65535 {
 		return aiworkbench.ErrInvalid
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var approved bool
+		if err := tx.Raw(`SELECT COALESCE(current_database()=? AND host(inet_server_addr())=? AND inet_server_port()=?
+		    AND current_user<>? AND pg_has_role(current_user, relowner, 'USAGE'), false)
+		    FROM pg_class WHERE oid=to_regclass('ai_workbench.commands')`,
+			target.Database, target.Address, target.Port, role).Scan(&approved).Error; err != nil || !approved {
+			return fmt.Errorf("chat turn target or owner: %w", aiworkbench.ErrInvalid)
+		}
 		if err := tx.Exec("SET LOCAL lock_timeout='5s'").Error; err != nil {
 			return err
 		}
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':workbench-chat-turn-schema',0))").Error; err != nil {
 			return err
 		}
-		if err := validateBoundedWorkbenchPrivileges(tx, role); err != nil {
+		if err := validateChatTurnRuntimeRole(tx, role); err != nil {
 			return err
 		}
 		layout, err := chatTurnLayout(tx)
@@ -49,10 +63,7 @@ func InstallChatTurnSchema(ctx context.Context, db *gorm.DB, role string) error 
 			return err
 		}
 		if layout == 1 {
-			if !(&Store{db: tx}).CanChatTurns(ctx) {
-				return aiworkbench.ErrUnavailable
-			}
-			return nil
+			return installExistingChatTurnLayout(tx, role)
 		}
 		for _, check := range []struct{ Table, Name, Definition string }{
 			{"messages", "messages_message_kind_check", `CHECK ((message_kind = ANY (ARRAY['TEXT'::text, 'STORE_OVERVIEW_REF'::text])))`},
@@ -82,4 +93,87 @@ func InstallChatTurnSchema(ctx context.Context, db *gorm.DB, role string) error 
 		}
 		return nil
 	})
+}
+
+func validateChatTurnRuntimeRole(tx *gorm.DB, role string) error {
+	if err := validateRuntimeRoleIdentity(tx, role); err != nil {
+		return err
+	}
+	member, err := hasRoleMembership(tx, role)
+	if err != nil || member {
+		return aiworkbench.ErrInvalid
+	}
+	return validateBoundedWorkbenchPrivileges(tx, role)
+}
+
+func installExistingChatTurnLayout(tx *gorm.DB, role string) error {
+	if canChatTurnLayout(tx, chatTurnInputConstraint) {
+		return verifyChatTurnUpgradeBoundary(tx)
+	}
+	if !canChatTurnLayout(tx, chatTurnV1InputConstraint) {
+		return aiworkbench.ErrUnavailable
+	}
+	// Keep the constraint validation and related catalog/ACL checks on the
+	// same locked layout. Do not lock inheriting relations or rewrite data.
+	for _, lock := range []string{
+		"LOCK TABLE ONLY ai_workbench.commands IN ACCESS EXCLUSIVE MODE",
+		"LOCK TABLE ONLY ai_workbench.messages, ONLY ai_workbench.skill_authoring_drafts IN SHARE UPDATE EXCLUSIVE MODE",
+	} {
+		if err := tx.Exec(lock).Error; err != nil {
+			return err
+		}
+	}
+	if !canChatTurnLayout(tx, chatTurnV1InputConstraint) {
+		return aiworkbench.ErrUnavailable
+	}
+	if err := verifyChatTurnUpgradeBoundary(tx); err != nil {
+		return err
+	}
+	if err := validateChatTurnRuntimeRole(tx, role); err != nil {
+		return err
+	}
+	if err := tx.Exec(`ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check,
+		ADD CONSTRAINT commands_turn_input_check ` + chatTurnInputConstraint).Error; err != nil {
+		return err
+	}
+	if !canChatTurnLayout(tx, chatTurnInputConstraint) {
+		return aiworkbench.ErrUnavailable
+	}
+	if err := verifyChatTurnUpgradeBoundary(tx); err != nil {
+		return err
+	}
+	return validateChatTurnRuntimeRole(tx, role)
+}
+
+func verifyChatTurnUpgradeBoundary(tx *gorm.DB) error {
+	var exact bool
+	if err := tx.Raw(`SELECT (SELECT count(DISTINCT pg_get_constraintdef(c.oid))=2
+	    FROM pg_constraint c JOIN pg_index i ON i.indexrelid=c.conindid
+	    WHERE c.conrelid='ai_workbench.commands'::regclass AND c.contype='u'
+	      AND c.convalidated AND NOT c.condeferrable AND i.indisvalid AND i.indisready
+	      AND pg_get_constraintdef(c.oid) IN (
+	        'UNIQUE (organization_id, actor_id, conversation_id, idempotency_key)',
+	        'UNIQUE (organization_id, actor_id, conversation_id, tool_key)'))
+	  AND NOT EXISTS (
+	    SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey)
+	    WHERE c.contype='c' AND (
+	      (c.conrelid='ai_workbench.commands'::regclass
+	        AND a.attname IN ('turn_input','tool_state','tool_key')
+	        AND c.conname NOT IN ('commands_turn_input_check','commands_tool_state_check','ai_workbench_turn_tool','ai_workbench_command_shape'))
+	      OR (c.conrelid='ai_workbench.messages'::regclass
+	        AND a.attname='turn_key' AND c.conname<>'ai_workbench_message_presentation')))
+	  AND NOT EXISTS (
+	    SELECT 1 FROM pg_inherits
+	    WHERE inhrelid IN ('ai_workbench.commands'::regclass,'ai_workbench.messages'::regclass,'ai_workbench.skill_authoring_drafts'::regclass)
+	       OR inhparent IN ('ai_workbench.commands'::regclass,'ai_workbench.messages'::regclass,'ai_workbench.skill_authoring_drafts'::regclass))
+	  AND NOT EXISTS (
+	    SELECT 1 FROM pg_attribute WHERE NOT attisdropped AND (atthasdef OR attgenerated<>'' OR attidentity<>'')
+	    AND ((attrelid='ai_workbench.commands'::regclass AND attname IN ('turn_input','tool_state','tool_key'))
+	      OR (attrelid='ai_workbench.messages'::regclass AND attname='turn_key')))`).Scan(&exact).Error; err != nil {
+		return err
+	}
+	if !exact {
+		return aiworkbench.ErrUnavailable
+	}
+	return nil
 }

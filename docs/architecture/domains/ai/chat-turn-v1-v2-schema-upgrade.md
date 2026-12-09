@@ -1,6 +1,6 @@
 # Chat Turn 的 V1 到 V1/V2 约束升级
 
-**Design Basis · Independent Architecture · NOT_READY。** 设计基线 `6d51e9acfe5d98739ddcb3a97405e947d1b461b0`。依据 [#1781 已确认的 P0 范围](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781#issuecomment-7550343470)、[当前系统边界](../../../product/greenfield-no-legacy-migration.md)和[原 Chat Turn 冻结与预算合同](dynamic-agent-model-allocation.md)。只恢复原显式安装入口对当前系统一个准确旧约束的升级能力。原文「已安装的 V1 约束原样拒发」由此设计替代的唯一范围是经明确批准的 owner 安装操作。运行服务不自动升级。
+**Design Basis · Independent Architecture · IMPLEMENTATION_READY。独立复核绑定设计提交 `54a82c6e7bd5c9a574966a329a7bf33cf86c6679` 和 blob `4a16ea8dcdfb7c790d674646c55f6902f139ec1d`，准入见 #1781。** 设计基线 `6d51e9acfe5d98739ddcb3a97405e947d1b461b0`。依据 [#1781 已确认的 P0 范围](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781#issuecomment-7550343470)、[当前系统边界](../../../product/greenfield-no-legacy-migration.md)和[原 Chat Turn 冻结与预算合同](dynamic-agent-model-allocation.md)。只恢复原显式安装入口对当前系统一个准确旧约束的升级能力。原文「已安装的 V1 约束原样拒发」由此设计替代的唯一范围是经明确批准的 owner 安装操作。运行服务不自动升级。
 
 ## 结果、边界与复用
 
@@ -10,8 +10,8 @@
 
 ## 安装分支和原子验证
 
-- 执行 owner 命令必须指定准确的数据库名、数据库端实际地址与端口及 `ai_workbench_runtime`。目标读回和安装固定在同一物理会话使用现有 GORM 连接能力。运行角色不能执行 owner 操作。继续使用有界命令超时、5 秒锁等待上限和按数据库命名的原事务级 advisory lock。复用原有受限 ACL 与 runtime 角色身份检查，异常时拒绝。
-- 未安装的已知当前基础布局按原首次安装处理。已完整符合现行 V1/V2 布局且权限正确时原样返回，不修改数据库。其余情况只有原验证覆盖的四列定义、完整启用/已验证约束和运行权限均匹配，且唯一差别为 `commands_turn_input_check` 等于已知 V1 定义时，才进入升级。拒绝其他同名定义、缺约束、未验证/失效触发器，以及作用于 Chat Turn 版本列的附加 CHECK。运行时 `CanChatTurns` 始终只按当前完整 V1/V2 定义判定。
+- 执行 owner 命令必须指定准确的数据库名、数据库端实际地址与端口及 `ai_workbench_runtime`。数据库目标及有效 owner 由执行 DDL 的同一事务核验。运行角色不能执行 owner 操作。继续使用有界命令超时、5 秒锁等待上限和按数据库命名的原事务级 advisory lock。复用原有受限 ACL 与 runtime 角色身份检查，异常时拒绝。
+- 未安装的已知当前基础布局按原首次安装处理。已完整符合现行 V1/V2 布局且权限正确时原样返回，不修改数据库。其余情况只有原验证覆盖的四列定义、完整启用且已验证的约束、原请求与工具唯一键和运行权限均匹配，且唯一差别为 `commands_turn_input_check` 等于已知 V1 定义时，才进入升级。拒绝其他同名定义、缺约束、未验证/失效触发器，以及作用于 Chat Turn 版本列的附加 CHECK。运行时 `CanChatTurns` 始终只按当前完整 V1/V2 定义判定。
 - 对候选命令表取得排他锁，关联消息和草稿表取得阻止并发 DDL 的锁，在锁内重核旧布局和 ACL。用一个现有 owner 事务替换唯一 CHECK，沿当前表达式和 98304 字节限制，直接验证整表，无 `NOT VALID` 延迟。SQL NULL 仍可保存。缺少 `version` 或 JSON null 的旧对象会因当前 `IS TRUE` 校验失败而回滚，不修数据、不丢行。DDL 后复查全部现行约束、结构、权限。锁超时、数据或任一验证失败回滚原约束。没有表重写、业务 DML、DDL 之外的外部动作或 schema owner 变更。
 - 两次协作安装由原 advisory lock 序列化。第一次成功后第二次走当前布局校验；连接/提交确认丢失后，按原入口在同一已批准目标重跑能确认安装结果。两个版本的原请求身份、状态、用量和已发恢复仍由原 owner 读取。
 
