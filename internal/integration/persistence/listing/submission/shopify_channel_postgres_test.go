@@ -216,12 +216,20 @@ func TestPostgresShopifyChannelRetainsBothOriginalAttempts(t *testing.T) {
 	require.NoError(t, err)
 	confirmation := query
 	confirmation.PreviewHash, confirmation.ExpiresAt = preview.PreviewHash, preview.ExpiresAt
-	key := uuid.NewString()
+	secondPreview, err := service.Preview(ctx, scope, query)
+	require.NoError(t, err)
+	secondConfirmation := query
+	secondConfirmation.PreviewHash, secondConfirmation.ExpiresAt = secondPreview.PreviewHash, secondPreview.ExpiresAt
+	require.NotEqual(t, confirmation.PreviewHash, secondConfirmation.PreviewHash)
+	key, secondKey := uuid.NewString(), uuid.NewString()
 	var requests sync.WaitGroup
 	results := make(chan error, 2)
-	for _, requestKey := range []string{key, uuid.NewString()} {
+	for _, request := range []struct {
+		key string
+		in  listingapp.ShopifyChannelInput
+	}{{key, confirmation}, {secondKey, secondConfirmation}} {
 		requests.Go(func() {
-			_, err := service.Confirm(ctx, scope, requestKey, confirmation)
+			_, err := service.Confirm(ctx, scope, request.key, request.in)
 			results <- err
 		})
 	}
@@ -235,15 +243,19 @@ func TestPostgresShopifyChannelRetainsBothOriginalAttempts(t *testing.T) {
 	require.Equal(t, submission.ExecutionOutcomeUnknown, step.Activation)
 	require.Empty(t, step.Publication)
 	require.Equal(t, []int{1, 1, 0}, []int{shop.drafts, shop.activates, shop.publishes})
-	_, err = service.Confirm(ctx, scope, uuid.NewString(), confirmation)
+	_, err = service.Confirm(ctx, scope, secondKey, secondConfirmation)
 	require.NoError(t, err)
+	_, err = service.Confirm(ctx, scope, secondKey, confirmation)
+	require.ErrorIs(t, err, record.ErrConflict, "the second request still rejects a different confirmation payload")
 	require.Equal(t, 1, shop.activates)
 	shop.revealActivation = true
 	step, err = service.Result(ctx, scope, query, preview.PublicationID)
 	require.NoError(t, err)
 	require.True(t, step.CanContinue)
+	require.NotNil(t, step.Continuation)
+	require.Contains(t, []string{confirmation.PreviewHash, secondConfirmation.PreviewHash}, step.Continuation.PreviewHash)
 	require.Equal(t, 0, shop.publishes)
-	step, err = service.Confirm(ctx, scope, key, confirmation)
+	step, err = service.Confirm(ctx, scope, uuid.NewString(), *step.Continuation)
 	require.NoError(t, err)
 	require.Equal(t, submission.ExecutionOutcomeUnknown, step.Publication)
 	require.True(t, step.Active)
@@ -267,6 +279,13 @@ func TestPostgresShopifyChannelRetainsBothOriginalAttempts(t *testing.T) {
 	step, err = reopened.Confirm(ctx, scope, key, confirmation)
 	require.NoError(t, err)
 	require.True(t, step.Published)
+	step, err = reopened.Confirm(ctx, scope, secondKey, secondConfirmation)
+	require.NoError(t, err)
+	require.True(t, step.Published)
+	other := scope
+	other.ActorID, other.MemberID = "other-actor", "other-member"
+	_, err = reopened.Result(ctx, other, query, preview.PublicationID)
+	require.Error(t, err, "another member cannot read the original release")
 	require.Equal(t, []int{1, 1, 1}, []int{shop.drafts, shop.activates, shop.publishes})
 	shop.binding.ConnectionRevision++
 	step, err = reopened.Result(ctx, scope, query, preview.PublicationID)

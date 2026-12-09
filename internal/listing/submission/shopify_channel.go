@@ -228,6 +228,30 @@ func ShopifyChannelRequestKey(key string) string {
 	return "shopify-command-" + digestExecutionParts(key)
 }
 
+// ShopifyChannelRequestMatchesRoot verifies the separately confirmed preview
+// and compares its frozen release with the canonical release for the draft.
+func ShopifyChannelRequestMatchesRoot(request, root OfficialIntent) bool {
+	if request.Kind != ShopifyRequestKind || root.Kind != ShopifyReleaseKind ||
+		ValidateOfficialIntent(request) != nil || ValidateOfficialIntent(root) != nil ||
+		request.Owner != root.Owner || request.Target != root.Target || request.Binding != root.Binding ||
+		request.RecordID != root.RecordID || request.RecordHash != root.RecordHash || request.Source != root.Source {
+		return false
+	}
+	preview := *request.ShopifyChannel
+	parentHash := preview.ParentHash
+	preview.ParentHash, preview.RequestKey = "", ""
+	proposed := request
+	proposed.Kind, proposed.Key, proposed.ShopifyChannel = ShopifyReleaseKind, root.Key, &preview
+	if OfficialIntentInputHash(proposed) != parentHash {
+		return false
+	}
+	// Two previews may have different expiry times and therefore different
+	// hashes. Every other part of the original authorization remains fixed.
+	preview.PreviewHash = root.ShopifyChannel.PreviewHash
+	preview.ConfirmationUntil = root.ShopifyChannel.ConfirmationUntil
+	return preview == *root.ShopifyChannel
+}
+
 func PrepareShopifyChannelRequest(ctx context.Context, proof preparation.AuthorizedSource, root OfficialIntent, key string) (OfficialIntentCommit, error) {
 	owner, source, _, err := proof.Read(ctx)
 	if err != nil || ValidateOfficialIntent(root) != nil || root.Kind != ShopifyReleaseKind ||
