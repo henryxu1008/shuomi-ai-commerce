@@ -2358,3 +2358,24 @@ it.each([{activation:"ENABLED",disabled:false},{activation:"NOT_ENABLED",disable
   expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
  }
 );
+
+it("keeps reading an original own-product task when the member loses settings access",async()=>{
+ calls.context.permissions=["listingkit.image_agent.read"];
+ const listingSource={...source,ContextKind:"supply"};
+ const scope={contextKind:"supply",contextId:operation};
+ const original=projection("completed",operation);
+ const real=fetch.getMockImplementation()!;
+ fetch.mockImplementation((input,init)=>{
+  const path=new URL(String(input),"https://app.test").pathname;
+  if(path.endsWith("/member-settings"))return Promise.resolve(Response.json({code:"FORBIDDEN"},{status:403}));
+  if(path.endsWith("/images/sources"))return Promise.resolve(Response.json({...scope,source:listingSource,
+   manualReplacementAvailable:false,evidence:{},originals:[]}));
+  if(path.endsWith(`/runs/${runId}`))return Promise.resolve(Response.json({...original,plan:{...original.plan,Source:listingSource}}));
+  return real(input,init);
+ });
+ render(<ProductImageSetPanel kind="supply" contextId={operation} ownProduct initialRunId={runId}/>);
+ expect(await screen.findByText("本次批准已保存为正式商品素材。")).toBeInTheDocument();
+ expect(fetch.mock.calls.some(([url])=>String(url).endsWith(`/runs/${runId}`))).toBe(true);
+ expect(fetch.mock.calls.some(([url])=>String(url).includes("/member-templates")||String(url).endsWith("/model-options"))).toBe(false);
+ expect(screen.queryByRole("button",{name:/确认生成/})).not.toBeInTheDocument();
+});

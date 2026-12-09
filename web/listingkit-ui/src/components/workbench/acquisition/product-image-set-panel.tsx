@@ -270,7 +270,11 @@ function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvai
      setMemberSettings(undefined);
     }
     const request={signal:controller.signal,query:settingsQuery};
-    const currentSettings=memberRead?await imageSetRequest(stableScope,"member-settings",imageMemberSettingsSchema,request):undefined;
+    let currentSettings:z.infer<typeof imageMemberSettingsSchema>|undefined;
+    if(memberRead){
+     try{currentSettings=await imageSetRequest(stableScope,"member-settings",imageMemberSettingsSchema,request)}
+     catch(e){if(!controller.signal.aborted)fail(e)}
+    }
     if(controller.signal.aborted)return;
     const agent=memberRead?undefined:await configurationRequest(stableScope,"product.image.agent",catalogEntrySchema,{signal:controller.signal});
     if(controller.signal.aborted)return;
