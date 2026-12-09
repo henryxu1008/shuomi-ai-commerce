@@ -40,10 +40,10 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
   const [product,setProduct] = useState<CollectionItem>();
   const [preparations,setPreparations] = useState<SupplyPreparation[]>([]);
   const [selectedPreparation,setPreparation] = useState("");
-  const [sources,setSources] = useState<SupplySourceDetail[]>([]);
+  const [sourceList,setSourceList] = useState<{preparation:string;items:SupplySourceDetail[]}>();
+  const sources = sourceList?.preparation===selectedPreparation ? sourceList.items : [];
   const [original,setOriginal] = useState<SupplyPublication>();
-  const [source,setSource] = useState<SupplySourceDetail>();
-  const [target,setTarget] = useState<ShopifySupplyTarget>();
+  const [details,setDetails] = useState<{sourceId:string;storeId:string;refresh:number;source:SupplySourceDetail;target?:ShopifySupplyTarget}>();
   const [editingTarget,setEditingTarget] = useState(false);
   const [draftPreview,setDraftPreview] = useState<UploadPlanPreview>();
   const [channelPreview,setChannelPreview] = useState<z.infer<typeof shopifyChannelPreview>>();
@@ -62,9 +62,11 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
 
   useEffect(()=>{
     const controller = new AbortController();
-    void read(controller.signal).catch(()=>{if (!controller.signal.aborted) setError("暂时无法读取这条消息的刊登资料。");});
+    void requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal:controller.signal})
+      .then(result=>{if (!controller.signal.aborted) setView(result.bound?result:null);})
+      .catch(()=>{if (!controller.signal.aborted) setError("暂时无法读取这条消息的刊登资料。");});
     return ()=>{controller.abort();pending.current?.abort();};
-  },[read]);
+  },[path,scope]);
 
   const choosing = view===null;
   useEffect(()=>{
@@ -86,19 +88,20 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
   },[scope,selectionOpen]);
 
   useEffect(()=>{
-    setSources([]);setOriginal(undefined);
     if (!selectedPreparation) return;
     const controller = new AbortController();
     void listSupplySources(scope,selectedPreparation,{limit:50},controller.signal).then(result=>
       Promise.all(result.items.filter(item=>item.source.kind==="own").map(item=>readSupplySource(scope,item.id,controller.signal))))
-      .then(values=>{if (!controller.signal.aborted) setSources(values);})
+      .then(values=>{if (!controller.signal.aborted) setSourceList({preparation:selectedPreparation,items:values});})
       .catch(()=>{if (!controller.signal.aborted) setError("暂时无法读取已有刊登的商品。");});
     return ()=>controller.abort();
-  },[scope,selectedPreparation,storeId]);
+  },[scope,selectedPreparation]);
 
   const currentSource = view?.sourceId, currentStore = view?.storeId;
+  const currentDetails = details?.sourceId===currentSource && details?.storeId===currentStore &&
+    details?.refresh===refresh ? details : undefined;
+  const source = currentDetails?.source, target = currentDetails?.target;
   useEffect(()=>{
-    setSource(undefined);setTarget(undefined);
     if (!currentSource || !currentStore) return;
     const controller = new AbortController();
     void Promise.all([
@@ -109,7 +112,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
       }),
     ]).then(([next,saved])=>{
       if (controller.signal.aborted) return;
-      setSource(next);setTarget(saved&&"shopify" in saved?saved:undefined);
+      setDetails({sourceId:currentSource,storeId:currentStore,refresh,source:next,target:saved&&"shopify" in saved?saved:undefined});
     }).catch(()=>{if (!controller.signal.aborted) setError("暂时无法读取商品资料和价格。");});
     return ()=>controller.abort();
   },[scope,currentSource,currentStore,refresh]);
@@ -182,7 +185,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
         <details onToggle={event=>setSelectionOpen(event.currentTarget.open)}>
           <summary>继续已有刊登或 Shopify 草稿</summary>
           <label className="grid gap-1">已有刊登
-            <Select value={selectedPreparation} disabled={!storeId||busy} onChange={event=>setPreparation(event.target.value)}>
+            <Select value={selectedPreparation} disabled={!storeId||busy} onChange={event=>{setPreparation(event.target.value);setOriginal(undefined);}}>
               <option value="">选择已有刊登</option>{preparations.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
             </Select>
           </label>
