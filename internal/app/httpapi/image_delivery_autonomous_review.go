@@ -73,14 +73,12 @@ func (m fullImageModule) handleAutonomousImageTask(c *gin.Context, ctx context.C
 	}
 	if action == "delivery-task-review" {
 		actual := len(view.Plan.Slots)
-		partial := actual < intent.Input.Count
-		if actual == 0 || len(body.PreviewDigests) != actual || (partial != body.AcceptPartial) ||
-			(!partial && view.Progress != "ready") || (partial && view.Progress != "attention" && view.Progress != "generating") {
+		if body.AcceptPartial || actual != intent.Input.Count || len(body.PreviewDigests) != actual || view.Progress != "ready" {
 			writeDeliveryError(c, asset.ErrDeliveryInput)
 			return
 		}
 		selection := asset.DeliverySelection{Source: intent.Input.Source, Slots: view.Plan.Slots, Spec: asset.ImageDeliveryBatchSpec}
-		review, err := r.prepareMixedImageReview(ctx, intent.Autonomous.Goals, source, selection, body.PreviewDigests, partial)
+		review, err := r.prepareMixedImageReview(ctx, intent.Autonomous.Goals, source, selection, body.PreviewDigests, false)
 		if err == nil {
 			review, err = store.BindMixedImageReview(ctx, task, review)
 		}

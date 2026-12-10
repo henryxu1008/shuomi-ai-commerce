@@ -312,18 +312,19 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     setError("");
     setBatchDraft((current) => current.length > 0 ? current : [blankSlot(nextSlot.current++)]);
     setAutonomous(undefined);
+    setImageTaskId(undefined);
+    setReviewRecorded(false);
+    setReviewChanged(false);
+    setSubmittedReview(false);
     setManual(true);
   }
 
   function confirm() {
     const previewsToReview = previews.map((preview) => preview.digest);
-    const acceptPartial = Boolean(autonomous && previewsToReview.length < autonomous.plan.requested);
     if (imageTaskId) {
       void execute(async (signal) => {
         setSubmittedReview(true);
-        const result = acceptPartial ? await confirmDeliveryTask(scope, imageTaskId, source, signal, previewsToReview, true)
-          : await confirmDeliveryTask(scope, imageTaskId, source, signal, previewsToReview);
-        await showTask(result, signal);
+        await showTask(await confirmDeliveryTask(scope, imageTaskId, source, signal, previewsToReview), signal);
       });
       return;
     }
@@ -455,9 +456,6 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
         </div>
         {autonomous.progress === "ready" && canWrite && reviewedCount === autonomous.plan.requested &&
           <Button disabled={busy} onClick={confirm}>审核通过并准备下载</Button>}
-        {(autonomous.progress === "generating" || autonomous.progress === "attention") && canWrite &&
-          reviewedCount > 0 && reviewedCount === autonomous.plan.slots.length && reviewedCount < autonomous.plan.requested &&
-          <Button variant="outline" disabled={busy} onClick={confirm}>确认仅交付这 {reviewedCount} 张</Button>}
       </div>}
       {!autonomous && canWrite && !receipt && (!guided || requestedCount !== undefined) && <div className="grid gap-4 lg:grid-cols-3">
         {draft.map((row, index) => {

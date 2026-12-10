@@ -197,7 +197,8 @@ it("authorizes one shared image budget and reviews original and generated images
   const plan = { requested: 2, slots: [{ material, edit: { operation: "pad" } },
     { material: fill, edit: { operation: "direct" } }] };
   const task = { taskId, source, contextId: scope.contextId, plan, reviewRecorded: false };
-  api.startDeliveryTask.mockResolvedValue({ ...task, progress: "ready" });
+  api.startDeliveryTask.mockResolvedValue({ ...task, progress: "generating", plan: { ...plan, slots: plan.slots.slice(0, 1) } });
+  api.advanceDeliveryTask.mockResolvedValue({ ...task, progress: "ready" });
   const digests = ["a".repeat(64), "b".repeat(64)];
   api.previewDeliveryImage.mockImplementation(async (_scope, request) => ({ blob: new Blob(["png"]), digest: digests[request.slot] }));
   api.confirmDeliveryTask.mockResolvedValue({ ...task, progress: "reviewed", reviewRecorded: true,
@@ -211,12 +212,15 @@ it("authorizes one shared image budget and reviews original and generated images
   fireEvent.change(screen.getByRole("spinbutton", { name: "图片张数" }), { target: { value: "2" } });
   fireEvent.change(screen.getByRole("spinbutton", { name: "AI 点数上限" }), { target: { value: "17" } });
   fireEvent.click(screen.getByRole("button", { name: "授权并准备图片" }));
-  await screen.findByText("第 2 张 · 补图");
+  await screen.findByText("第 1 张 · 原图");
+  expect(screen.queryByRole("button", { name: "确认仅交付这 1 张" })).not.toBeInTheDocument();
+  expect(api.confirmDeliveryTask).not.toHaveBeenCalled();
+  await screen.findByText("第 2 张 · 补图", undefined, { timeout: 4500 });
   expect(screen.getByText("第 1 张 · 原图")).toBeVisible();
   expect(api.startDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, {
     source, basis: "originals", count: 2, taskKey: expect.any(String), consent: { maximumMicropoints: "17000000" },
   }, expect.any(AbortSignal));
-  expect(api.previewDeliveryImage).toHaveBeenCalledTimes(2);
+  expect(api.previewDeliveryImage).toHaveBeenCalledTimes(3);
   fireEvent.click(screen.getByRole("button", { name: "审核通过并准备下载" }));
   expect(await screen.findByRole("button", { name: "下载 2 张图片" })).toBeVisible();
   expect(api.confirmDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, taskId, source, expect.any(AbortSignal), digests);
