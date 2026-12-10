@@ -21,8 +21,14 @@ it("marks the current customization page and offers the existing form and progre
     expect(nav().getByRole("link", { name: "定制介绍" })).toHaveAttribute("aria-current", "page");
     expect(nav().getByRole("link", { name: "提交需求" })).toHaveAttribute("href", "/workbench/agents/custom/new");
     page.rerender(<CustomizationPage mode="new"/>);
+    expect(screen.getByRole("heading", { name: "提交定制需求", level: 1 })).toBeVisible();
+    expect(within(screen.getByRole("navigation", { name: "面包屑" })).getByRole("link", { name: "智能体定制" }))
+        .toHaveAttribute("href", "/workbench/agents/custom");
     expect(nav().getByRole("link", { name: "提交需求" })).toHaveAttribute("aria-current", "page");
     page.rerender(<CustomizationPage mode="progress"/>);
+    expect(screen.getByRole("heading", { name: "定制进度", level: 1 })).toBeVisible();
+    expect(within(screen.getByRole("navigation", { name: "面包屑" })).getByRole("link", { name: "智能体定制" }))
+        .toHaveAttribute("href", "/workbench/agents/custom");
     expect(nav().getByRole("link", { name: "查看进度" })).toHaveAttribute("aria-current", "page");
 });
 
