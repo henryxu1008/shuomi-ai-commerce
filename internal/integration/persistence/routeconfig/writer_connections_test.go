@@ -17,7 +17,7 @@ import (
 )
 
 func TestSharedWriterConnectionsAcrossOwnerDatabases(t *testing.T) {
-	db, _ := fixture(t)
+	db, _ := clusterFixture(t)
 	ctx := context.Background()
 	const role = "model_route_config_writer"
 	require.NoError(t, db.Exec("CREATE ROLE "+role+" LOGIN PASSWORD 'fixture-capacity' CONNECTION LIMIT 2").Error)
@@ -90,7 +90,7 @@ func TestSharedWriterConnectionsAcrossOwnerDatabases(t *testing.T) {
 }
 
 func TestWriterCapacityInspectionAndInstallerFailClosed(t *testing.T) {
-	db, _ := fixture(t)
+	db, _ := clusterFixture(t)
 	ctx := context.Background()
 	const role = "model_route_config_writer"
 	require.Error(t, VerifyWriterConnections(ctx, db, 2), "missing role")

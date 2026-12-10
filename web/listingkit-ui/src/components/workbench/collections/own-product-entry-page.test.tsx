@@ -12,6 +12,11 @@ vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchCo
 vi.mock("next/navigation",()=>({useRouter:()=>({push:state.push,replace:state.replace})}));
 vi.mock("./source-image-uploader",()=>({SourceImageUploader:({onImage,onBlocked,allowNewUpload}:{onImage:(url:string)=>void;onBlocked:(busy:boolean)=>void;allowNewUpload:boolean})=>{state.upload=onImage;state.block=onBlocked;state.allowUpload=allowNewUpload;return <label>图片文件<input type="file" /></label>}}));
 vi.mock("@/lib/api/product-collection",async original=>({...await original<object>(),mutateCollection:state.mutate,readCollectionOperation:state.read,readCollectionItem:state.item,listOwnProducts:async()=>({items:[],total:0}),listCollectionBatches:async()=>({items:[],total:0})}));
+// Set fixture values through React's change handler without simulating each keystroke.
+function fillField(label: string, value: string) {
+ fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+
 const itemId="550e8400-e29b-41d4-a716-446655440002";
 it("continues an official product creation with the saved item receipt instead of returning to the library",async()=>{
  state.mutate.mockResolvedValue({operationId:itemId,itemId,revision:1,replayed:false});
@@ -63,8 +68,8 @@ it("hides the complete same-scope read view after read revocation and reloads on
 });
 it("keeps exact SKU packaging and zero stock in the original unknown command and retry key",async()=>{
  state.mutate.mockRejectedValueOnce(new CollectionAPIError("OUTCOME_UNKNOWN",503));
- render(<OwnProductEntryPage/>);await userEvent.type(screen.getByLabelText("商品名称"),"含包装商品");
- for(const [label,value] of [["SKU 1","RED"],["币种 1","CNY"],["价格 1","0"],["库存 1","0"],["含包装重量 g 1","125.5"],["含包装长 cm 1","10"]])await userEvent.type(screen.getByLabelText(label),value);
+ render(<OwnProductEntryPage/>);fillField("商品名称","含包装商品");
+ for(const [label,value] of [["SKU 1","RED"],["币种 1","CNY"],["价格 1","0"],["库存 1","0"],["含包装重量 g 1","125.5"],["含包装长 cm 1","10"]])fillField(label,value);
  await userEvent.click(screen.getByRole("button",{name:"保存商品"}));await screen.findByText("结果待核实");
  const original=state.mutate.mock.calls[0][0];expect(original.command.product.variants[0]).toMatchObject({stock:0,packaging:{weightGrams:125.5,lengthCm:10}});
  expect(screen.getByLabelText("含包装重量 g 1")).toBeDisabled();
@@ -144,7 +149,7 @@ it("shows a read error instead of a blank editable form for another source",asyn
 it("keeps an existing SKU-only image exclusive when its URL is added to the picker pool again",async()=>{
  state.item.mockResolvedValue(savedDetail);state.mutate.mockResolvedValue({operationId:itemId,itemId,revision:4,replayed:false});
  render(<OwnProductEditPage itemId={itemId}/>);await screen.findByDisplayValue("已有商品");
- await userEvent.type(screen.getByLabelText("图片链接"),"https://images.example.org/red.png");await userEvent.click(screen.getByRole("button",{name:"添加图片链接"}));
+ fillField("图片链接","https://images.example.org/red.png");await userEvent.click(screen.getByRole("button",{name:"添加图片链接"}));
  expect(screen.getByLabelText("公共图片 2")).not.toBeChecked();
  await userEvent.click(screen.getByRole("button",{name:"保存新版本"}));
  await waitFor(()=>expect(state.mutate).toHaveBeenCalledOnce());
@@ -234,8 +239,8 @@ it("adds a confirmed local upload to the gallery and inserts it into the descrip
 it("merges delayed upload callbacks into current images and locks image editing during pending upload",async()=>{
  render(<OwnProductEntryPage/>);
  const delayed=state.upload!;
- await userEvent.type(screen.getByLabelText("图片链接"),"https://images.example.org/a.png");await userEvent.click(screen.getByRole("button",{name:"添加图片链接"}));
- await userEvent.type(screen.getByLabelText("图片链接"),"https://images.example.org/b.png");await userEvent.click(screen.getByRole("button",{name:"添加图片链接"}));
+ fillField("图片链接","https://images.example.org/a.png");await userEvent.click(screen.getByRole("button",{name:"添加图片链接"}));
+ fillField("图片链接","https://images.example.org/b.png");await userEvent.click(screen.getByRole("button",{name:"添加图片链接"}));
  await userEvent.click(screen.getByRole("button",{name:"移除图片 1"}));
  act(()=>state.block!(true));expect(screen.getByLabelText("图片链接")).toBeDisabled();expect(screen.getByRole("button",{name:"移除图片 1"})).toBeDisabled();
  act(()=>delayed("https://images.example.org/c.png"));
@@ -243,7 +248,10 @@ it("merges delayed upload callbacks into current images and locks image editing 
  act(()=>state.block!(false));expect(screen.getByLabelText("图片链接")).toBeEnabled();
 });
 it("blocks new uploads at 40 public images without replacing the existing recovery component",()=>{
- render(<OwnProductEntryPage/>);for(let i=0;i<40;i++)act(()=>state.upload!(`https://images.example.org/${i}.png`));
+ render(<OwnProductEntryPage/>);
+ act(() => {
+  for (let i = 0; i < 40; i++) state.upload!(`https://images.example.org/${i}.png`);
+ });
  expect(state.allowUpload).toBe(false);expect(screen.getAllByAltText(/商品图片 \d/)).toHaveLength(40);
 });
 it("blocks save for a pending supply command but still allows scoped read-only recovery after write permission revocation",async()=>{
@@ -262,19 +270,19 @@ it("navigates from the library to a normal page instead of opening the old add d
 it("saves ordered images for the same SKU in a single original intent",async()=>{
  state.mutate.mockResolvedValue({operationId:itemId,itemId,revision:1,replayed:false});
  render(<OwnProductEntryPage/>);
- await userEvent.type(screen.getByLabelText("商品名称"),"多规格上衣");
+ fillField("商品名称","多规格上衣");
  fireEvent.change(screen.getByLabelText("图片链接"),{target:{value:[
   "https://images.example.org/red.png","https://images.example.org/blue.png",
   "https://images.example.org/red-detail.png","https://images.example.org/blue-detail.png",
  ].join("\n")}});
  await userEvent.click(screen.getByRole("button",{name:"添加图片链接"}));
  await userEvent.click(screen.getByRole("radio",{name:"多规格商品"}));
- await userEvent.type(screen.getByLabelText("规格名称 1"),"颜色");await userEvent.type(screen.getByLabelText("规格值 1"),"红色,蓝色");
+ fillField("规格名称 1","颜色");fillField("规格值 1","红色,蓝色");
  await userEvent.click(screen.getByRole("button",{name:"添加规格"}));
- await userEvent.type(screen.getByLabelText("规格名称 2"),"尺码");await userEvent.type(screen.getByLabelText("规格值 2"),"S,M,L");
+ fillField("规格名称 2","尺码");fillField("规格值 2","S,M,L");
  await userEvent.click(screen.getByRole("button",{name:"生成变体组合"}));
  expect(screen.getByLabelText("SKU 6")).toBeVisible();
- await userEvent.type(screen.getByLabelText("SKU前缀"),"SHIRT");await userEvent.type(screen.getByLabelText("公共币种"),"CNY");await userEvent.type(screen.getByLabelText("公共价格"),"0");await userEvent.type(screen.getByLabelText("公共库存"),"0");
+ fillField("SKU前缀","SHIRT");fillField("公共币种","CNY");fillField("公共价格","0");fillField("公共库存","0");
  await userEvent.click(screen.getByRole("button",{name:"应用到全部变体"}));
  await userEvent.selectOptions(screen.getByLabelText("变体图片 1"),"https://images.example.org/red.png");
  await userEvent.selectOptions(screen.getByLabelText("变体图片 1"),"https://images.example.org/red-detail.png");
@@ -354,8 +362,8 @@ it("reads every own variant on the separate detail page, including zero values",
 });
 it("submits common attributes through the original product request and blocks duplicate names",async()=>{
  state.mutate.mockResolvedValue({operationId:itemId,itemId,revision:1,replayed:false});render(<OwnProductEntryPage/>);
- await userEvent.type(screen.getByLabelText("商品名称"),"上衣");await userEvent.type(screen.getByLabelText("属性名称 1"),"材质");await userEvent.type(screen.getByLabelText("属性值 1"),"棉");
- await userEvent.click(screen.getByRole("button",{name:"添加商品属性"}));await userEvent.type(screen.getByLabelText("属性名称 2"),"材质");await userEvent.type(screen.getByLabelText("属性值 2"),"麻");
+ fillField("商品名称","上衣");fillField("属性名称 1","材质");fillField("属性值 1","棉");
+ await userEvent.click(screen.getByRole("button",{name:"添加商品属性"}));fillField("属性名称 2","材质");fillField("属性值 2","麻");
  await userEvent.click(screen.getByRole("button",{name:"保存商品"}));expect(await screen.findByRole("alert")).toHaveTextContent("属性名称不能重复");expect(state.mutate).not.toHaveBeenCalled();
  await userEvent.click(screen.getByRole("button",{name:"删除商品属性 2"}));await userEvent.click(screen.getByRole("button",{name:"保存商品"}));
  await waitFor(()=>expect(state.mutate).toHaveBeenCalledOnce());expect(state.mutate.mock.calls[0][0].command.product.attributes).toEqual({材质:"棉"});

@@ -11,7 +11,7 @@ import (
 func TestPostgresTikTokCompletedStagesCannotBeRecreatedWithNewIntent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionTestDatabase(t, ctx)
 	require.NoError(t, InstallSchema(db))
 	plain, err := NewRepository(db)
 	require.NoError(t, err)

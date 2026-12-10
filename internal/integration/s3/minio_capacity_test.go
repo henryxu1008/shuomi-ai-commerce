@@ -5,13 +5,25 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	madmin "github.com/minio/madmin-go/v3"
 	"github.com/stretchr/testify/require"
 )
 
+// Fixed responses only need a single attempt to exercise the signed HTTP path.
+// The SDK setting is process-wide. Call this only from serial tests.
+func useSingleMinIOFixtureAttempt(t *testing.T) {
+	t.Helper()
+	original := madmin.MaxRetry
+	madmin.MaxRetry = 1
+	t.Cleanup(func() { madmin.MaxRetry = original })
+}
+
 func TestMinIOInfoRequiresSingleCompleteJSONDocument(t *testing.T) {
+	useSingleMinIOFixtureAttempt(t)
 	for _, consumer := range []string{"configured-capacity", "source-trial"} {
 		for _, transfer := range []string{"content-length", "chunked"} {
 			for _, tc := range []struct {
@@ -19,7 +31,9 @@ func TestMinIOInfoRequiresSingleCompleteJSONDocument(t *testing.T) {
 				valid      bool
 			}{{"single", "", true}, {"whitespace", "\n \t\r\n", true}, {"garbage", "garbage", false}, {"second-object", "\n{}", false}} {
 				t.Run(consumer+"/"+transfer+"/"+tc.name, func(t *testing.T) {
+					var requests atomic.Int32
 					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						requests.Add(1)
 						require.Equal(t, "/minio/admin/v3/info", r.URL.Path)
 						require.True(t, strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 "))
 						w.Header().Set("Content-Type", "application/json")
@@ -41,6 +55,7 @@ func TestMinIOInfoRequiresSingleCompleteJSONDocument(t *testing.T) {
 						cfg.CapacityIdentityProvider, cfg.CapacityMinIODeploymentID = MinIOCapacityIdentityProvider, trialDeploymentID
 						ns, err = ResolveCapacityNamespace(ctx, cfg, "knowledge", "aws")
 					}
+					require.EqualValues(t, 1, requests.Load(), "the resolver must read the fixture response")
 					if tc.valid {
 						require.NoError(t, err)
 						require.Len(t, ns, 64)
@@ -83,15 +98,17 @@ func TestMinIOCapacityRejectsNoncanonicalRegionBeforeIO(t *testing.T) {
 }
 
 func TestConfiguredMinIOCapacityBindsAuthenticatedDeployment(t *testing.T) {
+	useSingleMinIOFixtureAttempt(t)
 	for _, scenario := range []string{"correct", "different", "empty", "forbidden", "redirect", "malformed", "truncated", "oversized"} {
 		t.Run(scenario, func(t *testing.T) {
-			redirects := 0
+			var requests, redirects atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/minio/admin/v3/info" {
-					redirects++
+					redirects.Add(1)
 					w.WriteHeader(500)
 					return
 				}
+				requests.Add(1)
 				require.Equal(t, http.MethodGet, r.Method)
 				require.Empty(t, r.Header.Get("Cookie"))
 				require.True(t, strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 "))
@@ -121,10 +138,11 @@ func TestConfiguredMinIOCapacityBindsAuthenticatedDeployment(t *testing.T) {
 			defer server.Close()
 			c := ClientConfig{Endpoint: server.URL, Region: "us-east-1", UsePathStyle: true, AccessKeyID: "runtime-key", SecretAccessKey: "synthetic", CapacityIdentityProvider: MinIOCapacityIdentityProvider, CapacityMinIODeploymentID: trialDeploymentID}
 			ns, err := ResolveCapacityNamespace(context.Background(), c, "knowledge", "aws")
+			require.EqualValues(t, 1, requests.Load(), "the fixed fixture must receive one authenticated request")
 			if scenario != "correct" {
 				require.Error(t, err)
 				require.Empty(t, ns)
-				require.Zero(t, redirects)
+				require.Zero(t, redirects.Load())
 				return
 			}
 			require.NoError(t, err)

@@ -37,7 +37,7 @@ type coreAlignmentFixture struct {
 
 func TestCoreAlignmentPreservesRetainedStore(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	c, err := pg.Run(ctx, "postgres:17.2-alpine", pg.WithDatabase("isolated_store_tests"), pg.WithUsername("test_admin"), pg.WithPassword("isolated-admin"), pg.BasicWaitStrategies())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, c.Terminate(context.Background())) })
@@ -128,6 +128,14 @@ GRANT SELECT ON workbench_stores TO retained_reader`).Error)
 			require.Equal(t, []int64{0, 2026092801, 2026101101, 2026101601, 2026102501}, versions)
 		})
 	}
+	// Bound connections to the shared server even when -test.parallel is higher.
+	driftSlots := make(chan struct{}, 4)
+	parallelDrift := func(t *testing.T) {
+		t.Helper()
+		t.Parallel()
+		driftSlots <- struct{}{}
+		t.Cleanup(func() { <-driftSlots })
+	}
 	for _, tc := range []struct{ name, drift string }{
 		{"unknown empty schema", `CREATE SCHEMA unexpected`},
 		{"unknown schema table", `CREATE SCHEMA unexpected; CREATE TABLE unexpected.facts(id integer)`},
@@ -155,6 +163,7 @@ GRANT SELECT ON workbench_stores TO retained_reader`).Error)
 		{"2501 before 1601", `INSERT INTO goose_store_center_version(version_id,is_applied) VALUES(2026102501,true)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			parallelDrift(t)
 			f := newFixture(t)
 			caps := storecenter.RuntimeCapabilities{Observations: true, OperationsCockpit: true}
 			installCapabilities(t, f, caps)
@@ -250,6 +259,7 @@ GRANT SELECT ON workbench_stores TO retained_reader`).Error)
 		{"applied state drift", coreAlignmentTargetChecks + `; INSERT INTO goose_store_center_version(version_id,is_applied) VALUES(2026101601,true); REVOKE INSERT ON workbench_store_connections FROM store_center_runtime`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			parallelDrift(t)
 			f := newFixture(t)
 			require.NoError(t, f.owner.Exec(tc.drift).Error)
 			before := coreAlignmentFullSnapshot(t, f.owner)
@@ -258,6 +268,7 @@ GRANT SELECT ON workbench_stores TO retained_reader`).Error)
 		})
 	}
 
+	// Keep the role-membership case sequential because it changes cluster-wide state.
 	t.Run("only original owner may maintain and runtime cannot inherit a role", func(t *testing.T) {
 		f := newFixture(t)
 		before := coreAlignmentFullSnapshot(t, f.owner)
