@@ -24,8 +24,12 @@ func (s *Store) CanPrepareDirectContent(ctx context.Context) bool {
 	if s == nil || s.db == nil || ctx == nil {
 		return false
 	}
+	return hasDirectContentCommandShape(s.db.WithContext(ctx))
+}
+
+func hasDirectContentCommandShape(db *gorm.DB) bool {
 	var definition string
-	err := s.db.WithContext(ctx).Raw(`SELECT pg_get_constraintdef(oid) FROM pg_constraint
+	err := db.Raw(`SELECT pg_get_constraintdef(oid) FROM pg_constraint
 		WHERE conrelid=to_regclass('ai_workbench.commands') AND conname='ai_workbench_command_shape' AND convalidated`).Scan(&definition).Error
 	return err == nil && pgschema.SchemaConstraintEqual(definition, directContentCommandShape)
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestDirectContentReplyRollsBackAndReplaysOriginalProposal(t *testing.T) {
@@ -26,8 +27,38 @@ func TestDirectContentReplyRollsBackAndReplaysOriginalProposal(t *testing.T) {
 	require.True(t, store.CanChatTurns(ctx))
 	owner := aiworkbench.Scope{OrganizationID: "org-a", ActorID: "actor-a"}
 	business := aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
-	chat, _, err := store.CreateScoped(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{MemberID: "member-a"}, &business, nil)
+	createKey := uuid.NewString()
+	create := aiworkbench.CreateInput{MemberID: "member-a"}
+	chat, _, err := store.CreateScoped(ctx, owner, createKey, create, &business, nil)
 	require.NoError(t, err)
+
+	const role = "ai_workbench_runtime"
+	require.NoError(t, db.Exec("CREATE ROLE ai_workbench_runtime NOLOGIN").Error)
+	require.NoError(t, GrantRuntime(db, role))
+	require.NoError(t, db.Exec("ALTER TABLE ai_workbench.commands DROP CONSTRAINT ai_workbench_command_shape, ADD CONSTRAINT ai_workbench_command_shape "+priorChatTurnCommandShape).Error)
+	require.True(t, store.CanChatTurns(ctx))
+	require.False(t, store.CanPrepareDirectContent(ctx))
+	const commandConstraint = "ai_workbench_command_shape"
+	before := chatTurnConstraintOID(t, db, commandConstraint)
+	turnInput := chatTurnInputConstraintOID(t, db)
+	var original string
+	require.NoError(t, db.Raw("SELECT to_jsonb(c)::text FROM ai_workbench.commands c WHERE idempotency_key=?", createKey).Scan(&original).Error)
+	require.NotEmpty(t, original)
+	target := chatTurnTestTarget(t, db)
+	require.NoError(t, InstallChatTurnSchema(ctx, db, role, target))
+	require.True(t, store.CanPrepareDirectContent(ctx), "owner preparation enables the direct content branch on an installed V1/V2 layout")
+	updated := chatTurnConstraintOID(t, db, commandConstraint)
+	require.NotEqual(t, before, updated)
+	require.Equal(t, turnInput, chatTurnInputConstraintOID(t, db))
+	require.NoError(t, InstallChatTurnSchema(ctx, db, role, target))
+	require.Equal(t, updated, chatTurnConstraintOID(t, db, commandConstraint), "repeated preparation retains the current constraint")
+	same, replay, err := store.CreateScoped(ctx, owner, createKey, create, &business, nil)
+	require.NoError(t, err)
+	require.True(t, replay)
+	require.Equal(t, chat.ID, same.ID)
+	var current string
+	require.NoError(t, db.Raw("SELECT to_jsonb(c)::text FROM ai_workbench.commands c WHERE idempotency_key=?", createKey).Scan(&current).Error)
+	require.Equal(t, original, current)
 
 	selection := aiworkbench.TaskSelection{
 		Subject:    aiworkbench.Subject{Kind: "own_product", ID: uuid.NewString(), CatalogVersion: "1", PublicationID: "saved-version"},
@@ -63,8 +94,15 @@ func TestDirectContentReplyRollsBackAndReplaysOriginalProposal(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, messages)
 
-	accepted, replay, err := store.AppendUser(ctx, owner, chat.ID, key, input, prepare(count))
-	require.NoError(t, err)
+	var accepted aiworkbench.PlanningCommand
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL ROLE ai_workbench_runtime").Error; err != nil {
+			return err
+		}
+		var err error
+		accepted, replay, err = (&Store{db: tx}).AppendUser(ctx, owner, chat.ID, key, input, prepare(count))
+		return err
+	}))
 	require.False(t, replay)
 	require.True(t, accepted.DirectContentAccepted())
 	proposal, err := store.GetProposal(ctx, owner, accepted.ProposalID)

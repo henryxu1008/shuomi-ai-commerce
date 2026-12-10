@@ -68,9 +68,14 @@ const installV1ChatTurnInputCheck = `ALTER TABLE ai_workbench.commands
 
 func chatTurnInputConstraintOID(t *testing.T, db *gorm.DB) uint32 {
 	t.Helper()
+	return chatTurnConstraintOID(t, db, "commands_turn_input_check")
+}
+
+func chatTurnConstraintOID(t *testing.T, db *gorm.DB, name string) uint32 {
+	t.Helper()
 	var oid uint32
 	require.NoError(t, db.Raw(`SELECT oid FROM pg_constraint
-		WHERE conrelid='ai_workbench.commands'::regclass AND conname='commands_turn_input_check'`).Scan(&oid).Error)
+		WHERE conrelid='ai_workbench.commands'::regclass AND conname=?`, name).Scan(&oid).Error)
 	require.NotZero(t, oid)
 	return oid
 }
@@ -97,9 +102,37 @@ func TestChatTurnSchemaUpgradesV1WithoutRewritingOriginalTurn(t *testing.T) {
 		require.Error(t, db.Exec("UPDATE ai_workbench.commands SET turn_input=?::jsonb WHERE idempotency_key=?", body, key).Error)
 	}
 	require.NoError(t, db.Exec(installV1ChatTurnInputCheck).Error)
+	require.NoError(t, db.Exec("ALTER TABLE ai_workbench.commands DROP CONSTRAINT ai_workbench_command_shape, ADD CONSTRAINT ai_workbench_command_shape "+priorChatTurnCommandShape).Error)
 	require.False(t, store.CanChatTurns(ctx))
 	oldConstraint := chatTurnInputConstraintOID(t, db)
+	oldCommandConstraint := chatTurnConstraintOID(t, db, "ai_workbench_command_shape")
 	target := chatTurnTestTarget(t, db)
+
+	planningKey := uuid.NewString()
+	_, _, err = store.BeginStoreRoute(ctx, scope, chat.ID, planningKey, aiworkbench.StoreRouteRequest{
+		MemberID: "member", Content: "Planned before preparation", InputHash: strings.Repeat("a", 64),
+		ModelProfile: []byte(`{"version":"fixture"}`), ModelTimeout: time.Minute,
+	})
+	require.NoError(t, err)
+	// The prior shape did not reserve this marker for direct content. A
+	// synthetic planning command with the marker must abort both upgrades.
+	var originalScope string
+	require.NoError(t, db.Raw("SELECT work_scope::text FROM ai_workbench.commands WHERE idempotency_key=?", planningKey).Scan(&originalScope).Error)
+	require.NotEmpty(t, originalScope)
+	var incompatibleScope string
+	require.NoError(t, db.Raw(`UPDATE ai_workbench.commands SET work_scope= '{"direct_content_version":"saved-product-content-v1"}'::jsonb
+		WHERE idempotency_key=? RETURNING work_scope::text`, planningKey).Scan(&incompatibleScope).Error)
+	require.JSONEq(t, `{"direct_content_version":"saved-product-content-v1"}`, incompatibleScope)
+	var state interface{ SQLState() string }
+	require.ErrorAs(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime", target), &state)
+	require.Equal(t, "23514", state.SQLState())
+	require.Equal(t, oldConstraint, chatTurnInputConstraintOID(t, db))
+	require.Equal(t, oldCommandConstraint, chatTurnConstraintOID(t, db, "ai_workbench_command_shape"))
+	var retainedScope string
+	require.NoError(t, db.Raw("SELECT work_scope::text FROM ai_workbench.commands WHERE idempotency_key=?", planningKey).Scan(&retainedScope).Error)
+	require.Equal(t, incompatibleScope, retainedScope)
+	require.NoError(t, db.Exec("UPDATE ai_workbench.commands SET work_scope=?::jsonb WHERE idempotency_key=?", originalScope, planningKey).Error)
+
 	var originalWire string
 	require.NoError(t, db.Raw("SELECT turn_input::text FROM ai_workbench.commands WHERE idempotency_key=?", key).Scan(&originalWire).Error)
 	messages, _, err := store.ListMessagesPage(ctx, scope, chat.ID, 0, 50)
@@ -114,10 +147,13 @@ func TestChatTurnSchemaUpgradesV1WithoutRewritingOriginalTurn(t *testing.T) {
 		require.NoError(t, <-results)
 	}
 	require.True(t, store.CanChatTurns(ctx))
+	require.True(t, store.CanPrepareDirectContent(ctx), "a single preparation advances both recognized old checks")
 	newConstraint := chatTurnInputConstraintOID(t, db)
+	commandConstraint := chatTurnConstraintOID(t, db, "ai_workbench_command_shape")
 	require.NotEqual(t, oldConstraint, newConstraint)
 	require.NoError(t, InstallChatTurnSchema(ctx, db, "ai_workbench_runtime", target))
 	require.Equal(t, newConstraint, chatTurnInputConstraintOID(t, db), "a current installation must not replace the constraint")
+	require.Equal(t, commandConstraint, chatTurnConstraintOID(t, db, "ai_workbench_command_shape"))
 	var currentWire string
 	require.NoError(t, db.Raw("SELECT turn_input::text FROM ai_workbench.commands WHERE idempotency_key=?", key).Scan(&currentWire).Error)
 	require.Equal(t, originalWire, currentWire)
@@ -176,6 +212,8 @@ func TestChatTurnSchemaUpgradeRefusesUnapprovedOrDriftingTargets(t *testing.T) {
 			BEGIN RAISE EXCEPTION 'unexpected commands trigger'; END $$;
 			CREATE TRIGGER reject_new_turn BEFORE INSERT ON ai_workbench.commands FOR EACH ROW EXECUTE FUNCTION ai_workbench.reject_new_turn()`, aiworkbench.ErrUnavailable},
 		{"altered input check", `ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check, ADD CONSTRAINT commands_turn_input_check CHECK (true)`, aiworkbench.ErrUnavailable},
+		{"altered command check", `ALTER TABLE ai_workbench.commands DROP CONSTRAINT ai_workbench_command_shape, ADD CONSTRAINT ai_workbench_command_shape CHECK (true)`, aiworkbench.ErrUnavailable},
+		{"unvalidated command check", `ALTER TABLE ai_workbench.commands DROP CONSTRAINT ai_workbench_command_shape, ADD CONSTRAINT ai_workbench_command_shape ` + priorChatTurnCommandShape + " NOT VALID", aiworkbench.ErrUnavailable},
 		{"missing original tool uniqueness", `DO $$ DECLARE constraint_name text; BEGIN
 			SELECT conname INTO STRICT constraint_name FROM pg_constraint
 				WHERE conrelid='ai_workbench.commands'::regclass AND pg_get_constraintdef(oid)='UNIQUE (organization_id, actor_id, conversation_id, tool_key)';

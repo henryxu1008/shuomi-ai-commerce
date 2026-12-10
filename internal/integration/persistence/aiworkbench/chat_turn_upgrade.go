@@ -111,11 +111,16 @@ func validateChatTurnRuntimeRole(tx *gorm.DB, role string) error {
 }
 
 func installExistingChatTurnLayout(tx *gorm.DB, role string) error {
-	if canChatTurnLayout(tx, chatTurnInputConstraint) {
-		return verifyChatTurnUpgradeBoundary(tx)
-	}
-	if !canChatTurnLayout(tx, chatTurnV1InputConstraint) {
-		return aiworkbench.ErrUnavailable
+	inputConstraint := chatTurnInputConstraint
+	if canChatTurnLayout(tx, inputConstraint) {
+		if hasDirectContentCommandShape(tx) {
+			return verifyChatTurnUpgradeBoundary(tx)
+		}
+	} else {
+		inputConstraint = chatTurnV1InputConstraint
+		if !canChatTurnLayout(tx, inputConstraint) {
+			return aiworkbench.ErrUnavailable
+		}
 	}
 	// Keep the constraint validation and related catalog/ACL checks on the
 	// same locked layout. Do not lock inheriting relations or rewrite data.
@@ -127,7 +132,7 @@ func installExistingChatTurnLayout(tx *gorm.DB, role string) error {
 			return err
 		}
 	}
-	if !canChatTurnLayout(tx, chatTurnV1InputConstraint) {
+	if !canChatTurnLayout(tx, inputConstraint) {
 		return aiworkbench.ErrUnavailable
 	}
 	if err := verifyChatTurnUpgradeBoundary(tx); err != nil {
@@ -136,11 +141,20 @@ func installExistingChatTurnLayout(tx *gorm.DB, role string) error {
 	if err := validateChatTurnRuntimeRole(tx, role); err != nil {
 		return err
 	}
-	if err := tx.Exec(`ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check,
-		ADD CONSTRAINT commands_turn_input_check ` + chatTurnInputConstraint).Error; err != nil {
-		return err
+	if inputConstraint == chatTurnV1InputConstraint {
+		if err := tx.Exec(`ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check,
+			ADD CONSTRAINT commands_turn_input_check ` + chatTurnInputConstraint).Error; err != nil {
+			return err
+		}
 	}
-	if !canChatTurnLayout(tx, chatTurnInputConstraint) {
+	// The locked layout admits only the exact prior and current command shapes.
+	if !hasDirectContentCommandShape(tx) {
+		if err := tx.Exec(`ALTER TABLE ONLY ai_workbench.commands DROP CONSTRAINT ai_workbench_command_shape,
+			ADD CONSTRAINT ai_workbench_command_shape ` + directContentCommandShape).Error; err != nil {
+			return err
+		}
+	}
+	if !canChatTurnLayout(tx, chatTurnInputConstraint) || !hasDirectContentCommandShape(tx) {
 		return aiworkbench.ErrUnavailable
 	}
 	if err := verifyChatTurnUpgradeBoundary(tx); err != nil {
