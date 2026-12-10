@@ -41,7 +41,7 @@ function Join({scope,nonPaymentOnly}:{scope:EcoScope;nonPaymentOnly:boolean}){
   ["发布服务",nonPaymentOnly?"商户签约和发布服务将在开放后办理。":"开通后可发布服务。",!nonPaymentOnly&&listings.data?.listings?.some(v=>v.state==="PUBLISHED")],
  ];
  function openApplication(){setFormVersion(rejected?application?.version:undefined);setCompany(application?.companyName??"");setRegistration(application?.registrationNumber??"");setSelected(application?.categories??[]);setRegions(application?.regions.join("\n")??"");setFiles(application?.fileIds??[]);setForm(true)}
- return <ConsolePage className="eco-page" title="申请加入" description="了解服务商入驻要求，提交机构资料并跟进审核进度。" breadcrumbs={[{label:"生态服务",href:"/workbench/services"},{label:"申请加入"}]} actions={canManage&&context.permissions.includes("workbench.ecoservices.read")?<Link href="/workbench/services/mine?side=provider">查看我提供的服务 →</Link>:null}>
+ return <ConsolePage layout="overview" className="eco-page" title="申请加入" description="了解服务商入驻要求，提交机构资料并跟进审核进度。" breadcrumbs={[{label:"生态服务",href:"/workbench/services"},{label:"申请加入"}]} actions={canManage&&context.permissions.includes("workbench.ecoservices.read")?<Link href="/workbench/services/mine?side=provider">查看我提供的服务 →</Link>:null}>
   {commands.notice}{nonPaymentOnly?<NonPaymentNotice/>:null}
   <Card className="eco-join-hero"><div><small>专业服务商合作</small><h2>加入生态服务，拓展业务合作</h2><p>围绕公司注册、商标注册、店铺开通和店铺代运营提供服务。</p></div><aside><span>当前申请状态</span><strong>{applicationStatus}</strong><p>{nonPaymentOnly?"当前可提交资质并在审核通过后确认合作协议。":"资料审核、协议确认与渠道准入分别核实。"}</p></aside></Card>
   <div className="eco-join-grid">
