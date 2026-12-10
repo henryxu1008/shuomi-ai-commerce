@@ -29,7 +29,7 @@ import (
 )
 
 func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
-	for _, name := range []string{"one-shot", "one-shot-unknown"} {
+	for _, name := range []string{"one-shot", "one-shot-unknown", "one-shot-drift"} {
 		t.Run(name, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
 		})
@@ -60,7 +60,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
 	var exact reviewproposal.ContentSelection
 	switch testCase {
-	case "one-shot", "one-shot-unknown":
+	case "one-shot", "one-shot-unknown", "one-shot-drift":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, SellingPoints: true, SellingPointsCount: 5}
 	case "legacy":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 2}
@@ -293,7 +293,18 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))
 
 				nextPath := workbenchChatBase + "/" + successor
+				get("POST", nextPath+"/turns", uuid.NewString(), `{"content":"Try a separate chat turn"}`, http.StatusConflict)
+				get("POST", nextPath+"/store-overview", uuid.NewString(), `{"status":"ACTIVE"}`, http.StatusConflict)
+				get("POST", nextPath+"/turns/"+uuid.NewString()+"/recover", "", "", http.StatusConflict)
+				empty, err := app.store.Get(ctx, scope, successor)
+				require.NoError(t, err)
+				require.EqualValues(t, 1, empty.NextSequence)
 				get("POST", nextPath+"/messages", uuid.NewString(), string(body), http.StatusConflict)
+				titleOnly := selected
+				titleOnly.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}
+				bypass, err := json.Marshal(workbenchMessageBody{Content: "Plan an English title for the selected product in this step.", TaskSelection: &titleOnly})
+				require.NoError(t, err)
+				get("POST", nextPath+"/messages", grant.Confirmation.MessageKey, string(bypass), http.StatusConflict)
 				other := message
 				other.Content += " new request"
 				changed, err := json.Marshal(other)
@@ -310,12 +321,43 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				grant.Confirmation.MaximumMicropoints--
 				get("POST", nextConfirm, grant.Confirmation.ConfirmationKey, "", http.StatusConflict)
 				grant.Confirmation.MaximumMicropoints++
+				ordinaryProfile := app.agent.selectTitleProfile
+				app.agent.selectTitleProfile = func(context.Context, string) (aicapability.ModelProfile, error) {
+					return aicapability.ModelProfile{}, agent.ErrUnavailable
+				}
+				get("POST", nextConfirm, grant.Confirmation.ConfirmationKey, "", http.StatusConflict)
+				app.agent.selectTitleProfile = ordinaryProfile
 				require.Equal(t, before+1, calls.Load())
 				require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))
 
+				var driftAtSend atomic.Bool
+				if testCase == "one-shot-drift" {
+					app.agent.selectTitleProfile = func(ctx context.Context, organization string) (aicapability.ModelProfile, error) {
+						if _, trial := ctx.Value(contentVerificationRouteKey{}).(contentVerificationRoute); !trial {
+							var holds int64
+							require.NoError(t, db.Table("saas_model_text_risk_holds").Where("closed_at IS NULL").Count(&holds).Error)
+							if holds > 0 {
+								driftAtSend.Store(true)
+								return aicapability.ModelProfile{}, agent.ErrUnavailable
+							}
+						}
+						return ordinaryProfile(ctx, organization)
+					}
+					defer func() { app.agent.selectTitleProfile = ordinaryProfile }()
+				}
 				var attempted struct{ Task workbenchTaskView }
 				require.NoError(t, json.Unmarshal(get("POST", nextConfirm, grant.Confirmation.ConfirmationKey, "", http.StatusOK), &attempted))
 				require.NotEmpty(t, attempted.Task.ID)
+				if testCase == "one-shot-drift" {
+					require.True(t, driftAtSend.Load(), "the route changed after the real reservation and before the SDK handoff")
+					require.Equal(t, before+1, calls.Load())
+					after := snapshotOwnedChannelPointLedger(t, db)
+					require.JSONEq(t, settledLedger["saas_member_ai_point_months"], after["saas_member_ai_point_months"])
+					var holds int64
+					require.NoError(t, db.Table("saas_model_text_risk_holds").Where("closed_at IS NULL").Count(&holds).Error)
+					require.Zero(t, holds)
+					return
+				}
 				require.Equal(t, before+2, calls.Load())
 				firstLedger := snapshotOwnedChannelPointLedger(t, db)
 				executed, err := app.store.GetTask(ctx, scope, attempted.Task.ID)

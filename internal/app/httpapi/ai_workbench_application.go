@@ -298,6 +298,9 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 }
 
 func (p *workbenchPlanner) Admission(ctx context.Context, scope aiworkbench.Scope, id string, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
+	if ctx.Value(contentVerificationMessageKey{}) != nil && !input.WantsDirectContent() {
+		return nil, aiworkbench.ErrProposalStale
+	}
 	if input.BudgetVersion != "" && (input.BudgetVersion != aicapability.AuthorizedTextBudgetVersion || input.TaskSelection == nil || input.ShortDescriptionPilot || input.TextSkill != nil || len(input.ChatImages) != 0) {
 		return nil, aiworkbench.ErrInvalid
 	}
@@ -790,6 +793,9 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if ctx == nil || snapshotErr != nil || modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) || !time.Now().Before(command.Deadline) ||
 		modelSnapshot.Budget != (aicapability.TextBudgetRequest{}) && modelSnapshot.AllocationVersion == "" ||
 		modelSnapshot.Budget.Capacity.UsesEstimate() && modelSnapshot.Version != aicapability.AuthorizedTextBudgetVersion {
+		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
+	if trial, err := p.workbench.isContentVerificationSuccessor(ctx, command.Scope, command.ConversationID); err != nil || trial {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	profile := modelSnapshot.Profile
@@ -1402,6 +1408,11 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 	}
 	profile := modelSnapshot.Profile
+	if managedProject && profile.AdapterPolicyVersion != governed.BailianContentVerificationPolicy && x.workbench != nil {
+		if trial, err := x.workbench.isContentVerificationSuccessor(ctx, p.Scope, p.ConversationID); err != nil || trial {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
+	}
 	if profile.AdapterPolicyVersion == governed.BailianContentVerificationPolicy {
 		if !managedProject || x.workbench == nil {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale

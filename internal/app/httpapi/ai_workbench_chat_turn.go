@@ -270,6 +270,9 @@ func (p chatTurnGateway) Decide(ctx context.Context, command aiworkbench.StoreRo
 		if !p.app.chatTurnsEnabled {
 			return governed.ErrNotDispatched
 		}
+		if trial, err := p.app.isContentVerificationSuccessor(ctx, scope, conversation); err != nil || trial {
+			return governed.ErrNotDispatched
+		}
 		if err := p.Authorize(ctx, scope, conversation, member); err != nil {
 			return err
 		}

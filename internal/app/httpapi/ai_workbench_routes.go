@@ -544,6 +544,14 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					writeAIWorkbenchError(c, err)
 					return
 				}
+				if conversation := c.Param("conversation_id"); c.Request.Method == http.MethodPost && acquisitionHTTPUUID(conversation) &&
+					spec.action != "message" && spec.action != "confirm" {
+					trial, err := a.isContentVerificationSuccessor(ctx, scope, conversation)
+					if err != nil || trial {
+						writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+						return
+					}
+				}
 				if a.conversationOnly && (spec.action == "message" || spec.action == "confirm" || strings.HasPrefix(spec.action, "task-")) {
 					writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 					return

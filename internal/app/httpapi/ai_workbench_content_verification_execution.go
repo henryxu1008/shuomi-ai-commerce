@@ -27,6 +27,20 @@ func (a *aiWorkbenchApplication) contentVerificationGrant() *qualified.BailianCo
 	return a.agent.config.PlatformChannels.ContentVerification
 }
 
+func (a *aiWorkbenchApplication) isContentVerificationSuccessor(ctx context.Context, owner aiworkbench.Scope, conversation string) (bool, error) {
+	grant := a.contentVerificationGrant()
+	if grant == nil || grant.Confirmation == nil || owner.OrganizationID != grant.Source.OrganizationID || owner.ActorID != grant.Source.ActorID {
+		return false, nil
+	}
+	step, found, err := a.store.ProjectStepForConversation(ctx, owner, conversation)
+	if err != nil || !found {
+		return false, err
+	}
+	source := grant.Source
+	return step.ProjectID == source.ProjectID && step.RoundID == source.RoundID &&
+		step.StepID == source.StepID && step.Version == source.StepVersion+1 && step.MemberID == source.MemberID, nil
+}
+
 // Only the original persisted successor may use the configured message key.
 // Check the key before invoking the ordinary Chat planner or model path.
 func (a *aiWorkbenchApplication) contentVerificationMessage(ctx context.Context, owner aiworkbench.Scope, conversation, key string, input aiworkbench.MessageInput) (context.Context, error) {
@@ -34,17 +48,14 @@ func (a *aiWorkbenchApplication) contentVerificationMessage(ctx context.Context,
 	if grant == nil || grant.Confirmation == nil || owner.OrganizationID != grant.Source.OrganizationID || owner.ActorID != grant.Source.ActorID {
 		return ctx, nil
 	}
-	step, found, err := a.store.ProjectStepForConversation(ctx, owner, conversation)
+	successor, err := a.isContentVerificationSuccessor(ctx, owner, conversation)
 	if err != nil {
 		return ctx, err
 	}
-	source := grant.Source
-	successor := found && step.ProjectID == source.ProjectID && step.RoundID == source.RoundID &&
-		step.StepID == source.StepID && step.Version == source.StepVersion+1 && step.MemberID == source.MemberID
 	if !successor && key != grant.Confirmation.MessageKey {
 		return ctx, nil
 	}
-	if _, direct := input.WorkScope().DirectSelection(); !successor || key != grant.Confirmation.MessageKey || !direct {
+	if _, direct := input.WorkScope().DirectSelection(); !successor || key != grant.Confirmation.MessageKey || !direct || !input.WantsDirectContent() {
 		return ctx, aiworkbench.ErrProposalStale
 	}
 	return context.WithValue(ctx, contentVerificationMessageKey{}, key), nil
@@ -74,6 +85,13 @@ func (a *aiWorkbenchApplication) contentVerificationSuccessor(ctx context.Contex
 	original, err := a.readOriginalContentVerification(ctx, owner, identity, source)
 	if err != nil {
 		return contentVerificationRoute{}, contentVerificationOriginal{}, err
+	}
+	// Compare the enterprise's ordinary route, including at the final gate
+	// when ctx already carries the private trial route.
+	ordinary := context.WithValue(ctx, contentVerificationRouteKey{}, false)
+	profile, capacity, err := a.agent.directContentRoute(ordinary, owner.OrganizationID)
+	if err != nil || profile != original.model.Profile || capacity != original.model.FrozenExecutionBudget.Capacity {
+		return contentVerificationRoute{}, contentVerificationOriginal{}, aiworkbench.ErrProposalStale
 	}
 	return contentVerificationRoute{source: source, confirmation: *grant.Confirmation, original: original.model}, original, nil
 }
