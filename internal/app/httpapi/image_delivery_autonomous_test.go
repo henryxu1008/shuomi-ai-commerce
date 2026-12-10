@@ -3,9 +3,11 @@ package httpapi
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
@@ -89,4 +91,61 @@ func TestImagePlanningContinuationRequiresSameExecutionModeAndActiveStyle(t *tes
 	current.mode.Revision = "1"
 	current.template.Lifecycle = "ARCHIVED"
 	require.ErrorIs(t, r.checkPlanningRetryConfiguration(t.Context(), scope, intent), aiworkbench.ErrUnavailable)
+}
+
+type testPlanningReceiptStore struct {
+	writes    []aiworkbench.ImagePlanningReceipt
+	saved     aiworkbench.ImagePlanningReceipt
+	fault     error
+	firstLost bool
+	allLost   bool
+}
+
+func (s *testPlanningReceiptStore) BindImagePlanningReceipt(ctx context.Context, _ aiworkbench.BusinessTask, receipt aiworkbench.ImagePlanningReceipt) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.writes = append(s.writes, receipt)
+	if s.fault != nil {
+		return s.fault
+	}
+	if len(s.writes) == 1 && s.firstLost {
+		return aiworkbench.ErrUnavailable
+	}
+	s.saved = receipt
+	if s.allLost {
+		return aiworkbench.ErrUnavailable
+	}
+	return nil
+}
+
+func (s *testPlanningReceiptStore) ReadImagePlanningReceipt(ctx context.Context, _ aiworkbench.BusinessTask) (aiworkbench.ImagePlanningReceipt, error) {
+	if s.saved.Output == "" {
+		return aiworkbench.ImagePlanningReceipt{}, aiworkbench.ErrNotFound
+	}
+	return s.saved, ctx.Err()
+}
+
+func TestImagePlanningReceiptRetainsOneObservedResultAfterLostWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	want := aiworkbench.ImagePlanningReceipt{InputHash: "original-input", Output: "original-output"}
+	store := &testPlanningReceiptStore{firstLost: true, allLost: true}
+	require.NoError(t, persistImagePlanningReceipt(ctx, store, aiworkbench.BusinessTask{}, want))
+	require.Equal(t, []aiworkbench.ImagePlanningReceipt{want, want}, store.writes)
+
+	store = &testPlanningReceiptStore{fault: aiworkbench.ErrIdempotencyConflict}
+	require.ErrorIs(t, persistImagePlanningReceipt(ctx, store, aiworkbench.BusinessTask{}, want), aiworkbench.ErrIdempotencyConflict)
+	require.Len(t, store.writes, 1)
+}
+
+func TestGRSaiPlanningWaitStateDoesNotTreatLiveDispatchAsStopped(t *testing.T) {
+	start := time.Date(2026, 12, 10, 17, 36, 24, 0, time.UTC)
+	fact := aicapability.InvocationRecord{Outcome: aicapability.InvocationDispatched, StartedAt: start,
+		TextEstimate: aicapability.TextEstimate{AllocationVersion: aicapability.ProductImageTrialAllocationV1}}
+	threshold := imagePlanningContinuationLimit + imagePlanningRecoveryGrace
+	require.False(t, imagePlanningWaitEnded(fact, start.Add(threshold-time.Millisecond)))
+	require.True(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
+	fact.TextEstimate = aicapability.TextEstimate{}
+	require.False(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
 }

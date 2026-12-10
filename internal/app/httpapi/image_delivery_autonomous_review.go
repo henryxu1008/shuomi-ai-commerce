@@ -217,7 +217,7 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 			return "retry_ready", nil, []string{"上次原图检查未发送，预留点数已退回。可以继续原任务。"}
 		}
 		if r.planningStopped(ctx, task, intent) {
-			return "attention", nil, []string{"本次原图判断已停止，未安排补图。"}
+			return "attention", nil, []string{"未能取得本次原图判断结果。请先核实结果和点数，补图尚未开始。"}
 		}
 		return "planning", nil, nil
 	}

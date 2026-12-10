@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -22,6 +23,14 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 )
 
+const (
+	imagePlanningContinuationLimit = 2 * time.Minute
+	imagePlanningReceiptWriteLimit = 4 * time.Second
+	// Allow the detached receipt and ledger writes to finish after the model
+	// window before showing an unresolved dispatch to the user.
+	imagePlanningRecoveryGrace = 20 * time.Second
+)
+
 type autonomousImageRuntime struct {
 	app      *fullImageApplication
 	inFlight sync.Map
@@ -35,7 +44,7 @@ func (r *autonomousImageRuntime) continuePlanning(ctx context.Context, task aiwo
 	}
 	go func() {
 		defer r.inFlight.Delete(task.ID)
-		deadline := minImageDeadline(time.Now().Add(2*time.Minute), time.Unix(intent.Autonomous.ExpiresUnix, 0))
+		deadline := minImageDeadline(time.Now().Add(imagePlanningContinuationLimit), time.Unix(intent.Autonomous.ExpiresUnix, 0))
 		continuation, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 		defer cancel()
 		_, _, _ = r.projectAutonomousImages(continuation, task, intent, true, retry)
@@ -404,15 +413,55 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		contentDigests = append(contentDigests, image.ContentSHA256)
 	}
 	_, err = executor.GenerateWithGates(ctx, input, quote, func(output string) error {
+		receipt := aiworkbench.ImagePlanningReceipt{Version: aiworkbench.ImagePlanningReceiptVersion,
+			InvocationID: receiptInvocationID, InputHash: quote.InputHash, IntentHash: task.ExecutionRequestDigest,
+			Basis: basis, Output: output, SourceContentSHA256: contentDigests}
+		if route.Profile.ProductImageTrialProfile() {
+			return persistImagePlanningReceipt(ctx, r.app.imageTasks.store, task, receipt)
+		}
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
-		return r.app.imageTasks.store.BindImagePlanningReceipt(writeCtx, task, aiworkbench.ImagePlanningReceipt{Version: aiworkbench.ImagePlanningReceiptVersion,
-			InvocationID: receiptInvocationID, InputHash: quote.InputHash, IntentHash: task.ExecutionRequestDigest,
-			Basis: basis, Output: output, SourceContentSHA256: contentDigests})
+		return r.app.imageTasks.store.BindImagePlanningReceipt(writeCtx, task, receipt)
 	}, check, func(gateCtx context.Context) (func(), error) {
 		return func() {}, check(gateCtx)
 	})
 	return err
+}
+
+type imagePlanningReceiptStore interface {
+	BindImagePlanningReceipt(context.Context, aiworkbench.BusinessTask, aiworkbench.ImagePlanningReceipt) error
+	ReadImagePlanningReceipt(context.Context, aiworkbench.BusinessTask) (aiworkbench.ImagePlanningReceipt, error)
+}
+
+// Retry only the immutable Workbench write, using the same task and payload.
+// Read back once if the retry itself might have committed without an ACK.
+func persistImagePlanningReceipt(ctx context.Context, store imagePlanningReceiptStore, task aiworkbench.BusinessTask, receipt aiworkbench.ImagePlanningReceipt) error {
+	detached := context.WithoutCancel(ctx)
+	write := func() error {
+		writeCtx, cancel := context.WithTimeout(detached, imagePlanningReceiptWriteLimit)
+		defer cancel()
+		return store.BindImagePlanningReceipt(writeCtx, task, receipt)
+	}
+	retryable := func(err error) bool {
+		return errors.Is(err, aiworkbench.ErrUnavailable) || errors.Is(err, context.DeadlineExceeded)
+	}
+	if err := write(); !retryable(err) {
+		return err
+	}
+	err := write()
+	if !retryable(err) {
+		return err
+	}
+	readCtx, cancel := context.WithTimeout(detached, imagePlanningReceiptWriteLimit)
+	defer cancel()
+	saved, readErr := store.ReadImagePlanningReceipt(readCtx, task)
+	if readErr != nil {
+		return err
+	}
+	if !reflect.DeepEqual(saved, receipt) {
+		return aiworkbench.ErrIdempotencyConflict
+	}
+	return nil
 }
 
 func (r *autonomousImageRuntime) settledPlanning(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, receipt aiworkbench.ImagePlanningReceipt) (int64, error) {
@@ -550,7 +599,14 @@ func (r *autonomousImageRuntime) planningStopped(ctx context.Context, task aiwor
 		fact.BusinessTaskID != task.ID || fact.InvocationID != invocation || fact.Operation != aicapability.OperationProductImagePlanning {
 		return false
 	}
-	return fact.NotSent() || fact.Outcome == aicapability.InvocationUsageObservedFailed && fact.UsageKnown
+	return fact.NotSent() || fact.Outcome == aicapability.InvocationUsageObservedFailed && fact.UsageKnown ||
+		imagePlanningWaitEnded(fact, time.Now())
+}
+
+func imagePlanningWaitEnded(fact aicapability.InvocationRecord, now time.Time) bool {
+	return fact.Outcome == aicapability.InvocationDispatched &&
+		fact.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 &&
+		!fact.StartedAt.IsZero() && !now.Before(fact.StartedAt.Add(imagePlanningContinuationLimit+imagePlanningRecoveryGrace))
 }
 
 func (r *autonomousImageRuntime) startMissingImages(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, receipt aiworkbench.ImagePlanningReceipt, spent int64) (imageagent.RunProjection, error) {

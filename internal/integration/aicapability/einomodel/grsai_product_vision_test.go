@@ -71,7 +71,17 @@ func TestGRSaiProductObservationRejectsUnqualifiedRoute(t *testing.T) {
 
 type grsaiTrialLedger struct {
 	recordingLedger
-	approved string
+	approved        string
+	loseTerminalACK bool
+}
+
+func (l *grsaiTrialLedger) RecordInvocation(ctx context.Context, record aicapability.InvocationRecord) error {
+	err := l.recordingLedger.RecordInvocation(ctx, record)
+	if err == nil && l.loseTerminalACK && record.Outcome == aicapability.InvocationSucceeded {
+		l.loseTerminalACK = false
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 func (l *grsaiTrialLedger) AuthorizeEstimatedTextSend(_ context.Context, fact aicapability.InvocationRecord) error {
@@ -113,7 +123,7 @@ func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *test
 			require.NoError(t, err)
 			require.Equal(t, int64(18432), quote.MaximumTokens)
 			in.EstimateApproval = quote.ApprovalDigest
-			ledger := &grsaiTrialLedger{approved: quote.InputHash}
+			ledger := &grsaiTrialLedger{approved: quote.InputHash, loseTerminalACK: promptTokens == 8069}
 			sends, validations := 0, 0
 			executor := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
 				Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
@@ -141,7 +151,12 @@ func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *test
 				require.Zero(t, validations)
 				return
 			}
-			require.Len(t, ledger.records, 2)
+			if promptTokens == 8069 {
+				require.Len(t, ledger.records, 3)
+				require.Equal(t, ledger.records[1], ledger.records[2], "no second model call after terminal ACK loss")
+			} else {
+				require.Len(t, ledger.records, 2)
+			}
 			require.Equal(t, ledger.records[0].InvocationID, ledger.records[1].InvocationID)
 			got := ledger.records[1]
 			if promptTokens == -1 {
@@ -166,4 +181,38 @@ func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *test
 			}
 		})
 	}
+}
+
+type grsaiPlanningWriteLedger struct {
+	recordingLedger
+	attempts []aicapability.InvocationRecord
+}
+
+func (l *grsaiPlanningWriteLedger) RecordInvocation(ctx context.Context, record aicapability.InvocationRecord) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l.attempts = append(l.attempts, record)
+	if len(l.attempts) == 1 {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func TestGRSaiPlanningReplaysOnlyTheObservedTerminalWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	fact := aicapability.InvocationRecord{InvocationID: "original-call", Operation: aicapability.OperationProductImagePlanning,
+		Outcome: aicapability.InvocationSucceeded, UsageKnown: true, FinishedAt: time.Now().UTC(), ProviderRequestID: "original-receipt",
+		TextEstimate: aicapability.TextEstimate{AllocationVersion: aicapability.ProductImageTrialAllocationV1}}
+	ledger := &grsaiPlanningWriteLedger{}
+	e := Executor{Ledger: ledger}
+	require.NoError(t, e.terminal(ctx, fact))
+	require.Equal(t, []aicapability.InvocationRecord{fact, fact}, ledger.attempts)
+
+	ledger = &grsaiPlanningWriteLedger{}
+	e.Ledger = ledger
+	fact.UsageKnown = false
+	require.ErrorIs(t, e.terminal(ctx, fact), io.ErrUnexpectedEOF)
+	require.Equal(t, []aicapability.InvocationRecord{fact}, ledger.attempts)
 }

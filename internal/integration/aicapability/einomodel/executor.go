@@ -249,15 +249,27 @@ func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuo
 
 func (e *Executor) terminal(ctx context.Context, record aicapability.InvocationRecord) error {
 	// A canceled HTTP request cannot erase an already observed provider outcome.
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	err := e.Ledger.RecordInvocation(writeCtx, record)
-	if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
-		category := "recorded"
-		if err != nil {
-			category = "record_failed"
+	detached := context.WithoutCancel(ctx)
+	write := func() error {
+		writeCtx, cancel := context.WithTimeout(detached, 2*time.Second)
+		defer cancel()
+		err := e.Ledger.RecordInvocation(writeCtx, record)
+		if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
+			category := "recorded"
+			if err != nil {
+				category = "record_failed"
+			}
+			diagnostic.emit(writeCtx, "terminal", category)
 		}
-		diagnostic.emit(writeCtx, "terminal", category)
+		return err
+	}
+	err := write()
+	if err != nil && record.Operation == aicapability.OperationProductImagePlanning &&
+		record.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 && record.UsageKnown &&
+		(record.Outcome == aicapability.InvocationSucceeded || record.Outcome == aicapability.InvocationUsageObservedFailed) {
+		// The original ledger and Resource operation keys enforce replay of
+		// this exact terminal fact. This retry never calls the provider.
+		err = write()
 	}
 	return err
 }
