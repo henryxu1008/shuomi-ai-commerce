@@ -1,0 +1,176 @@
+.page {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.content,
+.entries,
+.steps,
+.notes {
+  display: grid;
+  gap: 14px;
+}
+
+.entries,
+.steps[data-layout="qualification"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.entry {
+  composes: interactiveCard from "./overview-card.module.css";
+  min-height: 172px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.entry,
+.guide,
+.note {
+  padding: 16px var(--card-padding);
+}
+
+.entry h2,
+.entry h3,
+.note h2 {
+  font-size: var(--card-title-size);
+  line-height: 1.4;
+  font-weight: 700;
+}
+
+.entry p,
+.stepCard p,
+.note p {
+  color: var(--muted-foreground);
+  line-height: 1.55;
+}
+
+.entry a {
+  align-self: flex-end;
+  margin-top: auto;
+}
+
+.entry[data-accent="blue"] { --overview-card-accent: #62a9ff; }
+.entry[data-accent="teal"] { --overview-card-accent: #4fd1bd; }
+.entry[data-accent="purple"] { --overview-card-accent: #ad8aff; }
+.entry[data-accent="amber"] { --overview-card-accent: #f4bf64; }
+
+:global(.dark) .entry[data-accent] :is(h2, h3) {
+  color: var(--overview-card-accent);
+}
+
+:global(.dark) .entry[data-accent] a:not(:hover, :focus-visible) {
+  border-color: color-mix(in srgb, var(--overview-card-accent) 38%, var(--border));
+  background-color: var(--secondary);
+}
+
+.guide {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.guide > header { margin-block-end: 14px; }
+.guide > header > p { margin-block-start: 5px; color: var(--muted-foreground); }
+
+.guide h2 {
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--primary-action);
+  font-size: var(--section-title-size);
+  font-weight: 700;
+  line-height: 1.4;
+  margin-block-end: 14px;
+}
+
+.steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.stepCard {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--secondary);
+}
+
+.stepCard > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block-end: 8px;
+}
+
+.stepNumber {
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  flex: none;
+  border: 1px solid currentColor;
+  border-radius: var(--control-radius);
+  color: var(--step-tone);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.stepCard { --step-tone: var(--console-blue); }
+.stepCard:nth-child(2) { --step-tone: var(--success-foreground); }
+.stepCard:nth-child(3) { --step-tone: var(--console-purple); }
+.stepCard:nth-child(4) { --step-tone: var(--warning-foreground); }
+
+.stepCard h3 {
+  font-weight: 700;
+  font-size: var(--body-text-size);
+}
+
+.notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.note p { margin-block-start: 8px; }
+
+.entries[data-layout="data"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.status {
+  align-self: flex-end;
+  margin-block-start: auto;
+  color: var(--muted-foreground);
+  font-size: var(--label-text-size);
+}
+
+.apiEntry {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-height: 0;
+}
+
+.apiEntry p { margin-block-start: 4px; }
+.apiEntry :is(a, .status) { align-self: center; margin-block-start: 0; }
+
+.steps[data-layout="store"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+@container (width >= 1150px) {
+  .entries[data-layout="store"],
+  .steps[data-layout="store"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+@container (width < 840px) {
+  .entries[data-layout="store"],
+  .steps,
+  .steps[data-layout="qualification"],
+  .steps[data-layout="store"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (width < 630px) {
+  .entries,
+  .entries[data-layout="data"],
+  .entries[data-layout="store"],
+  .notes { grid-template-columns: minmax(0, 1fr); }
+  .entry { min-height: 0; }
+  .entry a { align-self: flex-start; }
+  .status { align-self: flex-start; }
+}
+
+@container (width < 465px) {
+  .steps,
+  .steps[data-layout="qualification"],
+  .steps[data-layout="store"] { grid-template-columns: minmax(0, 1fr); }
+}

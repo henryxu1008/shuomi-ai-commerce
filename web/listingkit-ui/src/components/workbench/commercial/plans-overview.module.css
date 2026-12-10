@@ -96,6 +96,8 @@
 }
 
 .entry {
+  composes: interactiveCard from "../console/overview-card.module.css";
+  --overview-card-accent: var(--plans-tone);
   display: flex;
   flex-direction: column;
   align-items: start;

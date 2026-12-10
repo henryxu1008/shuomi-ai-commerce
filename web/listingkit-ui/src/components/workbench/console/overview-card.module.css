@@ -1,0 +1,30 @@
+.interactiveCard:has(> a[href]) {
+  --card-edge: 0px;
+  --card-shadow: 0 8px 26px rgb(4 12 26 / 14%);
+  --card-hover-shadow: 0 14px 34px rgb(4 12 26 / 23%);
+  box-shadow: inset var(--card-edge) 0 0 0 var(--overview-card-accent, var(--primary-action)), var(--card-shadow);
+  transition: border-color var(--motion-normal) var(--motion-ease),
+    box-shadow var(--motion-normal) var(--motion-ease);
+}
+
+:where(:global(.light)) .interactiveCard:has(> a[href]) {
+  --card-shadow: 0 6px 24px rgb(31 52 83 / 5.5%);
+  --card-hover-shadow: 0 12px 28px rgb(31 52 83 / 11%);
+}
+
+.interactiveCard:has(> a:focus-visible) {
+  --card-edge: 3px;
+  --card-shadow: var(--card-hover-shadow);
+}
+
+@media (hover: hover) {
+  .interactiveCard:has(> a[href]):hover {
+    --card-edge: 3px;
+    --card-shadow: var(--card-hover-shadow);
+    border-color: color-mix(in srgb, var(--primary-action) 40%, var(--border));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .interactiveCard:has(> a[href]) { transition: none; }
+}

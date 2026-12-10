@@ -52,6 +52,8 @@
 }
 
 .feature {
+  composes: interactiveCard from "../console/overview-card.module.css";
+  --overview-card-accent: var(--market-tone);
   display: flex;
   flex-direction: column;
   gap: 10px;
