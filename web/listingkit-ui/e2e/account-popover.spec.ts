@@ -695,6 +695,78 @@ test("aligns the task center and all four status lists with the shared title pan
   await expect(table.getByRole("row")).toHaveCount(5);
 });
 
+test("aligns the project guide, lists and templates with the shared title panel", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.route("**/api/workbench/context", route => route.fulfill({ json: {
+    user: { id: userId }, homeOrganizationId: "org", effectiveOrganizationId: "org",
+    effectiveMemberId: "member", selectionRequired: false, projectCenterAvailable: true,
+    organizations: [{ id: "org", name: "测试企业", roles: [], permissions: ["workbench.project.read"] }],
+  } }));
+  const createdAt = "2026-12-02T00:00:00Z";
+  const fields = { title: "试用项目", goal: "核对布局", kind: "OTHER", dueDate: "" };
+  await page.route("**/api/workbench/projects?*", route => {
+    const mode = new URL(route.request().url()).searchParams.get("mode");
+    return route.fulfill({ json: { projects: [{
+      ...fields, id: "550e8400-e29b-41d4-a716-446655440001", revision: 1,
+      createdAt, updatedAt: createdAt, archived: mode === "archived", storeScope: false,
+      references: [], taskTotal: 0, taskCompleted: 0, taskPending: 0, taskSummaryAvailable: true,
+    }], next: "" } });
+  });
+  await page.route("**/api/workbench/projects/overview?*", route => route.fulfill({ json: {
+    activeProjects: 1, todayUpdatedProjects: 0, storeProjects: 0, generalProjects: 1, waitingTasks: 0,
+    timeZone: "UTC", today: "2026-12-02", stores: [], storesAvailable: true,
+  } }));
+  await page.route("**/api/workbench/projects/templates", route => route.fulfill({ json: {
+    templates: [{ ...fields, id: "550e8400-e29b-41d4-a716-446655440002", name: "试用模板", revision: 1, archived: false, createdAt }],
+    next: "",
+  } }));
+  const root = "/workbench/ai/projects";
+  const main = page.locator("#console-main");
+  const heading = page.getByRole("heading", { name: "项目中心", exact: true, level: 1 });
+  const panel = main.locator(".console-page > div").filter({ has: heading });
+  const crumbs = panel.getByRole("navigation", { name: "面包屑" });
+  const navigation = main.getByRole("navigation", { name: "项目中心分类" });
+  await page.goto(root);
+  for (const [segment, label, content, active] of [
+    ["", "项目中心", "一个项目，从目标到任务，再到最终成果", ""],
+    ["/active", "我的项目", "我的项目", "/active"],
+    ["/recent", "最近访问", "最近访问", "/active"],
+    ["/templates", "项目模板", "个人模板", "/templates"],
+    ["/archived", "已归档", "已归档项目", "/archived"],
+  ]) {
+    if (segment === "/recent") await main.getByRole("link", { name: label, exact: true }).click();
+    else if (segment) await navigation.getByRole("link", { name: label, exact: true }).click();
+    await expect(page).toHaveURL(root + segment);
+    await expect(crumbs.locator('[aria-current="page"]')).toHaveText(label);
+    await expect(navigation.locator('a[aria-current="page"]')).toHaveAttribute("href", root + active);
+    const section = main.locator(".console-page > div").filter({
+      has: page.getByRole("heading", { name: content, exact: true, level: 2 }),
+    });
+    await expect(section).toBeVisible();
+    if (segment === "/templates") {
+      await expect(section.getByRole("heading", { name: "试用模板", exact: true })).toBeVisible();
+    } else if (segment) {
+      await expect(section.getByRole("table", { name: content })).toBeVisible();
+      await expect(section.getByRole("search", { name: "按项目名称查找" })).toBeVisible();
+    }
+    for (const [width, font, cap] of [[390, 23, Infinity], [1920, 28, 1600], [2560, 30, 1740]]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(heading).toHaveCSS("font-size", `${font}px`);
+      const title = (await panel.boundingBox())!;
+      if (Number.isFinite(cap)) expect(title.width).toBe(cap);
+      for (const body of [navigation, section]) {
+        const box = (await body.boundingBox())!;
+        expect(box.x).toBeCloseTo(title.x, 0);
+        expect(box.width).toBeCloseTo(title.width, 0);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
+  }
+  await crumbs.getByRole("link", { name: "项目中心", exact: true }).click();
+  await expect(page).toHaveURL(root);
+  await expect(main.getByRole("heading", { name: "一个项目，从目标到任务，再到最终成果" })).toBeVisible();
+});
+
 test("shares a responsive canvas and title panel across workbench overviews", async ({ page }) => {
   test.setTimeout(90_000);
   test.skip(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true", "Requires the isolated product collections fixture.");

@@ -7,6 +7,7 @@ import { ProjectExecution } from "./project-execution";
 import { ProjectGuide } from "./project-guide";
 import { taskState } from "../ai-workbench/task-presentation";
 import {researchStep,researchWorkflow} from "@/lib/workbench/research-navigation";
+import {findConsoleRoute} from "@/lib/workbench/console-navigation";
 import {projectCenterPath,projectDetailHref,projectSearchMaxLength,type ProjectListFilters,type ProjectListView} from "@/lib/workbench/project-navigation";
 import {ResearchWorkflowNav} from "./research-workflow-nav";
 import {knowledgeRequest,sourcesSchema,type KnowledgeSource} from "@/lib/api/knowledge";
@@ -50,9 +51,11 @@ export function ProjectPage({mode="active",projectId,roundID,center,initialSearc
 }
 function ProjectFrame({mode,projectId,center,workflowStep="",initialSearch="",returnListHref=root,sample,candidateAfter,researchToken,actions,children}:{mode:Mode;returnListHref?:string;projectId?:string;center?:Center;workflowStep?:string;initialSearch?:string;sample?:string;candidateAfter?:string;researchToken?:string;actions?:React.ReactNode;children:React.ReactNode}){
  if(center){const title=researchWorkflow(center).label,root=centerRoot(center),step=researchStep(center,workflowStep),query=new URLSearchParams({mode,search:initialSearch});return <ConsolePage title={title} description={center==="research"?"明确想了解的问题，整理商品资料，比较价格和特点。":"比较同一调研项目的重点商品，参考建议并记录选择理由。"} actions={actions} breadcrumbs={[{label:"智能体市场",href:"/workbench/agents/market"},{label:title,href:root+"?"+query},...(step?[{label:step.label}]:projectId?[{label:center==="research"?"项目研究":"项目评审"}]:[])]} className={styles.page+" "+styles.center}>{researchToken===undefined?<ResearchWorkflowNav center={center} projectId={projectId} step={step?.id} mode={mode} search={initialSearch} sample={sample} candidateAfter={candidateAfter}/>:null}{children}</ConsolePage>;}
- return <ConsolePage title={projectId?"项目详情":"项目中心"} description={projectId?"目标和关联内容仅由你在当前企业内查看。":"查看项目目标、当前进度、待处理事项和成果。"} actions={actions}
-   breadcrumbs={[{label:"AI工作台",href:"/workbench/ai"},{label:"项目中心",href:projectId?returnListHref:root},...(projectId?[{label:"项目详情"}]:[])]}
-   className={[styles.page,workbenchViewPage,records.page,projectId?"":styles.landing].join(" ")}>
+ const breadcrumbs=projectId
+   ? [{label:"AI工作台",href:"/workbench/ai"},{label:"项目中心",href:returnListHref},{label:"项目详情"}]
+   : findConsoleRoute(mode==="guide"?root:`${root}/${mode}`)?.trail;
+ return <ConsolePage layout={projectId?undefined:"overview"} title={projectId?"项目详情":"项目中心"} description={projectId?"目标和关联内容仅由你在当前企业内查看。":"查看项目目标、当前进度、待处理事项和成果。"} actions={actions}
+   breadcrumbs={breadcrumbs} className={projectId?`${styles.page} ${workbenchViewPage} ${records.page}`:styles.page}>
    {!projectId?<WorkbenchViewNav className={records.segments+" "+styles.projectViews} label="项目中心分类">
      {projectViews.map(view=><Link key={view.mode} href={view.href} prefetch={false} aria-current={(mode==="recent"?"active":mode)===view.mode?"page":undefined}>{view.label}</Link>)}
    </WorkbenchViewNav>:null}{children}
