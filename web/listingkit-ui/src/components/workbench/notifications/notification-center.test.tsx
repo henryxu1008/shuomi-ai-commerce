@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NotificationCenterPage, NotificationDetailPage, NotificationPopover } from "./notification-center";
+import { NotificationPageLayout } from "./notification-page-layout";
 const fixture = vi.hoisted(() => ({ context: { user: { id: "actor" } as { id: string } | null, effectiveOrganization: { id: "org-a" } as { id: string } | null, effectiveMemberId: "member-a", roles: ["operator"], permissions: ["workbench.task.read"], selectionRequired: false, isLoading: false, isSwitching: false, error: null as { code: string } | null, blockingError: null as { code: string } | null } }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => fixture.context }));
 const id = "4841d296-ef14-4c16-8d25-a7667e534feb", snapshotID = "4f5e1184-83c7-45b0-9dd9-c61242c9fb25";
@@ -198,5 +199,16 @@ it("opening detail only records reading, keeping pending business attention", as
   vi.stubGlobal("fetch", fetch); mount(<NotificationDetailPage expectedUserId="actor" category="business" notificationRef={value.id} />);
   await screen.findByText("仍待处理"); await waitFor(() => expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/read"))).toHaveLength(1));
   expect(fetch.mock.calls.every(([url]) => String(url).startsWith("/api/notifications/"))).toBe(true);
+  expect(screen.getByRole("heading", { name: "通知详情", level: 1 })).toBeVisible();
+  const breadcrumb = within(screen.getByRole("navigation", { name: "面包屑" }));
+  expect(breadcrumb.getByRole("link", { name: "通知中心" })).toHaveAttribute("href", "/workbench/notifications");
+  expect(within(screen.getByRole("group", { name: "页面操作" })).getByRole("link", { name: "返回通知中心" }))
+    .toHaveAttribute("href", "/workbench/notifications");
   expect(screen.getByRole("link", { name: "查看相关业务" })).toHaveAttribute("href", "/workbench");
+});
+
+it.each([[false, "通知中心"], [true, "通知详情"]] as const)("keeps the page heading when notifications are unavailable (%s)", (detail, title) => {
+  mount(<NotificationPageLayout detail={detail} unavailable />);
+  expect(screen.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("通知服务尚未启用");
 });
