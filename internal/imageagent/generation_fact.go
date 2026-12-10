@@ -14,6 +14,7 @@ import (
 // GenerationIntent belongs to the existing V3 attempt, not to a second job.
 // No mutable URL, secret, balance or browser-selected month is stored here.
 type GenerationIntent struct {
+	PlatformTrial               bool `json:",omitempty"`
 	Billing                     ImageBilling
 	Identity                    SlotExternalEffectIdentity
 	MemberID                    string
@@ -131,6 +132,9 @@ func NewGenerationFact(intent GenerationIntent) (GenerationFact, error) {
 	if intent.Identity.PlanRevision <= 0 || intent.Identity.Attempt <= 0 ||
 		!validGenerationCatalogHash(intent.CatalogHash) || !generationDigest(intent.SourceDigest) ||
 		intent.Resolution != "1024x1024" {
+		return GenerationFact{}, ErrValidation
+	}
+	if intent.PlatformTrial && (!intent.UsesPlatformGRSaiProductImage() || intent.Identity.Attempt != 1) {
 		return GenerationFact{}, ErrValidation
 	}
 	if intent.UsesProviderUsage() {

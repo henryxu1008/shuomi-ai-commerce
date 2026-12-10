@@ -122,7 +122,8 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 		return err
 	}
 	fingerprint := modelPointFingerprint(fact)
-	estimated := fact.TextEstimate != (aicapability.TextEstimate{})
+	trial := fact.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1
+	managedEstimate := fact.TextEstimate != (aicapability.TextEstimate{}) && !trial
 	err = r.runner.run(ctx, func(tx *gorm.DB) error {
 		op, err := lockFixedResourceOperation(tx, org, modelPointKey("reserve", id), "model_point_reserve", fingerprint)
 		if err != nil {
@@ -136,7 +137,7 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 			return orgresource.ErrOwnerNotReservable
 		}
 		now := r.now().UTC()
-		if estimated {
+		if managedEstimate {
 			control, err := lockModelTextRisk(tx)
 			if err != nil {
 				return err
@@ -172,6 +173,14 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 		} else if err != nil {
 			return err
 		}
+		if trial {
+			if !fact.TextEstimate.Capacity.CurrentAt(now) {
+				return orgresource.ErrOwnerNotReservable
+			}
+			if err := validateProductImageTrialFunds(tx, bucket); err != nil {
+				return err
+			}
+		}
 		if bucket.Available < quantity {
 			return orgresource.ErrInsufficientBalance
 		}
@@ -183,7 +192,7 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 		if err := tx.Omit("Events").Create(&row).Error; err != nil {
 			return err
 		}
-		if estimated {
+		if managedEstimate {
 			risk := newModelTextRiskHold(fact, row)
 			if err := tx.Create(&risk).Error; err != nil {
 				return err
@@ -306,9 +315,11 @@ func (r *GormModelInvocationRepository) ReleaseAIInvocationUsage(ctx context.Con
 	return r.finalize(ctx, fact)
 }
 func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicapability.InvocationRecord) error {
+	managedEstimate := fact.TextEstimate != (aicapability.TextEstimate{}) &&
+		fact.TextEstimate.AllocationVersion != aicapability.ProductImageTrialAllocationV1
 	actual, noDispatch, err := modelPointTerminal(fact)
 	if err != nil {
-		if fact.TextEstimate != (aicapability.TextEstimate{}) && errors.Is(err, aicapability.ErrOfficialModelPrice) {
+		if managedEstimate && errors.Is(err, aicapability.ErrOfficialModelPrice) {
 			// The native usage fact is durable, but it has no representable
 			// settlement amount. Keep both holds and stop new authorization.
 			err = errors.Join(err, r.runner.run(ctx, func(tx *gorm.DB) error {
@@ -325,7 +336,6 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 	if err != nil {
 		return orgresource.ErrInvalidOwnerProof
 	}
-	estimated := fact.TextEstimate != (aicapability.TextEstimate{})
 	fingerprint := modelPointFingerprint(fact)
 	fact.StartedAt = fact.StartedAt.UTC().Truncate(time.Microsecond)
 	fact.FinishedAt = fact.FinishedAt.UTC().Truncate(time.Microsecond)
@@ -363,7 +373,7 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 			}
 		} else {
 			var risk modelTextRiskControlRow
-			if estimated {
+			if managedEstimate {
 				risk, err = lockModelTextRisk(tx)
 				if err != nil {
 					return err
@@ -381,7 +391,7 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 			if (row.State != string(orgresource.ReservationReserved) && row.State != string(orgresource.ReservationReconciliationRequired)) || charged > quantity {
 				return orgresource.ErrInvalidOwnerProof
 			}
-			if estimated {
+			if managedEstimate {
 				newlyTripped, err = closeModelTextRisk(tx, risk, fact, row, result.Estimate.PlatformMicropoints, now)
 				if err != nil {
 					return err

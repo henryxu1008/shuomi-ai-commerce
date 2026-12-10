@@ -73,12 +73,18 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 			return
 		}
 		input := aiworkbench.ImageTaskInput{Source: source, Count: *body.Count, Basis: *body.Basis, Consent: body.Consent}
-		task, _, err = store.CreateImageTask(ctx, scope, body.TaskKey, selected.MemberID, input, func(ctx context.Context) (aiworkbench.ImageTaskIntent, error) {
+		taskKey := body.TaskKey
+		if input.Consent != nil {
+			if trial := app.autonomous.matchImageTrial(scope, selected); trial != nil {
+				taskKey = trial.TaskKey
+			}
+		}
+		task, _, err = store.CreateImageTask(ctx, scope, taskKey, selected.MemberID, input, func(ctx context.Context) (aiworkbench.ImageTaskIntent, error) {
 			style, err := readProductImageStyle(ctx, app.memberConfiguration, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID})
 			if err != nil {
 				return aiworkbench.ImageTaskIntent{}, err
 			}
-			intent := aiworkbench.ImageTaskIntent{Version: aiworkbench.ImageTaskIntentVersion, Key: body.TaskKey,
+			intent := aiworkbench.ImageTaskIntent{Version: aiworkbench.ImageTaskIntentVersion, Key: taskKey,
 				MemberID: selected.MemberID, ProductKey: selected.ProductKey, Input: input, Style: style}
 			if input.Consent != nil {
 				return app.autonomous.prepareIntent(ctx, scope, selected, intent)

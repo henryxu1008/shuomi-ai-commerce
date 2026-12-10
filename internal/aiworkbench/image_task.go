@@ -63,7 +63,8 @@ func (intent ImageTaskIntent) valid() bool {
 	if intent.Version == AutonomousImageTaskIntentVersion {
 		return intent.Input.Consent != nil && intent.Autonomous != nil &&
 			intent.Autonomous.valid(intent.Input.Count) && len(intent.Plan.Slots) == 0 &&
-			intent.Autonomous.Goals[0].Flexible() == (intent.Style == nil)
+			(intent.Autonomous.ExpectedPlanningOutputVersion() == imageagent.ProductImageObservationPlanVersion ||
+				intent.Autonomous.Goals[0].Flexible() == (intent.Style == nil))
 	}
 	return intent.Version == ImageTaskIntentVersion && intent.Input.Consent == nil && intent.Autonomous == nil
 }

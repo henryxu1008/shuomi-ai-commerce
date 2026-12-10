@@ -83,6 +83,11 @@ func (r *GormImageGenerationRepository) ReserveImageGeneration(ctx context.Conte
 		} else if err != nil {
 			return err
 		}
+		if intent.PlatformTrial {
+			if err := validateProductImageTrialFunds(tx, bucket); err != nil {
+				return err
+			}
+		}
 		if bucket.Available < intent.Points {
 			return orgresource.ErrInsufficientBalance
 		}

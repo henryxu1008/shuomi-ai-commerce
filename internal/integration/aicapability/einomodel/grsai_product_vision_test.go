@@ -1,0 +1,149 @@
+package einomodel
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/stretchr/testify/require"
+)
+
+func TestGRSaiProductObservationUsesFinalBoundWireOnlyOnce(t *testing.T) {
+	in := chatImageExecutionInput(t)
+	in.Operation = aicapability.OperationProductImagePlanning
+	in.Prompt = "{\"sourceIds\":[\"one\",\"two\"],\"fields\":{\"rack\":[\"empty\",\"loaded\"]}}"
+	cfg := GuardConfig{Adapter: AdapterGRSaiGenerateContent, ProviderID: "grsai", AdapterPolicyVersion: GRSaiProductVisionPolicy,
+		Endpoint: grsaiProductVisionEndpoint, ModelID: GRSaiProductVisionModel, MaximumOutputTokens: 2048,
+		MaximumRequestBytes: aicapability.MaximumChatImageWire, MaximumResponseBytes: 32 << 10, Timeout: 15 * time.Second,
+		BillingUsageVersion: aicapability.ReferenceTextTotalsV1,
+		chatImages:          &chatImageRequest{Operation: in.Operation, Images: in.Images, System: in.System, Prompt: in.Prompt}}
+	calls := 0
+	transport := googleTestTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		require.Equal(t, "Bearer fixture-credential", req.Header.Get("Authorization"))
+		require.Empty(t, req.Header.Get("x-goog-api-key"))
+		require.Equal(t, "https://grsaiapi.com/v1beta/models/gemini-3.8-flash:generateContent", req.URL.String())
+		raw, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+		require.True(t, validGRSaiProductVisionWire(raw, cfg))
+		require.Contains(t, string(raw), "data:image/png;base64,")
+		require.NotContains(t, string(raw), "\"expected\"")
+		var wire any
+		require.NoError(t, json.Unmarshal(raw, &wire))
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader("{\"responseId\":\"fixture-id\",\"modelVersion\":\"gemini-3.8-flash\"," +
+				"\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"{}\"}]}}]," +
+				"\"usageMetadata\":{\"promptTokenCount\":300,\"candidatesTokenCount\":10,\"totalTokenCount\":313}}"))}, nil
+	})
+	guard, err := NewGuardedClient(cfg, transport, func(context.Context) error { return nil })
+	require.NoError(t, err)
+	component, err := NewComponent(t.Context(), ComponentConfig{Adapter: cfg.Adapter, ProviderID: cfg.ProviderID,
+		AdapterPolicyVersion: cfg.AdapterPolicyVersion, Endpoint: cfg.Endpoint, ModelID: cfg.ModelID, APIKey: "fixture-credential",
+		MaximumOutputTokens: cfg.MaximumOutputTokens}, guard)
+	require.NoError(t, err)
+	out, err := generateChatImages(t.Context(), component, in, guard)
+	require.NoError(t, err)
+	require.Equal(t, "fixture-id", out.ProviderRequestID)
+	require.Equal(t, 13, out.Usage.CompletionTokens)
+	_, err = generateChatImages(t.Context(), component, in, guard)
+	require.Error(t, err)
+	require.Equal(t, 1, calls)
+}
+
+func TestGRSaiProductObservationRejectsUnqualifiedRoute(t *testing.T) {
+	in := chatImageExecutionInput(t)
+	cfg := GuardConfig{Adapter: AdapterGRSaiGenerateContent, ProviderID: "grsai", AdapterPolicyVersion: GRSaiProductVisionPolicy,
+		Endpoint: "https://example.invalid", ModelID: GRSaiProductVisionModel, MaximumOutputTokens: 2048,
+		MaximumRequestBytes: aicapability.MaximumChatImageWire, MaximumResponseBytes: 32 << 10,
+		Timeout: 15 * time.Second, BillingUsageVersion: aicapability.ReferenceTextTotalsV1,
+		chatImages: &chatImageRequest{Operation: aicapability.OperationProductImagePlanning, Images: in.Images, System: in.System, Prompt: in.Prompt}}
+	_, err := NewGuardedClient(cfg, nil, func(context.Context) error { return nil })
+	require.ErrorIs(t, err, ErrInvalid)
+}
+
+type grsaiTrialLedger struct {
+	recordingLedger
+	approved string
+}
+
+func (l *grsaiTrialLedger) AuthorizeEstimatedTextSend(_ context.Context, fact aicapability.InvocationRecord) error {
+	if l.reserved && fact.InputHash == l.approved && fact.TextEstimate.AllowsInvocation(fact) {
+		return nil
+	}
+	return ErrNotDispatched
+}
+
+func TestGRSaiTrialExecutorPreservesKnownUsageAndStopsOverBudget(t *testing.T) {
+	for _, promptTokens := range []int{8069, 25000} {
+		t.Run(strconv.Itoa(promptTokens), func(t *testing.T) {
+			in := chatImageExecutionInput(t)
+			in.Operation, in.BusinessTaskID = aicapability.OperationProductImagePlanning, "trial-task"
+			in.TaskBinding = strings.Repeat("a", 64)
+			in.Prompt = "{\"sourceIds\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\"],\"fields\":{\"rack\":[\"empty\",\"loaded\"]}}"
+			for len(in.Images) < 7 {
+				in.Images = append(in.Images, in.Images[0])
+				in.ImageContents = append(in.ImageContents, in.ImageContents[0])
+			}
+			p := testTextProfile(aicapability.GRSaiProductVisionEndpoint)
+			p.ProviderID, p.ModelID, p.AdapterKind, p.AdapterPolicyVersion = "grsai", aicapability.GRSaiProductVisionModel,
+				aicapability.GRSaiProductVisionAdapter, aicapability.GRSaiProductVisionPolicy
+			p.PromptVersion, p.OutputSchemaVersion = aicapability.ProductImageObservationPrompt, aicapability.ProductImageObservationSchema
+			p.UsageMappingVersion, p.BillingMode = aicapability.ReferenceTextTotalsV1, aicapability.ModelPlatformPoints
+			p.MaximumPromptTokens, p.MaximumCompletionTokens = 16384, 2048
+			p.MaximumInputBytes, p.MaximumOutputBytes = aicapability.MaximumChatImageWire, 32<<10
+			p.Currency, p.InputMicrosPerMillion, p.OutputMicrosPerMillion = "CNY", 600000, 3500000
+			p.OfficialTariff = aicapability.OfficialModelTariff{UnitVersion: aicapability.AIPointMicrounitV1,
+				PriceVersion: "trial-test-price", FXVersion: "identity", Currency: "CNY", CNYMicrosPerCurrencyUnit: 1_000_000,
+				Model: p.ModelID, Channel: "grsai-gemini-product-vision-trial", UsageVersion: aicapability.ReferenceTextTotalsV1,
+				Rates: aicapability.OfficialModelRates{InputText: p.InputMicrosPerMillion, OutputText: p.OutputMicrosPerMillion}}
+			in.Profile = p
+			capacity := aicapability.ProductImageTrialCapacity(p, in.OrganizationID, in.BusinessTaskID, time.Now().Add(time.Minute).Unix())
+			in.TaskBudget = aicapability.TextTaskBudget{Tokens: 20000, CostMicros: 50000, ModelCalls: 1, Currency: "CNY"}
+			in.Budget = aicapability.TextBudgetRequest{AllocationVersion: aicapability.ProductImageTrialAllocationV1, Capacity: capacity,
+				TokensRemaining: 20000, CostMicrosRemaining: 50000, PointsRemaining: 5_000_000, ModelCallsRemaining: 1}
+			quote, err := aicapability.QuoteText(in)
+			require.NoError(t, err)
+			require.Equal(t, int64(18432), quote.MaximumTokens)
+			in.EstimateApproval = quote.ApprovalDigest
+			ledger := &grsaiTrialLedger{approved: quote.InputHash}
+			sends, validations := 0, 0
+			executor := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
+				Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+					return QualifiedRoute{Profile: p, Endpoint: aicapability.GRSaiProductVisionEndpoint, APIKey: "fixture-key", CredentialOwner: credential.PlatformOwner,
+						TextCapacity: capacity, TextPurposeSpendLimits: aicapability.TextPurposeSpendLimits{MaximumCostMicros: 50000, MaximumMicropoints: 5_000_000}}, nil
+				},
+				BaseTransport: googleTestTransport(func(req *http.Request) (*http.Response, error) {
+					sends++
+					raw := fmt.Sprintf("{\"responseId\":\"fixture-id\",\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"{}\"}]}}],\"usageMetadata\":{\"promptTokenCount\":%d,\"candidatesTokenCount\":215,\"totalTokenCount\":%d}}", promptTokens, promptTokens+215)
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(raw))}, nil
+				})}
+			_, err = executor.GenerateWithGates(t.Context(), in, quote,
+				func(string) error { validations++; return nil },
+				func(context.Context) error { return nil }, func(context.Context) (func(), error) { return nil, nil })
+			require.Equal(t, 1, sends, "executor error: %v", err)
+			require.Len(t, ledger.records, 2)
+			require.Equal(t, ledger.records[0].InvocationID, ledger.records[1].InvocationID)
+			got := ledger.records[1]
+			require.Equal(t, promptTokens, got.PromptTokens)
+			require.Equal(t, "fixture-id", got.ProviderRequestID)
+			if promptTokens > 16384 {
+				require.Error(t, err)
+				require.Equal(t, 0, validations)
+				require.Equal(t, aicapability.InvocationUsageObservedFailed, got.Outcome)
+				require.Equal(t, aicapability.TextEstimatedUsageExceededCode, got.ErrorCode)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, 1, validations)
+				require.Equal(t, aicapability.InvocationSucceeded, got.Outcome)
+			}
+		})
+	}
+}

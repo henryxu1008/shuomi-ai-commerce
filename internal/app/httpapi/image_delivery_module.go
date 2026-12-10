@@ -50,7 +50,7 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 		if a.deliveryTaskStartEnabled && a.delivery.BatchEnabled {
 			options["taskStartSupported"] = true
 			if a.autonomous.available() {
-				if count := a.autonomous.availableCount(ctx, identity); count != 0 {
+				if count := a.autonomous.availableCount(ctx, identity, binding); count != 0 {
 					options["autonomousSupported"] = true
 					options["autonomousMaxImages"] = count
 				}

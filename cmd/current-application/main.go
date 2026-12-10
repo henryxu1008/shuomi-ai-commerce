@@ -37,6 +37,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
 	submission "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
@@ -353,7 +354,11 @@ func execute() error {
 						ExecutionApprovalID: t.ExecutionApprovalID, NotBefore: t.NotBefore, NotAfter: t.NotAfter, Register: features.RegisterTitlePilotOperator,
 						VerifyIsolation: features.VerifyTitlePilotIsolation}
 				}
-				options = append(options, httpapi.WithProductAgent(httpapi.ProductAgentDependencies{PlatformChannels: features.PlatformChannels, ScriptSandbox: p.ScriptSandbox, ScriptTrialIdentity: p.ScriptTrialIdentity, TitlePilotOperator: operator, ChannelCredentials: features.ChannelCredentials, CurrentTextPolicies: features.CurrentTextPolicies, RunDB: features.ProductAgentDB, ReviewDB: features.ProductReviewDB, AssetDB: features.ProductAgentAssetDB, Ledger: ledger, TextPolicies: p.TextPolicies, ContentTextPolicies: p.ContentTextPolicies, MaterialsTextPolicies: p.MaterialsTextPolicies, SelectionTextPolicies: p.SelectionTextPolicies, ResearchTextPolicies: p.ResearchTextPolicies, DiagnosisTextPolicies: p.DiagnosisTextPolicies, ImageAnalysisPolicies: p.ImageAnalysisPolicies, Enabled: true, ContentTitleOnly: p.ContentTitleOnly, ContentOnly: p.ContentOnly, ContentConfigurationOnly: p.ContentConfigurationOnly, AllowedOrganizationIDs: p.AllowedOrganizationIDs, Limits: p.Limits()}))
+				var imageTrialPolicy governed.RoutePolicy
+				if p.ImagePlanningTrialPolicy != nil {
+					imageTrialPolicy = *p.ImagePlanningTrialPolicy
+				}
+				options = append(options, httpapi.WithProductAgent(httpapi.ProductAgentDependencies{ImagePlanningTrial: p.ImagePlanningTrial, ImagePlanningTrialPolicy: imageTrialPolicy, PlatformChannels: features.PlatformChannels, ScriptSandbox: p.ScriptSandbox, ScriptTrialIdentity: p.ScriptTrialIdentity, TitlePilotOperator: operator, ChannelCredentials: features.ChannelCredentials, CurrentTextPolicies: features.CurrentTextPolicies, RunDB: features.ProductAgentDB, ReviewDB: features.ProductReviewDB, AssetDB: features.ProductAgentAssetDB, Ledger: ledger, TextPolicies: p.TextPolicies, ContentTextPolicies: p.ContentTextPolicies, MaterialsTextPolicies: p.MaterialsTextPolicies, SelectionTextPolicies: p.SelectionTextPolicies, ResearchTextPolicies: p.ResearchTextPolicies, DiagnosisTextPolicies: p.DiagnosisTextPolicies, ImageAnalysisPolicies: p.ImageAnalysisPolicies, Enabled: true, ContentTitleOnly: p.ContentTitleOnly, ContentOnly: p.ContentOnly, ContentConfigurationOnly: p.ContentConfigurationOnly, AllowedOrganizationIDs: p.AllowedOrganizationIDs, Limits: p.Limits()}))
 			}
 			if features.AIWorkbench != nil && features.AIWorkbench.Enabled {
 				chat := httpapi.AIWorkbenchDependencies{Search: features.Search, ChatTurnsEnabled: features.AIWorkbench.ChatTurnsEnabled, DB: features.AIWorkbenchDB, PlanningTextPolicies: features.AIWorkbench.PlanningTextPolicies, StoreRouteTextPolicies: features.AIWorkbench.StoreRouteTextPolicies, ChatIntentTextPolicies: features.AIWorkbench.ChatIntentTextPolicies, ConversationOnly: features.AIWorkbench.ConversationOnly, ContentTasks: features.AIWorkbench.ContentTasks, AllowedOrganizationIDs: features.AIWorkbench.AllowedOrganizationIDs}

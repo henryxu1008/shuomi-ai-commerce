@@ -117,6 +117,10 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
+	if input.Budget.AllocationVersion == aicapability.ProductImageTrialAllocationV1 &&
+		(route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
 	if input.Operation == aicapability.OperationProductImagePlanning && route.CredentialOwner != credential.PlatformOwner {
 		return QualifiedRoute{}, ErrNotDispatched
 	}

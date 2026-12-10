@@ -59,14 +59,49 @@ func (r *autonomousImageRuntime) modelRoute(ctx context.Context, org string) (go
 		return governed.QualifiedRoute{}, aiworkbench.ErrUnavailable
 	}
 	route, err := r.app.imageTasks.plan.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductImagePlanning})
-	if err != nil || route.CredentialOwner != channelcredential.PlatformOwner || !route.Profile.SupportsProductImagePlanningAllocation() ||
+	if err != nil || route.CredentialOwner != channelcredential.PlatformOwner || (!route.Profile.SupportsProductImagePlanningAllocation() && !route.Profile.ProductImageTrialProfile()) ||
 		route.TextPurposeSpendLimits.MaximumCostMicros <= 0 || route.TextPurposeSpendLimits.MaximumMicropoints <= 0 {
 		return governed.QualifiedRoute{}, aiworkbench.ErrUnavailable
 	}
 	return route, nil
 }
 
+func (r *autonomousImageRuntime) matchImageTrial(scope aiworkbench.Scope, source asset.SourceSelection) *imageagent.ProductImageTrialScope {
+	if !r.available() {
+		return nil
+	}
+	trial := r.app.imageTasks.agent.config.ImagePlanningTrial
+	if trial == nil || !trial.Valid() || trial.OrganizationID != scope.OrganizationID || trial.ActorID != scope.ActorID ||
+		trial.MemberID != source.MemberID || trial.ItemID != source.ItemID || trial.PublicationID != source.OriginalPublicationID ||
+		trial.SourceVersion != source.OriginalSnapshotVersion || trial.SourceVersion != source.EffectiveCatalogVersion {
+		return nil
+	}
+	return trial
+}
+
+func (r *autonomousImageRuntime) imageTrialContext(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent) (context.Context, error) {
+	if intent.Autonomous.ExpectedPlanningOutputVersion() != imageagent.ProductImageObservationPlanVersion {
+		return ctx, nil
+	}
+	source := intent.Input.Source
+	trial := r.matchImageTrial(task.Scope, asset.SourceSelection{
+		MemberID: intent.MemberID, ItemID: source.ItemID, OriginalPublicationID: source.OriginalPublicationID,
+		OriginalSnapshotVersion: source.OriginalSnapshotVersion, EffectiveCatalogVersion: source.EffectiveCatalogVersion,
+	})
+	if trial == nil || trial.TaskKey != intent.Key || time.Now().Unix() >= trial.ExpiresUnix {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	return context.WithValue(ctx, imagePlanningTrialContextKey{}, imagePlanningTrialRequest{scope: trial, taskID: task.ID}), nil
+}
+
 func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiworkbench.Scope, source asset.SourceSelection, intent aiworkbench.ImageTaskIntent) (aiworkbench.ImageTaskIntent, error) {
+	trial := r.matchImageTrial(scope, source)
+	if trial != nil {
+		if intent.Key != trial.TaskKey || intent.Input.Count != len(trial.Goals) || time.Now().Unix() >= trial.ExpiresUnix {
+			return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
+		}
+		ctx = context.WithValue(ctx, imagePlanningTrialContextKey{}, imagePlanningTrialRequest{scope: trial})
+	}
 	route, err := r.modelRoute(ctx, scope.OrganizationID)
 	if err != nil || intent.Input.Consent == nil {
 		return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
@@ -89,7 +124,9 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 		return aiworkbench.ImageTaskIntent{}, err
 	}
 	goals := imageagent.FlexibleImageGoals(intent.Input.Count)
-	if intent.Style != nil {
+	if trial != nil {
+		goals = trial.Goals
+	} else if intent.Style != nil {
 		template, err := r.exactTemplate(ctx, agentScope, *intent.Style)
 		if err != nil {
 			return aiworkbench.ImageTaskIntent{}, err
@@ -107,6 +144,9 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 	intent.Version = aiworkbench.AutonomousImageTaskIntentVersion
 	intent.Autonomous = &aiworkbench.AutonomousImageExecution{GenerationKey: generationKey.String(), Goals: goals, ProfileDigest: profileDigest,
 		ModeRevision: mode.Revision, Route: generation, ExpiresUnix: time.Now().Add(30 * time.Minute).Unix()}
+	if trial != nil {
+		intent.Autonomous.ExpiresUnix = min(intent.Autonomous.ExpiresUnix, trial.ExpiresUnix)
+	}
 	if route.Profile.OutputSchemaVersion != aicapability.ProductImagePlanningSchemaVersion {
 		intent.Autonomous.PlanningOutputVersion = route.Profile.OutputSchemaVersion
 	}
@@ -142,7 +182,20 @@ func productImageTemplateGoals(template agentconfig.Template) []imageagent.Produ
 	return goals
 }
 
-func (r *autonomousImageRuntime) availableCount(ctx context.Context, exec imageagent.ExecutionIdentity) int {
+func (r *autonomousImageRuntime) availableCount(ctx context.Context, exec imageagent.ExecutionIdentity, binding imageagent.ImageSourceBinding) int {
+	trial := r.matchImageTrial(aiworkbench.Scope{OrganizationID: exec.TenantID, ActorID: exec.UserID},
+		asset.SourceSelection{MemberID: exec.MemberID, ItemID: binding.OperationID, OriginalPublicationID: binding.OriginalPublicationID,
+			OriginalSnapshotVersion: binding.OriginalVersion, EffectiveCatalogVersion: binding.EffectiveVersion})
+	if trial != nil {
+		ctx = context.WithValue(ctx, imagePlanningTrialContextKey{}, imagePlanningTrialRequest{scope: trial})
+		if _, err := r.modelRoute(ctx, exec.TenantID); err != nil {
+			return 0
+		}
+		if _, err := r.generationRoute(ctx, exec); err != nil {
+			return 0
+		}
+		return len(trial.Goals)
+	}
 	if _, err := r.modelRoute(ctx, exec.TenantID); err != nil {
 		return 0
 	}
@@ -178,7 +231,9 @@ func (r *autonomousImageRuntime) generationRoute(ctx context.Context, exec image
 			continue
 		}
 		quote, err := r.app.quotes.ReadImageGenerationQuote(ctx, exec, option.Route)
-		if err == nil && !quote.UsesProviderUsage() && quote.AllowsProductImageSlotReferences() {
+		_, trial := ctx.Value(imagePlanningTrialContextKey{}).(imagePlanningTrialRequest)
+		if err == nil && !quote.UsesProviderUsage() && quote.AllowsProductImageSlotReferences() &&
+			(!trial || quote.UsesPlatformGRSaiProductImage()) {
 			return *option.Route, nil
 		}
 	}
@@ -220,6 +275,10 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 	if err != nil || exists {
 		return governed.ErrOutcomeUnknown
 	}
+	ctx, err = r.imageTrialContext(ctx, task, intent)
+	if err != nil {
+		return err
+	}
 	route, err := r.modelRoute(ctx, task.Scope.OrganizationID)
 	if err != nil {
 		return err
@@ -241,6 +300,19 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 			TokensRemaining: budget.Tokens, ModelCallsRemaining: 1,
 			CostMicrosRemaining: min(budget.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros),
 			PointsRemaining:     min(points, intent.Input.Consent.MaximumMicropoints, route.TextPurposeSpendLimits.MaximumMicropoints)}}
+	if route.Profile.ProductImageTrialProfile() {
+		exec := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: task.Scope.OrganizationID,
+			UserID: task.Scope.ActorID, MemberID: intent.MemberID, BusinessTaskID: task.ID}
+		generation, err := r.app.quotes.ReadImageGenerationQuote(ctx, exec, &intent.Autonomous.Route)
+		if err != nil || !generation.UsesPlatformGRSaiProductImage() || generation.Points <= 0 ||
+			input.Budget.PointsRemaining <= generation.Points {
+			return aiworkbench.ErrUnavailable
+		}
+		input.TaskBinding = task.ExecutionRequestDigest
+		input.Budget.AllocationVersion = aicapability.ProductImageTrialAllocationV1
+		input.Budget.Capacity = route.TextCapacity
+		input.Budget.PointsRemaining -= generation.Points
+	}
 	materials, ok := r.app.delivery.Materials.(imageapp.DeliveryMaterials)
 	if !ok {
 		return aiworkbench.ErrUnavailable
@@ -254,7 +326,15 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 	if err != nil {
 		return err
 	}
-	check := func(gateCtx context.Context) error { return r.checkPlanning(gateCtx, task, intent) }
+	if route.Profile.ProductImageTrialProfile() {
+		input.EstimateApproval = quote.ApprovalDigest
+	}
+	check := func(gateCtx context.Context) error {
+		if _, err := r.imageTrialContext(gateCtx, task, intent); err != nil {
+			return err
+		}
+		return r.checkPlanning(gateCtx, task, intent)
+	}
 	executor := governed.Executor{Ledger: ledger, Resolve: r.app.imageTasks.plan.routes.Resolve, Admission: product.textAdmission,
 		BaseTransport: product.config.TextTransport, Logger: product.config.TextLogger,
 		Authorize: func(gateCtx context.Context, _ aicapability.TextInputIdentity) error { return check(gateCtx) }}
@@ -293,9 +373,13 @@ func (r *autonomousImageRuntime) AuthorizeAutonomousImageRun(ctx context.Context
 		intent.Input.Source != (asset.SourceSelectionRequest{ContextKind: string(source.ContextKind), ItemID: source.OperationID,
 			OriginalPublicationID: source.OriginalPublicationID, OriginalSnapshotVersion: source.OriginalVersion, EffectiveCatalogVersion: source.EffectiveVersion,
 			ApplyReceiptID: source.ApplyReceiptID, TargetPlatform: run.Plan.Set.Target.Platform}) ||
+		binding.PlatformTrial != (intent.Autonomous.ExpectedPlanningOutputVersion() == imageagent.ProductImageObservationPlanVersion) ||
 		binding.GenerationKey != intent.Autonomous.GenerationKey ||
 		binding.ExpiresUnix != intent.Autonomous.ExpiresUnix || run.Plan.Set.Route == nil || *run.Plan.Set.Route != intent.Autonomous.Route {
 		return imageagent.ErrCommandBlocked
+	}
+	if _, err := r.imageTrialContext(ctx, task, intent); err != nil {
+		return err
 	}
 	receipt, err := r.app.imageTasks.store.ReadImagePlanningReceipt(ctx, task)
 	if err != nil || receipt.OutputDigest() != binding.PlanOutputDigest {
@@ -371,7 +455,8 @@ func (r *autonomousImageRuntime) startMissingImages(ctx context.Context, task ai
 	if err != nil {
 		return empty, err
 	}
-	grant := imageagent.AutonomousImageGrant{TaskID: task.ID, GenerationKey: intent.Autonomous.GenerationKey, IntentDigest: task.ExecutionRequestDigest, PlanOutputDigest: receipt.OutputDigest(),
+	grant := imageagent.AutonomousImageGrant{PlatformTrial: intent.Autonomous.ExpectedPlanningOutputVersion() == imageagent.ProductImageObservationPlanVersion,
+		TaskID: task.ID, GenerationKey: intent.Autonomous.GenerationKey, IntentDigest: task.ExecutionRequestDigest, PlanOutputDigest: receipt.OutputDigest(),
 		RemainingMicropoints: remaining, ExpiresUnix: intent.Autonomous.ExpiresUnix}
 	p, err := r.app.service.GetPreparedImageSet(ctx, imageagent.ImageSourceContextKind(intent.Input.Source.ContextKind), intent.Input.Source.ItemID, grant.RequestID())
 	var prepared imageagent.PreparedImageSet

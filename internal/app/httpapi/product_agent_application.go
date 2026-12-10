@@ -20,6 +20,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	einoruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/eino"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -54,6 +55,8 @@ import (
 // and the manager are caller-owned. Construction never installs schema, creates
 // entitlements, calls the model or edits a Product.
 type ProductAgentDependencies struct {
+	ImagePlanningTrial       *imageagent.ProductImageTrialScope
+	ImagePlanningTrialPolicy governed.RoutePolicy
 	ScriptSandbox            *skillsandbox.Config
 	ScriptTrialIdentity      *agent.ExecutionIdentity
 	ChannelCredentials       channelcredential.SecretReader

@@ -196,6 +196,7 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 	if input.Artwork != nil {
 		intent.InputProtocol, intent.InputDigest, intent.PromptVersion = ArtworkSchema, sourceDigest, input.Artwork.PromptVersion
 	} else if input.ImageSet != nil {
+		intent.PlatformTrial = input.ImageSet.Autonomous != nil && input.ImageSet.Autonomous.PlatformTrial
 		intent.InputDigest, err = ImageSlotGenerationInputDigest(input)
 		if err != nil {
 			return reject(err)

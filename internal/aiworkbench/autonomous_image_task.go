@@ -40,7 +40,8 @@ func (a AutonomousImageExecution) valid(count int) bool {
 	basis := imageagent.ProductImagePlanningBasis{Goals: a.Goals, Originals: []imageagent.PlanningOriginal{{ID: "validate-goals"}}}
 	return len(a.Goals) == count && basis.Valid() && modeErr == nil && agentconfig.UUID(a.GenerationKey) &&
 		agentconfig.ImageDigest(a.ProfileDigest) && a.Route.Valid() && a.ExpiresUnix > 0 &&
-		(a.PlanningOutputVersion == "" || a.PlanningOutputVersion == imageagent.ProductImageEvidencePlanVersion)
+		(a.PlanningOutputVersion == "" || a.PlanningOutputVersion == imageagent.ProductImageEvidencePlanVersion ||
+			a.PlanningOutputVersion == imageagent.ProductImageObservationPlanVersion)
 }
 
 // ExpectedPlanningOutputVersion interprets an older intent using its original schema.

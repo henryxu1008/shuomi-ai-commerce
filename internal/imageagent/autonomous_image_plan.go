@@ -28,6 +28,7 @@ type ProductImageGoal struct {
 	Brief               string                             `json:"brief,omitempty"`
 	VariantID           string                             `json:"variantId,omitempty"`
 	VisibleRequirements map[string]ImageVisibleRequirement `json:"visibleRequirements,omitempty"`
+	GenerationApproved  bool                               `json:"generationApproved,omitempty"`
 }
 
 func (g ProductImageGoal) Flexible() bool { return g.Group == "" && g.Purpose == "" }
@@ -140,6 +141,12 @@ func DecodeProductImagePlan(raw []byte, basis ProductImagePlanningBasis) (Produc
 // DecodeProductImagePlanForVersion checks the expected schema from the authorized
 // route, never a schema selected by the model's response.
 func DecodeProductImagePlanForVersion(raw []byte, basis ProductImagePlanningBasis, expectedVersion string) (ProductImagePlan, error) {
+	if expectedVersion == ProductImageObservationPlanVersion {
+		if len(raw) == 0 || len(raw) > MaxProductImagePlanBytes {
+			return ProductImagePlan{}, ErrValidation
+		}
+		return decodeProductImageObservationPlan(raw, basis)
+	}
 	requireFitEvidence := expectedVersion == ProductImageEvidencePlanVersion
 	if !requireFitEvidence && expectedVersion != aicapability.ProductImagePlanningSchemaVersion {
 		return ProductImagePlan{}, ErrValidation
@@ -278,7 +285,7 @@ func validVisibleRequirements(requirements map[string]ImageVisibleRequirement) b
 }
 
 func (slot PlannedImageSlot) valid(originals []PlanningOriginal, goal ProductImageGoal, requireFitEvidence bool) bool {
-	if !requireFitEvidence && len(goal.VisibleRequirements) != 0 {
+	if goal.GenerationApproved || !requireFitEvidence && len(goal.VisibleRequirements) != 0 {
 		return false
 	}
 	allowed := make(map[string]bool, len(originals))

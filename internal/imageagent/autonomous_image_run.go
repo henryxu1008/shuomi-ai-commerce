@@ -13,6 +13,7 @@ import (
 // AutonomousImageGrant points to the original Workbench consent and validated
 // result. It is stored in the Image Run plan and is never accepted from HTTP.
 type AutonomousImageGrant struct {
+	PlatformTrial        bool   `json:",omitempty"`
 	GenerationKey        string `json:"generationKey"`
 	TaskID               string `json:"taskId"`
 	IntentDigest         string `json:"intentDigest"`
@@ -70,6 +71,9 @@ func CheckAutonomousImageRun(ctx context.Context, authority AutonomousImageRunAu
 		return nil
 	}
 	bound := projection.Plan.Set.Autonomous
+	if bound.PlatformTrial && len(projection.Plan.Slots) != 1 {
+		return ErrCommandBlocked
+	}
 	if authority == nil || now.Unix() >= bound.ExpiresUnix || bound.CheckQuote(projection.Plan.Set.MaxPoints) != nil ||
 		identity.TenantID != projection.Run.TenantID || identity.UserID != projection.Run.UserID ||
 		identity.MemberID != projection.Run.MemberID || identity.RunID != projection.Run.ID ||
@@ -99,7 +103,7 @@ func (s *Service) PrepareAutonomousImageSet(ctx context.Context, input PrepareIm
 	if err != nil {
 		return PreparedImageSet{}, err
 	}
-	if basis.Goals[0].Flexible() {
+	if basis.Goals[0].Flexible() || expectedVersion == ProductImageObservationPlanVersion && input.Template == nil {
 		if input.Template != nil || input.Method != nil {
 			return PreparedImageSet{}, ErrCommandBlocked
 		}
