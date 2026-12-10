@@ -1,5 +1,5 @@
 import { ReportPage } from "@/components/workbench/reports/report-page";
-import { ConsoleState } from "@/components/workbench/console/console-page";
+import { ReportPageLayout } from "@/components/workbench/reports/report-page-layout";
 import { isReportCenterAvailable, isReportTitleReviewAvailable, isReportSheinTargetAvailable } from "@/lib/server/report-center-availability";
 import {isOfflineSheinRecordsAvailable} from "@/lib/server/offline-shein-records-availability";
 import { reportTargetQuery,reportOfflineQuery,reportID } from "@/lib/contracts/report-center";
@@ -10,5 +10,5 @@ export default async function Page({ searchParams }: { searchParams?: Promise<Re
  if(initialReport&&!initialReport.success)notFound();
  const initialTargetRecord=initialOfflineRecord?undefined:reportTargetQuery(query);
   if (initialTargetRecord === null||initialOfflineRecord===null) notFound();
-  return isReportCenterAvailable() ? <ReportPage initialReport={initialReport?.success?initialReport.data:undefined} titleReviewAvailable={isReportTitleReviewAvailable()} sheinTargetSourcesAvailable={isReportSheinTargetAvailable()} initialTargetRecord={initialTargetRecord} sheinOfflineSourcesAvailable={isOfflineSheinRecordsAvailable()} initialOfflineRecord={initialOfflineRecord} /> : <ConsoleState kind="unavailable" title="我的报告尚未启用">当前安装尚未启用报告服务。</ConsoleState>;
+  return isReportCenterAvailable() ? <ReportPage initialReport={initialReport?.success?initialReport.data:undefined} titleReviewAvailable={isReportTitleReviewAvailable()} sheinTargetSourcesAvailable={isReportSheinTargetAvailable()} initialTargetRecord={initialTargetRecord} sheinOfflineSourcesAvailable={isOfflineSheinRecordsAvailable()} initialOfflineRecord={initialOfflineRecord} /> : <ReportPageLayout view="overview" unavailable />;
 }

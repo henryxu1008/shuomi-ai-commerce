@@ -14,6 +14,10 @@ it.each([undefined, "false"])("direct report routes show unavailable without run
   const views = await Promise.all(["recent", "favorites", "all"].map(view => ViewPage({ params: Promise.resolve({ view }) })));
   render(<>{await Page({})}{views.map((element, index) => <Fragment key={index}>{element}</Fragment>)}</>);
   expect(screen.getAllByText("我的报告尚未启用")).toHaveLength(4);
+  expect(screen.getAllByRole("heading", { level: 1 }).map(heading => heading.textContent))
+    .toEqual(["我的报告", "最近报告", "收藏报告", "全部报告"]);
+  expect(screen.getAllByRole("link", { name: "我的报告" })).toHaveLength(3);
+  expect(screen.queryByRole("navigation", { name: "报告视图" })).not.toBeInTheDocument();
   expect(screen.queryByTestId("report-business")).not.toBeInTheDocument();
   expect(ReportPage).not.toHaveBeenCalled();
 });
