@@ -1408,12 +1408,13 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 	}
 	profile := modelSnapshot.Profile
-	if managedProject && profile.AdapterPolicyVersion != governed.BailianContentVerificationPolicy && x.workbench != nil {
+	verification := governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion)
+	if managedProject && !verification && x.workbench != nil {
 		if trial, err := x.workbench.isContentVerificationSuccessor(ctx, p.Scope, p.ConversationID); err != nil || trial {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
 	}
-	if profile.AdapterPolicyVersion == governed.BailianContentVerificationPolicy {
+	if verification {
 		if !managedProject || x.workbench == nil {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}

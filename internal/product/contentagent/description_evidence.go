@@ -41,6 +41,44 @@ func CanonicalTextFromInspection(raw json.RawMessage) (json.RawMessage, error) {
 	}{output.ProductKey, output.CatalogVersion, output.CatalogPublicationID, output.Snapshot})
 }
 
+// BuyerCopyEvidence keeps source text and product traits while withholding
+// typed operational data that is irrelevant to a buyer-facing proposal.
+// The canonical inspection in the original tool receipt remains intact.
+func BuyerCopyEvidence(raw json.RawMessage, binding agent.Binding) (json.RawMessage, error) {
+	observation, err := boundCanonicalEvidence(raw, binding)
+	if err != nil {
+		return nil, err
+	}
+	base := observation.Snapshot
+	attributes := func(values []catalog.Attribute) []catalog.Attribute {
+		var cleaned []catalog.Attribute
+		for _, value := range values {
+			cleaned = append(cleaned, catalog.Attribute{Name: value.Name, Value: value.Value})
+		}
+		return cleaned
+	}
+	snapshot := catalog.ProductSnapshot{Title: base.Title, Brand: base.Brand, CategoryPath: base.CategoryPath,
+		Description: base.PlainDescription(), SellingPoints: base.SellingPoints, Attributes: attributes(base.Attributes),
+		Specifications: base.Specifications}
+	for _, variant := range base.Variants {
+		snapshot.Variants = append(snapshot.Variants, catalog.Variant{Title: variant.Title, Attributes: attributes(variant.Attributes)})
+	}
+	for _, source := range base.Sources {
+		if source.Detail != "" {
+			snapshot.Sources = append(snapshot.Sources, catalog.SourceRecord{Detail: source.Detail})
+		}
+	}
+	if len(snapshot.Sources) == 0 {
+		return nil, agent.ErrUnavailable
+	}
+	return json.Marshal(struct {
+		ProductKey           string                  `json:"product_key"`
+		CatalogVersion       string                  `json:"catalog_version"`
+		CatalogPublicationID string                  `json:"catalog_publication_id"`
+		Snapshot             catalog.ProductSnapshot `json:"snapshot"`
+	}{binding.ProductKey, binding.CatalogVersion, binding.PublicationID, snapshot})
+}
+
 // CanonicalSellingPointSources returns the Detail IDs in an audited text
 // projection for the exact frozen product, version and publication.
 func CanonicalSellingPointSources(raw json.RawMessage, binding agent.Binding) (map[string]bool, error) {

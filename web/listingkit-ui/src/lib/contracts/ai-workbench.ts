@@ -44,6 +44,7 @@ const message = z.object({
 const proposal = z.object({
   estimatedMicropoints: positiveMicropoints.optional(), maximumMicropoints: positiveMicropoints.optional(),
   shortDescriptionPilot: z.boolean().optional(),
+  contentVerificationState: z.enum(["ready", "unavailable"]).optional(),
  selectedStoreId:scopeId.optional(),selectedStoreName:z.string().max(512).optional(),
  businessScope:scopeView.optional(),
  kind:z.enum(["product.title.optimize","product.content.localize"]).optional(),taskSelection:aiTaskSelection.optional(),executionProfileReady:z.boolean().optional(),maximumSteps:z.number().int().positive().optional(),maximumModelCalls:z.number().int().positive().optional(),maximumRuntimeSeconds:z.number().int().positive().optional(),
@@ -77,6 +78,7 @@ const task = z.object({
   id, conversationId: z.union([id,z.literal("")]), proposalId: z.union([id,z.literal("")]), scheduleId:id.optional(), scheduledOccurrenceId:id.optional(), title: z.string(), goalSummary: z.string(), createdAt: timestamp,
   projectionAvailable: z.boolean(), state: z.enum(["RUNNING", "WAITING_CONFIRMATION", "COMPLETED", "ERROR", "PAUSED"]).optional(),
   missingDescriptionEvidence: z.array(z.string().min(1).max(512)).max(4).optional(),
+  missingContentEvidence: z.array(z.string().min(1).max(512)).min(1).max(4).optional(),
   reason: z.string().optional(), canStart: z.boolean(), canReconcile: z.boolean(), canResume: z.boolean(), canReview: z.boolean(),
   productDetailsAvailable: z.boolean(), operationId: z.string().optional(), productKey: z.string().optional(),
   targetPlatform: z.string().optional(), agentRunId: z.string().optional(), agentPhase: z.string().optional(),

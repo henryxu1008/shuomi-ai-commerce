@@ -226,8 +226,32 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			require.Len(t, product.Variants, 3)
 			product.Variants = product.Variants[:2]
 		}
+		copyFixture := strings.Contains(t.Name(), "BoundedVerification/one-shot-copy-")
+		if copyFixture {
+			product.Title = "[Synthetic Example] 600 mL Stainless Steel Insulated Tumbler"
+			product.Brand = "合成试用"
+			product.Description = "合成试用商品，不代表真实库存、资质、供货或合作承诺。600 mL 不锈钢保温杯。"
+			product.Attributes = map[string]string{"材质": "不锈钢", "示例批次": "SUPPLY-1292"}
+			product.Variants = []collection.OwnVariant{{SourceID: "tumbler", SKU: "SYNTHETIC-1292-tumbler",
+				Title: "合成示例款", Currency: "CNY", Price: 29.9, Attributes: map[string]string{"示例": "是"}}}
+			if strings.HasSuffix(t.Name(), "one-shot-copy-reviewed") {
+				product.Attributes["Color"] = "Blue"
+				product.Attributes["Cup height"] = "19 cm"
+			}
+		}
 		saved, e := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
 		require.NoError(t, e)
+		if copyFixture {
+			for version := uint64(1); version < 7; version++ {
+				item, err := collections.ReadItem(actor, saved.ItemID)
+				require.NoError(t, err)
+				require.Equal(t, version, item.Item.Source.Version)
+				_, err = collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "revise_product", ItemID: item.Item.ID,
+					ExpectedRevision: item.Item.Revision, ExpectedSourceVersion: version,
+					ExpectedPublicationID: item.Item.Source.PublicationID, Product: &product})
+				require.NoError(t, err)
+			}
+		}
 		source, e := a.ownSource(actor, authidentity.AuthenticatedIdentity{TenantID: "B", EffectiveOrganizationID: "B", UserID: "admin", EffectiveMemberID: "member-B-admin", Roles: []string{"listingkit_admin"}, TokenExpiresAt: time.Now().Add(time.Hour)}, saved.ItemID, nil)
 		require.NoError(t, e)
 		binding = source.Binding

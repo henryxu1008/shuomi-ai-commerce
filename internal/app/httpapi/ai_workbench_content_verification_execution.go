@@ -96,14 +96,31 @@ func (a *aiWorkbenchApplication) contentVerificationSuccessor(ctx context.Contex
 	return contentVerificationRoute{source: source, confirmation: *grant.Confirmation, original: original.model}, original, nil
 }
 
-func (a *aiWorkbenchApplication) contentVerificationProposal(ctx context.Context, p aiworkbench.ExecutionProposal, key string, snapshot aicapability.TextProfileSnapshot) (context.Context, error) {
+func (a *aiWorkbenchApplication) contentVerificationProposalRoute(ctx context.Context, p aiworkbench.ExecutionProposal, snapshot aicapability.TextProfileSnapshot) (contentVerificationRoute, error) {
 	if a == nil || p.WorkbenchContextRef.Absent() || p.SourceSequence != 1 {
-		return ctx, aiworkbench.ErrProposalStale
+		return contentVerificationRoute{}, aiworkbench.ErrProposalStale
 	}
 	route, original, err := a.contentVerificationSuccessor(ctx, p.Scope, p.ConversationID, p.WorkbenchContextRef.CommandKey)
-	if err != nil || key != route.confirmation.ConfirmationKey || p.ProductKey != original.request.Binding.ProductKey ||
+	if err != nil || p.ProductKey != original.request.Binding.ProductKey ||
 		p.CatalogVersion != original.request.Binding.CatalogVersion || p.ContentSelection != original.request.ContentSelection ||
 		snapshot.EstimateApproval != route.confirmation.ApprovalDigest || snapshot.MaximumMicropoints != route.confirmation.MaximumMicropoints {
+		return contentVerificationRoute{}, aiworkbench.ErrProposalStale
+	}
+	return route, nil
+}
+
+func (a *aiWorkbenchApplication) contentVerificationProposalReady(ctx context.Context, proposal aiworkbench.ExecutionProposal, frozen aicapability.TextProfileSnapshot) bool {
+	route, err := a.contentVerificationProposalRoute(ctx, proposal, frozen)
+	if err != nil {
+		return false
+	}
+	current, err := a.agent.config.PlatformChannels.PreviewBailianContentVerification(ctx, route.source, route.original)
+	return err == nil && current.Profile == frozen.Profile && current.Capacity == frozen.Capacity
+}
+
+func (a *aiWorkbenchApplication) contentVerificationProposal(ctx context.Context, p aiworkbench.ExecutionProposal, key string, snapshot aicapability.TextProfileSnapshot) (context.Context, error) {
+	route, err := a.contentVerificationProposalRoute(ctx, p, snapshot)
+	if err != nil || key != route.confirmation.ConfirmationKey {
 		return ctx, aiworkbench.ErrProposalStale
 	}
 	return context.WithValue(ctx, contentVerificationRouteKey{}, route), nil
@@ -117,7 +134,7 @@ func (a *productAgentApplication) authorizeContentVerificationRequest(ctx contex
 	if err != nil || snapshot.Scope != scope {
 		return ctx, aiworkbench.ErrProposalStale
 	}
-	if snapshot.ExecutionModelProfile.AdapterPolicyVersion != governed.BailianContentVerificationPolicy {
+	if !governed.IsBailianContentVerificationPolicy(snapshot.ExecutionModelProfile.AdapterPolicyVersion) {
 		return ctx, nil
 	}
 	return a.contentVerificationTaskContext(ctx, scope, request, snapshot.ExecutionModelProfile)

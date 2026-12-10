@@ -408,6 +408,9 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			if strings.Contains(t.Name(), "BoundedVerification/one-shot") && !contentVerification {
 				answer = "Synthetic malformed text from the original generation."
 			}
+			if contentVerification && strings.Contains(t.Name(), "one-shot-copy-") {
+				answer = buyerCopyFixtureAction(t, t.Name(), wire.Input, wire.Instructions, answer)
+			}
 		case 256:
 			require.Empty(t, wire.Text)
 			answer = `{"kind":"CREATE_TITLE_SKILL","status":""}`

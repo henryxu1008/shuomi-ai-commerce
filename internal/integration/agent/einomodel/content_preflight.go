@@ -22,9 +22,19 @@ type boundedContentEvidence struct {
 	Output json.RawMessage `json:",omitempty"`
 }
 
-func boundedContentPrompt(promptVersion string, in agent.ModelInput, evidence []boundedContentEvidence, remaining int, workContext any, tools []commercetool.ToolRef, knowledge *k.ContextBundle, method *skill.Package) ([]byte, error) {
+func boundedContentPrompt(profile aicapability.ModelProfile, in agent.ModelInput, evidence []boundedContentEvidence, remaining int, workContext any, tools []commercetool.ToolRef, knowledge *k.ContextBundle, method *skill.Package) ([]byte, error) {
+	if profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
+		if len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() {
+			return nil, agent.ErrUnavailable
+		}
+		copyEvidence, err := contentagent.BuyerCopyEvidence(evidence[0].Output, in.Binding)
+		if err != nil {
+			return nil, err
+		}
+		evidence = []boundedContentEvidence{{Tool: evidence[0].Tool, Output: copyEvidence}}
+	}
 	goal := &in.GoalSummary
-	if promptVersion == aicapability.ProjectSellingPointsContentPromptVersion {
+	if profile.PromptVersion == aicapability.ProjectSellingPointsContentPromptVersion {
 		goal = nil
 	}
 	input := struct {
@@ -61,6 +71,9 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 	}
 	if selection.SellingPointsCount != 0 {
 		system += " Use ContentSelection.sellingPointsCount as the exact number of selling points. Return the existing Candidate field with that exact number of items."
+	}
+	if profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
+		system += "\n" + buyerCopyInstructions
 	}
 	return system + "\nOutputContract=" + string(contract), nil
 }
@@ -100,7 +113,7 @@ func quoteInitialContent(identity agent.ExecutionIdentity, binding agent.Binding
 	if err != nil {
 		return aicapability.TextQuote{}, err
 	}
-	prompt, err := boundedContentPrompt(profile.PromptVersion, agent.ModelInput{GoalSummary: goal, ContentSelection: selection}, evidence, 1, workContext, nil, nil, nil)
+	prompt, err := boundedContentPrompt(profile, agent.ModelInput{Binding: binding, GoalSummary: goal, ContentSelection: selection}, evidence, 1, workContext, nil, nil, nil)
 	if err != nil {
 		return aicapability.TextQuote{}, err
 	}
@@ -191,7 +204,7 @@ func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, binding ag
 			return err
 		}
 	}
-	prompt, err := boundedContentPrompt(profile.PromptVersion, agent.ModelInput{GoalSummary: goal, ContentSelection: selection},
+	prompt, err := boundedContentPrompt(profile, agent.ModelInput{Binding: binding, GoalSummary: goal, ContentSelection: selection},
 		evidence, limits.ModelCalls, workContext, nil, nil, nil)
 	if err != nil {
 		return agent.ErrInvalid

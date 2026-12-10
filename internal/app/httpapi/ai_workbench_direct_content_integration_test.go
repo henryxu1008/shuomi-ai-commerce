@@ -20,6 +20,7 @@ import (
 	ph "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter/httpapi"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
@@ -29,7 +30,7 @@ import (
 )
 
 func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
-	for _, name := range []string{"one-shot", "one-shot-unknown", "one-shot-drift"} {
+	for _, name := range []string{"one-shot", "one-shot-unknown", "one-shot-drift", "one-shot-copy-script", "one-shot-copy-evidence", "one-shot-copy-missing", "one-shot-copy-reviewed"} {
 		t.Run(name, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
 		})
@@ -60,7 +61,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
 	var exact reviewproposal.ContentSelection
 	switch testCase {
-	case "one-shot", "one-shot-unknown", "one-shot-drift":
+	case "one-shot", "one-shot-unknown", "one-shot-drift", "one-shot-copy-script", "one-shot-copy-evidence", "one-shot-copy-missing", "one-shot-copy-reviewed":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, SellingPoints: true, SellingPointsCount: 5}
 	case "legacy":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 2}
@@ -253,9 +254,18 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				testIdentity := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: step.MemberID}
 				model, err := platform.PreviewBailianContentVerification(ctx, grant.Source, original)
 				require.NoError(t, err)
+				require.Equal(t, governed.BailianBuyerCopyVerificationPolicy, model.Profile.AdapterPolicyVersion)
 				quoted, _, _, err := app.agent.estimateContentDecision(ctx, testIdentity, request.Binding, exact, proposal.GoalSummary, work, model, request.Limits)
 				require.NoError(t, err)
 				require.Equal(t, page.ContentVerificationQuote.MaximumMicropoints, quoted.Estimate.CustomerMicropoints)
+				originalReplay, _, _, err := app.agent.estimateContentDecision(ctx, testIdentity, request.Binding, exact, proposal.GoalSummary, work, original, request.Limits)
+				require.NoError(t, err)
+				require.Equal(t, original.EstimateApproval, originalReplay.ApprovalDigest)
+				legacy := model
+				legacy.Profile.AdapterPolicyVersion = governed.BailianContentVerificationPolicy
+				legacyQuote, _, _, err := app.agent.estimateContentDecision(ctx, testIdentity, request.Binding, exact, proposal.GoalSummary, work, legacy, request.Limits)
+				require.NoError(t, err)
+				require.NotEqual(t, legacyQuote.ApprovalDigest, quoted.ApprovalDigest)
 				grant.Confirmation = &qualified.BailianContentVerificationConfirmation{
 					RetryKey: uuid.NewString(), MessageKey: uuid.NewString(), ConfirmationKey: uuid.NewString(),
 					ApprovalDigest: quoted.ApprovalDigest, MaximumMicropoints: quoted.Estimate.CustomerMicropoints,
@@ -310,13 +320,39 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				changed, err := json.Marshal(other)
 				require.NoError(t, err)
 				get("POST", nextPath+"/messages", grant.Confirmation.MessageKey, string(changed), http.StatusConflict)
+				grant.Confirmation.ApprovalDigest = legacyQuote.ApprovalDigest
+				get("POST", nextPath+"/messages", grant.Confirmation.MessageKey, string(body), http.StatusConflict)
+				grant.Confirmation.ApprovalDigest = quoted.ApprovalDigest
 				grant.Confirmation.MaximumMicropoints--
 				get("POST", nextPath+"/messages", grant.Confirmation.MessageKey, string(body), http.StatusConflict)
 				grant.Confirmation.MaximumMicropoints++
 				var successorProposal struct{ ProposalID string }
 				require.NoError(t, json.Unmarshal(get("POST", nextPath+"/messages", grant.Confirmation.MessageKey, string(body), http.StatusOK), &successorProposal))
 				require.NotEmpty(t, successorProposal.ProposalID)
+				readSuccessorCard := func(state string) workbenchProposalCard {
+					t.Helper()
+					raw := get("GET", nextPath, "", "", http.StatusOK)
+					require.Contains(t, string(raw), `"contentVerificationState":"`+state+`"`)
+					for _, key := range []string{grant.Confirmation.RetryKey, grant.Confirmation.MessageKey,
+						grant.Confirmation.ConfirmationKey, grant.Confirmation.ApprovalDigest} {
+						require.NotContains(t, string(raw), key)
+					}
+					var conversation struct{ Proposals []workbenchProposalCard }
+					require.NoError(t, json.Unmarshal(raw, &conversation))
+					require.Len(t, conversation.Proposals, 1)
+					return conversation.Proposals[0]
+				}
+				card := readSuccessorCard("ready")
+				require.True(t, card.ExecutionAuthorized, card.ModeUnavailableReason)
+				require.True(t, card.ExecutionProfileReady, "the original Chat card should allow the scoped proposal")
+				require.Equal(t, strconv.FormatInt(grant.Confirmation.MaximumMicropoints, 10), card.MaximumMicropoints)
+				require.Equal(t, before+1, calls.Load())
+				require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))
 				nextConfirm := nextPath + "/proposals/" + successorProposal.ProposalID + "/confirm"
+				grant.Confirmation.ApprovalDigest = legacyQuote.ApprovalDigest
+				require.False(t, readSuccessorCard("unavailable").ExecutionProfileReady)
+				get("POST", nextConfirm, grant.Confirmation.ConfirmationKey, "", http.StatusConflict)
+				grant.Confirmation.ApprovalDigest = quoted.ApprovalDigest
 				get("POST", nextConfirm, uuid.NewString(), "", http.StatusConflict)
 				grant.Confirmation.MaximumMicropoints--
 				get("POST", nextConfirm, grant.Confirmation.ConfirmationKey, "", http.StatusConflict)
@@ -325,6 +361,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				app.agent.selectTitleProfile = func(context.Context, string) (aicapability.ModelProfile, error) {
 					return aicapability.ModelProfile{}, agent.ErrUnavailable
 				}
+				require.False(t, readSuccessorCard("unavailable").ExecutionProfileReady, "route withdrawal must still disable confirmation")
 				get("POST", nextConfirm, grant.Confirmation.ConfirmationKey, "", http.StatusConflict)
 				app.agent.selectTitleProfile = ordinaryProfile
 				require.Equal(t, before+1, calls.Load())
@@ -391,6 +428,8 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 					require.Equal(t, aicapability.InvocationDispatched, fact.Outcome)
 					require.False(t, fact.UsageKnown)
 					require.Error(t, app.agent.points.ConfirmModelInvocationSettlement(ctx, scope.OrganizationID, invocation, state.RunID))
+				} else if strings.HasPrefix(testCase, "one-shot-copy-") {
+					checkBuyerCopyTask(t, get, executed, state, attempted.Task, fact)
 				} else {
 					require.Equal(t, aiworkbench.TaskWaitingConfirmation, attempted.Task.State, attempted.Task.Reason)
 					require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
@@ -481,5 +520,91 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			}
 			require.Equal(t, before, calls.Load())
 		})
+	}
+}
+
+const buyerCopyMissing = "再补充两项已确认、可分别向买家介绍的商品特征。"
+
+func buyerCopyFixtureAction(t *testing.T, scenario, prompt, instructions, valid string) string {
+	t.Helper()
+	if strings.HasSuffix(scenario, "one-shot-copy-missing") {
+		encoded, err := json.Marshal(agent.Action{Kind: "interrupt", Unresolved: []string{buyerCopyMissing}})
+		require.NoError(t, err)
+		return string(encoded)
+	}
+	var out agent.Action
+	require.NoError(t, json.Unmarshal([]byte(valid), &out))
+	points := []string{"600 mL capacity", "Stainless steel construction", "Insulated tumbler design", "Blue finish", "19 cm cup height"}
+	title := "600 mL Stainless Steel Insulated Tumbler"
+	switch {
+	case strings.HasSuffix(scenario, "one-shot-copy-script"):
+		title += " — Brand: 合成试用"
+		points[2] = "Insulated tumbler (保温杯)"
+		points[3] = "Sample batch SUPPLY-1292"
+		points[4] = "Synthetic sample for listing preparation"
+	case strings.HasSuffix(scenario, "one-shot-copy-evidence"):
+		out.Candidate.Changes[0].EvidenceIDs = []string{"SUPPLY-1292"}
+	case strings.HasSuffix(scenario, "one-shot-copy-reviewed"):
+		require.Contains(t, instructions, "buyer-facing")
+		require.Contains(t, instructions, "interrupt")
+		require.Contains(t, prompt, "600 mL")
+		require.Contains(t, prompt, "19 cm")
+		require.NotContains(t, prompt, "SYNTHETIC-1292-tumbler")
+		require.NotContains(t, prompt, `"price"`)
+	}
+	array, err := json.Marshal(points)
+	require.NoError(t, err)
+	for i := range out.Candidate.Changes {
+		change := &out.Candidate.Changes[i]
+		switch change.Field {
+		case "title":
+			change.Value = title
+		case "selling_points":
+			change.Value = string(array)
+		}
+	}
+	encoded, err := json.Marshal(out)
+	require.NoError(t, err)
+	return string(encoded)
+}
+
+func checkBuyerCopyTask(t *testing.T, get func(string, string, string, string, int) []byte, task aiworkbench.BusinessTask, state agent.State, view workbenchTaskView, fact aicapability.InvocationRecord) {
+	t.Helper()
+	require.Equal(t, "7", state.Request.Binding.CatalogVersion)
+	require.EqualValues(t, 1, state.Usage.ModelCalls)
+	require.True(t, fact.UsageKnown)
+	path := workbenchTaskBase + "/" + task.ID
+	switch {
+	case strings.Contains(t.Name(), "one-shot-copy-reviewed"):
+		require.Equal(t, aiworkbench.TaskWaitingConfirmation, view.State)
+		require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
+		require.Len(t, state.Candidate.Changes, 2)
+		var points []string
+		for _, change := range state.Candidate.Changes {
+			require.NotEmpty(t, change.EvidenceIDs)
+			if change.Field == "title" {
+				require.Equal(t, "600 mL Stainless Steel Insulated Tumbler", change.Value)
+			} else if change.Field == "selling_points" {
+				require.NoError(t, json.Unmarshal([]byte(change.Value), &points))
+			}
+		}
+		require.Len(t, points, 5)
+		var submitted struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(get("POST", path+"/review", uuid.NewString(), "", http.StatusOK), &submitted))
+		require.NotEmpty(t, submitted.Task.ReviewID)
+		require.Equal(t, "pending", submitted.Task.ReviewState)
+	case strings.Contains(t.Name(), "one-shot-copy-missing"):
+		require.Equal(t, agent.Interrupted, state.Phase)
+		require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
+		raw := get("GET", path, "", "", http.StatusOK)
+		require.Contains(t, string(raw), `"missingContentEvidence":`)
+		require.Contains(t, string(raw), buyerCopyMissing)
+		require.Contains(t, string(raw), `"canResume":false`)
+		require.Contains(t, string(raw), `"canReview":false`)
+		require.Contains(t, string(raw), `"chargedMicropoints":`)
+	default:
+		require.Equal(t, agent.StopInvalidOutput, state.StopReason)
+		require.Equal(t, aicapability.InvocationUsageObservedFailed, fact.Outcome)
+		require.False(t, view.CanReview)
 	}
 }

@@ -357,6 +357,8 @@ type workbenchProposalCard struct {
 	DetailsAvailable      bool                       `json:"detailsAvailable"`
 	TitleProfileReady     bool                       `json:"titleProfileReady"`
 	ExecutionAuthorized   bool                       `json:"executionAuthorized"`
+
+	ContentVerificationState string `json:"contentVerificationState,omitempty"`
 }
 
 func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench.ExecutionProposal) workbenchProposalCard {
@@ -431,7 +433,10 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		}
 		card.ProviderID, card.ModelID, card.Currency = profile.ProviderID, profile.ModelID, profile.Currency
 		card.MaximumTokens = profile.MaximumPromptTokens + profile.MaximumCompletionTokens
-		if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
+		if governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion) {
+			card.ContentVerificationState = "unavailable"
+			card.ExecutionProfileReady = card.ExecutionAuthorized && a.contentVerificationProposalReady(ctx, p, model)
+		} else if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
 			current, currentErr := a.agent.currentWorkbenchExecutionProfile(ctx, p.Scope.OrganizationID, profile.PromptVersion, p.WorkbenchContextRef)
 			card.ExecutionProfileReady = currentErr == nil && current.Validate() == nil && current == profile
 			if card.ExecutionProfileReady && model.Capacity != (aicapability.TextCapacityEvidence{}) {
@@ -472,6 +477,9 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 			card.ExecutionAuthorized = false
 			card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
 		}
+	}
+	if card.ContentVerificationState != "" && card.ExecutionProfileReady && card.ExecutionAuthorized {
+		card.ContentVerificationState = "ready"
 	}
 	return card
 }

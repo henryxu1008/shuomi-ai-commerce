@@ -117,7 +117,7 @@ func (s *PlatformChannels) PreviewBailianContentVerification(ctx context.Context
 	}
 	version := sha256.Sum256(raw)
 	base.RoutingPolicyVersion = hex.EncodeToString(version[:])
-	base.AdapterPolicyVersion = governed.BailianContentVerificationPolicy
+	base.AdapterPolicyVersion = governed.BailianBuyerCopyVerificationPolicy
 	base.MaximumPromptTokens = min(base.MaximumPromptTokens, capacity.InputTokens)
 	capacity.InputTokens = base.MaximumPromptTokens
 	// Keep the original input, context and wire envelope. The Responses

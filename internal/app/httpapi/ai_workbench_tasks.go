@@ -16,6 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
 
@@ -66,7 +67,8 @@ type workbenchTaskView struct {
 	ReviewState                string                     `json:"reviewState,omitempty"`
 	Knowledge                  *productKnowledgeDTO       `json:"knowledge,omitempty"`
 
-	FailureFeedback *workbenchTextFailureFeedback `json:"failureFeedback,omitempty"`
+	FailureFeedback        *workbenchTextFailureFeedback `json:"failureFeedback,omitempty"`
+	MissingContentEvidence []string                      `json:"missingContentEvidence,omitempty"`
 }
 
 // A Task may execute only with the title route frozen at T1. Route resolution
@@ -257,8 +259,19 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		if includeDetails && run.State.StopReason == agent.StopDescriptionEvidenceMissing {
 			view.MissingDescriptionEvidence = run.State.Unresolved
 		}
-		if snapshot, err := a.agent.configuration.LoadSnapshot(ctx, run.State.Scope, run.State.Request.ConfigurationSnapshotRef); err == nil {
-			view.ProviderID, view.ModelID = snapshot.ExecutionModelProfile.ProviderID, snapshot.ExecutionModelProfile.ModelID
+		if freezeErr == nil {
+			view.ProviderID, view.ModelID = frozen.ExecutionModelProfile.ProviderID, frozen.ExecutionModelProfile.ModelID
+			if frozen.ExecutionModelProfile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy &&
+				frozen.MemberID == identity.EffectiveMemberID && run.State.Phase == agent.Interrupted &&
+				run.State.Usage.ModelCalls == 1 && run.State.PendingInvocationID == "" && len(run.State.Unresolved) != 0 {
+				view.CanStart, view.CanResume, view.CanReview = false, false, false
+				if view.Reason != "PROJECT_EXECUTION_STOPPED" {
+					view.Reason = "CONTENT_EVIDENCE_MISSING"
+				}
+				if includeDetails {
+					view.MissingContentEvidence = run.State.Unresolved
+				}
+			}
 		}
 		view.Currency = run.State.Request.Limits.Currency
 		if run.State.PendingInvocationID != "" || run.State.StopReason == agent.StopUsageUnknown ||

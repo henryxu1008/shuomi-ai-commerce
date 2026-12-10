@@ -20,6 +20,7 @@ const reasonText: Record<string, string> = { EXECUTION_MODE_CHANGED:"权限模�
   HUMAN_REVIEW_REQUIRED: "需要人工审核标题建议", AGENT_RESULT_NOT_REVIEWABLE: "标题建议未通过验证，无法提交审核",
   budget_cost: "任务已达到费用上限，无法继续", budget_tokens: "任务已达到处理量上限，无法继续",
   description_evidence_missing: "商品资料不足，本次未生成短描述。请核对模型建议补充的资料。",
+  CONTENT_EVIDENCE_MISSING: "已确认的商品资料不足，未生成满足要求的建议。",
   description_input_limit: "商品资料超过短描述生成上限，本次未生成。可先精简商品资料，再新建任务。",
   content_input_limit: "所选资料超过商品内容生成上限。可减少本次引用的资料，再新建任务。",
   tool_error: "任务处理遇到问题，请稍后重试", dependency_unavailable: "相关服务暂不可用，请稍后重试",

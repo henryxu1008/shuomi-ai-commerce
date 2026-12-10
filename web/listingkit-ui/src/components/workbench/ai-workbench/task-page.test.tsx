@@ -44,6 +44,24 @@ it("uses plain language for task usage and an unavailable task status", async ()
  expect(screen.queryByText(/Owner|tokens|μCNY/)).not.toBeInTheDocument();
  client.clear();
 });
+
+it("shows how to complete the original product information without offering another generation", async () => {
+  const taskId = "550e8400-e29b-41d4-a716-446655440000";
+  const item = {id: taskId, conversationId: taskId, proposalId: taskId, kind: "product.content.localize", title: "英文卖点",
+    goalSummary: "写五条英文卖点", createdAt: "2026-12-10T00:00:00Z", projectionAvailable: true, state: "PAUSED",
+    reason: "CONTENT_EVIDENCE_MISSING", canStart: false, canReconcile: false, canResume: false, canReview: false,
+    productDetailsAvailable: true, missingContentEvidence: ["再补充两项已确认的商品特征。"],
+    estimatedUsage: {tokens: 225, chargedMicropoints: "315000"} };
+  fixture.request.mockResolvedValue(parseAIWorkbenchResponse("task-read", 200, {task: item}));
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  render(<QueryClientProvider client={client}><BusinessTaskPage taskId={taskId} /></QueryClientProvider>);
+  expect(await screen.findByText("再补充两项已确认的商品特征。")).toBeVisible();
+  expect(screen.getByText("已确认的商品资料不足，未生成满足要求的建议。")).toBeVisible();
+  expect(screen.queryByRole("button", {name: /继续执行|提交建议供人工审核/})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("更多信息"));
+  expect(screen.getByText("0.315 AI 点")).toBeVisible();
+  client.clear();
+});
 it("stops displaying the original member's deduction when the membership changes", async () => {
   const taskId = "550e8400-e29b-41d4-a716-446655440000";
   const item = {id: taskId, conversationId: taskId, proposalId: taskId, kind: "product.content.localize",
