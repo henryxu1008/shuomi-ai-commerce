@@ -144,10 +144,8 @@ func verifyGrants(db *gorm.DB, grants []tableGrant) (bool, error) {
 	return ready, nil
 }
 
-func applyGrants(db *gorm.DB, grants []tableGrant) error {
-	roles := map[string]bool{}
+func applyObjectGrants(db *gorm.DB, grants []tableGrant) error {
 	for _, g := range grants {
-		roles[g.Role] = true
 		var permissions []string
 		if g.Select {
 			permissions = append(permissions, "SELECT")
@@ -167,6 +165,17 @@ func applyGrants(db *gorm.DB, grants []tableGrant) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+func applyGrants(db *gorm.DB, grants []tableGrant) error {
+	if err := applyObjectGrants(db, grants); err != nil {
+		return err
+	}
+	roles := map[string]bool{}
+	for _, grant := range grants {
+		roles[grant.Role] = true
 	}
 	for role := range roles {
 		if err := db.Exec("GRANT CONNECT ON DATABASE " + quote(db.Migrator().CurrentDatabase()) + " TO " + quote(role)).Error; err != nil {

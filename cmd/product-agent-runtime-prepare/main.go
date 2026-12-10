@@ -17,14 +17,16 @@ import (
 )
 
 func main() {
-	target := flag.String("target", "", "fixed target: run, review, project-stops, invocation-provider-rejection, invocation-billing-mode, managed-model-channels, owned-grsai-product-image, owned-toapis-product-image, platform-grsai-product-image, platform-grsai-text, platform-openai-text, or platform-bailian-text")
+	target := flag.String("target", "", "fixed target: run, review, project-stops, invocation-provider-rejection, invocation-billing-mode, managed-model-channels, owned-grsai-product-image, owned-toapis-product-image, platform-grsai-product-image, platform-grsai-text, platform-openai-text, platform-bailian-text, retained-content-workbench, or retained-content-review")
+	anchorFile := flag.String("retained-anchor", "", "private fixed-target maintenance anchor for retained content only")
 	flag.Parse()
+	retained := *target == productagentruntime.RetainedContentWorkbench || *target == productagentruntime.RetainedContentReview
 	env := "PRODUCT_AGENT_SCHEMA_DSN"
-	if flag.NArg() != 0 || (*target != "run" && *target != "review" && *target != "project-stops" && *target != "invocation-provider-rejection" && *target != "invocation-billing-mode" && *target != "managed-model-channels" && *target != "owned-grsai-product-image" && *target != "owned-toapis-product-image" && *target != "platform-grsai-product-image" && *target != "platform-grsai-text" && *target != "platform-openai-text" && *target != "platform-bailian-text") {
+	if flag.NArg() != 0 || (*target != "run" && *target != "review" && *target != "project-stops" && *target != "invocation-provider-rejection" && *target != "invocation-billing-mode" && *target != "managed-model-channels" && *target != "owned-grsai-product-image" && *target != "owned-toapis-product-image" && *target != "platform-grsai-product-image" && *target != "platform-grsai-text" && *target != "platform-openai-text" && *target != "platform-bailian-text" && !retained) || retained != (*anchorFile != "") {
 		fmt.Fprintln(os.Stderr, "requires a supported --target, see --help")
 		os.Exit(2)
 	}
-	if *target == "review" {
+	if *target == "review" || *target == productagentruntime.RetainedContentReview {
 		env = "PRODUCT_REVIEW_SCHEMA_DSN"
 	}
 	dsn := os.Getenv(env)
@@ -34,6 +36,24 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
+	var anchor productagentruntime.RetainedContentAnchor
+	var reviewProbe func(context.Context) error
+	if retained {
+		var err error
+		anchor, err = retainedAnchor(ctx, *anchorFile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		socket, err := retainedSocketConfig(dsn, anchor)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if *target == productagentruntime.RetainedContentReview {
+			reviewProbe = reviewNetworkDenied(socket)
+		}
+	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent), DisableAutomaticPing: true})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "schema database unavailable")
@@ -52,7 +72,9 @@ func main() {
 		os.Exit(1)
 	}
 	var result productagentruntime.Result
-	if *target == "run" {
+	if retained {
+		result, err = productagentruntime.PrepareRetainedContent(ctx, db, *target, anchor, reviewProbe)
+	} else if *target == "run" {
 		result, err = productagentruntime.PrepareRun(ctx, db)
 	} else if *target == "project-stops" {
 		result, err = productagentruntime.PrepareProjectStops(ctx, db)

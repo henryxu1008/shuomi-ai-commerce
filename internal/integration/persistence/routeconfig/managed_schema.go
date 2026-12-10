@@ -44,7 +44,7 @@ func InstallManagedChannels(ctx context.Context, db *gorm.DB) error {
 		if err := channelstore.InstallRegistrations(ctx, tx); err != nil {
 			return err
 		}
-		return tx.Exec(`CREATE TABLE public.ai_enterprise_model_bindings (
+		if err := tx.Exec(`CREATE TABLE public.ai_enterprise_model_bindings (
  organization_id varchar(128) NOT NULL,
  binding_id varchar(64) NOT NULL,
  connection_id varchar(128) NOT NULL,
@@ -62,12 +62,18 @@ CREATE TABLE public.ai_enterprise_model_binding_receipts (
  payload bytea NOT NULL CHECK (octet_length(payload)<=4096),
  PRIMARY KEY (organization_id,actor_id,request_key)
 );
-GRANT SELECT ON public.ai_channel_registrations TO product_agent_runtime, model_route_config_writer;
+GRANT SELECT ON public.ai_channel_registrations TO product_agent_runtime;
 GRANT SELECT,INSERT ON public.ai_channel_registrations TO title_credential_writer;
 GRANT UPDATE(name,revision) ON public.ai_channel_registrations TO title_credential_writer;
-GRANT SELECT ON public.ai_enterprise_model_bindings TO product_agent_runtime;
-GRANT SELECT,INSERT ON public.ai_enterprise_model_bindings, public.ai_enterprise_model_binding_receipts TO model_route_config_writer;
-GRANT UPDATE(enabled) ON public.ai_enterprise_model_bindings TO model_route_config_writer;`).Error
+GRANT SELECT ON public.ai_enterprise_model_bindings TO product_agent_runtime;`).Error; err != nil {
+			return err
+		}
+		for _, grant := range ManagedWriterTableGrants() {
+			if err := tx.Exec(grant.SQL("model_route_config_writer")).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

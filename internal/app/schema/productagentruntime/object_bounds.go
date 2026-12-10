@@ -62,6 +62,13 @@ func ownerGrantBounds(db *gorm.DB, role string) (map[string]configstore.RuntimeT
 		targets = append(runGrants(ledger), projectStopGrants()...)
 	case "product_review_runtime":
 		targets = reviewGrants()
+	case "model_route_config_writer":
+		grants := append(routeconfigstore.RuntimeWriteTableGrants(), routeconfigstore.ManagedWriterTableGrants()...)
+		result := make(map[string]configstore.RuntimeTableGrant, len(grants))
+		for _, grant := range grants {
+			result[grant.Relation] = grant
+		}
+		return result, nil
 	default:
 		return nil, fmt.Errorf("unsupported native runtime role")
 	}

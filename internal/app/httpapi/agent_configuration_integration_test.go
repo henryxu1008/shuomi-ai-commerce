@@ -7,6 +7,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	confighttp "github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	agentstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
 	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
 	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -167,4 +168,72 @@ func TestTitleAgentReportsSourceEvidencePermissionDependency(t *testing.T) {
 			require.Contains(t, evidence.Reason, "1688采集")
 		}
 	}
+}
+
+func TestContentConfigurationOnlyLimitsAgentSettings(t *testing.T) {
+	f := newAcquisitionHTTPFixture(t)
+	ctx := context.Background()
+	require.NoError(t, configstore.InstallSchema(f.owner))
+	run, err := agentstore.New(f.owner)
+	require.NoError(t, err)
+	auth, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	deps := newRouteAuthDependencies()
+	deps.workbenchVerifier = titleVerifier{}
+	deps.organizationResolver = workbenchcontext.NewResolver(agentFixtureGrants{base: f.grants}, "project", "v1", nil)
+	deps.authorizer = auth
+
+	start := func(restricted bool) *httptest.Server {
+		t.Helper()
+		runtime := &productAgentApplication{store: run, config: ProductAgentDependencies{
+			RunDB: f.owner, ContentOnly: true, ContentConfigurationOnly: restricted, AllowedOrganizationIDs: []string{"B"},
+		}}
+		module, err := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, auth, nil, runtime, nil, nil, nil, nil)
+		require.NoError(t, err)
+		registry := kernelmodule.NewRegistry()
+		require.NoError(t, module.Register(registry))
+		server := httptest.NewServer(buildCurrentApplicationHTTPServer(registry.Routes(), deps).Handler)
+		t.Cleanup(server.Close)
+		return server
+	}
+	call := func(server *httptest.Server, org, method, path, body string, want int) string {
+		t.Helper()
+		req, err := http.NewRequest(method, server.URL+confighttp.Base+path, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer admin")
+		req.Header.Set("X-Requested-Organization-ID", org)
+		if method != http.MethodGet {
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", uuid.NewString())
+		}
+		if strings.HasSuffix(path, "/enable") {
+			req.Header.Set("If-None-Match", "*")
+		}
+		res, err := server.Client().Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		raw, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		require.Equal(t, want, res.StatusCode, string(raw))
+		return string(raw)
+	}
+
+	image := "/" + agentconfig.ImageAgentID
+	content := "/" + agentconfig.ContentAgentID
+	call(start(false), "B", "GET", image, "", http.StatusOK)
+
+	server := start(true)
+	require.NotContains(t, call(server, "B", "GET", "/market", "", http.StatusOK), agentconfig.ImageAgentID)
+	require.NotContains(t, call(server, "B", "GET", "/mine", "", http.StatusOK), agentconfig.ImageAgentID)
+	call(server, "B", "GET", image, "", http.StatusNotFound)
+	call(server, "B", "POST", image+"/enable", "{}", http.StatusNotFound)
+	call(server, "B", "POST", image+"/templates", `{"name":"excluded","targetPlatform":"shopify"}`, http.StatusNotFound)
+	call(server, "B", "PUT", "/execution-modes/registered_agent"+image, `{"mode":"default","expectedRevision":"0"}`, http.StatusNotFound)
+	call(server, "A", "GET", content, "", http.StatusForbidden)
+	call(server, "A", "POST", content+"/enable", "{}", http.StatusForbidden)
+	call(server, "B", "GET", content, "", http.StatusOK)
+	call(server, "B", "POST", content+"/enable", "{}", http.StatusOK)
+	var count int64
+	require.NoError(t, f.owner.Raw("SELECT count(*) FROM agent_configuration.commands WHERE agent_id=? OR organization_id='A'", agentconfig.ImageAgentID).Scan(&count).Error)
+	require.Zero(t, count)
 }

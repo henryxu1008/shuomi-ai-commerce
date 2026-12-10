@@ -29,6 +29,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/shopdiagnosis/tools/diagnosisinspect"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"gorm.io/gorm"
+	"slices"
 	"sort"
 	"time"
 )
@@ -44,13 +45,13 @@ func productTitleRegistration() (commercetool.AgentDefinition, []commercetool.De
 	return d, tools
 }
 
-type productAgentCatalog struct{}
+type productAgentCatalog struct{ contentOnly bool }
 
 func productImageRegistration() commercetool.AgentDefinition {
 	return commercetool.AgentDefinition{ID: agentconfig.ImageAgentID, Version: agentconfig.ImageAgentVersion}
 }
 
-func (productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.CatalogEntry, error) {
+func (catalog productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.CatalogEntry, error) {
 	d, _ := productTitleRegistration()
 	content, _ := contentagent.Registration()
 	entries := []agentconfig.CatalogEntry{
@@ -63,6 +64,11 @@ func (productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.CatalogEn
 		{Definition: content, Name: "商品内容完善与本地化智能体", Description: "按明确目标语言和字段生成标题、描述、卖点与SEO关键词建议，按当前权限核对并采用到本地商品。", ParameterSchema: agentconfig.ContentParameterSchema},
 		{Definition: productImageRegistration(), Name: "商品图片智能体", Description: "基于真实商品素材规划整套主图和详情图，确认点数后分别生成，人工选择并批准商品图片。", ParameterSchema: agentconfig.ImageParameterSchema},
 		{Definition: d, Name: "商品标题优化智能体", Description: "读取商品证据生成标题建议，经过人工审核后显式应用。", ParameterSchema: agentconfig.ParameterSchema},
+	}
+	if catalog.contentOnly {
+		entries = slices.DeleteFunc(entries, func(entry agentconfig.CatalogEntry) bool {
+			return entry.Definition.ID != agentconfig.ContentAgentID
+		})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Definition.ID < entries[j].Definition.ID })
 	return entries, nil
@@ -92,10 +98,14 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	if e != nil {
 		return nil, e
 	}
-	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
+	contentConfigurationOnly := runtime != nil && runtime.config.ContentConfigurationOnly
+	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	h.Authorize = func(ctx context.Context, permissions ...string) (agent.Scope, error) {
 		id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		if !ok || !agent.ValidID(id.EffectiveOrganizationID) || !agent.ValidID(id.UserID) || !agent.ValidID(id.EffectiveMemberID) || id.TenantID != id.EffectiveOrganizationID {
+			return agent.Scope{}, agentconfig.ErrForbidden
+		}
+		if contentConfigurationOnly && !slices.Contains(runtime.config.AllowedOrganizationIDs, id.EffectiveOrganizationID) {
 			return agent.Scope{}, agentconfig.ErrForbidden
 		}
 		for _, p := range permissions {
