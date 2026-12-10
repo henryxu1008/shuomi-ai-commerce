@@ -20,6 +20,7 @@ import (
 )
 
 type workbenchTaskView struct {
+	ImageSourceKind            string                     `json:"imageSourceKind,omitempty"`
 	ImageSource                *deliverySourceBody        `json:"imageSource,omitempty"`
 	EstimatedUsage             *workbenchEstimatedUsage   `json:"estimatedUsage,omitempty"`
 	HistoryUnavailable         bool                       `json:"-"`

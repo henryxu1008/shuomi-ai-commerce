@@ -63,7 +63,12 @@ func (m fullImageModule) handleAutonomousImageTask(c *gin.Context, ctx context.C
 	if _, busy := r.inFlight.Load(task.ID); busy {
 		advance = false
 	}
-	view.Progress, view.Plan.Slots, view.NeedsAttention = r.projectAutonomousImages(ctx, task, intent, advance)
+	if source.HistoricalSource {
+		view.Progress = "attention"
+		view.NeedsAttention = []string{"商品资料已更新。请从商品详情按新版本重新准备图片。"}
+	} else {
+		view.Progress, view.Plan.Slots, view.NeedsAttention = r.projectAutonomousImages(ctx, task, intent, advance)
+	}
 	if view.Plan.Slots == nil {
 		view.Plan.Slots = []asset.DeliverySlot{}
 	}
@@ -78,7 +83,12 @@ func (m fullImageModule) handleAutonomousImageTask(c *gin.Context, ctx context.C
 			return
 		}
 		selection := asset.DeliverySelection{Source: intent.Input.Source, Slots: view.Plan.Slots, Spec: asset.ImageDeliveryBatchSpec}
-		review, err := r.prepareMixedImageReview(ctx, intent.Autonomous.Goals, source, selection, body.PreviewDigests, false)
+		goals, err := r.mixedReviewGoals(ctx, task, intent)
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		review, err := r.prepareMixedImageReview(ctx, goals, source, selection, body.PreviewDigests, false)
 		if err == nil {
 			review, err = store.BindMixedImageReview(ctx, task, review)
 		}
@@ -136,7 +146,12 @@ func (r *autonomousImageRuntime) handleStaleMixedReview(c *gin.Context, ctx cont
 			writeDeliveryError(c, asset.ErrDeliveryInput)
 			return
 		}
-		review, err := r.prepareMixedImageReview(ctx, intent.Autonomous.Goals, source, selection, body.PreviewDigests, previous.Partial)
+		goals, err := r.mixedReviewGoals(ctx, task, intent)
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		review, err := r.prepareMixedImageReview(ctx, goals, source, selection, body.PreviewDigests, previous.Partial)
 		if err != nil {
 			writeDeliveryError(c, err)
 			return
@@ -215,7 +230,7 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 		if advance {
 			run, err = r.startMissingImages(ctx, task, intent, receipt, spent)
 		} else {
-			run, err = r.app.service.GetPreparedImageSet(ctx, imageagent.ImageSourceListing, intent.Input.Source.ItemID, intent.Autonomous.GenerationKey)
+			run, err = r.app.service.GetPreparedImageSet(ctx, imageagent.ImageSourceContextKind(intent.Input.Source.ContextKind), intent.Input.Source.ItemID, intent.Autonomous.GenerationKey)
 		}
 		if err != nil && !errors.Is(err, imageagent.ErrRunNotFound) {
 			missing = append(missing, "补图未完成，请检查任务授权、预算或图片渠道。")
@@ -272,6 +287,21 @@ func mixedPreviewDigests(files []asset.DeliveryFile) []string {
 		out = append(out, file.PreviewDigest)
 	}
 	return out
+}
+
+func (r *autonomousImageRuntime) mixedReviewGoals(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent) ([]imageagent.ProductImageGoal, error) {
+	if intent.Style != nil {
+		return intent.Autonomous.Goals, nil
+	}
+	receipt, err := r.app.imageTasks.store.ReadImagePlanningReceipt(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := imageagent.DecodeProductImagePlan([]byte(receipt.Output), receipt.Basis)
+	if err != nil {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	return plan.ResolvedGoals(receipt.Basis), nil
 }
 
 func (r *autonomousImageRuntime) prepareMixedImageReview(ctx context.Context, goals []imageagent.ProductImageGoal, source asset.SourceSelection,

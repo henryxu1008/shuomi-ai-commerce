@@ -163,7 +163,9 @@ export const deliveryRoutes = ["delivery-plan", "delivery-start", "delivery-task
 type DeliveryRoute = (typeof deliveryRoutes)[number];
 
 export function imageDeliveryPath(path: string[], action: DeliveryRoute) {
-  if (path[0] !== "supply-preparations" || path[1] !== "sources" || !isAcquisitionUUID(path[2] ?? "") ||
+  const supplying = path[0] === "supply-preparations" && path[1] === "sources";
+  const ownProduct = path[0] === "collections" && path[1] === "items";
+  if ((!supplying && !ownProduct) || !isAcquisitionUUID(path[2] ?? "") ||
       path[3] !== "images" || path[4] !== "delivery") return null;
   if (action === "delivery-plan" || action === "delivery-start" || action === "delivery-preview" || action === "delivery-confirm") {
     return path.length === 6 && path[5] === action.slice(9) ? path.join("/") : null;

@@ -42,6 +42,7 @@ type ImageStartCommand struct {
 	SourceDigest, InputDigest                              string
 	Template                                               *TemplateRef
 	HardLimits                                             ImageRunLimits
+	Derived                                                *DerivedImageParameters `json:",omitempty"`
 	// InputDigest already binds the selected method. The repository uses this
 	// exact ref for admission, outside the existing snapshot fingerprint.
 	ImageSkillRef *agent.SkillVersionRef `json:"-"`
@@ -57,7 +58,22 @@ type ImageConfigurationSnapshot struct {
 	SourceDigest, InputDigest, ParametersDigest            string
 	Template                                               TemplateRef
 	HardLimits                                             ImageRunLimits
-	Parameters                                             SetTemplate `json:"-"`
+	Derived                                                *DerivedImageParameters `json:",omitempty"`
+	Parameters                                             SetTemplate             `json:"-"`
+}
+
+const ProductImageDerivedParametersVersion = "product-image-approved-goals-v1"
+
+// DerivedImageParameters lives only in a configuration snapshot for one
+// autonomous Product Image run. It never becomes an enterprise template.
+type DerivedImageParameters struct {
+	Version    string      `json:"version"`
+	PlanDigest string      `json:"planDigest"`
+	Parameters SetTemplate `json:"parameters"`
+}
+
+func (p DerivedImageParameters) Valid() bool {
+	return p.Version == ProductImageDerivedParametersVersion && ImageDigest(p.PlanDigest) && p.Parameters.Validate() == nil
 }
 
 func (s ImageConfigurationSnapshot) Ref() agent.ConfigurationSnapshotRef {

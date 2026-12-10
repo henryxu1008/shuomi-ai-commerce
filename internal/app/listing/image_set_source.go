@@ -7,6 +7,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
@@ -78,13 +79,23 @@ func (r ImageSetSources) ReadImageSetSource(ctx context.Context, identity imagea
 	if err != nil {
 		return imageagent.ImageSetPreparation{}, err
 	}
+	owned := source.Source.Kind == "own"
+	describe := permission == preparation.PermissionRead || r.deliverFiles ||
+		input.DescribeOriginalSource && r.Managed != nil && owned && input.Target.Platform == "product"
+	input.ContextKind = imageagent.ImageSourceListing
+	return prepareProductImageSource(ctx, identity, input, original, effective, owned, describe, r.Managed)
+}
+
+func prepareProductImageSource(ctx context.Context, identity imageagent.ExecutionIdentity, input imageagent.PrepareImageSetInput,
+	original, effective catalog.PublishedSnapshot, owned, describe bool, managedOriginals *imageapp.ManagedOriginals) (imageagent.ImageSetPreparation, error) {
 	assets := make([]imageagent.AuthorizedAsset, 0)
 	originals := SourceImages(original)
 	var managed map[string]imageagent.AuthorizedAsset
-	if r.Managed != nil && source.Source.Kind == "own" && input.Target.Platform == "product" && (input.PerSlot != nil || input.ListManagedOriginals) {
-		bound := imageagent.ImageSourceBinding{OwnProduct: true, ContextKind: imageagent.ImageSourceListing, ProductID: original.Identity.ProductKey,
+	if managedOriginals != nil && owned && input.Target.Platform == "product" && (input.PerSlot != nil || input.ListManagedOriginals) {
+		bound := imageagent.ImageSourceBinding{OwnProduct: true, ContextKind: input.ContextKind, ProductID: original.Identity.ProductKey,
 			OperationID: input.ContextID, OriginalPublicationID: original.PublicationID, OriginalVersion: original.Version, EffectiveVersion: effective.Version}
-		managed, err = r.Managed.Catalog(ctx, identity, bound, originals)
+		var err error
+		managed, err = managedOriginals.Catalog(ctx, identity, bound, originals)
 		if err != nil {
 			return imageagent.ImageSetPreparation{}, err
 		}
@@ -109,12 +120,12 @@ func (r ImageSetSources) ReadImageSetSource(ctx context.Context, identity imagea
 		positions[image.ID] = index + 1
 	}
 	prepare := imageapp.PrepareImageProduct
-	if permission == preparation.PermissionRead || r.deliverFiles || input.DescribeOriginalSource && r.Managed != nil && source.Source.Kind == "own" && input.Target.Platform == "product" {
+	if describe {
 		prepare = imageapp.DescribeImageProduct
 	}
 	prepared, err := prepare(input.ContextID, original, effective, input.ApplyReceiptID, assets)
-	prepared.Source.ContextKind = imageagent.ImageSourceListing
-	prepared.OwnProduct = source.Source.Kind == "own"
+	prepared.Source.ContextKind = input.ContextKind
+	prepared.OwnProduct = owned
 	if err == nil && prepared.OwnProduct && input.Target.Platform == "product" {
 		prepared.ColorOptions = listingImageColorOptions(original, byURL)
 		prepared.OriginalPositions = positions

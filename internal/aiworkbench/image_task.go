@@ -61,8 +61,9 @@ func (intent ImageTaskIntent) valid() bool {
 		return false
 	}
 	if intent.Version == AutonomousImageTaskIntentVersion {
-		return intent.Input.Consent != nil && intent.Style != nil && intent.Autonomous != nil &&
-			intent.Autonomous.valid(intent.Input.Count) && len(intent.Plan.Slots) == 0
+		return intent.Input.Consent != nil && intent.Autonomous != nil &&
+			intent.Autonomous.valid(intent.Input.Count) && len(intent.Plan.Slots) == 0 &&
+			intent.Autonomous.Goals[0].Flexible() == (intent.Style == nil)
 	}
 	return intent.Version == ImageTaskIntentVersion && intent.Input.Consent == nil && intent.Autonomous == nil
 }
@@ -71,7 +72,7 @@ func (i ImageTaskInput) Valid() bool {
 	s := i.Source
 	return (i.Consent == nil || i.Consent.Valid() && i.Basis == asset.DeliveryReuseOriginals) &&
 		(i.Basis == asset.DeliveryReuseOriginals || i.Basis == asset.DeliveryReuseApproved) &&
-		i.Count >= 1 && i.Count <= asset.ImageDeliveryBatchMaxFiles && s.ContextKind == "supply" &&
+		i.Count >= 1 && i.Count <= asset.ImageDeliveryBatchMaxFiles && asset.ValidImageDeliverySource(s.ContextKind) &&
 		s.TargetPlatform == "product" && imageTaskID(s.ItemID) && s.OriginalPublicationID != "" &&
 		len(s.OriginalPublicationID) <= 128 && strings.TrimSpace(s.OriginalPublicationID) == s.OriginalPublicationID &&
 		s.OriginalSnapshotVersion > 0 && ((s.ApplyReceiptID == "" && s.EffectiveCatalogVersion == s.OriginalSnapshotVersion) ||

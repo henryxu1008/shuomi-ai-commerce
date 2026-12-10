@@ -598,10 +598,10 @@ export async function buildWorkbenchUpstreamRequest(
       if(imageSetMethods[action]==="GET"){
         if(!(await requestHasNoBody(request))||request.headers.has("Idempotency-Key"))return protocolError(400,"INVALID_REQUEST","Image read request invalid");
         const deliveryRead=action==="delivery-status"||action==="delivery-download"||action==="delivery-task";
-        const allowed=deliveryRead?["publicationId","originalVersion","effectiveVersion","applyReceiptId"]:action==="sources"?["effectiveCatalogVersion","applyReceiptId"]:action==="originals"?["effectiveCatalogVersion","applyReceiptId","publicationId"]:action==="recent"?["cursor"]:action==="member-templates"?["effectiveCatalogVersion","applyReceiptId","cursor"]:action==="member-settings"||action==="member-default-template"?["effectiveCatalogVersion","applyReceiptId"]:[];
+        const allowed=deliveryRead?["publicationId","originalVersion","effectiveVersion","applyReceiptId"]:action==="sources"?["effectiveCatalogVersion","applyReceiptId",...(path[0]==="collections"?["originalCatalogVersion"]:[])]:action==="originals"?["effectiveCatalogVersion","applyReceiptId","publicationId",...(path[0]==="collections"?["originalCatalogVersion"]:[])]:action==="recent"?["cursor"]:action==="member-templates"?["effectiveCatalogVersion","applyReceiptId","cursor"]:action==="member-settings"||action==="member-default-template"?["effectiveCatalogVersion","applyReceiptId"]:[];
         for(const key of url.searchParams.keys()){
           const values=url.searchParams.getAll(key);const value=values[0]??"";
-          if(!allowed.includes(key)||values.length!==1||!value||key==="effectiveCatalogVersion"&&!catalogVersionSchema.safeParse(value).success||(key==="applyReceiptId"||key==="cursor")&&!isAcquisitionUUID(value))return protocolError(400,"INVALID_REQUEST","Image query invalid");
+          if(!allowed.includes(key)||values.length!==1||!value||(key==="effectiveCatalogVersion"||key==="originalCatalogVersion")&&!catalogVersionSchema.safeParse(value).success||(key==="applyReceiptId"||key==="cursor")&&!isAcquisitionUUID(value))return protocolError(400,"INVALID_REQUEST","Image query invalid");
         }
         if(deliveryRead&&!deliverySourceSchema.safeParse(Object.fromEntries(url.searchParams.entries())).success)return protocolError(400,"INVALID_REQUEST","Image delivery source invalid");
         query=url.search;

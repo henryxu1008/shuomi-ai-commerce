@@ -32,7 +32,7 @@ func quoteProviderUsageImage(p PreparedGenerationProvider, input SlotExecutionIn
 	q := p.Metadata.ImageQuote()
 	slot := input.Slot
 	if p.ProviderUsage == nil || !q.Valid() || !q.UsesAsyncProductImage() || input.Artwork != nil || input.ImageSet == nil ||
-		!input.ImageSet.Source.OwnProduct || input.ImageSet.Source.ContextKind != ImageSourceListing ||
+		!input.ImageSet.Source.OwnProduct || !input.ImageSet.Source.ContextKind.AllowsOwnedGeneration(input.ImageSet.Autonomous != nil && q.UsesPlatformGRSaiProductImage()) ||
 		input.TargetPlatform != "product" || input.ImageSet.Target.Platform != "product" || input.ImageSet.Route == nil ||
 		(q.UsesProviderUsage() && input.ImageSet.MaxPoints != 0 || !q.UsesProviderUsage() && input.ImageSet.MaxPoints < q.Points) || slot.Recipe == nil || slot.Recipe.Quote != q ||
 		len(slot.SourceAssetIDs) == 0 || len(slot.SourceAssetIDs) > q.ProductImageReferenceLimit() ||
@@ -171,8 +171,15 @@ func (e *GenerationExecution) RecoverProviderUsage(ctx context.Context, input Sl
 	if err := e.authorize(ctx, input); err != nil {
 		return fact, err
 	}
-	if _, err := e.readSetSourceReferences(ctx, input); err != nil {
-		return fact, err
+	// The accepted autonomous request has already frozen the original bytes.
+	// Its platform lookup validates the exact persisted task and input digest;
+	// it can settle that request after a product edit without sending an image.
+	acceptedAutonomousProduct := input.ImageSet != nil && input.ImageSet.Source.ContextKind == ImageSourceOwnProduct &&
+		input.ImageSet.Autonomous != nil && fact.Intent.UsesPlatformGRSaiProductImage()
+	if !acceptedAutonomousProduct {
+		if _, err := e.readSetSourceReferences(ctx, input); err != nil {
+			return fact, err
+		}
 	}
 	if fact.Intent.ConfiguredMaximumReferences > 0 {
 		if e.dependencies.ReadAcceptedGRSaiImage == nil || input.Slot.Recipe == nil {

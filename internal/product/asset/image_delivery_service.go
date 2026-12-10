@@ -277,7 +277,7 @@ func (s *ImageDeliveryService) complete(ctx context.Context, record DeliveryReco
 }
 
 func (s *ImageDeliveryService) Status(ctx context.Context, source SourceSelectionRequest, actionID string) (DeliveryRecord, error) {
-	if !validDeliveryID(actionID) || source.ContextKind != "supply" || source.TargetPlatform != "product" {
+	if !validDeliveryID(actionID) || !ValidImageDeliverySource(source.ContextKind) || source.TargetPlatform != "product" {
 		return DeliveryRecord{}, ErrDeliveryInput
 	}
 	return s.find(ctx, source, actionID)

@@ -24,8 +24,10 @@ import (
 var ErrImageRouteChanged = errors.New("selected image route version is unavailable")
 
 type PrepareImageSetInput struct {
+	OriginalCatalogVersion                                    uint64 `json:",omitempty"`
 	autonomous                                                *AutonomousImageGrant
 	autonomousComposition                                     map[string]string
+	autonomousParameters                                      *agentconfig.DerivedImageParameters
 	ListManagedOriginals                                      bool                     `json:"-"`
 	DescribeOriginalSource                                    bool                     `json:"-"`
 	PerSlot                                                   *ImageSetSlotReferences  `json:",omitempty"`
@@ -54,6 +56,7 @@ type ImageTargetSelection struct {
 }
 
 type ImageSetPreparation struct {
+	HistoricalSource       bool
 	ColorOptions           []ImageColorOption `json:"-"`
 	OriginalPositions      map[string]int     `json:"-"`
 	OwnProduct             bool               `json:"-"`
@@ -118,7 +121,7 @@ type ImageSetDependencies struct {
 
 func (s *Service) imageSetStartAllowed(ctx context.Context, org string, route *ImageRouteSelection, kind ImageSourceContextKind, target string) bool {
 	if route != nil && d.IsPlatformProductImageBinding(route.BindingID) {
-		return s.imageSets.PlatformDefaultEnabled && org != "" && kind == ImageSourceListing && target == "product"
+		return s.imageSets.PlatformDefaultEnabled && org != "" && kind.SupportsProductDelivery() && target == "product"
 	}
 	return s.tenantStartAllowed(ctx, org)
 }
@@ -179,7 +182,7 @@ func validPrepareImageSetInput(input PrepareImageSetInput) bool {
 		return false
 	}
 	if r := input.ColorRework; r != nil {
-		return input.ContextKind == ImageSourceListing && input.Target == (ImageTargetSelection{Platform: "product"}) &&
+		return input.ContextKind.SupportsProductDelivery() && input.Target == (ImageTargetSelection{Platform: "product"}) &&
 			agentconfig.UUID(input.RequestID) && canonicalImageValue(input.ContextID) && agentconfig.UUID(input.RegenerateFromRunID) &&
 			agentconfig.UUID(r.SlotID) && agentconfig.UUID(r.Head.ActionID) && r.Head.Valid() && validImageComposition(r.Composition) &&
 			(r.OriginalID == "" && r.OriginalIDs == nil || validImageSetOriginals(r.OriginalID, r.OriginalIDs)) &&
@@ -232,7 +235,7 @@ func validPrepareImageSetInput(input PrepareImageSetInput) bool {
 		}
 	}
 	if input.PerSlot != nil {
-		return input.PerSlot.valid() && input.ColorImages == nil && input.Route != nil && input.ContextKind == ImageSourceListing &&
+		return input.PerSlot.valid() && input.ColorImages == nil && input.Route != nil && input.ContextKind.AllowsOwnedGeneration(input.autonomous != nil) &&
 			input.Target.Platform == "product" && len(input.SharedOriginalIDs)+len(input.CarouselOriginalIDs)+len(input.DetailOriginalIDs) == 0 &&
 			(input.PerSlot.ColorOption == "" || input.Template != nil && input.Text != nil && input.Text.Mode == "none" && input.RegenerateFromRunID == "")
 	}
@@ -366,7 +369,7 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 		return PreparedImageSet{}, ErrValidation
 	}
 	if quote.UsesAsyncProductImage() || quote.UsesPlatformProductImageDefault() {
-		if !resolved.OwnProduct || input.ContextKind != ImageSourceListing || input.Target.Platform != "product" ||
+		if !resolved.OwnProduct || !input.ContextKind.AllowsOwnedGeneration(input.autonomous != nil) || input.Target.Platform != "product" ||
 			len(input.SharedOriginalIDs) > 1 || len(input.CarouselOriginalIDs) > 1 || len(input.DetailOriginalIDs) > 1 {
 			return PreparedImageSet{}, ErrValidation
 		}
@@ -400,7 +403,7 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 	}
 	sourceDigest := ImageSourceObservationsDigest(resolved.Source, ordered)
 	configCtx, cancelConfig := context.WithTimeout(ctx, time.Second)
-	snapshot, err := s.imageSets.Configuration.PrepareImageConfiguration(configCtx, agentconfig.ImageStartCommand{ExpectedModeRevision: input.ExpectedModeRevision, Scope: agent.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, MemberID: identity.MemberID, RequestKey: input.RequestID, ContextID: input.ContextID, RunID: runID, TargetPlatform: input.Target.Platform, SourceDigest: sourceDigest, InputDigest: inputDigest, Template: input.Template, HardLimits: s.imageSets.HardLimits, ImageSkillRef: input.Method})
+	snapshot, err := s.imageSets.Configuration.PrepareImageConfiguration(configCtx, agentconfig.ImageStartCommand{ExpectedModeRevision: input.ExpectedModeRevision, Scope: agent.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, MemberID: identity.MemberID, RequestKey: input.RequestID, ContextID: input.ContextID, RunID: runID, TargetPlatform: input.Target.Platform, SourceDigest: sourceDigest, InputDigest: inputDigest, Template: input.Template, HardLimits: s.imageSets.HardLimits, ImageSkillRef: input.Method, Derived: input.autonomousParameters})
 	cancelConfig()
 	if err != nil {
 		return PreparedImageSet{}, err

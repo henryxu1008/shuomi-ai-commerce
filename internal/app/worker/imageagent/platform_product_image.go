@@ -18,7 +18,8 @@ func platformProductImagePurpose(input imageagent.SlotExecutionInput, selection 
 		return true
 	}
 	return input.Artwork == nil && input.ImageSet != nil && input.ImageSet.Source.OwnProduct &&
-		input.ImageSet.Source.ContextKind == imageagent.ImageSourceListing && input.ImageSet.Target.Platform == "product" && input.TargetPlatform == "product"
+		input.ImageSet.Source.ContextKind.AllowsOwnedGeneration(input.ImageSet.Autonomous != nil) &&
+		input.ImageSet.Target.Platform == "product" && input.TargetPlatform == "product"
 }
 
 func (f generationProviderFactory) resolvePlatformProductImage(ctx context.Context, selected imageagent.ImageRouteSelection, send bool) (*openai.ClientConfig, imageagent.GenerationProviderMetadata, error) {

@@ -142,7 +142,7 @@ func (a imageSourceScopeAuthority) AuthorizeImageExecution(ctx context.Context, 
 
 // The caller owns the API/worker, configuration, source, resource and Asset
 // pools. This assembly installs no schema and starts no provider or worker.
-func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB, configurationDB, resourceDB, assetDB *gorm.DB, workflows imageagent.WorkflowClient, products imageapp.EffectiveImageProductReader, live listingapp.OrganizationExecutionAuthorizer, supply *listingModule, preparationSources *preparation.SourceSelector, current, workerConfig *config.Config, collectionsEnabled bool, logger *logrus.Logger, currentPolicies d.SharedCategoryReader, channelCredentials credential.SecretReader, confirmedCopy imageagent.ImageTextReviewReader, sourceMedia *collectionSourceMediaDependencies) (*fullImageApplication, appruntime.ImageAgentTemporalDependencies, error) {
+func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB, configurationDB, resourceDB, assetDB *gorm.DB, workflows imageagent.WorkflowClient, products imageapp.EffectiveImageProductReader, live listingapp.OrganizationExecutionAuthorizer, supply *listingModule, preparationSources *preparation.SourceSelector, current, workerConfig *config.Config, collections *collection.Service, logger *logrus.Logger, currentPolicies d.SharedCategoryReader, channelCredentials credential.SecretReader, confirmedCopy imageagent.ImageTextReviewReader, sourceMedia *collectionSourceMediaDependencies) (*fullImageApplication, appruntime.ImageAgentTemporalDependencies, error) {
 	var empty appruntime.ImageAgentTemporalDependencies
 	var manual asset.ManualImageReader
 	var managed *imageapp.ManagedOriginals
@@ -223,7 +223,14 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		}
 		sources.Supply = listingapp.ImageSetSources{ExecutionSources: supply.app.Sources, ExecutionAuthorization: live, Products: supply.app.Products, Managed: managed}
 	}
+	if collections != nil {
+		sources.OwnProduct = listingapp.OwnProductImageSources{Items: collections, Authorization: live, Products: products, Managed: managed, Write: true}
+	}
 	readSources := sources
+	if own, ok := readSources.OwnProduct.(listingapp.OwnProductImageSources); ok {
+		own.Write = false
+		readSources.OwnProduct = own
+	}
 	if genericSource != nil {
 		readSources.Supply = listingapp.ImageSetSources{Permission: preparation.PermissionRead, ExecutionSources: genericSource, ExecutionAuthorization: live, Products: imagePreparationProductReader{products}, Managed: managed}
 	}
@@ -281,7 +288,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	}
 	if !executing {
 		var artwork imageagent.ArtworkPublisher
-		if artworkConfigurationReady(startup, configurationDB, productDB, collectionsEnabled) {
+		if artworkConfigurationReady(startup, configurationDB, productDB, collections != nil) {
 			artwork, err = buildPODArtworkPublisher(startup, productDB, apiRepository, publicURLs, configuration, imageMediaScopeAuthority{current: live}, trial)
 			if err != nil {
 				return nil, empty, err
@@ -320,11 +327,11 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		candidates.WithImageMethods(methods)
 		if api && delivery != nil {
 			materials := delivery.Materials.(imageapp.DeliveryMaterials)
+			writeSources := imageapp.ImageSetSourceRouter{OwnProduct: sources.OwnProduct}
 			if listing, ok := sources.Supply.(listingapp.ImageSetSources); ok {
-				materials.WriteSources = imageapp.ImageSetSourceSelectionReader{
-					Sources: imageapp.ImageSetSourceRouter{Supply: listing.ForDeliveryWrite()},
-				}
+				writeSources.Supply = listing.ForDeliveryWrite()
 			}
+			materials.WriteSources = imageapp.ImageSetSourceSelectionReader{Sources: writeSources}
 			materials.Candidates, materials.MethodUse = candidates, candidates
 			materials.RunAdmission = imageSelectionModeAdmission(repository, configuration)
 			materials.Generated = generatedMaterials.Read
@@ -364,7 +371,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	gate := imageagent.TenantAllowlistStartGate{Enabled: current.ImageAgent.Admission.Enabled && channelCredentials != nil, AllowedTenantIDs: append([]string(nil), current.ImageAgent.Admission.AllowedTenantIDs...)}
 	var artwork imageagent.ArtworkPublisher
 	var artworkConfiguration agentconfig.ArtworkConfigurationRepository
-	if artworkConfigurationReady(startup, configurationDB, productDB, collectionsEnabled) {
+	if artworkConfigurationReady(startup, configurationDB, productDB, collections != nil) {
 		artwork, err = buildPODArtworkPublisher(startup, productDB, workerRepository, publicURLs, configuration, imageMediaScopeAuthority{current: live}, trial)
 		if err != nil {
 			return nil, empty, err

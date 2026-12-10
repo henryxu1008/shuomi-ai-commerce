@@ -32,6 +32,24 @@ func TestPlatformGRSaiRequiresOriginalBillableOutputAndSettlesOnce(t *testing.T)
 		},
 		UsageBound: usage, BoundEvidenceVersion: "one-image-output-v1",
 	}
+	provider := PreparedGenerationProvider{ProviderUsage: struct{ ProviderUsageImageTasks }{}, Metadata: GenerationProviderMetadata{
+		Provider: intent.Provider, Model: intent.Model, Protocol: intent.Protocol, PriceVersion: intent.PriceVersion,
+		Billing: intent.Billing, Points: intent.Points, RouteReference: intent.RouteReference, CredentialReference: intent.CredentialReference,
+		ConfigurationVersion: intent.ConfigurationVersion, BillingMode: intent.BillingMode, ConnectionID: intent.ConnectionID,
+		ConfiguredMaximumReferences: intent.ConfiguredMaximumReferences,
+	}}
+	input := SlotExecutionInput{TargetPlatform: "product", ImageSet: &ImageSetPlan{
+		Source: ImageSourceBinding{OwnProduct: true, ContextKind: ImageSourceOwnProduct}, Target: ImageTarget{Platform: "product"},
+		MaxPoints: intent.Points, Route: &ImageRouteSelection{}, Autonomous: &AutonomousImageGrant{},
+	}, Slot: Slot{SourceAssetIDs: []string{"original"}, Recipe: &ImageSlotRecipe{Quote: provider.Metadata.ImageQuote(),
+		References: []ImageSourceObservation{{AssetID: "original", MediaType: "image/png", Bytes: 512}},
+	}}}
+	_, _, err := quoteProviderUsageImage(provider, input)
+	require.NoError(t, err)
+	input.ImageSet.Autonomous = nil
+	_, _, err = quoteProviderUsageImage(provider, input)
+	require.ErrorIs(t, err, ErrBudgetQuoteUnavailable)
+
 	prepared, err := NewGenerationFact(intent)
 	require.NoError(t, err)
 	require.False(t, prepared.Intent.UsesProviderUsage())

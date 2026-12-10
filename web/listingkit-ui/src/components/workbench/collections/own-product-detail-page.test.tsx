@@ -73,22 +73,18 @@ it("opens the exact variant thumbnail and keeps gallery navigation on the select
 });
 
 
-it("opens the existing image review in product details only for the current saved product version",async()=>{
+it("opens the existing image review in product details without requiring a completion draft",async()=>{
  state.context.permissions=["workbench.collection.read","workbench.supply.read","workbench.supply.manage","listingkit.image_agent.read","listingkit.image_agent.write"];
  const current={kind:"own",version:"2",publicationId:"version-2",productKey:"own-test"};
  state.read.mockResolvedValue({item:{id:itemId,source:current},product:{title:"商品",variants:[],images:[]}});
- const preparationId="650e8400-e29b-41d4-a716-446655440003";
- const draft=(id:string,source:typeof current,title:string)=>({source:{id,preparationId,collectionItemId:itemId,source},content:{title},revision:1,createdAt:"2026-12-10"});
- const old=draft("650e8400-e29b-41d4-a716-446655440004",{...current,version:"1",publicationId:"version-1"},"旧草稿");
- const active=draft("650e8400-e29b-41d4-a716-446655440005",current,"当前草稿");
- state.drafts.mockResolvedValue({items:[old,active],total:2});
+ state.drafts.mockResolvedValue({items:[],total:0});
  const view=render(<OwnProductDetailPage itemId={itemId} completionAvailable/>);
  const action=await screen.findByRole("button",{name:"整理商品图片"});
- expect(within(screen.getByRole("row",{name:/旧草稿/})).queryByRole("button",{name:"整理商品图片"})).not.toBeInTheDocument();
+ expect(await screen.findByText("此商品还没有已保存的待补全草稿。")).toBeVisible();
  expect(screen.queryByText("原图片处理和审核")).not.toBeInTheDocument();
  await userEvent.click(action);
  expect(within(screen.getByRole("region",{name:"整理商品图片"})).getByText("原图片处理和审核")).toBeVisible();
- expect(state.panel).toHaveBeenLastCalledWith({kind:"supply",ownProduct:true,guidedReuse:true,contextId:active.source.id,translationItemId:itemId});
+ expect(state.panel).toHaveBeenLastCalledWith({kind:"own_product",ownProduct:true,guidedReuse:true,contextId:itemId,effectiveVersion:"2",translationItemId:itemId});
  state.context.permissions=["workbench.collection.read","workbench.supply.read"];
  view.rerender(<OwnProductDetailPage itemId={itemId} completionAvailable/>);
  expect(screen.queryByRole("region",{name:"整理商品图片"})).not.toBeInTheDocument();

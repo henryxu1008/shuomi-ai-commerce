@@ -38,3 +38,19 @@ func TestImageSetSourceRouterNeverTriesAnotherOwnerAfterDenial(t *testing.T) {
 	_, err = r.ReadImageSetSource(context.Background(), imageagent.ExecutionIdentity{}, imageagent.PrepareImageSetInput{ContextKind: imageagent.ImageSourceListing})
 	require.Error(t, err, "the selected owner must attest the same explicit context")
 }
+
+func TestOwnProductImageSourceDoesNotUseRetainedSupply(t *testing.T) {
+	const ownProduct imageagent.ImageSourceContextKind = "own_product"
+	collection := &routedSourceFixture{kind: ownProduct}
+	supply := &routedSourceFixture{kind: imageagent.ImageSourceListing}
+	r := ImageSetSourceRouter{Supply: supply, OwnProduct: collection}
+	input := imageagent.PrepareImageSetInput{ContextKind: ownProduct}
+	prepared, err := r.ReadImageSetSource(t.Context(), imageagent.ExecutionIdentity{}, input)
+	require.NoError(t, err)
+	require.Equal(t, ownProduct, prepared.Source.ContextKind)
+	collection.denied = true
+	_, err = r.ReadImageSetSource(t.Context(), imageagent.ExecutionIdentity{}, input)
+	require.ErrorIs(t, err, imageagent.ErrIdentityRequired)
+	require.Equal(t, 2, collection.calls)
+	require.Zero(t, supply.calls)
+}

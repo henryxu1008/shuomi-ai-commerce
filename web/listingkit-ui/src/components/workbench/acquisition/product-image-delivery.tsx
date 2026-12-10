@@ -85,11 +85,11 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const [receipt, setReceipt] = useState<DeliveryReceipt>();
   const [error, setError] = useState("");
   const [lookupID, setLookupID] = useState("");
-  const storageKey = JSON.stringify(["product-image-delivery", scope.userId, scope.organizationId, scope.contextId, source.publicationId, source.originalVersion, source.effectiveVersion, source.applyReceiptId]);
+  const storageKey = JSON.stringify([scope.kind === "own_product" ? "own-product-image-delivery" : "product-image-delivery", scope.userId, scope.organizationId, scope.contextId, source.publicationId, source.originalVersion, source.effectiveVersion, source.applyReceiptId]);
 
   useEffect(() => {
     const controller = new AbortController();
-    const stored = initialImageTaskId ? null : localStorage.getItem(storageKey);
+    const stored = initialImageTaskId && !manual ? null : localStorage.getItem(storageKey);
     if (stored) {
       try {
         const parsed = deliveryConfirmSchema.safeParse(JSON.parse(stored));
@@ -113,7 +113,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       for (const url of previewURLs.current) URL.revokeObjectURL(url);
       previewURLs.current = [];
     };
-  }, [scope, source, storageKey, initialImageTaskId]);
+  }, [scope, source, storageKey, initialImageTaskId, manual]);
 
   function clearPreview() {
     for (const url of previewURLs.current) URL.revokeObjectURL(url);
@@ -264,11 +264,11 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     void execute(async (signal) => showTask(await readDeliveryTask(scope, taskId, source, signal), signal));
   });
   useEffect(() => {
-    if (!initialImageTaskId || !spec.taskSupported) return;
+    if (manual || !initialImageTaskId || !spec.taskSupported) return;
     let active = true;
     queueMicrotask(() => { if (active) restoreTask(initialImageTaskId); });
     return () => { active = false; };
-  }, [initialImageTaskId, spec.taskSupported]);
+  }, [initialImageTaskId, manual, spec.taskSupported]);
 
   function advanceAutonomous(taskId: string) {
     void execute(async (signal) => showTask(await advanceDeliveryTask(scope, taskId, source, signal), signal));
@@ -319,6 +319,16 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     setManual(true);
   }
 
+  function returnToImageTask() {
+    clearPreview();
+    setRequest(undefined);
+    setReceipt(undefined);
+    setRequestedCount(undefined);
+    setError("");
+    setImageTaskId(initialImageTaskId);
+    setManual(false);
+  }
+
   function confirm() {
     const previewsToReview = previews.map((preview) => preview.digest);
     if (imageTaskId) {
@@ -362,7 +372,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     setReviewRecorded(false);
     setReviewChanged(false);
     setSubmittedReview(false);
-    setImageTaskId(initialImageTaskId);
+    setImageTaskId(manual ? undefined : initialImageTaskId);
     setRequestedCount(undefined);
     clearPreview();
     setError("");
@@ -410,7 +420,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
             : draft.length === 0 ? "当前没有符合这个选择的图片。" : "已有素材的预览还未完成。")}
         </p>}
         <div className="flex flex-wrap gap-2">
-          {!initialImageTaskId && <Button variant="ghost" disabled={busy || Boolean(startIntent) || reviewPending} onClick={switchToManual}>手动选图</Button>}
+          {(!initialImageTaskId || autonomous?.progress === "attention" || autonomous?.progress === "generating") &&
+            <Button variant="ghost" disabled={busy || Boolean(startIntent) || reviewPending} onClick={switchToManual}>手动选图</Button>}
           {requestedCount !== undefined && !initialImageTaskId && !reviewPending && <Button variant="ghost" disabled={busy} onClick={() => {
             clearPreview();
             setImageTaskId(undefined);
@@ -471,7 +482,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
               }}>
                 <option value="">选择素材</option>
                 {materials.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                {!batch && <option value="generate">生成图片</option>}
+                {!batch && !initialImageTaskId && <option value="generate">生成图片</option>}
               </Select>
             </label>}
             {!guided && row.material === "generate" && <label className="block text-sm">要生成的画面
@@ -527,7 +538,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           showTask(await confirmDeliveryTask(scope, imageTaskId, source, signal), signal))}>继续准备原文件</Button>}
       </div>}
       {(request || receipt) && <p className="text-sm text-muted-foreground break-all">确认编号 {receipt?.actionId ?? request?.actionId}</p>}
-      {!request && !receipt && !initialImageTaskId && <details className="text-sm">
+      {!request && !receipt && (!initialImageTaskId || manual) && <details className="text-sm">
         <summary className="cursor-pointer">按确认编号找回文件</summary>
         <div className="mt-2 flex flex-wrap items-end gap-2">
           <label className="grow">确认编号<Input autoComplete="off" value={lookupID} onChange={(event) => setLookupID(event.target.value)} /></label>
@@ -555,7 +566,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           {canWrite && receipt && <Button variant="outline" disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await closeDelivery(scope, awaiting, signal)))}>取消这次确认</Button>}
         </>}
         {receipt?.state === "ready" && <Button disabled={busy} onClick={download}>下载{batchReceipt ? " " : ""}{deliveredImages}</Button>}
-        {receipt && !awaiting && !initialImageTaskId && <Button variant="outline" disabled={busy} onClick={startAgain}>{canWrite ? "返回选材" : "返回查找"}</Button>}
+        {receipt && !awaiting && (!initialImageTaskId || manual) && <Button variant="outline" disabled={busy} onClick={startAgain}>{canWrite ? "返回选材" : "返回查找"}</Button>}
+        {initialImageTaskId && manual && <Button variant="outline" disabled={busy} onClick={returnToImageTask}>返回原补图任务</Button>}
         {busy && <span role="status" className="self-center text-sm text-muted-foreground">正在处理图片…</span>}
       </div>
     </section>

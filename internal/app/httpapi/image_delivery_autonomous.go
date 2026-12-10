@@ -68,7 +68,7 @@ func (r *autonomousImageRuntime) modelRoute(ctx context.Context, org string) (go
 
 func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiworkbench.Scope, source asset.SourceSelection, intent aiworkbench.ImageTaskIntent) (aiworkbench.ImageTaskIntent, error) {
 	route, err := r.modelRoute(ctx, scope.OrganizationID)
-	if err != nil || intent.Style == nil || intent.Input.Consent == nil {
+	if err != nil || intent.Input.Consent == nil {
 		return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
 	}
 	profileDigest, err := route.Profile.Digest()
@@ -76,10 +76,6 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 		return aiworkbench.ImageTaskIntent{}, err
 	}
 	agentScope := agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
-	template, err := r.exactTemplate(ctx, agentScope, *intent.Style)
-	if err != nil {
-		return aiworkbench.ImageTaskIntent{}, err
-	}
 	mode, err := r.app.memberConfiguration.ReadExecutionMode(ctx,
 		agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: source.MemberID},
 		agentconfig.ResolvedModeSubject{Subject: agentconfig.ModeSubject{Kind: agentconfig.RegisteredAgentSubject, ID: agentconfig.ImageAgentID},
@@ -92,16 +88,24 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 	if err != nil {
 		return aiworkbench.ImageTaskIntent{}, err
 	}
-	goals := productImageTemplateGoals(template)
-	if len(goals) < intent.Input.Count {
-		return aiworkbench.ImageTaskIntent{}, asset.ErrDeliveryInput
+	goals := imageagent.FlexibleImageGoals(intent.Input.Count)
+	if intent.Style != nil {
+		template, err := r.exactTemplate(ctx, agentScope, *intent.Style)
+		if err != nil {
+			return aiworkbench.ImageTaskIntent{}, err
+		}
+		templateGoals := productImageTemplateGoals(template)
+		if len(templateGoals) < intent.Input.Count {
+			return aiworkbench.ImageTaskIntent{}, asset.ErrDeliveryInput
+		}
+		goals = templateGoals[:intent.Input.Count]
 	}
 	generationKey, err := uuid.NewRandom()
 	if err != nil {
 		return aiworkbench.ImageTaskIntent{}, err
 	}
 	intent.Version = aiworkbench.AutonomousImageTaskIntentVersion
-	intent.Autonomous = &aiworkbench.AutonomousImageExecution{GenerationKey: generationKey.String(), Goals: goals[:intent.Input.Count], ProfileDigest: profileDigest,
+	intent.Autonomous = &aiworkbench.AutonomousImageExecution{GenerationKey: generationKey.String(), Goals: goals, ProfileDigest: profileDigest,
 		ModeRevision: mode.Revision, Route: generation, ExpiresUnix: time.Now().Add(30 * time.Minute).Unix()}
 	intent.Plan = asset.DeliveryReusePlan{Requested: intent.Input.Count, Slots: []asset.DeliverySlot{}}
 	return intent, nil
@@ -141,14 +145,17 @@ func (r *autonomousImageRuntime) availableCount(ctx context.Context, exec imagea
 	}
 	scope := agent.Scope{OrganizationID: exec.TenantID, ActorID: exec.UserID}
 	style, err := readProductImageStyle(ctx, r.app.memberConfiguration, scope)
-	if err != nil || style == nil {
-		return 0
-	}
-	template, err := r.exactTemplate(ctx, scope, *style)
 	if err != nil {
 		return 0
 	}
 	if _, err = r.generationRoute(ctx, exec); err != nil {
+		return 0
+	}
+	if style == nil {
+		return asset.ImageDeliveryBatchMaxFiles
+	}
+	template, err := r.exactTemplate(ctx, scope, *style)
+	if err != nil {
 		return 0
 	}
 	return min(len(template.Image.Carousel)+len(template.Image.Detail), asset.ImageDeliveryBatchMaxFiles)
@@ -284,8 +291,7 @@ func (r *autonomousImageRuntime) AuthorizeAutonomousImageRun(ctx context.Context
 			OriginalPublicationID: source.OriginalPublicationID, OriginalSnapshotVersion: source.OriginalVersion, EffectiveCatalogVersion: source.EffectiveVersion,
 			ApplyReceiptID: source.ApplyReceiptID, TargetPlatform: run.Plan.Set.Target.Platform}) ||
 		binding.GenerationKey != intent.Autonomous.GenerationKey ||
-		binding.ExpiresUnix != intent.Autonomous.ExpiresUnix || run.Plan.Set.Route == nil || *run.Plan.Set.Route != intent.Autonomous.Route ||
-		run.Plan.Set.ParametersDigest != intent.Style.TemplateDigest {
+		binding.ExpiresUnix != intent.Autonomous.ExpiresUnix || run.Plan.Set.Route == nil || *run.Plan.Set.Route != intent.Autonomous.Route {
 		return imageagent.ErrCommandBlocked
 	}
 	receipt, err := r.app.imageTasks.store.ReadImagePlanningReceipt(ctx, task)
@@ -301,6 +307,18 @@ func (r *autonomousImageRuntime) AuthorizeAutonomousImageRun(ctx context.Context
 	plan, err := imageagent.DecodeProductImagePlan([]byte(receipt.Output), receipt.Basis)
 	if err != nil {
 		return err
+	}
+	var parameterDigest string
+	if intent.Style != nil {
+		parameterDigest = intent.Style.TemplateDigest
+	} else {
+		_, parameterDigest, err = plan.DerivedParameters(binding.PlanOutputDigest)
+		if err != nil {
+			return err
+		}
+	}
+	if run.Plan.Set.ParametersDigest != parameterDigest {
+		return imageagent.ErrRevisionConflict
 	}
 	content := make(map[string]string, len(receipt.Basis.Originals))
 	for i, original := range receipt.Basis.Originals {
@@ -352,14 +370,18 @@ func (r *autonomousImageRuntime) startMissingImages(ctx context.Context, task ai
 	}
 	grant := imageagent.AutonomousImageGrant{TaskID: task.ID, GenerationKey: intent.Autonomous.GenerationKey, IntentDigest: task.ExecutionRequestDigest, PlanOutputDigest: receipt.OutputDigest(),
 		RemainingMicropoints: remaining, ExpiresUnix: intent.Autonomous.ExpiresUnix}
-	p, err := r.app.service.GetPreparedImageSet(ctx, imageagent.ImageSourceListing, intent.Input.Source.ItemID, grant.RequestID())
+	p, err := r.app.service.GetPreparedImageSet(ctx, imageagent.ImageSourceContextKind(intent.Input.Source.ContextKind), intent.Input.Source.ItemID, grant.RequestID())
 	var prepared imageagent.PreparedImageSet
 	if err == nil {
 		prepared, err = imageagent.PreparedImageSetFromProjection(p)
 	} else if errors.Is(err, imageagent.ErrRunNotFound) {
-		prepared, err = r.app.service.PrepareAutonomousImageSet(ctx, imageagent.PrepareImageSetInput{ContextKind: imageagent.ImageSourceListing,
+		var template *agentconfig.TemplateRef
+		if intent.Style != nil {
+			template = &intent.Style.Template
+		}
+		prepared, err = r.app.service.PrepareAutonomousImageSet(ctx, imageagent.PrepareImageSetInput{ContextKind: imageagent.ImageSourceContextKind(intent.Input.Source.ContextKind),
 			ContextID: intent.Input.Source.ItemID, Target: imageagent.ImageTargetSelection{Platform: "product"}, Route: &intent.Autonomous.Route,
-			ExpectedModeRevision: intent.Autonomous.ModeRevision, Template: &intent.Style.Template,
+			ExpectedModeRevision: intent.Autonomous.ModeRevision, Template: template,
 			EffectiveCatalogVersion: intent.Input.Source.EffectiveCatalogVersion, ApplyReceiptID: intent.Input.Source.ApplyReceiptID},
 			grant, []byte(receipt.Output), receipt.Basis)
 	}

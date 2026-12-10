@@ -9,6 +9,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -88,6 +89,13 @@ func (r DeliveryMaterials) PrepareProductImagePlanning(ctx context.Context, requ
 		return empty, imageagent.ProductImagePlanningBasis{}, imageagent.ErrValidation
 	}
 	input.System, input.Prompt = productImagePlanningSystem, string(prompt)
+	if basis.Goals[0].Flexible() {
+		input.System += `
+The supplied goal IDs fix the desired count and order. With no enterprise template, choose the distinct purposes that fit the brief and the available visual evidence. Include group and purpose on each reuse, pad or generate slot. Place carousel slots before detail slots. Omit group and purpose for check.
+Ask the customer to check any requested purpose that needs unsupported evidence.
+Allowed carousel purposes: ` + strings.Join(imageagent.SuggestedImagePurposes("carousel"), ", ") +
+			`. Allowed detail purposes: ` + strings.Join(imageagent.SuggestedImagePurposes("detail"), ", ") + "."
+	}
 	total := 0
 	for _, original := range originals {
 		data, err := r.ReadDeliveryMaterial(ctx, source, asset.DeliveryMaterial{SourceID: original.ID})

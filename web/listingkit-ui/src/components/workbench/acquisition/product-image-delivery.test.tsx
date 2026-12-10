@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProductImageDelivery } from "./product-image-delivery";
 
@@ -198,16 +199,21 @@ it("authorizes one shared image budget and reviews original and generated images
     { material: fill, edit: { operation: "direct" } }] };
   const task = { taskId, source, contextId: scope.contextId, plan, reviewRecorded: false };
   api.startDeliveryTask.mockResolvedValue({ ...task, progress: "generating", plan: { ...plan, slots: plan.slots.slice(0, 1) } });
-  api.advanceDeliveryTask.mockResolvedValue({ ...task, progress: "ready" });
+  api.readDeliveryTask.mockResolvedValueOnce({ ...task, progress: "attention", plan: { ...plan, slots: plan.slots.slice(0, 1) } })
+    .mockResolvedValueOnce({ ...task, progress: "ready" });
   const digests = ["a".repeat(64), "b".repeat(64)];
   api.previewDeliveryImage.mockImplementation(async (_scope, request) => ({ blob: new Blob(["png"]), digest: digests[request.slot] }));
   api.confirmDeliveryTask.mockResolvedValue({ ...task, progress: "reviewed", reviewRecorded: true,
     delivery: { actionId: "44444444-4444-4444-8444-444444444444", state: "ready", manifest: { spec: "product-image-square-png-batch-v2", files: plan.slots } } });
   const manual = vi.fn();
-  render(<ProductImageDelivery scope={scope} source={source} spec={{ spec: "product-image-square-png-v1",
-    batchSpec: "product-image-square-png-batch-v2", width: 1024, height: 1024, maxBytes: 3145728,
-    writeEnabled: true, approved: [], taskSupported: true, taskStartSupported: true, autonomousSupported: true, autonomousMaxImages: 5 }}
-    guidedReuse canWrite tasks={[]} materials={[{ id: "front", label: "原图", url: "https://example.test/photo.png", material }]} onGeneration={manual} />);
+  const props: ComponentProps<typeof ProductImageDelivery> = {
+    scope, source, guidedReuse: true, canWrite: true, tasks: [], onGeneration: manual,
+    spec: { spec: "product-image-square-png-v1" as const, batchSpec: "product-image-square-png-batch-v2" as const,
+      width: 1024 as const, height: 1024 as const, maxBytes: 3145728 as const, writeEnabled: true, approved: [],
+      taskSupported: true, taskStartSupported: true, autonomousSupported: true, autonomousMaxImages: 5 },
+    materials: [{ id: "front", label: "原图", url: "https://example.test/photo.png", material }],
+  };
+  const view = render(<ProductImageDelivery {...props} />);
   fireEvent.click(screen.getByRole("checkbox", { name: "检查原图，仅补缺图" }));
   fireEvent.change(screen.getByRole("spinbutton", { name: "图片张数" }), { target: { value: "2" } });
   fireEvent.change(screen.getByRole("spinbutton", { name: "AI 点数上限" }), { target: { value: "17" } });
@@ -215,12 +221,20 @@ it("authorizes one shared image budget and reviews original and generated images
   await screen.findByText("第 1 张 · 原图");
   expect(screen.queryByRole("button", { name: "确认仅交付这 1 张" })).not.toBeInTheDocument();
   expect(api.confirmDeliveryTask).not.toHaveBeenCalled();
-  await screen.findByText("第 2 张 · 补图", undefined, { timeout: 4500 });
+  view.unmount();
+  render(<ProductImageDelivery {...props} initialImageTaskId={taskId} />);
+  await screen.findByText("第 1 张 · 原图");
+  fireEvent.click(screen.getByRole("button", { name: "手动选图" }));
+  expect(screen.getByRole("button", { name: "自选图片" })).toBeVisible();
+  expect(api.confirmDelivery).not.toHaveBeenCalled();
+  expect(api.confirmDeliveryTask).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "返回原补图任务" }));
+  await screen.findByText("第 2 张 · 补图");
   expect(screen.getByText("第 1 张 · 原图")).toBeVisible();
   expect(api.startDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, {
     source, basis: "originals", count: 2, taskKey: expect.any(String), consent: { maximumMicropoints: "17000000" },
   }, expect.any(AbortSignal));
-  expect(api.previewDeliveryImage).toHaveBeenCalledTimes(3);
+  expect(api.previewDeliveryImage).toHaveBeenCalledTimes(4);
   fireEvent.click(screen.getByRole("button", { name: "审核通过并准备下载" }));
   expect(await screen.findByRole("button", { name: "下载 2 张图片" })).toBeVisible();
   expect(api.confirmDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, taskId, source, expect.any(AbortSignal), digests);

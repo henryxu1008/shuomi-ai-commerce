@@ -12,6 +12,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 )
 
 const ImageSetSchema = "product-image-set-v1"
@@ -22,11 +23,20 @@ type ImageSourceContextKind string
 
 const (
 	ImageSourceAcquisition ImageSourceContextKind = "acquisition"
-	ImageSourceListing     ImageSourceContextKind = "supply"
+	ImageSourceListing     ImageSourceContextKind = asset.ImageDeliverySupplySource
+	ImageSourceOwnProduct  ImageSourceContextKind = asset.ImageDeliveryOwnProductSource
 )
 
 func (k ImageSourceContextKind) Valid() bool {
-	return k == ImageSourceAcquisition || k == ImageSourceListing
+	return k == ImageSourceAcquisition || k.SupportsProductDelivery()
+}
+
+func (k ImageSourceContextKind) AllowsOwnedGeneration(autonomous bool) bool {
+	return k == ImageSourceListing || k == ImageSourceOwnProduct && autonomous
+}
+
+func (k ImageSourceContextKind) SupportsProductDelivery() bool {
+	return asset.ValidImageDeliverySource(string(k))
 }
 
 type ImageSourceBinding struct {
@@ -275,7 +285,7 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 		return ErrValidation
 	}
 	if s.Autonomous != nil && (s.Autonomous.CheckQuote(s.MaxPoints) != nil || plan.IdempotencyKey != s.Autonomous.RequestID() ||
-		s.Source.ContextKind != ImageSourceListing || s.Target.Platform != "product" || !s.PerSlotReferences ||
+		!s.Source.ContextKind.SupportsProductDelivery() || s.Target.Platform != "product" || !s.PerSlotReferences ||
 		s.ColorImages != nil || s.Regeneration != nil || len(plan.Slots) == 0 || plan.Slots[0].Recipe == nil ||
 		!plan.Slots[0].Recipe.Quote.AllowsProductImageSlotReferences() ||
 		plan.Slots[0].Recipe.Quote.UsesProviderUsage()) {
@@ -317,7 +327,8 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 		if s.ColorImages == nil && r.Placement.Color != "" || r.Composition != "" && ((s.ColorImageRework() == nil && s.Autonomous == nil) || !validImageComposition(r.Composition)) {
 			return ErrValidation
 		}
-		if ownedRoute && (s.Route == nil || s.Source.ContextKind != ImageSourceListing || s.Target.Platform != "product" ||
+		productSource := s.Source.ContextKind.AllowsOwnedGeneration(s.Autonomous != nil)
+		if ownedRoute && (s.Route == nil || !productSource || s.Target.Platform != "product" ||
 			!s.PerSlotReferences && len(r.References) != 1 || r.Placement.VariantID != "" || r.OfficialPlacement != nil) {
 			return ErrValidation
 		}

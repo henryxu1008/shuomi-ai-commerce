@@ -91,7 +91,7 @@ export async function downloadDelivery(scope: ImageSetScope, source: DeliverySou
 }
 
 async function deliveryFile(scope: ImageSetScope, path: string, type: string, max: number, signal: AbortSignal, body?: unknown) {
-  if (scope.kind !== "supply") throw new ImageSetError("INVALID_IMAGE_REQUEST", 400);
+  if (scope.kind === "acquisition") throw new ImageSetError("INVALID_IMAGE_REQUEST", 400);
   const headers = new Headers({ Accept: type, "X-Expected-User-ID": scope.userId, "X-Expected-Organization-ID": scope.organizationId });
   if (body) headers.set("Content-Type", "application/json");
   const response = await fetch(imageSetBase(scope) + path, {

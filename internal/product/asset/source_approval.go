@@ -67,6 +67,7 @@ type SourceImage struct {
 	Width, Height          int
 }
 type SourceSelection struct {
+	HistoricalSource                                                                       bool   `json:"-"`
 	OwnProduct                                                                             bool   `json:"-"`
 	GeneratedArtwork                                                                       bool   `json:"-"`
 	ContextKind                                                                            string `json:",omitempty"`

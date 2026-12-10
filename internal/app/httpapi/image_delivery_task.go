@@ -254,7 +254,7 @@ func (a *aiWorkbenchApplication) imageDeliveryTaskView(ctx context.Context, scop
 	view := workbenchTaskView{ID: task.ID, Kind: task.Kind, Title: task.Title, GoalSummary: task.GoalSummary,
 		CreatedAt: task.CreatedAt, ProjectionAvailable: true, State: aiworkbench.TaskWaitingConfirmation,
 		OperationID: intent.Input.Source.ItemID, ProductKey: intent.ProductKey, TargetPlatform: "product",
-		ProductDetailsAvailable: true, ImageSource: &deliverySourceBody{
+		ProductDetailsAvailable: true, ImageSourceKind: intent.Input.Source.ContextKind, ImageSource: &deliverySourceBody{
 			PublicationID: intent.Input.Source.OriginalPublicationID, OriginalVersion: strconv.FormatUint(intent.Input.Source.OriginalSnapshotVersion, 10),
 			EffectiveVersion: strconv.FormatUint(intent.Input.Source.EffectiveCatalogVersion, 10), ApplyReceiptID: intent.Input.Source.ApplyReceiptID}}
 	if intent.Autonomous != nil {
@@ -270,6 +270,10 @@ func (a *aiWorkbenchApplication) imageDeliveryTaskView(ctx context.Context, scop
 			return view, nil
 		} else if !errors.Is(err, aiworkbench.ErrNotFound) {
 			return unavailable, nil
+		}
+		if source.HistoricalSource {
+			view.State, view.Reason = aiworkbench.TaskPaused, "IMAGE_AUTONOMOUS_ATTENTION"
+			return view, nil
 		}
 		progress, _, _ := runtime.projectAutonomousImages(ctx, task, intent, false)
 		switch progress {

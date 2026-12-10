@@ -28,7 +28,7 @@ type DeliveryMaterials struct {
 }
 
 func (r DeliveryMaterials) ReadDeliverySource(ctx context.Context, input asset.SourceSelectionRequest) (asset.SourceSelection, error) {
-	if input.ContextKind != string(imageagent.ImageSourceListing) || input.TargetPlatform != "product" {
+	if !asset.ValidImageDeliverySource(input.ContextKind) || input.TargetPlatform != "product" {
 		return asset.SourceSelection{}, asset.ErrSourceApprovalForbidden
 	}
 	source, err := r.Sources.ReadSourceSelection(ctx, input)
@@ -206,7 +206,7 @@ func ReadApprovedDeliveryImages(ctx context.Context, approvals asset.ApprovalCom
 		EffectiveCatalogVersion: source.EffectiveCatalogVersion, ApplyReceiptID: source.ApplyReceiptID, TargetPlatform: "product"}
 	if commit.TenantID != source.TenantID || commit.ProductKey != source.ProductKey || commit.ActionID != actionID ||
 		commit.TargetPlatform != "product" || commit.SourceSnapshotVersion != source.EffectiveCatalogVersion ||
-		commit.ImageSet == nil || commit.ImageSet.Source != expected {
+		commit.ImageSet == nil || !matchesApprovedDeliverySource(commit.ImageSet.Source, expected) {
 		return nil, asset.ErrSourceApprovalForbidden
 	}
 	var generated []asset.ApprovedAsset
@@ -216,6 +216,20 @@ func ReadApprovedDeliveryImages(ctx context.Context, approvals asset.ApprovalCom
 		}
 	}
 	return generated, nil
+}
+
+func matchesApprovedDeliverySource(approved, current asset.SourceSelectionRequest) bool {
+	if approved == current {
+		return true
+	}
+	// A live Collection source may use an asset already approved for this
+	// exact product publication through a retained Listing source.
+	if approved.ContextKind != asset.ImageDeliverySupplySource || current.ContextKind != asset.ImageDeliveryOwnProductSource ||
+		!collection.ValidID(approved.ItemID) || !collection.ValidID(current.ItemID) {
+		return false
+	}
+	approved.ContextKind, approved.ItemID = current.ContextKind, current.ItemID
+	return approved == current
 }
 
 func (r DeliveryMaterials) publishedOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.SourceImage, error) {

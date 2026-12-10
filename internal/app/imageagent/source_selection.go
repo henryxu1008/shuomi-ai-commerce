@@ -18,7 +18,7 @@ func (r ImageSetSourceSelectionReader) ReadSourceSelection(ctx context.Context, 
 		return asset.SourceSelection{}, asset.ErrSourceApprovalForbidden
 	}
 	identity := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: id.TenantID, UserID: id.UserID, MemberID: id.EffectiveMemberID, BusinessTaskID: input.ItemID}
-	prepared, err := r.Sources.ReadImageSetSource(ctx, identity, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: input.ItemID, EffectiveCatalogVersion: input.EffectiveCatalogVersion, ApplyReceiptID: input.ApplyReceiptID, Target: imageagent.ImageTargetSelection{Platform: input.TargetPlatform}, DescribeOriginalSource: true})
+	prepared, err := r.Sources.ReadImageSetSource(ctx, identity, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: input.ItemID, EffectiveCatalogVersion: input.EffectiveCatalogVersion, OriginalCatalogVersion: input.OriginalSnapshotVersion, ApplyReceiptID: input.ApplyReceiptID, Target: imageagent.ImageTargetSelection{Platform: input.TargetPlatform}, DescribeOriginalSource: true})
 	if err != nil {
 		return asset.SourceSelection{}, err
 	}
@@ -28,6 +28,7 @@ func (r ImageSetSourceSelectionReader) ReadSourceSelection(ctx context.Context, 
 	}
 	result := asset.SourceSelection{ContextKind: string(kind), TenantID: id.TenantID, ActorID: id.UserID, MemberID: id.EffectiveMemberID, ItemID: s.OperationID, ProductKey: s.ProductID, OriginalPublicationID: s.OriginalPublicationID, OriginalSnapshotVersion: s.OriginalVersion, EffectiveCatalogVersion: s.EffectiveVersion, ApplyReceiptID: s.ApplyReceiptID, TargetPlatform: input.TargetPlatform}
 	result.GeneratedArtwork = prepared.GeneratedArtwork
+	result.HistoricalSource = prepared.HistoricalSource
 	result.OwnProduct = prepared.OwnProduct
 	for _, original := range prepared.Catalog.Assets {
 		if original.Type == imageagent.AuthorizedAssetSource && original.ManagedProductOriginalDigest() == "" {

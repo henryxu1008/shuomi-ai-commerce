@@ -31,7 +31,7 @@ import {ProductImageDelivery} from "./product-image-delivery";
 import {ProductImageAnalysisPanel} from "./product-image-analysis-panel";
 import {ModelServicesLink} from "../account/model-services-link";
 
-type Props={initialImageTaskId?:string;guidedReuse?:boolean;ownProduct?:boolean;colorGroupsAvailable?:boolean;translationItemId?:string;kind:ImageSetScope["kind"];contextId:string;target?:ImageSetPrepare["target"];effectiveVersion?:string;applyReceiptId?:string;onSaved?:()=>void;initialRunId?:string;initialSkill?:SkillSelection};
+type Props={initialImageTaskId?:string;guidedReuse?:boolean;ownProduct?:boolean;colorGroupsAvailable?:boolean;translationItemId?:string;kind:ImageSetScope["kind"];contextId:string;target?:ImageSetPrepare["target"];originalVersion?:string;effectiveVersion?:string;applyReceiptId?:string;onSaved?:()=>void;initialRunId?:string;initialSkill?:SkillSelection};
 type RunImageTemplate=Pick<ImageAgentTemplate,"image"|"targetPlatform"|"templateId"|"version">&{name?:string};
 type Intent={action:ImageSetRoute;runId?:string;requestKey?:string;body:unknown};
 type RetainedRequest={key:string;raw:string;intent:Intent;reason?:"IMAGE_ROUTE_CHANGED"};
@@ -52,12 +52,12 @@ export function ProductImageSetPanel(props:Props){
  const context=useWorkbenchContext(),userId=context.user?.id,organizationId=context.effectiveOrganization?.id;
  if(!userId||!organizationId||context.isSwitching||context.isLoading||context.error||context.blockingError||context.selectionRequired)return null;
  const permissions=context.permissions??[];
- const memberRead=props.kind==="supply"&&!!props.ownProduct&&props.target?.Platform!=="shein"&&
+ const memberRead=props.kind!=="acquisition"&&!!props.ownProduct&&props.target?.Platform!=="shein"&&
   !permissions.includes("workbench.agent.read")&&!permissions.includes("workbench.agent.configure");
  return <div className="space-y-4">{!props.guidedReuse&&<ProductImageAnalysisPanel kind={props.kind} contextId={props.contextId}/>}{permissions.includes("listingkit.image_agent.read")&&<ScopedImageSetPanel key={`${userId}:${organizationId}:${props.kind}:${props.contextId}:${permissions.join(",")}`} {...props} memberRead={memberRead} imageWriteAllowed={permissions.includes("listingkit.image_agent.write")} scope={{userId,organizationId,kind:props.kind,contextId:props.contextId}}/>}</div>;
 }
 
-function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberRead,imageWriteAllowed,colorGroupsAvailable,target,effectiveVersion,applyReceiptId,onSaved,initialRunId,initialSkill,translationItemId}:Props&{scope:ImageSetScope;memberRead:boolean;imageWriteAllowed:boolean}){
+function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberRead,imageWriteAllowed,colorGroupsAvailable,target,originalVersion,effectiveVersion,applyReceiptId,onSaved,initialRunId,initialSkill,translationItemId}:Props&{scope:ImageSetScope;memberRead:boolean;imageWriteAllowed:boolean}){
  const context=useWorkbenchContext();
  const manualControls=useRef<HTMLDetailsElement>(null);
  const [modeNonce,setModeNonce]=useState(0);
@@ -143,9 +143,10 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberR
  const settingsQuery=useMemo(()=>{
   const query=new URLSearchParams();
   if(effectiveVersion)query.set("effectiveCatalogVersion",effectiveVersion);
+  if(originalVersion&&scope.kind==="own_product")query.set("originalCatalogVersion",originalVersion);
   if(applyReceiptId)query.set("applyReceiptId",applyReceiptId);
   return query.toString();
- },[effectiveVersion,applyReceiptId]);
+ },[effectiveVersion,originalVersion,applyReceiptId,scope.kind]);
  const readTemplatesPage=useCallback((cursor:string,signal?:AbortSignal)=>{
   if(memberRead){
    const query=new URLSearchParams(settingsQuery);
@@ -221,7 +222,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberR
   if(runSourceBinding.current!==sourceBinding){
    runSourceBinding.current="";setRunSources(undefined);setPreview(null);setSelected([]);
    try{
-    const query=new URLSearchParams({effectiveCatalogVersion:p.plan.Source.EffectiveVersion});if(p.plan.Source.ApplyReceiptID)query.set("applyReceiptId",p.plan.Source.ApplyReceiptID);
+    const query=new URLSearchParams({effectiveCatalogVersion:p.plan.Source.EffectiveVersion});if(scope.kind==="own_product")query.set("originalCatalogVersion",p.plan.Source.OriginalVersion);if(p.plan.Source.ApplyReceiptID)query.set("applyReceiptId",p.plan.Source.ApplyReceiptID);
     const exact=await imageSetRequest(stableScope,"sources",imageSetSourcesSchema,{query:query.toString(),signal});if(!isCurrent())return;
     if(sourceIdentity(exact.source)!==sourceIdentity(p.plan.Source))throw new ImageSetError("IMAGE_CONFLICT",409);
     setRunSources(exact);runSourceBinding.current=sourceBinding;
@@ -230,7 +231,9 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberR
   const templateBinding=JSON.stringify([p.runId,p.template]);
   if(runTemplateBinding.current!==templateBinding){
    try{
-    if(memberRead){
+    if(!p.template){
+     setRunTemplate(undefined);
+    }else if(memberRead){
      setRunTemplate(p.memberTemplate?{image:p.memberTemplate,targetPlatform:p.plan.Target.Platform,templateId:p.template.templateId,version:p.template.revision}:undefined);
     }else{
      const pinned=await configurationRequest(stableScope,`product.image.agent/templates/${p.template.templateId}/revisions/${p.template.revision}`,imageTemplateSchema,{signal});if(!isCurrent())return;

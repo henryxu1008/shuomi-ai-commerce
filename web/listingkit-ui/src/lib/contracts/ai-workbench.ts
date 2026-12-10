@@ -80,7 +80,7 @@ const task = z.object({
   missingDescriptionEvidence: z.array(z.string().min(1).max(512)).max(4).optional(),
   reason: z.string().optional(), canStart: z.boolean(), canReconcile: z.boolean(), canResume: z.boolean(), canReview: z.boolean(),
   productDetailsAvailable: z.boolean(), operationId: z.string().optional(), productKey: z.string().optional(),
-  imageSource: deliverySourceSchema.optional(),
+  imageSource: deliverySourceSchema.optional(), imageSourceKind:z.enum(["supply","own_product"]).optional(),
   targetPlatform: z.string().optional(), agentRunId: z.string().optional(), agentPhase: z.string().optional(),
   agentRevision: z.string().optional(), providerId: z.string().optional(), modelId: z.string().optional(),
   tokens: z.number().int().optional(), estimatedCostMicros: z.number().int().optional(), currency: z.string().optional(),

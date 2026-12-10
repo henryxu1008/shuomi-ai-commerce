@@ -29,9 +29,19 @@ func (f *autonomousImageContextFixture) AuthorizeAutonomousImageRun(context.Cont
 }
 
 func TestAutonomousImageServiceSharesBudgetAndRejectsManualConfirmation(t *testing.T) {
+	t.Run("retained listing source with a template", func(t *testing.T) { exerciseAutonomousOneImageGap(t, false) })
+	t.Run("direct product source without a template", func(t *testing.T) { exerciseAutonomousOneImageGap(t, true) })
+}
+
+func exerciseAutonomousOneImageGap(t *testing.T, flexible bool) {
 	_, repository, workflow, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
 	input.ContextKind = imageagent.ImageSourceListing
+	input.Template = &agentconfig.TemplateRef{TemplateID: "0aa2f89e-1261-4db0-9221-c522a4893dc0", Revision: "1"}
 	input.Route = &imageagent.ImageRouteSelection{BindingID: d.PlatformGRSaiProductImageBinding, RevisionID: strings.Repeat("c", 64)}
+	if flexible {
+		input.ContextKind = imageagent.ImageSourceOwnProduct
+		input.Template = nil
+	}
 	contexts.preparation.Source.ContextKind, contexts.preparation.OwnProduct = input.ContextKind, true
 	binding := aicapability.ScopedCommandID("uc-", "platform-image-fixture", "platform", "admin", "grsai")
 	metadata := imageagent.GenerationProviderMetadata{
@@ -60,10 +70,16 @@ func TestAutonomousImageServiceSharesBudgetAndRejectsManualConfirmation(t *testi
 		Goals:     []imageagent.ProductImageGoal{{ID: "identity", Group: "carousel", Purpose: "product_identity"}, {ID: "overview", Group: "detail", Purpose: "product_overview"}},
 		Originals: []imageagent.PlanningOriginal{{ID: "source-1"}},
 	}
-	raw, err := json.Marshal(imageagent.ProductImagePlan{Version: aicapability.ProductImagePlanningSchemaVersion,
+	plan := imageagent.ProductImagePlan{Version: aicapability.ProductImagePlanningSchemaVersion,
 		Slots: []imageagent.PlannedImageSlot{{GoalID: "identity", Action: "reuse", SourceID: "source-1"},
 			{GoalID: "overview", Action: "generate", References: []string{"source-1"}, Composition: "Show the original product in a neutral setting.",
-				Coverage: []imageagent.PlanningCoverage{{SourceID: "source-1", Fit: "unsuitable"}}}}})
+				Coverage: []imageagent.PlanningCoverage{{SourceID: "source-1", Fit: "unsuitable"}}}}}
+	if flexible {
+		basis.Goals = imageagent.FlexibleImageGoals(2)
+		plan.Slots[0].GoalID, plan.Slots[0].Group, plan.Slots[0].Purpose = basis.Goals[0].ID, "carousel", "product_identity"
+		plan.Slots[1].GoalID, plan.Slots[1].Group, plan.Slots[1].Purpose = basis.Goals[1].ID, "detail", "product_overview"
+	}
+	raw, err := json.Marshal(plan)
 	require.NoError(t, err)
 	outputHash := sha256.Sum256(raw)
 	grant := imageagent.AutonomousImageGrant{TaskID: "11111111-1111-4111-8111-111111111111", GenerationKey: "99999999-9999-4999-8999-999999999999", IntentDigest: strings.Repeat("e", 64),
@@ -80,7 +96,13 @@ func TestAutonomousImageServiceSharesBudgetAndRejectsManualConfirmation(t *testi
 	prepared, err := service.PrepareAutonomousImageSet(ctx, input, grant, raw, basis)
 	require.NoError(t, err)
 	require.Len(t, prepared.Projection.Plan.Slots, 1)
-	require.Equal(t, "overview", prepared.Projection.Plan.Slots[0].ID)
+	require.Equal(t, basis.Goals[1].ID, prepared.Projection.Plan.Slots[0].ID)
+	if flexible {
+		require.Empty(t, config.snapshot.Template)
+		require.NotNil(t, config.snapshot.Derived)
+		require.Equal(t, grant.PlanOutputDigest, config.snapshot.Derived.PlanDigest)
+		require.Equal(t, "product_overview", prepared.Projection.Plan.Slots[0].Recipe.Purpose)
+	}
 	require.Equal(t, "Show the original product in a neutral setting.", prepared.Projection.Plan.Slots[0].Recipe.Composition)
 	manual := confirmSetInput(prepared)
 	manual.ActionID = grant.ConfirmActionID()

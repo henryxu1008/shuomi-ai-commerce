@@ -89,7 +89,7 @@ func CheckAutonomousImageRun(ctx context.Context, authority AutonomousImageRunAu
 func (s *Service) PrepareAutonomousImageSet(ctx context.Context, input PrepareImageSetInput, grant AutonomousImageGrant,
 	raw []byte, basis ProductImagePlanningBasis) (PreparedImageSet, error) {
 	digest := sha256.Sum256(raw)
-	if hex.EncodeToString(digest[:]) != grant.PlanOutputDigest || input.ContextKind != ImageSourceListing ||
+	if hex.EncodeToString(digest[:]) != grant.PlanOutputDigest || !input.ContextKind.SupportsProductDelivery() ||
 		input.Target != (ImageTargetSelection{Platform: "product"}) ||
 		input.ColorImages != nil || input.ColorRework != nil || input.RegenerateFromRunID != "" ||
 		len(input.OfficialPlacements) != 0 {
@@ -98,6 +98,18 @@ func (s *Service) PrepareAutonomousImageSet(ctx context.Context, input PrepareIm
 	plan, err := DecodeProductImagePlan(raw, basis)
 	if err != nil {
 		return PreparedImageSet{}, err
+	}
+	if basis.Goals[0].Flexible() {
+		if input.Template != nil || input.Method != nil {
+			return PreparedImageSet{}, ErrCommandBlocked
+		}
+		derived, _, err := plan.DerivedParameters(grant.PlanOutputDigest)
+		if err != nil {
+			return PreparedImageSet{}, err
+		}
+		input.autonomousParameters = &derived
+	} else if input.Template == nil {
+		return PreparedImageSet{}, ErrCommandBlocked
 	}
 	input, err = plan.bindMissingImages(input, grant)
 	if err != nil {

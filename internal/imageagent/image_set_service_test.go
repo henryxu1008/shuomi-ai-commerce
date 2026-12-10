@@ -52,6 +52,10 @@ func (c *setConfigurationFixture) PrepareImageConfiguration(_ context.Context, i
 	if input.Template != nil {
 		c.snapshot.Template = *input.Template
 	}
+	if input.Derived != nil {
+		c.snapshot.Derived = input.Derived
+		c.snapshot.Parameters = input.Derived.Parameters
+	}
 	c.snapshot.ModeSnapshotRef = agent.ModeSnapshotRef{Kind: agent.ExecutionModeSnapshotKind, ID: input.RequestKey, Digest: strings.Repeat("c", 64)}
 	return c.snapshot, nil
 }
