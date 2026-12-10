@@ -256,33 +256,38 @@ jobs:
     needs: changes
     if: ${{ github.event_name == 'push' || needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
-    container:
+    container: &frontend-container
       image: mcr.microsoft.com/playwright:v1.62.1-noble@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
       options: --user 1001
-    defaults:
+    defaults: &frontend-defaults
       run:
         working-directory: web/listingkit-ui
     steps:
-      - name: Checkout repository
+      - &frontend-checkout
+        name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up pnpm
+      - &frontend-pnpm
+        name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
           package_json_file: web/listingkit-ui/package.json
           run_install: false
 
-      - name: Set up Node.js
+      - &frontend-node
+        name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
           cache-dependency-path: web/listingkit-ui/pnpm-lock.yaml
 
-      - name: Install dependencies
+      - &frontend-install
+        name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify preinstalled Playwright Chromium
+      - &frontend-chromium
+        name: Verify preinstalled Playwright Chromium
         run: |
           node <<'NODE'
           const fs = require("node:fs");
@@ -310,14 +315,28 @@ jobs:
       - name: Run typecheck
         run: pnpm typecheck
 
-      - name: Run tests
-        run: pnpm test
-
       - name: Run browser and accessibility tests
         run: pnpm test:e2e
 
       - name: Build frontend
         run: pnpm build
+
+  frontend-vitest:
+    name: Frontend Vitest
+    needs: changes
+    if: ${{ github.event_name == 'push' || needs.changes.outputs.frontend == 'true' }}
+    runs-on: ubuntu-latest
+    container: *frontend-container
+    defaults: *frontend-defaults
+    steps:
+      - *frontend-checkout
+      - *frontend-pnpm
+      - *frontend-node
+      - *frontend-install
+      - *frontend-chromium
+
+      - name: Run tests
+        run: pnpm test
 
   capture-extension:
     name: Product Capture Extension Checks
@@ -413,6 +432,7 @@ jobs:
       - backend
       - backend-race
       - frontend
+      - frontend-vitest
       - capture-extension
       - code-health
     if: ${{ always() }}
@@ -434,6 +454,8 @@ jobs:
           BACKEND_SELECTED: ${{ needs.changes.outputs.backend }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
           FRONTEND_SELECTED: ${{ needs.changes.outputs.frontend }}
+          FRONTEND_VITEST_RESULT: ${{ needs.frontend-vitest.result }}
+          FRONTEND_VITEST_SELECTED: ${{ needs.changes.outputs.frontend }}
           CAPTURE_EXTENSION_RESULT: ${{ needs.capture-extension.result }}
           CAPTURE_EXTENSION_SELECTED: ${{ needs.changes.outputs.capture_extension }}
           CI_EVENT: ${{ github.event_name }}
@@ -494,6 +516,7 @@ jobs:
           require_classified "backend" "$BACKEND_SELECTED" "$BACKEND_RESULT"
           require_classified "backend race" "$BACKEND_RACE_SELECTED" "$BACKEND_RACE_RESULT"
           require_classified "frontend" "$FRONTEND_SELECTED" "$FRONTEND_RESULT"
+          require_classified "frontend Vitest" "$FRONTEND_VITEST_SELECTED" "$FRONTEND_VITEST_RESULT"
           require_classified "capture extension" "$CAPTURE_EXTENSION_SELECTED" "$CAPTURE_EXTENSION_RESULT"
           require_classified "code health" "$CODE_HEALTH_SELECTED" "$CODE_HEALTH_RESULT"
 
@@ -508,6 +531,7 @@ jobs:
       - backend
       - backend-race
       - frontend
+      - frontend-vitest
       - capture-extension
       - code-health
       - required-gate
@@ -524,6 +548,7 @@ jobs:
       BACKEND_RESULT: ${{ needs.backend.result }}
       BACKEND_RACE_RESULT: ${{ needs.backend-race.result }}
       FRONTEND_RESULT: ${{ needs.frontend.result }}
+      FRONTEND_VITEST_RESULT: ${{ needs.frontend-vitest.result }}
       CAPTURE_EXTENSION_RESULT: ${{ needs.capture-extension.result }}
       CODE_HEALTH_RESULT: ${{ needs.code-health.result }}
       REQUIRED_GATE_RESULT: ${{ needs.required-gate.result }}
@@ -578,6 +603,7 @@ jobs:
               f"> Backend：`{backend}`",
               f"> Backend Race：`{os.environ.get('BACKEND_RACE_RESULT', 'unknown')}`",
               f"> Frontend：`{frontend}`",
+              f"> Frontend Vitest：`{os.environ.get('FRONTEND_VITEST_RESULT', 'unknown')}`",
               f"> Product Capture Extension：`{os.environ.get('CAPTURE_EXTENSION_RESULT', 'unknown')}`",
               f"> Code Health：`{code_health}`",
               f"> Required CI Gate：`{required_gate}`",

@@ -321,13 +321,27 @@ test("capture classification output reaches its isolated job and required gate",
 });
 
 test("frontend uses the pinned browser image and rejects a Playwright version mismatch", (t) => {
-  const { workflow } = requiredGate();
-  const frontend = workflow.slice(workflow.indexOf("\n  frontend:\n"), workflow.indexOf("\n  capture-extension:\n"));
+  const { workflow, required } = requiredGate();
+  const frontendStart = workflow.indexOf("\n  frontend:\n");
+  const vitestStart = workflow.indexOf("\n  frontend-vitest:\n");
+  assert.ok(frontendStart >= 0 && vitestStart > frontendStart);
+  const frontend = workflow.slice(frontendStart, vitestStart);
+  const vitest = workflow.slice(vitestStart, workflow.indexOf("\n  capture-extension:\n"));
+  for (const job of [frontend, vitest]) {
+    assert.match(job, /^    needs: changes$/m);
+    assert.match(job, /needs\.changes\.outputs\.frontend == 'true'/);
+  }
+  assert.match(vitest, /^    container: \*frontend-container$/m);
+  assert.match(vitest, /^    defaults: \*frontend-defaults$/m);
+  assert.match(vitest, /^        run: pnpm test$/m);
+  assert.doesNotMatch(frontend, /^        run: pnpm test$/m);
+  assert.match(required, /^      - frontend-vitest$/m);
+  assert.match(required, /^          FRONTEND_VITEST_RESULT: \$\{\{ needs\.frontend-vitest\.result \}\}$/m);
   const image = frontend.match(/image: mcr\.microsoft\.com\/playwright:v([\d.]+)-noble@sha256:[0-9a-f]{64}\n/);
   const ui = require("../../web/listingkit-ui/package.json");
   assert.equal(image?.[1], ui.devDependencies["@playwright/test"]);
   assert.doesNotMatch(frontend, /playwright install/);
-  for (const command of ["pnpm install --frozen-lockfile", "pnpm lint", "pnpm typecheck", "pnpm test", "pnpm test:e2e", "pnpm build"]) {
+  for (const command of ["pnpm install --frozen-lockfile", "pnpm lint", "pnpm typecheck", "pnpm test:e2e", "pnpm build"]) {
     assert.ok(frontend.includes(`run: ${command}\n`), command);
   }
 
@@ -363,6 +377,7 @@ const conditionalOutputs = {
   BACKEND: "backend",
   BACKEND_RACE: "backend",
   FRONTEND: "frontend",
+  FRONTEND_VITEST: "frontend",
   CAPTURE_EXTENSION: "capture_extension",
   CODE_HEALTH: "code_health",
 };
