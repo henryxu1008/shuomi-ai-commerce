@@ -24,6 +24,7 @@ import { matchesToolKeyword, ToolIntroduction, ToolSearch } from "./tool-catalog
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils/cn";
 import {
   downloadTool,
   downloadToolReference,
@@ -380,9 +381,16 @@ function ScopedPage({
         : { absent: true }),
     });
   }
+  const useOverviewLayout = mode === "official" || mode === "mine" || mode === "custom";
   return (
     <ConsolePage
-      className={`${styles.page} ${admin ? "" : `${overviewStyles.alignedPage} ${styles.enterprisePage}`} ${mode === "submit" || mode === "progress" ? styles.customWorkspace : ""}`}
+      layout={useOverviewLayout ? "overview" : undefined}
+      className={cn(
+        styles.page,
+        !useOverviewLayout && styles.legacyPage,
+        !useOverviewLayout && !admin && [overviewStyles.alignedPage, styles.enterprisePage],
+        (mode === "submit" || mode === "progress") && styles.customWorkspace,
+      )}
       title={title}
       description={
         mode === "official"
