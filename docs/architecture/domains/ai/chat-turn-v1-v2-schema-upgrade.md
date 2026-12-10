@@ -2,6 +2,8 @@
 
 **Design Basis · Independent Architecture · IMPLEMENTATION_READY。独立复核绑定设计提交 `54a82c6e7bd5c9a574966a329a7bf33cf86c6679` 和 blob `4a16ea8dcdfb7c790d674646c55f6902f139ec1d`，准入见 #1781。** 设计基线 `6d51e9acfe5d98739ddcb3a97405e947d1b461b0`。依据 [#1781 已确认的 P0 范围](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781#issuecomment-7550343470)、[当前系统边界](../../../product/greenfield-no-legacy-migration.md)和[原 Chat Turn 冻结与预算合同](dynamic-agent-model-allocation.md)。只恢复原显式安装入口对当前系统一个准确旧约束的升级能力。原文「已安装的 V1 约束原样拒发」由此设计替代的唯一范围是经明确批准的 owner 安装操作。运行服务不自动升级。
 
+后续 [#1842 保留库直接内容准备](../workbench/unified-saved-product-content.md)复用同一 owner 命令。下文的唯一约束指本设计的 V1 输入升级。当前入口还可更新准确的旧命令 CHECK，输入与命令定义都已是现行时才只读返回。
+
 ## 结果、边界与复用
 
 现有 Chat 留在同一数据库并保留消息、原任务、请求键、草稿和原费用/待核实回执。管理员完成获准升级后，当前运行服务能够接受现行 V2 记录。业务运行、计费、权限和恢复合同继续由 Workbench、Invocation 和 Resource 持有。用户可继续查看原消息及已发回执。未发旧请求没有新增发送资格。

@@ -111,11 +111,16 @@ func validateChatTurnRuntimeRole(tx *gorm.DB, role string) error {
 }
 
 func installExistingChatTurnLayout(tx *gorm.DB, role string) error {
-	if canChatTurnLayout(tx, chatTurnInputConstraint) {
-		return verifyChatTurnUpgradeBoundary(tx)
-	}
-	if !canChatTurnLayout(tx, chatTurnV1InputConstraint) {
-		return aiworkbench.ErrUnavailable
+	inputConstraint := chatTurnInputConstraint
+	if canChatTurnLayout(tx, inputConstraint) {
+		if hasDirectContentCommandShape(tx) {
+			return verifyChatTurnUpgradeBoundary(tx)
+		}
+	} else {
+		inputConstraint = chatTurnV1InputConstraint
+		if !canChatTurnLayout(tx, inputConstraint) {
+			return aiworkbench.ErrUnavailable
+		}
 	}
 	// Keep the constraint validation and related catalog/ACL checks on the
 	// same locked layout. Do not lock inheriting relations or rewrite data.
@@ -127,7 +132,7 @@ func installExistingChatTurnLayout(tx *gorm.DB, role string) error {
 			return err
 		}
 	}
-	if !canChatTurnLayout(tx, chatTurnV1InputConstraint) {
+	if !canChatTurnLayout(tx, inputConstraint) {
 		return aiworkbench.ErrUnavailable
 	}
 	if err := verifyChatTurnUpgradeBoundary(tx); err != nil {
@@ -136,11 +141,20 @@ func installExistingChatTurnLayout(tx *gorm.DB, role string) error {
 	if err := validateChatTurnRuntimeRole(tx, role); err != nil {
 		return err
 	}
-	if err := tx.Exec(`ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check,
-		ADD CONSTRAINT commands_turn_input_check ` + chatTurnInputConstraint).Error; err != nil {
-		return err
+	if inputConstraint == chatTurnV1InputConstraint {
+		if err := tx.Exec(`ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_turn_input_check,
+			ADD CONSTRAINT commands_turn_input_check ` + chatTurnInputConstraint).Error; err != nil {
+			return err
+		}
 	}
-	if !canChatTurnLayout(tx, chatTurnInputConstraint) {
+	// The locked layout admits only the exact prior and current command shapes.
+	if !hasDirectContentCommandShape(tx) {
+		if err := tx.Exec(`ALTER TABLE ONLY ai_workbench.commands DROP CONSTRAINT ai_workbench_command_shape,
+			ADD CONSTRAINT ai_workbench_command_shape ` + directContentCommandShape).Error; err != nil {
+			return err
+		}
+	}
+	if !canChatTurnLayout(tx, chatTurnInputConstraint) || !hasDirectContentCommandShape(tx) {
 		return aiworkbench.ErrUnavailable
 	}
 	if err := verifyChatTurnUpgradeBoundary(tx); err != nil {
@@ -158,12 +172,17 @@ func verifyChatTurnUpgradeBoundary(tx *gorm.DB) error {
 	      AND pg_get_constraintdef(c.oid) IN (
 	        'UNIQUE (organization_id, actor_id, conversation_id, idempotency_key)',
 	        'UNIQUE (organization_id, actor_id, conversation_id, tool_key)'))
+	  AND EXISTS (
+	    SELECT 1 FROM pg_constraint c
+	    WHERE c.conrelid='ai_workbench.commands'::regclass AND c.contype='c'
+	      AND c.conname='commands_work_scope_check' AND c.convalidated
+	      AND pg_get_constraintdef(c.oid)='CHECK (((work_scope IS NULL) OR (octet_length((work_scope)::text) <= 1024)))')
 	  AND NOT EXISTS (
 	    SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey)
 	    WHERE c.contype='c' AND (
 	      (c.conrelid='ai_workbench.commands'::regclass
-	        AND a.attname IN ('turn_input','tool_state','tool_key')
-	        AND c.conname NOT IN ('commands_turn_input_check','commands_tool_state_check','ai_workbench_turn_tool','ai_workbench_command_shape'))
+	        AND a.attname IN ('turn_input','tool_state','tool_key','work_scope','planner_invocation_id')
+	        AND c.conname NOT IN ('commands_turn_input_check','commands_tool_state_check','commands_work_scope_check','ai_workbench_turn_tool','ai_workbench_command_shape'))
 	      OR (c.conrelid='ai_workbench.messages'::regclass
 	        AND a.attname='turn_key' AND c.conname<>'ai_workbench_message_presentation')))
 	  AND NOT EXISTS (
