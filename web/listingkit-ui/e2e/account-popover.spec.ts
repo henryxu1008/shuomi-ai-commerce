@@ -463,17 +463,26 @@ test("switches all palettes across workbench pages and remembers the choice", as
 });
 
 test("shares a responsive canvas and title panel across workbench overviews", async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   test.skip(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true", "Requires the isolated product collections fixture.");
   const organization = "org";
-  const permissions = ["workbench.commercial.read", "workbench.store.read", "workbench.collection.read", "workbench.supply-market.read"];
+  const permissions = [
+    "workbench.commercial.read", "workbench.store.read", "workbench.collection.read",
+    "workbench.supply-market.read", "workbench.project.read",
+  ];
   await page.route("**/api/workbench/context", route => route.fulfill({ json: {
     user: { id: userId }, homeOrganizationId: organization, effectiveOrganizationId: organization,
     effectiveMemberId: "member", selectionRequired: false,
+    marketResearchAvailable: true, projectCenterAvailable: true,
     organizations: [{ id: organization, name: "测试企业", roles: [], permissions }],
   } }));
   await page.route("**/api/workbench/commercial/overview", route =>
     route.fulfill({ json: commercialOverviewFixture(organization) }));
+  await page.route("**/api/account/organization", route => route.fulfill({ json: {
+    schemaVersion: "account-v1", userId, homeOrganizationId: organization, effectiveOrganizationId: organization,
+    name: "测试企业", roles: [], authorizationMaxAgeSeconds: 60,
+    source: "zitadel_project_authorizations", readAt: "2026-11-07T00:00:00Z",
+  } }));
   await page.emulateMedia({ reducedMotion: "reduce" });
 
   const screens = [
@@ -513,15 +522,28 @@ test("shares a responsive canvas and title panel across workbench overviews", as
     { route: "tools", role: "navigation", name: "工具市场入口", enabled: process.env.LISTINGKIT_TOOL_MARKET_ENABLED === "true" },
     { route: "services", role: "navigation", name: "生态服务入口", enabled: process.env.LISTINGKIT_ECOSERVICES_ENABLED === "true" },
     { route: "supply", role: "navigation", name: "供应市场入口", enabled: process.env.LISTINGKIT_SUPPLY_MARKET_ENABLED === "true" },
+    { route: "ai", role: "navigation", name: "AI工作台入口", enabled: true },
+    { route: "data/research?mode=archived&search=sample", role: "link", name: /开始调研/, step: "projects", enabled: true },
+    { route: "supply/selection?mode=archived&search=sample", role: "link", name: /挑选重点商品/, step: "candidates", enabled: true },
+    { route: "account", role: "link", name: "管理资料", enabled: true },
   ] as const;
-  for (const { route, role, name, enabled } of routes) {
+  for (const target of routes) {
+    const { route, role, name, enabled } = target;
     if (!enabled) continue;
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/workbench/${route}`);
     const entries = main.getByRole(role, { name });
-    await expect(entries.getByRole("link").first()).toBeVisible();
+    const entry = role === "link" ? entries : entries.getByRole("link").first();
+    await expect(entry).toBeVisible();
     await expect(headingPanel.getByRole("navigation", { name: "面包屑" })).toBeVisible();
     await expect(canvas).toHaveCSS("animation-name", "none");
+    if ("step" in target) {
+      const href = new URL((await entry.getAttribute("href"))!, page.url());
+      expect(href.searchParams.get("step")).toBe(target.step);
+      expect(href.searchParams.get("mode")).toBe("archived");
+      expect(href.searchParams.get("search")).toBe("sample");
+      await expect(headingPanel.getByRole("link", { name: "返回智能体市场" })).toHaveAttribute("href", "/workbench/agents/market");
+    }
     for (const screen of screens) {
       await page.setViewportSize({ width: screen.width, height: 900 });
       await verifyGeometry(screen);
