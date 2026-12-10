@@ -3,6 +3,7 @@ package imageagent
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -215,5 +216,35 @@ func TestImagePlanChecksFrozenVisibleRequirements(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, got.Slots, 1)
 		})
+	}
+}
+
+func TestEvidencePlanRejectsConflictingObservationsForOneOriginal(t *testing.T) {
+	basis, plan := visualPlanFixture(t, 2)
+	plan.Version = ProductImageEvidencePlanVersion
+	basis.Originals = []PlanningOriginal{{ID: "original-7"}}
+	for i := range basis.Goals {
+		basis.Goals[i].VisibleRequirements = map[string]ImageVisibleRequirement{
+			"color": {Expected: "purple", Allowed: []string{"purple", "yellow"}},
+		}
+	}
+	plan.Slots[0].Reason = "The observed original is purple."
+	plan.Slots[0].Coverage = []PlanningCoverage{{SourceID: "original-7", Fit: "reuse", Observed: map[string]string{"color": "purple"}}}
+	plan.Slots[1].Coverage = []PlanningCoverage{{SourceID: "original-7", Fit: "unsuitable", Observed: map[string]string{"color": "yellow"}}}
+	plan.Slots[1].References = []string{"original-7"}
+	raw, err := json.Marshal(plan)
+	require.NoError(t, err)
+	_, err = DecodeProductImagePlanForVersion(raw, basis, ProductImageEvidencePlanVersion)
+	require.ErrorIs(t, err, ErrValidation)
+}
+
+func TestLegacyImagePlanRejectsObservationField(t *testing.T) {
+	basis, plan := visualPlanFixture(t, 1)
+	for _, value := range []string{"{}", "null"} {
+		raw, err := json.Marshal(plan)
+		require.NoError(t, err)
+		changed := strings.Replace(string(raw), "\"fit\":\"unsuitable\"", "\"fit\":\"unsuitable\",\"observed\":"+value, 1)
+		_, err = DecodeProductImagePlan([]byte(changed), basis)
+		require.ErrorIs(t, err, ErrValidation)
 	}
 }

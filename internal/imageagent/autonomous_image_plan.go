@@ -149,16 +149,27 @@ func DecodeProductImagePlanForVersion(raw []byte, basis ProductImagePlanningBasi
 		return plan, ErrValidation
 	}
 	violations, err := strictjson.UnmarshalStrict(raw, &plan, strictjson.DisallowDuplicateFields, strictjson.DisallowUnknownFields)
-	if err != nil || len(violations) != 0 || plan.Version != expectedVersion || len(plan.Slots) != len(basis.Goals) {
+	if err != nil || len(violations) != 0 || plan.Version != expectedVersion || len(plan.Slots) != len(basis.Goals) ||
+		(!requireFitEvidence && hasCoverageObservationField(raw)) {
 		return ProductImagePlan{}, ErrValidation
 	}
 	used := make(map[string]bool, len(plan.Slots))
+	observations := make(map[[2]string]string)
 	purposes := make(map[[2]string]bool, len(plan.Slots))
 	detail := false
 	for index, slot := range plan.Slots {
 		goal := basis.Goals[index]
 		if slot.GoalID != goal.ID || !slot.valid(basis.Originals, goal, requireFitEvidence) {
 			return ProductImagePlan{}, fmt.Errorf("%w: invalid proposal for image %d", ErrValidation, index+1)
+		}
+		for _, coverage := range slot.Coverage {
+			for field, observed := range coverage.Observed {
+				key := [2]string{coverage.SourceID, field}
+				if prior, exists := observations[key]; exists && prior != observed {
+					return ProductImagePlan{}, fmt.Errorf("%w: conflicting observations for image %d", ErrValidation, index+1)
+				}
+				observations[key] = observed
+			}
 		}
 		if slot.SourceID != "" && used[slot.SourceID] {
 			return ProductImagePlan{}, fmt.Errorf("%w: repeated delivery source", ErrValidation)
@@ -176,6 +187,27 @@ func DecodeProductImagePlanForVersion(raw []byte, basis ProductImagePlanningBasi
 		used[slot.SourceID] = true
 	}
 	return plan, nil
+}
+
+// Preserve the strict v1 shape even when a newer field is explicitly set
+// to null or to an empty object.
+func hasCoverageObservationField(raw []byte) bool {
+	var wire struct {
+		Slots []struct {
+			Coverage []map[string]json.RawMessage `json:"coverage"`
+		} `json:"slots"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return true
+	}
+	for _, slot := range wire.Slots {
+		for _, coverage := range slot.Coverage {
+			if _, present := coverage["observed"]; present {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func validSuggestedImagePurpose(group, purpose string) bool {
