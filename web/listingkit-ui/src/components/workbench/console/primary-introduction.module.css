@@ -1,10 +1,5 @@
 .page.page { --intro-background: var(--background); }
 .skills.skills { --intro-blue:var(--primary); --intro-purple:var(--primary); --intro-green:var(--primary); --intro-blue-fill:var(--secondary); --intro-purple-fill:var(--secondary); }
-.orders.orders { gap:14px; padding:12px 32px 24px; }
-.orders > header { position:relative; padding:17px 185px 17px 20px; min-height:108px; border:1px solid var(--intro-border); border-radius:var(--radius); background:var(--intro-surface); }
-.orders > header > p:first-child { color:var(--intro-muted); font-size:var(--label-text-size); font-weight:400; }
-.orders > header h1 { border-left:4px solid var(--intro-blue); padding-left:10px; margin-left:-10px; font-size:24px; line-height:32px; }
-.orders > header > p { line-height:21px; }
 .headerActions { position:absolute; top:18px; right:20px; }
 .orders .orderEntries { grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
 .orders .orderEntries > a, .orders .orderEntries > div { min-height:178px; padding:16px 17px 12px; gap:8px; position:relative; overflow:hidden; }
@@ -49,9 +44,6 @@
   .orderNotePoints { border-left:0; border-top:1px solid var(--intro-border); padding-top:10px; }
 }
 @media(max-width:760px) {
-  .orders.orders { padding:14px 16px 24px; }
-  .orders > header { padding:17px 20px; }
-  .orders > header h1 { font-size:22px; line-height:30px; }
   .headerActions { position:static; margin-top:8px; }
   .orders .orderSteps { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .caseSummary { grid-template-columns:1fr; }

@@ -116,27 +116,6 @@
   }
 }
 
-.navigationPage > :global(.console-breadcrumb),
-.navigationPage > :global(.console-page-header) {
-  padding-inline: 20px;
-  background: var(--card);
-  border: 1px solid var(--border);
-}
-
-.navigationPage > :global(.console-breadcrumb) {
-  padding-top: 14px;
-  padding-bottom: 6px;
-  margin-bottom: 0;
-  border-bottom: 0;
-  border-radius: var(--radius) var(--radius) 0 0;
-}
-
-.navigationPage > :global(.console-page-header) {
-  padding-bottom: 16px;
-  border-top: 0;
-  border-radius: 0 0 var(--radius) var(--radius);
-}
-
 .recordsEntry {
   display: flex;
   align-items: center;
@@ -158,8 +137,6 @@
 }
 
 @media (max-width: 600px) {
-  .navigationPage > :global(.console-breadcrumb),
-  .navigationPage > :global(.console-page-header),
   .recordsEntry {
     padding-inline: 14px;
   }

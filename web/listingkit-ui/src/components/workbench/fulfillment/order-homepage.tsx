@@ -48,8 +48,7 @@ export function OrderHomepage({ businessCase }: { businessCase?: OrderBusinessCa
   }
 
   return (
-    <ConsolePage title="订单履约" breadcrumbs={findConsoleRoute("/workbench/store-orders")?.trail}
-      className={fulfillmentStyles.navigationPage}>
+    <ConsolePage layout="overview" title="订单履约" breadcrumbs={findConsoleRoute("/workbench/store-orders")?.trail}>
       {recordsAction ? (
         <Card className={fulfillmentStyles.recordsEntry} role="region" aria-labelledby="available-order-records">
           <div>

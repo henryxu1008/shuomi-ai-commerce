@@ -924,7 +924,7 @@ test.describe("workbench notification and store overlays", () => {
       await page.keyboard.press("Escape");
       await expect(notice).toBeFocused();
 
-      const groups = page.getByRole("button", { name: "分组管理", exact: true });
+      const groups = page.getByRole("button", { name: "管理分组", exact: true });
       const dialog = page.getByRole("dialog", { name: "分组管理", exact: true });
       await expect(groups).toBeEnabled();
       await groups.press("Enter");
@@ -983,7 +983,7 @@ test.describe("workbench notification and store overlays", () => {
         await expect(panel).toBeHidden();
         await expect.soft(notice).toBeFocused({ timeout: 1500 });
 
-        const groups = page.getByRole("button", { name: "分组管理", exact: true });
+        const groups = page.getByRole("button", { name: "管理分组", exact: true });
         const dialog = page.getByRole("dialog", { name: "分组管理", exact: true });
         await expect(groups).toBeEnabled();
         await groups.press("Enter");
