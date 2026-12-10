@@ -24,10 +24,10 @@ export function AccountShell({ pathname, title, description, actions, children }
   const section = accountSectionPath(pathname);
   const labels = section ? navigationLabels[section] : undefined;
   const sectionLinks = section ? findConsoleRoute(section)?.node.children : undefined;
-  const isOverview = pathname === accountPagePath("overview");
+  const useSharedLayout = pathname === accountPagePath("overview") || pathname === section;
   return <ConsolePage title={title} description={description} actions={actions}
-    layout={isOverview ? "overview" : undefined}
-    className={isOverview ? undefined : usesAlignedAccountChrome(pathname) ? overviewStyles.alignedPage : styles.page}
+    layout={useSharedLayout ? "overview" : undefined}
+    className={useSharedLayout ? undefined : usesAlignedAccountChrome(pathname) ? overviewStyles.alignedPage : styles.page}
     breadcrumbs={trail?.map(node => ({ label: node.label, href: node.href }))}>
     {section && labels ? <nav className={styles.accountNavigation} aria-label={labels[0]}>
       <Link href={section} prefetch={false} aria-current={pathname === section ? "page" : undefined}>{labels[1]}</Link>
