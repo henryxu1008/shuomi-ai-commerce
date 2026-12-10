@@ -167,7 +167,8 @@ jobs:
       - name: Run dependency boundary lint
         run: ${{ runner.temp }}/bin/golangci-lint run --config .golangci.yml --enable-only depguard ./...
 
-      - name: Enable public Docker Hub cache for test fixtures
+      - &test-fixture-docker-mirror
+        name: Enable public Docker Hub cache for test fixtures
         run: |
           set -euo pipefail
           # Preserve the official fixture images and avoid exposing deployment
@@ -204,6 +205,33 @@ jobs:
       - name: Verify RUN-1 effective PostgreSQL permission matrix
         run: go test -tags integration ./internal/app/httpapi -run '^TestCurrentApplicationPermissionInventoryPostgres$' -count=1 -v
 
+      - name: Build runtime and schema commands
+        run: |
+          go build ./cmd/current-application
+          go build ./cmd/browser-kernel-schema-init
+
+  backend-race:
+    name: Backend Race Checks
+    needs: changes
+    if: ${{ github.event_name == 'push' || needs.changes.outputs.backend == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          # Give race builds their own cache key. An exact ordinary Go cache
+          # hit would prevent setup-go from saving new race build artifacts.
+          cache-dependency-path: |
+            go.mod
+            go.sum
+
+      - *test-fixture-docker-mirror
+
       - name: Verify commercial reads stay bound to public PostgreSQL facts
         run: go test -race -tags integration ./internal/app/httpapi -run '^TestCommercialReadVerifiedPublicSchemaPostgres$' -count=1 -v
 
@@ -222,11 +250,6 @@ jobs:
       - name: Run listing concurrency race tests
         run: |
           go test -race ./internal/listingadmin -count=1
-
-      - name: Build runtime and schema commands
-        run: |
-          go build ./cmd/current-application
-          go build ./cmd/browser-kernel-schema-init
 
   frontend:
     name: Frontend Checks
@@ -388,6 +411,7 @@ jobs:
       - isolated-runtime-contracts
       - release-authority
       - backend
+      - backend-race
       - frontend
       - capture-extension
       - code-health
@@ -405,6 +429,8 @@ jobs:
           RELEASE_RESULT: ${{ needs.release-authority.result }}
           RELEASE_SELECTED: ${{ needs.changes.outputs.release_authority }}
           BACKEND_RESULT: ${{ needs.backend.result }}
+          BACKEND_RACE_RESULT: ${{ needs.backend-race.result }}
+          BACKEND_RACE_SELECTED: ${{ needs.changes.outputs.backend }}
           BACKEND_SELECTED: ${{ needs.changes.outputs.backend }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
           FRONTEND_SELECTED: ${{ needs.changes.outputs.frontend }}
@@ -466,6 +492,7 @@ jobs:
           fi
           require_classified "release authority" "$RELEASE_SELECTED" "$RELEASE_RESULT"
           require_classified "backend" "$BACKEND_SELECTED" "$BACKEND_RESULT"
+          require_classified "backend race" "$BACKEND_RACE_SELECTED" "$BACKEND_RACE_RESULT"
           require_classified "frontend" "$FRONTEND_SELECTED" "$FRONTEND_RESULT"
           require_classified "capture extension" "$CAPTURE_EXTENSION_SELECTED" "$CAPTURE_EXTENSION_RESULT"
           require_classified "code health" "$CODE_HEALTH_SELECTED" "$CODE_HEALTH_RESULT"
@@ -479,6 +506,7 @@ jobs:
       - isolated-runtime-contracts
       - release-authority
       - backend
+      - backend-race
       - frontend
       - capture-extension
       - code-health
@@ -494,6 +522,7 @@ jobs:
       ISOLATED_RUNTIME_RESULT: ${{ needs.isolated-runtime-contracts.result }}
       RELEASE_AUTHORITY_RESULT: ${{ needs.release-authority.result }}
       BACKEND_RESULT: ${{ needs.backend.result }}
+      BACKEND_RACE_RESULT: ${{ needs.backend-race.result }}
       FRONTEND_RESULT: ${{ needs.frontend.result }}
       CAPTURE_EXTENSION_RESULT: ${{ needs.capture-extension.result }}
       CODE_HEALTH_RESULT: ${{ needs.code-health.result }}
@@ -547,6 +576,7 @@ jobs:
               f"> Isolated Runtime：`{os.environ.get('ISOLATED_RUNTIME_RESULT', 'unknown')}`",
               f"> Release Authority：`{os.environ.get('RELEASE_AUTHORITY_RESULT', 'unknown')}`",
               f"> Backend：`{backend}`",
+              f"> Backend Race：`{os.environ.get('BACKEND_RACE_RESULT', 'unknown')}`",
               f"> Frontend：`{frontend}`",
               f"> Product Capture Extension：`{os.environ.get('CAPTURE_EXTENSION_RESULT', 'unknown')}`",
               f"> Code Health：`{code_health}`",

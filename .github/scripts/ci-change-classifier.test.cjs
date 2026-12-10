@@ -361,6 +361,7 @@ const conditionalOutputs = {
   ISOLATED_RUNTIME: "isolated_runtime",
   RELEASE: "release_authority",
   BACKEND: "backend",
+  BACKEND_RACE: "backend",
   FRONTEND: "frontend",
   CAPTURE_EXTENSION: "capture_extension",
   CODE_HEALTH: "code_health",
