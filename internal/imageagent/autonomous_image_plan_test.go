@@ -169,3 +169,51 @@ func TestProductImagePlanRejectsVersionDowngrade(t *testing.T) {
 	_, err = DecodeProductImagePlan(raw, basis)
 	require.NoError(t, err)
 }
+
+func TestImagePlanChecksFrozenVisibleRequirements(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		action string
+		shape  string
+		color  string
+		valid  bool
+	}{
+		{name: "visible required subject", action: "reuse", shape: "star", color: "purple", valid: true},
+		{name: "visually different source cannot claim reuse", action: "reuse", shape: "diamond", color: "yellow"},
+		{name: "visually different source cannot claim pad", action: "pad", shape: "diamond", color: "yellow"},
+		{name: "unknown match cannot claim replacement", action: "generate", shape: "unknown", color: "purple"},
+		{name: "known mismatch excludes the original", action: "generate", shape: "diamond", color: "yellow", valid: true},
+		{name: "unrecognized attribute value", action: "generate", shape: "polygon", color: "yellow"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			basis, plan := visualPlanFixture(t, 1)
+			plan.Version = ProductImageEvidencePlanVersion
+			basis.Originals = basis.Originals[:1]
+			basis.Goals[0].VisibleRequirements = map[string]ImageVisibleRequirement{
+				"shape": {Expected: "star", Allowed: []string{"star", "diamond"}},
+				"color": {Expected: "purple", Allowed: []string{"purple", "yellow"}},
+			}
+			coverage := PlanningCoverage{SourceID: "original-1", Fit: tt.action, Observed: map[string]string{"shape": tt.shape, "color": tt.color}}
+			slot := PlannedImageSlot{GoalID: "goal-1", Action: tt.action}
+			if tt.action == "generate" {
+				coverage.Fit = "unsuitable"
+				slot.References = []string{"original-1"}
+				slot.Composition = "Create the missing approved view."
+			} else {
+				slot.SourceID = "original-1"
+				slot.Reason = "The source shows its foreground object."
+			}
+			slot.Coverage = []PlanningCoverage{coverage}
+			plan.Slots[0] = slot
+			raw, err := json.Marshal(plan)
+			require.NoError(t, err)
+			got, err := DecodeProductImagePlanForVersion(raw, basis, ProductImageEvidencePlanVersion)
+			if !tt.valid {
+				require.ErrorIs(t, err, ErrValidation)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, got.Slots, 1)
+		})
+	}
+}
