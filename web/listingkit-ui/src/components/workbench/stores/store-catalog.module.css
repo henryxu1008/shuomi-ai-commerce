@@ -38,10 +38,6 @@
 
 .readinessDisclosure[open] { flex-basis:100%; }
 
-.catalogPage :global(.console-page-actions) {
-  gap: 8px;
-}
-
 .catalogPage .metric {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;

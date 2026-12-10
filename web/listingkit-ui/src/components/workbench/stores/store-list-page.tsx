@@ -61,7 +61,8 @@ function ScopedStoreList({scope}:{scope:StoreCenterScope}){
  const attention = metrics?.complete ? metrics.attention ?? 0 : 0;
  const attentionOnPage = metrics?.complete === false ? data?.items.filter(item => item.attention === "attention") : undefined;
  return <ConsolePage
-   className={`${styles.page} ${styles.catalogPage}`}
+   layout="overview"
+   className={styles.catalogPage}
    title="我的店铺"
    breadcrumbs={findConsoleRoute("/workbench/stores")?.trail}
    description="管理店铺授权与分组，查看商品和订单同步状态。"
