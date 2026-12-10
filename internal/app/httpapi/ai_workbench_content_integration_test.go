@@ -227,7 +227,8 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			product.Variants = product.Variants[:2]
 		}
 		independentSend := strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown")
-		copyFixture := independentSend || strings.Contains(t.Name(), "BoundedVerification/one-shot-copy-")
+		confirmedQuote := strings.HasSuffix(t.Name(), "fresh-quote-confirmed")
+		copyFixture := independentSend || confirmedQuote || strings.Contains(t.Name(), "BoundedVerification/one-shot-copy-")
 		if copyFixture {
 			product.Title = "[Synthetic Example] 600 mL Stainless Steel Insulated Tumbler"
 			product.Brand = "合成试用"
@@ -235,6 +236,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			product.Attributes = map[string]string{"材质": "不锈钢", "示例批次": "SUPPLY-1292"}
 			product.Variants = []collection.OwnVariant{{SourceID: "tumbler", SKU: "SYNTHETIC-1292-tumbler",
 				Title: "合成示例款", Currency: "CNY", Price: 29.9, Attributes: map[string]string{"示例": "是"}}}
+			if confirmedQuote {
+				product.Attributes["杯盖开合方式"] = "手动翻盖（合成测试规格）"
+				product.Attributes["杯身尺寸"] = "杯身高 20 cm × 直径 8 cm（不含杯盖，合成测试规格）"
+			}
 			if independentSend || strings.HasSuffix(t.Name(), "one-shot-copy-reviewed") {
 				product.Attributes["Color"] = "Blue"
 				product.Attributes["Cup height"] = "19 cm"
@@ -244,7 +249,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, e)
 		if copyFixture {
 			var targetVersion uint64 = 7
-			if independentSend {
+			if independentSend || confirmedQuote {
 				targetVersion = 8
 			}
 			for version := uint64(1); version < targetVersion; version++ {

@@ -25,6 +25,7 @@ import (
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/stretchr/testify/require"
@@ -42,7 +43,7 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
 
 func TestUnifiedSavedProductContentHTTPFreshQuoteScope(t *testing.T) {
-	for _, name := range []string{"fresh-quote-closed", "fresh-quote", "fresh-quote-send", "fresh-quote-unknown", "fresh-quote-drift"} {
+	for _, name := range []string{"fresh-quote-closed", "fresh-quote", "fresh-quote-send", "fresh-quote-unknown", "fresh-quote-drift", "fresh-quote-confirmed"} {
 		t.Run(name, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
 		})
@@ -684,6 +685,13 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	var source struct{ ProductKey string }
 	require.NoError(t, json.Unmarshal(sourceBody, &source))
 	quote.ProductKey = source.ProductKey
+	if strings.HasSuffix(t.Name(), "fresh-quote-confirmed") {
+		require.Equal(t, "8", quote.ProductVersion)
+		quote.ConfirmedAttributes = []contentagent.ConfirmedTrialAttribute{
+			{Name: "杯盖开合方式", SavedValue: "手动翻盖（合成测试规格）", Annotation: "（合成测试规格）"},
+			{Name: "杯身尺寸", SavedValue: "杯身高 20 cm × 直径 8 cm（不含杯盖，合成测试规格）", Annotation: "，合成测试规格"},
+		}
+	}
 	platform := app.agent.config.PlatformChannels
 	platform.IndependentContentQuote = quote
 	require.NoError(t, quote.Validate())
@@ -709,6 +717,18 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	wrong := strings.Replace(string(body), content, content+" Another request.", 1)
 	request("POST", path+"/messages", quote.MessageKey, wrong, http.StatusConflict)
 	request("POST", path+"/turns", uuid.NewString(), "{}", http.StatusConflict)
+	if len(quote.ConfirmedAttributes) != 0 {
+		exact := quote.ConfirmedAttributes[0].SavedValue
+		quote.ConfirmedAttributes[0].SavedValue = "滑盖（合成测试规格）"
+		code, _, err := acquisitionHTTPRequest(server, "POST", path+"/messages", "admin", "B", quote.MessageKey, string(body))
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, code, 400)
+		var count int64
+		require.NoError(t, db.Table("ai_workbench.execution_proposals").Where("conversation_id = ?", created.Conversation.ID).Count(&count).Error)
+		require.Zero(t, count)
+		require.Equal(t, callsBefore, calls.Load())
+		quote.ConfirmedAttributes[0].SavedValue = exact
+	}
 	var plan struct {
 		ProposalID string
 		Proposal   workbenchProposalCard

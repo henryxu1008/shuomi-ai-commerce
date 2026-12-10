@@ -27,7 +27,8 @@ func boundedContentPrompt(profile aicapability.ModelProfile, in agent.ModelInput
 		if len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() {
 			return nil, agent.ErrUnavailable
 		}
-		copyEvidence, err := contentagent.BuyerCopyEvidence(evidence[0].Output, in.Binding)
+		work, _ := workContext.(aiworkbench.ProductTaskContext)
+		copyEvidence, err := contentagent.BuyerCopyEvidence(evidence[0].Output, in.Binding, work.ConfirmedTrialAttributes)
 		if err != nil {
 			return nil, err
 		}

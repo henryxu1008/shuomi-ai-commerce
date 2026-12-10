@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -183,6 +184,15 @@ func (a *productAgentApplication) authorizedContentWorkbenchInput(ctx context.Co
 	}
 	selection := proposal.ContentSelection
 	work.DirectContentSelection = &selection
+	if trial, ok := ctx.Value(independentSendRouteKey{}).(independentSendRoute); ok {
+		quote := w.independentContentQuote()
+		if !quote.CurrentAt(time.Now()) || quote.MessageKey != ref.CommandKey || trial.confirmation.ConversationID != ref.ConversationID ||
+			trial.confirmation.ProposalID != proposal.ID || quote.MemberID != identity.MemberID ||
+			quote.OrganizationID != identity.OrganizationID || quote.ActorID != identity.ActorID {
+			return nil, agent.ErrUnavailable
+		}
+		work.ConfirmedTrialAttributes = quote.ConfirmedAttributes
+	}
 	return work, nil
 }
 
