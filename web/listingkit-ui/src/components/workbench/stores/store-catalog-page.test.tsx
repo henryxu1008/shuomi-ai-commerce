@@ -12,8 +12,13 @@ beforeEach(() => {
  HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
 });
 afterEach(()=>{state.push.mockClear();state.filters.mockClear();state.search="";state.data.facets.applicationTypes=[]});
-it("shows four factual overviews and applies search to the server query",async()=>{
- render(<StoreListPage/>);expect(screen.getByText("店铺总数")).toBeInTheDocument();expect(screen.getByText("正常店铺")).toBeInTheDocument();expect(screen.getAllByText("需要处理")[0]).toBeInTheDocument();expect(screen.getByText("数据同步正常")).toBeInTheDocument();
+it("orders the six store overviews like the prototype and applies search to the server query",async()=>{
+ render(<StoreListPage/>);
+ const overview = screen.getByRole("region", { name: "店铺运营概览" });
+ expect(Array.from(overview.children, card => card.firstElementChild?.textContent)).toEqual([
+   "已绑定店铺", "正常店铺", "即将到期", "已到期", "待处理", "已删除",
+ ]);
+ expect(overview.lastElementChild).toHaveTextContent("已删除暂无统计—");
  const user=userEvent.setup();await user.type(screen.getByRole("searchbox",{name:"搜索店铺"}),"名称 100%_");await user.click(screen.getByRole("button",{name:"确认"}));
  expect(state.push).toHaveBeenCalledWith("/workbench/stores?page=1&pageSize=20&q=%E5%90%8D%E7%A7%B0+100%25_");
  expect(screen.queryByRole("button",{name:"绑定新店铺"})).not.toBeInTheDocument();
@@ -75,4 +80,14 @@ it("uses the existing attention query when a factual overview is selected", asyn
  expect(normal).toHaveAttribute("aria-pressed", "false");
  await userEvent.setup().click(normal);
  expect(state.push).toHaveBeenCalledWith("/workbench/stores?page=1&pageSize=20&platform=shein&attention=normal");
+});
+
+it("keeps group and status filters available in the compact toolbar",async()=>{
+ render(<StoreListPage/>);
+ const user = userEvent.setup();
+ await user.click(screen.getByLabelText("更多筛选"));
+ await user.selectOptions(screen.getByRole("combobox",{name:"分组"}),"ungrouped");
+ await user.selectOptions(screen.getByRole("combobox",{name:"店铺状态"}),"unknown");
+ await user.click(screen.getByRole("button",{name:"确认"}));
+ expect(state.push).toHaveBeenCalledWith("/workbench/stores?page=1&pageSize=20&groupId=ungrouped&attention=unknown");
 });

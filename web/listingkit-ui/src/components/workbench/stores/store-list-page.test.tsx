@@ -1,4 +1,4 @@
-import {render,screen} from "@testing-library/react";
+import {render,screen,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {afterEach,expect,it,vi} from "vitest";
 const state=vi.hoisted(()=>({search:"",push:vi.fn(),retry:vi.fn(),switching:false,org:"org-a",permissions:["workbench.store.read"],query:{} as Record<string,unknown>,filters:vi.fn(),dialog:vi.fn()}));
@@ -93,4 +93,23 @@ it("points to known issues on this page while the catalog summary is incomplete"
  expect(screen.getByText(/本页已确认 1 家店铺需要处理/)).toBeVisible();
  expect(screen.getByText(/1 家店铺状态尚未完整确认/)).toBeVisible();
  expect(screen.queryByRole("button", { name: "查看待处理" })).not.toBeInTheDocument();
+});
+
+it("counts real expiration dates only when the current results are complete", () => {
+ const observedAt = "2026-10-11T00:00:00Z";
+ const expiring = { ...item, serviceStatus: "active", serviceExpiresAt: "2026-10-18T00:00:00Z" };
+ const expired = { ...item, id: "22222222-2222-4222-8222-222222222222", serviceStatus: "expired", serviceExpiresAt: "2026-10-10T00:00:00Z" };
+ const later = { ...item, id: "33333333-3333-4333-8333-333333333333", serviceStatus: "active", serviceExpiresAt: "2026-10-18T00:00:01Z" };
+ const results = { ...data, items: [expiring, expired, later], pagination: { ...data.pagination, total: 3 }, metrics: { ...data.metrics, total: 3, observedAt } };
+ state.query = { data: results, isPending: false, isError: false };
+ const view = render(<StoreListPage />);
+ const overview = within(screen.getByRole("region", { name: "店铺运营概览" }));
+ expect(overview.getByText("即将到期").parentElement).toHaveTextContent("未来 7 天1 家");
+ expect(overview.getByText("已到期").parentElement).toHaveTextContent("服务期已过1 家");
+ expect(screen.getByText(/剩余 7 天/)).toBeVisible();
+
+ state.query = { ...state.query, data: { ...results, pagination: { ...results.pagination, total: 30 } } };
+ view.rerender(<StoreListPage />);
+ expect(overview.getByText("即将到期").parentElement).toHaveTextContent("暂无完整统计—");
+ expect(overview.getByText("已到期").parentElement).toHaveTextContent("暂无完整统计—");
 });
