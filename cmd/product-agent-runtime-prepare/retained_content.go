@@ -8,22 +8,36 @@ import (
 	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/productagentruntime"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	sigjson "sigs.k8s.io/json"
 )
 
-func retainedAnchor(path string) (productagentruntime.RetainedContentAnchor, error) {
+func retainedAnchor(ctx context.Context, path string) (productagentruntime.RetainedContentAnchor, error) {
 	var anchor productagentruntime.RetainedContentAnchor
+	checked, err := os.Lstat(path)
+	if err != nil || coreconfig.VerifyPrivateFiles(ctx, []string{path}) != nil {
+		return anchor, errors.New("retained maintenance anchor is not a protected regular file")
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return anchor, errors.New("retained maintenance anchor unavailable")
 	}
 	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(checked, opened) || checked.Mode() != opened.Mode() {
+		return anchor, errors.New("retained maintenance anchor changed before it was read")
+	}
 	raw, err := io.ReadAll(io.LimitReader(file, 4097))
 	if err != nil || len(raw) > 4096 {
 		return anchor, errors.New("invalid retained maintenance anchor")
 	}
+	return decodeRetainedAnchor(raw)
+}
+
+func decodeRetainedAnchor(raw []byte) (productagentruntime.RetainedContentAnchor, error) {
+	var anchor productagentruntime.RetainedContentAnchor
 	violations, err := sigjson.UnmarshalStrict(raw, &anchor, sigjson.DisallowDuplicateFields, sigjson.DisallowUnknownFields)
 	if err != nil || len(violations) != 0 {
 		return anchor, errors.New("invalid retained maintenance anchor")

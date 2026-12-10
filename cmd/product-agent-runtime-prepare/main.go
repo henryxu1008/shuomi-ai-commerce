@@ -34,11 +34,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, env+" required through private environment")
 		os.Exit(2)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
 	var anchor productagentruntime.RetainedContentAnchor
 	var reviewProbe func(context.Context) error
 	if retained {
 		var err error
-		anchor, err = retainedAnchor(*anchorFile)
+		anchor, err = retainedAnchor(ctx, *anchorFile)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -52,8 +54,6 @@ func main() {
 			reviewProbe = reviewNetworkDenied(socket)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent), DisableAutomaticPing: true})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "schema database unavailable")

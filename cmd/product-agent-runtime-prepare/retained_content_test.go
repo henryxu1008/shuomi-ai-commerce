@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/productagentruntime"
@@ -28,14 +30,33 @@ func TestRetainedSocketMatchesPrivateAnchor(t *testing.T) {
 }
 
 func TestRetainedAnchorRejectsAmbiguousInput(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "anchor.json")
 	for _, raw := range []string{
 		`{"systemIdentifier":"1","systemIdentifier":"2","databaseOid":4}`,
 		`{"systemIdentifier":"1","databaseOid":4,"surprise":true}`,
 		`{"systemIdentifier":"1","databaseOid":4} {}`,
 	} {
-		require.NoError(t, os.WriteFile(path, []byte(raw), 0600))
-		_, err := retainedAnchor(path)
+		_, err := decodeRetainedAnchor([]byte(raw))
 		require.Error(t, err, raw)
 	}
+}
+
+func TestRetainedAnchorRequiresPrivateRegularFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the retained maintenance entry runs on the PostgreSQL Unix socket")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "anchor.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"systemIdentifier":"1","databaseOid":4,"socketDirectory":"/var/run/postgresql","port":5432}`), 0600))
+	anchor, err := retainedAnchor(ctx, path)
+	require.NoError(t, err)
+	require.Equal(t, uint32(4), anchor.DatabaseOID)
+
+	link := filepath.Join(dir, "link.json")
+	require.NoError(t, os.Symlink(path, link))
+	_, err = retainedAnchor(ctx, link)
+	require.ErrorContains(t, err, "protected regular file")
+	require.NoError(t, os.Chmod(path, 0644))
+	_, err = retainedAnchor(ctx, path)
+	require.ErrorContains(t, err, "protected regular file")
 }
