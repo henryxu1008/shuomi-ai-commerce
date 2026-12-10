@@ -128,6 +128,9 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 		add(aicapability.OperationProductAgentDecision, p.TextPolicies)
 		add(aicapability.OperationProductContentDecision, p.ContentTextPolicies)
 		add(aicapability.OperationProductImageAnalysis, p.ImageAnalysisPolicies)
+		if c.ImageAgent != nil && c.AIWorkbench != nil && c.AIWorkbench.Enabled && !c.AIWorkbench.ConversationOnly {
+			add(aicapability.OperationProductImagePlanning, p.ImagePlanningPolicies)
+		}
 		if c.SupplyChain != nil {
 			add(aicapability.OperationListingMaterialsDecision, p.MaterialsTextPolicies)
 		}

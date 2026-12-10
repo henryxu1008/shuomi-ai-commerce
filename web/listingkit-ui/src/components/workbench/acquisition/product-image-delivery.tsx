@@ -7,10 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ImageSetError, type ImageSetScope } from "@/lib/api/product-image-set";
-import { closeDelivery, confirmDelivery, confirmDeliveryTask, downloadDelivery, planReusableDelivery, previewDeliveryImage, readDelivery, readDeliveryTask, startDeliveryTask } from "@/lib/api/image-delivery";
+import { advanceDeliveryTask, closeDelivery, confirmDelivery, confirmDeliveryTask, downloadDelivery, planReusableDelivery, previewDeliveryImage, readDelivery, readDeliveryTask, startDeliveryTask } from "@/lib/api/image-delivery";
 import {
   deliveryBatchMaxFiles, deliveryBatchSpec, deliveryConfirmSchema,
-  type DeliveryAvailability, type DeliveryConfirm, type DeliveryReceipt, type DeliveryReuseRequest, type DeliverySlot, type DeliverySource, type DeliveryTask,
+  type DeliveryAvailability, type DeliveryConfirm, type DeliveryReceipt, type DeliveryReuseRequest, type DeliverySlot, type DeliverySource, type DeliveryTask, type DeliveryTaskStart,
 } from "@/lib/contracts/image-delivery";
 
 type MaterialOption = {
@@ -61,12 +61,16 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const [goalCount, setGoalCount] = useState("");
   const [basis, setBasis] = useState<DeliveryReuseRequest["basis"]>("originals");
   const [requestedCount, setRequestedCount] = useState<number>();
+  const [autoFill, setAutoFill] = useState(false);
+  const [maximumPoints, setMaximumPoints] = useState("");
+  const [brief, setBrief] = useState("");
+  const [autonomous, setAutonomous] = useState<Pick<DeliveryTask, "progress" | "plan" | "needsAttention">>();
   const guided = guidedReuse && (Boolean(spec.batchSpec) || Boolean(initialImageTaskId)) && !manual;
   const [imageTaskId, setImageTaskId] = useState(initialImageTaskId);
   const [reviewRecorded, setReviewRecorded] = useState(false);
   const [submittedReview, setSubmittedReview] = useState(false);
   const [reviewChanged, setReviewChanged] = useState(false);
-  const [startIntent, setStartIntent] = useState<(DeliveryReuseRequest & { taskKey: string })>();
+  const [startIntent, setStartIntent] = useState<DeliveryTaskStart>();
   const [batch, setBatch] = useState(false);
   const [templateDraft, setTemplateDraft] = useState<SlotDraft[]>(() => slots.map((_, index) => blankSlot(index)));
   const [batchDraft, setBatchDraft] = useState<SlotDraft[]>(() => [blankSlot(3)]);
@@ -241,6 +245,14 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     setReviewChanged(Boolean(task.reviewChanged));
     setSubmittedReview(false);
     setReceipt(task.delivery);
+    if (task.progress) {
+      setRequestedCount(task.plan.requested);
+      setAutonomous({ progress: task.progress, plan: task.plan, needsAttention: task.needsAttention });
+      if (task.progress === "ready" || task.progress === "attention" || task.progress === "generating" && task.plan.slots.length > 0) {
+        await previewSelection({ source, spec: deliveryBatchSpec, slots: task.plan.slots }, task.plan.slots.map((_, index) => "第 " + (index + 1) + " 张"), signal);
+      }
+      return;
+    }
     if (task.reviewRecorded || task.delivery) {
       setRequestedCount(task.plan.requested);
       return;
@@ -258,13 +270,30 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     return () => { active = false; };
   }, [initialImageTaskId, spec.taskSupported]);
 
+  function advanceAutonomous(taskId: string) {
+    void execute(async (signal) => showTask(await advanceDeliveryTask(scope, taskId, source, signal), signal));
+  }
+  const followAutonomous = useEffectEvent(advanceAutonomous);
+  useEffect(() => {
+    if (!canWrite || !imageTaskId || busy || error || (autonomous?.progress !== "planning" && autonomous?.progress !== "generating")) return;
+    const timer = setTimeout(() => followAutonomous(imageTaskId), 2200);
+    return () => clearTimeout(timer);
+  }, [autonomous, busy, canWrite, error, imageTaskId]);
+
   function prepareExisting(count: number) {
     void execute(async (signal) => {
       clearPreview();
       setRequestedCount(undefined);
       setBatchDraft([]);
       if (spec.taskStartSupported) {
-        const intent = startIntent ?? { source, basis, count, taskKey: crypto.randomUUID() };
+        const withAI = autoFill && Boolean(spec.autonomousSupported);
+        const budget = Number(maximumPoints);
+        if (!startIntent && withAI && (!Number.isSafeInteger(budget) || budget <= 0 || budget > 999999999)) {
+          setError("请输入本次任务可使用的 AI 点数上限。");
+          return;
+        }
+        const consent = withAI ? { maximumMicropoints: String(budget * 1000000), ...(brief.trim() ? { brief: brief.trim() } : {}) } : undefined;
+        const intent = startIntent ?? { source, basis: withAI ? "originals" as const : basis, count, taskKey: crypto.randomUUID(), ...(consent ? { consent } : {}) };
         setStartIntent(intent);
         const task = await startDeliveryTask(scope, intent, signal);
         setStartIntent(undefined);
@@ -282,15 +311,19 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     setRequestedCount(undefined);
     setError("");
     setBatchDraft((current) => current.length > 0 ? current : [blankSlot(nextSlot.current++)]);
+    setAutonomous(undefined);
     setManual(true);
   }
 
   function confirm() {
     const previewsToReview = previews.map((preview) => preview.digest);
+    const acceptPartial = Boolean(autonomous && previewsToReview.length < autonomous.plan.requested);
     if (imageTaskId) {
       void execute(async (signal) => {
         setSubmittedReview(true);
-        await showTask(await confirmDeliveryTask(scope, imageTaskId, source, signal, previewsToReview), signal);
+        const result = acceptPartial ? await confirmDeliveryTask(scope, imageTaskId, source, signal, previewsToReview, true)
+          : await confirmDeliveryTask(scope, imageTaskId, source, signal, previewsToReview);
+        await showTask(result, signal);
       });
       return;
     }
@@ -343,21 +376,34 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
         {requestedCount === undefined && !recognizingTask && <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
           event.preventDefault();
           const count = Number(goalCount);
-          if (!busy && Number.isInteger(count) && count >= 1 && count <= deliveryBatchMaxFiles) prepareExisting(count);
+          if (!busy && Number.isInteger(count) && count >= 1 && count <= (autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles)) prepareExisting(count);
         }}>
           <label className="grid max-w-40 gap-1 text-sm">图片张数
-            <Input type="number" required min={1} max={deliveryBatchMaxFiles} step={1} value={goalCount} onChange={(event) => setGoalCount(event.target.value)} disabled={busy || Boolean(startIntent)} />
+            <Input type="number" required min={1} max={autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles} step={1} value={goalCount} onChange={(event) => setGoalCount(event.target.value)} disabled={busy || Boolean(startIntent)} />
           </label>
-          <label className="grid gap-1 text-sm">整理哪些图片
+          {spec.autonomousSupported && <label className="flex items-center gap-2 self-center text-sm">
+            <input type="checkbox" checked={autoFill} onChange={(event) => setAutoFill(event.target.checked)} disabled={busy || Boolean(startIntent)} />
+            检查原图，仅补缺图
+          </label>}
+          {autoFill && spec.autonomousSupported ? <>
+            <label className="grid max-w-40 gap-1 text-sm">AI 点数上限
+              <Input type="number" min={1} step={1} max={999999999} required value={maximumPoints} onChange={(event) => setMaximumPoints(event.target.value)} disabled={busy || Boolean(startIntent)} />
+            </label>
+            <label className="grid grow gap-1 text-sm">图片要求（选填）
+              <Input maxLength={500} value={brief} onChange={(event) => setBrief(event.target.value)} disabled={busy || Boolean(startIntent)} />
+            </label>
+          </> : <label className="grid gap-1 text-sm">整理哪些图片
             <Select value={basis} disabled={busy || Boolean(startIntent)} onChange={(event) => setBasis(event.target.value as typeof basis)}>
               <option value="originals">按商品原图顺序</option>
               <option value="approved">使用已保存的成图</option>
             </Select>
-          </label>
-          <Button type="submit" disabled={busy || !goalCount}>{startIntent ? "核实原任务" : "同意并准备已有图片"}</Button>
-          <p className="w-full text-sm text-muted-foreground">仅整理当前商品的已有图片，沿用现有画面，不生成图片或扣 AI 点。</p>
+          </label>}
+          <Button type="submit" disabled={busy || !goalCount}>{startIntent ? "核实原任务" : autoFill && spec.autonomousSupported ? "授权并准备图片" : "同意并准备已有图片"}</Button>
+          <p className="w-full text-sm text-muted-foreground">{autoFill && spec.autonomousSupported
+            ? "允许发送本商品原图供模型判断。判断和补图共用填写的 AI 点数上限，处理完成后一起审核。"
+            : "仅整理当前商品的已有图片，沿用现有画面，不生成图片或扣 AI 点。"}</p>
         </form>}
-        {requestedCount !== undefined && !reviewPending && !reviewChanged && <p role="status" className="text-sm">
+        {requestedCount !== undefined && !autonomous && !reviewPending && !reviewChanged && <p role="status" className="text-sm">
           目标 {requestedCount} 张，{reviewedCount} 张可审核。{partialReview && (reviewedCount > 0
             ? "可以先审核并下载现有图片。其余图片尚未准备好。"
             : draft.length === 0 ? "当前没有符合这个选择的图片。" : "已有素材的预览还未完成。")}
@@ -367,6 +413,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           {requestedCount !== undefined && !initialImageTaskId && !reviewPending && <Button variant="ghost" disabled={busy} onClick={() => {
             clearPreview();
             setImageTaskId(undefined);
+            setAutonomous(undefined);
             setRequestedCount(undefined);
             setBatchDraft([]);
             setError("");
@@ -385,7 +432,34 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           </>}
         </div>
       )}
-      {canWrite && !receipt && (!guided || requestedCount !== undefined) && <div className="grid gap-4 lg:grid-cols-3">
+      {autonomous && !reviewRecorded && !receipt && <div className="space-y-3">
+        <p role="status" className="text-sm">{autonomous.progress === "planning" ? "正在检查原图和本次用量。" :
+          autonomous.progress === "generating" ? "正在准备缺少的图片。" : `目标 ${autonomous.plan.requested} 张，${reviewedCount} 张可审核。`}</p>
+        {autonomous.needsAttention?.map((message, index) => <p key={message + index} className="text-sm text-muted-foreground">{message}</p>)}
+        {error && imageTaskId && (autonomous.progress === "planning" || autonomous.progress === "generating") &&
+          <Button variant="outline" disabled={busy} onClick={() => advanceAutonomous(imageTaskId)}>继续核实任务</Button>}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {previews.map((preview, index) => {
+            const material = autonomous.plan.slots[index]?.material;
+            const original = material && "sourceId" in material
+              ? materials.find((item) => "sourceId" in item.material && item.material.sourceId === material.sourceId) : undefined;
+            const label = material && "candidate" in material ? "补图" : "原图";
+            return <figure key={preview.digest} className="space-y-2 rounded-md border p-3">
+              <figcaption className="text-sm font-medium">第 {index + 1} 张 · {label}</figcaption>
+              <div className={original ? "grid grid-cols-2 gap-2" : ""}>
+                {original && <Image src={original.url} alt={`第 ${index + 1} 张原素材`} width={160} height={160} unoptimized className="aspect-square w-full object-contain" />}
+                <Image src={preview.url} alt={`第 ${index + 1} 张交付预览`} width={160} height={160} unoptimized className="aspect-square w-full object-contain" />
+              </div>
+            </figure>;
+          })}
+        </div>
+        {autonomous.progress === "ready" && canWrite && reviewedCount === autonomous.plan.requested &&
+          <Button disabled={busy} onClick={confirm}>审核通过并准备下载</Button>}
+        {(autonomous.progress === "generating" || autonomous.progress === "attention") && canWrite &&
+          reviewedCount > 0 && reviewedCount === autonomous.plan.slots.length && reviewedCount < autonomous.plan.requested &&
+          <Button variant="outline" disabled={busy} onClick={confirm}>确认仅交付这 {reviewedCount} 张</Button>}
+      </div>}
+      {!autonomous && canWrite && !receipt && (!guided || requestedCount !== undefined) && <div className="grid gap-4 lg:grid-cols-3">
         {draft.map((row, index) => {
           const name = names[index];
           const chosen = materials.find((item) => item.id === row.material);
@@ -443,6 +517,9 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       {recognizingTask && error && <Button variant="outline" disabled={busy} onClick={() => {
         if (imageTaskId) void execute(async (signal) => showTask(await readDeliveryTask(scope, imageTaskId, source, signal), signal));
       }}>重新读取本次任务</Button>}
+      {error && autonomous && imageTaskId && autonomous.progress !== "planning" && autonomous.progress !== "generating" &&
+        <Button variant="outline" disabled={busy} onClick={() => void execute(async (signal) =>
+          showTask(await readDeliveryTask(scope, imageTaskId, source, signal), signal))}>重新读取审核预览</Button>}
       {reviewChanged && <p role="status" className="text-sm">原图已经变化，无法用本次审核准备文件。请回到商品资料重新准备图片。</p>}
       {reviewPending && imageTaskId && <div className="space-y-2">
         <p role="status" className="text-sm">这次审核的文件准备结果待核实。</p>
@@ -464,7 +541,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       {receipt?.state === "closed" && <p role="status" className="text-sm">已取消这次确认。</p>}
       {(awaiting || receipt?.state === "pending" || receipt?.state === "closing") && <p role="status" className="text-sm">这次确认的结果待核实。</p>}
       <div className="flex flex-wrap gap-2">
-        {!request && !receipt && canWrite && guided && !reviewPending && !reviewChanged && requestedCount !== undefined && completeSelection && (
+        {!request && !receipt && canWrite && guided && !autonomous && !reviewPending && !reviewChanged && requestedCount !== undefined && completeSelection && (
           reviewedCount === draft.length
             ? <Button disabled={!editable} onClick={confirm}>{partialReview ? `确认仅交付这 ${reviewedCount} 张` : "确认并准备下载"}</Button>
             : <Button disabled={busy} onClick={prepare}>继续准备预览</Button>

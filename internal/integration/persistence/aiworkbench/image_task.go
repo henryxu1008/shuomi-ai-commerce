@@ -69,7 +69,7 @@ func (s *Store) CreateImageTask(ctx context.Context, scope aiworkbench.Scope, ke
 	if err != nil {
 		return aiworkbench.BusinessTask{}, false, err
 	}
-	if prepared.Key != key || prepared.MemberID != memberID || prepared.Input != input {
+	if prepared.Key != key || prepared.MemberID != memberID || digest(prepared.Input) != fingerprint {
 		return aiworkbench.BusinessTask{}, false, aiworkbench.ErrInvalid
 	}
 	raw, err := json.Marshal(prepared)
@@ -95,9 +95,13 @@ func (s *Store) CreateImageTask(ctx context.Context, scope aiworkbench.Scope, ke
 			return err
 		}
 		now := time.Now().UTC().Truncate(time.Microsecond)
+		title, goal := "整理商品图片", fmt.Sprintf("整理 %d 张已有图片", input.Count)
+		if prepared.Autonomous != nil {
+			title, goal = "准备商品图片", fmt.Sprintf("准备 %d 张商品图片", input.Count)
+		}
 		row := taskRow{ID: uuid.NewString(), OrganizationID: scope.OrganizationID, OwnerUserID: scope.ActorID,
 			SourceKind: imageTaskSourceKind, ConfirmationFingerprint: fingerprint, Kind: aiworkbench.ImageTaskKind,
-			Title: "整理商品图片", GoalSummary: fmt.Sprintf("整理 %d 张已有图片", input.Count), OperationID: input.Source.ItemID,
+			Title: title, GoalSummary: goal, OperationID: input.Source.ItemID,
 			ProductKey: prepared.ProductKey, TargetPlatform: input.Source.TargetPlatform, AgentID: agentconfig.ImageAgentID,
 			AgentVersion: agentconfig.ImageAgentVersion, ExecutionRequestKey: key, ConfigurationSnapshotRef: json.RawMessage("{}"),
 			ContextSnapshotRef: json.RawMessage("{}"), ExecutionRequestDigest: digest(json.RawMessage(canonical)),
@@ -109,7 +113,7 @@ func (s *Store) CreateImageTask(ctx context.Context, scope aiworkbench.Scope, ke
 		startPayload, err := json.Marshal(struct {
 			Version      string `json:"version"`
 			IntentDigest string `json:"intentDigest"`
-		}{aiworkbench.ImageTaskIntentVersion, row.ExecutionRequestDigest})
+		}{prepared.Version, row.ExecutionRequestDigest})
 		if err != nil {
 			return err
 		}

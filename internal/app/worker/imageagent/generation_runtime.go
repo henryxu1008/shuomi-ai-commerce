@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"time"
 
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
@@ -155,7 +156,11 @@ func revalidateGenerationImageSet(ctx context.Context, repository imageagent.Rep
 		}
 		return guard.AuthorizeArtworkExecution(ctx, input.OrganizationIdentity, projection)
 	}
-	return contexts.AuthorizeImageSetSource(ctx, input.OrganizationIdentity, projection)
+	if err := contexts.AuthorizeImageSetSource(ctx, input.OrganizationIdentity, projection); err != nil {
+		return err
+	}
+	authority, _ := contexts.(imageagent.AutonomousImageRunAuthorizer)
+	return imageagent.CheckAutonomousImageRun(ctx, authority, input.OrganizationIdentity, projection, time.Now())
 }
 
 type imageSetGenerationAuthorizer struct {

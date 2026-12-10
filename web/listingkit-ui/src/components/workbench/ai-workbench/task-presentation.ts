@@ -13,6 +13,7 @@ export const projectTaskState: Record<string, string> = { paused: "项目已暂�
 const reasonText: Record<string, string> = { EXECUTION_MODE_CHANGED:"权限模式或准入已变化，保留原任务并重新确认新运行", START_NOT_CLAIMED: "执行尚未启动，可使用原任务启动", EXECUTION_OUTCOME_UNKNOWN: "执行结果无法确认，不会自动重发模型请求",
   IMAGE_SOURCE_UNAVAILABLE: "当前无法读取这次任务的商品资料",
   IMAGE_MATERIALS_NOT_AVAILABLE: "没有符合本次选择的已有图片",
+  IMAGE_AUTONOMOUS_ATTENTION: "补图需要核对",
   IMAGE_DELIVERY_PENDING: "图片文件仍待核实",
   IMAGE_DELIVERY_PREVIEW_CHANGED: "原图已经变化，需要重新准备并审核",
   PROJECT_EXECUTION_STOPPED: "原任务保留在这里，无法再启动或继续。",

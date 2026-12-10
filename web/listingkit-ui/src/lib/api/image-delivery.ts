@@ -3,7 +3,7 @@ import { readBoundedStrictJSON } from "./strict-json-response";
 import {
   deliveryArchiveLimitFor, deliveryDigest, deliveryFileLimit, deliveryPreviewSchema, deliveryReceiptSchema,
   deliveryResponseSpec, deliveryReusePlanSchema, deliveryTaskSchema,
-  type DeliveryConfirm, type DeliveryReceipt, type DeliveryReuseRequest, type DeliverySource, type DeliveryTask,
+  type DeliveryConfirm, type DeliveryReceipt, type DeliveryReuseRequest, type DeliverySource, type DeliveryTask, type DeliveryTaskStart,
 } from "../contracts/image-delivery";
 import { isAcquisitionUUID } from "../contracts/product-acquisition";
 import type { z } from "zod";
@@ -32,9 +32,10 @@ function checkedDeliveryTask(task: DeliveryTask, source: DeliverySource) {
   return task;
 }
 
-export async function startDeliveryTask(scope: ImageSetScope, body: DeliveryReuseRequest & { taskKey: string }, signal: AbortSignal) {
+export async function startDeliveryTask(scope: ImageSetScope, body: DeliveryTaskStart, signal: AbortSignal) {
   const task = checkedDeliveryTask(await imageSetRequest(scope, "delivery-start", deliveryTaskSchema, { body, signal }), body.source);
-  if (task.plan.requested !== body.count || !task.plan.slots.every(({ material }) => body.basis === "originals" ? "sourceId" in material : "assetId" in material)) {
+  if (task.plan.requested !== body.count || Boolean(body.consent) !== Boolean(task.progress) ||
+      !body.consent && !task.plan.slots.every(({ material }) => body.basis === "originals" ? "sourceId" in material : "assetId" in material)) {
     throw new ImageSetError("INVALID_UPSTREAM_RESPONSE", 502);
   }
   return task;
@@ -45,10 +46,15 @@ export async function readDeliveryTask(scope: ImageSetScope, taskId: string, sou
     { query: query(source), signal, deliveryActionId: taskId }), source);
 }
 
-export async function confirmDeliveryTask(scope: ImageSetScope, taskId: string, source: DeliverySource, signal: AbortSignal, previewDigests?: string[]) {
+export async function advanceDeliveryTask(scope: ImageSetScope, taskId: string, source: DeliverySource, signal: AbortSignal) {
+  return checkedDeliveryTask(await imageSetRequest(scope, "delivery-task-advance", deliveryTaskSchema,
+    { body: { source }, signal, deliveryActionId: taskId }), source);
+}
+
+export async function confirmDeliveryTask(scope: ImageSetScope, taskId: string, source: DeliverySource, signal: AbortSignal, previewDigests?: string[], acceptPartial?: boolean) {
   const action = previewDigests ? "delivery-task-review" : "delivery-task-resume";
   return checkedDeliveryTask(await imageSetRequest(scope, action, deliveryTaskSchema,
-    { body: { source, ...(previewDigests ? { previewDigests } : {}) }, signal, deliveryActionId: taskId }), source);
+    { body: { source, ...(previewDigests ? { previewDigests } : {}), ...(acceptPartial ? { acceptPartial: true } : {}) }, signal, deliveryActionId: taskId }), source);
 }
 
 export function confirmDelivery(scope: ImageSetScope, body: DeliveryConfirm, signal: AbortSignal) {

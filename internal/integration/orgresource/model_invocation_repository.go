@@ -85,6 +85,10 @@ func modelPointReserveTerms(fact aicapability.InvocationRecord) (tokens, quantit
 
 func modelPointBusinessScope(fact aicapability.InvocationRecord) string {
 	switch fact.Operation {
+	case aicapability.OperationProductImagePlanning:
+		if fact.AgentRunID == "" && fact.BusinessTaskID != "" && fact.Capability == aicapability.CapabilityProductImageAnalysis {
+			return fact.BusinessTaskID
+		}
 	case aicapability.OperationProductImageAnalysis:
 		if fact.AgentRunID != "" && fact.Capability == aicapability.CapabilityProductImageAnalysis {
 			return fact.AgentRunID

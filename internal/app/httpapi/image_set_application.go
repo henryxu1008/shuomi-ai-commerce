@@ -46,6 +46,7 @@ type imageRunHistory interface {
 }
 
 type fullImageApplication struct {
+	autonomous               *autonomousImageRuntime
 	deliveryTaskStartEnabled bool
 	imageTasks               *aiWorkbenchApplication
 	delivery                 *asset.ImageDeliveryService
@@ -370,7 +371,8 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		}
 		artworkConfiguration = artworkAdmissionConfiguration{ArtworkConfigurationRepository: configuration, authorize: live.AuthorizeExecution}
 	}
-	modeContexts := modeBoundImageContexts{ImageSetContextReader: contexts, ImageSetInventoryReader: inventories, source: contexts, configuration: configuration, artworkConfiguration: artworkConfiguration}
+	autonomous := &autonomousImageRuntime{}
+	modeContexts := modeBoundImageContexts{ImageSetContextReader: contexts, autonomous: autonomous, ImageSetInventoryReader: inventories, source: contexts, configuration: configuration, artworkConfiguration: artworkConfiguration}
 	options := []imageagent.ServiceOption{imageagent.WithOrganizationScope(), imageagent.WithTenantStartGate(gate), imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{PlatformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, ConfigurationCapacity: capacity, ConfirmedCopy: confirmedCopy, Configuration: configuration, Contexts: modeContexts, Quotes: quotes, ColorReworkInventory: inventories, ColorReworkApprovals: approvals, HardLimits: agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 32, Points: 32 * current.ImageAgent.Generation.MaximumMicropoints, ElapsedSeconds: 3600}})}
 	options = append(options, imageagent.WithImageMethodContext(methods))
 	if artworkConfiguration != nil {
@@ -390,7 +392,9 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	if artwork != nil {
 		dependencies.ArtworkPublisher = artwork
 	}
-	return &fullImageApplication{platformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}, dependencies, nil
+	app := &fullImageApplication{autonomous: autonomous, platformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}
+	autonomous.app = app
+	return app, dependencies, nil
 }
 
 type imagePreparationProductReader struct {

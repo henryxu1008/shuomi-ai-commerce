@@ -24,6 +24,8 @@ import (
 var ErrImageRouteChanged = errors.New("selected image route version is unavailable")
 
 type PrepareImageSetInput struct {
+	autonomous                                                *AutonomousImageGrant
+	autonomousComposition                                     map[string]string
 	ListManagedOriginals                                      bool                     `json:"-"`
 	DescribeOriginalSource                                    bool                     `json:"-"`
 	PerSlot                                                   *ImageSetSlotReferences  `json:",omitempty"`
@@ -280,6 +282,13 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 			MethodPolicy string
 		}{input, ImageMethodPolicyVersion})
 	}
+	if input.autonomous != nil {
+		inputDigest = generationHash(struct {
+			InputDigest string
+			Grant       *AutonomousImageGrant
+			Composition map[string]string
+		}{inputDigest, input.autonomous, input.autonomousComposition})
+	}
 	if current, readErr := s.repository.GetProjection(ctx, scope); readErr == nil {
 		if current.Plan.Set == nil || current.Plan.Set.InputDigest != inputDigest || current.Run.IdempotencyKey != input.RequestID {
 			return PreparedImageSet{}, ErrRevisionConflict
@@ -465,6 +474,14 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 		return PreparedImageSet{}, ErrCommandBlocked
 	}
 	run := Run{ScopeProtocol: identity.ScopeProtocol, ID: runID, BusinessTaskID: input.ContextID, TargetPlatform: input.Target.Platform, TenantID: identity.TenantID, UserID: identity.UserID, MemberID: identity.MemberID, Mode: RunModeManual, IdempotencyKey: input.RequestID, Status: RunStatusAwaitingPlanApproval, CurrentNode: "confirm_plan", Version: 1, ActivePlanRevision: 1, Budget: ImageSetBudget(limits), MaxConcurrentSlots: DefaultMaxConcurrentSlots}
+	if plan.Set.Autonomous != nil {
+		authority, _ := s.imageSets.Contexts.(AutonomousImageRunAuthorizer)
+		boundIdentity := identity
+		boundIdentity.RunID = runID
+		if err = CheckAutonomousImageRun(ctx, authority, boundIdentity, RunProjection{Run: run, Plan: plan}, s.imageSets.Now()); err != nil {
+			return PreparedImageSet{}, err
+		}
+	}
 	projection, err := s.repository.InitializeRun(ctx, ProjectionInitialization{Scope: scope, Run: run, Plan: plan, Catalog: resolved.Catalog, Snapshot: RunProjection{Run: run, Plan: plan}, CommitID: "prepare:" + input.RequestID, EventType: "run.prepared", EventPayload: json.RawMessage(`{}`)})
 	if err != nil {
 		return PreparedImageSet{}, err
@@ -524,7 +541,7 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 	if input.PerSlot == nil && template.ShareOriginals != (len(input.SharedOriginalIDs) > 0 || input.ColorImages != nil) {
 		return Plan{}, fmt.Errorf("%w: choose originals matching the template sharing mode", ErrValidation)
 	}
-	plan := Plan{Revision: 1, IdempotencyKey: input.RequestID, CreatedBy: actor, SourceAssetIDs: sources, Set: &ImageSetPlan{Method: method, Schema: ImageSetSchema, Source: resolved.Source, Target: resolved.Target, Configuration: snapshot.Ref(), ConfigurationEpoch: snapshot.Epoch, ParametersDigest: snapshot.ParametersDigest, InputDigest: snapshot.InputDigest}}
+	plan := Plan{Revision: 1, IdempotencyKey: input.RequestID, CreatedBy: actor, SourceAssetIDs: sources, Set: &ImageSetPlan{Autonomous: input.autonomous, Method: method, Schema: ImageSetSchema, Source: resolved.Source, Target: resolved.Target, Configuration: snapshot.Ref(), ConfigurationEpoch: snapshot.Epoch, ParametersDigest: snapshot.ParametersDigest, InputDigest: snapshot.InputDigest}}
 	picks := make(map[imageSetSlotReferenceKey][]string)
 	if input.PerSlot != nil {
 		plan.Set.PerSlotReferences = true
@@ -624,6 +641,7 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 				}
 				recipe.TaskEvidence = resolved.Evidence[agentconfig.RequiredTaskEvidence(task.Purpose)]
 				recipe.VisibleText = imageTextLines(text, task.ID)
+				recipe.Composition = input.autonomousComposition[task.ID]
 				recipe.Prompt = imageTextPrompt(resolved.Catalog.ProductContext, task.Brief, recipe)
 				plan.Slots = append(plan.Slots, Slot{ID: task.ID, Role: SlotRoleForImagePurpose(task.Purpose), SourceAssetIDs: append([]string(nil), slotIDs...), Brief: task.Brief, IdempotencyKey: task.ID, Status: SlotStatusPending, Recipe: recipe})
 			}
@@ -697,6 +715,10 @@ func authorizedSetOriginal(catalog AssetCatalog, id string) bool {
 }
 
 func (s *Service) ConfirmImagePlan(ctx context.Context, input ConfirmImagePlanInput) (RunProjection, error) {
+	return s.confirmImagePlan(ctx, input, false)
+}
+
+func (s *Service) confirmImagePlan(ctx context.Context, input ConfirmImagePlanInput, autonomous bool) (RunProjection, error) {
 	identity, err := s.executionIdentity(ctx)
 	if err != nil {
 		return RunProjection{}, err
@@ -715,6 +737,10 @@ func (s *Service) ConfirmImagePlan(ctx context.Context, input ConfirmImagePlanIn
 	}
 	if current.Plan.Set == nil || current.Plan.Revision != input.ExpectedRevision || current.Run.ActivePlanRevision != input.ExpectedRevision || current.Plan.Set.QuoteDigest != input.QuoteDigest {
 		return RunProjection{}, ErrRevisionConflict
+	}
+	grant := current.Plan.Set.Autonomous
+	if autonomous != (grant != nil) || (grant != nil && grant.ConfirmActionID() != input.ActionID) {
+		return RunProjection{}, ErrCommandBlocked
 	}
 	digest, err := ImageSetPlanDigest(current.Plan)
 	if err != nil || digest != input.PlanDigest {
@@ -736,6 +762,12 @@ func (s *Service) ConfirmImagePlan(ctx context.Context, input ConfirmImagePlanIn
 			return current, err
 		}
 		return current, nil
+	}
+	if grant != nil {
+		authority, _ := s.imageSets.Contexts.(AutonomousImageRunAuthorizer)
+		if err = CheckAutonomousImageRun(ctx, authority, identity, current, s.imageSets.Now()); err != nil {
+			return RunProjection{}, err
+		}
 	}
 	if current.Run.Status != RunStatusAwaitingPlanApproval {
 		return RunProjection{}, ErrCommandBlocked

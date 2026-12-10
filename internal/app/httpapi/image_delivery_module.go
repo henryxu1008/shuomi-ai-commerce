@@ -8,6 +8,7 @@ import (
 
 	"context"
 	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
@@ -48,6 +49,12 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 		options["taskSupported"] = true
 		if a.deliveryTaskStartEnabled && a.delivery.BatchEnabled {
 			options["taskStartSupported"] = true
+			if a.autonomous.available() {
+				if count := a.autonomous.availableCount(ctx, identity); count != 0 {
+					options["autonomousSupported"] = true
+					options["autonomousMaxImages"] = count
+				}
+			}
 		}
 	}
 	return options
@@ -59,6 +66,7 @@ func (m fullImageModule) deliveryRoutes() []httproute.Descriptor {
 		{http.MethodPost, "/delivery/plan", "delivery-plan"},
 		{http.MethodPost, "/delivery/start", "delivery-start"},
 		{http.MethodGet, "/delivery/tasks/:task_id", "delivery-task"},
+		{http.MethodPost, "/delivery/tasks/:task_id/advance", "delivery-task-advance"},
 		{http.MethodPost, "/delivery/tasks/:task_id/review", "delivery-task-review"},
 		{http.MethodPost, "/delivery/tasks/:task_id/resume", "delivery-task-resume"},
 		{http.MethodPost, "/delivery/preview", "delivery-preview"},
@@ -103,15 +111,17 @@ func (s deliverySourceBody) selection(contextID string) (asset.SourceSelectionRe
 }
 
 type deliveryRequestBody struct {
-	Spec           string                     `json:"spec,omitempty"`
-	Source         deliverySourceBody         `json:"source"`
-	Slots          []asset.DeliverySlot       `json:"slots,omitempty"`
-	PreviewDigests []string                   `json:"previewDigests,omitempty"`
-	ActionID       string                     `json:"actionId,omitempty"`
-	Slot           *int                       `json:"slot,omitempty"`
-	Basis          *asset.DeliveryReuseSource `json:"basis,omitempty"`
-	Count          *int                       `json:"count,omitempty"`
-	TaskKey        string                     `json:"taskKey,omitempty"`
+	AcceptPartial  bool                                `json:"acceptPartial,omitempty"`
+	Consent        *aiworkbench.AutonomousImageConsent `json:"consent,omitempty"`
+	Spec           string                              `json:"spec,omitempty"`
+	Source         deliverySourceBody                  `json:"source"`
+	Slots          []asset.DeliverySlot                `json:"slots,omitempty"`
+	PreviewDigests []string                            `json:"previewDigests,omitempty"`
+	ActionID       string                              `json:"actionId,omitempty"`
+	Slot           *int                                `json:"slot,omitempty"`
+	Basis          *asset.DeliveryReuseSource          `json:"basis,omitempty"`
+	Count          *int                                `json:"count,omitempty"`
+	TaskKey        string                              `json:"taskKey,omitempty"`
 }
 
 func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string) {
@@ -152,7 +162,8 @@ func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string
 		return
 	}
 	if (action != "delivery-plan" && action != "delivery-start" && (body.Basis != nil || body.Count != nil)) ||
-		(action != "delivery-start" && body.TaskKey != "") {
+		(action != "delivery-start" && (body.TaskKey != "" || body.Consent != nil)) ||
+		(action != "delivery-task-review" && body.AcceptPartial) {
 		writeDeliveryError(c, asset.ErrDeliveryInput)
 		return
 	}
@@ -166,7 +177,7 @@ func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string
 	}
 	selection := asset.DeliverySelection{Source: source, Slots: body.Slots, Spec: body.Spec}
 	switch action {
-	case "delivery-start", "delivery-task", "delivery-task-review", "delivery-task-resume":
+	case "delivery-start", "delivery-task", "delivery-task-advance", "delivery-task-review", "delivery-task-resume":
 		m.handleImageDeliveryTask(c, ctx, source, body, action)
 	case "delivery-plan":
 		if body.Basis == nil || body.Count == nil || body.Slot != nil || body.Spec != "" || body.ActionID != "" || body.Slots != nil || body.PreviewDigests != nil {

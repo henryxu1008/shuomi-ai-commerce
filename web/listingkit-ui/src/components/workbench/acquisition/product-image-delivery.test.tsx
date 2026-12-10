@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   planReusableDelivery: vi.fn(),
   startDeliveryTask: vi.fn(),
   readDeliveryTask: vi.fn(),
+  advanceDeliveryTask: vi.fn(),
   confirmDeliveryTask: vi.fn(),
   confirmDelivery: vi.fn(),
   readDelivery: vi.fn(),
@@ -179,4 +180,45 @@ it("reopens the saved image review without browser storage or a second review", 
   expect(api.confirmDelivery).not.toHaveBeenCalled();
   expect(api.startDeliveryTask).toHaveBeenCalledTimes(1);
   expect(props.onGeneration).not.toHaveBeenCalled();
+});
+
+
+it("authorizes one shared image budget and reviews original and generated images together", async () => {
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() { return "blob:autonomous-image"; }
+    static revokeObjectURL() {}
+  });
+  const scope = { kind: "supply" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
+  const source = { publicationId: "publication", originalVersion: "1", effectiveVersion: "1" };
+  const material = { sourceId: "front" };
+  const taskId = "22222222-2222-4222-8222-222222222222";
+  const fill = { candidate: { kind: "generated", run_id: "55555555-5555-4555-8555-555555555555", plan_revision: 1,
+    slot_id: "structure", attempt: 1, asset_id: "new-image", result_digest: "c".repeat(64) } };
+  const plan = { requested: 2, slots: [{ material, edit: { operation: "pad" } },
+    { material: fill, edit: { operation: "direct" } }] };
+  const task = { taskId, source, contextId: scope.contextId, plan, reviewRecorded: false };
+  api.startDeliveryTask.mockResolvedValue({ ...task, progress: "ready" });
+  const digests = ["a".repeat(64), "b".repeat(64)];
+  api.previewDeliveryImage.mockImplementation(async (_scope, request) => ({ blob: new Blob(["png"]), digest: digests[request.slot] }));
+  api.confirmDeliveryTask.mockResolvedValue({ ...task, progress: "reviewed", reviewRecorded: true,
+    delivery: { actionId: "44444444-4444-4444-8444-444444444444", state: "ready", manifest: { spec: "product-image-square-png-batch-v2", files: plan.slots } } });
+  const manual = vi.fn();
+  render(<ProductImageDelivery scope={scope} source={source} spec={{ spec: "product-image-square-png-v1",
+    batchSpec: "product-image-square-png-batch-v2", width: 1024, height: 1024, maxBytes: 3145728,
+    writeEnabled: true, approved: [], taskSupported: true, taskStartSupported: true, autonomousSupported: true, autonomousMaxImages: 5 }}
+    guidedReuse canWrite tasks={[]} materials={[{ id: "front", label: "原图", url: "https://example.test/photo.png", material }]} onGeneration={manual} />);
+  fireEvent.click(screen.getByRole("checkbox", { name: "检查原图，仅补缺图" }));
+  fireEvent.change(screen.getByRole("spinbutton", { name: "图片张数" }), { target: { value: "2" } });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "AI 点数上限" }), { target: { value: "17" } });
+  fireEvent.click(screen.getByRole("button", { name: "授权并准备图片" }));
+  await screen.findByText("第 2 张 · 补图");
+  expect(screen.getByText("第 1 张 · 原图")).toBeVisible();
+  expect(api.startDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, {
+    source, basis: "originals", count: 2, taskKey: expect.any(String), consent: { maximumMicropoints: "17000000" },
+  }, expect.any(AbortSignal));
+  expect(api.previewDeliveryImage).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "审核通过并准备下载" }));
+  expect(await screen.findByRole("button", { name: "下载 2 张图片" })).toBeVisible();
+  expect(api.confirmDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, taskId, source, expect.any(AbortSignal), digests);
+  expect(manual).not.toHaveBeenCalled();
 });

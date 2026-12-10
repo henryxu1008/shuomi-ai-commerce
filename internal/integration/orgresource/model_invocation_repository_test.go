@@ -44,7 +44,11 @@ func modelPointFixtureWithDatabases(t *testing.T, resource, native *gorm.DB, now
 		fact.OfficialTariff.Model, fact.OfficialTariff.Channel = fact.ModelID, "openai-direct"
 	}
 	balance := int64(100)
-	if fact.Operation == aicapability.OperationProductImageAnalysis {
+	if fact.Operation == aicapability.OperationProductImagePlanning {
+		fact.AgentRunID, fact.BusinessTaskID = "", "workbench-image-task"
+		fact.BillingMode = aicapability.ModelPlatformPoints
+	}
+	if fact.Operation == aicapability.OperationProductImageAnalysis || fact.Operation == aicapability.OperationProductImagePlanning {
 		fact.Capability, fact.ModelID = aicapability.CapabilityProductImageAnalysis, aicapability.SingleImageMiniModel
 		fact.OfficialTariff.Model, fact.OfficialTariff.Channel = fact.ModelID, "openai-direct"
 		fact.OfficialTariff.Rates.CachedInputText = 1000
@@ -66,6 +70,36 @@ func modelPointFixtureWithDatabases(t *testing.T, resource, native *gorm.DB, now
 	require.NoError(t, resource.Omit("Reservations", "Debts").Create(&organizationResourceBucketRow{QuantityUnit: resourceQuantityUnit("ai_point"), OrganizationID: "org", ResourceType: "ai_point", Available: balance}).Error)
 	recorder.SetUsageSettler(repo)
 	return resource, recorder, repo, auth, fact
+}
+
+func TestProductImagePlanningNeedsOriginalCommittedPointsForGeneration(t *testing.T) {
+	db, recorder, repo, _, fact := modelPointFixture(t, aicapability.OperationProductImagePlanning)
+	ctx := t.Context()
+	read := func(task, output string) (int64, error) {
+		return repo.ReadProductImagePlanningSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID,
+			task, fact.InvocationID, fact.InputHash, output)
+	}
+	require.NoError(t, recorder.ReserveAIInvocationUsage(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, 5064, fact.StartedAt))
+	_, err := read(fact.BusinessTaskID, "output")
+	require.ErrorIs(t, err, orgresource.ErrInvalidOwnerProof)
+
+	fact.Outcome, fact.UsageKnown, fact.EstimatedCostKnown = aicapability.InvocationSucceeded, true, true
+	fact.FinishedAt, fact.OutputHash = fact.StartedAt.Add(time.Second), "output"
+	fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = 30, 5, 35
+	fact.BillableUsage = &aicapability.BillableModelUsage{MappingVersion: "openai-text-v1", Complete: true, InputText: 30, CachedInputText: 10, OutputText: 5}
+	require.NoError(t, recorder.RecordInvocation(ctx, fact))
+	points, err := read(fact.BusinessTaskID, fact.OutputHash)
+	require.NoError(t, err)
+	require.EqualValues(t, 31, points)
+	_, err = read("other-task", fact.OutputHash)
+	require.ErrorIs(t, err, orgresource.ErrInvalidOwnerProof)
+	_, err = read(fact.BusinessTaskID, "changed-output")
+	require.ErrorIs(t, err, orgresource.ErrInvalidOwnerProof)
+	require.NoError(t, recorder.RecordInvocation(ctx, fact))
+	var bucket organizationResourceBucketRow
+	require.NoError(t, db.Take(&bucket).Error)
+	require.Zero(t, bucket.Reserved)
+	require.EqualValues(t, 10000-31, bucket.Available)
 }
 
 func TestInvocationReservationInspectExposesUnexpectedSettlementOperation(t *testing.T) {

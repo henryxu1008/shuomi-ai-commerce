@@ -1,0 +1,104 @@
+package imageagent_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	"github.com/stretchr/testify/require"
+)
+
+type autonomousImageContextFixture struct {
+	*setContextFixture
+	deny bool
+}
+
+func (f *autonomousImageContextFixture) AuthorizeAutonomousImageRun(context.Context, imageagent.ExecutionIdentity, imageagent.RunProjection) error {
+	if f.deny {
+		return imageagent.ErrCommandBlocked
+	}
+	return nil
+}
+
+func TestAutonomousImageServiceSharesBudgetAndRejectsManualConfirmation(t *testing.T) {
+	_, repository, workflow, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
+	input.ContextKind = imageagent.ImageSourceListing
+	input.Route = &imageagent.ImageRouteSelection{BindingID: d.PlatformGRSaiProductImageBinding, RevisionID: strings.Repeat("c", 64)}
+	contexts.preparation.Source.ContextKind, contexts.preparation.OwnProduct = input.ContextKind, true
+	binding := aicapability.ScopedCommandID("uc-", "platform-image-fixture", "platform", "admin", "grsai")
+	metadata := imageagent.GenerationProviderMetadata{
+		Provider: "grsai", Model: aicapability.GRSaiFlareProductImageModel, Protocol: aicapability.GRSaiProductImageProtocol,
+		BillingMode: aicapability.ModelPlatformPoints, ConfigurationVersion: input.Route.RevisionID,
+		Points: 13_000_000, PriceVersion: "platform-grsai-price", CredentialReference: "grsai-key", ConnectionID: binding,
+		RouteReference: d.PlatformGRSaiProductImageRouteReference(binding), ConfiguredMaximumReferences: 3,
+	}
+	metadata.Billing = imageagent.ImageBilling{
+		OfficialTariff: aicapability.OfficialModelTariff{UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: metadata.PriceVersion,
+			FXVersion: "cny", Currency: "CNY", CNYMicrosPerCurrencyUnit: 1_000_000, Model: metadata.Model, Channel: aicapability.GRSaiPlatformImageChannel,
+			UsageVersion: aicapability.GRSaiImageCountV1, Rates: aicapability.OfficialModelRates{OutputImagePerItem: 130_000}},
+		BoundEvidenceVersion: aicapability.GRSaiProductImageProtocol,
+		UsageBound:           aicapability.BillableModelUsage{MappingVersion: aicapability.GRSaiImageCountV1, Complete: true, OutputImageItems: 1},
+	}
+	quotes.quote = metadata.ImageQuote()
+	authority := &autonomousImageContextFixture{setContextFixture: contexts}
+	service, err := imageagent.NewService(repository, workflow, staticCatalogResolver{catalog: contexts.preparation.Catalog},
+		imageagent.WithOrganizationScope(), imageagent.WithTenantStartGate(imageagent.TenantAllowlistStartGate{Enabled: true}),
+		imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{PlatformDefaultEnabled: true, Configuration: config,
+			Contexts: authority, Quotes: quotes, HardLimits: agentconfig.ImageRunLimits{UnitVersion: aicapability.AIPointMicrounitV1,
+				Images: 32, Points: 25_000_000, ElapsedSeconds: 3600}}))
+	require.NoError(t, err)
+
+	basis := imageagent.ProductImagePlanningBasis{
+		Goals:     []imageagent.ProductImageGoal{{ID: "identity", Group: "carousel", Purpose: "product_identity"}, {ID: "overview", Group: "detail", Purpose: "product_overview"}},
+		Originals: []imageagent.PlanningOriginal{{ID: "source-1"}},
+	}
+	raw, err := json.Marshal(imageagent.ProductImagePlan{Version: aicapability.ProductImagePlanningSchemaVersion,
+		Slots: []imageagent.PlannedImageSlot{{GoalID: "identity", Action: "reuse", SourceID: "source-1"},
+			{GoalID: "overview", Action: "generate", References: []string{"source-1"}, Composition: "Show the original product in a neutral setting.",
+				Coverage: []imageagent.PlanningCoverage{{SourceID: "source-1", Fit: "unsuitable"}}}}})
+	require.NoError(t, err)
+	outputHash := sha256.Sum256(raw)
+	grant := imageagent.AutonomousImageGrant{TaskID: "11111111-1111-4111-8111-111111111111", GenerationKey: "99999999-9999-4999-8999-999999999999", IntentDigest: strings.Repeat("e", 64),
+		PlanOutputDigest: hex.EncodeToString(outputHash[:]), RemainingMicropoints: 9_000_000, ExpiresUnix: time.Now().Add(time.Minute).Unix()}
+	_, err = service.PrepareAutonomousImageSet(ctx, input, grant, raw, basis)
+	require.ErrorIs(t, err, imageagent.ErrCommandBlocked)
+	require.Empty(t, workflow.starts)
+	require.Zero(t, config.admissions)
+
+	// Start a new original task whose remaining budget covers the one gap.
+	grant.TaskID = "77777777-7777-4777-8777-777777777777"
+	grant.GenerationKey = "88888888-8888-4888-8888-888888888888"
+	grant.RemainingMicropoints = 13_000_000
+	prepared, err := service.PrepareAutonomousImageSet(ctx, input, grant, raw, basis)
+	require.NoError(t, err)
+	require.Len(t, prepared.Projection.Plan.Slots, 1)
+	require.Equal(t, "overview", prepared.Projection.Plan.Slots[0].ID)
+	require.Equal(t, "Show the original product in a neutral setting.", prepared.Projection.Plan.Slots[0].Recipe.Composition)
+	manual := confirmSetInput(prepared)
+	manual.ActionID = grant.ConfirmActionID()
+	_, err = service.ConfirmImagePlan(ctx, manual)
+	require.ErrorIs(t, err, imageagent.ErrCommandBlocked)
+	authority.deny = true
+	_, err = service.ConfirmAutonomousImagePlan(ctx, prepared)
+	require.ErrorIs(t, err, imageagent.ErrCommandBlocked)
+	require.Zero(t, config.admissions)
+	authority.deny = false
+	confirmed, err := service.ConfirmAutonomousImagePlan(ctx, prepared)
+	require.NoError(t, err)
+	require.EqualValues(t, 13_000_000, confirmed.Run.ImageAdmission.Command.Limits.Points)
+	require.Equal(t, 1, confirmed.Run.Budget.MaxModelCalls)
+	require.Len(t, workflow.starts, 1)
+
+	resumed, err := service.ConfirmAutonomousImagePlan(ctx, prepared)
+	require.NoError(t, err)
+	require.Equal(t, confirmed.Run.ID, resumed.Run.ID)
+	require.Equal(t, 1, config.admissions)
+}

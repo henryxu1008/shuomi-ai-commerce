@@ -48,6 +48,7 @@ type ImageTarget struct {
 }
 
 type ImageSetPlan struct {
+	Autonomous                                                     *AutonomousImageGrant `json:",omitempty"`
 	PerSlotReferences                                              bool                  `json:",omitempty"`
 	ColorImages                                                    *ColorImageSelection  `json:",omitempty"`
 	Route                                                          *ImageRouteSelection  `json:",omitempty"`
@@ -273,6 +274,13 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 	if s.Text == nil {
 		return ErrValidation
 	}
+	if s.Autonomous != nil && (s.Autonomous.CheckQuote(s.MaxPoints) != nil || plan.IdempotencyKey != s.Autonomous.RequestID() ||
+		s.Source.ContextKind != ImageSourceListing || s.Target.Platform != "product" || !s.PerSlotReferences ||
+		s.ColorImages != nil || s.Regeneration != nil || len(plan.Slots) == 0 || plan.Slots[0].Recipe == nil ||
+		!plan.Slots[0].Recipe.Quote.AllowsProductImageSlotReferences() ||
+		plan.Slots[0].Recipe.Quote.UsesProviderUsage()) {
+		return ErrCommandBlocked
+	}
 	if s.Regeneration != nil && (!agentconfig.UUID(s.Regeneration.RunID) || !agentconfig.ImageDigest(s.Regeneration.ClosedEffectsDigest) || s.Regeneration.ResultDigest != "" && !agentconfig.ImageDigest(s.Regeneration.ResultDigest)) {
 		return ErrValidation
 	}
@@ -306,7 +314,7 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 		if ownedRoute != s.Source.OwnProduct || r.Quote.UsesProviderUsage() != ImageSetUsesProviderUsage(plan) {
 			return ErrValidation
 		}
-		if s.ColorImages == nil && r.Placement.Color != "" || r.Composition != "" && (s.ColorImageRework() == nil || !validImageComposition(r.Composition)) {
+		if s.ColorImages == nil && r.Placement.Color != "" || r.Composition != "" && ((s.ColorImageRework() == nil && s.Autonomous == nil) || !validImageComposition(r.Composition)) {
 			return ErrValidation
 		}
 		if ownedRoute && (s.Route == nil || s.Source.ContextKind != ImageSourceListing || s.Target.Platform != "product" ||
@@ -469,6 +477,10 @@ func CloneImageSetPlan(set *ImageSetPlan) *ImageSetPlan {
 		return nil
 	}
 	clone := *set
+	if set.Autonomous != nil {
+		grant := *set.Autonomous
+		clone.Autonomous = &grant
+	}
 	if set.ColorImages != nil {
 		group := *set.ColorImages
 		group.Groups = append([]ColorImageOriginal(nil), group.Groups...)

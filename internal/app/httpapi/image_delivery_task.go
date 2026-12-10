@@ -24,6 +24,8 @@ type imageDeliveryTaskView struct {
 	Delivery       *asset.DeliveryRecord   `json:"delivery,omitempty"`
 	ReviewRecorded bool                    `json:"reviewRecorded"`
 	ReviewChanged  bool                    `json:"reviewChanged,omitempty"`
+	Progress       string                  `json:"progress,omitempty"`
+	NeedsAttention []string                `json:"needsAttention,omitempty"`
 }
 
 func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Context, source asset.SourceSelectionRequest, body deliveryRequestBody, action string) {
@@ -70,15 +72,19 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 			writeDeliveryError(c, asset.ErrDeliveryInput)
 			return
 		}
-		input := aiworkbench.ImageTaskInput{Source: source, Count: *body.Count, Basis: *body.Basis}
+		input := aiworkbench.ImageTaskInput{Source: source, Count: *body.Count, Basis: *body.Basis, Consent: body.Consent}
 		task, _, err = store.CreateImageTask(ctx, scope, body.TaskKey, selected.MemberID, input, func(ctx context.Context) (aiworkbench.ImageTaskIntent, error) {
-			plan, err := app.delivery.PlanReuse(ctx, source, input.Basis, input.Count)
+			style, err := readProductImageStyle(ctx, app.memberConfiguration, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID})
 			if err != nil {
 				return aiworkbench.ImageTaskIntent{}, err
 			}
-			style, err := readProductImageStyle(ctx, app.memberConfiguration, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID})
-			return aiworkbench.ImageTaskIntent{Version: aiworkbench.ImageTaskIntentVersion, Key: body.TaskKey,
-				MemberID: selected.MemberID, ProductKey: selected.ProductKey, Input: input, Style: style, Plan: plan}, err
+			intent := aiworkbench.ImageTaskIntent{Version: aiworkbench.ImageTaskIntentVersion, Key: body.TaskKey,
+				MemberID: selected.MemberID, ProductKey: selected.ProductKey, Input: input, Style: style}
+			if input.Consent != nil {
+				return app.autonomous.prepareIntent(ctx, scope, selected, intent)
+			}
+			intent.Plan, err = app.delivery.PlanReuse(ctx, source, input.Basis, input.Count)
+			return intent, err
 		})
 	} else {
 		taskID := c.Param("task_id")
@@ -104,6 +110,14 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 		return
 	}
 	view := imageDeliveryTaskView{TaskID: task.ID, Source: body.Source, ContextID: source.ItemID, Plan: intent.Plan}
+	if intent.Autonomous != nil {
+		m.handleAutonomousImageTask(c, ctx, task, intent, selected, body, action, view)
+		return
+	}
+	if action == "delivery-task-advance" {
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+		return
+	}
 	review, err := store.ConfirmImageTaskSelection(ctx, scope, task.ID, selected.MemberID, nil)
 	if err != nil && !errors.Is(err, aiworkbench.ErrNotFound) {
 		writeAIWorkbenchError(c, err)
@@ -243,6 +257,31 @@ func (a *aiWorkbenchApplication) imageDeliveryTaskView(ctx context.Context, scop
 		ProductDetailsAvailable: true, ImageSource: &deliverySourceBody{
 			PublicationID: intent.Input.Source.OriginalPublicationID, OriginalVersion: strconv.FormatUint(intent.Input.Source.OriginalSnapshotVersion, 10),
 			EffectiveVersion: strconv.FormatUint(intent.Input.Source.EffectiveCatalogVersion, 10), ApplyReceiptID: intent.Input.Source.ApplyReceiptID}}
+	if intent.Autonomous != nil {
+		runtime := a.imageRuntime.autonomous
+		if !runtime.available() {
+			return unavailable, nil
+		}
+		if reviewed, err := a.store.ReadMixedImageReview(ctx, task); err == nil {
+			view.State, view.Reason = aiworkbench.TaskPaused, "IMAGE_DELIVERY_PENDING"
+			if record, err := runtime.readMixedImageFile(ctx, task, reviewed); err == nil && record.State == asset.DeliveryReady {
+				view.State, view.Reason = aiworkbench.TaskCompleted, ""
+			}
+			return view, nil
+		} else if !errors.Is(err, aiworkbench.ErrNotFound) {
+			return unavailable, nil
+		}
+		progress, _, _ := runtime.projectAutonomousImages(ctx, task, intent, false)
+		switch progress {
+		case "ready":
+			view.State = aiworkbench.TaskWaitingConfirmation
+		case "attention":
+			view.State, view.Reason = aiworkbench.TaskPaused, "IMAGE_AUTONOMOUS_ATTENTION"
+		default:
+			view.State = aiworkbench.TaskRunning
+		}
+		return view, nil
+	}
 	if len(intent.Plan.Slots) == 0 {
 		view.State, view.Reason = aiworkbench.TaskPaused, "IMAGE_MATERIALS_NOT_AVAILABLE"
 	}
