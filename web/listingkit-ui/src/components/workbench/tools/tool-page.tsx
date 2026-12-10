@@ -18,7 +18,6 @@ import {
   type ToolIntent as Intent,
 } from "./pending";
 import { ConsolePage, ConsoleState } from "../console/console-page";
-import overviewStyles from "../console/primary-overview.module.css";
 import { WorkbenchViewNav } from "../console/workbench-view-nav";
 import { matchesToolKeyword, ToolIntroduction, ToolSearch } from "./tool-catalog";
 import { Button } from "@/components/ui/button";
@@ -381,14 +380,12 @@ function ScopedPage({
         : { absent: true }),
     });
   }
-  const useOverviewLayout = mode === "official" || mode === "mine" || mode === "custom";
   return (
     <ConsolePage
-      layout={useOverviewLayout ? "overview" : undefined}
+      layout={admin ? undefined : "overview"}
       className={cn(
         styles.page,
-        !useOverviewLayout && styles.legacyPage,
-        !useOverviewLayout && !admin && [overviewStyles.alignedPage, styles.enterprisePage],
+        admin && styles.legacyPage,
         (mode === "submit" || mode === "progress") && styles.customWorkspace,
       )}
       title={title}
@@ -410,7 +407,7 @@ function ScopedPage({
         ...(mode === "submit" || mode === "progress"
           ? [
               { label: "工具定制", href: "/workbench/tools/custom" },
-              { label: mode === "submit" ? "提交定制需求" : "定制进度" },
+              { label: title },
             ]
           : [{ label: title }]),
       ]}

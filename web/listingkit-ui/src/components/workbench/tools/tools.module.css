@@ -983,10 +983,6 @@
   }
 }
 
-.legacyPage.enterprisePage :global(.console-breadcrumb) { margin-bottom: 0; }
-.legacyPage.enterprisePage :global(.console-page-header) { min-height: 0; margin-bottom: 16px; }
-.legacyPage.enterprisePage :global(.console-page-header h1) { line-height: 1.25; }
-.legacyPage.enterprisePage :global(.console-page-actions) { margin-top: 0; }
 .views { margin-bottom: 16px; }
 .page .views > a { color: var(--muted-foreground); }
 .page .views > a[aria-current="page"] { color: var(--primary); }
