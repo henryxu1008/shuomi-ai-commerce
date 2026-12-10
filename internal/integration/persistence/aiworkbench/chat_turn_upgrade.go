@@ -172,12 +172,17 @@ func verifyChatTurnUpgradeBoundary(tx *gorm.DB) error {
 	      AND pg_get_constraintdef(c.oid) IN (
 	        'UNIQUE (organization_id, actor_id, conversation_id, idempotency_key)',
 	        'UNIQUE (organization_id, actor_id, conversation_id, tool_key)'))
+	  AND EXISTS (
+	    SELECT 1 FROM pg_constraint c
+	    WHERE c.conrelid='ai_workbench.commands'::regclass AND c.contype='c'
+	      AND c.conname='commands_work_scope_check' AND c.convalidated
+	      AND pg_get_constraintdef(c.oid)='CHECK (((work_scope IS NULL) OR (octet_length((work_scope)::text) <= 1024)))')
 	  AND NOT EXISTS (
 	    SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey)
 	    WHERE c.contype='c' AND (
 	      (c.conrelid='ai_workbench.commands'::regclass
-	        AND a.attname IN ('turn_input','tool_state','tool_key')
-	        AND c.conname NOT IN ('commands_turn_input_check','commands_tool_state_check','ai_workbench_turn_tool','ai_workbench_command_shape'))
+	        AND a.attname IN ('turn_input','tool_state','tool_key','work_scope','planner_invocation_id')
+	        AND c.conname NOT IN ('commands_turn_input_check','commands_tool_state_check','commands_work_scope_check','ai_workbench_turn_tool','ai_workbench_command_shape'))
 	      OR (c.conrelid='ai_workbench.messages'::regclass
 	        AND a.attname='turn_key' AND c.conname<>'ai_workbench_message_presentation')))
 	  AND NOT EXISTS (

@@ -208,6 +208,9 @@ func TestChatTurnSchemaUpgradeRefusesUnapprovedOrDriftingTargets(t *testing.T) {
 		failure      error
 	}{
 		{"extra input check", `ALTER TABLE ai_workbench.commands ADD CONSTRAINT another_turn_check CHECK (turn_input IS NULL OR turn_input->>'version'='1')`, aiworkbench.ErrUnavailable},
+		{"additional work scope check blocks direct content", `ALTER TABLE ai_workbench.commands ADD CONSTRAINT extra_scope_check CHECK (work_scope->'direct_content_version' IS NULL)`, aiworkbench.ErrUnavailable},
+		{"modified work scope check blocks direct content", `ALTER TABLE ai_workbench.commands DROP CONSTRAINT commands_work_scope_check, ADD CONSTRAINT commands_work_scope_check CHECK (work_scope->'direct_content_version' IS NULL)`, aiworkbench.ErrUnavailable},
+		{"additional invocation check blocks direct content", `ALTER TABLE ai_workbench.commands ADD CONSTRAINT extra_invocation_check CHECK (operation <> 'chat_message_plan' OR planner_invocation_id IS NOT NULL)`, aiworkbench.ErrUnavailable},
 		{"unexpected commands trigger", `CREATE FUNCTION ai_workbench.reject_new_turn() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'unexpected commands trigger'; END $$;
 			CREATE TRIGGER reject_new_turn BEFORE INSERT ON ai_workbench.commands FOR EACH ROW EXECUTE FUNCTION ai_workbench.reject_new_turn()`, aiworkbench.ErrUnavailable},
