@@ -16,7 +16,7 @@ import { fetchProductTitleProposals } from "@/lib/api/product-title-review-clien
 import { contentSelectionLabel } from "@/lib/contracts/content-selection";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
 import { ConsolePage, ConsoleState } from "../console/console-page";
-import {WorkbenchViewNav,workbenchViewPage} from "../console/workbench-view-nav";
+import {WorkbenchViewNav} from "../console/workbench-view-nav";
 import { ProposalSession, ReviewError, reviewQueryPolicy, reviewAccessDenied } from "../task-center/review-session";
 import { TaskDetail } from "./task-detail";
 import {ScheduleManager} from "./schedule-manager";
@@ -178,7 +178,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
       else if(pausedOnly||projectView){select();setPausedOnly(false);setProjectView(undefined);}
     }}>{filter.mode==="running"?"进行中":filter.mode==="errors"?"异常任务":filter.label}</Link>;
   if(schedulesView&&tasksAvailable)return <ScheduleManager key={JSON.stringify([scope,authorizationKey])} scope={scope} authorizationKey={authorizationKey} canUse={context.permissions.includes("workbench.agent.use")} onBack={()=>showSchedules(false)}/>;
-  return <ConsolePage className={[workbenchViewPage,records.page].join(" ")} title="任务中心" description="通过硕米 Chat 发起任务，在这里跟踪进展、处理确认事项并查看成果。" breadcrumbs={findConsoleRoute(filters.find(item=>item.mode===mode)!.href)?.trail}
+  return <ConsolePage layout="overview" title="任务中心" description="通过硕米 Chat 发起任务，在这里跟踪进展、处理确认事项并查看成果。" breadcrumbs={findConsoleRoute(filters.find(item=>item.mode===mode)!.href)?.trail}
     actions={canChat ? <Button asChild><Link href="/workbench/ai/chat/new" prefetch={false} aria-disabled={locked || undefined}
       tabIndex={locked ? -1 : undefined} onClick={event=>{if(locked)event.preventDefault();}}>＋ 新建任务</Link></Button> : undefined}>
     <WorkbenchViewNav className={records.segments} label="任务状态">
