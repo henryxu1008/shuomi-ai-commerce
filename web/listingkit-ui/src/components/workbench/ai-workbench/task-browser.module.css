@@ -22,3 +22,5 @@
 .history h2 { font-weight: 700; }
 .history p { margin: 8px 0 12px; color: var(--muted-foreground); font-size: var(--body-text-size); }
 @media (max-width: 767px) { .search { width: 100%; } }
+
+.reviewSection > h3 { font-size: var(--body-text-size); font-weight: 600; margin-top: 16px; }

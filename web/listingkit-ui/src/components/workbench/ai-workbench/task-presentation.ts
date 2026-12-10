@@ -38,6 +38,45 @@ export function taskReason(reason: string, kind: string | undefined): string | u
   }
   return reasonText[reason];
 }
+type TaskActionFacts = {
+  projectionAvailable: boolean;
+  state?: string;
+  kind?: string;
+  executionMode?: string;
+  reviewId?: string;
+  reviewState?: string;
+  canStart: boolean;
+  canResume: boolean;
+  canReview: boolean;
+  canReconcile: boolean;
+  missingContentEvidence?: readonly string[];
+  missingDescriptionEvidence?: readonly string[];
+};
+
+// These labels navigate to the original task or Review. They never authorize an action.
+export function taskPrimaryAction(task: TaskActionFacts, review: { available: boolean; writable: boolean }) {
+  if (!task.projectionAvailable) return "查看详情";
+  if (task.canReconcile) return "核实执行结果";
+  if (review.available && task.reviewId) {
+    const writable = review.writable && task.executionMode !== "read_only";
+    if (task.reviewState === "pending" || task.reviewState === "accepted") return reviewPrimaryAction(task.reviewState, writable);
+    if (task.reviewState === "applied") return "查看成果";
+    if (task.reviewState === "rejected") return "查看审核结果";
+  }
+  if (task.canResume) return "查看继续条件";
+  if (task.canStart) return "查看启动条件";
+  if (task.canReview && !task.reviewId) return "准备提交审核";
+  if (task.missingContentEvidence?.length || task.missingDescriptionEvidence?.length) return "查看待补充资料";
+  if (task.state === "RUNNING") return "查看进展";
+  if (task.state === "COMPLETED") return "查看完成记录";
+  if (task.state === "ERROR") return "查看异常";
+  if (task.state === "PAUSED") return "查看暂停原因";
+  return "查看详情";
+}
+
+export function reviewPrimaryAction(state: "pending" | "accepted", writable: boolean) {
+  return writable ? state === "accepted" ? "查看待采用建议" : "审核结果" : "查看建议";
+}
 export const errorText = (error: unknown) => error instanceof AIWorkbenchError ? ({
   TASK_OUTCOME_UNKNOWN: "操作结果暂无法确认，请刷新任务状态后重试核实",
   OUTCOME_UNKNOWN: "网络结果暂无法确认，请刷新任务状态后重试核实",
