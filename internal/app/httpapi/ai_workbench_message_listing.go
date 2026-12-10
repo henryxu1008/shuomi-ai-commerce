@@ -72,15 +72,28 @@ func (a *aiWorkbenchApplication) projectMessageListings(ctx context.Context, sco
 		if a.proposalHistoryUnavailable(ctx, scope, proposal, id) {
 			continue
 		}
+		// The execution card hides the old selection once Review.Apply advances
+		// the product. This read uses the historically authorized proposal.
+		selection := proposal.Selection()
 		card, err := a.proposalReceiptCard(ctx, scope, proposal)
-		if err != nil || card.ConfirmedTaskID == "" || card.TaskSelection == nil || card.TaskSelection.Subject.Kind != "own_product" {
+		if err != nil || card.ConfirmedTaskID == "" || selection == nil || selection.Subject.Kind != "own_product" {
 			continue
+		}
+		if card.TaskSelection == nil {
+			if a.agent == nil || !a.agent.workbenchKind(proposal.Kind) {
+				continue
+			}
+			subject := selection.Subject
+			original, err := a.agent.ownSource(ctx, id, subject.ID, &ownSourceSelection{CatalogVersion: subject.CatalogVersion, PublicationID: subject.PublicationID})
+			if err != nil || original.Binding.ProductKey != proposal.ProductKey {
+				continue
+			}
 		}
 		source := proposal.SourceUserMessageID
 		if _, exists := choices[source]; exists {
 			ambiguous[source] = true
 		}
-		choices[source] = messageListingTitle{ItemID: card.TaskSelection.Subject.ID, TaskID: card.ConfirmedTaskID, ProposalID: proposal.ID}
+		choices[source] = messageListingTitle{ItemID: selection.Subject.ID, TaskID: card.ConfirmedTaskID, ProposalID: proposal.ID}
 	}
 	for i := range page {
 		if choice, ok := choices[page[i].ID]; ok && !ambiguous[page[i].ID] {

@@ -43,7 +43,7 @@ func TestUnifiedSavedProductContentHTTPLegacyQualification(t *testing.T) {
 }
 
 func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication, server *httptest.Server,
-	projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32) {
+	projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, titleListing *titleToShopifyFixture) {
 	t.Helper()
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
 	var exact reviewproposal.ContentSelection
@@ -78,8 +78,12 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	require.NoError(t, err)
 
 	var ordinaryRun agent.Record
-	var ordinaryReviewID string
-	for _, route := range []struct{ name, conversation string }{{"ordinary", ordinary.Conversation.ID}, {"project", projectChat}} {
+	var ordinaryReviewID, ordinaryTaskID, ordinaryProposalID string
+	routes := []struct{ name, conversation string }{{"ordinary", ordinary.Conversation.ID}, {"project", projectChat}}
+	if titleListing != nil {
+		routes = routes[:1]
+	}
+	for _, route := range routes {
 		t.Run(route.name, func(t *testing.T) {
 			path := workbenchChatBase + "/" + route.conversation
 			get := func(method, path, key, body string, status int) []byte {
@@ -188,6 +192,8 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			require.Equal(t, "pending", reviewed.Task.ReviewState)
 			if route.name == "ordinary" {
 				ordinaryReviewID = reviewed.Task.ReviewID
+				ordinaryTaskID = taskID
+				ordinaryProposalID = plan.ProposalID
 			}
 			identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 			require.True(t, ok)
@@ -205,7 +211,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			require.Equal(t, readReservations(ledgerBefore)+1, readReservations(snapshotOwnedChannelPointLedger(t, db)))
 		})
 	}
-	if strings.HasSuffix(t.Name(), "/fixed/0") && ordinaryRun.State.RunID != "" {
+	if (strings.HasSuffix(t.Name(), "/fixed/0") || titleListing != nil) && ordinaryRun.State.RunID != "" {
 		t.Run("current version at dispatch", func(t *testing.T) {
 			request := ordinaryRun.State.Request
 			identity := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: "member-B-admin"}
@@ -213,6 +219,9 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			require.NoError(t, err)
 			view := titleCall(t, server, "GET", titleBasePath+"/"+ordinaryReviewID, "admin", "B", "", "", http.StatusOK)
 			accepted := titleDecision(t, server, view, "accept", "admin", "", http.StatusOK)
+			if titleListing != nil {
+				titleListing.rejectBeforeAdoption(t, server, ordinary.Conversation.ID, ordinaryProposalID, ordinaryTaskID, selected.Subject.ID)
+			}
 			applied := titleApply(t, server, accepted, uuid.NewString(), http.StatusOK)
 			require.NotNil(t, applied.Receipt)
 			require.NotEqual(t, request.Binding.PublicationID, applied.Receipt.PublicationID)
@@ -232,6 +241,11 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			require.NotNil(t, adopted)
 			require.Equal(t, applied.Receipt.ProductVersion, adopted.Version)
 			require.Equal(t, ordinaryRun.State.Candidate.Changes[0].Value, adopted.Title)
+			if titleListing != nil {
+				require.NotEqual(t, source.Original.Snapshot.Title, adopted.Title)
+				titleListing.checkRevokedRead(t, server, ordinary.Conversation.ID)
+				titleListing.publishAndReopen(t, server, ordinary.Conversation.ID, selected.Subject.ID, *adopted)
+			}
 			require.Equal(t, before, calls.Load())
 		})
 	}

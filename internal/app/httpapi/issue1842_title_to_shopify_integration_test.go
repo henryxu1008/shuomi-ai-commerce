@@ -1,0 +1,432 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
+	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
+	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	officialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/official"
+	prepstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/preparation"
+	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/shopifyguard"
+	effectsstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
+	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+const titleToShopifyTestName = "TestUnifiedSavedProductContentHTTPTitleToShopify"
+
+func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
+	t.Run("0", func(t *testing.T) {
+		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+	})
+}
+
+func isTitleToShopifyFixture(t *testing.T) bool {
+	return strings.HasPrefix(t.Name(), titleToShopifyTestName+"/")
+}
+
+type titleToShopifyFixture struct {
+	ctx         context.Context
+	ownerDB     *gorm.DB
+	listing     *listingapp.Application
+	worker      listingapp.OperationActivities
+	collections *collection.Service
+	revocation  *revocableOwnProductReader
+	shop        *titleListingStore
+}
+
+func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.DB, chat *aiWorkbenchApplication) *titleToShopifyFixture {
+	t.Helper()
+	for _, install := range []func(*gorm.DB) error{
+		prepstore.InstallSchema, recordstore.InstallSchema, prepstore.InstallOperationSchema,
+		prepstore.InstallUploadPlanSchema, effectsstore.InstallSchema, officialstore.InstallOfficialSchema,
+	} {
+		require.NoError(t, install(ownerDB))
+	}
+	_, err := shopifyguard.InstallIsolated(ctx, ownerDB)
+	require.NoError(t, err)
+	caps := acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true, ShopifyChannelTrial: true}
+	require.NoError(t, acquisitionstore.GrantRuntimePermissions(ctx, ownerDB, caps))
+	var database string
+	require.NoError(t, ownerDB.Raw("SELECT current_database()").Scan(&database).Error)
+	// Only the task-owned fixture has this generated role and database.
+	require.True(t, strings.HasPrefix(database, "issue398_http_"))
+	open := func(role, password string) *gorm.DB {
+		t.Helper()
+		db, e := gorm.Open(postgres.Open(os.Getenv("ISSUE398_TEST_DSN")+" dbname="+database+" user="+role+" password="+password), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		require.NoError(t, e)
+		pool, e := db.DB()
+		require.NoError(t, e)
+		pool.SetMaxOpenConns(4)
+		t.Cleanup(func() { require.NoError(t, pool.Close()) })
+		return db
+	}
+	db := open(acquisitionstore.RuntimeRole, fmt.Sprintf("%x", sha256.Sum256([]byte(os.Getenv("ISSUE398_TEST_DSN")))))
+	require.NoError(t, acquisitionstore.VerifyRuntimePermissions(ctx, db, caps))
+	require.NoError(t, officialstore.VerifyShopifyChannelSchema(ctx, db))
+	chatDB := open("ai_workbench_runtime", "chat808-fixture")
+	collections, ok := chat.agent.ownProducts.(*collection.Service)
+	require.True(t, ok)
+	reviews, ok := chat.agent.reviewLookup.(review.Store)
+	require.True(t, ok)
+	effective := listingapp.EffectiveProductReader{Snapshots: chat.agent.snapshots, Reviews: reviews}
+	scope := collection.Scope{OrganizationID: "B", ActorID: "admin", MemberID: "member-B-admin"}
+	authority := titleListingAuth{scope}
+	prepRepo, err := prepstore.NewRepository(ctx, db)
+	require.NoError(t, err)
+	preparations, err := preparation.NewService(prepRepo, collections, authority)
+	require.NoError(t, err)
+	sources, err := preparation.NewSourceSelector(preparations, collections, prepRepo, chat.agent.snapshots)
+	require.NoError(t, err)
+	sources, err = sources.WithExecution(authority, collection.ExecutionOwnerAuthority{Authorization: authority})
+	require.NoError(t, err)
+	targets, err := recordstore.NewRepository(ctx, db)
+	require.NoError(t, err)
+	effects, err := effectsstore.NewOfficialEffectsRepository(db)
+	require.NoError(t, err)
+	kernel, err := submission.NewExecutionKernel(effects)
+	require.NoError(t, err)
+	official, err := officialstore.NewOfficialRepository(ctx, db)
+	require.NoError(t, err)
+	binding := storecenter.ProductMerchantBinding{Platform: storecenter.PlatformShopify, OrganizationID: scope.OrganizationID, StoreID: uuid.NewString(),
+		StoreVersion: 1, ConnectionRevision: 1, Site: "shopify", ApplicationID: "gid://shopify/App/32", ApplicationRevision: "shopify-admin-2026-10",
+		SupplierIdentityHash: collection.Digest("title-listing-shop"), ServiceExpiresAt: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond),
+		Shopify: storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}}
+	shop := &titleListingStore{binding: binding, window: storeapp.ShopifyChannelWindow{Channel: wire.OnlineStorePublication{
+		PublicationID: "gid://shopify/Publication/77", ChannelID: "gid://shopify/Channel/88"}, ClosesAt: time.Now().UTC().Add(time.Hour)}}
+	unused := titleListingUnused{}
+	inventory := titleListingAssets{}
+	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{Sources: sources, Products: effective, Assets: inventory, Rules: unused,
+		Records: targets, Authorization: authority, Stores: unused, ShopifyStores: shop, Images: unused, Kernel: kernel, Intents: official, Receipts: official})
+	require.NoError(t, err)
+	service, err := listingapp.NewShopifyChannelPublicationService(uploader, shop, official)
+	require.NoError(t, err)
+	operationsRepo, err := prepstore.NewOperationRepository(ctx, db)
+	require.NoError(t, err)
+	operations, err := preparation.NewOperationService(preparations, collections, operationsRepo)
+	require.NoError(t, err)
+	operations, err = operations.WithExecution(authority)
+	require.NoError(t, err)
+	plansRepo, err := prepstore.NewUploadPlanRepository(ctx, db)
+	require.NoError(t, err)
+	listing := &listingapp.Application{ShopifyChannel: service, Preparations: preparations, Sources: sources, Operations: operations, Authorization: authority,
+		Products: effective, Records: targets, TargetMerchants: shop, Uploader: uploader, PublicationReceipts: official}
+	listing.Targets, err = record.NewTargetService(record.TargetDependencies{ShopifyStores: shop, Sources: sources, Products: effective, Assets: inventory,
+		Rules: unused, Records: targets, Images: unused, Authorizer: authority})
+	require.NoError(t, err)
+	listing.UploadPlans, err = preparation.NewUploadPlanService(authority, plansRepo, listingapp.UploadPlanInputs{Application: listing, Operations: plansRepo, ShopifyStore: shop})
+	require.NoError(t, err)
+	listing.Execution = listingapp.OperationApplication{Service: operations, Repository: operationsRepo, Starter: &titleListingOperationStarter{}}
+	worker := listingapp.OperationActivities{Operations: operations, Repository: operationsRepo, Sources: sources, Products: effective, TargetMerchants: shop, Targets: targets, Uploader: uploader}
+	chat.scopes.reader.Store = func(_ context.Context, owner aiworkbench.Scope, store string) (aiworkbench.StoreScopeFacts, error) {
+		if owner.OrganizationID != scope.OrganizationID || owner.ActorID != scope.ActorID || store != binding.StoreID {
+			return aiworkbench.StoreScopeFacts{}, aiworkbench.ErrNotFound
+		}
+		return aiworkbench.StoreScopeFacts{ID: binding.StoreID, Name: "Isolated Online Store", Platform: "shopify", Version: 1}, nil
+	}
+	revocation := &revocableOwnProductReader{delegate: collections}
+	chat.agent.ownProducts = revocation
+	chat.listingReferences = true
+	chat.attachMessageListings(ctx, chatDB, collections, listing)
+	require.NotNil(t, chat.messageListings)
+	return &titleToShopifyFixture{ctx: ctx, ownerDB: ownerDB, listing: listing, worker: worker, collections: collections, revocation: revocation, shop: shop}
+}
+
+func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
+	all := listinghttp.ListingRoutes(f.listing, (productReviewCapabilityBinder{}).Bind)
+	var selected []httproute.Descriptor
+	for _, r := range all {
+		if r.Path == listinghttp.ListingBasePath+"/upload-plans/:plan_id/preview" ||
+			r.Path == listinghttp.ListingBasePath+"/shopify-channel/preview" {
+			selected = append(selected, r)
+		}
+	}
+	return selected
+}
+
+func titleListingHTTP(t *testing.T, server *httptest.Server, method, path, key string, input any, status int) []byte {
+	t.Helper()
+	var body string
+	if input != nil {
+		data, err := json.Marshal(input)
+		require.NoError(t, err)
+		body = string(data)
+	}
+	code, result, err := acquisitionHTTPRequest(server, method, path, "admin", "B", key, body)
+	require.NoError(t, err)
+	require.Equal(t, status, code, method+" "+path+": "+string(result))
+	return result
+}
+
+func titleListingSourceMessage(t *testing.T, server *httptest.Server, conversation, item string) projectedWorkbenchMessage {
+	t.Helper()
+	var detail struct{ Messages []projectedWorkbenchMessage }
+	raw := titleListingHTTP(t, server, http.MethodGet, workbenchChatBase+"/"+conversation, "", nil, http.StatusOK)
+	require.NoError(t, json.Unmarshal(raw, &detail))
+	var matched []projectedWorkbenchMessage
+	for _, message := range detail.Messages {
+		if message.ListingTitle != nil && message.ListingTitle.ItemID == item {
+			matched = append(matched, message)
+		}
+	}
+	require.Len(t, matched, 1, string(raw))
+	require.Equal(t, aiworkbench.AuthorUser, matched[0].Author)
+	return matched[0]
+}
+
+func (f *titleToShopifyFixture) rejectBeforeAdoption(t *testing.T, server *httptest.Server, conversation, proposal, task, item string) {
+	t.Helper()
+	source := titleListingSourceMessage(t, server, conversation, item)
+	require.Equal(t, messageListingTitle{ItemID: item, ProposalID: proposal, TaskID: task}, *source.ListingTitle)
+	path := workbenchChatBase + "/" + conversation + "/listing/messages/" + source.ID
+	titleListingHTTP(t, server, http.MethodPost, path, uuid.NewString(), bindMessageListingInput{
+		ItemID: item, StoreID: f.shop.binding.StoreID, TaskID: task, ProposalID: proposal}, http.StatusConflict)
+	require.Zero(t, f.shop.drafts)
+}
+
+func (f *titleToShopifyFixture) checkRevokedRead(t *testing.T, server *httptest.Server, conversation string) {
+	t.Helper()
+	f.revocation.denied.Store(true)
+	defer f.revocation.denied.Store(false)
+	reopened := titleListingHTTP(t, server, http.MethodGet, workbenchChatBase+"/"+conversation, "", nil, http.StatusOK)
+	var page struct {
+		Messages                []projectedWorkbenchMessage
+		MessageListingAvailable bool
+	}
+	require.NoError(t, json.Unmarshal(reopened, &page))
+	require.True(t, page.MessageListingAvailable)
+	require.NotEmpty(t, page.Messages)
+	for _, message := range page.Messages {
+		require.Nil(t, message.ListingTitle)
+	}
+}
+
+func (f *titleToShopifyFixture) publishAndReopen(t *testing.T, server *httptest.Server, conversation, item string, adopted listingapp.AdoptedSourceContent) {
+	t.Helper()
+	source := titleListingSourceMessage(t, server, conversation, item)
+	path := workbenchChatBase + "/" + conversation + "/listing/messages/" + source.ID
+	call := func(method, url, key string, input any, status int) []byte {
+		t.Helper()
+		return titleListingHTTP(t, server, method, url, key, input, status)
+	}
+	bind := bindMessageListingInput{ItemID: item, StoreID: f.shop.binding.StoreID, TaskID: source.ListingTitle.TaskID, ProposalID: source.ListingTitle.ProposalID}
+	bindKey := uuid.NewString()
+	call(http.MethodPost, path, bindKey, bind, http.StatusOK)
+	call(http.MethodPost, path, bindKey, bind, http.StatusOK)
+	detail, err := f.collections.ReadItem(f.ctx, item)
+	require.NoError(t, err)
+	var transferred messageListingView
+	batch, err := f.collections.ReadBatch(f.ctx, detail.Item.BatchID)
+	require.NoError(t, err)
+	transfer := preparation.TransferInput{BatchID: batch.ID, ExpectedRevision: batch.Revision, ItemIDs: []string{item}}
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/transfer", uuid.NewString(), transfer, http.StatusOK), &transferred))
+	require.NotEmpty(t, transferred.SourceID)
+	price := shopify.Input{Currency: "USD", Prices: []string{"12.50", "13.50"}}
+	target := record.TargetInput{SourceID: transferred.SourceID, StoreID: bind.StoreID, EffectiveVersion: adopted.Version, ApplyReceiptID: adopted.ApplyReceiptID, Shopify: &price}
+	call(http.MethodPost, path+"/target", uuid.NewString(), target, http.StatusOK)
+	plan := preparation.UploadPlanInput{PreparationID: transferred.PreparationID, ExpectedRevision: 1, StoreID: bind.StoreID,
+		SourceIDs: []string{transferred.SourceID}, Rule: "standard", PublicationMode: "platform_draft"}
+	var prepared messageListingView
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/plan", uuid.NewString(), plan, http.StatusOK), &prepared))
+	require.NotEmpty(t, prepared.PlanID)
+	advance := preparation.UploadPlanContinueInput{ExpectedRevision: 1, SourceIDs: plan.SourceIDs}
+	var planPreview struct{ Hash string }
+	previewPath := listinghttp.ListingBasePath + "/upload-plans/" + prepared.PlanID + "/preview"
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, previewPath, "", advance, http.StatusOK), &planPreview))
+	require.NotEmpty(t, planPreview.Hash)
+	require.Zero(t, f.shop.drafts)
+	advance.PreviewHash = planPreview.Hash
+	draftKey := uuid.NewString()
+	draft := messageListingDraftInput{PlanID: prepared.PlanID, UploadPlanContinueInput: advance}
+	call(http.MethodPost, path+"/draft", draftKey, draft, http.StatusOK)
+	call(http.MethodPost, path+"/draft", draftKey, draft, http.StatusOK)
+	operation, err := f.listing.UploadPlans.ReadConfirmedContinuation(f.ctx, prepared.PlanID, draftKey, advance)
+	require.NoError(t, err)
+	require.Len(t, operation.OperationIDs, 1)
+	execution := listingapp.OperationExecution{OrganizationID: "B", OperationID: operation.OperationIDs[0]}
+	processed, err := f.worker.Process(f.ctx, execution, transferred.SourceID)
+	require.NoError(t, err)
+	require.Equal(t, preparation.ItemSucceeded, processed.Status, processed.Note)
+	require.Equal(t, 1, f.shop.drafts)
+	require.Equal(t, adopted.Title, f.shop.observedDraft.Title)
+	require.Len(t, f.shop.observedDraft.Variants, 2)
+	require.Equal(t, "black-m", f.shop.observedDraft.Variants[0].SKU)
+	require.Equal(t, "white-m", f.shop.observedDraft.Variants[1].SKU)
+	require.Equal(t, price.Prices[0], f.shop.observedDraft.Variants[0].Price)
+	require.Equal(t, price.Prices[1], f.shop.observedDraft.Variants[1].Price)
+	confirmation := listingapp.ShopifyChannelInput{SourceID: transferred.SourceID, StoreID: bind.StoreID, ReceiptID: processed.ResultReference}
+	var channelPreview listingapp.ShopifyChannelPreview
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", confirmation, http.StatusOK), &channelPreview))
+	require.Equal(t, adopted.Title, channelPreview.Title)
+	require.Equal(t, f.shop.window.Channel.PublicationID, channelPreview.PublicationID)
+	require.Equal(t, "gid://shopify/Product/55", channelPreview.ProductID)
+	require.Zero(t, f.shop.activates)
+	require.Zero(t, f.shop.publishes)
+	confirmation.PreviewHash, confirmation.ExpiresAt = channelPreview.PreviewHash, channelPreview.ExpiresAt
+	publishKey := uuid.NewString()
+	call(http.MethodPost, path+"/publish", publishKey, confirmation, http.StatusOK)
+	call(http.MethodPost, path+"/publish", publishKey, confirmation, http.StatusOK)
+	require.Equal(t, 1, f.shop.activates)
+	require.Zero(t, f.shop.publishes)
+	read := func() messageListingView {
+		t.Helper()
+		var view messageListingView
+		require.NoError(t, json.Unmarshal(call(http.MethodGet, path, "", nil, http.StatusOK), &view))
+		require.NotNil(t, view.Draft)
+		require.NotNil(t, view.Channel)
+		return view
+	}
+	require.Equal(t, submission.ExecutionOutcomeUnknown, read().Channel.Activation)
+	f.shop.revealActivation = true
+	require.True(t, read().Channel.CanContinue)
+	call(http.MethodPost, path+"/continue-publication", "", nil, http.StatusOK)
+	require.Equal(t, submission.ExecutionOutcomeUnknown, read().Channel.Publication)
+	f.shop.revealPublication = true
+	reopened := titleListingSourceMessage(t, server, conversation, item)
+	require.Equal(t, source.ID, reopened.ID)
+	require.True(t, reopened.ListingBound)
+	receipt := read()
+	require.True(t, receipt.Channel.Published)
+	require.Equal(t, processed.ResultReference, receipt.Draft.ReceiptID)
+	require.Equal(t, processed.ResultReference, receipt.Channel.ReceiptID)
+	require.Equal(t, channelPreview.ProductID, receipt.Channel.ProductID)
+	require.Equal(t, channelPreview.PublicationID, receipt.Channel.PublicationID)
+	call(http.MethodPost, path+"/publish", publishKey, confirmation, http.StatusOK)
+	require.Equal(t, []int{1, 1, 1}, []int{f.shop.drafts, f.shop.activates, f.shop.publishes})
+	var kinds []string
+	require.NoError(t, f.ownerDB.Table("listing_submission_official_receipts").Where("organization_id=?", "B").Pluck("kind", &kinds).Error)
+	require.ElementsMatch(t, []string{"publish", submission.ShopifyActivateKind, submission.ShopifyChannelKind}, kinds)
+}
+
+type titleListingAuth struct{ scope collection.Scope }
+
+func (a titleListingAuth) Authorize(context.Context, string) (collection.Scope, error) {
+	return a.scope, nil
+}
+func (a titleListingAuth) AuthorizeExecution(_ context.Context, scope collection.Scope, _ string) error {
+	if scope != a.scope {
+		return collection.ErrForbidden
+	}
+	return nil
+}
+
+type titleListingStore struct {
+	mu                                                     sync.Mutex
+	binding                                                storecenter.ProductMerchantBinding
+	window                                                 storeapp.ShopifyChannelWindow
+	observedDraft                                          shopify.Draft
+	drafts, activates, publishes                           int
+	active, published, revealActivation, revealPublication bool
+}
+
+func (s *titleListingStore) Binding(context.Context, collection.Scope, string, string) (storecenter.ProductMerchantBinding, error) {
+	return s.binding, nil
+}
+func (s *titleListingStore) ShopifyPlanDomain(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (string, error) {
+	return "example.myshopify.com", nil
+}
+func (s *titleListingStore) VerifyDraftWrite(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (listingapp.ShopifyDraftWriter, error) {
+	return s, nil
+}
+func (s *titleListingStore) StartDeadline() time.Time { return time.Now().Add(5 * time.Second) }
+func (s *titleListingStore) Create(_ context.Context, draft shopify.Draft) (shopify.ProductObservation, error) {
+	s.observedDraft = draft
+	s.drafts++
+	return shopify.ProductObservation{ID: "gid://shopify/Product/55", Status: "DRAFT"}, nil
+}
+func (s *titleListingStore) Channel(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding) (storeapp.ShopifyChannelWindow, error) {
+	return s.window, nil
+}
+func (s *titleListingStore) Preview(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string) (storeapp.ShopifyChannelWindow, wire.ChannelPublicationObservation, error) {
+	return s.window, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil
+}
+func (s *titleListingStore) VerifyWrite(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string, window storeapp.ShopifyChannelWindow) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
+	if product != "gid://shopify/Product/55" || window.Channel.PublicationID != s.window.Channel.PublicationID || window.Channel.ChannelID != s.window.Channel.ChannelID {
+		return nil, wire.ChannelPublicationObservation{}, errors.New("unexpected isolated shop publication target")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil
+}
+func (s *titleListingStore) Activate(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.activates++
+	s.active = true
+	return errors.New("activation response lost")
+}
+func (s *titleListingStore) Publish(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.publishes++
+	s.published = true
+	return errors.New("channel response lost")
+}
+func (s *titleListingStore) Read(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, channel wire.OnlineStorePublication) (wire.ChannelPublicationObservation, error) {
+	if product != "gid://shopify/Product/55" || channel.PublicationID != s.window.Channel.PublicationID || channel.ChannelID != s.window.Channel.ChannelID {
+		return wire.ChannelPublicationObservation{}, errors.New("unexpected isolated shop publication read")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return wire.ChannelPublicationObservation{ProductID: product, Active: s.active && s.revealActivation, Published: s.published && s.revealPublication}, nil
+}
+
+type titleListingUnused struct {
+	listingapp.ExecutionStore
+	record.TargetRuleReader
+	listingapp.ImageProbe
+}
+type titleListingAssets struct{}
+
+func (titleListingAssets) GetApprovedInventory(_ context.Context, scope asset.InventoryScope) (asset.ApprovedAssetInventory, error) {
+	return asset.ApprovedAssetInventory{Scope: scope, Assets: []asset.ApprovedAsset{}}, nil
+}
+
+func (a titleListingAuth) AuthorizeOperationExecution(_ context.Context, op preparation.Operation) error {
+	if op.Owner != a.scope {
+		return preparation.ErrForbidden
+	}
+	return nil
+}
+func (s *titleListingStore) ReadTargetMerchant(_ context.Context, scope collection.Scope, store string) (storecenter.ProductMerchantBinding, error) {
+	if scope.OrganizationID != s.binding.OrganizationID || store != s.binding.StoreID {
+		return storecenter.ProductMerchantBinding{}, preparation.ErrForbidden
+	}
+	return s.binding, nil
+}
+
+type titleListingOperationStarter struct{}
+
+func (*titleListingOperationStarter) Ensure(context.Context, string, string) error { return nil }
+
+func (s *titleListingStore) ShopifyTargetBinding(ctx context.Context, scope collection.Scope, store string) (storecenter.ProductMerchantBinding, error) {
+	return s.ReadTargetMerchant(ctx, scope, store)
+}
