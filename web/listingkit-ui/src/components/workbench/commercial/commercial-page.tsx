@@ -130,10 +130,11 @@ function PageFrame({
     "order-detail": "订单详情",
   };
   const title = titles[page];
+  const isOrderDetail = page === "order-detail";
   const breadcrumbs =
     page === "overview"
       ? [{ label: title }]
-      : page === "order-detail"
+      : isOrderDetail
         ? [
             { label: "套餐与权益", href: "/workbench/plans" },
             { label: "账单与订单", href: "/workbench/plans/orders" },
@@ -151,11 +152,13 @@ function PageFrame({
   };
   return (
     <ConsolePage
-      className={page === "overview" ? overviewStyles.alignedPage : `${styles.page} ${subpageStyles.page}`}
+      className={page === "overview"
+        ? overviewStyles.alignedPage
+        : isOrderDetail ? `${styles.page} ${subpageStyles.orderDetailPage}` : styles.page}
       title={title}
       breadcrumbs={breadcrumbs}
       description={descriptions[page]}
-      layout={page === "overview" ? "overview" : undefined}
+      layout={isOrderDetail ? undefined : "overview"}
       actions={actions}
     >
       {children}
