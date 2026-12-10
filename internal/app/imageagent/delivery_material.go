@@ -16,6 +16,7 @@ type DeliveryMaterials struct {
 	Publications      sourcing.PublicationReadStore
 	IdentifyOriginals func(catalog.PublishedSnapshot) []asset.SourceImage
 	Approvals         asset.ApprovalCommitReader
+	Inventory         asset.ImageSetInventoryReader
 	Candidates        asset.ImageCandidateSelectionReader
 	MethodUse         asset.ImageSelectionUseGuard
 	RunAdmission      asset.ImageSetMutationAdmission
@@ -91,6 +92,68 @@ func (r DeliveryMaterials) AcquireDeliveryWrite(ctx context.Context, source asse
 		return nil, asset.ErrSourceApprovalForbidden
 	}
 	return r.MethodUse.AcquireImageSetSelection(ctx, source, command)
+}
+
+func (r DeliveryMaterials) ReadReusableDeliveryMaterials(ctx context.Context, source asset.SourceSelection, basis asset.DeliveryReuseSource) ([]asset.DeliveryMaterial, error) {
+	switch basis {
+	case asset.DeliveryReuseOriginals:
+		return r.reusableOriginals(ctx, source)
+	case asset.DeliveryReuseApproved:
+		return r.reusableApproved(ctx, source)
+	default:
+		return nil, asset.ErrDeliveryInput
+	}
+}
+
+func (r DeliveryMaterials) reusableOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.DeliveryMaterial, error) {
+	shared, err := readOwnPublishedOriginals(ctx, r.Publications, func(published catalog.PublishedSnapshot) []asset.SourceImage {
+		published.Snapshot.Variants = nil
+		return r.IdentifyOriginals(published)
+	}, source)
+	if err != nil {
+		return nil, err
+	}
+	external := make(map[string]string, len(source.Images))
+	for _, image := range source.Images {
+		external[image.ID] = image.URL
+	}
+	var materials []asset.DeliveryMaterial
+	for _, image := range shared {
+		if (r.OwnedReference != nil && r.OwnedReference(ctx, source.ActorID, image.URL)) ||
+			(r.ExternalSource != nil && external[image.ID] == image.URL) {
+			materials = append(materials, asset.DeliveryMaterial{SourceID: image.ID})
+		}
+	}
+	return materials, nil
+}
+
+func (r DeliveryMaterials) reusableApproved(ctx context.Context, source asset.SourceSelection) ([]asset.DeliveryMaterial, error) {
+	if r.Inventory == nil || r.Approvals == nil || r.Generated == nil {
+		return nil, asset.ErrRepositoryUnavailable
+	}
+	scope := asset.InventoryScope{TenantID: source.TenantID, ProductKey: source.ProductKey, TargetPlatform: "product", SourceSnapshotVersion: source.EffectiveCatalogVersion}
+	inventory, err := r.Inventory.ReadImageSetInventory(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	if inventory.Scope != scope {
+		return nil, asset.ErrSourceApprovalForbidden
+	}
+	if inventory.ApprovalActionID == "" {
+		return nil, nil
+	}
+	images, err := ReadApprovedDeliveryImages(ctx, r.Approvals, source, inventory.ApprovalActionID)
+	if err != nil {
+		return nil, err
+	}
+	var materials []asset.DeliveryMaterial
+	for _, image := range images {
+		if image.Presentation != nil && (image.Presentation.Color != "" || image.Presentation.VariantID != "") {
+			continue
+		}
+		materials = append(materials, asset.DeliveryMaterial{ApprovalActionID: inventory.ApprovalActionID, AssetID: image.ID})
+	}
+	return materials, nil
 }
 
 func (r DeliveryMaterials) ReadDeliveryMaterial(ctx context.Context, source asset.SourceSelection, material asset.DeliveryMaterial) ([]byte, error) {

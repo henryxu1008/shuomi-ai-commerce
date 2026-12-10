@@ -2,10 +2,14 @@ import {cleanup,render,screen,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {OwnProductDetailPage} from "./own-product-detail-page";
-const state=vi.hoisted(()=>({read:vi.fn(),drafts:vi.fn(),context:{} as Record<string,unknown>}));
+const state=vi.hoisted(()=>({read:vi.fn(),drafts:vi.fn(),panel:vi.fn(),context:{} as Record<string,unknown>}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>state.context}));
 vi.mock("@/lib/api/product-collection",async original=>({...await original<object>(),readCollectionItem:state.read}));
 vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),listItemCompletionDrafts:state.drafts}));
+vi.mock("../acquisition/product-image-set-panel",()=>({ProductImageSetPanel:(props:unknown)=>{
+ state.panel(props);
+ return <div>原图片处理和审核</div>;
+}}));
 const itemId="550e8400-e29b-41d4-a716-446655440002";
 beforeEach(()=>{state.read.mockReset();state.drafts.mockResolvedValue({items:[],total:0});state.context={user:{id:"actor-a"},effectiveOrganization:{id:"org-a"},permissions:["workbench.collection.read","workbench.collection.manage"]}});
 afterEach(cleanup);
@@ -66,4 +70,26 @@ it("opens the exact variant thumbnail and keeps gallery navigation on the select
  await userEvent.click(screen.getByRole("button",{name:"查看RED图片2"}));await userEvent.click(screen.getByRole("button",{name:"下一张图片"}));
  expect(screen.getByRole("img",{name:"商品大图"})).toHaveAttribute("src",expect.stringContaining(encodeURIComponent(common)));
  expect(screen.getByRole("button",{name:"下一张图片"})).toBeDisabled();
+});
+
+
+it("opens the existing image review in product details only for the current saved product version",async()=>{
+ state.context.permissions=["workbench.collection.read","workbench.supply.read","workbench.supply.manage","listingkit.image_agent.read","listingkit.image_agent.write"];
+ const current={kind:"own",version:"2",publicationId:"version-2",productKey:"own-test"};
+ state.read.mockResolvedValue({item:{id:itemId,source:current},product:{title:"商品",variants:[],images:[]}});
+ const preparationId="650e8400-e29b-41d4-a716-446655440003";
+ const draft=(id:string,source:typeof current,title:string)=>({source:{id,preparationId,collectionItemId:itemId,source},content:{title},revision:1,createdAt:"2026-12-10"});
+ const old=draft("650e8400-e29b-41d4-a716-446655440004",{...current,version:"1",publicationId:"version-1"},"旧草稿");
+ const active=draft("650e8400-e29b-41d4-a716-446655440005",current,"当前草稿");
+ state.drafts.mockResolvedValue({items:[old,active],total:2});
+ const view=render(<OwnProductDetailPage itemId={itemId} completionAvailable/>);
+ const action=await screen.findByRole("button",{name:"整理商品图片"});
+ expect(within(screen.getByRole("row",{name:/旧草稿/})).queryByRole("button",{name:"整理商品图片"})).not.toBeInTheDocument();
+ expect(screen.queryByText("原图片处理和审核")).not.toBeInTheDocument();
+ await userEvent.click(action);
+ expect(within(screen.getByRole("region",{name:"整理商品图片"})).getByText("原图片处理和审核")).toBeVisible();
+ expect(state.panel).toHaveBeenLastCalledWith({kind:"supply",ownProduct:true,guidedReuse:true,contextId:active.source.id,translationItemId:itemId});
+ state.context.permissions=["workbench.collection.read","workbench.supply.read"];
+ view.rerender(<OwnProductDetailPage itemId={itemId} completionAvailable/>);
+ expect(screen.queryByRole("region",{name:"整理商品图片"})).not.toBeInTheDocument();
 });

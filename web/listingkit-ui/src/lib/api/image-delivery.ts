@@ -2,8 +2,8 @@ import { ImageSetError, imageSetBase, imageSetRequest, type ImageSetScope } from
 import { readBoundedStrictJSON } from "./strict-json-response";
 import {
   deliveryArchiveLimitFor, deliveryDigest, deliveryFileLimit, deliveryPreviewSchema, deliveryReceiptSchema,
-  deliveryResponseSpec,
-  type DeliveryConfirm, type DeliveryReceipt, type DeliverySource,
+  deliveryResponseSpec, deliveryReusePlanSchema,
+  type DeliveryConfirm, type DeliveryReceipt, type DeliveryReuseRequest, type DeliverySource,
 } from "../contracts/image-delivery";
 import { isAcquisitionUUID } from "../contracts/product-acquisition";
 import type { z } from "zod";
@@ -13,6 +13,15 @@ function query(source: DeliverySource) {
     publicationId: source.publicationId, originalVersion: source.originalVersion,
     effectiveVersion: source.effectiveVersion, ...source.applyReceiptId ? { applyReceiptId: source.applyReceiptId } : {},
   }).toString();
+}
+
+export async function planReusableDelivery(scope: ImageSetScope, body: DeliveryReuseRequest, signal: AbortSignal) {
+  const plan = await imageSetRequest(scope, "delivery-plan", deliveryReusePlanSchema, { body, signal });
+  if (plan.requested !== body.count ||
+      !plan.slots.every(({ material }) => body.basis === "originals" ? "sourceId" in material : "assetId" in material)) {
+    throw new ImageSetError("INVALID_UPSTREAM_RESPONSE", 502);
+  }
+  return plan;
 }
 
 export function confirmDelivery(scope: ImageSetScope, body: DeliveryConfirm, signal: AbortSignal) {

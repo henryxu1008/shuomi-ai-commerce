@@ -10,11 +10,11 @@ export function imageSetBase(scope:ImageSetScope){
  return scope.kind==="acquisition"?`/api/workbench/sourcing/1688/acquisitions/${scope.contextId}/images`:`/api/workbench/supply-preparations/sources/${scope.contextId}/images`;
 }
 export async function imageSetRequest<T>(scope:ImageSetScope,action:ImageSetRoute,schema:z.ZodType<T>,options:{runId?:string;requestKey?:string;body?:unknown;signal?:AbortSignal;query?:string;approvalId?:string;deliveryActionId?:string}={}):Promise<T>{
- const method=imageSetMethods[action],mutation=method==="POST"&&action!=="preview"&&action!=="requirements";
+ const method=imageSetMethods[action],mutation=method==="POST"&&action!=="preview"&&action!=="delivery-plan"&&action!=="requirements";
  let path=imageSetBase(scope);
  if(action.startsWith("delivery-")) {
   if(scope.kind!=="supply")throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
-  if(action==="delivery-confirm")path+="/delivery/confirm";
+  if(action==="delivery-plan"||action==="delivery-confirm")path+="/delivery/"+action.slice(9);
   else if(action==="delivery-status"||action==="delivery-close") {
    if(!isAcquisitionUUID(options.deliveryActionId??""))throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
    path+="/delivery/actions/"+options.deliveryActionId+(action==="delivery-close"?"/close":"");

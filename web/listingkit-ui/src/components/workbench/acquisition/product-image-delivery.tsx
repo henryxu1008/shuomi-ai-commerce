@@ -6,10 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ImageSetError, type ImageSetScope } from "@/lib/api/product-image-set";
-import { closeDelivery, confirmDelivery, downloadDelivery, previewDeliveryImage, readDelivery } from "@/lib/api/image-delivery";
+import { closeDelivery, confirmDelivery, downloadDelivery, planReusableDelivery, previewDeliveryImage, readDelivery } from "@/lib/api/image-delivery";
 import {
   deliveryBatchMaxFiles, deliveryBatchSpec, deliveryConfirmSchema,
-  type DeliveryAvailability, type DeliveryConfirm, type DeliveryReceipt, type DeliverySlot, type DeliverySource,
+  type DeliveryAvailability, type DeliveryConfirm, type DeliveryReceipt, type DeliveryReuseRequest, type DeliverySlot, type DeliverySource,
 } from "@/lib/contracts/image-delivery";
 
 type MaterialOption = {
@@ -22,6 +22,7 @@ type MaterialOption = {
 };
 type SlotDraft = { id: number; material: string; operation: "direct" | "pad" | "crop"; x: string; y: string; side: string; task: string };
 type Preview = { url: string; digest: string; bytes: number };
+type DeliverySelectionBody = { source: DeliverySource; slots: DeliverySlot[]; spec?: typeof deliveryBatchSpec };
 
 const slots = ["主图", "使用场景", "细节特写"];
 const errors: Record<string,string> = {
@@ -44,15 +45,21 @@ function blankSlot(id: number): SlotDraft {
   return { id, material: "", operation: "direct", x: "0", y: "0", side: "", task: "" };
 }
 
-export function ProductImageDelivery({ scope, source, spec, canWrite, materials, tasks, onGeneration }: {
+export function ProductImageDelivery({ scope, source, spec, canWrite, materials, tasks, onGeneration, guidedReuse = false }: {
   scope: ImageSetScope;
   source: DeliverySource;
   spec: DeliveryAvailability;
   canWrite: boolean;
   materials: MaterialOption[];
   tasks: { id: string; label: string }[];
+  guidedReuse?: boolean;
   onGeneration: (taskIds: string[]) => void;
 }) {
+  const [manual, setManual] = useState(false);
+  const [goalCount, setGoalCount] = useState("");
+  const [basis, setBasis] = useState<DeliveryReuseRequest["basis"]>("originals");
+  const [requestedCount, setRequestedCount] = useState<number>();
+  const guided = guidedReuse && Boolean(spec.batchSpec) && !manual;
   const [batch, setBatch] = useState(false);
   const [templateDraft, setTemplateDraft] = useState<SlotDraft[]>(() => slots.map((_, index) => blankSlot(index)));
   const [batchDraft, setBatchDraft] = useState<SlotDraft[]>(() => [blankSlot(3)]);
@@ -168,31 +175,68 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const awaiting = receipt && ["ready", "closed", "quota_rejected"].includes(receipt.state) ? undefined : request;
   const names = batch ? draft.map((_, index) => `第 ${index + 1} 张`) : slots;
   const completeSelection = selection.length > 0 && selection.length === draft.length;
-  const selectionBody = batch ? { source, slots: selection, spec: deliveryBatchSpec } : { source, slots: selection };
+  const selectionBody: DeliverySelectionBody = { source, slots: selection, ...(batch ? { spec: deliveryBatchSpec } : {}) };
   const batchReceipt = receipt?.manifest?.spec === deliveryBatchSpec;
+  const reviewedCount = previews.length;
+  const partialReview = requestedCount !== undefined && reviewedCount < requestedCount;
   const deliveredImages = batchReceipt ? `${receipt.manifest.files.length} 张图片` : "三张图片";
 
+  async function previewSelection(body: DeliverySelectionBody, labels: string[], signal: AbortSignal) {
+    clearPreview();
+    const next: Preview[] = [];
+    for (let i = 0; i < body.slots.length; i++) {
+      try {
+        const image = await previewDeliveryImage(scope, { ...body, slot: i }, signal);
+        signal.throwIfAborted();
+        const url = URL.createObjectURL(image.blob);
+        previewURLs.current.push(url);
+        next.push({ url, digest: image.digest, bytes: image.blob.size });
+      } catch (cause) {
+        clearPreview();
+        if (signal.aborted) throw cause;
+        const detail = cause instanceof ImageSetError ? errors[cause.code] : undefined;
+        setError(labels[i] + " · " + (detail ?? "图片预览暂不可用。"));
+        return;
+      }
+    }
+    setPreviews(next);
+  }
+
   function prepare() {
+    void execute((signal) => previewSelection(selectionBody, names, signal));
+  }
+
+  function prepareExisting(count: number) {
     void execute(async (signal) => {
       clearPreview();
-      const next: Preview[] = [];
-      for (let i = 0; i < selection.length; i++) {
-        try {
-          const image = await previewDeliveryImage(scope, { ...selectionBody, slot: i }, signal);
-          signal.throwIfAborted();
-          const url = URL.createObjectURL(image.blob);
-          previewURLs.current.push(url);
-          next.push({ url, digest: image.digest, bytes: image.blob.size });
-        } catch (cause) {
-          clearPreview();
-          if (signal.aborted) throw cause;
-          const detail = cause instanceof ImageSetError ? errors[cause.code] : undefined;
-          setError(names[i] + " · " + (detail ?? "图片预览暂不可用。"));
-          return;
-        }
+      setRequestedCount(undefined);
+      setBatchDraft([]);
+      const plan = await planReusableDelivery(scope, { source, basis, count }, signal);
+      signal.throwIfAborted();
+      const matched = plan.slots.map(({ material }) => materials.find((item) =>
+        "sourceId" in material
+          ? "sourceId" in item.material && item.material.sourceId === material.sourceId
+          : "assetId" in material && "assetId" in item.material && item.material.assetId === material.assetId &&
+            item.material.approvalActionId === material.approvalActionId));
+      if (matched.some((item) => item === undefined)) {
+        setError("商品素材已变化。请刷新后重新准备图片。");
+        return;
       }
-      setPreviews(next);
+      setRequestedCount(plan.requested);
+      setBatch(true);
+      setBatchDraft(matched.map((item) => ({ ...blankSlot(nextSlot.current++), material: item!.id, operation: "pad" })));
+      if (plan.slots.length) {
+        await previewSelection({ source, spec: deliveryBatchSpec, slots: plan.slots }, matched.map((_, index) => `第 ${index + 1} 张`), signal);
+      }
     });
+  }
+
+  function switchToManual() {
+    clearPreview();
+    setRequestedCount(undefined);
+    setError("");
+    setBatchDraft((current) => current.length > 0 ? current : [blankSlot(nextSlot.current++)]);
+    setManual(true);
   }
 
   function confirm() {
@@ -227,6 +271,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     localStorage.removeItem(storageKey);
     setRequest(undefined);
     setReceipt(undefined);
+    setRequestedCount(undefined);
     clearPreview();
     setError("");
   }
@@ -236,7 +281,40 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       <h3 className="font-semibold">准备下载图片</h3>
       <p className="text-sm text-muted-foreground">{spec.width} × {spec.height} PNG，每张最多 {spec.maxBytes / (1024 * 1024)} MiB</p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {canWrite && !request && !receipt && (spec.batchSpec || batch) && (
+      {guided && canWrite && !request && !receipt && <>
+        {requestedCount === undefined && <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+          event.preventDefault();
+          const count = Number(goalCount);
+          if (!busy && Number.isInteger(count) && count >= 1 && count <= deliveryBatchMaxFiles) prepareExisting(count);
+        }}>
+          <label className="grid max-w-40 gap-1 text-sm">图片张数
+            <Input type="number" required min={1} max={deliveryBatchMaxFiles} step={1} value={goalCount} onChange={(event) => setGoalCount(event.target.value)} disabled={busy} />
+          </label>
+          <label className="grid gap-1 text-sm">整理哪些图片
+            <Select value={basis} disabled={busy} onChange={(event) => setBasis(event.target.value as typeof basis)}>
+              <option value="originals">按商品原图顺序</option>
+              <option value="approved">使用已保存的成图</option>
+            </Select>
+          </label>
+          <Button type="submit" disabled={busy || !goalCount}>同意并准备已有图片</Button>
+          <p className="w-full text-sm text-muted-foreground">仅整理当前商品的已有图片，沿用现有画面，不生成图片或扣 AI 点。</p>
+        </form>}
+        {requestedCount !== undefined && <p role="status" className="text-sm">
+          目标 {requestedCount} 张，{reviewedCount} 张可审核。{partialReview && (reviewedCount > 0
+            ? "可以先审核并下载现有图片。其余图片尚未准备好。"
+            : draft.length === 0 ? "当前没有符合这个选择的图片。" : "已有素材的预览还未完成。")}
+        </p>}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="ghost" disabled={busy} onClick={switchToManual}>手动选图</Button>
+          {requestedCount !== undefined && <Button variant="ghost" disabled={busy} onClick={() => {
+            clearPreview();
+            setRequestedCount(undefined);
+            setBatchDraft([]);
+            setError("");
+          }}>调整交付要求</Button>}
+        </div>
+      </>}
+      {!guided && canWrite && !request && !receipt && (spec.batchSpec || batch) && (
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" disabled={busy} onClick={changeMode}>{batch ? "使用三图模板" : "自选图片"}</Button>
           {batch && <>
@@ -248,13 +326,13 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           </>}
         </div>
       )}
-      {canWrite && !receipt && <div className="grid gap-4 lg:grid-cols-3">
+      {canWrite && !receipt && (!guided || requestedCount !== undefined) && <div className="grid gap-4 lg:grid-cols-3">
         {draft.map((row, index) => {
           const name = names[index];
           const chosen = materials.find((item) => item.id === row.material);
           return <fieldset key={row.id} disabled={!editable} className="min-w-0 space-y-2 rounded-md border p-3">
             <legend className="px-1 text-sm font-medium">{name}</legend>
-            <label className="block text-sm">素材
+            {!guided && <label className="block text-sm">素材
               <Select value={row.material} onChange={(e) => {
                 const option = materials.find((item) => item.id === e.target.value);
                 update(index, { material: e.target.value, operation: option?.width === spec.width && option.height === spec.height ? "direct" : "pad",
@@ -264,20 +342,20 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
                 {materials.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                 {!batch && <option value="generate">生成图片</option>}
               </Select>
-            </label>
-            {row.material === "generate" && <label className="block text-sm">要生成的画面
+            </label>}
+            {!guided && row.material === "generate" && <label className="block text-sm">要生成的画面
               <Select value={row.task} onChange={(e) => update(index, { task: e.target.value })}>
                 <option value="">选择模板中的画面</option>
                 {tasks.map((task) => <option key={task.id} value={task.id}>{task.label}</option>)}
               </Select>
             </label>}
             {chosen && <>
-              <label className="block text-sm">处理方式
+              {!guided && <label className="block text-sm">处理方式
                 <Select value={row.operation} onChange={(e) => update(index, { operation: e.target.value as SlotDraft["operation"] })}>
                   <option value="direct">直接使用</option><option value="pad">保留整张，补边</option><option value="crop">裁切</option>
                 </Select>
-              </label>
-              {row.operation === "crop" && <div className="grid grid-cols-3 gap-2">
+              </label>}
+              {!guided && row.operation === "crop" && <div className="grid grid-cols-3 gap-2">
                 {([["x", "左侧"], ["y", "上方"], ["side", "裁切边长"]] as const).map(([field, label]) =>
                   <label key={field} className="text-xs">{label}
                     <Input type="number" inputMode="numeric" min={field === "side" ? spec.width : 0} max={4096} value={row[field]} onChange={(e) => update(index, { [field]: e.target.value })}/>
@@ -294,7 +372,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
                 </figure>}
               </div>
             </>}
-            {batch && <div className="flex flex-wrap gap-1">
+            {!guided && batch && <div className="flex flex-wrap gap-1">
               <Button variant="outline" size="sm" aria-label={`上移第 ${index + 1} 张`} disabled={index === 0} onClick={() => move(index, index - 1)}>上移</Button>
               <Button variant="outline" size="sm" aria-label={`下移第 ${index + 1} 张`} disabled={index === draft.length - 1} onClick={() => move(index, index + 1)}>下移</Button>
               <Button variant="ghost" size="sm" aria-label={`移除第 ${index + 1} 张`} disabled={draft.length === 1} onClick={() => editDraft((current) => current.filter((item) => item.id !== row.id))}>移除</Button>
@@ -315,7 +393,12 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       {receipt?.state === "closed" && <p role="status" className="text-sm">已取消这次确认。</p>}
       {(awaiting || receipt?.state === "pending" || receipt?.state === "closing") && <p role="status" className="text-sm">这次确认的结果待核实。</p>}
       <div className="flex flex-wrap gap-2">
-        {!request && !receipt && canWrite && (missing.length
+        {!request && !receipt && canWrite && guided && requestedCount !== undefined && completeSelection && (
+          reviewedCount === draft.length
+            ? <Button disabled={!editable} onClick={confirm}>{partialReview ? `确认仅交付这 ${reviewedCount} 张` : "确认并准备下载"}</Button>
+            : <Button disabled={busy} onClick={prepare}>继续准备预览</Button>
+        )}
+        {!request && !receipt && canWrite && !guided && (missing.length
           ? <Button disabled={busy || (tasks.length > 0 && !generationReady)} onClick={() => onGeneration(generationReady ? selectedTasks : [])}>{tasks.length ? "继续准备所选画面" : "选择生成模板"}</Button>
           : completeSelection && previews.length === draft.length
             ? <Button disabled={!editable} onClick={confirm}>确认交付文件</Button>

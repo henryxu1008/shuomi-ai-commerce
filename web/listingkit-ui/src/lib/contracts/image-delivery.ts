@@ -66,6 +66,21 @@ const deliverySlotSchema = z.strictObject({
   ]),
 });
 
+const reuseCount = z.number().int().min(1).max(deliveryBatchMaxFiles);
+export const deliveryReuseRequestSchema = z.strictObject({
+  source: deliverySourceSchema,
+  basis: z.enum(["originals", "approved"]),
+  count: reuseCount,
+});
+export const deliveryReusePlanSchema = z.strictObject({
+  contextId: uuid,
+  requested: reuseCount,
+  slots: z.array(deliverySlotSchema).max(deliveryBatchMaxFiles),
+}).refine(({ requested, slots }) => slots.length <= requested && slots.every(
+  ({ material, edit }) => !("candidate" in material) && edit.operation === "pad",
+));
+export type DeliveryReuseRequest = z.infer<typeof deliveryReuseRequestSchema>;
+
 const deliveryTemplateSelection = z.strictObject({
   source: deliverySourceSchema,
   slots: z.array(deliverySlotSchema).length(3),
@@ -110,13 +125,13 @@ export const deliveryReceiptSchema = z.strictObject({
   ]),
 });
 
-export const deliveryRoutes = ["delivery-preview", "delivery-confirm", "delivery-status", "delivery-download", "delivery-close"] as const;
+export const deliveryRoutes = ["delivery-plan", "delivery-preview", "delivery-confirm", "delivery-status", "delivery-download", "delivery-close"] as const;
 type DeliveryRoute = (typeof deliveryRoutes)[number];
 
 export function imageDeliveryPath(path: string[], action: DeliveryRoute) {
   if (path[0] !== "supply-preparations" || path[1] !== "sources" || !isAcquisitionUUID(path[2] ?? "") ||
       path[3] !== "images" || path[4] !== "delivery") return null;
-  if (action === "delivery-preview" || action === "delivery-confirm") {
+  if (action === "delivery-plan" || action === "delivery-preview" || action === "delivery-confirm") {
     return path.length === 6 && path[5] === action.slice(9) ? path.join("/") : null;
   }
   if (path[5] !== "actions" || !isAcquisitionUUID(path[6] ?? "")) return null;

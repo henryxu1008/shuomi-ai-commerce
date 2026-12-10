@@ -325,6 +325,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 			materials.Candidates, materials.MethodUse = candidates, candidates
 			materials.RunAdmission = imageSelectionModeAdmission(repository, configuration)
 			materials.Generated = generatedMaterials.Read
+			materials.Inventory = inventories
 			delivery.Materials = materials
 		}
 		images := listingapp.NewPublicImageProbe()

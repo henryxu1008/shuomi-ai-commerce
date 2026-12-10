@@ -4,6 +4,7 @@ import { ProductImageDelivery } from "./product-image-delivery";
 
 const api = vi.hoisted(() => ({
   previewDeliveryImage: vi.fn(),
+  planReusableDelivery: vi.fn(),
   confirmDelivery: vi.fn(),
   readDelivery: vi.fn(),
   downloadDelivery: vi.fn(),
@@ -92,3 +93,43 @@ it("orders a batch by keyboard controls and invalidates an earlier preview", asy
     spec: batchSpec, slots: [{material: {sourceId: "b"}}, {material: {sourceId: "a"}}],
   });
 });
+
+
+it.each([{ count: 2, expected: 2 }, { count: 5, expected: 4 }])(
+  "starts a guided delivery for $count images and reviews the $expected available images once",
+  async ({ count, expected }) => {
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL() { return "blob:guided-delivery-preview"; }
+      static revokeObjectURL() {}
+    });
+    const batchSpec = "product-image-square-png-batch-v2";
+    const scope = { kind: "supply" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
+    const source = { publicationId: "published", originalVersion: "2", effectiveVersion: "2" };
+    const materials = ["a", "b", "c", "d"].map((id) => ({ id, label: id, url: "https://example.test/photo.png", material: { sourceId: id } }));
+    const selected = materials.slice(0, expected).map(({ material }) => ({ material, edit: { operation: "pad" } }));
+    api.planReusableDelivery.mockResolvedValue({ contextId: scope.contextId, requested: count, slots: selected });
+    api.previewDeliveryImage.mockImplementation(async (_scope, { slot }) =>
+      ({ blob: new Blob(["fixture"]), digest: String(slot + 1).repeat(64) }));
+    api.confirmDelivery.mockImplementation(async (_scope, request) => ({
+      actionId: request.actionId, state: "ready", manifest: { spec: batchSpec, files: request.slots },
+    }));
+    const onGeneration = vi.fn();
+    render(<ProductImageDelivery
+      scope={scope} source={source}
+      spec={{ spec: "product-image-square-png-v1", batchSpec, width: 1024, height: 1024, maxBytes: 3145728, writeEnabled: true, approved: [] }}
+      canWrite guidedReuse tasks={[]} materials={materials} onGeneration={onGeneration} />);
+    expect(screen.queryByRole("combobox", { name: "素材" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("spinbutton", { name: "图片张数" }), { target: { value: String(count) } });
+    fireEvent.click(screen.getByRole("button", { name: "同意并准备已有图片" }));
+    const confirm = await screen.findByRole("button", { name: count === expected ? "确认并准备下载" : `确认仅交付这 ${expected} 张` });
+    expect(screen.getByText(new RegExp(`目标 ${count} 张，${expected} 张可审核`))).toBeVisible();
+    expect(screen.getAllByRole("img", { name: /交付预览/ })).toHaveLength(expected);
+    expect(api.planReusableDelivery).toHaveBeenCalledExactlyOnceWith(scope, { source, basis: "originals", count }, expect.any(AbortSignal));
+    expect(api.confirmDelivery).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    expect(await screen.findByRole("button", { name: `下载 ${expected} 张图片` })).toBeVisible();
+    expect(api.confirmDelivery).toHaveBeenCalledTimes(1);
+    expect(api.confirmDelivery.mock.calls[0][1].slots).toEqual(selected);
+    expect(onGeneration).not.toHaveBeenCalled();
+  },
+);

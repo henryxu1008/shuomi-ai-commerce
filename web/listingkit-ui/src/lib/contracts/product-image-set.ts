@@ -1,5 +1,5 @@
 import {z} from "zod";
-import {deliveryAvailabilitySchema,deliveryConfirmSchema,deliveryPreviewSchema,deliveryReceiptSchema,deliveryRoutes,deliverySourceSchema,imageDeliveryPath} from "./image-delivery";
+import {deliveryAvailabilitySchema,deliveryConfirmSchema,deliveryPreviewSchema,deliveryReceiptSchema,deliveryReusePlanSchema,deliveryReuseRequestSchema,deliveryRoutes,deliverySourceSchema,imageDeliveryPath} from "./image-delivery";
 import {aiPointUnit,micropoints,positiveMicropoints,sumMicropoints} from "./ai-points";
 import {isAcquisitionUUID} from "./product-acquisition";
 import {imageSetTemplateSchema,imageTemplateSchema,imageTemplatesPageSchema} from "./image-set-configuration";
@@ -90,7 +90,7 @@ export const imageMemberTemplatesSchema=memberContext.extend(imageTemplatesPageS
 export const imageMemberDefaultTemplateSchema=memberContext.extend({template:imageTemplateSchema.nullable()}).refine(value=>!value.template||value.template.lifecycle==="ACTIVE"&&value.template.targetPlatform==="product");
 export const imageSetRoutes=[...imageMemberReadRoutes,"model-options","sources","originals","recent","requirements","verify-prepare","prepare","read","inventory","approval","confirm","regenerate","preview","approve","cancel","recover","resume","restart",...deliveryRoutes] as const;
 export type ImageSetRoute=typeof imageSetRoutes[number];
-export const imageSetMethods:Record<ImageSetRoute,"GET"|"POST">={"member-settings":"GET","member-templates":"GET","member-default-template":"GET","model-options":"GET",sources:"GET",originals:"GET",recent:"GET",requirements:"POST","verify-prepare":"GET",prepare:"POST",read:"GET",inventory:"GET",approval:"GET",confirm:"POST",regenerate:"POST",preview:"POST",approve:"POST",cancel:"POST",recover:"POST",resume:"POST",restart:"POST","delivery-preview":"POST","delivery-confirm":"POST","delivery-status":"GET","delivery-download":"GET","delivery-close":"POST"};
+export const imageSetMethods:Record<ImageSetRoute,"GET"|"POST">={"member-settings":"GET","member-templates":"GET","member-default-template":"GET","model-options":"GET",sources:"GET",originals:"GET",recent:"GET",requirements:"POST","verify-prepare":"GET",prepare:"POST",read:"GET",inventory:"GET",approval:"GET",confirm:"POST",regenerate:"POST",preview:"POST",approve:"POST",cancel:"POST",recover:"POST",resume:"POST",restart:"POST","delivery-plan":"POST","delivery-preview":"POST","delivery-confirm":"POST","delivery-status":"GET","delivery-download":"GET","delivery-close":"POST"};
 export function imageSetPath(path:string[],action:ImageSetRoute):string|null {
  const delivery=deliveryRoutes.find(route=>route===action);
  if(delivery)return imageDeliveryPath(path,delivery);
@@ -103,6 +103,7 @@ export function imageSetPath(path:string[],action:ImageSetRoute):string|null {
  return match?path.join("/"):null;
 }
 export function imageSetRequestSchema(action:ImageSetRoute):z.ZodType {
+ if(action==="delivery-plan")return deliveryReuseRequestSchema;
  if(action==="delivery-preview")return deliveryPreviewSchema;
  if(action==="delivery-confirm")return deliveryConfirmSchema;
  if(action==="delivery-close")return z.strictObject({source:deliverySourceSchema});
@@ -118,6 +119,7 @@ export function imageSetRequestSchema(action:ImageSetRoute):z.ZodType {
  return z.never();
 }
 export function imageSetResponseSchema(action:ImageSetRoute):z.ZodType {
+ if(action==="delivery-plan")return deliveryReusePlanSchema;
  if(action==="delivery-status"||action==="delivery-confirm"||action==="delivery-close")return deliveryReceiptSchema;
  if(action==="delivery-preview"||action==="delivery-download"||action==="originals")return z.never();
  if(action==="member-settings")return imageMemberSettingsSchema;
@@ -157,6 +159,7 @@ export function imageSetResponseMatches(action:ImageSetRoute,data:unknown,expect
  }
  if(action==="recent")return Array.isArray(value.items)&&value.items.every(item=>item.contextKind===expected.kind&&item.contextId===expected.contextId);
  if(action==="approval")return value.actionId===expected.approvalId;
+ if(action==="delivery-plan")return expected.kind==="supply"&&value.contextId===expected.contextId;
  if(action.startsWith("delivery-"))return !!expected.deliveryActionId&&value.actionId===expected.deliveryActionId;
  if("runId" in value&&!["prepare","regenerate","verify-prepare"].includes(action)&&value.runId!==expected.runId)return false;
  if("plan" in value){

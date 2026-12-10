@@ -50,6 +50,7 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 func (m fullImageModule) deliveryRoutes() []httproute.Descriptor {
 	var routes []httproute.Descriptor
 	for _, spec := range []struct{ method, path, name string }{
+		{http.MethodPost, "/delivery/plan", "delivery-plan"},
 		{http.MethodPost, "/delivery/preview", "delivery-preview"},
 		{http.MethodPost, "/delivery/confirm", "delivery-confirm"},
 		{http.MethodGet, "/delivery/actions/:action_id", "delivery-status"},
@@ -92,12 +93,14 @@ func (s deliverySourceBody) selection(contextID string) (asset.SourceSelectionRe
 }
 
 type deliveryRequestBody struct {
-	Spec           string               `json:"spec,omitempty"`
-	Source         deliverySourceBody   `json:"source"`
-	Slots          []asset.DeliverySlot `json:"slots,omitempty"`
-	PreviewDigests []string             `json:"previewDigests,omitempty"`
-	ActionID       string               `json:"actionId,omitempty"`
-	Slot           *int                 `json:"slot,omitempty"`
+	Spec           string                     `json:"spec,omitempty"`
+	Source         deliverySourceBody         `json:"source"`
+	Slots          []asset.DeliverySlot       `json:"slots,omitempty"`
+	PreviewDigests []string                   `json:"previewDigests,omitempty"`
+	ActionID       string                     `json:"actionId,omitempty"`
+	Slot           *int                       `json:"slot,omitempty"`
+	Basis          *asset.DeliveryReuseSource `json:"basis,omitempty"`
+	Count          *int                       `json:"count,omitempty"`
 }
 
 func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string) {
@@ -137,6 +140,10 @@ func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string
 		writeDeliveryError(c, err)
 		return
 	}
+	if action != "delivery-plan" && (body.Basis != nil || body.Count != nil) {
+		writeDeliveryError(c, asset.ErrDeliveryInput)
+		return
+	}
 	if c.Request.Method == http.MethodPost && action != "delivery-close" {
 		release, err := app.capacity.Acquire(ctx, 1)
 		if err != nil {
@@ -147,6 +154,17 @@ func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string
 	}
 	selection := asset.DeliverySelection{Source: source, Slots: body.Slots, Spec: body.Spec}
 	switch action {
+	case "delivery-plan":
+		if body.Basis == nil || body.Count == nil || body.Slot != nil || body.Spec != "" || body.ActionID != "" || body.Slots != nil || body.PreviewDigests != nil {
+			writeDeliveryError(c, asset.ErrDeliveryInput)
+			return
+		}
+		plan, err := app.delivery.PlanReuse(ctx, source, *body.Basis, *body.Count)
+		if err != nil {
+			writeDeliveryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"contextId": contextID, "requested": plan.Requested, "slots": plan.Slots})
 	case "delivery-preview":
 		if body.Slot == nil || body.ActionID != "" || len(body.PreviewDigests) != 0 {
 			writeDeliveryError(c, asset.ErrDeliveryInput)
