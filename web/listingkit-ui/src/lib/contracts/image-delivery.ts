@@ -149,7 +149,7 @@ export const deliveryTaskSchema = z.strictObject({
   contextId: uuid,
   source: deliverySourceSchema,
   plan: z.strictObject(deliveryReusePlanFields),
-  progress: z.enum(["planning", "generating", "attention", "ready", "reviewed"]).optional(),
+  progress: z.enum(["planning", "retry_ready", "generating", "attention", "ready", "reviewed"]).optional(),
   needsAttention: z.array(z.string().max(512)).max(14).optional(),
   delivery: deliveryReceiptSchema.optional(),
   reviewRecorded: z.boolean(),

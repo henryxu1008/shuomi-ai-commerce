@@ -119,6 +119,7 @@ func (s deliverySourceBody) selection(kind imageagent.ImageSourceContextKind, co
 }
 
 type deliveryRequestBody struct {
+	RetryPlanning  bool                                `json:"retryPlanning,omitempty"`
 	AcceptPartial  bool                                `json:"acceptPartial,omitempty"`
 	Consent        *aiworkbench.AutonomousImageConsent `json:"consent,omitempty"`
 	Spec           string                              `json:"spec,omitempty"`
@@ -182,6 +183,10 @@ func (m fullImageModule) handleDelivery(c *gin.Context, kind imageagent.ImageSou
 			return
 		}
 		defer release()
+	}
+	if body.RetryPlanning && action != "delivery-task-advance" {
+		writeDeliveryError(c, asset.ErrDeliveryInput)
+		return
 	}
 	selection := asset.DeliverySelection{Source: source, Slots: body.Slots, Spec: body.Spec}
 	switch action {

@@ -179,6 +179,7 @@ type ObservedUsage struct {
 }
 
 type GuardedClient struct {
+	addressBlocked                 atomic.Bool
 	Client                         *http.Client
 	cfg                            GuardConfig
 	endpoint                       *url.URL
@@ -373,6 +374,10 @@ func NewSingleSendHTTPTransport() *http.Transport {
 	return transport
 }
 
+func (g *GuardedClient) rejectedGRSaiBeforeDial() bool {
+	return g != nil && g.addressBlocked.Load()
+}
+
 func (g *GuardedClient) NetworkSends() int {
 	if g == nil || !g.sent.Load() {
 		return 0
@@ -448,6 +453,10 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	response, err := g.base.RoundTrip(req)
 	if err != nil {
 		diagnostic.emit(req.Context(), "transport", diagnosticErrorCategory(err))
+		if g.cfg.Adapter == AdapterGRSaiGenerateContent && errors.Is(err, errRegisteredAddressBlocked) {
+			g.addressBlocked.Store(true)
+			return nil, ErrNotDispatched
+		}
 		return nil, ErrOutcomeUnknown
 	}
 	if response == nil || response.Body == nil {

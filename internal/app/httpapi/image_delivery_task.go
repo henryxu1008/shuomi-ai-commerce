@@ -286,11 +286,11 @@ func (a *aiWorkbenchApplication) imageDeliveryTaskView(ctx context.Context, scop
 			view.State, view.Reason = aiworkbench.TaskPaused, "IMAGE_AUTONOMOUS_ATTENTION"
 			return view, nil
 		}
-		progress, _, _ := runtime.projectAutonomousImages(ctx, task, intent, false)
+		progress, _, _ := runtime.projectAutonomousImages(ctx, task, intent, false, false)
 		switch progress {
 		case "ready":
 			view.State = aiworkbench.TaskWaitingConfirmation
-		case "attention":
+		case "attention", "retry_ready":
 			view.State, view.Reason = aiworkbench.TaskPaused, "IMAGE_AUTONOMOUS_ATTENTION"
 		default:
 			view.State = aiworkbench.TaskRunning

@@ -36,3 +36,28 @@ func TestImagePlanningReceiptUsesFrozenOutputVersion(t *testing.T) {
 	require.True(t, receipt.ValidFor(task, evidenceIntent))
 	require.False(t, receipt.ValidFor(task, oldIntent))
 }
+
+func TestImagePlanningReceiptBindsOnlyItsOwnGRSaiContinuation(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	task := BusinessTask{ID: "b4853f16-562b-45af-b4f1-469eac4fecc9", ExecutionRequestDigest: digest}
+	other := "f42492f5-95e5-5ee7-b53b-3a981629a16e"
+	require.Equal(t, "6b9ce3d4-0264-5483-a379-71fd983392c7", ImagePlanningInvocationID(task.ID))
+	require.NotEqual(t, ImagePlanningInvocationID(task.ID), ImagePlanningRetryInvocationID(task.ID))
+	goals := []imageagent.ProductImageGoal{{
+		ID: "angle", Group: "carousel", Purpose: "product_identity",
+		VisibleRequirements: map[string]imageagent.ImageVisibleRequirement{
+			"angle": {Expected: "angled", Allowed: []string{"angled", "front"}},
+		},
+	}}
+	intent := ImageTaskIntent{Autonomous: &AutonomousImageExecution{Goals: goals, PlanningOutputVersion: imageagent.ProductImageObservationPlanVersion}}
+	receipt := ImagePlanningReceipt{Version: ImagePlanningReceiptVersion, InputHash: digest, IntentHash: digest,
+		Basis:               imageagent.ProductImagePlanningBasis{Goals: goals, Originals: []imageagent.PlanningOriginal{{ID: "source"}}},
+		SourceContentSHA256: []string{digest},
+		Output:              "{" + "\"observations\":[{\"sourceId\":\"source\",\"observed\":{\"angle\":\"angled\"}}]}",
+	}
+	require.True(t, receipt.ValidFor(task, intent))
+	receipt.InvocationID = ImagePlanningRetryInvocationID(task.ID)
+	require.True(t, receipt.ValidFor(task, intent))
+	receipt.InvocationID = ImagePlanningRetryInvocationID(other)
+	require.False(t, receipt.ValidFor(task, intent))
+}

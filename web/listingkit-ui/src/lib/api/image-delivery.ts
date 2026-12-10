@@ -46,9 +46,9 @@ export async function readDeliveryTask(scope: ImageSetScope, taskId: string, sou
     { query: query(source), signal, deliveryActionId: taskId }), source);
 }
 
-export async function advanceDeliveryTask(scope: ImageSetScope, taskId: string, source: DeliverySource, signal: AbortSignal) {
+export async function advanceDeliveryTask(scope: ImageSetScope, taskId: string, source: DeliverySource, signal: AbortSignal, retryPlanning = false) {
   return checkedDeliveryTask(await imageSetRequest(scope, "delivery-task-advance", deliveryTaskSchema,
-    { body: { source }, signal, deliveryActionId: taskId }), source);
+    { body: { source, ...(retryPlanning ? { retryPlanning: true } : {}) }, signal, deliveryActionId: taskId }), source);
 }
 
 export async function confirmDeliveryTask(scope: ImageSetScope, taskId: string, source: DeliverySource, signal: AbortSignal, previewDigests?: string[], acceptPartial?: boolean) {

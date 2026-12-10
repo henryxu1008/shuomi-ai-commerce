@@ -81,8 +81,8 @@ func (l *grsaiTrialLedger) AuthorizeEstimatedTextSend(_ context.Context, fact ai
 	return ErrNotDispatched
 }
 
-func TestGRSaiTrialExecutorPreservesKnownUsageAndStopsOverBudget(t *testing.T) {
-	for _, promptTokens := range []int{8069, 25000} {
+func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *testing.T) {
+	for _, promptTokens := range []int{-2, -1, 8069, 25000} {
 		t.Run(strconv.Itoa(promptTokens), func(t *testing.T) {
 			in := chatImageExecutionInput(t)
 			in.Operation, in.BusinessTaskID = aicapability.OperationProductImagePlanning, "trial-task"
@@ -122,6 +122,12 @@ func TestGRSaiTrialExecutorPreservesKnownUsageAndStopsOverBudget(t *testing.T) {
 				},
 				BaseTransport: googleTestTransport(func(req *http.Request) (*http.Response, error) {
 					sends++
+					switch promptTokens {
+					case -1:
+						return nil, errRegisteredAddressBlocked
+					case -2:
+						return nil, io.ErrUnexpectedEOF
+					}
 					raw := fmt.Sprintf("{\"responseId\":\"fixture-id\",\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"{}\"}]}}],\"usageMetadata\":{\"promptTokenCount\":%d,\"candidatesTokenCount\":215,\"totalTokenCount\":%d}}", promptTokens, promptTokens+215)
 					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(raw))}, nil
 				})}
@@ -129,9 +135,23 @@ func TestGRSaiTrialExecutorPreservesKnownUsageAndStopsOverBudget(t *testing.T) {
 				func(string) error { validations++; return nil },
 				func(context.Context) error { return nil }, func(context.Context) (func(), error) { return nil, nil })
 			require.Equal(t, 1, sends, "executor error: %v", err)
+			if promptTokens == -2 {
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Len(t, ledger.records, 1)
+				require.Zero(t, validations)
+				return
+			}
 			require.Len(t, ledger.records, 2)
 			require.Equal(t, ledger.records[0].InvocationID, ledger.records[1].InvocationID)
 			got := ledger.records[1]
+			if promptTokens == -1 {
+				require.ErrorIs(t, err, ErrNoDispatchReleased)
+				require.True(t, got.NotSent())
+				require.True(t, got.UsageKnown)
+				require.Empty(t, got.ProviderRequestID)
+				require.Zero(t, validations)
+				return
+			}
 			require.Equal(t, promptTokens, got.PromptTokens)
 			require.Equal(t, "fixture-id", got.ProviderRequestID)
 			if promptTokens > 16384 {

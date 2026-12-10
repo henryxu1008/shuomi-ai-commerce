@@ -240,3 +240,25 @@ it("authorizes one shared image budget and reviews original and generated images
   expect(api.confirmDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, taskId, source, expect.any(AbortSignal), digests);
   expect(manual).not.toHaveBeenCalled();
 });
+
+it("only requests a planning continuation after the customer explicitly continues the same task", async () => {
+  const scope = { kind: "own_product" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
+  const source = { publicationId: "publication", originalVersion: "2", effectiveVersion: "2" };
+  const taskId = "22222222-2222-4222-8222-222222222222";
+  const task = { taskId, source, contextId: scope.contextId, plan: { requested: 4, slots: [] }, reviewRecorded: false };
+  api.readDeliveryTask.mockResolvedValue({ ...task, progress: "retry_ready" });
+  api.advanceDeliveryTask.mockResolvedValue({ ...task, progress: "attention" });
+
+  render(<ProductImageDelivery scope={scope} source={source} initialImageTaskId={taskId} guidedReuse canWrite
+    materials={[]} tasks={[]} onGeneration={vi.fn()} spec={{
+      spec: "product-image-square-png-v1", batchSpec: "product-image-square-png-batch-v2",
+      width: 1024, height: 1024, maxBytes: 3145728, writeEnabled: true, approved: [],
+      taskSupported: true, taskStartSupported: true, autonomousSupported: true, autonomousMaxImages: 4,
+    }} />);
+
+  const retry = await screen.findByRole("button", { name: "继续检查原图" });
+  expect(api.advanceDeliveryTask).not.toHaveBeenCalled();
+  fireEvent.click(retry);
+  await waitFor(() => expect(api.advanceDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, taskId, source, expect.any(AbortSignal), true));
+  expect(api.startDeliveryTask).not.toHaveBeenCalled();
+});

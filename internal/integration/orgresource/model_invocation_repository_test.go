@@ -593,7 +593,7 @@ func syntheticUncachedUsage(input, output int64) *aicapability.BillableModelUsag
 }
 
 func TestGRSaiImageTrialUsesOriginalResourceAndCapsKnownOverage(t *testing.T) {
-	for _, promptTokens := range []int{8069, 25000} {
+	for _, promptTokens := range []int{0, 8069, 25000} {
 		t.Run(fmt.Sprint(promptTokens), func(t *testing.T) {
 			db, recorder, repo, _, fact := modelPointFixture(t, aicapability.OperationProductImagePlanning)
 			ctx := t.Context()
@@ -629,6 +629,24 @@ func TestGRSaiImageTrialUsesOriginalResourceAndCapsKnownOverage(t *testing.T) {
 			require.True(t, claimed)
 			require.NoError(t, recorder.ReserveAIInvocationUsage(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, 18432, fact.StartedAt))
 			require.NoError(t, repo.AuthorizeEstimatedTextSend(ctx, fact))
+			if promptTokens == 0 {
+				confirm := func(actor, task string) error {
+					return repo.ConfirmProductImagePlanningNoDispatchRelease(ctx, fact.TenantID, actor, fact.MemberID, task, fact.InvocationID)
+				}
+				require.ErrorIs(t, confirm(fact.UserID, fact.BusinessTaskID), orgresource.ErrInvalidOwnerProof)
+				fact.Outcome, fact.ErrorCode = aicapability.InvocationFailed, "rejected_before_dispatch"
+				fact.FinishedAt, fact.UsageKnown, fact.EstimatedCostKnown = fact.StartedAt.Add(time.Second), true, true
+				require.NoError(t, recorder.RecordInvocation(ctx, fact))
+				require.NoError(t, recorder.RecordInvocation(ctx, fact))
+				require.ErrorIs(t, confirm("other-actor", fact.BusinessTaskID), orgresource.ErrInvalidOwnerProof)
+				require.ErrorIs(t, confirm(fact.UserID, "other-task"), orgresource.ErrInvalidOwnerProof)
+				require.NoError(t, confirm(fact.UserID, fact.BusinessTaskID))
+				var bucket organizationResourceBucketRow
+				require.NoError(t, db.Take(&bucket).Error)
+				require.Zero(t, bucket.Reserved)
+				require.Zero(t, bucket.Consumed)
+				return
+			}
 			fact.Outcome, fact.UsageKnown, fact.EstimatedCostKnown = aicapability.InvocationSucceeded, true, true
 			fact.FinishedAt, fact.ProviderRequestID, fact.OutputHash = fact.StartedAt.Add(time.Second), "vendor-receipt", "output"
 			fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = promptTokens, 215, promptTokens+215

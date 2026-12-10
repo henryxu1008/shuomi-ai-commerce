@@ -512,7 +512,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			}
 		}()
 	}
-	if admissionErr != nil || guard.NetworkSends() == 0 {
+	if admissionErr != nil || guard.NetworkSends() == 0 || guard.rejectedGRSaiBeforeDial() {
 		diagnostic.emit(ctx, "handoff", "not_dispatched")
 		record.Outcome = aicapability.InvocationFailed
 		record.FinishedAt = time.Now().UTC()

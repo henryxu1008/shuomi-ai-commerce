@@ -270,8 +270,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     return () => { active = false; };
   }, [initialImageTaskId, manual, spec.taskSupported]);
 
-  function advanceAutonomous(taskId: string) {
-    void execute(async (signal) => showTask(await advanceDeliveryTask(scope, taskId, source, signal), signal));
+  function advanceAutonomous(taskId: string, retryPlanning = false) {
+    void execute(async (signal) => showTask(await advanceDeliveryTask(scope, taskId, source, signal, retryPlanning), signal));
   }
   const followAutonomous = useEffectEvent(advanceAutonomous);
   useEffect(() => {
@@ -454,6 +454,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
         <p role="status" className="text-sm">{autonomous.progress === "planning" ? "正在检查原图和本次用量。" :
           autonomous.progress === "generating" ? "正在准备缺少的图片。" : `目标 ${autonomous.plan.requested} 张，${reviewedCount} 张可审核。`}</p>
         {autonomous.needsAttention?.map((message, index) => <p key={message + index} className="text-sm text-muted-foreground">{message}</p>)}
+        {canWrite && imageTaskId && autonomous.progress === "retry_ready" &&
+          <Button disabled={busy} onClick={() => advanceAutonomous(imageTaskId, true)}>继续检查原图</Button>}
         {error && imageTaskId && (autonomous.progress === "planning" || autonomous.progress === "generating") &&
           <Button variant="outline" disabled={busy} onClick={() => advanceAutonomous(imageTaskId)}>继续核实任务</Button>}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

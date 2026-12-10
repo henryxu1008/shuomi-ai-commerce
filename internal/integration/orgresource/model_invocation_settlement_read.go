@@ -139,6 +139,21 @@ func (r *GormModelInvocationRepository) ConfirmModelInvocationSettlement(ctx con
 	return r.confirmModelPointFinalization(ctx, fact, state, points)
 }
 
+// ConfirmProductImagePlanningNoDispatchRelease binds the original task and
+// invocation to Resource's existing zero-consumption finalization.
+func (r *GormModelInvocationRepository) ConfirmProductImagePlanningNoDispatchRelease(ctx context.Context, org, actor, member, task, invocationID string) error {
+	fact, err := r.readFact(ctx, org, invocationID)
+	if err != nil {
+		return err
+	}
+	if !fact.NotSent() || fact.AgentRunID != "" || fact.BusinessTaskID != task || task == "" ||
+		fact.UserID != actor || fact.MemberID != member || fact.ProviderRequestID != "" ||
+		fact.TextEstimate.AllocationVersion != aicapability.ProductImageTrialAllocationV1 || !fact.TextEstimate.AllowsInvocation(fact) {
+		return orgresource.ErrInvalidOwnerProof
+	}
+	return r.confirmModelInvocationNoDispatchRelease(ctx, fact)
+}
+
 // ReadProductImagePlanningSettlement verifies the exact vision invocation and
 // its original point settlement. It does not release or reprice anything.
 func (r *GormModelInvocationRepository) ReadProductImagePlanningSettlement(ctx context.Context, org, actor, member, task, invocationID, inputHash, outputHash string) (int64, error) {

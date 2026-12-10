@@ -53,6 +53,7 @@ func (a AutonomousImageExecution) ExpectedPlanningOutputVersion() string {
 }
 
 type ImagePlanningReceipt struct {
+	InvocationID        string                               `json:"invocationId,omitempty"`
 	SourceContentSHA256 []string                             `json:"sourceContentSha256"`
 	Version             string                               `json:"version"`
 	InputHash           string                               `json:"inputHash"`
@@ -77,6 +78,10 @@ func (r ImagePlanningReceipt) ValidFor(task BusinessTask, intent ImageTaskIntent
 			return false
 		}
 	}
+	if r.InvocationID != "" && (intent.Autonomous.ExpectedPlanningOutputVersion() != imageagent.ProductImageObservationPlanVersion ||
+		r.InvocationID != ImagePlanningRetryInvocationID(task.ID)) {
+		return false
+	}
 	_, err := r.DecodePlan(*intent.Autonomous)
 	return err == nil
 }
@@ -86,9 +91,17 @@ func (r ImagePlanningReceipt) DecodePlan(execution AutonomousImageExecution) (im
 }
 
 func ImagePlanningInvocationID(taskID string) string {
+	return imagePlanningAttemptID(taskID, "product-image-planning-invocation-v1")
+}
+
+func ImagePlanningRetryInvocationID(taskID string) string {
+	return imagePlanningAttemptID(taskID, "product-image-planning-continuation-v1")
+}
+
+func imagePlanningAttemptID(taskID, key string) string {
 	parsed, err := uuid.Parse(taskID)
 	if err != nil || parsed == uuid.Nil {
 		return ""
 	}
-	return uuid.NewSHA1(parsed, []byte("product-image-planning-invocation-v1")).String()
+	return uuid.NewSHA1(parsed, []byte(key)).String()
 }
