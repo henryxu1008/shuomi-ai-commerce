@@ -172,25 +172,22 @@ export function PrimaryIntroduction({ kind, available = introductions[kind].entr
     <div className={`${styles.notes} ${isSkills ? homeStyles.notes : ""} ${isOrders ? homeStyles.orderNotes : ""}`}>{data.notes.map(([label, title, description, footer], index) => <Card key={label} className={`${styles.note} ${index === 0 && !isSkills ? styles.dataFlow : ""}`} data-tone={isOrders ? index === 0 ? "blue" : "teal" : index === 0 ? "teal" : "purple"}>{isOrders && "notePoints" in data ? <><div className={homeStyles.orderNoteCopy}><p className={styles.noteLabel}>{label}</p><h2>{title}</h2><p className={styles.description}>{description}</p><p className={styles.noteFooter}>{footer}</p></div><ul className={homeStyles.orderNotePoints}>{data.notePoints[index].map(([heading, detail]) => <li key={heading}><strong>{heading}</strong><span>{detail}</span></li>)}</ul></> : <>{!isSkills ? <p className={styles.noteLabel}>{label}</p> : null}<h2>{title}</h2><p className={styles.description}>{description}</p>{footer ? <p className={styles.noteFooter}>{footer}</p> : null}</>}</Card>)}</div>
   </>;
 
-  if (kind === "research" || kind === "selection" || isOrders) {
-    return (
-      <ConsolePage
-        layout="overview"
-        className={styles.page}
-        title={data.title}
-        description={data.subtitle}
-        breadcrumbs={isOrders ? findConsoleRoute("/workbench/store-orders")?.trail : [{ label: data.label }]}
-        actions={actions}
-      >
-        <div className={cn(styles.content, isOrders && homeStyles.orders)}>{content}</div>
-      </ConsolePage>
-    );
-  }
+  const breadcrumbs = isSkills
+    ? findConsoleRoute("/workbench/agents/skills")?.trail
+    : isOrders ? findConsoleRoute("/workbench/store-orders")?.trail : [{ label: data.label }];
 
-  return <section className={`${styles.page} ${homeStyles.page} ${isSkills ? homeStyles.skills : ""}`} aria-labelledby={id}>
-    <header className={styles.header}><p className={styles.eyebrow}>{data.label}</p><h1 id={id}>{data.title}</h1><p className={styles.subtitle}>{data.subtitle}</p>{actions ? <div className={homeStyles.headerActions}>{actions}</div> : null}</header>
-    {content}
-  </section>;
+  return (
+    <ConsolePage
+      layout="overview"
+      className={styles.page}
+      title={data.title}
+      description={data.subtitle}
+      breadcrumbs={breadcrumbs}
+      actions={actions}
+    >
+      <div className={cn(styles.content, isSkills && homeStyles.skills, isOrders && homeStyles.orders)}>{content}</div>
+    </ConsolePage>
+  );
 }
 
 type MarketIntroductionProps = IntroductionProps & {

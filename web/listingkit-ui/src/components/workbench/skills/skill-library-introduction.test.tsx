@@ -15,6 +15,7 @@ it("shows an identity-only introduction with three existing destinations without
   render(await SkillsPage());
   expect(requireAuthenticatedUserId).toHaveBeenCalledWith("/workbench/agents/skills");
   expect(screen.getByRole("heading", {level: 1, name: "把业务经验沉淀为可复用的技能"})).toBeVisible();
+  expect(within(screen.getByRole("navigation", {name: "面包屑"})).getByRole("link", {name: "AI工作台"})).toHaveAttribute("href", "/workbench/ai");
   for (const [name, category] of [["浏览官方模板", "official"], ["管理我的技能", "mine"], ["管理团队技能", "team"]]) {
     expect(screen.getByRole("link", {name: new RegExp(name)})).toHaveAttribute("href", `/workbench/agents/skills/${category}`);
   }
@@ -30,7 +31,8 @@ it("keeps the existing server identity gate before rendering the introduction", 
 
 it("explains the four-step path and consent/execution boundaries separately from navigation", async () => {
   render(await SkillsPage());
-  const steps = within(screen.getByRole("list")).getAllByRole("listitem");
+  const guide = screen.getByRole("region", {name: "如何开始使用"});
+  const steps = within(guide).getAllByRole("listitem");
   expect(steps.map(step => within(step).getByRole("heading").textContent)).toEqual(["选择来源", "完善方法", "保存并启用", "业务中使用"]);
   expect(screen.getByText(/本人同意并提交指定版本后/)).toBeVisible();
   expect(screen.getByText(/现有智能体的权限、预算与审核/)).toBeVisible();

@@ -4,6 +4,8 @@ import Link from "next/link";
 import type {ReactNode} from "react";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {Button} from "@/components/ui/button";
+import {cn} from "@/lib/utils/cn";
+import {findConsoleRoute} from "@/lib/workbench/console-navigation";
 import {ConsolePage, ConsoleState} from "../console/console-page";
 import {SkillManager} from "./skill-manager";
 import {WorkbenchViewNav,workbenchViewPage} from "../console/workbench-view-nav";
@@ -28,12 +30,13 @@ export function SkillLibraryPage({expectedUserId, category, maintenance=false, i
   const identityChanged = !!ctx.user && ctx.user.id !== expectedUserId;
   const organizationReady = !ctx.error && !ctx.blockingError && !ctx.isLoading && !ctx.isSwitching && !ctx.selectionRequired && !!ctx.user && !!ctx.effectiveOrganization;
   const organization = organizationReady ? ctx.effectiveOrganization : null;
-  const breadcrumbs = [{label: "AI工作台", href: "/workbench/ai"}, {label: "技能库", href: maintenance ? root : officialPath}];
+  const breadcrumbs = findConsoleRoute(maintenance ? managementPath : current.path)?.trail;
   const renderPage = (content: ReactNode, canManageOfficial = false) => <ConsolePage
-    className={`${introStyles.page} ${homeStyles.page} ${styles.libraryPage} ${workbenchViewPage}`}
+    layout={maintenance ? undefined : "overview"}
+    className={cn(introStyles.page, homeStyles.page, styles.libraryPage, maintenance && styles.managementPage, maintenance && workbenchViewPage)}
     title={maintenance ? "管理官方模板" : current.label}
     description={category === "official" ? undefined : <>{current.description}{category === "team" && organization && <span className={styles.organization}>当前企业：{organization.name}</span>}</>}
-    breadcrumbs={maintenance ? [...breadcrumbs, {label: "官方模板", href: officialPath}, {label: "管理官方模板"}] : [...breadcrumbs, {label: current.label}]}
+    breadcrumbs={breadcrumbs}
     actions={maintenance
       ? <Button asChild variant="outline"><Link href={officialPath} prefetch={false}>返回官方模板</Link></Button>
       : canManageOfficial && <Button asChild variant="outline"><Link href={managementPath} prefetch={false}>管理官方模板</Link></Button>}>
