@@ -19,6 +19,7 @@ const (
 	OperationProductSelectionDecision  Operation = "product.selection.decision"
 	OperationShopDiagnosisDecision     Operation = "shop.operations-diagnosis.decision"
 	OperationProductImageAnalysis      Operation = "product.image.analysis"
+	OperationProductImagePlanning      Operation = "product.image.planning"
 	OperationOwnProductIntake          Operation = "product.own.intake.generate"
 	OperationAIWorkbenchChatPlan       Operation = "aiworkbench_chat_plan"
 	OperationAIWorkbenchStoreRoute     Operation = "aiworkbench_store_route"

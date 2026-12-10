@@ -376,7 +376,12 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
 			}
-			if def.Scope.Capability == string(aicapability.OperationAIWorkbenchChatImages) &&
+			operation := aicapability.Operation(def.Scope.Capability)
+			if operation == aicapability.OperationProductImagePlanning && resolved.owner != credential.PlatformOwner {
+				q.Reason = "CONSUMER_NOT_QUALIFIED"
+				return q, nil
+			}
+			if aicapability.MultiImageTextOperation(operation) &&
 				(!p.CNYRatesCoverUSDTariff() || def.MaximumMicropoints <= 0) {
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
@@ -397,8 +402,8 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 					return q, nil
 				}
 			}
-			operation := aicapability.Operation(def.Scope.Capability)
 			dynamicPurpose := operation == aicapability.OperationAIWorkbenchChatImages && p.SupportsChatImageAllocation() ||
+				operation == aicapability.OperationProductImagePlanning && p.SupportsProductImagePlanningAllocation() ||
 				operation == aicapability.OperationProductImageAnalysis && p.SupportsImageAnalysisAllocation() ||
 				(operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
 					resolved.owner == credential.PlatformOwner && p.SupportsMiniTextAllocation() ||
@@ -489,6 +494,9 @@ func miniIntakeRatesCoverTariff(p aicapability.ModelProfile) bool {
 }
 
 func validVisionConsumer(capability string, p aicapability.ModelProfile) bool {
+	if capability == string(aicapability.OperationProductImagePlanning) {
+		return p.SupportsProductImagePlanningAllocation()
+	}
 	if capability == string(aicapability.OperationAIWorkbenchChatImages) {
 		return aicapability.ChatImageProfile(p) && p.PromptVersion == aicapability.ChatImagePromptVersion &&
 			p.OutputSchemaVersion == aicapability.ChatImageAnswerVersion

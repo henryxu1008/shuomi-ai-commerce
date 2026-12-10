@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -72,8 +73,12 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 		input := aiworkbench.ImageTaskInput{Source: source, Count: *body.Count, Basis: *body.Basis}
 		task, _, err = store.CreateImageTask(ctx, scope, body.TaskKey, selected.MemberID, input, func(ctx context.Context) (aiworkbench.ImageTaskIntent, error) {
 			plan, err := app.delivery.PlanReuse(ctx, source, input.Basis, input.Count)
+			if err != nil {
+				return aiworkbench.ImageTaskIntent{}, err
+			}
+			style, err := readProductImageStyle(ctx, app.memberConfiguration, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID})
 			return aiworkbench.ImageTaskIntent{Version: aiworkbench.ImageTaskIntentVersion, Key: body.TaskKey,
-				MemberID: selected.MemberID, ProductKey: selected.ProductKey, Input: input, Plan: plan}, err
+				MemberID: selected.MemberID, ProductKey: selected.ProductKey, Input: input, Style: style, Plan: plan}, err
 		})
 	} else {
 		taskID := c.Param("task_id")

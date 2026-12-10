@@ -105,11 +105,21 @@ func (r DeliveryMaterials) ReadReusableDeliveryMaterials(ctx context.Context, so
 	}
 }
 
-func (r DeliveryMaterials) reusableOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.DeliveryMaterial, error) {
-	shared, err := readOwnPublishedOriginals(ctx, r.Publications, func(published catalog.PublishedSnapshot) []asset.SourceImage {
+// productPlanningOriginals preserves the full published order. A photo that
+// cannot be retrieved must stop this vision request instead of becoming
+// evidence that a new image is needed.
+func (r DeliveryMaterials) productPlanningOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.SourceImage, error) {
+	if r.Publications == nil || r.IdentifyOriginals == nil {
+		return nil, asset.ErrRepositoryUnavailable
+	}
+	return readOwnPublishedOriginals(ctx, r.Publications, func(published catalog.PublishedSnapshot) []asset.SourceImage {
 		published.Snapshot.Variants = nil
 		return r.IdentifyOriginals(published)
 	}, source)
+}
+
+func (r DeliveryMaterials) reusableOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.DeliveryMaterial, error) {
+	shared, err := r.productPlanningOriginals(ctx, source)
 	if err != nil {
 		return nil, err
 	}
@@ -254,12 +264,14 @@ func (r DeliveryMaterials) original(ctx context.Context, source asset.SourceSele
 		if original.ID != id {
 			continue
 		}
-		raw, handled, err := r.OwnedSource(ctx, source.ActorID, original.URL, collection.MaxMediaBytes)
-		if handled || err != nil {
-			return raw, err
+		if r.OwnedSource != nil {
+			raw, handled, err := r.OwnedSource(ctx, source.ActorID, original.URL, collection.MaxMediaBytes)
+			if handled || err != nil {
+				return raw, err
+			}
 		}
 		for _, external := range source.Images {
-			if external.ID == original.ID && external.URL == original.URL {
+			if r.ExternalSource != nil && external.ID == original.ID && external.URL == original.URL {
 				return r.ExternalSource(ctx, imageagent.AuthorizedAsset{ID: original.ID, URL: original.URL}, asset.ImageDeliveryInputLimit)
 			}
 		}

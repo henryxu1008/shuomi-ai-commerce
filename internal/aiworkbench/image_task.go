@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	strictjson "sigs.k8s.io/json"
 )
@@ -25,12 +26,13 @@ type ImageTaskInput struct {
 // ImageTaskIntent holds the immutable result of planning within ImageTaskInput.
 // The original Product Asset service owns the actual file confirmation.
 type ImageTaskIntent struct {
-	Version    string                  `json:"version"`
-	Key        string                  `json:"key"`
-	MemberID   string                  `json:"memberId"`
-	ProductKey string                  `json:"productKey"`
-	Input      ImageTaskInput          `json:"input"`
-	Plan       asset.DeliveryReusePlan `json:"plan"`
+	Version    string                        `json:"version"`
+	Key        string                        `json:"key"`
+	MemberID   string                        `json:"memberId"`
+	ProductKey string                        `json:"productKey"`
+	Input      ImageTaskInput                `json:"input"`
+	Style      *imageagent.ProductImageStyle `json:"style,omitempty"`
+	Plan       asset.DeliveryReusePlan       `json:"plan"`
 }
 
 func DecodeImageTaskIntent(raw []byte) (ImageTaskIntent, []byte, error) {
@@ -51,7 +53,7 @@ func DecodeImageTaskIntent(raw []byte) (ImageTaskIntent, []byte, error) {
 
 func (intent ImageTaskIntent) valid() bool {
 	return intent.Version == ImageTaskIntentVersion && imageTaskID(intent.Key) && agent.ValidID(intent.MemberID) &&
-		agent.ValidID(intent.ProductKey) && intent.Input.Valid() && intent.Plan.ValidFor(intent.Input.Basis, intent.Input.Count)
+		agent.ValidID(intent.ProductKey) && intent.Input.Valid() && (intent.Style == nil || intent.Style.Valid()) && intent.Plan.ValidFor(intent.Input.Basis, intent.Input.Count)
 }
 
 func (i ImageTaskInput) Valid() bool {

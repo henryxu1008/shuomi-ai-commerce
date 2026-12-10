@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -26,9 +28,13 @@ func TestDirectImageTaskStartRecoversOriginalPlanAndRejectsTextActions(t *testin
 		OriginalPublicationID: "publication", OriginalSnapshotVersion: 1, EffectiveCatalogVersion: 1, TargetPlatform: "product"},
 		Basis: asset.DeliveryReuseOriginals, Count: 2}
 	key := uuid.NewString()
+	style := imageagent.ProductImageStyle{
+		Template:       agentconfig.TemplateRef{TemplateID: uuid.NewString(), Revision: "2"},
+		TemplateDigest: strings.Repeat("f", 64), Background: "暖色工作室",
+	}
 	first, replay, err := store.CreateImageTask(ctx, scope, key, "member", input, func(context.Context) (aiworkbench.ImageTaskIntent, error) {
 		return aiworkbench.ImageTaskIntent{Key: key, Version: aiworkbench.ImageTaskIntentVersion,
-			MemberID: "member", ProductKey: "product", Input: input,
+			MemberID: "member", ProductKey: "product", Input: input, Style: &style,
 			Plan: asset.DeliveryReusePlan{Requested: input.Count, Slots: []asset.DeliverySlot{
 				{Material: asset.DeliveryMaterial{SourceID: "original"}, Edit: asset.DeliveryEdit{Operation: asset.DeliveryPad}},
 			}}}, nil
@@ -44,6 +50,9 @@ func TestDirectImageTaskStartRecoversOriginalPlanAndRejectsTextActions(t *testin
 	require.NoError(t, err)
 	require.True(t, replay)
 	require.Equal(t, first, got)
+	recoveredIntent, _, err := aiworkbench.DecodeImageTaskIntent(got.ExecutionRequest)
+	require.NoError(t, err)
+	require.Equal(t, &style, recoveredIntent.Style)
 
 	change := input
 	change.Count++

@@ -112,15 +112,18 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if input.Budget != (aicapability.TextBudgetRequest{}) && input.Budget.AllocationVersion != aicapability.MiniTextAllocationV1 &&
-		input.Budget.AllocationVersion != aicapability.ChatImageAllocationV1 &&
+		!aicapability.MultiImageAllocation(input.Budget.AllocationVersion) &&
 		input.Budget.AllocationVersion != aicapability.ImageAnalysisAllocationV1 &&
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if input.Operation == aicapability.OperationProductImagePlanning && route.CredentialOwner != credential.PlatformOwner {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if input.Operation == aicapability.OperationAIWorkbenchChatImages && input.Budget.AllocationVersion != aicapability.ChatImageAllocationV1 {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
-	if (input.Budget.AllocationVersion == aicapability.ChatImageAllocationV1 || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 ||
+	if (aicapability.MultiImageAllocation(input.Budget.AllocationVersion) || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 ||
 		input.Budget.AllocationVersion == aicapability.WorkbenchSkillEstimateV1 || input.Budget.AllocationVersion == aicapability.WorkbenchProjectPlanEstimateV1) &&
 		(!input.TaskBudget.Covers(quote) || !route.TextPurposeSpendLimits.Covers(quote.MaximumCostMicros, quote.EffectiveBudget.MaximumMicropoints)) {
 		return QualifiedRoute{}, ErrNotDispatched
@@ -187,7 +190,7 @@ func miniPurposeAdmitted(route QualifiedRoute, input aicapability.TextInputIdent
 }
 
 func capabilityFor(operation aicapability.Operation) aicapability.Capability {
-	if operation == aicapability.OperationProductImageAnalysis {
+	if operation == aicapability.OperationProductImageAnalysis || operation == aicapability.OperationProductImagePlanning {
 		return aicapability.CapabilityProductImageAnalysis
 	}
 	if operation == aicapability.OperationAIWorkbenchChatPlan || operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchChatIntent || operation == aicapability.OperationAIWorkbenchSkillAuthoring || operation == aicapability.OperationAIWorkbenchProjectPlan || operation == aicapability.OperationAIWorkbenchChatImages {
@@ -273,6 +276,9 @@ func (e *Executor) GenerateWithGate(ctx context.Context, input aicapability.Text
 // before resource reservation. Both gates must be bounded and side-effect free.
 func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.TextInputIdentity, expected aicapability.TextQuote,
 	validate func(string) error, beforeReserve func(context.Context) error, beforeSend func(context.Context) (func(), error)) (TextOutput, error) {
+	if input.Operation == aicapability.OperationProductImagePlanning && (validate == nil || beforeReserve == nil || beforeSend == nil) {
+		return TextOutput{}, ErrNotDispatched
+	}
 	if input.Image != nil {
 		frozen := *input.Image
 		input.Image = &frozen
@@ -284,7 +290,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, ErrNotDispatched
 	}
 	if len(input.Images) != 0 {
-		if !aicapability.ValidChatImages(input.Images) || len(input.Images) != len(input.ImageContents) {
+		if !aicapability.ValidMultiImageInput(input.Operation, input.Images) || len(input.Images) != len(input.ImageContents) {
 			return TextOutput{}, ErrNotDispatched
 		}
 		input.Images = append([]aicapability.SingleImageInput(nil), input.Images...)
@@ -375,8 +381,8 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	if input.Image != nil {
 		guardCfg.SingleImage = &SingleImageRequest{Image: *input.Image, System: input.System, Prompt: input.Prompt}
-	} else if input.Operation == aicapability.OperationAIWorkbenchChatImages {
-		guardCfg.chatImages = &chatImageRequest{Images: input.Images, System: input.System, Prompt: input.Prompt}
+	} else if aicapability.MultiImageTextOperation(input.Operation) {
+		guardCfg.chatImages = &chatImageRequest{Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
 	} else if input.Operation == aicapability.OperationOwnProductIntake {
 		guardCfg.visionText = &boundVisionText{System: input.System, Prompt: input.Prompt}
 	}
@@ -402,7 +408,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			}
 			// Chat images use the original enterprise deployment binding, whose
 			// implicit credential owner must also be rechecked after this gate.
-			if route.CredentialOwner != "" || input.Operation == aicapability.OperationAIWorkbenchChatImages ||
+			if route.CredentialOwner != "" || aicapability.MultiImageTextOperation(input.Operation) ||
 				input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 {
 				current, err := e.admitted(ctx, input, quote)
 				if err != nil || !sameRoute(route, current) {
@@ -530,7 +536,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, errOpenAIParameterRejected
 	}
 	boundExceeded := output.Usage.PromptTokens > int(record.MaximumPromptTokens) || output.Usage.CompletionTokens > int(record.MaximumCompletionTokens)
-	if !output.Usage.Known || (usageOnly || input.Image != nil || guardCfg.visionText != nil || p.AdapterPolicyVersion == DashScopeDeepSeekV41FlashNonThinkingPolicy || p.OfficialTariff.IsReferenceEstimate()) && output.Usage.BillableUsage == nil ||
+	if !output.Usage.Known || (usageOnly || input.Image != nil || input.Operation == aicapability.OperationProductImagePlanning || guardCfg.visionText != nil || p.AdapterPolicyVersion == DashScopeDeepSeekV41FlashNonThinkingPolicy || p.OfficialTariff.IsReferenceEstimate()) && output.Usage.BillableUsage == nil ||
 		!estimated && boundExceeded ||
 		errors.Is(generationErr, ErrOutcomeUnknown) || errors.Is(generationErr, ErrUsageUnknown) {
 		category := "outcome_or_usage_unknown"

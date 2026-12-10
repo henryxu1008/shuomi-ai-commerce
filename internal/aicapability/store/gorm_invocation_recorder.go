@@ -475,6 +475,10 @@ func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool
 			record.OfficialTariff.MatchesWireModel(record.ModelID) &&
 			(record.OfficialTariff.IsReferenceEstimate() || record.ModelID == aicapability.SingleImageMiniModel &&
 				record.OfficialTariff.Channel == "openai-direct" && record.OfficialTariff.UsageVersion == "openai-text-v1")
+	case aicapability.OperationProductImagePlanning:
+		return record.AgentRunID == "" && record.BusinessTaskID != "" && record.Capability == aicapability.CapabilityProductImageAnalysis &&
+			record.ModelID == aicapability.SingleImageMiniModel && record.OfficialTariff.MatchesWireModel(record.ModelID) &&
+			record.OfficialTariff.Channel == "openai-direct" && record.OfficialTariff.UsageVersion == "openai-text-v1"
 	case aicapability.OperationOwnProductIntake:
 		return record.AgentRunID != "" && record.Capability == aicapability.CapabilityProductEnrichText && record.OfficialTariff.MatchesWireModel(record.ModelID)
 	case aicapability.OperationAIWorkbenchChatImages:

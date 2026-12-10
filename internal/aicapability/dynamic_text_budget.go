@@ -357,10 +357,13 @@ func (s TextProfileSnapshot) valid() bool {
 			s.Capacity == (TextCapacityEvidence{}) && s.FrozenExecutionBudget == (TextBudgetRequest{}) &&
 			validTextDigest(s.EstimateApproval) && s.EstimatedMicropoints > 0 && s.MaximumMicropoints >= s.EstimatedMicropoints
 	}
-	if s.AllocationVersion == MiniTextAllocationV1 || s.AllocationVersion == ChatImageAllocationV1 {
+	if s.AllocationVersion == MiniTextAllocationV1 || MultiImageAllocation(s.AllocationVersion) {
 		eligible := s.Profile.SupportsMiniTextAllocation()
-		if s.AllocationVersion == ChatImageAllocationV1 {
+		switch s.AllocationVersion {
+		case ChatImageAllocationV1:
 			eligible = s.Profile.SupportsChatImageAllocation() && s.TaskBudget != (TextTaskBudget{})
+		case ProductImagePlanningAllocationV1:
+			eligible = s.Profile.SupportsProductImagePlanningAllocation() && s.TaskBudget != (TextTaskBudget{})
 		}
 		if !eligible || s.Profile.Validate() != nil ||
 			s.Version != s.contractVersion() || s.Capacity != (TextCapacityEvidence{}) ||
