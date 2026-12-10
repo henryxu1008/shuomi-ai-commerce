@@ -532,8 +532,13 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [independentAttempt, setIndependentAttempt] = useState<string>();
   const independentAttemptKey = `${confirmationStorageKey}:single-generation`;
   useEffect(() => {
-    try { setIndependentAttempt(sessionStorage.getItem(independentAttemptKey) ?? undefined); }
-    catch { setIndependentAttempt(undefined); }
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try { setIndependentAttempt(sessionStorage.getItem(independentAttemptKey) ?? undefined); }
+      catch { setIndependentAttempt(undefined); }
+    });
+    return () => { active = false; };
   }, [independentAttemptKey]);
   const [historyProjectionFresh,setHistoryProjectionFresh]=useState(false);
   const focusGeneration=useRef(0);
