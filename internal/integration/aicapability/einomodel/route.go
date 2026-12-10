@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/googleinteractions"
@@ -371,6 +372,10 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			return p.MaximumCompletionTokens <= BailianDescriptionOutputCap &&
 				(operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= BailianDescriptionPlanningInputCap ||
 					operation == aicapability.OperationProductContentDecision && p.MaximumPromptTokens <= BailianDescriptionContentInputCap)
+		case BailianContentVerificationPolicy:
+			return operation == aicapability.OperationProductContentDecision && p.BillingMode == aicapability.ModelPlatformPoints &&
+				p.PromptVersion == agentconfig.BailianScopedContentPromptVersion && p.OutputSchemaVersion == agentconfig.ContentActionVersion &&
+				p.MaximumPromptTokens <= 8192 && p.MaximumCompletionTokens <= ResponsesTextMaximumOutputTokens
 		}
 		return p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096
 	}

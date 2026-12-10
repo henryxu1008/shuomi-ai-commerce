@@ -370,7 +370,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if err != nil {
 			return nil, err
 		}
-		if err = p.agent.checkDescriptionPilotMode(ctx, scope, identity.EffectiveMemberID); err != nil {
+		if err = p.agent.checkWorkbenchDefaultContentMode(ctx, scope, identity.EffectiveMemberID); err != nil {
 			return nil, err
 		}
 	}
@@ -828,7 +828,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 		}
 		bound, err := p.agent.descriptionPilotContext(ctx, command.Scope, command.MemberID, command.ConversationID, command.IdempotencyKey)
-		if err != nil || p.agent.checkDescriptionPilotMode(ctx, command.Scope, command.MemberID) != nil {
+		if err != nil || p.agent.checkWorkbenchDefaultContentMode(ctx, command.Scope, command.MemberID) != nil {
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 		}
 		ctx = bound
@@ -873,7 +873,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 				if err != nil || !c.WorkScope.ValidShortDescriptionPilot() || c.ScopeRef() != command.ScopeRef() ||
 					*c.WorkScope.TaskSelection != *command.WorkScope.TaskSelection ||
 					c.InputHash != command.InputHash || c.PlannerInvocationID != command.PlannerInvocationID ||
-					p.agent.checkDescriptionPilotMode(gateCtx, command.Scope, command.MemberID) != nil {
+					p.agent.checkWorkbenchDefaultContentMode(gateCtx, command.Scope, command.MemberID) != nil {
 					return governed.ErrNotDispatched
 				}
 			}

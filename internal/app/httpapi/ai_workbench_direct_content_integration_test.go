@@ -9,20 +9,30 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
+	ph "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter/httpapi"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
+	t.Run("one-shot", func(t *testing.T) {
+		testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
+	})
+}
 
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
 
@@ -48,6 +58,8 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
 	var exact reviewproposal.ContentSelection
 	switch testCase {
+	case "one-shot":
+		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, SellingPoints: true, SellingPointsCount: 5}
 	case "legacy":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 2}
 	case "japanese":
@@ -80,6 +92,9 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	var ordinaryRun agent.Record
 	var ordinaryReviewID, ordinaryTaskID, ordinaryProposalID string
 	routes := []struct{ name, conversation string }{{"ordinary", ordinary.Conversation.ID}, {"project", projectChat}}
+	if testCase == "one-shot" {
+		routes = routes[1:]
+	}
 	if titleListing != nil {
 		routes = routes[:1]
 	}
@@ -168,6 +183,99 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			}
 			require.NotEmpty(t, request.RuntimeVersion)
 			require.Equal(t, exact, request.ContentSelection)
+			if testCase == "one-shot" {
+				require.Equal(t, agent.StopInvalidOutput, run.State.StopReason)
+				require.EqualValues(t, 1, command.SourceSequence)
+				require.Equal(t, before+1, calls.Load())
+				require.Equal(t, planningBefore, planningCalls.Load())
+				failed := get("GET", workbenchTaskBase+"/"+taskID, "", "", http.StatusOK)
+				require.Contains(t, string(failed), `"chargedMicropoints":"315000"`)
+				for _, observation := range run.State.History {
+					if observation.InvocationID != "" && observation.Tool.ID == "" {
+						require.NoError(t, app.agent.points.ConfirmModelInvocationSettlement(ctx, scope.OrganizationID, observation.InvocationID, run.State.RunID))
+					}
+				}
+				settledLedger := snapshotOwnedChannelPointLedger(t, db)
+				step, ok, err := app.store.ProjectStepForConversation(ctx, scope, route.conversation)
+				require.NoError(t, err)
+				require.True(t, ok)
+				var project pc.View
+				require.NoError(t, json.Unmarshal(get("GET", ph.Base+"/"+step.ProjectID, "", "", http.StatusOK), &project))
+				require.True(t, project.Execution.Steps[0].CanRetry)
+				proposal, err := app.store.GetProposal(ctx, scope, stored.ProposalID)
+				require.NoError(t, err)
+				original, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
+				require.NoError(t, err)
+				grant := &qualified.BailianContentVerification{
+					Source: qualified.BailianContentVerificationSource{
+						OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: step.MemberID,
+						ProjectID: step.ProjectID, ProjectRevision: project.Revision, RoundID: step.RoundID, StepID: step.StepID,
+						StepVersion: step.Version, ConversationID: route.conversation, MessageID: stored.SourceMessageID,
+						CommandKey: command.IdempotencyKey, TaskID: stored.ID, ProductKey: request.Binding.ProductKey,
+						ProductVersion: request.Binding.CatalogVersion, FrozenDigest: original.EstimateApproval,
+					},
+					ConnectionID: original.Profile.ConnectionID, CredentialReference: original.Profile.CredentialVersion,
+					EndpointDigest: original.Profile.EndpointIdentityDigest, PriceID: "fixture-price",
+					PriceVersion: original.Profile.OfficialTariff.PriceVersion, VerificationRevision: "daily-short-verification",
+					StartsAt: time.Now().Add(-time.Minute), ExpiresAt: time.Now().Add(time.Minute),
+				}
+				require.NoError(t, grant.Validate())
+				platform := app.agent.config.PlatformChannels
+				_, err = platform.PreviewBailianContentVerification(ctx, grant.Source, original)
+				require.Error(t, err)
+				platform.ContentVerification = grant
+				_, err = platform.PreviewBailianContentVerification(ctx, grant.Source, original)
+				require.NoError(t, err)
+				var page struct{ ContentVerificationQuote *contentVerificationQuote }
+				require.NoError(t, json.Unmarshal(get("GET", path, "", "", http.StatusOK), &page))
+				require.Equal(t, before+1, calls.Load())
+				require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))
+				require.NotNil(t, page.ContentVerificationQuote, "authorized read-only preview for the settled original project step")
+				require.Positive(t, page.ContentVerificationQuote.MaximumMicropoints)
+				require.Greater(t, page.ContentVerificationQuote.MaximumOutputTokens, original.FrozenExecutionBudget.Capacity.OutputTokens)
+				require.NotContains(t, string(get("GET", workbenchChatBase+"/"+ordinary.Conversation.ID, "", "", http.StatusOK)), "contentVerificationQuote")
+				grant.PriceVersion = "stale-price"
+				require.NotContains(t, string(get("GET", path, "", "", http.StatusOK)), "contentVerificationQuote")
+				grant.PriceVersion = original.Profile.OfficialTariff.PriceVersion
+				require.NoError(t, db.Exec("UPDATE saas_model_text_risk_controls SET tripped=true").Error)
+				require.NotContains(t, string(get("GET", path, "", "", http.StatusOK)), "contentVerificationQuote")
+				require.NoError(t, db.Exec("UPDATE saas_model_text_risk_controls SET tripped=false").Error)
+				require.Contains(t, string(get("GET", path, "", "", http.StatusOK)), "contentVerificationQuote")
+
+				require.EqualValues(t, 2, step.Version)
+				control := func(action string, revision uint64) pc.ExecutionReceipt {
+					t.Helper()
+					body, err := json.Marshal(pc.ExecutionControl{Action: action, RoundID: step.RoundID, StepID: step.StepID})
+					require.NoError(t, err)
+					req, err := http.NewRequest(http.MethodPost, server.URL+ph.Base+"/"+step.ProjectID+"/execution", strings.NewReader(string(body)))
+					require.NoError(t, err)
+					req.Header.Set("Authorization", "Bearer admin")
+					req.Header.Set("X-Requested-Organization-ID", "B")
+					req.Header.Set("Content-Type", "application/json")
+					req.Header.Set("Idempotency-Key", uuid.NewString())
+					req.Header.Set("If-Match", strconv.FormatUint(revision, 10))
+					result, err := server.Client().Do(req)
+					require.NoError(t, err)
+					defer result.Body.Close()
+					require.Equal(t, http.StatusOK, result.StatusCode)
+					var receipt pc.ExecutionReceipt
+					require.NoError(t, json.NewDecoder(result.Body).Decode(&receipt))
+					return receipt
+				}
+				retry := control("retry", project.Revision)
+				reopened := control("open", retry.Revision)
+				successor := strings.TrimPrefix(reopened.Href, "/workbench/ai/chat/")
+				require.NotEqual(t, route.conversation, successor)
+				successorStep, ok, err := app.store.ProjectStepForConversation(ctx, scope, successor)
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.Equal(t, step.StepID, successorStep.StepID)
+				require.EqualValues(t, 3, successorStep.Version)
+				require.NotContains(t, string(get("GET", path, "", "", http.StatusOK)), "contentVerificationQuote")
+				require.Equal(t, before+1, calls.Load())
+				require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))
+				return
+			}
 			var fields []string
 			for _, change := range run.State.Candidate.Changes {
 				fields = append(fields, change.Field)
@@ -219,6 +327,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			require.NoError(t, err)
 			view := titleCall(t, server, "GET", titleBasePath+"/"+ordinaryReviewID, "admin", "B", "", "", http.StatusOK)
 			accepted := titleDecision(t, server, view, "accept", "admin", "", http.StatusOK)
+
 			if titleListing != nil {
 				titleListing.rejectBeforeAdoption(t, server, ordinary.Conversation.ID, ordinaryProposalID, ordinaryTaskID, selected.Subject.ID)
 			}
@@ -241,6 +350,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			require.NotNil(t, adopted)
 			require.Equal(t, applied.Receipt.ProductVersion, adopted.Version)
 			require.Equal(t, ordinaryRun.State.Candidate.Changes[0].Value, adopted.Title)
+
 			if titleListing != nil {
 				require.NotEqual(t, source.Original.Snapshot.Title, adopted.Title)
 				titleListing.checkRevokedRead(t, server, ordinary.Conversation.ID)

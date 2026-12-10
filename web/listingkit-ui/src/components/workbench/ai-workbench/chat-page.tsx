@@ -509,6 +509,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   },[refetchDetail,queryClient,scope.userId,scope.organizationId,authorizationKey,id]);
   const newest = detail.data?.pages[0];
   const latestFailure = historyProjectionFresh && !detail.isFetching && !detail.isError ? newest?.latestFailure : undefined;
+  const verificationQuote = historyProjectionFresh && !detail.isFetching && !detail.isError ? newest?.contentVerificationQuote : undefined;
   const pilotOffer = contentTasks && !projectTask ? newest?.shortDescriptionPilot : undefined;
   const pilotSelection = aiTaskSelection.safeParse({subject, capability: "product.content.localize", parameters});
   const canSendPilot = Boolean(pilotOffer && pilotSelection.success && subject?.kind === "own_product" &&
@@ -1072,6 +1073,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           updateConversationDraft("请使用已保存的商品资料和有来源的事实，拟一个用于刊登的英文商品标题。");
           composerInput.current?.focus();
         } : undefined}/>}
+    {verificationQuote ? <Card className={styles.messagePanel}>
+      <h2>单次生成费用预览</h2>
+      <p>预计 {verificationQuote.estimatedMicropoints / 1_000_000} AI 点，最高 {verificationQuote.maximumMicropoints / 1_000_000} AI 点。</p>
+      <p>当前仅供核对，尚未发送或预留点数。</p>
+    </Card> : null}
     <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} aria-label="会话消息">{messages.length ? messages.map(item => <Card key={item.ID} id={productHistoryFirstMessage?.ID === item.ID ? "product-history-start" : undefined} className={item.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
       <small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}</small>{item.kind!=="AGENT_SKILL_REF"?item.textSkillVersion ? <div className={styles.textSkillReply}>
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed

@@ -346,6 +346,11 @@ export const aiResponseSchemas = {
     "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),
       latestFailure: z.strictObject({messageId: id, feedback: textFailureFeedback}).optional(),
       directProductContentAvailable: z.literal(true).optional(),
+      contentVerificationQuote: z.strictObject({
+        estimatedMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+        maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+        maximumOutputTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      }).refine(quote => quote.estimatedMicropoints <= quote.maximumMicropoints).optional(),
       shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }),
     "conversation-metadata": z.object({ conversation }),
     "listing-reference-read": chatListingReferenceVersion,

@@ -19,16 +19,17 @@ import (
 // Opt-in per database. Bindings are private, deployment-admitted descriptors;
 // they do not select a current route. No credentials or published rates live here.
 type ModelRoutePricingConfig struct {
-	PlatformMaintainerOrganization string                             `json:"platformMaintainerOrganization,omitempty"`
-	Writer                         *DatabaseConfig                    `json:"writer,omitempty"`
-	Bindings                       []qualified.Definition             `json:"bindings,omitempty"`
-	OpenAITextEvidence             []qualified.OpenAITextEvidence     `json:"openAITextEvidence,omitempty"`
-	BailianTextEvidence            []qualified.BailianTextEvidence    `json:"bailianTextEvidence,omitempty"`
-	BailianDescriptionPilot        *qualified.BailianDescriptionPilot `json:"bailianDescriptionPilot,omitempty"`
-	BailianProjectPlanPilot        *qualified.BailianProjectPlanPilot `json:"bailianProjectPlanPilot,omitempty"`
-	PlatformTextEvidence           []qualified.PlatformTextEvidence   `json:"platformTextEvidence,omitempty"`
-	OwnedImageEvidence             []qualified.OwnedImageEvidence     `json:"ownedImageEvidence,omitempty"`
-	AutomaticFX                    *AutomaticFXConfig                 `json:"automaticFX,omitempty"`
+	PlatformMaintainerOrganization string                                `json:"platformMaintainerOrganization,omitempty"`
+	Writer                         *DatabaseConfig                       `json:"writer,omitempty"`
+	Bindings                       []qualified.Definition                `json:"bindings,omitempty"`
+	OpenAITextEvidence             []qualified.OpenAITextEvidence        `json:"openAITextEvidence,omitempty"`
+	BailianTextEvidence            []qualified.BailianTextEvidence       `json:"bailianTextEvidence,omitempty"`
+	BailianDescriptionPilot        *qualified.BailianDescriptionPilot    `json:"bailianDescriptionPilot,omitempty"`
+	BailianContentVerification     *qualified.BailianContentVerification `json:"bailianContentVerification,omitempty"`
+	BailianProjectPlanPilot        *qualified.BailianProjectPlanPilot    `json:"bailianProjectPlanPilot,omitempty"`
+	PlatformTextEvidence           []qualified.PlatformTextEvidence      `json:"platformTextEvidence,omitempty"`
+	OwnedImageEvidence             []qualified.OwnedImageEvidence        `json:"ownedImageEvidence,omitempty"`
+	AutomaticFX                    *AutomaticFXConfig                    `json:"automaticFX,omitempty"`
 }
 
 // Omission leaves all automatic execution disabled.
@@ -76,6 +77,18 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 	}
 	if m.BailianDescriptionPilot != nil && (m.PlatformMaintainerOrganization == "" || c.AIWorkbench == nil || !c.AIWorkbench.ContentTasks) {
 		return nil, errors.New("Bailian description pilot requires platform channels and Workbench content tasks")
+	}
+	if preview := m.BailianContentVerification; preview != nil {
+		w, agent := c.AIWorkbench, c.ProductAgent
+		if err := preview.Validate(); err != nil {
+			return nil, err
+		}
+		if m.PlatformMaintainerOrganization == "" || c.ProjectCenter == nil || w == nil || !w.Enabled || w.ConversationOnly ||
+			!w.ContentTasks || agent == nil || !agent.Enabled || agent.Currency != "CNY" ||
+			!slices.Contains(w.AllowedOrganizationIDs, preview.Source.OrganizationID) ||
+			!slices.Contains(agent.AllowedOrganizationIDs, preview.Source.OrganizationID) {
+			return nil, errors.New("Bailian content verification requires an allowed enterprise and the priced workbench and project center")
+		}
 	}
 	if pilot := m.BailianProjectPlanPilot; pilot != nil {
 		w, agent := c.AIWorkbench, c.ProductAgent

@@ -189,6 +189,10 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		failure = a.latestPlanningFailure(ctx, scope, messages)
 	}
 	offer := a.descriptionPilotOffer(ctx, conversation)
+	var verificationQuote *contentVerificationQuote
+	if before == 0 {
+		verificationQuote = a.previewContentVerification(ctx, conversation)
+	}
 	directContentAvailable := before == 0 && a.directProductContentAvailable(ctx, conversation)
 	for {
 		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
@@ -200,6 +204,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		}
 		if offer != nil {
 			page["shortDescriptionPilot"] = offer
+		}
+		if verificationQuote != nil {
+			page["contentVerificationQuote"] = verificationQuote
 		}
 		if directContentAvailable {
 			page["directProductContentAvailable"] = true

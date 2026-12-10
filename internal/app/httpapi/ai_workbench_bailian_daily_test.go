@@ -391,6 +391,9 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			}
 			require.Empty(t, wire.Text)
 			answer = directContentFixtureCandidate(t, wire.Input)
+			if strings.HasSuffix(t.Name(), "BoundedVerification/one-shot") {
+				answer = "Synthetic malformed text from the original generation."
+			}
 		case 256:
 			require.Empty(t, wire.Text)
 			answer = `{"kind":"CREATE_TITLE_SKILL","status":""}`

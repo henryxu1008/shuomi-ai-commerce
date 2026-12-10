@@ -130,6 +130,22 @@ describe("AI Workbench BFF boundary", () => {
     expect(await response.json()).toMatchObject({ code: "ORGANIZATION_ACCESS_REVOKED" });
   });
 
+  it("preserves the read-only project quote and rejects fields that could authorize a send", async () => {
+    const stamp = "2026-12-10T00:00:00Z";
+    const conversation = { ID: id, Scope: { OrganizationID: "org-b", ActorID: "user-a" },
+      Title: "", Favorite: false, Archived: false, MetadataRevision: 1, NextSequence: 2, CreatedAt: stamp, UpdatedAt: stamp };
+    const contentVerificationQuote = { estimatedMicropoints: 13_986_000, maximumMicropoints: 14_512_000, maximumOutputTokens: 2910 };
+    const upstream = { conversation, messages: [], proposals: [], before: "" };
+    const valid = await buildWorkbenchBrowserResponse(Response.json({ ...upstream, contentVerificationQuote }), "ai-conversation-read");
+    expect(valid.status).toBe(200);
+    expect(await valid.json()).toMatchObject({ contentVerificationQuote });
+    for (const invalid of [{ ...contentVerificationQuote, commandKey: id }, { ...contentVerificationQuote, maximumMicropoints: 1 }]) {
+      const response = await buildWorkbenchBrowserResponse(Response.json({ ...upstream, contentVerificationQuote: invalid }), "ai-conversation-read");
+      expect(response.status).toBe(502);
+      expect(await response.json()).not.toHaveProperty("contentVerificationQuote");
+    }
+  });
+
   it("forwards exact Workbench revision and Task outcome errors", async () => {
     for (const [code, status] of [["REVISION_MISMATCH", 409], ["TASK_OUTCOME_UNKNOWN", 503]] as const) {
       const response = await buildWorkbenchBrowserResponse(Response.json({ code }, { status }), "ai-task-resume", undefined, { sourceMutation: true });

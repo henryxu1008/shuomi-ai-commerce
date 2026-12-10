@@ -23,6 +23,8 @@ const (
 	BailianShortTaskVerificationPolicy = "bailian-responses-no-thinking-verification-v1"
 	BailianDescriptionPilotPolicy      = "bailian-responses-no-thinking-description-v1"
 	BailianProjectPlanPilotPolicy      = aicapability.BailianProjectPlanStructuredPolicy
+	BailianContentVerificationPolicy   = "bailian-responses-no-thinking-content-verification-v1"
+	ResponsesTextMaximumOutputTokens   = 4096
 
 	BailianDescriptionPlanningInputCap = 2700
 	BailianDescriptionContentInputCap  = 6500
@@ -78,7 +80,8 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 			failure = "invalid_completed_output"
 		}
 	}
-	if usage.Known && (c.config.ProductPlanning || c.config.ProjectSellingPoints != "" || aicapability.BailianProductTextFeedbackPolicy(c.config.AdapterPolicyVersion)) {
+	if usage.Known && (c.config.ProductPlanning || c.config.ProjectSellingPoints != "" ||
+		c.config.AdapterPolicyVersion == BailianContentVerificationPolicy || aicapability.BailianProductTextFeedbackPolicy(c.config.AdapterPolicyVersion)) {
 		c.guard.textFailureCode = responsesTextFailureCode(failure, hasResponseOutputText(response))
 	}
 	if c.config.Adapter == AdapterBailianResponses {
@@ -106,7 +109,7 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 
 // IsBailianPilotPolicy identifies non-thinking business routes that require a trial grant.
 func IsBailianPilotPolicy(policy string) bool {
-	return policy == BailianDescriptionPilotPolicy || policy == BailianProjectPlanPilotPolicy
+	return policy == BailianDescriptionPilotPolicy || policy == BailianProjectPlanPilotPolicy || policy == BailianContentVerificationPolicy
 }
 
 func IsBailianBusinessResponsesPolicy(policy string) bool {

@@ -292,7 +292,7 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		return nil, ErrInvalid
 	}
 	if isResponsesTextAdapter(cfg.Adapter) && (cfg.UsageOnly || cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1 ||
-		cfg.MaximumOutputTokens > 4096 || cfg.SingleImage != nil || cfg.chatImages != nil || cfg.visionText != nil) {
+		cfg.MaximumOutputTokens > ResponsesTextMaximumOutputTokens || cfg.SingleImage != nil || cfg.chatImages != nil || cfg.visionText != nil) {
 		return nil, ErrInvalid
 	}
 	if standardResponsesAdapter(cfg.Adapter) && cfg.MaximumOutputTokens < 16 {
