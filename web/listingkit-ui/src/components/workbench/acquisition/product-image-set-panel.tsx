@@ -31,7 +31,7 @@ import {ProductImageDelivery} from "./product-image-delivery";
 import {ProductImageAnalysisPanel} from "./product-image-analysis-panel";
 import {ModelServicesLink} from "../account/model-services-link";
 
-type Props={guidedReuse?:boolean;ownProduct?:boolean;colorGroupsAvailable?:boolean;translationItemId?:string;kind:ImageSetScope["kind"];contextId:string;target?:ImageSetPrepare["target"];effectiveVersion?:string;applyReceiptId?:string;onSaved?:()=>void;initialRunId?:string;initialSkill?:SkillSelection};
+type Props={initialImageTaskId?:string;guidedReuse?:boolean;ownProduct?:boolean;colorGroupsAvailable?:boolean;translationItemId?:string;kind:ImageSetScope["kind"];contextId:string;target?:ImageSetPrepare["target"];effectiveVersion?:string;applyReceiptId?:string;onSaved?:()=>void;initialRunId?:string;initialSkill?:SkillSelection};
 type RunImageTemplate=Pick<ImageAgentTemplate,"image"|"targetPlatform"|"templateId"|"version">&{name?:string};
 type Intent={action:ImageSetRoute;runId?:string;requestKey?:string;body:unknown};
 type RetainedRequest={key:string;raw:string;intent:Intent;reason?:"IMAGE_ROUTE_CHANGED"};
@@ -57,7 +57,7 @@ export function ProductImageSetPanel(props:Props){
  return <div className="space-y-4">{!props.guidedReuse&&<ProductImageAnalysisPanel kind={props.kind} contextId={props.contextId}/>}{permissions.includes("listingkit.image_agent.read")&&<ScopedImageSetPanel key={`${userId}:${organizationId}:${props.kind}:${props.contextId}:${permissions.join(",")}`} {...props} memberRead={memberRead} imageWriteAllowed={permissions.includes("listingkit.image_agent.write")} scope={{userId,organizationId,kind:props.kind,contextId:props.contextId}}/>}</div>;
 }
 
-function ScopedImageSetPanel({guidedReuse=false,scope,memberRead,imageWriteAllowed,colorGroupsAvailable,target,effectiveVersion,applyReceiptId,onSaved,initialRunId,initialSkill,translationItemId}:Props&{scope:ImageSetScope;memberRead:boolean;imageWriteAllowed:boolean}){
+function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberRead,imageWriteAllowed,colorGroupsAvailable,target,effectiveVersion,applyReceiptId,onSaved,initialRunId,initialSkill,translationItemId}:Props&{scope:ImageSetScope;memberRead:boolean;imageWriteAllowed:boolean}){
  const context=useWorkbenchContext();
  const manualControls=useRef<HTMLDetailsElement>(null);
  const [modeNonce,setModeNonce]=useState(0);
@@ -619,9 +619,9 @@ function ScopedImageSetPanel({guidedReuse=false,scope,memberRead,imageWriteAllow
    <p className="text-muted-foreground">此处仅读取保留记录，原请求不会再次发送。</p>
    {retainedRequests.map(record=><details key={record.key} className="break-all text-muted-foreground"><summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">原请求编号：{imageIntentRequestId(record.intent)}</summary><div className="mt-2 space-y-2"><p>原任务：{record.intent.runId??"尚未创建"} · 操作：{({prepare:"准备图片计划",regenerate:"重新准备图片计划",recover:"核实原调用",cancel:"取消剩余工作",restart:"恢复原失败任务",confirm:"确认生成图片",resume:"核实原保存"} as Partial<Record<ImageSetRoute,string>>)[record.intent.action]}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{record.raw}</pre></div></details>)}
   </section>:null}
-  {!loading&&sources?.delivery&&deliverySource&&platform==="product"&&<ProductImageDelivery key={JSON.stringify(deliverySource)} scope={stableScope} source={deliverySource} spec={sources.delivery} guidedReuse={guidedReuse} canWrite={sources.delivery.writeEnabled&&imageWriteAllowed&&!!executionMode&&executionMode.mode!=="read_only"&&(!guidedReuse||context.permissions.includes("workbench.supply.manage"))} materials={deliveryMaterials} tasks={allTasks.map(task=>({id:task.id,label:labels.get(task.purpose)??task.brief??task.id}))} onGeneration={(chosen)=>{if(manualControls.current)manualControls.current.open=true;if(chosen.length){invalidateReferencePreview();setGroupByColor(false);setTasks(chosen)}generationOptions.current?.focus();}}/>}
+  {!loading&&sources?.delivery&&deliverySource&&platform==="product"&&<ProductImageDelivery key={JSON.stringify(deliverySource)} scope={stableScope} source={deliverySource} spec={context.permissions.includes("workbench.task.read")?sources.delivery:{...sources.delivery,taskSupported:undefined,taskStartSupported:undefined}} guidedReuse={guidedReuse} initialImageTaskId={initialImageTaskId} canWrite={sources.delivery.writeEnabled&&imageWriteAllowed&&!!executionMode&&executionMode.mode!=="read_only"&&(!guidedReuse||context.permissions.includes("workbench.supply.manage"))} materials={deliveryMaterials} tasks={allTasks.map(task=>({id:task.id,label:labels.get(task.purpose)??task.brief??task.id}))} onGeneration={(chosen)=>{if(manualControls.current)manualControls.current.open=true;if(chosen.length){invalidateReferencePreview();setGroupByColor(false);setTasks(chosen)}generationOptions.current?.focus();}}/>}
   {guidedReuse
-   ? <details ref={manualControls} open={Boolean(run||intent)} className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">手动生图和返工</summary>{manualGenerationControls()}</details>
+   ? initialImageTaskId ? null : <details ref={manualControls} open={Boolean(run||intent)} className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">手动生图和返工</summary>{manualGenerationControls()}</details>
    : manualGenerationControls()}
  {photo?<ResourceDialog title="图片预览" onClose={()=>setPhoto(undefined)}><figure className="space-y-3"><Image src={photo.url} width={photo.width||1024} height={photo.height||1024} unoptimized alt={photo.label} className="max-h-[70dvh] w-full object-contain"/><figcaption className="text-sm text-muted-foreground">{photo.label}</figcaption></figure><p className="text-xs text-muted-foreground">查看大图不改变采用选择、原任务和点数。</p></ResourceDialog>:null}
  </Card>;

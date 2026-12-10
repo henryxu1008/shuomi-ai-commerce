@@ -11,11 +11,17 @@ vi.mock("@/lib/api/task-center-summary",()=>({fetchTaskCenterSummary:vi.fn().moc
 
 const fixture = vi.hoisted(() => ({
   request: vi.fn(),
+  imagePanel: vi.fn(),
   context: { user: { id: "user-a" }, effectiveMemberId: "member-a", effectiveOrganization: { id: "org-a", capabilities: { "workbench.chat.use": true } }, roles: ["listingkit_operator"], permissions: ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"],
     aiWorkbenchAvailable: true, aiWorkbenchPlanningReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
 }));
 vi.mock("@/lib/api/ai-workbench", async original => ({ ...await original<typeof import("@/lib/api/ai-workbench")>(), requestAIWorkbench: fixture.request }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => fixture.context }));
+vi.mock("../acquisition/product-image-set-panel", () => ({ ProductImageSetPanel: (props: unknown) => {
+ fixture.imagePanel(props);
+ return <div>原图片审核界面</div>;
+} }));
+
 
 afterEach(() => { cleanup(); sessionStorage.clear(); fixture.request.mockReset(); fixture.context.aiWorkbenchAvailable = true; fixture.context.aiWorkbenchPlanningReadiness = "AVAILABLE"; fixture.context.effectiveOrganization.capabilities["workbench.chat.use"] = true; });
 it("shows content review status in both the task list and its detail", async () => {
@@ -305,4 +311,27 @@ it("waits for the refreshed first page before following its old cursor", async (
   expect(await screen.findByRole("button", { name: /New pending/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: /Older pending/ })).toBeNull();
   client.clear();
+});
+
+
+it("opens an image-only task from the same list and detail as existing business tasks", async () => {
+ const id="550e8400-e29b-41d4-a716-446655440000",sourceId="550e8400-e29b-41d4-a716-446655440001";
+ const base={title:"整理商品图片",goalSummary:"整理 2 张已有图片",createdAt:"2026-12-10T00:00:00Z",
+   projectionAvailable:true,state:"WAITING_CONFIRMATION",canStart:false,canReconcile:false,canResume:false,canReview:false};
+ const item={...base,id,conversationId:"",proposalId:"",kind:"product.image.delivery",operationId:sourceId,productDetailsAvailable:true,
+   imageSource:{publicationId:"original",originalVersion:"2",effectiveVersion:"2"}};
+ const text={...base,id:sourceId,conversationId:sourceId,proposalId:sourceId,kind:"product.content.localize",title:"原内容任务",productDetailsAvailable:false};
+ fixture.request.mockImplementation(async ({route})=>route==="task-read"
+  ?parseAIWorkbenchResponse("task-read",200,{task:item})
+  :parseAIWorkbenchResponse("task-list",200,{tasks:[item,text],next:""}));
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const list=render(<QueryClientProvider client={client}><BusinessTaskPage /></QueryClientProvider>);
+ expect(await screen.findByText("整理商品图片")).toBeVisible();
+ expect(screen.getByText("原内容任务")).toBeVisible();
+ list.unmount();
+ render(<QueryClientProvider client={client}><BusinessTaskPage taskId={id}/></QueryClientProvider>);
+ expect(await screen.findByText("原图片审核界面")).toBeVisible();
+ expect(fixture.imagePanel).toHaveBeenLastCalledWith({kind:"supply",contextId:sourceId,ownProduct:true,guidedReuse:true,
+   initialImageTaskId:id,effectiveVersion:"2",applyReceiptId:undefined});
+ client.clear();
 });

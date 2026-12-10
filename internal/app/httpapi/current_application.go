@@ -1392,6 +1392,11 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		modules = append(modules, module)
 		projectChat = module.(aiWorkbenchModule).application
+		if imageRuntime != nil && imageRuntime.delivery != nil && projectChat.store != nil && !projectChat.conversationOnly && projectChat.store.CanReadImageTasks(ctx) {
+			projectChat.imageRuntime = imageRuntime
+			imageRuntime.imageTasks = projectChat
+			imageRuntime.deliveryTaskStartEnabled = cfg.ImageAgent.DeliveryTaskStartEnabled
+		}
 		if supplyRuntime != nil {
 			projectChat.attachMessageListings(ctx, chatConfig.DB, planCollections, supplyRuntime.app)
 		}

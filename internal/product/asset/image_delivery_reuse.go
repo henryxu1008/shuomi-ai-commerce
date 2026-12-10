@@ -16,6 +16,29 @@ type DeliveryReusePlan struct {
 	Slots     []DeliverySlot `json:"slots"`
 }
 
+func (p DeliveryReusePlan) ValidFor(basis DeliveryReuseSource, count int) bool {
+	if count < 1 || count > ImageDeliveryBatchMaxFiles || p.Requested != count || p.Slots == nil || len(p.Slots) > count ||
+		basis != DeliveryReuseOriginals && basis != DeliveryReuseApproved {
+		return false
+	}
+	seen := make(map[DeliveryMaterial]struct{}, len(p.Slots))
+	for _, slot := range p.Slots {
+		material := slot.Material
+		if !material.validReusable(basis) || slot.Edit != (DeliveryEdit{Operation: DeliveryPad}) {
+			return false
+		}
+		if _, duplicate := seen[material]; duplicate {
+			return false
+		}
+		seen[material] = struct{}{}
+	}
+	return true
+}
+
+func (m DeliveryMaterial) validReusable(basis DeliveryReuseSource) bool {
+	return m.valid() && m.Candidate == nil && (m.SourceID != "") == (basis == DeliveryReuseOriginals)
+}
+
 type reusableDeliveryMaterials interface {
 	ReadReusableDeliveryMaterials(context.Context, SourceSelection, DeliveryReuseSource) ([]DeliveryMaterial, error)
 }
@@ -47,7 +70,7 @@ func (s *ImageDeliveryService) PlanReuse(ctx context.Context, input SourceSelect
 	plan := DeliveryReusePlan{Requested: count, Slots: make([]DeliverySlot, 0, min(count, len(eligible)))}
 	seen := make(map[DeliveryMaterial]struct{}, cap(plan.Slots))
 	for _, material := range eligible {
-		if !material.valid() || material.Candidate != nil || (material.SourceID != "") != (basis == DeliveryReuseOriginals) {
+		if !material.validReusable(basis) {
 			return DeliveryReusePlan{}, ErrSourceApprovalForbidden
 		}
 		if _, duplicate := seen[material]; duplicate {

@@ -10,6 +10,7 @@ import { requestAIWorkbench, AIWorkbenchError, type AIScope } from "@/lib/api/ai
 import { KnowledgeCitations } from "../task-center/knowledge-citations";
 import { executionModeLabels } from "../agents/execution-mode-settings";
 import { taskState, taskReason, errorText } from "./task-presentation";
+import {ProductImageSetPanel} from "../acquisition/product-image-set-panel";
 import {contentSelectionLabel} from "@/lib/contracts/content-selection";
 import {formatMicropoints} from "@/lib/contracts/ai-points";
 import styles from "./task-detail.module.css";
@@ -108,6 +109,11 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
     {uncertain ? <Button variant="outline" disabled={pending || interactionLocked} onClick={() => void act(uncertain.action, uncertain.attempt)}>核实原操作结果</Button> : null}</ConsoleState> : null;
   if (!restored || task.isPending) return <>{result}<ConsoleState kind="loading" title="正在读取任务" /></>;
   if (task.isError || !item) return <>{result}<ConsoleState kind="error" title="任务不可用">{errorText(task.error)} <Button variant="outline" disabled={pending || interactionLocked} onClick={() => void task.refetch()}>重试</Button></ConsoleState></>;
+  if (item.kind === "product.image.delivery") {
+    if (!item.productDetailsAvailable || !item.operationId || !item.imageSource) return <ConsoleState kind="unavailable" title="商品图片当前不可访问"/>;
+    return <ProductImageSetPanel kind="supply" contextId={item.operationId} ownProduct guidedReuse initialImageTaskId={item.id}
+      effectiveVersion={item.imageSource.effectiveVersion} applyReceiptId={item.imageSource.applyReceiptId}/>;
+  }
   const disabled = pending || interactionLocked || !!uncertain;
   const usage = item.failureFeedback && task.isFetching ? "正在核对本次用量与扣点"
     : item.failureFeedback?.pointsStatus === "charged" ? "已核对本次用量与扣点"

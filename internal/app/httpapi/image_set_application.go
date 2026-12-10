@@ -46,30 +46,32 @@ type imageRunHistory interface {
 }
 
 type fullImageApplication struct {
-	delivery               *asset.ImageDeliveryService
-	capacity               imageagent.ImageConfigurationCapacity
-	history                imageRunHistory
-	executionDisabled      bool
-	platformDefaultEnabled bool
-	skills                 *skillstore.Store
-	artwork                imageagent.ArtworkPublisher
-	service                *imageagent.Service
-	readSources            imageapp.ImageSetSourceReader
-	contexts               *imageapp.ImageSetContextReader
-	quotes                 imageagent.ImageSetQuoteReader
-	selections             *asset.ImageSetService
-	inventories            asset.ImageSetInventoryReader
-	approvals              asset.ApprovalCommitReader
-	publicURLs             imageagent.DurableAssetPublicURLResolver
-	trial                  *imageagent.IsolatedTrialGeneratedURLPolicy
-	configuration          *configstore.Store
-	memberConfiguration    imageMemberConfigurationReader
-	memberSettingsAccess   func(context.Context, collection.Scope) error
-	recent                 imageagent.ImageSetRunReader
-	generationFacts        imageGenerationFactReader
-	gate                   imageagent.TenantAllowlistStartGate
-	rules                  listingapp.ImageSetTargetRules
-	manualAvailable        bool
+	deliveryTaskStartEnabled bool
+	imageTasks               *aiWorkbenchApplication
+	delivery                 *asset.ImageDeliveryService
+	capacity                 imageagent.ImageConfigurationCapacity
+	history                  imageRunHistory
+	executionDisabled        bool
+	platformDefaultEnabled   bool
+	skills                   *skillstore.Store
+	artwork                  imageagent.ArtworkPublisher
+	service                  *imageagent.Service
+	readSources              imageapp.ImageSetSourceReader
+	contexts                 *imageapp.ImageSetContextReader
+	quotes                   imageagent.ImageSetQuoteReader
+	selections               *asset.ImageSetService
+	inventories              asset.ImageSetInventoryReader
+	approvals                asset.ApprovalCommitReader
+	publicURLs               imageagent.DurableAssetPublicURLResolver
+	trial                    *imageagent.IsolatedTrialGeneratedURLPolicy
+	configuration            *configstore.Store
+	memberConfiguration      imageMemberConfigurationReader
+	memberSettingsAccess     func(context.Context, collection.Scope) error
+	recent                   imageagent.ImageSetRunReader
+	generationFacts          imageGenerationFactReader
+	gate                     imageagent.TenantAllowlistStartGate
+	rules                    listingapp.ImageSetTargetRules
+	manualAvailable          bool
 }
 
 type productImagePolicies struct {

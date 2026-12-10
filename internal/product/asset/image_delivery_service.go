@@ -64,13 +64,8 @@ func (s *ImageDeliveryService) render(ctx context.Context, source SourceSelectio
 }
 
 func (s *ImageDeliveryService) Confirm(ctx context.Context, input DeliveryConfirm) (DeliveryRecord, error) {
-	if !validDeliveryID(input.ActionID) || !input.Selection.valid() || len(input.PreviewDigests) != len(input.Selection.Slots) {
+	if !validDeliveryID(input.ActionID) || !validDeliveryReview(input.Selection, input.PreviewDigests) {
 		return DeliveryRecord{}, ErrDeliveryInput
-	}
-	for _, digest := range input.PreviewDigests {
-		if !imageSetDigest(digest) {
-			return DeliveryRecord{}, ErrDeliveryInput
-		}
 	}
 	source, err := s.Materials.ReadDeliverySource(ctx, input.Selection.Source)
 	if err != nil {
@@ -107,15 +102,65 @@ func (s *ImageDeliveryService) Confirm(ctx context.Context, input DeliveryConfir
 	if err != nil {
 		return DeliveryRecord{}, err
 	}
+	return s.beginPreparedDelivery(ctx, source, input, data, manifest)
+}
+
+// ConfirmNewTaskReview checks the shown bytes before binding a new review. It
+// then submits exactly those checked bytes to the existing file owner.
+func (s *ImageDeliveryService) ConfirmNewTaskReview(ctx context.Context, selection DeliverySelection, digests []string,
+	bind func(context.Context) (string, error)) (DeliveryRecord, error) {
+	if selection.Spec != ImageDeliveryBatchSpec || !validDeliveryReview(selection, digests) || !selection.batchFitsPayload() || bind == nil {
+		return DeliveryRecord{}, ErrDeliveryInput
+	}
+	if !s.BatchEnabled {
+		return DeliveryRecord{}, ErrDeliveryBatchDisabled
+	}
+	source, err := s.Materials.ReadDeliverySource(ctx, selection.Source)
+	if err != nil {
+		return DeliveryRecord{}, err
+	}
+	release, err := s.Materials.AcquireDeliveryWrite(ctx, source, selection)
+	if err != nil {
+		return DeliveryRecord{}, err
+	}
+	defer release()
+	data, manifest, err := s.prepare(ctx, selection, source, digests)
+	if err != nil {
+		return DeliveryRecord{}, err
+	}
+	key, err := bind(ctx)
+	if err != nil {
+		return DeliveryRecord{}, err
+	}
+	if !validDeliveryID(key) {
+		return DeliveryRecord{}, ErrDeliveryInput
+	}
+	return s.beginPreparedDelivery(ctx, source, DeliveryConfirm{Selection: selection, PreviewDigests: digests, ActionID: key}, data, manifest)
+}
+
+func validDeliveryReview(selection DeliverySelection, digests []string) bool {
+	if !selection.valid() || len(digests) != len(selection.Slots) {
+		return false
+	}
+	for _, digest := range digests {
+		if !imageSetDigest(digest) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *ImageDeliveryService) beginPreparedDelivery(ctx context.Context, source SourceSelection, input DeliveryConfirm,
+	data []byte, manifest DeliveryManifest) (DeliveryRecord, error) {
 	proposed := DeliveryRecord{
 		TenantID: source.TenantID, ActorID: source.ActorID, MemberID: source.MemberID, ProductKey: source.ProductKey,
-		ActionID: input.ActionID, RequestHash: requestHash, State: DeliveryPending,
+		ActionID: input.ActionID, RequestHash: deliveryDigest(input), State: DeliveryPending,
 		Selection: input.Selection, Manifest: manifest,
 	}
 	proposed.Fingerprint = deliveryDigest(struct{ Actor, Member, Product, RequestHash, SHA256 string }{
 		proposed.ActorID, proposed.MemberID, proposed.ProductKey, proposed.RequestHash, proposed.Manifest.SHA256,
 	})
-	record, err = s.Repository.BeginDelivery(ctx, proposed)
+	record, err := s.Repository.BeginDelivery(ctx, proposed)
 	if err != nil {
 		return DeliveryRecord{}, err
 	}

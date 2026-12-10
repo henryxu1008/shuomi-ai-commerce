@@ -175,6 +175,10 @@ type DeliveryRecord struct {
 	Manifest    DeliveryManifest  `json:"manifest"`
 }
 
+func (record DeliveryRecord) MatchesConfirmation(input DeliveryConfirm) bool {
+	return record.ActionID == input.ActionID && record.RequestHash == deliveryDigest(input)
+}
+
 func (record DeliveryRecord) ObjectKey() string {
 	return ImageDeliveryObjectPrefix + deliveryHash([]byte(record.TenantID)) + "/" + record.ActionID + "/" + record.Manifest.SHA256 + ".zip"
 }

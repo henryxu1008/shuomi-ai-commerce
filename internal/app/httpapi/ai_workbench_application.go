@@ -52,6 +52,7 @@ type AIWorkbenchDependencies struct {
 }
 
 type aiWorkbenchApplication struct {
+	imageRuntime           *fullImageApplication
 	listingReferences      bool
 	messageListings        *messageListingDependencies
 	projectExecution       *projectcenter.Service

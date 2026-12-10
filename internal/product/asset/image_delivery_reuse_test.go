@@ -103,3 +103,41 @@ func TestReusableDeliveryPublishesOnlyTheReviewedSelection(t *testing.T) {
 	require.Equal(t, ImageDeliveryBatchSpec, spec)
 	require.Equal(t, record.Manifest.SHA256, deliveryHash(raw))
 }
+
+func TestNewImageTaskReviewChecksPreviewsBeforeBinding(t *testing.T) {
+	ctx := t.Context()
+	input := SourceSelectionRequest{ContextKind: "supply", ItemID: "source", OriginalPublicationID: "publication",
+		OriginalSnapshotVersion: 1, EffectiveCatalogVersion: 1, TargetPlatform: "product"}
+	materials := &deliveryTestMaterials{
+		source: SourceSelection{TenantID: "org", ActorID: "actor", MemberID: "member", ItemID: "source", ProductKey: "product",
+			OriginalPublicationID: "publication", OriginalSnapshotVersion: 1, EffectiveCatalogVersion: 1},
+		raw: deliveryFixture(t, 1100, 1150),
+	}
+	store, storage := &deliveryTestRepository{}, &deliveryTestStorage{}
+	app := &ImageDeliveryService{Materials: materials, Repository: store, Storage: storage, BatchEnabled: true}
+	selection := DeliverySelection{Spec: ImageDeliveryBatchSpec, Source: input,
+		Slots: []DeliverySlot{{Material: DeliveryMaterial{SourceID: "original"}, Edit: DeliveryEdit{Operation: DeliveryPad}}}}
+	calls := 0
+	const key = "00000000-0000-4000-8000-000000000003"
+	bind := func(context.Context) (string, error) {
+		calls++
+		return key, nil
+	}
+	preview, err := app.Preview(ctx, selection, 0)
+	require.NoError(t, err)
+	outdated := make([]byte, 64)
+	for i := range outdated {
+		outdated[i] = 'a'
+	}
+	_, err = app.ConfirmNewTaskReview(ctx, selection, []string{string(outdated)}, bind)
+	require.ErrorIs(t, err, ErrDeliveryPreviewChanged)
+	require.Zero(t, calls)
+	require.Empty(t, store.record)
+	review := []string{preview.File.PreviewDigest}
+	record, err := app.ConfirmNewTaskReview(ctx, selection, review, bind)
+	require.NoError(t, err)
+	require.Equal(t, 1, calls)
+	require.True(t, record.MatchesConfirmation(DeliveryConfirm{Selection: selection, PreviewDigests: review, ActionID: key}))
+	require.False(t, record.MatchesConfirmation(DeliveryConfirm{Selection: selection, PreviewDigests: []string{string(outdated)}, ActionID: key}))
+	require.Equal(t, 1, storage.published)
+}

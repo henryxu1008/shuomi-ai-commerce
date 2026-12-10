@@ -597,7 +597,7 @@ export async function buildWorkbenchUpstreamRequest(
       if(!authenticatedActorSubject || request.headers.get(EXPECTED_USER_ID_HEADER)!==authenticatedActorSubject)return protocolError(409,"IDENTITY_CONTEXT_CHANGED","Identity context changed");
       if(imageSetMethods[action]==="GET"){
         if(!(await requestHasNoBody(request))||request.headers.has("Idempotency-Key"))return protocolError(400,"INVALID_REQUEST","Image read request invalid");
-        const deliveryRead=action==="delivery-status"||action==="delivery-download";
+        const deliveryRead=action==="delivery-status"||action==="delivery-download"||action==="delivery-task";
         const allowed=deliveryRead?["publicationId","originalVersion","effectiveVersion","applyReceiptId"]:action==="sources"?["effectiveCatalogVersion","applyReceiptId"]:action==="originals"?["effectiveCatalogVersion","applyReceiptId","publicationId"]:action==="recent"?["cursor"]:action==="member-templates"?["effectiveCatalogVersion","applyReceiptId","cursor"]:action==="member-settings"||action==="member-default-template"?["effectiveCatalogVersion","applyReceiptId"]:[];
         for(const key of url.searchParams.keys()){
           const values=url.searchParams.getAll(key);const value=values[0]??"";

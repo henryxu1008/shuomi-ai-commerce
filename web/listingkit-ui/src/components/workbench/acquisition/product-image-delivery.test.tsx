@@ -5,6 +5,9 @@ import { ProductImageDelivery } from "./product-image-delivery";
 const api = vi.hoisted(() => ({
   previewDeliveryImage: vi.fn(),
   planReusableDelivery: vi.fn(),
+  startDeliveryTask: vi.fn(),
+  readDeliveryTask: vi.fn(),
+  confirmDeliveryTask: vi.fn(),
   confirmDelivery: vi.fn(),
   readDelivery: vi.fn(),
   downloadDelivery: vi.fn(),
@@ -133,3 +136,47 @@ it.each([{ count: 2, expected: 2 }, { count: 5, expected: 4 }])(
     expect(onGeneration).not.toHaveBeenCalled();
   },
 );
+
+
+it("reopens the saved image review without browser storage or a second review", async () => {
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() { return "blob:restored-image-review"; }
+    static revokeObjectURL() {}
+  });
+  const taskId = "22222222-2222-4222-8222-222222222222";
+  const scope = { kind: "supply" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
+  const source = { publicationId: "publication", originalVersion: "1", effectiveVersion: "1" };
+  const batchSpec = "product-image-square-png-batch-v2";
+  const material = { sourceId: "front" };
+  const plan = { requested: 1, slots: [{ material, edit: { operation: "pad" } }] };
+  const task = { taskId, source, contextId: scope.contextId, plan, reviewRecorded: false };
+  const fileActionId = "44444444-4444-4444-8444-444444444444";
+  const pending = { ...task, reviewRecorded: true, delivery: { actionId: fileActionId, state: "pending", manifest: { spec: batchSpec, files: plan.slots } } };
+  const ready = { ...pending, delivery: { ...pending.delivery, state: "ready" } };
+  api.startDeliveryTask.mockResolvedValue(task);
+  api.readDeliveryTask.mockResolvedValue(pending);
+  api.previewDeliveryImage.mockResolvedValue({ blob: new Blob(["fixture"]), digest: "a".repeat(64) });
+  api.confirmDeliveryTask.mockRejectedValueOnce(new Error("response lost")).mockResolvedValueOnce(ready);
+  const props = {
+    scope, source, canWrite: true, guidedReuse: true, tasks: [], onGeneration: vi.fn(),
+    spec: { spec: "product-image-square-png-v1", batchSpec, width: 1024, height: 1024, maxBytes: 3145728, writeEnabled: true, taskSupported: true, taskStartSupported: true, approved: [] } as const,
+    materials: [{ id: "front", label: "原图", url: "https://example.test/photo.png", material }],
+  };
+  const first = render(<ProductImageDelivery {...props} spec={{...props.spec, approved: []}} />);
+  fireEvent.change(screen.getByRole("spinbutton", { name: "图片张数" }), { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("button", { name: "同意并准备已有图片" }));
+  fireEvent.click(await screen.findByRole("button", { name: "确认并准备下载" }));
+  await screen.findByText("这次审核的文件准备结果待核实。");
+  expect(api.confirmDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, taskId, source, expect.any(AbortSignal), ["a".repeat(64)]);
+  first.unmount();
+  localStorage.clear();
+
+  render(<ProductImageDelivery {...props} spec={{...props.spec, batchSpec: undefined, taskStartSupported: undefined, approved: []}} initialImageTaskId={taskId} />);
+  fireEvent.click(await screen.findByRole("button", { name: "继续准备原文件" }));
+  expect(await screen.findByRole("button", { name: "下载 1 张图片" })).toBeVisible();
+  expect(api.confirmDeliveryTask).toHaveBeenLastCalledWith(scope, taskId, source, expect.any(AbortSignal));
+  expect(api.previewDeliveryImage).toHaveBeenCalledTimes(1);
+  expect(api.confirmDelivery).not.toHaveBeenCalled();
+  expect(api.startDeliveryTask).toHaveBeenCalledTimes(1);
+  expect(props.onGeneration).not.toHaveBeenCalled();
+});

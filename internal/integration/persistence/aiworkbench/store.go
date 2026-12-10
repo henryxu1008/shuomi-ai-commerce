@@ -162,7 +162,10 @@ func InstallSchema(db *gorm.DB) error {
 	if err := installProjectStepTables(db); err != nil {
 		return err
 	}
-	return installMessageListingTables(db)
+	if err := installMessageListingTables(db); err != nil {
+		return err
+	}
+	return installImageTaskSchema(db)
 }
 
 func New(db *gorm.DB) (*Store, error) {
@@ -221,13 +224,21 @@ func VerifySchema(ctx context.Context, db *gorm.DB) error {
 	}
 	expectedChecks := map[string]string{
 		"ai_workbench_proposal_capability": `CHECK ((((kind = 'product.title.optimize'::text) AND (target_platform = ANY (ARRAY['shein'::text, 'temu'::text, 'amazon'::text])) AND (context_kind IS NULL) AND (content_selection IS NULL) AND (execution_limits IS NULL)) OR ((kind = 'product.content.localize'::text) AND (target_platform = 'product'::text) AND (context_kind IS NOT NULL) AND (context_kind = ANY (ARRAY['own_product'::text, 'acquisition'::text])) AND (content_selection IS NOT NULL) AND (jsonb_typeof(content_selection) = 'object'::text) AND (content_selection <> '{}'::jsonb) AND (execution_limits IS NOT NULL) AND (jsonb_typeof(execution_limits) = 'object'::text) AND (execution_limits <> '{}'::jsonb))))`,
-		"ai_workbench_task_capability":     `CHECK ((((kind = 'product.title.optimize'::text) AND (target_platform = ANY (ARRAY['shein'::text, 'temu'::text, 'amazon'::text]))) OR ((kind = 'product.content.localize'::text) AND (target_platform = 'product'::text))))`,
+		"ai_workbench_task_capability":     imageTaskCapabilityCheck,
 	}
 	var checks []struct{ Name, Definition string }
 	if err := db.WithContext(ctx).Raw(`SELECT c.conname AS name,pg_get_constraintdef(c.oid) AS definition FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace JOIN pg_class r ON r.oid=c.conrelid WHERE n.nspname='ai_workbench' AND c.contype='c' AND c.convalidated AND ((r.relname='execution_proposals' AND c.conname='ai_workbench_proposal_capability') OR (r.relname='business_tasks' AND c.conname='ai_workbench_task_capability'))`).Scan(&checks).Error; err != nil || len(checks) != 2 {
 		return aiworkbench.ErrUnavailable
 	}
 	for _, check := range checks {
+		if check.Name == "ai_workbench_task_capability" {
+			if check.Definition == legacyTaskCapabilityCheck {
+				continue
+			}
+			if installed, err := imageTaskSchemaInstalled(db.WithContext(ctx)); err != nil || !installed {
+				return aiworkbench.ErrUnavailable
+			}
+		}
 		if expectedChecks[check.Name] != check.Definition {
 			return aiworkbench.ErrUnavailable
 		}

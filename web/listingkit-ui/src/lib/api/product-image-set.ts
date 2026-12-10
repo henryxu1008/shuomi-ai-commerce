@@ -14,7 +14,11 @@ export async function imageSetRequest<T>(scope:ImageSetScope,action:ImageSetRout
  let path=imageSetBase(scope);
  if(action.startsWith("delivery-")) {
   if(scope.kind!=="supply")throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
-  if(action==="delivery-plan"||action==="delivery-confirm")path+="/delivery/"+action.slice(9);
+  if(action==="delivery-plan"||action==="delivery-start"||action==="delivery-confirm")path+="/delivery/"+action.slice(9);
+  else if(action==="delivery-task"||action==="delivery-task-review"||action==="delivery-task-resume") {
+   if(!isAcquisitionUUID(options.deliveryActionId??""))throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
+   path+="/delivery/tasks/"+options.deliveryActionId+(action==="delivery-task"?"":"/"+action.slice(14));
+  }
   else if(action==="delivery-status"||action==="delivery-close") {
    if(!isAcquisitionUUID(options.deliveryActionId??""))throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
    path+="/delivery/actions/"+options.deliveryActionId+(action==="delivery-close"?"/close":"");

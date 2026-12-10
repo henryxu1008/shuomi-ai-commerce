@@ -44,6 +44,12 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 	if a.delivery.BatchEnabled {
 		options["batchSpec"] = asset.ImageDeliveryBatchSpec
 	}
+	if a.imageTasks != nil && a.imageTasks.admittedOrganization(identity.TenantID) {
+		options["taskSupported"] = true
+		if a.deliveryTaskStartEnabled && a.delivery.BatchEnabled {
+			options["taskStartSupported"] = true
+		}
+	}
 	return options
 }
 
@@ -51,6 +57,10 @@ func (m fullImageModule) deliveryRoutes() []httproute.Descriptor {
 	var routes []httproute.Descriptor
 	for _, spec := range []struct{ method, path, name string }{
 		{http.MethodPost, "/delivery/plan", "delivery-plan"},
+		{http.MethodPost, "/delivery/start", "delivery-start"},
+		{http.MethodGet, "/delivery/tasks/:task_id", "delivery-task"},
+		{http.MethodPost, "/delivery/tasks/:task_id/review", "delivery-task-review"},
+		{http.MethodPost, "/delivery/tasks/:task_id/resume", "delivery-task-resume"},
 		{http.MethodPost, "/delivery/preview", "delivery-preview"},
 		{http.MethodPost, "/delivery/confirm", "delivery-confirm"},
 		{http.MethodGet, "/delivery/actions/:action_id", "delivery-status"},
@@ -101,6 +111,7 @@ type deliveryRequestBody struct {
 	Slot           *int                       `json:"slot,omitempty"`
 	Basis          *asset.DeliveryReuseSource `json:"basis,omitempty"`
 	Count          *int                       `json:"count,omitempty"`
+	TaskKey        string                     `json:"taskKey,omitempty"`
 }
 
 func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string) {
@@ -140,7 +151,8 @@ func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string
 		writeDeliveryError(c, err)
 		return
 	}
-	if action != "delivery-plan" && (body.Basis != nil || body.Count != nil) {
+	if (action != "delivery-plan" && action != "delivery-start" && (body.Basis != nil || body.Count != nil)) ||
+		(action != "delivery-start" && body.TaskKey != "") {
 		writeDeliveryError(c, asset.ErrDeliveryInput)
 		return
 	}
@@ -154,6 +166,8 @@ func (m fullImageModule) handleDelivery(c *gin.Context, contextID, action string
 	}
 	selection := asset.DeliverySelection{Source: source, Slots: body.Slots, Spec: body.Spec}
 	switch action {
+	case "delivery-start", "delivery-task", "delivery-task-review", "delivery-task-resume":
+		m.handleImageDeliveryTask(c, ctx, source, body, action)
 	case "delivery-plan":
 		if body.Basis == nil || body.Count == nil || body.Slot != nil || body.Spec != "" || body.ActionID != "" || body.Slots != nil || body.PreviewDigests != nil {
 			writeDeliveryError(c, asset.ErrDeliveryInput)

@@ -87,12 +87,16 @@ func (s *Store) beginTaskAction(ctx context.Context, scope aiworkbench.Scope, in
 	if s == nil || s.db == nil || ctx == nil || !validScope(scope) || !validTaskActionInput(input) {
 		return aiworkbench.TaskActionReceipt{}, false, aiworkbench.ErrInvalid
 	}
-	if _, err := s.GetTask(ctx, scope, input.TaskID); err != nil {
+	task, err := s.GetTask(ctx, scope, input.TaskID)
+	if err != nil {
 		return aiworkbench.TaskActionReceipt{}, false, err
+	}
+	if task.Kind == aiworkbench.ImageTaskKind {
+		return aiworkbench.TaskActionReceipt{}, false, aiworkbench.ErrInvalid
 	}
 	var result aiworkbench.TaskActionReceipt
 	var replay bool
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		token := "ai-workbench-task-action:" + scope.OrganizationID + "\x1f" + scope.ActorID + "\x1f" + input.Key
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", token).Error; err != nil {
 			return err
