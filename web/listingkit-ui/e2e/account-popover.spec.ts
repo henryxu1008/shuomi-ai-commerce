@@ -462,6 +462,87 @@ test("switches all palettes across workbench pages and remembers the choice", as
   await expect(page.locator("body")).not.toHaveCSS("background-color", "rgb(247, 245, 239)");
 });
 
+test("shares a responsive canvas and title panel across workbench overviews", async ({ page }) => {
+  test.setTimeout(60_000);
+  test.skip(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true", "Requires the isolated product collections fixture.");
+  const organization = "org";
+  const permissions = ["workbench.commercial.read", "workbench.store.read", "workbench.collection.read"];
+  await page.route("**/api/workbench/context", route => route.fulfill({ json: {
+    user: { id: userId }, homeOrganizationId: organization, effectiveOrganizationId: organization,
+    effectiveMemberId: "member", selectionRequired: false,
+    organizations: [{ id: organization, name: "测试企业", roles: [], permissions }],
+  } }));
+  await page.route("**/api/workbench/commercial/overview", route =>
+    route.fulfill({ json: commercialOverviewFixture(organization) }));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+
+  const screens = [
+    { width: 320, gutter: 12, offset: 14, titleHeight: 112, titleFont: 23 },
+    { width: 768, gutter: 12, offset: 16, titleHeight: 104, titleFont: 23 },
+    { width: 1024, gutter: 16, offset: 16, titleHeight: 104, titleFont: 23 },
+    { width: 1280, gutter: 16, offset: 20, titleHeight: 116, titleFont: 28 },
+    { width: 1440, gutter: 20, offset: 24, titleHeight: 130, titleFont: 28 },
+    { width: 1600, gutter: 24, offset: 28, titleHeight: 132, titleFont: 28 },
+    { width: 1920, gutter: 24, offset: 32, titleHeight: 140, titleFont: 28, maxContent: 1600 },
+    { width: 2560, gutter: 24, offset: 44, titleHeight: 152, titleFont: 30, maxContent: 1740 },
+  ];
+  const main = page.locator("#console-main");
+  const canvas = main.locator(":scope > .console-page");
+  const heading = main.getByRole("heading", { level: 1 });
+  const headingPanel = canvas.locator(":scope > div").filter({ has: page.getByRole("heading", { level: 1 }) });
+  const verifyGeometry = async ({ gutter, offset, titleHeight, titleFont, maxContent }: typeof screens[number]) => {
+    await expect(canvas).toHaveCSS("padding-inline-start", `${gutter}px`);
+    await expect(canvas).toHaveCSS("padding-block-start", `${offset}px`);
+    await expect(headingPanel).toHaveCSS("min-block-size", `${titleHeight}px`);
+    await expect(heading).toHaveCSS("font-size", `${titleFont}px`);
+    const mainBox = (await main.boundingBox())!;
+    const panel = (await headingPanel.boundingBox())!;
+    expect(panel.width).toBeCloseTo(Math.min(maxContent ?? Infinity, mainBox.width - gutter * 2), 0);
+    expect(panel.x + panel.width / 2).toBeCloseTo(mainBox.x + mainBox.width / 2, 0);
+    expect(panel.height).toBeGreaterThanOrEqual(titleHeight);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      await page.evaluate(() => document.documentElement.clientWidth),
+    );
+  };
+
+  for (const [route, content] of [
+    ["data", "数据服务主要入口"],
+    ["store-center", "核心业务入口"],
+    ["plans", "管理入口"],
+  ]) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/workbench/${route}`);
+    await expect(main.getByRole(route === "data" ? "navigation" : "region", { name: content })).toBeVisible();
+    await expect(headingPanel.getByRole("navigation", { name: "面包屑" })).toBeVisible();
+    await expect(canvas).toHaveCSS("animation-name", "none");
+    for (const screen of screens) {
+      await page.setViewportSize({ width: screen.width, height: 900 });
+      await verifyGeometry(screen);
+    }
+    const widescreen = screens[screens.length - 2];
+    await page.setViewportSize({ width: widescreen.width, height: 900 });
+    const expandedWidth = (await main.boundingBox())!.width;
+    await page.getByRole("button", { name: "收窄侧栏" }).click();
+    await expect.poll(async () => (await main.boundingBox())!.width).toBeGreaterThan(expandedWidth);
+    await verifyGeometry(widescreen);
+    await page.getByRole("button", { name: "展开侧栏" }).click();
+    await expect.poll(async () => (await main.boundingBox())!.width).toBeCloseTo(expandedWidth, 0);
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await selectColorMode(page, "light");
+  await expect(headingPanel).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await selectColorMode(page, "dark");
+  await expect(headingPanel).toHaveCSS("background-color", workbenchDarkSurface);
+
+  await page.goto("/workbench/data");
+  const myData = main.getByRole("link", { name: "查看我的数据" });
+  await myData.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(myData).toBeFocused();
+  expect(await myData.evaluate(link => link.matches(":focus-visible"))).toBe(true);
+});
+
 test("keeps catalog prices, purchase destinations and entitlement details in the aligned layout", async ({ page }) => {
   const organization = "org";
   const permissions = ["workbench.commercial.read", "workbench.commercial.purchase", "workbench.store.read"];

@@ -62,6 +62,7 @@ export function DataServicesOverview({ capabilities }: { capabilities: Capabilit
       breadcrumbs={[{ label: "数据服务" }]}
       title="让数据成为可调用、可管理、可复用的业务资产"
       description="从数据市场选择服务或通过 API 获取数据，在「我的数据」查看已保存的结果。"
+      layout="overview"
     >
       {checking ? <ConsoleState kind="loading" title="正在确认当前企业" /> : needsContext ? (
         <ConsoleState kind="unavailable" title="请先确认登录身份与当前企业" />

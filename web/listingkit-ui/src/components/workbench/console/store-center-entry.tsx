@@ -69,6 +69,7 @@ function StoreCenterContent({ fulfillment, ...access }: StoreCenterContentProps 
       breadcrumbs={[{ label: "店铺中心" }]}
       title="店铺中心"
       description="从店铺授权、商品刊登到订单处理，集中办理日常店铺业务。"
+      layout="overview"
     >
       <div className={styles.content}>
         <section aria-labelledby="store-center-entries">

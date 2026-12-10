@@ -1,0 +1,141 @@
+.canvas:global(.console-page) {
+  --canvas-content-width: 100%;
+  --canvas-gutter: 12px;
+  --canvas-gap: 12px;
+  --card-padding: 16px;
+  --title-offset: 14px;
+  --title-min-height: 112px;
+  --title-padding-block: 16px;
+  --title-padding-inline: 18px;
+  --title-font: 23px;
+  --title-line: 30px;
+  --title-description-font: 13px;
+  --title-description-line: 20px;
+  --title-breadcrumb-font: 13px;
+  --title-breadcrumb-line: 19px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: min(100%, calc(var(--canvas-content-width) + 2 * var(--canvas-gutter)));
+  margin-inline: auto;
+  padding: var(--title-offset) var(--canvas-gutter) 32px;
+}
+
+.titlePanel {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  min-block-size: var(--title-min-height);
+  margin-block-end: var(--canvas-gap);
+  padding: var(--title-padding-block) var(--title-padding-inline);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.titlePanel > :global(.console-breadcrumb) {
+  margin: 0;
+  font-size: var(--title-breadcrumb-font);
+  line-height: var(--title-breadcrumb-line);
+}
+
+.titlePanel > :global(.console-page-header) {
+  margin: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.titlePanel :global(.console-page-header h1) {
+  margin: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--console-blue);
+  font-size: var(--title-font);
+  line-height: var(--title-line);
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+
+.titlePanel :global(.console-description) {
+  margin-block-start: 6px;
+  font-size: var(--title-description-font);
+  line-height: var(--title-description-line);
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 768px) {
+  .canvas:global(.console-page) {
+    --title-offset: 16px;
+    --title-min-height: 104px;
+    --title-padding-block: 14px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .canvas:global(.console-page) {
+    --canvas-gutter: 16px;
+    --canvas-gap: 14px;
+    --card-padding: 18px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .canvas:global(.console-page) {
+    --title-offset: 20px;
+    --title-min-height: 116px;
+    --title-padding-block: 16px;
+    --title-padding-inline: 20px;
+    --title-font: 28px;
+    --title-line: 34px;
+    --title-description-font: 14px;
+    --title-description-line: 22px;
+    --title-breadcrumb-font: 14px;
+    --title-breadcrumb-line: 20px;
+  }
+}
+
+@media (min-width: 1440px) {
+  .canvas:global(.console-page) {
+    --canvas-gutter: 20px;
+    --canvas-gap: 16px;
+    --card-padding: 20px;
+    --title-offset: 24px;
+    --title-min-height: 130px;
+    --title-padding-block: 20px;
+    --title-padding-inline: 24px;
+  }
+}
+
+@media (min-width: 1600px) {
+  .canvas:global(.console-page) {
+    --canvas-gutter: 24px;
+    --title-offset: 28px;
+    --title-min-height: 132px;
+  }
+}
+
+@media (min-width: 1920px) {
+  .canvas:global(.console-page) {
+    --canvas-content-width: 1600px;
+    --title-offset: 32px;
+    --title-min-height: 140px;
+    --title-padding-block: 22px;
+    --title-padding-inline: 28px;
+  }
+}
+
+@media (min-width: 2560px) {
+  .canvas:global(.console-page) {
+    --canvas-content-width: 1740px;
+    --canvas-gap: 18px;
+    --card-padding: 24px;
+    --title-offset: 44px;
+    --title-min-height: 152px;
+    --title-padding-block: 26px;
+    --title-padding-inline: 30px;
+    --title-font: 30px;
+    --title-line: 40px;
+    --title-description-font: 15px;
+    --title-description-line: 24px;
+  }
+}
