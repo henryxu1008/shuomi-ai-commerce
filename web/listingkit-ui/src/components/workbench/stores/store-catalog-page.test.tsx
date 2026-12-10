@@ -14,7 +14,7 @@ beforeEach(() => {
 afterEach(()=>{state.push.mockClear();state.filters.mockClear();state.search="";state.data.facets.applicationTypes=[]});
 it("shows four factual overviews and applies search to the server query",async()=>{
  render(<StoreListPage/>);expect(screen.getByText("店铺总数")).toBeInTheDocument();expect(screen.getByText("正常店铺")).toBeInTheDocument();expect(screen.getAllByText("需要处理")[0]).toBeInTheDocument();expect(screen.getByText("数据同步正常")).toBeInTheDocument();
- const user=userEvent.setup();await user.type(screen.getByRole("searchbox",{name:"搜索店铺"}),"名称 100%_");await user.click(screen.getByRole("button",{name:"筛选"}));
+ const user=userEvent.setup();await user.type(screen.getByRole("searchbox",{name:"搜索店铺"}),"名称 100%_");await user.click(screen.getByRole("button",{name:"确认"}));
  expect(state.push).toHaveBeenCalledWith("/workbench/stores?page=1&pageSize=20&q=%E5%90%8D%E7%A7%B0+100%25_");
  expect(screen.queryByRole("button",{name:"绑定新店铺"})).not.toBeInTheDocument();
 });
@@ -24,14 +24,14 @@ it("offers only the application types provided by the current catalog",async()=>
  const select=screen.getByRole("combobox",{name:"店铺类型"});
  expect(within(select).getAllByRole("option").map(option=>option.getAttribute("value"))).toEqual(["","self_operated"]);
  await userEvent.setup().selectOptions(select,"self_operated");
- await userEvent.setup().click(screen.getByRole("button",{name:"筛选"}));
+ await userEvent.setup().click(screen.getByRole("button",{name:"确认"}));
  expect(state.push).toHaveBeenCalledWith("/workbench/stores?page=1&pageSize=20&applicationType=self_operated");
 });
 it("preserves TEMU when applying the platform filter",async()=>{
  render(<StoreListPage/>);
  const user=userEvent.setup();
  await user.selectOptions(screen.getByRole("combobox",{name:"平台"}),"temu");
- await user.click(screen.getByRole("button",{name:"筛选"}));
+ await user.click(screen.getByRole("button",{name:"确认"}));
  expect(state.push).toHaveBeenCalledWith("/workbench/stores?page=1&pageSize=20&platform=temu");
 });
 it("keeps an unavailable URL selection visible without offering other absent types",()=>{
@@ -46,7 +46,7 @@ it("keeps an unavailable URL selection visible without offering other absent typ
 it("keeps group management with the page actions for store readers", async () => {
  render(<StoreListPage/>);
  const pageActions = screen.getByRole("group", { name: "页面操作" });
- await userEvent.setup().click(within(pageActions).getByRole("button", { name: "分组管理" }));
+ await userEvent.setup().click(within(pageActions).getByRole("button", { name: "管理分组" }));
  const dialog = screen.getByRole("dialog", { name: "分组管理" });
  expect(dialog).toBeVisible();
  expect(within(dialog).queryByRole("button", { name: "新建分组" })).not.toBeInTheDocument();
@@ -65,4 +65,14 @@ it("applies the server attention filter after a complete summary", async () => {
    Object.assign(state.data.metrics, { total: 0, normal: 0, attention: 0, unknown: 0, complete: true });
    state.data.pagination.total = 0;
  }
+});
+
+it("uses the existing attention query when a factual overview is selected", async () => {
+ state.search = "platform=shein&page=2";
+ render(<StoreListPage />);
+ const overview = within(screen.getByRole("region", { name: "店铺运营概览" }));
+ const normal = overview.getByRole("button", { name: /正常店铺/ });
+ expect(normal).toHaveAttribute("aria-pressed", "false");
+ await userEvent.setup().click(normal);
+ expect(state.push).toHaveBeenCalledWith("/workbench/stores?page=1&pageSize=20&platform=shein&attention=normal");
 });

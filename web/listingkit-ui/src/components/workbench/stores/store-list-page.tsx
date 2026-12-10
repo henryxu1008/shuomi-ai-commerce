@@ -3,7 +3,7 @@ import {useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {usePathname,useRouter,useSearchParams} from "next/navigation";
 import Link from "next/link";
-import {AlertTriangle,ArrowUpRight,CheckCircle2,ChevronLeft,ChevronRight,FolderPlus,MoreHorizontal,Plus,RefreshCw,Search,SlidersHorizontal,Store,Users} from "lucide-react";
+import {AlertTriangle,ArrowUpRight,CheckCircle2,ChevronLeft,ChevronRight,FolderPlus,MoreHorizontal,Plus,RefreshCw,Search,Store,Users} from "lucide-react";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {ConsolePage,ConsoleState} from "@/components/workbench/console/console-page";
 import {Button} from "@/components/ui/button";
@@ -54,8 +54,8 @@ function ScopedStoreList({scope}:{scope:StoreCenterScope}){
  const allSelected=Boolean(data?.items.length && data.items.every(item=>selected.includes(item.id))),errorCode=(query.error as {code?:string}|null)?.code,metrics=data?.metrics;
  const metricRows = [
    { label: "店铺总数", value: metrics?.total, hint: "当前筛选下可查看的店铺", icon: Store },
-   { label: "正常店铺", value: metrics?.normal, hint: "授权及数据正常", icon: CheckCircle2 },
-   { label: "需要处理", value: metrics?.attention, hint: "授权、同步或库存异常", icon: AlertTriangle },
+   { label: "正常店铺", value: metrics?.normal, hint: "授权及数据正常", icon: CheckCircle2, filter: "normal" as const },
+   { label: "需要处理", value: metrics?.attention, hint: "授权、同步或库存异常", icon: AlertTriangle, filter: "attention" as const },
    { label: "数据同步正常", value: metrics?.syncHealthy, hint: "商品和订单同步记录完整", icon: RefreshCw },
  ];
  const attention = metrics?.complete ? metrics.attention ?? 0 : 0;
@@ -65,10 +65,10 @@ function ScopedStoreList({scope}:{scope:StoreCenterScope}){
    className={styles.catalogPage}
    title="我的店铺"
    breadcrumbs={findConsoleRoute("/workbench/stores")?.trail}
-   description="管理店铺授权与分组，查看商品和订单同步状态。"
+   description="统一管理店铺连接、授权、分组和数据状态。"
    actions={<>
      <Button variant="outline" disabled={!data} onClick={() => setDialog({ kind: "groups" })}>
-       <FolderPlus size={16} aria-hidden="true" />分组管理
+       <FolderPlus size={16} aria-hidden="true" />管理分组
      </Button>
      {canCreate ? <Button className={styles.bind} onClick={() => setDialog({ kind: "bind" })}>
        <Plus size={16} aria-hidden="true" />绑定新店铺
@@ -76,13 +76,20 @@ function ScopedStoreList({scope}:{scope:StoreCenterScope}){
    </>}
  >
   <section className={styles.metrics} aria-label="店铺运营概览">
-    {metricRows.map(({ label, value, hint, icon: Icon }) => (
-      <div className={styles.metric} key={label}>
-        <span className={styles.metricIcon} aria-hidden="true"><Icon size={18} /></span>
-        <div><span>{label}</span><strong>{value ?? "—"}</strong></div>
-        <span className={styles.metricNote}>{hint}</span>
-      </div>
-    ))}
+    {metricRows.map(({ label, value, hint, icon: Icon, filter }) => {
+      const content = <>
+        <div><span>{label}</span><small className={styles.metricNote}>{hint}</small></div>
+        <strong>{value ?? "—"}{value != null ? <small> 家</small> : null}</strong>
+        <Icon className={styles.metricIcon} size={16} aria-hidden="true" />
+      </>;
+      return filter && metrics?.complete ? (
+        <button key={label} type="button" className={styles.metric}
+          aria-pressed={filters.attention === filter}
+          onClick={() => update({ ...filters, page: 1, attention: filters.attention === filter ? undefined : filter })}>
+          {content}
+        </button>
+      ) : <div className={styles.metric} key={label}>{content}</div>;
+    })}
   </section>
   {deleted?<p role="status">店铺已删除</p>:null}
   {shopifyNotice?<p className={styles.notice} role="status">{shopifyNotice}</p>:null}
@@ -107,10 +114,6 @@ function ScopedStoreList({scope}:{scope:StoreCenterScope}){
       <Button variant="ghost" size="sm" onClick={() => void query.refetch()}>刷新状态</Button>
     </div>
   ) : null}
-  <details className={styles.catalogReadiness}>
-    <summary>查看商品同步条件</summary>
-    <StoreReadinessNotice caps={readiness} permissions={context.permissions} showDirectoryLink={false} />
-  </details>
   <form className={styles.filters} aria-label="店铺筛选" onSubmit={event=>{event.preventDefault();update({...draft,page:1,q:draft.q?.trim()||undefined})}}>
    <label className={styles.search}><Search size={15}/><Input type="search" aria-label="搜索店铺" placeholder="输入店铺名称或 ID" value={draft.q??""} onChange={event=>setDraft({...draft,q:event.target.value})}/></label>
    <div className={styles.filterControls}>
@@ -121,17 +124,82 @@ function ScopedStoreList({scope}:{scope:StoreCenterScope}){
     <Select aria-label="分组" value={draft.groupId??""} onChange={event=>setDraft({...draft,groupId:event.target.value||undefined})}><option value="">全部分组</option><option value="ungrouped">未分组</option>{data?.facets.groups.map(group=><option key={group.id} value={group.id}>{group.name}</option>)}</Select>
     <div className={styles.filterActions}>
      <Button type="button" variant="outline" onClick={reset}>重置</Button>
-     <Button type="submit"><SlidersHorizontal size={14} aria-hidden="true" />筛选</Button>
+     <Button type="submit">确认</Button>
     </div>
    </div>
   </form>
   <section className={styles.catalogList} aria-labelledby="store-catalog-list-title">
-  <div className={styles.listHeading}><div><h2 id="store-catalog-list-title">店铺列表</h2><span>共 {data?.pagination.total??"—"} 家店铺</span></div><div>{canWrite && data?.items.length?<label><input type="checkbox" checked={allSelected} onChange={event=>setSelected(event.target.checked?data.items.map(item=>item.id):[])}/>选择本页</label>:null}</div></div>
+  <div className={styles.listHeading}>
+    <div>
+      {canWrite && data?.items.length ? <label>
+        <input type="checkbox" aria-label="选择本页" checked={allSelected} onChange={event=>setSelected(event.target.checked?data.items.map(item=>item.id):[])} />
+        全选
+      </label> : null}
+      <h2 id="store-catalog-list-title">店铺列表</h2>
+      <span>共 {data?.pagination.total??"—"} 家店铺</span>
+    </div>
+    <details className={styles.readinessDisclosure}>
+      <summary>查看商品同步条件</summary>
+      <StoreReadinessNotice caps={readiness} permissions={context.permissions} showDirectoryLink={false} />
+    </details>
+  </div>
   {selected.length?<div className={styles.bulk}><span>已选择 {selected.length} 家店铺</span><Button size="sm" variant="outline" disabled={selectedItems.length!==selected.length} onClick={()=>setDialog({kind:"assign",items:selectedItems})}>加入分组</Button><button onClick={()=>setSelected([])}>取消选择</button></div>:null}
   {!parsed.success?<ConsoleState kind="error" title="筛选参数无效"><Button onClick={reset} variant="outline">重置筛选</Button></ConsoleState>:query.isPending?<ConsoleState kind="loading" title="正在加载店铺…"/>:query.isError?<ConsoleState kind="error" title={errorCode==="CATALOG_SUMMARY_UNAVAILABLE"?"当前摘要不足，无法完整应用此状态或类型筛选":errorCode==="PERMISSION_DENIED"?"没有查看当前企业店铺的权限":errorCode?.startsWith("ORGANIZATION_")?"当前企业访问已不可用":"店铺服务暂时不可用"}><p>请刷新重试，或重置筛选查看基础店铺资料。</p><Button onClick={()=>void retry()} variant="outline">重试</Button><Button onClick={reset} variant="ghost">重置筛选</Button></ConsoleState>:!data?.items.length?<ConsoleState kind="empty" title={Object.keys(filters).length>2?"没有符合筛选条件的店铺":"还没有店铺"}><p>绑定官方店铺后，在这里管理授权、分组与同步。</p></ConsoleState>:<ul className={styles.list} aria-label="我的店铺列表">{data.items.map(item=><li key={item.id} id={`store-catalog-item-${item.id}`} tabIndex={-1} className={styles.card}>
-   <div className={styles.cardHeader}><div className={styles.identity}>{canWrite?<input aria-label={`选择${item.name}`} type="checkbox" checked={selected.includes(item.id)} onChange={event=>check(item,event.target.checked)}/>:null}<span className={styles.avatar} aria-hidden="true"><Store size={20} /></span><div><h3>{item.name}</h3><p>店铺 ID：{item.externalStoreId||item.id}</p></div></div><div className={styles.tags}><span>{item.platform==="tiktokshop"?"美国跨境":item.platform==="temu" && item.signals.applicationType==="self_operated"?"本土":typeLabel(item.signals.applicationType)}</span><span>{item.platform.toUpperCase()} · {item.region}</span><span>{data.facets.groups.find(group=>group.id===item.profile.groupId)?.name??"未分组"}</span></div><div className={styles.states}><span data-tone={item.connectionStatus==="connected"?"good":"unknown"}>{connectionLabel(item.connectionStatus)}</span><span data-tone={item.signals.syncHealthy?"good":item.attention==="attention"?"warning":"unknown"}>{item.signals.syncHealthy?"同步正常":syncLabel(item.signals.productSync,item.signals.orderSync)}</span>{canWrite?<details className={styles.more}><summary aria-label={`${item.name}更多操作`}><MoreHorizontal size={18}/></summary><div><button onClick={()=>setDialog({kind:"rename",item})}>修改名称</button><button onClick={()=>setDialog({kind:"profile",item})}>调整负责人 / 设置预警</button><button onClick={()=>setDialog({kind:"assign",items:[item]})}>修改分组</button><Link href={`/workbench/stores/${item.id}#authorization`}>重新授权</Link><StoreLifecycleActions store={item} onDeleted={()=>void changed()}/></div></details>:null}</div></div>
-   <div className={styles.cardBody}><div className={styles.facts}><Fact label="在线商品（SKC）" value={item.signals.products.value} reason={item.signals.products.reason}/><Fact label="待处理订单" value={item.signals.orders.value} reason={item.signals.orders.reason}/><Link href={`/workbench/store-products?storeId=${item.id}`}><Fact label="库存预警（SKU/仓库）" value={item.signals.inventory.value} reason={item.signals.inventory.reason} unknown={item.signals.inventory.unknown} warning={Boolean(item.signals.inventory.value)}/></Link><div><span>负责人</span><strong><Users size={12}/><ResponsibleName id={item.profile.responsibleMemberId} scope={scope}/></strong></div><div><span>服务状态</span><strong>{item.serviceStatus==="active"?"服务有效":item.serviceStatus==="expired"?"服务已到期":item.serviceStatus==="suspended"?"服务暂停":item.serviceStatus==="pending_activation"?"待激活":"—"}</strong></div></div>
-   <div className={styles.cardFooter}><div><time dateTime={item.signals.observedAt??undefined}>最近同步：{item.signals.observedAt?new Date(item.signals.observedAt).toLocaleString("zh-CN"):"尚未取得"}</time>{item.profile.lowStockThreshold!==null?<span>库存 ≤ {item.profile.lowStockThreshold} 件时预警</span>:null}{item.recordStatus!=="active"?<span>{item.recordStatus==="disabled"?"记录已停用":"记录删除中"}</span>:null}<details className={styles.readinessDisclosure}><summary>查看接入条件</summary><StoreReadinessNotice caps={readiness} permissions={context.permissions} store={item} compact/></details></div><div><Link className={styles.outlineLink} href={`/workbench/stores/${item.id}`}>管理</Link>{item.platform!=="googlemerchant"&&item.platform!=="metacatalog"&&<Button size="sm" variant="outline" disabled={item.platform==="tiktokshop"} onClick={()=>setDialog({kind:"sync",item,initialKind:"products"})}><RefreshCw size={13}/>立即同步</Button>}{item.platform!=="googlemerchant"&&item.platform!=="metacatalog"&&<Link className={styles.enter} href={`/workbench/store-products?storeId=${item.id}`}>进入店铺<ArrowUpRight size={13}/></Link>}</div></div></div>
+   <div className={styles.cardHeader}>
+     <div className={styles.identity}>
+       {canWrite ? <input aria-label={`选择${item.name}`} type="checkbox" checked={selected.includes(item.id)} onChange={event=>check(item,event.target.checked)} /> : null}
+       <div>
+         <h3>{item.name}</h3>
+         <p>店铺 ID：{item.externalStoreId || item.id}</p>
+         <p><Users size={12} aria-hidden="true" /> <ResponsibleName id={item.profile.responsibleMemberId} scope={scope} /> · {data.facets.groups.find(group=>group.id===item.profile.groupId)?.name ?? "未分组"}</p>
+       </div>
+     </div>
+     <div className={styles.tags}>
+       <span>{item.platform.toUpperCase()} · {item.region}</span>
+       <span>{item.platform==="tiktokshop"?"美国跨境":item.platform==="temu" && item.signals.applicationType==="self_operated"?"本土":typeLabel(item.signals.applicationType)}</span>
+     </div>
+     <div className={styles.states}>
+       <strong data-tone={item.serviceStatus === "expired" || item.attention === "attention" ? "warning" : item.serviceStatus === "active" ? "good" : "unknown"}>{serviceLabel(item.serviceStatus)}</strong>
+       <span>{connectionLabel(item.connectionStatus)} · {item.signals.syncHealthy ? "同步正常" : syncLabel(item.signals.productSync,item.signals.orderSync)}</span>
+       {item.serviceExpiresAt ? <time dateTime={item.serviceExpiresAt}>服务期限：{new Date(item.serviceExpiresAt).toLocaleDateString("zh-CN")}</time> : null}
+     </div>
+     <div className={styles.cardActions}>
+       {canWrite ? <Button variant="outline" size="sm" onClick={()=>setDialog({kind:"assign",items:[item]})}>移动分组</Button> : null}
+       <Button asChild size="sm"><Link href={`/workbench/stores/${item.id}`}>管理店铺</Link></Button>
+       {canWrite ? <details className={styles.more}>
+         <summary aria-label={`${item.name}更多操作`}><MoreHorizontal size={18} /></summary>
+         <div>
+           <button onClick={()=>setDialog({kind:"rename",item})}>修改名称</button>
+           <button onClick={()=>setDialog({kind:"profile",item})}>调整负责人 / 设置预警</button>
+           <Link href={`/workbench/stores/${item.id}#authorization`}>重新授权</Link>
+           <StoreLifecycleActions store={item} onDeleted={()=>void changed()} />
+         </div>
+       </details> : null}
+     </div>
+   </div>
+   <details className={styles.cardBody}>
+     <summary>查看运营数据</summary>
+     <div className={styles.facts}>
+       <Fact label="在线商品（SKC）" value={item.signals.products.value} reason={item.signals.products.reason} />
+       <Fact label="待处理订单" value={item.signals.orders.value} reason={item.signals.orders.reason} />
+       <Link href={`/workbench/store-products?storeId=${item.id}`}><Fact label="库存预警（SKU/仓库）" value={item.signals.inventory.value} reason={item.signals.inventory.reason} unknown={item.signals.inventory.unknown} warning={Boolean(item.signals.inventory.value)} /></Link>
+     </div>
+     <div className={styles.cardFooter}>
+       <div>
+         <time dateTime={item.signals.observedAt ?? undefined}>最近同步：{item.signals.observedAt ? new Date(item.signals.observedAt).toLocaleString("zh-CN") : "尚未取得"}</time>
+         {item.profile.lowStockThreshold !== null ? <span>库存 ≤ {item.profile.lowStockThreshold} 件时预警</span> : null}
+         {item.recordStatus !== "active" ? <span>{item.recordStatus === "disabled" ? "记录已停用" : "记录删除中"}</span> : null}
+         <details className={styles.readinessDisclosure}>
+           <summary>查看接入条件</summary>
+           <StoreReadinessNotice caps={readiness} permissions={context.permissions} store={item} compact />
+         </details>
+       </div>
+       {item.platform !== "googlemerchant" && item.platform !== "metacatalog" ? <div>
+         <Button size="sm" variant="outline" disabled={item.platform === "tiktokshop"} onClick={()=>setDialog({kind:"sync",item,initialKind:"products"})}><RefreshCw size={13} />立即同步</Button>
+         <Link className={styles.outlineLink} href={`/workbench/store-products?storeId=${item.id}`}>进入店铺<ArrowUpRight size={13} /></Link>
+       </div> : null}
+     </div>
+   </details>
   </li>)}</ul>}
   {data?<div className={styles.pagination}><span>第 {data.pagination.page} 页，共 {data.pagination.total} 家店铺</span><div><Select aria-label="每页店铺数" value={filters.pageSize} onChange={event=>update({...filters,page:1,pageSize:Number(event.target.value)})}>{[10,20,50,100].map(size=><option key={size} value={size}>{size} 条 / 页</option>)}</Select><Button size="sm" variant="outline" aria-label="上一页" disabled={data.pagination.page<=1} onClick={()=>update({...filters,page:filters.page-1})}><ChevronLeft size={14}/></Button><span>{filters.page}</span><Button size="sm" variant="outline" aria-label="下一页" disabled={data.pagination.page*data.pagination.pageSize>=data.pagination.total} onClick={()=>update({...filters,page:filters.page+1})}><ChevronRight size={14}/></Button></div></div>:null}
   </section>
@@ -145,5 +213,12 @@ function ResponsibleName({id,scope}:{id:string|null;scope:StoreCenterScope}){
  return <span title={id}>{(query.error as {status?:number}|null)?.status===404?"成员已不可用":id}</span>;
 }
 function typeLabel(type:string){return type==="semi_managed"?"半托管":type==="fully_managed"?"全托管":type==="self_operated"?"自运营":"类型未确认"}
+function serviceLabel(status: CatalogItem["serviceStatus"]) {
+ if (status === "active") return "服务有效";
+ if (status === "expired") return "服务已到期";
+ if (status === "suspended") return "服务暂停";
+ if (status === "pending_activation") return "待激活";
+ return "服务状态待确认";
+}
 function connectionLabel(status:string){return status==="connected"?"授权正常":status==="expired"?"授权已过期":status==="disconnected"?"未授权":"授权待确认"}
 function syncLabel(products:string,orders:string){const statuses=[products,orders];return statuses.includes("failed")?"同步失败":statuses.includes("partial")?"部分同步":statuses.includes("suspended")?"同步暂停":statuses.includes("running")||statuses.includes("pending")?"同步中":"同步待确认"}
