@@ -1,12 +1,10 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
-import { cn } from "@/lib/utils/cn";
 import { ConsolePage } from "../console/console-page";
 import overviewStyles from "../console/primary-overview.module.css";
 import styles from "./account.module.css";
-import accountOverviewStyles from "./account-overview.module.css";
-import { accountSectionPath, usesAlignedAccountChrome } from "./account-page-route";
+import { accountPagePath, accountSectionPath, usesAlignedAccountChrome } from "./account-page-route";
 
 const navigationLabels = {
   "/workbench/account/profile": ["账户资料导航", "账户概览"],
@@ -26,9 +24,10 @@ export function AccountShell({ pathname, title, description, actions, children }
   const section = accountSectionPath(pathname);
   const labels = section ? navigationLabels[section] : undefined;
   const sectionLinks = section ? findConsoleRoute(section)?.node.children : undefined;
+  const isOverview = pathname === accountPagePath("overview");
   return <ConsolePage title={title} description={description} actions={actions}
-    className={cn(usesAlignedAccountChrome(pathname) ? overviewStyles.alignedPage : styles.page,
-      pathname === "/workbench/account" && accountOverviewStyles.overviewPage)}
+    layout={isOverview ? "overview" : undefined}
+    className={isOverview ? undefined : usesAlignedAccountChrome(pathname) ? overviewStyles.alignedPage : styles.page}
     breadcrumbs={trail?.map(node => ({ label: node.label, href: node.href }))}>
     {section && labels ? <nav className={styles.accountNavigation} aria-label={labels[0]}>
       <Link href={section} prefetch={false} aria-current={pathname === section ? "page" : undefined}>{labels[1]}</Link>

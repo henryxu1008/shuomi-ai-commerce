@@ -153,8 +153,7 @@ export function PrimaryIntroduction({ kind, available = introductions[kind].entr
   const isSkills = kind === "skills", isOrders = kind === "orders";
   const entryTones = isOrders ? ["blue", "teal", "purple", "amber"] : ["teal", "blue", "purple"];
   const stepTones = isOrders ? ["blue", "teal", "purple", "amber", "blue"] : ["teal", "blue", "green", "purple"];
-  return <section className={`${styles.page} ${homeStyles.page} ${isSkills ? homeStyles.skills : ""} ${isOrders ? homeStyles.orders : ""}`} aria-labelledby={id}>
-    <header className={styles.header}><p className={styles.eyebrow}>{data.label}</p><h1 id={id}>{data.title}</h1><p className={styles.subtitle}>{data.subtitle}</p>{actions ? <div className={homeStyles.headerActions}>{actions}</div> : null}</header>
+  const content = <>
     {notice ? <p role="status" className={styles.subtitle}>{notice}</p> : null}
     <div className={`${styles.entries} ${isSkills ? homeStyles.entries : ""} ${isOrders ? homeStyles.orderEntries : ""}`}>{data.entries.map(([badge, title, description, audience, action, href], index) => {
       const content = <>{isOrders ? <div className={homeStyles.orderEntryHeading}><h2>{title}</h2><span className={styles.badge}>{badge}</span></div> : isSkills ? <><div className={homeStyles.entryHeading}><span className={homeStyles.entryNumber} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><h2>{title}</h2></div><span className={`${styles.badge} ${homeStyles.skillBadge}`}>{badge}</span></> : <>{badge ? <span className={styles.badge}>{badge}</span> : null}<h2>{title}</h2></>}<p className={styles.description}>{description}</p>{audience ? <p className={styles.audience}>{audience}</p> : null}{"entryLabels" in data ? <div className={homeStyles.entryLabels}>{data.entryLabels[index].map(label => <span key={label}>{label}</span>)}</div> : null}<span className={styles.action}>{available[index] ? `${action}${isSkills || isOrders ? "" : " →"}` : "暂未启用"}</span></>;
@@ -169,6 +168,26 @@ export function PrimaryIntroduction({ kind, available = introductions[kind].entr
     </section>
     {children}
     <div className={`${styles.notes} ${isSkills ? homeStyles.notes : ""} ${isOrders ? homeStyles.orderNotes : ""}`}>{data.notes.map(([label, title, description, footer], index) => <Card key={label} className={`${styles.note} ${index === 0 && !isSkills ? styles.dataFlow : ""}`} data-tone={isOrders ? index === 0 ? "blue" : "teal" : index === 0 ? "teal" : "purple"}>{isOrders && "notePoints" in data ? <><div className={homeStyles.orderNoteCopy}><p className={styles.noteLabel}>{label}</p><h2>{title}</h2><p className={styles.description}>{description}</p><p className={styles.noteFooter}>{footer}</p></div><ul className={homeStyles.orderNotePoints}>{data.notePoints[index].map(([heading, detail]) => <li key={heading}><strong>{heading}</strong><span>{detail}</span></li>)}</ul></> : <>{!isSkills ? <p className={styles.noteLabel}>{label}</p> : null}<h2>{title}</h2><p className={styles.description}>{description}</p>{footer ? <p className={styles.noteFooter}>{footer}</p> : null}</>}</Card>)}</div>
+  </>;
+
+  if (kind === "research" || kind === "selection") {
+    return (
+      <ConsolePage
+        layout="overview"
+        className={styles.page}
+        title={data.title}
+        description={data.subtitle}
+        breadcrumbs={[{ label: data.label }]}
+        actions={actions}
+      >
+        <div className={styles.content}>{content}</div>
+      </ConsolePage>
+    );
+  }
+
+  return <section className={`${styles.page} ${homeStyles.page} ${isSkills ? homeStyles.skills : ""} ${isOrders ? homeStyles.orders : ""}`} aria-labelledby={id}>
+    <header className={styles.header}><p className={styles.eyebrow}>{data.label}</p><h1 id={id}>{data.title}</h1><p className={styles.subtitle}>{data.subtitle}</p>{actions ? <div className={homeStyles.headerActions}>{actions}</div> : null}</header>
+    {content}
   </section>;
 }
 
