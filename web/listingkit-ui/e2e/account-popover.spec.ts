@@ -523,11 +523,12 @@ test("shares a responsive canvas and title panel across workbench overviews", as
     { route: "services", role: "navigation", name: "生态服务入口", enabled: process.env.LISTINGKIT_ECOSERVICES_ENABLED === "true" },
     { route: "supply", role: "navigation", name: "供应市场入口", enabled: process.env.LISTINGKIT_SUPPLY_MARKET_ENABLED === "true" },
     { route: "ai", role: "navigation", name: "AI工作台入口", enabled: true },
-    { route: "data/research?mode=archived&search=sample", role: "link", name: /开始调研/, enabled: true },
-    { route: "supply/selection?mode=archived&search=sample", role: "link", name: /挑选重点商品/, enabled: true },
-    { route: "account", role: "region", name: "账户管理", enabled: true },
+    { route: "data/research?mode=archived&search=sample", role: "link", name: /开始调研/, step: "projects", enabled: true },
+    { route: "supply/selection?mode=archived&search=sample", role: "link", name: /挑选重点商品/, step: "candidates", enabled: true },
+    { route: "account", role: "link", name: "管理资料", enabled: true },
   ] as const;
-  for (const { route, role, name, enabled } of routes) {
+  for (const target of routes) {
+    const { route, role, name, enabled } = target;
     if (!enabled) continue;
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/workbench/${route}`);
@@ -536,9 +537,9 @@ test("shares a responsive canvas and title panel across workbench overviews", as
     await expect(entry).toBeVisible();
     await expect(headingPanel.getByRole("navigation", { name: "面包屑" })).toBeVisible();
     await expect(canvas).toHaveCSS("animation-name", "none");
-    if (role === "link") {
+    if ("step" in target) {
       const href = new URL((await entry.getAttribute("href"))!, page.url());
-      expect(href.searchParams.get("step")).toBe(route.startsWith("data/") ? "projects" : "candidates");
+      expect(href.searchParams.get("step")).toBe(target.step);
       expect(href.searchParams.get("mode")).toBe("archived");
       expect(href.searchParams.get("search")).toBe("sample");
       await expect(headingPanel.getByRole("link", { name: "返回智能体市场" })).toHaveAttribute("href", "/workbench/agents/market");
