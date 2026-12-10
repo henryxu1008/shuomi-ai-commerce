@@ -97,3 +97,75 @@ func visualPlanFixture(t *testing.T, count int) (ProductImagePlanningBasis, Prod
 	}
 	return basis, p
 }
+
+func TestProductImageEvidencePlan(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		action       string
+		omitEvidence bool
+		otherSource  bool
+		wrongFit     bool
+		generated    int
+		valid        bool
+	}{
+		{name: "enough originals", action: "reuse", valid: true},
+		{name: "only framing needs work", action: "pad", valid: true},
+		{name: "one missing image", action: "generate", generated: 1, valid: true},
+		{name: "uncertain fit", action: "check", valid: true},
+		{name: "original response picked an unrelated source", action: "pad", omitEvidence: true},
+		{name: "evidence refers to another source", action: "pad", otherSource: true},
+		{name: "framing contradicts visible evidence", action: "pad", wrongFit: true},
+		{name: "reuse without evidence", action: "reuse", omitEvidence: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			basis, plan := visualPlanFixture(t, 4)
+			plan.Version = ProductImageEvidencePlanVersion
+			for i := range plan.Slots[:3] {
+				slot := &plan.Slots[i]
+				slot.Coverage = []PlanningCoverage{{SourceID: slot.SourceID, Fit: "reuse"}}
+				slot.Reason = "The original shows the complete requested view."
+			}
+			if tt.action != "generate" {
+				slot := PlannedImageSlot{GoalID: "goal-4", Action: tt.action}
+				if tt.action == "check" {
+					slot.Reason = "The original does not show whether the rear joint matches."
+				} else {
+					slot.SourceID = "original-3"
+					if !tt.omitEvidence {
+						fit, evidenceSource := tt.action, slot.SourceID
+						if tt.otherSource {
+							evidenceSource = "original-1"
+						}
+						if tt.wrongFit {
+							fit = "unsuitable"
+						}
+						slot.Coverage = []PlanningCoverage{{SourceID: evidenceSource, Fit: fit}}
+						slot.Reason = "The requested assembly is visible, and only the canvas needs extending."
+					}
+				}
+				plan.Slots[3] = slot
+			}
+
+			raw, err := json.Marshal(plan)
+			require.NoError(t, err)
+			got, err := DecodeProductImagePlanForVersion(raw, basis, ProductImageEvidencePlanVersion)
+			if !tt.valid {
+				require.ErrorIs(t, err, ErrValidation)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "original-7", got.Slots[0].SourceID)
+			require.Len(t, got.GenerationSlots(), tt.generated)
+		})
+	}
+}
+
+func TestProductImagePlanRejectsVersionDowngrade(t *testing.T) {
+	basis, oldPlan := visualPlanFixture(t, 2)
+	raw, err := json.Marshal(oldPlan)
+	require.NoError(t, err)
+	_, err = DecodeProductImagePlanForVersion(raw, basis, ProductImageEvidencePlanVersion)
+	require.ErrorIs(t, err, ErrValidation)
+	_, err = DecodeProductImagePlan(raw, basis)
+	require.NoError(t, err)
+}

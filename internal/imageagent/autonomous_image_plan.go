@@ -15,7 +15,11 @@ import (
 	strictjson "sigs.k8s.io/json"
 )
 
-const MaxProductImagePlanBytes = 16 << 10
+const (
+	MaxProductImagePlanBytes        = 16 << 10
+	ProductImageEvidencePlanVersion = "product-image-plan-v2"
+	maxImageEvidenceReasonBytes     = 512
+)
 
 type ProductImageGoal struct {
 	ID        string `json:"id"`
@@ -123,12 +127,22 @@ func (p ProductImagePlan) GenerationSlots() []PlannedImageSlot {
 }
 
 func DecodeProductImagePlan(raw []byte, basis ProductImagePlanningBasis) (ProductImagePlan, error) {
+	return DecodeProductImagePlanForVersion(raw, basis, aicapability.ProductImagePlanningSchemaVersion)
+}
+
+// DecodeProductImagePlanForVersion checks the expected schema from the authorized
+// route, never a schema selected by the model's response.
+func DecodeProductImagePlanForVersion(raw []byte, basis ProductImagePlanningBasis, expectedVersion string) (ProductImagePlan, error) {
+	requireFitEvidence := expectedVersion == ProductImageEvidencePlanVersion
+	if !requireFitEvidence && expectedVersion != aicapability.ProductImagePlanningSchemaVersion {
+		return ProductImagePlan{}, ErrValidation
+	}
 	var plan ProductImagePlan
 	if len(raw) == 0 || len(raw) > MaxProductImagePlanBytes || !basis.Valid() {
 		return plan, ErrValidation
 	}
 	violations, err := strictjson.UnmarshalStrict(raw, &plan, strictjson.DisallowDuplicateFields, strictjson.DisallowUnknownFields)
-	if err != nil || len(violations) != 0 || plan.Version != aicapability.ProductImagePlanningSchemaVersion || len(plan.Slots) != len(basis.Goals) {
+	if err != nil || len(violations) != 0 || plan.Version != expectedVersion || len(plan.Slots) != len(basis.Goals) {
 		return ProductImagePlan{}, ErrValidation
 	}
 	used := make(map[string]bool, len(plan.Slots))
@@ -136,7 +150,7 @@ func DecodeProductImagePlan(raw []byte, basis ProductImagePlanningBasis) (Produc
 	detail := false
 	for index, slot := range plan.Slots {
 		goal := basis.Goals[index]
-		if slot.GoalID != goal.ID || !slot.valid(basis.Originals, goal.VariantID) {
+		if slot.GoalID != goal.ID || !slot.valid(basis.Originals, goal.VariantID, requireFitEvidence) {
 			return ProductImagePlan{}, fmt.Errorf("%w: invalid proposal for image %d", ErrValidation, index+1)
 		}
 		if slot.SourceID != "" && used[slot.SourceID] {
@@ -205,7 +219,7 @@ func (b ProductImagePlanningBasis) Valid() bool {
 	return true
 }
 
-func (slot PlannedImageSlot) valid(originals []PlanningOriginal, variant string) bool {
+func (slot PlannedImageSlot) valid(originals []PlanningOriginal, variant string, requireFitEvidence bool) bool {
 	allowed := make(map[string]bool, len(originals))
 	for _, original := range originals {
 		if original.VariantID == "" || original.VariantID == variant {
@@ -214,10 +228,17 @@ func (slot PlannedImageSlot) valid(originals []PlanningOriginal, variant string)
 	}
 	switch slot.Action {
 	case "reuse", "pad":
-		return allowed[slot.SourceID] && len(slot.References) == 0 && len(slot.Coverage) == 0 && slot.Composition == "" && slot.Reason == ""
+		if !allowed[slot.SourceID] || len(slot.References) != 0 || slot.Composition != "" {
+			return false
+		}
+		if !requireFitEvidence {
+			return len(slot.Coverage) == 0 && slot.Reason == ""
+		}
+		return len(slot.Coverage) == 1 && slot.Coverage[0].SourceID == slot.SourceID && slot.Coverage[0].Fit == slot.Action &&
+			strings.TrimSpace(slot.Reason) != "" && agentconfig.ValidSetText(slot.Reason, maxImageEvidenceReasonBytes)
 	case "check":
 		return slot.SourceID == "" && len(slot.References) == 0 && len(slot.Coverage) == 0 && slot.Composition == "" &&
-			strings.TrimSpace(slot.Reason) != "" && agentconfig.ValidSetText(slot.Reason, 512)
+			strings.TrimSpace(slot.Reason) != "" && agentconfig.ValidSetText(slot.Reason, maxImageEvidenceReasonBytes)
 	case "generate":
 		return slot.SourceID == "" && slot.Reason == "" && strings.TrimSpace(slot.Composition) != "" &&
 			agentconfig.ValidSetText(slot.Composition, agentconfig.MaxSetBriefBytes) && completeMissingEvidence(allowed, slot.Coverage, slot.References)
