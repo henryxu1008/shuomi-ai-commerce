@@ -6,7 +6,7 @@ import { ConsolePage, ConsoleState } from "../console/console-page";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
 import { TaskDetail } from "./task-detail";
 import { TaskBrowser } from "./task-browser";
-import type { TaskMode } from "./task-presentation";
+import { filters, type TaskMode } from "./task-presentation";
 import {canDiscoverNativeRuns} from "./native-run-records";
 import type {NativeRunDestinations} from "@/lib/agent-run-destination";
 
@@ -21,7 +21,12 @@ export function BusinessTaskPage({ mode = "all", taskId, productReviewAvailable 
   const [entry, setEntry] = useState({ scope: scope ? identity : null as string | null, id: initialProposalId });
   if (scope && entry.scope !== identity) setEntry({ scope: identity, id: entry.scope === null ? entry.id : undefined });
   if (!scope && entry.scope !== null && entry.scope !== "unavailable") setEntry({ scope: "unavailable", id: undefined });
-  if (!scope) return <ConsolePage title="任务中心"><ConsoleState kind={context.isLoading || context.isSwitching ? "loading" : "unavailable"} title="企业上下文不可用">请选择可访问的企业并登录。</ConsoleState></ConsolePage>;
+  if (!scope) {
+    const breadcrumbs = taskId ? undefined : findConsoleRoute(filters.find(filter => filter.mode === mode)!.href)?.trail;
+    return <ConsolePage layout={taskId ? undefined : "overview"} title="任务中心" breadcrumbs={breadcrumbs}>
+      <ConsoleState kind={context.isLoading || context.isSwitching ? "loading" : "unavailable"} title="企业上下文不可用">请选择可访问的企业并登录。</ConsoleState>
+    </ConsolePage>;
+  }
   if (taskId) return <ConsolePage title="任务详情" breadcrumbs={findConsoleRoute("/workbench/ai/tasks")?.trail}>
     {context.aiWorkbenchAvailable ? <TaskDetail key={identity} scope={scope} authorizationKey={authorizationKey} taskId={taskId} /> : <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState>}
   </ConsolePage>;
