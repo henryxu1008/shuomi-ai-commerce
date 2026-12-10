@@ -157,7 +157,11 @@
   border-inline-start: 3px solid color-mix(in srgb, var(--market-tone) 65%, var(--border));
 }
 
-.marketEntry { min-height: 174px; }
+.marketEntry {
+  composes: interactiveCard from "./overview-card.module.css";
+  --overview-card-accent: var(--market-tone);
+  min-height: 174px;
+}
 
 .marketEntry h2,
 .marketCapability h3 {

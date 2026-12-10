@@ -23,7 +23,7 @@ afterEach(() => { cleanup(); vi.unstubAllEnvs(); fixture.redirect.mockReset(); f
 it.each([
   [AgentsPage, "打造属于自己的 AI 电商团队"],
   [ToolsPage, "连接工具能力，让业务流程更高效"],
-  [StorePage, "统一管理店铺、刊登、商品与订单"],
+  [StorePage, "店铺中心"],
   [WorkbenchPage, "经营全局 · 一屏掌握"],
   [AIPage, "说出需求，让 AI 帮你推进每一步"],
 ])("retains the independent primary homepage", (Page, title) => {
