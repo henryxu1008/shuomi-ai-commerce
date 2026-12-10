@@ -31,6 +31,8 @@ func TestProductImageObservationPlanChoosesOnlyAuthorizedMissingGoal(t *testing.
 	require.Equal(t, "original-1", plan.Slots[0].SourceID)
 	require.Len(t, plan.GenerationSlots(), 1)
 	require.Equal(t, "scenario", plan.GenerationSlots()[0].GoalID)
+	_, _, err = plan.DerivedParameters("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	require.NoError(t, err)
 	require.Equal(t, []string{"original-1"}, plan.GenerationSlots()[0].References)
 
 	plan, err = DecodeProductImagePlanForVersion(raw("unknown"), basis, ProductImageObservationPlanVersion)

@@ -126,6 +126,20 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 	goals := imageagent.FlexibleImageGoals(intent.Input.Count)
 	if trial != nil {
 		goals = trial.Goals
+		if intent.Style != nil {
+			template, err := r.exactTemplate(ctx, agentScope, *intent.Style)
+			if err != nil {
+				return aiworkbench.ImageTaskIntent{}, err
+			}
+			templateGoals := productImageTemplateGoals(template)
+			for _, goal := range goals {
+				if !slices.ContainsFunc(templateGoals, func(candidate imageagent.ProductImageGoal) bool {
+					return candidate.ID == goal.ID && candidate.Group == goal.Group && candidate.Purpose == goal.Purpose
+				}) {
+					return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
+				}
+			}
+		}
 	} else if intent.Style != nil {
 		template, err := r.exactTemplate(ctx, agentScope, *intent.Style)
 		if err != nil {
@@ -258,6 +272,14 @@ func (r *autonomousImageRuntime) checkPlanning(ctx context.Context, task aiworkb
 	return r.app.delivery.Materials.VerifyDeliveryControl(ctx, source, asset.DeliverySelection{Source: intent.Input.Source, Spec: asset.ImageDeliveryBatchSpec})
 }
 
+func imageTrialPlanningPoints(available, authorized, planningLimit, generationQuote int64) (int64, error) {
+	budget := min(available, authorized)
+	if generationQuote <= 0 || budget <= generationQuote || planningLimit <= 0 {
+		return 0, aiworkbench.ErrUnavailable
+	}
+	return min(budget-generationQuote, planningLimit), nil
+}
+
 func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent) error {
 	if err := r.checkPlanning(ctx, task, intent); err != nil {
 		return err
@@ -304,14 +326,18 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		exec := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: task.Scope.OrganizationID,
 			UserID: task.Scope.ActorID, MemberID: intent.MemberID, BusinessTaskID: task.ID}
 		generation, err := r.app.quotes.ReadImageGenerationQuote(ctx, exec, &intent.Autonomous.Route)
-		if err != nil || !generation.UsesPlatformGRSaiProductImage() || generation.Points <= 0 ||
-			input.Budget.PointsRemaining <= generation.Points {
+		if err != nil || !generation.UsesPlatformGRSaiProductImage() {
 			return aiworkbench.ErrUnavailable
+		}
+		planningPoints, err := imageTrialPlanningPoints(points, intent.Input.Consent.MaximumMicropoints,
+			route.TextPurposeSpendLimits.MaximumMicropoints, generation.Points)
+		if err != nil {
+			return err
 		}
 		input.TaskBinding = task.ExecutionRequestDigest
 		input.Budget.AllocationVersion = aicapability.ProductImageTrialAllocationV1
 		input.Budget.Capacity = route.TextCapacity
-		input.Budget.PointsRemaining -= generation.Points
+		input.Budget.PointsRemaining = planningPoints
 	}
 	materials, ok := r.app.delivery.Materials.(imageapp.DeliveryMaterials)
 	if !ok {

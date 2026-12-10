@@ -24,7 +24,7 @@ func (b ProductImagePlanningBasis) ImageObservationInput() (ProductImageObservat
 	input := ProductImageObservationInput{Fields: make(map[string][]string)}
 	approved := false
 	for _, goal := range b.Goals {
-		if goal.Flexible() || len(goal.VisibleRequirements) == 0 ||
+		if !validSuggestedImagePurpose(goal.Group, goal.Purpose) || len(goal.VisibleRequirements) == 0 ||
 			goal.GenerationApproved && (approved || strings.TrimSpace(goal.Brief) == "") {
 			return ProductImageObservationInput{}, ErrValidation
 		}
@@ -79,7 +79,7 @@ func decodeProductImageObservationPlan(raw []byte, basis ProductImagePlanningBas
 	plan := ProductImagePlan{Version: ProductImageObservationPlanVersion}
 	used := make(map[string]bool)
 	for _, goal := range basis.Goals {
-		slot := PlannedImageSlot{GoalID: goal.ID, Action: "check", Reason: "现有图片还不能确认符合这个图位要求。"}
+		slot := PlannedImageSlot{GoalID: goal.ID, Group: goal.Group, Purpose: goal.Purpose, Action: "check", Reason: "现有图片还不能确认符合这个图位要求。"}
 		var mismatches []PlanningCoverage
 		applicable := 0
 		for i, observation := range response.Observations {

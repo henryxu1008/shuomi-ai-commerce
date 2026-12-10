@@ -53,6 +53,9 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 				if count := a.autonomous.availableCount(ctx, identity, binding); count != 0 {
 					options["autonomousSupported"] = true
 					options["autonomousMaxImages"] = count
+					if trial := a.autonomous.matchImageTrial(aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, source); trial != nil {
+						options["fixedTrialGoal"] = true
+					}
 				}
 			}
 		}

@@ -591,3 +591,70 @@ func TestModelPointsBoundedRecoveryAdvancesUnknownBeforeReadingProof(t *testing.
 func syntheticUncachedUsage(input, output int64) *aicapability.BillableModelUsage {
 	return &aicapability.BillableModelUsage{MappingVersion: "openai-text-v1", Complete: true, InputText: input, OutputText: output}
 }
+
+func TestGRSaiImageTrialUsesOriginalResourceAndCapsKnownOverage(t *testing.T) {
+	for _, promptTokens := range []int{8069, 25000} {
+		t.Run(fmt.Sprint(promptTokens), func(t *testing.T) {
+			db, recorder, repo, _, fact := modelPointFixture(t, aicapability.OperationProductImagePlanning)
+			ctx := t.Context()
+			require.NoError(t, db.Model(&organizationResourceBucketRow{}).Where("organization_id = ?", fact.TenantID).Update("available", 0).Error)
+			owner, err := NewGormRepository(db, TransactionConfig{})
+			require.NoError(t, err)
+			sponsor := trialRepositoryAuthorizer{orgresource.TrialAIGrantApproval{OrganizationID: fact.TenantID, OperatorID: "operator", EvidenceID: "trial-approval", GrantEnabled: true}}
+			grant, err := orgresource.NewTrialAIGrantService(owner, sponsor)
+			require.NoError(t, err)
+			_, err = grant.Grant(ctx, orgresource.TrialAIGrantInput{OrganizationID: fact.TenantID, OperationID: "trial-grant",
+				Principal: orgresource.Principal{ID: "operator", Kind: orgresource.PrincipalTrustedTrialOperator}})
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&memberAIPointLimitRow{}).Where("organization_id = ? AND member_id = ?", fact.TenantID, fact.MemberID).
+				Update("monthly_limit", 10_000_000).Error)
+			fact.InvocationID, fact.ProviderID, fact.ModelID = "grsai-vision", "grsai", aicapability.GRSaiProductVisionModel
+			fact.PromptKey, fact.PromptVersion = aicapability.ProductImageObservationSchema, aicapability.ProductImageObservationPrompt
+			fact.OfficialTariff.Model, fact.OfficialTariff.Channel, fact.OfficialTariff.UsageVersion = fact.ModelID,
+				"grsai-gemini-product-vision-trial", aicapability.ReferenceTextTotalsV1
+			fact.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: 600000, OutputText: 3500000}
+			fact.MaximumPromptTokens, fact.MaximumCompletionTokens = 16384, 2048
+			fact.CacheStatus = aicapability.CacheStatusNotApplicable
+			profile := aicapability.ModelProfile{OfficialTariff: fact.OfficialTariff, EndpointIdentityDigest: "fixture", MaximumInputBytes: 3 << 20}
+			capacity := aicapability.ProductImageTrialCapacity(profile, fact.TenantID, fact.BusinessTaskID, fact.StartedAt.Add(time.Minute).Unix())
+			reserved, err := fact.OfficialTariff.ReserveTextMicropoints(16384, 2048)
+			require.NoError(t, err)
+			predicted, err := fact.OfficialTariff.ReserveTextMicropoints(8192, 2048)
+			require.NoError(t, err)
+			fact.TextEstimate = aicapability.TextEstimate{AllocationVersion: aicapability.ProductImageTrialAllocationV1, Capacity: capacity,
+				EstimatedInput: 8192, ReservedInput: 16384, OutputLimit: 2048, WireBytes: capacity.WireBytes,
+				EstimatedMicropoints: predicted, CustomerMicropoints: reserved}
+			claimed, err := recorder.ClaimInvocation(ctx, fact)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			require.NoError(t, recorder.ReserveAIInvocationUsage(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, 18432, fact.StartedAt))
+			require.NoError(t, repo.AuthorizeEstimatedTextSend(ctx, fact))
+			fact.Outcome, fact.UsageKnown, fact.EstimatedCostKnown = aicapability.InvocationSucceeded, true, true
+			fact.FinishedAt, fact.ProviderRequestID, fact.OutputHash = fact.StartedAt.Add(time.Second), "vendor-receipt", "output"
+			fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = promptTokens, 215, promptTokens+215
+			fact.BillableUsage = &aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true,
+				InputText: int64(promptTokens), OutputText: 215}
+			if promptTokens > 16384 {
+				fact.Outcome, fact.ErrorCode = aicapability.InvocationUsageObservedFailed, aicapability.TextEstimatedUsageExceededCode
+			}
+			require.NoError(t, recorder.RecordInvocation(ctx, fact))
+			require.NoError(t, recorder.RecordInvocation(ctx, fact))
+			var bucket organizationResourceBucketRow
+			require.NoError(t, db.Take(&bucket).Error)
+			require.Zero(t, bucket.Reserved)
+			used, err := fact.OfficialTariff.SettlementMicropoints(*fact.BillableUsage)
+			require.NoError(t, err)
+			require.Equal(t, min(reserved, used), bucket.Consumed)
+			var riskHolds int64
+			require.NoError(t, db.Model(&modelTextRiskHoldRow{}).Count(&riskHolds).Error)
+			require.Zero(t, riskHolds)
+			final, err := repo.ReadProductImagePlanningSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, fact.BusinessTaskID, fact.InvocationID, fact.InputHash, fact.OutputHash)
+			if promptTokens > 16384 {
+				require.ErrorIs(t, err, orgresource.ErrInvalidOwnerProof)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, used, final)
+			}
+		})
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -76,6 +77,10 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 		taskKey := body.TaskKey
 		if input.Consent != nil {
 			if trial := app.autonomous.matchImageTrial(scope, selected); trial != nil {
+				if strings.TrimSpace(input.Consent.Brief) != "" {
+					writeDeliveryError(c, asset.ErrDeliveryInput)
+					return
+				}
 				taskKey = trial.TaskKey
 			}
 		}

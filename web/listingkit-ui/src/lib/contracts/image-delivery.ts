@@ -34,6 +34,7 @@ export const deliveryAvailabilitySchema = z.strictObject({
   taskSupported: z.literal(true).optional(),
   taskStartSupported: z.literal(true).optional(),
   autonomousSupported: z.boolean().optional(),
+  fixedTrialGoal: z.boolean().optional(),
   autonomousMaxImages: z.number().int().min(1).max(deliveryBatchMaxFiles).optional(),
   managedOriginals: z.array(z.strictObject({
     id: reference, displayUrl: z.string().max(4096).url().refine((value) => value.startsWith("https:")),
