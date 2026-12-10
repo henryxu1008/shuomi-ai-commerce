@@ -12,12 +12,13 @@
 .skillDetailDialog .detail{border:0;padding:0;margin:0}
 @media(max-width:600px){.dialog,.manager{padding:16px}.actions{gap:8px}.dialog button,.manager button{min-height:40px}}
 
-.libraryPage.libraryPage{--intro-text: var(--foreground);gap:20px;font-size: var(--body-text-size);line-height:22px}
+.libraryPage.libraryPage{--intro-text: var(--foreground);font-size: var(--body-text-size);line-height:22px}
 :global(.dark) .libraryPage.libraryPage{--intro-text: var(--foreground);}
-.libraryPage :global(.console-breadcrumb){margin:0;color:var(--intro-muted);font-size: var(--label-text-size);line-height:20px}
-.libraryPage :global(.console-page-header){margin:0;min-height:58px}
-.libraryPage :global(.console-page-header) h1{font-size: var(--page-title-size);line-height:34px;font-weight:700}
-.libraryPage :global(.console-description){margin-top:6px;color:var(--intro-muted);font-size: var(--body-text-size);line-height:22px}
+.managementPage.managementPage{gap:20px}
+.managementPage :global(.console-breadcrumb){margin:0;color:var(--intro-muted);font-size: var(--label-text-size);line-height:20px}
+.managementPage :global(.console-page-header){margin:0;min-height:58px}
+.managementPage :global(.console-page-header) h1{font-size: var(--page-title-size);line-height:34px;font-weight:700}
+.managementPage :global(.console-description){margin-top:6px;color:var(--intro-muted);font-size: var(--body-text-size);line-height:22px}
 .organization{display:block;font-size: var(--label-text-size)}
 .pageManager{border-color:var(--intro-border);border-radius: var(--radius);background:var(--intro-surface);color:var(--intro-text);min-width:0}
 .pageToolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px}
@@ -57,4 +58,4 @@
 @media(max-width:800px){.catalog{grid-template-columns:minmax(0,1fr)}.catalog button{min-height:0}}
 .admission~.empty{min-height:112px}
 @media(max-width:800px){.pageToolbar{align-items:flex-start}}
-@media(max-width:600px){.libraryPage.libraryPage{padding:20px 16px 32px;gap:16px}.pageManager{padding:16px}.pageToolbar,.toolbarActions{width:100%}.toolbarActions button{white-space:normal;height:auto;min-height:40px}.searchFilters label{flex:1 1 100%}.pageManager>.list button{grid-template-columns:minmax(0,1fr)}.versionAction{grid-row:4}.empty{padding:24px 8px}}
+@media(max-width:600px){.managementPage.managementPage{padding:20px 16px 32px;gap:16px}.pageManager{padding:16px}.pageToolbar,.toolbarActions{width:100%}.toolbarActions button{white-space:normal;height:auto;min-height:40px}.searchFilters label{flex:1 1 100%}.pageManager>.list button{grid-template-columns:minmax(0,1fr)}.versionAction{grid-row:4}.empty{padding:24px 8px}}
