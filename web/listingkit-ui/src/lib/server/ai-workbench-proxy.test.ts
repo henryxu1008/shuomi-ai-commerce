@@ -142,11 +142,12 @@ describe("AI Workbench BFF boundary", () => {
   it("forwards only the explicit single-generation confirmation body", async () => {
     const path = ["chat", "conversations", id, "proposals", id, "confirm"];
     const url = "http://localhost/api/workbench/" + path.join("/");
-    const send = (body?: string) => buildWorkbenchUpstreamRequest(new Request(url, {
+    const send = (body?: string, json = body !== undefined) => buildWorkbenchUpstreamRequest(new Request(url, {
       method: "POST", headers: { ...scope, Origin: "http://localhost", "Idempotency-Key": id,
-        ...(body ? { "Content-Type": "application/json" } : {}) }, body,
+        ...(json ? { "Content-Type": "application/json" } : {}) }, body,
     }), path, "server-token", "user-a");
     expect(await send()).not.toBeInstanceOf(Response);
+    expect(await send("", true)).not.toBeInstanceOf(Response);
     const typed = '{"confirmIndependentQuote":true}';
     const mapped = await send(typed);
     expect(mapped).not.toBeInstanceOf(Response);

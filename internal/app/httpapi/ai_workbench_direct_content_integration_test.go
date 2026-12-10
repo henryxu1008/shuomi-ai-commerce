@@ -42,7 +42,7 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
 
 func TestUnifiedSavedProductContentHTTPFreshQuoteScope(t *testing.T) {
-	for _, name := range []string{"fresh-quote-closed", "fresh-quote", "fresh-quote-send", "fresh-quote-unknown"} {
+	for _, name := range []string{"fresh-quote-closed", "fresh-quote", "fresh-quote-send", "fresh-quote-unknown", "fresh-quote-drift"} {
 		t.Run(name, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
 		})
@@ -755,7 +755,8 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	confirm := path + "/proposals/" + plan.ProposalID + "/confirm"
 	request("POST", confirm, uuid.NewString(), "", http.StatusConflict)
 	request("POST", confirm, uuid.NewString(), `{"confirmIndependentQuote":true}`, http.StatusConflict)
-	if strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown") {
+	drift := strings.HasSuffix(t.Name(), "fresh-quote-drift")
+	if strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown") || drift {
 		platform.IndependentContentConfirmation = &qualified.BailianIndependentContentConfirmation{
 			ConversationID: stored.ConversationID, ProposalID: stored.ID, ProposalDigest: stored.Digest,
 			ApprovalDigest: method.EstimateApproval, MaximumMicropoints: method.MaximumMicropoints, ConfirmationKey: uuid.NewString(),
@@ -776,6 +777,19 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 		require.Equal(t, callsBefore, calls.Load())
 		require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
 		require.Contains(t, string(request("GET", path, "", "", http.StatusOK)), `"contentVerificationState":"one_shot_ready"`)
+		var withdrawnAtSend atomic.Bool
+		if drift {
+			app.agent.selectTitleProfile = func(ctx context.Context, organization string) (aicapability.ModelProfile, error) {
+				var holds int64
+				require.NoError(t, db.Table("saas_model_text_risk_holds").Where("closed_at IS NULL").Count(&holds).Error)
+				if holds > 0 {
+					withdrawnAtSend.Store(true)
+					return aicapability.ModelProfile{}, agent.ErrUnavailable
+				}
+				return ordinary(ctx, organization)
+			}
+			defer func() { app.agent.selectTitleProfile = ordinary }()
+		}
 		var receipt struct{ Task workbenchTaskView }
 		require.NoError(t, json.Unmarshal(request("POST", confirm, uuid.NewString(), `{"confirmIndependentQuote":true}`, http.StatusOK), &receipt))
 		require.NotEmpty(t, receipt.Task.ID)
@@ -787,6 +801,15 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 		require.Contains(t, string(replayed), receipt.Task.ID)
 		request("POST", workbenchTaskBase+"/"+receipt.Task.ID+"/start", uuid.NewString(), "", http.StatusConflict)
 		request("POST", workbenchTaskBase+"/"+receipt.Task.ID+"/resume", uuid.NewString(), `{"revision":"1","feedback":"again"}`, http.StatusConflict)
+		if drift {
+			require.True(t, withdrawnAtSend.Load(), "route withdrew after reservation and before SDK handoff")
+			require.Equal(t, callsBefore, calls.Load())
+			require.JSONEq(t, ledgerBefore["saas_member_ai_point_months"], settledLedger["saas_member_ai_point_months"])
+			var open int64
+			require.NoError(t, db.Table("saas_model_text_risk_holds").Where("closed_at IS NULL").Count(&open).Error)
+			require.Zero(t, open)
+			return
+		}
 		require.EqualValues(t, callsBefore+1, calls.Load())
 		require.Equal(t, plannerBefore, planningCalls.Load())
 		require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))

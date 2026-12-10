@@ -754,22 +754,31 @@ export async function buildWorkbenchUpstreamRequest(
             if (!/^[1-9][0-9]*$/.test(revision)) return protocolError(400, "INVALID_REQUEST", "If-Match is invalid");
             headers.set("If-Match", revision);
           }
-          if (["message-listing-continue", "chat-turn-recover", "task-start", "task-review", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action) ||
-            action === "confirm" && !request.headers.has("content-type")) {
+          if (action === "confirm") {
+            const raw = await readRequestBody(request, 128, "INPUT_TOO_LARGE");
+            if (raw instanceof Response) return raw;
+            if (raw.byteLength > 0) {
+              if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding"))
+                return protocolError(400, "INVALID_REQUEST", "Content type is invalid");
+              const valid = z.strictObject({ confirmIndependentQuote: z.literal(true) }).safeParse(parseJSONBody(raw)?.payload);
+              if (!valid.success) return protocolError(400, "INVALID_REQUEST", "Request body is invalid");
+              body = JSON.stringify(valid.data);
+              headers.set("Content-Type", "application/json");
+            }
+          } else if (["message-listing-continue", "chat-turn-recover", "task-start", "task-review", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action)) {
             if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
           } else {
             if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding"))
               return protocolError(400, "INVALID_REQUEST", "Content type is invalid");
             const listingStage = action === "message-listing-action" ? messageListingStage.safeParse(path.at(-1)) : null;
-            const bodyLimit = action === "confirm" ? 128 : listingStage?.success && listingStage.data === "target" ? 96 * 1024
+            const bodyLimit = listingStage?.success && listingStage.data === "target" ? 96 * 1024
               : action === "project-plan-generate" ? 50 * 1024
               : action === "image-question-submit" ? maximumChatImageWire
               : action === "chat-turn-submit" || action.startsWith("skill-authoring-") ? 96 * 1024 : 16 * 1024;
             const raw = await readRequestBody(request, bodyLimit, "INPUT_TOO_LARGE");
             if (raw instanceof Response) return raw;
             const parsed = parseJSONBody(raw);
-            const schema = action === "confirm" ? z.strictObject({ confirmIndependentQuote: z.literal(true) })
-              : action === "message-listing-bind" ? messageListingBind : listingStage?.success ? messageListingActions[listingStage.data]
+            const schema = action === "message-listing-bind" ? messageListingBind : listingStage?.success ? messageListingActions[listingStage.data]
               : action === "listing-reference-save" ? chatListingReferenceVersion : action === "project-plan-generate" ? projectPlanRequirement : action === "image-question-submit" ? aiChatImageBody : action === "chat-turn-submit" ? aiChatTurnBody
               : action === "skill-authoring-start" ? aiAuthoringStart
               : action === "skill-authoring-save-package" ? aiAuthoringSavePackage
