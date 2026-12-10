@@ -7,7 +7,7 @@ import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { applyWorkbenchPalette, defaultWorkbenchPalette, readWorkbenchPalette, workbenchPalettes, type WorkbenchPalette } from "@/lib/workbench-palette";
-import cockpitTheme from "./cockpit/cockpit-theme.module.css";
+import toolbarStyles from "./workbench-toolbar.module.css";
 
 const subscribeToHydration = () => () => {};
 const getClientHydrationSnapshot = () => true;
@@ -38,7 +38,7 @@ export function WorkbenchThemeControl({ iconOnly = false, showPalettes }: { icon
     <Popover.Root onOpenChange={open => { if (open) setPalette(readWorkbenchPalette()); }}>
       <Popover.Trigger asChild>
         {iconOnly ? (
-          <button type="button" className={cockpitTheme.toolbarIcon} aria-label="显示主题" title="显示主题" disabled={!mounted}>
+          <button type="button" className={toolbarStyles.toolbarIcon} aria-label="显示主题" title="显示主题" disabled={!mounted}>
             <Palette size={19} aria-hidden="true" />
           </button>
         ) : (

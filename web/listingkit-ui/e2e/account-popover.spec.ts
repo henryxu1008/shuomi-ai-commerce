@@ -147,6 +147,30 @@ test.beforeEach(async ({ context, page, baseURL }) => {
 });
 
 for (const width of [1440, 390]) {
+  test(`keeps the same workbench toolbar across pages at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const banner = page.getByRole("banner");
+    const actions = banner.getByRole("button", { name: /^(联系客服|通知|显示主题|我的账户)$/ });
+    const layout = () => actions.evaluateAll(buttons => buttons.map(button => {
+      const { top, right, width, height } = button.getBoundingClientRect();
+      const header = button.closest("header")!.getBoundingClientRect();
+      return [top - header.top, header.right - right, width, height].map(Math.round);
+    }));
+
+    await page.goto("/workbench");
+    await expect(actions).toHaveCount(4);
+    const expectedLayout = await layout();
+    for (const path of ["/workbench/account", "/workbench/plans", "/workbench/listing"]) {
+      await page.goto(path);
+      await expect(actions).toHaveCount(4);
+      await expect(actions).toHaveText(["", "", "", ""]);
+      expect(await actions.evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label"))))
+        .toEqual(["联系客服", "通知", "显示主题", "我的账户"]);
+      await expect(actions.last()).toBeInViewport();
+      expect(await layout()).toEqual(expectedLayout);
+    }
+  });
+
   test(`account popover switches enterprise, closes with Escape and follows the theme at ${width}px`, async ({ page }) => {
     let effectiveOrganizationId = "org";
     const enterpriseContext = () => ({
@@ -193,7 +217,7 @@ for (const width of [1440, 390]) {
     await expect(dialog).toBeHidden();
     await expect(panel.getByText(displayName, { exact: true })).toBeVisible();
     await expect(panel.getByText(userId, { exact: true })).toHaveCount(0);
-    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
     await expect(profile).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(profile).toBeHidden();
@@ -226,6 +250,8 @@ for (const width of [1440, 390]) {
     const themeSettings = await openThemeSettings(page);
     await expect(themeSettings.getByRole("combobox", { name: "明暗模式" })).toHaveValue("light");
     await page.keyboard.press("Escape");
+    await expect(themeSettings).toBeHidden();
+    await expect(themeTrigger).toBeFocused();
     await trigger.press("Enter");
     await expect(panel).toBeVisible();
     expect(await panel.evaluate((node) => getComputedStyle(node).backgroundColor)).not.toBe(darkSurface);

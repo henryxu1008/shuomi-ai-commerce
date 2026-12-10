@@ -21,6 +21,7 @@ import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { modelServicesPath, platformModelServicesPath } from "@/lib/contracts/model-services-navigation";
 import { usesAlignedAccountChrome } from "./account/account-page-route";
 import cockpitTheme from "./cockpit/cockpit-theme.module.css";
+import toolbarStyles from "./workbench-toolbar.module.css";
 
 const NO_ORGANIZATION_ROUTE = "/workbench/no-organization";
 const MOBILE_NAVIGATION_ID = "workbench-mobile-navigation";
@@ -194,8 +195,8 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
   const navigationKey = `${context.user?.id ?? ""}:${navigationOrganization?.id ?? ""}`;
   const isCockpitRoute = cockpitChromeRoutes.has(pathname);
   const isAccountOverview = pathname === "/workbench/account";
-  const usesAlignedChrome = isCockpitRoute || usesAlignedAccountChrome(pathname);
-  const usesAlignedLayout = usesAlignedChrome || pathname === "/workbench/plans";
+  const usesAlignedLayout = isCockpitRoute || usesAlignedAccountChrome(pathname) || pathname === "/workbench/plans";
+  const usesIconToolbar = !isBrowserCaptureRoute;
   function closeNavigation() { setMobileOpen(false); trigger.current?.focus(); }
   function closeOrganizationSwitcher() { setOrganizationSwitcherOpen(false); }
   return <div onKeyDown={(event) => { if (mobileOpen && !organizationSwitcherOpen && event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); closeNavigation(); } }}>
@@ -211,22 +212,22 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
 
       </aside>
       <div className="console-body">
-        <header className="console-topbar" data-compact={isCockpitRoute || isAccountOverview || undefined}>
+        <header className="console-topbar" data-compact={usesIconToolbar || undefined}>
           <Button ref={trigger} className="md:hidden" variant="ghost" size="icon" aria-controls={MOBILE_NAVIGATION_ID} aria-expanded={mobileOpen} aria-label={mobileOpen ? "关闭工作台导航" : "打开工作台导航"} onClick={() => setMobileOpen((value) => !value)}>{mobileOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}</Button>
           <div className="console-top-context">
             <p className={isAccountOverview ? "console-tagline console-tagline-compact" : "console-tagline"}>打造属于自己的AI电商团队</p>
           </div>
-          <div className="console-global-actions">
-            <SupportLauncher available={supportAvailable && !context.isSwitching} iconOnly={usesAlignedChrome} key={`${context.user?.id ?? ""}:${context.effectiveOrganization?.id ?? ""}:${context.isSwitching}`} />
-            {notificationCenterAvailable ? <NotificationPopover iconOnly={usesAlignedChrome} /> : usesAlignedChrome ? (
-              <button type="button" className={cockpitTheme.toolbarIcon} disabled aria-label="通知" title="通知中心尚未启用">
+          <div className={usesIconToolbar ? `console-global-actions ${toolbarStyles.actions}` : "console-global-actions"}>
+            <SupportLauncher available={supportAvailable && !context.isSwitching} iconOnly={usesIconToolbar} key={`${context.user?.id ?? ""}:${context.effectiveOrganization?.id ?? ""}:${context.isSwitching}`} />
+            {notificationCenterAvailable ? <NotificationPopover iconOnly={usesIconToolbar} /> : usesIconToolbar ? (
+              <button type="button" className={toolbarStyles.toolbarIcon} disabled aria-label="通知" title="通知中心尚未启用">
                 <Bell size={19} aria-hidden="true" />
               </button>
             ) : <Button disabled title="通知中心尚未启用" variant="outline">通知</Button>}
-            <WorkbenchThemeControl iconOnly={usesAlignedChrome} showPalettes={!isBrowserCaptureRoute} />
+            <WorkbenchThemeControl iconOnly={usesIconToolbar} showPalettes={!isBrowserCaptureRoute} />
             <WorkbenchAccountPopover
               triggerRef={accountTrigger}
-              iconOnly={usesAlignedChrome}
+              iconOnly={usesIconToolbar}
               userId={contextConfirmed ? context.user?.id : undefined}
               organizationName={currentOrganization?.name}
               onSwitchOrganization={canSwitchOrganization ? () => setOrganizationSwitcherOpen(true) : undefined}

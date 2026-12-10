@@ -10,7 +10,7 @@ import { NotificationError, notificationCommandSchema, notificationItemSchema, n
 import { readBoundedStrictJSON } from "@/lib/api/strict-json-response";
 import styles from "./notifications.module.css";
 import { OfficialAnnouncementsEntry } from "./official-announcements";
-import cockpitTheme from "../cockpit/cockpit-theme.module.css";
+import toolbarStyles from "../workbench-toolbar.module.css";
 
 const policy = { staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false } as const;
 const compactFeedLimit = 4;
@@ -234,12 +234,12 @@ export function NotificationPopover({ iconOnly = false }: { iconOnly?: boolean }
     setOpen(!open);
   }
   return <div ref={root} className={styles.popoverRoot} onKeyDown={event => { if (open && event.key === "Escape") { event.preventDefault(); dismiss(); } }}>
-    <button className={iconOnly ? cockpitTheme.toolbarIcon : styles.trigger} type="button" ref={trigger} aria-label="通知" title={iconOnly ? "通知中心" : undefined} aria-expanded={open} aria-controls={open ? id : undefined}
+    <button className={iconOnly ? toolbarStyles.toolbarIcon : styles.trigger} type="button" ref={trigger} aria-label="通知" title={iconOnly ? "通知中心" : undefined} aria-expanded={open} aria-controls={open ? id : undefined}
       aria-describedby={hasUnread ? id + "-unread" : undefined} onClick={togglePanel}>
       {iconOnly ? (
         <>
           <Bell size={19} aria-hidden="true" />
-          {hasUnread ? <span className={cockpitTheme.toolbarDot} aria-hidden="true" /> : null}
+          {hasUnread ? <span className={toolbarStyles.toolbarDot} aria-hidden="true" /> : null}
         </>
       ) : (
         <>
