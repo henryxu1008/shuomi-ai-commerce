@@ -22,7 +22,7 @@ export function CatalogOverview({scope}:{scope:MarketScope}){
   setWarehouse(next);
   if(region&&!catalogDirectory.some(p=>p.warehouses.some(w=>catalogWarehouseMatches(w,next,region))))setRegion("");
  }
- return <ConsolePage title="货盘集成" description="按对接方式、仓库类型和国家地区寻找合适的货盘。"
+ return <ConsolePage layout="overview" title="货盘集成" description="按对接方式、仓库类型和国家地区寻找合适的货盘。"
   breadcrumbs={[{label:"供应市场",href:"/workbench/supply"},{label:"货盘集成"}]}
   actions={<><Button onClick={()=>setApplying(true)}>申请对接货盘</Button><Button variant="ghost" asChild><Link href="/workbench/supply/catalogs/apply?view=progress" prefetch={false}>查看对接进度与记录</Link></Button></>}>
   <div className={styles.methods} role="group" aria-label="货盘对接方式">
