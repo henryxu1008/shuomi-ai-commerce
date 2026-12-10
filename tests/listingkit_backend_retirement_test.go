@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -1919,12 +1920,22 @@ func assertLegacyLoggerFacadeRetired(t *testing.T) {
 	}
 }
 
+// These guards inspect the same checkout and Go environment for the life of the test process.
+var commandDependencyLists sync.Map // command name to func() ([]byte, error)
+
+func listCommandDependencies(command string) ([]byte, error) {
+	list, _ := commandDependencyLists.LoadOrStore(command, sync.OnceValues(func() ([]byte, error) {
+		cmd := exec.Command("go", "list", "-deps", "./cmd/"+command)
+		cmd.Dir = ".."
+		return cmd.CombinedOutput()
+	}))
+	return list.(func() ([]byte, error))()
+}
+
 func TestLegacyLoggerFacadeClosureIsRetired(t *testing.T) {
 	assertLegacyLoggerFacadeRetired(t)
 	for _, command := range []string{"current-application", "image-agent-temporal-worker"} {
-		cmd := exec.Command("go", "list", "-deps", "./cmd/"+command)
-		cmd.Dir = ".."
-		output, err := cmd.CombinedOutput()
+		output, err := listCommandDependencies(command)
 		if err != nil {
 			t.Fatalf("go list %s: %v\n%s", command, err, output)
 		}
@@ -1989,9 +2000,7 @@ func TestLegacyListingPreviewDownloadClosureIsRetired(t *testing.T) {
 	}
 	for _, command := range []string{"current-application", "image-agent-temporal-worker"} {
 		t.Run(command, func(t *testing.T) {
-			cmd := exec.Command("go", "list", "-deps", "./cmd/"+command)
-			cmd.Dir = ".."
-			output, err := cmd.CombinedOutput()
+			output, err := listCommandDependencies(command)
 			if err != nil {
 				t.Fatalf("go list current command: %v\n%s", err, output)
 			}
@@ -2191,9 +2200,7 @@ func TestLegacySDSRuntimeClosureIsRetired(t *testing.T) {
 	}
 	for _, command := range []string{"current-application", "image-agent-temporal-worker"} {
 		t.Run(command, func(t *testing.T) {
-			cmd := exec.Command("go", "list", "-deps", "./cmd/"+command)
-			cmd.Dir = ".."
-			output, err := cmd.CombinedOutput()
+			output, err := listCommandDependencies(command)
 			if err != nil {
 				t.Fatalf("go list current command: %v\n%s", err, output)
 			}
@@ -2288,9 +2295,7 @@ func TestLegacyRedisProxyAndSharedClosureIsRetired(t *testing.T) {
 	}
 	for _, command := range []string{"current-application", "image-agent-temporal-worker"} {
 		t.Run(command, func(t *testing.T) {
-			cmd := exec.Command("go", "list", "-deps", "./cmd/"+command)
-			cmd.Dir = ".."
-			output, err := cmd.CombinedOutput()
+			output, err := listCommandDependencies(command)
 			if err != nil {
 				t.Fatalf("go list current command: %v\n%s", err, output)
 			}
@@ -2375,9 +2380,7 @@ func TestLegacyHostConfigFeatureFlagTracingClosureIsRetired(t *testing.T) {
 	assertRestoredDebugPathsAbsent(t, "config/config-dev.yaml", "config/config-prod.yaml", "config/config-test.yaml")
 	for _, command := range []string{"current-application", "image-agent-temporal-worker"} {
 		t.Run(command, func(t *testing.T) {
-			cmd := exec.Command("go", "list", "-deps", "./cmd/"+command)
-			cmd.Dir = ".."
-			output, err := cmd.CombinedOutput()
+			output, err := listCommandDependencies(command)
 			if err != nil {
 				t.Fatalf("go list current command: %v\n%s", err, output)
 			}
@@ -2418,9 +2421,7 @@ func TestLegacyWatermarkClosureIsRetired(t *testing.T) {
 	assertRestoredDebugPathsAbsent(t, "config/config-dev.yaml", "config/config-prod.yaml", "config/config-test.yaml")
 	for _, command := range []string{"current-application", "image-agent-temporal-worker"} {
 		t.Run(command, func(t *testing.T) {
-			cmd := exec.Command("go", "list", "-deps", "./cmd/"+command)
-			cmd.Dir = ".."
-			output, err := cmd.CombinedOutput()
+			output, err := listCommandDependencies(command)
 			if err != nil {
 				t.Fatalf("go list current command: %v\n%s", err, output)
 			}
@@ -4629,9 +4630,7 @@ func TestCurrentCommandsDoNotCompileLegacyBusinessBackends(t *testing.T) {
 	}
 	for _, command := range []string{"current-application", "image-agent-temporal-worker", "source-account-registry-schema-init", "image-agent-schema-init", "1688-batch-import", "1688-public-browser-collector"} {
 		t.Run(command, func(t *testing.T) {
-			cmd := exec.Command("go", "list", "-deps", "./cmd/"+command)
-			cmd.Dir = ".."
-			output, err := cmd.CombinedOutput()
+			output, err := listCommandDependencies(command)
 			if err != nil {
 				t.Fatalf("go list current command: %v\n%s", err, output)
 			}
@@ -4676,9 +4675,7 @@ func TestStandaloneSheinWorkerDoesNotCompileCurrentHTTPApplication(t *testing.T)
 		}
 	}
 	for _, command := range []string{"current-application", "image-agent-temporal-worker"} {
-		cmd := exec.Command("go", "list", "-deps", "./cmd/"+command)
-		cmd.Dir = ".."
-		output, err := cmd.CombinedOutput()
+		output, err := listCommandDependencies(command)
 		if err != nil {
 			t.Fatalf("go list retained command %s: %v\n%s", command, err, output)
 		}
