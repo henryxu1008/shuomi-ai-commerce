@@ -5,15 +5,10 @@
   --eco-enterprise-tag: var(--accent);
   --eco-shop-tag: var(--info);
   --eco-operation-tag: var(--purple-muted);
-  padding-top: 24px;
   background: var(--background);
   color: var(--foreground);
   container-type: inline-size;
 }
-.eco-market-page .console-breadcrumb { font-size: var(--caption-text-size); line-height: 20px; margin-bottom: 8px; }
-.eco-market-page .console-page-header { margin-bottom: 24px; }
-.eco-market-page .console-page-header h1 { line-height: 42px; margin: 0; letter-spacing: normal; }
-.eco-market-page .console-page-header .console-description { font-size: var(--label-text-size); line-height: 22px; }
 .eco-market-page .eco-catalog-filter { margin-bottom: 20px; align-items: center; flex-flow: row wrap; gap: 12px 20px; box-shadow: none; }
 .eco-catalog-search { display: flex; flex: 1 1 320px; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; width: 100%; }
 .eco-catalog-search input { flex: 1 1 120px; min-width: 0; }

@@ -60,15 +60,16 @@ export function DataServicesPage({ mode, productAcquisitionAvailable = false, pr
     const key = `${userId}:${organizationId}`;
     return mode === "api" ? <APIManagement key={key} scope={scope}/> : <Market key={`${key}:${mode}`} scope={scope} amazonOnly={mode === "amazon"} productAcquisitionAvailable={productAcquisitionAvailable} productCollectionsAvailable={productCollectionsAvailable}/>;
 }
-function Frame({ title, href, subtitle, actions, children, className = "" }: {
+function Frame({ title, href, subtitle, actions, children, className = "", layout }: {
     title: string;
     href: string;
     subtitle: string;
     actions?: ReactNode;
     children: ReactNode;
     className?: string;
+    layout?: "overview";
 }) {
-    return <ConsolePage title={title} description={subtitle} breadcrumbs={findConsoleRoute(href)?.trail}
+    return <ConsolePage layout={layout} title={title} description={subtitle} breadcrumbs={findConsoleRoute(href)?.trail}
         actions={actions} className={`${styles.page} ${className}`}>
         <div className={styles.content}>{children}</div>
     </ConsolePage>;
@@ -231,7 +232,7 @@ function Market({ scope, amazonOnly, productAcquisitionAvailable, productCollect
         ? <ConsolePage title="Amazon 在线采集" breadcrumbs={findConsoleRoute(amazonRealtimeAcquisitionHref)?.trail}
             description="按 ASIN、商品链接、关键词或类目采集。成功保存的商品可在「我的数据」查看。"
             actions={<>{newJob}{myData}</>}>{content}</ConsolePage>
-        : <Frame className={styles.market} title="数据市场" href="/workbench/data/market" subtitle="采集商品数据、申请定制数据集，并查看交付记录。"
+        : <Frame layout="overview" className={styles.market} title="数据市场" href="/workbench/data/market" subtitle="采集商品数据、申请定制数据集，并查看交付记录。"
             actions={marketEntries.api || marketEntries.mine ? <>{marketEntries.api ? <Button variant="outline" asChild><Link href="/workbench/data/api">API 管理</Link></Button> : null}{marketEntries.mine ? myData : null}</> : undefined}>{content}</Frame>;
 }
 function ServiceBullets({ items, purple = false }: {
