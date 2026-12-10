@@ -1,10 +1,12 @@
-.page {
+.page,
+.content {
   display: grid;
   gap: 14px;
   min-width: 0;
-  padding: 18px var(--page-gutter) 32px;
   container-type: inline-size;
 }
+
+.page { padding: 18px var(--page-gutter) 32px; }
 
 .hero {
   display: grid;
@@ -30,11 +32,11 @@
 
 .label { font-size: var(--label-text-size); }
 
-.page [data-market-tone="blue"] { --market-tone: var(--console-blue); }
-.page [data-market-tone="teal"] { --market-tone: var(--success-foreground); }
-.page [data-market-tone="purple"] { --market-tone: var(--console-purple); }
-.page [data-market-tone="amber"] { --market-tone: var(--warning-foreground); }
-.page [data-market-tone="pink"] { --market-tone: var(--console-pink); }
+:is(.page, .content) [data-market-tone="blue"] { --market-tone: var(--console-blue); }
+:is(.page, .content) [data-market-tone="teal"] { --market-tone: var(--success-foreground); }
+:is(.page, .content) [data-market-tone="purple"] { --market-tone: var(--console-purple); }
+:is(.page, .content) [data-market-tone="amber"] { --market-tone: var(--warning-foreground); }
+:is(.page, .content) [data-market-tone="pink"] { --market-tone: var(--console-pink); }
 
 @media (max-width: 760px) {
   .page { padding-inline: 16px; }

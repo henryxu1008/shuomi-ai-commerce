@@ -466,7 +466,7 @@ test("shares a responsive canvas and title panel across workbench overviews", as
   test.setTimeout(60_000);
   test.skip(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true", "Requires the isolated product collections fixture.");
   const organization = "org";
-  const permissions = ["workbench.commercial.read", "workbench.store.read", "workbench.collection.read"];
+  const permissions = ["workbench.commercial.read", "workbench.store.read", "workbench.collection.read", "workbench.supply-market.read"];
   await page.route("**/api/workbench/context", route => route.fulfill({ json: {
     user: { id: userId }, homeOrganizationId: organization, effectiveOrganizationId: organization,
     effectiveMemberId: "member", selectionRequired: false,
@@ -505,14 +505,20 @@ test("shares a responsive canvas and title panel across workbench overviews", as
     );
   };
 
-  for (const [route, content] of [
-    ["data", "数据服务主要入口"],
-    ["store-center", "核心业务入口"],
-    ["plans", "管理入口"],
-  ]) {
+  const routes = [
+    { route: "data", role: "navigation", name: "数据服务主要入口", enabled: true },
+    { route: "store-center", role: "region", name: "核心业务入口", enabled: true },
+    { route: "plans", role: "region", name: "管理入口", enabled: true },
+    { route: "agents", role: "navigation", name: "智能市场入口", enabled: true },
+    { route: "services", role: "navigation", name: "生态服务入口", enabled: process.env.LISTINGKIT_ECOSERVICES_ENABLED === "true" },
+    { route: "supply", role: "navigation", name: "供应市场入口", enabled: process.env.LISTINGKIT_SUPPLY_MARKET_ENABLED === "true" },
+  ] as const;
+  for (const { route, role, name, enabled } of routes) {
+    if (!enabled) continue;
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/workbench/${route}`);
-    await expect(main.getByRole(route === "data" ? "navigation" : "region", { name: content })).toBeVisible();
+    const entries = main.getByRole(role, { name });
+    await expect(entries.getByRole("link").first()).toBeVisible();
     await expect(headingPanel.getByRole("navigation", { name: "面包屑" })).toBeVisible();
     await expect(canvas).toHaveCSS("animation-name", "none");
     for (const screen of screens) {

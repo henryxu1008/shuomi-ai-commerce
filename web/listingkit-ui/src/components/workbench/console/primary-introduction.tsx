@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Card } from "@/components/ui/card";
 import styles from "../data-services/data-services-overview.module.css";
 import { Button } from "@/components/ui/button";
+import { ConsolePage } from "./console-page";
 import { MarketLandingHeader } from "./market-landing-header";
 import landingStyles from "./market-landing.module.css";
 import homeStyles from "./primary-introduction.module.css";
@@ -181,13 +182,9 @@ const marketTones = ["blue", "teal", "purple", "amber"];
 
 function MarketIntroduction({ kind, available, entryHrefs, notice, actions, children }: MarketIntroductionProps) {
   const market = introductions[kind];
-  const headingId = kind + "-home";
 
-  return (
-    <section className={landingStyles.page} aria-labelledby={headingId} data-market={kind}>
-      <MarketLandingHeader id={headingId} label={market.label} title={market.title} description={market.subtitle}>
-        {actions}
-      </MarketLandingHeader>
+  const content = (
+    <>
       {notice ? <p role="status">{notice}</p> : null}
 
       <nav className={homeStyles.marketEntries} aria-label={market.label + "入口"}>
@@ -247,6 +244,23 @@ function MarketIntroduction({ kind, available, entryHrefs, notice, actions, chil
         </aside>
       </div>
       {children}
+    </>
+  );
+
+  if (kind === "agents") {
+    return (
+      <ConsolePage layout="overview" title={market.title} description={market.subtitle} breadcrumbs={[{ label: market.label }]} actions={actions}>
+        <div className={landingStyles.content}>{content}</div>
+      </ConsolePage>
+    );
+  }
+
+  return (
+    <section className={landingStyles.page} aria-labelledby="tools-home" data-market={kind}>
+      <MarketLandingHeader id="tools-home" label={market.label} title={market.title} description={market.subtitle}>
+        {actions}
+      </MarketLandingHeader>
+      {content}
     </section>
   );
 }
