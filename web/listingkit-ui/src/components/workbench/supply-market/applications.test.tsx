@@ -21,8 +21,10 @@ it.each(["progress","records"] as const)("reads only the applicant connection %s
  const trigger=screen.getByRole("button",{name:"发起申请"});await userEvent.setup().click(trigger);
  const dialog=within(screen.getByRole("dialog",{name:"申请对接货盘"}));expect(dialog.getByLabelText("货盘名称")).toHaveFocus();
  await userEvent.setup().click(dialog.getByRole("button",{name:"取消"}));expect(trigger).toHaveFocus();expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
- expect(screen.getByRole("link",{name:"申请进度"})).toHaveAttribute("href","/workbench/supply/catalogs/apply?view=progress");
- expect(screen.getByRole("link",{name:"申请记录"})).toHaveAttribute("href","/workbench/supply/catalogs/apply?view=records");
+ const views = within(screen.getByRole("navigation", {name:"货盘对接视图"}));
+ expect(views.getByRole("link",{name:"对接进度"})).toHaveAttribute("href","/workbench/supply/catalogs/apply?view=progress");
+ expect(views.getByRole("link",{name:"对接记录"})).toHaveAttribute("href","/workbench/supply/catalogs/apply?view=records");
+ expect(views.getByRole("link",{name:view==="progress"?"对接进度":"对接记录"})).toHaveAttribute("aria-current","page");
  client.clear();vi.unstubAllEnvs();
 });
 
