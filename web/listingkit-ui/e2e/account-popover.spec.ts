@@ -462,6 +462,99 @@ test("switches all palettes across workbench pages and remembers the choice", as
   await expect(page.locator("body")).not.toHaveCSS("background-color", "rgb(247, 245, 239)");
 });
 
+test("aligns all four cockpit subpages with the shared responsive title panel", async ({ page }) => {
+  test.setTimeout(60_000);
+  const organization = "org";
+  const time = "2026-12-02T00:00:00Z";
+  const store = { id: "123e4567-e89b-42d3-a456-426614174000", name: "测试店铺", platform: "shein", region: "US", status: "active" };
+  const totals = { revenue: 10000, refunds: 0, procurement: 0, logistics: 0, platform: 0,
+    advertising: 0, other: 0, netRevenue: 10000, netProfit: 10000, margin: null };
+  const rules = {
+    rules: [], total: 0, summary: { total: 0, critical: 0, attention: 0, data: 0 },
+    page: 1, capturedAt: time, goalUnavailable: false,
+    observations: { state: "unavailable", exceptional: 0, complete: false, sources: [], latest: [], actionPath: "/workbench/store-orders" },
+  };
+  const replies: Record<string, unknown> = {
+    capabilities: {
+      access: { goalsRead: true, goalsCreate: true, goalsManage: false, storesRead: true, factsWrite: false, alertsRead: true, adviceRead: true },
+      today: "2026-12-02", stores: [store],
+    },
+    goals: { goal: null, evaluation: null, head: null, goalUnavailable: false, capturedAt: time, basis: [] },
+    stores: {
+      rows: [{ store, complete: true, state: "recorded_complete", totals, growth: null, gapCount: 0, excludedCount: 0, recordCount: 1 }],
+      total: 1, page: 1, summary: totals, summaryComplete: true, capturedAt: time,
+      states: { loss: 0, break_even: 0, recorded_complete: 1, data_incomplete: 0 },
+    },
+    alerts: rules,
+    advice: rules,
+  };
+  const pages = [
+    { route: "goals", title: "目标管理", label: "适用店铺", role: "group" },
+    { route: "stores", title: "店铺矩阵", label: "店铺经营数据表", role: "region" },
+    { route: "alerts", title: "经营预警", label: "全部预警", role: "group" },
+    { route: "advice", title: "经营建议", label: "建议队列", role: "region" },
+  ] as const;
+  let available = true;
+  await page.route("**/api/workbench/context", route => route.fulfill({ json: {
+    user: { id: userId }, homeOrganizationId: organization, effectiveOrganizationId: organization,
+    effectiveMemberId: "member", selectionRequired: false, operationsCockpitAvailable: available,
+    organizations: [{ id: organization, name: "测试企业", roles: [], permissions: pages.map(item => `workbench.cockpit.${item.route}.read`) }],
+  } }));
+  const requests: string[] = [];
+  await page.route("**/api/operations-cockpit/**", route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname.split("/").at(-1)!;
+    requests.push(endpoint);
+    return request.method() === "GET" && replies[endpoint]
+      ? route.fulfill({ json: replies[endpoint] })
+      : route.fulfill({ status: 405 });
+  });
+
+  const main = page.locator("#console-main");
+  for (const { route, title, role, label } of pages) {
+    await page.goto(`/workbench/overview/${route}`);
+    const content = main.getByRole(role, { name: label, exact: true });
+    await expect(content).toBeVisible();
+    const heading = page.getByRole("heading", { name: title, level: 1, exact: true });
+    const titlePanel = main.locator(".console-page > div").filter({ has: heading });
+    await expect(titlePanel.getByRole("link", { name: "运营驾驶舱", exact: true })).toHaveAttribute("href", "/workbench");
+    for (const { width, height, font } of [
+      { width: 390, height: 112, font: 23 },
+      { width: 1920, height: 140, font: 28 },
+      { width: 2560, height: 152, font: 30 },
+    ]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(titlePanel).toHaveCSS("min-block-size", `${height}px`);
+      await expect(heading).toHaveCSS("font-size", `${font}px`);
+      const geometry = await titlePanel.evaluate(panel => {
+        const titleBox = panel.getBoundingClientRect();
+        const contentBox = panel.nextElementSibling!.getBoundingClientRect();
+        return {
+          aligned: Math.abs(titleBox.left - contentBox.left) <= 1 && Math.abs(titleBox.right - contentBox.right) <= 1,
+          panelWidth: titleBox.width,
+          fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+        };
+      });
+      expect(geometry.aligned && geometry.fits).toBe(true);
+      if (width === 1920) expect(geometry.panelWidth).toBe(1600);
+      if (width === 2560) expect(geometry.panelWidth).toBe(1740);
+      if (width === 390 && route === "stores") {
+        expect(await content.evaluate(container => container.scrollWidth > container.clientWidth &&
+          getComputedStyle(container).overflowX === "auto")).toBe(true);
+      }
+    }
+  }
+
+  available = false;
+  requests.length = 0;
+  await page.goto("/workbench/overview/goals");
+  await expect(main.getByRole("heading", { name: "目标管理", level: 1 })).toBeVisible();
+  await expect(main.getByText("当前实例尚未开放运营驾驶舱")).toBeVisible();
+  await expect(main.getByRole("navigation", { name: "面包屑" })).toBeVisible();
+  await expect(main.getByRole("button", { name: "刷新数据" })).toHaveCount(0);
+  expect(requests).toEqual([]);
+});
+
 test("shares a responsive canvas and title panel across workbench overviews", async ({ page }) => {
   test.setTimeout(90_000);
   test.skip(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true", "Requires the isolated product collections fixture.");

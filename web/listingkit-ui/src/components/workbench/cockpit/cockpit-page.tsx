@@ -93,34 +93,61 @@ function CockpitMetric({ label, value, note, tone }: { label: string; value: Rea
   </Card>
  );
 }
+function CockpitFrame({ mode, actions, children }: { mode: Mode; actions?: ReactNode; children: ReactNode }) {
+ const isSettings = mode === "settings";
+ const breadcrumbs = [
+  { label: "运营驾驶舱", href: "/workbench" },
+  ...(isSettings ? [{ label: "目标管理", href: "/workbench/overview/goals" }] : []),
+  { label: names[mode] },
+ ];
+ const descriptions: Record<Mode, string> = {
+  settings: "选择店铺、周期和利润目标，保存后启用。金额均为人民币。",
+  goals: "查看当前利润目标、完成进度和历史版本。",
+  stores: "比较店铺在同一周期内的收入、利润和数据完整度。",
+  alerts: "查看需要关注的经营问题、判断依据和对应建议。",
+  advice: "核对经营问题的判断依据，再前往对应页面处理。",
+ };
+ return (
+  <ConsolePage
+   layout={isSettings ? undefined : "overview"}
+   className={isSettings ? `${styles.cockpit} ${styles.settingsPage}` : styles.cockpit}
+   title={names[mode]}
+   description={descriptions[mode]}
+   breadcrumbs={breadcrumbs}
+   actions={actions}
+  >
+   {isSettings ? children : <div className={styles.body}>{children}</div>}
+  </ConsolePage>
+ );
+}
+
+function cockpitStatus(mode: Mode, state: ReactNode) {
+ return mode === "settings" ? state : <CockpitFrame mode={mode}>{state}</CockpitFrame>;
+}
+
 export function CockpitPage({ mode }: { mode: Mode }) {
  const context = useWorkbenchContext();
- if (context.isLoading || context.isSwitching) return <ConsoleState kind="loading" title="正在确认当前企业" />;
- if (context.error || context.blockingError) return <ConsoleState kind="error" title="身份上下文不可用"><Button onClick={() => void context.retry()}>重新确认</Button></ConsoleState>;
- if (!context.user || !context.effectiveOrganization || context.selectionRequired) return <ConsoleState kind="unavailable" title="请先选择企业" />;
+ if (context.isLoading || context.isSwitching) return cockpitStatus(mode, <ConsoleState kind="loading" title="正在确认当前企业" />);
+ if (context.error || context.blockingError) return cockpitStatus(mode, <ConsoleState kind="error" title="身份上下文不可用"><Button onClick={() => void context.retry()}>重新确认</Button></ConsoleState>);
+ if (!context.user || !context.effectiveOrganization || context.selectionRequired) return cockpitStatus(mode, <ConsoleState kind="unavailable" title="请先选择企业" />);
  const moduleName = mode === "settings" ? "goals" : mode;
- if (!context.operationsCockpitAvailable) return <ConsoleState kind="unavailable" title="当前实例尚未开放运营驾驶舱" />;
- if (!context.permissions.includes(`workbench.cockpit.${moduleName}.read`)) return <ConsoleState kind="unavailable" title="请申请该经营模块的访问权限" />;
+ if (!context.operationsCockpitAvailable) return cockpitStatus(mode, <ConsoleState kind="unavailable" title="当前实例尚未开放运营驾驶舱" />);
+ if (!context.permissions.includes(`workbench.cockpit.${moduleName}.read`)) return cockpitStatus(mode, <ConsoleState kind="unavailable" title="请申请该经营模块的访问权限" />);
  const scope = { userId: context.user.id, organizationId: context.effectiveOrganization.id };
  return <ScopedCockpit key={JSON.stringify([scope, mode, context.permissions])} mode={mode} scope={scope} />;
 }
 function ScopedCockpit({ mode, scope }: { mode: Mode; scope: CockpitScope }) {
  const commands = useCommands(scope,mode==="stores"?"facts":"goals"), client = useQueryClient();
  const capabilities = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "capabilities"], queryFn: ({ signal }) => cockpitRequest(scope, "capabilities", cockpitCapabilities, { signal }), retry: false });
- if (capabilities.isPending) return <ConsoleState kind="loading" title="正在读取店铺与当前权限" />;
- if (capabilities.error) return <ConsoleState kind="error" title={cockpitErrorText(capabilities.error)}><Button onClick={() => void capabilities.refetch()}>重新读取</Button></ConsoleState>;
+ if (capabilities.isPending) return cockpitStatus(mode, <ConsoleState kind="loading" title="正在读取店铺与当前权限" />);
+ if (capabilities.error) return cockpitStatus(mode, <ConsoleState kind="error" title={cockpitErrorText(capabilities.error)}><Button onClick={() => void capabilities.refetch()}>重新读取</Button></ConsoleState>);
  if (!capabilities.data) return null;
- const breadcrumbs = [
-  { label: "运营驾驶舱", href: "/workbench" },
-  ...(mode === "settings" ? [{ label: "目标管理", href: "/workbench/overview/goals" }] : []),
-  { label: names[mode] },
- ];
- const renderPage = (body: ReactNode, action?: ReactNode) => <ConsolePage className={styles.cockpit} title={names[mode]} description={{ settings: "选择店铺、周期和利润目标，保存后启用。金额均为人民币。", goals: "查看当前利润目标、完成进度和历史版本。", stores: "比较店铺在同一周期内的收入、利润和数据完整度。", alerts: "查看需要关注的经营问题、判断依据和对应建议。", advice: "核对经营问题的判断依据，再前往对应页面处理。" }[mode]} breadcrumbs={breadcrumbs} actions={<><Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId] })}>刷新数据</Button>{action}</>}>
+ const renderPage = (body: ReactNode, action?: ReactNode) => <CockpitFrame mode={mode} actions={<><Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId] })}>刷新数据</Button>{action}</>}>
   {mode !== "stores" && <CommandFeedback commands={commands} />}
   {commands.goalPending.error && <ConsoleState kind="error" title="当前目标维护操作无法读取，请保留本浏览器状态并联系管理员" />}
   {commands.goalPending.command && <Panel title="当前目标维护结果待确认"><p>此操作使用新范围与当时的目标版本，原未知操作仍单独保留。</p><Button disabled={commands.busy} onClick={()=>void commands.execute(commands.goalPending.command!,true)}>重试当前目标维护</Button></Panel>}
   {body}
- </ConsolePage>;
+ </CockpitFrame>;
  return mode === "goals" || mode === "settings"
    ? <Goals mode={mode} scope={scope} capabilities={capabilities.data} commands={commands} renderPage={renderPage} />
    : renderPage(<Suspense fallback={<ConsoleState kind="loading" title="正在读取经营范围" />}>

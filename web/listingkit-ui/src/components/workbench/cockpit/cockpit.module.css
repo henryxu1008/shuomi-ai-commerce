@@ -1,7 +1,9 @@
-.cockpit { --cockpit-accent: var(--primary); --cockpit-purple: var(--console-purple); display: grid; gap: 16px; }
-.cockpit>:global(.console-breadcrumb) { margin-bottom: -10px; }
-.cockpit>:global(.console-page-header) { margin-bottom: 0; }
-.cockpit :global(.console-page-header h1) { font-size: var(--page-title-size); line-height: 34px; }
+.cockpit { --cockpit-accent: var(--primary); --cockpit-purple: var(--console-purple); }
+.body,.settingsPage { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; min-width: 0; }
+.body { gap: var(--canvas-gap, 16px); }
+.settingsPage>:global(.console-breadcrumb) { margin-bottom: -10px; }
+.settingsPage>:global(.console-page-header) { margin-bottom: 0; }
+.settingsPage>:global(.console-page-header h1) { font-size: var(--page-title-size); line-height: 34px; }
 .panel { padding: 18px; border: 1px solid var(--console-border, var(--border)); background: var(--console-card, var(--card)); border-radius: var(--radius); min-width: 0; }
 .panel h2 { font-size: var(--section-title-size); font-weight: 650; margin: 0 0 12px; }
 .panel h3 { font-size: var(--card-title-size); font-weight: 600; margin: 16px 0 8px; }
