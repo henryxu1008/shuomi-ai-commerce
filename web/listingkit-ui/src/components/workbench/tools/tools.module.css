@@ -11,9 +11,11 @@
   --tool-purple-fill: var(--purple-muted);
   --tool-badge-fill: var(--secondary);
   --tool-badge-text: var(--muted-foreground);
-  padding: 24px 32px 40px;
   color: var(--foreground);
   background: var(--tool-page);
+}
+.legacyPage {
+  padding: 24px 32px 40px;
 }
 :global(.dark) .page {
 
@@ -170,31 +172,31 @@
   --tool-nested: var(--secondary);
 
 }
-.page :global(.console-breadcrumb) {
+.legacyPage :global(.console-breadcrumb) {
   line-height: 18px;
   margin-bottom: 7px;
 }
-.page :global(.console-page-header) {
+.legacyPage :global(.console-page-header) {
   min-height: 62px;
   margin-bottom: 24px;
   gap: 20px;
 }
-.page :global(.console-page-header h1) {
+.legacyPage :global(.console-page-header h1) {
   font-size: var(--page-title-size);
   line-height: 38px;
   letter-spacing: 0;
   margin-bottom: 0;
 }
-.page :global(.console-description) {
+.legacyPage :global(.console-description) {
   font-size: var(--label-text-size);
   line-height: 22px;
 }
-.page :global(.console-page-actions) {
+.legacyPage :global(.console-page-actions) {
   gap: 10px;
   margin-top: -18px;
   flex-wrap: wrap;
 }
-.page :global(.console-page-actions) > a {
+.legacyPage :global(.console-page-actions) > a {
   min-width: 128px;
   height: 38px;
   border-radius: var(--control-radius);
@@ -925,18 +927,18 @@
   .intro {
     grid-template-columns: minmax(0, 1fr) 260px;
   }
-  .page :global(.console-page-header) {
+  .legacyPage :global(.console-page-header) {
     flex-wrap: wrap;
   }
-  .page :global(.console-page-actions) {
+  .legacyPage :global(.console-page-actions) {
     margin-top: 0;
   }
 }
 @media (max-width: 640px) {
-  .page {
+  .legacyPage {
     padding: 20px 16px 28px;
   }
-  .page :global(.console-page-header h1) {
+  .legacyPage :global(.console-page-header h1) {
     font-size: var(--page-title-size);
     line-height: 36px;
   }
@@ -981,10 +983,10 @@
   }
 }
 
-.page.enterprisePage :global(.console-breadcrumb) { margin-bottom: 0; }
-.page.enterprisePage :global(.console-page-header) { min-height: 0; margin-bottom: 16px; }
-.page.enterprisePage :global(.console-page-header h1) { line-height: 1.25; }
-.page.enterprisePage :global(.console-page-actions) { margin-top: 0; }
+.legacyPage.enterprisePage :global(.console-breadcrumb) { margin-bottom: 0; }
+.legacyPage.enterprisePage :global(.console-page-header) { min-height: 0; margin-bottom: 16px; }
+.legacyPage.enterprisePage :global(.console-page-header h1) { line-height: 1.25; }
+.legacyPage.enterprisePage :global(.console-page-actions) { margin-top: 0; }
 .views { margin-bottom: 16px; }
 .page .views > a { color: var(--muted-foreground); }
 .page .views > a[aria-current="page"] { color: var(--primary); }
