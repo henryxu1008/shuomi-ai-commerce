@@ -26,7 +26,7 @@ export function AccountShell({ pathname, title, description, actions, children }
   const sectionLinks = section ? findConsoleRoute(section)?.node.children : undefined;
   const useSharedLayout = pathname === accountPagePath("overview") ||
     pathname === section ||
-    section === accountPagePath("profile");
+    sectionLinks?.some(link => link.href === pathname);
   return <ConsolePage title={title} description={description} actions={actions}
     layout={useSharedLayout ? "overview" : undefined}
     className={useSharedLayout ? undefined : usesAlignedAccountChrome(pathname) ? overviewStyles.alignedPage : styles.page}
