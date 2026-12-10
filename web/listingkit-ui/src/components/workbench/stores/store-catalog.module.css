@@ -150,7 +150,7 @@ button.metric:focus-visible,
 }
 .filterControls,
 .filterActions { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
-.filterControls select { width: clamp(110px, 8vw, 140px); }
+.filterControls select { width: 140px; }
 .catalogPage .filters select,
 .catalogPage .filters button,
 .catalogPage .search input { height: 40px; }
@@ -234,7 +234,7 @@ button.metric:focus-visible,
   .cardActions { justify-self: end; }
 }
 @media (min-width: 1251px) {
-  @container (min-width: 960px) {
+  @container (min-width: 880px) {
     .catalogPage .cardHeader {
       grid-template-columns: minmax(170px, 1.25fr) minmax(145px, 1fr) minmax(180px, 1.25fr) 240px;
     }
@@ -243,19 +243,23 @@ button.metric:focus-visible,
 @media (max-width: 1450px) {
   .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@media (max-width: 1140px) {
+@media (max-width: 1320px) {
   .catalogPage .filters { grid-template-columns: minmax(0, 1fr); }
   .searchTools { width: 100%; }
-  .filterControls select { flex: 1 1 100px; }
+  .filterControls { justify-content: flex-end; }
 }
 @media (max-width: 700px) {
   .metrics,
   .catalogPage .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .catalogList { padding: 12px; }
+  .filterControls select { flex: 1 1 100px; }
+}
+@media (max-width: 680px) {
+  .catalogPage .cardHeader { gap: 16px; }
+  .cardActions { width: min(100%, 320px); }
 }
 @media (max-width: 480px) {
   .metrics { grid-template-columns: minmax(0, 1fr); }
-  .metric { min-height: 78px; }
   .filterControls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filterControls select { width: 100%; }
   .filterActions { grid-column: 1 / -1; }
