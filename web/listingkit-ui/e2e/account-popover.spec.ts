@@ -555,6 +555,64 @@ test("aligns all four cockpit subpages with the shared responsive title panel", 
   expect(requests).toEqual([]);
 });
 
+test("aligns the three account section pages with the shared responsive title panel", async ({ page }) => {
+  test.setTimeout(60_000);
+  const readAt = "2026-12-02T00:00:00Z";
+  await page.route("**/api/account/organization", route => route.fulfill({ json: {
+    schemaVersion: "account-v1", userId, homeOrganizationId: "org", effectiveOrganizationId: "org",
+    name: "测试企业", roles: [], authorizationMaxAgeSeconds: 60,
+    source: "zitadel_project_authorizations", readAt,
+  } }));
+  await page.route("**/api/account/referrals", route => route.fulfill({ json: {
+    code: "TESTCODE", codeAvailability: "available", count: 2, generatedAt: readAt,
+    earnings: { availability: "unavailable", amount: null },
+  } }));
+  await page.route("**/api/account/referral-withdrawals", route => route.fulfill({ json: {
+    schemaVersion: "referral-withdrawals-v1", withdrawals: [],
+  } }));
+
+  const pages = [
+    { path: "profile", title: "账户资料", nav: "账户资料导航", role: "heading", content: displayName, link: "账户设置", subpage: "settings" },
+    { path: "organization", title: "企业空间", nav: "企业空间业务导航", role: "region", content: "当前企业信息", link: "成员管理", subpage: "members" },
+    { path: "referrals", title: "推广与收益", nav: "推广与收益业务导航", role: "region", content: "推广与收益概览", link: "收益明细", subpage: "earnings" },
+  ] as const;
+  const main = page.locator("#console-main");
+  for (const { path, title, nav, role, content, link, subpage } of pages) {
+    const href = `/workbench/account/${path}`;
+    await page.goto(href);
+    await expect(main.getByRole(role, { name: content, exact: true })).toBeVisible();
+    const heading = page.getByRole("heading", { name: title, exact: true, level: 1 });
+    const panel = main.locator(".console-page > div").filter({ has: heading });
+    const navigation = main.getByRole("navigation", { name: nav });
+    await expect(panel.getByRole("link", { name: "我的账户", exact: true })).toHaveAttribute("href", "/workbench/account");
+    await expect(navigation.locator('a[aria-current="page"]')).toHaveAttribute("href", href);
+    await expect(navigation.getByRole("link", { name: link, exact: true })).toHaveAttribute("href", `${href}/${subpage}`);
+    for (const { width, minimum, font } of [
+      { width: 390, minimum: 112, font: 23 },
+      { width: 1920, minimum: 140, font: 28 },
+      { width: 2560, minimum: 152, font: 30 },
+    ]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(panel).toHaveCSS("min-block-size", `${minimum}px`);
+      await expect(heading).toHaveCSS("font-size", `${font}px`);
+      const geometry = await panel.evaluate(card => {
+        const titleBox = card.getBoundingClientRect();
+        const bodyBox = card.nextElementSibling!.getBoundingClientRect();
+        return {
+          aligned: Math.abs(titleBox.left - bodyBox.left) <= 1 && Math.abs(titleBox.right - bodyBox.right) <= 1,
+          width: titleBox.width,
+          fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+        };
+      });
+      expect(geometry.aligned && geometry.fits).toBe(true);
+      if (width === 1920) expect(geometry.width).toBe(1600);
+      if (width === 2560) expect(geometry.width).toBe(1740);
+    }
+  }
+  await page.goto("/workbench/account/profile/settings");
+  await expect(main.locator(".console-page > .console-page-header").getByRole("heading", { name: "账户设置", exact: true })).toBeVisible();
+});
+
 test("shares a responsive canvas and title panel across workbench overviews", async ({ page }) => {
   test.setTimeout(90_000);
   test.skip(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true", "Requires the isolated product collections fixture.");
