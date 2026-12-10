@@ -4,7 +4,6 @@ import { Card } from "@/components/ui/card";
 import styles from "../data-services/data-services-overview.module.css";
 import { Button } from "@/components/ui/button";
 import { ConsolePage } from "./console-page";
-import { MarketLandingHeader } from "./market-landing-header";
 import landingStyles from "./market-landing.module.css";
 import homeStyles from "./primary-introduction.module.css";
 
@@ -247,20 +246,15 @@ function MarketIntroduction({ kind, available, entryHrefs, notice, actions, chil
     </>
   );
 
-  if (kind === "agents") {
-    return (
-      <ConsolePage layout="overview" title={market.title} description={market.subtitle} breadcrumbs={[{ label: market.label }]} actions={actions}>
-        <div className={landingStyles.content}>{content}</div>
-      </ConsolePage>
-    );
-  }
-
   return (
-    <section className={landingStyles.page} aria-labelledby="tools-home" data-market={kind}>
-      <MarketLandingHeader id="tools-home" label={market.label} title={market.title} description={market.subtitle}>
-        {actions}
-      </MarketLandingHeader>
-      {content}
-    </section>
+    <ConsolePage
+      layout="overview"
+      title={market.title}
+      description={market.subtitle}
+      breadcrumbs={[{ label: market.label }]}
+      actions={actions}
+    >
+      <div className={landingStyles.content} data-market={kind}>{content}</div>
+    </ConsolePage>
   );
 }

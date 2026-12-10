@@ -510,6 +510,7 @@ test("shares a responsive canvas and title panel across workbench overviews", as
     { route: "store-center", role: "region", name: "核心业务入口", enabled: true },
     { route: "plans", role: "region", name: "管理入口", enabled: true },
     { route: "agents", role: "navigation", name: "智能市场入口", enabled: true },
+    { route: "tools", role: "navigation", name: "工具市场入口", enabled: process.env.LISTINGKIT_TOOL_MARKET_ENABLED === "true" },
     { route: "services", role: "navigation", name: "生态服务入口", enabled: process.env.LISTINGKIT_ECOSERVICES_ENABLED === "true" },
     { route: "supply", role: "navigation", name: "供应市场入口", enabled: process.env.LISTINGKIT_SUPPLY_MARKET_ENABLED === "true" },
   ] as const;
