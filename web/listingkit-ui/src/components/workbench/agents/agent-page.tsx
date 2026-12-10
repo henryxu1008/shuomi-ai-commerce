@@ -15,7 +15,6 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ConsolePage, ConsoleState } from "../console/console-page";
-import overviewStyles from "../console/primary-overview.module.css";
 import {
   configurationRequest,
   ConfigurationError,
@@ -267,7 +266,7 @@ function ScopedPage({
   </nav> : null;
   return (
     <ConsolePage
-      className={id ? undefined : overviewStyles.alignedPage}
+      layout={id ? undefined : "overview"}
       title={
         id ? "智能体配置" : mode === "market" ? "智能体市场" : "我的智能体"
       }
