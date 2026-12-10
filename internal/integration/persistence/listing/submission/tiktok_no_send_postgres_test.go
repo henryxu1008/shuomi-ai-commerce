@@ -21,7 +21,7 @@ func TestPostgresIsolatedAmazonNoSendComposesWithGoogleAndShopify(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			db, _ := openExecutionPostgres(t, ctx)
+			db := openExecutionTestDatabase(t, ctx)
 			require.NoError(t, InstallSchema(db))
 			if googleFirst {
 				require.NoError(t, InstallGooglePlanSchema(ctx, db))
@@ -55,7 +55,7 @@ func TestPostgresIsolatedAmazonNoSendComposesWithGoogleAndShopify(t *testing.T) 
 func TestPostgresTikTokNoSendAtomicallyTerminatesAndPreservesOriginalKey(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionTestDatabase(t, ctx)
 	require.NoError(t, InstallSchema(db))
 	r, err := NewRepository(db)
 	require.NoError(t, err)
@@ -150,7 +150,7 @@ func TestPostgresTikTokNoSendAtomicallyTerminatesAndPreservesOriginalKey(t *test
 func TestPostgresTikTokNoSendRejectsChangedClaimAndCommitAmbiguity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionTestDatabase(t, ctx)
 	require.NoError(t, InstallSchema(db))
 	r, err := NewRepository(db)
 	require.NoError(t, err)
