@@ -535,6 +535,8 @@ test("keeps catalog prices, purchase destinations and entitlement details in the
   await expect.poll(distinctRows).toBe(5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
+  await entryCards.first().hover();
+  await expect(entryCards.first()).toHaveCSS("box-shadow", /3px 0px 0px 0px inset/);
   await page.getByRole("link", { name: "进入套餐方案", exact: true }).click();
   const charges = page.getByRole("region", { name: "收费构成" });
   const priceCards = charges.getByRole("link");
@@ -790,10 +792,13 @@ test.describe("workbench notification and store overlays", () => {
 });
 
 test("keeps store and data overview cards usable with the shared ecology layout", async ({ page }) => {
+  test.setTimeout(60_000);
   test.skip(
     process.env.LISTINGKIT_DATA_SERVICES_ENABLED !== "true" ||
     process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true" ||
-    process.env.LISTINGKIT_ECOSERVICES_ENABLED !== "true",
+    process.env.LISTINGKIT_ECOSERVICES_ENABLED !== "true" ||
+    process.env.LISTINGKIT_TOOL_MARKET_ENABLED !== "true" ||
+    process.env.LISTINGKIT_SUPPLY_MARKET_ENABLED !== "true",
     "Requires the isolated overview feature switches.",
   );
   await page.route("**/api/workbench/context", route => route.fulfill({ json: {
@@ -802,7 +807,7 @@ test("keeps store and data overview cards usable with the shared ecology layout"
     organizations: [{ id: "org", name: "测试企业", roles: [], permissions: [
       "workbench.store.read", "workbench.store.products.read", "workbench.store.orders.read",
       "workbench.data-market.use", "workbench.collection.manage", "workbench.collection.read",
-      "workbench.data-api.manage",
+      "workbench.data-api.manage", "workbench.supply-market.read",
     ] }],
   } }));
   const cards = (scene: Locator) => scene.getByRole("link");
@@ -822,7 +827,21 @@ test("keeps store and data overview cards usable with the shared ecology layout"
       await expect(store.getByRole("heading", { name: "订单履约" })).toHaveCSS("color", "rgb(244, 191, 100)");
       const storeCard = store.locator('[data-accent="blue"]').filter({ hasText: "我的店铺" });
       await storeCard.hover();
-      await expect(storeCard).toHaveCSS("box-shadow", /rgb\(98, 169, 255\).*inset/);
+      const midEdge = await storeCard.evaluate(card => {
+        const shadow = card.getAnimations().find(animation =>
+          animation instanceof CSSTransition && animation.transitionProperty === "box-shadow"
+        );
+        if (!shadow) return null;
+        shadow.pause();
+        shadow.currentTime = 100;
+        const inset = getComputedStyle(card).boxShadow.split("inset")[0];
+        shadow.finish();
+        const width = inset.match(/([\d.]+)px 0px 0px 0px\s*$/)?.[1];
+        return width ? Number(width) : null;
+      });
+      expect(midEdge).toBeGreaterThan(0);
+      expect(midEdge).toBeLessThan(3);
+      await expect(storeCard).toHaveCSS("box-shadow", /rgb\(98, 169, 255\) 3px 0px 0px 0px inset/);
     }
     await expect.poll(() => rows(cards(store))).toBe(width === 1440 ? 1 : 3);
     await expect(store.getByRole("link", { name: "进入采购管理" })).toHaveCount(0);
@@ -840,9 +859,9 @@ test("keeps store and data overview cards usable with the shared ecology layout"
       await expect(data.getByRole("heading", { name: "我的数据" })).toHaveCSS("color", "rgb(79, 209, 189)");
       const collection = data.locator('[data-accent="teal"]');
       await collection.hover();
-      await expect(collection).toHaveCSS("box-shadow", /rgb\(79, 209, 189\).*inset/);
+      await expect(collection).toHaveCSS("box-shadow", /rgb\(79, 209, 189\) 3px 0px 0px 0px inset/);
       await page.mouse.move(0, 0);
-      await expect(collection).not.toHaveCSS("box-shadow", /inset/);
+      await expect(collection).toHaveCSS("box-shadow", /rgb\(79, 209, 189\) 0px 0px 0px 0px inset/);
     }
     await expect.poll(() => rows(cards(data))).toBe(width === 1440 ? 1 : 2);
     const api = page.getByRole("region", { name: "API 管理", exact: true });
@@ -857,6 +876,11 @@ test("keeps store and data overview cards usable with the shared ecology layout"
     const services = page.getByRole("navigation", { name: "生态服务入口" });
     await expect(cards(services)).toHaveCount(3);
     await expect.poll(() => rows(cards(services))).toBe(width === 1440 ? 1 : 3);
+    if (width === 1440) {
+      const serviceCard = services.locator(":scope > div").filter({ has: page.getByRole("heading", { name: "服务市场", exact: true }) });
+      await serviceCard.hover();
+      await expect(serviceCard).toHaveCSS("box-shadow", /3px 0px 0px 0px inset/);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -866,5 +890,19 @@ test("keeps store and data overview cards usable with the shared ecology layout"
   await expect(data.getByRole("heading", { name: "我的数据" })).toHaveCSS("color", "rgb(68, 64, 80)");
   const collection = data.locator('[data-accent="teal"]');
   await collection.hover();
-  await expect(collection).toHaveCSS("box-shadow", /rgb\(79, 209, 189\).*inset/);
+  await expect(collection).toHaveCSS("box-shadow", /rgb\(79, 209, 189\) 3px 0px 0px 0px inset/);
+
+  for (const [path, name] of [
+    ["agents", "智能市场入口"], ["tools", "工具市场入口"], ["supply", "供应市场入口"],
+  ]) {
+    await page.goto(`/workbench/${path}`);
+    const entry = page.getByRole("navigation", { name }).locator(":scope > div").first();
+    await expect(entry.getByRole("link")).toBeVisible();
+    await entry.hover();
+    await expect(entry).toHaveCSS("box-shadow", /3px 0px 0px 0px inset/);
+  }
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const supplyEntry = page.getByRole("navigation", { name: "供应市场入口" }).locator(":scope > div").first();
+  await expect(supplyEntry).toHaveCSS("transition-duration", "0s");
 });

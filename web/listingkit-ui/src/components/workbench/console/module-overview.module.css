@@ -17,6 +17,7 @@
 }
 
 .entry {
+  composes: interactiveCard from "./overview-card.module.css";
   min-height: 172px;
   display: flex;
   flex-direction: column;
@@ -49,39 +50,17 @@
   margin-top: auto;
 }
 
-.entry[data-accent="blue"] { --entry-accent: #62a9ff; }
-.entry[data-accent="teal"] { --entry-accent: #4fd1bd; }
-.entry[data-accent="purple"] { --entry-accent: #ad8aff; }
-.entry[data-accent="amber"] { --entry-accent: #f4bf64; }
-
-.entry[data-accent] {
-  --entry-hover-shadow: 0 14px 34px rgb(4 12 26 / 23%);
-  box-shadow: 0 8px 26px rgb(4 12 26 / 14%);
-  transition: border-color 180ms ease, box-shadow 180ms ease;
-}
-
-:where(:global(.light)) .entry[data-accent] {
-  --entry-hover-shadow: 0 12px 28px rgb(31 52 83 / 11%);
-  box-shadow: 0 6px 24px rgb(31 52 83 / 5.5%);
-}
-
-@media (hover: hover) {
-  .entry[data-accent]:hover {
-    border-color: color-mix(in srgb, var(--primary-action) 40%, var(--border));
-    box-shadow: inset 3px 0 var(--entry-accent), var(--entry-hover-shadow);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .entry[data-accent] { transition: none; }
-}
+.entry[data-accent="blue"] { --overview-card-accent: #62a9ff; }
+.entry[data-accent="teal"] { --overview-card-accent: #4fd1bd; }
+.entry[data-accent="purple"] { --overview-card-accent: #ad8aff; }
+.entry[data-accent="amber"] { --overview-card-accent: #f4bf64; }
 
 :global(.dark) .entry[data-accent] :is(h2, h3) {
-  color: var(--entry-accent);
+  color: var(--overview-card-accent);
 }
 
 :global(.dark) .entry[data-accent] a:not(:hover, :focus-visible) {
-  border-color: color-mix(in srgb, var(--entry-accent) 38%, var(--border));
+  border-color: color-mix(in srgb, var(--overview-card-accent) 38%, var(--border));
   background-color: var(--secondary);
 }
 
