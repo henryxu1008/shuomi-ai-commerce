@@ -638,6 +638,63 @@ test("aligns account sections and their navigation pages with the shared respons
   }
 });
 
+test("aligns the task center and all four status lists with the shared title panel", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.route("**/api/workbench/context", route => route.fulfill({ json: {
+    user: { id: userId }, homeOrganizationId: "org", effectiveOrganizationId: "org",
+    effectiveMemberId: "member", selectionRequired: false, aiWorkbenchAvailable: true,
+    organizations: [{ id: "org", name: "测试企业", roles: [], permissions: [] }],
+  } }));
+  const views = [
+    ["进行中", "running", "RUNNING"],
+    ["待确认", "pending", "WAITING_CONFIRMATION"],
+    ["已完成", "completed", "COMPLETED"],
+    ["异常任务", "errors", "ERROR"],
+  ] as const;
+  const tasks = views.map(([label, , state], index) => ({
+    id: `550e8400-e29b-41d4-a716-44665544000${index + 1}`,
+    conversationId: "550e8400-e29b-41d4-a716-446655440005", proposalId: "550e8400-e29b-41d4-a716-446655440006",
+    title: `布局测试任务：${label}`, goalSummary: "核对状态列表", createdAt: "2026-12-02T00:00:00Z",
+    state, projectionAvailable: true, canStart: false, canResume: false, canReconcile: false, canReview: false,
+    productDetailsAvailable: false,
+  }));
+  await page.route("**/api/workbench/tasks?*", route => route.fulfill({ json: { tasks, next: "" } }));
+  await page.route("**/api/workbench/schedules/availability", route => route.fulfill({ json: { enabled: false, ready: false } }));
+  const root = "/workbench/ai/tasks";
+  const main = page.locator("#console-main");
+  const heading = page.getByRole("heading", { name: "任务中心", exact: true, level: 1 });
+  const panel = main.locator(".console-page > div").filter({ has: heading });
+  const nav = main.getByRole("navigation", { name: "任务状态", exact: true });
+  const filters = main.getByRole("searchbox", { name: "搜索已加载记录" }).locator("..");
+  const list = main.locator(".console-page > div").filter({ has: page.getByRole("heading", { name: "任务列表" }) });
+  const table = list.getByRole("table", { name: "业务任务与待确认事项" });
+  await page.goto(root);
+  for (const [index, [label, segment]] of [["全部", ""], ...views].entries()) {
+    const href = segment ? `${root}/${segment}` : root;
+    if (segment) await nav.getByRole("link", { name: label, exact: true }).click();
+    await expect(page).toHaveURL(href);
+    await expect(nav.locator('a[aria-current="page"]')).toHaveAttribute("href", href);
+    await expect(panel.getByRole("link", { name: "AI工作台", exact: true })).toHaveAttribute("href", "/workbench/ai");
+    await expect(table.getByRole("row")).toHaveCount(segment ? 2 : 5);
+    if (segment) await expect(table.getByText(tasks[index - 1].title, { exact: true })).toBeVisible();
+    for (const [width, font, maxContent] of [[390, 23, Infinity], [1920, 28, 1600], [2560, 30, 1740]]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(heading).toHaveCSS("font-size", `${font}px`);
+      const title = (await panel.boundingBox())!;
+      if (Number.isFinite(maxContent)) expect(title.width).toBe(maxContent);
+      for (const body of [nav, filters, list]) {
+        const box = (await body.boundingBox())!;
+        expect(box.x).toBeCloseTo(title.x, 0);
+        expect(box.width).toBeCloseTo(title.width, 0);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
+  }
+  await panel.getByRole("link", { name: "任务中心", exact: true }).click();
+  await expect(page).toHaveURL(root);
+  await expect(table.getByRole("row")).toHaveCount(5);
+});
+
 test("shares a responsive canvas and title panel across workbench overviews", async ({ page }) => {
   test.setTimeout(90_000);
   test.skip(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true", "Requires the isolated product collections fixture.");
