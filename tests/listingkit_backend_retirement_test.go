@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -1919,10 +1920,16 @@ func assertLegacyLoggerFacadeRetired(t *testing.T) {
 	}
 }
 
+// These guards inspect the same checkout and Go environment for the life of the test process.
+var commandDependencyLists sync.Map // command name to func() ([]byte, error)
+
 func listCommandDependencies(command string) ([]byte, error) {
-	cmd := exec.Command("go", "list", "-deps", "./cmd/"+command)
-	cmd.Dir = ".."
-	return cmd.CombinedOutput()
+	list, _ := commandDependencyLists.LoadOrStore(command, sync.OnceValues(func() ([]byte, error) {
+		cmd := exec.Command("go", "list", "-deps", "./cmd/"+command)
+		cmd.Dir = ".."
+		return cmd.CombinedOutput()
+	}))
+	return list.(func() ([]byte, error))()
 }
 
 func TestLegacyLoggerFacadeClosureIsRetired(t *testing.T) {
