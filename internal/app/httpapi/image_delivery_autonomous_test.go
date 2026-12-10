@@ -1,7 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"testing"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
@@ -45,4 +50,43 @@ func TestAutonomousGenerationRejectsReferenceBytesChangedAfterPlanning(t *testin
 	require.ErrorIs(t, matchAutonomousMissingImages(proposal, generation, hashes), imageagent.ErrRevisionConflict)
 	generation.Slots = append(generation.Slots, imageagent.Slot{ID: "keep"})
 	require.ErrorIs(t, matchAutonomousMissingImages(proposal, generation, hashes), imageagent.ErrRevisionConflict)
+}
+
+type testImageRetryConfiguration struct {
+	imageMemberConfigurationReader
+	mode     agentconfig.ExecutionModeRecord
+	template agentconfig.Template
+}
+
+func (c *testImageRetryConfiguration) ReadExecutionMode(context.Context, agent.ExecutionIdentity, agentconfig.ResolvedModeSubject) (agentconfig.ExecutionModeRecord, error) {
+	return c.mode, nil
+}
+
+func (c *testImageRetryConfiguration) ReadTemplate(context.Context, agent.Scope, string, string, uint64) (agentconfig.Template, error) {
+	return c.template, nil
+}
+
+func TestImagePlanningContinuationRequiresSameExecutionModeAndActiveStyle(t *testing.T) {
+	ref := agentconfig.TemplateRef{TemplateID: "0aa2f89e-1261-4db0-9221-c522a4893dc0", Revision: "7"}
+	current := &testImageRetryConfiguration{
+		mode: agentconfig.ExecutionModeRecord{Mode: agent.ModeFullAccess, Revision: "1"},
+		template: agentconfig.Template{
+			TemplateID: ref.TemplateID, AgentID: agentconfig.ImageAgentID, Lifecycle: "ACTIVE", Revision: "8", Version: "7",
+			TemplateInput: agentconfig.TemplateInput{TargetPlatform: "product", Image: &agentconfig.SetTemplate{
+				Schema: agentconfig.ImageConfigurationSchema, Mode: "standard", Background: "warm lighting", Language: "en",
+				Carousel: []agentconfig.ContentTask{{ID: "cover", Purpose: "product_identity"}},
+			}},
+		},
+	}
+	style, err := imageagent.FreezeProductImageStyle(ref, current.template)
+	require.NoError(t, err)
+	scope := aiworkbench.Scope{OrganizationID: "tenant", ActorID: "actor"}
+	intent := aiworkbench.ImageTaskIntent{MemberID: "member", Style: &style, Autonomous: &aiworkbench.AutonomousImageExecution{ModeRevision: "1"}}
+	r := &autonomousImageRuntime{app: &fullImageApplication{memberConfiguration: current}}
+	require.NoError(t, r.checkPlanningRetryConfiguration(t.Context(), scope, intent))
+	current.mode.Revision = "2"
+	require.ErrorIs(t, r.checkPlanningRetryConfiguration(t.Context(), scope, intent), aiworkbench.ErrUnavailable)
+	current.mode.Revision = "1"
+	current.template.Lifecycle = "ARCHIVED"
+	require.ErrorIs(t, r.checkPlanningRetryConfiguration(t.Context(), scope, intent), aiworkbench.ErrUnavailable)
 }

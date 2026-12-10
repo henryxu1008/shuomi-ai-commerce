@@ -255,7 +255,7 @@ func (r *autonomousImageRuntime) generationRoute(ctx context.Context, exec image
 	return imageagent.ImageRouteSelection{}, aiworkbench.ErrUnavailable
 }
 
-func (r *autonomousImageRuntime) checkPlanning(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent) error {
+func (r *autonomousImageRuntime) checkPlanning(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, retry bool) error {
 	fresh, err := r.app.imageTasks.freshWorkbenchIdentity(ctx, authz.PermissionImageAgentWrite)
 	if err != nil || fresh.TenantID != task.Scope.OrganizationID || fresh.UserID != task.Scope.ActorID ||
 		fresh.EffectiveMemberID != intent.MemberID || time.Now().Unix() >= intent.Autonomous.ExpiresUnix {
@@ -270,7 +270,25 @@ func (r *autonomousImageRuntime) checkPlanning(ctx context.Context, task aiworkb
 	if err != nil || source.MemberID != intent.MemberID || source.ProductKey != intent.ProductKey {
 		return aiworkbench.ErrUnavailable
 	}
-	return r.app.delivery.Materials.VerifyDeliveryControl(ctx, source, asset.DeliverySelection{Source: intent.Input.Source, Spec: asset.ImageDeliveryBatchSpec})
+	if err := r.app.delivery.Materials.VerifyDeliveryControl(ctx, source, asset.DeliverySelection{Source: intent.Input.Source, Spec: asset.ImageDeliveryBatchSpec}); err != nil || !retry {
+		return err
+	}
+	return r.checkPlanningRetryConfiguration(ctx, task.Scope, intent)
+}
+
+func (r *autonomousImageRuntime) checkPlanningRetryConfiguration(ctx context.Context, taskScope aiworkbench.Scope, intent aiworkbench.ImageTaskIntent) error {
+	scope := agent.Scope{OrganizationID: taskScope.OrganizationID, ActorID: taskScope.ActorID}
+	mode, err := r.app.memberConfiguration.ReadExecutionMode(ctx,
+		agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: intent.MemberID},
+		agentconfig.ResolvedModeSubject{Subject: agentconfig.ModeSubject{Kind: agentconfig.RegisteredAgentSubject, ID: agentconfig.ImageAgentID},
+			Definition: commercetool.AgentRef{ID: agentconfig.ImageAgentID, Version: agentconfig.ImageAgentVersion}})
+	if err != nil || mode.Mode == agent.ModeReadOnly || mode.Revision != intent.Autonomous.ModeRevision {
+		return aiworkbench.ErrUnavailable
+	}
+	if intent.Style != nil {
+		_, err = r.exactTemplate(ctx, scope, *intent.Style)
+	}
+	return err
 }
 
 func imageTrialPlanningPoints(available, authorized, planningLimit, generationQuote int64) (int64, error) {
@@ -282,7 +300,7 @@ func imageTrialPlanningPoints(available, authorized, planningLimit, generationQu
 }
 
 func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, retry bool) error {
-	if err := r.checkPlanning(ctx, task, intent); err != nil {
+	if err := r.checkPlanning(ctx, task, intent, retry); err != nil {
 		return err
 	}
 	product := r.app.imageTasks.agent
@@ -376,7 +394,7 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		if _, err := r.imageTrialContext(gateCtx, task, intent); err != nil {
 			return err
 		}
-		return r.checkPlanning(gateCtx, task, intent)
+		return r.checkPlanning(gateCtx, task, intent, retry)
 	}
 	executor := governed.Executor{Ledger: ledger, Resolve: r.app.imageTasks.plan.routes.Resolve, Admission: product.textAdmission,
 		BaseTransport: product.config.TextTransport, Logger: product.config.TextLogger,
