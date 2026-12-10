@@ -1323,7 +1323,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 				}
 				policies = productImagePolicies{SharedCategoryReader: policies, ProductImageDefaultReader: supplied.modelRoutePricing.PlatformChannels.Service, PlatformGRSaiProductImageReader: supplied.modelRoutePricing.PlatformChannels.Service}
 			}
-			full, dependencies, e := buildFullImageApplication(ctx, supplied.productAcquisitionDB, supplied.imageAgentDB, supplied.fullImages.WorkerDB, supplied.agentConfigurationDB, supplied.commercialOwnerDB, supplied.fullImages.AssetDB, supplied.imageAgentWorkflows, products, live, supplyRuntime, imagePreparationSources, cfg, supplied.fullImages.WorkerConfig, supplied.productCollections == 1, logger, policies, supplied.fullImages.ChannelCredentials, confirmedCopy, supplied.collectionSourceMedia)
+			full, dependencies, e := buildFullImageApplication(ctx, supplied.productAcquisitionDB, supplied.imageAgentDB, supplied.fullImages.WorkerDB, supplied.agentConfigurationDB, supplied.commercialOwnerDB, supplied.fullImages.AssetDB, supplied.imageAgentWorkflows, products, live, supplyRuntime, imagePreparationSources, cfg, supplied.fullImages.WorkerConfig, planCollections, logger, policies, supplied.fullImages.ChannelCredentials, confirmedCopy, supplied.collectionSourceMedia)
 			if e != nil {
 				return nil, fmt.Errorf("build full image application: %w", e)
 			}
@@ -1336,7 +1336,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			}
 
 			imageRuntime = full
-			modules = append(modules, fullImageModule{application: full, bind: (productReviewCapabilityBinder{now: time.Now}).Bind})
+			modules = append(modules, fullImageModule{ownProduct: planCollections != nil, application: full, bind: (productReviewCapabilityBinder{now: time.Now}).Bind})
 		}
 		var analysisSupply *listingapp.Application
 		if completionRuntime != nil {
@@ -1401,6 +1401,11 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		modules = append(modules, module)
 		projectChat = module.(aiWorkbenchModule).application
+		if imageRuntime != nil && imageRuntime.delivery != nil && projectChat.store != nil && !projectChat.conversationOnly && projectChat.store.CanReadImageTasks(ctx) {
+			projectChat.imageRuntime = imageRuntime
+			imageRuntime.imageTasks = projectChat
+			imageRuntime.deliveryTaskStartEnabled = cfg.ImageAgent.DeliveryTaskStartEnabled
+		}
 		if supplyRuntime != nil {
 			projectChat.attachMessageListings(ctx, chatConfig.DB, planCollections, supplyRuntime.app)
 		}
@@ -2227,7 +2232,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 		}
 	}
 	if optional.FullImageSet {
-		for _, route := range (fullImageModule{}).routes() {
+		for _, route := range (fullImageModule{ownProduct: optional.Collections}).routes() {
 			admitted = append(admitted, currentApplicationRoute{Method: route.Method, Path: route.Path})
 		}
 	}
@@ -2367,7 +2372,9 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			}
 			continue
 		}
-		if optional.Collections && (descriptor.Path == collectionhttp.BasePath || strings.HasPrefix(descriptor.Path, collectionhttp.BasePath+"/")) {
+		_, knownRoute := expected[currentApplicationRoute{Method: descriptor.Method, Path: descriptor.Path}]
+		ownImage := optional.FullImageSet && knownRoute && strings.HasPrefix(descriptor.Path, ownProductImageSetBase+"/")
+		if optional.Collections && !ownImage && (descriptor.Path == collectionhttp.BasePath || strings.HasPrefix(descriptor.Path, collectionhttp.BasePath+"/")) {
 			if err := validateCollectionDescriptor(descriptor); err != nil {
 				return err
 			}
@@ -2585,11 +2592,11 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 				return errors.New("POD artwork route loses exact live permission boundary")
 			}
 		}
-		if strings.HasPrefix(descriptor.Path, acquisitionImageSetBase) || strings.HasPrefix(descriptor.Path, listingImageSetBase) {
+		if strings.HasPrefix(descriptor.Path, acquisitionImageSetBase) || strings.HasPrefix(descriptor.Path, listingImageSetBase) || strings.HasPrefix(descriptor.Path, ownProductImageSetBase) {
 			if !optional.FullImageSet {
 				return errors.New("full image application not admitted")
 			}
-			readPermission := descriptor.Method == http.MethodGet || descriptor.Method == http.MethodPost && (descriptor.Path == acquisitionImageSetBase+"/requirements" || descriptor.Path == listingImageSetBase+"/requirements")
+			readPermission := descriptor.Method == http.MethodGet || descriptor.Method == http.MethodPost && (descriptor.Path == acquisitionImageSetBase+"/requirements" || descriptor.Path == listingImageSetBase+"/requirements" || descriptor.Path == ownProductImageSetBase+"/requirements")
 			if descriptor.Module != "product-image-set" || descriptor.AuthPolicy != httproute.AuthPolicyVerifiedIdentity || descriptor.OrganizationAccessPolicy != httproute.OrganizationAccessPolicyLiveWrite || descriptor.RequestTimeout != 30*time.Second || descriptor.Permission != map[bool]string{true: authz.PermissionImageAgentRead, false: authz.PermissionImageAgentWrite}[readPermission] {
 				return errors.New("full image route loses live permission boundary")
 			}

@@ -3,18 +3,24 @@ import {readBoundedStrictJSON} from "./strict-json-response";
 import {isAcquisitionUUID} from "../contracts/product-acquisition";
 import {imageMemberReadRoutes,imageSetMethods,imageSetRequestSchema,imageSetSuccessStatus,imageSetResponseMatches,type ImageSetRoute} from "../contracts/product-image-set";
 
-export type ImageSetScope={userId:string;organizationId:string;kind:"acquisition"|"supply";contextId:string};
+export type ImageSetScope={userId:string;organizationId:string;kind:"acquisition"|"supply"|"own_product";contextId:string};
 export class ImageSetError extends Error { constructor(public code:string,public status=500,public capacityRetry=false,public winnerRunId?:string){super(code)} }
 export function imageSetBase(scope:ImageSetScope){
  if(!isAcquisitionUUID(scope.contextId)||!scope.userId||!scope.organizationId)throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
- return scope.kind==="acquisition"?`/api/workbench/sourcing/1688/acquisitions/${scope.contextId}/images`:`/api/workbench/supply-preparations/sources/${scope.contextId}/images`;
+ if(scope.kind==="acquisition")return `/api/workbench/sourcing/1688/acquisitions/${scope.contextId}/images`;
+ if(scope.kind==="own_product")return `/api/workbench/collections/items/${scope.contextId}/images`;
+ return `/api/workbench/supply-preparations/sources/${scope.contextId}/images`;
 }
 export async function imageSetRequest<T>(scope:ImageSetScope,action:ImageSetRoute,schema:z.ZodType<T>,options:{runId?:string;requestKey?:string;body?:unknown;signal?:AbortSignal;query?:string;approvalId?:string;deliveryActionId?:string}={}):Promise<T>{
- const method=imageSetMethods[action],mutation=method==="POST"&&action!=="preview"&&action!=="requirements";
+ const method=imageSetMethods[action],mutation=method==="POST"&&action!=="preview"&&action!=="delivery-plan"&&action!=="requirements";
  let path=imageSetBase(scope);
  if(action.startsWith("delivery-")) {
-  if(scope.kind!=="supply")throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
-  if(action==="delivery-confirm")path+="/delivery/confirm";
+  if(scope.kind==="acquisition")throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
+  if(action==="delivery-plan"||action==="delivery-start"||action==="delivery-confirm")path+="/delivery/"+action.slice(9);
+  else if(action==="delivery-task"||action==="delivery-task-advance"||action==="delivery-task-review"||action==="delivery-task-resume") {
+   if(!isAcquisitionUUID(options.deliveryActionId??""))throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
+   path+="/delivery/tasks/"+options.deliveryActionId+(action==="delivery-task"?"":"/"+action.slice(14));
+  }
   else if(action==="delivery-status"||action==="delivery-close") {
    if(!isAcquisitionUUID(options.deliveryActionId??""))throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
    path+="/delivery/actions/"+options.deliveryActionId+(action==="delivery-close"?"/close":"");

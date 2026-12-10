@@ -31,7 +31,7 @@ import {ProductImageDelivery} from "./product-image-delivery";
 import {ProductImageAnalysisPanel} from "./product-image-analysis-panel";
 import {ModelServicesLink} from "../account/model-services-link";
 
-type Props={ownProduct?:boolean;colorGroupsAvailable?:boolean;translationItemId?:string;kind:ImageSetScope["kind"];contextId:string;target?:ImageSetPrepare["target"];effectiveVersion?:string;applyReceiptId?:string;onSaved?:()=>void;initialRunId?:string;initialSkill?:SkillSelection};
+type Props={initialImageTaskId?:string;guidedReuse?:boolean;ownProduct?:boolean;colorGroupsAvailable?:boolean;translationItemId?:string;kind:ImageSetScope["kind"];contextId:string;target?:ImageSetPrepare["target"];originalVersion?:string;effectiveVersion?:string;applyReceiptId?:string;onSaved?:()=>void;initialRunId?:string;initialSkill?:SkillSelection};
 type RunImageTemplate=Pick<ImageAgentTemplate,"image"|"targetPlatform"|"templateId"|"version">&{name?:string};
 type Intent={action:ImageSetRoute;runId?:string;requestKey?:string;body:unknown};
 type RetainedRequest={key:string;raw:string;intent:Intent;reason?:"IMAGE_ROUTE_CHANGED"};
@@ -52,13 +52,14 @@ export function ProductImageSetPanel(props:Props){
  const context=useWorkbenchContext(),userId=context.user?.id,organizationId=context.effectiveOrganization?.id;
  if(!userId||!organizationId||context.isSwitching||context.isLoading||context.error||context.blockingError||context.selectionRequired)return null;
  const permissions=context.permissions??[];
- const memberRead=props.kind==="supply"&&!!props.ownProduct&&props.target?.Platform!=="shein"&&
+ const memberRead=props.kind!=="acquisition"&&!!props.ownProduct&&props.target?.Platform!=="shein"&&
   !permissions.includes("workbench.agent.read")&&!permissions.includes("workbench.agent.configure");
- return <div className="space-y-4"><ProductImageAnalysisPanel kind={props.kind} contextId={props.contextId}/>{permissions.includes("listingkit.image_agent.read")&&<ScopedImageSetPanel key={`${userId}:${organizationId}:${props.kind}:${props.contextId}:${permissions.join(",")}`} {...props} memberRead={memberRead} imageWriteAllowed={permissions.includes("listingkit.image_agent.write")} scope={{userId,organizationId,kind:props.kind,contextId:props.contextId}}/>}</div>;
+ return <div className="space-y-4">{!props.guidedReuse&&<ProductImageAnalysisPanel kind={props.kind} contextId={props.contextId}/>}{permissions.includes("listingkit.image_agent.read")&&<ScopedImageSetPanel key={`${userId}:${organizationId}:${props.kind}:${props.contextId}:${permissions.join(",")}`} {...props} memberRead={memberRead} imageWriteAllowed={permissions.includes("listingkit.image_agent.write")} scope={{userId,organizationId,kind:props.kind,contextId:props.contextId}}/>}</div>;
 }
 
-function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvailable,target,effectiveVersion,applyReceiptId,onSaved,initialRunId,initialSkill,translationItemId}:Props&{scope:ImageSetScope;memberRead:boolean;imageWriteAllowed:boolean}){
+function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberRead,imageWriteAllowed,colorGroupsAvailable,target,originalVersion,effectiveVersion,applyReceiptId,onSaved,initialRunId,initialSkill,translationItemId}:Props&{scope:ImageSetScope;memberRead:boolean;imageWriteAllowed:boolean}){
  const context=useWorkbenchContext();
+ const manualControls=useRef<HTMLDetailsElement>(null);
  const [modeNonce,setModeNonce]=useState(0);
  const [memberSettings,setMemberSettings]=useState<z.infer<typeof imageMemberSettingsSchema>>();
  const configuredMode=useConfigurationRead(scope,"execution-modes/registered_agent/product.image.agent",executionModeViewSchema,modeNonce,!memberRead);
@@ -145,6 +146,11 @@ function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvai
   if(applyReceiptId)query.set("applyReceiptId",applyReceiptId);
   return query.toString();
  },[effectiveVersion,applyReceiptId]);
+ const sourcesQuery=useMemo(()=>{
+  const query=new URLSearchParams(settingsQuery);
+  if(originalVersion&&scope.kind==="own_product")query.set("originalCatalogVersion",originalVersion);
+  return query.toString();
+ },[settingsQuery,originalVersion,scope.kind]);
  const readTemplatesPage=useCallback((cursor:string,signal?:AbortSignal)=>{
   if(memberRead){
    const query=new URLSearchParams(settingsQuery);
@@ -220,7 +226,7 @@ function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvai
   if(runSourceBinding.current!==sourceBinding){
    runSourceBinding.current="";setRunSources(undefined);setPreview(null);setSelected([]);
    try{
-    const query=new URLSearchParams({effectiveCatalogVersion:p.plan.Source.EffectiveVersion});if(p.plan.Source.ApplyReceiptID)query.set("applyReceiptId",p.plan.Source.ApplyReceiptID);
+    const query=new URLSearchParams({effectiveCatalogVersion:p.plan.Source.EffectiveVersion});if(scope.kind==="own_product")query.set("originalCatalogVersion",p.plan.Source.OriginalVersion);if(p.plan.Source.ApplyReceiptID)query.set("applyReceiptId",p.plan.Source.ApplyReceiptID);
     const exact=await imageSetRequest(stableScope,"sources",imageSetSourcesSchema,{query:query.toString(),signal});if(!isCurrent())return;
     if(sourceIdentity(exact.source)!==sourceIdentity(p.plan.Source))throw new ImageSetError("IMAGE_CONFLICT",409);
     setRunSources(exact);runSourceBinding.current=sourceBinding;
@@ -229,7 +235,9 @@ function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvai
   const templateBinding=JSON.stringify([p.runId,p.template]);
   if(runTemplateBinding.current!==templateBinding){
    try{
-    if(memberRead){
+    if(!p.template){
+     setRunTemplate(undefined);
+    }else if(memberRead){
      setRunTemplate(p.memberTemplate?{image:p.memberTemplate,targetPlatform:p.plan.Target.Platform,templateId:p.template.templateId,version:p.template.revision}:undefined);
     }else{
      const pinned=await configurationRequest(stableScope,`product.image.agent/templates/${p.template.templateId}/revisions/${p.template.revision}`,imageTemplateSchema,{signal});if(!isCurrent())return;
@@ -281,7 +289,7 @@ function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvai
     setMemberSettings(currentSettings);setEntry(agent);
     if(agent&&!agent.canReadRuns)return;
     let source:z.infer<typeof imageSetSourcesSchema>|undefined;setSources(undefined);
-    try{source=await imageSetRequest(stableScope,"sources",imageSetSourcesSchema,request);if(controller.signal.aborted)return;setSources(source)}catch(e){if(controller.signal.aborted)return;fail(e)}
+    try{source=await imageSetRequest(stableScope,"sources",imageSetSourcesSchema,{...request,query:sourcesQuery});if(controller.signal.aborted)return;setSources(source)}catch(e){if(controller.signal.aborted)return;fail(e)}
     // Recover the known run before optional template or recent-run discovery.
     const savedRunId=restoredIntent?.action==="regenerate"?undefined:restoredIntent?.runId;
     const id=initialRunId??localStorage.getItem(storageKey+":run")??savedRunId;
@@ -326,7 +334,7 @@ function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvai
     await readRecentRuns(controller.signal);
    }catch(e){if(!controller.signal.aborted)fail(e)}finally{if(!controller.signal.aborted)setLoading(false)}
   })();return()=>controller.abort();
- },[stableScope,storageKey,memberRead,settingsQuery,memberModeNonce,initialRunId,initialPreset,hasInitialSkill,readRun,readRecentRuns,readTemplatesPage,fail]);
+ },[stableScope,storageKey,memberRead,settingsQuery,sourcesQuery,memberModeNonce,initialRunId,initialPreset,hasInitialSkill,readRun,readRecentRuns,readTemplatesPage,fail]);
  const running=run&&["executing","evaluating","repairing"].includes(run.status);
  const checkingCancellation=intent?.action==="cancel"&&intent.runId===run?.runId;
  const refreshingCancellation=checkingCancellation||!!cancellationReceipt&&!cancellationReceipt.FailureCode&&!cancellationReconciling;
@@ -606,7 +614,7 @@ function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvai
   </div>
  ):null;
  return <Card className="space-y-5 p-6">
-  <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">商品图片智能体</h2><p className="mt-1 text-sm text-muted-foreground">整套主图与详情图 · 真实素材 · 逐图人工审核</p></div>{!memberRead?<Button asChild variant="outline" size="sm"><Link href="/workbench/agents/mine/product.image.agent">配置与模板</Link></Button>:null}</div>
+  <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">商品图片智能体</h2><p className="mt-1 text-sm text-muted-foreground">{guidedReuse?"准备和审核当前商品的图片":"整套主图与详情图 · 真实素材 · 逐图人工审核"}</p></div>{!memberRead?<Button asChild variant="outline" size="sm"><Link href="/workbench/agents/mine/product.image.agent">配置与模板</Link></Button>:null}</div>
   {error?<p role="alert" className="rounded-lg bg-warning p-3 text-sm">{reasons[error]??error}</p>:null}{message?<p role="status" className="text-sm text-success-foreground">{message}</p>:null}
   {loading?<p className="text-sm text-muted-foreground">正在读取企业配置与真实商品素材…</p>:!available&&!executionDisabled?<p className="text-sm text-muted-foreground">{activation==="DISABLED"?"商品生图已停用，已有任务仍可核实。":memberRead&&activation==="NOT_ENABLED"?"请联系企业管理员启用商品生图。":memberRead&&canReadQuote&&!imageWriteAllowed?"可查看模型和报价。生成图片需要企业授予生图权限。":generation?.reason||"当前无法生成商品图片。"}</p>:null}
   {!loading&&!executionDisabled&&entry?.agent.activation==="ENABLED"&&generation?.readiness==="NEEDS_CONFIGURATION"&&!(sources&&entry.canUse)&&<ModelServicesLink category="image-generation"/>}
@@ -618,8 +626,16 @@ function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvai
    <p className="text-muted-foreground">此处仅读取保留记录，原请求不会再次发送。</p>
    {retainedRequests.map(record=><details key={record.key} className="break-all text-muted-foreground"><summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">原请求编号：{imageIntentRequestId(record.intent)}</summary><div className="mt-2 space-y-2"><p>原任务：{record.intent.runId??"尚未创建"} · 操作：{({prepare:"准备图片计划",regenerate:"重新准备图片计划",recover:"核实原调用",cancel:"取消剩余工作",restart:"恢复原失败任务",confirm:"确认生成图片",resume:"核实原保存"} as Partial<Record<ImageSetRoute,string>>)[record.intent.action]}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{record.raw}</pre></div></details>)}
   </section>:null}
+  {!loading&&sources?.delivery&&deliverySource&&platform==="product"&&<ProductImageDelivery key={JSON.stringify(deliverySource)} scope={stableScope} source={deliverySource} spec={context.permissions.includes("workbench.task.read")?sources.delivery:{...sources.delivery,taskSupported:undefined,taskStartSupported:undefined}} guidedReuse={guidedReuse} initialImageTaskId={initialImageTaskId} canWrite={sources.delivery.writeEnabled&&imageWriteAllowed&&!!executionMode&&executionMode.mode!=="read_only"&&(!guidedReuse||context.permissions.includes("workbench.supply.manage"))} materials={deliveryMaterials} tasks={allTasks.map(task=>({id:task.id,label:labels.get(task.purpose)??task.brief??task.id}))} onGeneration={(chosen)=>{if(manualControls.current)manualControls.current.open=true;if(chosen.length){invalidateReferencePreview();setGroupByColor(false);setTasks(chosen)}generationOptions.current?.focus();}}/>}
+  {guidedReuse
+   ? initialImageTaskId ? null : <details ref={manualControls} open={Boolean(run||intent)} className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">手动生图和返工</summary>{manualGenerationControls()}</details>
+   : manualGenerationControls()}
+ {photo?<ResourceDialog title="图片预览" onClose={()=>setPhoto(undefined)}><figure className="space-y-3"><Image src={photo.url} width={photo.width||1024} height={photo.height||1024} unoptimized alt={photo.label} className="max-h-[70dvh] w-full object-contain"/><figcaption className="text-sm text-muted-foreground">{photo.label}</figcaption></figure><p className="text-xs text-muted-foreground">查看大图不改变采用选择、原任务和点数。</p></ResourceDialog>:null}
+ </Card>;
+
+ function manualGenerationControls() { return <div className="mt-3 space-y-5">
+  {guidedReuse&&<ProductImageAnalysisPanel kind={scope.kind} contextId={scope.contextId}/>}
   {!loading&&sources&&context.permissions.includes("listingkit.image_agent.write")?<SkillPicker scope={stableScope} target="product-image" initialSelection={initialSkill} disabled={locked} onChange={onMethodChange}/>:null}
-  {!loading&&sources?.delivery&&deliverySource&&platform==="product"&&<ProductImageDelivery key={JSON.stringify(deliverySource)} scope={stableScope} source={deliverySource} spec={sources.delivery} canWrite={sources.delivery.writeEnabled&&imageWriteAllowed&&!!executionMode&&executionMode.mode!=="read_only"} materials={deliveryMaterials} tasks={allTasks.map(task=>({id:task.id,label:labels.get(task.purpose)??task.brief??task.id}))} onGeneration={(chosen)=>{if(chosen.length){invalidateReferencePreview();setGroupByColor(false);setTasks(chosen)}generationOptions.current?.focus();}}/>}
   <div ref={generationOptions} tabIndex={-1} className="outline-none" />
   {!loading&&sources&&mayStartSeparatePlan?<section className="space-y-2 rounded-lg border border-border p-4 text-sm">
    <p>原任务仍待核实，GRSai 仍可能扣费。另建的计划需要单独确认。</p>
@@ -771,8 +787,8 @@ function ScopedImageSetPanel({scope,memberRead,imageWriteAllowed,colorGroupsAvai
    </section>:null}
    {(run.status==="completed"||colorRework)&&inventory?<section aria-label="当前正式图片" className="space-y-2"><h4 className="font-medium">当前正式图片</h4><div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{inventory.target.assets.map((image,i)=><figure key={image.id}><ImageSetPhoto photo={{url:image.url,label:image.id===colorRework?.ReplacedAssetID?"正在返工的原正式图":`正式素材 ${i+1}`,width:image.width,height:image.height}} alt={image.id===colorRework?.ReplacedAssetID?"正在返工的原正式图":`正式素材 ${i+1}`} className="h-32 w-full object-contain" onPreview={setPhoto}/><figcaption className="mt-2 text-xs text-muted-foreground">{image.presentation?.color?`${image.presentation.color} · `:""}{image.presentation?.group==="detail"?"详情":"主图 / 轮播"} · {image.presentation?.order??i+1}</figcaption></figure>)}</div></section>:null}
   </>}</section>:null}
- {photo?<ResourceDialog title="图片预览" onClose={()=>setPhoto(undefined)}><figure className="space-y-3"><Image src={photo.url} width={photo.width||1024} height={photo.height||1024} unoptimized alt={photo.label} className="max-h-[70dvh] w-full object-contain"/><figcaption className="text-sm text-muted-foreground">{photo.label}</figcaption></figure><p className="text-xs text-muted-foreground">查看大图不改变采用选择、原任务和点数。</p></ResourceDialog>:null}
- </Card>;
+ </div>;
+ }
 }
 
 function imageSlotLabel(slot:ImageSetRun["slots"][number]){

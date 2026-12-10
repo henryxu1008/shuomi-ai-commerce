@@ -139,6 +139,32 @@ func (r *GormModelInvocationRepository) ConfirmModelInvocationSettlement(ctx con
 	return r.confirmModelPointFinalization(ctx, fact, state, points)
 }
 
+// ReadProductImagePlanningSettlement verifies the exact vision invocation and
+// its original point settlement. It does not release or reprice anything.
+func (r *GormModelInvocationRepository) ReadProductImagePlanningSettlement(ctx context.Context, org, actor, member, task, invocationID, inputHash, outputHash string) (int64, error) {
+	fact, err := r.readFact(ctx, org, invocationID)
+	if err != nil {
+		return 0, err
+	}
+	if fact.Operation != aicapability.OperationProductImagePlanning || fact.BillingMode != aicapability.ModelPlatformPoints ||
+		fact.Outcome != aicapability.InvocationSucceeded || fact.AgentRunID != "" || fact.BusinessTaskID != task ||
+		fact.UserID != actor || fact.MemberID != member || fact.InputHash != inputHash || fact.OutputHash != outputHash ||
+		inputHash == "" || outputHash == "" || fact.TextEstimate != (aicapability.TextEstimate{}) {
+		return 0, orgresource.ErrInvalidOwnerProof
+	}
+	points, noDispatch, err := modelPointTerminal(fact)
+	if err != nil || noDispatch {
+		return 0, orgresource.ErrInvalidOwnerProof
+	}
+	view, err := r.InspectModelInvocationReservation(ctx, org, invocationID)
+	finalID := modelPointKey("finalize", invocationID)
+	if err != nil || view.State != string(orgresource.ReservationCommitted) || view.SettlementOperationID == nil ||
+		*view.SettlementOperationID != finalID || view.SettledAt == nil || view.SettledAt.IsZero() {
+		return 0, orgresource.ErrInvalidOwnerProof
+	}
+	return points, r.confirmModelPointFinalization(ctx, fact, string(orgresource.ReservationCommitted), points)
+}
+
 // ConfirmWorkbenchIntentEstimateSettlement reads the original Resource receipt.
 // The finalize transaction commits the customer settlement and risk closure together.
 func (r *GormModelInvocationRepository) ConfirmWorkbenchIntentEstimateSettlement(ctx context.Context, org, invocationID string) error {

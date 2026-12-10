@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/stretchr/testify/require"
 )
 
@@ -138,4 +139,93 @@ func TestChatImagesExecutorRechecksDeploymentSpendAfterWorkbenchPermit(t *testin
 	require.Zero(t, sends)
 	require.Len(t, ledger.records, 2)
 	require.True(t, ledger.records[1].NotSent())
+}
+
+func TestProductImagePlanningKeepsSevenReferencesAndOwnPurpose(t *testing.T) {
+	in := chatImageExecutionInput(t)
+	in.Operation = aicapability.OperationProductImagePlanning
+	in.Profile.BillingMode = aicapability.ModelPlatformPoints
+	in.BusinessTaskID = "0aa2f89e-1261-4db0-9221-c522a4893dc0"
+	in.Profile.PromptVersion = aicapability.ProductImagePlanningPromptVersion
+	in.Profile.OutputSchemaVersion = aicapability.ProductImagePlanningSchemaVersion
+	in.Profile.MaximumPromptTokens = 48000
+	in.Profile.Currency = "CNY"
+	in.Profile.InputMicrosPerMillion, in.Profile.OutputMicrosPerMillion, _ = in.Profile.OfficialTariff.NativeCNYTextRates()
+	require.True(t, in.Profile.CNYRatesCoverUSDTariff())
+	for index := 2; index < 7; index++ {
+		var b bytes.Buffer
+		side := index + 2
+		require.NoError(t, png.Encode(&b, image.NewRGBA(image.Rect(0, 0, side, side))))
+		data := b.Bytes()
+		h := sha256.Sum256(data)
+		in.Images = append(in.Images, aicapability.SingleImageInput{
+			SelectionDigest: hex.EncodeToString(h[:]), ContentSHA256: hex.EncodeToString(h[:]),
+			MediaType: "image/png", ByteLength: len(data), Width: side, Height: side,
+		})
+		in.ImageContents = append(in.ImageContents, data)
+	}
+	in.TaskBudget = aicapability.TextTaskBudget{Tokens: 48_500, CostMicros: 5_000_000, ModelCalls: 1, Currency: in.Profile.Currency}
+	in.Budget = aicapability.TextBudgetRequest{AllocationVersion: aicapability.ProductImagePlanningAllocationV1,
+		TokensRemaining: in.TaskBudget.Tokens, CostMicrosRemaining: in.TaskBudget.CostMicros, PointsRemaining: 10_000_000, ModelCallsRemaining: 1}
+	q, err := aicapability.QuoteText(in)
+	require.NoError(t, err)
+	ledger := &recordingLedger{}
+	sends := 0
+	executor := singleImageExecutor(in, ledger, imageFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		sends++
+		var wire struct {
+			Messages []struct{ Content json.RawMessage }
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
+		require.Len(t, wire.Messages, 2)
+		var parts []struct {
+			ImageURL struct{ URL string } `json:"image_url"`
+		}
+		require.NoError(t, json.Unmarshal(wire.Messages[1].Content, &parts))
+		require.Len(t, parts, 8)
+		for index, raw := range in.ImageContents {
+			require.Equal(t, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(raw), parts[index+1].ImageURL.URL)
+		}
+		return singleImageResponse(), nil
+	}))
+	resolve := executor.Resolve
+	executor.Resolve = func(ctx context.Context, input aicapability.TextInputIdentity) (QualifiedRoute, error) {
+		route, err := resolve(ctx, input)
+		route.CredentialOwner = credential.PlatformOwner
+		route.TextPurposeSpendLimits = aicapability.TextPurposeSpendLimits{
+			MaximumCostMicros: q.MaximumCostMicros, MaximumMicropoints: q.EffectiveBudget.MaximumMicropoints}
+		return route, err
+	}
+	underpriced := in
+	underpriced.Profile.InputMicrosPerMillion--
+	_, err = aicapability.QuoteText(underpriced)
+	require.ErrorIs(t, err, aicapability.ErrTextEnvelope)
+	changed := in
+	changed.Images = append([]aicapability.SingleImageInput(nil), in.Images...)
+	changed.Images[5], changed.Images[6] = changed.Images[6], changed.Images[5]
+	validate := func(string) error { return nil }
+	beforeReserve := func(context.Context) error { return nil }
+	beforeSend := func(context.Context) (func(), error) { return func() {}, nil }
+	_, err = executor.GenerateWithGates(context.Background(), changed, q, validate, beforeReserve, beforeSend)
+	require.ErrorIs(t, err, ErrNotDispatched)
+	_, err = executor.Generate(context.Background(), in, q, validate)
+	require.ErrorIs(t, err, ErrNotDispatched)
+	_, err = executor.GenerateWithGates(context.Background(), in, q, validate, nil, beforeSend)
+	require.ErrorIs(t, err, ErrNotDispatched)
+	_, err = executor.GenerateWithGates(context.Background(), in, q, validate, beforeReserve, nil)
+	require.ErrorIs(t, err, ErrNotDispatched)
+	require.Zero(t, sends)
+	require.Empty(t, ledger.records)
+	_, err = executor.GenerateWithGates(context.Background(), in, q, validate, beforeReserve, beforeSend)
+	require.NoError(t, err)
+	require.Equal(t, 1, sends)
+	require.Len(t, ledger.records, 2)
+	require.Equal(t, aicapability.OperationProductImagePlanning, ledger.records[0].Operation)
+	require.Equal(t, in.BusinessTaskID, ledger.records[0].BusinessTaskID)
+
+	chat := in
+	chat.Operation = aicapability.OperationAIWorkbenchChatImages
+	chat.BusinessTaskID = ""
+	_, err = aicapability.QuoteText(chat)
+	require.Error(t, err)
 }

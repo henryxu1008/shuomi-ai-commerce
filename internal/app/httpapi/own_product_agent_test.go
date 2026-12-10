@@ -67,7 +67,7 @@ func TestOwnIntakeRoutesComposeWithImageAnalysisAndCollectionHistory(t *testing.
 	routes = append(routes, ownContentAgentRoutes(nil)...)
 	routes = append(routes, ownIntakeRoutes(nil)...)
 	routes = append(routes, imageAnalysisRoutes(nil)...)
-	routes = append(routes, (fullImageModule{}).routes()...)
+	routes = append(routes, (fullImageModule{ownProduct: true}).routes()...)
 
 	flags := currentApplicationOptionalRoutes{
 		ProductAgent: true, Collections: true, OwnIntake: true, ImageAnalysis: true, FullImageSet: true,

@@ -23,7 +23,7 @@ type taskRow struct {
 	ConversationID           string `gorm:"default:null"`
 	SourceMessageID          string `gorm:"default:null"`
 	ProposalID               string `gorm:"default:null"`
-	ProposalDigest           string
+	ProposalDigest           string `gorm:"default:null"`
 	ConfirmationFingerprint  string
 	Kind                     string
 	Title                    string
@@ -64,6 +64,9 @@ func recordedTask(row taskRow) (aiworkbench.BusinessTask, error) {
 }
 
 func decodeTask(row taskRow, readingRecordedTask bool) (aiworkbench.BusinessTask, error) {
+	if row.SourceKind == imageTaskSourceKind {
+		return decodeImageTask(row)
+	}
 	occurrence := ""
 	if row.ScheduledOccurrenceID != nil {
 		occurrence = *row.ScheduledOccurrenceID

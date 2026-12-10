@@ -58,6 +58,30 @@ func TestImageAdmissionIsWriteOnceAndOrdersDisable(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestDerivedImageConfigurationFreezesParametersAndUsesNoEnterpriseTemplate(t *testing.T) {
+	_, store, _ := fixture(t)
+	start := imageStartFixture(t, store)
+	parameters := imageTemplateFixture()
+	start.Template = nil
+	start.Derived = &agentconfig.DerivedImageParameters{
+		Version: agentconfig.ProductImageDerivedParametersVersion, PlanDigest: digest([]byte("accepted-image-plan")), Parameters: parameters,
+	}
+	snapshot, err := store.PrepareImageConfiguration(t.Context(), start)
+	require.NoError(t, err)
+	require.Empty(t, snapshot.Template)
+	loaded, err := store.LoadImageConfiguration(t.Context(), start.Scope, snapshot.Ref())
+	require.NoError(t, err)
+	require.Equal(t, snapshot.Ref(), loaded.Ref())
+	require.Equal(t, parameters, loaded.Parameters)
+	require.Equal(t, start.Derived, loaded.Derived)
+
+	modified := *start.Derived
+	modified.Parameters.Background = "Updated background"
+	start.Derived = &modified
+	_, err = store.PrepareImageConfiguration(t.Context(), start)
+	require.ErrorIs(t, err, agentconfig.ErrConflict)
+}
+
 func TestImageDisableBeforeAdmissionRejectsAndRetainsPreparedSnapshot(t *testing.T) {
 	_, store, _ := fixture(t)
 	ctx := context.Background()

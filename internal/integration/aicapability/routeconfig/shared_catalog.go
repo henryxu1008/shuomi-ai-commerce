@@ -101,7 +101,7 @@ func (c *SharedCatalog) QualifyModel(ctx context.Context, org string, category d
 	} else {
 		for _, scope := range scopes {
 			def, ok := c.Catalog.definitions[scope][ref.ID]
-			if !ok || sharedDefinitionCategory(def) != category {
+			if !ok || sharedDefinitionCategory(def) != category || scope.Capability == string(aicapability.OperationProductImagePlanning) {
 				continue
 			}
 			defs = append(defs, def)
@@ -376,7 +376,12 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
 			}
-			if def.Scope.Capability == string(aicapability.OperationAIWorkbenchChatImages) &&
+			operation := aicapability.Operation(def.Scope.Capability)
+			if operation == aicapability.OperationProductImagePlanning && resolved.owner != credential.PlatformOwner {
+				q.Reason = "CONSUMER_NOT_QUALIFIED"
+				return q, nil
+			}
+			if aicapability.MultiImageTextOperation(operation) &&
 				(!p.CNYRatesCoverUSDTariff() || def.MaximumMicropoints <= 0) {
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
@@ -397,8 +402,8 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 					return q, nil
 				}
 			}
-			operation := aicapability.Operation(def.Scope.Capability)
 			dynamicPurpose := operation == aicapability.OperationAIWorkbenchChatImages && p.SupportsChatImageAllocation() ||
+				operation == aicapability.OperationProductImagePlanning && p.SupportsProductImagePlanningAllocation() ||
 				operation == aicapability.OperationProductImageAnalysis && p.SupportsImageAnalysisAllocation() ||
 				(operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
 					resolved.owner == credential.PlatformOwner && p.SupportsMiniTextAllocation() ||
@@ -489,6 +494,9 @@ func miniIntakeRatesCoverTariff(p aicapability.ModelProfile) bool {
 }
 
 func validVisionConsumer(capability string, p aicapability.ModelProfile) bool {
+	if capability == string(aicapability.OperationProductImagePlanning) {
+		return p.SupportsProductImagePlanningAllocation()
+	}
 	if capability == string(aicapability.OperationAIWorkbenchChatImages) {
 		return aicapability.ChatImageProfile(p) && p.PromptVersion == aicapability.ChatImagePromptVersion &&
 			p.OutputSchemaVersion == aicapability.ChatImageAnswerVersion
@@ -523,6 +531,9 @@ func (c *SharedCatalog) options(ctx context.Context, org string, only d.ModelCat
 	refs[d.ModelCategoryMultimodal][d.ModelBindingReference{ID: "openai-mini", Version: "approved-default-v1"}] = true
 	refs[d.ModelCategoryImage][d.ModelBindingReference{ID: "openai-flare", Version: "approved-default-v1"}] = true
 	for _, scope := range c.Catalog.sharedScopes(org) {
+		if scope.Capability == string(aicapability.OperationProductImagePlanning) {
+			continue
+		}
 		for id, def := range c.Catalog.definitions[scope] {
 			if !d.ValidFact(def.ReferenceVersion, 128) {
 				continue
@@ -627,7 +638,15 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 	var q d.ModelQualification
 	var digest string
 	var err error
-	if service, ok := r.Service.(interface {
+	if key.Operation == aicapability.OperationProductImagePlanning {
+		service, ok := r.Service.(interface {
+			ReadProductImagePlanning(context.Context, string) (d.ModelQualification, string, error)
+		})
+		if !ok {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		q, digest, err = service.ReadProductImagePlanning(ctx, key.OrganizationID)
+	} else if service, ok := r.Service.(interface {
 		ReadProjectPlan(context.Context, string) (d.ModelQualification, string, error)
 	}); ok && key.Operation == aicapability.OperationAIWorkbenchProjectPlan {
 		q, digest, err = service.ReadProjectPlan(ctx, key.OrganizationID)

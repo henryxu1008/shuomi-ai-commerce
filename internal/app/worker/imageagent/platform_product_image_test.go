@@ -81,6 +81,13 @@ func TestPlatformProductImageResolvesOnlyTheTrustedPlatformCredential(t *testing
 		func(context.Context, imageagent.GenerationSuccess) error { return nil })
 	require.ErrorIs(t, err, imageagent.ErrImageRouteChanged)
 	require.Empty(t, secrets.reads)
+	owned := imageagent.SlotExecutionInput{TargetPlatform: "product", ImageSet: &imageagent.ImageSetPlan{
+		Route: &selection, Source: imageagent.ImageSourceBinding{ContextKind: imageagent.ImageSourceOwnProduct, OwnProduct: true},
+		Target: imageagent.ImageTarget{Platform: "product"},
+	}}
+	require.False(t, platformProductImagePurpose(owned, &selection))
+	owned.ImageSet.Autonomous = &imageagent.AutonomousImageGrant{}
+	require.True(t, platformProductImagePurpose(owned, &selection))
 	config, send, err := factory.resolveForSend(ctx, &selection)
 	require.NoError(t, err)
 	require.Equal(t, quote, send)

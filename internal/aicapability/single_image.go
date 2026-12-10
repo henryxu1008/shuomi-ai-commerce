@@ -29,7 +29,7 @@ type SingleImageInput struct {
 }
 
 func VisionTextOperation(operation Operation) bool {
-	return operation == OperationProductImageAnalysis || operation == OperationOwnProductIntake || operation == OperationAIWorkbenchChatImages
+	return operation == OperationProductImageAnalysis || operation == OperationOwnProductIntake || MultiImageTextOperation(operation)
 }
 
 func singleImageDigest(value string) bool {

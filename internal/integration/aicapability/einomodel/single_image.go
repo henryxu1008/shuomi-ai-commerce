@@ -83,6 +83,7 @@ func singleFramePNG(raw []byte) bool {
 type boundVisionText struct{ System, Prompt string }
 
 type chatImageRequest struct {
+	Operation      aicapability.Operation
 	Images         []aicapability.SingleImageInput
 	System, Prompt string
 }

@@ -20,7 +20,7 @@ type imageMemberConfigurationReader interface {
 	ActiveProductImageTemplates(context.Context, agent.Scope, string) ([]agentconfig.Template, string, error)
 }
 
-func (a *fullImageApplication) memberSettings(c *gin.Context, ctx context.Context, exec imageagent.ExecutionIdentity, action string) {
+func (a *fullImageApplication) memberSettings(c *gin.Context, ctx context.Context, exec imageagent.ExecutionIdentity, kind imageagent.ImageSourceContextKind, action string) {
 	if !emptyAcquisitionImageBody(c) {
 		return
 	}
@@ -55,7 +55,7 @@ func (a *fullImageApplication) memberSettings(c *gin.Context, ctx context.Contex
 		return
 	}
 	source, sourceErr := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{
-		ContextKind: imageagent.ImageSourceListing, ContextID: exec.BusinessTaskID,
+		ContextKind: kind, ContextID: exec.BusinessTaskID,
 		Target:                  imageagent.ImageTargetSelection{Platform: "product"},
 		EffectiveCatalogVersion: version, ApplyReceiptID: apply, DescribeOriginalSource: true,
 	})
@@ -63,11 +63,11 @@ func (a *fullImageApplication) memberSettings(c *gin.Context, ctx context.Contex
 		writeFullImageError(c, sourceErr, false)
 		return
 	}
-	if !source.OwnProduct || source.Source.ContextKind != imageagent.ImageSourceListing || source.Source.OperationID != exec.BusinessTaskID {
+	if !source.OwnProduct || source.Source.ContextKind != kind || source.Source.OperationID != exec.BusinessTaskID {
 		writeFullImageError(c, agentconfig.ErrForbidden, false)
 		return
 	}
-	response, readErr := readImageMemberConfiguration(ctx, a.memberConfiguration, exec, action, c.Query("cursor"))
+	response, readErr := readImageMemberConfiguration(ctx, a.memberConfiguration, exec, kind, action, c.Query("cursor"))
 	if readErr != nil {
 		writeFullImageError(c, readErr, false)
 		return
@@ -75,7 +75,7 @@ func (a *fullImageApplication) memberSettings(c *gin.Context, ctx context.Contex
 	c.JSON(http.StatusOK, response)
 }
 
-func readImageMemberConfiguration(ctx context.Context, reader imageMemberConfigurationReader, exec imageagent.ExecutionIdentity, action, cursor string) (gin.H, error) {
+func readImageMemberConfiguration(ctx context.Context, reader imageMemberConfigurationReader, exec imageagent.ExecutionIdentity, kind imageagent.ImageSourceContextKind, action, cursor string) (gin.H, error) {
 	scope := agent.Scope{OrganizationID: exec.TenantID, ActorID: exec.UserID}
 	configured, err := reader.ReadAgent(ctx, scope, agentconfig.ImageAgentID)
 	if errors.Is(err, agentconfig.ErrNotFound) {
@@ -83,7 +83,7 @@ func readImageMemberConfiguration(ctx context.Context, reader imageMemberConfigu
 	} else if err != nil {
 		return nil, err
 	}
-	response := gin.H{"contextKind": imageagent.ImageSourceListing, "contextId": exec.BusinessTaskID}
+	response := gin.H{"contextKind": kind, "contextId": exec.BusinessTaskID}
 	if action == "member-settings" {
 		response["activation"] = configured.Activation
 		if configured.Activation != "ENABLED" {

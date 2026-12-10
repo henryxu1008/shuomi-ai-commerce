@@ -10,10 +10,12 @@ import (
 )
 
 const (
-	ImageDeliveryObjectPrefix  = "product-image-delivery/"
-	ImageDeliveryBatchSpec     = "product-image-square-png-batch-v2"
-	ImageDeliveryBatchMaxFiles = 12
-	ImageDeliveryPayloadLimit  = 24 << 10
+	ImageDeliverySupplySource     = "supply"
+	ImageDeliveryCollectionSource = "own_product"
+	ImageDeliveryObjectPrefix     = "product-image-delivery/"
+	ImageDeliveryBatchSpec        = "product-image-square-png-batch-v2"
+	ImageDeliveryBatchMaxFiles    = 12
+	ImageDeliveryPayloadLimit     = 24 << 10
 )
 
 var (
@@ -67,8 +69,12 @@ func (selection DeliverySelection) specification() string {
 	return selection.Spec
 }
 
+func ValidImageDeliverySource(kind string) bool {
+	return kind == ImageDeliverySupplySource || kind == ImageDeliveryCollectionSource
+}
+
 func (selection DeliverySelection) valid() bool {
-	if selection.Source.ContextKind != "supply" || selection.Source.TargetPlatform != "product" ||
+	if !ValidImageDeliverySource(selection.Source.ContextKind) || selection.Source.TargetPlatform != "product" ||
 		selection.Source.ItemID == "" || selection.Source.OriginalPublicationID == "" ||
 		selection.Source.OriginalSnapshotVersion == 0 || selection.Source.EffectiveCatalogVersion == 0 ||
 		(selection.Spec != "" && selection.Spec != ImageDeliveryBatchSpec) ||
@@ -173,6 +179,10 @@ type DeliveryRecord struct {
 	State       DeliveryState     `json:"state"`
 	Selection   DeliverySelection `json:"-"`
 	Manifest    DeliveryManifest  `json:"manifest"`
+}
+
+func (record DeliveryRecord) MatchesConfirmation(input DeliveryConfirm) bool {
+	return record.ActionID == input.ActionID && record.RequestHash == deliveryDigest(input)
 }
 
 func (record DeliveryRecord) ObjectKey() string {

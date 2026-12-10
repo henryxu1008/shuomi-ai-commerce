@@ -34,6 +34,10 @@ func validVisualStart(c agentconfig.ImageStartCommand, profile visualConfigurati
 	if !scopeOK(c.Scope) || !agent.ValidID(c.MemberID) || !agentconfig.UUID(c.RequestKey) || !agentconfig.UUID(c.RunID) || !agent.ValidID(c.ContextID) || (!profile.artwork && c.TargetPlatform != "product" && !agentconfig.Platform(c.TargetPlatform) || profile.artwork && (c.TargetPlatform != "sds" || c.SourceDigest != c.InputDigest || c.HardLimits.Images != 1)) || !agentconfig.ImageDigest(c.SourceDigest) || !agentconfig.ImageDigest(c.InputDigest) || !c.HardLimits.Valid() {
 		return false
 	}
+	if c.Derived != nil && (profile.artwork || c.Template != nil || c.ImageSkillRef != nil ||
+		c.TargetPlatform != "product" || !c.Derived.Valid()) {
+		return false
+	}
 	if c.Template != nil {
 		if !agentconfig.UUID(c.Template.TemplateID) {
 			return false
@@ -66,7 +70,26 @@ func visualSnapshotView(tx *gorm.DB, row snapshotRow, profile visualConfiguratio
 	if len(row.Payload) > 8192 || row.AgentID != profile.agentID || row.ContextKind != profile.context || row.Digest != digest(row.Payload) || json.Unmarshal(row.Payload, &value) != nil {
 		return value, agentconfig.ErrUnavailable
 	}
-	if row.ID != value.ID || row.OrganizationID != value.Scope.OrganizationID || row.ActorID != value.Scope.ActorID || row.ContextID != value.ContextID || row.RequestKey != value.RequestKey || row.AgentVersion != profile.version || value.AgentVersion != row.AgentVersion || value.Epoch != decimal(row.ActivationEpoch) || value.AgentRevision != decimal(row.AgentRevision) || text(row.TemplateID) != value.Template.TemplateID || row.TemplateRevision == nil || decimal(*row.TemplateRevision) != value.Template.Revision {
+	if row.ID != value.ID || row.OrganizationID != value.Scope.OrganizationID || row.ActorID != value.Scope.ActorID || row.ContextID != value.ContextID || row.RequestKey != value.RequestKey || row.AgentVersion != profile.version || value.AgentVersion != row.AgentVersion || value.Epoch != decimal(row.ActivationEpoch) || value.AgentRevision != decimal(row.AgentRevision) {
+		return value, agentconfig.ErrUnavailable
+	}
+	if value.Derived != nil {
+		if row.TemplateID != nil || row.TemplateRevision != nil || value.Template != (agentconfig.TemplateRef{}) ||
+			!validVisualStart(agentconfig.ImageStartCommand{Scope: value.Scope, MemberID: value.MemberID,
+				RequestKey: value.RequestKey, ContextID: value.ContextID, RunID: value.RunID,
+				TargetPlatform: value.TargetPlatform, SourceDigest: value.SourceDigest, InputDigest: value.InputDigest,
+				HardLimits: value.HardLimits, Derived: value.Derived}, profile) {
+			return value, agentconfig.ErrUnavailable
+		}
+		raw, err := json.Marshal(value.Derived.Parameters)
+		if err != nil || digest(raw) != value.ParametersDigest {
+			return value, agentconfig.ErrUnavailable
+		}
+		value.Parameters = agentconfig.CloneSetTemplate(value.Derived.Parameters)
+		value.Digest = row.Digest
+		return value, nil
+	}
+	if text(row.TemplateID) != value.Template.TemplateID || row.TemplateRevision == nil || decimal(*row.TemplateRevision) != value.Template.Revision {
 		return value, agentconfig.ErrUnavailable
 	}
 	if !validVisualStart(agentconfig.ImageStartCommand{Scope: value.Scope, MemberID: value.MemberID, RequestKey: value.RequestKey, ContextID: value.ContextID, RunID: value.RunID, TargetPlatform: value.TargetPlatform, SourceDigest: value.SourceDigest, InputDigest: value.InputDigest, Template: &value.Template, HardLimits: value.HardLimits}, profile) {
@@ -160,36 +183,47 @@ func (s *Store) prepareVisualConfiguration(ctx context.Context, c agentconfig.Im
 		if agentErr != nil {
 			return agentErr
 		}
-		ref := c.Template
-		if ref == nil && a.DefaultTemplateID != nil && a.DefaultTemplateRevision != nil {
-			ref = &agentconfig.TemplateRef{TemplateID: *a.DefaultTemplateID, Revision: decimal(*a.DefaultTemplateRevision)}
+		var snapshotTemplate agentconfig.TemplateRef
+		var templateID *string
+		var templateRevision *int64
+		var parameters agentconfig.Template
+		var parameterBytes []byte
+		if c.Derived != nil {
+			parameters.Image = &c.Derived.Parameters
+			parameterBytes, err = json.Marshal(c.Derived.Parameters)
+		} else {
+			ref := c.Template
+			if ref == nil && a.DefaultTemplateID != nil && a.DefaultTemplateRevision != nil {
+				ref = &agentconfig.TemplateRef{TemplateID: *a.DefaultTemplateID, Revision: decimal(*a.DefaultTemplateRevision)}
+			}
+			if ref == nil {
+				return agentconfig.ErrNotFound
+			}
+			t, e := findTemplate(tx, c.Scope.OrganizationID, profile.agentID, ref.TemplateID, true)
+			if e != nil {
+				return e
+			}
+			if t.Lifecycle != "ACTIVE" {
+				return agentconfig.ErrArchived
+			}
+			revision, e := version(ref.Revision)
+			if e != nil {
+				return e
+			}
+			parameters, err = templateView(tx, t, revision)
+			if err != nil {
+				return err
+			}
+			if parameters.TargetPlatform != "product" && parameters.TargetPlatform != c.TargetPlatform {
+				return agentconfig.ErrInvalid
+			}
+			snapshotTemplate, templateID, templateRevision = *ref, &ref.TemplateID, &revision
+			parameterBytes, err = visualParameters(parameters, profile)
 		}
-		if ref == nil {
-			return agentconfig.ErrNotFound
-		}
-		t, err := findTemplate(tx, c.Scope.OrganizationID, profile.agentID, ref.TemplateID, true)
 		if err != nil {
 			return err
 		}
-		if t.Lifecycle != "ACTIVE" {
-			return agentconfig.ErrArchived
-		}
-		revision, err := version(ref.Revision)
-		if err != nil {
-			return err
-		}
-		parameters, err := templateView(tx, t, revision)
-		if err != nil {
-			return err
-		}
-		if parameters.TargetPlatform != "product" && parameters.TargetPlatform != c.TargetPlatform {
-			return agentconfig.ErrInvalid
-		}
-		parameterBytes, err := visualParameters(parameters, profile)
-		if err != nil {
-			return err
-		}
-		result.ImageConfigurationSnapshot = agentconfig.ImageConfigurationSnapshot{ID: uuid.NewString(), Scope: c.Scope, MemberID: c.MemberID, RequestKey: c.RequestKey, ContextID: c.ContextID, RunID: c.RunID, TargetPlatform: c.TargetPlatform, AgentVersion: profile.version, Epoch: decimal(a.ActivationEpoch), AgentRevision: decimal(a.Revision), SourceDigest: c.SourceDigest, InputDigest: c.InputDigest, ParametersDigest: digest(parameterBytes), Template: *ref, HardLimits: c.HardLimits}
+		result.ImageConfigurationSnapshot = agentconfig.ImageConfigurationSnapshot{ID: uuid.NewString(), Scope: c.Scope, MemberID: c.MemberID, RequestKey: c.RequestKey, ContextID: c.ContextID, RunID: c.RunID, TargetPlatform: c.TargetPlatform, AgentVersion: profile.version, Epoch: decimal(a.ActivationEpoch), AgentRevision: decimal(a.Revision), SourceDigest: c.SourceDigest, InputDigest: c.InputDigest, ParametersDigest: digest(parameterBytes), Template: snapshotTemplate, HardLimits: c.HardLimits, Derived: c.Derived}
 		mode, err := prepareModeInTransaction(tx, agentconfig.ModeStartCommand{Identity: agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}, Subject: agentconfig.ResolvedModeSubject{Subject: agentconfig.ModeSubject{Kind: agentconfig.RegisteredAgentSubject, ID: profile.agentID}, Definition: commercetool.AgentRef{ID: profile.agentID, Version: profile.version}}, Binding: agentconfig.ModeBinding{ContextKind: profile.context, ContextID: c.ContextID, RequestKey: c.RequestKey, IntentDigest: fingerprint}, ExpectedRevision: modeRevision})
 		if err != nil {
 			return err
@@ -199,7 +233,7 @@ func (s *Store) prepareVisualConfiguration(ctx context.Context, c agentconfig.Im
 		if err != nil || len(raw) > 8192 {
 			return agentconfig.ErrInvalid
 		}
-		row := snapshotRow{ID: result.ID, OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, ContextKind: profile.context, ContextID: c.ContextID, RequestKey: c.RequestKey, AgentID: profile.agentID, AgentVersion: profile.version, Fingerprint: fingerprint, Payload: raw, Digest: digest(raw), ActivationEpoch: a.ActivationEpoch, AgentRevision: a.Revision, TemplateID: &ref.TemplateID, TemplateRevision: &revision, CreatedAt: time.Now().UTC()}
+		row := snapshotRow{ID: result.ID, OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, ContextKind: profile.context, ContextID: c.ContextID, RequestKey: c.RequestKey, AgentID: profile.agentID, AgentVersion: profile.version, Fingerprint: fingerprint, Payload: raw, Digest: digest(raw), ActivationEpoch: a.ActivationEpoch, AgentRevision: a.Revision, TemplateID: templateID, TemplateRevision: templateRevision, CreatedAt: time.Now().UTC()}
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}

@@ -31,6 +31,10 @@ export const deliveryAvailabilitySchema = z.strictObject({
   height: z.literal(1024),
   maxBytes: z.literal(deliveryFileLimit),
   writeEnabled: z.boolean(),
+  taskSupported: z.literal(true).optional(),
+  taskStartSupported: z.literal(true).optional(),
+  autonomousSupported: z.boolean().optional(),
+  autonomousMaxImages: z.number().int().min(1).max(deliveryBatchMaxFiles).optional(),
   managedOriginals: z.array(z.strictObject({
     id: reference, displayUrl: z.string().max(4096).url().refine((value) => value.startsWith("https:")),
     width: z.number().int().nonnegative(), height: z.number().int().nonnegative(),
@@ -54,6 +58,7 @@ const deliveryMaterialSchema = z.union([
   z.strictObject({ candidate: z.strictObject({
     kind: z.literal("generated"), run_id: uuid, plan_revision: z.number().int().positive(),
     slot_id: reference, attempt: z.number().int().positive(), asset_id: reference, result_digest: deliveryDigest,
+    presentation: z.strictObject({ group: z.literal(""), order: z.literal(0) }).optional(),
   }) }),
 ]);
 
@@ -65,6 +70,34 @@ const deliverySlotSchema = z.strictObject({
     z.strictObject({ operation: z.literal("crop"), x: z.number().int().min(0).max(4096), y: z.number().int().min(0).max(4096), side: z.number().int().min(1024).max(4096) }),
   ]),
 });
+
+const reuseCount = z.number().int().min(1).max(deliveryBatchMaxFiles);
+export const deliveryReuseRequestSchema = z.strictObject({
+  source: deliverySourceSchema,
+  basis: z.enum(["originals", "approved"]),
+  count: reuseCount,
+});
+const deliveryReusePlanFields = {
+  requested: reuseCount,
+  slots: z.array(deliverySlotSchema).max(deliveryBatchMaxFiles),
+};
+const validReusePlan = ({ requested, slots }: { requested: number; slots: DeliverySlot[] }) =>
+  slots.length <= requested && slots.every(({ material, edit }) => !("candidate" in material) && edit.operation === "pad");
+export const deliveryReusePlanSchema = z.strictObject({
+  contextId: uuid,
+  ...deliveryReusePlanFields,
+}).refine(validReusePlan);
+export const deliveryTaskStartSchema = deliveryReuseRequestSchema.extend({
+  taskKey: uuid,
+  consent: z.strictObject({ maximumMicropoints: z.string().regex(/^[1-9][0-9]{0,14}$/), brief: z.string().max(500).optional() }).optional(),
+}).refine(({ basis, consent }) => !consent || basis === "originals");
+export type DeliveryTaskStart = z.infer<typeof deliveryTaskStartSchema>;
+export const deliveryTaskReviewSchema = z.strictObject({
+  source: deliverySourceSchema,
+  previewDigests: z.array(deliveryDigest).min(1).max(deliveryBatchMaxFiles),
+  acceptPartial: z.literal(true).optional(),
+});
+export type DeliveryReuseRequest = z.infer<typeof deliveryReuseRequestSchema>;
 
 const deliveryTemplateSelection = z.strictObject({
   source: deliverySourceSchema,
@@ -110,14 +143,36 @@ export const deliveryReceiptSchema = z.strictObject({
   ]),
 });
 
-export const deliveryRoutes = ["delivery-preview", "delivery-confirm", "delivery-status", "delivery-download", "delivery-close"] as const;
+export const deliveryTaskSchema = z.strictObject({
+  taskId: uuid,
+  contextId: uuid,
+  source: deliverySourceSchema,
+  plan: z.strictObject(deliveryReusePlanFields),
+  progress: z.enum(["planning", "generating", "attention", "ready", "reviewed"]).optional(),
+  needsAttention: z.array(z.string().max(512)).max(14).optional(),
+  delivery: deliveryReceiptSchema.optional(),
+  reviewRecorded: z.boolean(),
+  reviewChanged: z.literal(true).optional(),
+}).refine(({ taskId, delivery, reviewRecorded, reviewChanged, progress, plan }) =>
+  (progress ? plan.slots.length <= plan.requested && (progress !== "ready" || plan.slots.length === plan.requested) : validReusePlan(plan)) &&
+  (!delivery || reviewRecorded && delivery.actionId !== taskId && delivery.manifest.spec === deliveryBatchSpec) &&
+  (!reviewChanged || reviewRecorded && !delivery));
+export type DeliveryTask = z.infer<typeof deliveryTaskSchema>;
+
+export const deliveryRoutes = ["delivery-plan", "delivery-start", "delivery-task", "delivery-task-advance", "delivery-task-review", "delivery-task-resume", "delivery-preview", "delivery-confirm", "delivery-status", "delivery-download", "delivery-close"] as const;
 type DeliveryRoute = (typeof deliveryRoutes)[number];
 
 export function imageDeliveryPath(path: string[], action: DeliveryRoute) {
-  if (path[0] !== "supply-preparations" || path[1] !== "sources" || !isAcquisitionUUID(path[2] ?? "") ||
+  const supplying = path[0] === "supply-preparations" && path[1] === "sources";
+  const ownProduct = path[0] === "collections" && path[1] === "items";
+  if ((!supplying && !ownProduct) || !isAcquisitionUUID(path[2] ?? "") ||
       path[3] !== "images" || path[4] !== "delivery") return null;
-  if (action === "delivery-preview" || action === "delivery-confirm") {
+  if (action === "delivery-plan" || action === "delivery-start" || action === "delivery-preview" || action === "delivery-confirm") {
     return path.length === 6 && path[5] === action.slice(9) ? path.join("/") : null;
+  }
+  if (action === "delivery-task" || action === "delivery-task-advance" || action === "delivery-task-review" || action === "delivery-task-resume") {
+    if (path[5] !== "tasks" || !isAcquisitionUUID(path[6] ?? "")) return null;
+    return (action === "delivery-task" ? path.length === 7 : path.length === 8 && path[7] === action.slice(14)) ? path.join("/") : null;
   }
   if (path[5] !== "actions" || !isAcquisitionUUID(path[6] ?? "")) return null;
   return (action === "delivery-status" ? path.length === 7 : path.length === 8 && path[7] === action.slice(9)) ? path.join("/") : null;

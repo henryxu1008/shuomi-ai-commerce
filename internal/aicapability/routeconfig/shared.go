@@ -368,6 +368,29 @@ func (s *SharedModelService) ReadCategory(ctx context.Context, org string, categ
 	return s.readCategory(ctx, org, category, s.qualify)
 }
 
+// ReadProductImagePlanning uses the platform publication bound to this
+// purpose. It never changes the enterprise's general multimodal choice.
+func (s *SharedModelService) ReadProductImagePlanning(ctx context.Context, org string) (ModelQualification, string, error) {
+	if s == nil || !ValidFact(org, 128) {
+		return ModelQualification{}, "", ErrUnavailable
+	}
+	catalog, ok := s.Catalog.(interface {
+		QualifyProductImagePlanning(context.Context, string) (ModelQualification, error)
+	})
+	if !ok {
+		return ModelQualification{}, "", ErrNeedsConfiguration
+	}
+	q, err := catalog.QualifyProductImagePlanning(ctx, org)
+	if err != nil {
+		return q, "", err
+	}
+	if !q.Ready {
+		return q, "", ErrNeedsConfiguration
+	}
+	q, err = validateModelQualification(org, ModelCategoryMultimodal, q.Reference, q, nil)
+	return q, q.ProfileVersion, err
+}
+
 func (s *SharedModelService) ReadProjectPlan(ctx context.Context, org string) (ModelQualification, string, error) {
 	if s == nil {
 		return ModelQualification{}, "", ErrUnavailable

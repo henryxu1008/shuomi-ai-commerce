@@ -24,7 +24,7 @@ func verifiedManagedOriginalSource(ctx context.Context, identity imageagent.Exec
 	verified, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 	if !ok || identity.ScopeProtocol != imageagent.OrganizationScopeProtocol || identity.TenantID == "" || identity.UserID == "" || identity.MemberID == "" ||
 		verified.EffectiveOrganizationID != identity.TenantID || verified.TenantID != identity.TenantID || verified.UserID != identity.UserID || verified.EffectiveMemberID != identity.MemberID ||
-		bound.ContextKind != imageagent.ImageSourceListing || !bound.OwnProduct || bound.OperationID != identity.BusinessTaskID ||
+		!bound.ContextKind.SupportsProductDelivery() || !bound.OwnProduct || bound.OperationID != identity.BusinessTaskID ||
 		bound.ProductID == "" || bound.OriginalPublicationID == "" || bound.OriginalVersion == 0 || bound.EffectiveVersion < bound.OriginalVersion {
 		return asset.SourceSelection{}, imageagent.ErrIdentityRequired
 	}

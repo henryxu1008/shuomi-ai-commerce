@@ -1,3 +1,4 @@
+import { deliverySourceSchema } from "./image-delivery";
 import { z } from "zod";
 import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
@@ -73,7 +74,7 @@ const task = z.object({
  projectExecutionState:z.enum(["active","paused","stopping","stopped"]).optional(),
  projectHref:z.string().regex(/^\/workbench\/ai\/projects\/[0-9a-f-]{36}(\?roundId=[0-9a-f-]{36})?$/).optional(),
  businessScope:scopeView.optional(),scopeUnavailable:z.boolean().optional(),
- kind:z.enum(["product.title.optimize","product.content.localize"]).optional(),taskSelection:aiTaskSelection.optional(),
+ kind:z.enum(["product.title.optimize","product.content.localize","product.image.delivery"]).optional(),taskSelection:aiTaskSelection.optional(),
   executionMode:executionModeSchema.optional(),modeRevision:modeRevisionSchema.optional(),modeSnapshotRef:modeSnapshotRefSchema.optional(),policyAdoption:z.union([titlePolicyAdoptionSchema,contentPolicyAdoptionSchema]).optional(),
   id, conversationId: z.union([id,z.literal("")]), proposalId: z.union([id,z.literal("")]), scheduleId:id.optional(), scheduledOccurrenceId:id.optional(), title: z.string(), goalSummary: z.string(), createdAt: timestamp,
   projectionAvailable: z.boolean(), state: z.enum(["RUNNING", "WAITING_CONFIRMATION", "COMPLETED", "ERROR", "PAUSED"]).optional(),
@@ -81,12 +82,17 @@ const task = z.object({
   missingContentEvidence: z.array(z.string().min(1).max(512)).min(1).max(4).optional(),
   reason: z.string().optional(), canStart: z.boolean(), canReconcile: z.boolean(), canResume: z.boolean(), canReview: z.boolean(),
   productDetailsAvailable: z.boolean(), operationId: z.string().optional(), productKey: z.string().optional(),
+  imageSource: deliverySourceSchema.optional(), imageSourceKind:z.enum(["supply","own_product"]).optional(),
   targetPlatform: z.string().optional(), agentRunId: z.string().optional(), agentPhase: z.string().optional(),
   agentRevision: z.string().optional(), providerId: z.string().optional(), modelId: z.string().optional(),
   tokens: z.number().int().optional(), estimatedCostMicros: z.number().int().optional(), currency: z.string().optional(),
   usageStatus: z.string().optional(), reviewId: z.string().optional(), reviewState: z.string().optional(),
   knowledge: productKnowledgeSchema.optional(),
 }).superRefine((value,context)=>{
+ if(value.kind==="product.image.delivery"){
+  if(value.conversationId!==""||value.proposalId!==""||value.scheduleId||value.scheduledOccurrenceId||value.agentRunId||!value.projectionAvailable||value.canStart||value.canResume||value.canReview||value.policyAdoption||value.productDetailsAvailable!==Boolean(value.imageSource))context.addIssue({code:"custom",message:"Image task scope is invalid"});
+  return;
+ }
  if(value.scheduleId||value.scheduledOccurrenceId){if(!value.scheduleId||!value.scheduledOccurrenceId||value.conversationId!==""||value.proposalId!=="")context.addIssue({code:"custom",message:"Scheduled source must be exclusive"});}
  else if(!isAcquisitionUUID(value.conversationId)||!isAcquisitionUUID(value.proposalId))context.addIssue({code:"custom",message:"Chat source required"});
  const proof=value.policyAdoption;

@@ -16,6 +16,7 @@ type DeliveryMaterials struct {
 	Publications      sourcing.PublicationReadStore
 	IdentifyOriginals func(catalog.PublishedSnapshot) []asset.SourceImage
 	Approvals         asset.ApprovalCommitReader
+	Inventory         asset.ImageSetInventoryReader
 	Candidates        asset.ImageCandidateSelectionReader
 	MethodUse         asset.ImageSelectionUseGuard
 	RunAdmission      asset.ImageSetMutationAdmission
@@ -27,7 +28,7 @@ type DeliveryMaterials struct {
 }
 
 func (r DeliveryMaterials) ReadDeliverySource(ctx context.Context, input asset.SourceSelectionRequest) (asset.SourceSelection, error) {
-	if input.ContextKind != string(imageagent.ImageSourceListing) || input.TargetPlatform != "product" {
+	if !asset.ValidImageDeliverySource(input.ContextKind) || input.TargetPlatform != "product" {
 		return asset.SourceSelection{}, asset.ErrSourceApprovalForbidden
 	}
 	source, err := r.Sources.ReadSourceSelection(ctx, input)
@@ -93,6 +94,78 @@ func (r DeliveryMaterials) AcquireDeliveryWrite(ctx context.Context, source asse
 	return r.MethodUse.AcquireImageSetSelection(ctx, source, command)
 }
 
+func (r DeliveryMaterials) ReadReusableDeliveryMaterials(ctx context.Context, source asset.SourceSelection, basis asset.DeliveryReuseSource) ([]asset.DeliveryMaterial, error) {
+	switch basis {
+	case asset.DeliveryReuseOriginals:
+		return r.reusableOriginals(ctx, source)
+	case asset.DeliveryReuseApproved:
+		return r.reusableApproved(ctx, source)
+	default:
+		return nil, asset.ErrDeliveryInput
+	}
+}
+
+// productPlanningOriginals preserves the full published order. A photo that
+// cannot be retrieved must stop this vision request instead of becoming
+// evidence that a new image is needed.
+func (r DeliveryMaterials) productPlanningOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.SourceImage, error) {
+	if r.Publications == nil || r.IdentifyOriginals == nil {
+		return nil, asset.ErrRepositoryUnavailable
+	}
+	return readOwnPublishedOriginals(ctx, r.Publications, func(published catalog.PublishedSnapshot) []asset.SourceImage {
+		published.Snapshot.Variants = nil
+		return r.IdentifyOriginals(published)
+	}, source)
+}
+
+func (r DeliveryMaterials) reusableOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.DeliveryMaterial, error) {
+	shared, err := r.productPlanningOriginals(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	external := make(map[string]string, len(source.Images))
+	for _, image := range source.Images {
+		external[image.ID] = image.URL
+	}
+	var materials []asset.DeliveryMaterial
+	for _, image := range shared {
+		if (r.OwnedReference != nil && r.OwnedReference(ctx, source.ActorID, image.URL)) ||
+			(r.ExternalSource != nil && external[image.ID] == image.URL) {
+			materials = append(materials, asset.DeliveryMaterial{SourceID: image.ID})
+		}
+	}
+	return materials, nil
+}
+
+func (r DeliveryMaterials) reusableApproved(ctx context.Context, source asset.SourceSelection) ([]asset.DeliveryMaterial, error) {
+	if r.Inventory == nil || r.Approvals == nil || r.Generated == nil {
+		return nil, asset.ErrRepositoryUnavailable
+	}
+	scope := asset.InventoryScope{TenantID: source.TenantID, ProductKey: source.ProductKey, TargetPlatform: "product", SourceSnapshotVersion: source.EffectiveCatalogVersion}
+	inventory, err := r.Inventory.ReadImageSetInventory(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	if inventory.Scope != scope {
+		return nil, asset.ErrSourceApprovalForbidden
+	}
+	if inventory.ApprovalActionID == "" {
+		return nil, nil
+	}
+	images, err := ReadApprovedDeliveryImages(ctx, r.Approvals, source, inventory.ApprovalActionID)
+	if err != nil {
+		return nil, err
+	}
+	var materials []asset.DeliveryMaterial
+	for _, image := range images {
+		if image.Presentation != nil && (image.Presentation.Color != "" || image.Presentation.VariantID != "") {
+			continue
+		}
+		materials = append(materials, asset.DeliveryMaterial{ApprovalActionID: inventory.ApprovalActionID, AssetID: image.ID})
+	}
+	return materials, nil
+}
+
 func (r DeliveryMaterials) ReadDeliveryMaterial(ctx context.Context, source asset.SourceSelection, material asset.DeliveryMaterial) ([]byte, error) {
 	if material.SourceID != "" {
 		return r.original(ctx, source, material.SourceID)
@@ -133,7 +206,7 @@ func ReadApprovedDeliveryImages(ctx context.Context, approvals asset.ApprovalCom
 		EffectiveCatalogVersion: source.EffectiveCatalogVersion, ApplyReceiptID: source.ApplyReceiptID, TargetPlatform: "product"}
 	if commit.TenantID != source.TenantID || commit.ProductKey != source.ProductKey || commit.ActionID != actionID ||
 		commit.TargetPlatform != "product" || commit.SourceSnapshotVersion != source.EffectiveCatalogVersion ||
-		commit.ImageSet == nil || commit.ImageSet.Source != expected {
+		commit.ImageSet == nil || !matchesApprovedDeliverySource(commit.ImageSet.Source, expected) {
 		return nil, asset.ErrSourceApprovalForbidden
 	}
 	var generated []asset.ApprovedAsset
@@ -143,6 +216,20 @@ func ReadApprovedDeliveryImages(ctx context.Context, approvals asset.ApprovalCom
 		}
 	}
 	return generated, nil
+}
+
+func matchesApprovedDeliverySource(approved, current asset.SourceSelectionRequest) bool {
+	if approved == current {
+		return true
+	}
+	// A live Collection source may use an asset already approved for this
+	// exact product publication through a retained Listing source.
+	if approved.ContextKind != asset.ImageDeliverySupplySource || current.ContextKind != asset.ImageDeliveryCollectionSource ||
+		!collection.ValidID(approved.ItemID) || !collection.ValidID(current.ItemID) {
+		return false
+	}
+	approved.ContextKind, approved.ItemID = current.ContextKind, current.ItemID
+	return approved == current
 }
 
 func (r DeliveryMaterials) publishedOriginals(ctx context.Context, source asset.SourceSelection) ([]asset.SourceImage, error) {
@@ -191,12 +278,14 @@ func (r DeliveryMaterials) original(ctx context.Context, source asset.SourceSele
 		if original.ID != id {
 			continue
 		}
-		raw, handled, err := r.OwnedSource(ctx, source.ActorID, original.URL, collection.MaxMediaBytes)
-		if handled || err != nil {
-			return raw, err
+		if r.OwnedSource != nil {
+			raw, handled, err := r.OwnedSource(ctx, source.ActorID, original.URL, collection.MaxMediaBytes)
+			if handled || err != nil {
+				return raw, err
+			}
 		}
 		for _, external := range source.Images {
-			if external.ID == original.ID && external.URL == original.URL {
+			if r.ExternalSource != nil && external.ID == original.ID && external.URL == original.URL {
 				return r.ExternalSource(ctx, imageagent.AuthorizedAsset{ID: original.ID, URL: original.URL}, asset.ImageDeliveryInputLimit)
 			}
 		}

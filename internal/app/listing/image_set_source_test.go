@@ -93,6 +93,73 @@ func (f revisedCollectionFixture) ReadItem(context.Context, collection.Scope, st
 	return f.item, nil
 }
 
+func TestOwnProductImageSourceReadsCollectionVersionWithoutSupplyRecord(t *testing.T) {
+	_, scope, _, _, _, _, auth := uploadFixture(t)
+	const itemID = "11111111-1111-4111-8111-111111111111"
+	snapshot := catalog.PublishedSnapshot{Identity: catalog.SnapshotIdentity{TenantID: scope.OrganizationID, ProductKey: "own-product"},
+		Version: 1, PublicationID: "original-publication", Snapshot: catalog.ProductSnapshot{Title: "Product", Images: []catalog.Image{
+			{URL: "https://images.example.org/front.png"}, {URL: "https://images.example.org/side.png"},
+		}}}
+	item := collection.Item{ID: itemID, Source: collection.Source{Kind: "own", ProductKey: snapshot.Identity.ProductKey,
+		PublicationID: snapshot.PublicationID, Version: snapshot.Version}}
+	items, err := collection.NewService(revisedCollectionFixture{item: item}, auth, uploadUnusedSources{})
+	require.NoError(t, err)
+	items.WithSnapshots(uploadCatalog{snapshot})
+	reader := OwnProductImageSources{Items: items, Authorization: auth, Products: imageapp.EffectiveImageProductReader{}, Write: true}
+	ctx := authidentity.WithAuthenticatedIdentity(t.Context(), authidentity.AuthenticatedIdentity{
+		TenantID: scope.OrganizationID, EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID,
+		EffectiveMemberID: scope.MemberID, TokenExpiresAt: time.Now().Add(time.Minute),
+	})
+	identity := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: scope.OrganizationID,
+		UserID: scope.ActorID, MemberID: scope.MemberID, BusinessTaskID: itemID}
+	input := imageagent.PrepareImageSetInput{ContextKind: imageagent.ImageSourceOwnProduct, ContextID: itemID,
+		Target: imageagent.ImageTargetSelection{Platform: "product"}, EffectiveCatalogVersion: 1}
+	prepared, err := reader.ReadImageSetSource(ctx, identity, input)
+	require.NoError(t, err)
+	require.Equal(t, imageagent.ImageSourceOwnProduct, prepared.Source.ContextKind)
+	require.Equal(t, snapshot.PublicationID, prepared.Source.OriginalPublicationID)
+	require.Len(t, prepared.Catalog.Assets, 2)
+	input.EffectiveCatalogVersion = 2
+	_, err = reader.ReadImageSetSource(ctx, identity, input)
+	require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
+	input.EffectiveCatalogVersion = 1
+	newer := snapshot
+	newer.Version, newer.PublicationID = 2, "updated-publication"
+	item.Source.Version, item.Source.PublicationID = newer.Version, newer.PublicationID
+	currentItems, err := collection.NewService(revisedCollectionFixture{item: item}, auth, uploadUnusedSources{})
+	require.NoError(t, err)
+	currentItems.WithSnapshots(uploadCatalog{newer})
+	reader.Items = ownImageHistoryFixture{Service: currentItems, original: collection.OwnVersionDetail{Item: item,
+		Version: collection.OwnVersion{Version: snapshot.Version, PublicationID: snapshot.PublicationID}, Product: snapshot.Snapshot}}
+	_, err = reader.ReadImageSetSource(ctx, identity, input)
+	require.ErrorIs(t, err, imageagent.ErrRevisionConflict, "an old source cannot start or modify an image task")
+	reader.Write = false
+	readback, err := reader.ReadImageSetSource(ctx, identity, input)
+	require.NoError(t, err)
+	require.True(t, readback.HistoricalSource)
+	require.Equal(t, prepared.Source, readback.Source)
+	require.Equal(t, prepared.Catalog, readback.Catalog)
+	auth.denied = true
+	_, err = reader.ReadImageSetSource(ctx, identity, input)
+	require.Error(t, err, "an old source still requires the current member permission")
+	auth.denied = false
+	identity.MemberID = "wrong-member"
+	_, err = reader.ReadImageSetSource(ctx, identity, input)
+	require.ErrorIs(t, err, imageagent.ErrIdentityRequired)
+}
+
+type ownImageHistoryFixture struct {
+	*collection.Service
+	original collection.OwnVersionDetail
+}
+
+func (f ownImageHistoryFixture) ReadOwnVersion(_ context.Context, id string, version uint64) (collection.OwnVersionDetail, error) {
+	if id != f.original.Item.ID || version != f.original.Version.Version {
+		return collection.OwnVersionDetail{}, collection.ErrNotFound
+	}
+	return f.original, nil
+}
+
 type retainedVersionFixture struct{ original, current catalog.PublishedSnapshot }
 
 func (f retainedVersionFixture) GetSnapshot(_ context.Context, _ catalog.SnapshotIdentity, version uint64) (catalog.PublishedSnapshot, error) {

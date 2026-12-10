@@ -26,13 +26,14 @@ func main() {
 	chatTurnsOnly := flag.Bool("chat-turn-only", false, "install or advance the recognized Chat Turn schema; retain existing requests")
 	messageListingsOnly := flag.Bool("message-listings-only", false, "prepare message listing bindings and stages in the approved Workbench database")
 	projectStepsOnly := flag.Bool("project-steps-only", false, "prepare project step bindings and sealed proposals")
+	imageTasksOnly := flag.Bool("image-tasks-only", false, "install the product image task extension on the approved Workbench database")
 	emptyScopeOnly := flag.Bool("empty-scope-only", false, "upgrade only the recognized empty Workbench baseline")
 	expectedDB := flag.String("expected-database", "", "explicit approved database name")
 	expectedAddress := flag.String("expected-server-address", "", "explicit approved PostgreSQL server IP")
 	expectedPort := flag.Int("expected-server-port", 0, "explicit approved PostgreSQL server port")
 	flag.Parse()
 	selected := 0
-	for _, enabled := range []bool{*modeOnly, *dailyOnly, *deletionOnly, *emptyScopeOnly, *chatTurnsOnly, *projectStepsOnly, *messageListingsOnly, *editPermissions != ""} {
+	for _, enabled := range []bool{*modeOnly, *dailyOnly, *deletionOnly, *emptyScopeOnly, *chatTurnsOnly, *projectStepsOnly, *messageListingsOnly, *imageTasksOnly, *editPermissions != ""} {
 		if enabled {
 			selected++
 		}
@@ -62,6 +63,19 @@ func main() {
 		os.Exit(1)
 	}
 	defer raw.Close()
+	if *imageTasksOnly {
+		if *role != "ai_workbench_runtime" || *expectedDB == "" || *expectedAddress == "" || *expectedPort < 1 {
+			fmt.Fprintln(os.Stderr, "Image task schema requires exact target and ai_workbench_runtime")
+			os.Exit(2)
+		}
+		target := store.ChatTurnTarget{Database: *expectedDB, Address: *expectedAddress, Port: *expectedPort}
+		if err := store.InstallImageTasks(ctx, db, *role, target); err != nil {
+			fmt.Fprintln(os.Stderr, "Image task schema not installed")
+			os.Exit(1)
+		}
+		fmt.Println("Selected image task schema verified")
+		return
+	}
 	if *projectStepsOnly {
 		if *role != "ai_workbench_runtime" || *expectedDB == "" || *expectedAddress == "" || *expectedPort < 1 {
 			fmt.Fprintln(os.Stderr, "project steps require the exact database target and ai_workbench_runtime role")

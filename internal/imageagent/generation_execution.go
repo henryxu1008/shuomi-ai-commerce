@@ -340,6 +340,13 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 }
 
 func (e *GenerationExecution) authorize(ctx context.Context, input SlotExecutionInput) error {
+	if err := validateGenerationExecutionIdentity(input); err != nil {
+		return err
+	}
+	return e.dependencies.Authorizer.AuthorizeExecution(ctx, input.OrganizationIdentity)
+}
+
+func validateGenerationExecutionIdentity(input SlotExecutionInput) error {
 	identity := input.OrganizationIdentity
 	if ValidateOrganizationExecution(identity, input.RunID) != nil || identity.MemberID == "" || identity.TenantID != input.TenantID || identity.UserID != input.UserID {
 		return ErrIdentityRequired
@@ -358,7 +365,7 @@ func (e *GenerationExecution) authorize(ctx context.Context, input SlotExecution
 	} else if input.Slot.Role != SlotRoleMain || len(input.Slot.SourceAssetIDs) != 1 || len(input.Slot.StyleReferenceIDs) != 0 || input.TargetPlatform != "product" || input.ImagePolicyContext == nil || *input.ImagePolicyContext != (ImagePolicyContext{Country: "zz", Family: "default", SceneCategory: "general"}) {
 		return ErrValidation
 	}
-	return e.dependencies.Authorizer.AuthorizeExecution(ctx, identity)
+	return nil
 }
 func quoteGenerationProvider(ctx context.Context, p PreparedGenerationProvider, input SlotExecutionInput, policy BudgetPolicy) (SlotUsageQuote, SlotUsageQuote, error) {
 	m := p.Metadata

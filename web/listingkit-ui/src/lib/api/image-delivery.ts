@@ -2,8 +2,8 @@ import { ImageSetError, imageSetBase, imageSetRequest, type ImageSetScope } from
 import { readBoundedStrictJSON } from "./strict-json-response";
 import {
   deliveryArchiveLimitFor, deliveryDigest, deliveryFileLimit, deliveryPreviewSchema, deliveryReceiptSchema,
-  deliveryResponseSpec,
-  type DeliveryConfirm, type DeliveryReceipt, type DeliverySource,
+  deliveryResponseSpec, deliveryReusePlanSchema, deliveryTaskSchema,
+  type DeliveryConfirm, type DeliveryReceipt, type DeliveryReuseRequest, type DeliverySource, type DeliveryTask, type DeliveryTaskStart,
 } from "../contracts/image-delivery";
 import { isAcquisitionUUID } from "../contracts/product-acquisition";
 import type { z } from "zod";
@@ -13,6 +13,48 @@ function query(source: DeliverySource) {
     publicationId: source.publicationId, originalVersion: source.originalVersion,
     effectiveVersion: source.effectiveVersion, ...source.applyReceiptId ? { applyReceiptId: source.applyReceiptId } : {},
   }).toString();
+}
+
+export async function planReusableDelivery(scope: ImageSetScope, body: DeliveryReuseRequest, signal: AbortSignal) {
+  const plan = await imageSetRequest(scope, "delivery-plan", deliveryReusePlanSchema, { body, signal });
+  if (plan.requested !== body.count ||
+      !plan.slots.every(({ material }) => body.basis === "originals" ? "sourceId" in material : "assetId" in material)) {
+    throw new ImageSetError("INVALID_UPSTREAM_RESPONSE", 502);
+  }
+  return plan;
+}
+
+function checkedDeliveryTask(task: DeliveryTask, source: DeliverySource) {
+  if (task.source.publicationId !== source.publicationId || task.source.originalVersion !== source.originalVersion ||
+      task.source.effectiveVersion !== source.effectiveVersion || task.source.applyReceiptId !== source.applyReceiptId) {
+    throw new ImageSetError("CONTEXT_CHANGED", 409);
+  }
+  return task;
+}
+
+export async function startDeliveryTask(scope: ImageSetScope, body: DeliveryTaskStart, signal: AbortSignal) {
+  const task = checkedDeliveryTask(await imageSetRequest(scope, "delivery-start", deliveryTaskSchema, { body, signal }), body.source);
+  if (task.plan.requested !== body.count || Boolean(body.consent) !== Boolean(task.progress) ||
+      !body.consent && !task.plan.slots.every(({ material }) => body.basis === "originals" ? "sourceId" in material : "assetId" in material)) {
+    throw new ImageSetError("INVALID_UPSTREAM_RESPONSE", 502);
+  }
+  return task;
+}
+
+export async function readDeliveryTask(scope: ImageSetScope, taskId: string, source: DeliverySource, signal: AbortSignal) {
+  return checkedDeliveryTask(await imageSetRequest(scope, "delivery-task", deliveryTaskSchema,
+    { query: query(source), signal, deliveryActionId: taskId }), source);
+}
+
+export async function advanceDeliveryTask(scope: ImageSetScope, taskId: string, source: DeliverySource, signal: AbortSignal) {
+  return checkedDeliveryTask(await imageSetRequest(scope, "delivery-task-advance", deliveryTaskSchema,
+    { body: { source }, signal, deliveryActionId: taskId }), source);
+}
+
+export async function confirmDeliveryTask(scope: ImageSetScope, taskId: string, source: DeliverySource, signal: AbortSignal, previewDigests?: string[], acceptPartial?: boolean) {
+  const action = previewDigests ? "delivery-task-review" : "delivery-task-resume";
+  return checkedDeliveryTask(await imageSetRequest(scope, action, deliveryTaskSchema,
+    { body: { source, ...(previewDigests ? { previewDigests } : {}), ...(acceptPartial ? { acceptPartial: true } : {}) }, signal, deliveryActionId: taskId }), source);
 }
 
 export function confirmDelivery(scope: ImageSetScope, body: DeliveryConfirm, signal: AbortSignal) {
@@ -49,7 +91,7 @@ export async function downloadDelivery(scope: ImageSetScope, source: DeliverySou
 }
 
 async function deliveryFile(scope: ImageSetScope, path: string, type: string, max: number, signal: AbortSignal, body?: unknown) {
-  if (scope.kind !== "supply") throw new ImageSetError("INVALID_IMAGE_REQUEST", 400);
+  if (scope.kind === "acquisition") throw new ImageSetError("INVALID_IMAGE_REQUEST", 400);
   const headers = new Headers({ Accept: type, "X-Expected-User-ID": scope.userId, "X-Expected-Organization-ID": scope.organizationId });
   if (body) headers.set("Content-Type", "application/json");
   const response = await fetch(imageSetBase(scope) + path, {

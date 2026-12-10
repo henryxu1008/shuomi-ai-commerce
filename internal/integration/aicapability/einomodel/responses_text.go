@@ -187,7 +187,7 @@ func responsesTextRequest(cfg ComponentConfig, system, prompt string) responses.
 // the send. The guarded transport still checks the actual bytes independently.
 func CheckDynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapability.TextQuote) error {
 	if quote.EffectiveBudget.OutputTokens == 0 || input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1 ||
-		input.Budget.AllocationVersion == aicapability.ChatImageAllocationV1 || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 {
+		aicapability.MultiImageAllocation(input.Budget.AllocationVersion) || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 {
 		return nil
 	}
 	profile := input.Profile

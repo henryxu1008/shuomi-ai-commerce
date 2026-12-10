@@ -276,13 +276,17 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	chatImageBudget := input.Budget.AllocationVersion == ChatImageAllocationV1
+	productImageBudget := input.Budget.AllocationVersion == ProductImagePlanningAllocationV1
+	multiImageBudget := chatImageBudget || productImageBudget
 	imageAnalysisBudget := input.Budget.AllocationVersion == ImageAnalysisAllocationV1
 	if chatImageBudget && (input.Operation != OperationAIWorkbenchChatImages || !input.TaskBudget.ValidFor(input.Profile)) ||
-		imageAnalysisBudget && (input.Operation != OperationProductImageAnalysis || !input.TaskBudget.ValidFor(input.Profile)) {
+		imageAnalysisBudget && (input.Operation != OperationProductImageAnalysis || !input.TaskBudget.ValidFor(input.Profile)) ||
+		productImageBudget != (input.Operation == OperationProductImagePlanning) ||
+		productImageBudget && !input.TaskBudget.ValidFor(input.Profile) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if input.TaskBudget != (TextTaskBudget{}) &&
-		(!chatImageBudget && !imageAnalysisBudget && !workbenchSkillBudget && !projectPlanBudget && (input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || len(input.Images) != 0) ||
+		(!multiImageBudget && !imageAnalysisBudget && !workbenchSkillBudget && !projectPlanBudget && (input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || len(input.Images) != 0) ||
 			input.Budget.Capacity.UsesEstimate() && !workbenchSkillBudget && !projectPlanBudget || !input.TaskBudget.ValidFor(input.Profile) ||
 			input.ChatTextSkill && !miniTextSkill || input.Image != nil && !imageAnalysisBudget) {
 		return TextQuote{}, ErrTextEnvelope
@@ -314,8 +318,9 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	chatImages := input.Operation == OperationAIWorkbenchChatImages
-	if chatImages {
-		if input.Image != nil || len(input.ImageContent) != 0 || !ValidChatImages(input.Images) || !ChatImageProfile(input.Profile) {
+	if MultiImageTextOperation(input.Operation) {
+		if input.Image != nil || len(input.ImageContent) != 0 || !ValidMultiImageInput(input.Operation, input.Images) ||
+			!ChatImageProfile(input.Profile) || productImageBudget && !input.Profile.SupportsProductImagePlanningAllocation() {
 			return TextQuote{}, ErrTextEnvelope
 		}
 	} else if len(input.Images) != 0 || len(input.ImageContents) != 0 || input.Profile.AdapterPolicyVersion == ChatImageAdapterPolicy {
@@ -332,6 +337,10 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	}
 	if input.Operation == OperationAIWorkbenchChatPlan || input.Operation == OperationAIWorkbenchStoreRoute || input.Operation == OperationAIWorkbenchChatIntent || input.Operation == OperationAIWorkbenchSkillAuthoring || input.Operation == OperationAIWorkbenchProjectPlan || chatImages {
 		if input.AgentRunID != "" || input.BusinessTaskID != "" || input.Profile.AdapterKind == "google-interactions" {
+			return TextQuote{}, ErrTextEnvelope
+		}
+	} else if productImageBudget {
+		if input.AgentRunID != "" || !validTextFact(input.BusinessTaskID, 128) {
 			return TextQuote{}, ErrTextEnvelope
 		}
 	} else if !validTextFact(input.AgentRunID, 128) {
@@ -433,7 +442,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += SingleImagePromptTokenBound
 		wireBound += base64.StdEncoding.EncodedLen(image.ByteLength) + len("data:"+image.MediaType+";base64,")
 	}
-	if input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 && !chatImageBudget && !imageAnalysisBudget {
+	if input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 && !multiImageBudget && !imageAnalysisBudget {
 		quote, err := quoteDynamicText(input, profileDigest, wire, wireBound-len(wire)-framingBytes)
 		if err != nil {
 			return TextQuote{}, err
@@ -450,8 +459,8 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		}
 		return bindTextTaskBudget(quote, input.TaskBudget)
 	}
-	if chatImageBudget {
-		quote, err := quoteChatImages(input, profileDigest, wire, promptBound, int64(wireBound))
+	if multiImageBudget {
+		quote, err := quoteMultiImages(input, profileDigest, wire, promptBound, int64(wireBound))
 		if err != nil {
 			return TextQuote{}, err
 		}

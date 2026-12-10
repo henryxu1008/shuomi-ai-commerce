@@ -8,7 +8,7 @@ import (
 // Routing is selected by the server route or the immutable plan. A missing or
 // denied owner never causes another source table to be tried.
 type ImageSetSourceRouter struct {
-	Acquisition, Supply ImageSetSourceReader
+	Acquisition, Supply, OwnProduct ImageSetSourceReader
 }
 
 func (r ImageSetSourceRouter) ReadImageSetSource(ctx context.Context, identity imageagent.ExecutionIdentity, input imageagent.PrepareImageSetInput) (imageagent.ImageSetPreparation, error) {
@@ -18,6 +18,8 @@ func (r ImageSetSourceRouter) ReadImageSetSource(ctx context.Context, identity i
 		reader = r.Acquisition
 	case imageagent.ImageSourceListing:
 		reader = r.Supply
+	case imageagent.ImageSourceOwnProduct:
+		reader = r.OwnProduct
 	default:
 		return imageagent.ImageSetPreparation{}, imageagent.ErrIdentityRequired
 	}

@@ -73,3 +73,38 @@ func TestImageDeliveryReadsExactSupplySourceIdentity(t *testing.T) {
 	_, err = reader.ReadDeliveryMaterial(t.Context(), source, asset.DeliveryMaterial{SourceID: originals[0].ID})
 	require.ErrorIs(t, err, asset.ErrSourceApprovalForbidden)
 }
+
+func TestReusableDeliveryReadsOnlySharedOriginalsFromTheAuthorizedPublication(t *testing.T) {
+	const primary = "https://images.example.org/shared-a.png"
+	const wrongVariant = "https://images.example.org/red-only.png"
+	const private = "https://example.org/source-media/product-source/shared-b.png"
+	const unauthorized = "https://images.example.org/unlisted.png"
+	published := catalog.PublishedSnapshot{Identity: catalog.SnapshotIdentity{TenantID: "org", ProductKey: "product"},
+		Version: 4, PublicationID: "publication", Snapshot: catalog.ProductSnapshot{
+			Images:   []catalog.Image{{URL: primary}, {URL: unauthorized}, {URL: private}},
+			Variants: []catalog.Variant{{Images: []catalog.Image{{URL: wrongVariant}}}},
+		}}
+	originals := listingapp.SourceImages(published)
+	materials := imageapp.DeliveryMaterials{
+		Publications: deliveryPublication{Receipt: sourcing.PublicationReceipt{OrganizationID: "org", ActorID: "actor", ProductKey: "product",
+			CatalogVersion: 4, CatalogPublicationID: "publication", Producer: sourcing.ProducerDescriptor{Kind: "own_product", Version: "v1"}}, Snapshot: published.Snapshot},
+		IdentifyOriginals: listingapp.SourceImages,
+		OwnedReference: func(_ context.Context, actor, url string) bool {
+			return actor == "actor" && url == private
+		},
+		ExternalSource: func(context.Context, imageagent.AuthorizedAsset, int64) ([]byte, error) {
+			t.Fatal("planning material selection must not fetch image bytes")
+			return nil, nil
+		},
+	}
+	source := asset.SourceSelection{TenantID: "org", ActorID: "actor", MemberID: "member", ProductKey: "product",
+		OriginalPublicationID: "publication", OriginalSnapshotVersion: 4, EffectiveCatalogVersion: 4,
+		Images: []asset.SourceImage{originals[3], originals[0]}}
+	result, err := materials.ReadReusableDeliveryMaterials(t.Context(), source, asset.DeliveryReuseOriginals)
+	require.NoError(t, err)
+	require.Equal(t, []asset.DeliveryMaterial{{SourceID: originals[0].ID}, {SourceID: originals[2].ID}}, result)
+
+	source.ProductKey = "another-product"
+	_, err = materials.ReadReusableDeliveryMaterials(t.Context(), source, asset.DeliveryReuseOriginals)
+	require.ErrorIs(t, err, asset.ErrSourceApprovalForbidden)
+}

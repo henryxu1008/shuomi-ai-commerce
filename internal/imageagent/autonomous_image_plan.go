@@ -1,0 +1,248 @@
+package imageagent
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+	strictjson "sigs.k8s.io/json"
+)
+
+const MaxProductImagePlanBytes = 16 << 10
+
+type ProductImageGoal struct {
+	ID        string `json:"id"`
+	Group     string `json:"group"`
+	Purpose   string `json:"purpose"`
+	Brief     string `json:"brief,omitempty"`
+	VariantID string `json:"variantId,omitempty"`
+}
+
+func (g ProductImageGoal) Flexible() bool { return g.Group == "" && g.Purpose == "" }
+
+// FlexibleImageGoals freeze the requested count and order. The planner can
+// propose distinct existing purposes for these slots based on the brief.
+func FlexibleImageGoals(count int) []ProductImageGoal {
+	if count < 1 || count > asset.ImageDeliveryBatchMaxFiles {
+		return nil
+	}
+	goals := make([]ProductImageGoal, count)
+	for i := range goals {
+		goals[i].ID = fmt.Sprintf("image-%d", i+1)
+	}
+	return goals
+}
+
+type PlanningOriginal struct {
+	ID        string `json:"id"`
+	VariantID string `json:"variantId,omitempty"`
+}
+
+// The product/source owner supplies these identifiers. The planner can only
+// return references to them and cannot add product facts or image URLs.
+type ProductImagePlanningBasis struct {
+	Goals     []ProductImageGoal `json:"goals"`
+	Originals []PlanningOriginal `json:"originals"`
+}
+
+type PlanningCoverage struct {
+	SourceID string `json:"sourceId"`
+	Fit      string `json:"fit"`
+}
+
+type PlannedImageSlot struct {
+	GoalID      string             `json:"goalId"`
+	Group       string             `json:"group,omitempty"`
+	Purpose     string             `json:"purpose,omitempty"`
+	Action      string             `json:"action"`
+	SourceID    string             `json:"sourceId,omitempty"`
+	References  []string           `json:"references,omitempty"`
+	Coverage    []PlanningCoverage `json:"coverage,omitempty"`
+	Composition string             `json:"composition,omitempty"`
+	Reason      string             `json:"reason,omitempty"`
+}
+
+func (p ProductImagePlan) ResolvedGoals(basis ProductImagePlanningBasis) []ProductImageGoal {
+	goals := append([]ProductImageGoal(nil), basis.Goals...)
+	for i := range goals {
+		if goals[i].Flexible() {
+			goals[i].Group, goals[i].Purpose = p.Slots[i].Group, p.Slots[i].Purpose
+		}
+	}
+	return goals
+}
+
+// DerivedParameters creates a neutral, no-text configuration for missing
+// slots from a validated flexible plan. The original plan stays the authority.
+func (p ProductImagePlan) DerivedParameters(planDigest string) (agentconfig.DerivedImageParameters, string, error) {
+	params := agentconfig.SetTemplate{Schema: agentconfig.ImageConfigurationSchema, Mode: "standard", Language: "en",
+		Background: "Keep the original product colors and use a neutral background appropriate to the approved image purpose."}
+	for _, slot := range p.GenerationSlots() {
+		if !validSuggestedImagePurpose(slot.Group, slot.Purpose) {
+			return agentconfig.DerivedImageParameters{}, "", ErrValidation
+		}
+		task := agentconfig.ContentTask{ID: slot.GoalID, Purpose: slot.Purpose}
+		if slot.Group == "carousel" {
+			params.Carousel = append(params.Carousel, task)
+		} else {
+			params.Detail = append(params.Detail, task)
+		}
+	}
+	derived := agentconfig.DerivedImageParameters{Version: agentconfig.ProductImageDerivedParametersVersion, PlanDigest: planDigest, Parameters: params}
+	if !derived.Valid() {
+		return agentconfig.DerivedImageParameters{}, "", ErrValidation
+	}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return agentconfig.DerivedImageParameters{}, "", err
+	}
+	digest := sha256.Sum256(raw)
+	return derived, hex.EncodeToString(digest[:]), nil
+}
+
+type ProductImagePlan struct {
+	Version string             `json:"version"`
+	Slots   []PlannedImageSlot `json:"slots"`
+}
+
+func (p ProductImagePlan) GenerationSlots() []PlannedImageSlot {
+	out := make([]PlannedImageSlot, 0, len(p.Slots))
+	for _, slot := range p.Slots {
+		if slot.Action == "generate" {
+			out = append(out, slot)
+		}
+	}
+	return out
+}
+
+func DecodeProductImagePlan(raw []byte, basis ProductImagePlanningBasis) (ProductImagePlan, error) {
+	var plan ProductImagePlan
+	if len(raw) == 0 || len(raw) > MaxProductImagePlanBytes || !basis.Valid() {
+		return plan, ErrValidation
+	}
+	violations, err := strictjson.UnmarshalStrict(raw, &plan, strictjson.DisallowDuplicateFields, strictjson.DisallowUnknownFields)
+	if err != nil || len(violations) != 0 || plan.Version != aicapability.ProductImagePlanningSchemaVersion || len(plan.Slots) != len(basis.Goals) {
+		return ProductImagePlan{}, ErrValidation
+	}
+	used := make(map[string]bool, len(plan.Slots))
+	purposes := make(map[[2]string]bool, len(plan.Slots))
+	detail := false
+	for index, slot := range plan.Slots {
+		goal := basis.Goals[index]
+		if slot.GoalID != goal.ID || !slot.valid(basis.Originals, goal.VariantID) {
+			return ProductImagePlan{}, fmt.Errorf("%w: invalid proposal for image %d", ErrValidation, index+1)
+		}
+		if slot.SourceID != "" && used[slot.SourceID] {
+			return ProductImagePlan{}, fmt.Errorf("%w: repeated delivery source", ErrValidation)
+		}
+		if goal.Flexible() && slot.Action != "check" {
+			key := [2]string{slot.Group, slot.Purpose}
+			if !validSuggestedImagePurpose(slot.Group, slot.Purpose) || purposes[key] || (detail && slot.Group == "carousel") {
+				return ProductImagePlan{}, fmt.Errorf("%w: invalid proposed purpose for image %d", ErrValidation, index+1)
+			}
+			purposes[key] = true
+			detail = slot.Group == "detail"
+		} else if slot.Group != "" || slot.Purpose != "" {
+			return ProductImagePlan{}, ErrValidation
+		}
+		used[slot.SourceID] = true
+	}
+	return plan, nil
+}
+
+func validSuggestedImagePurpose(group, purpose string) bool {
+	return slices.Contains(SuggestedImagePurposes(group), purpose)
+}
+
+// SuggestedImagePurposes lists existing purposes that only need the visible
+// original images. Purposes that require other facts stay in the check path.
+func SuggestedImagePurposes(group string) []string {
+	var allowed []agentconfig.ContentTaskDefinition
+	switch group {
+	case "carousel":
+		allowed = agentconfig.CarouselContentTasks()
+	case "detail":
+		allowed = agentconfig.DetailContentTasks()
+	}
+	purposes := make([]string, 0, len(allowed))
+	for _, task := range allowed {
+		if task.Evidence == "" {
+			purposes = append(purposes, task.Purpose)
+		}
+	}
+	return purposes
+}
+
+func (b ProductImagePlanningBasis) Valid() bool {
+	if len(b.Goals) == 0 || len(b.Goals) > asset.ImageDeliveryBatchMaxFiles || len(b.Originals) == 0 || len(b.Originals) > aicapability.MaximumProductPlanningImages {
+		return false
+	}
+	goalIDs := make(map[string]bool, len(b.Goals))
+	flexible := b.Goals[0].Flexible()
+	for _, goal := range b.Goals {
+		if !agent.ValidID(goal.ID) || goalIDs[goal.ID] || goal.Flexible() != flexible ||
+			(!flexible && (goal.Group != "carousel" && goal.Group != "detail" || !agent.ValidID(goal.Purpose))) ||
+			!agentconfig.ValidSetText(goal.Brief, agentconfig.MaxSetBriefBytes) ||
+			(goal.VariantID != "" && !agent.ValidID(goal.VariantID)) {
+			return false
+		}
+		goalIDs[goal.ID] = true
+	}
+	originalIDs := make(map[string]bool, len(b.Originals))
+	for _, item := range b.Originals {
+		if !agent.ValidID(item.ID) || originalIDs[item.ID] || (item.VariantID != "" && !agent.ValidID(item.VariantID)) {
+			return false
+		}
+		originalIDs[item.ID] = true
+	}
+	return true
+}
+
+func (slot PlannedImageSlot) valid(originals []PlanningOriginal, variant string) bool {
+	allowed := make(map[string]bool, len(originals))
+	for _, original := range originals {
+		if original.VariantID == "" || original.VariantID == variant {
+			allowed[original.ID] = true
+		}
+	}
+	switch slot.Action {
+	case "reuse", "pad":
+		return allowed[slot.SourceID] && len(slot.References) == 0 && len(slot.Coverage) == 0 && slot.Composition == "" && slot.Reason == ""
+	case "check":
+		return slot.SourceID == "" && len(slot.References) == 0 && len(slot.Coverage) == 0 && slot.Composition == "" &&
+			strings.TrimSpace(slot.Reason) != "" && agentconfig.ValidSetText(slot.Reason, 512)
+	case "generate":
+		return slot.SourceID == "" && slot.Reason == "" && strings.TrimSpace(slot.Composition) != "" &&
+			agentconfig.ValidSetText(slot.Composition, agentconfig.MaxSetBriefBytes) && completeMissingEvidence(allowed, slot.Coverage, slot.References)
+	default:
+		return false
+	}
+}
+
+func completeMissingEvidence(allowed map[string]bool, coverage []PlanningCoverage, refs []string) bool {
+	if len(coverage) != len(allowed) || len(refs) == 0 || len(refs) > agentconfig.MaxSetSourceReferences {
+		return false
+	}
+	covered := make(map[string]bool, len(coverage))
+	for _, item := range coverage {
+		if !allowed[item.SourceID] || covered[item.SourceID] || item.Fit != "unsuitable" {
+			return false
+		}
+		covered[item.SourceID] = true
+	}
+	seen := make(map[string]bool, len(refs))
+	for _, id := range refs {
+		if !allowed[id] || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}

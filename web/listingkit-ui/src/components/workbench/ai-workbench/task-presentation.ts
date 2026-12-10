@@ -11,6 +11,11 @@ export const filters: { mode: TaskMode; label: string; href: string }[] = [
 export const taskState: Record<string, string> = { RUNNING: "执行中", WAITING_CONFIRMATION: "待确认", COMPLETED: "已完成", ERROR: "异常", PAUSED: "已暂停" };
 export const projectTaskState: Record<string, string> = { paused: "项目已暂停", stopping: "项目正在停止", stopped: "项目已停止" };
 const reasonText: Record<string, string> = { EXECUTION_MODE_CHANGED:"权限模式或准入已变化，保留原任务并重新确认新运行", START_NOT_CLAIMED: "执行尚未启动，可使用原任务启动", EXECUTION_OUTCOME_UNKNOWN: "执行结果无法确认，不会自动重发模型请求",
+  IMAGE_SOURCE_UNAVAILABLE: "当前无法读取这次任务的商品资料",
+  IMAGE_MATERIALS_NOT_AVAILABLE: "没有符合本次选择的已有图片",
+  IMAGE_AUTONOMOUS_ATTENTION: "补图需要核对",
+  IMAGE_DELIVERY_PENDING: "图片文件仍待核实",
+  IMAGE_DELIVERY_PREVIEW_CHANGED: "原图已经变化，需要重新准备并审核",
   PROJECT_EXECUTION_STOPPED: "原任务保留在这里，无法再启动或继续。",
   EXECUTION_LIMITS_CHANGED: "当前预算不足以启动原任务，请回到会话重新发起。",
   PLANNING_FORMAT_RETIRED: "原方案已失效，请回到会话重新发起。",

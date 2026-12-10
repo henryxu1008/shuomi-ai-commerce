@@ -118,7 +118,14 @@ func NewCatalog(defs []Definition) (*Catalog, error) {
 			}
 			def.PrivateTrialPrice = &price
 		}
-		if !d.ValidFact(id, 64) || strings.HasPrefix(id, "um-") || strings.HasPrefix(id, "pm-") || strings.HasPrefix(id, "pmt-") || strings.HasPrefix(def.ConnectionID, "uc-") {
+		planningScope := def.Scope.Capability == string(aicapability.OperationProductImagePlanning)
+		platformVision := planningScope && def.Text != nil && credential.IsRegisteredConnection(def.ConnectionID) &&
+			def.Text.Profile.ConnectionID == def.ConnectionID && def.MaximumMicropoints > 0 &&
+			def.ConnectionProvider == "openai" && def.Channel == credential.OfficialOpenAIChannel &&
+			def.PrivateTrialPrice == nil
+		planningShapeOnly := planningScope && def.ConnectionID == "" && def.PriceID == "" && def.PrivateTrialPrice == nil
+		if !d.ValidFact(id, 64) || strings.HasPrefix(id, "um-") || strings.HasPrefix(id, "pm-") || strings.HasPrefix(id, "pmt-") ||
+			strings.HasPrefix(def.ConnectionID, "uc-") && !platformVision || planningScope && (!platformVision && !planningShapeOnly || len(c.definitions[def.Scope]) != 0) {
 			return nil, d.ErrInvalid
 		}
 		if c.definitions[def.Scope] == nil {

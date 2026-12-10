@@ -1,0 +1,525 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+)
+
+func (m fullImageModule) handleAutonomousImageTask(c *gin.Context, ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent,
+	source asset.SourceSelection, body deliveryRequestBody, action string, view imageDeliveryTaskView) {
+	r := m.application.autonomous
+	if !r.available() {
+		writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+		return
+	}
+	store := r.app.imageTasks.store
+	review, readErr := store.ReadMixedImageReview(ctx, task)
+	if readErr == nil {
+		if review.Stale {
+			r.handleStaleMixedReview(c, ctx, task, source, review, body, action, view)
+			return
+		}
+		view.Plan.Slots, view.ReviewRecorded = review.Selection.Slots, true
+		view.Progress = "reviewed"
+		if action == "delivery-task-review" && (review.Partial != body.AcceptPartial || !slices.Equal(body.PreviewDigests, mixedPreviewDigests(review.Files))) {
+			writeAIWorkbenchError(c, aiworkbench.ErrIdempotencyConflict)
+			return
+		}
+		if action == "delivery-task-review" || action == "delivery-task-resume" {
+			record, err := r.completeMixedImageReview(ctx, task, review)
+			if err != nil {
+				r.reportMixedReviewError(c, ctx, task, review, err)
+				return
+			}
+			view.Delivery = &record
+		} else if record, err := r.readMixedImageFile(ctx, task, review); err == nil {
+			view.Delivery = &record
+		} else if !errors.Is(err, asset.ErrDeliveryNotFound) {
+			writeDeliveryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, view)
+		return
+	}
+	if !errors.Is(readErr, aiworkbench.ErrNotFound) {
+		writeAIWorkbenchError(c, readErr)
+		return
+	}
+
+	if action == "delivery-start" {
+		r.continueAfterStart(ctx, task, intent)
+	}
+	advance := action == "delivery-task-advance"
+	if _, busy := r.inFlight.Load(task.ID); busy {
+		advance = false
+	}
+	if source.HistoricalSource {
+		view.Progress = "attention"
+		view.NeedsAttention = []string{"商品资料已更新。请从商品详情按新版本重新准备图片。"}
+	} else {
+		view.Progress, view.Plan.Slots, view.NeedsAttention = r.projectAutonomousImages(ctx, task, intent, advance)
+	}
+	if view.Plan.Slots == nil {
+		view.Plan.Slots = []asset.DeliverySlot{}
+	}
+	if action == "delivery-task-resume" {
+		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+		return
+	}
+	if action == "delivery-task-review" {
+		actual := len(view.Plan.Slots)
+		if body.AcceptPartial || actual != intent.Input.Count || len(body.PreviewDigests) != actual || view.Progress != "ready" {
+			writeDeliveryError(c, asset.ErrDeliveryInput)
+			return
+		}
+		selection := asset.DeliverySelection{Source: intent.Input.Source, Slots: view.Plan.Slots, Spec: asset.ImageDeliveryBatchSpec}
+		goals, err := r.mixedReviewGoals(ctx, task, intent)
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		review, err := r.prepareMixedImageReview(ctx, goals, source, selection, body.PreviewDigests, false)
+		if err == nil {
+			review, err = store.BindMixedImageReview(ctx, task, review)
+		}
+		if err != nil {
+			writeDeliveryError(c, err)
+			return
+		}
+		record, err := r.completeMixedImageReview(ctx, task, review)
+		if err != nil {
+			r.reportMixedReviewError(c, ctx, task, review, err)
+			return
+		}
+		view.Progress, view.ReviewRecorded, view.Delivery = "reviewed", true, &record
+	}
+	c.JSON(http.StatusOK, view)
+}
+
+// A stale review can be refreshed only after reading its private file key
+// and any completed Asset approval. A replacement review keeps that file key.
+func (r *autonomousImageRuntime) handleStaleMixedReview(c *gin.Context, ctx context.Context, task aiworkbench.BusinessTask,
+	source asset.SourceSelection, previous workstore.MixedImageReview, body deliveryRequestBody, action string, view imageDeliveryTaskView) {
+	if record, err := r.readMixedImageFile(ctx, task, previous); err == nil {
+		if action == "delivery-task-resume" && (record.State == asset.DeliveryPending || record.State == asset.DeliveryClosing) {
+			record, err = r.resumeMixedImageFile(ctx, record)
+			if err != nil {
+				writeDeliveryError(c, err)
+				return
+			}
+		}
+		view.Progress, view.ReviewRecorded, view.Delivery = "reviewed", true, &record
+		c.JSON(http.StatusOK, view)
+		return
+	} else if !errors.Is(err, asset.ErrDeliveryNotFound) {
+		writeDeliveryError(c, err)
+		return
+	}
+	selection := previous.Selection
+	if previous.Approval != nil {
+		rebound, err := r.reboundMixedImages(ctx, task, previous)
+		if err == nil {
+			selection = rebound
+		} else if !errors.Is(err, asset.ErrApprovedAssetsNotReady) {
+			writeDeliveryError(c, err)
+			return
+		}
+	}
+	view.Progress, view.Plan.Slots = "ready", selection.Slots
+	if previous.Partial {
+		view.Progress = "attention"
+	}
+	view.NeedsAttention = []string{"文件预览已变化，请核对当前图片后重新确认。"}
+	if action == "delivery-task-review" {
+		intent, _, err := aiworkbench.DecodeImageTaskIntent(task.ExecutionRequest)
+		if err != nil || intent.Autonomous == nil || body.AcceptPartial != previous.Partial || len(body.PreviewDigests) != len(selection.Slots) {
+			writeDeliveryError(c, asset.ErrDeliveryInput)
+			return
+		}
+		goals, err := r.mixedReviewGoals(ctx, task, intent)
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		review, err := r.prepareMixedImageReview(ctx, goals, source, selection, body.PreviewDigests, previous.Partial)
+		if err != nil {
+			writeDeliveryError(c, err)
+			return
+		}
+		if review.Approval != nil && previous.Approval != nil {
+			review.Approval.ActionID = previous.Approval.ActionID
+			preview, err := r.app.selections.Preview(ctx, *review.Approval)
+			if err != nil {
+				writeDeliveryError(c, err)
+				return
+			}
+			review.Approval.SelectionDigest = preview.Digest
+		}
+		review.ActionKey, review.FileActionID = previous.ActionKey, previous.FileActionID
+		review, err = r.app.imageTasks.store.BindMixedImageReview(ctx, task, review)
+		if err != nil {
+			writeDeliveryError(c, err)
+			return
+		}
+		record, err := r.completeMixedImageReview(ctx, task, review)
+		if err != nil {
+			r.reportMixedReviewError(c, ctx, task, review, err)
+			return
+		}
+		view.Progress, view.ReviewRecorded, view.Delivery = "reviewed", true, &record
+	}
+	c.JSON(http.StatusOK, view)
+}
+
+func (r *autonomousImageRuntime) reportMixedReviewError(c *gin.Context, ctx context.Context, task aiworkbench.BusinessTask, review workstore.MixedImageReview, err error) {
+	stale := errors.Is(err, asset.ErrDeliveryPreviewChanged)
+	if errors.Is(err, asset.ErrApprovalConflict) && review.Approval != nil {
+		_, readErr := r.app.approvals.ReadApprovalCommit(ctx, task.Scope.OrganizationID, review.Approval.ActionID)
+		stale = errors.Is(readErr, asset.ErrApprovedAssetsNotReady)
+	}
+	if stale {
+		_, fileErr := r.app.delivery.Status(ctx, review.Selection.Source, review.FileActionID)
+		if errors.Is(fileErr, asset.ErrDeliveryNotFound) {
+			_ = r.app.imageTasks.store.FinishTaskAction(ctx, task.Scope, review.ActionKey, aiworkbench.TaskActionFailed, "REVISION_MISMATCH")
+			err = asset.ErrDeliveryPreviewChanged
+		}
+	}
+	writeDeliveryError(c, err)
+}
+
+func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, advance bool) (string, []asset.DeliverySlot, []string) {
+	store := r.app.imageTasks.store
+	receipt, err := store.ReadImagePlanningReceipt(ctx, task)
+	if errors.Is(err, aiworkbench.ErrNotFound) && advance {
+		modelErr := r.runPlanning(ctx, task, intent)
+		if modelErr != nil && !errors.Is(modelErr, governed.ErrOutcomeUnknown) {
+			return "attention", nil, []string{"无法完成原图判断，请检查商品资料或任务预算。"}
+		}
+		receipt, err = store.ReadImagePlanningReceipt(ctx, task)
+	}
+	if err != nil {
+		if r.planningStopped(ctx, task, intent) {
+			return "attention", nil, []string{"本次原图判断已停止，未安排补图。"}
+		}
+		return "planning", nil, nil
+	}
+	plan, err := imageagent.DecodeProductImagePlan([]byte(receipt.Output), receipt.Basis)
+	if err != nil {
+		return "attention", nil, []string{"无法核对图片方案。"}
+	}
+	spent, err := r.settledPlanning(ctx, task, intent, receipt)
+	if err != nil {
+		if r.planningStopped(ctx, task, intent) {
+			return "attention", nil, []string{"原图判断的费用尚待核实，补图未开始。"}
+		}
+		return "planning", nil, nil
+	}
+	var run imageagent.RunProjection
+	var missing []string
+	if len(plan.GenerationSlots()) > 0 {
+		if advance {
+			run, err = r.startMissingImages(ctx, task, intent, receipt, spent)
+		} else {
+			run, err = r.app.service.GetPreparedImageSet(ctx, imageagent.ImageSourceContextKind(intent.Input.Source.ContextKind), intent.Input.Source.ItemID, intent.Autonomous.GenerationKey)
+		}
+		if err != nil && !errors.Is(err, imageagent.ErrRunNotFound) {
+			missing = append(missing, "补图未完成，请检查任务授权、预算或图片渠道。")
+		}
+	}
+	slots, unresolved := autonomousReviewSlots(plan, run, task.ID)
+	missing = append(missing, unresolved...)
+	switch {
+	case len(missing) != 0:
+		return "attention", slots, missing
+	case len(slots) == intent.Input.Count:
+		return "ready", slots, nil
+	default:
+		return "generating", slots, nil
+	}
+}
+
+func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunProjection, taskID string) ([]asset.DeliverySlot, []string) {
+	slots := make([]asset.DeliverySlot, 0, len(plan.Slots))
+	var messages []string
+	candidates := make(map[string]asset.ImageSetChoice)
+	closed := imageagent.ImageSetClosedRunStatus(run.Run.Status)
+	if run.Plan.Set != nil && run.Plan.Set.Autonomous != nil && run.Plan.Set.Autonomous.TaskID == taskID {
+		if digest, err := imageagent.ImageSetCandidateResultDigest(run); err == nil && digest == run.ResultDigest {
+			for _, item := range run.Slots {
+				if item.Slot.Status == imageagent.SlotStatusAccepted {
+					candidates[item.Slot.ID] = asset.ImageSetChoice{Kind: "generated", RunID: run.Run.ID, SlotID: item.Slot.ID,
+						Attempt: item.Attempt, AssetID: item.Candidates[0].AssetID, PlanRevision: run.Plan.Revision, ResultDigest: digest}
+				}
+			}
+		}
+	}
+	for _, slot := range plan.Slots {
+		switch slot.Action {
+		case "reuse", "pad":
+			slots = append(slots, asset.DeliverySlot{Material: asset.DeliveryMaterial{SourceID: slot.SourceID},
+				Edit: asset.DeliveryEdit{Operation: asset.DeliveryPad}})
+		case "generate":
+			if candidate, ok := candidates[slot.GoalID]; ok {
+				slots = append(slots, asset.DeliverySlot{Material: asset.DeliveryMaterial{Candidate: &candidate}, Edit: asset.DeliveryEdit{Operation: asset.DeliveryDirect}})
+			} else if closed {
+				messages = append(messages, "有一张补图尚未达到可审核状态。")
+			}
+		case "check":
+			messages = append(messages, slot.Reason)
+		}
+	}
+	return slots, messages
+}
+
+func mixedPreviewDigests(files []asset.DeliveryFile) []string {
+	out := make([]string, 0, len(files))
+	for _, file := range files {
+		out = append(out, file.PreviewDigest)
+	}
+	return out
+}
+
+func (r *autonomousImageRuntime) mixedReviewGoals(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent) ([]imageagent.ProductImageGoal, error) {
+	if intent.Style != nil {
+		return intent.Autonomous.Goals, nil
+	}
+	receipt, err := r.app.imageTasks.store.ReadImagePlanningReceipt(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := imageagent.DecodeProductImagePlan([]byte(receipt.Output), receipt.Basis)
+	if err != nil {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	return plan.ResolvedGoals(receipt.Basis), nil
+}
+
+func (r *autonomousImageRuntime) prepareMixedImageReview(ctx context.Context, goals []imageagent.ProductImageGoal, source asset.SourceSelection,
+	selection asset.DeliverySelection, previews []string, partial bool) (workstore.MixedImageReview, error) {
+	file, err := uuid.NewRandom()
+	if err != nil {
+		return workstore.MixedImageReview{}, err
+	}
+	review := workstore.MixedImageReview{Selection: selection, FileActionID: file.String(), Partial: partial}
+	for i := range selection.Slots {
+		transformed, err := r.app.delivery.Preview(ctx, selection, i)
+		if err != nil {
+			return workstore.MixedImageReview{}, err
+		}
+		if transformed.File.PreviewDigest != previews[i] {
+			return workstore.MixedImageReview{}, asset.ErrDeliveryPreviewChanged
+		}
+		review.Files = append(review.Files, transformed.File)
+	}
+	command, err := r.mixedImageApproval(ctx, goals, source, selection)
+	if err != nil {
+		return workstore.MixedImageReview{}, err
+	}
+	review.Approval = command
+	return review, nil
+}
+
+func (r *autonomousImageRuntime) mixedImageApproval(ctx context.Context, goals []imageagent.ProductImageGoal, source asset.SourceSelection, selection asset.DeliverySelection) (*asset.ImageSetCommand, error) {
+	var generated []asset.ImageSetChoice
+	var binding asset.ImageSetResultBinding
+	for _, slot := range selection.Slots {
+		if c := slot.Material.Candidate; c != nil {
+			generated = append(generated, *c)
+			binding = asset.ImageSetResultBinding{RunID: c.RunID, PlanRevision: c.PlanRevision, ResultDigest: c.ResultDigest}
+		}
+	}
+	if len(generated) == 0 {
+		return nil, nil
+	}
+	scope := asset.InventoryScope{TenantID: source.TenantID, ProductKey: source.ProductKey, TargetPlatform: "product", SourceSnapshotVersion: source.EffectiveCatalogVersion}
+	inventory, err := r.app.inventories.ReadImageSetInventory(ctx, scope)
+	if err != nil || inventory.Scope != scope {
+		return nil, asset.ErrApprovalConflict
+	}
+	approval, err := uuid.NewRandom()
+	if err != nil {
+		return nil, err
+	}
+	command := &asset.ImageSetCommand{ActionID: approval.String(), Source: selection.Source,
+		ApprovingResult: binding, ExpectedHead: inventory.Head}
+	positions := make(map[string]int)
+	groups := make(map[string]string, len(goals))
+	for _, goal := range goals {
+		groups[goal.ID] = goal.Group
+	}
+	for _, previous := range inventory.Assets {
+		if previous.Presentation == nil || inventory.ApprovalActionID == "" {
+			return nil, asset.ErrApprovalConflict
+		}
+		group := previous.Presentation.Group
+		positions[group] = max(positions[group], previous.Presentation.Order)
+		command.Choices = append(command.Choices, asset.ImageSetChoice{Kind: "approved", ApprovalActionID: inventory.ApprovalActionID,
+			AssetID: previous.ID, Presentation: *previous.Presentation, OfficialPlacement: previous.OfficialPlacement})
+	}
+	for _, candidate := range generated {
+		group := groups[candidate.SlotID]
+		if group == "" {
+			return nil, asset.ErrApprovalConflict
+		}
+		positions[group]++
+		candidate.Presentation = asset.ImagePresentation{Group: group, Order: positions[group]}
+		command.Choices = append(command.Choices, candidate)
+	}
+	preview, err := r.app.selections.Preview(ctx, *command)
+	if err != nil {
+		return nil, err
+	}
+	command.SelectionDigest = preview.Digest
+	return command, nil
+}
+
+func (r *autonomousImageRuntime) completeMixedImageReview(ctx context.Context, task aiworkbench.BusinessTask, review workstore.MixedImageReview) (asset.DeliveryRecord, error) {
+	if record, err := r.readMixedImageFile(ctx, task, review); err == nil {
+		if record.State != asset.DeliveryPending && record.State != asset.DeliveryClosing {
+			return record, nil
+		}
+		return r.resumeMixedImageFile(ctx, record)
+	} else if !errors.Is(err, asset.ErrDeliveryNotFound) {
+		return asset.DeliveryRecord{}, err
+	}
+	selection, err := r.reboundMixedImages(ctx, task, review)
+	if errors.Is(err, asset.ErrApprovedAssetsNotReady) && review.Approval != nil {
+		if _, writeErr := r.app.selections.Select(ctx, *review.Approval); writeErr != nil && !errors.Is(writeErr, asset.ErrApprovalConflict) {
+			return asset.DeliveryRecord{}, writeErr
+		}
+		selection, err = r.reboundMixedImages(ctx, task, review)
+		if errors.Is(err, asset.ErrApprovedAssetsNotReady) {
+			return asset.DeliveryRecord{}, asset.ErrApprovalConflict
+		}
+	}
+	if err != nil {
+		return asset.DeliveryRecord{}, err
+	}
+	var digests []string
+	for i := range selection.Slots {
+		preview, err := r.app.delivery.Preview(ctx, selection, i)
+		if err != nil {
+			return asset.DeliveryRecord{}, err
+		}
+		if !sameReviewedImageBytes(preview.File, review.Files[i]) {
+			return asset.DeliveryRecord{}, asset.ErrDeliveryPreviewChanged
+		}
+		digests = append(digests, preview.File.PreviewDigest)
+	}
+	return r.app.delivery.Confirm(ctx, asset.DeliveryConfirm{ActionID: review.FileActionID, Selection: selection, PreviewDigests: digests})
+}
+
+func (r *autonomousImageRuntime) readMixedImageFile(ctx context.Context, task aiworkbench.BusinessTask, review workstore.MixedImageReview) (asset.DeliveryRecord, error) {
+	record, err := r.app.delivery.Status(ctx, review.Selection.Source, review.FileActionID)
+	if err != nil {
+		return asset.DeliveryRecord{}, err
+	}
+	for {
+		if r.fileMatchesMixedReview(ctx, task, record, review) {
+			return record, nil
+		}
+		if review.Revision <= 1 {
+			return asset.DeliveryRecord{}, asset.ErrApprovalConflict
+		}
+		older, err := r.app.imageTasks.store.ReadMixedImageReviewBefore(ctx, task, review.Revision)
+		if err != nil || older.FileActionID != record.ActionID || older.Revision >= review.Revision {
+			return asset.DeliveryRecord{}, asset.ErrApprovalConflict
+		}
+		review = older
+	}
+}
+
+func (r *autonomousImageRuntime) resumeMixedImageFile(ctx context.Context, record asset.DeliveryRecord) (asset.DeliveryRecord, error) {
+	return r.app.delivery.Confirm(ctx, asset.DeliveryConfirm{ActionID: record.ActionID, Selection: record.Selection,
+		PreviewDigests: mixedPreviewDigests(record.Manifest.Files)})
+}
+
+func (r *autonomousImageRuntime) fileMatchesMixedReview(ctx context.Context, task aiworkbench.BusinessTask, record asset.DeliveryRecord, review workstore.MixedImageReview) bool {
+	selection, err := r.reboundMixedImages(ctx, task, review)
+	if err != nil || len(record.Manifest.Files) != len(review.Files) || !record.MatchesConfirmation(asset.DeliveryConfirm{
+		ActionID: review.FileActionID, Selection: selection, PreviewDigests: mixedPreviewDigests(record.Manifest.Files)}) {
+		return false
+	}
+	for i, file := range review.Files {
+		if !sameReviewedImageBytes(record.Manifest.Files[i], file) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameReviewedImageBytes(left, right asset.DeliveryFile) bool {
+	return left.InputSHA256 == right.InputSHA256 && left.OutputSHA256 == right.OutputSHA256 && left.Bytes == right.Bytes
+}
+
+func (r *autonomousImageRuntime) reboundMixedImages(ctx context.Context, task aiworkbench.BusinessTask, review workstore.MixedImageReview) (asset.DeliverySelection, error) {
+	selection := review.Selection
+	if review.Approval == nil {
+		return selection, nil
+	}
+	commit, err := r.app.approvals.ReadApprovalCommit(ctx, task.Scope.OrganizationID, review.Approval.ActionID)
+	if err != nil {
+		return asset.DeliverySelection{}, err
+	}
+	if commit.TenantID != task.Scope.OrganizationID || commit.ProductKey != task.ProductKey || commit.ActionID != review.Approval.ActionID {
+		return asset.DeliverySelection{}, asset.ErrApprovalConflict
+	}
+	winner, err := mixedImageApprovalWinner(review, commit, func(revision int64) (workstore.MixedImageReview, error) {
+		return r.app.imageTasks.store.ReadMixedImageReviewBefore(ctx, task, revision)
+	})
+	if err != nil {
+		return asset.DeliverySelection{}, err
+	}
+	command := *winner.Approval
+	selection.Slots = slices.Clone(selection.Slots)
+	for i, slot := range selection.Slots {
+		candidate := slot.Material.Candidate
+		if candidate == nil {
+			continue
+		}
+		index := slices.IndexFunc(command.Choices, func(choice asset.ImageSetChoice) bool {
+			return choice.Kind == "generated" && choice.RunID == candidate.RunID && choice.SlotID == candidate.SlotID &&
+				choice.PlanRevision == candidate.PlanRevision && choice.Attempt == candidate.Attempt && choice.AssetID == candidate.AssetID && choice.ResultDigest == candidate.ResultDigest
+		})
+		if index < 0 {
+			return asset.DeliverySelection{}, asset.ErrApprovalConflict
+		}
+		saved := commit.Assets[index]
+		if saved.RunID != candidate.RunID || saved.SlotID != candidate.SlotID || saved.PlanRevision != candidate.PlanRevision || saved.Attempt != candidate.Attempt || saved.GenerationEvidence == nil {
+			return asset.DeliverySelection{}, asset.ErrApprovalConflict
+		}
+		selection.Slots[i].Material = asset.DeliveryMaterial{ApprovalActionID: commit.ActionID, AssetID: saved.ID}
+	}
+	return selection, nil
+}
+
+func mixedImageApprovalWinner(review workstore.MixedImageReview, commit asset.ApprovalCommit,
+	older func(int64) (workstore.MixedImageReview, error)) (workstore.MixedImageReview, error) {
+	for {
+		command := review.Approval
+		if command != nil && commit.ImageSet != nil && commit.ActionID == command.ActionID &&
+			commit.ImageSet.Digest == command.SelectionDigest && commit.ImageSet.RequestDigest == asset.ImageSetRequestDigest(*command) &&
+			len(commit.Assets) == len(command.Choices) {
+			return review, nil
+		}
+		if review.Revision <= 1 {
+			break
+		}
+		prior, err := older(review.Revision)
+		if err != nil || prior.FileActionID != review.FileActionID || prior.Revision >= review.Revision {
+			break
+		}
+		review = prior
+	}
+	return workstore.MixedImageReview{}, asset.ErrApprovalConflict
+}

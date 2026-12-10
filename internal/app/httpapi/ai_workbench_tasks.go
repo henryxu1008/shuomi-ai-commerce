@@ -21,6 +21,8 @@ import (
 )
 
 type workbenchTaskView struct {
+	ImageSourceKind            string                     `json:"imageSourceKind,omitempty"`
+	ImageSource                *deliverySourceBody        `json:"imageSource,omitempty"`
 	EstimatedUsage             *workbenchEstimatedUsage   `json:"estimatedUsage,omitempty"`
 	HistoryUnavailable         bool                       `json:"-"`
 	SelectedStoreName          *string                    `json:"selectedStoreName,omitempty"`
@@ -103,6 +105,9 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 	if !ok || identity.TenantID != scope.OrganizationID || identity.UserID != scope.ActorID || task.Scope != scope {
 		return workbenchTaskView{}, aiworkbench.ErrNotFound
+	}
+	if task.Kind == aiworkbench.ImageTaskKind {
+		return a.imageDeliveryTaskView(ctx, scope, task)
 	}
 	if !task.WorkbenchContextRef.Absent() {
 		f, err := a.authorizedFrozenScope(ctx, scope, task.WorkbenchContextRef, false)
@@ -359,6 +364,10 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 	task, err := a.store.GetTask(ctx, scope, id)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
+		return
+	}
+	if task.Kind == aiworkbench.ImageTaskKind {
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
 	i, ok := authidentity.AuthenticatedIdentityFromContext(ctx)

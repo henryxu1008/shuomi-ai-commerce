@@ -14,6 +14,7 @@ import (
 
 type modeBoundImageContexts struct {
 	imageagent.ImageSetContextReader
+	autonomous *autonomousImageRuntime
 	asset.ImageSetInventoryReader
 	source               imageagent.ImageSetSourceGuard
 	configuration        *configstore.Store
@@ -36,6 +37,10 @@ func (c modeBoundImageContexts) AuthorizeImageSetSource(ctx context.Context, ide
 	}
 	_, err := checkImageGenerationMode(ctx, c.configuration, identity, p, true)
 	return err
+}
+
+func (c modeBoundImageContexts) AuthorizeAutonomousImageRun(ctx context.Context, id imageagent.ExecutionIdentity, p imageagent.RunProjection) error {
+	return c.autonomous.AuthorizeAutonomousImageRun(ctx, id, p)
 }
 
 func (c modeBoundImageContexts) ReadManagedImageSetSource(ctx context.Context, input imageagent.SlotExecutionInput, asset imageagent.AuthorizedAsset) ([]byte, error) {

@@ -30,6 +30,7 @@ type ProductAgentConfig struct {
 	DiagnosisTextPolicies    map[string]governed.RoutePolicy `json:"diagnosisTextPolicies,omitempty"`
 	ResearchTextPolicies     map[string]governed.RoutePolicy `json:"researchTextPolicies,omitempty"`
 	SelectionTextPolicies    map[string]governed.RoutePolicy `json:"selectionTextPolicies,omitempty"`
+	ImagePlanningPolicies    map[string]governed.RoutePolicy `json:"imagePlanningPolicies,omitempty"`
 	ImageAnalysisPolicies    map[string]governed.RoutePolicy `json:"imageAnalysisPolicies,omitempty"`
 	OwnIntakePolicies        map[string]governed.RoutePolicy `json:"ownIntakePolicies,omitempty"`
 	Currency                 string                          `json:"currency"`
@@ -75,7 +76,7 @@ func (p *ProductAgentConfig) validate(cfg *Config) error {
 			return errors.New("content-title-only requires the prepared Run and Review runtime identities")
 		}
 		if p.AssetDatabase != (DatabaseConfig{}) || len(p.ContentTextPolicies) == 0 || len(p.TextPolicies) != 0 ||
-			len(p.MaterialsTextPolicies) != 0 || len(p.ResearchTextPolicies) != 0 || len(p.SelectionTextPolicies) != 0 || len(p.DiagnosisTextPolicies) != 0 || len(p.ImageAnalysisPolicies) != 0 || len(p.OwnIntakePolicies) != 0 ||
+			len(p.MaterialsTextPolicies) != 0 || len(p.ResearchTextPolicies) != 0 || len(p.SelectionTextPolicies) != 0 || len(p.DiagnosisTextPolicies) != 0 || len(p.ImageAnalysisPolicies) != 0 || len(p.ImagePlanningPolicies) != 0 || len(p.OwnIntakePolicies) != 0 ||
 			p.ContentTitleOnly && cfg.AIWorkbench != nil && (len(cfg.AIWorkbench.PlanningTextPolicies) != 0 || cfg.AIWorkbench.Enabled && !cfg.AIWorkbench.ConversationOnly) {
 			return errors.New("content-title-only requires only content policies and no Asset or Chat execution")
 		}
@@ -101,7 +102,7 @@ func (p *ProductAgentConfig) validate(cfg *Config) error {
 }
 
 func (p *ProductAgentConfig) hasPolicies() bool {
-	return len(p.TextPolicies)+len(p.ContentTextPolicies)+len(p.MaterialsTextPolicies)+len(p.ResearchTextPolicies)+len(p.SelectionTextPolicies)+len(p.DiagnosisTextPolicies)+len(p.ImageAnalysisPolicies)+len(p.OwnIntakePolicies) > 0
+	return len(p.TextPolicies)+len(p.ContentTextPolicies)+len(p.MaterialsTextPolicies)+len(p.ResearchTextPolicies)+len(p.SelectionTextPolicies)+len(p.DiagnosisTextPolicies)+len(p.ImageAnalysisPolicies)+len(p.ImagePlanningPolicies)+len(p.OwnIntakePolicies) > 0
 }
 
 // Configuration metadata remains bounded even when no executor is assembled.
@@ -128,7 +129,7 @@ func (p *ProductAgentConfig) validatePolicyMetadata() error {
 	if p.ContentOnly && p.ContentTitleOnly {
 		return errors.New("contentOnly and contentTitleOnly are mutually exclusive")
 	}
-	if (p.ContentOnly || p.ContentTitleOnly) && (len(p.ContentTextPolicies) == 0 || len(p.TextPolicies)+len(p.MaterialsTextPolicies)+len(p.ResearchTextPolicies)+len(p.SelectionTextPolicies)+len(p.DiagnosisTextPolicies)+len(p.ImageAnalysisPolicies)+len(p.OwnIntakePolicies) != 0) {
+	if (p.ContentOnly || p.ContentTitleOnly) && (len(p.ContentTextPolicies) == 0 || len(p.TextPolicies)+len(p.MaterialsTextPolicies)+len(p.ResearchTextPolicies)+len(p.SelectionTextPolicies)+len(p.DiagnosisTextPolicies)+len(p.ImageAnalysisPolicies)+len(p.ImagePlanningPolicies)+len(p.OwnIntakePolicies) != 0) {
 		return errors.New("content-only metadata requires only content policies")
 	}
 	if !p.Limits().Valid() || p.RuntimeSeconds > 120 || p.RuntimeSeconds < 1 || p.Steps > 16 || p.ModelCalls > 8 {
@@ -144,7 +145,7 @@ func (p *ProductAgentConfig) validatePolicyMetadata() error {
 		}
 		seen[id] = true
 	}
-	if len(p.TextPolicies)+len(p.ContentTextPolicies)+len(p.MaterialsTextPolicies)+len(p.ResearchTextPolicies)+len(p.SelectionTextPolicies)+len(p.DiagnosisTextPolicies)+len(p.ImageAnalysisPolicies)+len(p.OwnIntakePolicies) == 0 || len(p.TextPolicies) > len(seen) {
+	if len(p.TextPolicies)+len(p.ContentTextPolicies)+len(p.MaterialsTextPolicies)+len(p.ResearchTextPolicies)+len(p.SelectionTextPolicies)+len(p.DiagnosisTextPolicies)+len(p.ImageAnalysisPolicies)+len(p.ImagePlanningPolicies)+len(p.OwnIntakePolicies) == 0 || len(p.TextPolicies) > len(seen) {
 		return errors.New("product agent text policies invalid")
 	}
 	for organizationID, policy := range p.TextPolicies {
@@ -213,6 +214,13 @@ func (p *ProductAgentConfig) validatePolicyMetadata() error {
 		cost, err := profile.MaximumCost()
 		if !seen[org] || profile.PromptVersion != agentconfig.DiagnosisPromptVersion || profile.OutputSchemaVersion != agentconfig.DiagnosisActionVersion || profile.Currency != p.Currency || !governed.ValidRouteShape(profile, aicapability.OperationShopDiagnosisDecision) || err != nil || profile.MaximumCompletionTokens > p.Tokens/2 || profile.MaximumPromptTokens > p.Tokens/2-profile.MaximumCompletionTokens || cost > p.CostMicros/2 {
 			return errors.New("product diagnosis text policy invalid")
+		}
+	}
+	for org, policy := range p.ImagePlanningPolicies {
+		profile := policy.ShapeProfile()
+		if !seen[org] || !profile.ProductImagePlanningProfileShape() || profile.Currency != p.Currency ||
+			profile.MaximumPromptTokens > p.Tokens-profile.MaximumCompletionTokens {
+			return errors.New("product image planning policy outside current consumer admission")
 		}
 	}
 	if len(p.ImageAnalysisPolicies) > len(seen) {
