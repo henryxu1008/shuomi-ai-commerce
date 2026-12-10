@@ -607,6 +607,13 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const verificationConfirmationOnly = newest?.contentVerificationConfirmationOnly === true;
   const isPrivateConfirmation = (proposalId: string) => verificationConfirmationOnly || detail.data?.pages.some(page =>
     page.proposals.some(p => p.id === proposalId && Boolean(p.contentVerificationState)));
+  // The conversation read owns this join. Never infer a message from title text or recency.
+  const proposalSource = activeProposal?.detailsAvailable && !isPrivateConfirmation(activeProposal.id) &&
+    newest?.proposals.filter(proposal=>proposal.sourceSequence===activeProposal.sourceSequence).length===1
+    ? messages.filter(message=>message.Sequence===activeProposal.sourceSequence)
+    : [];
+  const proposalSourceMessageId = proposalSource.length===1 && proposalSource[0].Author==="USER" &&
+    proposalSource[0].ConversationID===id ? proposalSource[0].ID : undefined;
   const pendingConfirmationId = projectAvailable ? Object.keys(confirmReceipts).find(proposalId =>
     confirmReceipts[proposalId]?.pending && !isPrivateConfirmation(proposalId) &&
     (proposalId !== activeProposal?.id || !activeProposal.confirmedTaskId)) : undefined;
@@ -1136,6 +1143,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   if (detail.isError || !current) return <ConsoleState kind="error" title="会话不可用">{errorText(detail.error)} <Button variant="outline" onClick={() => void detail.refetch()}>重试</Button></ConsoleState>;
   if (newest?.scopeUnavailable) return <ConsoleState kind="unavailable" title="工作范围暂不可读"><Button variant="outline" onClick={()=>void detail.refetch()}>重新读取</Button></ConsoleState>;
   if (messageRecoveryError) return <ConsoleState kind="error" title="消息恢复不可用">{messageRecoveryError}</ConsoleState>;
+  const activeProposalCard = activeProposal ? <ProposalCard proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
+      disabled={pending || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
+      recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
+      confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)} independentAttempted={independentAttempt === activeProposal.id}
+      onConfirm={() => void (activeProposal.contentVerificationState === "one_shot_ready" ? confirmIndependentQuote(activeProposal) : confirm(activeProposal.id))} /> : null;
   return <div className={styles.detail} data-authoring={showAuthoring || undefined}>
     <ChatViewNavigation mode="detail" />
     <Card className={styles.conversationHeader}><div className={styles.conversationIdentity}><h2>{current.Title || "未命名会话"}</h2><div className={styles.tags}>{current.Favorite ? <Badge variant="neutral">已收藏</Badge> : null}{current.Archived ? <Badge variant="neutral">已归档</Badge> : null}<span>当前企业：{execution.effectiveOrganization?.name || "当前企业"}</span><span>{current.businessScope?.kind === "general" ? "通用业务" : current.businessScope?.kind === "project" ? "项目工作范围" : current.businessScope?.kind === "store" ? "店铺工作范围" : "未记录工作范围"}</span></div></div><div className={styles.toolbar}>
@@ -1175,10 +1187,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <p>当前仅供核对，尚未发送或预留点数。</p>
     </Card> : null}
     <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} aria-label="会话消息">{messages.length ? messages.map(item => <Card key={item.ID} id={productHistoryFirstMessage?.ID === item.ID ? "product-history-start" : undefined} className={item.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
-      <small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}</small>{item.kind!=="AGENT_SKILL_REF"?item.textSkillVersion ? <div className={styles.textSkillReply}>
+      <small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}</small>{item.kind!=="AGENT_SKILL_REF" ? item.Author==="ASSISTANT" && (item.kind===undefined || item.kind==="TEXT") ? <div className={styles.markdownReply}>
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed
           components={{table: ({children}) => <Table>{children}</Table>}}>{item.Content}</Markdown>
       </div> : <p>{item.Content}</p>:null}
+      {proposalSourceMessageId === item.ID ? activeProposalCard : null}
       {latestFailure?.messageId === item.ID && <p role="status">{textFailureMessage(latestFailure.feedback, false)}</p>}
       {Boolean(item.imageCount)&&<div className="flex flex-wrap gap-2" aria-label="消息图片">
         {Array.from({length:item.imageCount??0},(_,index)=><ChatHistoryImage key={index} scope={scope} conversation={id} message={item.ID} index={index}/>)}
@@ -1200,11 +1213,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {canUse && !current.Archived && current.businessScope?.kind === "general" && !current.businessScope.trialQuoteOnly ? <Button variant="outline" disabled={!overviewReady||overviewBusy} onClick={()=>void explicitStoreOverview()}>{overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"查看全部可见店铺概况"}</Button> : null}
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}
     {current.businessScope && current.businessScope.kind !== "general" ? <p>查看当前企业所有可见店铺，请进入通用业务会话。<Link href="/workbench/ai/chat/new">新建通用会话</Link></p> : null}
-    {activeProposal ? <ProposalCard proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
-      disabled={pending || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
-      recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
-      confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)} independentAttempted={independentAttempt === activeProposal.id}
-      onConfirm={() => void (activeProposal.contentVerificationState === "one_shot_ready" ? confirmIndependentQuote(activeProposal) : confirm(activeProposal.id))} /> : null}
+    {!proposalSourceMessageId ? activeProposalCard : null}
     {planningUsage ? <p role="status">本次方案已用 {planningUsage.tokens.toLocaleString("zh-CN")} Token，扣除 {formatMicropoints(planningUsage.chargedMicropoints)} AI 点。</p> : null}
 
     {projectTask && activeProposal && !activeProposal.confirmedTaskId && !awaitingConfirm && draftHydrated && hasUnsentDraft ? <p role="status">有新的需求草稿，请先生成新方案。</p> : null}
