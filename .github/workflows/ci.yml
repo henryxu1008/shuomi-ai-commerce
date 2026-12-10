@@ -256,7 +256,7 @@ jobs:
     needs: changes
     if: ${{ github.event_name == 'push' || needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
-    container: &frontend-container
+    container:
       image: mcr.microsoft.com/playwright:v1.62.1-noble@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
       options: --user 1001
     defaults: &frontend-defaults
@@ -286,8 +286,7 @@ jobs:
         name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - &frontend-chromium
-        name: Verify preinstalled Playwright Chromium
+      - name: Verify preinstalled Playwright Chromium
         run: |
           node <<'NODE'
           const fs = require("node:fs");
@@ -326,14 +325,20 @@ jobs:
     needs: changes
     if: ${{ github.event_name == 'push' || needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
-    container: *frontend-container
     defaults: *frontend-defaults
     steps:
       - *frontend-checkout
       - *frontend-pnpm
       - *frontend-node
       - *frontend-install
-      - *frontend-chromium
+
+      - name: Verify Node.js version
+        run: |
+          node <<'NODE'
+          if (process.versions.node.split(".")[0] !== process.env.NODE_VERSION) {
+            throw new Error(`Expected Node ${process.env.NODE_VERSION}, got ${process.version}`);
+          }
+          NODE
 
       - name: Run tests
         run: pnpm test

@@ -331,7 +331,8 @@ test("frontend uses the pinned browser image and rejects a Playwright version mi
     assert.match(job, /^    needs: changes$/m);
     assert.match(job, /needs\.changes\.outputs\.frontend == 'true'/);
   }
-  assert.match(vitest, /^    container: \*frontend-container$/m);
+  assert.match(vitest, /^    runs-on: ubuntu-latest$/m);
+  assert.doesNotMatch(vitest, /^    container:/m);
   assert.match(vitest, /^    defaults: \*frontend-defaults$/m);
   assert.match(vitest, /^        run: pnpm test$/m);
   assert.doesNotMatch(frontend, /^        run: pnpm test$/m);
