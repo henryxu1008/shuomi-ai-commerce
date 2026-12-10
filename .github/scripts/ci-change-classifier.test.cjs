@@ -441,6 +441,21 @@ test("the actual main push gate keeps all existing push jobs required", () => {
   }
 });
 
+test("backend caches only the pinned lint binary and always runs dependency boundary lint", () => {
+  const { workflow } = requiredGate();
+  const backend = workflow.slice(workflow.indexOf("\n  backend:\n"), workflow.indexOf("\n  backend-race:\n"));
+  assert.match(backend, /- name: Set up Go\n        id: backend-go\n        uses: actions\/setup-go@v5/);
+  const cache = backend.match(/- name: Cache golangci-lint binary\n([\s\S]+?)\n\n/);
+  assert.ok(cache);
+  assert.match(cache[1], /^        id: golangci-lint-cache$/m);
+  assert.match(cache[1], /^        uses: actions\/cache@[0-9a-f]{40}(?: .*)?$/m);
+  assert.match(cache[1], /^          path: \$\{\{ runner\.temp \}\}\/bin\/golangci-lint$/m);
+  assert.match(cache[1], /^          key: golangci-lint-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ steps\.backend-go\.outputs\.go-version \}\}-\$\{\{ hashFiles\('tools\/go\.mod', 'tools\/go\.sum'\) \}\}$/m);
+  assert.doesNotMatch(cache[1], /restore-keys:/);
+  assert.match(backend, /- name: Install golangci-lint\n        if: steps\.golangci-lint-cache\.outputs\.cache-hit != 'true'\n        env:\n          GOBIN: \$\{\{ runner\.temp \}\}\/bin\n        run: go -C tools install github\.com\/golangci\/golangci-lint\/cmd\/golangci-lint/);
+  assert.match(backend, /- name: Run dependency boundary lint\n        run: \$\{\{ runner\.temp \}\}\/bin\/golangci-lint run --config \.golangci\.yml --enable-only depguard \.\/\.\.\.\n\n/);
+});
+
 test("the actual backend step runs all packages on push and leaves only the architecture subtree out of PR backend tests", () => {
   const { workflow } = requiredGate();
   const backend = workflow.match(/- name: Run backend tests\n        shell: bash\n        run: \|\n([\s\S]*?)\n      - name:/);

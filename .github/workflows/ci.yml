@@ -154,12 +154,21 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Go
+        id: backend-go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
 
+      - name: Cache golangci-lint binary
+        id: golangci-lint-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bin/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.backend-go.outputs.go-version }}-${{ hashFiles('tools/go.mod', 'tools/go.sum') }}
+
       - name: Install golangci-lint
+        if: steps.golangci-lint-cache.outputs.cache-hit != 'true'
         env:
           GOBIN: ${{ runner.temp }}/bin
         run: go -C tools install github.com/golangci/golangci-lint/cmd/golangci-lint
