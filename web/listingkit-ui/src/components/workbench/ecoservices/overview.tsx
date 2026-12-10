@@ -2,7 +2,6 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConsolePage } from "@/components/workbench/console/console-page";
-import overviewStyles from "@/components/workbench/console/primary-overview.module.css";
 import { NonPaymentNotice } from "./shared";
 import styles from "../console/module-overview.module.css";
 import { OverviewGuide } from "../console/overview-guide";
@@ -43,7 +42,8 @@ export function EcoservicesOverview({ nonPaymentOnly = false }: { nonPaymentOnly
 
   return (
     <ConsolePage
-      className={`${styles.page} ${overviewStyles.alignedPage}`}
+      layout="overview"
+      className={styles.page}
       breadcrumbs={[{ label: "生态服务" }]}
       title="连接专业服务资源，补齐跨境经营关键环节"
       description={nonPaymentOnly
