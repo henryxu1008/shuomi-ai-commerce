@@ -13,12 +13,12 @@ import styles from "./module-overview.module.css";
 import { OverviewGuide } from "./overview-guide";
 
 const entryDetails = {
-  stores: { description: "绑定和授权店铺，查看站点、服务与连接状态。", action: "管理我的店铺" },
-  listing: { description: "准备刊登资料、处理缺项，查看商品发布进度。", action: "进入刊登管理" },
-  products: { description: "查看平台商品、刊登状态、库存和最近同步结果。", action: "查看店铺商品" },
-  orders: { description: "查看平台订单、物流和异常。", action: "进入订单履约" },
-  purchase: { description: "按订单需求安排采购，登记到货并跟进缺货。", action: "进入采购管理" },
-} satisfies Record<StoreCenterEntryId, { description: string; action: string }>;
+  stores: { accent: "blue", description: "绑定和授权店铺，查看站点、服务与连接状态。", action: "管理我的店铺" },
+  listing: { accent: "teal", description: "准备刊登资料、处理缺项，查看商品发布进度。", action: "进入刊登管理" },
+  products: { accent: "purple", description: "查看平台商品、刊登状态、库存和最近同步结果。", action: "查看店铺商品" },
+  orders: { accent: "amber", description: "查看平台订单、物流和异常。", action: "进入订单履约" },
+  purchase: { accent: "blue", description: "按订单需求安排采购，登记到货并跟进缺货。", action: "进入采购管理" },
+} satisfies Record<StoreCenterEntryId, { accent: string; description: string; action: string }>;
 
 const steps = [
   { title: "绑定店铺", description: "选择平台和站点，完成店铺授权。" },
@@ -76,9 +76,9 @@ function StoreCenterContent({ fulfillment, ...access }: StoreCenterContentProps 
           {entries.length ? (
             <div className={styles.entries} data-layout="store">
               {entries.map(({ id, label, href }) => {
-                const { description, action } = entryDetails[id];
+                const { accent, description, action } = entryDetails[id];
                 return (
-                  <Card key={id} className={styles.entry}>
+                  <Card key={id} className={styles.entry} data-accent={accent}>
                     <h3>{label}</h3>
                     <p>{id === "orders" && fulfillmentAvailable ? "处理订单需求，跟进采购、装箱和发货准备。" : description}</p>
                     <Button asChild variant="outline">

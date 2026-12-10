@@ -12,8 +12,8 @@ import styles from "../console/module-overview.module.css";
 import { OverviewGuide } from "../console/overview-guide";
 
 const entries = [
-  { id: "market", title: "数据市场", description: "了解服务支持的站点和字段，选择实时采集或申请定制数据集。", action: "浏览数据市场", href: "/workbench/data/market", capability: "dataServicesAvailable" },
-  { id: "mine", title: "我的数据", description: "管理已保存的采集批次、定制交付批次和自有商品，按需筛选、导出或继续适配。", action: "查看我的数据", href: "/workbench/data/mine", capability: "productCollectionsAvailable" },
+  { id: "market", accent: "blue", title: "数据市场", description: "了解服务支持的站点和字段，选择实时采集或申请定制数据集。", action: "浏览数据市场", href: "/workbench/data/market", capability: "dataServicesAvailable" },
+  { id: "mine", accent: "teal", title: "我的数据", description: "管理已保存的采集批次、定制交付批次和自有商品，按需筛选、导出或继续适配。", action: "查看我的数据", href: "/workbench/data/mine", capability: "productCollectionsAvailable" },
 ] as const;
 
 const api = {
@@ -33,7 +33,10 @@ type Capabilities = Pick<ConsolePrimaryCapabilities, "dataServicesAvailable" | "
 
 function DataEntryCard({ entry, canOpen, mounted }: { entry: DataEntry; canOpen: boolean; mounted?: boolean }) {
   return (
-    <Card className={entry.id === "api" ? `${styles.entry} ${styles.apiEntry}` : styles.entry}>
+    <Card
+      className={entry.id === "api" ? `${styles.entry} ${styles.apiEntry}` : styles.entry}
+      data-accent={entry.id === "api" ? undefined : entry.accent}
+    >
       <div>
         <h2 id={"data-services-entry-" + entry.id}>{entry.title}</h2>
         <p>{entry.description}</p>
