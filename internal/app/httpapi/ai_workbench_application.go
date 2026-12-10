@@ -1402,6 +1402,15 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 	}
 	profile := modelSnapshot.Profile
+	if profile.AdapterPolicyVersion == governed.BailianContentVerificationPolicy {
+		if !managedProject || x.workbench == nil {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
+		ctx, err = x.workbench.contentVerificationProposal(ctx, p, key, modelSnapshot)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+	}
 	if modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) {
 		current, capacityErr := a.dynamicContentCapacity(ctx, i.TenantID, profile)
 		if scheduledExecutionContext(ctx) || capacityErr != nil || current != modelSnapshot.Capacity ||
@@ -1661,6 +1670,10 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 		}
 	}
 	ctx, err = a.descriptionPilotTaskContext(ctx, scope, request)
+	if err != nil {
+		return false, err
+	}
+	ctx, err = a.authorizeContentVerificationRequest(ctx, scope, request)
 	if err != nil {
 		return false, err
 	}

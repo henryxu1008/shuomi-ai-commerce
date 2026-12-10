@@ -249,6 +249,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	projectSellingPoints := sellingPointsPolicy != "" || sharedSellingPoints
 	boundedBailian := m.content && agentconfig.IsBailianContentPrompt(in.PromptVersion)
 	bailianPolicy := governed.BailianResponsesPolicy
+	if boundedBailian && directContent && estimated && p.profile.AdapterPolicyVersion == governed.BailianContentVerificationPolicy {
+		bailianPolicy = governed.BailianContentVerificationPolicy
+	}
 	if projectSellingPoints {
 		bailianPolicy = sellingPointsPolicy
 		if !m.content || !in.ContentSelection.SellingPointsOnly() || in.Binding.ContextKind != "own_product" ||

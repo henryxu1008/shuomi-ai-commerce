@@ -38,15 +38,26 @@ type BailianContentVerificationSource struct {
 // BailianContentVerification is private configuration for a read-only quote.
 // Neither a preview nor this configuration authorizes sending a model request.
 type BailianContentVerification struct {
-	Source               BailianContentVerificationSource `json:"source"`
-	ConnectionID         string                           `json:"connectionId"`
-	CredentialReference  string                           `json:"credentialReference"`
-	EndpointDigest       string                           `json:"endpointDigest"`
-	VerificationRevision string                           `json:"verificationRevision"`
-	PriceID              string                           `json:"priceId"`
-	PriceVersion         string                           `json:"priceVersion"`
-	StartsAt             time.Time                        `json:"startsAt"`
-	ExpiresAt            time.Time                        `json:"expiresAt"`
+	Source               BailianContentVerificationSource        `json:"source"`
+	ConnectionID         string                                  `json:"connectionId"`
+	CredentialReference  string                                  `json:"credentialReference"`
+	EndpointDigest       string                                  `json:"endpointDigest"`
+	VerificationRevision string                                  `json:"verificationRevision"`
+	PriceID              string                                  `json:"priceId"`
+	PriceVersion         string                                  `json:"priceVersion"`
+	StartsAt             time.Time                               `json:"startsAt"`
+	ExpiresAt            time.Time                               `json:"expiresAt"`
+	Confirmation         *BailianContentVerificationConfirmation `json:"confirmation,omitempty"`
+}
+
+// BailianContentVerificationConfirmation is installed only after approval of
+// the exact preview. The keys are for the original owners' normal commands.
+type BailianContentVerificationConfirmation struct {
+	RetryKey           string `json:"retryKey"`
+	MessageKey         string `json:"messageKey"`
+	ConfirmationKey    string `json:"confirmationKey"`
+	ApprovalDigest     string `json:"approvalDigest"`
+	MaximumMicropoints int64  `json:"maximumMicropoints"`
 }
 
 func (p *BailianContentVerification) Validate() error {
@@ -64,6 +75,13 @@ func (p *BailianContentVerification) Validate() error {
 		!d.ValidFact(p.VerificationRevision, 128) || !d.ValidFact(p.PriceID, 128) || !d.ValidFact(p.PriceVersion, 128) ||
 		p.StartsAt.IsZero() || !p.StartsAt.Before(p.ExpiresAt) {
 		return d.ErrInvalid
+	}
+	if c := p.Confirmation; c != nil {
+		if !agentconfig.UUID(c.RetryKey) || !agentconfig.UUID(c.MessageKey) || !agentconfig.UUID(c.ConfirmationKey) ||
+			c.MessageKey == s.CommandKey || c.MessageKey == c.ConfirmationKey || c.RetryKey == c.ConfirmationKey ||
+			c.RetryKey == c.MessageKey || !pilotSHA256(c.ApprovalDigest) || c.MaximumMicropoints <= 0 {
+			return d.ErrInvalid
+		}
 	}
 	return nil
 }
@@ -91,7 +109,9 @@ func (s *PlatformChannels) PreviewBailianContentVerification(ctx context.Context
 	if err != nil || target.priceID != grant.PriceID || target.tariff != base.OfficialTariff || revision != grant.VerificationRevision {
 		return aicapability.TextProfileSnapshot{}, d.ErrNeedsConfiguration
 	}
-	raw, err := json.Marshal(grant)
+	preview := *grant
+	preview.Confirmation = nil // Approval must not change the preview digest.
+	raw, err := json.Marshal(preview)
 	if err != nil {
 		return aicapability.TextProfileSnapshot{}, d.ErrNeedsConfiguration
 	}

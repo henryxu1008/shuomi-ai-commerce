@@ -9,6 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
@@ -57,57 +58,22 @@ func (a *aiWorkbenchApplication) previewContentVerification(ctx context.Context,
 		}) {
 		return nil
 	}
-	task, err := a.store.GetTask(ctx, c.Scope, grant.TaskID)
-	if err != nil || task.ConversationID != c.ID || task.SourceMessageID != grant.MessageID || task.Kind != aiworkbench.ContentTaskKind ||
-		task.WorkbenchContextRef.CommandKey != grant.CommandKey || task.ScheduledOccurrenceID != "" {
-		return nil
-	}
-	proposal, err := a.store.GetProposal(ctx, c.Scope, task.ProposalID)
-	if err != nil || task.ProposalDigest != proposal.Digest || proposal.WorkbenchContextRef != task.WorkbenchContextRef {
-		return nil
-	}
-	history, command, err := a.store.HistoryForCommand(ctx, c.Scope, grant.CommandKey)
-	if err != nil || !command.DirectContentAccepted() || command.ProposalID != proposal.ID || command.MemberID != projectStep.MemberID ||
-		command.ScopeRef() != task.WorkbenchContextRef || command.SourceSequence != 1 || len(history) != 1 {
-		return nil
-	}
-	work, err := command.ProductTaskContext(history)
+	original, err := a.readOriginalContentVerification(ctx, c.Scope, identity, grant)
 	if err != nil {
 		return nil
 	}
-	var request agent.Request
-	if json.Unmarshal(task.ExecutionRequest, &request) != nil || !proposal.MatchesRequest(request) ||
-		request.Key != task.ExecutionRequestKey || !request.ManualReviewOnly || !request.ScheduledSource.Absent() ||
-		request.Binding.ContextKind != "own_product" || request.Binding.ProductKey != grant.ProductKey ||
-		request.Binding.CatalogVersion != grant.ProductVersion || a.agent.workbenchAuthorizeBinding(ctx, identity, request.Binding) != nil {
-		return nil
-	}
+	request := original.request
 	selection := request.ContentSelection
-	direct, valid := command.WorkScope.DirectSelection()
-	if !valid || selection != direct || !selection.ReadyForDirectGeneration() {
-		return nil
-	}
-	work.DirectContentSelection = &selection
-	original, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
-	if err != nil || original.EstimateApproval != grant.FrozenDigest {
-		return nil
-	}
 	current, capacity, err := a.agent.directContentRoute(ctx, c.Scope.OrganizationID)
-	if err != nil || current != original.Profile || capacity != original.FrozenExecutionBudget.Capacity {
+	if err != nil || current != original.model.Profile || capacity != original.model.FrozenExecutionBudget.Capacity {
 		return nil
 	}
 	actor := agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: identity.EffectiveMemberID}
-	_, _, evidence, err := a.agent.estimateContentDecision(ctx, actor, request.Binding, selection, proposal.GoalSummary, work, original, request.Limits)
+	_, _, evidence, err := a.agent.estimateContentDecision(ctx, actor, request.Binding, selection, original.proposal.GoalSummary, original.work, original.model, request.Limits)
 	if err != nil {
 		return nil
 	}
-	source := qualified.BailianContentVerificationSource{
-		OrganizationID: actor.OrganizationID, ActorID: actor.ActorID, MemberID: actor.MemberID,
-		ProjectID: projectStep.ProjectID, ProjectRevision: project.Revision, RoundID: projectStep.RoundID, StepID: projectStep.StepID,
-		StepVersion: projectStep.Version, ConversationID: c.ID, MessageID: task.SourceMessageID, CommandKey: command.IdempotencyKey,
-		TaskID: task.ID, ProductKey: request.Binding.ProductKey, ProductVersion: request.Binding.CatalogVersion, FrozenDigest: original.EstimateApproval,
-	}
-	model, err := platform.PreviewBailianContentVerification(ctx, source, original)
+	model, err := platform.PreviewBailianContentVerification(ctx, grant, original.model)
 	if err != nil {
 		return nil
 	}
@@ -119,14 +85,64 @@ func (a *aiWorkbenchApplication) previewContentVerification(ctx context.Context,
 	if err != nil {
 		return nil
 	}
-	quote, err := texteino.QuoteEstimatedInitialContent(actor, request.Binding, model.Profile, selection, proposal.GoalSummary, work, evidence, budget)
-	if err != nil {
-		return nil
-	}
-	repo, err := resourceadapter.NewGormRepository(a.agent.config.PointAccountingDB, resourceadapter.TransactionConfig{})
-	if err != nil || repo.PreviewEstimatedTextRisk(ctx, quote.Estimate) != nil {
+	quote, err := texteino.QuoteEstimatedInitialContent(actor, request.Binding, model.Profile, selection, original.proposal.GoalSummary, original.work, evidence, budget)
+	if err != nil || a.agent.previewContentVerificationRisk(ctx, quote.Estimate) != nil {
 		return nil
 	}
 	return &contentVerificationQuote{EstimatedMicropoints: quote.Estimate.EstimatedMicropoints,
 		MaximumMicropoints: quote.Estimate.CustomerMicropoints, MaximumOutputTokens: quote.Estimate.OutputLimit}
+}
+
+type contentVerificationOriginal struct {
+	request  agent.Request
+	proposal aiworkbench.ExecutionProposal
+	model    aicapability.TextProfileSnapshot
+	work     aiworkbench.ProductTaskContext
+}
+
+func (a *aiWorkbenchApplication) readOriginalContentVerification(ctx context.Context, owner aiworkbench.Scope, identity authidentity.AuthenticatedIdentity, source qualified.BailianContentVerificationSource) (contentVerificationOriginal, error) {
+	task, err := a.store.GetTask(ctx, owner, source.TaskID)
+	if err != nil || task.ConversationID != source.ConversationID || task.SourceMessageID != source.MessageID || task.Kind != aiworkbench.ContentTaskKind ||
+		task.WorkbenchContextRef.CommandKey != source.CommandKey || task.ScheduledOccurrenceID != "" {
+		return contentVerificationOriginal{}, aiworkbench.ErrProposalStale
+	}
+	proposal, err := a.store.GetProposal(ctx, owner, task.ProposalID)
+	if err != nil || task.ProposalDigest != proposal.Digest || proposal.WorkbenchContextRef != task.WorkbenchContextRef {
+		return contentVerificationOriginal{}, aiworkbench.ErrProposalStale
+	}
+	history, command, err := a.store.HistoryForCommand(ctx, owner, source.CommandKey)
+	if err != nil || !command.MatchesDirectContentProposal(proposal) || command.ProposalID != proposal.ID || command.MemberID != source.MemberID ||
+		command.ScopeRef() != task.WorkbenchContextRef || command.SourceSequence != 1 || len(history) != 1 {
+		return contentVerificationOriginal{}, aiworkbench.ErrProposalStale
+	}
+	work, err := command.ProductTaskContext(history)
+	if err != nil {
+		return contentVerificationOriginal{}, err
+	}
+	var request agent.Request
+	if json.Unmarshal(task.ExecutionRequest, &request) != nil || !proposal.MatchesRequest(request) ||
+		request.Key != task.ExecutionRequestKey || !request.ManualReviewOnly || !request.ScheduledSource.Absent() ||
+		request.Binding.ContextKind != "own_product" || request.Binding.ProductKey != source.ProductKey ||
+		request.Binding.CatalogVersion != source.ProductVersion || a.agent.workbenchAuthorizeBinding(ctx, identity, request.Binding) != nil {
+		return contentVerificationOriginal{}, aiworkbench.ErrProposalStale
+	}
+	selection := request.ContentSelection
+	direct, valid := command.WorkScope.DirectSelection()
+	if !valid || selection != direct || !selection.ReadyForDirectGeneration() {
+		return contentVerificationOriginal{}, aiworkbench.ErrProposalStale
+	}
+	work.DirectContentSelection = &selection
+	original, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
+	if err != nil || original.EstimateApproval != source.FrozenDigest {
+		return contentVerificationOriginal{}, aiworkbench.ErrProposalStale
+	}
+	return contentVerificationOriginal{request: request, proposal: proposal, model: original, work: work}, nil
+}
+
+func (a *productAgentApplication) previewContentVerificationRisk(ctx context.Context, estimate aicapability.TextEstimate) error {
+	repo, err := resourceadapter.NewGormRepository(a.config.PointAccountingDB, resourceadapter.TransactionConfig{})
+	if err != nil {
+		return err
+	}
+	return repo.PreviewEstimatedTextRisk(ctx, estimate)
 }

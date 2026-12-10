@@ -29,9 +29,11 @@ import (
 )
 
 func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
-	t.Run("one-shot", func(t *testing.T) {
-		testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
-	})
+	for _, name := range []string{"one-shot", "one-shot-unknown"} {
+		t.Run(name, func(t *testing.T) {
+			testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
+		})
+	}
 }
 
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
@@ -58,7 +60,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
 	var exact reviewproposal.ContentSelection
 	switch testCase {
-	case "one-shot":
+	case "one-shot", "one-shot-unknown":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, SellingPoints: true, SellingPointsCount: 5}
 	case "legacy":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 2}
@@ -92,7 +94,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	var ordinaryRun agent.Record
 	var ordinaryReviewID, ordinaryTaskID, ordinaryProposalID string
 	routes := []struct{ name, conversation string }{{"ordinary", ordinary.Conversation.ID}, {"project", projectChat}}
-	if testCase == "one-shot" {
+	if strings.HasPrefix(testCase, "one-shot") {
 		routes = routes[1:]
 	}
 	if titleListing != nil {
@@ -183,7 +185,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			}
 			require.NotEmpty(t, request.RuntimeVersion)
 			require.Equal(t, exact, request.ContentSelection)
-			if testCase == "one-shot" {
+			if strings.HasPrefix(testCase, "one-shot") {
 				require.Equal(t, agent.StopInvalidOutput, run.State.StopReason)
 				require.EqualValues(t, 1, command.SourceSequence)
 				require.Equal(t, before+1, calls.Load())
@@ -243,7 +245,22 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				require.Contains(t, string(get("GET", path, "", "", http.StatusOK)), "contentVerificationQuote")
 
 				require.EqualValues(t, 2, step.Version)
-				control := func(action string, revision uint64) pc.ExecutionReceipt {
+				history, _, err := app.store.HistoryForCommand(ctx, scope, command.IdempotencyKey)
+				require.NoError(t, err)
+				work, err := command.ProductTaskContext(history)
+				require.NoError(t, err)
+				work.DirectContentSelection = &exact
+				testIdentity := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: step.MemberID}
+				model, err := platform.PreviewBailianContentVerification(ctx, grant.Source, original)
+				require.NoError(t, err)
+				quoted, _, _, err := app.agent.estimateContentDecision(ctx, testIdentity, request.Binding, exact, proposal.GoalSummary, work, model, request.Limits)
+				require.NoError(t, err)
+				require.Equal(t, page.ContentVerificationQuote.MaximumMicropoints, quoted.Estimate.CustomerMicropoints)
+				grant.Confirmation = &qualified.BailianContentVerificationConfirmation{
+					RetryKey: uuid.NewString(), MessageKey: uuid.NewString(), ConfirmationKey: uuid.NewString(),
+					ApprovalDigest: quoted.ApprovalDigest, MaximumMicropoints: quoted.Estimate.CustomerMicropoints,
+				}
+				control := func(action, key string, revision uint64) pc.ExecutionReceipt {
 					t.Helper()
 					body, err := json.Marshal(pc.ExecutionControl{Action: action, RoundID: step.RoundID, StepID: step.StepID})
 					require.NoError(t, err)
@@ -252,7 +269,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 					req.Header.Set("Authorization", "Bearer admin")
 					req.Header.Set("X-Requested-Organization-ID", "B")
 					req.Header.Set("Content-Type", "application/json")
-					req.Header.Set("Idempotency-Key", uuid.NewString())
+					req.Header.Set("Idempotency-Key", key)
 					req.Header.Set("If-Match", strconv.FormatUint(revision, 10))
 					result, err := server.Client().Do(req)
 					require.NoError(t, err)
@@ -262,8 +279,8 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 					require.NoError(t, json.NewDecoder(result.Body).Decode(&receipt))
 					return receipt
 				}
-				retry := control("retry", project.Revision)
-				reopened := control("open", retry.Revision)
+				retry := control("retry", grant.Confirmation.RetryKey, project.Revision)
+				reopened := control("open", uuid.NewString(), retry.Revision)
 				successor := strings.TrimPrefix(reopened.Href, "/workbench/ai/chat/")
 				require.NotEqual(t, route.conversation, successor)
 				successorStep, ok, err := app.store.ProjectStepForConversation(ctx, scope, successor)
@@ -274,6 +291,70 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				require.NotContains(t, string(get("GET", path, "", "", http.StatusOK)), "contentVerificationQuote")
 				require.Equal(t, before+1, calls.Load())
 				require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))
+
+				nextPath := workbenchChatBase + "/" + successor
+				get("POST", nextPath+"/messages", uuid.NewString(), string(body), http.StatusConflict)
+				other := message
+				other.Content += " new request"
+				changed, err := json.Marshal(other)
+				require.NoError(t, err)
+				get("POST", nextPath+"/messages", grant.Confirmation.MessageKey, string(changed), http.StatusConflict)
+				grant.Confirmation.MaximumMicropoints--
+				get("POST", nextPath+"/messages", grant.Confirmation.MessageKey, string(body), http.StatusConflict)
+				grant.Confirmation.MaximumMicropoints++
+				var successorProposal struct{ ProposalID string }
+				require.NoError(t, json.Unmarshal(get("POST", nextPath+"/messages", grant.Confirmation.MessageKey, string(body), http.StatusOK), &successorProposal))
+				require.NotEmpty(t, successorProposal.ProposalID)
+				nextConfirm := nextPath + "/proposals/" + successorProposal.ProposalID + "/confirm"
+				get("POST", nextConfirm, uuid.NewString(), "", http.StatusConflict)
+				grant.Confirmation.MaximumMicropoints--
+				get("POST", nextConfirm, grant.Confirmation.ConfirmationKey, "", http.StatusConflict)
+				grant.Confirmation.MaximumMicropoints++
+				require.Equal(t, before+1, calls.Load())
+				require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))
+
+				var attempted struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(get("POST", nextConfirm, grant.Confirmation.ConfirmationKey, "", http.StatusOK), &attempted))
+				require.NotEmpty(t, attempted.Task.ID)
+				require.Equal(t, before+2, calls.Load())
+				firstLedger := snapshotOwnedChannelPointLedger(t, db)
+				executed, err := app.store.GetTask(ctx, scope, attempted.Task.ID)
+				require.NoError(t, err)
+				projection, err := app.taskProjectionReader().Read(ctx, scope, executed)
+				require.NoError(t, err)
+				require.NotNil(t, projection.Run)
+				state := projection.Run.State
+				invocation := state.PendingInvocationID
+				if invocation == "" {
+					for _, observation := range state.History {
+						if observation.InvocationID != "" && observation.Tool.ID == "" {
+							require.Empty(t, invocation)
+							invocation = observation.InvocationID
+						}
+					}
+				}
+				require.NotEmpty(t, invocation)
+				fact, err := app.agent.config.Ledger.ReadModelInvocation(ctx, scope.OrganizationID, invocation)
+				require.NoError(t, err)
+				require.Equal(t, quoted.Estimate.CustomerMicropoints, fact.TextEstimate.CustomerMicropoints)
+				require.Equal(t, quoted.Estimate.OutputLimit, fact.TextEstimate.OutputLimit)
+				require.Equal(t, quoted.EffectiveBudget.OutputTokens, fact.MaximumCompletionTokens)
+				var replayed struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(get("POST", nextConfirm, grant.Confirmation.ConfirmationKey, "", http.StatusOK), &replayed))
+				require.Equal(t, attempted.Task.ID, replayed.Task.ID)
+				require.Equal(t, before+2, calls.Load())
+				require.Equal(t, firstLedger, snapshotOwnedChannelPointLedger(t, db))
+				if testCase == "one-shot-unknown" {
+					require.Equal(t, "EXECUTION_OUTCOME_UNKNOWN", attempted.Task.Reason)
+					require.Equal(t, aicapability.InvocationDispatched, fact.Outcome)
+					require.False(t, fact.UsageKnown)
+					require.Error(t, app.agent.points.ConfirmModelInvocationSettlement(ctx, scope.OrganizationID, invocation, state.RunID))
+				} else {
+					require.Equal(t, aiworkbench.TaskWaitingConfirmation, attempted.Task.State, attempted.Task.Reason)
+					require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
+					require.NoError(t, app.agent.points.ConfirmModelInvocationSettlement(ctx, scope.OrganizationID, invocation, state.RunID))
+					require.Len(t, state.Candidate.Changes, 2)
+				}
 				return
 			}
 			var fields []string

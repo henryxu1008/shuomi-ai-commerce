@@ -394,7 +394,13 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 	if body.ShortDescriptionPilot {
 		ctx = context.WithValue(ctx, descriptionPilotMessageKey{}, key)
 	}
-	command, err := a.service.Message(ctx, scope, id, key, body.input())
+	input := body.input()
+	ctx, err = a.contentVerificationMessage(ctx, scope, id, key, input)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	command, err := a.service.Message(ctx, scope, id, key, input)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return

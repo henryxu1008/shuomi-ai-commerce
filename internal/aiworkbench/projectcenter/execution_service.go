@@ -50,6 +50,23 @@ func (s *Service) ProjectRoundState(ctx context.Context, scope Scope, projectID,
 	return round.State, nil
 }
 
+// CheckProjectStepRetryReceipt verifies that the original settled step was
+// retried with the expected command and that its successor is still current.
+func (s *Service) CheckProjectStepRetryReceipt(ctx context.Context, scope Scope, step StepAdmission, key string, previousRevision uint64) error {
+	if !ValidID(key) || previousRevision == 0 {
+		return ErrExecutionOrder
+	}
+	if err := s.CheckProjectStepPlanning(ctx, scope, step); err != nil {
+		return err
+	}
+	change := ExecutionChange{Action: ExecutionRetry, RoundID: step.RoundID, StepID: step.StepID}
+	receipt, found, err := s.Store.Replay(ctx, scope, key, Command{Operation: change.Action, ID: step.ProjectID, Expected: previousRevision, Execution: &change})
+	if err != nil || !found || receipt.ID != step.ProjectID || receipt.Revision != previousRevision+1 {
+		return ErrExecutionOrder
+	}
+	return nil
+}
+
 // CheckProjectStepVersion validates the exact binding without requiring the step to
 // be pending. Current review and stop handling still belong to their own owners.
 func (s *Service) CheckProjectStepVersion(ctx context.Context, scope Scope, step StepAdmission) error {
