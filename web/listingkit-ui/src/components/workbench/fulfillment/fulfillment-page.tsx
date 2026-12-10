@@ -430,6 +430,7 @@ function ScopedPage({
   };
   return (
     <ConsolePage
+      layout="overview"
       className={isPurchase ? styles.navigationPage : undefined}
       title={isPurchase ? "采购管理" : "订单履约"}
       description={isPurchase

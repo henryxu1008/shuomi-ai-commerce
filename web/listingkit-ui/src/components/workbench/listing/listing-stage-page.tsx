@@ -4,7 +4,6 @@ import type { Stage, SupplyStagePage } from "@/lib/contracts/supply-chain";
 import { listingBreadcrumbs } from "@/lib/workbench/console-navigation";
 import { listingHome, listingStageHref, listingStages, type ListingStageContext } from "@/lib/workbench/listing-navigation";
 import { ListingStageTabs } from "./listing-stage-tabs";
-import styles from "./listing-stage-page.module.css";
 
 export function ListingStagePage({ current, context, counts, description, actions, contentClassName, waitingAvailable = true, children }: {
   current: Stage;
@@ -26,7 +25,7 @@ export function ListingStagePage({ current, context, counts, description, action
 
   return (
     <ConsolePage
-      className={styles.page}
+      layout="overview"
       title={stage?.label ?? "刊登管理"}
       description={description}
       breadcrumbs={breadcrumbs}
