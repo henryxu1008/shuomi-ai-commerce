@@ -45,17 +45,24 @@ import {textFailureMessage, textFailureReason} from "./text-failure-feedback";
 import styles from "./chat-page.module.css";
 function libraryReturn(path:string,search:{toString:()=>string}){const q=new URLSearchParams(search.toString());for(const k of [...q.keys()])if(!["projectId","storeId","operationId","projectTask","recheckStore"].includes(k))q.delete(k);return path+(q.size?"?"+q.toString():"");}
 
-type ChatMode = "new" | "recent" | "saved" | "archived";
+const conversationLists = {
+  recent: { title: "最近会话", description: "查找最近使用的会话，接着完成之前的工作。" },
+  saved: { title: "收藏会话", description: "查阅你收藏的会话，快速回到常用讨论。" },
+  archived: { title: "归档会话", description: "查阅已归档的会话，也可以打开会话详情恢复。" },
+};
+
+type ChatMode = "new" | keyof typeof conversationLists;
 
 function ChatViewNavigation({ mode, operationId }: { mode: ChatMode | "detail"; operationId?: string | null }) {
   const query = operationId && isAcquisitionUUID(operationId) ? "?operationId=" + encodeURIComponent(operationId) : "";
   const views = [
     ["new", "新建会话"],
-    ["recent", mode === "detail" ? "返回最近会话" : "最近会话"],
-    ["saved", "收藏会话"],
-    ["archived", "归档会话"],
+    ["recent", mode === "detail" ? "返回最近会话" : conversationLists.recent.title],
+    ["saved", conversationLists.saved.title],
+    ["archived", conversationLists.archived.title],
   ] as const;
-  return <WorkbenchViewNav className={styles.viewNavigation} label="会话视图">
+  const className = mode === "new" || mode === "detail" ? styles.viewNavigation : styles.collectionNavigation;
+  return <WorkbenchViewNav className={className} label="会话视图">
     {views.map(([view, label]) => <Link key={view} href={`/workbench/ai/chat/${view}${query}`} prefetch={false}
       aria-current={mode === view ? "page" : undefined}>{label}</Link>)}
   </WorkbenchViewNav>;
@@ -113,7 +120,8 @@ function errorText(error: unknown) { return error instanceof AIWorkbenchError ? 
 
 export function ChatPage({ mode, conversationId }: { mode: ChatMode | "detail"; conversationId?: string }) {
   const context = useWorkbenchContext();
-  const route = findConsoleRoute("/workbench/ai/chat");
+  const list = mode === "new" || mode === "detail" ? undefined : conversationLists[mode];
+  const route = findConsoleRoute(list ? `/workbench/ai/chat/${mode}` : "/workbench/ai/chat");
   const scope = context.user && context.effectiveOrganization && !context.selectionRequired && !context.isSwitching && !context.error && !context.blockingError
     ? { userId: context.user.id, organizationId: context.effectiveOrganization.id } : null;
   const canUse = context.effectiveOrganization?.capabilities?.["workbench.chat.use"] === true;
@@ -121,8 +129,12 @@ export function ChatPage({ mode, conversationId }: { mode: ChatMode | "detail"; 
   const titleReadiness = context.aiWorkbenchTitleReadiness;
   const canPlan = canUse && planningReadiness === "AVAILABLE";
   const authorizationKey = `${context.effectiveMemberId ?? ""}:${context.aiWorkbenchExecutionKind}:${context.aiWorkbenchExecutionReadiness}:${JSON.stringify([context.roles, context.permissions])}:${canUse}:${planningReadiness}:${context.aiWorkbenchStoreRouteReadiness ?? "UNAVAILABLE"}:${context.aiWorkbenchChatIntentReadiness ?? "UNAVAILABLE"}:${context.aiWorkbenchChatTurnsReady??false}:${titleReadiness}`;
-  return <ConsolePage className={`console-chat ${workbenchViewPage} ${styles.chatPage}`} title="硕米Chat" breadcrumbs={route?.trail}
-    description="发起新会话、继续历史工作、收藏重要讨论。">
+  return <ConsolePage
+    layout={list ? "overview" : undefined}
+    className={list ? undefined : `console-chat ${workbenchViewPage} ${styles.chatPage}`}
+    title={list?.title ?? "硕米Chat"}
+    breadcrumbs={route?.trail}
+    description={list?.description ?? "发起新会话、继续历史工作、收藏重要讨论。"}>
     {!scope ? <ConsoleState kind={context.isSwitching || context.isLoading ? "loading" : "unavailable"} title="企业上下文不可用">请先选择可访问的企业并登录。</ConsoleState> :
       !context.aiWorkbenchAvailable ? <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState> :
       <ScopedChat key={`${scope.userId}:${scope.organizationId}:${authorizationKey}`} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} mode={mode} conversationId={conversationId} />}
@@ -397,7 +409,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
         <p>当前企业仅可查看已有会话。</p>
         {canCreateProject && visibleSkill === "create-project" ? projectCard : null}
       </>} /> :
-      <ConsoleToolbar><div className={styles.collectionHeader}><h2>{mode === "archived" ? "归档会话" : mode === "saved" ? "收藏会话" : "最近会话"}</h2></div><div className={styles.collectionToolbar}><label className={styles.searchField}>筛选已加载的会话标题<Input type="search" value={titleFilter} onChange={event => setTitleFilter(event.target.value)} placeholder="输入会话标题" aria-describedby="chat-filter-scope" /></label>
+      <ConsoleToolbar><div className={styles.collectionToolbar}><label className={styles.searchField}>筛选已加载的会话标题<Input type="search" value={titleFilter} onChange={event => setTitleFilter(event.target.value)} placeholder="输入会话标题" aria-describedby="chat-filter-scope" /></label>
       {titleFilter ? <Button variant="ghost" onClick={() => setTitleFilter("")}>清空筛选</Button> : null}
       <Button variant="outline" onClick={() => void conversations.refetch()}>刷新</Button></div><p id="chat-filter-scope" className={styles.filterNote}>仅筛选已加载的标题；可加载更早会话继续查找。</p></ConsoleToolbar>}
     {error ? <ConsoleState kind="error" title="操作未完成">{error}</ConsoleState> : null}
