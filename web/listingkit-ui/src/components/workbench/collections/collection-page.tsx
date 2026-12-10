@@ -157,7 +157,7 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
     batchId ? "该批次暂无商品。" : "暂无商品批次，采集商品后会保存到这里。";
   const noMatchesLabel = tab === "own" ? "没有符合搜索条件的自有商品。" :
     batchId ? "该批次没有符合搜索条件的商品。" : "没有符合搜索条件的采集批次。";
-  return <ConsolePage title="我的数据" description="查找采集批次、定制交付和自有商品。" breadcrumbs={findConsoleRoute("/workbench/data/mine")?.trail}>
+  return <ConsolePage layout="overview" title="我的数据" description="查找采集批次、定制交付和自有商品。" breadcrumbs={findConsoleRoute("/workbench/data/mine")?.trail}>
     {supplyAvailable ? <div className="mb-5 rounded-xl border border-border bg-muted px-5 py-3 text-sm text-muted-foreground">可转入的商品先进入「待上传」，整理资料后再刊登到其他平台。</div> : null}
     <div className="mb-5 flex flex-wrap gap-x-7 gap-y-2 border-b border-border text-sm" role="tablist" aria-label="我的数据分类">
       <button role="tab" aria-selected={tab === "batches"} className={`border-b-2 px-1 pb-3 ${tab === "batches" ? "border-primary font-semibold text-primary" : "border-transparent text-muted-foreground"}`} onClick={() => changeView("batches")}>采集批次</button>
