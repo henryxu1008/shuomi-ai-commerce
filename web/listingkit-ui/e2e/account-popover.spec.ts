@@ -767,6 +767,68 @@ test("aligns the project guide, lists and templates with the shared title panel"
   await expect(main.getByRole("heading", { name: "一个项目，从目标到任务，再到最终成果" })).toBeVisible();
 });
 
+test("aligns the knowledge overview and both lists with the shared title panel", async ({ page }) => {
+  test.setTimeout(90_000);
+  test.skip(process.env.LISTINGKIT_KNOWLEDGE_ENABLED !== "true", "Requires the isolated knowledge fixture.");
+  let canRead = true;
+  await page.route("**/api/workbench/context", route => route.fulfill({ json: {
+    user: { id: userId }, homeOrganizationId: "org", effectiveOrganizationId: "org",
+    effectiveMemberId: "member", selectionRequired: false,
+    organizations: [{ id: "org", name: "测试企业", roles: [], permissions: canRead ? ["workbench.knowledge.read"] : [] }],
+  } }));
+  await page.route("**/api/workbench/official-knowledge", route => route.fulfill({ json: { items: [{
+    id: "layout-guide", revision: "1", title: "官方试用指南", summary: "核对官方资料卡片",
+    category: "使用说明", updatedAt: "2026-12-02", maintainedBy: "测试", digest: "a".repeat(64),
+  }] } }));
+  const createdAt = "2026-12-02T00:00:00Z";
+  await page.route("**/api/workbench/knowledge-bases?*", route => route.fulfill({ json: {
+    items: [{ id: "550e8400-e29b-41d4-a716-446655440001", name: "企业试用知识库", state: "ACTIVE", version: 1,
+      createdBy: "测试", updatedBy: "测试", createdAt, updatedAt: createdAt }],
+    pagination: { page: 1, pageSize: 20, total: 1 },
+  } }));
+  const root = "/workbench/ai/knowledge";
+  const main = page.locator("#console-main");
+  const navigation = main.getByRole("navigation", { name: "知识库分类", exact: true });
+  const crumbs = main.getByRole("navigation", { name: "面包屑", exact: true });
+  await page.goto(root);
+  for (const [suffix, label, title, link, content, bodySelector] of [
+    ["", "知识库", "知识库", "知识库首页", "官方知识库", ".knowledge-entry-grid"],
+    ["/official", "官方知识库", "官方知识库", "切换到官方知识库", "官方试用指南", ".knowledge-grid"],
+    ["/mine", "我的知识库", "我的知识库（当前企业）", "切换到我的知识库", "企业试用知识库", ".knowledge-grid"],
+  ]) {
+    if (suffix) await navigation.getByRole("link", { name: link, exact: true }).click();
+    await expect(page).toHaveURL(root + suffix);
+    await expect(crumbs.locator('[aria-current="page"]')).toHaveText(label);
+    await expect(navigation.locator('a[aria-current="page"]')).toHaveAttribute("href", root + suffix);
+    const heading = page.getByRole("heading", { name: title, exact: true, level: 1 });
+    const panel = main.locator(".console-page > div").filter({ has: heading });
+    const cards = main.locator(bodySelector);
+    await expect(cards.getByRole("heading", { name: content, exact: true })).toBeVisible();
+    for (const [width, font, cap] of [[390, 23, Infinity], [1920, 28, 1600], [2560, 30, 1740]]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(heading).toHaveCSS("font-size", `${font}px`);
+      const titleBox = (await panel.boundingBox())!;
+      if (Number.isFinite(cap)) expect(titleBox.width).toBe(cap);
+      for (const body of [navigation, cards]) {
+        const box = (await body.boundingBox())!;
+        expect(box.x).toBeCloseTo(titleBox.x, 0);
+        expect(box.width).toBeCloseTo(titleBox.width, 0);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
+  }
+  await crumbs.getByRole("link", { name: "知识库", exact: true }).click();
+  await expect(page).toHaveURL(root);
+  canRead = false;
+  for (const [suffix, title] of [["/official", "官方知识库"], ["/mine", "我的知识库（当前企业）"]]) {
+    await page.goto(root + suffix);
+    const heading = page.getByRole("heading", { name: title, exact: true, level: 1 });
+    await expect(heading).toHaveCSS("font-size", "30px");
+    await expect(main.getByRole("heading", { name: "当前身份没有知识库读取权限", exact: true })).toBeVisible();
+    await expect(navigation.locator('a[aria-current="page"]')).toHaveAttribute("href", root + suffix);
+  }
+});
+
 test("shares a responsive canvas and title panel across workbench overviews", async ({ page }) => {
   test.setTimeout(90_000);
   test.skip(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true", "Requires the isolated product collections fixture.");

@@ -13,6 +13,7 @@ import { baseSchema,basesSchema,sourcesSchema,previewSchema,resultSchema,knowled
 import { OriginalFileRemoval } from "./original-file-removal";
 import {workbenchViewPage} from "../console/workbench-view-nav";
 import { KnowledgeNavigation } from "./knowledge-navigation";
+import { KnowledgeListLayout, enterpriseKnowledgeDescription as description } from "./knowledge-list-layout";
 import "./knowledge.css";
 
 const root="/workbench/ai/knowledge";
@@ -20,16 +21,16 @@ const mineBreadcrumbs=[{label:"AI工作台",href:"/workbench/ai"},{label:"知识
 // Reserve 4 KiB for bounded source name, escaped filename, MIME and multipart
 // boundaries. The server retains the 10 MiB whole-request contract.
 const maxUploadFileBytes=10*1024*1024-4096;
-const description="知识库归当前企业所有，默认不会自动用于 AI。支持 TXT、Markdown、可提取正文的 PDF 和 DOCX，不支持扫描件 OCR。";
 export function KnowledgePage({baseId}:{baseId?:string}) {
  const context=useWorkbenchContext();
  const failure=context.error || context.blockingError;
  const state=failure?<ConsoleState kind="error" title="企业上下文不可用"><Button onClick={()=>void context.retry()}>重新确认</Button></ConsoleState>:context.isLoading || context.isSwitching?<ConsoleState kind="loading" title="正在确认当前企业" />:null;
- if(!context.user || !context.effectiveOrganization){if(state)return state;return <ConsoleState kind="unavailable" title="请先选择企业" />;}
+ const showState = (content: React.ReactNode) => baseId ? content : <KnowledgeListLayout view="mine" enterpriseAvailable>{content}</KnowledgeListLayout>;
+ if(!context.user || !context.effectiveOrganization)return showState(state ?? <ConsoleState kind="unavailable" title="请先选择企业" />);
  const scope={userId:context.user.id,organizationId:context.effectiveOrganization.id};
  // Switch preparation or context confirmation may fail. Keep the same scope's
  // intent while hiding its content; actual identity/org changes still remount.
- return <>{state}<div hidden={!!state}><KnowledgeContent key={scope.userId+":"+scope.organizationId+":"+(baseId??"list")} scope={scope} baseId={baseId} /></div></>;
+ return <>{state && showState(state)}<div hidden={!!state}><KnowledgeContent key={scope.userId+":"+scope.organizationId+":"+(baseId??"list")} scope={scope} baseId={baseId} /></div></>;
 }
 function errorMessage(error:unknown) {
  const code=error instanceof KnowledgeError?error.code:"KNOWLEDGE_UNAVAILABLE";
@@ -109,10 +110,14 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  const listError=!baseId && list.error, detailError=baseId && base.error;
  const notice=message?<Card className="knowledge-notice" role={mutation.isError?"alert":"status"}><p>{message}</p>{intent && !mutation.isPending && readable?<Button onClick={()=>mutation.mutate(intent)}>重试同一次操作</Button>:null}</Card>:null;
  const refreshAccess=async()=>{const next=await context.retry();if(next?.user.id===scope.userId && next.effectiveOrganizationId===scope.organizationId){setReadAttempt(value=>value+1);setAuthorityError(null);}};
- if(!readable)return <ConsolePage className={workbenchViewPage} title="我的知识库（当前企业）" description={description} breadcrumbs={mineBreadcrumbs}><KnowledgeNavigation current="mine" enterpriseAvailable/>{notice}<ConsoleState kind="unavailable" title={canRead?errorMessage(authorityError):"当前身份没有知识库读取权限"}><Button onClick={()=>void refreshAccess()}>重新确认</Button></ConsoleState></ConsolePage>;
- return <ConsolePage className={workbenchViewPage} title={baseId?(base.data?.name??"知识库"):"我的知识库（当前企业）"} description={description} breadcrumbs={baseId?[...mineBreadcrumbs,{label:base.data?.name??"资料"}]:mineBreadcrumbs}
- actions={canManage?(!baseId?<Button onClick={()=>setEditing(true)} disabled={busy}>创建知识库</Button>:active?<Button variant="outline" disabled={busy} onClick={()=>{setName(base.data!.name);setEditing(true);}}>编辑名称</Button>:undefined):undefined}>
- <KnowledgeNavigation current="mine" enterpriseAvailable/>
+ if(!readable){
+  const state = <>{notice}<ConsoleState kind="unavailable" title={canRead?errorMessage(authorityError):"当前身份没有知识库读取权限"}><Button onClick={()=>void refreshAccess()}>重新确认</Button></ConsoleState></>;
+  return baseId ? <ConsolePage className={workbenchViewPage} title="我的知识库（当前企业）" description={description} breadcrumbs={mineBreadcrumbs}>
+    <KnowledgeNavigation current="mine" enterpriseAvailable/>{state}
+  </ConsolePage> : <KnowledgeListLayout view="mine" enterpriseAvailable>{state}</KnowledgeListLayout>;
+ }
+ const actions=canManage?(!baseId?<Button onClick={()=>setEditing(true)} disabled={busy}>创建知识库</Button>:active?<Button variant="outline" disabled={busy} onClick={()=>{setName(base.data!.name);setEditing(true);}}>编辑名称</Button>:undefined):undefined;
+ const content=<>
  {notice}
  {editing && canManage?<Card className="knowledge-form"><form onSubmit={e=>{e.preventDefault();run(baseId?"knowledge-bases/"+baseId:"knowledge-bases",baseId?"PUT":"POST",JSON.stringify({name}),base.data?.version);}}>
  <label htmlFor="knowledge-name">知识库名称</label><Input id="knowledge-name" value={name} onChange={e=>setName(e.target.value)} required disabled={busy} placeholder="例如：品牌资料" />
@@ -139,5 +144,9 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  })}</div></Card>:null}
  {active && currentPreview?<Card className="knowledge-preview" role="region" aria-label="资料正文预览"><div className="knowledge-panel-header"><h2>{currentPreview.name} · v{currentPreview.currentReadableRevision!.number}</h2><Button variant="outline" onClick={()=>setPreview(null)}>关闭预览</Button></div>{text.isPending?<p role="status">正在读取正文</p>:text.error?<p role="alert">{errorMessage(text.error)}</p>:text.data?<>{text.data.warning?<p className="knowledge-reason">{reasons[text.data.warning]??"正文部分提取，请检查内容。"}</p>:null}<pre>{text.data.text}</pre></>:null}</Card>:null}
  </>}
+ </>;
+ if(!baseId)return <KnowledgeListLayout view="mine" enterpriseAvailable actions={actions}>{content}</KnowledgeListLayout>;
+ return <ConsolePage className={workbenchViewPage} title={base.data?.name??"知识库"} description={description} breadcrumbs={[...mineBreadcrumbs,{label:base.data?.name??"资料"}]} actions={actions}>
+   <KnowledgeNavigation current="mine" enterpriseAvailable/>{content}
  </ConsolePage>;
 }
