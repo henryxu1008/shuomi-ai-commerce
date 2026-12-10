@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/card";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import type { AIWorkbenchEntryCapabilities } from "@/lib/workbench/ai-workbench-entry";
 import { availableAIWorkbenchEntries } from "./ai-workbench-access";
-import { ConsoleState } from "./console-page";
+import { ConsolePage, ConsoleState } from "./console-page";
 import styles from "./ai-workbench-home.module.css";
 
 const guide = [
@@ -72,50 +72,51 @@ export function AIWorkbenchEntry(props: Omit<AIWorkbenchEntryCapabilities, "aiWo
   });
 
   return (
-    <section className={styles.page} aria-labelledby="ai-workbench-home">
-      <header className={styles.hero}>
-        <p>AI工作台</p>
-        <h1 id="ai-workbench-home">说出需求，让 AI 帮你推进每一步</h1>
-        <p>从对话发起工作，按需跟进任务、管理项目、查阅知识、使用技能，并回顾已保存的报告。</p>
-      </header>
+    <ConsolePage
+      layout="overview"
+      breadcrumbs={[{ label: "AI工作台" }]}
+      title="说出需求，让 AI 帮你推进每一步"
+      description="从对话发起工作，按需跟进任务、管理项目、查阅知识、使用技能，并回顾已保存的报告。"
+    >
+      <div className={styles.content}>
+        <ol className={styles.guide} aria-label="使用指引" role="list">
+          {guide.map((step, index) => (
+            <li key={step.title} data-tone={step.tone}>
+              <span className={styles.stepNumber} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+              <div>
+                <strong>{step.title}</strong>
+                <p>{step.description}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
 
-      <ol className={styles.guide} aria-label="使用指引" role="list">
-        {guide.map((step, index) => (
-          <li key={step.title} data-tone={step.tone}>
-            <span className={styles.stepNumber} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-            <div>
-              <strong>{step.title}</strong>
-              <p>{step.description}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
+        <nav className={styles.cards} aria-label="AI工作台入口">
+          {entries.map(entry => (
+            <Card key={entry.path} className={styles.card}>
+              <h2>{entry.title}</h2>
+              <p>{entry.description}</p>
+              <div className={styles.entryFooter}>
+                <ul className={styles.topics} role="list">
+                  {entry.topics.map(topic => <li key={topic}>{topic}</li>)}
+                </ul>
+                {available[entry.path] ? (
+                  <Button asChild className={styles.action}>
+                    <Link href={"destination" in entry ? entry.destination : entry.path} prefetch={false} aria-label={`进入${entry.title}`}>
+                      进入
+                    </Link>
+                  </Button>
+                ) : <span className={styles.unavailable}>暂不可用</span>}
+              </div>
+            </Card>
+          ))}
+        </nav>
 
-      <nav className={styles.cards} aria-label="AI工作台入口">
-        {entries.map(entry => (
-          <Card key={entry.path} className={styles.card}>
-            <h2>{entry.title}</h2>
-            <p>{entry.description}</p>
-            <div className={styles.entryFooter}>
-              <ul className={styles.topics} role="list">
-                {entry.topics.map(topic => <li key={topic}>{topic}</li>)}
-              </ul>
-              {available[entry.path] ? (
-                <Button asChild className={styles.action}>
-                  <Link href={"destination" in entry ? entry.destination : entry.path} prefetch={false} aria-label={`进入${entry.title}`}>
-                    进入
-                  </Link>
-                </Button>
-              ) : <span className={styles.unavailable}>暂不可用</span>}
-            </div>
-          </Card>
-        ))}
-      </nav>
-
-      <p className={styles.tip}>
-        <strong>使用建议</strong>
-        <span>各模块可独立使用。可进入的模块取决于企业已开通的功能和你的权限。</span>
-      </p>
-    </section>
+        <p className={styles.tip}>
+          <strong>使用建议</strong>
+          <span>各模块可独立使用。可进入的模块取决于企业已开通的功能和你的权限。</span>
+        </p>
+      </div>
+    </ConsolePage>
   );
 }

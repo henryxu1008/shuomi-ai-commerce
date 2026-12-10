@@ -54,7 +54,9 @@ Light 规则覆盖 Dark 默认；`:root:has(.console-theme)` 将工作台变量�
 
 ## 总览画布与页头
 
-数据服务（`/workbench/data`）、店铺中心（`/workbench/store-center`）、套餐（`/workbench/plans`）、生态服务（`/workbench/services`）、智能市场（`/workbench/agents`）、供应市场（`/workbench/supply`）和工具市场（`/workbench/tools`）的总览通过 [`ConsolePage layout="overview"`](../../../web/listingkit-ui/src/components/workbench/console/console-page.tsx) 共用 [响应式画布与页头](../../../web/listingkit-ui/src/components/workbench/console/overview-page-layout.module.css)。尺寸采用[在线原型的画布和普通页头规则](https://github.com/zhonghaizhong/shuomi/blob/81fa2797d15d93d8997d1810d7510d79686a8f80/showcase/showcase.css)。画布在侧栏以外的可用区域居中，页头和正文共用左右边界。
+业务总览通过 [`ConsolePage layout="overview"`](../../../web/listingkit-ui/src/components/workbench/console/console-page.tsx) 共用 [响应式画布与页头](../../../web/listingkit-ui/src/components/workbench/console/overview-page-layout.module.css)。尺寸采用[在线原型的画布和普通页头规则](https://github.com/zhonghaizhong/shuomi/blob/81fa2797d15d93d8997d1810d7510d79686a8f80/showcase/showcase.css)。画布在侧栏以外的可用区域居中，页头和正文共用左右边界。
+
+已接入的总览包括数据服务（`/workbench/data`）、店铺中心（`/workbench/store-center`）、套餐（`/workbench/plans`）、生态服务（`/workbench/services`）、智能市场（`/workbench/agents`）、供应市场（`/workbench/supply`）和工具市场（`/workbench/tools`），以及 AI 工作台（`/workbench/ai`）、市场调研（`/workbench/data/research`）、智能选品（`/workbench/supply/selection`）和我的账户（`/workbench/account`）。调研和选品的具体步骤仍使用原项目操作界面。
 
 | 视口宽度 | 正文最大宽度 | 左右留白 | 页头与正文间距 | 通用卡片内边距变量 | 页头顶部距离 / 最小高度 |
 | --- | ---: | ---: | ---: | ---: | ---: |
