@@ -155,6 +155,7 @@ function PageFrame({
       title={title}
       breadcrumbs={breadcrumbs}
       description={descriptions[page]}
+      layout={page === "overview" ? "overview" : undefined}
       actions={actions}
     >
       {children}
