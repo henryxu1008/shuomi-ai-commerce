@@ -20,27 +20,28 @@ import (
 // BailianIndependentContentQuote identifies one direct Workbench quote. It has
 // no confirmation, credential secret, or capability to dispatch.
 type BailianIndependentContentQuote struct {
-	OrganizationID       string                                 `json:"organizationId"`
-	ActorID              string                                 `json:"actorId"`
-	MemberID             string                                 `json:"memberId"`
-	CreateKey            string                                 `json:"createKey"`
-	MessageKey           string                                 `json:"messageKey"`
-	Message              string                                 `json:"message"`
-	MessageDigest        string                                 `json:"messageDigest"`
-	ItemID               string                                 `json:"itemId"`
-	ProductKey           string                                 `json:"productKey"`
-	ProductVersion       string                                 `json:"productVersion"`
-	PublicationID        string                                 `json:"publicationId"`
-	Selection            proposal.ContentSelection              `json:"selection"`
-	ConnectionID         string                                 `json:"connectionId"`
-	CredentialReference  string                                 `json:"credentialReference"`
-	EndpointDigest       string                                 `json:"endpointDigest"`
-	VerificationRevision string                                 `json:"verificationRevision"`
-	PriceID              string                                 `json:"priceId"`
-	PriceVersion         string                                 `json:"priceVersion"`
-	StartsAt             time.Time                              `json:"startsAt"`
-	ExpiresAt            time.Time                              `json:"expiresAt"`
-	ConfirmedAttributes  []contentagent.ConfirmedTrialAttribute `json:"confirmedAttributes,omitempty"`
+	OrganizationID           string                                 `json:"organizationId"`
+	ActorID                  string                                 `json:"actorId"`
+	MemberID                 string                                 `json:"memberId"`
+	CreateKey                string                                 `json:"createKey"`
+	MessageKey               string                                 `json:"messageKey"`
+	Message                  string                                 `json:"message"`
+	MessageDigest            string                                 `json:"messageDigest"`
+	ItemID                   string                                 `json:"itemId"`
+	ProductKey               string                                 `json:"productKey"`
+	ProductVersion           string                                 `json:"productVersion"`
+	PublicationID            string                                 `json:"publicationId"`
+	Selection                proposal.ContentSelection              `json:"selection"`
+	ConnectionID             string                                 `json:"connectionId"`
+	CredentialReference      string                                 `json:"credentialReference"`
+	EndpointDigest           string                                 `json:"endpointDigest"`
+	VerificationRevision     string                                 `json:"verificationRevision"`
+	PriceID                  string                                 `json:"priceId"`
+	PriceVersion             string                                 `json:"priceVersion"`
+	StartsAt                 time.Time                              `json:"startsAt"`
+	ExpiresAt                time.Time                              `json:"expiresAt"`
+	ConfirmedAttributes      []contentagent.ConfirmedTrialAttribute `json:"confirmedAttributes,omitempty"`
+	RequireSellingPointFacts bool                                   `json:"requireSellingPointFacts,omitempty"`
 }
 
 // BailianIndependentContentConfirmation binds one execution to an existing quote.
@@ -75,7 +76,8 @@ func (p *BailianIndependentContentQuote) Validate() error {
 		!agentconfig.UUID(p.CreateKey) || !agentconfig.UUID(p.MessageKey) || p.CreateKey == p.MessageKey ||
 		!d.ValidFact(p.Message, 8192) || p.MessageDigest != hex.EncodeToString(digest[:]) || !agentconfig.UUID(p.ItemID) || !d.ValidFact(p.ProductKey, 128) ||
 		!d.ValidFact(p.ProductVersion, 128) || !d.ValidFact(p.PublicationID, 128) ||
-		!p.Selection.ReadyForDirectGeneration() || !contentagent.ValidConfirmedTrialAttributes(p.ConfirmedAttributes) ||
+		!p.Selection.ReadyForDirectGeneration() || p.RequireSellingPointFacts && !p.Selection.SellingPoints ||
+		!contentagent.ValidConfirmedTrialAttributes(p.ConfirmedAttributes) ||
 		!credential.IsRegisteredConnection(p.ConnectionID) ||
 		!strings.HasPrefix(p.CredentialReference, "channel-credential-v1:") || !d.ValidFact(p.CredentialReference, 128) ||
 		!pilotSHA256(p.EndpointDigest) || !d.ValidFact(p.VerificationRevision, 128) ||
@@ -112,5 +114,8 @@ func (s *PlatformChannels) PreviewIndependentBailianContent(ctx context.Context,
 		return aicapability.TextProfileSnapshot{}, d.ErrNeedsConfiguration
 	}
 	digest := sha256.Sum256(raw)
+	if p.RequireSellingPointFacts {
+		base.OutputSchemaVersion = agentconfig.ContentSellingPointFactsActionVersion
+	}
 	return boundedContentQuoteProfile(base, capacity, hex.EncodeToString(digest[:]), p.ExpiresAt, now)
 }

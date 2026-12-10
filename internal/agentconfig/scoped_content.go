@@ -99,6 +99,13 @@ func SharedProjectSellingPoints(request agent.Request) bool {
 		request.ScheduledSource.Absent() && request.ValidScript() && !request.ScriptSelected()
 }
 
+func ContentSellingPointFactsProfile(profile aicapability.ModelProfile) bool {
+	return profile.OutputSchemaVersion == ContentSellingPointFactsActionVersion &&
+		profile.PromptVersion == BailianScopedContentPromptVersion &&
+		profile.AdapterKind == "bailian-responses" &&
+		profile.AdapterPolicyVersion == aicapability.BailianBuyerCopyVerificationPolicy
+}
+
 // DirectWorkbenchContent describes the frozen request shape. Workbench verifies
 // the exact source command and selected fields again before dispatch.
 func DirectWorkbenchContent(request agent.Request) bool {

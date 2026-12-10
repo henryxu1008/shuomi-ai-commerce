@@ -581,6 +581,36 @@ func buyerCopyFixtureAction(t *testing.T, scenario, prompt, instructions, valid 
 		require.NoError(t, err)
 		return string(encoded)
 	}
+	if strings.HasSuffix(scenario, "fresh-quote-confirmed") {
+		require.Contains(t, instructions, "SellingPointFacts")
+		var input struct {
+			Input struct {
+				History []struct {
+					Output struct {
+						Snapshot struct{ Attributes []struct{ Value string } }
+					}
+				}
+			}
+		}
+		require.NoError(t, json.Unmarshal([]byte(prompt), &input))
+		require.Len(t, input.Input.History, 1)
+		facts := []map[string]string{
+			{"Field": "/title", "Quote": "600 mL"},
+			{"Field": "/title", "Quote": "Stainless Steel"},
+		}
+		for index, attribute := range input.Input.History[0].Output.Snapshot.Attributes {
+			if attribute.Value == "手动翻盖" || attribute.Value == "杯身高 20 cm × 直径 8 cm（不含杯盖）" {
+				facts = append(facts, map[string]string{"Field": fmt.Sprintf("/attributes/%d/value", index), "Quote": attribute.Value})
+			}
+		}
+		require.Len(t, facts, 4)
+		encoded, err := json.Marshal(map[string]any{
+			"Kind": "interrupt", "SellingPointFacts": facts,
+			"MissingEvidence": []map[string]string{{"Field": "空杯重量", "Question": "请补充不含包装的空杯重量，并注明单位。"}},
+		})
+		require.NoError(t, err)
+		return string(encoded)
+	}
 	var out agent.Action
 	require.NoError(t, json.Unmarshal([]byte(valid), &out))
 	points := []string{"600 mL capacity", "Stainless steel construction", "Insulated tumbler design", "Blue finish", "19 cm cup height"}
@@ -687,6 +717,7 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	quote.ProductKey = source.ProductKey
 	if strings.HasSuffix(t.Name(), "fresh-quote-confirmed") {
 		require.Equal(t, "8", quote.ProductVersion)
+		quote.RequireSellingPointFacts = true
 		quote.ConfirmedAttributes = []contentagent.ConfirmedTrialAttribute{
 			{Name: "杯盖开合方式", SavedValue: "手动翻盖（合成测试规格）", Annotation: "（合成测试规格）"},
 			{Name: "杯身尺寸", SavedValue: "杯身高 20 cm × 直径 8 cm（不含杯盖，合成测试规格）", Annotation: "，合成测试规格"},
@@ -765,6 +796,11 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	method, err := aicapability.DecodeTextProfileSnapshot(stored.ExecutionModelProfile)
 	require.NoError(t, err)
 	require.Equal(t, governed.BailianBuyerCopyVerificationPolicy, method.Profile.AdapterPolicyVersion)
+	expectedAction := agentconfig.ContentActionVersion
+	if quote.RequireSellingPointFacts {
+		expectedAction = agentconfig.ContentSellingPointFactsActionVersion
+	}
+	require.Equal(t, expectedAction, method.Profile.OutputSchemaVersion)
 	require.NotEmpty(t, method.EstimateApproval)
 	require.Positive(t, method.MaximumMicropoints)
 	require.EqualValues(t, 1, method.FrozenExecutionBudget.ModelCallsRemaining)
@@ -776,7 +812,7 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	request("POST", confirm, uuid.NewString(), "", http.StatusConflict)
 	request("POST", confirm, uuid.NewString(), `{"confirmIndependentQuote":true}`, http.StatusConflict)
 	drift := strings.HasSuffix(t.Name(), "fresh-quote-drift")
-	if strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown") || drift {
+	if strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown") || quote.RequireSellingPointFacts || drift {
 		platform.IndependentContentConfirmation = &qualified.BailianIndependentContentConfirmation{
 			ConversationID: stored.ConversationID, ProposalID: stored.ID, ProposalDigest: stored.Digest,
 			ApprovalDigest: method.EstimateApproval, MaximumMicropoints: method.MaximumMicropoints, ConfirmationKey: uuid.NewString(),
@@ -863,6 +899,15 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 		}
 		require.True(t, fact.UsageKnown)
 		require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
+		if quote.RequireSellingPointFacts {
+			require.Equal(t, agent.Interrupted, state.Phase)
+			var taskDetails struct{ Task workbenchTaskView }
+			require.NoError(t, json.Unmarshal(request("GET", workbenchTaskBase+"/"+task.ID, "", "", http.StatusOK), &taskDetails))
+			require.Equal(t, []string{"已有 4 条有依据的卖点，还缺 1 条。", "空杯重量。请补充不含包装的空杯重量，并注明单位。"}, taskDetails.Task.MissingContentEvidence)
+			require.False(t, taskDetails.Task.CanReview)
+			require.Empty(t, state.Candidate.Changes)
+			return
+		}
 		require.Len(t, state.Candidate.Changes, 2)
 		require.NotEmpty(t, state.Candidate.Changes[0].EvidenceIDs)
 		require.NotEmpty(t, state.Candidate.Changes[1].EvidenceIDs)
