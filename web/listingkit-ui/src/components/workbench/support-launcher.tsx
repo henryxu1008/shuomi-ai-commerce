@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { readBoundedStrictJSON } from "@/lib/api/strict-json-response";
 import { isSupportSubject, type SupportCollection, type SupportConversation, type SupportHistory, type SupportMessage } from "@/lib/contracts/platform-support";
-import cockpitTheme from "./cockpit/cockpit-theme.module.css";
+import toolbarStyles from "./workbench-toolbar.module.css";
 
 type Phase = "closed" | "loading" | "open" | "checking" | "failed";
 async function api<T extends { subject: string }>(path: string, signal: AbortSignal, expected?: string, body?: FormData): Promise<T> {
@@ -110,7 +110,7 @@ export function SupportLauncher({ available, iconOnly = false }: { available: bo
   };
   return <>
     {iconOnly ? (
-      <button {...triggerProps} type="button" className={cockpitTheme.toolbarIcon} aria-label="联系客服" title={available ? "联系客服" : "客服服务暂未接入"}>
+      <button {...triggerProps} type="button" className={toolbarStyles.toolbarIcon} aria-label="联系客服" title={available ? "联系客服" : "客服服务暂未接入"}>
         <Headset size={19} aria-hidden="true" />
       </button>
     ) : (

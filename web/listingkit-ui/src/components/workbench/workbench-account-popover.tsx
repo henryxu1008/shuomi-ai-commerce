@@ -6,7 +6,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { ChevronDown, LogOut, UserCircle2, UserRound, UsersRound, X } from "lucide-react";
 import { getAccountProfile } from "@/lib/api/account";
-import cockpitTheme from "./cockpit/cockpit-theme.module.css";
+import toolbarStyles from "./workbench-toolbar.module.css";
 
 export function WorkbenchAccountPopover({
   userId, organizationName, onSwitchOrganization, triggerRef, iconOnly = false,
@@ -36,14 +36,14 @@ export function WorkbenchAccountPopover({
     <Popover.Root>
       <Popover.Trigger
         ref={triggerRef}
-        className={iconOnly ? cockpitTheme.accountTrigger : "console-user-trigger"}
+        className={iconOnly ? toolbarStyles.accountTrigger : "console-user-trigger"}
         aria-label="我的账户"
         title={iconOnly ? "我的账户" : undefined}
       >
         {iconOnly ? (
           <>
             <UserRound size={21} aria-hidden="true" />
-            {userId ? <span className={cockpitTheme.accountSignedIn} aria-hidden="true" /> : null}
+            {userId ? <span className={toolbarStyles.accountSignedIn} aria-hidden="true" /> : null}
           </>
         ) : (
           <>我的账户<ChevronDown aria-hidden="true" className="console-user-chevron" size={16} strokeWidth={1.5} /></>
@@ -51,31 +51,31 @@ export function WorkbenchAccountPopover({
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
-          className={iconOnly ? `console-user-popover ${cockpitTheme.accountPopover}` : "console-user-popover"}
+          className={iconOnly ? `console-user-popover ${toolbarStyles.accountPopover}` : "console-user-popover"}
           aria-label="账户快捷操作"
           align="end"
           sideOffset={iconOnly ? 11 : 8}
           collisionPadding={12}
         >
-          <div className={iconOnly ? cockpitTheme.accountHeader : undefined}>
+          <div className={iconOnly ? toolbarStyles.accountHeader : undefined}>
             {iconOnly ? null : <p className="text-xs text-muted-foreground">已登录账号</p>}
             <AccountIdentity userId={userId} showEmail={iconOnly} />
             {organizationName !== undefined ? (
-              <div className={iconOnly ? cockpitTheme.accountOrganization : "mt-3 border-t border-border pt-3"}>
+              <div className={iconOnly ? toolbarStyles.accountOrganization : "mt-3 border-t border-border pt-3"}>
                 <p className="text-xs text-muted-foreground">当前企业</p>
                 <p className={iconOnly ? undefined : "mt-1 break-words text-sm"}>{organizationName.trim() || "名称未提供"}</p>
               </div>
             ) : null}
           </div>
-          <div className={iconOnly ? cockpitTheme.accountActions : undefined}>
+          <div className={iconOnly ? toolbarStyles.accountActions : undefined}>
             {iconOnly ? <>{profileAction}{switchAction}</> : <>{switchAction}{profileAction}</>}
-            <a className={iconOnly ? cockpitTheme.accountLogout : undefined} href="/api/zitadel-auth/logout">
+            <a className={iconOnly ? toolbarStyles.accountLogout : undefined} href="/api/zitadel-auth/logout">
               {iconOnly ? <LogOut size={16} aria-hidden="true" /> : null}
               退出登录
             </a>
           </div>
           {iconOnly ? (
-            <Popover.Close className={cockpitTheme.accountClose} aria-label="关闭账户菜单">
+            <Popover.Close className={toolbarStyles.accountClose} aria-label="关闭账户菜单">
               <X size={16} aria-hidden="true" />
             </Popover.Close>
           ) : null}
@@ -102,10 +102,10 @@ function AccountIdentity({ userId, showEmail }: { userId?: string; showEmail: bo
 
   return (
     <>
-      <p className={showEmail ? cockpitTheme.accountName : "mt-1 break-words text-sm"} role="status">
+      <p className={showEmail ? toolbarStyles.accountName : "mt-1 break-words text-sm"} role="status">
         {(profile.isSuccess ? profile.data.name : undefined) || fallback}
       </p>
-      {email ? <p className={cockpitTheme.accountEmail}>{email}</p> : null}
+      {email ? <p className={toolbarStyles.accountEmail}>{email}</p> : null}
     </>
   );
 }
