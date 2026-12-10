@@ -13,7 +13,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { CollectionDialog } from "@/components/workbench/collections/collection-page";
 import { dataRequest, DataAPIError, type DataScope } from "@/lib/api/data-services";
-import { amazonRealtimeAcquisitionAnchor, amazonRealtimeAcquisitionHref, availableDataServiceEntries, findConsoleRoute, onlineAcquisitionHref } from "@/lib/workbench/console-navigation";
+import { amazonRealtimeAcquisitionAnchor, availableDataServiceEntries, findConsoleRoute, onlineAcquisitionHref } from "@/lib/workbench/console-navigation";
 import { ConsolePage } from "@/components/workbench/console/console-page";
 import { CUSTOM_INPUT_BYTE_LIMITS, KEY_NAME_MAX_BYTES, dataTextBytes, optionsSchema, customSummarySchema, overviewSchema, jobSchema, keySchema, keyCreatedSchema, keyHistorySchema, resultPageSchema, customSchema, querySchema, keyLimitsSchema, type DataOptions, type DataQuery, type DataKey, type DataJob, type CustomRequest, type Overview } from "@/lib/contracts/data-services";
 import { useDataCommand } from "./use-data-command";
@@ -228,9 +228,10 @@ function Market({ scope, amazonOnly, productAcquisitionAvailable, productCollect
             }}>刷新进度</Button></CollectionDialog> : null}
  </>;
     return !marketEntries
-        ? <ConsolePage title="Amazon 在线采集" breadcrumbs={findConsoleRoute(amazonRealtimeAcquisitionHref)?.trail}
-            description="按 ASIN、商品链接、关键词或类目采集。成功保存的商品可在「我的数据」查看。"
-            actions={<>{newJob}{myData}</>}>{content}</ConsolePage>
+        ? <>
+            <div role="group" aria-label="页面操作" className="mb-4 flex flex-wrap gap-3">{newJob}{myData}</div>
+            {content}
+        </>
         : <Frame className={styles.market} title="数据市场" href="/workbench/data/market" subtitle="采集商品数据、申请定制数据集，并查看交付记录。"
             actions={marketEntries.api || marketEntries.mine ? <>{marketEntries.api ? <Button variant="outline" asChild><Link href="/workbench/data/api">API 管理</Link></Button> : null}{marketEntries.mine ? myData : null}</> : undefined}>{content}</Frame>;
 }
