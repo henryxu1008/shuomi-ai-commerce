@@ -168,15 +168,13 @@ func (e *GenerationExecution) RecoverProviderUsage(ctx context.Context, input Sl
 	if e == nil || !fact.Intent.UsesAsyncProductImage() || fact.ProviderTask.ID == "" || fact.TerminalProofDigest() != "" {
 		return fact, nil
 	}
-	if err := e.authorize(ctx, input); err != nil {
-		return fact, err
-	}
 	// The accepted autonomous request has already frozen the original bytes.
 	// Its platform lookup validates the exact persisted task and input digest;
 	// it can settle that request after a product edit without sending an image.
-	acceptedAutonomousProduct := input.ImageSet != nil && input.ImageSet.Source.ContextKind == ImageSourceOwnProduct &&
-		input.ImageSet.Autonomous != nil && fact.Intent.UsesPlatformGRSaiProductImage()
-	if !acceptedAutonomousProduct {
+	if !acceptedOwnProductGeneration(input, fact) {
+		if err := e.authorize(ctx, input); err != nil {
+			return fact, err
+		}
 		if _, err := e.readSetSourceReferences(ctx, input); err != nil {
 			return fact, err
 		}
@@ -194,6 +192,11 @@ func (e *GenerationExecution) RecoverProviderUsage(ctx context.Context, input Sl
 		return fact, err
 	}
 	return e.lookupProviderUsage(ctx, input, fact, p)
+}
+
+func acceptedOwnProductGeneration(input SlotExecutionInput, fact GenerationFact) bool {
+	return input.ImageSet != nil && input.ImageSet.Source.ContextKind == ImageSourceOwnProduct &&
+		input.ImageSet.Autonomous != nil && fact.Intent.UsesPlatformGRSaiProductImage() && fact.ProviderTask.ID != ""
 }
 
 func (e *GenerationExecution) lookupProviderUsage(ctx context.Context, input SlotExecutionInput, fact GenerationFact, p PreparedGenerationProvider) (GenerationFact, error) {
@@ -225,7 +228,7 @@ func (e *GenerationExecution) readProviderUsage(ctx context.Context, input SlotE
 		fact.ProviderTask.ID == "" || !time.Now().Before(fact.ProviderTask.AcceptedAt.Add(2*time.Hour)) {
 		return fact, ErrRevisionConflict
 	}
-	if err := e.authorize(ctx, input); err != nil {
+	if err := e.authorizeProviderLookup(ctx, input, fact); err != nil {
 		return fact, err
 	}
 	result, err := lookup(ctx, fact.ProviderTask.ID)
@@ -270,6 +273,22 @@ func (e *GenerationExecution) readProviderUsage(ctx context.Context, input SlotE
 		return e.dependencies.Facts.ReadGenerationFact(finalCtx, fact.Intent.Identity)
 	}
 	return fact, closeGenerationCapacity(finalCtx, e.dependencies.StorageCapacity, fact)
+}
+
+func (e *GenerationExecution) authorizeProviderLookup(ctx context.Context, input SlotExecutionInput, fact GenerationFact) error {
+	if !acceptedOwnProductGeneration(input, fact) {
+		return e.authorize(ctx, input)
+	}
+	if err := validateGenerationExecutionIdentity(input); err != nil {
+		return err
+	}
+	authority, ok := e.dependencies.Authorizer.(interface {
+		AuthorizeAcceptedImageLookup(context.Context, SlotExecutionInput, GenerationFact) error
+	})
+	if !ok {
+		return ErrCommandBlocked
+	}
+	return authority.AuthorizeAcceptedImageLookup(ctx, input, fact)
 }
 
 func (e *GenerationExecution) markProviderUsageUnknown(ctx context.Context, intent GenerationIntent, cause error) (SlotGeneratedOutput, error) {

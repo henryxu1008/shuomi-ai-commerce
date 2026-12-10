@@ -183,6 +183,47 @@ func (a imageSetGenerationAuthorizer) AuthorizeExecution(ctx context.Context, id
 	return revalidateGenerationImageSet(ctx, a.repository, a.sources, imageagent.SlotExecutionInput{RunID: id.RunID, TenantID: id.TenantID, UserID: id.UserID, OrganizationIdentity: id, ImageSet: projection.Plan.Set, Artwork: projection.Plan.Artwork})
 }
 
+// AuthorizeAcceptedImageLookup only admits a previously accepted platform
+// request for reconciliation. Dispatch still uses AuthorizeExecution.
+func (a imageSetGenerationAuthorizer) AuthorizeAcceptedImageLookup(ctx context.Context, input imageagent.SlotExecutionInput, fact imageagent.GenerationFact) error {
+	id := input.OrganizationIdentity
+	if err := a.live.AuthorizeExecution(ctx, id); err != nil {
+		return err
+	}
+	if input.ImageSet == nil || input.ImageSet.Source.ContextKind != imageagent.ImageSourceOwnProduct || input.ImageSet.Autonomous == nil ||
+		!fact.Intent.UsesPlatformGRSaiProductImage() || fact.ProviderTask.ID == "" || fact.TerminalProofDigest() != "" {
+		return imageagent.ErrCommandBlocked
+	}
+	scope := imageagent.RunScope{TenantID: id.TenantID, OwnerUserID: id.UserID, RunID: id.RunID}
+	identity := fact.Intent.Identity
+	if identity.RunScope != scope || fact.Intent.MemberID != id.MemberID || identity.PlanRevision != input.PlanRevision ||
+		identity.SlotID != input.Slot.ID || identity.Attempt != input.Attempt {
+		return imageagent.ErrRevisionConflict
+	}
+	p, err := a.repository.GetProjection(ctx, scope)
+	if err != nil {
+		return err
+	}
+	if p.Run.MemberID != id.MemberID || p.Run.BusinessTaskID != id.BusinessTaskID || p.Run.ActivePlanRevision != input.PlanRevision ||
+		!reflect.DeepEqual(p.Plan.Set, input.ImageSet) || imageagent.ValidateImageSetAdmission(p.Run, p.Plan) != nil {
+		return imageagent.ErrRevisionConflict
+	}
+	facts, ok := a.repository.(imageagent.GenerationFactRepository)
+	if !ok {
+		return imageagent.ErrCommandBlocked
+	}
+	current, err := facts.ReadGenerationFact(ctx, identity)
+	if err != nil {
+		return err
+	}
+	if current.IntentID != fact.IntentID || current.Fingerprint != fact.Fingerprint ||
+		current.ProviderTask.ID != fact.ProviderTask.ID || !current.ProviderTask.AcceptedAt.Equal(fact.ProviderTask.AcceptedAt) ||
+		current.TerminalProofDigest() != "" {
+		return imageagent.ErrRevisionConflict
+	}
+	return nil
+}
+
 func readGenerationSource(ctx context.Context, input imageagent.SlotExecutionInput) ([]byte, error) {
 	if len(input.Slot.SourceAssetIDs) != 1 || input.AssetCatalog.Manifest.Hash == "" {
 		return nil, imageagent.ErrValidation

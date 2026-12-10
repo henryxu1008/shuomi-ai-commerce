@@ -13,7 +13,7 @@ func TestOwnProductDeliveryReusesRetainedApprovalOnlyForExactPublication(t *test
 		OriginalSnapshotVersion: 2, EffectiveCatalogVersion: 3, TargetPlatform: "product",
 		ApplyReceiptID: "99999999-9999-4999-8999-999999999999"}
 	current := approved
-	current.ContextKind = asset.ImageDeliveryOwnProductSource
+	current.ContextKind = asset.ImageDeliveryCollectionSource
 	current.ItemID = "11111111-1111-4111-8111-111111111111"
 	require.True(t, matchesApprovedDeliverySource(approved, approved))
 	require.True(t, matchesApprovedDeliverySource(approved, current))

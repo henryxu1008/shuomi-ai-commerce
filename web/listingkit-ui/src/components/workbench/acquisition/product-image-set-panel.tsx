@@ -143,10 +143,14 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberR
  const settingsQuery=useMemo(()=>{
   const query=new URLSearchParams();
   if(effectiveVersion)query.set("effectiveCatalogVersion",effectiveVersion);
-  if(originalVersion&&scope.kind==="own_product")query.set("originalCatalogVersion",originalVersion);
   if(applyReceiptId)query.set("applyReceiptId",applyReceiptId);
   return query.toString();
- },[effectiveVersion,originalVersion,applyReceiptId,scope.kind]);
+ },[effectiveVersion,applyReceiptId]);
+ const sourcesQuery=useMemo(()=>{
+  const query=new URLSearchParams(settingsQuery);
+  if(originalVersion&&scope.kind==="own_product")query.set("originalCatalogVersion",originalVersion);
+  return query.toString();
+ },[settingsQuery,originalVersion,scope.kind]);
  const readTemplatesPage=useCallback((cursor:string,signal?:AbortSignal)=>{
   if(memberRead){
    const query=new URLSearchParams(settingsQuery);
@@ -285,7 +289,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberR
     setMemberSettings(currentSettings);setEntry(agent);
     if(agent&&!agent.canReadRuns)return;
     let source:z.infer<typeof imageSetSourcesSchema>|undefined;setSources(undefined);
-    try{source=await imageSetRequest(stableScope,"sources",imageSetSourcesSchema,request);if(controller.signal.aborted)return;setSources(source)}catch(e){if(controller.signal.aborted)return;fail(e)}
+    try{source=await imageSetRequest(stableScope,"sources",imageSetSourcesSchema,{...request,query:sourcesQuery});if(controller.signal.aborted)return;setSources(source)}catch(e){if(controller.signal.aborted)return;fail(e)}
     // Recover the known run before optional template or recent-run discovery.
     const savedRunId=restoredIntent?.action==="regenerate"?undefined:restoredIntent?.runId;
     const id=initialRunId??localStorage.getItem(storageKey+":run")??savedRunId;
@@ -330,7 +334,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberR
     await readRecentRuns(controller.signal);
    }catch(e){if(!controller.signal.aborted)fail(e)}finally{if(!controller.signal.aborted)setLoading(false)}
   })();return()=>controller.abort();
- },[stableScope,storageKey,memberRead,settingsQuery,memberModeNonce,initialRunId,initialPreset,hasInitialSkill,readRun,readRecentRuns,readTemplatesPage,fail]);
+ },[stableScope,storageKey,memberRead,settingsQuery,sourcesQuery,memberModeNonce,initialRunId,initialPreset,hasInitialSkill,readRun,readRecentRuns,readTemplatesPage,fail]);
  const running=run&&["executing","evaluating","repairing"].includes(run.status);
  const checkingCancellation=intent?.action==="cancel"&&intent.runId===run?.runId;
  const refreshingCancellation=checkingCancellation||!!cancellationReceipt&&!cancellationReceipt.FailureCode&&!cancellationReconciling;

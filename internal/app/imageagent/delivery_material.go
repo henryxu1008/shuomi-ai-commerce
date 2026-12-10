@@ -224,7 +224,7 @@ func matchesApprovedDeliverySource(approved, current asset.SourceSelectionReques
 	}
 	// A live Collection source may use an asset already approved for this
 	// exact product publication through a retained Listing source.
-	if approved.ContextKind != asset.ImageDeliverySupplySource || current.ContextKind != asset.ImageDeliveryOwnProductSource ||
+	if approved.ContextKind != asset.ImageDeliverySupplySource || current.ContextKind != asset.ImageDeliveryCollectionSource ||
 		!collection.ValidID(approved.ItemID) || !collection.ValidID(current.ItemID) {
 		return false
 	}

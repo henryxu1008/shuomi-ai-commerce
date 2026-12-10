@@ -11,7 +11,7 @@ import (
 
 const (
 	ImageDeliverySupplySource     = "supply"
-	ImageDeliveryOwnProductSource = "own_product"
+	ImageDeliveryCollectionSource = "own_product"
 	ImageDeliveryObjectPrefix     = "product-image-delivery/"
 	ImageDeliveryBatchSpec        = "product-image-square-png-batch-v2"
 	ImageDeliveryBatchMaxFiles    = 12
@@ -70,7 +70,7 @@ func (selection DeliverySelection) specification() string {
 }
 
 func ValidImageDeliverySource(kind string) bool {
-	return kind == ImageDeliverySupplySource || kind == ImageDeliveryOwnProductSource
+	return kind == ImageDeliverySupplySource || kind == ImageDeliveryCollectionSource
 }
 
 func (selection DeliverySelection) valid() bool {

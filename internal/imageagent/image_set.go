@@ -24,7 +24,7 @@ type ImageSourceContextKind string
 const (
 	ImageSourceAcquisition ImageSourceContextKind = "acquisition"
 	ImageSourceListing     ImageSourceContextKind = asset.ImageDeliverySupplySource
-	ImageSourceOwnProduct  ImageSourceContextKind = asset.ImageDeliveryOwnProductSource
+	ImageSourceOwnProduct  ImageSourceContextKind = asset.ImageDeliveryCollectionSource
 )
 
 func (k ImageSourceContextKind) Valid() bool {

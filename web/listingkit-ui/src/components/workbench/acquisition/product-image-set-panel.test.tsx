@@ -2322,30 +2322,47 @@ it("keeps the accepted cancellation until it reads the original receipt",async()
 });
 
 
-it.each([{activation:"ENABLED",disabled:false},{activation:"NOT_ENABLED",disabled:true}])(
- "uses the product settings path for ordinary members when activation is $activation",
- async({activation,disabled})=>{
-  calls.context.permissions=["listingkit.image_agent.read","workbench.agent.use"];
-  const listingSource={...source,ContextKind:"supply"};
-  const scope={contextKind:"supply",contextId:operation};
+it.each([
+ {activation:"ENABLED",disabled:false,kind:"supply"},
+ {activation:"NOT_ENABLED",disabled:true,kind:"supply"},
+ {activation:"ENABLED",disabled:false,kind:"own_product"},
+] as const)(
+ "uses the product settings path for ordinary members for $kind when activation is $activation",
+ async({activation,disabled,kind})=>{
+  calls.context.permissions=["listingkit.image_agent.read","workbench.agent.use",
+   ...(kind==="own_product"?["listingkit.image_agent.write","workbench.supply.manage","workbench.task.read"]:[])];
+  const listingSource={...source,ContextKind:kind};
+  const scope={contextKind:kind,contextId:operation};
   const real=fetch.getMockImplementation()!;
   fetch.mockImplementation((input,init)=>{
-   const path=new URL(String(input),"https://app.test").pathname;
-   if(path.endsWith("/member-settings"))return Promise.resolve(Response.json({...scope,activation,...disabled?{}:{mode:{mode:"default",revision:"0"}}}));
+   const request=new URL(String(input),"https://app.test");
+   const path=request.pathname;
+   if(path.endsWith("/member-settings")){
+    expect(request.searchParams.has("originalCatalogVersion")).toBe(false);
+    return Promise.resolve(Response.json({...scope,activation,...disabled?{}:{mode:{mode:"default",revision:"0"}}}));
+   }
    if(path.endsWith("/member-templates"))return Promise.resolve(Response.json({...scope,items:[template],nextCursor:""}));
    if(path.endsWith("/member-default-template"))return Promise.resolve(Response.json({...scope,template}));
-   if(path.endsWith("/images/sources"))return Promise.resolve(Response.json({...scope,source:listingSource,
-    manualReplacementAvailable:false,evidence:{},originals:[{id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024}]}));
+   if(path.endsWith("/images/sources")){
+    expect(request.searchParams.get("originalCatalogVersion")).toBe(kind==="own_product"?"1":null);
+    return Promise.resolve(Response.json({...scope,source:listingSource,
+     manualReplacementAvailable:false,evidence:{},originals:[{id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024}],
+     ...(kind==="own_product"?{delivery:{spec:"product-image-square-png-v1",batchSpec:"product-image-square-png-batch-v2",width:1024,height:1024,maxBytes:3145728,
+      writeEnabled:true,approved:[],taskSupported:true,taskStartSupported:true,autonomousSupported:true,autonomousMaxImages:5}}:{})}));
+   }
    if(path.endsWith("/model-options"))return Promise.resolve(Response.json({...scope,options:[
     {unitVersion:"ai-micropoint-v1",model:"gpt-image-2.5-flare",quality:"auto",resolution:"1024x1024",
      points:"13000000",route:{BindingID:"platform-product-image-grsai",RevisionID:sha},channelName:"平台 GRSai",maximumReferences:3},
    ]}));
    return real(input,init);
   });
-  render(<ProductImageSetPanel kind="supply" contextId={operation} ownProduct/>);
+  render(<ProductImageSetPanel kind={kind} contextId={operation} ownProduct {...kind==="own_product"?{originalVersion:"1",guidedReuse:true}:{}}/>);
   if(disabled){
    expect(await screen.findByText("请联系企业管理员启用商品生图。")).toBeInTheDocument();
    expect(fetch.mock.calls.some(([url])=>String(url).includes("/member-templates")||String(url).endsWith("/model-options"))).toBe(false);
+  }else if(kind==="own_product"){
+   fireEvent.click(await screen.findByRole("checkbox",{name:"检查原图，仅补缺图"}));
+   expect(screen.getByRole("button",{name:"授权并准备图片"})).toBeVisible();
   }else{
    const model=await screen.findByRole("option",{name:"平台 GRSai · gpt-image-2.5-flare"});
    fireEvent.change(screen.getByRole("combobox",{name:"图片模型"}),{target:{value:(model as HTMLOptionElement).value}});
