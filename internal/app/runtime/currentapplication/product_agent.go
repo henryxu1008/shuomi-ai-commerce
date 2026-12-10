@@ -14,29 +14,30 @@ import (
 // ProductAgentConfig is an explicit local trial option. Credential values stay
 // in the existing Organization AI credential owner, never in this option.
 type ProductAgentConfig struct {
-	ScriptSandbox          *skillsandbox.Config            `json:"scriptSandbox,omitempty"`
-	ScriptTrialIdentity    *agent.ExecutionIdentity        `json:"scriptTrialIdentity,omitempty"`
-	Enabled                bool                            `json:"enabled"`
-	ContentOnly            bool                            `json:"contentOnly,omitempty"`
-	ContentTitleOnly       bool                            `json:"contentTitleOnly,omitempty"`
-	Database               DatabaseConfig                  `json:"database"`
-	ReviewDatabase         DatabaseConfig                  `json:"reviewDatabase"`
-	AssetDatabase          DatabaseConfig                  `json:"assetDatabase"`
-	AllowedOrganizationIDs []string                        `json:"allowedOrganizationIds"`
-	TextPolicies           map[string]governed.RoutePolicy `json:"textPolicies"`
-	ContentTextPolicies    map[string]governed.RoutePolicy `json:"contentTextPolicies,omitempty"`
-	MaterialsTextPolicies  map[string]governed.RoutePolicy `json:"materialsTextPolicies,omitempty"`
-	DiagnosisTextPolicies  map[string]governed.RoutePolicy `json:"diagnosisTextPolicies,omitempty"`
-	ResearchTextPolicies   map[string]governed.RoutePolicy `json:"researchTextPolicies,omitempty"`
-	SelectionTextPolicies  map[string]governed.RoutePolicy `json:"selectionTextPolicies,omitempty"`
-	ImageAnalysisPolicies  map[string]governed.RoutePolicy `json:"imageAnalysisPolicies,omitempty"`
-	OwnIntakePolicies      map[string]governed.RoutePolicy `json:"ownIntakePolicies,omitempty"`
-	Currency               string                          `json:"currency"`
-	Steps                  int                             `json:"steps"`
-	ModelCalls             int                             `json:"modelCalls"`
-	Tokens                 int64                           `json:"tokens"`
-	CostMicros             int64                           `json:"costMicros"`
-	RuntimeSeconds         int                             `json:"runtimeSeconds"`
+	ScriptSandbox            *skillsandbox.Config            `json:"scriptSandbox,omitempty"`
+	ScriptTrialIdentity      *agent.ExecutionIdentity        `json:"scriptTrialIdentity,omitempty"`
+	Enabled                  bool                            `json:"enabled"`
+	ContentConfigurationOnly bool                            `json:"contentConfigurationOnly,omitempty"`
+	ContentOnly              bool                            `json:"contentOnly,omitempty"`
+	ContentTitleOnly         bool                            `json:"contentTitleOnly,omitempty"`
+	Database                 DatabaseConfig                  `json:"database"`
+	ReviewDatabase           DatabaseConfig                  `json:"reviewDatabase"`
+	AssetDatabase            DatabaseConfig                  `json:"assetDatabase"`
+	AllowedOrganizationIDs   []string                        `json:"allowedOrganizationIds"`
+	TextPolicies             map[string]governed.RoutePolicy `json:"textPolicies"`
+	ContentTextPolicies      map[string]governed.RoutePolicy `json:"contentTextPolicies,omitempty"`
+	MaterialsTextPolicies    map[string]governed.RoutePolicy `json:"materialsTextPolicies,omitempty"`
+	DiagnosisTextPolicies    map[string]governed.RoutePolicy `json:"diagnosisTextPolicies,omitempty"`
+	ResearchTextPolicies     map[string]governed.RoutePolicy `json:"researchTextPolicies,omitempty"`
+	SelectionTextPolicies    map[string]governed.RoutePolicy `json:"selectionTextPolicies,omitempty"`
+	ImageAnalysisPolicies    map[string]governed.RoutePolicy `json:"imageAnalysisPolicies,omitempty"`
+	OwnIntakePolicies        map[string]governed.RoutePolicy `json:"ownIntakePolicies,omitempty"`
+	Currency                 string                          `json:"currency"`
+	Steps                    int                             `json:"steps"`
+	ModelCalls               int                             `json:"modelCalls"`
+	Tokens                   int64                           `json:"tokens"`
+	CostMicros               int64                           `json:"costMicros"`
+	RuntimeSeconds           int                             `json:"runtimeSeconds"`
 }
 
 func (p *ProductAgentConfig) Limits() agent.Limits {
@@ -44,6 +45,15 @@ func (p *ProductAgentConfig) Limits() agent.Limits {
 }
 
 func (p *ProductAgentConfig) validate(cfg *Config) error {
+	if p.ContentConfigurationOnly {
+		chat := cfg.AIWorkbench
+		if !p.Enabled || !p.ContentOnly || chat == nil || !chat.Enabled || chat.ConversationOnly || !chat.ContentTasks ||
+			len(p.AllowedOrganizationIDs) != 1 || len(chat.AllowedOrganizationIDs) != 1 ||
+			p.AllowedOrganizationIDs[0] != chat.AllowedOrganizationIDs[0] ||
+			cfg.ImageAgent != nil || cfg.AgentCustomizationDatabase != nil {
+			return errors.New("content configuration scope requires one shared content organization without image or private agent consumers")
+		}
+	}
 	if !p.Enabled {
 		if e := p.Database.validate("productAgent.database"); e != nil {
 			return e

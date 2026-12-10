@@ -587,6 +587,15 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	if supplied.productAgent != nil && supplied.productAcquisitionDB == nil {
 		return nil, errors.New("product agent requires current acquisition owner")
 	}
+	if p := supplied.productAgent; p != nil && p.ContentConfigurationOnly {
+		chat := supplied.aiWorkbench
+		if !p.ContentOnly || chat == nil || !chat.ContentTasks || chat.ConversationOnly ||
+			len(p.AllowedOrganizationIDs) != 1 || len(chat.AllowedOrganizationIDs) != 1 ||
+			p.AllowedOrganizationIDs[0] != chat.AllowedOrganizationIDs[0] ||
+			supplied.imageAgents != 0 || supplied.agentCustomizations != 0 {
+			return nil, errors.New("content configuration scope requires one shared content organization without image or private agent consumers")
+		}
+	}
 	if chat := supplied.aiWorkbench; chat != nil {
 		if chat.DB == nil || chat.DB == sourceAccountDB || chat.DB == supplied.commercialOwnerDB || chat.DB == supplied.productAcquisitionDB ||
 			supplied.productAgent != nil && chat.DB == supplied.productAgent.RunDB ||

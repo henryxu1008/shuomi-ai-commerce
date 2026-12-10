@@ -72,6 +72,7 @@ type ProductAgentDependencies struct {
 	ImageAnalysisPolicies    map[string]governed.RoutePolicy
 	Enabled                  bool
 	ContentOnly              bool
+	ContentConfigurationOnly bool
 	ContentTitleOnly         bool
 	AllowedOrganizationIDs   []string
 	Limits                   agent.Limits

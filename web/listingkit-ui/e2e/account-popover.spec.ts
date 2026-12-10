@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { encode } from "@auth/core/jwt";
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openThemeSettings, selectColorMode } from "./workbench-theme";
 import { commercialOverviewFixture } from "../src/test/fixtures/commercial-overview";
 import { commercialResourcesFixture } from "../src/test/fixtures/commercial-resources";
@@ -462,6 +462,99 @@ test("switches all palettes across workbench pages and remembers the choice", as
   await expect(page.locator("body")).not.toHaveCSS("background-color", "rgb(247, 245, 239)");
 });
 
+test("aligns all four cockpit subpages with the shared responsive title panel", async ({ page }) => {
+  test.setTimeout(60_000);
+  const organization = "org";
+  const time = "2026-12-02T00:00:00Z";
+  const store = { id: "123e4567-e89b-42d3-a456-426614174000", name: "测试店铺", platform: "shein", region: "US", status: "active" };
+  const totals = { revenue: 10000, refunds: 0, procurement: 0, logistics: 0, platform: 0,
+    advertising: 0, other: 0, netRevenue: 10000, netProfit: 10000, margin: null };
+  const rules = {
+    rules: [], total: 0, summary: { total: 0, critical: 0, attention: 0, data: 0 },
+    page: 1, capturedAt: time, goalUnavailable: false,
+    observations: { state: "unavailable", exceptional: 0, complete: false, sources: [], latest: [], actionPath: "/workbench/store-orders" },
+  };
+  const replies: Record<string, unknown> = {
+    capabilities: {
+      access: { goalsRead: true, goalsCreate: true, goalsManage: false, storesRead: true, factsWrite: false, alertsRead: true, adviceRead: true },
+      today: "2026-12-02", stores: [store],
+    },
+    goals: { goal: null, evaluation: null, head: null, goalUnavailable: false, capturedAt: time, basis: [] },
+    stores: {
+      rows: [{ store, complete: true, state: "recorded_complete", totals, growth: null, gapCount: 0, excludedCount: 0, recordCount: 1 }],
+      total: 1, page: 1, summary: totals, summaryComplete: true, capturedAt: time,
+      states: { loss: 0, break_even: 0, recorded_complete: 1, data_incomplete: 0 },
+    },
+    alerts: rules,
+    advice: rules,
+  };
+  const pages = [
+    { route: "goals", title: "目标管理", label: "适用店铺", role: "group" },
+    { route: "stores", title: "店铺矩阵", label: "店铺经营数据表", role: "region" },
+    { route: "alerts", title: "经营预警", label: "全部预警", role: "group" },
+    { route: "advice", title: "经营建议", label: "建议队列", role: "region" },
+  ] as const;
+  let available = true;
+  await page.route("**/api/workbench/context", route => route.fulfill({ json: {
+    user: { id: userId }, homeOrganizationId: organization, effectiveOrganizationId: organization,
+    effectiveMemberId: "member", selectionRequired: false, operationsCockpitAvailable: available,
+    organizations: [{ id: organization, name: "测试企业", roles: [], permissions: pages.map(item => `workbench.cockpit.${item.route}.read`) }],
+  } }));
+  const requests: string[] = [];
+  await page.route("**/api/operations-cockpit/**", route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname.split("/").at(-1)!;
+    requests.push(endpoint);
+    return request.method() === "GET" && replies[endpoint]
+      ? route.fulfill({ json: replies[endpoint] })
+      : route.fulfill({ status: 405 });
+  });
+
+  const main = page.locator("#console-main");
+  for (const { route, title, role, label } of pages) {
+    await page.goto(`/workbench/overview/${route}`);
+    const content = main.getByRole(role, { name: label, exact: true });
+    await expect(content).toBeVisible();
+    const heading = page.getByRole("heading", { name: title, level: 1, exact: true });
+    const titlePanel = main.locator(".console-page > div").filter({ has: heading });
+    await expect(titlePanel.getByRole("link", { name: "运营驾驶舱", exact: true })).toHaveAttribute("href", "/workbench");
+    for (const { width, height, font } of [
+      { width: 390, height: 112, font: 23 },
+      { width: 1920, height: 140, font: 28 },
+      { width: 2560, height: 152, font: 30 },
+    ]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(titlePanel).toHaveCSS("min-block-size", `${height}px`);
+      await expect(heading).toHaveCSS("font-size", `${font}px`);
+      const geometry = await titlePanel.evaluate(panel => {
+        const titleBox = panel.getBoundingClientRect();
+        const contentBox = panel.nextElementSibling!.getBoundingClientRect();
+        return {
+          aligned: Math.abs(titleBox.left - contentBox.left) <= 1 && Math.abs(titleBox.right - contentBox.right) <= 1,
+          panelWidth: titleBox.width,
+          fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+        };
+      });
+      expect(geometry.aligned && geometry.fits).toBe(true);
+      if (width === 1920) expect(geometry.panelWidth).toBe(1600);
+      if (width === 2560) expect(geometry.panelWidth).toBe(1740);
+      if (width === 390 && route === "stores") {
+        expect(await content.evaluate(container => container.scrollWidth > container.clientWidth &&
+          getComputedStyle(container).overflowX === "auto")).toBe(true);
+      }
+    }
+  }
+
+  available = false;
+  requests.length = 0;
+  await page.goto("/workbench/overview/goals");
+  await expect(main.getByRole("heading", { name: "目标管理", level: 1 })).toBeVisible();
+  await expect(main.getByText("当前实例尚未开放运营驾驶舱")).toBeVisible();
+  await expect(main.getByRole("navigation", { name: "面包屑" })).toBeVisible();
+  await expect(main.getByRole("button", { name: "刷新数据" })).toHaveCount(0);
+  expect(requests).toEqual([]);
+});
+
 test("shares a responsive canvas and title panel across workbench overviews", async ({ page }) => {
   test.setTimeout(90_000);
   test.skip(process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true", "Requires the isolated product collections fixture.");
@@ -674,6 +767,33 @@ test("aligns market and collection subpages while keeping their controls usable"
   await expect(main.getByRole("textbox", { name: "搜索商品名称或标识" })).toBeVisible();
 });
 
+async function expectCommercialSubpageLayout(page: Page, title: string) {
+  const main = page.locator("#console-main");
+  const canvas = main.locator(":scope > .console-page");
+  const heading = page.getByRole("heading", { level: 1, name: title, exact: true });
+  const titlePanel = canvas.locator(":scope > div").filter({ has: heading });
+  await expect(titlePanel.getByRole("navigation", { name: "面包屑" })).toBeVisible();
+  await expect(titlePanel.getByRole("link", { name: "套餐与权益" })).toHaveAttribute("href", "/workbench/plans");
+
+  const previousViewport = page.viewportSize()!;
+  for (const { width, gutter, height, fontSize, maxContent } of [
+    { width: 390, gutter: 12, height: 112, fontSize: 23, maxContent: Infinity },
+    { width: 1440, gutter: 20, height: 130, fontSize: 28, maxContent: Infinity },
+    { width: 2560, gutter: 24, height: 152, fontSize: 30, maxContent: 1740 },
+  ]) {
+    await page.setViewportSize({ width, height: previousViewport.height });
+    await expect(canvas).toHaveCSS("padding-inline-start", `${gutter}px`);
+    await expect(titlePanel).toHaveCSS("min-block-size", `${height}px`);
+    await expect(heading).toHaveCSS("font-size", `${fontSize}px`);
+    const mainBox = (await main.boundingBox())!;
+    const panelBox = (await titlePanel.boundingBox())!;
+    expect(panelBox.width).toBeCloseTo(Math.min(maxContent, mainBox.width - gutter * 2), 0);
+    expect(panelBox.x + panelBox.width / 2).toBeCloseTo(mainBox.x + mainBox.width / 2, 0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
+  await page.setViewportSize(previousViewport);
+}
+
 test("keeps catalog prices, purchase destinations and entitlement details in the aligned layout", async ({ page }) => {
   const organization = "org";
   const permissions = ["workbench.commercial.read", "workbench.commercial.purchase", "workbench.store.read"];
@@ -753,6 +873,7 @@ test("keeps catalog prices, purchase destinations and entitlement details in the
   const charges = page.getByRole("region", { name: "收费构成" });
   const priceCards = charges.getByRole("link");
   await expect(priceCards).toHaveCount(4);
+  await expectCommercialSubpageLayout(page, "套餐方案");
   await expect(charges.getByText("¥0.07 / 点")).toBeVisible();
   await expect(charges.getByText("¥19.90 / 扩容包")).toBeVisible();
   const cardTops = () => priceCards.evaluateAll(cards => cards.map(card => Math.round(card.getBoundingClientRect().top)));
@@ -760,10 +881,12 @@ test("keeps catalog prices, purchase destinations and entitlement details in the
   await charges.getByRole("link", { name: /^AI 点数/ }).click();
   await expect(page).toHaveURL(/\/workbench\/plans\/top-up#ai_point$/);
   await expect(page.getByRole("region", { name: "AI 点数购买" })).toBeVisible();
+  await expectCommercialSubpageLayout(page, "充值中心");
   await page.goBack();
   await page.getByRole("link", { name: "查看我的权益", exact: true }).click();
   const resources = page.getByRole("region", { name: "企业资源余额" });
   await expect(resources.getByText("9,007,199,254.740993 点", { exact: true })).toHaveCount(1);
+  await expectCommercialSubpageLayout(page, "我的权益");
   const tiles = resources.getByRole("region", { name: /余额$|企业存储容量/ });
   await expect(tiles).toHaveCount(4);
   await expect.poll(async () => new Set(await tiles.evaluateAll(cards => cards.map(card => Math.round(card.getBoundingClientRect().top)))).size).toBe(1);
@@ -794,12 +917,12 @@ test("keeps catalog prices, purchase destinations and entitlement details in the
   await themeSettings.getByRole("combobox", { name: "配色方案" }).selectOption({ label: "深绿" });
   await themeSettings.getByRole("combobox", { name: "明暗模式" }).selectOption("light");
   await page.keyboard.press("Escape");
-  const header = page.locator("main .console-page-header");
-  await expect(header).toHaveCSS("background-color", "rgb(255, 253, 248)");
+  const titlePanel = page.locator("#console-main > .console-page > div").filter({ has: page.getByRole("heading", { level: 1 }) });
+  await expect(titlePanel).toHaveCSS("background-color", "rgb(255, 253, 248)");
   await expect.poll(async () => new Set(await tiles.evaluateAll(cards => cards.map(card => Math.round(card.getBoundingClientRect().top)))).size).toBe(4);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole("link", { name: "查看套餐方案", exact: true }).click();
-  await expect(header).toHaveCSS("background-color", "rgb(255, 253, 248)");
+  await expect(titlePanel).toHaveCSS("background-color", "rgb(255, 253, 248)");
   await expect.poll(async () => new Set(await cardTops()).size).toBe(4);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole("navigation", { name: "面包屑" }).getByRole("link", { name: "套餐与权益" }).click();
@@ -857,29 +980,31 @@ test("aligns the remaining commercial pages without changing their entry points"
     });
   }
 
-  const header = page.locator("main .console-page-header");
+  const titlePanel = page.locator("#console-main > .console-page > div").filter({ has: page.getByRole("heading", { level: 1 }) });
   await page.setViewportSize({ width: 1120, height: 900 });
   await page.goto("/workbench/plans/usage");
   await selectColorMode(page, "light");
   const usage = page.getByRole("region", { name: "用量记录" });
-  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(titlePanel).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(usage.getByRole("heading", { name: "用量记录" })).toBeVisible();
+  await expectCommercialSubpageLayout(page, "用量明细");
   await usage.getByRole("button", { name: "全部变动" }).click();
   await expect(usage.getByText("暂无符合条件的用量记录。")).toBeVisible();
 
   await page.getByRole("navigation", { name: "工作台导航" }).getByRole("link", { name: "充值中心" }).click();
-  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(titlePanel).toHaveCSS("background-color", "rgb(255, 255, 255)");
   const wallet = page.getByRole("region", { name: "企业钱包可用余额" });
   await expect(wallet.getByText("¥120.00").first()).toBeVisible();
   await expect(page.getByRole("region", { name: "使用充值余额" })).toBeVisible();
   await expect(page.getByText("暂无钱包流水")).toBeVisible();
   await page.getByRole("link", { name: "查看账单与订单" }).click();
 
-  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(titlePanel).toHaveCSS("background-color", "rgb(255, 255, 255)");
   const orderFilters = page.getByRole("form", { name: "订单筛选" });
   const orders = page.getByRole("region", { name: "订单列表" });
   await expect(page.getByRole("region", { name: "支出概览" })).toBeVisible();
   await expect(orders.getByText("AI 点数 × 3")).toBeVisible();
+  await expectCommercialSubpageLayout(page, "账单与订单");
   const controlsFit = () => orderFilters.evaluate(form => form.scrollWidth <= form.clientWidth + 1);
   expect(await controlsFit()).toBe(true);
   await page.setViewportSize({ width: 390, height: 844 });

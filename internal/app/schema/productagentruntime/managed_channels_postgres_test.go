@@ -34,6 +34,10 @@ func TestPrepareManagedChannelsPreservesRouteOwnerBoundary(t *testing.T) {
 	require.Equal(t, "CREATED", result.Outcome)
 	require.Equal(t, before, retainedSnapshot(t, f.db, tables))
 	require.True(t, routestore.ManagedChannelSchemaInstalled(ctx, f.db))
+	require.NoError(t, verifyObjectBounds(f.db, "model_route_config_writer"))
+	require.NoError(t, f.db.Exec("GRANT UPDATE(billing_mode) ON public.ai_invocations TO model_route_config_writer").Error)
+	require.ErrorContains(t, verifyObjectBounds(f.db, "model_route_config_writer"), "unapproved UPDATE authority on public.ai_invocations")
+	require.NoError(t, f.db.Exec("REVOKE UPDATE(billing_mode) ON public.ai_invocations FROM model_route_config_writer").Error)
 
 	verified, err := PrepareOwnedGRSaiProductImage(ctx, f.db)
 	require.NoError(t, err)
