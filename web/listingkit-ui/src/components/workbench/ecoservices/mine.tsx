@@ -21,7 +21,7 @@ function Mine({scope,nonPaymentOnly,initialSide}:{scope:EcoScope;nonPaymentOnly:
  const query=useQuery({queryKey:["ecoservices",scope.userId,scope.organizationId,"requests",params.toString(),context.permissions.join("|")],queryFn:({signal})=>ecoRequest(scope,"requests?"+params,ecoPageSchema,{signal}),enabled:canRead});
  const c=query.data?.counts,count=(states:string[])=>query.data?states.reduce((n,s)=>n+(c?.[s]??0),0):"—";
  const hasFilters=Boolean(search||category||stage||from||to);
- return <ConsolePage title="我的服务" className="eco-page" description="跟进已提交需求、服务进度、交付验收与售后处理。" breadcrumbs={[{label:"生态服务",href:"/workbench/services"},{label:"我的服务"}]} actions={<Button asChild variant="outline"><Link href="/workbench/services/market">前往服务市场</Link></Button>}>
+ return <ConsolePage layout="overview" title="我的服务" className="eco-page" description="跟进已提交需求、服务进度、交付验收与售后处理。" breadcrumbs={[{label:"生态服务",href:"/workbench/services"},{label:"我的服务"}]} actions={<Button asChild variant="outline"><Link href="/workbench/services/market">前往服务市场</Link></Button>}>
   {nonPaymentOnly?<NonPaymentNotice/>:null}
   {!canRead?<ConsoleState kind="unavailable" title="当前身份没有服务读取权限"/>:<>
    <div className="eco-stats">{[["pending","待处理",count(["REQUESTED","QUOTED","ORDER_PENDING","PAID_READY"])],["servicing","服务中",count(["SERVICING"])],["acceptance","待验收",count(["AWAITING_ACCEPTANCE"])],["completed","已验收",count(["ACCEPTED"])]].map(([id,label,value])=><button className="eco-stat" key={id} aria-pressed={stage===id} onClick={()=>{setStage(stage===id?"":String(id));setPage(1)}}><span>{label}</span><strong>{value}</strong></button>)}</div>
