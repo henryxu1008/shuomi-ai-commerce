@@ -43,14 +43,15 @@ func (s ScopeSelection) ValidTaskFilter() bool {
 }
 
 type BusinessScope struct {
-	Version   string `json:"version"`
-	Kind      string `json:"kind"`
-	ProjectID string `json:"projectId,omitempty"`
-	StoreID   string `json:"storeId,omitempty"`
+	Version        string `json:"version"`
+	Kind           string `json:"kind"`
+	ProjectID      string `json:"projectId,omitempty"`
+	StoreID        string `json:"storeId,omitempty"`
+	TrialQuoteOnly bool   `json:"trialQuoteOnly,omitempty"`
 }
 
 func (s BusinessScope) Valid() bool {
-	if s.Version != BusinessScopeVersion {
+	if s.Version != BusinessScopeVersion || s.TrialQuoteOnly && s.Kind != "general" {
 		return false
 	}
 	if s.Kind == "project" {

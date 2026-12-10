@@ -24,7 +24,7 @@ const (
 	BailianDescriptionPilotPolicy      = "bailian-responses-no-thinking-description-v1"
 	BailianProjectPlanPilotPolicy      = aicapability.BailianProjectPlanStructuredPolicy
 	BailianContentVerificationPolicy   = "bailian-responses-no-thinking-content-verification-v1"
-	BailianBuyerCopyVerificationPolicy = "bailian-responses-no-thinking-content-verification-v2"
+	BailianBuyerCopyVerificationPolicy = aicapability.BailianBuyerCopyVerificationPolicy
 	ResponsesTextMaximumOutputTokens   = 4096
 
 	BailianDescriptionPlanningInputCap = 2700

@@ -24,7 +24,7 @@ import { requestAIWorkbench, type AIScope, AIWorkbenchError } from "@/lib/api/ai
 import { formatMicropoints } from "@/lib/contracts/ai-points";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { WorkScopePicker, scopeLabel, scopeSelection } from "./work-scope-picker";
-import { aiChatSkillRevision, aiChatTurnBody, aiCreateBody, aiMessageBody, aiStoreChoice, aiStoreRouteBody, titleSkillSnapshotFits, type WorkScopeOption, type WorkScopeSelection, type AIConversation, type AIProposal, type ProductHistoryRange, type EstimatedUsage } from "@/lib/contracts/ai-workbench";
+import { aiChatSkillRevision, aiChatTurnBody, aiConversationCreateBody, aiMessageBody, aiStoreChoice, aiStoreRouteBody, titleSkillSnapshotFits, type WorkScopeOption, type WorkScopeSelection, type AIConversation, type AIProposal, type ProductHistoryRange, type EstimatedUsage } from "@/lib/contracts/ai-workbench";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
 import {executionModeLabels,executionModeAdoptionText} from "../agents/execution-mode-settings";
 import {ChatSkillAuthoring, ChatSkillDrawer, ChatSkillTurn, ContinueTextSkill, GeneralSkillAuthoring, TitleSkillDraftFields, type ChatSkillRevision, type SelectedTextSkill} from "./chat-skill-authoring";
@@ -142,8 +142,46 @@ export function ChatPage({ mode, conversationId }: { mode: ChatMode | "detail"; 
 }
 
 function ScopedChat({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, mode, conversationId }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; mode: ChatMode | "detail"; conversationId?: string }) {
+  const search = useSearchParams();
+  if (mode === "new" && search.get("prepareIndependentQuote") === "1") {
+    return <IndependentContentQuoteEntry scope={scope} canUse={canUse} />;
+  }
   if (mode === "detail" && conversationId) return <ConversationDetail key={conversationId} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} id={conversationId} />;
   return <ChatCollection scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} mode={mode === "detail" ? "new" : mode} />;
+}
+
+function IndependentContentQuoteEntry({ scope, canUse }: { scope: AIScope; canUse: boolean }) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function openQuote() {
+    setPending(true);
+    setFailed(false);
+    try {
+      const result = await requestAIWorkbench({
+        route: "conversation-create",
+        method: "POST",
+        path: "chat/conversations",
+        scope,
+        key: crypto.randomUUID(),
+        body: { prepareIndependentQuote: true },
+      });
+      router.push(`/workbench/ai/chat/${result.conversation.ID}`);
+    } catch {
+      setFailed(true);
+      setPending(false);
+    }
+  }
+
+  return <Card className={styles.composer}>
+    <h2>商品文案试用报价</h2>
+    <p>准备这次试用的最高扣费，等待你确认后再生成。</p>
+    {failed ? <p role="alert">暂时无法读取报价，可以重试核对同一笔请求。</p> : null}
+    <Button type="button" disabled={!canUse || pending} onClick={() => void openQuote()}>
+      {pending ? "正在核对报价…" : failed ? "核对原报价" : "准备报价"}
+    </Button>
+  </Card>;
 }
 
 function planningStatus(readiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE") {
@@ -204,7 +242,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   const [activeCreateKey,setActiveCreateKey] = useState(createStorageKey);
   useEffect(() => {
     let active = true;
-    queueMicrotask(() => { if (active) { try { const rawNew = sessionStorage.getItem(createStorageKey); const oldKey=pendingCreateStorageKey(scope); const rawOld=directCompose && !prepareDescriptionPilot ? sessionStorage.getItem(oldKey) : null; if(rawNew!==null && rawOld!==null)throw new Error("multiple pending records");if(rawOld!==null && (scope.userId.includes(":") || scope.organizationId.includes(":")))throw new Error("ambiguous pending identity");const raw=rawOld ?? rawNew;const source=rawOld!==null?oldKey:createStorageKey;setActiveCreateKey(source);if(raw === null)setCreateIntent(undefined);if(raw !== null) { const value = JSON.parse(raw) as PendingCreate; const body = aiCreateBody.safeParse(value.body); if (prepareDescriptionPilot && (value.planGeneration !== undefined || value.draft !== undefined || value.context !== undefined || value.turnKey !== undefined || value.imageDraft !== undefined || value.authoring !== undefined || value.projectTask !== undefined || !body.success || !("scopeSelection" in body.data) || body.data.scopeSelection.kind !== "general")) throw new Error("invalid pilot conversation"); if (value.planGeneration !== undefined && (!value.planGeneration || !isAcquisitionUUID(value.planGeneration.key) || value.planGeneration.key === value.key || value.planGeneration.member !== context.effectiveMemberId || value.context !== "general" || !body.success || !("scopeSelection" in body.data) || body.data.scopeSelection.kind !== "general" || value.imageDraft || value.turnKey || value.creatorOnly || value.projectTask || value.authoring || value.storeChoice || typeof value.draft !== "string" || !value.draft.trim() || new TextEncoder().encode(value.draft).length > 8192)) throw new Error("invalid pending project plan"); if (!isAcquisitionUUID(value.key) || value.imageDraft!==undefined&&(!isAcquisitionUUID(value.imageDraft)||!value.imageMember||value.imageMember!==context.effectiveMemberId||value.context!=="general"||value.turnKey!==undefined||value.projectTask||value.creatorOnly||value.authoring) || value.creatorOnly!==undefined&&(value.creatorOnly!==true||!value.turnKey||value.authoring!==undefined) || value.turnKey!==undefined && (!isAcquisitionUUID(value.turnKey)||value.turnKey===value.key||typeof value.draft!=="string"||!value.draft.trim()||value.projectTask===true) || !body.success || (value.draft === undefined) !== (value.context === undefined) || value.draft !== undefined && typeof value.draft !== "string" || value.context !== undefined && typeof value.context !== "string" || value.conversationId !== undefined && !isAcquisitionUUID(value.conversationId) || value.storeChoice !== undefined && !aiStoreChoice.safeParse(value.storeChoice).success || value.authoring !== undefined && (!Number.isSafeInteger(value.authoring?.version) || value.authoring.version < 1 || !/^[a-f0-9]{64}$/.test(value.authoring.digest)) || value.projectTask !== undefined && (value.projectTask !== true || !("scopeSelection" in body.data) || body.data.scopeSelection?.kind !== "project") || directCompose && source===createStorageKey && (value.owner?.userId!==scope.userId || value.owner?.organizationId!==scope.organizationId)) throw new Error("invalid pending create"); setCreateIntent({key:value.key,imageDraft:value.imageDraft,imageMember:value.imageMember,planGeneration:value.planGeneration,turnKey:value.turnKey,creatorOnly:value.creatorOnly, body:body.data,draft:value.draft,context:value.context,conversationId:value.conversationId,owner:value.owner,storeChoice:value.storeChoice,projectTask:value.projectTask,authoring:value.authoring}); } setPendingError(""); } catch { setPendingError("原创建请求记录不可读取或身份无法确认，不能开始新请求；请保留记录并联系管理员。"); } setPendingChecked(createStorageKey); } });
+    queueMicrotask(() => { if (active) { try { const rawNew = sessionStorage.getItem(createStorageKey); const oldKey=pendingCreateStorageKey(scope); const rawOld=directCompose && !prepareDescriptionPilot ? sessionStorage.getItem(oldKey) : null; if(rawNew!==null && rawOld!==null)throw new Error("multiple pending records");if(rawOld!==null && (scope.userId.includes(":") || scope.organizationId.includes(":")))throw new Error("ambiguous pending identity");const raw=rawOld ?? rawNew;const source=rawOld!==null?oldKey:createStorageKey;setActiveCreateKey(source);if(raw === null)setCreateIntent(undefined);if(raw !== null) { const value = JSON.parse(raw) as PendingCreate; const body = aiConversationCreateBody.safeParse(value.body); if (prepareDescriptionPilot && (value.planGeneration !== undefined || value.draft !== undefined || value.context !== undefined || value.turnKey !== undefined || value.imageDraft !== undefined || value.authoring !== undefined || value.projectTask !== undefined || !body.success || !("scopeSelection" in body.data) || body.data.scopeSelection.kind !== "general")) throw new Error("invalid pilot conversation"); if (value.planGeneration !== undefined && (!value.planGeneration || !isAcquisitionUUID(value.planGeneration.key) || value.planGeneration.key === value.key || value.planGeneration.member !== context.effectiveMemberId || value.context !== "general" || !body.success || !("scopeSelection" in body.data) || body.data.scopeSelection.kind !== "general" || value.imageDraft || value.turnKey || value.creatorOnly || value.projectTask || value.authoring || value.storeChoice || typeof value.draft !== "string" || !value.draft.trim() || new TextEncoder().encode(value.draft).length > 8192)) throw new Error("invalid pending project plan"); if (!isAcquisitionUUID(value.key) || value.imageDraft!==undefined&&(!isAcquisitionUUID(value.imageDraft)||!value.imageMember||value.imageMember!==context.effectiveMemberId||value.context!=="general"||value.turnKey!==undefined||value.projectTask||value.creatorOnly||value.authoring) || value.creatorOnly!==undefined&&(value.creatorOnly!==true||!value.turnKey||value.authoring!==undefined) || value.turnKey!==undefined && (!isAcquisitionUUID(value.turnKey)||value.turnKey===value.key||typeof value.draft!=="string"||!value.draft.trim()||value.projectTask===true) || !body.success || (value.draft === undefined) !== (value.context === undefined) || value.draft !== undefined && typeof value.draft !== "string" || value.context !== undefined && typeof value.context !== "string" || value.conversationId !== undefined && !isAcquisitionUUID(value.conversationId) || value.storeChoice !== undefined && !aiStoreChoice.safeParse(value.storeChoice).success || value.authoring !== undefined && (!Number.isSafeInteger(value.authoring?.version) || value.authoring.version < 1 || !/^[a-f0-9]{64}$/.test(value.authoring.digest)) || value.projectTask !== undefined && (value.projectTask !== true || !("scopeSelection" in body.data) || body.data.scopeSelection?.kind !== "project") || directCompose && source===createStorageKey && (value.owner?.userId!==scope.userId || value.owner?.organizationId!==scope.organizationId)) throw new Error("invalid pending create"); setCreateIntent({key:value.key,imageDraft:value.imageDraft,imageMember:value.imageMember,planGeneration:value.planGeneration,turnKey:value.turnKey,creatorOnly:value.creatorOnly, body:body.data,draft:value.draft,context:value.context,conversationId:value.conversationId,owner:value.owner,storeChoice:value.storeChoice,projectTask:value.projectTask,authoring:value.authoring}); } setPendingError(""); } catch { setPendingError("原创建请求记录不可读取或身份无法确认，不能开始新请求；请保留记录并联系管理员。"); } setPendingChecked(createStorageKey); } });
     return () => { active = false; };
   }, [createStorageKey,directCompose,prepareDescriptionPilot,scope.userId,scope.organizationId,context.effectiveMemberId]);
   useEffect(() => { let active=true; queueMicrotask(()=>{ if(!active || !directCompose)return; try { setCompose(sessionStorage.getItem(draftKey) ?? ""); setDraftError(""); } catch { setDraftError("当前浏览器无法保存草稿，请检查浏览器存储设置。"); } setDraftReady(draftKey); }); return ()=>{active=false}; },[draftKey,directCompose]);
@@ -503,6 +541,17 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const messageStorageKey = pendingMessageStorageKey(scope, id);
   const [activeMessageKey,setActiveMessageKey] = useState(messageStorageKey);
   const confirmationStorageKey = confirmStorageKey(scope, id);
+  const [independentAttempt, setIndependentAttempt] = useState<string>();
+  const independentAttemptKey = `${confirmationStorageKey}:single-generation`;
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try { setIndependentAttempt(sessionStorage.getItem(independentAttemptKey) ?? undefined); }
+      catch { setIndependentAttempt(undefined); }
+    });
+    return () => { active = false; };
+  }, [independentAttemptKey]);
   const [historyProjectionFresh,setHistoryProjectionFresh]=useState(false);
   const focusGeneration=useRef(0);
   const verifiedGeneration=useRef(-1);
@@ -993,6 +1042,35 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     } }
     finally { setPending(false); abort.current = null; }
   }
+  async function confirmIndependentQuote(proposal: AIProposal) {
+    if (pending || proposal.contentVerificationState !== "one_shot_ready" || proposal.confirmedTaskId || independentAttempt === proposal.id) return;
+    try {
+      if (sessionStorage.getItem(independentAttemptKey) === proposal.id) return;
+      sessionStorage.setItem(independentAttemptKey, proposal.id);
+    } catch {
+      setError("无法记录这次确认，尚未提交生成。");
+      return;
+    }
+    setIndependentAttempt(proposal.id);
+    setError("");
+    setPending(true);
+    const controller = new AbortController();
+    abort.current = controller;
+    try {
+      const receipt = await requestAIWorkbench({ route: "confirm", method: "POST",
+        path: `chat/conversations/${id}/proposals/${proposal.id}/confirm`,
+        scope, key: crypto.randomUUID(), body: { confirmIndependentQuote: true }, signal: controller.signal });
+      if (!controller.signal.aborted) router.push("/workbench/ai/tasks/" + receipt.task.id);
+    } catch {
+      if (!controller.signal.aborted) {
+        await detail.refetch();
+        setError("这次生成未能确认结果。请查看原任务记录。");
+      }
+    } finally {
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+
   async function confirm(proposalId:string) {
     if (isPrivateConfirmation(proposalId)) return;
 
@@ -1119,13 +1197,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       title={listingTitle}
       onClose={()=>setListingOrigin(undefined)} onChanged={()=>{void detail.refetch();}}
     />:null}
-    {canUse && !current.Archived && current.businessScope?.kind === "general" ? <Button variant="outline" disabled={!overviewReady||overviewBusy} onClick={()=>void explicitStoreOverview()}>{overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"查看全部可见店铺概况"}</Button> : null}
+    {canUse && !current.Archived && current.businessScope?.kind === "general" && !current.businessScope.trialQuoteOnly ? <Button variant="outline" disabled={!overviewReady||overviewBusy} onClick={()=>void explicitStoreOverview()}>{overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"查看全部可见店铺概况"}</Button> : null}
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}
     {current.businessScope && current.businessScope.kind !== "general" ? <p>查看当前企业所有可见店铺，请进入通用业务会话。<Link href="/workbench/ai/chat/new">新建通用会话</Link></p> : null}
     {activeProposal ? <ProposalCard proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
       disabled={pending || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
       recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
-      confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)} onConfirm={() => void confirm(activeProposal.id)} /> : null}
+      confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)} independentAttempted={independentAttempt === activeProposal.id}
+      onConfirm={() => void (activeProposal.contentVerificationState === "one_shot_ready" ? confirmIndependentQuote(activeProposal) : confirm(activeProposal.id))} /> : null}
     {planningUsage ? <p role="status">本次方案已用 {planningUsage.tokens.toLocaleString("zh-CN")} Token，扣除 {formatMicropoints(planningUsage.chargedMicropoints)} AI 点。</p> : null}
 
     {projectTask && activeProposal && !activeProposal.confirmedTaskId && !awaitingConfirm && draftHydrated && hasUnsentDraft ? <p role="status">有新的需求草稿，请先生成新方案。</p> : null}
@@ -1133,10 +1212,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <h2>任务已提交</h2>
       <Button asChild variant="outline"><Link href={"/workbench/ai/tasks/"+lastConfirmedTask.taskId}>查看任务</Link></Button>
     </Card> : null}
-    {canUse && pendingConfirmationId && pendingConfirmationId!==activeProposal?.id ? <ConsoleState kind="unavailable" title="原任务提交待核实">
+    {canUse && !current.businessScope?.trialQuoteOnly && pendingConfirmationId && pendingConfirmationId!==activeProposal?.id ? <ConsoleState kind="unavailable" title="原任务提交待核实">
       <Button type="button" variant="outline" disabled={pending} onClick={()=>void confirm(pendingConfirmationId)}>核对原确认请求</Button>
     </ConsoleState> : null}
-    {(canUse || projectAvailable && canCreateProject) && !current.Archived ? <div className={styles.contextControls}>
+    {(canUse || projectAvailable && canCreateProject) && !current.Archived && !current.businessScope?.trialQuoteOnly ? <div className={styles.contextControls}>
       {(projectAvailable || contentTasks) && !pendingMessage ? <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"conversation:"+id} disabled={pending||projectSaveLocked||awaitingConfirm||usingTextSkill} baseStoreName={!projectTask&&current.businessScope?.storeId?"原会话店铺":undefined}
         onChange={setConversationStore} onUserChange={invalidateProposal}/> : null}
       {canUse && <ChatSkillDrawer scope={scope} authorizationKey={authorizationKey}
@@ -1175,8 +1254,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {canStartSkillAuthoring && creatorSelected && (clarifySkillPurpose || !canChatTurn) && canUse && !current.Archived && !pending && !pendingMessage && content.trim() &&
       <ContinueTextSkill scope={scope} authorizationKey={authorizationKey} onContinue={choice=>openTextAuthoring(choice,content)}/>}
     {error ? <ConsoleState kind="error" title="操作状态">{error} <Button variant="outline" onClick={() => void detail.refetch()}>刷新状态</Button></ConsoleState> : null}
-    {current.businessScope?.kind === "general" && execution.effectiveMemberId && !execution.error && !execution.isSwitching && <ChatPublicSearch key={JSON.stringify([scope, authorizationKey, id])} scope={scope} id={id} member={execution.effectiveMemberId} canUse={canUse && !current.Archived} />}
-    {!current.Archived && canUse && usingTextSkill ? <Card className={styles.composer}>
+    {current.businessScope?.kind === "general" && !current.businessScope.trialQuoteOnly && execution.effectiveMemberId && !execution.error && !execution.isSwitching && <ChatPublicSearch key={JSON.stringify([scope, authorizationKey, id])} scope={scope} id={id} member={execution.effectiveMemberId} canUse={canUse && !current.Archived} />}
+    {!current.businessScope?.trialQuoteOnly && !current.Archived && canUse && usingTextSkill ? <Card className={styles.composer}>
       <h2>{textSkill?.name || "使用个人文字技能"}</h2>
       <label className={styles.promptLabel}>要处理的文字<Textarea ref={textSkillInput} rows={5} value={pendingMessage?.body.content ?? content} disabled={Boolean(pendingMessage) || pending || !draftHydrated} onChange={event=>updateConversationDraft(event.target.value)} /></label>
       {draftSaveError && <p role="status">{draftSaveError}</p>}
@@ -1185,7 +1264,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         {!pendingMessage && <Button type="button" variant="ghost" onClick={()=>setTextSkill(undefined)}>取消选用</Button>}
       </div>
     </Card> : null}
-    {!current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
+    {current.businessScope?.trialQuoteOnly || !current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
       {contentTasks&&!pendingMessage&&conversationStore.choice?.kind==="store"&&!subject?<p>暂不支持直接查询所选店铺；选择商品后可继续商品任务。</p>:null}
       {contentTasks&&(canPlan||directContentAvailable||pilotOffer)?<ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onSubject={value=>{invalidateProposal();setSubject(value);}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null}
       {canSpecifySellingPoints ? (
@@ -1237,7 +1316,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   </div>;
 }
 
-function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, onConfirm }: { proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; onConfirm: () => void }) {
+function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, independentAttempted, onConfirm }: { proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; independentAttempted?: boolean; onConfirm: () => void }) {
   const execution=useWorkbenchContext();
   const content=proposal.kind==="product.content.localize";
   const readiness=proposal.shortDescriptionPilot?"AVAILABLE":content?(execution.aiWorkbenchExecutionKind===proposal.kind?execution.aiWorkbenchExecutionReadiness:"UNAVAILABLE"):titleReadiness;
@@ -1265,11 +1344,18 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
       {projectTask && !proposal.usageOnly && !proposal.maximumMicropoints && proposal.maximumCostMicros !== undefined && proposal.currency && /^[A-Z]{3}$/.test(proposal.currency)
         ? <><dt>任务费用上限</dt><dd>{new Intl.NumberFormat("zh-CN",{style:"currency",currency:proposal.currency,maximumFractionDigits:6}).format(proposal.maximumCostMicros/1_000_000)}</dd></> : null}
       <dt>执行权限</dt><dd>{proposal.executionMode?`${executionModeLabels[proposal.executionMode]} · 版本 ${proposal.modeRevision}`:"权限模式不可用，请重新提出方案"}</dd><dt>结果处理</dt><dd>{proposal.executionMode?executionModeAdoptionText[proposal.executionMode]:"原提案仍可查看，暂不能执行"}</dd></dl>
-    {!confirmedTaskId && canUse && proposal.detailsAvailable && trialState ? <p>{trialState === "ready" ? "本次试用已核对，等待确认执行。" : "本次试用暂不能执行，已有方案仍可查看。"}</p> : null}
+    {!confirmedTaskId && canUse && proposal.detailsAvailable && trialState ? <p>{({
+      ready: "本次试用已核对，等待确认执行。",
+      unavailable: "本次试用暂不能执行，已有方案仍可查看。",
+      quote_only: "已保存最高扣费，等待单独确认。",
+      one_shot_ready: independentAttempted ? "已尝试确认，请查看原任务记录。" : "可按上方最高扣费生成一次，结果交给你审核。"
+    })[trialState]}</p> : null}
     {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && readiness !== "AVAILABLE" ? <p>执行模型需要配置；当前方案暂不能确认。</p> : null}
     {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && readiness === "AVAILABLE" && !ready ? <p>提案的执行配置已变化，请重新提出方案。</p> : null}
     {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && !proposal.executionAuthorized ? <p>{proposal.modeUnavailableReason==="EXECUTION_LIMITS_CHANGED"?"任务执行上限已变化，请重新提出方案。":"需要当前企业的执行权限；已有方案仍可查看。"}</p> : null}
     {confirmedTaskId ? <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
+      canUse && trialState === "one_shot_ready" && proposal.detailsAvailable ?
+        <Button disabled={disabled || independentAttempted} onClick={onConfirm}>确认单次生成</Button> :
       canUse && !trialState ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
   </Card>;
 }

@@ -27,7 +27,8 @@ func boundedContentPrompt(profile aicapability.ModelProfile, in agent.ModelInput
 		if len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() {
 			return nil, agent.ErrUnavailable
 		}
-		copyEvidence, err := contentagent.BuyerCopyEvidence(evidence[0].Output, in.Binding)
+		work, _ := workContext.(aiworkbench.ProductTaskContext)
+		copyEvidence, err := contentagent.BuyerCopyEvidence(evidence[0].Output, in.Binding, work.ConfirmedTrialAttributes)
 		if err != nil {
 			return nil, err
 		}
@@ -68,6 +69,12 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 	}{selection.TargetLanguage, selection.Fields()})
 	if err != nil {
 		return "", err
+	}
+	if profile.OutputSchemaVersion == agentconfig.ContentSellingPointFactsActionVersion {
+		if !agentconfig.ContentSellingPointFactsProfile(profile) || selection.SellingPointsCount <= 0 {
+			return "", agent.ErrInvalid
+		}
+		return sellingPointFactInstructions + "\n" + buyerCopyEvidenceInstructions + "\nOutputContract=" + string(contract), nil
 	}
 	if selection.SellingPointsCount != 0 {
 		system += " Use ContentSelection.sellingPointsCount as the exact number of selling points. Return the existing Candidate field with that exact number of items."

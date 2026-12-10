@@ -309,6 +309,11 @@ func (p *workbenchPlanner) Admission(ctx context.Context, scope aiworkbench.Scop
 	if err != nil {
 		return nil, err
 	}
+	if c.BusinessScope != nil && c.BusinessScope.TrialQuoteOnly {
+		if ctx.Value(independentContentQuoteContext{}) == nil || !input.WantsDirectContent() {
+			return nil, aiworkbench.ErrProposalStale
+		}
+	}
 	if input.TextSkill != nil {
 		return p.admitTextSkill(ctx, scope, c, input)
 	}
@@ -1363,6 +1368,13 @@ func (x workbenchExecution) AdmitConfirmation(ctx context.Context, owner aiworkb
 	if x.workbench == nil {
 		return ctx, nil
 	}
+	if _, ok := ctx.Value(independentSendRouteKey{}).(independentSendRoute); ok {
+		model, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
+		if err != nil || owner != proposal.Scope {
+			return ctx, aiworkbench.ErrProposalStale
+		}
+		return x.workbench.authorizeIndependentSend(ctx, proposal, key, model)
+	}
 	return x.workbench.authorizeProjectProposal(ctx, owner, proposal, key)
 }
 
@@ -1416,10 +1428,14 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		}
 	}
 	if verification {
-		if !managedProject || x.workbench == nil {
+		if x.workbench == nil {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
-		ctx, err = x.workbench.contentVerificationProposal(ctx, p, key, modelSnapshot)
+		if managedProject {
+			ctx, err = x.workbench.contentVerificationProposal(ctx, p, key, modelSnapshot)
+		} else {
+			ctx, err = x.workbench.authorizeIndependentSend(ctx, p, key, modelSnapshot)
+		}
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
@@ -1555,6 +1571,18 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		quote, _, evidence, err := a.estimateContentDecision(ctx, identity, binding, p.ContentSelection, p.GoalSummary, workContext, modelSnapshot, limits)
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
+		}
+		if _, independent := ctx.Value(independentSendRouteKey{}).(independentSendRoute); independent {
+			if quote.ApprovalDigest != modelSnapshot.EstimateApproval ||
+				quote.Estimate.CustomerMicropoints != modelSnapshot.MaximumMicropoints {
+				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+			}
+			if err := a.checkAgentModelPoints(ctx, identity, modelSnapshot.MaximumMicropoints, aiworkbench.ErrProposalStale); err != nil {
+				return aiworkbench.PreparedTask{}, err
+			}
+			if err := a.previewContentVerificationRisk(ctx, quote.Estimate); err != nil {
+				return aiworkbench.PreparedTask{}, err
+			}
 		}
 		estimateApproval, err = authorizeTextBudget(modelSnapshot.Version, quote)
 		if err != nil {

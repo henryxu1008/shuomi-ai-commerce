@@ -116,7 +116,11 @@ func (s *PlatformChannels) PreviewBailianContentVerification(ctx context.Context
 		return aicapability.TextProfileSnapshot{}, d.ErrNeedsConfiguration
 	}
 	version := sha256.Sum256(raw)
-	base.RoutingPolicyVersion = hex.EncodeToString(version[:])
+	return boundedContentQuoteProfile(base, capacity, hex.EncodeToString(version[:]), grant.ExpiresAt, now)
+}
+
+func boundedContentQuoteProfile(base aicapability.ModelProfile, capacity aicapability.TextCapacityEvidence, version string, expires, now time.Time) (aicapability.TextProfileSnapshot, error) {
+	base.RoutingPolicyVersion = version
 	base.AdapterPolicyVersion = governed.BailianBuyerCopyVerificationPolicy
 	base.MaximumPromptTokens = min(base.MaximumPromptTokens, capacity.InputTokens)
 	capacity.InputTokens = base.MaximumPromptTokens
@@ -125,7 +129,7 @@ func (s *PlatformChannels) PreviewBailianContentVerification(ctx context.Context
 	const maximumProviderOutput = 131072
 	capacity.OutputTokens = min(capacity.ContextTokens, maximumProviderOutput, governed.ResponsesTextMaximumOutputTokens)
 	base.MaximumCompletionTokens = capacity.OutputTokens
-	capacity.ValidUntil = min(capacity.ValidUntil, grant.ExpiresAt.Unix())
+	capacity.ValidUntil = min(capacity.ValidUntil, expires.Unix())
 	capacity.Version = base.RoutingPolicyVersion
 	if !capacity.CurrentAt(now) || !governed.ValidRouteProfile(base, aicapability.OperationProductContentDecision) {
 		return aicapability.TextProfileSnapshot{}, d.ErrNeedsConfiguration
