@@ -244,7 +244,13 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 	module, err := buildProjectCenter(ctx, db, authDependencies, policy, chat, nil, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, chat.projectExecution)
-	server := httptest.NewServer(buildCurrentApplicationHTTPServer(append(append([]httproute.Descriptor{}, routes...), ph.Routes(module.(projectModule).handler)...), authDependencies).Handler)
+	mounted := append(append([]httproute.Descriptor{}, routes...), ph.Routes(module.(projectModule).handler)...)
+	var titleListing *titleToShopifyFixture
+	if isTitleToShopifyFixture(t) {
+		titleListing = newTitleToShopifyFixture(t, actor, owner, chat)
+		mounted = append(mounted, titleListing.routes()...)
+	}
+	server := httptest.NewServer(buildCurrentApplicationHTTPServer(mounted, authDependencies).Handler)
 	t.Cleanup(server.Close)
 	base := ph.Base + "/" + created.ID
 	request := func(method, path, key string, revision uint64, body any, status int) []byte {
@@ -319,7 +325,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 	require.Equal(t, before, calls.Load())
 	require.Equal(t, planningBefore, planningCalls.Load())
 	if strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTP") {
-		checkUnifiedSavedProductContentHTTP(t, actor, owner, chat, server, strings.TrimPrefix(newLink, "/workbench/ai/chat/"), selection, calls, planningCalls)
+		checkUnifiedSavedProductContentHTTP(t, actor, owner, chat, server, strings.TrimPrefix(newLink, "/workbench/ai/chat/"), selection, calls, planningCalls, titleListing)
 		return
 	}
 	planner, _ := chat.service.Plan.(*workbenchPlanner)

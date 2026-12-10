@@ -222,6 +222,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				product.Description += strings.Repeat(" Additional saved product specification.", 112)
 			}
 		}
+		if isTitleToShopifyFixture(t) {
+			require.Len(t, product.Variants, 3)
+			product.Variants = product.Variants[:2]
+		}
 		saved, e := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &product})
 		require.NoError(t, e)
 		source, e := a.ownSource(actor, authidentity.AuthenticatedIdentity{TenantID: "B", EffectiveOrganizationID: "B", UserID: "admin", EffectiveMemberID: "member-B-admin", Roles: []string{"listingkit_admin"}, TokenExpiresAt: time.Now().Add(time.Hour)}, saved.ItemID, nil)
