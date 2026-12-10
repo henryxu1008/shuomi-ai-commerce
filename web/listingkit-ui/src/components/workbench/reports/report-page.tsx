@@ -6,32 +6,29 @@ import { Clock, FileText, FolderOpen, Star } from "lucide-react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { ConsolePage, ConsoleState } from "../console/console-page";
+import { ConsoleState } from "../console/console-page";
 import { ReportError, readReportIntent, reportRequest, writeReportIntent } from "@/lib/api/report-center";
 import { reportResultSchema, reportSchema, reportsPageSchema, reportsSummarySchema, reportText, sourceHref, type Report, type ReportIntent, type ReportScope, type ReportSource } from "@/lib/contracts/report-center";
 import { ReportSourcePicker } from "./source-picker";
 import { ResourceDialog } from "../resources/resource-dialog";
-import {WorkbenchViewNav,workbenchViewPage} from "../console/workbench-view-nav";
+import { ReportPageLayout, reportViewLabels, type ReportView } from "./report-page-layout";
 import {initialReportMerge,mergeReportPage,type ReportMergeState} from "./report-list-merge";
 import styles from "./report-page.module.css";
-type View = "overview" | "recent" | "favorites" | "all";
-const labels = { overview: "我的报告", recent: "最近报告", favorites: "收藏报告", all: "全部报告" };
 const types = { TITLE_REVIEW: "标题审核", SHEIN_RECORD: "商品资料", SHEIN_TARGET_RECORD: "商品资料", STORE_DAILY_REPORT:"经营报告" };
 const errorText = (e: unknown) => e instanceof ReportError ? ({ OUTCOME_UNKNOWN: "操作结果尚未确认，请重试上次操作，避免重复保存或收藏。", CONFLICT: "来源内容已变化，请重新选择后保存。", FORBIDDEN: "当前权限不足，权限恢复后可重试上次操作。", NOT_FOUND: "本人当前企业范围内未找到该来源或报告。", INTENT_STORAGE_UNAVAILABLE: "暂时无法保存操作状态，请检查浏览器设置。", ORGANIZATION_CONTEXT_CHANGED: "企业已切换，请返回原企业后继续。", IDENTITY_CONTEXT_CHANGED: "登录用户已变化，请重新登录后读取。" }[e.code] ?? "报告服务暂不可用，请稍后重试。") : "报告服务暂不可用，请稍后重试。";
 const policy = { retry: false, gcTime: 0, staleTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false } as const;
 // Store grants can change without changing the role-based context key. Never
 // render a previous response while current report authorization is rechecked.
 const readPolicy = { ...policy, refetchOnWindowFocus: "always", refetchOnReconnect: "always" } as const;
-export function ReportPage({ view = "overview", titleReviewAvailable = false, sheinTargetSourcesAvailable = false, sheinOfflineSourcesAvailable=false, initialOfflineRecord, initialTargetRecord, initialReport }: { view?: View; titleReviewAvailable?: boolean; sheinTargetSourcesAvailable?: boolean; sheinOfflineSourcesAvailable?:boolean; initialOfflineRecord?:string; initialTargetRecord?: string;initialReport?:string }) {
+export function ReportPage({ view = "overview", titleReviewAvailable = false, sheinTargetSourcesAvailable = false, sheinOfflineSourcesAvailable=false, initialOfflineRecord, initialTargetRecord, initialReport }: { view?: ReportView; titleReviewAvailable?: boolean; sheinTargetSourcesAvailable?: boolean; sheinOfflineSourcesAvailable?:boolean; initialOfflineRecord?:string; initialTargetRecord?: string;initialReport?:string }) {
   const context = useWorkbenchContext();
   const scope = context.user && context.effectiveOrganization && !context.selectionRequired && !context.isSwitching && !context.isLoading && !context.error && !context.blockingError ? { userId: context.user.id, organizationId: context.effectiveOrganization.id } : null;
   const authorizationKey = JSON.stringify([context.roles, context.permissions]);
-  return <ConsolePage className={workbenchViewPage} title={labels[view]} description={view === "overview" ? "查找和整理保存在当前企业的报告。" : "查阅已保存的报告，收藏重要结果并下载使用。"} breadcrumbs={[{ label: "AI工作台", href: "/workbench/ai" }, { label: "我的报告", href: "/workbench/ai/reports" }, ...(view === "overview" ? [] : [{ label: labels[view] }])]}>
-    <WorkbenchViewNav className={styles.viewNavigation} label="报告视图">{(["overview", "recent", "favorites", "all"] as const).map(item => <Link key={item} href={item === "overview" ? "/workbench/ai/reports" : `/workbench/ai/reports/${item}`} prefetch={false} aria-current={view === item ? "page" : undefined}>{item === "overview" ? "报告概览" : labels[item]}</Link>)}</WorkbenchViewNav>
+  return <ReportPageLayout view={view}>
     {!scope ? <ConsoleState kind={context.isSwitching || context.isLoading ? "loading" : "unavailable"} title="企业上下文不可用">请选择可访问的企业并登录。</ConsoleState> : !context.permissions.includes("workbench.report.read") ? <ConsoleState kind="unavailable" title="报告尚不可用">当前企业尚未启用报告，或当前用户没有查看权限。</ConsoleState> : <ScopedReports key={JSON.stringify([scope.userId, scope.organizationId, authorizationKey, initialTargetRecord, initialOfflineRecord,initialReport,titleReviewAvailable, sheinTargetSourcesAvailable,sheinOfflineSourcesAvailable])} scope={scope} authorizationKey={authorizationKey} view={view} manage={context.permissions.includes("workbench.report.manage")} tasksAvailable={context.aiWorkbenchAvailable} titleReviewAvailable={titleReviewAvailable} targetAvailable={sheinTargetSourcesAvailable && context.permissions.includes("workbench.supply.read")} initialTargetRecord={initialTargetRecord} initialOfflineRecord={initialOfflineRecord} initialReport={initialReport} offlineAvailable={sheinOfflineSourcesAvailable&&context.permissions.includes("listingkit.admin.read")} />}
-  </ConsolePage>;
+  </ReportPageLayout>;
 }
-function ScopedReports({ scope, authorizationKey, view, manage, tasksAvailable, titleReviewAvailable, targetAvailable, offlineAvailable, initialOfflineRecord, initialTargetRecord,initialReport }: { scope: ReportScope; authorizationKey: string; view: View; manage: boolean; tasksAvailable: boolean; titleReviewAvailable: boolean; targetAvailable: boolean; offlineAvailable:boolean; initialOfflineRecord?:string; initialTargetRecord?: string;initialReport?:string }) {
+function ScopedReports({ scope, authorizationKey, view, manage, tasksAvailable, titleReviewAvailable, targetAvailable, offlineAvailable, initialOfflineRecord, initialTargetRecord,initialReport }: { scope: ReportScope; authorizationKey: string; view: ReportView; manage: boolean; tasksAvailable: boolean; titleReviewAvailable: boolean; targetAvailable: boolean; offlineAvailable:boolean; initialOfflineRecord?:string; initialTargetRecord?: string;initialReport?:string }) {
   const client = useQueryClient(), prefix = ["reports", scope.userId, scope.organizationId, authorizationKey];
   const [selected, setSelected] = useState<string|undefined>(initialReport), [showSave, setShowSave] = useState(!!initialTargetRecord && targetAvailable || !!initialOfflineRecord&&offlineAvailable), [intentOverride, setIntent] = useState<ReportIntent | null | undefined>(), [feedback, setFeedback] = useState("");
   const recovery = useQuery({ ...policy, queryKey: [...prefix, "intent"], queryFn: () => readReportIntent(scope), staleTime: Infinity });
@@ -62,13 +59,13 @@ function ScopedReports({ scope, authorizationKey, view, manage, tasksAvailable, 
         { view: "recent", Icon: Clock, description: "快速查阅最近30天保存的成果", uses: ["查看最近保存的报告", "检查保存时版本与来源", "下载后继续使用"], value: summary.data?.recent, note: "按保存时间展示，保留当时状态" },
         { view: "favorites", Icon: Star, description: "沉淀常用结果，方便再次查阅", uses: ["收藏重要报告", "集中查阅个人常用结果", "取消不再需要的收藏"], value: summary.data?.favorites, note: "本人收藏，只在当前企业可见" },
         { view: "all", Icon: FolderOpen, description: "查找本人已保存的历史报告", uses: ["按类型和商品查找", "查看只读内容与原始来源", "下载报告"], value: summary.data?.saved, note: "保存报告不会执行商品操作" },
-      ] as const).map(card => <Card className={styles.feature} data-tone={card.view} key={card.view}><card.Icon size={30} aria-hidden="true" /><h2>{labels[card.view]}</h2><p>{card.description}</p><h3>主要用途</h3><ul>{card.uses.map(use => <li key={use}>{use}</li>)}</ul><div className={styles.usage}><span>已保存</span><strong>{summary.isSuccess && !summary.isFetching ? `${card.value} 份` : "—"}</strong><p>{card.note}</p></div><Button asChild><Link href={`/workbench/ai/reports/${card.view}`} prefetch={false}>进入{labels[card.view]}</Link></Button></Card>)}</div>
+      ] as const).map(card => <Card className={styles.feature} data-tone={card.view} key={card.view}><card.Icon size={30} aria-hidden="true" /><h2>{reportViewLabels[card.view]}</h2><p>{card.description}</p><h3>主要用途</h3><ul>{card.uses.map(use => <li key={use}>{use}</li>)}</ul><div className={styles.usage}><span>已保存</span><strong>{summary.isSuccess && !summary.isFetching ? `${card.value} 份` : "—"}</strong><p>{card.note}</p></div><Button asChild><Link href={`/workbench/ai/reports/${card.view}`} prefetch={false}>进入{reportViewLabels[card.view]}</Link></Button></Card>)}</div>
     </> : <ReportList scope={scope} prefix={prefix} view={view} open={setSelected} productSaveAvailable={manage&&(targetAvailable||offlineAvailable)} canManage={manage} saveAvailable={manage&&(titleReviewAvailable||targetAvailable||offlineAvailable)} />}
     {selected ? <Card className={styles.detail} role="region" aria-label="报告详情"><header><h2>只读报告详情</h2><Button variant="ghost" onClick={() => setSelected(undefined)}>关闭详情</Button></header>{detail.isPending || detail.isFetching ? <ConsoleState kind="loading" title="正在读取报告" /> : detail.isError ? <ConsoleState kind="error" title="报告读取失败"><p>{errorText(detail.error)}</p><Button variant="outline" onClick={() => void detail.refetch()}>重试</Button></ConsoleState> : <ReportDetail scope={scope} report={detail.data} manage={manage} busy={busy} favorite={() => submit({ operation: "favorite", key: crypto.randomUUID(), id: detail.data.id, favorite: !detail.data.favorite })} />}</Card> : null}
   </>;
 }
 type ListCursor = {kind:"single";cursor:string} | {kind:"merged";state:ReportMergeState};
-function ReportList({ scope, prefix, view, open, productSaveAvailable, canManage, saveAvailable }: { scope: ReportScope; prefix: string[]; view: Exclude<View, "overview">; open: (id: string) => void; productSaveAvailable:boolean; canManage:boolean; saveAvailable:boolean }) {
+function ReportList({ scope, prefix, view, open, productSaveAvailable, canManage, saveAvailable }: { scope: ReportScope; prefix: string[]; view: Exclude<ReportView, "overview">; open: (id: string) => void; productSaveAvailable:boolean; canManage:boolean; saveAvailable:boolean }) {
   const [purpose, setPurpose] = useState<"all"|"title"|"product"|"operating">("all"), [search, setSearch] = useState(""), [query, setQuery] = useState("");
   const initial:ListCursor = purpose === "product" ? {kind:"merged",state:initialReportMerge()} : {kind:"single",cursor:""};
   const reports = useInfiniteQuery({ ...readPolicy, queryKey: [...prefix, "list", view, purpose, query], initialPageParam:initial, queryFn: async ({ signal, pageParam }) => {
