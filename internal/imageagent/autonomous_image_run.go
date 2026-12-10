@@ -87,7 +87,7 @@ func CheckAutonomousImageRun(ctx context.Context, authority AutonomousImageRunAu
 // output is checked against the exact goal and source set before it may select
 // any generation slots. A live owner check still guards its eventual use.
 func (s *Service) PrepareAutonomousImageSet(ctx context.Context, input PrepareImageSetInput, grant AutonomousImageGrant,
-	raw []byte, basis ProductImagePlanningBasis) (PreparedImageSet, error) {
+	raw []byte, basis ProductImagePlanningBasis, expectedVersion string) (PreparedImageSet, error) {
 	digest := sha256.Sum256(raw)
 	if hex.EncodeToString(digest[:]) != grant.PlanOutputDigest || !input.ContextKind.SupportsProductDelivery() ||
 		input.Target != (ImageTargetSelection{Platform: "product"}) ||
@@ -95,7 +95,7 @@ func (s *Service) PrepareAutonomousImageSet(ctx context.Context, input PrepareIm
 		len(input.OfficialPlacements) != 0 {
 		return PreparedImageSet{}, ErrCommandBlocked
 	}
-	plan, err := DecodeProductImagePlan(raw, basis)
+	plan, err := DecodeProductImagePlanForVersion(raw, basis, expectedVersion)
 	if err != nil {
 		return PreparedImageSet{}, err
 	}

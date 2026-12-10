@@ -213,7 +213,7 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 		}
 		return "planning", nil, nil
 	}
-	plan, err := imageagent.DecodeProductImagePlan([]byte(receipt.Output), receipt.Basis)
+	plan, err := receipt.DecodePlan(*intent.Autonomous)
 	if err != nil {
 		return "attention", nil, []string{"无法核对图片方案。"}
 	}
@@ -297,7 +297,7 @@ func (r *autonomousImageRuntime) mixedReviewGoals(ctx context.Context, task aiwo
 	if err != nil {
 		return nil, err
 	}
-	plan, err := imageagent.DecodeProductImagePlan([]byte(receipt.Output), receipt.Basis)
+	plan, err := receipt.DecodePlan(*intent.Autonomous)
 	if err != nil {
 		return nil, aiworkbench.ErrUnavailable
 	}

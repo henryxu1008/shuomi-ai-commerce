@@ -107,6 +107,9 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 	intent.Version = aiworkbench.AutonomousImageTaskIntentVersion
 	intent.Autonomous = &aiworkbench.AutonomousImageExecution{GenerationKey: generationKey.String(), Goals: goals, ProfileDigest: profileDigest,
 		ModeRevision: mode.Revision, Route: generation, ExpiresUnix: time.Now().Add(30 * time.Minute).Unix()}
+	if route.Profile.OutputSchemaVersion != aicapability.ProductImagePlanningSchemaVersion {
+		intent.Autonomous.PlanningOutputVersion = route.Profile.OutputSchemaVersion
+	}
 	intent.Plan = asset.DeliveryReusePlan{Requested: intent.Input.Count, Slots: []asset.DeliverySlot{}}
 	return intent, nil
 }
@@ -222,7 +225,7 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		return err
 	}
 	profileDigest, err := route.Profile.Digest()
-	if err != nil || profileDigest != intent.Autonomous.ProfileDigest {
+	if err != nil || profileDigest != intent.Autonomous.ProfileDigest || route.Profile.OutputSchemaVersion != intent.Autonomous.ExpectedPlanningOutputVersion() {
 		return aiworkbench.ErrUnavailable
 	}
 	budget := textTaskBudget(product.config.Limits, route.Profile)
@@ -304,7 +307,7 @@ func (r *autonomousImageRuntime) AuthorizeAutonomousImageRun(ctx context.Context
 	if checkErr != nil || remaining != binding.RemainingMicropoints {
 		return imageagent.ErrCommandBlocked
 	}
-	plan, err := imageagent.DecodeProductImagePlan([]byte(receipt.Output), receipt.Basis)
+	plan, err := receipt.DecodePlan(*intent.Autonomous)
 	if err != nil {
 		return err
 	}
@@ -383,7 +386,7 @@ func (r *autonomousImageRuntime) startMissingImages(ctx context.Context, task ai
 			ContextID: intent.Input.Source.ItemID, Target: imageagent.ImageTargetSelection{Platform: "product"}, Route: &intent.Autonomous.Route,
 			ExpectedModeRevision: intent.Autonomous.ModeRevision, Template: template,
 			EffectiveCatalogVersion: intent.Input.Source.EffectiveCatalogVersion, ApplyReceiptID: intent.Input.Source.ApplyReceiptID},
-			grant, []byte(receipt.Output), receipt.Basis)
+			grant, []byte(receipt.Output), receipt.Basis, intent.Autonomous.ExpectedPlanningOutputVersion())
 	}
 	if err != nil {
 		return empty, err

@@ -96,11 +96,13 @@ func TestPrepareProductImagePlanningBindsStyleAndAllOrderedOriginals(t *testing.
 	require.Contains(t, warmInput.Prompt, "保留商品原色")
 	require.NotContains(t, warmInput.Prompt, "private.invalid")
 
+	in.Profile.OutputSchemaVersion = imageagent.ProductImageEvidencePlanVersion
 	request.Style = &neutral
 	request.Goals = append(request.Goals, imageagent.ProductImageGoal{ID: "usage", Group: "detail", Purpose: "use_scenario"})
 	neutralInput, basis, err := materials.PrepareProductImagePlanning(t.Context(), request, in)
 	require.NoError(t, err)
 	require.Equal(t, warmInput.Images, neutralInput.Images)
+	require.Contains(t, neutralInput.System, imageagent.ProductImageEvidencePlanVersion)
 	require.Contains(t, neutralInput.Prompt, "中性白底")
 	require.NotContains(t, neutralInput.Prompt, "暖色工作室")
 	require.Len(t, basis.Goals, 3)
@@ -108,13 +110,15 @@ func TestPrepareProductImagePlanningBindsStyleAndAllOrderedOriginals(t *testing.
 	for _, id := range ids {
 		coverage = append(coverage, imageagent.PlanningCoverage{SourceID: id, Fit: "unsuitable"})
 	}
-	result, err := json.Marshal(imageagent.ProductImagePlan{Version: aicapability.ProductImagePlanningSchemaVersion, Slots: []imageagent.PlannedImageSlot{
-		{GoalID: "cover", Action: "reuse", SourceID: "original-7"},
-		{GoalID: "detail", Action: "pad", SourceID: "original-2"},
+	result, err := json.Marshal(imageagent.ProductImagePlan{Version: imageagent.ProductImageEvidencePlanVersion, Slots: []imageagent.PlannedImageSlot{
+		{GoalID: "cover", Action: "reuse", SourceID: "original-7", Reason: "The complete product is visible.",
+			Coverage: []imageagent.PlanningCoverage{{SourceID: "original-7", Fit: "reuse"}}},
+		{GoalID: "detail", Action: "pad", SourceID: "original-2", Reason: "The joint is visible and only the framing needs to change.",
+			Coverage: []imageagent.PlanningCoverage{{SourceID: "original-2", Fit: "pad"}}},
 		{GoalID: "usage", Action: "generate", References: []string{"original-7", "original-2"}, Coverage: coverage, Composition: "商品放在普通工作台上"},
 	}})
 	require.NoError(t, err)
-	plan, err := imageagent.DecodeProductImagePlan(result, basis)
+	plan, err := imageagent.DecodeProductImagePlanForVersion(result, basis, neutralInput.Profile.OutputSchemaVersion)
 	require.NoError(t, err)
 	require.Len(t, plan.GenerationSlots(), 1)
 	require.Equal(t, []string{"original-7", "original-2"}, plan.GenerationSlots()[0].References)
