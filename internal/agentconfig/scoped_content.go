@@ -100,10 +100,14 @@ func SharedProjectSellingPoints(request agent.Request) bool {
 }
 
 func ContentSellingPointFactsProfile(profile aicapability.ModelProfile) bool {
-	return profile.OutputSchemaVersion == ContentSellingPointFactsActionVersion &&
+	return SellingPointFactsAction(profile.OutputSchemaVersion) &&
 		profile.PromptVersion == BailianScopedContentPromptVersion &&
 		profile.AdapterKind == "bailian-responses" &&
 		profile.AdapterPolicyVersion == aicapability.BailianBuyerCopyVerificationPolicy
+}
+
+func SellingPointFactsAction(version string) bool {
+	return version == ContentSellingPointFactsActionVersion || version == ContentConfirmedSellingPointsActionVersion
 }
 
 // DirectWorkbenchContent describes the frozen request shape. Workbench verifies

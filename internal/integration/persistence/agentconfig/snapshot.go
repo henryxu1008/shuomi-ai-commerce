@@ -68,7 +68,7 @@ func validProjectSellingPointsConfiguration(id string, request agent.Request, pr
 				agentconfig.ContentSellingPointFactsProfile(profile) && request.ContentSelection.SellingPointsCount > 0) &&
 			baseID == "" && template == nil
 	}
-	if profile.OutputSchemaVersion == agentconfig.ContentSellingPointFactsActionVersion {
+	if agentconfig.SellingPointFactsAction(profile.OutputSchemaVersion) {
 		return false
 	}
 	if request.ContentSelection.SellingPointsCount == 0 && !aicapability.IsProjectSellingPointsContentPrompt(request.PromptVersion) &&

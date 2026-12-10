@@ -193,13 +193,6 @@ func (a *aiWorkbenchApplication) prepareIndependentQuote(ctx context.Context, ow
 	if err = a.markIndependentQuoteCreation(ctx, owner, quote.CreateKey, create, &view.Scope); err != nil {
 		return aiworkbench.Conversation{}, false, err
 	}
-	c, replay, err := a.store.CreateScoped(ctx, owner, quote.CreateKey, create, &view.Scope, nil)
-	if err != nil {
-		return c, replay, err
-	}
-	if c.BusinessScope == nil || !c.BusinessScope.TrialQuoteOnly || c.Archived {
-		return aiworkbench.Conversation{}, false, aiworkbench.ErrProposalStale
-	}
 	count := quote.Selection.SellingPointsCount
 	input := aiworkbench.MessageInput{
 		Content: quote.Message, PrepareProductContent: true,
@@ -210,6 +203,36 @@ func (a *aiWorkbenchApplication) prepareIndependentQuote(ctx context.Context, ow
 	}
 	if count > 0 {
 		input.RequestedSellingPointsCount = &count
+	}
+	if quote.ConfirmedSellingPointEvidence != nil {
+		if original, found, err := a.store.ReplayCreate(ctx, owner, quote.CreateKey, create); err != nil {
+			return aiworkbench.Conversation{}, false, err
+		} else if found {
+			if original.BusinessScope == nil || !original.BusinessScope.TrialQuoteOnly || original.Archived ||
+				a.store.ConversationMember(ctx, owner, original.ID, quote.MemberID) != nil {
+				return aiworkbench.Conversation{}, false, aiworkbench.ErrProposalStale
+			}
+			command, exists, err := a.store.ReplayCommand(ctx, owner, original.ID, quote.MessageKey, input)
+			if err != nil {
+				return aiworkbench.Conversation{}, false, err
+			}
+			if exists {
+				if !command.DirectContentAccepted() || command.SourceSequence != 1 || command.MemberID != quote.MemberID {
+					return aiworkbench.Conversation{}, false, aiworkbench.ErrProposalStale
+				}
+				return original, true, nil
+			}
+		}
+		if err := a.checkIndependentSellingPointEvidence(ctx, quote, input); err != nil {
+			return aiworkbench.Conversation{}, false, err
+		}
+	}
+	c, replay, err := a.store.CreateScoped(ctx, owner, quote.CreateKey, create, &view.Scope, nil)
+	if err != nil {
+		return c, replay, err
+	}
+	if c.BusinessScope == nil || !c.BusinessScope.TrialQuoteOnly || c.Archived {
+		return aiworkbench.Conversation{}, false, aiworkbench.ErrProposalStale
 	}
 	ctx, err = a.admitIndependentQuoteMessage(ctx, owner, c.ID, quote.MessageKey, input)
 	if err != nil {
@@ -224,4 +247,25 @@ func (a *aiWorkbenchApplication) prepareIndependentQuote(ctx context.Context, ow
 	}
 	current, err := a.store.Get(ctx, owner, c.ID)
 	return current, replay, err
+}
+
+func (a *aiWorkbenchApplication) checkIndependentSellingPointEvidence(ctx context.Context, quote *qualified.BailianIndependentContentQuote, input aiworkbench.MessageInput) error {
+	identity, err := a.agent.freshChatIdentity(ctx)
+	if err != nil {
+		return err
+	}
+	binding, err := a.agent.workbenchSelectionBinding(ctx, identity, input.WorkScope())
+	if err != nil {
+		return err
+	}
+	if !independentQuoteBindingMatches(quote, identity, binding) {
+		return aiworkbench.ErrProposalStale
+	}
+	actor := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
+	evidence, err := a.agent.workbenchCanonicalText(ctx, actor, binding)
+	if err != nil {
+		return err
+	}
+	_, err = quote.ConfirmedSellingPointEvidence.Project(evidence, binding, quote.ConfirmedAttributes, quote.Selection.SellingPointsCount)
+	return err
 }

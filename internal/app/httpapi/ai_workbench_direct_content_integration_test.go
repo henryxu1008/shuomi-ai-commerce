@@ -43,7 +43,8 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
 
 func TestUnifiedSavedProductContentHTTPFreshQuoteScope(t *testing.T) {
-	for _, name := range []string{"fresh-quote-closed", "fresh-quote", "fresh-quote-send", "fresh-quote-unknown", "fresh-quote-drift", "fresh-quote-confirmed"} {
+	for _, name := range []string{"fresh-quote-closed", "fresh-quote", "fresh-quote-send", "fresh-quote-unknown", "fresh-quote-drift", "fresh-quote-confirmed",
+		"fresh-quote-fact-inventory-gap", "fresh-quote-fact-inventory-omission", "fresh-quote-fact-inventory-reviewed"} {
 		t.Run(name, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
 		})
@@ -581,11 +582,14 @@ func buyerCopyFixtureAction(t *testing.T, scenario, prompt, instructions, valid 
 		require.NoError(t, err)
 		return string(encoded)
 	}
-	if strings.HasSuffix(scenario, "fresh-quote-confirmed") {
+	omission := strings.HasSuffix(scenario, "fresh-quote-fact-inventory-omission")
+	reviewed := strings.HasSuffix(scenario, "fresh-quote-fact-inventory-reviewed")
+	if strings.HasSuffix(scenario, "fresh-quote-confirmed") || omission || reviewed {
 		require.Contains(t, instructions, "SellingPointFacts")
 		var input struct {
 			Input struct {
-				History []struct {
+				ConfirmedSellingPointFacts []map[string]string
+				History                    []struct {
 					Output struct {
 						Snapshot struct{ Attributes []struct{ Value string } }
 					}
@@ -604,6 +608,32 @@ func buyerCopyFixtureAction(t *testing.T, scenario, prompt, instructions, valid 
 			}
 		}
 		require.Len(t, facts, 4)
+		if omission || reviewed {
+			require.Len(t, input.Input.ConfirmedSellingPointFacts, 4)
+			facts = input.Input.ConfirmedSellingPointFacts
+		}
+		if reviewed {
+			var action agent.Action
+			require.NoError(t, json.Unmarshal([]byte(valid), &action))
+			for index := range action.Candidate.Changes {
+				change := &action.Candidate.Changes[index]
+				switch change.Field {
+				case "title":
+					change.Value = "600 mL Stainless Steel Tumbler with Manual Flip Lid"
+				case "selling_points":
+					change.Value = `["600 mL capacity","Stainless steel","Manual flip-top lid","Cup body is 20 cm tall and 8 cm in diameter, excluding the lid"]`
+				}
+			}
+			raw, err := json.Marshal(struct {
+				agent.Action
+				SellingPointFacts []map[string]string
+			}{action, facts})
+			require.NoError(t, err)
+			return string(raw)
+		}
+		if omission {
+			facts = facts[:3]
+		}
 		encoded, err := json.Marshal(map[string]any{
 			"Kind": "interrupt", "SellingPointFacts": facts,
 			"MissingEvidence": []map[string]string{{"Field": "空杯重量", "Question": "请补充不含包装的空杯重量，并注明单位。"}},
@@ -699,6 +729,12 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	require.NoError(t, err)
 	require.True(t, capacity.UsesEstimate())
 	exact := reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, SellingPoints: true, SellingPointsCount: 5}
+	omission := strings.HasSuffix(t.Name(), "fresh-quote-fact-inventory-omission")
+	reviewed := strings.HasSuffix(t.Name(), "fresh-quote-fact-inventory-reviewed")
+	inventoryExecution := omission || reviewed
+	if inventoryExecution {
+		exact.SellingPointsCount = 4
+	}
 	content := directContentFixtureMessage
 	quote := &qualified.BailianIndependentContentQuote{
 		OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member.MemberID,
@@ -715,12 +751,23 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	var source struct{ ProductKey string }
 	require.NoError(t, json.Unmarshal(sourceBody, &source))
 	quote.ProductKey = source.ProductKey
-	if strings.HasSuffix(t.Name(), "fresh-quote-confirmed") {
+	inventoryGap := strings.HasSuffix(t.Name(), "fresh-quote-fact-inventory-gap")
+	if strings.HasSuffix(t.Name(), "fresh-quote-confirmed") || inventoryGap || inventoryExecution {
 		require.Equal(t, "8", quote.ProductVersion)
-		quote.RequireSellingPointFacts = true
+		quote.RequireSellingPointFacts = !inventoryGap && !inventoryExecution
 		quote.ConfirmedAttributes = []contentagent.ConfirmedTrialAttribute{
 			{Name: "杯盖开合方式", SavedValue: "手动翻盖（合成测试规格）", Annotation: "（合成测试规格）"},
 			{Name: "杯身尺寸", SavedValue: "杯身高 20 cm × 直径 8 cm（不含杯盖，合成测试规格）", Annotation: "，合成测试规格"},
+		}
+	}
+	if inventoryGap || inventoryExecution {
+		quote.ConfirmedSellingPointEvidence = &contentagent.ConfirmedSellingPointEvidence{
+			Facts: []contentagent.SellingPointFact{
+				{Field: "/title", Quote: "600 mL"},
+				{Field: "/attributes/0/value", Quote: "不锈钢"},
+				{Field: "/attributes/1/value", Quote: "手动翻盖"},
+				{Field: "/attributes/2/value", Quote: "杯身高 20 cm × 直径 8 cm（不含杯盖）"},
+			}, Question: "请补充不含包装的空杯重量，并注明单位。",
 		}
 	}
 	platform := app.agent.config.PlatformChannels
@@ -735,12 +782,27 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	}
 	ledgerBefore := snapshotOwnedChannelPointLedger(t, db)
 	callsBefore, plannerBefore := calls.Load(), planningCalls.Load()
+	if inventoryGap {
+		var before int64
+		require.NoError(t, db.Table("ai_workbench.conversations").Count(&before).Error)
+		for range 2 {
+			raw := request("POST", workbenchChatBase, uuid.NewString(), `{"prepareIndependentQuote":true}`, http.StatusUnprocessableEntity)
+			require.JSONEq(t, `{"code":"CONFIRMED_SELLING_POINT_EVIDENCE_MISSING","sellingPointEvidenceGap":{"available":4,"missing":1,"question":"请补充不含包装的空杯重量，并注明单位。"}}`, string(raw))
+		}
+		var after int64
+		require.NoError(t, db.Table("ai_workbench.conversations").Count(&after).Error)
+		require.Equal(t, before, after)
+		require.Equal(t, callsBefore, calls.Load())
+		require.Equal(t, plannerBefore, planningCalls.Load())
+		require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
+		return
+	}
 	create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
 	var created struct{ Conversation aiworkbench.Conversation }
 	require.NoError(t, json.Unmarshal(request("POST", workbenchChatBase, quote.CreateKey, create, http.StatusOK), &created))
 	require.True(t, created.Conversation.BusinessScope.TrialQuoteOnly)
 	path := workbenchChatBase + "/" + created.Conversation.ID
-	count := 5
+	count := exact.SellingPointsCount
 	selected.Parameters = exact.WithoutExecutionConstraints()
 	body, err := json.Marshal(workbenchMessageBody{Content: content, TaskSelection: &selected, PrepareProductContent: true, RequestedSellingPointsCount: &count})
 	require.NoError(t, err)
@@ -800,11 +862,26 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	if quote.RequireSellingPointFacts {
 		expectedAction = agentconfig.ContentSellingPointFactsActionVersion
 	}
+	if inventoryExecution {
+		expectedAction = agentconfig.ContentConfirmedSellingPointsActionVersion
+	}
 	require.Equal(t, expectedAction, method.Profile.OutputSchemaVersion)
 	require.NotEmpty(t, method.EstimateApproval)
 	require.Positive(t, method.MaximumMicropoints)
 	require.EqualValues(t, 1, method.FrozenExecutionBudget.ModelCallsRemaining)
 	require.JSONEq(t, string(raw), string(request("POST", path+"/messages", quote.MessageKey, string(body), http.StatusOK)))
+	if inventoryExecution {
+		var reopened struct {
+			Conversation aiworkbench.Conversation
+			Replay       bool
+		}
+		require.NoError(t, json.Unmarshal(request("POST", workbenchChatBase, uuid.NewString(), `{"prepareIndependentQuote":true}`, http.StatusOK), &reopened))
+		require.True(t, reopened.Replay)
+		require.Equal(t, created.Conversation.ID, reopened.Conversation.ID)
+		require.EqualValues(t, 3, reopened.Conversation.NextSequence)
+		require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
+		require.Equal(t, callsBefore, calls.Load())
+	}
 	card := request("GET", path, "", "", http.StatusOK)
 	require.Contains(t, string(card), `"contentVerificationState":"quote_only"`)
 	require.Contains(t, string(card), `"contentVerificationConfirmationOnly":true`)
@@ -812,7 +889,7 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	request("POST", confirm, uuid.NewString(), "", http.StatusConflict)
 	request("POST", confirm, uuid.NewString(), `{"confirmIndependentQuote":true}`, http.StatusConflict)
 	drift := strings.HasSuffix(t.Name(), "fresh-quote-drift")
-	if strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown") || quote.RequireSellingPointFacts || drift {
+	if strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown") || quote.RequireSellingPointFacts || inventoryExecution || drift {
 		platform.IndependentContentConfirmation = &qualified.BailianIndependentContentConfirmation{
 			ConversationID: stored.ConversationID, ProposalID: stored.ID, ProposalDigest: stored.Digest,
 			ApprovalDigest: method.EstimateApproval, MaximumMicropoints: method.MaximumMicropoints, ConfirmationKey: uuid.NewString(),
@@ -898,6 +975,17 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 			return
 		}
 		require.True(t, fact.UsageKnown)
+		if omission {
+			require.Equal(t, aicapability.InvocationUsageObservedFailed, fact.Outcome)
+			require.Equal(t, agent.StopInvalidOutput, state.StopReason)
+			require.Empty(t, state.Candidate.Changes)
+			require.Empty(t, state.Unresolved)
+			var taskDetails struct{ Task workbenchTaskView }
+			require.NoError(t, json.Unmarshal(request("GET", workbenchTaskBase+"/"+task.ID, "", "", http.StatusOK), &taskDetails))
+			require.Empty(t, taskDetails.Task.MissingContentEvidence)
+			require.False(t, taskDetails.Task.CanReview)
+			return
+		}
 		require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
 		if quote.RequireSellingPointFacts {
 			require.Equal(t, agent.Interrupted, state.Phase)
@@ -916,6 +1004,10 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 		require.NotEmpty(t, submitted.Task.ReviewID)
 		require.Equal(t, "pending", submitted.Task.ReviewState)
 		require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))
+		if reviewed {
+			snapshot := request("GET", sourcePath, "", "", http.StatusOK)
+			require.JSONEq(t, string(sourceBody), string(snapshot), "pending review must not adopt or alter the source product")
+		}
 		return
 	}
 	platform.IndependentContentQuote = nil

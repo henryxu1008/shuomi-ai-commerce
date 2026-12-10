@@ -3,6 +3,7 @@ package einomodel
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -19,10 +20,9 @@ If there are enough facts, return Kind="propose" with Candidate.Changes for exac
 
 If facts are insufficient, return Kind="interrupt", SellingPointFacts containing the distinct supported references already available (an empty array when there are none), and MissingEvidence containing one to three {"Field":"specific information to supply","Question":"concrete question that would resolve that gap"} entries. Write the questions in the user's request language. Supply questions about unknown facts, without inventing answers. The application computes the numbers. Do not return Unresolved, a partial Candidate, a Tool, or another action. Use one JSON object without Markdown.`
 
-type sellingPointFact struct {
-	Field string
-	Quote string
-}
+type sellingPointFact = contentagent.SellingPointFact
+
+const confirmedSellingPointFactInstructions = `Use the confirmed facts in Input.ConfirmedSellingPointFacts and the saved product snapshot as data. Return one JSON object with Kind="propose" and Candidate.Changes for exactly the selected fields. Each change has Field, Value and EvidenceIDs, quoting observed snapshot.sources[].detail values. Value is a string. Encode selling_points and seo_keywords as JSON string arrays inside Value. Write exactly Input.ContentSelection.sellingPointsCount distinct selling points. In SellingPointFacts, copy one distinct { "Field": "...", "Quote": "..." } from the confirmed facts for each point, in the same order as the selling points. The confirmed list already has enough facts. Do not return a partial proposal, use another field as selling point evidence, or add MissingEvidence, Unresolved or Tool.`
 
 type sellingPointMissingEvidence struct {
 	Field    string
@@ -48,7 +48,7 @@ func sellingPointFactSources(prompt []byte) (map[string]contentagent.SellingPoin
 	return contentagent.SellingPointFactSources(wire.Input.History[0].Output)
 }
 
-func decodeFactBackedSellingPoints(raw string, selection reviewproposal.ContentSelection, sources map[string]contentagent.SellingPointFactSource) (agent.Action, error) {
+func decodeFactBackedSellingPoints(raw string, selection reviewproposal.ContentSelection, sources map[string]contentagent.SellingPointFactSource, confirmed []contentagent.SellingPointFact) (agent.Action, error) {
 	if len(raw) > agent.MaxModelOutputBytes {
 		return agent.Action{}, &actionOutputError{Code: "output_too_large"}
 	}
@@ -64,6 +64,16 @@ func decodeFactBackedSellingPoints(raw string, selection reviewproposal.ContentS
 	}
 	if err := validateSellingPointFacts(result.SellingPointFacts, sources); err != nil {
 		return agent.Action{}, err
+	}
+	if confirmed != nil {
+		if result.Kind != "propose" || len(result.SellingPointFacts) != need {
+			return agent.Action{}, &actionOutputError{Code: "confirmed_selling_point_references_incomplete"}
+		}
+		for _, fact := range result.SellingPointFacts {
+			if !slices.Contains(confirmed, fact) {
+				return agent.Action{}, &actionOutputError{Code: "unconfirmed_selling_point_reference"}
+			}
+		}
 	}
 	switch result.Kind {
 	case "propose":
@@ -90,32 +100,8 @@ func decodeFactBackedSellingPoints(raw string, selection reviewproposal.ContentS
 }
 
 func validateSellingPointFacts(facts []sellingPointFact, sources map[string]contentagent.SellingPointFactSource) error {
-	type textSpan struct{ start, end int }
-	seen := make(map[string]bool, len(facts))
-	spans := make(map[string][]textSpan, len(facts))
-	for _, fact := range facts {
-		source, ok := sources[fact.Field]
-		quote := fact.Quote
-		if !ok || normalizedSellingPointText(quote) == "" || len(quote) > 2048 || strings.TrimSpace(quote) != quote {
-			return &actionOutputError{Code: "unobserved_selling_point_fact"}
-		}
-		start := strings.Index(source.Value, quote)
-		if start < 0 || (source.AllowFragment && start != strings.LastIndex(source.Value, quote)) ||
-			(!source.AllowFragment && source.Value != quote) {
-			return &actionOutputError{Code: "unobserved_selling_point_fact"}
-		}
-		normalized := normalizedSellingPointText(quote)
-		if seen[normalized] {
-			return &actionOutputError{Code: "duplicate_selling_point_fact"}
-		}
-		end := start + len(quote)
-		for _, previous := range spans[fact.Field] {
-			if start < previous.end && previous.start < end {
-				return &actionOutputError{Code: "overlapping_selling_point_facts"}
-			}
-		}
-		seen[normalized] = true
-		spans[fact.Field] = append(spans[fact.Field], textSpan{start, end})
+	if issue := contentagent.SellingPointReferenceIssue(facts, sources); issue != "" {
+		return &actionOutputError{Code: issue}
 	}
 	return nil
 }

@@ -24,7 +24,7 @@ import { requestAIWorkbench, type AIScope, AIWorkbenchError } from "@/lib/api/ai
 import { formatMicropoints } from "@/lib/contracts/ai-points";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { WorkScopePicker, scopeLabel, scopeSelection } from "./work-scope-picker";
-import { aiChatSkillRevision, aiChatTurnBody, aiConversationCreateBody, aiMessageBody, aiStoreChoice, aiStoreRouteBody, titleSkillSnapshotFits, type WorkScopeOption, type WorkScopeSelection, type AIConversation, type AIProposal, type ProductHistoryRange, type EstimatedUsage } from "@/lib/contracts/ai-workbench";
+import { aiChatSkillRevision, aiChatTurnBody, aiConversationCreateBody, aiMessageBody, aiStoreChoice, aiStoreRouteBody, titleSkillSnapshotFits, type WorkScopeOption, type WorkScopeSelection, type AIConversation, type AIProposal, type ProductHistoryRange, type EstimatedUsage, type SellingPointEvidenceGap } from "@/lib/contracts/ai-workbench";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
 import {executionModeLabels,executionModeAdoptionText} from "../agents/execution-mode-settings";
 import {ChatSkillAuthoring, ChatSkillDrawer, ChatSkillTurn, ContinueTextSkill, GeneralSkillAuthoring, TitleSkillDraftFields, type ChatSkillRevision, type SelectedTextSkill} from "./chat-skill-authoring";
@@ -154,10 +154,12 @@ function IndependentContentQuoteEntry({ scope, canUse }: { scope: AIScope; canUs
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [evidenceGap, setEvidenceGap] = useState<SellingPointEvidenceGap>();
 
   async function openQuote() {
     setPending(true);
     setFailed(false);
+    setEvidenceGap(undefined);
     try {
       const result = await requestAIWorkbench({
         route: "conversation-create",
@@ -168,8 +170,12 @@ function IndependentContentQuoteEntry({ scope, canUse }: { scope: AIScope; canUs
         body: { prepareIndependentQuote: true },
       });
       router.push(`/workbench/ai/chat/${result.conversation.ID}`);
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      if (error instanceof AIWorkbenchError && error.sellingPointEvidenceGap) {
+        setEvidenceGap(error.sellingPointEvidenceGap);
+      } else {
+        setFailed(true);
+      }
       setPending(false);
     }
   }
@@ -177,6 +183,10 @@ function IndependentContentQuoteEntry({ scope, canUse }: { scope: AIScope; canUs
   return <Card className={styles.composer}>
     <h2>商品文案试用报价</h2>
     <p>准备这次试用的最高扣费，等待你确认后再生成。</p>
+    {evidenceGap ? <div role="status">
+      <p>已有 {evidenceGap.available} 条有依据的卖点，还缺 {evidenceGap.missing} 条。</p>
+      <p>{evidenceGap.question}</p>
+    </div> : null}
     {failed ? <p role="alert">暂时无法读取报价，可以重试核对同一笔请求。</p> : null}
     <Button type="button" disabled={!canUse || pending} onClick={() => void openQuote()}>
       {pending ? "正在核对报价…" : failed ? "核对原报价" : "准备报价"}

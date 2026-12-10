@@ -314,7 +314,7 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
-	if p.OutputSchemaVersion == agentconfig.ContentSellingPointFactsActionVersion &&
+	if agentconfig.SellingPointFactsAction(p.OutputSchemaVersion) &&
 		(operation != aicapability.OperationProductContentDecision || !agentconfig.ContentSellingPointFactsProfile(p)) {
 		return false
 	}

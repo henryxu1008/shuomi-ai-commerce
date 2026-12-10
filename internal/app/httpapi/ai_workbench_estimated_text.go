@@ -365,6 +365,15 @@ func (a *productAgentApplication) estimateContentDecision(ctx context.Context, i
 	if err != nil {
 		return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, err
 	}
+	if model.Profile.OutputSchemaVersion == agentconfig.ContentConfirmedSellingPointsActionVersion {
+		work, ok := workContext.(aiworkbench.ProductTaskContext)
+		if !ok || work.ConfirmedSellingPointEvidence == nil {
+			return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, aiworkbench.ErrProposalStale
+		}
+		if _, err := work.ConfirmedSellingPointEvidence.Project(evidence, binding, work.ConfirmedTrialAttributes, selection.SellingPointsCount); err != nil {
+			return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, err
+		}
+	}
 	if limits.Currency != model.Profile.Currency {
 		return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, aiworkbench.ErrUnavailable
 	}

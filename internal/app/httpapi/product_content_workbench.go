@@ -192,6 +192,7 @@ func (a *productAgentApplication) authorizedContentWorkbenchInput(ctx context.Co
 			return nil, agent.ErrUnavailable
 		}
 		work.ConfirmedTrialAttributes = quote.ConfirmedAttributes
+		work.ConfirmedSellingPointEvidence = quote.ConfirmedSellingPointEvidence
 	}
 	return work, nil
 }

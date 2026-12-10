@@ -118,6 +118,12 @@ export const aiProductHistoryRange = z.strictObject({
   sourceSequence: z.number().int().min(4),
 }).refine(({startSequence, sourceSequence}) => sourceSequence - startSequence >= 2 && sourceSequence - startSequence < 50);
 export type ProductHistoryRange = z.infer<typeof aiProductHistoryRange>;
+export const aiSellingPointEvidenceGap = z.strictObject({
+  available: z.number().int().nonnegative(),
+  missing: z.number().int().positive(),
+  question: z.string().min(1).max(512),
+});
+export type SellingPointEvidenceGap = z.infer<typeof aiSellingPointEvidenceGap>;
 
 const aiContentMessageBody = z.strictObject({
   content: aiTitleMessageBody.shape.content,

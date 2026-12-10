@@ -227,7 +227,8 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			product.Variants = product.Variants[:2]
 		}
 		independentSend := strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown")
-		confirmedQuote := strings.HasSuffix(t.Name(), "fresh-quote-confirmed")
+		confirmedQuote := strings.HasSuffix(t.Name(), "fresh-quote-confirmed") ||
+			strings.Contains(t.Name(), "fresh-quote-fact-inventory-")
 		copyFixture := independentSend || confirmedQuote || strings.Contains(t.Name(), "BoundedVerification/one-shot-copy-")
 		if copyFixture {
 			product.Title = "[Synthetic Example] 600 mL Stainless Steel Insulated Tumbler"

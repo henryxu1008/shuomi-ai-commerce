@@ -57,6 +57,20 @@ describe("AI Workbench BFF boundary", () => {
     if (mapped instanceof Response) expect(mapped.status).toBe(409);
   });
 
+  it("returns only the verified missing facts from quote preparation", async () => {
+    const gap = {available: 4, missing: 1, question: "请补充不含包装的空杯重量，并注明单位。"};
+    const upstream = (sellingPointEvidenceGap: object) => Response.json({
+      code: "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING", sellingPointEvidenceGap, secret: "never forward",
+    }, {status: 422});
+    const response = await buildWorkbenchBrowserResponse(upstream(gap), "ai-conversation-create");
+    expect(response.status).toBe(422);
+    const payload = await response.json();
+    expect(payload.sellingPointEvidenceGap).toEqual(gap);
+    expect(payload).not.toHaveProperty("secret");
+    expect((await buildWorkbenchBrowserResponse(upstream({...gap, missing: 0}), "ai-conversation-create")).status).toBe(502);
+    expect((await buildWorkbenchBrowserResponse(upstream(gap), "ai-task-read")).status).toBe(502);
+  });
+
   it.each(["recover-save", "recover-generation"])("scopes skill authoring %s and rejects substituted input", async (action) => {
     const parts = ["chat", "conversations", id, "skill-authoring", id, action];
     const url = "http://localhost/api/workbench/" + parts.join("/");

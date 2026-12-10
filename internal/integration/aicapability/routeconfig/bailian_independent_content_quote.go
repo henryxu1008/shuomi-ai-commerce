@@ -42,6 +42,8 @@ type BailianIndependentContentQuote struct {
 	ExpiresAt                time.Time                              `json:"expiresAt"`
 	ConfirmedAttributes      []contentagent.ConfirmedTrialAttribute `json:"confirmedAttributes,omitempty"`
 	RequireSellingPointFacts bool                                   `json:"requireSellingPointFacts,omitempty"`
+
+	ConfirmedSellingPointEvidence *contentagent.ConfirmedSellingPointEvidence `json:"confirmedSellingPointEvidence,omitempty"`
 }
 
 // BailianIndependentContentConfirmation binds one execution to an existing quote.
@@ -77,6 +79,8 @@ func (p *BailianIndependentContentQuote) Validate() error {
 		!d.ValidFact(p.Message, 8192) || p.MessageDigest != hex.EncodeToString(digest[:]) || !agentconfig.UUID(p.ItemID) || !d.ValidFact(p.ProductKey, 128) ||
 		!d.ValidFact(p.ProductVersion, 128) || !d.ValidFact(p.PublicationID, 128) ||
 		!p.Selection.ReadyForDirectGeneration() || p.RequireSellingPointFacts && !p.Selection.SellingPoints ||
+		p.ConfirmedSellingPointEvidence != nil && (p.RequireSellingPointFacts || !p.Selection.SellingPoints ||
+			!p.ConfirmedSellingPointEvidence.Valid()) ||
 		!contentagent.ValidConfirmedTrialAttributes(p.ConfirmedAttributes) ||
 		!credential.IsRegisteredConnection(p.ConnectionID) ||
 		!strings.HasPrefix(p.CredentialReference, "channel-credential-v1:") || !d.ValidFact(p.CredentialReference, 128) ||
@@ -114,7 +118,9 @@ func (s *PlatformChannels) PreviewIndependentBailianContent(ctx context.Context,
 		return aicapability.TextProfileSnapshot{}, d.ErrNeedsConfiguration
 	}
 	digest := sha256.Sum256(raw)
-	if p.RequireSellingPointFacts {
+	if p.ConfirmedSellingPointEvidence != nil {
+		base.OutputSchemaVersion = agentconfig.ContentConfirmedSellingPointsActionVersion
+	} else if p.RequireSellingPointFacts {
 		base.OutputSchemaVersion = agentconfig.ContentSellingPointFactsActionVersion
 	}
 	return boundedContentQuoteProfile(base, capacity, hex.EncodeToString(digest[:]), p.ExpiresAt, now)
