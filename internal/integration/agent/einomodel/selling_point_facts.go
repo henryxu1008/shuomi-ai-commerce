@@ -3,14 +3,12 @@ package einomodel
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	sigjson "sigs.k8s.io/json"
 )
@@ -37,70 +35,20 @@ type sellingPointFactAction struct {
 	MissingEvidence   []sellingPointMissingEvidence `json:",omitempty"`
 }
 
-type sellingPointFactSource struct {
-	value    string
-	fragment bool
-}
-
-// sellingPointFactSources indexes the evidence in the prompt that is actually
-// sent. It does not read an unprojected or newer product snapshot.
-func sellingPointFactSources(prompt []byte) (map[string]sellingPointFactSource, error) {
+// sellingPointFactSources indexes the evidence in the prompt that is actually sent.
+func sellingPointFactSources(prompt []byte) (map[string]contentagent.SellingPointFactSource, error) {
 	var wire struct {
 		Input struct {
-			History []struct{ Output canonicalinspect.Output }
+			History []struct{ Output json.RawMessage }
 		}
 	}
 	if json.Unmarshal(prompt, &wire) != nil || len(wire.Input.History) != 1 {
 		return nil, agent.ErrUnavailable
 	}
-	snapshot := wire.Input.History[0].Output.Snapshot
-	sources := make(map[string]sellingPointFactSource)
-	add := func(path, value string, fragment bool) {
-		if value != "" {
-			sources[path] = sellingPointFactSource{value, fragment}
-		}
-	}
-	addAttributes := func(path string, attributes []catalog.Attribute) {
-		for index, attribute := range attributes {
-			add(path+strconv.Itoa(index)+"/value", attribute.Value, false)
-		}
-	}
-	add("/title", snapshot.Title, true)
-	add("/description", snapshot.Description, true)
-	addAttributes("/attributes/", snapshot.Attributes)
-	for index, point := range snapshot.SellingPoints {
-		add("/selling_points/"+strconv.Itoa(index), point, false)
-	}
-	for index, variant := range snapshot.Variants {
-		path := "/variants/" + strconv.Itoa(index)
-		add(path+"/title", variant.Title, false)
-		addAttributes(path+"/attributes/", variant.Attributes)
-	}
-	if spec := snapshot.Specifications; spec != nil {
-		pointer := strings.NewReplacer("~", "~0", "/", "~1")
-		for name, value := range spec.Technical {
-			add("/specifications/technical/"+pointer.Replace(name), value, false)
-		}
-		if size := spec.Dimensions; size != nil && strings.TrimSpace(size.Unit) != "" &&
-			size.Length >= 0 && size.Width >= 0 && size.Height >= 0 && (size.Length > 0 || size.Width > 0 || size.Height > 0) {
-			raw, err := json.Marshal(size)
-			if err != nil {
-				return nil, agent.ErrUnavailable
-			}
-			add("/specifications/dimensions", string(raw), false)
-		}
-		if weight := spec.Weight; weight != nil && weight.Value > 0 && strings.TrimSpace(weight.Unit) != "" {
-			raw, err := json.Marshal(weight)
-			if err != nil {
-				return nil, agent.ErrUnavailable
-			}
-			add("/specifications/weight", string(raw), false)
-		}
-	}
-	return sources, nil
+	return contentagent.SellingPointFactSources(wire.Input.History[0].Output)
 }
 
-func decodeFactBackedSellingPoints(raw string, selection reviewproposal.ContentSelection, sources map[string]sellingPointFactSource) (agent.Action, error) {
+func decodeFactBackedSellingPoints(raw string, selection reviewproposal.ContentSelection, sources map[string]contentagent.SellingPointFactSource) (agent.Action, error) {
 	if len(raw) > agent.MaxModelOutputBytes {
 		return agent.Action{}, &actionOutputError{Code: "output_too_large"}
 	}
@@ -141,7 +89,7 @@ func decodeFactBackedSellingPoints(raw string, selection reviewproposal.ContentS
 	return result.Action, nil
 }
 
-func validateSellingPointFacts(facts []sellingPointFact, sources map[string]sellingPointFactSource) error {
+func validateSellingPointFacts(facts []sellingPointFact, sources map[string]contentagent.SellingPointFactSource) error {
 	type textSpan struct{ start, end int }
 	seen := make(map[string]bool, len(facts))
 	spans := make(map[string][]textSpan, len(facts))
@@ -151,9 +99,9 @@ func validateSellingPointFacts(facts []sellingPointFact, sources map[string]sell
 		if !ok || normalizedSellingPointText(quote) == "" || len(quote) > 2048 || strings.TrimSpace(quote) != quote {
 			return &actionOutputError{Code: "unobserved_selling_point_fact"}
 		}
-		start := strings.Index(source.value, quote)
-		if start < 0 || (source.fragment && start != strings.LastIndex(source.value, quote)) ||
-			(!source.fragment && source.value != quote) {
+		start := strings.Index(source.Value, quote)
+		if start < 0 || (source.AllowFragment && start != strings.LastIndex(source.Value, quote)) ||
+			(!source.AllowFragment && source.Value != quote) {
 			return &actionOutputError{Code: "unobserved_selling_point_fact"}
 		}
 		normalized := normalizedSellingPointText(quote)

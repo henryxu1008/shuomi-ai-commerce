@@ -5,16 +5,17 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	p "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/stretchr/testify/require"
 )
 
 func TestFactBackedSellingPointsRejectsUnboundOrRepeatedItems(t *testing.T) {
 	sel := p.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 2}
-	facts := map[string]sellingPointFactSource{
-		"/title":              {value: "Manual grinder with ceramic burrs", fragment: true},
-		"/description":        {value: "Manual grinder for small batches", fragment: true},
-		"/attributes/0/value": {value: "12 settings"},
+	facts := map[string]contentagent.SellingPointFactSource{
+		"/title":              {Value: "Manual grinder with ceramic burrs", AllowFragment: true},
+		"/description":        {Value: "Manual grinder for small batches", AllowFragment: true},
+		"/attributes/0/value": {Value: "12 settings"},
 	}
 	for _, tc := range []struct {
 		name   string
@@ -56,7 +57,7 @@ func TestFactBackedSellingPointsRejectsUnboundOrRepeatedItems(t *testing.T) {
 
 func TestSellingPointGapShowsCheckedCountsAndSpecificQuestions(t *testing.T) {
 	sel := p.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 2}
-	facts := map[string]sellingPointFactSource{"/attributes/0/value": {value: "12 settings"}}
+	facts := map[string]contentagent.SellingPointFactSource{"/attributes/0/value": {Value: "12 settings"}}
 	const ref = `{"Field":"/attributes/0/value","Quote":"12 settings"}`
 	const field = `{"Field":"豆仓容量","Question":"请补充容量和单位。"}`
 	valid := `{"Kind":"interrupt","SellingPointFacts":[` + ref + `],"MissingEvidence":[` + field + `]}`

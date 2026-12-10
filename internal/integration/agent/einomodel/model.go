@@ -105,7 +105,7 @@ type preparedAgentText struct {
 	directContent      bool
 	sellingPointSource string
 	buyerCopySources   map[string]bool
-	sellingPointFacts  map[string]sellingPointFactSource
+	sellingPointFacts  map[string]contentagent.SellingPointFactSource
 	requestKey         string
 	skill              *skill.Package
 	knowledge          *k.ContextBundle
