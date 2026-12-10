@@ -640,6 +640,14 @@ it("preserves a valid acquisition context across conversation view links", () =>
 it.each(["new", "recent", "saved", "archived"] as const)("provides all conversation views from %s", mode => {
   fixture.request.mockImplementation(async ({ route }) => route === "conversation-list" ? {conversations:[],next:""} : route === "scope-options" ? scopeOptions : Promise.reject(new AIWorkbenchError("INVALID_REQUEST")));
   render(<QueryClientProvider client={client}><ChatPage mode={mode} /></QueryClientProvider>);
+  const title = { new: "硕米Chat", recent: "最近会话", saved: "收藏会话", archived: "归档会话" }[mode];
+  expect(screen.getByRole("heading", {level: 1, name: title})).toBeVisible();
+  const breadcrumb = within(screen.getByRole("navigation", {name: "面包屑"}));
+  if (mode !== "new") {
+    expect(breadcrumb.getByRole("link", {name: "硕米Chat"})).toHaveAttribute("href", "/workbench/ai/chat");
+    expect(breadcrumb.getByText(title)).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("heading", {level: 2, name: title})).not.toBeInTheDocument();
+  }
   const nav = screen.getByRole("navigation", {name:"会话视图"});
   for (const [view,label] of [["new","新建会话"],["recent","最近会话"],["saved","收藏会话"],["archived","归档会话"]]) {
     const link=within(nav).getByRole("link",{name:label});

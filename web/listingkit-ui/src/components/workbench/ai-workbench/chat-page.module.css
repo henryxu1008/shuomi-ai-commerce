@@ -71,7 +71,7 @@
 .createAction select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .createAction select:disabled { opacity: .5; cursor: not-allowed; }
 .createAction > div p { grid-column: 1 / -1; }
-.collectionHeader h2 { font-size: var(--section-title-size); font-weight: 650; }
+.collectionNavigation { margin-block-end: var(--canvas-gap); }
 .collectionToolbar { display: flex; align-items: end; gap: .75rem; flex-wrap: wrap; width: 100%; }
 .searchField { display: grid; flex: 1 1 16rem; gap: .4rem; font-size: var(--body-text-size); color: var(--muted-foreground); }
 .filterNote { color: var(--muted-foreground); font-size: var(--body-text-size); line-height: 1.6; }
