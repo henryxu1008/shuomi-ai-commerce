@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -149,24 +150,40 @@ func requireDocumentPhrases(t *testing.T, path string, required []string) {
 	}
 }
 
-func directInternalImporterMap(t *testing.T, targets []string) map[string][]string {
+type directInternalImports struct {
+	importer string
+	imports  []string
+}
+
+func listDirectInternalImports(t *testing.T) []directInternalImports {
 	t.Helper()
 	cmd := exec.Command("go", "list", "-f", `{{.ImportPath}}|{{join .Imports ","}}`, "./internal/...")
 	cmd.Dir = ".."
-	out, err := cmd.CombinedOutput()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list internal importers: %v\n%s", err, out)
+		t.Fatalf("go list internal importers: %v\n%s", err, stderr.String())
 	}
-	result := make(map[string][]string, len(targets))
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	result := make([]directInternalImports, 0, len(lines))
+	for _, line := range lines {
 		importer, imports, ok := strings.Cut(strings.TrimSpace(line), "|")
-		if !ok {
-			continue
+		if ok {
+			result = append(result, directInternalImports{importer: importer, imports: strings.Split(imports, ",")})
 		}
+	}
+	return result
+}
+
+func directInternalImporterMap(t *testing.T, targets []string) map[string][]string {
+	t.Helper()
+	result := make(map[string][]string, len(targets))
+	for _, pkg := range listDirectInternalImports(t) {
 		for _, target := range targets {
-			for _, imported := range strings.Split(imports, ",") {
+			for _, imported := range pkg.imports {
 				if imported == target || strings.HasPrefix(imported, target+"/") {
-					result[target] = append(result[target], importer)
+					result[target] = append(result[target], pkg.importer)
 					break
 				}
 			}

@@ -7,7 +7,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -415,25 +414,14 @@ func productionGoFileCount(t *testing.T, root string) int {
 	return count
 }
 
-func internalImporterPackageCount(t *testing.T, target string) int {
-	t.Helper()
-	cmd := exec.Command("go", "list", "-f", `{{.ImportPath}}|{{join .Imports ","}}`, "./internal/...")
-	cmd.Dir = ".."
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+func internalImporterPackageCount(packages []directInternalImports, target string) int {
 	count := 0
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		importer, imports, ok := strings.Cut(strings.TrimSpace(line), "|")
-		if !ok {
-			continue
-		}
-		for _, imp := range strings.Split(imports, ",") {
+	for _, pkg := range packages {
+		for _, imp := range pkg.imports {
 			if importMatchesPrefix(imp, target) {
 				// Keep the historical ceiling. Exclude only an actually present,
 				// exact CURRENT edge, separately guarded across all source text.
-				if imp == target && issue398CurrentLeafImporter(importer, target) {
+				if imp == target && issue398CurrentLeafImporter(pkg.importer, target) {
 					continue
 				}
 				count++
@@ -503,8 +491,9 @@ func TestPhase2LegacyRootsDoNotGrow(t *testing.T) {
 			t.Errorf("internal/%s production files = %d, baseline max = %d", tc.name, got, tc.max)
 		}
 	}
+	packages := listDirectInternalImports(t)
 	for _, tc := range phase2ConcreteImporterCeilings() {
-		if got := internalImporterPackageCount(t, tc.path); got > tc.max {
+		if got := internalImporterPackageCount(packages, tc.path); got > tc.max {
 			t.Errorf("%s importer packages = %d, baseline max = %d", tc.path, got, tc.max)
 		}
 	}

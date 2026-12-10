@@ -78,13 +78,10 @@ func TestInventoryMonitoringE2E(t *testing.T) {
 		StoreID:  1,
 	})
 
-	// 2. 等待监控周期完成
-	time.Sleep(10 * time.Second)
-
-	// 3. 获取监控结果
+	// 2. 此测试的监控夹具同步返回结果。
 	result := getMonitoringResult(t, ctx, monitorID)
 
-	// 4. 验证结果
+	// 3. 验证结果
 	assert.NotNil(t, result, "监控结果不应为空")
 	assert.GreaterOrEqual(t, result.CheckedProducts, 0, "检查的产品数应该 >= 0")
 }
