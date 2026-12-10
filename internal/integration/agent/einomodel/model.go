@@ -104,6 +104,7 @@ Use Kind=interrupt when required evidence is absent. A proposal never applies ch
 type preparedAgentText struct {
 	directContent      bool
 	sellingPointSource string
+	buyerCopySources   map[string]bool
 	requestKey         string
 	skill              *skill.Package
 	knowledge          *k.ContextBundle
@@ -249,6 +250,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	projectSellingPoints := sellingPointsPolicy != "" || sharedSellingPoints
 	boundedBailian := m.content && agentconfig.IsBailianContentPrompt(in.PromptVersion)
 	bailianPolicy := governed.BailianResponsesPolicy
+	if boundedBailian && directContent && estimated && governed.IsBailianContentVerificationPolicy(p.profile.AdapterPolicyVersion) {
+		bailianPolicy = p.profile.AdapterPolicyVersion
+	}
 	if projectSellingPoints {
 		bailianPolicy = sellingPointsPolicy
 		if !m.content || !in.ContentSelection.SellingPointsOnly() || in.Binding.ContextKind != "own_product" ||
@@ -425,7 +429,16 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		if (estimated || directContent) && (len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() || remaining != 1 || in.UserFeedback != "" || in.Validation != nil) {
 			return p, agent.ErrUnavailable
 		}
-		prompt, err = boundedContentPrompt(p.profile.PromptVersion, in, evidence, remaining, workContext, allowedTools, p.knowledge, p.skill)
+		if p.profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
+			if len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() {
+				return p, agent.ErrUnavailable
+			}
+			p.buyerCopySources, err = contentagent.CanonicalSellingPointSources(evidence[0].Output, in.Binding)
+			if err != nil {
+				return p, err
+			}
+		}
+		prompt, err = boundedContentPrompt(p.profile, in, evidence, remaining, workContext, allowedTools, p.knowledge, p.skill)
 	} else {
 		prompt, err = json.Marshal(struct {
 			WorkContext  any `json:",omitempty"`
@@ -736,6 +749,11 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		if decodeErr != nil {
 			reportActionOutputFailure(p.ctx, in.InvocationID, raw, decodeErr)
 			return decodeErr
+		}
+		if p.profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
+			if err := validateBuyerCopyAction(in.ContentSelection, action, p.buyerCopySources); err != nil {
+				return reject(err.Code, err.Field)
+			}
 		}
 		if in.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion && action.Kind == "interrupt" {
 			if len(action.Unresolved) == 0 || len(action.Unresolved) > 4 || action.Tool != (commercetool.ToolRef{}) ||

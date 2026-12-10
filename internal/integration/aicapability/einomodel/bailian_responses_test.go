@@ -149,6 +149,29 @@ func TestBailianProjectSellingPointsNonThinkingWire(t *testing.T) {
 	}
 }
 
+func TestBailianBoundedContentVerificationUsesTheExistingResponsesWire(t *testing.T) {
+	const policy = BailianContentVerificationPolicy
+	const outputBudget = 2910
+	request := responsesTextRequest(ComponentConfig{
+		Adapter: AdapterBailianResponses, ModelID: credential.BailianResponsesModel,
+		AdapterPolicyVersion: policy, MaximumOutputTokens: outputBudget,
+	}, "Return the requested content fields as JSON", "Synthetic product facts")
+	wire, err := request.MarshalJSON()
+	require.NoError(t, err)
+	require.Contains(t, string(wire), `"effort":"none"`)
+	require.NotContains(t, string(wire), `"text":`)
+	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: credential.BailianResponsesModel,
+		AdapterPolicyVersion: policy, MaximumOutputTokens: outputBudget}
+	require.True(t, validResponsesTextWire(wire, cfg))
+	for _, invalid := range []string{
+		strings.Replace(string(wire), `"none"`, `"medium"`, 1),
+		strings.Replace(string(wire), `"max_output_tokens":2910`, `"max_output_tokens":2911`, 1),
+		strings.TrimSuffix(string(wire), "}") + `,"text":{"format":{"type":"json_object"}}}`,
+	} {
+		require.False(t, validResponsesTextWire([]byte(invalid), cfg))
+	}
+}
+
 func TestBailianSkillAuthoringWireRequiresJSONObject(t *testing.T) {
 	const wire = `{"model":"qwen4-max","input":"draft requirements","instructions":"Return JSON only","reasoning":{"effort":"none"},"max_output_tokens":2048,"store":false,"background":false,"text":{"format":{"type":"json_object"}}}`
 	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: "qwen4-max", MaximumOutputTokens: 2048,

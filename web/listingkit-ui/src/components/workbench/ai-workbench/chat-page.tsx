@@ -509,6 +509,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   },[refetchDetail,queryClient,scope.userId,scope.organizationId,authorizationKey,id]);
   const newest = detail.data?.pages[0];
   const latestFailure = historyProjectionFresh && !detail.isFetching && !detail.isError ? newest?.latestFailure : undefined;
+  const verificationQuote = historyProjectionFresh && !detail.isFetching && !detail.isError ? newest?.contentVerificationQuote : undefined;
   const pilotOffer = contentTasks && !projectTask ? newest?.shortDescriptionPilot : undefined;
   const pilotSelection = aiTaskSelection.safeParse({subject, capability: "product.content.localize", parameters});
   const canSendPilot = Boolean(pilotOffer && pilotSelection.success && subject?.kind === "own_product" &&
@@ -542,10 +543,15 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const listingTitle = messages.find(message=>message.ID===listingOrigin?.message)?.listingTitle;
   const latestUser = newest?.messages.filter(m => m.Author === "USER").at(-1)?.Sequence ?? 0;
   const activeProposal = newest?.proposals.find(p => p.sourceSequence === latestUser);
+  const verificationConfirmationOnly = newest?.contentVerificationConfirmationOnly === true;
+  const isPrivateConfirmation = (proposalId: string) => verificationConfirmationOnly || detail.data?.pages.some(page =>
+    page.proposals.some(p => p.id === proposalId && Boolean(p.contentVerificationState)));
   const pendingConfirmationId = projectAvailable ? Object.keys(confirmReceipts).find(proposalId =>
-    confirmReceipts[proposalId]?.pending && (proposalId !== activeProposal?.id || !activeProposal.confirmedTaskId)) : undefined;
+    confirmReceipts[proposalId]?.pending && !isPrivateConfirmation(proposalId) &&
+    (proposalId !== activeProposal?.id || !activeProposal.confirmedTaskId)) : undefined;
   const activeReceipt = activeProposal ? confirmReceipts[activeProposal.id] : undefined;
-  const activeConfirmationPending = Boolean(activeProposal && !activeProposal.confirmedTaskId && activeReceipt && !activeReceipt.taskId && !activeReceipt.pointsRejected);
+  const activeConfirmationPending = Boolean(activeProposal && !isPrivateConfirmation(activeProposal.id) &&
+    !activeProposal.confirmedTaskId && activeReceipt && !activeReceipt.taskId && !activeReceipt.pointsRejected);
   const awaitingConfirm = Boolean(pendingConfirmationId || activeConfirmationPending);
   const taskProjectId = targetProject?.scope.projectId ?? current?.businessScope?.projectId;
   const projectPreview = useQuery({
@@ -976,6 +982,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     finally { setPending(false); abort.current = null; }
   }
   async function confirm(proposalId:string) {
+    if (isPrivateConfirmation(proposalId)) return;
 
     const previous = confirmReceipts[proposalId];
     if (pending || projectSaveLocked || pendingConfirmationId && pendingConfirmationId!==proposalId || projectTask && !previous && (!canConfirmProject || supersededProposal===proposalId)) return;
@@ -1072,6 +1079,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           updateConversationDraft("请使用已保存的商品资料和有来源的事实，拟一个用于刊登的英文商品标题。");
           composerInput.current?.focus();
         } : undefined}/>}
+    {verificationQuote ? <Card className={styles.messagePanel}>
+      <h2>单次生成费用预览</h2>
+      <p>预计 {verificationQuote.estimatedMicropoints / 1_000_000} AI 点，最高 {verificationQuote.maximumMicropoints / 1_000_000} AI 点。</p>
+      <p>当前仅供核对，尚未发送或预留点数。</p>
+    </Card> : null}
     <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} aria-label="会话消息">{messages.length ? messages.map(item => <Card key={item.ID} id={productHistoryFirstMessage?.ID === item.ID ? "product-history-start" : undefined} className={item.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
       <small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}</small>{item.kind!=="AGENT_SKILL_REF"?item.textSkillVersion ? <div className={styles.textSkillReply}>
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed
@@ -1101,7 +1113,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {activeProposal ? <ProposalCard proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
       disabled={pending || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
       recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
-      confirmedTaskId={activeProposal.confirmedTaskId ?? confirmReceipts[activeProposal.id]?.taskId} onConfirm={() => void confirm(activeProposal.id)} /> : null}
+      confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)} onConfirm={() => void confirm(activeProposal.id)} /> : null}
     {planningUsage ? <p role="status">本次方案已用 {planningUsage.tokens.toLocaleString("zh-CN")} Token，扣除 {formatMicropoints(planningUsage.chargedMicropoints)} AI 点。</p> : null}
 
     {projectTask && activeProposal && !activeProposal.confirmedTaskId && !awaitingConfirm && draftHydrated && hasUnsentDraft ? <p role="status">有新的需求草稿，请先生成新方案。</p> : null}
@@ -1218,6 +1230,7 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
   const content=proposal.kind==="product.content.localize";
   const readiness=proposal.shortDescriptionPilot?"AVAILABLE":content?(execution.aiWorkbenchExecutionKind===proposal.kind?execution.aiWorkbenchExecutionReadiness:"UNAVAILABLE"):titleReadiness;
   const ready=content?proposal.executionProfileReady:proposal.titleProfileReady;
+  const trialState = proposal.contentVerificationState;
   const goalPreviewLength = 80;
   const requirements = proposal.userRequirements;
   const sellingPointsGoal = proposal.sellingPointsCount === undefined ? [] : Array.from(requirements?.join("\n") ?? proposal.goalSummary);
@@ -1240,10 +1253,11 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
       {projectTask && !proposal.usageOnly && !proposal.maximumMicropoints && proposal.maximumCostMicros !== undefined && proposal.currency && /^[A-Z]{3}$/.test(proposal.currency)
         ? <><dt>任务费用上限</dt><dd>{new Intl.NumberFormat("zh-CN",{style:"currency",currency:proposal.currency,maximumFractionDigits:6}).format(proposal.maximumCostMicros/1_000_000)}</dd></> : null}
       <dt>执行权限</dt><dd>{proposal.executionMode?`${executionModeLabels[proposal.executionMode]} · 版本 ${proposal.modeRevision}`:"权限模式不可用，请重新提出方案"}</dd><dt>结果处理</dt><dd>{proposal.executionMode?executionModeAdoptionText[proposal.executionMode]:"原提案仍可查看，暂不能执行"}</dd></dl>
-    {!confirmedTaskId && canUse && proposal.detailsAvailable && readiness !== "AVAILABLE" ? <p>执行模型需要配置；当前方案暂不能确认。</p> : null}
-    {!confirmedTaskId && canUse && proposal.detailsAvailable && readiness === "AVAILABLE" && !ready ? <p>提案的执行配置已变化，请重新提出方案。</p> : null}
-    {!confirmedTaskId && canUse && proposal.detailsAvailable && !proposal.executionAuthorized ? <p>{proposal.modeUnavailableReason==="EXECUTION_LIMITS_CHANGED"?"任务执行上限已变化，请重新提出方案。":"需要当前企业的执行权限；已有方案仍可查看。"}</p> : null}
+    {!confirmedTaskId && canUse && proposal.detailsAvailable && trialState ? <p>{trialState === "ready" ? "本次试用已核对，等待确认执行。" : "本次试用暂不能执行，已有方案仍可查看。"}</p> : null}
+    {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && readiness !== "AVAILABLE" ? <p>执行模型需要配置；当前方案暂不能确认。</p> : null}
+    {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && readiness === "AVAILABLE" && !ready ? <p>提案的执行配置已变化，请重新提出方案。</p> : null}
+    {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && !proposal.executionAuthorized ? <p>{proposal.modeUnavailableReason==="EXECUTION_LIMITS_CHANGED"?"任务执行上限已变化，请重新提出方案。":"需要当前企业的执行权限；已有方案仍可查看。"}</p> : null}
     {confirmedTaskId ? <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
-      canUse ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
+      canUse && !trialState ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
   </Card>;
 }

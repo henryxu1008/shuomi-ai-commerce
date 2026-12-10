@@ -370,11 +370,16 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			require.Equal(t, 280, wire.MaxOutput)
 			wire.MaxOutput = 500 // Reuse the existing content fixture response.
 		}
+		contentVerification := strings.Contains(t.Name(), "BoundedVerification/one-shot") &&
+			wire.Reasoning.Effort == "none" && strings.Contains(wire.Input, directContentFixtureMessage)
 		expectedEffort := "medium"
 		if shortBusiness && (wire.MaxOutput == 2048 || wire.MaxOutput == 400 && !strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`)) {
 			expectedEffort = "none"
 		}
 		if wire.MaxOutput == 500 && len(wire.Text) != 0 && !strings.Contains(wire.Input, "核验历史英文卖点方案") {
+			expectedEffort = "none"
+		}
+		if contentVerification {
 			expectedEffort = "none"
 		}
 		require.Equal(t, expectedEffort, wire.Reasoning.Effort)
@@ -384,6 +389,15 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		require.False(t, *wire.Background)
 		n := calls.Add(1)
 		var answer string
+		if contentVerification {
+			require.Empty(t, wire.Text)
+			require.Greater(t, wire.MaxOutput, 280)
+			require.LessOrEqual(t, wire.MaxOutput, governed.ResponsesTextMaximumOutputTokens)
+			if strings.HasSuffix(t.Name(), "one-shot-unknown") {
+				return nil, io.ErrUnexpectedEOF
+			}
+			wire.MaxOutput = 280
+		}
 		switch wire.MaxOutput {
 		case 280:
 			if !strings.Contains(wire.Input, directContentFixtureMessage) {
@@ -391,6 +405,12 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			}
 			require.Empty(t, wire.Text)
 			answer = directContentFixtureCandidate(t, wire.Input)
+			if strings.Contains(t.Name(), "BoundedVerification/one-shot") && !contentVerification {
+				answer = "Synthetic malformed text from the original generation."
+			}
+			if contentVerification && strings.Contains(t.Name(), "one-shot-copy-") {
+				answer = buyerCopyFixtureAction(t, t.Name(), wire.Input, wire.Instructions, answer)
+			}
 		case 256:
 			require.Empty(t, wire.Text)
 			answer = `{"kind":"CREATE_TITLE_SKILL","status":""}`

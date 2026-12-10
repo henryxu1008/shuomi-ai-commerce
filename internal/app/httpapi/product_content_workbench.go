@@ -87,6 +87,12 @@ func (a *productAgentApplication) workbenchContentContext(ctx context.Context, i
 		if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Binding != binding {
 			return nil, agent.ErrUnavailable
 		}
+		if purpose == workbenchSendContext && ctx.Value(contentVerificationRouteKey{}) != nil {
+			ctx, err = a.authorizeContentVerificationRequest(ctx, agent.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID}, request)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if purpose != workbenchReadContext && task.ScheduledOccurrenceID == "" {
 			step, managed, err := w.store.ProjectStepForConversation(ctx, owner, task.ConversationID)
 			if err != nil || managed && (w.projectExecution == nil || step.MemberID != identity.MemberID ||

@@ -97,6 +97,18 @@ describe("AI Workbench BFF boundary", () => {
     expect(JSON.stringify(await buildWorkbenchBrowserResponse(Response.json({ task }), "ai-task-read").then(r => r.json()))).not.toContain("never forward");
   });
 
+  it("projects bounded missing content evidence on the original task", async () => {
+    const task = { id, conversationId: id, proposalId: id, title: "商品卖点", goalSummary: "写五条卖点", createdAt: "2026-12-10T00:00:00Z",
+      kind: "product.content.localize", projectionAvailable: true, state: "PAUSED", reason: "CONTENT_EVIDENCE_MISSING",
+      canStart: false, canReconcile: false, canResume: false, canReview: false, productDetailsAvailable: true,
+      missingContentEvidence: ["再补充两项已确认的商品特征。"] };
+    const response = await buildWorkbenchBrowserResponse(Response.json({ task }), "ai-task-read");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ task: { missingContentEvidence: task.missingContentEvidence, canResume: false } });
+    const tooLong = await buildWorkbenchBrowserResponse(Response.json({ task: {...task, missingContentEvidence: ["a".repeat(513)]} }), "ai-task-read");
+    expect(tooLong.status).toBe(502);
+  });
+
   it("requires and forwards a canonical key for each Task mutation", async () => {
     for (const action of ["start", "resume", "review"] as const) {
       const body = action === "resume" ? JSON.stringify({ revision: "2", feedback: "Use the source title" }) : undefined;
@@ -128,6 +140,33 @@ describe("AI Workbench BFF boundary", () => {
     const response = await buildWorkbenchBrowserResponse(Response.json({ code: "ORGANIZATION_ACCESS_REVOKED" }, { status: 403 }), "ai-conversation-read");
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ code: "ORGANIZATION_ACCESS_REVOKED" });
+  });
+
+  it("preserves the read-only project quote and rejects fields that could authorize a send", async () => {
+    const stamp = "2026-12-10T00:00:00Z";
+    const conversation = { ID: id, Scope: { OrganizationID: "org-b", ActorID: "user-a" },
+      Title: "", Favorite: false, Archived: false, MetadataRevision: 1, NextSequence: 2, CreatedAt: stamp, UpdatedAt: stamp };
+    const contentVerificationQuote = { estimatedMicropoints: 13_986_000, maximumMicropoints: 14_512_000, maximumOutputTokens: 2910 };
+    const upstream = { conversation, messages: [], proposals: [], before: "" };
+    const valid = await buildWorkbenchBrowserResponse(Response.json({ ...upstream, contentVerificationQuote }), "ai-conversation-read");
+    expect(valid.status).toBe(200);
+    expect(await valid.json()).toMatchObject({ contentVerificationQuote });
+    for (const invalid of [{ ...contentVerificationQuote, commandKey: id }, { ...contentVerificationQuote, maximumMicropoints: 1 }]) {
+      const response = await buildWorkbenchBrowserResponse(Response.json({ ...upstream, contentVerificationQuote: invalid }), "ai-conversation-read");
+      expect(response.status).toBe(502);
+      expect(await response.json()).not.toHaveProperty("contentVerificationQuote");
+    }
+    const proposal = { id, sourceSequence: 1, digest: "a".repeat(64), goalSummary: "生成商品内容",
+      kind: "product.content.localize", humanReviewRequired: true, detailsAvailable: true, titleProfileReady: false,
+      executionProfileReady: true, executionAuthorized: true, contentVerificationState: "ready", confirmationKey: id };
+    const card = await buildWorkbenchBrowserResponse(Response.json({ ...upstream, proposals: [proposal] }), "ai-conversation-read");
+    expect(card.status).toBe(200);
+    const cardJSON = await card.json();
+    expect(cardJSON.proposals[0]).toMatchObject({ contentVerificationState: "ready" });
+    expect(cardJSON.proposals[0]).not.toHaveProperty("confirmationKey");
+    const filtered = await buildWorkbenchBrowserResponse(Response.json({ ...upstream, contentVerificationConfirmationOnly: true }), "ai-conversation-read");
+    expect(filtered.status).toBe(200);
+    expect(await filtered.json()).toMatchObject({ contentVerificationConfirmationOnly: true, proposals: [] });
   });
 
   it("forwards exact Workbench revision and Task outcome errors", async () => {

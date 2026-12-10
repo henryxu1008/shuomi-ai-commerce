@@ -1415,6 +1415,29 @@ it("confirms a content proposal without exposing internal execution units",async
  cleanup();render(tree());expect(await screen.findByRole("button",{name:"确认并创建任务"})).toBeDisabled();
 });
 
+it.each([
+  ["ready", "本次试用已核对，等待确认执行。"],
+  ["unavailable", "本次试用暂不能执行，已有方案仍可查看。"],
+] as const)("shows private verification as %s without a regular confirmation button", async (contentVerificationState, label) => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  sessionStorage.setItem(`ai-workbench:confirm:user-a:org-a:${conversationId}`, JSON.stringify({
+    [operationId]: {key: conversationId, pending: true},
+  }));
+  const proposal = {id: operationId, digest: "a".repeat(64), sourceSequence: 1, kind: "product.content.localize",
+    goalSummary: "生成商品卖点", sellingPointsCount: 5, detailsAvailable: true, contentVerificationState,
+    executionProfileReady: contentVerificationState === "ready", executionAuthorized: true, humanReviewRequired: true};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation, messages: [{ID: operationId, Sequence: 1, Author: "USER",
+      Content: "写五条卖点", CreatedAt: conversation.CreatedAt}], proposals: [proposal], before: ""};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  expect(await screen.findByText(label)).toBeVisible();
+  expect(screen.queryByText(/提案的执行配置已变化/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", {name: "确认并创建任务"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", {name: "核对原确认请求"})).not.toBeInTheDocument();
+});
+
 it("shows the frozen selling-point count and the original requirements before confirmation", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   const goalStart = "𠮷".repeat(80);
@@ -1646,6 +1669,26 @@ it.each(["saved","archived"] as const)("replays the original confirmation across
     expect(savedReceipt()).toBeUndefined();
     expect(screen.getByRole("button",{name:"在新对话中继续"})).toBeEnabled();
   }
+});
+
+it("keeps a private confirmation unavailable when the original proposal is hidden", async () => {
+  fixture.context.projectCenterAvailable = true;
+  fixture.context.permissions.push("workbench.project.read");
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.search.set("projectTask", "1");
+  const binding = projectStore(firstStore);
+  sessionStorage.setItem("ai-workbench:confirm:user-a:org-a:"+conversationId,
+    JSON.stringify({[operationId]: {key: conversationId, pending: true}}));
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation: {...conversation, businessScope: binding.scope},
+      contentVerificationConfirmationOnly: true, messages: [], proposals: [], before: ""};
+    if (route === "scope-options") return {options: [projectStore(secondStore)], next: "", incomplete: false};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  await waitFor(() => expect(screen.getByRole("button", {name: "在新对话中继续"})).toBeEnabled());
+  expect(screen.queryByRole("button", {name: "核对原确认请求"})).not.toBeInTheDocument();
+  expect(fixture.request.mock.calls.some(([call]) => call.route === "confirm")).toBe(false);
 });
 
 it("reconciles an old project conversation create before accepting the rebound scope", async () => {

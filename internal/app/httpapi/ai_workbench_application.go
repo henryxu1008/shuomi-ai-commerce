@@ -298,6 +298,9 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 }
 
 func (p *workbenchPlanner) Admission(ctx context.Context, scope aiworkbench.Scope, id string, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
+	if ctx.Value(contentVerificationMessageKey{}) != nil && !input.WantsDirectContent() {
+		return nil, aiworkbench.ErrProposalStale
+	}
 	if input.BudgetVersion != "" && (input.BudgetVersion != aicapability.AuthorizedTextBudgetVersion || input.TaskSelection == nil || input.ShortDescriptionPilot || input.TextSkill != nil || len(input.ChatImages) != 0) {
 		return nil, aiworkbench.ErrInvalid
 	}
@@ -370,7 +373,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if err != nil {
 			return nil, err
 		}
-		if err = p.agent.checkDescriptionPilotMode(ctx, scope, identity.EffectiveMemberID); err != nil {
+		if err = p.agent.checkWorkbenchDefaultContentMode(ctx, scope, identity.EffectiveMemberID); err != nil {
 			return nil, err
 		}
 	}
@@ -792,6 +795,9 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		modelSnapshot.Budget.Capacity.UsesEstimate() && modelSnapshot.Version != aicapability.AuthorizedTextBudgetVersion {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
+	if trial, err := p.workbench.isContentVerificationSuccessor(ctx, command.Scope, command.ConversationID); err != nil || trial {
+		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
 	profile := modelSnapshot.Profile
 	planning, _ := aicapability.LookupBailianPlanningPolicy(profile.AdapterPolicyVersion)
 	if planning.FullProductFacts {
@@ -828,7 +834,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 		}
 		bound, err := p.agent.descriptionPilotContext(ctx, command.Scope, command.MemberID, command.ConversationID, command.IdempotencyKey)
-		if err != nil || p.agent.checkDescriptionPilotMode(ctx, command.Scope, command.MemberID) != nil {
+		if err != nil || p.agent.checkWorkbenchDefaultContentMode(ctx, command.Scope, command.MemberID) != nil {
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 		}
 		ctx = bound
@@ -873,7 +879,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 				if err != nil || !c.WorkScope.ValidShortDescriptionPilot() || c.ScopeRef() != command.ScopeRef() ||
 					*c.WorkScope.TaskSelection != *command.WorkScope.TaskSelection ||
 					c.InputHash != command.InputHash || c.PlannerInvocationID != command.PlannerInvocationID ||
-					p.agent.checkDescriptionPilotMode(gateCtx, command.Scope, command.MemberID) != nil {
+					p.agent.checkWorkbenchDefaultContentMode(gateCtx, command.Scope, command.MemberID) != nil {
 					return governed.ErrNotDispatched
 				}
 			}
@@ -1402,6 +1408,21 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 	}
 	profile := modelSnapshot.Profile
+	verification := governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion)
+	if managedProject && !verification && x.workbench != nil {
+		if trial, err := x.workbench.isContentVerificationSuccessor(ctx, p.Scope, p.ConversationID); err != nil || trial {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
+	}
+	if verification {
+		if !managedProject || x.workbench == nil {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
+		ctx, err = x.workbench.contentVerificationProposal(ctx, p, key, modelSnapshot)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+	}
 	if modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) {
 		current, capacityErr := a.dynamicContentCapacity(ctx, i.TenantID, profile)
 		if scheduledExecutionContext(ctx) || capacityErr != nil || current != modelSnapshot.Capacity ||
@@ -1661,6 +1682,10 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 		}
 	}
 	ctx, err = a.descriptionPilotTaskContext(ctx, scope, request)
+	if err != nil {
+		return false, err
+	}
+	ctx, err = a.authorizeContentVerificationRequest(ctx, scope, request)
 	if err != nil {
 		return false, err
 	}

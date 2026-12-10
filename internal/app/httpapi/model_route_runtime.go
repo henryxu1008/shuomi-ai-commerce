@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
@@ -32,6 +33,19 @@ type workbenchPilotTextReader struct {
 }
 
 func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
+	if trial, ok := ctx.Value(contentVerificationRouteKey{}).(contentVerificationRoute); ok {
+		if key.OrganizationID != trial.source.OrganizationID || key.Operation != aicapability.OperationProductContentDecision ||
+			r.platform == nil || r.platform.ContentVerification == nil || r.platform.ContentVerification.Confirmation == nil ||
+			*r.platform.ContentVerification.Confirmation != trial.confirmation {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		model, err := r.platform.PreviewBailianContentVerification(ctx, trial.source, trial.original)
+		if err != nil {
+			return governed.RoutePolicy{}, err
+		}
+		return governed.RoutePolicy{Profile: model.Profile, TextCapacity: model.Capacity, CredentialOwner: credential.PlatformOwner,
+			AdmittedCredentialVersion: model.Profile.CredentialVersion, AdmittedEndpointIdentityDigest: model.Profile.EndpointIdentityDigest}, nil
+	}
 	if plan, ok := ctx.Value(projectPlanPilotScopeKey{}).(projectPlanPilotRequest); ok {
 		if key.OrganizationID != plan.Scope.OrganizationID || key.Operation != aicapability.OperationAIWorkbenchProjectPlan {
 			return governed.RoutePolicy{}, d.ErrNeedsConfiguration

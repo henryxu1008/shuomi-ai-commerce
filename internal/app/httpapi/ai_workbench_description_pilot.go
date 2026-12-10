@@ -24,7 +24,7 @@ func (a *productAgentApplication) descriptionPilotContext(ctx context.Context, o
 	return context.WithValue(ctx, descriptionPilotScopeKey{}, scope), nil
 }
 
-func (a *productAgentApplication) checkDescriptionPilotMode(ctx context.Context, owner aiworkbench.Scope, member string) error {
+func (a *productAgentApplication) checkWorkbenchDefaultContentMode(ctx context.Context, owner aiworkbench.Scope, member string) error {
 	i, err := a.freshIdentity(ctx)
 	if err != nil || i.TenantID != owner.OrganizationID || i.UserID != owner.ActorID || i.EffectiveMemberID != member {
 		return aiworkbench.ErrUnavailable
@@ -65,7 +65,7 @@ func (w *aiWorkbenchApplication) descriptionPilotOffer(ctx context.Context, c ai
 		return nil
 	}
 	policies, err := p.QualifyDescriptionPilot(ctx, scope)
-	if err != nil || a.checkDescriptionPilotMode(ctx, c.Scope, i.EffectiveMemberID) != nil {
+	if err != nil || a.checkWorkbenchDefaultContentMode(ctx, c.Scope, i.EffectiveMemberID) != nil {
 		return nil
 	}
 	cap := func(p aicapability.ModelProfile) int64 {

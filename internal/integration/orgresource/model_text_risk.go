@@ -2,6 +2,7 @@ package orgresourceadapter
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -86,8 +87,8 @@ func (c modelTextRiskControlRow) withinWindow(tx *gorm.DB, now time.Time, commit
 	return withinTextRiskLimit(window.Where("scope = ?", c.Scope), c.ScopeLimit-newDebit)
 }
 
-func (c modelTextRiskControlRow) mayHold(tx *gorm.DB, fact aicapability.InvocationRecord, now time.Time) error {
-	if !c.admits(fact.TextEstimate, now) {
+func (c modelTextRiskControlRow) mayHold(tx *gorm.DB, estimate aicapability.TextEstimate, now time.Time) error {
+	if !c.admits(estimate, now) {
 		return orgresource.ErrOwnerNotReservable
 	}
 	// The first slice allows one in flight across the platform. An unknown
@@ -107,6 +108,22 @@ func (c modelTextRiskControlRow) mayHold(tx *gorm.DB, fact aicapability.Invocati
 		return orgresource.ErrOwnerNotReservable
 	}
 	return nil
+}
+
+// PreviewEstimatedTextRisk reads the same current availability that the
+// dispatch transaction will enforce again. It does not acquire a hold.
+func (repository *GormRepository) PreviewEstimatedTextRisk(ctx context.Context, estimate aicapability.TextEstimate) error {
+	return repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var control modelTextRiskControlRow
+		if err := tx.Where("id = ?", modelTextRiskControlID).Take(&control).Error; err != nil {
+			return err
+		}
+		now, err := textRiskClock(tx, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		return control.mayHold(tx, estimate, now)
+	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 }
 
 func newModelTextRiskHold(fact aicapability.InvocationRecord, row organizationResourceReservationRow) modelTextRiskHoldRow {

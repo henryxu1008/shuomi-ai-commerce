@@ -12,6 +12,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 
@@ -170,7 +171,13 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		return
 	}
 	cards := make([]workbenchProposalCard, 0, len(proposals))
+	verificationConfirmationOnly := false
 	for _, proposal := range proposals {
+		// Preserve the confirmation boundary even when product authorization
+		// filters the card out of this otherwise readable conversation.
+		if snapshot, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile); err == nil {
+			verificationConfirmationOnly = governed.IsBailianContentVerificationPolicy(snapshot.Profile.AdapterPolicyVersion)
+		}
 		i, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		if !ok || a.proposalHistoryUnavailable(ctx, scope, proposal, i) {
 			continue
@@ -189,6 +196,10 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		failure = a.latestPlanningFailure(ctx, scope, messages)
 	}
 	offer := a.descriptionPilotOffer(ctx, conversation)
+	var verificationQuote *contentVerificationQuote
+	if before == 0 {
+		verificationQuote = a.previewContentVerification(ctx, conversation)
+	}
 	directContentAvailable := before == 0 && a.directProductContentAvailable(ctx, conversation)
 	for {
 		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
@@ -200,6 +211,12 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		}
 		if offer != nil {
 			page["shortDescriptionPilot"] = offer
+		}
+		if verificationQuote != nil {
+			page["contentVerificationQuote"] = verificationQuote
+		}
+		if verificationConfirmationOnly {
+			page["contentVerificationConfirmationOnly"] = true
 		}
 		if directContentAvailable {
 			page["directProductContentAvailable"] = true
@@ -387,7 +404,13 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 	if body.ShortDescriptionPilot {
 		ctx = context.WithValue(ctx, descriptionPilotMessageKey{}, key)
 	}
-	command, err := a.service.Message(ctx, scope, id, key, body.input())
+	input := body.input()
+	ctx, err = a.contentVerificationMessage(ctx, scope, id, key, input)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	command, err := a.service.Message(ctx, scope, id, key, input)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return

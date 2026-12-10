@@ -357,6 +357,8 @@ type workbenchProposalCard struct {
 	DetailsAvailable      bool                       `json:"detailsAvailable"`
 	TitleProfileReady     bool                       `json:"titleProfileReady"`
 	ExecutionAuthorized   bool                       `json:"executionAuthorized"`
+
+	ContentVerificationState string `json:"contentVerificationState,omitempty"`
 }
 
 func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench.ExecutionProposal) workbenchProposalCard {
@@ -431,7 +433,10 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		}
 		card.ProviderID, card.ModelID, card.Currency = profile.ProviderID, profile.ModelID, profile.Currency
 		card.MaximumTokens = profile.MaximumPromptTokens + profile.MaximumCompletionTokens
-		if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
+		if governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion) {
+			card.ContentVerificationState = "unavailable"
+			card.ExecutionProfileReady = card.ExecutionAuthorized && a.contentVerificationProposalReady(ctx, p, model)
+		} else if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
 			current, currentErr := a.agent.currentWorkbenchExecutionProfile(ctx, p.Scope.OrganizationID, profile.PromptVersion, p.WorkbenchContextRef)
 			card.ExecutionProfileReady = currentErr == nil && current.Validate() == nil && current == profile
 			if card.ExecutionProfileReady && model.Capacity != (aicapability.TextCapacityEvidence{}) {
@@ -472,6 +477,9 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 			card.ExecutionAuthorized = false
 			card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
 		}
+	}
+	if card.ContentVerificationState != "" && card.ExecutionProfileReady && card.ExecutionAuthorized {
+		card.ContentVerificationState = "ready"
 	}
 	return card
 }
@@ -543,6 +551,14 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 				if err != nil {
 					writeAIWorkbenchError(c, err)
 					return
+				}
+				if conversation := c.Param("conversation_id"); c.Request.Method == http.MethodPost && acquisitionHTTPUUID(conversation) &&
+					spec.action != "message" && spec.action != "confirm" {
+					trial, err := a.isContentVerificationSuccessor(ctx, scope, conversation)
+					if err != nil || trial {
+						writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+						return
+					}
 				}
 				if a.conversationOnly && (spec.action == "message" || spec.action == "confirm" || strings.HasPrefix(spec.action, "task-")) {
 					writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)

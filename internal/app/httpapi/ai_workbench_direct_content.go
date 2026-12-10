@@ -9,6 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 )
 
 func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity authidentity.AuthenticatedIdentity, input aiworkbench.MessageInput, scope *aiworkbench.FrozenScope, projectStep bool, binding agent.Binding) (aiworkbench.PlanPreparer, error) {
@@ -52,10 +53,37 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	workContext := scope.ProductTaskInput([]aiworkbench.Message{{Author: aiworkbench.AuthorUser, Content: input.Content}})
 	workContext.DirectContentSelection = &selection
 	model := aicapability.TextProfileSnapshot{Profile: profile, Capacity: capacity, AllocationVersion: aicapability.QualifiedTextAllocationV1}
+	var confirmation *qualified.BailianContentVerificationConfirmation
+	if key, ok := ctx.Value(contentVerificationMessageKey{}).(string); ok {
+		trial, original, err := p.workbench.contentVerificationSuccessor(ctx, scope.Owner, scope.ConversationID, key)
+		if err != nil || binding != original.request.Binding || selection != original.request.ContentSelection ||
+			original.model.Profile != profile || original.model.FrozenExecutionBudget.Capacity != capacity {
+			return nil, aiworkbench.ErrProposalStale
+		}
+		model, err = a.config.PlatformChannels.PreviewBailianContentVerification(ctx, trial.source, trial.original)
+		if err != nil {
+			return nil, err
+		}
+		model.AllocationVersion = aicapability.QualifiedTextAllocationV1
+		limits, err = directContentGenerationLimits(original.request.Limits, a.config.Limits)
+		if err != nil || limits != original.request.Limits {
+			return nil, aiworkbench.ErrProposalStale
+		}
+		model.FrozenExecutionBudget, err = a.previewDynamicContentBudget(ctx, actor, model.Capacity, limits, selection)
+		if err != nil {
+			return nil, err
+		}
+		confirmation = &trial.confirmation
+		model.FrozenExecutionBudget.PointsRemaining = min(model.FrozenExecutionBudget.PointsRemaining, confirmation.MaximumMicropoints)
+	}
 	if capacity.UsesEstimate() {
 		quote, budget, _, err := a.estimateContentDecision(ctx, actor, binding, selection, goal, workContext, model, limits)
 		if err != nil {
 			return nil, err
+		}
+		if confirmation != nil && (quote.ApprovalDigest != confirmation.ApprovalDigest ||
+			quote.Estimate.CustomerMicropoints != confirmation.MaximumMicropoints || a.previewContentVerificationRisk(ctx, quote.Estimate) != nil) {
+			return nil, aiworkbench.ErrProposalStale
 		}
 		model.Version = aicapability.AuthorizedTextBudgetVersion
 		model.FrozenExecutionBudget, model.EstimateApproval = budget, quote.ApprovalDigest

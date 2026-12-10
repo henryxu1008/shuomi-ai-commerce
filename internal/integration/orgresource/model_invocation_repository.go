@@ -141,7 +141,7 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 			if err != nil {
 				return err
 			}
-			if err := control.mayHold(tx, fact, now); err != nil {
+			if err := control.mayHold(tx, fact.TextEstimate, now); err != nil {
 				return err
 			}
 		}
