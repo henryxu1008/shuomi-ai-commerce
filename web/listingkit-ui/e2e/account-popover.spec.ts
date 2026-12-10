@@ -555,13 +555,18 @@ test("aligns all four cockpit subpages with the shared responsive title panel", 
   expect(requests).toEqual([]);
 });
 
-test("aligns the three account section pages with the shared responsive title panel", async ({ page }) => {
-  test.setTimeout(60_000);
+test("aligns account sections and their navigation pages with the shared responsive title panel", async ({ page }) => {
+  test.setTimeout(120_000);
   const readAt = "2026-12-02T00:00:00Z";
   await page.route("**/api/account/organization", route => route.fulfill({ json: {
     schemaVersion: "account-v1", userId, homeOrganizationId: "org", effectiveOrganizationId: "org",
     name: "测试企业", roles: [], authorizationMaxAgeSeconds: 60,
     source: "zitadel_project_authorizations", readAt,
+  } }));
+  await page.route("**/api/account/business-profile", route => route.fulfill({ json: {
+    schemaVersion: "account-business-profile-v1", userId, userRole: "跨境电商卖家", shopSituation: "已有店铺",
+    factorySituation: "", platforms: ["Amazon"], sites: ["美国站"], shopType: "自营店", services: [],
+    source: "account_profile", updatedAt: null, readAt,
   } }));
   await page.route("**/api/account/referrals", route => route.fulfill({ json: {
     code: "TESTCODE", codeAvailability: "available", count: 2, generatedAt: readAt,
@@ -572,21 +577,39 @@ test("aligns the three account section pages with the shared responsive title pa
   } }));
 
   const pages = [
-    { path: "profile", title: "账户资料", nav: "账户资料导航", role: "heading", content: displayName, link: "账户设置", subpage: "settings" },
-    { path: "organization", title: "企业空间", nav: "企业空间业务导航", role: "region", content: "当前企业信息", link: "成员管理", subpage: "members" },
-    { path: "referrals", title: "推广与收益", nav: "推广与收益业务导航", role: "region", content: "推广与收益概览", link: "收益明细", subpage: "earnings" },
+    { path: "profile", title: "账户资料", nav: "账户资料导航", role: "heading", content: displayName, link: "账户设置", destination: "profile/settings" },
+    { path: "organization", title: "企业空间", nav: "企业空间业务导航", role: "region", content: "当前企业信息", link: "成员管理", destination: "organization/members" },
+    { path: "referrals", title: "推广与收益", nav: "推广与收益业务导航", role: "region", content: "推广与收益概览", link: "收益明细", destination: "referrals/earnings" },
+    { path: "profile/settings", title: "账户设置", nav: "账户资料导航", role: "region", content: "账户资料设置", link: "账户概览", destination: "profile" },
+    { path: "profile/business", title: "经营画像", nav: "账户资料导航", role: "region", content: "经营角色", link: "账户概览", destination: "profile" },
+    { path: "profile/verification", title: "认证信息", nav: "账户资料导航", role: "region", content: "身份认证", link: "账户概览", destination: "profile" },
+    { path: "organization/members", title: "成员管理", nav: "企业空间业务导航", link: "企业空间", destination: "organization" },
+    { path: "organization/roles", title: "角色权限", nav: "企业空间业务导航", link: "企业空间", destination: "organization" },
+    { path: "organization/resources", title: "资源与额度", nav: "企业空间业务导航", link: "企业空间", destination: "organization" },
+    { path: "organization/audit", title: "操作记录", nav: "企业空间业务导航", link: "企业空间", destination: "organization" },
+    { path: "referrals/center", title: "推广中心", nav: "推广与收益业务导航", link: "推广与收益", destination: "referrals" },
+    { path: "referrals/earnings", title: "收益明细", nav: "推广与收益业务导航", link: "推广与收益", destination: "referrals" },
+    { path: "referrals/withdrawals", title: "提现管理", nav: "推广与收益业务导航", link: "推广与收益", destination: "referrals" },
+    { path: "referrals/rules", title: "推广规则", nav: "推广与收益业务导航", link: "推广与收益", destination: "referrals" },
   ] as const;
   const main = page.locator("#console-main");
-  for (const { path, title, nav, role, content, link, subpage } of pages) {
+  for (const entry of pages) {
+    const { path, title, nav, link, destination } = entry;
     const href = `/workbench/account/${path}`;
     await page.goto(href);
-    await expect(main.getByRole(role, { name: content, exact: true })).toBeVisible();
+    if ("content" in entry) {
+      await expect(main.getByRole(entry.role, { name: entry.content, exact: true })).toBeVisible();
+    }
     const heading = page.getByRole("heading", { name: title, exact: true, level: 1 });
     const panel = main.locator(".console-page > div").filter({ has: heading });
     const navigation = main.getByRole("navigation", { name: nav });
     await expect(panel.getByRole("link", { name: "我的账户", exact: true })).toHaveAttribute("href", "/workbench/account");
     await expect(navigation.locator('a[aria-current="page"]')).toHaveAttribute("href", href);
-    await expect(navigation.getByRole("link", { name: link, exact: true })).toHaveAttribute("href", `${href}/${subpage}`);
+    await expect(navigation.getByRole("link", { name: link, exact: true })).toHaveAttribute("href", `/workbench/account/${destination}`);
+    const parentLink = panel.getByRole("link", { name: destination === "profile" ? "账户资料" : link, exact: true });
+    if (path.startsWith(`${destination}/`)) {
+      await expect(parentLink).toHaveAttribute("href", `/workbench/account/${destination}`);
+    }
     for (const { width, minimum, font } of [
       { width: 390, minimum: 112, font: 23 },
       { width: 1920, minimum: 140, font: 28 },
@@ -608,9 +631,11 @@ test("aligns the three account section pages with the shared responsive title pa
       if (width === 1920) expect(geometry.width).toBe(1600);
       if (width === 2560) expect(geometry.width).toBe(1740);
     }
+    if (path === "profile/verification" || path === "organization/audit" || path === "referrals/rules") {
+      await parentLink.click();
+      await expect(page).toHaveURL(`/workbench/account/${destination}`);
+    }
   }
-  await page.goto("/workbench/account/profile/settings");
-  await expect(main.locator(".console-page > .console-page-header").getByRole("heading", { name: "账户设置", exact: true })).toBeVisible();
 });
 
 test("shares a responsive canvas and title panel across workbench overviews", async ({ page }) => {
