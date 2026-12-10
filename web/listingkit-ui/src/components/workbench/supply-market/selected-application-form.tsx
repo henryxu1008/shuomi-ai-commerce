@@ -75,7 +75,7 @@ export function SelectedApplicationForm({scope}:{scope:MarketScope}){
     }catch(e){errors.push(marketError(e))}finally{setIssues(errors);setChecking(false)}
   }
   const title=showingResults?"本批申请结果":step==="select"?"选择申请商品":step==="supply"?"填写供货信息":"确认本批申请";
-  return <ConsolePage className={styles.page} title={title} description="选择多件已优化自有商品，复用公共信息、逐件核对供货差异；每件申请独立审核，批准后仍需明确发布。" breadcrumbs={[{label:"供应市场",href:"/workbench/supply"},{label:"优选申请",href:"/workbench/supply/applications"},{label:title}]}>
+  return <ConsolePage layout="overview" className={styles.page} title={title} description="选择多件已优化自有商品，复用公共信息、逐件核对供货差异；每件申请独立审核，批准后仍需明确发布。" breadcrumbs={[{label:"供应市场",href:"/workbench/supply"},{label:"优选申请",href:"/workbench/supply/applications"},{label:title}]}>
     {!batch.journal?single.notice:null}
     {single.saved?<Card className={styles.summary} role="status"><p>原操作已确认。</p><Link href={single.saved.recordId?"/workbench/supply/applications/"+single.saved.recordId:"/workbench/data/mine"} prefetch={false}>查看原操作结果</Link></Card>:null}
     {batch.error?<Card className="p-4" role="alert">{marketError(batch.error)}</Card>:null}
