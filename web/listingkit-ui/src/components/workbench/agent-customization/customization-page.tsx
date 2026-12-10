@@ -114,12 +114,14 @@ function ScopedPage({ mode, scope, canSubmit, organizationName }: {
     canSubmit: boolean;
     organizationName: string;
 }) {
+    const isIntroduction = mode === "intro";
     const title = { intro: "智能体定制", new: "提交定制需求", progress: "定制进度", admin: "智能体定制工作台" }[mode];
     const breadcrumbs = scope.admin
         ? [{ label: "智能市场" }, { label: "智能体定制", href: base }, { label: title }]
         : [{ label: "智能市场", href: "/workbench/agents" }, { label: "智能体定制", href: base }, ...(mode === "intro" ? [] : [{ label: title }])];
     return (
-        <ConsolePage className={scope.admin ? styles.page : `${styles.page} ${overviewStyles.alignedPage}`}
+        <ConsolePage layout={isIntroduction ? "overview" : undefined}
+            className={scope.admin || isIntroduction ? styles.page : `${styles.page} ${overviewStyles.alignedPage}`}
             title={title} description={scope.admin ? "硕米平台专员跟进需求评估、方案报价与开发交付。平台权限由服务端独立核实。" : `为业务场景定制智能体能力 · 当前企业：${organizationName}`}
             breadcrumbs={breadcrumbs}>
             {!scope.admin && <WorkbenchViewNav label="智能体定制页面" className={styles.views}>
