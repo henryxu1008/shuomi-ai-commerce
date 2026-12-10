@@ -52,6 +52,23 @@ Light 规则覆盖 Dark 默认；`:root:has(.console-theme)` 将工作台变量�
 | 字体 | Noto Sans SC / Microsoft YaHei / PingFang SC / sans-serif | 现有字体栈；不增加字体下载依赖 |
 | 动效 | `motion-fast=120ms`，`motion-normal=200ms`，`motion-ease=cubic-bezier(.2,.8,.2,1)` | 复用既有 reduced-motion 分支，不加入持续装饰动效 |
 
+## 总览画布与页头试点
+
+数据服务（`/workbench/data`）、店铺中心（`/workbench/store-center`）和套餐（`/workbench/plans`）的总览通过 [`ConsolePage layout="overview"`](../../../web/listingkit-ui/src/components/workbench/console/console-page.tsx) 共用 [响应式画布与页头](../../../web/listingkit-ui/src/components/workbench/console/overview-page-layout.module.css)。尺寸采用[在线原型的画布和普通页头规则](https://github.com/zhonghaizhong/shuomi/blob/81fa2797d15d93d8997d1810d7510d79686a8f80/showcase/showcase.css)。画布在侧栏以外的可用区域居中，页头和正文共用左右边界。
+
+| 视口宽度 | 正文最大宽度 | 左右留白 | 页头与正文间距 | 通用卡片内边距变量 | 页头顶部距离 / 最小高度 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ≤767px | 随可用空间 | 12px | 12px | 16px | 14px / 112px |
+| 768–1023px | 随可用空间 | 12px | 12px | 16px | 16px / 104px |
+| 1024–1279px | 随可用空间 | 16px | 14px | 18px | 16px / 104px |
+| 1280–1439px | 随可用空间 | 16px | 14px | 18px | 20px / 116px |
+| 1440–1599px | 随可用空间 | 20px | 16px | 20px | 24px / 130px |
+| 1600–1919px | 随可用空间 | 24px | 16px | 20px | 28px / 132px |
+| 1920–2559px | 1600px | 24px | 16px | 20px | 32px / 140px |
+| ≥2560px | 1740px | 24px | 18px | 24px | 44px / 152px |
+
+页头把面包屑、一级标题、说明和可选操作放进同一张卡片。标题字号在 1280px、2560px 分别从 23px 增至 28px、30px。长标题、说明和操作可以换行，卡片随内容增高。颜色和键盘焦点沿用工作台主题，导航沿用工作台现有断点。
+
 ## 根主题与例外
 
 根页也有 light/dark 的 surface、text、primary、status、border、radius 和字体变量。工作台覆盖它们是现有作用域设计，不再创建一套 theme provider 或持久偏好键。根主题目前没有定义 `info` / `info-foreground`，虽然 `@theme inline` 已有映射；如有根页真实消费者，先核需求再补，不能用 Console 内显示正确证明根页已满足。
