@@ -46,7 +46,7 @@ function Market({scope,nonPaymentOnly}:{scope:EcoScope;nonPaymentOnly:boolean}){
  const query=useQuery({queryKey:["ecoservices",scope.userId,scope.organizationId,"catalog",params.toString(),context.permissions.join("|")],queryFn:({signal})=>ecoRequest(scope,"catalog?"+params,ecoPageSchema,{signal}),enabled:canRead&&!context.error&&!context.blockingError&&!context.isLoading&&!context.isSwitching});
  const counts=query.data?.counts;const enterprise=(counts?.COMPANY_REGISTRATION??0)+(counts?.TRADEMARK_REGISTRATION??0),shop=(counts?.STORE_OPENING??0)+(counts?.STORE_OPERATION??0);
  const showIntroductions=query.isSuccess&&!query.data.listings?.length&&!search&&enterprise+shop===0;
- return <ConsolePage className="eco-page eco-market-page" title="服务市场" description="查找企业设立、品牌保护、店铺开通和日常运营的服务方案。" breadcrumbs={[{label:"生态服务",href:"/workbench/services"},{label:"服务市场"}]} actions={<Button asChild variant="outline"><Link href="/workbench/services/mine">查看我的服务</Link></Button>}>
+ return <ConsolePage layout="overview" className="eco-page eco-market-page" title="服务市场" description="查找企业设立、品牌保护、店铺开通和日常运营的服务方案。" breadcrumbs={[{label:"生态服务",href:"/workbench/services"},{label:"服务市场"}]} actions={<Button asChild variant="outline"><Link href="/workbench/services/mine">查看我的服务</Link></Button>}>
   {commands.notice}{nonPaymentOnly?<NonPaymentNotice/>:null}
   {!canRead?<ConsoleState kind="unavailable" title="当前身份没有服务市场读取权限"/>:<>
   <Card className="eco-catalog-filter">

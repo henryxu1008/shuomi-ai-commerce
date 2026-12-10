@@ -572,6 +572,108 @@ test("shares a responsive canvas and title panel across workbench overviews", as
   expect(await myData.evaluate(link => link.matches(":focus-visible"))).toBe(true);
 });
 
+test("aligns market and collection subpages while keeping their controls usable", async ({ page }) => {
+  test.setTimeout(60_000);
+  test.skip(
+    process.env.LISTINGKIT_DATA_SERVICES_ENABLED !== "true" ||
+    process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true" ||
+    process.env.LISTINGKIT_ECOSERVICES_ENABLED !== "true",
+    "Requires the isolated data and service market fixtures.",
+  );
+  const permissions = ["workbench.data-market.use", "workbench.collection.read", "workbench.ecoservices.read"];
+  await page.route("**/api/workbench/context", route => route.fulfill({ json: {
+    user: { id: userId }, homeOrganizationId: "org", effectiveOrganizationId: "org",
+    effectiveMemberId: "member", selectionRequired: false,
+    organizations: [{ id: "org", name: "测试企业", roles: [], permissions }],
+  } }));
+  await page.route("**/api/workbench/data-services/**", route => route.fulfill({ json:
+    new URL(route.request().url()).pathname.endsWith("/options") ? {
+      sites: [{ code: "us", domain: "www.amazon.com", name: "美国" }],
+      customSites: [{ code: "us", domain: "www.amazon.com", name: "美国" }],
+      fields: ["asin", "title"], price: { offerId: "test-offer", pricingVersion: "test-price", currency: "CNY", unitPriceFen: "5" },
+      maximumRows: 200, formats: ["csv", "json", "xlsx"], acquisitionReady: true,
+    } : [],
+  }));
+  const batch = { id: "550e8400-e29b-41d4-a716-446655440002", name: "测试采集批次", kind: "amazon_data",
+    revision: 1, count: 2, supplyTransferSupported: false, createdAt: "2026-11-07T00:00:00Z" };
+  await page.route("**/api/workbench/collections/batches?*", route => {
+    const keyword = new URL(route.request().url()).searchParams.get("keyword");
+    return route.fulfill({ json: keyword ? { items: [], total: 0 } : { items: [batch], total: 1 } });
+  });
+  await page.route("**/api/workbench/collections/own-products?*", route => route.fulfill({ json: { items: [], total: 0 } }));
+  await page.route("**/api/ecoservices/catalog?*", route => route.fulfill({ json: {
+    listings: [], total: "0", counts: { COMPANY_REGISTRATION: 0, TRADEMARK_REGISTRATION: 0, STORE_OPENING: 0, STORE_OPERATION: 0 },
+  } }));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+
+  const main = page.locator("#console-main");
+  const panel = main.locator(".console-page > div").filter({ has: page.getByRole("heading", { level: 1 }) });
+  for (const [route, title, body] of [
+    ["data/market", "数据市场", ".console-page > div:nth-child(2)"],
+    ["data/mine", "我的数据", '[role="tablist"]'],
+    ["services/market", "服务市场", ".eco-catalog-filter"],
+  ]) {
+    await page.goto(`/workbench/${route}`);
+    await expect(panel.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    await expect(panel.getByRole("navigation", { name: "面包屑" }).getByRole("link")).toHaveCount(1);
+    for (const [width, font, cap] of [[390, 23, Infinity], [1440, 28, Infinity], [1920, 28, 1600], [2560, 30, 1740]]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(panel.getByRole("heading", { level: 1 })).toHaveCSS("font-size", `${font}px`);
+      await expect(main.locator(body)).toBeVisible();
+      const area = (await main.boundingBox())!;
+      const header = (await panel.boundingBox())!;
+      const content = (await main.locator(body).boundingBox())!;
+      expect(header.width).toBeLessThanOrEqual(cap);
+      expect(header.x + header.width / 2).toBeCloseTo(area.x + area.width / 2, 0);
+      expect(content.x).toBeCloseTo(header.x, 0);
+      expect(content.width).toBeCloseTo(header.width, 0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const serviceSearch = main.getByRole("search", { name: "查找已发布服务" });
+  await main.getByRole("button", { name: "店铺服务 0" }).click();
+  await serviceSearch.getByRole("searchbox", { name: "搜索服务名称" }).fill("测试服务");
+  const serviceRead = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === "/api/ecoservices/catalog" && url.searchParams.get("group") === "shop" &&
+      url.searchParams.get("search") === "测试服务";
+  });
+  await serviceSearch.getByRole("button", { name: "搜索", exact: true }).click();
+  await serviceRead;
+  await expect(main.getByRole("heading", { name: "未找到符合条件的服务" })).toBeVisible();
+  await serviceSearch.getByRole("button", { name: "重置", exact: true }).click();
+  await expect(main.getByRole("heading", { name: "暂无已发布服务" })).toBeVisible();
+  await selectColorMode(page, "light");
+  await expect(panel).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await selectColorMode(page, "dark");
+  await expect(panel).toHaveCSS("background-color", workbenchDarkSurface);
+
+  await page.goto("/workbench/data/market");
+  await expect(main.getByRole("button", { name: "新建采集任务" })).toBeEnabled();
+  await panel.getByRole("link", { name: "我的数据" }).click();
+  await expect(page).toHaveURL(/\/workbench\/data\/mine$/);
+  const batchTable = main.getByRole("table");
+  await expect(batchTable.getByRole("button", { name: batch.name })).toBeVisible();
+  expect(await batchTable.evaluate(table => {
+    const scroller = table.parentElement!;
+    return scroller.scrollWidth > scroller.clientWidth && getComputedStyle(scroller).overflowX === "auto";
+  })).toBe(true);
+  const batchSearch = main.getByRole("search", { name: "筛选我的数据" });
+  await batchSearch.getByRole("textbox", { name: "搜索批次名称" }).fill("不存在");
+  await batchSearch.getByRole("button", { name: "搜索", exact: true }).click();
+  await expect(main.getByText("没有符合搜索条件的采集批次。")).toBeVisible();
+  await main.getByRole("tab", { name: "自有商品库" }).click();
+  await expect(main.getByRole("tab", { name: "自有商品库", selected: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/workbench\/data\/mine$/);
+  await expect(main.getByText("还没有自有商品，添加商品后可继续适配。")).toBeVisible();
+  await page.goto("/workbench/data/mine?view=own");
+  await expect(panel.getByRole("heading", { level: 1, name: "我的数据" })).toBeVisible();
+  await expect(main.getByRole("tab", { name: "自有商品库", selected: true })).toBeVisible();
+  await expect(main.getByRole("textbox", { name: "搜索商品名称或标识" })).toBeVisible();
+});
+
 test("keeps catalog prices, purchase destinations and entitlement details in the aligned layout", async ({ page }) => {
   const organization = "org";
   const permissions = ["workbench.commercial.read", "workbench.commercial.purchase", "workbench.store.read"];
