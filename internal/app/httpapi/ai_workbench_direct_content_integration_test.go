@@ -42,7 +42,7 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
 
 func TestUnifiedSavedProductContentHTTPFreshQuoteScope(t *testing.T) {
-	for _, name := range []string{"fresh-quote-closed", "fresh-quote"} {
+	for _, name := range []string{"fresh-quote-closed", "fresh-quote", "fresh-quote-send", "fresh-quote-unknown"} {
 		t.Run(name, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
 		})
@@ -92,7 +92,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 		require.Equal(t, before, snapshotOwnedChannelPointLedger(t, db))
 		return
 	}
-	if testCase == "fresh-quote" {
+	if strings.HasPrefix(testCase, "fresh-quote") {
 		checkIndependentContentQuoteHTTP(t, ctx, db, app, server, projectChat, selected, calls, planningCalls)
 		return
 	}
@@ -592,7 +592,7 @@ func buyerCopyFixtureAction(t *testing.T, scenario, prompt, instructions, valid 
 		points[4] = "Synthetic sample for listing preparation"
 	case strings.HasSuffix(scenario, "one-shot-copy-evidence"):
 		out.Candidate.Changes[0].EvidenceIDs = []string{"SUPPLY-1292"}
-	case strings.HasSuffix(scenario, "one-shot-copy-reviewed"):
+	case strings.HasSuffix(scenario, "one-shot-copy-reviewed"), strings.HasSuffix(scenario, "fresh-quote-send"):
 		require.Contains(t, instructions, "buyer-facing")
 		require.Contains(t, instructions, "interrupt")
 		require.Contains(t, prompt, "600 mL")
@@ -668,7 +668,7 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	require.NoError(t, err)
 	require.True(t, capacity.UsesEstimate())
 	exact := reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, SellingPoints: true, SellingPointsCount: 5}
-	content := "Use the saved product facts to prepare one English title and five distinct selling points."
+	content := directContentFixtureMessage
 	quote := &qualified.BailianIndependentContentQuote{
 		OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member.MemberID,
 		CreateKey: uuid.NewString(), MessageKey: uuid.NewString(), Message: content, MessageDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(content))),
@@ -754,6 +754,82 @@ func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gor
 	require.Contains(t, string(card), `"contentVerificationConfirmationOnly":true`)
 	confirm := path + "/proposals/" + plan.ProposalID + "/confirm"
 	request("POST", confirm, uuid.NewString(), "", http.StatusConflict)
+	request("POST", confirm, uuid.NewString(), `{"confirmIndependentQuote":true}`, http.StatusConflict)
+	if strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown") {
+		platform.IndependentContentConfirmation = &qualified.BailianIndependentContentConfirmation{
+			ConversationID: stored.ConversationID, ProposalID: stored.ID, ProposalDigest: stored.Digest,
+			ApprovalDigest: method.EstimateApproval, MaximumMicropoints: method.MaximumMicropoints, ConfirmationKey: uuid.NewString(),
+		}
+		request("POST", confirm, uuid.NewString(), "", http.StatusConflict)
+		typed := `{"confirmIndependentQuote":true}`
+		request("POST", confirm, uuid.NewString(), `{"confirmIndependentQuote":true,"other":true}`, http.StatusConflict)
+		grant := platform.IndependentContentConfirmation
+		grant.MaximumMicropoints--
+		request("POST", confirm, uuid.NewString(), typed, http.StatusConflict)
+		grant.MaximumMicropoints++
+		ordinary := app.agent.selectTitleProfile
+		app.agent.selectTitleProfile = func(context.Context, string) (aicapability.ModelProfile, error) {
+			return aicapability.ModelProfile{}, agent.ErrUnavailable
+		}
+		request("POST", confirm, uuid.NewString(), typed, http.StatusConflict)
+		app.agent.selectTitleProfile = ordinary
+		require.Equal(t, callsBefore, calls.Load())
+		require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
+		require.Contains(t, string(request("GET", path, "", "", http.StatusOK)), `"contentVerificationState":"one_shot_ready"`)
+		var receipt struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(request("POST", confirm, uuid.NewString(), `{"confirmIndependentQuote":true}`, http.StatusOK), &receipt))
+		require.NotEmpty(t, receipt.Task.ID)
+		require.False(t, receipt.Task.CanStart)
+		require.False(t, receipt.Task.CanResume)
+		settledLedger := snapshotOwnedChannelPointLedger(t, db)
+		replayed := request("POST", confirm, uuid.NewString(), typed, http.StatusOK)
+		require.Contains(t, string(replayed), `"replay":true`)
+		require.Contains(t, string(replayed), receipt.Task.ID)
+		request("POST", workbenchTaskBase+"/"+receipt.Task.ID+"/start", uuid.NewString(), "", http.StatusConflict)
+		request("POST", workbenchTaskBase+"/"+receipt.Task.ID+"/resume", uuid.NewString(), `{"revision":"1","feedback":"again"}`, http.StatusConflict)
+		require.EqualValues(t, callsBefore+1, calls.Load())
+		require.Equal(t, plannerBefore, planningCalls.Load())
+		require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))
+		task, err := app.store.GetTask(ctx, scope, receipt.Task.ID)
+		require.NoError(t, err)
+		projection, err := app.taskProjectionReader().Read(ctx, scope, task)
+		require.NoError(t, err)
+		require.NotNil(t, projection.Run)
+		state := projection.Run.State
+		require.Equal(t, "8", state.Request.Binding.CatalogVersion)
+		require.EqualValues(t, 1, state.Usage.ModelCalls)
+		invocation := state.PendingInvocationID
+		if invocation == "" {
+			for _, step := range state.History {
+				if step.InvocationID != "" && step.Tool.ID == "" {
+					require.Empty(t, invocation)
+					invocation = step.InvocationID
+				}
+			}
+		}
+		require.NotEmpty(t, invocation)
+		fact, err := app.agent.config.Ledger.ReadModelInvocation(ctx, scope.OrganizationID, invocation)
+		require.NoError(t, err)
+		require.Equal(t, method.MaximumMicropoints, fact.TextEstimate.CustomerMicropoints)
+		require.Equal(t, fact.TextEstimate.OutputLimit, fact.MaximumCompletionTokens)
+		if strings.HasSuffix(t.Name(), "fresh-quote-unknown") {
+			require.Equal(t, "EXECUTION_OUTCOME_UNKNOWN", receipt.Task.Reason)
+			require.Equal(t, aicapability.InvocationDispatched, fact.Outcome)
+			require.False(t, fact.UsageKnown)
+			return
+		}
+		require.True(t, fact.UsageKnown)
+		require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
+		require.Len(t, state.Candidate.Changes, 2)
+		require.NotEmpty(t, state.Candidate.Changes[0].EvidenceIDs)
+		require.NotEmpty(t, state.Candidate.Changes[1].EvidenceIDs)
+		var submitted struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+task.ID+"/review", uuid.NewString(), "", http.StatusOK), &submitted))
+		require.NotEmpty(t, submitted.Task.ReviewID)
+		require.Equal(t, "pending", submitted.Task.ReviewState)
+		require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))
+		return
+	}
 	platform.IndependentContentQuote = nil
 	request("POST", path+"/messages", uuid.NewString(), string(body), http.StatusConflict)
 	request("POST", confirm, uuid.NewString(), "", http.StatusConflict)

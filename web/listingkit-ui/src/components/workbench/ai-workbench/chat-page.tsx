@@ -529,6 +529,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const messageStorageKey = pendingMessageStorageKey(scope, id);
   const [activeMessageKey,setActiveMessageKey] = useState(messageStorageKey);
   const confirmationStorageKey = confirmStorageKey(scope, id);
+  const [independentAttempt, setIndependentAttempt] = useState<string>();
+  const independentAttemptKey = `${confirmationStorageKey}:single-generation`;
+  useEffect(() => {
+    try { setIndependentAttempt(sessionStorage.getItem(independentAttemptKey) ?? undefined); }
+    catch { setIndependentAttempt(undefined); }
+  }, [independentAttemptKey]);
   const [historyProjectionFresh,setHistoryProjectionFresh]=useState(false);
   const focusGeneration=useRef(0);
   const verifiedGeneration=useRef(-1);
@@ -1019,6 +1025,35 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     } }
     finally { setPending(false); abort.current = null; }
   }
+  async function confirmIndependentQuote(proposal: AIProposal) {
+    if (pending || proposal.contentVerificationState !== "one_shot_ready" || proposal.confirmedTaskId || independentAttempt === proposal.id) return;
+    try {
+      if (sessionStorage.getItem(independentAttemptKey) === proposal.id) return;
+      sessionStorage.setItem(independentAttemptKey, proposal.id);
+    } catch {
+      setError("无法记录这次确认，尚未提交生成。");
+      return;
+    }
+    setIndependentAttempt(proposal.id);
+    setError("");
+    setPending(true);
+    const controller = new AbortController();
+    abort.current = controller;
+    try {
+      const receipt = await requestAIWorkbench({ route: "confirm", method: "POST",
+        path: `chat/conversations/${id}/proposals/${proposal.id}/confirm`,
+        scope, key: crypto.randomUUID(), body: { confirmIndependentQuote: true }, signal: controller.signal });
+      if (!controller.signal.aborted) router.push("/workbench/ai/tasks/" + receipt.task.id);
+    } catch {
+      if (!controller.signal.aborted) {
+        await detail.refetch();
+        setError("这次生成未能确认结果。请查看原任务记录。");
+      }
+    } finally {
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+
   async function confirm(proposalId:string) {
     if (isPrivateConfirmation(proposalId)) return;
 
@@ -1151,7 +1186,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {activeProposal ? <ProposalCard proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
       disabled={pending || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
       recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
-      confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)} onConfirm={() => void confirm(activeProposal.id)} /> : null}
+      confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)} independentAttempted={independentAttempt === activeProposal.id}
+      onConfirm={() => void (activeProposal.contentVerificationState === "one_shot_ready" ? confirmIndependentQuote(activeProposal) : confirm(activeProposal.id))} /> : null}
     {planningUsage ? <p role="status">本次方案已用 {planningUsage.tokens.toLocaleString("zh-CN")} Token，扣除 {formatMicropoints(planningUsage.chargedMicropoints)} AI 点。</p> : null}
 
     {projectTask && activeProposal && !activeProposal.confirmedTaskId && !awaitingConfirm && draftHydrated && hasUnsentDraft ? <p role="status">有新的需求草稿，请先生成新方案。</p> : null}
@@ -1263,7 +1299,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   </div>;
 }
 
-function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, onConfirm }: { proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; onConfirm: () => void }) {
+function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, independentAttempted, onConfirm }: { proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; independentAttempted?: boolean; onConfirm: () => void }) {
   const execution=useWorkbenchContext();
   const content=proposal.kind==="product.content.localize";
   const readiness=proposal.shortDescriptionPilot?"AVAILABLE":content?(execution.aiWorkbenchExecutionKind===proposal.kind?execution.aiWorkbenchExecutionReadiness:"UNAVAILABLE"):titleReadiness;
@@ -1294,12 +1330,15 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
     {!confirmedTaskId && canUse && proposal.detailsAvailable && trialState ? <p>{({
       ready: "本次试用已核对，等待确认执行。",
       unavailable: "本次试用暂不能执行，已有方案仍可查看。",
-      quote_only: "已保存最高扣费，等待单独确认。"
+      quote_only: "已保存最高扣费，等待单独确认。",
+      one_shot_ready: independentAttempted ? "已尝试确认，请查看原任务记录。" : "可按上方最高扣费生成一次，结果交给你审核。"
     })[trialState]}</p> : null}
     {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && readiness !== "AVAILABLE" ? <p>执行模型需要配置；当前方案暂不能确认。</p> : null}
     {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && readiness === "AVAILABLE" && !ready ? <p>提案的执行配置已变化，请重新提出方案。</p> : null}
     {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && !proposal.executionAuthorized ? <p>{proposal.modeUnavailableReason==="EXECUTION_LIMITS_CHANGED"?"任务执行上限已变化，请重新提出方案。":"需要当前企业的执行权限；已有方案仍可查看。"}</p> : null}
     {confirmedTaskId ? <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
+      canUse && trialState === "one_shot_ready" && proposal.detailsAvailable ?
+        <Button disabled={disabled || independentAttempted} onClick={onConfirm}>确认单次生成</Button> :
       canUse && !trialState ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
   </Card>;
 }

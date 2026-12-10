@@ -139,6 +139,25 @@ describe("AI Workbench BFF boundary", () => {
     }
   });
 
+  it("forwards only the explicit single-generation confirmation body", async () => {
+    const path = ["chat", "conversations", id, "proposals", id, "confirm"];
+    const url = "http://localhost/api/workbench/" + path.join("/");
+    const send = (body?: string) => buildWorkbenchUpstreamRequest(new Request(url, {
+      method: "POST", headers: { ...scope, Origin: "http://localhost", "Idempotency-Key": id,
+        ...(body ? { "Content-Type": "application/json" } : {}) }, body,
+    }), path, "server-token", "user-a");
+    expect(await send()).not.toBeInstanceOf(Response);
+    const typed = '{"confirmIndependentQuote":true}';
+    const mapped = await send(typed);
+    expect(mapped).not.toBeInstanceOf(Response);
+    if (!(mapped instanceof Response)) expect(mapped.init.body).toBe(typed);
+    for (const wrong of ['{}', '{"confirmIndependentQuote":false}', '{"confirmIndependentQuote":true,"confirmationKey":"secret"}']) {
+      const rejected = await send(wrong);
+      expect(rejected).toBeInstanceOf(Response);
+      if (rejected instanceof Response) expect(rejected.status).toBe(400);
+    }
+  });
+
   it("rejects Resume feedback over 8 KiB in UTF-8 before forwarding", async () => {
     const request = new Request(`http://localhost/api/workbench/tasks/${id}/resume`, {
       method: "POST", headers: { ...scope, Origin: "http://localhost", "Content-Type": "application/json", "Idempotency-Key": id },

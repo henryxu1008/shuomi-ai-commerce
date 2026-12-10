@@ -87,7 +87,7 @@ func (a *productAgentApplication) workbenchContentContext(ctx context.Context, i
 		if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Binding != binding {
 			return nil, agent.ErrUnavailable
 		}
-		if purpose == workbenchSendContext && ctx.Value(contentVerificationRouteKey{}) != nil {
+		if purpose == workbenchSendContext && (ctx.Value(contentVerificationRouteKey{}) != nil || ctx.Value(independentSendRouteKey{}) != nil) {
 			ctx, err = a.authorizeContentVerificationRequest(ctx, agent.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID}, request)
 			if err != nil {
 				return nil, err

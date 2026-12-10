@@ -439,6 +439,9 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 			if scopeErr == nil && quoteOnly {
 				if card.ExecutionAuthorized && a.independentContentQuoteReady(ctx, p, model) {
 					card.ContentVerificationState = "quote_only"
+					if _, err := a.independentConfirmation(ctx, p, model); err == nil {
+						card.ContentVerificationState = "one_shot_ready"
+					}
 				}
 				card.ExecutionAuthorized = false
 			} else {
@@ -560,7 +563,7 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					writeAIWorkbenchError(c, err)
 					return
 				}
-				if conversation := c.Param("conversation_id"); c.Request.Method == http.MethodPost && acquisitionHTTPUUID(conversation) && spec.action != "message" {
+				if conversation := c.Param("conversation_id"); c.Request.Method == http.MethodPost && acquisitionHTTPUUID(conversation) && spec.action != "message" && spec.action != "confirm" {
 					quoteOnly, err := a.independentQuoteConversation(ctx, scope, conversation)
 					if err != nil {
 						writeAIWorkbenchError(c, err)

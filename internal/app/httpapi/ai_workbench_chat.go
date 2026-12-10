@@ -504,13 +504,38 @@ func (a *aiWorkbenchApplication) confirmProposal(c *gin.Context, ctx context.Con
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
-	if workbenchEmptyBody(c) != nil {
-		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
-		return
-	}
 	key, err := workbenchKey(c)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
+		return
+	}
+	independent, err := a.independentQuoteConversation(ctx, scope, conversationID)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	if independent {
+		var body struct {
+			ConfirmIndependentQuote bool `json:"confirmIndependentQuote"`
+		}
+		if workbenchJSON(c, &body) != nil || !body.ConfirmIndependentQuote {
+			writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+			return
+		}
+		model, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
+		if err != nil {
+			writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+			return
+		}
+		route, err := a.independentConfirmation(ctx, proposal, model)
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		key = route.confirmation.ConfirmationKey
+		ctx = context.WithValue(ctx, independentSendRouteKey{}, route)
+	} else if workbenchEmptyBody(c) != nil {
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
 	task, replay, err := a.service.Confirm(ctx, scope, conversationID, proposalID, key)

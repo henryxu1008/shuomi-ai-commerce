@@ -287,6 +287,11 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 			view.Tokens, view.EstimatedCostMicros = run.State.Usage.Tokens, run.State.Usage.CostMicros
 		}
 	}
+	if task.ScheduledOccurrenceID == "" && (view.CanStart || view.CanResume) {
+		if trial, err := a.independentQuoteConversation(ctx, scope, task.ConversationID); trial || err != nil {
+			view.CanStart, view.CanResume = false, false
+		}
+	}
 	return view, nil
 }
 
@@ -395,6 +400,12 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 	default:
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
+	}
+	if input.Action != aiworkbench.TaskActionReview && task.ScheduledOccurrenceID == "" {
+		if trial, err := a.independentQuoteConversation(ctx, scope, task.ConversationID); trial || err != nil {
+			writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+			return
+		}
 	}
 	if input.Action == aiworkbench.TaskActionResume {
 		var body struct {

@@ -41,6 +41,28 @@ type BailianIndependentContentQuote struct {
 	ExpiresAt            time.Time                 `json:"expiresAt"`
 }
 
+// BailianIndependentContentConfirmation binds one execution to an existing quote.
+type BailianIndependentContentConfirmation struct {
+	ConversationID     string `json:"conversationId"`
+	ProposalID         string `json:"proposalId"`
+	ProposalDigest     string `json:"proposalDigest"`
+	ApprovalDigest     string `json:"approvalDigest"`
+	MaximumMicropoints int64  `json:"maximumMicropoints"`
+	ConfirmationKey    string `json:"confirmationKey"`
+}
+
+func (c *BailianIndependentContentConfirmation) Validate(quote *BailianIndependentContentQuote) error {
+	if c == nil {
+		return nil
+	}
+	if quote == nil || !agentconfig.UUID(c.ConversationID) || !agentconfig.UUID(c.ProposalID) ||
+		!pilotSHA256(c.ProposalDigest) || !pilotSHA256(c.ApprovalDigest) || c.MaximumMicropoints <= 0 ||
+		!agentconfig.UUID(c.ConfirmationKey) || c.ConfirmationKey == quote.CreateKey || c.ConfirmationKey == quote.MessageKey {
+		return d.ErrInvalid
+	}
+	return nil
+}
+
 func (p *BailianIndependentContentQuote) Validate() error {
 	if p == nil {
 		return nil

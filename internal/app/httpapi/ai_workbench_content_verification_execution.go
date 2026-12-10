@@ -168,5 +168,12 @@ func (a *productAgentApplication) contentVerificationTaskContext(ctx context.Con
 	if err != nil || snapshot.Profile != profile || snapshot.EstimateApproval != request.EstimatedTextApproval {
 		return ctx, aiworkbench.ErrProposalStale
 	}
+	independent, err := w.independentQuoteConversation(ctx, owner, proposal.ConversationID)
+	if err != nil {
+		return ctx, err
+	}
+	if independent {
+		return w.authorizeIndependentSend(ctx, proposal, request.Key, snapshot)
+	}
 	return w.contentVerificationProposal(ctx, proposal, request.Key, snapshot)
 }
