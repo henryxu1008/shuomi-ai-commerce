@@ -543,13 +543,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const listingTitle = messages.find(message=>message.ID===listingOrigin?.message)?.listingTitle;
   const latestUser = newest?.messages.filter(m => m.Author === "USER").at(-1)?.Sequence ?? 0;
   const activeProposal = newest?.proposals.find(p => p.sourceSequence === latestUser);
-  const isPrivateConfirmation = (proposalId: string) => detail.data?.pages.some(page =>
+  const verificationConfirmationOnly = newest?.contentVerificationConfirmationOnly === true;
+  const isPrivateConfirmation = (proposalId: string) => verificationConfirmationOnly || detail.data?.pages.some(page =>
     page.proposals.some(p => p.id === proposalId && Boolean(p.contentVerificationState)));
   const pendingConfirmationId = projectAvailable ? Object.keys(confirmReceipts).find(proposalId =>
     confirmReceipts[proposalId]?.pending && !isPrivateConfirmation(proposalId) &&
     (proposalId !== activeProposal?.id || !activeProposal.confirmedTaskId)) : undefined;
   const activeReceipt = activeProposal ? confirmReceipts[activeProposal.id] : undefined;
-  const activeConfirmationPending = Boolean(activeProposal && !activeProposal.contentVerificationState &&
+  const activeConfirmationPending = Boolean(activeProposal && !isPrivateConfirmation(activeProposal.id) &&
     !activeProposal.confirmedTaskId && activeReceipt && !activeReceipt.taskId && !activeReceipt.pointsRejected);
   const awaitingConfirm = Boolean(pendingConfirmationId || activeConfirmationPending);
   const taskProjectId = targetProject?.scope.projectId ?? current?.businessScope?.projectId;

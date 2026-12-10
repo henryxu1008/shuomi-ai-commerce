@@ -1671,6 +1671,26 @@ it.each(["saved","archived"] as const)("replays the original confirmation across
   }
 });
 
+it("keeps a private confirmation unavailable when the original proposal is hidden", async () => {
+  fixture.context.projectCenterAvailable = true;
+  fixture.context.permissions.push("workbench.project.read");
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.search.set("projectTask", "1");
+  const binding = projectStore(firstStore);
+  sessionStorage.setItem("ai-workbench:confirm:user-a:org-a:"+conversationId,
+    JSON.stringify({[operationId]: {key: conversationId, pending: true}}));
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation: {...conversation, businessScope: binding.scope},
+      contentVerificationConfirmationOnly: true, messages: [], proposals: [], before: ""};
+    if (route === "scope-options") return {options: [projectStore(secondStore)], next: "", incomplete: false};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  await waitFor(() => expect(screen.getByRole("button", {name: "在新对话中继续"})).toBeEnabled());
+  expect(screen.queryByRole("button", {name: "核对原确认请求"})).not.toBeInTheDocument();
+  expect(fixture.request.mock.calls.some(([call]) => call.route === "confirm")).toBe(false);
+});
+
 it("reconciles an old project conversation create before accepting the rebound scope", async () => {
   fixture.context.projectCenterAvailable = true;
   fixture.context.permissions.push("workbench.project.read");

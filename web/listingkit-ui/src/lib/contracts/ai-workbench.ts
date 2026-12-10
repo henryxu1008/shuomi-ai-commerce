@@ -348,6 +348,7 @@ export const aiResponseSchemas = {
     "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),
       latestFailure: z.strictObject({messageId: id, feedback: textFailureFeedback}).optional(),
       directProductContentAvailable: z.literal(true).optional(),
+      contentVerificationConfirmationOnly: z.literal(true).optional(),
       contentVerificationQuote: z.strictObject({
         estimatedMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
         maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),

@@ -164,6 +164,9 @@ describe("AI Workbench BFF boundary", () => {
     const cardJSON = await card.json();
     expect(cardJSON.proposals[0]).toMatchObject({ contentVerificationState: "ready" });
     expect(cardJSON.proposals[0]).not.toHaveProperty("confirmationKey");
+    const filtered = await buildWorkbenchBrowserResponse(Response.json({ ...upstream, contentVerificationConfirmationOnly: true }), "ai-conversation-read");
+    expect(filtered.status).toBe(200);
+    expect(await filtered.json()).toMatchObject({ contentVerificationConfirmationOnly: true, proposals: [] });
   });
 
   it("forwards exact Workbench revision and Task outcome errors", async () => {

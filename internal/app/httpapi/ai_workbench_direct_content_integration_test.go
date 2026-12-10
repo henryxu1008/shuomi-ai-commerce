@@ -348,6 +348,17 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				require.Equal(t, strconv.FormatInt(grant.Confirmation.MaximumMicropoints, 10), card.MaximumMicropoints)
 				require.Equal(t, before+1, calls.Load())
 				require.Equal(t, settledLedger, snapshotOwnedChannelPointLedger(t, db))
+				if testCase == "one-shot" {
+					reader := &revocableOwnProductReader{delegate: app.agent.ownProducts}
+					reader.denied.Store(true)
+					savedReader := app.agent.ownProducts
+					app.agent.ownProducts, platform.ContentVerification = reader, nil
+					raw := get("GET", nextPath, "", "", http.StatusOK)
+					app.agent.ownProducts, platform.ContentVerification = savedReader, grant
+					require.Contains(t, string(raw), `"contentVerificationConfirmationOnly":true`)
+					require.Contains(t, string(raw), `"proposals":[]`)
+					require.NotContains(t, string(raw), successorProposal.ProposalID)
+				}
 				nextConfirm := nextPath + "/proposals/" + successorProposal.ProposalID + "/confirm"
 				grant.Confirmation.ApprovalDigest = legacyQuote.ApprovalDigest
 				require.False(t, readSuccessorCard("unavailable").ExecutionProfileReady)
