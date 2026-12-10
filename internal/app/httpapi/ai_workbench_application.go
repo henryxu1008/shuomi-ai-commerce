@@ -309,6 +309,11 @@ func (p *workbenchPlanner) Admission(ctx context.Context, scope aiworkbench.Scop
 	if err != nil {
 		return nil, err
 	}
+	if c.BusinessScope != nil && c.BusinessScope.TrialQuoteOnly {
+		if ctx.Value(independentContentQuoteContext{}) == nil || !input.WantsDirectContent() {
+			return nil, aiworkbench.ErrProposalStale
+		}
+	}
 	if input.TextSkill != nil {
 		return p.admitTextSkill(ctx, scope, c, input)
 	}

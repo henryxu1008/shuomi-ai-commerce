@@ -24,7 +24,7 @@ const workScopeSelection = z.discriminatedUnion("kind", [
   z.strictObject({kind:z.literal("store"),storeId:scopeId}),
 ]);
 export type WorkScopeSelection = z.infer<typeof workScopeSelection>;
-const fixedScope = z.strictObject({version:z.literal("workbench-scope-v1"),kind:z.enum(["general","project","store"]),projectId:scopeId.optional(),storeId:scopeId.optional()});
+const fixedScope = z.strictObject({version:z.literal("workbench-scope-v1"),kind:z.enum(["general","project","store"]),projectId:scopeId.optional(),storeId:scopeId.optional(),trialQuoteOnly:z.literal(true).optional()});
 const scopeView = z.object({scope:fixedScope,projectName:z.string().optional(),storeName:z.string().optional()});
 const scopeOption = scopeView.extend({confirmation:z.string().regex(/^[a-f0-9]{64}$/)});
 export type WorkScopeOption = z.infer<typeof scopeOption>;
@@ -45,7 +45,7 @@ const message = z.object({
 const proposal = z.object({
   estimatedMicropoints: positiveMicropoints.optional(), maximumMicropoints: positiveMicropoints.optional(),
   shortDescriptionPilot: z.boolean().optional(),
-  contentVerificationState: z.enum(["ready", "unavailable"]).optional(),
+  contentVerificationState: z.enum(["ready", "unavailable", "quote_only"]).optional(),
  selectedStoreId:scopeId.optional(),selectedStoreName:z.string().max(512).optional(),
  businessScope:scopeView.optional(),
  kind:z.enum(["product.title.optimize","product.content.localize"]).optional(),taskSelection:aiTaskSelection.optional(),executionProfileReady:z.boolean().optional(),maximumSteps:z.number().int().positive().optional(),maximumModelCalls:z.number().int().positive().optional(),maximumRuntimeSeconds:z.number().int().positive().optional(),
@@ -103,7 +103,7 @@ const task = z.object({
  if(subject.kind!==binding.ContextKind||subject.id!==binding.ContextID||subject.catalogVersion!==binding.CatalogVersion||subject.publicationId!==binding.PublicationID||!sameContentSelection(parameters,proof.execution.ContentSelection))context.addIssue({code:"custom",message:"Policy proof must match frozen content intent"});}
 });
 const scopedCreateBody = z.strictObject({ favorite: z.boolean().optional(), scopeSelection:workScopeSelection,scopeConfirmation:z.string().regex(/^[a-f0-9]{64}$/) });
-export const aiCreateBody = z.union([scopedCreateBody,z.strictObject({favorite:z.boolean().optional()})]);
+export const aiCreateBody = z.union([scopedCreateBody,z.strictObject({favorite:z.boolean().optional()}),z.strictObject({prepareIndependentQuote:z.literal(true)})]);
 export const aiStoreChoice = z.discriminatedUnion("kind",[z.strictObject({kind:z.literal("none")}),z.strictObject({kind:z.literal("store"),storeId:id,scopeConfirmation:z.string().regex(/^[a-f0-9]{64}$/),connectionVersion:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})]);
 const aiTitleMessageBody = z.strictObject({
   content: z.string().min(1).refine(v => new TextEncoder().encode(v).length <= 8192), operationId: id,

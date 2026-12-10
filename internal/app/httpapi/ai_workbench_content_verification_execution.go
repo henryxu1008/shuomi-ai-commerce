@@ -44,6 +44,13 @@ func (a *aiWorkbenchApplication) isContentVerificationSuccessor(ctx context.Cont
 // Only the original persisted successor may use the configured message key.
 // Check the key before invoking the ordinary Chat planner or model path.
 func (a *aiWorkbenchApplication) contentVerificationMessage(ctx context.Context, owner aiworkbench.Scope, conversation, key string, input aiworkbench.MessageInput) (context.Context, error) {
+	quoteOnly, err := a.independentQuoteConversation(ctx, owner, conversation)
+	if err != nil {
+		return ctx, err
+	}
+	if quoteOnly {
+		return a.admitIndependentQuoteMessage(ctx, owner, conversation, key, input)
+	}
 	grant := a.contentVerificationGrant()
 	if grant == nil || grant.Confirmation == nil || owner.OrganizationID != grant.Source.OrganizationID || owner.ActorID != grant.Source.ActorID {
 		return ctx, nil

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -53,6 +54,18 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	workContext := scope.ProductTaskInput([]aiworkbench.Message{{Author: aiworkbench.AuthorUser, Content: input.Content}})
 	workContext.DirectContentSelection = &selection
 	model := aicapability.TextProfileSnapshot{Profile: profile, Capacity: capacity, AllocationVersion: aicapability.QualifiedTextAllocationV1}
+	independent, _ := ctx.Value(independentContentQuoteContext{}).(*qualified.BailianIndependentContentQuote)
+	if scope.Scope.TrialQuoteOnly {
+		if independent == nil || projectStep || !independentQuoteBindingMatches(independent, identity, binding) ||
+			!independentQuoteMessageMatches(independent, input) {
+			return nil, aiworkbench.ErrProposalStale
+		}
+		model, err = a.config.PlatformChannels.PreviewIndependentBailianContent(ctx, profile, capacity)
+		if err != nil {
+			return nil, err
+		}
+		model.AllocationVersion = aicapability.QualifiedTextAllocationV1
+	}
 	var confirmation *qualified.BailianContentVerificationConfirmation
 	if key, ok := ctx.Value(contentVerificationMessageKey{}).(string); ok {
 		trial, original, err := p.workbench.contentVerificationSuccessor(ctx, scope.Owner, scope.ConversationID, key)
@@ -85,6 +98,11 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 			quote.Estimate.CustomerMicropoints != confirmation.MaximumMicropoints || a.previewContentVerificationRisk(ctx, quote.Estimate) != nil) {
 			return nil, aiworkbench.ErrProposalStale
 		}
+		if independent != nil {
+			if err := a.previewContentVerificationRisk(ctx, quote.Estimate); err != nil {
+				return nil, err
+			}
+		}
 		model.Version = aicapability.AuthorizedTextBudgetVersion
 		model.FrozenExecutionBudget, model.EstimateApproval = budget, quote.ApprovalDigest
 		model.EstimatedMicropoints, model.MaximumMicropoints = quote.Estimate.EstimatedMicropoints, quote.Estimate.CustomerMicropoints
@@ -114,7 +132,12 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 			ObservedAgentRevision: configuration.Revision, ObservedActivationEpoch: configuration.ActivationEpoch,
 			ObservedModeRevision: mode.Revision,
 		}}
-	return func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
+	return func(history []aiworkbench.Message, _ string) (aiworkbench.PreparedPlan, error) {
+		if independent != nil && (len(history) != 1 ||
+			history[0].Author != aiworkbench.AuthorUser || history[0].Sequence != 1 || history[0].Content != input.Content ||
+			history[0].ConversationID != scope.ConversationID || !independent.CurrentAt(time.Now())) {
+			return aiworkbench.PreparedPlan{}, aiworkbench.ErrProposalStale
+		}
 		return aiworkbench.PreparedPlan{DirectContent: &terminal, ProductTaskContext: true, FrozenScope: scope, MemberID: actor.MemberID}, nil
 	}, nil
 }

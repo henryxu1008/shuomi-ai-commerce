@@ -1418,6 +1418,7 @@ it("confirms a content proposal without exposing internal execution units",async
 it.each([
   ["ready", "本次试用已核对，等待确认执行。"],
   ["unavailable", "本次试用暂不能执行，已有方案仍可查看。"],
+  ["quote_only", "已保存最高扣费，等待单独确认。"],
 ] as const)("shows private verification as %s without a regular confirmation button", async (contentVerificationState, label) => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   sessionStorage.setItem(`ai-workbench:confirm:user-a:org-a:${conversationId}`, JSON.stringify({

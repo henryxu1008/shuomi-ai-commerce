@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -39,6 +41,14 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
 
+func TestUnifiedSavedProductContentHTTPFreshQuoteScope(t *testing.T) {
+	for _, name := range []string{"fresh-quote-closed", "fresh-quote"} {
+		t.Run(name, func(t *testing.T) {
+			testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
+		})
+	}
+}
+
 func TestUnifiedSavedProductContentHTTP(t *testing.T) {
 	t.Run("fixed", func(t *testing.T) {
 		for _, name := range directContentFixtureCases {
@@ -59,6 +69,33 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, titleListing *titleToShopifyFixture) {
 	t.Helper()
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
+	if testCase == "fresh-quote-closed" {
+		create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+		code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), create)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code, string(raw))
+		var result struct{ Conversation aiworkbench.Conversation }
+		require.NoError(t, json.Unmarshal(raw, &result))
+		// Reproduce an existing scoped conversation after losing the private deployment config.
+		require.EqualValues(t, 1, db.Exec(`UPDATE ai_workbench.conversations
+			SET business_scope = business_scope || '{"trialQuoteOnly":true}'::jsonb WHERE id = ?`, result.Conversation.ID).RowsAffected)
+		before := snapshotOwnedChannelPointLedger(t, db)
+		requests, planner := calls.Load(), planningCalls.Load()
+		base := workbenchChatBase + "/" + result.Conversation.ID
+		for _, suffix := range []string{"/turns", "/store-overview", "/intent", "/messages"} {
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+suffix, "admin", "B", uuid.NewString(), `{"content":"hello"}`)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusConflict, code, suffix+": "+string(raw))
+		}
+		require.Equal(t, requests, calls.Load())
+		require.Equal(t, planner, planningCalls.Load())
+		require.Equal(t, before, snapshotOwnedChannelPointLedger(t, db))
+		return
+	}
+	if testCase == "fresh-quote" {
+		checkIndependentContentQuoteHTTP(t, ctx, db, app, server, projectChat, selected, calls, planningCalls)
+		return
+	}
 	var exact reviewproposal.ContentSelection
 	switch testCase {
 	case "one-shot", "one-shot-unknown", "one-shot-drift", "one-shot-copy-script", "one-shot-copy-evidence", "one-shot-copy-missing", "one-shot-copy-reviewed":
@@ -618,4 +655,116 @@ func checkBuyerCopyTask(t *testing.T, get func(string, string, string, string, i
 		require.Equal(t, aicapability.InvocationUsageObservedFailed, fact.Outcome)
 		require.False(t, view.CanReview)
 	}
+}
+
+func checkIndependentContentQuoteHTTP(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication,
+	server *httptest.Server, projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32) {
+	t.Helper()
+	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+	member, ok, err := app.store.ProjectStepForConversation(ctx, scope, projectChat)
+	require.NoError(t, err)
+	require.True(t, ok)
+	base, capacity, err := app.agent.directContentRoute(ctx, scope.OrganizationID)
+	require.NoError(t, err)
+	require.True(t, capacity.UsesEstimate())
+	exact := reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, SellingPoints: true, SellingPointsCount: 5}
+	content := "Use the saved product facts to prepare one English title and five distinct selling points."
+	quote := &qualified.BailianIndependentContentQuote{
+		OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member.MemberID,
+		CreateKey: uuid.NewString(), MessageKey: uuid.NewString(), Message: content, MessageDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(content))),
+		ItemID: selected.Subject.ID, ProductVersion: selected.Subject.CatalogVersion, PublicationID: selected.Subject.PublicationID,
+		Selection: exact, ConnectionID: base.ConnectionID, CredentialReference: base.CredentialVersion,
+		EndpointDigest: base.EndpointIdentityDigest, PriceID: "fixture-price", PriceVersion: base.OfficialTariff.PriceVersion,
+		VerificationRevision: "daily-short-verification", StartsAt: time.Now().Add(-time.Minute), ExpiresAt: time.Now().Add(time.Minute),
+	}
+	sourcePath := strings.Replace(ownContentAgentSource, ":item_id", selected.Subject.ID, 1)
+	code, sourceBody, err := acquisitionHTTPRequest(server, "GET", sourcePath, "admin", "B", "", "")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, code, string(sourceBody))
+	var source struct{ ProductKey string }
+	require.NoError(t, json.Unmarshal(sourceBody, &source))
+	quote.ProductKey = source.ProductKey
+	platform := app.agent.config.PlatformChannels
+	platform.IndependentContentQuote = quote
+	require.NoError(t, quote.Validate())
+	request := func(method, path, key, body string, want int) []byte {
+		t.Helper()
+		code, raw, err := acquisitionHTTPRequest(server, method, path, "admin", "B", key, body)
+		require.NoError(t, err)
+		require.Equal(t, want, code, string(raw))
+		return raw
+	}
+	ledgerBefore := snapshotOwnedChannelPointLedger(t, db)
+	callsBefore, plannerBefore := calls.Load(), planningCalls.Load()
+	create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+	var created struct{ Conversation aiworkbench.Conversation }
+	require.NoError(t, json.Unmarshal(request("POST", workbenchChatBase, quote.CreateKey, create, http.StatusOK), &created))
+	require.True(t, created.Conversation.BusinessScope.TrialQuoteOnly)
+	path := workbenchChatBase + "/" + created.Conversation.ID
+	count := 5
+	selected.Parameters = exact.WithoutExecutionConstraints()
+	body, err := json.Marshal(workbenchMessageBody{Content: content, TaskSelection: &selected, PrepareProductContent: true, RequestedSellingPointsCount: &count})
+	require.NoError(t, err)
+	request("POST", path+"/messages", uuid.NewString(), string(body), http.StatusConflict)
+	wrong := strings.Replace(string(body), content, content+" Another request.", 1)
+	request("POST", path+"/messages", quote.MessageKey, wrong, http.StatusConflict)
+	request("POST", path+"/turns", uuid.NewString(), "{}", http.StatusConflict)
+	var plan struct {
+		ProposalID string
+		Proposal   workbenchProposalCard
+	}
+	type launchResult struct {
+		code int
+		raw  []byte
+		err  error
+	}
+	launches := make(chan launchResult, 2)
+	for range 2 {
+		go func() {
+			code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), `{"prepareIndependentQuote":true}`)
+			launches <- launchResult{code, raw, err}
+		}()
+	}
+	for range 2 {
+		launch := <-launches
+		require.NoError(t, launch.err)
+		require.Equal(t, http.StatusOK, launch.code, string(launch.raw))
+		var opened struct{ Conversation aiworkbench.Conversation }
+		require.NoError(t, json.Unmarshal(launch.raw, &opened))
+		require.Equal(t, created.Conversation.ID, opened.Conversation.ID)
+		require.EqualValues(t, 3, opened.Conversation.NextSequence)
+	}
+	raw := request("POST", path+"/messages", quote.MessageKey, string(body), http.StatusOK)
+	require.NoError(t, json.Unmarshal(raw, &plan))
+	require.NotEmpty(t, plan.ProposalID)
+	require.Equal(t, "quote_only", plan.Proposal.ContentVerificationState)
+	require.False(t, plan.Proposal.ExecutionAuthorized)
+	require.NotEmpty(t, plan.Proposal.MaximumMicropoints)
+	stored, err := app.store.GetProposal(ctx, scope, plan.ProposalID)
+	require.NoError(t, err)
+	method, err := aicapability.DecodeTextProfileSnapshot(stored.ExecutionModelProfile)
+	require.NoError(t, err)
+	require.Equal(t, governed.BailianBuyerCopyVerificationPolicy, method.Profile.AdapterPolicyVersion)
+	require.NotEmpty(t, method.EstimateApproval)
+	require.Positive(t, method.MaximumMicropoints)
+	require.EqualValues(t, 1, method.FrozenExecutionBudget.ModelCallsRemaining)
+	require.JSONEq(t, string(raw), string(request("POST", path+"/messages", quote.MessageKey, string(body), http.StatusOK)))
+	card := request("GET", path, "", "", http.StatusOK)
+	require.Contains(t, string(card), `"contentVerificationState":"quote_only"`)
+	require.Contains(t, string(card), `"contentVerificationConfirmationOnly":true`)
+	confirm := path + "/proposals/" + plan.ProposalID + "/confirm"
+	request("POST", confirm, uuid.NewString(), "", http.StatusConflict)
+	platform.IndependentContentQuote = nil
+	request("POST", path+"/messages", uuid.NewString(), string(body), http.StatusConflict)
+	request("POST", confirm, uuid.NewString(), "", http.StatusConflict)
+	request("POST", path+"/turns", uuid.NewString(), "{}", http.StatusConflict)
+	readAfter := request("GET", path, "", "", http.StatusOK)
+	require.Contains(t, string(readAfter), `"contentVerificationState":"unavailable"`)
+	require.Contains(t, string(readAfter), `"contentVerificationConfirmationOnly":true`)
+	require.Equal(t, callsBefore, calls.Load())
+	require.Equal(t, plannerBefore, planningCalls.Load())
+	require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
+	var rows int64
+	require.NoError(t, db.Table("ai_workbench.business_tasks").Where("conversation_id = ?", created.Conversation.ID).Count(&rows).Error)
+	require.Zero(t, rows)
 }

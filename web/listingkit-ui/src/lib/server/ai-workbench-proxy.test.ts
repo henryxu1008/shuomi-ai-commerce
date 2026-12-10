@@ -35,6 +35,19 @@ describe("AI Workbench BFF boundary", () => {
     expect(mapped.sourceMutation).toBe(true);
   });
 
+  it("forwards the independent quote preparation without accepting command or product overrides", async () => {
+    const make = (body: object) => new Request("http://localhost/api/workbench/chat/conversations", {
+      method: "POST", headers: {...scope, Origin:"http://localhost", "Content-Type":"application/json", "Idempotency-Key":id},
+      body: JSON.stringify(body),
+    });
+    const mapped = await buildWorkbenchUpstreamRequest(make({prepareIndependentQuote:true}), ["chat","conversations"], "server-token", "user-a");
+    expect(mapped).not.toBeInstanceOf(Response);
+    if (!(mapped instanceof Response)) expect(mapped.init.body).toBe('{"prepareIndependentQuote":true}');
+    const forged = await buildWorkbenchUpstreamRequest(make({prepareIndependentQuote:true, messageKey:id}), ["chat","conversations"], "server-token", "user-a");
+    expect(forged).toBeInstanceOf(Response);
+    if (forged instanceof Response) expect(forged.status).toBe(400);
+  });
+
   it("rejects a write after the expected enterprise changes", async () => {
     const request = new Request("http://localhost/api/workbench/chat/conversations", {
       method: "POST", headers: { ...scope, "X-Expected-Organization-ID": "org-a", Origin: "http://localhost", "Content-Type": "application/json", "Idempotency-Key": id }, body: "{}",
@@ -164,6 +177,17 @@ describe("AI Workbench BFF boundary", () => {
     const cardJSON = await card.json();
     expect(cardJSON.proposals[0]).toMatchObject({ contentVerificationState: "ready" });
     expect(cardJSON.proposals[0]).not.toHaveProperty("confirmationKey");
+    const independent = await buildWorkbenchBrowserResponse(Response.json({
+      ...upstream,
+      conversation:{ ...conversation, businessScope:{version:"workbench-scope-v1", kind:"general", trialQuoteOnly:true}},
+      contentVerificationConfirmationOnly:true,
+      proposals:[{...proposal, contentVerificationState:"quote_only", executionAuthorized:false, maximumMicropoints:"13258000"}],
+    }), "ai-conversation-read");
+    expect(independent.status).toBe(200);
+    const quotePage = await independent.json();
+    expect(quotePage.conversation.businessScope.trialQuoteOnly).toBe(true);
+    expect(quotePage.proposals[0]).toMatchObject({contentVerificationState:"quote_only", executionAuthorized:false, maximumMicropoints:"13258000"});
+    expect(quotePage.proposals[0]).not.toHaveProperty("confirmationKey");
     const filtered = await buildWorkbenchBrowserResponse(Response.json({ ...upstream, contentVerificationConfirmationOnly: true }), "ai-conversation-read");
     expect(filtered.status).toBe(200);
     expect(await filtered.json()).toMatchObject({ contentVerificationConfirmationOnly: true, proposals: [] });
