@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
-import { MarketLandingHeader } from "@/components/workbench/console/market-landing-header";
+import { ConsolePage } from "@/components/workbench/console/console-page";
 import landingStyles from "@/components/workbench/console/market-landing.module.css";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -65,57 +65,58 @@ export function SupplyOverview({ marketAvailable }: { marketAvailable: boolean }
     : "当前身份无权查看供应市场";
 
   return (
-    <section className={landingStyles.page} aria-labelledby="supply-market-home">
-      <MarketLandingHeader
-        id="supply-market-home"
-        label="供应市场"
-        title="发现优质货源，连接多元供货渠道"
-        description="浏览硕米自营、硕米优选和第三方货盘，按需选品、申请货盘对接或提交优选合作申请。"
-      />
-      <Card className={styles.flow}>
-        <ol aria-label="供应市场使用流程" role="list">
-          {steps.map((step, index) => (
-            <li key={step.title} data-market-tone={step.tone}>
-              <span className={styles.stepNumber} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-              <div>
-                <h2>{step.title}</h2>
-                <p>{step.detail}</p>
-              </div>
-            </li>
+    <ConsolePage
+      layout="overview"
+      breadcrumbs={[{ label: "供应市场" }]}
+      title="发现优质货源，连接多元供货渠道"
+      description="浏览硕米自营、硕米优选和第三方货盘，按需选品、申请货盘对接或提交优选合作申请。"
+    >
+      <div className={landingStyles.content}>
+        <Card className={styles.flow}>
+          <ol aria-label="供应市场使用流程" role="list">
+            {steps.map((step, index) => (
+              <li key={step.title} data-market-tone={step.tone}>
+                <span className={styles.stepNumber} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+                <div>
+                  <h2>{step.title}</h2>
+                  <p>{step.detail}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </Card>
+        {!ready ? <p className={styles.availability} role="status">{availability}</p> : null}
+        <nav className={styles.features} aria-label="供应市场入口">
+          {featureCards.map(feature => (
+            <Card key={feature.href} className={styles.feature} data-market-tone={feature.tone}>
+              <h2>{feature.title}</h2>
+              <p className={styles.copy}>{feature.description}</p>
+              <ul className={styles.topics} role="list">
+                {feature.topics.map(topic => <li key={topic}>{topic}</li>)}
+              </ul>
+              {ready ? (
+                <Button asChild>
+                  <Link href={feature.href} prefetch={false}>{feature.action}</Link>
+                </Button>
+              ) : null}
+            </Card>
           ))}
-        </ol>
-      </Card>
-      {!ready ? <p className={styles.availability} role="status">{availability}</p> : null}
-      <nav className={styles.features} aria-label="供应市场入口">
-        {featureCards.map(feature => (
-          <Card key={feature.href} className={styles.feature} data-market-tone={feature.tone}>
-            <h2>{feature.title}</h2>
-            <p className={styles.copy}>{feature.description}</p>
-            <ul className={styles.topics} role="list">
-              {feature.topics.map(topic => <li key={topic}>{topic}</li>)}
-            </ul>
-            {ready ? (
-              <Button asChild>
-                <Link href={feature.href} prefetch={false}>{feature.action}</Link>
-              </Button>
-            ) : null}
-          </Card>
-        ))}
-      </nav>
-      {ready && canReadApplicationOverview ? <Card className={styles.usage}>
-        <h2>优选申请概况</h2>
-        {summary.isPending ? <p role="status">正在读取申请概况</p>
-          : summary.isError ? <MarketReadError error={summary.error} retry={() => void summary.refetch()} />
-          : <dl className={styles.metrics}>{[
-            { label: "可申请商品", value: summary.data.eligibleProducts },
-            { label: "审核中", value: summary.data.reviewing },
-            { label: "需补充资料", value: summary.data.supplementRequired },
-            { label: "已通过", value: summary.data.approved },
-          ].map(item => <div key={item.label}>
-            <dt>{item.label}</dt>
-            <dd aria-label={`${item.label}数量`}>{item.value}</dd>
-          </div>)}</dl>}
-      </Card> : null}
-    </section>
+        </nav>
+        {ready && canReadApplicationOverview ? <Card className={styles.usage}>
+          <h2>优选申请概况</h2>
+          {summary.isPending ? <p role="status">正在读取申请概况</p>
+            : summary.isError ? <MarketReadError error={summary.error} retry={() => void summary.refetch()} />
+            : <dl className={styles.metrics}>{[
+              { label: "可申请商品", value: summary.data.eligibleProducts },
+              { label: "审核中", value: summary.data.reviewing },
+              { label: "需补充资料", value: summary.data.supplementRequired },
+              { label: "已通过", value: summary.data.approved },
+            ].map(item => <div key={item.label}>
+              <dt>{item.label}</dt>
+              <dd aria-label={`${item.label}数量`}>{item.value}</dd>
+            </div>)}</dl>}
+        </Card> : null}
+      </div>
+    </ConsolePage>
   );
 }
