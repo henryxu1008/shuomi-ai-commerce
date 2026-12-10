@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { encode } from "@auth/core/jwt";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { openThemeSettings, selectColorMode } from "./workbench-theme";
 import { commercialOverviewFixture } from "../src/test/fixtures/commercial-overview";
 import { commercialResourcesFixture } from "../src/test/fixtures/commercial-resources";
@@ -786,5 +786,59 @@ test.describe("workbench notification and store overlays", () => {
         await expect(groups).toBeFocused();
       });
     }
+  }
+});
+
+test("keeps store and data overview cards usable with the shared ecology layout", async ({ page }) => {
+  test.skip(
+    process.env.LISTINGKIT_DATA_SERVICES_ENABLED !== "true" ||
+    process.env.LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED !== "true" ||
+    process.env.LISTINGKIT_ECOSERVICES_ENABLED !== "true",
+    "Requires the isolated overview feature switches.",
+  );
+  await page.route("**/api/workbench/context", route => route.fulfill({ json: {
+    user: { id: userId }, homeOrganizationId: "org", effectiveOrganizationId: "org",
+    effectiveMemberId: "member", selectionRequired: false, storeObservationsAvailable: true,
+    organizations: [{ id: "org", name: "测试企业", roles: [], permissions: [
+      "workbench.store.read", "workbench.store.products.read", "workbench.store.orders.read",
+      "workbench.data-market.use", "workbench.collection.manage", "workbench.collection.read",
+      "workbench.data-api.manage",
+    ] }],
+  } }));
+  const cards = (scene: Locator) => scene.getByRole("link");
+  const rows = async (links: Locator) => new Set(await links.evaluateAll(nodes =>
+    nodes.map(node => Math.round(node.getBoundingClientRect().top))
+  )).size;
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/workbench/store-center");
+    const store = page.getByRole("region", { name: "核心业务入口" });
+    await expect(page.getByRole("heading", { name: "店铺中心", exact: true })).toBeVisible();
+    await expect(cards(store)).toHaveCount(3);
+    await expect.poll(() => rows(cards(store))).toBe(width === 1440 ? 1 : 3);
+    await expect(store.getByRole("link", { name: "进入采购管理" })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await store.getByRole("link", { name: "管理我的店铺", exact: true }).click();
+    await expect(page).toHaveURL(/\/workbench\/stores$/);
+    await page.goBack();
+    await expect(store.getByRole("link", { name: "管理我的店铺", exact: true })).toBeVisible();
+
+    await page.goto("/workbench/data");
+    const data = page.getByRole("navigation", { name: "数据服务主要入口" });
+    await expect(cards(data)).toHaveCount(2);
+    await expect.poll(() => rows(cards(data))).toBe(width === 1440 ? 1 : 2);
+    const api = page.getByRole("region", { name: "API 管理", exact: true });
+    await expect(api.getByRole("link", { name: "管理 API" })).toBeVisible();
+    await data.getByRole("link", { name: "查看我的数据", exact: true }).click();
+    await expect(page).toHaveURL(/\/workbench\/data\/mine$/);
+    await page.goBack();
+    await expect(data.getByRole("link", { name: "查看我的数据", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+    await page.goto("/workbench/services");
+    const services = page.getByRole("navigation", { name: "生态服务入口" });
+    await expect(cards(services)).toHaveCount(3);
+    await expect.poll(() => rows(cards(services))).toBe(width === 1440 ? 1 : 3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
 });

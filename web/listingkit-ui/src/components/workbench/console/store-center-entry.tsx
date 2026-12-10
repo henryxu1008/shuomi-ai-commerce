@@ -1,25 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { ClipboardList, Package, ShoppingCart, Store, Truck } from "lucide-react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { FulfillmentScope } from "@/lib/api/fulfillment";
 import { availableStoreCenterEntries, type StoreCenterEntryId } from "@/lib/workbench/console-navigation";
-import styles from "../data-services/data-services-overview.module.css";
 import { useFulfillmentEntryCapability } from "../fulfillment/fulfillment-navigation";
 import { ConsolePage, ConsoleState } from "./console-page";
 import overviewStyles from "./primary-overview.module.css";
-import storeStyles from "./store-center-entry.module.css";
+import styles from "./module-overview.module.css";
+import { OverviewGuide } from "./overview-guide";
 
 const entryDetails = {
-  stores: { icon: Store, description: "绑定和授权店铺，查看站点、服务与连接状态。", action: "管理我的店铺", topics: ["店铺授权", "服务状态"] },
-  listing: { icon: ClipboardList, description: "准备刊登资料、处理缺项，查看商品发布进度。", action: "进入刊登管理", topics: ["刊登准备", "资料补全"] },
-  products: { icon: Package, description: "查看平台商品、刊登状态、库存和最近同步结果。", action: "查看店铺商品", topics: ["刊登状态", "库存同步"] },
-  orders: { icon: Truck, description: "查看平台订单、物流和异常。", action: "进入订单履约", topics: ["订单记录", "物流跟踪"] },
-  purchase: { icon: ShoppingCart, description: "按订单需求安排采购，登记到货并跟进缺货。", action: "进入采购管理", topics: ["到货登记", "缺货跟进"] },
-} satisfies Record<StoreCenterEntryId, { icon: typeof Store; description: string; action: string; topics: readonly string[] }>;
+  stores: { description: "绑定和授权店铺，查看站点、服务与连接状态。", action: "管理我的店铺" },
+  listing: { description: "准备刊登资料、处理缺项，查看商品发布进度。", action: "进入刊登管理" },
+  products: { description: "查看平台商品、刊登状态、库存和最近同步结果。", action: "查看店铺商品" },
+  orders: { description: "查看平台订单、物流和异常。", action: "进入订单履约" },
+  purchase: { description: "按订单需求安排采购，登记到货并跟进缺货。", action: "进入采购管理" },
+} satisfies Record<StoreCenterEntryId, { description: string; action: string }>;
 
 const steps = [
   { title: "绑定店铺", description: "选择平台和站点，完成店铺授权。" },
@@ -66,27 +65,23 @@ function StoreCenterContent({ fulfillment, ...access }: StoreCenterContentProps 
 
   return (
     <ConsolePage
-      className={`${styles.page} ${overviewStyles.alignedPage} ${storeStyles.page}`}
+      className={`${overviewStyles.alignedPage} ${styles.page}`}
       breadcrumbs={[{ label: "店铺中心" }]}
-      title="统一管理店铺、刊登、商品与订单"
+      title="店铺中心"
       description="从店铺授权、商品刊登到订单处理，集中办理日常店铺业务。"
     >
-      <div className={storeStyles.content}>
-        <section className={styles.flow} aria-labelledby="store-center-entries">
-          <h2 className={`${styles.flowHeading} ${storeStyles.heading}`} id="store-center-entries">核心业务入口</h2>
+      <div className={styles.content}>
+        <section aria-labelledby="store-center-entries">
+          <h2 className="sr-only" id="store-center-entries">核心业务入口</h2>
           {entries.length ? (
-            <div className={storeStyles.entries}>
+            <div className={styles.entries} data-layout="store">
               {entries.map(({ id, label, href }) => {
-                const { icon: Icon, description, action, topics } = entryDetails[id];
+                const { description, action } = entryDetails[id];
                 return (
-                  <Card key={id} className={`${styles.entry} ${storeStyles.entry}`}>
-                    <span className={storeStyles.icon}><Icon size={21} aria-hidden="true" /></span>
+                  <Card key={id} className={styles.entry}>
                     <h3>{label}</h3>
-                    <p className={styles.description}>{id === "orders" && fulfillmentAvailable ? "处理订单需求，跟进采购、装箱和发货准备。" : description}</p>
-                    <ul className={storeStyles.topics} role="list">
-                      {topics.map(topic => <li key={topic}>{topic}</li>)}
-                    </ul>
-                    <Button asChild className={storeStyles.action}>
+                    <p>{id === "orders" && fulfillmentAvailable ? "处理订单需求，跟进采购、装箱和发货准备。" : description}</p>
+                    <Button asChild variant="outline">
                       <Link href={href} prefetch={false}>{action}</Link>
                     </Button>
                   </Card>
@@ -106,37 +101,23 @@ function StoreCenterContent({ fulfillment, ...access }: StoreCenterContentProps 
           )}
         </section>
 
-        <section className={styles.flow} aria-labelledby="store-center-flow">
-          <h2 className={`${styles.flowHeading} ${storeStyles.heading}`} id="store-center-flow">店铺业务如何流转</h2>
-          <ol className={`${styles.steps} ${storeStyles.steps}`} role="list">
-            {steps.map(({ title, description }, index) => (
-              <li key={title}>
-                <Card className={`${styles.step} ${storeStyles.step}`}>
-                  <span className={storeStyles.stepNumber} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-                  <h3>{title}</h3>
-                  <p>{description}</p>
-                </Card>
-              </li>
-            ))}
-          </ol>
-        </section>
+        <OverviewGuide
+          headingId="store-center-flow"
+          title="店铺业务如何流转"
+          description="从店铺授权、商品刊登到订单处理，按顺序了解各环节。"
+          steps={steps}
+          layout="store"
+        />
 
-        <div className={`${styles.notes} ${storeStyles.notes}`}>
-          <Card className={`${styles.note} ${storeStyles.note}`}>
+        <div className={styles.notes}>
+          <Card className={styles.note}>
             <h2>店铺业务如何协同</h2>
-            <p className={styles.description}>企业可用的入口取决于开通情况和成员权限。</p>
-            <dl>
-              <div><dt>店铺运营</dt><dd>维护店铺授权、刊登资料及商品状态</dd></div>
-              <div><dt>采购与仓库</dt><dd>按订单需求跟进到货、装箱与发货准备</dd></div>
-            </dl>
+            <p>从「我的店铺」管理授权，从「刊登管理」准备并发布商品，在「店铺商品」查看同步和库存。</p>
+            <p>在「订单履约」查看订单和物流。开通相应服务后，可进入「采购管理」跟进到货和缺货。</p>
           </Card>
-          <Card className={`${styles.note} ${storeStyles.note}`}>
+          <Card className={styles.note}>
             <h2>经营分析与 AI 任务</h2>
-            <p className={styles.description}>需要分析经营表现或优化商品时，可进入对应页面。</p>
-            <dl>
-              <div><dt>运营驾驶舱</dt><dd>查看经营数据与预警</dd></div>
-              <div><dt>AI 工作台</dt><dd>处理商品优化与运营任务</dd></div>
-            </dl>
+            <p>在「运营驾驶舱」查看经营数据与预警，在「AI 工作台」处理商品优化与运营任务。</p>
           </Card>
         </div>
       </div>
