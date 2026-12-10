@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -17,7 +16,6 @@ import (
 	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
@@ -391,17 +389,16 @@ func (s *Store) conflict(ctx context.Context, tx *gorm.DB, cmd d.Command, cause 
 
 // GrantSQL is consumed only by explicit schema installation; never startup.
 func GrantSQL(role string, writer bool) string {
-	identifier := pgx.Identifier{role}.Sanitize()
-	var readerSQL strings.Builder
-	for _, grant := range RuntimeReadTableGrants() {
-		readerSQL.WriteString(grant.SQL(role))
-		readerSQL.WriteByte(';')
-	}
-	q := readerSQL.String()
+	grants := RuntimeReadTableGrants()
 	if writer {
-		q += fmt.Sprintf("GRANT INSERT ON public.ai_route_config_revisions TO %s;GRANT INSERT,UPDATE ON public.ai_route_config_current,public.ai_route_config_options TO %s;", identifier, identifier)
+		grants = RuntimeWriteTableGrants()
 	}
-	return q
+	var sql strings.Builder
+	for _, grant := range grants {
+		sql.WriteString(grant.SQL(role))
+		sql.WriteByte(';')
+	}
+	return sql.String()
 }
 
 var _ d.Repository = (*Store)(nil)

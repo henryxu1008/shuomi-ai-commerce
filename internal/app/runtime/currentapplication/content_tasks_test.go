@@ -55,3 +55,27 @@ func TestContentTasksCoexistWithFullProductAgent(t *testing.T) {
 	c.ProductAgent.ContentTextPolicies = nil
 	require.Error(t, c.validate(), "content Chat requires its own content consumer")
 }
+
+func TestContentConfigurationOnlyRequiresScopedContentProfile(t *testing.T) {
+	valid := contentTasksConfig(t)
+	valid.ProductAgent.ContentConfigurationOnly = true
+	require.NoError(t, valid.validate())
+
+	for name, change := range map[string]func(*Config){
+		"agent disabled":       func(c *Config) { c.ProductAgent.Enabled = false },
+		"not content-only":     func(c *Config) { c.ProductAgent.ContentOnly = false },
+		"conversation only":    func(c *Config) { c.AIWorkbench.ConversationOnly = true },
+		"no Workbench":         func(c *Config) { c.AIWorkbench = nil },
+		"different enterprise": func(c *Config) { c.AIWorkbench.AllowedOrganizationIDs = []string{"another"} },
+		"multiple enterprises": func(c *Config) { c.ProductAgent.AllowedOrganizationIDs = []string{"org", "another"} },
+		"image consumer":       func(c *Config) { c.ImageAgent = &ImageAgentConfig{} },
+		"private consumer":     func(c *Config) { c.AgentCustomizationDatabase = &DatabaseConfig{} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := contentTasksConfig(t)
+			cfg.ProductAgent.ContentConfigurationOnly = true
+			change(cfg)
+			require.ErrorContains(t, cfg.ProductAgent.validate(cfg), "content configuration scope")
+		})
+	}
+}
