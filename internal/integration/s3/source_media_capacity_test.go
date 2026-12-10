@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,15 +15,17 @@ import (
 const trialDeploymentID = "d7b806bb-6f4f-47be-999c-99f027252244"
 
 func TestSourceMediaMinIORequiresAuthenticatedPinnedDeployment(t *testing.T) {
+	useSingleMinIOFixtureAttempt(t)
 	for _, scenario := range []string{"correct", "empty", "different", "forbidden", "redirect"} {
 		t.Run(scenario, func(t *testing.T) {
-			redirected := 0
+			var requests, redirected atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/redirected" {
-					redirected++
+					redirected.Add(1)
 					w.WriteHeader(500)
 					return
 				}
+				requests.Add(1)
 				require.Equal(t, http.MethodGet, r.Method)
 				require.Equal(t, "/minio/admin/v3/info", r.URL.Path)
 				require.True(t, strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 "))
@@ -46,10 +49,11 @@ func TestSourceMediaMinIORequiresAuthenticatedPinnedDeployment(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			ns, err := ResolveSourceMediaCapacityNamespace(ctx, c, "source-media-trial", "aws", true, trialDeploymentID)
+			require.EqualValues(t, 1, requests.Load(), "the resolver must read the fixture response")
 			if scenario != "correct" {
 				require.Error(t, err)
 				require.Empty(t, ns)
-				require.Zero(t, redirected)
+				require.Zero(t, redirected.Load())
 				return
 			}
 			require.NoError(t, err)
@@ -91,7 +95,12 @@ func TestSourceMediaMinIOCannotUseAnAnonymousIdentityResponse(t *testing.T) {
 }
 
 func TestMinIOInfoRejectsChunkedValidJSONWithOversizedTail(t *testing.T) {
+	useSingleMinIOFixtureAttempt(t)
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		require.Equal(t, "/minio/admin/v3/info", r.URL.Path)
+		require.True(t, strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 "))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush() // No Content-Length: a single JSON Decode is insufficient.
@@ -100,5 +109,6 @@ func TestMinIOInfoRejectsChunkedValidJSONWithOversizedTail(t *testing.T) {
 	}))
 	defer server.Close()
 	_, err := ResolveSourceMediaCapacityNamespace(context.Background(), ClientConfig{Endpoint: server.URL, Region: "us-east-1", UsePathStyle: true, AccessKeyID: "fixture", SecretAccessKey: "fixture"}, "source-media-trial", "aws", true, trialDeploymentID)
+	require.EqualValues(t, 1, requests.Load(), "the resolver must read the fixture response")
 	require.Error(t, err, "oversized full response must fail even when its first JSON value is valid")
 }

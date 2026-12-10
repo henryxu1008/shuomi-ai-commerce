@@ -17,7 +17,7 @@ import (
 )
 
 func TestManagedCompatiblePublicationStopAndReplace(t *testing.T) {
-	db, repo := fixture(t)
+	db, repo := clusterFixture(t)
 	ctx := context.Background()
 	require.NoError(t, db.Exec(`DO $$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='product_agent_runtime') THEN CREATE ROLE product_agent_runtime NOLOGIN; END IF;

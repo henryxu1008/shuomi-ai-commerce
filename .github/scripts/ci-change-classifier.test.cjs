@@ -321,13 +321,28 @@ test("capture classification output reaches its isolated job and required gate",
 });
 
 test("frontend uses the pinned browser image and rejects a Playwright version mismatch", (t) => {
-  const { workflow } = requiredGate();
-  const frontend = workflow.slice(workflow.indexOf("\n  frontend:\n"), workflow.indexOf("\n  capture-extension:\n"));
+  const { workflow, required } = requiredGate();
+  const frontendStart = workflow.indexOf("\n  frontend:\n");
+  const vitestStart = workflow.indexOf("\n  frontend-vitest:\n");
+  assert.ok(frontendStart >= 0 && vitestStart > frontendStart);
+  const frontend = workflow.slice(frontendStart, vitestStart);
+  const vitest = workflow.slice(vitestStart, workflow.indexOf("\n  capture-extension:\n"));
+  for (const job of [frontend, vitest]) {
+    assert.match(job, /^    needs: changes$/m);
+    assert.match(job, /needs\.changes\.outputs\.frontend == 'true'/);
+  }
+  assert.match(vitest, /^    runs-on: ubuntu-latest$/m);
+  assert.doesNotMatch(vitest, /^    container:/m);
+  assert.match(vitest, /^    defaults: \*frontend-defaults$/m);
+  assert.match(vitest, /^        run: pnpm test$/m);
+  assert.doesNotMatch(frontend, /^        run: pnpm test$/m);
+  assert.match(required, /^      - frontend-vitest$/m);
+  assert.match(required, /^          FRONTEND_VITEST_RESULT: \$\{\{ needs\.frontend-vitest\.result \}\}$/m);
   const image = frontend.match(/image: mcr\.microsoft\.com\/playwright:v([\d.]+)-noble@sha256:[0-9a-f]{64}\n/);
   const ui = require("../../web/listingkit-ui/package.json");
   assert.equal(image?.[1], ui.devDependencies["@playwright/test"]);
   assert.doesNotMatch(frontend, /playwright install/);
-  for (const command of ["pnpm install --frozen-lockfile", "pnpm lint", "pnpm typecheck", "pnpm test", "pnpm test:e2e", "pnpm build"]) {
+  for (const command of ["pnpm install --frozen-lockfile", "pnpm lint", "pnpm typecheck", "pnpm test:e2e", "pnpm build"]) {
     assert.ok(frontend.includes(`run: ${command}\n`), command);
   }
 
@@ -361,7 +376,9 @@ const conditionalOutputs = {
   ISOLATED_RUNTIME: "isolated_runtime",
   RELEASE: "release_authority",
   BACKEND: "backend",
+  BACKEND_RACE: "backend",
   FRONTEND: "frontend",
+  FRONTEND_VITEST: "frontend",
   CAPTURE_EXTENSION: "capture_extension",
   CODE_HEALTH: "code_health",
 };
@@ -422,6 +439,21 @@ test("the actual main push gate keeps all existing push jobs required", () => {
       assert.notEqual(runShell(script, { ...env, [`${job}_RESULT`]: "skipped" }).status, 0, job);
     }
   }
+});
+
+test("backend caches only the pinned lint binary and always runs dependency boundary lint", () => {
+  const { workflow } = requiredGate();
+  const backend = workflow.slice(workflow.indexOf("\n  backend:\n"), workflow.indexOf("\n  backend-race:\n"));
+  assert.match(backend, /- name: Set up Go\n        id: backend-go\n        uses: actions\/setup-go@v5/);
+  const cache = backend.match(/- name: Cache golangci-lint binary\n([\s\S]+?)\n\n/);
+  assert.ok(cache);
+  assert.match(cache[1], /^        id: golangci-lint-cache$/m);
+  assert.match(cache[1], /^        uses: actions\/cache@[0-9a-f]{40}(?: .*)?$/m);
+  assert.match(cache[1], /^          path: \$\{\{ runner\.temp \}\}\/bin\/golangci-lint$/m);
+  assert.match(cache[1], /^          key: golangci-lint-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ steps\.backend-go\.outputs\.go-version \}\}-\$\{\{ hashFiles\('tools\/go\.mod', 'tools\/go\.sum'\) \}\}$/m);
+  assert.doesNotMatch(cache[1], /restore-keys:/);
+  assert.match(backend, /- name: Install golangci-lint\n        if: steps\.golangci-lint-cache\.outputs\.cache-hit != 'true'\n        env:\n          GOBIN: \$\{\{ runner\.temp \}\}\/bin\n        run: go -C tools install github\.com\/golangci\/golangci-lint\/cmd\/golangci-lint/);
+  assert.match(backend, /- name: Run dependency boundary lint\n        run: \$\{\{ runner\.temp \}\}\/bin\/golangci-lint run --config \.golangci\.yml --enable-only depguard \.\/\.\.\.\n\n/);
 });
 
 test("the actual backend step runs all packages on push and leaves only the architecture subtree out of PR backend tests", () => {

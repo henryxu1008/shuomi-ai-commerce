@@ -119,7 +119,7 @@ func TestAutomaticFXKnownStaleSnapshotAllowsNewAttemptKey(t *testing.T) {
 }
 
 func TestAutomaticFXStaleCASAfterLockIsProvenUncommitted(t *testing.T) {
-	db, repo := fixture(t)
+	db, repo := clusterFixture(t)
 	ctx := context.Background()
 	now, day, previous := syntheticFXClock()
 	service := &d.PlatformPricesService{Repository: repo, Now: func() time.Time { return now }}
@@ -188,7 +188,7 @@ func TestAutomaticFXLateCommitCannotResolveExpiredTariff(t *testing.T) {
 }
 
 func TestAutomaticFXMustNotCommitAfterItsExpiryWhileWaitingOnCAS(t *testing.T) {
-	db, repo := fixture(t)
+	db, repo := clusterFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
 	day := now.In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("2006-01-02")

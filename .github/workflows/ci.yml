@@ -154,12 +154,21 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Go
+        id: backend-go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
 
+      - name: Cache golangci-lint binary
+        id: golangci-lint-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bin/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.backend-go.outputs.go-version }}-${{ hashFiles('tools/go.mod', 'tools/go.sum') }}
+
       - name: Install golangci-lint
+        if: steps.golangci-lint-cache.outputs.cache-hit != 'true'
         env:
           GOBIN: ${{ runner.temp }}/bin
         run: go -C tools install github.com/golangci/golangci-lint/cmd/golangci-lint
@@ -167,7 +176,8 @@ jobs:
       - name: Run dependency boundary lint
         run: ${{ runner.temp }}/bin/golangci-lint run --config .golangci.yml --enable-only depguard ./...
 
-      - name: Enable public Docker Hub cache for test fixtures
+      - &test-fixture-docker-mirror
+        name: Enable public Docker Hub cache for test fixtures
         run: |
           set -euo pipefail
           # Preserve the official fixture images and avoid exposing deployment
@@ -204,6 +214,33 @@ jobs:
       - name: Verify RUN-1 effective PostgreSQL permission matrix
         run: go test -tags integration ./internal/app/httpapi -run '^TestCurrentApplicationPermissionInventoryPostgres$' -count=1 -v
 
+      - name: Build runtime and schema commands
+        run: |
+          go build ./cmd/current-application
+          go build ./cmd/browser-kernel-schema-init
+
+  backend-race:
+    name: Backend Race Checks
+    needs: changes
+    if: ${{ github.event_name == 'push' || needs.changes.outputs.backend == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          # Give race builds their own cache key. An exact ordinary Go cache
+          # hit would prevent setup-go from saving new race build artifacts.
+          cache-dependency-path: |
+            go.mod
+            go.sum
+
+      - *test-fixture-docker-mirror
+
       - name: Verify commercial reads stay bound to public PostgreSQL facts
         run: go test -race -tags integration ./internal/app/httpapi -run '^TestCommercialReadVerifiedPublicSchemaPostgres$' -count=1 -v
 
@@ -223,11 +260,6 @@ jobs:
         run: |
           go test -race ./internal/listingadmin -count=1
 
-      - name: Build runtime and schema commands
-        run: |
-          go build ./cmd/current-application
-          go build ./cmd/browser-kernel-schema-init
-
   frontend:
     name: Frontend Checks
     needs: changes
@@ -236,27 +268,31 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.62.1-noble@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
       options: --user 1001
-    defaults:
+    defaults: &frontend-defaults
       run:
         working-directory: web/listingkit-ui
     steps:
-      - name: Checkout repository
+      - &frontend-checkout
+        name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up pnpm
+      - &frontend-pnpm
+        name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
           package_json_file: web/listingkit-ui/package.json
           run_install: false
 
-      - name: Set up Node.js
+      - &frontend-node
+        name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
           cache-dependency-path: web/listingkit-ui/pnpm-lock.yaml
 
-      - name: Install dependencies
+      - &frontend-install
+        name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Verify preinstalled Playwright Chromium
@@ -287,14 +323,34 @@ jobs:
       - name: Run typecheck
         run: pnpm typecheck
 
-      - name: Run tests
-        run: pnpm test
-
       - name: Run browser and accessibility tests
         run: pnpm test:e2e
 
       - name: Build frontend
         run: pnpm build
+
+  frontend-vitest:
+    name: Frontend Vitest
+    needs: changes
+    if: ${{ github.event_name == 'push' || needs.changes.outputs.frontend == 'true' }}
+    runs-on: ubuntu-latest
+    defaults: *frontend-defaults
+    steps:
+      - *frontend-checkout
+      - *frontend-pnpm
+      - *frontend-node
+      - *frontend-install
+
+      - name: Verify Node.js version
+        run: |
+          node <<'NODE'
+          if (process.versions.node.split(".")[0] !== process.env.NODE_VERSION) {
+            throw new Error(`Expected Node ${process.env.NODE_VERSION}, got ${process.version}`);
+          }
+          NODE
+
+      - name: Run tests
+        run: pnpm test
 
   capture-extension:
     name: Product Capture Extension Checks
@@ -388,7 +444,9 @@ jobs:
       - isolated-runtime-contracts
       - release-authority
       - backend
+      - backend-race
       - frontend
+      - frontend-vitest
       - capture-extension
       - code-health
     if: ${{ always() }}
@@ -405,9 +463,13 @@ jobs:
           RELEASE_RESULT: ${{ needs.release-authority.result }}
           RELEASE_SELECTED: ${{ needs.changes.outputs.release_authority }}
           BACKEND_RESULT: ${{ needs.backend.result }}
+          BACKEND_RACE_RESULT: ${{ needs.backend-race.result }}
+          BACKEND_RACE_SELECTED: ${{ needs.changes.outputs.backend }}
           BACKEND_SELECTED: ${{ needs.changes.outputs.backend }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
           FRONTEND_SELECTED: ${{ needs.changes.outputs.frontend }}
+          FRONTEND_VITEST_RESULT: ${{ needs.frontend-vitest.result }}
+          FRONTEND_VITEST_SELECTED: ${{ needs.changes.outputs.frontend }}
           CAPTURE_EXTENSION_RESULT: ${{ needs.capture-extension.result }}
           CAPTURE_EXTENSION_SELECTED: ${{ needs.changes.outputs.capture_extension }}
           CI_EVENT: ${{ github.event_name }}
@@ -466,7 +528,9 @@ jobs:
           fi
           require_classified "release authority" "$RELEASE_SELECTED" "$RELEASE_RESULT"
           require_classified "backend" "$BACKEND_SELECTED" "$BACKEND_RESULT"
+          require_classified "backend race" "$BACKEND_RACE_SELECTED" "$BACKEND_RACE_RESULT"
           require_classified "frontend" "$FRONTEND_SELECTED" "$FRONTEND_RESULT"
+          require_classified "frontend Vitest" "$FRONTEND_VITEST_SELECTED" "$FRONTEND_VITEST_RESULT"
           require_classified "capture extension" "$CAPTURE_EXTENSION_SELECTED" "$CAPTURE_EXTENSION_RESULT"
           require_classified "code health" "$CODE_HEALTH_SELECTED" "$CODE_HEALTH_RESULT"
 
@@ -479,7 +543,9 @@ jobs:
       - isolated-runtime-contracts
       - release-authority
       - backend
+      - backend-race
       - frontend
+      - frontend-vitest
       - capture-extension
       - code-health
       - required-gate
@@ -494,7 +560,9 @@ jobs:
       ISOLATED_RUNTIME_RESULT: ${{ needs.isolated-runtime-contracts.result }}
       RELEASE_AUTHORITY_RESULT: ${{ needs.release-authority.result }}
       BACKEND_RESULT: ${{ needs.backend.result }}
+      BACKEND_RACE_RESULT: ${{ needs.backend-race.result }}
       FRONTEND_RESULT: ${{ needs.frontend.result }}
+      FRONTEND_VITEST_RESULT: ${{ needs.frontend-vitest.result }}
       CAPTURE_EXTENSION_RESULT: ${{ needs.capture-extension.result }}
       CODE_HEALTH_RESULT: ${{ needs.code-health.result }}
       REQUIRED_GATE_RESULT: ${{ needs.required-gate.result }}
@@ -547,7 +615,9 @@ jobs:
               f"> Isolated Runtime：`{os.environ.get('ISOLATED_RUNTIME_RESULT', 'unknown')}`",
               f"> Release Authority：`{os.environ.get('RELEASE_AUTHORITY_RESULT', 'unknown')}`",
               f"> Backend：`{backend}`",
+              f"> Backend Race：`{os.environ.get('BACKEND_RACE_RESULT', 'unknown')}`",
               f"> Frontend：`{frontend}`",
+              f"> Frontend Vitest：`{os.environ.get('FRONTEND_VITEST_RESULT', 'unknown')}`",
               f"> Product Capture Extension：`{os.environ.get('CAPTURE_EXTENSION_RESULT', 'unknown')}`",
               f"> Code Health：`{code_health}`",
               f"> Required CI Gate：`{required_gate}`",

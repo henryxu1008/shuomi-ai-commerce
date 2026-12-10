@@ -10,15 +10,12 @@ import (
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -279,54 +276,6 @@ func TestCredentialDisabledAfterProjectionBeforeCommitFailsCurrentClosed(t *test
 	require.ErrorIs(t, e, d.ErrNeedsConfiguration)
 }
 
-func fixture(t *testing.T) (*gorm.DB, *Store) {
-	t.Helper()
-	dsn := os.Getenv("ISSUE830_TEST_DSN")
-	if dsn == "" {
-		if os.Getenv("CI") == "" {
-			t.Skip("requires task-isolated PostgreSQL ISSUE830_TEST_DSN; CI uses an owned testcontainer")
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		container, e := tcpostgres.Run(ctx, "postgres:16-alpine", tcpostgres.WithDatabase("postgres"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("fixture830"), tcpostgres.BasicWaitStrategies())
-		require.NoError(t, e)
-		t.Cleanup(func() { require.NoError(t, container.Terminate(context.Background())) })
-		dsn, e = container.ConnectionString(ctx, "sslmode=disable")
-		require.NoError(t, e)
-	}
-	u, e := url.Parse(dsn)
-	require.NoError(t, e)
-	if u.Hostname() == "localhost" {
-		u.Host = "127.0.0.1:" + u.Port()
-		dsn = u.String()
-	}
-	require.Equal(t, "127.0.0.1", u.Hostname())
-	root, e := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	require.NoError(t, e)
-	name := "route830_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	require.NoError(t, root.Exec("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='product_agent_owner') THEN CREATE ROLE product_agent_owner NOLOGIN; END IF; END $$").Error)
-	require.NoError(t, root.Exec("CREATE DATABASE "+name+" OWNER product_agent_owner").Error)
-	u.Path = "/" + name
-	db, e := gorm.Open(postgres.Open(u.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	require.NoError(t, e)
-	t.Cleanup(func() {
-		r, _ := db.DB()
-		_ = r.Close()
-		_ = root.Exec("DROP DATABASE " + name + " WITH (FORCE)").Error
-		r, _ = root.DB()
-		_ = r.Close()
-	})
-	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-		if e := tx.Exec("SET LOCAL ROLE product_agent_owner").Error; e != nil {
-			return e
-		}
-		return channelstore.EnsureSchema(context.Background(), tx)
-	}))
-	require.NoError(t, InstallSchema(context.Background(), db))
-	s, e := New(db)
-	require.NoError(t, e)
-	return db, s
-}
 func command(scope d.Scope, key, expected string) d.Command {
 	return d.Command{Scope: scope, ActorID: "maintainer", Key: key, Fingerprint: key, Input: d.Input{ExpectedRevision: expected}}
 }
@@ -449,7 +398,7 @@ func TestConcurrentSameKeyRecoversOneReceipt(t *testing.T) {
 }
 
 func TestRestrictedWriterPublicationRotationRollbackAndLostResponse(t *testing.T) {
-	db, _ := fixture(t)
+	db, _ := clusterFixture(t)
 	ctx := context.Background()
 	scope := d.Scope{OrganizationID: "org-a", Capability: d.ImageCapability}
 	owner := testConnectionOwner(db)

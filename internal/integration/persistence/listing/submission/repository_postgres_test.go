@@ -15,7 +15,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
-	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -26,7 +25,7 @@ import (
 func TestRepositoryPostgresMutationLockTime(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionPostgres(t, ctx)
 	require.NoError(t, InstallSchema(db))
 	for _, name := range []string{"complete expired attempt lock", "complete expired fence lock", "complete after renewal", "mark unknown after renewal", "resolve unknown", "expire"} {
 		t.Run(name, func(t *testing.T) {
@@ -127,7 +126,7 @@ func TestRepositoryPostgresMutationLockTime(t *testing.T) {
 func TestRepositoryPostgresExecutionContract(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionTestDatabase(t, ctx)
 	require.NoError(t, InstallSchema(db))
 
 	t.Run("first acquisition returns the only permit and replay is read only", func(t *testing.T) {
@@ -1312,7 +1311,7 @@ $$`).Error)
 func TestNewRepositoryRejectsPostgresSchemaDrift(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionTestDatabase(t, ctx)
 
 	mutations := []struct {
 		name       string
@@ -1584,7 +1583,7 @@ func TestNewRepositoryRejectsPostgresSchemaDrift(t *testing.T) {
 func TestRepositoryPostgresExecutionInheritance(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionTestDatabase(t, ctx)
 	t.Run("descendant duplicate bypasses an active fence", func(t *testing.T) {
 		reinstallExecutionSchema(t, db)
 		now := time.Date(2026, 9, 10, 0, 0, 0, 0, time.UTC)
@@ -1660,7 +1659,7 @@ func TestRepositoryPostgresExecutionInheritance(t *testing.T) {
 func TestRepositoryPostgresExecutionDatabaseAdmission(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionPostgres(t, ctx)
 	t.Run("ordinary role loses visibility and writes without RLS policy", func(t *testing.T) {
 		reinstallExecutionSchema(t, db)
 		kernel := executionKernel(t, db, time.Now)
@@ -1731,7 +1730,7 @@ func TestRepositoryPostgresExecutionDatabaseAdmission(t *testing.T) {
 func TestRepositoryPostgresExecutionRewriteRules(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionTestDatabase(t, ctx)
 
 	t.Run("redirected insert can acknowledge a missing fence", func(t *testing.T) {
 		reinstallExecutionSchema(t, db)
@@ -1771,7 +1770,7 @@ func TestRepositoryPostgresExecutionRewriteRules(t *testing.T) {
 func TestRepositoryPostgresExecutionCollations(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionTestDatabase(t, ctx)
 	require.NoError(t, db.Exec("CREATE COLLATION public.execution_case_insensitive (provider = icu, locale = 'und-u-ks-level2', deterministic = false)").Error)
 	require.NoError(t, db.Exec("CREATE COLLATION public.execution_deterministic (provider = icu, locale = 'und-u-ks-level2', deterministic = true)").Error)
 	var equal bool
@@ -1827,7 +1826,7 @@ func TestRepositoryPostgresExecutionCollations(t *testing.T) {
 func TestVerifyColumnsRejectsGeneratedAttributes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionTestDatabase(t, ctx)
 	const table = "listing_submission_generated_column_probe"
 	require.NoError(t, db.Exec("CREATE TABLE public."+table+" (source BIGINT NOT NULL, computed BIGINT GENERATED ALWAYS AS (source + 1) STORED)").Error)
 	t.Cleanup(func() { _ = db.Exec("DROP TABLE IF EXISTS public." + table).Error })
@@ -1922,27 +1921,6 @@ func reinstallExecutionSchema(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	require.NoError(t, db.Exec("DROP TABLE IF EXISTS public."+TargetFenceTable+", public."+AttemptTable+" CASCADE").Error)
 	require.NoError(t, InstallSchema(db))
-}
-
-func openExecutionPostgres(t *testing.T, ctx context.Context) (*gorm.DB, interface{ Close() error }) {
-	t.Helper()
-	container, err := tcpostgres.Run(ctx, "postgres:16-alpine",
-		tcpostgres.WithDatabase("submission_kernel"),
-		tcpostgres.WithUsername("submission_kernel"),
-		tcpostgres.WithPassword("submission_kernel"),
-		tcpostgres.BasicWaitStrategies(),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
-	dsn, err := container.ConnectionString(ctx, "sslmode=disable")
-	require.NoError(t, err)
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	require.NoError(t, err)
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(8)
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	return db, sqlDB
 }
 
 func init() {

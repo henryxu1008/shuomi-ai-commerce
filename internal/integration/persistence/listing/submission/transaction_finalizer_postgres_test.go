@@ -12,7 +12,7 @@ import (
 func TestTransactionFinalizerParticipatesInOuterCommitAndCannotIssueSendPermit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	db, _ := openExecutionPostgres(t, ctx)
+	db := openExecutionTestDatabase(t, ctx)
 	require.NoError(t, InstallSchema(db))
 	repository, err := NewRepository(db)
 	require.NoError(t, err)
