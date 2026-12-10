@@ -640,6 +640,14 @@ it("preserves a valid acquisition context across conversation view links", () =>
 it.each(["new", "recent", "saved", "archived"] as const)("provides all conversation views from %s", mode => {
   fixture.request.mockImplementation(async ({ route }) => route === "conversation-list" ? {conversations:[],next:""} : route === "scope-options" ? scopeOptions : Promise.reject(new AIWorkbenchError("INVALID_REQUEST")));
   render(<QueryClientProvider client={client}><ChatPage mode={mode} /></QueryClientProvider>);
+  const title = { new: "硕米Chat", recent: "最近会话", saved: "收藏会话", archived: "归档会话" }[mode];
+  expect(screen.getByRole("heading", {level: 1, name: title})).toBeVisible();
+  const breadcrumb = within(screen.getByRole("navigation", {name: "面包屑"}));
+  if (mode !== "new") {
+    expect(breadcrumb.getByRole("link", {name: "硕米Chat"})).toHaveAttribute("href", "/workbench/ai/chat");
+    expect(breadcrumb.getByText(title)).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("heading", {level: 2, name: title})).not.toBeInTheDocument();
+  }
   const nav = screen.getByRole("navigation", {name:"会话视图"});
   for (const [view,label] of [["new","新建会话"],["recent","最近会话"],["saved","收藏会话"],["archived","归档会话"]]) {
     const link=within(nav).getByRole("link",{name:label});
@@ -1418,6 +1426,7 @@ it("confirms a content proposal without exposing internal execution units",async
 it.each([
   ["ready", "本次试用已核对，等待确认执行。"],
   ["unavailable", "本次试用暂不能执行，已有方案仍可查看。"],
+  ["quote_only", "已保存最高扣费，等待单独确认。"],
 ] as const)("shows private verification as %s without a regular confirmation button", async (contentVerificationState, label) => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   sessionStorage.setItem(`ai-workbench:confirm:user-a:org-a:${conversationId}`, JSON.stringify({
@@ -1436,6 +1445,33 @@ it.each([
   expect(screen.queryByText(/提案的执行配置已变化/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", {name: "确认并创建任务"})).not.toBeInTheDocument();
   expect(screen.queryByRole("button", {name: "核对原确认请求"})).not.toBeInTheDocument();
+});
+
+it("submits an approved quote once and only reads after an unknown outcome", async () => {
+  const proposal = {id: operationId, digest: "a".repeat(64), sourceSequence: 1, kind: "product.content.localize",
+    goalSummary: "生成商品卖点", sellingPointsCount: 5, detailsAvailable: true, contentVerificationState: "one_shot_ready",
+    executionProfileReady: false, executionAuthorized: false, humanReviewRequired: true,
+    estimatedMicropoints: "12675000", maximumMicropoints: "13258000"};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation, messages: [{ID: operationId, Sequence: 1, Author: "USER",
+      Content: "写五条卖点", CreatedAt: conversation.CreatedAt}], proposals: [proposal], before: "", contentVerificationConfirmationOnly: true};
+    if (route === "confirm") throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  expect(await screen.findByText("13.258 AI 点")).toBeVisible();
+  const button = screen.getByRole("button", {name: "确认单次生成"});
+  expect(button).toBeEnabled();
+  fireEvent.click(button);
+  expect(await screen.findByText("这次生成未能确认结果。请查看原任务记录。")).toBeVisible();
+  expect(button).toBeDisabled();
+  expect(fixture.request.mock.calls.filter(([request]) => request.route === "confirm")).toEqual([
+    [expect.objectContaining({body: {confirmIndependentQuote: true}})],
+  ]);
+  cleanup();
+  render(tree());
+  expect(await screen.findByRole("button", {name: "确认单次生成"})).toBeDisabled();
+  expect(fixture.request.mock.calls.filter(([request]) => request.route === "confirm")).toHaveLength(1);
 });
 
 it("shows the frozen selling-point count and the original requirements before confirmation", async () => {

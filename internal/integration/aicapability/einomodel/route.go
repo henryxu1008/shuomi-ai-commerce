@@ -322,6 +322,10 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	if p.OutputSchemaVersion == agentconfig.ContentSellingPointFactsActionVersion &&
+		(operation != aicapability.OperationProductContentDecision || !agentconfig.ContentSellingPointFactsProfile(p)) {
+		return false
+	}
 	if p.HasProjectSellingPointsVersion() && (p.ProjectSellingPointsOperation() != operation || !SupportsProductPlanning(p)) {
 		return false
 	}
@@ -382,7 +386,8 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 					operation == aicapability.OperationProductContentDecision && p.MaximumPromptTokens <= BailianDescriptionContentInputCap)
 		case BailianContentVerificationPolicy, BailianBuyerCopyVerificationPolicy:
 			return operation == aicapability.OperationProductContentDecision && p.BillingMode == aicapability.ModelPlatformPoints &&
-				p.PromptVersion == agentconfig.BailianScopedContentPromptVersion && p.OutputSchemaVersion == agentconfig.ContentActionVersion &&
+				p.PromptVersion == agentconfig.BailianScopedContentPromptVersion &&
+				(p.OutputSchemaVersion == agentconfig.ContentActionVersion || agentconfig.ContentSellingPointFactsProfile(p)) &&
 				p.MaximumPromptTokens <= 8192 && p.MaximumCompletionTokens <= ResponsesTextMaximumOutputTokens
 		}
 		return p.MaximumPromptTokens <= 272000 && p.MaximumCompletionTokens <= 4096

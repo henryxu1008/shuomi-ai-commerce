@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { ArrowLeft, Bell, Check, ChevronRight, Diamond, Info, RefreshCw, CircleDot, X } from "lucide-react";
+import { Bell, Check, ChevronRight, Diamond, Info, RefreshCw, CircleDot, X } from "lucide-react";
 import { z } from "zod";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { NotificationError, notificationCommandSchema, notificationItemSchema, notificationListSchema, notificationRequest, notificationSnapshotSchema, type NotificationItem, type NotificationList, type NotificationScope } from "@/lib/api/notifications";
 import { readBoundedStrictJSON } from "@/lib/api/strict-json-response";
 import styles from "./notifications.module.css";
 import { OfficialAnnouncementsEntry } from "./official-announcements";
+import { NotificationPageLayout } from "./notification-page-layout";
 import toolbarStyles from "../workbench-toolbar.module.css";
 
 const policy = { staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false } as const;
@@ -154,13 +155,11 @@ export function NotificationCenterPage({ expectedUserId, realm }: { expectedUser
   const [tab, setTab] = useState<NotificationTab>("official");
   const focusRequestRef = useRef<NotificationTab | null>(null);
   const { scope, authorizationKey, available, companyUnavailable } = useScope(expectedUserId, tab);
-  return <section className={styles.page}>
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className={styles.heading}><h1>通知中心</h1><p>官方消息与业务提醒集中查看，重要事项及时掌握。</p></div>
-      {available && realm ? <OfficialAnnouncementsEntry scope={{ userId: expectedUserId, realm, channel: "platform/official" }} /> : null}
-    </div>
+  return <NotificationPageLayout actions={available && realm ? (
+    <OfficialAnnouncementsEntry scope={{ userId: expectedUserId, realm, channel: "platform/official" }} />
+  ) : null}>
     {available ? <NotificationFeed key={JSON.stringify([scope, authorizationKey])} scope={scope} authorizationKey={authorizationKey} tab={tab} setTab={setTab} focusRequestRef={focusRequestRef} companyUnavailable={companyUnavailable} /> : <p role="status" className={styles.notice}>登录或企业上下文正在变化，消息已停止加载。</p>}
-  </section>;
+  </NotificationPageLayout>;
 }
 function NotificationFeed({ scope, authorizationKey, tab, setTab, focusRequestRef, companyUnavailable, compact = false, onNavigate }: { scope: NotificationScope; authorizationKey: string; tab: NotificationTab; setTab: (tab: NotificationTab) => void; focusRequestRef: TabFocusRequest; companyUnavailable: boolean; compact?: boolean; onNavigate?: () => void }) {
   const client = useQueryClient();
@@ -187,7 +186,11 @@ function NotificationFeed({ scope, authorizationKey, tab, setTab, focusRequestRe
 }
 export function NotificationDetailPage({ expectedUserId, category, notificationRef }: { expectedUserId: string; category: "official" | "business"; notificationRef: string }) {
   const { scope, authorizationKey, available, companyUnavailable } = useScope(expectedUserId, category);
-  return <section className={styles.page}><div className={styles.heading}><h1>通知详情</h1><p>查看消息内容与相关业务入口。</p></div><Link className={styles.back} href="/workbench/notifications" prefetch={false}><ArrowLeft size={15} aria-hidden="true" />返回通知中心</Link>{available ? <NotificationDetail key={JSON.stringify([scope, authorizationKey])} scope={scope} authorizationKey={authorizationKey} id={notificationRef} companyUnavailable={companyUnavailable} /> : <p className={styles.notice} role="status">上下文正在变化，通知内容已隐藏。</p>}</section>;
+  return <NotificationPageLayout detail>
+    {available ? (
+      <NotificationDetail key={JSON.stringify([scope, authorizationKey])} scope={scope} authorizationKey={authorizationKey} id={notificationRef} companyUnavailable={companyUnavailable} />
+    ) : <p className={styles.notice} role="status">上下文正在变化，通知内容已隐藏。</p>}
+  </NotificationPageLayout>;
 }
 function NotificationDetail({ scope, authorizationKey, id, companyUnavailable }: { scope: NotificationScope; authorizationKey: string; id: string; companyUnavailable: boolean }) {
   const client = useQueryClient();

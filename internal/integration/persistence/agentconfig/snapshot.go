@@ -64,7 +64,12 @@ func validProjectSellingPointsConfiguration(id string, request agent.Request, pr
 	if request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion {
 		return id == agentconfig.ContentAgentID && agentconfig.DirectWorkbenchContent(request) &&
 			!profile.HasProjectSellingPointsVersion() && profile.PromptVersion == request.PromptVersion &&
-			profile.OutputSchemaVersion == agentconfig.ContentActionVersion && baseID == "" && template == nil
+			(profile.OutputSchemaVersion == agentconfig.ContentActionVersion ||
+				agentconfig.ContentSellingPointFactsProfile(profile) && request.ContentSelection.SellingPointsCount > 0) &&
+			baseID == "" && template == nil
+	}
+	if profile.OutputSchemaVersion == agentconfig.ContentSellingPointFactsActionVersion {
+		return false
 	}
 	if request.ContentSelection.SellingPointsCount == 0 && !aicapability.IsProjectSellingPointsContentPrompt(request.PromptVersion) &&
 		!profile.HasProjectSellingPointsVersion() {

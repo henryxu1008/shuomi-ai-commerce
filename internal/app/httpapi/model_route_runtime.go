@@ -69,6 +69,19 @@ func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.R
 		}
 		return policy, nil
 	}
+	if trial, ok := ctx.Value(independentSendRouteKey{}).(independentSendRoute); ok {
+		if key.OrganizationID != trial.organization || key.Operation != aicapability.OperationProductContentDecision ||
+			r.platform == nil || r.platform.IndependentContentConfirmation == nil ||
+			*r.platform.IndependentContentConfirmation != trial.confirmation {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		model, err := r.platform.PreviewIndependentBailianContent(ctx, trial.base, trial.capacity)
+		if err != nil {
+			return governed.RoutePolicy{}, err
+		}
+		return governed.RoutePolicy{Profile: model.Profile, TextCapacity: model.Capacity, CredentialOwner: credential.PlatformOwner,
+			AdmittedCredentialVersion: model.Profile.CredentialVersion, AdmittedEndpointIdentityDigest: model.Profile.EndpointIdentityDigest}, nil
+	}
 	if trial, ok := ctx.Value(contentVerificationRouteKey{}).(contentVerificationRoute); ok {
 		if key.OrganizationID != trial.source.OrganizationID || key.Operation != aicapability.OperationProductContentDecision ||
 			r.platform == nil || r.platform.ContentVerification == nil || r.platform.ContentVerification.Confirmation == nil ||

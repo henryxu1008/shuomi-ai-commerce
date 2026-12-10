@@ -435,7 +435,18 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		card.MaximumTokens = profile.MaximumPromptTokens + profile.MaximumCompletionTokens
 		if governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion) {
 			card.ContentVerificationState = "unavailable"
-			card.ExecutionProfileReady = card.ExecutionAuthorized && a.contentVerificationProposalReady(ctx, p, model)
+			quoteOnly, scopeErr := a.independentQuoteConversation(ctx, p.Scope, p.ConversationID)
+			if scopeErr == nil && quoteOnly {
+				if card.ExecutionAuthorized && a.independentContentQuoteReady(ctx, p, model) {
+					card.ContentVerificationState = "quote_only"
+					if _, err := a.independentConfirmation(ctx, p, model); err == nil {
+						card.ContentVerificationState = "one_shot_ready"
+					}
+				}
+				card.ExecutionAuthorized = false
+			} else {
+				card.ExecutionProfileReady = card.ExecutionAuthorized && a.contentVerificationProposalReady(ctx, p, model)
+			}
 		} else if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
 			current, currentErr := a.agent.currentWorkbenchExecutionProfile(ctx, p.Scope.OrganizationID, profile.PromptVersion, p.WorkbenchContextRef)
 			card.ExecutionProfileReady = currentErr == nil && current.Validate() == nil && current == profile
@@ -551,6 +562,17 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 				if err != nil {
 					writeAIWorkbenchError(c, err)
 					return
+				}
+				if conversation := c.Param("conversation_id"); c.Request.Method == http.MethodPost && acquisitionHTTPUUID(conversation) && spec.action != "message" && spec.action != "confirm" {
+					quoteOnly, err := a.independentQuoteConversation(ctx, scope, conversation)
+					if err != nil {
+						writeAIWorkbenchError(c, err)
+						return
+					}
+					if quoteOnly {
+						writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+						return
+					}
 				}
 				if conversation := c.Param("conversation_id"); c.Request.Method == http.MethodPost && acquisitionHTTPUUID(conversation) &&
 					spec.action != "message" && spec.action != "confirm" {
