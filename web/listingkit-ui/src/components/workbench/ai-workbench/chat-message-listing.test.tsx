@@ -136,7 +136,7 @@ it("keeps the old draft readable while disabling confirmation for a stale select
 });
 
 
-it("checks the original tray prices before binding and still reads its original receipt and SKUs on reopen",async()=>{
+it.each(["USD","CAD"])("checks the original tray prices before binding and after reopening with current shop currency %s",async currency=>{
   const preparationId="983b4bfd-4541-4e71-bb2a-000000000090";
   const title="[SHUOMI QA #1846] Harbor Desk Tray — Synthetic Preview";
   const variants=[{sku:"QA-1846-INK",price:"12.50"},{sku:"QA-1846-SAND",price:"14.50"}];
@@ -147,7 +147,7 @@ it("checks the original tray prices before binding and still reads its original 
   fixture.existing.mockResolvedValue({...draft,shopify:{id:"gid://shopify/Product/10963516719269"}});
   fixture.record.mockResolvedValue({id:targetId,source,merchant:{store_id:storeId},revision:1,effectiveVersion:"1",
     input:{shopify:{prices:variants.map(variant=>variant.price)}},shopify:{title,currency:"USD",variants}});
-  fixture.rules.mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD",productCheck:{priceCount:2}}});
+  fixture.rules.mockResolvedValue({merchant:{store_id:storeId},shopify:{currency,productCheck:{priceCount:2}}});
   const supply=await import("@/lib/api/supply-chain");
   const readSource=vi.spyOn(supply,"readSupplySource").mockResolvedValue({source,product,images:[]} as unknown as Awaited<ReturnType<typeof supply.readSupplySource>>);
   let bound=false;

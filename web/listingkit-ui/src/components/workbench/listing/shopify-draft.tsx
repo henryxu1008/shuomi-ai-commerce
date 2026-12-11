@@ -41,12 +41,14 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  source: SupplySourceDetail;
  storeId: string;
  storeName: string;
- existing?: ShopifySupplyTarget;
  appliedProposal?: ProductTitleProposal;
  disabled: boolean;
  imagesAvailable?: boolean;
  inventoryRevision?: number;
-} & ({previewOnly:true;command?:never} | {previewOnly?:false;command:Pick<ListingCommandState,"execute"|"busy">})) {
+} & (
+ {previewOnly:true;existing:ShopifySupplyTarget;command?:never} |
+ {previewOnly?:false;existing?:ShopifySupplyTarget;command:Pick<ListingCommandState,"execute"|"busy">}
+)) {
  const original = source.source.source;
  const adopted = appliedProposal?.state === "applied" && appliedProposal.input.product_key === original.productKey ? appliedProposal : undefined;
  const applied = source.adopted?.applyReceiptId ?? adopted?.apply_receipt?.proposal_id ?? existing?.applyReceiptId;
@@ -68,7 +70,8 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const revision = existing?.revision ?? 0;
  const rulesRequest = JSON.stringify([scope.userId, scope.organizationId, sourceId, storeId, revision, version, applied]);
  const currentRules = shopifyRules?.request === rulesRequest ? shopifyRules : undefined;
- const currency = currentRules?.value?.currency ?? "";
+ const checkedCurrency = currentRules?.value?.currency;
+ const currency = (previewOnly && checkedCurrency ? existing?.shopify.currency : checkedCurrency) ?? "";
  const currencyError = !!currentRules && !currentRules.value;
  const productCheck = currentRules?.value?.productCheck;
  const variantCountMatches = productCheck?.priceCount === variants.length;
