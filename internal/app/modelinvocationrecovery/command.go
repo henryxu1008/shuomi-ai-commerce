@@ -98,7 +98,7 @@ func Run(ctx context.Context, cfg Config, action string) (Output, error) {
 		cfg.InvocationDatabase.User != "product_agent_runtime" || cfg.ResourceDatabase.User != resourceadapter.RuntimeRole {
 		return Output{}, ErrRecoveryUnavailable
 	}
-	if cfg.Kind != "" && (cfg.Kind != grsaiPlanningRelease || cfg.ActorID == "" || cfg.TaskID == "") {
+	if cfg.Kind != "" && (cfg.Kind != grsaiPlanningRelease && cfg.Kind != aicapability.GRSaiPublicVisionRejectionProofV1 || cfg.ActorID == "" || cfg.TaskID == "") {
 		return Output{}, ErrRecoveryUnavailable
 	}
 	if action == "resolve" && (!cfg.ResolveEnabled || cfg.OperatorID == "" || cfg.ApprovalEvidenceID == "" || cfg.ExpectedDispatchFingerprint == "" || cfg.ExpectedProofDigest == "") {
@@ -141,9 +141,13 @@ func (a recoveryAuthorizer) AuthorizeModelInvocation(_ context.Context, fact aic
 	if fact.TenantID != a.cfg.OrganizationID || fact.MemberID != a.cfg.MemberID || fact.InvocationID != a.cfg.InvocationID {
 		return orgresource.ErrForbidden
 	}
-	if a.cfg.Kind == grsaiPlanningRelease {
+	if a.cfg.Kind != "" {
+		allocation := aicapability.ProductImageTrialAllocationV1
+		if a.cfg.Kind == aicapability.GRSaiPublicVisionRejectionProofV1 {
+			allocation = aicapability.GRSaiPublicProductImageAllocationV1
+		}
 		if fact.UserID == a.cfg.ActorID && fact.BusinessTaskID == a.cfg.TaskID &&
-			fact.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 && fact.TextEstimate.AllowsInvocation(fact) {
+			fact.TextEstimate.AllocationVersion == allocation && fact.TextEstimate.AllowsInvocation(fact) {
 			return nil
 		}
 		return orgresource.ErrForbidden
@@ -166,8 +170,12 @@ func inspectOrResolve(ctx context.Context, cfg Config, action string, recorder *
 	if cfg.Kind == grsaiPlanningRelease {
 		return inspectOrReleaseGRSai(ctx, cfg, action, recorder, repo, fact, reservation)
 	}
+	version := aicapability.ProviderRejectionProofV1
+	if cfg.Kind == aicapability.GRSaiPublicVisionRejectionProofV1 {
+		version = cfg.Kind
+	}
 	proof := &aicapability.ProviderRejectionProof{
-		Version: aicapability.ProviderRejectionProofV1, BindingDigest: aicapability.InvocationBindingDigest(fact), DispatchFingerprint: reservation.DispatchFingerprint,
+		Version: version, BindingDigest: aicapability.InvocationBindingDigest(fact), DispatchFingerprint: reservation.DispatchFingerprint,
 		ReservationID: reservation.ReservationID, ReservedMicropoints: reservation.Quantity, MemberMonth: reservation.MemberMonth,
 		OperatorID: cfg.OperatorID, ApprovalEvidenceID: cfg.ApprovalEvidenceID, OperationKey: aicapability.ProviderRejectionOperationKey(fact.InvocationID), ObservedAt: cfg.ObservedAt, Evidence: cfg.Evidence,
 	}
@@ -179,7 +187,8 @@ func inspectOrResolve(ctx context.Context, cfg Config, action string, recorder *
 	terminal.PromptTokens, terminal.CompletionTokens, terminal.TotalTokens, terminal.ImageCount = 0, 0, 0, 0
 	terminal.EstimatedCostKnown, terminal.EstimatedCostMicros = true, 0
 	terminal.ErrorCategory, terminal.ErrorCode = aicapability.ErrorProviderRejected, aicapability.ProviderRejectedUnbilledCode
-	ready := aicapability.ValidateProviderRejection(terminal) == nil && (fact.Outcome == aicapability.InvocationDispatched || fact.ProviderRejectionProof != nil && fact.ProviderRejectionProof.Digest == proof.Digest)
+	ready := aicapability.ValidateProviderRejection(terminal) == nil && (fact.Outcome == aicapability.InvocationDispatched && !fact.UsageKnown && fact.BillableUsage == nil ||
+		fact.ProviderRejectionProof != nil && fact.ProviderRejectionProof.Digest == proof.Digest)
 	out := Output{OperationKey: proof.OperationKey, InvocationID: fact.InvocationID, Outcome: fact.Outcome, BindingDigest: proof.BindingDigest, Reservation: reservation, ProofReady: ready}
 	if ready {
 		out.ProofDigest = proof.Digest
@@ -194,7 +203,11 @@ func inspectOrResolve(ctx context.Context, cfg Config, action string, recorder *
 		return inspectOrResolve(ctx, cfg, "inspect", recorder, repo)
 	}
 	if fact.ProviderRejectionProof != nil {
-		out.Settled = repo.ConfirmModelInvocationSettlement(ctx, fact.TenantID, fact.InvocationID, fact.AgentRunID) == nil
+		if version == aicapability.GRSaiPublicVisionRejectionProofV1 {
+			out.Settled = repo.ConfirmProductImagePlanningRejectedSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, fact.BusinessTaskID, fact.InvocationID) == nil
+		} else {
+			out.Settled = repo.ConfirmModelInvocationSettlement(ctx, fact.TenantID, fact.InvocationID, fact.AgentRunID) == nil
+		}
 		if out.Settled {
 			zero := int64(0)
 			out.SettledMicropoints = &zero

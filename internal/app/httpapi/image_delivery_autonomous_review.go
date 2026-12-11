@@ -63,8 +63,22 @@ func (m fullImageModule) handleAutonomousImageTask(c *gin.Context, ctx context.C
 	if action == "delivery-start" {
 		r.continuePlanning(ctx, task, intent, false)
 	}
-	retryStarted := body.RetryPlanning && !source.HistoricalSource &&
-		r.planningRetryAvailable(ctx, task, intent) && r.continuePlanning(ctx, task, intent, true)
+	retryStarted := false
+	if body.RetryPlanning && !source.HistoricalSource && r.planningRetryAvailable(ctx, task, intent) {
+		retryIntent := intent
+		if intent.Autonomous.AllowsPublicPlanningRetry() {
+			var err error
+			retryIntent, err = r.authorizePublicPlanningRetryIntent(ctx, task, intent)
+			if err != nil {
+				writeDeliveryError(c, err)
+				return
+			}
+		}
+		retryStarted = r.continuePlanning(ctx, task, retryIntent, true)
+	}
+	if intent.Autonomous.AllowsPublicPlanningRetry() {
+		intent = r.readPublicPlanningRetryIntent(ctx, task, intent)
+	}
 	advance := action == "delivery-task-advance" && !body.RetryPlanning
 	if _, busy := r.inFlight.Load(task.ID); busy {
 		advance = false
@@ -240,6 +254,9 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 				return r.imagePlanningPointsStatus(ctx, task, intent, false), nil, []string{imageDeliveryPointsMessage}
 			}
 			if r.planningRetryAvailable(ctx, task, intent) {
+				if intent.Autonomous.AllowsPublicPlanningRetry() {
+					return "retry_ready", nil, []string{"上次原图判断被拒绝，预留点数已退回。继续后将再次检查原图，并按实际用量扣点。"}
+				}
 				return "retry_ready", nil, []string{"上次原图检查未发送，预留点数已退回。可以继续原任务。"}
 			}
 		}

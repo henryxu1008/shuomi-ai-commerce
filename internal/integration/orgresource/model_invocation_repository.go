@@ -74,7 +74,8 @@ func modelPointReserveTerms(fact aicapability.InvocationRecord) (tokens, quantit
 	if estimate := fact.TextEstimate; estimate != (aicapability.TextEstimate{}) {
 		if fact.BillingMode != aicapability.ModelPlatformPoints || !estimate.Valid(fact.OfficialTariff) ||
 			!estimate.AllowsInvocation(fact) ||
-			estimate.Capacity.InputTokens != fact.MaximumPromptTokens || estimate.OutputLimit != fact.MaximumCompletionTokens || fact.ProviderRejectionProof != nil {
+			estimate.Capacity.InputTokens != fact.MaximumPromptTokens || estimate.OutputLimit != fact.MaximumCompletionTokens ||
+			fact.ProviderRejectionProof != nil && fact.ProviderRejectionProof.Version != aicapability.GRSaiPublicVisionRejectionProofV1 {
 			return 0, 0, orgresource.ErrInvalidOwnerProof
 		}
 		return estimate.ReservedInput + estimate.OutputLimit, estimate.CustomerMicropoints, nil

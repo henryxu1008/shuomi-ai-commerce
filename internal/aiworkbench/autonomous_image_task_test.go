@@ -4,11 +4,30 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPublicImagePlanningRetryGrantKeepsOriginalConsentScope(t *testing.T) {
+	digest := strings.Repeat("b", 64)
+	task := BusinessTask{ID: "7d78d42a-faef-520d-b864-644dab484f39", ExecutionRequestDigest: digest,
+		CreatedAt: time.Unix(1_000, 0), Scope: Scope{OrganizationID: "org", ActorID: "actor"}}
+	intent := ImageTaskIntent{MemberID: "member", Autonomous: &AutonomousImageExecution{
+		PlatformPlanningDefault: true, PlanningOutputVersion: aicapability.ProductImageEvidenceSchemaVersion, ExpiresUnix: 2_800}}
+	grant := NewPublicImagePlanningRetryGrant(task, intent, digest, time.Unix(2_900, 0))
+	require.True(t, grant.ValidFor(task, intent))
+	require.EqualValues(t, 4_700, grant.ExpiresUnix)
+	require.EqualValues(t, 2_800, intent.Autonomous.ExpiresUnix)
+	require.EqualValues(t, 2_800, NewPublicImagePlanningRetryGrant(task, intent, digest, time.Unix(2_000, 0)).ExpiresUnix)
+	other := intent
+	other.MemberID = "other"
+	require.False(t, grant.ValidFor(task, other))
+	grant.ExpiresUnix++
+	require.False(t, grant.ValidFor(task, intent))
+}
 
 func TestImagePlanningReceiptUsesFrozenOutputVersion(t *testing.T) {
 	digest := strings.Repeat("a", 64)

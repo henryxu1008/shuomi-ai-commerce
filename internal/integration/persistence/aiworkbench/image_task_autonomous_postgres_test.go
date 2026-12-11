@@ -151,6 +151,20 @@ func TestBalanceImageTaskReplayKeepsTheFirstCeiling(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2_000_000, decoded.AuthorizedImageMicropoints())
 	require.Zero(t, decoded.Input.Consent.MaximumMicropoints)
+	_, err = store.ReadPublicImagePlanningRetryGrant(t.Context(), first)
+	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+	grant, err := store.AuthorizePublicImagePlanningRetry(t.Context(), first, sha)
+	require.NoError(t, err)
+	require.Equal(t, decoded.Autonomous.ExpiresUnix, grant.ExpiresUnix)
+	repeated, err := store.AuthorizePublicImagePlanningRetry(t.Context(), first, sha)
+	require.NoError(t, err)
+	require.Equal(t, grant, repeated)
+	_, err = store.AuthorizePublicImagePlanningRetry(t.Context(), first, strings.Repeat("b", 64))
+	require.ErrorIs(t, err, aiworkbench.ErrIdempotencyConflict)
+	other := first
+	other.Scope.ActorID = "other-actor"
+	_, err = store.ReadPublicImagePlanningRetryGrant(t.Context(), other)
+	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
 	changed := input
 	changed.Consent = &aiworkbench.AutonomousImageConsent{MaximumMicropoints: 5_000_000}
 	_, _, err = store.CreateImageTask(t.Context(), scope, key, "member", changed, func(context.Context) (aiworkbench.ImageTaskIntent, error) {

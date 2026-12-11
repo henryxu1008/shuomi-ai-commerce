@@ -154,6 +154,30 @@ func (r *GormModelInvocationRepository) ConfirmProductImagePlanningNoDispatchRel
 	return r.confirmModelInvocationNoDispatchRelease(ctx, fact)
 }
 
+// ConfirmProductImagePlanningRejectedSettlement reads the original zero-point
+// settlement of a supplier rejection. It never writes or settles a reservation.
+func (r *GormModelInvocationRepository) ConfirmProductImagePlanningRejectedSettlement(ctx context.Context, org, actor, member, task, invocationID string) error {
+	fact, err := r.readFact(ctx, org, invocationID)
+	if err != nil {
+		return err
+	}
+	proof := fact.ProviderRejectionProof
+	if proof == nil || proof.Version != aicapability.GRSaiPublicVisionRejectionProofV1 ||
+		fact.UserID != actor || fact.MemberID != member || fact.BusinessTaskID != task ||
+		aicapability.ValidateProviderRejection(fact) != nil {
+		return orgresource.ErrInvalidOwnerProof
+	}
+	if err := r.authorizer.AuthorizeModelInvocation(ctx, fact); err != nil {
+		return err
+	}
+	view, err := r.InspectModelInvocationReservation(ctx, org, invocationID)
+	if err != nil || view.State != string(orgresource.ReservationCommitted) || view.SettledAt == nil ||
+		view.SettlementOperationID == nil || *view.SettlementOperationID != modelPointKey("finalize", invocationID) {
+		return orgresource.ErrInvalidOwnerProof
+	}
+	return r.confirmModelPointFinalization(ctx, fact, string(orgresource.ReservationCommitted), 0)
+}
+
 // ReadProductImagePlanningSettlement verifies the exact vision invocation and
 // its original point settlement. It does not release or reprice anything.
 func (r *GormModelInvocationRepository) ReadProductImagePlanningSettlement(ctx context.Context, org, actor, member, task, invocationID, inputHash, outputHash string) (int64, error) {

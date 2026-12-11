@@ -420,6 +420,12 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		if err != nil {
 			return err
 		}
+		if intent.Autonomous.AllowsPublicPlanningRetry() {
+			grant, err := r.publicPlanningRetryGrant(ctx, task, first)
+			if err != nil || grant.ExpiresUnix != intent.Autonomous.ExpiresUnix {
+				return aiworkbench.ErrUnavailable
+			}
+		}
 		invocation = aiworkbench.ImagePlanningRetryInvocationID(task.ID)
 	}
 	exists, err := existence.HasInvocationID(ctx, invocation)
@@ -509,6 +515,9 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		receiptInvocationID = invocation
 	}
 	ctx = withPlatformImageInvocation(ctx, task, intent, invocation)
+	if retry && intent.Autonomous.AllowsPublicPlanningRetry() {
+		ctx = withPlatformImageRetryInvocation(ctx, task, intent)
+	}
 	check := func(gateCtx context.Context) error {
 		if _, err := r.imageTrialContext(gateCtx, task, intent); err != nil {
 			return err
@@ -577,6 +586,12 @@ func (r *autonomousImageRuntime) settledPlanning(ctx context.Context, task aiwor
 		if err != nil || first.InputHash != receipt.InputHash || receipt.InvocationID != aiworkbench.ImagePlanningRetryInvocationID(task.ID) {
 			return 0, aiworkbench.ErrUnavailable
 		}
+		if intent.Autonomous.AllowsPublicPlanningRetry() {
+			if _, err := r.publicPlanningRetryGrant(ctx, task, first); err != nil {
+				return 0, err
+			}
+			ctx = withPlatformImageRetryInvocation(ctx, task, intent)
+		}
 		invocationID = receipt.InvocationID
 	}
 	ctx = withPlatformImageInvocation(ctx, task, intent, invocationID)
@@ -585,10 +600,25 @@ func (r *autonomousImageRuntime) settledPlanning(ctx context.Context, task aiwor
 }
 
 func (r *autonomousImageRuntime) confirmPlanningRelease(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent) (aicapability.InvocationRecord, error) {
-	if intent.Autonomous == nil || intent.Autonomous.ExpectedPlanningOutputVersion() != imageagent.ProductImageObservationPlanVersion {
+	if intent.Autonomous == nil {
 		return aicapability.InvocationRecord{}, aiworkbench.ErrUnavailable
 	}
 	invocation := aiworkbench.ImagePlanningInvocationID(task.ID)
+	if intent.Autonomous.AllowsPublicPlanningRetry() {
+		ctx = withPlatformImageInvocation(ctx, task, intent, invocation)
+		if err := r.app.imageTasks.agent.points.ConfirmProductImagePlanningRejectedSettlement(ctx, task.Scope.OrganizationID, task.Scope.ActorID,
+			intent.MemberID, task.ID, invocation); err != nil {
+			return aicapability.InvocationRecord{}, err
+		}
+		fact, valid := r.imagePlanningInvocation(ctx, task, intent, invocation)
+		if !valid || fact.ProviderRejectionProof == nil || fact.ProviderRejectionProof.Version != aicapability.GRSaiPublicVisionRejectionProofV1 {
+			return aicapability.InvocationRecord{}, aiworkbench.ErrUnavailable
+		}
+		return fact, nil
+	}
+	if intent.Autonomous.ExpectedPlanningOutputVersion() != imageagent.ProductImageObservationPlanVersion {
+		return aicapability.InvocationRecord{}, aiworkbench.ErrUnavailable
+	}
 	if err := r.app.imageTasks.agent.points.ConfirmProductImagePlanningNoDispatchRelease(ctx, task.Scope.OrganizationID, task.Scope.ActorID, intent.MemberID, task.ID, invocation); err != nil {
 		return aicapability.InvocationRecord{}, err
 	}
@@ -606,8 +636,15 @@ func (r *autonomousImageRuntime) planningRetryAvailable(ctx context.Context, tas
 	if intent.Autonomous.ExistingFill != nil || intent.Autonomous.PriorPlanningTaskID != "" {
 		return false
 	}
-	if _, err := r.releasedPlanningInvocation(ctx, task, intent); err != nil {
+	first, err := r.releasedPlanningInvocation(ctx, task, intent)
+	if err != nil {
 		return false
+	}
+	if intent.Autonomous.AllowsPublicPlanningRetry() {
+		grant, err := r.publicPlanningRetryGrant(ctx, task, first)
+		if err == nil && time.Now().Unix() >= grant.ExpiresUnix || err != nil && !errors.Is(err, aiworkbench.ErrNotFound) {
+			return false
+		}
 	}
 	ledger, ok := r.app.imageTasks.agent.config.Ledger.(interface {
 		HasInvocationID(context.Context, string) (bool, error)
@@ -630,6 +667,9 @@ func (r *autonomousImageRuntime) AuthorizeAutonomousImageRun(ctx context.Context
 	}
 	intent, _, err := aiworkbench.DecodeImageTaskIntent(task.ExecutionRequest)
 	source := run.Plan.Set.Source
+	if err == nil && intent.Autonomous != nil && intent.Autonomous.AllowsPublicPlanningRetry() && binding.ExpiresUnix != intent.Autonomous.ExpiresUnix {
+		intent = r.readPublicPlanningRetryIntent(ctx, task, intent)
+	}
 	if err != nil || intent.Autonomous == nil || intent.Autonomous.ExistingFill != nil || intent.MemberID != identity.MemberID || intent.ProductKey != source.ProductID ||
 		intent.Input.Source != (asset.SourceSelectionRequest{ContextKind: string(source.ContextKind), ItemID: source.OperationID,
 			OriginalPublicationID: source.OriginalPublicationID, OriginalSnapshotVersion: source.OriginalVersion, EffectiveCatalogVersion: source.EffectiveVersion,

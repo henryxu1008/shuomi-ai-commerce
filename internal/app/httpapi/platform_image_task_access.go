@@ -18,12 +18,22 @@ type platformImageInvocationKey struct{}
 type platformImageInvocation struct {
 	scope                    aiworkbench.Scope
 	member, task, invocation string
+	retry                    bool
 }
 
 func (p platformImageInvocation) matches(fact aicapability.InvocationRecord) bool {
 	return fact.Operation == aicapability.OperationProductImagePlanning && fact.BillingMode == aicapability.ModelPlatformPoints &&
 		fact.AgentRunID == "" && fact.TenantID == p.scope.OrganizationID && fact.UserID == p.scope.ActorID &&
-		fact.MemberID == p.member && fact.BusinessTaskID == p.task && fact.InvocationID == p.invocation
+		fact.MemberID == p.member && fact.BusinessTaskID == p.task && fact.InvocationID == p.invocation &&
+		(!p.retry || fact.TextEstimate.AllocationVersion == aicapability.GRSaiPublicProductImageAllocationV1 && fact.TextEstimate.AllowsInvocation(fact))
+}
+
+// This is only called after the original rejection, release, and retry grant
+// have been verified on the same Workbench task.
+func withPlatformImageRetryInvocation(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent) context.Context {
+	return context.WithValue(ctx, platformImageInvocationKey{}, platformImageInvocation{
+		scope: task.Scope, member: intent.MemberID, task: task.ID, invocation: aiworkbench.ImagePlanningRetryInvocationID(task.ID), retry: true,
+	})
 }
 
 func withPlatformImageInvocation(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, invocation string) context.Context {
