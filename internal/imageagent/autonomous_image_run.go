@@ -13,6 +13,7 @@ import (
 // AutonomousImageGrant points to the original Workbench consent and validated
 // result. It is stored in the Image Run plan and is never accepted from HTTP.
 type AutonomousImageGrant struct {
+	PlatformTrial        bool   `json:",omitempty"`
 	GenerationKey        string `json:"generationKey"`
 	TaskID               string `json:"taskId"`
 	IntentDigest         string `json:"intentDigest"`
@@ -70,6 +71,9 @@ func CheckAutonomousImageRun(ctx context.Context, authority AutonomousImageRunAu
 		return nil
 	}
 	bound := projection.Plan.Set.Autonomous
+	if bound.PlatformTrial && len(projection.Plan.Slots) != 1 {
+		return ErrCommandBlocked
+	}
 	if authority == nil || now.Unix() >= bound.ExpiresUnix || bound.CheckQuote(projection.Plan.Set.MaxPoints) != nil ||
 		identity.TenantID != projection.Run.TenantID || identity.UserID != projection.Run.UserID ||
 		identity.MemberID != projection.Run.MemberID || identity.RunID != projection.Run.ID ||
@@ -87,7 +91,7 @@ func CheckAutonomousImageRun(ctx context.Context, authority AutonomousImageRunAu
 // output is checked against the exact goal and source set before it may select
 // any generation slots. A live owner check still guards its eventual use.
 func (s *Service) PrepareAutonomousImageSet(ctx context.Context, input PrepareImageSetInput, grant AutonomousImageGrant,
-	raw []byte, basis ProductImagePlanningBasis) (PreparedImageSet, error) {
+	raw []byte, basis ProductImagePlanningBasis, expectedVersion string) (PreparedImageSet, error) {
 	digest := sha256.Sum256(raw)
 	if hex.EncodeToString(digest[:]) != grant.PlanOutputDigest || !input.ContextKind.SupportsProductDelivery() ||
 		input.Target != (ImageTargetSelection{Platform: "product"}) ||
@@ -95,11 +99,11 @@ func (s *Service) PrepareAutonomousImageSet(ctx context.Context, input PrepareIm
 		len(input.OfficialPlacements) != 0 {
 		return PreparedImageSet{}, ErrCommandBlocked
 	}
-	plan, err := DecodeProductImagePlan(raw, basis)
+	plan, err := DecodeProductImagePlanForVersion(raw, basis, expectedVersion)
 	if err != nil {
 		return PreparedImageSet{}, err
 	}
-	if basis.Goals[0].Flexible() {
+	if basis.Goals[0].Flexible() || expectedVersion == ProductImageObservationPlanVersion && input.Template == nil {
 		if input.Template != nil || input.Method != nil {
 			return PreparedImageSet{}, ErrCommandBlocked
 		}

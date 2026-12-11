@@ -22,6 +22,8 @@ func ComponentExecutionBinding(p aicapability.ModelProfile) string {
 		component = "eino-qwen@v0.1.9/acl-openai@v0.1.17"
 	case AdapterClaudeNative:
 		component = "eino-claude@v0.1.26"
+	case AdapterGRSaiGenerateContent:
+		component = "genai-grsai-product-vision@v1.72.0"
 	case AdapterGoogleGenerateContent:
 		component = "eino-gemini@v0.1.36/genai@v1.72.0"
 	case AdapterGoogleInteractions:
@@ -52,6 +54,8 @@ func ReferenceMappingReady(p aicapability.ModelProfile) bool {
 			(p.AdapterPolicyVersion == aicapability.EinoQwenTextPolicy || p.AdapterPolicyVersion == aicapability.EinoQwenImagePolicy)
 	case AdapterClaudeNative:
 		return p.UsageMappingVersion == aicapability.ClaudeUsageMapping && p.AdapterPolicyVersion == aicapability.EinoClaudeTextPolicy
+	case AdapterGRSaiGenerateContent:
+		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && p.AdapterPolicyVersion == GRSaiProductVisionPolicy
 	case AdapterGoogleGenerateContent:
 		return p.UsageMappingVersion == aicapability.GeminiUsageMapping &&
 			(p.AdapterPolicyVersion == aicapability.EinoGeminiTextPolicy || p.AdapterPolicyVersion == aicapability.EinoGeminiImagePolicy)

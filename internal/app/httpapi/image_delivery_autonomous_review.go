@@ -3,11 +3,14 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -57,9 +60,11 @@ func (m fullImageModule) handleAutonomousImageTask(c *gin.Context, ctx context.C
 	}
 
 	if action == "delivery-start" {
-		r.continueAfterStart(ctx, task, intent)
+		r.continuePlanning(ctx, task, intent, false)
 	}
-	advance := action == "delivery-task-advance"
+	retryStarted := body.RetryPlanning && !source.HistoricalSource &&
+		r.planningRetryAvailable(ctx, task, intent) && r.continuePlanning(ctx, task, intent, true)
+	advance := action == "delivery-task-advance" && !body.RetryPlanning
 	if _, busy := r.inFlight.Load(task.ID); busy {
 		advance = false
 	}
@@ -67,7 +72,10 @@ func (m fullImageModule) handleAutonomousImageTask(c *gin.Context, ctx context.C
 		view.Progress = "attention"
 		view.NeedsAttention = []string{"商品资料已更新。请从商品详情按新版本重新准备图片。"}
 	} else {
-		view.Progress, view.Plan.Slots, view.NeedsAttention = r.projectAutonomousImages(ctx, task, intent, advance)
+		view.Progress, view.Plan.Slots, view.NeedsAttention = r.projectAutonomousImages(ctx, task, intent, advance, false)
+		if retryStarted && view.Progress == "retry_ready" {
+			view.Progress, view.NeedsAttention = "planning", nil
+		}
 	}
 	if view.Plan.Slots == nil {
 		view.Plan.Slots = []asset.DeliverySlot{}
@@ -197,23 +205,26 @@ func (r *autonomousImageRuntime) reportMixedReviewError(c *gin.Context, ctx cont
 	writeDeliveryError(c, err)
 }
 
-func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, advance bool) (string, []asset.DeliverySlot, []string) {
+func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, advance, retry bool) (string, []asset.DeliverySlot, []string) {
 	store := r.app.imageTasks.store
 	receipt, err := store.ReadImagePlanningReceipt(ctx, task)
-	if errors.Is(err, aiworkbench.ErrNotFound) && advance {
-		modelErr := r.runPlanning(ctx, task, intent)
-		if modelErr != nil && !errors.Is(modelErr, governed.ErrOutcomeUnknown) {
+	if errors.Is(err, aiworkbench.ErrNotFound) && advance && (retry || !r.planningRetryAvailable(ctx, task, intent)) {
+		modelErr := r.runPlanning(ctx, task, intent, retry)
+		if modelErr != nil && !errors.Is(modelErr, governed.ErrOutcomeUnknown) && (retry || !r.planningRetryAvailable(ctx, task, intent)) {
 			return "attention", nil, []string{"无法完成原图判断，请检查商品资料或任务预算。"}
 		}
 		receipt, err = store.ReadImagePlanningReceipt(ctx, task)
 	}
 	if err != nil {
+		if errors.Is(err, aiworkbench.ErrNotFound) && r.planningRetryAvailable(ctx, task, intent) {
+			return "retry_ready", nil, []string{"上次原图检查未发送，预留点数已退回。可以继续原任务。"}
+		}
 		if r.planningStopped(ctx, task, intent) {
-			return "attention", nil, []string{"本次原图判断已停止，未安排补图。"}
+			return "attention", nil, []string{"未能取得本次原图判断结果。请先核实结果和点数，补图尚未开始。"}
 		}
 		return "planning", nil, nil
 	}
-	plan, err := imageagent.DecodeProductImagePlan([]byte(receipt.Output), receipt.Basis)
+	plan, err := receipt.DecodePlan(*intent.Autonomous)
 	if err != nil {
 		return "attention", nil, []string{"无法核对图片方案。"}
 	}
@@ -263,7 +274,7 @@ func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunP
 			}
 		}
 	}
-	for _, slot := range plan.Slots {
+	for index, slot := range plan.Slots {
 		switch slot.Action {
 		case "reuse", "pad":
 			slots = append(slots, asset.DeliverySlot{Material: asset.DeliveryMaterial{SourceID: slot.SourceID},
@@ -272,13 +283,37 @@ func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunP
 			if candidate, ok := candidates[slot.GoalID]; ok {
 				slots = append(slots, asset.DeliverySlot{Material: asset.DeliveryMaterial{Candidate: &candidate}, Edit: asset.DeliveryEdit{Operation: asset.DeliveryDirect}})
 			} else if closed {
-				messages = append(messages, "有一张补图尚未达到可审核状态。")
+				messages = append(messages, imageReviewSlotMessage(index, slot, "补图尚未达到可审核状态。"))
 			}
 		case "check":
-			messages = append(messages, slot.Reason)
+			messages = append(messages, imageReviewSlotMessage(index, slot, slot.Reason))
 		}
 	}
 	return slots, messages
+}
+
+func imageReviewSlotMessage(index int, slot imageagent.PlannedImageSlot, reason string) string {
+	definitions := agentconfig.CarouselContentTasks()
+	if slot.Group == "detail" {
+		definitions = agentconfig.DetailContentTasks()
+	}
+	title := fmt.Sprintf("第 %d 张", index+1)
+	for _, definition := range definitions {
+		if definition.Purpose == slot.Purpose {
+			title += " · " + definition.Label
+			break
+		}
+	}
+	title += "："
+	// Keep the existing response bound after adding the customer-visible title.
+	if limit := 512 - len(title); len(reason) > limit {
+		end := limit - len("…")
+		for !utf8.RuneStart(reason[end]) {
+			end--
+		}
+		reason = reason[:end] + "…"
+	}
+	return title + reason
 }
 
 func mixedPreviewDigests(files []asset.DeliveryFile) []string {
@@ -297,7 +332,7 @@ func (r *autonomousImageRuntime) mixedReviewGoals(ctx context.Context, task aiwo
 	if err != nil {
 		return nil, err
 	}
-	plan, err := imageagent.DecodeProductImagePlan([]byte(receipt.Output), receipt.Basis)
+	plan, err := receipt.DecodePlan(*intent.Autonomous)
 	if err != nil {
 		return nil, aiworkbench.ErrUnavailable
 	}

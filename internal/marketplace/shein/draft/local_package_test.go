@@ -101,7 +101,7 @@ func TestAssemblerBuildMarks1688LLMOnlyFactsForReview(t *testing.T) {
 	}
 }
 
-func TestAssemblerBuildDoesNotPropagatePromptTextIntoSKCNames(t *testing.T) {
+func TestAssemblerIgnoresImageBriefInProductAttributes(t *testing.T) {
 	canonical := &canonical.Product{
 		Title: "Flannel non-slip floor mat",
 		Attributes: map[string]canonical.Attribute{
@@ -116,15 +116,47 @@ func TestAssemblerBuildDoesNotPropagatePromptTextIntoSKCNames(t *testing.T) {
 
 	pkg := buildLocalPackage(canonical, "US", "en", nil)
 	if pkg.ProductNameEn != "Flannel non-slip floor mat" {
-		t.Fatalf("product title = %q, want sanitized title", pkg.ProductNameEn)
+		t.Fatalf("product title = %q, want saved Catalog title", pkg.ProductNameEn)
 	}
 	if len(pkg.SkcList) != 1 {
 		t.Fatalf("skc count = %d, want 1", len(pkg.SkcList))
 	}
 	if pkg.SkcList[0].SkcName != "Flannel non-slip floor mat - Black" {
-		t.Fatalf("skc title = %q, want sanitized short title", pkg.SkcList[0].SkcName)
+		t.Fatalf("skc title = %q, want the existing variant name", pkg.SkcList[0].SkcName)
 	}
-	if pkg.TitleDiagnostics == nil || !pkg.TitleDiagnostics.PromptContaminated {
-		t.Fatalf("title diagnostics = %+v, want contamination recorded", pkg.TitleDiagnostics)
+	if pkg.TitleDiagnostics == nil || pkg.TitleDiagnostics.Source != "canonical_title" {
+		t.Fatalf("title diagnostics = %+v, want the saved title source", pkg.TitleDiagnostics)
 	}
+}
+
+func TestAssemblerPreservesTheSavedTitleAndSellingPoints(t *testing.T) {
+	const title = "Brand 2 x 3 in. Art Frame - Include a Photo of Your Choice"
+	const point = "2 x 3 in. opening"
+	product := &canonical.Product{
+		Title:         title,
+		SellingPoints: []string{point},
+		CategoryPath:  []string{"Home", "Frames"},
+		Attributes: map[string]canonical.Attribute{
+			"product_english_name": {Value: "An unrelated title"},
+		},
+	}
+
+	pkg := buildLocalPackage(product, "US", "en", nil)
+	require.Equal(t, title, pkg.ProductNameEn)
+	require.Equal(t, title, pkg.ProductNameMulti)
+	require.NotEmpty(t, pkg.DraftPayload.MultiLanguageNameList)
+	require.Equal(t, title, pkg.DraftPayload.MultiLanguageNameList[0].Name)
+	require.NotEmpty(t, pkg.PreviewPayload.MultiLanguageNameList)
+	require.Equal(t, title, pkg.PreviewPayload.MultiLanguageNameList[0].Name)
+	require.Equal(t, []string{point}, pkg.SellingPoints)
+}
+
+func TestAssemblerLeavesLocalizedTitleEmptyWhenOnlyCategoryIsEnglish(t *testing.T) {
+	product := &canonical.Product{Title: "相框", CategoryPath: []string{"Home", "Frames"}}
+	pkg := buildLocalPackage(product, "US", "en", nil)
+	require.Empty(t, pkg.ProductNameEn)
+	require.Empty(t, pkg.PreviewPayload.MultiLanguageNameList)
+	require.NotNil(t, pkg.TitleDiagnostics)
+	require.Equal(t, "missing_english_title", pkg.TitleDiagnostics.Source)
+	require.Contains(t, pkg.ReviewNotes, "缺少英文商品标题，请补充后再提交")
 }

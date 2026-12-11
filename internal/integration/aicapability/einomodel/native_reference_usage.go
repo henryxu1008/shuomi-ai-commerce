@@ -47,7 +47,7 @@ func observeNativeReferenceUsage(raw []byte, cfg GuardConfig) ObservedUsage {
 		// Explicit parts are required to derive the reference input total,
 		// including for a complete zero-usage proof.
 		input, output = *u.Input+*u.CacheRead+*u.CacheWrite, *u.Output
-	case AdapterGoogleGenerateContent:
+	case AdapterGoogleGenerateContent, AdapterGRSaiGenerateContent:
 		u := envelope.Metadata
 		if !matchesResponseModel(envelope.ModelVersion, cfg) || u == nil || !observedCounter(u.Prompt, 1<<30) ||
 			!observedCounter(u.Candidates, 1<<30) || !observedCounter(u.Total, 2<<30) ||

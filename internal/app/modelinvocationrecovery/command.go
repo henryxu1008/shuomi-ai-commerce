@@ -4,6 +4,9 @@ package modelinvocationrecovery
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +34,12 @@ type DatabaseConfig struct {
 	Database string `json:"database"`
 }
 
+const grsaiPlanningRelease = "grsai-image-planning-no-dispatch-v1"
+
 type Config struct {
+	Kind                        string                                 `json:"kind,omitempty"`
+	ActorID                     string                                 `json:"actorId,omitempty"`
+	TaskID                      string                                 `json:"taskId,omitempty"`
 	OrganizationID              string                                 `json:"organizationId"`
 	MemberID                    string                                 `json:"memberId"`
 	InvocationID                string                                 `json:"invocationId"`
@@ -90,6 +98,9 @@ func Run(ctx context.Context, cfg Config, action string) (Output, error) {
 		cfg.InvocationDatabase.User != "product_agent_runtime" || cfg.ResourceDatabase.User != resourceadapter.RuntimeRole {
 		return Output{}, ErrRecoveryUnavailable
 	}
+	if cfg.Kind != "" && (cfg.Kind != grsaiPlanningRelease || cfg.ActorID == "" || cfg.TaskID == "") {
+		return Output{}, ErrRecoveryUnavailable
+	}
 	if action == "resolve" && (!cfg.ResolveEnabled || cfg.OperatorID == "" || cfg.ApprovalEvidenceID == "" || cfg.ExpectedDispatchFingerprint == "" || cfg.ExpectedProofDigest == "") {
 		return Output{}, ErrRecoveryNotApproved
 	}
@@ -127,7 +138,17 @@ func Run(ctx context.Context, cfg Config, action string) (Output, error) {
 type recoveryAuthorizer struct{ cfg Config }
 
 func (a recoveryAuthorizer) AuthorizeModelInvocation(_ context.Context, fact aicapability.InvocationRecord) error {
-	if fact.TenantID != a.cfg.OrganizationID || fact.MemberID != a.cfg.MemberID || fact.InvocationID != a.cfg.InvocationID || fact.Operation != aicapability.OperationOwnProductIntake || fact.ProviderID != "openai" || fact.ModelID != aicapability.SingleImageMiniModel {
+	if fact.TenantID != a.cfg.OrganizationID || fact.MemberID != a.cfg.MemberID || fact.InvocationID != a.cfg.InvocationID {
+		return orgresource.ErrForbidden
+	}
+	if a.cfg.Kind == grsaiPlanningRelease {
+		if fact.UserID == a.cfg.ActorID && fact.BusinessTaskID == a.cfg.TaskID &&
+			fact.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 && fact.TextEstimate.AllowsInvocation(fact) {
+			return nil
+		}
+		return orgresource.ErrForbidden
+	}
+	if fact.Operation != aicapability.OperationOwnProductIntake || fact.ProviderID != "openai" || fact.ModelID != aicapability.SingleImageMiniModel {
 		return orgresource.ErrForbidden
 	}
 	return nil
@@ -141,6 +162,9 @@ func inspectOrResolve(ctx context.Context, cfg Config, action string, recorder *
 	reservation, err := repo.InspectModelInvocationReservation(ctx, cfg.OrganizationID, cfg.InvocationID)
 	if err != nil || reservation.ReservationID != cfg.ReservationID || cfg.ExpectedDispatchFingerprint != "" && reservation.DispatchFingerprint != cfg.ExpectedDispatchFingerprint {
 		return Output{}, ErrRecoveryUnavailable
+	}
+	if cfg.Kind == grsaiPlanningRelease {
+		return inspectOrReleaseGRSai(ctx, cfg, action, recorder, repo, fact, reservation)
 	}
 	proof := &aicapability.ProviderRejectionProof{
 		Version: aicapability.ProviderRejectionProofV1, BindingDigest: aicapability.InvocationBindingDigest(fact), DispatchFingerprint: reservation.DispatchFingerprint,
@@ -175,6 +199,52 @@ func inspectOrResolve(ctx context.Context, cfg Config, action string, recorder *
 			zero := int64(0)
 			out.SettledMicropoints = &zero
 		}
+	}
+	return out, nil
+}
+
+// inspectOrReleaseGRSai replays Resource only for an existing canonical
+// non-send. A log, zero usage report, or an operator flag cannot manufacture it.
+func inspectOrReleaseGRSai(ctx context.Context, cfg Config, action string, recorder *aistore.GormInvocationRecorder,
+	repo *resourceadapter.GormModelInvocationRepository, fact aicapability.InvocationRecord, reservation resourceadapter.ModelInvocationReservation) (Output, error) {
+	binding := aicapability.InvocationBindingDigest(fact)
+	out := Output{InvocationID: fact.InvocationID, Outcome: fact.Outcome, BindingDigest: binding, Reservation: reservation}
+	if fact.NotSent() && fact.UsageKnown && fact.EstimatedCostKnown && fact.ProviderRequestID == "" &&
+		fact.PromptTokens == 0 && fact.CompletionTokens == 0 && fact.TotalTokens == 0 && fact.EstimatedCostMicros == 0 &&
+		fact.AgentRunID == "" && reservation.MemberID == fact.MemberID &&
+		reservation.Quantity == fact.TextEstimate.CustomerMicropoints &&
+		(reservation.State == "reserved" || reservation.State == "released") {
+		raw, err := json.Marshal(struct {
+			Kind, Binding, Dispatch, Reservation, ErrorCode string
+			FinishedAt                                      time.Time
+			Quantity                                        int64
+		}{grsaiPlanningRelease, binding, reservation.DispatchFingerprint, reservation.ReservationID,
+			fact.ErrorCode, fact.FinishedAt.UTC(), reservation.Quantity})
+		if err != nil {
+			return Output{}, ErrRecoveryUnavailable
+		}
+		digest := sha256.Sum256(raw)
+		out.ProofReady, out.ProofDigest = true, hex.EncodeToString(digest[:])
+	}
+	check := func() error {
+		return repo.ConfirmProductImagePlanningNoDispatchRelease(ctx, fact.TenantID, fact.UserID, fact.MemberID, fact.BusinessTaskID, fact.InvocationID)
+	}
+	if action == "resolve" {
+		if !out.ProofReady || cfg.ExpectedProofDigest != out.ProofDigest {
+			return Output{}, ErrRecoveryNotApproved
+		}
+		if err := recorder.ResolveDispatchedInvocation(ctx, fact); err != nil {
+			return Output{}, ErrRecoveryUnavailable
+		}
+		if err := check(); err != nil {
+			return Output{}, ErrRecoveryUnavailable
+		}
+		return inspectOrResolve(ctx, cfg, "inspect", recorder, repo)
+	}
+	out.Settled = out.ProofReady && check() == nil
+	if out.Settled {
+		zero := int64(0)
+		out.SettledMicropoints = &zero
 	}
 	return out, nil
 }

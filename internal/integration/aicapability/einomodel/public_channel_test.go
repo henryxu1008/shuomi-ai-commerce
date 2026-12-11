@@ -32,6 +32,10 @@ func TestRegisteredTransportPinsOnlyFullyPublicResolution(t *testing.T) {
 	if dest != "" {
 		t.Fatal("mapped address reached the dialer")
 	}
+	resolved = []netip.Addr{netip.MustParseAddr("198.18.2.168")}
+	if _, err := dial(ctx, "tcp", "grsaiapi.com:443"); !errors.Is(err, errRegisteredAddressBlocked) || dest != "" {
+		t.Fatalf("restricted answer reached the dialer or lost its proof: %v", err)
+	}
 	resolved = []netip.Addr{netip.MustParseAddr("8.8.8.8")}
 	_, _ = dial(ctx, "tcp", "models.example.com:443")
 	if dest != "8.8.8.8:443" {

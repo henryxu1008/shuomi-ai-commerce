@@ -34,6 +34,11 @@ func (a generationResourceAuthorizer) AuthorizeImageGeneration(ctx context.Conte
 		return imageagent.ErrIdentityRequired
 	}
 	run := projection.Run
+	platformTrial := projection.Plan.Set != nil && projection.Plan.Set.Autonomous != nil && projection.Plan.Set.Autonomous.PlatformTrial
+	if intent.PlatformTrial != platformTrial || platformTrial &&
+		(intent.Identity.Attempt != 1 || len(projection.Plan.Slots) != 1 || time.Now().Unix() >= projection.Plan.Set.Autonomous.ExpiresUnix) {
+		return imageagent.ErrCommandBlocked
+	}
 	if run.ScopeProtocol != imageagent.OrganizationScopeProtocol || run.MemberID != intent.MemberID || run.TenantID != intent.Identity.TenantID || run.UserID != intent.Identity.OwnerUserID || run.ID != intent.Identity.RunID {
 		return imageagent.ErrIdentityRequired
 	}

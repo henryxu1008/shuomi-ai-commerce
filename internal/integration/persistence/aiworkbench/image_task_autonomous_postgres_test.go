@@ -80,4 +80,41 @@ func TestAutonomousImageTaskKeepsOriginalPlanningAndPrivateReviewAcrossRefresh(t
 	require.NoError(t, err)
 	require.Equal(t, original.ActionKey, history.ActionKey)
 	require.Equal(t, sha, history.Files[0].PreviewDigest)
+
+	// A partial review does not establish that all originals fit the task.
+	wanted, _, err := aiworkbench.DecodeImageTaskIntent(task.ExecutionRequest)
+	require.NoError(t, err)
+	_, err = store.LastReviewedOriginalImageTask(ctx, scope, wanted)
+	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+
+	wanted.Key = uuid.NewString()
+	full, _, err := store.CreateImageTask(ctx, scope, wanted.Key, wanted.MemberID, wanted.Input, func(context.Context) (aiworkbench.ImageTaskIntent, error) {
+		return wanted, nil
+	})
+	require.NoError(t, err)
+	_, err = store.BindMixedImageReview(ctx, full, MixedImageReview{
+		FileActionID: uuid.NewString(),
+		Selection: asset.DeliverySelection{Source: source, Spec: asset.ImageDeliveryBatchSpec,
+			Slots: []asset.DeliverySlot{
+				{Material: asset.DeliveryMaterial{SourceID: "source-1"}, Edit: asset.DeliveryEdit{Operation: asset.DeliveryPad}},
+				{Material: asset.DeliveryMaterial{SourceID: "source-2"}, Edit: asset.DeliveryEdit{Operation: asset.DeliveryPad}},
+			}},
+		Files: []asset.DeliveryFile{
+			{InputSHA256: sha, OutputSHA256: sha, PreviewDigest: sha, Bytes: 500},
+			{InputSHA256: sha, OutputSHA256: sha, PreviewDigest: sha, Bytes: 500},
+		},
+	})
+	require.NoError(t, err)
+	reusable, err := store.LastReviewedOriginalImageTask(ctx, scope, wanted)
+	require.NoError(t, err)
+	require.Equal(t, full.ID, reusable.ID)
+
+	changedTarget := wanted
+	changedTarget.Input.Consent = &aiworkbench.AutonomousImageConsent{MaximumMicropoints: 20_000_000, Brief: "改为室内使用场景"}
+	_, err = store.LastReviewedOriginalImageTask(ctx, scope, changedTarget)
+	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+	changedTarget = wanted
+	changedTarget.MemberID = "another-member"
+	_, err = store.LastReviewedOriginalImageTask(ctx, scope, changedTarget)
+	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
 }

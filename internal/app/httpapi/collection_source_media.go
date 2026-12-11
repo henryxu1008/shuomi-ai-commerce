@@ -7,6 +7,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	reviewstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/review"
 	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/storagecapacity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
@@ -60,7 +61,7 @@ func buildCurrentOwnIntake(parent *productAgentApplication, media *collectionSou
 	return buildOwnIntakeApplication(parent, source.ReadOwnIntake)
 }
 
-func buildProductCollectionModuleWithSourceMedia(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, cfg *config.Config, supply bool, media *collectionSourceMediaDependencies, marketPODImages ...bool) (kernelmodule.Module, error) {
+func buildProductCollectionModuleWithSourceMedia(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, cfg *config.Config, supply bool, media *collectionSourceMediaDependencies, reviewDB *gorm.DB, marketPODImages ...bool) (kernelmodule.Module, error) {
 	if err := configureCollectionSourceMediaTrial(media, cfg); err != nil {
 		return nil, err
 	}
@@ -81,8 +82,24 @@ func buildProductCollectionModuleWithSourceMedia(ctx context.Context, db *gorm.D
 		}
 		service.WithMedia(productsourcing.SourceMedia{Storage: media.Storage, Authorization: authority, Capacity: media.Capacity, TrialURLs: media.TrialURLs})
 	}
+	var shein collectionhttp.AdoptedSheinHandlers
+	saveEnabled := len(marketPODImages) > 7 && marketPODImages[7]
+	if saveEnabled && reviewDB == nil {
+		return nil, collection.ErrUnavailable
+	}
+	if reviewDB != nil {
+		applied, err := reviewstore.NewAppliedPublicationReader(reviewDB)
+		if err != nil {
+			return nil, err
+		}
+		access := &productReviewLiveOrganizationAccess{resolver: dependencies.organizationResolver, now: time.Now}
+		shein, err = buildAdoptedSheinHandlers(service, applied, db, access, permissions, saveEnabled)
+		if err != nil {
+			return nil, err
+		}
+	}
 	binder := productReviewCapabilityBinder{now: time.Now}
-	return productCollectionModule{routes: collectionhttp.Routes(service, binder.Bind), service: service}, nil
+	return productCollectionModule{routes: collectionhttp.Routes(service, binder.Bind, shein), service: service}, nil
 }
 
 // Runtime constructs the current storage adapter; HTTP only consumes its port.
