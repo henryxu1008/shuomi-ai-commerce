@@ -15,15 +15,15 @@ func TestProductImageObservationPlanChoosesOnlyAuthorizedMissingGoal(t *testing.
 			}},
 			{ID: "scenario", Group: "detail", Purpose: "use_scenario", Brief: "Show the empty rack in an entryway.",
 				GenerationApproved: true, VisibleRequirements: map[string]ImageVisibleRequirement{
-					"background": {Expected: "entryway", Allowed: []string{"white", "entryway"}},
-					"rack":       {Expected: "empty", Allowed: []string{"empty", "loaded"}},
+					"background":    {Expected: "entryway", Allowed: []string{"white", "entryway"}},
+					"shoes-on-rack": {Expected: "empty", Allowed: []string{"empty", "loaded"}},
 				}},
 		},
 		Originals: []PlanningOriginal{{ID: "original-1"}, {ID: "original-2"}},
 	}
 	raw := func(rack string) []byte {
-		return []byte("{\"observations\":[{\"sourceId\":\"original-1\",\"observed\":{\"background\":\"white\",\"rack\":\"empty\"}}," +
-			"{\"sourceId\":\"original-2\",\"observed\":{\"background\":\"entryway\",\"rack\":\"" + rack + "\"}}]}")
+		return []byte("{\"observations\":[{\"sourceId\":\"original-1\",\"observed\":{\"background\":\"white\",\"shoes-on-rack\":\"empty\"}}," +
+			"{\"sourceId\":\"original-2\",\"observed\":{\"background\":\"entryway\",\"shoes-on-rack\":\"" + rack + "\"}}]}")
 	}
 
 	plan, err := DecodeProductImagePlanForVersion(raw("loaded"), basis, ProductImageObservationPlanVersion)
@@ -39,6 +39,7 @@ func TestProductImageObservationPlanChoosesOnlyAuthorizedMissingGoal(t *testing.
 	require.NoError(t, err)
 	require.Empty(t, plan.GenerationSlots())
 	require.Equal(t, "check", plan.Slots[1].Action)
+	require.Contains(t, plan.Slots[1].Reason, "鞋架是否空置")
 
 	plan, err = DecodeProductImagePlanForVersion(raw("empty"), basis, ProductImageObservationPlanVersion)
 	require.NoError(t, err)
@@ -56,7 +57,7 @@ func TestProductImageObservationPlanChoosesOnlyAuthorizedMissingGoal(t *testing.
 func TestImageObservationPromptDoesNotIncludeFrozenAnswersOrBrief(t *testing.T) {
 	basis := ProductImagePlanningBasis{
 		Goals: []ProductImageGoal{{ID: "private-goal", Group: "detail", Purpose: "use_scenario", Brief: "Private brief",
-			VisibleRequirements: map[string]ImageVisibleRequirement{"rack": {Expected: "empty", Allowed: []string{"loaded", "empty"}}}}},
+			VisibleRequirements: map[string]ImageVisibleRequirement{"shoes-on-rack": {Expected: "empty", Allowed: []string{"loaded", "empty"}}}}},
 		Originals: []PlanningOriginal{{ID: "original-1"}, {ID: "original-2"}},
 	}
 	prompt, err := basis.ImageObservationInput()

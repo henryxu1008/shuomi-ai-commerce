@@ -55,7 +55,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   tasks: { id: string; label: string }[];
   guidedReuse?: boolean;
   initialImageTaskId?: string;
-  onGeneration: (taskIds: string[]) => void;
+  onGeneration: (taskIds: string[], mode?: "whole-set") => void;
 }) {
   const [manual, setManual] = useState(false);
   const [goalCount, setGoalCount] = useState("");
@@ -416,8 +416,10 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
             </Select>
           </label>}
           <Button type="submit" disabled={busy || !goalCount}>{startIntent ? "核实原任务" : autoFill && spec.autonomousSupported ? "授权并准备图片" : "同意并准备已有图片"}</Button>
+          <Button type="button" variant="ghost" disabled={busy || Boolean(startIntent)}
+            onClick={() => onGeneration([], "whole-set")}>整套重做图片</Button>
           <p className="w-full text-sm text-muted-foreground">{autoFill && spec.autonomousSupported
-            ? "允许发送本商品原图供模型判断。判断和补图共用填写的 AI 点数上限，处理完成后一起审核。"
+            ? "优先使用已确认符合要求的原图。需要判断时才发送本商品原图，判断和补图共用 AI 点数上限，完成后一起审核。"
             : "仅整理当前商品的已有图片，沿用现有画面，不生成图片或扣 AI 点。"}</p>
         </form>}
         {requestedCount !== undefined && !autonomous && !reviewPending && !reviewChanged && <p role="status" className="text-sm">

@@ -92,6 +92,9 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 			intent := aiworkbench.ImageTaskIntent{Version: aiworkbench.ImageTaskIntentVersion, Key: taskKey,
 				MemberID: selected.MemberID, ProductKey: selected.ProductKey, Input: input, Style: style}
 			if input.Consent != nil {
+				if reuse, ok, err := app.autonomous.confirmedOriginalIntent(ctx, scope, selected, intent); err != nil || ok {
+					return reuse, err
+				}
 				return app.autonomous.prepareIntent(ctx, scope, selected, intent)
 			}
 			intent.Plan, err = app.delivery.PlanReuse(ctx, source, input.Basis, input.Count)
@@ -127,6 +130,11 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 	}
 	if action == "delivery-task-advance" {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+		return
+	}
+	if action == "delivery-task-review" && len(intent.ConfirmedPreviewDigests) != 0 &&
+		!slices.Equal(body.PreviewDigests, intent.ConfirmedPreviewDigests) {
+		writeDeliveryError(c, asset.ErrDeliveryPreviewChanged)
 		return
 	}
 	review, err := store.ConfirmImageTaskSelection(ctx, scope, task.ID, selected.MemberID, nil)

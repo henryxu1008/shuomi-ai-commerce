@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -148,4 +150,23 @@ func TestGRSaiPlanningWaitStateDoesNotTreatLiveDispatchAsStopped(t *testing.T) {
 	require.True(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
 	fact.TextEstimate = aicapability.TextEstimate{}
 	require.False(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
+}
+
+func TestAutonomousReviewNamesTheUnconfirmedGoal(t *testing.T) {
+	plan := imageagent.ProductImagePlan{Slots: []imageagent.PlannedImageSlot{
+		{GoalID: "front", Action: "reuse", SourceID: "front"},
+		{GoalID: "scenario", Group: "carousel", Purpose: "usage_scene", Action: "check", Reason: "无法确认玄关原图中鞋架是否空置。"},
+	}}
+	slots, messages := autonomousReviewSlots(plan, imageagent.RunProjection{}, "task")
+	require.Len(t, slots, 1)
+	require.Equal(t, []string{"第 2 张 · 核心使用场景图：无法确认玄关原图中鞋架是否空置。"}, messages)
+}
+
+func TestImageReviewMessageKeepsItsExistingSizeLimit(t *testing.T) {
+	slot := imageagent.PlannedImageSlot{Group: "carousel", Purpose: "usage_scene", Action: "check"}
+	message := imageReviewSlotMessage(3, slot, strings.Repeat("界", 169)+"边")
+	require.LessOrEqual(t, len(message), 512)
+	require.True(t, utf8.ValidString(message))
+	require.True(t, strings.HasPrefix(message, "第 4 张 · 核心使用场景图："))
+	require.True(t, strings.HasSuffix(message, "…"))
 }

@@ -3,11 +3,14 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -271,7 +274,7 @@ func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunP
 			}
 		}
 	}
-	for _, slot := range plan.Slots {
+	for index, slot := range plan.Slots {
 		switch slot.Action {
 		case "reuse", "pad":
 			slots = append(slots, asset.DeliverySlot{Material: asset.DeliveryMaterial{SourceID: slot.SourceID},
@@ -280,13 +283,37 @@ func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunP
 			if candidate, ok := candidates[slot.GoalID]; ok {
 				slots = append(slots, asset.DeliverySlot{Material: asset.DeliveryMaterial{Candidate: &candidate}, Edit: asset.DeliveryEdit{Operation: asset.DeliveryDirect}})
 			} else if closed {
-				messages = append(messages, "有一张补图尚未达到可审核状态。")
+				messages = append(messages, imageReviewSlotMessage(index, slot, "补图尚未达到可审核状态。"))
 			}
 		case "check":
-			messages = append(messages, slot.Reason)
+			messages = append(messages, imageReviewSlotMessage(index, slot, slot.Reason))
 		}
 	}
 	return slots, messages
+}
+
+func imageReviewSlotMessage(index int, slot imageagent.PlannedImageSlot, reason string) string {
+	definitions := agentconfig.CarouselContentTasks()
+	if slot.Group == "detail" {
+		definitions = agentconfig.DetailContentTasks()
+	}
+	title := fmt.Sprintf("第 %d 张", index+1)
+	for _, definition := range definitions {
+		if definition.Purpose == slot.Purpose {
+			title += " · " + definition.Label
+			break
+		}
+	}
+	title += "："
+	// Keep the existing response bound after adding the customer-visible title.
+	if limit := 512 - len(title); len(reason) > limit {
+		end := limit - len("…")
+		for !utf8.RuneStart(reason[end]) {
+			end--
+		}
+		reason = reason[:end] + "…"
+	}
+	return title + reason
 }
 
 func mixedPreviewDigests(files []asset.DeliveryFile) []string {

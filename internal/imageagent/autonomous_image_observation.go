@@ -81,6 +81,7 @@ func decodeProductImageObservationPlan(raw []byte, basis ProductImagePlanningBas
 	for _, goal := range basis.Goals {
 		slot := PlannedImageSlot{GoalID: goal.ID, Group: goal.Group, Purpose: goal.Purpose, Action: "check", Reason: "现有图片还不能确认符合这个图位要求。"}
 		var mismatches []PlanningCoverage
+		unknown := make(map[string]bool)
 		applicable := 0
 		for i, observation := range response.Observations {
 			if variant := basis.Originals[i].VariantID; variant != "" && variant != goal.VariantID {
@@ -102,6 +103,12 @@ func decodeProductImageObservationPlan(raw []byte, basis ProductImagePlanningBas
 			if evidence.supportsGoal(goal.VisibleRequirements, true) {
 				evidence.Fit = "unsuitable"
 				mismatches = append(mismatches, evidence)
+				continue
+			}
+			for field, value := range evidence.Observed {
+				if value == "unknown" {
+					unknown[field] = true
+				}
 			}
 		}
 		if slot.Action == "check" && goal.GenerationApproved && applicable > 0 && len(mismatches) == applicable {
@@ -116,7 +123,32 @@ func decodeProductImageObservationPlan(raw []byte, basis ProductImagePlanningBas
 				slot.Coverage, slot.References = mismatches, refs
 			}
 		}
+		if slot.Action == "check" {
+			slot.Reason = unconfirmedOriginalReason(unknown)
+		}
 		plan.Slots = append(plan.Slots, slot)
 	}
 	return plan, nil
+}
+
+// These are display labels for the trial's existing structured evidence
+// fields; neither eligibility nor dispatch depends on wording.
+func unconfirmedOriginalReason(unknown map[string]bool) string {
+	labels := []struct{ field, label string }{
+		{"camera-angle", "拍摄角度"},
+		{"setting", "拍摄场景"},
+		{"dimension-labels", "是否带尺寸标注"},
+		{"joint-insets", "是否有连接处特写"},
+		{"shoes-on-rack", "鞋架是否空置"},
+	}
+	var details []string
+	for _, item := range labels {
+		if unknown[item.field] {
+			details = append(details, item.label)
+		}
+	}
+	if len(details) != 0 {
+		return "无法确认原图中" + strings.Join(details, "、") + "。"
+	}
+	return "现有图片还不能确认符合这个图位要求。"
 }
