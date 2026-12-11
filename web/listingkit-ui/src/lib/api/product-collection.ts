@@ -2,7 +2,7 @@ import { z } from "zod";
 import { COLLECTION_MAX_BYTES, COLLECTION_DETAIL_RESPONSE_MAX_BYTES, collectionID, collectionCommandSchema, collectionBatchesSchema, collectionBatchSchema, collectionItemsSchema, collectionDetailSchema, collectionReceiptSchema, type CollectionCommand } from "../contracts/product-collection";
 import { readBoundedStrictJSON } from "./strict-json-response";
 import {importPreviewSchema,importTemplateSchema,mediaImageSchema,mediaHashSchema} from "../contracts/product-collection";
-import {collectionVersion,collectionOwnHistorySchema,collectionOwnVersionSchema} from "../contracts/product-collection";
+import {adoptedSheinPreviewSchema,collectionVersion,collectionOwnHistorySchema,collectionOwnVersionSchema} from "../contracts/product-collection";
 
 export type CollectionScope = Readonly<{ userId: string; organizationId: string }>;
 export type CollectionIntent = Readonly<CollectionScope & { key: string; command: CollectionCommand }>;
@@ -44,6 +44,14 @@ export async function readOwnVersion(scope:CollectionScope,itemId:string,version
  const result=await send(`${base}/items/${itemId}/history/${version}`,scope,collectionOwnVersionSchema,signal,undefined,undefined,COLLECTION_DETAIL_RESPONSE_MAX_BYTES);
  if(result.item.id!==itemId||result.version.version!==version)throw new CollectionAPIError("DEPENDENCY_UNAVAILABLE",502);return result;
 }
+export async function readAdoptedSheinPreview(scope: CollectionScope, itemId: string, version: string, signal?: AbortSignal) {
+  collectionID.parse(itemId);
+  collectionVersion.parse(version);
+  const result = await send(`${base}/items/${itemId}/adopted/${version}/shein-preview`, scope, adoptedSheinPreviewSchema, signal);
+  if (result.itemId !== itemId || result.version !== version) throw new CollectionAPIError("DEPENDENCY_UNAVAILABLE", 502);
+  return result;
+}
+
 export function mutateCollection(intent: CollectionIntent, signal?: AbortSignal) {
   const key = collectionID.parse(intent.key);
   const command = collectionCommandSchema.parse(intent.command);

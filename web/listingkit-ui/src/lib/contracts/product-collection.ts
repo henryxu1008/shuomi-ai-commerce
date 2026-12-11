@@ -17,7 +17,7 @@ export function parseSourcePriceFact(raw:string|undefined){
     const parsed=sourcePriceSchema.safeParse(JSON.parse(raw));return parsed.success?parsed.data:null;
   }catch{return null;}
 }
-export type CollectionRoute = "batches" | "batch" | "items" | "own" | "detail" | "history" | "history-detail" | "operation" | "command" | "import-preview" | "import-template" | "media-upload" | "media-read";
+export type CollectionRoute = "batches" | "batch" | "items" | "own" | "detail" | "history" | "history-detail" | "adopted-shein-preview" | "operation" | "command" | "import-preview" | "import-template" | "media-upload" | "media-read";
 export const collectionID = z.string().refine(isAcquisitionUUID);
 export const isResearchFixtureProduct = (key: string) => key.startsWith("research-fixture-v1-");
 const bytes = (max: number) => z.string().refine(value => new TextEncoder().encode(value).length <= max && !value.includes("\0"));
@@ -97,7 +97,7 @@ export const collectionDetailSchema = z.object({ item: collectionItemSchema, pro
   warnings: z.array(z.object({ code: bytes(128), field: bytes(8192).optional(), message: bytes(8192) })).max(256).optional(),
   review: z.object({needs_review:z.boolean(),reasons:z.array(bytes(8192)).max(128).optional()}).optional(),
   sources: z.array(z.object({ type: bytes(128).optional(), detail:bytes(8192).optional(), platform: bytes(128).optional(), source_id: bytes(128).optional(), url: bytes(2048).optional(), reference_type: bytes(128).optional(), source_version:bytes(128).optional(), snapshot_id:bytes(128).optional(), checksum:bytes(128).optional(), captured_at:timestamp.optional(), metadata:z.record(bytes(8192),bytes(8192)).refine(value=>Object.keys(value).length<=256).optional(), source_run_id:bytes(8192).optional(), request_id:bytes(8192).optional(), notes:z.array(bytes(8192)).max(256).optional() })).max(4096).optional(),
-}), sourceQuotes:sourceQuotesSchema.optional() }).refine(value=>value.sourceQuotes?.state!=="available"||(value.sourceQuotes.publicationId===value.item.source.publicationId&&value.sourceQuotes.version===value.item.source.version));
+}), sourceQuotes:sourceQuotesSchema.optional(), adoptedSheinPreviewAvailable:z.literal(true).optional() }).refine(value=>value.sourceQuotes?.state!=="available"||(value.sourceQuotes.publicationId===value.item.source.publicationId&&value.sourceQuotes.version===value.item.source.version));
 export type CollectionBatch = z.infer<typeof collectionBatchSchema>;
 export type CollectionItem = z.infer<typeof collectionItemSchema>;
 export type CollectionDetail = z.infer<typeof collectionDetailSchema>;
@@ -107,6 +107,15 @@ export const collectionOwnHistorySchema=z.object({item:ownHistoryItem,versions:z
 export const collectionOwnVersionSchema=z.object({item:ownHistoryItem,version:ownVersion,product:collectionDetailSchema.shape.product}).refine(value=>collectionVersion.safeParse(value.item.source.version).success&&collectionVersion.safeParse(value.version.version).success&&BigInt(value.version.version)<=BigInt(value.item.source.version)&&(value.version.version!==value.item.source.version||value.version.publicationId===value.item.source.publicationId)&&value.version.title===value.product.title);
 export type OwnHistory=z.infer<typeof collectionOwnHistorySchema>;
 export type OwnVersionDetail=z.infer<typeof collectionOwnVersionSchema>;
+
+export const adoptedSheinPreviewSchema = z.strictObject({
+  itemId: collectionID,
+  version,
+  title: bytes(2000),
+  sellingPoints: z.array(bytes(8192)).max(256),
+  skus: z.array(z.strictObject({label: bytes(200).optional(), packaging: skuPackagingSchema.optional()})).max(256),
+});
+export type AdoptedSheinPreview = z.infer<typeof adoptedSheinPreviewSchema>;
 
 export function collectionPath(method: string, path: string[]): CollectionRoute | null {
   if (path[0] !== "collections") return null;
@@ -119,6 +128,8 @@ export function collectionPath(method: string, path: string[]): CollectionRoute 
     if(path.length===4)return "history";
     if(path.length===5&&collectionVersion.safeParse(path[4]).success)return "history-detail";
   }
+  if (path.length === 6 && path[1] === "items" && isAcquisitionUUID(path[2]!) && path[3] === "adopted" &&
+      collectionVersion.safeParse(path[4]).success && path[5] === "shein-preview") return "adopted-shein-preview";
   if (path.length === 2 && path[1] === "batches") return "batches";
   if (path.length === 3 && path[1] === "batches" && isAcquisitionUUID(path[2]!)) return "batch";
   if (path.length === 2 && path[1] === "own-products") return "own";
@@ -127,6 +138,10 @@ export function collectionPath(method: string, path: string[]): CollectionRoute 
   return null;
 }
 export function parseCollectionResponse(route: CollectionRoute, payload: unknown, expectedID?: string): unknown | null {
+  if (route === "adopted-shein-preview") {
+    const checked = adoptedSheinPreviewSchema.safeParse(payload);
+    return checked.success && `${checked.data.itemId}:${checked.data.version}` === expectedID ? checked.data : null;
+  }
   if(route==="history"||route==="history-detail"){
     const checked=(route==="history"?collectionOwnHistorySchema:collectionOwnVersionSchema).safeParse(payload);if(!checked.success)return null;
     if(expectedID){const [id,requestedVersion]=expectedID.split(":");if(checked.data.item.id!==id||route==="history-detail"&&("version" in checked.data?checked.data.version.version:undefined)!==requestedVersion)return null;}

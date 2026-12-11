@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 外部采集证据如何变成不可变商品版本 | [Product Domain Contracts](product-domain-contracts.md)、[来源交接](../../../product/product-sourcing-handoff.md) | `internal/product/catalog/`、`internal/product/sourcing/` |
 | 用户如何把商品放进“我的数据”、选择和引用版本 | [Product Domain Contracts](product-domain-contracts.md)、[来源业务流程](../sourcing/source-business-flow.md) | `internal/product/collection/` |
+| 查看已采用的旧版商品及 SHEIN 草稿缺项 | [已采用版只读预览](own-adopted-shein-preview.md) | `internal/product/collection/`、`internal/product/review/`、`internal/marketplace/shein/draft/` |
 | 自有商品录入、规格及保存历史 | [自有商品录入](own-product-entry.md)、[编辑](own-product-edit.md)、[SKU 包装](own-product-sku-packaging.md) | `internal/product/collection/`、`internal/product/catalog/` |
 | 商品描述如何安全编辑、插图并保留版本 | [富文本内容合同](own-product-rich-description.md)、[编辑器与描述图片增量](rich-description-simple-editor-images.md) | `internal/product/description/`、`internal/product/collection/`、`internal/listing/completiondraft/` |
 | 本机来源图片试用的存储与容量边界在哪里 | [来源图片试用合同](own-product-source-media-trial.md)、[操作说明](../../../operations/runbooks/own-product-source-media-trial.md) | `internal/app/productsourcing/`、`internal/ledger/storagecapacity/` |
