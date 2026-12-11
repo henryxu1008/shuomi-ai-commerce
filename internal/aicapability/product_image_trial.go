@@ -6,17 +6,33 @@ import (
 )
 
 const (
-	ProductImageTrialAllocationV1 = "grsai-product-image-trial-allocation-v1"
-	ProductImageObservationSchema = "product-image-observations-v1"
-	ProductImageObservationPrompt = "product-image-observation-v1"
-	GRSaiProductVisionAdapter     = "grsai-generate-content"
-	GRSaiProductVisionPolicy      = "grsai-gemini-product-vision-trial-v1"
-	GRSaiProductVisionModel       = "gemini-3.8-flash"
-	GRSaiProductVisionEndpoint    = "https://grsaiapi.com"
-	productImageTrialChannel      = "grsai-gemini-product-vision-trial"
-	productImageTrialInput        = 16384
-	productImageTrialOutput       = 2048
+	ProductImageTrialAllocationV1      = "grsai-product-image-trial-allocation-v1"
+	ProductImageObservationSchema      = "product-image-observations-v1"
+	ProductImageObservationPrompt      = "product-image-observation-v1"
+	GRSaiProductVisionAdapter          = "grsai-generate-content"
+	GRSaiProductVisionPolicy           = "grsai-gemini-product-vision-trial-v1"
+	GRSaiProductVisionModel            = "gemini-3.8-flash"
+	GRSaiProductVisionEndpoint         = "https://grsaiapi.com"
+	MaximumGRSaiProductVisionImages    = 7
+	MaximumGRSaiProductVisionImageSide = 1000
+	productImageTrialChannel           = "grsai-gemini-product-vision-trial"
+	productImageTrialInput             = 16384
+	productImageTrialOutput            = 2048
 )
+
+// ValidGRSaiProductVisionImages applies the qualified route limits to the
+// complete ordered input, independently of any sample's original-image count.
+func ValidGRSaiProductVisionImages(images []SingleImageInput) bool {
+	if len(images) > MaximumGRSaiProductVisionImages || !ValidMultiImageInput(OperationProductImagePlanning, images) {
+		return false
+	}
+	for _, image := range images {
+		if image.Width > MaximumGRSaiProductVisionImageSide || image.Height > MaximumGRSaiProductVisionImageSide {
+			return false
+		}
+	}
+	return true
+}
 
 func (p ModelProfile) ProductImageTrialProfile() bool {
 	digest := sha256.Sum256([]byte(GRSaiProductVisionEndpoint))
@@ -50,7 +66,7 @@ func ProductImageTrialCapacity(p ModelProfile, org, task string, expires int64) 
 
 func quoteProductImageTrial(in TextInputIdentity, profileDigest string, envelope []byte, wireBytes int64) (TextQuote, error) {
 	p, b := in.Profile, in.Budget
-	if !p.ProductImageTrialProfile() || len(in.Images) != 7 || !validTextDigest(in.TaskBinding) ||
+	if !p.ProductImageTrialProfile() || !ValidGRSaiProductVisionImages(in.Images) || !validTextDigest(in.TaskBinding) ||
 		b.Capacity != ProductImageTrialCapacity(p, in.OrganizationID, in.BusinessTaskID, b.Capacity.ValidUntil) ||
 		!b.Capacity.Valid() || b.ModelCallsRemaining != 1 || b.MinimumOutput != 0 || b.DesiredOutput != 0 ||
 		b.TokensRemaining < productImageTrialInput+productImageTrialOutput || wireBytes > b.Capacity.WireBytes {

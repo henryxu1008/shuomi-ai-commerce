@@ -86,6 +86,9 @@ func (r DeliveryMaterials) PrepareProductImagePlanning(ctx context.Context, requ
 	if err != nil {
 		return empty, err
 	}
+	if input.Profile.ProductImageTrialProfile() && len(originals) > aicapability.MaximumGRSaiProductVisionImages {
+		return empty, imageagent.ErrValidation
+	}
 	basis.Goals = append([]imageagent.ProductImageGoal(nil), request.Goals...)
 	for _, original := range originals {
 		basis.Originals = append(basis.Originals, imageagent.PlanningOriginal{ID: original.ID})
@@ -167,7 +170,7 @@ func (r DeliveryMaterials) prepareProductPlanningImages(ctx context.Context, sou
 	}
 	maxSide := aicapability.MaximumSingleImageDimension
 	if input.Profile.ProductImageTrialProfile() {
-		maxSide = 1000 // Qualified input dimensions for the restricted trial.
+		maxSide = aicapability.MaximumGRSaiProductVisionImageSide
 	}
 	sourceHashes := make([]string, 0, len(raws))
 	for i, raw := range raws {
