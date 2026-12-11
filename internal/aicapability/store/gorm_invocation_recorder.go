@@ -482,9 +482,20 @@ func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool
 				record.OfficialTariff.IsReferenceEstimate() && record.OfficialTariff.MatchesWireModel(record.ModelID) &&
 				record.TextEstimate.AllowsInvocation(record)
 		}
-		return record.AgentRunID == "" && record.BusinessTaskID != "" && record.Capability == aicapability.CapabilityProductImageAnalysis &&
-			record.ModelID == aicapability.SingleImageMiniModel && record.OfficialTariff.MatchesWireModel(record.ModelID) &&
-			record.OfficialTariff.Channel == "openai-direct" && record.OfficialTariff.UsageVersion == "openai-text-v1"
+		tariff := record.OfficialTariff
+		if record.AgentRunID != "" || record.BusinessTaskID == "" || record.Capability != aicapability.CapabilityProductImageAnalysis ||
+			!tariff.MatchesWireModel(record.ModelID) {
+			return false
+		}
+		if tariff.IsBailianProductVisionTariff() {
+			return record.ProviderID == "bailian" && record.BillingMode == aicapability.ModelPlatformPoints &&
+				record.PromptKey == aicapability.ProductImageEvidenceSchemaVersion && record.PromptVersion == aicapability.GRSaiPublicProductImagePromptVersion &&
+				record.PolicyVersion == tariff.PriceVersion && record.Currency == tariff.Currency &&
+				record.MaximumPromptTokens <= aicapability.BailianProductVisionInputTokens &&
+				record.MaximumCompletionTokens <= aicapability.BailianProductVisionOutputTokens
+		}
+		return record.ModelID == aicapability.SingleImageMiniModel &&
+			tariff.Channel == "openai-direct" && tariff.UsageVersion == "openai-text-v1"
 	case aicapability.OperationOwnProductIntake:
 		return record.AgentRunID != "" && record.Capability == aicapability.CapabilityProductEnrichText && record.OfficialTariff.MatchesWireModel(record.ModelID)
 	case aicapability.OperationAIWorkbenchChatImages:
