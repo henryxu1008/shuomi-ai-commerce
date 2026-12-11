@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,4 +59,47 @@ func TestPrepareInvocationBillingModePreservesOriginalFactsAndAccess(t *testing.
 	result, err = PrepareInvocationBillingMode(ctx, f.db)
 	require.NoError(t, err)
 	require.Equal(t, "ALREADY_READY", result.Outcome)
+}
+
+func TestPrepareInvocationDirectSettlementPreservesOriginalLedger(t *testing.T) {
+	f := newPrepareFixture(t, "run")
+	ctx := context.Background()
+	_, err := PrepareRun(ctx, f.db)
+	require.NoError(t, err)
+	installOriginalInvocationAuditReader(t, f.db)
+	runtime := f.role(t, "product_agent_runtime")
+	require.NoError(t, aistore.VerifyModelPointInvocationStartupSchema(ctx, runtime))
+	require.NoError(t, VerifyInvocationRecoveryRuntime(ctx, runtime))
+	require.NoError(t, runtime.Exec("INSERT INTO public.ai_invocations(invocation_id,tenant_id,operation,outcome) VALUES('retained-direct','org','product_agent_decision','dispatched')").Error)
+
+	var original string
+	require.NoError(t, f.db.Raw("SELECT to_jsonb(v)::text FROM ai_invocations v WHERE invocation_id='retained-direct'").Scan(&original).Error)
+	result, err := PrepareInvocationDirectSettlement(ctx, f.db)
+	require.NoError(t, err)
+	require.Equal(t, "CREATED", result.Outcome)
+	require.NoError(t, aistore.VerifyModelPointInvocationStartupSchema(ctx, runtime))
+	require.NoError(t, VerifyInvocationRecoveryRuntime(ctx, runtime))
+	_, err = aistore.NewDirectSettlementInvocationRecorder(runtime)
+	require.NoError(t, err)
+	_, err = PrepareRun(ctx, f.db)
+	require.NoError(t, err)
+
+	var after string
+	require.NoError(t, f.db.Raw("SELECT (to_jsonb(v)-'settlement_due_at')::text FROM ai_invocations v WHERE invocation_id='retained-direct' AND settlement_due_at IS NULL").Scan(&after).Error)
+	require.Equal(t, original, after)
+	var auditAccess bool
+	require.NoError(t, f.db.Raw("SELECT has_table_privilege('account_audit_product_reader','public.ai_invocations','SELECT')").Scan(&auditAccess).Error)
+	require.True(t, auditAccess)
+	require.NoError(t, runtime.Exec("UPDATE public.ai_invocations SET settlement_due_at=now() WHERE invocation_id='retained-direct'").Error)
+	require.Error(t, runtime.Exec("UPDATE public.ai_invocations SET billing_mode='platform_points' WHERE invocation_id='retained-direct'").Error)
+	result, err = PrepareInvocationDirectSettlement(ctx, f.db)
+	require.NoError(t, err)
+	require.Equal(t, "ALREADY_READY", result.Outcome)
+
+	require.NoError(t, f.db.Exec("DROP INDEX public.idx_ai_invocations_settlement_due").Error)
+	require.NoError(t, f.db.Exec("CREATE INDEX idx_ai_invocations_settlement_due ON public.ai_invocations (settlement_due_at, invocation_id)").Error)
+	require.Error(t, aistore.VerifyModelPointInvocationStartupSchema(ctx, runtime))
+	require.Error(t, VerifyInvocationRecoveryRuntime(ctx, runtime))
+	_, err = PrepareInvocationDirectSettlement(ctx, f.db)
+	require.Error(t, err)
 }

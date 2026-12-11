@@ -18,9 +18,14 @@ type directModelReceiptVerifier interface {
 // direct-debit schema. Existing running consumers keep their original recorder
 // until the approved cutover.
 func NewDirectSettlementInvocationRecorder(db *gorm.DB) (*GormInvocationRecorder, error) {
-	if db == nil || !db.Migrator().HasColumn(&invocationRow{}, "settlement_due_at") ||
-		!db.Migrator().HasIndex(&invocationRow{}, "idx_ai_invocations_settlement_due") {
+	if db == nil || !db.Migrator().HasColumn(&invocationRow{}, InvocationSettlementDueColumn) ||
+		!db.Migrator().HasIndex(&invocationRow{}, InvocationSettlementDueIndex) {
 		return nil, fmt.Errorf("direct model settlement schema is unavailable")
+	}
+	if db.Dialector.Name() == "postgres" {
+		if err := VerifyModelPointInvocationStartupSchema(context.Background(), db); err != nil {
+			return nil, err
+		}
 	}
 	return &GormInvocationRecorder{db: db, directSettlement: true}, nil
 }
