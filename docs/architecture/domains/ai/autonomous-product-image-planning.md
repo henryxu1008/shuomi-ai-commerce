@@ -43,7 +43,7 @@
 
 ## 商品详情发起与任务中心回读
 
-[#1908](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1908) 的后续决定沿用[商品详情](https://zhonghaizhong.github.io/shuomi/#/workbench/data/mine)、[任务中心](https://zhonghaizhong.github.io/shuomi/#/workbench/ai/tasks)和[刊登审核的图片管理交互](https://zhonghaizhong.github.io/shuomi/#/workbench/listing)。图片区发起时确认商品、用途、张数、动作范围及预算。审核沿用图片区的大图、缩略图、顺序及单张调整，增加原图对照、实际费用及未完成原因。已经明确的目标不需要客户逐张选图。手动选图和单张返工保留作为可选操作。客户选择「整套重做图片」时，打开原整套生图入口，让客户选模板并核对整套报价，确认后才生成。通用文件交付遵循已有权限，刊登继续消费已经采用的素材。
+[#1908](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1908) 的后续决定沿用[现行原型仓库](https://github.com/henryxu1008/shuomi)中的商品详情（/workbench/data/mine）、任务中心（/workbench/ai/tasks）和刊登审核图片管理（/workbench/listing）。图片区发起时确认商品、用途、张数、动作范围及预算。审核沿用图片区的大图、缩略图、顺序及单张调整，增加原图对照、实际费用及未完成原因。已经明确的目标不需要客户逐张选图。手动选图和单张返工保留作为可选操作。客户选择「整套重做图片」时，打开原整套生图入口，让客户选模板并核对整套报价，确认后才生成。通用文件交付遵循已有权限，刊登继续消费已经采用的素材。
 
 首次实现核对发现 `ai_workbench.business_tasks` 的 SQL 约束、读回解码和投影目前只接纳 Chat 提案与定时触发，原动作回执也要求唯一匹配的业务任务外键。仅补 `task_action_receipts` 载荷无法容纳从商品详情发起的图片任务。核心验收要求可刷新回读，所以下列增量需独立复核后实施。
 

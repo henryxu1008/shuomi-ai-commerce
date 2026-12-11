@@ -8,7 +8,7 @@
 
 首版只使用一个开发店、一件商品和一个 Online Store 渠道。现有变体、价格和已采用的图片随完整商品交接。新增文案类型、批量商品、第二平台、其他渠道、库存改写、覆盖已有在售商品、正式客户开放及订单不在本批。失去足够资料时允许保留草稿，请运营在原商品或目标资料入口补充，再核对原计划。开发店真实发布、模型付费和实例更新分别使用原授权流程。当前候选与下列草稿合同并存，#1613 及原 Writer 继续负责店主授权、草稿上传与公开开通问题。
 
-产品依据是 2026-12-08 用户确认的首条对话刊登路径、[路线图 #137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137) 中 Shopify 优先的排序及 [#1613](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1613) 已有草稿范围。复用 [现行 UI 权威](../../../product/final-ui-ia-authority.md) 中的硕米 Chat、原刊登详情和任务入口，使用商品、店铺、待确认、待核实、已发布等业务用语。原型 [对话路由源码](https://github.com/zhonghaizhong/shuomi/blob/deea23de1c0009a9bb9553dbf0fef77c43babdb2/src/app/workbench/ai/chat/%5BconversationId%5D/page.tsx) 已定位；线上交互与本增量适配待实际 UI 交付时核对。
+产品依据是 2026-12-08 用户确认的首条对话刊登路径、[路线图 #137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137) 中 Shopify 优先的排序及 [#1613](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1613) 已有草稿范围。复用 [现行 UI 权威](../../../product/final-ui-ia-authority.md) 中的硕米 Chat、原刊登详情和任务入口，使用商品、店铺、待确认、待核实、已发布等业务用语。原型 [对话路由源码](https://github.com/henryxu1008/shuomi/blob/deea23de1c0009a9bb9553dbf0fef77c43babdb2/src/app/workbench/ai/chat/%5BconversationId%5D/page.tsx) 已定位；线上交互与本增量适配待实际 UI 交付时核对。
 
 ## 已有能力与接线
 
