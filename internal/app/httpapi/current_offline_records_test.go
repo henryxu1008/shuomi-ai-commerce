@@ -71,6 +71,19 @@ func TestOfflineRecordCapabilityIsExplicitForEveryProductConsumer(t *testing.T) 
 	require.False(t, cap.SupplyChain)
 	_, _, err = collectionAcquisitionOptions([]bool{false, false, false, false, false, false, false, true})
 	require.Error(t, err)
-	_, _, err = collectionAcquisitionOptions(make([]bool, 10))
+	require.False(t, cap.AdoptedSheinDrafts)
+	_, _, err = collectionAcquisitionOptions(make([]bool, 11))
+	require.Error(t, err)
+}
+
+func TestAdoptedSheinDraftCapabilityRequiresCollectionAndPreservesOfflineRecords(t *testing.T) {
+	options := []bool{true, false, false, false, false, false, false, true, false, true}
+	capability, _, err := collectionAcquisitionOptions(options)
+	require.NoError(t, err)
+	require.True(t, capability.AdoptedSheinDrafts)
+	require.True(t, capability.OfflineRecords)
+	require.False(t, capability.SupplyChain)
+	options[0] = false
+	_, _, err = collectionAcquisitionOptions(options)
 	require.Error(t, err)
 }
