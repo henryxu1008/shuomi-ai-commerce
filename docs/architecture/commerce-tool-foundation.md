@@ -37,74 +37,17 @@ canonical read，再从已观察事实 propose 或明确缺项后 interrupt。�
 
 ### 1.2 C2-1 / C3-1 的当前阶段范围（2026-11-02）
 
-用户已选择 [C2-1 本阶段、C2-2 后续](https://github.com/henryxu1008/shuomi-ai-commerce/issues/134#issuecomment-6575806435)
-及 [C3-1 本阶段、C3-2 后续](https://github.com/henryxu1008/shuomi-ai-commerce/issues/134#issuecomment-6575617237)。
-C2-1 复用已有素材选择/摆放，补基于实际已有事实与规则的检查、非执行性动作建议；
-生成、准备任务、保存和批准仍走原入口。C3-1 读取当前已保存 Target 的类目/属性规则；
-换类目先人工确认并由原 owner 保存新记录，再读取其实际规则。
+原 [C2/C3 分阶段决定、D1–D3、候选及实施顺序](https://github.com/henryxu1008/shuomi-ai-commerce/blob/038175fec470b69b316ed5aa601f034d17f640fe/docs/architecture/commerce-tool-foundation.md#12-c2-1--c3-1-的当前阶段范围2026-11-02)仅约束对应冻结版本。#134 工程关闭已包含后续获准范围；不把当时的 DEFERRED/NOT_IMPLEMENTED 当作今天缺口，也不推定现场、真实视觉、费用或发布验收。
 
-C2-2 的额外视觉模型分析继续 DEFERRED / NOT_IMPLEMENTED；C3-2 已由自身 R1 冻结并获后续实现授权，证据见 #1077。
-两者均不作为 #1076 冻结范围的 Must 或 E2 前置，不记为该 PR 的实现 PASS、已接受风险或永久取消。
-未知事实不伪造为冲突/通过，
-原权限、准确绑定/观察、预算、确定性重验和保存/发布门禁保持。
+- [C2-1 图片事实与建议](domains/catalog/product-image-facts-advice.md)：原 #1076 独立准入，复用准确素材、纯计算建议与原消费者。非执行性建议不调用 PrepareImageSet，不保存/批准或隐藏模型计费。生成、准备、保存和批准仍走原入口。
+- [C2-2 单图视觉](domains/catalog/product-image-visual-analysis.md)：独立用途、实际图片外发、模型/费用、准确版本和只读结果沿该合同；不继承 C1 路径 A 权限，不把付费调用包装为 unmetered Tool。
+- [C3-1/C3-2 类目规则](domains/listing/listing-candidate-category-rules.md)：C3-1 读取已保存 Target；修改类目由用户确认、原 owner 保存再读规则。C3-2 在原 #1077 独立准入，按准确候选类目只读解释，不能改已保存资料或跨用 Tool/模型版本。原完整集合采用、来源和确定性校验、预算及保存/发布门禁保持。
 
-[图片事实/建议独立设计](domains/catalog/product-image-facts-advice.md) 已经 R1 达到 IMPLEMENTATION_READY，按用户后续授权在 #1076 实现：
-复用原 owner/Registry，补纯计算建议、薄适配及既有结果消费者；C2-1 确需代码，C3-1 优先合同/证据对齐。
-该设计的新 Tool/结果/版本及 D2 已获产品认可并冻结；准确实现/CI/最终复核证据维护在 #1076；
-不在旧定义原位加字段/权限，也不提高调用或费用上限。
-C2 的非执行性建议不调用 PrepareImageSet，不将付费生成或模型提案伪装为 unmetered compute。
-本节不签发工程最终验收、运行/产品通过或 #134/#128 完成。
-
-[C2-2 单图视觉分析候选](domains/catalog/product-image-visual-analysis.md)进入单独设计整理，仍为
-DESIGN_CANDIDATE / NOT_IMPLEMENTATION_READY / NOT_IMPLEMENTED。
-候选沿受治理 Model 补单张图片输入和只读结果，保留原纯事实 Tool；不自动沿用 C1 路径 A 批准，
-不将真实付费视觉调用藏进 unmetered Tool，也不将通用 metered gateway 作为本阶段前置。
-产品范围、显式外发图片/费用确认与一次调用 D1–D3 已单独认可；具体模型/计量/费率依据仍缺失，
-未授予实现/评审派工/真实操作权限，不将文档 PR CI 当作准入或视觉效果证明。
-
-[C3-2 候选类目规则查询设计](domains/listing/listing-candidate-category-rules.md) 单独记录后续范围：
-用户在现 SHEIN 资料流程先选择一个候选类目，沿原 owner 查询并只读解释，不改变已保存资料。
-候选包括强类型选择绑定、精确 Tool/模型结果/消费者分派和采用隔离；覆盖范围 D2、版本资格 D3 已取得本轮单独产品认可。
-状态为自身 R1 IMPLEMENTATION_READY / FROZEN，后续按单独授权在 #1077 实现；本节与 #1076 的旧 Ready 不覆盖它。
-
-本设计决定：在 Product Agent 实现前，先建立一套小而稳定、与 Agent 框架无关的
-Commerce Tool 合同，再通过一个真实的只读纵向切片证明该合同可用。Tool 边界复用
-现有权限、可信身份、AI 能力治理、链路追踪、工作流和 Schema 组件，不建立第二套
-权限系统、AI 模型路由、重试引擎、商品模型或工作流运行时。
-
-首个真实 Tool 为 canonical product 检查工具。它通过窄应用/领域服务读取数据，将
-source lineage 与 canonical facts 分开返回，并且只计算确定性的证据诊断结果。它不
-修改商品状态、不调用付费模型、不生成平台发布载荷，也不执行发布。
-
-实现必须排在当前进行中的目标目录架构 Phase 2 合并之后。该架构任务正在修改
-`go.mod`、配置、`internal/app/httpapi`、Feature Flag 装配和平台所有权。如果在旧
-基线上并行修改 Tool Runtime，会产生不必要的合并冲突，并诱导新代码继续依赖即将
-退休的包。
+原 canonical inspection 为真实只读纵向切片，区分 source lineage 与 canonical facts；现行合同见 §16。原目录迁移/Phase 2 合并顺序已不作为新开发前置。保留各阶段冻结请求、原授权和历史证据。
 
 ## 2. 背景
 
-Phase 2A 的权威要求记录在以下位置：
-
-- `docs/product/ai-commerce-agent-platform-strategy.md`；
-- [current-refactoring-status.md（历史）](https://github.com/henryxu1008/shuomi-ai-commerce/blob/f936702227f871e122d478276868e63a6efcc4fc/docs/archive/refactoring/current-refactoring-status.md)；
-- GitHub Issues #128、#133、#134；
-- `docs/architecture/domains/ai/ai-capability-platform.md`；
-
-这些文档要求建立唯一的 Tool 合同，至少包含：
-
-- 稳定的 Tool 标识和版本；
-- 输入和输出 Schema；
-- `read`、`compute`、`propose`、`write`、`publish` 风险声明；
-- tenant/user 权限要求；
-- timeout、retry、idempotency 和 side effect 所有权；
-- 成本和用量元数据；
-- 确定性错误分类；
-- 审计和 trace 元数据；
-- 与 Agent 精确 allowlist 的绑定。
-
-Phase 2A 期间只允许执行 `read`、`compute`、`propose` Tool，`write` 和 `publish`
-保持禁用。Agent 代码不得访问 GORM Repository、Provider SDK、Marketplace Client
-或某个 Agent 框架专用的 DTO。
+原 Phase 2A 需求与历史前置见[固定原记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/038175fec470b69b316ed5aa601f034d17f640fe/docs/architecture/commerce-tool-foundation.md#2-背景)。#128/#133/#134 与[产品战略](../product/ai-commerce-agent-platform-strategy.md)确立唯一工具合同：精确标识/版本、输入输出 Schema、risk、权限、超时、retry/幂等/副作用 owner、成本用量、错误、审计和 allowlist。现行规则见 §7–15；read/compute/propose 按原准入，write/publish 禁止。Agent 不直接访问 Repository、Provider SDK、Marketplace Client 或框架专用领域 DTO。
 
 ## 3. 仓库现状与复用结论
 
