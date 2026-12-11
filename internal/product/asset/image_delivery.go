@@ -19,14 +19,15 @@ const (
 )
 
 var (
-	ErrDeliveryInput          = errors.New("invalid file delivery request")
-	ErrDeliveryPreviewChanged = errors.New("file delivery preview changed")
-	ErrDeliveryNotFound       = errors.New("file delivery not found")
-	ErrDeliveryPending        = errors.New("file delivery outcome pending")
-	ErrDeliveryAlreadyClaimed = errors.New("delivery write already claimed")
-	ErrDeliveryObjectMissing  = errors.New("file delivery archive missing")
-	ErrDeliveryQuota          = errors.New("file delivery exceeds remaining enterprise storage")
-	ErrDeliveryBatchDisabled  = errors.New("new multi-image deliveries are disabled")
+	ErrDeliveryInput              = errors.New("invalid file delivery request")
+	ErrDeliveryPointsInsufficient = errors.New("insufficient AI points for image delivery")
+	ErrDeliveryPreviewChanged     = errors.New("file delivery preview changed")
+	ErrDeliveryNotFound           = errors.New("file delivery not found")
+	ErrDeliveryPending            = errors.New("file delivery outcome pending")
+	ErrDeliveryAlreadyClaimed     = errors.New("delivery write already claimed")
+	ErrDeliveryObjectMissing      = errors.New("file delivery archive missing")
+	ErrDeliveryQuota              = errors.New("file delivery exceeds remaining enterprise storage")
+	ErrDeliveryBatchDisabled      = errors.New("new multi-image deliveries are disabled")
 )
 
 type DeliveryMaterial struct {

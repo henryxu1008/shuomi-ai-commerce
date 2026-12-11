@@ -110,7 +110,8 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 	}
 	if err != nil {
 		switch {
-		case errors.Is(err, asset.ErrDeliveryBatchDisabled), errors.Is(err, asset.ErrDeliveryInput), errors.Is(err, asset.ErrSourceApprovalForbidden):
+		case errors.Is(err, asset.ErrDeliveryBatchDisabled), errors.Is(err, asset.ErrDeliveryInput),
+			errors.Is(err, asset.ErrSourceApprovalForbidden), errors.Is(err, asset.ErrDeliveryPointsInsufficient):
 			writeDeliveryError(c, err)
 		default:
 			writeAIWorkbenchError(c, err)

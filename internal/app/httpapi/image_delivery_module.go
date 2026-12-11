@@ -273,6 +273,8 @@ func writeDeliveryError(c *gin.Context, err error) {
 	status, code := http.StatusBadRequest, "IMAGE_DELIVERY_INPUT"
 	switch {
 	case errors.Is(err, asset.ErrDeliveryInput):
+	case errors.Is(err, asset.ErrDeliveryPointsInsufficient):
+		status, code = http.StatusConflict, "IMAGE_DELIVERY_POINTS_INSUFFICIENT"
 	case errors.Is(err, asset.ErrDeliveryBatchDisabled):
 		status, code = http.StatusConflict, "IMAGE_DELIVERY_BATCH_DISABLED"
 	case errors.Is(err, asset.ErrDeliveryImage):

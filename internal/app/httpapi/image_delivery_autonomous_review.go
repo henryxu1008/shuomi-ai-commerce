@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -205,19 +206,39 @@ func (r *autonomousImageRuntime) reportMixedReviewError(c *gin.Context, ctx cont
 	writeDeliveryError(c, err)
 }
 
+const imageDeliveryPointsMessage = "可用 AI 点数不足，请补充点数或联系管理员检查成员额度。"
+
 func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, advance, retry bool) (string, []asset.DeliverySlot, []string) {
 	store := r.app.imageTasks.store
 	receipt, err := store.ReadImagePlanningReceipt(ctx, task)
 	if errors.Is(err, aiworkbench.ErrNotFound) && advance && (retry || !r.planningRetryAvailable(ctx, task, intent)) {
 		modelErr := r.runPlanning(ctx, task, intent, retry)
-		if modelErr != nil && !errors.Is(modelErr, governed.ErrOutcomeUnknown) && (retry || !r.planningRetryAvailable(ctx, task, intent)) {
-			return "attention", nil, []string{"无法完成原图判断，请检查商品资料或任务预算。"}
+		if errors.Is(modelErr, asset.ErrDeliveryPointsInsufficient) {
+			return "attention", nil, []string{imageDeliveryPointsMessage}
 		}
 		receipt, err = store.ReadImagePlanningReceipt(ctx, task)
+		if modelErr != nil && !errors.Is(modelErr, governed.ErrOutcomeUnknown) && errors.Is(err, aiworkbench.ErrNotFound) {
+			invocation := aiworkbench.ImagePlanningInvocationID(task.ID)
+			if retry {
+				invocation = aiworkbench.ImagePlanningRetryInvocationID(task.ID)
+			}
+			if fact, valid := r.imagePlanningInvocation(ctx, task, intent, invocation); valid && imagePlanningPointsRejected(fact) {
+				return r.imagePlanningPointsStatus(ctx, task, intent, retry), nil, []string{imageDeliveryPointsMessage}
+			}
+			if retry || !r.planningRetryAvailable(ctx, task, intent) {
+				return "attention", nil, []string{"无法完成原图判断，请检查商品资料或图片渠道。"}
+			}
+		}
 	}
 	if err != nil {
-		if errors.Is(err, aiworkbench.ErrNotFound) && r.planningRetryAvailable(ctx, task, intent) {
-			return "retry_ready", nil, []string{"上次原图检查未发送，预留点数已退回。可以继续原任务。"}
+		if errors.Is(err, aiworkbench.ErrNotFound) {
+			fact, valid := r.imagePlanningInvocation(ctx, task, intent, aiworkbench.ImagePlanningInvocationID(task.ID))
+			if valid && imagePlanningPointsRejected(fact) {
+				return r.imagePlanningPointsStatus(ctx, task, intent, false), nil, []string{imageDeliveryPointsMessage}
+			}
+			if r.planningRetryAvailable(ctx, task, intent) {
+				return "retry_ready", nil, []string{"上次原图检查未发送，预留点数已退回。可以继续原任务。"}
+			}
 		}
 		if r.planningStopped(ctx, task, intent) {
 			return "attention", nil, []string{"未能取得本次原图判断结果。请先核实结果和点数，补图尚未开始。"}
@@ -246,8 +267,11 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 		} else {
 			run, err = r.app.service.GetPreparedImageSet(ctx, imageagent.ImageSourceContextKind(intent.Input.Source.ContextKind), intent.Input.Source.ItemID, intent.Autonomous.GenerationKey)
 		}
-		if err != nil && !errors.Is(err, imageagent.ErrRunNotFound) {
-			missing = append(missing, "补图未完成，请检查任务授权、预算或图片渠道。")
+		switch {
+		case errors.Is(err, asset.ErrDeliveryPointsInsufficient), pointsUnavailable(err), errors.Is(err, imageagent.ErrAutonomousImagePointsInsufficient):
+			missing = append(missing, imageDeliveryPointsMessage)
+		case err != nil && !errors.Is(err, imageagent.ErrRunNotFound):
+			missing = append(missing, "补图未完成，请检查任务授权或图片渠道。")
 		}
 	}
 	slots, unresolved := autonomousReviewSlots(plan, run, task.ID, intent.Autonomous.ExistingFill)
@@ -260,6 +284,18 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 	default:
 		return "generating", slots, nil
 	}
+}
+
+func (r *autonomousImageRuntime) imagePlanningPointsStatus(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, retry bool) string {
+	if !retry && r.planningRetryAvailable(ctx, task, intent) {
+		return "retry_ready"
+	}
+	return "attention"
+}
+
+func imagePlanningPointsRejected(fact aicapability.InvocationRecord) bool {
+	return fact.NotSent() && (fact.ErrorCategory == aicapability.ErrorOrganizationPointBalance ||
+		fact.ErrorCategory == aicapability.ErrorMemberPointLimit)
 }
 
 func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunProjection, taskID string, fill *imageagent.ProductImageExistingFill) ([]asset.DeliverySlot, []string) {

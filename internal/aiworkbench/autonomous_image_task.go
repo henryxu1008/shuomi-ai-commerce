@@ -15,18 +15,22 @@ import (
 const AutonomousImageTaskIntentVersion = "workbench-autonomous-product-image-v1"
 const ImagePlanningReceiptVersion = "workbench-product-image-plan-v1"
 
-// Consent is supplied by the user on the original task start. Paid vision
-// and image generation draw from this single amount expressed in AI micropoints.
+// Consent is supplied on task start. New guided tasks authorize use of
+// available points. Older tasks keep their explicit authorization amount.
 type AutonomousImageConsent struct {
-	MaximumMicropoints int64  `json:"maximumMicropoints,string"`
+	MaximumMicropoints int64  `json:"maximumMicropoints,string,omitempty"`
+	UseAvailablePoints bool   `json:"useAvailablePoints,omitempty"`
 	Brief              string `json:"brief,omitempty"`
 }
 
 func (c AutonomousImageConsent) Valid() bool {
-	return c.MaximumMicropoints > 0 && agentconfig.ValidSetText(c.Brief, agentconfig.MaxSetBriefBytes)
+	validAmount := c.UseAvailablePoints && c.MaximumMicropoints == 0 ||
+		!c.UseAvailablePoints && c.MaximumMicropoints > 0
+	return validAmount && agentconfig.ValidSetText(c.Brief, agentconfig.MaxSetBriefBytes)
 }
 
 type AutonomousImageExecution struct {
+	AvailablePointCeiling int64                                `json:"availablePointCeiling,string,omitempty"`
 	ExistingFill          *imageagent.ProductImageExistingFill `json:"existingFill,omitempty"`
 	GenerationKey         string                               `json:"generationKey"`
 	Goals                 []imageagent.ProductImageGoal        `json:"goals"`
@@ -35,6 +39,21 @@ type AutonomousImageExecution struct {
 	ModeRevision          string                               `json:"modeRevision"`
 	Route                 imageagent.ImageRouteSelection       `json:"route"`
 	ExpiresUnix           int64                                `json:"expiresUnix"`
+}
+
+// AuthorizedImageMicropoints reads the frozen balance-based ceiling or the
+// original explicit amount. The browser never supplies the frozen ceiling.
+func (i ImageTaskIntent) AuthorizedImageMicropoints() int64 {
+	if i.Input.Consent == nil {
+		return 0
+	}
+	if i.Input.Consent.UseAvailablePoints {
+		if i.Autonomous == nil {
+			return 0
+		}
+		return i.Autonomous.AvailablePointCeiling
+	}
+	return i.Input.Consent.MaximumMicropoints
 }
 
 func (a AutonomousImageExecution) valid(count int) bool {

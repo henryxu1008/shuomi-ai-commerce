@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,10 +44,15 @@ func (g AutonomousImageGrant) childID(purpose string) string {
 	return uuid.NewSHA1(id, []byte(purpose)).String()
 }
 
+var ErrAutonomousImagePointsInsufficient = errors.New("insufficient AI points for autonomous image generation")
+
 // CheckQuote verifies the whole generation plan before any image is sent.
 func (g AutonomousImageGrant) CheckQuote(quotedMicropoints int64) error {
-	if !g.valid() || quotedMicropoints <= 0 || quotedMicropoints > g.RemainingMicropoints {
+	if !g.valid() || quotedMicropoints <= 0 {
 		return ErrCommandBlocked
+	}
+	if quotedMicropoints > g.RemainingMicropoints {
+		return errors.Join(ErrCommandBlocked, ErrAutonomousImagePointsInsufficient)
 	}
 	return nil
 }

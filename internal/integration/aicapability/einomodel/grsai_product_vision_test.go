@@ -93,12 +93,13 @@ func (l *grsaiTrialLedger) AuthorizeEstimatedTextSend(_ context.Context, fact ai
 func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *testing.T) {
 	for _, tc := range []struct {
 		imageCount, promptTokens int
-		reject                   bool
+		reject, insufficient     bool
 	}{
 		{imageCount: 0, reject: true},
 		{imageCount: 1, promptTokens: 1200},
 		{imageCount: 2, promptTokens: 2400},
 		{imageCount: 3, promptTokens: 3500},
+		{imageCount: 1, insufficient: true},
 		{imageCount: 5, promptTokens: 6000},
 		{imageCount: 7, promptTokens: -2},
 		{imageCount: 7, promptTokens: -1},
@@ -150,6 +151,9 @@ func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *test
 			require.Equal(t, int64(18432), quote.MaximumTokens)
 			in.EstimateApproval = quote.ApprovalDigest
 			ledger := &grsaiTrialLedger{approved: quote.InputHash, loseTerminalACK: promptTokens == 8069}
+			if tc.insufficient {
+				ledger.reserveErr = aicapability.NewError(aicapability.ErrorOrganizationPointBalance, "reserve_model_points", nil)
+			}
 			sends, validations := 0, 0
 			executor := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
 				Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
@@ -176,6 +180,16 @@ func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *test
 			_, err = executor.GenerateWithGates(t.Context(), in, quote,
 				func(string) error { validations++; return nil },
 				func(context.Context) error { return nil }, func(context.Context) (func(), error) { return nil, nil })
+			if tc.insufficient {
+				require.ErrorIs(t, err, ErrNoDispatchReleased)
+				require.Zero(t, sends)
+				require.Zero(t, validations)
+				require.Len(t, ledger.records, 2)
+				final := ledger.records[1]
+				require.True(t, final.NotSent())
+				require.Equal(t, aicapability.ErrorOrganizationPointBalance, final.ErrorCategory)
+				return
+			}
 			require.Equal(t, 1, sends, "executor error: %v", err)
 			if promptTokens == -2 {
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
