@@ -70,7 +70,7 @@ func TestPlatformProductImagePlanningSharesOneDefaultAcrossEnterprises(t *testin
 	repository.defaultRevision.ID = "replacement-revision"
 	replaced, err := reader.ReadPolicy(t.Context(), governed.RouteKey{OrganizationID: "new-enterprise", Operation: vision})
 	require.NoError(t, err)
-	require.NotEqual(t, first.Profile.RoutingPolicyVersion, replaced.Profile.RoutingPolicyVersion)
+	require.NotEqual(t, second.Profile.RoutingPolicyVersion, replaced.Profile.RoutingPolicyVersion)
 
 	repository.defaultRevision.Payload = d.Payload{}
 	require.NoError(t, json.Unmarshal([]byte(`{"platformProductImagePlanningDefault":{"enabled":false}}`), &repository.defaultRevision.Payload))
