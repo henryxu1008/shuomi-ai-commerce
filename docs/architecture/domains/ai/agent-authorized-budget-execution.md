@@ -39,6 +39,12 @@
 
 现有 [RecoverDue](../../../../internal/integration/orgresource/model_invocation_repository.go) 只扫描 reservation 行。无预留调用若在原 Invocation 终态持久化后、Resource 扣费前崩溃，旧扫描无法发现。本切片必须由原 Invocation owner 按新结算方式的准确调用身份发现可信终态未结算项，沿同一 Resource 幂等 operation 重试直接扣费，已扣但回执未返回时读原回执；复用现有恢复任务及有界查询，不创建预留、模拟资金占用或新的恢复平台。先核对原 Invocation 现有索引和恢复入口；如果确需持久结算待处理/完成标识，使用原 invocation 行的最窄状态，不引入独立队列或重复账本。终态后尚未成功扣费的调用不能被统计成已结算，UNKNOWN 与待结算区分，均不重发模型。显式新旧结算方式必须在首次发送前固定，不得仅靠“没有预留行”判断新方式，以免旧缺失预留或未知旧交易走直接扣费。
 
+原调用 owner 与 Resource 使用各自数据库连接。隔离首切片候选在原 `ai_invocations` 增加一个可空的待重试时间 `settlement_due_at`。仅当实际扣费版本的调用首次提交可结算的可信终态时，与终态在同一事务设为立即到期。旧调用、企业自带 Key、确证未发送与未核实 UNKNOWN 保持该列为空。待重试时间属于运行元数据，不参与原调用的冻结身份、终态比较或业务回执；同一终态重放不重置该时间。加有界扫描所需的非空部分索引 `(settlement_due_at, invocation_id)`，不回填历史行。
+
+原 30 秒商业恢复入口向 Invocation owner 领取固定批量到期项，按到期时间和调用 ID 排序，以原 `FOR UPDATE SKIP LOCKED` 方式在领取事务内推迟下一次检查。事务提交后以租户和原调用身份读可信终态，调用原 Resource 的精确结算键。即时结算和恢复可并发执行同一键。仅在读取原 Resource 已提交的 finalize operation 后确认已结。该 operation 必须匹配原租户、原调用、实际扣费版本、可信终态摘要及事务内保存的应计、实扣和差额，零实扣也要有原回执。错误、不可见、异摘要或无法验证的回执不清除。恢复工作者按原调用与它领取时写入的待重试时间做条件更新；过期工作者无法清除后来领取的标记。即时结算按首次写入的待重试时间做同样的条件清除；失败或未知时保留到期重试，不阻塞后续项，不持有跨库锁，不发送模型。已确认回执前的任何崩溃都只能延迟重试，不能提前清除；已扣但确认丢失的重试只回读原回执。恢复操作不以现时成员权限替代原已合法发送凭证，用户回读仍走现有权限。首片的实现准入仅覆盖隔离 Resource/Invocation 的结算与恢复。隔离库使用包含新列与索引的原调用 schema 版本并核对原 owner 权限；无历史回填或原表复制。正式发送、接纳停发策略、真实数据库升级、角色变更与部署仍按原权限处理。
+
+临时 PostgreSQL 双库验证复用了原测试事务和原 Resource operation。故意丢弃第一笔扣费后的确认，队列继续领取第二、三笔。第一笔到期后再次被发现，返回完全相同的原回执，客户余额与消费记录只变化一次。该验证说明重试协议和回执组合可行，正式 terminal 与提示的同事务写入仍待实现。
+
 原 Resource event 的 Quantity 必须大于零，ReservationID 可空；实扣为正写原消费 event（无 reservation 引用、reserved delta 为零），实扣为零仅保存原 operation 回执/审计中的实际应计与差额，不伪造零数量消费 event。旧预留正在收尾时原可用余额已经扣除其持有；成员余量也应保全旧 Reserved 对应的既有承诺，不重复扣减原余额，不新建持有。锁顺序沿原 operation → member limit → member month → bucket；隔离夹具验证并发与重复结算。不依赖其他资源的 reserve/settle 接口。
 
 本轮 `model_actual_debit_spike_test.go` 仅以测试内事务演示原 Resource primitives、原可信 Invocation 终态、原数据库字段与幂等扣费凭证可以直接收敛；不是生产实现，也不代替发送准入、恢复调度和真实风险政策的评审。正式 Writer 沿同一原 owner 提取可复用部分，不将测试辅助函数另建成通用计费系统。
