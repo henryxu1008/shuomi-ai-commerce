@@ -324,13 +324,17 @@ func TestImageDirectSpendChecksLiveBalanceAndLimitWithoutReservation(t *testing.
 	r, err := NewGormImageGenerationRepository(db, TransactionConfig{}, &imageFactTestOwner{}, &imagePointTestAuthorizer{})
 	require.NoError(t, err)
 	intent := imageagent.GenerationIntent{Identity: imageagent.SlotExternalEffectIdentity{RunScope: imageagent.RunScope{TenantID: "org-1"}}, MemberID: "member-1", SettlementVersion: imageagent.ImageGenerationDirectSettlementV1, LimitVersion: 1, MonthStart: orgresource.AIPointMonthStart(r.now())}
-	require.ErrorIs(t, r.CheckGenerationDirectSpend(ctx, intent), orgresource.ErrInsufficientBalance)
+	shortage := r.CheckGenerationDirectSpend(ctx, intent)
+	require.ErrorIs(t, shortage, orgresource.ErrInsufficientBalance)
+	require.ErrorIs(t, shortage, imageagent.ErrAutonomousImagePointsInsufficient)
 	require.NoError(t, db.Omit("Reservations", "Debts").Create(&organizationResourceBucketRow{QuantityUnit: resourceQuantityUnit("ai_point"), OrganizationID: "org-1", ResourceType: "ai_point", Available: 1}).Error)
 	require.NoError(t, r.CheckGenerationDirectSpend(ctx, intent))
 	require.NoError(t, db.Model(&memberAIPointMonthRow{}).
 		Where("organization_id = ? AND member_id = ? AND month_start = ?", "org-1", "member-1", intent.MonthStart).
 		Updates(map[string]any{"consumed": 7, "reserved": 1}).Error)
-	require.ErrorIs(t, r.CheckGenerationDirectSpend(ctx, intent), orgresource.ErrMemberLimitExceeded)
+	shortage = r.CheckGenerationDirectSpend(ctx, intent)
+	require.ErrorIs(t, shortage, orgresource.ErrMemberLimitExceeded)
+	require.ErrorIs(t, shortage, imageagent.ErrAutonomousImagePointsInsufficient)
 	intent.LimitVersion++
 	require.ErrorIs(t, r.CheckGenerationDirectSpend(ctx, intent), orgresource.ErrMemberLimitVersionConflict)
 	var events, holds int64

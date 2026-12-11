@@ -28,19 +28,22 @@ func (r *GormImageGenerationRepository) CheckGenerationDirectSpend(ctx context.C
 	var bucket organizationResourceBucketRow
 	err := r.db.WithContext(ctx).Where("organization_id = ? AND resource_type = ?", org, orgresource.ResourceAIPoint).Take(&bucket).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return orgresource.ErrInsufficientBalance
+		return imageGenerationPointsDenial(orgresource.ErrInsufficientBalance)
 	}
 	if err != nil {
 		return err
 	}
 	if bucket.Available <= 0 {
-		return orgresource.ErrInsufficientBalance
+		return imageGenerationPointsDenial(orgresource.ErrInsufficientBalance)
 	}
 	if err := validResourceQuantityUnit(string(orgresource.ResourceAIPoint), bucket.QuantityUnit); err != nil {
 		return err
 	}
 	limits := &GormMemberLimitRepository{runner: r.runner, now: func() time.Time { return now }}
 	limit, err := limits.ReadMonthlyLimit(ctx, org, intent.MemberID)
+	if errors.Is(err, orgresource.ErrMemberLimitUnavailable) {
+		return errors.Join(err, imageagent.ErrAutonomousImagePointsInsufficient)
+	}
 	if err != nil {
 		return err
 	}
@@ -51,7 +54,7 @@ func (r *GormImageGenerationRepository) CheckGenerationDirectSpend(ctx context.C
 		return orgresource.ErrMemberLimitVersionConflict
 	}
 	if limit.Consumed < 0 || limit.Reserved < 0 || limit.MonthlyLimit <= limit.Consumed || limit.MonthlyLimit-limit.Consumed <= limit.Reserved {
-		return orgresource.ErrMemberLimitExceeded
+		return imageGenerationPointsDenial(orgresource.ErrMemberLimitExceeded)
 	}
 	return nil
 }

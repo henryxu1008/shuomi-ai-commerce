@@ -55,11 +55,23 @@ func (r *autonomousImageRuntime) enableDirectPlanning(product *productAgentAppli
 		if !fact.AllowsDirectModelSettlement() || fact.Operation != aicapability.OperationProductImagePlanning {
 			return aiworkbench.ErrUnavailable
 		}
-		return product.checkAgentModelPoints(ctx, agent.ExecutionIdentity{
+		err := product.checkAgentModelPoints(ctx, agent.ExecutionIdentity{
 			OrganizationID: fact.TenantID, ActorID: fact.UserID, MemberID: fact.MemberID,
 		}, 1, orgresource.ErrInsufficientBalance)
+		return directImagePlanningSpendError(err)
 	}
 	return nil
+}
+
+func directImagePlanningSpendError(err error) error {
+	switch {
+	case errors.Is(err, orgresource.ErrInsufficientBalance):
+		return aicapability.NewError(aicapability.ErrorOrganizationPointBalance, "authorize_image_planning", err)
+	case errors.Is(err, orgresource.ErrMemberLimitExceeded), errors.Is(err, orgresource.ErrMemberLimitUnavailable):
+		return aicapability.NewError(aicapability.ErrorMemberPointLimit, "authorize_image_planning", err)
+	default:
+		return err
+	}
 }
 
 // Starting work does not depend on the browser staying open. The original
