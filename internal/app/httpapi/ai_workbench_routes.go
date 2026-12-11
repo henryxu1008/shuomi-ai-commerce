@@ -429,11 +429,9 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 			}
 		}
 		card.UsageOnly = profile.BillingMode == aicapability.ModelUsageOnly
-		if model.Capacity.UsesEstimate() {
-			if model.MaximumMicropoints > 0 {
-				card.EstimatedMicropoints = strconv.FormatInt(model.EstimatedMicropoints, 10)
-				card.MaximumMicropoints = strconv.FormatInt(model.MaximumMicropoints, 10)
-			}
+		if !profile.IsConfirmedChatVerification() && model.Capacity.UsesEstimate() && model.MaximumMicropoints > 0 {
+			card.EstimatedMicropoints = strconv.FormatInt(model.EstimatedMicropoints, 10)
+			card.MaximumMicropoints = strconv.FormatInt(model.MaximumMicropoints, 10)
 		}
 		if !card.UsageOnly {
 			card.MaximumCostMicros, _ = profile.MaximumCost()

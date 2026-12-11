@@ -353,11 +353,16 @@ func checkControlledChatV9(t *testing.T, ctx context.Context, db *gorm.DB, app *
 	require.NotEqual(t, message, unselected)
 	get("POST", path+"/messages", grant.MessageKey, unselected, http.StatusConflict)
 	var initial struct{ ProposalID string }
-	require.NoError(t, json.Unmarshal(get("POST", path+"/messages", grant.MessageKey, message, http.StatusOK), &initial))
+	responseBody := get("POST", path+"/messages", grant.MessageKey, message, http.StatusOK)
+	require.NoError(t, json.Unmarshal(responseBody, &initial))
 	proposalPath := path + "/proposals/" + initial.ProposalID
 	page := string(get("GET", path, "", "", http.StatusOK))
 	require.Contains(t, page, `"contentVerificationConfirmationOnly":true`)
-	require.NotContains(t, page, `"contentVerificationQuote"`)
+	for _, result := range []string{page, string(responseBody)} {
+		require.NotContains(t, result, `"contentVerificationQuote"`)
+		require.NotContains(t, result, `"estimatedMicropoints"`)
+		require.NotContains(t, result, `"maximumMicropoints"`)
+	}
 	require.NotContains(t, page, grant.ConfirmationKey)
 	require.NotContains(t, page, grant.MessageKey)
 	require.NotContains(t, page, grant.WireDigest)
