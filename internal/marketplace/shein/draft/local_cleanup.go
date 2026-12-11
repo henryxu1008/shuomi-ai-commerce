@@ -8,20 +8,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/publishing"
 )
 
-func sanitizeSheinListingCopy(copy *localCopy, input publishing.DisplayTextCleanupInput) bool {
-	if copy == nil {
-		return false
-	}
-	changed := false
-	changed = sanitizeStringField(input, &copy.Title) || changed
-	changed = sanitizeStringField(input, &copy.Description) || changed
-	changed = sanitizeStringField(input, &copy.SKCTitleBase) || changed
-	if copy.TitleDiagnostics != nil {
-		copy.TitleDiagnostics.SKCBaseTitle = copy.SKCTitleBase
-	}
-	return changed
-}
-
 func sanitizeLocalDraft(pkg *offlinepackage.Package, input publishing.DisplayTextCleanupInput) bool {
 	if pkg == nil || pkg.DraftPayload == nil {
 		return false
@@ -29,16 +15,9 @@ func sanitizeLocalDraft(pkg *offlinepackage.Package, input publishing.DisplayTex
 	changed := false
 
 	changed = sanitizeCommonAttributes(input, pkg.ProductAttributes) || changed
-	changed = sanitizeLocalizedTexts(input, pkg.DraftPayload.MultiLanguageNameList) || changed
 	changed = sanitizeLocalizedTexts(input, pkg.DraftPayload.MultiLanguageDescList) || changed
 	changed = sanitizeCommonAttributes(input, pkg.DraftPayload.ProductAttributeList) || changed
 	changed = sanitizeResolvedAttributes(input, pkg.ResolvedAttributes) || changed
-
-	for i := range pkg.DraftPayload.SKCList {
-		skc := &pkg.DraftPayload.SKCList[i]
-		changed = sanitizeStringField(input, &skc.SkcName) || changed
-		changed = sanitizeLocalizedTexts(input, skc.MultiLanguageNameList) || changed
-	}
 
 	return changed
 }

@@ -130,6 +130,9 @@ it("keeps customization progress and introduction available without offering an 
     : { tools: [], canManage: false, canCustomize: false }));
   vi.stubGlobal("fetch", fetch);
   mount("progress");
+  expect(screen.getByRole("heading", { name: "我的工具定制需求", level: 1 })).toBeVisible();
+  expect(within(screen.getByRole("navigation", { name: "面包屑" })).getByRole("link", { name: "工具定制" }))
+    .toHaveAttribute("href", "/workbench/tools/custom");
   const view = within(await screen.findByRole("navigation", { name: "工具定制页面" }));
   expect(view.getByRole("link", { name: "查看进度" })).toHaveAttribute("aria-current", "page");
   expect(view.getByRole("link", { name: "定制介绍" })).toHaveAttribute("href", "/workbench/tools/custom");
@@ -155,6 +158,9 @@ it("blocks organization switching while reference files are read and never dispa
     },
   );
   const view = mount("submit");
+  expect(screen.getByRole("heading", { name: "提交工具定制需求", level: 1 })).toBeVisible();
+  expect(within(screen.getByRole("navigation", { name: "面包屑" })).getByRole("link", { name: "工具定制" }))
+    .toHaveAttribute("href", "/workbench/tools/custom");
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "提交定制需求" })).toBeEnabled(),
   );

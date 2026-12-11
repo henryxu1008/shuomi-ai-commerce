@@ -309,6 +309,9 @@ func (p *workbenchPlanner) Admission(ctx context.Context, scope aiworkbench.Scop
 	if err != nil {
 		return nil, err
 	}
+	if c.BusinessScope != nil && c.BusinessScope.TrialQuoteOnly {
+		return nil, aiworkbench.ErrProposalStale
+	}
 	if input.TextSkill != nil {
 		return p.admitTextSkill(ctx, scope, c, input)
 	}
@@ -1416,12 +1419,28 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		}
 	}
 	if verification {
-		if !managedProject || x.workbench == nil {
+		if x.workbench == nil || !managedProject {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
 		ctx, err = x.workbench.contentVerificationProposal(ctx, p, key, modelSnapshot)
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
+		}
+	}
+	confirmedChat := profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy
+	scopedSellingPoints := p.ContentSelection.SellingPointsOnly() && frozen.Scope.Kind == "general" &&
+		!frozen.Scope.TrialQuoteOnly && aicapability.IsWorkbenchDirectContentBudget(modelSnapshot.Version)
+	if scopedSellingPoints || confirmedChat {
+		actor := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
+		version, err := a.checkConfirmedSellingPointEvidence(ctx, actor, binding, p.ContentSelection, modelSnapshot.Version, false)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+		if confirmedChat != (scopedSellingPoints && version != "") || confirmedChat && managedProject {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
+		if confirmedChat {
+			ctx = withConfirmedChatSellingPoints(ctx, actor, binding, version)
 		}
 	}
 	if modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) {
@@ -1445,7 +1464,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-		if parent.Version == aicapability.WorkbenchTaskBudgetVersion || parent.Version == aicapability.WorkbenchDirectContentBudgetVersion {
+		if parent.Version == aicapability.WorkbenchTaskBudgetVersion || aicapability.IsWorkbenchDirectContentBudget(parent.Version) {
 			budgetVersion = parent.Version
 		}
 		if parent.AllocationVersion == aicapability.MiniTextAllocationV1 {
@@ -1457,7 +1476,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	}
 	estimate := modelSnapshot.Capacity.UsesEstimate()
 	if estimate {
-		if modelSnapshot.Version != aicapability.AuthorizedTextBudgetVersion || x.workbench == nil || x.workbench.plan == nil || modelSnapshot.EstimateApproval == "" || modelSnapshot.MaximumMicropoints <= 0 ||
+		if (modelSnapshot.Version != aicapability.AuthorizedTextBudgetVersion && aicapability.WorkbenchDirectEvidenceDigest(modelSnapshot.Version) == "") || x.workbench == nil || x.workbench.plan == nil || modelSnapshot.EstimateApproval == "" || modelSnapshot.MaximumMicropoints <= 0 ||
 			p.TemplateID != "" || p.KnowledgeBaseID != "" || a.bailianContentPreRead == nil {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
@@ -1486,8 +1505,14 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	if p.Kind == aiworkbench.ContentTaskKind && !p.MatchesExecutionLimits(limits, budgetVersion) {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 	}
+	if aicapability.IsWorkbenchDirectContentBudget(budgetVersion) && !managedProject {
+		identity := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
+		if _, err := a.checkConfirmedSellingPointEvidence(ctx, identity, binding, p.ContentSelection, budgetVersion, false); err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+	}
 	var sellingPointEvidence json.RawMessage
-	if budgetVersion == aicapability.WorkbenchDirectContentBudgetVersion && !estimate {
+	if aicapability.IsWorkbenchDirectContentBudget(budgetVersion) && !estimate {
 		actor := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
 		sellingPointEvidence, err = a.workbenchCanonicalText(ctx, actor, binding)
 		if err != nil {
@@ -1687,6 +1712,10 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 		return false, err
 	}
 	ctx, err = a.authorizeContentVerificationRequest(ctx, scope, request)
+	if err != nil {
+		return false, err
+	}
+	ctx, err = a.confirmedChatTaskContext(ctx, request)
 	if err != nil {
 		return false, err
 	}

@@ -35,6 +35,16 @@ describe("AI Workbench BFF boundary", () => {
     expect(mapped.sourceMutation).toBe(true);
   });
 
+  it("rejects retired standalone quote preparation", async () => {
+    const request = new Request("http://localhost/api/workbench/chat/conversations", {
+      method: "POST", headers: {...scope, Origin:"http://localhost", "Content-Type":"application/json", "Idempotency-Key":id},
+      body: JSON.stringify({prepareIndependentQuote: true}),
+    });
+    const mapped = await buildWorkbenchUpstreamRequest(request, ["chat", "conversations"], "server-token", "user-a");
+    expect(mapped).toBeInstanceOf(Response);
+    if (mapped instanceof Response) expect(mapped.status).toBe(400);
+  });
+
   it("rejects a write after the expected enterprise changes", async () => {
     const request = new Request("http://localhost/api/workbench/chat/conversations", {
       method: "POST", headers: { ...scope, "X-Expected-Organization-ID": "org-a", Origin: "http://localhost", "Content-Type": "application/json", "Idempotency-Key": id }, body: "{}",
@@ -42,6 +52,21 @@ describe("AI Workbench BFF boundary", () => {
     const mapped = await buildWorkbenchUpstreamRequest(request, ["chat", "conversations"], "server-token", "user-a");
     expect(mapped).toBeInstanceOf(Response);
     if (mapped instanceof Response) expect(mapped.status).toBe(409);
+  });
+
+  it("returns only the verified missing facts for a normal message that was not accepted", async () => {
+    const gap = {available: 4, missing: 1, question: "请补充不含包装的空杯重量，并注明单位。"};
+    const upstream = (sellingPointEvidenceGap: object, messageAccepted = false) => Response.json({
+      code: "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING", messageAccepted, sellingPointEvidenceGap, secret: "never forward",
+    }, {status: 422});
+    const response = await buildWorkbenchBrowserResponse(upstream(gap), "ai-message");
+    expect(response.status).toBe(422);
+    const payload = await response.json();
+    expect(payload).toMatchObject({sellingPointEvidenceGap: gap, messageAccepted: false});
+    expect(payload).not.toHaveProperty("secret");
+    expect((await buildWorkbenchBrowserResponse(upstream({...gap, missing: 0}), "ai-message")).status).toBe(502);
+    expect((await buildWorkbenchBrowserResponse(upstream(gap, true), "ai-message")).status).toBe(502);
+    expect((await buildWorkbenchBrowserResponse(upstream(gap), "ai-conversation-create")).status).toBe(502);
   });
 
   it.each(["recover-save", "recover-generation"])("scopes skill authoring %s and rejects substituted input", async (action) => {
@@ -126,6 +151,22 @@ describe("AI Workbench BFF boundary", () => {
     }
   });
 
+  it("forwards ordinary business confirmation and rejects the retired quote command", async () => {
+    const path = ["chat", "conversations", id, "proposals", id, "confirm"];
+    const url = "http://localhost/api/workbench/" + path.join("/");
+    const send = (body?: string, json = body !== undefined) => buildWorkbenchUpstreamRequest(new Request(url, {
+      method: "POST", headers: { ...scope, Origin: "http://localhost", "Idempotency-Key": id,
+        ...(json ? { "Content-Type": "application/json" } : {}) }, body,
+    }), path, "server-token", "user-a");
+    expect(await send()).not.toBeInstanceOf(Response);
+    expect(await send("", true)).not.toBeInstanceOf(Response);
+    for (const wrong of ['{}', '{"confirmIndependentQuote":true}', '{"confirmIndependentQuote":true,"confirmationKey":"secret"}']) {
+      const rejected = await send(wrong);
+      expect(rejected).toBeInstanceOf(Response);
+      if (rejected instanceof Response) expect(rejected.status).toBe(400);
+    }
+  });
+
   it("rejects Resume feedback over 8 KiB in UTF-8 before forwarding", async () => {
     const request = new Request(`http://localhost/api/workbench/tasks/${id}/resume`, {
       method: "POST", headers: { ...scope, Origin: "http://localhost", "Content-Type": "application/json", "Idempotency-Key": id },
@@ -164,6 +205,17 @@ describe("AI Workbench BFF boundary", () => {
     const cardJSON = await card.json();
     expect(cardJSON.proposals[0]).toMatchObject({ contentVerificationState: "ready" });
     expect(cardJSON.proposals[0]).not.toHaveProperty("confirmationKey");
+    const independent = await buildWorkbenchBrowserResponse(Response.json({
+      ...upstream,
+      conversation:{ ...conversation, businessScope:{version:"workbench-scope-v1", kind:"general", trialQuoteOnly:true}},
+      contentVerificationConfirmationOnly:true,
+      proposals:[{...proposal, contentVerificationState:"quote_only", executionAuthorized:false, maximumMicropoints:"13258000"}],
+    }), "ai-conversation-read");
+    expect(independent.status).toBe(200);
+    const quotePage = await independent.json();
+    expect(quotePage.conversation.businessScope.trialQuoteOnly).toBe(true);
+    expect(quotePage.proposals[0]).toMatchObject({contentVerificationState:"quote_only", executionAuthorized:false, maximumMicropoints:"13258000"});
+    expect(quotePage.proposals[0]).not.toHaveProperty("confirmationKey");
     const filtered = await buildWorkbenchBrowserResponse(Response.json({ ...upstream, contentVerificationConfirmationOnly: true }), "ai-conversation-read");
     expect(filtered.status).toBe(200);
     expect(await filtered.json()).toMatchObject({ contentVerificationConfirmationOnly: true, proposals: [] });

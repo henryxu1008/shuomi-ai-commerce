@@ -117,6 +117,10 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
+	if input.Budget.AllocationVersion == aicapability.ProductImageTrialAllocationV1 &&
+		(route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
 	if input.Operation == aicapability.OperationProductImagePlanning && route.CredentialOwner != credential.PlatformOwner {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
@@ -245,15 +249,27 @@ func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuo
 
 func (e *Executor) terminal(ctx context.Context, record aicapability.InvocationRecord) error {
 	// A canceled HTTP request cannot erase an already observed provider outcome.
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	err := e.Ledger.RecordInvocation(writeCtx, record)
-	if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
-		category := "recorded"
-		if err != nil {
-			category = "record_failed"
+	detached := context.WithoutCancel(ctx)
+	write := func() error {
+		writeCtx, cancel := context.WithTimeout(detached, 2*time.Second)
+		defer cancel()
+		err := e.Ledger.RecordInvocation(writeCtx, record)
+		if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
+			category := "recorded"
+			if err != nil {
+				category = "record_failed"
+			}
+			diagnostic.emit(writeCtx, "terminal", category)
 		}
-		diagnostic.emit(writeCtx, "terminal", category)
+		return err
+	}
+	err := write()
+	if err != nil && record.Operation == aicapability.OperationProductImagePlanning &&
+		record.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 && record.UsageKnown &&
+		(record.Outcome == aicapability.InvocationSucceeded || record.Outcome == aicapability.InvocationUsageObservedFailed) {
+		// The original ledger and Resource operation keys enforce replay of
+		// this exact terminal fact. This retry never calls the provider.
+		err = write()
 	}
 	return err
 }
@@ -480,7 +496,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			record.Outcome = aicapability.InvocationFailed
 			record.FinishedAt = time.Now().UTC()
 			record.ErrorCode = "reservation_failed_before_dispatch"
-			if p.ProductTextFailureFeedback() {
+			if p.ProductTextFailureFeedback() || input.Operation == aicapability.OperationProductImagePlanning {
 				switch cause := aicapability.CategoryOf(err); cause {
 				case aicapability.ErrorMemberPointLimit, aicapability.ErrorOrganizationPointBalance:
 					record.ErrorCategory = cause
@@ -508,7 +524,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			}
 		}()
 	}
-	if admissionErr != nil || guard.NetworkSends() == 0 {
+	if admissionErr != nil || guard.NetworkSends() == 0 || guard.rejectedGRSaiBeforeDial() {
 		diagnostic.emit(ctx, "handoff", "not_dispatched")
 		record.Outcome = aicapability.InvocationFailed
 		record.FinishedAt = time.Now().UTC()

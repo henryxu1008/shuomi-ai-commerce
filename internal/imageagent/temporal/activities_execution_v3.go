@@ -234,6 +234,9 @@ func (a *Activities) ExecuteSlotV3(ctx context.Context, input ExecuteSlotV3Activ
 					if errors.Is(generateErr, storagecapacity.ErrExceeded) {
 						return v3Result, sdktemporal.NewNonRetryableApplicationError("enterprise storage capacity is exhausted", imageagent.StorageLimitExceededCode, generateErr)
 					}
+					if errors.Is(generateErr, imageagent.ErrAutonomousImagePointsInsufficient) {
+						return v3Result, sdktemporal.NewNonRetryableApplicationError("image agent provider did not dispatch", imageagent.SlotProviderNotDispatchedCode, generateErr)
+					}
 					return v3Result, sdktemporal.NewApplicationError("image agent provider did not dispatch", imageagent.SlotProviderNotDispatchedCode, generateErr)
 				default:
 					finalizationCtx, cancelFinalization := providerFinalizationContext(ctx)

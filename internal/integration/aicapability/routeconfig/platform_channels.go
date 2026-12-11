@@ -27,6 +27,8 @@ type PlatformChannels struct {
 	BailianTextEvidence               []BailianTextEvidence
 	DescriptionPilot                  *BailianDescriptionPilot
 	ContentVerification               *BailianContentVerification
+	IndependentContentConfirmation    *BailianIndependentContentConfirmation
+	IndependentContentQuote           *BailianIndependentContentQuote
 	ProjectPlanPilot                  *BailianProjectPlanPilot
 	ProjectPlanPilotMaximumCostMicros int64
 	BailianResponsesRegistration      bool

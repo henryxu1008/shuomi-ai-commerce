@@ -14,6 +14,7 @@ func main() {
 	manifest := flag.String("config", "", "absolute private initialization manifest path")
 	confirmed := flag.String("confirm-empty-database", "", "exact pre-created empty database name")
 	feature := flag.Bool("enable-acquisition-plans", false, "explicitly add current acquisition-plan and preparation tables; preserve existing Product facts")
+	adoptedDrafts := flag.Bool("enable-adopted-shein-local-drafts", false, "explicitly install adopted SHEIN local draft storage in the confirmed Product database")
 	completion := flag.Bool("enable-completion-drafts", false, "explicitly add unbound completion drafts and minimum grants; preserve existing Product facts")
 	supply := flag.Bool("enable-supply-chain", false, "explicitly add current supply tables and exact grants to a confirmed nonempty Product database")
 	sheinTrial := flag.Bool("enable-shein-us-trial", false, "explicitly add only the SHEIN trial ledger and exact grants to the confirmed current Product database")
@@ -25,7 +26,7 @@ func main() {
 	defer cancel()
 	var err error
 	features := 0
-	for _, enabled := range []bool{*feature, *completion, *supply, *sheinTrial, *assessment, *priceAlignment} {
+	for _, enabled := range []bool{*feature, *adoptedDrafts, *completion, *supply, *sheinTrial, *assessment, *priceAlignment} {
 		if enabled {
 			features++
 		}
@@ -45,6 +46,8 @@ func main() {
 			err = productsourcing.EnableSHEINUSTrialLedger(ctx, *manifest, *featureDatabase)
 		} else if *supply {
 			err = productsourcing.EnableListing(ctx, *manifest, *featureDatabase)
+		} else if *adoptedDrafts {
+			err = productsourcing.EnableListing(ctx, *manifest, *featureDatabase, true)
 		} else if *completion {
 			err = productsourcing.EnableCompletionDrafts(ctx, *manifest, *featureDatabase)
 		} else {

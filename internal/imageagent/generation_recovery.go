@@ -14,7 +14,7 @@ type GenerationRecovery interface {
 
 type GenerationRecoveryFacts interface {
 	ReadGenerationFact(context.Context, SlotExternalEffectIdentity) (GenerationFact, error)
-	RecordGenerationNoEffect(context.Context, GenerationIntent) (GenerationFact, error)
+	RecordGenerationNoEffect(context.Context, GenerationIntent, string) (GenerationFact, error)
 	MarkGenerationUnknown(context.Context, GenerationIntent) (GenerationFact, error)
 	BindGenerationSettlement(context.Context, GenerationIntent, GenerationSettlementReceipt) (GenerationFact, error)
 }
@@ -46,7 +46,7 @@ func (r *generationRecovery) ReconcileExistingGeneration(ctx context.Context, id
 	}
 	switch fact.State {
 	case GenerationPrepared:
-		fact, err = r.facts.RecordGenerationNoEffect(ctx, fact.Intent)
+		fact, err = r.facts.RecordGenerationNoEffect(ctx, fact.Intent, "")
 	case GenerationDispatchStarted:
 		fact, err = r.facts.MarkGenerationUnknown(ctx, fact.Intent)
 	}

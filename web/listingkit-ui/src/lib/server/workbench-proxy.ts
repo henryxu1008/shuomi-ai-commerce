@@ -10,12 +10,12 @@ import {officialConnectionViewSchema,officialConnectionBeginSchema,officialConne
 import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts/browser-capture";
 import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
 import {chatListingReferenceVersion} from "@/lib/contracts/shopify-channel";
-import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
 import {messageListingActions,messageListingBind,messageListingStage} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
 import { NextResponse } from "next/server";
-import { COLLECTION_MAX_BYTES, COLLECTION_DETAIL_RESPONSE_MAX_BYTES, collectionPath, collectionCommandSchema, collectionSourceKindSchema, collectionVersion, parseCollectionResponse, type CollectionRoute } from "@/lib/contracts/product-collection";
+import { COLLECTION_MAX_BYTES, COLLECTION_DETAIL_RESPONSE_MAX_BYTES, collectionPath, collectionCommandSchema, collectionSourceKindSchema, collectionVersion, adoptedSheinSaveSchema, parseCollectionResponse, type CollectionRoute } from "@/lib/contracts/product-collection";
 import {
   findNodeAtLocation,
   parseTree,
@@ -346,8 +346,8 @@ const workbenchRouteAllowlist = [
   ...imageSetRoutes.map(action=>routeDefinition(imageSetMethods[action],`image-set-${action}`,`image-set-${action}`,path=>imageSetPath(path,action))),
   ...analysisRoutes.map(action=>routeDefinition(analysisMethods[action],`product-agent-image-analysis-${action}`,`product-agent-image-analysis-${action}`,path=>analysisPath(path,action))),
   ...supplyRouteMethods.map(([method,name])=>routeDefinition(method,`supply-${name}`,`supply-${name}`,path=>supplyPath(method,path)===name?path.join("/"):null)),
-  ...(["batches", "batch", "items", "own", "detail", "history", "history-detail", "operation", "command", "import-preview", "import-template", "media-upload", "media-read"] as const).map(name => {
-    const method = name === "command" || name === "import-preview" || name === "media-upload" ? "POST" : "GET";
+  ...(["batches", "batch", "items", "own", "detail", "history", "history-detail", "adopted-shein-preview", "adopted-shein-draft", "save-adopted-shein-draft", "operation", "command", "import-preview", "import-template", "media-upload", "media-read"] as const).map(name => {
+    const method = name === "command" || name === "import-preview" || name === "media-upload" || name === "save-adopted-shein-draft" ? "POST" : "GET";
     return routeDefinition(method, `collection-${name}`, `collection-${name}`, path => collectionPath(method, path) === name ? path.join("/") : null);
   }),
   ...([
@@ -671,6 +671,18 @@ export async function buildWorkbenchUpstreamRequest(
         if(url.search||request.headers.get("content-type")!==media||request.headers.has("content-encoding")||request.headers.has("Idempotency-Key"))return protocolError(400,"INVALID_REQUEST","Import request invalid");
         const raw=await readRequestBody(request,COLLECTION_MAX_BYTES,"INPUT_TOO_LARGE");if(raw instanceof Response)return raw;
         body=new Blob([new Uint8Array(raw)]);headers.set("Content-Type",media);
+      } else if (action === "save-adopted-shein-draft") {
+        const boundary = validateSourceMutationBoundary(request, authenticatedActorSubject);
+        if (boundary) return boundary;
+        if (url.search || request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding") || request.headers.has("Idempotency-Key"))
+          return protocolError(400, "INVALID_REQUEST", "Local draft request is invalid");
+        const raw = await readRequestBody(request, 256, "INPUT_TOO_LARGE");
+        if (raw instanceof Response) return raw;
+        const parsed = parseJSONBody(raw);
+        const checked = adoptedSheinSaveSchema.safeParse(parsed?.payload);
+        if (!parsed || !checked.success) return protocolError(400, "INVALID_REQUEST", "Local draft request is invalid");
+        body = JSON.stringify(checked.data);
+        headers.set("Content-Type", "application/json");
       } else if (action === "command") {
         const boundary = validateSourceMutationBoundary(request, authenticatedActorSubject);
         if (boundary) return boundary;
@@ -687,7 +699,7 @@ export async function buildWorkbenchUpstreamRequest(
         headers.set("Idempotency-Key", key);
       } else {
         if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
-        if((action==="batch"||action==="history"||action==="history-detail")&&(request.headers.has("Idempotency-Key")||request.headers.has("content-encoding")))return protocolError(400,"INVALID_REQUEST","Collection read invalid");
+        if((action==="batch"||action==="history"||action==="history-detail"||action==="adopted-shein-preview"||action==="adopted-shein-draft")&&(request.headers.has("Idempotency-Key")||request.headers.has("content-encoding")))return protocolError(400,"INVALID_REQUEST","Collection read invalid");
         const allowed = action==="history"?new Set(["limit","before"]):action === "batches" || action === "items" || action === "own" ? new Set(["limit", "after", "keyword"]) : new Set<string>();
         for (const key of url.searchParams.keys()) {
           const values = url.searchParams.getAll(key);
@@ -754,8 +766,7 @@ export async function buildWorkbenchUpstreamRequest(
             if (!/^[1-9][0-9]*$/.test(revision)) return protocolError(400, "INVALID_REQUEST", "If-Match is invalid");
             headers.set("If-Match", revision);
           }
-          if (["message-listing-continue", "chat-turn-recover", "task-start", "task-review", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action) ||
-            action === "confirm") {
+          if (["confirm", "message-listing-continue", "chat-turn-recover", "task-start", "task-review", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action)) {
             if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
           } else {
             if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding"))
@@ -1154,7 +1165,7 @@ export async function buildWorkbenchUpstreamRequest(
       ["supply-product-inputs","supply-item-completion-drafts","supply-completion-draft","supply-completion-drafts","supply-source","supply-preparation","supply-record","supply-operation","supply-ensure","supply-cancel"].includes(route.requestContract) ? (["supply-preparation","supply-completion-drafts"].includes(route.requestContract)?path[1]:path[2]) :
       route.requestContract === "collection-detail" || route.requestContract === "collection-batch" ? path[2] :
       route.requestContract === "collection-history" ? path[2] :
-      route.requestContract === "collection-history-detail" ? `${path[2]}:${path[4]}` :
+      route.requestContract === "collection-history-detail" || route.requestContract === "collection-adopted-shein-preview" || route.requestContract === "collection-adopted-shein-draft" || route.requestContract === "collection-save-adopted-shein-draft" ? `${path[2]}:${path[4]}` :
       route.requestContract.startsWith("product-agent-") ? (ownAgentPath(path)?path[5]??request.headers.get("Idempotency-Key")??undefined:path[6]??request.headers.get("Idempotency-Key")??undefined) :
       (route.requestContract === "acquisition-image-candidates") ? path[3] :
       (route.requestContract === "acquisition-image-read" || route.requestContract === "acquisition-image-approve") ? path[6] :
@@ -1172,7 +1183,7 @@ export async function buildWorkbenchUpstreamRequest(
       (route.requestContract.startsWith("product-acquisition-plan-")&&request.method==="POST") ||
       (imageSetContract && request.method==="POST" && route.requestContract!=="image-set-preview" && route.requestContract!=="image-set-delivery-preview" && route.requestContract!=="image-set-delivery-plan" && route.requestContract!=="image-set-requirements") ||
       (supplyContract && supplyMutates(route.requestContract.slice(7) as SupplyRoute)) ||
-      route.requestContract === "collection-command" || route.requestContract === "collection-media-upload" ||
+      route.requestContract === "collection-command" || route.requestContract === "collection-media-upload" || route.requestContract === "collection-save-adopted-shein-draft" ||
       (route.requestContract.startsWith("ai-") && request.method!=="GET" && route.requestContract!=="ai-schedule-quote") ||
       (route.requestContract.startsWith("store-connection-") && route.requestContract !== "store-connection-read" && route.requestContract !== "store-connection-applications") ||
       route.requestContract.startsWith("store-service-") ||
@@ -1350,10 +1361,18 @@ export async function buildWorkbenchBrowserResponse(
       ORGANIZATION_ACCESS_REVOKED: 403, ORGANIZATION_SUSPENDED: 403, PERMISSION_DENIED: 403,
       ORGANIZATION_CONTEXT_CHANGED: 409, IDENTITY_CONTEXT_CHANGED: 409, OUTCOME_UNKNOWN: 503,
       INPUT_TOO_LARGE: 413, PROJECT_RECENT_HISTORY_AVAILABLE: 413, PRODUCT_RECENT_HISTORY_AVAILABLE: 413, CONTENT_INPUT_TOO_LARGE: 413, CONTENT_EVIDENCE_TOO_LARGE: 413, CONTENT_QUOTE_LIMIT: 409,
-      CONTENT_POINTS_INSUFFICIENT: 409, DEADLINE_EXCEEDED: 504 };
+      CONTENT_POINTS_INSUFFICIENT: 409, CONFIRMED_SELLING_POINT_EVIDENCE_MISSING: 422, DEADLINE_EXCEEDED: 504 };
     if (statuses[code] !== upstream.status) return unavailable();
     let response = protocolError(upstream.status, code, "AI Workbench request could not be completed", options.requestId ?? "");
 
+    if (code === "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING") {
+      const gap = aiSellingPointEvidenceGap.safeParse(payload.sellingPointEvidenceGap);
+      if (!gap.success || contract !== "ai-message" && contract !== "ai-confirm" ||
+          contract === "ai-message" && payload.messageAccepted !== false) return unavailable();
+      return new NextResponse(JSON.stringify({...await response.json(), sellingPointEvidenceGap: gap.data,
+        ...(contract === "ai-message" ? {messageAccepted: false} : {})}),
+        {status: response.status, headers: response.headers});
+    }
     if (code === "CONTENT_POINTS_INSUFFICIENT" && contract !== "ai-confirm" && contract !== "ai-message") return unavailable();
     if (code === "CONTENT_POINTS_INSUFFICIENT" && payload.requiredMicropoints !== undefined) {
       const required = positiveMicropoints.safeParse(payload.requiredMicropoints);

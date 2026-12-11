@@ -2,6 +2,7 @@ package contentagent
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
@@ -41,10 +42,43 @@ func CanonicalTextFromInspection(raw json.RawMessage) (json.RawMessage, error) {
 	}{output.ProductKey, output.CatalogVersion, output.CatalogPublicationID, output.Snapshot})
 }
 
+// ConfirmedTrialAttribute identifies one exact saved attribute and its approved label suffix.
+type ConfirmedTrialAttribute struct {
+	Name       string `json:"name"`
+	SavedValue string `json:"savedValue"`
+	Annotation string `json:"annotation"`
+}
+
+// ValidConfirmedTrialAttributes validates the server's bounded, exact projections.
+func ValidConfirmedTrialAttributes(values []ConfirmedTrialAttribute) bool {
+	if len(values) > 8 {
+		return false
+	}
+	names := make(map[string]bool, len(values))
+	for _, attr := range values {
+		if attr.Name == "" || len(attr.Name) > 128 || len(attr.SavedValue) > 1024 ||
+			attr.Annotation == "" || len(attr.Annotation) > 128 || names[attr.Name] || attr.buyerValue() == "" {
+			return false
+		}
+		names[attr.Name] = true
+	}
+	return true
+}
+
+func (a ConfirmedTrialAttribute) buyerValue() string {
+	before, after, found := strings.Cut(a.SavedValue, a.Annotation)
+	// A label may end immediately before the closing punctuation of a
+	// qualifier, as in a body measurement that excludes the lid.
+	if !found || strings.TrimSpace(before) == "" || (after != "" && after != "）" && after != ")") {
+		return ""
+	}
+	return before + after
+}
+
 // BuyerCopyEvidence keeps source text and product traits while withholding
 // typed operational data that is irrelevant to a buyer-facing proposal.
 // The canonical inspection in the original tool receipt remains intact.
-func BuyerCopyEvidence(raw json.RawMessage, binding agent.Binding) (json.RawMessage, error) {
+func BuyerCopyEvidence(raw json.RawMessage, binding agent.Binding, confirmed []ConfirmedTrialAttribute) (json.RawMessage, error) {
 	observation, err := boundCanonicalEvidence(raw, binding)
 	if err != nil {
 		return nil, err
@@ -60,6 +94,30 @@ func BuyerCopyEvidence(raw json.RawMessage, binding agent.Binding) (json.RawMess
 	snapshot := catalog.ProductSnapshot{Title: base.Title, Brand: base.Brand, CategoryPath: base.CategoryPath,
 		Description: base.PlainDescription(), SellingPoints: base.SellingPoints, Attributes: attributes(base.Attributes),
 		Specifications: base.Specifications}
+	if len(confirmed) != 0 {
+		if !ValidConfirmedTrialAttributes(confirmed) {
+			return nil, agent.ErrInvalid
+		}
+		pending := make(map[string]ConfirmedTrialAttribute, len(confirmed))
+		for _, attr := range confirmed {
+			pending[attr.Name] = attr
+		}
+		projected := make(map[string]bool, len(confirmed))
+		for index, attr := range snapshot.Attributes {
+			expected, ok := pending[attr.Name]
+			if !ok {
+				continue
+			}
+			if attr.Value != expected.SavedValue || projected[attr.Name] {
+				return nil, agent.ErrUnavailable
+			}
+			snapshot.Attributes[index].Value = expected.buyerValue()
+			projected[attr.Name] = true
+		}
+		if len(projected) != len(confirmed) {
+			return nil, agent.ErrUnavailable
+		}
+	}
 	for _, variant := range base.Variants {
 		snapshot.Variants = append(snapshot.Variants, catalog.Variant{Title: variant.Title, Attributes: attributes(variant.Attributes)})
 	}

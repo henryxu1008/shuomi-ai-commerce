@@ -24,7 +24,7 @@ const workScopeSelection = z.discriminatedUnion("kind", [
   z.strictObject({kind:z.literal("store"),storeId:scopeId}),
 ]);
 export type WorkScopeSelection = z.infer<typeof workScopeSelection>;
-const fixedScope = z.strictObject({version:z.literal("workbench-scope-v1"),kind:z.enum(["general","project","store"]),projectId:scopeId.optional(),storeId:scopeId.optional()});
+const fixedScope = z.strictObject({version:z.literal("workbench-scope-v1"),kind:z.enum(["general","project","store"]),projectId:scopeId.optional(),storeId:scopeId.optional(),trialQuoteOnly:z.literal(true).optional()});
 const scopeView = z.object({scope:fixedScope,projectName:z.string().optional(),storeName:z.string().optional()});
 const scopeOption = scopeView.extend({confirmation:z.string().regex(/^[a-f0-9]{64}$/)});
 export type WorkScopeOption = z.infer<typeof scopeOption>;
@@ -45,7 +45,7 @@ const message = z.object({
 const proposal = z.object({
   estimatedMicropoints: positiveMicropoints.optional(), maximumMicropoints: positiveMicropoints.optional(),
   shortDescriptionPilot: z.boolean().optional(),
-  contentVerificationState: z.enum(["ready", "unavailable"]).optional(),
+  contentVerificationState: z.enum(["ready", "unavailable", "quote_only", "one_shot_ready"]).optional(),
  selectedStoreId:scopeId.optional(),selectedStoreName:z.string().max(512).optional(),
  businessScope:scopeView.optional(),
  kind:z.enum(["product.title.optimize","product.content.localize"]).optional(),taskSelection:aiTaskSelection.optional(),executionProfileReady:z.boolean().optional(),maximumSteps:z.number().int().positive().optional(),maximumModelCalls:z.number().int().positive().optional(),maximumRuntimeSeconds:z.number().int().positive().optional(),
@@ -117,6 +117,12 @@ export const aiProductHistoryRange = z.strictObject({
   sourceSequence: z.number().int().min(4),
 }).refine(({startSequence, sourceSequence}) => sourceSequence - startSequence >= 2 && sourceSequence - startSequence < 50);
 export type ProductHistoryRange = z.infer<typeof aiProductHistoryRange>;
+export const aiSellingPointEvidenceGap = z.strictObject({
+  available: z.number().int().nonnegative(),
+  missing: z.number().int().positive(),
+  question: z.string().min(1).max(512),
+});
+export type SellingPointEvidenceGap = z.infer<typeof aiSellingPointEvidenceGap>;
 
 const aiContentMessageBody = z.strictObject({
   content: aiTitleMessageBody.shape.content,

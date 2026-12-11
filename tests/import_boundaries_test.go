@@ -809,7 +809,15 @@ func TestPublishingSheinSubmitPrepUsesOnlySensitiveWordAdapter(t *testing.T) {
 	if !ownerFound || !callFound {
 		t.Fatal("current cleanup must directly call publishing.SanitizeDisplayText")
 	}
-	for relative, function := range map[string]string{"local_copy.go": "sanitizeSheinListingCopy", "local_package.go": "sanitizeLocalDraft"} {
+	for _, cleanup := range []struct {
+		relative string
+		function string
+		direct   bool
+	}{
+		{relative: "local_copy.go", function: "SanitizeDisplayText", direct: true},
+		{relative: "local_package.go", function: "sanitizeLocalDraft"},
+	} {
+		relative := cleanup.relative
 		caller, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, relative), nil, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -839,9 +847,20 @@ func TestPublishingSheinSubmitPrepUsesOnlySensitiveWordAdapter(t *testing.T) {
 			if !ok {
 				return true
 			}
-			name, ok := call.Fun.(*ast.Ident)
-			if !ok || name.Name != function {
-				return true
+			if cleanup.direct {
+				selector, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || selector.Sel.Name != cleanup.function {
+					return true
+				}
+				pkg, ok := selector.X.(*ast.Ident)
+				if !ok || pkg.Name != owner || pkg.Obj != nil {
+					t.Fatal("description cleanup must call the unshadowed publishing owner")
+				}
+			} else {
+				name, ok := call.Fun.(*ast.Ident)
+				if !ok || name.Name != cleanup.function {
+					return true
+				}
 			}
 			if len(call.Args) != 2 || call.Ellipsis.IsValid() {
 				t.Fatal("production cleanup must pass only its value input")

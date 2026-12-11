@@ -47,3 +47,54 @@ func TestSingleCanonicalSellingPointSourceFollowsTheFrozenProduct(t *testing.T) 
 		})
 	}
 }
+
+func TestBuyerCopyUsesOnlyExactlyConfirmedTrialAttributes(t *testing.T) {
+	binding := agent.Binding{ProductKey: "product", CatalogVersion: "8", PublicationID: "publication"}
+	const annotation = "（合成测试规格）"
+	approved := []ConfirmedTrialAttribute{
+		{Name: "杯盖开合方式", SavedValue: "手动翻盖" + annotation, Annotation: annotation},
+		{Name: "杯身尺寸", SavedValue: "杯身高 20 cm × 直径 8 cm（不含杯盖，合成测试规格）", Annotation: "，合成测试规格"},
+	}
+	snapshot := catalog.ProductSnapshot{
+		Title: "600 mL 不锈钢保温杯",
+		Attributes: []catalog.Attribute{
+			{Name: approved[0].Name, Value: approved[0].SavedValue},
+			{Name: approved[1].Name, Value: approved[1].SavedValue},
+			{Name: "示例批次", Value: "SAMPLE-8"},
+		},
+		Sources: []catalog.SourceRecord{{Detail: "canonical-source"}},
+	}
+	encode := func(snapshot catalog.ProductSnapshot) json.RawMessage {
+		t.Helper()
+		wire, err := json.Marshal(canonicalinspect.Output{ProductKey: binding.ProductKey, CatalogVersion: binding.CatalogVersion, CatalogPublicationID: binding.PublicationID, Snapshot: snapshot})
+		require.NoError(t, err)
+		return wire
+	}
+	var old, clean canonicalinspect.Output
+	before, err := BuyerCopyEvidence(encode(snapshot), binding, nil)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(before, &old))
+	projected, err := BuyerCopyEvidence(encode(snapshot), binding, approved)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(projected, &clean))
+	require.Equal(t, approved[0].SavedValue, old.Snapshot.Attributes[0].Value)
+	require.Equal(t, approved[1].SavedValue, old.Snapshot.Attributes[1].Value)
+	require.Equal(t, "手动翻盖", clean.Snapshot.Attributes[0].Value)
+	require.Equal(t, "杯身高 20 cm × 直径 8 cm（不含杯盖）", clean.Snapshot.Attributes[1].Value)
+	require.Equal(t, old.Snapshot.Attributes[2], clean.Snapshot.Attributes[2])
+	require.Equal(t, old.Snapshot.Sources, clean.Snapshot.Sources)
+
+	mutations := map[string][]catalog.Attribute{
+		"missing":   snapshot.Attributes[1:],
+		"duplicate": append(append([]catalog.Attribute(nil), snapshot.Attributes...), snapshot.Attributes[1]),
+		"changed":   {{Name: approved[0].Name, Value: "滑盖" + annotation}, snapshot.Attributes[1]},
+	}
+	for name, attributes := range mutations {
+		t.Run(name, func(t *testing.T) {
+			changed := snapshot
+			changed.Attributes = attributes
+			_, err := BuyerCopyEvidence(encode(changed), binding, approved)
+			require.Error(t, err)
+		})
+	}
+}

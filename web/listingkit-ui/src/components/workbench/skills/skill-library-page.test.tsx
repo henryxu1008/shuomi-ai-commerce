@@ -95,6 +95,8 @@ it.each([['official', '官方模板', '模板目录'], ['mine', '我的技能', 
   expect(screen.getByRole('heading', {level: 1, name: title})).toBeInTheDocument();
   expect(screen.getByRole('heading', {level: 2, name: directory})).toBeInTheDocument();
   expect(screen.getByRole('link', {name: title})).toHaveAttribute('aria-current', 'page');
+  const breadcrumbs = screen.getByRole("navigation", {name: "面包屑"});
+  expect(within(breadcrumbs).getByRole("link", {name: "技能库"})).toHaveAttribute("href", "/workbench/agents/skills");
   expect(screen.queryByRole('button', {name: '新建技能'})).not.toBeInTheDocument();
   if (category === 'team') {
     expect(screen.getByText(/当前企业：企业 A/)).toBeInTheDocument();

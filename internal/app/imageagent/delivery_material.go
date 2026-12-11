@@ -25,6 +25,7 @@ type DeliveryMaterials struct {
 	OwnedReference    func(context.Context, string, string) bool
 	ExternalSource    SourceByteReader
 	Generated         GeneratedMaterialByteReader
+	TaskExisting      func(context.Context, asset.SourceSelection, string) ([]byte, error)
 }
 
 func (r DeliveryMaterials) ReadDeliverySource(ctx context.Context, input asset.SourceSelectionRequest) (asset.SourceSelection, error) {
@@ -167,6 +168,12 @@ func (r DeliveryMaterials) reusableApproved(ctx context.Context, source asset.So
 }
 
 func (r DeliveryMaterials) ReadDeliveryMaterial(ctx context.Context, source asset.SourceSelection, material asset.DeliveryMaterial) ([]byte, error) {
+	if material.ExistingTaskID != "" {
+		if r.TaskExisting == nil {
+			return nil, asset.ErrSourceApprovalForbidden
+		}
+		return r.TaskExisting(ctx, source, material.ExistingTaskID)
+	}
 	if material.SourceID != "" {
 		return r.original(ctx, source, material.SourceID)
 	}

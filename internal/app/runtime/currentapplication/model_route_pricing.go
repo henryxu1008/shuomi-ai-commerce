@@ -19,17 +19,19 @@ import (
 // Opt-in per database. Bindings are private, deployment-admitted descriptors;
 // they do not select a current route. No credentials or published rates live here.
 type ModelRoutePricingConfig struct {
-	PlatformMaintainerOrganization string                                `json:"platformMaintainerOrganization,omitempty"`
-	Writer                         *DatabaseConfig                       `json:"writer,omitempty"`
-	Bindings                       []qualified.Definition                `json:"bindings,omitempty"`
-	OpenAITextEvidence             []qualified.OpenAITextEvidence        `json:"openAITextEvidence,omitempty"`
-	BailianTextEvidence            []qualified.BailianTextEvidence       `json:"bailianTextEvidence,omitempty"`
-	BailianDescriptionPilot        *qualified.BailianDescriptionPilot    `json:"bailianDescriptionPilot,omitempty"`
-	BailianContentVerification     *qualified.BailianContentVerification `json:"bailianContentVerification,omitempty"`
-	BailianProjectPlanPilot        *qualified.BailianProjectPlanPilot    `json:"bailianProjectPlanPilot,omitempty"`
-	PlatformTextEvidence           []qualified.PlatformTextEvidence      `json:"platformTextEvidence,omitempty"`
-	OwnedImageEvidence             []qualified.OwnedImageEvidence        `json:"ownedImageEvidence,omitempty"`
-	AutomaticFX                    *AutomaticFXConfig                    `json:"automaticFX,omitempty"`
+	PlatformMaintainerOrganization        string                                           `json:"platformMaintainerOrganization,omitempty"`
+	Writer                                *DatabaseConfig                                  `json:"writer,omitempty"`
+	Bindings                              []qualified.Definition                           `json:"bindings,omitempty"`
+	OpenAITextEvidence                    []qualified.OpenAITextEvidence                   `json:"openAITextEvidence,omitempty"`
+	BailianTextEvidence                   []qualified.BailianTextEvidence                  `json:"bailianTextEvidence,omitempty"`
+	BailianDescriptionPilot               *qualified.BailianDescriptionPilot               `json:"bailianDescriptionPilot,omitempty"`
+	BailianContentVerification            *qualified.BailianContentVerification            `json:"bailianContentVerification,omitempty"`
+	BailianIndependentContentConfirmation *qualified.BailianIndependentContentConfirmation `json:"bailianIndependentContentConfirmation,omitempty"`
+	BailianIndependentContentQuote        *qualified.BailianIndependentContentQuote        `json:"bailianIndependentContentQuote,omitempty"`
+	BailianProjectPlanPilot               *qualified.BailianProjectPlanPilot               `json:"bailianProjectPlanPilot,omitempty"`
+	PlatformTextEvidence                  []qualified.PlatformTextEvidence                 `json:"platformTextEvidence,omitempty"`
+	OwnedImageEvidence                    []qualified.OwnedImageEvidence                   `json:"ownedImageEvidence,omitempty"`
+	AutomaticFX                           *AutomaticFXConfig                               `json:"automaticFX,omitempty"`
 }
 
 // Omission leaves all automatic execution disabled.
@@ -88,6 +90,20 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 			!slices.Contains(w.AllowedOrganizationIDs, preview.Source.OrganizationID) ||
 			!slices.Contains(agent.AllowedOrganizationIDs, preview.Source.OrganizationID) {
 			return nil, errors.New("Bailian content verification requires an allowed enterprise and the priced workbench and project center")
+		}
+	}
+	if err := m.BailianIndependentContentConfirmation.Validate(m.BailianIndependentContentQuote); err != nil {
+		return nil, err
+	}
+	if quote := m.BailianIndependentContentQuote; quote != nil {
+		w, agent := c.AIWorkbench, c.ProductAgent
+		if err := quote.Validate(); err != nil {
+			return nil, err
+		}
+		if m.PlatformMaintainerOrganization == "" || w == nil || !w.Enabled || w.ConversationOnly || !w.ContentTasks ||
+			agent == nil || !agent.Enabled || agent.Currency != "CNY" ||
+			!slices.Contains(w.AllowedOrganizationIDs, quote.OrganizationID) || !slices.Contains(agent.AllowedOrganizationIDs, quote.OrganizationID) {
+			return nil, errors.New("independent content quote requires the allowed enterprise and priced Workbench")
 		}
 	}
 	if pilot := m.BailianProjectPlanPilot; pilot != nil {

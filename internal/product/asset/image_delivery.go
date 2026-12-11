@@ -19,17 +19,19 @@ const (
 )
 
 var (
-	ErrDeliveryInput          = errors.New("invalid file delivery request")
-	ErrDeliveryPreviewChanged = errors.New("file delivery preview changed")
-	ErrDeliveryNotFound       = errors.New("file delivery not found")
-	ErrDeliveryPending        = errors.New("file delivery outcome pending")
-	ErrDeliveryAlreadyClaimed = errors.New("delivery write already claimed")
-	ErrDeliveryObjectMissing  = errors.New("file delivery archive missing")
-	ErrDeliveryQuota          = errors.New("file delivery exceeds remaining enterprise storage")
-	ErrDeliveryBatchDisabled  = errors.New("new multi-image deliveries are disabled")
+	ErrDeliveryInput              = errors.New("invalid file delivery request")
+	ErrDeliveryPointsInsufficient = errors.New("insufficient AI points for image delivery")
+	ErrDeliveryPreviewChanged     = errors.New("file delivery preview changed")
+	ErrDeliveryNotFound           = errors.New("file delivery not found")
+	ErrDeliveryPending            = errors.New("file delivery outcome pending")
+	ErrDeliveryAlreadyClaimed     = errors.New("delivery write already claimed")
+	ErrDeliveryObjectMissing      = errors.New("file delivery archive missing")
+	ErrDeliveryQuota              = errors.New("file delivery exceeds remaining enterprise storage")
+	ErrDeliveryBatchDisabled      = errors.New("new multi-image deliveries are disabled")
 )
 
 type DeliveryMaterial struct {
+	ExistingTaskID   string          `json:"existingTaskId,omitempty"`
 	SourceID         string          `json:"sourceId,omitempty"`
 	ApprovalActionID string          `json:"approvalActionId,omitempty"`
 	AssetID          string          `json:"assetId,omitempty"`
@@ -38,6 +40,10 @@ type DeliveryMaterial struct {
 
 func (material DeliveryMaterial) valid() bool {
 	id := func(s string) bool { return s != "" && len(s) <= 256 && s == strings.TrimSpace(s) }
+	if material.ExistingTaskID != "" {
+		return validDeliveryID(material.ExistingTaskID) && material.SourceID == "" && material.AssetID == "" &&
+			material.ApprovalActionID == "" && material.Candidate == nil
+	}
 	if material.Candidate != nil {
 		c := material.Candidate
 		return material.SourceID == "" && material.AssetID == "" && material.ApprovalActionID == "" &&

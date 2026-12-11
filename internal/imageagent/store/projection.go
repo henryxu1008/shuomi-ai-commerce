@@ -675,7 +675,7 @@ func validateSlotProjectionMutationIdentity(input imageagent.ProjectionCommit, c
 		return fmt.Errorf("%w: recovery slot mutation metadata does not match the projection commit", imageagent.ErrRevisionConflict)
 	}
 	if mutation.Result.Status == imageagent.SlotStatusBlocked {
-		knownSetClosure := (input.Snapshot.Plan.Set != nil || input.Snapshot.Plan.Artwork != nil) && mutation.Result.Closure != nil && mutation.Result.Closure.Valid(mutation.Result.Attempt) && (mutation.Result.ErrorCode == imageagent.InvalidGeneratedOutputCode || mutation.Result.ErrorCode == imageagent.SlotProviderNotDispatchedCode || mutation.Result.ErrorCode == imageagent.StorageLimitExceededCode)
+		knownSetClosure := (input.Snapshot.Plan.Set != nil || input.Snapshot.Plan.Artwork != nil) && mutation.Result.Closure != nil && mutation.Result.Closure.Valid(mutation.Result.Attempt) && (mutation.Result.ErrorCode == imageagent.InvalidGeneratedOutputCode || mutation.Result.ErrorCode == imageagent.SlotProviderNotDispatchedCode || mutation.Result.ErrorCode == imageagent.SlotPointsInsufficientCode || mutation.Result.ErrorCode == imageagent.StorageLimitExceededCode)
 		closure, recipe := mutation.Result.Closure, currentSlot.Slot.Recipe
 		knownProviderFailure := input.Snapshot.Plan.Set != nil && recipe != nil &&
 			mutation.Result.ErrorCode == imageagent.ImageProviderFailedCode && closure != nil &&

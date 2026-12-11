@@ -41,6 +41,35 @@ const conversation = { ID: conversationId, Scope: { OrganizationID: "org-a", Act
 let client: QueryClient;
 function tree() { return <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} /></QueryClientProvider>; }
 
+it("shows the saved fact shortfall on the normal saved-product request and retains the message", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const subject = {kind: "own_product", id: operationId, catalogVersion: "8", publicationId: "effective-publication"};
+  const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "", directProductContentAvailable: true};
+    if (route === "subject-read") return {subject, productKey: "product"};
+    if (route === "message") throw new AIWorkbenchError("CONFIRMED_SELLING_POINT_EVIDENCE_MISSING",
+      false, undefined, undefined, undefined, undefined,
+      {available: 4, missing: 1, question: "请补充不含包装的空杯重量，并注明单位。"});
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
+  await screen.findByText(/版本 8/);
+  fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
+  fireEvent.click(screen.getByRole("checkbox", {name: "卖点"}));
+  fireEvent.change(screen.getByLabelText("卖点条数（选填）"), {target: {value: "5"}});
+  const message = "给保温杯第 8 版生成五条英文卖点";
+  fireEvent.change(screen.getByLabelText("需求"), {target: {value: message}});
+  fireEvent.click(screen.getByRole("button", {name: "发送消息"}));
+  expect(await screen.findByText(/已有 4 条有依据的卖点，还缺 1 条。.*空杯重量/)).toBeInTheDocument();
+  expect(screen.getByLabelText("需求")).toHaveValue(message);
+  expect(screen.queryByRole("button", {name: "准备报价"})).not.toBeInTheDocument();
+  expect(fixture.request.mock.calls.filter(([request]) => request.route === "message")).toEqual([
+    [expect.objectContaining({body: expect.objectContaining({requestedSellingPointsCount: 5})})],
+  ]);
+});
+
 it("shows a verified deduction on the original message and hides it before reauthorization", async () => {
   const original = {ID: operationId, ConversationID: conversationId, Sequence: 1, Author: "USER", Content: "准备一条英文卖点", CreatedAt: conversation.CreatedAt};
   const latestFailure = {messageId: operationId, feedback: {reason: "output_limit", pointsStatus: "charged", micropoints: "1600001"}};
@@ -640,6 +669,14 @@ it("preserves a valid acquisition context across conversation view links", () =>
 it.each(["new", "recent", "saved", "archived"] as const)("provides all conversation views from %s", mode => {
   fixture.request.mockImplementation(async ({ route }) => route === "conversation-list" ? {conversations:[],next:""} : route === "scope-options" ? scopeOptions : Promise.reject(new AIWorkbenchError("INVALID_REQUEST")));
   render(<QueryClientProvider client={client}><ChatPage mode={mode} /></QueryClientProvider>);
+  const title = { new: "硕米Chat", recent: "最近会话", saved: "收藏会话", archived: "归档会话" }[mode];
+  expect(screen.getByRole("heading", {level: 1, name: title})).toBeVisible();
+  const breadcrumb = within(screen.getByRole("navigation", {name: "面包屑"}));
+  if (mode !== "new") {
+    expect(breadcrumb.getByRole("link", {name: "硕米Chat"})).toHaveAttribute("href", "/workbench/ai/chat");
+    expect(breadcrumb.getByText(title)).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("heading", {level: 2, name: title})).not.toBeInTheDocument();
+  }
   const nav = screen.getByRole("navigation", {name:"会话视图"});
   for (const [view,label] of [["new","新建会话"],["recent","最近会话"],["saved","收藏会话"],["archived","归档会话"]]) {
     const link=within(nav).getByRole("link",{name:label});
@@ -1418,6 +1455,7 @@ it("confirms a content proposal without exposing internal execution units",async
 it.each([
   ["ready", "本次试用已核对，等待确认执行。"],
   ["unavailable", "本次试用暂不能执行，已有方案仍可查看。"],
+  ["quote_only", "原试用记录可查看。如需生成，请从正常入口发起。"],
 ] as const)("shows private verification as %s without a regular confirmation button", async (contentVerificationState, label) => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   sessionStorage.setItem(`ai-workbench:confirm:user-a:org-a:${conversationId}`, JSON.stringify({
@@ -1436,6 +1474,24 @@ it.each([
   expect(screen.queryByText(/提案的执行配置已变化/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", {name: "确认并创建任务"})).not.toBeInTheDocument();
   expect(screen.queryByRole("button", {name: "核对原确认请求"})).not.toBeInTheDocument();
+});
+
+it("reads an historical single-generation record without offering confirmation", async () => {
+  const proposal = {id: operationId, digest: "a".repeat(64), sourceSequence: 1, kind: "product.content.localize",
+    goalSummary: "生成商品卖点", sellingPointsCount: 5, detailsAvailable: true, contentVerificationState: "one_shot_ready",
+    executionProfileReady: false, executionAuthorized: false, humanReviewRequired: true,
+    estimatedMicropoints: "12675000", maximumMicropoints: "13258000"};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation, messages: [{ID: operationId, Sequence: 1, Author: "USER",
+      Content: "写五条卖点", CreatedAt: conversation.CreatedAt}], proposals: [proposal], before: "", contentVerificationConfirmationOnly: true};
+    if (route === "confirm") throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  expect(await screen.findByText("13.258 AI 点")).toBeVisible();
+  expect(screen.getByText("原试用记录可查看。如需生成，请从正常入口发起。")).toBeVisible();
+  expect(screen.queryByRole("button", {name: "确认单次生成"})).not.toBeInTheDocument();
+  expect(fixture.request.mock.calls.filter(([request]) => request.route === "confirm")).toHaveLength(0);
 });
 
 it("shows the frozen selling-point count and the original requirements before confirmation", async () => {

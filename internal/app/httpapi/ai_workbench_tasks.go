@@ -87,6 +87,12 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 	if err != nil {
 		return false
 	}
+	if snapshot.ExecutionModelProfile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
+		ctx, err = a.confirmedChatTaskContext(ctx, request)
+		if err != nil {
+			return false
+		}
+	}
 	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef)
 	if err != nil || current.Validate() != nil || current != snapshot.ExecutionModelProfile {
 		return false
@@ -196,7 +202,9 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 				view.Reason = "PLANNING_FORMAT_RETIRED"
 			} else if (view.CanStart || view.CanResume) && budgetErr != nil {
 				view.CanStart, view.CanResume = false, false
-				if errors.Is(budgetErr, aiworkbench.ErrProposalStale) {
+				if errors.Is(budgetErr, aiworkbench.ErrProposalStale) && aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion) {
+					view.Reason = "PLANNING_FORMAT_RETIRED"
+				} else if errors.Is(budgetErr, aiworkbench.ErrProposalStale) {
 					view.Reason = "BUDGET_CONFIRMATION_RETIRED"
 				} else if errors.Is(budgetErr, aiworkbench.ErrRevisionMismatch) || errors.Is(budgetErr, aicapability.ErrTextBudgetInsufficient) {
 					view.Reason = "EXECUTION_LIMITS_CHANGED"
@@ -285,6 +293,11 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		} else {
 			view.UsageStatus = "observed"
 			view.Tokens, view.EstimatedCostMicros = run.State.Usage.Tokens, run.State.Usage.CostMicros
+		}
+	}
+	if task.ScheduledOccurrenceID == "" && (view.CanStart || view.CanResume) {
+		if trial, err := a.independentQuoteConversation(ctx, scope, task.ConversationID); trial || err != nil {
+			view.CanStart, view.CanResume = false, false
 		}
 	}
 	return view, nil
@@ -395,6 +408,12 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 	default:
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
+	}
+	if input.Action != aiworkbench.TaskActionReview && task.ScheduledOccurrenceID == "" {
+		if trial, err := a.independentQuoteConversation(ctx, scope, task.ConversationID); trial || err != nil {
+			writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+			return
+		}
 	}
 	if input.Action == aiworkbench.TaskActionResume {
 		var body struct {
@@ -563,6 +582,10 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		}
 		if input.Revision != run.State.Revision {
 			return false, aiworkbench.ErrRevisionMismatch
+		}
+		ctx, err = a.agent.confirmedChatTaskContext(ctx, request)
+		if err != nil {
+			return false, err
 		}
 		if !a.agent.frozenTitleProfileReady(ctx, run.State.Scope, request) {
 			return false, aiworkbench.ErrUnavailable

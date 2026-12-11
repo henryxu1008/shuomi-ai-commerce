@@ -36,7 +36,7 @@ func (p DeliveryReusePlan) ValidFor(basis DeliveryReuseSource, count int) bool {
 }
 
 func (m DeliveryMaterial) validReusable(basis DeliveryReuseSource) bool {
-	return m.valid() && m.Candidate == nil && (m.SourceID != "") == (basis == DeliveryReuseOriginals)
+	return m.valid() && m.Candidate == nil && m.ExistingTaskID == "" && (m.SourceID != "") == (basis == DeliveryReuseOriginals)
 }
 
 type reusableDeliveryMaterials interface {

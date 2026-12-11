@@ -11,6 +11,10 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
 )
 
+// This proof is emitted only when the registered transport rejects an address
+// before calling the provider dialer. Generic network failures remain unknown.
+var errRegisteredAddressBlocked = errors.New("registered channel public address blocked")
+
 var publicIPv6Space = netip.MustParsePrefix("2000::/3")
 var transitionIPv6 = netip.MustParsePrefix("2002::/16")
 var specialIPv6 = netip.MustParsePrefix("2001::/23")
@@ -47,7 +51,7 @@ func publicChannelDial(
 		for _, ip := range ips {
 			if !ip.IsGlobalUnicast() || ip.Zone() != "" || httpimage.IsPrivateIP(ip.AsSlice()) ||
 				ip.Is6() && (!publicIPv6Space.Contains(ip) || transitionIPv6.Contains(ip) || specialIPv6.Contains(ip)) {
-				return nil, unavailable
+				return nil, errRegisteredAddressBlocked
 			}
 		}
 		// TLS still receives the requested URL host from the HTTP transport.

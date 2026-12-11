@@ -28,6 +28,7 @@ import (
 	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	rc "github.com/henryxu1008/shuomi-ai-commerce/internal/reportcenter"
 )
@@ -215,6 +216,7 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 	status, code := http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE"
 	var notAccepted *aiworkbench.MessageNotAcceptedError
 	var points *aiworkbench.ContentPointsInsufficientError
+	var sellingPointGap *contentagent.SellingPointEvidenceGap
 	messageRejected := errors.As(err, &notAccepted)
 	var recentProductHistory *aiworkbench.RecentProductHistoryAvailable
 	switch {
@@ -238,6 +240,8 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusRequestEntityTooLarge, "CONTENT_EVIDENCE_TOO_LARGE"
 	case errors.Is(err, agent.ErrContentInputLimit):
 		status, code = http.StatusRequestEntityTooLarge, "CONTENT_INPUT_TOO_LARGE"
+	case errors.As(err, &sellingPointGap):
+		status, code = http.StatusUnprocessableEntity, "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING"
 	case errors.Is(err, agent.ErrContentQuoteLimit), errors.Is(err, aicapability.ErrTextBudgetInsufficient):
 		status, code = http.StatusConflict, "CONTENT_QUOTE_LIMIT"
 	case pointsUnavailable(err), errors.As(err, &points) && points != nil && points.RequiredMicropoints > 0:
@@ -263,6 +267,9 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 	}
 	c.Header("Cache-Control", "private, no-store")
 	body := gin.H{"code": code}
+	if sellingPointGap != nil {
+		body["sellingPointEvidenceGap"] = sellingPointGap
+	}
 	if recentProductHistory != nil {
 		body["recentProductHistory"] = recentProductHistory.Range
 	}
@@ -433,9 +440,26 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		}
 		card.ProviderID, card.ModelID, card.Currency = profile.ProviderID, profile.ModelID, profile.Currency
 		card.MaximumTokens = profile.MaximumPromptTokens + profile.MaximumCompletionTokens
+		if profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
+			binding := agent.Binding{ContextKind: p.ContextKind, ContextID: p.OperationID, ProductKey: p.ProductKey,
+				CatalogVersion: p.CatalogVersion, PublicationID: p.PublicationID, TargetPlatform: p.TargetPlatform}
+			actor := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
+			version, err := a.agent.checkConfirmedSellingPointEvidence(ctx, actor, binding, p.ContentSelection, model.Version, false)
+			if err != nil || version == "" {
+				card.ExecutionAuthorized = false
+			} else {
+				ctx = withConfirmedChatSellingPoints(ctx, actor, binding, version)
+			}
+		}
 		if governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion) {
 			card.ContentVerificationState = "unavailable"
-			card.ExecutionProfileReady = card.ExecutionAuthorized && a.contentVerificationProposalReady(ctx, p, model)
+			quoteOnly, scopeErr := a.independentQuoteConversation(ctx, p.Scope, p.ConversationID)
+			if scopeErr == nil && quoteOnly {
+				card.ContentVerificationState = "quote_only"
+				card.ExecutionAuthorized = false
+			} else {
+				card.ExecutionProfileReady = card.ExecutionAuthorized && a.contentVerificationProposalReady(ctx, p, model)
+			}
 		} else if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
 			current, currentErr := a.agent.currentWorkbenchExecutionProfile(ctx, p.Scope.OrganizationID, profile.PromptVersion, p.WorkbenchContextRef)
 			card.ExecutionProfileReady = currentErr == nil && current.Validate() == nil && current == profile
@@ -462,7 +486,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 			}
 		}
 		displayLimits := p.ExecutionLimits
-		if card.ExecutionAuthorized && (budgetVersion == aicapability.WorkbenchTaskBudgetVersion || budgetVersion == aicapability.WorkbenchDirectContentBudgetVersion) {
+		if card.ExecutionAuthorized && (budgetVersion == aicapability.WorkbenchTaskBudgetVersion || aicapability.IsWorkbenchDirectContentBudget(budgetVersion)) {
 			displayLimits = expectedLimits
 		}
 		card.MaximumTokens = displayLimits.Tokens
@@ -551,6 +575,17 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 				if err != nil {
 					writeAIWorkbenchError(c, err)
 					return
+				}
+				if conversation := c.Param("conversation_id"); c.Request.Method == http.MethodPost && acquisitionHTTPUUID(conversation) && spec.action != "message" && spec.action != "confirm" {
+					quoteOnly, err := a.independentQuoteConversation(ctx, scope, conversation)
+					if err != nil {
+						writeAIWorkbenchError(c, err)
+						return
+					}
+					if quoteOnly {
+						writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+						return
+					}
 				}
 				if conversation := c.Param("conversation_id"); c.Request.Method == http.MethodPost && acquisitionHTTPUUID(conversation) &&
 					spec.action != "message" && spec.action != "confirm" {

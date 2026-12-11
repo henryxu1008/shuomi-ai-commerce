@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -73,14 +74,32 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 			return
 		}
 		input := aiworkbench.ImageTaskInput{Source: source, Count: *body.Count, Basis: *body.Basis, Consent: body.Consent}
-		task, _, err = store.CreateImageTask(ctx, scope, body.TaskKey, selected.MemberID, input, func(ctx context.Context) (aiworkbench.ImageTaskIntent, error) {
+		taskKey := body.TaskKey
+		if input.Consent != nil {
+			trial := app.autonomous.matchImageTrial(scope, selected)
+			if !matchesImagePlanningAuthorization(*input.Consent, trial) {
+				writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+				return
+			}
+			if trial != nil {
+				if strings.TrimSpace(input.Consent.Brief) != "" {
+					writeDeliveryError(c, asset.ErrDeliveryInput)
+					return
+				}
+				taskKey = trial.TaskKey
+			}
+		}
+		task, _, err = store.CreateImageTask(ctx, scope, taskKey, selected.MemberID, input, func(ctx context.Context) (aiworkbench.ImageTaskIntent, error) {
 			style, err := readProductImageStyle(ctx, app.memberConfiguration, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID})
 			if err != nil {
 				return aiworkbench.ImageTaskIntent{}, err
 			}
-			intent := aiworkbench.ImageTaskIntent{Version: aiworkbench.ImageTaskIntentVersion, Key: body.TaskKey,
+			intent := aiworkbench.ImageTaskIntent{Version: aiworkbench.ImageTaskIntentVersion, Key: taskKey,
 				MemberID: selected.MemberID, ProductKey: selected.ProductKey, Input: input, Style: style}
 			if input.Consent != nil {
+				if reuse, ok, err := app.autonomous.confirmedOriginalIntent(ctx, scope, selected, intent); err != nil || ok {
+					return reuse, err
+				}
 				return app.autonomous.prepareIntent(ctx, scope, selected, intent)
 			}
 			intent.Plan, err = app.delivery.PlanReuse(ctx, source, input.Basis, input.Count)
@@ -96,7 +115,8 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 	}
 	if err != nil {
 		switch {
-		case errors.Is(err, asset.ErrDeliveryBatchDisabled), errors.Is(err, asset.ErrDeliveryInput), errors.Is(err, asset.ErrSourceApprovalForbidden):
+		case errors.Is(err, asset.ErrDeliveryBatchDisabled), errors.Is(err, asset.ErrDeliveryInput),
+			errors.Is(err, asset.ErrSourceApprovalForbidden), errors.Is(err, asset.ErrDeliveryPointsInsufficient):
 			writeDeliveryError(c, err)
 		default:
 			writeAIWorkbenchError(c, err)
@@ -116,6 +136,11 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 	}
 	if action == "delivery-task-advance" {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+		return
+	}
+	if action == "delivery-task-review" && len(intent.ConfirmedPreviewDigests) != 0 &&
+		!slices.Equal(body.PreviewDigests, intent.ConfirmedPreviewDigests) {
+		writeDeliveryError(c, asset.ErrDeliveryPreviewChanged)
 		return
 	}
 	review, err := store.ConfirmImageTaskSelection(ctx, scope, task.ID, selected.MemberID, nil)
@@ -264,7 +289,7 @@ func (a *aiWorkbenchApplication) imageDeliveryTaskView(ctx context.Context, scop
 		}
 		if reviewed, err := a.store.ReadMixedImageReview(ctx, task); err == nil {
 			view.State, view.Reason = aiworkbench.TaskPaused, "IMAGE_DELIVERY_PENDING"
-			if record, err := runtime.readMixedImageFile(ctx, task, reviewed); err == nil && record.State == asset.DeliveryReady {
+			if record, _, err := runtime.readMixedImageFile(ctx, task, reviewed); err == nil && record.State == asset.DeliveryReady {
 				view.State, view.Reason = aiworkbench.TaskCompleted, ""
 			}
 			return view, nil
@@ -275,11 +300,11 @@ func (a *aiWorkbenchApplication) imageDeliveryTaskView(ctx context.Context, scop
 			view.State, view.Reason = aiworkbench.TaskPaused, "IMAGE_AUTONOMOUS_ATTENTION"
 			return view, nil
 		}
-		progress, _, _ := runtime.projectAutonomousImages(ctx, task, intent, false)
+		progress, _, _ := runtime.projectAutonomousImages(ctx, task, intent, false, false)
 		switch progress {
 		case "ready":
 			view.State = aiworkbench.TaskWaitingConfirmation
-		case "attention":
+		case "attention", "retry_ready":
 			view.State, view.Reason = aiworkbench.TaskPaused, "IMAGE_AUTONOMOUS_ATTENTION"
 		default:
 			view.State = aiworkbench.TaskRunning

@@ -182,6 +182,17 @@ func (r *GormModelInvocationRepository) AuthorizeEstimatedTextSend(ctx context.C
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("organization_id = ? AND operation_id = ?", org, modelPointKey("reserve", id)).Take(&reserve).Error; err != nil {
 			return err
 		}
+		if fact.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 {
+			_, held, err := readModelPointReservation(tx, fact, reserve, fact.TextEstimate.CustomerMicropoints)
+			if err != nil || held.State != string(orgresource.ReservationReserved) || !fact.TextEstimate.Capacity.CurrentAt(r.now().UTC()) {
+				return orgresource.ErrOwnerNotReservable
+			}
+			var bucket organizationResourceBucketRow
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("organization_id = ? AND resource_type = ?", org, orgresource.ResourceAIPoint).Take(&bucket).Error; err != nil {
+				return err
+			}
+			return validateProductImageTrialFunds(tx, bucket)
+		}
 		control, err := lockModelTextRisk(tx)
 		if err != nil {
 			return err

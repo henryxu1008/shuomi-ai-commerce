@@ -192,15 +192,25 @@ func TestQualifiedTextAllocationUsesModelHeadroomAndFreezesContract(t *testing.T
 		Version: AuthorizedTextBudgetVersion, Profile: profile, Capacity: capacity,
 		AllocationVersion: QualifiedTextAllocationV1, FrozenExecutionBudget: input.Budget, EstimateApproval: estimate.ApprovalDigest,
 	}
-	raw, err := model.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var priorReader struct{ Version string }
-	if err := json.Unmarshal(raw, &priorReader); err != nil || priorReader.Version != QualifiedTextAllocationV1+"/"+AuthorizedTextBudgetVersion {
-		t.Fatalf("prior reader did not see a distinct serialized version: %+v %v", priorReader, err)
-	}
-	if decoded, err := DecodeTextProfileSnapshot(raw); err != nil || decoded != model {
-		t.Fatalf("allocation and approval changed across the stored snapshot: %+v %v", decoded, err)
+	evidenceDigest := strings.Repeat("a", 64)
+	for _, version := range []string{AuthorizedTextBudgetVersion, WorkbenchDirectEvidenceBudget(evidenceDigest)} {
+		model.Version = version
+		raw, err := model.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire struct{ Version string }
+		if err := json.Unmarshal(raw, &wire); err != nil || wire.Version != QualifiedTextAllocationV1+"/"+version {
+			t.Fatalf("frozen version differs on the wire: %+v %v", wire, err)
+		}
+		if decoded, err := DecodeTextProfileSnapshot(raw); err != nil || decoded != model {
+			t.Fatalf("allocation and approval changed across the stored snapshot: %+v %v", decoded, err)
+		}
+		if version != AuthorizedTextBudgetVersion {
+			invalid := strings.Replace(string(raw), version, WorkbenchDirectEvidenceBudget("invalid"), 1)
+			if _, err := DecodeTextProfileSnapshot([]byte(invalid)); !errors.Is(err, ErrTextProfile) {
+				t.Fatalf("expected an invalid evidence version to fail closed, got %v", err)
+			}
+		}
 	}
 }

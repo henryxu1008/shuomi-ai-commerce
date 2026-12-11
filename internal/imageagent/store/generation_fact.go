@@ -69,9 +69,9 @@ func (r *gormRepository) BeginGenerationDispatch(ctx context.Context, intent ima
 	}
 	return fact, won, nil
 }
-func (r *gormRepository) RecordGenerationNoEffect(ctx context.Context, intent imageagent.GenerationIntent) (imageagent.GenerationFact, error) {
+func (r *gormRepository) RecordGenerationNoEffect(ctx context.Context, intent imageagent.GenerationIntent, reason string) (imageagent.GenerationFact, error) {
 	return r.mutateGenerationFact(ctx, intent, true, func(existing *imageagent.GenerationFact) (imageagent.GenerationFact, error) {
-		return existing.RecordNoGeneration()
+		return existing.RecordNoGeneration(reason)
 	})
 }
 func (r *gormRepository) MarkGenerationUnknown(ctx context.Context, intent imageagent.GenerationIntent) (imageagent.GenerationFact, error) {

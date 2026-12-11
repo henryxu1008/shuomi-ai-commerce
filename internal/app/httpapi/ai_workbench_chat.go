@@ -99,6 +99,11 @@ func (a *aiWorkbenchApplication) createConversation(c *gin.Context, ctx context.
 	if preflight == nil && confirmation != input.ScopeConfirmation {
 		preflight = aiworkbench.ErrProposalStale
 	}
+	if preflight == nil {
+		if quote := a.independentContentQuote(); quote != nil && key == quote.CreateKey {
+			preflight = aiworkbench.ErrProposalStale
+		}
+	}
 	conversation, replay, err := a.store.CreateScoped(ctx, scope, key, input, &view.Scope, preflight)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
@@ -171,12 +176,13 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		return
 	}
 	cards := make([]workbenchProposalCard, 0, len(proposals))
-	verificationConfirmationOnly := false
+	quoteOnly := conversation.BusinessScope != nil && conversation.BusinessScope.TrialQuoteOnly
+	verificationConfirmationOnly := quoteOnly
 	for _, proposal := range proposals {
 		// Preserve the confirmation boundary even when product authorization
 		// filters the card out of this otherwise readable conversation.
 		if snapshot, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile); err == nil {
-			verificationConfirmationOnly = governed.IsBailianContentVerificationPolicy(snapshot.Profile.AdapterPolicyVersion)
+			verificationConfirmationOnly = quoteOnly || governed.IsBailianContentVerificationPolicy(snapshot.Profile.AdapterPolicyVersion)
 		}
 		i, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		if !ok || a.proposalHistoryUnavailable(ctx, scope, proposal, i) {
@@ -200,7 +206,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	if before == 0 {
 		verificationQuote = a.previewContentVerification(ctx, conversation)
 	}
-	directContentAvailable := before == 0 && a.directProductContentAvailable(ctx, conversation)
+	directContentAvailable := !quoteOnly && before == 0 && a.directProductContentAvailable(ctx, conversation)
 	for {
 		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
 		if a.listingReferences && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
@@ -486,13 +492,22 @@ func (a *aiWorkbenchApplication) confirmProposal(c *gin.Context, ctx context.Con
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
-	if workbenchEmptyBody(c) != nil {
-		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
-		return
-	}
 	key, err := workbenchKey(c)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
+		return
+	}
+	independent, err := a.independentQuoteConversation(ctx, scope, conversationID)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	if independent {
+		writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+		return
+	}
+	if workbenchEmptyBody(c) != nil {
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
 	task, replay, err := a.service.Confirm(ctx, scope, conversationID, proposalID, key)

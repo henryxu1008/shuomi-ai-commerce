@@ -11,18 +11,29 @@ import {KnowledgeError, type KnowledgeScope} from "@/lib/api/knowledge";
 import {readOfficialArticle, readOfficialList} from "@/lib/api/official-knowledge";
 import {workbenchViewPage} from "../console/workbench-view-nav";
 import {KnowledgeNavigation} from "./knowledge-navigation";
+import {KnowledgeListLayout, officialKnowledgeDescription as description} from "./knowledge-list-layout";
 import "./knowledge.css";
 
 const root = "/workbench/ai/knowledge/official";
 const breadcrumbs = [{label: "AI工作台", href: "/workbench/ai"}, {label: "知识库", href: "/workbench/ai/knowledge"}, {label: "官方知识库", href: root}];
-const description = "由硕米维护的应用指南，查看正文、版本和内容依据。AI 引用尚未开放。";
 export function OfficialKnowledgePage({articleId, revision, enterpriseAvailable = false}: {articleId?: string; revision?: string; enterpriseAvailable?: boolean}) {
   const context = useWorkbenchContext();
-  if (context.error || context.blockingError) return <ConsoleState kind="error" title="企业上下文不可用"><Button onClick={() => void context.retry()}>重新确认</Button></ConsoleState>;
-  if (context.isLoading || context.isSwitching) return <ConsoleState kind="loading" title="正在确认当前企业"/>;
-  if (!context.user || !context.effectiveOrganization) return <ConsoleState kind="unavailable" title="请先选择企业"/>;
-  if (!context.effectiveOrganization.permissions?.includes("workbench.knowledge.read")) return <ConsolePage className={workbenchViewPage} title="官方知识库" description={description} breadcrumbs={breadcrumbs}><KnowledgeNavigation current="official" enterpriseAvailable={enterpriseAvailable}/><ConsoleState kind="unavailable" title="当前身份没有知识库读取权限"><Button onClick={() => void context.retry()}>重新确认</Button></ConsoleState></ConsolePage>;
-  const scope = {userId: context.user.id, organizationId: context.effectiveOrganization.id};
+  const {user, effectiveOrganization} = context;
+  if (context.error || context.blockingError || context.isLoading || context.isSwitching || !user || !effectiveOrganization) {
+    const state = context.error || context.blockingError
+      ? <ConsoleState kind="error" title="企业上下文不可用"><Button onClick={() => void context.retry()}>重新确认</Button></ConsoleState>
+      : context.isLoading || context.isSwitching
+        ? <ConsoleState kind="loading" title="正在确认当前企业"/>
+        : <ConsoleState kind="unavailable" title="请先选择企业"/>;
+    return articleId ? state : <KnowledgeListLayout view="official" enterpriseAvailable={enterpriseAvailable}>{state}</KnowledgeListLayout>;
+  }
+  if (!effectiveOrganization.permissions?.includes("workbench.knowledge.read")) {
+    const state = <ConsoleState kind="unavailable" title="当前身份没有知识库读取权限"><Button onClick={() => void context.retry()}>重新确认</Button></ConsoleState>;
+    return articleId ? <ConsolePage className={workbenchViewPage} title="官方知识库" description={description} breadcrumbs={breadcrumbs}>
+      <KnowledgeNavigation current="official" enterpriseAvailable={enterpriseAvailable}/>{state}
+    </ConsolePage> : <KnowledgeListLayout view="official" enterpriseAvailable={enterpriseAvailable}>{state}</KnowledgeListLayout>;
+  }
+  const scope = {userId: user.id, organizationId: effectiveOrganization.id};
   return <OfficialContent key={`${scope.userId}:${scope.organizationId}:${articleId ?? "list"}:${revision ?? ""}`} scope={scope} articleId={articleId} revision={revision} enterpriseAvailable={enterpriseAvailable}/>;
 }
 function authorityFailure(error: unknown) {
@@ -47,16 +58,18 @@ function OfficialContent({scope, articleId, revision, enterpriseAvailable}: {sco
   const detail = useQuery({queryKey: [...key, "article", articleId, revision], queryFn: ({signal}) => read(() => readOfficialArticle(scope, articleId!, revision!, signal)), enabled: !!articleId && !!revision && !authorityError, retry: false, gcTime: 0});
   const error = authorityError || (articleId ? detail.error : list.error);
   const refresh = async () => {const next = await context.retry(); if (next?.user.id === scope.userId && next.effectiveOrganizationId === scope.organizationId) {setAuthorityError(null); await (articleId ? detail.refetch() : list.refetch());}};
-  return <ConsolePage className={workbenchViewPage} title={!error && detail.data ? detail.data.title : "官方知识库"} description={description} breadcrumbs={articleId ? [...breadcrumbs, {label: "资料版本"}] : breadcrumbs}
-    actions={articleId ? <Button asChild variant="outline"><Link href={root} prefetch={false}>返回官方知识库</Link></Button> : undefined}>
-    <KnowledgeNavigation current="official" enterpriseAvailable={enterpriseAvailable}/>
-    {error ? <ConsoleState kind="error" title={message(error)}><Button onClick={() => void (authorityError ? refresh() : articleId ? detail.refetch() : list.refetch())}>{authorityError ? "重新确认" : "重新读取"}</Button></ConsoleState> : articleId ? detail.isPending ? <ConsoleState kind="loading" title="正在读取资料版本"/> : detail.data ? <>
+  const content = error ? <ConsoleState kind="error" title={message(error)}><Button onClick={() => void (authorityError ? refresh() : articleId ? detail.refetch() : list.refetch())}>{authorityError ? "重新确认" : "重新读取"}</Button></ConsoleState> : articleId ? detail.isPending ? <ConsoleState kind="loading" title="正在读取资料版本"/> : detail.data ? <>
       <Card className="official-knowledge-metadata"><p>{detail.data.maintainedBy}维护 · v{detail.data.revision} · 更新于 {detail.data.updatedAt}</p><p className="console-description">{detail.data.summary}</p><p className="official-knowledge-digest">SHA-256：{detail.data.digest}</p></Card>
       <Card className="knowledge-preview official-knowledge-article" role="region" aria-label="官方资料正文"><pre>{detail.data.body}</pre></Card>
       <Card className="official-knowledge-sources"><h2>内容依据</h2><ul>{detail.data.sources.map((source, index) => <li key={`${index}:${source.title}`}>{source.title}</li>)}</ul></Card>
     </> : null : list.isPending ? <ConsoleState kind="loading" title="正在读取官方资料"/> : list.data?.items.length === 0 ? <ConsoleState kind="empty" title="暂无已发布的官方资料"/> : <div className="knowledge-grid">{list.data?.items.map(item => <Card className="knowledge-entry-card" data-kind="official" key={item.id}>
       <span className="knowledge-status">{item.category}</span><h2>{item.title}</h2><p className="console-description">{item.summary}</p><p className="console-description">{item.maintainedBy}维护 · v{item.revision} · 更新于 {item.updatedAt}</p>
       <div className="knowledge-entry-actions"><Button asChild><Link href={`${root}/${item.id}/revisions/${item.revision}`} prefetch={false}>查看内容</Link></Button></div>
-    </Card>)}</div>}
+    </Card>)}</div>;
+  if (!articleId) return <KnowledgeListLayout view="official" enterpriseAvailable={enterpriseAvailable}>{content}</KnowledgeListLayout>;
+  return <ConsolePage className={workbenchViewPage} title={!error && detail.data ? detail.data.title : "官方知识库"} description={description} breadcrumbs={[...breadcrumbs, {label: "资料版本"}]}
+    actions={<Button asChild variant="outline"><Link href={root} prefetch={false}>返回官方知识库</Link></Button>}>
+    <KnowledgeNavigation current="official" enterpriseAvailable={enterpriseAvailable}/>
+    {content}
   </ConsolePage>;
 }

@@ -83,6 +83,11 @@ func (r *GormImageGenerationRepository) ReserveImageGeneration(ctx context.Conte
 		} else if err != nil {
 			return err
 		}
+		if intent.PlatformTrial {
+			if err := validateProductImageTrialFunds(tx, bucket); err != nil {
+				return err
+			}
+		}
 		if bucket.Available < intent.Points {
 			return orgresource.ErrInsufficientBalance
 		}
@@ -113,6 +118,9 @@ func (r *GormImageGenerationRepository) ReserveImageGeneration(ctx context.Conte
 		return tx.Create(&organizationResourceAuditLogRow{OrganizationID: id.TenantID, OperationID: op.OperationID, Action: "image_generation_reserve", ActorID: id.OwnerUserID, Payload: string(payload)}).Error
 	})
 	if err != nil {
+		if errors.Is(err, orgresource.ErrInsufficientBalance) || errors.Is(err, orgresource.ErrMemberLimitExceeded) {
+			return imageagent.GenerationReservationReceipt{}, errors.Join(err, imageagent.ErrAutonomousImagePointsInsufficient)
+		}
 		return imageagent.GenerationReservationReceipt{}, err
 	}
 	// Validate persisted replay rather than trusting an arbitrary operation blob.

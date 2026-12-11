@@ -171,7 +171,7 @@ func inspectionOwner(c *Config, id string) (*DatabaseConfig, func(context.Contex
 		}
 	case "productCollections", "acquisitionPlans", "supplyCompletionDrafts", "supplyChain", "controlledLocalDraft":
 		return c.ProductAcquisitionDatabase, func(ctx context.Context, d *gorm.DB) error {
-			return acquisitionstore.VerifyRuntimePermissions(ctx, d, acquisitionstore.RuntimeCapabilities{Collections: c.ProductCollections, AcquisitionPlans: c.AcquisitionPlans, CompletionDrafts: c.SupplyCompletionDrafts, SupplyChain: c.SupplyChain != nil || c.PrivateDraftTrial != nil || c.ControlledLocalDraft != nil, SupplyMarket: c.SupplyMarket != nil, POD: c.POD != nil, ImageSets: c.ImageAgent != nil && c.ImageAgent.WorkerConfigFile != "", OfflineRecords: c.SheinOfflineRecords != nil, ShopifyChannelTrial: c.SupplyChain != nil && c.SupplyChain.ShopifyChannelWindowFile != ""})
+			return acquisitionstore.VerifyRuntimePermissions(ctx, d, acquisitionstore.RuntimeCapabilities{Collections: c.ProductCollections, AdoptedSheinDrafts: c.AdoptedSheinDrafts, AcquisitionPlans: c.AcquisitionPlans, CompletionDrafts: c.SupplyCompletionDrafts, SupplyChain: c.SupplyChain != nil || c.PrivateDraftTrial != nil || c.ControlledLocalDraft != nil, SupplyMarket: c.SupplyMarket != nil, POD: c.POD != nil, ImageSets: c.ImageAgent != nil && c.ImageAgent.WorkerConfigFile != "", OfflineRecords: c.SheinOfflineRecords != nil, ShopifyChannelTrial: c.SupplyChain != nil && c.SupplyChain.ShopifyChannelWindowFile != ""})
 		}
 	}
 	return nil, nil

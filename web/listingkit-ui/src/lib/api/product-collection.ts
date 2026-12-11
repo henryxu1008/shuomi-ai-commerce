@@ -2,7 +2,7 @@ import { z } from "zod";
 import { COLLECTION_MAX_BYTES, COLLECTION_DETAIL_RESPONSE_MAX_BYTES, collectionID, collectionCommandSchema, collectionBatchesSchema, collectionBatchSchema, collectionItemsSchema, collectionDetailSchema, collectionReceiptSchema, type CollectionCommand } from "../contracts/product-collection";
 import { readBoundedStrictJSON } from "./strict-json-response";
 import {importPreviewSchema,importTemplateSchema,mediaImageSchema,mediaHashSchema} from "../contracts/product-collection";
-import {collectionVersion,collectionOwnHistorySchema,collectionOwnVersionSchema} from "../contracts/product-collection";
+import {adoptedSheinDraftSchema,adoptedSheinSaveSchema,adoptedSheinPreviewSchema,collectionVersion,collectionOwnHistorySchema,collectionOwnVersionSchema} from "../contracts/product-collection";
 
 export type CollectionScope = Readonly<{ userId: string; organizationId: string }>;
 export type CollectionIntent = Readonly<CollectionScope & { key: string; command: CollectionCommand }>;
@@ -44,6 +44,25 @@ export async function readOwnVersion(scope:CollectionScope,itemId:string,version
  const result=await send(`${base}/items/${itemId}/history/${version}`,scope,collectionOwnVersionSchema,signal,undefined,undefined,COLLECTION_DETAIL_RESPONSE_MAX_BYTES);
  if(result.item.id!==itemId||result.version.version!==version)throw new CollectionAPIError("DEPENDENCY_UNAVAILABLE",502);return result;
 }
+export async function readAdoptedSheinPreview(scope: CollectionScope, itemId: string, version: string, signal?: AbortSignal) {
+  collectionID.parse(itemId);
+  collectionVersion.parse(version);
+  const result = await send(`${base}/items/${itemId}/adopted/${version}/shein-preview`, scope, adoptedSheinPreviewSchema, signal);
+  if (result.itemId !== itemId || result.version !== version) throw new CollectionAPIError("DEPENDENCY_UNAVAILABLE", 502);
+  return result;
+}
+
+export async function accessAdoptedSheinDraft(scope: CollectionScope, itemId: string, version: string, signal: AbortSignal, expectedDigest?: string) {
+  collectionID.parse(itemId);
+  collectionVersion.parse(version);
+  const draftSave = expectedDigest === undefined ? undefined : adoptedSheinSaveSchema.parse({expectedDigest});
+  const result = await send(`${base}/items/${itemId}/adopted/${version}/shein-preview/draft`, scope, adoptedSheinDraftSchema, signal, undefined, undefined, COLLECTION_MAX_BYTES, draftSave);
+  if (result.preview.itemId !== itemId || result.preview.version !== version) {
+    throw new CollectionAPIError(draftSave ? "OUTCOME_UNKNOWN" : "DEPENDENCY_UNAVAILABLE", 502);
+  }
+  return result;
+}
+
 export function mutateCollection(intent: CollectionIntent, signal?: AbortSignal) {
   const key = collectionID.parse(intent.key);
   const command = collectionCommandSchema.parse(intent.command);
@@ -71,7 +90,7 @@ export async function readSourceImage(intent:MediaIntent,signal?:AbortSignal){
  const result=await send(`${base}/media/${intent.hash}?bytes=${intent.bytes}`,intent,mediaImageSchema,signal);
  if(result.hash!==intent.hash||result.bytes!==intent.bytes)throw new CollectionAPIError("DEPENDENCY_UNAVAILABLE",502);return result;
 }
-async function send<T>(path: string, scope: CollectionScope, schema: z.ZodType<T>, signal?: AbortSignal, mutation?: { key: string; command: CollectionCommand },binary?:{raw:ArrayBuffer;type:string;hash?:string},responseMaxBytes=COLLECTION_MAX_BYTES): Promise<T> {
+async function send<T>(path: string, scope: CollectionScope, schema: z.ZodType<T>, signal?: AbortSignal, mutation?: { key: string; command: CollectionCommand },binary?:{raw:ArrayBuffer;type:string;hash?:string},responseMaxBytes=COLLECTION_MAX_BYTES,draftSave?:z.infer<typeof adoptedSheinSaveSchema>): Promise<T> {
   const boundedID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
   if (!boundedID.test(scope.userId) || !boundedID.test(scope.organizationId)) throw new CollectionAPIError("INVALID_REQUEST", 400);
   if (signal?.aborted) throw new CollectionAPIError("DEADLINE_EXCEEDED", 504);
@@ -79,13 +98,14 @@ async function send<T>(path: string, scope: CollectionScope, schema: z.ZodType<T
   const abort = () => controller.abort();
   signal?.addEventListener("abort", abort, { once: true });
   const timeout = setTimeout(abort, 17_000);
-  const mutates=!!mutation||!!binary?.hash;
+  const mutates=!!mutation||!!binary?.hash||!!draftSave;
   const unavailable = () => new CollectionAPIError(mutates ? "OUTCOME_UNKNOWN" : "DEPENDENCY_UNAVAILABLE", mutates ? 503 : 502);
   try {
     const headers = new Headers({ Accept: "application/json", "X-Expected-Organization-ID": scope.organizationId, "X-Expected-User-ID": scope.userId });
     if (mutation) { headers.set("Content-Type", "application/json"); headers.set("Idempotency-Key", mutation.key); }
     if(binary){headers.set("Content-Type",binary.type);if(binary.hash)headers.set("X-Content-SHA256",binary.hash);}
-    const response = await fetch(path, { method: mutation || binary ? "POST" : "GET", headers, body: binary?.raw ?? (mutation ? JSON.stringify(mutation.command) : undefined),
+    if (draftSave) headers.set("Content-Type", "application/json");
+    const response = await fetch(path, { method: mutation || binary || draftSave ? "POST" : "GET", headers, body: binary?.raw ?? (mutation ? JSON.stringify(mutation.command) : draftSave ? JSON.stringify(draftSave) : undefined),
       credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal });
     const payload = await readBoundedStrictJSON(response, responseMaxBytes, controller.signal);
     if (!response.ok) {
