@@ -36,6 +36,36 @@ describe("data service product paths", () => {
         expect(screen.queryByRole("link", { name: "API 管理" })).not.toBeInTheDocument();
         await waitFor(() => expect(screen.getByRole("button", { name: "新建采集任务" })).toBeEnabled());
     });
+    it.each([false, true])("shows where to find a custom result and links only the original delivered batch (delivered=%s)", async delivered => {
+        const batchId = "d32c85ed-1956-4f2c-8f5a-78cc40546097";
+        const createdAt = "2026-10-10T00:00:00Z";
+        const name = "测试定制申请";
+        const state = delivered ? "DELIVERED" : "PREPARING";
+        const requests = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async url => {
+            if (url.endsWith("/options")) return json(options);
+            if (url.endsWith("/custom")) return json([{ id, name, site: "us", mode: "asin", state, createdAt }]);
+            if (url.endsWith(`/custom/${id}`)) return json({
+                id, input: { name, query: job.query, purpose: "选品", format: "csv" }, state,
+                revision: 4, specRevision: 1, deliveredRows: delivered ? 1 : 0, createdAt, events: [],
+                ...(delivered ? { batchId } : {}),
+            });
+            return json([]);
+        });
+        vi.stubGlobal("fetch", requests);
+        render(<DataServicesPage mode="market" productCollectionsAvailable/>);
+        expect(screen.getByText("保存到我的数据", { exact: true })).toBeVisible();
+        expect(screen.getByText("从原申请打开交付批次", { exact: true })).toBeVisible();
+        fireEvent.click(await screen.findByRole("button", { name: /测试定制申请/ }));
+
+        const detail = await screen.findByRole("dialog", { name });
+        const result = within(detail).queryByRole("link", { name: "在我的数据中查看" });
+        if (delivered) {
+            expect(result).toHaveAttribute("href", `/workbench/data/mine?batchId=${batchId}`);
+        } else {
+            expect(result).not.toBeInTheDocument();
+        }
+        expect(requests.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+    });
     it("links to existing 1688 acquisition even when Amazon realtime is unavailable", async () => {
         vi.stubEnv("LISTINGKIT_DATA_SERVICES_ENABLED", "true");
         vi.stubEnv("LISTINGKIT_PRODUCT_ACQUISITION_ENABLED", "true");
