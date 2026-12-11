@@ -246,6 +246,7 @@ func TestPostgresManualPublicationIsolationAtomicSelectionReplayAndUnknown(t *te
 	require.NoError(t, e)
 	require.NotNil(t, data[published.ReleaseID].Added)
 	require.True(t, *data[published.ReleaseID].Added)
+	require.Equal(t, selected.Collection.ItemID, data[published.ReleaseID].SavedItemID)
 	require.Equal(t, "家用纺织品", data[published.ReleaseID].Category.Child.Name)
 	_, err = r.Execute(ctx, categoryCommand("category_rename", secondID, "", "家庭纺织品", 1), guard)
 	require.NoError(t, err)
@@ -257,12 +258,14 @@ func TestPostgresManualPublicationIsolationAtomicSelectionReplayAndUnknown(t *te
 	foreign, e := r.ReadMarketData(ctx, collection.Scope{consumer.OrganizationID, consumer.ActorID, "another-member"}, []string{published.ReleaseID})
 	require.NoError(t, e)
 	require.False(t, *foreign[published.ReleaseID].Added)
+	require.Empty(t, foreign[published.ReleaseID].SavedItemID)
 	// A denied status read is unknown. It does not become a new permission
 	// prerequisite for the existing manage-authorized selection command.
 	receiverReadError = collection.ErrForbidden
 	unknown, e := r.ReadMarketData(ctx, consumer, []string{published.ReleaseID})
 	require.NoError(t, e)
 	require.Nil(t, unknown[published.ReleaseID].Added)
+	require.Empty(t, unknown[published.ReleaseID].SavedItemID)
 	reused, e := r.Execute(ctx, command(consumer, "", supplymarket.Mutation{Action: "select_release", ID: published.ReleaseID, ExpectedRevision: 1}), guard)
 	require.NoError(t, e)
 	require.Equal(t, selected.Collection.ItemID, reused.Collection.ItemID)

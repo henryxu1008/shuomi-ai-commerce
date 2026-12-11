@@ -57,7 +57,7 @@ export const marketCategoryPageSchema=page(categorySchema),marketCategoryOptions
 export const marketReleasesSchema=page(marketReleaseSchema),marketRecordsSchema=page(marketRecordSchema),marketEventsSchema=page(marketEventSchema);
 const priceRangeSchema=z.object({currency:text(16,1),minimum:z.number().finite().nonnegative(),maximum:z.number().finite().nonnegative()}).strict().refine(p=>p.minimum<=p.maximum);
 const merchantSchema=z.discriminatedUnion("state",[z.object({state:z.literal("verified"),name:text(256,1)}).strict(),z.object({state:z.literal("unverified")}).strict(),z.object({state:z.literal("unavailable")}).strict()]);
-export const marketBrowseItemSchema=marketReleaseSchema.extend({prices:z.array(priceRangeSchema).max(256),added:z.boolean().nullable(),merchant:merchantSchema.optional(),category:categoryPathSchema.optional()}).refine(p=>p.channel!=="selected"||p.merchant!==undefined);
+export const marketBrowseItemSchema=marketReleaseSchema.extend({prices:z.array(priceRangeSchema).max(256),added:z.boolean().nullable(),savedItemId:marketID.optional(),merchant:merchantSchema.optional(),category:categoryPathSchema.optional()}).refine(p=>(p.channel!=="selected"||p.merchant!==undefined)&&(!p.savedItemId||p.added===true));
 export const marketBrowsePageSchema=page(marketBrowseItemSchema);
 export type MarketView=z.infer<typeof marketBrowseItemSchema>;
 export type MarketReceipt=z.infer<typeof marketReceiptSchema>;

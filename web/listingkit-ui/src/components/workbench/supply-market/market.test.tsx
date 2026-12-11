@@ -44,22 +44,40 @@ it("does not mark another product as joined from a recovered selection receipt",
  expect(screen.queryByText("已加入我的数据")).not.toBeInTheDocument();
 });
 it.each(["official","selected"] as const)("shows price and directly adds the exact %s release",async channel=>{
+ const savedId="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
  calls.list.mockResolvedValue({items:[{...sample,channel,prices:[{currency:"CNY",minimum:22,maximum:37}],added:false,merchant:{state:"unverified"}}],total:1});
- calls.execute.mockResolvedValue({releaseId:sample.id,collection:{itemId:sample.id}});
+ calls.execute.mockResolvedValue({releaseId:sample.id,collection:{itemId:savedId}});
  show(<SupplyMarketPage channel={channel}/>);
  expect(await screen.findByText("¥22.00 – ¥37.00")).toBeInTheDocument();
  fireEvent.click(screen.getByRole("button",{name:"加入我的数据"}));
  await waitFor(()=>expect(calls.execute).toHaveBeenCalledWith({action:"select_release",id:sample.id,expectedRevision:sample.revision}));
- expect(await screen.findByRole("link",{name:"查看我的数据"})).toHaveAttribute("href","/workbench/data/mine");
+ expect(await screen.findByRole("link",{name:"查看已保存商品"})).toHaveAttribute("href","/workbench/data/mine?item="+savedId);
 });
 it("shows confirmed membership and verified merchant name without another add button",async()=>{
  calls.list.mockResolvedValue({items:[{...sample,channel:"selected",prices:[{currency:"CNY",minimum:22,maximum:22}],added:true,merchant:{state:"verified",name:"已认证示例企业"}}],total:1});
  show(<SupplyMarketPage channel="selected"/>);
  expect(await screen.findByText("已认证示例企业")).toBeInTheDocument();
  expect(screen.getByRole("img",{name:"已加入我的数据"})).toHaveAttribute("title","已加入我的数据");
- expect(screen.getByRole("link",{name:"查看我的数据"})).toBeInTheDocument();
+ expect(screen.getByRole("link",{name:"打开我的数据列表"})).toHaveAttribute("href","/workbench/data/mine");
  expect(screen.queryByRole("button",{name:"加入我的数据"})).not.toBeInTheDocument();
  expect(calls.execute).not.toHaveBeenCalled();
+});
+it.each(["official","selected"] as const)("opens the existing authorized copy from %s after reentering the detail",async channel=>{
+ const itemId="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+ calls.read.mockResolvedValue({...sample,channel,added:true,savedItemId:itemId});
+ const view=show(<SupplyProductPage id={sample.id}/>);
+ expect(await screen.findByRole("link",{name:"查看已保存商品"})).toHaveAttribute("href","/workbench/data/mine?item="+itemId);
+ view.unmount();
+ show(<SupplyProductPage id={sample.id}/>);
+ expect(await screen.findByRole("link",{name:"查看已保存商品"})).toHaveAttribute("href","/workbench/data/mine?item="+itemId);
+ expect(calls.execute).not.toHaveBeenCalled();
+});
+it("never links a stale recovered receipt when the current product is no longer readable",async()=>{
+ calls.saved={releaseId:sample.id,collection:{itemId:sample.id}};
+ calls.read.mockResolvedValue({...sample,channel:"official",added:null});
+ show(<SupplyProductPage id={sample.id}/>);
+ expect(await screen.findByRole("button",{name:"加入我的数据"})).toBeDisabled();
+ expect(screen.queryByRole("link",{name:"查看已保存商品"})).not.toBeInTheDocument();
 });
 it("does not present an unknown membership or unavailable merchant as a confirmed fact",async()=>{
  calls.list.mockResolvedValue({items:[{...sample,channel:"selected",prices:[],added:null,merchant:{state:"unavailable"}}],total:1});

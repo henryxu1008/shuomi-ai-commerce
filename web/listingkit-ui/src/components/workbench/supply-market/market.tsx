@@ -12,7 +12,7 @@ import {MarketBoundary,MarketReadError,CursorButtons,useMarketCommands} from "./
 import styles from "./market-product.module.css";
 import {OfficialMarketActions} from "./official-access";
 import {MarketFiltersForm,type AppliedMarketFilters} from "./market-filters";
-import {MarketCard,MarketMerchant} from "./market-card";
+import {MarketCard,MarketMerchant,savedMarketItemLink} from "./market-card";
 import {formatMarketPrice as priceText} from "./market-price";
 import type {MarketView} from "@/lib/contracts/supply-market";
 type Channel="official"|"selected";
@@ -44,7 +44,7 @@ function MarketList({scope,channel}:{scope:MarketScope;channel:"official"|"selec
  async function add(product:MarketView){
   if(commands.locked||product.added!==false)return;
   setAdding(product.id);
-  try{const receipt=await commands.execute({action:"select_release",id:product.id,expectedRevision:product.revision});if(receipt?.releaseId===product.id&&receipt.collection){client.setQueriesData<Awaited<ReturnType<typeof listMarket>>>({queryKey:prefix},page=>page?{...page,items:page.items.map(item=>item.id===product.id?{...item,added:true}:item)}:page)}}finally{setAdding(undefined)}
+  try{const receipt=await commands.execute({action:"select_release",id:product.id,expectedRevision:product.revision});if(receipt?.releaseId===product.id&&receipt.collection){client.setQueriesData<Awaited<ReturnType<typeof listMarket>>>({queryKey:prefix},page=>page?{...page,items:page.items.map(item=>item.id===product.id&&item.added===false?{...item,added:true,savedItemId:receipt.collection?.itemId}:item)}:page)}}finally{setAdding(undefined)}
  }
  return <ConsolePage layout="overview" title={channels[channel].title} breadcrumbs={[{label:"供应市场",href:"/workbench/supply"},{label:channels[channel].title}]} description="挑选合适的货源，加入我的数据后继续准备商品上架。" actions={<><MyDataLink/>{channel==="official"?<OfficialMarketActions/>:null}</>}><ChannelNavigation channel={channel}/><ConsoleToolbar><MarketFiltersForm scope={scope} channel={channel} initial={applied} onApply={applyFilters}/></ConsoleToolbar>
   {commands.notice}
@@ -56,11 +56,11 @@ export function SupplyProductPage({id}:{id:string}){return <MarketBoundary>{scop
 function MarketProduct({scope,id}:{scope:MarketScope;id:string}){
  const q=useQuery({queryKey:["supply-market",scope.userId,scope.organizationId,"release",id],queryFn:({signal})=>readMarket(scope,id,signal),retry:false}),commands=useMarketCommands(scope);
  if(q.isPending)return <ConsoleState kind="loading" title="正在加载商品"/>;if(q.error)return <MarketReadError error={q.error} retry={()=>void q.refetch()}/>;const p=q.data;
- const channel=channels[p.channel],joined=p.added===true||(commands.saved?.releaseId===p.id&&!!commands.saved?.collection);
+ const channel=channels[p.channel],joined=p.added===true;
  return <ConsolePage className={`${workbenchViewPage} ${styles.page}`} title={p.product.title} breadcrumbs={[{label:"供应市场",href:"/workbench/supply"},{label:channel.title,href:channel.href},{label:"商品详情"}]} description="查看商品和供货信息，加入我的数据后可继续编辑" actions={<><Button variant="ghost" asChild><Link href={channel.href} prefetch={false}>返回{channel.title}</Link></Button><MyDataLink/></>}>
   <div className={styles.content}>
    {commands.notice}
-   {joined?<Card className={styles.saved} role="status"><div>已加入我的数据 <Link href="/workbench/data/mine" prefetch={false}>打开我的数据</Link></div><p>可在“我的数据”中转入待上传，继续完善商品资料</p></Card>:null}
+   {joined?<Card className={styles.saved} role="status"><div>已加入我的数据 <Link {...savedMarketItemLink(p.savedItemId)} prefetch={false}/></div><p>可在“我的数据”中转入待上传，继续完善商品资料</p></Card>:null}
    <div className={styles.overview}>
     <Card className={styles.gallery}>
      <img src={p.product.images[0]} alt={p.product.title+" 商品图 1"} className={styles.mainImage}/>
