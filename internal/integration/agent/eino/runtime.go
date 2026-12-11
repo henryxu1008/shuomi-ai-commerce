@@ -19,8 +19,6 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing/tools/sourceevidenceinspect"
 )
 
 type Config struct {
@@ -161,8 +159,7 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	}
 	switch request.RuntimeVersion {
 	case agent.RuntimeADKNativeTitleV1:
-		if r.config.NativeTitle == nil || r.config.ADKSourceTool != sourceevidenceinspect.Definition().Ref ||
-			len(r.config.PreReadTools) != 1 || r.config.PreReadTools[0] != canonicalinspect.Definition().Ref ||
+		if r.config.NativeTitle == nil || r.config.ADKSourceTool == (commercetool.ToolRef{}) || len(r.config.PreReadTools) != 1 ||
 			r.config.DomainProposalKind != "" || request.ScriptSelected() ||
 			!request.ManualReviewOnly || request.Binding.ContextKind != "acquisition" || request.Binding.TargetPlatform != "product" ||
 			!request.ContentSelection.TitleOnly() || request.ContentSelection.TargetLanguage != "en-US" ||
@@ -192,7 +189,7 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	if !request.ValidScript() || request.ScriptSelected() && (nilPort(r.config.Script) || expected != 0) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
-	if ctx == nil || r == nil || !request.Binding.Valid() || !request.ValidContentSelection() || !agent.ValidID(request.Key) || !agent.ValidID(request.PolicyVersion) || !agent.ValidID(request.PromptVersion) || !agent.ValidGoalSummary(request.GoalSummary) || !validRuntimeLimits(request) || request.Limits.Steps > (1<<29) {
+	if ctx == nil || r == nil || !request.Binding.Valid() || !request.ValidContentSelection() || !agent.ValidID(request.Key) || !agent.ValidID(request.PolicyVersion) || !agent.ValidID(request.PromptVersion) || !agent.ValidGoalSummary(request.GoalSummary) || !request.ValidExecutionLimits() || request.Limits.Steps > (1<<29) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
 	scope, err := r.config.Authorizer.Authorize(ctx, request.Binding)

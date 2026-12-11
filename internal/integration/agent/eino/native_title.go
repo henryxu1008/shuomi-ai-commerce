@@ -18,14 +18,6 @@ import (
 
 const nativeTitleCheckpointFormat = "native-product-title-v1\x00"
 
-func validRuntimeLimits(request agent.Request) bool {
-	l := request.Limits
-	if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 {
-		return l.Valid()
-	}
-	return l.Steps > 0 && l.Runtime > 0 && l.ModelCalls == 0 && l.Tokens == 0 && l.CostMicros == 0 && l.Currency == ""
-}
-
 func (d *adkExecution) nativeTitle() bool {
 	return d.last.State.Request.RuntimeVersion == agent.RuntimeADKNativeTitleV1
 }
@@ -44,7 +36,7 @@ func validNativeTitleSourceArguments(arguments string) bool {
 
 func (d *adkExecution) nativeTitleMessages() ([]*schema.Message, error) {
 	s := d.last.State
-	if len(s.History) != 1 || s.History[0].AuditStatus != commercetool.AuditStatusRecorded || !json.Valid(s.History[0].Output) {
+	if len(s.History) != 1 || s.History[0].Tool != d.runtime.config.PreReadTools[0] || s.History[0].AuditStatus != commercetool.AuditStatusRecorded || !json.Valid(s.History[0].Output) {
 		return nil, agent.ErrUnavailable
 	}
 	input, err := json.Marshal(struct {
