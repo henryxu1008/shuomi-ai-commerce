@@ -1,6 +1,6 @@
 # 文档组织与分批迁移规则
 
-本页是文档维护规则，不是新的架构准入或业务权限。沿 [#1340](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1340) 已建立的分类体系；[#1796](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1796) 收敛现行权威和阅读负担，不重启全仓目录迁移。
+本页是文档维护规则，不是新的架构准入或业务权限。产品与架构设计文档的编写、修改权限及工程事实文档例外统一遵循 [AGENTS.md 的现行权威规则](../AGENTS.md#架构文档的现行权威)。沿 [#1340](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1340) 已建立的分类体系；[#1796](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1796) 收敛现行权威和阅读负担，不重启全仓目录迁移。
 
 ## 1. 目标与当前基线
 
@@ -71,6 +71,6 @@
 
 ## 7. 推荐推进与验收
 
-先处理 AI/Workbench 等频繁开发领域的明确冲突和冗长入口；正在修改的合同由原 Writer 收敛。之后随业务变更逐域处理实际重复和过时材料，不进行全仓重写。每批仅核对受影响权威、有效引用/锚点、历史精确链接、原安全合同及适用 CI；记录简化前后阅读路径和体积，不能用减少文件数代替语义验证。
+先处理 AI/Workbench 等频繁开发领域的明确冲突和冗长入口；现行合同由授权设计者收敛；原 Writer 提供实现证据和冲突建议，按批准的合同继续工程实施。之后随业务变更逐域处理实际重复和过时材料，不进行全仓重写。每批仅核对受影响权威、有效引用/锚点、历史精确链接、原安全合同及适用 CI；记录简化前后阅读路径和体积，不能用减少文件数代替语义验证。
 
 纯文档收敛 Design Basis: N/A；原 [分批迁移与验收记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/45dd7c5d577557c6a8fc89cb8decb763925318e2/docs/document-organization.md#L171-L180) 保留为历史。无需新审批流程、扫描平台或通用门禁。
