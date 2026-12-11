@@ -7,6 +7,7 @@ import (
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/goods"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	temugoods "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/temu/goods"
 	tiktok "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/tiktokshop"
 	walmart "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/walmart"
@@ -121,8 +122,9 @@ func (a *Application) Source(ctx context.Context, id string) (SourceDetail, erro
 }
 
 type ShopifyStoreDetails struct {
-	Currency      string `json:"currency"`
-	PriorRevision int64  `json:"priorRevision,omitempty"`
+	Currency      string                    `json:"currency"`
+	PriorRevision int64                     `json:"priorRevision,omitempty"`
+	ProductCheck  shopify.DraftProductCheck `json:"productCheck"`
 }
 
 type TargetRules struct {
@@ -169,7 +171,8 @@ func (a *Application) QueryRules(ctx context.Context, in record.TargetInput) (Ta
 	if err != nil || owner != scope {
 		return TargetRules{}, preparation.ErrForbidden
 	}
-	if _, err = a.Products.ReadEffectiveTargetProduct(ctx, selected, in.EffectiveVersion, in.ApplyReceiptID); err != nil {
+	product, err := a.Products.ReadEffectiveTargetProduct(ctx, selected, in.EffectiveVersion, in.ApplyReceiptID)
+	if err != nil {
 		return TargetRules{}, err
 	}
 	if in.Shopify != nil {
@@ -180,7 +183,9 @@ func (a *Application) QueryRules(ctx context.Context, in record.TargetInput) (Ta
 		if err != nil || !binding.ValidShopifyApplication() || !validTargetMerchant(scope, in.StoreID, binding) {
 			return TargetRules{}, record.ErrForbidden
 		}
-		details := &ShopifyStoreDetails{Currency: binding.Shopify.Currency}
+		details := &ShopifyStoreDetails{
+			Currency: binding.Shopify.Currency, ProductCheck: shopify.InspectDraftProduct(product.Snapshot),
+		}
 		if revisions, ok := a.Records.(interface {
 			ReadFrozenShopifyRevision(context.Context, collection.Scope, string) (int64, error)
 		}); ok {

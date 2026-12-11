@@ -5,7 +5,7 @@ import Image from "next/image";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {readSupplyPublicationStatus, shopifySupplyRules, supplyInventory, type SupplyScope} from "@/lib/api/supply-chain";
-import {inventorySchema, shopifyTargetInputSchema, type ShopifySupplyTarget, type SupplyPublication, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
+import {inventorySchema, shopifyTargetInputSchema, type shopifyDraftProductCheck, type shopifyRulesResponseSchema, type ShopifySupplyTarget, type SupplyPublication, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
 import {SHOPIFY_MAX_DRAFT_IMAGES} from "@/lib/contracts/shopify-model";
 import type {z} from "zod";
@@ -13,6 +13,26 @@ import type {ProductTitleProposal} from "@/lib/api/product-title-review";
 import {ProductImageSetPanel} from "../acquisition/product-image-set-panel";
 import type {ListingCommandState} from "./use-listing-command";
 import {UploadedOriginalsControl} from "./uploaded-originals-control";
+
+type ProductProblem = NonNullable<z.infer<typeof shopifyDraftProductCheck>["problem"]>;
+type RulesView = z.infer<typeof shopifyRulesResponseSchema>["shopify"];
+const priceFormat = shopifyTargetInputSchema.shape.shopify.shape.prices.element;
+
+function productProblemText(problem: ProductProblem, variantNames: string[]) {
+ const name = "variant" in problem ? variantNames[problem.variant - 1] || `规格 ${problem.variant}` : "";
+ switch (problem.field) {
+  case "title": return "请补充或修正商品标题。";
+  case "description": return "请检查商品描述的长度和格式。";
+  case "variantCount": return "此商品最多可带 30 个规格，请减少规格后重新核对。";
+  case "optionCount": return "此商品最多可带 3 种规格选项，请减少选项后重新核对。";
+  case "optionName": return `${name}：请核对规格选项名称，确保已填写且不重复。`;
+  case "sku": return `${name}：请核对 SKU 格式，最多可填 128 个字符。`;
+  case "variantOptions": return `${name}：请核对规格选项，每个规格需要填写同一组选项。`;
+  case "duplicateVariant": return `${name}：与另一规格的选项组合重复，请修改商品资料。`;
+  case "variantOptionMissing": return `${name}：请补充「${problem.option}」。`;
+  case "variantOptionValue": return `${name}：请核对「${problem.option}」的值和大小写。`;
+ }
+}
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
@@ -37,31 +57,36 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const selectedTitle = source.adopted?.title || title || existing?.shopify.title || source.product.title;
  const selectedDescription = source.adopted ? source.adopted.description : source.product.description;
  const variants = source.product.variants?.length ? source.product.variants : [{sku: "", attributes: []}];
- const [shopifyRules, setShopifyRules] = useState<{storeId: string; sourceId: string; currency: string; priorRevision?: number}>();
+ const variantNames = variants.map((variant, index) => variant.sku || (variants.length === 1 ? "商品" : `规格 ${index + 1}`));
+ const [shopifyRules, setShopifyRules] = useState<{request: string; value?: RulesView}>();
  const [prices, setPrices] = useState(existing?.input.shopify.prices ?? variants.map(() => ""));
  const [images, setImages] = useState<ApprovedImage[]>();
  const [imageRefresh, setImageRefresh] = useState(0);
  const [selectedImages, setSelectedImages] = useState(existing?.input.shopify.imageIds ?? []);
  const [variantImages, setVariantImages] = useState(existing?.input.shopify.variantImageIds ?? variants.map(() => ""));
- const [currencyError, setCurrencyError] = useState(false);
  const [imageError, setImageError] = useState(false);
  const sourceId = source.source.id;
  const revision = existing?.revision ?? 0;
- const currentRules = shopifyRules?.storeId === storeId && shopifyRules.sourceId === sourceId ? shopifyRules : undefined;
- const currency = currentRules?.currency ?? "";
+ const rulesRequest = JSON.stringify([scope.userId, scope.organizationId, sourceId, storeId, revision, version, applied]);
+ const currentRules = shopifyRules?.request === rulesRequest ? shopifyRules : undefined;
+ const currency = currentRules?.value?.currency ?? "";
+ const currencyError = !!currentRules && !currentRules.value;
+ const productCheck = currentRules?.value?.productCheck;
+ const variantCountMatches = productCheck?.priceCount === variants.length;
+ const missingPrices = variantCountMatches && !productCheck?.problem ? variantNames.filter((_, index) => !prices[index]?.trim()) : [];
  useEffect(() => {
   const controller = new AbortController();
   void shopifySupplyRules(scope, {
    sourceId, storeId, expectedRevision: revision, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency: "", prices: []},
   }, controller.signal).then(value => {
    if (controller.signal.aborted) return;
-   if (value.merchant.store_id === storeId) setShopifyRules({storeId, sourceId, ...value.shopify});
-   else setCurrencyError(true);
+   if (value.merchant.store_id === storeId) setShopifyRules({request:rulesRequest, value:value.shopify});
+   else setShopifyRules({request:rulesRequest});
   }).catch(() => {
-   if (!controller.signal.aborted) setCurrencyError(true);
+   if (!controller.signal.aborted) setShopifyRules({request:rulesRequest});
   });
   return () => controller.abort();
- }, [scope, sourceId, storeId, revision, version, applied]);
+ }, [scope, sourceId, storeId, revision, version, applied, rulesRequest]);
  useEffect(() => {
   const controller = new AbortController();
   void supplyInventory(scope, {
@@ -87,11 +112,11 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
  const variantImageIds = variants.map((_, index) => imageIds.includes(variantImages[index]) ? variantImages[index] : "");
  const input = shopifyTargetInputSchema.safeParse({
-  sourceId, storeId, expectedRevision: existing?.revision ?? currentRules?.priorRevision ?? 0, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency, prices, imageIds, ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
+  sourceId, storeId, expectedRevision: existing?.revision ?? currentRules?.value?.priorRevision ?? 0, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency, prices, imageIds, ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
  });
  const staleSelection = images !== undefined &&
   (imageIds.length !== selectedImages.length || variantImages.some(id => id && !imageIds.includes(id)));
- const canSave = !!selectedTitle?.trim() && input.success && !disabled && !staleSelection &&
+ const canSave = variantCountMatches && !productCheck?.problem && input.success && !disabled && !staleSelection &&
   (!imageError && images !== undefined || imageError && selectedImages.length === 0);
  return <div className="space-y-5">
  {imagesAvailable ? <ProductImageSetPanel colorGroupsAvailable kind="supply" contextId={sourceId} ownProduct={source.source.source.kind==="own"}
@@ -115,16 +140,21 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   </details> : null}
   {currencyError ? <p role="alert">无法读取店铺币种。请检查店铺授权和服务状态后重试。</p> : null}
   {!currency && !currencyError ? <p role="status">正在读取店铺币种…</p> : null}
+  {productCheck?.problem ? <p role="alert">{productProblemText(productCheck.problem, variantNames)}</p> : null}
+  {productCheck && !variantCountMatches ? <p role="alert">商品规格已变化，请重新打开刊登核对。</p> : null}
+  {missingPrices.length ? <p role="status">请补充售价（{currency}）：{missingPrices.join("、")}。</p> : null}
   {currency ? <fieldset className="space-y-2" disabled={disabled || variants.length > 30}>
    <legend className="font-medium">确认售价（{currency}）</legend>
    {variants.length > 30 ? <p>此商品有 {variants.length} 个规格，当前最多支持 30 个。</p> : variants.map((variant, index) => {
     const specs = variant.attributes?.map(attribute => `${attribute.name} ${attribute.value}`).join(" · ");
     return <label key={index} className="grid grid-cols-[minmax(0,1fr)_minmax(7ch,10ch)] items-center gap-3 text-sm">
-     <span className="break-words">{variant.sku || `规格 ${index + 1}`}{specs ? ` · ${specs}` : ""}</span>
+     <span className="break-words">{variantNames[index]}{specs ? ` · ${specs}` : ""}</span>
      <Input value={prices[index] ?? ""} inputMode="decimal" maxLength={17}
+      aria-invalid={!!prices[index] && !priceFormat.safeParse(prices[index]).success}
       onChange={event => setPrices(values => values.map((price, position) => position === index ? event.target.value : price))}/>
     </label>;
    })}
+   {prices.some(price => price.trim() && !priceFormat.safeParse(price).success) ? <p role="alert">请填写有效的售价，最多可保留 4 位小数。</p> : null}
   </fieldset> : null}
   <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">随商品发送的图片（可选）</legend>

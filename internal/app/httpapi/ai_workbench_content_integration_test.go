@@ -225,6 +225,14 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		if isTitleToShopifyFixture(t) {
 			require.Len(t, product.Variants, 3)
 			product.Variants = product.Variants[:2]
+			if strings.Contains(t.Name(), "/two-variant-draft/") {
+				delete(product.Variants[1].Attributes, "size")
+			}
+			if strings.Contains(t.Name(), "/grinder-draft/") {
+				product.Title = "Hand coffee grinder"
+				product.Description = "Saved own product description. A hand coffee grinder with a folding crank."
+				product.Variants = []collection.OwnVariant{{SourceID: "coffee-grinder", SKU: "coffee-grinder", Currency: "CNY"}}
+			}
 		}
 		confirmedV9 := strings.Contains(t.Name(), "/normal-confirmed-v9")
 		confirmedEvidence := strings.HasSuffix(t.Name(), "normal-confirmed-evidence") || confirmedV9

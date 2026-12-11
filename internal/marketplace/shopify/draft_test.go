@@ -46,3 +46,36 @@ func TestBuildDraftBindsVariantToFrozenApprovedGalleryOrder(t *testing.T) {
 	_, err = BuildDraft(input, product, inventory, "USD")
 	require.ErrorIs(t, err, ErrDraft)
 }
+
+func TestInspectDraftProductUsesCurrentProductRequirements(t *testing.T) {
+	product := catalog.ProductSnapshot{Title: "Travel mug", Variants: []catalog.Variant{
+		{SKU: "black-m", Attributes: []catalog.Attribute{{Name: "Color", Value: "Black"}, {Name: "Size", Value: "M"}}},
+		{SKU: "white-m", Attributes: []catalog.Attribute{{Name: "Color", Value: "White"}}},
+	}}
+	check := InspectDraftProduct(product)
+	require.Equal(t, 2, check.PriceCount)
+	require.Equal(t, &DraftProductProblem{Field: "variantOptionMissing", Variant: 2, Option: "Size"}, check.Problem)
+	input := Input{Currency: "USD", Prices: []string{"12.50", "13.50"}}
+	_, err := BuildDraft(input, product, asset.ApprovedAssetInventory{}, "USD")
+	require.ErrorIs(t, err, ErrDraft)
+	// Variant order does not determine which SKU is missing a saved option.
+	product.Variants[0], product.Variants[1] = product.Variants[1], product.Variants[0]
+	require.Equal(t, &DraftProductProblem{Field: "variantOptionMissing", Variant: 1, Option: "Size"}, InspectDraftProduct(product).Problem)
+	_, err = BuildDraft(input, product, asset.ApprovedAssetInventory{}, "USD")
+	require.ErrorIs(t, err, ErrDraft)
+	product.Variants[0], product.Variants[1] = product.Variants[1], product.Variants[0]
+
+	product.Variants[1].Attributes = append(product.Variants[1].Attributes, catalog.Attribute{Name: "Style", Value: "Gloss"})
+	require.Equal(t, &DraftProductProblem{Field: "variantOptions", Variant: 2}, InspectDraftProduct(product).Problem)
+	product.Variants[1].Attributes = product.Variants[1].Attributes[:1]
+
+	product.Variants[1].Attributes = append(product.Variants[1].Attributes, catalog.Attribute{Name: "Size", Value: "M"})
+	require.Nil(t, InspectDraftProduct(product).Problem)
+	_, err = BuildDraft(input, product, asset.ApprovedAssetInventory{}, "USD")
+	require.NoError(t, err)
+
+	other := catalog.ProductSnapshot{Title: "Hand coffee grinder"}
+	require.Equal(t, DraftProductCheck{PriceCount: 1}, InspectDraftProduct(other))
+	_, err = BuildDraft(Input{Currency: "USD", Prices: []string{"25"}}, other, asset.ApprovedAssetInventory{}, "USD")
+	require.NoError(t, err)
+}

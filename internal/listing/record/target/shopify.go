@@ -20,7 +20,7 @@ func validShopifyTargetInput(input TargetInput) bool {
 		reflect.DeepEqual(input.Draft, goods.OfficialDraftInput{})
 }
 
-// An empty Shopify input requests the current store currency only.
+// An empty Shopify input requests the store currency and checks the saved product.
 func IsShopifyRulesQuery(input TargetInput) bool {
 	return validShopifyTargetInput(input) && input.Shopify.Currency == "" && len(input.Shopify.Prices) == 0 && len(input.Shopify.ImageIDs) == 0 && len(input.Shopify.VariantImageIDs) == 0
 }
