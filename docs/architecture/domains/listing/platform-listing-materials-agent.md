@@ -14,6 +14,35 @@ Admission: **IMPLEMENTATION_READY / FROZEN (2026-10-13)**。本文先于正式�
 覆盖/执行资格 D2/D3 已获本轮单独产品认可；v4 技术合同经自身 R1 达 IMPLEMENTATION_READY，后续授权在 #1077 实现。
 本文原实现及冻结范围保持，不把新候选、浏览器或产品验收记成完成。
 
+## 跨平台对话的复用边界与第二平台验证（2026-12-11）
+
+承接 [现行路线图 #1859](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1859)。Shopify 为当前首个交付平台，建议用已有 SHEIN 美国站能力验证第二平台接缝；仅为产品与架构方向、只读调查及隔离验证计划，**不改变下文 v1 冻结准入，也不授权新的 Chat 写入合同、正式实现或真实平台调用**。若调查发现需要新增消息绑定、持久引用或公共接口，先由授权设计者按实际缺口提交独立设计复核。
+
+### 已核对的源码接缝
+
+源码证据固定于已合入 #1971 的 [主线 7cb8be40](https://github.com/henryxu1008/shuomi-ai-commerce/commit/7cb8be40d850c5604864451dc0307c35e6533e4c)，不是运行验收。
+
+- [Chat 绑定](../../../../internal/app/httpapi/ai_workbench_message_listing.go) 的 `attachMessageListings` 依赖 ShopifyChannel，`currentMessageListingItem` 限定 Shopify 店铺与自有商品；[消息阶段](../../../../internal/app/httpapi/ai_workbench_message_listing_stages.go) 的 Target/Plan/Draft/Publish 预检及读回包含 Shopify 专属结构和 Channel 操作。[MessageListingBinding](../../../../internal/aiworkbench/message_listing.go) 每条消息表示一个选定商品/店铺及其阶段，不是任意平台多目标容器。当前已有 Shopify 路径不能直接声明为跨平台实现。
+- [Listing Application.QueryRules](../../../../internal/app/listing/application.go) 已共用来源选择、准确有效版本读取和授权入口，按实际平台读规则。Shopify 检查商品规格和店铺币种/价格；SHEIN 依真实店铺、类目、属性及关联规则等当前 owner 检查。共同边界在原应用和领域服务，不需要另建规则引擎。
+- [Shopify 上传](../../../../internal/app/listing/shopify_upload.go) 已消费原 Submission 内核、原意图与稳定商品目标及一次发送；SHEIN 原 [提交、审核和首次上架](shein-publication-flow.md) 也使用现有 Submission，但具体动作、许可、回执与状态解释各自不同。
+- [#1955/#1957 已采用版本的 SHEIN 本地保存](../catalog/own-adopted-shein-local-save.md) 只有无店铺的原文案/包装快照及独立本地草稿记录，不含完整 Target、规则核验、远端草稿或发送资格。不能把该草稿 ID 当 Shopify/SHEIN 官方 receipt 或借它绕过选择店铺、规则与授权。
+
+### 用户目标与最小边界
+
+同一 Chat 可继续针对同一准确商品版本选择其他平台；已采用商品内容与合格素材复用，只有目标平台需要时才生成或询问。近期候选以同一会话的后续消息显式选择第二个目标，不要求一条消息同时管理多个平台，不复制 Agent/Project/Task 或固定五阶段流程。既有 Shopify 消息绑定、原阶段键、草稿和发布结果不得被覆盖、改写或重新执行；不把后续商品版本自动替换为旧任务的输入。
+
+通用商品事实、采用回执、资产批准归 Catalog/Review/Asset；店铺和实时权限归 Store；本地资料、准备及原回执归 Listing；平台专有规格、类目、币种、价格、素材及协议由现行规则/adapter处理。价格/库存/包装值缺失不由模型编造。平台专属 Target 和 Submission 的原目标身份与防重策略保持，不能共享外部操作键、用本地草稿冒充远端结果、用受理/当前在售冒充原提交成功。Chat 仅在有权且准确关联时投影原结果；权限撤回不泄露，UNKNOWN 只查原操作，不阻止其他已独立授权的读取，也不据此签发新许可。
+
+### 最小隔离验证与停止线
+
+先让原 #1842 Writer 收口 Shopify 已有草稿续接（当前在途 PR #1979），不改其共享文件、不阻塞首个平台。第二平台验证归 #129 的后续有界范围，使用既有隔离商品/来源、店铺规则 fixture 和相同 canonical ProductKey、准确 CatalogVersion、采用/素材证据；各平台原 Source/Target/Store 标识可不同，必须有真实对应关系。先调查正常 Chat 的已有入口和可消费的 QueryRules、SHEIN 类目/规则校验及只读结果；若需要创建绑定或投影才能在 Chat 展示，则记录实际缺口和最小设计，未准入不改代码。验收目标依次为：
+
+1. 同一商品的 Shopify 原草稿/回执准确回读，不再创建、不再调用模型。
+2. 在同一会话后续明确指定 SHEIN，复用原已采用事实及素材，按真实模式/店铺的已准入规则 fixture 核对类目、规格、素材和必要缺项；规则或身份缺失明确不可用，不猜类目/属性、不把无店铺本地快照标成平台就绪。
+3. 读回彼此独立的目标和结果，错版本、错店铺、无权、混用 receipt 及未知结果不误关联；尚未有受控 Chat 接入时如实标明验证停在原领域接缝。只读和就绪验证不产生草稿保存、外部发送、发布、费用或真实凭据操作。
+
+不要求先新增通用接口、平台注册中心、事件表、多目标工作流或通用 Agent；已有 SHEIN 本地资料、远端草稿、首次上架及真实客户验收分别由 #1954/#129/#136/#28 按原边界处理。长期多平台正式写入需另行按实际操作准入；本次不扩大任何原授权。
+
 ## 用户结果与依据
 
 用户于2026-10-13批准 [业务智能体职责](../../../product/decisions/business-agent-responsibilities.md)：商品内容与本地化之后，逐个推进平台上架资料、POD、选品、经营诊断。本结果消费准确标准商品，依据实际平台规则准备类目、属性、SKU和图片资料，显示可核对的缺项，保存原 Listing owner 的本地草稿。标题/描述/翻译的标准商品修改属于内容能力。
