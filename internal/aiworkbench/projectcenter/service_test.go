@@ -2,6 +2,7 @@ package projectcenter
 
 import (
 	"context"
+	"fmt"
 	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
@@ -59,7 +60,8 @@ func TestListBoundsSourceCallsAndNeverResolvesDetailOnlyReferences(t *testing.T)
 		if i < 20 {
 			kind = "BUSINESS_TASK"
 		}
-		repo.refs = append(repo.refs, Reference{SlotID: id, Kind: kind, TargetID: id})
+		target := fmt.Sprintf("b1111111-1111-4111-8111-%012d", i+1)
+		repo.refs = append(repo.refs, Reference{SlotID: target, Kind: kind, TargetID: target})
 	}
 	reader := &cardReader{}
 	checks := 0

@@ -242,29 +242,18 @@ func (s *Service) GetWithRound(ctx context.Context, scope Scope, id, round strin
 		store := s.resolve(ctx, scope, Reference{Kind: "STORE", TargetID: p.StoreID})
 		v.Store = &store
 	}
+	var tasks []projectTaskReference
 	for _, r := range refs {
 		resolved := s.resolve(ctx, scope, r)
 		v.References = append(v.References, resolved)
 		if r.Kind == "BUSINESS_TASK" {
-			v.TaskTotal++
-			if !resolved.Available || resolved.TaskState == "" {
-				v.TaskSummaryAvailable = false
-			}
-			if resolved.TaskState == "COMPLETED" {
-				v.TaskCompleted++
-			}
-			if resolved.TaskState == "WAITING_CONFIRMATION" {
-				v.TaskPending++
-			}
+			tasks = append(tasks, projectTaskReference{r.TargetID, resolved})
 		}
-	}
-	if !v.TaskSummaryAvailable {
-		v.TaskCompleted = 0
-		v.TaskPending = 0
 	}
 	if err := s.attachExecution(ctx, &v, false, round); err != nil {
 		return View{}, err
 	}
+	projectTasks(&v, tasks, true)
 	return v, nil
 }
 func (s *Service) List(ctx context.Context, scope Scope, q Query) (Page, error) {
@@ -323,25 +312,12 @@ func (s *Service) List(ctx context.Context, scope Scope, q Query) (Page, error) 
 			return Page{}, ErrUnavailable
 		}
 		v := View{Project: current, StoreScope: current.StoreID != "", References: []ReferenceView{}, TaskSummaryAvailable: true, PlanSaved: plans[p.ID]}
+		var tasks []projectTaskReference
 		for _, r := range refs {
 			if r.Kind != "BUSINESS_TASK" {
 				continue
 			}
-			v.TaskTotal++
-			resolved := resolve(r)
-			if !resolved.Available || resolved.TaskState == "" {
-				v.TaskSummaryAvailable = false
-			}
-			if resolved.TaskState == "COMPLETED" {
-				v.TaskCompleted++
-			}
-			if resolved.TaskState == "WAITING_CONFIRMATION" {
-				v.TaskPending++
-			}
-		}
-		if !v.TaskSummaryAvailable {
-			v.TaskCompleted = 0
-			v.TaskPending = 0
+			tasks = append(tasks, projectTaskReference{r.TargetID, resolve(r)})
 		}
 		if current.StoreID != "" {
 			store := resolve(Reference{Kind: "STORE", TargetID: current.StoreID})
@@ -350,6 +326,7 @@ func (s *Service) List(ctx context.Context, scope Scope, q Query) (Page, error) 
 		if err := s.attachExecution(ctx, &v, true, ""); err != nil {
 			return Page{}, err
 		}
+		projectTasks(&v, tasks, false)
 		if q.Status == "" || v.Execution != nil && v.Execution.Status == q.Status || q.Status == StatusArchived && v.Archived {
 			out.Projects = append(out.Projects, v)
 		}
