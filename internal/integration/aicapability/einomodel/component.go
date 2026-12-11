@@ -494,6 +494,12 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	g.observeOpenAIParameterRejection(req, body, response, raw)
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		usage := observeUsage(raw, g.cfg.Adapter)
+		if g.cfg.nativeProductContentDigest != nil {
+			if counters, err := ObserveOfficialOpenAITextUsage(raw); err == nil {
+				usage = ObservedUsage{PromptTokens: int(counters.InputText), CompletionTokens: int(counters.OutputText),
+					TotalTokens: int(counters.InputText + counters.OutputText), Known: true, BillableUsage: &counters}
+			}
+		}
 		if g.cfg.UsageOnly && g.cfg.BillingUsageVersion == "openai-text-v1" {
 			if counters, err := ObserveOfficialOpenAITextUsage(raw); err == nil {
 				usage = ObservedUsage{PromptTokens: int(counters.InputText), CompletionTokens: int(counters.OutputText),

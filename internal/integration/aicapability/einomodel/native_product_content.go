@@ -27,7 +27,7 @@ func GenerateProductContentToolRound(ctx context.Context, cfg ComponentConfig, l
 		return nil, ObservedUsage{}, ErrNotDispatched
 	}
 	params, err := source.ParamsOneOf.ToJSONSchema()
-	if err != nil || !closedProductSourceParameters(params) {
+	if err != nil || !closedNativeSourceParameters(params) {
 		return nil, ObservedUsage{}, ErrNotDispatched
 	}
 	var authorizedWire atomic.Pointer[string]
@@ -89,15 +89,15 @@ func GenerateProductContentToolRound(ctx context.Context, cfg ComponentConfig, l
 func validNativeProductContentWire(raw []byte, modelID string, maximumOutputTokens int) bool {
 	var body struct {
 		boundedOpenAITextControls
-		Messages   []json.RawMessage `json:"messages"`
-		Tools      []json.RawMessage `json:"tools"`
-		ToolChoice string            `json:"tool_choice"`
+		Messages   []nativeContentMessage `json:"messages"`
+		Tools      []json.RawMessage      `json:"tools"`
+		ToolChoice string                 `json:"tool_choice"`
 	}
 	return decodeClosedSingleImageJSON(raw, &body) && body.valid(modelID, maximumOutputTokens) &&
-		len(body.Messages) != 0 && len(body.Tools) == 1 && (body.ToolChoice == "" || body.ToolChoice == "auto")
+		len(body.Tools) == 1 && (body.ToolChoice == "" || body.ToolChoice == "auto") && validNativeContentMessages(body.Messages)
 }
 
-func closedProductSourceParameters(params *jsonschema.Schema) bool {
+func closedNativeSourceParameters(params *jsonschema.Schema) bool {
 	wire, err := json.Marshal(params)
 	if err != nil {
 		return false
@@ -109,4 +109,58 @@ func closedProductSourceParameters(params *jsonschema.Schema) bool {
 	}
 	return decodeClosedSingleImageJSON(wire, &closed) && closed.Type == "object" &&
 		len(closed.Properties) == 0 && closed.AdditionalProperties != nil && !*closed.AdditionalProperties
+}
+
+type nativeContentMessage struct {
+	Role       string  `json:"role"`
+	Content    *string `json:"content"`
+	Name       string  `json:"name"`
+	ToolCallID string  `json:"tool_call_id"`
+	ToolCalls  []struct {
+		ID       string `json:"id"`
+		Type     string `json:"type"`
+		Function struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	} `json:"tool_calls"`
+}
+
+func validNativeContentMessages(messages []nativeContentMessage) bool {
+	var pending string
+	for _, msg := range messages {
+		if pending != "" {
+			if msg.Role != "tool" || msg.Content == nil || msg.ToolCallID != pending || len(msg.ToolCalls) != 0 {
+				return false
+			}
+			pending = ""
+			continue
+		}
+		if msg.ToolCallID != "" {
+			return false
+		}
+		switch msg.Role {
+		case "system", "user":
+			if msg.Content == nil || len(msg.ToolCalls) != 0 {
+				return false
+			}
+		case "assistant":
+			if len(msg.ToolCalls) == 0 && msg.Content != nil {
+				continue
+			}
+			if len(msg.ToolCalls) != 1 {
+				return false
+			}
+			call := msg.ToolCalls[0]
+			var arguments map[string]json.RawMessage
+			if call.ID == "" || call.Type != "function" || call.Function.Name != "inspect_product_source" ||
+				json.Unmarshal([]byte(call.Function.Arguments), &arguments) != nil || arguments == nil || len(arguments) != 0 {
+				return false
+			}
+			pending = call.ID
+		default:
+			return false
+		}
+	}
+	return len(messages) != 0 && pending == ""
 }

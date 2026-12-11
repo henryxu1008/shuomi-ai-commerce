@@ -35,16 +35,29 @@ func TestProductContentToolRoundBindsActualProviderBody(t *testing.T) {
 		name           string
 		deny           bool
 		withToolResult bool
+		imageInput     bool
+		zeroUsage      bool
+		missingUsage   bool
 	}{
 		{name: "trusted_usage_and_native_call"},
 		{name: "exact_assistant_call_and_tool_result", withToolResult: true},
 		{name: "no_handoff_when_final_gate_denies", deny: true},
+		{name: "multimedia_is_rejected_before_gate", imageInput: true},
+		{name: "explicit_zero_is_observed", zeroUsage: true},
+		{name: "absent_usage_stays_unknown", missingUsage: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			current := append([]*schema.Message(nil), messages...)
 			if tc.withToolResult {
 				current = append(current, schema.AssistantMessage("", []schema.ToolCall{{ID: "call_source", Type: "function", Function: schema.FunctionCall{Name: nativeFixtureToolName, Arguments: "{}"}}}),
 					schema.ToolMessage(nativeFixtureEvidence, "call_source", schema.WithToolName(nativeFixtureToolName)))
+			}
+			if tc.imageInput {
+				encoded := "c3ludGhldGlj"
+				current[1] = &schema.Message{Role: schema.User, UserInputMultiContent: []schema.MessageInputPart{
+					{Type: schema.ChatMessagePartTypeText, Text: "Draft title"},
+					{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &encoded, MIMEType: "image/png"}}},
+				}}
 			}
 			var digest string
 			var gates, sends int
@@ -70,6 +83,22 @@ func TestProductContentToolRoundBindsActualProviderBody(t *testing.T) {
 					}
 				}
 				payload := fmt.Sprintf(`{"id":"synthetic-tool-response","object":"chat.completion","created":1,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_source","type":"function","function":{"name":"inspect_product_source","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}`, profile)
+				if tc.zeroUsage {
+					payload = strings.Replace(payload, `"prompt_tokens":10,"completion_tokens":5,"total_tokens":15`,
+						`"prompt_tokens":0,"completion_tokens":0,"total_tokens":0`, 1)
+				}
+				if tc.missingUsage {
+					var object map[string]json.RawMessage
+					if err := json.Unmarshal([]byte(payload), &object); err != nil {
+						return nil, err
+					}
+					delete(object, "usage")
+					raw, err := json.Marshal(object)
+					if err != nil {
+						return nil, err
+					}
+					payload = string(raw)
+				}
 				return &http.Response{
 					StatusCode: http.StatusOK,
 					Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -85,6 +114,12 @@ func TestProductContentToolRoundBindsActualProviderBody(t *testing.T) {
 				}
 				return nil
 			})
+			if tc.imageInput {
+				require.ErrorIs(t, err, ErrNotDispatched)
+				require.Zero(t, gates)
+				require.Zero(t, sends)
+				return
+			}
 			require.Equal(t, 1, gates)
 			require.Len(t, digest, 64)
 			if tc.deny {
@@ -93,10 +128,19 @@ func TestProductContentToolRoundBindsActualProviderBody(t *testing.T) {
 				require.False(t, usage.Known)
 				return
 			}
-			require.NoError(t, err)
 			require.Equal(t, 1, sends)
+			if tc.missingUsage {
+				require.ErrorIs(t, err, ErrUsageUnknown)
+				require.False(t, usage.Known)
+				return
+			}
+			require.NoError(t, err)
 			require.True(t, usage.Known)
-			require.Equal(t, 15, usage.TotalTokens)
+			if tc.zeroUsage {
+				require.Zero(t, usage.TotalTokens)
+			} else {
+				require.Equal(t, 15, usage.TotalTokens)
+			}
 			require.NotNil(t, usage.BillableUsage)
 			require.Len(t, message.ToolCalls, 1)
 			require.Equal(t, nativeFixtureToolName, message.ToolCalls[0].Function.Name)
