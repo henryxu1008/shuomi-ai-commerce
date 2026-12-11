@@ -202,9 +202,7 @@ audit_unavailable、dependency_unavailable、model_outcome_unknown、checkpoint_
 
 ### 5.2 已核实的版本、消费者和 POC 边界
 
-[固定版本 POC](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7462490863) 已在 Windows amd64、Go 1.26.5、Eino v0.9.21 编译并运行 ChatModelAgent、Runner、Handlers；标题、1 条与 2 条卖点使用原 Validator/Review 的 fixture 得到 pending。各一次预读、一次 Quote、一次受治理 Decide 替身；未配置原生工具、自动重试、failover 或 ADK store。现有 Compose 对照也通过。没有接入真实 PG、Resource 账本或供应商；没有证明同一原子 checkpoint、生产恢复、调用成本或可删除代码。此前单步对照的 NO-GO 意见只作为历史实测结论，不再决定是否迁移。
-
-装配及持久化核对于主线 `10cb10165e8627b5d1bdbac89d9326927bfa8cfd`。[#1798](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1798) 已合入，交付普通自有商品会话和项目当前标题步骤的模型无关规划与资格校验。其工作台确认、原任务与审核入口仍可复用，精确条数项目卖点执行继续用原冻结合同。
+原 Windows/Go/Eino v0.9.21 POC、装配基线、#1798 规划证据见[固定原记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/3e40d62e651ed5474bcec00452b31abac3e7c58d/docs/architecture/product-agent-runtime-contract.md#52-已核实的版本消费者和-poc-边界)。隔离替身不证明真实 PG、账本、供应商或生产恢复；旧 NO-GO 不改变 ADK 迁移决定。
 
 固定版本可用接口以 [ChatModelAgentConfig](https://github.com/cloudwego/eino/blob/v0.9.21/adk/chatmodel.go#L260-L414)、[Runner](https://github.com/cloudwego/eino/blob/v0.9.21/adk/runner.go#L64-L151)、[Handlers](https://github.com/cloudwego/eino/blob/v0.9.21/adk/handler.go#L139-L259)、[BaseModel](https://github.com/cloudwego/eino/blob/v0.9.21/components/model/interface.go#L32-L71) 为准。Model 使用 BaseModel，工具需要相符的 WithTools 合同；MaxIterations 约束模型生成循环而非全部业务预算。GenModelInput/Handlers 可以组织输入和调用边界；优先 Handlers，不新写通用循环。Runner 提供非流式 Run/Query、Resume/ResumeWithParams、CheckPointStore；其内部取消/中断 checkpoint 保存行为不是原 Agent Store 的持久成功证明。使用 SDK 内部执行机制，不需要把 ADK DTO 扩散到领域合同。
 
