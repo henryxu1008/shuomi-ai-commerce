@@ -70,35 +70,8 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, titleListing *titleToShopifyFixture) {
 	t.Helper()
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
-	if testCase == "retired-quote-history" {
-		create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
-		code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), create)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, code, string(raw))
-		var result struct{ Conversation aiworkbench.Conversation }
-		require.NoError(t, json.Unmarshal(raw, &result))
-		// Reproduce an existing scoped conversation after losing the private deployment config.
-		require.EqualValues(t, 1, db.Exec(`UPDATE ai_workbench.conversations
-			SET business_scope = business_scope || '{"trialQuoteOnly":true}'::jsonb WHERE id = ?`, result.Conversation.ID).RowsAffected)
-		before := snapshotOwnedChannelPointLedger(t, db)
-		requests, planner := calls.Load(), planningCalls.Load()
-		base := workbenchChatBase + "/" + result.Conversation.ID
-		code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, code, string(raw))
-		require.Contains(t, string(raw), `"contentVerificationConfirmationOnly":true`)
-		for _, suffix := range []string{"/turns", "/store-overview", "/intent", "/messages"} {
-			code, raw, err = acquisitionHTTPRequest(server, "POST", base+suffix, "admin", "B", uuid.NewString(), `{"content":"hello"}`)
-			require.NoError(t, err)
-			require.Equal(t, http.StatusConflict, code, suffix+": "+string(raw))
-		}
-		require.Equal(t, requests, calls.Load())
-		require.Equal(t, planner, planningCalls.Load())
-		require.Equal(t, before, snapshotOwnedChannelPointLedger(t, db))
-		return
-	}
-	if testCase == "normal-confirmed-evidence" {
-		checkNormalConfirmedEvidenceHTTP(t, ctx, db, app, server, projectChat, selected, calls, planningCalls)
+	if testCase == "retired-quote-history" || testCase == "normal-confirmed-evidence" {
+		checkNormalConfirmedEvidenceHTTP(t, ctx, db, app, server, projectChat, selected, calls, planningCalls, testCase == "retired-quote-history")
 		return
 	}
 	var exact reviewproposal.ContentSelection
@@ -663,7 +636,7 @@ func checkBuyerCopyTask(t *testing.T, get func(string, string, string, string, i
 }
 
 func checkNormalConfirmedEvidenceHTTP(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication,
-	server *httptest.Server, projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32) {
+	server *httptest.Server, projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, retiredQuote bool) {
 	t.Helper()
 	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 	member, ok, err := app.store.ProjectStepForConversation(ctx, scope, projectChat)
@@ -690,6 +663,10 @@ func checkNormalConfirmedEvidenceHTTP(t *testing.T, ctx context.Context, db *gor
 	var source struct{ ProductKey string }
 	require.NoError(t, json.Unmarshal(sourceBody, &source))
 	quote.ProductKey = source.ProductKey
+	if retiredQuote {
+		checkRetiredContentQuote(t, ctx, db, app, server, scope, selected, quote, calls, planningCalls)
+		return
+	}
 	require.Equal(t, "8", quote.ProductVersion)
 	app.agent.config.PlatformChannels.IndependentContentQuote = quote
 	require.NoError(t, quote.Validate())
@@ -778,11 +755,126 @@ func checkNormalConfirmedEvidenceHTTP(t *testing.T, ctx context.Context, db *gor
 	require.NoError(t, err)
 	model, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
 	require.NoError(t, err)
-	require.Equal(t, app.agent.config.ConfirmedSellingPointScope.Digest(), aicapability.WorkbenchDirectEvidenceDigest(model.Version))
+	evidenceScope := app.agent.config.ConfirmedSellingPointScope
+	require.Equal(t, evidenceScope.Digest(), aicapability.WorkbenchDirectEvidenceDigest(model.Version))
 	app.agent.config.ConfirmedSellingPointScope = nil
 	request("POST", path+"/proposals/"+result.ProposalID+"/confirm", uuid.NewString(), "", http.StatusConflict)
 	require.Zero(t, countRows("business_tasks"))
+
+	// Use the existing staged-confirmation fixture to stop between the
+	// durable confirmation and execution without invoking the provider.
+	app.agent.config.ConfirmedSellingPointScope = evidenceScope
+	confirmationKey := uuid.NewString()
+	prepared, err := app.service.Execute.Prepare(ctx, proposal, confirmationKey)
+	require.NoError(t, err)
+	task, replay, err := app.store.Confirm(ctx, scope, chat.Conversation.ID, result.ProposalID, confirmationKey, prepared)
+	require.NoError(t, err)
+	require.False(t, replay)
+	require.EqualValues(t, 1, countRows("business_tasks"))
+	var frozen agent.Request
+	require.NoError(t, json.Unmarshal(task.ExecutionRequest, &frozen))
+	require.Equal(t, model.Version, frozen.BudgetVersion)
+	require.Equal(t, task.ExecutionRequestKey, frozen.Key)
+	require.True(t, frozen.ManualReviewOnly)
+	snapshot, err := app.agent.configuration.LoadSnapshot(ctx, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, frozen.ConfigurationSnapshotRef)
+	require.NoError(t, err)
+	require.Equal(t, frozen.BudgetVersion, snapshot.Request.BudgetVersion)
+	var payload []byte
+	require.NoError(t, db.Raw("SELECT payload FROM agent_configuration.start_snapshots WHERE id = ?", frozen.ConfigurationSnapshotRef.ID).Row().Scan(&payload))
+	var nested struct{ ExecutionModelProfile json.RawMessage }
+	require.NoError(t, json.Unmarshal(payload, &nested))
+	sealed, err := aicapability.DecodeTextProfileSnapshot(nested.ExecutionModelProfile)
+	require.NoError(t, err)
+	require.Equal(t, model.Version, sealed.Version)
+
+	_, err = app.agent.workbenchContentContext(ctx, evidenceScope.Identity, frozen.WorkbenchContextRef, frozen.Key, frozen.Binding, workbenchSendContext)
+	require.NoError(t, err)
+	app.agent.config.ConfirmedSellingPointScope = nil
+	_, err = app.agent.workbenchContentContext(ctx, evidenceScope.Identity, frozen.WorkbenchContextRef, frozen.Key, frozen.Binding, workbenchSendContext)
+	require.ErrorIs(t, err, aiworkbench.ErrProposalStale)
+	taskPath := workbenchTaskBase + "/" + task.ID
+	request("GET", taskPath, "", "", http.StatusOK)
+	taskActionKey := uuid.NewString()
+	for range 2 {
+		request("POST", taskPath+"/start", taskActionKey, "", http.StatusServiceUnavailable)
+	}
 	require.Equal(t, plannerBefore, planningCalls.Load())
 	require.Equal(t, callsBefore, calls.Load())
+	require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
+}
+
+func checkRetiredContentQuote(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication, server *httptest.Server,
+	scope aiworkbench.Scope, selected aiworkbench.TaskSelection, quote *qualified.BailianIndependentContentQuote, calls, planningCalls *atomic.Int32) {
+	t.Helper()
+	request := func(method, path, key, body string, want int) []byte {
+		t.Helper()
+		code, raw, err := acquisitionHTTPRequest(server, method, path, "admin", "B", key, body)
+		require.NoError(t, err)
+		require.Equal(t, want, code, string(raw))
+		return raw
+	}
+	ledgerBefore := snapshotOwnedChannelPointLedger(t, db)
+	callsBefore, plannerBefore := calls.Load(), planningCalls.Load()
+	create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+	var chat struct{ Conversation aiworkbench.Conversation }
+	require.NoError(t, json.Unmarshal(request("POST", workbenchChatBase, quote.CreateKey, create, http.StatusOK), &chat))
+	path := workbenchChatBase + "/" + chat.Conversation.ID
+	selected.Parameters = quote.Selection.WithoutExecutionConstraints()
+	count := quote.Selection.SellingPointsCount
+	input := workbenchMessageBody{Content: quote.Message, TaskSelection: &selected,
+		RequestedSellingPointsCount: &count, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}.input()
+
+	// Create the historical command and frozen scope together through the
+	// existing persistence owner. The public entry can no longer seed it.
+	marked := *chat.Conversation.BusinessScope
+	marked.TrialQuoteOnly = true
+	require.EqualValues(t, 1, db.Exec(`UPDATE ai_workbench.conversations
+		SET business_scope = business_scope || '{"trialQuoteOnly":true}'::jsonb WHERE id = ?`, chat.Conversation.ID).RowsAffected)
+	prepare, err := app.plan.admission(ctx, scope, input, chat.Conversation.ID, &marked)
+	require.NoError(t, err)
+	command, _, err := app.store.AppendUser(ctx, scope, chat.Conversation.ID, quote.MessageKey, input, prepare)
+	require.NoError(t, err)
+	proposal, err := app.store.GetProposal(ctx, scope, command.ProposalID)
+	require.NoError(t, err)
+	model, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
+	require.NoError(t, err)
+	grant := &qualified.BailianIndependentContentConfirmation{
+		ConversationID: chat.Conversation.ID, ProposalID: proposal.ID, ProposalDigest: proposal.Digest,
+		ApprovalDigest: model.EstimateApproval, MaximumMicropoints: model.MaximumMicropoints, ConfirmationKey: uuid.NewString(),
+	}
+	require.NoError(t, quote.Validate())
+	require.NoError(t, grant.Validate(quote))
+	app.agent.config.PlatformChannels.IndependentContentQuote = quote
+	app.agent.config.PlatformChannels.IndependentContentConfirmation = grant
+
+	page := request("GET", path, "", "", http.StatusOK)
+	require.Contains(t, string(page), proposal.ID)
+	require.Contains(t, string(page), `"contentVerificationConfirmationOnly":true`)
+	require.NotContains(t, string(page), grant.ConfirmationKey)
+	for _, route := range []string{"/turns", "/store-overview", "/intent", "/messages"} {
+		request("POST", path+route, uuid.NewString(), `{"content":"hello"}`, http.StatusConflict)
+	}
+	confirm := path + "/proposals/" + proposal.ID + "/confirm"
+	request("POST", confirm, grant.ConfirmationKey, `{"confirmIndependentQuote":true}`, http.StatusConflict)
+	request("POST", confirm, grant.ConfirmationKey, "", http.StatusConflict)
+	var tasks int64
+	require.NoError(t, db.Table("ai_workbench.business_tasks").Where("conversation_id = ?", chat.Conversation.ID).Count(&tasks).Error)
+	require.Zero(t, tasks)
+
+	// Simulate an existing acknowledged Task and verify the original read
+	// path remains usable without passing through the retired confirmation.
+	prepared, err := app.service.Execute.Prepare(ctx, proposal, grant.ConfirmationKey)
+	require.NoError(t, err)
+	historical, _, err := app.store.Confirm(ctx, scope, chat.Conversation.ID, proposal.ID, grant.ConfirmationKey, prepared)
+	require.NoError(t, err)
+	var reopened struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(request("GET", workbenchTaskBase+"/"+historical.ID, "", "", http.StatusOK), &reopened))
+	require.Equal(t, historical.ID, reopened.Task.ID)
+	require.Equal(t, proposal.ID, reopened.Task.ProposalID)
+	require.Contains(t, string(request("GET", path, "", "", http.StatusOK)), historical.ID)
+	request("POST", workbenchTaskBase+"/"+historical.ID+"/start", uuid.NewString(), "", http.StatusConflict)
+	request("POST", confirm, grant.ConfirmationKey, "", http.StatusConflict)
+	require.Equal(t, callsBefore, calls.Load())
+	require.Equal(t, plannerBefore, planningCalls.Load())
 	require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
 }
