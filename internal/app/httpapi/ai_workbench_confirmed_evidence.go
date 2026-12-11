@@ -37,3 +37,30 @@ func (a *productAgentApplication) checkConfirmedSellingPointEvidence(ctx context
 	}
 	return aicapability.WorkbenchDirectEvidenceBudget(digest), nil
 }
+
+type confirmedChatSellingPointsKey struct{}
+
+type confirmedChatSellingPointsRoute struct {
+	identity agent.ExecutionIdentity
+	binding  agent.Binding
+	version  string
+}
+
+func withConfirmedChatSellingPoints(ctx context.Context, identity agent.ExecutionIdentity, binding agent.Binding, version string) context.Context {
+	return context.WithValue(ctx, confirmedChatSellingPointsKey{}, confirmedChatSellingPointsRoute{identity, binding, version})
+}
+
+func (a *productAgentApplication) confirmedChatTaskContext(ctx context.Context, request agent.Request) (context.Context, error) {
+	if !request.ContentSelection.SellingPointsOnly() || aicapability.WorkbenchDirectEvidenceDigest(request.BudgetVersion) == "" {
+		return ctx, nil
+	}
+	identity, err := a.currentModeIdentity(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	version, err := a.checkConfirmedSellingPointEvidence(ctx, identity, request.Binding, request.ContentSelection, request.BudgetVersion, false)
+	if err != nil || version == "" || request.WorkbenchContextRef.Absent() || !request.ManualReviewOnly || !request.ScheduledSource.Absent() {
+		return ctx, aiworkbench.ErrProposalStale
+	}
+	return withConfirmedChatSellingPoints(ctx, identity, request.Binding, version), nil
+}

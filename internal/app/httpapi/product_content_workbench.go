@@ -183,6 +183,21 @@ func (a *productAgentApplication) authorizedContentWorkbenchInput(ctx context.Co
 	}
 	selection := proposal.ContentSelection
 	work.DirectContentSelection = &selection
+	if confirmed, ok := ctx.Value(confirmedChatSellingPointsKey{}).(confirmedChatSellingPointsRoute); ok {
+		binding := agent.Binding{ContextKind: proposal.ContextKind, ContextID: proposal.OperationID, ProductKey: proposal.ProductKey,
+			CatalogVersion: proposal.CatalogVersion, PublicationID: proposal.PublicationID, TargetPlatform: proposal.TargetPlatform}
+		model, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
+		if err != nil || confirmed.identity != identity || confirmed.binding != binding || confirmed.version != model.Version ||
+			model.Profile.AdapterPolicyVersion != aicapability.BailianConfirmedChatSellingPointsPolicy || !selection.SellingPointsOnly() {
+			return nil, aiworkbench.ErrProposalStale
+		}
+		version, err := a.checkConfirmedSellingPointEvidence(ctx, identity, binding, selection, model.Version, false)
+		if err != nil || version != confirmed.version {
+			return nil, aiworkbench.ErrProposalStale
+		}
+		work.ConfirmedSellingPointEvidence = &a.config.ConfirmedSellingPointScope.Evidence
+		work.ConfirmedTrialAttributes = a.config.ConfirmedSellingPointScope.Attributes
+	}
 	return work, nil
 }
 

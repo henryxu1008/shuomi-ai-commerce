@@ -43,7 +43,7 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
 
 func TestUnifiedSavedProductContentHTTPConfirmedEvidence(t *testing.T) {
-	for _, name := range []string{"retired-quote-history", "normal-confirmed-evidence"} {
+	for _, name := range []string{"retired-quote-history", "normal-confirmed-evidence", "normal-confirmed-v9", "normal-confirmed-v9-duplicate", "normal-confirmed-v9-unknown"} {
 		t.Run(name, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
 		})
@@ -70,6 +70,10 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, titleListing *titleToShopifyFixture) {
 	t.Helper()
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
+	if strings.HasPrefix(testCase, "normal-confirmed-v9") {
+		checkConfirmedChatV9(t, ctx, db, app, server, projectChat, selected, calls, planningCalls)
+		return
+	}
 	if testCase == "retired-quote-history" || testCase == "normal-confirmed-evidence" {
 		checkNormalConfirmedEvidenceHTTP(t, ctx, db, app, server, projectChat, selected, calls, planningCalls, testCase == "retired-quote-history")
 		return
@@ -735,6 +739,15 @@ func checkNormalConfirmedEvidenceHTTP(t *testing.T, ctx context.Context, db *gor
 	require.Equal(t, plannerBefore, planningCalls.Load())
 	require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
 	count = 4
+	exact.Title = false
+	selected.Parameters = exact.WithoutExecutionConstraints()
+	missingQualification, err := json.Marshal(workbenchMessageBody{Content: content, TaskSelection: &selected,
+		RequestedSellingPointsCount: &count, BudgetVersion: aicapability.AuthorizedTextBudgetVersion})
+	require.NoError(t, err)
+	request("POST", path+"/messages", uuid.NewString(), string(missingQualification), http.StatusConflict)
+	require.Equal(t, baseline["commands"], countRows("commands"))
+	exact.Title = true
+	selected.Parameters = exact.WithoutExecutionConstraints()
 	body, err = json.Marshal(workbenchMessageBody{Content: content, TaskSelection: &selected,
 		RequestedSellingPointsCount: &count, BudgetVersion: aicapability.AuthorizedTextBudgetVersion})
 	require.NoError(t, err)

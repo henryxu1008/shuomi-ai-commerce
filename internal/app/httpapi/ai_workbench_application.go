@@ -1427,6 +1427,22 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			return aiworkbench.PreparedTask{}, err
 		}
 	}
+	confirmedChat := profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy
+	scopedSellingPoints := p.ContentSelection.SellingPointsOnly() && frozen.Scope.Kind == "general" &&
+		!frozen.Scope.TrialQuoteOnly && aicapability.IsWorkbenchDirectContentBudget(modelSnapshot.Version)
+	if scopedSellingPoints || confirmedChat {
+		actor := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
+		version, err := a.checkConfirmedSellingPointEvidence(ctx, actor, binding, p.ContentSelection, modelSnapshot.Version, false)
+		if err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
+		if confirmedChat != (scopedSellingPoints && version != "") || confirmedChat && managedProject {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
+		if confirmedChat {
+			ctx = withConfirmedChatSellingPoints(ctx, actor, binding, version)
+		}
+	}
 	if modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) {
 		current, capacityErr := a.dynamicContentCapacity(ctx, i.TenantID, profile)
 		if scheduledExecutionContext(ctx) || capacityErr != nil || current != modelSnapshot.Capacity ||
@@ -1696,6 +1712,10 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 		return false, err
 	}
 	ctx, err = a.authorizeContentVerificationRequest(ctx, scope, request)
+	if err != nil {
+		return false, err
+	}
+	ctx, err = a.confirmedChatTaskContext(ctx, request)
 	if err != nil {
 		return false, err
 	}

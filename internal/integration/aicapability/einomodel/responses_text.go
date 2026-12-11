@@ -82,7 +82,8 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 		}
 	}
 	if usage.Known && (c.config.ProductPlanning || c.config.ProjectSellingPoints != "" ||
-		IsBailianContentVerificationPolicy(c.config.AdapterPolicyVersion) || aicapability.BailianProductTextFeedbackPolicy(c.config.AdapterPolicyVersion)) {
+		IsBailianContentVerificationPolicy(c.config.AdapterPolicyVersion) || c.config.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy ||
+		aicapability.BailianProductTextFeedbackPolicy(c.config.AdapterPolicyVersion)) {
 		c.guard.textFailureCode = responsesTextFailureCode(failure, hasResponseOutputText(response))
 	}
 	if c.config.Adapter == AdapterBailianResponses {
@@ -129,6 +130,7 @@ func bailianNonThinkingPolicy(policy string) bool {
 	_, structured := aicapability.LookupBailianPlanningPolicy(policy)
 	return policy == BailianShortTaskVerificationPolicy || policy == BailianShortBusinessPolicy ||
 		policy == aicapability.BailianSkillAuthoringJSONPolicy || structured || IsBailianPilotPolicy(policy) ||
+		policy == aicapability.BailianConfirmedChatSellingPointsPolicy ||
 		aicapability.IsBailianOrdinaryProjectPlanPolicy(policy) ||
 		aicapability.IsBailianNonThinkingSellingPointsPolicy(policy)
 }

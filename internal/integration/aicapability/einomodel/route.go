@@ -384,6 +384,10 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			return p.MaximumCompletionTokens <= BailianDescriptionOutputCap &&
 				(operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= BailianDescriptionPlanningInputCap ||
 					operation == aicapability.OperationProductContentDecision && p.MaximumPromptTokens <= BailianDescriptionContentInputCap)
+		case aicapability.BailianConfirmedChatSellingPointsPolicy:
+			return operation == aicapability.OperationProductContentDecision && p.BillingMode == aicapability.ModelPlatformPoints &&
+				agentconfig.ContentSellingPointFactsProfile(p) &&
+				p.MaximumPromptTokens <= 8192 && p.MaximumCompletionTokens <= ResponsesTextMaximumOutputTokens
 		case BailianContentVerificationPolicy, BailianBuyerCopyVerificationPolicy:
 			return operation == aicapability.OperationProductContentDecision && p.BillingMode == aicapability.ModelPlatformPoints &&
 				p.PromptVersion == agentconfig.BailianScopedContentPromptVersion &&

@@ -48,6 +48,30 @@ func sellingPointFactSources(prompt []byte) (map[string]contentagent.SellingPoin
 	return contentagent.SellingPointFactSources(wire.Input.History[0].Output)
 }
 
+// confirmedSellingPointSources indexes the stable pointers and exact quotes
+// sent on the confirmed Chat wire, without reintroducing unapproved values.
+func confirmedSellingPointSources(prompt []byte) (map[string]contentagent.SellingPointFactSource, error) {
+	var wire struct {
+		Input struct{ ConfirmedSellingPointFacts []sellingPointFact }
+	}
+	if json.Unmarshal(prompt, &wire) != nil || len(wire.Input.ConfirmedSellingPointFacts) == 0 {
+		return nil, agent.ErrUnavailable
+	}
+	sources := make(map[string]contentagent.SellingPointFactSource)
+	for _, fact := range wire.Input.ConfirmedSellingPointFacts {
+		source, present := sources[fact.Field]
+		if present {
+			source.Value += "\n" + fact.Quote
+		} else {
+			source.Value = fact.Quote
+		}
+		// The complete reference is also checked against the approved facts.
+		source.AllowFragment = present || source.AllowFragment
+		sources[fact.Field] = source
+	}
+	return sources, nil
+}
+
 func decodeFactBackedSellingPoints(raw string, selection reviewproposal.ContentSelection, sources map[string]contentagent.SellingPointFactSource, confirmed []contentagent.SellingPointFact) (agent.Action, error) {
 	if len(raw) > agent.MaxModelOutputBytes {
 		return agent.Action{}, &actionOutputError{Code: "output_too_large"}

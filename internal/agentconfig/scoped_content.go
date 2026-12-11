@@ -103,7 +103,9 @@ func ContentSellingPointFactsProfile(profile aicapability.ModelProfile) bool {
 	return SellingPointFactsAction(profile.OutputSchemaVersion) &&
 		profile.PromptVersion == BailianScopedContentPromptVersion &&
 		profile.AdapterKind == "bailian-responses" &&
-		profile.AdapterPolicyVersion == aicapability.BailianBuyerCopyVerificationPolicy
+		(profile.AdapterPolicyVersion == aicapability.BailianBuyerCopyVerificationPolicy ||
+			profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy &&
+				profile.OutputSchemaVersion == ContentConfirmedSellingPointsActionVersion)
 }
 
 func SellingPointFactsAction(version string) bool {

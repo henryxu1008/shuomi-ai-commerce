@@ -440,6 +440,17 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 		}
 		card.ProviderID, card.ModelID, card.Currency = profile.ProviderID, profile.ModelID, profile.Currency
 		card.MaximumTokens = profile.MaximumPromptTokens + profile.MaximumCompletionTokens
+		if profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
+			binding := agent.Binding{ContextKind: p.ContextKind, ContextID: p.OperationID, ProductKey: p.ProductKey,
+				CatalogVersion: p.CatalogVersion, PublicationID: p.PublicationID, TargetPlatform: p.TargetPlatform}
+			actor := agent.ExecutionIdentity{OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID}
+			version, err := a.agent.checkConfirmedSellingPointEvidence(ctx, actor, binding, p.ContentSelection, model.Version, false)
+			if err != nil || version == "" {
+				card.ExecutionAuthorized = false
+			} else {
+				ctx = withConfirmedChatSellingPoints(ctx, actor, binding, version)
+			}
+		}
 		if governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion) {
 			card.ContentVerificationState = "unavailable"
 			quoteOnly, scopeErr := a.independentQuoteConversation(ctx, p.Scope, p.ConversationID)

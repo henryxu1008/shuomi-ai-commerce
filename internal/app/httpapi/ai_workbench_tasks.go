@@ -87,6 +87,12 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 	if err != nil {
 		return false
 	}
+	if snapshot.ExecutionModelProfile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
+		ctx, err = a.confirmedChatTaskContext(ctx, request)
+		if err != nil {
+			return false
+		}
+	}
 	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef)
 	if err != nil || current.Validate() != nil || current != snapshot.ExecutionModelProfile {
 		return false
@@ -576,6 +582,10 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		}
 		if input.Revision != run.State.Revision {
 			return false, aiworkbench.ErrRevisionMismatch
+		}
+		ctx, err = a.agent.confirmedChatTaskContext(ctx, request)
+		if err != nil {
+			return false, err
 		}
 		if !a.agent.frozenTitleProfileReady(ctx, run.State.Scope, request) {
 			return false, aiworkbench.ErrUnavailable
