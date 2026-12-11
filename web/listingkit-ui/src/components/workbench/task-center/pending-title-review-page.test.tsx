@@ -39,7 +39,7 @@ it("rereads access after an action denial while preserving an authorized suggest
  expect(await screen.findByText("当前身份没有标题审核权限")).toBeVisible();expect(screen.getByText("Original title")).toBeVisible();
 });
 afterEach(() => { cleanup(); client.clear(); });
-async function open() { render(tree()); await userEvent.click(await screen.findByRole("button", { name: /product.*查看详情/ })); await screen.findByText("Original title"); }
+async function open() { render(tree()); await userEvent.click(await screen.findByRole("button", { name: /product.*(?:审核结果|查看建议|查看待采用建议)/ })); await screen.findByText("Original title"); }
 
 it("discovers the real collection, GETs only the selected proposal and keeps exact versions", async () => {
   await open();
@@ -103,7 +103,7 @@ it.each(["stale_product_version", "operation_conflict"])("fails closed on %s wit
 
 it.each(["organization", "user", "roles", "switching", "revoked", "logout", "unmount"])("clears a pending write and ignores late success on %s", async (kind) => {
   const late = deferred<ProductTitleProposal>(); calls.decide.mockReturnValue(late.promise);
-  const view = render(tree()); await userEvent.click(await screen.findByRole("button", { name: /product.*查看详情/ }));
+  const view = render(tree()); await userEvent.click(await screen.findByRole("button", { name: /product.*(?:审核结果|查看建议|查看待采用建议)/ }));
   await userEvent.click(await screen.findByRole("button", { name: "接受提案" }));
   const signal = calls.decide.mock.calls[0][0].signal;
   if (kind === "organization") calls.context.effectiveOrganization = { id: "100" };
@@ -158,7 +158,7 @@ it("a detail read denial clears the whole sensitive review projection", async ()
   await open(); calls.get.mockRejectedValue(failure("PERMISSION_DENIED", "rejected", 403));
   await userEvent.click(screen.getByRole("button", { name: "重新读取当前状态" }));
   await screen.findByText("当前身份没有标题审核权限");
-  expect(screen.queryByRole("button", { name: /product.*查看详情/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /product.*(?:审核结果|查看建议|查看待采用建议)/ })).not.toBeInTheDocument();
 });
 
 it("authoritative rereads replace an accepted response and close its old revision confirmation", async () => {
@@ -210,7 +210,7 @@ it("pagination forwards the opaque cursor and clears details; refresh resets to 
 
 it("a late write failure cannot replace a new organization's review page", async () => {
   const late = deferred<ProductTitleProposal>(); calls.decide.mockReturnValue(late.promise);
-  const view = render(tree()); await userEvent.click(await screen.findByRole("button", { name: /product.*查看详情/ }));
+  const view = render(tree()); await userEvent.click(await screen.findByRole("button", { name: /product.*(?:审核结果|查看建议|查看待采用建议)/ }));
   await userEvent.click(await screen.findByRole("button", { name: "接受提案" }));
   calls.context.effectiveOrganization = { id: "100" }; view.rerender(tree());
   await act(async () => late.reject(failure("PERMISSION_DENIED", "rejected", 403)));

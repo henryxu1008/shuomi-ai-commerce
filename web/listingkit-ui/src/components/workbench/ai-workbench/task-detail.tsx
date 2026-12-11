@@ -63,7 +63,8 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
   useEffect(() => { onLocked?.(!restored || pending || !!uncertain); }, [restored, pending, uncertain, onLocked]);
   const task = useQuery({ queryKey: ["ai-task", scope.userId, scope.organizationId, authorizationKey, taskId],
     queryFn: ({ signal }) => requestAIWorkbench({ route: "task-read", method: "GET", path: `tasks/${taskId}`, scope, signal }),
-    retry: false, staleTime: 0, refetchOnWindowFocus: query => Boolean(query.state.data?.task.failureFeedback) });
+    retry: false, staleTime: 0, refetchOnWindowFocus: query => Boolean(query.state.data?.task.failureFeedback),
+    refetchInterval: query => restored && !pending && !uncertain && !interactionLocked && query.state.status === "success" && query.state.data?.task.projectionAvailable && query.state.data.task.state === "RUNNING" ? 10_000 : false });
   const item = task.data?.task;
   useEffect(() => { if (task.isSuccess) onReviewReference?.(item?.reviewId); }, [task.isSuccess, item?.reviewId, onReviewReference]);
   const feedbackTooLarge = new TextEncoder().encode(feedback).byteLength > 8 * 1024;
@@ -122,16 +123,52 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
     : item.usageStatus === "observed" ? "用量已记录" : "尚无可用用量";
   return <div className={styles.detail}>
     {!embedded ? <div className={styles.toolbar}><Button asChild variant="outline"><Link href="/workbench/ai/tasks" prefetch={false}>返回任务中心</Link></Button><Button variant="outline" onClick={() => void task.refetch()}>刷新状态</Button></div> : null}
-    <Card className={styles.detailCard}><div className={styles.heading}><h2>{item.title}</h2><span className={styles.badge}>{item.projectionAvailable ? taskState[item.state ?? ""] ?? "状态未知" : "状态暂不可用"}</span></div>
-      {item.projectExecutionState === "paused" && <p>项目已暂停。</p>}
-      {item.projectExecutionState === "stopping" && <p>项目正在停止，任务已取得的执行进展仍在这里。</p>}
-      {item.projectExecutionState === "stopped" && <p>项目已停止。</p>}
-      <dl className={styles.facts}>{item.selectedStoreName!==undefined?<div><dt>本次任务店铺</dt><dd>{item.selectedStoreName||"未选择"}</dd></div>:null}<div><dt>当前进展</dt><dd>{item.failureFeedback && !task.isFetching ? textFailureMessage(item.failureFeedback, true) : item.projectionAvailable ? taskReason(item.reason ?? "", item.kind) ?? "暂无更多状态信息" : "暂时无法获取当前状态"}</dd></div>
-        {item.taskSelection?<><div><dt>任务对象</dt><dd>{item.taskSelection.subject.kind==="own_product"?"自有商品":"源商品"} · 版本 {item.taskSelection.subject.catalogVersion}</dd></div><div><dt>处理内容</dt><dd>{contentSelectionLabel(item.taskSelection.parameters)}</dd></div></>:<div><dt>目标平台</dt><dd>{item.productDetailsAvailable ? item.targetPlatform : "不可用"}</dd></div>}
-        <div><dt>创建时间</dt><dd><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString("zh-CN")}</time></dd></div></dl>
-      {item.missingDescriptionEvidence?.length ? <div><p>模型建议补充</p><ul>{item.missingDescriptionEvidence.map((fact, index) => <li key={index}>{fact}</li>)}</ul></div> : null}
-      {item.missingContentEvidence?.length ? <div><p>需补充的商品资料</p><ul>{item.missingContentEvidence.map((fact, index) => <li key={index}>{fact}</li>)}</ul></div> : null}
-      <details className={styles.disclosure}><summary>查看完整需求</summary><p>{item.goalSummary}</p></details>
+    <Card className={styles.detailCard}>
+      <div className={styles.heading}><h2>{item.title}</h2><span className={styles.badge}>{item.projectionAvailable ? taskState[item.state ?? ""] ?? "状态未知" : "状态暂不可用"}</span></div>
+      <section className={styles.progress} aria-label="当前进展">
+        <h3>当前进展</h3>
+        {item.projectExecutionState === "paused" && <p>项目已暂停。</p>}
+        {item.projectExecutionState === "stopping" && <p>项目正在停止，任务已取得的执行进展仍在这里。</p>}
+        {item.projectExecutionState === "stopped" && <p>项目已停止。</p>}
+        <p>{item.failureFeedback && !task.isFetching ? textFailureMessage(item.failureFeedback, true) : item.projectionAvailable ? taskReason(item.reason ?? "", item.kind) ?? (item.state === "RUNNING" ? "正在处理，暂无新的执行进展。" : "暂无更多状态信息") : "暂时无法获取当前状态"}</p>
+      </section>
+      {item.missingDescriptionEvidence?.length || item.missingContentEvidence?.length ? <section className={styles.progress} aria-label="待核对资料"><h3>待核对资料</h3>
+        {item.missingDescriptionEvidence?.length ? <div><p>模型建议补充</p><ul>{item.missingDescriptionEvidence.map((fact, index) => <li key={index}>{fact}</li>)}</ul></div> : null}
+        {item.missingContentEvidence?.length ? <div><p>需补充的商品资料</p><ul>{item.missingContentEvidence.map((fact, index) => <li key={index}>{fact}</li>)}</ul></div> : null}
+      </section> : null}
+      {item.projectionAvailable && (item.canReview || item.reviewState || item.state === "RUNNING") ? <section className={styles.progress} aria-label="执行步骤"><h3>执行步骤</h3>
+        <ol className={styles.steps}>
+          {item.state === "RUNNING" ? <li>处理商品内容 · 进行中</li> : null}
+          {item.canReview && !item.reviewId ? <li>提交商品建议 · 待人工提交</li> : null}
+          {item.reviewState === "pending" ? <li>审核商品建议 · 待审核</li> : null}
+          {item.reviewState === "accepted" ? <><li>审核商品建议 · 已接受</li><li>采用到商品 · 待确认</li></> : null}
+          {item.reviewState === "applied" ? <li>采用到商品 · 已完成</li> : null}
+          {item.reviewState === "rejected" ? <li>审核商品建议 · 已拒绝</li> : null}
+        </ol>
+      </section> : null}
+      {item.projectionAvailable && (item.reviewState === "applied" || item.reviewState === "rejected") ? <section className={styles.progress} aria-label="处理结果"><h3>处理结果</h3>
+        <p>{item.reviewState === "applied" ? "商品建议已采用。" : "商品建议已拒绝，未采用。"}</p>
+      </section> : null}
+      {result}
+      {(item.canStart || item.canReconcile || item.canResume || item.canReview && !item.reviewId || item.reviewId && !onReviewReference) ? <section className={styles.progress} aria-label="下一步"><h3>下一步</h3>
+    <div className={styles.actions}>
+      {item.canStart ? <Button disabled={disabled} onClick={() => void act("start")}>启动原任务</Button> : null}
+      {item.canReconcile ? <Button variant="outline" disabled={disabled} onClick={() => void act("start")}>核实超期执行结果</Button> : null}
+      {item.canResume ? <Card className={styles.actionCard}><label>继续执行的反馈<textarea rows={3} disabled={disabled} value={feedback} onChange={event => setFeedback(event.target.value)} /></label>
+        {feedbackTooLarge ? <small>反馈不能超过 8 KiB UTF-8 字节。</small> : null}
+        <Button disabled={disabled || !feedback.trim() || feedbackTooLarge} onClick={() => void act("resume")}>继续原任务</Button></Card> : null}
+      {item.canReview && !item.reviewId ? <Button disabled={disabled} onClick={() => void act("review")}>提交建议供人工审核</Button> : null}
+      {item.reviewId && !onReviewReference ? <Button asChild><Link href={`/workbench/ai/tasks/pending/other?proposal_id=${item.reviewId}`} prefetch={false}>{item.reviewState === "applied" ? "查看成果" : "查看商品建议"}</Link></Button> : null}
+      </div>
+      </section> : null}
+      <details className={styles.disclosure}><summary>查看完整需求</summary><p>{item.goalSummary}</p>
+        <dl className={styles.facts}>
+          {item.selectedStoreName!==undefined?<div><dt>本次任务店铺</dt><dd>{item.selectedStoreName||"未选择"}</dd></div>:null}
+          {item.taskSelection?<><div><dt>任务对象</dt><dd>{item.taskSelection.subject.kind==="own_product"?"自有商品":"源商品"} · 版本 {item.taskSelection.subject.catalogVersion}</dd></div><div><dt>处理内容</dt><dd>{contentSelectionLabel(item.taskSelection.parameters)}</dd></div></>:<div><dt>目标平台</dt><dd>{item.productDetailsAvailable ? item.targetPlatform : "不可用"}</dd></div>}
+          <div><dt>创建时间</dt><dd><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString("zh-CN")}</time></dd></div>
+        </dl>
+        <KnowledgeCitations knowledge={item.knowledge} />
+      </details>
       <details className={styles.disclosure}><summary>更多信息</summary><dl className={styles.records}>
         <dt>企业</dt><dd>当前企业</dd><dt>商品标识</dt><dd>{item.productDetailsAvailable ? item.productKey || "暂无商品标识" : "当前无权查看"}</dd>
         <dt>执行模型</dt><dd>{item.providerId && item.modelId ? `${item.providerId} / ${item.modelId}` : "尚无可用执行记录"}</dd>
@@ -140,21 +177,11 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
           <dt>实际扣费</dt><dd>{formatMicropoints(item.estimatedUsage.chargedMicropoints)} AI 点</dd></> : null}
         <dt>执行权限</dt><dd>{item.executionMode?`${executionModeLabels[item.executionMode]} · 版本 ${item.modeRevision}`:"权限模式不可用"}</dd><dt>审核</dt><dd>{item.policyAdoption?"按策略采用，未经逐项人工审阅":item.reviewState ? taskReason(item.reviewState,item.kind) ?? "状态暂不可用" : "尚未生成"}</dd>
         </dl></details>
-      <KnowledgeCitations knowledge={item.knowledge} />
       <div className={styles.sourceActions}>{item.scheduleId?<Button asChild variant="outline"><Link href={`/workbench/ai/tasks?view=schedules&schedule_id=${item.scheduleId}`} prefetch={false}>查看来源定时计划</Link></Button>:null}
+      {item.conversationId && !disabled ? <Button asChild variant="outline"><Link href={`/workbench/ai/chat/${item.conversationId}`} prefetch={false}>查看原对话</Link></Button> : null}
       {item.projectHref && <Button asChild variant="outline"><Link href={item.projectHref} prefetch={false}>返回项目</Link></Button>}
       {item.productDetailsAvailable && item.operationId ? <Button asChild variant="outline"><Link href={item.taskSelection?.subject.kind==="own_product"?`/workbench/data/mine/own/${item.taskSelection.subject.id}`:`/workbench/supply/acquisition/operation/${item.operationId}`} prefetch={false}>查看来源商品</Link></Button> : null}
       </div>
     </Card>
-    {result}
-    <div className={styles.actions}>
-      {item.canStart ? <Button disabled={disabled} onClick={() => void act("start")}>启动原任务</Button> : null}
-      {item.canReconcile ? <Button variant="outline" disabled={disabled} onClick={() => void act("start")}>核实超期执行结果</Button> : null}
-      {item.canResume ? <Card className={styles.actionCard}><label>继续执行的反馈<textarea rows={3} disabled={disabled} value={feedback} onChange={event => setFeedback(event.target.value)} /></label>
-        {feedbackTooLarge ? <small>反馈不能超过 8 KiB UTF-8 字节。</small> : null}
-        <Button disabled={disabled || !feedback.trim() || feedbackTooLarge} onClick={() => void act("resume")}>继续原任务</Button></Card> : null}
-      {item.canReview && !item.reviewId ? <Button disabled={disabled} onClick={() => void act("review")}>提交建议供人工审核</Button> : null}
-      {item.reviewId && !onReviewReference ? <Button asChild><Link href={`/workbench/ai/tasks/pending/other?proposal_id=${item.reviewId}`} prefetch={false}>查看并处理建议</Link></Button> : null}
-    </div>
   </div>;
 }

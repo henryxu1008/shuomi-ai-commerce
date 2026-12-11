@@ -27,3 +27,8 @@
  .records { grid-template-columns:minmax(0,1fr);gap:4px;padding:12px; }
  .records dd+dt { margin-top:12px; }
 }
+
+.progress { display:grid;gap:8px;margin:16px 0;font-size:var(--body-text-size);line-height:1.6; }
+.progress h3 { font-weight:600; }
+.progress ul { list-style:disc;padding-inline-start:1.5em; }
+.steps { display:grid;gap:4px;list-style:decimal;padding-inline-start:1.5em; }
