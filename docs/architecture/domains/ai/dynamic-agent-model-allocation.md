@@ -216,20 +216,14 @@
 
 ## 已废弃的兼容清理 · 第一组候选
 
-**Independent Architecture，待独立复核。** 依据当前用户明确的「不要去做兼容」「以前做的兼容也要清理」及[直接执行的硬切](agent-authorized-budget-execution.md)。当前同一 #1862 未合并，基线 `c266def08a5ecf23f9940d3372c6704d23a8901a`。本组处理已经实查的两个旧兼容接缝。终态、已发、待核实记录及费用继续可由原 owner 查询，无改写/迁移/自动补发。
+原候选、准确基线及验证条件见[固定原合同](https://github.com/henryxu1008/shuomi-ai-commerce/blob/038175fec470b69b316ed5aa601f034d17f640fe/docs/architecture/domains/ai/dynamic-agent-model-allocation.md#L217-L233)。[#1862](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1862) 已合并，不恢复旧兼容开发。以下为原已限定范围；源码核对版本 `594417ff1fe64d85dd58c7675391e4403bfc7868`，不代表现网升级或客户验收。
 
-- **私有文字技能旧 JSON 回退。** 当前所有模型的新 `admitTextSkill` 都使用原 Markdown 业务输出，但 `prepareFrozenTextSkill` 对非 Mini 腰档仍试旧 JSON 提示字面和摘要，再用旧 parser 开始一次新的派发。删除这个可派发备选及其已废弃生产解析入口。沿原消息、准确 Skill/资格、当前 Markdown 文本、原分配和原 Invocation。旧未发 JSON 摘要拒绝走模型，新非 Mini 的当前 Markdown 保持原可用资格及计量。原已经写入的对话内容和调用状态只读沿原记录。验证同一测试包含新 Markdown 能执行、旧 JSON 精确原摘要也无权派发、同键账本按原保留。
-- **Chat Turn 结构演进。** 服务启动与请求处理不升级数据库。用户后续批准原 owner 在显式 `--chat-turn-only` 操作中，仅对完全匹配的现行 V1 布局替换唯一输入 CHECK，见[结构升级专项设计](chat-turn-v1-v2-schema-upgrade.md)。异常布局继续停止，已发及待核实沿[原计价、权限与恢复边界](agent-authorized-budget-execution.md)。仍由正常入口写出的 V1 按各用途当前执行合同处理，此安装动作不新增旧未发送任务的派发资格。
-
+- 私有文字技能：现 `prepareFrozenTextSkill` 只按当前 Markdown 输入构造并核对冻结摘要，未见旧 JSON 备选派发。保留现行准确 Skill、资格、调用身份及结算；旧未发摘要不获新派发许可，已发及历史内容沿原 owner 回查。
+- Chat Turn：独立[结构专项合同](chat-turn-v1-v2-schema-upgrade.md)保留用户已批准的显式 `--chat-turn-only` 及精确 V1 CHECK 适用范围。服务不自动升级数据库，异常布局停止。仍由现行入口生成的 V1 按其当前合同，不由安装操作新增派发资格。旧请求、费用、权限及恢复沿[直接执行的硬切](agent-authorized-budget-execution.md)。
 
 ### 已废弃的兼容清理 · 私有技能旧布局
 
-**Independent Architecture，待独立复核。** 依据 [直接执行的硬切](agent-authorized-budget-execution.md) 和用户明确要求清理已做的旧兼容。基线为 #1862 `2a946900525dd9c72dec46eb95bfea97df8cfb3b`、主线 `1b7296623f458eb8aaf4a1ed5fab54ae17a95c86`。让现在的工作台从当前结构启动私有技能草稿，避免运行或安装步骤将旧表自动升级。收敛在现有 CLI、Workbench 草稿 owner、现行版本准入和验证，无需新组件。
-
-- 当前 `schema.sql` 正常首次安装已经直接提供 `format_version`、版本链、包保存字段和对应有界授权。一处旧安装兼容是 schema initializer 的 `--skill-authoring-only` → `InstallSkillAuthoringUpgrade`，找到六列都缺失的老表后在同一事务执行 `ALTER TABLE` 和 `GRANT`。仓库除原历史安装说明和专用升级测试无调用方。删除该选项、旧表修改和旧运维说明。在现有结构内继续使用原 `CanAuthorSkills` 核对，保留正常安装与原角色。发现老表时原私有技能新派发不启用，数据库保持原样，不提供迁移命令。其他 schema 入口不在本组。
-- 现行草稿表以 NOT NULL 和 CHECK 持有格式 1 或 2。正常新的草稿明确从所选官方 Skill 版本写入格式；格式 0 从未是现行持久合同。删除在 `prepareSkillAuthoring` 容忍 0 以及实际派发输出把 0 解释成 1 的旧分支。格式 1 是目前允许配置且仍有实际生产者的文本草稿协议，保持原准确路由、格式及保存合同。授权、租户、原草稿和调用键、原 Resource、已发及待核实记录的读取与结算沿现行实现。既有读取路径不添加新的旧表兼容，不递增或改写历史记录。
-- 验证现行首次安装和运行角色读回、编辑与保存沿现有隔离 PostgreSQL 测试；对旧布局验证现行私有技能能力判定关闭、表和旧保存内容不被应用改写；对旧 CLI 旗标验证进入数据库前被拒；普通与原格式的草稿用例沿正常入口。只做源码和隔离验证。实际数据库、历史行、模型、点数、部署和合并未获本次授权。
-
+原旧表兼容与格式清理的批准边界、测试及回执见[固定原合同](https://github.com/henryxu1008/shuomi-ai-commerce/blob/038175fec470b69b316ed5aa601f034d17f640fe/docs/architecture/domains/ai/dynamic-agent-model-allocation.md#L217-L233)和 #1862；现 CLI 与 schema helper 未见 `--skill-authoring-only` 或 `InstallSkillAuthoringUpgrade`，旧布局识别不等于旧表升级许可。保留正常首次安装、角色与 `CanAuthorSkills` 当前能力判断，不改写旧表、历史记录或新增兼容。原格式 0 不属于持久合同；仍有生产者的格式 1 与 2 按各自现行准确资格、路由和保存合同，禁止旧值回退派发。现有历史读取、Resource 结算及 UNKNOWN 保留；实际行为与剩余格式验证以源码及原 PR 为准，不重跑已验证清理或操作实例。
 
 ## 百炼 Chat 意图与标题技能草稿的统一任务预算候选
 
