@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 )
@@ -15,7 +17,7 @@ func newProductTextRouteResolver(cfg ProductAgentDependencies, policies map[gove
 	if current == nil {
 		current = unavailableSharedTextReader{}
 	}
-	return governed.NewManagedOrganizationRouteResolver(cfg.ChannelCredentials, workbenchPilotTextReader{current: current, platform: cfg.PlatformChannels})
+	return governed.NewManagedOrganizationRouteResolver(cfg.ChannelCredentials, workbenchPilotTextReader{current: current, platform: cfg.PlatformChannels, imageTrial: cfg.ImagePlanningTrial, imageTrialPolicy: cfg.ImagePlanningTrialPolicy})
 }
 
 type descriptionPilotScopeKey struct{}
@@ -27,12 +29,46 @@ type projectPlanPilotRequest struct {
 	RequirementDigest string
 }
 
+type imagePlanningTrialContextKey struct{}
+
+type imagePlanningTrialRequest struct {
+	scope  *imageagent.ProductImageTrialScope
+	taskID string
+}
+
 type workbenchPilotTextReader struct {
-	current  governed.RoutePolicyReader
-	platform *qualified.PlatformChannels
+	imageTrial       *imageagent.ProductImageTrialScope
+	imageTrialPolicy governed.RoutePolicy
+	current          governed.RoutePolicyReader
+	platform         *qualified.PlatformChannels
 }
 
 func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
+	if trial, ok := ctx.Value(imagePlanningTrialContextKey{}).(imagePlanningTrialRequest); ok {
+		if r.imageTrial == nil || trial.scope != r.imageTrial || !r.imageTrial.Valid() || time.Now().Unix() >= r.imageTrial.ExpiresUnix ||
+			key.OrganizationID != r.imageTrial.OrganizationID || key.Operation != aicapability.OperationProductImagePlanning {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		policy := r.imageTrialPolicy
+		profile := policy.ShapeProfile()
+		if !profile.ProductImageTrialProfile() {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		cost, err := profile.MaximumCost()
+		if err != nil {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		points, err := profile.OfficialTariff.ReserveTextMicropoints(profile.MaximumPromptTokens, profile.MaximumCompletionTokens)
+		if err != nil {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		policy.CredentialOwner = credential.PlatformOwner
+		policy.TextPurposeSpendLimits = aicapability.TextPurposeSpendLimits{MaximumCostMicros: cost, MaximumMicropoints: points}
+		if trial.taskID != "" {
+			policy.TextCapacity = aicapability.ProductImageTrialCapacity(profile, key.OrganizationID, trial.taskID, r.imageTrial.ExpiresUnix)
+		}
+		return policy, nil
+	}
 	if trial, ok := ctx.Value(independentSendRouteKey{}).(independentSendRoute); ok {
 		if key.OrganizationID != trial.organization || key.Operation != aicapability.OperationProductContentDecision ||
 			r.platform == nil || r.platform.IndependentContentConfirmation == nil ||

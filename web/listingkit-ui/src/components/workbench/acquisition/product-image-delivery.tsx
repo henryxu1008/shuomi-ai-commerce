@@ -55,7 +55,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   tasks: { id: string; label: string }[];
   guidedReuse?: boolean;
   initialImageTaskId?: string;
-  onGeneration: (taskIds: string[]) => void;
+  onGeneration: (taskIds: string[], mode?: "whole-set") => void;
 }) {
   const [manual, setManual] = useState(false);
   const [goalCount, setGoalCount] = useState("");
@@ -270,8 +270,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     return () => { active = false; };
   }, [initialImageTaskId, manual, spec.taskSupported]);
 
-  function advanceAutonomous(taskId: string) {
-    void execute(async (signal) => showTask(await advanceDeliveryTask(scope, taskId, source, signal), signal));
+  function advanceAutonomous(taskId: string, retryPlanning = false) {
+    void execute(async (signal) => showTask(await advanceDeliveryTask(scope, taskId, source, signal, retryPlanning), signal));
   }
   const followAutonomous = useEffectEvent(advanceAutonomous);
   useEffect(() => {
@@ -390,19 +390,25 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           if (!busy && Number.isInteger(count) && count >= 1 && count <= (autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles)) prepareExisting(count);
         }}>
           <label className="grid max-w-40 gap-1 text-sm">图片张数
-            <Input type="number" required min={1} max={autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles} step={1} value={goalCount} onChange={(event) => setGoalCount(event.target.value)} disabled={busy || Boolean(startIntent)} />
+            <Input type="number" required min={1} max={autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles} step={1} value={goalCount} onChange={(event) => setGoalCount(event.target.value)} disabled={busy || Boolean(startIntent) || Boolean(autoFill && spec.fixedTrialGoal)} />
           </label>
           {spec.autonomousSupported && <label className="flex items-center gap-2 self-center text-sm">
-            <input type="checkbox" checked={autoFill} onChange={(event) => setAutoFill(event.target.checked)} disabled={busy || Boolean(startIntent)} />
+            <input type="checkbox" checked={autoFill} onChange={(event) => {
+              setAutoFill(event.target.checked);
+              if (event.target.checked && spec.fixedTrialGoal && spec.autonomousMaxImages) {
+                setGoalCount(String(spec.autonomousMaxImages));
+                setBrief("");
+              }
+            }} disabled={busy || Boolean(startIntent)} />
             检查原图，仅补缺图
           </label>}
           {autoFill && spec.autonomousSupported ? <>
             <label className="grid max-w-40 gap-1 text-sm">AI 点数上限
               <Input type="number" min={1} step={1} max={999999999} required value={maximumPoints} onChange={(event) => setMaximumPoints(event.target.value)} disabled={busy || Boolean(startIntent)} />
             </label>
-            <label className="grid grow gap-1 text-sm">图片要求（选填）
+            {spec.fixedTrialGoal ? <p className="text-sm">本次试用按已确认的图位整理，缺图时只补一张。</p> : <label className="grid grow gap-1 text-sm">图片要求（选填）
               <Input maxLength={500} value={brief} onChange={(event) => setBrief(event.target.value)} disabled={busy || Boolean(startIntent)} />
-            </label>
+            </label>}
           </> : <label className="grid gap-1 text-sm">整理哪些图片
             <Select value={basis} disabled={busy || Boolean(startIntent)} onChange={(event) => setBasis(event.target.value as typeof basis)}>
               <option value="originals">按商品原图顺序</option>
@@ -410,8 +416,10 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
             </Select>
           </label>}
           <Button type="submit" disabled={busy || !goalCount}>{startIntent ? "核实原任务" : autoFill && spec.autonomousSupported ? "授权并准备图片" : "同意并准备已有图片"}</Button>
+          <Button type="button" variant="ghost" disabled={busy || Boolean(startIntent)}
+            onClick={() => onGeneration([], "whole-set")}>整套重做图片</Button>
           <p className="w-full text-sm text-muted-foreground">{autoFill && spec.autonomousSupported
-            ? "允许发送本商品原图供模型判断。判断和补图共用填写的 AI 点数上限，处理完成后一起审核。"
+            ? "优先使用已确认符合要求的原图。需要判断时才发送本商品原图，判断和补图共用 AI 点数上限，完成后一起审核。"
             : "仅整理当前商品的已有图片，沿用现有画面，不生成图片或扣 AI 点。"}</p>
         </form>}
         {requestedCount !== undefined && !autonomous && !reviewPending && !reviewChanged && <p role="status" className="text-sm">
@@ -448,6 +456,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
         <p role="status" className="text-sm">{autonomous.progress === "planning" ? "正在检查原图和本次用量。" :
           autonomous.progress === "generating" ? "正在准备缺少的图片。" : `目标 ${autonomous.plan.requested} 张，${reviewedCount} 张可审核。`}</p>
         {autonomous.needsAttention?.map((message, index) => <p key={message + index} className="text-sm text-muted-foreground">{message}</p>)}
+        {canWrite && imageTaskId && autonomous.progress === "retry_ready" &&
+          <Button disabled={busy} onClick={() => advanceAutonomous(imageTaskId, true)}>继续检查原图</Button>}
         {error && imageTaskId && (autonomous.progress === "planning" || autonomous.progress === "generating") &&
           <Button variant="outline" disabled={busy} onClick={() => advanceAutonomous(imageTaskId)}>继续核实任务</Button>}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

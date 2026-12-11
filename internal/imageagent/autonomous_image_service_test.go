@@ -84,7 +84,7 @@ func exerciseAutonomousOneImageGap(t *testing.T, flexible bool) {
 	outputHash := sha256.Sum256(raw)
 	grant := imageagent.AutonomousImageGrant{TaskID: "11111111-1111-4111-8111-111111111111", GenerationKey: "99999999-9999-4999-8999-999999999999", IntentDigest: strings.Repeat("e", 64),
 		PlanOutputDigest: hex.EncodeToString(outputHash[:]), RemainingMicropoints: 9_000_000, ExpiresUnix: time.Now().Add(time.Minute).Unix()}
-	_, err = service.PrepareAutonomousImageSet(ctx, input, grant, raw, basis)
+	_, err = service.PrepareAutonomousImageSet(ctx, input, grant, raw, basis, aicapability.ProductImagePlanningSchemaVersion)
 	require.ErrorIs(t, err, imageagent.ErrCommandBlocked)
 	require.Empty(t, workflow.starts)
 	require.Zero(t, config.admissions)
@@ -93,7 +93,7 @@ func exerciseAutonomousOneImageGap(t *testing.T, flexible bool) {
 	grant.TaskID = "77777777-7777-4777-8777-777777777777"
 	grant.GenerationKey = "88888888-8888-4888-8888-888888888888"
 	grant.RemainingMicropoints = 13_000_000
-	prepared, err := service.PrepareAutonomousImageSet(ctx, input, grant, raw, basis)
+	prepared, err := service.PrepareAutonomousImageSet(ctx, input, grant, raw, basis, aicapability.ProductImagePlanningSchemaVersion)
 	require.NoError(t, err)
 	require.Len(t, prepared.Projection.Plan.Slots, 1)
 	require.Equal(t, basis.Goals[1].ID, prepared.Projection.Plan.Slots[0].ID)

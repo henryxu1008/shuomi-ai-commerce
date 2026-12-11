@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 )
 
@@ -25,22 +26,34 @@ func (c AutonomousImageConsent) Valid() bool {
 }
 
 type AutonomousImageExecution struct {
-	GenerationKey string                         `json:"generationKey"`
-	Goals         []imageagent.ProductImageGoal  `json:"goals"`
-	ProfileDigest string                         `json:"profileDigest"`
-	ModeRevision  string                         `json:"modeRevision"`
-	Route         imageagent.ImageRouteSelection `json:"route"`
-	ExpiresUnix   int64                          `json:"expiresUnix"`
+	GenerationKey         string                         `json:"generationKey"`
+	Goals                 []imageagent.ProductImageGoal  `json:"goals"`
+	PlanningOutputVersion string                         `json:"planningOutputVersion,omitempty"`
+	ProfileDigest         string                         `json:"profileDigest"`
+	ModeRevision          string                         `json:"modeRevision"`
+	Route                 imageagent.ImageRouteSelection `json:"route"`
+	ExpiresUnix           int64                          `json:"expiresUnix"`
 }
 
 func (a AutonomousImageExecution) valid(count int) bool {
 	_, modeErr := agentconfig.ParseModeRevision(a.ModeRevision)
 	basis := imageagent.ProductImagePlanningBasis{Goals: a.Goals, Originals: []imageagent.PlanningOriginal{{ID: "validate-goals"}}}
 	return len(a.Goals) == count && basis.Valid() && modeErr == nil && agentconfig.UUID(a.GenerationKey) &&
-		agentconfig.ImageDigest(a.ProfileDigest) && a.Route.Valid() && a.ExpiresUnix > 0
+		agentconfig.ImageDigest(a.ProfileDigest) && a.Route.Valid() && a.ExpiresUnix > 0 &&
+		(a.PlanningOutputVersion == "" || a.PlanningOutputVersion == imageagent.ProductImageEvidencePlanVersion ||
+			a.PlanningOutputVersion == imageagent.ProductImageObservationPlanVersion)
+}
+
+// ExpectedPlanningOutputVersion interprets an older intent using its original schema.
+func (a AutonomousImageExecution) ExpectedPlanningOutputVersion() string {
+	if a.PlanningOutputVersion == "" {
+		return aicapability.ProductImagePlanningSchemaVersion
+	}
+	return a.PlanningOutputVersion
 }
 
 type ImagePlanningReceipt struct {
+	InvocationID        string                               `json:"invocationId,omitempty"`
 	SourceContentSHA256 []string                             `json:"sourceContentSha256"`
 	Version             string                               `json:"version"`
 	InputHash           string                               `json:"inputHash"`
@@ -65,14 +78,30 @@ func (r ImagePlanningReceipt) ValidFor(task BusinessTask, intent ImageTaskIntent
 			return false
 		}
 	}
-	_, err := imageagent.DecodeProductImagePlan([]byte(r.Output), r.Basis)
+	if r.InvocationID != "" && (intent.Autonomous.ExpectedPlanningOutputVersion() != imageagent.ProductImageObservationPlanVersion ||
+		r.InvocationID != ImagePlanningRetryInvocationID(task.ID)) {
+		return false
+	}
+	_, err := r.DecodePlan(*intent.Autonomous)
 	return err == nil
 }
 
+func (r ImagePlanningReceipt) DecodePlan(execution AutonomousImageExecution) (imageagent.ProductImagePlan, error) {
+	return imageagent.DecodeProductImagePlanForVersion([]byte(r.Output), r.Basis, execution.ExpectedPlanningOutputVersion())
+}
+
 func ImagePlanningInvocationID(taskID string) string {
+	return imagePlanningAttemptID(taskID, "product-image-planning-invocation-v1")
+}
+
+func ImagePlanningRetryInvocationID(taskID string) string {
+	return imagePlanningAttemptID(taskID, "product-image-planning-continuation-v1")
+}
+
+func imagePlanningAttemptID(taskID, key string) string {
 	parsed, err := uuid.Parse(taskID)
 	if err != nil || parsed == uuid.Nil {
 		return ""
 	}
-	return uuid.NewSHA1(parsed, []byte("product-image-planning-invocation-v1")).String()
+	return uuid.NewSHA1(parsed, []byte(key)).String()
 }

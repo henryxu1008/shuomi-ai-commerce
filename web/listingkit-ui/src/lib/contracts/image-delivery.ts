@@ -34,6 +34,7 @@ export const deliveryAvailabilitySchema = z.strictObject({
   taskSupported: z.literal(true).optional(),
   taskStartSupported: z.literal(true).optional(),
   autonomousSupported: z.boolean().optional(),
+  fixedTrialGoal: z.boolean().optional(),
   autonomousMaxImages: z.number().int().min(1).max(deliveryBatchMaxFiles).optional(),
   managedOriginals: z.array(z.strictObject({
     id: reference, displayUrl: z.string().max(4096).url().refine((value) => value.startsWith("https:")),
@@ -148,7 +149,7 @@ export const deliveryTaskSchema = z.strictObject({
   contextId: uuid,
   source: deliverySourceSchema,
   plan: z.strictObject(deliveryReusePlanFields),
-  progress: z.enum(["planning", "generating", "attention", "ready", "reviewed"]).optional(),
+  progress: z.enum(["planning", "retry_ready", "generating", "attention", "ready", "reviewed"]).optional(),
   needsAttention: z.array(z.string().max(512)).max(14).optional(),
   delivery: deliveryReceiptSchema.optional(),
   reviewRecorded: z.boolean(),

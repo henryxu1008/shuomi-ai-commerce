@@ -106,7 +106,8 @@ export function imageSetRequestSchema(action:ImageSetRoute):z.ZodType {
  if(action==="delivery-plan")return deliveryReuseRequestSchema;
  if(action==="delivery-start")return deliveryTaskStartSchema;
  if(action==="delivery-task-review")return deliveryTaskReviewSchema;
- if(action==="delivery-task-resume"||action==="delivery-task-advance")return z.strictObject({source:deliverySourceSchema});
+ if(action==="delivery-task-resume")return z.strictObject({source:deliverySourceSchema});
+ if(action==="delivery-task-advance")return z.strictObject({source:deliverySourceSchema,retryPlanning:z.literal(true).optional()});
  if(action==="delivery-preview")return deliveryPreviewSchema;
  if(action==="delivery-confirm")return deliveryConfirmSchema;
  if(action==="delivery-close")return z.strictObject({source:deliverySourceSchema});
