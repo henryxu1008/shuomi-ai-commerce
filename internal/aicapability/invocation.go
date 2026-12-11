@@ -26,7 +26,10 @@ const (
 	InvocationUsageObservedFailed InvocationOutcome = "usage_observed_failed"
 )
 
+const InvocationDirectSettlementV1 = "actual-model-usage-v1"
+
 type InvocationRecord struct {
+	SettlementVersion       string                  `json:",omitempty"`
 	TextEstimate            TextEstimate            `json:",omitzero"`
 	BillingMode             ModelBillingMode        `json:",omitempty"`
 	ProviderRejectionProof  *ProviderRejectionProof `json:"providerRejectionProof,omitempty"`
@@ -92,8 +95,16 @@ type InvocationRecorder interface {
 // basic-totals policy. Missing counters or Go defaults cannot create this proof.
 // Identity, dispatch matching, outcome and transaction checks remain the owners'.
 func (r InvocationRecord) HasZeroReferenceUsage() bool {
+	return r.OfficialTariff.IsReferenceEstimate() && r.hasExplicitZeroUsage()
+}
+
+func (r InvocationRecord) HasBillableZeroUsage() bool {
+	return r.HasZeroReferenceUsage() || r.SettlementVersion == InvocationDirectSettlementV1 && r.hasExplicitZeroUsage()
+}
+
+func (r InvocationRecord) hasExplicitZeroUsage() bool {
 	u := r.BillableUsage
-	return r.UsageKnown && r.OfficialTariff.Valid() && r.OfficialTariff.IsReferenceEstimate() &&
+	return r.UsageKnown && r.OfficialTariff.Valid() &&
 		r.PromptTokens == 0 && r.CompletionTokens == 0 && r.TotalTokens == 0 && r.ImageCount == 0 &&
 		u != nil && u.Validate() == nil && u.MappingVersion == r.OfficialTariff.UsageVersion && u.InputText == 0 && u.OutputText == 0
 }

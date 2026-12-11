@@ -4,7 +4,7 @@
 
 ## 最新目标：直接执行、实际扣点、取消预留（#1781 / #1795 / #1783）
 
-**Independent Architecture · NOT_IMPLEMENTATION_READY。** 用户已明确取消 AI 消费预留并同意平台承担受控差额。本节为新请求的拟议替换合同，旧段落保留现有执行与历史账务依据；不授权生产切换、实际付费或新增平台风险额度。基线 [`2c2d7ae`](https://github.com/henryxu1008/shuomi-ai-commerce/tree/2c2d7ae104c8b668c362c6460ebc660d09366d86)。本节是新消费方式的唯一设计定义，原单次预算、跨阶段预算、Resource 及 ADK 合同按需引用，不复制规则。
+**Independent Architecture · IMPLEMENTATION_READY（隔离 Resource/Invocation 首片）。** 第二轮独立复核固定设计提交 1d0936cd0ba1ef31052ae78703437e2ba5b96a9b。正式模型入口、运行部署与商业风险策略仍按原范围复核。用户已明确取消 AI 消费预留并同意平台承担受控差额。本节为新请求的拟议替换合同，旧段落保留现有执行与历史账务依据；不授权生产切换、实际付费或新增平台风险额度。基线 [`2c2d7ae`](https://github.com/henryxu1008/shuomi-ai-commerce/tree/2c2d7ae104c8b668c362c6460ebc660d09366d86)。本节是新消费方式的唯一设计定义，原单次预算、跨阶段预算、Resource 及 ADK 合同按需引用，不复制规则。
 
 ### 普通任务与职责
 
@@ -43,11 +43,11 @@
 
 原 30 秒商业恢复入口向 Invocation owner 领取固定批量到期项，按到期时间和调用 ID 排序，以原 `FOR UPDATE SKIP LOCKED` 方式在领取事务内推迟下一次检查。事务提交后以租户和原调用身份读可信终态，调用原 Resource 的精确结算键。即时结算和恢复可并发执行同一键。仅在读取原 Resource 已提交的 finalize operation 后确认已结。该 operation 必须匹配原租户、原调用、实际扣费版本、可信终态摘要及事务内保存的应计、实扣和差额，零实扣也要有原回执。错误、不可见、异摘要或无法验证的回执不清除。恢复工作者按原调用与它领取时写入的待重试时间做条件更新；过期工作者无法清除后来领取的标记。即时结算按首次写入的待重试时间做同样的条件清除；失败或未知时保留到期重试，不阻塞后续项，不持有跨库锁，不发送模型。已确认回执前的任何崩溃都只能延迟重试，不能提前清除；已扣但确认丢失的重试只回读原回执。恢复操作不以现时成员权限替代原已合法发送凭证，用户回读仍走现有权限。首片的实现准入仅覆盖隔离 Resource/Invocation 的结算与恢复。隔离库使用包含新列与索引的原调用 schema 版本并核对原 owner 权限；无历史回填或原表复制。正式发送、接纳停发策略、真实数据库升级、角色变更与部署仍按原权限处理。
 
-临时 PostgreSQL 双库验证复用了原测试事务和原 Resource operation。故意丢弃第一笔扣费后的确认，队列继续领取第二、三笔。第一笔到期后再次被发现，返回完全相同的原回执，客户余额与消费记录只变化一次。该验证说明重试协议和回执组合可行，正式 terminal 与提示的同事务写入仍待实现。
+临时 PostgreSQL 双库验证复用了原测试事务和原 Resource operation。故意丢弃第一笔扣费后的确认，队列继续领取第二、三笔。第一笔到期后再次被发现，返回完全相同的原回执，客户余额与消费记录只变化一次。随后正式隔离测试通过原 Recorder 与 Resource 完成同事务写入、提交后回执丢失、过期领取、零实扣和历史预留收尾。新 recorder 显式要求已准备隔离 schema，现行应用保持原装配。
 
 原 Resource event 的 Quantity 必须大于零，ReservationID 可空；实扣为正写原消费 event（无 reservation 引用、reserved delta 为零），实扣为零仅保存原 operation 回执/审计中的实际应计与差额，不伪造零数量消费 event。旧预留正在收尾时原可用余额已经扣除其持有；成员余量也应保全旧 Reserved 对应的既有承诺，不重复扣减原余额，不新建持有。锁顺序沿原 operation → member limit → member month → bucket；隔离夹具验证并发与重复结算。不依赖其他资源的 reserve/settle 接口。
 
-本轮 `model_actual_debit_spike_test.go` 仅以测试内事务演示原 Resource primitives、原可信 Invocation 终态、原数据库字段与幂等扣费凭证可以直接收敛；不是生产实现，也不代替发送准入、恢复调度和真实风险政策的评审。正式 Writer 沿同一原 owner 提取可复用部分，不将测试辅助函数另建成通用计费系统。
+最初的测试内事务作为历史证据保留在原 PR。现行 model_actual_debit_recovery_test.go 直接验证原 owner 的结算和恢复实现。
 
 ### 离线退出条件
 

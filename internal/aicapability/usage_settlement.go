@@ -15,6 +15,13 @@ type InvocationUsageSettler interface {
 	SettleAIInvocationUsage(context.Context, string, string, string, int64, time.Time) error
 }
 
+// DueModelSettlement identifies the original invocation and the due time
+// written by its current recovery worker.
+type DueModelSettlement struct {
+	TenantID, InvocationID string
+	DueAt                  time.Time
+}
+
 // SettleSuccessfulInvocation forwards provider-observed, internally
 // consistent token usage for successful invocations and current native structured-output
 // failure terminals. Ordinary failures remain unbilled.
@@ -41,7 +48,7 @@ func SettleSuccessfulInvocation(ctx context.Context, record InvocationRecord, se
 	if record.Outcome != InvocationSucceeded && record.Outcome != InvocationUsageObservedFailed || !record.UsageKnown {
 		return nil
 	}
-	if record.TenantID == "" || record.UserID == "" || record.MemberID == "" || record.InvocationID == "" || record.TotalTokens <= 0 && !record.HasZeroReferenceUsage() || record.PromptTokens < 0 || record.CompletionTokens < 0 || record.PromptTokens+record.CompletionTokens != record.TotalTokens || record.FinishedAt.IsZero() {
+	if record.TenantID == "" || record.UserID == "" || record.MemberID == "" || record.InvocationID == "" || record.TotalTokens <= 0 && !record.HasBillableZeroUsage() || record.PromptTokens < 0 || record.CompletionTokens < 0 || record.PromptTokens+record.CompletionTokens != record.TotalTokens || record.FinishedAt.IsZero() {
 		return ErrInvalidInvocationUsage
 	}
 	if settler == nil {
