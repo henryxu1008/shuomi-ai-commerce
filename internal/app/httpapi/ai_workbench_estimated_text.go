@@ -316,7 +316,11 @@ func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner
 		if !proposal.MatchesExecutionLimits(request.Limits, request.BudgetVersion) {
 			return aiworkbench.ErrRevisionMismatch
 		}
-		if aicapability.WorkbenchDirectEvidenceDigest(request.BudgetVersion) != "" {
+		if command.FrozenScope == nil {
+			return aiworkbench.ErrProposalStale
+		}
+		businessScope := command.FrozenScope.Scope
+		if businessScope.Kind == "general" && !businessScope.TrialQuoteOnly {
 			identity := agent.ExecutionIdentity{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID, MemberID: command.MemberID}
 			if _, err := a.agent.checkConfirmedSellingPointEvidence(ctx, identity, request.Binding, request.ContentSelection, request.BudgetVersion, false); err != nil {
 				return err

@@ -798,6 +798,42 @@ func checkNormalConfirmedEvidenceHTTP(t *testing.T, ctx context.Context, db *gor
 	for range 2 {
 		request("POST", taskPath+"/start", taskActionKey, "", http.StatusServiceUnavailable)
 	}
+	t.Run("task confirmed before evidence configuration remains unsent", func(t *testing.T) {
+		var oldChat struct{ Conversation aiworkbench.Conversation }
+		require.NoError(t, json.Unmarshal(request("POST", workbenchChatBase, uuid.NewString(), create, http.StatusOK), &oldChat))
+		count := exact.SellingPointsCount
+		message, err := json.Marshal(workbenchMessageBody{Content: content, TaskSelection: &selected,
+			RequestedSellingPointsCount: &count, BudgetVersion: aicapability.AuthorizedTextBudgetVersion})
+		require.NoError(t, err)
+		raw := request("POST", workbenchChatBase+"/"+oldChat.Conversation.ID+"/messages", uuid.NewString(), string(message), http.StatusOK)
+		var response struct{ ProposalID string }
+		require.NoError(t, json.Unmarshal(raw, &response))
+		proposal, err := app.store.GetProposal(ctx, scope, response.ProposalID)
+		require.NoError(t, err)
+		key := uuid.NewString()
+		prepared, err := app.service.Execute.Prepare(ctx, proposal, key)
+		require.NoError(t, err)
+		task, replay, err := app.store.Confirm(ctx, scope, oldChat.Conversation.ID, proposal.ID, key, prepared)
+		require.NoError(t, err)
+		require.False(t, replay)
+		var requestBeforeEvidence agent.Request
+		require.NoError(t, json.Unmarshal(task.ExecutionRequest, &requestBeforeEvidence))
+		require.Equal(t, aicapability.WorkbenchDirectContentBudgetVersion, requestBeforeEvidence.BudgetVersion)
+		require.NoError(t, app.checkTaskBudgetStart(ctx, scope, requestBeforeEvidence, true))
+
+		app.agent.config.ConfirmedSellingPointScope = evidenceScope
+		require.ErrorIs(t, app.checkTaskBudgetStart(ctx, scope, requestBeforeEvidence, true), aiworkbench.ErrProposalStale)
+		_, err = app.agent.workbenchContentContext(ctx, evidenceScope.Identity, requestBeforeEvidence.WorkbenchContextRef,
+			requestBeforeEvidence.Key, requestBeforeEvidence.Binding, workbenchSendContext)
+		require.ErrorIs(t, err, aiworkbench.ErrProposalStale)
+		taskURL := workbenchTaskBase + "/" + task.ID
+		var reopened struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(request("GET", taskURL, "", "", http.StatusOK), &reopened))
+		require.Equal(t, task.ID, reopened.Task.ID)
+		require.False(t, reopened.Task.CanStart)
+		require.Equal(t, "PLANNING_FORMAT_RETIRED", reopened.Task.Reason)
+		request("POST", taskURL+"/start", uuid.NewString(), "", http.StatusServiceUnavailable)
+	})
 	require.Equal(t, plannerBefore, planningCalls.Load())
 	require.Equal(t, callsBefore, calls.Load())
 	require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
