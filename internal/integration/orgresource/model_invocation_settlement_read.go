@@ -155,7 +155,8 @@ func (r *GormModelInvocationRepository) ConfirmProductImagePlanningNoDispatchRel
 }
 
 // ConfirmProductImagePlanningRejectedSettlement reads the original zero-point
-// settlement of a supplier rejection. It never writes or settles a reservation.
+// settlement of a supplier rejection. Like the other task-bound reads, this
+// validates the exact identities without requiring a browser session in workers.
 func (r *GormModelInvocationRepository) ConfirmProductImagePlanningRejectedSettlement(ctx context.Context, org, actor, member, task, invocationID string) error {
 	fact, err := r.readFact(ctx, org, invocationID)
 	if err != nil {
@@ -166,9 +167,6 @@ func (r *GormModelInvocationRepository) ConfirmProductImagePlanningRejectedSettl
 		fact.UserID != actor || fact.MemberID != member || fact.BusinessTaskID != task ||
 		aicapability.ValidateProviderRejection(fact) != nil {
 		return orgresource.ErrInvalidOwnerProof
-	}
-	if err := r.authorizer.AuthorizeModelInvocation(ctx, fact); err != nil {
-		return err
 	}
 	view, err := r.InspectModelInvocationReservation(ctx, org, invocationID)
 	if err != nil || view.State != string(orgresource.ReservationCommitted) || view.SettledAt == nil ||

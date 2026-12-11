@@ -605,7 +605,6 @@ func (r *autonomousImageRuntime) confirmPlanningRelease(ctx context.Context, tas
 	}
 	invocation := aiworkbench.ImagePlanningInvocationID(task.ID)
 	if intent.Autonomous.AllowsPublicPlanningRetry() {
-		ctx = withPlatformImageInvocation(ctx, task, intent, invocation)
 		if err := r.app.imageTasks.agent.points.ConfirmProductImagePlanningRejectedSettlement(ctx, task.Scope.OrganizationID, task.Scope.ActorID,
 			intent.MemberID, task.ID, invocation); err != nil {
 			return aicapability.InvocationRecord{}, err

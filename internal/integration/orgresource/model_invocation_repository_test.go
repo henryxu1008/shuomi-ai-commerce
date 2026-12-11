@@ -738,7 +738,7 @@ func TestGRSaiPublicVisionUsesOriginalTaskSettlement(t *testing.T) {
 }
 
 func TestGRSaiPublicVisionUnbilledRejectionReleasesOnlyOriginalHold(t *testing.T) {
-	db, recorder, repo, _, fact := modelPointFixture(t, aicapability.OperationProductImagePlanning)
+	db, recorder, repo, authorizer, fact := modelPointFixture(t, aicapability.OperationProductImagePlanning)
 	fact = estimatedModelInvocationFixture(t, db, fact, 86_400)
 	fact.ProviderID, fact.ModelID = "grsai", aicapability.GRSaiProductVisionModel
 	fact.PromptKey, fact.PromptVersion = aicapability.ProductImageEvidenceSchemaVersion, aicapability.GRSaiPublicProductImagePromptVersion
@@ -786,6 +786,7 @@ func TestGRSaiPublicVisionUnbilledRejectionReleasesOnlyOriginalHold(t *testing.T
 	proof.Digest = aicapability.ProviderRejectionDigest(*proof)
 	require.NoError(t, recorder.ResolveDispatchedInvocation(ctx, fact))
 	require.NoError(t, recorder.ResolveDispatchedInvocation(ctx, fact))
+	authorizer.err = orgresource.ErrForbidden // No browser authority is carried by the image worker.
 	require.Error(t, repo.ConfirmProductImagePlanningRejectedSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, "other-task", fact.InvocationID))
 	require.NoError(t, repo.ConfirmProductImagePlanningRejectedSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, fact.BusinessTaskID, fact.InvocationID))
 	var bucket organizationResourceBucketRow
