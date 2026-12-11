@@ -220,7 +220,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	directContent := agentconfig.DirectWorkbenchContent(snapshot.Request) &&
 		matchesDirectContentSelection(workContext, in.ContentSelection)
 	p.directContent = directContent
-	if (snapshot.Request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion) != directContent ||
+	if aicapability.IsWorkbenchDirectContentBudget(snapshot.Request.BudgetVersion) != directContent ||
 		directContent && !snapshot.DynamicTextCapacity.MatchesProfile(p.profile) {
 		return p, agent.ErrUnavailable
 	}

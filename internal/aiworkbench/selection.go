@@ -167,7 +167,7 @@ func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask, 
 	}
 	if p.Kind == ContentTaskKind {
 		matchesLimits := p.ExecutionLimits == r.Limits
-		if r.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion {
+		if aicapability.IsWorkbenchDirectContentBudget(r.BudgetVersion) {
 			if !agentconfig.DirectWorkbenchContent(r) {
 				return false
 			}
@@ -201,12 +201,12 @@ func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask, 
 }
 
 func (p ExecutionProposal) MatchesExecutionLimits(limits agent.Limits, budgetVersion string) bool {
-	if budgetVersion != aicapability.WorkbenchTaskBudgetVersion && budgetVersion != aicapability.WorkbenchDirectContentBudgetVersion {
+	if budgetVersion != aicapability.WorkbenchTaskBudgetVersion && !aicapability.IsWorkbenchDirectContentBudget(budgetVersion) {
 		return p.ExecutionLimits == limits
 	}
 	baseline := p.ExecutionLimits
 	callsAllowed := limits.ModelCalls < baseline.ModelCalls
-	if budgetVersion == aicapability.WorkbenchDirectContentBudgetVersion {
+	if aicapability.IsWorkbenchDirectContentBudget(budgetVersion) {
 		callsAllowed = limits.ModelCalls == 1 && limits.ModelCalls <= baseline.ModelCalls
 	}
 	return p.WorkbenchContextRef.Valid() && limits.Valid() && limits.Currency == baseline.Currency &&

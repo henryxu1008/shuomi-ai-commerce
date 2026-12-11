@@ -2,6 +2,7 @@ package currentapplication
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -10,11 +11,14 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/skillsandbox"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 )
 
 // ProductAgentConfig is an explicit local trial option. Credential values stay
 // in the existing Organization AI credential owner, never in this option.
 type ProductAgentConfig struct {
+	ConfirmedSellingPointScope *contentagent.ConfirmedSellingPointScope `json:"confirmedSellingPointScope,omitempty"`
+
 	ImagePlanningTrial       *imageagent.ProductImageTrialScope `json:"imagePlanningTrial,omitempty"`
 	ImagePlanningTrialPolicy *governed.RoutePolicy              `json:"imagePlanningTrialPolicy,omitempty"`
 	ScriptSandbox            *skillsandbox.Config               `json:"scriptSandbox,omitempty"`
@@ -49,6 +53,12 @@ func (p *ProductAgentConfig) Limits() agent.Limits {
 }
 
 func (p *ProductAgentConfig) validate(cfg *Config) error {
+	if scope := p.ConfirmedSellingPointScope; scope != nil && (!p.Enabled || p.ContentTitleOnly || !scope.Valid() ||
+		!slices.Contains(p.AllowedOrganizationIDs, scope.Identity.OrganizationID) || cfg.AIWorkbench == nil ||
+		!cfg.AIWorkbench.Enabled || !cfg.AIWorkbench.ContentTasks || cfg.AIWorkbench.ConversationOnly ||
+		!slices.Contains(cfg.AIWorkbench.AllowedOrganizationIDs, scope.Identity.OrganizationID)) {
+		return errors.New("invalid Workbench confirmed selling point scope")
+	}
 	if p.ImagePlanningTrial != nil || p.ImagePlanningTrialPolicy != nil {
 		if !p.Enabled || p.ImagePlanningTrial == nil || p.ImagePlanningTrialPolicy == nil ||
 			!p.ImagePlanningTrial.Valid() || !p.ImagePlanningTrialPolicy.ShapeProfile().ProductImageTrialProfile() {

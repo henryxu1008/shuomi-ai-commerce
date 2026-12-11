@@ -41,17 +41,33 @@ const conversation = { ID: conversationId, Scope: { OrganizationID: "org-a", Act
 let client: QueryClient;
 function tree() { return <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} /></QueryClientProvider>; }
 
-it("shows the saved fact shortfall before any quote or generation", async () => {
-  fixture.search.set("prepareIndependentQuote", "1");
-  fixture.request.mockRejectedValueOnce(new AIWorkbenchError("CONFIRMED_SELLING_POINT_EVIDENCE_MISSING",
-    undefined, undefined, undefined, undefined, undefined,
-    {available: 4, missing: 1, question: "请补充不含包装的空杯重量，并注明单位。"}));
-  render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole("button", {name: "准备报价"}));
-  expect(await screen.findByText("已有 4 条有依据的卖点，还缺 1 条。")).toBeInTheDocument();
-  expect(screen.getByText("请补充不含包装的空杯重量，并注明单位。")).toBeInTheDocument();
-  expect(fixture.push).not.toHaveBeenCalled();
-  expect(fixture.request).toHaveBeenCalledTimes(1);
+it("shows the saved fact shortfall on the normal saved-product request and retains the message", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const subject = {kind: "own_product", id: operationId, catalogVersion: "8", publicationId: "effective-publication"};
+  const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "", directProductContentAvailable: true};
+    if (route === "subject-read") return {subject, productKey: "product"};
+    if (route === "message") throw new AIWorkbenchError("CONFIRMED_SELLING_POINT_EVIDENCE_MISSING",
+      false, undefined, undefined, undefined, undefined,
+      {available: 4, missing: 1, question: "请补充不含包装的空杯重量，并注明单位。"});
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
+  await screen.findByText(/版本 8/);
+  fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
+  fireEvent.click(screen.getByRole("checkbox", {name: "卖点"}));
+  fireEvent.change(screen.getByLabelText("卖点条数（选填）"), {target: {value: "5"}});
+  const message = "给保温杯第 8 版生成五条英文卖点";
+  fireEvent.change(screen.getByLabelText("需求"), {target: {value: message}});
+  fireEvent.click(screen.getByRole("button", {name: "发送消息"}));
+  expect(await screen.findByText(/已有 4 条有依据的卖点，还缺 1 条。.*空杯重量/)).toBeInTheDocument();
+  expect(screen.getByLabelText("需求")).toHaveValue(message);
+  expect(screen.queryByRole("button", {name: "准备报价"})).not.toBeInTheDocument();
+  expect(fixture.request.mock.calls.filter(([request]) => request.route === "message")).toEqual([
+    [expect.objectContaining({body: expect.objectContaining({requestedSellingPointsCount: 5})})],
+  ]);
 });
 
 it("shows a verified deduction on the original message and hides it before reauthorization", async () => {
@@ -609,7 +625,7 @@ beforeEach(() => {
     throw new AIWorkbenchError("OUTCOME_UNKNOWN");
   });
 });
-afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); fixture.search.delete("prepareShortDescriptionPilot"); fixture.search.delete("prepareIndependentQuote"); });
+afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); fixture.search.delete("prepareShortDescriptionPilot"); });
 it("opens the Chat composer directly and preserves the draft when expanding it", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.request.mockResolvedValue(scopeOptions);
@@ -1439,7 +1455,7 @@ it("confirms a content proposal without exposing internal execution units",async
 it.each([
   ["ready", "本次试用已核对，等待确认执行。"],
   ["unavailable", "本次试用暂不能执行，已有方案仍可查看。"],
-  ["quote_only", "已保存最高扣费，等待单独确认。"],
+  ["quote_only", "原试用记录可查看。如需生成，请从正常入口发起。"],
 ] as const)("shows private verification as %s without a regular confirmation button", async (contentVerificationState, label) => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   sessionStorage.setItem(`ai-workbench:confirm:user-a:org-a:${conversationId}`, JSON.stringify({
@@ -1460,7 +1476,7 @@ it.each([
   expect(screen.queryByRole("button", {name: "核对原确认请求"})).not.toBeInTheDocument();
 });
 
-it("submits an approved quote once and only reads after an unknown outcome", async () => {
+it("reads an historical single-generation record without offering confirmation", async () => {
   const proposal = {id: operationId, digest: "a".repeat(64), sourceSequence: 1, kind: "product.content.localize",
     goalSummary: "生成商品卖点", sellingPointsCount: 5, detailsAvailable: true, contentVerificationState: "one_shot_ready",
     executionProfileReady: false, executionAuthorized: false, humanReviewRequired: true,
@@ -1473,18 +1489,9 @@ it("submits an approved quote once and only reads after an unknown outcome", asy
   });
   render(tree());
   expect(await screen.findByText("13.258 AI 点")).toBeVisible();
-  const button = screen.getByRole("button", {name: "确认单次生成"});
-  expect(button).toBeEnabled();
-  fireEvent.click(button);
-  expect(await screen.findByText("这次生成未能确认结果。请查看原任务记录。")).toBeVisible();
-  expect(button).toBeDisabled();
-  expect(fixture.request.mock.calls.filter(([request]) => request.route === "confirm")).toEqual([
-    [expect.objectContaining({body: {confirmIndependentQuote: true}})],
-  ]);
-  cleanup();
-  render(tree());
-  expect(await screen.findByRole("button", {name: "确认单次生成"})).toBeDisabled();
-  expect(fixture.request.mock.calls.filter(([request]) => request.route === "confirm")).toHaveLength(1);
+  expect(screen.getByText("原试用记录可查看。如需生成，请从正常入口发起。")).toBeVisible();
+  expect(screen.queryByRole("button", {name: "确认单次生成"})).not.toBeInTheDocument();
+  expect(fixture.request.mock.calls.filter(([request]) => request.route === "confirm")).toHaveLength(0);
 });
 
 it("shows the frozen selling-point count and the original requirements before confirmation", async () => {

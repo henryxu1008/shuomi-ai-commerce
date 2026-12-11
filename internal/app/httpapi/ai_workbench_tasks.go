@@ -196,7 +196,9 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 				view.Reason = "PLANNING_FORMAT_RETIRED"
 			} else if (view.CanStart || view.CanResume) && budgetErr != nil {
 				view.CanStart, view.CanResume = false, false
-				if errors.Is(budgetErr, aiworkbench.ErrProposalStale) {
+				if errors.Is(budgetErr, aiworkbench.ErrProposalStale) && aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion) {
+					view.Reason = "PLANNING_FORMAT_RETIRED"
+				} else if errors.Is(budgetErr, aiworkbench.ErrProposalStale) {
 					view.Reason = "BUDGET_CONFIRMATION_RETIRED"
 				} else if errors.Is(budgetErr, aiworkbench.ErrRevisionMismatch) || errors.Is(budgetErr, aicapability.ErrTextBudgetInsufficient) {
 					view.Reason = "EXECUTION_LIMITS_CHANGED"

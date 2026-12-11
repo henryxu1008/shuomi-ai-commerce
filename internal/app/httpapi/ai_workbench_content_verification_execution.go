@@ -49,7 +49,7 @@ func (a *aiWorkbenchApplication) contentVerificationMessage(ctx context.Context,
 		return ctx, err
 	}
 	if quoteOnly {
-		return a.admitIndependentQuoteMessage(ctx, owner, conversation, key, input)
+		return ctx, aiworkbench.ErrProposalStale
 	}
 	grant := a.contentVerificationGrant()
 	if grant == nil || grant.Confirmation == nil || owner.OrganizationID != grant.Source.OrganizationID || owner.ActorID != grant.Source.ActorID {
@@ -173,7 +173,7 @@ func (a *productAgentApplication) contentVerificationTaskContext(ctx context.Con
 		return ctx, err
 	}
 	if independent {
-		return w.authorizeIndependentSend(ctx, proposal, request.Key, snapshot)
+		return ctx, aiworkbench.ErrProposalStale
 	}
 	return w.contentVerificationProposal(ctx, proposal, request.Key, snapshot)
 }

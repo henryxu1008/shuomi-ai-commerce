@@ -370,10 +370,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			require.Equal(t, 280, wire.MaxOutput)
 			wire.MaxOutput = 500 // Reuse the existing content fixture response.
 		}
-		independentSend := strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown") ||
-			strings.HasSuffix(t.Name(), "fresh-quote-confirmed") || strings.HasSuffix(t.Name(), "fresh-quote-fact-inventory-omission") ||
-			strings.HasSuffix(t.Name(), "fresh-quote-fact-inventory-reviewed")
-		contentVerification := independentSend || strings.Contains(t.Name(), "BoundedVerification/one-shot") &&
+		contentVerification := strings.Contains(t.Name(), "BoundedVerification/one-shot") &&
 			wire.Reasoning.Effort == "none" && strings.Contains(wire.Input, directContentFixtureMessage)
 		expectedEffort := "medium"
 		if shortBusiness && (wire.MaxOutput == 2048 || wire.MaxOutput == 400 && !strings.Contains(wire.Input, `"contract":"chat-text-skill-v2"`)) {
@@ -396,7 +393,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			require.Empty(t, wire.Text)
 			require.Greater(t, wire.MaxOutput, 280)
 			require.LessOrEqual(t, wire.MaxOutput, governed.ResponsesTextMaximumOutputTokens)
-			if strings.HasSuffix(t.Name(), "one-shot-unknown") || strings.HasSuffix(t.Name(), "fresh-quote-unknown") {
+			if strings.HasSuffix(t.Name(), "one-shot-unknown") {
 				return nil, io.ErrUnexpectedEOF
 			}
 			wire.MaxOutput = 280
@@ -411,7 +408,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			if strings.Contains(t.Name(), "BoundedVerification/one-shot") && !contentVerification {
 				answer = "Synthetic malformed text from the original generation."
 			}
-			if contentVerification && (independentSend || strings.Contains(t.Name(), "one-shot-copy-")) {
+			if contentVerification && strings.Contains(t.Name(), "one-shot-copy-") {
 				answer = buyerCopyFixtureAction(t, t.Name(), wire.Input, wire.Instructions, answer)
 			}
 		case 256:

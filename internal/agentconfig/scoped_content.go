@@ -114,7 +114,7 @@ func SellingPointFactsAction(version string) bool {
 // the exact source command and selected fields again before dispatch.
 func DirectWorkbenchContent(request agent.Request) bool {
 	s := request.ContentSelection
-	return request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion &&
+	return aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion) &&
 		request.ManualReviewOnly && request.Limits.ModelCalls == 1 &&
 		request.WorkbenchContextRef.Contract == agent.WorkbenchProductTaskContextContract && request.WorkbenchContextRef.Valid() &&
 		request.Binding.ContextKind == "own_product" && request.Binding.TargetPlatform == "product" &&
