@@ -6,12 +6,16 @@
 
 | 要解决的问题 | 权威合同 |
 | --- | --- |
-| AI 调用、权限、预算、Invocation、计量和恢复 | [AI Capability](ai-capability-platform.md)；业务事实归属见[领域边界](../../project-boundaries.md) |
+| AI 治理与事实归属 | [AI Capability](ai-capability-platform.md)；[领域边界](../../project-boundaries.md) |
 | 企业模型配置、用途资格、渠道发布、凭据归属 | [模型与服务](model-and-services.md)、[企业统一配置](../../enterprise-shared-model-configuration.md)、[平台渠道](platform-model-channels.md)；多型号注册见[多型号发布](configurable-text-models-design.md) |
-| 厂商协议、用量与适配 | [Eino 准入](eino-model-admission.md)、[Provider-neutral 接口](ai-provider-contracts.md)；具体供应商合同只约束其实际协议、核验及冻结版本 |
+| 协议、容量、用途准入及适配 | [Eino 准入](eino-model-admission.md)；具体协议按准确冻结增量。[Provider-neutral 迁移](ai-provider-contracts.md)为历史依据 |
 | 业务合同与模型解耦 | [模型无关商品规划](model-neutral-product-planning.md)、[#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)；业务参数不派生供应商分支 |
 | 通用 Agent 运行 | [Product Agent Runtime](../../product-agent-runtime-contract.md)、[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)；ADK 为统一目标，现行准入及退役见原合同 |
-| 计费 | [企业自有渠道只记录用量](enterprise-owned-model-usage.md)，平台渠道沿原参考价与 Resource 账本；不由协议或业务 Agent 重定义 |
+| 发起任务、费用交互与原请求切换 | [授权内执行](agent-authorized-budget-execution.md)；原业务确认仍有效 |
+| 单次文本容量、报价及严格/估算结算 | [单次模型预算](dynamic-text-budget.md)；仅适用其已准入范围 |
+| 跨规划、生成的同一任务余量 | [跨阶段任务预算](workbench-task-model-budget.md)；原任务归属及用量事实，不是第二账本 |
+| 各消费者动态分配与实际替代范围 | [动态分配](dynamic-agent-model-allocation.md)；仅相应增量，不外推全部入口已开放 |
+| 渠道计量、预留及结算 | [企业自有渠道用量](enterprise-owned-model-usage.md)；平台点数归[原 Resource](../../unified-base-prepaid-resources.md)，估算风险按已批准合同 |
 | 用户界面 | [现行在线原型权威](../../../product/final-ui-ia-authority.md)；不由页面反推权限或事实 |
 
 以下专项只在实际消费者、协议或恢复涉及它时读取。业务语义归原领域，模型治理归 AI Capability，通用推理归 ADK，固定工作流归 Temporal。原冻结合同继续有效；交付、真实核验、部署分别查 Issue/PR。[旧索引与阶段说明](https://github.com/henryxu1008/shuomi-ai-commerce/blob/038175fec470b69b316ed5aa601f034d17f640fe/docs/architecture/domains/ai/README.md)。
@@ -26,12 +30,8 @@
 - [项目卖点的跨模型业务合同](model-neutral-project-selling-points.md) — 项目卖点合同（#1810）
 - [百炼项目卖点两段格式核验](bailian-project-selling-points-verification.md) — 规划/生成两段核验
 - [百炼卖点生成核验等待边界](bailian-selling-points-generation-timeout.md) — 生成核验等待与原单
-- [商品文本的单次模型预算](dynamic-text-budget.md) — 单次容量与预算
 - [原项目商品的单次百炼关闭推理核验](bailian-bounded-content-verification.md) — 项目限域试跑
-- [智能体在已授权额度内执行](agent-authorized-budget-execution.md) — 已授权额度与费用交互
-- [工作台商品任务的跨阶段模型预算](workbench-task-model-budget.md) — 任务跨阶段预算
 - [正常商品内容的已确认卖点校验](direct-selling-point-evidence.md) — 普通 Chat 卖点证据与预检
-- [智能体模型调用的动态预算](dynamic-agent-model-allocation.md) — 动态分配与替代范围
 - [工作台商品方案与卖点失败反馈](workbench-text-failure-feedback.md) — 失败及点数反馈（#1782 候选）
 
 ## 官方技能的受控准备与商品入口
