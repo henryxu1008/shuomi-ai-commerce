@@ -605,46 +605,9 @@ usage remains observed_usage_failed and is settled once by the current owner.
 
 ### 6.6 Product Agent cutover and validation scope
 
-Do not solve portability only for Chat while leaving actual title execution on a separate model
-integration. #580's `integration/agent/titletext` already removed its GRSAI/fixed-model checks;
-do not repeat that work or preserve stale tests asserting a vendor-only baseline. In the admitted
-Slice E batch, extract that current adapter's valid behavior into `integration/agent/einomodel`,
-backed by the same governed executor and selected eino-ext components as Planner.
-Extract the existing prompt/evidence projection, deterministic candidate/citation validation,
-Quote/limits, organization-only credential selection, identity and UNKNOWN logic; do not delete
-those checks to make another SDK work. The Eino graph, Store.Claim/Commit, Tool Registry, domain
-validation and Human Review remain their current owners.
-Native provider tool execution remains disabled; the existing graph alone interprets validated
-action JSON against its code-owned allowlist.
+The completed #580 → Slice E extraction and initial two-component qualification are retained in the [original cutover contract](https://github.com/henryxu1008/shuomi-ai-commerce/blob/3e40d62e651ed5474bcec00452b31abac3e7c58d/docs/architecture/domains/workbench/ai-workbench-chat-business-task.md#66-product-agent-cutover-and-validation-scope). Both direct and Chat title consumers use the shared governed executor. Preserve evidence/citation validation, scoped credentials, Quote/limits, Knowledge permits, dispatch/usage/UNKNOWN and Review. Retire replaced consumers without fallback or rewriting snapshots. Old prepared requests missing required profile metadata need fresh explicit confirmation; old claimed records remain readable but cannot acquire unprofiled work.
 
-Current main demonstrates qualified compatible-protocol substitution, not native eino-ext
-portability or run-level profile freezing. Cutover must cover both direct and Chat-originated
-execution. Retire the replaced model consumer after callers switch; do not retain a second
-implicit fallback path. GRSAI can be an explicitly qualified route via an appropriate component.
-No historical run/snapshot is silently rewritten.
-Missing new profile metadata on an old prepared request requires fresh explicit confirmation;
-old claimed records remain readable but cannot acquire new model work through an unprofiled
-compatibility path. Actual environment/data changes require separate authorization.
-
-A minimal portability proof uses two real eino-ext component implementations against isolated
-synthetic transports, not two fakes of our own interface. The initial contract-test pair is an
-OpenAI-compatible component and a native Claude component; neither requires live credentials
-or paid calls. The same Planner and title-model consumer code must pass with both, without
-vendor conditionals. Other components may be added only through the same bounded qualification;
-this does not require connecting every provider before delivery.
-
-Pin each selected component module/version and dependency graph compatible with the repository's
-Eino version. Compilation, transport-request counts, counter-presence mapping and scoped
-credential/Knowledge gates must be tested at those exact versions. No dependency upgrade or
-multi-provider runtime success is claimed by this D0.
-
-Primary upstream references checked for this design (not runtime qualification evidence):
-
-- [Eino model interface at v0.9.21](https://github.com/cloudwego/eino/blob/v0.9.21/components/model/interface.go): BaseChatModel and separate tool-binding interfaces.
-- [Eino response metadata](https://github.com/cloudwego/eino/blob/v0.9.21/schema/message.go): optional Usage and token detail fields.
-- [eino-ext component overview](https://github.com/cloudwego/eino-ext): official model implementations.
-- [OpenAI-compatible component](https://github.com/cloudwego/eino-ext/blob/main/components/model/openai/chatmodel.go) and [module](https://github.com/cloudwego/eino-ext/blob/main/components/model/openai/go.mod): component construction and injected HTTP client.
-- [Claude native component](https://github.com/cloudwego/eino-ext/blob/main/components/model/claude/claude.go) and [module](https://github.com/cloudwego/eino-ext/blob/main/components/model/claude/go.mod): separate native adapter/configuration, not a GRSAI requirement.
+New protocol qualification uses actual pinned components and isolated transports to verify wire, transport count, counter presence and scoped authorization. Keep the original frozen qualification and recovery obligations for their original versions; current admission follows §1.2 and the [AI model contracts](../ai/README.md). Do not require the original OpenAI-compatible/Claude pair or former Graph for every new business task. No live call or deployment authority.
 
 ### 6.7 Google Interactions composition increment
 
@@ -671,31 +634,7 @@ machine, retry/recovery platform, schema or historical data conversion is introd
 Real Google calls, real business data (including the synthetic-only Free tier key),
 pricing/budget activation, deployment, merge and user acceptance remain separately authorized.
 
-**Component qualification.** #586 uses official `google.golang.org/genai v1.72.0`
-Interactions; the already reviewed contract excludes replacing it with GenerateContent.
-This is a bounded exception to the selected eino-ext factory implementation wording
-in §6.2: a thin code-owned `model.BaseChatModel` implements Generate over that pinned
-official SDK. It accepts exactly one system and one user text message, no tool binding,
-options, attachments, streaming or server history; Stream rejects without I/O.
-SDK request construction and the current valid response/usage mapping are EXTRACTed
-from #586 into a stateless `integration/googleinteractions` helper with an injected
-HTTP client. That helper owns no business facts, credentials, dispatch claim or retry.
-The shared Eino component uses `GuardedClient.Client`, not the old Manager. The
-composition CI exposed a forbidden cross-adapter import from the old Manager facade;
-the production call-site audit found no `Manager.CompleteText` consumers. RETIRE
-the Manager Google SDK facade and its private transport/fixture hook. Its native
-text entry rejects before handoff while generic organization credential/route
-metadata remains available. Extract still-valid usage/modality qualification tests
-to this current protocol helper. There is no retained titletext consumer or fallback.
-
-**Contract → implementation → injection → consumer.** Deployment title policy and
-organization-only credential → current `ModelProfile`/`OrganizationRouteResolver`
-→ `integration/agent/einomodel.AgentTextModel` → shared governed `Executor`
-→ thin Google component / official SDK → shared guarded transport → existing
-AI invocation and ResourceAIPoint settlement → existing Agent, Review and human Apply.
-Production composition injects the same resolver/ledger/admission as the two already
-qualified components. Tests alone inject a RoundTripper below official URL admission
-to reach loopback; deployment JSON cannot choose that transport.
+**Composition and qualification.** The [approved #586/#588 composition](https://github.com/henryxu1008/shuomi-ai-commerce/blob/3e40d62e651ed5474bcec00452b31abac3e7c58d/docs/architecture/domains/workbench/ai-workbench-chat-business-task.md#67-google-interactions-composition-increment) and [Google title route contract](../ai/product-agent-google-interactions.md) preserve SDK extraction and injection details. Keep official `google.golang.org/genai v1.72.0` Interactions, not GenerateContent. The thin Eino BaseChatModel accepts one system and one user text message; rejects streaming, options, tools, attachments and server history. The stateless helper owns only wire/usage mapping. Use the shared guarded executor, scoped resolver, Invocation/Resource, Agent and Review; no retired Manager/titletext fallback or deployment-selected test transport.
 
 **Frozen protocol and admission.** AdapterKind/APIStyle=`google-interactions`,
 ProviderID=`google`, ModelID=`gemini-3.8-flash`,
