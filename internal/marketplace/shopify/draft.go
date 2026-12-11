@@ -86,62 +86,127 @@ func (p ProductObservation) Valid() bool {
 
 var productGID = regexp.MustCompile(`^gid://shopify/Product/[1-9][0-9]{0,19}$`)
 
-func BuildDraft(input Input, snapshot catalog.ProductSnapshot, inventory asset.ApprovedAssetInventory, currency string) (Draft, error) {
-	if currency == "" || input.Currency != currency || len(input.ImageIDs) > MaxDraftImages || !draftText(snapshot.Title) {
-		return Draft{}, ErrDraft
+type DraftProductCheck struct {
+	PriceCount int                  `json:"priceCount"`
+	Problem    *DraftProductProblem `json:"problem,omitempty"`
+}
+
+type DraftProductProblem struct {
+	Field   string `json:"field"`
+	Variant int    `json:"variant,omitempty"` // One-based when the issue belongs to a variant.
+	Option  string `json:"option,omitempty"`
+}
+
+// InspectDraftProduct reports what is required from the exact same snapshot
+// that BuildDraft validates. Prices are entered for the selected store.
+func InspectDraftProduct(snapshot catalog.ProductSnapshot) DraftProductCheck {
+	variants := draftVariants(snapshot)
+	_, problem := buildDraftProduct(snapshot, variants)
+	return DraftProductCheck{PriceCount: len(variants), Problem: problem}
+}
+
+func (check DraftProductCheck) AcceptsPrices(prices []string) bool {
+	return check.Problem == nil && validDraftPrices(prices, check.PriceCount)
+}
+
+func validDraftPrices(prices []string, count int) bool {
+	return count > 0 && len(prices) == count && !slices.ContainsFunc(prices, func(price string) bool {
+		return !pricePattern.MatchString(price)
+	})
+}
+
+func draftVariants(snapshot catalog.ProductSnapshot) []catalog.Variant {
+	if len(snapshot.Variants) == 0 {
+		return []catalog.Variant{{}}
 	}
-	variants := snapshot.Variants
-	if len(variants) == 0 {
-		variants = []catalog.Variant{{}}
+	return snapshot.Variants
+}
+
+func buildDraftProduct(snapshot catalog.ProductSnapshot, variants []catalog.Variant) (Draft, *DraftProductProblem) {
+	if !draftText(snapshot.Title) {
+		return Draft{}, &DraftProductProblem{Field: "title"}
 	}
-	if len(variants) != len(input.Prices) || len(variants) > 30 || len(variants[0].Attributes) > 3 {
-		return Draft{}, ErrDraft
+	if len(variants) > 30 {
+		return Draft{}, &DraftProductProblem{Field: "variantCount"}
 	}
-	if len(input.VariantImageIDs) != 0 && len(input.VariantImageIDs) != len(variants) {
-		return Draft{}, ErrDraft
+	if len(variants[0].Attributes) > 3 {
+		return Draft{}, &DraftProductProblem{Field: "optionCount"}
 	}
-	result := Draft{Title: snapshot.Title, Currency: currency}
+	result := Draft{Title: snapshot.Title}
 	for _, attribute := range variants[0].Attributes {
 		if !draftText(attribute.Name) || slices.ContainsFunc(result.Options, func(option DraftOption) bool { return strings.EqualFold(option.Name, attribute.Name) }) {
-			return Draft{}, ErrDraft
+			return Draft{}, &DraftProductProblem{Field: "optionName", Variant: 1}
 		}
 		result.Options = append(result.Options, DraftOption{Name: attribute.Name})
 	}
 	seen := make(map[string]bool, len(variants))
 	for i, variant := range variants {
-		if !pricePattern.MatchString(input.Prices[i]) || len(variant.Attributes) != len(result.Options) ||
-			variant.SKU != "" && (!draftText(variant.SKU) || utf8.RuneCountInString(variant.SKU) > 128) {
-			return Draft{}, ErrDraft
+		if variant.SKU != "" && (!draftText(variant.SKU) || utf8.RuneCountInString(variant.SKU) > 128) {
+			return Draft{}, &DraftProductProblem{Field: "sku", Variant: i + 1}
 		}
 		optionValues := make([]string, len(result.Options))
 		for _, attribute := range variant.Attributes {
 			position := slices.IndexFunc(result.Options, func(option DraftOption) bool { return option.Name == attribute.Name })
-			if position < 0 || optionValues[position] != "" || !draftText(attribute.Value) {
-				return Draft{}, ErrDraft
+			if position < 0 || optionValues[position] != "" {
+				return Draft{}, &DraftProductProblem{Field: "variantOptions", Variant: i + 1}
+			}
+			if attribute.Value == "" {
+				return Draft{}, &DraftProductProblem{Field: "variantOptionMissing", Variant: i + 1, Option: attribute.Name}
+			}
+			if !draftText(attribute.Value) {
+				return Draft{}, &DraftProductProblem{Field: "variantOptionValue", Variant: i + 1, Option: attribute.Name}
 			}
 			optionValues[position] = attribute.Value
 			for _, value := range result.Options[position].Values {
 				if value != attribute.Value && strings.EqualFold(value, attribute.Value) {
-					return Draft{}, ErrDraft
+					return Draft{}, &DraftProductProblem{Field: "variantOptionValue", Variant: i + 1, Option: attribute.Name}
 				}
 			}
 			if !slices.Contains(result.Options[position].Values, attribute.Value) {
 				result.Options[position].Values = append(result.Options[position].Values, attribute.Value)
 			}
 		}
+		if missing := slices.Index(optionValues, ""); missing >= 0 {
+			return Draft{}, &DraftProductProblem{Field: "variantOptionMissing", Variant: i + 1, Option: result.Options[missing].Name}
+		}
 		key := strings.Join(optionValues, "\x00")
 		if seen[key] {
-			return Draft{}, ErrDraft
+			return Draft{}, &DraftProductProblem{Field: "duplicateVariant", Variant: i + 1}
 		}
 		seen[key] = true
-		item := DraftVariant{SKU: variant.SKU, Price: input.Prices[i], Values: optionValues}
+		result.Variants = append(result.Variants, DraftVariant{SKU: variant.SKU, Values: optionValues})
+	}
+	if plain := snapshot.PlainDescription(); plain != "" {
+		result.DescriptionHTML = "<p>" + html.EscapeString(plain) + "</p>"
+		if description.Validate(result.DescriptionHTML, description.HTML, []string{}) != nil {
+			return Draft{}, &DraftProductProblem{Field: "description"}
+		}
+	}
+	return result, nil
+}
+
+func BuildDraft(input Input, snapshot catalog.ProductSnapshot, inventory asset.ApprovedAssetInventory, currency string) (Draft, error) {
+	if currency == "" || input.Currency != currency || len(input.ImageIDs) > MaxDraftImages {
+		return Draft{}, ErrDraft
+	}
+	variants := draftVariants(snapshot)
+	if !validDraftPrices(input.Prices, len(variants)) || len(input.VariantImageIDs) != 0 && len(input.VariantImageIDs) != len(variants) {
+		return Draft{}, ErrDraft
+	}
+	result, problem := buildDraftProduct(snapshot, variants)
+	if problem != nil {
+		return Draft{}, ErrDraft
+	}
+	result.Currency = currency
+	for i := range result.Variants {
+		result.Variants[i].Price = input.Prices[i]
 		if len(input.VariantImageIDs) > 0 && input.VariantImageIDs[i] != "" {
-			item.ImageIndex = slices.Index(input.ImageIDs, input.VariantImageIDs[i]) + 1
-			if item.ImageIndex == 0 {
+			index := slices.Index(input.ImageIDs, input.VariantImageIDs[i]) + 1
+			if index == 0 {
 				return Draft{}, ErrDraft
 			}
+			result.Variants[i].ImageIndex = index
 		}
-		result.Variants = append(result.Variants, item)
 	}
 	var included []string
 	for _, id := range input.ImageIDs {
@@ -151,12 +216,6 @@ func BuildDraft(input Input, snapshot catalog.ProductSnapshot, inventory asset.A
 		}
 		included = append(included, inventory.Assets[index].URL)
 		result.Images = append(result.Images, DraftImage{URL: inventory.Assets[index].URL})
-	}
-	if plain := snapshot.PlainDescription(); plain != "" {
-		result.DescriptionHTML = "<p>" + html.EscapeString(plain) + "</p>"
-		if description.Validate(result.DescriptionHTML, description.HTML, []string{}) != nil {
-			return Draft{}, ErrDraft
-		}
 	}
 	return result, nil
 }

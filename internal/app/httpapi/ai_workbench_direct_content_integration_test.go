@@ -102,6 +102,11 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	var ordinary struct{ Conversation aiworkbench.Conversation }
 	require.NoError(t, json.Unmarshal(raw, &ordinary))
 	require.NotEmpty(t, ordinary.Conversation.ID)
+	if titleListing != nil && strings.Contains(t.Name(), "/two-variant-draft/") {
+		corrected := titleListing.correctMissingVariantOption(t, server, selected.Subject.ID)
+		selected.Subject.CatalogVersion = strconv.FormatUint(corrected.Source.Version, 10)
+		selected.Subject.PublicationID = corrected.Source.PublicationID
+	}
 
 	selected.Parameters = exact.WithoutExecutionConstraints()
 	message := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, PrepareProductContent: count == 0}
@@ -546,7 +551,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			if titleListing != nil {
 				require.NotEqual(t, source.Original.Snapshot.Title, adopted.Title)
 				titleListing.checkRevokedRead(t, server, ordinary.Conversation.ID)
-				titleListing.publishAndReopen(t, server, ordinary.Conversation.ID, selected.Subject.ID, *adopted)
+				titleListing.saveAndReopen(t, server, ordinary.Conversation.ID, selected.Subject.ID, *adopted)
 			}
 			require.Equal(t, before, calls.Load())
 		})

@@ -46,3 +46,25 @@ func TestBuildDraftBindsVariantToFrozenApprovedGalleryOrder(t *testing.T) {
 	_, err = BuildDraft(input, product, inventory, "USD")
 	require.ErrorIs(t, err, ErrDraft)
 }
+
+func TestInspectDraftProductUsesCurrentProductRequirements(t *testing.T) {
+	product := catalog.ProductSnapshot{Title: "Travel mug", Variants: []catalog.Variant{
+		{SKU: "black-m", Attributes: []catalog.Attribute{{Name: "Color", Value: "Black"}, {Name: "Size", Value: "M"}}},
+		{SKU: "white-m", Attributes: []catalog.Attribute{{Name: "Color", Value: "White"}}},
+	}}
+	check := InspectDraftProduct(product)
+	require.Equal(t, 2, check.PriceCount)
+	require.Equal(t, &DraftProductProblem{Field: "variantOptionMissing", Variant: 2, Option: "Size"}, check.Problem)
+	input := Input{Currency: "USD", Prices: []string{"12.50", "13.50"}}
+	_, err := BuildDraft(input, product, asset.ApprovedAssetInventory{}, "USD")
+	require.ErrorIs(t, err, ErrDraft)
+	product.Variants[1].Attributes = append(product.Variants[1].Attributes, catalog.Attribute{Name: "Size", Value: "M"})
+	require.Nil(t, InspectDraftProduct(product).Problem)
+	_, err = BuildDraft(input, product, asset.ApprovedAssetInventory{}, "USD")
+	require.NoError(t, err)
+
+	other := catalog.ProductSnapshot{Title: "Hand coffee grinder"}
+	require.Equal(t, DraftProductCheck{PriceCount: 1}, InspectDraftProduct(other))
+	_, err = BuildDraft(Input{Currency: "USD", Prices: []string{"25"}}, other, asset.ApprovedAssetInventory{}, "USD")
+	require.NoError(t, err)
+}

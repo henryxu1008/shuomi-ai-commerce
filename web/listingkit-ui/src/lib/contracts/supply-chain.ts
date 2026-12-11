@@ -120,9 +120,17 @@ const shopifyMerchantSchema = officialMerchantSchema.extend({
  application_type: z.literal(""),
  shopify: z.strictObject({shopKey: collectionID, currency: shopifyCurrency}),
 });
+export const shopifyDraftProductCheck = z.strictObject({
+ priceCount: z.number().int().positive(),
+ problem: z.discriminatedUnion("field", [
+  z.strictObject({field:z.enum(["title", "description", "variantCount", "optionCount"])}),
+  z.strictObject({field:z.enum(["optionName", "sku", "variantOptions", "duplicateVariant"]), variant:z.number().int().positive()}),
+  z.strictObject({field:z.enum(["variantOptionMissing", "variantOptionValue"]), variant:z.number().int().positive(), option:z.string().min(1)}),
+ ]).optional(),
+});
 export const shopifyRulesResponseSchema = z.object({
  merchant: shopifyMerchantSchema,
- shopify: z.strictObject({currency: shopifyCurrency, priorRevision: z.number().int().positive().optional()}),
+ shopify: z.strictObject({currency: shopifyCurrency, priorRevision: z.number().int().positive().optional(), productCheck:shopifyDraftProductCheck}),
 }).refine(v => v.merchant.shopify.currency === v.shopify.currency);
 const shopifyTargetRecordSchema = sheinTargetRecordBase.omit({merchant:true,input:true,result:true}).extend({
  merchant: shopifyMerchantSchema, input: shopifyTargetInputSchema, shopify: shopifyDraft,

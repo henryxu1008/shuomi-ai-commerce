@@ -33,6 +33,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/stretchr/testify/require"
@@ -47,6 +48,13 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	t.Run("0", func(t *testing.T) {
 		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 	})
+	for _, fixture := range []string{"two-variant-draft", "grinder-draft"} {
+		t.Run(fixture, func(t *testing.T) {
+			t.Run("0", func(t *testing.T) {
+				testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+			})
+		})
+	}
 }
 
 func isTitleToShopifyFixture(t *testing.T) bool {
@@ -163,9 +171,15 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
 	all := listinghttp.ListingRoutes(f.listing, (productReviewCapabilityBinder{}).Bind)
 	var selected []httproute.Descriptor
+	for _, route := range collectionhttp.Routes(f.collections, (productReviewCapabilityBinder{}).Bind) {
+		if route.Path == collectionhttp.BasePath+"/commands" {
+			selected = append(selected, route)
+		}
+	}
 	for _, r := range all {
 		if r.Path == listinghttp.ListingBasePath+"/upload-plans/:plan_id/preview" ||
-			r.Path == listinghttp.ListingBasePath+"/shopify-channel/preview" {
+			r.Path == listinghttp.ListingBasePath+"/shopify-channel/preview" ||
+			r.Path == listinghttp.ListingBasePath+"/target-rules" || r.Path == listinghttp.ListingBasePath+"/sources/:source_id/targets/:store_id" {
 			selected = append(selected, r)
 		}
 	}
@@ -229,7 +243,55 @@ func (f *titleToShopifyFixture) checkRevokedRead(t *testing.T, server *httptest.
 	}
 }
 
-func (f *titleToShopifyFixture) publishAndReopen(t *testing.T, server *httptest.Server, conversation, item string, adopted listingapp.AdoptedSourceContent) {
+func (f *titleToShopifyFixture) correctMissingVariantOption(t *testing.T, server *httptest.Server, item string) collection.Item {
+	t.Helper()
+	incomplete, err := f.collections.ReadItem(f.ctx, item)
+	require.NoError(t, err)
+	batch, err := f.collections.ReadBatch(f.ctx, incomplete.Item.BatchID)
+	require.NoError(t, err)
+	transfer, err := f.listing.Preparations.Transfer(f.ctx, uuid.NewString(), preparation.TransferInput{
+		BatchID: batch.ID, ExpectedRevision: batch.Revision, ItemIDs: []string{item},
+	})
+	require.NoError(t, err)
+	sources, err := f.listing.Preparations.ListSources(f.ctx, transfer.Preparation.ID, preparation.Query{Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, sources.Items, 1)
+	input := record.TargetInput{SourceID: sources.Items[0].ID, StoreID: f.shop.binding.StoreID,
+		EffectiveVersion: incomplete.Item.Source.Version, Shopify: &shopify.Input{Prices: []string{}}}
+	response := titleListingHTTP(t, server, http.MethodPost, listinghttp.ListingBasePath+"/target-rules", "", input, http.StatusOK)
+	var rules listingapp.TargetRules
+	require.NoError(t, json.Unmarshal(response, &rules))
+	require.NotNil(t, rules.Shopify)
+	require.Equal(t, shopify.DraftProductCheck{PriceCount: 2,
+		Problem: &shopify.DraftProductProblem{Field: "variantOptionMissing", Variant: 2, Option: "size"}}, rules.Shopify.ProductCheck)
+	require.Zero(t, f.shop.drafts)
+
+	product := collection.OwnProduct{Title: incomplete.Product.Title, Description: incomplete.Product.Description,
+		Images: []string{incomplete.Product.Images[0].URL}}
+	for _, variant := range incomplete.Product.Variants {
+		attributes := make(map[string]string, len(variant.Attributes))
+		for _, attribute := range variant.Attributes {
+			attributes[attribute.Name] = attribute.Value
+		}
+		if variant.SKU == "white-m" {
+			attributes["size"] = "M"
+		}
+		product.Variants = append(product.Variants, collection.OwnVariant{
+			SourceID: variant.SourceID, SKU: variant.SKU, Title: variant.Title, Currency: "CNY", Attributes: attributes,
+		})
+	}
+	titleListingHTTP(t, server, http.MethodPost, collectionhttp.BasePath+"/commands", uuid.NewString(), collection.Mutation{
+		Action: "revise_product", ItemID: item, ExpectedRevision: incomplete.Item.Revision,
+		ExpectedSourceVersion: incomplete.Item.Source.Version, ExpectedPublicationID: incomplete.Item.Source.PublicationID,
+		Product: &product,
+	}, http.StatusOK)
+	updated, err := f.collections.ReadItem(f.ctx, item)
+	require.NoError(t, err)
+	require.Equal(t, incomplete.Item.Source.Version+1, updated.Item.Source.Version)
+	return updated.Item
+}
+
+func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Server, conversation, item string, adopted listingapp.AdoptedSourceContent) {
 	t.Helper()
 	source := titleListingSourceMessage(t, server, conversation, item)
 	path := workbenchChatBase + "/" + conversation + "/listing/messages/" + source.ID
@@ -249,9 +311,32 @@ func (f *titleToShopifyFixture) publishAndReopen(t *testing.T, server *httptest.
 	transfer := preparation.TransferInput{BatchID: batch.ID, ExpectedRevision: batch.Revision, ItemIDs: []string{item}}
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/transfer", uuid.NewString(), transfer, http.StatusOK), &transferred))
 	require.NotEmpty(t, transferred.SourceID)
-	price := shopify.Input{Currency: "USD", Prices: []string{"12.50", "13.50"}}
-	target := record.TargetInput{SourceID: transferred.SourceID, StoreID: bind.StoreID, EffectiveVersion: adopted.Version, ApplyReceiptID: adopted.ApplyReceiptID, Shopify: &price}
-	call(http.MethodPost, path+"/target", uuid.NewString(), target, http.StatusOK)
+	wantSKUs := []string{"black-m", "white-m"}
+	prices := []string{"12.50", "13.50"}
+	if strings.Contains(t.Name(), "/grinder-draft/") {
+		wantSKUs, prices = []string{"coffee-grinder"}, []string{"25.00"}
+	}
+	rulesInput := record.TargetInput{SourceID: transferred.SourceID, StoreID: bind.StoreID, EffectiveVersion: adopted.Version, ApplyReceiptID: adopted.ApplyReceiptID, Shopify: &shopify.Input{Prices: []string{}}}
+	rulesPath := listinghttp.ListingBasePath + "/target-rules"
+	rawRules := call(http.MethodPost, rulesPath, "", rulesInput, http.StatusOK)
+	var rules listingapp.TargetRules
+	require.NoError(t, json.Unmarshal(rawRules, &rules))
+	require.NotNil(t, rules.Shopify)
+	require.Equal(t, "USD", rules.Shopify.Currency)
+	require.Equal(t, shopify.DraftProductCheck{PriceCount: len(wantSKUs)}, rules.Shopify.ProductCheck)
+	price := shopify.Input{Currency: rules.Shopify.Currency, Prices: append(append([]string{}, prices[:len(prices)-1]...), "")}
+	target := rulesInput
+	target.Shopify = &price
+	call(http.MethodPost, path+"/target", uuid.NewString(), target, http.StatusBadRequest)
+	require.Zero(t, f.shop.drafts)
+	var pending messageListingView
+	beforeTarget := call(http.MethodGet, path, "", nil, http.StatusOK)
+	require.NoError(t, json.Unmarshal(beforeTarget, &pending))
+	require.NotContains(t, pending.Stages, aiworkbench.MessageListingTarget)
+	price.Prices[len(prices)-1] = prices[len(prices)-1]
+	var savedTarget messageListingView
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/target", uuid.NewString(), target, http.StatusOK), &savedTarget))
+	require.NotEmpty(t, savedTarget.TargetID)
 	plan := preparation.UploadPlanInput{PreparationID: transferred.PreparationID, ExpectedRevision: 1, StoreID: bind.StoreID,
 		SourceIDs: []string{transferred.SourceID}, Rule: "standard", PublicationMode: "platform_draft"}
 	var prepared messageListingView
@@ -277,11 +362,37 @@ func (f *titleToShopifyFixture) publishAndReopen(t *testing.T, server *httptest.
 	require.Equal(t, preparation.ItemSucceeded, processed.Status, processed.Note)
 	require.Equal(t, 1, f.shop.drafts)
 	require.Equal(t, adopted.Title, f.shop.observedDraft.Title)
-	require.Len(t, f.shop.observedDraft.Variants, 2)
-	require.Equal(t, "black-m", f.shop.observedDraft.Variants[0].SKU)
-	require.Equal(t, "white-m", f.shop.observedDraft.Variants[1].SKU)
-	require.Equal(t, price.Prices[0], f.shop.observedDraft.Variants[0].Price)
-	require.Equal(t, price.Prices[1], f.shop.observedDraft.Variants[1].Price)
+	require.Len(t, f.shop.observedDraft.Variants, len(wantSKUs))
+	for index, variant := range f.shop.observedDraft.Variants {
+		require.Equal(t, wantSKUs[index], variant.SKU)
+		require.Equal(t, prices[index], variant.Price)
+	}
+	if strings.Contains(t.Name(), "-draft/0/") {
+		var first, reopened messageListingView
+		require.NoError(t, json.Unmarshal(call(http.MethodGet, path, "", nil, http.StatusOK), &first))
+		require.NotNil(t, first.Draft)
+		require.NotNil(t, first.Draft.Shopify)
+		require.Equal(t, "DRAFT", first.Draft.Shopify.Status)
+		require.Equal(t, processed.ResultReference, first.Draft.ReceiptID)
+		require.Equal(t, "gid://shopify/Product/55", first.Draft.Shopify.ID)
+		messageAfterRefresh := titleListingSourceMessage(t, server, conversation, item)
+		require.Equal(t, source.ID, messageAfterRefresh.ID)
+		require.True(t, messageAfterRefresh.ListingBound)
+		require.NoError(t, json.Unmarshal(call(http.MethodGet, path, "", nil, http.StatusOK), &reopened))
+		require.Equal(t, first, reopened)
+		var storedTarget record.TargetRecord
+		targetPath := listinghttp.ListingBasePath + "/sources/" + reopened.SourceID + "/targets/" + reopened.StoreID
+		rawTarget := call(http.MethodGet, targetPath, "", nil, http.StatusOK)
+		require.NoError(t, json.Unmarshal(rawTarget, &storedTarget))
+		require.Equal(t, reopened.TargetID, storedTarget.ID)
+		require.Equal(t, adopted.Version, storedTarget.EffectiveVersion)
+		require.Equal(t, adopted.ApplyReceiptID, storedTarget.ApplyReceiptID)
+		require.Equal(t, adopted.Title, storedTarget.Shopify.Title)
+		require.Equal(t, f.shop.observedDraft.Variants, storedTarget.Shopify.Variants)
+		require.Equal(t, []int{1, 0, 0}, []int{f.shop.drafts, f.shop.activates, f.shop.publishes})
+		require.Nil(t, reopened.Channel)
+		return
+	}
 	confirmation := listingapp.ShopifyChannelInput{SourceID: transferred.SourceID, StoreID: bind.StoreID, ReceiptID: processed.ResultReference}
 	var channelPreview listingapp.ShopifyChannelPreview
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", confirmation, http.StatusOK), &channelPreview))

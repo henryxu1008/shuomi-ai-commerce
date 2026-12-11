@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
@@ -385,6 +386,17 @@ func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Contex
 		if in.Shopify == nil || view.SourceID == "" || view.Draft != nil || view.PlanID != "" ||
 			in.SourceID != view.SourceID || in.StoreID != view.StoreID || in.EffectiveVersion != selection.ItemVersion {
 			return aiworkbench.ErrProposalStale
+		}
+		// Reject incomplete product and pricing data before reserving the
+		// message's save key, so corrections can be made in the same message.
+		query := *in
+		query.Shopify = &shopify.Input{}
+		rules, err := supply.QueryRules(ctx, query)
+		if err != nil {
+			return err
+		}
+		if rules.Shopify == nil || in.Shopify.Currency != rules.Shopify.Currency || !rules.Shopify.ProductCheck.AcceptsPrices(in.Shopify.Prices) {
+			return aiworkbench.ErrInvalid
 		}
 	case *preparation.UploadPlanInput:
 		if in.Validate() != nil || view.SourceID == "" || view.Draft != nil || in.PreparationID != view.PreparationID || in.StoreID != view.StoreID ||

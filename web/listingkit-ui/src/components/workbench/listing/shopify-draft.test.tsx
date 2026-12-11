@@ -142,7 +142,7 @@ it("shows the current permission error and keeps the original request available"
 it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopify prices at target revision %s using existing adoption %s", async (priorRevision, useAdopted) => {
  const adopted = useAdopted ? {version:"2",applyReceiptId:"33333333-3333-4333-8333-333333333333",title:"Reviewed English travel pouch"} : undefined;
  vi.mocked(shopifySupplyRules).mockImplementation(async () => ({
-  merchant: {store_id: storeId}, shopify: {currency: "USD", priorRevision},
+  merchant: {store_id: storeId}, shopify: {currency: "USD", priorRevision, productCheck:{priceCount:1}},
  }) as Awaited<ReturnType<typeof shopifySupplyRules>>);
  vi.mocked(supplyInventory).mockResolvedValue({
   scope: {tenant_id: "org", product_key: "fixture", target_platform: "product", source_snapshot_version: adopted?.version ?? "1"},
@@ -163,7 +163,10 @@ it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopif
  render(<ShopifyDraftEditor scope={{organizationId: "org", userId: "user"}} source={source}
   storeId={storeId} storeName="Fixture shop" command={command} disabled={false}/>);
  expect(screen.getByRole("heading",{name:adopted?.title ?? "Test travel pouch"})).toBeInTheDocument();
+ expect(await screen.findByText("请补充售价（USD）：SAMPLE。")).toBeInTheDocument();
+ expect(screen.getByRole("button", {name: "保存待上传资料"})).toBeDisabled();
  fireEvent.change(await screen.findByRole("textbox", {name: "SAMPLE"}), {target: {value: "12.50"}});
+ expect(screen.queryByText("请补充售价（USD）：SAMPLE。")).toBeNull();
  fireEvent.click(screen.getByRole("button", {name: "保存待上传资料"}));
  expect(execute).toHaveBeenCalledExactlyOnceWith("save-target", {
   sourceId, storeId, expectedRevision: priorRevision ?? 0, effectiveVersion: adopted?.version ?? "1",
@@ -183,7 +186,7 @@ it("shows the Shopify admin link after verifying the product", async () => {
 
 it("saves twelve selected images in order and assigns the twelfth to a variant", async () => {
  vi.mocked(shopifySupplyRules).mockResolvedValue({
-  merchant: {store_id: storeId}, shopify: {currency: "USD"},
+  merchant: {store_id: storeId}, shopify: {currency: "USD", productCheck:{priceCount:1}},
  } as Awaited<ReturnType<typeof shopifySupplyRules>>);
  const images = Array.from({length: 13}, (_, index) => ({
   id: `fixture-${index + 1}`, role: "gallery" as const, url: `https://fixture-images.test/${index + 1}.png`,
@@ -204,7 +207,10 @@ it("saves twelve selected images in order and assigns the twelfth to a variant",
  await screen.findByRole("checkbox", {name: "选择图片 12"});
  for (let index = 1; index <= 12; index++) fireEvent.click(screen.getByRole("checkbox", {name: `选择图片 ${index}`}));
  expect(screen.getByRole("checkbox", {name: "选择图片 13"})).toBeDisabled();
+ expect(await screen.findByText("请补充售价（USD）：SAMPLE。")).toBeInTheDocument();
+ expect(screen.getByRole("button", {name: "保存待上传资料"})).toBeDisabled();
  fireEvent.change(await screen.findByRole("textbox", {name: "SAMPLE"}), {target: {value: "12.50"}});
+ expect(screen.queryByText("请补充售价（USD）：SAMPLE。")).toBeNull();
  fireEvent.change(screen.getByRole("combobox", {name: "SAMPLE"}), {target: {value: "fixture-12"}});
  fireEvent.click(screen.getByRole("button", {name: "保存待上传资料"}));
  expect(execute).toHaveBeenCalledExactlyOnceWith("save-target", {
@@ -277,7 +283,7 @@ it("adopts a saved upload and refreshes the same version before selecting it for
  vi.mocked(supplyInventory).mockResolvedValueOnce({scope:inventoryScope,assets:[]}).mockResolvedValue({
   scope:inventoryScope, assets:[{id:"approved-ink",role:"gallery",url:source.images[0].url}],
  });
- vi.mocked(shopifySupplyRules).mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD"}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ vi.mocked(shopifySupplyRules).mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD",productCheck:{priceCount:1}}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
  const execute = vi.fn<ListingCommandState["execute"]>();
  const command:ListingCommandState = {execute,busy:false,error:null,foreign:false,ready:true,pending:null,verify:vi.fn(),retry:vi.fn()};
  render(<ShopifyDraftEditor scope={mediaScope} source={source} storeId={storeId} storeName="开发店" command={command} disabled={false}/>);
@@ -304,7 +310,7 @@ it("reloads the same product version when the general recovery confirms adoption
  vi.mocked(supplyInventory).mockResolvedValueOnce({scope,assets:[]}).mockResolvedValueOnce({
   scope,assets:[{id:"confirmed",role:"gallery",url:"https://fixture-images.test/confirmed.png"}],
  });
- vi.mocked(shopifySupplyRules).mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD"}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ vi.mocked(shopifySupplyRules).mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD",productCheck:{priceCount:1}}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
  const command:ListingCommandState={execute:vi.fn(),busy:false,error:null,foreign:false,ready:true,pending:null,verify:vi.fn(),retry:vi.fn()};
  const editor=(inventoryRevision:number)=><ShopifyDraftEditor scope={mediaScope} source={source}
   storeId={storeId} storeName="开发店" command={command} disabled={false} inventoryRevision={inventoryRevision}/>;
@@ -317,5 +323,30 @@ it("reloads the same product version when the general recovery confirms adoption
  expect(supplyInventory).toHaveBeenLastCalledWith(mediaScope,{
   itemId:sourceId,originalPublicationId:sourceId,originalSnapshotVersion:"1",effectiveCatalogVersion:"1",targetPlatform:"product",
  },expect.any(AbortSignal));
+ expect(command.execute).not.toHaveBeenCalled();
+});
+
+
+it("shows the missing option from the authorized product instead of asking for generic product facts", async () => {
+ const source: SupplySourceDetail = {
+  source: {
+   id: sourceId, preparationId: sourceId, collectionItemId: sourceId, collectionRevision: 1,
+   source: {productKey: "fixture", publicationId: sourceId, version: "1", kind: "own"},
+  },
+  product: {title: "Travel mug", variants: [{sku: "black-m"}, {sku: "white-m"}]},
+  images: [],
+ };
+ vi.mocked(shopifySupplyRules).mockResolvedValue({
+  merchant: {store_id: storeId},
+  shopify: {currency:"USD", productCheck:{priceCount:2,problem:{field:"variantOptionMissing",variant:2,option:"Size"}}},
+ } as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ vi.mocked(supplyInventory).mockResolvedValue({
+  scope: {tenant_id:"org",product_key:"fixture",target_platform:"product",source_snapshot_version:"1"}, assets:[],
+ });
+ const command = {execute:vi.fn<ListingCommandState["execute"]>(),busy:false};
+ render(<ShopifyDraftEditor scope={{organizationId:"org",userId:"user"}} source={source}
+  storeId={storeId} storeName="Fixture shop" command={command} disabled={false}/>);
+ expect(await screen.findByText("white-m：请补充「Size」。")).toBeInTheDocument();
+ expect(screen.getByRole("button",{name:"保存待上传资料"})).toBeDisabled();
  expect(command.execute).not.toHaveBeenCalled();
 });
