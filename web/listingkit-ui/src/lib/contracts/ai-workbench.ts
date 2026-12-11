@@ -67,7 +67,12 @@ export type AITextFailureFeedback = z.infer<typeof textFailureFeedback>;
 const estimatedUsage = z.object({tokens: z.number().int().nonnegative(), chargedMicropoints: micropoints});
 export type EstimatedUsage = z.infer<typeof estimatedUsage>;
 
+const protectedTaskFields = new Set([
+  "id","kind","createdAt","title","goalSummary","conversationId","proposalId","projectionAvailable",
+  "canStart","canReconcile","canResume","canReview","productDetailsAvailable","historyUnavailable",
+]);
 const task = z.object({
+  historyUnavailable:z.literal(true).optional(),
   estimatedUsage: estimatedUsage.optional(),
   failureFeedback: textFailureFeedback.optional(),
  selectedStoreName:z.string().max(512).optional(),
@@ -90,6 +95,15 @@ const task = z.object({
   usageStatus: z.string().optional(), reviewId: z.string().optional(), reviewState: z.string().optional(),
   knowledge: productKnowledgeSchema.optional(),
 }).superRefine((value,context)=>{
+ if(value.historyUnavailable){
+  if(value.kind!=="product.content.localize" || value.title!=="相关商品当前不可访问" ||
+    value.goalSummary!=="" || value.conversationId!=="" || value.proposalId!=="" ||
+    value.projectionAvailable || value.canStart || value.canReconcile || value.canResume ||
+    value.canReview || value.productDetailsAvailable || Object.keys(value).some(key=>!protectedTaskFields.has(key))){
+   context.addIssue({code:"custom",path:["historyUnavailable"],message:"Invalid protected task placeholder"});
+  }
+  return;
+ }
  if(value.chatOrigin && (value.kind==="product.image.delivery" || value.scheduleId || value.scheduledOccurrenceId ||
    !isAcquisitionUUID(value.conversationId) || !isAcquisitionUUID(value.proposalId))) {
   context.addIssue({code:"custom",path:["chatOrigin"],message:"Confirmed Chat source required"});

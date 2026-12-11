@@ -123,6 +123,21 @@ it("uses the exact source message and cursor only on the task detail link", asyn
   expect(original).toHaveAttribute("href",`/workbench/ai/chat/${task.conversationId}?sourceMessage=${messageId}&beforeSource=27`);
   expect(screen.queryByRole("link",{name:"查看原对话"})).toBeNull();
 });
+it("keeps another task visible and shows no action for a protected history record", async () => {
+  calls.context.aiWorkbenchAvailable = true;
+  const hidden = {...task,id:"550e8400-e29b-41d4-a716-446655440009",title:"相关商品当前不可访问",
+    kind:"product.content.localize",goalSummary:"",conversationId:"",proposalId:"",reviewId:undefined,reviewState:undefined,
+    state:undefined,historyUnavailable:true,projectionAvailable:false,productDetailsAvailable:false,productKey:undefined};
+  calls.tasks.mockImplementation(({route})=>Promise.resolve(route==="task-read"?{task:hidden}:{tasks:[task,hidden],next:""}));
+  render(tree());
+  const entry=await screen.findByRole("button",{name:/相关商品当前不可访问.*查看详情/});
+  expect(screen.getByRole("button",{name:/蓝色水杯标题优化.*审核结果/})).toBeVisible();
+  fireEvent.click(entry);
+  const detail=within(screen.getByRole("region",{name:"任务详情"}));
+  expect(await detail.findByRole("heading",{name:"相关商品当前不可访问"})).toBeVisible();
+  expect(detail.queryByRole("link",{name:/查看原(对话|消息)/})).toBeNull();
+  expect(detail.queryByRole("button",{name:/接受|继续|启动/})).toBeNull();
+});
 it("does not advertise approval for a completed or unprojectable task or a read-only reviewer", async () => {
   calls.context.aiWorkbenchAvailable = true;
   calls.context.permissions = ["listingkit.admin.read"];
