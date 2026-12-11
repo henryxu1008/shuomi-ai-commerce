@@ -129,6 +129,13 @@ func FreezePlatformPrices(in PlatformPricesInput, revision string, previous *Pla
 				p.ServiceType != "standard-sync" || p.Image != nil || p.UsageVersion != aicapability.ReferenceTextTotalsV1 {
 				return out, ErrInvalid
 			}
+		} else if p.Channel == aicapability.BailianProductVisionChannel {
+			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "qwen" ||
+				p.Model != aicapability.BailianProductVisionModel || p.Region != credential.BailianResponsesRegion || p.Currency != "CNY" ||
+				p.ServiceType != "standard-sync" || p.Image != nil || p.UsageVersion != "openai-text-v1" ||
+				!aicapability.ValidBailianProductVisionRates(p.Rates) {
+				return out, ErrInvalid
+			}
 		} else if p.Channel == credential.BailianResponsesChannel {
 			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "qwen" ||
 				p.Model != credential.BailianResponsesModel || p.Region != credential.BailianResponsesRegion || p.Currency != "CNY" ||

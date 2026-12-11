@@ -259,6 +259,12 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 		}
 	case AdapterOpenAICompatible:
+		if policy.Profile.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy &&
+			(r.current == nil || owner != credential.PlatformOwner || credential.BailianResponsesBaseURL(m.BaseURL) != m.BaseURL ||
+				m.Provider != credential.BailianResponsesProvider || m.Channel != credential.BailianResponsesChannel ||
+				m.Region != credential.BailianResponsesRegion || !ValidRouteProfile(policy.Profile, input.Operation)) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
 	case AdapterQwenCompatible:
 	case AdapterClaudeNative:
 	case AdapterGoogleGenerateContent:
@@ -419,6 +425,9 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 	if p.AdapterKind == aicapability.GRSaiProductVisionAdapter || p.AdapterPolicyVersion == aicapability.GRSaiProductVisionPolicy {
 		return operation == aicapability.OperationProductImagePlanning && (p.ProductImageTrialProfile() || p.GRSaiPublicProductImageProfile())
 	}
+	if p.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy {
+		return operation == aicapability.OperationProductImagePlanning && credential.IsRegisteredConnection(p.ConnectionID) && p.BailianProductVisionShape()
+	}
 	if operation == aicapability.OperationProductImagePlanning {
 		return p.ProductImagePlanningProfileShape()
 	}
@@ -480,6 +489,9 @@ func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Opera
 	}
 	if p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy && (!credential.IsRegisteredConnection(p.ConnectionID) ||
 		p.OfficialTariff.Channel != credential.CompatibleOpenAIChannel || !p.OfficialTariff.IsReferenceEstimate()) {
+		return false
+	}
+	if p.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy && !p.BailianProductVisionProfile() {
 		return false
 	}
 	return p.Validate() == nil && ValidRouteShape(p, operation) &&

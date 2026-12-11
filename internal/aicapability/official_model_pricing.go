@@ -37,13 +37,14 @@ func (p OfficialModelTariff) estimateTextMicropoints(prompt, completion int64) (
 // are subsets of their corresponding total inputs, never additional tokens.
 type OfficialModelRates struct {
 	// Currency micros per output image, for an explicitly admitted image-count protocol.
-	OutputImagePerItem int64 `json:"outputImagePerItem,omitempty"`
-	InputText          int64 `json:"inputText"`
-	CachedInputText    int64 `json:"cachedInputText"`
-	InputImage         int64 `json:"inputImage"`
-	CachedInputImage   int64 `json:"cachedInputImage"`
-	OutputText         int64 `json:"outputText"`
-	OutputImage        int64 `json:"outputImage"`
+	OutputImagePerItem  int64 `json:"outputImagePerItem,omitempty"`
+	InputText           int64 `json:"inputText"`
+	CachedInputText     int64 `json:"cachedInputText"`
+	CacheWriteInputText int64 `json:"cacheWriteInputText,omitempty"`
+	InputImage          int64 `json:"inputImage"`
+	CachedInputImage    int64 `json:"cachedInputImage"`
+	OutputText          int64 `json:"outputText"`
+	OutputImage         int64 `json:"outputImage"`
 }
 
 // OfficialModelTariff is a frozen execution price, not a current configuration
@@ -128,6 +129,7 @@ type BillableModelUsage struct {
 	Complete             bool
 	InputText            int64
 	CachedInputText      int64
+	CacheWriteInputText  int64 `json:"cacheWriteInputText,omitempty"`
 	InputImage           int64
 	CachedInputImage     int64
 	OutputText           int64
@@ -135,6 +137,9 @@ type BillableModelUsage struct {
 }
 
 func (u BillableModelUsage) Validate() error {
+	if u.MappingVersion != DecisionChoiceUsageV1 && u.CacheWriteInputText != 0 {
+		return ErrOfficialModelPrice
+	}
 	if u.MappingVersion == GRSaiImageCountV1 {
 		if u == (BillableModelUsage{MappingVersion: GRSaiImageCountV1, Complete: true, OutputImageItems: 1}) {
 			return nil
@@ -153,10 +158,14 @@ func (u BillableModelUsage) Validate() error {
 	if !u.Complete || !validTextFact(u.MappingVersion, 128) || u.CachedInputText > u.InputText || u.CachedInputImage > u.InputImage {
 		return ErrOfficialModelPrice
 	}
-	for _, quantity := range []int64{u.InputText, u.CachedInputText, u.InputImage, u.CachedInputImage, u.OutputText, u.OutputImage, u.OutputImageItems} {
+	for _, quantity := range []int64{u.InputText, u.CachedInputText, u.CacheWriteInputText, u.InputImage, u.CachedInputImage, u.OutputText, u.OutputImage, u.OutputImageItems} {
 		if quantity < 0 || quantity > 1<<30 {
 			return ErrOfficialModelPrice
 		}
+	}
+	if u.MappingVersion == DecisionChoiceUsageV1 && (u.CacheWriteInputText > u.InputText-u.CachedInputText ||
+		u.InputImage != 0 || u.CachedInputImage != 0 || u.OutputImage != 0 || u.OutputImageItems != 0) {
+		return ErrOfficialModelPrice
 	}
 	return nil
 }
@@ -187,7 +196,17 @@ func (p OfficialModelTariff) Validate() error {
 			return ErrOfficialModelPrice
 		}
 	}
-	rates := []int64{p.Rates.InputText, p.Rates.CachedInputText, p.Rates.InputImage, p.Rates.CachedInputImage, p.Rates.OutputText, p.Rates.OutputImage}
+	if p.UsageVersion == DecisionChoiceUsageV1 {
+		// The price qualifier supplies the applicable frozen 30-minute cache tariff.
+		// Only this mapping admits observed, explicitly free text output.
+		if p.Rates.InputText <= 0 || p.Rates.CachedInputText <= 0 || p.Rates.CacheWriteInputText <= 0 ||
+			p.Rates.OutputText != 0 || p.Rates.InputImage != 0 || p.Rates.CachedInputImage != 0 || p.Rates.OutputImage != 0 {
+			return ErrOfficialModelPrice
+		}
+	} else if p.Rates.CacheWriteInputText != 0 {
+		return ErrOfficialModelPrice
+	}
+	rates := []int64{p.Rates.InputText, p.Rates.CachedInputText, p.Rates.InputImage, p.Rates.CachedInputImage, p.Rates.OutputText, p.Rates.OutputImage, p.Rates.CacheWriteInputText}
 	if p.UsageVersion == GRSaiImageCountV1 && (p.Channel != GRSaiPlatformImageChannel || p.Model != GRSaiFlareProductImageModel || p.Currency != "CNY" || p.WireModel != "") {
 		return ErrOfficialModelPrice
 	}
@@ -237,6 +256,9 @@ func (p OfficialModelTariff) SettlementMicropoints(usage BillableModelUsage) (in
 // Its input must itself have an admitted conservative token bound. In particular,
 // feeding a Flare output estimate here does not establish a dispatch budget.
 func (p OfficialModelTariff) ReservationMicropoints(bound BillableModelUsage) (int64, error) {
+	if p.UsageVersion == DecisionChoiceUsageV1 {
+		return 0, ErrOfficialModelPrice
+	}
 	return p.micropoints(bound, true)
 }
 
@@ -244,9 +266,18 @@ func (p OfficialModelTariff) micropoints(u BillableModelUsage, ceiling bool) (in
 	if p.Validate() != nil || u.Validate() != nil || u.MappingVersion != p.UsageVersion {
 		return 0, ErrOfficialModelPrice
 	}
-	quantities := []int64{u.InputText - u.CachedInputText, u.CachedInputText, u.InputImage - u.CachedInputImage, u.CachedInputImage, u.OutputText, u.OutputImage, u.OutputImageItems}
+	ordinaryInputText := u.InputText - u.CachedInputText - u.CacheWriteInputText
+	pricedOutputText := u.OutputText
+	if p.UsageVersion == DecisionChoiceUsageV1 {
+		pricedOutputText = 0 // The observed usage still retains the actual output count.
+	}
+	quantities := []int64{ordinaryInputText, u.CachedInputText, u.InputImage - u.CachedInputImage, u.CachedInputImage, pricedOutputText, u.OutputImage, u.OutputImageItems}
 	pricedRates := p.Rates
 	rates := []int64{pricedRates.InputText, pricedRates.CachedInputText, pricedRates.InputImage, pricedRates.CachedInputImage, pricedRates.OutputText, pricedRates.OutputImage, pricedRates.OutputImagePerItem}
+	if p.UsageVersion == DecisionChoiceUsageV1 {
+		quantities = append(quantities, u.CacheWriteInputText)
+		rates = append(rates, pricedRates.CacheWriteInputText)
+	}
 	if p.IsReferenceImageEstimate() {
 		quantities[0], quantities[2] = u.ReferenceImageTotals.Input, 0
 		rates[0] = max(pricedRates.InputText, pricedRates.InputImage)

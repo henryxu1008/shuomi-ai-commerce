@@ -125,6 +125,9 @@ func (r *GormModelInvocationRepository) ConfirmModelInvocationSettlement(ctx con
 	if err := r.authorizer.AuthorizeModelInvocation(ctx, fact); err != nil {
 		return err
 	}
+	if fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
+		return r.confirmDirectModelSettlement(ctx, fact)
+	}
 	points, noDispatch, err := modelPointTerminal(fact)
 	if err != nil {
 		return err

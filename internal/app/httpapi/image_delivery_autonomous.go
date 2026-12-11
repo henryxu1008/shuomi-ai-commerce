@@ -172,7 +172,7 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 		}
 	} else {
 		generation, err = r.generationRoute(ctx, imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol,
-			TenantID: scope.OrganizationID, UserID: scope.ActorID, MemberID: source.MemberID, BusinessTaskID: source.ItemID}, route.Profile.AdapterKind == aicapability.GRSaiProductVisionAdapter)
+			TenantID: scope.OrganizationID, UserID: scope.ActorID, MemberID: source.MemberID, BusinessTaskID: source.ItemID}, imagePlanningUsesPlatformFlare(route.Profile))
 		if err != nil {
 			return aiworkbench.ImageTaskIntent{}, err
 		}
@@ -228,6 +228,9 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 		ModeRevision: mode.Revision, Route: generation, ExpiresUnix: time.Now().Add(30 * time.Minute).Unix()}
 	if trial != nil {
 		intent.Autonomous.ExpiresUnix = min(intent.Autonomous.ExpiresUnix, trial.ExpiresUnix)
+	}
+	if route.Profile.BailianProductVisionProfile() {
+		intent.Autonomous.PlanningAdapterPolicy = route.Profile.AdapterPolicyVersion
 	}
 	if route.Profile.OutputSchemaVersion != aicapability.ProductImagePlanningSchemaVersion {
 		intent.Autonomous.PlanningOutputVersion = route.Profile.OutputSchemaVersion
@@ -299,7 +302,7 @@ func (r *autonomousImageRuntime) availableCount(ctx context.Context, exec imagea
 	if err != nil {
 		return 0
 	}
-	if _, err = r.generationRoute(ctx, exec, route.Profile.GRSaiPublicProductImageProfile()); err != nil {
+	if _, err = r.generationRoute(ctx, exec, imagePlanningUsesPlatformFlare(route.Profile)); err != nil {
 		return 0
 	}
 	if style == nil {
@@ -310,6 +313,10 @@ func (r *autonomousImageRuntime) availableCount(ctx context.Context, exec imagea
 		return 0
 	}
 	return min(len(template.Image.Carousel)+len(template.Image.Detail), asset.ImageDeliveryBatchMaxFiles)
+}
+
+func imagePlanningUsesPlatformFlare(profile aicapability.ModelProfile) bool {
+	return profile.AdapterKind == aicapability.GRSaiProductVisionAdapter || profile.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy
 }
 
 func (r *autonomousImageRuntime) generationRoute(ctx context.Context, exec imageagent.ExecutionIdentity, requireGRSai bool) (imageagent.ImageRouteSelection, error) {

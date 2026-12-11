@@ -113,6 +113,16 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 		}
 		return &googleComponent{config: cfg, guard: guard}, nil
 	case AdapterOpenAICompatible:
+		if cfg.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy {
+			_, format, ok := bailianPlanningFormat(guard.cfg.chatImages)
+			if !ok {
+				return nil, ErrInvalid
+			}
+			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{
+				APIKey: cfg.APIKey, BaseURL: cfg.Endpoint, Model: cfg.ModelID, MaxTokens: &maxTokens, HTTPClient: guard.Client,
+				ExtraFields: map[string]any{"enable_thinking": false, "response_format": format},
+			})
+		}
 		if cfg.AdapterPolicyVersion == aicapability.EinoOpenAIImagePolicy {
 			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{APIKey: cfg.APIKey, BaseURL: cfg.Endpoint, Model: cfg.ModelID,
 				MaxTokens: &maxTokens, HTTPClient: guard.Client, ExtraFields: map[string]any{"n": 1, "store": false}})
@@ -264,7 +274,7 @@ func ValidAdapterEndpoint(adapter AdapterKind, raw string) bool {
 // RoundTrip can occur. finalGate runs at the actual HTTP handoff.
 func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(context.Context) error) (*GuardedClient, error) {
 	limit := int64(1 << 20)
-	if cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy || cfg.Adapter == AdapterGRSaiGenerateContent {
+	if cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy || cfg.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy || cfg.Adapter == AdapterGRSaiGenerateContent {
 		limit = aicapability.MaximumChatImageWire
 	}
 	if (cfg.Adapter != AdapterOpenAICompatible && cfg.Adapter != AdapterClaudeNative && cfg.Adapter != AdapterGoogleInteractions &&
@@ -317,6 +327,15 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		if _, ok := grsaiVisionContract(cfg.chatImages, cfg.AdapterPolicyVersion); !ok || cfg.MaximumOutputTokens > 2048 ||
 			cfg.SingleImage != nil || cfg.visionText != nil || cfg.UsageOnly ||
 			cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1 {
+			return nil, ErrInvalid
+		}
+		frozen := *cfg.chatImages
+		frozen.Images = append([]aicapability.SingleImageInput(nil), frozen.Images...)
+		cfg.chatImages = &frozen
+	} else if cfg.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy {
+		if _, _, ok := bailianPlanningFormat(cfg.chatImages); !ok || credential.BailianResponsesBaseURL(cfg.Endpoint) != cfg.Endpoint ||
+			cfg.SingleImage != nil || cfg.visionText != nil || cfg.UsageOnly ||
+			cfg.MaximumOutputTokens > aicapability.BailianProductVisionOutputTokens || cfg.BillingUsageVersion != "openai-text-v1" {
 			return nil, ErrInvalid
 		}
 		frozen := *cfg.chatImages
@@ -414,6 +433,11 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		standardResponsesAdapter(g.cfg.Adapter) && req.Host != "" && !strings.EqualFold(req.Host, g.endpoint.Host) ||
 		(g.cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || g.cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy) && req.URL.EscapedPath() != "/v1/chat/completions" ||
 		(g.cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || g.cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy) && req.URL.EscapedPath() != "/v1/chat/completions" ||
+		g.cfg.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy &&
+			(req.URL.EscapedPath() != g.endpoint.EscapedPath()+"/chat/completions" || req.URL.ForceQuery || req.URL.User != nil ||
+				req.Host != "" && !strings.EqualFold(req.Host, g.endpoint.Host) ||
+				len(req.Header.Values("Authorization")) != 1 || !strings.HasPrefix(req.Header.Get("Authorization"), "Bearer ") ||
+				len(req.Header.Get("Authorization")) <= len("Bearer ")) ||
 		g.cfg.Adapter == AdapterGoogleInteractions && req.URL.EscapedPath() != "/v1beta/interactions" ||
 		g.cfg.Adapter == AdapterGRSaiGenerateContent && (req.URL.EscapedPath() != "/v1beta/models/"+g.cfg.ModelID+":generateContent" ||
 			req.URL.ForceQuery || req.URL.User != nil || req.Host != "" && !strings.EqualFold(req.Host, g.endpoint.Host) ||
@@ -530,6 +554,9 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 			usage = ObservedUsage{}
 		}
 		var providerID string
+		if g.cfg.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy {
+			usage, providerID = observeBailianPlanningUsage(raw)
+		}
 		if g.cfg.Adapter == AdapterGRSaiGenerateContent {
 			var identity struct {
 				ResponseID string `json:"responseId"`
@@ -587,6 +614,9 @@ func validWire(raw []byte, cfg GuardConfig) bool {
 	}
 	if cfg.Adapter == AdapterQwenCompatible || cfg.AdapterPolicyVersion == aicapability.EinoOpenAIImagePolicy {
 		return validPurposeChatWire(raw, cfg)
+	}
+	if cfg.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy {
+		return validBailianPlanningWire(raw, cfg)
 	}
 	if cfg.AdapterPolicyVersion == aicapability.SingleImageMiniAdapterPolicy || cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy {
 		return validOpenAIImageWire(raw, cfg)

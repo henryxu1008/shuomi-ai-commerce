@@ -202,6 +202,10 @@ func qualifyDefinition(def Definition, id string, row d.Credential) (d.Binding, 
 		channel = credential.GRSaiResponsesChannel
 		endpoint = governed.EndpointIdentityDigest(credential.GRSaiResponsesBaseURL)
 	}
+	if def.Text != nil && def.Text.Profile.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy &&
+		id == d.PlatformProductImagePlanningDefaultBinding && def.credentialOrganization() == credential.PlatformOwner {
+		channel = credential.BailianResponsesChannel
+	}
 	if !d.ValidFact(def.ConnectionID, 128) || !d.ValidFact(def.ConnectionProvider, 128) || row.OrganizationID != def.credentialOrganization() || row.ConnectionID != def.ConnectionID || row.Provider != def.ConnectionProvider || row.Channel != channel || row.Region != def.Region || !row.Enabled || !row.KeyPresent || !strings.HasPrefix(row.Reference, "channel-credential-v1:") {
 		return d.Binding{}, d.ErrNeedsConfiguration
 	}
@@ -213,6 +217,7 @@ func qualifyDefinition(def Definition, id string, row d.Credential) (d.Binding, 
 			return d.Binding{}, d.ErrNeedsConfiguration
 		}
 		versionBound := p.AdapterPolicyVersion == governed.GRSaiResponsesPolicy || p.AdapterPolicyVersion == governed.OpenAIResponsesPolicy ||
+			p.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy ||
 			governed.IsBailianBusinessResponsesPolicy(p.AdapterPolicyVersion)
 		if endpoint == "" {
 			endpoint = p.EndpointIdentityDigest

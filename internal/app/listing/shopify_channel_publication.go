@@ -56,18 +56,21 @@ type ShopifyChannelPreview struct {
 }
 
 type ShopifyChannelResult struct {
-	Continuation  *ShopifyChannelInput       `json:"continuation,omitempty"`
-	SourceID      string                     `json:"sourceId"`
-	StoreID       string                     `json:"storeId"`
-	ReceiptID     string                     `json:"receiptId"`
-	ProductID     string                     `json:"productId"`
-	PublicationID string                     `json:"publicationId"`
-	Activation    submission.ExecutionStatus `json:"activation,omitempty"`
-	Publication   submission.ExecutionStatus `json:"publication,omitempty"`
-	Active        bool                       `json:"active"`
-	Published     bool                       `json:"published"`
-	Observed      bool                       `json:"observed"`
-	CanContinue   bool                       `json:"canContinue"`
+	Continuation         *ShopifyChannelInput                `json:"continuation,omitempty"`
+	SourceID             string                              `json:"sourceId"`
+	StoreID              string                              `json:"storeId"`
+	ReceiptID            string                              `json:"receiptId"`
+	ProductID            string                              `json:"productId"`
+	PublicationID        string                              `json:"publicationId"`
+	Activation           submission.ExecutionStatus          `json:"activation,omitempty"`
+	Publication          submission.ExecutionStatus          `json:"publication,omitempty"`
+	Active               bool                                `json:"active"`
+	Published            bool                                `json:"published"`
+	Observed             bool                                `json:"observed"`
+	CanContinue          bool                                `json:"canContinue"`
+	RecoveryAvailable    bool                                `json:"recoveryAvailable,omitempty"`
+	RecoveryContinuation *ShopifyChannelRecoveryContinuation `json:"recoveryContinuation,omitempty"`
+	pendingRecovery      *submission.OfficialIntent
 }
 
 func (s *ShopifyChannelPublicationService) Preview(ctx context.Context, scope collection.Scope, in ShopifyChannelInput) (ShopifyChannelPreview, error) {
@@ -263,23 +266,21 @@ func (s *ShopifyChannelPublicationService) ReadRequestResult(ctx context.Context
 	if err != nil {
 		return ShopifyChannelResult{}, err
 	}
-	request, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, submission.ShopifyChannelRequestKey(key))
+	request, root, err := s.readOriginalChannelRequest(ctx, scope, key, in, original)
 	if err != nil {
 		return ShopifyChannelResult{}, err
-	}
-	if request.Kind != submission.ShopifyRequestKind || request.ShopifyChannel == nil || request.ShopifyChannel.RequestKey != key ||
-		request.ShopifyChannel.PreviewHash != in.PreviewHash || !request.ShopifyChannel.ConfirmationUntil.Equal(in.ExpiresAt) ||
-		request.ShopifyChannel.DraftReceiptID != original.receipt.ID || request.RecordHash != collection.Digest(original.target) {
-		return ShopifyChannelResult{}, record.ErrConflict
-	}
-	root, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, request.Target.SubjectID)
-	if err != nil {
-		return ShopifyChannelResult{}, err
-	}
-	if !submission.ShopifyChannelRequestMatchesRoot(request, root) {
-		return ShopifyChannelResult{}, record.ErrConflict
 	}
 	result, err := s.channelResult(ctx, original, root)
+	if pending := result.pendingRecovery; err == nil && pending != nil && result.Active && result.Observed &&
+		result.Activation == submission.ExecutionSucceeded && result.Publication == submission.ExecutionNotSent {
+		p := pending.ShopifyChannel
+		if p.Recovery.OriginKey == key && s.now().Before(p.ConfirmationUntil) {
+			result.RecoveryContinuation = &ShopifyChannelRecoveryContinuation{
+				Key: p.Recovery.RequestKey, PreviewHash: p.PreviewHash, ExpiresAt: p.ConfirmationUntil,
+			}
+		}
+	}
+	result.pendingRecovery = nil
 	if result.CanContinue && s.now().Before(request.ShopifyChannel.ConfirmationUntil) {
 		// A second dialog is not the canonical preview. Keep its own accepted
 		// alias and original window for any explicit continuation.
@@ -288,6 +289,26 @@ func (s *ShopifyChannelPublicationService) ReadRequestResult(ctx context.Context
 		result.Continuation, result.CanContinue = nil, false
 	}
 	return result, err
+}
+
+func (s *ShopifyChannelPublicationService) readOriginalChannelRequest(ctx context.Context, scope collection.Scope, key string, in ShopifyChannelInput, original shopifyChannelDraft) (submission.OfficialIntent, submission.OfficialIntent, error) {
+	request, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, submission.ShopifyChannelRequestKey(key))
+	if err != nil {
+		return request, submission.OfficialIntent{}, err
+	}
+	if request.Kind != submission.ShopifyRequestKind || request.ShopifyChannel == nil || request.ShopifyChannel.RequestKey != key ||
+		request.ShopifyChannel.PreviewHash != in.PreviewHash || !request.ShopifyChannel.ConfirmationUntil.Equal(in.ExpiresAt) ||
+		request.ShopifyChannel.DraftReceiptID != original.receipt.ID || request.RecordHash != collection.Digest(original.target) {
+		return request, submission.OfficialIntent{}, record.ErrConflict
+	}
+	root, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, request.Target.SubjectID)
+	if err != nil {
+		return request, root, err
+	}
+	if !submission.ShopifyChannelRequestMatchesRoot(request, root) {
+		return request, root, record.ErrConflict
+	}
+	return request, root, nil
 }
 
 func (s *ShopifyChannelPublicationService) advance(ctx context.Context, original shopifyChannelDraft, root submission.OfficialIntent) (ShopifyChannelResult, error) {
