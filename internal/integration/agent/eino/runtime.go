@@ -19,6 +19,8 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing/tools/sourceevidenceinspect"
 )
 
 type Config struct {
@@ -31,6 +33,7 @@ type Config struct {
 	Definition             commercetool.AgentDefinition
 	Tools                  []commercetool.Definition
 	Model                  agent.GovernedModel
+	NativeTitle            func(context.Context, agent.ModelInput, []*schema.Message, *schema.ToolInfo) (*schema.Message, error)
 	Gateway                agent.ToolGateway
 	Validator              agent.Validator
 	DomainProposalKind     string
@@ -55,7 +58,10 @@ func New(config Config) (*Runtime, error) {
 		}
 		validator = config.DomainValidator
 	}
-	for _, port := range []any{config.Model, validator, config.Authorizer, config.Store} {
+	if nilPort(config.Model) && config.NativeTitle == nil {
+		return nil, agent.ErrUnavailable
+	}
+	for _, port := range []any{validator, config.Authorizer, config.Store} {
 		if nilPort(port) {
 			return nil, agent.ErrUnavailable
 		}
@@ -150,7 +156,20 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	if r == nil {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
+	if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 && nilPort(r.config.Model) {
+		return agent.Record{}, false, agent.ErrUnavailable
+	}
 	switch request.RuntimeVersion {
+	case agent.RuntimeADKNativeTitleV1:
+		if r.config.NativeTitle == nil || r.config.ADKSourceTool != sourceevidenceinspect.Definition().Ref ||
+			len(r.config.PreReadTools) != 1 || r.config.PreReadTools[0] != canonicalinspect.Definition().Ref ||
+			r.config.DomainProposalKind != "" || request.ScriptSelected() ||
+			!request.ManualReviewOnly || request.Binding.ContextKind != "acquisition" || request.Binding.TargetPlatform != "product" ||
+			!request.ContentSelection.TitleOnly() || request.ContentSelection.TargetLanguage != "en-US" ||
+			!request.ScheduledSource.Absent() || !request.SkillVersionRef.Absent() ||
+			!request.ContextSnapshotRef.Absent() || request.BudgetVersion != "" || request.EstimatedTextApproval != "" {
+			return agent.Record{}, false, agent.ErrInvalid
+		}
 	case agent.RuntimeADKV2:
 	case agent.RuntimeADKFixedReadV1, agent.RuntimeADKFixedReadV2:
 		if !r.config.SingleCallReadOnly || len(r.config.PreReadTools) != 2 {
@@ -173,7 +192,7 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	if !request.ValidScript() || request.ScriptSelected() && (nilPort(r.config.Script) || expected != 0) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
-	if ctx == nil || r == nil || !request.Binding.Valid() || !request.ValidContentSelection() || !agent.ValidID(request.Key) || !agent.ValidID(request.PolicyVersion) || !agent.ValidID(request.PromptVersion) || !agent.ValidGoalSummary(request.GoalSummary) || !request.Limits.Valid() || request.Limits.Steps > (1<<29) {
+	if ctx == nil || r == nil || !request.Binding.Valid() || !request.ValidContentSelection() || !agent.ValidID(request.Key) || !agent.ValidID(request.PolicyVersion) || !agent.ValidID(request.PromptVersion) || !agent.ValidGoalSummary(request.GoalSummary) || !validRuntimeLimits(request) || request.Limits.Steps > (1<<29) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
 	scope, err := r.config.Authorizer.Authorize(ctx, request.Binding)
