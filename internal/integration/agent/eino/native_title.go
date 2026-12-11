@@ -187,6 +187,7 @@ func (d *adkExecution) AfterModelRewriteState(ctx context.Context, state *adk.Ch
 		next.Action = action
 		next.State.Candidate = *result.Candidate
 		next.State.Confidence = confidence
+		next.State.Unresolved = nil
 		next.Next = "validate"
 	}
 	s.accept(next, "model", s.State.History[len(s.State.History)-1].InvocationID, []byte(message.Content))

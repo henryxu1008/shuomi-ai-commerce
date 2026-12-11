@@ -148,6 +148,7 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 				require.Equal(t, agent.HumanReviewRequired, got.State.Phase, got.State.StopReason)
 				require.Equal(t, 1, validator.calls)
 				require.True(t, got.State.Validation.Valid)
+				require.Empty(t, got.State.Unresolved)
 				expected := 1
 				if tt.read {
 
