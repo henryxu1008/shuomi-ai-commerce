@@ -13,6 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 )
 
 type generationExecutionAuth struct{ denied bool }
@@ -307,7 +308,7 @@ func TestGenerationExecutionPreservesProviderOutcomeAndNeverRedispatches(t *test
 }
 
 func TestGenerationExecutionPreDispatchFencesAndLostACK(t *testing.T) {
-	for _, mode := range []string{"begin_ack_lost", "reserve_ack_lost", "revoked_after_reserve", "price_drift", "route_drift"} {
+	for _, mode := range []string{"begin_ack_lost", "reserve_ack_lost", "revoked_after_reserve", "price_drift", "route_drift", "queued_balance_taken"} {
 		t.Run(mode, func(t *testing.T) {
 			owner, commercial, limits, intent := generationPointDatabases(t, true)
 			ctx := context.Background()
@@ -355,14 +356,33 @@ func TestGenerationExecutionPreDispatchFencesAndLostACK(t *testing.T) {
 			if mode == "price_drift" {
 				priceVersion = "price-2"
 			}
+			if mode == "queued_balance_taken" {
+				require.NoError(t, commercial.Exec("UPDATE saas_organization_resource_buckets SET available = 0 WHERE organization_id = ? AND resource_type = ?", intent.Identity.TenantID, "ai_point").Error)
+			}
 			_, err = executor.GenerateQuotedSlot(ctx, input, quote)
 			require.Error(t, err)
+			if mode == "queued_balance_taken" {
+				require.ErrorIs(t, err, orgresource.ErrInsufficientBalance)
+				require.ErrorIs(t, err, imageagent.ErrAutonomousImagePointsInsufficient)
+			}
 			require.Zero(t, provider.dispatches)
 			read, err := limits.ReadMonthlyLimit(ctx, intent.Identity.TenantID, intent.MemberID)
 			require.NoError(t, err)
 			require.Zero(t, read.Consumed)
 			fact, factErr := owner.ReadGenerationFact(ctx, intent.Identity)
 			switch mode {
+			case "queued_balance_taken":
+				require.NoError(t, factErr)
+				require.Equal(t, imageagent.GenerationNoEffect, fact.State)
+				require.Equal(t, imageagent.SlotPointsInsufficientCode, fact.NoEffectReason)
+				require.Equal(t, "no_reservation", fact.Settlement.State)
+				require.Zero(t, read.Reserved)
+				_, err = executor.GenerateQuotedSlot(ctx, input, quote)
+				require.Error(t, err)
+				require.Zero(t, provider.dispatches)
+				retained, err := owner.ReadGenerationFact(ctx, intent.Identity)
+				require.NoError(t, err)
+				require.Equal(t, fact, retained)
 			case "price_drift":
 				require.ErrorIs(t, factErr, imageagent.ErrRunNotFound)
 				require.Zero(t, read.Reserved)
@@ -376,6 +396,7 @@ func TestGenerationExecutionPreDispatchFencesAndLostACK(t *testing.T) {
 			default:
 				require.NoError(t, factErr)
 				require.Equal(t, imageagent.GenerationNoEffect, fact.State)
+				require.Empty(t, fact.NoEffectReason)
 				require.Equal(t, "released", fact.Settlement.State)
 				require.Zero(t, read.Reserved)
 			}

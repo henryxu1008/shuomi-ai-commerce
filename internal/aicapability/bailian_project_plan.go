@@ -104,6 +104,7 @@ func BailianProjectPlanFormat(policy string) string {
 // retain medium reasoning, while v2 requests require non-thinking mode.
 const (
 	BailianBuyerCopyVerificationPolicy               = "bailian-responses-no-thinking-content-verification-v2"
+	BailianConfirmedChatSellingPointsPolicy          = "bailian-responses-confirmed-chat-selling-points-v1"
 	BailianMediumResponsesPolicy                     = "bailian-responses-medium-v1"
 	BailianProjectSellingPointsPolicy                = "bailian-responses-medium-project-selling-points-v1"
 	BailianProjectSellingPointsNonThinkingPolicy     = "bailian-responses-no-thinking-project-selling-points-v2"

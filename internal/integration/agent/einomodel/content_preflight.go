@@ -3,6 +3,8 @@ package einomodel
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -23,14 +25,48 @@ type boundedContentEvidence struct {
 }
 
 func boundedContentPrompt(profile aicapability.ModelProfile, in agent.ModelInput, evidence []boundedContentEvidence, remaining int, workContext any, tools []commercetool.ToolRef, knowledge *k.ContextBundle, method *skill.Package) ([]byte, error) {
-	if profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
+	var confirmed []contentagent.SellingPointFact
+	confirmedChat := profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy
+	if confirmedChat || profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
 		if len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() {
 			return nil, agent.ErrUnavailable
 		}
 		work, _ := workContext.(aiworkbench.ProductTaskContext)
-		copyEvidence, err := contentagent.BuyerCopyEvidence(evidence[0].Output, in.Binding, work.ConfirmedTrialAttributes)
+		var copyEvidence json.RawMessage
+		var err error
+		if profile.OutputSchemaVersion == agentconfig.ContentConfirmedSellingPointsActionVersion {
+			inventory := work.ConfirmedSellingPointEvidence
+			copyEvidence, err = inventory.Project(evidence[0].Output, in.Binding, work.ConfirmedTrialAttributes, in.ContentSelection.SellingPointsCount)
+			if err == nil {
+				confirmed = inventory.Facts
+			}
+		} else {
+			copyEvidence, err = contentagent.BuyerCopyEvidence(evidence[0].Output, in.Binding, work.ConfirmedTrialAttributes)
+		}
 		if err != nil {
 			return nil, err
+		}
+		if confirmedChat {
+			sources, err := contentagent.CanonicalSellingPointSources(evidence[0].Output, in.Binding)
+			if err != nil {
+				return nil, err
+			}
+			type source struct {
+				Detail string `json:"detail"`
+			}
+			type snapshot struct {
+				Sources []source `json:"sources"`
+			}
+			entries := make([]source, 0, len(sources))
+			for _, detail := range slices.Sorted(maps.Keys(sources)) {
+				entries = append(entries, source{Detail: detail})
+			}
+			copyEvidence, err = json.Marshal(struct {
+				Snapshot snapshot `json:"snapshot"`
+			}{snapshot{Sources: entries}})
+			if err != nil {
+				return nil, err
+			}
 		}
 		evidence = []boundedContentEvidence{{Tool: evidence[0].Tool, Output: copyEvidence}}
 	}
@@ -45,7 +81,9 @@ func boundedContentPrompt(profile aicapability.ModelProfile, in agent.ModelInput
 		RemainingDecisions int
 		UserFeedback       string            `json:",omitempty"`
 		Validation         *agent.Validation `json:",omitempty"`
-	}{goal, in.ContentSelection, evidence, remaining, in.UserFeedback, in.Validation}
+
+		ConfirmedSellingPointFacts []contentagent.SellingPointFact `json:",omitempty"`
+	}{goal, in.ContentSelection, evidence, remaining, in.UserFeedback, in.Validation, confirmed}
 	return json.Marshal(struct {
 		WorkContext  any `json:",omitempty"`
 		Input        any
@@ -76,6 +114,16 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 		}
 		return sellingPointFactInstructions + "\n" + buyerCopyEvidenceInstructions + "\nOutputContract=" + string(contract), nil
 	}
+	if profile.OutputSchemaVersion == agentconfig.ContentConfirmedSellingPointsActionVersion {
+		if !agentconfig.ContentSellingPointFactsProfile(profile) || selection.SellingPointsCount <= 0 {
+			return "", agent.ErrInvalid
+		}
+		instructions := confirmedSellingPointFactInstructions
+		if profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
+			instructions += "\nUse only the approved fact paired with each selling point. Source IDs are for attribution only. Omit internal identifiers, batch details, and test labels from buyer-facing text."
+		}
+		return instructions + "\n" + buyerCopyEvidenceInstructions + "\nOutputContract=" + string(contract), nil
+	}
 	if selection.SellingPointsCount != 0 {
 		system += " Use ContentSelection.sellingPointsCount as the exact number of selling points. Return the existing Candidate field with that exact number of items."
 	}
@@ -89,18 +137,27 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 // projection as the governed model; the read supplied here grants no send.
 func QuoteEstimatedInitialContent(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile,
 	selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest) (aicapability.TextQuote, error) {
-	return quoteInitialContent(identity, binding, profile, selection, goal, workContext, canonicalText, budget, true)
+	return quoteInitialContent(identity, binding, profile, selection, goal, workContext, canonicalText, budget, true, nil)
 }
 
 // QuoteKnownEstimatedInitialContent uses the original quote without granting
 // send permission. Its input omits the unknown goal from the planning result.
 func QuoteKnownEstimatedInitialContent(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile,
 	selection reviewproposal.ContentSelection, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest) (aicapability.TextQuote, error) {
-	return quoteInitialContent(identity, binding, profile, selection, "", workContext, canonicalText, budget, false)
+	return quoteInitialContent(identity, binding, profile, selection, "", workContext, canonicalText, budget, false, nil)
+}
+
+// QuoteEstimatedInitialContentWire also returns the exact serialized Responses
+// digest for a controlled, single-request verification.
+func QuoteEstimatedInitialContentWire(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile,
+	selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest) (aicapability.TextQuote, string, error) {
+	var digest string
+	quote, err := quoteInitialContent(identity, binding, profile, selection, goal, workContext, canonicalText, budget, true, &digest)
+	return quote, digest, err
 }
 
 func quoteInitialContent(identity agent.ExecutionIdentity, binding agent.Binding, profile aicapability.ModelProfile,
-	selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest, checkWire bool) (aicapability.TextQuote, error) {
+	selection reviewproposal.ContentSelection, goal string, workContext any, canonicalText json.RawMessage, budget aicapability.TextBudgetRequest, checkWire bool, wireDigest *string) (aicapability.TextQuote, error) {
 	if !budget.Capacity.UsesEstimate() || !identity.Valid() || !binding.Valid() || !selection.Valid() || !agent.ValidGoalSummary(goal) ||
 		workContext == nil || !json.Valid(canonicalText) {
 		return aicapability.TextQuote{}, agent.ErrInvalid
@@ -131,7 +188,11 @@ func quoteInitialContent(identity agent.ExecutionIdentity, binding agent.Binding
 	}
 	quote, err := aicapability.QuoteText(input)
 	if err == nil && checkWire {
-		err = governed.CheckDynamicResponsesWire(input, quote)
+		if wireDigest == nil {
+			err = governed.CheckDynamicResponsesWire(input, quote)
+		} else {
+			*wireDigest, err = governed.DynamicResponsesWireDigest(input, quote)
+		}
 	}
 	return quote, err
 }

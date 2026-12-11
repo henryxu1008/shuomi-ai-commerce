@@ -61,14 +61,14 @@ func validTextConfigurationRequest(id string, request agent.Request) bool {
 }
 
 func validProjectSellingPointsConfiguration(id string, request agent.Request, profile aicapability.ModelProfile, baseID string, template *agentconfig.TemplateRef) bool {
-	if request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion {
+	if aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion) {
 		return id == agentconfig.ContentAgentID && agentconfig.DirectWorkbenchContent(request) &&
 			!profile.HasProjectSellingPointsVersion() && profile.PromptVersion == request.PromptVersion &&
 			(profile.OutputSchemaVersion == agentconfig.ContentActionVersion ||
 				agentconfig.ContentSellingPointFactsProfile(profile) && request.ContentSelection.SellingPointsCount > 0) &&
 			baseID == "" && template == nil
 	}
-	if profile.OutputSchemaVersion == agentconfig.ContentSellingPointFactsActionVersion {
+	if agentconfig.SellingPointFactsAction(profile.OutputSchemaVersion) {
 		return false
 	}
 	if request.ContentSelection.SellingPointsCount == 0 && !aicapability.IsProjectSellingPointsContentPrompt(request.PromptVersion) &&
@@ -140,7 +140,7 @@ func snapshotViewWithTextCheck(row snapshotRow, checkText func(agentconfig.Snaps
 }
 
 func validDynamicContentConfiguration(id string, request agent.Request, capacity aicapability.TextCapacityEvidence) bool {
-	if request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion && !capacity.Valid() {
+	if aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion) && !capacity.Valid() {
 		return false
 	}
 	if capacity.UsesEstimate() {

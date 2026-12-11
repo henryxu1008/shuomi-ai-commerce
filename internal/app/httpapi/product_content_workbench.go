@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -88,7 +87,7 @@ func (a *productAgentApplication) workbenchContentContext(ctx context.Context, i
 		if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Binding != binding {
 			return nil, agent.ErrUnavailable
 		}
-		if purpose == workbenchSendContext && (ctx.Value(contentVerificationRouteKey{}) != nil || ctx.Value(independentSendRouteKey{}) != nil) {
+		if purpose == workbenchSendContext && (ctx.Value(contentVerificationRouteKey{}) != nil || ctx.Value(confirmedChatVerificationKey{}) != nil) {
 			ctx, err = a.authorizeContentVerificationRequest(ctx, agent.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID}, request)
 			if err != nil {
 				return nil, err
@@ -184,14 +183,20 @@ func (a *productAgentApplication) authorizedContentWorkbenchInput(ctx context.Co
 	}
 	selection := proposal.ContentSelection
 	work.DirectContentSelection = &selection
-	if trial, ok := ctx.Value(independentSendRouteKey{}).(independentSendRoute); ok {
-		quote := w.independentContentQuote()
-		if !quote.CurrentAt(time.Now()) || quote.MessageKey != ref.CommandKey || trial.confirmation.ConversationID != ref.ConversationID ||
-			trial.confirmation.ProposalID != proposal.ID || quote.MemberID != identity.MemberID ||
-			quote.OrganizationID != identity.OrganizationID || quote.ActorID != identity.ActorID {
-			return nil, agent.ErrUnavailable
+	if confirmed, ok := ctx.Value(confirmedChatSellingPointsKey{}).(confirmedChatSellingPointsRoute); ok {
+		binding := agent.Binding{ContextKind: proposal.ContextKind, ContextID: proposal.OperationID, ProductKey: proposal.ProductKey,
+			CatalogVersion: proposal.CatalogVersion, PublicationID: proposal.PublicationID, TargetPlatform: proposal.TargetPlatform}
+		model, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
+		if err != nil || confirmed.identity != identity || confirmed.binding != binding || confirmed.version != model.Version ||
+			model.Profile.AdapterPolicyVersion != aicapability.BailianConfirmedChatSellingPointsPolicy || !selection.SellingPointsOnly() {
+			return nil, aiworkbench.ErrProposalStale
 		}
-		work.ConfirmedTrialAttributes = quote.ConfirmedAttributes
+		version, err := a.checkConfirmedSellingPointEvidence(ctx, identity, binding, selection, model.Version, false)
+		if err != nil || version != confirmed.version {
+			return nil, aiworkbench.ErrProposalStale
+		}
+		work.ConfirmedSellingPointEvidence = &a.config.ConfirmedSellingPointScope.Evidence
+		work.ConfirmedTrialAttributes = a.config.ConfirmedSellingPointScope.Attributes
 	}
 	return work, nil
 }

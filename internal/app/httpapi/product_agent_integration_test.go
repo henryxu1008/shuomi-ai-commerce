@@ -222,7 +222,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	qwenDaily := mode == "own content chat qwen daily" || qwenShared
 	chatTasks := mode == "content flow chat" || mode == "content flow chat scheduled" || strings.HasPrefix(mode, "own content chat")
 	f := newAcquisitionHTTPFixture(t)
-	if unifiedADK && !lowOwnTitleBudget && !strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTPFreshQuoteScope") {
+	if unifiedADK && !lowOwnTitleBudget && !strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTPConfirmedEvidence") {
 		t.Cleanup(func() {
 			if t.Failed() {
 				return

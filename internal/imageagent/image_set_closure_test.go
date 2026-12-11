@@ -32,7 +32,7 @@ func TestImageGenerationClosureRequiresOriginalTerminalSettlement(t *testing.T) 
 	require.Equal(t, &ImageSlotClosure{UnitVersion: "ai-micropoint-v1", Kind: "settled", IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, SettlementProofDigest: fact.TerminalProofDigest(), Points: intent.Points}, closure)
 	noEffect, err := NewGenerationFact(intent)
 	require.NoError(t, err)
-	noEffect, err = noEffect.RecordNoGeneration()
+	noEffect, err = noEffect.RecordNoGeneration("")
 	require.NoError(t, err)
 	settlement.State, settlement.ReservationID, settlement.ProofDigest = "no_reservation", "", noEffect.TerminalProofDigest()
 	settlement.Points = 0

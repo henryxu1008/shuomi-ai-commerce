@@ -1,10 +1,11 @@
-import { aiProductHistoryRange, aiResponseSchemas, parseAIWorkbenchResponse, type AIWorkbenchRoute, type ProductHistoryRange } from "@/lib/contracts/ai-workbench";
+import { aiProductHistoryRange, aiResponseSchemas, aiSellingPointEvidenceGap, parseAIWorkbenchResponse, type AIWorkbenchRoute, type ProductHistoryRange, type SellingPointEvidenceGap } from "@/lib/contracts/ai-workbench";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
 import { readBoundedStrictJSON } from "./strict-json-response";
 
 export class AIWorkbenchError extends Error {
   constructor(public code: string,public readonly messageAccepted?:false,public readonly conversationAccepted?:false,public readonly commandAccepted?:false,
-    public readonly requiredMicropoints?: string, public readonly recentProductHistory?: ProductHistoryRange) { super(code); }
+    public readonly requiredMicropoints?: string, public readonly recentProductHistory?: ProductHistoryRange,
+    public readonly sellingPointEvidenceGap?: SellingPointEvidenceGap) { super(code); }
 }
 export type AIScope = { userId: string; organizationId: string };
 
@@ -52,9 +53,13 @@ export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRe
     const history = input.route === "message" && response.status === 413 && code === "PRODUCT_RECENT_HISTORY_AVAILABLE" &&
       notAccepted && payload && typeof payload === "object" && "recentProductHistory" in payload
       ? aiProductHistoryRange.safeParse(payload.recentProductHistory) : undefined;
+    const allowsEvidenceGap = (input.route === "message" && notAccepted) || input.route === "confirm";
+    const gap = allowsEvidenceGap && response.status === 422 && code === "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING" &&
+      payload && typeof payload === "object" && "sellingPointEvidenceGap" in payload
+      ? aiSellingPointEvidenceGap.safeParse(payload.sellingPointEvidenceGap) : undefined;
 
     throw new AIWorkbenchError(code,notAccepted?false:undefined,createRejected?false:undefined,commandRejected?false:undefined,
-      points?.success ? points.data : undefined, history?.success ? history.data : undefined);
+      points?.success ? points.data : undefined, history?.success ? history.data : undefined, gap?.success ? gap.data : undefined);
   }
   const checked = parseAIWorkbenchResponse(input.route, response.status, payload);
   if (!checked) throw new AIWorkbenchError(input.method === "GET" ? "DEPENDENCY_UNAVAILABLE" : "OUTCOME_UNKNOWN");

@@ -2,10 +2,13 @@ package asset
 
 import (
 	"bytes"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"image/draw"
+	"image/jpeg"
 	"image/png"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -57,10 +60,65 @@ func TestImageDeliveryRejectsUnusablePixels(t *testing.T) {
 	require.ErrorIs(t, err, ErrDeliveryCrop)
 	_, err = RenderImageDelivery(input, DeliveryEdit{Operation: DeliveryDirect})
 	require.ErrorIs(t, err, ErrDeliveryDirect)
-	_, err = RenderImageDelivery(deliveryFixture(t, 900, 700), DeliveryEdit{Operation: DeliveryPad})
-	require.ErrorIs(t, err, ErrDeliveryCrop)
 	_, err = RenderImageDelivery(input[:len(input)-8], DeliveryEdit{Operation: DeliveryPad})
 	require.ErrorIs(t, err, ErrDeliveryImage)
 	_, err = RenderImageDelivery(append(input, []byte("trailing payload")...), DeliveryEdit{Operation: DeliveryPad})
 	require.ErrorIs(t, err, ErrDeliveryImage)
+}
+
+func TestImageDeliveryPadsSmallSRGBJPEGWithoutResampling(t *testing.T) {
+	// Unmodified ICC v2 reference profile, distributed under ICC Profile Library terms.
+	// https://registry.color.org/rgb-registry/srgbprofiles
+	profile, err := os.ReadFile("testdata/sRGB2014.icc")
+	require.NoError(t, err)
+	original := image.NewRGBA(image.Rect(0, 0, 1000, 1000))
+	draw.Draw(original, original.Bounds(), image.NewUniform(color.RGBA{23, 44, 61, 255}), image.Point{}, draw.Src)
+	var encoded bytes.Buffer
+	require.NoError(t, jpeg.Encode(&encoded, original, nil))
+	raw := encoded.Bytes()
+	buildJPEG := func(chunks ...[]byte) []byte {
+		var result bytes.Buffer
+		result.Write(raw[:2])
+		for _, chunk := range chunks {
+			result.Write([]byte{0xff, 0xe2})
+			result.Write(binary.BigEndian.AppendUint16(nil, uint16(2+len(chunk))))
+			result.Write(chunk)
+		}
+		result.Write(raw[2:])
+		return result.Bytes()
+	}
+	segment := func(sequence, count byte, data []byte) []byte {
+		return append([]byte("ICC_PROFILE\x00"), append([]byte{sequence, count}, data...)...)
+	}
+	edit := DeliveryEdit{Operation: DeliveryPad}
+	out, err := RenderImageDelivery(buildJPEG(segment(1, 1, profile)), edit)
+	require.NoError(t, err)
+	plain, err := RenderImageDelivery(raw, edit)
+	require.NoError(t, err)
+	require.Equal(t, plain, out)
+	split, err := RenderImageDelivery(buildJPEG(segment(2, 2, profile[1500:]), segment(1, 2, profile[:1500])), edit)
+	require.NoError(t, err)
+	require.Equal(t, plain, split)
+	padded, err := png.Decode(bytes.NewReader(out))
+	require.NoError(t, err)
+	native, err := jpeg.Decode(bytes.NewReader(raw))
+	require.NoError(t, err)
+	require.Equal(t, image.Rect(0, 0, 1024, 1024), padded.Bounds())
+	require.Equal(t, color.RGBA{248, 248, 248, 255}, color.RGBAModel.Convert(padded.At(11, 512)))
+	require.Equal(t, color.RGBAModel.Convert(native.At(0, 500)), color.RGBAModel.Convert(padded.At(12, 512)))
+	require.Equal(t, color.RGBAModel.Convert(native.At(999, 500)), color.RGBAModel.Convert(padded.At(1011, 512)))
+	require.Equal(t, color.RGBA{248, 248, 248, 255}, color.RGBAModel.Convert(padded.At(1012, 512)))
+
+	badProfile := bytes.Clone(profile)
+	badProfile[len(badProfile)-1] ^= 1
+	for _, invalid := range [][][]byte{
+		{segment(1, 1, badProfile)},
+		{segment(1, 2, profile[:1500])},
+		{segment(1, 1, profile), segment(1, 1, profile)},
+		{segment(1, 2, profile[:1500]), segment(2, 3, profile[1500:])},
+		{segment(1, 1, profile), []byte("MPF\x00")},
+	} {
+		_, err := RenderImageDelivery(buildJPEG(invalid...), edit)
+		require.ErrorIs(t, err, ErrDeliveryImage)
+	}
 }

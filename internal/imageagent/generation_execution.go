@@ -196,6 +196,7 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 	if input.Artwork != nil {
 		intent.InputProtocol, intent.InputDigest, intent.PromptVersion = ArtworkSchema, sourceDigest, input.Artwork.PromptVersion
 	} else if input.ImageSet != nil {
+		intent.PlatformTrial = input.ImageSet.Autonomous != nil && input.ImageSet.Autonomous.PlatformTrial
 		intent.InputDigest, err = ImageSlotGenerationInputDigest(input)
 		if err != nil {
 			return reject(err)
@@ -214,7 +215,11 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 	closeBeforeDispatch := func(cause error) (SlotGeneratedOutput, error) {
 		finalCtx, cancel := generationFinalizationContext(ctx)
 		defer cancel()
-		if _, err := e.dependencies.Facts.RecordGenerationNoEffect(finalCtx, intent); err != nil {
+		reason := ""
+		if errors.Is(cause, ErrAutonomousImagePointsInsufficient) {
+			reason = SlotPointsInsufficientCode
+		}
+		if _, err := e.dependencies.Facts.RecordGenerationNoEffect(finalCtx, intent, reason); err != nil {
 			return generationUnknown(err)
 		}
 		if err := e.finalize(finalCtx, intent); err != nil {

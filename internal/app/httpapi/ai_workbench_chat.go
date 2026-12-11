@@ -57,26 +57,12 @@ func (a *aiWorkbenchApplication) createConversation(c *gin.Context, ctx context.
 		return
 	}
 	var body struct {
-		PrepareIndependentQuote bool                        `json:"prepareIndependentQuote"`
-		Favorite                bool                        `json:"favorite"`
-		ScopeSelection          *aiworkbench.ScopeSelection `json:"scopeSelection"`
-		ScopeConfirmation       string                      `json:"scopeConfirmation"`
+		Favorite          bool                        `json:"favorite"`
+		ScopeSelection    *aiworkbench.ScopeSelection `json:"scopeSelection"`
+		ScopeConfirmation string                      `json:"scopeConfirmation"`
 	}
 	if err = workbenchJSON(c, &body); err != nil {
 		writeAIWorkbenchError(c, err)
-		return
-	}
-	if body.PrepareIndependentQuote {
-		if body.Favorite || body.ScopeSelection != nil || body.ScopeConfirmation != "" || a.conversationOnly {
-			writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
-			return
-		}
-		conversation, replay, err := a.prepareIndependentQuote(ctx, scope)
-		if err != nil {
-			writeAIWorkbenchError(c, err)
-			return
-		}
-		workbenchReply(c, http.StatusOK, gin.H{"conversation": conversation, "replay": replay})
 		return
 	}
 	if a.agent != nil && !a.agent.workbenchKind(aiworkbench.ContentTaskKind) {
@@ -114,7 +100,9 @@ func (a *aiWorkbenchApplication) createConversation(c *gin.Context, ctx context.
 		preflight = aiworkbench.ErrProposalStale
 	}
 	if preflight == nil {
-		preflight = a.markIndependentQuoteCreation(ctx, scope, key, input, &view.Scope)
+		if quote := a.independentContentQuote(); quote != nil && key == quote.CreateKey {
+			preflight = aiworkbench.ErrProposalStale
+		}
 	}
 	conversation, replay, err := a.store.CreateScoped(ctx, scope, key, input, &view.Scope, preflight)
 	if err != nil {
@@ -189,12 +177,15 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	}
 	cards := make([]workbenchProposalCard, 0, len(proposals))
 	quoteOnly := conversation.BusinessScope != nil && conversation.BusinessScope.TrialQuoteOnly
-	verificationConfirmationOnly := quoteOnly
+	grant := a.agent.confirmedChatVerification()
+	controlledChat := grant != nil && grant.ConversationID == id
+	verificationConfirmationOnly := quoteOnly || controlledChat
 	for _, proposal := range proposals {
 		// Preserve the confirmation boundary even when product authorization
 		// filters the card out of this otherwise readable conversation.
 		if snapshot, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile); err == nil {
-			verificationConfirmationOnly = quoteOnly || governed.IsBailianContentVerificationPolicy(snapshot.Profile.AdapterPolicyVersion)
+			verificationConfirmationOnly = verificationConfirmationOnly || snapshot.Profile.IsConfirmedChatVerification() ||
+				governed.IsBailianContentVerificationPolicy(snapshot.Profile.AdapterPolicyVersion)
 		}
 		i, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		if !ok || a.proposalHistoryUnavailable(ctx, scope, proposal, i) {
@@ -218,7 +209,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	if before == 0 {
 		verificationQuote = a.previewContentVerification(ctx, conversation)
 	}
-	directContentAvailable := !quoteOnly && before == 0 && a.directProductContentAvailable(ctx, conversation)
+	directContentAvailable := !quoteOnly && !controlledChat && before == 0 && a.directProductContentAvailable(ctx, conversation)
 	for {
 		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
 		if a.listingReferences && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
@@ -428,6 +419,11 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 		writeAIWorkbenchError(c, err)
 		return
 	}
+	ctx, err = a.confirmedChatVerificationMessage(ctx, scope, id, key, input)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
 	command, err := a.service.Message(ctx, scope, id, key, input)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
@@ -515,26 +511,10 @@ func (a *aiWorkbenchApplication) confirmProposal(c *gin.Context, ctx context.Con
 		return
 	}
 	if independent {
-		var body struct {
-			ConfirmIndependentQuote bool `json:"confirmIndependentQuote"`
-		}
-		if workbenchJSON(c, &body) != nil || !body.ConfirmIndependentQuote {
-			writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
-			return
-		}
-		model, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
-		if err != nil {
-			writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
-			return
-		}
-		route, err := a.independentConfirmation(ctx, proposal, model)
-		if err != nil {
-			writeAIWorkbenchError(c, err)
-			return
-		}
-		key = route.confirmation.ConfirmationKey
-		ctx = context.WithValue(ctx, independentSendRouteKey{}, route)
-	} else if workbenchEmptyBody(c) != nil {
+		writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+		return
+	}
+	if workbenchEmptyBody(c) != nil {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}

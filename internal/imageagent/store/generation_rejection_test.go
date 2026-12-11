@@ -18,7 +18,7 @@ func TestGenerationRejectionSettlesOriginalReservationOnceAndRetainsFence(t *tes
 	intent.Protocol = "dashscope-image-sync-v1"
 	fact, err := owner.PrepareGenerationIntent(context.Background(), intent)
 	require.NoError(t, err)
-	originalTerminal, err := fact.RecordNoGeneration()
+	originalTerminal, err := fact.RecordNoGeneration("")
 	require.NoError(t, err)
 	resources, err := resourceadapter.NewGormImageGenerationRepository(commercial, resourceadapter.TransactionConfig{}, owner, generationPointTestAuth{})
 	require.NoError(t, err)

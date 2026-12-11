@@ -81,7 +81,7 @@ func (p ModelProfile) SupportsProductImagePlanningAllocation() bool {
 }
 
 func MultiImageAllocation(version string) bool {
-	return version == ChatImageAllocationV1 || version == ProductImagePlanningAllocationV1
+	return version == ChatImageAllocationV1 || version == ProductImagePlanningAllocationV1 || version == ProductImageTrialAllocationV1
 }
 
 func quoteMultiImages(input TextInputIdentity, profileDigest string, envelope []byte, promptBound, wireBound int64) (TextQuote, error) {

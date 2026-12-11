@@ -26,7 +26,7 @@ func imageReleaseFixture(t *testing.T) (imageagent.RunProjection, imageagent.Gen
 	require.NoError(t, err)
 	fact, err = fact.BindReservation(imageagent.GenerationReservationReceipt{UnitVersion: "ai-micropoint-v1", IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, OrganizationID: "org", MemberID: "member", OperationID: "image-reserve:" + fact.IntentID, ReservationID: "reservation", ResourceType: "ai_point", Points: 1, PriceVersion: "price", LimitVersion: 2, MonthStart: intent.MonthStart})
 	require.NoError(t, err)
-	fact, err = fact.RecordNoGeneration()
+	fact, err = fact.RecordNoGeneration("")
 	require.NoError(t, err)
 	fact, err = fact.BindSettlement(imageagent.GenerationSettlementReceipt{UnitVersion: "ai-micropoint-v1", ReservedMicropoints: 1, IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, OperationID: "image-finalize:" + fact.IntentID, ReservationID: "reservation", State: "released", ProofDigest: fact.TerminalProofDigest(), Points: 0})
 	require.NoError(t, err)
@@ -128,7 +128,7 @@ func TestFullImageRecentReleaseSummaryFollowsLiveSourceAuthorization(t *testing.
 			intent.Identity.RunID = p.Run.ID
 			fact, err := imageagent.NewGenerationFact(intent)
 			require.NoError(t, err)
-			fact, err = fact.RecordNoGeneration()
+			fact, err = fact.RecordNoGeneration("")
 			require.NoError(t, err)
 			fact, err = fact.BindSettlement(imageagent.GenerationSettlementReceipt{UnitVersion: "ai-micropoint-v1", ReservedMicropoints: 1, IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, OperationID: "image-finalize:" + fact.IntentID, ReservationID: "original-reservation", State: "released", ProofDigest: fact.TerminalProofDigest(), Points: 0})
 			require.NoError(t, err)

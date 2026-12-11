@@ -15,6 +15,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -115,6 +116,8 @@ type preparedAgentText struct {
 	text               aicapability.TextInputIdentity
 	quote              aicapability.TextQuote
 	upper              agent.Quote
+
+	confirmedSellingPointFacts []contentagent.SellingPointFact
 }
 
 func agentTextHash(raw []byte) string {
@@ -217,7 +220,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	directContent := agentconfig.DirectWorkbenchContent(snapshot.Request) &&
 		matchesDirectContentSelection(workContext, in.ContentSelection)
 	p.directContent = directContent
-	if (snapshot.Request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion) != directContent ||
+	if aicapability.IsWorkbenchDirectContentBudget(snapshot.Request.BudgetVersion) != directContent ||
 		directContent && !snapshot.DynamicTextCapacity.MatchesProfile(p.profile) {
 		return p, agent.ErrUnavailable
 	}
@@ -251,7 +254,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	projectSellingPoints := sellingPointsPolicy != "" || sharedSellingPoints
 	boundedBailian := m.content && agentconfig.IsBailianContentPrompt(in.PromptVersion)
 	bailianPolicy := governed.BailianResponsesPolicy
-	if boundedBailian && directContent && estimated && governed.IsBailianContentVerificationPolicy(p.profile.AdapterPolicyVersion) {
+	if boundedBailian && directContent && estimated &&
+		(governed.IsBailianContentVerificationPolicy(p.profile.AdapterPolicyVersion) ||
+			p.profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy) {
 		bailianPolicy = p.profile.AdapterPolicyVersion
 	}
 	if projectSellingPoints {
@@ -286,7 +291,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	if m.research && (p.profile.PromptVersion != agentconfig.ResearchPromptVersion || p.profile.OutputSchemaVersion != agentconfig.ResearchActionVersion) {
 		return p, agent.ErrUnavailable
 	}
-	factBackedSellingPoints := p.profile.OutputSchemaVersion == agentconfig.ContentSellingPointFactsActionVersion
+	factBackedSellingPoints := agentconfig.SellingPointFactsAction(p.profile.OutputSchemaVersion)
 	if factBackedSellingPoints && (!m.content || !directContent || !agentconfig.ContentSellingPointFactsProfile(p.profile) || in.ContentSelection.SellingPointsCount <= 0) {
 		return p, agent.ErrUnavailable
 	}
@@ -434,7 +439,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		if (estimated || directContent) && (len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() || remaining != 1 || in.UserFeedback != "" || in.Validation != nil) {
 			return p, agent.ErrUnavailable
 		}
-		if p.profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
+		if p.profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy || p.profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
 			if len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() {
 				return p, agent.ErrUnavailable
 			}
@@ -464,10 +469,21 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		system += "\nFor already-approved image facts or non-executing image guidance, use product.image.analyze@v1.0.0 within the existing frozen budget. Unknown dimensions are unknown, not invalid. Image roles, sizes and positions are not evidence of product content or text attributes. Guidance cannot prepare, generate, save or approve images; actual actions stay at their original entry. Do not add model calls, spend or image actions to the title Candidate. If required facts remain unread or the budget cannot cover them, interrupt with specific unresolved facts."
 	}
 	if factBackedSellingPoints {
-		p.sellingPointFacts, err = sellingPointFactSources(prompt)
+		if p.profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
+			p.sellingPointFacts, err = confirmedSellingPointSources(prompt)
+		} else {
+			p.sellingPointFacts, err = sellingPointFactSources(prompt)
+		}
 		if err != nil {
 			return p, err
 		}
+	}
+	if p.profile.OutputSchemaVersion == agentconfig.ContentConfirmedSellingPointsActionVersion {
+		work, ok := workContext.(aiworkbench.ProductTaskContext)
+		if !ok || work.ConfirmedSellingPointEvidence == nil {
+			return p, agent.ErrUnavailable
+		}
+		p.confirmedSellingPointFacts = work.ConfirmedSellingPointEvidence.Facts
 	}
 	operation := aicapability.OperationProductAgentDecision
 	if m.content {
@@ -738,7 +754,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		}
 		var decodeErr error
 		if p.sellingPointFacts != nil {
-			action, decodeErr = decodeFactBackedSellingPoints(raw, in.ContentSelection, p.sellingPointFacts)
+			action, decodeErr = decodeFactBackedSellingPoints(raw, in.ContentSelection, p.sellingPointFacts, p.confirmedSellingPointFacts)
 		} else if projectSellingPoints {
 			action, decodeErr = decodeProjectSellingPointsForCount(raw, shortSellingPointsCount, p.profile.PromptVersion)
 			if decodeErr == nil && bindSingleSource && action.Kind == "propose" {
@@ -763,7 +779,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 			reportActionOutputFailure(p.ctx, in.InvocationID, raw, decodeErr)
 			return decodeErr
 		}
-		if p.profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
+		if p.profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy || p.profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
 			if err := validateBuyerCopyAction(in.ContentSelection, action, p.buyerCopySources); err != nil {
 				return reject(err.Code, err.Field)
 			}

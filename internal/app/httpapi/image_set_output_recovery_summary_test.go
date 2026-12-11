@@ -165,7 +165,7 @@ func TestOriginalOutputSummaryDistinguishesReleasedAndUnknownSiblings(t *testing
 				fact, err = fact.BindReservation(reservation)
 				require.NoError(t, err)
 				if name == "released" {
-					fact, err = fact.RecordNoGeneration()
+					fact, err = fact.RecordNoGeneration("")
 					require.NoError(t, err)
 					fact, err = fact.BindSettlement(imageagent.GenerationSettlementReceipt{UnitVersion: "ai-micropoint-v1", ReservedMicropoints: 1, IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, OperationID: "image-finalize:" + fact.IntentID, ReservationID: reservation.ReservationID, State: "released", ProofDigest: fact.TerminalProofDigest(), Points: 0})
 				} else {

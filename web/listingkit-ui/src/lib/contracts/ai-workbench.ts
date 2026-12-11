@@ -103,8 +103,7 @@ const task = z.object({
  if(subject.kind!==binding.ContextKind||subject.id!==binding.ContextID||subject.catalogVersion!==binding.CatalogVersion||subject.publicationId!==binding.PublicationID||!sameContentSelection(parameters,proof.execution.ContentSelection))context.addIssue({code:"custom",message:"Policy proof must match frozen content intent"});}
 });
 const scopedCreateBody = z.strictObject({ favorite: z.boolean().optional(), scopeSelection:workScopeSelection,scopeConfirmation:z.string().regex(/^[a-f0-9]{64}$/) });
-export const aiConversationCreateBody = z.union([scopedCreateBody,z.strictObject({favorite:z.boolean().optional()})]);
-export const aiCreateBody = z.union([aiConversationCreateBody,z.strictObject({prepareIndependentQuote:z.literal(true)})]);
+export const aiCreateBody = z.union([scopedCreateBody,z.strictObject({favorite:z.boolean().optional()})]);
 export const aiStoreChoice = z.discriminatedUnion("kind",[z.strictObject({kind:z.literal("none")}),z.strictObject({kind:z.literal("store"),storeId:id,scopeConfirmation:z.string().regex(/^[a-f0-9]{64}$/),connectionVersion:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})]);
 const aiTitleMessageBody = z.strictObject({
   content: z.string().min(1).refine(v => new TextEncoder().encode(v).length <= 8192), operationId: id,
@@ -118,6 +117,12 @@ export const aiProductHistoryRange = z.strictObject({
   sourceSequence: z.number().int().min(4),
 }).refine(({startSequence, sourceSequence}) => sourceSequence - startSequence >= 2 && sourceSequence - startSequence < 50);
 export type ProductHistoryRange = z.infer<typeof aiProductHistoryRange>;
+export const aiSellingPointEvidenceGap = z.strictObject({
+  available: z.number().int().nonnegative(),
+  missing: z.number().int().positive(),
+  question: z.string().min(1).max(512),
+});
+export type SellingPointEvidenceGap = z.infer<typeof aiSellingPointEvidenceGap>;
 
 const aiContentMessageBody = z.strictObject({
   content: aiTitleMessageBody.shape.content,

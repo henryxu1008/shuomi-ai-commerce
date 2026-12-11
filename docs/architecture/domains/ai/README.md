@@ -30,6 +30,7 @@
 - [原项目商品的单次百炼关闭推理核验](bailian-bounded-content-verification.md) · #1781 限定原项目步骤的只读费用预览与单次确认边界。
 - [智能体在已授权额度内执行](agent-authorized-budget-execution.md) · #1781 费用交互与旧费用确认退役，复用原预算、身份和账本。
 - [工作台商品任务的跨阶段模型预算](workbench-task-model-budget.md) · #1781 在原手动商品任务中共享规划与生成余量，沿用原 Invocation 和 Resource。
+- [正常商品内容的已确认卖点校验](direct-selling-point-evidence.md) · #1781 普通 Chat 的缺项反馈、预算绑定和独立报价入口退役。
 - [智能体模型调用的动态预算](dynamic-agent-model-allocation.md) · #1781 旧业务 Token 分配的替代范围、实际入口清单和能力证据要求。
 - [工作台商品方案与卖点失败反馈](workbench-text-failure-feedback.md)：#1782 设计候选，沿原调用终态、点数凭证和工作台权限读回。
 

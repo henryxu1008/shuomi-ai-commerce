@@ -13,6 +13,9 @@ import (
 const DashScopeDeepSeekV41FlashNonThinkingPolicy = "dashscope-deepseek-v4.1-flash-nonthinking-v1"
 
 func validFixedAdapterPolicy(adapter AdapterKind, provider, modelID, policy string) bool {
+	if adapter == AdapterGRSaiGenerateContent || policy == GRSaiProductVisionPolicy {
+		return adapter == AdapterGRSaiGenerateContent && provider == "grsai" && modelID == GRSaiProductVisionModel && policy == GRSaiProductVisionPolicy
+	}
 	if adapter == AdapterGRSaiResponses || policy == GRSaiResponsesPolicy {
 		return adapter == AdapterGRSaiResponses && provider == "grsai" && policy == GRSaiResponsesPolicy
 	}

@@ -626,7 +626,19 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberR
    <p className="text-muted-foreground">此处仅读取保留记录，原请求不会再次发送。</p>
    {retainedRequests.map(record=><details key={record.key} className="break-all text-muted-foreground"><summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">原请求编号：{imageIntentRequestId(record.intent)}</summary><div className="mt-2 space-y-2"><p>原任务：{record.intent.runId??"尚未创建"} · 操作：{({prepare:"准备图片计划",regenerate:"重新准备图片计划",recover:"核实原调用",cancel:"取消剩余工作",restart:"恢复原失败任务",confirm:"确认生成图片",resume:"核实原保存"} as Partial<Record<ImageSetRoute,string>>)[record.intent.action]}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{record.raw}</pre></div></details>)}
   </section>:null}
-  {!loading&&sources?.delivery&&deliverySource&&platform==="product"&&<ProductImageDelivery key={JSON.stringify(deliverySource)} scope={stableScope} source={deliverySource} spec={context.permissions.includes("workbench.task.read")?sources.delivery:{...sources.delivery,taskSupported:undefined,taskStartSupported:undefined}} guidedReuse={guidedReuse} initialImageTaskId={initialImageTaskId} canWrite={sources.delivery.writeEnabled&&imageWriteAllowed&&!!executionMode&&executionMode.mode!=="read_only"&&(!guidedReuse||context.permissions.includes("workbench.supply.manage"))} materials={deliveryMaterials} tasks={allTasks.map(task=>({id:task.id,label:labels.get(task.purpose)??task.brief??task.id}))} onGeneration={(chosen)=>{if(manualControls.current)manualControls.current.open=true;if(chosen.length){invalidateReferencePreview();setGroupByColor(false);setTasks(chosen)}generationOptions.current?.focus();}}/>}
+  {!loading&&sources?.delivery&&deliverySource&&platform==="product"&&<ProductImageDelivery key={JSON.stringify(deliverySource)} scope={stableScope} source={deliverySource} spec={context.permissions.includes("workbench.task.read")?sources.delivery:{...sources.delivery,taskSupported:undefined,taskStartSupported:undefined}} guidedReuse={guidedReuse} initialImageTaskId={initialImageTaskId} canWrite={sources.delivery.writeEnabled&&imageWriteAllowed&&!!executionMode&&executionMode.mode!=="read_only"&&(!guidedReuse||context.permissions.includes("workbench.supply.manage"))} materials={deliveryMaterials} tasks={allTasks.map(task=>({id:task.id,label:labels.get(task.purpose)??task.brief??task.id}))} onGeneration={(chosen, mode) => {
+    if (manualControls.current) manualControls.current.open = true;
+    if (!locked && mode === "whole-set" && template) {
+      invalidateReferencePreview();
+      setGroupByColor(false);
+      installTemplate(template, sources.evidence);
+    } else if (chosen.length) {
+      invalidateReferencePreview();
+      setGroupByColor(false);
+      setTasks(chosen);
+    }
+    generationOptions.current?.focus();
+   }}/>}
   {guidedReuse
    ? initialImageTaskId ? null : <details ref={manualControls} open={Boolean(run||intent)} className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">手动生图和返工</summary>{manualGenerationControls()}</details>
    : manualGenerationControls()}
@@ -935,6 +947,7 @@ function providerImageUsageLabel(run:ImageSetRun){
 }
 
 function imageSlotResultLabel(run:ImageSetRun,slot:ImageSetRun["slots"][number]){
+ if(slot.errorCode==="image_points_insufficient")return "可用 AI 点数不足，本图未生成";
  if(run.unitVersion!==providerImageUsageUnit)return slot.errorCode;
  switch(slot.errorCode){
   case "image_provider_failed":return `${imageRunProvider(run)} 未能生成图片`;

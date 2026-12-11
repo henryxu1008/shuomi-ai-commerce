@@ -103,7 +103,7 @@ func TestUsageOnlyImageFactDistinguishesSupplierFailureFromNeverSent(t *testing.
 	intent := usageOnlyImageIntent()
 	prepared, err := NewGenerationFact(intent)
 	require.NoError(t, err)
-	neverSent, err := prepared.RecordNoGeneration()
+	neverSent, err := prepared.RecordNoGeneration("")
 	require.NoError(t, err)
 	active, won, err := prepared.BeginDispatch()
 	require.NoError(t, err)

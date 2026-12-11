@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	sigjson "sigs.k8s.io/json"
 )
@@ -31,7 +32,11 @@ type Service interface {
 	ReadOperation(context.Context, string) (collection.Receipt, error)
 }
 
-func Routes(service Service, bind func(context.Context, string) (context.Context, error)) []httproute.Descriptor {
+func Routes(service Service, bind func(context.Context, string) (context.Context, error), adopted ...AdoptedSheinHandlers) []httproute.Descriptor {
+	var shein AdoptedSheinHandlers
+	if len(adopted) > 0 {
+		shein = adopted[0]
+	}
 	specs := []struct{ method, path, action string }{
 		{http.MethodGet, BasePath + "/batches", "batches"},
 		{http.MethodGet, BasePath + "/batches/:batch_id", "batch"},
@@ -40,6 +45,9 @@ func Routes(service Service, bind func(context.Context, string) (context.Context
 		{http.MethodGet, BasePath + "/items/:item_id", "detail"},
 		{http.MethodGet, BasePath + "/items/:item_id/history", "history"},
 		{http.MethodGet, BasePath + "/items/:item_id/history/:version", "history-detail"},
+		{http.MethodGet, BasePath + "/items/:item_id/adopted/:version/shein-preview", "adopted-shein-preview"},
+		{http.MethodGet, BasePath + "/items/:item_id/adopted/:version/shein-preview/draft", "adopted-shein-draft"},
+		{http.MethodPost, BasePath + "/items/:item_id/adopted/:version/shein-preview/draft", "save-adopted-shein-draft"},
 		{http.MethodGet, BasePath + "/by-key/:key", "operation"},
 		{http.MethodPost, BasePath + "/commands", "mutate"},
 		{http.MethodPost, BasePath + "/imports/preview", "import-preview"},
@@ -52,6 +60,12 @@ func Routes(service Service, bind func(context.Context, string) (context.Context
 		permission := collection.PermissionRead
 		if spec.action == "mutate" || spec.action == "import-preview" || strings.HasPrefix(spec.action, "media-") {
 			permission = collection.PermissionManage
+		}
+		if spec.action == "adopted-shein-draft" {
+			permission = preparation.PermissionRead
+		}
+		if spec.action == "save-adopted-shein-draft" {
+			permission = preparation.PermissionManage
 		}
 		result = append(result, httproute.Descriptor{Method: spec.method, Path: spec.path, Module: "product-collection", Permission: permission, AuthPolicy: httproute.AuthPolicyVerifiedIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite, RequestTimeout: collection.Timeout, Handler: httproute.WithRequestBodyReadTimeout(3e9, func(c *gin.Context) {
 			c.Header("Cache-Control", "no-store")
@@ -66,8 +80,11 @@ func Routes(service Service, bind func(context.Context, string) (context.Context
 			}
 			var value any
 			switch spec.action {
-			case "history", "history-detail":
-				if c.Request.ContentLength != 0 || len(c.Request.TransferEncoding) != 0 || len(c.Request.Header.Values("Idempotency-Key")) != 0 || c.GetHeader("Content-Encoding") != "" {
+			case "adopted-shein-draft", "save-adopted-shein-draft":
+				value, err = handleAdoptedSheinDraft(c, ctx, shein)
+			case "history", "history-detail", "adopted-shein-preview":
+				hasEncoding := c.GetHeader("Content-Encoding") != "" || spec.action == "adopted-shein-preview" && len(c.Request.Header.Values("Content-Encoding")) != 0
+				if c.Request.ContentLength != 0 || len(c.Request.TransferEncoding) != 0 || len(c.Request.Header.Values("Idempotency-Key")) != 0 || hasEncoding {
 					httproute.RejectUnreadRequestBody(c)
 					writeError(c, collection.ErrInvalid)
 					return
@@ -81,11 +98,19 @@ func Routes(service Service, bind func(context.Context, string) (context.Context
 					value, err = service.ListOwnHistory(ctx, c.Param("item_id"), before, limit)
 				} else {
 					version, e := collection.ParseHistoryVersion(c.Param("version"))
-					if e != nil || c.Request.URL.RawQuery != "" {
+					if e != nil || c.Request.URL.RawQuery != "" || spec.action == "adopted-shein-preview" && c.Request.URL.ForceQuery {
 						writeError(c, collection.ErrInvalid)
 						return
 					}
-					value, err = service.ReadOwnVersion(ctx, c.Param("item_id"), version)
+					if spec.action == "history-detail" {
+						value, err = service.ReadOwnVersion(ctx, c.Param("item_id"), version)
+					} else if !collection.ValidID(c.Param("item_id")) {
+						err = collection.ErrInvalid
+					} else if shein.Preview == nil {
+						err = collection.ErrUnavailable
+					} else {
+						value, err = shein.Preview(ctx, c.Param("item_id"), version)
+					}
 				}
 			case "media-upload", "media-read":
 				media, ok := service.(interface {
@@ -180,7 +205,12 @@ func Routes(service Service, bind func(context.Context, string) (context.Context
 					return
 				}
 				if spec.action == "detail" {
-					value, err = service.ReadItem(ctx, c.Param("item_id"))
+					var detail collection.ItemDetail
+					detail, err = service.ReadItem(ctx, c.Param("item_id"))
+					value = struct {
+						collection.ItemDetail
+						AdoptedSheinPreviewAvailable bool `json:"adoptedSheinPreviewAvailable,omitempty"`
+					}{detail, shein.Preview != nil && detail.Item.Source.Kind == "own" && detail.Item.ArchivedAt == nil}
 				} else {
 					value, err = service.ReadOperation(ctx, c.Param("key"))
 				}

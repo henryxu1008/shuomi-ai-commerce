@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -12,6 +11,8 @@ import (
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 )
+
+const directContentGoal = "按已选字段和语言为商品生成待审核的内容。"
 
 func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity authidentity.AuthenticatedIdentity, input aiworkbench.MessageInput, scope *aiworkbench.FrozenScope, projectStep bool, binding agent.Binding) (aiworkbench.PlanPreparer, error) {
 	selection, valid := input.WorkScope().DirectSelection()
@@ -42,31 +43,41 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	if mode.Mode != agent.ModeDefault {
 		return nil, aiworkbench.ErrProposalStale
 	}
+	var evidenceVersion string
+	if !projectStep {
+		evidenceVersion, err = a.checkConfirmedSellingPointEvidence(ctx, actor, binding, selection, "", true)
+		if err != nil {
+			return nil, &aiworkbench.MessageNotAcceptedError{Cause: err}
+		}
+	}
+	confirmedChat := evidenceVersion != "" && selection.SellingPointsOnly()
+	grant, verifying := confirmedChatVerificationFrom(ctx)
+	if verifying && (!confirmedChat || projectStep || scope.Scope.Kind != "general" ||
+		scope.ConversationID != grant.ConversationID || actor != grant.Identity ||
+		aicapability.WorkbenchDirectEvidenceDigest(evidenceVersion) != grant.EvidenceDigest) {
+		return nil, aiworkbench.ErrProposalStale
+	}
+	if confirmedChat {
+		ctx = withConfirmedChatSellingPoints(ctx, actor, binding, evidenceVersion)
+	}
 	profile, capacity, err := a.directContentRoute(ctx, actor.OrganizationID)
 	if err != nil {
+		if confirmedChat {
+			return nil, &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProposalStale}
+		}
 		return nil, err
 	}
 	limits, err := directContentGenerationLimits(a.config.Limits, a.config.Limits)
 	if err != nil || limits.Currency != profile.Currency {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	const goal = "按已选字段和语言为商品生成待审核的内容。"
 	workContext := scope.ProductTaskInput([]aiworkbench.Message{{Author: aiworkbench.AuthorUser, Content: input.Content}})
 	workContext.DirectContentSelection = &selection
-	model := aicapability.TextProfileSnapshot{Profile: profile, Capacity: capacity, AllocationVersion: aicapability.QualifiedTextAllocationV1}
-	independent, _ := ctx.Value(independentContentQuoteContext{}).(*qualified.BailianIndependentContentQuote)
-	if scope.Scope.TrialQuoteOnly {
-		if independent == nil || projectStep || !independentQuoteBindingMatches(independent, identity, binding) ||
-			!independentQuoteMessageMatches(independent, input) {
-			return nil, aiworkbench.ErrProposalStale
-		}
-		model, err = a.config.PlatformChannels.PreviewIndependentBailianContent(ctx, profile, capacity)
-		if err != nil {
-			return nil, err
-		}
-		model.AllocationVersion = aicapability.QualifiedTextAllocationV1
-		workContext.ConfirmedTrialAttributes = independent.ConfirmedAttributes
+	if confirmedChat {
+		workContext.ConfirmedSellingPointEvidence = &a.config.ConfirmedSellingPointScope.Evidence
+		workContext.ConfirmedTrialAttributes = a.config.ConfirmedSellingPointScope.Attributes
 	}
+	model := aicapability.TextProfileSnapshot{Profile: profile, Capacity: capacity, AllocationVersion: aicapability.QualifiedTextAllocationV1}
 	var confirmation *qualified.BailianContentVerificationConfirmation
 	if key, ok := ctx.Value(contentVerificationMessageKey{}).(string); ok {
 		trial, original, err := p.workbench.contentVerificationSuccessor(ctx, scope.Owner, scope.ConversationID, key)
@@ -91,18 +102,13 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		model.FrozenExecutionBudget.PointsRemaining = min(model.FrozenExecutionBudget.PointsRemaining, confirmation.MaximumMicropoints)
 	}
 	if capacity.UsesEstimate() {
-		quote, budget, _, err := a.estimateContentDecision(ctx, actor, binding, selection, goal, workContext, model, limits)
+		quote, budget, _, err := a.estimateContentDecision(ctx, actor, binding, selection, directContentGoal, workContext, model, limits)
 		if err != nil {
 			return nil, err
 		}
 		if confirmation != nil && (quote.ApprovalDigest != confirmation.ApprovalDigest ||
 			quote.Estimate.CustomerMicropoints != confirmation.MaximumMicropoints || a.previewContentVerificationRisk(ctx, quote.Estimate) != nil) {
 			return nil, aiworkbench.ErrProposalStale
-		}
-		if independent != nil {
-			if err := a.previewContentVerificationRisk(ctx, quote.Estimate); err != nil {
-				return nil, err
-			}
 		}
 		model.Version = aicapability.AuthorizedTextBudgetVersion
 		model.FrozenExecutionBudget, model.EstimateApproval = budget, quote.ApprovalDigest
@@ -119,13 +125,16 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 			return nil, err
 		}
 	}
+	if evidenceVersion != "" {
+		model.Version = evidenceVersion
+	}
 	raw, err := model.Encode()
 	if err != nil {
 		return nil, err
 	}
-	terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady, GoalSummary: goal, AssistantText: "已准备好商品内容方案。确认后开始生成，生成结果会先交给你审核。",
+	terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady, GoalSummary: directContentGoal, AssistantText: "已准备好商品内容方案。确认后开始生成，生成结果会先交给你审核。",
 		Proposal: &aiworkbench.ExecutionProposal{
-			Scope: scope.Owner, Kind: aiworkbench.ContentTaskKind, GoalSummary: goal,
+			Scope: scope.Owner, Kind: aiworkbench.ContentTaskKind, GoalSummary: directContentGoal,
 			OperationID: binding.ContextID, ProductKey: binding.ProductKey, ContextKind: binding.ContextKind,
 			CatalogVersion: binding.CatalogVersion, PublicationID: binding.PublicationID, TargetPlatform: binding.TargetPlatform,
 			ContentSelection: selection, ExecutionLimits: limits, ExecutionModelProfile: raw,
@@ -134,9 +143,7 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 			ObservedModeRevision: mode.Revision,
 		}}
 	return func(history []aiworkbench.Message, _ string) (aiworkbench.PreparedPlan, error) {
-		if independent != nil && (len(history) != 1 ||
-			history[0].Author != aiworkbench.AuthorUser || history[0].Sequence != 1 || history[0].Content != input.Content ||
-			history[0].ConversationID != scope.ConversationID || !independent.CurrentAt(time.Now())) {
+		if verifying && (len(history) != 1 || history[0].Sequence != 1) {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrProposalStale
 		}
 		return aiworkbench.PreparedPlan{DirectContent: &terminal, ProductTaskContext: true, FrozenScope: scope, MemberID: actor.MemberID}, nil

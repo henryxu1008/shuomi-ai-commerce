@@ -2,7 +2,9 @@ package asset
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"image"
@@ -91,11 +93,9 @@ func RenderImageDelivery(raw []byte, edit DeliveryEdit) ([]byte, error) {
 	} else {
 		w, h := source.Dx(), source.Dy()
 		long := max(w, h)
-		if long < ImageDeliverySide {
-			return nil, ErrDeliveryCrop
-		}
-		width := max(1, (w*ImageDeliverySide+long/2)/long)
-		height := max(1, (h*ImageDeliverySide+long/2)/long)
+		side := min(long, ImageDeliverySide)
+		width := max(1, (w*side+long/2)/long)
+		height := max(1, (h*side+long/2)/long)
 		x, y := (ImageDeliverySide-width)/2, (ImageDeliverySide-height)/2
 		target = image.Rect(x, y, x+width, y+height)
 		background := image.NewUniform(color.NRGBA{R: 248, G: 248, B: 248, A: 255})
@@ -205,6 +205,11 @@ func validDeliveryPNGMetadata(raw []byte) bool {
 }
 
 func validDeliveryJPEGMetadata(raw []byte) bool {
+	const iccMarker = "ICC_PROFILE"
+	const iccHeader = iccMarker + "\x00"
+	const maxProfileBytes = 3144
+	var profileSegments [256][]byte
+	var segmentCount, storedSegments, profileBytes int
 	for segments := raw[2:]; len(segments) >= 4; {
 		if segments[0] != 0xff {
 			return false
@@ -234,11 +239,47 @@ func validDeliveryJPEGMetadata(raw []byte) bool {
 				return false
 			}
 		}
-		if marker == 0xe2 && (bytes.HasPrefix(data, []byte("ICC_PROFILE")) || bytes.HasPrefix(data, []byte("MPF\x00"))) {
-			return false
+		if marker == 0xe2 {
+			switch {
+			case bytes.HasPrefix(data, []byte("MPF\x00")):
+				return false
+			case bytes.HasPrefix(data, []byte(iccMarker)):
+				if len(data) <= len(iccHeader)+2 || !bytes.HasPrefix(data, []byte(iccHeader)) {
+					return false
+				}
+				sequence, count := int(data[len(iccHeader)]), int(data[len(iccHeader)+1])
+				chunk := data[len(iccHeader)+2:]
+				if sequence == 0 || sequence > count || (segmentCount != 0 && segmentCount != count) ||
+					profileSegments[sequence] != nil || len(chunk) > maxProfileBytes-profileBytes {
+					return false
+				}
+				segmentCount = count
+				profileSegments[sequence] = chunk
+				storedSegments++
+				profileBytes += len(chunk)
+			}
 		}
 		if marker == 0xda {
-			return true
+			if segmentCount == 0 {
+				return true
+			}
+			if segmentCount != storedSegments {
+				return false
+			}
+			profileHash := sha256.New()
+			for _, chunk := range profileSegments[1 : segmentCount+1] {
+				profileHash.Write(chunk)
+			}
+			// The Go decoder does not transform ICC colors. Only admit exact,
+			// independently identifiable standard sRGB encodings into this path.
+			switch hex.EncodeToString(profileHash.Sum(nil)) {
+			case "2b3aa1645779a9e634744faf9b01e9102b0c9b88fd6deced7934df86b949af7e", // Windows sRGB Color Space Profile, IEC 61966-2-1.
+				"384b832de3412066743b52a75ee906b6fb9fb8d9e09e936fc2c43223815c6e0a", // ICC sRGB2014 v2.
+				"674784321fec65ae80128004b27b883f020442c96f0481e525713bbf4b1a70c6": // Canon sRGB v1.31.
+				return true
+			default:
+				return false
+			}
 		}
 		segments = segments[2+size:]
 	}

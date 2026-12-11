@@ -59,10 +59,11 @@ type StandardResponsesTextEvidence struct {
 
 type BailianTextEvidence struct {
 	StandardResponsesTextEvidence
-	EndpointDigest                   string                                `json:"endpointDigest"`
-	PurposeLimits                    []BailianTextPurposeLimit             `json:"purposeLimits,omitempty"`
-	ShortTaskVerificationRevision    string                                `json:"shortTaskVerificationRevision,omitempty"`
-	ProjectSellingPointsVerification *BailianSellingPointsVerificationRefs `json:"projectSellingPointsVerification,omitempty"`
+	EndpointDigest                   string                                     `json:"endpointDigest"`
+	PurposeLimits                    []BailianTextPurposeLimit                  `json:"purposeLimits,omitempty"`
+	ShortTaskVerificationRevision    string                                     `json:"shortTaskVerificationRevision,omitempty"`
+	ProjectSellingPointsVerification *BailianSellingPointsVerificationRefs      `json:"projectSellingPointsVerification,omitempty"`
+	ConfirmedChatSellingPoints       *BailianConfirmedChatSellingPointsEvidence `json:"confirmedChatSellingPoints,omitempty"`
 }
 
 type BailianSellingPointsVerificationRefs struct {
@@ -93,7 +94,8 @@ func ValidateBailianTextEvidence(rows []BailianTextEvidence) error {
 		digest, err := hex.DecodeString(row.EndpointDigest)
 		if err != nil || len(digest) != 32 || strings.ToLower(row.EndpointDigest) != row.EndpointDigest ||
 			!validStandardTextEvidence(row.StandardResponsesTextEvidence, credential.BailianResponsesModel) ||
-			!row.validPurposeLimits() || !row.validShortBusinessEvidence() || seen[row.ConnectionID] {
+			!row.validPurposeLimits() || !row.validShortBusinessEvidence() ||
+			row.ConfirmedChatSellingPoints != nil && !row.validConfirmedChatSellingPoints() || seen[row.ConnectionID] {
 			return d.ErrInvalid
 		}
 		seen[row.ConnectionID] = true

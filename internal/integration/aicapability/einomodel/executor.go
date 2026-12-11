@@ -27,6 +27,7 @@ type QualifiedRoute struct {
 	TextCapacity                  aicapability.TextCapacityEvidence
 	strictProductPlanningBounds   aicapability.PlanningTokenBounds
 	TextPurposeSpendLimits        aicapability.TextPurposeSpendLimits
+	ApprovedResponseWireDigest    string
 	Profile                       aicapability.ModelProfile
 	Endpoint                      string
 	APIKey                        string
@@ -115,6 +116,17 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		!aicapability.MultiImageAllocation(input.Budget.AllocationVersion) &&
 		input.Budget.AllocationVersion != aicapability.ImageAnalysisAllocationV1 &&
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if input.Profile.IsConfirmedChatVerification() {
+		digest, err := DynamicResponsesWireDigest(input, quote)
+		if err != nil || digest == "" || digest != route.ApprovedResponseWireDigest ||
+			!route.TextPurposeSpendLimits.Covers(quote.MaximumCostMicros, quote.EffectiveBudget.MaximumMicropoints) {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
+	}
+	if input.Budget.AllocationVersion == aicapability.ProductImageTrialAllocationV1 &&
+		(route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if input.Operation == aicapability.OperationProductImagePlanning && route.CredentialOwner != credential.PlatformOwner {
@@ -245,15 +257,27 @@ func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuo
 
 func (e *Executor) terminal(ctx context.Context, record aicapability.InvocationRecord) error {
 	// A canceled HTTP request cannot erase an already observed provider outcome.
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	err := e.Ledger.RecordInvocation(writeCtx, record)
-	if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
-		category := "recorded"
-		if err != nil {
-			category = "record_failed"
+	detached := context.WithoutCancel(ctx)
+	write := func() error {
+		writeCtx, cancel := context.WithTimeout(detached, 2*time.Second)
+		defer cancel()
+		err := e.Ledger.RecordInvocation(writeCtx, record)
+		if diagnostic, ok := ctx.Value(textDiagnosticKey{}).(*textDiagnostics); ok {
+			category := "recorded"
+			if err != nil {
+				category = "record_failed"
+			}
+			diagnostic.emit(writeCtx, "terminal", category)
 		}
-		diagnostic.emit(writeCtx, "terminal", category)
+		return err
+	}
+	err := write()
+	if err != nil && record.Operation == aicapability.OperationProductImagePlanning &&
+		record.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 && record.UsageKnown &&
+		(record.Outcome == aicapability.InvocationSucceeded || record.Outcome == aicapability.InvocationUsageObservedFailed) {
+		// The original ledger and Resource operation keys enforce replay of
+		// this exact terminal fact. This retry never calls the provider.
+		err = write()
 	}
 	return err
 }
@@ -362,7 +386,8 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	guardCfg := GuardConfig{Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
-		ProviderID: p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
+		approvedResponseWireDigest: route.ApprovedResponseWireDigest,
+		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
 		MaximumResponseBytes: int64(p.MaximumOutputBytes), Timeout: p.DeadlineBound}
 	guardCfg.skillAuthoringDirectOpenAI = !usageOnly && (input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring || input.Operation == aicapability.OperationAIWorkbenchChatIntent) &&
@@ -480,7 +505,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			record.Outcome = aicapability.InvocationFailed
 			record.FinishedAt = time.Now().UTC()
 			record.ErrorCode = "reservation_failed_before_dispatch"
-			if p.ProductTextFailureFeedback() {
+			if p.ProductTextFailureFeedback() || input.Operation == aicapability.OperationProductImagePlanning {
 				switch cause := aicapability.CategoryOf(err); cause {
 				case aicapability.ErrorMemberPointLimit, aicapability.ErrorOrganizationPointBalance:
 					record.ErrorCategory = cause
@@ -508,7 +533,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			}
 		}()
 	}
-	if admissionErr != nil || guard.NetworkSends() == 0 {
+	if admissionErr != nil || guard.NetworkSends() == 0 || guard.rejectedGRSaiBeforeDial() {
 		diagnostic.emit(ctx, "handoff", "not_dispatched")
 		record.Outcome = aicapability.InvocationFailed
 		record.FinishedAt = time.Now().UTC()

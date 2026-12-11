@@ -31,12 +31,16 @@ type TextCapacityEvidence struct {
 }
 
 func (e TextCapacityEvidence) Valid() bool {
+	maxWire := int64(1 << 20)
+	if e.Version == ProductImageTrialAllocationV1 && e.EstimatePolicy.Version == ProductImageTrialAllocationV1 {
+		maxWire = MaximumChatImageWire
+	}
 	common := validTextFact(e.Version, 128) && validTextFact(e.PriceVersion, 128) &&
 		validTextFact(e.EndpointDigest, 128) && e.ValidUntil > 0 &&
 		e.ContextTokens > 0 && e.ContextTokens <= 1<<24 &&
 		e.InputTokens > 0 && e.InputTokens <= e.ContextTokens &&
 		e.OutputTokens > 0 && e.OutputTokens <= e.ContextTokens &&
-		e.WireBytes > 0 && e.WireBytes <= 1<<20 && e.ContextFraming > 0 && e.ContextFraming <= e.InputTokens &&
+		e.WireBytes > 0 && e.WireBytes <= maxWire && e.ContextFraming > 0 && e.ContextFraming <= e.InputTokens &&
 		e.OutputIncludesReasoning
 	if e.EstimatePolicy == (TextEstimatePolicy{}) {
 		return common && e.BillingFraming > 0 && e.BillingFraming <= 1<<20
@@ -162,6 +166,24 @@ const AuthorizedTextBudgetVersion = "responses-authorized-budget-v1"
 const WorkbenchTaskBudgetVersion = "workbench-text-task-budget-v1"
 const WorkbenchDirectContentBudgetVersion = "workbench-direct-content-budget-v1"
 
+const workbenchDirectEvidenceVersion = "workbench-direct-content-evidence-v1/"
+
+func WorkbenchDirectEvidenceBudget(digest string) string {
+	return workbenchDirectEvidenceVersion + digest
+}
+
+func WorkbenchDirectEvidenceDigest(version string) string {
+	digest, ok := strings.CutPrefix(version, workbenchDirectEvidenceVersion)
+	if !ok || !validTextDigest(digest) {
+		return ""
+	}
+	return digest
+}
+
+func IsWorkbenchDirectContentBudget(version string) bool {
+	return version == WorkbenchDirectContentBudgetVersion || WorkbenchDirectEvidenceDigest(version) != ""
+}
+
 // WorkbenchSkillEstimateShape describes the managed model before RouteConfig
 // injects the selected tariff and exact purpose evidence.
 func (p ModelProfile) WorkbenchSkillEstimateShape() bool {
@@ -252,7 +274,7 @@ type TextEstimate struct {
 }
 
 func (e TextEstimate) Valid(tariff OfficialModelTariff) bool {
-	if e.AllocationVersion != "" && e.AllocationVersion != WorkbenchSkillEstimateV1 && e.AllocationVersion != WorkbenchProjectPlanEstimateV1 ||
+	if e.AllocationVersion != "" && e.AllocationVersion != WorkbenchSkillEstimateV1 && e.AllocationVersion != WorkbenchProjectPlanEstimateV1 && e.AllocationVersion != ProductImageTrialAllocationV1 ||
 		!e.Capacity.Valid() || e.Capacity.EstimatePolicy == (TextEstimatePolicy{}) ||
 		!tariff.IsReferenceEstimate() || tariff.PriceVersion != e.Capacity.PriceVersion ||
 		e.EstimatedInput <= 0 || e.EstimatedInput > e.Capacity.InputTokens ||
@@ -270,6 +292,12 @@ func (e TextEstimate) Valid(tariff OfficialModelTariff) bool {
 // a persisted estimated dispatch or receipt, independently of a live publication.
 func (e TextEstimate) AllowsInvocation(fact InvocationRecord) bool {
 	switch e.AllocationVersion {
+	case ProductImageTrialAllocationV1:
+		return fact.ProviderID == "grsai" && fact.ModelID == GRSaiProductVisionModel &&
+			fact.Operation == OperationProductImagePlanning && fact.AgentRunID == "" && fact.BusinessTaskID != "" &&
+			fact.PromptKey == ProductImageObservationSchema && fact.PromptVersion == ProductImageObservationPrompt &&
+			fact.OfficialTariff.Channel == productImageTrialChannel && e.Capacity.Version == ProductImageTrialAllocationV1 &&
+			e.Capacity.EstimatePolicy.Scope == ProductImageTrialScope(fact.TenantID, fact.BusinessTaskID)
 	case WorkbenchSkillEstimateV1:
 		return fact.ProviderID == "bailian" && fact.ModelID == "qwen4-max" &&
 			(fact.Operation == OperationAIWorkbenchChatIntent || fact.Operation == OperationAIWorkbenchSkillAuthoring)
@@ -404,8 +432,8 @@ func (s TextProfileSnapshot) valid() bool {
 			!s.Budget.Capacity.UsesEstimate() &&
 			(s.Budget == (TextBudgetRequest{}) || s.Budget.Capacity.MatchesProfile(s.Profile))
 	}
-	estimateAuthorized := s.Version == AuthorizedTextBudgetVersion || s.Version == WorkbenchDirectContentBudgetVersion && s.Capacity.UsesEstimate()
-	if s.Version == WorkbenchDirectContentBudgetVersion &&
+	estimateAuthorized := s.Version == AuthorizedTextBudgetVersion || IsWorkbenchDirectContentBudget(s.Version) && s.Capacity.UsesEstimate()
+	if IsWorkbenchDirectContentBudget(s.Version) &&
 		(s.Budget != (TextBudgetRequest{}) || s.AllocationVersion != QualifiedTextAllocationV1 || !s.Capacity.MatchesProfile(s.Profile)) {
 		return false
 	}
@@ -422,14 +450,14 @@ func (s TextProfileSnapshot) contractVersion() string {
 	if s.TaskBudget != (TextTaskBudget{}) {
 		return WorkbenchTaskBudgetVersion
 	}
+	if IsWorkbenchDirectContentBudget(s.Version) {
+		return s.Version
+	}
 	if s.Capacity.UsesEstimate() || s.Budget.Capacity.UsesEstimate() {
-		if s.Version == AuthorizedTextBudgetVersion || s.Version == WorkbenchDirectContentBudgetVersion {
+		if s.Version == AuthorizedTextBudgetVersion {
 			return s.Version
 		}
 		return estimatedTextBudgetVersion
-	}
-	if s.Version == WorkbenchDirectContentBudgetVersion {
-		return s.Version
 	}
 	return dynamicTextBudgetVersion
 }

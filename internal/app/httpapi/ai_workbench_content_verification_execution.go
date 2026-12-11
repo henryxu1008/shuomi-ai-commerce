@@ -49,7 +49,7 @@ func (a *aiWorkbenchApplication) contentVerificationMessage(ctx context.Context,
 		return ctx, err
 	}
 	if quoteOnly {
-		return a.admitIndependentQuoteMessage(ctx, owner, conversation, key, input)
+		return ctx, aiworkbench.ErrProposalStale
 	}
 	grant := a.contentVerificationGrant()
 	if grant == nil || grant.Confirmation == nil || owner.OrganizationID != grant.Source.OrganizationID || owner.ActorID != grant.Source.ActorID {
@@ -141,6 +141,9 @@ func (a *productAgentApplication) authorizeContentVerificationRequest(ctx contex
 	if err != nil || snapshot.Scope != scope {
 		return ctx, aiworkbench.ErrProposalStale
 	}
+	if snapshot.ExecutionModelProfile.IsConfirmedChatVerification() {
+		return a.confirmedChatVerificationTaskContext(ctx, scope, request, snapshot.ExecutionModelProfile)
+	}
 	if !governed.IsBailianContentVerificationPolicy(snapshot.ExecutionModelProfile.AdapterPolicyVersion) {
 		return ctx, nil
 	}
@@ -150,30 +153,40 @@ func (a *productAgentApplication) authorizeContentVerificationRequest(ctx contex
 // A Task cannot reconstruct a trial route from caller-supplied parameters.
 // Its original proposal and opaque configuration snapshot bind the route.
 func (a *productAgentApplication) contentVerificationTaskContext(ctx context.Context, scope agent.Scope, request agent.Request, profile aicapability.ModelProfile) (context.Context, error) {
+	proposal, snapshot, err := a.frozenContentVerificationProposal(ctx, scope, request, profile)
+	if err != nil {
+		return ctx, err
+	}
+	w := a.workbenchScopes
+	independent, err := w.independentQuoteConversation(ctx, proposal.Scope, proposal.ConversationID)
+	if err != nil {
+		return ctx, err
+	}
+	if independent {
+		return ctx, aiworkbench.ErrProposalStale
+	}
+	return w.contentVerificationProposal(ctx, proposal, request.Key, snapshot)
+}
+
+func (a *productAgentApplication) frozenContentVerificationProposal(ctx context.Context, scope agent.Scope, request agent.Request,
+	profile aicapability.ModelProfile) (aiworkbench.ExecutionProposal, aicapability.TextProfileSnapshot, error) {
 	w := a.workbenchScopes
 	if w == nil || request.WorkbenchContextRef.Absent() || !request.ManualReviewOnly || !request.ScheduledSource.Absent() {
-		return ctx, aiworkbench.ErrProposalStale
+		return aiworkbench.ExecutionProposal{}, aicapability.TextProfileSnapshot{}, aiworkbench.ErrProposalStale
 	}
 	owner := aiworkbench.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
 	task, err := w.store.TaskForExecution(ctx, owner, request.Key)
 	if err != nil || task.ExecutionRequestKey != request.Key || task.WorkbenchContextRef != request.WorkbenchContextRef ||
 		task.ConfigurationSnapshotRef != request.ConfigurationSnapshotRef {
-		return ctx, aiworkbench.ErrProposalStale
+		return aiworkbench.ExecutionProposal{}, aicapability.TextProfileSnapshot{}, aiworkbench.ErrProposalStale
 	}
 	proposal, err := w.store.GetProposal(ctx, owner, task.ProposalID)
 	if err != nil || !proposal.MatchesRequest(request) || proposal.Digest != task.ProposalDigest {
-		return ctx, aiworkbench.ErrProposalStale
+		return aiworkbench.ExecutionProposal{}, aicapability.TextProfileSnapshot{}, aiworkbench.ErrProposalStale
 	}
 	snapshot, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
 	if err != nil || snapshot.Profile != profile || snapshot.EstimateApproval != request.EstimatedTextApproval {
-		return ctx, aiworkbench.ErrProposalStale
+		return aiworkbench.ExecutionProposal{}, aicapability.TextProfileSnapshot{}, aiworkbench.ErrProposalStale
 	}
-	independent, err := w.independentQuoteConversation(ctx, owner, proposal.ConversationID)
-	if err != nil {
-		return ctx, err
-	}
-	if independent {
-		return w.authorizeIndependentSend(ctx, proposal, request.Key, snapshot)
-	}
-	return w.contentVerificationProposal(ctx, proposal, request.Key, snapshot)
+	return proposal, snapshot, nil
 }

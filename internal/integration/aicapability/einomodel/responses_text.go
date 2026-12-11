@@ -3,7 +3,9 @@ package einomodel
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/cloudwego/eino/components/model"
@@ -82,7 +84,8 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 		}
 	}
 	if usage.Known && (c.config.ProductPlanning || c.config.ProjectSellingPoints != "" ||
-		IsBailianContentVerificationPolicy(c.config.AdapterPolicyVersion) || aicapability.BailianProductTextFeedbackPolicy(c.config.AdapterPolicyVersion)) {
+		IsBailianContentVerificationPolicy(c.config.AdapterPolicyVersion) || c.config.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy ||
+		aicapability.BailianProductTextFeedbackPolicy(c.config.AdapterPolicyVersion)) {
 		c.guard.textFailureCode = responsesTextFailureCode(failure, hasResponseOutputText(response))
 	}
 	if c.config.Adapter == AdapterBailianResponses {
@@ -129,6 +132,7 @@ func bailianNonThinkingPolicy(policy string) bool {
 	_, structured := aicapability.LookupBailianPlanningPolicy(policy)
 	return policy == BailianShortTaskVerificationPolicy || policy == BailianShortBusinessPolicy ||
 		policy == aicapability.BailianSkillAuthoringJSONPolicy || structured || IsBailianPilotPolicy(policy) ||
+		policy == aicapability.BailianConfirmedChatSellingPointsPolicy ||
 		aicapability.IsBailianOrdinaryProjectPlanPolicy(policy) ||
 		aicapability.IsBailianNonThinkingSellingPointsPolicy(policy)
 }
@@ -186,9 +190,24 @@ func responsesTextRequest(cfg ComponentConfig, system, prompt string) responses.
 // CheckDynamicResponsesWire projects the very same pinned SDK params used by
 // the send. The guarded transport still checks the actual bytes independently.
 func CheckDynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapability.TextQuote) error {
+	_, err := dynamicResponsesWire(input, quote)
+	return err
+}
+
+// DynamicResponsesWireDigest seals the bytes marshaled by the same SDK
+// request builder used at dispatch.
+func DynamicResponsesWireDigest(input aicapability.TextInputIdentity, quote aicapability.TextQuote) (string, error) {
+	wire, err := dynamicResponsesWire(input, quote)
+	if err != nil || len(wire) == 0 {
+		return "", err
+	}
+	return responseWireDigest(wire), nil
+}
+
+func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapability.TextQuote) ([]byte, error) {
 	if quote.EffectiveBudget.OutputTokens == 0 || input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1 ||
 		aicapability.MultiImageAllocation(input.Budget.AllocationVersion) || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 {
-		return nil
+		return nil, nil
 	}
 	profile := input.Profile
 	request := responsesTextRequest(ComponentConfig{
@@ -198,9 +217,13 @@ func CheckDynamicResponsesWire(input aicapability.TextInputIdentity, quote aicap
 	}, input.System, input.Prompt)
 	wire, err := request.MarshalJSON()
 	if err != nil || int64(len(wire)) > quote.EffectiveBudget.WireBytes {
-		return aicapability.ErrTextInputLimit
+		return nil, aicapability.ErrTextInputLimit
 	}
-	return nil
+	return wire, nil
+}
+
+func responseWireDigest(wire []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(wire))
 }
 
 func (c *responsesTextComponent) respond(ctx context.Context, system, prompt string) (*responses.Response, error) {

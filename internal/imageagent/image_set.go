@@ -284,7 +284,12 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 	if s.Text == nil {
 		return ErrValidation
 	}
-	if s.Autonomous != nil && (s.Autonomous.CheckQuote(s.MaxPoints) != nil || plan.IdempotencyKey != s.Autonomous.RequestID() ||
+	if s.Autonomous != nil {
+		if err := s.Autonomous.CheckQuote(s.MaxPoints); err != nil {
+			return err
+		}
+	}
+	if s.Autonomous != nil && (plan.IdempotencyKey != s.Autonomous.RequestID() ||
 		!s.Source.ContextKind.SupportsProductDelivery() || s.Target.Platform != "product" || !s.PerSlotReferences ||
 		s.ColorImages != nil || s.Regeneration != nil || len(plan.Slots) == 0 || plan.Slots[0].Recipe == nil ||
 		!plan.Slots[0].Recipe.Quote.AllowsProductImageSlotReferences() ||

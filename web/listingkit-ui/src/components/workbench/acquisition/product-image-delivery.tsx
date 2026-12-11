@@ -34,6 +34,7 @@ const errors: Record<string,string> = {
   IMAGE_DELIVERY_SIZE: "处理后文件超过单张大小限制，请调整选择。",
   IMAGE_DELIVERY_PREVIEW_CHANGED: "原素材或预览已变化，请重新预览。",
   IMAGE_DELIVERY_BATCH_DISABLED: "自选图片暂时无法确认，可以使用三图模板。",
+  IMAGE_DELIVERY_POINTS_INSUFFICIENT: "可用 AI 点数不足，请补充点数或联系管理员检查成员额度。",
   IMAGE_DELIVERY_NOT_FOUND: "暂未找到这次确认，可沿用原请求再核实。",
   IMAGE_DELIVERY_PENDING: "正在核实保存结果，可继续查询这次请求。",
   IMAGE_DELIVERY_FILE_UNAVAILABLE: "无法读取这次确认的文件，请稍后重试。",
@@ -55,14 +56,13 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   tasks: { id: string; label: string }[];
   guidedReuse?: boolean;
   initialImageTaskId?: string;
-  onGeneration: (taskIds: string[]) => void;
+  onGeneration: (taskIds: string[], mode?: "whole-set") => void;
 }) {
   const [manual, setManual] = useState(false);
   const [goalCount, setGoalCount] = useState("");
   const [basis, setBasis] = useState<DeliveryReuseRequest["basis"]>("originals");
   const [requestedCount, setRequestedCount] = useState<number>();
   const [autoFill, setAutoFill] = useState(false);
-  const [maximumPoints, setMaximumPoints] = useState("");
   const [brief, setBrief] = useState("");
   const [autonomous, setAutonomous] = useState<Pick<DeliveryTask, "progress" | "plan" | "needsAttention">>();
   const guided = guidedReuse && (Boolean(spec.batchSpec) || Boolean(initialImageTaskId)) && !manual;
@@ -195,12 +195,13 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const partialReview = requestedCount !== undefined && reviewedCount < requestedCount;
   const deliveredImages = batchReceipt ? `${receipt.manifest.files.length} 张图片` : "三张图片";
 
-  async function previewSelection(body: DeliverySelectionBody, labels: string[], signal: AbortSignal) {
+  async function previewSelection(body: DeliverySelectionBody, labels: string[], signal: AbortSignal, taskId?: string) {
     clearPreview();
     const next: Preview[] = [];
     for (let i = 0; i < body.slots.length; i++) {
       try {
-        const image = await previewDeliveryImage(scope, { ...body, slot: i }, signal);
+        const existingTaskId = body.slots.some(({ material }) => "existingTaskId" in material) ? taskId : undefined;
+        const image = await previewDeliveryImage(scope, { ...body, slot: i, ...(existingTaskId ? { existingTaskId } : {}) }, signal);
         signal.throwIfAborted();
         const url = URL.createObjectURL(image.blob);
         previewURLs.current.push(url);
@@ -245,11 +246,11 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     setReviewChanged(Boolean(task.reviewChanged));
     setSubmittedReview(false);
     setReceipt(task.delivery);
+    setAutonomous(task.progress ? { progress: task.progress, plan: task.plan, needsAttention: task.needsAttention } : undefined);
     if (task.progress) {
       setRequestedCount(task.plan.requested);
-      setAutonomous({ progress: task.progress, plan: task.plan, needsAttention: task.needsAttention });
       if (task.progress === "ready" || task.progress === "attention" || task.progress === "generating" && task.plan.slots.length > 0) {
-        await previewSelection({ source, spec: deliveryBatchSpec, slots: task.plan.slots }, task.plan.slots.map((_, index) => "第 " + (index + 1) + " 张"), signal);
+        await previewSelection({ source, spec: deliveryBatchSpec, slots: task.plan.slots }, task.plan.slots.map((_, index) => "第 " + (index + 1) + " 张"), signal, task.taskId);
       }
       return;
     }
@@ -270,8 +271,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     return () => { active = false; };
   }, [initialImageTaskId, manual, spec.taskSupported]);
 
-  function advanceAutonomous(taskId: string) {
-    void execute(async (signal) => showTask(await advanceDeliveryTask(scope, taskId, source, signal), signal));
+  function advanceAutonomous(taskId: string, retryPlanning = false) {
+    void execute(async (signal) => showTask(await advanceDeliveryTask(scope, taskId, source, signal, retryPlanning), signal));
   }
   const followAutonomous = useEffectEvent(advanceAutonomous);
   useEffect(() => {
@@ -287,12 +288,11 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       setBatchDraft([]);
       if (spec.taskStartSupported) {
         const withAI = autoFill && Boolean(spec.autonomousSupported);
-        const budget = Number(maximumPoints);
-        if (!startIntent && withAI && (!Number.isSafeInteger(budget) || budget <= 0 || budget > 999999999)) {
-          setError("请输入本次任务可使用的 AI 点数上限。");
-          return;
-        }
-        const consent = withAI ? { maximumMicropoints: String(budget * 1000000), ...(brief.trim() ? { brief: brief.trim() } : {}) } : undefined;
+        const consent = withAI ? {
+          useAvailablePoints: true as const,
+          ...(spec.planningContinuationTrial ? { reusePriorPlanning: true as const } : {}),
+          ...(brief.trim() ? { brief: brief.trim() } : {}),
+        } : undefined;
         const intent = startIntent ?? { source, basis: withAI ? "originals" as const : basis, count, taskKey: crypto.randomUUID(), ...(consent ? { consent } : {}) };
         setStartIntent(intent);
         const task = await startDeliveryTask(scope, intent, signal);
@@ -373,6 +373,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     setReviewChanged(false);
     setSubmittedReview(false);
     setImageTaskId(manual ? undefined : initialImageTaskId);
+    setAutonomous(undefined);
     setRequestedCount(undefined);
     clearPreview();
     setError("");
@@ -390,28 +391,40 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           if (!busy && Number.isInteger(count) && count >= 1 && count <= (autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles)) prepareExisting(count);
         }}>
           <label className="grid max-w-40 gap-1 text-sm">图片张数
-            <Input type="number" required min={1} max={autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles} step={1} value={goalCount} onChange={(event) => setGoalCount(event.target.value)} disabled={busy || Boolean(startIntent)} />
+            <Input type="number" required min={1} max={autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles} step={1} value={goalCount} onChange={(event) => setGoalCount(event.target.value)} disabled={busy || Boolean(startIntent) || Boolean(autoFill && spec.fixedTrialGoal)} />
           </label>
           {spec.autonomousSupported && <label className="flex items-center gap-2 self-center text-sm">
-            <input type="checkbox" checked={autoFill} onChange={(event) => setAutoFill(event.target.checked)} disabled={busy || Boolean(startIntent)} />
-            检查原图，仅补缺图
+            <input type="checkbox" checked={autoFill} onChange={(event) => {
+              setAutoFill(event.target.checked);
+              if (event.target.checked && spec.fixedTrialGoal && spec.autonomousMaxImages) {
+                setGoalCount(String(spec.autonomousMaxImages));
+                setBrief("");
+              }
+            }} disabled={busy || Boolean(startIntent)} />
+            {spec.planningContinuationTrial ? "沿用上次判断，只补缺图"
+              : spec.existingFillTrial ? "检查原图，复用已有成图" : "检查原图，仅补缺图"}
           </label>}
           {autoFill && spec.autonomousSupported ? <>
-            <label className="grid max-w-40 gap-1 text-sm">AI 点数上限
-              <Input type="number" min={1} step={1} max={999999999} required value={maximumPoints} onChange={(event) => setMaximumPoints(event.target.value)} disabled={busy || Boolean(startIntent)} />
-            </label>
-            <label className="grid grow gap-1 text-sm">图片要求（选填）
+            {spec.fixedTrialGoal ? <p className="text-sm">{spec.planningContinuationTrial
+              ? "沿用上次对这款商品原图的判断，只补已确认的一个缺位。"
+              : spec.existingFillTrial ? "指定图位缺图时使用这款商品的已有成图。"
+                : "本次试用按已确认的图位整理，缺图时只补一张。"}</p> : <label className="grid grow gap-1 text-sm">图片要求（选填）
               <Input maxLength={500} value={brief} onChange={(event) => setBrief(event.target.value)} disabled={busy || Boolean(startIntent)} />
-            </label>
+            </label>}
           </> : <label className="grid gap-1 text-sm">整理哪些图片
             <Select value={basis} disabled={busy || Boolean(startIntent)} onChange={(event) => setBasis(event.target.value as typeof basis)}>
               <option value="originals">按商品原图顺序</option>
               <option value="approved">使用已保存的成图</option>
             </Select>
           </label>}
-          <Button type="submit" disabled={busy || !goalCount}>{startIntent ? "核实原任务" : autoFill && spec.autonomousSupported ? "授权并准备图片" : "同意并准备已有图片"}</Button>
+          <Button type="submit" disabled={busy || !goalCount}>{startIntent ? "核实原任务" : autoFill && spec.autonomousSupported ? (spec.planningContinuationTrial ? "授权补图" : "授权并准备图片") : "同意并准备已有图片"}</Button>
+          <Button type="button" variant="ghost" disabled={busy || Boolean(startIntent)}
+            onClick={() => onGeneration([], "whole-set")}>整套重做图片</Button>
           <p className="w-full text-sm text-muted-foreground">{autoFill && spec.autonomousSupported
-            ? "允许发送本商品原图供模型判断。判断和补图共用填写的 AI 点数上限，处理完成后一起审核。"
+            ? spec.planningContinuationTrial
+              ? "本次只按补图的实际用量扣点。原图与补图一起审核。"
+              : spec.existingFillTrial ? "需要检查原图时按实际用量扣点。原图与已有成图一起审核。"
+                : "优先复用符合要求的原图。需要检查或补图时按实际用量扣点，完成后一起审核。"
             : "仅整理当前商品的已有图片，沿用现有画面，不生成图片或扣 AI 点。"}</p>
         </form>}
         {requestedCount !== undefined && !autonomous && !reviewPending && !reviewChanged && <p role="status" className="text-sm">
@@ -448,6 +461,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
         <p role="status" className="text-sm">{autonomous.progress === "planning" ? "正在检查原图和本次用量。" :
           autonomous.progress === "generating" ? "正在准备缺少的图片。" : `目标 ${autonomous.plan.requested} 张，${reviewedCount} 张可审核。`}</p>
         {autonomous.needsAttention?.map((message, index) => <p key={message + index} className="text-sm text-muted-foreground">{message}</p>)}
+        {canWrite && imageTaskId && autonomous.progress === "retry_ready" &&
+          <Button disabled={busy} onClick={() => advanceAutonomous(imageTaskId, true)}>继续检查原图</Button>}
         {error && imageTaskId && (autonomous.progress === "planning" || autonomous.progress === "generating") &&
           <Button variant="outline" disabled={busy} onClick={() => advanceAutonomous(imageTaskId)}>继续核实任务</Button>}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -455,7 +470,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
             const material = autonomous.plan.slots[index]?.material;
             const original = material && "sourceId" in material
               ? materials.find((item) => "sourceId" in item.material && item.material.sourceId === material.sourceId) : undefined;
-            const label = material && "candidate" in material ? "补图" : "原图";
+            const label = material && "existingTaskId" in material ? "已有成图" : material && "candidate" in material ? "补图" : "原图";
             return <figure key={preview.digest} className="space-y-2 rounded-md border p-3">
               <figcaption className="text-sm font-medium">第 {index + 1} 张 · {label}</figcaption>
               <div className={original ? "grid grid-cols-2 gap-2" : ""}>

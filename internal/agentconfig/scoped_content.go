@@ -100,17 +100,23 @@ func SharedProjectSellingPoints(request agent.Request) bool {
 }
 
 func ContentSellingPointFactsProfile(profile aicapability.ModelProfile) bool {
-	return profile.OutputSchemaVersion == ContentSellingPointFactsActionVersion &&
+	return SellingPointFactsAction(profile.OutputSchemaVersion) &&
 		profile.PromptVersion == BailianScopedContentPromptVersion &&
 		profile.AdapterKind == "bailian-responses" &&
-		profile.AdapterPolicyVersion == aicapability.BailianBuyerCopyVerificationPolicy
+		(profile.AdapterPolicyVersion == aicapability.BailianBuyerCopyVerificationPolicy ||
+			profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy &&
+				profile.OutputSchemaVersion == ContentConfirmedSellingPointsActionVersion)
+}
+
+func SellingPointFactsAction(version string) bool {
+	return version == ContentSellingPointFactsActionVersion || version == ContentConfirmedSellingPointsActionVersion
 }
 
 // DirectWorkbenchContent describes the frozen request shape. Workbench verifies
 // the exact source command and selected fields again before dispatch.
 func DirectWorkbenchContent(request agent.Request) bool {
 	s := request.ContentSelection
-	return request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion &&
+	return aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion) &&
 		request.ManualReviewOnly && request.Limits.ModelCalls == 1 &&
 		request.WorkbenchContextRef.Contract == agent.WorkbenchProductTaskContextContract && request.WorkbenchContextRef.Valid() &&
 		request.Binding.ContextKind == "own_product" && request.Binding.TargetPlatform == "product" &&

@@ -165,8 +165,13 @@ func (a *Activities) deriveImageSetSlotProjection(ctx context.Context, current i
 				}
 			}
 			result.Closure = closure
-			if fact.State == imageagent.GenerationNoEffect && result.ErrorCode != imageagent.StorageLimitExceededCode {
-				result.ErrorCode = imageagent.SlotProviderNotDispatchedCode
+			if fact.State == imageagent.GenerationNoEffect {
+				switch {
+				case fact.NoEffectReason == imageagent.SlotPointsInsufficientCode && fact.Settlement.State == "no_reservation":
+					result.ErrorCode = imageagent.SlotPointsInsufficientCode
+				case result.ErrorCode != imageagent.StorageLimitExceededCode:
+					result.ErrorCode = imageagent.SlotProviderNotDispatchedCode
+				}
 			}
 			if fact.State == imageagent.GenerationSucceeded {
 				result.ErrorCode = imageagent.InvalidGeneratedOutputCode

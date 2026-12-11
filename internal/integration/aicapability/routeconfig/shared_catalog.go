@@ -429,7 +429,10 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 					return q, nil
 				}
 			}
-			if dynamicPurpose {
+			if dynamicPurpose || bailianResponses && operation == aicapability.OperationProductContentDecision &&
+				def.Text.TextCapacity.UsesEstimate() {
+				// Retain the existing configured ceiling for the scoped Chat
+				// verification. This does not change ordinary category admission.
 				if q.TextPurposeSpendLimits == nil {
 					q.TextPurposeSpendLimits = make(map[string]aicapability.TextPurposeSpendLimits)
 				}

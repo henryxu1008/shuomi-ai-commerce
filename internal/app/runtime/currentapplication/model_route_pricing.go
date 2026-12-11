@@ -24,6 +24,7 @@ type ModelRoutePricingConfig struct {
 	Bindings                              []qualified.Definition                           `json:"bindings,omitempty"`
 	OpenAITextEvidence                    []qualified.OpenAITextEvidence                   `json:"openAITextEvidence,omitempty"`
 	BailianTextEvidence                   []qualified.BailianTextEvidence                  `json:"bailianTextEvidence,omitempty"`
+	ConfirmedChatVerification             *qualified.BailianConfirmedChatVerification      `json:"bailianConfirmedChatVerification,omitempty"`
 	BailianDescriptionPilot               *qualified.BailianDescriptionPilot               `json:"bailianDescriptionPilot,omitempty"`
 	BailianContentVerification            *qualified.BailianContentVerification            `json:"bailianContentVerification,omitempty"`
 	BailianIndependentContentConfirmation *qualified.BailianIndependentContentConfirmation `json:"bailianIndependentContentConfirmation,omitempty"`
@@ -69,6 +70,9 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 		return nil, nil
 	}
 	if err := qualified.ValidateOpenAITextEvidence(m.OpenAITextEvidence); err != nil {
+		return nil, err
+	}
+	if err := m.ConfirmedChatVerification.Validate(); err != nil {
 		return nil, err
 	}
 	if err := qualified.ValidateBailianTextEvidence(m.BailianTextEvidence); err != nil {

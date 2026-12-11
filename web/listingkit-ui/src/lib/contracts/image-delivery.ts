@@ -34,6 +34,9 @@ export const deliveryAvailabilitySchema = z.strictObject({
   taskSupported: z.literal(true).optional(),
   taskStartSupported: z.literal(true).optional(),
   autonomousSupported: z.boolean().optional(),
+  fixedTrialGoal: z.boolean().optional(),
+  existingFillTrial: z.literal(true).optional(),
+  planningContinuationTrial: z.literal(true).optional(),
   autonomousMaxImages: z.number().int().min(1).max(deliveryBatchMaxFiles).optional(),
   managedOriginals: z.array(z.strictObject({
     id: reference, displayUrl: z.string().max(4096).url().refine((value) => value.startsWith("https:")),
@@ -55,6 +58,7 @@ export const deliverySourceSchema = z.strictObject({
 const deliveryMaterialSchema = z.union([
   z.strictObject({ sourceId: reference }),
   z.strictObject({ approvalActionId: reference, assetId: reference }),
+  z.strictObject({ existingTaskId: uuid }),
   z.strictObject({ candidate: z.strictObject({
     kind: z.literal("generated"), run_id: uuid, plan_revision: z.number().int().positive(),
     slot_id: reference, attempt: z.number().int().positive(), asset_id: reference, result_digest: deliveryDigest,
@@ -82,14 +86,17 @@ const deliveryReusePlanFields = {
   slots: z.array(deliverySlotSchema).max(deliveryBatchMaxFiles),
 };
 const validReusePlan = ({ requested, slots }: { requested: number; slots: DeliverySlot[] }) =>
-  slots.length <= requested && slots.every(({ material, edit }) => !("candidate" in material) && edit.operation === "pad");
+  slots.length <= requested && slots.every(({ material, edit }) => !("candidate" in material) && !("existingTaskId" in material) && edit.operation === "pad");
 export const deliveryReusePlanSchema = z.strictObject({
   contextId: uuid,
   ...deliveryReusePlanFields,
 }).refine(validReusePlan);
 export const deliveryTaskStartSchema = deliveryReuseRequestSchema.extend({
   taskKey: uuid,
-  consent: z.strictObject({ maximumMicropoints: z.string().regex(/^[1-9][0-9]{0,14}$/), brief: z.string().max(500).optional() }).optional(),
+  consent: z.union([
+    z.strictObject({ useAvailablePoints: z.literal(true), reusePriorPlanning: z.literal(true).optional(), brief: z.string().max(500).optional() }),
+    z.strictObject({ maximumMicropoints: z.string().regex(/^[1-9][0-9]{0,14}$/), brief: z.string().max(500).optional() }),
+  ]).optional(),
 }).refine(({ basis, consent }) => !consent || basis === "originals");
 export type DeliveryTaskStart = z.infer<typeof deliveryTaskStartSchema>;
 export const deliveryTaskReviewSchema = z.strictObject({
@@ -111,12 +118,23 @@ const deliveryBatchSelection = z.strictObject({
 
 export const deliveryPreviewSchema = z.union([
   deliveryTemplateSelection.extend({slot: z.number().int().min(0).max(2)}),
-  deliveryBatchSelection.extend({slot: z.number().int().min(0).max(deliveryBatchMaxFiles - 1)}),
-]).refine(({slot, slots}) => slot < slots.length);
+  deliveryBatchSelection.extend({
+    slot: z.number().int().min(0).max(deliveryBatchMaxFiles - 1),
+    existingTaskId: uuid.optional(),
+  }),
+]).refine((body) => {
+  const existing = body.slots.filter(({ material }) => "existingTaskId" in material);
+  const taskId = "existingTaskId" in body ? body.existingTaskId : undefined;
+  return body.slot < body.slots.length && (taskId
+    ? existing.length === 1 && existing.every(({ material, edit }) =>
+      "existingTaskId" in material && material.existingTaskId === taskId && edit.operation === "direct")
+    : existing.length === 0);
+});
 export const deliveryConfirmSchema = z.union([
   deliveryTemplateSelection.extend({actionId: uuid, previewDigests: z.array(deliveryDigest).length(3)}),
   deliveryBatchSelection.extend({actionId: uuid, previewDigests: z.array(deliveryDigest).min(1).max(deliveryBatchMaxFiles)}),
-]).refine(({slots, previewDigests}) => slots.length === previewDigests.length);
+]).refine(({slots, previewDigests}) => slots.length === previewDigests.length &&
+  slots.every(({ material }) => !("existingTaskId" in material)));
 
 const deliveryFileSchema = z.strictObject({
   inputSha256: deliveryDigest, outputSha256: deliveryDigest, previewDigest: deliveryDigest,
@@ -148,7 +166,7 @@ export const deliveryTaskSchema = z.strictObject({
   contextId: uuid,
   source: deliverySourceSchema,
   plan: z.strictObject(deliveryReusePlanFields),
-  progress: z.enum(["planning", "generating", "attention", "ready", "reviewed"]).optional(),
+  progress: z.enum(["planning", "retry_ready", "generating", "attention", "ready", "reviewed"]).optional(),
   needsAttention: z.array(z.string().max(512)).max(14).optional(),
   delivery: deliveryReceiptSchema.optional(),
   reviewRecorded: z.boolean(),

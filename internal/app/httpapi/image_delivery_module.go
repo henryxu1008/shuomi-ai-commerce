@@ -50,9 +50,18 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 		if a.deliveryTaskStartEnabled && a.delivery.BatchEnabled {
 			options["taskStartSupported"] = true
 			if a.autonomous.available() {
-				if count := a.autonomous.availableCount(ctx, identity); count != 0 {
+				if count := a.autonomous.availableCount(ctx, identity, binding); count != 0 {
 					options["autonomousSupported"] = true
 					options["autonomousMaxImages"] = count
+					if trial := a.autonomous.matchImageTrial(aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, source); trial != nil {
+						options["fixedTrialGoal"] = true
+						if trial.ExistingFill != nil {
+							options["existingFillTrial"] = true
+						}
+						if trial.PriorPlanningTaskID != "" {
+							options["planningContinuationTrial"] = true
+						}
+					}
 				}
 			}
 		}
@@ -116,6 +125,7 @@ func (s deliverySourceBody) selection(kind imageagent.ImageSourceContextKind, co
 }
 
 type deliveryRequestBody struct {
+	RetryPlanning  bool                                `json:"retryPlanning,omitempty"`
 	AcceptPartial  bool                                `json:"acceptPartial,omitempty"`
 	Consent        *aiworkbench.AutonomousImageConsent `json:"consent,omitempty"`
 	Spec           string                              `json:"spec,omitempty"`
@@ -127,6 +137,7 @@ type deliveryRequestBody struct {
 	Basis          *asset.DeliveryReuseSource          `json:"basis,omitempty"`
 	Count          *int                                `json:"count,omitempty"`
 	TaskKey        string                              `json:"taskKey,omitempty"`
+	ExistingTaskID string                              `json:"existingTaskId,omitempty"`
 }
 
 func (m fullImageModule) handleDelivery(c *gin.Context, kind imageagent.ImageSourceContextKind, contextID, action string) {
@@ -179,6 +190,14 @@ func (m fullImageModule) handleDelivery(c *gin.Context, kind imageagent.ImageSou
 			return
 		}
 		defer release()
+	}
+	if body.RetryPlanning && action != "delivery-task-advance" {
+		writeDeliveryError(c, asset.ErrDeliveryInput)
+		return
+	}
+	if !existingImagePreviewAllowed(action, body) {
+		writeDeliveryError(c, asset.ErrDeliveryInput)
+		return
 	}
 	selection := asset.DeliverySelection{Source: source, Slots: body.Slots, Spec: body.Spec}
 	switch action {
@@ -257,6 +276,8 @@ func writeDeliveryError(c *gin.Context, err error) {
 	status, code := http.StatusBadRequest, "IMAGE_DELIVERY_INPUT"
 	switch {
 	case errors.Is(err, asset.ErrDeliveryInput):
+	case errors.Is(err, asset.ErrDeliveryPointsInsufficient):
+		status, code = http.StatusConflict, "IMAGE_DELIVERY_POINTS_INSUFFICIENT"
 	case errors.Is(err, asset.ErrDeliveryBatchDisabled):
 		status, code = http.StatusConflict, "IMAGE_DELIVERY_BATCH_DISABLED"
 	case errors.Is(err, asset.ErrDeliveryImage):

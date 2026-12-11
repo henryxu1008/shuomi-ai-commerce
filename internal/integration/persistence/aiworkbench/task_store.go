@@ -227,7 +227,7 @@ func (s *Store) Confirm(ctx context.Context, scope aiworkbench.Scope, conversati
 				return aiworkbench.ErrProposalStale
 			}
 			direct := command.DirectContentAccepted()
-			if direct != (request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion) ||
+			if direct != aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion) ||
 				direct && (!command.MatchesDirectContentProposal(proposal(proposalRecord)) || !request.ManualReviewOnly) {
 				return aiworkbench.ErrProposalStale
 			}

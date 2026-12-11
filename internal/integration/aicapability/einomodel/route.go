@@ -30,6 +30,7 @@ const (
 // one capability. The admitted version is bound after restricted provisioning.
 type RoutePolicy struct {
 	CredentialOwner                  string                              `json:"-"`
+	ApprovedResponseWireDigest       string                              `json:"-"`
 	ProductPlanningReady             bool                                `json:"-"`
 	TextPurposeSpendLimits           aicapability.TextPurposeSpendLimits `json:"-"`
 	StrictProductPlanningBounds      aicapability.PlanningTokenBounds    `json:"-"`
@@ -227,10 +228,18 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
 	m := row.Metadata
-	if !m.Enabled || !m.KeyPresent || m.OrganizationID != owner || m.ConnectionID != policy.Profile.ConnectionID || strings.TrimSpace(row.APIKey) == "" || m.Reference != policy.AdmittedCredentialVersion || endpointDigest(m.BaseURL) != policy.AdmittedEndpointIdentityDigest {
+	if !m.Enabled || !m.KeyPresent || m.OrganizationID != owner || m.ConnectionID != policy.Profile.ConnectionID || strings.TrimSpace(row.APIKey) == "" || m.Reference != policy.AdmittedCredentialVersion ||
+		policy.Profile.AdapterKind != aicapability.GRSaiProductVisionAdapter && endpointDigest(m.BaseURL) != policy.AdmittedEndpointIdentityDigest {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
+	endpoint := m.BaseURL
 	switch AdapterKind(policy.Profile.AdapterKind) {
+	case AdapterGRSaiGenerateContent:
+		if r.current == nil || owner != credential.PlatformOwner || m.BaseURL != credential.GRSaiResponsesBaseURL ||
+			m.Provider != "grsai" || m.Channel != credential.GRSaiResponsesChannel || !ValidRouteProfile(policy.Profile, input.Operation) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
+		endpoint = aicapability.GRSaiProductVisionEndpoint
 	case AdapterOpenAIResponses:
 		if r.current == nil || owner != credential.PlatformOwner || m.BaseURL != credential.OfficialOpenAIBaseURL ||
 			m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel ||
@@ -263,10 +272,10 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	default:
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
-	route := QualifiedRoute{CredentialOwner: policy.CredentialOwner, Profile: policy.Profile, Endpoint: m.BaseURL, APIKey: row.APIKey,
+	route := QualifiedRoute{CredentialOwner: policy.CredentialOwner, Profile: policy.Profile, Endpoint: endpoint, APIKey: row.APIKey,
 		ProductPlanningReady: policy.ProductPlanningReady, ProjectSellingPointsPublished: policy.ProjectSellingPointsPublished,
 		ProjectSellingPointsReady: policy.ProjectSellingPointsReady, TextCapacity: policy.TextCapacity,
-		TextPurposeSpendLimits: policy.TextPurposeSpendLimits}
+		TextPurposeSpendLimits: policy.TextPurposeSpendLimits, ApprovedResponseWireDigest: policy.ApprovedResponseWireDigest}
 	if input.ProductPlanning {
 		route.strictProductPlanningBounds = policy.StrictProductPlanningBounds
 	}
@@ -314,7 +323,7 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
-	if p.OutputSchemaVersion == agentconfig.ContentSellingPointFactsActionVersion &&
+	if agentconfig.SellingPointFactsAction(p.OutputSchemaVersion) &&
 		(operation != aicapability.OperationProductContentDecision || !agentconfig.ContentSellingPointFactsProfile(p)) {
 		return false
 	}
@@ -376,6 +385,10 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			return p.MaximumCompletionTokens <= BailianDescriptionOutputCap &&
 				(operation == aicapability.OperationAIWorkbenchChatPlan && p.MaximumPromptTokens <= BailianDescriptionPlanningInputCap ||
 					operation == aicapability.OperationProductContentDecision && p.MaximumPromptTokens <= BailianDescriptionContentInputCap)
+		case aicapability.BailianConfirmedChatSellingPointsPolicy:
+			return operation == aicapability.OperationProductContentDecision && p.BillingMode == aicapability.ModelPlatformPoints &&
+				agentconfig.ContentSellingPointFactsProfile(p) &&
+				p.MaximumPromptTokens <= 8192 && p.MaximumCompletionTokens <= ResponsesTextMaximumOutputTokens
 		case BailianContentVerificationPolicy, BailianBuyerCopyVerificationPolicy:
 			return operation == aicapability.OperationProductContentDecision && p.BillingMode == aicapability.ModelPlatformPoints &&
 				p.PromptVersion == agentconfig.BailianScopedContentPromptVersion &&
@@ -402,6 +415,9 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 		return (operation == aicapability.OperationAIWorkbenchChatPlan || operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchChatIntent ||
 			operation == aicapability.OperationAIWorkbenchSkillAuthoring || operation == aicapability.OperationAIWorkbenchProjectPlan || operation == aicapability.OperationProductContentDecision) &&
 			identity && p.ImagePromptTokenEstimate == 0 && p.MaximumCompletionTokens <= 4096
+	}
+	if p.AdapterKind == aicapability.GRSaiProductVisionAdapter || p.AdapterPolicyVersion == aicapability.GRSaiProductVisionPolicy {
+		return operation == aicapability.OperationProductImagePlanning && p.ProductImageTrialProfile()
 	}
 	if operation == aicapability.OperationProductImagePlanning {
 		return p.ProductImagePlanningProfileShape()

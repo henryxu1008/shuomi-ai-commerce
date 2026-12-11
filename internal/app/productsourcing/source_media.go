@@ -73,31 +73,31 @@ func inspectSourceMedia(id collection.MediaIdentity, raw []byte) (collection.Med
 	}
 	return collection.MediaImage{MediaIdentity: id, MediaType: mime, Width: width, Height: height}, nil
 }
-func (m SourceMedia) read(ctx context.Context, scope collection.Scope, id collection.MediaIdentity) (collection.MediaImage, error) {
+func (m SourceMedia) read(ctx context.Context, scope collection.Scope, id collection.MediaIdentity) (collection.MediaImage, []byte, error) {
 	raw, meta, err := m.Storage.ReadObject(ctx, mediaKey(scope, id), collection.MaxMediaBytes)
 	if err != nil {
-		return collection.MediaImage{}, collection.ErrUnavailable
+		return collection.MediaImage{}, nil, collection.ErrUnavailable
 	}
 	if !meta.Exists {
-		return collection.MediaImage{}, collection.ErrNotFound
+		return collection.MediaImage{}, nil, collection.ErrNotFound
 	}
 	result, err := inspectSourceMedia(id, raw)
 	if err != nil {
-		return collection.MediaImage{}, collection.ErrConflict
+		return collection.MediaImage{}, nil, collection.ErrConflict
 	}
 	if meta.ContentLength != id.Bytes || meta.ContentType != result.MediaType {
-		return collection.MediaImage{}, collection.ErrConflict
+		return collection.MediaImage{}, nil, collection.ErrConflict
 	}
 	url, err := m.objectURL(scope, id)
 	if err != nil {
-		return collection.MediaImage{}, collection.ErrUnavailable
+		return collection.MediaImage{}, nil, collection.ErrUnavailable
 	}
 	result.URL = url
 	fresh, err := m.scope(ctx)
 	if err != nil || fresh != scope {
-		return collection.MediaImage{}, collection.ErrForbidden
+		return collection.MediaImage{}, nil, collection.ErrForbidden
 	}
-	return result, nil
+	return result, raw, nil
 }
 func (m SourceMedia) Read(ctx context.Context, id collection.MediaIdentity) (collection.MediaImage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -109,8 +109,26 @@ func (m SourceMedia) Read(ctx context.Context, id collection.MediaIdentity) (col
 	if !mediaHash.MatchString(id.Hash) || id.Bytes < 1 || id.Bytes > collection.MaxMediaBytes {
 		return collection.MediaImage{}, collection.ErrInvalid
 	}
-	return m.read(ctx, scope, id)
+	image, _, err := m.read(ctx, scope, id)
+	return image, err
 }
+
+// ReadOwnedTaskMedia returns the verified staged bytes to the task that
+// authorized the exact owner and object. It never publishes the object.
+func (m SourceMedia) ReadOwnedTaskMedia(ctx context.Context, owner collection.Scope, id collection.MediaIdentity) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	current, err := m.scope(ctx)
+	if err != nil || current != owner {
+		return nil, collection.ErrForbidden
+	}
+	if !mediaHash.MatchString(id.Hash) || id.Bytes < 1 || id.Bytes > collection.MaxMediaBytes {
+		return nil, collection.ErrInvalid
+	}
+	_, raw, err := m.read(ctx, current, id)
+	return raw, err
+}
+
 func (m SourceMedia) Upload(ctx context.Context, id collection.MediaIdentity, raw []byte) (collection.MediaImage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -138,7 +156,7 @@ func (m SourceMedia) Upload(ctx context.Context, id collection.MediaIdentity, ra
 		}
 	}
 	err = m.Storage.PutImmutable(ctx, s3integration.ImmutableObjectPut{Key: mediaKey(scope, id), Data: raw, ContentType: result.MediaType, SHA256: id.Hash, SizeBytes: id.Bytes})
-	verified, readErr := m.read(ctx, scope, id)
+	verified, _, readErr := m.read(ctx, scope, id)
 	if readErr == nil {
 		if m.Capacity != nil {
 			if e := m.Capacity.Confirm(ctx, scope.OrganizationID, reservation, object); e != nil {

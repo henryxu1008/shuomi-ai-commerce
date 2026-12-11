@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	strictjson "sigs.k8s.io/json"
@@ -14,6 +15,7 @@ import (
 
 const ImageTaskKind = "product.image.delivery"
 const ImageTaskIntentVersion = "workbench-image-reuse-v1"
+const ConfirmedImageReuseIntentVersion = "workbench-image-confirmed-reuse-v1"
 const limitImageTaskIntentBytes = 8192
 
 // ImageTaskInput is the exact scope the user supplied for an existing-image
@@ -28,14 +30,17 @@ type ImageTaskInput struct {
 // ImageTaskIntent holds the immutable result of planning within ImageTaskInput.
 // The original Product Asset service owns the actual file confirmation.
 type ImageTaskIntent struct {
-	Autonomous *AutonomousImageExecution     `json:"autonomous,omitempty"`
-	Version    string                        `json:"version"`
-	Key        string                        `json:"key"`
-	MemberID   string                        `json:"memberId"`
-	ProductKey string                        `json:"productKey"`
-	Input      ImageTaskInput                `json:"input"`
-	Style      *imageagent.ProductImageStyle `json:"style,omitempty"`
-	Plan       asset.DeliveryReusePlan       `json:"plan"`
+	// Digests of exactly the previously reviewed originals, in order. The
+	// current review still has to confirm the same rendered bytes.
+	ConfirmedPreviewDigests []string                      `json:"confirmedPreviewDigests,omitempty"`
+	Autonomous              *AutonomousImageExecution     `json:"autonomous,omitempty"`
+	Version                 string                        `json:"version"`
+	Key                     string                        `json:"key"`
+	MemberID                string                        `json:"memberId"`
+	ProductKey              string                        `json:"productKey"`
+	Input                   ImageTaskInput                `json:"input"`
+	Style                   *imageagent.ProductImageStyle `json:"style,omitempty"`
+	Plan                    asset.DeliveryReusePlan       `json:"plan"`
 }
 
 func DecodeImageTaskIntent(raw []byte) (ImageTaskIntent, []byte, error) {
@@ -60,10 +65,30 @@ func (intent ImageTaskIntent) valid() bool {
 		!intent.Input.Valid() || (intent.Style != nil && !intent.Style.Valid()) || !intent.Plan.ValidFor(intent.Input.Basis, intent.Input.Count) {
 		return false
 	}
+	if intent.Version == ConfirmedImageReuseIntentVersion {
+		if intent.Input.Consent == nil || intent.Autonomous != nil ||
+			len(intent.Plan.Slots) != intent.Input.Count || len(intent.ConfirmedPreviewDigests) != intent.Input.Count {
+			return false
+		}
+		for _, digest := range intent.ConfirmedPreviewDigests {
+			if !agentconfig.ImageDigest(digest) {
+				return false
+			}
+		}
+		return true
+	}
+	if len(intent.ConfirmedPreviewDigests) != 0 {
+		return false
+	}
 	if intent.Version == AutonomousImageTaskIntentVersion {
 		return intent.Input.Consent != nil && intent.Autonomous != nil &&
+			(intent.Input.Consent.UseAvailablePoints && intent.Autonomous.AvailablePointCeiling > 0 ||
+				!intent.Input.Consent.UseAvailablePoints && intent.Autonomous.AvailablePointCeiling == 0) &&
 			intent.Autonomous.valid(intent.Input.Count) && len(intent.Plan.Slots) == 0 &&
-			intent.Autonomous.Goals[0].Flexible() == (intent.Style == nil)
+			intent.Input.Consent.ReusePriorPlanning == (intent.Autonomous.PriorPlanningTaskID != "") &&
+			(intent.Autonomous.PriorPlanningTaskID == "" || intent.Key == imageagent.ProductImagePlanningContinuationKey(intent.Autonomous.PriorPlanningTaskID)) &&
+			(intent.Autonomous.ExpectedPlanningOutputVersion() == imageagent.ProductImageObservationPlanVersion ||
+				intent.Autonomous.Goals[0].Flexible() == (intent.Style == nil))
 	}
 	return intent.Version == ImageTaskIntentVersion && intent.Input.Consent == nil && intent.Autonomous == nil
 }
