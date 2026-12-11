@@ -84,6 +84,7 @@ func TestAdoptedSheinDraftCapabilityRequiresCollectionAndPreservesOfflineRecords
 	require.True(t, capability.OfflineRecords)
 	require.False(t, capability.SupplyChain)
 	options[0] = false
+	options[7] = false
 	_, _, err = collectionAcquisitionOptions(options)
 	require.Error(t, err)
 }
