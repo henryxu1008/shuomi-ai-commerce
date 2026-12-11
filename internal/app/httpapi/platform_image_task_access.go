@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -9,6 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
 
 type platformImageInvocationKey struct{}
@@ -33,6 +35,11 @@ func withPlatformImageInvocation(ctx context.Context, task aiworkbench.BusinessT
 	})
 }
 
+func (a *aiWorkbenchApplication) ordinaryTaskAdmission(organization string) bool {
+	return a.admittedOrganization(organization) &&
+		(a.agent == nil || slices.Contains(a.agent.config.AllowedOrganizationIDs, organization))
+}
+
 func (a *aiWorkbenchApplication) freshImageTaskIdentity(ctx context.Context, permission string) (authidentity.AuthenticatedIdentity, error) {
 	if a.agent != nil {
 		return freshLiveWorkbenchIdentity(ctx, a.agent.resolver, a.agent.authorizer, permission)
@@ -40,14 +47,21 @@ func (a *aiWorkbenchApplication) freshImageTaskIdentity(ctx context.Context, per
 	return freshLiveWorkbenchIdentity(ctx, a.resolver, a.authorizer, permission)
 }
 
-func (a *aiWorkbenchApplication) bindImageTaskRead(c *gin.Context, _ string) (context.Context, aiworkbench.Scope, error) {
+func (a *aiWorkbenchApplication) bindImageTaskRead(c *gin.Context, permission string) (context.Context, aiworkbench.Scope, error) {
 	ctx, err := (productReviewCapabilityBinder{now: time.Now}).Bind(c.Request.Context(), c.GetHeader("Authorization"))
 	if err != nil {
 		return nil, aiworkbench.Scope{}, err
 	}
-	identity, err := a.freshImageTaskIdentity(ctx, authz.PermissionImageAgentRead)
+	identity, err := a.freshImageTaskIdentity(ctx, permission)
 	if err != nil {
 		return nil, aiworkbench.Scope{}, err
+	}
+	authorizer := a.authorizer
+	if a.agent != nil {
+		authorizer = a.agent.authorizer
+	}
+	if !authz.AllowedOrganization(ctx, authorizer, identity.UserID, identity.TenantID, identity.Roles, authz.PermissionImageAgentRead) {
+		return nil, aiworkbench.Scope{}, review.ErrForbidden
 	}
 	ctx = context.WithValue(authidentity.WithAuthenticatedIdentity(ctx, identity), imageTasksOnlyKey{}, true)
 	return ctx, aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, nil

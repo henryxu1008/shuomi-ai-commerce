@@ -45,11 +45,10 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 	if a.delivery.BatchEnabled {
 		options["batchSpec"] = asset.ImageDeliveryBatchSpec
 	}
-	listed := a.imageTasks != nil && a.imageTasks.admittedOrganization(identity.TenantID)
-	public := a.deliveryTaskStartEnabled && a.delivery.BatchEnabled && a.autonomous.publicPlanningAvailable(ctx, identity.TenantID)
-	if listed || public {
+	if a.imageTasks != nil {
 		options["taskSupported"] = true
-		if a.deliveryTaskStartEnabled && a.delivery.BatchEnabled {
+		if a.deliveryTaskStartEnabled && a.delivery.BatchEnabled &&
+			(a.imageTasks.ordinaryTaskAdmission(identity.TenantID) || a.autonomous.publicPlanningAvailable(ctx, identity.TenantID)) {
 			options["taskStartSupported"] = true
 			if a.autonomous.available() {
 				if count := a.autonomous.availableCount(ctx, identity, binding); count != 0 {

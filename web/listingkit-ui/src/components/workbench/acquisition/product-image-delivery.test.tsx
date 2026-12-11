@@ -224,7 +224,8 @@ it("authorizes one shared image budget and reviews original and generated images
   expect(screen.queryByRole("button", { name: "确认仅交付这 1 张" })).not.toBeInTheDocument();
   expect(api.confirmDeliveryTask).not.toHaveBeenCalled();
   view.unmount();
-  render(<ProductImageDelivery {...props} initialImageTaskId={taskId} />);
+  render(<ProductImageDelivery {...props} spec={{...props.spec, taskStartSupported: undefined,
+    autonomousSupported: undefined, autonomousMaxImages: undefined}} initialImageTaskId={taskId} />);
   await screen.findByText("第 1 张 · 原图");
   fireEvent.click(screen.getByRole("button", { name: "手动选图" }));
   expect(screen.getByRole("button", { name: "自选图片" })).toBeVisible();

@@ -36,14 +36,17 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
-	listed := app.imageTasks.admittedOrganization(identity.TenantID)
-	authorize := app.imageTasks.freshWorkbenchIdentity
-	if !listed {
-		if action == "delivery-start" && !app.autonomous.publicPlanningAvailable(ctx, identity.TenantID) {
-			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
-			return
+	authorize := app.imageTasks.freshImageTaskIdentity
+	publicStart := false
+	if action == "delivery-start" {
+		publicStart = app.autonomous.publicPlanningAvailable(ctx, identity.TenantID)
+		if !publicStart {
+			if !app.imageTasks.ordinaryTaskAdmission(identity.TenantID) {
+				writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+				return
+			}
+			authorize = app.imageTasks.freshWorkbenchIdentity
 		}
-		authorize = app.imageTasks.freshImageTaskIdentity
 	}
 	fresh, err := authorize(ctx, authz.PermissionWorkbenchTaskRead)
 	if err != nil || fresh.TenantID != identity.TenantID || fresh.UserID != identity.UserID ||
@@ -86,7 +89,7 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 		taskKey := body.TaskKey
 		if input.Consent != nil {
 			trial := app.autonomous.newImageTrial(ctx, scope, selected)
-			if trial != nil && !listed {
+			if trial != nil && publicStart {
 				writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 				return
 			}
@@ -114,7 +117,7 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 					return reuse, err
 				}
 				prepared, err := app.autonomous.prepareIntent(ctx, scope, selected, intent)
-				if err == nil && !listed && !prepared.Autonomous.PlatformPlanningDefault {
+				if err == nil && publicStart && !prepared.Autonomous.PlatformPlanningDefault {
 					return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
 				}
 				return prepared, err

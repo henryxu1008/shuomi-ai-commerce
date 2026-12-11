@@ -2,14 +2,19 @@ package httpapi
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/stretchr/testify/require"
 )
@@ -94,4 +99,69 @@ func TestPlatformImageInvocationAuthorizesTwoUnlistedEnterprisesButNoOtherModelU
 			require.Error(t, app.AuthorizeModelInvocation(public, fact))
 		})
 	}
+}
+
+func TestPublicImageTaskReadsRequireBothTaskAndImagePermission(t *testing.T) {
+	const org = "ordinary-enterprise"
+	role := authz.EnterpriseRoleKey(org, 1)
+	identity := authidentity.AuthenticatedIdentity{
+		TenantID: org, UserID: "actor", EffectiveOrganizationID: org,
+		EffectiveMemberID: "member", TokenExpiresAt: time.Now().Add(time.Minute), Roles: []string{role},
+	}
+	for _, tc := range []struct {
+		name    string
+		modules []string
+		allowed bool
+	}{
+		{"image only", []string{"images"}, false},
+		{"task only", []string{"tasks"}, false},
+		{"image and task", []string{"tasks", "images"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			authorizer := authz.DefaultListingKitAuthorizer()
+			authorizer.SetRolePolicyReader(imageTaskModulesFixture{role: role, modules: tc.modules})
+			app := &aiWorkbenchApplication{resolver: &imageTaskIdentityFixture{identity: identity}, authorizer: authorizer}
+			request := httptest.NewRequest(http.MethodGet, workbenchTaskBase, nil).WithContext(authidentity.WithAuthenticatedIdentity(t.Context(), identity))
+			request.Header.Set("Authorization", "Bearer fixture-token")
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = request
+			ctx, scope, err := app.bindImageTaskRead(c, authz.PermissionWorkbenchTaskRead)
+			if !tc.allowed {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, aiworkbench.Scope{OrganizationID: org, ActorID: identity.UserID}, scope)
+			require.Equal(t, true, ctx.Value(imageTasksOnlyKey{}))
+		})
+	}
+}
+
+type imageTaskModulesFixture struct {
+	role    string
+	modules []string
+}
+
+func (f imageTaskModulesFixture) RoleModules(context.Context, string, []string) (map[string][]string, error) {
+	return map[string][]string{f.role: f.modules}, nil
+}
+
+type absentImageInventory struct{}
+
+func (absentImageInventory) ReadImageSetInventory(context.Context, asset.InventoryScope) (asset.ImageSetInventory, error) {
+	return asset.ImageSetInventory{}, asset.ErrDeliveryNotFound
+}
+
+func TestPublicImageTaskRecoveryStaysAvailableWithoutACurrentModel(t *testing.T) {
+	a := &fullImageApplication{
+		imageTasks:               &aiWorkbenchApplication{allowedOrganizationIDs: []string{"legacy-only"}},
+		deliveryTaskStartEnabled: true,
+		delivery:                 &asset.ImageDeliveryService{BatchEnabled: true},
+		inventories:              absentImageInventory{},
+	}
+	identity := imageagent.ExecutionIdentity{TenantID: "ordinary-enterprise", UserID: "operator", MemberID: "member"}
+	flags := a.deliveryOptions(t.Context(), identity, imageagent.ImageSourceBinding{ProductID: "product"})
+	require.Equal(t, true, flags["taskSupported"])
+	require.NotContains(t, flags, "taskStartSupported")
+	require.NotContains(t, flags, "autonomousSupported")
 }

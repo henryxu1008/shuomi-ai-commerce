@@ -576,7 +576,7 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 				}
 				bind := a.bind
 				if (spec.action == "list-tasks" || spec.action == "get-task") && a.imageRuntime != nil {
-					if identity, ok := authidentity.AuthenticatedIdentityFromContext(c.Request.Context()); ok && !a.admittedOrganization(identity.TenantID) {
+					if identity, ok := authidentity.AuthenticatedIdentityFromContext(c.Request.Context()); ok && !a.ordinaryTaskAdmission(identity.TenantID) {
 						bind = a.bindImageTaskRead
 					}
 				}
