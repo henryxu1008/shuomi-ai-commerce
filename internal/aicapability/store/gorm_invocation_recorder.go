@@ -408,7 +408,8 @@ func validateUsage(record aicapability.InvocationRecord) error {
 	if estimate := record.TextEstimate; estimate != (aicapability.TextEstimate{}) {
 		if record.BillingMode != aicapability.ModelPlatformPoints || !validPricedTextOperationIdentity(record) ||
 			!estimate.AllowsInvocation(record) ||
-			record.ProviderRejectionProof != nil || !estimate.Valid(record.OfficialTariff) ||
+			record.ProviderRejectionProof != nil && record.ProviderRejectionProof.Version != aicapability.GRSaiPublicVisionRejectionProofV1 ||
+			!estimate.Valid(record.OfficialTariff) ||
 			!record.OfficialTariff.MatchesWireModel(record.ModelID) || estimate.Capacity.InputTokens != record.MaximumPromptTokens ||
 			estimate.OutputLimit != record.MaximumCompletionTokens {
 			return fmt.Errorf("invalid frozen estimated text settlement")

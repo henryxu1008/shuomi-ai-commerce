@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"reflect"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -90,6 +91,40 @@ func (a AutonomousImageExecution) ExpectedPlanningOutputVersion() string {
 	return a.PlanningOutputVersion
 }
 
+func (a AutonomousImageExecution) AllowsPublicPlanningRetry() bool {
+	return a.PlatformPlanningDefault && a.ExpectedPlanningOutputVersion() == aicapability.ProductImageEvidenceSchemaVersion &&
+		a.ExistingFill == nil && a.PriorPlanningTaskID == ""
+}
+
+const imagePlanningRetryGrantVersion = "workbench-public-image-retry-grant-v1"
+
+// PublicImagePlanningRetryGrant authorizes the one fixed retry on the existing
+// task. The request digest retains the original scope, images, and point limit.
+type PublicImagePlanningRetryGrant struct {
+	Version       string `json:"version"`
+	IntentHash    string `json:"intentHash"`
+	MemberID      string `json:"memberId"`
+	RejectionHash string `json:"rejectionHash"`
+	GrantedUnix   int64  `json:"grantedUnix"`
+	ExpiresUnix   int64  `json:"expiresUnix"`
+}
+
+func NewPublicImagePlanningRetryGrant(task BusinessTask, intent ImageTaskIntent, rejectionHash string, now time.Time) PublicImagePlanningRetryGrant {
+	expiry := intent.Autonomous.ExpiresUnix
+	if now.Unix() >= expiry {
+		expiry = now.Add(30 * time.Minute).Unix()
+	}
+	return PublicImagePlanningRetryGrant{Version: imagePlanningRetryGrantVersion, IntentHash: task.ExecutionRequestDigest,
+		MemberID: intent.MemberID, RejectionHash: rejectionHash, GrantedUnix: now.Unix(), ExpiresUnix: expiry}
+}
+
+func (g PublicImagePlanningRetryGrant) ValidFor(task BusinessTask, intent ImageTaskIntent) bool {
+	return intent.Autonomous != nil && intent.Autonomous.AllowsPublicPlanningRetry() &&
+		agentconfig.ImageDigest(g.RejectionHash) && agentconfig.ImageDigest(task.ExecutionRequestDigest) &&
+		!task.CreatedAt.IsZero() && g.GrantedUnix >= task.CreatedAt.Unix() && g.ExpiresUnix > g.GrantedUnix &&
+		g == NewPublicImagePlanningRetryGrant(task, intent, g.RejectionHash, time.Unix(g.GrantedUnix, 0))
+}
+
 type ImagePlanningReceipt struct {
 	InvocationID        string                               `json:"invocationId,omitempty"`
 	SourceContentSHA256 []string                             `json:"sourceContentSha256"`
@@ -120,8 +155,8 @@ func (r ImagePlanningReceipt) ValidFor(task BusinessTask, intent ImageTaskIntent
 		(r.InvocationID != "" || !slices.Equal(r.SourceContentSHA256, fill.OriginalSHA256)) {
 		return false
 	}
-	if r.InvocationID != "" && (intent.Autonomous.ExpectedPlanningOutputVersion() != imageagent.ProductImageObservationPlanVersion ||
-		r.InvocationID != ImagePlanningRetryInvocationID(task.ID)) {
+	if r.InvocationID != "" && (r.InvocationID != ImagePlanningRetryInvocationID(task.ID) ||
+		intent.Autonomous.ExpectedPlanningOutputVersion() != imageagent.ProductImageObservationPlanVersion && !intent.Autonomous.AllowsPublicPlanningRetry()) {
 		return false
 	}
 	_, err := r.DecodePlan(*intent.Autonomous)

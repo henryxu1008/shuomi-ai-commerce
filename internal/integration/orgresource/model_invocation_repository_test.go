@@ -9,6 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	"strings"
 	"testing"
 	"time"
 )
@@ -734,6 +735,68 @@ func TestGRSaiPublicVisionUsesOriginalTaskSettlement(t *testing.T) {
 		db, recorder, repo, _, fact := modelPointFixtureWithDatabases(t, resource, native, now, aicapability.OperationProductImagePlanning)
 		testGRSaiPublicVisionUsesOriginalTaskSettlement(t, db, recorder, repo, fact)
 	})
+}
+
+func TestGRSaiPublicVisionUnbilledRejectionReleasesOnlyOriginalHold(t *testing.T) {
+	db, recorder, repo, authorizer, fact := modelPointFixture(t, aicapability.OperationProductImagePlanning)
+	fact = estimatedModelInvocationFixture(t, db, fact, 86_400)
+	fact.ProviderID, fact.ModelID = "grsai", aicapability.GRSaiProductVisionModel
+	fact.PromptKey, fact.PromptVersion = aicapability.ProductImageEvidenceSchemaVersion, aicapability.GRSaiPublicProductImagePromptVersion
+	fact.OfficialTariff.Model, fact.OfficialTariff.Channel = fact.ModelID, aicapability.GRSaiPublicProductImagePriceChannel
+	fact.TextEstimate.AllocationVersion = aicapability.GRSaiPublicProductImageAllocationV1
+	fact.TextEstimate.Capacity.Version = aicapability.GRSaiPublicProductImageAllocationV1
+	fact.TextEstimate.Capacity.EstimatePolicy.Scope = aicapability.GRSaiPublicProductImageRiskScope
+	fact.CredentialReference = "platform-credential"
+	policy := fact.TextEstimate.Capacity.EstimatePolicy
+	require.NoError(t, db.Create(&modelTextRiskControlRow{
+		ID: policy.Scope, Scope: policy.Scope, PolicyVersion: policy.Version, HoldMicropoints: policy.HoldMicropoints,
+		PlatformLimit: policy.HoldMicropoints, ScopeLimit: policy.HoldMicropoints, WindowSeconds: 86_400, Enabled: true,
+	}).Error)
+	ctx := t.Context()
+	claimed, err := recorder.ClaimInvocation(ctx, fact)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	require.NoError(t, recorder.ReserveAIInvocationUsage(ctx, fact.TenantID, fact.MemberID, fact.InvocationID,
+		fact.TextEstimate.ReservedInput+fact.TextEstimate.OutputLimit, fact.StartedAt))
+	require.NoError(t, repo.AuthorizeEstimatedTextSend(ctx, fact))
+	view, err := repo.InspectModelInvocationReservation(ctx, fact.TenantID, fact.InvocationID)
+	require.NoError(t, err)
+	sha := strings.Repeat("b", 64)
+	proof := &aicapability.ProviderRejectionProof{
+		Version: "grsai-public-image-planning-rejected-unbilled-v1", BindingDigest: aicapability.InvocationBindingDigest(fact),
+		DispatchFingerprint: view.DispatchFingerprint, ReservationID: view.ReservationID, ReservedMicropoints: view.Quantity,
+		MemberMonth: view.MemberMonth, OperatorID: "operator", ApprovalEvidenceID: "approval", OperationKey: aicapability.ProviderRejectionOperationKey(fact.InvocationID),
+		ObservedAt: fact.StartedAt.Add(5 * time.Minute),
+		Evidence: aicapability.ProviderRejectionEvidence{
+			Source: "verified_control_plane", Reason: "grsai_request_rejected", HTTPStatus: 400, RejectedAt: fact.StartedAt.Add(44 * time.Second),
+			RequestIDHash: sha, ProviderRecordDigest: sha, NoChargeReceiptHash: sha, NoChargeEvidenceDigest: sha, ProjectIdentityHash: sha,
+			KeyIdentityHash: sha, CorrelationDigest: sha, MatchingRequests: 1, Handoffs: 1,
+			GRSaiVision: &aicapability.GRSaiVisionRejectionEvidence{LocalResponseAt: fact.StartedAt.Add(45 * time.Second), LocalTransportDigest: sha,
+				CredentialReference: fact.CredentialReference, KeyScopedReceipt: true, TerminalZeroUsage: true},
+		},
+	}
+	proof.Digest = aicapability.ProviderRejectionDigest(*proof)
+	fact.ProviderRejectionProof = proof
+	fact.Outcome, fact.FinishedAt, fact.EstimatedCostKnown = aicapability.InvocationFailed, proof.Evidence.RejectedAt, true
+	fact.ErrorCategory, fact.ErrorCode = aicapability.ErrorProviderRejected, aicapability.ProviderRejectedUnbilledCode
+	proof.Evidence.GRSaiVision.KeyScopedReceipt = false
+	proof.Digest = aicapability.ProviderRejectionDigest(*proof)
+	require.Error(t, recorder.ResolveDispatchedInvocation(ctx, fact))
+	proof.Evidence.GRSaiVision.KeyScopedReceipt = true
+	proof.Digest = aicapability.ProviderRejectionDigest(*proof)
+	require.NoError(t, recorder.ResolveDispatchedInvocation(ctx, fact))
+	require.NoError(t, recorder.ResolveDispatchedInvocation(ctx, fact))
+	authorizer.err = orgresource.ErrForbidden // No browser authority is carried by the image worker.
+	require.Error(t, repo.ConfirmProductImagePlanningRejectedSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, "other-task", fact.InvocationID))
+	require.NoError(t, repo.ConfirmProductImagePlanningRejectedSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, fact.BusinessTaskID, fact.InvocationID))
+	var bucket organizationResourceBucketRow
+	require.NoError(t, db.Take(&bucket).Error)
+	require.Zero(t, bucket.Reserved)
+	require.Zero(t, bucket.Consumed)
+	var hold modelTextRiskHoldRow
+	require.NoError(t, db.Where("reservation_id = ?", view.ReservationID).Take(&hold).Error)
+	require.NotNil(t, hold.ClosedAt)
+	require.Zero(t, hold.PlatformMicropoints)
 }
 
 func testGRSaiPublicVisionUsesOriginalTaskSettlement(t *testing.T, db *gorm.DB, recorder *aistore.GormInvocationRecorder,
