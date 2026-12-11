@@ -163,7 +163,7 @@ func (r *GormModelInvocationRepository) ConfirmProductImagePlanningRejectedSettl
 		return err
 	}
 	proof := fact.ProviderRejectionProof
-	if proof == nil || proof.Version != aicapability.GRSaiPublicVisionRejectionProofV1 ||
+	if proof == nil || !aicapability.ProductImagePlanningRejectionVersion(proof.Version) ||
 		fact.UserID != actor || fact.MemberID != member || fact.BusinessTaskID != task ||
 		aicapability.ValidateProviderRejection(fact) != nil {
 		return orgresource.ErrInvalidOwnerProof

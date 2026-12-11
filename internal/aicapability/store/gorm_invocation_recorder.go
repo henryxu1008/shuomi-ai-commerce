@@ -282,6 +282,13 @@ func (r *GormInvocationRecorder) RecordInvocation(ctx context.Context, record ai
 		if (existing.BillingMode != nil || row.BillingMode != nil) && !samePointDispatchMetadata(existing, row) {
 			return fmt.Errorf("ai invocation frozen billing identity conflict")
 		}
+		if p := record.ProviderRejectionProof; p != nil && p.Version == aicapability.BailianPublicVisionRejectionProofV1 &&
+			existing.Outcome == string(aicapability.InvocationDispatched) {
+			dispatched, err := invocationRecordFromRow(existing)
+			if err != nil || !aicapability.CanRecoverBailianProductImageRejection(dispatched) || dispatched.ProviderRequestID != record.ProviderRequestID {
+				return aicapability.ErrProviderRejectionProof
+			}
+		}
 		if existing.Outcome == string(aicapability.InvocationSucceeded) && record.Outcome == aicapability.InvocationDispatched {
 			return nil
 		}
