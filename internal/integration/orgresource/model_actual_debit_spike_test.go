@@ -1,7 +1,6 @@
 package orgresourceadapter
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -149,7 +148,7 @@ func TestActualModelDebitWithoutReservationSpike(t *testing.T) {
 			// micro-points. PostgreSQL exercises the existing row locks.
 			type outcome struct {
 				receipt receipt
-				err error
+				err     error
 			}
 			results := make(chan outcome, 2)
 			begin := make(chan struct{})
