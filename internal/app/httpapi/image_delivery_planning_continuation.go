@@ -16,6 +16,11 @@ type imagePlanningContinuationEffects interface {
 	ReadGenerationFact(context.Context, imageagent.SlotExternalEffectIdentity) (imageagent.GenerationFact, error)
 }
 
+// A stale continuation page must never fall through to a new vision request.
+func matchesImagePlanningAuthorization(consent aiworkbench.AutonomousImageConsent, trial *imageagent.ProductImageTrialScope) bool {
+	return consent.ReusePriorPlanning == (trial != nil && trial.PriorPlanningTaskID != "")
+}
+
 func (r *autonomousImageRuntime) readImagePlanningForTask(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent) (aiworkbench.ImagePlanningReceipt, error) {
 	if intent.Autonomous.PriorPlanningTaskID == "" {
 		return r.app.imageTasks.store.ReadImagePlanningReceipt(ctx, task)
@@ -83,7 +88,7 @@ func sameImagePlanningContinuation(prior aiworkbench.BusinessTask, original, nex
 		prior.ID == current.PriorPlanningTaskID && next.Key == imageagent.ProductImagePlanningContinuationKey(prior.ID) &&
 		old.ExpiresUnix <= now && old.ExpectedPlanningOutputVersion() == imageagent.ProductImageObservationPlanVersion &&
 		current.ExpectedPlanningOutputVersion() == old.ExpectedPlanningOutputVersion() &&
-		original.Input.Consent != nil && next.Input.Consent != nil && original.Input.Consent.Brief == next.Input.Consent.Brief &&
+		original.Input.Consent != nil && next.Input.Consent != nil && next.Input.Consent.ReusePriorPlanning && original.Input.Consent.Brief == next.Input.Consent.Brief &&
 		original.Input.Source == next.Input.Source && original.Input.Count == next.Input.Count && original.Input.Basis == next.Input.Basis &&
 		original.ProductKey == next.ProductKey && original.MemberID == next.MemberID &&
 		reflect.DeepEqual(original.Style, next.Style) && reflect.DeepEqual(old.Goals, current.Goals)

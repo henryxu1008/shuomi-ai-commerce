@@ -338,7 +338,7 @@ it("authorizes only the missing image while retaining the previous judgment", as
   fireEvent.click(screen.getByRole("button", { name: "授权补图" }));
   expect(await screen.findByText("可用 AI 点数不足，请补充点数或联系管理员检查成员额度。")).toBeVisible();
   expect(api.startDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, {
-    source, basis: "originals", count: 4, taskKey: expect.any(String), consent: { useAvailablePoints: true },
+    source, basis: "originals", count: 4, taskKey: expect.any(String), consent: { useAvailablePoints: true, reusePriorPlanning: true },
   }, expect.any(AbortSignal));
 });
 

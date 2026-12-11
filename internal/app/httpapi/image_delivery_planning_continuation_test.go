@@ -21,6 +21,7 @@ func TestImagePlanningContinuationRequiresTheSameExpiredAuthorizationScope(t *te
 	reuse := *original.Autonomous
 	reuse.PriorPlanningTaskID = prior.ID
 	next := original
+	next.Input.Consent = &aiworkbench.AutonomousImageConsent{UseAvailablePoints: true, ReusePriorPlanning: true}
 	next.Autonomous = &reuse
 	next.Key = imageagent.ProductImagePlanningContinuationKey(prior.ID)
 	require.True(t, sameImagePlanningContinuation(prior, original, next, 2))
@@ -47,4 +48,15 @@ func TestImagePlanningContinuationRequiresOneProvenGap(t *testing.T) {
 	require.False(t, validContinuationImagePlan(plan, 2))
 	plan.Slots[0].Action = "generate"
 	require.False(t, validContinuationImagePlan(plan, 2))
+}
+
+func TestStaleImagePlanningContinuationDoesNotAuthorizeVision(t *testing.T) {
+	prior := &imageagent.ProductImageTrialScope{PriorPlanningTaskID: "previous-task"}
+	continuation := aiworkbench.AutonomousImageConsent{UseAvailablePoints: true, ReusePriorPlanning: true}
+	ordinary := aiworkbench.AutonomousImageConsent{UseAvailablePoints: true}
+	require.True(t, matchesImagePlanningAuthorization(continuation, prior))
+	require.False(t, matchesImagePlanningAuthorization(continuation, nil))
+	require.False(t, matchesImagePlanningAuthorization(continuation, &imageagent.ProductImageTrialScope{}))
+	require.False(t, matchesImagePlanningAuthorization(ordinary, prior))
+	require.True(t, matchesImagePlanningAuthorization(ordinary, nil))
 }

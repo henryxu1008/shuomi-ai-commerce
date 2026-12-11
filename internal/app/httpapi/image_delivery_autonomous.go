@@ -109,6 +109,9 @@ func (r *autonomousImageRuntime) imageTrialContext(ctx context.Context, task aiw
 
 func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiworkbench.Scope, source asset.SourceSelection, intent aiworkbench.ImageTaskIntent) (aiworkbench.ImageTaskIntent, error) {
 	trial := r.matchImageTrial(scope, source)
+	if intent.Input.Consent == nil || !matchesImagePlanningAuthorization(*intent.Input.Consent, trial) {
+		return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
+	}
 	if trial != nil {
 		if intent.Key != trial.TaskKey || intent.Input.Count != len(trial.Goals) || time.Now().Unix() >= trial.ExpiresUnix {
 			return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable

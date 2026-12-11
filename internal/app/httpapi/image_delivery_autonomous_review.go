@@ -212,7 +212,7 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 	store := r.app.imageTasks.store
 	receipt, err := r.readImagePlanningForTask(ctx, task, intent)
 	if err != nil && intent.Autonomous.PriorPlanningTaskID != "" {
-		return "attention", nil, []string{"无法核对上次的原图判断，本次补图尚未开始。"}
+		return "attention", nil, []string{"暂时无法核对上次的原图判断，请稍后查看原任务。"}
 	}
 	if errors.Is(err, aiworkbench.ErrNotFound) && advance && (retry || !r.planningRetryAvailable(ctx, task, intent)) {
 		modelErr := r.runPlanning(ctx, task, intent, retry)

@@ -288,7 +288,11 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       setBatchDraft([]);
       if (spec.taskStartSupported) {
         const withAI = autoFill && Boolean(spec.autonomousSupported);
-        const consent = withAI ? { useAvailablePoints: true as const, ...(brief.trim() ? { brief: brief.trim() } : {}) } : undefined;
+        const consent = withAI ? {
+          useAvailablePoints: true as const,
+          ...(spec.planningContinuationTrial ? { reusePriorPlanning: true as const } : {}),
+          ...(brief.trim() ? { brief: brief.trim() } : {}),
+        } : undefined;
         const intent = startIntent ?? { source, basis: withAI ? "originals" as const : basis, count, taskKey: crypto.randomUUID(), ...(consent ? { consent } : {}) };
         setStartIntent(intent);
         const task = await startDeliveryTask(scope, intent, signal);

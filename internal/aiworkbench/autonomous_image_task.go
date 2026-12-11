@@ -20,13 +20,14 @@ const ImagePlanningReceiptVersion = "workbench-product-image-plan-v1"
 type AutonomousImageConsent struct {
 	MaximumMicropoints int64  `json:"maximumMicropoints,string,omitempty"`
 	UseAvailablePoints bool   `json:"useAvailablePoints,omitempty"`
+	ReusePriorPlanning bool   `json:"reusePriorPlanning,omitempty"`
 	Brief              string `json:"brief,omitempty"`
 }
 
 func (c AutonomousImageConsent) Valid() bool {
 	validAmount := c.UseAvailablePoints && c.MaximumMicropoints == 0 ||
 		!c.UseAvailablePoints && c.MaximumMicropoints > 0
-	return validAmount && agentconfig.ValidSetText(c.Brief, agentconfig.MaxSetBriefBytes)
+	return validAmount && (!c.ReusePriorPlanning || c.UseAvailablePoints) && agentconfig.ValidSetText(c.Brief, agentconfig.MaxSetBriefBytes)
 }
 
 type AutonomousImageExecution struct {

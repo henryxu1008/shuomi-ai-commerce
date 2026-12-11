@@ -94,7 +94,7 @@ export const deliveryReusePlanSchema = z.strictObject({
 export const deliveryTaskStartSchema = deliveryReuseRequestSchema.extend({
   taskKey: uuid,
   consent: z.union([
-    z.strictObject({ useAvailablePoints: z.literal(true), brief: z.string().max(500).optional() }),
+    z.strictObject({ useAvailablePoints: z.literal(true), reusePriorPlanning: z.literal(true).optional(), brief: z.string().max(500).optional() }),
     z.strictObject({ maximumMicropoints: z.string().regex(/^[1-9][0-9]{0,14}$/), brief: z.string().max(500).optional() }),
   ]).optional(),
 }).refine(({ basis, consent }) => !consent || basis === "originals");
