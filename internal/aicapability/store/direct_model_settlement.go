@@ -30,6 +30,21 @@ func NewDirectSettlementInvocationRecorder(db *gorm.DB) (*GormInvocationRecorder
 	return &GormInvocationRecorder{db: db, directSettlement: true}, nil
 }
 
+// NewStartupInvocationRecorder keeps recovery available when the ledger has
+// been explicitly prepared, independently of permission to send new work.
+func NewStartupInvocationRecorder(ctx context.Context, db *gorm.DB) (*GormInvocationRecorder, error) {
+	if err := VerifyModelPointInvocationStartupSchema(ctx, db); err != nil {
+		return nil, err
+	}
+	prepared := db.Dialector.Name() == "postgres" &&
+		db.WithContext(ctx).Migrator().HasColumn(&invocationRow{}, InvocationSettlementDueColumn)
+	return &GormInvocationRecorder{db: db, directSettlement: prepared}, nil
+}
+
+func (r *GormInvocationRecorder) DirectSettlementPrepared() bool {
+	return r != nil && r.directSettlement
+}
+
 func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, row invocationRow, dueAt *time.Time) (bool, error) {
 	write := func(tx *gorm.DB) *gorm.DB {
 		return tx.Model(&invocationRow{}).Where("invocation_id = ? AND outcome = ?", row.InvocationID, string(aicapability.InvocationDispatched)).

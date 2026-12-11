@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
@@ -11,6 +13,48 @@ import (
 )
 
 const imageDirectFinalize = "image_generation_actual_finalize"
+
+// CheckGenerationDirectSpend checks current funding at the send boundary.
+// The commercial ledger is changed only by the later verified usage receipt.
+func (r *GormImageGenerationRepository) CheckGenerationDirectSpend(ctx context.Context, intent imageagent.GenerationIntent) error {
+	if !intent.UsesDirectSettlement() {
+		return orgresource.ErrInvalidOwnerProof
+	}
+	now := r.now()
+	if !orgresource.AIPointMonthStart(now).Equal(intent.MonthStart) {
+		return orgresource.ErrMemberLimitVersionConflict
+	}
+	org := intent.Identity.TenantID
+	var bucket organizationResourceBucketRow
+	err := r.db.WithContext(ctx).Where("organization_id = ? AND resource_type = ?", org, orgresource.ResourceAIPoint).Take(&bucket).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return orgresource.ErrInsufficientBalance
+	}
+	if err != nil {
+		return err
+	}
+	if bucket.Available <= 0 {
+		return orgresource.ErrInsufficientBalance
+	}
+	if err := validResourceQuantityUnit(string(orgresource.ResourceAIPoint), bucket.QuantityUnit); err != nil {
+		return err
+	}
+	limits := &GormMemberLimitRepository{runner: r.runner, now: func() time.Time { return now }}
+	limit, err := limits.ReadMonthlyLimit(ctx, org, intent.MemberID)
+	if err != nil {
+		return err
+	}
+	if limit.UnitVersion != orgresource.AIPointQuantityUnitV1 {
+		return orgresource.ErrAIPointUnitVersion
+	}
+	if limit.Version != intent.LimitVersion {
+		return orgresource.ErrMemberLimitVersionConflict
+	}
+	if limit.Consumed < 0 || limit.Reserved < 0 || limit.MonthlyLimit <= limit.Consumed || limit.MonthlyLimit-limit.Consumed <= limit.Reserved {
+		return orgresource.ErrMemberLimitExceeded
+	}
+	return nil
+}
 
 func (r *GormImageGenerationRepository) finalizeDirectImageGeneration(ctx context.Context, fact imageagent.GenerationFact, actual int64) (imageagent.GenerationSettlementReceipt, error) {
 	intent := fact.Intent

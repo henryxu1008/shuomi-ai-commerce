@@ -41,6 +41,27 @@ type autonomousImageRuntime struct {
 	inFlight                sync.Map
 }
 
+// The task entry and the worker are enabled together by the matching image
+// runtime configuration. A prepared invocation ledger alone enables recovery.
+func (r *autonomousImageRuntime) enableDirectPlanning(product *productAgentApplication) error {
+	if !r.available() || product == nil || !r.app.platformDefaultEnabled || r.app.imageTasks.agent != product {
+		return aiworkbench.ErrUnavailable
+	}
+	ledger, ok := product.config.Ledger.(interface{ DirectSettlementPrepared() bool })
+	if !ok || !ledger.DirectSettlementPrepared() {
+		return aiworkbench.ErrUnavailable
+	}
+	r.authorizeDirectPlanning = func(ctx context.Context, fact aicapability.InvocationRecord) error {
+		if !fact.AllowsDirectModelSettlement() || fact.Operation != aicapability.OperationProductImagePlanning {
+			return aiworkbench.ErrUnavailable
+		}
+		return product.checkAgentModelPoints(ctx, agent.ExecutionIdentity{
+			OrganizationID: fact.TenantID, ActorID: fact.UserID, MemberID: fact.MemberID,
+		}, 1, orgresource.ErrInsufficientBalance)
+	}
+	return nil
+}
+
 // Starting work does not depend on the browser staying open. The original
 // invocation and Image Run still control whether a resumed step can send.
 func (r *autonomousImageRuntime) continuePlanning(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, retry bool) bool {
