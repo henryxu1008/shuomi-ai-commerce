@@ -33,6 +33,24 @@ A. 使用原 HTTP/隔离 PG 和真实领域读取验证两件合成商品：准�
 
 B. 以原正常分类入口和既有测试，对照现有生成路由及官方 SDK 隔离传输；验证固定选择、歧义、多意图、注入、越权候选、非法答案、权限撤回、并发同键一次派发、超时未知/用量错误、原结算与恢复。用标注样例分别报告正确、错误路由、澄清比例和延迟/费用指标；替身仅证明工程合同，不证明真实质量或实际节省。资格、价目、可信用量或任务共享预算不足即不开放。禁止新验收平台、真实调用、数据库迁移、实例/密钥/额度或店铺操作。独立评审确认最小接缝及准入后再派实现，现行交付继续，不以本候选为全局前置。
 
+## 首轮接缝核查（2026-12-11）
+
+前批七个治理 PR 已合入，核查基线 `52c80120d946d07927ca3e14242d88851cca61b5`。本节是只读源码/上游接口证据，不签发实现准入。
+
+### A. 本体先复用已有商品刊登视图
+
+- [currentMessageListingItem / messageListingAdoption](https://github.com/henryxu1008/shuomi-ai-commerce/blob/52c80120d946d07927ca3e14242d88851cca61b5/internal/app/httpapi/ai_workbench_message_listing.go#L254-L302) 已核对当前 Shopify 店铺身份、原 Collection 自有商品、有效版本、原 proposal/task/message、已 Apply 的 Review、商品及原运行键。已采用标题的专用关联不能扩大解释为任意字段或其他平台均已支持。
+- [readMessageListing](https://github.com/henryxu1008/shuomi-ai-commerce/blob/52c80120d946d07927ca3e14242d88851cca61b5/internal/app/httpapi/ai_workbench_message_listing_stages.go#L18-L138) 已持准确 message selection、Source/Target/Plan、原阶段键、草稿及 Channel 结果；分开 version stale、not ready、原请求待核实。现有读取中的 verifyRemote 分支可能访问外部平台，不作为首片无外发本体读取的隐含能力。
+- [Listing Application.Source](https://github.com/henryxu1008/shuomi-ai-commerce/blob/52c80120d946d07927ca3e14242d88851cca61b5/internal/app/listing/application.go#L74-L122) 已提供真实商品快照、原图与 adopted 内容；只有准确 Source 引用及原授权时读取。QueryRules/Inventory 继续各自原权限和真实依赖，不将平台规则检查冒充离线事实。
+- 首片具体选择：从已有明确选定商品和店铺、已存在的原 message binding 开始，组合原本地读取的版本化事实。先复用现有 Listing view/SourceDetail、已准入任务结果及明确 action 条件；不因本体概念新建 `internal/ontology`、独立 API、存储、Tool 或跨域通用关系查询。无 Source/Receipt 只能标未建立或未知，不主动 transfer/create、扫全库、补造关联或访问店铺。不能满足原有查询的实际缺口再设计最薄读取投影。首个验收沿原正常 Chat 商品刊登读取路径，验证不同商品/版本、撤权与待核实、已有草稿不重建；真实外部规则/回读及写操作另行授权。现有代码已覆盖的路径只记录证据，不重复实现。
+
+### B. Decisions SDK 与实际协议边界
+
+- 当前项目 Go 1.26.0 / openai-go/v3 v3.42.0。实际核对官方 [v3.73.0/client.go](https://github.com/openai/openai-go/blob/v3.73.0/client.go)、[decision.go](https://github.com/openai/openai-go/blob/v3.73.0/decision.go)（blob `db4d66674ce0c56986bd99ac3f69f879b816db69`）及 [go.mod](https://github.com/openai/openai-go/blob/v3.73.0/go.mod)：已有 `Client.Decisions.New`、typed question/answer union、refusal、字段存在性与 RawJSON、input/output/total、cache read/write 及 reasoning usage；Go 1.25 最低要求。此为已找到的候选版本，不是已证明最低合适版本或可直接升级。
+- v3.73.0 的 DecisionNewParams（L625–649）只有 input/model/questions/safety_identifier，注释的消息形状较窄；当前[官方指南](https://developers.openai.com/api/docs/guides/decisions)与[接口参考](https://developers.openai.com/api/reference/resources/decisions/methods/create)已描述 developer/system、input_json、tool context 和 cache 控制。不能拿新文档直接假定旧 SDK 已支持。首片仅需要受限文本证据 + 一个服务端 choice question；用其准确已支持类型，真实序列化、请求 URL、原受控 client、拒绝/无效响应与 retry=0 仍需离线证明。若必须禁用默认缓存或使用新消息形状才可满足安全/计费合同，则核对同 v3 后续版本实际接口并比较影响；不自动升级 v4，不用手写 SDK 绕开。
+- API 计费是不同维度：当前官方普通输入 $0.10/百万 Token、输出不计价；cache read/write 各有费率，均包含在 input_tokens 内，区域及长上下文另有规则。实际 output/total/reasoning 仍是用量事实，不写零 Token。首片资格与估算/预留需证明 raw 字段存在、非负、一致、read/write 分类不重复、精确价目和实际发送范围。未查清现有计价类型及容量、缓存风险前，不冻结费率或宣布可付费；缺使用量保留原 UNKNOWN，不从 refusal 推定免费。当前未运行 SDK 编译、网络调用或实际扣费。
+- 下一小步：核对真实 AI Capability 引用的 usage/价格及原受控 transport，确定能否安全复用现行分类入口和原任务预算。先检查现有 `Prepare` 店铺独立意图与 `PrepareChat`（技能共享预算）的真实调用者；不能在自由输入前假设没有技能意图。优先选择实际可达且无技能共享预算的原入口作为单一 choice 对照，不增加一次新分类来判断是否使用 Decisions。没有合适范围则停在设计。形成完整最小实现合同后才进行独立 Architecture Review。
+
 ## 上游依据
 
 - [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions)：当前 gpt-6-luna，POST /v1/decisions，三类问题及概率/置信信息；官方价目仅参考，不是本系统发布价。
