@@ -90,7 +90,7 @@ func (a *projectSources) ReadProjectStepTask(ctx context.Context, scope pc.Scope
 	if err != nil || view.ScopeUnavailable || view.HistoryUnavailable {
 		return pc.StepTask{}, pc.ErrUnavailable
 	}
-	result := pc.StepTask{State: string(view.State), Reason: view.Reason, Href: "/workbench/ai/tasks/" + task.ID, Unavailable: !view.ProjectionAvailable}
+	result := pc.StepTask{ID: task.ID, State: string(view.State), Reason: view.Reason, Href: "/workbench/ai/tasks/" + task.ID, Unavailable: !view.ProjectionAvailable}
 	if view.ReviewState == "applied" && view.ReviewID != "" && view.ProductDetailsAvailable && view.ProjectionAvailable {
 		result.Applied, result.ResultHref = true, result.Href
 	}

@@ -92,8 +92,8 @@ type ExecutionRepository interface {
 }
 
 type StepTask struct {
-	State, Reason, Href, ResultHref string
-	Applied, Unavailable, CanRetry  bool
+	ID, State, Reason, Href, ResultHref string
+	Applied, Unavailable, CanRetry      bool
 }
 
 type ExecutionGateway interface {
@@ -122,12 +122,14 @@ type ExecutionView struct {
 type ExecutionStepView struct {
 	ID string `json:"id"`
 	PlanStage
-	State      string `json:"state"`
-	TaskState  string `json:"taskState,omitempty"`
-	TaskHref   string `json:"taskHref,omitempty"`
-	ResultHref string `json:"resultHref,omitempty"`
-	CanEdit    bool   `json:"canEdit,omitempty"`
-	CanRetry   bool   `json:"canRetry,omitempty"`
+	State           string `json:"state"`
+	TaskState       string `json:"taskState,omitempty"`
+	TaskHref        string `json:"taskHref,omitempty"`
+	ResultHref      string `json:"resultHref,omitempty"`
+	CanEdit         bool   `json:"canEdit,omitempty"`
+	CanRetry        bool   `json:"canRetry,omitempty"`
+	taskID          string
+	taskUnavailable bool
 }
 
 // Cleared intents have exact Workbench proof: no original task for reconfirm,
@@ -249,7 +251,7 @@ func projectExecutionView(round ExecutionRound, tasks []StepTask) ExecutionView 
 	view := ExecutionView{RoundID: round.ID, Status: StatusActive, StartedAt: &round.StartedAt, Steps: make([]ExecutionStepView, 0, len(round.Steps))}
 	for i, step := range round.Steps {
 		task := tasks[i]
-		item := ExecutionStepView{ID: step.ID, PlanStage: step.PlanStage, State: "WAITING", TaskState: task.State, TaskHref: task.Href, ResultHref: task.ResultHref}
+		item := ExecutionStepView{ID: step.ID, PlanStage: step.PlanStage, State: "WAITING", TaskState: task.State, TaskHref: task.Href, ResultHref: task.ResultHref, taskID: task.ID, taskUnavailable: task.Unavailable}
 		item.CanEdit = step.Intent == nil && (round.State == RoundActive || round.State == RoundPaused)
 		if task.Applied && task.ResultHref != "" && !task.Unavailable {
 			item.State = "COMPLETE"

@@ -26,6 +26,23 @@ it("links the current authorized project to a content chat",async()=>{
  expect(await screen.findByRole("link",{name:"在硕米 Chat 中讨论"})).toHaveAttribute("href",`/workbench/ai/chat/new?projectId=${id}`);
 });
 
+it("shows the original execution task in the task tab without offering to remove it",async()=>{
+ const taskId="550e8400-e29b-41d4-a716-446655440009", href="/workbench/ai/tasks/"+taskId;
+ f.request.mockImplementation(async(_scope,path)=>path.endsWith("/visit")?{id,revision:1,replayed:false}:{
+  ...p,taskTotal:1,taskCompleted:0,taskPending:1,tasks:[{slotId:"",kind:"BUSINESS_TASK",available:true,targetId:taskId,title:"英文标题",href,taskState:"WAITING_CONFIRMATION"}],
+ });
+ const page=render(<ProjectPage projectId={id}/>);
+ expect(await screen.findByText("0 / 1 项关联任务已完成")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"任务",exact:true}));
+ expect(screen.getByRole("link",{name:"英文标题",exact:true})).toHaveAttribute("href",href);
+ expect(screen.queryByRole("button",{name:"移除关联"})).not.toBeInTheDocument();
+ page.unmount();
+ render(<ProjectPage projectId={id}/>);
+ expect(await screen.findByText("0 / 1 项关联任务已完成")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"任务",exact:true}));
+ expect(screen.getByRole("link",{name:"英文标题",exact:true})).toHaveAttribute("href",href);
+});
+
 it("evaluates the selected steps before confirming and opens the original Chat", async () => {
  const roundId="550e8400-e29b-41d4-a716-446655440001";
  const stepId="550e8400-e29b-41d4-a716-446655440002";
@@ -259,7 +276,7 @@ it("discards old reads across A to B to A without using a cached response",async
  let finish!:(v:unknown)=>void;f.request.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));const v=render(<ProjectPage/>);await waitFor(()=>expect(f.request).toHaveBeenCalled());f.context.effectiveOrganization={id:"org-b"};v.rerender(<ProjectPage/>);await screen.findByText("还没有项目");f.context.effectiveOrganization={id:"org-a"};v.rerender(<ProjectPage/>);await act(async()=>finish({projects:[p],next:""}));expect(screen.queryByText("原企业项目")).toBeNull();expect(f.request.mock.calls.filter(c=>c[0].organizationId==="org-a")).toHaveLength(2);
 });
 it("does not expose protected reference fields or fabricated completion on unavailable tasks",async()=>{
- f.request.mockImplementation(async(_s,path)=>path.endsWith("visit")?{id,revision:1,replayed:false}:{...p,references:[{slotId:id,kind:"BUSINESS_TASK",available:false}],taskTotal:1,taskSummaryAvailable:false});render(<ProjectPage projectId={id}/>);await screen.findByText("任务状态暂不可用");fireEvent.click(screen.getByRole("button",{name:"任务"}));expect(screen.getByText("内容当前不可访问")).toBeVisible();expect(screen.queryByRole("progressbar")).toBeNull();expect(screen.getByRole("button",{name:"移除关联"})).toBeVisible();
+ f.request.mockImplementation(async(_s,path)=>path.endsWith("visit")?{id,revision:1,replayed:false}:{...p,references:[{slotId:id,kind:"BUSINESS_TASK",available:false}],tasks:[{slotId:id,kind:"BUSINESS_TASK",available:false}],taskTotal:1,taskSummaryAvailable:false});render(<ProjectPage projectId={id}/>);await screen.findByText("任务状态暂不可用");fireEvent.click(screen.getByRole("button",{name:"任务"}));expect(screen.getByText("内容当前不可访问")).toBeVisible();expect(screen.queryByRole("progressbar")).toBeNull();expect(screen.getByRole("button",{name:"移除关联"})).toBeVisible();
 });
 
 it("keeps an unknown create key through permission denial and later authentication denial until a receipt arrives",async()=>{

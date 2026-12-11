@@ -57,6 +57,7 @@ type View struct {
 	StoreScope           bool            `json:"storeScope"`
 	Store                *ReferenceView  `json:"store,omitempty"`
 	References           []ReferenceView `json:"references"`
+	Tasks                []ReferenceView `json:"tasks,omitempty"`
 	TaskTotal            int             `json:"taskTotal"`
 	TaskCompleted        int             `json:"taskCompleted"`
 	TaskPending          int             `json:"taskPending"`
