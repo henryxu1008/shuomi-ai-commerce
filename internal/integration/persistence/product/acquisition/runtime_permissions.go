@@ -2,6 +2,7 @@ package acquisition
 
 import (
 	"context"
+	offlinestore "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listingrecordstore"
 	officialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/official"
 	"strings"
 
@@ -423,7 +424,7 @@ func VerifyRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...
 
 func verifyRuntimeSchema(ctx context.Context, db *gorm.DB, capability RuntimeCapabilities) error {
 	if capability.AdoptedSheinDrafts {
-		if err := recordstore.VerifyAdoptedSheinDraftSchema(ctx, db); err != nil {
+		if err := offlinestore.VerifyAdoptedSheinDraftSchema(ctx, db); err != nil {
 			return err
 		}
 	}

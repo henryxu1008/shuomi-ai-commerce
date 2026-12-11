@@ -47,7 +47,7 @@ func main() {
 		} else if *supply {
 			err = productsourcing.EnableListing(ctx, *manifest, *featureDatabase)
 		} else if *adoptedDrafts {
-			err = productsourcing.EnableAdoptedSheinDrafts(ctx, *manifest, *featureDatabase)
+			err = productsourcing.EnableListing(ctx, *manifest, *featureDatabase, true)
 		} else if *completion {
 			err = productsourcing.EnableCompletionDrafts(ctx, *manifest, *featureDatabase)
 		} else {

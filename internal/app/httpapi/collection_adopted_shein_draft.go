@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
+	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listingrecordstore"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"

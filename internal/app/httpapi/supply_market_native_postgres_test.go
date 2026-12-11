@@ -123,7 +123,7 @@ func TestSupplyMarketNativeCompositionPostgres(t *testing.T) {
 	adopted, err := json.Marshal(maintenance)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, adopted, 0600))
-	require.NoError(t, productsourcing.EnableAdoptedSheinDrafts(ctx, path, "native_product"))
+	require.NoError(t, productsourcing.EnableListing(ctx, path, "native_product", true))
 	module, e = buildSupplyMarketModule(ctx, product, SupplyMarketDependencies{Storage: nativeMarketStorage{}}, pod, routeAuthDependencies{organizationResolver: &workbenchcontext.Resolver{}}, authz.DefaultListingKitAuthorizer(), cfg, false, false, false, false, false, false, true)
 	require.NoError(t, e)
 	require.Len(t, module.routes, 35)

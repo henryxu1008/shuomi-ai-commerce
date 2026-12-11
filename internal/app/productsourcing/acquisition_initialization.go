@@ -98,7 +98,7 @@ func InitializeAcquisitionDatabase(ctx context.Context, manifest, confirmedDatab
 			}
 		}
 		if cfg.AdoptedSheinDrafts {
-			if err := recordstore.InstallAdoptedSheinDraftSchema(tx); err != nil {
+			if err := offlinestore.InstallAdoptedSheinDraftSchema(tx); err != nil {
 				return err
 			}
 		}
