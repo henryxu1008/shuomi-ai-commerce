@@ -70,15 +70,16 @@ type PlanningCoverage struct {
 }
 
 type PlannedImageSlot struct {
-	GoalID      string             `json:"goalId"`
-	Group       string             `json:"group,omitempty"`
-	Purpose     string             `json:"purpose,omitempty"`
-	Action      string             `json:"action"`
-	SourceID    string             `json:"sourceId,omitempty"`
-	References  []string           `json:"references,omitempty"`
-	Coverage    []PlanningCoverage `json:"coverage,omitempty"`
-	Composition string             `json:"composition,omitempty"`
-	Reason      string             `json:"reason,omitempty"`
+	ConfirmedGap bool               `json:"-"`
+	GoalID       string             `json:"goalId"`
+	Group        string             `json:"group,omitempty"`
+	Purpose      string             `json:"purpose,omitempty"`
+	Action       string             `json:"action"`
+	SourceID     string             `json:"sourceId,omitempty"`
+	References   []string           `json:"references,omitempty"`
+	Coverage     []PlanningCoverage `json:"coverage,omitempty"`
+	Composition  string             `json:"composition,omitempty"`
+	Reason       string             `json:"reason,omitempty"`
 }
 
 func (p ProductImagePlan) ResolvedGoals(basis ProductImagePlanningBasis) []ProductImageGoal {

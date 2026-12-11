@@ -3,6 +3,8 @@ package imageagent
 import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 )
 
 // ProductImageTrialScope is installed by the deployment owner, never taken
@@ -17,6 +19,35 @@ type ProductImageTrialScope struct {
 	TaskKey        string
 	ExpiresUnix    int64
 	Goals          []ProductImageGoal
+	ExistingFill   *ProductImageExistingFill
+}
+
+// ProductImageExistingFill pins one staged file and the exact source photos
+// to the current trial. This authorization has no generation permission.
+type ProductImageExistingFill struct {
+	GoalID         string                     `json:"goalId"`
+	Media          asset.ManualImageReference `json:"media"`
+	OriginalSHA256 []string                   `json:"originalSha256"`
+}
+
+func (f ProductImageExistingFill) ValidFor(goals []ProductImageGoal) bool {
+	if !f.Media.Valid() || len(f.OriginalSHA256) == 0 ||
+		len(f.OriginalSHA256) > aicapability.MaximumGRSaiProductVisionImages {
+		return false
+	}
+	found := false
+	for _, goal := range goals {
+		if goal.GenerationApproved {
+			return false
+		}
+		found = found || f.GoalID == goal.ID && goal.VariantID == ""
+	}
+	for _, hash := range f.OriginalSHA256 {
+		if !agentconfig.ImageDigest(hash) {
+			return false
+		}
+	}
+	return found
 }
 
 func (s ProductImageTrialScope) Valid() bool {
@@ -27,5 +58,5 @@ func (s ProductImageTrialScope) Valid() bool {
 	}
 	basis := ProductImagePlanningBasis{Goals: s.Goals, Originals: []PlanningOriginal{{ID: "scope"}}}
 	_, err := basis.ImageObservationInput()
-	return err == nil
+	return err == nil && (s.ExistingFill == nil || s.ExistingFill.ValidFor(s.Goals))
 }

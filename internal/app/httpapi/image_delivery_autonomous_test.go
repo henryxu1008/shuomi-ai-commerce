@@ -157,7 +157,7 @@ func TestAutonomousReviewNamesTheUnconfirmedGoal(t *testing.T) {
 		{GoalID: "front", Action: "reuse", SourceID: "front"},
 		{GoalID: "scenario", Group: "carousel", Purpose: "usage_scene", Action: "check", Reason: "无法确认玄关原图中鞋架是否空置。"},
 	}}
-	slots, messages := autonomousReviewSlots(plan, imageagent.RunProjection{}, "task")
+	slots, messages := autonomousReviewSlots(plan, imageagent.RunProjection{}, "task", nil)
 	require.Len(t, slots, 1)
 	require.Equal(t, []string{"第 2 张 · 核心使用场景图：无法确认玄关原图中鞋架是否空置。"}, messages)
 }

@@ -30,6 +30,7 @@ var (
 )
 
 type DeliveryMaterial struct {
+	ExistingTaskID   string          `json:"existingTaskId,omitempty"`
 	SourceID         string          `json:"sourceId,omitempty"`
 	ApprovalActionID string          `json:"approvalActionId,omitempty"`
 	AssetID          string          `json:"assetId,omitempty"`
@@ -38,6 +39,10 @@ type DeliveryMaterial struct {
 
 func (material DeliveryMaterial) valid() bool {
 	id := func(s string) bool { return s != "" && len(s) <= 256 && s == strings.TrimSpace(s) }
+	if material.ExistingTaskID != "" {
+		return validDeliveryID(material.ExistingTaskID) && material.SourceID == "" && material.AssetID == "" &&
+			material.ApprovalActionID == "" && material.Candidate == nil
+	}
 	if material.Candidate != nil {
 		c := material.Candidate
 		return material.SourceID == "" && material.AssetID == "" && material.ApprovalActionID == "" &&

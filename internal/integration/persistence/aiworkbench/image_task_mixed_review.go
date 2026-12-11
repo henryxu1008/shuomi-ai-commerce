@@ -41,14 +41,26 @@ func validMixedImageReview(task aiworkbench.BusinessTask, intent aiworkbench.Ima
 		review.Partial != (len(review.Files) < intent.Input.Count) || !validKey(review.FileActionID) || review.FileActionID == task.ID {
 		return false
 	}
-	generated := 0
+	generated, existing := 0, 0
 	for i, f := range review.Files {
 		if !validDigest(f.InputSHA256) || !validDigest(f.OutputSHA256) || !validDigest(f.PreviewDigest) || f.Bytes <= 0 {
 			return false
 		}
-		if review.Selection.Slots[i].Material.Candidate != nil {
+		slot := review.Selection.Slots[i]
+		if slot.Material.Candidate != nil {
 			generated++
 		}
+		if slot.Material.ExistingTaskID != "" {
+			fill := intent.Autonomous.ExistingFill
+			if fill == nil || slot.Material.ExistingTaskID != task.ID || f.InputSHA256 != fill.Media.Hash ||
+				slot.Edit.Operation != asset.DeliveryDirect || review.Partial || intent.Autonomous.Goals[i].ID != fill.GoalID {
+				return false
+			}
+			existing++
+		}
+	}
+	if intent.Autonomous.ExistingFill != nil && (generated != 0 || existing > 1) {
+		return false
 	}
 	if generated == 0 {
 		return review.Approval == nil

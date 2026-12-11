@@ -238,6 +238,9 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 	var run imageagent.RunProjection
 	var missing []string
 	if len(plan.GenerationSlots()) > 0 {
+		if intent.Autonomous.ExistingFill != nil {
+			return "attention", nil, []string{"本次只使用已有图片，请核对缺少的图位。"}
+		}
 		if advance {
 			run, err = r.startMissingImages(ctx, task, intent, receipt, spent)
 		} else {
@@ -247,7 +250,7 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 			missing = append(missing, "补图未完成，请检查任务授权、预算或图片渠道。")
 		}
 	}
-	slots, unresolved := autonomousReviewSlots(plan, run, task.ID)
+	slots, unresolved := autonomousReviewSlots(plan, run, task.ID, intent.Autonomous.ExistingFill)
 	missing = append(missing, unresolved...)
 	switch {
 	case len(missing) != 0:
@@ -259,7 +262,7 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 	}
 }
 
-func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunProjection, taskID string) ([]asset.DeliverySlot, []string) {
+func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunProjection, taskID string, fill *imageagent.ProductImageExistingFill) ([]asset.DeliverySlot, []string) {
 	slots := make([]asset.DeliverySlot, 0, len(plan.Slots))
 	var messages []string
 	candidates := make(map[string]asset.ImageSetChoice)
@@ -286,7 +289,12 @@ func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunP
 				messages = append(messages, imageReviewSlotMessage(index, slot, "补图尚未达到可审核状态。"))
 			}
 		case "check":
-			messages = append(messages, imageReviewSlotMessage(index, slot, slot.Reason))
+			if matchesExistingImageGap(slot, fill) {
+				slots = append(slots, asset.DeliverySlot{Material: asset.DeliveryMaterial{ExistingTaskID: taskID},
+					Edit: asset.DeliveryEdit{Operation: asset.DeliveryDirect}})
+			} else {
+				messages = append(messages, imageReviewSlotMessage(index, slot, slot.Reason))
+			}
 		}
 	}
 	return slots, messages

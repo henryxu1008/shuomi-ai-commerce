@@ -111,7 +111,9 @@ func decodeProductImageObservationPlan(raw []byte, basis ProductImagePlanningBas
 				}
 			}
 		}
-		if slot.Action == "check" && goal.GenerationApproved && applicable > 0 && len(mismatches) == applicable {
+		// This is source evidence, independent of authority to create a new image.
+		slot.ConfirmedGap = slot.Action == "check" && applicable > 0 && len(mismatches) == applicable
+		if slot.ConfirmedGap && goal.GenerationApproved {
 			var refs []string
 			for _, evidence := range mismatches {
 				if used[evidence.SourceID] && len(refs) < 3 {

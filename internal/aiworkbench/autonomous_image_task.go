@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"reflect"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -26,20 +27,28 @@ func (c AutonomousImageConsent) Valid() bool {
 }
 
 type AutonomousImageExecution struct {
-	GenerationKey         string                         `json:"generationKey"`
-	Goals                 []imageagent.ProductImageGoal  `json:"goals"`
-	PlanningOutputVersion string                         `json:"planningOutputVersion,omitempty"`
-	ProfileDigest         string                         `json:"profileDigest"`
-	ModeRevision          string                         `json:"modeRevision"`
-	Route                 imageagent.ImageRouteSelection `json:"route"`
-	ExpiresUnix           int64                          `json:"expiresUnix"`
+	ExistingFill          *imageagent.ProductImageExistingFill `json:"existingFill,omitempty"`
+	GenerationKey         string                               `json:"generationKey"`
+	Goals                 []imageagent.ProductImageGoal        `json:"goals"`
+	PlanningOutputVersion string                               `json:"planningOutputVersion,omitempty"`
+	ProfileDigest         string                               `json:"profileDigest"`
+	ModeRevision          string                               `json:"modeRevision"`
+	Route                 imageagent.ImageRouteSelection       `json:"route"`
+	ExpiresUnix           int64                                `json:"expiresUnix"`
 }
 
 func (a AutonomousImageExecution) valid(count int) bool {
 	_, modeErr := agentconfig.ParseModeRevision(a.ModeRevision)
 	basis := imageagent.ProductImagePlanningBasis{Goals: a.Goals, Originals: []imageagent.PlanningOriginal{{ID: "validate-goals"}}}
-	return len(a.Goals) == count && basis.Valid() && modeErr == nil && agentconfig.UUID(a.GenerationKey) &&
-		agentconfig.ImageDigest(a.ProfileDigest) && a.Route.Valid() && a.ExpiresUnix > 0 &&
+	if len(a.Goals) != count || !basis.Valid() || modeErr != nil ||
+		!agentconfig.ImageDigest(a.ProfileDigest) || a.ExpiresUnix <= 0 {
+		return false
+	}
+	if a.ExistingFill != nil {
+		return a.PlanningOutputVersion == imageagent.ProductImageObservationPlanVersion &&
+			a.GenerationKey == "" && a.Route == (imageagent.ImageRouteSelection{}) && a.ExistingFill.ValidFor(a.Goals)
+	}
+	return agentconfig.UUID(a.GenerationKey) && a.Route.Valid() &&
 		(a.PlanningOutputVersion == "" || a.PlanningOutputVersion == imageagent.ProductImageEvidencePlanVersion ||
 			a.PlanningOutputVersion == imageagent.ProductImageObservationPlanVersion)
 }
@@ -77,6 +86,10 @@ func (r ImagePlanningReceipt) ValidFor(task BusinessTask, intent ImageTaskIntent
 		if !agentconfig.ImageDigest(hash) {
 			return false
 		}
+	}
+	if fill := intent.Autonomous.ExistingFill; fill != nil &&
+		(r.InvocationID != "" || !slices.Equal(r.SourceContentSHA256, fill.OriginalSHA256)) {
+		return false
 	}
 	if r.InvocationID != "" && (intent.Autonomous.ExpectedPlanningOutputVersion() != imageagent.ProductImageObservationPlanVersion ||
 		r.InvocationID != ImagePlanningRetryInvocationID(task.ID)) {

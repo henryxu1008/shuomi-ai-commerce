@@ -27,7 +27,8 @@ func (r *autonomousImageRuntime) confirmedOriginalIntent(ctx context.Context, sc
 	if err != nil {
 		return intent, false, err
 	}
-	if approved.Autonomous == nil || !sameOriginalReviewGoal(approved, intent, r.matchImageTrial(scope, source)) {
+	if approved.Autonomous == nil || approved.Autonomous.ExistingFill != nil ||
+		!sameOriginalReviewGoal(approved, intent, r.matchImageTrial(scope, source)) {
 		return intent, false, nil
 	}
 	review, err := store.ReadMixedImageReview(ctx, prior)
@@ -58,7 +59,7 @@ func sameOriginalReviewGoal(previous, current aiworkbench.ImageTaskIntent, trial
 	if trial == nil {
 		return !trialOutput
 	}
-	return trialOutput && reflect.DeepEqual(previous.Autonomous.Goals, trial.Goals)
+	return trial.ExistingFill == nil && trialOutput && reflect.DeepEqual(previous.Autonomous.Goals, trial.Goals)
 }
 
 func confirmedOriginalSelection(ctx context.Context, delivery *asset.ImageDeliveryService, intent aiworkbench.ImageTaskIntent, review workstore.MixedImageReview,
