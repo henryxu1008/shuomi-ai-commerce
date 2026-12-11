@@ -370,7 +370,9 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			require.Equal(t, 280, wire.MaxOutput)
 			wire.MaxOutput = 500 // Reuse the existing content fixture response.
 		}
-		independentSend := strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown") || strings.HasSuffix(t.Name(), "fresh-quote-confirmed")
+		independentSend := strings.HasSuffix(t.Name(), "fresh-quote-send") || strings.HasSuffix(t.Name(), "fresh-quote-unknown") ||
+			strings.HasSuffix(t.Name(), "fresh-quote-confirmed") || strings.HasSuffix(t.Name(), "fresh-quote-fact-inventory-omission") ||
+			strings.HasSuffix(t.Name(), "fresh-quote-fact-inventory-reviewed")
 		contentVerification := independentSend || strings.Contains(t.Name(), "BoundedVerification/one-shot") &&
 			wire.Reasoning.Effort == "none" && strings.Contains(wire.Input, directContentFixtureMessage)
 		expectedEffort := "medium"

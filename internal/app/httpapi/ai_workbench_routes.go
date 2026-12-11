@@ -28,6 +28,7 @@ import (
 	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	rc "github.com/henryxu1008/shuomi-ai-commerce/internal/reportcenter"
 )
@@ -215,6 +216,7 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 	status, code := http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE"
 	var notAccepted *aiworkbench.MessageNotAcceptedError
 	var points *aiworkbench.ContentPointsInsufficientError
+	var sellingPointGap *contentagent.SellingPointEvidenceGap
 	messageRejected := errors.As(err, &notAccepted)
 	var recentProductHistory *aiworkbench.RecentProductHistoryAvailable
 	switch {
@@ -238,6 +240,8 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusRequestEntityTooLarge, "CONTENT_EVIDENCE_TOO_LARGE"
 	case errors.Is(err, agent.ErrContentInputLimit):
 		status, code = http.StatusRequestEntityTooLarge, "CONTENT_INPUT_TOO_LARGE"
+	case errors.As(err, &sellingPointGap):
+		status, code = http.StatusUnprocessableEntity, "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING"
 	case errors.Is(err, agent.ErrContentQuoteLimit), errors.Is(err, aicapability.ErrTextBudgetInsufficient):
 		status, code = http.StatusConflict, "CONTENT_QUOTE_LIMIT"
 	case pointsUnavailable(err), errors.As(err, &points) && points != nil && points.RequiredMicropoints > 0:
@@ -263,6 +267,9 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 	}
 	c.Header("Cache-Control", "private, no-store")
 	body := gin.H{"code": code}
+	if sellingPointGap != nil {
+		body["sellingPointEvidenceGap"] = sellingPointGap
+	}
 	if recentProductHistory != nil {
 		body["recentProductHistory"] = recentProductHistory.Range
 	}

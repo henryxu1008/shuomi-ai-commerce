@@ -23,12 +23,23 @@ type boundedContentEvidence struct {
 }
 
 func boundedContentPrompt(profile aicapability.ModelProfile, in agent.ModelInput, evidence []boundedContentEvidence, remaining int, workContext any, tools []commercetool.ToolRef, knowledge *k.ContextBundle, method *skill.Package) ([]byte, error) {
+	var confirmed []contentagent.SellingPointFact
 	if profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
 		if len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() {
 			return nil, agent.ErrUnavailable
 		}
 		work, _ := workContext.(aiworkbench.ProductTaskContext)
-		copyEvidence, err := contentagent.BuyerCopyEvidence(evidence[0].Output, in.Binding, work.ConfirmedTrialAttributes)
+		var copyEvidence json.RawMessage
+		var err error
+		if profile.OutputSchemaVersion == agentconfig.ContentConfirmedSellingPointsActionVersion {
+			inventory := work.ConfirmedSellingPointEvidence
+			copyEvidence, err = inventory.Project(evidence[0].Output, in.Binding, work.ConfirmedTrialAttributes, in.ContentSelection.SellingPointsCount)
+			if err == nil {
+				confirmed = inventory.Facts
+			}
+		} else {
+			copyEvidence, err = contentagent.BuyerCopyEvidence(evidence[0].Output, in.Binding, work.ConfirmedTrialAttributes)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -45,7 +56,9 @@ func boundedContentPrompt(profile aicapability.ModelProfile, in agent.ModelInput
 		RemainingDecisions int
 		UserFeedback       string            `json:",omitempty"`
 		Validation         *agent.Validation `json:",omitempty"`
-	}{goal, in.ContentSelection, evidence, remaining, in.UserFeedback, in.Validation}
+
+		ConfirmedSellingPointFacts []contentagent.SellingPointFact `json:",omitempty"`
+	}{goal, in.ContentSelection, evidence, remaining, in.UserFeedback, in.Validation, confirmed}
 	return json.Marshal(struct {
 		WorkContext  any `json:",omitempty"`
 		Input        any
@@ -75,6 +88,12 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 			return "", agent.ErrInvalid
 		}
 		return sellingPointFactInstructions + "\n" + buyerCopyEvidenceInstructions + "\nOutputContract=" + string(contract), nil
+	}
+	if profile.OutputSchemaVersion == agentconfig.ContentConfirmedSellingPointsActionVersion {
+		if !agentconfig.ContentSellingPointFactsProfile(profile) || selection.SellingPointsCount <= 0 {
+			return "", agent.ErrInvalid
+		}
+		return confirmedSellingPointFactInstructions + "\n" + buyerCopyEvidenceInstructions + "\nOutputContract=" + string(contract), nil
 	}
 	if selection.SellingPointsCount != 0 {
 		system += " Use ContentSelection.sellingPointsCount as the exact number of selling points. Return the existing Candidate field with that exact number of items."

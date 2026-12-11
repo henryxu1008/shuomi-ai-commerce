@@ -41,6 +41,19 @@ const conversation = { ID: conversationId, Scope: { OrganizationID: "org-a", Act
 let client: QueryClient;
 function tree() { return <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} /></QueryClientProvider>; }
 
+it("shows the saved fact shortfall before any quote or generation", async () => {
+  fixture.search.set("prepareIndependentQuote", "1");
+  fixture.request.mockRejectedValueOnce(new AIWorkbenchError("CONFIRMED_SELLING_POINT_EVIDENCE_MISSING",
+    undefined, undefined, undefined, undefined, undefined,
+    {available: 4, missing: 1, question: "请补充不含包装的空杯重量，并注明单位。"}));
+  render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", {name: "准备报价"}));
+  expect(await screen.findByText("已有 4 条有依据的卖点，还缺 1 条。")).toBeInTheDocument();
+  expect(screen.getByText("请补充不含包装的空杯重量，并注明单位。")).toBeInTheDocument();
+  expect(fixture.push).not.toHaveBeenCalled();
+  expect(fixture.request).toHaveBeenCalledTimes(1);
+});
+
 it("shows a verified deduction on the original message and hides it before reauthorization", async () => {
   const original = {ID: operationId, ConversationID: conversationId, Sequence: 1, Author: "USER", Content: "准备一条英文卖点", CreatedAt: conversation.CreatedAt};
   const latestFailure = {messageId: operationId, feedback: {reason: "output_limit", pointsStatus: "charged", micropoints: "1600001"}};
@@ -596,7 +609,7 @@ beforeEach(() => {
     throw new AIWorkbenchError("OUTCOME_UNKNOWN");
   });
 });
-afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); fixture.search.delete("prepareShortDescriptionPilot"); });
+afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); fixture.search.delete("prepareShortDescriptionPilot"); fixture.search.delete("prepareIndependentQuote"); });
 it("opens the Chat composer directly and preserves the draft when expanding it", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.request.mockResolvedValue(scopeOptions);

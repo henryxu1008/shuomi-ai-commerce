@@ -17,6 +17,8 @@ const (
 	ContentSellingPointFactsActionVersion    = "product-content-selling-point-facts-v1"
 	MaxContentTemplateBytes                  = 4096
 
+	ContentConfirmedSellingPointsActionVersion = "product-content-confirmed-selling-points-v1"
+
 	BailianProjectSellingPointsNonThinkingPromptVersion     = "product-content-bailian-project-selling-points-v2"
 	BailianProjectOneShortSellingPointPromptVersion         = "product-content-bailian-project-one-short-selling-point-v3"
 	BailianProjectTwoShortSellingPointsPromptVersion        = "product-content-bailian-project-two-short-selling-points-v3"

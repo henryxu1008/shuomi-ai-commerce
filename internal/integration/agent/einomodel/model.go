@@ -15,6 +15,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -115,6 +116,8 @@ type preparedAgentText struct {
 	text               aicapability.TextInputIdentity
 	quote              aicapability.TextQuote
 	upper              agent.Quote
+
+	confirmedSellingPointFacts []contentagent.SellingPointFact
 }
 
 func agentTextHash(raw []byte) string {
@@ -286,7 +289,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	if m.research && (p.profile.PromptVersion != agentconfig.ResearchPromptVersion || p.profile.OutputSchemaVersion != agentconfig.ResearchActionVersion) {
 		return p, agent.ErrUnavailable
 	}
-	factBackedSellingPoints := p.profile.OutputSchemaVersion == agentconfig.ContentSellingPointFactsActionVersion
+	factBackedSellingPoints := agentconfig.SellingPointFactsAction(p.profile.OutputSchemaVersion)
 	if factBackedSellingPoints && (!m.content || !directContent || !agentconfig.ContentSellingPointFactsProfile(p.profile) || in.ContentSelection.SellingPointsCount <= 0) {
 		return p, agent.ErrUnavailable
 	}
@@ -468,6 +471,13 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		if err != nil {
 			return p, err
 		}
+	}
+	if p.profile.OutputSchemaVersion == agentconfig.ContentConfirmedSellingPointsActionVersion {
+		work, ok := workContext.(aiworkbench.ProductTaskContext)
+		if !ok || work.ConfirmedSellingPointEvidence == nil {
+			return p, agent.ErrUnavailable
+		}
+		p.confirmedSellingPointFacts = work.ConfirmedSellingPointEvidence.Facts
 	}
 	operation := aicapability.OperationProductAgentDecision
 	if m.content {
@@ -738,7 +748,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		}
 		var decodeErr error
 		if p.sellingPointFacts != nil {
-			action, decodeErr = decodeFactBackedSellingPoints(raw, in.ContentSelection, p.sellingPointFacts)
+			action, decodeErr = decodeFactBackedSellingPoints(raw, in.ContentSelection, p.sellingPointFacts, p.confirmedSellingPointFacts)
 		} else if projectSellingPoints {
 			action, decodeErr = decodeProjectSellingPointsForCount(raw, shortSellingPointsCount, p.profile.PromptVersion)
 			if decodeErr == nil && bindSingleSource && action.Kind == "propose" {

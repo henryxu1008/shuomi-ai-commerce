@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
@@ -68,4 +70,114 @@ func SellingPointFactSources(raw json.RawMessage) (map[string]SellingPointFactSo
 		}
 	}
 	return sources, nil
+}
+
+// SellingPointFact is one exact reference relative to the projected snapshot.
+type SellingPointFact struct {
+	Field string
+	Quote string
+}
+
+// ConfirmedSellingPointEvidence is the approved inventory for one scoped
+// product version. The approver confirms that entries describe distinct facts.
+type ConfirmedSellingPointEvidence struct {
+	Facts    []SellingPointFact `json:"facts"`
+	Question string             `json:"question,omitempty"`
+}
+
+type SellingPointEvidenceGap struct {
+	Available int    `json:"available"`
+	Missing   int    `json:"missing"`
+	Question  string `json:"question"`
+}
+
+func (gap *SellingPointEvidenceGap) Error() string {
+	return "confirmed selling point evidence is insufficient"
+}
+
+func (e *ConfirmedSellingPointEvidence) Valid() bool {
+	if e == nil || e.Facts == nil || (e.Question != "" &&
+		(!agent.ValidGoalSummary(e.Question) || strings.ContainsFunc(e.Question, unicode.IsControl))) {
+		return false
+	}
+	size := len(e.Question)
+	for _, fact := range e.Facts {
+		if !strings.HasPrefix(fact.Field, "/") || len(fact.Field) > 512 || !utf8.ValidString(fact.Field) ||
+			strings.ContainsFunc(fact.Field, unicode.IsControl) || len(fact.Quote) > 2048 ||
+			!utf8.ValidString(fact.Quote) || strings.TrimSpace(fact.Quote) != fact.Quote || fact.Quote == "" {
+			return false
+		}
+		size += len(fact.Field) + len(fact.Quote)
+		if size > 8192 {
+			return false
+		}
+	}
+	return true
+}
+
+// CheckSellingPointInventory verifies the approved references before counting.
+// projected must be the existing BuyerCopyEvidence for the exact binding.
+func (e *ConfirmedSellingPointEvidence) CheckSellingPointInventory(projected json.RawMessage, requested int) error {
+	if !e.Valid() || requested <= 0 {
+		return agent.ErrInvalid
+	}
+	sources, err := SellingPointFactSources(projected)
+	if err != nil || SellingPointReferenceIssue(e.Facts, sources) != "" {
+		return agent.ErrUnavailable
+	}
+	if missing := requested - len(e.Facts); missing > 0 {
+		question := e.Question
+		if question == "" {
+			question = "请补充对应数量、可独立核实且尚未确认的商品规格。"
+		}
+		return &SellingPointEvidenceGap{Available: len(e.Facts), Missing: missing, Question: question}
+	}
+	return nil
+}
+
+func (e *ConfirmedSellingPointEvidence) Project(raw json.RawMessage, binding agent.Binding, attributes []ConfirmedTrialAttribute, requested int) (json.RawMessage, error) {
+	projected, err := BuyerCopyEvidence(raw, binding, attributes)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.CheckSellingPointInventory(projected, requested); err != nil {
+		return nil, err
+	}
+	return projected, nil
+}
+
+// SellingPointReferenceIssue returns the first structurally unverified citation.
+func SellingPointReferenceIssue(facts []SellingPointFact, sources map[string]SellingPointFactSource) string {
+	type textSpan struct{ start, end int }
+	seen := make(map[string]bool, len(facts))
+	spans := make(map[string][]textSpan, len(facts))
+	for _, fact := range facts {
+		source, ok := sources[fact.Field]
+		quote := fact.Quote
+		if !ok || normalizeFactQuote(quote) == "" || len(quote) > 2048 || strings.TrimSpace(quote) != quote {
+			return "unobserved_selling_point_fact"
+		}
+		start := strings.Index(source.Value, quote)
+		if start < 0 || (source.AllowFragment && start != strings.LastIndex(source.Value, quote)) ||
+			(!source.AllowFragment && source.Value != quote) {
+			return "unobserved_selling_point_fact"
+		}
+		normalized := normalizeFactQuote(quote)
+		if seen[normalized] {
+			return "duplicate_selling_point_fact"
+		}
+		end := start + len(quote)
+		for _, previous := range spans[fact.Field] {
+			if start < previous.end && previous.start < end {
+				return "overlapping_selling_point_facts"
+			}
+		}
+		seen[normalized] = true
+		spans[fact.Field] = append(spans[fact.Field], textSpan{start, end})
+	}
+	return ""
+}
+
+func normalizeFactQuote(value string) string {
+	return strings.Join(strings.Fields(strings.ToLower(value)), " ")
 }

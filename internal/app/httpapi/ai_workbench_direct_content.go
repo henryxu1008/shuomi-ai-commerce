@@ -66,6 +66,7 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		}
 		model.AllocationVersion = aicapability.QualifiedTextAllocationV1
 		workContext.ConfirmedTrialAttributes = independent.ConfirmedAttributes
+		workContext.ConfirmedSellingPointEvidence = independent.ConfirmedSellingPointEvidence
 	}
 	var confirmation *qualified.BailianContentVerificationConfirmation
 	if key, ok := ctx.Value(contentVerificationMessageKey{}).(string); ok {

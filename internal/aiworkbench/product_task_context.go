@@ -12,6 +12,8 @@ type ProductTaskContext struct {
 	UserRequirements         []string                               `json:"user_requirements"`
 	DirectContentSelection   *reviewproposal.ContentSelection       `json:"-"`
 	ConfirmedTrialAttributes []contentagent.ConfirmedTrialAttribute `json:"-"`
+
+	ConfirmedSellingPointEvidence *contentagent.ConfirmedSellingPointEvidence `json:"-"`
 }
 
 // ProductTaskInput projects user text from the caller's authorized history window.

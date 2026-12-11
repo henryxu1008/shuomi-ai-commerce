@@ -10,7 +10,7 @@ import {officialConnectionViewSchema,officialConnectionBeginSchema,officialConne
 import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts/browser-capture";
 import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
 import {chatListingReferenceVersion} from "@/lib/contracts/shopify-channel";
-import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
 import {messageListingActions,messageListingBind,messageListingStage} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
@@ -1372,10 +1372,16 @@ export async function buildWorkbenchBrowserResponse(
       ORGANIZATION_ACCESS_REVOKED: 403, ORGANIZATION_SUSPENDED: 403, PERMISSION_DENIED: 403,
       ORGANIZATION_CONTEXT_CHANGED: 409, IDENTITY_CONTEXT_CHANGED: 409, OUTCOME_UNKNOWN: 503,
       INPUT_TOO_LARGE: 413, PROJECT_RECENT_HISTORY_AVAILABLE: 413, PRODUCT_RECENT_HISTORY_AVAILABLE: 413, CONTENT_INPUT_TOO_LARGE: 413, CONTENT_EVIDENCE_TOO_LARGE: 413, CONTENT_QUOTE_LIMIT: 409,
-      CONTENT_POINTS_INSUFFICIENT: 409, DEADLINE_EXCEEDED: 504 };
+      CONTENT_POINTS_INSUFFICIENT: 409, CONFIRMED_SELLING_POINT_EVIDENCE_MISSING: 422, DEADLINE_EXCEEDED: 504 };
     if (statuses[code] !== upstream.status) return unavailable();
     let response = protocolError(upstream.status, code, "AI Workbench request could not be completed", options.requestId ?? "");
 
+    if (code === "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING") {
+      const gap = aiSellingPointEvidenceGap.safeParse(payload.sellingPointEvidenceGap);
+      if (contract !== "ai-conversation-create" || !gap.success) return unavailable();
+      return new NextResponse(JSON.stringify({...await response.json(), sellingPointEvidenceGap: gap.data}),
+        {status: response.status, headers: response.headers});
+    }
     if (code === "CONTENT_POINTS_INSUFFICIENT" && contract !== "ai-confirm" && contract !== "ai-message") return unavailable();
     if (code === "CONTENT_POINTS_INSUFFICIENT" && payload.requiredMicropoints !== undefined) {
       const required = positiveMicropoints.safeParse(payload.requiredMicropoints);
