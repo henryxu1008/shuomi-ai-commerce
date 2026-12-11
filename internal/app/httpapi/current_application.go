@@ -163,6 +163,7 @@ type currentApplicationOptions struct {
 	modelRoutePricing            *ModelRoutePricingDependencies
 	dataServicesConfigs          int
 	dataServices                 *DataServicesDependencies
+	adoptedSheinDrafts           bool
 	offlineRecords               int
 	offlineRecordAssets          *gorm.DB
 	reportCenters                int
@@ -311,6 +312,10 @@ func WithProductAcquisition(db *gorm.DB) CurrentApplicationOption {
 		options.productAcquisitions++
 		options.productAcquisitionDB = db
 	}
+}
+
+func WithAdoptedSheinDrafts() CurrentApplicationOption {
+	return func(o *currentApplicationOptions) { o.adoptedSheinDrafts = true }
 }
 
 // WithProductCollections opts the supplied Product pool into the admitted
@@ -661,7 +666,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			if err != nil {
 				return nil, err
 			}
-			return buildProductAcquisitionModule(ctx, productDB, dependencies, authorizer, provider, browserService, consumerCharges, supplied.productCollections > 0, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil)
+			return buildProductAcquisitionModule(ctx, productDB, dependencies, authorizer, provider, browserService, consumerCharges, supplied.productCollections > 0, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts)
 		}
 	}
 	if supplied.browserCaptures > 1 {
@@ -676,7 +681,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		browserDB := supplied.productAcquisitionDB
 		factories.buildBrowserCapture = func(authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (kernelmodule.Module, error) {
-			return buildBrowserCaptureModule(ctx, browserDB, dependencies, authorizer, supplied.productCollections > 0, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil)
+			return buildBrowserCaptureModule(ctx, browserDB, dependencies, authorizer, supplied.productCollections > 0, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts)
 		}
 	}
 	if supplied.imageAgents > 0 && supplied.fullImages == nil {
@@ -1031,7 +1036,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if supplied.productAgent != nil {
 			reviewDB = supplied.productAgent.ReviewDB
 		}
-		collections, err := buildProductCollectionModuleWithSourceMedia(ctx, supplied.productAcquisitionDB, *workbench.authDependencies, authorizer, cfg, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.collectionSourceMedia, reviewDB, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil)
+		collections, err := buildProductCollectionModuleWithSourceMedia(ctx, supplied.productAcquisitionDB, *workbench.authDependencies, authorizer, cfg, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.collectionSourceMedia, reviewDB, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts)
 		if err != nil {
 			return nil, fmt.Errorf("build current product collections: %w", err)
 		}
@@ -1082,7 +1087,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	if supplied.supplyMarket != nil {
 		marketDependencies := *supplied.supplyMarket
 		marketDependencies.Merchants = merchantNames
-		module, e := buildSupplyMarketModule(ctx, supplied.productAcquisitionDB, marketDependencies, supplied.pod, *workbench.authDependencies, authorizer, cfg, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil)
+		module, e := buildSupplyMarketModule(ctx, supplied.productAcquisitionDB, marketDependencies, supplied.pod, *workbench.authDependencies, authorizer, cfg, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts)
 		if e != nil {
 			return nil, fmt.Errorf("build current supply market: %w", e)
 		}
@@ -1170,7 +1175,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if supplied.controlledLocalDraft != nil {
 			listingDependencies.localDraftPolicy = &supplied.controlledLocalDraft.Policy
 		}
-		module, e := buildListingModule(ctx, supplied.productAcquisitionDB, supplied.storeCenterDB, listingDependencies, *workbench.authDependencies, authorizer, supplied.officialStoreApplications, cfg, productRuntime, storeCapabilities, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil)
+		module, e := buildListingModule(ctx, supplied.productAcquisitionDB, supplied.storeCenterDB, listingDependencies, *workbench.authDependencies, authorizer, supplied.officialStoreApplications, cfg, productRuntime, storeCapabilities, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts)
 		if e != nil {
 			return nil, fmt.Errorf("build current supply chain: %w", e)
 		}
@@ -1205,7 +1210,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if supplied.controlledLocalDrafts != 1 || supplied.privateDraftTrials > 0 || supplied.offlineRecords > 0 || supplied.localTrials > 0 || supplied.listingCompletionDrafts != 1 || supplied.productCollections != 1 {
 			return nil, errors.New("invalid controlled local draft composition")
 		}
-		module, e := buildControlledLocalDraftModule(ctx, supplied.productAcquisitionDB, supplied.storeCenterDB, *supplied.controlledLocalDraft, *workbench.authDependencies, authorizer, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil)
+		module, e := buildControlledLocalDraftModule(ctx, supplied.productAcquisitionDB, supplied.storeCenterDB, *supplied.controlledLocalDraft, *workbench.authDependencies, authorizer, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts)
 		if e != nil {
 			return nil, fmt.Errorf("build controlled local draft: %w", e)
 		}
@@ -1560,7 +1565,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		return nil, errors.New("amazon capture requires Product pool and Collection capability")
 	}
 	if supplied.amazonBrowserCaptures == 1 {
-		capabilities, _, err := collectionAcquisitionOptions([]bool{true, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil})
+		capabilities, _, err := collectionAcquisitionOptions([]bool{true, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts})
 		if err != nil {
 			return nil, err
 		}

@@ -17,7 +17,7 @@ export function parseSourcePriceFact(raw:string|undefined){
     const parsed=sourcePriceSchema.safeParse(JSON.parse(raw));return parsed.success?parsed.data:null;
   }catch{return null;}
 }
-export type CollectionRoute = "batches" | "batch" | "items" | "own" | "detail" | "history" | "history-detail" | "adopted-shein-preview" | "operation" | "command" | "import-preview" | "import-template" | "media-upload" | "media-read";
+export type CollectionRoute = "batches" | "batch" | "items" | "own" | "detail" | "history" | "history-detail" | "adopted-shein-preview" | "adopted-shein-draft" | "save-adopted-shein-draft" | "operation" | "command" | "import-preview" | "import-template" | "media-upload" | "media-read";
 export const collectionID = z.string().refine(isAcquisitionUUID);
 export const isResearchFixtureProduct = (key: string) => key.startsWith("research-fixture-v1-");
 const bytes = (max: number) => z.string().refine(value => new TextEncoder().encode(value).length <= max && !value.includes("\0"));
@@ -108,13 +108,21 @@ export const collectionOwnVersionSchema=z.object({item:ownHistoryItem,version:ow
 export type OwnHistory=z.infer<typeof collectionOwnHistorySchema>;
 export type OwnVersionDetail=z.infer<typeof collectionOwnVersionSchema>;
 
-export const adoptedSheinPreviewSchema = z.strictObject({
+const adoptedSheinCopySchema = z.strictObject({
   itemId: collectionID,
   version,
   title: bytes(4096),
   sellingPoints: z.array(bytes(8192)),
   skus: z.array(z.strictObject({label: bytes(200).optional(), packaging: skuPackagingSchema.optional()})).max(256),
 });
+const adoptedSheinDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
+export const adoptedSheinSaveSchema = z.strictObject({expectedDigest: adoptedSheinDigestSchema});
+export const adoptedSheinPreviewSchema = adoptedSheinCopySchema.extend({
+  canOpenDraft: z.literal(true).optional(),
+  saveDigest: adoptedSheinDigestSchema.optional(),
+});
+export const adoptedSheinDraftSchema = z.strictObject({draftId: collectionID, preview: adoptedSheinCopySchema});
+export type AdoptedSheinDraft = z.infer<typeof adoptedSheinDraftSchema>;
 export type AdoptedSheinPreview = z.infer<typeof adoptedSheinPreviewSchema>;
 
 export function collectionPath(method: string, path: string[]): CollectionRoute | null {
@@ -123,6 +131,12 @@ export function collectionPath(method: string, path: string[]): CollectionRoute 
   if(path.length===3 && path[1]==="imports"){if(method==="POST"&&path[2]==="preview")return "import-preview";if(method==="GET"&&path[2]==="template")return "import-template";}
   if(path.length===2&&path[1]==="media"&&method==="POST")return "media-upload";
   if(path.length===3&&path[1]==="media"&&method==="GET"&&mediaHashSchema.safeParse(path[2]).success)return "media-read";
+  if (path.length === 7 && path[1] === "items" && isAcquisitionUUID(path[2]!) && path[3] === "adopted" &&
+      collectionVersion.safeParse(path[4]).success && path[5] === "shein-preview" && path[6] === "draft") {
+    if (method === "GET") return "adopted-shein-draft";
+    if (method === "POST") return "save-adopted-shein-draft";
+    return null;
+  }
   if (method !== "GET") return null;
   if(path[1]==="items"&&isAcquisitionUUID(path[2]??"")&&path[3]==="history"){
     if(path.length===4)return "history";
@@ -138,6 +152,10 @@ export function collectionPath(method: string, path: string[]): CollectionRoute 
   return null;
 }
 export function parseCollectionResponse(route: CollectionRoute, payload: unknown, expectedID?: string): unknown | null {
+  if (route === "adopted-shein-draft" || route === "save-adopted-shein-draft") {
+    const checked = adoptedSheinDraftSchema.safeParse(payload);
+    return checked.success && `${checked.data.preview.itemId}:${checked.data.preview.version}` === expectedID ? checked.data : null;
+  }
   if (route === "adopted-shein-preview") {
     const checked = adoptedSheinPreviewSchema.safeParse(payload);
     return checked.success && `${checked.data.itemId}:${checked.data.version}` === expectedID ? checked.data : null;

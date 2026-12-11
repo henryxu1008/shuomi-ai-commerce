@@ -82,16 +82,24 @@ func buildProductCollectionModuleWithSourceMedia(ctx context.Context, db *gorm.D
 		}
 		service.WithMedia(productsourcing.SourceMedia{Storage: media.Storage, Authorization: authority, Capacity: media.Capacity, TrialURLs: media.TrialURLs})
 	}
-	var preview collectionhttp.ReadAdoptedSheinPreview
+	var shein collectionhttp.AdoptedSheinHandlers
+	saveEnabled := len(marketPODImages) > 7 && marketPODImages[7]
+	if saveEnabled && reviewDB == nil {
+		return nil, collection.ErrUnavailable
+	}
 	if reviewDB != nil {
 		applied, err := reviewstore.NewAppliedPublicationReader(reviewDB)
 		if err != nil {
 			return nil, err
 		}
-		preview = adoptedSheinPreviewReader(service, applied)
+		access := &productReviewLiveOrganizationAccess{resolver: dependencies.organizationResolver, now: time.Now}
+		shein, err = buildAdoptedSheinHandlers(service, applied, db, access, permissions, saveEnabled)
+		if err != nil {
+			return nil, err
+		}
 	}
 	binder := productReviewCapabilityBinder{now: time.Now}
-	return productCollectionModule{routes: collectionhttp.Routes(service, binder.Bind, preview), service: service}, nil
+	return productCollectionModule{routes: collectionhttp.Routes(service, binder.Bind, shein), service: service}, nil
 }
 
 // Runtime constructs the current storage adapter; HTTP only consumes its port.

@@ -11,10 +11,17 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 )
 
+type AdoptedOwnVersion struct {
+	Scope     Scope
+	Item      Item
+	Published catalog.PublishedSnapshot
+	ApplyID   string
+}
+
 // ReadAdoptedOwnVersion projects an exact adopted snapshot under the original
 // private collection scope. The projection must stay read-only, and its result
 // may be returned to the caller only when the final live check succeeds.
-func (s *Service) ReadAdoptedOwnVersion(ctx context.Context, id string, version uint64, applied review.AppliedPublicationLookup, project func(context.Context, catalog.ProductSnapshot) error) error {
+func (s *Service) ReadAdoptedOwnVersion(ctx context.Context, id string, version uint64, applied review.AppliedPublicationLookup, project func(context.Context, AdoptedOwnVersion) error) error {
 	if ctx == nil || s == nil {
 		return ErrForbidden
 	}
@@ -62,7 +69,7 @@ func (s *Service) ReadAdoptedOwnVersion(ctx context.Context, id string, version 
 		return ErrUnavailable
 	}
 
-	if err = project(ctx, selected.Snapshot); err != nil {
+	if err = project(ctx, AdoptedOwnVersion{Scope: scope, Item: item, Published: selected, ApplyID: lineage.Applied[0].ProposalID}); err != nil {
 		return err
 	}
 	latest, err := s.finishHistory(ctx, scope, item)
