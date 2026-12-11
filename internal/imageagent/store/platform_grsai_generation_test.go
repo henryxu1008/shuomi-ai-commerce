@@ -46,6 +46,7 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 	}{
 		{name: "direct-output", status: "succeeded", locator: "https://images.example.test/output.png", settlement: "committed", direct: true},
 		{name: "direct-no-output", status: "failed", settlement: "no_charge", direct: true},
+		{name: "direct-insufficient-balance", deny: true, settlement: "no_charge", direct: true},
 		{name: "direct-late-output", status: "succeeded", lateStatus: "succeeded", settlement: "committed", direct: true},
 		{name: "confirmed-output", status: "succeeded", locator: "https://images.example.test/output.png", settlement: "committed"},
 		{name: "confirmed-no-output", status: "failed", settlement: "released"},
@@ -150,6 +151,9 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 					require.True(t, scenario.direct)
 					require.True(t, intent.UsesDirectSettlement())
 					require.Zero(t, provider.dispatches)
+					if scenario.deny {
+						return imageagent.ErrAutonomousImagePointsInsufficient
+					}
 					return nil
 				},
 				ReadMemberLimit: func(context.Context, string, string) (imageagent.GenerationMemberLimit, error) {
@@ -280,6 +284,24 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 				require.Zero(t, holds)
 				require.Zero(t, holdEvents)
 				require.Zero(t, holdOperations)
+				if scenario.deny {
+					require.Equal(t, imageagent.SlotPointsInsufficientCode, fact.NoEffectReason)
+				}
+			}
+			audit, err := resourceadapter.NewGormRepository(commercial, resourceadapter.TransactionConfig{})
+			require.NoError(t, err)
+			page, err := audit.ListImagePointDebits(ctx, seed.Identity.TenantID, seed.Identity.OwnerUserID, 10, nil)
+			require.NoError(t, err)
+			if fact.Settlement.Points > 0 {
+				require.Len(t, page.Items, 1)
+				item := page.Items[0]
+				require.Equal(t, fact.IntentID, item.IntentID)
+				require.Equal(t, seed.Identity.RunID, item.RunID)
+				require.Equal(t, seed.MemberID, item.MemberID)
+				require.Equal(t, metadata.PriceVersion, item.PriceVersion)
+				require.Equal(t, fact.Settlement.Points, item.Points)
+			} else {
+				require.Empty(t, page.Items)
 			}
 			var consumed int64
 			require.NoError(t, commercial.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id=?", seed.Identity.TenantID).Scan(&consumed).Error)

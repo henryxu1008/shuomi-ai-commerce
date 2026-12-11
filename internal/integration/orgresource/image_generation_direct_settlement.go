@@ -62,9 +62,18 @@ func (r *GormImageGenerationRepository) finalizeDirectImageGeneration(ctx contex
 		if err != nil {
 			return err
 		}
+		audit, err := json.Marshal(struct {
+			MemberID     string                                 `json:"memberId"`
+			RunID        string                                 `json:"runId"`
+			PriceVersion string                                 `json:"priceVersion"`
+			Receipt      imageagent.GenerationSettlementReceipt `json:"receipt"`
+		}{intent.MemberID, intent.Identity.RunID, intent.PriceVersion, receipt})
+		if err != nil {
+			return err
+		}
 		if err := tx.Create(&organizationResourceAuditLogRow{
 			OrganizationID: org, OperationID: op.OperationID, Action: imageDirectFinalize,
-			ActorID: intent.Identity.OwnerUserID, ApprovalEvidenceID: proof, Payload: string(payload), CreatedAt: now,
+			ActorID: intent.Identity.OwnerUserID, ApprovalEvidenceID: proof, Payload: string(audit), CreatedAt: now,
 		}).Error; err != nil {
 			return err
 		}

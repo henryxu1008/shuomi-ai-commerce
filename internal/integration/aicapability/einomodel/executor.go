@@ -395,7 +395,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if usageOnly {
 		usageMapping = p.UsageMappingVersion
 	}
-	guardCfg := GuardConfig{Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated,
+	guardCfg := GuardConfig{Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
 		approvedResponseWireDigest: route.ApprovedResponseWireDigest,
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
@@ -558,10 +558,19 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		record.FinishedAt = time.Now().UTC()
 		record.ErrorCode = "rejected_before_dispatch"
 		record.UsageKnown, record.EstimatedCostKnown = !usageOnly, !usageOnly
+		if direct {
+			switch category := aicapability.CategoryOf(errors.Join(admissionErr, generationErr)); category {
+			case aicapability.ErrorMemberPointLimit, aicapability.ErrorOrganizationPointBalance:
+				record.ErrorCategory = category
+			}
+		}
 		if e.terminal(ctx, record) != nil {
 			return TextOutput{}, ErrOutcomeUnknown
 		}
 		if direct {
+			if record.ErrorCategory != "" {
+				return TextOutput{}, aicapability.NewError(record.ErrorCategory, "admit_direct_image_planning", ErrNotDispatched)
+			}
 			return TextOutput{}, ErrNotDispatched
 		}
 		return TextOutput{}, errors.Join(ErrNotDispatched, ErrNoDispatchReleased)
