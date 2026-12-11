@@ -128,6 +128,16 @@ func verifyDirectModelReceipt(op organizationResourceOperationRow, actual int64,
 	return nil
 }
 
+// ConfirmDirectModelSettlement verifies the original receipt for the
+// internal invocation owner, independently of the user's current permissions.
+func (r *GormModelInvocationRepository) ConfirmDirectModelSettlement(ctx context.Context, org, invocationID string) error {
+	fact, err := r.readFact(ctx, org, invocationID)
+	if err != nil {
+		return err
+	}
+	return r.confirmDirectModelSettlement(ctx, fact)
+}
+
 func (r *GormModelInvocationRepository) confirmDirectModelSettlement(ctx context.Context, fact aicapability.InvocationRecord) error {
 	actual, proof, err := directModelTerminal(fact)
 	if err != nil {
@@ -160,6 +170,9 @@ func (r *GormModelInvocationRepository) recoverDirectModelPoints(ctx context.Con
 		fact, err := r.readFact(ctx, item.TenantID, item.InvocationID)
 		if err == nil {
 			err = r.finalizeDirectModelUsage(ctx, fact)
+		}
+		if err == nil {
+			err = r.confirmDirectModelSettlement(ctx, fact)
 		}
 		if err == nil {
 			err = owner.AcknowledgeModelSettlement(ctx, item)

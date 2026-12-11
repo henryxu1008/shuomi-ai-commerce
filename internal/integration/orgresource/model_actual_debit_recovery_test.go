@@ -12,6 +12,12 @@ import (
 	"gorm.io/gorm"
 )
 
+type directSettlementWithoutReceipt struct{ *GormModelInvocationRepository }
+
+func (s directSettlementWithoutReceipt) SettleAIInvocationUsage(context.Context, string, string, string, int64, time.Time) error {
+	return nil
+}
+
 type lostDirectSettlementReply struct{ *GormModelInvocationRepository }
 
 func (s lostDirectSettlementReply) SettleAIInvocationUsage(ctx context.Context, org, member, id string, total int64, at time.Time) error {
@@ -154,5 +160,48 @@ func TestDirectModelSettlementRecoversOriginalReceiptPostgres(t *testing.T) {
 	for _, fact := range competing {
 		require.NoError(t, repo.ConfirmModelInvocationSettlement(ctx, fact.TenantID, fact.InvocationID, fact.AgentRunID))
 	}
+
+	// An unconfirmed provider outcome stays dispatched and can later be
+	// resolved under the same invocation without a new claim or send.
+	late := facts[0]
+	late.InvocationID, late.InputHash = "direct-late-usage", "input-direct-late-usage"
+	dispatch := aicapability.InvocationDispatchIdentity(late)
+	ok, err := recorder.ClaimInvocation(ctx, dispatch)
+	require.NoError(t, err)
+	require.True(t, ok)
+	unknown := dispatch
+	unknown.Outcome, unknown.FinishedAt = aicapability.InvocationSucceeded, late.FinishedAt
+	require.Error(t, recorder.RecordInvocation(ctx, unknown))
+	persisted, err := recorder.ReadModelInvocation(ctx, late.TenantID, late.InvocationID)
+	require.NoError(t, err)
+	require.Equal(t, aicapability.InvocationDispatched, persisted.Outcome)
+	require.NoError(t, recorder.ResolveDispatchedInvocation(ctx, late))
+	require.NoError(t, repo.ConfirmDirectModelSettlement(ctx, late.TenantID, late.InvocationID))
+	require.NoError(t, recorder.ResolveDispatchedInvocation(ctx, late))
+	changed := late
+	changed.PromptTokens, changed.CompletionTokens, changed.TotalTokens = 4, 2, 6
+	changed.BillableUsage = syntheticUncachedUsage(4, 2)
+	require.ErrorContains(t, recorder.ResolveDispatchedInvocation(ctx, changed), "identity conflict")
+
+	// Receipt presence matters even when the observed usage itself is zero.
+	zero := facts[0]
+	zero.InvocationID, zero.InputHash = "direct-zero-usage", "input-direct-zero-usage"
+	ok, err = recorder.ClaimInvocation(ctx, aicapability.InvocationDispatchIdentity(zero))
+	require.NoError(t, err)
+	require.True(t, ok)
+	zero.Outcome = aicapability.InvocationSucceeded
+	zero.PromptTokens, zero.CompletionTokens, zero.TotalTokens = 0, 0, 0
+	zero.BillableUsage = syntheticUncachedUsage(0, 0)
+	recorder.SetUsageSettler(directSettlementWithoutReceipt{repo})
+	require.Error(t, recorder.RecordInvocation(ctx, zero))
+	require.Error(t, repo.ConfirmDirectModelSettlement(ctx, zero.TenantID, zero.InvocationID))
+	recorder.SetUsageSettler(repo)
+	recovered, err = repo.RecoverDue(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, recovered)
+	require.NoError(t, repo.ConfirmDirectModelSettlement(ctx, zero.TenantID, zero.InvocationID))
+	require.NoError(t, recorder.RecordInvocation(ctx, zero))
+	require.NoError(t, db.Take(&bucket).Error)
+	require.EqualValues(t, 40, bucket.Consumed)
 
 }

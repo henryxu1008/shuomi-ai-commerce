@@ -26,6 +26,9 @@ const (
 	InvocationUsageObservedFailed InvocationOutcome = "usage_observed_failed"
 )
 
+// InvocationDirectSettlementV1 covers platform-point calls with account and
+// member controls and no additional explicit consumption ceiling. It is used
+// only with the prepared, isolated settlement owner in this slice.
 const InvocationDirectSettlementV1 = "actual-model-usage-v1"
 
 type InvocationRecord struct {

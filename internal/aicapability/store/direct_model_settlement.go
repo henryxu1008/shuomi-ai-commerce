@@ -10,6 +10,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+type directModelReceiptVerifier interface {
+	ConfirmDirectModelSettlement(context.Context, string, string) error
+}
+
 // NewDirectSettlementInvocationRecorder explicitly selects the prepared
 // direct-debit schema. Existing running consumers keep their original recorder
 // until the approved cutover.

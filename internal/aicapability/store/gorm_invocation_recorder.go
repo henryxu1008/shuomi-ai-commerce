@@ -168,7 +168,7 @@ func (r *GormInvocationRecorder) ResolveDispatchedInvocation(ctx context.Context
 	if existing.BillingMode == aicapability.ModelUsageOnly {
 		return r.RecordInvocation(ctx, record)
 	}
-	if existing.Outcome != aicapability.InvocationDispatched {
+	if existing.Outcome != aicapability.InvocationDispatched && existing.SettlementVersion == "" {
 		if existing.ProviderRejectionProof != nil || record.ProviderRejectionProof != nil {
 			if !sameImmutableInvocationFact(invocationRowFromRecord(existing), invocationRowFromRecord(record)) {
 				return fmt.Errorf("ai invocation recovery proof conflict")
@@ -178,12 +178,13 @@ func (r *GormInvocationRecorder) ResolveDispatchedInvocation(ctx context.Context
 		// already-recorded terminal fact. Never ask the provider again.
 		return r.RecordInvocation(ctx, existing)
 	}
-	if existing.Outcome == aicapability.InvocationDispatched && existing.OfficialTariff.Valid() {
+	if existing.OfficialTariff.Valid() && (existing.Outcome == aicapability.InvocationDispatched || existing.SettlementVersion == aicapability.InvocationDirectSettlementV1) {
 		resolved := existing
 		resolved.ProviderRejectionProof = record.ProviderRejectionProof
 		resolved.Outcome, resolved.FinishedAt = record.Outcome, record.FinishedAt
 		resolved.UsageKnown, resolved.EstimatedCostKnown, resolved.EstimatedCostMicros = record.UsageKnown, record.EstimatedCostKnown, record.EstimatedCostMicros
 		resolved.PromptTokens, resolved.CompletionTokens, resolved.TotalTokens = record.PromptTokens, record.CompletionTokens, record.TotalTokens
+		resolved.BillableUsage = nil
 		if record.BillableUsage != nil {
 			usage := *record.BillableUsage
 			resolved.BillableUsage = &usage
@@ -356,7 +357,14 @@ func (r *GormInvocationRecorder) RecordInvocation(ctx context.Context, record ai
 		if dueAt == nil || r.usageSettler == nil {
 			return nil
 		}
+		confirmer, ok := r.usageSettler.(directModelReceiptVerifier)
+		if !ok {
+			return fmt.Errorf("direct model settlement receipt verifier is unavailable")
+		}
 		if err := aicapability.SettleSuccessfulInvocation(ctx, record, r.usageSettler); err != nil {
+			return err
+		}
+		if err := confirmer.ConfirmDirectModelSettlement(ctx, record.TenantID, record.InvocationID); err != nil {
 			return err
 		}
 		return r.AcknowledgeModelSettlement(ctx, aicapability.DueModelSettlement{TenantID: record.TenantID, InvocationID: record.InvocationID, DueAt: *dueAt})
@@ -465,12 +473,23 @@ func validateUsage(record aicapability.InvocationRecord) error {
 			return fmt.Errorf("invalid frozen model point policy")
 		}
 		if record.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
-			if record.UsageKnown && (record.Outcome == aicapability.InvocationSucceeded || record.Outcome == aicapability.InvocationUsageObservedFailed) {
+			switch record.Outcome {
+			case aicapability.InvocationDispatched:
+			case aicapability.InvocationFailed:
+				if !record.NotSent() {
+					return aicapability.ErrInvalidInvocationUsage
+				}
+			case aicapability.InvocationSucceeded, aicapability.InvocationUsageObservedFailed:
+				if !record.UsageKnown {
+					return aicapability.ErrInvalidInvocationUsage
+				}
 				u := record.BillableUsage
 				if u == nil || u.MappingVersion != record.OfficialTariff.UsageVersion || u.InputImage != 0 || u.OutputImage != 0 ||
 					u.OutputImageItems != 0 || record.FinishedAt.IsZero() || record.FinishedAt.Before(record.StartedAt) {
 					return fmt.Errorf("direct terminal requires explicit trusted text usage")
 				}
+			default:
+				return aicapability.ErrInvalidInvocationUsage
 			}
 		} else if _, err := record.OfficialTariff.ReserveTextMicropoints(record.MaximumPromptTokens, record.MaximumCompletionTokens); err != nil {
 			return err
