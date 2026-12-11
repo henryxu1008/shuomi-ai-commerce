@@ -20,7 +20,27 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
 
+type workbenchTaskOrigin struct {
+	MessageID string `json:"messageId"`
+	Before    uint64 `json:"before"`
+}
+
+// The proposal owns the original sequence. The task independently owns the
+// message ID; both must agree before emitting a history cursor.
+func taskChatOrigin(task aiworkbench.BusinessTask, proposal aiworkbench.ExecutionProposal) *workbenchTaskOrigin {
+	if task.ScheduledOccurrenceID != "" || !acquisitionHTTPUUID(task.ConversationID) ||
+		!acquisitionHTTPUUID(task.ProposalID) || !acquisitionHTTPUUID(task.SourceMessageID) ||
+		task.ProposalDigest == "" || proposal.Digest != task.ProposalDigest || proposal.Scope != task.Scope ||
+		proposal.ID != task.ProposalID || proposal.ConversationID != task.ConversationID ||
+		proposal.SourceUserMessageID != task.SourceMessageID || proposal.SourceSequence == 0 ||
+		proposal.SourceSequence >= (1<<53)-1 {
+		return nil
+	}
+	return &workbenchTaskOrigin{MessageID: task.SourceMessageID, Before: proposal.SourceSequence + 1}
+}
+
 type workbenchTaskView struct {
+	ChatOrigin                 *workbenchTaskOrigin       `json:"chatOrigin,omitempty"`
 	ImageSourceKind            string                     `json:"imageSourceKind,omitempty"`
 	ImageSource                *deliverySourceBody        `json:"imageSource,omitempty"`
 	EstimatedUsage             *workbenchEstimatedUsage   `json:"estimatedUsage,omitempty"`
@@ -135,6 +155,12 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 	}
 	if a.taskHistoryUnavailable(ctx, scope, task, identity) {
 		return workbenchTaskView{ID: task.ID, Kind: task.Kind, CreatedAt: task.CreatedAt, Title: "相关商品当前不可访问", HistoryUnavailable: true}, nil
+	}
+	if includeDetails && task.ScheduledOccurrenceID == "" && acquisitionHTTPUUID(task.SourceMessageID) &&
+		acquisitionHTTPUUID(task.ConversationID) && acquisitionHTTPUUID(task.ProposalID) {
+		if proposal, err := a.store.GetProposal(ctx, scope, task.ProposalID); err == nil {
+			view.ChatOrigin = taskChatOrigin(task, proposal)
+		}
 	}
 	if a.agent == nil || !a.agent.workbenchKind(task.Kind) {
 		return view, nil

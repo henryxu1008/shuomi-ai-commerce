@@ -112,6 +112,17 @@ it("names the next action from the actual linked Review and preserves the select
   expect(calls.tasks.mock.calls.every(([request])=>request.method==="GET")).toBe(true);
   expect(calls.decide).not.toHaveBeenCalled(); expect(calls.apply).not.toHaveBeenCalled();
 });
+it("uses the exact source message and cursor only on the task detail link", async () => {
+  calls.context.aiWorkbenchAvailable = true;
+  const messageId = "550e8400-e29b-41d4-a716-446655440004";
+  calls.tasks.mockImplementation(({route}) => Promise.resolve(route === "task-read"
+    ? {task:{...task,chatOrigin:{messageId,before:27}}} : {tasks:[task],next:""}));
+  render(tree());
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*审核结果/}));
+  const original = await screen.findByRole("link",{name:"查看原消息"});
+  expect(original).toHaveAttribute("href",`/workbench/ai/chat/${task.conversationId}?sourceMessage=${messageId}&beforeSource=27`);
+  expect(screen.queryByRole("link",{name:"查看原对话"})).toBeNull();
+});
 it("does not advertise approval for a completed or unprojectable task or a read-only reviewer", async () => {
   calls.context.aiWorkbenchAvailable = true;
   calls.context.permissions = ["listingkit.admin.read"];
