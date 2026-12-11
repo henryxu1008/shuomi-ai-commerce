@@ -14,6 +14,7 @@ import (
 	fulfillmentruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/fulfillment"
 	observationruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/storeobservations"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/acquisition/amazon"
+	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/shopifyguard"
 	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/sds"
@@ -1243,6 +1244,13 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				GRSaiResponsesRegistration:     channelstore.GRSaiResponsesRegistrationEnabled(startupContext, agentDB),
 				PlatformGRSaiImageRegistration: channelstore.PlatformGRSaiImageRegistrationEnabled(startupContext, agentDB),
 				BailianResponsesRegistration:   channelstore.BailianResponsesRegistrationEnabled(startupContext, agentDB),
+			}
+			if commercialOwnerDB != nil {
+				resources, err := resourceadapter.NewGormRepository(commercialOwnerDB, resourceadapter.TransactionConfig{})
+				if err != nil {
+					return err
+				}
+				platformChannels.GRSaiProductImageRiskPolicy = resources.GRSaiProductImageRiskPolicy
 			}
 			if platformChannels.ProjectPlanPilot != nil {
 				platformChannels.ProjectPlanPilotMaximumCostMicros = cfg.modelRouteCostCeiling(string(aicapability.OperationAIWorkbenchProjectPlan))

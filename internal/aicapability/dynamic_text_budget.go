@@ -32,7 +32,8 @@ type TextCapacityEvidence struct {
 
 func (e TextCapacityEvidence) Valid() bool {
 	maxWire := int64(1 << 20)
-	if e.Version == ProductImageTrialAllocationV1 && e.EstimatePolicy.Version == ProductImageTrialAllocationV1 {
+	if e.Version == ProductImageTrialAllocationV1 && e.EstimatePolicy.Version == ProductImageTrialAllocationV1 ||
+		e.Version == GRSaiPublicProductImageAllocationV1 && e.EstimatePolicy.Scope == GRSaiPublicProductImageRiskScope {
 		maxWire = MaximumChatImageWire
 	}
 	common := validTextFact(e.Version, 128) && validTextFact(e.PriceVersion, 128) &&

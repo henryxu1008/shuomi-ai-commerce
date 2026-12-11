@@ -57,6 +57,48 @@ func TestGRSaiProductObservationUsesFinalBoundWireOnlyOnce(t *testing.T) {
 	require.Equal(t, 1, calls)
 }
 
+func TestGRSaiPublicProductPlanUsesFinalBoundWireOnlyOnce(t *testing.T) {
+	in := chatImageExecutionInput(t)
+	in.Operation = aicapability.OperationProductImagePlanning
+	in.Prompt = `{"basis":{"originals":[{"id":"one"},{"id":"two"}],"goals":[{"id":"detail"}]}}`
+	cfg := GuardConfig{Adapter: AdapterGRSaiGenerateContent, ProviderID: "grsai", AdapterPolicyVersion: aicapability.GRSaiPublicProductImageAdapterPolicy,
+		Endpoint: grsaiProductVisionEndpoint, ModelID: GRSaiProductVisionModel, MaximumOutputTokens: 2048,
+		MaximumRequestBytes: aicapability.MaximumChatImageWire, MaximumResponseBytes: 32 << 10, Timeout: 15 * time.Second,
+		BillingUsageVersion: aicapability.ReferenceTextTotalsV1,
+		chatImages:          &chatImageRequest{Operation: in.Operation, Images: in.Images, System: in.System, Prompt: in.Prompt}}
+	calls := 0
+	transport := googleTestTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		require.Equal(t, "Bearer fixture-credential", req.Header.Get("Authorization"))
+		require.Empty(t, req.Header.Get("x-goog-api-key"))
+		require.Equal(t, "https://grsaiapi.com/v1beta/models/gemini-3.8-flash:generateContent", req.URL.String())
+		raw, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+		require.True(t, validGRSaiProductVisionWire(raw, cfg))
+		require.Contains(t, string(raw), "data:image/png;base64,")
+		require.Contains(t, string(raw), aicapability.ProductImageEvidenceSchemaVersion)
+		var wire any
+		require.NoError(t, json.Unmarshal(raw, &wire))
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader("{\"responseId\":\"fixture-id\",\"modelVersion\":\"gemini-3.8-flash\"," +
+				"\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"{}\"}]}}]," +
+				"\"usageMetadata\":{\"promptTokenCount\":300,\"candidatesTokenCount\":10,\"totalTokenCount\":313}}"))}, nil
+	})
+	guard, err := NewGuardedClient(cfg, transport, func(context.Context) error { return nil })
+	require.NoError(t, err)
+	component, err := NewComponent(t.Context(), ComponentConfig{Adapter: cfg.Adapter, ProviderID: cfg.ProviderID,
+		AdapterPolicyVersion: cfg.AdapterPolicyVersion, Endpoint: cfg.Endpoint, ModelID: cfg.ModelID, APIKey: "fixture-credential",
+		MaximumOutputTokens: cfg.MaximumOutputTokens}, guard)
+	require.NoError(t, err)
+	out, err := generateChatImages(t.Context(), component, in, guard)
+	require.NoError(t, err)
+	require.Equal(t, "fixture-id", out.ProviderRequestID)
+	require.Equal(t, 13, out.Usage.CompletionTokens)
+	_, err = generateChatImages(t.Context(), component, in, guard)
+	require.Error(t, err)
+	require.Equal(t, 1, calls)
+}
+
 func TestGRSaiProductObservationRejectsUnqualifiedRoute(t *testing.T) {
 	in := chatImageExecutionInput(t)
 	cfg := GuardConfig{Adapter: AdapterGRSaiGenerateContent, ProviderID: "grsai", AdapterPolicyVersion: GRSaiProductVisionPolicy,
@@ -94,6 +136,7 @@ func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *test
 	for _, tc := range []struct {
 		imageCount, promptTokens int
 		reject, insufficient     bool
+		public                   bool
 	}{
 		{imageCount: 0, reject: true},
 		{imageCount: 1, promptTokens: 1200},
@@ -101,6 +144,8 @@ func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *test
 		{imageCount: 3, promptTokens: 3500},
 		{imageCount: 1, insufficient: true},
 		{imageCount: 5, promptTokens: 6000},
+		{imageCount: 6, promptTokens: 6000, public: true},
+		{imageCount: 6, promptTokens: -2, public: true},
 		{imageCount: 7, promptTokens: -2},
 		{imageCount: 7, promptTokens: -1},
 		{imageCount: 7, promptTokens: 8069},
@@ -142,6 +187,25 @@ func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *test
 			in.TaskBudget = aicapability.TextTaskBudget{Tokens: 20000, CostMicros: 50000, ModelCalls: 1, Currency: "CNY"}
 			in.Budget = aicapability.TextBudgetRequest{AllocationVersion: aicapability.ProductImageTrialAllocationV1, Capacity: capacity,
 				TokensRemaining: 20000, CostMicrosRemaining: 50000, PointsRemaining: 5_000_000, ModelCallsRemaining: 1}
+			if tc.public {
+				originals := make([]map[string]string, 0, len(sourceIDs))
+				for _, id := range sourceIDs {
+					originals = append(originals, map[string]string{"id": id})
+				}
+				raw, err := json.Marshal(map[string]any{"basis": map[string]any{
+					"originals": originals, "goals": []map[string]string{{"id": "lifestyle"}},
+				}})
+				require.NoError(t, err)
+				in.Prompt = string(raw)
+				p.AdapterPolicyVersion, p.PromptVersion, p.OutputSchemaVersion = aicapability.GRSaiPublicProductImageAdapterPolicy,
+					aicapability.GRSaiPublicProductImagePromptVersion, aicapability.ProductImageEvidenceSchemaVersion
+				p.OfficialTariff.Channel, p.CostPricingVersion = aicapability.GRSaiPublicProductImagePriceChannel, p.OfficialTariff.PriceVersion
+				in.Profile = p
+				policy := aicapability.TextEstimatePolicy{Version: "fixture", Scope: aicapability.GRSaiPublicProductImageRiskScope,
+					HoldMicropoints: 1_000_000, InputMarginBPS: 10_000, InputUsageMatchesCapacity: true}
+				capacity = aicapability.GRSaiPublicProductImageCapacity(p, policy, capacity.ValidUntil)
+				in.Budget.Capacity, in.Budget.AllocationVersion = capacity, aicapability.GRSaiPublicProductImageAllocationV1
+			}
 			quote, err := aicapability.QuoteText(in)
 			if tc.reject {
 				require.Error(t, err)
@@ -165,8 +229,8 @@ func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *test
 					raw, err := io.ReadAll(req.Body)
 					require.NoError(t, err)
 					require.True(t, validGRSaiProductVisionWire(raw, GuardConfig{
-						MaximumOutputTokens: 2048,
-						chatImages:          &chatImageRequest{Operation: in.Operation, Images: in.Images, System: in.System, Prompt: in.Prompt},
+						MaximumOutputTokens: 2048, AdapterPolicyVersion: p.AdapterPolicyVersion,
+						chatImages: &chatImageRequest{Operation: in.Operation, Images: in.Images, System: in.System, Prompt: in.Prompt},
 					}))
 					switch promptTokens {
 					case -1:

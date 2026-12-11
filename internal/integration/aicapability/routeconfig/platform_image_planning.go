@@ -49,7 +49,7 @@ func (s *PlatformChannels) qualifyProductImagePlanningDefault(ctx context.Contex
 	if err != nil {
 		return d.ModelQualification{}, err
 	}
-	if reg.Template != credential.OfficialMiniTemplate || reg.OrganizationID != credential.PlatformOwner || reg.ConnectionID != selection.ConnectionID {
+	if (reg.Template != credential.OfficialMiniTemplate && reg.Template != credential.GRSaiResponsesTemplate) || reg.OrganizationID != credential.PlatformOwner || reg.ConnectionID != selection.ConnectionID {
 		return d.ModelQualification{}, d.ErrNeedsConfiguration
 	}
 	scope := d.Scope{OrganizationID: org, Capability: string(aicapability.OperationProductImagePlanning)}
@@ -69,6 +69,17 @@ func (s *PlatformChannels) qualifyProductImagePlanningDefault(ctx context.Contex
 		Manufacturer: "openai", Region: "global", ServiceType: "standard-sync", Channel: credential.OfficialOpenAIChannel,
 		PriceID: selection.PriceID, ReferenceVersion: revision, Text: &governed.RoutePolicy{Profile: profile, AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest},
 		BoundEvidenceVersion: aicapability.ProductImagePlanningAllocationV1,
+	}
+	if reg.Template == credential.GRSaiResponsesTemplate {
+		profile.ProviderID, profile.ModelID, profile.AdapterKind = "grsai", aicapability.GRSaiProductVisionModel, aicapability.GRSaiProductVisionAdapter
+		profile.EndpointIdentityDigest = governed.EndpointIdentityDigest(aicapability.GRSaiProductVisionEndpoint)
+		profile.AdapterPolicyVersion, profile.PromptVersion, profile.OutputSchemaVersion = aicapability.GRSaiPublicProductImageAdapterPolicy,
+			aicapability.GRSaiPublicProductImagePromptVersion, aicapability.ProductImageEvidenceSchemaVersion
+		profile.UsageMappingVersion = aicapability.ReferenceTextTotalsV1
+		profile.MaximumPromptTokens, profile.MaximumCompletionTokens = aicapability.GRSaiPublicProductImageInputTokens, aicapability.GRSaiPublicProductImageOutputTokens
+		definition.ConnectionProvider, definition.Manufacturer, definition.Channel = "grsai", "grsai", aicapability.GRSaiPublicProductImagePriceChannel
+		definition.BoundEvidenceVersion = aicapability.GRSaiPublicProductImageAllocationV1
+		definition.Text = &governed.RoutePolicy{Profile: profile, AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest}
 	}
 	q, err := s.Catalog.qualifyDefinitions(ctx, org, d.ModelCategoryMultimodal, ref, modelDefinitions{
 		owner: credential.PlatformOwner, publication: revision, label: reg.Name,

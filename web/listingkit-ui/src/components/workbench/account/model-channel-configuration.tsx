@@ -323,14 +323,19 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const imageRevision=imageDefault.data?.revision;
  const officialChannels=list.data.channels.filter(({connection})=>grsaiImages
   ?connection.channel==="grsai-platform-product-image"&&connection.registration?.template==="platform-grsai-product-image-v1"
-  :connection.channel==="openai-direct"&&connection.registration?.template==="openai-mini-v1");
+  :connection.channel==="openai-direct"&&connection.registration?.template==="openai-mini-v1"||
+    planningImages&&connection.channel==="grsai-responses"&&connection.registration?.template==="grsai-responses-v1");
  const imageChannels=officialChannels.map(item=>item.connection).filter(channel=>channel.enabled&&channel.keyPresent);
  const imagePriceTime=imageEdit?.at??price.dataUpdatedAt;
  const imagePrices=(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
   (planningImages
-   ?item.provider==="openai"&&item.channel==="openai-direct"&&item.model==="gpt-5.4-mini-2026-03-17"&&item.region==="global"&&
-    item.currency==="USD"&&item.serviceType==="standard-sync"&&item.usageVersion==="openai-text-v1"&&
-    (!item.platformConnectionId||imageChannels.some(channel=>channel.connectionId===item.platformConnectionId))
+   ?item.region==="global"&&item.serviceType==="standard-sync"&&(
+     item.provider==="openai"&&item.channel==="openai-direct"&&item.model==="gpt-5.4-mini-2026-03-17"&&
+      item.currency==="USD"&&item.usageVersion==="openai-text-v1"&&
+      (!item.platformConnectionId||imageChannels.some(channel=>channel.connectionId===item.platformConnectionId))||
+     item.provider==="grsai"&&item.channel==="grsai-gemini-product-vision"&&item.model==="gemini-3.8-flash"&&
+      item.currency==="CNY"&&item.usageVersion==="reference-text-totals-v1"&&
+      imageChannels.some(channel=>channel.channel==="grsai-responses"&&channel.connectionId===item.platformConnectionId))
    :grsaiImages
    ?item.provider==="grsai"&&item.channel==="grsai-platform-product-image"&&item.model==="gpt-image-2.5-flare"&&
     item.serviceType==="image-async"&&item.usageVersion==="grsai-images-count-v1"&&imageChannels.some(channel=>channel.connectionId===item.platformConnectionId)
@@ -378,7 +383,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    <section className={styles.editorRecord} aria-label={planningImages?"默认多图判断模型":grsaiImages?"可选生图模型":"默认生图模型"}>
     <h3>{planningImages?"默认多图判断模型":grsaiImages?"可选生图模型":"默认生图模型"}</h3>
     {imageDefault.isError?<><p role="alert">暂时无法读取模型配置。</p><Button variant="outline" onClick={()=>void imageDefault.refetch()}>重新读取默认模型</Button></>
-     :<p>{imageDefault.isPending?"正在读取模型配置。":planningImages?(imageConfig?.enabled?"已发布，所有企业共用，按各企业实际用量扣点。":imagePrices.length?"尚未发布默认多图判断模型。":"请先在参考价格与汇率区发布可用的 OpenAI 多图模型参考价。"):imageConfig?.enabled?(grsaiImages?"已发布 GRSai 可选模型，生成费用由发起企业的 AI 点余额结算。":"已发布默认模型，生成费用由发起企业的 AI 点余额结算。"):grsaiImages?"尚未发布 GRSai 可选模型。":"尚未发布默认模型。"}</p>}
+     :<p>{imageDefault.isPending?"正在读取模型配置。":planningImages?(imageConfig?.enabled?"已发布，所有企业共用，按各企业实际用量扣点。":imagePrices.length?"尚未发布默认多图判断模型。":"请先在参考价格与汇率区发布适用的多图判断模型价目。"):imageConfig?.enabled?(grsaiImages?"已发布 GRSai 可选模型，生成费用由发起企业的 AI 点余额结算。":"已发布默认模型，生成费用由发起企业的 AI 点余额结算。"):grsaiImages?"尚未发布 GRSai 可选模型。":"尚未发布默认模型。"}</p>}
     {list.data.canWrite&&imageRevision&&<div className={styles.actions}>
      <Button disabled={blocked||!canPublishImage} onClick={()=>setImageEdit({operation:"publish",revision:imageRevision,at:Date.now()})}>{planningImages?"设置多图判断模型":"设置生图模型"}</Button>
      {imageConfig?.enabled&&<Button variant="outline" disabled={blocked||imageDefault.isError} onClick={()=>setImageEdit({operation:"disable",revision:imageRevision,at:Date.now()})}>{grsaiImages?"撤下 GRSai 模型":"撤下默认模型"}</Button>}
@@ -477,7 +482,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    }}>
     {imageEdit.operation==="publish"?<>
      <p>{planningImages?"所有有权操作商品的企业共用，按发起企业实际用量扣点。":"所有有效企业可使用该模型，确认生成后按所属企业的点数扣费。"}</p>
-     <label className={styles.field}>{grsaiImages?"平台 GRSai 图片渠道":"OpenAI 官方渠道"}<select name="connection" required defaultValue={imageConfig?.enabled?imageConfig.connectionId:imageChannels.length===1?imageChannels[0].connectionId:""}>
+     <label className={styles.field}>{planningImages?"平台多图判断渠道":grsaiImages?"平台 GRSai 图片渠道":"OpenAI 官方渠道"}<select name="connection" required defaultValue={imageConfig?.enabled?imageConfig.connectionId:imageChannels.length===1?imageChannels[0].connectionId:""}>
       <option value="">请选择渠道</option>{imageChannels.map(channel=><option key={channel.connectionId} value={channel.connectionId}>{channel.registration?.name}</option>)}
      </select></label>
      <label className={styles.field}>适用参考价<select name="price" required defaultValue={imageConfig?.enabled?imageConfig.priceId:imagePrices.length===1?imagePrices[0].id:""}>

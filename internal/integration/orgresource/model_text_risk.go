@@ -129,6 +129,23 @@ func (c modelTextRiskControlRow) mayHold(tx *gorm.DB, estimate aicapability.Text
 	return nil
 }
 
+// GRSaiProductImageRiskPolicy supplies terms from the Resource control used
+// at reserve and dispatch, independently of the public model selection.
+func (repository *GormRepository) GRSaiProductImageRiskPolicy(ctx context.Context) (aicapability.TextEstimatePolicy, error) {
+	scope := aicapability.GRSaiPublicProductImageRiskScope
+	var row modelTextRiskControlRow
+	if err := repository.db.WithContext(ctx).Where("id = ?", scope).Take(&row).Error; err != nil {
+		return aicapability.TextEstimatePolicy{}, err
+	}
+	if row.Scope != scope || !row.Enabled || row.Tripped || row.HoldMicropoints <= 0 ||
+		row.PlatformLimit < row.HoldMicropoints || row.ScopeLimit < row.HoldMicropoints ||
+		row.WindowSeconds <= 0 || row.WindowSeconds > 30*24*60*60 {
+		return aicapability.TextEstimatePolicy{}, orgresource.ErrOwnerNotReservable
+	}
+	return aicapability.TextEstimatePolicy{Version: row.PolicyVersion, Scope: row.Scope, HoldMicropoints: row.HoldMicropoints,
+		InputMarginBPS: 10_000, InputUsageMatchesCapacity: true}, nil
+}
+
 // PreviewEstimatedTextRisk reads the same current availability that the
 // dispatch transaction will enforce again. It does not acquire a hold.
 func (repository *GormRepository) PreviewEstimatedTextRisk(ctx context.Context, estimate aicapability.TextEstimate) error {

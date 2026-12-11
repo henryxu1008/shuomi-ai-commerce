@@ -123,6 +123,12 @@ func FreezePlatformPrices(in PlatformPricesInput, revision string, previous *Pla
 				p.Image == nil || p.Image.Width != 1024 || p.Image.Height != 1024 || p.Image.Quality != "auto" {
 				return out, ErrInvalid
 			}
+		} else if p.Channel == aicapability.GRSaiPublicProductImagePriceChannel {
+			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "grsai" ||
+				p.Model != aicapability.GRSaiProductVisionModel || p.Region != "global" || p.Currency != "CNY" ||
+				p.ServiceType != "standard-sync" || p.Image != nil || p.UsageVersion != aicapability.ReferenceTextTotalsV1 {
+				return out, ErrInvalid
+			}
 		} else if p.Channel == credential.BailianResponsesChannel {
 			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "qwen" ||
 				p.Model != credential.BailianResponsesModel || p.Region != credential.BailianResponsesRegion || p.Currency != "CNY" ||

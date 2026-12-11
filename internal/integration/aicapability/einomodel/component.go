@@ -313,7 +313,7 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		return nil, ErrInvalid
 	}
 	if cfg.Adapter == AdapterGRSaiGenerateContent {
-		if _, ok := grsaiVisionVocabulary(cfg.chatImages); !ok || cfg.MaximumOutputTokens > 2048 ||
+		if _, ok := grsaiVisionContract(cfg.chatImages, cfg.AdapterPolicyVersion); !ok || cfg.MaximumOutputTokens > 2048 ||
 			cfg.SingleImage != nil || cfg.visionText != nil || cfg.UsageOnly ||
 			cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1 {
 			return nil, ErrInvalid

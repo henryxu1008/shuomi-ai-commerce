@@ -105,7 +105,8 @@ func (p ModelProfile) ValidateShape() error {
 		return ErrTextProfile
 	}
 	maximumInputBytes := 1 << 20
-	if p.AdapterPolicyVersion == ChatImageAdapterPolicy || p.AdapterPolicyVersion == GRSaiProductVisionPolicy {
+	if p.AdapterPolicyVersion == ChatImageAdapterPolicy || p.AdapterPolicyVersion == GRSaiProductVisionPolicy ||
+		p.AdapterPolicyVersion == GRSaiPublicProductImageAdapterPolicy {
 		maximumInputBytes = MaximumChatImageWire
 	}
 	if p.ImagePromptTokenEstimate < 0 || p.ImagePromptTokenEstimate > p.MaximumPromptTokens ||
@@ -273,18 +274,19 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			input.Operation == OperationAIWorkbenchStoreRoute)
 	miniTextSkill := input.ChatTextSkill && input.Operation == OperationAIWorkbenchChatPlan &&
 		input.Budget.AllocationVersion == MiniTextAllocationV1 && input.Profile.SupportsMiniTextAllocation()
+	publicGRSaiImageBudget := input.Budget.AllocationVersion == GRSaiPublicProductImageAllocationV1
 	workbenchSkillBudget := input.Budget.AllocationVersion == WorkbenchSkillEstimateV1
 	projectPlanBudget := input.Budget.AllocationVersion == WorkbenchProjectPlanEstimateV1
 	if workbenchSkillBudget && (!input.Profile.SupportsWorkbenchSkillEstimate(input.Operation) ||
 		!input.Budget.validWorkbenchEstimate(input.Profile, input.TaskBudget)) ||
 		projectPlanBudget != input.Profile.SupportsWorkbenchProjectPlanEstimate(input.Operation) ||
 		projectPlanBudget && !input.Budget.validWorkbenchEstimate(input.Profile, input.TaskBudget) ||
-		input.TaskBinding != "" && ((!workbenchSkillBudget && input.Budget.AllocationVersion != ProductImageTrialAllocationV1) || !validTextDigest(input.TaskBinding)) {
+		input.TaskBinding != "" && ((!workbenchSkillBudget && !publicGRSaiImageBudget && input.Budget.AllocationVersion != ProductImageTrialAllocationV1) || !validTextDigest(input.TaskBinding)) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	chatImageBudget := input.Budget.AllocationVersion == ChatImageAllocationV1
 	trialImageBudget := input.Budget.AllocationVersion == ProductImageTrialAllocationV1
-	productImageBudget := input.Budget.AllocationVersion == ProductImagePlanningAllocationV1 || trialImageBudget
+	productImageBudget := input.Budget.AllocationVersion == ProductImagePlanningAllocationV1 || trialImageBudget || publicGRSaiImageBudget
 	multiImageBudget := chatImageBudget || productImageBudget
 	imageAnalysisBudget := input.Budget.AllocationVersion == ImageAnalysisAllocationV1
 	if chatImageBudget && (input.Operation != OperationAIWorkbenchChatImages || !input.TaskBudget.ValidFor(input.Profile)) ||
@@ -295,7 +297,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	}
 	if input.TaskBudget != (TextTaskBudget{}) &&
 		(!multiImageBudget && !imageAnalysisBudget && !workbenchSkillBudget && !projectPlanBudget && (input.Operation != OperationAIWorkbenchChatPlan && !miniIntentBudget || len(input.Images) != 0) ||
-			input.Budget.Capacity.UsesEstimate() && !workbenchSkillBudget && !projectPlanBudget && !trialImageBudget || !input.TaskBudget.ValidFor(input.Profile) ||
+			input.Budget.Capacity.UsesEstimate() && !workbenchSkillBudget && !projectPlanBudget && !trialImageBudget && !publicGRSaiImageBudget || !input.TaskBudget.ValidFor(input.Profile) ||
 			input.ChatTextSkill && !miniTextSkill || input.Image != nil && !imageAnalysisBudget) {
 		return TextQuote{}, ErrTextEnvelope
 	}
@@ -328,8 +330,10 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	chatImages := input.Operation == OperationAIWorkbenchChatImages
 	if MultiImageTextOperation(input.Operation) {
 		if input.Image != nil || len(input.ImageContent) != 0 || !ValidMultiImageInput(input.Operation, input.Images) ||
-			!trialImageBudget && (!ChatImageProfile(input.Profile) || productImageBudget && !input.Profile.SupportsProductImagePlanningAllocation()) ||
-			trialImageBudget && !input.Profile.ProductImageTrialProfile() {
+			!trialImageBudget && !publicGRSaiImageBudget && (!ChatImageProfile(input.Profile) || productImageBudget && !input.Profile.SupportsProductImagePlanningAllocation()) ||
+			trialImageBudget && !input.Profile.ProductImageTrialProfile() ||
+			publicGRSaiImageBudget && (!input.Budget.Capacity.MatchesGRSaiProductImage(input.Profile) ||
+				!ValidGRSaiProductVisionImages(input.Images) || !validTextDigest(input.TaskBinding)) {
 			return TextQuote{}, ErrTextEnvelope
 		}
 	} else if len(input.Images) != 0 || len(input.ImageContents) != 0 || input.Profile.AdapterPolicyVersion == ChatImageAdapterPolicy {
@@ -453,6 +457,13 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	}
 	if input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 && !multiImageBudget && !imageAnalysisBudget {
 		quote, err := quoteDynamicText(input, profileDigest, wire, wireBound-len(wire)-framingBytes)
+		if err != nil {
+			return TextQuote{}, err
+		}
+		return bindTextTaskBudget(quote, input.TaskBudget)
+	}
+	if publicGRSaiImageBudget {
+		quote, err := quoteGRSaiEstimatedImagePlanning(input, profileDigest, wire, int64(wireBound)+16<<10)
 		if err != nil {
 			return TextQuote{}, err
 		}

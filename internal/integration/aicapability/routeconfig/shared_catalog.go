@@ -183,9 +183,12 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 	q.BoundEvidenceVersion = first.BoundEvidenceVersion
 	officialResponses := first.Text != nil && first.Text.Profile.AdapterPolicyVersion == governed.OpenAIResponsesPolicy
 	bailianResponses := first.Text != nil && governed.IsBailianBusinessResponsesPolicy(first.Text.Profile.AdapterPolicyVersion)
+	grsaiVision := first.Text != nil && first.Text.Profile.AdapterPolicyVersion == aicapability.GRSaiPublicProductImageAdapterPolicy &&
+		ref.ID == d.PlatformProductImagePlanningDefaultBinding && resolved.owner == credential.PlatformOwner
 	usageOnly := resolved.billingMode == aicapability.ModelUsageOnly
 	now := c.now()
 	var price aicapability.OfficialModelTariff
+	var priceUntil time.Time
 	var referenceEstimate aicapability.ReferenceImageEstimate
 	if trial := first.PrivateTrialPrice; !usageOnly && trial != nil {
 		if len(defs) != 1 || now.Before(trial.NotBefore) || !now.Before(trial.NotAfter) {
@@ -215,13 +218,14 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			if entry.PlatformConnectionID != "" && (resolved.owner != credential.PlatformOwner || entry.PlatformConnectionID != first.ConnectionID) ||
 				officialResponses && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "USD" ||
 					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) ||
-				bailianResponses && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "CNY" ||
+				(bailianResponses || grsaiVision) && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "CNY" ||
 					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) {
 				continue
 			}
 			if entry.ID != first.PriceID || entry.Model != priceModel || entry.Channel != q.Channel || now.Before(entry.EffectiveFrom) || !now.Before(entry.EffectiveUntil) {
 				continue
 			}
+			priceUntil = entry.EffectiveUntil
 			applicable = d.ValidFact(first.Manufacturer, 64) && entry.Provider == first.Manufacturer && d.ValidFact(first.Region, 64) && d.ValidFact(first.ServiceType, 64) && entry.Region == first.Region && entry.ServiceType == first.ServiceType
 			if category == d.ModelCategoryImage {
 				applicable = applicable && entry.ServiceType == "image-sync" && entry.Image != nil && entry.Image.Width == 1024 && entry.Image.Height == 1024 && entry.Image.Quality == "auto"
@@ -335,13 +339,33 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			publicImagePlanning := def.Scope.Capability == string(aicapability.OperationProductImagePlanning) &&
 				resolved.owner == credential.PlatformOwner && ref.ID == d.PlatformProductImagePlanningDefaultBinding
 			if publicImagePlanning {
-				in, out, err := price.NativeCNYTextRates()
-				if err != nil {
-					q.Reason = "COST_BOUND_MISSING"
-					return q, nil
+				if grsaiVision {
+					if c.Platform == nil || c.Platform.GRSaiProductImageRiskPolicy == nil {
+						q.Reason = "COST_BOUND_MISSING"
+						return q, nil
+					}
+					risk, err := c.Platform.GRSaiProductImageRiskPolicy(ctx)
+					if err != nil {
+						q.Reason = "COST_BOUND_MISSING"
+						return q, nil
+					}
+					p.InputMicrosPerMillion, p.OutputMicrosPerMillion = price.Rates.InputText, price.Rates.OutputText
+					p.Currency, p.CostPricingVersion = "CNY", price.PriceVersion
+					def.Text = &governed.RoutePolicy{Profile: p, TextCapacity: aicapability.GRSaiPublicProductImageCapacity(p, risk, priceUntil.Unix())}
+					if !def.Text.TextCapacity.CurrentAt(now) || !def.Text.TextCapacity.MatchesGRSaiProductImage(p) {
+						q.Reason = "COST_BOUND_MISSING"
+						return q, nil
+					}
+				} else {
+					in, out, err := price.NativeCNYTextRates()
+					if err != nil {
+						q.Reason = "COST_BOUND_MISSING"
+						return q, nil
+					}
+					p.Currency, p.CostPricingVersion = "CNY", price.PriceVersion
+					p.InputMicrosPerMillion, p.OutputMicrosPerMillion = in, out
 				}
-				p.Currency, p.CostPricingVersion = "CNY", price.PriceVersion
-				p.InputMicrosPerMillion, p.OutputMicrosPerMillion = in, out
+				var err error
 				def.MaximumCostMicros, err = p.MaximumCost()
 				if err != nil {
 					q.Reason = "COST_BOUND_MISSING"
@@ -403,7 +427,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				return q, nil
 			}
 			if aicapability.MultiImageTextOperation(operation) &&
-				(!p.CNYRatesCoverUSDTariff() || def.MaximumMicropoints <= 0) {
+				(!grsaiVision && !p.CNYRatesCoverUSDTariff() || def.MaximumMicropoints <= 0) {
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
 			}
@@ -424,7 +448,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				}
 			}
 			dynamicPurpose := operation == aicapability.OperationAIWorkbenchChatImages && p.SupportsChatImageAllocation() ||
-				operation == aicapability.OperationProductImagePlanning && p.SupportsProductImagePlanningAllocation() ||
+				operation == aicapability.OperationProductImagePlanning && (p.SupportsProductImagePlanningAllocation() || grsaiVision) ||
 				operation == aicapability.OperationProductImageAnalysis && p.SupportsImageAnalysisAllocation() ||
 				(operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
 					resolved.owner == credential.PlatformOwner && p.SupportsMiniTextAllocation() ||
@@ -463,7 +487,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			}
 			q.TextProfiles[def.Scope.Capability] = p
 			if capacity := def.Text.TextCapacity; capacity != (aicapability.TextCapacityEvidence{}) &&
-				(officialResponses || bailianResponses) {
+				(officialResponses || bailianResponses || grsaiVision) {
 				if q.TextCapacities == nil {
 					q.TextCapacities = make(map[string]aicapability.TextCapacityEvidence)
 				}
@@ -519,7 +543,7 @@ func miniIntakeRatesCoverTariff(p aicapability.ModelProfile) bool {
 
 func validVisionConsumer(capability string, p aicapability.ModelProfile) bool {
 	if capability == string(aicapability.OperationProductImagePlanning) {
-		return p.SupportsProductImagePlanningAllocation()
+		return p.SupportsProductImagePlanningAllocation() || p.GRSaiPublicProductImageProfile()
 	}
 	if capability == string(aicapability.OperationAIWorkbenchChatImages) {
 		return aicapability.ChatImageProfile(p) && p.PromptVersion == aicapability.ChatImagePromptVersion &&

@@ -26,6 +26,7 @@ const (
 	GRSaiPublicProductImagePromptVersion = "product-image-evidence-planning-v2"
 	GRSaiPublicProductImageRiskScope     = "grsai-public-product-image-vision"
 	GRSaiPublicProductImagePriceChannel  = "grsai-gemini-product-vision"
+	GRSaiPublicProductImageAdapterPolicy = "grsai-gemini-public-product-vision-v1"
 )
 
 // ValidChatImages applies the group limit without relaxing any single image limit.
@@ -89,7 +90,7 @@ func (p ModelProfile) SupportsProductImagePlanningAllocation() bool {
 }
 
 func MultiImageAllocation(version string) bool {
-	return version == ChatImageAllocationV1 || version == ProductImagePlanningAllocationV1 || version == ProductImageTrialAllocationV1
+	return version == ChatImageAllocationV1 || version == ProductImagePlanningAllocationV1 || version == ProductImageTrialAllocationV1 || version == GRSaiPublicProductImageAllocationV1
 }
 
 func quoteMultiImages(input TextInputIdentity, profileDigest string, envelope []byte, promptBound, wireBound int64) (TextQuote, error) {

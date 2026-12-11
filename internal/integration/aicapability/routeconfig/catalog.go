@@ -196,7 +196,13 @@ func (c *Catalog) Qualify(sc d.Scope, id string, row d.Credential) (d.Binding, e
 }
 
 func qualifyDefinition(def Definition, id string, row d.Credential) (d.Binding, error) {
-	if !d.ValidFact(def.ConnectionID, 128) || !d.ValidFact(def.ConnectionProvider, 128) || row.OrganizationID != def.credentialOrganization() || row.ConnectionID != def.ConnectionID || row.Provider != def.ConnectionProvider || row.Channel != def.Channel || row.Region != def.Region || !row.Enabled || !row.KeyPresent || !strings.HasPrefix(row.Reference, "channel-credential-v1:") {
+	channel, endpoint := def.Channel, ""
+	if def.Text != nil && def.Text.Profile.AdapterPolicyVersion == aicapability.GRSaiPublicProductImageAdapterPolicy &&
+		id == d.PlatformProductImagePlanningDefaultBinding && def.credentialOrganization() == credential.PlatformOwner {
+		channel = credential.GRSaiResponsesChannel
+		endpoint = governed.EndpointIdentityDigest(credential.GRSaiResponsesBaseURL)
+	}
+	if !d.ValidFact(def.ConnectionID, 128) || !d.ValidFact(def.ConnectionProvider, 128) || row.OrganizationID != def.credentialOrganization() || row.ConnectionID != def.ConnectionID || row.Provider != def.ConnectionProvider || row.Channel != channel || row.Region != def.Region || !row.Enabled || !row.KeyPresent || !strings.HasPrefix(row.Reference, "channel-credential-v1:") {
 		return d.Binding{}, d.ErrNeedsConfiguration
 	}
 	if def.Text != nil {
@@ -208,7 +214,10 @@ func qualifyDefinition(def Definition, id string, row d.Credential) (d.Binding, 
 		}
 		versionBound := p.AdapterPolicyVersion == governed.GRSaiResponsesPolicy || p.AdapterPolicyVersion == governed.OpenAIResponsesPolicy ||
 			governed.IsBailianBusinessResponsesPolicy(p.AdapterPolicyVersion)
-		if row.EndpointDigest != p.EndpointIdentityDigest || versionBound && row.Reference != def.Text.AdmittedCredentialVersion {
+		if endpoint == "" {
+			endpoint = p.EndpointIdentityDigest
+		}
+		if row.EndpointDigest != endpoint || versionBound && row.Reference != def.Text.AdmittedCredentialVersion {
 			return d.Binding{}, d.ErrNeedsConfiguration
 		}
 		p.ConnectionID, p.CredentialVersion = def.ConnectionID, row.Reference
