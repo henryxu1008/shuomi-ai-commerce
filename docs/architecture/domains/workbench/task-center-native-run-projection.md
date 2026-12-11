@@ -12,6 +12,14 @@
 
 复用 [Chat/BusinessTask](ai-workbench-chat-business-task.md)、[Agent Runtime](../../product-agent-runtime-contract.md)、[商品内容](../catalog/product-content-localization.md)、[四种权限模式](../ai/enterprise-agent-permission-modes.md)、[内容与 Chat 共存](../../content-agent-chat-coexistence.md)。本批不撤销共存设计中 storage-only Chat 与 title-only 试用的执行限制，也不重新启用独立标题 Agent。
 
+## 当前用户验收重点（2026-12-11）
+
+[#1948](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1948) 与 [#1949](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1949) 已合入普通 Chat Markdown、原消息关联和任务中心主操作/进展首片；[#1971](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1971) 与 [#1979](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1979) 已合入原 Shopify 刊登缺项及已有草稿续接。复用原成果，不重复做首片，不据合并推断现场已验。
+
+源码 [BusinessTask](../../../../internal/aiworkbench/contracts.go) 持已确认意图、原会话/消息、方案和执行请求身份，状态由原 Agent/Review 投影；[TaskBrowser](../../../../web/listingkit-ui/src/components/workbench/ai-workbench/task-browser.tsx) 仍按准确关联组织业务任务和独立原生记录，[TaskDetail](../../../../web/listingkit-ui/src/components/workbench/ai-workbench/task-detail.tsx) 已提供缺项、审核、采用状态和原动作，诊断信息位于展开区。下一片核对用户是否能从同一商品的原消息读到实际候选、从原审核完成采用、看到采用后的准确版本、在原授权路径继续刊登并回查；不把审核组件存在或“已生成”当作成果已交付。
+
+主信息以实际业务目标、当前进展、可查看成果及一个必要下一步为主；仍需多个独立决定时分别展示，不省略授权或确认。无任务的普通回复不创建任务，无 BusinessTask 的已知原生运行保留其真实身份；无准确关联不按名称/时间去重、不造 TaskID。项目未确认的计划步骤仍不是任务（可按原项目步骤投影展示）；任务完成也不自动推进未满足成果条件的项目步骤。缺项补齐、撤权、状态不可读及 UNKNOWN 按原 owner 事实反馈，只恢复原身份。失败时保留已获准可读的真实历史，不把等待核实显示为成功或允许新发。继续使用现有五状态统计，不新增状态、聚合表或任务引擎；#1946/#1947 负责可见体验，#1842/#1795/#1761 保留原业务职责。此为现有投影范围与验收重点澄清，不变更任何原执行或写入合同。
+
 ## 有界交付与明确非目标
 
 复用智能体目录和最近任务 API，在 Console 内存中组织带 owner 引用的条目；这是现有合同的消费者，不是新增公共领域协议或新持久化 Task。新功能只有查询、筛选、详情说明和原业务导航。

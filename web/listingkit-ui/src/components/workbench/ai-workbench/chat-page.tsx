@@ -37,6 +37,7 @@ import {ChatStorePicker,chatStoreChoiceKey,type ChatStoreChoice,type ChatStoreSt
 import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel} from "./chat-listing-panel";
 import {ChatMessageListing} from "./chat-message-listing";
+import {ChatTaskOrigin} from "./chat-task-origin";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {contentSelectionLabel,type ContentSelection} from "@/lib/contracts/content-selection";
 import {useChatLibrarySkill,ChatLibrarySkillSelection} from "./chat-library-skill";
@@ -1115,6 +1116,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <p>预计 {verificationQuote.estimatedMicropoints / 1_000_000} AI 点，最高 {verificationQuote.maximumMicropoints / 1_000_000} AI 点。</p>
       <p>当前仅供核对，尚未发送或预留点数。</p>
     </Card> : null}
+    <ChatTaskOrigin scope={scope} authorizationKey={authorizationKey} conversation={id}
+      search={search.toString()} canRead={historyProjectionFresh && !detail.isFetching && !detail.isError && !newest?.scopeUnavailable}/>
     <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} aria-label="会话消息">{messages.length ? messages.map(item => <Card key={item.ID} id={productHistoryFirstMessage?.ID === item.ID ? "product-history-start" : undefined} className={item.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
       <small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}</small>{item.kind!=="AGENT_SKILL_REF" ? item.Author==="ASSISTANT" && (item.kind===undefined || item.kind==="TEXT") ? <div className={styles.markdownReply}>
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed

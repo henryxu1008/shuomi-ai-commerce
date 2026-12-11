@@ -16,7 +16,7 @@
 
 ## 根因和拟议最小变更
 
-当前完整 ProductAgent 已构造独立内容 application，共享已存在的配置、Run、Review、资源和授权 owner；当前组合却在 manifest 校验、HTTP composition、Workbench 构造三层硬性要求 `contentTasks` 与 `contentOnly` 绑定。内容 application 非空、已注入商品集合且准确企业受限时，候选仅允许完整模式也选用它；`contentOnly` 原合同不变。明确保留 content-only 禁止标题路径、conversation-only 原组合限制和各模式 fail-closed，不让配置自动降级或借其他 Agent。须逐层检查装配顺序、`workbenchScopes` 只挂在内容 application、共享指针和直接商品内容/标题的既有行为。是否能够无新增状态/事实达成须由实现前独立评审核对，不能凭候选宣称已覆盖。
+原 manifest、HTTP composition 与 Workbench 三层共存接线调查及候选过程见[固定原文](https://github.com/henryxu1008/shuomi-ai-commerce/blob/038175fec470b69b316ed5aa601f034d17f640fe/docs/architecture/domains/workbench/chat-content-full-runtime-coexistence-candidate.md#根因和拟议最小变更)；#1243 已合入，不再派工。当前完整模式仅消费实际注入的内容 application、准确商品集合及企业准入；原 content-only、conversation-only 限制、其他 application 和 fail-closed 保留，不自动降级、借其他 Agent 或扩大权限。变更装配时核实原三层组合、装配顺序、`workbenchScopes` 及共享依赖；不另建状态或事实 owner。
 
 ## Owner、权限和效果
 

@@ -456,29 +456,11 @@ Legacy decision: **EXTRACT** 合格的当前 Registry、Run、Skill、配置/授
 
 ## 13. 历史 Cilium 修订与 R2 证据（2026-11-14，已被 §14 路线替换）
 
-以下仅登记用户选择 Linux Docker 之前的修订和评审，表内章节及“当前”均指当时的审查快照。Kubernetes/Cilium/gateway 不再构成当前开工或运行前置；原审查 hash/结论保留溯源，不扩张为本次 Docker 接线通过。当前设计以 §3/§8/§14 为准，没有另建 V2/V3 文档链或治理工具。
-
-| Finding | 当前设计处置 | 尚未完成 |
-| --- | --- | --- |
-| R1-B1 / BLOCKER | §3/§8 改为 OpenSandbox Kubernetes + gVisor RuntimeClass + Cilium；上游明确支持 CNI 方向。移除不兼容 sidecar/API 字段，改用预装 CNP 的拒绝新出站、受信 gateway 入站和原生状态回复，明确初始化/本机例外、RBAC 和实际端点核对；R2 在设计层关闭该 finding | 目标环境/版本与运行证据。不是“删 networkPolicy 即放行”，也不声称当前已有 Cilium |
-| R1-IT1 / IMPLEMENTATION_TEST | §8.4 通过 SDK 官方 HTTPClient 扩展 + 标准 io/net/http 在解析前限体，明确 64 KiB SSE 线缆/8 KiB 解码日志/8 KiB 文件预算；不 fork SDK/重写 SSE | 实现及超长事件/文件/压缩等针对性测试；限额失败与原清理路径组合 |
-| R1-IT2 / IMPLEMENTATION_TEST | §6/§7 明确 wire 完成事件+显式 exit=0+无 error 才成功，EOF/nil error 不充分；失败/未知/未派发与 cleanup 分开，均不自动重派 | 实现及锁定 SDK 特有终态测试、原 Run/审计/Review 组合 |
-| Eino/SDK 实现建议 | §3/§6 保留真实 Graph 复用，优先 SDK 原生 argv/UID/GID/timeout，不强制构建没有消费者的 Shell/Backend 层 | 实施时保持原模块边界及模型工具投影 |
-
-新增实际运行依赖限定在沙箱执行端。没有获准现成 Kubernetes/Cilium 环境时，停在设计/代码准备的相应准入处，不自行创建平台或迁移主应用。该投入差异必须在实际准备前向用户交代；现有生产发布 NOT_READY/拒绝门禁保持。
-
-作者自检只证明文档已覆盖 R1 finding 的处理合同；以下 R2 结论来自原独立评审者，未用作者自评替代。复核只检查 Cilium 网络接线、SDK 读取/终态和直接关联约束；原已认可的 Skill/Run/Commerce owner 与未变路径不重复全量评审。所有现场行为、SDK 编译、运行和产品验收仍 NOT_RUN。
+本节仅为历史。完整 Cilium 方案、R1/R2 分类、审查摘要及当时未完成条件见[固定原文](https://github.com/henryxu1008/shuomi-ai-commerce/blob/038175fec470b69b316ed5aa601f034d17f640fe/docs/architecture/skill-script-sandbox.md#13-历史-cilium-修订与-r2-证据2026-11-14已被-14-路线替换)。用户已选择 Linux Docker，Kubernetes/Cilium/gateway 不再是现行开工或运行前置；原技术复核不是 Docker、现场隔离或产品验收。
 
 ### R2 独立增量复核结论
 
-2026-11-14，原独立评审者 `skill_sandbox_arch_review` 只读复核本轮 §3、§6–8、§13 增量。审查版本 SHA256：`DD912A988045D0C658C4769DA3AB2F5A33F71B41998A17B9E1B90509BD09E662`。未编辑文件、未部署、未执行 SDK/沙箱测试；本段是该审查之后的结果登记。
-
-- **R1-B1 在设计层关闭，无新增架构 BLOCKER。** 上游明确支持 gVisor 使用 CNI 层限制；当前 Cilium 拒绝新出站、准确控制面入站/连接回复、always/init/host 例外和有界 CEP/Pod 检查合同足以代替不兼容 sidecar。官方 gateway/secureAccess 与锁定版 Kubernetes 条件一致；不能将该结论外推为现场隔离已通过。
-- **R1-IT1、R1-IT2 保留 IMPLEMENTATION_TEST，设计合同已充分。** SDK HTTPClient 的解析前限体/非 EOF 错误/禁压缩/解码与文件独立预算，以及可信 wire 终态、明确退出码/执行错误/UNKNOWN 和 cleanup 分离，可在已有测试内验证，不需新增 SDK fork、SSE 引擎或恢复账本。
-- **Eino 与原 Run 结论保持。** 原生 argv/UID/GID/timeout 不因形式复用 Shell 而丢失；当前 Graph/工具/Run/CAS owner 未变，Running 不恢复、不重派、未知停止的原结论继续有效。
-- **整体仍 NOT_IMPLEMENTATION_READY。** 用户尚未确认首版标题场景/语言/模式范围，执行 Issue 与生产实现授权未具备；目标 Kubernetes/Cilium 环境及实际运行证据仍需按各自准入处理。技术增量通过不自动开始生产开发、准备集群或放行试用。
-
-本轮已完成两次正常架构检查（R1 与对应修订 R2），不为已覆盖的设计再安排全量第三轮。后续两条 IT 在实现/测试层收敛；仅有新的实际 BLOCKER 才重新打开相应架构边界。
+原 R1-B1 在当时 Cilium 设计层关闭，R1-IT1/IT2 仍为 IMPLEMENTATION_TEST；实际解析前限额、可信 wire 终态/退出码、UNKNOWN/cleanup 分离及原 Run/CAS 不重派继续按 §6–8、§14 和后续已批准合同。原审查的 NOT_IMPLEMENTATION_READY 仅属该时点，不覆盖后续 §21–24 准入/实测。
 
 ## 14. Linux Docker 路线修订与证据边界（2026-11-14）
 
@@ -556,24 +538,9 @@ Legacy decision: **EXTRACT** 合格的当前 Registry、Run、Skill、配置/授
 
 ## 18. 有界 POC：已有证据与环境缺口（2026-11-15）
 
-用户已授权非正式有界 POC，保持生产代码和既有业务实例不变。调查只发现本机 Docker Desktop 的 `desktop-linux/default` contexts、唯一 `docker-desktop` WSL2 发行版、无 SSH config；Engine 29.9.3/WSL2 内核 6.18.58.1，已注册 runtime 无 runsc。没有可直接复用的合格 Linux/runsc 环境；没有为补 runtime 修改或重启共享 daemon。用户后续询问本地 Docker 如何使用：当前 Desktop 可做入口/SDK 子集，完整控制链需独立 Linux Engine/runsc，不能用 runc 替代。独立 WSL2 发行版可作本地候选，须验证内核/runsc 能力，不满足时用 Linux VM；两者均不能误连 Desktop 业务 daemon。本轮未安装发行版/虚拟机。
+早期本机隔离 POC 的完整环境、21 个有界案例、11 项入口检查、SHA256、资源归属及清理记录见[固定原文](https://github.com/henryxu1008/shuomi-ai-commerce/blob/038175fec470b69b316ed5aa601f034d17f640fe/docs/architecture/skill-script-sandbox.md#18-有界-poc已有证据与环境缺口2026-11-15)。仅验证 SDK 解析前限体、可信终态观察和真实 Traefik 对合成下游的鉴权/转发子集；当时无独立 runsc 环境，完整 OpenSandbox + gVisor NOT_RUN。三项 IT 当时仍 OPEN / IMPLEMENTATION_TEST，不把替身当真实 execd、宿主隔离、原 Run/Review 或正式产品证据。
 
-POC 源码/结果保留于本机忽略目录 `.local/skill-sandbox-poc-20261115/`，明确标为 NON-PRODUCTION，不被正式应用消费。只用 Go testing/httptest、官方 SDK、缓存 Traefik/alpine 和合成服务凭据/CA，没有新建通用 runner、SSE 引擎、认证平台或故障注入平台。标准 Response.Body 包装用于验证解析前限体，终态 observer 仅验证设计方法，不是正式 Run receipt 实现。
-
-| 范围 | 实际执行与结果 | 不能外推的结论 |
-| --- | --- | --- |
-| R1-IT1 读取预算 | 官方 v1.2.1 经自定义 HTTPClient/标准 Transport；超长单行、注释、多 data 行、连续未知事件在 Scanner 前以非 EOF 限体；禁压缩、解码日志预算、256 事件、8 KiB 文件与恰好预算、取消/关闭 response 均通过 | 不证明真实 execd/网络链的进程终止、磁盘限制或资源清理；正式 adapter 尚未实现 |
-| R1-IT2 终态与重发 | 真实 SDK 复现 init/stdout 后 EOF 为 nil error、缺 wire code 时高层可推断 0、执行错误可不返回函数 error；POC observer 正确区分成功、失败、UNKNOWN，拒绝缺失/重复/冲突终态；取消/失败时 command POST 次数为 1 | 下游是 HTTP 替身，未证明真实 execd wire 终态、远端 interrupt/删除/TTL 或原 Run/Review 接线 |
-| D-IT1 入口子集 | 缓存真实 Traefik v3.6.8：同 namespace 的有/无服务凭据客户端分别成功/401；认证头在下游 fixture 不存在、lifecycle Key 保留且独立校验；错误 CA 拒绝；官方 SDK 经真实 Traefik 合成 endpoint/SSE 成功；客户端 namespace 无法到控制 namespace 的回环 raw 端口 | 控制 namespace 用独立容器模拟宿主，下游明确是合成 lifecycle/execd，不是 OpenSandbox。未执行设计的真实宿主 INPUT/OUTPUT/FORWARD、DNS/IPv6、换密/恢复和 guest gVisor 隔离，不关闭 D-IT1 |
-| 完整 OpenSandbox + gVisor | **NOT_RUN：缺少独立 Linux Engine/runsc** | 不冒充联合执行通过，不引入 runc fallback，不修改 Desktop daemon 补 runtime |
-
-独立模块执行 `go test -v -count=1 -timeout 45s ./...`：6 组/21 个有界案例通过，`go mod verify` 通过。Traefik 使用已缓存 image ID `sha256:90099f8948c828ecf0ababd711a4359a2443eba12261c1df2f548a3b1d815938`；入口子集记录 11 项成功检查。没有下载或部署 OpenSandbox server/execd 镜像，没有读取业务凭据或连接业务 API/数据库/模型。
-
-资源范围仅为标签 `owner=skill-sandbox-poc-20261115` 的 3 个临时控制/namespace 容器、短时 backend/peer 客户端和 1 个 internal 网络；每个均有 CPU/memory/PID 限制，未用 privileged、host network、Docker socket、业务挂载或 published ports。默认地址池分配已满，首次创建失败无资源落地；核对现有网段/主机路由后使用不重叠 `10.252.115.0/28`，未清理旧网络或修改全局地址池。执行后逐项核对归属并删除本次容器/网络，未执行 prune。21 个既有容器的 status/StartedAt/RestartCount 前后完全一致，POC 容器剩余 0；这只证明所比运行属性未变，不冒充业务数据全量审计。
-
-本机可复查文件：`sdk-results.txt`、`traefik-backend.txt`、`traefik-peer.txt`、`business-invariance.json`、`README.md`。源码 SHA256：limits.go `017D96C1B2A8B33245B1AB04148DE1483DD3845AA25213D4E9FA260AD715E613`；sdk_test.go `46FB0DAD37B01196BC5F5022CCF7915C0C7263D4ABA54100278DFE2B2EB71811`；main.go `816B709D6EE7FEB6443FDF3EC5D3BC85D2213EDB08470871ABF52E2F0F0B8A9A`。合成密码/私钥仅在忽略目录，不复制进文档或日志。
-
-**三项 IT 均保留 OPEN / IMPLEMENTATION_TEST：方法及入口子集已有 POC 证据，完整链路与正式消费者未验证。** 后续只需在独立 Linux/runsc 环境完成已列缺口，复用本次仍适用的 SDK/Traefik 证据，不机械重做全部测试。当前不授予生产实现、现有业务实例或共享宿主配置变更。
+原 POC 不进入生产消费，不授权修改共享 Docker daemon、引入 runc fallback、操作实例或部署；后续真实 WSL2 及正式试用见 §19–24。复用仍适用证据，只补当前实际缺口。
 
 ## 19. 独立 WSL2 的真实控制链 POC（2026-11-15）
 

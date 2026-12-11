@@ -6,6 +6,23 @@
 >
 > 原 Independent Architecture 准入、2026-10-14 基线及 10-17/10-22 入口/着陆页决定见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/084d9fc432b3472c467a772acebe0c904da8332c/docs/architecture/domains/ai/skill-capability.md#L3-L12)。下文保留文本 V1 合同及当时设计语境；后续局部增量按其原权威，历史 Figma 布局/组件表述不作为当前 UI 权威。
 
+## 当前产品定位与已存在的消费者（2026-12-11）
+
+Skill 是可由平台、个人、团队版本化管理的复用方法，例如标题风格、文字整理规则或视觉说明。它回答“这次按什么方法做”，业务领域回答“允许处理什么、结果如何验证与采用”，Commerce Tool 回答“模型能选择哪项已准入操作”，ADK 负责确有需要的模型/工具调度。技能不能自行增加工具、供应商、业务动作、权限、预算、事实或修改输出合同；正文和脚本一律是受约束材料，不是宿主可信指令。
+
+原 #688、#1293、#1429 工程范围已关闭。源码 [Package.Supports](../../../../internal/skill/package.go) 区分 product-title、product-image、skill-authoring、chat-text；兼容标签不是执行授权。当前消费范围按各自原合同判断：
+
+| 消费者 | 复用边界 |
+| --- | --- |
+| 商品标题 | [准确版本的标题方法](../../../../internal/integration/agent/einomodel/skill.go)；当前模型方法读取要求 TitleOnly，不能据此宣称描述、卖点或 SEO 已支持任意用户 Skill。 |
+| 普通文字 | [个人文字技能](../../chat-general-text-skills.md)，限定本次用户文本与普通回复，不读商品/店铺/历史或创建业务提案。 |
+| 图片 | [现有视觉方法读取](../../../../internal/integration/skillimage/context.go)，复用 Skill owner 的精确用途、版本、许可与业务侧图组计划；企业统一风格优先沿 #1908 现有风格/方法绑定，不复制图片 Agent 或供应商配置。 |
+| Python 标题后处理 | [原固定脚本工具](../../../../internal/product/contentagent/scriptcompute/tool.go) 和[沙箱合同](../../skill-script-sandbox.md)，只执行明确获准的固定后处理；不逐脚本注册 Tool、不开放任意命令、宿主文件或网络。 |
+
+按原产品入口可显式选用准确版本。普通商品内容和刊登无需强制创建/选择 Skill；没有 Skill 时沿原业务能力处理，已选 Skill 失效则按原规则拒绝、不得暗中切换版本或降级。以后若客户需要团队通用文案风格或将某个方法用于更多字段，先核对已有业务字段、已授权事实、实际消费者和结果语义；复用同一 Skill owner 与业务能力，只补确实缺少的消费接缝。不得把每个客户/风格/字段变成独立 Agent、Tool、模型资格或并行技能运行时。
+
+Eino ADK Skill middleware 只有在真实消费者需要且可复用精确 Skill ID/version/digest、当前使用许可、隔离与原预算/恢复时才接入；不为框架形式上的完整性启用按名称的目录扫描、自动执行脚本或另建技能目录。此段仅澄清当前所有权、适用范围和后续方向，不改变下文已冻结 V1、后续文字/图片/脚本合同或实际开放范围，不授予新的消费、写入、费用、部署或运行权限。
+
 ## 1. 用户结果、依据和阶段边界
 
 已登录用户可以从允许复制的官方模板创建个人 Skill，或用表单/Markdown 自建；保存有界且不可变的版本，在当前获授权企业的现有商品内容操作中显式选择，查看建议、所用版本及原 Review/Catalog 采用结果。组织维护者可以批准个人提交的指定版本并生成组织副本。

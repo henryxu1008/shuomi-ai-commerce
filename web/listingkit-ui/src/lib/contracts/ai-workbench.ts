@@ -67,7 +67,12 @@ export type AITextFailureFeedback = z.infer<typeof textFailureFeedback>;
 const estimatedUsage = z.object({tokens: z.number().int().nonnegative(), chargedMicropoints: micropoints});
 export type EstimatedUsage = z.infer<typeof estimatedUsage>;
 
+const protectedTaskFields = new Set([
+  "id","kind","createdAt","title","goalSummary","conversationId","proposalId","projectionAvailable",
+  "canStart","canReconcile","canResume","canReview","productDetailsAvailable","historyUnavailable",
+]);
 const task = z.object({
+  historyUnavailable:z.literal(true).optional(),
   estimatedUsage: estimatedUsage.optional(),
   failureFeedback: textFailureFeedback.optional(),
  selectedStoreName:z.string().max(512).optional(),
@@ -76,6 +81,7 @@ const task = z.object({
  businessScope:scopeView.optional(),scopeUnavailable:z.boolean().optional(),
  kind:z.enum(["product.title.optimize","product.content.localize","product.image.delivery"]).optional(),taskSelection:aiTaskSelection.optional(),
   executionMode:executionModeSchema.optional(),modeRevision:modeRevisionSchema.optional(),modeSnapshotRef:modeSnapshotRefSchema.optional(),policyAdoption:z.union([titlePolicyAdoptionSchema,contentPolicyAdoptionSchema]).optional(),
+  chatOrigin: z.strictObject({messageId:id,before:z.number().int().min(2).max(Number.MAX_SAFE_INTEGER)}).optional(),
   id, conversationId: z.union([id,z.literal("")]), proposalId: z.union([id,z.literal("")]), scheduleId:id.optional(), scheduledOccurrenceId:id.optional(), title: z.string(), goalSummary: z.string(), createdAt: timestamp,
   projectionAvailable: z.boolean(), state: z.enum(["RUNNING", "WAITING_CONFIRMATION", "COMPLETED", "ERROR", "PAUSED"]).optional(),
   missingDescriptionEvidence: z.array(z.string().min(1).max(512)).max(4).optional(),
@@ -89,6 +95,19 @@ const task = z.object({
   usageStatus: z.string().optional(), reviewId: z.string().optional(), reviewState: z.string().optional(),
   knowledge: productKnowledgeSchema.optional(),
 }).superRefine((value,context)=>{
+ if(value.historyUnavailable){
+  if(value.kind!=="product.content.localize" || value.title!=="相关商品当前不可访问" ||
+    value.goalSummary!=="" || value.conversationId!=="" || value.proposalId!=="" ||
+    value.projectionAvailable || value.canStart || value.canReconcile || value.canResume ||
+    value.canReview || value.productDetailsAvailable || Object.keys(value).some(key=>!protectedTaskFields.has(key))){
+   context.addIssue({code:"custom",path:["historyUnavailable"],message:"Invalid protected task placeholder"});
+  }
+  return;
+ }
+ if(value.chatOrigin && (value.kind==="product.image.delivery" || value.scheduleId || value.scheduledOccurrenceId ||
+   !isAcquisitionUUID(value.conversationId) || !isAcquisitionUUID(value.proposalId))) {
+  context.addIssue({code:"custom",path:["chatOrigin"],message:"Confirmed Chat source required"});
+ }
  if(value.kind==="product.image.delivery"){
   if(value.conversationId!==""||value.proposalId!==""||value.scheduleId||value.scheduledOccurrenceId||value.agentRunId||!value.projectionAvailable||value.canStart||value.canResume||value.canReview||value.policyAdoption||value.productDetailsAvailable!==Boolean(value.imageSource))context.addIssue({code:"custom",message:"Image task scope is invalid"});
   return;

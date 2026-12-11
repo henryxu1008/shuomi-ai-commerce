@@ -6,6 +6,24 @@ const scope = { cookie: "shuomi_effective_organization=org-b", "X-Expected-Organ
 
 describe("AI Workbench BFF boundary", () => {
   beforeEach(() => vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost"));
+  it("keeps visible tasks when a content task has a protected history placeholder", async () => {
+    const visible = {id,conversationId:id,proposalId:id,title:"Visible product task",goalSummary:"Visible",
+      createdAt:"2026-10-18T00:00:00Z",kind:"product.content.localize",projectionAvailable:true,state:"COMPLETED",
+      canStart:false,canReconcile:false,canResume:false,canReview:false,productDetailsAvailable:true};
+    const protectedID = "550e8400-e29b-41d4-a716-446655440001";
+    const {state: _state, ...fields} = visible;
+    const hidden = {...fields,id:protectedID,title:"相关商品当前不可访问",goalSummary:"",conversationId:"",
+      proposalId:"",projectionAvailable:false,productDetailsAvailable:false,historyUnavailable:true};
+    const list = (item:object)=>buildWorkbenchBrowserResponse(Response.json({tasks:[visible,item],next:""}), "ai-task-list");
+    const both = await list(hidden);
+    expect(both.status).toBe(200);
+    expect(await both.json()).toEqual({tasks:[visible,hidden],next:""});
+    expect((await buildWorkbenchBrowserResponse(Response.json({task:hidden}),"ai-task-read")).status).toBe(200);
+    for(const mismatch of [
+      {historyUnavailable:undefined}, {title:"product details"}, {conversationId:id}, {canStart:true},
+      {reviewId:id}, {productKey:"hidden-product"}, {chatOrigin:{messageId:id,before:2}},
+    ]) expect((await list({...hidden,...mismatch})).status).toBe(502);
+  });
   it("forwards only the durable scheduled rejection proof and never fabricates it",async()=>{
     const accepted=await buildWorkbenchBrowserResponse(Response.json({code:"SCHEDULE_COMMAND_REJECTED",commandAccepted:false,secret:"hidden"},{status:409}),"ai-schedule-create",undefined,{sourceMutation:true});
     expect(accepted.status).toBe(409);expect(await accepted.json()).toMatchObject({code:"SCHEDULE_COMMAND_REJECTED",commandAccepted:false});

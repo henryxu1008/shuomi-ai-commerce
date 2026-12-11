@@ -4,7 +4,7 @@
 >
 > 当前显式入口 `cmd/ai-workbench-schema-init` 的 `--empty-scope-only` 消费 `internal/integration/persistence/aiworkbench/empty_scope_install.go`：精确目标、owner/runtime 独立连接、七表全空与冻结结构/ACL，先 owner 事务提交再 runtime 验证。成功只证明原空 scope 准备目标，不是今天完整 serving schema 就绪，不安装后续定时/消息等结构。当前内容文本策略仍由原 `internal/integration/aicapability/einomodel` 与共享模型/资源 owner 承担，不新增凭据、价格或账本 owner。
 >
-> 下文价格、FX、成员余量、34→42 点及 22.834191 点均为原时点条件示例，不能视作当前报价、额度调整批准、单次现金上限或当前可用余额；原预留不得释放。后续[35444 有界试用](chat-retained-1260-trial.md)只按其自身批准范围，不使本空表入口成为已有业务数据迁移器。本次不运行下文 DDL 命令，不查改实例、密钥、价目、额度、预留或真实模型；现场状态未核实，实际动作仍需当次准入和授权。
+> 历史价格、额度和预算不是现行配置；原预留不得释放。[35444 有界试用](chat-retained-1260-trial.md) 只按原范围执行，不将空表入口作为业务数据迁移器。现场状态未核实，所有实际动作须当次授权。
 
 状态：`IMPLEMENTATION_READY`，限 #1246 隔离实现。独立架构评审核对 `0a9d950d911e2039e345242fd51af56b02cb9d86`，明确要求修正事务提交前后校验顺序，已在本文落实；无其他设计级 BLOCKER。验证项见下文。依赖 #1242 / 已合并 #1243。基线 `58111fce176ee0974f8d4893dec0cf02b1e43fe3`。本文不授权现场数据库、价格、额度、部署或真实调用。
 
@@ -16,11 +16,7 @@
 
 ## 已核对现状与非正式 Spike
 
-截至 2026-11-11 18:21 新加坡时间，原 `product_agent` 库中 Chat 七表均为空；仅只读计数并不授权变更。当前 Chat runtime 配置有独立 `ai_workbench_runtime` 池，开关关闭；现有完整 ProductAgent 继续运行。与当前 fresh schema 逐项对照，缺四列 `conversations.business_scope`、`commands.frozen_scope`、`commands.scope_digest`、`execution_proposals.workbench_context_ref` 与其三条精确 CHECK；其他比较过的字段、约束、索引一致。七表 owner 均为 `product_agent_owner`。再次运行新安装 `CREATE TABLE IF NOT EXISTS` 不会补列，不能冒称安装成功。
-
-非正式 POC 只在独立 PostgreSQL 使用仅结构副本、合成角色/数据：精确四列三约束后现有 `VerifySchema` 以 `ai_workbench_runtime` 成功；七表任一有记录则拒绝；无关示例表保持；合成完整库 dump/restore 后数据及 runtime schema 校验通过。脚本硬编码仅允许测试数据库，**不是生产安装器**；尚未覆盖所有结构漂移、并发、权限或目标库恢复，不能将其直接用于保留实例。
-
-现有 `openai-mini-1165` 仅去密元数据可见并启用；其已准入单图用途不等于 Chat 文本授权。当前一般兼容组件在合成请求中使用已弃用的 `max_tokens`，单图和标题 pilot 虽使用 `max_completion_tokens`，却各自限制用途；不能改名套用。OpenAI 官方文档将 `max_tokens` 标为弃用，不能据此声称已不支持具体型号，也不能将本地模拟视为厂商实测。
+原 2026-11-11 七表空库、四列三约束差异、原单图策略不等于文本资格、非正式结构副本及 SDK 对照见[固定原记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/038175fec470b69b316ed5aa601f034d17f640fe/docs/architecture/domains/workbench/chat-local-open-preparation.md#已核对现状与非正式-spike)。该 Spike 非生产安装器；不能从合成测试推定当前库、真实供应商或计费。正式安装与原失败恢复仍按下节，当前状态另核。
 
 ## 结构 owner、安装、失败与恢复候选
 
@@ -41,13 +37,11 @@
 
 ## 示例预算（候选，不是批准或上线配置）
 
-2026-11-11 的模型价、FX、输入/输出上限、规划与两次内容决策的 22.834191 点示例，以及成员月限 34→42 点的条件测算，见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/workbench/chat-local-open-preparation.md#示例预算候选不是批准或上线配置)。这些是原隔离 fixture 和当时待决定的方案，不是当前价格、可用余额、配置档位、月限批准或真实现金上限。
-
-当前按准确用途、渠道归属、真实授权、已发布参考价/FX 与原预算 owner 判定；自有渠道按[用量合同](../ai/enterprise-owned-model-usage.md)，平台渠道继续原报价/预留/结算。成员额度不是单次调用费用上限。原 15.445282 点预留和其他 UNKNOWN 不动；配置、额度及付费调用须对应授权，不照抄旧示例。
+原费用测算及成员月限示例见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/038175fec470b69b316ed5aa601f034d17f640fe/docs/architecture/domains/workbench/chat-local-open-preparation.md#示例预算候选不是批准或上线配置)，不得照抄为当前价目、余额、额度或现金上限。按准确用途、渠道、授权、现行参考价/FX、[企业自有渠道用量](../ai/enterprise-owned-model-usage.md)与原 Resource 预算/预留/结算合同；所有原预留与 UNKNOWN 保留。
 
 ## 验证、交付和停止点
 
-独立评审确认对七表全空、无旧事实承接的当前 schema 作定向演进不构成旧业务数据迁移；现场仍须重核和另行授权。除上述事务边界修正外，owner 权限与 DDL/ACL、提交前回滚、提交后 runtime 拒绝、ACK 不明、并发/重复安装及写入互斥均属 `IMPLEMENTATION_TEST`，必须在隔离实现验证。42 点只是条件示例，不是预算批准或单次现金上限。
+独立评审确认对七表全空、无旧事实承接的当前 schema 作定向演进不构成旧业务数据迁移；现场仍须重核和另行授权。除上述事务边界修正外，owner 权限与 DDL/ACL、提交前回滚、提交后 runtime 拒绝、ACK 不明、并发/重复安装及写入互斥均属 `IMPLEMENTATION_TEST`，必须在隔离实现验证。原预算示例不构成授权。
 
 实现阶段先按 TDD 覆盖目标缺陷，再用任务专属 PostgreSQL、原 SDK 和本地模型替身验证 schema 角色/失败/恢复、模型 wire 和 usage、共享 current/费用/预算、原产品 Agent 与 Chat 合成链。隔离 PostgreSQL、真实 SDK 配内存替身及合成业务链的测试结果以最终 PR 为准；任何成功不代表真实 OpenAI、真实库存/模型账单、原实例或产品验收。代码/现场安装、统一 FX 发布、成员月限变更、实例切换和真实模型调用分别是独立动作，不由本文批准。
 
