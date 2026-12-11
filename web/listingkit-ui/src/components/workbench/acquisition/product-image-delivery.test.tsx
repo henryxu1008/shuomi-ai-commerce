@@ -379,3 +379,60 @@ it("shows points exhaustion from the original queued fill without resubmitting",
   expect(api.advanceDeliveryTask).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: "审核通过并准备下载" })).not.toBeInTheDocument();
 });
+
+it("can review an existing-image task after returning from a completed automatic task", async () => {
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() { return "blob:second-image-review"; }
+    static revokeObjectURL() {}
+  });
+  const scope = { kind: "supply" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
+  const source = { publicationId: "publication", originalVersion: "1", effectiveVersion: "1" };
+  const material = { sourceId: "front" };
+  const batchSpec = "product-image-square-png-batch-v2";
+  const plan = { requested: 1, slots: [{ material, edit: { operation: "pad" } }] };
+  const task = { taskId: "22222222-2222-4222-8222-222222222222", source, contextId: scope.contextId, plan, reviewRecorded: false };
+  const reused = { ...task, taskId: "33333333-3333-4333-8333-333333333333" };
+  const automaticDigest = "a".repeat(64);
+  const reusedDigest = "b".repeat(64);
+  const automaticFile = "44444444-4444-4444-8444-444444444444";
+  const reusedFile = "55555555-5555-4555-8555-555555555555";
+  api.startDeliveryTask.mockResolvedValueOnce({ ...task, progress: "ready" }).mockResolvedValueOnce(reused);
+  api.previewDeliveryImage
+    .mockResolvedValueOnce({ blob: new Blob(["automatic preview"]), digest: automaticDigest })
+    .mockResolvedValueOnce({ blob: new Blob(["reused preview"]), digest: reusedDigest });
+  api.confirmDeliveryTask.mockResolvedValueOnce({
+    ...task, progress: "reviewed", reviewRecorded: true,
+    delivery: { actionId: automaticFile, state: "ready", manifest: { spec: batchSpec, files: plan.slots } },
+  }).mockResolvedValueOnce({
+    ...reused, reviewRecorded: true,
+    delivery: { actionId: reusedFile, state: "ready", manifest: { spec: batchSpec, files: plan.slots } },
+  });
+  const onGeneration = vi.fn();
+  render(<ProductImageDelivery
+    scope={scope} source={source} canWrite guidedReuse tasks={[]} onGeneration={onGeneration}
+    spec={{ spec: "product-image-square-png-v1", batchSpec, width: 1024, height: 1024, maxBytes: 3145728,
+      writeEnabled: true, approved: [], taskSupported: true, taskStartSupported: true, autonomousSupported: true, autonomousMaxImages: 5 }}
+    materials={[{ id: "front", label: "原图", url: "https://example.test/photo.png", material }]}
+  />);
+
+  fireEvent.change(screen.getByRole("spinbutton", { name: "图片张数" }), { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "检查原图，仅补缺图" }));
+  fireEvent.click(screen.getByRole("button", { name: "授权并准备图片" }));
+  fireEvent.click(await screen.findByRole("button", { name: "审核通过并准备下载" }));
+  expect(await screen.findByText(automaticFile, { exact: false })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "返回选材" }));
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "检查原图，仅补缺图" }));
+  fireEvent.click(screen.getByRole("button", { name: "同意并准备已有图片" }));
+  fireEvent.click(await screen.findByRole("button", { name: "确认并准备下载" }));
+  expect(await screen.findByText(reusedFile, { exact: false })).toBeVisible();
+  expect(screen.getByRole("button", { name: "下载 1 张图片" })).toBeVisible();
+  expect(screen.queryByText(automaticFile, { exact: false })).not.toBeInTheDocument();
+  expect(api.confirmDeliveryTask).toHaveBeenCalledTimes(2);
+  expect(api.confirmDeliveryTask).toHaveBeenNthCalledWith(1, scope, task.taskId, source, expect.any(AbortSignal), [automaticDigest]);
+  expect(api.confirmDeliveryTask).toHaveBeenNthCalledWith(2, scope, reused.taskId, source, expect.any(AbortSignal), [reusedDigest]);
+  expect(api.startDeliveryTask).toHaveBeenNthCalledWith(2, scope, {
+    source, count: 1, basis: "originals", taskKey: expect.any(String),
+  }, expect.any(AbortSignal));
+  expect(onGeneration).not.toHaveBeenCalled();
+});

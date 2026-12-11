@@ -246,9 +246,9 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     setReviewChanged(Boolean(task.reviewChanged));
     setSubmittedReview(false);
     setReceipt(task.delivery);
+    setAutonomous(task.progress ? { progress: task.progress, plan: task.plan, needsAttention: task.needsAttention } : undefined);
     if (task.progress) {
       setRequestedCount(task.plan.requested);
-      setAutonomous({ progress: task.progress, plan: task.plan, needsAttention: task.needsAttention });
       if (task.progress === "ready" || task.progress === "attention" || task.progress === "generating" && task.plan.slots.length > 0) {
         await previewSelection({ source, spec: deliveryBatchSpec, slots: task.plan.slots }, task.plan.slots.map((_, index) => "第 " + (index + 1) + " 张"), signal, task.taskId);
       }
@@ -373,6 +373,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     setReviewChanged(false);
     setSubmittedReview(false);
     setImageTaskId(manual ? undefined : initialImageTaskId);
+    setAutonomous(undefined);
     setRequestedCount(undefined);
     clearPreview();
     setError("");
