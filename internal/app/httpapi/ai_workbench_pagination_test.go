@@ -69,3 +69,38 @@ func TestConversationHistoryPagesStayReadableWithinWireLimit(t *testing.T) {
 	}
 	require.Len(t, seen, 17)
 }
+
+func TestConversationHistorySingleCursorReadsOriginalUserMessage(t *testing.T) {
+	f := newAcquisitionHTTPFixture(t)
+	require.NoError(t, workstore.InstallSchema(f.owner))
+	store, err := workstore.New(f.owner)
+	require.NoError(t, err)
+	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "operator"}
+	conversation, _, err := store.Create(context.Background(), scope, uuid.NewString(), aiworkbench.CreateInput{})
+	require.NoError(t, err)
+	original := uuid.NewString()
+	for seq, id := range map[int]string{1: original, 2: uuid.NewString(), 3: uuid.NewString()} {
+		require.NoError(t, f.owner.Exec(`INSERT INTO ai_workbench.messages
+			(id, organization_id, owner_user_id, conversation_id, sequence, author_kind, content, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, scope.OrganizationID, scope.ActorID,
+			conversation.ID, seq, "USER", "repeated instruction", time.Now().UTC()).Error)
+	}
+	load := func(requester aiworkbench.Scope) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/conversation?limit=1&before=2", nil)
+		c.Params = gin.Params{{Key: "conversation_id", Value: conversation.ID}}
+		(&aiWorkbenchApplication{store: store}).getConversation(c, context.Background(), requester)
+		return rec
+	}
+	got := load(scope)
+	require.Equal(t, http.StatusOK, got.Code, got.Body.String())
+	var page struct{ Messages []aiworkbench.Message }
+	require.NoError(t, json.Unmarshal(got.Body.Bytes(), &page))
+	require.Len(t, page.Messages, 1)
+	require.Equal(t, original, page.Messages[0].ID)
+	require.Equal(t, uint64(1), page.Messages[0].Sequence)
+	other := load(aiworkbench.Scope{OrganizationID: "B", ActorID: "another"})
+	require.Equal(t, http.StatusNotFound, other.Code, other.Body.String())
+	require.NotContains(t, other.Body.String(), "repeated instruction")
+}

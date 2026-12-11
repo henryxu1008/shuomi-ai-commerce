@@ -10,6 +10,7 @@ for (const width of [1440, 390]) {
     test.setTimeout(120_000);
     const origin = baseURL!, id = "11111111-1111-4111-8111-111111111111";
     const taskId = "22222222-2222-4222-8222-222222222222", date = "2026-12-10T00:00:00Z";
+    const originalId = "33333333-3333-4333-8333-333333333333";
     const namespace = createHash("sha256").update(JSON.stringify([origin, "https://chat-compose.invalid", "chat-compose-fixture"])).digest("hex").slice(0, 32);
     const name = `shuomi.${namespace}.session-token`;
     const token = await encode({secret, salt: name, maxAge: 600, token: {accessToken: "synthetic-chat-reply", expiresAt: Math.floor(Date.now() / 1000) + 600, identityVersion: 3, identity: {tenantId: "org", userId: "user", userType: "zitadel", roles: []}}});
@@ -27,6 +28,20 @@ for (const width of [1440, 390]) {
         selectionRequired: false, aiWorkbenchAvailable: true, projectCenterAvailable: true, aiWorkbenchChatTurnsReady: true, aiWorkbenchPlanningReadiness: "AVAILABLE",
         organizations: [{id: "org", name: "Fixture", roles: ["listingkit_admin"], permissions: ["workbench.chat.use", "workbench.chat.read", "workbench.task.read"], capabilities: {"workbench.source_account.manage": false, "workbench.chat.use": true}}],
       });
+      if (url.pathname === `/api/workbench/tasks/${taskId}`) return json({task:{
+        id:taskId, kind:"product.content.localize", conversationId:id, proposalId:"55555555-5555-4555-8555-555555555555",
+        chatOrigin:{messageId:originalId,before:2}, title:"Original task", goalSummary:"Prepare title", createdAt:date,
+        projectionAvailable:true, state:"COMPLETED", canStart:false, canReconcile:false, canResume:false, canReview:false,
+        productDetailsAvailable:false,
+      }});
+      if (url.pathname === `/api/workbench/chat/conversations/${id}` && url.searchParams.get("before")==="2") {
+        return json({
+          conversation:{ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"Listing proposal",Favorite:false,Archived:false,
+            MetadataRevision:1,NextSequence:4,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+          messages:[{ID:originalId,ConversationID:id,Sequence:1,Author:"USER",Content:"Original title request",CreatedAt:date}],
+          proposals:[],before:"",
+        });
+      }
       if (url.pathname === `/api/workbench/chat/conversations/${id}`) return json({
         conversation: {ID: id, Scope: {OrganizationID: "org", ActorID: "user"}, Title: "Listing proposal", Favorite: false, Archived: false, MetadataRevision: 1, NextSequence: 3, CreatedAt: date, UpdatedAt: date, businessScope: {version: "workbench-scope-v1", kind: "general"}},
         messages: [
@@ -49,6 +64,14 @@ for (const width of [1440, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.reload();
     await expect(original.getByRole("link", {name: "查看已确认任务"})).toBeVisible();
+    await page.goto(`/workbench/ai/tasks/${taskId}`);
+    await page.getByRole("link", {name:"查看原消息"}).click();
+    const target = page.getByRole("region", {name:"任务原消息"});
+    await expect(target.getByText("Original title request")).toBeVisible();
+    await expect(target.getByRole("heading")).toBeFocused();
+    await page.reload();
+    await expect(target.getByText("Original title request")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect(appRequests.every(method => method === "GET")).toBe(true);
   });
 }

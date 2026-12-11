@@ -41,6 +41,46 @@ const conversation = { ID: conversationId, Scope: { OrganizationID: "org-a", Act
 let client: QueryClient;
 function tree() { return <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} /></QueryClientProvider>; }
 
+it.each(["exact", "other ID", "other conversation", "wrong sequence", "hidden scope"] as const)(
+  "opens an older original message only when its authorized identity matches: %s", async (scenario) => {
+    const messageId = "22222222-2222-4222-8222-222222222222";
+    fixture.search = new URLSearchParams({sourceMessage:messageId,beforeSource:"8"});
+    const message = {ID:messageId,ConversationID:conversationId,Sequence:7,Author:"USER",
+      Content:"Repeated user instruction",CreatedAt:conversation.CreatedAt};
+    fixture.request.mockImplementation(async ({path}:{path:string}) => {
+      if (path.endsWith("?limit=1&before=8")) {
+        return {conversation,messages:[{...message,
+          ID:scenario==="other ID"?operationId:messageId,
+          ConversationID:scenario==="other conversation"?operationId:conversationId,
+          Sequence:scenario==="wrong sequence"?6:7}],proposals:[],before:"",scopeUnavailable:scenario==="hidden scope"};
+      }
+      return {conversation,messages:[{...message,ID:operationId,Sequence:70}],proposals:[],before:"70"};
+    });
+    render(tree());
+    const origin = within(await screen.findByRole("region",{name:"任务原消息"}));
+    if (scenario==="exact") {
+      expect(await origin.findByText("Repeated user instruction")).toBeVisible();
+      expect(origin.getByRole("heading")).toHaveFocus();
+    } else {
+      expect(await origin.findByText(/无法定位原消息/)).toBeVisible();
+      expect(origin.queryByText("Repeated user instruction")).toBeNull();
+    }
+    expect(within(screen.getByLabelText("会话消息")).getByText("Repeated user instruction")).toBeVisible();
+    expect(fixture.request.mock.calls.filter(([r])=>r.path.endsWith("?limit=1&before=8"))).toHaveLength(1);
+    expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+  }
+);
+
+it("does not request original history for duplicate deep-link parameters", async () => {
+  const messageId = "22222222-2222-4222-8222-222222222222";
+  fixture.search = new URLSearchParams({sourceMessage:messageId,beforeSource:"8"});
+  fixture.search.append("sourceMessage",operationId);
+  fixture.request.mockResolvedValue({conversation,messages:[],proposals:[],before:""});
+  render(tree());
+  expect(await within(await screen.findByRole("region",{name:"任务原消息"})).findByText(/无法定位原消息/)).toBeVisible();
+  expect(fixture.request.mock.calls.some(([r])=>r.path.includes("limit=1&"))).toBe(false);
+});
+
 it("formats ordinary assistant replies without making user text or remote resources interactive", async () => {
   const reply = [
     "## Result", "", "- Plain **summary**", "", "| Item | Status |", "| --- | --- |", "| Title | Ready |",
