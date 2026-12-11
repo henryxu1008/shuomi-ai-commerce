@@ -157,6 +157,7 @@ type GuardConfig struct {
 	responsesInput             *boundVisionText    `json:"-"`
 	approvedResponseWireDigest string
 	skillAuthoringDirectOpenAI bool
+	nativeProductContentDigest *atomic.Pointer[string]
 	Logger                     *logrus.Entry `json:"-"`
 	Adapter                    AdapterKind
 	ProviderID                 string
@@ -426,7 +427,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	diagnostic := g.diagnosticsFor(req.Context())
 	body, err := io.ReadAll(io.LimitReader(req.Body, g.cfg.MaximumRequestBytes+1))
 	_ = req.Body.Close()
-	if err != nil || int64(len(body)) > g.cfg.MaximumRequestBytes || !validWire(body, g.cfg) ||
+	if err != nil || int64(len(body)) > g.cfg.MaximumRequestBytes || !g.matchesWire(req, body) ||
 		g.cfg.approvedResponseWireDigest != "" && responseWireDigest(body) != g.cfg.approvedResponseWireDigest {
 		diagnostic.emit(req.Context(), "wire_guard", "rejected_before_handoff")
 		return nil, ErrNotDispatched
@@ -550,6 +551,16 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	response.Body = io.NopCloser(bytes.NewReader(raw))
 	response.ContentLength = int64(len(raw))
 	return response, nil
+}
+
+func (g *GuardedClient) matchesWire(req *http.Request, body []byte) bool {
+	if g.cfg.nativeProductContentDigest == nil {
+		return validWire(body, g.cfg)
+	}
+	digest := g.cfg.nativeProductContentDigest.Load()
+	return digest != nil && !req.URL.ForceQuery && req.URL.User == nil &&
+		(req.Host == "" || strings.EqualFold(req.Host, g.endpoint.Host)) &&
+		responseWireDigest(body) == *digest && validNativeProductContentWire(body, g.cfg.ModelID, g.cfg.MaximumOutputTokens)
 }
 
 func validWire(raw []byte, cfg GuardConfig) bool {
