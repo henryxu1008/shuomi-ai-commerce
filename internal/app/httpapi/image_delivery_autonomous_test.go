@@ -212,7 +212,7 @@ func (q publicImagePlanningTestQuotes) ReadImageGenerationQuote(_ context.Contex
 	return q.quotes[*route], nil
 }
 
-func TestGRSaiPublicImagePlanningKeepsSixOriginalsAndUsesFlareForTheGap(t *testing.T) {
+func TestPublicImagePlanningKeepsSixOriginalsAndUsesFlareForTheGap(t *testing.T) {
 	openAI := imageagent.ImageRouteSelection{BindingID: routeconfig.PlatformProductImageDefaultBinding, RevisionID: "openai-price"}
 	grsai := imageagent.ImageRouteSelection{BindingID: routeconfig.PlatformGRSaiProductImageBinding, RevisionID: "grsai-price"}
 	conn := aicapability.ScopedCommandID("uc-", "grsai-flare-fixture", channelcredential.PlatformOwner, "admin", "flare")
@@ -230,9 +230,12 @@ func TestGRSaiPublicImagePlanningKeepsSixOriginalsAndUsesFlareForTheGap(t *testi
 	ordinary, err := runtime.generationRoute(t.Context(), identity, false)
 	require.NoError(t, err)
 	require.Equal(t, openAI, ordinary, "both generation options are eligible")
-	public, err := runtime.generationRoute(t.Context(), identity, true)
+	grsaiProfile := aicapability.ModelProfile{AdapterKind: aicapability.GRSaiProductVisionAdapter}
+	public, err := runtime.generationRoute(t.Context(), identity, imagePlanningUsesPlatformFlare(grsaiProfile))
 	require.NoError(t, err)
 	require.Equal(t, grsai, public)
+	bailianProfile := aicapability.ModelProfile{AdapterPolicyVersion: aicapability.BailianProductVisionPolicy}
+	require.True(t, imagePlanningUsesPlatformFlare(bailianProfile))
 	choices[0], choices[1] = choices[1], choices[0]
 	reversed, err := runtime.generationRoute(t.Context(), identity, true)
 	require.NoError(t, err)
@@ -254,7 +257,12 @@ func TestGRSaiPublicImagePlanningKeepsSixOriginalsAndUsesFlareForTheGap(t *testi
 	output, err := json.Marshal(wire)
 	require.NoError(t, err)
 	receipt := aiworkbench.ImagePlanningReceipt{Basis: basis, Output: string(output)}
-	plan, err := receipt.DecodePlan(aiworkbench.AutonomousImageExecution{PlatformPlanningDefault: true, PlanningOutputVersion: aicapability.ProductImageEvidenceSchemaVersion})
+	grsaiExecution := aiworkbench.AutonomousImageExecution{PlatformPlanningDefault: true, PlanningOutputVersion: aicapability.ProductImageEvidenceSchemaVersion}
+	require.True(t, grsaiExecution.AllowsPublicPlanningRetry())
+	bailianExecution := grsaiExecution
+	bailianExecution.PlanningAdapterPolicy = aicapability.BailianProductVisionPolicy
+	require.False(t, bailianExecution.AllowsPublicPlanningRetry())
+	plan, err := receipt.DecodePlan(bailianExecution)
 	require.NoError(t, err)
 	require.Len(t, plan.Slots, 7)
 	generated := plan.GenerationSlots()

@@ -38,6 +38,7 @@ type AutonomousImageExecution struct {
 	PriorPlanningTaskID     string                               `json:"priorPlanningTaskId,omitempty"`
 	GenerationKey           string                               `json:"generationKey"`
 	Goals                   []imageagent.ProductImageGoal        `json:"goals"`
+	PlanningAdapterPolicy   string                               `json:"planningAdapterPolicy,omitempty"`
 	PlanningOutputVersion   string                               `json:"planningOutputVersion,omitempty"`
 	ProfileDigest           string                               `json:"profileDigest"`
 	ModeRevision            string                               `json:"modeRevision"`
@@ -67,6 +68,10 @@ func (a AutonomousImageExecution) valid(count int) bool {
 		!agentconfig.ImageDigest(a.ProfileDigest) || a.ExpiresUnix <= 0 {
 		return false
 	}
+	if a.PlanningAdapterPolicy != "" && (a.PlanningAdapterPolicy != aicapability.BailianProductVisionPolicy ||
+		!a.PlatformPlanningDefault || a.PlanningOutputVersion != aicapability.ProductImageEvidenceSchemaVersion) {
+		return false
+	}
 	if a.PlatformPlanningDefault && (a.PlanningOutputVersion == imageagent.ProductImageObservationPlanVersion || a.PriorPlanningTaskID != "" || a.ExistingFill != nil) {
 		return false
 	}
@@ -92,7 +97,7 @@ func (a AutonomousImageExecution) ExpectedPlanningOutputVersion() string {
 }
 
 func (a AutonomousImageExecution) AllowsPublicPlanningRetry() bool {
-	return a.PlatformPlanningDefault && a.ExpectedPlanningOutputVersion() == aicapability.ProductImageEvidenceSchemaVersion &&
+	return a.PlatformPlanningDefault && a.PlanningAdapterPolicy == "" && a.ExpectedPlanningOutputVersion() == aicapability.ProductImageEvidenceSchemaVersion &&
 		a.ExistingFill == nil && a.PriorPlanningTaskID == ""
 }
 

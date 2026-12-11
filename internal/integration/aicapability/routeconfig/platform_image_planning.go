@@ -49,7 +49,7 @@ func (s *PlatformChannels) qualifyProductImagePlanningDefault(ctx context.Contex
 	if err != nil {
 		return d.ModelQualification{}, err
 	}
-	if (reg.Template != credential.OfficialMiniTemplate && reg.Template != credential.GRSaiResponsesTemplate) || reg.OrganizationID != credential.PlatformOwner || reg.ConnectionID != selection.ConnectionID {
+	if (reg.Template != credential.OfficialMiniTemplate && reg.Template != credential.GRSaiResponsesTemplate && reg.Template != credential.BailianResponsesTemplate) || reg.OrganizationID != credential.PlatformOwner || reg.ConnectionID != selection.ConnectionID {
 		return d.ModelQualification{}, d.ErrNeedsConfiguration
 	}
 	scope := d.Scope{OrganizationID: org, Capability: string(aicapability.OperationProductImagePlanning)}
@@ -80,6 +80,27 @@ func (s *PlatformChannels) qualifyProductImagePlanningDefault(ctx context.Contex
 		definition.ConnectionProvider, definition.Manufacturer, definition.Channel = "grsai", "grsai", aicapability.GRSaiPublicProductImagePriceChannel
 		definition.BoundEvidenceVersion = aicapability.GRSaiPublicProductImageAllocationV1
 		definition.Text = &governed.RoutePolicy{Profile: profile, AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest}
+	}
+	if reg.Template == credential.BailianResponsesTemplate {
+		managed := s.Catalog.Managed
+		if managed.Metadata == nil {
+			return d.ModelQualification{}, d.ErrNeedsConfiguration
+		}
+		meta, err := managed.Metadata.Metadata(ctx, credential.PlatformOwner, selection.ConnectionID)
+		if err != nil || meta.OrganizationID != credential.PlatformOwner || meta.ConnectionID != selection.ConnectionID ||
+			meta.Provider != credential.BailianResponsesProvider || meta.Channel != credential.BailianResponsesChannel ||
+			meta.Region != credential.BailianResponsesRegion || !meta.Enabled || !meta.KeyPresent || meta.Reference == "" ||
+			credential.BailianResponsesBaseURL(meta.BaseURL) != meta.BaseURL || meta.BaseURL == "" {
+			return d.ModelQualification{}, d.ErrNeedsConfiguration
+		}
+		profile.ProviderID, profile.ModelID = credential.BailianResponsesProvider, aicapability.BailianProductVisionModel
+		profile.EndpointIdentityDigest = governed.EndpointIdentityDigest(meta.BaseURL)
+		profile.AdapterPolicyVersion, profile.PromptVersion, profile.OutputSchemaVersion = aicapability.BailianProductVisionPolicy,
+			aicapability.GRSaiPublicProductImagePromptVersion, aicapability.ProductImageEvidenceSchemaVersion
+		profile.MaximumPromptTokens, profile.MaximumCompletionTokens = aicapability.BailianProductVisionInputTokens, aicapability.BailianProductVisionOutputTokens
+		definition.ConnectionProvider, definition.Manufacturer = credential.BailianResponsesProvider, "qwen"
+		definition.Region, definition.Channel = credential.BailianResponsesRegion, aicapability.BailianProductVisionChannel
+		definition.Text = &governed.RoutePolicy{Profile: profile, AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest, AdmittedCredentialVersion: meta.Reference}
 	}
 	q, err := s.Catalog.qualifyDefinitions(ctx, org, d.ModelCategoryMultimodal, ref, modelDefinitions{
 		owner: credential.PlatformOwner, publication: revision, label: reg.Name,

@@ -153,6 +153,61 @@ func TestPlatformGRSaiProductImagePlanningSharesNativePriceAndRisk(t *testing.T)
 	require.False(t, stopped.Profile.GRSaiPublicProductImageProfile())
 }
 
+func TestPlatformBailianProductImagePlanningSharesOnePurposeAndConnectionBoundPrice(t *testing.T) {
+	catalog, meta, _ := sharedCatalogImageFixture(t)
+	now := catalog.now()
+	vision := aicapability.OperationProductImagePlanning
+	connection := aicapability.ScopedCommandID("uc-", "product-image-planning-fixture", credential.PlatformOwner, "admin", "bailian")
+	catalog.Catalog, _ = NewCatalog(nil)
+	price := d.PublishedModelPrice{ID: "bailian-vision-price", Provider: "qwen", Model: aicapability.BailianProductVisionModel,
+		PlatformConnectionID: connection, Region: credential.BailianResponsesRegion, ServiceType: "standard-sync",
+		Channel: aicapability.BailianProductVisionChannel, Currency: "CNY", UsageVersion: "openai-text-v1",
+		Rates:     aicapability.OfficialModelRates{InputText: 800000, CachedInputText: 100000, OutputText: 2700000},
+		SourceURL: "https://help.aliyun.com/zh/model-studio/qwen3-8-flash", VerifiedAt: now, EffectiveFrom: now, EffectiveUntil: now.Add(time.Hour)}
+	var err error
+	meta.prices, err = d.FreezePlatformPrices(d.PlatformPricesInput{Prices: []d.PublishedModelPrice{price}}, "published-vision", nil, now)
+	require.NoError(t, err)
+	m := (credential.Metadata{OrganizationID: credential.PlatformOwner, ConnectionID: connection, Provider: credential.BailianResponsesProvider,
+		Region: credential.BailianResponsesRegion, Channel: credential.BailianResponsesChannel,
+		BaseURL: "https://fixture.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", Account: "fixture", Revision: 1, Enabled: true, KeyPresent: true}).WithIdentity()
+	meta.credential = d.Credential{OrganizationID: m.OrganizationID, ConnectionID: m.ConnectionID, Provider: m.Provider,
+		Region: m.Region, Channel: m.Channel, EndpointDigest: m.EndpointDigest, Reference: m.Reference, Enabled: true, KeyPresent: true}
+	credentials := &queryCredentials{row: m}
+	catalog.Managed = &ManagedDefinitions{Metadata: credentials, Registrations: platformImageRegistrations{registration: credential.Registration{
+		OrganizationID: credential.PlatformOwner, ConnectionID: connection, Template: credential.BailianResponsesTemplate, Name: "Platform fixture",
+	}}}
+	repository := &visionPlanningRepository{sharedMetadataFixture: meta, defaultRevision: d.Revision{
+		ID: "platform-vision-revision", Scope: d.PlatformProductImagePlanningDefaultScope(), SchemaVersion: 1,
+		Payload: d.Payload{PlatformProductImagePlanningDefault: &d.PlatformProductImageDefault{
+			Enabled: true, ConnectionID: connection, PriceID: price.ID, DeadlineSeconds: 40,
+		}},
+	}}
+	catalog.Platform = &PlatformChannels{Catalog: catalog, Reader: repository}
+	reader := SharedTextReader{Service: &d.SharedModelService{Repository: repository, Catalog: catalog}}
+	q, err := catalog.QualifyProductImagePlanning(t.Context(), "org")
+	require.NoError(t, err, q.Reason)
+	first, err := reader.ReadPolicy(t.Context(), governed.RouteKey{OrganizationID: "org", Operation: vision})
+	require.NoError(t, err)
+	second, err := reader.ReadPolicy(t.Context(), governed.RouteKey{OrganizationID: "other-enterprise", Operation: vision})
+	require.NoError(t, err)
+	require.True(t, first.Profile.BailianProductVisionProfile())
+	require.True(t, second.Profile.BailianProductVisionProfile())
+	require.Equal(t, credential.PlatformOwner, first.CredentialOwner)
+	require.Equal(t, first.Profile.OfficialTariff, second.Profile.OfficialTariff)
+	require.Equal(t, first.Profile.CredentialVersion, second.Profile.CredentialVersion)
+	require.NotEqual(t, first.Profile.RoutingPolicyVersion, second.Profile.RoutingPolicyVersion)
+	require.Empty(t, first.TextCapacity)
+	require.False(t, governed.ValidRouteProfile(first.Profile, aicapability.OperationAIWorkbenchChatImages))
+
+	meta.prices.Prices[0].PlatformConnectionID = aicapability.ScopedCommandID("uc-", "wrong-connection", credential.PlatformOwner, "admin", "bailian")
+	_, err = catalog.QualifyProductImagePlanning(t.Context(), "org")
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	meta.prices.Prices[0].PlatformConnectionID = connection
+	credentials.row.Reference = "changed-while-qualifying"
+	_, err = catalog.QualifyProductImagePlanning(t.Context(), "org")
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+}
+
 type visionPlanningRepository struct {
 	*sharedMetadataFixture
 	defaultRevision d.Revision

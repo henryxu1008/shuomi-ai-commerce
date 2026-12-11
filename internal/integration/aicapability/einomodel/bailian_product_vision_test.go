@@ -1,0 +1,108 @@
+package einomodel
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/stretchr/testify/require"
+)
+
+func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
+	const endpoint = "https://fixture.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	const body = `{"id":"synthetic-response","object":"chat.completion","model":"qwen3.8-flash","choices":[{"index":0,"message":{"role":"assistant","content":"{\"version\":\"product-image-plan-v2\",\"slots\":[]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3513,"total_tokens":4773,"completion_tokens":1260,"prompt_tokens_details":{"cached_tokens":0,"image_tokens":2178,"text_tokens":1335},"completion_tokens_details":{"text_tokens":1260}}}`
+	in := chatImageExecutionInput(t)
+	in.Operation, in.BusinessTaskID = aicapability.OperationProductImagePlanning, "task"
+	in.Prompt = `{"basis":{"originals":[{"id":"first"},{"id":"second"}],"goals":[{"id":"main"}]}}`
+	in.Profile.ClientName = "platform-planning-test"
+	in.Profile.BillingMode = aicapability.ModelPlatformPoints
+	in.Profile.ConnectionID = aicapability.ScopedCommandID("uc-", "bailian-vision", credential.PlatformOwner, "admin", "fixture")
+	in.Profile.ProviderID, in.Profile.ModelID = "bailian", aicapability.BailianProductVisionModel
+	in.Profile.AdapterPolicyVersion = aicapability.BailianProductVisionPolicy
+	in.Profile.EndpointIdentityDigest = EndpointIdentityDigest(endpoint)
+	in.Profile.MaximumPromptTokens, in.Profile.MaximumCompletionTokens = aicapability.BailianProductVisionInputTokens, aicapability.BailianProductVisionOutputTokens
+	in.Profile.PromptVersion, in.Profile.OutputSchemaVersion = aicapability.GRSaiPublicProductImagePromptVersion, aicapability.ProductImageEvidenceSchemaVersion
+	in.Profile.OfficialTariff.Model, in.Profile.OfficialTariff.Channel = in.Profile.ModelID, aicapability.BailianProductVisionChannel
+	in.Profile.OfficialTariff.Currency, in.Profile.OfficialTariff.CNYMicrosPerCurrencyUnit = "CNY", 1_000_000
+	in.Profile.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: 800000, CachedInputText: 100000, OutputText: 2700000}
+	in.Profile.Currency, in.Profile.CostPricingVersion = "CNY", in.Profile.OfficialTariff.PriceVersion
+	in.Profile.InputMicrosPerMillion, in.Profile.OutputMicrosPerMillion = 800000, 2700000
+	in.TaskBudget = aicapability.TextTaskBudget{Tokens: 32768, ModelCalls: 1, CostMicros: 100000, Currency: "CNY"}
+	in.Budget = aicapability.TextBudgetRequest{AllocationVersion: aicapability.ProductImagePlanningAllocationV1, TokensRemaining: 32768,
+		ModelCallsRemaining: 1, CostMicrosRemaining: 100000, PointsRemaining: 10_000_000}
+	require.True(t, in.Profile.BailianProductVisionProfile(), "%+v", in.Profile)
+	require.True(t, in.TaskBudget.ValidFor(in.Profile))
+	quote, err := aicapability.QuoteText(in)
+	require.NoError(t, err)
+	ledger := &recordingLedger{}
+	sends := 0
+	e := singleImageExecutor(in, ledger, imageFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		sends++
+		require.Equal(t, endpoint+"/chat/completions", r.URL.String())
+		request, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.Contains(t, string(request), `"enable_thinking":false`)
+		require.Contains(t, string(request), `"response_format":{`)
+		require.NotContains(t, string(request), `"detail":"high"`)
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}))
+	e.Resolve = func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+		return QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: in.Profile, Endpoint: endpoint, APIKey: "synthetic-only",
+			TextPurposeSpendLimits: aicapability.TextPurposeSpendLimits{MaximumCostMicros: quote.MaximumCostMicros, MaximumMicropoints: quote.EffectiveBudget.MaximumMicropoints}}, nil
+	}
+	run := func() (TextOutput, error) {
+		return e.GenerateWithGates(t.Context(), in, quote, func(output string) error {
+			require.Contains(t, output, aicapability.ProductImageEvidenceSchemaVersion)
+			return nil
+		}, func(context.Context) error { return nil }, func(context.Context) (func(), error) { return func() {}, nil })
+	}
+	_, err = run()
+	require.NoError(t, err)
+	require.Equal(t, 1, sends)
+	require.Len(t, ledger.records, 2)
+	result := ledger.records[1]
+	require.Equal(t, "synthetic-response", result.ProviderRequestID)
+	require.EqualValues(t, 3513, result.BillableUsage.InputText)
+	actual, err := result.OfficialTariff.SettlementMicropoints(*result.BillableUsage)
+	require.NoError(t, err)
+	expected, err := in.Profile.OfficialTariff.ReserveTextMicropoints(3513, 1260)
+	require.NoError(t, err)
+	require.Equal(t, expected, actual)
+	require.Less(t, actual, quote.EffectiveBudget.MaximumMicropoints)
+	_, err = run()
+	require.ErrorIs(t, err, ErrOutcomeUnknown)
+	require.Equal(t, 1, sends)
+}
+
+func TestBailianPlanningUsageRequiresCompleteNativeCounters(t *testing.T) {
+	const response = `{"id":"synthetic-response","model":"qwen3.8-flash","choices":[{"index":0}],"usage":{"prompt_tokens":3513,"total_tokens":4773,"completion_tokens":1260,"prompt_tokens_details":{"cached_tokens":0,"image_tokens":2178,"text_tokens":1335},"completion_tokens_details":{"text_tokens":1260}}}`
+	usage, id := observeBailianPlanningUsage([]byte(response))
+	if !usage.Known || id != "synthetic-response" || usage.BillableUsage == nil || usage.BillableUsage.InputText != 3513 || usage.BillableUsage.OutputText != 1260 {
+		t.Fatalf("native usage not observed: %+v, %q", usage, id)
+	}
+	cached, _ := observeBailianPlanningUsage([]byte(strings.Replace(response, `"cached_tokens":0`, `"cached_tokens":2432`, 1)))
+	if !cached.Known || cached.BillableUsage == nil || cached.BillableUsage.CachedInputText != 2432 {
+		t.Fatalf("cached count not retained: %+v", cached)
+	}
+	for _, tc := range []struct{ name, old, new string }{
+		{"wrong model", "qwen3.8-flash", "qwen4-max"},
+		{"image count contradicts total", `"image_tokens":2178`, `"image_tokens":2179`},
+		{"duplicate tokens", `"image_tokens":2178`, `"image_tokens":2178,"image_tokens":2178`},
+		{"cache omitted", `"cached_tokens":0,`, ""},
+		{"cache exceeds input", `"cached_tokens":0`, `"cached_tokens":3514`},
+		{"unknown price dimensions", `"text_tokens":1260`, `"text_tokens":1260,"audio_tokens":1`},
+		{"missing request identity", `"id":"synthetic-response",`, ""},
+		{"multiple choices", `[{"index":0}]`, `[{"index":0},{"index":1}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			usage, _ := observeBailianPlanningUsage([]byte(strings.Replace(response, tc.old, tc.new, 1)))
+			if usage.Known || usage.BillableUsage != nil {
+				t.Fatalf("untrusted usage admitted: %+v", usage)
+			}
+		})
+	}
+}
