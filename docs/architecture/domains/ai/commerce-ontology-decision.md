@@ -76,3 +76,10 @@ B. 以原正常分类入口和既有测试，对照现有生成路由及官方 S
 - [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions)：当前 gpt-6-luna，POST /v1/decisions，三类问题及概率/置信信息；官方价目仅参考，不是本系统发布价。
 - [OpenAI Go SDK](https://github.com/openai/openai-go)：正式组件版本待锁定验证。
 - [Foundry Ontologies](https://www.palantir.com/docs/foundry/ontologies)、[Object types](https://www.palantir.com/docs/foundry/object-link-types/object-types-overview)、[Action types](https://www.palantir.com/docs/foundry/action-types/overview)：业务对象、关系与受控动作的设计参考，不是本项目运行依赖。
+
+## 第五轮：SDK 证据收敛与 A 独立评审候选（2026-12-12）
+
+- B 的 SDK 离线 POC 已完成：[不可合并的 Spike #1992](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1992) HEAD `9e358c1c816e411c2e93e5898f57ca72c5a9e46c`，[CI 48818688719 / Architecture Contract Guards](https://github.com/henryxu1008/shuomi-ai-commerce/actions/runs/48818688719/job/150101504071) 成功。日志证明 checkout 为该 HEAD 与主线 `936cde6fb51e6144d61bcf33296666a7ba4d7cce` 的合并检出、Go 1.26.0、`go test ./tests/... -count=1` 成功（107.496s）。原测试入口 `TestIssue1987OfflineDecisionsSDKSpike` 无 skip，调用独立模块 `go test -mod=mod -count=1 -v ./...`，任何非零退出即失败。由此证明 SDK v3.73.0 四个合成用例（choice、missing_usage、refusal、429 无重试）通过；父测试非 verbose，日志未单独输出子用例行。无实际供应商请求、真实凭据、扣费或业务路由/账本验证。该 Spike 不得合并，不再重复运行以获取同类证据。前述 NOT_RUN 为历史记录。
+- B 保留 NOT_IMPLEMENTATION_READY：SDK 协议可用不等于生产准入。原 cache-write、零输出费率、无强制输出上界、主模块依赖影响及可计量/恢复接缝仍需解决。不因 SDK 成功自动启用模型或新风险合同。
+- A 的第一交付具体定位为原「核对商品刊登」卡片在绑定商品后、尚未 transfer 或已有历史草稿时，能明确看到所选商品/版本、当前核对状态及原下一步。源码 `readMessageListing` 已读取当前 item/shop/version 但丢弃 item；UI bound 分支先显示店铺，未有 Source 时只提供确认资料来源，缺少绑定商品的明确展示。候选在原 read model 补所缺语义：已授权的原绑定引用、绑定版本及当前有效版本的关系、可证实的商品展示字段；无准确版本的标题证据则不填标题，不把 Collection 缓存标题冒充指定版本内容。以原 stages/receipt/权限约束解释下一步和未核实，不另造动作枚举或保存流程；原目标/价格/素材继续由各 owner 读取，当前无证据不得宣告缺失或就绪。stale 时不得把当前版本数据标为历史版本，已选原回执仍按原规则读取。既有 GET 远端回查行为保持，语义投影本身不得新增远端调用、模型调用或写入。只在原 Workbench 卡片消费，不建通用本体服务。
+- A 单独申请 Architecture Review：依据上述范围及原 #1842 验收，用不同商品、stale/撤权、已有草稿、无 Source 验证绑定关系与结果，确认原权限和实际副作用均未改变。A 仍为 DESIGN_CANDIDATE / NOT_IMPLEMENTATION_READY，独立 Reviewer 须明确给出结论及适用设计 HEAD；B 不阻塞 A 的评审，不随 A 自动准入。此次仅设计收敛，不授权生产实现、合并或部署。
