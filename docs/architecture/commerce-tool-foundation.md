@@ -27,6 +27,12 @@
 - 结果可由原生模型在最终轮返回原业务候选表示或明确缺项；原领域 Validator/Review 继续验证商品版本、来源及字段。保留现有最终结构化业务结果，不要求模型为原生工具选择再返回 Action JSON；不为迁移重做全部商品候选 Schema。原 Store 持 run/claim/CAS/checkpoint，原授权反馈与冻结版本的执行语义不改。正式替换前核对原生消息及调用关联的持久/恢复边界、同键/未知结果不重发；不得建立第二执行器或新的事实库，不恢复 Compose。若确需改变冻结合同，由授权设计者以最小增量明确，不先创建新版本或长期双运行。
 - #1783 的派生历史/原生中间件后续直接消费同一真实受治理消息接缝；不能将 SDK 内部消息缩减当成实际模型输入减少。本片不引入付费摘要、自动重试、ToolSearch、多 Agent 或新工具权限。
 
+**首切片的正常入口和恢复核对。** [现有普通 Chat 平台模型夹具](../../internal/app/httpapi/product_agent_integration_test.go)可复用登录、商品与 Review 装配；[已有补读夹具](../../internal/app/httpapi/product_script_integration_test.go)的 `qwen_independent_source` 用例证明原来源 reader 可补读，实际经过脚本路径和旧 Action 协议。两者分别提供业务入口与来源授权的可复用证据。首切片用同一正常 Chat 请求的资料充分／确需补读两组输入补上组合证据；只选择当前权限允许、原模型用途可核验的路线，不给固定单次或原本禁动态工具入口放权。保留确定性的规范事实预读，旧脚本场景无需迁入首切片。
+
+原 [ADK Runner 和 checkpoint](../../internal/integration/agent/eino/adk.go) 及原 Run 存储负责有效中断的恢复。真实消息和工具结果进入该受授权的 Run 边界，不保存在 Resource 或 Invocation 账本内；[Invocation](../../internal/aicapability/store/gorm_invocation_recorder.go)只记录摘要、可信用量和诊断。恢复已有完整 checkpoint 时继续其下一步，沿原 Run 步骤和调用身份核对权限及幂等；若供应商已发送而模型回复未进入可恢复状态，只回查和结算原 Invocation，不能从摘要重建工具调用或重新发送。测试区分同键读取原结果、原生中断恢复与发送后凭据不足三种情况。
+
+**#1783 真实上下文接缝。** [SDK fixture](../../internal/integration/aicapability/einomodel/native_context_reduction_test.go) 在 [CI 48827056855](https://github.com/henryxu1008/shuomi-ai-commerce/actions/runs/48827056855) 已验证原生 Reduction 在合成空间不足时删减可舍弃的旧诊断，实际请求保留必要 SKU、近期工具结果和用户目标，没有额外模型调用。正常入口须用已核验模型容量、该次实际消息、工具定义、必要输出空间及其他模型输入判定是否超限。空间足够时发送完整上下文；确有需要时只让原生 Reduction 清理可丢弃的派生信息。用户目标、约束、商品事实及仍被结果引用的证据不得进入可丢弃范围，必要信息本身超限时沿原容量错误路径处理。最终发送身份绑定缩减后的同一组消息和工具定义，再由原发送门核对该组报文；不重新用旧 `State.ModelInput` 覆盖中间件输出。不引入摘要模型、文件存储或第二上下文 owner。
+
 **最小离线验收及退出。** 使用原正常入口、隔离 PostgreSQL、实际 Eino 组件与供应商协议 transport fixture（不是只测手工合成 SDK ToolCall）：同一业务目标分别验证资料充分（零额外选工具调用、直接待审）及确需补读（真实 wire tools、assistant tool_calls、原生调度、准确一次只读审计、tool result 回到真实 wire、有效待审标题）。同时证明允许范围外工具/参数、撤权、账户停止接纳、未决调用及重复/不明结果不会越权或重发；校验可信消息、工具定义及发送身份一致，实际用量结算、完整业务证据和原人工采用合同；新请求不得产生预留/释放/资金占用记录。比较实际调用数、业务质量、可信实际用量及适用费用，不将低 token 作为唯一成功条件。优先复用原 HTTP/ADK/Registry/账本回归。评审以可运行证据核对原生复用及重复实现实际减少；达到适用设计准入后才正式实施，验证通过后撤除被替代的新请求自定义工具选择路径，未获准不得合并生产行为或扩大执行范围。既有无工具业务保持直接路径，不阻塞商品内容及刊登独立交付。
 
 本候选不授权真实模型付费、平台写入、部署、合并、关闭 Issue 或修改 AGENTS.md。
