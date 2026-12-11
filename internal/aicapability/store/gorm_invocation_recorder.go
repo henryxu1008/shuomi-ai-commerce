@@ -476,7 +476,10 @@ func validateUsage(record aicapability.InvocationRecord) error {
 			switch record.Outcome {
 			case aicapability.InvocationDispatched:
 			case aicapability.InvocationFailed:
-				if !record.NotSent() {
+				if !record.NotSent() || record.ErrorCode != "rejected_before_dispatch" || !record.UsageKnown ||
+					record.ProviderRequestID != "" || record.UpstreamJobID != "" || record.OutputHash != "" ||
+					record.BillableUsage != nil || record.PromptTokens != 0 || record.CompletionTokens != 0 ||
+					record.TotalTokens != 0 || record.EstimatedCostMicros != 0 || record.FinishedAt.Before(record.StartedAt) {
 					return aicapability.ErrInvalidInvocationUsage
 				}
 			case aicapability.InvocationSucceeded, aicapability.InvocationUsageObservedFailed:

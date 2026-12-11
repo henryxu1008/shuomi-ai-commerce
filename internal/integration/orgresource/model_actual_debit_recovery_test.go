@@ -172,6 +172,12 @@ func TestDirectModelSettlementRecoversOriginalReceiptPostgres(t *testing.T) {
 	unknown := dispatch
 	unknown.Outcome, unknown.FinishedAt = aicapability.InvocationSucceeded, late.FinishedAt
 	require.Error(t, recorder.RecordInvocation(ctx, unknown))
+	inconsistent := unknown
+	inconsistent.Outcome, inconsistent.ErrorCode = aicapability.InvocationFailed, "rejected_before_dispatch"
+	inconsistent.ProviderRequestID = "synthetic-provider-receipt"
+	require.Error(t, recorder.RecordInvocation(ctx, inconsistent))
+	inconsistent.UsageKnown = true
+	require.Error(t, recorder.RecordInvocation(ctx, inconsistent))
 	persisted, err := recorder.ReadModelInvocation(ctx, late.TenantID, late.InvocationID)
 	require.NoError(t, err)
 	require.Equal(t, aicapability.InvocationDispatched, persisted.Outcome)
@@ -203,5 +209,17 @@ func TestDirectModelSettlementRecoversOriginalReceiptPostgres(t *testing.T) {
 	require.NoError(t, recorder.RecordInvocation(ctx, zero))
 	require.NoError(t, db.Take(&bucket).Error)
 	require.EqualValues(t, 40, bucket.Consumed)
+
+	rejected := aicapability.InvocationDispatchIdentity(late)
+	rejected.InvocationID, rejected.InputHash = "direct-not-sent", "input-direct-not-sent"
+	ok, err = recorder.ClaimInvocation(ctx, rejected)
+	require.NoError(t, err)
+	require.True(t, ok)
+	rejected.Outcome, rejected.ErrorCode = aicapability.InvocationFailed, "rejected_before_dispatch"
+	rejected.UsageKnown, rejected.FinishedAt = true, late.FinishedAt
+	require.NoError(t, recorder.RecordInvocation(ctx, rejected))
+	recovered, err = repo.RecoverDue(ctx)
+	require.NoError(t, err)
+	require.Zero(t, recovered)
 
 }
