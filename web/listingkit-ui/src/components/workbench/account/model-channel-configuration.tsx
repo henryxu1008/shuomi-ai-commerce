@@ -182,6 +182,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const planningImages=imageUse==="planning";
  const grsaiImages=!planningImages&&imageProvider==="grsai";
  const imageProviderName=grsaiImages?"GRSai":"OpenAI";
+ const imageChannelTitle=planningImages?"多图判断渠道":`${imageProviderName} 渠道`;
  const imageRoot=planningImages?"/platform-product-image-planning-default":grsaiImages?"/platform-product-image-grsai":"/platform-product-image-default";
  const imageDefault=useQuery({queryKey:["model-services",scope,imageRoot],queryFn:({signal})=>modelRouteRequest(scope,imageRoot,currentPlatformProductImageDefault,{signal}),enabled:!!list.data&&!!onManageImagePrices,retry:false,gcTime:0});
  const [imageEdit,setImageEdit]=useState<{operation:"publish"|"disable";revision:string;at:number}>();
@@ -324,18 +325,23 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const officialChannels=list.data.channels.filter(({connection})=>grsaiImages
   ?connection.channel==="grsai-platform-product-image"&&connection.registration?.template==="platform-grsai-product-image-v1"
   :connection.channel==="openai-direct"&&connection.registration?.template==="openai-mini-v1"||
-    planningImages&&connection.channel==="grsai-responses"&&connection.registration?.template==="grsai-responses-v1");
+    planningImages&&(connection.channel==="grsai-responses"&&connection.registration?.template==="grsai-responses-v1"||
+     connection.channel==="bailian-responses"&&connection.registration?.template==="bailian-responses-v1"));
  const imageChannels=officialChannels.map(item=>item.connection).filter(channel=>channel.enabled&&channel.keyPresent);
  const imagePriceTime=imageEdit?.at??price.dataUpdatedAt;
  const imagePrices=(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
   (planningImages
-   ?item.region==="global"&&item.serviceType==="standard-sync"&&(
+   ?item.serviceType==="standard-sync"&&(
+     item.region==="cn-beijing"&&item.provider==="qwen"&&item.channel==="bailian-product-vision"&&item.model==="qwen3.8-flash"&&
+      item.currency==="CNY"&&item.usageVersion==="openai-text-v1"&&
+      imageChannels.some(channel=>channel.channel==="bailian-responses"&&channel.connectionId===item.platformConnectionId)||
+     item.region==="global"&&(
      item.provider==="openai"&&item.channel==="openai-direct"&&item.model==="gpt-5.4-mini-2026-03-17"&&
       item.currency==="USD"&&item.usageVersion==="openai-text-v1"&&
       (!item.platformConnectionId||imageChannels.some(channel=>channel.connectionId===item.platformConnectionId))||
      item.provider==="grsai"&&item.channel==="grsai-gemini-product-vision"&&item.model==="gemini-3.8-flash"&&
       item.currency==="CNY"&&item.usageVersion==="reference-text-totals-v1"&&
-      imageChannels.some(channel=>channel.channel==="grsai-responses"&&channel.connectionId===item.platformConnectionId))
+      imageChannels.some(channel=>channel.channel==="grsai-responses"&&channel.connectionId===item.platformConnectionId)))
    :grsaiImages
    ?item.provider==="grsai"&&item.channel==="grsai-platform-product-image"&&item.model==="gpt-image-2.5-flare"&&
     item.serviceType==="image-async"&&item.usageVersion==="grsai-images-count-v1"&&imageChannels.some(channel=>channel.connectionId===item.platformConnectionId)
@@ -360,11 +366,13 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      <option value="openai">OpenAI</option><option value="grsai">GRSai</option>
     </select>
    </label>}
-   <section className={styles.editorRecord} aria-label={`${imageProviderName} 渠道`}>
-    <h3>{imageProviderName} 渠道</h3>
-    <p>{imageChannels.length>0?`已保存 ${imageProviderName} Key。`:`请录入平台用于商品生图的 ${imageProviderName} Key。`}</p>
+   <section className={styles.editorRecord} aria-label={imageChannelTitle}>
+    <h3>{imageChannelTitle}</h3>
+    <p>{planningImages
+     ?imageChannels.length>0?"已保存可用的多图判断渠道。":"请录入平台用于判断原图和缺图的渠道 Key。"
+     :imageChannels.length>0?`已保存 ${imageProviderName} Key。`:`请录入平台用于商品生图的 ${imageProviderName} Key。`}</p>
     {list.data.canWrite&&<div className={styles.actions}>
-     <Button variant={imageChannels.length>0?"outline":"default"} disabled={blocked} onClick={openCreate}>录入 {imageProviderName} Key</Button>
+     <Button variant={imageChannels.length>0?"outline":"default"} disabled={blocked} onClick={openCreate}>{planningImages?"录入渠道 Key":`录入 ${imageProviderName} Key`}</Button>
      {officialChannels.length>0&&<details className={styles.help}>
       <summary>更新已有渠道的 Key</summary>
       <div className={styles.actions}>
@@ -489,7 +497,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       <option value="">请选择参考价</option>{imagePrices.map(row=><option key={row.id} value={row.id}>{row.id} · {row.currency}</option>)}
      </select></label>
      <label className={styles.field}>{planningImages?"多图判断最长等待时间（秒）":"每张图最长等待时间（秒）"}<input type="number" name="timeout" required min="1" max={planningImages?120:300} defaultValue={imageConfig?.enabled?imageConfig.deadlineSeconds:planningImages?40:undefined}/></label>
-     {imageChannels.length===0&&<p>请先保存可用的 {imageProviderName} 渠道。</p>}
+     {imageChannels.length===0&&<p>请先保存可用的{imageChannelTitle}。</p>}
      {imagePrices.length===0&&<p>请先在参考价格与汇率区发布该图片模型的参考价。</p>}
     </>:<p>撤下后，各企业将无法使用这个模型提交新任务，原任务仍可查看。</p>}
     {imageRevision!==imageEdit.revision&&<p role="status">配置已更新，请关闭后重新读取。</p>}
@@ -497,7 +505,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     <Button disabled={blocked||imageRevision!==imageEdit.revision||imageEdit.operation==="publish"&&!canPublishImage} type="submit">{imageEdit.operation==="publish"?(grsaiImages?"发布 GRSai 可选模型":"发布默认模型"):"确认撤下"}</Button>
    </form>
   </AccountDialog>}
-  {editor&&<AccountDialog title={{create:onManageImagePrices?`录入 ${imageProviderName} Key`:"添加平台渠道",publish:"设置开放企业与价目",
+  {editor&&<AccountDialog title={{create:onManageImagePrices?planningImages?"录入多图判断渠道 Key":`录入 ${imageProviderName} Key`:"添加平台渠道",publish:"设置开放企业与价目",
     "text-model":editingText?"设置文本型号":"添加文本型号","link-price":"关联参考价",organizations:"确认开放范围",rotate:"保存新 Key",disable:"停用平台渠道"}[editor]} onClose={()=>setEditor(undefined)}>
    <form className={styles.form} onSubmit={event=>{
     event.preventDefault();
@@ -534,12 +542,13 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     if(keyInput)keyInput.value="";
    }}>
     {editor==="create"&&<>
-     <label className={styles.field}>渠道名称<input name="name" required maxLength={128} defaultValue={onManageImagePrices?"商品生图":undefined}/></label>
-     {!onManageImagePrices&&<label className={styles.field}>提供方<select value={template} onChange={event=>setTemplate(event.target.value)}>
-      <option value="openai-mini-v1">OpenAI 官方</option><option value="openai-compatible-mini-v1">OpenAI-compatible</option>
-      {list.data.openAIResponsesRegistration&&<option value="openai-responses-v1">OpenAI 官方文本（gpt-6.2-sol）</option>}
-      {list.data.grsaiResponsesRegistration&&<option value="grsai-responses-v1">GRSai 文本</option>}
-      {list.data.bailianResponsesRegistration&&<option value="bailian-responses-v1">阿里云百炼文本（Qwen4-Max）</option>}
+     <label className={styles.field}>渠道名称<input name="name" required maxLength={128} defaultValue={onManageImagePrices&&!planningImages?"商品生图":undefined}/></label>
+     {(!onManageImagePrices||planningImages)&&<label className={styles.field}>提供方<select value={template} onChange={event=>setTemplate(event.target.value)}>
+      <option value="openai-mini-v1">OpenAI 官方</option>
+      {!planningImages&&<option value="openai-compatible-mini-v1">OpenAI-compatible</option>}
+      {!planningImages&&list.data.openAIResponsesRegistration&&<option value="openai-responses-v1">OpenAI 官方文本（gpt-6.2-sol）</option>}
+      {list.data.grsaiResponsesRegistration&&<option value="grsai-responses-v1">{planningImages?"GRSai":"GRSai 文本"}</option>}
+      {list.data.bailianResponsesRegistration&&<option value="bailian-responses-v1">{planningImages?"阿里云百炼":"阿里云百炼文本（Qwen4-Max）"}</option>}
      </select></label>}
      {template==="bailian-responses-v1"?<label className={styles.field}>北京业务空间地址
       <input key={template} name="baseUrl" required type="url" placeholder="https://workspace.cn-beijing.maas.aliyuncs.com"/>

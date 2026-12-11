@@ -185,6 +185,8 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 	bailianResponses := first.Text != nil && governed.IsBailianBusinessResponsesPolicy(first.Text.Profile.AdapterPolicyVersion)
 	grsaiVision := first.Text != nil && first.Text.Profile.AdapterPolicyVersion == aicapability.GRSaiPublicProductImageAdapterPolicy &&
 		ref.ID == d.PlatformProductImagePlanningDefaultBinding && resolved.owner == credential.PlatformOwner
+	bailianVision := first.Text != nil && first.Text.Profile.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy &&
+		ref.ID == d.PlatformProductImagePlanningDefaultBinding && resolved.owner == credential.PlatformOwner
 	usageOnly := resolved.billingMode == aicapability.ModelUsageOnly
 	now := c.now()
 	var price aicapability.OfficialModelTariff
@@ -219,7 +221,8 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				officialResponses && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "USD" ||
 					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) ||
 				(bailianResponses || grsaiVision) && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "CNY" ||
-					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) {
+					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) ||
+				bailianVision && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "CNY" || entry.UsageVersion != "openai-text-v1") {
 				continue
 			}
 			if entry.ID != first.PriceID || entry.Model != priceModel || entry.Channel != q.Channel || now.Before(entry.EffectiveFrom) || !now.Before(entry.EffectiveUntil) {
@@ -427,7 +430,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				return q, nil
 			}
 			if aicapability.MultiImageTextOperation(operation) &&
-				(!grsaiVision && !p.CNYRatesCoverUSDTariff() || def.MaximumMicropoints <= 0) {
+				(!grsaiVision && !bailianVision && !p.CNYRatesCoverUSDTariff() || def.MaximumMicropoints <= 0) {
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
 			}

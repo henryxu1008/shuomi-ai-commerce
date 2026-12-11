@@ -72,95 +72,33 @@ func (v grsaiObservationVocabulary) responseSchema() any {
 			"maxItems": len(v.SourceIDs), "items": item}}}
 }
 
-type grsaiVisionContractShape struct {
+type productVisionContractShape struct {
 	sources []string
 	schema  any
 }
 
-func grsaiVisionContract(request *chatImageRequest, policy string) (grsaiVisionContractShape, bool) {
-	empty := grsaiVisionContractShape{}
+func grsaiVisionContract(request *chatImageRequest, policy string) (productVisionContractShape, bool) {
+	empty := productVisionContractShape{}
 	if policy != aicapability.GRSaiPublicProductImageAdapterPolicy {
 		v, ok := grsaiVisionVocabulary(request)
 		if !ok {
 			return empty, false
 		}
-		return grsaiVisionContractShape{sources: v.SourceIDs, schema: v.responseSchema()}, true
+		return productVisionContractShape{sources: v.SourceIDs, schema: v.responseSchema()}, true
 	}
+	if request == nil || !aicapability.ValidGRSaiProductVisionImages(request.Images) {
+		return empty, false
+	}
+	return productVisionContract(request)
+}
+
+func productVisionContract(request *chatImageRequest) (productVisionContractShape, bool) {
 	if request == nil || request.Operation != aicapability.OperationProductImagePlanning ||
-		request.System == "" || !aicapability.ValidGRSaiProductVisionImages(request.Images) {
-		return empty, false
+		request.System == "" || !aicapability.ValidMultiImageInput(request.Operation, request.Images) {
+		return productVisionContractShape{}, false
 	}
-	var prompt struct {
-		Basis struct {
-			Originals []struct{ ID string } `json:"originals"`
-			Goals     []struct {
-				ID                  string
-				VisibleRequirements map[string]struct{ Allowed []string } `json:"visibleRequirements"`
-			} `json:"goals"`
-		} `json:"basis"`
-	}
-	if err := json.Unmarshal([]byte(request.Prompt), &prompt); err != nil ||
-		len(prompt.Basis.Originals) != len(request.Images) || len(prompt.Basis.Goals) == 0 {
-		return empty, false
-	}
-	sources := make([]string, 0, len(prompt.Basis.Originals))
-	for _, original := range prompt.Basis.Originals {
-		if original.ID == "" || slices.Contains(sources, original.ID) {
-			return empty, false
-		}
-		sources = append(sources, original.ID)
-	}
-	goals := make([]string, 0, len(prompt.Basis.Goals))
-	observedValues := make(map[string][]string)
-	for _, goal := range prompt.Basis.Goals {
-		if goal.ID == "" || slices.Contains(goals, goal.ID) {
-			return empty, false
-		}
-		goals = append(goals, goal.ID)
-		for name, requirement := range goal.VisibleRequirements {
-			values := append(observedValues[name], "unknown")
-			values = append(values, requirement.Allowed...)
-			slices.Sort(values)
-			observedValues[name] = slices.Compact(values)
-		}
-	}
-	observed := make(map[string]any, len(observedValues))
-	for name, values := range observedValues {
-		observed[name] = grsaiStringSchema(values...)
-	}
-	source := grsaiStringSchema(sources...)
-	fields := map[string]any{"sourceId": source, "fit": grsaiStringSchema("reuse", "pad", "unsuitable")}
-	if len(observed) != 0 {
-		fields["observed"] = grsaiObjectSchema(observed)
-	}
-	coverage := grsaiObjectSchema(fields, "sourceId", "fit")
-	slot := grsaiObjectSchema(map[string]any{
-		"goalId": grsaiStringSchema(goals...), "action": grsaiStringSchema("reuse", "pad", "check", "generate"),
-		"group": grsaiStringSchema("carousel", "detail"), "purpose": grsaiStringSchema(),
-		"sourceId": source, "references": map[string]any{"type": "array", "items": source},
-		"coverage":    map[string]any{"type": "array", "items": coverage},
-		"composition": grsaiStringSchema(), "reason": grsaiStringSchema(),
-	}, "goalId", "action")
-	return grsaiVisionContractShape{sources: sources, schema: grsaiObjectSchema(map[string]any{
-		"version": grsaiStringSchema(aicapability.ProductImageEvidenceSchemaVersion),
-		"slots":   map[string]any{"type": "array", "items": slot, "minItems": len(goals), "maxItems": len(goals)},
-	}, "version", "slots")}, true
-}
-
-func grsaiStringSchema(values ...string) map[string]any {
-	schema := map[string]any{"type": "string"}
-	if len(values) != 0 {
-		schema["enum"] = values
-	}
-	return schema
-}
-
-func grsaiObjectSchema(properties map[string]any, required ...string) map[string]any {
-	schema := map[string]any{"type": "object", "additionalProperties": false, "properties": properties}
-	if len(required) != 0 {
-		schema["required"] = required
-	}
-	return schema
+	sources, schema, ok := aicapability.ProductImageEvidenceSchema(request.Prompt, len(request.Images))
+	return productVisionContractShape{sources: sources, schema: schema}, ok
 }
 
 func validGRSaiProductVisionWire(raw []byte, cfg GuardConfig) bool {

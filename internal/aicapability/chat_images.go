@@ -21,6 +21,15 @@ const (
 )
 
 const (
+	BailianProductVisionModel         = "qwen3.8-flash"
+	BailianProductVisionPolicy        = "bailian-product-vision-v1"
+	BailianProductVisionChannel       = "bailian-product-vision"
+	BailianProductVisionInputTokens   = 65536
+	BailianProductVisionOutputTokens  = 2048
+	MaximumBailianPlanningFormatBytes = 16 << 10
+)
+
+const (
 	ProductImageEvidenceSchemaVersion    = "product-image-plan-v2"
 	GRSaiPublicProductImageAllocationV1  = "grsai-public-product-image-vision-allocation-v1"
 	GRSaiPublicProductImagePromptVersion = "product-image-evidence-planning-v2"
@@ -86,7 +95,30 @@ func (p ModelProfile) ProductImagePlanningProfileShape() bool {
 }
 
 func (p ModelProfile) SupportsProductImagePlanningAllocation() bool {
-	return p.ProductImagePlanningProfileShape() && ChatImageProfile(p) && p.CNYRatesCoverUSDTariff()
+	return p.BailianProductVisionProfile() ||
+		p.ProductImagePlanningProfileShape() && ChatImageProfile(p) && p.CNYRatesCoverUSDTariff()
+}
+
+func (p ModelProfile) BailianProductVisionShape() bool {
+	return p.AdapterPolicyVersion == BailianProductVisionPolicy && p.AdapterKind == "openai-compatible" &&
+		p.ProviderID == "bailian" && p.ModelID == BailianProductVisionModel &&
+		p.BillingMode == ModelPlatformPoints && p.UsageMappingVersion == "openai-text-v1" &&
+		p.PromptVersion == GRSaiPublicProductImagePromptVersion && p.OutputSchemaVersion == ProductImageEvidenceSchemaVersion &&
+		p.MaximumPromptTokens == BailianProductVisionInputTokens && p.MaximumCompletionTokens == BailianProductVisionOutputTokens &&
+		p.MaximumInputBytes == MaximumChatImageWire && p.ImagePromptTokenEstimate == 0 && p.ValidateShape() == nil
+}
+
+func (p ModelProfile) BailianProductVisionProfile() bool {
+	t := p.OfficialTariff
+	return p.BailianProductVisionShape() && p.Validate() == nil && t.Model == p.ModelID && t.WireModel == "" &&
+		t.Channel == BailianProductVisionChannel && t.UsageVersion == "openai-text-v1" &&
+		t.Currency == "CNY" && t.CNYMicrosPerCurrencyUnit == 1_000_000 && p.Currency == "CNY" && p.CostPricingVersion == t.PriceVersion &&
+		ValidBailianProductVisionRates(t.Rates) && p.InputMicrosPerMillion == t.Rates.InputText && p.OutputMicrosPerMillion == t.Rates.OutputText
+}
+
+func ValidBailianProductVisionRates(r OfficialModelRates) bool {
+	return r.InputText > 0 && r.CachedInputText > 0 && r.CachedInputText <= r.InputText && r.OutputText > 0 &&
+		r.InputImage == 0 && r.CachedInputImage == 0 && r.OutputImage == 0 && r.OutputImagePerItem == 0
 }
 
 func MultiImageAllocation(version string) bool {

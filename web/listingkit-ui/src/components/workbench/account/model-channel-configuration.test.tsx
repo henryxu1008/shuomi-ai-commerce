@@ -307,14 +307,14 @@ it("explains a server refusal on the dedicated setup page", async () => {
  client.clear();
 });
 
-it.each(["generation","planning","grsai-planning"] as const)("reads the original publication receipt for %s", async (purpose) => {
- const grsai=purpose==="grsai-planning",planning=purpose!=="generation";
+it.each(["generation","planning","grsai-planning","bailian-planning"] as const)("reads the original publication receipt for %s", async (purpose) => {
+ const grsai=purpose==="grsai-planning",bailian=purpose==="bailian-planning",planning=purpose!=="generation";
  const root=planning?"/platform-product-image-planning-default":"/platform-product-image-default";
  const client=prepare(),user=userEvent.setup();
  const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
- const registration={organizationId,connectionId,template:grsai?"grsai-responses-v1":"openai-mini-v1",name:grsai?"GRSai 文本":"商品生图",revision:"1"};
- const connection={organizationId,connectionId,provider:grsai?"grsai":"openai",channel:grsai?"grsai-responses":"openai-direct",region:"global",
-  account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:grsai?"https://grsaiapi.com/v1":"https://api.openai.com/v1"};
+ const registration={organizationId,connectionId,template:bailian?"bailian-responses-v1":grsai?"grsai-responses-v1":"openai-mini-v1",name:bailian?"百炼":grsai?"GRSai 文本":"商品生图",revision:"1"};
+ const connection={organizationId,connectionId,provider:bailian?"bailian":grsai?"grsai":"openai",channel:bailian?"bailian-responses":grsai?"grsai-responses":"openai-direct",region:bailian?"cn-beijing":"global",
+  account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:bailian?"https://fixture.cn-beijing.maas.aliyuncs.com/compatible-mode/v1":grsai?"https://grsaiapi.com/v1":"https://api.openai.com/v1"};
  const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
  const image={width:1024,height:1024,quality:"auto",referenceEstimate:{inputTokens:1000,outputTokens:1000,operationScope:"product-image-effects-v1",
   size:"1024x1024",quality:"auto",allowAutoSize:true,maximumPromptBytes:4096,maximumReferenceImages:1,maximumReferenceBytes:8_000_000,maximumReferencePixels:4_000_000}};
@@ -325,9 +325,13 @@ it.each(["generation","planning","grsai-planning"] as const)("reads the original
   channel:"grsai-gemini-product-vision",currency:"CNY",platformConnectionId:connectionId,serviceType:"standard-sync",
   sourceUrl:"https://grsai.ai/models",usageVersion:"reference-text-totals-v1",
   rates:{...prices[0].rates,inputText:600000,outputText:3500000,inputImage:0,outputImage:0}});
+ else if(bailian)prices.push({...prices[0],image:undefined,id:"qwen-vision",model:"qwen3.8-flash",provider:"qwen",
+  channel:"bailian-product-vision",region:"cn-beijing",currency:"CNY",platformConnectionId:connectionId,serviceType:"standard-sync",
+  sourceUrl:"https://help.aliyun.com/zh/model-studio/qwen3-8-flash",usageVersion:"openai-text-v1",
+  rates:{...prices[0].rates,inputText:800000,cachedInputText:100000,outputText:2700000,inputImage:0,outputImage:0}});
  else if(planning)prices.push({...prices[0],image:undefined as never,id:"mini",model:"gpt-5.4-mini-2026-03-17",
   serviceType:"standard-sync",usageVersion:"openai-text-v1",rates:{...prices[0].rates,inputText:750000,outputText:4500000,inputImage:0,outputImage:0}});
- const result={enabled:true,connectionId,priceId:grsai?"gemini":planning?"mini":"flare",deadlineSeconds:planning?40:120};
+ const result={enabled:true,connectionId,priceId:bailian?"qwen-vision":grsai?"gemini":planning?"mini":"flare",deadlineSeconds:planning?40:120};
  let requestKey="",confirmed=false;
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
   if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{id:"prices",scope:{organizationId,capability:"ai.models.official-prices"},
@@ -350,6 +354,10 @@ it.each(["generation","planning","grsai-planning"] as const)("reads the original
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={()=>{}}/></QueryClientProvider>);
  if(planning)await user.selectOptions(await screen.findByLabelText("图片模型用途"),"planning");
+ if(bailian) {
+  expect(await screen.findByText("已保存可用的多图判断渠道。")).toBeVisible();
+  expect(screen.queryByText("已保存 OpenAI Key。")).not.toBeInTheDocument();
+ }
  const configure=await screen.findByRole("button",{name:planning?"设置多图判断模型":"设置生图模型"});
  await waitFor(()=>expect(configure).toBeEnabled());
  await user.click(configure);
@@ -361,6 +369,35 @@ it.each(["generation","planning","grsai-planning"] as const)("reads the original
  await user.click(dialog.getByRole("button",{name:"查询本次结果"}));
  expect(await screen.findByText(planning?"已发布，所有企业共用，按各企业实际用量扣点。":"已发布默认模型，生成费用由发起企业的 AI 点余额结算。")).toBeVisible();
  expect(fetch.mock.calls.filter(([,request])=>request?.method==="POST")).toHaveLength(1);
+ client.clear();
+});
+
+it("registers an existing supported Bailian provider from the multi-image settings",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner";
+ const createCommands:unknown[]=[];
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-channels/create")){
+   createCommands.push(JSON.parse(String(init.body)));
+   return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+  }
+  if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:null});
+  if(url.endsWith("/platform-product-image-default")||url.endsWith("/platform-product-image-planning-default")){
+   return Response.json({organizationId:scope.organizationId,revision:"NONE",result:{enabled:false}});
+  }
+  return Response.json({organizationId,canWrite:true,bailianResponsesRegistration:true,channels:[],organizations:[]});
+ }));
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={()=>{}}/></QueryClientProvider>);
+ await user.selectOptions(await screen.findByLabelText("图片模型用途"),"planning");
+ await user.click(screen.getByRole("button",{name:"录入渠道 Key"}));
+ const dialog=within(screen.getByRole("dialog",{name:"录入多图判断渠道 Key"}));
+ await user.selectOptions(dialog.getByLabelText("提供方"),"bailian-responses-v1");
+ await user.type(dialog.getByLabelText("渠道名称"),"百炼北京多图");
+ await user.type(dialog.getByLabelText(/北京业务空间地址/),"https://fixture.cn-beijing.maas.aliyuncs.com");
+ await user.type(dialog.getByLabelText("API Key"),"synthetic-key");
+ await user.click(dialog.getByRole("button",{name:"保存"}));
+ await waitFor(()=>expect(createCommands).toEqual([{expectedMemberId:"member",name:"百炼北京多图",template:"bailian-responses-v1",
+  baseUrl:"https://fixture.cn-beijing.maas.aliyuncs.com",apiKey:"synthetic-key"}]));
  client.clear();
 });
 

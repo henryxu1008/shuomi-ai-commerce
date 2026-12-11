@@ -28,6 +28,8 @@ func validFixedAdapterPolicy(adapter AdapterKind, provider, modelID, policy stri
 			modelID == credential.BailianResponsesModel && bailianPolicy
 	}
 	switch policy {
+	case aicapability.BailianProductVisionPolicy:
+		return adapter == AdapterOpenAICompatible && provider == credential.BailianResponsesProvider && modelID == aicapability.BailianProductVisionModel
 	case TitlePilotOpenAIAdapterPolicy, OpenAIMiniTextAdapterPolicy, RegisteredCompatibleMiniPolicy, aicapability.ChatImageAdapterPolicy:
 		return adapter == AdapterOpenAICompatible && provider == "openai" && modelID == aicapability.SingleImageMiniModel
 	case aicapability.EinoGeminiTextPolicy, aicapability.EinoGeminiImagePolicy:
