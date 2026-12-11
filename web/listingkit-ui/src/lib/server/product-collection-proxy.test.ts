@@ -86,7 +86,33 @@ describe("private product collection proxy", () => {
       expect(rejected).toBeInstanceOf(Response);
       if (rejected instanceof Response) expect(rejected.status).toBe(400);
     }
-  });  it("binds writes to the verified actor and current enterprise", async () => {
+  });  it("uses the same item and version for saving and reopening an adopted SHEIN draft", async () => {
+    const route = ["collections", "items", id, "adopted", "7", "shein-preview", "draft"];
+    const url = `http://localhost/api/workbench/${route.join("/")}`;
+    const facts = {itemId: id, version: "7", title: "Saved copy", sellingPoints: ["A saved fact"], skus: [{}]};
+    const expectedDigest = "a".repeat(64);
+    const writeHeaders = {...scope, Origin:"http://localhost", "Content-Type":"application/json"};
+    const save = (body: unknown, headers = writeHeaders) => new Request(url, {method:"POST", headers, body:JSON.stringify(body)});
+    const saved = await buildWorkbenchUpstreamRequest(save({expectedDigest}), route, "token", "actor-a");
+    const open = await buildWorkbenchUpstreamRequest(new Request(url,{headers:scope}), route,"token","actor-a");
+    expect(saved).not.toBeInstanceOf(Response);
+    expect(open).not.toBeInstanceOf(Response);
+    if (saved instanceof Response || open instanceof Response) return;
+    expect(saved.sourceMutation).toBe(true);
+    expect(open.sourceMutation).toBe(false);
+    for (const request of [saved, open]) {
+      expect(request.expectedStoreId).toBe(`${id}:7`);
+      const result = await buildWorkbenchBrowserResponse(Response.json({draftId:id,preview:facts}),request.responseContract,request.expectedStoreId);
+      expect(result.status).toBe(200);
+      const badVersion = await buildWorkbenchBrowserResponse(Response.json({draftId:id,preview:{...facts,version:"8"}}),request.responseContract,request.expectedStoreId);
+      expect(badVersion.status).toBe(502);
+    }
+    const wrong = await buildWorkbenchUpstreamRequest(save({expectedDigest,title:"client supplied"}),route,"token","actor-a");
+    const external = await buildWorkbenchUpstreamRequest(save({expectedDigest},{...writeHeaders,Origin:"https://wrong.invalid"}),route,"token","actor-a");
+    expect(wrong).toBeInstanceOf(Response);
+    expect(external).toBeInstanceOf(Response);
+  });
+  it("binds writes to the verified actor and current enterprise", async () => {
     const mapped = await buildWorkbenchUpstreamRequest(request('{"action":"create_batch","name":"批次"}'), ["collections", "commands"], "server-token", "actor-a");
     expect(mapped).not.toBeInstanceOf(Response);
     if (mapped instanceof Response) return;

@@ -422,6 +422,9 @@ func execute() error {
 				}
 				options = append(options, httpapi.WithDataServices(dataDependencies))
 			}
+			if features.AdoptedSheinDrafts {
+				options = append(options, httpapi.WithAdoptedSheinDrafts())
+			}
 			if features.ProductCollections {
 				if features.ProductAcquisitionDB != nil {
 					options = append(options, httpapi.WithAmazonBrowserCapture())
