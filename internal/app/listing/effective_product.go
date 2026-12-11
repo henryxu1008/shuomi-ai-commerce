@@ -76,23 +76,24 @@ func (r EffectiveProductReader) AdoptedContent(ctx context.Context, scope collec
 	return &AdoptedSourceContent{ApplyReceiptID: lineage.Applied[0].ProposalID, Version: head.Version, Title: head.Snapshot.Title, Description: head.Snapshot.Description}, nil
 }
 
-// ItemContentVersion uses the same lineage check as the listing source.
-func (r EffectiveProductReader) ItemContentVersion(ctx context.Context, scope collection.Scope, item collection.Item) (uint64, error) {
+// ItemContent uses the same lineage check as the listing source, keeping the
+// title paired with the version from which it was read.
+func (r EffectiveProductReader) ItemContent(ctx context.Context, scope collection.Scope, item collection.Item) (version uint64, title string, err error) {
 	original, err := r.Snapshots.GetSnapshot(ctx, catalog.SnapshotIdentity{TenantID: scope.OrganizationID, ProductKey: item.Source.ProductKey}, item.Source.Version)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if original.PublicationID != item.Source.PublicationID {
-		return 0, record.ErrConflict
+		return 0, "", record.ErrConflict
 	}
 	adopted, err := r.AdoptedContent(ctx, scope, original)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if adopted != nil {
-		return adopted.Version, nil
+		return adopted.Version, adopted.Title, nil
 	}
-	return original.Version, nil
+	return original.Version, original.Snapshot.Title, nil
 }
 
 type SourceImageReader struct {

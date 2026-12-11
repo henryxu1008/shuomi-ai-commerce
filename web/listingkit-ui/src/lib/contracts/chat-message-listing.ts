@@ -1,5 +1,5 @@
 import {z} from "zod";
-import {collectionID} from "./product-collection";
+import {collectionID, collectionVersion} from "./product-collection";
 import {shopifyChannelConfirmation, shopifyChannelResult} from "./shopify-channel";
 import {publicationSchema, shopifyTargetInputSchema, transferInputSchema} from "./supply-chain";
 import {uploadPlanContinueIntentSchema, uploadPlanInputSchema} from "./upload-plan";
@@ -23,10 +23,19 @@ export const messageListingActions = {
   publish: shopifyChannelConfirmation,
 } as const;
 
+const selectedProduct = z.strictObject({
+  itemId: collectionID,
+  productKey: z.string().min(1).max(128),
+  boundVersion: collectionVersion,
+  currentVersion: collectionVersion.optional(),
+  title: z.string().min(1).max(2000).optional(),
+});
+
 export const messageListingView = z.discriminatedUnion("bound", [
   z.strictObject({bound: z.literal(false)}),
   z.strictObject({
     bound: z.literal(true), stale: z.boolean().optional(), itemId: collectionID, storeId: collectionID, storeName: z.string().max(512).optional(),
+    selectedProduct,
     preparationId: collectionID.optional(), sourceId: collectionID.optional(), targetId: collectionID.optional(), planId: collectionID.optional(),
     draftCanContinue: z.boolean().optional(),
     stages: z.array(messageListingStage).max(5).optional(),

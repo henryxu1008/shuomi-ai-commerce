@@ -33,6 +33,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
@@ -69,8 +70,21 @@ type titleToShopifyFixture struct {
 	worker      listingapp.OperationActivities
 	collections *collection.Service
 	revocation  *revocableOwnProductReader
+	snapshots   *titleListingSnapshots
 	shop        *titleListingStore
 	kernel      *titleListingKernel
+}
+
+type titleListingSnapshots struct {
+	catalog.CompleteSnapshotReader
+	headUnknown atomic.Bool
+}
+
+func (s *titleListingSnapshots) GetCurrentSnapshot(ctx context.Context, identity catalog.SnapshotIdentity) (catalog.PublishedSnapshot, error) {
+	if s.headUnknown.Load() {
+		return catalog.PublishedSnapshot{}, record.ErrNotReady
+	}
+	return s.CompleteSnapshotReader.GetCurrentSnapshot(ctx, identity)
 }
 
 func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.DB, chat *aiWorkbenchApplication) *titleToShopifyFixture {
@@ -107,7 +121,8 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	require.True(t, ok)
 	reviews, ok := chat.agent.reviewLookup.(review.Store)
 	require.True(t, ok)
-	effective := listingapp.EffectiveProductReader{Snapshots: chat.agent.snapshots, Reviews: reviews}
+	snapshots := &titleListingSnapshots{CompleteSnapshotReader: chat.agent.snapshots}
+	effective := listingapp.EffectiveProductReader{Snapshots: snapshots, Reviews: reviews}
 	scope := collection.Scope{OrganizationID: "B", ActorID: "admin", MemberID: "member-B-admin"}
 	authority := titleListingAuth{scope}
 	prepRepo, err := prepstore.NewRepository(ctx, db)
@@ -158,7 +173,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	listing.Execution = listingapp.OperationApplication{Service: operations, Repository: operationsRepo, Starter: &titleListingOperationStarter{}}
 	worker := listingapp.OperationActivities{Operations: operations, Repository: operationsRepo, Sources: sources, Products: effective, TargetMerchants: shop, Targets: targets, Uploader: uploader}
 	chat.scopes.reader.Store = func(_ context.Context, owner aiworkbench.Scope, store string) (aiworkbench.StoreScopeFacts, error) {
-		if owner.OrganizationID != scope.OrganizationID || owner.ActorID != scope.ActorID || store != binding.StoreID {
+		if owner.OrganizationID != scope.OrganizationID || owner.ActorID != scope.ActorID || store != binding.StoreID || shop.readDenied.Load() {
 			return aiworkbench.StoreScopeFacts{}, aiworkbench.ErrNotFound
 		}
 		return aiworkbench.StoreScopeFacts{ID: binding.StoreID, Name: "Isolated Online Store", Platform: "shopify", Version: 1}, nil
@@ -168,7 +183,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	chat.listingReferences = true
 	chat.attachMessageListings(ctx, chatDB, collections, listing)
 	require.NotNil(t, chat.messageListings)
-	return &titleToShopifyFixture{ctx: ctx, ownerDB: ownerDB, listing: listing, worker: worker, collections: collections, revocation: revocation, shop: shop, kernel: channelKernel}
+	return &titleToShopifyFixture{ctx: ctx, ownerDB: ownerDB, listing: listing, worker: worker, collections: collections, revocation: revocation, snapshots: snapshots, shop: shop, kernel: channelKernel}
 }
 
 func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
@@ -304,14 +319,47 @@ func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Ser
 	}
 	bind := bindMessageListingInput{ItemID: item, StoreID: f.shop.binding.StoreID, TaskID: source.ListingTitle.TaskID, ProposalID: source.ListingTitle.ProposalID}
 	bindKey := uuid.NewString()
-	call(http.MethodPost, path, bindKey, bind, http.StatusOK)
-	call(http.MethodPost, path, bindKey, bind, http.StatusOK)
 	detail, err := f.collections.ReadItem(f.ctx, item)
 	require.NoError(t, err)
+	var bound struct {
+		SourceID        string
+		SelectedProduct struct {
+			ItemID, ProductKey, BoundVersion, CurrentVersion, Title string
+		}
+	}
+	boundResponse := call(http.MethodPost, path, bindKey, bind, http.StatusOK)
+	require.NoError(t, json.Unmarshal(boundResponse, &bound))
+	require.Empty(t, bound.SourceID, "a first binding does not transfer the product")
+	require.Equal(t, item, bound.SelectedProduct.ItemID)
+	require.Equal(t, detail.Item.Source.ProductKey, bound.SelectedProduct.ProductKey)
+	require.Equal(t, fmt.Sprint(adopted.Version), bound.SelectedProduct.BoundVersion)
+	require.Equal(t, bound.SelectedProduct.BoundVersion, bound.SelectedProduct.CurrentVersion)
+	require.Equal(t, adopted.Title, bound.SelectedProduct.Title)
+	require.JSONEq(t, string(boundResponse), string(call(http.MethodPost, path, bindKey, bind, http.StatusOK)))
+	require.JSONEq(t, string(boundResponse), string(call(http.MethodGet, path, "", nil, http.StatusOK)))
+
+	f.shop.readDenied.Store(true)
+	denied := call(http.MethodGet, path, "", nil, http.StatusNotFound)
+	require.NotContains(t, string(denied), "selectedProduct")
+	f.shop.readDenied.Store(false)
+	otherOrgStatus, otherOrg, err := acquisitionHTTPRequest(server, http.MethodGet, path, "admin", "A", "", "")
+	require.NoError(t, err)
+	require.NotEqual(t, http.StatusOK, otherOrgStatus, "another organization cannot read the original binding")
+	require.NotContains(t, string(otherOrg), "selectedProduct")
+
 	var transferred messageListingView
 	batch, err := f.collections.ReadBatch(f.ctx, detail.Item.BatchID)
 	require.NoError(t, err)
 	transfer := preparation.TransferInput{BatchID: batch.ID, ExpectedRevision: batch.Revision, ItemIDs: []string{item}}
+	f.snapshots.headUnknown.Store(true)
+	var unknown messageListingView
+	require.NoError(t, json.Unmarshal(call(http.MethodGet, path, "", nil, http.StatusOK), &unknown))
+	require.True(t, unknown.Stale)
+	require.Equal(t, adopted.Version, unknown.SelectedProduct.BoundVersion)
+	require.Zero(t, unknown.SelectedProduct.CurrentVersion)
+	require.Empty(t, unknown.SelectedProduct.Title, "an older item's title cannot stand in for the adopted version")
+	call(http.MethodPost, path+"/transfer", uuid.NewString(), transfer, http.StatusConflict)
+	f.snapshots.headUnknown.Store(false)
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/transfer", uuid.NewString(), transfer, http.StatusOK), &transferred))
 	require.NotEmpty(t, transferred.SourceID)
 	wantSKUs := []string{"black-m", "white-m"}
@@ -543,6 +591,7 @@ type titleListingStore struct {
 	drafts, activates, publishes                           int
 	active, published, revealActivation, revealPublication bool
 	rejectPublicationPreflight                             bool
+	readDenied                                             atomic.Bool
 }
 
 func (s *titleListingStore) Binding(context.Context, collection.Scope, string, string) (storecenter.ProductMerchantBinding, error) {
