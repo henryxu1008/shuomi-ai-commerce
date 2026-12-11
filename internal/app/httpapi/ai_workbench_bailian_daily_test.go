@@ -344,7 +344,11 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		if strings.Contains(t.Name(), "/normal-confirmed-v9") && strings.Contains(wire.Input, directContentFixtureMessage) {
 			require.Equal(t, "none", wire.Reasoning.Effort)
 			require.GreaterOrEqual(t, wire.MaxOutput, 16)
-			require.LessOrEqual(t, wire.MaxOutput, 260)
+			if strings.Contains(t.Name(), "-controlled") {
+				require.LessOrEqual(t, wire.MaxOutput, 500)
+			} else {
+				require.LessOrEqual(t, wire.MaxOutput, 260)
+			}
 			require.Empty(t, wire.Text)
 			for _, forbidden := range []string{"SUPPLY-1292", "Synthetic Example", "合成试用", "合成测试", "示例批次", "SYNTHETIC-1292", "不代表真实库存"} {
 				require.NotContains(t, wire.Input, forbidden)

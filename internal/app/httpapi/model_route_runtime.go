@@ -97,6 +97,12 @@ func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.R
 		if err != nil {
 			return governed.RoutePolicy{}, err
 		}
+		if grant, ok := confirmedChatVerificationFrom(ctx); ok {
+			if confirmed.identity != grant.Identity || aicapability.WorkbenchDirectEvidenceDigest(confirmed.version) != grant.EvidenceDigest {
+				return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+			}
+			return r.platform.QualifyConfirmedChatVerification(ctx, grant, base)
+		}
 		return r.platform.QualifyConfirmedChatSellingPoints(ctx, key.OrganizationID, base)
 	}
 	scope, pilot := ctx.Value(descriptionPilotScopeKey{}).(qualified.BailianDescriptionPilotScope)

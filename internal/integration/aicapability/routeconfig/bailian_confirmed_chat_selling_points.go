@@ -3,11 +3,12 @@ package routeconfiguration
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -40,6 +41,51 @@ func (row BailianTextEvidence) validConfirmedChatSellingPoints() bool {
 // QualifyConfirmedChatSellingPoints uses an already selected ordinary content
 // route. It neither grants business authority nor expands that route's limits.
 func (s *PlatformChannels) QualifyConfirmedChatSellingPoints(ctx context.Context, org string, base governed.RoutePolicy) (governed.RoutePolicy, error) {
+	return s.qualifyConfirmedChatSellingPoints(ctx, org, base, nil)
+}
+
+// BailianConfirmedChatVerification restricts an operator-owned check to one
+// original Workbench command and one approved provider request.
+type BailianConfirmedChatVerification struct {
+	Identity             agent.ExecutionIdentity `json:"identity"`
+	EvidenceDigest       string                  `json:"evidenceDigest"`
+	ConversationID       string                  `json:"conversationId"`
+	MessageKey           string                  `json:"messageKey"`
+	ConfirmationKey      string                  `json:"confirmationKey"`
+	BaseProfileDigest    string                  `json:"baseProfileDigest"`
+	VerificationRevision string                  `json:"verificationRevision"`
+	WireDigest           string                  `json:"wireDigest"`
+	MaximumMicropoints   int64                   `json:"maximumMicropoints"`
+	ExpiresAt            time.Time               `json:"expiresAt"`
+}
+
+func (g *BailianConfirmedChatVerification) Validate() error {
+	if g == nil {
+		return nil
+	}
+	if !g.Identity.Valid() || g.Identity.OrganizationID == credential.PlatformOwner ||
+		!agentconfig.UUID(g.ConversationID) || !agentconfig.UUID(g.MessageKey) || !agentconfig.UUID(g.ConfirmationKey) ||
+		g.MessageKey == g.ConfirmationKey || !pilotSHA256(g.EvidenceDigest) || !pilotSHA256(g.BaseProfileDigest) ||
+		!pilotSHA256(g.WireDigest) || !d.ValidFact(g.VerificationRevision, 128) || g.MaximumMicropoints <= 0 || g.ExpiresAt.IsZero() {
+		return d.ErrInvalid
+	}
+	return nil
+}
+
+func (s *PlatformChannels) QualifyConfirmedChatVerification(ctx context.Context, grant BailianConfirmedChatVerification, base governed.RoutePolicy) (governed.RoutePolicy, error) {
+	if s == nil || s.ConfirmedChatVerification == nil || *s.ConfirmedChatVerification != grant ||
+		grant.Validate() != nil || !time.Now().Before(grant.ExpiresAt) {
+		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+	}
+	digest, err := base.ShapeProfile().Digest()
+	if err != nil || digest != grant.BaseProfileDigest || base.TextPurposeSpendLimits.MaximumCostMicros <= 0 ||
+		base.TextPurposeSpendLimits.MaximumMicropoints < 0 {
+		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+	}
+	return s.qualifyConfirmedChatSellingPoints(ctx, grant.Identity.OrganizationID, base, &grant)
+}
+
+func (s *PlatformChannels) qualifyConfirmedChatSellingPoints(ctx context.Context, org string, base governed.RoutePolicy, grant *BailianConfirmedChatVerification) (governed.RoutePolicy, error) {
 	profile, capacity := base.ShapeProfile(), base.TextCapacity
 	now := time.Now()
 	if s == nil || base.CredentialOwner != credential.PlatformOwner ||
@@ -51,16 +97,30 @@ func (s *PlatformChannels) QualifyConfirmedChatSellingPoints(ctx context.Context
 	}
 	for _, row := range s.BailianTextEvidence {
 		if row.ConnectionID != profile.ConnectionID || row.CredentialReference != profile.CredentialVersion ||
-			row.EndpointDigest != profile.EndpointIdentityDigest || row.Model != profile.ModelID || !row.validConfirmedChatSellingPoints() {
+			row.EndpointDigest != profile.EndpointIdentityDigest || row.Model != profile.ModelID ||
+			grant == nil && !row.validConfirmedChatSellingPoints() {
 			continue
 		}
-		proof := *row.ConfirmedChatSellingPoints
+		target, revision, err := s.verifiedBailianTarget(ctx, row.ConnectionID, row.CredentialReference, row.EndpointDigest, true)
+		if err != nil || revision == "" || revision != row.ShortTaskVerificationRevision || target.tariff != profile.OfficialTariff {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		var proof BailianConfirmedChatSellingPointsEvidence
+		if grant != nil {
+			if revision != grant.VerificationRevision || !slices.Contains(row.Purposes, aicapability.OperationProductContentDecision) {
+				return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+			}
+			proof = BailianConfirmedChatSellingPointsEvidence{OrganizationID: org, PriceID: target.priceID,
+				PriceVersion: target.tariff.PriceVersion, Capacity: capacity}
+			proof.Capacity.ValidUntil = min(capacity.ValidUntil, grant.ExpiresAt.Unix())
+		} else {
+			proof = *row.ConfirmedChatSellingPoints
+		}
 		if org != proof.OrganizationID || proof.PriceVersion != profile.OfficialTariff.PriceVersion ||
 			!proof.Capacity.CurrentAt(now) || proof.Capacity.EstimatePolicy != capacity.EstimatePolicy {
 			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 		}
-		target, revision, err := s.verifiedBailianTarget(ctx, row.ConnectionID, row.CredentialReference, row.EndpointDigest, true)
-		if err != nil || revision != row.ShortTaskVerificationRevision || target.priceID != proof.PriceID || target.tariff != profile.OfficialTariff {
+		if target.priceID != proof.PriceID {
 			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 		}
 		capacity.ContextTokens = min(capacity.ContextTokens, proof.Capacity.ContextTokens)
@@ -81,8 +141,22 @@ func (s *PlatformChannels) QualifyConfirmedChatSellingPoints(ctx context.Context
 		if err != nil {
 			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 		}
-		digest := sha256.Sum256(encoded)
-		profile.RoutingPolicyVersion = hex.EncodeToString(digest[:])
+		profile.RoutingPolicyVersion = fmt.Sprintf("%x", sha256.Sum256(encoded))
+		if grant != nil {
+			frozen, err := json.Marshal(struct {
+				Grant *BailianConfirmedChatVerification
+				Route string
+				Spend aicapability.TextPurposeSpendLimits
+			}{grant, profile.RoutingPolicyVersion, base.TextPurposeSpendLimits})
+			if err != nil {
+				return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+			}
+			profile.RoutingPolicyVersion = aicapability.ConfirmedChatVerificationRoutePrefix + fmt.Sprintf("%x", sha256.Sum256(frozen))
+			base.ApprovedResponseWireDigest = grant.WireDigest
+			if points := base.TextPurposeSpendLimits.MaximumMicropoints; points == 0 || points > grant.MaximumMicropoints {
+				base.TextPurposeSpendLimits.MaximumMicropoints = grant.MaximumMicropoints
+			}
+		}
 		capacity.Version = profile.RoutingPolicyVersion
 		profile.AdapterPolicyVersion = aicapability.BailianConfirmedChatSellingPointsPolicy
 		profile.PromptVersion = agentconfig.BailianScopedContentPromptVersion

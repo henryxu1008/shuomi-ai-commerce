@@ -451,7 +451,10 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 				ctx = withConfirmedChatSellingPoints(ctx, actor, binding, version)
 			}
 		}
-		if governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion) {
+		if profile.IsConfirmedChatVerification() {
+			card.ContentVerificationState = "unavailable"
+			card.ExecutionAuthorized = false
+		} else if governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion) {
 			card.ContentVerificationState = "unavailable"
 			quoteOnly, scopeErr := a.independentQuoteConversation(ctx, p.Scope, p.ConversationID)
 			if scopeErr == nil && quoteOnly {

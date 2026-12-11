@@ -299,7 +299,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 }
 
 func (p *workbenchPlanner) Admission(ctx context.Context, scope aiworkbench.Scope, id string, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
-	if ctx.Value(contentVerificationMessageKey{}) != nil && !input.WantsDirectContent() {
+	if (ctx.Value(contentVerificationMessageKey{}) != nil || ctx.Value(confirmedChatVerificationKey{}) != nil) && !input.WantsDirectContent() {
 		return nil, aiworkbench.ErrProposalStale
 	}
 	if input.BudgetVersion != "" && (input.BudgetVersion != aicapability.AuthorizedTextBudgetVersion || input.TaskSelection == nil || input.ShortDescriptionPilot || input.TextSkill != nil || len(input.ChatImages) != 0) {
@@ -793,6 +793,10 @@ func firstDescriptionPilotMessage(history []aiworkbench.Message, conversation st
 }
 
 func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.PlanningCommand, history []aiworkbench.Message) (aiworkbench.PlanTerminal, error) {
+	if grant := p.agent.confirmedChatVerification(); grant != nil &&
+		(command.ConversationID == grant.ConversationID || command.IdempotencyKey == grant.MessageKey) {
+		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
 	modelSnapshot, snapshotErr := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
 	if ctx == nil || snapshotErr != nil || modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) || !time.Now().Before(command.Deadline) ||
 		modelSnapshot.Budget != (aicapability.TextBudgetRequest{}) && modelSnapshot.AllocationVersion == "" ||
@@ -1427,6 +1431,15 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 			return aiworkbench.PreparedTask{}, err
 		}
 	}
+	if profile.IsConfirmedChatVerification() && (managedProject || !manualOnly) {
+		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+	}
+	ctx, err = a.authorizeConfirmedChatVerification(ctx, agent.ExecutionIdentity{
+		OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID,
+	}, p, key, modelSnapshot)
+	if err != nil {
+		return aiworkbench.PreparedTask{}, err
+	}
 	confirmedChat := profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy
 	scopedSellingPoints := p.ContentSelection.SellingPointsOnly() && frozen.Scope.Kind == "general" &&
 		!frozen.Scope.TrialQuoteOnly && aicapability.IsWorkbenchDirectContentBudget(modelSnapshot.Version)
@@ -1640,7 +1653,7 @@ func (x workbenchExecution) startTask(ctx context.Context, task aiworkbench.Busi
 	return x.startTaskAction(ctx, task, false)
 }
 
-func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbench.BusinessTask, reconcileRetired bool) (bool, error) {
+func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbench.BusinessTask, reconcileOnly bool) (bool, error) {
 	a := x.agent
 	if a == nil || !a.workbenchKind(task.Kind) {
 		return false, aiworkbench.ErrUnavailable
@@ -1651,8 +1664,7 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 	}
 	var request agent.Request
 	if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Key != task.ExecutionRequestKey ||
-		(request.RuntimeVersion == "" && !reconcileRetired) ||
-		(request.RuntimeVersion != "" && reconcileRetired) ||
+		(request.RuntimeVersion == "" && !reconcileOnly) ||
 		request.GoalSummary != task.GoalSummary ||
 		request.ConfigurationSnapshotRef != task.ConfigurationSnapshotRef || request.ContextSnapshotRef != task.ContextSnapshotRef {
 		return false, aiworkbench.ErrUnavailable
@@ -1674,7 +1686,7 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 			_, err = a.store.FinalizeExpiredRunning(ctx, scope, request.Binding, request.Key, current.State.Revision, now)
 			return true, err
 		}
-		if reconcileRetired {
+		if reconcileOnly {
 			// Another action may have finished the original run after this
 			// action claimed its receipt. Return the current result for readback.
 			if current.State.Phase == agent.Running {
@@ -1688,7 +1700,7 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 		}
 		return false, nil
 	}
-	if reconcileRetired {
+	if reconcileOnly {
 		return false, aiworkbench.ErrUnavailable
 	}
 	binding, err := a.workbenchCurrentBinding(ctx, i, request.Binding)

@@ -72,6 +72,13 @@ func validTextFact(value string, max int) bool {
 	return true
 }
 
+const ConfirmedChatVerificationRoutePrefix = "confirmed-chat-verification-v1-"
+
+func (p ModelProfile) IsConfirmedChatVerification() bool {
+	return p.AdapterPolicyVersion == BailianConfirmedChatSellingPointsPolicy &&
+		strings.HasPrefix(p.RoutingPolicyVersion, ConfirmedChatVerificationRoutePrefix)
+}
+
 // ValidateShape checks a trusted admission descriptor without treating a
 // deployment file as a second source of customer prices. It cannot authorize
 // execution: Validate still requires the use-time published official tariff.

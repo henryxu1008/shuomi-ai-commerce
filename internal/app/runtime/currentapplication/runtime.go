@@ -1233,6 +1233,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				TextEvidence:                   cfg.ModelRoutePricing.PlatformTextEvidence,
 				OpenAITextEvidence:             cfg.ModelRoutePricing.OpenAITextEvidence,
 				BailianTextEvidence:            cfg.ModelRoutePricing.BailianTextEvidence,
+				ConfirmedChatVerification:      cfg.ModelRoutePricing.ConfirmedChatVerification,
 				DescriptionPilot:               cfg.ModelRoutePricing.BailianDescriptionPilot,
 				ContentVerification:            cfg.ModelRoutePricing.BailianContentVerification,
 				IndependentContentQuote:        cfg.ModelRoutePricing.BailianIndependentContentQuote,
