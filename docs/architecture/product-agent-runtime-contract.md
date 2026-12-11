@@ -227,7 +227,7 @@ A1 验收走现有项目当前商品步骤的正常 Workbench 入口。运营选
 
 普通采集标题运行和专用标题试用是不同装配点，后者不能当作 A1 正常入口证据。固定版的业务暂停生命周期已有隔离证据（见 §5.5），A1 还须通过正常任务入口验证合法暂停和反馈，保留原预算耗尽、失效及禁止恢复的结果。#1781 已有标题规划跨模型证据可复用，精确条数和来源合同的跨模型切换仍归 #1781。整个 Issue 的跨模型验收按实际用途及证据记录。
 
-分批顺序是候选实施安排，#1781 已交付首批模型无关规划，后续业务合同沿其原范围推进。#1795 负责 Runtime，#1781 负责模型能力/资格和业务输出合同，#1783 负责有界上下文。一个用户结果一个主要 PR；迁移各切片的公共文件由唯一 Writer 串行处理。市场调研完整业务能力、其他平台开放与图片商业化不是本批统一前置。
+分批顺序是候选实施安排，#1781 已交付首批模型无关规划，后续业务合同沿其原范围推进。#1795 负责通用 Runtime 及现有内容执行接线，#1781 负责模型能力/协议/用途资格与任务级治理，#1783 负责有界上下文；业务输出字段、合法参数、证据与审核采用由原领域 owner 持有。模型业务解耦的共同原则见 [AI Capability §5–7](domains/ai/ai-capability-platform.md)，不由模型接入工作自行定义业务合同。一个用户结果一个主要 PR；迁移各切片的公共文件由唯一 Writer 串行处理。市场调研完整业务能力、其他平台开放与图片商业化不是本批统一前置。
 
 ### 5.3 目标接线与保留合同
 
@@ -243,7 +243,7 @@ A1 验收走现有项目当前商品步骤的正常 Workbench 入口。运营选
   -> 原 Review / 领域结果 owner -> 用户审核与采用
 ```
 
-领域接口及原有 Request/Binding/ContentSelection、ModelInput/ModelResult、Observation、Record、ToolRef 等仍是业务合同；[实际接口](../../internal/agent/contracts.go) 与 [现有执行](../../internal/integration/agent/eino/runtime.go) 为基线。ADK DTO、事件及 checkpoint codec 仅留 Integration。Application 不持供应商差异或新领域规则。
+领域接口及原有 Request/Binding/ContentSelection、ModelInput/ModelResult、Observation、Record、ToolRef 等仍是业务合同；[实际接口](../../internal/agent/contracts.go) 与 [现有执行](../../internal/integration/agent/eino/runtime.go) 为基线。ADK DTO、事件及 checkpoint codec 仅留 Integration。Application 不持供应商差异或新领域规则。typed Action/ModelResult 是运行边界上的可信解析结果，不要求所有模型在 wire 上逐字生成该内部形状；具体已冻结解码器和发送合同保持有效，改变表示时按原设计准入验证等价内容、来源、调用身份及失败终态。普通标题/卖点生成不为证明 Runtime 能力强行增加 planner、工具循环或额外调用；已有合格资料可完全不调用模型。
 
 | 现责任 | ADK 复用方式（候选） | 不变量 |
 | --- | --- | --- |
