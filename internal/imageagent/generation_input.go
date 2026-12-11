@@ -24,6 +24,10 @@ func ValidateImageSetExecution(input SlotExecutionInput) error {
 	// Set totals are checked on the complete plan by its owner, not by a slot.
 	set := CloneImageSetPlan(input.ImageSet)
 	plan := Plan{Set: set, Slots: []Slot{input.Slot}, SourceAssetIDs: slices.Clone(input.Slot.SourceAssetIDs)}
+	if set.Autonomous != nil {
+		// Slot quote validation still uses the original plan's grant binding.
+		plan.IdempotencyKey = set.Autonomous.RequestID()
+	}
 	slices.Sort(plan.SourceAssetIDs)
 	set.MaxPoints = input.Slot.Recipe.Quote.Points
 	var err error
