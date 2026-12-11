@@ -59,6 +59,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
   const [editingTarget,setEditingTarget] = useState(false);
   const [draftPreview,setDraftPreview] = useState<UploadPlanPreview>();
   const [channelPreview,setChannelPreview] = useState<z.infer<typeof shopifyChannelPreview>>();
+  const [recoveryPreview,setRecoveryPreview] = useState<z.infer<typeof shopifyChannelPreview>>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [selectionOpen,setSelectionOpen] = useState(false);
@@ -168,19 +169,25 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
     await requestAIWorkbench({route:"message-listing-continue",method:"POST",path:`${path}/continue-${kind}`,scope,signal});
     await read(signal);
   }
+  async function confirmChannelRecovery(key:string, previewHash:string, expiresAt:string, signal:AbortSignal){
+    await requestAIWorkbench({route:"message-listing-recovery-confirm",method:"POST",path:`${path}/resume-publication`,
+      scope,signal,key,body:{previewHash,expiresAt}});
+    await read(signal);
+  }
   const storeName = view?.storeName ?? stores.find(store=>store.id===(view?.storeId??storeId))?.name;
   const staged = (kind:MessageListingStage)=>view?.stages?.includes(kind)??false;
   const locked = busy || !!view?.stale;
   const validTarget = target && source && target.source.id===source.source.id && target.merchant.store_id===view?.storeId &&
     (!view.targetId || target.id===view.targetId);
   const originalDraft = view?.draft?.shopify && view.draft.receiptId ? view.draft : undefined;
+  const recoveryContinuation = view?.channel?.recoveryContinuation;
   const checked = draftPreview?.items[0]?.facts.shopifyConfirmation;
 
   return <ResourceDialog title="核对商品刊登" closeLabel="返回原消息" onClose={onClose} locked={busy} className={styles.panel}>
     <div className="grid gap-4 px-4 pb-4">
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       <Button variant="outline" disabled={busy} onClick={()=>void run(async signal=>{
-        setDraftPreview(undefined);setChannelPreview(undefined);await read(signal);setRefresh(n=>n+1);
+        setDraftPreview(undefined);setChannelPreview(undefined);setRecoveryPreview(undefined);await read(signal);setRefresh(n=>n+1);
       })}>回查原刊登</Button>
       {view===undefined&&!error?<p role="status">正在读取商品资料…</p>:null}
       {view===null&&canManage?<>
@@ -288,9 +295,28 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
           })}>确认发布</Button>
         </div>:null}
         {view.channel||staged("publish")?<p role="status">
-          {view.channel?.published?"已发布到 Online Store":view.channel?.active?"商品已激活，Online Store 发布尚未核实":view.channel?.activation==="not_sent"?"原发布未发送。":"原发布结果待核实，请回查原刊登。"}
+          {view.channel?.published?"已发布到 Online Store":view.channel?.active&&view.channel.publication==="not_sent"?"商品已激活，尚未发送到 Online Store。":view.channel?.active?"商品已激活，Online Store 发布尚未核实":view.channel?.activation==="not_sent"?"原发布未发送。":"原发布结果待核实，请回查原刊登。"}
           {view.channel?` · Shopify 商品编号 ${view.channel.productId.split("/").at(-1)}`:""}
         </p>:null}
+        {view.channel?.recoveryAvailable&&staged("publish")&&canSubmit&&!recoveryPreview?<Button disabled={locked} onClick={()=>void run(async signal=>{
+          const preview=await requestAIWorkbench({route:"message-listing-recovery-preview",method:"POST",path:`${path}/resume-publication-preview`,scope,signal});
+          if (preview.productId!==view.channel?.productId || preview.publicationId!==view.channel.publicationId ||
+            preview.receiptId!==view.channel.receiptId || preview.storeId!==view.storeId) throw new Error("changed draft");
+          setRecoveryPreview(preview);
+        })}>核对未发送的渠道发布</Button>:null}
+        {recoveryPreview&&view.channel?.recoveryAvailable&&canSubmit?<div className="space-y-3 rounded border p-4">
+          <p>{recoveryPreview.title} · {recoveryPreview.shopDomain} · Online Store</p>
+          <p>商品已激活。确认后只发布到 Online Store。</p>
+          <Button disabled={locked} onClick={()=>void run(async signal=>{
+            const {previewHash,expiresAt}=recoveryPreview;
+            setRecoveryPreview(undefined);
+            await confirmChannelRecovery(crypto.randomUUID(),previewHash,expiresAt,signal);
+          })}>确认发布到 Online Store</Button>
+        </div>:null}
+        {recoveryContinuation&&staged("publish")&&canSubmit?<Button disabled={locked} onClick={()=>void run(signal=>{
+          const {key,previewHash,expiresAt}=recoveryContinuation;
+          return confirmChannelRecovery(key,previewHash,expiresAt,signal);
+        })}>继续已确认的渠道发布</Button>:null}
         {view.channel?.canContinue&&view.channel.continuation&&canSubmit?
           <Button disabled={locked} onClick={()=>void run(async signal=>{
             if (staged("publish")) {

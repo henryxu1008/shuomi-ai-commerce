@@ -110,10 +110,15 @@ func (p ModelProfile) BailianProductVisionShape() bool {
 
 func (p ModelProfile) BailianProductVisionProfile() bool {
 	t := p.OfficialTariff
-	return p.BailianProductVisionShape() && p.Validate() == nil && t.Model == p.ModelID && t.WireModel == "" &&
+	return p.BailianProductVisionShape() && p.Validate() == nil && t.IsBailianProductVisionTariff() &&
+		p.Currency == t.Currency && p.CostPricingVersion == t.PriceVersion &&
+		p.InputMicrosPerMillion == t.Rates.InputText && p.OutputMicrosPerMillion == t.Rates.OutputText
+}
+
+func (t OfficialModelTariff) IsBailianProductVisionTariff() bool {
+	return t.Model == BailianProductVisionModel && t.WireModel == "" &&
 		t.Channel == BailianProductVisionChannel && t.UsageVersion == "openai-text-v1" &&
-		t.Currency == "CNY" && t.CNYMicrosPerCurrencyUnit == 1_000_000 && p.Currency == "CNY" && p.CostPricingVersion == t.PriceVersion &&
-		ValidBailianProductVisionRates(t.Rates) && p.InputMicrosPerMillion == t.Rates.InputText && p.OutputMicrosPerMillion == t.Rates.OutputText
+		t.Currency == "CNY" && t.CNYMicrosPerCurrencyUnit == 1_000_000 && ValidBailianProductVisionRates(t.Rates)
 }
 
 func ValidBailianProductVisionRates(r OfficialModelRates) bool {

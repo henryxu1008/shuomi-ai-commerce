@@ -10,6 +10,58 @@ import (
 	"time"
 )
 
+func TestBailianProductImagePlanningClaimsAndRecordsOnePricedInvocation(t *testing.T) {
+	ctx := t.Context()
+	recorder := NewGormInvocationRecorder(newInvocationLedgerDB(t))
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	original := aicapability.InvocationRecord{
+		InvocationID: "bailian-vision-invocation", TenantID: "org", UserID: "actor", MemberID: "member",
+		BusinessTaskID: "image-task", Operation: aicapability.OperationProductImagePlanning, Capability: aicapability.CapabilityProductImageAnalysis,
+		ProviderID: "bailian", ModelID: aicapability.BailianProductVisionModel, BillingMode: aicapability.ModelPlatformPoints,
+		StartedAt: now, Outcome: aicapability.InvocationDispatched, InputHash: "image-task-input",
+		PromptKey: aicapability.ProductImageEvidenceSchemaVersion, PromptVersion: aicapability.GRSaiPublicProductImagePromptVersion,
+		MaximumPromptTokens: 16000, MaximumCompletionTokens: aicapability.BailianProductVisionOutputTokens,
+		Currency: "CNY", PolicyVersion: "published-price",
+		OfficialTariff: aicapability.OfficialModelTariff{
+			UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: "published-price", FXVersion: "cny-identity-v1",
+			Currency: "CNY", CNYMicrosPerCurrencyUnit: 1_000_000, Model: aicapability.BailianProductVisionModel,
+			Channel: aicapability.BailianProductVisionChannel, UsageVersion: "openai-text-v1",
+			Rates: aicapability.OfficialModelRates{InputText: 800_000, CachedInputText: 100_000, OutputText: 2_700_000},
+		},
+	}
+	for _, mutate := range []func(*aicapability.InvocationRecord){
+		func(r *aicapability.InvocationRecord) { r.ProviderID = "grsai" },
+		func(r *aicapability.InvocationRecord) { r.PromptKey = "other-schema" },
+		func(r *aicapability.InvocationRecord) { r.BusinessTaskID = "" },
+		func(r *aicapability.InvocationRecord) { r.OfficialTariff.Channel = "bailian-responses" },
+		func(r *aicapability.InvocationRecord) { r.OfficialTariff.Rates.InputImage = 1 },
+	} {
+		invalid := original
+		mutate(&invalid)
+		won, err := recorder.ClaimInvocation(ctx, invalid)
+		require.Error(t, err)
+		require.False(t, won)
+	}
+	won, err := recorder.ClaimInvocation(ctx, original)
+	require.NoError(t, err)
+	require.True(t, won)
+	won, err = recorder.ClaimInvocation(ctx, original)
+	require.NoError(t, err)
+	require.False(t, won)
+
+	terminal := original
+	terminal.Outcome, terminal.UsageKnown, terminal.FinishedAt = aicapability.InvocationSucceeded, true, now.Add(time.Second)
+	terminal.PromptTokens, terminal.CompletionTokens, terminal.TotalTokens = 3513, 1260, 4773
+	terminal.BillableUsage = &aicapability.BillableModelUsage{
+		MappingVersion: "openai-text-v1", Complete: true, InputText: 3513, CachedInputText: 500, OutputText: 1260,
+	}
+	require.NoError(t, recorder.RecordInvocation(ctx, terminal))
+	record, err := recorder.ReadModelInvocation(ctx, original.TenantID, original.InvocationID)
+	require.NoError(t, err)
+	require.Equal(t, terminal.BillableUsage, record.BillableUsage)
+	require.Equal(t, original.OfficialTariff, record.OfficialTariff)
+}
+
 func TestModelPointTerminalCannotChangeFrozenTariffOrDispatchIdentity(t *testing.T) {
 	recorder := NewGormInvocationRecorder(newInvocationLedgerDB(t))
 	now := time.Now().UTC().Truncate(time.Microsecond)

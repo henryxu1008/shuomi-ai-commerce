@@ -224,7 +224,21 @@ func (r *Repository) Acquire(ctx context.Context, reservation submission.Executi
 			if !r.immutableOfficialEffects {
 				return mutation{}, submission.ErrExecutionEvidenceRequired
 			}
-			if found && (attempt.Action != submission.ShopifyDraftAction || fence.CurrentStatus != string(submission.ExecutionNotSent)) {
+			var recovery *submission.ShopifyChannelRecovery
+			if attempt.Action == submission.ShopifyChannelAction {
+				intent, err := readOfficialAttemptIntent(ctx, tx, attempt)
+				if err != nil {
+					return mutation{}, err
+				}
+				if intent.ShopifyChannel != nil {
+					recovery = intent.ShopifyChannel.Recovery
+				}
+			}
+			if recovery != nil && (!found || previous.AttemptID != recovery.AttemptID ||
+				!submission.CanRecoverShopifyChannel(previous)) {
+				return mutation{}, submission.ErrExecutionEvidenceRequired
+			}
+			if found && recovery == nil && (attempt.Action != submission.ShopifyDraftAction || fence.CurrentStatus != string(submission.ExecutionNotSent)) {
 				if fence.CurrentStatus == string(submission.ExecutionSucceeded) {
 					return mutation{}, submission.ErrExecutionTargetSucceeded
 				}
