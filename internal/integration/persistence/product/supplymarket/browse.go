@@ -99,14 +99,27 @@ func (r *Repository) ReadMarketData(ctx context.Context, scope collection.Scope,
 		if e != nil {
 			return e
 		}
-		for _, ref := range refs {
-			if _, ok := visible[ref.Receipt.ItemID]; ok {
-				data := result[ref.ReleaseID]
-				data.Added = new(true)
-				result[ref.ReleaseID] = data
-			}
-		}
+		projectVisibleSelections(result, refs, visible)
 		return nil
 	})
 	return result, err
+}
+
+// Selection receipts can be replayed, or refer to older copies. Only the
+// original receiver's currently visible, unambiguous item can be linked.
+func projectVisibleSelections(result map[string]supplymarket.MarketData, refs []selectionReference, visible map[string]collection.Receipt) {
+	for _, ref := range refs {
+		itemID := ref.Receipt.ItemID
+		resolved, ok := visible[itemID]
+		if !ok || resolved.ItemID != itemID || !collection.ValidID(itemID) {
+			continue
+		}
+		data := result[ref.ReleaseID]
+		if data.Added != nil && !*data.Added {
+			data.Added, data.SavedItemID = new(true), itemID
+		} else if data.SavedItemID != itemID {
+			data.SavedItemID = ""
+		}
+		result[ref.ReleaseID] = data
+	}
 }
