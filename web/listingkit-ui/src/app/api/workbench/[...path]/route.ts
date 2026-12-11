@@ -152,6 +152,7 @@ async function handleWorkbenchRequest(
   const agentRequest=analysisRoutes.some(a=>analysisMethods[a]===request.method&&analysisPath(path,a)!==null)||agentPath(path)!==null || ownAgentRunRequest || ["materials-start","materials-resume","materials-adopt"].includes(materialsPath(request.method,path)??"") || ["chat-turn-submit", "chat-turn-recover", "project-plan-generate", "message", "store-route", "confirm", "task-start", "task-resume", "task-review"].includes(workbenchAction);
   const supplyAction=supplyPath(request.method,path)??"";
   const shopifyChannelRequest = supplyAction.startsWith("shopify-channel-") ||
+    workbenchAction === "message-listing-recovery-preview" || workbenchAction === "message-listing-recovery-confirm" ||
     (workbenchAction === "message-listing-action" && path.at(-1) === "publish") ||
     (workbenchAction === "message-listing-continue" && path.at(-1) === "continue-publication");
   const sheinPublicationRequest=["shein-status","shein-shelf-prepare","shein-shelf-confirm","shein-shelf-result"].includes(supplyAction);
@@ -206,6 +207,7 @@ function isSourceMutation(method: string, path: string[]) {
   if (collectionPath(method.toUpperCase(), path) === "command") return true;
   const workbench = aiWorkbenchPath(method, path);
   if (workbench?.startsWith("project-plan-")) return workbench === "project-plan-generate";
+  if (workbench === "message-listing-recovery-preview") return false;
   if (workbench && !["chat-turn-read", "conversation-list", "conversation-read", "task-list", "task-cockpit-metrics", "task-read", "scope-options", "task-scope-options"].includes(workbench)) return true;
   if(method.toUpperCase()==="POST" && agentPath(path)!==null)return true;
   if (method === "POST" && isBrowserCapturePath(method, path)) return true;

@@ -23,16 +23,24 @@ const (
 )
 
 type ShopifyChannelIntent struct {
-	DraftReceiptID      string    `json:"draftReceiptId"`
-	DraftHash           string    `json:"draftHash"`
-	ProductID           string    `json:"productId"`
-	PublicationID       string    `json:"publicationId"`
-	ChannelID           string    `json:"channelId"`
-	PreviewHash         string    `json:"previewHash"`
-	ConfirmationUntil   time.Time `json:"confirmationUntil"`
-	ParentHash          string    `json:"parentHash,omitempty"`
-	ActivationReceiptID string    `json:"activationReceiptId,omitempty"`
-	RequestKey          string    `json:"requestKey,omitempty"`
+	DraftReceiptID      string                  `json:"draftReceiptId"`
+	DraftHash           string                  `json:"draftHash"`
+	ProductID           string                  `json:"productId"`
+	PublicationID       string                  `json:"publicationId"`
+	ChannelID           string                  `json:"channelId"`
+	PreviewHash         string                  `json:"previewHash"`
+	ConfirmationUntil   time.Time               `json:"confirmationUntil"`
+	ParentHash          string                  `json:"parentHash,omitempty"`
+	ActivationReceiptID string                  `json:"activationReceiptId,omitempty"`
+	RequestKey          string                  `json:"requestKey,omitempty"`
+	Recovery            *ShopifyChannelRecovery `json:"recovery,omitempty"`
+}
+
+type ShopifyChannelRecovery struct {
+	AttemptID  string `json:"attemptId"`
+	OriginKey  string `json:"originKey"`
+	OriginHash string `json:"originHash"`
+	RequestKey string `json:"requestKey"`
 }
 
 type ShopifyChannelEvidence struct {
@@ -40,6 +48,7 @@ type ShopifyChannelEvidence struct {
 	PublicationID string `json:"publicationId"`
 	Active        bool   `json:"active"`
 	Published     bool   `json:"published"`
+	RecoveryFrom  string `json:"recoveryFrom,omitempty"`
 }
 
 func shopifyNumericGID(value, kind string) bool {
@@ -95,6 +104,18 @@ func ShopifyChannelPhaseKey(root, kind string) string {
 	return kind + "-" + digestExecutionParts(root, kind)
 }
 
+func ShopifyChannelRecoveryKey(root, previous string) string {
+	return "shopify-channel-recovery-" + digestExecutionParts(root, previous)
+}
+
+func CanRecoverShopifyChannel(attempt ExecutionAttempt) bool {
+	if ValidatePersistedExecutionAttempt(attempt) != nil || attempt.Action != ShopifyChannelAction ||
+		attempt.Status != ExecutionNotSent || attempt.Evidence == nil {
+		return false
+	}
+	return attempt.Evidence.Reason == NoSendFactsChanged || attempt.Evidence.Reason == NoSendPreflightUnavailable
+}
+
 func ShopifyChannelPayload(value OfficialIntent) []byte {
 	raw, _ := json.Marshal([]any{value.Kind, value.Owner, value.RecordID, value.RecordHash, value.Source, value.Binding, value.Target, value.ShopifyChannel})
 	return raw
@@ -124,6 +145,15 @@ func validateShopifyChannelIntent(v OfficialIntent) error {
 	target, err := ShopifyChannelExecutionTarget(v.Owner.OrganizationID, v.Binding.Shopify.ShopKey, p.ProductID, p.PublicationID, v.Kind)
 	if err != nil || v.Target != target || v.PayloadFingerprint != shopifyChannelPayloadFingerprint(v) {
 		return ErrExecutionEvidenceRequired
+	}
+	if recovery := p.Recovery; recovery != nil {
+		if v.Kind != ShopifyChannelKind || !collection.ValidID(recovery.AttemptID) || !collection.ValidID(recovery.OriginKey) ||
+			!isExecutionDigest(recovery.OriginHash) || !collection.ValidID(recovery.RequestKey) || p.RequestKey != "" ||
+			v.Key != ShopifyChannelRecoveryKey(root, recovery.AttemptID) || !isExecutionDigest(p.ParentHash) ||
+			!collection.ValidID(p.ActivationReceiptID) {
+			return ErrExecutionEvidenceRequired
+		}
+		return nil
 	}
 	if v.Kind == ShopifyRequestKind {
 		if collection.ValidID(p.RequestKey) && v.Key == ShopifyChannelRequestKey(p.RequestKey) &&
@@ -196,6 +226,27 @@ func PrepareShopifyChannelPhase(ctx context.Context, proof preparation.Authorize
 	return sealShopifyChannelIntent(proof, body)
 }
 
+func PrepareShopifyChannelRecovery(ctx context.Context, proof preparation.AuthorizedSource, root, alias OfficialIntent, previous ExecutionAttempt,
+	activation OfficialReceipt, key, previewHash string, until, now time.Time,
+) (OfficialIntentCommit, error) {
+	phase, err := PrepareShopifyChannelPhase(ctx, proof, root, ShopifyChannelKind, &activation)
+	if err != nil || !ShopifyChannelRequestMatchesRoot(alias, root) || !CanRecoverShopifyChannel(previous) {
+		return OfficialIntentCommit{}, ErrExecutionEvidenceRequired
+	}
+	body := phase.intent
+	if previous.OrganizationID != body.Owner.OrganizationID || previous.IntentKey != body.Key ||
+		previous.Target != body.Target || previous.PayloadFingerprint != body.PayloadFingerprint {
+		return OfficialIntentCommit{}, ErrExecutionEvidenceRequired
+	}
+	body.Key = ShopifyChannelRecoveryKey(root.Key, previous.AttemptID)
+	body.CreatedAt = now.UTC().Truncate(time.Microsecond)
+	p := body.ShopifyChannel
+	p.PreviewHash, p.ConfirmationUntil = previewHash, until.UTC().Truncate(time.Microsecond)
+	p.Recovery = &ShopifyChannelRecovery{AttemptID: previous.AttemptID, OriginKey: alias.ShopifyChannel.RequestKey,
+		OriginHash: collection.Digest(alias), RequestKey: key}
+	return sealShopifyChannelIntent(proof, body)
+}
+
 func sealShopifyChannelIntent(proof preparation.AuthorizedSource, body OfficialIntent) (OfficialIntentCommit, error) {
 	body.PayloadFingerprint = shopifyChannelPayloadFingerprint(body)
 	body.InputHash = OfficialIntentInputHash(body)
@@ -222,6 +273,23 @@ func ShopifyChannelPhaseMatchesRoot(child, root OfficialIntent) bool {
 	}
 	p := *child.ShopifyChannel
 	p.ParentHash, p.ActivationReceiptID = "", ""
+	return p == *root.ShopifyChannel
+}
+
+func ShopifyChannelRecoveryMatchesRoot(child, root, alias OfficialIntent) bool {
+	if ValidateOfficialIntent(child) != nil || child.Kind != ShopifyChannelKind || child.ShopifyChannel.Recovery == nil ||
+		!ShopifyChannelRequestMatchesRoot(alias, root) || child.Owner != root.Owner || child.Binding != root.Binding ||
+		child.RecordID != root.RecordID || child.RecordHash != root.RecordHash || child.Source != root.Source {
+		return false
+	}
+	p := *child.ShopifyChannel
+	recovery := p.Recovery
+	if recovery.OriginKey != alias.ShopifyChannel.RequestKey || recovery.OriginHash != collection.Digest(alias) ||
+		p.ParentHash != collection.Digest(root) {
+		return false
+	}
+	p.ParentHash, p.ActivationReceiptID, p.Recovery = "", "", nil
+	p.PreviewHash, p.ConfirmationUntil = root.ShopifyChannel.PreviewHash, root.ShopifyChannel.ConfirmationUntil
 	return p == *root.ShopifyChannel
 }
 func ShopifyChannelRequestKey(key string) string {

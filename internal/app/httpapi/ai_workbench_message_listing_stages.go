@@ -43,8 +43,10 @@ type messageListingTargetHandoff struct {
 }
 
 const (
-	messageListingContinuePublication aiworkbench.MessageListingStageKind = "continue-publication"
-	messageListingContinueDraft       aiworkbench.MessageListingStageKind = "continue-draft"
+	messageListingContinuePublication      aiworkbench.MessageListingStageKind = "continue-publication"
+	messageListingResumePublicationPreview aiworkbench.MessageListingStageKind = "resume-publication-preview"
+	messageListingResumePublication        aiworkbench.MessageListingStageKind = "resume-publication"
+	messageListingContinueDraft            aiworkbench.MessageListingStageKind = "continue-draft"
 )
 
 func (a *aiWorkbenchApplication) readMessageListing(ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, binding aiworkbench.MessageListingBinding, verifyRemote bool) (messageListingView, error) {
@@ -133,6 +135,9 @@ func (a *aiWorkbenchApplication) readMessageListing(ctx context.Context, scope a
 	if channel := view.Channel; channel != nil && (!channel.Active || channel.Activation != submission.ExecutionSucceeded || channel.Publication != "") {
 		channel.Continuation, channel.CanContinue = nil, false
 	}
+	if channel := view.Channel; channel != nil && view.Stale {
+		channel.RecoveryAvailable, channel.RecoveryContinuation = false, nil
+	}
 	return view, nil
 }
 
@@ -166,6 +171,47 @@ func (a *aiWorkbenchApplication) continueMessageListingPublication(c *gin.Contex
 		return aiworkbench.ErrProposalStale
 	}
 	_, err = a.messageListings.supply.ShopifyChannel.Confirm(ctx, owner, stage.Key, in)
+	return err
+}
+
+func (a *aiWorkbenchApplication) messageListingPublicationRecovery(ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, binding aiworkbench.MessageListingBinding) (string, listingapp.ShopifyChannelInput, error) {
+	stage := messageListingStage(binding, aiworkbench.MessageListingPublish)
+	var original listingapp.ShopifyChannelInput
+	if stage.Key == "" || json.Unmarshal([]byte(stage.Input), &original) != nil {
+		return "", original, aiworkbench.ErrNotFound
+	}
+	view, err := a.readMessageListing(ctx, scope, owner, binding, false)
+	if err != nil {
+		return "", original, err
+	}
+	if view.Stale || view.SourceID != original.SourceID || view.StoreID != original.StoreID {
+		return "", original, aiworkbench.ErrProposalStale
+	}
+	return stage.Key, original, nil
+}
+
+func (a *aiWorkbenchApplication) previewMessageListingPublicationRecovery(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, binding aiworkbench.MessageListingBinding) (listingapp.ShopifyChannelPreview, error) {
+	if workbenchEmptyBody(c) != nil {
+		return listingapp.ShopifyChannelPreview{}, aiworkbench.ErrInvalid
+	}
+	key, original, err := a.messageListingPublicationRecovery(ctx, scope, owner, binding)
+	if err != nil {
+		return listingapp.ShopifyChannelPreview{}, err
+	}
+	return a.messageListings.supply.ShopifyChannel.PreviewRecovery(ctx, owner, key, original)
+}
+
+func (a *aiWorkbenchApplication) confirmMessageListingPublicationRecovery(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, binding aiworkbench.MessageListingBinding) error {
+	key, err := workbenchKey(c)
+	var input listingapp.ShopifyChannelRecoveryConfirmation
+	if err != nil || workbenchJSONLimit(c, &input, 2048) != nil {
+		return aiworkbench.ErrInvalid
+	}
+	originKey, original, err := a.messageListingPublicationRecovery(ctx, scope, owner, binding)
+	if err != nil {
+		return err
+	}
+	_, err = a.messageListings.supply.ShopifyChannel.ConfirmRecovery(ctx, owner, originKey, original, key, input)
 	return err
 }
 

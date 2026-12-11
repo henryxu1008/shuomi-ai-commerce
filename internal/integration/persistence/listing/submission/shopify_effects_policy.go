@@ -131,7 +131,14 @@ func (r *Repository) requireShopifyChannelPhase(ctx context.Context, tx *gorm.DB
 		return err
 	}
 	root, err := readPersistedOfficialIntent(ctx, tx, attempt.OrganizationID, rootKey)
-	if err != nil || !submission.ShopifyChannelPhaseMatchesRoot(intent, root) {
+	if err != nil {
+		return submission.ErrExecutionEvidenceRequired
+	}
+	if p.Recovery != nil {
+		if err := r.requireShopifyChannelRecovery(ctx, tx, intent, root, attempt); err != nil {
+			return err
+		}
+	} else if !submission.ShopifyChannelPhaseMatchesRoot(intent, root) {
 		return submission.ErrExecutionEvidenceRequired
 	}
 	original, err := r.readOfficialPrecedingReceipt(ctx, tx, attempt.OrganizationID, p.DraftReceiptID, "shopify", p.DraftHash)
@@ -145,6 +152,32 @@ func (r *Repository) requireShopifyChannelPhase(ctx context.Context, tx *gorm.DB
 		if err != nil || !submission.ShopifyActivationMatchesRoot(activation, root) {
 			return submission.ErrExecutionEvidenceRequired
 		}
+	}
+	return nil
+}
+
+func (r *Repository) requireShopifyChannelRecovery(ctx context.Context, tx *gorm.DB, intent, root submission.OfficialIntent, attempt submission.ExecutionAttempt) error {
+	recovery := intent.ShopifyChannel.Recovery
+	alias, err := readPersistedOfficialIntent(ctx, tx, attempt.OrganizationID, submission.ShopifyChannelRequestKey(recovery.OriginKey))
+	if err != nil || !submission.ShopifyChannelRecoveryMatchesRoot(intent, root, alias) {
+		return submission.ErrExecutionEvidenceRequired
+	}
+	phaseKey := submission.ShopifyChannelPhaseKey(root.Key, submission.ShopifyChannelKind)
+	prior, found, err := r.findByIntent(ctx, tx, attempt.OrganizationID, phaseKey, false)
+	if err != nil || !found || prior.AttemptID != recovery.AttemptID || prior.Target != attempt.Target ||
+		!submission.CanRecoverShopifyChannel(prior) {
+		return submission.ErrExecutionEvidenceRequired
+	}
+	phase, err := readPersistedOfficialIntent(ctx, tx, attempt.OrganizationID, phaseKey)
+	if err != nil || !submission.ShopifyChannelPhaseMatchesRoot(phase, root) ||
+		phase.ShopifyChannel.ActivationReceiptID != intent.ShopifyChannel.ActivationReceiptID ||
+		prior.PayloadFingerprint != phase.PayloadFingerprint {
+		return submission.ErrExecutionEvidenceRequired
+	}
+	hasDispatch, err := shopifyguard.HasDispatch(tx, shopifyguard.Dispatch{Organization: prior.OrganizationID,
+		ShopKey: phase.Binding.Shopify.ShopKey, Generation: phase.Binding.ConnectionRevision, AttemptID: prior.AttemptID, Epoch: prior.FenceEpoch})
+	if err != nil || hasDispatch {
+		return submission.ErrExecutionEvidenceRequired
 	}
 	return nil
 }

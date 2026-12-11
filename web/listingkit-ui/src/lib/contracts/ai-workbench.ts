@@ -5,7 +5,7 @@ import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
 import {sameContentSelection,contentSelectionSchema} from "./content-selection";
 import {collectionVersion} from "./product-collection";
-import {chatListingReferenceVersion} from "./shopify-channel";
+import {chatListingReferenceVersion,shopifyChannelPreview} from "./shopify-channel";
 import {messageListingStage,messageListingView} from "./chat-message-listing";
 import { isAcquisitionUUID } from "./product-acquisition";
 import { productKnowledgeSchema } from "./product-knowledge";
@@ -244,6 +244,7 @@ const projectPlanJob=z.strictObject({
 export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
 export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" |
   "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-continue" |
+  "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
@@ -310,6 +311,8 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
     if (path[3] === "listing" && path[4] === "messages" && isAcquisitionUUID(path[5] ?? "")) {
       if (path.length === 6) return method === "GET" ? "message-listing-read" : method === "POST" ? "message-listing-bind" : null;
       if (path.length === 7 && method === "POST" && (path[6] === "continue-publication" || path[6] === "continue-draft")) return "message-listing-continue";
+      if (path.length === 7 && method === "POST" && path[6] === "resume-publication-preview") return "message-listing-recovery-preview";
+      if (path.length === 7 && method === "POST" && path[6] === "resume-publication") return "message-listing-recovery-confirm";
       if (path.length === 7 && method === "POST" && messageListingStage.safeParse(path[6]).success) return "message-listing-action";
       return null;
     }
@@ -379,6 +382,8 @@ export const aiResponseSchemas = {
     "message-listing-bind": messageListingView,
     "message-listing-action": messageListingView,
     "message-listing-continue": messageListingView,
+    "message-listing-recovery-preview": shopifyChannelPreview,
+    "message-listing-recovery-confirm": messageListingView,
     "image-question-readiness": z.strictObject({available:z.boolean()}),
     "image-question-submit": z.strictObject({state:z.enum(["READY_TO_DISPATCH","COMPLETE","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT","PLANNER_UNKNOWN"]),
       userMessageId:id, sourceSequence:z.number().int().positive(), assistantMessageId:z.string()}),

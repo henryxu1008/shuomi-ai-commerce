@@ -75,18 +75,24 @@ it("retains a dispatched SHEIN timeout as UNKNOWN and reads the original result 
 const storeId = "11111111-1111-4111-8111-11111111111a";
 const operationKey = "22222222-2222-4222-8222-22222222222b";
 
-it.each(["publish", "continue-publication"])("keeps the original Chat Shopify %s request alive through the publication preflight", async (action) => {
+it.each(["publish", "continue-publication", "resume-publication-preview", "resume-publication"])(
+  "keeps the original Chat Shopify %s request alive through the publication preflight", async (action) => {
   vi.useFakeTimers();
   vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost");
   authState.token = "fixture";
   authState.identity = { userId: "user-a" };
   const channelPublish = vi.fn();
+  const recoveryConfirmation = { previewHash: "a".repeat(64), expiresAt: "2026-12-12T00:00:00Z" };
+  const confirmation = { sourceId: operationKey, storeId, receiptId: operationKey, ...recoveryConfirmation };
+  const response = action === "resume-publication-preview"
+    ? { ...confirmation, productId: "gid://shopify/Product/55", publicationId: "gid://shopify/Publication/77", title: "Test product", shopDomain: "test.myshopify.com" }
+    : { bound: false };
   const fetcher = vi.fn<typeof fetch>((_url, init) => new Promise((resolve, reject) => {
     // The fixture has an activation receipt. The remaining Shopify verification
     // finishes after the generic Workbench deadline.
     const verified = setTimeout(() => {
       channelPublish();
-      resolve(Response.json({ bound: false }));
+      resolve(Response.json(response));
     }, 16_000);
     init?.signal?.addEventListener("abort", () => {
       clearTimeout(verified);
@@ -97,9 +103,9 @@ it.each(["publish", "continue-publication"])("keeps the original Chat Shopify %s
   const path = ["chat", "conversations", storeId, "listing", "messages", operationKey, action];
   const headers = { cookie: "shuomi_effective_organization=org-b", Origin: "http://localhost", "Content-Type": "application/json",
     "Idempotency-Key": operationKey, "X-Expected-Organization-ID": "org-b", "X-Expected-User-ID": "user-a" };
-  const confirmation = { sourceId: operationKey, storeId, receiptId: operationKey, previewHash: "a".repeat(64), expiresAt: "2026-12-12T00:00:00Z" };
+  const body = action === "publish" ? confirmation : action === "resume-publication" ? recoveryConfirmation : undefined;
   const pending = call(POST, new NextRequest("http://localhost/api/workbench/" + path.join("/"), {
-    method: "POST", headers, body: action === "publish" ? JSON.stringify(confirmation) : undefined,
+    method: "POST", headers, body: body ? JSON.stringify(body) : undefined,
   }), path);
   await vi.advanceTimersByTimeAsync(16_000);
   expect((await pending).status).toBe(200);

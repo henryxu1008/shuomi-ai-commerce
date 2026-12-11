@@ -111,6 +111,44 @@ it("only continues a confirmed unsent stage after an explicit click",async()=>{
   expect(fixture.request).not.toHaveBeenCalledWith(expect.objectContaining({method:"POST",path:path(first)+"/publish"}));
 });
 
+it("confirms only the unsent Online Store phase and reads back the original message",async()=>{
+  const confirmation={previewHash:"b".repeat(64),expiresAt:"2026-12-09T23:50:00Z"};
+  const target={...channel,receiptId:draftId,publicationId:"gid://shopify/Publication/77",activation:"succeeded"};
+  let published=false;
+  fixture.request.mockImplementation(async (input:{route:string})=>{
+    if (input.route==="message-listing-recovery-preview") return {
+      sourceId,storeId,receiptId:draftId,productId:target.productId,publicationId:target.publicationId,
+      title:"Steel thermal tray",shopDomain:"test.myshopify.com",...confirmation,
+    };
+    if (input.route==="message-listing-recovery-confirm") published=true;
+    return {...selection,draft,stages:["publish"],channel:{...target,published,
+      publication:published?"succeeded":"not_sent",recoveryAvailable:!published}};
+  });
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"核对未发送的渠道发布"}));
+  expect(fixture.request).not.toHaveBeenCalledWith(expect.objectContaining({path:path(first)+"/resume-publication"}));
+  fireEvent.click(await screen.findByRole("button",{name:/^确认发布到 Online Store$/}));
+  expect(await screen.findByText(/已发布到 Online Store/)).toBeInTheDocument();
+  expect(fixture.request.mock.calls.filter(([request])=>request.method==="POST").map(([request])=>request.path))
+    .toEqual([path(first)+"/resume-publication-preview",path(first)+"/resume-publication"]);
+  expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({path:path(first)+"/resume-publication",body:confirmation}));
+});
+
+it("reuses the stored confirmation on reopen before the successor has acquired a send attempt",async()=>{
+  const recoveryContinuation={key:second,previewHash:"c".repeat(64),expiresAt:"2026-12-09T23:50:00Z"};
+  fixture.request.mockResolvedValue({...selection,draft,stages:["publish"],channel:{
+    ...channel,published:false,activation:"succeeded",publication:"not_sent",recoveryContinuation,
+  }});
+  open(first);
+  const action=await screen.findByRole("button",{name:"继续已确认的渠道发布"});
+  expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
+  fireEvent.click(action);
+  await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
+    method:"POST",path:path(first)+"/resume-publication",key:second,
+    body:{previewHash:recoveryContinuation.previewHash,expiresAt:recoveryContinuation.expiresAt},
+  })));
+});
+
 it("uses each message's saved receipt on reopen without issuing another publication",async()=>{
   fixture.request.mockImplementation(async (input:{path:string})=> input.path===path(first)?
     {...selection,draft,channel,stages:["publish"]}:{...selection,stages:["publish"]});

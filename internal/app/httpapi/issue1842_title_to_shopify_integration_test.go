@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	t.Run("0", func(t *testing.T) {
 		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 	})
-	for _, fixture := range []string{"two-variant-draft", "grinder-draft"} {
+	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent"} {
 		t.Run(fixture, func(t *testing.T) {
 			t.Run("0", func(t *testing.T) {
 				testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
@@ -69,6 +70,7 @@ type titleToShopifyFixture struct {
 	collections *collection.Service
 	revocation  *revocableOwnProductReader
 	shop        *titleListingStore
+	kernel      *titleListingKernel
 }
 
 func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.DB, chat *aiWorkbenchApplication) *titleToShopifyFixture {
@@ -122,6 +124,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	require.NoError(t, err)
 	kernel, err := submission.NewExecutionKernel(effects)
 	require.NoError(t, err)
+	channelKernel := &titleListingKernel{ExecutionKernel: kernel}
 	official, err := officialstore.NewOfficialRepository(ctx, db)
 	require.NoError(t, err)
 	binding := storecenter.ProductMerchantBinding{Platform: storecenter.PlatformShopify, OrganizationID: scope.OrganizationID, StoreID: uuid.NewString(),
@@ -129,11 +132,11 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 		SupplierIdentityHash: collection.Digest("title-listing-shop"), ServiceExpiresAt: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond),
 		Shopify: storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}}
 	shop := &titleListingStore{binding: binding, window: storeapp.ShopifyChannelWindow{Channel: wire.OnlineStorePublication{
-		PublicationID: "gid://shopify/Publication/77", ChannelID: "gid://shopify/Channel/88"}, ClosesAt: time.Now().UTC().Add(time.Hour)}}
+		PublicationID: "gid://shopify/Publication/77", ChannelID: "gid://shopify/Channel/88"}, Domain: "example.myshopify.com", ClosesAt: time.Now().UTC().Add(time.Hour)}}
 	unused := titleListingUnused{}
 	inventory := titleListingAssets{}
 	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{Sources: sources, Products: effective, Assets: inventory, Rules: unused,
-		Records: targets, Authorization: authority, Stores: unused, ShopifyStores: shop, Images: unused, Kernel: kernel, Intents: official, Receipts: official})
+		Records: targets, Authorization: authority, Stores: unused, ShopifyStores: shop, Images: unused, Kernel: channelKernel, Intents: official, Receipts: official})
 	require.NoError(t, err)
 	service, err := listingapp.NewShopifyChannelPublicationService(uploader, shop, official)
 	require.NoError(t, err)
@@ -165,7 +168,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	chat.listingReferences = true
 	chat.attachMessageListings(ctx, chatDB, collections, listing)
 	require.NotNil(t, chat.messageListings)
-	return &titleToShopifyFixture{ctx: ctx, ownerDB: ownerDB, listing: listing, worker: worker, collections: collections, revocation: revocation, shop: shop}
+	return &titleToShopifyFixture{ctx: ctx, ownerDB: ownerDB, listing: listing, worker: worker, collections: collections, revocation: revocation, shop: shop, kernel: channelKernel}
 }
 
 func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
@@ -394,6 +397,10 @@ func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Ser
 		return
 	}
 	confirmation := listingapp.ShopifyChannelInput{SourceID: transferred.SourceID, StoreID: bind.StoreID, ReceiptID: processed.ResultReference}
+	recoverChannel := strings.Contains(t.Name(), "/channel-not-sent/")
+	if recoverChannel {
+		f.shop.window.ClosesAt = time.Now().UTC().Add(8 * time.Second)
+	}
 	var channelPreview listingapp.ShopifyChannelPreview
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", confirmation, http.StatusOK), &channelPreview))
 	require.Equal(t, adopted.Title, channelPreview.Title)
@@ -418,6 +425,73 @@ func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Ser
 	require.Equal(t, submission.ExecutionOutcomeUnknown, read().Channel.Activation)
 	f.shop.revealActivation = true
 	require.True(t, read().Channel.CanContinue)
+	if recoverChannel {
+		f.shop.rejectPublicationPreflight = true
+		call(http.MethodPost, path+"/continue-publication", "", nil, http.StatusOK)
+		interrupted := read()
+		require.Equal(t, submission.ExecutionSucceeded, interrupted.Channel.Activation)
+		require.Equal(t, submission.ExecutionNotSent, interrupted.Channel.Publication)
+		require.False(t, interrupted.Channel.CanContinue, "the original confirmation cannot repeat the stopped attempt")
+		require.Equal(t, []int{1, 1, 0}, []int{f.shop.drafts, f.shop.activates, f.shop.publishes})
+		f.shop.rejectPublicationPreflight = false
+		require.Eventually(t, func() bool { return time.Now().After(confirmation.ExpiresAt) }, 9*time.Second, 50*time.Millisecond)
+		f.shop.window.ClosesAt = time.Now().UTC().Add(time.Minute)
+		f.shop.window.AttestationID = "renewed-isolated-window"
+		var resume listingapp.ShopifyChannelPreview
+		require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/resume-publication-preview", "", nil, http.StatusOK), &resume))
+		require.Equal(t, confirmation.ReceiptID, resume.ReceiptID)
+		require.Equal(t, channelPreview.ProductID, resume.ProductID)
+		require.Equal(t, channelPreview.PublicationID, resume.PublicationID)
+		require.NotEqual(t, confirmation.PreviewHash, resume.PreviewHash)
+		resumeInput := map[string]any{"previewHash": resume.PreviewHash, "expiresAt": resume.ExpiresAt}
+		resumeKey := uuid.NewString()
+		call(http.MethodPost, path+"/resume-publication", resumeKey, map[string]any{"previewHash": confirmation.PreviewHash, "expiresAt": confirmation.ExpiresAt}, http.StatusConflict)
+		require.Equal(t, []int{1, 1, 0}, []int{f.shop.drafts, f.shop.activates, f.shop.publishes})
+		f.kernel.stopBeforeRecoveryAcquire.Store(true)
+		call(http.MethodPost, path+"/resume-publication", resumeKey, resumeInput, http.StatusServiceUnavailable)
+		pending := read().Channel.RecoveryContinuation
+		require.Equal(t, &listingapp.ShopifyChannelRecoveryContinuation{Key: resumeKey, PreviewHash: resume.PreviewHash, ExpiresAt: resume.ExpiresAt}, pending)
+		require.False(t, read().Channel.RecoveryAvailable, "the stored confirmation replaces the new preview")
+		call(http.MethodPost, path+"/resume-publication", uuid.NewString(), resumeInput, http.StatusConflict)
+		require.Equal(t, []int{1, 1, 0}, []int{f.shop.drafts, f.shop.activates, f.shop.publishes})
+		request, err := json.Marshal(resumeInput)
+		require.NoError(t, err)
+		var confirmations sync.WaitGroup
+		results := make(chan error, 2)
+		for range 2 {
+			confirmations.Go(func() {
+				status, _, err := acquisitionHTTPRequest(server, http.MethodPost, path+"/resume-publication", "admin", "B", resumeKey, string(request))
+				if err == nil && status != http.StatusOK {
+					err = fmt.Errorf("duplicate recovery confirmation returned %d", status)
+				}
+				results <- err
+			})
+		}
+		confirmations.Wait()
+		close(results)
+		for err := range results {
+			require.NoError(t, err)
+		}
+		require.Equal(t, submission.ExecutionOutcomeUnknown, read().Channel.Publication)
+		require.Nil(t, read().Channel.RecoveryContinuation)
+		call(http.MethodPost, path+"/resume-publication", resumeKey, resumeInput, http.StatusOK)
+		require.Equal(t, []int{1, 1, 1}, []int{f.shop.drafts, f.shop.activates, f.shop.publishes})
+		f.shop.revealPublication = true
+		reopened := titleListingSourceMessage(t, server, conversation, item)
+		require.Equal(t, source.ID, reopened.ID)
+		receipt := read()
+		require.True(t, receipt.Channel.Published)
+		require.Equal(t, channelPreview.ProductID, receipt.Channel.ProductID)
+		require.Equal(t, processed.ResultReference, receipt.Draft.ReceiptID)
+		var attempts []struct{ Action, Status string }
+		require.NoError(t, f.ownerDB.Table("listing_submission_execution_attempts").
+			Where("organization_id=? AND platform=?", "B", "shopify").Select("action, status").Order("created_at").Find(&attempts).Error)
+		require.Equal(t, []struct{ Action, Status string }{
+			{submission.ShopifyDraftAction, "succeeded"}, {submission.ShopifyActivateAction, "succeeded"},
+			{submission.ShopifyChannelAction, "not_sent"}, {submission.ShopifyChannelAction, "succeeded"},
+		}, attempts)
+		return
+	}
 	call(http.MethodPost, path+"/continue-publication", "", nil, http.StatusOK)
 	require.Equal(t, submission.ExecutionOutcomeUnknown, read().Channel.Publication)
 	f.shop.revealPublication = true
@@ -435,6 +509,18 @@ func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Ser
 	var kinds []string
 	require.NoError(t, f.ownerDB.Table("listing_submission_official_receipts").Where("organization_id=?", "B").Pluck("kind", &kinds).Error)
 	require.ElementsMatch(t, []string{"publish", submission.ShopifyActivateKind, submission.ShopifyChannelKind}, kinds)
+}
+
+type titleListingKernel struct {
+	*submission.ExecutionKernel
+	stopBeforeRecoveryAcquire atomic.Bool
+}
+
+func (k *titleListingKernel) PrepareShopifyExecution(ctx context.Context, command submission.AcquireExecutionCommand) (submission.TikTokPreparedAcquisition, error) {
+	if strings.HasPrefix(command.IntentKey, "shopify-channel-recovery-") && k.stopBeforeRecoveryAcquire.Swap(false) {
+		return submission.TikTokPreparedAcquisition{}, aiworkbench.ErrUnavailable
+	}
+	return k.ExecutionKernel.PrepareShopifyExecution(ctx, command)
 }
 
 type titleListingAuth struct{ scope collection.Scope }
@@ -456,6 +542,7 @@ type titleListingStore struct {
 	observedDraft                                          shopify.Draft
 	drafts, activates, publishes                           int
 	active, published, revealActivation, revealPublication bool
+	rejectPublicationPreflight                             bool
 }
 
 func (s *titleListingStore) Binding(context.Context, collection.Scope, string, string) (storecenter.ProductMerchantBinding, error) {
@@ -485,6 +572,9 @@ func (s *titleListingStore) VerifyWrite(_ context.Context, _ storecenter.Product
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.active && s.rejectPublicationPreflight {
+		return nil, wire.ChannelPublicationObservation{}, errors.New("isolated channel preflight stopped before sending")
+	}
 	return s, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil
 }
 func (s *titleListingStore) Activate(context.Context) error {
