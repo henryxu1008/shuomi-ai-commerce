@@ -128,7 +128,8 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 	}
 	stageKind := aiworkbench.MessageListingStageKind(c.Param("listing_action"))
 	if stageKind == aiworkbench.MessageListingDraft || stageKind == aiworkbench.MessageListingPublish ||
-		stageKind == messageListingContinuePublication || stageKind == messageListingContinueDraft {
+		stageKind == messageListingContinuePublication || stageKind == messageListingContinueDraft ||
+		stageKind == messageListingResumePublicationPreview || stageKind == messageListingResumePublication {
 		permission = authz.PermissionWorkbenchListingSubmit
 	}
 	ctx, err := a.scopeIdentity(ctx, scope, permission)
@@ -175,6 +176,16 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 	}
 	if action == "message-listing-action" {
 		switch stageKind {
+		case messageListingResumePublicationPreview:
+			preview, err := a.previewMessageListingPublicationRecovery(c, ctx, scope, owner, binding)
+			if err != nil {
+				writeAIWorkbenchError(c, messageListingError(err))
+				return
+			}
+			workbenchReply(c, http.StatusOK, preview)
+			return
+		case messageListingResumePublication:
+			err = a.confirmMessageListingPublicationRecovery(c, ctx, scope, owner, binding)
 		case messageListingContinuePublication:
 			err = a.continueMessageListingPublication(c, ctx, scope, owner, binding)
 		case messageListingContinueDraft:

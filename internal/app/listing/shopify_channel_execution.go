@@ -13,10 +13,6 @@ import (
 )
 
 func (s *ShopifyChannelPublicationService) sendPhase(ctx context.Context, original shopifyChannelDraft, root submission.OfficialIntent, kind string, previous *submission.OfficialReceipt) error {
-	kernel, supported := s.Upload.dependencies.Kernel.(shopifySubmissionKernel)
-	if !supported {
-		return record.ErrUnavailable
-	}
 	proof, err := s.Upload.source(ctx, root.Owner, original.target)
 	if err != nil {
 		return err
@@ -32,9 +28,17 @@ func (s *ShopifyChannelPublicationService) sendPhase(ctx context.Context, origin
 	if !submission.ShopifyChannelPhaseMatchesRoot(intent, root) {
 		return record.ErrConflict
 	}
+	return s.sendChannelIntent(ctx, original, root, intent)
+}
+
+func (s *ShopifyChannelPublicationService) sendChannelIntent(ctx context.Context, original shopifyChannelDraft, root, intent submission.OfficialIntent) error {
+	kernel, supported := s.Upload.dependencies.Kernel.(shopifySubmissionKernel)
+	if !supported {
+		return record.ErrUnavailable
+	}
 	scope := submission.ExecutionScope{OrganizationID: root.Owner.OrganizationID}
 	got, err := kernel.PrepareShopifyExecution(ctx, submission.AcquireExecutionCommand{
-		Scope: scope, IntentKey: intent.Key, Target: intent.Target, Action: submission.ShopifyChannelActionForKind(kind),
+		Scope: scope, IntentKey: intent.Key, Target: intent.Target, Action: submission.ShopifyChannelActionForKind(intent.Kind),
 		Payload: submission.ShopifyChannelPayload(intent), ClaimOwnerID: "shopify-channel", Lease: time.Minute,
 	})
 	if err != nil || got.Preparation == nil {
@@ -48,21 +52,34 @@ func (s *ShopifyChannelPublicationService) sendPhase(ctx context.Context, origin
 	}
 	call, cancel := context.WithDeadline(ctx, got.Attempt.LeaseExpiresAt)
 	defer cancel()
-	p := root.ShopifyChannel
+	p := intent.ShopifyChannel
 	draft, _, err := submission.ShopifyDraftPayload(original.target)
 	if err != nil {
 		return stop(submission.NoSendPayloadInvalid)
 	}
 	subject := shopifyProductSubject(root.Owner, storecenter.ProductPurposeShopifyChannel)
 	window, err := s.Store.Channel(call, subject, root.Binding)
-	if err != nil || shopifyChannelPreviewHash(original, window, p.ConfirmationUntil) != p.PreviewHash || !s.now().Before(p.ConfirmationUntil) {
+	if call.Err() != nil {
+		return stop(submission.NoSendPreflightUnavailable)
+	}
+	hash := shopifyChannelPreviewHash(original, window, p.ConfirmationUntil)
+	if p.Recovery != nil {
+		hash = shopifyRecoveryPreviewHash(hash, root, p.Recovery.OriginHash, p.Recovery.AttemptID)
+	}
+	if err != nil || hash != p.PreviewHash || !s.now().Before(p.ConfirmationUntil) {
 		return stop(submission.NoSendAccessRecheckFailed)
 	}
 	writer, before, err := s.Store.VerifyWrite(call, subject, root.Binding, p.ProductID, draft, original.imageHashes, window)
-	if err != nil || writer == nil || before.ProductID != p.ProductID || before.Published || before.Active != (kind == submission.ShopifyChannelKind) {
+	if call.Err() != nil {
+		return stop(submission.NoSendPreflightUnavailable)
+	}
+	if err != nil || writer == nil || before.ProductID != p.ProductID || before.Published || before.Active != (intent.Kind == submission.ShopifyChannelKind) {
 		return stop(submission.NoSendFactsChanged)
 	}
 	if _, _, err := s.Upload.shopifyDraftFacts(call, root.Owner, original.target); err != nil {
+		if call.Err() != nil {
+			return stop(submission.NoSendPreflightUnavailable)
+		}
 		return stop(submission.NoSendFactsChanged)
 	}
 	deadline := writer.StartDeadline()
@@ -88,7 +105,7 @@ func (s *ShopifyChannelPublicationService) sendPhase(ctx context.Context, origin
 		_, err := s.Upload.dependencies.Kernel.MarkUnknown(retain, claim, submission.UnknownResponseLost)
 		return err
 	}
-	if kind == submission.ShopifyActivateKind {
+	if intent.Kind == submission.ShopifyActivateKind {
 		err = writer.Activate(send)
 	} else {
 		err = writer.Publish(send)
@@ -137,6 +154,26 @@ func (s *ShopifyChannelPublicationService) channelResult(ctx context.Context, or
 	if err != nil {
 		return state, err
 	}
+	var successor submission.OfficialIntent
+	recoverable := submission.CanRecoverShopifyChannel(publish)
+	if recoverable {
+		successor, err = s.readChannelSuccessor(ctx, root, publish)
+		if err != nil && !errors.Is(err, submission.ErrExecutionNotFound) {
+			return state, err
+		}
+		if err == nil {
+			next, err := s.readChannelAttempt(ctx, scope, successor)
+			if err != nil {
+				return state, err
+			}
+			if next.AttemptID != "" {
+				publish = next
+			} else {
+				state.pendingRecovery = &successor
+			}
+			recoverable = false
+		}
+	}
 	state.Activation, state.Publication = activate.Status, publish.Status
 	if activate.Status == "" {
 		if publish.Status == "" {
@@ -149,6 +186,9 @@ func (s *ShopifyChannelPublicationService) channelResult(ctx context.Context, or
 		return state, nil
 	}
 	state.Active, state.Observed = observed.Active, true
+	if observed.Published {
+		state.pendingRecovery = nil
+	}
 	for _, phase := range []struct {
 		attempt  submission.ExecutionAttempt
 		kind     string
@@ -161,9 +201,12 @@ func (s *ShopifyChannelPublicationService) channelResult(ctx context.Context, or
 		if phase.attempt.Status != submission.ExecutionOutcomeUnknown || !phase.eligible {
 			continue
 		}
-		intent, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, root.Owner, phase.attempt.IntentKey)
-		if err != nil || intent.Kind != phase.kind || !submission.ShopifyChannelPhaseMatchesRoot(intent, root) {
-			return state, record.ErrConflict
+		intent := successor
+		if intent.Key == "" || intent.Key != phase.attempt.IntentKey {
+			intent, err = s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, root.Owner, phase.attempt.IntentKey)
+			if err != nil || intent.Kind != phase.kind || !submission.ShopifyChannelPhaseMatchesRoot(intent, root) {
+				return state, record.ErrConflict
+			}
 		}
 		proof, err := submission.NewShopifyChannelResolution(intent, phase.attempt, channelEvidence(root, observed))
 		if err != nil {
@@ -175,6 +218,7 @@ func (s *ShopifyChannelPublicationService) channelResult(ctx context.Context, or
 		*phase.result = submission.ExecutionSucceeded
 	}
 	state.Published = state.Publication == submission.ExecutionSucceeded && state.Active && observed.Published
+	state.RecoveryAvailable = recoverable && state.Activation == submission.ExecutionSucceeded && state.Active && !observed.Published
 	if state.Activation == submission.ExecutionSucceeded && state.Active && !observed.Published && state.Publication == "" {
 		state.allowContinuation(p, s.now())
 	}
@@ -194,19 +238,29 @@ func (state *ShopifyChannelResult) allowContinuation(p *submission.ShopifyChanne
 
 func (s *ShopifyChannelPublicationService) readPhase(ctx context.Context, root submission.OfficialIntent, kind string, scope submission.ExecutionScope) (submission.ExecutionAttempt, error) {
 	key := submission.ShopifyChannelPhaseKey(root.Key, kind)
-	kernel := s.Upload.dependencies.Kernel
-	attempt, err := kernel.ReadIntent(ctx, scope, key)
+	intent, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, root.Owner, key)
 	if errors.Is(err, submission.ErrExecutionNotFound) {
 		return submission.ExecutionAttempt{}, nil
 	}
 	if err != nil {
 		return submission.ExecutionAttempt{}, err
 	}
-	if attempt.Action != submission.ShopifyChannelActionForKind(kind) {
+	if !submission.ShopifyChannelPhaseMatchesRoot(intent, root) {
 		return submission.ExecutionAttempt{}, record.ErrConflict
 	}
-	intent, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, root.Owner, key)
-	if err != nil || !submission.ShopifyChannelPhaseMatchesRoot(intent, root) || attempt.Target != intent.Target || attempt.PayloadFingerprint != intent.PayloadFingerprint {
+	return s.readChannelAttempt(ctx, scope, intent)
+}
+
+func (s *ShopifyChannelPublicationService) readChannelAttempt(ctx context.Context, scope submission.ExecutionScope, intent submission.OfficialIntent) (submission.ExecutionAttempt, error) {
+	kernel := s.Upload.dependencies.Kernel
+	attempt, err := kernel.ReadIntent(ctx, scope, intent.Key)
+	if errors.Is(err, submission.ErrExecutionNotFound) {
+		return submission.ExecutionAttempt{}, nil
+	}
+	if err != nil {
+		return submission.ExecutionAttempt{}, err
+	}
+	if attempt.Action != submission.ShopifyChannelActionForKind(intent.Kind) || attempt.Target != intent.Target || attempt.PayloadFingerprint != intent.PayloadFingerprint {
 		return submission.ExecutionAttempt{}, record.ErrConflict
 	}
 	if attempt.Status == submission.ExecutionClaimed && !s.now().Before(attempt.LeaseExpiresAt) {

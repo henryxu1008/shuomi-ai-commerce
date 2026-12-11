@@ -21,6 +21,7 @@ import { readZitadelServerAccessToken } from "@/lib/server/zitadel-server-token"
 export const dynamic = "force-dynamic";
 
 const UPSTREAM_TIMEOUT_MS = 15_000;
+const SHOPIFY_CHANNEL_TIMEOUT_MS = 130_000;
 const ACQUISITION_TIMEOUT_MS = 22_000;
 // Preserve the backend's 30s image window plus bounded proxy transport time.
 const IMAGE_SET_TIMEOUT_MS = 32_000;
@@ -150,12 +151,16 @@ async function handleWorkbenchRequest(
     (request.method === "GET" && path.length === 6 || request.method === "POST" && (path.length === 5 || path.length === 7));
   const agentRequest=analysisRoutes.some(a=>analysisMethods[a]===request.method&&analysisPath(path,a)!==null)||agentPath(path)!==null || ownAgentRunRequest || ["materials-start","materials-resume","materials-adopt"].includes(materialsPath(request.method,path)??"") || ["chat-turn-submit", "chat-turn-recover", "project-plan-generate", "message", "store-route", "confirm", "task-start", "task-resume", "task-review"].includes(workbenchAction);
   const supplyAction=supplyPath(request.method,path)??"";
+  const shopifyChannelRequest = supplyAction.startsWith("shopify-channel-") ||
+    workbenchAction === "message-listing-recovery-preview" || workbenchAction === "message-listing-recovery-confirm" ||
+    (workbenchAction === "message-listing-action" && path.at(-1) === "publish") ||
+    (workbenchAction === "message-listing-continue" && path.at(-1) === "continue-publication");
   const sheinPublicationRequest=["shein-status","shein-shelf-prepare","shein-shelf-confirm","shein-shelf-result"].includes(supplyAction);
   const amazonListingRequest=supplyAction.startsWith("amazon-");
   const shopifyMediaPreviewRequest=supplyAction==="shopify-draft-media-preview";
   const skillGeneration = ["skill-authoring-start", "skill-authoring-recover-generation"].includes(workbenchAction);
   const googleListing = path[0] === "supply-preparations" && path[1] === "google";
-  const timeout = setTimeout(abort, supplyAction.startsWith("shopify-channel-") ? 130000 : googleListing ? GOOGLE_LISTING_TIMEOUT_MS : shopifyMediaPreviewRequest?SHOPIFY_MEDIA_PREVIEW_TIMEOUT_MS:amazonListingRequest?105000:sheinPublicationRequest?SHEIN_PUBLICATION_TIMEOUT_MS:planPath(request.method,path)?52000:imageSetRequest ? IMAGE_SET_TIMEOUT_MS : agentRequest || skillGeneration ?125000:dispatchState.acquisitionRequest ? ACQUISITION_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS);
+  const timeout = setTimeout(abort, shopifyChannelRequest ? SHOPIFY_CHANNEL_TIMEOUT_MS : googleListing ? GOOGLE_LISTING_TIMEOUT_MS : shopifyMediaPreviewRequest?SHOPIFY_MEDIA_PREVIEW_TIMEOUT_MS:amazonListingRequest?105000:sheinPublicationRequest?SHEIN_PUBLICATION_TIMEOUT_MS:planPath(request.method,path)?52000:imageSetRequest ? IMAGE_SET_TIMEOUT_MS : agentRequest || skillGeneration ?125000:dispatchState.acquisitionRequest ? ACQUISITION_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS);
   try {
     const scopedRequest = new NextRequest(request, { signal: controller.signal });
     const result = await Promise.race([
@@ -202,6 +207,7 @@ function isSourceMutation(method: string, path: string[]) {
   if (collectionPath(method.toUpperCase(), path) === "command") return true;
   const workbench = aiWorkbenchPath(method, path);
   if (workbench?.startsWith("project-plan-")) return workbench === "project-plan-generate";
+  if (workbench === "message-listing-recovery-preview") return false;
   if (workbench && !["chat-turn-read", "conversation-list", "conversation-read", "task-list", "task-cockpit-metrics", "task-read", "scope-options", "task-scope-options"].includes(workbench)) return true;
   if(method.toUpperCase()==="POST" && agentPath(path)!==null)return true;
   if (method === "POST" && isBrowserCapturePath(method, path)) return true;

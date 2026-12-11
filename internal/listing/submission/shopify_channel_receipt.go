@@ -21,7 +21,15 @@ func validateShopifyChannelReceipt(value OfficialReceipt) error {
 		return ErrExecutionEvidenceRequired
 	}
 	root, err := ShopifyChannelConfirmationKey(value.Owner.OrganizationID, value.Binding.Shopify.ShopKey, result.ProductID, result.PublicationID)
-	if err != nil || value.IntentKey != ShopifyChannelPhaseKey(root, value.Kind) {
+	if err != nil {
+		return ErrExecutionEvidenceRequired
+	}
+	if result.RecoveryFrom != "" {
+		if value.Kind != ShopifyChannelKind || !collection.ValidID(result.RecoveryFrom) ||
+			value.IntentKey != ShopifyChannelRecoveryKey(root, result.RecoveryFrom) {
+			return ErrExecutionEvidenceRequired
+		}
+	} else if value.IntentKey != ShopifyChannelPhaseKey(root, value.Kind) {
 		return ErrExecutionEvidenceRequired
 	}
 	return nil
@@ -29,7 +37,14 @@ func validateShopifyChannelReceipt(value OfficialReceipt) error {
 
 func ShopifyChannelReceiptMatchesIntent(receipt OfficialReceipt, intent OfficialIntent) bool {
 	result, p := receipt.ShopifyChannel, intent.ShopifyChannel
-	return result != nil && p != nil && receipt.RecordID == intent.RecordID &&
+	if result == nil || p == nil {
+		return false
+	}
+	recoveryFrom := ""
+	if p.Recovery != nil {
+		recoveryFrom = p.Recovery.AttemptID
+	}
+	return result.RecoveryFrom == recoveryFrom && receipt.RecordID == intent.RecordID &&
 		receipt.Kind == intent.Kind && receipt.ProductKey == intent.Source.Source.ProductKey &&
 		result.ProductID == p.ProductID && result.PublicationID == p.PublicationID
 }
@@ -40,6 +55,9 @@ func shopifyChannelReceipt(intent OfficialIntent, attempt ExecutionAttempt, resu
 		attempt.Action != action || attempt.OrganizationID != intent.Owner.OrganizationID || attempt.IntentKey != intent.Key ||
 		attempt.Target != intent.Target || attempt.PayloadFingerprint != intent.PayloadFingerprint {
 		return OfficialReceipt{}, ErrExecutionEvidenceRequired
+	}
+	if recovery := intent.ShopifyChannel.Recovery; recovery != nil {
+		result.RecoveryFrom = recovery.AttemptID
 	}
 	body := OfficialReceipt{ID: attempt.AttemptID, Owner: intent.Owner, Kind: intent.Kind, RecordID: intent.RecordID, ProductKey: intent.Source.Source.ProductKey,
 		Binding: intent.Binding, Target: intent.Target, IntentKey: intent.Key, PayloadFingerprint: intent.PayloadFingerprint,
