@@ -53,7 +53,8 @@ export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRe
     const history = input.route === "message" && response.status === 413 && code === "PRODUCT_RECENT_HISTORY_AVAILABLE" &&
       notAccepted && payload && typeof payload === "object" && "recentProductHistory" in payload
       ? aiProductHistoryRange.safeParse(payload.recentProductHistory) : undefined;
-    const gap = input.route === "conversation-create" && response.status === 422 && code === "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING" &&
+    const allowsEvidenceGap = (input.route === "message" && notAccepted) || input.route === "confirm";
+    const gap = allowsEvidenceGap && response.status === 422 && code === "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING" &&
       payload && typeof payload === "object" && "sellingPointEvidenceGap" in payload
       ? aiSellingPointEvidenceGap.safeParse(payload.sellingPointEvidenceGap) : undefined;
 

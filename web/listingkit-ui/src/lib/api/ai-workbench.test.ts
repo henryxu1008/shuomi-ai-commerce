@@ -32,3 +32,18 @@ it("preserves the exact verified charge on the original failed planning receipt"
   await expect(requestAIWorkbench({route: "message", method: "POST", path: "chat/conversations/id/messages", scope: {userId: "actor", organizationId: "org"}, key: "key", body: {}}))
     .resolves.toMatchObject({failureFeedback});
 });
+
+it.each([
+  ["message", false, true],
+  ["message", undefined, false],
+  ["confirm", undefined, true],
+] as const)("reads the confirmed selling point gap for %s with acceptance %s", async (route, messageAccepted, visible) => {
+  const code = "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING";
+  const gap = {available: 4, missing: 1, question: "请补充不含包装的空杯重量，并注明单位。"};
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    code, messageAccepted, sellingPointEvidenceGap: gap,
+  }, {status: 422})));
+  const path = route === "message" ? "chat/conversations/id/messages" : "chat/proposals/id/confirm";
+  const request = requestAIWorkbench({route, method: "POST", path, scope: {userId: "actor", organizationId: "org"}, body: {}});
+  await expect(request).rejects.toMatchObject({code, messageAccepted, sellingPointEvidenceGap: visible ? gap : undefined});
+});
