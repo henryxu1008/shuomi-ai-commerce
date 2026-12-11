@@ -67,13 +67,19 @@ func ProductImageTrialCapacity(p ModelProfile, org, task string, expires int64) 
 func quoteProductImageTrial(in TextInputIdentity, profileDigest string, envelope []byte, wireBytes int64) (TextQuote, error) {
 	p, b := in.Profile, in.Budget
 	if !p.ProductImageTrialProfile() || !ValidGRSaiProductVisionImages(in.Images) || !validTextDigest(in.TaskBinding) ||
-		b.Capacity != ProductImageTrialCapacity(p, in.OrganizationID, in.BusinessTaskID, b.Capacity.ValidUntil) ||
-		!b.Capacity.Valid() || b.ModelCallsRemaining != 1 || b.MinimumOutput != 0 || b.DesiredOutput != 0 ||
+		b.Capacity != ProductImageTrialCapacity(p, in.OrganizationID, in.BusinessTaskID, b.Capacity.ValidUntil) {
+		return TextQuote{}, ErrTextBudgetInsufficient
+	}
+	return quoteGRSaiEstimatedImagePlanning(in, profileDigest, envelope, wireBytes)
+}
+
+func quoteGRSaiEstimatedImagePlanning(in TextInputIdentity, profileDigest string, envelope []byte, wireBytes int64) (TextQuote, error) {
+	p, b := in.Profile, in.Budget
+	if !b.Capacity.Valid() || b.ModelCallsRemaining != 1 || b.MinimumOutput != 0 || b.DesiredOutput != 0 ||
 		b.TokensRemaining < productImageTrialInput+productImageTrialOutput || wireBytes > b.Capacity.WireBytes {
 		return TextQuote{}, ErrTextBudgetInsufficient
 	}
-	input := int64(productImageTrialInput)
-	output := int64(productImageTrialOutput)
+	input, output := b.Capacity.InputTokens, b.Capacity.OutputTokens
 	cost, err := p.CostFor(input, output)
 	if err != nil || cost > b.CostMicrosRemaining {
 		return TextQuote{}, ErrTextBudgetInsufficient
@@ -88,10 +94,10 @@ func quoteProductImageTrial(in TextInputIdentity, profileDigest string, envelope
 	}
 	selected := EffectiveTextBudget{ContextInputTokens: input, BillableInputTokens: input, OutputTokens: output,
 		WireBytes: b.Capacity.WireBytes, MaximumMicropoints: points}
-	estimate := TextEstimate{AllocationVersion: ProductImageTrialAllocationV1, Capacity: b.Capacity,
+	estimate := TextEstimate{AllocationVersion: b.AllocationVersion, Capacity: b.Capacity,
 		EstimatedInput: input / 2, ReservedInput: input, OutputLimit: output, WireBytes: b.Capacity.WireBytes,
 		EstimatedMicropoints: prediction, CustomerMicropoints: points}
-	hash, err := dynamicTextInputHash(ProductImageTrialAllocationV1, envelope, b, selected, estimate)
+	hash, err := dynamicTextInputHash(b.AllocationVersion, envelope, b, selected, estimate)
 	if err != nil {
 		return TextQuote{}, err
 	}

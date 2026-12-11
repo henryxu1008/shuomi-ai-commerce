@@ -56,7 +56,7 @@ func ReferenceMappingReady(p aicapability.ModelProfile) bool {
 	case AdapterClaudeNative:
 		return p.UsageMappingVersion == aicapability.ClaudeUsageMapping && p.AdapterPolicyVersion == aicapability.EinoClaudeTextPolicy
 	case AdapterGRSaiGenerateContent:
-		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && p.AdapterPolicyVersion == GRSaiProductVisionPolicy
+		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && (p.AdapterPolicyVersion == GRSaiProductVisionPolicy || p.AdapterPolicyVersion == aicapability.GRSaiPublicProductImageAdapterPolicy)
 	case AdapterGoogleGenerateContent:
 		return p.UsageMappingVersion == aicapability.GeminiUsageMapping &&
 			(p.AdapterPolicyVersion == aicapability.EinoGeminiTextPolicy || p.AdapterPolicyVersion == aicapability.EinoGeminiImagePolicy)

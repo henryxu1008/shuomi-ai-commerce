@@ -132,7 +132,7 @@ func TestBalanceImageTaskReplayKeepsTheFirstCeiling(t *testing.T) {
 		MemberID: "member", ProductKey: "product", Input: input,
 		Plan: asset.DeliveryReusePlan{Requested: 1, Slots: []asset.DeliverySlot{}},
 		Autonomous: &aiworkbench.AutonomousImageExecution{
-			AvailablePointCeiling: 2_000_000, GenerationKey: uuid.NewString(), Goals: imageagent.FlexibleImageGoals(1),
+			PlatformPlanningDefault: true, PlanningOutputVersion: imageagent.ProductImageEvidencePlanVersion, AvailablePointCeiling: 2_000_000, GenerationKey: uuid.NewString(), Goals: imageagent.FlexibleImageGoals(1),
 			ProfileDigest: sha, ModeRevision: "0", ExpiresUnix: time.Now().Add(time.Hour).Unix(),
 			Route: imageagent.ImageRouteSelection{BindingID: "qualified", RevisionID: sha}}}
 	first, replay, err := store.CreateImageTask(t.Context(), scope, key, "member", input, func(context.Context) (aiworkbench.ImageTaskIntent, error) {
@@ -141,7 +141,7 @@ func TestBalanceImageTaskReplayKeepsTheFirstCeiling(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, replay)
 	second, replay, err := store.CreateImageTask(t.Context(), scope, key, "member", input, func(context.Context) (aiworkbench.ImageTaskIntent, error) {
-		t.Fatal("an existing task must not price or snapshot the wallet again")
+		t.Fatal("an existing public task must not recheck model availability, price, or snapshot the wallet again")
 		return bound, nil
 	})
 	require.NoError(t, err)

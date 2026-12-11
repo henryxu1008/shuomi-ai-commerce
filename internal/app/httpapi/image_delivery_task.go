@@ -36,19 +36,7 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
-	authorize := app.imageTasks.freshImageTaskIdentity
-	publicStart := false
-	if action == "delivery-start" {
-		publicStart = app.autonomous.publicPlanningAvailable(ctx, identity.TenantID)
-		if !publicStart {
-			if !app.imageTasks.ordinaryTaskAdmission(identity.TenantID) {
-				writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
-				return
-			}
-			authorize = app.imageTasks.freshWorkbenchIdentity
-		}
-	}
-	fresh, err := authorize(ctx, authz.PermissionWorkbenchTaskRead)
+	fresh, err := app.imageTasks.freshImageTaskIdentity(ctx, authz.PermissionWorkbenchTaskRead)
 	if err != nil || fresh.TenantID != identity.TenantID || fresh.UserID != identity.UserID ||
 		fresh.EffectiveMemberID != identity.EffectiveMemberID {
 		writeDeliveryError(c, asset.ErrSourceApprovalForbidden)
@@ -77,15 +65,12 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 	store := app.imageTasks.store
 	var task aiworkbench.BusinessTask
 	if action == "delivery-start" {
-		if !app.deliveryTaskStartEnabled {
-			writeDeliveryError(c, asset.ErrDeliveryBatchDisabled)
-			return
-		}
 		if !acquisitionHTTPUUID(body.TaskKey) || body.Count == nil || body.Basis == nil {
 			writeDeliveryError(c, asset.ErrDeliveryInput)
 			return
 		}
 		input := aiworkbench.ImageTaskInput{Source: source, Count: *body.Count, Basis: *body.Basis, Consent: body.Consent}
+		publicStart := app.autonomous.publicPlanningAvailable(ctx, identity.TenantID)
 		taskKey := body.TaskKey
 		if input.Consent != nil {
 			trial := app.autonomous.newImageTrial(ctx, scope, selected)
@@ -105,7 +90,23 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 				taskKey = trial.TaskKey
 			}
 		}
-		task, _, err = store.CreateImageTask(ctx, scope, taskKey, selected.MemberID, input, func(ctx context.Context) (aiworkbench.ImageTaskIntent, error) {
+		var replay bool
+		task, replay, err = store.CreateImageTask(ctx, scope, taskKey, selected.MemberID, input, func(ctx context.Context) (aiworkbench.ImageTaskIntent, error) {
+			// CreateImageTask checks the exact prior request before calling
+			// this preparation step. Current model access governs creation only.
+			if !app.deliveryTaskStartEnabled {
+				return aiworkbench.ImageTaskIntent{}, asset.ErrDeliveryBatchDisabled
+			}
+			if !publicStart {
+				if !app.imageTasks.ordinaryTaskAdmission(identity.TenantID) {
+					return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrNotFound
+				}
+				ordinary, err := app.imageTasks.freshWorkbenchIdentity(ctx, authz.PermissionWorkbenchTaskRead)
+				if err != nil || ordinary.TenantID != fresh.TenantID || ordinary.UserID != fresh.UserID ||
+					ordinary.EffectiveMemberID != fresh.EffectiveMemberID {
+					return aiworkbench.ImageTaskIntent{}, asset.ErrSourceApprovalForbidden
+				}
+			}
 			style, err := readProductImageStyle(ctx, app.memberConfiguration, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID})
 			if err != nil {
 				return aiworkbench.ImageTaskIntent{}, err
@@ -125,6 +126,9 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 			intent.Plan, err = app.delivery.PlanReuse(ctx, source, input.Basis, input.Count)
 			return intent, err
 		})
+		if replay && (!publicStart || !app.deliveryTaskStartEnabled) {
+			action = "delivery-task"
+		}
 	} else {
 		taskID := c.Param("task_id")
 		if !acquisitionHTTPUUID(taskID) {

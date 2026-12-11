@@ -32,7 +32,8 @@ type TextCapacityEvidence struct {
 
 func (e TextCapacityEvidence) Valid() bool {
 	maxWire := int64(1 << 20)
-	if e.Version == ProductImageTrialAllocationV1 && e.EstimatePolicy.Version == ProductImageTrialAllocationV1 {
+	if e.Version == ProductImageTrialAllocationV1 && e.EstimatePolicy.Version == ProductImageTrialAllocationV1 ||
+		e.Version == GRSaiPublicProductImageAllocationV1 && e.EstimatePolicy.Scope == GRSaiPublicProductImageRiskScope {
 		maxWire = MaximumChatImageWire
 	}
 	common := validTextFact(e.Version, 128) && validTextFact(e.PriceVersion, 128) &&
@@ -274,7 +275,13 @@ type TextEstimate struct {
 }
 
 func (e TextEstimate) Valid(tariff OfficialModelTariff) bool {
-	if e.AllocationVersion != "" && e.AllocationVersion != WorkbenchSkillEstimateV1 && e.AllocationVersion != WorkbenchProjectPlanEstimateV1 && e.AllocationVersion != ProductImageTrialAllocationV1 ||
+	switch e.AllocationVersion {
+	case "", WorkbenchSkillEstimateV1, WorkbenchProjectPlanEstimateV1, ProductImageTrialAllocationV1, GRSaiPublicProductImageAllocationV1:
+	default:
+		return false
+	}
+	visual := e.AllocationVersion == GRSaiPublicProductImageAllocationV1
+	if visual != (e.Capacity.EstimatePolicy.Scope == GRSaiPublicProductImageRiskScope) ||
 		!e.Capacity.Valid() || e.Capacity.EstimatePolicy == (TextEstimatePolicy{}) ||
 		!tariff.IsReferenceEstimate() || tariff.PriceVersion != e.Capacity.PriceVersion ||
 		e.EstimatedInput <= 0 || e.EstimatedInput > e.Capacity.InputTokens ||
@@ -292,6 +299,11 @@ func (e TextEstimate) Valid(tariff OfficialModelTariff) bool {
 // a persisted estimated dispatch or receipt, independently of a live publication.
 func (e TextEstimate) AllowsInvocation(fact InvocationRecord) bool {
 	switch e.AllocationVersion {
+	case GRSaiPublicProductImageAllocationV1:
+		return fact.ProviderID == "grsai" && fact.ModelID == GRSaiProductVisionModel &&
+			fact.Operation == OperationProductImagePlanning && fact.AgentRunID == "" && fact.BusinessTaskID != "" &&
+			fact.PromptKey == ProductImageEvidenceSchemaVersion && fact.PromptVersion == GRSaiPublicProductImagePromptVersion &&
+			fact.OfficialTariff.Channel == GRSaiPublicProductImagePriceChannel && e.Capacity.Version == GRSaiPublicProductImageAllocationV1 && e.Capacity.EstimatePolicy.Scope == GRSaiPublicProductImageRiskScope
 	case ProductImageTrialAllocationV1:
 		return fact.ProviderID == "grsai" && fact.ModelID == GRSaiProductVisionModel &&
 			fact.Operation == OperationProductImagePlanning && fact.AgentRunID == "" && fact.BusinessTaskID != "" &&

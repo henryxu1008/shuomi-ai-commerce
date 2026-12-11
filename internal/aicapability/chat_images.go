@@ -20,6 +20,15 @@ const (
 	ProductImagePlanningSchemaVersion = "product-image-plan-v1"
 )
 
+const (
+	ProductImageEvidenceSchemaVersion    = "product-image-plan-v2"
+	GRSaiPublicProductImageAllocationV1  = "grsai-public-product-image-vision-allocation-v1"
+	GRSaiPublicProductImagePromptVersion = "product-image-evidence-planning-v2"
+	GRSaiPublicProductImageRiskScope     = "grsai-public-product-image-vision"
+	GRSaiPublicProductImagePriceChannel  = "grsai-gemini-product-vision"
+	GRSaiPublicProductImageAdapterPolicy = "grsai-gemini-public-product-vision-v1"
+)
+
 // ValidChatImages applies the group limit without relaxing any single image limit.
 // Position matters: the caller must preserve the slice in the quote and on the wire.
 func ValidChatImages(images []SingleImageInput) bool {
@@ -81,7 +90,7 @@ func (p ModelProfile) SupportsProductImagePlanningAllocation() bool {
 }
 
 func MultiImageAllocation(version string) bool {
-	return version == ChatImageAllocationV1 || version == ProductImagePlanningAllocationV1 || version == ProductImageTrialAllocationV1
+	return version == ChatImageAllocationV1 || version == ProductImagePlanningAllocationV1 || version == ProductImageTrialAllocationV1 || version == GRSaiPublicProductImageAllocationV1
 }
 
 func quoteMultiImages(input TextInputIdentity, profileDigest string, envelope []byte, promptBound, wireBound int64) (TextQuote, error) {

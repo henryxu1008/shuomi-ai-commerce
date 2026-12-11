@@ -72,7 +72,7 @@ func (r *autonomousImageRuntime) modelRoute(ctx context.Context, org string) (go
 		return governed.QualifiedRoute{}, aiworkbench.ErrUnavailable
 	}
 	route, err := r.app.imageTasks.plan.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductImagePlanning})
-	if err != nil || route.CredentialOwner != channelcredential.PlatformOwner || (!route.Profile.SupportsProductImagePlanningAllocation() && !route.Profile.ProductImageTrialProfile()) ||
+	if err != nil || route.CredentialOwner != channelcredential.PlatformOwner || (!route.Profile.SupportsProductImagePlanningAllocation() && !route.Profile.ProductImageTrialProfile() && !route.Profile.GRSaiPublicProductImageProfile()) ||
 		route.TextPurposeSpendLimits.MaximumCostMicros <= 0 || route.TextPurposeSpendLimits.MaximumMicropoints <= 0 {
 		return governed.QualifiedRoute{}, aiworkbench.ErrUnavailable
 	}
@@ -86,8 +86,16 @@ func (r *autonomousImageRuntime) publicPlanningAvailable(ctx context.Context, or
 
 func (r *autonomousImageRuntime) newImageTrial(ctx context.Context, scope aiworkbench.Scope, source asset.SourceSelection) *imageagent.ProductImageTrialScope {
 	trial := r.matchImageTrial(scope, source)
-	if trial != nil && r.publicPlanningAvailable(ctx, scope.OrganizationID) {
+	if trial == nil {
 		return nil
+	}
+	platform := r.app.imageTasks.agent.config.PlatformChannels
+	if platform != nil {
+		// Once a public publication exists, withdrawal, lost qualification
+		// or a risk trip must never open the old trial for a new task.
+		if _, err := platform.CurrentProductImagePlanningDefault(ctx); !errors.Is(err, routeconfig.ErrNotFound) {
+			return nil
+		}
 	}
 	return trial
 }
@@ -164,7 +172,7 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 		}
 	} else {
 		generation, err = r.generationRoute(ctx, imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol,
-			TenantID: scope.OrganizationID, UserID: scope.ActorID, MemberID: source.MemberID, BusinessTaskID: source.ItemID})
+			TenantID: scope.OrganizationID, UserID: scope.ActorID, MemberID: source.MemberID, BusinessTaskID: source.ItemID}, route.Profile.AdapterKind == aicapability.GRSaiProductVisionAdapter)
 		if err != nil {
 			return aiworkbench.ImageTaskIntent{}, err
 		}
@@ -277,12 +285,13 @@ func (r *autonomousImageRuntime) availableCount(ctx context.Context, exec imagea
 			}
 			return len(trial.Goals)
 		}
-		if _, err := r.generationRoute(ctx, exec); err != nil {
+		if _, err := r.generationRoute(ctx, exec, true); err != nil {
 			return 0
 		}
 		return len(trial.Goals)
 	}
-	if _, err := r.modelRoute(ctx, exec.TenantID); err != nil {
+	route, err := r.modelRoute(ctx, exec.TenantID)
+	if err != nil {
 		return 0
 	}
 	scope := agent.Scope{OrganizationID: exec.TenantID, ActorID: exec.UserID}
@@ -290,7 +299,7 @@ func (r *autonomousImageRuntime) availableCount(ctx context.Context, exec imagea
 	if err != nil {
 		return 0
 	}
-	if _, err = r.generationRoute(ctx, exec); err != nil {
+	if _, err = r.generationRoute(ctx, exec, route.Profile.GRSaiPublicProductImageProfile()); err != nil {
 		return 0
 	}
 	if style == nil {
@@ -303,7 +312,7 @@ func (r *autonomousImageRuntime) availableCount(ctx context.Context, exec imagea
 	return min(len(template.Image.Carousel)+len(template.Image.Detail), asset.ImageDeliveryBatchMaxFiles)
 }
 
-func (r *autonomousImageRuntime) generationRoute(ctx context.Context, exec imageagent.ExecutionIdentity) (imageagent.ImageRouteSelection, error) {
+func (r *autonomousImageRuntime) generationRoute(ctx context.Context, exec imageagent.ExecutionIdentity, requireGRSai bool) (imageagent.ImageRouteSelection, error) {
 	reader, ok := r.app.quotes.(imageagent.ImageGenerationOptionsReader)
 	if !ok {
 		return imageagent.ImageRouteSelection{}, aiworkbench.ErrUnavailable
@@ -317,9 +326,8 @@ func (r *autonomousImageRuntime) generationRoute(ctx context.Context, exec image
 			continue
 		}
 		quote, err := r.app.quotes.ReadImageGenerationQuote(ctx, exec, option.Route)
-		_, trial := ctx.Value(imagePlanningTrialContextKey{}).(imagePlanningTrialRequest)
 		if err == nil && !quote.UsesProviderUsage() && quote.AllowsProductImageSlotReferences() &&
-			(!trial || quote.UsesPlatformGRSaiProductImage()) {
+			(!requireGRSai || quote.UsesPlatformGRSaiProductImage()) {
 			return *option.Route, nil
 		}
 	}
@@ -448,6 +456,11 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 			TokensRemaining: budget.Tokens, ModelCallsRemaining: 1,
 			CostMicrosRemaining: min(budget.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros),
 			PointsRemaining:     min(points, authorizedPoints, policyPoints)}}
+	if route.Profile.GRSaiPublicProductImageProfile() {
+		input.TaskBinding = task.ExecutionRequestDigest
+		input.Budget.AllocationVersion = aicapability.GRSaiPublicProductImageAllocationV1
+		input.Budget.Capacity = route.TextCapacity
+	}
 	if route.Profile.ProductImageTrialProfile() {
 		input.TaskBinding = task.ExecutionRequestDigest
 		input.Budget.AllocationVersion = aicapability.ProductImageTrialAllocationV1
@@ -485,7 +498,7 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 	if err != nil {
 		return err
 	}
-	if route.Profile.ProductImageTrialProfile() {
+	if quote.Estimate != (aicapability.TextEstimate{}) {
 		input.EstimateApproval = quote.ApprovalDigest
 	}
 	if retry && first.InputHash != quote.InputHash {
@@ -509,7 +522,7 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		receipt := aiworkbench.ImagePlanningReceipt{Version: aiworkbench.ImagePlanningReceiptVersion,
 			InvocationID: receiptInvocationID, InputHash: quote.InputHash, IntentHash: task.ExecutionRequestDigest,
 			Basis: prepared.Basis, Output: output, SourceContentSHA256: prepared.SourceContentSHA256}
-		if route.Profile.ProductImageTrialProfile() {
+		if quote.Estimate != (aicapability.TextEstimate{}) {
 			return persistImagePlanningReceipt(ctx, r.app.imageTasks.store, task, receipt)
 		}
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -715,7 +728,8 @@ func (r *autonomousImageRuntime) imagePlanningInvocation(ctx context.Context, ta
 
 func imagePlanningWaitEnded(fact aicapability.InvocationRecord, now time.Time) bool {
 	return fact.Outcome == aicapability.InvocationDispatched &&
-		fact.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 &&
+		(fact.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 ||
+			fact.TextEstimate.AllocationVersion == aicapability.GRSaiPublicProductImageAllocationV1) &&
 		!fact.StartedAt.IsZero() && !now.Before(fact.StartedAt.Add(imagePlanningContinuationLimit+imagePlanningRecoveryGrace))
 }
 

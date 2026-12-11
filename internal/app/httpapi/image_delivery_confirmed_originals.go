@@ -15,7 +15,8 @@ func (r *autonomousImageRuntime) confirmedOriginalIntent(ctx context.Context, sc
 	if r == nil || r.app == nil || source.HistoricalSource {
 		return intent, false, nil
 	}
-	if trial := r.matchImageTrial(scope, source); trial != nil && trial.PriorPlanningTaskID != "" {
+	trial := r.newImageTrial(ctx, scope, source)
+	if trial != nil && trial.PriorPlanningTaskID != "" {
 		return intent, false, nil
 	}
 	store := r.app.imageTasks.store
@@ -31,7 +32,7 @@ func (r *autonomousImageRuntime) confirmedOriginalIntent(ctx context.Context, sc
 		return intent, false, err
 	}
 	if approved.Autonomous == nil || approved.Autonomous.ExistingFill != nil ||
-		!sameOriginalReviewGoal(approved, intent, r.matchImageTrial(scope, source)) {
+		!sameOriginalReviewGoal(approved, intent, trial) {
 		return intent, false, nil
 	}
 	review, err := store.ReadMixedImageReview(ctx, prior)

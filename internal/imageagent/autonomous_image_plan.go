@@ -17,7 +17,7 @@ import (
 
 const (
 	MaxProductImagePlanBytes        = 16 << 10
-	ProductImageEvidencePlanVersion = "product-image-plan-v2"
+	ProductImageEvidencePlanVersion = aicapability.ProductImageEvidenceSchemaVersion
 	maxImageEvidenceReasonBytes     = 512
 )
 

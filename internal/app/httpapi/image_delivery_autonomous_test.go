@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
@@ -193,4 +197,71 @@ func TestImageReviewMessageKeepsItsExistingSizeLimit(t *testing.T) {
 	require.True(t, utf8.ValidString(message))
 	require.True(t, strings.HasPrefix(message, "第 4 张 · 核心使用场景图："))
 	require.True(t, strings.HasSuffix(message, "…"))
+}
+
+type publicImagePlanningTestQuotes struct {
+	options []imageagent.ImageGenerationOption
+	quotes  map[imageagent.ImageRouteSelection]imageagent.ImageGenerationQuote
+}
+
+func (q publicImagePlanningTestQuotes) ReadImageGenerationOptions(context.Context, imageagent.ExecutionIdentity) ([]imageagent.ImageGenerationOption, error) {
+	return q.options, nil
+}
+
+func (q publicImagePlanningTestQuotes) ReadImageGenerationQuote(_ context.Context, _ imageagent.ExecutionIdentity, route *imageagent.ImageRouteSelection) (imageagent.ImageGenerationQuote, error) {
+	return q.quotes[*route], nil
+}
+
+func TestGRSaiPublicImagePlanningKeepsSixOriginalsAndUsesFlareForTheGap(t *testing.T) {
+	openAI := imageagent.ImageRouteSelection{BindingID: routeconfig.PlatformProductImageDefaultBinding, RevisionID: "openai-price"}
+	grsai := imageagent.ImageRouteSelection{BindingID: routeconfig.PlatformGRSaiProductImageBinding, RevisionID: "grsai-price"}
+	conn := aicapability.ScopedCommandID("uc-", "grsai-flare-fixture", channelcredential.PlatformOwner, "admin", "flare")
+	choices := []imageagent.ImageGenerationOption{{Route: &openAI, UnitVersion: aicapability.AIPointMicrounitV1}, {Route: &grsai, UnitVersion: aicapability.AIPointMicrounitV1}}
+	quotes := map[imageagent.ImageRouteSelection]imageagent.ImageGenerationQuote{
+		openAI: {Provider: "openai", Model: aicapability.FlareImageModel, Protocol: aicapability.FlareImageProtocol,
+			RouteReference: routeconfig.PlatformProductImageRouteReference("openai")},
+		grsai: {Provider: "grsai", Model: aicapability.GRSaiFlareProductImageModel, Protocol: aicapability.GRSaiProductImageProtocol,
+			ConnectionID: conn, RouteReference: routeconfig.PlatformGRSaiProductImageRouteReference(conn), BillingMode: aicapability.ModelPlatformPoints,
+			ConfiguredMaximumReferences: 3, Quality: "auto"},
+	}
+	runtime := autonomousImageRuntime{app: &fullImageApplication{platformDefaultEnabled: true,
+		quotes: publicImagePlanningTestQuotes{options: choices, quotes: quotes}}}
+	identity := imageagent.ExecutionIdentity{TenantID: "enterprise-outside-trial"}
+	ordinary, err := runtime.generationRoute(t.Context(), identity, false)
+	require.NoError(t, err)
+	require.Equal(t, openAI, ordinary, "both generation options are eligible")
+	public, err := runtime.generationRoute(t.Context(), identity, true)
+	require.NoError(t, err)
+	require.Equal(t, grsai, public)
+	choices[0], choices[1] = choices[1], choices[0]
+	reversed, err := runtime.generationRoute(t.Context(), identity, true)
+	require.NoError(t, err)
+	require.Equal(t, public, reversed)
+
+	var basis imageagent.ProductImagePlanningBasis
+	wire := imageagent.ProductImagePlan{Version: imageagent.ProductImageEvidencePlanVersion}
+	gap := imageagent.PlannedImageSlot{GoalID: "assembly", Action: "generate", Composition: "show the original frame joints", References: []string{"original-1"}}
+	for i := 1; i <= 6; i++ {
+		sourceID, goalID := fmt.Sprintf("original-%d", i), fmt.Sprintf("view-%d", i)
+		basis.Originals = append(basis.Originals, imageagent.PlanningOriginal{ID: sourceID})
+		basis.Goals = append(basis.Goals, imageagent.ProductImageGoal{ID: goalID, Group: "carousel", Purpose: "structure"})
+		wire.Slots = append(wire.Slots, imageagent.PlannedImageSlot{GoalID: goalID, Action: "reuse", SourceID: sourceID, Reason: "visible original detail",
+			Coverage: []imageagent.PlanningCoverage{{SourceID: sourceID, Fit: "reuse"}}})
+		gap.Coverage = append(gap.Coverage, imageagent.PlanningCoverage{SourceID: sourceID, Fit: "unsuitable"})
+	}
+	basis.Goals = append(basis.Goals, imageagent.ProductImageGoal{ID: gap.GoalID, Group: "detail", Purpose: "structure"})
+	wire.Slots = append(wire.Slots, gap)
+	output, err := json.Marshal(wire)
+	require.NoError(t, err)
+	receipt := aiworkbench.ImagePlanningReceipt{Basis: basis, Output: string(output)}
+	plan, err := receipt.DecodePlan(aiworkbench.AutonomousImageExecution{PlatformPlanningDefault: true, PlanningOutputVersion: aicapability.ProductImageEvidenceSchemaVersion})
+	require.NoError(t, err)
+	require.Len(t, plan.Slots, 7)
+	generated := plan.GenerationSlots()
+	require.Len(t, generated, 1)
+	require.Equal(t, gap.GoalID, generated[0].GoalID)
+	require.NoError(t, matchAutonomousMissingImages(plan, imageagent.Plan{Slots: []imageagent.Slot{{
+		ID: gap.GoalID, SourceAssetIDs: gap.References, Recipe: &imageagent.ImageSlotRecipe{Composition: gap.Composition,
+			References: []imageagent.ImageSourceObservation{{AssetID: "original-1", SHA256: "original-digest"}}},
+	}}}, map[string]string{"original-1": "original-digest"}))
 }

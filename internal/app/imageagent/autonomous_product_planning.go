@@ -86,7 +86,7 @@ func (r DeliveryMaterials) PrepareProductImagePlanning(ctx context.Context, requ
 	if err != nil {
 		return empty, err
 	}
-	if input.Profile.ProductImageTrialProfile() && len(originals) > aicapability.MaximumGRSaiProductVisionImages {
+	if input.Profile.AdapterKind == aicapability.GRSaiProductVisionAdapter && len(originals) > aicapability.MaximumGRSaiProductVisionImages {
 		return empty, imageagent.ErrValidation
 	}
 	basis.Goals = append([]imageagent.ProductImageGoal(nil), request.Goals...)
@@ -169,7 +169,7 @@ func (r DeliveryMaterials) prepareProductPlanningImages(ctx context.Context, sou
 		byteLimit = min(byteLimit, aicapability.MaximumChatImageBytes/len(raws))
 	}
 	maxSide := aicapability.MaximumSingleImageDimension
-	if input.Profile.ProductImageTrialProfile() {
+	if input.Profile.AdapterKind == aicapability.GRSaiProductVisionAdapter {
 		maxSide = aicapability.MaximumGRSaiProductVisionImageSide
 	}
 	sourceHashes := make([]string, 0, len(raws))

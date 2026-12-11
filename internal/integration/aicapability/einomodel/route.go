@@ -417,7 +417,7 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			identity && p.ImagePromptTokenEstimate == 0 && p.MaximumCompletionTokens <= 4096
 	}
 	if p.AdapterKind == aicapability.GRSaiProductVisionAdapter || p.AdapterPolicyVersion == aicapability.GRSaiProductVisionPolicy {
-		return operation == aicapability.OperationProductImagePlanning && p.ProductImageTrialProfile()
+		return operation == aicapability.OperationProductImagePlanning && (p.ProductImageTrialProfile() || p.GRSaiPublicProductImageProfile())
 	}
 	if operation == aicapability.OperationProductImagePlanning {
 		return p.ProductImagePlanningProfileShape()

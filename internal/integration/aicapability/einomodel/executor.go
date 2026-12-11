@@ -125,7 +125,8 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 			return QualifiedRoute{}, ErrNotDispatched
 		}
 	}
-	if input.Budget.AllocationVersion == aicapability.ProductImageTrialAllocationV1 &&
+	if (input.Budget.AllocationVersion == aicapability.ProductImageTrialAllocationV1 ||
+		input.Budget.AllocationVersion == aicapability.GRSaiPublicProductImageAllocationV1) &&
 		(route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
@@ -273,7 +274,8 @@ func (e *Executor) terminal(ctx context.Context, record aicapability.InvocationR
 	}
 	err := write()
 	if err != nil && record.Operation == aicapability.OperationProductImagePlanning &&
-		record.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 && record.UsageKnown &&
+		(record.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 ||
+			record.TextEstimate.AllocationVersion == aicapability.GRSaiPublicProductImageAllocationV1) && record.UsageKnown &&
 		(record.Outcome == aicapability.InvocationSucceeded || record.Outcome == aicapability.InvocationUsageObservedFailed) {
 		// The original ledger and Resource operation keys enforce replay of
 		// this exact terminal fact. This retry never calls the provider.

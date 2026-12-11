@@ -72,8 +72,99 @@ func (v grsaiObservationVocabulary) responseSchema() any {
 			"maxItems": len(v.SourceIDs), "items": item}}}
 }
 
+type grsaiVisionContractShape struct {
+	sources []string
+	schema  any
+}
+
+func grsaiVisionContract(request *chatImageRequest, policy string) (grsaiVisionContractShape, bool) {
+	empty := grsaiVisionContractShape{}
+	if policy != aicapability.GRSaiPublicProductImageAdapterPolicy {
+		v, ok := grsaiVisionVocabulary(request)
+		if !ok {
+			return empty, false
+		}
+		return grsaiVisionContractShape{sources: v.SourceIDs, schema: v.responseSchema()}, true
+	}
+	if request == nil || request.Operation != aicapability.OperationProductImagePlanning ||
+		request.System == "" || !aicapability.ValidGRSaiProductVisionImages(request.Images) {
+		return empty, false
+	}
+	var prompt struct {
+		Basis struct {
+			Originals []struct{ ID string } `json:"originals"`
+			Goals     []struct {
+				ID                  string
+				VisibleRequirements map[string]struct{ Allowed []string } `json:"visibleRequirements"`
+			} `json:"goals"`
+		} `json:"basis"`
+	}
+	if err := json.Unmarshal([]byte(request.Prompt), &prompt); err != nil ||
+		len(prompt.Basis.Originals) != len(request.Images) || len(prompt.Basis.Goals) == 0 {
+		return empty, false
+	}
+	sources := make([]string, 0, len(prompt.Basis.Originals))
+	for _, original := range prompt.Basis.Originals {
+		if original.ID == "" || slices.Contains(sources, original.ID) {
+			return empty, false
+		}
+		sources = append(sources, original.ID)
+	}
+	goals := make([]string, 0, len(prompt.Basis.Goals))
+	observedValues := make(map[string][]string)
+	for _, goal := range prompt.Basis.Goals {
+		if goal.ID == "" || slices.Contains(goals, goal.ID) {
+			return empty, false
+		}
+		goals = append(goals, goal.ID)
+		for name, requirement := range goal.VisibleRequirements {
+			values := append(observedValues[name], "unknown")
+			values = append(values, requirement.Allowed...)
+			slices.Sort(values)
+			observedValues[name] = slices.Compact(values)
+		}
+	}
+	observed := make(map[string]any, len(observedValues))
+	for name, values := range observedValues {
+		observed[name] = grsaiStringSchema(values...)
+	}
+	source := grsaiStringSchema(sources...)
+	fields := map[string]any{"sourceId": source, "fit": grsaiStringSchema("reuse", "pad", "unsuitable")}
+	if len(observed) != 0 {
+		fields["observed"] = grsaiObjectSchema(observed)
+	}
+	coverage := grsaiObjectSchema(fields, "sourceId", "fit")
+	slot := grsaiObjectSchema(map[string]any{
+		"goalId": grsaiStringSchema(goals...), "action": grsaiStringSchema("reuse", "pad", "check", "generate"),
+		"group": grsaiStringSchema("carousel", "detail"), "purpose": grsaiStringSchema(),
+		"sourceId": source, "references": map[string]any{"type": "array", "items": source},
+		"coverage":    map[string]any{"type": "array", "items": coverage},
+		"composition": grsaiStringSchema(), "reason": grsaiStringSchema(),
+	}, "goalId", "action")
+	return grsaiVisionContractShape{sources: sources, schema: grsaiObjectSchema(map[string]any{
+		"version": grsaiStringSchema(aicapability.ProductImageEvidenceSchemaVersion),
+		"slots":   map[string]any{"type": "array", "items": slot, "minItems": len(goals), "maxItems": len(goals)},
+	}, "version", "slots")}, true
+}
+
+func grsaiStringSchema(values ...string) map[string]any {
+	schema := map[string]any{"type": "string"}
+	if len(values) != 0 {
+		schema["enum"] = values
+	}
+	return schema
+}
+
+func grsaiObjectSchema(properties map[string]any, required ...string) map[string]any {
+	schema := map[string]any{"type": "object", "additionalProperties": false, "properties": properties}
+	if len(required) != 0 {
+		schema["required"] = required
+	}
+	return schema
+}
+
 func validGRSaiProductVisionWire(raw []byte, cfg GuardConfig) bool {
-	vocab, ok := grsaiVisionVocabulary(cfg.chatImages)
+	contract, ok := grsaiVisionContract(cfg.chatImages, cfg.AdapterPolicyVersion)
 	if !ok {
 		return false
 	}
@@ -95,18 +186,18 @@ func validGRSaiProductVisionWire(raw []byte, cfg GuardConfig) bool {
 		return false
 	}
 	provided, err := json.Marshal(actual)
-	expected, _ := json.Marshal(vocab.responseSchema())
+	expected, _ := json.Marshal(contract.schema)
 	if err != nil || !bytes.Equal(provided, expected) {
 		return false
 	}
 	parts := body.Contents[0].Parts
-	if len(parts) != 1+2*len(vocab.SourceIDs) || parts[0].Text != cfg.chatImages.System+"\n"+cfg.chatImages.Prompt || parts[0].InlineData != nil {
+	if len(parts) != 1+2*len(contract.sources) || parts[0].Text != cfg.chatImages.System+"\n"+cfg.chatImages.Prompt || parts[0].InlineData != nil {
 		return false
 	}
 	for i, source := range cfg.chatImages.Images {
 		label, image := parts[1+2*i], parts[2+2*i]
 		prefix := "data:" + source.MediaType + ";base64,"
-		if label.Text != vocab.SourceIDs[i] || label.InlineData != nil || image.Text != "" ||
+		if label.Text != contract.sources[i] || label.InlineData != nil || image.Text != "" ||
 			image.InlineData == nil || image.InlineData.MIME != source.MediaType || !strings.HasPrefix(image.InlineData.Data, prefix) ||
 			!validBoundBase64(strings.TrimPrefix(image.InlineData.Data, prefix), source) {
 			return false
@@ -135,13 +226,13 @@ func (t grsaiVisionBearer) RoundTrip(req *http.Request) (*http.Response, error) 
 
 func (g *grsaiProductVisionComponent) Generate(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.Message, error) {
 	bound := g.guard.cfg.chatImages
-	vocab, ok := grsaiVisionVocabulary(bound)
+	contract, ok := grsaiVisionContract(bound, g.guard.cfg.AdapterPolicyVersion)
 	if !ok || len(options) != 0 || len(messages) != 2 || messages[0] == nil || messages[1] == nil ||
 		messages[0].Role != schema.System || messages[0].Content != bound.System || messages[1].Role != schema.User {
 		return nil, ErrInvalid
 	}
 	input := messages[1].UserInputMultiContent
-	if len(input) != 1+len(vocab.SourceIDs) || input[0].Type != schema.ChatMessagePartTypeText || input[0].Text != bound.Prompt {
+	if len(input) != 1+len(contract.sources) || input[0].Type != schema.ChatMessagePartTypeText || input[0].Text != bound.Prompt {
 		return nil, ErrInvalid
 	}
 	wireParts := []any{map[string]any{"text": bound.System + "\n" + bound.Prompt}}
@@ -151,7 +242,7 @@ func (g *grsaiProductVisionComponent) Generate(ctx context.Context, messages []*
 			image.Image.Base64Data == nil || image.Image.MIMEType != source.MediaType {
 			return nil, ErrInvalid
 		}
-		wireParts = append(wireParts, map[string]any{"text": vocab.SourceIDs[i]},
+		wireParts = append(wireParts, map[string]any{"text": contract.sources[i]},
 			map[string]any{"inlineData": map[string]any{"mimeType": source.MediaType,
 				"data": "data:" + source.MediaType + ";base64," + *image.Image.Base64Data}})
 	}
@@ -166,7 +257,7 @@ func (g *grsaiProductVisionComponent) Generate(ctx context.Context, messages []*
 		return nil, ErrInvalid
 	}
 	response, err := client.Models.GenerateContent(ctx, g.config.ModelID, genai.Text(bound.System), &genai.GenerateContentConfig{
-		MaxOutputTokens: int32(g.config.MaximumOutputTokens), ResponseMIMEType: "application/json", ResponseJsonSchema: vocab.responseSchema(),
+		MaxOutputTokens: int32(g.config.MaximumOutputTokens), ResponseMIMEType: "application/json", ResponseJsonSchema: contract.schema,
 		HTTPOptions: &genai.HTTPOptions{ExtrasRequestProvider: func(body map[string]any) map[string]any {
 			body["contents"] = []any{map[string]any{"role": "user", "parts": wireParts}}
 			return body

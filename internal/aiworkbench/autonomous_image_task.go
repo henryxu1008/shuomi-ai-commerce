@@ -66,7 +66,7 @@ func (a AutonomousImageExecution) valid(count int) bool {
 		!agentconfig.ImageDigest(a.ProfileDigest) || a.ExpiresUnix <= 0 {
 		return false
 	}
-	if a.PlatformPlanningDefault && (a.PlanningOutputVersion != "" || a.PriorPlanningTaskID != "" || a.ExistingFill != nil) {
+	if a.PlatformPlanningDefault && (a.PlanningOutputVersion == imageagent.ProductImageObservationPlanVersion || a.PriorPlanningTaskID != "" || a.ExistingFill != nil) {
 		return false
 	}
 	if a.PriorPlanningTaskID != "" && (a.ExistingFill != nil || !agentconfig.UUID(a.PriorPlanningTaskID) ||
