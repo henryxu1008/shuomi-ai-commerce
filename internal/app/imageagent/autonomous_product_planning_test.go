@@ -3,8 +3,12 @@ package imageagentapp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/png"
 	"strings"
@@ -86,12 +90,14 @@ func TestPrepareProductImagePlanningBindsStyleAndAllOrderedOriginals(t *testing.
 		originals = append(originals, asset.SourceImage{ID: id, URL: "https://private.invalid/" + id})
 		contents[id] = content.Bytes()
 	}
-	warmInput, basis, err := materials.PrepareProductImagePlanning(t.Context(), request, in)
+	warmPrepared, err := materials.PrepareProductImagePlanning(t.Context(), request, in)
 	require.NoError(t, err)
 	require.Equal(t, ids, reads)
+	warmInput, basis := warmPrepared.Input, warmPrepared.Basis
 	require.Equal(t, "original-7", basis.Originals[6].ID)
 	require.Len(t, basis.Goals, 2)
 	require.Equal(t, contents["original-7"], warmInput.ImageContents[6])
+	require.Equal(t, warmInput.Images[6].ContentSHA256, warmPrepared.SourceContentSHA256[6])
 	require.Contains(t, warmInput.Prompt, "暖色工作室")
 	require.Contains(t, warmInput.Prompt, "保留商品原色")
 	require.NotContains(t, warmInput.Prompt, "private.invalid")
@@ -99,8 +105,9 @@ func TestPrepareProductImagePlanningBindsStyleAndAllOrderedOriginals(t *testing.
 	in.Profile.OutputSchemaVersion = imageagent.ProductImageEvidencePlanVersion
 	request.Style = &neutral
 	request.Goals = append(request.Goals, imageagent.ProductImageGoal{ID: "usage", Group: "detail", Purpose: "use_scenario"})
-	neutralInput, basis, err := materials.PrepareProductImagePlanning(t.Context(), request, in)
+	neutralPrepared, err := materials.PrepareProductImagePlanning(t.Context(), request, in)
 	require.NoError(t, err)
+	neutralInput, basis := neutralPrepared.Input, neutralPrepared.Basis
 	require.Equal(t, warmInput.Images, neutralInput.Images)
 	require.Contains(t, neutralInput.System, imageagent.ProductImageEvidencePlanVersion)
 	require.Contains(t, neutralInput.Prompt, "中性白底")
@@ -123,23 +130,81 @@ func TestPrepareProductImagePlanningBindsStyleAndAllOrderedOriginals(t *testing.
 	require.Len(t, plan.GenerationSlots(), 1)
 	require.Equal(t, []string{"original-7", "original-2"}, plan.GenerationSlots()[0].References)
 
+	t.Run("prepares the complete original set within the visual request limits", func(t *testing.T) {
+		for _, size := range []int{aicapability.MaximumSingleImageBytes + 1, aicapability.MaximumSingleImageBytes - 1} {
+			t.Run(fmt.Sprintf("source size %d", size), func(t *testing.T) {
+				saved := make(map[string][]byte)
+				for _, id := range ids {
+					saved[id] = contents[id]
+					contents[id] = planningPNGWithComment(saved[id], size, "original")
+				}
+				defer func() {
+					for id, data := range saved {
+						contents[id] = data
+					}
+				}()
+				reads = nil
+				prepared, err := materials.PrepareProductImagePlanning(t.Context(), request, in)
+				require.NoError(t, err)
+				require.Equal(t, ids, reads)
+				require.Len(t, prepared.Input.Images, len(ids))
+				require.Len(t, prepared.SourceContentSHA256, len(ids))
+				var total int
+				for i, id := range ids {
+					data := prepared.Input.ImageContents[i]
+					total += len(data)
+					require.True(t, prepared.Input.Images[i].Valid())
+					sourceHash, modelHash := sha256.Sum256(contents[id]), sha256.Sum256(data)
+					require.Equal(t, hex.EncodeToString(sourceHash[:]), prepared.SourceContentSHA256[i])
+					require.Equal(t, hex.EncodeToString(modelHash[:]), prepared.Input.Images[i].ContentSHA256)
+					require.NotEqual(t, prepared.SourceContentSHA256[i], prepared.Input.Images[i].ContentSHA256)
+					require.Less(t, len(data), len(contents[id]))
+				}
+				require.LessOrEqual(t, total, aicapability.MaximumChatImageBytes)
+				repeated, err := materials.PrepareProductImagePlanning(t.Context(), request, in)
+				require.NoError(t, err)
+				require.Equal(t, prepared, repeated)
+
+				// Bind an original-only change even if its model copy is identical.
+				contents[ids[0]] = planningPNGWithComment(saved[ids[0]], size, "changed")
+				changed, err := materials.PrepareProductImagePlanning(t.Context(), request, in)
+				require.NoError(t, err)
+				require.Equal(t, prepared.Input.ImageContents[0], changed.Input.ImageContents[0])
+				require.NotEqual(t, prepared.Input.Images[0].SelectionDigest, changed.Input.Images[0].SelectionDigest)
+				require.NotEqual(t, prepared.SourceContentSHA256[0], changed.SourceContentSHA256[0])
+			})
+		}
+	})
+
 	reads = nil
 	foreign := in
 	foreign.OrganizationID = "foreign"
-	_, _, err = materials.PrepareProductImagePlanning(t.Context(), request, foreign)
+	_, err = materials.PrepareProductImagePlanning(t.Context(), request, foreign)
 	require.ErrorIs(t, err, asset.ErrSourceApprovalForbidden)
 	require.Empty(t, reads)
 	delete(contents, "original-7")
-	rejected, _, err := materials.PrepareProductImagePlanning(t.Context(), request, in)
+	rejected, err := materials.PrepareProductImagePlanning(t.Context(), request, in)
 	require.ErrorIs(t, err, asset.ErrSourceApprovalForbidden)
 	require.Equal(t, ids, reads)
-	require.Empty(t, rejected.Images)
+	require.Empty(t, rejected.Input.Images)
 
 	reads = nil
 	for len(originals) <= aicapability.MaximumProductPlanningImages {
 		originals = append(originals, asset.SourceImage{ID: fmt.Sprintf("extra-%d", len(originals))})
 	}
-	_, _, err = materials.PrepareProductImagePlanning(t.Context(), request, in)
+	_, err = materials.PrepareProductImagePlanning(t.Context(), request, in)
 	require.ErrorIs(t, err, imageagent.ErrValidation)
 	require.Empty(t, reads)
+}
+
+// Add an ancillary chunk without changing any source pixels.
+func planningPNGWithComment(origin []byte, size int, comment string) []byte {
+	const iendSize, chunkOverhead = 12, 12
+	payload := make([]byte, size-len(origin)-chunkOverhead)
+	copy(payload, "fixture\x00"+comment)
+	chunk := binary.BigEndian.AppendUint32(nil, uint32(len(payload)))
+	chunk = append(chunk, "tEXt"...)
+	chunk = append(chunk, payload...)
+	chunk = binary.BigEndian.AppendUint32(chunk, crc32.ChecksumIEEE(chunk[4:]))
+	return bytes.Join([][]byte{origin[:len(origin)-iendSize], chunk, origin[len(origin)-iendSize:]}, nil)
 }
