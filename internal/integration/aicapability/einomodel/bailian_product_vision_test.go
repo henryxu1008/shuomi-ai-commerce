@@ -76,6 +76,34 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 	_, err = run()
 	require.ErrorIs(t, err, ErrOutcomeUnknown)
 	require.Equal(t, 1, sends)
+
+	*ledger = recordingLedger{}
+	in.InvocationID = "direct-planning"
+	in.DirectImagePlanning = true
+	in.TaskBinding = strings.Repeat("a", 64)
+	in.Budget = aicapability.TextBudgetRequest{}
+	in.TaskBudget = aicapability.TextTaskBudget{}
+	quote, err = aicapability.QuoteText(in)
+	require.NoError(t, err)
+	gates := 0
+	_, err = run()
+	require.ErrorIs(t, err, ErrNotDispatched)
+	require.False(t, ledger.claimed)
+	e.AuthorizeDirectImagePlanning = func(_ context.Context, fact aicapability.InvocationRecord) error {
+		gates++
+		require.Equal(t, in.InvocationID, fact.InvocationID)
+		require.Equal(t, aicapability.InvocationDirectSettlementV1, fact.SettlementVersion)
+		require.False(t, ledger.reserved)
+		return nil
+	}
+	_, err = run()
+	require.NoError(t, err)
+	require.Equal(t, 1, gates)
+	require.Equal(t, 2, sends)
+	require.False(t, ledger.reserved)
+	require.Len(t, ledger.records, 2)
+	require.Equal(t, aicapability.InvocationDirectSettlementV1, ledger.records[1].SettlementVersion)
+	require.Equal(t, "synthetic-response", ledger.records[1].ProviderRequestID)
 }
 
 func TestBailianPlanningUsageRequiresCompleteNativeCounters(t *testing.T) {

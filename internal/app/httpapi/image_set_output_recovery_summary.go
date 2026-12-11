@@ -36,6 +36,7 @@ func (a *fullImageApplication) outputRecoverySummary(ctx context.Context, p imag
 		return nil, nil
 	}
 	result := &fullImageOutputRecoverySummary{UnitVersion: "ai-micropoint-v1", Slots: []fullImagePaidOutputSlot{}}
+	direct := p.Plan.Set.Autonomous != nil && p.Plan.Set.Autonomous.UsesDirectSettlement()
 	var releasedPoints int64
 	seen := map[string]bool{}
 	for _, slot := range p.Slots {
@@ -62,6 +63,9 @@ func (a *fullImageApplication) outputRecoverySummary(ctx context.Context, p imag
 			return nil, imageagent.ErrRevisionConflict
 		}
 		intent, quote := fact.Intent, definition.Recipe.Quote
+		if intent.UsesDirectSettlement() != direct {
+			return nil, imageagent.ErrRevisionConflict
+		}
 		if intent.Billing != quote.Billing || intent.Provider != quote.Provider || intent.Model != quote.Model || intent.Protocol != quote.Protocol || intent.Resolution != quote.Resolution || intent.Quality != quote.Quality ||
 			intent.PriceVersion != quote.PriceVersion || intent.Points != quote.Points || intent.RouteReference != quote.RouteReference || intent.CredentialReference != quote.CredentialReference || intent.ConfigurationVersion != quote.ConfigurationVersion || intent.PromptVersion != definition.Recipe.PromptVersion ||
 			(p.AssetCatalog.Manifest.Hash != "" && intent.CatalogHash != p.AssetCatalog.Manifest.Hash) {
@@ -75,7 +79,7 @@ func (a *fullImageApplication) outputRecoverySummary(ctx context.Context, p imag
 			result.ReleasedSlots = append(result.ReleasedSlots, fullImageReleasedOutputSlot{SlotID: definition.ID, Attempt: slot.Attempt, Points: fact.Settlement.ReservedMicropoints})
 			continue
 		}
-		if fact.State != imageagent.GenerationSucceeded || fact.Settlement.State != "committed" || fact.Settlement.ReservationID == "" {
+		if fact.State != imageagent.GenerationSucceeded || fact.Settlement.State != "committed" || !direct && fact.Settlement.ReservationID == "" {
 			continue
 		}
 		if result.SettledPoints > math.MaxInt64-fact.Settlement.Points {
@@ -89,7 +93,7 @@ func (a *fullImageApplication) outputRecoverySummary(ctx context.Context, p imag
 	if len(result.Slots) == 0 && len(result.ReleasedSlots) == 0 {
 		return nil, nil
 	}
-	if result.SettledPoints > p.Plan.Set.MaxPoints || releasedPoints > p.Plan.Set.MaxPoints-result.SettledPoints {
+	if !direct && (result.SettledPoints > p.Plan.Set.MaxPoints || releasedPoints > p.Plan.Set.MaxPoints-result.SettledPoints) {
 		return nil, imageagent.ErrRevisionConflict
 	}
 	return result, nil

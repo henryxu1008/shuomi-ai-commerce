@@ -417,7 +417,7 @@ func validateUsage(record aicapability.InvocationRecord) error {
 		return fmt.Errorf("retired model review fact")
 	}
 	if record.SettlementVersion != "" && (record.SettlementVersion != aicapability.InvocationDirectSettlementV1 ||
-		record.BillingMode != aicapability.ModelPlatformPoints || record.Operation != aicapability.OperationProductContentDecision ||
+		record.BillingMode != aicapability.ModelPlatformPoints || !record.AllowsDirectModelSettlement() ||
 		record.TextEstimate != (aicapability.TextEstimate{}) || record.ProviderRejectionProof != nil || record.ImageCount != 0 ||
 		record.ErrorCode == aicapability.SkillAuthoringOpenAIParameterRejectedV1 || record.ErrorCode == aicapability.ChatIntentOpenAIParameterRejectedV1) {
 		return fmt.Errorf("invalid direct model settlement identity")

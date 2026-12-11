@@ -82,8 +82,8 @@ func (intent ImageTaskIntent) valid() bool {
 	}
 	if intent.Version == AutonomousImageTaskIntentVersion {
 		return intent.Input.Consent != nil && intent.Autonomous != nil &&
-			(intent.Input.Consent.UseAvailablePoints && intent.Autonomous.AvailablePointCeiling > 0 ||
-				!intent.Input.Consent.UseAvailablePoints && intent.Autonomous.AvailablePointCeiling == 0) &&
+			(intent.Input.Consent.UseAvailablePoints && (intent.Autonomous.AvailablePointCeiling > 0 || intent.Autonomous.UsesDirectSettlement()) ||
+				!intent.Input.Consent.UseAvailablePoints && intent.Autonomous.AvailablePointCeiling == 0 && !intent.Autonomous.UsesDirectSettlement()) &&
 			intent.Autonomous.valid(intent.Input.Count) && len(intent.Plan.Slots) == 0 &&
 			intent.Input.Consent.ReusePriorPlanning == (intent.Autonomous.PriorPlanningTaskID != "") &&
 			(intent.Autonomous.PriorPlanningTaskID == "" || intent.Key == imageagent.ProductImagePlanningContinuationKey(intent.Autonomous.PriorPlanningTaskID)) &&

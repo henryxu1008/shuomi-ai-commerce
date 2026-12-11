@@ -99,7 +99,7 @@ func (a *Activities) RecoverEffectV3(ctx context.Context, input EffectRecoveryWo
 			}
 			return effectRecoveryBlockedPhaseResult(EffectRecoveryOutcomeProviderUnknown, imageagent.SlotEffectV3ProviderUnknown, slotProviderOutcomeUnknownCode), nil
 		}
-		if fact.Intent.UsesPlatformGRSaiProductImage() && fact.State == imageagent.GenerationSupplierFailed && fact.Settlement.State == "released" {
+		if fact.Intent.UsesPlatformGRSaiProductImage() && fact.State == imageagent.GenerationSupplierFailed && (fact.Settlement.State == "released" || fact.Intent.UsesDirectSettlement() && fact.Settlement.State == "no_charge") {
 			return effectRecoveryBlockedPhaseResult(EffectRecoveryOutcomeProviderUnknown, effect.Phase, imageagent.ImageProviderFailedCode), nil
 		}
 		if automaticLookup && (fact.ProviderTask.ID == "" || fact.State != imageagent.GenerationSucceeded) {

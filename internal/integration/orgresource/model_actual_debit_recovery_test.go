@@ -223,3 +223,54 @@ func TestDirectModelSettlementRecoversOriginalReceiptPostgres(t *testing.T) {
 	require.Zero(t, recovered)
 
 }
+
+func TestDirectBailianImagePlanningReadsSameTaskChargeWithoutReservation(t *testing.T) {
+	ctx := t.Context()
+	start := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	native := openSQLiteStore(t)
+	db, _, _, auth, fact := modelPointFixtureWithDatabases(t, openSQLiteStore(t), native, start, aicapability.OperationProductImagePlanning)
+	require.NoError(t, native.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz").Error)
+	require.NoError(t, native.Exec("CREATE INDEX idx_ai_invocations_settlement_due ON ai_invocations (settlement_due_at, invocation_id) WHERE settlement_due_at IS NOT NULL").Error)
+	recorder, err := aistore.NewDirectSettlementInvocationRecorder(native)
+	require.NoError(t, err)
+	repo, err := NewGormModelInvocationRepository(db, TransactionConfig{}, recorder, auth)
+	require.NoError(t, err)
+	repo.now = func() time.Time { return start }
+	recorder.SetUsageSettler(repo)
+
+	fact.InvocationID = "direct-bailian-image-planning"
+	fact.ProviderID, fact.ModelID = "bailian", aicapability.BailianProductVisionModel
+	fact.PromptKey, fact.PromptVersion = aicapability.ProductImageEvidenceSchemaVersion, aicapability.GRSaiPublicProductImagePromptVersion
+	fact.OfficialTariff.Model, fact.OfficialTariff.Channel = fact.ModelID, aicapability.BailianProductVisionChannel
+	fact.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: 800_000, CachedInputText: 100_000, OutputText: 2_700_000}
+	fact.PolicyVersion = fact.OfficialTariff.PriceVersion
+	fact.SettlementVersion = aicapability.InvocationDirectSettlementV1
+	claim, err := recorder.ClaimInvocation(ctx, fact)
+	require.NoError(t, err)
+	require.True(t, claim)
+	fact.Outcome, fact.UsageKnown, fact.FinishedAt = aicapability.InvocationSucceeded, true, start.Add(time.Second)
+	fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = 3513, 1260, 4773
+	fact.BillableUsage = syntheticUncachedUsage(3513, 1260)
+	fact.ProviderRequestID, fact.OutputHash = "synthetic-response", "synthetic-output"
+	require.NoError(t, recorder.RecordInvocation(ctx, fact))
+	require.NoError(t, recorder.RecordInvocation(ctx, fact))
+
+	points, err := repo.ReadProductImagePlanningSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, fact.BusinessTaskID, fact.InvocationID, fact.InputHash, fact.OutputHash)
+	require.NoError(t, err)
+	require.EqualValues(t, 10_000, points, "reported points are the original customer charge, capped to the available balance")
+	_, err = repo.ReadProductImagePlanningSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, "other-task", fact.InvocationID, fact.InputHash, fact.OutputHash)
+	require.Error(t, err)
+	_, err = repo.ReadProductImagePlanningSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, fact.BusinessTaskID, fact.InvocationID, "wrong-input", fact.OutputHash)
+	require.Error(t, err)
+	_, err = repo.ReadProductImagePlanningSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, fact.BusinessTaskID, fact.InvocationID, fact.InputHash, "wrong-output")
+	require.Error(t, err)
+	var holds int64
+	require.NoError(t, db.Model(&organizationResourceReservationRow{}).Count(&holds).Error)
+	require.Zero(t, holds)
+	var debitEvents []organizationResourceEventRow
+	require.NoError(t, db.Find(&debitEvents).Error)
+	require.Len(t, debitEvents, 1)
+	require.Zero(t, debitEvents[0].ReservedDelta)
+	require.Nil(t, debitEvents[0].ReservationID)
+	require.Equal(t, points, debitEvents[0].ConsumedDelta)
+}
