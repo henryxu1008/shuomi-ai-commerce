@@ -62,7 +62,13 @@ func (a adoptedSheinApplication) preview(ctx context.Context, id string, version
 			result.CanOpenDraft = true
 		}
 		if current, err := a.listingAuth.Authorize(ctx, preparation.PermissionManage); err == nil && current == proof.Scope {
-			result.SaveDigest, err = record.AdoptedSheinDigest(adoptedDraftSource(proof), preview)
+			source := adoptedDraftSource(proof)
+			// A fresh page can only offer saving after checking the original
+			// local record. Existing records are opened through the read route.
+			if _, err := a.drafts.ReadAdoptedSheinDraft(ctx, source); !errors.Is(err, record.ErrNotFound) {
+				return nil
+			}
+			result.SaveDigest, err = record.AdoptedSheinDigest(source, preview)
 			return err
 		}
 		return nil

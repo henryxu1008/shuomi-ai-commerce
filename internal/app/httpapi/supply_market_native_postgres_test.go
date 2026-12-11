@@ -110,13 +110,25 @@ func TestSupplyMarketNativeCompositionPostgres(t *testing.T) {
 		require.NotNil(t, p.Kernel)
 		return nativePODWorker{}, nil
 	}}
-	module, e := buildSupplyMarketModule(ctx, product, SupplyMarketDependencies{Storage: nativeMarketStorage{}}, pod, routeAuthDependencies{organizationResolver: &workbenchcontext.Resolver{}}, authz.DefaultListingKitAuthorizer(), cfg)
+	module, e := buildSupplyMarketModule(ctx, product, SupplyMarketDependencies{Storage: nativeMarketStorage{}}, pod, routeAuthDependencies{organizationResolver: &workbenchcontext.Resolver{}}, authz.DefaultListingKitAuthorizer(), cfg, false, false, false, false, false, false, false)
 	require.NoError(t, e)
-	require.Len(t, module.routes, 32)
+	require.Len(t, module.routes, 35)
 	require.NotNil(t, module.worker)
 	for _, r := range module.routes {
 		require.NoError(t, validateMarketPODDescriptor(r))
 	}
+	var maintenance map[string]any
+	require.NoError(t, json.Unmarshal(raw, &maintenance))
+	maintenance["adoptedSheinLocalDrafts"] = true
+	adopted, err := json.Marshal(maintenance)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, adopted, 0600))
+	require.NoError(t, productsourcing.EnableAdoptedSheinDrafts(ctx, path, "native_product"))
+	module, e = buildSupplyMarketModule(ctx, product, SupplyMarketDependencies{Storage: nativeMarketStorage{}}, pod, routeAuthDependencies{organizationResolver: &workbenchcontext.Resolver{}}, authz.DefaultListingKitAuthorizer(), cfg, false, false, false, false, false, false, true)
+	require.NoError(t, e)
+	require.Len(t, module.routes, 35)
+	require.NotNil(t, module.worker)
+	cap.AdoptedSheinDrafts = true
 	require.NoError(t, owner.Exec("GRANT DELETE ON supply_market_records TO source_acquisition_runtime").Error)
 	require.Error(t, acquisitionstore.VerifyRuntimePermissions(ctx, product, cap), "extra destructive permission refuses startup")
 }

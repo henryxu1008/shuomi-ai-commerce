@@ -59,7 +59,7 @@ func EnableListing(ctx context.Context, manifest, confirmedDatabase string) erro
 		if tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':source-acquisition-init',0))").Error != nil || verifyListingTableOwner(tx, listingFeatureBaseTables) != nil || prepstore.VerifySourcePageIndex(ctx, tx) != nil {
 			return refused
 		}
-		capabilities := acquisitionstore.RuntimeCapabilities{Collections: true, CompletionDrafts: true, AcquisitionPlans: cfg.AcquisitionPlans, SupplyMarket: cfg.SupplyMarket, ImageSets: cfg.ImageSets}
+		capabilities := acquisitionstore.RuntimeCapabilities{Collections: true, AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, CompletionDrafts: true, AcquisitionPlans: cfg.AcquisitionPlans, SupplyMarket: cfg.SupplyMarket, ImageSets: cfg.ImageSets}
 		tables := listingFeatureNewTables()
 		var present int64
 		if tx.Raw("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ?", tables).Scan(&present).Error != nil {

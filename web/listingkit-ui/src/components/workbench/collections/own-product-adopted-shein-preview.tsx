@@ -16,6 +16,7 @@ export function OwnProductAdoptedSheinPreview({scope, itemId}: {scope: Collectio
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const unresolved = useRef(new Set<string>());
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -36,7 +37,10 @@ export function OwnProductAdoptedSheinPreview({scope, itemId}: {scope: Collectio
     setLoading(true);
     try {
       const result = await readAdoptedSheinPreview(scope, itemId, requested.data, controller.signal);
-      if (!controller.signal.aborted) setPreview(result);
+      if (!controller.signal.aborted) {
+        setPreview(result);
+        setUnknown(unresolved.current.has(result.version));
+      }
     } catch (failure) {
       if (controller.signal.aborted) return;
       const code = failure instanceof CollectionAPIError ? failure.code : "";
@@ -55,23 +59,28 @@ export function OwnProductAdoptedSheinPreview({scope, itemId}: {scope: Collectio
     request.current = controller;
     setLoading(true);
     setError("");
+    if (save) unresolved.current.add(preview.version);
     try {
       const result = await accessAdoptedSheinDraft(scope, itemId, preview.version, controller.signal, save ? preview.saveDigest : undefined);
       if (controller.signal.aborted) return;
       setSaved(result);
+      unresolved.current.delete(preview.version);
       setUnknown(false);
     } catch (failure) {
       if (controller.signal.aborted) return;
       const code = failure instanceof CollectionAPIError ? failure.code : "";
       if (!save && code === "NOT_FOUND") {
+        unresolved.current.delete(preview.version);
         setUnknown(false);
         setError("这个版本还没有已保存的本地草稿。");
       } else if (save && (code === "OUTCOME_UNKNOWN" || code === "DEPENDENCY_UNAVAILABLE" || code === "DEADLINE_EXCEEDED")) {
         setUnknown(true);
         setError("暂时无法确认是否保存成功，请先打开已保存草稿核对。");
       } else if (code === "REVISION_CONFLICT") {
+        if (save) unresolved.current.delete(preview.version);
         setError("草稿内容已变化，请重新预览或打开已保存的草稿。");
       } else {
+        if (save) unresolved.current.delete(preview.version);
         setError("暂时无法读取或保存此草稿，请确认当前企业和刊登权限。");
       }
     } finally {

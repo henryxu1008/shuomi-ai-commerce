@@ -91,7 +91,7 @@ func verifyPriceAlignmentBoundary(ctx context.Context, tx *gorm.DB, database str
 	if err := verifyPriceACL(tx); err != nil {
 		return err
 	}
-	capabilities := acquisitionstore.RuntimeCapabilities{OfflineRecords: cfg.OfflineRecords, Collections: cfg.Collections, CompletionDrafts: cfg.CompletionDrafts, AcquisitionPlans: cfg.AcquisitionPlans, SupplyChain: cfg.SupplyChain, SupplyMarket: cfg.SupplyMarket, POD: cfg.POD, ImageSets: cfg.ImageSets}
+	capabilities := acquisitionstore.RuntimeCapabilities{AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, OfflineRecords: cfg.OfflineRecords, Collections: cfg.Collections, CompletionDrafts: cfg.CompletionDrafts, AcquisitionPlans: cfg.AcquisitionPlans, SupplyChain: cfg.SupplyChain, SupplyMarket: cfg.SupplyMarket, POD: cfg.POD, ImageSets: cfg.ImageSets}
 	if err := acquisitionstore.VerifyOwnerRuntimePermissions(ctx, tx, capabilities); err != nil {
 		return err
 	}
