@@ -1,6 +1,7 @@
 package shopify
 
 import (
+	"cmp"
 	"errors"
 	"html"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 
 const MaxDraftImages = 12
 const ExpandedDraftImages = 11
+const maxDraftOptions = 3
 
 var ErrDraft = errors.New("invalid Shopify draft")
 
@@ -102,7 +104,46 @@ type DraftProductProblem struct {
 func InspectDraftProduct(snapshot catalog.ProductSnapshot) DraftProductCheck {
 	variants := draftVariants(snapshot)
 	_, problem := buildDraftProduct(snapshot, variants)
+	if problem != nil && problem.Field == "variantOptions" {
+		if missing := findMissingVariantOption(variants); missing != nil {
+			problem = missing
+		}
+	}
 	return DraftProductCheck{PriceCount: len(variants), Problem: problem}
+}
+
+// A SKU that already has every recorded option can identify omissions in
+// other SKUs. When their option sets disagree, keep the consistency error.
+func findMissingVariantOption(variants []catalog.Variant) *DraftProductProblem {
+	complete := slices.MaxFunc(variants, func(a, b catalog.Variant) int {
+		return cmp.Compare(len(a.Attributes), len(b.Attributes))
+	})
+	if len(complete.Attributes) > maxDraftOptions {
+		return nil
+	}
+	names := make([]string, 0, len(complete.Attributes))
+	for _, option := range complete.Attributes {
+		if !draftText(option.Name) || slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, option.Name) }) {
+			return nil
+		}
+		names = append(names, option.Name)
+	}
+
+	var missing *DraftProductProblem
+	for i, variant := range variants {
+		remaining := slices.Clone(names)
+		for _, option := range variant.Attributes {
+			index := slices.Index(remaining, option.Name)
+			if index < 0 || !draftText(option.Value) {
+				return nil
+			}
+			remaining = slices.Delete(remaining, index, index+1)
+		}
+		if missing == nil && len(remaining) > 0 {
+			missing = &DraftProductProblem{Field: "variantOptionMissing", Variant: i + 1, Option: remaining[0]}
+		}
+	}
+	return missing
 }
 
 func (check DraftProductCheck) AcceptsPrices(prices []string) bool {
@@ -129,7 +170,7 @@ func buildDraftProduct(snapshot catalog.ProductSnapshot, variants []catalog.Vari
 	if len(variants) > 30 {
 		return Draft{}, &DraftProductProblem{Field: "variantCount"}
 	}
-	if len(variants[0].Attributes) > 3 {
+	if len(variants[0].Attributes) > maxDraftOptions {
 		return Draft{}, &DraftProductProblem{Field: "optionCount"}
 	}
 	result := Draft{Title: snapshot.Title}

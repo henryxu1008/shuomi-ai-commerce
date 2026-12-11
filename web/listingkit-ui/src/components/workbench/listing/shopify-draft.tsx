@@ -58,33 +58,32 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const selectedDescription = source.adopted ? source.adopted.description : source.product.description;
  const variants = source.product.variants?.length ? source.product.variants : [{sku: "", attributes: []}];
  const variantNames = variants.map((variant, index) => variant.sku || (variants.length === 1 ? "商品" : `规格 ${index + 1}`));
- const [shopifyRules, setShopifyRules] = useState<{request: string; value: RulesView}>();
+ const [shopifyRules, setShopifyRules] = useState<{request: string; value?: RulesView}>();
  const [prices, setPrices] = useState(existing?.input.shopify.prices ?? variants.map(() => ""));
  const [images, setImages] = useState<ApprovedImage[]>();
  const [imageRefresh, setImageRefresh] = useState(0);
  const [selectedImages, setSelectedImages] = useState(existing?.input.shopify.imageIds ?? []);
  const [variantImages, setVariantImages] = useState(existing?.input.shopify.variantImageIds ?? variants.map(() => ""));
- const [currencyError, setCurrencyError] = useState(false);
  const [imageError, setImageError] = useState(false);
  const sourceId = source.source.id;
  const revision = existing?.revision ?? 0;
  const rulesRequest = JSON.stringify([scope.userId, scope.organizationId, sourceId, storeId, revision, version, applied]);
- const currentRules = shopifyRules?.request === rulesRequest ? shopifyRules.value : undefined;
- const currency = currentRules?.currency ?? "";
- const productCheck = currentRules?.productCheck;
+ const currentRules = shopifyRules?.request === rulesRequest ? shopifyRules : undefined;
+ const currency = currentRules?.value?.currency ?? "";
+ const currencyError = !!currentRules && !currentRules.value;
+ const productCheck = currentRules?.value?.productCheck;
  const variantCountMatches = productCheck?.priceCount === variants.length;
  const missingPrices = variantCountMatches && !productCheck?.problem ? variantNames.filter((_, index) => !prices[index]?.trim()) : [];
  useEffect(() => {
   const controller = new AbortController();
-  setCurrencyError(false);
   void shopifySupplyRules(scope, {
    sourceId, storeId, expectedRevision: revision, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency: "", prices: []},
   }, controller.signal).then(value => {
    if (controller.signal.aborted) return;
    if (value.merchant.store_id === storeId) setShopifyRules({request:rulesRequest, value:value.shopify});
-   else setCurrencyError(true);
+   else setShopifyRules({request:rulesRequest});
   }).catch(() => {
-   if (!controller.signal.aborted) setCurrencyError(true);
+   if (!controller.signal.aborted) setShopifyRules({request:rulesRequest});
   });
   return () => controller.abort();
  }, [scope, sourceId, storeId, revision, version, applied, rulesRequest]);
@@ -113,7 +112,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
  const variantImageIds = variants.map((_, index) => imageIds.includes(variantImages[index]) ? variantImages[index] : "");
  const input = shopifyTargetInputSchema.safeParse({
-  sourceId, storeId, expectedRevision: existing?.revision ?? currentRules?.priorRevision ?? 0, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency, prices, imageIds, ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
+  sourceId, storeId, expectedRevision: existing?.revision ?? currentRules?.value?.priorRevision ?? 0, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency, prices, imageIds, ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
  });
  const staleSelection = images !== undefined &&
   (imageIds.length !== selectedImages.length || variantImages.some(id => id && !imageIds.includes(id)));

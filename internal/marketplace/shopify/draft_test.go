@@ -58,6 +58,17 @@ func TestInspectDraftProductUsesCurrentProductRequirements(t *testing.T) {
 	input := Input{Currency: "USD", Prices: []string{"12.50", "13.50"}}
 	_, err := BuildDraft(input, product, asset.ApprovedAssetInventory{}, "USD")
 	require.ErrorIs(t, err, ErrDraft)
+	// Variant order does not determine which SKU is missing a saved option.
+	product.Variants[0], product.Variants[1] = product.Variants[1], product.Variants[0]
+	require.Equal(t, &DraftProductProblem{Field: "variantOptionMissing", Variant: 1, Option: "Size"}, InspectDraftProduct(product).Problem)
+	_, err = BuildDraft(input, product, asset.ApprovedAssetInventory{}, "USD")
+	require.ErrorIs(t, err, ErrDraft)
+	product.Variants[0], product.Variants[1] = product.Variants[1], product.Variants[0]
+
+	product.Variants[1].Attributes = append(product.Variants[1].Attributes, catalog.Attribute{Name: "Style", Value: "Gloss"})
+	require.Equal(t, &DraftProductProblem{Field: "variantOptions", Variant: 2}, InspectDraftProduct(product).Problem)
+	product.Variants[1].Attributes = product.Variants[1].Attributes[:1]
+
 	product.Variants[1].Attributes = append(product.Variants[1].Attributes, catalog.Attribute{Name: "Size", Value: "M"})
 	require.Nil(t, InspectDraftProduct(product).Problem)
 	_, err = BuildDraft(input, product, asset.ApprovedAssetInventory{}, "USD")
