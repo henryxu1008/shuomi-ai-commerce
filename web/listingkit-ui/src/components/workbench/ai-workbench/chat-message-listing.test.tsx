@@ -7,7 +7,7 @@ const fixture = vi.hoisted(()=>{
   return {
     scope:{userId:"operator",organizationId:"merchant"},
     conversation:id(1),first:id(2),second:id(3),itemId:id(4),storeId:id(5),sourceId:id(6),draftId:id(7),targetId:id(8),
-    request:vi.fn(),preview:vi.fn(),existing:vi.fn(),preparations:vi.fn(),sources:vi.fn(),
+    record:vi.fn(),rules:vi.fn(),inventory:vi.fn(),request:vi.fn(),preview:vi.fn(),existing:vi.fn(),preparations:vi.fn(),sources:vi.fn(),
   };
 });
 
@@ -18,17 +18,22 @@ vi.mock("@/lib/api/workbench-stores",()=>({
 vi.mock("@/lib/api/supply-chain",()=>({
   listSupplyPreparations:fixture.preparations,listSupplySources:fixture.sources,previewUploadPlan:vi.fn(),readSupplyPreparation:vi.fn(),readUploadPlan:vi.fn(),
   readSupplyPublication:fixture.existing,previewShopifyChannel:fixture.preview,
+  readSupplyTargetRecord:fixture.record,shopifySupplyRules:fixture.rules,supplyInventory:fixture.inventory,
   readSupplySource:()=>Promise.resolve({source:{id:fixture.sourceId,collectionItemId:fixture.itemId},product:{title:"Steel thermal tray"}}),
   readSupplySavedTarget:()=>Promise.resolve({
     id:fixture.targetId,source:{id:fixture.sourceId},merchant:{store_id:fixture.storeId},shopify:{},
   }),
 }));
 vi.mock("../pod/collection-picker",()=>({CollectionPicker:()=>null}));
-vi.mock("../listing/shopify-draft",()=>({
-  ShopifyDraftEditor:({command}:{command:{execute:(route:string,body:object)=>void}})=>
-    <button onClick={()=>command.execute("save-target",{effectiveVersion:"7"})}>保存价格和图片</button>,
-  ShopifyDraftResult:()=> <p>原 Shopify 草稿</p>,
-}));
+vi.mock("../listing/shopify-draft",async load=>{
+  const actual=await load<typeof import("../listing/shopify-draft")>();
+  return {
+    ShopifyDraftEditor:(props:Parameters<typeof actual.ShopifyDraftEditor>[0])=>
+      "previewOnly" in props && props.previewOnly ? <actual.ShopifyDraftEditor {...props}/> :
+        <button onClick={()=>props.command?.execute("save-target",{effectiveVersion:"7"})}>保存价格和图片</button>,
+    ShopifyDraftResult:()=> <p>原 Shopify 草稿</p>,
+  };
+});
 vi.mock("../listing/upload-plan-panel",()=>({ShopifyDraftDetails:()=>null}));
 
 const {scope,conversation,first,second,itemId,storeId,sourceId,draftId,targetId} = fixture;
@@ -49,6 +54,7 @@ beforeEach(()=>{
   vi.clearAllMocks();
   fixture.preparations.mockResolvedValue({items:[]});
   fixture.sources.mockResolvedValue({items:[]});
+  fixture.record.mockResolvedValue(undefined);
   HTMLDialogElement.prototype.showModal = function(){this.setAttribute("open","");};
   HTMLDialogElement.prototype.close = function(){this.removeAttribute("open");};
 });
@@ -127,4 +133,58 @@ it("keeps the old draft readable while disabling confirmation for a stale select
   expect(await screen.findByText("原 Shopify 草稿")).toBeInTheDocument();
   expect(screen.getByRole("button",{name:"核对发布到 Online Store"})).toBeDisabled();
   expect(fixture.preview).not.toHaveBeenCalled();
+});
+
+
+it("checks the original tray prices before binding and still reads its original receipt and SKUs on reopen",async()=>{
+  const preparationId="983b4bfd-4541-4e71-bb2a-000000000090";
+  const title="[SHUOMI QA #1846] Harbor Desk Tray — Synthetic Preview";
+  const variants=[{sku:"QA-1846-INK",price:"12.50"},{sku:"QA-1846-SAND",price:"14.50"}];
+  const source={id:sourceId,collectionItemId:itemId,source:{kind:"own",version:"1",publicationId:sourceId,productKey:"tray"}};
+  const product={title,variants:variants.map((variant,index)=>({sku:variant.sku,attributes:[{name:"Color",value:index===0?"Ink":"Sand"}]}))};
+  fixture.preparations.mockResolvedValue({items:[{id:preparationId,name:"原托盘刊登"}]});
+  fixture.sources.mockResolvedValue({items:[source]});
+  fixture.existing.mockResolvedValue({...draft,shopify:{id:"gid://shopify/Product/10963516719269"}});
+  fixture.record.mockResolvedValue({id:targetId,source,merchant:{store_id:storeId},revision:1,effectiveVersion:"1",
+    input:{shopify:{prices:variants.map(variant=>variant.price)}},shopify:{title,currency:"USD",variants}});
+  fixture.rules.mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD",productCheck:{priceCount:2}}});
+  const supply=await import("@/lib/api/supply-chain");
+  const readSource=vi.spyOn(supply,"readSupplySource").mockResolvedValue({source,product,images:[]} as unknown as Awaited<ReturnType<typeof supply.readSupplySource>>);
+  let bound=false;
+  fixture.request.mockImplementation(async (request:{method:string})=>{
+    if(request.method==="POST") bound=true;
+    return bound?{...selection,draft:{...draft,shopify:{id:"gid://shopify/Product/10963516719269"}}}:{bound:false};
+  });
+
+  const original=open(first);
+  await screen.findByRole("option",{name:"Shopify Test"});
+  fireEvent.change(screen.getByLabelText("目标店铺"),{target:{value:storeId}});
+  fireEvent.click(screen.getByText("继续已有刊登或 Shopify 草稿"));
+  await screen.findByRole("option",{name:"原托盘刊登"});
+  fireEvent.change(screen.getByLabelText("已有刊登"),{target:{value:preparationId}});
+  fireEvent.click(await screen.findByRole("button",{name:"查询已有草稿"}));
+  const sand=await screen.findByRole("textbox",{name:/QA-1846-SAND/});
+  expect(screen.getByRole("textbox",{name:/QA-1846-INK/})).toHaveValue("12.50");
+  expect(sand).toHaveValue("14.50");
+  fireEvent.change(sand,{target:{value:""}});
+  expect(screen.getByText("请补充售价（USD）：QA-1846-SAND。")).toBeVisible();
+  expect(screen.queryByRole("button",{name:"保存待上传资料"})).not.toBeInTheDocument();
+  expect(fixture.rules).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({sourceId,storeId,effectiveVersion:"1"}),expect.any(AbortSignal));
+  expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
+  expect(fixture.inventory).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button",{name:"核对这份原 Shopify 草稿"}));
+  await screen.findByText("原 Shopify 草稿");
+  original.unmount();
+  open(first);
+  expect(await screen.findByText("商品版本 1")).toBeVisible();
+  expect(screen.getByText(/QA-1846-INK.*12\.50/)).toBeVisible();
+  expect(screen.getByText(/QA-1846-SAND.*14\.50/)).toBeVisible();
+  expect(fixture.record).toHaveBeenCalledWith(expect.anything(),targetId,expect.any(AbortSignal));
+  expect(fixture.request.mock.calls.map(([r])=>[r.method,r.path,r.body])).toEqual([
+    ["GET",path(first),undefined],
+    ["POST",path(first),{itemId,storeId,sourceId,draftReceiptId:draftId}],
+    ["GET",path(first),undefined],
+  ]);
+  readSource.mockRestore();
 });

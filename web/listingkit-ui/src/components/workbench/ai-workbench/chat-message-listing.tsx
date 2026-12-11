@@ -8,7 +8,7 @@ import {AIWorkbenchError,requestAIWorkbench} from "@/lib/api/ai-workbench";
 import {readCollectionBatch,readCollectionItem} from "@/lib/api/product-collection";
 import {
   listSupplyPreparations,listSupplySources,previewShopifyChannel,previewUploadPlan,readSupplyPreparation,readSupplyPublication,
-  readSupplySavedTarget,readSupplySource,readUploadPlan,type SupplyScope,
+  readSupplySavedTarget,readSupplySource,readSupplyTargetRecord,readUploadPlan,type SupplyScope,
 } from "@/lib/api/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
 import {listWorkbenchStores,type WorkbenchStore} from "@/lib/api/workbench-stores";
@@ -27,6 +27,18 @@ type View = Extract<z.infer<typeof messageListingView>,{bound:true}>;
 type BindInput = z.infer<typeof messageListingBind>;
 type TitleChoice = {itemId:string;taskId:string;proposalId:string};
 
+type OriginalChoice = {draft:SupplyPublication;source:SupplySourceDetail;target?:ShopifySupplyTarget};
+
+async function readDraftTarget(scope:SupplyScope,recordId:string,sourceId:string,storeId:string,signal:AbortSignal){
+  const value=await readSupplyTargetRecord(scope,recordId,signal);
+  return value && "shopify" in value && value.id===recordId && value.source.id===sourceId && value.merchant.store_id===storeId ? value : undefined;
+}
+
+function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTarget){
+  return !source.contentChanged && target.effectiveVersion===(source.adopted?.version??source.source.source.version) &&
+    target.applyReceiptId===source.adopted?.applyReceiptId;
+}
+
 export function ChatMessageListing({scope:actorScope,conversation,message,authorizationKey,canManage,canSubmit,title,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;
   title?:TitleChoice;onClose:()=>void;onChanged:()=>void;
@@ -42,8 +54,8 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
   const [selectedPreparation,setPreparation] = useState("");
   const [sourceList,setSourceList] = useState<{preparation:string;items:SupplySourceDetail[]}>();
   const sources = sourceList?.preparation===selectedPreparation ? sourceList.items : [];
-  const [original,setOriginal] = useState<SupplyPublication>();
-  const [details,setDetails] = useState<{sourceId:string;storeId:string;refresh:number;source:SupplySourceDetail;target?:ShopifySupplyTarget}>();
+  const [original,setOriginal] = useState<OriginalChoice>();
+  const [details,setDetails] = useState<{sourceId:string;storeId:string;recordId?:string;refresh:number;source:SupplySourceDetail;target?:ShopifySupplyTarget}>();
   const [editingTarget,setEditingTarget] = useState(false);
   const [draftPreview,setDraftPreview] = useState<UploadPlanPreview>();
   const [channelPreview,setChannelPreview] = useState<z.infer<typeof shopifyChannelPreview>>();
@@ -97,25 +109,26 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
     return ()=>controller.abort();
   },[scope,selectedPreparation]);
 
-  const currentSource = view?.sourceId, currentStore = view?.storeId;
-  const currentDetails = details?.sourceId===currentSource && details?.storeId===currentStore &&
-    details?.refresh===refresh ? details : undefined;
+  const currentSource = view?.sourceId, currentStore = view?.storeId, draftRecordId = view?.draft?.recordId;
+  const currentDetails = details && details.sourceId===currentSource && details.storeId===currentStore &&
+    details.recordId===draftRecordId && details.refresh===refresh ? details : undefined;
   const source = currentDetails?.source, target = currentDetails?.target;
   useEffect(()=>{
     if (!currentSource || !currentStore) return;
     const controller = new AbortController();
     void Promise.all([
       readSupplySource(scope,currentSource,controller.signal),
-      readSupplySavedTarget(scope,currentSource,currentStore,controller.signal).catch(failure=>{
-        if (failure instanceof SupplyAPIError && failure.status===404) return undefined;
-        throw failure;
-      }),
+      draftRecordId ? readDraftTarget(scope,draftRecordId,currentSource,currentStore,controller.signal) :
+        readSupplySavedTarget(scope,currentSource,currentStore,controller.signal).catch(failure=>{
+          if (failure instanceof SupplyAPIError && failure.status===404) return undefined;
+          throw failure;
+        }),
     ]).then(([next,saved])=>{
       if (controller.signal.aborted) return;
-      setDetails({sourceId:currentSource,storeId:currentStore,refresh,source:next,target:saved&&"shopify" in saved?saved:undefined});
+      setDetails({sourceId:currentSource,storeId:currentStore,recordId:draftRecordId,refresh,source:next,target:saved&&"shopify" in saved?saved:undefined});
     }).catch(()=>{if (!controller.signal.aborted) setError("暂时无法读取商品资料和价格。");});
     return ()=>controller.abort();
-  },[scope,currentSource,currentStore,refresh]);
+  },[scope,currentSource,currentStore,draftRecordId,refresh]);
 
   async function run(fn:(signal:AbortSignal)=>Promise<void>){
     if (active.current) return;
@@ -196,16 +209,24 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
                 itemId:choice.source.collectionItemId,storeId,sourceId:choice.source.id,
               })}>核对已有资料</Button>
               <Button variant="outline" disabled={!storeId||busy} onClick={()=>void run(async signal=>{
+                setOriginal(undefined);
                 const draft=await readSupplyPublication(scope,choice.source.id,storeId,signal);
                 if (!draft.shopify || !draft.receiptId || !draft.recordId) throw new Error("missing draft");
-                setOriginal(draft);
+                const target=await readDraftTarget(scope,draft.recordId,choice.source.id,storeId,signal).catch(()=>undefined);
+                if (!signal.aborted) setOriginal({draft,source:choice,target});
               })}>查询已有草稿</Button>
             </div>
           </div>)}
-          {original&&storeId?<Button disabled={busy} onClick={()=>{
-            const choice=sources.find(value=>value.source.id===original.sourceId);
-            if (choice&&original.receiptId) bind({itemId:choice.source.collectionItemId,storeId,sourceId:original.sourceId,draftReceiptId:original.receiptId});
-          }}>核对这份原 Shopify 草稿</Button>:null}
+          {original&&storeId?<div className="mt-3 space-y-3">
+            {original.target&&canCheckOriginalPrices(original.source,original.target)?<ShopifyDraftEditor
+              key={original.target.id} scope={scope} source={original.source} storeId={storeId} storeName={storeName??"Shopify"}
+              existing={original.target} disabled={busy} previewOnly/>:
+              <p role="status">暂时无法核对原草稿的售价。你仍可查看原草稿回执。</p>}
+            <Button disabled={busy} onClick={()=>{
+              const {draft,source}=original;
+              if (draft.receiptId) bind({itemId:source.source.collectionItemId,storeId,sourceId:draft.sourceId,draftReceiptId:draft.receiptId});
+            }}>核对这份原 Shopify 草稿</Button>
+          </div>:null}
         </details>
       </>:null}
       {view===null&&!canManage?<p>这条消息还没有可查的商品刊登。</p>:null}
@@ -249,6 +270,10 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
           onClick={()=>void run(signal=>continueOriginal("draft",signal))}>继续保存原草稿</Button>:null}
         {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{view.draft?.shopifyAttemptStatus==="not_sent"?"原草稿未发送。":"草稿创建结果待核实，请回查原刊登。"}</p>:null}
         {originalDraft?<ShopifyDraftResult scope={scope} sourceId={originalDraft.sourceId} storeId={originalDraft.storeId} publication={originalDraft} receiptOnly/>:null}
+        {originalDraft&&target&&target.id===originalDraft.recordId?<div className="space-y-1 text-sm">
+          <p>商品版本 {target.effectiveVersion}</p>
+          <ul>{target.shopify.variants.map((variant,index)=><li key={index}>{variant.sku||`规格 ${index+1}`} · {target.shopify.currency} {variant.price}</li>)}</ul>
+        </div>:null}
         {originalDraft&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<Button disabled={locked} onClick={()=>void run(async signal=>{
           const value=await previewShopifyChannel(scope,{sourceId:originalDraft.sourceId,storeId:originalDraft.storeId,receiptId:originalDraft.receiptId!},signal);
           if (value.productId!==originalDraft.shopify?.id) throw new Error("changed draft");

@@ -36,18 +36,17 @@ function productProblemText(problem: ProductProblem, variantNames: string[]) {
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
-export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, imagesAvailable = false, inventoryRevision = 0}: {
+export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, previewOnly = false, imagesAvailable = false, inventoryRevision = 0}: {
  scope: SupplyScope;
  source: SupplySourceDetail;
  storeId: string;
  storeName: string;
  existing?: ShopifySupplyTarget;
  appliedProposal?: ProductTitleProposal;
- command: Pick<ListingCommandState,"execute"|"busy">;
  disabled: boolean;
  imagesAvailable?: boolean;
  inventoryRevision?: number;
-}) {
+} & ({previewOnly:true;command?:never} | {previewOnly?:false;command:Pick<ListingCommandState,"execute"|"busy">})) {
  const original = source.source.source;
  const adopted = appliedProposal?.state === "applied" && appliedProposal.input.product_key === original.productKey ? appliedProposal : undefined;
  const applied = source.adopted?.applyReceiptId ?? adopted?.apply_receipt?.proposal_id ?? existing?.applyReceiptId;
@@ -88,6 +87,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   return () => controller.abort();
  }, [scope, sourceId, storeId, revision, version, applied, rulesRequest]);
  useEffect(() => {
+  if (previewOnly) return;
   const controller = new AbortController();
   void supplyInventory(scope, {
    itemId: sourceId, originalPublicationId: original.publicationId, originalSnapshotVersion: original.version,
@@ -107,7 +107,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    if (!controller.signal.aborted) setImageError(true);
   });
   return () => controller.abort();
- }, [scope, sourceId, original.version, original.publicationId, original.productKey, version, applied, imageRefresh, inventoryRevision]);
+ }, [scope, sourceId, original.version, original.publicationId, original.productKey, version, applied, imageRefresh, inventoryRevision, previewOnly]);
  const usableImages = images?.filter(image => image.role !== "design" && image.url.startsWith("https://"));
  const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
  const variantImageIds = variants.map((_, index) => imageIds.includes(variantImages[index]) ? variantImages[index] : "");
@@ -118,26 +118,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   (imageIds.length !== selectedImages.length || variantImages.some(id => id && !imageIds.includes(id)));
  const canSave = variantCountMatches && !productCheck?.problem && input.success && !disabled && !staleSelection &&
   (!imageError && images !== undefined || imageError && selectedImages.length === 0);
- return <div className="space-y-5">
- {imagesAvailable ? <ProductImageSetPanel colorGroupsAvailable kind="supply" contextId={sourceId} ownProduct={source.source.source.kind==="own"}
-  translationItemId={source.source.source.kind === "own" ? source.source.collectionItemId : undefined}
-  onSaved={() => {
-   setImages(undefined);
-   setImageError(false);
-   setImageRefresh(value => value + 1);
-  }} /> : null}
- <form className="space-y-4" onSubmit={event => {
-  event.preventDefault();
-  if (canSave && input.success) void command.execute("save-target", input.data);
- }}>
-  <div>
-   <h3 className="font-semibold">{selectedTitle || "未命名商品"}</h3>
-   <p className="text-sm text-muted-foreground">{storeName} · Shopify 草稿</p>
-   <p className="text-sm text-muted-foreground">保存资料后，在上传计划中核对并确认发送。草稿可在 Shopify 后台查看。</p>
-  </div>
-  {selectedDescription ? <details className="text-sm"><summary>查看商品描述</summary>
-   <p className="max-h-36 overflow-auto whitespace-pre-wrap">{selectedDescription}</p>
-  </details> : null}
+ const priceFields = <>
   {currencyError ? <p role="alert">无法读取店铺币种。请检查店铺授权和服务状态后重试。</p> : null}
   {!currency && !currencyError ? <p role="status">正在读取店铺币种…</p> : null}
   {productCheck?.problem ? <p role="alert">{productProblemText(productCheck.problem, variantNames)}</p> : null}
@@ -156,6 +137,33 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    })}
    {prices.some(price => price.trim() && !priceFormat.safeParse(price).success) ? <p role="alert">请填写有效的售价，最多可保留 4 位小数。</p> : null}
   </fieldset> : null}
+ </>;
+ if (previewOnly) return <section aria-label="关联前核对售价" className="space-y-2">
+  <p className="text-sm text-muted-foreground">可临时修改售价以核对缺项。继续已有草稿时会保留原售价。</p>
+  {priceFields}
+ </section>;
+
+ return <div className="space-y-5">
+ {imagesAvailable ? <ProductImageSetPanel colorGroupsAvailable kind="supply" contextId={sourceId} ownProduct={source.source.source.kind==="own"}
+  translationItemId={source.source.source.kind === "own" ? source.source.collectionItemId : undefined}
+  onSaved={() => {
+   setImages(undefined);
+   setImageError(false);
+   setImageRefresh(value => value + 1);
+  }} /> : null}
+ <form className="space-y-4" onSubmit={event => {
+  event.preventDefault();
+  if (canSave && input.success) void command?.execute("save-target", input.data);
+ }}>
+  <div>
+   <h3 className="font-semibold">{selectedTitle || "未命名商品"}</h3>
+   <p className="text-sm text-muted-foreground">{storeName} · Shopify 草稿</p>
+   <p className="text-sm text-muted-foreground">保存资料后，在上传计划中核对并确认发送。草稿可在 Shopify 后台查看。</p>
+  </div>
+  {selectedDescription ? <details className="text-sm"><summary>查看商品描述</summary>
+   <p className="max-h-36 overflow-auto whitespace-pre-wrap">{selectedDescription}</p>
+  </details> : null}
+  {priceFields}
   <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">随商品发送的图片（可选）</legend>
    {staleSelection ? <div role="alert" className="flex flex-wrap items-center gap-2">
@@ -181,7 +189,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
     </div>}
   </fieldset>
  {source.images.some(image => image.uploaded) ? <UploadedOriginalsControl key={JSON.stringify([scope.organizationId, scope.userId, sourceId, version, applied])}
-  scope={scope} source={source} version={version} applyReceiptId={applied} available={images?.length === 0 && !imageError} disabled={disabled || command.busy}
+  scope={scope} source={source} version={version} applyReceiptId={applied} available={images?.length === 0 && !imageError} disabled={disabled || !!command?.busy}
   onAdopted={() => { setImages(undefined); setImageRefresh(value => value + 1); }} /> : null}
   {imageIds.length > 0 && variants.length <= 30 ? <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">规格配图（可选）</legend>
