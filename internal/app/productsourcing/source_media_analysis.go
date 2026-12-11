@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"path"
 	"strings"
-	"time"
 )
 
 // ReadOwnIntake reads an upload owned by the current authorized actor before
@@ -114,30 +113,6 @@ func (m SourceMedia) ReadApprovedManualMedia(ctx context.Context, execution coll
 	}
 	if int64(len(raw)) != identity.Bytes {
 		return nil, collection.ErrConflict
-	}
-	return raw, nil
-}
-
-// ReadOwnedTaskMedia reads a staged source-media object for an already
-// authorized task, without publishing it or granting access to another actor.
-func (m SourceMedia) ReadOwnedTaskMedia(ctx context.Context, owner collection.Scope, ref asset.ManualImageReference) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	current, err := m.scope(ctx)
-	if err != nil || current != owner || !ref.Valid() {
-		return nil, collection.ErrForbidden
-	}
-	key := mediaKey(owner, collection.MediaIdentity{Hash: ref.Hash, Bytes: ref.Bytes})
-	raw, _, err := readPublishedMediaObject(ctx, m.Storage, key, ref.Bytes)
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(raw)) != ref.Bytes {
-		return nil, collection.ErrConflict
-	}
-	current, err = m.scope(ctx)
-	if err != nil || current != owner {
-		return nil, collection.ErrForbidden
 	}
 	return raw, nil
 }
