@@ -16,15 +16,16 @@ import (
 
 func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T) {
 	for _, tt := range []struct {
-		name      string
-		read      bool
-		invalid   bool
-		interrupt bool
-		postgres  bool
-		unknown   bool
+		name           string
+		read           bool
+		invalid        bool
+		interrupt      bool
+		diagnosticOnly bool
+		postgres       bool
+		unknown        bool
 	}{
 		{name: "canonical facts sufficient"},
-		{name: "authorized source result reaches next model request", read: true},
+		{name: "source diagnostics cannot supply a missing fact", read: true, diagnosticOnly: true},
 		{name: "reject entire invalid tool batch", read: true, invalid: true},
 		{name: "resume committed interruption with existing source", read: true, interrupt: true},
 		{name: "resume through PostgreSQL store", read: true, interrupt: true, postgres: true},
@@ -36,6 +37,7 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 			request.Binding.TargetPlatform = "product"
 			request.GoalSummary = "Generate an English title."
 			request.ManualReviewOnly = true
+
 			request.Limits.CostMicros, request.Limits.Tokens, request.Limits.ModelCalls, request.Limits.Currency = 0, 0, 0, ""
 			nativeCalls := 0
 			config := base.config
@@ -58,6 +60,9 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 						return nil, errors.New("missing original canonical read")
 					}
 					if tt.read {
+						if tt.diagnosticOnly {
+							gateway.output = json.RawMessage(`{"missing_facts":[{"field":"material","reason":"missing"}]}`)
+						}
 						calls := []schema.ToolCall{{ID: "provider-source-1", Type: "function", Function: schema.FunctionCall{Name: adkSourceAlias, Arguments: "{}"}}}
 						if tt.invalid {
 							calls = append(calls, schema.ToolCall{ID: "provider-source-2", Type: "function", Function: schema.FunctionCall{Name: adkSourceAlias, Arguments: "{}"}})
@@ -86,7 +91,7 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 						return nil, errors.New("missing authorized source evidence")
 					}
 				}
-				if tt.interrupt && nativeCalls == 2 {
+				if (tt.interrupt || tt.diagnosticOnly) && nativeCalls == 2 {
 					message := schema.AssistantMessage(`{"Unresolved":["Confirm the material"]}`, nil)
 					message.ResponseMeta = &schema.ResponseMeta{Usage: &schema.TokenUsage{TotalTokens: 15}}
 					return message, nil
@@ -117,7 +122,14 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 				got, err = resumedRuntime.Resume(t.Context(), request, got.State.Revision, "Use the recorded material.")
 				require.NoError(t, err)
 			}
-			if tt.unknown {
+			if tt.diagnosticOnly {
+				require.Equal(t, agent.Interrupted, got.State.Phase, got.State.StopReason)
+				require.Equal(t, []string{"Confirm the material"}, got.State.Unresolved)
+				require.Zero(t, validator.calls)
+				require.Empty(t, got.State.Candidate.Changes)
+				require.Equal(t, 2, gateway.calls)
+				require.Equal(t, 2, nativeCalls)
+			} else if tt.unknown {
 				require.Equal(t, agent.StopModelUnknown, got.State.StopReason)
 				require.NotEmpty(t, got.State.PendingInvocationID)
 				require.Zero(t, got.State.Usage.Tokens)
@@ -127,8 +139,7 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 				require.Equal(t, got, replayed)
 				require.Equal(t, 1, nativeCalls)
 				return
-			}
-			if tt.invalid {
+			} else if tt.invalid {
 				require.Equal(t, agent.StopTool, got.State.StopReason)
 				require.Equal(t, 1, gateway.calls)
 				require.Equal(t, 1, nativeCalls)
@@ -139,6 +150,7 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 				require.True(t, got.State.Validation.Valid)
 				expected := 1
 				if tt.read {
+
 					expected++
 				}
 				require.Equal(t, expected, gateway.calls)

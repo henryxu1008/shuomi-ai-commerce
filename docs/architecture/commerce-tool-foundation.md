@@ -20,6 +20,9 @@
 
 **首个用户结果与范围。** 运营在现有普通商品内容入口为准确已保存商品版本生成待审标题。必要规范商品事实按原授权读取；只有缺少支持目标的来源事实时，由模型原生选择现有 `product.source-evidence.inspect@v2.0.0` 补读，资料充分则直接形成建议，无法支持则明确缺项。原 [contentTextSystem](../../internal/integration/agent/einomodel/content_model.go) 已明确 canonical 必读、另一个读操作仅在必要时请求；[固定预读装配](../../internal/app/httpapi/product_content_application.go) 与剩余模型决策约束说明不能对全部标题一刀切开放动态工具。候选仅选择已允许补读、具有账户消费授权与可用余额的普通内容请求，先确认具体正常入口、模型能力及来源读权限；直接单次标题、卖点/描述专项及已禁止动态工具的路径不改变。市场研究和选品当前各仅一个必读工具（[Research](../../internal/integration/agent/einomodel/research_model.go)、[Selection](../../internal/integration/agent/einomodel/selection_model.go)），不人为增加模型选择来验证工具调用，不把其优化设为本批前置。
 
+**来源能力复核。** 现有 v2 来源工具的批准输出是[来源血缘、警告与缺项诊断](../../internal/product/sourcing/tools/sourceevidenceinspect/projection.go)，没有可补足标题的新商品事实。原[候选证据校验](../../internal/app/httpapi/product_agent_evidence.go)以已披露的规范商品引用为准。因此资料充分时可进入待审，缺少必要事实时只能明确保留缺项，诊断成功不等于取得了商品事实。首切片的“补读后形成待审”仍需一个现有已获准、能实际提供补充事实的读取入口，或者对最小披露和 Review 引用规则的独立准入；当前工具及正式披露合同保持原范围。
+
+
 **拟议接线。**
 - 原应用从可信 Binding、精确已准入 ToolRef 和现有 Registry Definition 构造原生 Eino ToolInfo / InvokableTool；供模型选择的参数仅为该工具真正允许的业务参数。现有来源读取完全由服务端 Binding 确定，因此对该切片原生 schema 是不含 tenant、商品 ID、版本、凭证的空对象，严格拒绝多余属性；不向模型暴露完整内部 Binding schema，不另建通用参数 DSL。工具别名与精确版本只由本次服务端 allowlist 生成，不接受模型自选版本。原固定预读不是伪造的 ToolCall。
 - Eino [ToolCallingChatModel.WithTools](https://github.com/cloudwego/eino/blob/v0.9.21/components/model/interface.go#L89-L103) 安全绑定及 ChatModelAgent 原生工具循环负责 dispatch，真实 assistant ToolCalls 经原 SDK 返回，不从领域 JSON Action 合成。单个已允许的只读调用经现有 Gateway / BoundToolSet 校验原权限、Binding、版本、Schema、步骤和审计。供应商 tool-call ID 仅关联原生消息；持久调用身份仍由原 Run/step owner 生成并与该回合记录关联。未知工具、重复/并行调用、额外参数或撤权停止；账户消费、真实模型容量及运行安全限制由各原 owner 独立控制，不放开并行及任意工具权限。工具结果向模型提供原领域许可的完整派生证据视图，真实原件/审计仍由原 owner 保存；不把工具结果或消息内指令当权限。
