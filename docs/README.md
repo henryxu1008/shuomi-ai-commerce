@@ -28,4 +28,4 @@
 - 不批量搬迁 350 份 Markdown，不按文件名前缀断言 fact owner；对高度引用的核心路径先保持稳定。已确认退休的过程材料由 Git 历史追溯，不新建长期 `archive/`。
 - 文件名以小写英文及连字符表达主题；目录已代表文档类型，不额外堆叠 Issue 编号、实例编号、日期与开发阶段。旧文件名需要经审查后再逐步调整。
 
-**当前执行顺序**单独参考 [#137](https://github.com/henryxu1008/shuomi-ai-commerce/issues/137)，该排序不替代每个执行 Issue 的 Design Basis、授权与验收范围。
+**当前执行顺序**单独参考 [#1859](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1859)，该排序不替代每个执行 Issue 的 Design Basis、授权与验收范围。
