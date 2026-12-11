@@ -20,7 +20,7 @@ import {WorkbenchViewNav} from "../console/workbench-view-nav";
 import { ProposalSession, ReviewError, reviewQueryPolicy, reviewAccessDenied } from "../task-center/review-session";
 import { TaskDetail } from "./task-detail";
 import {ScheduleManager} from "./schedule-manager";
-import { errorText, filters, projectTaskState, taskState, taskReason, type TaskMode } from "./task-presentation";
+import { errorText, filters, projectTaskState, taskState, taskReason, taskPrimaryAction, reviewPrimaryAction, type TaskMode } from "./task-presentation";
 import { PlannedProjectSteps } from "./planned-project-steps";
 import {useNativeRuns} from "./use-native-runs";
 import {NativeRunDetail,NativeRunReadStatus} from "./native-run-view";
@@ -40,6 +40,7 @@ type Row = Selection & {
   state?: string;
   label?: string;
   available: boolean;
+  action: string;
 };
 
 const dateAndTime = new Intl.DateTimeFormat("zh-CN", {dateStyle:"short",timeStyle:"short"});
@@ -88,11 +89,13 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     else target?.focus();
   }, [selection]);
   const showReviews = (filterKind==="all"||filterKind==="unrecorded") && productReviewAvailable && (mode === "all" || mode === "pending");
+  const canWriteReview = context.permissions.includes("listingkit.admin.write");
   const tasks = useInfiniteQuery({
     queryKey: ["ai-tasks", scope.userId, scope.organizationId, authorizationKey, mode, generation,filterQuery.toString()], enabled: tasksAvailable && filterReady,
     initialPageParam: "", queryFn: ({signal, pageParam}) => requestAIWorkbench({route:"task-list", method:"GET", path:`tasks?limit=50&${filterQuery}${pageParam ? `&after=${pageParam}` : ""}`, scope, signal}),
     getNextPageParam: (last, _pages, lastParam) => last.next && last.next !== lastParam ? last.next : undefined,
     retry:false, staleTime:0, gcTime:0, refetchOnWindowFocus:false, refetchOnReconnect:false,
+    refetchInterval: query => !selection && !locked && query.state.status === "success" && query.state.data?.pages.length === 1 && query.state.data.pages[0].tasks?.some(item => item.projectionAvailable && item.state === "RUNNING") ? 15_000 : false,
   });
   const reviews = useQuery({ ...reviewQueryPolicy,
     queryKey:["workbench", scope.userId, scope.organizationId, authorizationKey, "task-center-reviews", generation, reviewPosition],
@@ -113,6 +116,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     summary:[projectTaskState[item.projectExecutionState ?? ""],item.projectionAvailable ? taskReason(item.reason ?? "", item.kind) ?? item.goalSummary ?? "" : "状态暂不可用"].filter(Boolean).join(" · "),
     projectName:item.businessScope?.projectName,storeName:item.businessScope?.storeName,createdAt:item.createdAt,
     state:item.state,available:item.projectionAvailable,
+    action:taskPrimaryAction(item, {available:productReviewAvailable && !accessError,writable:canWriteReview}),
   }));
   // Correlation only removes a proposal when its task is actually in this visible page.
   const matchesSearch = (row: Row) => `${row.title} ${row.caption} ${row.summary}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
@@ -121,10 +125,10 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const reviewRows: Row[] = !showReviews || accessError || reviews.isError || reviews.isFetching || pausedOnly ? [] : (reviews.data?.items ?? []).filter(item => !item.workbench_scoped && !linked.has(item.proposal_id)).map(item => ({
     kind:"review",id:item.proposal_id,title:"policy" in item && item.policy === "product-content-review-v1" ? "完善与本地化标准商品内容" : "调整标准商品标题",
     caption:`${item.product_key} · 未记录工作范围`,summary:`${item.state === "accepted" ? "已接受，待应用" : "提案待审核"} · 基线 ${item.base_version} · 提案修订 ${item.proposal_revision}${"content_selection" in item ? ` · ${contentSelectionLabel(item.content_selection)}` : ""}`,
-    state:"WAITING_CONFIRMATION",available:true,
+    state:"WAITING_CONFIRMATION",available:true,action:reviewPrimaryAction(item.state,canWriteReview),
   }));
   const linkedRuns=new Set(page.map(taskRunKey).filter(Boolean));
-  const nativeRows:Row[]=native.items.filter(item=>!linkedRuns.has(item.key)&&matchesMode(item.state)).map(item=>({kind:"native",id:item.key,title:item.title,caption:`${item.caption} · 未记录工作范围`,summary:item.summary,label:item.label,state:item.state,available:true}));
+  const nativeRows:Row[]=native.items.filter(item=>!linkedRuns.has(item.key)&&matchesMode(item.state)).map(item=>({kind:"native",id:item.key,title:item.title,caption:`${item.caption} · 未记录工作范围`,summary:item.summary,label:item.label,state:item.state,available:true,action:"查看运行记录"}));
   const rows = [...visibleTaskRows, ...(projectView ? [] : [...reviewRows.filter(matchesSearch), ...nativeRows.filter(matchesSearch)])];
   rows.sort((a,b) => Number(b.state === "WAITING_CONFIRMATION") - Number(a.state === "WAITING_CONFIRMATION"));
   const searching = filterReady && !incomplete && tasksAvailable && projectView !== "waiting" && (mode !== "all" || pausedOnly || projectView === "stopped") && !tasks.isPending && !tasks.isFetching && !tasks.isError && taskRows.length === 0 && tasks.hasNextPage;
@@ -149,7 +153,11 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   }
   function refresh() {
     if (locked) return;
-    select(); setGeneration(value=>value+1); setReviewPosition({cursors:[undefined],page:1}); setAccessError(undefined);
+    if (selection?.kind !== "task") select();
+    setGeneration(value=>value+1); setReviewPosition({cursors:[undefined],page:1}); setAccessError(undefined);
+    if (selection?.kind === "task") void client.invalidateQueries({queryKey:["ai-task",scope.userId,scope.organizationId,authorizationKey,selection.id]});
+    const selectedReview = selection?.kind === "task" ? reviewRef : undefined;
+    if (selectedReview) void client.invalidateQueries({queryKey:["workbench",JSON.stringify([scope,authorizationKey]),"title-proposal",selectedReview]});
   }
   const renderReview = (id: string) => <ProposalSession key={id} proposalId={id} organizationId={scope.organizationId} scope={JSON.stringify([scope,authorizationKey])}
     userId={scope.userId} roles={context.roles} permissions={context.permissions} onLocked={setReviewLocked} interactionLocked={taskLocked}
@@ -166,7 +174,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   ] as const;
   const summaryReady=filterReady&&summary.isSuccess&&!summary.isFetching&&summary.data.status==="complete";
   let detail: ReactNode = <ConsoleState kind="empty" title="选择一条任务或待确认事项">查看当前状态、建议与依据，再决定下一步操作。</ConsoleState>;
-  if (selection?.kind === "task" && tasksAvailable) detail = <><TaskDetail key={selection.id} scope={scope} authorizationKey={authorizationKey} taskId={selection.id} embedded interactionLocked={reviewLocked} onLocked={setTaskLocked} onChanged={reviewChanged} onReviewReference={productReviewAvailable ? observeReview : undefined} />{productReviewAvailable && reviewRef ? renderReview(reviewRef) : null}</>;
+  if (selection?.kind === "task" && tasksAvailable) detail = <><TaskDetail key={selection.id} scope={scope} authorizationKey={authorizationKey} taskId={selection.id} embedded interactionLocked={reviewLocked} onLocked={setTaskLocked} onChanged={reviewChanged} onReviewReference={productReviewAvailable ? observeReview : undefined} />{productReviewAvailable && reviewRef ? <section aria-label="商品建议" className={styles.reviewSection}><h3>商品建议</h3>{renderReview(reviewRef)}</section> : null}</>;
   if (selection?.kind === "review" && productReviewAvailable) detail = renderReview(selection.id);
   const selectedNative=selection?.kind==="native"?native.items.find(item=>item.key===selection.id):undefined;
   if(selectedNative)detail=<NativeRunDetail record={selectedNative} locked={locked} scope={scope} destinations={nativeRunDestinations}/>;
@@ -235,7 +243,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
               <td><span className={records.pill} data-state={row.state}>{recordStatus(row)}</span></td>
               <td><Button size="sm" variant="outline"
                 ref={element=>{if(element)rowButtons.current.set(row.kind+row.id,element);else rowButtons.current.delete(row.kind+row.id);}}
-                disabled={locked} aria-label={[row.title,row.caption,recordStatus(row),"查看详情"].join(" ")} onClick={()=>select(row)}>查看详情</Button></td>
+                disabled={locked} aria-label={[row.title,row.caption,recordStatus(row),row.action].join(" ")} onClick={()=>select(row)}>{row.action}</Button></td>
             </tr>)}</tbody>
           </table>
         </div>}

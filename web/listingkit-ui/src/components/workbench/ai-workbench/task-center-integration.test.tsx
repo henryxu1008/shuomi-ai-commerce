@@ -17,7 +17,7 @@ vi.mock("@/lib/api/product-title-review-client", async original => ({ ...await o
 const proposal = titleProposalFixture();
 const task = { id: "550e8400-e29b-41d4-a716-446655440001", conversationId: "550e8400-e29b-41d4-a716-446655440002", proposalId: "550e8400-e29b-41d4-a716-446655440003",
   title: "蓝色水杯标题优化", goalSummary: "为商品生成可审核标题", createdAt: "2026-10-18T00:00:00Z", projectionAvailable: true, state: "WAITING_CONFIRMATION",
-  canStart: false, canReconcile: false, canResume: false, canReview: false, productDetailsAvailable: true, productKey: "blue-cup", targetPlatform: "shein", reviewId: proposal.proposal_id };
+  canStart: false, canReconcile: false, canResume: false, canReview: false, productDetailsAvailable: true, productKey: "blue-cup", targetPlatform: "shein", reviewId: proposal.proposal_id, reviewState: "pending" };
 let client: QueryClient;
 const tree = () => <QueryClientProvider client={client}><BusinessTaskPage productReviewAvailable /></QueryClientProvider>;
 beforeEach(() => {
@@ -65,7 +65,7 @@ it("keeps the full requirement and execution records readable without dispatchin
  calls.context.aiWorkbenchAvailable=true;
  calls.tasks.mockImplementation(({route})=>Promise.resolve(route==="task-read"?{task:{...task,providerId:"openai",modelId:"test-model"}}:{tasks:[task],next:""}));
  render(tree());
- const row=await screen.findByRole("button",{name:/蓝色水杯标题优化.*查看详情/});
+ const row=await screen.findByRole("button",{name:/蓝色水杯标题优化/});
  fireEvent.click(row);
  const model=await screen.findByText("openai / test-model");
  const requirement=within(screen.getByRole("region",{name:"任务详情"})).getByText(task.goalSummary);
@@ -79,10 +79,39 @@ it("keeps the full requirement and execution records readable without dispatchin
 it("keeps linked Review once and opens its existing controls inside the selected task", async () => {
   calls.context.aiWorkbenchAvailable = true;
   render(tree());
-  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*查看详情/}));
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   expect(await screen.findByText("Original title")).toBeVisible();
   expect(screen.queryByRole("button",{name:/调整标准商品标题.*blue-cup/})).not.toBeInTheDocument();
   expect(within(screen.getByRole("region",{name:"任务详情"})).getByRole("button",{name:"接受提案"})).toBeVisible();
+});
+it("names the next action from the actual linked Review and preserves the selected task through refresh", async () => {
+  calls.context.aiWorkbenchAvailable = true;
+  render(tree());
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*审核结果/}));
+  expect(await screen.findByText("Original title")).toBeVisible();
+  const detail = within(screen.getByRole("region",{name:"任务详情"}));
+  expect(detail.getByRole("heading",{name:"当前进展"})).toBeVisible();
+  expect(detail.getByRole("heading",{name:"执行步骤"})).toBeVisible();
+  expect(detail.getByText("审核商品建议 · 待审核")).toBeVisible();
+  expect(detail.getByRole("heading",{name:"商品建议"})).toBeVisible();
+  expect(detail.getByRole("link",{name:"查看原对话"})).toHaveAttribute("href",`/workbench/ai/chat/${task.conversationId}`);
+  fireEvent.click(screen.getByRole("button",{name:"刷新状态"}));
+  expect(await detail.findByText("Original title")).toBeVisible();
+  expect(calls.get).toHaveBeenCalledWith(expect.objectContaining({proposalId:proposal.proposal_id}));
+  expect(calls.tasks.mock.calls.every(([request])=>request.method==="GET")).toBe(true);
+  expect(calls.decide).not.toHaveBeenCalled(); expect(calls.apply).not.toHaveBeenCalled();
+});
+it("does not advertise approval for a completed or unprojectable task or a read-only reviewer", async () => {
+  calls.context.aiWorkbenchAvailable = true;
+  calls.context.permissions = ["listingkit.admin.read"];
+  const done={...task,id:"done",title:"已经应用",state:"COMPLETED",reviewState:"applied"};
+  const hidden={...task,id:"hidden",title:"不可投影",projectionAvailable:false};
+  calls.tasks.mockResolvedValue({tasks:[task,done,hidden],next:""});
+  render(tree());
+  expect(await screen.findByRole("button",{name:/蓝色水杯标题优化.*查看建议/})).toBeVisible();
+  expect(screen.getByRole("button",{name:/已经应用.*查看成果/})).toBeVisible();
+  expect(screen.getByRole("button",{name:/不可投影.*查看详情/})).toBeVisible();
+  expect(screen.queryByRole("button",{name:/审核结果/})).not.toBeInTheDocument();
 });
 it("keeps selection locked after an uncertain Review write", async () => {
   calls.decide.mockRejectedValue(new ProductTitleReviewError(502,"RESULT_UNVERIFIED",{code:"RESULT_UNVERIFIED",message:"",requestId:"",fieldErrors:[]},"unknown"));
@@ -159,7 +188,7 @@ it.each(["failed", "redacted"])("retains an uncertain Review session when its li
   calls.context.aiWorkbenchAvailable = true;
   calls.decide.mockRejectedValue(new ProductTitleReviewError(502,"RESULT_UNVERIFIED",{code:"RESULT_UNVERIFIED",message:"",requestId:"",fieldErrors:[]},"unknown"));
   render(tree());
-  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*查看详情/}));
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   fireEvent.click(await screen.findByRole("button",{name:"接受提案"}));
   await screen.findByText("结果待核实");
   calls.tasks.mockImplementation(({route})=>route==="task-read" ? outcome === "failed" ? Promise.reject(new Error("offline")) : Promise.resolve({task:{...task,projectionAvailable:false,reviewId:undefined}}) : Promise.resolve({tasks:[task],next:""}));
@@ -182,14 +211,14 @@ it.each([
   let reject!: (error: Error) => void;
   calls.tasks.mockImplementation(({route}) => route === `task-${action}` ? new Promise((_, rejectWrite) => {reject = rejectWrite;}) : Promise.resolve(route === "task-read" ? {task:item} : {tasks:[item],next:"more"}));
   render(tree());
-  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*查看详情/}));
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   const command = await screen.findByRole("button",{name:label});
   if(action === "resume") fireEvent.change(screen.getByRole("textbox",{name:"继续执行的反馈"}),{target:{value:"保持原商品事实"}});
   fireEvent.click(command);
   await waitFor(()=>expect(calls.tasks).toHaveBeenCalledWith(expect.objectContaining({route:`task-${action}`})));
   const expectLocked = () => {
     expect(screen.getByRole("searchbox",{name:"搜索已加载记录"})).toBeDisabled();
-    expect(screen.getByRole("button",{name:/蓝色水杯标题优化.*查看详情/})).toBeDisabled();
+    expect(screen.getByRole("button",{name:/蓝色水杯标题优化/})).toBeDisabled();
     expect(screen.getByRole("button",{name:"返回列表"})).toBeDisabled();
     expect(screen.getByRole("button",{name:"刷新状态"})).toBeDisabled();
     expect(screen.getByRole("button",{name:"加载更早任务"})).toBeDisabled();
@@ -209,7 +238,7 @@ it("replays the original Resume key and frozen inputs after the task revision ad
   let writes = 0;
   calls.tasks.mockImplementation(({route}) => route === "task-resume" ? ++writes === 1 ? Promise.reject(new AIWorkbenchError("OUTCOME_UNKNOWN")) : Promise.resolve({}) : Promise.resolve(route === "task-read" ? {task:item} : {tasks:[item],next:""}));
   render(tree());
-  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*查看详情/}));
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   await screen.findByRole("button",{name:"继续原任务"});
   fireEvent.change(screen.getByRole("textbox",{name:"继续执行的反馈"}),{target:{value:"保持原商品事实"}});
   fireEvent.click(screen.getByRole("button",{name:"继续原任务"}));
@@ -233,14 +262,14 @@ it("recovers a saved Resume intent after reload with a newer task revision", asy
     return Promise.resolve(route === "task-read" ? {task:item} : {tasks:[item],next:""});
   });
   const first = render(tree());
-  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*查看详情/}));
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   await screen.findByRole("button",{name:"继续原任务"});
   fireEvent.change(screen.getByRole("textbox",{name:"继续执行的反馈"}),{target:{value:"原反馈"}});
   fireEvent.click(screen.getByRole("button",{name:"继续原任务"}));
   await screen.findByText("操作未完成"); first.unmount();
   item = {...item,agentRevision:"3"};
   client.clear(); render(tree());
-  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*查看详情/}));
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   fireEvent.click(await screen.findByRole("button",{name:"继续原任务"}));
   expect(sent).toHaveLength(1);
   fireEvent.click(await screen.findByRole("button",{name:"核实原操作结果"}));
@@ -256,12 +285,12 @@ it.each(["start", "resume", "review"] as const)("restores %s verification withou
   let unreadable = false;
   calls.tasks.mockImplementation(({route}) => route === `task-${action}` ? Promise.resolve({}) : route === "task-read" && unreadable ? Promise.reject(new Error("offline")) : Promise.resolve(route === "task-read" ? {task:{...task,reviewId:undefined}} : {tasks:[{...task,reviewId:undefined}],next:""}));
   const first = render(tree());
-  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*查看详情/}));
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   expect(await screen.findByRole("button",{name:"核实原操作结果"})).toBeEnabled();
   expect(calls.tasks.mock.calls.some(([input])=>input.method === "POST")).toBe(false);
   first.unmount(); client.clear(); unreadable = true;
   render(tree());
-  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*查看详情/}));
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   await screen.findByText("任务不可用");
   expect(screen.getByRole("button",{name:"刷新状态"})).toBeDisabled();
   fireEvent.click(screen.getByRole("button",{name:"核实原操作结果"}));
