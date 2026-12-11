@@ -18,16 +18,17 @@ import (
 const mixedImageReviewVersion = "workbench-autonomous-image-review-v1"
 
 type MixedImageReview struct {
-	ActionKey    string                  `json:"-"`
-	Stale        bool                    `json:"-"`
-	Revision     int64                   `json:"-"`
-	FileActionID string                  `json:"fileActionId"`
-	Partial      bool                    `json:"partial,omitempty"`
-	Version      string                  `json:"version"`
-	IntentDigest string                  `json:"intentDigest"`
-	Selection    asset.DeliverySelection `json:"selection"`
-	Files        []asset.DeliveryFile    `json:"files"`
-	Approval     *asset.ImageSetCommand  `json:"approval,omitempty"`
+	ActionKey    string                      `json:"-"`
+	State        aiworkbench.TaskActionState `json:"-"`
+	Stale        bool                        `json:"-"`
+	Revision     int64                       `json:"-"`
+	FileActionID string                      `json:"fileActionId"`
+	Partial      bool                        `json:"partial,omitempty"`
+	Version      string                      `json:"version"`
+	IntentDigest string                      `json:"intentDigest"`
+	Selection    asset.DeliverySelection     `json:"selection"`
+	Files        []asset.DeliveryFile        `json:"files"`
+	Approval     *asset.ImageSetCommand      `json:"approval,omitempty"`
 }
 
 func mixedImageReviewID(taskID string) string {
@@ -137,7 +138,8 @@ func (s *Store) ReadMixedImageReviewBefore(ctx context.Context, task aiworkbench
 		return MixedImageReview{}, aiworkbench.ErrUnavailable
 	}
 	review.ActionKey, review.Revision = row.Base.IdempotencyKey, row.Base.ExpectedRevision
-	review.Stale = row.Base.State == string(aiworkbench.TaskActionFailed) && row.Base.ErrorCode != nil && *row.Base.ErrorCode == "REVISION_MISMATCH"
+	review.State = aiworkbench.TaskActionState(row.Base.State)
+	review.Stale = review.State == aiworkbench.TaskActionFailed && row.Base.ErrorCode != nil && *row.Base.ErrorCode == "REVISION_MISMATCH"
 	return review, nil
 }
 

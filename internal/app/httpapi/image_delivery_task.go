@@ -284,7 +284,7 @@ func (a *aiWorkbenchApplication) imageDeliveryTaskView(ctx context.Context, scop
 		}
 		if reviewed, err := a.store.ReadMixedImageReview(ctx, task); err == nil {
 			view.State, view.Reason = aiworkbench.TaskPaused, "IMAGE_DELIVERY_PENDING"
-			if record, err := runtime.readMixedImageFile(ctx, task, reviewed); err == nil && record.State == asset.DeliveryReady {
+			if record, _, err := runtime.readMixedImageFile(ctx, task, reviewed); err == nil && record.State == asset.DeliveryReady {
 				view.State, view.Reason = aiworkbench.TaskCompleted, ""
 			}
 			return view, nil

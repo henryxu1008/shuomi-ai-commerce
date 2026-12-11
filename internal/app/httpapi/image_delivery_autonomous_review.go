@@ -46,7 +46,7 @@ func (m fullImageModule) handleAutonomousImageTask(c *gin.Context, ctx context.C
 				return
 			}
 			view.Delivery = &record
-		} else if record, err := r.readMixedImageFile(ctx, task, review); err == nil {
+		} else if record, _, err := r.readMixedImageFile(ctx, task, review); err == nil {
 			view.Delivery = &record
 		} else if !errors.Is(err, asset.ErrDeliveryNotFound) {
 			writeDeliveryError(c, err)
@@ -119,7 +119,7 @@ func (m fullImageModule) handleAutonomousImageTask(c *gin.Context, ctx context.C
 // and any completed Asset approval. A replacement review keeps that file key.
 func (r *autonomousImageRuntime) handleStaleMixedReview(c *gin.Context, ctx context.Context, task aiworkbench.BusinessTask,
 	source asset.SourceSelection, previous workstore.MixedImageReview, body deliveryRequestBody, action string, view imageDeliveryTaskView) {
-	if record, err := r.readMixedImageFile(ctx, task, previous); err == nil {
+	if record, _, err := r.readMixedImageFile(ctx, task, previous); err == nil {
 		if action == "delivery-task-resume" && (record.State == asset.DeliveryPending || record.State == asset.DeliveryClosing) {
 			record, err = r.resumeMixedImageFile(ctx, record)
 			if err != nil {
@@ -473,11 +473,14 @@ func (r *autonomousImageRuntime) mixedImageApproval(ctx context.Context, goals [
 }
 
 func (r *autonomousImageRuntime) completeMixedImageReview(ctx context.Context, task aiworkbench.BusinessTask, review workstore.MixedImageReview) (asset.DeliveryRecord, error) {
-	if record, err := r.readMixedImageFile(ctx, task, review); err == nil {
-		if record.State != asset.DeliveryPending && record.State != asset.DeliveryClosing {
-			return record, nil
+	if record, matched, err := r.readMixedImageFile(ctx, task, review); err == nil {
+		if record.State == asset.DeliveryPending || record.State == asset.DeliveryClosing {
+			record, err = r.resumeMixedImageFile(ctx, record)
+			if err != nil {
+				return asset.DeliveryRecord{}, err
+			}
 		}
-		return r.resumeMixedImageFile(ctx, record)
+		return record, r.finishReadyMixedReview(ctx, task, matched, record)
 	} else if !errors.Is(err, asset.ErrDeliveryNotFound) {
 		return asset.DeliveryRecord{}, err
 	}
@@ -505,24 +508,72 @@ func (r *autonomousImageRuntime) completeMixedImageReview(ctx context.Context, t
 		}
 		digests = append(digests, preview.File.PreviewDigest)
 	}
-	return r.app.delivery.Confirm(ctx, asset.DeliveryConfirm{ActionID: review.FileActionID, Selection: selection, PreviewDigests: digests})
-}
-
-func (r *autonomousImageRuntime) readMixedImageFile(ctx context.Context, task aiworkbench.BusinessTask, review workstore.MixedImageReview) (asset.DeliveryRecord, error) {
-	record, err := r.app.delivery.Status(ctx, review.Selection.Source, review.FileActionID)
+	confirmation := asset.DeliveryConfirm{ActionID: review.FileActionID, Selection: selection, PreviewDigests: digests}
+	record, err := r.app.delivery.Confirm(ctx, confirmation)
 	if err != nil {
 		return asset.DeliveryRecord{}, err
 	}
+	if !record.MatchesConfirmation(confirmation) {
+		return asset.DeliveryRecord{}, asset.ErrApprovalConflict
+	}
+	return record, r.finishReadyMixedReview(ctx, task, review, record)
+}
+
+// Call only after the file has been matched to this exact review revision.
+func (r *autonomousImageRuntime) finishReadyMixedReview(ctx context.Context, task aiworkbench.BusinessTask, review workstore.MixedImageReview, record asset.DeliveryRecord) error {
+	if record.State != asset.DeliveryReady || review.State != aiworkbench.TaskActionClaimed ||
+		r.mixedFileMayBelongToEarlierReview(ctx, task, review, record) {
+		return nil
+	}
+	store := r.app.imageTasks.store
+	err := store.FinishTaskAction(ctx, task.Scope, review.ActionKey, aiworkbench.TaskActionComplete)
+	if errors.Is(err, aiworkbench.ErrIdempotencyConflict) {
+		// A stale-review recovery may have marked this revision before the file was reserved.
+		// The exact ready file still owns delivery status in that race.
+		current, readErr := store.ReadMixedImageReviewBefore(ctx, task, review.Revision+1)
+		if readErr == nil && current.ActionKey == review.ActionKey && current.Stale {
+			return nil
+		}
+	}
+	return err
+}
+
+// A file can be recovered by its reviewed bytes even when approving generated
+// materials changed its preview digests. A completion write additionally needs
+// to rule out earlier reviews that could have won the shared file key.
+func (r *autonomousImageRuntime) mixedFileMayBelongToEarlierReview(ctx context.Context, task aiworkbench.BusinessTask,
+	review workstore.MixedImageReview, record asset.DeliveryRecord) bool {
+	if review.Approval == nil && slices.Equal(review.Files, record.Manifest.Files) {
+		return false
+	}
+	for before := review.Revision; before > 1; {
+		older, err := r.app.imageTasks.store.ReadMixedImageReviewBefore(ctx, task, before)
+		if err != nil || older.Revision >= before {
+			return true
+		}
+		if older.FileActionID == record.ActionID && slices.EqualFunc(older.Files, record.Manifest.Files, sameReviewedImageBytes) {
+			return true
+		}
+		before = older.Revision
+	}
+	return false
+}
+
+func (r *autonomousImageRuntime) readMixedImageFile(ctx context.Context, task aiworkbench.BusinessTask, review workstore.MixedImageReview) (asset.DeliveryRecord, workstore.MixedImageReview, error) {
+	record, err := r.app.delivery.Status(ctx, review.Selection.Source, review.FileActionID)
+	if err != nil {
+		return asset.DeliveryRecord{}, workstore.MixedImageReview{}, err
+	}
 	for {
 		if r.fileMatchesMixedReview(ctx, task, record, review) {
-			return record, nil
+			return record, review, nil
 		}
 		if review.Revision <= 1 {
-			return asset.DeliveryRecord{}, asset.ErrApprovalConflict
+			return asset.DeliveryRecord{}, workstore.MixedImageReview{}, asset.ErrApprovalConflict
 		}
 		older, err := r.app.imageTasks.store.ReadMixedImageReviewBefore(ctx, task, review.Revision)
 		if err != nil || older.FileActionID != record.ActionID || older.Revision >= review.Revision {
-			return asset.DeliveryRecord{}, asset.ErrApprovalConflict
+			return asset.DeliveryRecord{}, workstore.MixedImageReview{}, asset.ErrApprovalConflict
 		}
 		review = older
 	}
@@ -535,16 +586,9 @@ func (r *autonomousImageRuntime) resumeMixedImageFile(ctx context.Context, recor
 
 func (r *autonomousImageRuntime) fileMatchesMixedReview(ctx context.Context, task aiworkbench.BusinessTask, record asset.DeliveryRecord, review workstore.MixedImageReview) bool {
 	selection, err := r.reboundMixedImages(ctx, task, review)
-	if err != nil || len(record.Manifest.Files) != len(review.Files) || !record.MatchesConfirmation(asset.DeliveryConfirm{
-		ActionID: review.FileActionID, Selection: selection, PreviewDigests: mixedPreviewDigests(record.Manifest.Files)}) {
-		return false
-	}
-	for i, file := range review.Files {
-		if !sameReviewedImageBytes(record.Manifest.Files[i], file) {
-			return false
-		}
-	}
-	return true
+	return err == nil && record.MatchesConfirmation(asset.DeliveryConfirm{
+		ActionID: review.FileActionID, Selection: selection, PreviewDigests: mixedPreviewDigests(record.Manifest.Files)}) &&
+		slices.EqualFunc(record.Manifest.Files, review.Files, sameReviewedImageBytes)
 }
 
 func sameReviewedImageBytes(left, right asset.DeliveryFile) bool {
