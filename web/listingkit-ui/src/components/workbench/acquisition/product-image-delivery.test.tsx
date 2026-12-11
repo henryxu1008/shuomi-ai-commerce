@@ -341,3 +341,24 @@ it("explains insufficient points without asking for an amount or issuing another
   expect(api.advanceDeliveryTask).not.toHaveBeenCalled();
   expect(api.confirmDeliveryTask).not.toHaveBeenCalled();
 });
+
+it("shows points exhaustion from the original queued fill without resubmitting", async () => {
+  const scope = { kind: "own_product" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
+  const source = { publicationId: "publication", originalVersion: "1", effectiveVersion: "1" };
+  const taskId = "22222222-2222-4222-8222-222222222222";
+  const reason = "第 2 张 · 核心使用场景图：可用 AI 点数不足，请补充点数或联系管理员检查成员额度。";
+  api.readDeliveryTask.mockResolvedValue({
+    taskId, source, contextId: scope.contextId, plan: { requested: 2, slots: [] },
+    reviewRecorded: false, progress: "attention", needsAttention: [reason],
+  });
+  render(<ProductImageDelivery scope={scope} source={source} initialImageTaskId={taskId} guidedReuse canWrite
+    tasks={[]} materials={[]} onGeneration={vi.fn()} spec={{
+      spec: "product-image-square-png-v1", batchSpec: "product-image-square-png-batch-v2",
+      width: 1024, height: 1024, maxBytes: 3145728, writeEnabled: true, approved: [],
+      taskSupported: true, taskStartSupported: true, autonomousSupported: true, autonomousMaxImages: 4,
+    }} />);
+  expect(await screen.findByText(reason)).toBeVisible();
+  expect(api.startDeliveryTask).not.toHaveBeenCalled();
+  expect(api.advanceDeliveryTask).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "审核通过并准备下载" })).not.toBeInTheDocument();
+});

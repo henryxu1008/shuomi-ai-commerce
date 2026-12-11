@@ -25,7 +25,7 @@ func TestImageSettlementReleaseRepaysDebtBeforeAvailableAndReplays(t *testing.T)
 	ctx := context.Background()
 	require.NoError(t, db.Create(&organizationResourceDebtRow{QuantityUnit: resourceQuantityUnit("ai_point"), OrganizationID: "org-1", ResourceType: "ai_point", Amount: 5}).Error)
 	var err error
-	owner.fact, err = owner.fact.RecordNoGeneration()
+	owner.fact, err = owner.fact.RecordNoGeneration("")
 	require.NoError(t, err)
 	settled, err := repository.FinalizeImageGeneration(ctx, owner.fact.Intent.Identity)
 	require.NoError(t, err)
@@ -58,7 +58,7 @@ func TestImageSettlementRejectsBalanceOverflowWithoutPartialEffects(t *testing.T
 			ctx := context.Background()
 			var err error
 			if balance == "available" {
-				owner.fact, err = owner.fact.RecordNoGeneration()
+				owner.fact, err = owner.fact.RecordNoGeneration("")
 			} else {
 				owner.fact, _, err = owner.fact.BeginDispatch()
 				require.NoError(t, err)
@@ -98,7 +98,7 @@ func TestImageSettlementEventOrAuditFailureRollsBackDebtAndEntireHold(t *testing
 			ctx := context.Background()
 			require.NoError(t, db.Create(&organizationResourceDebtRow{QuantityUnit: resourceQuantityUnit("ai_point"), OrganizationID: "org-1", ResourceType: "ai_point", Amount: 5}).Error)
 			var err error
-			owner.fact, err = owner.fact.RecordNoGeneration()
+			owner.fact, err = owner.fact.RecordNoGeneration("")
 			require.NoError(t, err)
 			failure := errors.New("synthetic image settlement persistence failure")
 			require.NoError(t, db.Callback().Create().Before("gorm:create").Register("reject_image_settlement", func(tx *gorm.DB) {

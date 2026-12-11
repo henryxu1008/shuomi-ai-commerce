@@ -91,6 +91,8 @@ type GenerationFact struct {
 	Reservation GenerationReservationReceipt
 	Success     GenerationSuccess
 	Settlement  GenerationSettlementReceipt
+	// An optional diagnostic on the original no-send fact, separate from the settlement proof.
+	NoEffectReason string `json:",omitempty"`
 	// An over-reserve observation is not success or a settlement proof. The
 	// original fact retains it to stop new sends on this exact frozen binding.
 	ObservedOverage GenerationSuccess      `json:",omitzero"`
@@ -112,7 +114,7 @@ type GenerationFactRepository interface {
 	ReadGenerationFact(context.Context, SlotExternalEffectIdentity) (GenerationFact, error)
 	BindGenerationReservation(context.Context, GenerationIntent, GenerationReservationReceipt) (GenerationFact, error)
 	BeginGenerationDispatch(context.Context, GenerationIntent) (GenerationFact, bool, error)
-	RecordGenerationNoEffect(context.Context, GenerationIntent) (GenerationFact, error)
+	RecordGenerationNoEffect(context.Context, GenerationIntent, string) (GenerationFact, error)
 	MarkGenerationUnknown(context.Context, GenerationIntent) (GenerationFact, error)
 	RecordGenerationSuccess(context.Context, GenerationIntent, GenerationSuccess) (GenerationFact, error)
 	BindGenerationSettlement(context.Context, GenerationIntent, GenerationSettlementReceipt) (GenerationFact, error)
@@ -218,15 +220,23 @@ func (f GenerationFact) BeginDispatch() (GenerationFact, bool, error) {
 	f.State = GenerationDispatchStarted
 	return f, true, nil
 }
-func (f GenerationFact) RecordNoGeneration() (GenerationFact, error) {
+func (f GenerationFact) RecordNoGeneration(reason string) (GenerationFact, error) {
 	if err := f.Validate(); err != nil {
 		return f, err
 	}
-	if f.State != GenerationPrepared && f.State != GenerationNoEffect {
+	if f.State == GenerationNoEffect {
+		return f, nil
+	}
+	if f.State != GenerationPrepared {
 		return f, ErrRevisionConflict
 	}
-	f.State = GenerationNoEffect
-	return f, nil
+	next := f
+	next.State = GenerationNoEffect
+	next.NoEffectReason = reason
+	if !next.validNoEffectReason() {
+		return f, ErrValidation
+	}
+	return next, nil
 }
 func (f GenerationFact) MarkUnknown() (GenerationFact, error) {
 	if err := f.Validate(); err != nil {
@@ -286,7 +296,7 @@ func (f GenerationFact) RecordSuccess(success GenerationSuccess) (GenerationFact
 
 func (f GenerationFact) Validate() error {
 	base, err := NewGenerationFact(f.Intent)
-	if err != nil || f.Version != base.Version || f.IntentID != base.IntentID || f.Fingerprint != base.Fingerprint {
+	if err != nil || f.Version != base.Version || f.IntentID != base.IntentID || f.Fingerprint != base.Fingerprint || !f.validNoEffectReason() {
 		return ErrValidation
 	}
 	if f.Intent.UsesAsyncProductImage() {
@@ -327,6 +337,11 @@ func (f GenerationFact) Validate() error {
 		}
 	}
 	return nil
+}
+
+func (f GenerationFact) validNoEffectReason() bool {
+	return f.NoEffectReason == "" || f.NoEffectReason == SlotPointsInsufficientCode && f.State == GenerationNoEffect &&
+		!f.Intent.UsesProviderUsage() && f.Reservation == (GenerationReservationReceipt{})
 }
 
 func (f GenerationFact) BindSettlement(receipt GenerationSettlementReceipt) (GenerationFact, error) {

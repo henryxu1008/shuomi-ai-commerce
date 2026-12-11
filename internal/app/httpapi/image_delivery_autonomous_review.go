@@ -302,8 +302,14 @@ func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunP
 	slots := make([]asset.DeliverySlot, 0, len(plan.Slots))
 	var messages []string
 	candidates := make(map[string]asset.ImageSetChoice)
+	pointsDenied := make(map[string]bool)
 	closed := imageagent.ImageSetClosedRunStatus(run.Run.Status)
 	if run.Plan.Set != nil && run.Plan.Set.Autonomous != nil && run.Plan.Set.Autonomous.TaskID == taskID {
+		for _, item := range run.Slots {
+			if item.Slot.Status == imageagent.SlotStatusBlocked && item.ErrorCode == imageagent.SlotPointsInsufficientCode {
+				pointsDenied[item.Slot.ID] = true
+			}
+		}
 		if digest, err := imageagent.ImageSetCandidateResultDigest(run); err == nil && digest == run.ResultDigest {
 			for _, item := range run.Slots {
 				if item.Slot.Status == imageagent.SlotStatusAccepted {
@@ -322,7 +328,11 @@ func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunP
 			if candidate, ok := candidates[slot.GoalID]; ok {
 				slots = append(slots, asset.DeliverySlot{Material: asset.DeliveryMaterial{Candidate: &candidate}, Edit: asset.DeliveryEdit{Operation: asset.DeliveryDirect}})
 			} else if closed {
-				messages = append(messages, imageReviewSlotMessage(index, slot, "补图尚未达到可审核状态。"))
+				reason := "补图尚未达到可审核状态。"
+				if pointsDenied[slot.GoalID] {
+					reason = imageDeliveryPointsMessage
+				}
+				messages = append(messages, imageReviewSlotMessage(index, slot, reason))
 			}
 		case "check":
 			if matchesExistingImageGap(slot, fill) {

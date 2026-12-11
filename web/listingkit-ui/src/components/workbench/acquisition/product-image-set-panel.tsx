@@ -947,6 +947,7 @@ function providerImageUsageLabel(run:ImageSetRun){
 }
 
 function imageSlotResultLabel(run:ImageSetRun,slot:ImageSetRun["slots"][number]){
+ if(slot.errorCode==="image_points_insufficient")return "可用 AI 点数不足，本图未生成";
  if(run.unitVersion!==providerImageUsageUnit)return slot.errorCode;
  switch(slot.errorCode){
   case "image_provider_failed":return `${imageRunProvider(run)} 未能生成图片`;

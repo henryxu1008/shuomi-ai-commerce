@@ -874,10 +874,10 @@ func TestPersistImageSetAcceptedOutputKeepsOriginalGenerationProof(t *testing.T)
 	require.Equal(t, accepted, quota, "a later quota denial cannot overwrite the original settled success")
 }
 
-func TestPersistImageSetStorageLimitKeepsNativeClosureAndPreservesUnknown(t *testing.T) {
-	for _, mode := range []string{"known_no_generation", "original_unknown", "native_unknown"} {
+func TestPersistImageSetPreDispatchDenialKeepsNativeClosureAndPreservesUnknown(t *testing.T) {
+	for _, mode := range []string{"known_no_generation", "original_unknown", "native_unknown", "queued_points_denied"} {
 		t.Run(mode, func(t *testing.T) {
-			unknown := mode != "known_no_generation"
+			unknown := mode == "original_unknown" || mode == "native_unknown"
 			a, repo, input := imageSetPersistenceFixture(t)
 			ctx := context.Background()
 			execution := slotExecutionInputV3(input)
@@ -908,21 +908,32 @@ func TestPersistImageSetStorageLimitKeepsNativeClosureAndPreservesUnknown(t *tes
 				}
 				require.NoError(t, err)
 			} else {
-				fact, err = facts.RecordGenerationNoEffect(ctx, intent)
+				reason := ""
+				if mode == "queued_points_denied" {
+					reason = imageagent.SlotPointsInsufficientCode
+				}
+				fact, err = facts.RecordGenerationNoEffect(ctx, intent, reason)
 				require.NoError(t, err)
 				fact, err = facts.BindGenerationSettlement(ctx, intent, imageagent.GenerationSettlementReceipt{UnitVersion: "ai-micropoint-v1", ReservedMicropoints: intent.Points, IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, OperationID: "image-finalize:" + fact.IntentID, State: "no_reservation", Points: 0, ProofDigest: fact.TerminalProofDigest()})
 				require.NoError(t, err)
 				_, err = effects.RecordSlotProviderNotDispatchedV3(ctx, reservation)
 				require.NoError(t, err)
 			}
-			in := PersistSlotResultV3ActivityInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: 1, AttemptKey: input.IdempotencyKey, Result: SlotWorkflowV3Result{Published: imageagent.SlotEffectV3PublishedResult{SlotID: input.Slot.ID, Attempt: 1}, Status: imageagent.SlotStatusBlocked, ErrorCode: imageagent.StorageLimitExceededCode, EffectPhase: imageagent.SlotEffectV3ProviderNotDispatched}}
+			activityCode, phase := imageagent.StorageLimitExceededCode, imageagent.SlotEffectV3ProviderNotDispatched
+			wantCode := imageagent.StorageLimitExceededCode
+			if mode == "queued_points_denied" {
+				// The transient activity result has no reason; the original fact is authoritative.
+				activityCode, wantCode = "slot_execution_failed", imageagent.SlotPointsInsufficientCode
+				phase = ""
+			}
+			in := PersistSlotResultV3ActivityInput{RunID: input.RunID, Identity: input.Identity, PlanRevision: 1, AttemptKey: input.IdempotencyKey, Result: SlotWorkflowV3Result{Published: imageagent.SlotEffectV3PublishedResult{SlotID: input.Slot.ID, Attempt: 1}, Status: imageagent.SlotStatusBlocked, ErrorCode: activityCode, EffectPhase: phase}}
 			result, err := a.PersistImageSetSlotResult(ctx, in)
 			require.NoError(t, err)
 			if unknown {
 				require.Equal(t, imageagent.SlotProviderOutcomeUnknownCode, result.ErrorCode)
 				require.Nil(t, result.Closure)
 			} else {
-				require.Equal(t, imageagent.StorageLimitExceededCode, result.ErrorCode)
+				require.Equal(t, wantCode, result.ErrorCode)
 				closure, err := imageagent.ImageGenerationClosure(fact)
 				require.NoError(t, err)
 				require.Equal(t, closure, result.Closure)
