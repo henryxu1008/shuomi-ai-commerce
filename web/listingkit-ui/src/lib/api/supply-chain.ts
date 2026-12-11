@@ -95,6 +95,11 @@ export const readSupplyTarget=async(scope:SupplyScope,source:string,store:string
 export const readSupplySavedTarget=async(scope:SupplyScope,source:string,store:string,signal?:AbortSignal)=>{
  const value=await send(`${base}/sources/${collectionID.parse(source)}/targets/${collectionID.parse(store)}`,scope,c.targetRecordSchema,signal);if(value.source.id!==source||value.merchant.store_id!==store)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);return value;
 };
+export const readSupplyTargetRecord=async(scope:SupplyScope,id:string,signal?:AbortSignal)=>{
+ const value=await send(`${base}/records/${collectionID.parse(id)}`,scope,c.targetRecordSchema,signal);
+ if(value.id!==id)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);
+ return value;
+};
 export const readSupplyPublication=async(scope:SupplyScope,source:string,store:string,signal?:AbortSignal)=>{
  const value=await send(`${base}/sources/${collectionID.parse(source)}/publications/${collectionID.parse(store)}`,scope,c.publicationSchema,signal);if(value.sourceId!==source||value.storeId!==store)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);return value;
 };
