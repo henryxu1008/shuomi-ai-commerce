@@ -7,7 +7,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/offlinepackage/previewdata"
 )
 
-func TestToResolvedAttributesSetsSingleCompositionPercentToHundred(t *testing.T) {
+func TestToResolvedAttributesDeduplicatesWithoutGuessingCompositionPercentage(t *testing.T) {
 	t.Parallel()
 
 	valueID := 526
@@ -43,8 +43,8 @@ func TestToResolvedAttributesSetsSingleCompositionPercentToHundred(t *testing.T)
 	if len(got) != 2 {
 		t.Fatalf("product attributes = %#v, want 2 unique attributes", got)
 	}
-	if got[0].AttributeExtraValue != "100" {
-		t.Fatalf("composition attribute_extra_value = %q, want 100", got[0].AttributeExtraValue)
+	if got[0].AttributeExtraValue != "" {
+		t.Fatalf("composition attribute_extra_value = %q, want empty", got[0].AttributeExtraValue)
 	}
 }
 
@@ -80,115 +80,6 @@ func TestToResolvedAttributesSkipsNumericDisplayAttributes(t *testing.T) {
 	}
 	if got[0].AttributeID != materialID {
 		t.Fatalf("attribute id = %d, want %d", got[0].AttributeID, materialID)
-	}
-}
-
-func TestToResolvedAttributesInfersQuantityExtraValueFromProductTitle(t *testing.T) {
-	t.Parallel()
-
-	valueID := 1002451
-	pkg := &offlinepackage.Package{
-		ProductNameEn: "3-Piece Framed Canvas Wall Art Set",
-		ResolvedAttributes: []offlinepackage.ResolvedAttribute{
-			{
-				Name:             "Quantity",
-				Value:            "piece(s)",
-				AttributeID:      1000411,
-				AttributeValueID: &valueID,
-				AttributeType:    4,
-			},
-		},
-		DraftPayload: &offlinepackage.RequestDraft{},
-	}
-
-	got := toResolvedAttributes(pkg)
-	if len(got) != 1 {
-		t.Fatalf("product attributes = %#v, want 1 attribute", got)
-	}
-	if got[0].AttributeExtraValue != "3" {
-		t.Fatalf("quantity attribute_extra_value = %q, want 3", got[0].AttributeExtraValue)
-	}
-}
-
-func TestToResolvedAttributesInfersQuantityExtraValueFromProductAttributes(t *testing.T) {
-	t.Parallel()
-
-	valueID := 1002451
-	pkg := &offlinepackage.Package{
-		ProductAttributes: []offlinepackage.Attribute{
-			{Name: "package_quantity", Value: "Pack of 5"},
-		},
-		ResolvedAttributes: []offlinepackage.ResolvedAttribute{
-			{
-				Name:             "Quantity",
-				Value:            "piece(s)",
-				AttributeID:      1000411,
-				AttributeValueID: &valueID,
-				AttributeType:    4,
-			},
-		},
-		DraftPayload: &offlinepackage.RequestDraft{},
-	}
-
-	got := toResolvedAttributes(pkg)
-	if len(got) != 1 {
-		t.Fatalf("product attributes = %#v, want 1 attribute", got)
-	}
-	if got[0].AttributeExtraValue != "5" {
-		t.Fatalf("quantity attribute_extra_value = %q, want 5", got[0].AttributeExtraValue)
-	}
-}
-
-func TestToResolvedAttributesFallsBackQuantityExtraValueToOne(t *testing.T) {
-	t.Parallel()
-
-	valueID := 1002451
-	pkg := &offlinepackage.Package{
-		ProductNameEn: "Framed Canvas Wall Art",
-		ResolvedAttributes: []offlinepackage.ResolvedAttribute{
-			{
-				Name:             "Quantity",
-				Value:            "piece(s)",
-				AttributeID:      1000411,
-				AttributeValueID: &valueID,
-				AttributeType:    4,
-			},
-		},
-		DraftPayload: &offlinepackage.RequestDraft{},
-	}
-
-	got := toResolvedAttributes(pkg)
-	if len(got) != 1 {
-		t.Fatalf("product attributes = %#v, want 1 attribute", got)
-	}
-	if got[0].AttributeExtraValue != "1" {
-		t.Fatalf("quantity attribute_extra_value = %q, want fallback 1", got[0].AttributeExtraValue)
-	}
-}
-
-func TestToResolvedAttributesExtractsNumericExtraValueFromResolvedValue(t *testing.T) {
-	t.Parallel()
-
-	valueID := 7001
-	pkg := &offlinepackage.Package{
-		ResolvedAttributes: []offlinepackage.ResolvedAttribute{
-			{
-				Name:             "Capacity",
-				Value:            "500ml",
-				AttributeID:      7001,
-				AttributeValueID: &valueID,
-				AttributeType:    4,
-			},
-		},
-		DraftPayload: &offlinepackage.RequestDraft{},
-	}
-
-	got := toResolvedAttributes(pkg)
-	if len(got) != 1 {
-		t.Fatalf("product attributes = %#v, want 1 attribute", got)
-	}
-	if got[0].AttributeExtraValue != "500" {
-		t.Fatalf("capacity attribute_extra_value = %q, want 500", got[0].AttributeExtraValue)
 	}
 }
 
@@ -278,5 +169,23 @@ func TestBuildPreviewProductUsesAuthorizedBrandCode(t *testing.T) {
 	}
 	if got.BrandCode == nil || *got.BrandCode != "2fd1n" {
 		t.Fatalf("BrandCode = %#v, want 2fd1n", got.BrandCode)
+	}
+}
+
+func TestToResolvedAttributesUsesOnlyTheExplicitExtraValue(t *testing.T) {
+	valueID := 1
+	pkg := &offlinepackage.Package{
+		ProductNameEn: "Pack of 5",
+		Description:   "3-piece gift box",
+		ResolvedAttributes: []offlinepackage.ResolvedAttribute{
+			{Name: "Quantity", AttributeID: 1000411, AttributeValueID: &valueID, AttributeType: 4, Value: "piece(s)"},
+			{Name: "Capacity", AttributeID: 2, AttributeValueID: &valueID, AttributeType: 4, Value: "500ml", AttributeExtraValue: "600"},
+			{Name: "Composition", AttributeID: 3, AttributeValueID: &valueID, AttributeType: 3, Value: "Polyester"},
+		},
+	}
+
+	got := toResolvedAttributes(pkg)
+	if len(got) != 3 || got[0].AttributeExtraValue != "" || got[1].AttributeExtraValue != "600" || got[2].AttributeExtraValue != "" {
+		t.Fatalf("expected only the explicit extra value: %#v", got)
 	}
 }

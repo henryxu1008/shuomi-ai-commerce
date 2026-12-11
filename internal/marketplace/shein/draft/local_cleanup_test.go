@@ -8,28 +8,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/publishing"
 )
 
-func TestSanitizeSheinListingCopyPreservesAuthorizedBrandFromExplicitValues(t *testing.T) {
-	t.Parallel()
-
-	copy := &localCopy{
-		Title:        "Amazon Basics Wireless Mouse",
-		Description:  "Amazon Basics office mouse for home use",
-		SKCTitleBase: "Amazon Basics Mouse",
-	}
-
-	changed := sanitizeSheinListingCopy(copy, publishing.DisplayTextCleanupInput{Words: publishing.DefaultDisplayTextWords(),
-		BrandEnabled: true,
-		BrandName:    "Amazon Basics",
-		BrandNameEn:  "Amazon Basics",
-	})
-	if changed {
-		t.Fatalf("changed = true, want authorized brand preserved without cleanup")
-	}
-	if copy.Title != "Amazon Basics Wireless Mouse" || copy.Description != "Amazon Basics office mouse for home use" || copy.SKCTitleBase != "Amazon Basics Mouse" {
-		t.Fatalf("copy after sanitize = %+v", copy)
-	}
-}
-
 func TestSanitizeDraftPayloadSensitiveContentPreservesAuthorizedBrandFromExplicitValues(t *testing.T) {
 	t.Parallel()
 
@@ -66,7 +44,7 @@ func TestSanitizeDraftPayloadSensitiveContentPreservesAuthorizedBrandFromExplici
 	}
 }
 
-func TestSanitizeDraftPayloadSensitiveContent_CleansDraftTextFields(t *testing.T) {
+func TestSanitizeDraftPayloadPreservesSavedNames(t *testing.T) {
 	pkg := &offlinepackage.Package{
 		DraftPayload: &offlinepackage.RequestDraft{
 			MultiLanguageNameList: []offlinepackage.LocalizedText{{Language: "en", Name: "Amazon Trademark Vase"}},
@@ -87,10 +65,16 @@ func TestSanitizeDraftPayloadSensitiveContent_CleansDraftTextFields(t *testing.T
 		t.Fatal("changed = false, want true")
 	}
 
-	assertNoSensitivePhrase(t, findLocalizedText(pkg.DraftPayload.MultiLanguageNameList, "en"), "draft title")
+	if got := findLocalizedText(pkg.DraftPayload.MultiLanguageNameList, "en"); got != "Amazon Trademark Vase" {
+		t.Fatalf("product name = %q, want original title", got)
+	}
 	assertNoSensitivePhrase(t, findLocalizedText(pkg.DraftPayload.MultiLanguageDescList, "en"), "draft description")
-	assertNoSensitivePhrase(t, pkg.DraftPayload.SKCList[0].SkcName, "draft skc name")
-	assertNoSensitivePhrase(t, pkg.DraftPayload.SKCList[0].MultiLanguageNameList[0].Name, "draft localized skc name")
+	if got := pkg.DraftPayload.SKCList[0].SkcName; got != "Amazon Trademark Blue" {
+		t.Fatalf("SKC name = %q, want original title", got)
+	}
+	if got := pkg.DraftPayload.SKCList[0].MultiLanguageNameList[0].Name; got != "Amazon Trademark Blue" {
+		t.Fatalf("SKC localized name = %q, want original title", got)
+	}
 	assertNoSensitivePhrase(t, pkg.DraftPayload.ProductAttributeList[0].Value, "draft free-text attribute")
 	if got := pkg.DraftPayload.ProductAttributeList[1].Value; got != "12" {
 		t.Fatalf("structured attribute value = %q, want unchanged", got)
@@ -134,7 +118,7 @@ func TestSanitizeDraftPayloadSensitiveContent_PreservesAuthorizedBrandFromExplic
 	}
 }
 
-func TestSanitizeDraftPayloadSensitiveContent_CleansFreeTextAttributesAndSKCNames(t *testing.T) {
+func TestSanitizeDraftPayloadSensitiveContent_CleansFreeTextAttributes(t *testing.T) {
 	pkg := &offlinepackage.Package{DraftPayload: &offlinepackage.RequestDraft{
 		MultiLanguageNameList: []offlinepackage.LocalizedText{{
 			Language: "en",
@@ -161,14 +145,14 @@ func TestSanitizeDraftPayloadSensitiveContent_CleansFreeTextAttributesAndSKCName
 		t.Fatal("sensitive content was not sanitized")
 	}
 
-	assertNoSensitivePhrase(t, findLocalizedText(pkg.DraftPayload.MultiLanguageNameList, "en"), "submit title")
+	if got := findLocalizedText(pkg.DraftPayload.MultiLanguageNameList, "en"); got != "Amazon Trademark Vase" {
+		t.Fatalf("product name = %q, want original title", got)
+	}
 	assertNoSensitivePhrase(t, findLocalizedText(pkg.DraftPayload.MultiLanguageDescList, "en"), "submit description")
 	assertNoSensitivePhrase(t, pkg.DraftPayload.ProductAttributeList[0].Value, "submit free-text attribute")
 	if got := pkg.DraftPayload.ProductAttributeList[1].Value; got != "12" {
 		t.Fatalf("structured submit attribute value = %q, want unchanged", got)
 	}
-	assertNoSensitivePhrase(t, pkg.DraftPayload.SKCList[0].SkcName, "submit skc name")
-	assertNoSensitivePhrase(t, findLocalizedText(pkg.DraftPayload.SKCList[0].MultiLanguageNameList, "en"), "submit localized skc name")
 }
 
 func findLocalizedText(items []offlinepackage.LocalizedText, language string) string {
@@ -178,4 +162,17 @@ func findLocalizedText(items []offlinepackage.LocalizedText, language string) st
 		}
 	}
 	return ""
+}
+
+func assertNoSensitivePhrase(t *testing.T, value string, field string) {
+	t.Helper()
+	if strings.TrimSpace(value) == "" {
+		t.Fatalf("%s is empty after cleanup", field)
+	}
+	normalized := strings.ToLower(value)
+	for _, phrase := range []string{"amazon", "trademark"} {
+		if strings.Contains(normalized, phrase) {
+			t.Fatalf("%s = %q, want %q removed", field, value, phrase)
+		}
+	}
 }
