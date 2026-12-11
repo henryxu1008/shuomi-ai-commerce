@@ -58,6 +58,9 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 						if trial.ExistingFill != nil {
 							options["existingFillTrial"] = true
 						}
+						if trial.PriorPlanningTaskID != "" {
+							options["planningContinuationTrial"] = true
+						}
 					}
 				}
 			}

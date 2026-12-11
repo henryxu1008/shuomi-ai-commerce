@@ -1,6 +1,7 @@
 package imageagent
 
 import (
+	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -10,16 +11,17 @@ import (
 // ProductImageTrialScope is installed by the deployment owner, never taken
 // from the browser. TaskKey remains the same across all client retries.
 type ProductImageTrialScope struct {
-	OrganizationID string
-	ActorID        string
-	MemberID       string
-	ItemID         string
-	PublicationID  string
-	SourceVersion  uint64
-	TaskKey        string
-	ExpiresUnix    int64
-	Goals          []ProductImageGoal
-	ExistingFill   *ProductImageExistingFill
+	OrganizationID      string
+	ActorID             string
+	MemberID            string
+	ItemID              string
+	PublicationID       string
+	SourceVersion       uint64
+	TaskKey             string
+	ExpiresUnix         int64
+	Goals               []ProductImageGoal
+	ExistingFill        *ProductImageExistingFill
+	PriorPlanningTaskID string
 }
 
 // ProductImageExistingFill pins one staged file and the exact source photos
@@ -56,7 +58,17 @@ func (s ProductImageTrialScope) Valid() bool {
 		!agentconfig.UUID(s.TaskKey) || s.ExpiresUnix <= 0 {
 		return false
 	}
+	if s.PriorPlanningTaskID != "" && (s.ExistingFill != nil || s.TaskKey != ProductImagePlanningContinuationKey(s.PriorPlanningTaskID)) {
+		return false
+	}
 	basis := ProductImagePlanningBasis{Goals: s.Goals, Originals: []PlanningOriginal{{ID: "scope"}}}
 	_, err := basis.ImageObservationInput()
 	return err == nil && (s.ExistingFill == nil || s.ExistingFill.ValidFor(s.Goals))
+}
+
+func ProductImagePlanningContinuationKey(priorTaskID string) string {
+	if !agentconfig.UUID(priorTaskID) {
+		return ""
+	}
+	return uuid.NewSHA1(uuid.MustParse(priorTaskID), []byte("product-image-planning-continuation-task-v1")).String()
 }

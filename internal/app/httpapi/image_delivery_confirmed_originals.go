@@ -15,6 +15,9 @@ func (r *autonomousImageRuntime) confirmedOriginalIntent(ctx context.Context, sc
 	if r == nil || r.app == nil || source.HistoricalSource {
 		return intent, false, nil
 	}
+	if trial := r.matchImageTrial(scope, source); trial != nil && trial.PriorPlanningTaskID != "" {
+		return intent, false, nil
+	}
 	store := r.app.imageTasks.store
 	prior, err := store.LastReviewedOriginalImageTask(ctx, scope, intent)
 	if errors.Is(err, aiworkbench.ErrNotFound) {

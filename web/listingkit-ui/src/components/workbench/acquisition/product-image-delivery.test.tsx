@@ -325,6 +325,23 @@ it("previews and approves the same task's existing fill with the retained origin
   expect(deliveryConfirmSchema.safeParse({ source, spec, slots, actionId, previewDigests: digests }).success).toBe(false);
 });
 
+it("authorizes only the missing image while retaining the previous judgment", async () => {
+  const scope = { kind: "own_product" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
+  const source = { publicationId: "publication", originalVersion: "1", effectiveVersion: "1" };
+  api.startDeliveryTask.mockRejectedValueOnce(new ImageSetError("IMAGE_DELIVERY_POINTS_INSUFFICIENT", 409));
+  render(<ProductImageDelivery scope={scope} source={source} guidedReuse canWrite tasks={[]} materials={[]} onGeneration={vi.fn()}
+    spec={{ spec: "product-image-square-png-v1", batchSpec: "product-image-square-png-batch-v2", width: 1024, height: 1024,
+      maxBytes: 3145728, writeEnabled: true, approved: [], taskStartSupported: true,
+      autonomousSupported: true, autonomousMaxImages: 4, fixedTrialGoal: true, planningContinuationTrial: true }} />);
+  fireEvent.click(screen.getByRole("checkbox", { name: "沿用上次判断，只补缺图" }));
+  expect(screen.getByText("本次只按补图的实际用量扣点。原图与补图一起审核。")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "授权补图" }));
+  expect(await screen.findByText("可用 AI 点数不足，请补充点数或联系管理员检查成员额度。")).toBeVisible();
+  expect(api.startDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, {
+    source, basis: "originals", count: 4, taskKey: expect.any(String), consent: { useAvailablePoints: true },
+  }, expect.any(AbortSignal));
+});
+
 it("explains insufficient points without asking for an amount or issuing another start", async () => {
   const scope = { kind: "own_product" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
   api.startDeliveryTask.mockRejectedValueOnce(new ImageSetError("IMAGE_DELIVERY_POINTS_INSUFFICIENT", 409));
