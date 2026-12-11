@@ -25,6 +25,7 @@ type PlatformChannels struct {
 	TextEvidence                      []PlatformTextEvidence
 	OpenAITextEvidence                []OpenAITextEvidence
 	BailianTextEvidence               []BailianTextEvidence
+	ConfirmedChatVerification         *BailianConfirmedChatVerification
 	DescriptionPilot                  *BailianDescriptionPilot
 	ContentVerification               *BailianContentVerification
 	IndependentContentConfirmation    *BailianIndependentContentConfirmation

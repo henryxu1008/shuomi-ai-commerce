@@ -16,6 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
@@ -147,6 +148,10 @@ func checkConfirmedChatV9(t *testing.T, ctx context.Context, db *gorm.DB, app *a
 	message, err := json.Marshal(workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected,
 		RequestedSellingPointsCount: &count, BudgetVersion: aicapability.AuthorizedTextBudgetVersion})
 	require.NoError(t, err)
+	if strings.Contains(t.Name(), "-controlled") {
+		checkControlledChatV9(t, ctx, db, app, server, chat.Conversation, selected, string(message), ordinary, raw, calls, planningCalls, get)
+		return
+	}
 	before, beforePlans := calls.Load(), planningCalls.Load()
 	ledger := snapshotOwnedChannelPointLedger(t, db)
 	path := workbenchChatBase + "/" + chat.Conversation.ID
@@ -298,4 +303,186 @@ func checkRetiredConfirmedChatV9(t *testing.T, ctx context.Context, app *aiWorkb
 	scope := app.agent.config.ConfirmedSellingPointScope
 	_, err = app.agent.workbenchContentContext(ctx, scope.Identity, request.WorkbenchContextRef, request.Key, request.Binding, workbenchSendContext)
 	require.ErrorIs(t, err, aiworkbench.ErrProposalStale)
+}
+
+func checkControlledChatV9(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication, server *httptest.Server,
+	chat aiworkbench.Conversation, selected aiworkbench.TaskSelection, message string, base governed.RoutePolicy, raw json.RawMessage,
+	calls, planningCalls *atomic.Int32, get func(string, string, string, string, int) []byte) {
+	t.Helper()
+	platform, evidence := app.agent.config.PlatformChannels, app.agent.config.ConfirmedSellingPointScope
+	published := platform.BailianTextEvidence[0].ConfirmedChatSellingPoints
+	platform.BailianTextEvidence[0].ConfirmedChatSellingPoints = nil
+	before, plans := calls.Load(), planningCalls.Load()
+	ledger := snapshotOwnedChannelPointLedger(t, db)
+	path := workbenchChatBase + "/" + chat.ID
+	get("POST", path+"/messages", uuid.NewString(), message, http.StatusConflict)
+	digest, err := base.ShapeProfile().Digest()
+	require.NoError(t, err)
+	grant := &qualified.BailianConfirmedChatVerification{
+		Identity: evidence.Identity, EvidenceDigest: evidence.Digest(), ConversationID: chat.ID, MessageKey: uuid.NewString(),
+		ConfirmationKey: uuid.NewString(), BaseProfileDigest: digest, WireDigest: strings.Repeat("a", 64),
+		VerificationRevision: platform.BailianTextEvidence[0].ShortTaskVerificationRevision,
+		MaximumMicropoints:   base.TextPurposeSpendLimits.MaximumMicropoints, ExpiresAt: evidence.ExpiresAt,
+	}
+	platform.ConfirmedChatVerification = grant
+	policy, err := platform.QualifyConfirmedChatVerification(ctx, *grant, base)
+	require.NoError(t, err)
+	frozen, err := app.scopes.reader.Freeze(ctx, chat.Scope, chat.ID, evidence.Identity.MemberID, *chat.BusinessScope)
+	require.NoError(t, err)
+	selection := selected.Parameters
+	selection.SellingPointsCount = 5
+	work := frozen.ProductTaskInput([]aiworkbench.Message{{Author: aiworkbench.AuthorUser, Content: directContentFixtureMessage}})
+	work.DirectContentSelection, work.ConfirmedSellingPointEvidence, work.ConfirmedTrialAttributes = &selection, &evidence.Evidence, evidence.Attributes
+	limits, err := directContentGenerationLimits(app.agent.config.Limits, app.agent.config.Limits)
+	require.NoError(t, err)
+	budget, err := app.agent.previewDynamicContentBudget(ctx, evidence.Identity, policy.TextCapacity, limits, selection)
+	require.NoError(t, err)
+	budget.CostMicrosRemaining = min(budget.CostMicrosRemaining, policy.TextPurposeSpendLimits.MaximumCostMicros)
+	budget.PointsRemaining = min(budget.PointsRemaining, policy.TextPurposeSpendLimits.MaximumMicropoints)
+	quote, wire, err := texteino.QuoteEstimatedInitialContentWire(evidence.Identity, evidence.Binding, policy.Profile, selection, directContentGoal, work, raw, budget)
+	require.NoError(t, err)
+	require.NotEmpty(t, wire)
+	get("POST", path+"/messages", grant.MessageKey, message, http.StatusConflict)
+	grant.WireDigest = wire
+	ceiling := grant.MaximumMicropoints
+	grant.MaximumMicropoints = 1
+	get("POST", path+"/messages", grant.MessageKey, message, http.StatusConflict)
+	grant.MaximumMicropoints = ceiling
+	get("POST", path+"/messages", uuid.NewString(), message, http.StatusConflict)
+	unselected := strings.Replace(message, `"requestedSellingPointsCount":5,`, "", 1)
+	require.NotEqual(t, message, unselected)
+	get("POST", path+"/messages", grant.MessageKey, unselected, http.StatusConflict)
+	var initial struct{ ProposalID string }
+	responseBody := get("POST", path+"/messages", grant.MessageKey, message, http.StatusOK)
+	require.NoError(t, json.Unmarshal(responseBody, &initial))
+	proposalPath := path + "/proposals/" + initial.ProposalID
+	page := string(get("GET", path, "", "", http.StatusOK))
+	require.Contains(t, page, `"contentVerificationConfirmationOnly":true`)
+	for _, result := range []string{page, string(responseBody)} {
+		require.NotContains(t, result, `"contentVerificationQuote"`)
+		require.NotContains(t, result, `"estimatedMicropoints"`)
+		require.NotContains(t, result, `"maximumMicropoints"`)
+	}
+	require.NotContains(t, page, grant.ConfirmationKey)
+	require.NotContains(t, page, grant.MessageKey)
+	require.NotContains(t, page, grant.WireDigest)
+	confirmPath := proposalPath + "/confirm"
+	get("POST", confirmPath, uuid.NewString(), "", http.StatusConflict)
+	platform.ConfirmedChatVerification = nil
+	platform.BailianTextEvidence[0].ConfirmedChatSellingPoints = published
+	get("POST", confirmPath, grant.ConfirmationKey, "", http.StatusConflict)
+	platform.ConfirmedChatVerification = grant
+	platform.BailianTextEvidence[0].ConfirmedChatSellingPoints = nil
+	require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))
+	require.Equal(t, before, calls.Load())
+
+	if strings.HasSuffix(t.Name(), "-revoked") {
+		proposal, err := app.store.GetProposal(ctx, chat.Scope, initial.ProposalID)
+		require.NoError(t, err)
+		prepared, err := app.service.Execute.Prepare(ctx, proposal, grant.ConfirmationKey)
+		require.NoError(t, err)
+		task, replay, err := app.store.Confirm(ctx, chat.Scope, chat.ID, proposal.ID, grant.ConfirmationKey, prepared)
+		require.NoError(t, err)
+		require.False(t, replay)
+		var request agent.Request
+		require.NoError(t, json.Unmarshal(task.ExecutionRequest, &request))
+		owner := agent.Scope{OrganizationID: chat.Scope.OrganizationID, ActorID: chat.Scope.ActorID}
+		sendCtx, err := app.agent.authorizeContentVerificationRequest(ctx, owner, request)
+		require.NoError(t, err)
+		sendCtx, err = app.agent.confirmedChatTaskContext(sendCtx, request)
+		require.NoError(t, err)
+		_, _, err = app.agent.directContentRoute(sendCtx, owner.OrganizationID)
+		require.NoError(t, err)
+		platform.ConfirmedChatVerification = nil
+		platform.BailianTextEvidence[0].ConfirmedChatSellingPoints = published
+		_, _, err = app.agent.directContentRoute(sendCtx, owner.OrganizationID)
+		require.Error(t, err)
+		_, err = app.agent.workbenchContentContext(sendCtx, evidence.Identity, request.WorkbenchContextRef, request.Key, request.Binding, workbenchSendContext)
+		require.Error(t, err)
+		require.ErrorIs(t, app.service.Execute.Start(ctx, task), aiworkbench.ErrProposalStale)
+		taskPath := workbenchTaskBase + "/" + task.ID
+		get("GET", taskPath, "", "", http.StatusOK)
+		get("POST", taskPath+"/start", uuid.NewString(), "", http.StatusServiceUnavailable)
+		require.Equal(t, before, calls.Load())
+		require.Equal(t, plans, planningCalls.Load())
+		require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))
+		return
+	}
+
+	type confirmResult struct{ Task workbenchTaskView }
+	type response struct {
+		status int
+		body   []byte
+		err    error
+	}
+	results := make(chan response, 2)
+	for range 2 {
+		go func() {
+			status, body, err := acquisitionHTTPRequest(server, "POST", confirmPath, "admin", "B", grant.ConfirmationKey, "")
+			results <- response{status, body, err}
+		}()
+	}
+	var confirmed confirmResult
+	for range 2 {
+		got := <-results
+		require.NoError(t, got.err)
+		require.Equal(t, http.StatusOK, got.status, string(got.body))
+		var next confirmResult
+		require.NoError(t, json.Unmarshal(got.body, &next))
+		if confirmed.Task.ID != "" {
+			require.Equal(t, confirmed.Task.ID, next.Task.ID)
+		}
+		confirmed = next
+	}
+	require.NotEmpty(t, confirmed.Task.ID)
+	require.Equal(t, before+1, calls.Load())
+	require.Equal(t, plans, planningCalls.Load())
+	taskPath := workbenchTaskBase + "/" + confirmed.Task.ID
+	get("POST", taskPath+"/start", uuid.NewString(), "", http.StatusServiceUnavailable)
+	get("POST", taskPath+"/resume", uuid.NewString(), `{"revision":"1","feedback":"try again"}`, http.StatusConflict)
+	var replay confirmResult
+	require.NoError(t, json.Unmarshal(get("POST", confirmPath, grant.ConfirmationKey, "", http.StatusOK), &replay))
+	require.Equal(t, confirmed.Task.ID, replay.Task.ID)
+	stored, err := app.store.GetTask(ctx, chat.Scope, confirmed.Task.ID)
+	require.NoError(t, err)
+	var request agent.Request
+	require.NoError(t, json.Unmarshal(stored.ExecutionRequest, &request))
+	run, found, err := app.agent.store.Lookup(ctx, agent.Scope{OrganizationID: chat.Scope.OrganizationID, ActorID: chat.Scope.ActorID}, request.Binding, grant.ConfirmationKey)
+	require.NoError(t, err)
+	require.True(t, found)
+	switch {
+	case strings.HasSuffix(t.Name(), "-unknown"):
+		require.NotEmpty(t, run.State.PendingInvocationID)
+		require.Empty(t, run.State.Candidate.Changes)
+
+		// Simulate a crash leaving the same Run and Invocation marked running.
+		// The existing reconciliation action may close that Run, but cannot start one.
+		run.State.Phase, run.State.StopReason = agent.Running, ""
+		run.State.StartedAt = time.Now().Add(-3 * time.Minute)
+		run.State.Deadline = time.Now().Add(-time.Minute)
+		payload, err := json.Marshal(run)
+		require.NoError(t, err)
+		result := db.Exec("UPDATE product_agent_runs SET phase=?, payload=? WHERE run_id=?", agent.Running, payload, run.State.RunID)
+		require.NoError(t, result.Error)
+		require.EqualValues(t, 1, result.RowsAffected)
+		platform.ConfirmedChatVerification = nil
+		require.Contains(t, string(get("GET", taskPath, "", "", http.StatusOK)), `"canReconcile":true`)
+		reconcileKey := uuid.NewString()
+		reconciled := get("POST", taskPath+"/start", reconcileKey, "", http.StatusOK)
+		require.Contains(t, string(reconciled), `"reason":"EXECUTION_OUTCOME_UNKNOWN"`)
+		require.Contains(t, string(get("POST", taskPath+"/start", reconcileKey, "", http.StatusOK)), `"replay":true`)
+	case strings.HasSuffix(t.Name(), "-duplicate"):
+		require.Equal(t, agent.StopInvalidOutput, run.State.StopReason)
+		require.Empty(t, run.State.Candidate.Changes)
+	default:
+		require.Equal(t, agent.HumanReviewRequired, run.State.Phase)
+		require.Len(t, run.State.Candidate.Changes, 1)
+		var english []string
+		require.NoError(t, json.Unmarshal([]byte(run.State.Candidate.Changes[0].Value), &english))
+		require.Equal(t, confirmedChatV9Points, english)
+	}
+	get("GET", taskPath, "", "", http.StatusOK)
+	require.Equal(t, before+1, calls.Load())
+	require.Equal(t, plans, planningCalls.Load())
+	t.Logf("ordinary HTTP and SDK substitute: exact digest, one handoff, no planning or quote, customer ceiling %d micropoints within grant", quote.Estimate.CustomerMicropoints)
 }

@@ -12,6 +12,8 @@ import (
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 )
 
+const directContentGoal = "按已选字段和语言为商品生成待审核的内容。"
+
 func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity authidentity.AuthenticatedIdentity, input aiworkbench.MessageInput, scope *aiworkbench.FrozenScope, projectStep bool, binding agent.Binding) (aiworkbench.PlanPreparer, error) {
 	selection, valid := input.WorkScope().DirectSelection()
 	if !valid || scope == nil || scope.Scope.Kind != "general" && !projectStep || !input.ValidSelection() ||
@@ -49,6 +51,12 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		}
 	}
 	confirmedChat := evidenceVersion != "" && selection.SellingPointsOnly()
+	grant, verifying := confirmedChatVerificationFrom(ctx)
+	if verifying && (!confirmedChat || projectStep || scope.Scope.Kind != "general" ||
+		scope.ConversationID != grant.ConversationID || actor != grant.Identity ||
+		aicapability.WorkbenchDirectEvidenceDigest(evidenceVersion) != grant.EvidenceDigest) {
+		return nil, aiworkbench.ErrProposalStale
+	}
 	if confirmedChat {
 		ctx = withConfirmedChatSellingPoints(ctx, actor, binding, evidenceVersion)
 	}
@@ -63,7 +71,6 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	if err != nil || limits.Currency != profile.Currency {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	const goal = "按已选字段和语言为商品生成待审核的内容。"
 	workContext := scope.ProductTaskInput([]aiworkbench.Message{{Author: aiworkbench.AuthorUser, Content: input.Content}})
 	workContext.DirectContentSelection = &selection
 	if confirmedChat {
@@ -95,7 +102,7 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		model.FrozenExecutionBudget.PointsRemaining = min(model.FrozenExecutionBudget.PointsRemaining, confirmation.MaximumMicropoints)
 	}
 	if capacity.UsesEstimate() {
-		quote, budget, _, err := a.estimateContentDecision(ctx, actor, binding, selection, goal, workContext, model, limits)
+		quote, budget, _, err := a.estimateContentDecision(ctx, actor, binding, selection, directContentGoal, workContext, model, limits)
 		if err != nil {
 			return nil, err
 		}
@@ -125,9 +132,9 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	if err != nil {
 		return nil, err
 	}
-	terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady, GoalSummary: goal, AssistantText: "已准备好商品内容方案。确认后开始生成，生成结果会先交给你审核。",
+	terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady, GoalSummary: directContentGoal, AssistantText: "已准备好商品内容方案。确认后开始生成，生成结果会先交给你审核。",
 		Proposal: &aiworkbench.ExecutionProposal{
-			Scope: scope.Owner, Kind: aiworkbench.ContentTaskKind, GoalSummary: goal,
+			Scope: scope.Owner, Kind: aiworkbench.ContentTaskKind, GoalSummary: directContentGoal,
 			OperationID: binding.ContextID, ProductKey: binding.ProductKey, ContextKind: binding.ContextKind,
 			CatalogVersion: binding.CatalogVersion, PublicationID: binding.PublicationID, TargetPlatform: binding.TargetPlatform,
 			ContentSelection: selection, ExecutionLimits: limits, ExecutionModelProfile: raw,
@@ -135,7 +142,10 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 			ObservedAgentRevision: configuration.Revision, ObservedActivationEpoch: configuration.ActivationEpoch,
 			ObservedModeRevision: mode.Revision,
 		}}
-	return func(_ []aiworkbench.Message, _ string) (aiworkbench.PreparedPlan, error) {
+	return func(history []aiworkbench.Message, _ string) (aiworkbench.PreparedPlan, error) {
+		if verifying && (len(history) != 1 || history[0].Sequence != 1) {
+			return aiworkbench.PreparedPlan{}, aiworkbench.ErrProposalStale
+		}
 		return aiworkbench.PreparedPlan{DirectContent: &terminal, ProductTaskContext: true, FrozenScope: scope, MemberID: actor.MemberID}, nil
 	}, nil
 }

@@ -429,11 +429,9 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 			}
 		}
 		card.UsageOnly = profile.BillingMode == aicapability.ModelUsageOnly
-		if model.Capacity.UsesEstimate() {
-			if model.MaximumMicropoints > 0 {
-				card.EstimatedMicropoints = strconv.FormatInt(model.EstimatedMicropoints, 10)
-				card.MaximumMicropoints = strconv.FormatInt(model.MaximumMicropoints, 10)
-			}
+		if !profile.IsConfirmedChatVerification() && model.Capacity.UsesEstimate() && model.MaximumMicropoints > 0 {
+			card.EstimatedMicropoints = strconv.FormatInt(model.EstimatedMicropoints, 10)
+			card.MaximumMicropoints = strconv.FormatInt(model.MaximumMicropoints, 10)
 		}
 		if !card.UsageOnly {
 			card.MaximumCostMicros, _ = profile.MaximumCost()
@@ -451,7 +449,10 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 				ctx = withConfirmedChatSellingPoints(ctx, actor, binding, version)
 			}
 		}
-		if governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion) {
+		if profile.IsConfirmedChatVerification() {
+			card.ContentVerificationState = "unavailable"
+			card.ExecutionAuthorized = false
+		} else if governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion) {
 			card.ContentVerificationState = "unavailable"
 			quoteOnly, scopeErr := a.independentQuoteConversation(ctx, p.Scope, p.ConversationID)
 			if scopeErr == nil && quoteOnly {

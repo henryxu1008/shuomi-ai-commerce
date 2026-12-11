@@ -30,6 +30,7 @@ const (
 // one capability. The admitted version is bound after restricted provisioning.
 type RoutePolicy struct {
 	CredentialOwner                  string                              `json:"-"`
+	ApprovedResponseWireDigest       string                              `json:"-"`
 	ProductPlanningReady             bool                                `json:"-"`
 	TextPurposeSpendLimits           aicapability.TextPurposeSpendLimits `json:"-"`
 	StrictProductPlanningBounds      aicapability.PlanningTokenBounds    `json:"-"`
@@ -274,7 +275,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	route := QualifiedRoute{CredentialOwner: policy.CredentialOwner, Profile: policy.Profile, Endpoint: endpoint, APIKey: row.APIKey,
 		ProductPlanningReady: policy.ProductPlanningReady, ProjectSellingPointsPublished: policy.ProjectSellingPointsPublished,
 		ProjectSellingPointsReady: policy.ProjectSellingPointsReady, TextCapacity: policy.TextCapacity,
-		TextPurposeSpendLimits: policy.TextPurposeSpendLimits}
+		TextPurposeSpendLimits: policy.TextPurposeSpendLimits, ApprovedResponseWireDigest: policy.ApprovedResponseWireDigest}
 	if input.ProductPlanning {
 		route.strictProductPlanningBounds = policy.StrictProductPlanningBounds
 	}

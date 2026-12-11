@@ -180,7 +180,7 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		}
 	}
 	if _, err := a.agent.freshIdentity(ctx); err == nil && (task.Kind != aiworkbench.ContentTaskKind || task.AgentVersion == agentconfig.ContentAgentVersion) {
-		runnable := request.RuntimeVersion != ""
+		runnable := request.RuntimeVersion != "" && !frozen.ExecutionModelProfile.IsConfirmedChatVerification()
 		titleReady := true
 		if runnable && (projection.CanStart || projection.CanResume) {
 			titleReady = a.agent.frozenTitleProfileReady(ctx, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, request)
@@ -434,7 +434,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
-	var retiredStart, canReconcile bool
+	var reconcileOnly, canReconcile bool
 	if input.Action == aiworkbench.TaskActionStart || input.Action == aiworkbench.TaskActionResume {
 		var request agent.Request
 		if json.Unmarshal(task.ExecutionRequest, &request) != nil ||
@@ -442,8 +442,20 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 			return
 		}
-		retiredStart = request.RuntimeVersion == ""
-		if retiredStart {
+		reconcileOnly = request.RuntimeVersion == ""
+		if !reconcileOnly && aicapability.WorkbenchDirectEvidenceDigest(request.BudgetVersion) != "" {
+			frozen, err := a.agent.configuration.LoadSnapshot(ctx, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, request.ConfigurationSnapshotRef)
+			if err != nil {
+				writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+				return
+			}
+			reconcileOnly = frozen.ExecutionModelProfile.IsConfirmedChatVerification()
+			if reconcileOnly && input.Action == aiworkbench.TaskActionResume {
+				writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+				return
+			}
+		}
+		if reconcileOnly {
 			if !task.WorkbenchContextRef.Absent() {
 				if _, err := a.authorizedFrozenScope(ctx, scope, task.WorkbenchContextRef, false); err != nil {
 					writeAIWorkbenchError(c, err)
@@ -460,7 +472,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 	}
 	var receipt aiworkbench.TaskActionReceipt
 	var replay bool
-	if retiredStart {
+	if reconcileOnly {
 		receipt, replay, err = a.store.BeginRetiredTaskReconciliation(ctx, scope, input, canReconcile)
 	} else {
 		receipt, replay, err = a.store.BeginTaskAction(ctx, scope, input)
@@ -493,7 +505,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		}
 		return
 	}
-	crossedOwner, actionErr := a.performTaskAction(ctx, scope, task, input, retiredStart)
+	crossedOwner, actionErr := a.performTaskAction(ctx, scope, task, input, reconcileOnly)
 	state := aiworkbench.TaskActionComplete
 	var code []string
 	if actionErr != nil {
@@ -538,7 +550,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 // crossedOwner means the Agent or Review mutation may have started. An error
 // after that point cannot authorize automatic same-key redispatch.
 func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope aiworkbench.Scope,
-	task aiworkbench.BusinessTask, input aiworkbench.TaskActionInput, reconcileRetired bool) (crossedOwner bool, err error) {
+	task aiworkbench.BusinessTask, input aiworkbench.TaskActionInput, reconcileOnly bool) (crossedOwner bool, err error) {
 	if a.agent == nil || !a.agent.workbenchKind(task.Kind) {
 		return false, aiworkbench.ErrUnavailable
 	}
@@ -548,7 +560,7 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		}
 	}
 	if input.Action == aiworkbench.TaskActionStart {
-		return (workbenchExecution{agent: a.agent, workbench: a}).startTaskAction(ctx, task, reconcileRetired)
+		return (workbenchExecution{agent: a.agent, workbench: a}).startTaskAction(ctx, task, reconcileOnly)
 	}
 	var request agent.Request
 	if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Key != task.ExecutionRequestKey {

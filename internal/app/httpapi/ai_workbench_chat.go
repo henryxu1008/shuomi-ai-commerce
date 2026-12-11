@@ -177,12 +177,15 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	}
 	cards := make([]workbenchProposalCard, 0, len(proposals))
 	quoteOnly := conversation.BusinessScope != nil && conversation.BusinessScope.TrialQuoteOnly
-	verificationConfirmationOnly := quoteOnly
+	grant := a.agent.confirmedChatVerification()
+	controlledChat := grant != nil && grant.ConversationID == id
+	verificationConfirmationOnly := quoteOnly || controlledChat
 	for _, proposal := range proposals {
 		// Preserve the confirmation boundary even when product authorization
 		// filters the card out of this otherwise readable conversation.
 		if snapshot, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile); err == nil {
-			verificationConfirmationOnly = quoteOnly || governed.IsBailianContentVerificationPolicy(snapshot.Profile.AdapterPolicyVersion)
+			verificationConfirmationOnly = verificationConfirmationOnly || snapshot.Profile.IsConfirmedChatVerification() ||
+				governed.IsBailianContentVerificationPolicy(snapshot.Profile.AdapterPolicyVersion)
 		}
 		i, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		if !ok || a.proposalHistoryUnavailable(ctx, scope, proposal, i) {
@@ -206,7 +209,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	if before == 0 {
 		verificationQuote = a.previewContentVerification(ctx, conversation)
 	}
-	directContentAvailable := !quoteOnly && before == 0 && a.directProductContentAvailable(ctx, conversation)
+	directContentAvailable := !quoteOnly && !controlledChat && before == 0 && a.directProductContentAvailable(ctx, conversation)
 	for {
 		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
 		if a.listingReferences && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
@@ -412,6 +415,11 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 	}
 	input := body.input()
 	ctx, err = a.contentVerificationMessage(ctx, scope, id, key, input)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	ctx, err = a.confirmedChatVerificationMessage(ctx, scope, id, key, input)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return

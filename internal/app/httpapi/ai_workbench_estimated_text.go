@@ -415,7 +415,32 @@ func (a *productAgentApplication) estimateContentDecision(ctx context.Context, i
 	} else if !budget.FitsRemaining(limits.Tokens, limits.CostMicros, limits.ModelCalls) {
 		return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, aicapability.ErrTextBudgetInsufficient
 	}
-	quote, err := texteino.QuoteEstimatedInitialContent(identity, binding, model.Profile, selection, goal, workContext, evidence, budget)
+	var quote aicapability.TextQuote
+	if model.Profile.IsConfirmedChatVerification() {
+		grant, ok := confirmedChatVerificationFrom(ctx)
+		if !ok || identity != grant.Identity {
+			return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, aiworkbench.ErrProposalStale
+		}
+		route, routeErr := a.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{
+			OrganizationID: identity.OrganizationID, Operation: aicapability.OperationProductContentDecision, Profile: model.Profile,
+		})
+		if routeErr != nil || route.TextCapacity != model.Capacity || route.ApprovedResponseWireDigest != grant.WireDigest {
+			return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, aiworkbench.ErrProposalStale
+		}
+		limit := route.TextPurposeSpendLimits
+		budget.CostMicrosRemaining = min(budget.CostMicrosRemaining, limit.MaximumCostMicros)
+		budget.PointsRemaining = min(budget.PointsRemaining, limit.MaximumMicropoints)
+		var digest string
+		quote, digest, err = texteino.QuoteEstimatedInitialContentWire(identity, binding, model.Profile, selection, goal, workContext, evidence, budget)
+		if err == nil && (digest != grant.WireDigest || !limit.Covers(quote.MaximumCostMicros, quote.Estimate.CustomerMicropoints)) {
+			err = aiworkbench.ErrProposalStale
+		}
+		if err == nil {
+			err = a.previewContentVerificationRisk(ctx, quote.Estimate)
+		}
+	} else {
+		quote, err = texteino.QuoteEstimatedInitialContent(identity, binding, model.Profile, selection, goal, workContext, evidence, budget)
+	}
 	if err == nil && model.EstimateApproval != "" &&
 		(quote.ApprovalDigest != model.EstimateApproval ||
 			quote.Estimate.EstimatedMicropoints != model.EstimatedMicropoints ||

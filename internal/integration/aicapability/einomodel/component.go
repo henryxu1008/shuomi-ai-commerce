@@ -155,6 +155,7 @@ type GuardConfig struct {
 	chatImages                 *chatImageRequest   `json:"-"`
 	visionText                 *boundVisionText    `json:"-"`
 	responsesInput             *boundVisionText    `json:"-"`
+	approvedResponseWireDigest string
 	skillAuthoringDirectOpenAI bool
 	Logger                     *logrus.Entry `json:"-"`
 	Adapter                    AdapterKind
@@ -425,7 +426,8 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	diagnostic := g.diagnosticsFor(req.Context())
 	body, err := io.ReadAll(io.LimitReader(req.Body, g.cfg.MaximumRequestBytes+1))
 	_ = req.Body.Close()
-	if err != nil || int64(len(body)) > g.cfg.MaximumRequestBytes || !validWire(body, g.cfg) {
+	if err != nil || int64(len(body)) > g.cfg.MaximumRequestBytes || !validWire(body, g.cfg) ||
+		g.cfg.approvedResponseWireDigest != "" && responseWireDigest(body) != g.cfg.approvedResponseWireDigest {
 		diagnostic.emit(req.Context(), "wire_guard", "rejected_before_handoff")
 		return nil, ErrNotDispatched
 	}

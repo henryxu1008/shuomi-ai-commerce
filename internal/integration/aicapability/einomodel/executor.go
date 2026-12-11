@@ -27,6 +27,7 @@ type QualifiedRoute struct {
 	TextCapacity                  aicapability.TextCapacityEvidence
 	strictProductPlanningBounds   aicapability.PlanningTokenBounds
 	TextPurposeSpendLimits        aicapability.TextPurposeSpendLimits
+	ApprovedResponseWireDigest    string
 	Profile                       aicapability.ModelProfile
 	Endpoint                      string
 	APIKey                        string
@@ -116,6 +117,13 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 		input.Budget.AllocationVersion != aicapability.ImageAnalysisAllocationV1 &&
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
 		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if input.Profile.IsConfirmedChatVerification() {
+		digest, err := DynamicResponsesWireDigest(input, quote)
+		if err != nil || digest == "" || digest != route.ApprovedResponseWireDigest ||
+			!route.TextPurposeSpendLimits.Covers(quote.MaximumCostMicros, quote.EffectiveBudget.MaximumMicropoints) {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
 	}
 	if input.Budget.AllocationVersion == aicapability.ProductImageTrialAllocationV1 &&
 		(route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
@@ -378,7 +386,8 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	guardCfg := GuardConfig{Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
-		ProviderID: p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
+		approvedResponseWireDigest: route.ApprovedResponseWireDigest,
+		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
 		MaximumResponseBytes: int64(p.MaximumOutputBytes), Timeout: p.DeadlineBound}
 	guardCfg.skillAuthoringDirectOpenAI = !usageOnly && (input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring || input.Operation == aicapability.OperationAIWorkbenchChatIntent) &&
