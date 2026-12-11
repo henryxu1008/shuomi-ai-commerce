@@ -791,17 +791,25 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
      <fieldset disabled={editingDisabled} className={`${styles.form} ${styles.priceDetails}`}>
       <div className={styles.grid}>{(["id","region","serviceType","channel","model","currency","usageVersion","sourceUrl","verifiedAt","effectiveFrom","effectiveUntil"] as const).map(field=><label className={styles.field} key={field}><span>{{id:"价目标识",region:"适用地区",serviceType:"服务类型",channel:"准确渠道",model:"准确模型版本",currency:"官网币种",usageVersion:"已准入用量映射",sourceUrl:"参考价格来源",verifiedAt:"核验时间（含时区）",effectiveFrom:"生效时间（含时区）",effectiveUntil:"失效时间（含时区）"}[field]}</span><input value={price[field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,[field]:event.target.value}:p)})}/></label>)}<label className={styles.field}>模型厂商<select value={price.provider} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,provider:event.target.value as typeof p.provider}:p)})}>{publishedModelManufacturers.map(provider=><option key={provider}>{provider}</option>)}</select></label>
  {canPublish&&channelData&&<label className={styles.field}>仅用于指定平台渠道
-   <select value={price.channel==="grsai-gemini-product-vision"&&price.platformConnectionId?`grsai-vision:${price.platformConnectionId}`:price.platformConnectionId??""} onChange={event=>{
+   <select value={price.channel==="bailian-product-vision"&&price.platformConnectionId?`bailian-vision:${price.platformConnectionId}`:price.channel==="grsai-gemini-product-vision"&&price.platformConnectionId?`grsai-vision:${price.platformConnectionId}`:price.platformConnectionId??""} onChange={event=>{
     const visionPrefix="grsai-vision:";
     const selection=event.target.value;
     const vision=selection.startsWith(visionPrefix);
-    const connectionId=vision?selection.slice(visionPrefix.length):selection;
+    const bailianVisionPrefix="bailian-vision:";
+    const bailianVision=selection.startsWith(bailianVisionPrefix);
+    const connectionId=vision?selection.slice(visionPrefix.length):bailianVision?selection.slice(bailianVisionPrefix.length):selection;
     const channel=channelData.channels.find(item=>item.connection.connectionId===connectionId)?.connection;
     const officialText=channel?.registration?.template==="openai-responses-v1";
     const bailianText=channel?.registration?.template==="bailian-responses-v1";
     edit({...input,prices:input.prices.map((p,i)=>{
      if(i!==index)return p;
      if(!channel)return {...p,platformConnectionId:undefined};
+     if(bailianVision&&bailianText){
+      return {...p,...interval,platformConnectionId:channel.connectionId,channel:"bailian-product-vision",
+       provider:"qwen",model:"qwen3.8-flash",region:"cn-beijing",serviceType:"standard-sync",
+       currency:"CNY",usageVersion:"openai-text-v1",sourceUrl:"https://help.aliyun.com/zh/model-studio/qwen3-8-flash",image:undefined,
+       rates:{...zeroRates,inputText:800000,cachedInputText:100000,outputText:2700000}};
+     }
      if(vision&&channel.registration?.template==="grsai-responses-v1"){
       return {...p,...interval,platformConnectionId:channel.connectionId,channel:"grsai-gemini-product-vision",
        provider:"grsai",model:"gemini-3.8-flash",region:"global",serviceType:"standard-sync",
@@ -826,7 +834,8 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
       model,region,serviceType:"standard-sync",usageVersion,currency};
     })});
    }}><option value="">通用价目</option>{channelData.channels.map(({connection})=><option value={connection.connectionId} key={connection.connectionId}>{connection.registration?.name}</option>)}
-   {channelData.channels.filter(({connection})=>connection.registration?.template==="grsai-responses-v1").map(({connection})=><option value={`grsai-vision:${connection.connectionId}`} key={`grsai-vision:${connection.connectionId}`}>{connection.registration?.name} · 多图判断</option>)}</select>
+   {channelData.channels.filter(({connection})=>connection.registration?.template==="grsai-responses-v1").map(({connection})=><option value={`grsai-vision:${connection.connectionId}`} key={`grsai-vision:${connection.connectionId}`}>{connection.registration?.name} · 多图判断</option>)}
+   {channelData.channels.filter(({connection})=>connection.registration?.template==="bailian-responses-v1").map(({connection})=><option value={`bailian-vision:${connection.connectionId}`} key={`bailian-vision:${connection.connectionId}`}>{connection.registration?.name} · 多图判断</option>)}</select>
  </label>}
  </div><label className={styles.checkbox}><span><input type="checkbox" checked={!!price.image} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:event.target.checked?{width:1024,height:1024,quality:"auto"}:undefined}:p)})}/>限定图片价格适用参数</span></label>{price.image?<div className={styles.grid}>{(["width","height","quality"] as const).map(field=><label className={styles.field} key={field}><span>{{width:"宽度（像素）",height:"高度（像素）",quality:"质量档"}[field]}</span><input value={price.image![field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,[field]:field==="quality"?event.target.value:/^[1-9][0-9]{0,3}$/.test(event.target.value)?Number(event.target.value):0}}:p)})}/></label>)}</div>:null}{price.image&&price.usageVersion==="reference-images-totals-v1"?<ImageReferenceEstimate value={price.image.referenceEstimate} onChange={referenceEstimate=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,image:{...p.image!,referenceEstimate}}:p)})}/>:null}<div className={styles.two}>{Object.entries(rateLabels).map(([field,label])=><CurrencyField key={field} label={label+"（参考原币）"} value={price.rates[field as keyof typeof price.rates]??0} change={value=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,rates:{...p.rates,[field]:value}}:p)})}/>)}</div><Button variant="ghost" onClick={()=>{
        updateExpandedPrices(previous=>previous.filter(item=>item!==index).map(item=>item>index?item-1:item));

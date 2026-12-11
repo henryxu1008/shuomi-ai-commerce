@@ -106,7 +106,7 @@ func (p ModelProfile) ValidateShape() error {
 	}
 	maximumInputBytes := 1 << 20
 	if p.AdapterPolicyVersion == ChatImageAdapterPolicy || p.AdapterPolicyVersion == GRSaiProductVisionPolicy ||
-		p.AdapterPolicyVersion == GRSaiPublicProductImageAdapterPolicy {
+		p.AdapterPolicyVersion == GRSaiPublicProductImageAdapterPolicy || p.AdapterPolicyVersion == BailianProductVisionPolicy {
 		maximumInputBytes = MaximumChatImageWire
 	}
 	if p.ImagePromptTokenEstimate < 0 || p.ImagePromptTokenEstimate > p.MaximumPromptTokens ||
@@ -330,13 +330,15 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	chatImages := input.Operation == OperationAIWorkbenchChatImages
 	if MultiImageTextOperation(input.Operation) {
 		if input.Image != nil || len(input.ImageContent) != 0 || !ValidMultiImageInput(input.Operation, input.Images) ||
-			!trialImageBudget && !publicGRSaiImageBudget && (!ChatImageProfile(input.Profile) || productImageBudget && !input.Profile.SupportsProductImagePlanningAllocation()) ||
+			!trialImageBudget && !publicGRSaiImageBudget &&
+				(!ChatImageProfile(input.Profile) && !(productImageBudget && input.Profile.BailianProductVisionProfile()) ||
+					productImageBudget && !input.Profile.SupportsProductImagePlanningAllocation()) ||
 			trialImageBudget && !input.Profile.ProductImageTrialProfile() ||
 			publicGRSaiImageBudget && (!input.Budget.Capacity.MatchesGRSaiProductImage(input.Profile) ||
 				!ValidGRSaiProductVisionImages(input.Images) || !validTextDigest(input.TaskBinding)) {
 			return TextQuote{}, ErrTextEnvelope
 		}
-	} else if len(input.Images) != 0 || len(input.ImageContents) != 0 || input.Profile.AdapterPolicyVersion == ChatImageAdapterPolicy {
+	} else if len(input.Images) != 0 || len(input.ImageContents) != 0 || input.Profile.AdapterPolicyVersion == ChatImageAdapterPolicy || input.Profile.AdapterPolicyVersion == BailianProductVisionPolicy {
 		return TextQuote{}, ErrTextEnvelope
 	} else if input.Image != nil {
 		if !VisionTextOperation(input.Operation) || !input.Image.Valid() || !SingleImageProfile(input.Profile) {
@@ -475,6 +477,19 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			return TextQuote{}, err
 		}
 		return bindTextTaskBudget(quote, input.TaskBudget)
+	}
+	if input.Profile.AdapterPolicyVersion == BailianProductVisionPolicy {
+		sources, format, ok := BailianProductVisionOutputFormat(input.Prompt, len(input.Images))
+		if !ok {
+			return TextQuote{}, ErrTextEnvelope
+		}
+		for _, source := range sources {
+			label, _ := json.Marshal(source)
+			promptBound += int64(len(label))
+			wireBound += len(label)
+		}
+		promptBound += int64(len(format))
+		wireBound += len(format)
 	}
 	if wireBound > input.Profile.MaximumInputBytes || promptBound > input.Profile.MaximumPromptTokens {
 		return TextQuote{}, ErrTextInputLimit

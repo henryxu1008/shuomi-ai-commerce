@@ -196,6 +196,14 @@ func generateChatImages(ctx context.Context, component model.BaseChatModel, inpu
 		}
 		parts = append(parts, schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: part})
 	}
+	if guard.cfg.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy {
+		sources, _, ok := bailianPlanningFormat(guard.cfg.chatImages)
+		if !ok || len(sources) != len(input.Images) {
+			return TextOutput{}, ErrNotDispatched
+		}
+		user := &schema.Message{Role: schema.User, UserInputMultiContent: bailianPlanningImageParts(parts, sources, input.System)}
+		return generateMessages(ctx, component, []*schema.Message{user}, guard)
+	}
 	user := &schema.Message{Role: schema.User, UserInputMultiContent: parts}
 	return generateMessages(ctx, component, []*schema.Message{schema.SystemMessage(input.System), user}, guard)
 }

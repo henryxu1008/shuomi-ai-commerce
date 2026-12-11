@@ -46,6 +46,7 @@ const channelLabels=new Map([
  ["toapis-product-image","ToAPIs 商品图片"],
  ["bailian-beijing","阿里云百炼（北京）"],
  ["bailian-responses","阿里云百炼文本"],
+ ["bailian-product-vision","阿里云百炼多图判断"],
 ]);
 export function modelChannelLabel(channel:string,name?:string):string{
  return name||channelLabels.get(channel)||"渠道名称未设置";
