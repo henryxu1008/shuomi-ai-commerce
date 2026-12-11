@@ -19,7 +19,7 @@ func buildLocalPackage(product *canonical.Product, country, language string, log
 
 	images := buildSourceImages(product)
 	spuName := strings.TrimSpace(product.Title)
-	copy := buildLocalCopy(product, spuName)
+	copy := buildLocalCopy(product)
 	brand := product.Brand
 	authorizedBrandCode := ""
 	authorizedBrandName := ""
@@ -45,7 +45,7 @@ func buildLocalPackage(product *canonical.Product, country, language string, log
 		DraftPayload: &offlinepackage.RequestDraft{
 			SpuName:               spuName,
 			MultiLanguageNameList: localizedEnglishText(language, copy.Title),
-			MultiLanguageDescList: localizedEnglishText(language, copy.Description),
+			MultiLanguageDescList: localizedDescription(language, copy.Description),
 			ProductAttributeList:  productAttributes,
 			ImageInfo:             buildImageDraft(images),
 			SiteList:              siteList,
@@ -60,21 +60,16 @@ func buildLocalPackage(product *canonical.Product, country, language string, log
 			"authorized_brand_name": authorizedBrandName,
 		},
 	}
+	if copy.Title == "" {
+		pkg.ReviewNotes = append(pkg.ReviewNotes, "缺少英文商品标题，请补充后再提交")
+	}
 	if copy.DescriptionError != nil {
 		pkg.ReviewNotes = append(pkg.ReviewNotes, "英文描述生成失败，无法进入最终提交")
 		pkg.Metadata["english_description_generation"] = "failed"
 	}
-	if copy.TitleDiagnostics != nil {
-		pkg.Metadata["title_source"] = copy.TitleDiagnostics.Source
-		if copy.TitleDiagnostics.PromptContaminated {
-			pkg.Metadata["title_prompt_contaminated"] = "true"
-		}
-		if note := strings.TrimSpace(copy.TitleDiagnostics.ResolutionNote); note != "" {
-			pkg.Metadata["title_resolution_note"] = note
-		}
-		if base := strings.TrimSpace(copy.TitleDiagnostics.SKCBaseTitle); base != "" {
-			pkg.Metadata["title_skc_base"] = base
-		}
+	pkg.Metadata["title_source"] = copy.TitleDiagnostics.Source
+	if copy.TitleDiagnostics.SKCBaseTitle != "" {
+		pkg.Metadata["title_skc_base"] = copy.TitleDiagnostics.SKCBaseTitle
 	}
 	for _, variant := range variants {
 		if variant.Weight == nil || variant.Dimensions == nil {
@@ -83,7 +78,6 @@ func buildLocalPackage(product *canonical.Product, country, language string, log
 		}
 	}
 	attachSourceFactReviewMetadata(pkg, product)
-	normalizeLocalCopy(pkg, product, language)
 	groups := buildLocalVariantGroups(variants, images)
 	pkg.SkcList = buildSKCs(groups)
 	supplierCode := firstSupplierCode(pkg.SkcList)
