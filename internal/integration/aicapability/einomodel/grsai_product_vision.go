@@ -29,14 +29,14 @@ type grsaiObservationVocabulary struct {
 func grsaiVisionVocabulary(request *chatImageRequest) (grsaiObservationVocabulary, bool) {
 	var value grsaiObservationVocabulary
 	if request == nil || request.Operation != aicapability.OperationProductImagePlanning ||
-		!aicapability.ValidMultiImageInput(request.Operation, request.Images) || len(request.Images) > 7 ||
+		!aicapability.ValidGRSaiProductVisionImages(request.Images) ||
 		request.System == "" || !decodeClosedImageJSON([]byte(request.Prompt), &value, 8<<10) ||
 		len(value.SourceIDs) != len(request.Images) || len(value.Fields) < 1 || len(value.Fields) > 8 {
 		return value, false
 	}
 	found := make(map[string]bool)
-	for i, source := range value.SourceIDs {
-		if !validGeminiModelID(source) || found[source] || request.Images[i].Width > 1000 || request.Images[i].Height > 1000 {
+	for _, source := range value.SourceIDs {
+		if !validGeminiModelID(source) || found[source] {
 			return value, false
 		}
 		found[source] = true

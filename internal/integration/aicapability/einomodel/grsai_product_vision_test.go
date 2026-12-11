@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,16 +91,39 @@ func (l *grsaiTrialLedger) AuthorizeEstimatedTextSend(_ context.Context, fact ai
 }
 
 func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *testing.T) {
-	for _, promptTokens := range []int{-2, -1, 8069, 25000} {
-		t.Run(strconv.Itoa(promptTokens), func(t *testing.T) {
+	for _, tc := range []struct {
+		imageCount, promptTokens int
+		reject                   bool
+	}{
+		{imageCount: 0, reject: true},
+		{imageCount: 1, promptTokens: 1200},
+		{imageCount: 2, promptTokens: 2400},
+		{imageCount: 3, promptTokens: 3500},
+		{imageCount: 5, promptTokens: 6000},
+		{imageCount: 7, promptTokens: -2},
+		{imageCount: 7, promptTokens: -1},
+		{imageCount: 7, promptTokens: 8069},
+		{imageCount: 7, promptTokens: 25000},
+		{imageCount: 8, reject: true},
+	} {
+		t.Run(fmt.Sprintf("%d originals; %d prompt tokens", tc.imageCount, tc.promptTokens), func(t *testing.T) {
+			promptTokens := tc.promptTokens
 			in := chatImageExecutionInput(t)
 			in.Operation, in.BusinessTaskID = aicapability.OperationProductImagePlanning, "trial-task"
 			in.TaskBinding = strings.Repeat("a", 64)
-			in.Prompt = "{\"sourceIds\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\"],\"fields\":{\"rack\":[\"empty\",\"loaded\"]}}"
-			for len(in.Images) < 7 {
-				in.Images = append(in.Images, in.Images[0])
-				in.ImageContents = append(in.ImageContents, in.ImageContents[0])
+			images, contents := in.Images, in.ImageContents
+			in.Images, in.ImageContents = nil, nil
+			sourceIDs := make([]string, 0, tc.imageCount)
+			for i := range tc.imageCount {
+				sourceIDs = append(sourceIDs, fmt.Sprintf("original-%d", i+1))
+				in.Images = append(in.Images, images[i%len(images)])
+				in.ImageContents = append(in.ImageContents, contents[i%len(contents)])
 			}
+			prompt, err := json.Marshal(grsaiObservationVocabulary{
+				SourceIDs: sourceIDs, Fields: map[string][]string{"rack": {"empty", "loaded"}},
+			})
+			require.NoError(t, err)
+			in.Prompt = string(prompt)
 			p := testTextProfile(aicapability.GRSaiProductVisionEndpoint)
 			p.ProviderID, p.ModelID, p.AdapterKind, p.AdapterPolicyVersion = "grsai", aicapability.GRSaiProductVisionModel,
 				aicapability.GRSaiProductVisionAdapter, aicapability.GRSaiProductVisionPolicy
@@ -120,6 +142,10 @@ func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *test
 			in.Budget = aicapability.TextBudgetRequest{AllocationVersion: aicapability.ProductImageTrialAllocationV1, Capacity: capacity,
 				TokensRemaining: 20000, CostMicrosRemaining: 50000, PointsRemaining: 5_000_000, ModelCallsRemaining: 1}
 			quote, err := aicapability.QuoteText(in)
+			if tc.reject {
+				require.Error(t, err)
+				return
+			}
 			require.NoError(t, err)
 			require.Equal(t, int64(18432), quote.MaximumTokens)
 			in.EstimateApproval = quote.ApprovalDigest
@@ -132,14 +158,20 @@ func TestGRSaiTrialExecutorDistinguishesKnownNoSendFromUnknownAndCharged(t *test
 				},
 				BaseTransport: googleTestTransport(func(req *http.Request) (*http.Response, error) {
 					sends++
+					raw, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					require.True(t, validGRSaiProductVisionWire(raw, GuardConfig{
+						MaximumOutputTokens: 2048,
+						chatImages:          &chatImageRequest{Operation: in.Operation, Images: in.Images, System: in.System, Prompt: in.Prompt},
+					}))
 					switch promptTokens {
 					case -1:
 						return nil, errRegisteredAddressBlocked
 					case -2:
 						return nil, io.ErrUnexpectedEOF
 					}
-					raw := fmt.Sprintf("{\"responseId\":\"fixture-id\",\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"{}\"}]}}],\"usageMetadata\":{\"promptTokenCount\":%d,\"candidatesTokenCount\":215,\"totalTokenCount\":%d}}", promptTokens, promptTokens+215)
-					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(raw))}, nil
+					response := fmt.Sprintf("{\"responseId\":\"fixture-id\",\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"{}\"}]}}],\"usageMetadata\":{\"promptTokenCount\":%d,\"candidatesTokenCount\":215,\"totalTokenCount\":%d}}", promptTokens, promptTokens+215)
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(response))}, nil
 				})}
 			_, err = executor.GenerateWithGates(t.Context(), in, quote,
 				func(string) error { validations++; return nil },
