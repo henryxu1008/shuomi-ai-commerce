@@ -14,8 +14,8 @@ import (
 
 const modelTextRiskControlID = "responses-estimated-text"
 
-// One active route is sufficient for the first admission. The control row
-// serializes all risk decisions, including in-flight exposure from prior versions.
+// Each control row serializes its own risk decisions, including in-flight
+// exposure carried across publications and policy revisions.
 type modelTextRiskControlRow struct {
 	ID              string `gorm:"primaryKey;size:64"`
 	PolicyVersion   string `gorm:"size:128;not null"`
@@ -43,9 +43,16 @@ type modelTextRiskHoldRow struct {
 
 func (modelTextRiskHoldRow) TableName() string { return "saas_model_text_risk_holds" }
 
-func lockModelTextRisk(tx *gorm.DB) (modelTextRiskControlRow, error) {
+func modelTextRiskControlFor(estimate aicapability.TextEstimate) string {
+	if estimate.AllocationVersion == aicapability.GRSaiPublicProductImageAllocationV1 {
+		return aicapability.GRSaiPublicProductImageRiskScope
+	}
+	return modelTextRiskControlID
+}
+
+func lockModelTextRisk(tx *gorm.DB, estimate aicapability.TextEstimate) (modelTextRiskControlRow, error) {
 	var control modelTextRiskControlRow
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", modelTextRiskControlID).Take(&control).Error
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", modelTextRiskControlFor(estimate)).Take(&control).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return control, orgresource.ErrOwnerNotReservable
 	}
@@ -54,7 +61,9 @@ func lockModelTextRisk(tx *gorm.DB) (modelTextRiskControlRow, error) {
 
 func (c modelTextRiskControlRow) admits(estimate aicapability.TextEstimate, now time.Time) bool {
 	p := estimate.Capacity.EstimatePolicy
-	return c.Enabled && !c.Tripped && c.PolicyVersion == p.Version && c.Scope == p.Scope && c.HoldMicropoints == p.HoldMicropoints &&
+	visual := c.ID == aicapability.GRSaiPublicProductImageRiskScope
+	return c.ID == modelTextRiskControlFor(estimate) && visual == (p.Scope == aicapability.GRSaiPublicProductImageRiskScope) &&
+		c.Enabled && !c.Tripped && c.PolicyVersion == p.Version && c.Scope == p.Scope && c.HoldMicropoints == p.HoldMicropoints &&
 		c.WindowSeconds > 0 && c.WindowSeconds <= 30*24*60*60 && c.PlatformLimit >= c.HoldMicropoints && c.ScopeLimit >= c.HoldMicropoints &&
 		estimate.Capacity.CurrentAt(now)
 }
@@ -74,12 +83,22 @@ func withinTextRiskLimit(query *gorm.DB, limit int64) (bool, error) {
 	return within, err
 }
 
+// Vision uses a reserved, immutable scope. All existing text scopes remain
+// in the original pool so rotating a text policy cannot discard exposure.
+func (c modelTextRiskControlRow) holds(tx *gorm.DB) *gorm.DB {
+	rows := tx.Model(&modelTextRiskHoldRow{})
+	if c.ID == aicapability.GRSaiPublicProductImageRiskScope {
+		return rows.Where("scope = ?", aicapability.GRSaiPublicProductImageRiskScope)
+	}
+	return rows.Where("scope <> ?", aicapability.GRSaiPublicProductImageRiskScope)
+}
+
 func (c modelTextRiskControlRow) withinWindow(tx *gorm.DB, now time.Time, committedScope string, newDebit int64) (bool, error) {
 	if newDebit > c.PlatformLimit || committedScope == c.Scope && newDebit > c.ScopeLimit {
 		return false, nil
 	}
 	windowStart := now.Add(-time.Duration(c.WindowSeconds) * time.Second)
-	window := tx.Model(&modelTextRiskHoldRow{}).Where("closed_at > ? AND platform_micropoints > 0", windowStart)
+	window := c.holds(tx).Where("closed_at > ? AND platform_micropoints > 0", windowStart)
 	within, err := withinTextRiskLimit(window.Session(&gorm.Session{}), c.PlatformLimit-newDebit)
 	if err != nil || !within || committedScope != c.Scope {
 		return within, err
@@ -91,10 +110,10 @@ func (c modelTextRiskControlRow) mayHold(tx *gorm.DB, estimate aicapability.Text
 	if !c.admits(estimate, now) {
 		return orgresource.ErrOwnerNotReservable
 	}
-	// The first slice allows one in flight across the platform. An unknown
-	// hold participates regardless of its age, scope or policy version.
+	// Each pool allows one in flight across all consuming enterprises.
+	// Unknown holds remain active regardless of their age or policy version.
 	var active int64
-	if err := tx.Model(&modelTextRiskHoldRow{}).Where("closed_at IS NULL").Count(&active).Error; err != nil {
+	if err := c.holds(tx).Where("closed_at IS NULL").Count(&active).Error; err != nil {
 		return err
 	}
 	if active != 0 {
@@ -115,7 +134,7 @@ func (c modelTextRiskControlRow) mayHold(tx *gorm.DB, estimate aicapability.Text
 func (repository *GormRepository) PreviewEstimatedTextRisk(ctx context.Context, estimate aicapability.TextEstimate) error {
 	return repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var control modelTextRiskControlRow
-		if err := tx.Where("id = ?", modelTextRiskControlID).Take(&control).Error; err != nil {
+		if err := tx.Where("id = ?", modelTextRiskControlFor(estimate)).Take(&control).Error; err != nil {
 			return err
 		}
 		now, err := textRiskClock(tx, time.Now().UTC())
@@ -193,7 +212,7 @@ func (r *GormModelInvocationRepository) AuthorizeEstimatedTextSend(ctx context.C
 			}
 			return validateProductImageTrialFunds(tx, bucket)
 		}
-		control, err := lockModelTextRisk(tx)
+		control, err := lockModelTextRisk(tx, fact.TextEstimate)
 		if err != nil {
 			return err
 		}

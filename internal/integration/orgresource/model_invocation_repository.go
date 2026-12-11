@@ -138,7 +138,7 @@ func (r *GormModelInvocationRepository) ReserveAIInvocationUsage(ctx context.Con
 		}
 		now := r.now().UTC()
 		if managedEstimate {
-			control, err := lockModelTextRisk(tx)
+			control, err := lockModelTextRisk(tx, fact.TextEstimate)
 			if err != nil {
 				return err
 			}
@@ -323,7 +323,7 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 			// The native usage fact is durable, but it has no representable
 			// settlement amount. Keep both holds and stop new authorization.
 			err = errors.Join(err, r.runner.run(ctx, func(tx *gorm.DB) error {
-				control, lockErr := lockModelTextRisk(tx)
+				control, lockErr := lockModelTextRisk(tx, fact.TextEstimate)
 				if lockErr != nil {
 					return lockErr
 				}
@@ -374,7 +374,7 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 		} else {
 			var risk modelTextRiskControlRow
 			if managedEstimate {
-				risk, err = lockModelTextRisk(tx)
+				risk, err = lockModelTextRisk(tx, fact.TextEstimate)
 				if err != nil {
 					return err
 				}
@@ -438,7 +438,7 @@ func (r *GormModelInvocationRepository) finalize(ctx context.Context, fact aicap
 		return completeImageOperation(tx, final, string(payload), now)
 	})
 	if err == nil && newlyTripped {
-		slog.WarnContext(ctx, "estimated product text paused after settlement", "invocation", modelPointHash(id),
+		slog.WarnContext(ctx, "estimated model usage paused after settlement", "invocation", modelPointHash(id),
 			"scope", fact.TextEstimate.Capacity.EstimatePolicy.Scope, "platformMicropoints", actual-min(actual, quantity),
 			"verifiedExecutionLimitExceeded", fact.ErrorCode == aicapability.TextEstimatedUsageExceededCode)
 	}

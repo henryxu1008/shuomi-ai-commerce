@@ -146,9 +146,9 @@ func (r *GormModelInvocationRepository) ConfirmProductImagePlanningNoDispatchRel
 	if err != nil {
 		return err
 	}
-	if !fact.NotSent() || fact.AgentRunID != "" || fact.BusinessTaskID != task || task == "" ||
+	if fact.Operation != aicapability.OperationProductImagePlanning || !fact.NotSent() || fact.AgentRunID != "" || fact.BusinessTaskID != task || task == "" ||
 		fact.UserID != actor || fact.MemberID != member || fact.ProviderRequestID != "" ||
-		fact.TextEstimate.AllocationVersion != aicapability.ProductImageTrialAllocationV1 || !fact.TextEstimate.AllowsInvocation(fact) {
+		!fact.TextEstimate.AllowsInvocation(fact) {
 		return orgresource.ErrInvalidOwnerProof
 	}
 	return r.confirmModelInvocationNoDispatchRelease(ctx, fact)
@@ -165,7 +165,7 @@ func (r *GormModelInvocationRepository) ReadProductImagePlanningSettlement(ctx c
 		fact.Outcome != aicapability.InvocationSucceeded || fact.AgentRunID != "" || fact.BusinessTaskID != task ||
 		fact.UserID != actor || fact.MemberID != member || fact.InputHash != inputHash || fact.OutputHash != outputHash ||
 		inputHash == "" || outputHash == "" ||
-		fact.TextEstimate != (aicapability.TextEstimate{}) && (fact.TextEstimate.AllocationVersion != aicapability.ProductImageTrialAllocationV1 || fact.ProviderRequestID == "") {
+		fact.TextEstimate != (aicapability.TextEstimate{}) && (!fact.TextEstimate.AllowsInvocation(fact) || fact.ProviderRequestID == "") {
 		return 0, orgresource.ErrInvalidOwnerProof
 	}
 	points, noDispatch, err := modelPointTerminal(fact)
@@ -179,7 +179,13 @@ func (r *GormModelInvocationRepository) ReadProductImagePlanningSettlement(ctx c
 		*view.SettlementOperationID != finalID || view.SettledAt == nil || view.SettledAt.IsZero() {
 		return 0, orgresource.ErrInvalidOwnerProof
 	}
-	return points, r.confirmModelPointFinalization(ctx, fact, string(orgresource.ReservationCommitted), points)
+	if err := r.confirmModelPointFinalization(ctx, fact, string(orgresource.ReservationCommitted), points); err != nil {
+		return 0, err
+	}
+	if fact.TextEstimate != (aicapability.TextEstimate{}) {
+		points = min(points, fact.TextEstimate.CustomerMicropoints)
+	}
+	return points, nil
 }
 
 // ConfirmWorkbenchIntentEstimateSettlement reads the original Resource receipt.

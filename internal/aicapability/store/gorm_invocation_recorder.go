@@ -476,7 +476,7 @@ func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool
 			(record.OfficialTariff.IsReferenceEstimate() || record.ModelID == aicapability.SingleImageMiniModel &&
 				record.OfficialTariff.Channel == "openai-direct" && record.OfficialTariff.UsageVersion == "openai-text-v1")
 	case aicapability.OperationProductImagePlanning:
-		if record.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 {
+		if record.TextEstimate != (aicapability.TextEstimate{}) {
 			return record.BillingMode == aicapability.ModelPlatformPoints && record.Capability == aicapability.CapabilityProductImageAnalysis &&
 				record.OfficialTariff.IsReferenceEstimate() && record.OfficialTariff.MatchesWireModel(record.ModelID) &&
 				record.TextEstimate.AllowsInvocation(record)

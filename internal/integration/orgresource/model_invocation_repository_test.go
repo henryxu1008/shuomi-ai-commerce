@@ -676,3 +676,99 @@ func TestGRSaiImageTrialUsesOriginalResourceAndCapsKnownOverage(t *testing.T) {
 		})
 	}
 }
+
+func TestGRSaiVisionRiskIsIndependentOfText(t *testing.T) {
+	db, _, _, _, fact := modelPointFixture(t, aicapability.OperationProductContentDecision)
+	fact = estimatedModelInvocationFixture(t, db, fact, 86_400)
+	textEstimate := fact.TextEstimate
+	now := fact.StartedAt
+	var textControl modelTextRiskControlRow
+	require.NoError(t, db.Where("id = ?", modelTextRiskControlID).Take(&textControl).Error)
+
+	visionControl := textControl
+	visionControl.ID = aicapability.GRSaiPublicProductImageRiskScope
+	visionControl.Scope = aicapability.GRSaiPublicProductImageRiskScope
+	require.NoError(t, db.Create(&visionControl).Error)
+	visionEstimate := textEstimate
+	visionEstimate.AllocationVersion = aicapability.GRSaiPublicProductImageAllocationV1
+	visionEstimate.Capacity.EstimatePolicy.Scope = visionControl.Scope
+
+	textHold := modelTextRiskHoldRow{
+		OrganizationID: "first", ReservationID: "text", DispatchFingerprint: "text-proof",
+		PolicyVersion: textControl.PolicyVersion, Scope: textControl.Scope, HoldMicropoints: textControl.HoldMicropoints,
+	}
+	require.NoError(t, db.Create(&textHold).Error)
+	require.ErrorIs(t, textControl.mayHold(db, textEstimate, now), orgresource.ErrOwnerNotReservable)
+	require.NoError(t, visionControl.mayHold(db, visionEstimate, now))
+
+	require.NoError(t, db.Model(&textHold).Updates(map[string]any{
+		"closed_at": now, "platform_micropoints": textControl.PlatformLimit,
+	}).Error)
+	require.ErrorIs(t, textControl.mayHold(db, textEstimate, now), orgresource.ErrOwnerNotReservable)
+	require.NoError(t, visionControl.mayHold(db, visionEstimate, now))
+
+	require.NoError(t, db.Model(&textHold).Update("platform_micropoints", 0).Error)
+	visionHold := modelTextRiskHoldRow{
+		OrganizationID: "second", ReservationID: "vision", DispatchFingerprint: "vision-proof",
+		PolicyVersion: "prior-vision-policy", Scope: visionControl.Scope, HoldMicropoints: visionControl.HoldMicropoints,
+	}
+	require.NoError(t, db.Create(&visionHold).Error)
+	require.NoError(t, textControl.mayHold(db, textEstimate, now))
+	require.ErrorIs(t, visionControl.mayHold(db, visionEstimate, now), orgresource.ErrOwnerNotReservable)
+
+	require.NoError(t, db.Model(&visionHold).Updates(map[string]any{
+		"closed_at": now, "platform_micropoints": visionControl.PlatformLimit,
+	}).Error)
+	require.NoError(t, textControl.mayHold(db, textEstimate, now))
+	require.ErrorIs(t, visionControl.mayHold(db, visionEstimate, now), orgresource.ErrOwnerNotReservable)
+}
+
+func TestGRSaiPublicVisionUsesOriginalTaskSettlement(t *testing.T) {
+	db, recorder, repo, _, fact := modelPointFixture(t, aicapability.OperationProductImagePlanning)
+	fact = estimatedModelInvocationFixture(t, db, fact, 86_400)
+	fact.ProviderID, fact.ModelID = "grsai", aicapability.GRSaiProductVisionModel
+	fact.PromptKey, fact.PromptVersion = aicapability.ProductImageEvidenceSchemaVersion, aicapability.GRSaiPublicProductImagePromptVersion
+	fact.OfficialTariff.Model, fact.OfficialTariff.Channel = fact.ModelID, aicapability.GRSaiPublicProductImagePriceChannel
+	fact.TextEstimate.AllocationVersion = aicapability.GRSaiPublicProductImageAllocationV1
+	fact.TextEstimate.Capacity.Version = aicapability.GRSaiPublicProductImageAllocationV1
+	fact.TextEstimate.Capacity.EstimatePolicy.Scope = aicapability.GRSaiPublicProductImageRiskScope
+	ctx := t.Context()
+	claim, err := recorder.ClaimInvocation(ctx, fact)
+	require.NoError(t, err)
+	require.True(t, claim)
+
+	reserve := func() error {
+		return recorder.ReserveAIInvocationUsage(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, fact.TextEstimate.ReservedInput+fact.TextEstimate.OutputLimit, fact.StartedAt)
+	}
+	require.ErrorIs(t, reserve(), orgresource.ErrOwnerNotReservable)
+	policy := fact.TextEstimate.Capacity.EstimatePolicy
+	require.NoError(t, db.Create(&modelTextRiskControlRow{
+		ID: policy.Scope, Scope: policy.Scope, PolicyVersion: policy.Version, HoldMicropoints: policy.HoldMicropoints,
+		PlatformLimit: 20_000_000, ScopeLimit: 20_000_000, WindowSeconds: 86_400, Enabled: true,
+	}).Error)
+	require.NoError(t, reserve())
+	require.NoError(t, repo.AuthorizeEstimatedTextSend(ctx, fact))
+
+	read := func(task string) (int64, error) {
+		return repo.ReadProductImagePlanningSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID,
+			task, fact.InvocationID, fact.InputHash, fact.OutputHash)
+	}
+	_, err = read(fact.BusinessTaskID)
+	require.ErrorIs(t, err, orgresource.ErrInvalidOwnerProof)
+
+	fact.Outcome, fact.UsageKnown, fact.EstimatedCostKnown = aicapability.InvocationSucceeded, true, true
+	fact.FinishedAt, fact.ProviderRequestID, fact.OutputHash = fact.StartedAt.Add(time.Second), "vendor-receipt", "output"
+	fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = 9, 2, 11
+	fact.BillableUsage = &aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true, InputText: 9, OutputText: 2}
+	require.NoError(t, recorder.RecordInvocation(ctx, fact))
+	require.NoError(t, recorder.RecordInvocation(ctx, fact))
+	settled, err := read(fact.BusinessTaskID)
+	require.NoError(t, err)
+	require.Equal(t, fact.TextEstimate.CustomerMicropoints, settled)
+	_, err = read("another-task")
+	require.ErrorIs(t, err, orgresource.ErrInvalidOwnerProof)
+	var hold modelTextRiskHoldRow
+	require.NoError(t, db.Take(&hold).Error)
+	require.EqualValues(t, 1_000_000, hold.PlatformMicropoints)
+	require.NotNil(t, hold.ClosedAt)
+}
