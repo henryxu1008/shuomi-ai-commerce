@@ -6,6 +6,14 @@
 
 以下 §1.1–1.2 及正文保留 2026-08-31 以来各阶段的冻结合同与原适用条件，其中待实现、旧 Phase 前置及 C2-2/C3-2 候选状态均为对应时点。#134 最终工程验收已包含后续获准的 C2-2 与 C3-2，具体实现/验收边界查原领域合同与 Issue，不将早期候选写成当前缺口，也不推断真实模型质量、部署或平台发布已通过。原历史见[固定版本](https://github.com/henryxu1008/shuomi-ai-commerce/blob/084d9fc432b3472c467a772acebe0c904da8332c/docs/architecture/commerce-tool-foundation.md)。
 
+### 当前使用边界（2026-12-11）
+
+- 领域服务是业务能力的唯一实现。明确的确定性请求可沿原获准应用/领域入口直接执行，不为了统一 Chat 将每个 API、字段、页面操作或固定工作流强制注册为模型 Tool。确需模型动态选择时，才暴露已经准入的准确 ToolRef；模型不直接获得 DB、平台 SDK、授权、计费或业务状态决定权。
+- 原 [#128](https://github.com/henryxu1008/shuomi-ai-commerce/issues/128)、#133、#134 工程范围已关闭。复用 [Registry.Bind / BoundToolSet.Invoke](../../internal/commercetool/registry.go) 的精确版本、allowlist、Schema、实时身份/权限、风险和审计，不重复建设通用 Tool 基础。当前源码仍拒绝 write/publish Tool；原直接业务确认入口与 Tool 风险准入是不同边界，不借前者授权后者。
+- [ADK 接线](../../internal/integration/agent/eino/adk.go) 当前用已绑定 ToolRef 的别名桥接受治理 Action，固定预读与 single-call 模式可不开放动态工具；这不等于供应商已支持原生任意 tool calling。只在实际消费者需要时，沿 #1795 核对原生能力、接线和退役证据，不重复实现调度、Registry 或通用参数 DSL。
+- [Skill](domains/ai/skill-capability.md) 是有版本的可复用方法材料，不等于 Tool、Agent、运行权限或模型资格。不同商品、语言、客户风格或 Skill 版本不应产生重复业务 Tool；用户编写的内容不能注册 Tool。现 [scriptcompute](../../internal/product/contentagent/scriptcompute/tool.go) 使用同一 Registry 实现的请求内固定绑定，限定准确标题候选、脚本及摘要，不是第二套 Registry 平台或逐脚本注册。保留原沙箱、调用身份、原运行/回执和安全边界。
+- 有计量的模型提案继续走 AI Capability 及领域审核（见 §1.1），不能包装为 unmetered compute；写入、发布、结果未知继续由原领域执行 owner 处理。新真实工具能力仅在出现具体业务缺口、现有入口无法满足时提出，按适用设计准入；不为完成工具数量、框架覆盖率或全量 Skill 支持阻塞 [#1859](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1859) 当前业务交付。
+
 ### 1.1 C1 文本提案的当前产品决定（2026-11-02）
 
 用户已接受 [#134 路径 A](https://github.com/henryxu1008/shuomi-ai-commerce/issues/134#issuecomment-6572790358)：
