@@ -88,10 +88,22 @@ func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.R
 		}
 		return r.platform.QualifyProjectPlanPilot(ctx, plan.Scope, plan.RequirementDigest)
 	}
+	if confirmed, ok := ctx.Value(confirmedChatSellingPointsKey{}).(confirmedChatSellingPointsRoute); ok {
+		if key.OrganizationID != confirmed.identity.OrganizationID || key.Operation != aicapability.OperationProductContentDecision ||
+			aicapability.WorkbenchDirectEvidenceDigest(confirmed.version) == "" || r.platform == nil {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		base, err := r.current.ReadPolicy(ctx, key)
+		if err != nil {
+			return governed.RoutePolicy{}, err
+		}
+		return r.platform.QualifyConfirmedChatSellingPoints(ctx, key.OrganizationID, base)
+	}
 	scope, pilot := ctx.Value(descriptionPilotScopeKey{}).(qualified.BailianDescriptionPilotScope)
 	if !pilot {
 		policy, err := r.current.ReadPolicy(ctx, key)
-		if err == nil && governed.IsBailianPilotPolicy(policy.Profile.AdapterPolicyVersion) {
+		if err == nil && (governed.IsBailianPilotPolicy(policy.Profile.AdapterPolicyVersion) ||
+			policy.Profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy) {
 			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 		}
 		return policy, err

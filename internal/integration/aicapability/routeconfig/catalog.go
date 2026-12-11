@@ -99,6 +99,7 @@ func NewCatalog(defs []Definition) (*Catalog, error) {
 			if governed.IsBailianPilotPolicy(p.Profile.AdapterPolicyVersion) || p.Profile.AdapterPolicyVersion == governed.BailianShortBusinessPolicy ||
 				aicapability.IsBailianOrdinaryProjectPlanPolicy(p.Profile.AdapterPolicyVersion) ||
 				p.Profile.AdapterPolicyVersion == aicapability.BailianSkillAuthoringJSONPolicy ||
+				p.Profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy ||
 				!governed.ValidRouteShape(p.ShapeProfile(), aicapability.Operation(def.Scope.Capability)) || def.MaximumCostMicros <= 0 {
 				return nil, d.ErrInvalid
 			}

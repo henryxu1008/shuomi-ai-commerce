@@ -48,8 +48,15 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 			return nil, &aiworkbench.MessageNotAcceptedError{Cause: err}
 		}
 	}
+	confirmedChat := evidenceVersion != "" && selection.SellingPointsOnly()
+	if confirmedChat {
+		ctx = withConfirmedChatSellingPoints(ctx, actor, binding, evidenceVersion)
+	}
 	profile, capacity, err := a.directContentRoute(ctx, actor.OrganizationID)
 	if err != nil {
+		if confirmedChat {
+			return nil, &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProposalStale}
+		}
 		return nil, err
 	}
 	limits, err := directContentGenerationLimits(a.config.Limits, a.config.Limits)
@@ -59,6 +66,10 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	const goal = "按已选字段和语言为商品生成待审核的内容。"
 	workContext := scope.ProductTaskInput([]aiworkbench.Message{{Author: aiworkbench.AuthorUser, Content: input.Content}})
 	workContext.DirectContentSelection = &selection
+	if confirmedChat {
+		workContext.ConfirmedSellingPointEvidence = &a.config.ConfirmedSellingPointScope.Evidence
+		workContext.ConfirmedTrialAttributes = a.config.ConfirmedSellingPointScope.Attributes
+	}
 	model := aicapability.TextProfileSnapshot{Profile: profile, Capacity: capacity, AllocationVersion: aicapability.QualifiedTextAllocationV1}
 	var confirmation *qualified.BailianContentVerificationConfirmation
 	if key, ok := ctx.Value(contentVerificationMessageKey{}).(string); ok {

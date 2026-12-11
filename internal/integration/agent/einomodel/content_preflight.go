@@ -3,6 +3,8 @@ package einomodel
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -24,7 +26,8 @@ type boundedContentEvidence struct {
 
 func boundedContentPrompt(profile aicapability.ModelProfile, in agent.ModelInput, evidence []boundedContentEvidence, remaining int, workContext any, tools []commercetool.ToolRef, knowledge *k.ContextBundle, method *skill.Package) ([]byte, error) {
 	var confirmed []contentagent.SellingPointFact
-	if profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
+	confirmedChat := profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy
+	if confirmedChat || profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
 		if len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() {
 			return nil, agent.ErrUnavailable
 		}
@@ -42,6 +45,28 @@ func boundedContentPrompt(profile aicapability.ModelProfile, in agent.ModelInput
 		}
 		if err != nil {
 			return nil, err
+		}
+		if confirmedChat {
+			sources, err := contentagent.CanonicalSellingPointSources(evidence[0].Output, in.Binding)
+			if err != nil {
+				return nil, err
+			}
+			type source struct {
+				Detail string `json:"detail"`
+			}
+			type snapshot struct {
+				Sources []source `json:"sources"`
+			}
+			entries := make([]source, 0, len(sources))
+			for _, detail := range slices.Sorted(maps.Keys(sources)) {
+				entries = append(entries, source{Detail: detail})
+			}
+			copyEvidence, err = json.Marshal(struct {
+				Snapshot snapshot `json:"snapshot"`
+			}{snapshot{Sources: entries}})
+			if err != nil {
+				return nil, err
+			}
 		}
 		evidence = []boundedContentEvidence{{Tool: evidence[0].Tool, Output: copyEvidence}}
 	}
@@ -93,7 +118,11 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 		if !agentconfig.ContentSellingPointFactsProfile(profile) || selection.SellingPointsCount <= 0 {
 			return "", agent.ErrInvalid
 		}
-		return confirmedSellingPointFactInstructions + "\n" + buyerCopyEvidenceInstructions + "\nOutputContract=" + string(contract), nil
+		instructions := confirmedSellingPointFactInstructions
+		if profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
+			instructions += "\nUse only the approved fact paired with each selling point. Source IDs are for attribution only. Omit internal identifiers, batch details, and test labels from buyer-facing text."
+		}
+		return instructions + "\n" + buyerCopyEvidenceInstructions + "\nOutputContract=" + string(contract), nil
 	}
 	if selection.SellingPointsCount != 0 {
 		system += " Use ContentSelection.sellingPointsCount as the exact number of selling points. Return the existing Candidate field with that exact number of items."

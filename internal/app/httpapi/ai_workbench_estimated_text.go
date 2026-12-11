@@ -162,7 +162,7 @@ func (a *aiWorkbenchApplication) readPlanningBudget(ctx context.Context, owner a
 		if aicapability.WorkbenchDirectEvidenceDigest(model.Version) != "" {
 			version = model.Version
 		}
-		return command, aicapability.TextProfileSnapshot{Version: version}, nil
+		return command, aicapability.TextProfileSnapshot{Version: version, Profile: model.Profile}, nil
 	}
 	planned, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
 	if err != nil {
@@ -322,9 +322,16 @@ func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner
 		businessScope := command.FrozenScope.Scope
 		if businessScope.Kind == "general" && !businessScope.TrialQuoteOnly {
 			identity := agent.ExecutionIdentity{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID, MemberID: command.MemberID}
-			if _, err := a.agent.checkConfirmedSellingPointEvidence(ctx, identity, request.Binding, request.ContentSelection, request.BudgetVersion, false); err != nil {
+			version, err := a.agent.checkConfirmedSellingPointEvidence(ctx, identity, request.Binding, request.ContentSelection, request.BudgetVersion, false)
+			if err != nil {
 				return err
 			}
+			if (version != "" && request.ContentSelection.SellingPointsOnly()) !=
+				(planned.Profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy) {
+				return aiworkbench.ErrProposalStale
+			}
+		} else if planned.Profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
+			return aiworkbench.ErrProposalStale
 		}
 		return nil
 	}

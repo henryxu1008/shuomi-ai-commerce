@@ -254,7 +254,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	projectSellingPoints := sellingPointsPolicy != "" || sharedSellingPoints
 	boundedBailian := m.content && agentconfig.IsBailianContentPrompt(in.PromptVersion)
 	bailianPolicy := governed.BailianResponsesPolicy
-	if boundedBailian && directContent && estimated && governed.IsBailianContentVerificationPolicy(p.profile.AdapterPolicyVersion) {
+	if boundedBailian && directContent && estimated &&
+		(governed.IsBailianContentVerificationPolicy(p.profile.AdapterPolicyVersion) ||
+			p.profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy) {
 		bailianPolicy = p.profile.AdapterPolicyVersion
 	}
 	if projectSellingPoints {
@@ -437,7 +439,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		if (estimated || directContent) && (len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() || remaining != 1 || in.UserFeedback != "" || in.Validation != nil) {
 			return p, agent.ErrUnavailable
 		}
-		if p.profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
+		if p.profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy || p.profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
 			if len(evidence) != 1 || evidence[0].Tool != contentagent.CanonicalEvidenceTool() {
 				return p, agent.ErrUnavailable
 			}
@@ -467,7 +469,11 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		system += "\nFor already-approved image facts or non-executing image guidance, use product.image.analyze@v1.0.0 within the existing frozen budget. Unknown dimensions are unknown, not invalid. Image roles, sizes and positions are not evidence of product content or text attributes. Guidance cannot prepare, generate, save or approve images; actual actions stay at their original entry. Do not add model calls, spend or image actions to the title Candidate. If required facts remain unread or the budget cannot cover them, interrupt with specific unresolved facts."
 	}
 	if factBackedSellingPoints {
-		p.sellingPointFacts, err = sellingPointFactSources(prompt)
+		if p.profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
+			p.sellingPointFacts, err = confirmedSellingPointSources(prompt)
+		} else {
+			p.sellingPointFacts, err = sellingPointFactSources(prompt)
+		}
 		if err != nil {
 			return p, err
 		}
@@ -773,7 +779,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 			reportActionOutputFailure(p.ctx, in.InvocationID, raw, decodeErr)
 			return decodeErr
 		}
-		if p.profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
+		if p.profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy || p.profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy {
 			if err := validateBuyerCopyAction(in.ContentSelection, action, p.buyerCopySources); err != nil {
 				return reject(err.Code, err.Field)
 			}

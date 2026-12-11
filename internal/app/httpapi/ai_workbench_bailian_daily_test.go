@@ -341,6 +341,22 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			Text                json.RawMessage
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
+		if strings.Contains(t.Name(), "/normal-confirmed-v9") && strings.Contains(wire.Input, directContentFixtureMessage) {
+			require.Equal(t, "none", wire.Reasoning.Effort)
+			require.GreaterOrEqual(t, wire.MaxOutput, 16)
+			require.LessOrEqual(t, wire.MaxOutput, 260)
+			require.Empty(t, wire.Text)
+			for _, forbidden := range []string{"SUPPLY-1292", "Synthetic Example", "合成试用", "合成测试", "示例批次", "SYNTHETIC-1292", "不代表真实库存"} {
+				require.NotContains(t, wire.Input, forbidden)
+			}
+			calls.Add(1)
+			if strings.HasSuffix(t.Name(), "-unknown") {
+				return nil, io.ErrUnexpectedEOF
+			}
+			answer := confirmedChatV9FixtureResponse(t, wire.Input)
+			result := fmt.Sprintf(`{"id":"daily-confirmed-chat","model":"qwen4-max","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":180,"output_tokens":45,"total_tokens":225,"output_tokens_details":{"reasoning_tokens":0}}}`, answer)
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(result))}, nil
+		}
 		strictFixtureRequest := strictShared && (strings.Contains(wire.Input, "Draft the saved garment description.") ||
 			strings.Contains(wire.Input, "Draft the saved garment title."))
 		if strictFixtureRequest && len(wire.Text) != 0 {
