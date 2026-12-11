@@ -1,5 +1,5 @@
 import {z} from "zod";
-import {collectionID, collectionVersion} from "./product-collection";
+import {adoptedProductTitleSchema, collectionID, collectionVersion} from "./product-collection";
 import {shopifyChannelConfirmation, shopifyChannelResult} from "./shopify-channel";
 import {publicationSchema, shopifyTargetInputSchema, transferInputSchema} from "./supply-chain";
 import {uploadPlanContinueIntentSchema, uploadPlanInputSchema} from "./upload-plan";
@@ -28,7 +28,7 @@ const selectedProduct = z.strictObject({
   productKey: z.string().min(1).max(128),
   boundVersion: collectionVersion,
   currentVersion: collectionVersion.optional(),
-  title: z.string().min(1).max(2000).optional(),
+  title: adoptedProductTitleSchema.min(1).optional(),
 });
 
 export const messageListingView = z.discriminatedUnion("bound", [

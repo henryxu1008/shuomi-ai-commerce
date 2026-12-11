@@ -173,11 +173,17 @@ it("uses each message's saved receipt on reopen without issuing another publicat
     .toEqual([["GET",path(first)],["GET",path(second)],["GET",path(second)]]);
 });
 
-it("accepts the selected product on every response that returns the listing view",()=>{
-  const view={...selection,selectedProduct:firstProduct};
+it("accepts titles at the Review adoption byte limit on every listing view response",()=>{
+  const adoptedTitle="款".repeat(1000)+"x".repeat(1096);
+  const overLimit="款".repeat(1366);
+  const selectedProduct={...firstProduct,title:adoptedTitle};
+  const view={...selection,selectedProduct};
   for (const route of ["message-listing-read","message-listing-bind","message-listing-action","message-listing-continue","message-listing-recovery-confirm"] as const) {
-    expect(parseAIWorkbenchResponse(route,200,view)).toEqual(view);
-    expect(parseAIWorkbenchResponse(route,200,{...view,selectedProduct:{...firstProduct,boundVersion:7}})).toBeNull();
+    const parsed=parseAIWorkbenchResponse(route,200,view);
+    expect(parsed).not.toBeNull();
+    expect(parsed).toEqual(view);
+    expect(parseAIWorkbenchResponse(route,200,{...view,selectedProduct:{...selectedProduct,title:overLimit}})).toBeNull();
+    expect(parseAIWorkbenchResponse(route,200,{...view,selectedProduct:{...selectedProduct,boundVersion:7}})).toBeNull();
   }
 });
 
