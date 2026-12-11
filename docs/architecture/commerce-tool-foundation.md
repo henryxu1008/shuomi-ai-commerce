@@ -16,7 +16,7 @@
 
 ### 原生 Tool Calling 首切片 · 设计候选（#1795 / #1781）
 
-**Independent Architecture · NOT_IMPLEMENTATION_READY（待独立复核及真实受治理业务证据）。** 用户要求优先复用 Eino 原生能力，不把自定义 Action JSON 工具选择协议长期维护为通用运行机制。本段是拟议的有界替换设计，不修改上文已准入的工具、模式、调用权限或现行冻结任务。基线 [`936cde6f`](https://github.com/henryxu1008/shuomi-ai-commerce/tree/936cde6fb51e6144d61bcf33296666a7ba4d7cce)，固定 Eino v0.9.21；原 #1795 Writer 与 #1781 模型协议 Writer 协调唯一共享文件归属。
+**Independent Architecture · IMPLEMENTATION_READY（隔离普通 Chat 首切片）。** 第二轮独立复核固定设计提交 ce18a545f3b86f41cee26e01d75e4a58fca8ce37。真实受治理业务验收仍待完成。 用户要求优先复用 Eino 原生能力，不把自定义 Action JSON 工具选择协议长期维护为通用运行机制。本段是拟议的有界替换设计，不修改上文已准入的工具、模式、调用权限或现行冻结任务。基线 [`936cde6f`](https://github.com/henryxu1008/shuomi-ai-commerce/tree/936cde6fb51e6144d61bcf33296666a7ba4d7cce)，固定 Eino v0.9.21；原 #1795 Writer 与 #1781 模型协议 Writer 协调唯一共享文件归属。
 
 **首个用户结果与范围。** 运营在现有普通商品内容入口为准确已保存商品版本生成待审标题。必要规范商品事实按原授权读取；只有缺少支持目标的来源事实时，由模型原生选择现有 `product.source-evidence.inspect@v2.0.0` 补读，资料充分则直接形成建议，无法支持则明确缺项。原 [contentTextSystem](../../internal/integration/agent/einomodel/content_model.go) 已明确 canonical 必读、另一个读操作仅在必要时请求；[固定预读装配](../../internal/app/httpapi/product_content_application.go) 与剩余模型决策约束说明不能对全部标题一刀切开放动态工具。候选仅选择已允许补读、具有账户消费授权与可用余额的普通内容请求，先确认具体正常入口、模型能力及来源读权限；直接单次标题、卖点/描述专项及已禁止动态工具的路径不改变。市场研究和选品当前各仅一个必读工具（[Research](../../internal/integration/agent/einomodel/research_model.go)、[Selection](../../internal/integration/agent/einomodel/selection_model.go)），不人为增加模型选择来验证工具调用，不把其优化设为本批前置。
 
