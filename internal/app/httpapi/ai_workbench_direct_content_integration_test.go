@@ -821,35 +821,59 @@ func checkRetiredContentQuote(t *testing.T, ctx context.Context, db *gorm.DB, ap
 	path := workbenchChatBase + "/" + chat.Conversation.ID
 	selected.Parameters = quote.Selection.WithoutExecutionConstraints()
 	count := quote.Selection.SellingPointsCount
-	input := workbenchMessageBody{Content: quote.Message, TaskSelection: &selected,
-		RequestedSellingPointsCount: &count, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}.input()
+	input := workbenchMessageBody{Content: quote.Message, TaskSelection: &selected, RequestedSellingPointsCount: &count}.input()
+	require.NoError(t, quote.Validate())
+	platform := app.agent.config.PlatformChannels
+	platform.IndependentContentQuote = quote
+	base, capacity, err := app.agent.directContentRoute(ctx, scope.OrganizationID)
+	require.NoError(t, err)
+	legacy, err := platform.PreviewIndependentBailianContent(ctx, base, capacity)
+	require.NoError(t, err)
 
-	// Create the historical command and frozen scope together through the
-	// existing persistence owner. The public entry can no longer seed it.
+	// Seed the original scoped proposal, including the archived provider
+	// profile and computed allowance, through the existing persistence owner.
 	marked := *chat.Conversation.BusinessScope
 	marked.TrialQuoteOnly = true
 	require.EqualValues(t, 1, db.Exec(`UPDATE ai_workbench.conversations
 		SET business_scope = business_scope || '{"trialQuoteOnly":true}'::jsonb WHERE id = ?`, chat.Conversation.ID).RowsAffected)
 	prepare, err := app.plan.admission(ctx, scope, input, chat.Conversation.ID, &marked)
 	require.NoError(t, err)
-	command, _, err := app.store.AppendUser(ctx, scope, chat.Conversation.ID, quote.MessageKey, input, prepare)
+	identity := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: quote.MemberID}
+	binding := agent.Binding{ContextKind: "own_product", ContextID: quote.ItemID, ProductKey: quote.ProductKey,
+		CatalogVersion: quote.ProductVersion, PublicationID: quote.PublicationID, TargetPlatform: "product"}
+	seed := func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
+		prepared, err := prepare(history, invocationID)
+		require.NoError(t, err)
+		work := prepared.FrozenScope.ProductTaskInput(history)
+		work.DirectContentSelection = &quote.Selection
+		proposal := prepared.DirectContent.Proposal
+		estimate, budget, _, err := app.agent.estimateContentDecision(ctx, identity, binding, quote.Selection, proposal.GoalSummary, work, legacy, proposal.ExecutionLimits)
+		require.NoError(t, err)
+		legacy.Version = aicapability.AuthorizedTextBudgetVersion
+		legacy.AllocationVersion = aicapability.QualifiedTextAllocationV1
+		legacy.FrozenExecutionBudget, legacy.EstimateApproval = budget, estimate.ApprovalDigest
+		legacy.EstimatedMicropoints, legacy.MaximumMicropoints = estimate.Estimate.EstimatedMicropoints, estimate.Estimate.CustomerMicropoints
+		proposal.ExecutionModelProfile, err = legacy.Encode()
+		return prepared, err
+	}
+	command, _, err := app.store.AppendUser(ctx, scope, chat.Conversation.ID, quote.MessageKey, input, seed)
 	require.NoError(t, err)
 	proposal, err := app.store.GetProposal(ctx, scope, command.ProposalID)
 	require.NoError(t, err)
 	model, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
 	require.NoError(t, err)
+	require.Equal(t, governed.BailianBuyerCopyVerificationPolicy, model.Profile.AdapterPolicyVersion)
 	grant := &qualified.BailianIndependentContentConfirmation{
 		ConversationID: chat.Conversation.ID, ProposalID: proposal.ID, ProposalDigest: proposal.Digest,
 		ApprovalDigest: model.EstimateApproval, MaximumMicropoints: model.MaximumMicropoints, ConfirmationKey: uuid.NewString(),
 	}
-	require.NoError(t, quote.Validate())
 	require.NoError(t, grant.Validate(quote))
-	app.agent.config.PlatformChannels.IndependentContentQuote = quote
-	app.agent.config.PlatformChannels.IndependentContentConfirmation = grant
+	platform.IndependentContentConfirmation = grant
 
 	page := request("GET", path, "", "", http.StatusOK)
 	require.Contains(t, string(page), proposal.ID)
 	require.Contains(t, string(page), `"contentVerificationConfirmationOnly":true`)
+	require.Contains(t, string(page), `"contentVerificationState":"quote_only"`)
 	require.NotContains(t, string(page), grant.ConfirmationKey)
 	for _, route := range []string{"/turns", "/store-overview", "/intent", "/messages"} {
 		request("POST", path+route, uuid.NewString(), `{"content":"hello"}`, http.StatusConflict)
@@ -863,8 +887,24 @@ func checkRetiredContentQuote(t *testing.T, ctx context.Context, db *gorm.DB, ap
 
 	// Simulate an existing acknowledged Task and verify the original read
 	// path remains usable without passing through the retired confirmation.
-	prepared, err := app.service.Execute.Prepare(ctx, proposal, grant.ConfirmationKey)
+	config, err := app.agent.configuration.Prepare(ctx, agentconfig.StartCommand{
+		Scope: agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, MemberID: quote.MemberID,
+		ExpectedModeRevision: proposal.ObservedModeRevision, AgentID: proposal.AgentID, AgentVersion: proposal.AgentVersion,
+		ExecutionModelProfile: model.Profile, DynamicTextCapacity: model.Capacity,
+		TextAllocationVersion: model.AllocationVersion, FrozenTextBudget: model.FrozenExecutionBudget,
+		Request: agent.Request{Key: grant.ConfirmationKey, Binding: binding, GoalSummary: proposal.GoalSummary,
+			PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: model.Profile.PromptVersion,
+			ContentSelection: proposal.ContentSelection, Limits: proposal.ExecutionLimits, ManualReviewOnly: true,
+			WorkbenchContextRef: proposal.WorkbenchContextRef, BudgetVersion: aicapability.WorkbenchDirectContentBudgetVersion,
+			EstimatedTextApproval: model.EstimateApproval},
+	})
 	require.NoError(t, err)
+	historicalRequest := config.Request
+	historicalRequest.ConfigurationSnapshotRef = agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: config.ID, Digest: config.Digest}
+	frozen, err := json.Marshal(historicalRequest)
+	require.NoError(t, err)
+	prepared := aiworkbench.PreparedTask{ProposalDigest: proposal.Digest, ConfigurationSnapshotRef: historicalRequest.ConfigurationSnapshotRef,
+		ExecutionRequest: frozen}
 	historical, _, err := app.store.Confirm(ctx, scope, chat.Conversation.ID, proposal.ID, grant.ConfirmationKey, prepared)
 	require.NoError(t, err)
 	var reopened struct{ Task workbenchTaskView }
