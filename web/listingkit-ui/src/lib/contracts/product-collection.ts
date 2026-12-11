@@ -111,8 +111,8 @@ export type OwnVersionDetail=z.infer<typeof collectionOwnVersionSchema>;
 export const adoptedSheinPreviewSchema = z.strictObject({
   itemId: collectionID,
   version,
-  title: bytes(2000),
-  sellingPoints: z.array(bytes(8192)).max(256),
+  title: bytes(4096),
+  sellingPoints: z.array(bytes(8192)),
   skus: z.array(z.strictObject({label: bytes(200).optional(), packaging: skuPackagingSchema.optional()})).max(256),
 });
 export type AdoptedSheinPreview = z.infer<typeof adoptedSheinPreviewSchema>;

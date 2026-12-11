@@ -72,7 +72,8 @@ func Routes(service Service, bind func(context.Context, string) (context.Context
 			var value any
 			switch spec.action {
 			case "history", "history-detail", "adopted-shein-preview":
-				if c.Request.ContentLength != 0 || len(c.Request.TransferEncoding) != 0 || len(c.Request.Header.Values("Idempotency-Key")) != 0 || len(c.Request.Header.Values("Content-Encoding")) != 0 {
+				hasEncoding := c.GetHeader("Content-Encoding") != "" || spec.action == "adopted-shein-preview" && len(c.Request.Header.Values("Content-Encoding")) != 0
+				if c.Request.ContentLength != 0 || len(c.Request.TransferEncoding) != 0 || len(c.Request.Header.Values("Idempotency-Key")) != 0 || hasEncoding {
 					httproute.RejectUnreadRequestBody(c)
 					writeError(c, collection.ErrInvalid)
 					return
@@ -86,7 +87,7 @@ func Routes(service Service, bind func(context.Context, string) (context.Context
 					value, err = service.ListOwnHistory(ctx, c.Param("item_id"), before, limit)
 				} else {
 					version, e := collection.ParseHistoryVersion(c.Param("version"))
-					if e != nil || c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery {
+					if e != nil || c.Request.URL.RawQuery != "" || spec.action == "adopted-shein-preview" && c.Request.URL.ForceQuery {
 						writeError(c, collection.ErrInvalid)
 						return
 					}

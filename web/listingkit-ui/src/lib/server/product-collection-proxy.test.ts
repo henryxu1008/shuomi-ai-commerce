@@ -69,6 +69,10 @@ describe("private product collection proxy", () => {
     const accepted = await buildWorkbenchBrowserResponse(Response.json(preview), mapped.responseContract, mapped.expectedStoreId);
     expect(accepted.status).toBe(200);
     expect(await accepted.json()).toEqual(preview);
+    const adoptedCopy = {...preview, title: "a".repeat(4096), sellingPoints: Array.from({length: 300}, (_, i) => `Point ${i}`)};
+    const full = await buildWorkbenchBrowserResponse(Response.json(adoptedCopy), mapped.responseContract, mapped.expectedStoreId);
+    expect(full.status).toBe(200);
+    expect(await full.json()).toEqual(adoptedCopy);
     for (const wrong of [{...preview, version: "8"}, {...preview, publicationId: id}, {...preview, skus: [{packaging:{lengthCm:0}}]}]) {
       const rejected = await buildWorkbenchBrowserResponse(Response.json(wrong), mapped.responseContract, mapped.expectedStoreId);
       expect(rejected.status).toBe(502);
