@@ -34,6 +34,7 @@ const errors: Record<string,string> = {
   IMAGE_DELIVERY_SIZE: "处理后文件超过单张大小限制，请调整选择。",
   IMAGE_DELIVERY_PREVIEW_CHANGED: "原素材或预览已变化，请重新预览。",
   IMAGE_DELIVERY_BATCH_DISABLED: "自选图片暂时无法确认，可以使用三图模板。",
+  IMAGE_DELIVERY_POINTS_INSUFFICIENT: "可用 AI 点数不足，请补充点数或联系管理员检查成员额度。",
   IMAGE_DELIVERY_NOT_FOUND: "暂未找到这次确认，可沿用原请求再核实。",
   IMAGE_DELIVERY_PENDING: "正在核实保存结果，可继续查询这次请求。",
   IMAGE_DELIVERY_FILE_UNAVAILABLE: "无法读取这次确认的文件，请稍后重试。",
@@ -62,7 +63,6 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const [basis, setBasis] = useState<DeliveryReuseRequest["basis"]>("originals");
   const [requestedCount, setRequestedCount] = useState<number>();
   const [autoFill, setAutoFill] = useState(false);
-  const [maximumPoints, setMaximumPoints] = useState("");
   const [brief, setBrief] = useState("");
   const [autonomous, setAutonomous] = useState<Pick<DeliveryTask, "progress" | "plan" | "needsAttention">>();
   const guided = guidedReuse && (Boolean(spec.batchSpec) || Boolean(initialImageTaskId)) && !manual;
@@ -195,12 +195,13 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const partialReview = requestedCount !== undefined && reviewedCount < requestedCount;
   const deliveredImages = batchReceipt ? `${receipt.manifest.files.length} 张图片` : "三张图片";
 
-  async function previewSelection(body: DeliverySelectionBody, labels: string[], signal: AbortSignal) {
+  async function previewSelection(body: DeliverySelectionBody, labels: string[], signal: AbortSignal, taskId?: string) {
     clearPreview();
     const next: Preview[] = [];
     for (let i = 0; i < body.slots.length; i++) {
       try {
-        const image = await previewDeliveryImage(scope, { ...body, slot: i }, signal);
+        const existingTaskId = body.slots.some(({ material }) => "existingTaskId" in material) ? taskId : undefined;
+        const image = await previewDeliveryImage(scope, { ...body, slot: i, ...(existingTaskId ? { existingTaskId } : {}) }, signal);
         signal.throwIfAborted();
         const url = URL.createObjectURL(image.blob);
         previewURLs.current.push(url);
@@ -249,7 +250,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       setRequestedCount(task.plan.requested);
       setAutonomous({ progress: task.progress, plan: task.plan, needsAttention: task.needsAttention });
       if (task.progress === "ready" || task.progress === "attention" || task.progress === "generating" && task.plan.slots.length > 0) {
-        await previewSelection({ source, spec: deliveryBatchSpec, slots: task.plan.slots }, task.plan.slots.map((_, index) => "第 " + (index + 1) + " 张"), signal);
+        await previewSelection({ source, spec: deliveryBatchSpec, slots: task.plan.slots }, task.plan.slots.map((_, index) => "第 " + (index + 1) + " 张"), signal, task.taskId);
       }
       return;
     }
@@ -287,12 +288,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       setBatchDraft([]);
       if (spec.taskStartSupported) {
         const withAI = autoFill && Boolean(spec.autonomousSupported);
-        const budget = Number(maximumPoints);
-        if (!startIntent && withAI && (!Number.isSafeInteger(budget) || budget <= 0 || budget > 999999999)) {
-          setError("请输入本次任务可使用的 AI 点数上限。");
-          return;
-        }
-        const consent = withAI ? { maximumMicropoints: String(budget * 1000000), ...(brief.trim() ? { brief: brief.trim() } : {}) } : undefined;
+        const consent = withAI ? { useAvailablePoints: true as const, ...(brief.trim() ? { brief: brief.trim() } : {}) } : undefined;
         const intent = startIntent ?? { source, basis: withAI ? "originals" as const : basis, count, taskKey: crypto.randomUUID(), ...(consent ? { consent } : {}) };
         setStartIntent(intent);
         const task = await startDeliveryTask(scope, intent, signal);
@@ -400,13 +396,12 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
                 setBrief("");
               }
             }} disabled={busy || Boolean(startIntent)} />
-            检查原图，仅补缺图
+            {spec.existingFillTrial ? "检查原图，复用已有成图" : "检查原图，仅补缺图"}
           </label>}
           {autoFill && spec.autonomousSupported ? <>
-            <label className="grid max-w-40 gap-1 text-sm">AI 点数上限
-              <Input type="number" min={1} step={1} max={999999999} required value={maximumPoints} onChange={(event) => setMaximumPoints(event.target.value)} disabled={busy || Boolean(startIntent)} />
-            </label>
-            {spec.fixedTrialGoal ? <p className="text-sm">本次试用按已确认的图位整理，缺图时只补一张。</p> : <label className="grid grow gap-1 text-sm">图片要求（选填）
+            {spec.fixedTrialGoal ? <p className="text-sm">{spec.existingFillTrial
+              ? "指定图位缺图时使用这款商品的已有成图。"
+              : "本次试用按已确认的图位整理，缺图时只补一张。"}</p> : <label className="grid grow gap-1 text-sm">图片要求（选填）
               <Input maxLength={500} value={brief} onChange={(event) => setBrief(event.target.value)} disabled={busy || Boolean(startIntent)} />
             </label>}
           </> : <label className="grid gap-1 text-sm">整理哪些图片
@@ -419,7 +414,9 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           <Button type="button" variant="ghost" disabled={busy || Boolean(startIntent)}
             onClick={() => onGeneration([], "whole-set")}>整套重做图片</Button>
           <p className="w-full text-sm text-muted-foreground">{autoFill && spec.autonomousSupported
-            ? "优先使用已确认符合要求的原图。需要判断时才发送本商品原图，判断和补图共用 AI 点数上限，完成后一起审核。"
+            ? spec.existingFillTrial
+              ? "需要检查原图时按实际用量扣点。原图与已有成图一起审核。"
+              : "优先复用符合要求的原图。需要检查或补图时按实际用量扣点，完成后一起审核。"
             : "仅整理当前商品的已有图片，沿用现有画面，不生成图片或扣 AI 点。"}</p>
         </form>}
         {requestedCount !== undefined && !autonomous && !reviewPending && !reviewChanged && <p role="status" className="text-sm">
@@ -465,7 +462,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
             const material = autonomous.plan.slots[index]?.material;
             const original = material && "sourceId" in material
               ? materials.find((item) => "sourceId" in item.material && item.material.sourceId === material.sourceId) : undefined;
-            const label = material && "candidate" in material ? "补图" : "原图";
+            const label = material && "existingTaskId" in material ? "已有成图" : material && "candidate" in material ? "补图" : "原图";
             return <figure key={preview.digest} className="space-y-2 rounded-md border p-3">
               <figcaption className="text-sm font-medium">第 {index + 1} 张 · {label}</figcaption>
               <div className={original ? "grid grid-cols-2 gap-2" : ""}>

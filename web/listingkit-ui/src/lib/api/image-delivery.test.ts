@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
-import { previewDeliveryImage } from "./image-delivery";
+import { previewDeliveryImage, startDeliveryTask } from "./image-delivery";
 import { deliveryFileLimit, type DeliverySlot } from "../contracts/image-delivery";
 
 const scope = { kind: "supply" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
@@ -40,4 +40,18 @@ it.each([
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(data, { headers: responseHeaders })));
   await expect(previewDeliveryImage(scope, body, new AbortController().signal))
     .rejects.toMatchObject({ code: "IMAGE_DELIVERY_FILE_UNAVAILABLE" });
+});
+
+it("accepts a zero-model confirmed originals result from a balance-authorized start", async () => {
+  const taskKey = "22222222-2222-4222-8222-222222222222";
+  const response = {
+    taskId: taskKey, contextId: scope.contextId, source: body.source,
+    plan: { requested: 1, slots: [slot] }, reviewRecorded: false,
+  };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(response), {
+    headers: { "Content-Type": "application/json" },
+  })));
+  await expect(startDeliveryTask(scope, {
+    taskKey, source: body.source, basis: "originals", count: 1, consent: { useAvailablePoints: true },
+  }, new AbortController().signal)).resolves.toEqual(response);
 });

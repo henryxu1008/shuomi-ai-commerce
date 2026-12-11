@@ -105,7 +105,7 @@ func TestGenerationPointsLateReserveCannotOutrunDurableNoGeneration(t *testing.T
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	_, err = owner.RecordGenerationNoEffect(ctx, intent)
+	_, err = owner.RecordGenerationNoEffect(ctx, intent, "")
 	require.NoError(t, err)
 	closed, err := r.FinalizeImageGeneration(ctx, intent.Identity)
 	require.NoError(t, err)
@@ -136,7 +136,7 @@ func TestGenerationPointsConfirmedNoEffectReleasesExistingHoldWithoutBinding(t *
 	require.NoError(t, err)
 	// Simulate the resource ACK/binding being lost, then the V3 recovery CAS
 	// proving this attempt never obtained a dispatch permission.
-	_, err = owner.RecordGenerationNoEffect(ctx, intent)
+	_, err = owner.RecordGenerationNoEffect(ctx, intent, "")
 	require.NoError(t, err)
 	settled, err := r.FinalizeImageGeneration(ctx, intent.Identity)
 	require.NoError(t, err)

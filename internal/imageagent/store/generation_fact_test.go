@@ -63,7 +63,7 @@ func TestGenerationFactGormFencePreservesKnownSuccess(t *testing.T) {
 	_, won, err := repository.BeginGenerationDispatch(context.Background(), intent)
 	require.NoError(t, err)
 	require.False(t, won)
-	_, err = repository.RecordGenerationNoEffect(context.Background(), intent)
+	_, err = repository.RecordGenerationNoEffect(context.Background(), intent, "")
 	require.Error(t, err)
 	_, err = repository.MarkGenerationUnknown(context.Background(), intent)
 	require.NoError(t, err)

@@ -34,8 +34,10 @@ function checkedDeliveryTask(task: DeliveryTask, source: DeliverySource) {
 
 export async function startDeliveryTask(scope: ImageSetScope, body: DeliveryTaskStart, signal: AbortSignal) {
   const task = checkedDeliveryTask(await imageSetRequest(scope, "delivery-start", deliveryTaskSchema, { body, signal }), body.source);
-  if (task.plan.requested !== body.count || Boolean(body.consent) !== Boolean(task.progress) ||
-      !body.consent && !task.plan.slots.every(({ material }) => body.basis === "originals" ? "sourceId" in material : "assetId" in material)) {
+  const matchesMaterialBasis = task.plan.slots.every(({ material }) =>
+    body.basis === "originals" ? "sourceId" in material : "assetId" in material);
+  if (task.plan.requested !== body.count || (!body.consent && Boolean(task.progress)) ||
+      (!task.progress && (!matchesMaterialBasis || Boolean(body.consent) && task.plan.slots.length !== body.count))) {
     throw new ImageSetError("INVALID_UPSTREAM_RESPONSE", 502);
   }
   return task;

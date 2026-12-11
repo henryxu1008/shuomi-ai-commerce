@@ -142,6 +142,14 @@ func WithCollectionSourceMedia(storage productsourcing.SourceMediaStorage) Curre
 	}
 }
 
+func (m *collectionSourceMediaDependencies) readImageTaskFill(authority imageMediaScopeAuthority) func(context.Context, asset.SourceSelection, asset.ManualImageReference) ([]byte, error) {
+	media := productsourcing.SourceMedia{Storage: m.Storage, Authorization: authority, Capacity: m.Capacity, TrialURLs: m.TrialURLs}
+	return func(ctx context.Context, source asset.SourceSelection, ref asset.ManualImageReference) ([]byte, error) {
+		owner := collection.Scope{OrganizationID: source.TenantID, ActorID: source.ActorID, MemberID: source.MemberID}
+		return media.ReadOwnedTaskMedia(ctx, owner, collection.MediaIdentity{Hash: ref.Hash, Bytes: ref.Bytes})
+	}
+}
+
 func newImageSetManualMedia(media *collectionSourceMediaDependencies, authority imageMediaScopeAuthority) asset.ManualImageReader {
 	return imageapp.ImageSetManualMedia{Media: productsourcing.SourceMedia{Storage: media.Storage, Authorization: authority, Capacity: media.Capacity, TrialURLs: media.TrialURLs}}
 }

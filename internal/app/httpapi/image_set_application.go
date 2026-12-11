@@ -401,6 +401,12 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	}
 	app := &fullImageApplication{autonomous: autonomous, platformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}
 	autonomous.app = app
+	if manual != nil && delivery != nil {
+		autonomous.readExistingFill = sourceMedia.readImageTaskFill(imageMediaScopeAuthority{current: live})
+		materials := delivery.Materials.(imageapp.DeliveryMaterials)
+		materials.TaskExisting = autonomous.readTaskExistingImage
+		delivery.Materials = materials
+	}
 	return app, dependencies, nil
 }
 

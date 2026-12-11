@@ -215,7 +215,11 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 	closeBeforeDispatch := func(cause error) (SlotGeneratedOutput, error) {
 		finalCtx, cancel := generationFinalizationContext(ctx)
 		defer cancel()
-		if _, err := e.dependencies.Facts.RecordGenerationNoEffect(finalCtx, intent); err != nil {
+		reason := ""
+		if errors.Is(cause, ErrAutonomousImagePointsInsufficient) {
+			reason = SlotPointsInsufficientCode
+		}
+		if _, err := e.dependencies.Facts.RecordGenerationNoEffect(finalCtx, intent, reason); err != nil {
 			return generationUnknown(err)
 		}
 		if err := e.finalize(finalCtx, intent); err != nil {

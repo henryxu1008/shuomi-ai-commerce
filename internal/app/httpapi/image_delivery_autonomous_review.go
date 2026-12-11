@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -205,19 +206,39 @@ func (r *autonomousImageRuntime) reportMixedReviewError(c *gin.Context, ctx cont
 	writeDeliveryError(c, err)
 }
 
+const imageDeliveryPointsMessage = "可用 AI 点数不足，请补充点数或联系管理员检查成员额度。"
+
 func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, advance, retry bool) (string, []asset.DeliverySlot, []string) {
 	store := r.app.imageTasks.store
 	receipt, err := store.ReadImagePlanningReceipt(ctx, task)
 	if errors.Is(err, aiworkbench.ErrNotFound) && advance && (retry || !r.planningRetryAvailable(ctx, task, intent)) {
 		modelErr := r.runPlanning(ctx, task, intent, retry)
-		if modelErr != nil && !errors.Is(modelErr, governed.ErrOutcomeUnknown) && (retry || !r.planningRetryAvailable(ctx, task, intent)) {
-			return "attention", nil, []string{"无法完成原图判断，请检查商品资料或任务预算。"}
+		if errors.Is(modelErr, asset.ErrDeliveryPointsInsufficient) {
+			return "attention", nil, []string{imageDeliveryPointsMessage}
 		}
 		receipt, err = store.ReadImagePlanningReceipt(ctx, task)
+		if modelErr != nil && !errors.Is(modelErr, governed.ErrOutcomeUnknown) && errors.Is(err, aiworkbench.ErrNotFound) {
+			invocation := aiworkbench.ImagePlanningInvocationID(task.ID)
+			if retry {
+				invocation = aiworkbench.ImagePlanningRetryInvocationID(task.ID)
+			}
+			if fact, valid := r.imagePlanningInvocation(ctx, task, intent, invocation); valid && imagePlanningPointsRejected(fact) {
+				return r.imagePlanningPointsStatus(ctx, task, intent, retry), nil, []string{imageDeliveryPointsMessage}
+			}
+			if retry || !r.planningRetryAvailable(ctx, task, intent) {
+				return "attention", nil, []string{"无法完成原图判断，请检查商品资料或图片渠道。"}
+			}
+		}
 	}
 	if err != nil {
-		if errors.Is(err, aiworkbench.ErrNotFound) && r.planningRetryAvailable(ctx, task, intent) {
-			return "retry_ready", nil, []string{"上次原图检查未发送，预留点数已退回。可以继续原任务。"}
+		if errors.Is(err, aiworkbench.ErrNotFound) {
+			fact, valid := r.imagePlanningInvocation(ctx, task, intent, aiworkbench.ImagePlanningInvocationID(task.ID))
+			if valid && imagePlanningPointsRejected(fact) {
+				return r.imagePlanningPointsStatus(ctx, task, intent, false), nil, []string{imageDeliveryPointsMessage}
+			}
+			if r.planningRetryAvailable(ctx, task, intent) {
+				return "retry_ready", nil, []string{"上次原图检查未发送，预留点数已退回。可以继续原任务。"}
+			}
 		}
 		if r.planningStopped(ctx, task, intent) {
 			return "attention", nil, []string{"未能取得本次原图判断结果。请先核实结果和点数，补图尚未开始。"}
@@ -238,16 +259,22 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 	var run imageagent.RunProjection
 	var missing []string
 	if len(plan.GenerationSlots()) > 0 {
+		if intent.Autonomous.ExistingFill != nil {
+			return "attention", nil, []string{"本次只使用已有图片，请核对缺少的图位。"}
+		}
 		if advance {
 			run, err = r.startMissingImages(ctx, task, intent, receipt, spent)
 		} else {
 			run, err = r.app.service.GetPreparedImageSet(ctx, imageagent.ImageSourceContextKind(intent.Input.Source.ContextKind), intent.Input.Source.ItemID, intent.Autonomous.GenerationKey)
 		}
-		if err != nil && !errors.Is(err, imageagent.ErrRunNotFound) {
-			missing = append(missing, "补图未完成，请检查任务授权、预算或图片渠道。")
+		switch {
+		case errors.Is(err, asset.ErrDeliveryPointsInsufficient), pointsUnavailable(err), errors.Is(err, imageagent.ErrAutonomousImagePointsInsufficient):
+			missing = append(missing, imageDeliveryPointsMessage)
+		case err != nil && !errors.Is(err, imageagent.ErrRunNotFound):
+			missing = append(missing, "补图未完成，请检查任务授权或图片渠道。")
 		}
 	}
-	slots, unresolved := autonomousReviewSlots(plan, run, task.ID)
+	slots, unresolved := autonomousReviewSlots(plan, run, task.ID, intent.Autonomous.ExistingFill)
 	missing = append(missing, unresolved...)
 	switch {
 	case len(missing) != 0:
@@ -259,12 +286,30 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 	}
 }
 
-func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunProjection, taskID string) ([]asset.DeliverySlot, []string) {
+func (r *autonomousImageRuntime) imagePlanningPointsStatus(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, retry bool) string {
+	if !retry && r.planningRetryAvailable(ctx, task, intent) {
+		return "retry_ready"
+	}
+	return "attention"
+}
+
+func imagePlanningPointsRejected(fact aicapability.InvocationRecord) bool {
+	return fact.NotSent() && (fact.ErrorCategory == aicapability.ErrorOrganizationPointBalance ||
+		fact.ErrorCategory == aicapability.ErrorMemberPointLimit)
+}
+
+func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunProjection, taskID string, fill *imageagent.ProductImageExistingFill) ([]asset.DeliverySlot, []string) {
 	slots := make([]asset.DeliverySlot, 0, len(plan.Slots))
 	var messages []string
 	candidates := make(map[string]asset.ImageSetChoice)
+	pointsDenied := make(map[string]bool)
 	closed := imageagent.ImageSetClosedRunStatus(run.Run.Status)
 	if run.Plan.Set != nil && run.Plan.Set.Autonomous != nil && run.Plan.Set.Autonomous.TaskID == taskID {
+		for _, item := range run.Slots {
+			if item.Slot.Status == imageagent.SlotStatusBlocked && item.ErrorCode == imageagent.SlotPointsInsufficientCode {
+				pointsDenied[item.Slot.ID] = true
+			}
+		}
 		if digest, err := imageagent.ImageSetCandidateResultDigest(run); err == nil && digest == run.ResultDigest {
 			for _, item := range run.Slots {
 				if item.Slot.Status == imageagent.SlotStatusAccepted {
@@ -283,10 +328,19 @@ func autonomousReviewSlots(plan imageagent.ProductImagePlan, run imageagent.RunP
 			if candidate, ok := candidates[slot.GoalID]; ok {
 				slots = append(slots, asset.DeliverySlot{Material: asset.DeliveryMaterial{Candidate: &candidate}, Edit: asset.DeliveryEdit{Operation: asset.DeliveryDirect}})
 			} else if closed {
-				messages = append(messages, imageReviewSlotMessage(index, slot, "补图尚未达到可审核状态。"))
+				reason := "补图尚未达到可审核状态。"
+				if pointsDenied[slot.GoalID] {
+					reason = imageDeliveryPointsMessage
+				}
+				messages = append(messages, imageReviewSlotMessage(index, slot, reason))
 			}
 		case "check":
-			messages = append(messages, imageReviewSlotMessage(index, slot, slot.Reason))
+			if matchesExistingImageGap(slot, fill) {
+				slots = append(slots, asset.DeliverySlot{Material: asset.DeliveryMaterial{ExistingTaskID: taskID},
+					Edit: asset.DeliveryEdit{Operation: asset.DeliveryDirect}})
+			} else {
+				messages = append(messages, imageReviewSlotMessage(index, slot, slot.Reason))
+			}
 		}
 	}
 	return slots, messages

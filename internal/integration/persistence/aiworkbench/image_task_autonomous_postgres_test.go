@@ -118,3 +118,44 @@ func TestAutonomousImageTaskKeepsOriginalPlanningAndPrivateReviewAcrossRefresh(t
 	_, err = store.LastReviewedOriginalImageTask(ctx, scope, changedTarget)
 	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
 }
+func TestBalanceImageTaskReplayKeepsTheFirstCeiling(t *testing.T) {
+	store, err := New(workbenchDB(t))
+	require.NoError(t, err)
+	scope := aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}
+	source := asset.SourceSelectionRequest{ContextKind: "own_product", ItemID: uuid.NewString(),
+		OriginalPublicationID: "synthetic", OriginalSnapshotVersion: 1, EffectiveCatalogVersion: 1, TargetPlatform: "product"}
+	input := aiworkbench.ImageTaskInput{Source: source, Basis: asset.DeliveryReuseOriginals, Count: 1,
+		Consent: &aiworkbench.AutonomousImageConsent{UseAvailablePoints: true}}
+	key := uuid.NewString()
+	sha := strings.Repeat("a", 64)
+	bound := aiworkbench.ImageTaskIntent{Key: key, Version: aiworkbench.AutonomousImageTaskIntentVersion,
+		MemberID: "member", ProductKey: "product", Input: input,
+		Plan: asset.DeliveryReusePlan{Requested: 1, Slots: []asset.DeliverySlot{}},
+		Autonomous: &aiworkbench.AutonomousImageExecution{
+			AvailablePointCeiling: 2_000_000, GenerationKey: uuid.NewString(), Goals: imageagent.FlexibleImageGoals(1),
+			ProfileDigest: sha, ModeRevision: "0", ExpiresUnix: time.Now().Add(time.Hour).Unix(),
+			Route: imageagent.ImageRouteSelection{BindingID: "qualified", RevisionID: sha}}}
+	first, replay, err := store.CreateImageTask(t.Context(), scope, key, "member", input, func(context.Context) (aiworkbench.ImageTaskIntent, error) {
+		return bound, nil
+	})
+	require.NoError(t, err)
+	require.False(t, replay)
+	second, replay, err := store.CreateImageTask(t.Context(), scope, key, "member", input, func(context.Context) (aiworkbench.ImageTaskIntent, error) {
+		t.Fatal("an existing task must not price or snapshot the wallet again")
+		return bound, nil
+	})
+	require.NoError(t, err)
+	require.True(t, replay)
+	require.Equal(t, first.ID, second.ID)
+	decoded, _, err := aiworkbench.DecodeImageTaskIntent(second.ExecutionRequest)
+	require.NoError(t, err)
+	require.EqualValues(t, 2_000_000, decoded.AuthorizedImageMicropoints())
+	require.Zero(t, decoded.Input.Consent.MaximumMicropoints)
+	changed := input
+	changed.Consent = &aiworkbench.AutonomousImageConsent{MaximumMicropoints: 5_000_000}
+	_, _, err = store.CreateImageTask(t.Context(), scope, key, "member", changed, func(context.Context) (aiworkbench.ImageTaskIntent, error) {
+		t.Fatal("different authorization with the same task key must conflict")
+		return bound, nil
+	})
+	require.ErrorIs(t, err, aiworkbench.ErrIdempotencyConflict)
+}

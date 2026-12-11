@@ -157,9 +157,33 @@ func TestAutonomousReviewNamesTheUnconfirmedGoal(t *testing.T) {
 		{GoalID: "front", Action: "reuse", SourceID: "front"},
 		{GoalID: "scenario", Group: "carousel", Purpose: "usage_scene", Action: "check", Reason: "无法确认玄关原图中鞋架是否空置。"},
 	}}
-	slots, messages := autonomousReviewSlots(plan, imageagent.RunProjection{}, "task")
+	slots, messages := autonomousReviewSlots(plan, imageagent.RunProjection{}, "task", nil)
 	require.Len(t, slots, 1)
 	require.Equal(t, []string{"第 2 张 · 核心使用场景图：无法确认玄关原图中鞋架是否空置。"}, messages)
+}
+
+func TestAutonomousReviewExplainsQueuedPointsDenial(t *testing.T) {
+	plan := imageagent.ProductImagePlan{Slots: []imageagent.PlannedImageSlot{
+		{GoalID: "front", Action: "reuse", SourceID: "front"},
+		{GoalID: "scenario", Group: "carousel", Purpose: "usage_scene", Action: "generate"},
+	}}
+	run := imageagent.RunProjection{
+		Run:  imageagent.Run{Status: imageagent.RunStatusBlocked},
+		Plan: imageagent.Plan{Set: &imageagent.ImageSetPlan{Autonomous: &imageagent.AutonomousImageGrant{TaskID: "task"}}},
+		Slots: []imageagent.SlotProjection{
+			{Slot: imageagent.Slot{ID: "scenario", Status: imageagent.SlotStatusBlocked}, ErrorCode: imageagent.SlotPointsInsufficientCode},
+		},
+	}
+	slots, messages := autonomousReviewSlots(plan, run, "task", nil)
+	require.Len(t, slots, 1)
+	require.Equal(t, []string{"第 2 张 · 核心使用场景图：" + imageDeliveryPointsMessage}, messages)
+
+	_, messages = autonomousReviewSlots(plan, run, "other-task", nil)
+	require.Equal(t, []string{"第 2 张 · 核心使用场景图：补图尚未达到可审核状态。"}, messages)
+
+	run.Slots[0].ErrorCode = imageagent.SlotProviderOutcomeUnknownCode
+	_, messages = autonomousReviewSlots(plan, run, "task", nil)
+	require.Equal(t, []string{"第 2 张 · 核心使用场景图：补图尚未达到可审核状态。"}, messages)
 }
 
 func TestImageReviewMessageKeepsItsExistingSizeLimit(t *testing.T) {

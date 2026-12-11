@@ -496,7 +496,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			record.Outcome = aicapability.InvocationFailed
 			record.FinishedAt = time.Now().UTC()
 			record.ErrorCode = "reservation_failed_before_dispatch"
-			if p.ProductTextFailureFeedback() {
+			if p.ProductTextFailureFeedback() || input.Operation == aicapability.OperationProductImagePlanning {
 				switch cause := aicapability.CategoryOf(err); cause {
 				case aicapability.ErrorMemberPointLimit, aicapability.ErrorOrganizationPointBalance:
 					record.ErrorCategory = cause
