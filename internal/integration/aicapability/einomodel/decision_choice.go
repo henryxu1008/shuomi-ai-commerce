@@ -96,6 +96,10 @@ func (p preparedOpenAIDecisionChoice) run(ctx context.Context, key string, trans
 	if err != nil || response == nil || response.StatusCode != http.StatusOK {
 		return openAIDecisionChoiceOutcome{ProviderRequestID: requestID}, ErrOutcomeUnknown
 	}
+	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if mediaType != "application/json" {
+		return openAIDecisionChoiceOutcome{ProviderRequestID: requestID}, ErrOutcomeUnknown
+	}
 	outcome, err := decodeOpenAIDecisionChoice(raw, p.identity)
 	outcome.ProviderRequestID = requestID
 	return outcome, err
@@ -114,11 +118,6 @@ func (p preparedOpenAIDecisionChoice) checkWire(req *http.Request, next option.M
 	req.GetBody = nil
 	response, err := next(req)
 	if err != nil || response == nil || response.Body == nil {
-		return nil, ErrOutcomeUnknown
-	}
-	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if response.StatusCode == http.StatusOK && mediaType != "application/json" {
-		_ = response.Body.Close()
 		return nil, ErrOutcomeUnknown
 	}
 	response.Body = http.MaxBytesReader(nil, response.Body, int64(p.identity.Profile.MaximumOutputBytes))

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/stretchr/testify/require"
@@ -82,6 +83,36 @@ func TestDecisionChoiceWireAndIdentity(t *testing.T) {
 	_, err = tampered.run(t.Context(), "test", transport)
 	require.ErrorIs(t, err, ErrNotDispatched)
 	require.Equal(t, 1, called, "a changed SDK payload never reaches the caller's transport")
+}
+
+func TestDecisionChoiceRetainsRequestIDWhenResponseIsUnusable(t *testing.T) {
+	identity := decisionChoiceIdentity()
+	prepared, err := prepareOpenAIDecisionChoice(identity)
+	require.NoError(t, err)
+	cases := []struct {
+		name, contentType string
+		body              io.Reader
+	}{
+		{"non JSON media type", "text/plain", strings.NewReader(decisionChoiceResponse(decisionChoiceAnswerFixture, decisionChoiceUsageFixture))},
+		{"oversized body", "application/json", strings.NewReader(strings.Repeat(" ", identity.Profile.MaximumOutputBytes+1))},
+		{"body read error", "application/json", iotest.ErrReader(io.ErrUnexpectedEOF)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			transport := managedFixtureTransport(func(*http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{
+					StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {tc.contentType}, "X-Request-Id": {"req_unusable"}},
+					Body: io.NopCloser(tc.body),
+				}, nil
+			})
+			outcome, err := prepared.run(t.Context(), "test", transport)
+			require.ErrorIs(t, err, ErrOutcomeUnknown)
+			require.Equal(t, openAIDecisionChoiceOutcome{ProviderRequestID: "req_unusable"}, outcome)
+			require.Equal(t, 1, calls)
+		})
+	}
 }
 
 func TestDecisionChoiceSeparatesUsageAndAnswer(t *testing.T) {
