@@ -38,6 +38,17 @@ it("uses server totals independent of loaded rows and search",async()=>{
  expect(screen.getByText("37")).toBeVisible();expect(calls.summary).toHaveBeenCalledTimes(1);
  expect(await screen.findByText(/另有 2 条/)).toBeVisible();
 });
+it("opens the picture task list without enabling Chat or schedules", async () => {
+  calls.context.imageDeliveryTasksAvailable = true;
+  calls.tasks.mockImplementation(({ route }) => Promise.resolve(route === "task-list" ?
+    { tasks: [{ ...task, kind: "product.image.delivery", title: "准备商品图片", reviewId: undefined }], next: "" } : {}));
+  render(tree());
+  expect(await screen.findByRole("button", { name: /准备商品图片/ })).toBeVisible();
+  expect(calls.tasks.mock.calls.every(([request]) => request.route === "task-list" && request.method === "GET")).toBe(true);
+  expect(screen.queryByRole("link", { name: /新建任务/ })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("工作范围筛选")).not.toBeInTheDocument();
+});
+
 it("keeps paused tasks out of the error filter",async()=>{
  calls.context.aiWorkbenchAvailable=true;calls.tasks.mockImplementation(({route})=>Promise.resolve(route==="task-list"?{tasks:[{...task,id:"550e8400-e29b-41d4-a716-446655440011",title:"Paused task",state:"PAUSED"},{...task,title:"Failed task",state:"ERROR"}],next:""}:{}));
  render(<QueryClientProvider client={client}><BusinessTaskPage mode="errors"/></QueryClientProvider>);

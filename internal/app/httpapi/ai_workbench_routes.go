@@ -37,6 +37,8 @@ const workbenchChatBase = "/api/v1/workbench/chat/conversations"
 const workbenchSubjectBase = "/api/v1/workbench/chat/subjects"
 const workbenchTaskBase = "/api/v1/workbench/tasks"
 
+type imageTasksOnlyKey struct{}
+
 type aiWorkbenchModule struct {
 	routes      []httproute.Descriptor
 	application *aiWorkbenchApplication
@@ -572,7 +574,13 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 					return
 				}
-				ctx, scope, err := a.bind(c, spec.permission)
+				bind := a.bind
+				if (spec.action == "list-tasks" || spec.action == "get-task") && a.imageRuntime != nil {
+					if identity, ok := authidentity.AuthenticatedIdentityFromContext(c.Request.Context()); ok && !a.ordinaryTaskAdmission(identity.TenantID) {
+						bind = a.bindImageTaskRead
+					}
+				}
+				ctx, scope, err := bind(c, spec.permission)
 				if err != nil {
 					writeAIWorkbenchError(c, err)
 					return

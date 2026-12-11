@@ -36,6 +36,7 @@ const workbenchContextSchema = z
  effectiveMemberId: safeIdSchema.optional(),
     selectionRequired: z.boolean(),
     aiWorkbenchAvailable: z.boolean().optional(),
+    imageDeliveryTasksAvailable: z.boolean().optional(),
     storageCapacityAvailable: z.boolean().optional(),
  projectCenterAvailable:z.boolean().optional(),
  projectExecutionAvailable:z.boolean().optional(),

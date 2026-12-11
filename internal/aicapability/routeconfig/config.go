@@ -49,7 +49,7 @@ func (s Scope) Valid() bool {
 		return false
 	}
 	if s.OrganizationID == credential.PlatformOwner {
-		if s == PlatformProductImageDefaultScope() || s == PlatformGRSaiProductImageScope() {
+		if s == PlatformProductImageDefaultScope() || s == PlatformGRSaiProductImageScope() || s == PlatformProductImagePlanningDefaultScope() {
 			return true
 		}
 		if digest, ok := strings.CutPrefix(s.Capability, bailianVerificationPrefix); ok {
@@ -166,18 +166,19 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
-	BailianVerification         *BailianVerification         `json:"bailianVerification,omitempty"`
-	PlatformGRSaiProductImage   *PlatformProductImageDefault `json:"platformGRSaiProductImage,omitempty"`
-	PlatformProductImageDefault *PlatformProductImageDefault `json:"platformProductImageDefault,omitempty"`
-	PlatformChannel             *PlatformChannel             `json:"platformChannel,omitempty"`
-	PlatformPrices              *PlatformPricesSnapshot      `json:"platformPrices,omitempty"`
-	SharedModels                *SharedModelSelection        `json:"sharedModels,omitempty"`
-	Optional                    bool                         `json:"optional,omitempty"`
-	BindingID                   string                       `json:"bindingId"`
-	CredentialVersion           string                       `json:"credentialVersion"`
-	Rates                       Rates                        `json:"rates"`
-	Text                        *aicapability.ModelProfile   `json:"text,omitempty"`
-	Image                       *ImageProfile                `json:"image,omitempty"`
+	PlatformProductImagePlanningDefault *PlatformProductImageDefault `json:"platformProductImagePlanningDefault,omitempty"`
+	BailianVerification                 *BailianVerification         `json:"bailianVerification,omitempty"`
+	PlatformGRSaiProductImage           *PlatformProductImageDefault `json:"platformGRSaiProductImage,omitempty"`
+	PlatformProductImageDefault         *PlatformProductImageDefault `json:"platformProductImageDefault,omitempty"`
+	PlatformChannel                     *PlatformChannel             `json:"platformChannel,omitempty"`
+	PlatformPrices                      *PlatformPricesSnapshot      `json:"platformPrices,omitempty"`
+	SharedModels                        *SharedModelSelection        `json:"sharedModels,omitempty"`
+	Optional                            bool                         `json:"optional,omitempty"`
+	BindingID                           string                       `json:"bindingId"`
+	CredentialVersion                   string                       `json:"credentialVersion"`
+	Rates                               Rates                        `json:"rates"`
+	Text                                *aicapability.ModelProfile   `json:"text,omitempty"`
+	Image                               *ImageProfile                `json:"image,omitempty"`
 }
 
 func Freeze(b Binding, r Rates, revision string) (Payload, error) {

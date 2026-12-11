@@ -94,7 +94,7 @@ export function selectionEndpoint(parts: string[], method: string) {
   if (post && length === 3 && second === "select") return {input:selectTextChoice,output:textChoiceReceipt};
   if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:textChoiceReceipt,receiptKey:third};
  }
- if (family === "platform-product-image-default" || family === "platform-product-image-grsai") {
+ if (family === "platform-product-image-default" || family === "platform-product-image-grsai" || family === "platform-product-image-planning-default") {
   if (get && length === 1) return {output:currentPlatformProductImageDefault};
   if (post && length === 2 && first === "publish") return {input:platformProductImagePublish,output:platformProductImageReceipt};
   if (get && length === 3 && first === "receipts" && routeFact.safeParse(second).success) return {output:platformProductImageReceipt,receiptKey:second};

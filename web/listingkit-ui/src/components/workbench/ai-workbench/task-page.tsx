@@ -27,12 +27,13 @@ export function BusinessTaskPage({ mode = "all", taskId, productReviewAvailable 
       <ConsoleState kind={context.isLoading || context.isSwitching ? "loading" : "unavailable"} title="企业上下文不可用">请选择可访问的企业并登录。</ConsoleState>
     </ConsolePage>;
   }
+  const tasksAvailable = context.aiWorkbenchAvailable === true || context.imageDeliveryTasksAvailable === true;
   if (taskId) return <ConsolePage title="任务详情" breadcrumbs={findConsoleRoute("/workbench/ai/tasks")?.trail}>
-    {context.aiWorkbenchAvailable ? <TaskDetail key={identity} scope={scope} authorizationKey={authorizationKey} taskId={taskId} /> : <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState>}
+    {tasksAvailable ? <TaskDetail key={identity} scope={scope} authorizationKey={authorizationKey} taskId={taskId} /> : <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState>}
   </ConsolePage>;
   return <TaskBrowser key={identity + mode} scope={scope} authorizationKey={authorizationKey} mode={mode}
     nativeRunDestinations={nativeRunDestinations}
     nativeRunsAvailable={nativeRunsAvailable && canDiscoverNativeRuns(context.permissions)}
-    tasksAvailable={context.aiWorkbenchAvailable} productReviewAvailable={productReviewAvailable} sheinRecordsAvailable={sheinRecordsAvailable}
+    tasksAvailable={tasksAvailable} productReviewAvailable={productReviewAvailable} sheinRecordsAvailable={sheinRecordsAvailable}
     initialProposalId={entry.scope === identity ? entry.id : undefined} />;
 }

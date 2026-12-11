@@ -36,6 +36,7 @@ type WorkbenchContextValue = {
   roles: string[];
   permissions: string[];
   aiWorkbenchAvailable: boolean;
+  imageDeliveryTasksAvailable: boolean;
   storageCapacityAvailable: boolean;
  projectCenterAvailable:boolean;
  projectExecutionAvailable?:boolean;
@@ -236,6 +237,7 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       roles: effectiveOrganization?.roles ?? [],
       permissions: effectiveOrganization?.permissions ?? [],
       aiWorkbenchAvailable: currentContext?.aiWorkbenchAvailable === true,
+      imageDeliveryTasksAvailable: currentContext?.imageDeliveryTasksAvailable === true,
       storageCapacityAvailable:currentContext?.storageCapacityAvailable===true,
  projectCenterAvailable:currentContext?.projectCenterAvailable===true,
  projectExecutionAvailable:currentContext?.projectExecutionAvailable===true,

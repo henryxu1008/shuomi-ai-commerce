@@ -31,16 +31,17 @@ func (c AutonomousImageConsent) Valid() bool {
 }
 
 type AutonomousImageExecution struct {
-	AvailablePointCeiling int64                                `json:"availablePointCeiling,string,omitempty"`
-	ExistingFill          *imageagent.ProductImageExistingFill `json:"existingFill,omitempty"`
-	PriorPlanningTaskID   string                               `json:"priorPlanningTaskId,omitempty"`
-	GenerationKey         string                               `json:"generationKey"`
-	Goals                 []imageagent.ProductImageGoal        `json:"goals"`
-	PlanningOutputVersion string                               `json:"planningOutputVersion,omitempty"`
-	ProfileDigest         string                               `json:"profileDigest"`
-	ModeRevision          string                               `json:"modeRevision"`
-	Route                 imageagent.ImageRouteSelection       `json:"route"`
-	ExpiresUnix           int64                                `json:"expiresUnix"`
+	PlatformPlanningDefault bool                                 `json:"platformPlanningDefault,omitempty"`
+	AvailablePointCeiling   int64                                `json:"availablePointCeiling,string,omitempty"`
+	ExistingFill            *imageagent.ProductImageExistingFill `json:"existingFill,omitempty"`
+	PriorPlanningTaskID     string                               `json:"priorPlanningTaskId,omitempty"`
+	GenerationKey           string                               `json:"generationKey"`
+	Goals                   []imageagent.ProductImageGoal        `json:"goals"`
+	PlanningOutputVersion   string                               `json:"planningOutputVersion,omitempty"`
+	ProfileDigest           string                               `json:"profileDigest"`
+	ModeRevision            string                               `json:"modeRevision"`
+	Route                   imageagent.ImageRouteSelection       `json:"route"`
+	ExpiresUnix             int64                                `json:"expiresUnix"`
 }
 
 // AuthorizedImageMicropoints reads the frozen balance-based ceiling or the
@@ -63,6 +64,9 @@ func (a AutonomousImageExecution) valid(count int) bool {
 	basis := imageagent.ProductImagePlanningBasis{Goals: a.Goals, Originals: []imageagent.PlanningOriginal{{ID: "validate-goals"}}}
 	if len(a.Goals) != count || !basis.Valid() || modeErr != nil ||
 		!agentconfig.ImageDigest(a.ProfileDigest) || a.ExpiresUnix <= 0 {
+		return false
+	}
+	if a.PlatformPlanningDefault && (a.PlanningOutputVersion != "" || a.PriorPlanningTaskID != "" || a.ExistingFill != nil) {
 		return false
 	}
 	if a.PriorPlanningTaskID != "" && (a.ExistingFill != nil || !agentconfig.UUID(a.PriorPlanningTaskID) ||

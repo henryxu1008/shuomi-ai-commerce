@@ -2,6 +2,7 @@ package routeconfiguration
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -12,30 +13,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPlatformProductImagePlanningUsesExplicitPlatformPublication(t *testing.T) {
+func TestPlatformProductImagePlanningSharesOneDefaultAcrossEnterprises(t *testing.T) {
 	catalog, meta, imageRef := sharedCatalogImageFixture(t)
 	now := catalog.now()
 	vision := aicapability.OperationProductImagePlanning
 	connection := aicapability.ScopedCommandID("uc-", "product-image-planning-fixture", credential.PlatformOwner, "admin", "mini")
-	profile := aicapability.ModelProfile{
-		ClientName: "configured-vision", ConnectionID: connection, ProviderID: "openai", AdapterKind: "openai-compatible",
-		ModelID: aicapability.SingleImageMiniModel, BillingMode: aicapability.ModelPlatformPoints,
-		EndpointIdentityDigest: governed.EndpointIdentityDigest(credential.OfficialOpenAIBaseURL), CredentialVersion: "configured",
-		RoutingPolicyVersion: "configured", AdapterPolicyVersion: aicapability.ChatImageAdapterPolicy,
-		PromptVersion: aicapability.ProductImagePlanningPromptVersion, OutputSchemaVersion: aicapability.ProductImagePlanningSchemaVersion,
-		UsageMappingVersion: "openai-text-v1", CostPricingVersion: "published", Currency: "CNY",
-		InputMicrosPerMillion: 1_000_000, OutputMicrosPerMillion: 1_000_000, MaximumPromptTokens: 45_000,
-		MaximumCompletionTokens: 6000, MaximumInputBytes: 3 << 20, MaximumOutputBytes: 32 << 10, DeadlineBound: 40 * time.Second,
-	}
-	release := d.PlatformChannel{ConnectionID: connection, PriceID: "mini-vision-price", Organizations: []string{"org"}}
-	anchor := Definition{Scope: d.Scope{OrganizationID: "org", Capability: string(vision)}, ConnectionID: connection,
-		ConnectionProvider: "openai", Manufacturer: "openai", Region: "global", ServiceType: "standard-sync",
-		Channel: credential.OfficialOpenAIChannel, PriceID: release.PriceID, ReferenceVersion: "configured",
-		BoundEvidenceVersion: "ordered-openai-mini-bound-v1", MaximumCostMicros: 5_000_000, MaximumMicropoints: 88_000_000,
-		Text: &governed.RoutePolicy{Profile: profile, AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest}}
-	catalog.Catalog, _ = NewCatalog([]Definition{anchor})
-	require.NotNil(t, catalog.Catalog)
-	price := d.PublishedModelPrice{ID: release.PriceID, Provider: "openai", Model: profile.ModelID, Region: "global",
+	catalog.Catalog, _ = NewCatalog(nil)
+	priceID := "mini-vision-price"
+	price := d.PublishedModelPrice{ID: priceID, Provider: "openai", Model: aicapability.SingleImageMiniModel, Region: "global",
 		ServiceType: "standard-sync", Channel: credential.OfficialOpenAIChannel, Currency: "USD", UsageVersion: "openai-text-v1",
 		Rates: aicapability.OfficialModelRates{InputText: 10000, OutputText: 20000}, SourceURL: "https://developers.openai.com/api/docs/",
 		VerifiedAt: now, EffectiveFrom: now, EffectiveUntil: now.Add(time.Hour)}
@@ -52,43 +37,56 @@ func TestPlatformProductImagePlanningUsesExplicitPlatformPublication(t *testing.
 	catalog.Managed = &ManagedDefinitions{Registrations: platformImageRegistrations{registration: credential.Registration{
 		OrganizationID: credential.PlatformOwner, ConnectionID: connection, Template: credential.OfficialMiniTemplate, Name: "Platform fixture",
 	}}}
-	repository := &visionPlanningRepository{sharedMetadataFixture: meta, release: release}
+	payload, err := json.Marshal(map[string]any{
+		"platformProductImagePlanningDefault": d.PlatformProductImageDefault{
+			Enabled: true, ConnectionID: connection, PriceID: priceID, DeadlineSeconds: 40,
+		},
+	})
+	require.NoError(t, err)
+	scope := d.Scope{OrganizationID: credential.PlatformOwner, Capability: "ai.models.platform-product-image-planning-default"}
+	repository := &visionPlanningRepository{sharedMetadataFixture: meta, defaultRevision: d.Revision{ID: "platform-vision-revision", Scope: scope, SchemaVersion: 1}}
+	require.NoError(t, json.Unmarshal(payload, &repository.defaultRevision.Payload))
 	catalog.Platform = &PlatformChannels{Catalog: catalog, Reader: repository}
 	service := &d.SharedModelService{Repository: repository, Catalog: catalog}
 	reader := SharedTextReader{Service: service}
-	policy, err := reader.ReadPolicy(t.Context(), governed.RouteKey{OrganizationID: "org", Operation: vision})
+	qualification, err := catalog.QualifyProductImagePlanning(t.Context(), "org")
+	require.NoError(t, err, qualification.Reason)
+	first, err := reader.ReadPolicy(t.Context(), governed.RouteKey{OrganizationID: "org", Operation: vision})
 	require.NoError(t, err)
-	require.True(t, policy.Profile.SupportsProductImagePlanningAllocation())
-	require.Equal(t, credential.PlatformOwner, policy.CredentialOwner)
-	require.EqualValues(t, anchor.MaximumMicropoints, policy.TextPurposeSpendLimits.MaximumMicropoints)
-	require.NotEqual(t, imageRef.ID, policy.Profile.ClientName)
+	second, err := reader.ReadPolicy(t.Context(), governed.RouteKey{OrganizationID: "new-enterprise", Operation: vision})
+	require.NoError(t, err)
+	require.True(t, first.Profile.SupportsProductImagePlanningAllocation())
+	require.Equal(t, first.Profile.ClientName, second.Profile.ClientName)
+	require.Equal(t, first.Profile.ConnectionID, second.Profile.ConnectionID)
+	require.Equal(t, first.Profile.OfficialTariff, second.Profile.OfficialTariff)
+	require.Equal(t, first.TextPurposeSpendLimits, second.TextPurposeSpendLimits)
+	require.NotEqual(t, first.Profile.RoutingPolicyVersion, second.Profile.RoutingPolicyVersion)
+	require.Equal(t, "org", qualification.OrganizationID)
+	require.Equal(t, credential.PlatformOwner, first.CredentialOwner)
+	require.Equal(t, connection, first.Profile.ConnectionID)
+	require.Positive(t, first.TextPurposeSpendLimits.MaximumMicropoints)
+	require.NotEqual(t, imageRef.ID, first.Profile.ClientName)
 
-	shapeOnly := Definition{Scope: anchor.Scope, Text: anchor.Text, MaximumCostMicros: anchor.MaximumCostMicros}
-	_, err = NewCatalog([]Definition{shapeOnly, anchor})
-	require.ErrorIs(t, err, d.ErrInvalid)
-	_, err = NewCatalog([]Definition{anchor, shapeOnly})
-	require.ErrorIs(t, err, d.ErrInvalid)
-	previousCatalog := catalog.Catalog
-	catalog.Catalog, err = NewCatalog([]Definition{shapeOnly})
+	repository.defaultRevision.ID = "replacement-revision"
+	replaced, err := reader.ReadPolicy(t.Context(), governed.RouteKey{OrganizationID: "new-enterprise", Operation: vision})
 	require.NoError(t, err)
-	_, err = catalog.QualifyProductImagePlanning(t.Context(), "org")
-	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
-	catalog.Catalog = previousCatalog
+	require.NotEqual(t, second.Profile.RoutingPolicyVersion, replaced.Profile.RoutingPolicyVersion)
 
-	repository.release.Organizations = []string{"foreign"}
-	policy, err = reader.ReadPolicy(t.Context(), governed.RouteKey{OrganizationID: "org", Operation: vision})
+	repository.defaultRevision.Payload = d.Payload{}
+	require.NoError(t, json.Unmarshal([]byte(`{"platformProductImagePlanningDefault":{"enabled":false}}`), &repository.defaultRevision.Payload))
+	stopped, err := reader.ReadPolicy(t.Context(), governed.RouteKey{OrganizationID: "org", Operation: vision})
 	require.NoError(t, err)
-	require.False(t, policy.Profile.SupportsProductImagePlanningAllocation())
+	require.False(t, stopped.Profile.SupportsProductImagePlanningAllocation())
 }
 
 type visionPlanningRepository struct {
 	*sharedMetadataFixture
-	release d.PlatformChannel
+	defaultRevision d.Revision
 }
 
 func (r *visionPlanningRepository) Current(ctx context.Context, scope d.Scope) (d.Revision, error) {
-	if scope == d.PlatformChannelScope(r.release.ConnectionID) {
-		return d.Revision{ID: "platform-publication", Scope: scope, SchemaVersion: 1, Payload: d.Payload{PlatformChannel: &r.release}}, nil
+	if scope == r.defaultRevision.Scope {
+		return r.defaultRevision, nil
 	}
 	return r.sharedMetadataFixture.Current(ctx, scope)
 }
