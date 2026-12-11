@@ -119,6 +119,14 @@ func exerciseAutonomousOneImageGap(t *testing.T, flexible bool) {
 	require.Equal(t, 1, confirmed.Run.Budget.MaxModelCalls)
 	require.Len(t, workflow.starts, 1)
 
+	execution, err := imageagent.ImageSetSlotExecutionInput(confirmed, basis.Goals[1].ID, 1)
+	require.NoError(t, err)
+	require.NoError(t, imageagent.ValidateImageSetExecution(execution))
+	_, err = imageagent.ImageSlotGenerationInputDigest(execution)
+	require.NoError(t, err)
+	execution.ImageSet.Autonomous.RemainingMicropoints--
+	require.ErrorIs(t, imageagent.ValidateImageSetExecution(execution), imageagent.ErrAutonomousImagePointsInsufficient)
+
 	resumed, err := service.ConfirmAutonomousImagePlan(ctx, prepared)
 	require.NoError(t, err)
 	require.Equal(t, confirmed.Run.ID, resumed.Run.ID)
