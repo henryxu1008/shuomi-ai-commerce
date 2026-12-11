@@ -288,7 +288,11 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       setBatchDraft([]);
       if (spec.taskStartSupported) {
         const withAI = autoFill && Boolean(spec.autonomousSupported);
-        const consent = withAI ? { useAvailablePoints: true as const, ...(brief.trim() ? { brief: brief.trim() } : {}) } : undefined;
+        const consent = withAI ? {
+          useAvailablePoints: true as const,
+          ...(spec.planningContinuationTrial ? { reusePriorPlanning: true as const } : {}),
+          ...(brief.trim() ? { brief: brief.trim() } : {}),
+        } : undefined;
         const intent = startIntent ?? { source, basis: withAI ? "originals" as const : basis, count, taskKey: crypto.randomUUID(), ...(consent ? { consent } : {}) };
         setStartIntent(intent);
         const task = await startDeliveryTask(scope, intent, signal);
@@ -396,12 +400,14 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
                 setBrief("");
               }
             }} disabled={busy || Boolean(startIntent)} />
-            {spec.existingFillTrial ? "检查原图，复用已有成图" : "检查原图，仅补缺图"}
+            {spec.planningContinuationTrial ? "沿用上次判断，只补缺图"
+              : spec.existingFillTrial ? "检查原图，复用已有成图" : "检查原图，仅补缺图"}
           </label>}
           {autoFill && spec.autonomousSupported ? <>
-            {spec.fixedTrialGoal ? <p className="text-sm">{spec.existingFillTrial
-              ? "指定图位缺图时使用这款商品的已有成图。"
-              : "本次试用按已确认的图位整理，缺图时只补一张。"}</p> : <label className="grid grow gap-1 text-sm">图片要求（选填）
+            {spec.fixedTrialGoal ? <p className="text-sm">{spec.planningContinuationTrial
+              ? "沿用上次对这款商品原图的判断，只补已确认的一个缺位。"
+              : spec.existingFillTrial ? "指定图位缺图时使用这款商品的已有成图。"
+                : "本次试用按已确认的图位整理，缺图时只补一张。"}</p> : <label className="grid grow gap-1 text-sm">图片要求（选填）
               <Input maxLength={500} value={brief} onChange={(event) => setBrief(event.target.value)} disabled={busy || Boolean(startIntent)} />
             </label>}
           </> : <label className="grid gap-1 text-sm">整理哪些图片
@@ -410,13 +416,14 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
               <option value="approved">使用已保存的成图</option>
             </Select>
           </label>}
-          <Button type="submit" disabled={busy || !goalCount}>{startIntent ? "核实原任务" : autoFill && spec.autonomousSupported ? "授权并准备图片" : "同意并准备已有图片"}</Button>
+          <Button type="submit" disabled={busy || !goalCount}>{startIntent ? "核实原任务" : autoFill && spec.autonomousSupported ? (spec.planningContinuationTrial ? "授权补图" : "授权并准备图片") : "同意并准备已有图片"}</Button>
           <Button type="button" variant="ghost" disabled={busy || Boolean(startIntent)}
             onClick={() => onGeneration([], "whole-set")}>整套重做图片</Button>
           <p className="w-full text-sm text-muted-foreground">{autoFill && spec.autonomousSupported
-            ? spec.existingFillTrial
-              ? "需要检查原图时按实际用量扣点。原图与已有成图一起审核。"
-              : "优先复用符合要求的原图。需要检查或补图时按实际用量扣点，完成后一起审核。"
+            ? spec.planningContinuationTrial
+              ? "本次只按补图的实际用量扣点。原图与补图一起审核。"
+              : spec.existingFillTrial ? "需要检查原图时按实际用量扣点。原图与已有成图一起审核。"
+                : "优先复用符合要求的原图。需要检查或补图时按实际用量扣点，完成后一起审核。"
             : "仅整理当前商品的已有图片，沿用现有画面，不生成图片或扣 AI 点。"}</p>
         </form>}
         {requestedCount !== undefined && !autonomous && !reviewPending && !reviewChanged && <p role="status" className="text-sm">

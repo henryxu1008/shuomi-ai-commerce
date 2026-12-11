@@ -221,3 +221,40 @@ func (r DeliveryMaterials) prepareProductPlanningImages(ctx context.Context, sou
 	}
 	return input, sourceHashes, nil
 }
+
+// VerifyProductImagePlanningOriginals checks the exact ordered evidence of a
+// previously settled judgment without preparing or making a model request.
+func (r DeliveryMaterials) VerifyProductImagePlanningOriginals(ctx context.Context, request asset.SourceSelectionRequest,
+	expected []imageagent.PlanningOriginal, hashes []string) error {
+	source, err := r.ReadDeliverySource(ctx, request)
+	if err != nil {
+		return err
+	}
+	if !source.OwnProduct || source.HistoricalSource || len(expected) != len(hashes) {
+		return asset.ErrSourceApprovalForbidden
+	}
+	if err := r.VerifyDeliveryControl(ctx, source, asset.DeliverySelection{Source: request, Spec: asset.ImageDeliveryBatchSpec}); err != nil {
+		return err
+	}
+	originals, err := r.productPlanningOriginals(ctx, source)
+	if err != nil {
+		return err
+	}
+	if len(originals) != len(expected) {
+		return imageagent.ErrRevisionConflict
+	}
+	for i, original := range originals {
+		if expected[i] != (imageagent.PlanningOriginal{ID: original.ID}) {
+			return imageagent.ErrRevisionConflict
+		}
+		data, err := r.ReadDeliveryMaterial(ctx, source, asset.DeliveryMaterial{SourceID: original.ID})
+		if err != nil {
+			return err
+		}
+		digest := sha256.Sum256(data)
+		if hex.EncodeToString(digest[:]) != hashes[i] {
+			return imageagent.ErrRevisionConflict
+		}
+	}
+	return nil
+}

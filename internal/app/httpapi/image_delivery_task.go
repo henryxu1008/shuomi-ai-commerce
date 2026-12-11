@@ -76,7 +76,12 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 		input := aiworkbench.ImageTaskInput{Source: source, Count: *body.Count, Basis: *body.Basis, Consent: body.Consent}
 		taskKey := body.TaskKey
 		if input.Consent != nil {
-			if trial := app.autonomous.matchImageTrial(scope, selected); trial != nil {
+			trial := app.autonomous.matchImageTrial(scope, selected)
+			if !matchesImagePlanningAuthorization(*input.Consent, trial) {
+				writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+				return
+			}
+			if trial != nil {
 				if strings.TrimSpace(input.Consent.Brief) != "" {
 					writeDeliveryError(c, asset.ErrDeliveryInput)
 					return

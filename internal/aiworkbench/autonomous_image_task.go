@@ -20,18 +20,20 @@ const ImagePlanningReceiptVersion = "workbench-product-image-plan-v1"
 type AutonomousImageConsent struct {
 	MaximumMicropoints int64  `json:"maximumMicropoints,string,omitempty"`
 	UseAvailablePoints bool   `json:"useAvailablePoints,omitempty"`
+	ReusePriorPlanning bool   `json:"reusePriorPlanning,omitempty"`
 	Brief              string `json:"brief,omitempty"`
 }
 
 func (c AutonomousImageConsent) Valid() bool {
 	validAmount := c.UseAvailablePoints && c.MaximumMicropoints == 0 ||
 		!c.UseAvailablePoints && c.MaximumMicropoints > 0
-	return validAmount && agentconfig.ValidSetText(c.Brief, agentconfig.MaxSetBriefBytes)
+	return validAmount && (!c.ReusePriorPlanning || c.UseAvailablePoints) && agentconfig.ValidSetText(c.Brief, agentconfig.MaxSetBriefBytes)
 }
 
 type AutonomousImageExecution struct {
 	AvailablePointCeiling int64                                `json:"availablePointCeiling,string,omitempty"`
 	ExistingFill          *imageagent.ProductImageExistingFill `json:"existingFill,omitempty"`
+	PriorPlanningTaskID   string                               `json:"priorPlanningTaskId,omitempty"`
 	GenerationKey         string                               `json:"generationKey"`
 	Goals                 []imageagent.ProductImageGoal        `json:"goals"`
 	PlanningOutputVersion string                               `json:"planningOutputVersion,omitempty"`
@@ -61,6 +63,10 @@ func (a AutonomousImageExecution) valid(count int) bool {
 	basis := imageagent.ProductImagePlanningBasis{Goals: a.Goals, Originals: []imageagent.PlanningOriginal{{ID: "validate-goals"}}}
 	if len(a.Goals) != count || !basis.Valid() || modeErr != nil ||
 		!agentconfig.ImageDigest(a.ProfileDigest) || a.ExpiresUnix <= 0 {
+		return false
+	}
+	if a.PriorPlanningTaskID != "" && (a.ExistingFill != nil || !agentconfig.UUID(a.PriorPlanningTaskID) ||
+		a.PlanningOutputVersion != imageagent.ProductImageObservationPlanVersion) {
 		return false
 	}
 	if a.ExistingFill != nil {

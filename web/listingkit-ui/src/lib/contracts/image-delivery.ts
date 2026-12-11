@@ -36,6 +36,7 @@ export const deliveryAvailabilitySchema = z.strictObject({
   autonomousSupported: z.boolean().optional(),
   fixedTrialGoal: z.boolean().optional(),
   existingFillTrial: z.literal(true).optional(),
+  planningContinuationTrial: z.literal(true).optional(),
   autonomousMaxImages: z.number().int().min(1).max(deliveryBatchMaxFiles).optional(),
   managedOriginals: z.array(z.strictObject({
     id: reference, displayUrl: z.string().max(4096).url().refine((value) => value.startsWith("https:")),
@@ -93,7 +94,7 @@ export const deliveryReusePlanSchema = z.strictObject({
 export const deliveryTaskStartSchema = deliveryReuseRequestSchema.extend({
   taskKey: uuid,
   consent: z.union([
-    z.strictObject({ useAvailablePoints: z.literal(true), brief: z.string().max(500).optional() }),
+    z.strictObject({ useAvailablePoints: z.literal(true), reusePriorPlanning: z.literal(true).optional(), brief: z.string().max(500).optional() }),
     z.strictObject({ maximumMicropoints: z.string().regex(/^[1-9][0-9]{0,14}$/), brief: z.string().max(500).optional() }),
   ]).optional(),
 }).refine(({ basis, consent }) => !consent || basis === "originals");

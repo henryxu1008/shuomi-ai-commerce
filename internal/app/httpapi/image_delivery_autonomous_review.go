@@ -210,7 +210,10 @@ const imageDeliveryPointsMessage = "可用 AI 点数不足，请补充点数或�
 
 func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, advance, retry bool) (string, []asset.DeliverySlot, []string) {
 	store := r.app.imageTasks.store
-	receipt, err := store.ReadImagePlanningReceipt(ctx, task)
+	receipt, err := r.readImagePlanningForTask(ctx, task, intent)
+	if err != nil && intent.Autonomous.PriorPlanningTaskID != "" {
+		return "attention", nil, []string{"暂时无法核对上次的原图判断，请稍后查看原任务。"}
+	}
 	if errors.Is(err, aiworkbench.ErrNotFound) && advance && (retry || !r.planningRetryAvailable(ctx, task, intent)) {
 		modelErr := r.runPlanning(ctx, task, intent, retry)
 		if errors.Is(modelErr, asset.ErrDeliveryPointsInsufficient) {
@@ -249,7 +252,7 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 	if err != nil {
 		return "attention", nil, []string{"无法核对图片方案。"}
 	}
-	spent, err := r.settledPlanning(ctx, task, intent, receipt)
+	spent, err := r.imagePlanningCostForTask(ctx, task, intent, receipt)
 	if err != nil {
 		if r.planningStopped(ctx, task, intent) {
 			return "attention", nil, []string{"原图判断的费用尚待核实，补图未开始。"}
@@ -382,7 +385,7 @@ func (r *autonomousImageRuntime) mixedReviewGoals(ctx context.Context, task aiwo
 	if intent.Style != nil {
 		return intent.Autonomous.Goals, nil
 	}
-	receipt, err := r.app.imageTasks.store.ReadImagePlanningReceipt(ctx, task)
+	receipt, err := r.readImagePlanningForTask(ctx, task, intent)
 	if err != nil {
 		return nil, err
 	}

@@ -101,7 +101,7 @@ func (r *autonomousImageRuntime) imageTrialContext(ctx context.Context, task aiw
 		OriginalSnapshotVersion: source.OriginalSnapshotVersion, EffectiveCatalogVersion: source.EffectiveCatalogVersion,
 	})
 	if trial == nil || trial.TaskKey != intent.Key || time.Now().Unix() >= trial.ExpiresUnix ||
-		!reflect.DeepEqual(trial.ExistingFill, intent.Autonomous.ExistingFill) {
+		trial.PriorPlanningTaskID != intent.Autonomous.PriorPlanningTaskID || !reflect.DeepEqual(trial.ExistingFill, intent.Autonomous.ExistingFill) {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	return context.WithValue(ctx, imagePlanningTrialContextKey{}, imagePlanningTrialRequest{scope: trial, taskID: task.ID}), nil
@@ -109,6 +109,9 @@ func (r *autonomousImageRuntime) imageTrialContext(ctx context.Context, task aiw
 
 func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiworkbench.Scope, source asset.SourceSelection, intent aiworkbench.ImageTaskIntent) (aiworkbench.ImageTaskIntent, error) {
 	trial := r.matchImageTrial(scope, source)
+	if intent.Input.Consent == nil || !matchesImagePlanningAuthorization(*intent.Input.Consent, trial) {
+		return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
+	}
 	if trial != nil {
 		if intent.Key != trial.TaskKey || intent.Input.Count != len(trial.Goals) || time.Now().Unix() >= trial.ExpiresUnix {
 			return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
@@ -208,6 +211,12 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 		intent.Autonomous.PlanningOutputVersion = route.Profile.OutputSchemaVersion
 	}
 	intent.Plan = asset.DeliveryReusePlan{Requested: intent.Input.Count, Slots: []asset.DeliverySlot{}}
+	if trial != nil && trial.PriorPlanningTaskID != "" {
+		intent.Autonomous.PriorPlanningTaskID = trial.PriorPlanningTaskID
+		if _, err := r.readPriorImagePlanning(ctx, scope, intent); err != nil {
+			return aiworkbench.ImageTaskIntent{}, err
+		}
+	}
 	return intent, nil
 }
 
@@ -362,7 +371,7 @@ func quoteImagePlanning(input aicapability.TextInputIdentity, policyPoints int64
 }
 
 func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, retry bool) error {
-	if retry && intent.Autonomous.ExistingFill != nil {
+	if intent.Autonomous.PriorPlanningTaskID != "" || retry && intent.Autonomous.ExistingFill != nil {
 		return aiworkbench.ErrUnavailable
 	}
 	if err := r.checkPlanning(ctx, task, intent, retry); err != nil {
@@ -560,7 +569,7 @@ func (r *autonomousImageRuntime) releasedPlanningInvocation(ctx context.Context,
 }
 
 func (r *autonomousImageRuntime) planningRetryAvailable(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent) bool {
-	if intent.Autonomous.ExistingFill != nil {
+	if intent.Autonomous.ExistingFill != nil || intent.Autonomous.PriorPlanningTaskID != "" {
 		return false
 	}
 	if _, err := r.releasedPlanningInvocation(ctx, task, intent); err != nil {
@@ -599,11 +608,11 @@ func (r *autonomousImageRuntime) AuthorizeAutonomousImageRun(ctx context.Context
 	if _, err := r.imageTrialContext(ctx, task, intent); err != nil {
 		return err
 	}
-	receipt, err := r.app.imageTasks.store.ReadImagePlanningReceipt(ctx, task)
+	receipt, err := r.readImagePlanningForTask(ctx, task, intent)
 	if err != nil || receipt.OutputDigest() != binding.PlanOutputDigest {
 		return imageagent.ErrCommandBlocked
 	}
-	spent, err := r.settledPlanning(ctx, task, intent, receipt)
+	spent, err := r.imagePlanningCostForTask(ctx, task, intent, receipt)
 	authorizedPoints := intent.AuthorizedImageMicropoints()
 	remaining, checkErr := imageagent.AutonomousRemainingImageBudget(authorizedPoints, authorizedPoints, spent, err == nil)
 	if checkErr != nil || remaining != binding.RemainingMicropoints {
