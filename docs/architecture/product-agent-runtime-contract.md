@@ -202,9 +202,7 @@ audit_unavailable、dependency_unavailable、model_outcome_unknown、checkpoint_
 
 ### 5.2 已核实的版本、消费者和 POC 边界
 
-[固定版本 POC](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7462490863) 已在 Windows amd64、Go 1.26.5、Eino v0.9.21 编译并运行 ChatModelAgent、Runner、Handlers；标题、1 条与 2 条卖点使用原 Validator/Review 的 fixture 得到 pending。各一次预读、一次 Quote、一次受治理 Decide 替身；未配置原生工具、自动重试、failover 或 ADK store。现有 Compose 对照也通过。没有接入真实 PG、Resource 账本或供应商；没有证明同一原子 checkpoint、生产恢复、调用成本或可删除代码。此前单步对照的 NO-GO 意见只作为历史实测结论，不再决定是否迁移。
-
-装配及持久化核对于主线 `10cb10165e8627b5d1bdbac89d9326927bfa8cfd`。[#1798](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1798) 已合入，交付普通自有商品会话和项目当前标题步骤的模型无关规划与资格校验。其工作台确认、原任务与审核入口仍可复用，精确条数项目卖点执行继续用原冻结合同。
+原 Windows/Go/Eino v0.9.21 POC、装配基线、#1798 规划证据见[固定原记录](https://github.com/henryxu1008/shuomi-ai-commerce/blob/3e40d62e651ed5474bcec00452b31abac3e7c58d/docs/architecture/product-agent-runtime-contract.md#52-已核实的版本消费者和-poc-边界)。隔离替身不证明真实 PG、账本、供应商或生产恢复；旧 NO-GO 不改变 ADK 迁移决定。
 
 固定版本可用接口以 [ChatModelAgentConfig](https://github.com/cloudwego/eino/blob/v0.9.21/adk/chatmodel.go#L260-L414)、[Runner](https://github.com/cloudwego/eino/blob/v0.9.21/adk/runner.go#L64-L151)、[Handlers](https://github.com/cloudwego/eino/blob/v0.9.21/adk/handler.go#L139-L259)、[BaseModel](https://github.com/cloudwego/eino/blob/v0.9.21/components/model/interface.go#L32-L71) 为准。Model 使用 BaseModel，工具需要相符的 WithTools 合同；MaxIterations 约束模型生成循环而非全部业务预算。GenModelInput/Handlers 可以组织输入和调用边界；优先 Handlers，不新写通用循环。Runner 提供非流式 Run/Query、Resume/ResumeWithParams、CheckPointStore；其内部取消/中断 checkpoint 保存行为不是原 Agent Store 的持久成功证明。使用 SDK 内部执行机制，不需要把 ADK DTO 扩散到领域合同。
 
@@ -227,7 +225,7 @@ A1 验收走现有项目当前商品步骤的正常 Workbench 入口。运营选
 
 普通采集标题运行和专用标题试用是不同装配点，后者不能当作 A1 正常入口证据。固定版的业务暂停生命周期已有隔离证据（见 §5.5），A1 还须通过正常任务入口验证合法暂停和反馈，保留原预算耗尽、失效及禁止恢复的结果。#1781 已有标题规划跨模型证据可复用，精确条数和来源合同的跨模型切换仍归 #1781。整个 Issue 的跨模型验收按实际用途及证据记录。
 
-分批顺序是候选实施安排，#1781 已交付首批模型无关规划，后续业务合同沿其原范围推进。#1795 负责 Runtime，#1781 负责模型能力/资格和业务输出合同，#1783 负责有界上下文。一个用户结果一个主要 PR；迁移各切片的公共文件由唯一 Writer 串行处理。市场调研完整业务能力、其他平台开放与图片商业化不是本批统一前置。
+分批顺序是候选实施安排，#1781 已交付首批模型无关规划，后续业务合同沿其原范围推进。#1795 负责通用 Runtime 及现有内容执行接线，#1781 负责模型能力/协议/用途资格与任务级治理，#1783 负责有界上下文；业务输出字段、合法参数、证据与审核采用由原领域 owner 持有。模型业务解耦的共同原则见 [AI Capability §5–7](domains/ai/ai-capability-platform.md)，不由模型接入工作自行定义业务合同。一个用户结果一个主要 PR；迁移各切片的公共文件由唯一 Writer 串行处理。市场调研完整业务能力、其他平台开放与图片商业化不是本批统一前置。
 
 ### 5.3 目标接线与保留合同
 
@@ -243,7 +241,7 @@ A1 验收走现有项目当前商品步骤的正常 Workbench 入口。运营选
   -> 原 Review / 领域结果 owner -> 用户审核与采用
 ```
 
-领域接口及原有 Request/Binding/ContentSelection、ModelInput/ModelResult、Observation、Record、ToolRef 等仍是业务合同；[实际接口](../../internal/agent/contracts.go) 与 [现有执行](../../internal/integration/agent/eino/runtime.go) 为基线。ADK DTO、事件及 checkpoint codec 仅留 Integration。Application 不持供应商差异或新领域规则。
+领域接口及原有 Request/Binding/ContentSelection、ModelInput/ModelResult、Observation、Record、ToolRef 等仍是业务合同；[实际接口](../../internal/agent/contracts.go) 与 [现有执行](../../internal/integration/agent/eino/runtime.go) 为基线。ADK DTO、事件及 checkpoint codec 仅留 Integration。Application 不持供应商差异或新领域规则。typed Action/ModelResult 是运行边界上的可信解析结果，不要求所有模型在 wire 上逐字生成该内部形状；具体已冻结解码器和发送合同保持有效，改变表示时按原设计准入验证等价内容、来源、调用身份及失败终态。普通标题/卖点生成不为证明 Runtime 能力强行增加 planner、工具循环或额外调用；已有合格资料可完全不调用模型。
 
 | 现责任 | ADK 复用方式（候选） | 不变量 |
 | --- | --- | --- |
