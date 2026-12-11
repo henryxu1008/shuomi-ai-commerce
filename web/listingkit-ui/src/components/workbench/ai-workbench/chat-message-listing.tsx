@@ -69,8 +69,16 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
   const pending = useRef<AbortController|null>(null);
 
   const read = useCallback(async (signal?:AbortSignal)=>{
-    const result = await requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal});
-    if (!signal?.aborted) setView(result.bound?result:null);
+    try {
+      const result = await requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal});
+      if (!signal?.aborted) setView(result.bound?result:null);
+    } catch (failure) {
+      if (!signal?.aborted) {
+        setView(undefined);
+        setDetails(undefined);
+      }
+      throw failure;
+    }
   },[path,scope]);
 
   useEffect(()=>{
@@ -176,6 +184,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
   }
   const storeName = view?.storeName ?? stores.find(store=>store.id===(view?.storeId??storeId))?.name;
   const staged = (kind:MessageListingStage)=>view?.stages?.includes(kind)??false;
+  const selectedProduct = view?.selectedProduct;
   const locked = busy || !!view?.stale;
   const validTarget = target && source && target.source.id===source.source.id && target.merchant.store_id===view?.storeId &&
     (!view.targetId || target.id===view.targetId);
@@ -237,9 +246,23 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
         </details>
       </>:null}
       {view===null&&!canManage?<p>这条消息还没有可查的商品刊登。</p>:null}
-      {view ? <>
-        {storeName?<p>目标店铺 {storeName}</p>:null}
-        {view.stale?<p role="status">商品资料或目标店铺已变化。可继续查看原回执。要使用当前资料，请从新的消息重新核对。</p>:null}
+      {view && selectedProduct ? <>
+        <dl className="grid gap-2 rounded border p-3 text-sm">
+          <div>
+            <dt>所选商品</dt>
+            <dd className="break-words font-medium">{selectedProduct.title || "已选商品"}</dd>
+            {!selectedProduct.title?<dd className="break-all">商品编号 {selectedProduct.itemId}</dd>:null}
+          </div>
+          {storeName?<div><dt>目标店铺</dt><dd>{storeName}</dd></div>:null}
+          <div><dt>所选商品版本</dt><dd>{selectedProduct.boundVersion}</dd></div>
+          {selectedProduct.currentVersion && selectedProduct.currentVersion!==selectedProduct.boundVersion?
+            <div><dt>当前商品版本</dt><dd>{selectedProduct.currentVersion}</dd></div>:null}
+        </dl>
+        {!selectedProduct.currentVersion?
+          <p role="status">商品资料的当前版本暂未核实。可回查原刊登和已有回执，核实后才能继续。</p>:
+          view.stale?<p role="status">商品资料或目标店铺已变化。可继续查看原回执。要使用当前资料，请从新的消息重新核对。</p>:null}
+        {!view.stale&&!view.sourceId&&!staged("transfer")&&!staged("publish")&&!view.channel?
+          <p role="status">尚未确认商品资料来源。</p>:null}
         {!view.sourceId&&canManage&&!staged("transfer")&&!staged("publish")&&!view.channel?<Button disabled={locked} onClick={()=>void run(async signal=>{
           const item=await readCollectionItem(scope,view.itemId,signal);
           const batch=await readCollectionBatch(scope,item.item.batchId,signal);

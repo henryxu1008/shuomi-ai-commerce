@@ -15,9 +15,18 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
+type messageListingProductView struct {
+	ItemID         string `json:"itemId"`
+	ProductKey     string `json:"productKey"`
+	BoundVersion   uint64 `json:"boundVersion,string"`
+	CurrentVersion uint64 `json:"currentVersion,omitempty,string"`
+	Title          string `json:"title,omitempty"`
+}
+
 type messageListingView struct {
 	Bound            bool                                  `json:"bound"`
 	Stale            bool                                  `json:"stale,omitempty"`
+	SelectedProduct  messageListingProductView             `json:"selectedProduct"`
 	ItemID           string                                `json:"itemId"`
 	StoreID          string                                `json:"storeId"`
 	StoreName        string                                `json:"storeName"`
@@ -52,12 +61,22 @@ const (
 func (a *aiWorkbenchApplication) readMessageListing(ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, binding aiworkbench.MessageListingBinding, verifyRemote bool) (messageListingView, error) {
 	sel := binding.Selection
 	view := messageListingView{Bound: true, ItemID: sel.ItemID, StoreID: sel.StoreID}
-	_, shop, version, err := a.currentMessageListingItem(ctx, scope, owner, sel.ItemID, sel.StoreID)
+	current, err := a.currentMessageListingItem(ctx, scope, owner, sel.ItemID, sel.StoreID)
 	if err != nil && !errors.Is(err, record.ErrNotReady) {
 		return view, err
 	}
-	view.StoreName = shop.Name
-	view.Stale = version != sel.ItemVersion || shop.Version != sel.StoreVersion
+	view.SelectedProduct = messageListingProductView{
+		ItemID: sel.ItemID, ProductKey: current.item.Item.Source.ProductKey,
+		BoundVersion: sel.ItemVersion, CurrentVersion: current.version,
+	}
+	switch sel.ItemVersion {
+	case current.version:
+		view.SelectedProduct.Title = current.title
+	case current.item.Item.Source.Version:
+		view.SelectedProduct.Title = current.item.Product.Title
+	}
+	view.StoreName = current.store.Name
+	view.Stale = current.version != sel.ItemVersion || current.store.Version != sel.StoreVersion
 	supply := a.messageListings.supply
 	for _, stage := range binding.Stages {
 		view.Stages = append(view.Stages, stage.Kind)

@@ -24,6 +24,13 @@ type messageListingDependencies struct {
 	supply *listingapp.Application
 }
 
+type messageListingItemFacts struct {
+	item    collection.ItemDetail
+	store   aiworkbench.StoreScopeFacts
+	version uint64
+	title   string
+}
+
 type messageListingTitle struct {
 	ItemID     string `json:"itemId"`
 	TaskID     string `json:"taskId"`
@@ -231,12 +238,13 @@ func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.
 		}
 		return prior, nil
 	}
-	item, shop, version, err := a.currentMessageListingItem(ctx, scope, owner, in.ItemID, in.StoreID)
+	current, err := a.currentMessageListingItem(ctx, scope, owner, in.ItemID, in.StoreID)
 	if err != nil {
 		return aiworkbench.MessageListingBinding{}, err
 	}
+	item := current.item.Item
 	selection := aiworkbench.MessageListingSelection{
-		ItemID: item.ID, ItemVersion: version, StoreID: shop.ID, StoreVersion: shop.Version,
+		ItemID: item.ID, ItemVersion: current.version, StoreID: current.store.ID, StoreVersion: current.store.Version,
 		SourceID: in.SourceID, DraftReceiptID: in.DraftReceiptID,
 	}
 	if in.TaskID != "" {
@@ -253,7 +261,7 @@ func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.
 		}
 	}
 	if selection.DraftReceiptID != "" {
-		_, err := a.messageListings.supply.ReadSelectedShopifyDraft(ctx, selection.SourceID, selection.StoreID, selection.DraftReceiptID, version)
+		_, err := a.messageListings.supply.ReadSelectedShopifyDraft(ctx, selection.SourceID, selection.StoreID, selection.DraftReceiptID, selection.ItemVersion)
 		if err != nil {
 			return aiworkbench.MessageListingBinding{}, err
 		}
@@ -262,26 +270,25 @@ func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.
 	return result, err
 }
 
-func (a *aiWorkbenchApplication) currentMessageListingItem(ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, itemID, storeID string) (collection.Item, aiworkbench.StoreScopeFacts, uint64, error) {
-	var empty aiworkbench.StoreScopeFacts
+func (a *aiWorkbenchApplication) currentMessageListingItem(ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, itemID, storeID string) (messageListingItemFacts, error) {
 	storeRead := a.scopes.reader.Store
 	if storeRead == nil {
-		return collection.Item{}, empty, 0, aiworkbench.ErrUnavailable
+		return messageListingItemFacts{}, aiworkbench.ErrUnavailable
 	}
 	shop, err := storeRead(ctx, scope, storeID)
 	if err != nil || shop.ID != storeID || shop.Platform != string(storecenter.PlatformShopify) {
-		return collection.Item{}, empty, 0, aiworkbench.ErrNotFound
+		return messageListingItemFacts{}, aiworkbench.ErrNotFound
 	}
 	detail, err := a.messageListings.items.ReadItem(ctx, itemID)
 	if err != nil || detail.Item.ID != itemID || detail.Item.Source.Kind != "own" || detail.Item.ArchivedAt != nil {
-		return collection.Item{}, empty, 0, aiworkbench.ErrNotFound
+		return messageListingItemFacts{}, aiworkbench.ErrNotFound
 	}
 	effective, ok := a.messageListings.supply.Products.(listingapp.EffectiveProductReader)
 	if !ok {
-		return collection.Item{}, empty, 0, aiworkbench.ErrUnavailable
+		return messageListingItemFacts{}, aiworkbench.ErrUnavailable
 	}
-	version, err := effective.ItemContentVersion(ctx, owner, detail.Item)
-	return detail.Item, shop, version, err
+	version, title, err := effective.ItemContent(ctx, owner, detail.Item)
+	return messageListingItemFacts{item: detail, store: shop, version: version, title: title}, err
 }
 
 func (a *aiWorkbenchApplication) messageListingAdoption(ctx context.Context, scope aiworkbench.Scope, conversation, message string, selection aiworkbench.MessageListingSelection, item collection.Item) (string, error) {

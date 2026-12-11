@@ -108,10 +108,12 @@ export const collectionOwnVersionSchema=z.object({item:ownHistoryItem,version:ow
 export type OwnHistory=z.infer<typeof collectionOwnHistorySchema>;
 export type OwnVersionDetail=z.infer<typeof collectionOwnVersionSchema>;
 
+export const adoptedProductTitleSchema = bytes(4096);
+
 const adoptedSheinCopySchema = z.strictObject({
   itemId: collectionID,
   version,
-  title: bytes(4096),
+  title: adoptedProductTitleSchema,
   sellingPoints: z.array(bytes(8192)),
   skus: z.array(z.strictObject({label: bytes(200).optional(), packaging: skuPackagingSchema.optional()})).max(256),
 });
