@@ -56,7 +56,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const [schedulesView,setSchedulesView]=useState(false);
   const scheduleSearch=useSearchParams()?.toString()??(typeof window==="undefined"?"":window.location.search);
   useEffect(()=>{let active=true;queueMicrotask(()=>{if(active)setSchedulesView(new URLSearchParams(scheduleSearch).get("view")==="schedules")});return()=>{active=false}},[scheduleSearch]);
-  const schedules=useQuery({queryKey:["ai-schedule-availability",scope.userId,scope.organizationId,authorizationKey],enabled:tasksAvailable,queryFn:({signal})=>requestAIWorkbench({route:"schedule-availability",method:"GET",path:"schedules/availability",scope,signal}),retry:false,refetchOnWindowFocus:false});
+  const schedules=useQuery({queryKey:["ai-schedule-availability",scope.userId,scope.organizationId,authorizationKey],enabled:context.aiWorkbenchAvailable,queryFn:({signal})=>requestAIWorkbench({route:"schedule-availability",method:"GET",path:"schedules/availability",scope,signal}),retry:false,refetchOnWindowFocus:false});
   function showSchedules(value:boolean){setSchedulesView(value);const url=new URL(window.location.href);if(value)url.searchParams.set("view","schedules");else{url.searchParams.delete("view");url.searchParams.delete("schedule_id");url.searchParams.delete("schedule_proposal");}window.history.replaceState(null,"",url);}
   const [selection, setSelection] = useState<Selection | undefined>(initialProposalId ? {kind:"review", id:initialProposalId} : undefined);
   const [search, setSearch] = useState("");
@@ -177,7 +177,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
       if(locked)event.preventDefault();
       else if(pausedOnly||projectView){select();setPausedOnly(false);setProjectView(undefined);}
     }}>{filter.mode==="running"?"进行中":filter.mode==="errors"?"异常任务":filter.label}</Link>;
-  if(schedulesView&&tasksAvailable)return <ScheduleManager key={JSON.stringify([scope,authorizationKey])} scope={scope} authorizationKey={authorizationKey} canUse={context.permissions.includes("workbench.agent.use")} onBack={()=>showSchedules(false)}/>;
+  if(schedulesView&&context.aiWorkbenchAvailable)return <ScheduleManager key={JSON.stringify([scope,authorizationKey])} scope={scope} authorizationKey={authorizationKey} canUse={context.permissions.includes("workbench.agent.use")} onBack={()=>showSchedules(false)}/>;
   return <ConsolePage layout="overview" title="任务中心" description="通过硕米 Chat 发起任务，在这里跟踪进展、处理确认事项并查看成果。" breadcrumbs={findConsoleRoute(filters.find(item=>item.mode===mode)!.href)?.trail}
     actions={canChat ? <Button asChild><Link href="/workbench/ai/chat/new" prefetch={false} aria-disabled={locked || undefined}
       tabIndex={locked ? -1 : undefined} onClick={event=>{if(locked)event.preventDefault();}}>＋ 新建任务</Link></Button> : undefined}>
@@ -194,7 +194,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
         value={search} disabled={locked} onChange={event=>setSearch(event.target.value)} />
       <Button variant="outline" size="sm" disabled={locked || !search} onClick={()=>setSearch("")}>清除搜索</Button>
       <Button variant="outline" size="sm" disabled={locked} onClick={refresh}>刷新状态</Button>
-      {tasksAvailable ? <label className={styles.scopeFilter}>工作范围<select aria-label="工作范围筛选" value={filterKind} disabled={locked} onChange={event=>{select();setFilterScope(undefined);setFilterKind(event.target.value as typeof filterKind);}}><option value="all">全部范围</option><option value="general">通用业务</option><option value="project">项目</option><option value="store">店铺</option><option value="unrecorded">未记录工作范围</option></select></label> : null}
+      {context.aiWorkbenchAvailable ? <label className={styles.scopeFilter}>工作范围<select aria-label="工作范围筛选" value={filterKind} disabled={locked} onChange={event=>{select();setFilterScope(undefined);setFilterKind(event.target.value as typeof filterKind);}}><option value="all">全部范围</option><option value="general">通用业务</option><option value="project">项目</option><option value="store">店铺</option><option value="unrecorded">未记录工作范围</option></select></label> : null}
       {tasksAvailable&&(filterKind==="project"||filterKind==="store") ? <WorkScopePicker key={filterKind} initialKind={filterKind} fixedKind scope={scope} authorizationKey={authorizationKey} disabled={locked} selected={filterScope} onSelect={value=>{select();setFilterScope(value);}}/> : null}
     </Card>
     <details className={styles.filterHelp}>

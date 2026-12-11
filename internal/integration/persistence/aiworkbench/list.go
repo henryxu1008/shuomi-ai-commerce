@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"gorm.io/gorm"
 	"math"
 	"strconv"
 	"time"
@@ -122,13 +123,24 @@ func (s *Store) ListMessagesPage(ctx context.Context, scope aiworkbench.Scope, c
 }
 
 func (s *Store) ListTasks(ctx context.Context, scope aiworkbench.Scope, after string, limit int) ([]aiworkbench.BusinessTask, string, error) {
+	return s.listTasks(ctx, scope, after, limit, "")
+}
+
+func (s *Store) ListImageTasks(ctx context.Context, scope aiworkbench.Scope, after string, limit int) ([]aiworkbench.BusinessTask, string, error) {
+	return s.listTasks(ctx, scope, after, limit, aiworkbench.ImageTaskKind)
+}
+
+func (s *Store) listTasks(ctx context.Context, scope aiworkbench.Scope, after string, limit int, kind string) ([]aiworkbench.BusinessTask, string, error) {
 	if s == nil || s.db == nil || ctx == nil || !validScope(scope) || limit < 1 || limit > 50 || (after != "" && !validKey(after)) {
 		return nil, "", aiworkbench.ErrInvalid
 	}
 	query := s.db.WithContext(ctx).Where("organization_id = ? AND owner_user_id = ?", scope.OrganizationID, scope.ActorID)
+	if kind != "" {
+		query = query.Where("kind = ?", kind)
+	}
 	if after != "" {
 		var cursor taskRow
-		if err := s.db.WithContext(ctx).Where("id = ? AND organization_id = ? AND owner_user_id = ?", after, scope.OrganizationID, scope.ActorID).Take(&cursor).Error; err != nil {
+		if err := query.Session(&gorm.Session{}).Where("id = ?", after).Take(&cursor).Error; err != nil {
 			return nil, "", missing(err)
 		}
 		query = query.Where("(created_at < ? OR (created_at = ? AND id < ?))", cursor.CreatedAt, cursor.CreatedAt, cursor.ID)

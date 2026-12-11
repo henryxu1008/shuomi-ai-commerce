@@ -263,21 +263,28 @@ func (s *Store) Confirm(ctx context.Context, scope aiworkbench.Scope, conversati
 }
 
 func (s *Store) GetTask(ctx context.Context, scope aiworkbench.Scope, id string) (aiworkbench.BusinessTask, error) {
-	return s.taskByID(ctx, scope, id, task)
+	return s.taskByID(ctx, scope, id, "", task)
 }
 
 // ReadTask includes historical tasks that can be viewed under the same scope.
 func (s *Store) ReadTask(ctx context.Context, scope aiworkbench.Scope, id string) (aiworkbench.BusinessTask, error) {
-	return s.taskByID(ctx, scope, id, recordedTask)
+	return s.taskByID(ctx, scope, id, "", recordedTask)
 }
 
-func (s *Store) taskByID(ctx context.Context, scope aiworkbench.Scope, id string, decode func(taskRow) (aiworkbench.BusinessTask, error)) (aiworkbench.BusinessTask, error) {
+func (s *Store) ReadImageTask(ctx context.Context, scope aiworkbench.Scope, id string) (aiworkbench.BusinessTask, error) {
+	return s.taskByID(ctx, scope, id, aiworkbench.ImageTaskKind, recordedTask)
+}
+
+func (s *Store) taskByID(ctx context.Context, scope aiworkbench.Scope, id, kind string, decode func(taskRow) (aiworkbench.BusinessTask, error)) (aiworkbench.BusinessTask, error) {
 	if s == nil || s.db == nil || ctx == nil || !validScope(scope) || !validKey(id) {
 		return aiworkbench.BusinessTask{}, aiworkbench.ErrInvalid
 	}
 	var row taskRow
-	if err := s.db.WithContext(ctx).Where("id = ? AND organization_id = ? AND owner_user_id = ?", id, scope.OrganizationID, scope.ActorID).
-		Take(&row).Error; err != nil {
+	q := s.db.WithContext(ctx).Where("id = ? AND organization_id = ? AND owner_user_id = ?", id, scope.OrganizationID, scope.ActorID)
+	if kind != "" {
+		q = q.Where("kind = ?", kind)
+	}
+	if err := q.Take(&row).Error; err != nil {
 		return aiworkbench.BusinessTask{}, missing(err)
 	}
 	return decode(row)

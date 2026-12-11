@@ -12,7 +12,7 @@ export function availableAIWorkbenchEntries(access: AIWorkbenchAccess) {
   return {
     "/workbench/ai/chat": access.aiWorkbenchAvailable && has("workbench.chat.read"),
     "/workbench/ai/tasks":
-      (access.aiWorkbenchAvailable && has("workbench.task.read")) ||
+      ((access.aiWorkbenchAvailable || access.imageDeliveryTasksAvailable) && has("workbench.task.read")) ||
       (access.nativeRunsAvailable && canDiscoverNativeRuns(access.permissions)) ||
       (access.productReviewAvailable && has("local_agent.write")) ||
       (access.sheinRecordsAvailable && has("listingkit.admin.read")),

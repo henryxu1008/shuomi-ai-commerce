@@ -311,9 +311,17 @@ func (a *aiWorkbenchApplication) listTasks(c *gin.Context, ctx context.Context, 
 			return
 		}
 	}
+	onlyImages, _ := ctx.Value(imageTasksOnlyKey{}).(bool)
 	if query.Has("scopeKind") {
-		a.listScopedTasks(c, ctx, scope)
-		return
+		if !onlyImages {
+			a.listScopedTasks(c, ctx, scope)
+			return
+		}
+		if query.Get("scopeKind") != "all" && query.Get("scopeKind") != "unrecorded" {
+			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+			return
+		}
+		query.Del("scopeKind")
 	}
 	if len(query) > 2 || query.Has("projectId") || query.Has("storeId") || c.Query("after") != "" && !acquisitionHTTPUUID(c.Query("after")) {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
@@ -324,7 +332,11 @@ func (a *aiWorkbenchApplication) listTasks(c *gin.Context, ctx context.Context, 
 		writeAIWorkbenchError(c, err)
 		return
 	}
-	tasks, next, err := a.store.ListTasks(ctx, scope, c.Query("after"), limit)
+	list := a.store.ListTasks
+	if onlyImages {
+		list = a.store.ListImageTasks
+	}
+	tasks, next, err := list(ctx, scope, c.Query("after"), limit)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return
@@ -351,7 +363,11 @@ func (a *aiWorkbenchApplication) getTask(c *gin.Context, ctx context.Context, sc
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
-	task, err := a.store.ReadTask(ctx, scope, id)
+	read := a.store.ReadTask
+	if onlyImages, _ := ctx.Value(imageTasksOnlyKey{}).(bool); onlyImages {
+		read = a.store.ReadImageTask
+	}
+	task, err := read(ctx, scope, id)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return

@@ -178,9 +178,11 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const list=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),retry:false,gcTime:0});
  const price=useQuery({queryKey:["model-services",scope,"prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices",routeCurrent,{signal}),enabled:!!list.data,retry:false,gcTime:0});
  const [imageProvider,setImageProvider]=useState<"openai"|"grsai">("openai");
- const grsaiImages=imageProvider==="grsai";
+ const [imageUse,setImageUse]=useState<"generation"|"planning">("generation");
+ const planningImages=imageUse==="planning";
+ const grsaiImages=!planningImages&&imageProvider==="grsai";
  const imageProviderName=grsaiImages?"GRSai":"OpenAI";
- const imageRoot=grsaiImages?"/platform-product-image-grsai":"/platform-product-image-default";
+ const imageRoot=planningImages?"/platform-product-image-planning-default":grsaiImages?"/platform-product-image-grsai":"/platform-product-image-default";
  const imageDefault=useQuery({queryKey:["model-services",scope,imageRoot],queryFn:({signal})=>modelRouteRequest(scope,imageRoot,currentPlatformProductImageDefault,{signal}),enabled:!!list.data&&!!onManageImagePrices,retry:false,gcTime:0});
  const [imageEdit,setImageEdit]=useState<{operation:"publish"|"disable";revision:string;at:number}>();
  const [selected,setSelected]=useState<string>();
@@ -325,7 +327,11 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const imageChannels=officialChannels.map(item=>item.connection).filter(channel=>channel.enabled&&channel.keyPresent);
  const imagePriceTime=imageEdit?.at??price.dataUpdatedAt;
  const imagePrices=(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
-  (grsaiImages
+  (planningImages
+   ?item.provider==="openai"&&item.channel==="openai-direct"&&item.model==="gpt-5.4-mini-2026-03-17"&&item.region==="global"&&
+    item.currency==="USD"&&item.serviceType==="standard-sync"&&item.usageVersion==="openai-text-v1"&&
+    (!item.platformConnectionId||imageChannels.some(channel=>channel.connectionId===item.platformConnectionId))
+   :grsaiImages
    ?item.provider==="grsai"&&item.channel==="grsai-platform-product-image"&&item.model==="gpt-image-2.5-flare"&&
     item.serviceType==="image-async"&&item.usageVersion==="grsai-images-count-v1"&&imageChannels.some(channel=>channel.connectionId===item.platformConnectionId)
    :item.provider==="openai"&&item.channel==="openai-direct"&&item.model==="gpt-image-2.5-flare-2026-09-08"&&
@@ -337,7 +343,13 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   <h2 ref={focusTitle} tabIndex={-1}>{onManageImagePrices?title:detailModel?.model??(textView==="channels"?connection?.registration?.name:undefined)??title}</h2>
   {!imageEdit&&!editor&&commandFeedback}
   {onManageImagePrices?<div className={styles.stack}>
-   {list.data.platformGRSaiImageRegistration&&<label className={styles.field}>供应商
+   <label className={styles.field}>图片模型用途
+    <select value={imageUse} disabled={blocked||!!editor||!!imageEdit}
+     onChange={event=>setImageUse(event.target.value==="planning"?"planning":"generation")}>
+     <option value="generation">商品生图</option><option value="planning">判断原图和缺图</option>
+    </select>
+   </label>
+   {!planningImages&&list.data.platformGRSaiImageRegistration&&<label className={styles.field}>供应商
     <select value={imageProvider} disabled={blocked||!!editor||!!imageEdit}
      onChange={event=>setImageProvider(event.target.value==="grsai"?"grsai":"openai")}>
      <option value="openai">OpenAI</option><option value="grsai">GRSai</option>
@@ -357,18 +369,18 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      </details>}
     </div>}
    </section>
-   <section className={styles.editorRecord} aria-label="生图参考价">
+   {!planningImages&&<section className={styles.editorRecord} aria-label="生图参考价">
     <h3>生图参考价</h3>
     {price.isError?<><p role="alert">暂时无法读取生图参考价。</p><Button variant="outline" onClick={()=>void price.refetch()}>重新读取生图参考价</Button></>
      :<p>{price.isPending?"正在读取生图参考价。":imagePrices.length>0?"已有适用的生图参考价。":"请先发布生图参考价，再设置默认模型。"}</p>}
     {!price.isPending&&<Button variant="outline" disabled={blocked} onClick={onManageImagePrices}>维护生图参考价</Button>}
-   </section>
-   <section className={styles.editorRecord} aria-label={grsaiImages?"可选生图模型":"默认生图模型"}>
-    <h3>{grsaiImages?"可选生图模型":"默认生图模型"}</h3>
-    {imageDefault.isError?<><p role="alert">暂时无法读取默认生图模型。</p><Button variant="outline" onClick={()=>void imageDefault.refetch()}>重新读取默认模型</Button></>
-     :<p>{imageDefault.isPending?"正在读取默认生图模型。":imageConfig?.enabled?(grsaiImages?"已发布 GRSai 可选模型，生成费用由发起企业的 AI 点余额结算。":"已发布默认模型，生成费用由发起企业的 AI 点余额结算。"):grsaiImages?"尚未发布 GRSai 可选模型。":"尚未发布默认模型。"}</p>}
+   </section>}
+   <section className={styles.editorRecord} aria-label={planningImages?"默认多图判断模型":grsaiImages?"可选生图模型":"默认生图模型"}>
+    <h3>{planningImages?"默认多图判断模型":grsaiImages?"可选生图模型":"默认生图模型"}</h3>
+    {imageDefault.isError?<><p role="alert">暂时无法读取模型配置。</p><Button variant="outline" onClick={()=>void imageDefault.refetch()}>重新读取默认模型</Button></>
+     :<p>{imageDefault.isPending?"正在读取模型配置。":planningImages?(imageConfig?.enabled?"已发布，所有企业共用，按各企业实际用量扣点。":imagePrices.length?"尚未发布默认多图判断模型。":"请先在参考价格与汇率区发布可用的 OpenAI 多图模型参考价。"):imageConfig?.enabled?(grsaiImages?"已发布 GRSai 可选模型，生成费用由发起企业的 AI 点余额结算。":"已发布默认模型，生成费用由发起企业的 AI 点余额结算。"):grsaiImages?"尚未发布 GRSai 可选模型。":"尚未发布默认模型。"}</p>}
     {list.data.canWrite&&imageRevision&&<div className={styles.actions}>
-     <Button disabled={blocked||!canPublishImage} onClick={()=>setImageEdit({operation:"publish",revision:imageRevision,at:Date.now()})}>设置生图模型</Button>
+     <Button disabled={blocked||!canPublishImage} onClick={()=>setImageEdit({operation:"publish",revision:imageRevision,at:Date.now()})}>{planningImages?"设置多图判断模型":"设置生图模型"}</Button>
      {imageConfig?.enabled&&<Button variant="outline" disabled={blocked||imageDefault.isError} onClick={()=>setImageEdit({operation:"disable",revision:imageRevision,at:Date.now()})}>{grsaiImages?"撤下 GRSai 模型":"撤下默认模型"}</Button>}
     </div>}
    </section>
@@ -455,7 +467,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      <p>{!connection.enabled?"已停用":(publication?.organizations.length||publication?.textModels?.some(item=>item.organizations.length>0))?"已开放":"待发布"}</p>
     </div>)}
   </>}
-  {imageEdit&&<AccountDialog title={imageEdit.operation==="publish"?"设置商品生图模型":grsaiImages?"撤下 GRSai 可选模型":"撤下商品生图默认模型"} onClose={()=>setImageEdit(undefined)}>
+  {imageEdit&&<AccountDialog title={imageEdit.operation==="publish"?(planningImages?"设置多图判断模型":"设置商品生图模型"):grsaiImages?"撤下 GRSai 可选模型":"撤下商品生图默认模型"} onClose={()=>setImageEdit(undefined)}>
    <form className={styles.form} onSubmit={event=>{
     event.preventDefault();
     if(blocked||imageRevision!==imageEdit.revision||imageEdit.operation==="publish"&&!canPublishImage)return;
@@ -464,14 +476,14 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     void command.send(imageRoot+"/publish",imageRoot+"/receipts/",{expectedRevision:imageEdit.revision,default:imageSelection});
    }}>
     {imageEdit.operation==="publish"?<>
-     <p>所有有效企业可使用该模型，确认生成后按所属企业的点数扣费。</p>
+     <p>{planningImages?"所有有权操作商品的企业共用，按发起企业实际用量扣点。":"所有有效企业可使用该模型，确认生成后按所属企业的点数扣费。"}</p>
      <label className={styles.field}>{grsaiImages?"平台 GRSai 图片渠道":"OpenAI 官方渠道"}<select name="connection" required defaultValue={imageConfig?.enabled?imageConfig.connectionId:imageChannels.length===1?imageChannels[0].connectionId:""}>
       <option value="">请选择渠道</option>{imageChannels.map(channel=><option key={channel.connectionId} value={channel.connectionId}>{channel.registration?.name}</option>)}
      </select></label>
      <label className={styles.field}>适用参考价<select name="price" required defaultValue={imageConfig?.enabled?imageConfig.priceId:imagePrices.length===1?imagePrices[0].id:""}>
       <option value="">请选择参考价</option>{imagePrices.map(row=><option key={row.id} value={row.id}>{row.id} · {row.currency}</option>)}
      </select></label>
-     <label className={styles.field}>每张图最长等待时间（秒）<input type="number" name="timeout" required min="1" max="300" defaultValue={imageConfig?.enabled?imageConfig.deadlineSeconds:undefined}/></label>
+     <label className={styles.field}>{planningImages?"多图判断最长等待时间（秒）":"每张图最长等待时间（秒）"}<input type="number" name="timeout" required min="1" max={planningImages?120:300} defaultValue={imageConfig?.enabled?imageConfig.deadlineSeconds:planningImages?40:undefined}/></label>
      {imageChannels.length===0&&<p>请先保存可用的 {imageProviderName} 渠道。</p>}
      {imagePrices.length===0&&<p>请先在参考价格与汇率区发布该图片模型的参考价。</p>}
     </>:<p>撤下后，各企业将无法使用这个模型提交新任务，原任务仍可查看。</p>}

@@ -45,7 +45,9 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 	if a.delivery.BatchEnabled {
 		options["batchSpec"] = asset.ImageDeliveryBatchSpec
 	}
-	if a.imageTasks != nil && a.imageTasks.admittedOrganization(identity.TenantID) {
+	listed := a.imageTasks != nil && a.imageTasks.admittedOrganization(identity.TenantID)
+	public := a.deliveryTaskStartEnabled && a.delivery.BatchEnabled && a.autonomous.publicPlanningAvailable(ctx, identity.TenantID)
+	if listed || public {
 		options["taskSupported"] = true
 		if a.deliveryTaskStartEnabled && a.delivery.BatchEnabled {
 			options["taskStartSupported"] = true
@@ -53,7 +55,7 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 				if count := a.autonomous.availableCount(ctx, identity, binding); count != 0 {
 					options["autonomousSupported"] = true
 					options["autonomousMaxImages"] = count
-					if trial := a.autonomous.matchImageTrial(aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, source); trial != nil {
+					if trial := a.autonomous.newImageTrial(ctx, aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, source); trial != nil {
 						options["fixedTrialGoal"] = true
 						if trial.ExistingFill != nil {
 							options["existingFillTrial"] = true

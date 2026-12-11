@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -62,6 +63,9 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-channels/:id/bailian-selling-points-content-verification", "bailian-selling-points-content-verification-read", true},
 		{"POST", "/platform-channels/:id/bailian-selling-points-content-verification", "bailian-selling-points-content-verification-start", true},
 		{"GET", "/platform-product-image-default", "product-image-default", true},
+		{"GET", "/platform-product-image-planning-default", "product-image-planning-default", true},
+		{"POST", "/platform-product-image-planning-default/publish", "product-image-planning-publication", true},
+		{"GET", "/platform-product-image-planning-default/receipts/:key", "product-image-planning-receipt", true},
 		{"GET", "/platform-product-image-grsai", "product-image-grsai", true},
 		{"POST", "/platform-product-image-grsai/publish", "product-image-grsai-publication", true},
 		{"GET", "/platform-product-image-grsai/receipts/:key", "product-image-grsai-receipt", true},
@@ -103,7 +107,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	isRead := action == "list" || action == "product-image-default" || action == "product-image-grsai" ||
+	isRead := action == "list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-planning-default" ||
 		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read" ||
 		sellingPointsRead
 	if !isRead && !d.ValidFact(key, 128) {
@@ -187,23 +191,30 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		"bailian-selling-points-content-verification-read", "bailian-selling-points-content-verification-start":
 		m.serveBailianVerification(c, id, action, out)
 	case "product-image-default", "product-image-publication", "product-image-receipt",
+		"product-image-planning-default", "product-image-planning-publication", "product-image-planning-receipt",
 		"product-image-grsai", "product-image-grsai-publication", "product-image-grsai-receipt":
 		grsai := action == "product-image-grsai" || action == "product-image-grsai-publication" || action == "product-image-grsai-receipt"
+		scope := d.PlatformProductImageDefaultScope()
 		current, publish, receipt := service.CurrentProductImageDefault, service.PublishProductImageDefault, service.ProductImageDefaultReceipt
 		if grsai {
+			scope = d.PlatformGRSaiProductImageScope()
 			current, publish, receipt = service.CurrentPlatformGRSaiProductImage, service.PublishPlatformGRSaiProductImage, service.PlatformGRSaiProductImageReceipt
+		}
+		if strings.HasPrefix(action, "product-image-planning-") {
+			scope = d.PlatformProductImagePlanningDefaultScope()
+			current, publish, receipt = service.CurrentProductImagePlanningDefault, service.PublishProductImagePlanningDefault, service.ProductImagePlanningDefaultReceipt
 		}
 		var r d.Revision
 		var err error
 		switch action {
-		case "product-image-default", "product-image-grsai":
+		case "product-image-default", "product-image-grsai", "product-image-planning-default":
 			r, err = current(ctx)
 			if errors.Is(err, d.ErrNotFound) {
 				out["revision"], out["result"] = d.NoRevision, d.PlatformProductImageDefault{}
 				c.JSON(http.StatusOK, out)
 				return
 			}
-		case "product-image-publication", "product-image-grsai-publication":
+		case "product-image-publication", "product-image-grsai-publication", "product-image-planning-publication":
 			var input struct {
 				ExpectedRevision string `json:"expectedRevision"`
 				ExpectedMemberID string `json:"expectedMemberId"`
@@ -228,14 +239,14 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 					PriceID: input.Default.PriceID, DeadlineSeconds: input.Default.DeadlineSeconds,
 				},
 			})
-		case "product-image-receipt", "product-image-grsai-receipt":
+		case "product-image-receipt", "product-image-grsai-receipt", "product-image-planning-receipt":
 			r, err = receipt(ctx, actor, key)
 		}
 		if err != nil {
 			modelRouteFailure(c, err)
 			return
 		}
-		out["revision"], out["result"] = r.ID, r.Payload.PublishedProductImage(grsai)
+		out["revision"], out["result"] = r.ID, r.Payload.PublishedProductImage(scope)
 		c.JSON(http.StatusOK, out)
 	case "list":
 		rows, err := service.List(ctx)

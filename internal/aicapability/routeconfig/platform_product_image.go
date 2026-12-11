@@ -10,6 +10,7 @@ import (
 )
 
 const platformProductImageDefaultCapability = "ai.models.platform-product-image-default"
+const PlatformProductImagePlanningDefaultBinding = "platform-product-image-planning-default"
 const PlatformProductImageDefaultBinding = "platform-product-image-default"
 const PlatformGRSaiProductImageBinding = "platform-product-image-grsai"
 
@@ -74,9 +75,19 @@ func (r PlatformProductImageDefault) Validate() error {
 	return nil
 }
 
-func (p Payload) PublishedProductImage(grsai bool) *PlatformProductImageDefault {
-	if grsai {
+func PlatformProductImagePlanningDefaultScope() Scope {
+	return Scope{OrganizationID: credential.PlatformOwner, Capability: "ai.models.platform-product-image-planning-default"}
+}
+
+func (p Payload) PublishedProductImage(scope Scope) *PlatformProductImageDefault {
+	switch scope {
+	case PlatformProductImagePlanningDefaultScope():
+		return p.PlatformProductImagePlanningDefault
+	case PlatformGRSaiProductImageScope():
 		return p.PlatformGRSaiProductImage
+	case PlatformProductImageDefaultScope():
+		return p.PlatformProductImageDefault
+	default:
+		return nil
 	}
-	return p.PlatformProductImageDefault
 }

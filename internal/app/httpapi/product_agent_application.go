@@ -403,7 +403,14 @@ func (a *productAgentApplication) AuthorizeModelInvocation(ctx context.Context, 
 	if fact.Operation == aicapability.OperationAIWorkbenchChatPlan || fact.Operation == aicapability.OperationAIWorkbenchStoreRoute || fact.Operation == aicapability.OperationAIWorkbenchChatIntent || fact.Operation == aicapability.OperationAIWorkbenchSkillAuthoring || fact.Operation == aicapability.OperationAIWorkbenchProjectPlan || fact.Operation == aicapability.OperationAIWorkbenchChatImages {
 		i, err = a.freshChatIdentity(ctx)
 	} else if fact.Operation == aicapability.OperationProductImagePlanning {
-		i, err = a.freshWorkbenchIdentity(ctx, authz.PermissionImageAgentWrite)
+		if admission, ok := ctx.Value(platformImageInvocationKey{}).(platformImageInvocation); ok {
+			if !admission.matches(fact) {
+				return review.ErrForbidden
+			}
+			i, err = freshLiveWorkbenchIdentity(ctx, a.resolver, a.authorizer, authz.PermissionImageAgentWrite)
+		} else {
+			i, err = a.freshWorkbenchIdentity(ctx, authz.PermissionImageAgentWrite)
+		}
 	} else {
 		i, err = a.freshIdentity(ctx)
 	}
@@ -435,6 +442,19 @@ func (a *aiWorkbenchApplication) freshWorkbenchIdentity(ctx context.Context, per
 	return freshWorkbenchIdentity(ctx, a.resolver, a.authorizer, a.allowedOrganizationIDs, permission)
 }
 func freshWorkbenchIdentity(ctx context.Context, resolver organizationIdentityResolver, authorizer *authz.ListingKitAuthorizer, allowedOrganizations []string, permission string) (authidentity.AuthenticatedIdentity, error) {
+	identity, err := freshLiveWorkbenchIdentity(ctx, resolver, authorizer, permission)
+	if err != nil {
+		return authidentity.AuthenticatedIdentity{}, err
+	}
+	for _, organization := range allowedOrganizations {
+		if organization == identity.TenantID {
+			return identity, nil
+		}
+	}
+	return authidentity.AuthenticatedIdentity{}, agent.ErrUnavailable
+}
+
+func freshLiveWorkbenchIdentity(ctx context.Context, resolver organizationIdentityResolver, authorizer *authz.ListingKitAuthorizer, permission string) (authidentity.AuthenticatedIdentity, error) {
 	original, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 	capability, bound := ctx.Value(productReviewCapabilityContextKey{}).(productReviewRequestCapability)
 	if !ok || !bound || capability.actorID != original.UserID || capability.effectiveOrganizationID != original.EffectiveOrganizationID ||
@@ -464,13 +484,6 @@ func freshWorkbenchIdentity(ctx context.Context, resolver organizationIdentityRe
 	}
 	if !permissionAllowed {
 		return authidentity.AuthenticatedIdentity{}, review.ErrForbidden
-	}
-	allowed := false
-	for _, org := range allowedOrganizations {
-		allowed = allowed || org == identity.TenantID
-	}
-	if !allowed {
-		return authidentity.AuthenticatedIdentity{}, agent.ErrUnavailable
 	}
 	return identity, nil
 }

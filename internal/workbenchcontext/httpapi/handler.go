@@ -24,6 +24,7 @@ type Handler struct {
 	profileReader                  authidentity.SelfProfileReader
 	storeObservationsReadiness     func() bool
 	operationsCockpitAvailable     bool
+	imageDeliveryTasksAvailable    bool
 	aiWorkbenchAvailable           bool
 	marketResearchAvailable        bool
 	projectCenterAvailable         bool
@@ -72,6 +73,12 @@ func (h *Handler) SetOperationsCockpitAvailable(available bool) {
 func (h *Handler) SetStoreObservationsReadiness(ready func() bool) {
 	if h != nil {
 		h.storeObservationsReadiness = ready
+	}
+}
+
+func (h *Handler) SetImageDeliveryTasksAvailable(available bool) {
+	if h != nil {
+		h.imageDeliveryTasksAvailable = available
 	}
 }
 
@@ -300,6 +307,16 @@ func (h *Handler) writeContext(c *gin.Context) {
 			}
 		}
 	}
+	imageTasksAvailable := false
+	if h.imageDeliveryTasksAvailable && effectiveOrganizationID != nil {
+		for _, organization := range organizations {
+			if organization.ID == *effectiveOrganizationID {
+				imageTasksAvailable = slices.Contains(organization.Permissions, authz.PermissionWorkbenchTaskRead) &&
+					slices.Contains(organization.Permissions, authz.PermissionImageAgentRead)
+				break
+			}
+		}
+	}
 	c.JSON(http.StatusOK, contextResponse{
 		OperationsCockpitAvailable:     h.operationsCockpitAvailable && effectiveOrganizationID != nil,
 		StoreObservationsAvailable:     observationsAvailable,
@@ -310,6 +327,7 @@ func (h *Handler) writeContext(c *gin.Context) {
 		SelectionRequired:              effectiveOrganizationID == nil && len(organizations) > 1,
 		Organizations:                  organizations,
 		AIWorkbenchAvailable:           available,
+		ImageDeliveryTasksAvailable:    imageTasksAvailable,
 		ProjectCenterAvailable:         h.projectCenterAvailable,
 		ProjectExecutionAvailable:      h.projectExecutionAvailable && available,
 		MarketResearchAvailable:        h.marketResearchAvailable,
@@ -347,6 +365,7 @@ type contextResponse struct {
 	ProjectExecutionAvailable      bool                   `json:"projectExecutionAvailable,omitempty"`
 	MarketResearchAvailable        bool                   `json:"marketResearchAvailable,omitempty"`
 	StorageCapacityAvailable       bool                   `json:"storageCapacityAvailable,omitempty"`
+	ImageDeliveryTasksAvailable    bool                   `json:"imageDeliveryTasksAvailable,omitempty"`
 	AIWorkbenchAvailable           bool                   `json:"aiWorkbenchAvailable,omitempty"`
 	AIWorkbenchPlanningReadiness   string                 `json:"aiWorkbenchPlanningReadiness,omitempty"`
 	AIWorkbenchStoreRouteReadiness string                 `json:"aiWorkbenchStoreRouteReadiness,omitempty"`

@@ -66,6 +66,7 @@ export function AIWorkbenchEntry(props: Omit<AIWorkbenchEntryCapabilities, "aiWo
   const available = availableAIWorkbenchEntries({
     ...props,
     aiWorkbenchAvailable: context.aiWorkbenchAvailable,
+    imageDeliveryTasksAvailable: context.imageDeliveryTasksAvailable,
     projectCenterAvailable: context.projectCenterAvailable,
     userId: context.user?.id,
     permissions: context.permissions,

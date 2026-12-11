@@ -1471,6 +1471,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		if workbench.handler != nil {
 			workbench.handler.SetAIWorkbenchAvailable(true)
+			workbench.handler.SetImageDeliveryTasksAvailable(projectChat.imageRuntime != nil)
 			workbench.handler.SetAIWorkbenchAdmission(module.(aiWorkbenchModule).AdmittedOrganization)
 			workbench.handler.SetAIWorkbenchPlanningReadiness(module.(aiWorkbenchModule).PlanningReadiness)
 			workbench.handler.SetAIWorkbenchStoreRouteReadiness(module.(aiWorkbenchModule).StoreRouteReadiness)
